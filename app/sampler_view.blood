@@ -6,7 +6,7 @@
 namespace app;
 
 /// Request to the host: lend the piece of a recording that `app_sample_wanted` names.
-pub const LEND_SOUND: u32 = 232
+pub const LEND_SOUND: u32 = 252
 
 priv const SAMPLE_CAPTION_H: f64 = 24.0
 // A row of numbers and switches under the picture, with the gap above it.

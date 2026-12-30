@@ -1,7 +1,7 @@
 /// Drives the pictures of the Sampler and Granular with pointer, wheel and keys.
 namespace app;
 
-priv const PICTURE_W: f64 = 1048.0
+priv const SAMPLE_PICTURE_W: f64 = 1048.0
 
 // An instrument with a recording of two seconds at 8000 Hz.
 priv fn sample_rig(kind: u32) -> Rig {
@@ -32,7 +32,7 @@ priv fn hold_of(mut r: Rig, name: str) -> (f64, f64) {
 }
 
 // Where a handle is, as a part of the picture.
-priv fn part_at(mut r: Rig, name: str) -> f64 { (hold_of(mut r, name).0 - FILES_W - 12.0) / PICTURE_W }
+priv fn part_at(mut r: Rig, name: str) -> f64 { (hold_of(mut r, name).0 - FILES_W - 12.0) / SAMPLE_PICTURE_W }
 
 priv fn type_number(mut r: Rig, text: str) {
     let field = ui.TextField {}
@@ -52,15 +52,15 @@ test "the picture goes across the whole panel, and every handle is one undo step
         if kind == catalog.SAMPLER { r.m.song.set_device_param(id, catalog.SAMPLER_LOOP, 1.0) }
         for i in [GRANULAR_POSITION, GRANULAR_SPREAD] { if kind == catalog.GRANULAR { r.m.song.set_device_param(id, i, 0.0) } }
         r.redraw()
-        assert r.m.sample_picture() is .Some(f) && f.w == PICTURE_W && f.x == FILES_W + 12.0
+        assert r.m.sample_picture() is .Some(f) && f.w == SAMPLE_PICTURE_W && f.x == FILES_W + 12.0
         let before = r.m.song.save()
         let was = turned_to(r, index)
         let from = hold_of(mut r, name)
-        r.drag(0, from, (from.0 + by * PICTURE_W, from.1 + 30.0))
+        r.drag(0, from, (from.0 + by * SAMPLE_PICTURE_W, from.1 + 30.0))
         assert std.f64.abs(turned_to(r, index) - was - by) < 0.0001
         one_step(mut r, before)
         // A tenth of the way with Shift.
-        r.drag(SHIFT, from, (from.0 + by * PICTURE_W, from.1))
+        r.drag(SHIFT, from, (from.0 + by * SAMPLE_PICTURE_W, from.1))
         assert std.f64.abs(turned_to(r, index) - was - by / 10.0) < 0.0001
         one_step(mut r, before)
         r.tab_to(name)
@@ -70,7 +70,7 @@ test "the picture goes across the whole panel, and every handle is one undo step
         if kind == catalog.SAMPLER { assert std.f64.abs(step * 16000.0) > 0.99 && std.f64.abs(step * 16000.0) < 1.01 }
         one_step(mut r, before)
         // Back to its first value with a double click.
-        r.drag(0, from, (from.0 + by * PICTURE_W, from.1))
+        r.drag(0, from, (from.0 + by * SAMPLE_PICTURE_W, from.1))
         let moved = r.m.song.save()
         r.twice(hold_of(mut r, name))
         assert catalog.param(kind, index) is .Some(p) && turned_to(r, index) == p.default
@@ -87,8 +87,8 @@ test "the crossfade is a slope whose upper end goes with the pointer" {
     r.redraw()
     let before = r.m.song.save()
     let from = hold_of(mut r, "Crossfade handle")
-    assert std.f64.abs(from.0 - (FILES_W + 12.0 + PICTURE_W * 0.9)) <= 1.0
-    r.drag(0, from, (from.0 - PICTURE_W / 20.0, from.1))
+    assert std.f64.abs(from.0 - (FILES_W + 12.0 + SAMPLE_PICTURE_W * 0.9)) <= 1.0
+    r.drag(0, from, (from.0 - SAMPLE_PICTURE_W / 20.0, from.1))
     assert std.f64.abs(turned_to(r, catalog.SAMPLER_CROSSFADE) - 0.3) < 0.001
     one_step(mut r, before)
     r.drag(0, from, (from.0 + 400.0, from.1))
@@ -103,7 +103,7 @@ test "a handle snaps to where the wave comes up through zero, and Alt turns that
     for (mods, way) in [(0u32, 137.0f64), (0, 260.0), (4, 137.0)] {
         r.drag(mods, from, (from.0 + way, from.1))
         let frame = turned_to(r, catalog.SAMPLER_START) * 16000.0
-        let raw = way / PICTURE_W * 16000.0
+        let raw = way / SAMPLE_PICTURE_W * 16000.0
         if mods == 0 {
             assert std.f64.abs(frame - std.f64.round(frame / 100.0) * 100.0) < 0.001 && std.f64.abs(frame - raw) <= 50.0
         } else { assert std.f64.abs(frame - raw) < 0.001 }
@@ -124,7 +124,7 @@ test "in a long recording only a short piece is asked for, and a drag that is st
     r.m.effects.clear()
     r.press(0, from.0, from.1)
     r.move_to(0, from.0 + 500.3, from.1)
-    let raw = 500.3 / PICTURE_W * 480_000.0
+    let raw = 500.3 / SAMPLE_PICTURE_W * 480_000.0
     // The host speaks in whole pixels' sixteenths.
     assert std.f64.abs(turned_to(r, catalog.SAMPLER_START) * 480_000.0 - raw) < 60.0
     let wanted = r.m.sample_view.wanted
@@ -182,7 +182,7 @@ test "the wheel zooms around the pointer and moves along with Shift, and the but
     let from = hold_of(mut r, "Start handle")
     r.m.sample_view.from = 0.0
     r.redraw()
-    r.drag(0, from, (from.0 + PICTURE_W / 2.0, from.1))
+    r.drag(0, from, (from.0 + SAMPLE_PICTURE_W / 2.0, from.1))
     assert std.f64.abs(turned_to(r, catalog.SAMPLER_START) - 0.25) < 0.001
 }
 
@@ -199,11 +199,11 @@ test "reverse turns the picture of the Sampler round, with its handles and its l
     assert std.f64.abs(part_at(mut r, "Loop start handle") - 0.6) < 0.001
     let before = r.m.song.save()
     let from = hold_of(mut r, "End handle")
-    r.drag(0, from, (from.0 + PICTURE_W / 10.0, from.1))
+    r.drag(0, from, (from.0 + SAMPLE_PICTURE_W / 10.0, from.1))
     assert std.f64.abs(turned_to(r, catalog.SAMPLER_END) - 0.7) < 0.001
     one_step(mut r, before)
     let again = hold_of(mut r, "Loop start handle")
-    r.drag(0, again, (again.0 + PICTURE_W / 10.0, again.1))
+    r.drag(0, again, (again.0 + SAMPLE_PICTURE_W / 10.0, again.1))
     assert std.f64.abs(turned_to(r, catalog.SAMPLER_LOOP_START) - 0.6) < 0.001
     one_step(mut r, before)
     r.tab_to("Start handle")
@@ -217,12 +217,12 @@ test "the position of the grains counts inside the loop" {
     for (index, value) in [(GRANULAR_POSITION, 0.5f64), (GRANULAR_LOOP, 1.0), (GRANULAR_LOOP_START, 0.2), (GRANULAR_LOOP_END, 0.6)] { r.m.song.set_device_param(id, index, value) }
     r.redraw()
     let from = hold_of(mut r, "Position handle")
-    assert std.f64.abs(from.0 - (FILES_W + 12.0 + PICTURE_W * 0.4)) <= 1.0
-    r.drag(0, from, (from.0 + PICTURE_W / 10.0, from.1))
+    assert std.f64.abs(from.0 - (FILES_W + 12.0 + SAMPLE_PICTURE_W * 0.4)) <= 1.0
+    r.drag(0, from, (from.0 + SAMPLE_PICTURE_W / 10.0, from.1))
     assert std.f64.abs(turned_to(r, GRANULAR_POSITION) - 0.75) < 0.001
     // The two ends of the loop cannot pass each other.
     let low = hold_of(mut r, "Loop start handle")
-    r.drag(0, low, (low.0 + PICTURE_W / 2.0, low.1))
+    r.drag(0, low, (low.0 + SAMPLE_PICTURE_W / 2.0, low.1))
     assert turned_to(r, GRANULAR_LOOP_START) < turned_to(r, GRANULAR_LOOP_END)
 }
 
@@ -293,7 +293,7 @@ test "a number is typed below the picture, also from its handle, and a lane has 
     assert g.m.song.set_lane_points(of, [session.Point { beat: 0.0, value: 0.75 }])
     g.redraw()
     let led = hold_of(mut g, "Position handle")
-    assert std.f64.abs(led.0 - (FILES_W + 12.0 + PICTURE_W * 0.75)) <= 1.0
+    assert std.f64.abs(led.0 - (FILES_W + 12.0 + SAMPLE_PICTURE_W * 0.75)) <= 1.0
     let kept = g.m.song.save()
     g.drag(0, led, (led.0 - 100.0, led.1))
     assert g.m.song.save() == kept && g.m.notice.contains("follows its automation lane")
@@ -355,7 +355,7 @@ test "a macro moves a handle, and has the say over it" {
     r.redraw()
     let led = hold_of(mut r, "Start handle")
     let kept = r.m.song.save()
-    assert std.f64.abs(led.0 - (FILES_W + 12.0 + PICTURE_W * (r.m.song.control_value(of) ?? 0.0))) <= SAMPLE_GRIP_W / 2.0 + 1.0
+    assert std.f64.abs(led.0 - (FILES_W + 12.0 + SAMPLE_PICTURE_W * (r.m.song.control_value(of) ?? 0.0))) <= SAMPLE_GRIP_W / 2.0 + 1.0
     r.drag(0, led, (led.0 + 100.0, led.1))
     assert r.m.song.save() == kept && r.m.notice.contains("Macro 1")
 }

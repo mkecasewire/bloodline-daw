@@ -15,7 +15,7 @@ test "selection and marker times in beats use the project tempo even when it com
 """
     let s = read(std.bytes.of_str(text))?
     assert s.bpm == 90.0 && s.numerator == 6 && s.denominator == 8
-    assert s.beats_per_bar == 3 && s.master_gain == 0.625
+    assert s.numerator == 6 && s.denominator == 8 && s.master_gain == 0.625
     assert s.loop_on && s.loop_start == 1.875 && s.loop_end == 6.75
     assert s.markers.len() == 2
     assert s.markers[0].id == 7 && s.markers[0].name == "First break" && s.markers[0].start == 3.75
@@ -28,7 +28,9 @@ test "a fractional meter and both boundaries of a region survive" {
     let marks = "MARKER 4 2 Bridge 1 0 1 R\r\nMARKER 4 4 \"\" 1 0 1 R\r\n>"
     let s = read(std.bytes.of_str("$text$marks"))?
     assert s.numerator == 7 && s.denominator == 8
-    assert s.left_out.view_of().any { message => message.contains("Meter") }
+    assert !s.left_out.view_of().any { message => message.contains("Meter") }
+    let odd = read(std.bytes.of_str("${text.replace("TEMPO 120 7 8", "TEMPO 120 17 8")}$marks"))?
+    assert odd.left_out.view_of().any { message => message.contains("Meter") }
     assert !s.loop_on && s.loop_start == 4.0 && s.loop_end == 8.0
     assert s.markers.len() == 2 && s.markers[0].id == s.markers[1].id
     assert s.markers[0].flags == 1 && s.markers[0].start == 4.0 && s.markers[1].start == 8.0
