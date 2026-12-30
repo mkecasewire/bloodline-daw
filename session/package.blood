@@ -2,5 +2,5 @@
 Package {
     name: "session"
     caps: []
-    deps: [Dep { name: "catalog", caps: [] }, Dep { name: "notes", caps: [] }]
+    deps: [Dep { name: "catalog", caps: [] }, Dep { name: "multisample", caps: [] }, Dep { name: "notes", caps: [] }]
 }

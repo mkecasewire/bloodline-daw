@@ -26,3 +26,31 @@ pub fn bench_plan_50000_notes(mut b: std.perf.Bencher) -> u64 {
     while b.step() { n += s.plan(0.0, mut out) }
     n
 }
+
+// A hundred tracks with ten clips and a lane of 200 points each, one clip being dragged.
+priv fn drag_clip(mut b: std.perf.Bencher, carries: bool) -> u64 {
+    let s = Session.new()
+    let id = s.begin_sample("tone", 8000.0, 1, 16000) ?? 0
+    s.feed_sample(id, Vec.filled<f32>(16000, 0.5), [])
+    for _ in 0..100 { s.add_track("T") }
+    for t in [t.id for t in s.project().tracks] {
+        for i in 0..10u64 { s.add_clip(t, id, i.to_f64() * 4.0) }
+        s.set_lane_points(Control { track: t, target: 0, param: VOLUME }, [Point { beat: i.to_f64() / 5.0, value: (i % 7).to_f64() / 7.0 } for i in 0..200u64])
+    }
+    s.set_carries(carries)
+    let clip = s.project().clips[500].id
+    s.begin()
+    let n: u64 = 0
+    while b.step() {
+        n += 1
+        s.restart()
+        s.move_clips([clip], (n % 16).to_f64() / 4.0 + 0.25, 0)
+    }
+    s.revision()
+}
+
+/// Drags a clip with its automation.
+pub fn bench_drag_clip_with_lane(mut b: std.perf.Bencher) -> u64 { drag_clip(mut b, true) }
+
+/// Drags a clip and leaves the automation where it is.
+pub fn bench_drag_clip_alone(mut b: std.perf.Bencher) -> u64 { drag_clip(mut b, false) }

@@ -217,7 +217,7 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
         // Ctrl+wheel over the list must not zoom the page either.
         if mods & 9 == 0 {
             let rows = m.wheel_rows(dy, FILE_H)
-            m.scroll_files(rows)
+            if m.builtin.shown { m.scroll_builtin(rows) } else { m.scroll_files(rows) }
         }
         return true
     }

@@ -1,0 +1,26 @@
+/// The shared score for a drum preview and its editable clip.
+namespace patterns
+
+/// Low and high toms use the same built-in sound at different pitches.
+pub const TOM_TUNING: [(u32, f64); 2] = [(45, -4.0), (47, 5.0)]
+
+/// Eight rows of hit strengths. Delay odd steps by a fraction of a step and keep every note within its bar.
+pub fn step_notes(steps: u32, bars: u32, meter: u32, swing: f64, grid: [f64]) -> Option<Vec<Note>> {
+    if (steps != 16 && steps != 32) || bars == 0 || bars > 4 || meter == 0 || meter > 16 ||
+        !(swing >= 0.0 && swing <= 0.5) { return .None }
+    let columns = (steps * bars).to_u64()
+    if grid.len != columns * 8 { return .None }
+    let keys: [i32; 8] = [36, 38, 39, 42, 46, 45, 47, 49]
+    let out: Vec<Note> = []
+    let width = meter.to_f64() / steps.to_f64()
+    for col in 0..columns {
+        let delay = if col % 2 == 1 { swing } else { 0.0 }
+        let start = (col.to_f64() + delay) * width
+        for row in 0..8u64 {
+            let velocity = grid[row * columns + col]
+            if !(velocity >= 0.0 && velocity <= 1.0) { return .None }
+            if velocity > 0.0 { out.push(Note { start, length: width * (1.0 - delay), pitch: keys[row], velocity }) }
+        }
+    }
+    .Some(move out)
+}

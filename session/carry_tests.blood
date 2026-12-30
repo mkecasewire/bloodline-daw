@@ -1,0 +1,109 @@
+/// Automation goes along with clips.
+namespace session
+
+priv const PAN_1: Control = Control { track: 1, target: 0, param: PAN }
+priv const GAIN_2: Control = Control { track: 2, target: 0, param: VOLUME }
+
+priv fn shown(s: Session, id: Control) -> str { std.text.join(["${p.beat}:${p.value}" for p in points_of(s, id)], " ") }
+
+priv fn level(s: Session, id: Control, beat: f64) -> f64 { if s.lane(id) is .Some(l) { l.value_at(beat) } else { -1.0 } }
+
+test "a moved, copied, repeated or deleted clip has the same curve and leaves the others alone" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let s = fixture()
+    let a = put_clip(mut s, 1, 4.0, 8.0)
+    let xs = random_curve(mut t, ControlRange { min: 0.0, max: MAX_GAIN, whole: false })
+    assert s.set_lane_points(GAIN, xs)
+    let how = t.pick(4)
+    let by = if how == 0 { t.pick(60).to_f64() / 4.0 - 4.0 } else { 4.0 }
+    let copies: u64 = if how == 2 { 3 } else { 1 }
+    if how == 0 { assert s.move_clips([a], by, 0) }
+    else if how == 1 { assert s.duplicate_clips([a]).len() == 1 }
+    else if how == 2 { assert s.repeat_clips([a], .Copies { count: 3 }).len() == 3 }
+    else { assert s.delete_clips([a]) }
+    let now = points_of(s, GAIN)
+    for i in 0..300 {
+        // Beside the grid, so no jump lies on it.
+        let beat = i.to_f64() / 8.0 + 0.0625
+        let want = if how != 3 && beat > 4.0 + by && beat < 4.0 + by + 4.0 * copies.to_f64() {
+            leaving(xs, 4.0 + std.f64.rem_euclid(beat - 4.0 - by, 4.0))
+        } else if beat > 4.0 && beat < 8.0 && (how == 0 || how == 3) { continue } else { leaving(xs, beat) }
+        assert std.f64.abs(leaving(now, beat) - want) < 0.000001
+    }
+    // One step with the clip.
+    if s.project().clips.len() != 1 || how == 0 && by != 0.0 { assert s.undo() }
+    assert points_of(s, GAIN) == xs && s.project().clips.len() == 1
+}
+
+test "a fade moves with its clip and its old place goes on" {
+    let s = fixture()
+    let a = put_clip(mut s, 1, 4.0, 8.0)
+    assert s.set_lane_points(GAIN, curve([(4.0, 1.0), (6.0, 1.0), (8.0, 0.0), (8.0, 1.0)]))
+    assert s.move_clips([a], 6.0, 0)
+    assert shown(s, GAIN) == "8.0:1.0 12.0:1.0 14.0:0.0 14.0:1.0"
+    // Small steps leave no trail.
+    let n = points_of(s, GAIN).len()
+    for _ in 0..20 { assert s.move_clips([a], 0.25, 0) }
+    assert points_of(s, GAIN).len() <= n
+    // Nothing goes along with the switch off, and loading keeps the switch.
+    s.set_carries(false)
+    let had = points_of(s, GAIN)
+    assert s.move_clips([a], 5.0, 0) && s.delete_clips([a]) && points_of(s, GAIN) == had
+    let saved = s.save()
+    try { s.load(saved)? } catch { LoadError { .. } => assert false }
+    assert !s.carries()
+}
+
+test "neighbours move as one, without points between them" {
+    let s = fixture()
+    let a = put_clip(mut s, 1, 0.0, 4.0)
+    let b = put_clip(mut s, 1, 4.0, 8.0)
+    assert s.set_lane_points(GAIN, curve([(0.0, 0.0), (8.0, 1.0)]))
+    assert s.move_clips([b, a], 16.0, 0)
+    assert shown(s, GAIN).ends_with("16.0:0.0 24.0:1.0") && points_of(s, GAIN).len() <= 4
+    // Swapped with others on the track below: each has what the other had.
+    let s = fixture()
+    let a = put_clip(mut s, 1, 0.0, 4.0)
+    let b = put_clip(mut s, 2, 0.0, 4.0)
+    assert s.set_lane_points(GAIN, curve([(0.0, 0.25), (4.0, 0.5)])) && s.set_lane_points(GAIN_2, curve([(0.0, 0.75), (4.0, 1.0)]))
+    assert s.move_clips([a, b], 0.0, 1)
+    assert level(s, GAIN_2, 2.0) == 0.375 && level(s, Control { track: 3, target: 0, param: VOLUME }, 2.0) == 0.875
+}
+
+test "on another track volume, pan and what matches go along, and the rest stays" {
+    let s = fixture()
+    let a = put_clip(mut s, 1, 4.0, 8.0)
+    let back = s.add_return("Back") ?? 0
+    let own = s.add_effect(1, catalog.EQUALISER, 0) ?? 0
+    let lost = s.add_effect(1, catalog.DELAY, 1) ?? 0
+    let other = s.add_effect(2, catalog.EQUALISER, 0) ?? 0
+    assert s.set_send(1, back, 1.0) && s.set_send(2, back, 0.5) && s.set_track_gain(2, 0.75)
+    let send = [t.sends[0].id for t in s.project().tracks if !t.sends.is_empty()]
+    let from = [GAIN, PAN_1, Control { track: 1, target: send[0], param: VOLUME }, Control { track: 1, target: own, param: 3 }]
+    let to = [GAIN_2, Control { track: 2, target: 0, param: PAN }, Control { track: 2, target: send[1], param: VOLUME }, Control { track: 2, target: other, param: 3 }]
+    for id in from { assert s.set_lane_points(id, curve([(5.0, 0.0), (7.0, 1.0)])) }
+    let left = Control { track: 1, target: lost, param: 3 }
+    let r = s.control_range(left) ?? ControlRange { min: 0.0, max: 0.0, whole: false }
+    assert s.set_lane_points(left, curve([(5.0, r.min), (7.0, r.max)]))
+    let had = points_of(s, left)
+    let base = [s.control_value(id) ?? 9.0 for id in to]
+    assert s.move_clips([a], 0.0, 1) && s.take_left_behind() && !s.take_left_behind()
+    for i in 0..to.len() {
+        assert level(s, to[i], 6.0) == 0.5
+        // Outside the clip the other track is as it was.
+        assert level(s, to[i], 20.0) == base[i] && level(s, to[i], 1.0) == base[i]
+    }
+    assert points_of(s, left) == had && s.undo() && s.lane(GAIN_2).is_none()
+    // Through the clipboard too.
+    let .Some(copy) = s.copy_selection([a]) else { assert false; return }
+    assert s.paste(copy, .Some(2), 12.0).0.len() == 1 && s.take_left_behind()
+    assert level(s, GAIN_2, 14.0) == 0.5 && level(s, GAIN_2, 6.0) == 0.75 && level(s, GAIN, 6.0) == 0.5
+}
+
+test "copies that need too many points are refused" {
+    let s = fixture()
+    let a = put_clip(mut s, 1, 0.0, 4.0)
+    assert s.set_lane_points(GAIN, [Point { beat: i.to_f64() / 8000.0, value: (i % 2).to_f64() } for i in 0..30000])
+    let had = points_of(s, GAIN)
+    assert s.repeat_clips([a], .Copies { count: 4 }).is_empty() && points_of(s, GAIN) == had && s.project().clips.len() == 1
+}
