@@ -1,0 +1,2 @@
+/// An instrument that plays a recording as a cloud of short grains.
+namespace granular

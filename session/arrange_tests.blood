@@ -1,0 +1,55 @@
+/// Tests for building a whole arrangement at once.
+namespace session
+
+priv fn with_sample() -> (Session, u32) {
+    let s = Session.new()
+    let id = s.begin_sample("a", 8000.0, 1, 16000) ?? 0
+    s.feed_sample(id, Vec.filled<f32>(16000, 0.5), [])
+    (s, id)
+}
+
+priv fn track(id: u32) -> Track { Track { id, name: "T", colour: 30, gain: 9.0, pan: 0.5, mute: true, solo: false } }
+
+// At 120 beats a minute, a second is two beats.
+priv fn clip(track: u32, sample: u32, start: f64, dur: f64) -> Clip {
+    Clip { id: 0, track, sample, name: "c", start, offset: 0.5, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.1 }
+}
+
+test "an arrangement replaces the project in one step and can be saved" {
+    let (s, id) = with_sample()
+    s.add_track("old")
+    assert s.arrange([track(7), track(3)], [clip(3, id, 4.0, 1.0), clip(7, id, 1.0, 1.0)])
+    let p = s.project()
+    assert p.tracks.len() == 2 && p.clips.len() == 2
+    assert p.tracks[0].gain == MAX_GAIN && p.tracks[0].colour == 30 % PALETTE_SIZE && p.tracks[0].mute
+    assert p.clips.view_of().any({ c => c.track == p.tracks[1].id && c.start == 4.0 })
+    let other = Session.new()
+    other.load(std.bytes.of_str(s.save()))?
+    assert s.undo()
+    assert s.project().tracks.len() == 1 && s.project().clips.is_empty()
+}
+
+test "clips are cut to their sample and to the clip after them" {
+    let (s, id) = with_sample()
+    assert s.arrange([track(1), track(2)], [clip(1, id, 1.0, 1.0), clip(1, id, 0.0, 1.0), clip(2, id, 0.0, 99.0)])
+    let durs = [(c.start, c.dur) for c in s.project().clips]
+    assert durs.len() == 3
+    assert durs[0] == (0.0, 0.5) && durs[1] == (1.0, 1.0) && durs[2] == (0.0, 1.5)
+}
+
+test "clips that cannot play are left out" {
+    let (s, id) = with_sample()
+    let half = s.begin_sample("half", 8000.0, 1, 8000) ?? 0
+    let nan = std.f64.NAN
+    let bad: Vec<Clip> = [clip(9, id, 0.0, 1.0), clip(1, 99, 0.0, 1.0), clip(1, half, 0.0, 0.4), clip(1, id, -1.0, 1.0), clip(1, id, nan, 1.0), clip(1, id, 0.0, nan), clip(1, id, 0.0, 0.0)]
+    assert s.arrange([track(1)], move bad)
+    assert s.project().clips.is_empty() && s.project().tracks.len() == 1
+}
+
+test "an arrangement beyond the limits changes nothing" {
+    let (s, id) = with_sample()
+    let before = s.revision()
+    assert !s.arrange([track(1)], [clip(1, id, i.to_f64(), 0.1) for i in 0..MAX_CLIPS + 1])
+    assert !s.arrange([track(i.to_u32()) for i in 0..MAX_TRACKS + 1], [])
+    assert s.revision() == before
+}

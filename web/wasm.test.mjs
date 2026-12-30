@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { needsConversion, planSender } from './audio.js'
 import { Engine } from './engine.js'
 import { savedSampleIds } from './store.js'
-import { CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, planSamples, planSeconds, pull } from './wasm.js'
+import { CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, planSamples, planSeconds, pull, warp } from './wasm.js'
 import { encodeWav, renderMix } from './wav.js'
 
 const RATE = 48000
@@ -146,6 +146,17 @@ test('a demo loop is stereo and audible', () => {
   assert.deepEqual([left.length, right.length], [205714, 205714])
   assert.ok(left.some((value) => Math.abs(value) > 0.05))
   assert.throws(() => demoLoop(x, 9, 112, RATE), /no demo loop/)
+})
+
+test('audio is stretched and transposed to its map', () => {
+  const x = instantiate(module)
+  const tone = Float32Array.from({ length: RATE }, (_, i) => Math.sin((i * 2 * Math.PI * 440) / RATE) / 2)
+  const [left, right] = warp(x, { map: [0, 0, 1, 0.8], semitones: 0 }, { rate: RATE, channels: [tone] })
+  assert.deepEqual([left.length, right.length], [38400, 38400])
+  let crossings = 0
+  for (let i = 9600; i < 28800; i++) if (left[i] < 0 && left[i + 1] >= 0) crossings++
+  assert(Math.abs(crossings - 440 * 0.4) <= 1)
+  assert.throws(() => warp(x, { map: [0, 0, 1, 90], semitones: 0 }, { rate: RATE, channels: [tone] }), /beyond/)
 })
 
 test('a whole plan paces the next read, keeping only the newest edit', () => {
