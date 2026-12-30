@@ -139,6 +139,7 @@ answer is JSON with the same number as `re`, and `error` in words if it failed. 
 {"event":"touch","plugin":1,"setting":5,"value":0.5}         a hand took hold of a knob, which stands there
 {"event":"release","plugin":1,"setting":5,"value":0.7}       it let go. Some plugins send neither of the two
 {"event":"changed","plugin":1,"latency":128}                 the plugin's delay changed
+{"event":"space","plugin":1,"shift":true}                    the user pressed the space bar there, but not to write; shift only if that was held
 {"event":"hidden","plugin":1}                                the user closed its window
 {"event":"gone","plugin":1}                                  its process ended without being asked to
 {"event":"sets","search":15,"files":[{"path","size","time"}],"done":false}    sets that were found, with the time of the last change in ms;

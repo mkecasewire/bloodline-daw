@@ -692,7 +692,8 @@ bool Plugin::show () {
 				height = size.getHeight ();
 				return true;
 			},
-			rescale
+			rescale,
+			[this] (bool shift) { send_event ("space", shift ? ",\"shift\":true" : ""); }
 		});
 		if (!window) return false;
 		view->setFrame (this);

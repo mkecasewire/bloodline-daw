@@ -8,7 +8,7 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 ## 30 December 2026
 
 - **See the sound in more plugins.** Windows of plugins whose analyser stood still now show what they hear. This needs the newest companion.
-  While its window is open, a plugin stays with the playhead, also right after you turned a knob.
+  On Windows, **Space** plays and pauses the song from a plugin's window too. While its window is open, a plugin stays with the playhead, also right after you turned a knob.
   Read more in [VST3 plugins](plugins.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
