@@ -353,6 +353,8 @@ pub enum Msg {
     /// The theme by its number in `app_appearance`, and the size of the interface in percent.
     UseTheme { theme: u32 }
     UseSize { percent: u32 }
+    /// The interface language code for `app_language` (0 English, 1 German, 2 Spanish).
+    UseLanguage { lang: u32 }
     /// Sends the sound to a device of the list, counted from 1; 0 is the computer's own choice.
     UseOutput { place: u32 }
     AllowOutputs

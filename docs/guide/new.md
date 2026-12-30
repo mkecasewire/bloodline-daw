@@ -10,12 +10,12 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Open songs with many plugins sooner.** Several plugins now open at the same time, and each track is heard with its plugins as soon as
   its own are ready. Windows of plugins also keep moving while the song plays, which needs the newest companion. Read more in
   [Plugins](plugins.md).
+- **Bloodline in German or Spanish.** In **Preferences**, **Appearance**, choose a language. For now it covers the bar at the top, the
+  preferences and parts of the menus, and nobody has checked the translations yet. [Preferences: Appearance](app)
+- **Launch Bloodline Companion App.** On Windows, this button at the top starts the companion that runs your VST3 plugins. If you don't
+  have it yet, click **Download…** on the page that opens and open the file once yourself. Read more in [Plugins](plugins.md).
 - **Bend automation lines.** Drag the round handle in the middle of a line for filter sweeps and fades that start slowly or end
   slowly. Bent lines of Ableton sets come along. [Go to the automation of the track](app) Read more in [Automation](automation.md).
-- **Get and start the companion from Bloodline.** In **Preferences**, **Plugins**, click **Download…** to get the newest one and open it
-  once yourself. From then on, **Start the companion** opens it. Read more in [Plugins](plugins.md).
-- **Launch Bloodline Companion App.** This button at the top starts the companion that runs your VST3 plugins. If you don't have it yet,
-  click **Download…** on the page that opens and open the file once yourself. Read more in [Plugins](plugins.md).
 - **See minutes and seconds.** Right-click the ruler and choose **Ruler: Time** or **Both**. Click the position at the top and type
   a time such as 2:14 or a bar to go there. Read more in [Tempo and time](time.md).
 - **Open and save DAWproject files.** Bring songs over from Bitwig Studio, Studio One or Cubase, or take yours there: choose

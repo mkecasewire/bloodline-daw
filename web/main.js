@@ -44,13 +44,14 @@ import { createAdvice } from './no-sound.js'
 import { openVideos } from './video-store.js'
 import { createOutput } from './output.js'
 import { outputDelay } from './output-time.js'
-import { COMPANION_PAGE, createPlugins, startCompanion } from './plugins.js'
+import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
 import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
 import { createAppearance } from './appearance.js'
 import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled.js'
 import { openSettings } from './settings.js'
+import { openLanguage } from './i18n.js'
 import { SOUNDS_FILE } from './sound-file.js'
 import { openStore, savedSampleIds, whyRefused } from './store.js'
 import { createSteps } from './steps.js'
@@ -104,6 +105,7 @@ const EFFECT = {
   preferences: 40,
   useTheme: 88,
   useSize: 89,
+  useLanguage: 231,
   allowOutputs: 41,
   useOutput: 42,
   keepStorage: 43,
@@ -214,6 +216,8 @@ const SHEET_NAMES = ['Bloodline song', 'Bloodline track', 'Bloodline clips']
 const surface = document.getElementById('surface')
 const settings = openSettings()
 const appearance = createAppearance({ settings, root: document.documentElement, media: (query) => matchMedia(query), onChange: sendAppearance })
+const language = openLanguage(settings)
+document.documentElement.lang = language.tag()
 const guide = document.getElementById('guide')
 const openGuide = createGuide(guide, surface, runCommand)
 const overlay = document.getElementById('drop')
@@ -960,6 +964,7 @@ try {
   // The host gives a control the keyboard only while the page's focus is inside the surface.
   if (document.activeElement === document.body) surface.focus({ preventScroll: true })
   if (matchMedia('(pointer: coarse)').matches) ui.exports.app_touch(ui.handle, 1)
+  ui.exports.app_system(ui.handle, detectSystem())
   sendAppearance()
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
   settle(output.refresh())
@@ -1342,6 +1347,13 @@ function perform(effect, argument) {
       return appearance.useTheme(argument)
     case EFFECT.useSize:
       return appearance.useSize(argument)
+    case EFFECT.useLanguage:
+      if (language.set(argument)) {
+        document.documentElement.lang = language.tag()
+        ui.exports.app_language(ui.handle, language.code())
+        ui.wake()
+      }
+      return
     case EFFECT.allowOutputs:
       return settle(output.allow())
     case EFFECT.useOutput:
@@ -3329,6 +3341,7 @@ folderPicker.addEventListener('change', () => {
 function sendAppearance() {
   if (!ui || appFailed) return
   ui.exports.app_appearance(ui.handle, ...appearance.now())
+  ui.exports.app_language(ui.handle, language.code())
   ui.wake()
 }
 

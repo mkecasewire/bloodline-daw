@@ -17,10 +17,10 @@ void allow_sets (bool on);
 void find_sets (const std::function<bool (const std::string&)>& give);
 
 /** Whether a folder is on a drive of this computer, as `D:\Packs`, or `D:` for a whole drive. */
-bool is_folder (const std::wstring& folder);
+bool is_folder (const std::string& folder);
 /** Lists the audio files in a folder and below by their names alone. `give` gets their paths from the folder on as JSON strings with
  *  commas between, often none, and ends this by returning false. False if the folder is not there. */
-bool list_samples (const std::wstring& folder, const std::function<bool (const std::string&)>& give);
+bool list_samples (const std::string& folder, const std::function<bool (const std::string&)>& give);
 /** Like `audio_size` and `audio_part` for a path from the folder on. After links are followed the file must still be in the folder. */
-bool sample_size (const std::wstring& folder, const std::string& path, uint64_t& size);
-bool sample_part (const std::wstring& folder, const std::string& path, uint64_t at, Bytes& part);
+bool sample_size (const std::string& folder, const std::string& path, uint64_t& size);
+bool sample_part (const std::string& folder, const std::string& path, uint64_t at, Bytes& part);
