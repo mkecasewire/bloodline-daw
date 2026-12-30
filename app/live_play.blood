@@ -44,10 +44,10 @@ priv fn chosen_track(m: Model) -> Option<u32> {
     .None
 }
 
-/// The track whose instrument is played by hand, 0 for none.
+/// The track whose instrument is played by hand, 0 for none. One in the companion would answer too late for that.
 pub fn Model.live_track(m: Model) -> u32 {
     if m.taking() && m.rec.keys is .Some(id) { return id }
-    if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.instrument.is_some() && t.frozen.is_none() { id } else { 0 }
+    if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.instrument is .Some(d) && d.kind != session.PLUGIN && t.frozen.is_none() { id } else { 0 }
 }
 
 /// Handles a message of the panel.
@@ -95,7 +95,7 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay) {
     let sounds = m.live_track()
     let text = if chosen is .Some(id) && m.song.track(id) is .Some(t) {
         if t.frozen.is_some() { "“${t.name}” is frozen." }
-        else if sounds == 0 { "“${t.name}” has no instrument." }
+        else if sounds == 0 { if t.instrument.is_some() { "VST3 instruments play notes only." } else { "“${t.name}” has no instrument." } }
         else if t.mute { "“${t.name}” is muted." }
         else { "Playing “${t.name}”" }
     } else { "Select a track to play its instrument." }

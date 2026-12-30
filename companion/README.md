@@ -1,6 +1,6 @@
 # Companion app
 
-A small Windows program that runs VST3 plugins for Bloodline. How it works, and why it is safe to run next to a browser, is
+A small Windows program that runs VST3 effects and instruments for Bloodline. How it works, and why it is safe to run next to a browser, is
 in [docs/design/companion.md](../docs/design/companion.md).
 
 ## Build

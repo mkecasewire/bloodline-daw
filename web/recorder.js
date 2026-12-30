@@ -287,8 +287,10 @@ export function findDelay(channels, rate) {
  * `context` is the running AudioContext; all times are in its `currentTime`. `onLevel(peaks)` hears the peak of each
  * channel about 30 times a second while an input is open. `onProblem(text, ended)` tells the user about problems; when
  * `ended` is true, the recording is over and `stop()` returns what there is. Methods that fail throw an Error to show.
+ * `listen(node)` connects the sound of an input that was opened to where `monitor` plays it. The recording never has
+ * anything done to it on the way there.
  */
-export function createRecorder({ context, onLevel, onProblem }) {
+export function createRecorder({ context, onLevel, onProblem, listen = (node) => node.connect(context.destination) }) {
   const rate = context.sampleRate
   let worklet = null
   // Identifies the last call of `open` or `close`; an older one that is still waiting for the user gives up.
@@ -336,6 +338,8 @@ export function createRecorder({ context, onLevel, onProblem }) {
           // Mono is mixed from both sides here, because browsers differ in how they do it.
           channelCount: { ideal: Math.max(2, Number(use) || 0) },
           sampleRate: { ideal: rate },
+          // The shortest delay the browser offers.
+          latency: { ideal: 0 },
           echoCancellation: false,
           noiseSuppression: false,
           autoGainControl: false,
@@ -371,14 +375,15 @@ export function createRecorder({ context, onLevel, onProblem }) {
       outputChannelCount: [1],
       processorOptions: { channels },
     })
-    const monitor = new GainNode(context, { gain: monitoring ? 1 : 0 })
+    const monitor = new GainNode(context, { gain: monitoring ? 1 : 0, channelCount: channels, channelCountMode: 'explicit' })
     const splitter = use >= 1 ? new ChannelSplitterNode(context, { numberOfOutputs: use }) : null
     if (splitter) source.connect(splitter)
     for (const target of [node, monitor]) {
       if (splitter) splitter.connect(target, use - 1)
       else source.connect(target)
-      target.connect(context.destination)
     }
+    node.connect(context.destination)
+    listen(monitor)
     const nodes = [source, node, monitor, ...(splitter ? [splitter] : [])]
     const opened = { track, node, monitor, nodes, channels }
     node.port.onmessage = ({ data }) => receive(opened, data)
@@ -604,7 +609,7 @@ export function createRecorder({ context, onLevel, onProblem }) {
     /** Whether sound is being recorded or waiting for its start time. */
     recording,
 
-    /** Plays the input through the speakers. Off at first: a microphone near speakers howls. */
+    /** Lets the input be heard, where `listen` sends it. Off at first: a microphone near speakers howls. */
     monitor(on) {
       monitoring = on
       if (!measuring) setMonitor(on)
