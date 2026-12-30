@@ -273,6 +273,7 @@ priv fn Model.follow_clips(mut m: Model) {
     n.roll.playhead = .Some(m.playhead())
     n.roll.marker = m.marker
     n.roll.playing = m.clock.playing
+    n.roll.curve.can_paste = m.autos.kept.is_some()
     n.roll.place_curve()
     m.notes = .Some(move n)
 }
@@ -301,6 +302,7 @@ priv fn Model.sync_cell(m: Model, mut n: NotesPanel) -> bool {
     n.roll.playhead = if on { .Some(p.progress * x.dur) } else { .None }
     n.roll.marker = n.marker
     n.roll.playing = on && m.clock.playing
+    n.roll.curve.can_paste = m.autos.kept.is_some()
     n.roll.place_curve()
     true
 }

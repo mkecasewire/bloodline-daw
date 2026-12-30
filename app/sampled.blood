@@ -192,6 +192,7 @@ pub fn Model.add_sampled(mut m: Model, ids: [u32], about: [f64]) -> bool {
     if words.len() == about_words { m.notice = "None of the recordings of ${x.name} were found."; return false }
     m.song.begin()
     let old = sampled_track(m)
+    let plain = if m.song.track(old ?? 0) is .Some(t) { unnamed(t.name) } else { false }
     let track = old ?? m.song.add_track(x.name) ?? 0
     let before: Option<session.Device> = if m.song.track(track) is .Some(t) { t.instrument.clone() } else { .None }
     let id = if track == 0 { 0 } else { m.song.set_sampled(track, words, samples) ?? 0 }
@@ -204,6 +205,7 @@ pub fn Model.add_sampled(mut m: Model, ids: [u32], about: [f64]) -> bool {
     if before is .Some(d) && d.kind == catalog.SAMPLED && sampled_name(m, d) == x.name {
         for i in [catalog.SAMPLED_TUNE, catalog.SAMPLED_RELEASE, catalog.SAMPLED_VELOCITY, catalog.SAMPLED_LEVEL] { let _ = m.song.set_device_param(id, i, d.params[i.to_u64()]) }
     }
+    if old is .Some(t) && plain { name_after(mut m, t, x.name) }
     m.song.commit()
     m.menu = .None
     m.notice = if missing == 0 { "" } else { "$missing ${if missing == 1 { "recording was" } else { "recordings were" }} not found. The keys that need them are silent." }

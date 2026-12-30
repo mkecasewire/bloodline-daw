@@ -126,10 +126,10 @@ priv fn same_kind(a: session.Device, b: session.Device) -> bool {
 priv fn own_motions(d: session.Device) -> Vec<session.Motion> { [x.clone() for x in d.motions if x.track == 0] }
 
 priv fn same_state(a: session.Device, b: session.Device) -> bool {
-    let x = if a.plugin is .Some(p) { p.state.clone() } else { "" }
-    let y = if b.plugin is .Some(p) { p.state.clone() } else { "" }
-    same_kind(a, b) && a.params == b.params && own_motions(a) == own_motions(b) && a.samples.len() == b.samples.len() && x == y
+    same_kind(a, b) && a.params == b.params && own_motions(a) == own_motions(b) && a.samples.len() == b.samples.len()
 }
+
+priv fn plugin_state(d: session.Device) -> str { if d.plugin is .Some(p) { p.state.clone() } else { "" } }
 
 fn SoundBook.audio(b: SoundBook, id: u32) -> Option<SoundAudio> {
     if b.samples.find_index({ x => x.id == id }) is .Some(i) { .Some(b.samples[i].clone()) } else { .None }
@@ -148,7 +148,7 @@ priv fn same_audio(a: SoundAudio, b: SoundAudio) -> bool {
 
 // Whether a device of the song has the settings and the recordings of a saved one.
 priv fn Model.holds(m: Model, d: session.Device, saved: session.Device) -> bool {
-    if !same_state(d, saved) { return false }
+    if !same_state(d, saved) || m.song.settings(plugin_state(d)) != plugin_state(saved) { return false }
     for i in 0..d.samples.len() {
         if (d.samples[i] == 0) != (saved.samples[i] == 0) { return false }
         if d.samples[i] == 0 { continue }
@@ -254,7 +254,7 @@ priv fn Model.take_devices(mut m: Model, from: [session.Device], chain: bool) ->
             samples.push(audio.id)
             m.own.book.samples.push(audio)
         }
-        out.push(session.Device { id: 0, kind: d.kind, on: d.on || !chain, params: d.params.clone(), samples, plugin: d.plugin.clone(), motions: own_motions(d) })
+        out.push(session.Device { id: 0, kind: d.kind, on: d.on || !chain, params: d.params.clone(), samples, plugin: m.song.whole_plugin(d), motions: own_motions(d) })
     }
     out
 }
@@ -734,7 +734,7 @@ priv fn same_sound(a: SoundBook, x: OwnSound, b: SoundBook, y: OwnSound) -> bool
     if x.name != y.name || x.chain != y.chain || x.devices.len() != y.devices.len() { return false }
     for i in 0..x.devices.len() {
         let (d, e) = (x.devices[i].clone(), y.devices[i].clone())
-        if d.on != e.on || !same_state(d, e) { return false }
+        if d.on != e.on || !same_state(d, e) || plugin_state(d) != plugin_state(e) { return false }
         for k in 0..d.samples.len() {
             if d.samples[k] == 0 && e.samples[k] == 0 { continue }
             let .Some(p) = a.audio(d.samples[k]) else { return false }

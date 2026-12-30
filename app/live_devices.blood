@@ -35,7 +35,7 @@ pub fn LiveDevices.key(x: LiveDevices, key: u32) -> u32 {
 }
 
 // A device being made from one of Live's.
-priv struct Draft {
+struct Draft {
     device: session.Device
     lanes: Vec<LiveLane> = []
     // Settings that the set has no value for, and those beyond our range.
@@ -239,6 +239,7 @@ priv fn add_instrument(mut out: LiveDevices, set: ableton.Set, strip: ableton.St
     if kit_of(strip, notes) is .Some(d) { return add_drums(mut out, set, strip, d, notes, ids) }
     if main_zone(strip, notes) is .Some(z) { return add_sampler(mut out, set, strip, z, found, notes, ids) }
     if found.is_none() && sounding(notes).is_empty() { return }
+    if found is .Some(d) && add_synth(mut out, d) { return }
     let kind = if found is .Some(d) { d.kind.clone() } else { "" }
     let name = strip.name.lower()
     let (device, choice) = if kind == "LoungeLizard" { (new_device(catalog.PIANO), 0u32) } else { (new_device(catalog.SYNTH), sound_for(name)) }
@@ -467,15 +468,22 @@ priv fn add_chain(mut out: LiveDevices, devices: [ableton.Device], on: bool, bpm
             continue
         }
         if d.kind.contains("GroupDevice") {
-            leave_automation(mut out, d, [])
+            // What macros move is in the settings already.
+            leave_automation(mut out, d, [p.name.clone() for p in d.params if p.name.starts_with("MacroControls.")])
             if d.chains.len() == 1 {
                 let c: view ableton.Chain = d.chains[0]
                 add_chain(mut out, c.devices, active && !(c.mute && d.kind == "InstrumentGroupDevice"), bpm, mut ours, mut over)
-                // Levels around an instrument are part of its zones already.
-                if d.kind == "AudioEffectGroupDevice" && (c.gain - 1.0).abs() > 0.001 {
-                    let level = level_draft(gain_db(c.gain))
-                    level.device.on = active
-                    add_draft(mut out, mut over, move level)
+                // Levels around a sampler are part of its zones already.
+                let sampled = find_instrument(c.devices) is .Some(x) && !is_live_synth(x.kind)
+                if d.kind == "AudioEffectGroupDevice" || (d.kind == "InstrumentGroupDevice" && !sampled) {
+                    let levels: Vec<Draft> = []
+                    let gain = ableton.Param { name: "Gain", value: c.gain, moves: c.volume.clone() }
+                    add_level(mut levels, ableton.Device { kind: d.kind.clone(), name: "", on: true, params: [move gain], chains: [] }, "Gain", true)
+                    for x in move levels {
+                        let level = x
+                        level.device.on = active
+                        add_draft(mut out, mut over, move level)
+                    }
                 }
             } else {
                 let inside: u64 = 0
@@ -1171,7 +1179,7 @@ priv fn is_linear(d: ableton.Device, names: str) -> bool {
 }
 
 // Takes one of our settings from Live's, with its automation.
-priv fn Draft.take(mut x: Draft, d: ableton.Device, index: u64, names: str, f: f64 -> f64) {
+fn Draft.take(mut x: Draft, d: ableton.Device, index: u64, names: str, f: f64 -> f64) {
     let ours = if catalog.param(x.device.kind, index.to_u32()) is .Some(p) { p.name.clone() } else { return }
     let .Some(p) = param_of(d, names) else {
         x.missing.push(ours)

@@ -133,7 +133,19 @@ Click in an [automation lane](automation.md) first.
 | Left or Right | Move the selected points one grid step. |
 | Up or Down | Raise or lower the selected points. Hold Shift for a finer step. |
 | Ctrl+A | Select all points of the lane. |
-| Delete or Backspace | Remove the selected points. |
+| Delete or Backspace | Remove the selected points or stretch of time. |
+| Shift+Left or Shift+Right | Select time, from the playhead or the selected point on. |
+
+With time or several points selected:
+
+| Keys | What happens |
+| --- | --- |
+| Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut or paste the stretch. Paste works in any lane. |
+| Ctrl+D | Duplicate the stretch right after itself. |
+| Alt+Up or Alt+Down | Make its ups and downs larger or smaller. |
+| F or B | Turn it upside down or backwards. |
+| 1, 2, 3, 4, 5 | Put in a ramp up, ramp down, sine, triangle or steps. |
+| Menu key or Shift+F10 | Open the menu with all of this and the length of a shape. |
 
 ## Launch loops
 

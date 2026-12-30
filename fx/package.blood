@@ -10,6 +10,7 @@ Package {
         Dep { name: "multiband", caps: [.Fs] },
         Dep { name: "vocoder", caps: [.Fs] },
         Dep { name: "dyneq", caps: [.Fs] },
+        Dep { name: "convolve", caps: [.Fs] },
         Dep { name: "audio", source: .Blood, caps: [.Fs] },
     ]
 }

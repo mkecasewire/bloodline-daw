@@ -53,6 +53,8 @@ function guidePage(folder, file, pages) {
       else if (strong) html += `<strong>${plain(strong)}</strong>`
       else if (code) html += `<code>${escape(code)}</code>`
       else if (pages.includes(href)) html += `<a href="#guide-${href.slice(0, -3)}">${plain(label)}</a>`
+      // Runs the command of this name in the app. tools/guide.test.mjs checks that there is one.
+      else if (href === 'app') html += `<button type="button" class="command">${plain(label)}</button>`
       else if (/^https?:\/\/[^<>"\\]+$/.test(href) && URL.canParse(href)) {
         html += `<a href="${escape(href)}" target="_blank" rel="noopener noreferrer">${plain(label)}</a>`
       } else invalid(href)
