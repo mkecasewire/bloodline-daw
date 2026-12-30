@@ -48,9 +48,13 @@ priv fn fm_levels(n: Note, values: Values, rate: f64, route: audio.FmAlgo) -> [f
     levels
 }
 
-priv fn fm_ratios(values: Values) -> [f32; 4] {
+priv fn fm_ratios(values: Values, bend: f64) -> [f32; 4] {
     let ratios: [f32; 4] = [0.0; 4]
     for k in 0..4u64 { ratios[k] = values.now(FM_OP + k.to_u32() * 6).to_f32() }
+    if bend != 0.0 {
+        let scale = std.f64.exp2(bend / 12.0).to_f32()
+        for r in mut ratios { r *= scale }
+    }
     ratios
 }
 
@@ -74,7 +78,7 @@ priv fn fm_start(mut f: Fm, slot: u64, n: Note, values: Values) {
     }
     let patch = audio.FmPatch {
         algo: route
-        ratios: fm_ratios(values)
+        ratios: fm_ratios(values, n.bend(values))
         levels: fm_levels(n, values, f.rate, route)
         feedback: values.target(FM_FEEDBACK).to_f32()
         envs
@@ -83,13 +87,18 @@ priv fn fm_start(mut f: Fm, slot: u64, n: Note, values: Values) {
     f.voices[slot].trigger_custom(patch, hz.to_f32(), 1.0, 0.0)
 }
 
-priv fn fm_tick(mut f: Fm, notes: Notes, values: Values) {
-    let ratios = fm_ratios(values)
+priv fn fm_tick(mut f: Fm, notes: Notes, mut values: Values) {
+    let shared = fm_ratios(values, 0.0)
+    let alone = !values.moves.is_empty()
     for k in 0..f.voices.len() {
         if !notes.slots[k].used { continue }
+        values.enter(FM, notes.slots[k].pitch, notes.ages[k])
+        let ratios = if alone { fm_ratios(values, 0.0) } else { shared }
         let levels = fm_levels(notes.slots[k], values, f.rate, f.voices[k].algo)
-        f.voices[k].set_ratios(ratios)
+        let bend = notes.slots[k].bend(values)
+        f.voices[k].set_ratios(if bend == 0.0 { ratios } else { fm_ratios(values, bend) })
         f.voices[k].set_op_levels(levels)
+        values.leave()
     }
 }
 

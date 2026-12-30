@@ -1,0 +1,130 @@
+/// Effects that change notes before the instrument. `notefx/` plays them.
+namespace catalog
+
+/// Plays the held keys one after the other.
+pub const NOTE_ARPEGGIATOR: u32 = 201
+/// Adds up to six notes to each.
+pub const NOTE_CHORD: u32 = 202
+/// Keeps notes in a scale.
+pub const NOTE_SCALE: u32 = 203
+/// Repeats notes, each time softer.
+pub const NOTE_ECHO: u32 = 204
+/// Changes how hard notes are played.
+pub const NOTE_VELOCITY: u32 = 205
+/// Gives all notes one length.
+pub const NOTE_LENGTH: u32 = 206
+/// Moves notes and drops those outside a range.
+pub const NOTE_PITCH: u32 = 207
+/// Moves notes by chance.
+pub const NOTE_RANDOM: u32 = 208
+/// Every kind of effect on notes.
+pub const NOTE_EFFECTS: [u32; 8] = [NOTE_ARPEGGIATOR, NOTE_CHORD, NOTE_SCALE, NOTE_ECHO, NOTE_VELOCITY, NOTE_LENGTH, NOTE_PITCH, NOTE_RANDOM]
+
+/// The scale's first note, C = 0.
+pub const SCALE_TONIC: u32 = 0
+/// Position in `notefx.SCALE_NAMES`, or `SCALE_OWN`.
+pub const SCALE_SCALE: u32 = 1
+/// 0 moves other keys to the nearest note of the scale (down when two are as near), 1 drops them.
+pub const SCALE_DROP: u32 = 2
+/// Moves the result, in semitones.
+pub const SCALE_TRANSPOSE: u32 = 3
+/// Keys below this one stay as they are.
+pub const SCALE_LOW: u32 = 4
+/// Keys above this one stay as they are.
+pub const SCALE_HIGH: u32 = 5
+/// First of twelve, for the tonic and the keys above it: 0 drops the key, any other number is one more than the semitones
+/// above the tonic that it plays. Used by `SCALE_OWN` only.
+pub const SCALE_MAP: u32 = 6
+/// The value of `SCALE_SCALE` for a map of one's own.
+pub const SCALE_OWN: u32 = 13
+
+priv const SCALE_PARAMS: [Param; 6] = [
+    Param { name: "Tonic", unit: "", min: 0.0, max: 11.0, default: 0.0, whole: true }
+    Param { name: "Scale", unit: "", min: 0.0, max: 13.0, default: 0.0, whole: true }
+    Param { name: "Drop other keys", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
+    Param { name: "Transpose", unit: "st", min: -36.0, max: 36.0, default: 0.0, whole: true }
+    Param { name: "Lowest key", unit: "key", min: 0.0, max: 127.0, default: 0.0, whole: true }
+    Param { name: "Highest key", unit: "key", min: 0.0, max: 127.0, default: 127.0, whole: true }
+]
+
+priv fn note_scale_param(index: u32) -> Option<Param> {
+    if index < SCALE_MAP { return .Some(SCALE_PARAMS[index.to_u64()].clone()) }
+    let key = index - SCALE_MAP
+    if key < 12 { .Some(choice("Key ${key + 1}", 13.0, key.to_f64() + 1.0)) } else { .None }
+}
+
+// The settings of the others. Their numbers have names in `notefx/`.
+priv const ARPEGGIATOR_PARAMS: [Param; 9] = [
+    Param { name: "Order", unit: "", min: 0.0, max: 8.0, default: 0.0, whole: true }
+    Param { name: "Octaves", unit: "", min: 1.0, max: 9.0, default: 1.0, whole: true }
+    Param { name: "Step", unit: "", min: 0.0, max: 5.0, default: 4.0, whole: true }
+    Param { name: "Feel", unit: "", min: 0.0, max: 2.0, default: 0.0, whole: true }
+    Param { name: "Length", unit: "", min: 0.05, max: 1.0, default: 0.5 }
+    Param { name: "Swing", unit: "", min: 0.0, max: 0.5, default: 0.0 }
+    Param { name: "Hold", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
+    Param { name: "Seed", unit: "", min: 0.0, max: 9999.0, default: 0.0, whole: true }
+    Param { name: "Octave size", unit: "st", min: -24.0, max: 24.0, default: 12.0, whole: true }
+]
+priv const ECHO_PARAMS: [Param; 4] = [
+    Param { name: "Step", unit: "", min: 0.0, max: 5.0, default: 3.0, whole: true }
+    Param { name: "Feel", unit: "", min: 0.0, max: 2.0, default: 0.0, whole: true }
+    Param { name: "Repeats", unit: "", min: 1.0, max: 8.0, default: 3.0, whole: true }
+    Param { name: "Fall", unit: "", min: 0.0, max: 1.0, default: 0.6 }
+]
+priv const VELOCITY_PARAMS: [Param; 11] = [
+    Param { name: "Curve", unit: "", min: -1.0, max: 1.0, default: 0.0 }
+    Param { name: "Fixed", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
+    Param { name: "Value", unit: "", min: 0.0, max: 1.0, default: 0.8 }
+    Param { name: "Random", unit: "", min: 0.0, max: 1.0, default: 0.0 }
+    Param { name: "Seed", unit: "", min: 0.0, max: 9999.0, default: 0.0, whole: true }
+    Param { name: "Softest in", unit: "", min: 0.0, max: 1.0, default: 0.0 }
+    Param { name: "Loudest in", unit: "", min: 0.0, max: 1.0, default: 1.0 }
+    Param { name: "Drop others", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
+    Param { name: "Softest out", unit: "", min: 0.0, max: 1.0, default: 0.0 }
+    Param { name: "Loudest out", unit: "", min: 0.0, max: 1.0, default: 1.0 }
+    Param { name: "Contrast", unit: "", min: -1.0, max: 1.0, default: 0.0 }
+]
+priv const LENGTH_PARAMS: [Param; 1] = [Param { name: "Length", unit: "beats", min: 0.03125, max: 16.0, default: 0.5 }]
+priv const PITCH_PARAMS: [Param; 3] = [
+    Param { name: "Transpose", unit: "st", min: -48.0, max: 48.0, default: 0.0, whole: true }
+    Param { name: "Lowest key", unit: "key", min: 0.0, max: 127.0, default: 0.0, whole: true }
+    Param { name: "Highest key", unit: "key", min: 0.0, max: 127.0, default: 127.0, whole: true }
+]
+priv const RANDOM_PARAMS: [Param; 6] = [
+    Param { name: "Chance", unit: "%", min: 0.0, max: 100.0, default: 50.0 }
+    Param { name: "Choices", unit: "", min: 1.0, max: 24.0, default: 1.0, whole: true }
+    Param { name: "Interval", unit: "st", min: 1.0, max: 24.0, default: 12.0, whole: true }
+    Param { name: "Moves", unit: "", min: 0.0, max: 2.0, default: 0.0, whole: true }
+    Param { name: "In turn", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
+    Param { name: "Seed", unit: "", min: 0.0, max: 9999.0, default: 0.0, whole: true }
+]
+
+priv fn at(table: [Param], index: u32) -> Option<Param> { if index.to_u64() < table.len { .Some(table[index.to_u64()].clone()) } else { .None } }
+
+priv fn chord_param(index: u32) -> Option<Param> {
+    if index < 6 { return .Some(Param { name: "Note ${index + 1}", unit: "st", min: -36.0, max: 36.0, default: [4.0f64, 7.0, 0.0, 0.0, 0.0, 0.0][index.to_u64()], whole: true }) }
+    if index == 6 { return .Some(choice("Follow scale", 1.0, 0.0)) }
+    if index == 7 { return .Some(choice("Tonic", 11.0, 0.0)) }
+    if index == 8 { return .Some(choice("Scale", 12.0, 0.0)) }
+    if index < 15 { .Some(Param { name: "Strength ${index - 8}", unit: "%", min: 1.0, max: 200.0, default: 100.0 }) } else { .None }
+}
+
+priv fn note_effect_param(kind: u32, index: u32) -> Option<Param> {
+    match kind {
+        NOTE_ARPEGGIATOR => at(ARPEGGIATOR_PARAMS, index)
+        NOTE_CHORD => chord_param(index)
+        NOTE_SCALE => note_scale_param(index)
+        NOTE_ECHO => at(ECHO_PARAMS, index)
+        NOTE_VELOCITY => at(VELOCITY_PARAMS, index)
+        NOTE_LENGTH => at(LENGTH_PARAMS, index)
+        NOTE_PITCH => at(PITCH_PARAMS, index)
+        NOTE_RANDOM => at(RANDOM_PARAMS, index)
+        _ => .None
+    }
+}
+
+/// Whether this changes notes, so that it belongs before the instrument.
+pub fn is_note_effect(kind: u32) -> bool {
+    for code in NOTE_EFFECTS { if code == kind { return true } }
+    false
+}

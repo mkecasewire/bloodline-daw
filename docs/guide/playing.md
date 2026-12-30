@@ -1,0 +1,133 @@
+# Play an instrument
+
+[First song and guide index](README.md) · [Writing notes](notes.md) · [Shortcuts](shortcuts.md)
+
+You can play along with the song or try a sound while playback is stopped.
+Your notes go through the selected track's instrument, effects and volume control.
+
+## Choose a track
+
+1. Click the piano button near the top right. On a narrow screen, open the project menu
+   and choose **Play an instrument**.
+2. Click a track name or one of its clips. The panel shows which track you're playing.
+3. If the track has no instrument, click **Choose one** and [pick a sound](instruments.md).
+   In an empty song, click **Add a synth** to make a track.
+
+Changing tracks ends the notes you're holding. You can leave the panel open as you
+work on the song.
+
+## Use the computer keyboard
+
+Click outside any text field. At first, **A** plays middle C (C4) at 80% loudness.
+The piano picture shows which keys are down. Clicking it doesn't play a note.
+
+| Keys | What they play |
+| --- | --- |
+| A S D F G H J | The white keys from C to B. |
+| K L semicolon apostrophe | C, D, E and F in the next octave. |
+| W E T Y U | The black keys above C, D, F, G and A. |
+| O P | The next two black keys. |
+| Z and X | Move down or up an octave. |
+| C and V | Play the next notes softer or louder. |
+
+The letters show the positions on a QWERTY keyboard. The same positions work on
+other layouts. For the drum machine, press **Z** twice from C4. Its pads use
+MIDI notes 36 to 51, starting at C2.
+
+While the panel is open, these keys play the instrument or change how you play.
+Use **Close**, **Esc** or the piano button to get the usual shortcuts back.
+
+## Use a MIDI keyboard
+
+Connect your keyboard. Open the piano panel and click **Use a MIDI keyboard**.
+Allow MIDI access if the browser asks. The panel lists the connected inputs.
+If your browser doesn't offer MIDI access, you can still use the computer keys.
+
+Once connected, the MIDI keyboard plays the selected track even with the panel
+closed. The sustain pedal holds notes until you lift it.
+Bloodline tries to reconnect when you reload if the browser still allows access.
+
+Use Chrome, Edge or Firefox for MIDI. Safari does not support it.
+
+## Bend a note or add vibrato
+
+Hold a note or a chord. Move the pitch wheel up or down to bend the live notes by up to two
+semitones. Return it to the centre to play in tune. Raise the modulation wheel for vibrato.
+At the top it moves the pitch half a semitone either way, five times a second.
+
+Both wheels affect the notes you play on the selected track, including the computer keys.
+Notes that are already in the song keep their own bends. If you play the same key as a written note, the most recent
+attack takes over until one lets go. On drums, the wheel changes the sound of the hit on
+that pad. It does not select another pad.
+
+Switching tracks or leaving the window resets both wheels. Unplugging a keyboard resets
+the wheels it controls. When you record, both wheels
+are kept with the notes. A clip that has them shows two thin curves over its notes: bend around
+the middle, vibrato from the bottom up. To take them out, right-click the clip and choose
+**Remove bends and modulation**. Draw or change them [under the notes](notes.md).
+
+The sustain pedal needs no curve: a recorded note is as long as you heard it.
+
+## Play a VST3 instrument
+
+Select a track with a VST3 instrument and play. The Bloodline Companion app must be running and connected. The
+sound comes about 15 to 20 ms later than that of a built-in instrument, and the first note a little later still. Each VST3
+effect on the track adds a little more.
+
+- Effects on the track work as usual, VST3 effects too. VST3 effects on a group, a return or the main track are
+  left out while you play, and come back when you start the song again.
+- The pitch and modulation wheels reach the instrument, both while you play and from the notes in the song. How far a bend goes
+  is set in the instrument itself: choose two semitones there to match the rest of Bloodline. What the modulation wheel does
+  is up to the instrument, and some ignore the wheels.
+- The sustain pedal holds the notes. The instrument itself doesn't see the pedal, so a piano doesn't add pedal noise or let
+  other strings ring along.
+
+## If you hear nothing
+
+Check the track name in the panel. Look for a missing or switched-off instrument,
+a muted track or another track playing solo. If some notes of a chord are missing, try fewer
+keys together. Many computer keyboards have a limit.
+
+If the sound comes late, use wired headphones or speakers. Bluetooth adds a delay that
+Bloodline can't remove. For a VST3 instrument, check that the companion is running.
+
+To keep what you play, [record it as notes](recording.md).
+
+## Stay in a scale
+
+Open **FX** on the track, press **+ Add** and choose **Notes: Scale**. Choose the **Tonic** and the **Scale**, and every wrong
+key plays the nearest right one: from your keyboard, from clips and from the launcher, also into a VST3 instrument.
+Clips keep the notes you wrote, so you can change or remove the scale at any time.
+
+- **Drop other keys** makes wrong keys silent instead.
+- **Transpose** moves everything that comes out.
+- **Lowest key** and **Highest key** limit it to a part of the keyboard. Other keys play as they are.
+- **Own notes**, the last scale in the list, lets you choose what each of the twelve keys plays.
+
+## Arpeggios, chords and other changes
+
+The same menu has more effects that change notes on their way to the instrument. They work one after the other, from
+top to bottom, and always before the effects on the sound.
+
+- **Arpeggiator** plays the keys you hold one by one, in time with the song. **Octaves** repeats the pattern higher.
+- **Chord** adds up to six notes to each key. With **Follow scale** they stay in the scale you choose.
+- **Note echo** repeats each note, softer every time.
+- **Velocity** makes notes softer, louder or all the same. **Softest out** and **Loudest out** set the range.
+- **Note length** gives every note the same length.
+- **Pitch** moves all notes and leaves out those beyond **Lowest key** and **Highest key**.
+- **Random** moves some notes by chance. **Chance** says how many.
+
+## When a device goes away
+
+Unplugged headphones, a Bluetooth break or a closed laptop do not harm the song. A line at the
+top of the page says what happened and goes away when all is well again.
+
+- After a short break the song goes on by itself. After half a minute or more, or when the
+  computer slept, it stops where it was. **Shift+Space** goes on from there.
+- A recording ends when its microphone or the sound is gone. Everything up to then is kept. The
+  microphone opens again when you plug it in.
+- Notes held on a MIDI keyboard end when it is unplugged. Plug it in again and play on.
+- When the Bloodline Companion app stops, tracks with plugins play what is ready. Start the app
+  again and Bloodline finds it by itself.
+
+If there is still no sound, click the page once and check the output in the preferences.

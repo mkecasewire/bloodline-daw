@@ -13,7 +13,7 @@ priv fn add(mut s: Session, name: str, kind: u32) -> Option<u32> {
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
 
-/// Copies a track with its clips and sends to just below it. The copy of a group holds copies of its members.
+/// Copies a track with its clips, cells, sends, devices and automation to just below it. The copy of a group holds copies of its members.
 /// The copy of a return has no sends to it.
 pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
     let .Some(top) = track_index(s.p, id) else { return .None }
@@ -21,6 +21,8 @@ pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
     let old = family(s.p, id)
     let new = [new_id(mut s.p) for _ in old]
     let last = top
+    let ids = [(t.id, t.id) for t in s.p.tracks if !has(old, t.id)]
+    for k in 0..old.len() { ids.push((old[k], new[k])) }
     let copies: Vec<Track> = []
     for i in top..s.p.tracks.len() {
         let .Some(k) = old.find_index({ x => x == s.p.tracks[i].id }) else { continue }
@@ -28,7 +30,9 @@ pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
         let t = s.p.tracks[i].clone()
         t.id = new[k]
         if old.find_index({ x => x == t.group }) is .Some(g) { t.group = new[g] }
-        for x in mut t.sends { x.id = new_id(mut s.p) }
+        for d in mut t.effects { if old.find_index({ x => x == d.key }) is .Some(g) { d.key = new[g] } }
+        rename_followed(mut t, ids)
+        renew_parts(mut s.p, mut t)
         copies.push(move t)
     }
     for t in move copies {
@@ -41,18 +45,20 @@ pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
     }
     for c in mut clips { c.id = new_id(mut s.p) }
     s.p.clips.append_move(move clips)
+    copy_columns(mut s.p, old, new)
     if finish(mut s, move before) { .Some(new[0]) } else { .None }
 }
 
-/// Deletes a track with its clips, a group with its members, or a return with every send to it.
+/// Deletes a track with its clips and cells, a group with its members, or a return with every send to it.
 /// False while the track, or one inside the group, is being recorded.
 pub fn Session.delete_track(mut s: Session, id: u32) -> bool {
     if track_index(s.p, id).is_none() { return false }
     let gone = family(s.p, id)
-    if s.recording() is .Some(armed) && has(gone, armed) { return false }
+    if s.take is .Some(t) && gone.view_of().any({ x => t.covers(x) }) { return false }
     let before = s.p.clone()
     s.p.tracks.retain { t => !has(gone, t.id) }
     s.p.clips.retain { c => !has(gone, c.track) }
+    s.p.cells.retain { c => !has(gone, c.track) }
     for t in mut s.p.tracks { t.sends.retain { x => x.to != id } }
     finish(mut s, move before)
 }

@@ -74,6 +74,7 @@ struct Note {
     held: bool = false
     /// Stolen or silenced: on the way out in a straight line.
     fading: bool = false
+    live: bool = false
     pitch: u32 = 0
     velocity: f64 = 0.0
     order: u64 = 0
@@ -83,6 +84,9 @@ struct Note {
     gain: f64 = 0.0
     gain_step: f64 = 0.0
 }
+
+// A key can have a written and a live holder. The latest attack decides whose wheels it follows.
+fn Note.bend(n: Note, values: Values) -> f64 { if n.live { values.wheels.offset } else { values.written.offset } }
 
 /// The next value of everything that shapes the note's level, except `gain`. Frees the note at its end.
 @inline
@@ -104,13 +108,15 @@ fn Note.step(mut n: Note, r: Rates, sustain: f64, fade_step: f64) -> f64 {
 /// while the new one already plays.
 struct Notes {
     slots: Vec<Note>
+    /// Ticks since the note of each slot started.
+    ages: Vec<u64>
     voices: u64
     fade_step: f64
     next: u64 = 0
 }
 
 fn Notes.new(voices: u64, rate: f64) -> Notes {
-    Notes { slots: Vec.filled(voices * 2, Note {}), voices, fade_step: 1.0 / (FADE_S * rate) }
+    Notes { slots: Vec.filled(voices * 2, Note {}), ages: Vec.filled(voices * 2, 0), voices, fade_step: 1.0 / (FADE_S * rate) }
 }
 
 fn Notes.active(n: Notes) -> bool { n.slots.any({ s => s.used }) }
@@ -139,6 +145,7 @@ fn Notes.start(mut n: Notes, pitch: u32, velocity: f64) -> Option<u64> {
     }
     let .Some(slot) = free else { return .None }
     n.next += 1
+    n.ages[slot] = 0
     n.slots[slot] = Note { used: true, held: true, pitch, velocity, order: n.next }
     .Some(slot)
 }
@@ -164,7 +171,7 @@ priv fn Notes.weakest(n: Notes) -> u64 {
     best
 }
 
-priv fn Note.fade_out(mut n: Note) {
+fn Note.fade_out(mut n: Note) {
     n.held = false
     n.fading = true
 }
@@ -191,10 +198,19 @@ fn Note.target_gain(n: Note, sensitivity: f64, level: f64) -> f64 {
 }
 
 /// Aims every note's gain at the end of the tick that begins now.
-fn Notes.tick(mut n: Notes, sensitivity: f64, level: f64, steps: f64) {
-    for s in mut n.slots {
+priv fn aim_gains(mut n: Notes, mut values: Values, kind: u32, steps: f64) {
+    let now = loudness_of(kind, values)
+    let alone = !values.moves.is_empty()
+    for k in 0..n.slots.len() {
+        let s = n.slots[k]
         if !s.used { continue }
+        if alone {
+            values.enter(kind, s.pitch, n.ages[k])
+            now = loudness_of(kind, values)
+            values.leave()
+        }
         s.gain += s.gain_step * steps
-        s.gain_step = (s.target_gain(sensitivity, level) - s.gain) / steps
+        s.gain_step = (s.target_gain(now.0, now.1) - s.gain) / steps
+        n.slots[k] = s
     }
 }

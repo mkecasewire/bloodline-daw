@@ -74,6 +74,14 @@ test('the same seed gives the same audio and another seed does not', () => {
   }
 })
 
+test('a variation changes each part, and 0 is the first version', () => {
+  for (const part of PARTS) {
+    const [first, same, other] = [{}, { variation: 0 }, { variation: 9 }].map((more) => make({ part, seed: 7, bars: 2, ...more }).channels)
+    assert.deepEqual(first, same)
+    assert.notDeepEqual(first, other)
+  }
+})
+
 test('the length is that of the bars, to the frame', () => {
   for (const rate of [44100, 48000]) {
     for (const bpm of [90, 123.45, 174]) {
@@ -111,7 +119,7 @@ test('notes play with a list of settings, and a key pressed again starts over', 
 test('bad input is refused', () => {
   const bad = [
     { part: 'flute' }, { mode: 'lydian' }, { style: 13 }, { tonic: 12 }, { bars: 0 }, { bars: 17 }, { bars: 1.5 },
-    { density: 101 }, { complexity: 101 }, { seed: -1 }, { seed: NaN }, { bpm: 0 }, { bpm: 401 }, { bpm: NaN },
+    { density: 101 }, { complexity: 101 }, { seed: -1 }, { seed: NaN }, { variation: 0.5 }, { bpm: 0 }, { bpm: 401 }, { bpm: NaN },
     { rate: 0 }, { rate: 1e9 }, { rate: NaN }, { bars: 16, bpm: 20, rate: 192000 },
   ]
   const note = { start: 0, length: 1, pitch: 60, velocity: 1 }

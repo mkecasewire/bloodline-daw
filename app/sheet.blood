@@ -1,0 +1,34 @@
+/// Sheet music: turns notes of the project into MusicXML for the host to save.
+namespace app;
+
+// Request to the host; see docs/architecture.md.
+priv const SAVE_SHEET: u32 = 168
+
+/// Makes a MusicXML file of notes as they are placed and heard, and asks the host to save it. Selected clips shift by
+/// whole bars from bar 1; tracks and songs keep their place. The status bar says what was simplified or left out, or
+/// why there is no file.
+pub fn Model.export_sheet(mut m: Model, scope: MidiScope) {
+    let song = m.midi_song(scope, true)
+    if song.tracks.is_empty() { m.notice = "There are no notes to export."; return }
+    let built = match score.build(song, score.Options { title: m.song.project().name.clone() }) {
+        .Ok(s) => move s
+        .Err(e) => { m.notice = "The sheet music was not made. ${score.Error.reason(e)}"; return }
+    }
+    let lines = built.report.lines()
+    m.notice = if lines.is_empty() { "Saved sheet music." } else { "Saved sheet music. ${std.text.join(lines, " ")}" }
+    m.sheet_file = score.musicxml(built)
+    m.ask(SAVE_SHEET, match scope { .Song => 0.0, .Track { .. } => 1.0, .Clips => 2.0 })
+}
+
+/// Writes the MusicXML file made last if `out` is long enough; returns the bytes it needs, 0 before the first.
+@export("app_sheet_file")
+pub fn app_sheet_file(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let need = s.model.sheet_file.len()
+    if need > std.u32.MAX.to_u64() { return 0 }
+    if out.len() >= need {
+        for i in 0..need { out[i] = s.model.sheet_file.byte(i) }
+    }
+    need.to_u32()
+}

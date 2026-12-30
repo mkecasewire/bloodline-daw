@@ -24,7 +24,7 @@ test "a saved project loads back the same" {
     s.load(std.bytes.of_str(text))?
     assert s.save() == text
     assert s.revision() != rev && !s.can_undo()
-    assert s.project().name == "My \"song\" é" && s.project().bpm == 97.3
+    assert s.project().name == "My \"song\" é" && s.project().bpm.start() == 97.3
     // The half-fed sample is not saved; new ids carry on after the loaded ones.
     assert s.samples().len == 1 && s.samples()[0].bpm == 87.5
     assert s.begin_sample("x", 8000.0, 1, 8000) == .Some(2)
@@ -80,9 +80,9 @@ test "damaged projects are refused and change nothing" {
     let good = saved_song()
     // Each row replaces one piece of a good file.
     let cases: Vec<(str, str, str)> = [
-        ("\"version\":2", "\"version\":3", "made by a different version of Bloodline"),
-        ("\"version\":2", "\"version\":0", "made by a different version of Bloodline"),
-        ("\"version\":2", "\"version\":\"1\"", "not a Bloodline project"),
+        ("\"version\":25", "\"version\":26", "made by a different version of Bloodline"),
+        ("\"version\":25", "\"version\":0", "made by a different version of Bloodline"),
+        ("\"version\":25", "\"version\":\"1\"", "not a Bloodline project"),
         ("\"bpm\":97.3", "\"bpm\":19.9", "invalid tempo"),
         ("\"beats_per_bar\":4", "\"beats_per_bar\":0", "invalid beats per bar"),
         ("\"loop_end\":16.0", "\"loop_end\":0.1", "invalid loop"),
@@ -91,7 +91,7 @@ test "damaged projects are refused and change nothing" {
         ("My \\\"song\\\" é", "", "invalid project name"),
         ("\"next_id\":3", "\"next_id\":2", "invalid id"),
         ("\"next_id\":3", "\"next_id\":4294967295", "invalid id"),
-        ("\"id\":2", "\"id\":1", "two tracks, clips or sends share an id"),
+        ("\"id\":2", "\"id\":1", "two tracks, clips, sends or devices share an id"),
         ("\"id\":2", "\"id\":0", "invalid id"),
         ("\"colour\":0", "\"colour\":12", "invalid track"),
         ("\"pan\":0.0", "\"pan\":1.5", "invalid track"),

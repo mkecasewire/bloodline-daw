@@ -6,8 +6,15 @@ Package {
     deps: [
         Dep { name: "audio", source: .Blood, caps: [.Fs] },
         Dep { name: "stretch", caps: [.Fs] },
-        Dep { name: "catalog", caps: [] },
+        Dep { name: "meter", caps: [.Fs] },
+        Dep { name: "catalog", caps: [] }, Dep { name: "multisample", caps: [] },
         Dep { name: "fx", caps: [.Fs] },
+        Dep { name: "synth", caps: [.Fs] },
+        Dep { name: "launch", caps: [] },
+        Dep { name: "notefx", caps: [] },
+        Dep { name: "flac_stream", caps: [] },
+        Dep { name: "convert", caps: [.Fs] },
+        Dep { name: "sounds", caps: [.Fs] },
     ]
     ffi: Ffi { symbols: ["bl_*"] }
 }
