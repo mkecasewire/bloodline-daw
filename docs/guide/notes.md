@@ -106,6 +106,25 @@ selected, only those change.
 Notes that would lie outside the clip or the keyboard are left out, and the panel says how many.
 **Vary a little** uses the same chances for the same **Seed**; change it for another version.
 
+## Let notes play by chance
+
+1. Click **Velocity** at the left of the strip under the notes and choose **Chance**.
+2. Drag a column down. At 50% the note plays in about half the rounds. You can also type the value on the left.
+   In the grid such a note is only filled as high as its chance.
+3. For a strength that varies, choose **Velocity range** and drag from a note's velocity to where it may go.
+   Each round takes one in between.
+4. For a hi-hat that changes, choose **Chance** again, select a few notes and click **Play only one**. Exactly one
+   of them plays in each round, the likelier ones more often. They get a small mark in the grid. Click the button
+   again to part them.
+
+The notes are thrown again each time the loop goes round, in every copy of the clip, and each time a clip in the
+launcher starts over. From the start, a song always plays the same, and an export sounds like the first time through. If
+you don't like what came, click **New throw** beside the strip.
+
+On a track with effects on notes or a VST3 instrument, every round of the loop plays the same notes. **Change notes…**
+turns notes into ones that always play if you choose an effect such as **Arpeggiator**. MIDI files and sheet music get the notes with a
+chance above 50% and the likeliest of each group.
+
 ## Copy between clips
 
 1. Select notes and press **Ctrl+C** to copy or **Ctrl+X** to cut.

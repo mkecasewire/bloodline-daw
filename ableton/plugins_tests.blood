@@ -57,14 +57,14 @@ test "bad settings keep the plug-in and do not contaminate the next device" {
     let devices = s.tracks[0].strip.devices
     for i in 0..3 {
         let .Some(p) = devices[i].plugin else { assert false; return }
-        assert p.damaged && p.state.is_empty() && !p.id.is_empty()
+        assert p.damaged && !p.large && p.state.is_empty() && !p.id.is_empty()
     }
     let .Some(p) = devices[3].plugin else { assert false; return }
     assert !p.damaged && p.state == "q80="
 }
 
 test "a large buffer and the total across instances both have a limit" {
-    let full = "00".repeat(3 * 1024 * 1024)
+    let full = "00".repeat(30 * 1024 * 1024)
     let large = plugin_device(vst2_info("${full}FF"), "")
     let exact = plugin_device(vst3_info(full), "")
     let extra = plugin_device(vst2_info("FF"), "")
@@ -72,8 +72,8 @@ test "a large buffer and the total across instances both have a limit" {
     let devices = s.tracks[0].strip.devices
     for i in [0u64, 2] {
         let .Some(p) = devices[i].plugin else { assert false; return }
-        assert p.damaged && p.state.is_empty()
+        assert p.damaged && p.large && p.state.is_empty()
     }
     let .Some(p) = devices[1].plugin else { assert false; return }
-    assert !p.damaged && p.state.len() == 4194304
+    assert !p.damaged && p.state.len() == 41943040
 }

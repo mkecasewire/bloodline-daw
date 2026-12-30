@@ -2,9 +2,9 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 26
+priv const VERSION: u64 = 31
 /// Largest project file, in bytes.
-pub const MAX_FILE: u64 = 67108864
+pub const MAX_FILE: u64 = 117440512
 // Slack for rounding when checking clip lengths, sample bounds and fades.
 priv const SLACK_S: f64 = 0.000001
 // Saved track, clip, send, device and sample ids stay below this; a saved `next_id` above it is reset on load.
@@ -64,7 +64,7 @@ priv fn encoded(s: Session, p: Project) -> str {
         peaks: std.enc.base64_str(x.levels[0], .Standard)
     } for x in s.samples if x.complete()]
     let renders = [x for x in s.stretches if x.frames > 0]
-    std.json.encode(Saved { version: VERSION, notes: save_lists(s), renders, project: p.clone(), samples, notepad: s.notepad.clone() })
+    std.json.encode(Saved { version: VERSION, notes: save_lists(s), renders, project: with_texts(s, p), samples, notepad: s.notepad.clone() })
 }
 
 /// Replaces everything with a saved project and forgets the undo history. On failure nothing changes.
@@ -245,7 +245,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_effects(p.main_effects, samples, false)?
     for d in all_devices(p) { check(d.key == 0 || track_index(p, d.key).is_some(), "an effect follows a missing track")? }
     check(keys_fit(p), "a track follows itself")?
-    check(plugin_text(p) <= MAX_PLUGIN_TEXT, "the plugins have too many settings")?
+    check(plugin_text([], p) <= MAX_PLUGIN_TEXT, "the plugins have too many settings")?
     for c in p.clips {
         let .Some(kind) = kind_of(p, c.track) else { fail LoadError { reason: "a clip is on a missing track" } }
         check(kind == TRACK, "a clip is on a group or return")?

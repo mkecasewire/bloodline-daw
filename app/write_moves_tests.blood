@@ -1,13 +1,13 @@
 namespace app;
 
 // Starts the song at a beat with Write on.
-priv fn Rig.write_from(mut r: Rig, beat: f64) {
+fn Rig.write_from(mut r: Rig, beat: f64) {
     if !r.m.moves.on { r.press_button("Write") }
     r.m.place(session.beats_to_seconds(beat, r.m.bpm()), true)
     r.send(0, 0, 0.0, 0.0)
 }
 
-priv fn Rig.halt(mut r: Rig) {
+fn Rig.halt(mut r: Rig) {
     r.m.place(r.m.position(), false)
     r.redraw()
 }
