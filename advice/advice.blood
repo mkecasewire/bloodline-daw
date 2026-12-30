@@ -1,0 +1,257 @@
+/// Offline checks for a post-fader track or the mix. No project state is read or changed.
+namespace advice
+
+/// A track expected to sound, or the main output with a target in LUFS.
+@derive(Copy, Eq, Show)
+pub enum Source { Track { id: u32 }, Mix { target: f32 } }
+
+/// What was measured. Masking identifies the second track.
+@derive(Copy, Eq, Show)
+pub enum Kind { Clipping, TruePeak, Masking { other: u32 }, MonoBass, Offset, Hum, Noise, Unheard, Click, Loudness }
+
+/// Where to listen. Time is in seconds from frame zero. No frequency means broadband.
+@derive(Copy, Eq, Show)
+pub struct Finding {
+    pub source: Source
+    pub kind: Kind
+    pub at: f64
+    pub hz: Option<f32>
+    pub value: f32
+}
+
+/// Unit for the measured value in a finding.
+pub fn Kind.unit(k: Kind) -> str {
+    match k {
+        .Clipping | .Click | .Offset => "full scale"
+        .TruePeak => "dBTP"
+        .Masking { .. } | .MonoBass => "dB"
+        .Hum | .Noise | .Unheard => "dBFS"
+        .Loudness => "LUFS"
+    }
+}
+
+/// A suggestion to audition, never an automatic edit.
+pub fn Kind.action(k: Kind) -> str {
+    match k {
+        .Clipping => "Lower the level before the clipping stage."
+        .TruePeak => "Lower the output gain to leave more headroom."
+        .Masking { .. } => "Try a small EQ cut on one track in this band."
+        .MonoBass => "Try reversing the polarity of one channel and listen in mono."
+        .Offset => "Try a DC blocker."
+        .Hum => "Try a narrow notch at this frequency."
+        .Noise => "Listen to the gap and try fading it to silence."
+        .Unheard => "Check this track's mute and routing."
+        .Click => "Try a short fade at the clip edge."
+        .Loudness => "Compare the mix with the target and adjust the main level."
+    }
+}
+
+/// Findings and a compact history for comparing two time-aligned tracks.
+pub struct Report {
+    pub findings: Vec<Finding>
+    priv source: Source
+    priv rate: f32
+    priv bands: Vec<Band>
+}
+
+priv fn finding(source: Source, kind: Kind, at: f64, value: f64, hz: Option<f32>) -> Finding {
+    Finding { source, kind, at, hz, value: value.to_f32() }
+}
+
+// A candidate must persist for three consecutive half seconds. Report once per stream.
+@derive(Copy)
+priv struct Run {
+    n: u64 = 0
+    last: f64 = 0.0
+    reported: bool = false
+}
+
+priv fn Run.accept(mut run: Run, ok: bool, value: f64, tolerance: f64) -> bool {
+    if !ok || (run.last - value).abs() > tolerance { run.n = 0 }
+    run.last = value
+    if !ok || run.reported { return false }
+    run.n += 1
+    if run.n < 3 { return false }
+    run.reported = true
+    true
+}
+
+@derive(Copy)
+priv struct Edge {
+    flat: u64 = 0
+    previous: f64 = 0.0
+    slope: f64 = 0.0
+    pending: bool = false
+    largest: f64 = 0.0
+    frame: u64 = 0
+}
+
+// The first difference at a known cut must stand out from both neighbours.
+// Carry a candidate across calls until its right neighbour arrives.
+priv fn Edge.observe(mut e: Edge, x: f64, cut: bool, i: u64) {
+    let step = (x - e.previous).abs()
+    if e.pending && e.slope > 5.0 * step && e.slope > e.largest {
+        e.largest = e.slope
+        e.frame = i - 1
+    }
+    // Three identical samples at the PCM rail include 32767/32768 in 16-bit files.
+    e.flat = if x.abs() >= 0.9999 && x == e.previous { e.flat + 1 } else { 0 }
+    e.pending = cut && step > 0.1 && step > 5.0 * e.slope
+    e.slope = step
+    e.previous = x
+}
+
+/// One analysis pass. Holds one half second of stereo audio regardless of the input block size.
+pub struct Scan {
+    priv report: Report
+    priv meter: meter.Meter
+    priv edges: Vec<u64>
+    priv next_edge: u64 = 0
+    priv frames: u64 = 0
+    priv half: u64
+    priv left: Vec<f32> = []
+    priv right: Vec<f32> = []
+    priv l: Edge = Edge {}
+    priv r: Edge = Edge {}
+    priv peak: f64 = 0.0
+    priv peak_frame: u64 = 0
+    priv rail: Option<Finding> = .None
+    priv true_peak: f32 = meter.FLOOR_DB
+    priv true_frame: u64 = 0
+    priv offset: Run = Run {}
+    priv bass: Run = Run {}
+    priv hum50: Run = Run {}
+    priv hum60: Run = Run {}
+    priv noise: Run = Run {}
+    priv floor: Option<Finding> = .None
+    priv loudest: f64 = -120.0
+}
+
+/// Provide the sorted frame numbers of actual clip boundaries. The first sample after a cut is the edge.
+pub fn Scan.new(rate: f32, source: Source, edges: [u64]) -> Option<Scan> {
+    if source is .Mix { target } && !(target >= -70.0 && target <= 0.0) { return .None }
+    for i in 1..edges.len() { if edges[i] <= edges[i - 1] { return .None } }
+    let .Some(m) = move meter.Meter.new(rate) else { return .None }
+    .Some(Scan {
+        report: Report { source, rate, findings: [], bands: [] }
+        meter: move m
+        edges: edges.to_vec()
+        half: std.f64.round(rate.to_f64() / 2.0).to_u64()
+    })
+}
+
+/// Feed consecutive frames from the beginning of the song. Reject a bad block without consuming any of it.
+pub fn Scan.feed(mut s: Scan, left: [f32], right: [f32]) -> bool {
+    if left.len() != right.len() || left.any({ x => !x.is_finite() }) || right.any({ x => !x.is_finite() }) {
+        return false
+    }
+    for i in 0..left.len() {
+        let l = left[i].to_f64()
+        let r = right[i].to_f64()
+        let cut = s.next_edge < s.edges.len() && s.edges[s.next_edge] == s.frames
+        if cut { s.next_edge += 1 }
+        s.l.observe(l, cut, s.frames)
+        s.r.observe(r, cut, s.frames)
+        if s.rail.is_none() && (s.l.flat == 2 || s.r.flat == 2) {
+            let level = if s.l.flat == 2 { l.abs() } else { r.abs() }
+            s.rail = .Some(finding(s.report.source, .Clipping, s.seconds(s.frames - 2), level, .None))
+        }
+        let peak = std.f64.max(l.abs(), r.abs())
+        if peak > s.peak { s.peak = peak; s.peak_frame = s.frames }
+        s.left.push(left[i])
+        s.right.push(right[i])
+        s.frames += 1
+        if s.left.len() == s.half { s.window() }
+    }
+    true
+}
+
+// Feed the meter at fixed 10 ms intervals so a new held peak has a useful,
+// block-independent seek position. The last interval may be shorter.
+priv fn Scan.window(mut s: Scan) {
+    let step = std.f64.round(s.report.rate.to_f64() * 0.01).to_u64()
+    let i: u64 = 0
+    while i < s.left.len() {
+        let end = std.num.min(i + step, s.left.len())
+        let _ = s.meter.feed(s.left[i..end], s.right[i..end])
+        let peak = s.meter.read().true_peak_dbtp
+        if peak > s.true_peak {
+            s.true_peak = peak
+            s.true_frame = std.u64.saturating_sub(s.frames - s.left.len() + i, 6)
+        }
+        i = end
+    }
+    if s.left.len() == s.half { s.inspect() }
+    s.left.clear()
+    s.right.clear()
+}
+
+priv fn Scan.seconds(s: Scan, frame: u64) -> f64 { frame.to_f64() / s.report.rate.to_f64() }
+
+/// Finish even a short final block. Only the main output is compared to a loudness target.
+pub fn Scan.finish(move s: Scan) -> Report {
+    if s.frames == 0 { return move s.report }
+    if !s.left.is_empty() { s.window() }
+    let source = s.report.source
+    let loudness = s.meter.read().integrated_lufs
+    // Complete the meter's 12-tap interpolation without including padding in loudness.
+    let zeros: [f32; 12] = [0.0; 12]
+    let _ = s.meter.feed(zeros, zeros)
+    let peak = s.meter.read().true_peak_dbtp
+    if peak > s.true_peak { s.true_frame = std.u64.saturating_sub(s.frames, 12) }
+    if s.peak > 1.0 {
+        s.report.findings.push(finding(source, .Clipping, s.seconds(s.peak_frame), s.peak, .None))
+    } else if s.rail is .Some(f) { s.report.findings.push(f) }
+    if peak > -1.0 {
+        s.report.findings.push(finding(source, .TruePeak, s.seconds(s.true_frame), peak.to_f64(), .None))
+    }
+    // Beyond the render is silence. Include a final clip end only if the caller marked it.
+    let end = s.next_edge < s.edges.len() && s.edges[s.next_edge] == s.frames
+    for i in 0..2u64 {
+        s.l.observe(0.0, end && i == 0, s.frames + i)
+        s.r.observe(0.0, end && i == 0, s.frames + i)
+    }
+    let edge = if s.l.largest >= s.r.largest { s.l } else { s.r }
+    if edge.largest > 0.0 {
+        s.report.findings.push(finding(source, .Click, s.seconds(edge.frame), edge.largest, .None))
+    }
+    if s.floor is .Some(f) && s.loudest >= f.value.to_f64() + 20.0 { s.report.findings.push(f) }
+    if source is .Track { .. } && db(s.peak * s.peak) < -90.0 {
+        s.report.findings.push(finding(source, .Unheard, 0.0, db(s.peak * s.peak), .None))
+    }
+    if source is .Mix { target } && loudness > meter.FLOOR_DB && (loudness - target).abs() > 4.0 {
+        s.report.findings.push(finding(source, .Loudness, 0.0, loudness.to_f64(), .None))
+    }
+    move s.report
+}
+
+priv fn Scan.inspect(mut s: Scan) {
+    let source = s.report.source
+    let rate = s.report.rate.to_f64()
+    let stats = statistics(s.left, s.right, rate)
+    let reading = s.meter.read()
+    if source is .Track { .. } { s.report.bands.push(dominant(reading, stats)) }
+    let at = s.seconds(std.u64.saturating_sub(s.frames, 3 * s.half))
+    let level = db(0.5 * (stats.left + stats.right))
+    s.loudest = std.f64.max(s.loudest, level)
+    if s.offset.accept(stats.offset.abs() >= 0.01, stats.offset, 0.005) {
+        s.report.findings.push(finding(source, .Offset, at, stats.offset, .Some(0.0)))
+    }
+    let bass = db(stats.bass)
+    if s.bass.accept(bass >= -36.0 && bass >= level - 10.0 && stats.loss < -12.0, 0.0, 0.0) {
+        let best: u64 = 0
+        for i in 1..10u64 { if reading.spectrum[i] > reading.spectrum[best] { best = i } }
+        s.report.findings.push(finding(source, .MonoBass, at, stats.loss, .Some(meter.spectrum_band_hz(best))))
+    }
+    let hum50 = hum_level(s.left, s.right, rate, 50.0)
+    let hum60 = hum_level(s.left, s.right, rate, 60.0)
+    if s.hum50.accept(hum50 >= -54.0, hum50, 3.0) {
+        s.report.findings.push(finding(source, .Hum, at, hum50, .Some(50.0)))
+    }
+    if s.hum60.accept(hum60 >= -54.0, hum60, 3.0) {
+        s.report.findings.push(finding(source, .Hum, at, hum60, .Some(60.0)))
+    }
+    if s.noise.accept(level >= -72.0 && level <= -45.0 && stats.correlation < 0.3, level, 3.0) {
+        s.floor = .Some(finding(source, .Noise, at, level, .None))
+    }
+}

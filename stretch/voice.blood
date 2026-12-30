@@ -1,0 +1,378 @@
+/// Finds the pitch of one sung or played line over time, and the notes in it.
+///
+/// A `Listener` takes the whole sample in pieces of any size and `Listener.finish` gives the `Voice`. The candidates
+/// come from YIN (de Cheveigné and Kawahara 2002); the smoothest likely path through them avoids octave errors.
+namespace stretch
+
+/// Pitch at one moment.
+@derive(Copy, Eq, Show)
+pub struct Reading {
+    /// 0 where nothing is sung: breath, consonants, silence, or several notes at once.
+    pub hz: f64 = 0.0
+    /// 0 to 1: how closely the sound repeats itself.
+    pub confidence: f64 = 0.0
+}
+
+/// One note. Pitches are MIDI note numbers with a fraction, so 69.5 is 50 cents above A4.
+@derive(Copy, Eq, Show)
+pub struct Note {
+    /// Seconds.
+    pub start: f64
+    pub end: f64
+    /// The pitch in its middle: half of the note is above and half below.
+    pub pitch: f64
+    /// How many semitones it rises from start to end, vibrato aside.
+    pub drift: f64
+}
+
+/// What was found in a sample.
+pub struct Voice {
+    priv rate: f64
+    priv frames: u64
+    /// Seconds between readings.
+    priv step: f64
+    priv readings: Vec<Reading>
+    priv notes: Vec<Note>
+    priv suitable: bool
+}
+
+/// Readings in order; number `i` belongs to the time `i * Voice.step`.
+pub fn Voice.readings(v: Voice) -> [Reading] { v.readings }
+
+/// Seconds between readings, about 0.005.
+pub fn Voice.step(v: Voice) -> f64 { v.step }
+
+/// The notes in order. They do not overlap.
+pub fn Voice.notes(v: Voice) -> [Note] { v.notes }
+
+/// False if most of the sound is not a single line, such as chords, drums or silence. It then has no notes.
+pub fn Voice.is_suitable(v: Voice) -> bool { v.suitable }
+
+/// MIDI note number of a frequency above 0.
+pub fn midi_of(hz: f64) -> f64 { 69.0 + 12.0 * std.f64.log2(hz / 440.0) }
+
+/// Frequency of a MIDI note number.
+pub fn hz_of(pitch: f64) -> f64 { 440.0 * std.f64.exp2((pitch - 69.0) / 12.0) }
+
+priv const LOWEST_HZ: f64 = 60.0
+priv const HIGHEST_HZ: f64 = 1400.0
+/// Shortest voiced stretch that counts, in seconds.
+priv const SHORTEST_VOICED: f64 = 0.06
+
+/// Takes in a sample. It keeps a small mono copy, about 12,000 frames per second.
+pub struct Listener {
+    priv rate: f64
+    priv every: u64
+    priv frames: u64
+    priv low: audio.CytomicSvf
+    priv lower: audio.CytomicSvf
+    priv heard: Vec<f32>
+}
+
+/// None if the rate is not from 8000 to 192,000 frames per second.
+pub fn Listener.new(rate: f64) -> Option<Listener> {
+    if !in_range(rate, 8000.0, 192_000.0) { return .None }
+    // Two filters in a row, together a Butterworth of the fourth order.
+    .Some(Listener {
+        rate
+        every: std.num.max(1, std.f64.round(rate / 12_000.0).to_u64())
+        frames: 0
+        low: audio.CytomicSvf.new_at_sr(3000.0, 0.5412, rate.to_f32())
+        lower: audio.CytomicSvf.new_at_sr(3000.0, 1.3066, rate.to_f32())
+        heard: []
+    })
+}
+
+/// Takes the next frames. For mono, `right` is empty. False, and nothing taken, if the lengths differ.
+pub fn Listener.feed(mut l: Listener, left: [f32], right: [f32]) -> bool {
+    let mono = right.len() == 0
+    if !mono && right.len() != left.len() || left.len() > MAX_FRAMES - l.frames { return false }
+    for i in 0..left.len() {
+        let x = if mono { tame(left[i]) } else { 0.5 * (tame(left[i]) + tame(right[i])) }
+        let y = l.lower.step(.LowPass, l.low.step(.LowPass, x))
+        if l.frames % l.every == 0 { l.heard.push(y) }
+        l.frames += 1
+    }
+    true
+}
+
+priv fn tame(x: f32) -> f32 { if std.f32.is_finite(x) { std.f32.clamp(x, -LOUDEST, LOUDEST) } else { 0.0 } }
+
+/// A possible pitch of one moment, or none, and the best way to get there.
+@derive(Copy)
+priv struct PitchGuess {
+    /// 0 for no pitch.
+    hz: f64
+    pitch: f64
+    confidence: f64
+    /// Where the sound that was compared has its middle, in readings.
+    at: f64
+    cost: f64
+    before: u64
+}
+
+/// Works out pitch and notes from everything fed.
+pub fn Listener.finish(move l: Listener) -> Voice {
+    let rate = l.rate / l.every.to_f64()
+    let hop = std.f64.round(rate * 0.005).to_u64()
+    let step = hop.to_f64() / rate
+    let count = (l.heard.len() + hop - 1) / hop
+    let detector = audio.YinDetector.new(std.f64.round(rate).to_u32(), LOWEST_HZ.to_f32(), HIGHEST_HZ.to_f32(), 0)
+    let span = detector.span()
+    let pad = span / 2
+    // Silence on both sides, so that every window is whole.
+    let sound: Vec<f32> = Vec.filled(l.heard.len() + 2 * span, 0.0)
+    for i in 0..l.heard.len() { sound[pad + i] = l.heard[i] }
+
+    let levels: Vec<f64> = Vec.from_fn(count) { i => level(sound[i * hop..i * hop + span]) }
+    let loudest: f64 = 0.0
+    for v in levels { loudest = std.f64.max(loudest, v) }
+    let readings = follow(sound, mut detector, rate, hop, levels, std.f64.max(1.0e-4, loudest * 0.003))
+    let runs = voiced_runs(readings)
+    for run in runs {
+        let mixed: u64 = 0
+        for i in run.0..run.1 {
+            if sounds_mixed(sound, pad + i * hop, rate, readings[i].hz) { mixed += 1 }
+        }
+        let n = run.1 - run.0
+        if 2 * mixed > n || n.to_f64() * step < SHORTEST_VOICED {
+            for i in run.0..run.1 { readings[i] = Reading {} }
+        }
+    }
+
+    let (loud, sung) = (0u64, 0u64)
+    for i in 0..count {
+        if levels[i] > 1.0e-4 && levels[i] > 0.05 * loudest {
+            loud += 1
+            if readings[i].hz > 0.0 { sung += 1 }
+        }
+    }
+    let suitable = loud > 0 && 2 * sung >= loud
+    let notes: Vec<Note> = []
+    if suitable {
+        for run in voiced_runs(readings) { find_notes(readings, run.0, run.1, step, mut notes) }
+        let length = l.frames.to_f64() / l.rate
+        for note in mut notes { note.end = std.f64.min(note.end, length) }
+    } else {
+        for r in mut readings { r = Reading {} }
+    }
+    Voice { rate: l.rate, frames: l.frames, step, readings: move readings, notes: move notes, suitable }
+}
+
+priv fn level(x: [f32]) -> f64 {
+    let sum: f64 = 0.0
+    for v in x { sum += v.to_f64() * v.to_f64() }
+    std.f64.sqrt(sum / x.len().to_f64())
+}
+
+/// First reading and one past the last of every stretch with a pitch.
+priv fn voiced_runs(readings: [Reading]) -> Vec<(u64, u64)> {
+    let runs: Vec<(u64, u64)> = []
+    let start: u64 = 0
+    for i in 0..=readings.len() {
+        if i < readings.len() && readings[i].hz > 0.0 { continue }
+        if i > start { runs.push((start, i)) }
+        start = i + 1
+    }
+    runs
+}
+
+/// The cheapest path through the candidates of every moment (Viterbi).
+priv fn follow(sound: [f32], mut d: audio.YinDetector, rate: f64, hop: u64, levels: [f64], quiet: f64) -> Vec<Reading> {
+    let count = levels.len()
+    if count == 0 { return [] }
+    let span = d.span()
+    let guesses: Vec<PitchGuess> = Vec.with_capacity(count * 3)
+    let (last, first) = (0u64, 0u64)
+    for i in 0..count {
+        first = guesses.len()
+        // A longer lag has to be clearly better, because every multiple of the period fits as well.
+        if levels[i] > quiet {
+            let x = sound[i * hop..i * hop + span]
+            d.detect(x)
+            let found: u64 = 0
+            for lag in std.num.max(2, d.tau_min)..d.tau_max {
+                let depth = d.cmndf[lag].to_f64()
+                if depth > 0.4 || depth > d.cmndf[lag - 1].to_f64() || depth >= d.cmndf[lag + 1].to_f64() { continue }
+                let (exact, long) = refine(d.cmndf, lag)
+                let hz = rate / exact
+                let at = i.to_f64() + (0.5 * (d.window.to_f64() + long) - (span / 2).to_f64()) / hop.to_f64()
+                let cost = depth + 0.06 * std.f64.log2(lag.to_f64() / d.tau_min.to_f64())
+                reach(mut guesses, last, first, PitchGuess {
+                    hz, pitch: midi_of(hz), confidence: std.f64.clamp(1.0 - depth, 0.0, 1.0), at, cost, before: 0
+                })
+                found += 1
+                if found == 8 { break }
+            }
+        }
+        reach(mut guesses, last, first, PitchGuess {
+            hz: 0.0, pitch: 0.0, confidence: 0.0, at: i.to_f64(), cost: 0.45, before: 0
+        })
+        last = first
+    }
+
+    let best = last
+    for i in last..guesses.len() { if guesses[i].cost < guesses[best].cost { best = i } }
+    let path: Vec<PitchGuess> = Vec.filled(count, guesses[best])
+    let i = count
+    while i > 0 {
+        i -= 1
+        path[i] = guesses[best]
+        best = path[i].before
+    }
+    Vec.from_fn(count) { i => reading_at(path, i) }
+}
+
+/// Adds a candidate with the cheapest way to it from the moment before.
+priv fn reach(mut guesses: Vec<PitchGuess>, last: u64, first: u64, guess: PitchGuess) {
+    let g = guess
+    if first > 0 {
+        let least = std.f64.INFINITY
+        for i in last..first {
+            let old = guesses[i]
+            let change = if (old.hz > 0.0) != (g.hz > 0.0) { 0.2 }
+                else { std.f64.min(0.6, 0.06 * (old.pitch - g.pitch).abs()) }
+            if old.cost + change < least {
+                least = old.cost + change
+                g.before = i
+            }
+        }
+        g.cost += least
+    }
+    guesses.push(g)
+}
+
+/// The exact period near a dip, and the lag it was measured at: several periods if they fit, for precision.
+priv fn refine(d: [f32], lag: u64) -> (f64, f64) {
+    let one = bottom(d, lag)
+    let (period, long) = (one, one)
+    for times in 2u64..=6 {
+        // Each step is predicted from the one before, so it cannot slip by a period.
+        let near = std.f64.round(period * times.to_f64()).to_u64()
+        if near + 2 >= d.len() { break }
+        let at = near
+        for j in near - 1..=near + 1 { if d[j] < d[at] { at = j } }
+        if d[at] > d[at - 1] || d[at] > d[at + 1] || d[at] > d[lag] + 0.1 { break }
+        long = bottom(d, at)
+        period = long / times.to_f64()
+    }
+    (period, long)
+}
+
+/// The lowest point of the parabola through a dip and its neighbours.
+priv fn bottom(d: [f32], lag: u64) -> f64 {
+    let (a, b, c) = (d[lag - 1].to_f64(), d[lag].to_f64(), d[lag + 1].to_f64())
+    let curve = a + c - 2.0 * b
+    lag.to_f64() + (if curve > 1.0e-12 { std.f64.clamp(0.5 * (a - c) / curve, -0.5, 0.5) } else { 0.0 })
+}
+
+/// The path at an exact reading time: the lags compared put the middle of each measurement a little beside it.
+priv fn reading_at(path: [PitchGuess], i: u64) -> Reading {
+    let g = path[i]
+    if g.hz == 0.0 { return Reading {} }
+    let time = i.to_f64()
+    let other = if g.at > time && i > 0 { path[i - 1] } else if g.at < time && i + 1 < path.len() { path[i + 1] } else { g }
+    let pitch = g.pitch
+    let apart = other.at - g.at
+    if other.hz > 0.0 && (other.pitch - g.pitch).abs() < 1.0 && apart.abs() > 0.2 {
+        pitch += (other.pitch - g.pitch) * std.f64.clamp((time - g.at) / apart, 0.0, 2.0)
+    }
+    Reading { hz: hz_of(pitch), confidence: g.confidence }
+}
+
+/// Whether the sound at `at` is several notes. Their common period looks like a low pitch, but simple intervals leave
+/// out its harmonics 1, 7, 11 and 13, which one voice does not.
+priv fn sounds_mixed(sound: [f32], at: u64, rate: f64, hz: f64) -> bool {
+    let half = std.f64.ceil(2.0 * rate / hz).to_u64()
+    if at < half || at + half > sound.len() { return false }
+    let x = sound[at - half..at + half]
+    let (all, alone) = (0.0f64, 0.0f64)
+    for h in 1u64..=13 {
+        let turn = std.f64.TAU * h.to_f64() * hz / rate
+        if turn > std.f64.TAU * 3000.0 / rate { break }
+        // Turning a pointer is much cheaper than a sine for every sample.
+        let (s, c) = std.f64.sin_cos(turn)
+        let (slow_s, slow_c) = std.f64.sin_cos(std.f64.TAU / x.len().to_f64())
+        let (u, v, p, q) = (1.0f64, 0.0f64, 1.0f64, 0.0f64)
+        let (re, im) = (0.0f64, 0.0f64)
+        for y in x {
+            let w = y.to_f64() * (1.0 - p)
+            re += w * u
+            im += w * v
+            let (u1, p1) = (u * c - v * s, p * slow_c - q * slow_s)
+            v = u * s + v * c
+            q = p * slow_s + q * slow_c
+            u = u1
+            p = p1
+        }
+        let power = re * re + im * im
+        all += power
+        if h == 1 || h == 7 || h == 11 || h == 13 { alone += power }
+    }
+    alone < 0.002 * all
+}
+
+/// Longest stretch one note is looked for in, in readings.
+priv const LONGEST_NOTE: u64 = 2000
+/// What another note costs, in squared semitones times readings. Lower and wide vibrato falls apart into notes; higher
+/// and quick notes a semitone apart melt together.
+priv const NOTE_COST: f64 = 9.0
+
+/// Splits the readings `from..to` into level pieces: the fewest that still fit well.
+priv fn find_notes(readings: [Reading], from: u64, to: u64, step: f64, mut notes: Vec<Note>) {
+    let n = to - from
+    let pitch: Vec<f64> = Vec.from_fn(n) { i => midi_of(readings[from + i].hz) }
+    let sum: Vec<f64> = Vec.filled(n + 1, 0.0)
+    let square: Vec<f64> = Vec.filled(n + 1, 0.0)
+    for i in 0..n {
+        // Around the middle of the range, so that little precision is lost.
+        let p = pitch[i] - 60.0
+        sum[i + 1] = sum[i] + p
+        square[i + 1] = square[i] + p * p
+    }
+    let least = std.f64.ceil(SHORTEST_VOICED / step).to_u64()
+    let cost: Vec<f64> = Vec.filled(n + 1, std.f64.INFINITY)
+    let before: Vec<u64> = Vec.filled(n + 1, 0)
+    cost[0] = 0.0
+    for end in std.num.min(least, n)..=n {
+        for start in (if end > LONGEST_NOTE { end - LONGEST_NOTE } else { 0 })..=end - std.num.min(least, n) {
+            let s = sum[end] - sum[start]
+            let spread = square[end] - square[start] - s * s / (end - start).to_f64()
+            let total = cost[start] + spread + NOTE_COST
+            if total < cost[end] {
+                cost[end] = total
+                before[end] = start
+            }
+        }
+    }
+    let ends: Vec<u64> = []
+    let at = n
+    while at > 0 {
+        ends.push(at)
+        at = before[at]
+    }
+    let start: u64 = 0
+    for k in 0..ends.len() {
+        let end = ends[ends.len() - 1 - k]
+        let sorted = pitch[start..end].to_vec()
+        std.slice.sort_f64(mut sorted)
+        let count = end - start
+        let middle = 0.5 * (sorted[(count - 1) / 2] + sorted[count / 2])
+        notes.push(Note {
+            start: (from + start).to_f64() * step
+            end: (from + end).to_f64() * step
+            pitch: middle
+            drift: slope(pitch[start..end]) * count.to_f64()
+        })
+        start = end
+    }
+}
+
+/// Rise per value of the straight line that fits best.
+priv fn slope(y: [f64]) -> f64 {
+    let n = y.len().to_f64()
+    if y.len() < 2 { return 0.0 }
+    let sum: f64 = 0.0
+    for i in 0..y.len() { sum += (y[i] - y[0]) * (i.to_f64() - 0.5 * (n - 1.0)) }
+    12.0 * sum / (n * (n * n - 1.0))
+}

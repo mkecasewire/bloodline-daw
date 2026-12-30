@@ -1,0 +1,23 @@
+/// Sounds to start from.
+namespace amp
+
+/// A name and a value for every parameter, in index order.
+pub struct Sound {
+    pub name: str
+    pub values: [f64; 12]
+}
+
+/// Ten sounds, from clean to heavy, then two for bass.
+pub const SOUNDS: [Sound; 10] = [
+    //                                  character, input, gate, level, gain, bass, middle, treble, sag, cabinet, mic, output
+    Sound { name: "Clear chords", values: [0.0, 0.0, 0.0, -60.0, 45.0, 45.0, 50.0, 60.0, 20.0, 2.0, 25.0, 0.0] }
+    Sound { name: "Bright picking", values: [0.0, 0.0, 0.0, -60.0, 60.0, 30.0, 35.0, 75.0, 30.0, 3.0, 10.0, 0.0] }
+    Sound { name: "Soft and round", values: [1.0, 0.0, 0.0, -60.0, 15.0, 55.0, 70.0, 30.0, 40.0, 1.0, 70.0, 0.0] }
+    Sound { name: "Edge of breaking up", values: [1.0, 0.0, 0.0, -60.0, 35.0, 45.0, 60.0, 55.0, 65.0, 2.0, 30.0, 0.0] }
+    Sound { name: "Small and loud", values: [1.0, 3.0, 0.0, -60.0, 80.0, 40.0, 65.0, 60.0, 90.0, 1.0, 20.0, 0.0] }
+    Sound { name: "Rhythm crunch", values: [2.0, 0.0, 1.0, -62.0, 40.0, 50.0, 60.0, 60.0, 35.0, 3.0, 25.0, 0.0] }
+    Sound { name: "Singing lead", values: [2.0, 4.0, 1.0, -62.0, 85.0, 45.0, 80.0, 50.0, 60.0, 2.0, 45.0, 0.0] }
+    Sound { name: "Tight and heavy", values: [3.0, 0.0, 1.0, -52.0, 55.0, 60.0, 40.0, 65.0, 10.0, 3.0, 35.0, 0.0] }
+    Sound { name: "Round bass", values: [4.0, 0.0, 0.0, -60.0, 30.0, 60.0, 50.0, 35.0, 25.0, 3.0, 50.0, 0.0] }
+    Sound { name: "Growling bass", values: [4.0, 3.0, 0.0, -60.0, 85.0, 50.0, 70.0, 60.0, 40.0, 3.0, 20.0, 0.0] }
+]

@@ -1,86 +1,14 @@
-/// Sounds for the synth, as plain parameter lists.
-namespace synth;
+/// Synth preset access for callers of the instrument package.
+namespace synth
 
-/// A value for every synth parameter, in index order: pass each to `Instrument.set`.
-pub struct Preset {
-    pub name: str
-    pub values: [f64; 23]
-}
+/// Number of synth presets.
+pub fn preset_count() -> u32 { catalog.preset_count(SYNTH) }
 
-/// Each list reads: waves 1 and 2, detune, mix, pulse width, noise; cutoff, resonance, envelope amount;
-/// filter attack, decay, sustain, release; attack, decay, sustain, release; LFO rate, to pitch, to filter;
-/// glide, velocity, level.
-priv const PRESETS: [Preset; 8] = [
-    Preset { name: "Bass", values: [
-        0.0, 1.0, -1200.0, 0.45, 0.5, 0.0,
-        260.0, 0.25, 2.5,
-        0.001, 0.35, 0.2, 0.15,
-        0.002, 0.5, 0.75, 0.12,
-        5.0, 0.0, 0.0,
-        0.0, 0.5, 0.36,
-    ] },
-    Preset { name: "Sub bass", values: [
-        3.0, 2.0, 0.0, 0.35, 0.5, 0.0,
-        400.0, 0.0, 1.0,
-        0.001, 0.2, 0.0, 0.1,
-        0.004, 0.5, 0.9, 0.1,
-        5.0, 0.0, 0.0,
-        0.04, 0.4, 0.3,
-    ] },
-    Preset { name: "Lead", values: [
-        0.0, 0.0, 11.0, 0.5, 0.5, 0.0,
-        1800.0, 0.35, 1.5,
-        0.002, 0.4, 0.4, 0.25,
-        0.004, 0.4, 0.8, 0.2,
-        5.5, 9.0, 0.0,
-        0.05, 0.5, 0.13,
-    ] },
-    Preset { name: "Pad", values: [
-        0.0, 1.0, 9.0, 0.5, 0.4, 0.02,
-        700.0, 0.15, 1.2,
-        1.2, 2.0, 0.6, 2.0,
-        0.7, 1.5, 0.85, 2.2,
-        0.25, 0.0, 0.5,
-        0.0, 0.4, 0.11,
-    ] },
-    Preset { name: "Keys", values: [
-        1.0, 2.0, 1200.0, 0.4, 0.3, 0.0,
-        900.0, 0.1, 2.2,
-        0.001, 0.7, 0.15, 0.3,
-        0.002, 1.8, 0.25, 0.3,
-        5.0, 0.0, 0.0,
-        0.0, 0.8, 0.2,
-    ] },
-    Preset { name: "Pluck", values: [
-        0.0, 1.0, 5.0, 0.4, 0.25, 0.0,
-        350.0, 0.35, 4.0,
-        0.001, 0.4, 0.0, 0.3,
-        0.001, 0.9, 0.0, 0.4,
-        5.0, 0.0, 0.0,
-        0.0, 0.7, 0.3,
-    ] },
-    Preset { name: "Strings", values: [
-        0.0, 0.0, 14.0, 0.5, 0.5, 0.0,
-        2600.0, 0.05, 0.6,
-        0.4, 1.0, 0.7, 0.8,
-        0.18, 1.0, 0.9, 0.7,
-        5.2, 5.0, 0.0,
-        0.0, 0.5, 0.13,
-    ] },
-    Preset { name: "Brass", values: [
-        0.0, 0.0, 6.0, 0.5, 0.5, 0.0,
-        450.0, 0.15, 3.0,
-        0.07, 0.5, 0.6, 0.2,
-        0.03, 0.4, 0.85, 0.2,
-        5.0, 4.0, 0.0,
-        0.0, 0.7, 0.14,
-    ] },
-]
+/// One synth preset, or .None past the last.
+pub fn preset(index: u32) -> Option<catalog.Preset> { catalog.preset(SYNTH, index) }
 
-pub fn preset_count() -> u32 { PRESETS.len().to_u32() }
+/// Number of FM presets.
+pub fn fm_preset_count() -> u32 { catalog.preset_count(FM) }
 
-/// One preset, or `.None` past the last.
-pub fn preset(index: u32) -> Option<Preset> {
-    if index >= preset_count() { return .None }
-    .Some(PRESETS[index.to_u64()].clone())
-}
+/// One FM preset in parameter order.
+pub fn fm_preset(index: u32) -> Option<catalog.Preset> { catalog.preset(FM, index) }

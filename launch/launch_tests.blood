@@ -1,0 +1,107 @@
+/// Command validation, replacement and cancellation.
+namespace launch
+
+test "a missing source rejects the entire row and leaves earlier choices intact" {
+    let l = Launcher.new(48000, 1, [10, 20, 30], [100, 200, 300], [
+        Cell { track: 10, row: 100, id: 1, duration: .Beats(4.0) },
+        Cell { track: 20, row: 100, id: 2, duration: .Beats(1.0) },
+        Cell { track: 20, row: 200 },
+        Cell { track: 30, row: 200, id: 3, duration: .Seconds(1.0), ready: false },
+        Cell { track: 20, row: 300, id: 4, duration: .Seconds(2.0) }
+    ]).get()?
+    l.seek(100)
+    l.start()
+    assert schedule(mut l, 1, .Beat, .Row(100))? == 24000
+    for action in [Action.Row(200), .Go(3), .Go(999), .Back(40), .Stop(40), .Row(400)] {
+        assert (schedule(mut l, 2, .Now, action) ?? std.u64.MAX) == std.u64.MAX
+        assert l.pending(10) == .Some((1, 24000)) && l.pending(20) == .Some((1, 24000))
+        assert l.pending(30).is_none()
+    }
+    // Only the bass takes the later row. A late cancellation of its first launch cannot cancel the second.
+    assert schedule(mut l, 2, .Bar, .Row(300))? == 96000
+    assert (schedule(mut l, 3, .Now, .Cancel { track: 20, expected: 1 }) ?? std.u64.MAX) == std.u64.MAX
+    let events = advance(mut l, 95901)
+    assert [e.frame for e in events] == [24000, 96000]
+    assert events[0].after == .Cell(1) && events[1].after == .Cell(4)
+    assert (schedule(mut l, 4, .Now, .Cancel { track: 20, expected: 2 }) ?? std.u64.MAX) == std.u64.MAX
+    assert l.source(20) == .Some(.Cell(4))
+}
+
+test "cancel removes only its ticket and a retrigger starts the same source from zero" {
+    let l = stage()?
+    assert schedule(mut l, 1, .Now, .Row(100))? == 0
+    let _ = advance(mut l, 12000)
+    assert schedule(mut l, 2, .Bar, .Row(200))? == 96000
+    assert schedule(mut l, 3, .Beat, .Cancel { track: 20, expected: 2 })? == 12000
+    assert l.pending(20).is_none() && l.pending(10) == .Some((2, 96000))
+    assert schedule(mut l, 4, .Now, .Go(1))? == 12000
+    let events = advance(mut l, 24000)
+    assert events == [Event { frame: 12000, song_frame: 12000, track: 10,
+        before: .Cell(1), after: .Cell(1), seq: 4, phase: 0.5 }]
+    assert l.phase(10) == .Some(1.0) && l.phase(20) == .Some(1.5)
+}
+
+test "global Stop includes Song and Back clears stopped and queued tracks" {
+    let l = stage()?
+    l.start()
+    let _ = schedule(mut l, 1, .Now, .StopAll)?
+    let stops = advance(mut l, 1)
+    assert stops.len() == 3 && stops.all { e => e.after == .Stopped }
+    let _ = schedule(mut l, 2, .Beat, .Go(1))?
+    let _ = schedule(mut l, 3, .Now, .BackAll)?
+    let backs = advance(mut l, 1)
+    assert backs.len() == 3 && backs.all { e => e.after == .Song }
+    let _ = schedule(mut l, 4, .Beat, .Go(2))?
+    let _ = schedule(mut l, 5, .Now, .BackAll)?
+    let events = advance(mut l, 24000)
+    assert events.len() == 1 && events[0].track == 20 && events[0].after == .Song
+}
+
+test "stale material and sequence numbers leave the first unrendered choice alone" {
+    let l = stage()?
+    let cmd = Command { generation: l.generation(), seq: 2, material: 1, action: .Go(1) }
+    assert l.command(cmd)? == 0
+    for bad in [Command { action: .StopAll, ..cmd }, Command { seq: 1, action: .BackAll, ..cmd },
+                Command { seq: 3, material: 2, action: .Row(200), ..cmd }] {
+        assert (l.command(bad) ?? std.u64.MAX) == std.u64.MAX
+    }
+    assert l.pending(10) == .Some((2, 0)) && l.pending(20).is_none()
+    assert advance(mut l, 1).len() == 1
+}
+
+test "grid limits and an unsafe change of tempo are refused before playback changes" {
+    let c = Cell { track: 10, row: 100, id: 1, duration: .Beats(0.0625) }
+    for bad in [Cell { duration: .Seconds(std.f64.NAN), ..c }, Cell { duration: .Beats(std.f64.INFINITY), ..c },
+                Cell { duration: .Seconds(0.019), ..c }, Cell { duration: .Beats(0.05), ..c },
+                Cell { id: 10, ..c }, Cell { track: 0, ..c }, Cell { row: 101, ..c }] {
+        assert Launcher.new(48000, 1, [10], [100], [bad]).is_none()
+    }
+    assert Launcher.new(48000, 1, [10], [100], [c, Cell { id: 2, ..c }]).is_none()
+    assert Launcher.new(48000, 1, [10], [100, 101], [c, Cell { row: 101, ..c }]).is_none()
+    assert Launcher.new(48000, 1, [10, 10], [100], []).is_none()
+    assert Launcher.new(48000, 1, [10], [100, 100], []).is_none()
+    assert Launcher.new(48000, 1, [i for i in 1..258u32], [], []).is_none()
+    assert Launcher.new(48000, 1, [], [i for i in 1..66u32], []).is_none()
+    let l = Launcher.new(48000, 1, [10], [100], [c]).get()?
+    l.start()
+    let _ = advance(mut l, 1)
+    assert schedule(mut l, 1, .Beat, .Go(1))? == 24000
+    for bad in [Clock { bpm: 400.0 }, Clock { bpm: std.f64.NAN }, Clock { beats_per_bar: 0 },
+                Clock { loop_start: 20, loop_end: 10 }] {
+        assert !l.set_clock(bad)
+        assert l.pending(10) == .Some((1, 24000))
+    }
+    let events = advance(mut l, 25500)
+    assert [e.frame for e in events] == [24000, 25500]
+}
+
+test "an explicit choice precedes a simultaneous repeat on a different track" {
+    let l = stage()?
+    let _ = schedule(mut l, 1, .Now, .Go(1))?
+    let _ = advance(mut l, 95950)
+    assert schedule(mut l, 2, .Bar, .Go(2))? == 96000
+    let events = advance(mut l, 128)
+    assert [e.track for e in events] == [20, 10]
+    assert events[0].seq == 2 && events[1].seq == 0
+    assert events[0].frame == 96000 && events[1].frame == 96000
+}
