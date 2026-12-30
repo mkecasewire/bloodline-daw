@@ -280,6 +280,8 @@ fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, 
     }
     for text in made.changed { if player_plugin.is_none() || made.guess != .Some(text.clone()) { tell_of(mut b.device_changes, text, on, b.at) } }
     for text in made.left_out { tell_of(mut b.device_losses, text, on, b.at) }
+    // They may hold megabytes of settings, which are in the song now.
+    made.plugins.clear()
     made
 }
 
