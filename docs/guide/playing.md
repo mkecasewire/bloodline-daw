@@ -135,6 +135,8 @@ top to bottom, and always before the effects on the sound.
 - **Pitch** moves all notes and leaves out those beyond **Lowest key** and **Highest key**.
 - **Random** moves some notes by chance. **Chance** says how many.
 - **Which notes** lets only some notes through and can hold them. See [Writing notes](notes.md).
+- **Human touch** strums chords and adds small differences, so that nothing sounds like a machine. See
+  [Writing notes](notes.md).
 
 ## When a device goes away
 

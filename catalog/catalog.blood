@@ -191,6 +191,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         NOTE_PITCH => .Some("Pitch")
         NOTE_RANDOM => .Some("Random")
         NOTE_PASS => .Some("Which notes")
+        NOTE_HUMAN => .Some("Human touch")
         ORGAN => .Some("Organ")
         PIANO => .Some("Electric piano")
         SYNTH => .Some("Synth")
@@ -250,7 +251,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         STEP_FX => step_param(index)
         WARMTH => warmth_param(index)
         SPECTRAL => spectral_param(index)
-        NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM | NOTE_PASS => note_effect_param(kind, index)
+        NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM | NOTE_PASS | NOTE_HUMAN => note_effect_param(kind, index)
         ORGAN | PIANO => keys_param(kind, index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
         DRUMS => if index < DRUM_PADS * PAD_PARAMS { .Some(pad_param(index)) } else { .None }
