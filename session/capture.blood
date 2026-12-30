@@ -22,8 +22,9 @@ pub fn Session.capture(mut s: Session, spans: [Played]) -> Option<Vec<u32>> {
         if kind_of(project, span.track) != .Some(TRACK) || !is_range(span.from, span.to) { return .None }
         clear(mut project, span.track, span.from, span.to)
         let .Some(x) = span.clip else { continue }
-        if sample_index(s.samples, x.sample).is_none() || !(x.dur >= MIN_CELL_S) { return .None }
-        let step = seconds_to_beats(x.dur, bpm)
+        let known = if x.is_notes() { list_index(s.lists, x.sample).is_some() } else { sample_index(s.samples, x.sample).is_some() }
+        if !known || !(x.seconds(bpm) >= MIN_CELL_S) { return .None }
+        let step = x.beats(bpm)
         let n: u64 = 0
         while true {
             // Measured from the launch, as the engine does, so that long loops do not drift.
@@ -31,7 +32,7 @@ pub fn Session.capture(mut s: Session, spans: [Played]) -> Option<Vec<u32>> {
             if start >= span.to - TOUCH || (x.once && n > 0) { break }
             let c = Clip {
                 id: 0, track: span.track, sample: x.sample, name: x.name.clone(), start, offset: x.offset, dur: x.dur
-                gain: x.gain, fade_in: x.fade_in, fade_out: x.fade_out
+                gain: x.gain, fade_in: x.fade_in, fade_out: x.fade_out, tempo: x.tempo
             }
             if c.end(bpm) > span.to + TOUCH { keep_head(mut c, span.to, bpm) }
             n += 1
