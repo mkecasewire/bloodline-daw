@@ -93,6 +93,21 @@ sounds. Firefox cannot keep a folder. The names and stars stay, but click **Choo
 before you listen. With the Bloodline Companion app running, Firefox uses that instead: you choose the folder
 once, in the companion's window. **Forget sound folders…** there takes it back.
 
+## Hear loops in the key of the song
+
+Once the song has a [key](notes.md), your loops sound in it, both when you listen and when you place one. They move by
+the fewest semitones and keep their length. A major loop in a minor song goes to the major key with the same notes.
+
+- The key stands at the right of a file, such as **Am**. It comes from the name (`Loop_Am_120.wav`, `F#min`, or `8A` of the
+  Camelot wheel) or the tags of the file. Otherwise Bloodline looks for it in the sound when you first listen. A question mark
+  means that it is not sure.
+- Files with a drum in the name or in that of the folder, sounds without a clear pitch and files longer than a minute never move.
+- A moved clip says so below the tracks, such as **+2, was D minor**. **Go back** gives it its own key again.
+- The button beside **Loops at … in** below the player has two switches. **Fit my files to the song** turns all this off, and **Best
+  fitting files first** sorts each folder: the same key, its relative, the neighbours, then the others.
+- Files that you drop on the tracks or take from **Project audio** follow as well, if their name has a key.
+- When you change the key of the song, **Move the loops too…** in the same window takes them along.
+
 ## Import MIDI
 
 Choose **Import › Import MIDI** or drop a `.mid` or `.midi` file on the arrangement. Each part
@@ -108,12 +123,30 @@ instrument changes within a track, the notes from there get a track of their own
 Volume and pan set the mixer, and become [automation](automation.md) where they move. The sustain
 pedal, modulation, pressure (aftertouch) and pitch bends of up to two semitones carry over. Markers become named parts of
 the song, and lyrics go to the notes beside the song. Other controllers do not
-carry over. A song holds up to 200,000 notes.
+carry over. Files in the MPE form, where each note bends on its own, come in as one part with the bends on their notes, and
+tracks with such notes are exported that way. A song holds up to 200,000 notes.
 
-If you use a SoundFont (`.sf2`), its panel opens after the import. Choose the file if it is not
+If you use a SoundFont (`.sf2` or `.sf3`), its panel opens after the import. Choose the file if it is not
 open, then **Use it for all parts of your MIDI file**. You can also do that later: [open the
 file](soundfonts.md) and the same line is on top of its sounds.
 Check the status line for anything left out.
+
+## Import sheet music
+
+MuseScore, Sibelius, Finale and Dorico save MusicXML. Choose **Import › Import sheet music…**, or drop a `.musicxml`,
+`.mxl` or `.xml` file on the arrangement. A preview shows the parts, the bars and the tempo, and what is left out. Then
+click **Import**, or **Cancel** to leave the song as it is.
+
+- Each part gets its own track, with its name and the instrument of ours that suits it. Drum parts play the drum machine.
+- Repeats, endings and jumps such as D.C. al Fine are played out. After a jump, repeats are played once.
+- Ties, triplets and grace notes keep their time, and instruments such as a clarinet sound at the pitch you hear. Marks such as
+  **p** and **ff** set how loud the notes are. Pedal marks hold the notes.
+- A pickup bar takes the end of the first bar, so that the bars after it are where the song has its bar lines.
+- A song without clips takes over the tempo, the time signature and the key. Rehearsal marks become named parts of the song, and
+  lyrics go to the notes beside the song.
+
+Chord symbols, crescendos, trills, arpeggios, fermatas and written words such as "rit." are not played. The preview and the
+status line count them. A file can be up to 32 MB, and 20,000 bars with its repeats.
 
 ## Import from Ableton Live
 

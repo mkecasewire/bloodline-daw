@@ -1,0 +1,293 @@
+/// Five resonances at the places where those of a spoken vowel lie, moved by hand, by the beat or by the loudness.
+///
+/// The theory is that of the parallel formant synthesiser: D. H. Klatt, "Software for a cascade/parallel formant
+/// synthesizer", J. Acoust. Soc. Am. 67 (1980). Neighbouring resonances have opposite signs, so that no hole opens between
+/// them. The filters are trapezoidal state-variable filters, which stay stable when they are tuned while they ring.
+namespace fx
+
+/// Frames from one tuning to the next. In between the coefficients move in straight lines.
+priv const VOW_STEP: u64 = 32
+priv const VOW_GLIDE_S: f64 = 0.005
+/// Widths of the resonances in Hz at 50% sharpness, near those of real voices.
+priv const VOW_WIDTHS: [f64; 5] = [80.0, 90.0, 120.0, 160.0, 200.0]
+priv const VOW_SIGNS: [f64; 5] = [1.0, -1.0, 1.0, -1.0, 1.0]
+/// Level of each resonance in dB, for each of `catalog.VOWELS`. A bright synth falls by about 6 dB per octave, as the
+/// voice does, so these rise against the levels measured in speech. They also bring the vowels to a similar loudness.
+priv const VOW_LEVELS: [[f64; 5]; 5] = [
+    [0.0, 3.0, -7.0, -14.0, -22.0], [0.0, 1.0, -13.0, -18.0, -22.0], [0.0, 0.0, -16.0, -20.0, -24.0]
+    [0.0, -3.0, -8.0, -14.0, -20.0], [0.0, 0.0, -4.0, -7.0, -16.0]
+]
+/// How the power of ordinary music falls with the frequency, for keeping the loudness: between pink noise (1) and a saw (2).
+priv const VOW_FALL: f64 = 1.35
+priv const VOW_MAKEUP: f64 = 0.62
+priv const VOW_LN10_20: f64 = 0.11512925464970229
+
+/// What the settings ask for, or where the glide towards it is. Frequencies, levels and factors are logarithms.
+@derive(Copy)
+priv struct VowelShape {
+    centres: [f64; 5] = [0.0; 5]
+    levels: [f64; 5] = [0.0; 5]
+    width: f64 = 0.0
+    size: f64 = 0.0
+    output: f64 = 0.0
+    drive: f64 = 0.0
+}
+
+/// The numbers a frame is made with.
+@derive(Copy)
+priv struct VowelTuning {
+    g: [f64; 5] = [0.0; 5]
+    k: [f64; 5] = [1.0; 5]
+    gain: [f64; 5] = [0.0; 5]
+    clean: f64 = 1.0
+    push: f64 = 1.0
+    driven: f64 = 0.0
+}
+
+priv struct Vowel {
+    rate: f64
+    glide_frames: u64
+    pull: f64
+    vowel: f64 = 2.0
+    voice: u64 = 0
+    movement: u64 = 0
+    from: u64 = 4
+    to: u64 = 1
+    beats: f64 = 2.0
+    path: u64 = 0
+    loud_db: f64 = -12.0
+    attack: f64
+    release: f64
+    mix: Glide = Glide { now: 1.0, target: 1.0 }
+    /// The two vowels that the sound is between, and the other settings.
+    a: VowelShape
+    b: VowelShape
+    now: VowelShape
+    tuning: VowelTuning
+    step: VowelTuning
+    goal: VowelTuning
+    /// The next tuning applies at once.
+    jump: bool = true
+    env: f64 = 0.0
+    left: [[f64; 2]; 5] = [[0.0; 2]; 5]
+    right: [[f64; 2]; 5] = [[0.0; 2]; 5]
+    frame: u64 = 0
+    next: f64 = 0.0
+    bpm: f64 = DEFAULT_BPM
+}
+
+priv fn new_vowel(rate: f64) -> Vowel {
+    let u = Vowel {
+        rate
+        glide_frames: frames_in(GLIDE_S, rate)
+        pull: 1.0 - std.f64.exp(-VOW_STEP.to_f64() / (VOW_GLIDE_S * rate))
+        attack: decay_of(10.0, rate)
+        release: decay_of(150.0, rate)
+        a: VowelShape {}
+        b: VowelShape {}
+        now: VowelShape {}
+        tuning: VowelTuning {}
+        step: VowelTuning {}
+        goal: VowelTuning {}
+    }
+    vowel_ends(mut u)
+    u
+}
+
+/// Looks up the two vowels that the sound is between.
+priv fn vowel_ends(mut u: Vowel) {
+    let low = std.num.min(u.vowel.to_u64(), catalog.VOWELS.len() - 2)
+    let (a, b) = if u.movement == 0 { (low, low + 1) } else { (u.from, u.to) }
+    for i in 0..5u64 {
+        u.a.centres[i] = std.f64.ln(catalog.VOW_CENTRES[u.voice][a][i])
+        u.b.centres[i] = std.f64.ln(catalog.VOW_CENTRES[u.voice][b][i])
+        u.a.levels[i] = VOW_LEVELS[a][i] * VOW_LN10_20
+        u.b.levels[i] = VOW_LEVELS[b][i] * VOW_LN10_20
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vowel_set(mut u: Vowel, index: u64, value: f64, snap: bool) {
+    match index.to_u32() {
+        catalog.VOW_VOWEL => u.vowel = value
+        catalog.VOW_VOICE => u.voice = value.to_u64()
+        catalog.VOW_MOVEMENT => u.movement = value.to_u64()
+        catalog.VOW_FROM => u.from = value.to_u64()
+        catalog.VOW_TO => u.to = value.to_u64()
+        catalog.VOW_TIME => u.beats = catalog.TRM_BEATS[value.to_u64()]
+        // A third of the usual width at 100%, three times as much at 0%.
+        catalog.VOW_SHARPNESS => u.a.width = std.f64.ln(3.0) * (1.0 - value / 50.0)
+        catalog.VOW_SIZE => u.a.size = -std.f64.ln(value / 100.0)
+        catalog.VOW_DRIVE => u.a.drive = value / 100.0
+        catalog.VOW_MIX => glide_to(mut u.mix, value / 100.0, if snap { 0 } else { u.glide_frames })
+        catalog.VOW_PATH => u.path = value.to_u64()
+        catalog.VOW_LOUD => u.loud_db = value
+        catalog.VOW_ATTACK => u.attack = decay_of(value, u.rate)
+        catalog.VOW_RELEASE => u.release = decay_of(value, u.rate)
+        _ => u.a.output = value * VOW_LN10_20
+    }
+    if index <= catalog.VOW_TO.to_u64() { vowel_ends(mut u) }
+}
+
+/// The beat of the next frame, and the tempo.
+priv fn vowel_beat(u: Vowel) -> (f64, f64) { (u.next * u.bpm / (60.0 * u.rate), u.bpm) }
+
+@budget(max_heap_allocs: 0)
+priv fn vowel_set_tempo(mut u: Vowel, bpm: f64) {
+    u.next = std.f64.round(u.next * u.bpm / bpm)
+    u.bpm = bpm
+}
+
+/// How far the sound is from the first vowel to the second, 0..1.
+priv fn vowel_way(u: Vowel, beat: f64) -> f64 {
+    match u.movement {
+        0 => u.vowel - std.num.min(std.f64.floor(u.vowel), (catalog.VOWELS.len() - 2).to_f64())
+        1 => {
+            let rounds = beat / u.beats
+            let part = rounds - std.f64.floor(rounds)
+            match u.path {
+                0 => 0.5 - 0.5 * std.f64.cos(TAU_F64 * part)
+                1 => part
+                _ => if part < 0.5 { 0.0 } else { 1.0 }
+            }
+        }
+        _ => {
+            if u.env < 1.0e-9 { return 0.0 }
+            let level = std.f64.ln(u.env) / VOW_LN10_20
+            std.num.clamp(1.0 + (level - u.loud_db) / catalog.VOW_RANGE_DB, 0.0, 1.0)
+        }
+    }
+}
+
+@inline
+priv fn vowel_toward(now: f64, goal: f64, part: f64) -> f64 { now + part * (goal - now) }
+
+/// Aims the resonances at where the vowel is at `beat`, to arrive `VOW_STEP` frames later.
+priv fn vowel_tune(mut u: Vowel, beat: f64) {
+    let way = vowel_way(u, beat)
+    let pull = if u.jump { 1.0 } else { u.pull }
+    u.now.width = vowel_toward(u.now.width, u.a.width, pull)
+    u.now.size = vowel_toward(u.now.size, u.a.size, pull)
+    u.now.output = vowel_toward(u.now.output, u.a.output, pull)
+    u.now.drive = vowel_toward(u.now.drive, u.a.drive, pull)
+    let widen = std.f64.exp(u.now.width)
+    let highest = 0.45 * u.rate
+    let t = VowelTuning {}
+    let power: f64 = 0.0
+    for i in 0..5u64 {
+        u.now.centres[i] = vowel_toward(u.now.centres[i], vowel_toward(u.a.centres[i], u.b.centres[i], way), pull)
+        u.now.levels[i] = vowel_toward(u.now.levels[i], vowel_toward(u.a.levels[i], u.b.levels[i], way), pull)
+        let place = u.now.centres[i] + u.now.size
+        let hz = std.f64.exp(place)
+        t.k[i] = VOW_WIDTHS[i] * widen / std.f64.exp(u.now.centres[i])
+        t.g[i] = std.f64.tan(PI_F64 * std.num.min(hz, highest) / u.rate)
+        t.gain[i] = std.f64.exp(u.now.levels[i])
+        // A resonance passes noise in proportion to its width, and music has less of it higher up.
+        power += t.gain[i] * t.gain[i] * t.k[i] * hz / (1.0 + t.k[i]) * std.f64.exp(-VOW_FALL * place)
+        // One that the sample rate cannot hold is silent.
+        if hz > highest { t.gain[i] = 0.0 }
+    }
+    let level = VOW_MAKEUP * std.f64.exp(u.now.output) / std.f64.sqrt(power)
+    for i in 0..5u64 { t.gain[i] *= level * VOW_SIGNS[i] }
+    // Up to 18 dB into the bend. The first part of the way fades it in, so that 0% is clean.
+    let rest = 1.0 - u.now.drive
+    t.clean = rest * rest * rest * rest
+    t.push = 1.0 + 7.0 * u.now.drive
+    t.driven = (1.0 - t.clean) / std.f64.sqrt(t.push)
+
+    let from = if u.jump { t } else { u.goal }
+    let part = 1.0 / VOW_STEP.to_f64()
+    for i in 0..5u64 {
+        u.step.g[i] = (t.g[i] - from.g[i]) * part
+        u.step.k[i] = (t.k[i] - from.k[i]) * part
+        u.step.gain[i] = (t.gain[i] - from.gain[i]) * part
+    }
+    u.step.clean = (t.clean - from.clean) * part
+    u.step.push = (t.push - from.push) * part
+    u.step.driven = (t.driven - from.driven) * part
+    u.tuning = from
+    u.goal = t
+    u.jump = false
+}
+
+/// Bends a sound smoothly towards a height of 1.
+@inline
+priv fn vowel_bend(x: f64) -> f64 { x / std.f64.sqrt(1.0 + x * x) }
+
+/// One frame of a resonance with a peak of 1.
+@inline
+priv fn vowel_ring(mut s: [f64; 2], a1: f64, a2: f64, a3: f64, k: f64, x: f64) -> f64 {
+    let v3 = x - s[1]
+    let v1 = a1 * s[0] + a2 * v3
+    let v2 = s[1] + a2 * s[0] + a3 * v3
+    s[0] = 2.0 * v1 - s[0]
+    s[1] = 2.0 * v2 - s[1]
+    k * v1
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vowel_process(mut u: Vowel, mut left: [f32], mut right: [f32], beat: f64, bpm: f64) {
+    let tempo = if bpm > 0.0 && std.f64.is_finite(bpm) { std.num.clamp(bpm, MIN_BPM, MAX_BPM) } else { u.bpm }
+    let at = if std.f64.is_finite(beat) && std.f64.abs(beat) < 1.0e12 { beat } else { 0.0 }
+    // Counting in whole frames keeps the result the same for every block size.
+    let first = std.f64.round(at * 60.0 * u.rate / tempo)
+    let beats_per_frame = tempo / (60.0 * u.rate)
+    for i in 0..left.len() {
+        if u.frame % VOW_STEP == 0 {
+            u.env = settle_f64(u.env)
+            for j in 0..5u64 { for n in 0..2u64 {
+                u.left[j][n] = settle_f64(u.left[j][n])
+                u.right[j][n] = settle_f64(u.right[j][n])
+            } }
+            vowel_tune(mut u, (first + i.to_f64()) * beats_per_frame)
+        }
+        u.frame += 1
+        let mix = glide_next(mut u.mix)
+        let dry_l = within(left[i], LOUDEST).to_f64()
+        let dry_r = within(right[i], LOUDEST).to_f64()
+        let level = std.num.max(std.f64.abs(dry_l), std.f64.abs(dry_r))
+        u.env = level + (if level > u.env { u.attack } else { u.release }) * (u.env - level)
+
+        let x_l = dry_l
+        let x_r = dry_r
+        if u.tuning.driven > 1.0e-9 {
+            x_l = u.tuning.clean * dry_l + u.tuning.driven * vowel_bend(u.tuning.push * dry_l)
+            x_r = u.tuning.clean * dry_r + u.tuning.driven * vowel_bend(u.tuning.push * dry_r)
+        }
+        let wet_l: f64 = 0.0
+        let wet_r: f64 = 0.0
+        for j in 0..5u64 {
+            let g = u.tuning.g[j]
+            let k = u.tuning.k[j]
+            let gain = u.tuning.gain[j]
+            let a1 = 1.0 / (1.0 + g * (g + k))
+            let a2 = g * a1
+            let a3 = g * a2
+            wet_l += gain * vowel_ring(mut u.left[j], a1, a2, a3, k, x_l)
+            wet_r += gain * vowel_ring(mut u.right[j], a1, a2, a3, k, x_r)
+            u.tuning.g[j] = g + u.step.g[j]
+            u.tuning.k[j] = k + u.step.k[j]
+            u.tuning.gain[j] = gain + u.step.gain[j]
+        }
+        u.tuning.clean += u.step.clean
+        u.tuning.push += u.step.push
+        u.tuning.driven += u.step.driven
+        if mix > 0.0 {
+            left[i] = finite((dry_l * (1.0 - mix) + wet_l * mix).to_f32())
+            right[i] = finite((dry_r * (1.0 - mix) + wet_r * mix).to_f32())
+        }
+    }
+    u.next = first + left.len().to_f64()
+    u.bpm = tempo
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vowel_reset(mut u: Vowel) {
+    glide_to(mut u.mix, u.mix.target, 0)
+    u.left = [[0.0; 2]; 5]
+    u.right = [[0.0; 2]; 5]
+    u.env = 0.0
+    u.jump = true
+    u.frame = 0
+    u.next = 0.0
+}
