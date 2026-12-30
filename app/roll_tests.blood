@@ -343,3 +343,24 @@ test "the wheel scrolls and zooms, and a clip may start between grid lines" {
     assert !r.d.roll.show([roll_note(std.f64.NAN, 1.0, 60)], 0.0, 0.0, 4.0) && !r.d.roll.show([roll_note(0.0, 1.0, 128)], 0.0, 0.0, 4.0)
     assert !r.d.roll.show([], std.f64.NAN, 0.0, 4.0) && !r.d.roll.show([], 0.0, 0.0, 0.0)
 }
+
+test "notes without the pointer: added one after another, chosen, moved and made louder" {
+    let r = RollRig.with([])
+    r.d.roll.marker = 18.0
+    r.click(0, r.at(1.0, 60))
+    r.key(0, 110.0)
+    assert listed(r.d.now) == "C4:2+0.25" && r.d.roll.spoken_notes() == "C4, bar 5 beat 3, length ${r.d.roll.field_text(r.d.now[0], .Length)}, velocity 100"
+    r.key(SHIFT, 63235.0)
+    r.key(0, 110.0)
+    r.key(0, 63232.0)
+    assert listed(r.d.now) == "C4:2+0.5 C#4:2.5+0.5" && listed(r.d.roll.chosen()) == "C#4:2.5+0.5"
+    // Nothing starts where another note of the pitch does, and the selection stays.
+    r.key(CTRL, LEFT)
+    r.key(CTRL, LEFT)
+    assert listed(r.d.roll.chosen()) == "C4:2+0.5"
+    r.key(CTRL, 63232.0)
+    assert r.d.now[0].velocity > r.d.now[1].velocity
+    r.key(CTRL, 63235.0)
+    for _ in 0..40 { r.key(0, 110.0) }
+    assert r.d.now.len() == 28 && r.d.roll.spoken_notes().starts_with("The clip ends here.")
+}

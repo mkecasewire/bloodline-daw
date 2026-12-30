@@ -56,7 +56,8 @@ export function createMaker(loadEngine, start = () => new Worker(new URL('./buil
 /**
  * `importSample(name, sample)` gives the app audio and resolves to its id, `cancel(id)` takes it back and `keep(id, sample)`
  * stores it. `samples()` lists the project's recordings and `read(id)` resolves to one. `select()` lets the preview player go
- * back to the chosen file.
+ * back to the chosen file. `make(request, rate)` resolves to the audio. A request with a `file` is for one of the person's own
+ * folders, whose audio may bring `bpm`, `loop` and `phase`.
  */
 export function createBuiltin({ ui, rate, preview, select, importSample, cancel, keep, samples, read, report, status, make }) {
   let lastId = FIRST_ID
@@ -81,6 +82,8 @@ export function createBuiltin({ ui, rate, preview, select, importSample, cancel,
   /** The audio of a request. Two that ask for the same one share it. */
   function audio(text) {
     const { name: _, ...request } = JSON.parse(text)
+    // A file may be long, and may change.
+    if (request.file !== undefined) return make(request, rate())
     const key = JSON.stringify([request, rate()])
     const known = made.get(key)
     if (known) {
@@ -108,7 +111,7 @@ export function createBuiltin({ ui, rate, preview, select, importSample, cancel,
     try {
       for (let text; (text = ask(wish)); ) {
         name = JSON.parse(text).name
-        status(`Making ${name}…`)
+        status(`${JSON.parse(text).file === undefined ? 'Making' : 'Reading'} ${name}…`)
         const sample = await audio(text)
         const known = await findSame(sample, { samples, read })
         const id = known ?? await importSample(name, sample)
@@ -116,7 +119,8 @@ export function createBuiltin({ ui, rate, preview, select, importSample, cancel,
         const wanted = ask(wish) === text
         if (wanted && !known) {
           const { bpm, repeats } = JSON.parse(text)
-          if (repeats) x.app_import_tempo(handle, id, bpm)
+          const tempo = sample.bpm ?? (repeats ? bpm : 0)
+          if (tempo) x.app_import_tempo(handle, id, tempo)
         }
         status('')
         if (wanted && x.app_builtin_place(handle, wish, id)) {
@@ -148,20 +152,23 @@ export function createBuiltin({ ui, rate, preview, select, importSample, cancel,
       try {
         const sample = audio(text)
         // A loop of chords can take two seconds.
-        const slow = setTimeout(() => status('Making the sound…'), 200)
+        const { file } = JSON.parse(text)
+        const slow = setTimeout(() => status(file === undefined ? 'Making the sound…' : 'Reading the file…'), 200)
         await sample.finally(() => {
           clearTimeout(slow)
           status('')
         })
         if (mine !== turn) return
-        heard = { ...(await sample), id: --lastId, loop: JSON.parse(text).repeats }
+        const made = await sample
+        heard = { ...made, id: --lastId, loop: made.loop ?? JSON.parse(text).repeats }
         preview().select(heard.id)
         preview().play()
       } catch (error) {
         if (mine !== turn) return
         silence()
         state(0, false)
-        report(`The sound could not be made: ${error.message}.`)
+        const { file, name } = JSON.parse(text)
+        report(`${file === undefined ? 'The sound could not be made' : `“${name}” could not be played`}: ${error.message}.`)
       }
     },
     hush() {

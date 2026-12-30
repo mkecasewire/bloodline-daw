@@ -56,9 +56,9 @@ priv fn bar_project(mut v: ui.View<Msg>, m: Model) {
             v.text_box("text", saved, .Fill, px(14.0), dim)
         } }
         group(mut v, "history") { mut v =>
-            icon_button(mut v, "undo", "Undo (Ctrl+Z)", .Undo, if m.song.can_undo() { .Plain } else { .Off }, 25.0, 22.0, true, Msg.Undo)
+            icon_button(mut v, "undo", m.with_key("Undo", "Ctrl+Z"), .Undo, if m.song.can_undo() { .Plain } else { .Off }, 25.0, 22.0, true, Msg.Undo)
             v.describe(if m.song.can_undo() { 0 } else { ui.DISABLED }, "")
-            icon_button(mut v, "redo", "Redo (Ctrl+Shift+Z)", .Redo, if m.song.can_redo() { .Plain } else { .Off }, 25.0, 22.0, true, Msg.Redo)
+            icon_button(mut v, "redo", m.with_key("Redo", "Ctrl+Shift+Z"), .Redo, if m.song.can_redo() { .Plain } else { .Off }, 25.0, 22.0, true, Msg.Redo)
             v.describe(if m.song.can_redo() { 0 } else { ui.DISABLED }, "")
         }
     }
@@ -93,9 +93,9 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
         }
         group(mut v, "play") { mut v =>
             let playing = m.clock.playing
-            icon_button(mut v, "play", if playing { "Pause (Space)" } else { "Play (Space)" }, if playing { .Pause } else { .Play }, if playing { .Record } else { .Plain }, 34.0, 24.0, true, Msg.PlayStop)
+            icon_button(mut v, "play", m.with_key(if playing { "Pause" } else { "Play" }, "Space"), if playing { .Pause } else { .Play }, if playing { .Record } else { .Plain }, 34.0, 24.0, true, Msg.PlayStop)
             icon_button(mut v, "stop", "Stop and return to the start marker", .Stop, .Plain, 29.0, 24.0, true, Msg.Stop)
-            icon_button(mut v, "loop", "Loop (Ctrl+L)", .Loop, if p.loop_on { .On } else { .Plain }, 29.0, 24.0, true, Msg.ToggleLoop)
+            icon_button(mut v, "loop", m.with_key("Loop", "Ctrl+L"), .Loop, if p.loop_on { .On } else { .Plain }, 29.0, 24.0, true, Msg.ToggleLoop)
             icon_button(mut v, "record", if m.taking() { "Stop recording" } else { "Record" }, .Record, if m.taking() { .Record } else { .Plain }, 29.0, 24.0, true, Msg.Record)
         }
         let edge = fill(mut v, BUTTON_EDGE)

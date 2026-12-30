@@ -156,7 +156,7 @@ pub fn draw_detail(mut v: ui.View<Msg>, m: Model) {
     let .Some(id) = m.detail_clip() else { return }
     let .Some(c) = m.song.clip(id) else { return }
     let .Some(t) = m.song.track(c.track) else { return }
-    let hue = track_colour(t.colour)
+    let hue = track_colour(c.colour ?? t.colour)
     let bg = fill(mut v, PANEL)
     v.col("detail", ui.Box { h: px(DETAIL_H), style: bg }) { mut v =>
         let rule = fill(mut v, DETAIL_RULE)
@@ -192,8 +192,11 @@ pub fn draw_detail(mut v: ui.View<Msg>, m: Model) {
                     v.stack("body", ui.Box { w: .Fill, h: .Fill, style: body }) { mut v => paint_detail(mut v, m, c, hue) }
                     v.end_memo(move memo)
                 }
+                let clear = invisible(mut v)
+                v.button_box("press", "Clip in detail", .Fill, .Fill, clear, Msg.MarkerToSelection)
+                v.describe(0, "Moves the start marker to the clip")
+                v.on_input(|move e| { pointer(m, e, .Detail) })
             }
-            v.on_input(|move e| { pointer(m, e, .Detail) })
         }
     }
 }
@@ -222,7 +225,7 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
                 button(mut v, "double", "\u{00d7}2", .Plain, 28.0, 22.0, false, Msg.ScaleTempo { sample, by: 2.0 })
             }
         }
-        if c.takes is .Some(x) { draw_takes(mut v, c.id, x, m.has_notes(c)) }
+        if c.takes is .Some(x) { draw_takes(mut v, c.id, x, m.has_notes(c), m.shows_takes(c.track)) }
         else if m.has_notes(c) { button(mut v, "notes", "Edit notes", .Plain, 119.0, 22.0, false, Msg.EditNotes { clip: 0 }) }
         v.row("buttons", ui.Box { h: px(26.0), gap: 6.0 }) { mut v =>
             button(mut v, "split", "Split", .Plain, 58.0, 26.0, false, Msg.Split)
@@ -232,14 +235,12 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
     }
 }
 
-// Goes through the takes of a clip. After a split each part has its own.
-priv fn draw_takes(mut v: ui.View<Msg>, clip: u32, x: session.Takes, notes: bool) {
+// Goes through the takes of a clip, and opens their lanes. After a split each part has its own.
+priv fn draw_takes(mut v: ui.View<Msg>, clip: u32, x: session.Takes, notes: bool, open: bool) {
     let w = if notes { 60.0 } else { 119.0 }
     v.row("takes", ui.Box { h: px(22.0), gap: 6.0 }) { mut v =>
         value_button(mut v, "earlier", "Earlier take", "\u{2212}", .Plain, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.ChooseTake { clip, take: if x.take == 0 { 0 } else { x.take - 1 } })
-        v.stack("which", ui.Box { w: px(w), h: .Fill }) { mut v =>
-            write(mut v, if notes { "${x.take + 1} of ${x.count}" } else { "Take ${x.take + 1} of ${x.count}" }, 0.0, 4.0, w, 14.0, TEXT, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
-        }
+        value_button(mut v, "which", if open { "Hide takes" } else { "Show takes" }, if notes { "${x.take + 1} of ${x.count}" } else { "Take ${x.take + 1} of ${x.count}" }, if open { .On } else { .Plain }, w, 22.0, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center), Msg.Takes { msg: .Show { track: 0 } })
         value_button(mut v, "later", "Later take", "+", .Plain, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.ChooseTake { clip, take: std.num.min(x.take + 1, x.count - 1) })
         if notes { button(mut v, "notes", "Edit", .Plain, 53.0, 22.0, false, Msg.EditNotes { clip: 0 }) }
     }
