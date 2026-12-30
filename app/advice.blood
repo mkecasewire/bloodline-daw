@@ -1,0 +1,179 @@
+/// The offline mix report belongs to the view. It never changes the project or its history.
+namespace app
+
+/// A command from the report, indexed into the visible findings.
+@derive(Copy)
+pub enum CheckAction { Open, Again, Stop, Previous, Next, Visit { index: u64 }, Ignore { index: u64 } }
+
+/// One row from the worker. Track zero is the main mix.
+@derive(std.Json)
+pub struct CheckRow {
+    pub id: u32
+    pub other: u32
+    pub at: f64
+    pub title: str
+    pub detail: str
+    pub action: str
+}
+
+/// Snapshot revision and progress, independent of the transport.
+pub struct MixCheck {
+    pub revision: u64 = 0
+    pub running: bool = false
+    pub progress: f64 = 0.0
+    pub status: str = ""
+    pub rows: Vec<CheckRow> = []
+    pub first: u64 = 0
+}
+
+priv const PAGE_SIZE: u64 = 5
+
+/// Stop any outstanding worker before replacing the project.
+pub fn clear_check(mut m: Model) {
+    if m.check.running { m.ask(131, 0.0) }
+    m.check = MixCheck {}
+}
+
+/// Open the latest report or request another pass. Closing the window alone lets a check finish.
+pub fn check_mix(mut m: Model, action: CheckAction) {
+    m.menu = .MixCheck
+    match action {
+        .Open if m.check.revision != 0 => ()
+        .Open | .Again => {
+            clear_check(mut m)
+            m.check.revision = m.song.revision()
+            m.check.running = true
+            m.ask(130, 0.0)
+        }
+        .Stop => {
+            if m.check.running { m.ask(131, 0.0) }
+            m.check.running = false
+            m.check.status = "Check stopped."
+        }
+        .Previous => m.check.first = std.u64.saturating_sub(m.check.first, PAGE_SIZE)
+        .Next => if m.check.first + PAGE_SIZE < m.check.rows.len() { m.check.first += PAGE_SIZE }
+        .Ignore { index } => {
+            if index >= m.check.rows.len() { return }
+            m.check.rows.remove(index) catch { NotFound { .. } => return }
+            if m.check.first >= m.check.rows.len() { m.check.first = std.u64.saturating_sub(m.check.first, PAGE_SIZE) }
+            if m.check.rows.is_empty() { m.check.status = "All findings are hidden until the next check." }
+        }
+        .Visit { index } => {
+            if index >= m.check.rows.len() { return }
+            let id = m.check.rows[index].id
+            let at = m.check.rows[index].at
+            if id != 0 {
+                let .Some(row) = m.song.project().tracks.find_index({ t => t.id == id }) else {
+                    m.check.status = "This track was deleted. Check the mix again."
+                    return
+                }
+                choose_track(mut m, id)
+                if m.row_y(row) < 0.0 { m.top = std.f64.max(0.0, m.top + m.row_y(row)) }
+                m.reveal_row(row)
+            }
+            m.marker = std.f64.min(session.MAX_BEATS, session.seconds_to_beats(at, m.bpm()))
+            m.left = std.f64.max(0.0, m.marker - 0.25 * m.timeline_w() / m.zoom)
+            m.follow_paused = true
+            m.mixer = false
+            m.menu = .None
+        }
+    }
+}
+
+/// Progress in [0,1), final JSON rows at 1, or an error message at -1. Late updates are harmless.
+pub fn MixCheck.receive(mut check: MixCheck, progress: f64, data: [u8]) -> bool {
+    if !check.running { return false }
+    if progress == -1.0 {
+        if data.len() > 4096 { return false }
+        let text = try { std.text.from_utf8_slice(data)? } catch { std.Malformed => return false }
+        check.status = text.clone()
+        check.running = false
+        return true
+    }
+    if !(progress >= 0.0 && progress <= 1.0) { return false }
+    if progress == 1.0 {
+        if data.len() > 16 * 1024 * 1024 { return false }
+        let rows = std.json.decode_bytes<Vec<CheckRow>>(data) catch { std.json.Bad { .. } => return false }
+        for row in rows {
+            if !(row.at >= 0.0 && row.at <= 2_000_000.0) || row.title.len() > 128 ||
+                row.detail.len() > 256 || row.action.len() > 512 { return false }
+        }
+        check.rows = rows
+        check.running = false
+        if check.rows.is_empty() { check.status = "No mix problems were found." }
+    }
+    check.progress = progress
+    true
+}
+
+/// Receives progress and the final report without changing the song.
+@export("app_mix_check")
+pub fn app_mix_check(handle: u64, progress: f64, data: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !s.model.check.receive(progress, data) { return false }
+    s.model.stale = true
+    true
+}
+
+priv fn track_label(m: Model, id: u32) -> str {
+    if id == 0 { return "Main mix" }
+    if m.song.track(id) is .Some(t) { t.name.clone() } else { "Deleted track" }
+}
+
+priv fn draw_finding(mut v: ui.View<Msg>, m: Model, index: u64, w: f64) {
+    let row = m.check.rows[index]
+    let names = track_label(m, row.id)
+    if row.other != 0 { names.push(" + ${track_label(m, row.other)}") }
+    v.row("finding", ui.Box { h: px(58.0), gap: 6.0, align: .Center }) { mut v =>
+        v.stack("jump", ui.Box { w: px(w - 100.0), h: px(58.0) }) { mut v =>
+            let width = w - 104.0
+            block(mut v, 0.0, 0.0, width, 1.0, rgb(SOFT_RULE))
+            write(mut v, row.title, 0.0, 5.0, width - 190.0, 16.0, LINK, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            write(mut v, row.detail, width - 190.0, 5.0, 190.0, 16.0, TEXT, ui.Font.aligned(11.0, 0, .Right))
+            write(mut v, "${clock_text(row.at, 1)}   $names", 0.0, 22.0, width, 14.0, TEXT, ui.Font.sized(11.0, 0))
+            write(mut v, row.action, 0.0, 38.0, width, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            let clear = invisible(mut v)
+            v.button_box("go", row.title, .Fill, .Fill, clear, Msg.CheckMix { action: .Visit { index } })
+            v.describe(0, "$names  ${row.detail}  ${row.action}")
+        }
+        button(mut v, "ignore", "Ignore", .Plain, 66.0, 24.0, false, Msg.CheckMix { action: .Ignore { index } })
+    }
+}
+
+/// Draw the current findings, progress or empty state.
+pub fn check_panel(mut v: ui.View<Msg>, m: Model) {
+    let c = m.check
+    let total = c.rows.len()
+    let end = std.num.min(c.first + PAGE_SIZE, total)
+    let w = std.f64.clamp(m.w - 24.0, 420.0, 620.0)
+    let h = 118.0 + (end - c.first).to_f64() * 58.0
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.col("report", ui.Box { h: .Fill, pad: ui.Insets.all(12.0) }) { mut v =>
+            v.row("title", ui.Box { h: px(24.0), justify: .SpaceBetween }) { mut v =>
+                line(mut v, "heading", "Check the mix", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                if c.revision != m.song.revision() { line(mut v, "stale", "Out of date — the song has changed", 11.0, ui.FACE_SEMIBOLD, RED) }
+            }
+            v.stack("status", ui.Box { h: px(32.0) }) { mut v =>
+                let text = if c.running { "Checking… ${short_number(c.progress * 100.0, 0)}%" }
+                    else if !c.status.is_empty() { c.status.clone() }
+                    else { "${c.first + 1}–$end of $total   ·   Select a finding to move the start marker." }
+                write(mut v, text, 0.0, 1.0, w - 24.0, 16.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+                if c.running {
+                    block(mut v, 0.0, 22.0, w - 24.0, 4.0, rgb(SOFT_RULE))
+                    block(mut v, 0.0, 22.0, (w - 24.0) * c.progress, 4.0, rgb(ON))
+                }
+            }
+            for i in c.first..end { v.col_ix(i, ui.Box { h: px(58.0) }) { mut v => draw_finding(mut v, m, i, w) } }
+            v.space()
+            v.row("controls", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                if c.first > 0 { button(mut v, "back", "Previous", .Plain, 74.0, 26.0, false, Msg.CheckMix { action: .Previous }) }
+                if end < total { button(mut v, "more", "Next", .Plain, 62.0, 26.0, false, Msg.CheckMix { action: .Next }) }
+                v.space()
+                if c.running { button(mut v, "stop", "Stop check", .On, 100.0, 26.0, false, Msg.CheckMix { action: .Stop }) }
+                else { button(mut v, "again", "Check again", .On, 100.0, 26.0, false, Msg.CheckMix { action: .Again }) }
+                button(mut v, "close", "Close", .Plain, 72.0, 26.0, false, Msg.Escape)
+            }
+        }
+    }
+}

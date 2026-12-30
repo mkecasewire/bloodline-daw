@@ -268,3 +268,13 @@ test "the loops of a set play together below full scale" {
     }
     assert audio.measure_chunk(mix).peak < 1.0
 }
+
+test "a loop in another key keeps its length, and drums keep their pitch" {
+    let bass = render("harbour-bass", 122.0, 8000.0) ?? Audio { rate: 0.0, left: [], right: [] }
+    let up = render_shifted("harbour-bass", 122.0, 8000.0, 5) ?? Audio { rate: 0.0, left: [], right: [] }
+    assert bass.left.len() == 62951 && up.left.len() == bass.left.len() && up.left != bass.left
+    assert frames("harbour-bass", 122.0, 8000.0) == 62951 && frames("rim", 122.0, 8000.0) == (render("rim", 60.0, 8000.0) ?? bass).left.len()
+    let drums = render("harbour-drums", 122.0, 8000.0) ?? bass
+    assert (render_shifted("harbour-drums", 122.0, 8000.0, 5) ?? up).left == drums.left
+    assert render_shifted("harbour-bass", 122.0, 8000.0, 13).is_none() && frames("none", 122.0, 8000.0) == 0
+}

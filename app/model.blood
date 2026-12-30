@@ -14,6 +14,7 @@ pub enum Area {
     Ruler
     Detail
     File { sample: u32 }
+    Builtin { index: u64 }
     Head { id: u32 }
     /// The triangle that folds a track.
     Fold { id: u32 }
@@ -50,6 +51,7 @@ pub enum Grab {
     File { sample: u32 }
     /// A cell of the launcher on its way into the song.
     Cell { row: u32, track: u32 }
+    Builtin { index: u64 }
     Lane
     Ruler
     LoopBar
@@ -115,7 +117,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export }
+pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect, BuiltinKey }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, Row { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
@@ -176,19 +178,25 @@ pub enum Msg {
     Follow { clip: u32 }
     /// Corrects the tempo recognised in an audio file.
     ScaleTempo { sample: u32, by: f64 }
+    /// Plays another take of a clip.
+    ChooseTake { clip: u32, take: u32 }
     Delete
     AddTrack
     AddInstrument
     Fold { id: u32 }
     AddFile { sample: u32 }
     StepFile { down: bool }
+    /// For the built-in sounds; see `on_builtin`.
+    Builtin { msg: BuiltinMsg }
     TogglePreview
     Listen { action: ListenAction }
+    Web { action: WebAction }
     Tool { action: ToolAction }
     OpenTempoPitch { fit: bool }
     TempoPitch { index: u64, change: ui.FieldChange }
     Hear { action: HearAction }
     EditSound { edit: SoundEdit }
+    CheckMix { action: CheckAction }
     ToggleAuto
     RemoveUnused
     DuplicateTrack { id: u32 }
@@ -217,6 +225,7 @@ pub enum Msg {
     Demo
     OpenLiveSet
     Reaper { msg: ReaperMsg }
+    Sampled { msg: SampledMsg }
     SaveFile
     OpenFile
     /// Opens the chosen project file without asking.
@@ -226,6 +235,7 @@ pub enum Msg {
     FindAudio
     BuildLiveSet
     Tuner
+    DrumSteps
     Arm { id: u32 }
     /// Starts or ends a take.
     Record
@@ -271,6 +281,10 @@ pub enum Msg {
     Lane { id: u32, msg: LaneMsg }
     /// Shows or hides the open lanes.
     ToggleAutos
+    /// Writes moved controls into their lanes; see `write_moves.blood`.
+    ToggleWrite
+    /// Lets automation go along with clips, or keeps it in place.
+    ToggleCarry
     ToggleTrackAutos { id: u32 }
     ShowLane { of: session.Control }
     ClearLane { of: session.Control }
@@ -340,6 +354,7 @@ pub struct Model {
     /// The files the audio list shows, by name, and the revision that was made for.
     pub files: Vec<u32>
     pub preview: Preview = Preview {}
+    pub builtin: Builtin = Builtin {}
     pub versions: Versions = Versions {}
     pub files_of: Option<u64>
     pub files_top: u64
@@ -384,6 +399,8 @@ pub struct Model {
     pub notes: Option<NotesPanel> = .None
     pub menu: Menu
     pub listening: Listening = Listening {}
+    pub check: MixCheck = MixCheck {}
+    pub web: WebPanel = WebPanel {}
     pub tool: ToolPanel = ToolPanel {}
     pub tempo_pitch: TempoPitch = TempoPitch {}
     pub hearing: HearPanel = HearPanel {}
@@ -402,6 +419,7 @@ pub struct Model {
     /// The Live set being imported, or imported last.
     pub live: Option<LiveImport>
     pub reaper: Option<ReaperImport> = .None
+    pub sampled: SampledState = SampledState {}
     /// The MIDI file made last, for the host to save.
     pub midi_file: Vec<u8> = []
     pub swap: Swap = Swap {}
@@ -414,6 +432,7 @@ pub struct Model {
     /// Audio being made to freeze or bounce.
     pub render: Option<Rendering> = .None
     pub live_play: LivePlay = LivePlay {}
+    pub moves: Moves = Moves {}
     pub find: Finder = Finder {}
     /// Something outside a UI message changed the picture.
     pub stale: bool
@@ -448,7 +467,10 @@ pub fn Model.reset_view(mut m: Model) {
     close_ideas(mut m)
     m.drop_finish()
     m.own.goal = .None
+    if m.preview.playing && m.preview.sound.is_some() { m.hear_builtin(false) }
+    m.builtin.wishes.clear()
     m.render = .None
+    clear_check(mut m)
     m.preview = Preview { gain: m.preview.gain, auto: m.preview.auto }
     m.clipboard = .None
     m.launch = Launcher { open: m.launch.open, start: m.launch.start, grid: Grid { touch: m.launch.grid.touch }, playing: m.launch.playing.clone() }
@@ -466,6 +488,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.top = 0.0
     m.heights = Map.new()
     m.autos = Autos.new()
+    m.moves = Moves { on: m.moves.on, pass: m.moves.pass }
     m.left = 0.0
     m.before_zoom = .None
     m.zoom = START_ZOOM

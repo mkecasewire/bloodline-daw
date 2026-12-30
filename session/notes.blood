@@ -74,6 +74,11 @@ pub fn Session.clip_notes(s: Session, id: u32) -> Option<[notes.Note]> {
 /// Places a clip of `dur` beats with these notes, or with none, on a track. A blank name becomes "Notes". `.None` for a
 /// group, a return or an unknown track, a start or length off the timeline, an invalid note, and beyond `MAX_NOTES`.
 pub fn Session.add_note_clip(mut s: Session, track: u32, name: str, start: f64, dur: f64, xs: [notes.Note]) -> Option<u32> {
+    place_notes(mut s, track, name, start, dur, xs, .None)
+}
+
+// The same with takes, of which it plays the chosen one.
+priv fn place_notes(mut s: Session, track: u32, name: str, start: f64, dur: f64, xs: [notes.Note], takes: Option<Takes>) -> Option<u32> {
     if kind_of(s.p, track) != .Some(TRACK) || !within(start, 0.0, MAX_BEATS) || !within(dur, MIN_CLIP_S, MAX_BEATS) {
         return .None
     }
@@ -82,9 +87,12 @@ pub fn Session.add_note_clip(mut s: Session, track: u32, name: str, start: f64, 
     let id = new_id(mut s.p)
     let sample = add_list(mut s, move clean)
     let called = clean_name(name) ?? "Notes"
-    place(mut s.p, [Clip {
-        id, track, sample, name: called, start, offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: NOTE_TEMPO
-    }])
+    let c = Clip {
+        id, track, sample, name: called, start, offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: NOTE_TEMPO, takes
+    }
+    c.offset = before_take(c)
+    if !takes_fit(c, MAX_BEATS) { s.p = before; sweep(mut s); return .None }
+    place(mut s.p, [move c])
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
 

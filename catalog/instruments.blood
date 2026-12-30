@@ -76,6 +76,15 @@ pub const SAMPLER_VELOCITY: u32 = 11
 /// Sampler level parameter.
 pub const SAMPLER_LEVEL: u32 = 12
 
+/// Tuning of all zones of a sampled instrument, in cents.
+pub const SAMPLED_TUNE: u32 = 0
+/// Multiplies the release time of every zone. Read when a key is let go.
+pub const SAMPLED_RELEASE: u32 = 1
+/// 1 follows velocity as the instrument says, 0 plays every zone at full level.
+pub const SAMPLED_VELOCITY: u32 = 2
+/// Linear gain.
+pub const SAMPLED_LEVEL: u32 = 3
+
 /// Attack is a straight line to full level. Decay and release are the time to fall by 60 dB.
 priv const SYNTH_PARAMS: [Param; 23] = [
     Param { name: "Osc 1 wave", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
@@ -115,6 +124,13 @@ priv const SAMPLER_PARAMS: [Param; 13] = [
     Param { name: "Decay", unit: "s", min: 0.005, max: 20.0, default: 0.5 },
     Param { name: "Sustain", unit: "", min: 0.0, max: 1.0, default: 1.0 },
     Param { name: "Release", unit: "s", min: 0.005, max: 20.0, default: 0.05 },
+    Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 1.0 },
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+]
+
+priv const SAMPLED_PARAMS: [Param; 4] = [
+    Param { name: "Tune", unit: "cents", min: -2400.0, max: 2400.0, default: 0.0 },
+    Param { name: "Release length", unit: "x", min: 0.1, max: 10.0, default: 1.0 },
     Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 1.0 },
     Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.5 },
 ]
