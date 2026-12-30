@@ -1,2 +1,128 @@
-/// Suggests drum patterns, chords, bass lines and melodies.
+/// Original drum, chord, bass and melody suggestions in quarter-note beats.
 namespace patterns
+
+/// A note with the same fields, units and pitch numbers as notes.Note.
+@derive(Copy, Eq, Show)
+pub struct Note {
+    pub start: f64
+    pub length: f64
+    pub pitch: i32
+    pub velocity: f64 = 1.0
+    pub mute: bool = false
+}
+
+/// Major, natural minor and two other seven-note scales.
+@derive(Copy, Eq, Show)
+pub enum Mode { Major, Minor, Dorian, Mixolydian }
+
+/// Settings for one phrase. Density, complexity and humanise are percentages.
+@derive(Copy, Eq)
+pub struct Settings {
+    pub style: u32 = 0
+    pub mode: Mode = .Major
+    pub tonic: i32 = 0
+    pub bars: u32 = 4
+    pub density: u32 = 65
+    pub complexity: u32 = 50
+    pub humanise: u32 = 20
+    pub melody_low: i32 = 64
+    pub melody_high: i32 = 84
+}
+
+/// The parts that can be varied separately.
+@derive(Copy, Eq, Show)
+pub enum Part { Drums, Chords, Bass, Melody }
+
+/// Four independent note lists and the chord degree per bar, with zero for the tonic.
+@derive(Eq)
+pub struct Pattern {
+    pub drums: Vec<Note> = []
+    pub chords: Vec<Note> = []
+    pub bass: Vec<Note> = []
+    pub melody: Vec<Note> = []
+    pub degrees: Vec<i32> = []
+    priv settings: Settings
+    priv seed: u64
+}
+
+// Our counter-based generator uses the SplitMix64 mixer. Each choice has its own
+// address so skipping a note never changes the draws for the rest of the phrase.
+priv fn draw(seed: u64, index: u64, below: u64) -> u64 {
+    let z = seed.wrapping_add((index + 1).wrapping_mul(0x9e3779b97f4a7c15))
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9)
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb)
+    (z ^ (z >> 31)) % below
+}
+
+priv fn include(seed: u64, i: u64, density: u32, chance: u32) -> bool {
+    draw(seed, i, 10_000) < density.to_u64() * chance.to_u64()
+}
+
+// One beat holds 256 ticks. Dividing only by powers of two keeps the returned
+// numbers exact in f64 on every target. Leave room for jitter at both ends.
+priv fn onset(tick: u64, bar_start: u64, seed: u64, i: u64, humanise: u32) -> u64 {
+    let jitter = (draw(seed, i, 11).to_i64() - 5) * humanise.to_i64() / 100
+    std.num.max(bar_start.to_i64(), tick.to_i64() + jitter).to_u64()
+}
+
+priv fn note(pitch: i32, tick: u64, length: u64, strength: i32, seed: u64, i: u64, humanise: u32) -> Note {
+    let change = (draw(seed, i, 25).to_i32() - 12) * humanise.to_i32() / 100
+    Note {
+        start: tick.to_f64() / 256.0
+        length: length.to_f64() / 256.0
+        pitch
+        velocity: std.num.clamp(strength + change, 1, 128).to_f64() / 128.0
+    }
+}
+
+/// Generate 1 to 16 bars. The tonic is 0 to 11 and the inclusive MIDI melody range must span an octave.
+pub fn generate(settings: Settings, seed: u64) -> Option<Pattern> {
+    let s = settings
+    if s.bars == 0 || s.bars > 16 || s.tonic < 0 || s.tonic > 11 ||
+        s.density > 100 || s.complexity > 100 || s.humanise > 100 ||
+        s.melody_low < 0 || s.melody_high > 127 || s.melody_high.to_i64() - s.melody_low.to_i64() < 11 {
+        return .None
+    }
+    let .Some(groove) = style(s.style) else { return .None }
+    .Some(arrange(s, groove, seed, seed))
+}
+
+priv fn arrange(s: Settings, groove: Style, seed: u64, variation: u64) -> Pattern {
+    let p = Pattern { settings: s, seed }
+    let tones = intervals(s.mode)
+    let motif = make_motif(s, variation)
+    let previous = [53i32, 60, 65]
+    let ticks = bar_steps(groove) * 64
+    for bar in 0..s.bars.to_u64() {
+        let degree = progression(s, seed, bar)
+        p.degrees.push(degree)
+        let chord = triad(tones, s.tonic, degree)
+        previous = voice(chord, previous)
+        play_chord(mut p.chords, s, variation, bar, ticks, previous)
+        play_motif(mut p.melody, s, variation, bar, groove, tones, motif, degree)
+        rhythm(mut p.drums, mut p.bass, s, groove, seed, variation, bar, chord)
+    }
+    p
+}
+
+// Even at minimum density, when all hits are anchors, offer a different accent.
+priv fn replace_part(mut target: Vec<Note>, move candidate: Vec<Note>) {
+    if candidate == target {
+        candidate[0].velocity += if candidate[0].velocity > 0.75 { -0.125 } else { 0.125 }
+    }
+    target = move candidate
+}
+
+/// Replace only the selected part. The progression and kick onsets are shared across variations.
+pub fn Pattern.another(p: Pattern, part: Part, seed: u64) -> Pattern {
+    let .Some(groove) = style(p.settings.style) else { return p.clone() }
+    let fresh = arrange(p.settings, groove, p.seed, seed)
+    let out = p.clone()
+    match part {
+        .Drums => replace_part(mut out.drums, move fresh.drums)
+        .Chords => replace_part(mut out.chords, move fresh.chords)
+        .Bass => replace_part(mut out.bass, move fresh.bass)
+        .Melody => replace_part(mut out.melody, move fresh.melody)
+    }
+    out
+}

@@ -1,0 +1,600 @@
+/// ITU-R BS.1770-4/5 and EBU R128 loudness (M, Max M, S, Max S, I) and Loudness Range (LRA).
+namespace meter
+
+/// Number of 10 ms sub-blocks covering the 3.0 s short-term window.
+priv const LOUD_SUB_RING: u64 = 300
+/// Number of 10 ms sub-blocks covering the 400 ms momentary window.
+priv const LOUD_MOM_SUBS: u64 = 40
+/// Number of 10 ms sub-blocks per 100 ms gating hop (75% overlap for I, 96.7% for LRA).
+priv const LOUD_HOP_SUBS: u64 = 10
+/// Number of fixed-width histogram bins covering [-70.0, +50.0] LUFS at 0.01 LU resolution.
+priv const LOUD_HIST_BINS: u64 = 12_000
+/// Lower bound of the loudness histogram, matching the BS.1770 / EBU R128 absolute gate.
+priv const LOUD_HIST_MIN: f64 = -70.0
+/// Width of one histogram bin in LU.
+priv const LOUD_HIST_STEP: f64 = 0.01
+/// Reciprocal of `LOUD_HIST_STEP`.
+priv const LOUD_HIST_INV_STEP: f64 = 100.0
+/// Absolute gating threshold in LUFS per ITU-R BS.1770-4/5 and EBU Tech 3342.
+priv const LOUD_ABS_GATE: f64 = -70.0
+/// Calibration offset in the BS.1770 loudness formula `L = -0.691 + 10 * log10(mean_energy)`.
+priv const LOUD_OFFSET: f64 = -0.691
+/// Magnitude below which IIR filter states are flushed to zero to avoid subnormal slowdowns.
+priv const LOUD_DENORM: f64 = 1.0e-30
+
+/// Second-order IIR coefficients for one ITU-R BS.1770-4/5 K-weighting stage.
+@derive(Copy)
+priv struct LoudBiquad {
+    b0: f64
+    b1: f64
+    b2: f64
+    a1: f64
+    a2: f64
+}
+
+/// Streaming ITU-R BS.1770-4/5 and EBU R128 loudness meter using fixed memory.
+///
+/// Sliding 400 ms (momentary) and 3.0 s (short-term) windows are built from 10 ms sub-blocks
+/// scheduled by cumulative rounding (`round((sub_count + 1) * rate * 0.01)`), preventing timing
+/// drift at every sample rate from 8 kHz to 192 kHz. Each sub-block stores both its energy sum
+/// and exact frame count so windows remain exact even when sub-block lengths differ by 1 frame.
+///
+/// Integrated loudness (I) and Loudness Range (LRA) use fixed 12,000-bin histograms spanning
+/// [-70.0, +50.0] LUFS at 0.01 LU width (288 KB allocated once in `loud_new`, never grown):
+/// - Integrated I stores exact per-bin energy (`int_eng[b]`) and an exact running absolute-gated
+///   mean (`int_abs_eng / int_abs_cnt`), giving 0.000 LU quantization error on all blocks outside
+///   the single 0.01 LU bin straddling the relative gate `Gamma_r = L_abs - 10 LU` (threshold
+///   placement error <= +/-0.005 LU).
+/// - LRA evaluates `P95 - P10` from bin centers, adding at most +/-0.005 LU per percentile
+///   (<= +/-0.01 LU total, plus the single 0.01 LU boundary bin at `Gamma_r = L_abs - 20 LU`),
+///   which is 100x tighter than EBU Tech 3342's +/-1.0 LU tolerance.
+priv struct LoudnessMeter {
+    rate: f64
+    s1: LoudBiquad
+    s2: LoudBiquad
+    s1l_z1: f64
+    s1l_z2: f64
+    s2l_z1: f64
+    s2l_z2: f64
+    s1r_z1: f64
+    s1r_z2: f64
+    s2r_z1: f64
+    s2r_z2: f64
+    sub_eng: [f64; 300]
+    sub_len: [u64; 300]
+    sub_pos: u64
+    sub_count: u64
+    cur_eng: f64
+    cur_len: u64
+    frame_count: u64
+    next_sub: u64
+    has_momentary: bool
+    momentary: f64
+    max_momentary: f64
+    has_short_term: bool
+    short_term: f64
+    max_short_term: f64
+    int_cnt: Vec<u64>
+    int_eng: Vec<f64>
+    int_abs_cnt: u64
+    int_abs_eng: f64
+    int_min_bin: u64
+    int_max_bin: u64
+    lra_cnt: Vec<u64>
+    lra_abs_cnt: u64
+    lra_abs_eng: f64
+    lra_min_bin: u64
+    lra_max_bin: u64
+}
+
+/// Stage 1 K-weighting high-shelf (acoustic head effect). Uses the exact ITU-R BS.1770-4/5
+/// Table 1 coefficients at 48 kHz and the bilinear transform of the same analog prototype at
+/// other rates (at 8 kHz telephone rate, bilinear warping near 4 kHz Nyquist shifts 1 kHz gain
+/// by about -0.20 dB; rates from 16 kHz to 192 kHz stay within +/-0.04 dB of 48 kHz).
+@budget(max_heap_allocs: 0)
+priv fn loud_stage1(rate: f64) -> LoudBiquad {
+    if rate == 48_000.0 {
+        return LoudBiquad {
+            b0: 1.53512485958697
+            b1: -2.69169618940638
+            b2: 1.19839281085285
+            a1: -1.69065929318241
+            a2: 0.73248077421585
+        }
+    }
+    let f0 = 1681.974450955533
+    let gain_db = 3.999843853973347
+    let q = 0.7071752369554196
+    let k = std.f64.tan(std.f64.PI * f0 / rate)
+    let vh = std.f64.pow(10.0, gain_db / 20.0)
+    let vb = std.f64.pow(vh, 0.4996667741545416)
+    let a0 = 1.0 + k / q + k * k
+    LoudBiquad {
+        b0: (vh + vb * k / q + k * k) / a0
+        b1: 2.0 * (k * k - vh) / a0
+        b2: (vh - vb * k / q + k * k) / a0
+        a1: 2.0 * (k * k - 1.0) / a0
+        a2: (1.0 - k / q + k * k) / a0
+    }
+}
+
+/// Stage 2 K-weighting RLB high-pass filter. Uses the exact ITU-R BS.1770-4/5 Table 2
+/// coefficients at 48 kHz and scales other rates by `a0_ref / a0` so the +0.043 dB passband
+/// gain baked into Table 2's `(1, -2, 1)` numerator is preserved across 8..192 kHz.
+@budget(max_heap_allocs: 0)
+priv fn loud_stage2(rate: f64) -> LoudBiquad {
+    if rate == 48_000.0 {
+        return LoudBiquad {
+            b0: 1.0
+            b1: -2.0
+            b2: 1.0
+            a1: -1.99004745483398
+            a2: 0.99007225036621
+        }
+    }
+    let f0 = 38.13547087602444
+    let q = 0.5003270373238773
+    let k_ref = std.f64.tan(std.f64.PI * f0 / 48_000.0)
+    let a0_ref = 1.0 + k_ref / q + k_ref * k_ref
+    let k = std.f64.tan(std.f64.PI * f0 / rate)
+    let a0 = 1.0 + k / q + k * k
+    let b0 = a0_ref / a0
+    LoudBiquad {
+        b0
+        b1: -2.0 * b0
+        b2: b0
+        a1: 2.0 * (k * k - 1.0) / a0
+        a2: (1.0 - k / q + k * k) / a0
+    }
+}
+
+/// Cumulative frame boundary where 1-based 10 ms sub-block `sub_index` completes.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn loud_sub_end(sub_index: u64, rate: f64) -> u64 {
+    let target = std.f64.floor(sub_index.to_f64() * rate * 0.01 + 0.5)
+    if !std.f64.is_finite(target) || target < 1.0 { return 1 }
+    if target >= 9.0e18 { return 9_000_000_000_000_000_000 }
+    target.to_u64()
+}
+
+/// Flushes non-finite values and subnormals in IIR delay state to zero.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn loud_clean_state(x: f64) -> f64 {
+    if !std.f64.is_finite(x) || std.f64.abs(x) < LOUD_DENORM { 0.0 } else { x }
+}
+
+/// Converts K-weighted mean stereo energy to LUFS, clamped below at `FLOOR_DB`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn loud_energy_to_lufs(mean_e: f64) -> f64 {
+    let floor = FLOOR_DB.to_f64()
+    if !std.f64.is_finite(mean_e) || mean_e <= 1.0e-12 { return floor }
+    let l = LOUD_OFFSET + 10.0 * std.f64.log10(mean_e)
+    if !std.f64.is_finite(l) || l < floor { floor } else { l }
+}
+
+/// Maps a loudness value in LUFS to a histogram bin in `0..LOUD_HIST_BINS`.
+/// Extreme values above +50 LUFS saturate into the highest bin without trapping.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn loud_lufs_to_bin(lufs: f64) -> u64 {
+    if !std.f64.is_finite(lufs) || lufs <= LOUD_HIST_MIN { return 0 }
+    let scaled = std.f64.floor((lufs - LOUD_HIST_MIN) * LOUD_HIST_INV_STEP)
+    if !std.f64.is_finite(scaled) || scaled <= 0.0 { return 0 }
+    let max_bin = (LOUD_HIST_BINS - 1).to_f64()
+    if scaled >= max_bin { return LOUD_HIST_BINS - 1 }
+    scaled.to_u64()
+}
+
+/// First histogram bin whose center is strictly greater than `thresh` (BS.1770 relative gate).
+@inline
+@budget(max_heap_allocs: 0)
+priv fn loud_rel_gate_bin_gt(thresh: f64) -> u64 {
+    if !std.f64.is_finite(thresh) || thresh <= LOUD_HIST_MIN { return 0 }
+    let idx = std.f64.floor((thresh - LOUD_HIST_MIN) * LOUD_HIST_INV_STEP + 0.5)
+    if !std.f64.is_finite(idx) || idx <= 0.0 { return 0 }
+    let max_bin = (LOUD_HIST_BINS - 1).to_f64()
+    if idx >= max_bin { return LOUD_HIST_BINS - 1 }
+    idx.to_u64()
+}
+
+/// First histogram bin whose center is greater than or equal to `thresh` (EBU Tech 3342 gate).
+@inline
+@budget(max_heap_allocs: 0)
+priv fn loud_rel_gate_bin_ge(thresh: f64) -> u64 {
+    if !std.f64.is_finite(thresh) || thresh <= LOUD_HIST_MIN { return 0 }
+    let idx = std.f64.ceil((thresh - LOUD_HIST_MIN) * LOUD_HIST_INV_STEP - 0.5)
+    if !std.f64.is_finite(idx) || idx <= 0.0 { return 0 }
+    let max_bin = (LOUD_HIST_BINS - 1).to_f64()
+    if idx >= max_bin { return LOUD_HIST_BINS - 1 }
+    idx.to_u64()
+}
+
+/// Allocates a loudness meter configured for `rate` Hz. All histogram memory is allocated upfront.
+priv fn loud_new(rate: f64) -> LoudnessMeter {
+    let floor = FLOOR_DB.to_f64()
+    LoudnessMeter {
+        rate
+        s1: loud_stage1(rate)
+        s2: loud_stage2(rate)
+        s1l_z1: 0.0
+        s1l_z2: 0.0
+        s2l_z1: 0.0
+        s2l_z2: 0.0
+        s1r_z1: 0.0
+        s1r_z2: 0.0
+        s2r_z1: 0.0
+        s2r_z2: 0.0
+        sub_eng: [0.0; 300]
+        sub_len: [0; 300]
+        sub_pos: 0
+        sub_count: 0
+        cur_eng: 0.0
+        cur_len: 0
+        frame_count: 0
+        next_sub: loud_sub_end(1, rate)
+        has_momentary: false
+        momentary: floor
+        max_momentary: floor
+        has_short_term: false
+        short_term: floor
+        max_short_term: floor
+        int_cnt: Vec.filled(LOUD_HIST_BINS, 0)
+        int_eng: Vec.filled(LOUD_HIST_BINS, 0.0)
+        int_abs_cnt: 0
+        int_abs_eng: 0.0
+        int_min_bin: LOUD_HIST_BINS
+        int_max_bin: 0
+        lra_cnt: Vec.filled(LOUD_HIST_BINS, 0)
+        lra_abs_cnt: 0
+        lra_abs_eng: 0.0
+        lra_min_bin: LOUD_HIST_BINS
+        lra_max_bin: 0
+    }
+}
+
+/// Clears all filter states, sliding sub-block buffers, held maxima, and histograms without allocating.
+@budget(max_heap_allocs: 0)
+priv fn loud_reset(mut m: LoudnessMeter) {
+    let floor = FLOOR_DB.to_f64()
+    m.s1l_z1 = 0.0
+    m.s1l_z2 = 0.0
+    m.s2l_z1 = 0.0
+    m.s2l_z2 = 0.0
+    m.s1r_z1 = 0.0
+    m.s1r_z2 = 0.0
+    m.s2r_z1 = 0.0
+    m.s2r_z2 = 0.0
+    for i in 0..LOUD_SUB_RING {
+        m.sub_eng[i] = 0.0
+        m.sub_len[i] = 0
+    }
+    m.sub_pos = 0
+    m.sub_count = 0
+    m.cur_eng = 0.0
+    m.cur_len = 0
+    m.frame_count = 0
+    m.next_sub = loud_sub_end(1, m.rate)
+    m.has_momentary = false
+    m.momentary = floor
+    m.max_momentary = floor
+    m.has_short_term = false
+    m.short_term = floor
+    m.max_short_term = floor
+
+    if m.int_abs_cnt > 0 && m.int_min_bin <= m.int_max_bin && m.int_max_bin < LOUD_HIST_BINS {
+        for b in m.int_min_bin..=m.int_max_bin {
+            m.int_cnt[b] = 0
+            m.int_eng[b] = 0.0
+        }
+    }
+    m.int_abs_cnt = 0
+    m.int_abs_eng = 0.0
+    m.int_min_bin = LOUD_HIST_BINS
+    m.int_max_bin = 0
+
+    if m.lra_abs_cnt > 0 && m.lra_min_bin <= m.lra_max_bin && m.lra_max_bin < LOUD_HIST_BINS {
+        for b in m.lra_min_bin..=m.lra_max_bin {
+            m.lra_cnt[b] = 0
+        }
+    }
+    m.lra_abs_cnt = 0
+    m.lra_abs_eng = 0.0
+    m.lra_min_bin = LOUD_HIST_BINS
+    m.lra_max_bin = 0
+}
+
+/// Commits one completed 10 ms sub-block and updates M, Max M, S, Max S, and gating histograms.
+@budget(max_heap_allocs: 0)
+priv fn loud_finish_sub(mut m: LoudnessMeter) {
+    let eng = if std.f64.is_finite(m.cur_eng) && m.cur_eng >= 0.0 { m.cur_eng } else { 0.0 }
+    let pos = m.sub_pos
+    m.sub_eng[pos] = eng
+    m.sub_len[pos] = m.cur_len
+    let next_pos = if pos + 1 == LOUD_SUB_RING { 0 } else { pos + 1 }
+    m.sub_pos = next_pos
+    m.sub_count = std.u64.saturating_add(m.sub_count, 1)
+    m.cur_eng = 0.0
+    m.cur_len = 0
+
+    let target = loud_sub_end(std.u64.saturating_add(m.sub_count, 1), m.rate)
+    m.next_sub = if target > m.frame_count { target } else { std.u64.saturating_add(m.frame_count, 1) }
+
+    // Momentary (400 ms = 40 sub-blocks), updated every 10 ms; Integrated pushed every 100 ms.
+    if m.sub_count >= LOUD_MOM_SUBS {
+        let m_eng: f64 = 0.0
+        let m_frames: u64 = 0
+        if next_pos >= LOUD_MOM_SUBS {
+            for k in (next_pos - LOUD_MOM_SUBS)..next_pos {
+                m_eng = m_eng + m.sub_eng[k]
+                m_frames = std.u64.saturating_add(m_frames, m.sub_len[k])
+            }
+        } else {
+            for k in (next_pos + (LOUD_SUB_RING - LOUD_MOM_SUBS))..LOUD_SUB_RING {
+                m_eng = m_eng + m.sub_eng[k]
+                m_frames = std.u64.saturating_add(m_frames, m.sub_len[k])
+            }
+            for k in 0..next_pos {
+                m_eng = m_eng + m.sub_eng[k]
+                m_frames = std.u64.saturating_add(m_frames, m.sub_len[k])
+            }
+        }
+        if m_frames > 0 {
+            let mean_m = m_eng / m_frames.to_f64()
+            let l_m = loud_energy_to_lufs(mean_m)
+            m.momentary = l_m
+            if !m.has_momentary || l_m > m.max_momentary {
+                m.max_momentary = l_m
+                m.has_momentary = true
+            }
+            if (m.sub_count - LOUD_MOM_SUBS) % LOUD_HOP_SUBS == 0
+                && std.f64.is_finite(mean_m)
+                && mean_m > 0.0
+                && l_m > LOUD_ABS_GATE
+            {
+                let b = loud_lufs_to_bin(l_m)
+                if m.int_abs_cnt == 0 {
+                    m.int_min_bin = b
+                    m.int_max_bin = b
+                } else {
+                    if b < m.int_min_bin { m.int_min_bin = b }
+                    if b > m.int_max_bin { m.int_max_bin = b }
+                }
+                m.int_cnt[b] = std.u64.saturating_add(m.int_cnt[b], 1)
+                m.int_eng[b] = m.int_eng[b] + mean_m
+                m.int_abs_cnt = std.u64.saturating_add(m.int_abs_cnt, 1)
+                m.int_abs_eng = m.int_abs_eng + mean_m
+            }
+        }
+    }
+
+    // Short-term (3.0 s = 300 sub-blocks), updated every 10 ms; LRA pushed every 100 ms.
+    if m.sub_count >= LOUD_SUB_RING {
+        let s_eng: f64 = 0.0
+        let s_frames: u64 = 0
+        for k in 0..LOUD_SUB_RING {
+            s_eng = s_eng + m.sub_eng[k]
+            s_frames = std.u64.saturating_add(s_frames, m.sub_len[k])
+        }
+        if s_frames > 0 {
+            let mean_s = s_eng / s_frames.to_f64()
+            let l_s = loud_energy_to_lufs(mean_s)
+            m.short_term = l_s
+            if !m.has_short_term || l_s > m.max_short_term {
+                m.max_short_term = l_s
+                m.has_short_term = true
+            }
+            if (m.sub_count - LOUD_SUB_RING) % LOUD_HOP_SUBS == 0
+                && std.f64.is_finite(mean_s)
+                && mean_s > 0.0
+                && l_s >= LOUD_ABS_GATE
+            {
+                let b = loud_lufs_to_bin(l_s)
+                if m.lra_abs_cnt == 0 {
+                    m.lra_min_bin = b
+                    m.lra_max_bin = b
+                } else {
+                    if b < m.lra_min_bin { m.lra_min_bin = b }
+                    if b > m.lra_max_bin { m.lra_max_bin = b }
+                }
+                m.lra_cnt[b] = std.u64.saturating_add(m.lra_cnt[b], 1)
+                m.lra_abs_cnt = std.u64.saturating_add(m.lra_abs_cnt, 1)
+                m.lra_abs_eng = m.lra_abs_eng + mean_s
+            }
+        }
+    }
+}
+
+/// Processes one sanitized stereo block through K-weighting and updates all loudness state.
+@budget(max_heap_allocs: 0)
+priv fn loud_feed(mut m: LoudnessMeter, left: [f32], right: [f32]) {
+    let n = std.num.min(left.len(), right.len())
+    if n == 0 { return }
+
+    let b01 = m.s1.b0
+    let b11 = m.s1.b1
+    let b21 = m.s1.b2
+    let a11 = m.s1.a1
+    let a21 = m.s1.a2
+
+    let b02 = m.s2.b0
+    let b12 = m.s2.b1
+    let b22 = m.s2.b2
+    let a12 = m.s2.a1
+    let a22 = m.s2.a2
+
+    let s1l_z1 = m.s1l_z1
+    let s1l_z2 = m.s1l_z2
+    let s2l_z1 = m.s2l_z1
+    let s2l_z2 = m.s2l_z2
+    let s1r_z1 = m.s1r_z1
+    let s1r_z2 = m.s1r_z2
+    let s2r_z1 = m.s2r_z1
+    let s2r_z2 = m.s2r_z2
+
+    let cur_eng = m.cur_eng
+    let cur_len = m.cur_len
+    let frame_count = m.frame_count
+    let next_sub = m.next_sub
+
+    for i in 0..n {
+        let xl = left[i].to_f64()
+        let xr = right[i].to_f64()
+
+        let y1l = b01 * xl + s1l_z1
+        s1l_z1 = b11 * xl - a11 * y1l + s1l_z2
+        s1l_z2 = b21 * xl - a21 * y1l
+        let kl = b02 * y1l + s2l_z1
+        s2l_z1 = b12 * y1l - a12 * kl + s2l_z2
+        s2l_z2 = b22 * y1l - a22 * kl
+
+        let y1r = b01 * xr + s1r_z1
+        s1r_z1 = b11 * xr - a11 * y1r + s1r_z2
+        s1r_z2 = b21 * xr - a21 * y1r
+        let kr = b02 * y1r + s2r_z1
+        s2r_z1 = b12 * y1r - a12 * kr + s2r_z2
+        s2r_z2 = b22 * y1r - a22 * kr
+
+        cur_eng = cur_eng + kl * kl + kr * kr
+        cur_len += 1
+        frame_count = std.u64.saturating_add(frame_count, 1)
+
+        if frame_count >= next_sub {
+            // Flush subnormals at deterministic 10 ms sub-block boundaries to stay block-size invariant.
+            s1l_z1 = loud_clean_state(s1l_z1)
+            s1l_z2 = loud_clean_state(s1l_z2)
+            s2l_z1 = loud_clean_state(s2l_z1)
+            s2l_z2 = loud_clean_state(s2l_z2)
+            s1r_z1 = loud_clean_state(s1r_z1)
+            s1r_z2 = loud_clean_state(s1r_z2)
+            s2r_z1 = loud_clean_state(s2r_z1)
+            s2r_z2 = loud_clean_state(s2r_z2)
+
+            m.cur_eng = cur_eng
+            m.cur_len = cur_len
+            m.frame_count = frame_count
+            loud_finish_sub(mut m)
+            cur_eng = 0.0
+            cur_len = 0
+            next_sub = m.next_sub
+        }
+    }
+
+    m.s1l_z1 = s1l_z1
+    m.s1l_z2 = s1l_z2
+    m.s2l_z1 = s2l_z1
+    m.s2l_z2 = s2l_z2
+    m.s1r_z1 = s1r_z1
+    m.s1r_z2 = s1r_z2
+    m.s2r_z1 = s2r_z1
+    m.s2r_z2 = s2r_z2
+    m.cur_eng = cur_eng
+    m.cur_len = cur_len
+    m.frame_count = frame_count
+}
+
+/// Most recent 400 ms momentary loudness in LUFS, or `FLOOR_DB` before 400 ms or on silence.
+@budget(max_heap_allocs: 0)
+priv fn loud_momentary_lufs(m: LoudnessMeter) -> f32 {
+    if !m.has_momentary { FLOOR_DB } else { m.momentary.to_f32() }
+}
+
+/// Highest 400 ms momentary loudness seen since creation or reset, or `FLOOR_DB`.
+@budget(max_heap_allocs: 0)
+priv fn loud_max_momentary_lufs(m: LoudnessMeter) -> f32 {
+    if !m.has_momentary { FLOOR_DB } else { m.max_momentary.to_f32() }
+}
+
+/// Most recent 3.0 s short-term loudness in LUFS, or `FLOOR_DB` before 3.0 s or on silence.
+@budget(max_heap_allocs: 0)
+priv fn loud_short_term_lufs(m: LoudnessMeter) -> f32 {
+    if !m.has_short_term { FLOOR_DB } else { m.short_term.to_f32() }
+}
+
+/// Highest 3.0 s short-term loudness seen since creation or reset, or `FLOOR_DB`.
+@budget(max_heap_allocs: 0)
+priv fn loud_max_short_term_lufs(m: LoudnessMeter) -> f32 {
+    if !m.has_short_term { FLOOR_DB } else { m.max_short_term.to_f32() }
+}
+
+/// ITU-R BS.1770-4/5 two-stage gated integrated loudness in LUFS, or `FLOOR_DB` when gated out.
+@budget(max_heap_allocs: 0)
+priv fn loud_integrated_lufs(m: LoudnessMeter) -> f32 {
+    if m.int_abs_cnt == 0 { return FLOOR_DB }
+    let abs_mean = m.int_abs_eng / m.int_abs_cnt.to_f64()
+    if !std.f64.is_finite(abs_mean) || abs_mean <= 0.0 { return FLOOR_DB }
+    let l_abs = LOUD_OFFSET + 10.0 * std.f64.log10(abs_mean)
+    if !std.f64.is_finite(l_abs) { return FLOOR_DB }
+
+    let start_bin = loud_rel_gate_bin_gt(l_abs - 10.0)
+    let lo = if start_bin > m.int_min_bin { start_bin } else { m.int_min_bin }
+    let hi = m.int_max_bin
+    if lo > hi || hi >= LOUD_HIST_BINS { return FLOOR_DB }
+
+    let rel_cnt: u64 = 0
+    let rel_eng: f64 = 0.0
+    for b in lo..=hi {
+        let c = m.int_cnt[b]
+        if c > 0 {
+            rel_cnt = std.u64.saturating_add(rel_cnt, c)
+            rel_eng = rel_eng + m.int_eng[b]
+        }
+    }
+    if rel_cnt == 0 { return FLOOR_DB }
+    let rel_mean = rel_eng / rel_cnt.to_f64()
+    loud_energy_to_lufs(rel_mean).to_f32()
+}
+
+/// EBU Tech 3342 Loudness Range (`P95 - P10`) in LU, or `0.0` when fewer than 2 blocks pass gating.
+@budget(max_heap_allocs: 0)
+priv fn loud_loudness_range_lu(m: LoudnessMeter) -> f32 {
+    if m.lra_abs_cnt < 2 { return 0.0 }
+    let abs_mean = m.lra_abs_eng / m.lra_abs_cnt.to_f64()
+    if !std.f64.is_finite(abs_mean) || abs_mean <= 0.0 { return 0.0 }
+    let l_abs = LOUD_OFFSET + 10.0 * std.f64.log10(abs_mean)
+    if !std.f64.is_finite(l_abs) { return 0.0 }
+
+    let start_bin = loud_rel_gate_bin_ge(l_abs - 20.0)
+    let lo = if start_bin > m.lra_min_bin { start_bin } else { m.lra_min_bin }
+    let hi = m.lra_max_bin
+    if lo > hi || hi >= LOUD_HIST_BINS { return 0.0 }
+
+    let rel_cnt: u64 = 0
+    for b in lo..=hi {
+        rel_cnt = std.u64.saturating_add(rel_cnt, m.lra_cnt[b])
+    }
+    if rel_cnt < 2 { return 0.0 }
+
+    // Overflow-safe integer equivalent of round((rel_cnt - 1) * p / 100) for p = 10 and p = 95.
+    let nm1 = rel_cnt - 1
+    let q = nm1 / 100
+    let r = nm1 % 100
+    let idx10 = q * 10 + (r * 10 + 50) / 100
+    let idx95 = q * 95 + (r * 95 + 50) / 100
+
+    let seen: u64 = 0
+    let b10: u64 = lo
+    let b95: u64 = hi
+    let found10 = false
+    let found95 = false
+    for b in lo..=hi {
+        let c = m.lra_cnt[b]
+        if c > 0 {
+            let next_seen = std.u64.saturating_add(seen, c)
+            if !found10 && next_seen > idx10 {
+                b10 = b
+                found10 = true
+            }
+            if !found95 && next_seen > idx95 {
+                b95 = b
+                found95 = true
+                break
+            }
+            seen = next_seen
+        }
+    }
+    if !found10 || !found95 || b95 < b10 { return 0.0 }
+    ((b95 - b10).to_f64() * LOUD_HIST_STEP).to_f32()
+}
