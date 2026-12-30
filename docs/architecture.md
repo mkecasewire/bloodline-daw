@@ -97,7 +97,7 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
 - `begin_take(track, beat)` starts a take and `end_take(sample, offset)` places the recording as one undo step.
   In between, `session` refuses undo, redo, tempo and loop changes, loading, replacing the project and deleting the
   track. The plan then leaves out the loop and that track's clips.
-- Saved files have version 4, and versions 1 to 3 still open. The number must rise with every new stored field, because
+- Saved files have version 5, and versions 1 to 4 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -123,6 +123,17 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
   steps while all lists hold more than a million notes. A project holds up to 200,000 notes, both in its lists and as
   placed in clips.
 - A file keeps only the lists in use, with five numbers for each note: start, length, pitch, velocity, mute.
+
+## Clip launcher in `session`
+
+- `Project.rows` holds up to 64 rows in order. `Project.cells` holds at most one cell for each row and ordinary track, and
+  calls name a cell by those two ids. No cell means that the row leaves the track alone. A cell without a clip is an explicit Stop.
+- A cell's clip is a window on a sample, in seconds, with gain and fades. It repeats, or stops at its end with `once`. It has
+  an id of its own: a move keeps it and a copy gets a new one. Cells hold audio only, for now.
+- A window lasts at least 20 ms and a sixteenth of a beat, as in `launch/`. A tempo at which a cell would be shorter is refused.
+- Clips in cells count towards the 10,000 clips of a project. Deleting or copying a track includes its column, and a sample
+  that a cell uses, now or in the undo history, cannot be dropped.
+- What is playing is not part of the project. The plan does not contain the cells yet.
 
 ## `engine.wasm`
 
