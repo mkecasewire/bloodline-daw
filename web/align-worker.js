@@ -21,7 +21,8 @@ function channelsOf(clip) {
 /**
  * Finds where `target` starts relative to `ref` using `align.wasm`.
  * Both clips carry `{ rate, channels }` (and optional `offset`, `dur` in seconds).
- * Returns `{ ok: true, offsetS, confidence, flipped }` on a match, or `{ ok: false }` (with `reason` on rate/invalid).
+ * Returns `{ ok: true, offsetS, confidence, flipped }` on a match, or `{ ok: false }` (with `reason` on rate/invalid,
+ * and `several` if it fits equally well in more than one place).
  */
 export function lineUpPair(x, ref, target) {
   if (!ref || !target || !Number.isFinite(ref.rate) || !Number.isFinite(target.rate)) {
@@ -35,6 +36,7 @@ export function lineUpPair(x, ref, target) {
   const out = new Float64Array(4)
   return lend(x, [left, right, secondLeft, secondRight, out], (lPtr, lLen, rPtr, rLen, slPtr, slLen, srPtr, srLen, outPtr, outLen) => {
     const wrote = x.align_line_up(lPtr, lLen, rPtr, rLen, slPtr, slLen, srPtr, srLen, ref.rate, outPtr, outLen)
+    if (wrote === 1) return { ok: false, several: true }
     if (wrote !== 4) return { ok: false }
     const [offset, , confidence, flipped] = new Float64Array(x.memory.buffer, outPtr, 4)
     if (!Number.isFinite(offset) || !Number.isFinite(confidence)) return { ok: false }

@@ -872,7 +872,8 @@ Beats: `112` finds the beats of the clip with id arg, `113` plays it with clicks
 
 Line up: `109` starts aligning the selected audio clips to the first one in `web/align-worker.js` using `align.wasm`
 (`app_align_targets` gives `[ref_id, target_id...]`, `app_clip_source` reads each clip's slice, `app_align_progress` reports
-0..1, and `app_align_apply` moves the target clips in one undo step without stretching); `110` cancels the running worker;
+0..1, and `app_align_apply` moves the target clips in one undo step without stretching, or none if one of them does not fit
+or fits in several places); `110` cancels the running worker;
 `111` notes completion.
 
 Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
