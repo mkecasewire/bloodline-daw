@@ -60,9 +60,7 @@ const files = {
   '/long-tone': tone(Number(values.minutes)),
 }
 const app = serve(values.dist)
-const calls = []
 const server = createServer((request, response) => {
-  if (request.url.startsWith('/log')) { calls.push([Date.now(), decodeURIComponent(request.url.slice(5))]); return response.end() }
   if (files[request.url]) response.end(files[request.url])
   else if (request.url === '/empty') response.end('<!doctype html>')
   else app.emit('request', request, response)
@@ -106,8 +104,6 @@ const press = (label) => page.run(`(() => {
 const rows = []
 /** Runs one action while the song plays, and notes the time between frames and the gaps in the sound. */
 async function during(name, work) {
-  if (!/^Playing|Import/.test(name)) return
-  calls.push([Date.now(), 'ACTION ' + name])
   await delay(500)
   const from = sound.at
   const { times, took } = await work()
@@ -140,18 +136,6 @@ try {
   const opened = await page.run('performance.now()')
   await page.run(`(${watch.toString()})(), 0`)
   await delay(2000)
-  await page.run(`(() => {
-    const log = (text) => navigator.sendBeacon('/log?' + encodeURIComponent(text))
-    window.traceLog = log
-    for (const type of [BaseAudioContext, AudioContext, OfflineAudioContext, MediaDevices, Navigator, IDBFactory]) for (const [key, d] of Object.entries(Object.getOwnPropertyDescriptors(type.prototype))) {
-      if (['constructor', 'sendBeacon', 'currentTime', 'sampleRate', 'state', 'destination', 'userActivation', 'hardwareConcurrency', 'platform', 'userAgent'].includes(key)) continue
-      const wrap = (f) => function (...a) { log('> ' + type.name + '.' + key); try { return f.apply(this, a) } finally { log('< ' + key) } }
-      if (typeof d.value === 'function') d.value = wrap(d.value); else if (d.get) d.get = wrap(d.get); else continue
-      if (d.configurable) Object.defineProperty(type.prototype, key, d)
-    }
-    setInterval(() => log('beat'), 500)
-    return 0
-  })()`)
 
   // The first sound as it leaves the computer.
   await page.press(' ')
@@ -184,7 +168,6 @@ try {
   console.log('| While playing | Took (ms) | Frame, median (ms) | Frame, 95% | Longest | Gaps in the sound | Longest gap (ms) |\n|---|---:|---:|---:|---:|---:|---:|')
   for (const [name, ...cells] of rows) console.log(`| ${name} | ${cells.map((v, i) => (i === 4 ? v ?? '' : number(v))).join(' | ')} |`)
 } catch (error) {
-  let last = ''; for (const [at, text] of calls.slice(-60)) if (text !== last || text !== 'beat') { console.log('CALL', new Date(at).toISOString().slice(11, 23), text); last = text }
   console.error(error, page.log.slice(-15).join('\n'), page.errors)
   process.exitCode = 1
 } finally {

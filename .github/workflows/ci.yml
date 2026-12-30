@@ -322,8 +322,8 @@ jobs:
         shell: bash
         env:
           BLOODLINE_BROWSER: firefox
-        run: for i in 1 2 3 4; do timeout 200 node tools/browser_speed.mjs || true; done
+        run: node tools/browser_speed.mjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Measure in Chrome
-        if: false
+        if: always()
         shell: bash
         run: node tools/browser_speed.mjs | tee -a "$GITHUB_STEP_SUMMARY"
