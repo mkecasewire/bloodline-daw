@@ -633,6 +633,21 @@ opened or the page closes. For comparing, it turns down the louder one and plays
 A looped clip becomes one clip for each time round. Notes of a Simpler or Sampler with one recording become audio clips.
 Fade lengths are read as beats and a Simpler's velocity as linear; both are guesses, because the format is not documented.
 
+### Instruments and effects of a set
+
+`app/live_devices.blood` turns one `ableton.Strip` into devices of ours and changes no project. `add_live_recordings` first
+adds the recordings of the instruments to the files and sources of the set. `live_devices` then answers the instrument, the
+effects in order, lanes in units of `catalog`, sidechains, the plugins it met with their place, and two lists of sentences:
+what changed and what was left out. All devices have the id 0; the caller numbers them. `LiveDevices.key` gives the key that a
+note plays now, because pads of a drum rack outside our sixteen keys move to free ones.
+
+- The reader keeps every setting of Live's own devices by its name in the file, with the range written beside it and its
+  automation. The range tells the unit: a level whose range goes below 0 is in decibels, any other is a plain factor. A
+  setting without a value in the set keeps our default, and the report says so.
+- A change of level that one of ours cannot make is an equaliser with a low and a high shelf at one place, which is flat.
+- An equaliser of Live takes as many of ours as its bands need. A cut of 48 dB per octave is four bands.
+- A line of automation that our units bend, such as a factor in decibels, is cut into eight.
+
 ## Plugins on tracks
 
 A VST3 effect is a device of kind `session.PLUGIN` in the chain of an ordinary track. The engine never sees it: the page

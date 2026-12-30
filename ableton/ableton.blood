@@ -40,6 +40,18 @@ pub struct File { pub path: str, pub size: u64, pub seconds: f64 }
 @derive(Eq, std.Json)
 pub struct Source { pub file: u64, pub map: Vec<f64>, pub semitones: f64 }
 
+/// The number among `sources` of a file played as it is, which is added with its file if it is new. `.None` when there
+/// is no room.
+pub fn Set.recording(mut s: Set, file: File) -> Option<u64> {
+    let n = s.files.find_index({ f => f.path == file.path }) ?? s.files.len()
+    let plain = Source { file: n, map: [], semitones: 0.0 }
+    if s.sources.find_index({ x => x == plain }) is .Some(i) { return .Some(i) }
+    if s.sources.len() >= MAX_SOURCES { return .None }
+    if n == s.files.len() { s.files.push(file.clone()) }
+    s.sources.push(move plain)
+    .Some(s.sources.len() - 1)
+}
+
 /// A track with its clips. `colour` is Live's palette index.
 pub struct Track {
     pub name: str
@@ -81,6 +93,8 @@ struct Reader {
     points_read: u64 = 0
     zones_read: u64 = 0
     devices_read: u64 = 0
+    // The envelopes of the track being read, by the id of the setting that they control.
+    curves: Map<str, u32> = Map.new<str, u32>()
 }
 
 // A group's own state together with that of the groups around it.
