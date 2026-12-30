@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict'
+import { resolveObjectURL } from 'node:buffer'
+import { test } from 'node:test'
+import { createVideo, extractAudio, videoStep } from './video.js'
+
+const video = { currentTime: 1, duration: 10, paused: false, seeking: false }
+const report = (position, playing = true) => ({ position, playing, at: 1000 })
+
+test('uses the age of a playing report, but holds the exact stopped frame', () => {
+  assert.deepEqual(videoStep(report(1), 1200, 0, video), { play: true, seek: 1.2, rate: 1 })
+  assert.deepEqual(videoStep(report(1.001, false), 1200, 0, video), { play: false, seek: 1.001, rate: 1 })
+  assert.equal(videoStep(report(1.001, false), 1300, 0, video, 1.001).seek, null)
+})
+
+test('holds either end outside the picture and catches up when the song enters it', () => {
+  assert.deepEqual(videoStep(report(1), 1000, 2, video), { play: false, seek: 0, rate: 1 })
+  assert.deepEqual(videoStep(report(3), 1000, 2, video), { play: true, seek: null, rate: 1 })
+  assert.deepEqual(videoStep(report(1), 1000, -2, video), { play: true, seek: 3, rate: 1 })
+  assert.deepEqual(videoStep(report(8), 1000, -2, video), { play: false, seek: 10, rate: 1 })
+  assert.deepEqual(videoStep(report(20), 1000, 0, video), { play: false, seek: 10, rate: 1 })
+})
+
+test('corrects small drift in both directions without a seek', () => {
+  for (const delta of [-0.04, -0.01, 0.01, 0.04]) {
+    const { rate, seek } = videoStep(report(1 + delta), 1000, 0, video)
+    assert.equal(seek, null)
+    assert.ok(rate >= 0.95 && rate <= 1.05 && (rate - 1) * delta > 0)
+  }
+})
+
+test('a video clock running 0.1% fast stays close for ten minutes without jumps', () => {
+  const clock = { ...video, duration: 900, currentTime: 0 }
+  for (let i = 0; i < 600 * 30; i++) {
+    const position = i / 30
+    const { play, rate, seek } = videoStep(report(position), 1000, 0, clock)
+    assert.ok(play && seek === null)
+    assert.ok(Math.abs(clock.currentTime - position) < 0.004)
+    clock.currentTime += (rate * 1.001) / 30
+  }
+})
+
+test('recovers from a stall, a forward jump and a loop back across the start', () => {
+  const clock = { ...video }
+  for (const position of [1.2, 7, 0]) {
+    const step = videoStep(report(position), 1000, 0, clock)
+    assert.deepEqual(step, { play: true, rate: 1, seek: position })
+    clock.currentTime = position
+    assert.equal(videoStep(report(position), 1000, 0, clock).seek, null)
+  }
+})
+
+test('a slow seek allows for decoding time only while playing', () => {
+  const lag = 0.09
+  const jump = videoStep(report(5), 1000, 0, video, null, lag)
+  assert.equal(jump.seek, 5.09)
+  const after = { ...video, currentTime: jump.seek }
+  assert.deepEqual(videoStep(report(5), 1090, 0, after, null, lag), { play: true, rate: 1, seek: null })
+  assert.equal(videoStep(report(5, false), 1090, 0, after, null, lag).seek, 5)
+  assert.equal(videoStep(report(9.99), 1000, 0, video, null, lag).seek, 9.99)
+})
+
+class Picture extends EventTarget {
+  readyState = 0
+  duration = 10
+  videoWidth = 320
+  paused = true
+  seeking = false
+  seeks = []
+  time = 0
+
+  get currentTime() {
+    return this.time
+  }
+
+  set currentTime(time) {
+    this.seeks.push(time)
+    this.seeking = true
+  }
+
+  finishSeek() {
+    this.time = this.seeks.at(-1)
+    this.seeking = false
+    this.dispatchEvent(new Event('seeked'))
+  }
+
+  async play() {
+    this.paused = false
+  }
+
+  pause() {
+    this.paused = true
+  }
+
+  removeAttribute(key) {
+    delete this[key]
+  }
+
+  load() {
+    this.readyState = 0
+  }
+}
+
+test('a fast drag only seeks to the first and last positions, even without a final tick', () => {
+  const element = new Picture()
+  const player = createVideo({ element, onProblem: assert.fail })
+  player.open(new Blob())
+  try {
+    player.follow(report(1, false))
+    assert.deepEqual(element.seeks, [])
+    element.readyState = 1
+    element.dispatchEvent(new Event('loadedmetadata'))
+    for (let i = 101; i <= 350; i++) player.follow(report(i / 100, false))
+    assert.deepEqual(element.seeks, [1])
+    element.finishSeek()
+    element.finishSeek()
+    assert.deepEqual(element.seeks, [1, 3.5])
+    player.setOffset(-1)
+    assert.deepEqual(element.seeks, [1, 3.5, 4.5])
+  } finally {
+    player.close()
+  }
+})
+
+test('stopping mid-jump pauses immediately and lands exactly on the final frame', () => {
+  const element = new Picture()
+  const player = createVideo({ element, onProblem: assert.fail })
+  player.open(new Blob())
+  try {
+    element.readyState = 4
+    player.follow({ position: 7, playing: true, at: performance.now() })
+    assert.equal(element.paused, false)
+    assert.ok(element.seeking)
+    player.follow(report(2.125, false))
+    assert.equal(element.paused, true)
+    assert.equal(element.seeks.length, 1)
+    element.finishSeek()
+    element.finishSeek()
+    assert.equal(element.currentTime, 2.125)
+    assert.equal(element.playbackRate, 1)
+  } finally {
+    player.close()
+  }
+})
+
+test('opening another file, failure and close release the source and its listeners', () => {
+  const element = new Picture()
+  const problems = []
+  const player = createVideo({ element, onProblem: (message) => problems.push(message) })
+  player.open(new Blob())
+  const first = element.src
+  assert.ok(element.muted && element.playsInline)
+  const second = new Blob()
+  second.name = 'broken.webm'
+  player.open(second)
+  assert.equal(resolveObjectURL(first), undefined)
+  const next = element.src
+  assert.ok(resolveObjectURL(next))
+  element.dispatchEvent(new Event('error'))
+  assert.equal(element.src, undefined)
+  assert.equal(resolveObjectURL(next), undefined)
+  player.close()
+  element.dispatchEvent(new Event('error'))
+  assert.equal(problems.length, 1)
+  assert.match(problems[0], /broken\.webm/)
+})
+
+test('rejects large audio extractions before reading the file', async () => {
+  let read = false
+  const file = { name: 'long.mov', size: 129 * 2 ** 20, arrayBuffer: () => (read = true) }
+  await assert.rejects(extractAudio(file), /long.mov.*128 MiB/)
+  assert.equal(read, false)
+})

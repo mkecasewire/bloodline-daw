@@ -1,0 +1,150 @@
+// Only the picture follows the transport. All positions are seconds except for the two performance clock readings.
+
+// At 5% speed correction we can recover 25 ms in half a second, leaving at most 40 ms of drift.
+// Allow one report after seeking for playback to resume before making another correction.
+const SEEK_ERROR = 0.065
+const REPORT_SECONDS = 1 / 30
+
+/** Decide what to do on this report. A seek in flight finishes before we act on the newest target. */
+export function videoStep({ position, playing, at }, now, offset, video, held, seekLead = 0) {
+  const { currentTime, duration, paused, seeking } = video
+  const time = position - offset + (playing ? (now - at) / 1000 : 0)
+  const play = playing && time >= 0 && time < duration
+  const target = Math.max(0, Math.min(duration, time))
+  const error = target - currentTime
+  if (!play) {
+    // Remember the requested position, since currentTime can be rounded even after an accurate seek.
+    return { play, rate: 1, seek: !seeking && target !== held && error !== 0 ? target : null }
+  }
+  if (seeking) return { play, rate: 1, seek: null }
+  if (Math.abs(error) > SEEK_ERROR || (paused && error !== 0)) {
+    return { play, rate: 1, seek: target + seekLead < duration ? target + seekLead : target }
+  }
+  const correction = Math.abs(error) < 0.003 ? 0 : Math.max(-0.05, Math.min(0.05, 4 * error))
+  return { play, rate: 1 + correction, seek: null }
+}
+
+/** Own one video element. Report errors as text to the page. Opening another file keeps the transport and offset. */
+export function createVideo({ element, onProblem }) {
+  let report = { position: 0, playing: false, at: 0 }
+  let offset = 0
+  let url = null
+  let held = null
+  let name
+  let seekStart
+  let seekLead = REPORT_SECONDS
+
+  function sought() {
+    // A slow decoder otherwise spends all its time chasing the clock. Allow for the last
+    // seek on the next jump, capped so a single long stall cannot throw us far ahead.
+    if (seekStart !== undefined) {
+      seekLead = Math.min(0.15, (performance.now() - seekStart) / 1000 + REPORT_SECONDS)
+      seekStart = undefined
+    }
+    sync()
+  }
+
+  function sync() {
+    if (!url || !element.readyState || !Number.isFinite(element.duration)) return
+    const now = performance.now()
+    const { play, rate, seek } = videoStep(report, now, offset, element, held, seekLead)
+    if (!play && !element.paused) element.pause()
+    if (play) held = null
+    if (seek !== null) {
+      seekStart = now
+      element.currentTime = seek
+      if (!play) held = seek
+    }
+    if (element.playbackRate !== rate) element.playbackRate = rate
+    if (play && element.paused) {
+      const source = url
+      element.play().catch((error) => {
+        // A stop or a file change can interrupt play before the first frame arrives.
+        if (source === url && error.name !== 'AbortError') failed()
+      })
+    }
+  }
+
+  function failed() {
+    const message = `Cannot play “${name}”. Try a video format this browser supports.`
+    close()
+    onProblem(message)
+  }
+
+  function loaded() {
+    if (!element.videoWidth || !Number.isFinite(element.duration)) failed()
+    else sync()
+  }
+
+  function close() {
+    if (!url) return
+    element.removeEventListener('loadedmetadata', loaded)
+    element.removeEventListener('seeked', sought)
+    element.removeEventListener('error', failed)
+    element.pause()
+    element.playbackRate = 1
+    element.removeAttribute('src')
+    element.load()
+    URL.revokeObjectURL(url)
+    url = null
+    held = null
+    seekStart = undefined
+    name = undefined
+  }
+
+  return {
+    /** Let the browser read only the ranges it needs from the original file. */
+    open(file) {
+      close()
+      seekLead = REPORT_SECONDS
+      name = file.name
+      url = URL.createObjectURL(file)
+      element.muted = true
+      element.playsInline = true
+      element.addEventListener('loadedmetadata', loaded)
+      element.addEventListener('seeked', sought)
+      element.addEventListener('error', failed)
+      element.src = url
+    },
+
+    close,
+
+    setOffset(seconds) {
+      offset = seconds
+      sync()
+    },
+
+    /** Stamp the engine report with at = performance.now() when it reaches the page. */
+    follow({ position, playing, at }) {
+      report = { position, playing, at }
+      sync()
+    },
+  }
+}
+
+// decodeAudioData needs the entire file. Limit the encoded copy independently of playback.
+// Also budget about 22 MiB per stereo minute at 48 kHz for the result, plus decoder workspace.
+const MAX_AUDIO_FILE = 128 * 1024 * 1024
+
+/** Decode a local video's sound for the sample store. Reject with a message the page can display. */
+export async function extractAudio(file) {
+  if (file.size > MAX_AUDIO_FILE) throw Error(`“${file.name}” exceeds the 128 MiB limit for extracting sound.`)
+  try {
+    const rate = 48000
+    let buffer = await new OfflineAudioContext(2, 1, rate).decodeAudioData(await file.arrayBuffer())
+    if (buffer.numberOfChannels > 2) {
+      const mix = new OfflineAudioContext(2, buffer.length, rate)
+      const source = mix.createBufferSource()
+      source.buffer = buffer
+      source.connect(mix.destination)
+      source.start()
+      buffer = await mix.startRendering()
+    }
+    return {
+      rate: buffer.sampleRate,
+      channels: Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i)),
+    }
+  } catch (error) {
+    throw Error(`“${file.name}” has no audio this browser can decode.`, { cause: error })
+  }
+}
