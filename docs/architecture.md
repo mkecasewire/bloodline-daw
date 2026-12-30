@@ -25,7 +25,8 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `catalog/` | pure Blood package | the kinds of devices with their settings, ranges and sample slots |
 | `meter/` | pure Blood package | loudness, true peak, correlation and spectrum, in the engine |
 | `flac/`, `notes/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, clean-up, built-in sounds |
-| `wave/`, `harmony/`, `transcribe/`, `separate/`, `spectro/`, `patterns/`, `convolve/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, spectrograms, pattern ideas, impulse responses |
+| `wave/`, `harmony/`, `transcribe/`, `separate/`, `patterns/`, `convolve/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, pattern ideas, impulse responses |
+| `spectro/` | Blood package, builds `spectro.wasm` | frequency analysis for the clip detail |
 | `convert/`, `amp/`, `multiband/`, `score/` | pure Blood packages, not connected yet | sample rate and dither, guitar amplifiers, compression in bands, sheet music |
 | `master/` | Blood package, builds `master.wasm` | tone, width and loudness of a finished mix |
 | `edits/` | Blood package, builds `edits.wasm` | edits that make a new recording: reverse, normalise, mono, silence at the ends |
@@ -45,13 +46,13 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 - **`session` is the only source of truth.** Every change to tracks or clips goes through it. When its revision changes,
   the host sends the engine a plan. The mixer settings are always complete. Unchanged material can be omitted.
 - **Time:** clip and loop positions are **beats** (`f64`). A clip's offset, duration and fades count in its source:
-  **seconds** for audio, because clips are not time-stretched yet, and **beats** for notes. `Clip.beat_at` and
+  **seconds** for audio and **beats** for notes. A clip whose `tempo` is not 0 keeps its length in beats, others in seconds. `Clip.beat_at` and
   `Clip.inside` convert between the two; use them for anything inside a clip. The plan is all seconds, so the engine
   never converts beats, except for the metronome.
 - **The audio thread does not allocate while rendering.** `bl_render` allocates nothing. `bl_plan` and
   `bl_sample_begin` may.
 - **Every export checks its input.** Bad handles, lengths, NaN and out-of-range indices return a failure value. They never
-  trap: a trap in the worklet kills audio until reload.
+  trap: a trap in the worklet stops the sound, and the next play or click starts a new engine.
 
 ## Plan format, version 2
 
@@ -69,7 +70,7 @@ param  (1)   value                                                         × pa
 device sample (1)  sample_id, 0 for an empty slot                          × device_sample_count
 send   (4)   id, from, to, gain                                            × send_count
 ------------ only when whole = 1 ------------
-clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, fade_out_s, speed=1   × clip_count
+clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, fade_out_s, speed   × clip_count
 note count (1)  notes of each track, in track order                        × track_count
 note   (4)   start_s, end_s, pitch, velocity                               × note_count
 lane   (4)   what, index, param, point_count                               × lane_count
@@ -85,6 +86,10 @@ It is never saved. With `whole = 0`, the clip, note, lane, point and cell counts
 Such a plan can reuse the newest accepted material, including material waiting for the current crossfade to end,
 only when its number, tempo, ordered track ids, kinds and outputs, ordered device ids, kinds and owners, and ordered send ids and endpoints match. Send gains, device settings and device
 samples may differ.
+
+`speed` is how many seconds of the named sample one second of the song plays. `offset_s` counts in that sample; `dur_s` and
+the fades count in the song. A speed from 1/16 to 16 is accepted.
+Other speeds than 1 read between the frames of the sample, so the sound is higher or lower but in time.
 
 Up to 2,048 lanes share 100,000 points in lane order. Each targets a different parameter.
 For `what = 0`, `index` names a track (`param` 0 volume or 1 pan) or the main track at `track_count` (volume only).
@@ -105,14 +110,18 @@ other values are 0. Track, row and cell ids share one id space. A window lasts a
 An export leaves the cells out (`mixPlan`).
 
 Kinds are 0 track, 1 group and 2 return. `out` is the index of an earlier group, or `track_count` for the main track.
-Returns go straight to the main track. Only ordinary tracks have clips. Up to 1,024 post-fader sends connect tracks or
+Returns go straight to the main track. Only ordinary tracks have clips of the song. A clip on a group, a return or the
+main track (`track_index` = `track_count`) stands in for all that reaches it, before its devices; that is how sounds of
+plugins get there. While any cell plays, they give way to the live mix, which has no such plugins. Up to 1,024 post-fader sends connect tracks or
 groups to returns, one per pair. Send ids are positive and unique across tracks and sends.
 
-A device is an effect (`role` 0) or an instrument (1). `owner` is a track index, or `track_count` for the main track.
+A device is an effect (`role` 0) or an instrument (1). An effect that follows the sound of track row `k` has role `2 + 2k`
+to take it before the effects of that track and `3 + 2k` after them. Only kinds with `catalog.takes_key` may. `owner` is a track index, or `track_count` for the main track.
 Devices are sorted by owner, the instrument first, then in chain order; one that is switched off is left out. Settings
 and sample ids follow in device order. Their number and ranges come from `catalog/`. Up to 512 devices, 16 effects in a
 chain, and one instrument on an ordinary track. In a whole plan the settings of an SF2 or SFZ instrument (110) are followed
 by its zones, 38 numbers each, and it has as many samples as it needs. Device ids are unique across tracks, sends and devices.
+Groups, sends and keys together may not go round in a circle (code 8).
 
 ## Groups, returns, sends and takes in `session`
 
@@ -122,7 +131,9 @@ by its zones, 38 numbers each, and it has as many samples as it needs. Device id
 - `begin_take(track, beat)` starts a take and `end_take(sample, offset)` places the recording as one undo step.
   In between, `session` refuses undo, redo, tempo and loop changes, loading, replacing the project and deleting the
   track. The plan then leaves out the loop and that track's clips.
-- Saved files have version 7, and versions 1 to 6 still open. The number must rise with every new stored field, because
+- `begin_takes(audio, keys, beat)` starts a take of sound, notes or both, and `end_takes(sample, offset, played)` places
+  both as one undo step. A take of notes alone keeps the loop.
+- Saved files have version 10, and versions 1 to 9 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -134,6 +145,10 @@ by its zones, 38 numbers each, and it has as many samples as it needs. Device id
 - A sample in a slot of a device cannot be dropped while the project or its undo history uses it.
 - One unknown or damaged device refuses the whole file, so that nothing is lost by saving it again.
 
+- `set_device_key` lets a compressor follow another track (`Device.key`), before or after the effects there. An edit that
+  would send sound round in a circle through groups, sends and keys is refused, and so is such a file. `key_choices` lists
+  the tracks that fit. An effect whose key track is deleted follows its own sound again.
+
 The saved kind numbers and parameter order are permanent. These devices use the existing device records
 and need no sample slots, new project fields or plan version.
 
@@ -141,6 +156,7 @@ and need no sample slots, new project fields or plan version.
 |---|---|---|
 | 15 | Glitch | Mode, division, stop, tape time, gate pattern, swing, sweep period, start and end cutoff, mix |
 | 16 | Dynamic EQ | Six bands of nine settings each. On, shape, frequency, gain limit, Q, threshold, ratio, attack, release |
+| 20 | Duck to the beat | Every, depth, hold, recover, shape |
 | 106 | Organ | Nine drawbars, percussion, click, drive, rotor depth, speed, spin time, level |
 | 107 | Electric piano | Hardness, pickup, tremolo depth, tremolo rate, level |
 
@@ -180,6 +196,26 @@ A seek, a wrap or a stop clears its captured audio. Other devices keep their nor
 - A copied track or effect brings its lanes, which name the new ids. Lanes go with their device or send. `ripple` moves
   automation with the bars; moving clips does not.
 - Up to 2,048 lanes and 100,000 points. In the undo history eight points count as one clip.
+
+## Stretched clips in `session`
+
+- An audio clip with a `tempo`, that of its audio, follows the song: it lasts `dur * tempo / 60` beats and plays at
+  `Clip.speed`, the song's tempo divided by its own. `pitch` is in semitones. A tempo change that would take the speed of a
+  clip outside 0.25 to 4 is refused, and such a file too. `set_clip_tempo` and `set_clip_pitch` set them.
+- The host makes the stretched audio, always of the whole sample, and keeps it under an id from the sequence of the samples.
+  Clips that need the same sample, speed and pitch share one. It is saved as `renders` and not undone. `stretches` lists what
+  there is: the host keeps the audio of those ids and may throw away the rest.
+- `next_stretch(beat)` says what to make now, the clips that sound next after `beat` first. The host asks after every change.
+  The same id means go on, and another or `.None` means stop. During a gesture nothing new is asked for. `end_stretch` hands
+  the result in, with 0 frames if it failed; that one is not tried again until the project is loaded or `drop_stretch` is called.
+  `drop_stretch` is also for audio that is no longer in storage.
+- Until its audio is ready a clip plays, in time, the audio of the same pitch nearest in speed, its sample included, or else its sample.
+  `clip_waits` tells. Audio that no clip needs or plays instead goes when an edit or gesture ends. A project holds up to 1,000.
+- `web/stretches.js` does the host's part after every change: it asks `app_stretch_next`, has `web/stretch-worker.js` make it,
+  sends it to the engine, says `app_stretch_done` and only then stores it, because a save forgets audio that the project does
+  not name. Another id ends the worker. Exports wait until nothing is missing. Project files leave stretched audio out.
+- When the engine has no room for a sample, `web/audio.js` drops those that the newest whole plan does not use and tries once more.
+- A cell of the launcher cannot take such a clip, and tracks sent as a file arrive without their stretched audio.
 
 ## Clip launcher in `session`
 
@@ -222,6 +258,7 @@ bl_measure_audio(h, left: [f32], right: [f32]) -> bool    up to 4096 frames that
 bl_measured(h, mut out: [f32]) -> u32            the measurements; 0 when not measuring
 bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32
 bl_warp(map: [f64], semitones: f64, sample_rate: f32, left: [f32], right: [f32], mut out_l: [f32], mut out_r: [f32]) -> u32
+bl_stretch(sample_rate: f32, speed: f64, semitones: f64, left: [f32], right: [f32], mut out_l: [f32], mut out_r: [f32]) -> u32
 bl_tempo(left: [f32], right: [f32], sample_rate: f32) -> f64       beats per minute, 0 if there is no clear tempo
 ```
 
@@ -233,8 +270,11 @@ worker, like `bl_tempo`, which the page asks about every imported file.
 and in the result, from 0 and rising. It returns the frames needed, 0 if it refuses the map, and writes only if both outputs
 hold exactly those. It needs no handle, allocates, and takes seconds for a long recording, so it runs in a worker.
 
+`bl_stretch` does the same with a whole recording at one speed, 0.25 to 4, and up to 24 semitones up or down, with the
+`stretch` package. For mono, `right` and `out_r` are empty.
+
 Render steps end at multiples of 64 timeline frames, or sooner for a loop, jump or change of plan. Tracks and groups run
-last to first, then returns, then the main track. The metronome comes after the main fader, so the main volume does not
+last to first, then returns, then the main track; a track with a key waits for the track it follows. The metronome comes after the main fader, so the main volume does not
 change it.
 Every path to a strip is delayed to match its latest input, and the metronome by the total, so effects with latency do not
 put tracks out of time.
@@ -242,6 +282,11 @@ put tracks out of time.
 During a count-in `bl_playing` is true, `bl_position` stays at the requested time, and the beat clicks even with the
 metronome off. The worklet receives `{ type: 'count', at, beats, seq }` and answers `{ type: 'count', seq, frame, latency }`,
 where `frame` is `currentFrame` plus the wait, or −1 for a request that failed or was replaced before it was handled.
+
+A key is taken before the fader, so a muted track, or one silenced by a solo, still controls the effect and keeps running.
+Delay compensation brings the key in time with the sound it controls. If the key comes later, the track holds its own
+sound back. A device before a plugin on the same track follows its own sound, because the page renders that track alone.
+The ducker takes the beat of the sound that reaches it, also when that is late.
 
 ### Playing by hand
 
@@ -259,6 +304,13 @@ the last key that was let go.
 shortcut. The app names the track after each step (`app_live_track`), and a change ends the notes that are held. Every note
 passes `onNote` once, with its track and its time on the audio clock. The sustain pedal holds notes there; the instruments
 have no pitch bend yet. The worklet gets `{ type: 'live', track, pitch, velocity, on }` and hands it on at once.
+
+### Recording notes
+
+`web/live-take.js` takes each note of `onNote` during a take, subtracts when the player heard the song's first beat (`frame`
+and `latency` of `count`) and calls `app_take_note`. Notes of the count-in have negative times. `app/live_keys.blood` keeps
+the keys and decides where they land: which round of the loop, the grid, and the length of the clip. Request `171` says
+before `9` that the take has notes. A take of notes alone ends at once in the app; the answer to `2` is only for audio.
 
 ### Launching cells
 
@@ -322,8 +374,13 @@ app_preview_state(h, id: u32, position_s: f64, playing: bool)     file player st
 app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) -> u32     sample id, 0 on failure
 app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; updates waveform peaks
 app_import_tempo(h, id: u32, bpm: f64) -> bool   the tempo recognised in it, before app_import_end
+app_stretch_next(h, mut out: [f64]) -> u32       the stretched audio to make now: id, sample, speed, semitones; 0 when nothing is missing, otherwise 4
+app_stretch_done(h, id: u32, frames: u32) -> bool     it is in the engine; frames 0 means it cannot be made; false if nobody wants it now
+app_stretch_drop(h, id: u32) -> bool             stretched audio that is no longer in storage
+app_stretches(h, mut out: [u32]) -> u32          the ids of all stretched audio there is
 app_import_end(h, id: u32, x: f32, y: f32) -> bool  places a clip where it was dropped; negative x adds it at the start marker, or at the playhead while playing
 app_import_cancel(h, id: u32) -> bool
+app_spectrum(h, mut out: [f64]) -> u32          8 words for the frequency view, 0 when hidden
 app_clip_source(h, clip: u32, mut out: [f64]) -> u32     6 words needed, 0 for a missing clip
 app_clip_replace(h, clip: u32, sample: u32, offset_s: f64, dur_s: f64) -> bool
 app_clip_trim(h, clip: u32, offset_s: f64, dur_s: f64) -> bool   narrows a clip to a part of its range, which keeps its place in the song
@@ -338,11 +395,13 @@ app_demo(h, ids: [u32]) -> bool                  replaces the project with the d
 app_midi_import(h, name: [u8], file: [u8], x: f32, y: f32) -> bool     adds its parts as tracks where it was dropped; negative x at the start marker
 app_midi_file(h, mut out: [u8]) -> u32           the MIDI file made last; bytes needed, writes only if `out` is large enough
 app_host_state(h, save: u32, sound: u32, sample_rate: f32)       save 0 saved, 1 saving, 2 not saved; sound 0 off, 1 on
+app_versions(h, json: [u8]) -> bool              fills the open Earlier versions panel
+app_version_name(h, mut out: [u8]) -> u32        UTF-8 name to keep; bytes needed, writes only if `out` is large enough
 app_notice(h, text: [u8])                        a message from the host for the status bar
 app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, one name a line; state 0 fixed by the browser, 1 names hidden, 2 listed; chosen from 1, 0 the default
 app_companion(h, state: u32, plugins: u32, text: [u8]) -> bool  the companion app: 0 looking, 1 not found, 2 not paired, 3 shows a code, 4 ready, 5 scanning; text has failed files, one a line, or in state 3 why a code was refused
 app_plugin_names(h, json: [u8]) -> bool          the companion's plugins, a list of { id, name, vendor, instrument }
-app_plugin_list(h, mut out: [u8]) -> u32         JSON of the plugins in use: { device, track, plugin, name, stamp, end, sound }, track by track in chain order
+app_plugin_list(h, mut out: [u8]) -> u32         JSON of the plugins in use: { device, track (0 main), level, plugin, name, stamp, end, sound }, track by track in chain order; the sound of a track goes only into those of a higher level
 app_plugin_input(h, device: u32, mut out: [f64]) -> u32     the engine plan of what goes into a plugin
 app_plugin_state(h, device: u32, mut out: [u8]) -> u32      its settings in base64, empty while untouched
 app_plugin_keep(h, device: u32, state: [u8]) -> bool        new settings, one undo step; false during a drag
@@ -357,6 +416,7 @@ app_input(h, state: u32)                         the recording input: 0 closed, 
 app_inputs(h, names: [u8], device: u32)          names of the inputs, one per line, and the place of the one in use
 app_input_level(h, peak: f32)                    the input's peak since the last call
 app_take(h, id: u32, offset_s: f64, pass_s: f64, takes: u32) -> bool    ends a take; id 0 when nothing was recorded; takes must be 1
+app_take_note(h, at_s: f64, pitch: u32, velocity: f64, on: bool) -> bool     a key played during a take, from its first beat; negative in the count-in
 app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll, Ctrl+wheel zoom, Alt+wheel over the track headers for their height; true if handled
 app_launch(h, mut out: [f64]) -> u32             takes the oldest launch: action, id, grid and expected of bl_launch, and at_s; 0 when there is none
 app_launched(h, code: u32)                       the engine's answer to it
@@ -394,7 +454,7 @@ choose the folder with its audio, `13` convert that audio and build the project,
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
 storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `90` open the tuner,
-`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards. `10` is kept for the
+`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `181` make the audio that `app_render_request` names. `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
 SF2 and SFZ instruments use `177` to choose a file (0) or a folder (1) and `178` to load the recordings of the chosen sound;
@@ -482,6 +542,20 @@ arrangement, by its button or the G key, and closes the mixer.
   through `ask_fill`, which asks before it replaces one.
 - Set the tempo with `change_bpm`, not `set_bpm`: it says why a tempo is refused when a cell would become too short.
 
+## Earlier versions
+
+Effect `50` requests the list, `51` keeps the current project with the name from `app_version_name`, `52` restores
+a version and `53` deletes one after confirmation. Restore and delete take the version id. The host answers
+`app_versions` with `{ writable, rows: [{ id, time, name, tracks, clips, seconds }] }` in newest-first order.
+The host formats the local date and time. A read-only tab shows the list without controls for changing it.
+
+In a writable tab, save pending edits and keep a version before naming, loading the demo or importing a Live set.
+If saving fails, stop. In read-only tabs the demo and Live sets still open in memory without saving.
+Refuse restoration during a take. Otherwise, validate the saved bytes on a temporary surface, save the current
+project, stop playback, cancel the clip tool and drop cached samples. The store keeps the outgoing version while switching the project and its audio links together.
+Only load the new project after the transaction succeeds. Send a whole plan even on failure so the engine fetches
+the right recordings again, including any whose sample ids were reused.
+
 ## The note editor
 
 `app/roll.blood` and `app/roll_view.blood` hold the piano grid, and `app/notes_panel.blood` joins it to one note clip.
@@ -511,8 +585,8 @@ and moved notes land on the scale; notes already there keep their pitch until th
 ## Automation lanes
 
 `app/automation.blood` holds the lane of one parameter: the curve (`draw_lane`), the controls beside it (`draw_lane_head`)
-and their menus (`draw_lane_menu`, drawn last, over everything). It is not in the arrangement yet, because the project has no
-lanes. `AutoLane` keeps the selection, its height and a copy of one list of `LanePoint`, but no project state:
+and their menus (`draw_lane_menu`, drawn last, over everything). `AutoLane` keeps the selection, its height and a copy of one
+list of `session.Point`, but no project state:
 
 - `AutoLane.show(points)` shows a list. False, changing nothing, for points out of order, outside the range of the
   parameter (`LaneKnob`) or more than two on a beat. `AutoLane.place` gives it the view of the song, the grid and the
@@ -528,6 +602,14 @@ lanes. `AutoLane` keeps the selection, its height and a copy of one list of `Lan
 Values run straight between points, as the engine will play them, so on a scale in decibels or octaves the line bends.
 Curves with more than 192 corners in view are painted by pixel columns, because a canvas draws at most 256 strokes.
 
+`app/song_lanes.blood` joins the lanes to the project. `Model.autos` holds the open ones: view state, neither saved nor
+undone. `Model.sync_autos` runs before each frame and after each message. It shows the points of the project when its revision
+changed, hides the lanes of controls that are gone and adds up the heights, which `Row.lanes` hands to everything that finds
+a track by its place. The lanes of the main track lie above its row and take room from the others.
+
+`Model.led` is the value a lane gives a control at the playhead. `Model.knob` and `Model.heard` use it, so every slider,
+fader and setting follows. `Model.refuse_led` keeps them from being set by hand: `set_knob` and `write_setting` ask it first.
+
 ## Project files
 
 `web/bundle.js` reads and writes `.bloodline` files. The host handles Ctrl+S and Ctrl+O itself, so they also work while
@@ -538,6 +620,22 @@ changes, the host loads the project into a second, hidden surface.
 otherwise after the user agrees. `store.openProject` then writes the project and its audio in one transaction, with the old
 project kept as a version. Its audio gets new storage keys, so equal sample ids do not mix. The engine drops all
 samples and loads them again. Autosave waits meanwhile.
+
+## Frequencies in the clip detail
+
+The Waveform and Frequencies buttons change only the view. After a UI step, `web/clip-spectrum.js` reads
+`app_spectrum`: clip id, sample id, source offset and duration in seconds, then left, top, width and height
+in surface pixels. The canvas covers just the waveform below the ruler. It ignores pointer events and
+sits below the Blood overlay that draws the start marker, playhead, fades and controls.
+
+After 60 ms without a change of source range, the host copies the selected frames of channel one to the
+worker in `web/spectrogram.js`. Only those frames contribute to the analysis, before fades and gain. Each
+64-column tile is painted as it arrives. A resize reuses the worker. A different clip or trim, switching
+back to Waveform or hiding the detail stops it. The status bar shows the centre of the log-frequency band
+under the pointer and the approximate level from the tile palette, which spans −96 to 0 dBFS.
+
+Run `node app/spectrum_view.browser.mjs` after building, with Playwright available to Node. Set `CHROMIUM`
+to use a local Chromium executable. The check imports test tones and prints frame intervals during drawing.
 
 ## Swapping tracks
 
@@ -644,28 +742,61 @@ Fade lengths are read as beats and a Simpler's velocity as linear; both are gues
 
 ## Plugins on tracks
 
-A VST3 effect is a device of kind `session.PLUGIN` in the chain of an ordinary track. The engine never sees it: the page
-processes the track ahead of playback with the [companion app](design/companion.md) and gives the engine the result as a sample.
+A VST3 effect is a device of kind `session.PLUGIN` in the chain of a track, group, return or the main track, all called
+tracks here. The engine never sees it: the page processes the track ahead of playback with the [companion
+app](design/companion.md) and gives the engine the result as a sample.
 
 1. `web/plugin-tracks.js` compares `app_plugin_list` and `app_plugin_input` with what it has after every change. An engine
-   of its own plays what goes into each plugin: the track alone, or the result of the plugin before it as sample
-   `FIRST_RENDER` (2^30).
+   of its own plays what goes into each plugin: the track alone, the members of a group, what is sent to a return, the whole
+   song, or the result of the plugin before it as sample `FIRST_RENDER` (2^30). Sounds of plugins on other tracks are in it.
 2. The first pass goes through the whole track. Then `app_plugin_sound` names the sample, with an id above 2^30, and
-   `session` plans one clip of it in place of the track's clips and its devices up to that plugin. Later devices, level, pan
+   `session` plans one clip of it in place of what reaches the track and its devices up to that plugin. Later devices, level, pan
    and sends stay live. Until then, and without a companion or a stored result, the track plays without its plugins.
 3. After a change it starts again 10 ms after the playhead and writes over the same sample. Then it does the part before
    the playhead, and 10 s more in case an earlier sound rings on.
-4. While the user turns a knob and the song plays, processing goes on without a new start, 30 ms ahead of the playhead, or
-   up to 100 ms if sound arrives too late. So every step of the turn is heard. A second after the last step it runs ahead
-   again. Half a second after the last turn of a knob the plugin's settings go into the project.
+4. A change on one track goes on into the group, return and main track with plugins that it ends in. They are processed
+   together, step by step, each after those that go into it. In the first pass each level waits for the one before.
+5. While the user turns a knob, or moves a fader in front of a plugin, and the song plays, processing goes on without a
+   new start, 30 ms ahead of the playhead, or up to 100 ms if sound arrives too late. So every step of the turn is
+   heard. A second after the last step it runs ahead again. Half a second after the last turn of a knob the plugin's
+   settings go into the project.
 
-A plugin's delay is taken out. What rings on for more than 10 s after the last clip is cut. The result of a track is in memory
-twice, at 23 MB a minute each at 48 kHz.
+The delay of a plugin and of the effects before it is taken out, and a sound that stands in for what reaches a track
+comes as late as that would. What rings on for more than 10 s after the last clip is cut. The result of a track is in
+memory twice, at 23 MB a minute each at 48 kHz. A plugin on the main track also needs a second copy of all audio in the
+song.
 
 `web/render-store.js` keeps results in IndexedDB, up to 1 GB, by a digest of all that went into them: the plans, the audio,
 the plugins and their settings. Without the companion a track plays the stored result that fits. Once such a track is
 changed, it plays without its plugins until the companion runs. This is a cache: it is not in project files, and it is
 cleared when the browser runs out of space.
+
+## Freezing and bouncing
+
+A frozen track plays a render of itself, named in `Track.frozen` with its first second and the tempo it was made at. The
+track keeps its clips, instrument, devices and lanes, so unfreezing brings back exactly what was there.
+
+1. `freeze`, `flatten` and `bounce` in `session/freeze.blood` share one input: `render_input` is a plan of the track alone,
+   with its devices and their automation, but without its own level, pan, sends, group, solo or mute. Those stay live. A part
+   is the whole track, chosen clips or a range of time.
+2. The app checks the request, keeps a copy of the track and asks the host with effect `181`. `app_render_request` returns a
+   JSON list of the parts (`name`, `start` in seconds) and `app_render_input(handle, place, …)` the plan of each.
+3. `web/freeze.js` gives them to `web/render-worker.js`, which plays the plan with an engine of its own, as an export does.
+   The tail goes on until it is quieter than -100 dB, and at most 30 s. The results become samples of the project.
+4. `app_render_done` takes the sample ids and changes the song in one undo step. It returns 1 when done, 2 while a drag must
+   end first, and 0 when the track has changed since the request, after which the host removes the samples.
+
+- `write_plan` plans one clip of the render in place of the track's clips, notes and devices. Freezing a group freezes each
+  ordinary track in it; the effects of the group stay live.
+- A render belongs to a tempo. At another one the track plays live and stays locked, and the render is used again when the
+  tempo comes back. The menu offers to freeze it again.
+- `finish` refuses an edit of what is in a render: clips, instrument, devices and their lanes. `take_refusal` tells the app
+  to say so. `ripple` unfreezes the tracks it changes instead. A track with cells of the clip launcher
+  cannot be frozen, and neither can one with an effect that follows another track, which a render alone would lack.
+- A track with VST3 plugins is rendered with the sound the companion made or the browser kept, and is refused without it.
+  Frozen, it needs neither. Only the whole of such a track can be bounced.
+- After the last clip an export plays on until the last point of an automation lane, at most 30 s, because automation stands
+  still once the song stops.
 
 ## MIDI files
 

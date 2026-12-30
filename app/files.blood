@@ -92,7 +92,7 @@ pub fn Model.list_files(mut m: Model) {
 }
 
 priv fn Model.files_h(m: Model) -> f64 {
-    std.f64.max(0.0, if m.launch.open { m.launcher_h() - RULER_H } else { m.lanes_h() + MAIN_H } - FILTER_H - FOOT_H)
+    std.f64.max(0.0, if m.launch.open { m.launcher_h() - RULER_H } else { m.lanes_h() + m.main_autos_h() + MAIN_H } - FILTER_H - FOOT_H)
 }
 
 /// Scrolls the list by whole rows.

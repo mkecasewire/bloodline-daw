@@ -180,7 +180,7 @@ test "a knob moves without a dip, through a short plan" {
     assert e.play(0.0)
     let (all, _) = render(mut e, 400, 128)
     assert near(all[399], 0.5)
-    let small = words[0..threshold + 7].to_vec()
+    let small = words[0..threshold + catalog.param_count(catalog.COMPRESSOR).to_u64()].to_vec()
     small[14] = 0.0
     small[15] = 0.0
     small[threshold + 5] = 6.0 // makeup

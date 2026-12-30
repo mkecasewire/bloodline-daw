@@ -24,7 +24,7 @@ test "factory patches have one accepted value per setting" {
 }
 
 test "the new effects and keyboards extend the saved numbers without changing earlier kinds" {
-    assert EFFECTS == [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    assert EFFECTS == [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20]
     assert GLITCH == 15 && DYNAMIC_EQ == 16 && ORGAN == 106 && PIANO == 107
     for (kind, count) in [(GLITCH, 10u32), (DYNAMIC_EQ, 54), (ORGAN, 16), (PIANO, 5)] {
         assert is_instrument(kind) == (kind >= ORGAN) && is_effect(kind) == (kind <= DYNAMIC_EQ)
