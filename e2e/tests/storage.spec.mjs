@@ -163,3 +163,23 @@ test('a tab closed in the middle of a save leaves a whole project behind', async
     await next.close()
   }
 })
+
+for (const how of ['reloaded', 'closed', 'left for another page']) {
+  test(`an edit saved while the page is being ${how} is kept`, async ({ page, context, browserName }) => {
+    test.skip(browserName === 'webkit', 'WebKit stops the database before the write starts: the last half second is lost')
+    test.skip(browserName === 'firefox' && how === 'closed', 'Firefox does not always finish the write')
+    await visit(page)
+    await page.evaluate(async () => {
+      await bl.store.putSample(1, { rate: 48000, channels: [bl.noise(100)] })
+      await bl.store.saveProject(bl.project('before', [1]))
+      // What web/main.js does with a change that is still waiting to be saved.
+      addEventListener('pagehide', () => bl.store.saveProject(bl.project('last edit', [1])))
+    })
+    if (how === 'reloaded') await page.reload()
+    else if (how === 'closed') await page.close()
+    else await page.goto('/tap.js')
+    const next = await context.newPage()
+    await visit(next)
+    expect(await next.evaluate(() => bl.onDisk())).toEqual({ name: 'last edit', ids: [1], lost: [] })
+  })
+}

@@ -15,7 +15,8 @@ const here = join(root, 'e2e')
 async function site() {
   const folder = join(here, 'out/site')
   rmSync(folder, { recursive: true, force: true })
-  cpSync(join(root, 'web'), folder, { recursive: true })
+  // Without the unit tests, which `node --test` would find there.
+  cpSync(join(root, 'web'), folder, { recursive: true, filter: (path) => !path.endsWith('.test.mjs') })
   cpSync(join(here, 'page'), folder, { recursive: true })
   cpSync(join(root, 'dist/engine.wasm'), join(folder, 'engine.wasm'))
   const server = serve(folder).listen(0, '127.0.0.1')
@@ -60,7 +61,7 @@ if (!existsSync(join(root, 'dist/engine.wasm'))) {
   process.exit(1)
 }
 
-// Named one by one, because Node 22 no longer accepts folders here.
+// Named one by one, so that this works on every version of Node.
 const files = ['web', 'tools'].flatMap((folder) =>
   readdirSync(join(root, folder)).filter((file) => file.endsWith('.test.mjs')).map((file) => join(folder, file)),
 )

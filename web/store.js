@@ -95,7 +95,10 @@ export async function openStore(report) {
       let result
       work(tx.objectStore('project'), tx.objectStore('samples'), (value) => (result = value))
       tx.oncomplete = () => resolve(result)
-      tx.onabort = () => reject(tx.error ?? Error('the browser stopped the save'))
+      // The reason is in the request that failed; after an early commit, Firefox does not repeat it here.
+      let reason
+      tx.onerror = ({ target }) => (reason ??= target.error)
+      tx.onabort = () => reject(reason ?? tx.error ?? Error('the browser stopped the save'))
     })
   }
 
@@ -120,7 +123,12 @@ export async function openStore(report) {
         // this point is not in `listed` and must not be seen by the clean-up. That one starts when the first has ended,
         // and does nothing if it failed: the project still on disk needs its samples.
         let saved = false
-        const save = transact('readwrite', (projects) => projects.put(json, PROJECT_KEY)).then(() => (saved = true))
+        const save = transact('readwrite', (projects) => {
+          projects.put(json, PROJECT_KEY)
+          // Otherwise the browser waits to hear from the page that this was all, and a closing page no longer answers.
+          // But while a sample is on its way to disk, the project must not get there without it.
+          if (!unsaved.size) projects.transaction.commit()
+        }).then(() => (saved = true))
         const clean = transact('readwrite', (_, samples) => {
           const keys = samples.getAllKeys()
           keys.onsuccess = () => {

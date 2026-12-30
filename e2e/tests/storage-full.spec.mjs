@@ -20,8 +20,11 @@ test.beforeEach(async ({ page, browserName }) => {
         const request = put.call(this, value, key)
         used += [value].flat().reduce((sum, data) => sum + (data.byteLength ?? 0), 0)
         if (used > limit) {
-          Object.defineProperty(this.transaction, 'error', { value: new DOMException('full', 'QuotaExceededError') })
+          const error = { value: new DOMException('full', 'QuotaExceededError') }
+          Object.defineProperty(request, 'error', error)
+          Object.defineProperty(this.transaction, 'error', error)
           this.transaction.abort()
+          this.transaction.commit = () => {}
         }
         return request
       }
