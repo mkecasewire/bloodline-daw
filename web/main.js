@@ -27,21 +27,34 @@ function show(text) {
   lines.add(text)
   drawNotice()
 }
-function hide(text) {
-  lines.delete(text)
-  drawNotice()
-}
 function drawNotice() {
   notice.textContent = [...lines].join('\n')
   notice.hidden = !lines.size
 }
+/** Shows what the host is busy with in the app's status bar; empty clears it. */
+function status(text) {
+  const { exports, handle } = ui
+  lend(exports, [new TextEncoder().encode(text)], (ptr, length) => exports.app_notice(handle, ptr, length))
+  ui.wake()
+}
+
+// The numbers of `app_host_state`.
+const SAVE = { saved: 0, saving: 1, failed: 2 }
+let saveState = SAVE.saved
+function sendHostState(save = saveState) {
+  saveState = save
+  if (!ui) return
+  ui.exports.app_host_state(ui.handle, save, audio.running() ? 1 : 0, audio.sampleRate())
+  ui.wake()
+}
+
 document.getElementById('dismiss').addEventListener('click', () => {
   lines.clear()
   drawNotice()
 })
 
 const store = await openStore(show)
-const audio = createAudio({ store, onState, report: show })
+const audio = createAudio({ store, onState, onSound: () => sendHostState(), report: show })
 // Added before the UI host's own listener, which closes the app when the page goes away.
 addEventListener('pagehide', saveNow)
 document.addEventListener('visibilitychange', () => {
@@ -61,7 +74,7 @@ try {
     show('The saved project could not be opened. It is kept, but changes are not saved until you start a new project.')
   }
   ui = opened
-  ui.wake()
+  sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
 } catch (error) {
   show(`Bloodline could not start: ${error.message}`)
 }
@@ -88,6 +101,7 @@ function update() {
   })
   clearTimeout(saveTimer)
   saveTimer = setTimeout(saveNow, SAVE_DELAY_MS)
+  sendHostState(SAVE.saving)
 }
 
 function perform(effect, argument) {
@@ -129,7 +143,11 @@ function saveNow() {
   const { exports, handle } = ui
   const json = pull(exports, Uint8Array, (ptr, length) => exports.app_save(handle, ptr, length))
   // Empty when the app is already closed.
-  if (json.length) store.saveProject(json)
+  if (!json.length) return
+  store.saveProject(json).then((ok) => {
+    // A newer change is still waiting to be saved.
+    if (!saveTimer) sendHostState(ok ? SAVE.saved : SAVE.failed)
+  })
 }
 
 function onState({ position, playing, peaks }) {
@@ -167,7 +185,7 @@ async function importSample(name, { rate, channels }) {
 async function importFiles(files, x, y) {
   for (const file of files) {
     const progress = `Importing ${file.name}…`
-    show(progress)
+    status(progress)
     try {
       const sample = await audio.decode(file).catch(() => {
         throw Error('the browser cannot read this kind of file')
@@ -182,14 +200,14 @@ async function importFiles(files, x, y) {
     } catch (error) {
       show(`${file.name} was not imported: ${error.message}.`)
     } finally {
-      hide(progress)
+      status('')
     }
   }
 }
 
 async function loadDemo() {
   const progress = 'Making the demo song…'
-  show(progress)
+  status(progress)
   const { exports, handle } = ui
   const ids = []
   try {
@@ -207,7 +225,7 @@ async function loadDemo() {
     for (const id of ids) exports.app_import_cancel(handle, id)
     throw Error(`The demo song did not load: ${error.message}.`)
   } finally {
-    hide(progress)
+    status('')
   }
 }
 
@@ -227,7 +245,7 @@ async function synthesise(rate) {
 
 async function exportWav(plan) {
   const progress = 'Exporting the mix…'
-  show(progress)
+  status(progress)
   try {
     const { wav, peak, missing } = await audio.bounce(plan)
     const link = document.createElement('a')
@@ -241,7 +259,7 @@ async function exportWav(plan) {
     }
     if (missing) show(`${missing} audio files are missing from storage and are silent in the export.`)
   } finally {
-    hide(progress)
+    status('')
   }
 }
 

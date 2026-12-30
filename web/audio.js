@@ -44,10 +44,10 @@ function fromBuffer(buffer) {
 }
 
 /**
- * `store` holds the samples, `onState({ position, playing, peaks })` hears from the engine and `report(text)` tells
- * the user about problems.
+ * `store` holds the samples, `onState({ position, playing, peaks })` hears from the engine, `onSound()` hears when output
+ * starts or stops and `report(text)` tells the user about problems.
  */
-export function createAudio({ store, onState, report }) {
+export function createAudio({ store, onState, onSound, report }) {
   let context = null
   let opening = null
   let port = null
@@ -63,7 +63,10 @@ export function createAudio({ store, onState, report }) {
   function ensureContext() {
     if (context) return context
     context = new AudioContext({ latencyHint: 'interactive' })
-    context.addEventListener('statechange', resume)
+    context.addEventListener('statechange', () => {
+      resume()
+      onSound()
+    })
     return context
   }
 
@@ -119,6 +122,7 @@ export function createAudio({ store, onState, report }) {
     for (const resolve of waiting.splice(0)) resolve(false)
     report(`Audio has stopped: ${reason}. Your project is safe; reload the page to hear it again.`)
     silence()
+    onSound()
   }
 
   function silence() {
@@ -205,6 +209,8 @@ export function createAudio({ store, onState, report }) {
       for (const id of sent.keys()) port.postMessage({ type: 'drop', id })
       sent.clear()
     },
+
+    running: () => context?.state === 'running' && !failed,
 
     sampleRate: () => ensureContext().sampleRate,
 

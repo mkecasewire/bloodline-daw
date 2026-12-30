@@ -1,4 +1,5 @@
-:root { color-scheme: dark; font: 13px/1.45 system-ui, sans-serif; color: #e8e8e8; background: #1c1c1c }
+/* The colours are those of app/theme.blood. */
+:root { color-scheme: light; font: 12px/1.45 system-ui, sans-serif; color: #161616; background: #c8c9ca }
 body { margin: 0; overflow: hidden; overscroll-behavior: none }
 [hidden] { display: none !important }
 
@@ -6,11 +7,11 @@ body { margin: 0; overflow: hidden; overscroll-behavior: none }
   user-select: none; -webkit-user-select: none; touch-action: none }
 
 #drop { position: fixed; inset: 0; z-index: 1; display: grid; place-items: center; pointer-events: none;
-  font-size: 20px; background: #0008; box-shadow: inset 0 0 0 3px #d8483f }
+  box-shadow: inset 0 0 0 3px #2457a6 }
 
 #notice { position: fixed; right: 16px; bottom: 16px; z-index: 2; display: flex; align-items: flex-start; gap: 12px;
-  max-width: min(480px, calc(100vw - 60px)); padding: 10px 14px; background: #333; border: 1px solid #555 }
+  max-width: min(480px, calc(100vw - 60px)); padding: 10px 14px; background: #edeeee; border: 1px solid #7e8082 }
 #notice:has(#error[hidden]) { display: none }
 #error { margin: 0; white-space: pre-line; overflow-wrap: anywhere }
-#dismiss { flex: none; font: inherit; color: inherit; background: none; border: 1px solid #777; padding: 1px 8px;
+#dismiss { flex: none; font: inherit; color: inherit; background: none; border: 1px solid #8e9092; padding: 1px 8px;
   cursor: pointer }

@@ -51,6 +51,7 @@ export async function openStore(report) {
     report(`This project cannot be saved in the browser: ${explain(error)}. It will be lost when you close the page.`)
   }
   let writable = !!db && owner
+  let asked = false
   if (!owner) report('Bloodline is already open in another tab. Changes made in this one are not saved.')
 
   function transact(mode, work) {
@@ -68,9 +69,12 @@ export async function openStore(report) {
       return db ? transact('readonly', (projects) => projects.get(PROJECT_KEY)) : undefined
     },
 
-    /** Saves the project and forgets the samples it no longer lists. */
+    /** Saves the project and forgets the samples it no longer lists. Resolves to whether it is on disk. */
     async saveProject(json) {
-      if (!writable) return
+      if (!writable) return false
+      // Asks the browser not to evict the project when space runs low; some browsers answer no.
+      if (!asked) navigator.storage?.persist?.().catch(() => {})
+      asked = true
       try {
         const listed = savedSampleIds(json)
         // Two transactions, so a closing page can finish the short one, but both created now: a sample added after
@@ -83,8 +87,10 @@ export async function openStore(report) {
           }
         })
         await Promise.all([save, clean])
+        return true
       } catch (error) {
         report(`Your last changes could not be saved: ${explain(error)}. Keep this page open, or export your mix.`)
+        return false
       }
     },
 
@@ -103,6 +109,8 @@ export async function openStore(report) {
         report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`)
       }
     },
+
+    writable: () => writable,
 
     /** Stops saving so that a project this version cannot read stays on disk. `clear` starts again. */
     protect() {
