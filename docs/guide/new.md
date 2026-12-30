@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **See only the keys you use while writing notes.** Fold hides the other rows, and shows a drum machine as its pads by name.
+  Open the notes of a clip first. [Fold: only the keys that are used, on or off](app) Read more in [Writing notes](notes.md).
 - **See all your Ableton sets at once.** Choose a folder and read which sets have all their sounds and plugins before you open one.
   [Look through Ableton sets…](app) Read more in [From Ableton Live](ableton.md).
 - **Shape a sample with a filter.** The sampler now has a filter, a pitch envelope, glide and reverse, on the page **Filter and more**,

@@ -434,6 +434,8 @@ pub struct Model {
     pub notes_size: f64 = 0.0
     pub written: f64 = -1.0
     pub parts: Parts = Parts {}
+    /// The rows chosen for the notes of each track.
+    pub folds: Map<u32, Folded> = Map.new()
     pub picked: Vec<u32>
     /// Never together with selected clips.
     pub range: Option<Range>
@@ -583,6 +585,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.dock = .None
     m.notes = .None
     m.parts.hidden = []
+    m.folds = Map.new()
     m.edit = .None
     m.dropped = .None
     m.marker = 0.0

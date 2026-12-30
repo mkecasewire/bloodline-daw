@@ -98,7 +98,7 @@ using the letter keys. See [Writing notes](notes.md).
 | --- | --- |
 | D or V | Switch to Draw or Select. |
 | Left or Right | Move notes one grid step earlier or later. With the grid off, move a sixteenth. |
-| Up or Down | Move one semitone, or one scale step with Scale on. |
+| Up or Down | Move one semitone, or one scale step with Scale on. With Fold on, one row. |
 | Shift+Left or Shift+Right | Shorten or lengthen notes by a grid step. |
 | Ctrl+A | Select all notes in the clip. |
 | Ctrl+D | Duplicate the selected notes after the selection. |

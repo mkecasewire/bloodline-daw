@@ -932,6 +932,8 @@ the right recordings again, including any whose sample ids were reused.
 - After the first `show`, the zoom stays and the view moves along with the notes, until `forget_view`.
 - `Roll.clips` holds the clips shown over each other, with the one being edited. The others are only drawn. A press on one
   of the same track (`Roll.beside`) goes on in that clip: `on_notes` turns to it first.
+- `Roll.rows_shown` holds the pitches that have a row, from the lowest on: all 128, or fewer with `Roll.fold` (`app/fold.blood`).
+  Heights go through `y_of`, `pitch_at` and `in_view`; ask `hides` before painting a note that may have no row.
 - `Roll.behind` holds the notes of other tracks and `Roll.parts` the tracks that have some; `app/other_parts.blood` fills both in
   `lay_parts`. They take no input. `Model.parts` keeps the choice of tracks. The grid's lines and these notes are drawn
   apart from the clip's own notes, so a drag of notes does not draw them again.
