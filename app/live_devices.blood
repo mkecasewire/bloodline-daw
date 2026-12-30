@@ -582,7 +582,7 @@ priv fn add_note_effects(mut out: LiveDevices, devices: [ableton.Device], on: bo
                 _ => .None
             }
             if made is .Some(x) {
-                leave_automation(mut out, d, [])
+                leave_automation(mut out, d, x.used)
                 let mine = x.clone()
                 mine.device.on = active
                 add_draft(mut out, mut over, move mine)
@@ -593,36 +593,93 @@ priv fn add_note_effects(mut out: LiveDevices, devices: [ableton.Device], on: bo
 
 // Puts settings of Live's into ours: the place, the name in Live, what it is without one and what it is multiplied by.
 priv fn put_all(mut x: Draft, d: ableton.Device, all: [(u32, str, f64, f64)]) {
-    for (index, name, missing, scale) in all { set_value(mut x.device, index.to_u64(), (setting_of(d, name) ?? missing) * scale) }
+    for (index, name, missing, scale) in all { x.put(d, index, name, missing) { v => v * scale } }
+}
+
+// Puts one setting of Live's into ours, with its automation. `missing` is its value in a file without it.
+priv fn Draft.put(mut x: Draft, d: ableton.Device, index: u32, name: str, missing: f64, f: f64 -> f64) -> bool {
+    let fits = set_value(mut x.device, index.to_u64(), f(setting_of(d, name) ?? missing))
+    let .Some(p) = param_of(d, name) else { return fits }
+    if !x.used.contains(p.name) { x.used.push(p.name.clone()) }
+    let .Some(ours) = catalog.param(x.device.kind, index) else { return fits }
+    if p.moves.len() < 2 { return fits }
+    // Live runs through the numbers between two points, but jumps from choice to choice.
+    let choice = ["Mode", "Groove", "Retrigger", "RetriggerVelocity", "VelocitySwitch", "TransposeMode", "TransposeKey", "Hold", "Sign", "Alternate", "Fold", "SyncState"].any({ c => c == name })
+    let moves = if ours.whole && !choice { stairs(p.moves) } else { p.moves.clone() }
+    x.lanes.push(LiveLane { effect: .None, param: index, points: converted(moves, ours, f) })
+    fits
+}
+
+// The whole numbers that a line runs through, each with a point where it begins.
+priv fn stairs(moves: [ableton.Point]) -> Vec<ableton.Point> {
+    let made: Vec<ableton.Point> = [ableton.Point { time: moves[0].time, value: std.f64.round(moves[0].value) }]
+    for i in 1..moves.len {
+        let (a, b) = (moves[i - 1], moves[i])
+        let from = std.f64.round(a.value)
+        let to = std.f64.round(b.value)
+        let count = std.f64.min(256.0, (to - from).abs()).to_u64()
+        let way: f64 = if to > from { 1.0 } else { -1.0 }
+        for k in 0..count {
+            let half = from + way * (k.to_f64() + 0.5)
+            let time = a.time + (b.time - a.time) * std.f64.clamp((half - a.value) / (b.value - a.value), 0.0, 1.0)
+            made.push(ableton.Point { time, value: from + way * (k.to_f64() + 1.0) })
+        }
+        if made.len() >= session.MAX_POINTS { break }
+    }
+    made
 }
 
 priv fn arpeggiator_from(mut out: LiveDevices, d: ableton.Device, bpm: f64) -> Draft {
     let x = Draft { device: new_device(catalog.NOTE_ARPEGGIATOR) }
-    put_all(mut x, d, [(notefx.ARP_GATE, "Gate", 50.0, 0.01), (notefx.ARP_HOLD, "Hold", 0.0, 1.0), (notefx.ARP_SIZE, "TransposeDistance", 12.0, 1.0)])
-    set_value(mut x.device, notefx.ARP_OCTAVES.to_u64(), (setting_of(d, "TransposeSteps") ?? 0.0) + 1.0)
+    put_all(mut x, d, [
+        (notefx.ARP_GATE, "Gate", 50.0, 0.01), (notefx.ARP_HOLD, "Hold", 0.0, 1.0), (notefx.ARP_SIZE, "TransposeDistance", 12.0, 1.0)
+        (notefx.ARP_OFFSET, "PatternOffset", 0.0, 1.0), (notefx.ARP_REPEATS, "RepeatCount", 0.0, 1.0), (notefx.ARP_RESTART, "Retrigger", 0.0, 1.0)
+        (notefx.ARP_GROOVE, "Groove", 0.0, 1.0), (notefx.ARP_TONIC, "TransposeKey", 0.0, 1.0), (notefx.ARP_FADE, "VelocitySwitch", 0.0, 1.0)
+        (notefx.ARP_FADE_BEATS, "VelocityDecay", 1000.0, bpm / 60000.0), (notefx.ARP_FADE_TO, "VelocityTarget", 64.0, 1.0 / 127.0)
+        (notefx.ARP_FADE_AGAIN, "RetriggerVelocity", 0.0, 1.0)
+    ])
+    x.put(d, notefx.ARP_OCTAVES, "TransposeSteps", 0.0) { v => v + 1.0 }
+    // Semitones, a major key or a minor one.
+    x.put(d, notefx.ARP_FOLLOW, "TransposeMode", 0.0) { v => if v > 0.0 { 1.0 } else { 0.0 } }
+    x.put(d, notefx.ARP_SCALE, "TransposeMode", 0.0) { v => if v == 2.0 { 1.0 } else { 0.0 } }
     // Up, Down, UpDown, DownUp, Up & Down, Down & Up, Converge, Diverge, Con & Diverge, four with a held outer finger, Play Order,
     // Chord Trigger and three kinds of Random.
     let orders: [f64; 18] = [0.0, 1.0, 2.0, 5.0, 2.0, 5.0, 6.0, 7.0, 6.0, 0.0, 2.0, 0.0, 2.0, 3.0, 8.0, 4.0, 4.0, 4.0]
-    let style = std.f64.clamp(setting_of(d, "Mode") ?? 0.0, 0.0, 17.0).to_u64()
-    set_value(mut x.device, notefx.ARP_ORDER.to_u64(), orders[style])
-    if style == 4 || style == 5 || style >= 8 && style <= 12 || style >= 16 { out.changed.push("Arpeggiator: its style became the closest one here.") }
-    // From 1/32 at 4 to a whole note at 13, every other one a triplet.
-    let steps: [(f64, f64); 10] = [(5.0, 0.0), (4.0, 1.0), (4.0, 0.0), (3.0, 1.0), (3.0, 0.0), (2.0, 1.0), (2.0, 0.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)]
-    let rate = std.f64.clamp(setting_of(d, "SyncedRate") ?? 8.0, 4.0, 13.0).to_u64() - 4
+    x.put(d, notefx.ARP_ORDER, "Mode", 0.0) { v => orders[std.f64.clamp(v, 0.0, 17.0).to_u64()] }
+    if uses(d, "Mode", { v => v == 4.0 || v == 5.0 || v >= 8.0 && v <= 12.0 || v >= 16.0 }) { out.changed.push("Arpeggiator: its style became the closest one here.") }
     if setting_of(d, "SyncState") == .Some(0.0) {
-        let beats = (setting_of(d, "FreeRate") ?? 100.0) / 1000.0 * bpm / 60.0
-        let sizes: [f64; 10] = [0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0, 4.0 / 3.0, 2.0, 4.0]
-        for i in 0..10u64 { if (sizes[i] - beats).abs() < (sizes[rate] - beats).abs() { rate = i } }
+        let beats = bpm / 60000.0
+        x.put(d, notefx.ARP_STEP, "FreeRate", 100.0) { v => ARP_STEPS[nearest_step(v * beats)].0 }
+        x.put(d, notefx.ARP_FEEL, "FreeRate", 100.0) { v => ARP_STEPS[nearest_step(v * beats)].1 }
         out.changed.push("Arpeggiator: its rate in milliseconds became the closest step of the beat.")
+    } else {
+        // From 1/32 at 4 to a whole note at 13.
+        x.put(d, notefx.ARP_STEP, "SyncedRate", 8.0) { v => ARP_STEPS[std.f64.clamp(v, 4.0, 13.0).to_u64() - 4].0 }
+        x.put(d, notefx.ARP_FEEL, "SyncedRate", 8.0) { v => ARP_STEPS[std.f64.clamp(v, 4.0, 13.0).to_u64() - 4].1 }
     }
-    set_value(mut x.device, notefx.ARP_STEP.to_u64(), steps[rate].0)
-    set_value(mut x.device, notefx.ARP_FEEL.to_u64(), steps[rate].1)
-    let lost: Vec<str> = []
-    for (name, ours) in [("Groove", "Groove"), ("PatternOffset", "Offset"), ("RepeatCount", "Repeats"), ("TransposeMode", "a key to transpose in"), ("Retrigger", "Retrigger"), ("VelocitySwitch", "Velocity")] {
-        if is_on(d, name) && !(name == "TransposeMode" && !is_on(d, "TransposeSteps")) { lost.push(ours.clone()) }
-    }
-    if !lost.is_empty() { out.left_out.push("${std.text.join(lost, ", ")} of Arpeggiator.") }
+    // No file has shown what these numbers stand for. 8, where Live begins, should be a bar.
+    let every: [f64; 15] = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 3.0, 4.0, 5.0, 5.0, 6.0, 6.0, 7.0, 8.0]
+    x.put(d, notefx.ARP_EVERY, "RetriggerInterval", 8.0) { v => every[std.f64.clamp(v, 0.0, 14.0).to_u64()] }
+    if uses(d, "Retrigger", { v => v == 2.0 }) { out.changed.push("Arpeggiator: please check how often its pattern begins again, which we had to guess.") }
+    if uses(d, "Groove", { v => v != 0.0 }) { out.changed.push("Arpeggiator: its groove became a swing in triplets.") }
+    if uses(d, "VelocitySwitch", { v => v != 0.0 }) { out.changed.push("Arpeggiator: the time in which its velocity changes became beats at the tempo of the set.") }
     x
+}
+
+// The steps from 1/32 to a whole note, every other one a triplet: ours, and their beats.
+priv const ARP_STEPS: [(f64, f64); 10] = [(5.0, 0.0), (4.0, 1.0), (4.0, 0.0), (3.0, 1.0), (3.0, 0.0), (2.0, 1.0), (2.0, 0.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)]
+priv const ARP_SIZES: [f64; 10] = [0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0, 4.0 / 3.0, 2.0, 4.0]
+
+priv fn nearest_step(beats: f64) -> u64 {
+    let best: u64 = 0
+    for i in 0..10u64 { if (ARP_SIZES[i] - beats).abs() < (ARP_SIZES[best] - beats).abs() { best = i } }
+    best
+}
+
+// Whether a setting has such a value at any time.
+priv fn uses(d: ableton.Device, name: str, wanted: f64 -> bool) -> bool {
+    let .Some(p) = param_of(d, name) else { return false }
+    wanted(first_value(p)) || p.moves.view_of().any({ m => wanted(m.value) })
 }
 
 priv fn chord_from(d: ableton.Device) -> Draft {
@@ -635,10 +692,16 @@ priv fn chord_from(d: ableton.Device) -> Draft {
 priv fn pitch_from(d: ableton.Device) -> Draft {
     let x = Draft { device: new_device(catalog.NOTE_PITCH) }
     let by = setting_of(d, "Pitch") ?? 0.0
-    let low = (setting_of(d, "Lowest") ?? 0.0) + by
-    set_value(mut x.device, notefx.RANGE_TRANSPOSE.to_u64(), by)
-    set_value(mut x.device, notefx.RANGE_LOW.to_u64(), low)
-    set_value(mut x.device, notefx.RANGE_HIGH.to_u64(), low + (setting_of(d, "Range") ?? 127.0))
+    let low = setting_of(d, "Lowest") ?? 0.0
+    let count = setting_of(d, "Range") ?? 127.0
+    x.put(d, notefx.RANGE_TRANSPOSE, "Pitch", 0.0) { v => v }
+    if param_of(d, "Pitch") is .Some(p) && p.moves.len() > 1 {
+        x.put(d, notefx.RANGE_LOW, "Pitch", 0.0) { v => low + v }
+        x.put(d, notefx.RANGE_HIGH, "Pitch", 0.0) { v => low + v + count }
+        return x
+    }
+    x.put(d, notefx.RANGE_LOW, "Lowest", 0.0) { v => v + by }
+    x.put(d, notefx.RANGE_HIGH, "Range", 127.0) { v => low + by + v }
     x
 }
 
@@ -660,7 +723,7 @@ priv fn velocity_from(mut out: LiveDevices, d: ableton.Device) -> Draft {
         return x
     }
     let low = setting_of(d, "Lowest") ?? 1.0
-    set_value(mut x.device, notefx.STRENGTH_IN_TO.to_u64(), (low + (setting_of(d, "Range") ?? 127.0)) / 127.0)
+    x.put(d, notefx.STRENGTH_IN_TO, "Range", 127.0) { v => (low + v) / 127.0 }
     set_value(mut x.device, notefx.STRENGTH_DROP.to_u64(), mode)
     put_all(mut x, d, [
         (notefx.STRENGTH_IN_FROM, "Lowest", 1.0, 1.0 / 127.0), (notefx.STRENGTH_CURVE, "Drive", 0.0, 1.0), (notefx.STRENGTH_CONTRAST, "Compand", 0.0, 1.0)
@@ -677,7 +740,12 @@ priv fn length_from(mut out: LiveDevices, d: ableton.Device, bpm: f64) -> Draft 
     let choice = std.f64.clamp(setting_of(d, "SyncedLength") ?? 5.0, 0.0, 9.0).to_u64()
     let synced = is_on(d, "SyncState")
     let beats = if synced { sizes[choice] } else { (setting_of(d, "TimeLength") ?? 100.0) / 1000.0 * bpm / 60.0 }
-    let fits = set_value(mut x.device, notefx.LENGTH_BEATS.to_u64(), beats * (setting_of(d, "Gate") ?? 100.0) / 100.0)
+    // Our one length can follow one of Live's settings.
+    let moving = param_of(d, "Gate") is .Some(p) && p.moves.len() > 1
+    let part = (setting_of(d, "Gate") ?? 100.0) / 100.0
+    let fits = if moving { x.put(d, notefx.LENGTH_BEATS, "Gate", 100.0) { v => beats * v / 100.0 } }
+        else if synced { x.put(d, notefx.LENGTH_BEATS, "SyncedLength", 5.0) { v => sizes[std.f64.clamp(v, 0.0, 9.0).to_u64()] * part } }
+        else { x.put(d, notefx.LENGTH_BEATS, "TimeLength", 100.0) { v => v / 1000.0 * bpm / 60.0 * part } }
     if !fits { out.changed.push("Note Length: its length went to the end of what is possible here.") }
     // Only 1/16 has been seen in a file of Live's.
     if synced && choice != 5 { out.changed.push("Note Length: please check its length, which we had to guess.") }
@@ -689,11 +757,10 @@ priv fn length_from(mut out: LiveDevices, d: ableton.Device, bpm: f64) -> Draft 
 priv fn scale_from(mut out: LiveDevices, d: ableton.Device) -> Draft {
     let x = Draft { device: new_device(catalog.NOTE_SCALE) }
     let put = [(catalog.SCALE_TONIC, "Base"), (catalog.SCALE_TRANSPOSE, "Transpose"), (catalog.SCALE_LOW, "Lowest")]
-    for (index, name) in put { set_value(mut x.device, index.to_u64(), setting_of(d, name) ?? 0.0) }
+    for (index, name) in put { x.put(d, index, name, 0.0) { v => v } }
     // The range counts keys, so with none of them nothing changes.
     let low = setting_of(d, "Lowest") ?? 0.0
-    let count = setting_of(d, "Range") ?? 128.0
-    set_value(mut x.device, catalog.SCALE_HIGH.to_u64(), low + count - 1.0)
+    x.put(d, catalog.SCALE_HIGH, "Range", 128.0) { v => low + v - 1.0 }
     let folds = is_on(d, "Fold")
     let map = [i.to_f64() + 1.0 for i in 0..12u64]
     for i in 0..12u64 {

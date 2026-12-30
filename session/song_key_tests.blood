@@ -4,14 +4,14 @@ namespace session
 priv const NAMES: [str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 
 // Notes one after the other, such as "F#4 G4:2": a name, an octave, and a length in beats other than 1.
-priv fn tune(text: str) -> Vec<notes.Note> {
+priv fn melody_of(text: str) -> Vec<notes.Note> {
     let all: Vec<notes.Note> = []
     let at = 0.0f64
     for word in text.split(" ") {
         let parts = word.split(":")
-        let length = if parts.len() > 1 { std.f64.parse(parts[1]) ?? 1.0 } else { 1.0 }
-        let name = parts[0][..parts[0].len() - 1].to_owned()
-        let octave = std.i32.parse(parts[0][parts[0].len() - 1..].to_owned()) ?? 4
+        let length = if parts.len() > 1 { std.num.parse_f64(parts[1]) ?? 1.0 } else { 1.0 }
+        let name = parts[0][..parts[0].len() - 1]
+        let octave = std.num.parse_i32(parts[0][parts[0].len() - 1..]) ?? 4
         let class = NAMES.find_index({ n => n == name }) ?? 0
         all.push(notes.Note { start: at, length, pitch: class.to_i32() + 12 * (octave + 1), velocity: 0.8 })
         at += length
@@ -23,16 +23,21 @@ priv fn sung(text: str) -> Session {
     let s = Session.new()
     let track = s.add_track("Tune") ?? 0
     s.set_instrument(track, catalog.SYNTH)
-    let xs = tune(text)
+    let xs = melody_of(text)
     assert s.add_note_clip(track, "Tune", 0.0, 64.0, xs).is_some()
     s
 }
 
-priv fn key_text(k: SongKey) -> str { "${NAMES[k.tonic.to_u64()]} ${SONG_SCALES[k.scale.to_u64()]:?}" }
+priv fn major(tonic: u32) -> SongKey { SongKey { tonic, scale: 0 } }
 
-priv fn pitches(s: Session, id: u32) -> Vec<i32> { [n.pitch for n in s.clip_notes(id) ?? []] }
+priv fn minor(tonic: u32) -> SongKey { SongKey { tonic, scale: 1 } }
+
+priv fn key_text(k: SongKey) -> str { "${NAMES[k.tonic.to_u64()]} ${notefx.SCALE_NAMES[k.scale.to_u64()]}" }
+
+priv fn pitches_of(s: Session, id: u32) -> Vec<i32> { [n.pitch for n in s.clip_notes(id) ?? []] }
 
 test "the key of ten tunes is found, with two others" {
+    let wrong: Vec<str> = []
     for (key, text) in [
         // Twinkle, twinkle; Ode to Joy; Frère Jacques; Jingle Bells; When the Saints.
         ("C Major", "C4 C4 G4 G4 A4 A4 G4:2 F4 F4 E4 E4 D4 D4 C4:2 G4 G4 F4 F4 E4 E4 D4:2 C4 C4 G4 G4 A4 A4 G4:2 F4 F4 E4 E4 D4 D4 C4:2")
@@ -41,17 +46,96 @@ test "the key of ten tunes is found, with two others" {
         ("G Major", "B4 B4 B4:2 B4 B4 B4:2 B4 D5 G4 A4 B4:4 C5 C5 C5 C5 C5 B4 B4 B4 D5 D5 C5 A4 G4:4")
         ("A# Major", "A#4 D5 D#5 F5:4 A#4 D5 D#5 F5:4 A#4 D5 D#5 F5:2 D5:2 A#4:2 D5:2 C5:4 D5 D5 C5 A#4:3 A#4 D5:2 F5 F5 D#5:3 D5 D#5 F5:2 D5:2 A#4:2 C5:2 A#4:4")
         // Greensleeves; God Rest Ye Merry; Korobeiniki; We Three Kings; the swans of Tchaikovsky.
-        ("A NaturalMinor", "A4 C5:2 D5 E5:1.5 F5:0.5 E5 D5:2 B4 G4:1.5 A4:0.5 B4 C5:2 A4 A4:1.5 G#4:0.5 A4 B4:2 G#4 E4:2 A4 C5:2 D5 E5:1.5 F5:0.5 E5 D5:2 B4 G4:1.5 A4:0.5 B4 C5:1.5 B4:0.5 A4 G#4:1.5 F#4:0.5 G#4 A4:3")
-        ("E NaturalMinor", "E4 E4 B4 B4 A4 G4 F#4 E4 D4 E4 F#4 G4 A4 B4:3 E4 E4 B4 B4 A4 G4 F#4 E4 D4 E4 F#4 G4 A4 B4:3 B4 C5 A4 B4 C5 D5 E5 B4 A4 G4 E4 F#4 G4 A4:2 G4 A4 B4:2 C5 B4 B4 A4 G4 F#4 E4:3")
-        ("A NaturalMinor", "E5 B4:0.5 C5:0.5 D5 C5:0.5 B4:0.5 A4 A4:0.5 C5:0.5 E5 D5:0.5 C5:0.5 B4:1.5 C5:0.5 D5 E5 C5 A4 A4:2")
-        ("E NaturalMinor", "B4:2 A4 G4:2 E4 F#4 G4 F#4 E4:3 B4:2 A4 G4:2 E4 F#4 G4 F#4 E4:3 G4:2 G4 A4:2 A4 B4:2 B4 D5 C5 B4 A4 B4 A4 G4:2 F#4 E4:3")
-        ("B NaturalMinor", "F#5:4 B4 C#5 D5 E5 F#5:3 D5 F#5:3 D5 F#5:3 B4 D5 B4 G4 D5 B4:4 E5 D5 C#5 F#5:4 B4 C#5 D5 E5 F#5:3 D5 F#5:3 D5 F#5:3 B4 D5 B4 G4 D5 B4:4")
+        ("A Natural minor", "A4 C5:2 D5 E5:1.5 F5:0.5 E5 D5:2 B4 G4:1.5 A4:0.5 B4 C5:2 A4 A4:1.5 G#4:0.5 A4 B4:2 G#4 E4:2 A4 C5:2 D5 E5:1.5 F5:0.5 E5 D5:2 B4 G4:1.5 A4:0.5 B4 C5:1.5 B4:0.5 A4 G#4:1.5 F#4:0.5 G#4 A4:3")
+        ("E Natural minor", "E4 E4 B4 B4 A4 G4 F#4 E4 D4 E4 F#4 G4 A4 B4:3 E4 E4 B4 B4 A4 G4 F#4 E4 D4 E4 F#4 G4 A4 B4:3 B4 C5 A4 B4 C5 D5 E5 B4 A4 G4 E4 F#4 G4 A4:2 G4 A4 B4:2 C5 B4 B4 A4 G4 F#4 E4:3")
+        ("A Natural minor", "E5 B4:0.5 C5:0.5 D5 C5:0.5 B4:0.5 A4 A4:0.5 C5:0.5 E5 D5:0.5 C5:0.5 B4:1.5 C5:0.5 D5 E5 C5 A4 A4:2")
+        ("E Natural minor", "B4:2 A4 G4:2 E4 F#4 G4 F#4 E4:3 B4:2 A4 G4:2 E4 F#4 G4 F#4 E4:3 G4:2 G4 A4:2 A4 B4:2 B4 D5 C5 B4 A4 B4 A4 G4:2 F#4 E4:3")
+        ("B Natural minor", "F#5:4 B4 C#5 D5 E5 F#5:3 D5 F#5:3 D5 F#5:3 B4 D5 B4 G4 D5 B4:4 E5 D5 C#5 F#5:4 B4 C#5 D5 E5 F#5:3 D5 F#5:3 D5 F#5:3 B4 D5 B4 G4 D5 B4:4")
     ] {
         let s = sung(text)
         let found = s.likely_keys()
         assert found.len() == 3 && found[0] != found[1] && found[1] != found[2]
-        if key_text(found[0]) != key { std.io.println("$key: ${[key_text(k) for k in found]:?}") }
+        if key_text(found[0]) != key { wrong.push("$key: ${std.text.join([key_text(k) for k in found], ", ")}") }
         // Nothing is set unasked.
         assert s.song_key().is_none()
     }
+    assert std.text.join(wrong, "; ") == ""
+}
+
+test "three tunes that the search was not tried on while it was written" {
+    // Amazing Grace; Auld Lang Syne; Happy Birthday.
+    for (key, text) in [
+        ("G Major", "D4 G4:2 B4:0.5 G4:0.5 B4:2 A4 G4:2 E4 D4:2 D4 G4:2 B4:0.5 G4:0.5 B4:2 A4 D5:5 B4 D5:1.5 B4:0.5 D5:0.5 B4:0.5 G4:2 D4 E4:1.5 G4:0.5 G4:0.5 E4:0.5 D4:2 D4 G4:2 B4:0.5 G4:0.5 B4:2 A4 G4:5")
+        ("F Major", "C4 F4:1.5 F4:0.5 F4 A4 G4:1.5 F4:0.5 G4 A4 F4:1.5 F4:0.5 A4 C5 D5:3 D5 C5:1.5 A4:0.5 A4 F4 G4:1.5 F4:0.5 G4 A4 F4:1.5 D4:0.5 D4 C4 F4:3")
+        ("A Major", "E4:0.5 E4:0.5 F#4 E4 A4 G#4:2 E4:0.5 E4:0.5 F#4 E4 B4 A4:2 E4:0.5 E4:0.5 E5 C#5 A4 G#4 F#4:2 D5:0.5 D5:0.5 C#5 A4 B4 A4:2")
+    ] { assert key_text(sung(text).likely_keys()[0]) == key }
+}
+
+test "drums tell nothing of a key, and neither do two pitches" {
+    let s = sung("C4 G4 C4")
+    assert s.likely_keys().is_empty()
+    let machine = s.add_track("Beat") ?? 0
+    s.set_instrument(machine, catalog.DRUMS)
+    let hats = s.add_track("Closed Hats 2") ?? 0
+    s.set_instrument(hats, catalog.SAMPLER)
+    for t in [machine, hats] { assert s.add_note_clip(t, "Beat", 0.0, 16.0, melody_of("C4 D4 E4 F4 G4 A4 B4 C4")).is_some() }
+    assert s.likely_keys().is_empty() && s.notes_to_move(SongKey { tonic: 0, scale: 0 }, SongKey { tonic: 2, scale: 0 }) == (3, 1)
+    // That is a name like others.
+    assert s.rename_track(hats, "What if") && !s.likely_keys().is_empty()
+    let row = s.add_row("One") ?? 0
+    assert s.rename_track(hats, "Hats") && s.set_cell_notes(row, 1, "Loop", 20.0, melody_of("D4:4 F#4:4 A4:4 D4:4 E4:4")).is_some()
+    assert key_text(s.likely_keys()[0]) == "D Major"
+}
+
+test "the key is one undo step, moves no note and is saved" {
+    let s = sung("C4 E4 G4")
+    let old = s.save()
+    assert !old.contains("\"key\":{")
+    let id = s.project().clips[0].id
+    let f_minor = SongKey { tonic: 5, scale: 1 }
+    assert s.set_song_key(.Some(f_minor)) && s.song_key() == .Some(f_minor) && pitches_of(s, id) == [60, 64, 67]
+    let saved = s.save()
+    let other = Session.new()
+    assert load_reason(mut other, saved) == "" && other.song_key() == .Some(f_minor) && other.save() == saved
+    // A file from before.
+    assert load_reason(mut other, old.replace("\"version\":$VERSION", "\"version\":45")) == "" && other.song_key().is_none()
+    for (from, to) in [("\"tonic\":5", "\"tonic\":12"), ("\"scale\":1", "\"scale\":12"), ("\"tonic\":5", "\"tonic\":4294967295")] {
+        assert saved.contains(from) && load_reason(mut other, saved.replace(from, to)) == "invalid key"
+    }
+    assert load_reason(mut other, saved.replace("\"tonic\":5", "\"tonic\":-1")) != "" && other.song_key().is_none()
+    assert !s.set_song_key(.Some(SongKey { tonic: 12, scale: 0 })) && !s.set_song_key(.Some(SongKey { tonic: 0, scale: 12 }))
+    assert s.undo() && s.save() == old && s.redo() && s.set_song_key(.None) && s.save() == old
+}
+
+test "notes move to another key by the shortest way, and drums and recordings stay" {
+    // Up five, down five, and down three with the third, sixth and seventh of minor. The last two are beside the scale.
+    for (from, to, out) in [
+        (major(0), major(5), [65i32, 69, 72, 70, 76, 66]), (major(0), major(7), [55, 59, 62, 60, 66, 56])
+        (major(0), minor(9), [57, 60, 64, 62, 67, 58]), (minor(9), minor(9), [60, 64, 67, 65, 71, 61]),
+    ] {
+        let s = sung("C4 E4 G4 F4 B4 C#4")
+        let id = s.project().clips[0].id
+        let before = s.save()
+        assert s.notes_to_move(from, to).0 == if from == to { 0 } else { 6 }
+        assert s.move_to_key(from, to)
+        assert pitches_of(s, id) == out
+        assert from == to || (s.undo() && s.save() == before)
+    }
+    // Copies stay copies, a drum track with the same notes keeps them, and so do cells of drums.
+    let s = sung("C0 G9")
+    let clip = s.project().clips[0].id
+    let drums = s.add_track("Drums") ?? 0
+    let row = s.add_row("One") ?? 0
+    s.set_instrument(drums, catalog.DRUMS)
+    let kit = s.add_note_clip(drums, "Kit", 0.0, 4.0, melody_of("C2 D2")) ?? 0
+    assert s.set_cell_clip(row, 1, clip).is_some() && s.set_cell_clip(row, drums, kit).is_some()
+    let scale = s.add_effect(1, catalog.NOTE_SCALE, 0) ?? 0
+    assert s.move_to_key(major(0), minor(1))
+    // The highest would leave the keyboard, so it comes back an octave lower.
+    assert pitches_of(s, clip) == [13, 116]
+    assert pitches_of(s, kit) == [36, 38]
+    assert s.cell(row, 1) is .Some(c) && c.clip is .Some(x) && pitches_of(s, x.id) == pitches_of(s, clip)
+    // An effect that kept to the old key keeps to the new one.
+    assert s.device(scale) is .Some(d) && d.params[0] == 1.0 && d.params[1] == 1.0
+    assert !s.move_to_key(major(0), SongKey { tonic: 0, scale: 99 })
 }

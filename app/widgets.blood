@@ -84,6 +84,19 @@ pub fn value_button(mut v: ui.View<Msg>, key: str, label: str, text: str, look: 
     }
 }
 
+/// A button with one letter on it, named `label` for screen readers.
+pub fn letter_button(mut v: ui.View<Msg>, key: str, label: str, text: str, look: Look, w: f64, h: f64, move msg: Msg) {
+    v.stack(key, ui.Box { w: px(w), h: px(h) }) { mut v =>
+        let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
+        v.button_box("press", label, .Fill, .Fill, style, move msg)
+        v.describe(if look is .Plain { ui.SELECTABLE } else { ui.SELECTABLE | ui.SELECTED }, "")
+        let face = if look is .Plain { ui.FACE_REGULAR } else { ui.FACE_BOLD }
+        let ink = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font: ui.Font.aligned(11.0, face, .Center), pad: ui.Insets.zero() })
+        v.text_box("text", text, .Fill, .Fill, ink)
+        v.decorative()
+    }
+}
+
 /// A button showing an icon, named `label` for screen readers.
 pub fn icon_button(mut v: ui.View<Msg>, key: str, label: str, icon: Icon, look: Look, w: f64, h: f64, joined: bool, move msg: Msg) {
     v.stack(key, ui.Box { w: px(w), h: px(h) }) { mut v =>
@@ -231,7 +244,7 @@ pub fn slider(mut v: ui.View<Msg>, m: Model, key: str, label: str, knob: Knob, w
 pub fn knob_input(mut v: ui.View<Msg>, m: Model, knob: Knob, label: str, text: str, area: Area) {
     let clear = invisible(mut v)
     v.button_box("press", label, .Fill, .Fill, clear, Msg.ResetKnob { knob })
-    v.describe(0, text)
+    describe_slider(mut v, if area is .Fader { .. } { fader_at(m.knob(knob)) } else { slider_at(knob, m.knob(knob)) }, text)
     for shift in [false, true] {
         v.on_key(.Right, ui.Mods { shift }, Msg.Nudge { knob, up: true })
         v.on_key(.Up, ui.Mods { shift }, Msg.Nudge { knob, up: true })

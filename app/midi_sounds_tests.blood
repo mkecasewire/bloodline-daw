@@ -1,0 +1,106 @@
+/// Instruments, mixer, named parts and lyrics of MIDI files.
+namespace app;
+
+priv fn gm(name: str, channel: u8, program: u8, xs: [(f64, f64, u8)]) -> midi.Track {
+    midi.Track { program: .Some(midi.Program { beat: 0.0, number: program }), ..part(name, channel, xs) }
+}
+
+test "the table names a sound that we have for each standard instrument" {
+    for g in GENERAL { assert named_preset(g.kind, g.sound).is_some() && g.level > 0.0 && !g.name.is_empty() }
+    assert general_name(0) == "Grand piano" && general_name(40) == "Violin" && general_name(127) == "Gunshot" && general_name(255) == "Gunshot"
+}
+
+test "parts get their instruments, names, volume and pan" {
+    let song = midi.Song { tracks: [
+        gm("", 0, 40, run(4)), gm("Low end", 1, 33, run(4)), gm("", 9, 25, [(0.0, 0.5, 36)])
+        // This track says nothing, and so plays what its channel does.
+        part("", 1, run(4))
+    ] }
+    song.tracks[0].controls = turned(7, [(0.0, 50)])
+    song.tracks[0].controls.append_copy(turned(10, [(0.0, 127)]))
+    song.tracks[1].controls = turned(7, [(0.0, 127)])
+    song.tracks[1].controls.append_copy(turned(11, [(0.0, 64)]))
+    let r = Rig.empty()
+    assert r.m.import_midi("band", file_of(song), -1.0, -1.0)
+    assert r.m.notice == "Imported 4 parts from band at 120 BPM." && track_names(r) == "Violin Low end Drums Fingered bass"
+    let p = r.m.song.project()
+    assert [if t.instrument is .Some(d) { d.kind } else { 0u32 } for t in p.tracks] == [catalog.WAVETABLE, catalog.STRINGS, catalog.DRUMS, catalog.STRINGS]
+    assert p.tracks[0].gain == 0.125 && p.tracks[0].pan == 1.0 && p.tracks[1].pan == 0.0
+    assert (p.tracks[1].gain - 0.5 * 1.27 * 1.27 * 64.0 * 64.0 / 127.0 / 127.0).abs() < 0.0001 && p.tracks[3].gain == p.tracks[1].gain
+    assert p.tracks[2].gain == 0.5 && p.tracks.view_of().all({ t => t.lanes.is_empty() })
+    // The kick of the drum machine kit is lower and longer.
+    assert p.tracks[2].instrument is .Some(d) && d.params[1] == -5.0 && (d.params[4] - 0.9).abs() < 0.0001
+    assert r.m.song.undo() && r.m.song.project().tracks.is_empty()
+}
+
+test "volume and pan that move become automation where the file goes" {
+    let song = midi.Song { tracks: [gm("Pad", 0, 89, [(0.0, 8.0, 60)])] }
+    // A jump, a curve, and a move after the last note.
+    song.tracks[0].controls = turned(7, [(0.0, 100), (2.0, 50)])
+    song.tracks[0].controls.append_copy(turned(7, [(4.0 + i.to_f64() / 32.0, (50 + i).to_u8()) for i in 0..51u64]))
+    song.tracks[0].controls.append_copy(turned(7, [(9.0, 0)]))
+    let r = Rig.empty()
+    assert r.m.import_midi("pad", file_of(song), at(4.0), 400.0)
+    let start = r.m.song.project().clips[0].start
+    let track = r.m.song.project().tracks[0].id
+    let .Some(lane) = r.m.song.lane(session.Control { track, target: 0, param: session.VOLUME }) else { assert false; return }
+    assert r.m.song.project().tracks[0].gain == 0.5 && lane.value_at(start + 1.9) == 0.5 && (lane.value_at(start + 2.1) - 0.125).abs() < 0.01 && (lane.value_at(start + 3.9) - 0.125).abs() < 0.01
+    assert (lane.value_at(start + 4.0 + 25.0 / 32.0) - 0.5 * 0.75 * 0.75).abs() < 0.01 && lane.value_at(start + 7.0) == 0.5 && lane.value_at(start + 20.0) == 0.5
+    assert lane.points.len() < 20 && r.m.song.lane(session.Control { track, target: 0, param: session.PAN }).is_none()
+}
+
+test "another instrument within a track makes another track, once" {
+    let one = gm("Solo", 0, 0, run(16))
+    // Violin on beat 1, piano again on 2, and a flute that plays nothing.
+    one.changes = [midi.Program { beat: 1.0, number: 40 }, midi.Program { beat: 2.0, number: 0 }, midi.Program { beat: 4.0, number: 73 }]
+    let r = Rig.empty()
+    assert r.m.import_midi("solo", file_of(midi.Song { tracks: [one] }), -1.0, -1.0)
+    assert track_names(r) == "Solo Solo, Violin"
+    let ids = [c.id for c in r.m.song.project().clips]
+    assert [(r.m.song.clip_notes(id) ?? []).len() for id in ids] == [12, 4]
+    assert clips(r) == "0:0+4 1:0+4"
+}
+
+test "markers name parts of the song, and lyrics go beside it once" {
+    let song = midi.Song {
+        tracks: [gm("Voice", 0, 53, run(4))]
+        markers: [midi.Text { beat: 0.0, text: "Verse" }, midi.Text { beat: 2.0, text: " " }, midi.Text { beat: 4.0, text: "Chorus" }, midi.Text { beat: 4.0, text: "Again" }]
+        lyrics: [midi.Text { beat: 0.0, text: "Hel" }, midi.Text { beat: 0.5, text: "lo " }, midi.Text { beat: 1.0, text: "you\r" }, midi.Text { beat: 2.0, text: "/there" }]
+    }
+    let r = Rig.empty()
+    assert r.m.song.set_notepad("Mine")
+    assert r.m.import_midi("words", file_of(song), -1.0, -1.0)
+    assert ["${x.name}@${short_number(x.beat, 1)}" for x in r.m.song.project().markers] == ["Verse@0", "Chorus@4"]
+    assert r.m.notice.contains("Left out: 1 marker without room")
+    assert r.m.song.notepad() == "Mine\n\nHello you\n\nthere"
+    assert r.m.import_midi("words", file_of(song), at(8.0), 400.0) && r.m.song.notepad() == "Mine\n\nHello you\n\nthere"
+
+    // Whole words without a single space, and more than fits.
+    song.lyrics = [midi.Text { beat: 0.0, text: "so" }, midi.Text { beat: 1.0, text: "long-" }, midi.Text { beat: 1.0, text: "ing" }]
+    assert lyrics_of(song) == "so long-ing"
+    song.lyrics = [midi.Text { beat: i.to_f64(), text: "0123456789 " } for i in 0..2000u64]
+    let old = r.m.song.notepad()
+    assert r.m.import_midi("long", file_of(song), -1.0, -1.0) && r.m.notice.contains("lyrics that are too long") && r.m.song.notepad() == old
+}
+
+priv fn sf_place(presets: [(u16, u16)], program: u8, bank: u8, drums: bool) -> Option<u64> {
+    soundfont_place(presets, MidiPlayer { track: 1, program, bank, drums })
+}
+
+test "a SoundFont names its sounds by bank and number" {
+    let presets: Vec<(u16, u16)> = [(0, 0), (0, 40), (8, 40), (128, 0), (128, 25)]
+    assert sf_place(presets, 40, 0, false) == .Some(1) && sf_place(presets, 40, 8, false) == .Some(2) && sf_place(presets, 40, 3, false) == .Some(1) && sf_place(presets, 41, 0, false).is_none()
+    assert sf_place(presets, 25, 0, true) == .Some(4) && sf_place(presets, 30, 0, true) == .Some(3)
+    // Nobody without a SoundFont sees the panel, and one with such a sound in the song does.
+    let r = Rig.empty()
+    assert r.m.import_midi("a", file_of(midi.Song { tracks: [gm("A", 0, 1, run(2))] }), -1.0, -1.0) && r.m.menu is .None
+    assert waiting_players(r.m).len() == 1 && r.m.song.undo() && waiting_players(r.m).is_empty()
+}
+
+test "more notes than a song holds come in as far as they fit" {
+    let r = Rig.empty()
+    let song = midi.Song { tracks: [part("One", 0, run(150_000)), part("Two", 1, run(60_000))] }
+    assert r.m.import_midi("many", file_of(song), -1.0, -1.0)
+    assert r.m.notice.contains("10000 notes more than the 200000 of a song")
+    assert [(r.m.song.clip_notes(c.id) ?? []).len() for c in r.m.song.project().clips] == [150_000, 50_000]
+}

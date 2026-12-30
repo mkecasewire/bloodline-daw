@@ -18,6 +18,8 @@ priv const FITS: [[f64; 12]; 2] = [
     [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
     [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17],
 ]
+// The pitch classes that belong to each, as bits. Minor has its raised sixth and seventh too.
+priv const BELONGS: [u32; 2] = [0b101010110101, 0b111110101101]
 // What it counts that the song ends on the tonic, and that it begins there, beside a fit of at most 1.
 priv const ENDS_HOME: f64 = 0.15
 priv const BEGINS_HOME: f64 = 0.05
@@ -53,12 +55,15 @@ pub fn Session.likely_keys(s: Session) -> Vec<SongKey> {
         }
     }
     let used: u64 = 0
-    for w in weights { if w > 0.0 { used += 1 } }
+    let total: f64 = 0.0
+    for w in weights { if w > 0.0 { used += 1; total += w } }
     if used < 3 { return [] }
     let all: Vec<(f64, SongKey)> = []
     for scale in 0..2u64 {
         for tonic in 0..12u64 {
+            // Notes beside the scale speak against it.
             let score = likeness(weights, FITS[scale], tonic)
+            for i in 0..12u64 { if (BELONGS[scale] >> i.to_u32()) & 1 == 0 { score -= weights[(i + tonic) % 12] / total } }
             if last is .Some(l) && l.1.to_u64() % 12 == tonic { score += ENDS_HOME }
             if first is .Some(f) && f.1.to_u64() % 12 == tonic { score += BEGINS_HOME }
             all.push((score, SongKey { tonic: tonic.to_u32(), scale: scale.to_u32() }))

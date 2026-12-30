@@ -438,6 +438,22 @@ pub fn Session.rename_clip(mut s: Session, id: u32, name: str) -> bool {
     edit_clip(mut s, id) { mut c => c.name = clean.clone() }
 }
 
+priv fn valid_colour(colour: Option<u32>) -> bool { if colour is .Some(k) { k < PALETTE_SIZE } else { true } }
+
+/// Gives clips of the song and of cells one of the track colours, or with `.None` that of their track again. Unknown ids are
+/// ignored. False if none is known, and for a number that is no track colour.
+pub fn Session.set_clip_colour(mut s: Session, ids: [u32], colour: Option<u32>) -> bool {
+    if !valid_colour(colour) { return false }
+    let before = s.p.clone()
+    let found = false
+    for c in mut s.p.clips { if has(ids, c.id) { c.colour = colour; found = true } }
+    for c in mut s.p.cells {
+        let .Some(x) = c.clip.clone() else { continue }
+        if has(ids, x.id) { c.clip = .Some(CellClip { colour, ..x }); found = true }
+    }
+    found && finish(mut s, move before)
+}
+
 /// Joins two pieces of the same recording without changing the sound. Keeps the earlier id.
 pub fn Session.join_clips(mut s: Session, a: u32, b: u32) -> Option<u32> {
     let .Some(i) = clip_index(s.p, a) else { return .None }

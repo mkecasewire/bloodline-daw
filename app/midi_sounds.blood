@@ -1,0 +1,420 @@
+/// What the parts of a MIDI file sound like: an instrument of ours for each standard one, their volume and place, and the
+/// sounds of a SoundFont instead.
+namespace app;
+
+// One of the 128 standard instruments: what we call it, and which of our sounds is nearest. `level` evens out our sounds,
+// which are not equally loud.
+priv struct GeneralSound { name: str, kind: u32, sound: str, level: f64 }
+
+// In the order of the standard numbers, from 0. This table alone decides which instrument a part gets. All these sounds play the
+// written octave.
+priv const GENERAL: [GeneralSound; 128] = [
+    // 0: Pianos
+    GeneralSound { name: "Grand piano", kind: catalog.FM, sound: "Felt piano", level: 0.5 },
+    GeneralSound { name: "Bright piano", kind: catalog.STRINGS, sound: "Bright electric piano", level: 0.8 },
+    GeneralSound { name: "Electric grand piano", kind: catalog.PIANO, sound: "Copper bite", level: 0.45 },
+    GeneralSound { name: "Honky-tonk piano", kind: catalog.FM, sound: "Felt piano", level: 0.5 },
+    GeneralSound { name: "Electric piano 1", kind: catalog.PIANO, sound: "Felt hammers", level: 0.35 },
+    GeneralSound { name: "Electric piano 2", kind: catalog.FM, sound: "Reed keys", level: 0.4 },
+    GeneralSound { name: "Harpsichord", kind: catalog.WAVETABLE, sound: "Plucked wire", level: 1.35 },
+    GeneralSound { name: "Clavinet", kind: catalog.STRINGS, sound: "Short pluck", level: 1.45 },
+    // 8: Bells and bars
+    GeneralSound { name: "Celesta", kind: catalog.STRINGS, sound: "Glass bell", level: 0.8 },
+    GeneralSound { name: "Glockenspiel", kind: catalog.STRINGS, sound: "Glass bell", level: 0.8 },
+    GeneralSound { name: "Music box", kind: catalog.FM, sound: "Glass drops", level: 0.75 },
+    GeneralSound { name: "Vibraphone", kind: catalog.STRINGS, sound: "Metal bars", level: 0.75 },
+    GeneralSound { name: "Marimba", kind: catalog.STRINGS, sound: "Wooden bars", level: 1.05 },
+    GeneralSound { name: "Xylophone", kind: catalog.STRINGS, sound: "Wooden bars", level: 1.05 },
+    GeneralSound { name: "Tubular bells", kind: catalog.FM, sound: "Brass bell", level: 0.45 },
+    GeneralSound { name: "Dulcimer", kind: catalog.STRINGS, sound: "Steel guitar", level: 0.65 },
+    // 16: Organs
+    GeneralSound { name: "Drawbar organ", kind: catalog.ORGAN, sound: "Bright pop", level: 0.4 },
+    GeneralSound { name: "Percussive organ", kind: catalog.ORGAN, sound: "Bright pop", level: 0.4 },
+    GeneralSound { name: "Rock organ", kind: catalog.ORGAN, sound: "Spinning brass", level: 0.35 },
+    GeneralSound { name: "Church organ", kind: catalog.ORGAN, sound: "Open pipes", level: 0.4 },
+    GeneralSound { name: "Reed organ", kind: catalog.ORGAN, sound: "Soft reed", level: 0.3 },
+    GeneralSound { name: "Accordion", kind: catalog.ORGAN, sound: "Soft reed", level: 0.3 },
+    GeneralSound { name: "Harmonica", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 1.4 },
+    GeneralSound { name: "Bandoneon", kind: catalog.ORGAN, sound: "Soft reed", level: 0.3 },
+    // 24: Guitars
+    GeneralSound { name: "Nylon guitar", kind: catalog.STRINGS, sound: "Nylon guitar", level: 0.6 },
+    GeneralSound { name: "Steel guitar", kind: catalog.STRINGS, sound: "Steel guitar", level: 0.65 },
+    GeneralSound { name: "Jazz guitar", kind: catalog.STRINGS, sound: "Nylon guitar", level: 0.6 },
+    GeneralSound { name: "Clean electric guitar", kind: catalog.STRINGS, sound: "Steel guitar", level: 0.65 },
+    GeneralSound { name: "Muted electric guitar", kind: catalog.STRINGS, sound: "Short pluck", level: 1.45 },
+    GeneralSound { name: "Overdriven guitar", kind: catalog.SYNTH, sound: "Lead", level: 1.45 },
+    GeneralSound { name: "Distorted guitar", kind: catalog.SYNTH, sound: "Lead", level: 1.45 },
+    GeneralSound { name: "Guitar harmonics", kind: catalog.STRINGS, sound: "Glass bell", level: 0.8 },
+    // 32: Basses
+    GeneralSound { name: "Acoustic bass", kind: catalog.STRINGS, sound: "Muted bass", level: 0.7 },
+    GeneralSound { name: "Fingered bass", kind: catalog.STRINGS, sound: "Muted bass", level: 0.7 },
+    GeneralSound { name: "Picked bass", kind: catalog.STRINGS, sound: "Muted bass", level: 0.7 },
+    GeneralSound { name: "Fretless bass", kind: catalog.SYNTH, sound: "Sub bass", level: 0.55 },
+    GeneralSound { name: "Slap bass 1", kind: catalog.FM, sound: "Wire bass", level: 0.5 },
+    GeneralSound { name: "Slap bass 2", kind: catalog.FM, sound: "Wire bass", level: 0.5 },
+    GeneralSound { name: "Synth bass 1", kind: catalog.SYNTH, sound: "Bass", level: 0.45 },
+    GeneralSound { name: "Synth bass 2", kind: catalog.WAVETABLE, sound: "Rubber bass", level: 0.9 },
+    // 40: Strings
+    GeneralSound { name: "Violin", kind: catalog.WAVETABLE, sound: "Velvet strings", level: 0.85 },
+    GeneralSound { name: "Viola", kind: catalog.WAVETABLE, sound: "Velvet strings", level: 0.85 },
+    GeneralSound { name: "Cello", kind: catalog.WAVETABLE, sound: "Velvet strings", level: 0.85 },
+    GeneralSound { name: "Double bass", kind: catalog.WAVETABLE, sound: "Velvet strings", level: 0.85 },
+    GeneralSound { name: "Tremolo strings", kind: catalog.SYNTH, sound: "Strings", level: 1.1 },
+    GeneralSound { name: "Plucked strings", kind: catalog.SYNTH, sound: "Pluck", level: 1.45 },
+    GeneralSound { name: "Harp", kind: catalog.STRINGS, sound: "Harp", level: 0.6 },
+    GeneralSound { name: "Timpani", kind: catalog.STRINGS, sound: "Muted bass", level: 0.7 },
+    // 48: Ensembles
+    GeneralSound { name: "String ensemble 1", kind: catalog.SYNTH, sound: "Strings", level: 1.1 },
+    GeneralSound { name: "String ensemble 2", kind: catalog.SYNTH, sound: "Strings", level: 1.1 },
+    GeneralSound { name: "Synth strings 1", kind: catalog.SYNTH, sound: "Strings", level: 1.1 },
+    GeneralSound { name: "Synth strings 2", kind: catalog.SYNTH, sound: "Pad", level: 1.15 },
+    GeneralSound { name: "Choir", kind: catalog.WAVETABLE, sound: "Choir", level: 1.65 },
+    GeneralSound { name: "Voices", kind: catalog.WAVETABLE, sound: "Choir", level: 1.65 },
+    GeneralSound { name: "Synth voice", kind: catalog.WAVETABLE, sound: "Choir", level: 1.65 },
+    GeneralSound { name: "Orchestra hit", kind: catalog.SYNTH, sound: "Brass", level: 1.35 },
+    // 56: Brass
+    GeneralSound { name: "Trumpet", kind: catalog.SYNTH, sound: "Brass", level: 1.35 },
+    GeneralSound { name: "Trombone", kind: catalog.SYNTH, sound: "Brass", level: 1.35 },
+    GeneralSound { name: "Tuba", kind: catalog.SYNTH, sound: "Brass", level: 1.35 },
+    GeneralSound { name: "Muted trumpet", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 1.4 },
+    GeneralSound { name: "French horn", kind: catalog.WAVETABLE, sound: "Brass section", level: 2.0 },
+    GeneralSound { name: "Brass section", kind: catalog.WAVETABLE, sound: "Brass section", level: 2.0 },
+    GeneralSound { name: "Synth brass 1", kind: catalog.SYNTH, sound: "Brass", level: 1.35 },
+    GeneralSound { name: "Synth brass 2", kind: catalog.SYNTH, sound: "Brass", level: 1.35 },
+    // 64: Reeds
+    GeneralSound { name: "Soprano sax", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 1.4 },
+    GeneralSound { name: "Alto sax", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 1.4 },
+    GeneralSound { name: "Tenor sax", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 1.4 },
+    GeneralSound { name: "Baritone sax", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 1.4 },
+    GeneralSound { name: "Oboe", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 1.4 },
+    GeneralSound { name: "English horn", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 1.4 },
+    GeneralSound { name: "Bassoon", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 1.4 },
+    GeneralSound { name: "Clarinet", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 1.4 },
+    // 72: Pipes
+    GeneralSound { name: "Piccolo", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 1.35 },
+    GeneralSound { name: "Flute", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 1.35 },
+    GeneralSound { name: "Recorder", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 1.35 },
+    GeneralSound { name: "Pan flute", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 1.35 },
+    GeneralSound { name: "Blown bottle", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 1.35 },
+    GeneralSound { name: "Shakuhachi", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 1.35 },
+    GeneralSound { name: "Whistle", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 1.35 },
+    GeneralSound { name: "Ocarina", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 1.35 },
+    // 80: Leads
+    GeneralSound { name: "Square lead", kind: catalog.WAVETABLE, sound: "Ribbon lead", level: 1.5 },
+    GeneralSound { name: "Saw lead", kind: catalog.SYNTH, sound: "Lead", level: 1.45 },
+    GeneralSound { name: "Pipe lead", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 1.35 },
+    GeneralSound { name: "Chiff lead", kind: catalog.WAVETABLE, sound: "Ribbon lead", level: 1.5 },
+    GeneralSound { name: "Guitar lead", kind: catalog.SYNTH, sound: "Lead", level: 1.45 },
+    GeneralSound { name: "Voice lead", kind: catalog.WAVETABLE, sound: "Choir", level: 1.65 },
+    GeneralSound { name: "Fifths lead", kind: catalog.WAVETABLE, sound: "Fifth lead", level: 1.55 },
+    GeneralSound { name: "Bass and lead", kind: catalog.SYNTH, sound: "Bass", level: 0.45 },
+    // 88: Pads
+    GeneralSound { name: "New age pad", kind: catalog.WAVETABLE, sound: "Cloud bank", level: 0.9 },
+    GeneralSound { name: "Warm pad", kind: catalog.SYNTH, sound: "Pad", level: 1.15 },
+    GeneralSound { name: "Polysynth", kind: catalog.SYNTH, sound: "Keys", level: 0.9 },
+    GeneralSound { name: "Choir pad", kind: catalog.WAVETABLE, sound: "Choir", level: 1.65 },
+    GeneralSound { name: "Bowed pad", kind: catalog.WAVETABLE, sound: "Bowed glass", level: 1.85 },
+    GeneralSound { name: "Metallic pad", kind: catalog.WAVETABLE, sound: "Dusk pad", level: 0.95 },
+    GeneralSound { name: "Halo pad", kind: catalog.WAVETABLE, sound: "Cloud bank", level: 0.9 },
+    GeneralSound { name: "Sweeping pad", kind: catalog.SYNTH, sound: "Pad", level: 1.15 },
+    // 96: Moods
+    GeneralSound { name: "Rain", kind: catalog.FM, sound: "Glass drops", level: 0.75 },
+    GeneralSound { name: "Soundtrack", kind: catalog.WAVETABLE, sound: "Dusk pad", level: 0.95 },
+    GeneralSound { name: "Crystal", kind: catalog.FM, sound: "Glass drops", level: 0.75 },
+    GeneralSound { name: "Atmosphere", kind: catalog.WAVETABLE, sound: "Cloud bank", level: 0.9 },
+    GeneralSound { name: "Brightness", kind: catalog.WAVETABLE, sound: "Glass mallet", level: 1.15 },
+    GeneralSound { name: "Goblins", kind: catalog.WAVETABLE, sound: "Dusk pad", level: 0.95 },
+    GeneralSound { name: "Echoes", kind: catalog.WAVETABLE, sound: "Cloud bank", level: 0.9 },
+    GeneralSound { name: "Science fiction", kind: catalog.WAVETABLE, sound: "Dusk pad", level: 0.95 },
+    // 104: From around the world
+    GeneralSound { name: "Sitar", kind: catalog.STRINGS, sound: "Steel guitar", level: 0.65 },
+    GeneralSound { name: "Banjo", kind: catalog.STRINGS, sound: "Short pluck", level: 1.45 },
+    GeneralSound { name: "Shamisen", kind: catalog.STRINGS, sound: "Short pluck", level: 1.45 },
+    GeneralSound { name: "Koto", kind: catalog.STRINGS, sound: "Harp", level: 0.6 },
+    GeneralSound { name: "Kalimba", kind: catalog.WAVETABLE, sound: "Marimba", level: 1.4 },
+    GeneralSound { name: "Bagpipe", kind: catalog.ORGAN, sound: "Soft reed", level: 0.3 },
+    GeneralSound { name: "Fiddle", kind: catalog.WAVETABLE, sound: "Velvet strings", level: 0.85 },
+    GeneralSound { name: "Shehnai", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 1.4 },
+    // 112: Struck
+    GeneralSound { name: "Tinkling bell", kind: catalog.STRINGS, sound: "Glass bell", level: 0.8 },
+    GeneralSound { name: "Agogo", kind: catalog.STRINGS, sound: "Metal bars", level: 0.75 },
+    GeneralSound { name: "Steel drums", kind: catalog.STRINGS, sound: "Metal bars", level: 0.75 },
+    GeneralSound { name: "Woodblock", kind: catalog.STRINGS, sound: "Wooden bars", level: 1.05 },
+    GeneralSound { name: "Taiko drum", kind: catalog.FM, sound: "Round bass", level: 0.45 },
+    GeneralSound { name: "Melodic tom", kind: catalog.FM, sound: "Round bass", level: 0.45 },
+    GeneralSound { name: "Synth drum", kind: catalog.FM, sound: "Round bass", level: 0.45 },
+    GeneralSound { name: "Reverse cymbal", kind: catalog.WAVETABLE, sound: "Bowed glass", level: 1.85 },
+    // 120: Noises
+    GeneralSound { name: "Fret noise", kind: catalog.STRINGS, sound: "Short pluck", level: 1.45 },
+    GeneralSound { name: "Breath noise", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 1.35 },
+    GeneralSound { name: "Seashore", kind: catalog.SYNTH, sound: "Pad", level: 1.15 },
+    GeneralSound { name: "Bird", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 1.35 },
+    GeneralSound { name: "Telephone", kind: catalog.STRINGS, sound: "Glass bell", level: 0.8 },
+    GeneralSound { name: "Helicopter", kind: catalog.SYNTH, sound: "Pad", level: 1.15 },
+    GeneralSound { name: "Applause", kind: catalog.SYNTH, sound: "Pad", level: 1.15 },
+    GeneralSound { name: "Gunshot", kind: catalog.FM, sound: "Round bass", level: 0.45 },
+]
+
+// A drum kit: how much longer its kick and snares ring, their pitch in semitones, and the level of all pads.
+@derive(Copy)
+priv struct GeneralKit { first: u8, kick: f64, kick_ring: f64, snare: f64, snare_ring: f64, level: f64 }
+
+// Each holds from its number to the next. All are our one kit with other settings.
+priv const KITS: [GeneralKit; 9] = [
+    GeneralKit { first: 0, kick: 0.0, kick_ring: 1.0, snare: 0.0, snare_ring: 1.0, level: 1.0 }     // Standard
+    GeneralKit { first: 8, kick: 0.0, kick_ring: 1.4, snare: 0.0, snare_ring: 1.5, level: 1.0 }     // Room
+    GeneralKit { first: 16, kick: -2.0, kick_ring: 1.4, snare: -2.0, snare_ring: 1.4, level: 1.1 }  // Power
+    GeneralKit { first: 24, kick: -3.0, kick_ring: 1.2, snare: 3.0, snare_ring: 0.8, level: 1.0 }   // Electronic
+    GeneralKit { first: 25, kick: -5.0, kick_ring: 3.0, snare: 2.0, snare_ring: 0.8, level: 1.0 }   // Drum machine
+    GeneralKit { first: 32, kick: 3.0, kick_ring: 0.8, snare: 2.0, snare_ring: 0.8, level: 0.85 }   // Jazz
+    GeneralKit { first: 40, kick: 3.0, kick_ring: 0.7, snare: 6.0, snare_ring: 0.7, level: 0.7 }    // Brushes
+    GeneralKit { first: 48, kick: -7.0, kick_ring: 3.0, snare: 0.0, snare_ring: 1.3, level: 0.9 }   // Orchestra
+    GeneralKit { first: 56, kick: 0.0, kick_ring: 1.0, snare: 0.0, snare_ring: 1.0, level: 1.0 }
+]
+
+// Controllers that choose a bank, and that set the mixer.
+priv const BANK: u8 = 0
+priv const BANK_FINE: u8 = 32
+priv const VOLUME_WHEEL: u8 = 7
+priv const PAN_WHEEL: u8 = 10
+priv const EXPRESSION: u8 = 11
+// Moves of the mixer closer than this, in beats, make a curve.
+priv const MIX_STEP: f64 = 0.125
+
+/// Whether a controller only says which sound a part has, or how it stands in the mixer.
+fn sets_part(number: u8) -> bool {
+    number == BANK || number == BANK_FINE || number == VOLUME_WHEEL || number == PAN_WHEEL || number == EXPRESSION
+}
+
+/// The name of a standard instrument, counted from 0.
+fn general_name(program: u8) -> str { GENERAL[std.num.min(program, 127).to_u64()].name.clone() }
+
+/// Gives a track the instrument for a standard number: that of the table, a drum kit, or a plain synth without a number.
+/// False without room.
+fn give_general(mut m: Model, track: u32, program: Option<u8>, drums: bool) -> bool {
+    if drums {
+        let .Some(id) = m.song.set_instrument(track, catalog.DRUMS) else { return false }
+        return give_kit(mut m, id, program ?? 0)
+    }
+    let .Some(number) = program else { return m.song.set_instrument(track, catalog.SYNTH).is_some() }
+    let g = GENERAL[std.num.min(number, 127).to_u64()]
+    let .Some(id) = m.song.set_instrument(track, g.kind) else { return false }
+    let .Some(p) = named_preset(g.kind, g.sound) else { return true }
+    for i in 0..p.values.len() {
+        let .Some(x) = catalog.param(g.kind, i.to_u32()) else { continue }
+        let value = if x.name == "Level" { std.f64.min(x.max, p.values[i] * g.level) } else { p.values[i] }
+        // Every change copies the project.
+        if value != x.default && !m.song.set_device_param(id, i.to_u32(), value) { return false }
+    }
+    true
+}
+
+priv fn named_preset(kind: u32, name: str) -> Option<catalog.Preset> {
+    for i in 0..catalog.preset_count(kind) {
+        if catalog.preset(kind, i) is .Some(p) && p.name == name { return .Some(p) }
+    }
+    .None
+}
+
+priv fn give_kit(mut m: Model, id: u32, program: u8) -> bool {
+    let k = KITS[0]
+    for x in KITS { if x.first <= program { k = x } }
+    for pad in 0..catalog.DRUM_PADS {
+        let first = pad * catalog.PAD_PARAMS
+        // Pads 0, 2 and 4 are the kick and the two snares.
+        let (pitch, ring) = if pad == 0 { (k.kick, k.kick_ring) } else if pad == 2 || pad == 4 { (k.snare, k.snare_ring) } else { (0.0f64, 1.0f64) }
+        for (at, by, times) in [(1u32, pitch, 1.0f64), (4, 0.0, ring), (6, 0.0, k.level)] {
+            let .Some(x) = catalog.param(catalog.DRUMS, first + at) else { continue }
+            if by == 0.0 && times == 1.0 { continue }
+            if !m.song.set_device_param(id, first + at, (x.default + by) * times) { return false }
+        }
+    }
+    true
+}
+
+// Parts
+
+/// The notes of one track of a file that one instrument plays.
+@derive(Copy)
+priv struct SoundPart { track: u64, program: Option<u8>, later: bool }
+
+// The instrument chosen first on a channel, which all its tracks play.
+priv fn first_program(song: midi.Song, i: u64) -> Option<u8> {
+    if song.tracks[i].program is .Some(p) { return .Some(p.number) }
+    for t in song.tracks { if t.channel == song.tracks[i].channel && t.program is .Some(p) { return .Some(p.number) } }
+    .None
+}
+
+// The instrument of each note.
+priv fn programs_of(song: midi.Song, i: u64) -> Vec<Option<u8>> {
+    let t: view midi.Track = song.tracks[i]
+    let now = first_program(song, i)
+    let next: u64 = 0
+    let out = Vec.with_capacity<Option<u8>>(t.notes.len())
+    for n in t.notes {
+        while next < t.changes.len() && t.changes[next].beat <= n.start { now = .Some(t.changes[next].number); next += 1 }
+        out.push(now)
+    }
+    out
+}
+
+/// The parts of a file, in the order in which they get tracks: another instrument within a track makes another part.
+priv fn sound_parts(song: midi.Song) -> Vec<SoundPart> {
+    let out: Vec<SoundPart> = []
+    for i in 0..song.tracks.len() {
+        let seen: Vec<Option<u8>> = []
+        for p in programs_of(song, i) {
+            if !seen.is_empty() && seen[seen.len() - 1] == p || seen.contains(p) { continue }
+            out.push(SoundPart { track: i, program: p, later: !seen.is_empty() })
+            seen.push(p)
+        }
+    }
+    out
+}
+
+// The track with only the notes of one part.
+priv fn cut_part(song: midi.Song, x: SoundPart) -> midi.Track {
+    let t = song.tracks[x.track].clone()
+    let own = programs_of(song, x.track)
+    t.notes = [t.notes[k] for k in 0..own.len() if own[k] == x.program]
+    t
+}
+
+/// A part's name: that of its track, or of its instrument if the track has none.
+priv fn sound_name_of(song: midi.Song, x: SoundPart, file: str) -> str {
+    let drums = song.tracks[x.track].channel == DRUM_CHANNEL
+    let own = !song.tracks[x.track].name.trim().is_empty()
+    let .Some(number) = x.program else { return part_name(song.tracks, x.track, file) }
+    let sound = if drums { "Drums" } else { general_name(number) }
+    if !own { return sound }
+    let name = part_name(song.tracks, x.track, file)
+    if x.later && !drums { "$name, $sound" } else { name }
+}
+
+// Volume and pan
+
+// The value of the mixer at each move of these controllers, the first at the start of the song.
+priv fn mixer_moves(controls: [midi.Control], pan: bool) -> Vec<session.Point> {
+    let (volume, expression, side) = (100.0f64, 127.0f64, 64.0f64)
+    let out: Vec<session.Point> = [session.Point { beat: 0.0, value: if pan { 0.0 } else { BAND_GAIN } }]
+    for c in controls {
+        let v = c.value.to_f64()
+        if c.number == PAN_WHEEL && pan { side = v } else if c.number == VOLUME_WHEEL && !pan { volume = v }
+            else if c.number == EXPRESSION && !pan { expression = v } else { continue }
+        // The standard says that a level falls by 40 dB for each tenth of the wheel.
+        let level = volume / 100.0 * expression / 127.0
+        out.push(session.Point { beat: c.beat, value: if pan { std.f64.clamp((side - 64.0) / 63.0, -1.0, 1.0) } else { BAND_GAIN * level * level } })
+    }
+    out
+}
+
+priv fn moves_mixer(t: midi.Track, pan: bool) -> bool {
+    t.controls.any({ c => if pan { c.number == PAN_WHEEL } else { c.number == VOLUME_WHEEL || c.number == EXPRESSION } })
+}
+
+/// Sets the volume and pan of a part's track as the file does. What moves while it plays becomes automation. False if there
+/// is no room for that.
+priv fn place_mix(mut m: Model, song: midi.Song, i: u64, notes: [midi.Note], track: u32, at: f64) -> bool {
+    let first = std.f64.INFINITY
+    let last: f64 = 0.0
+    for n in notes { first = std.f64.min(first, n.start); last = std.f64.max(last, n.start + n.length) }
+    let fits = true
+    for pan in [false, true] {
+        // A level counts for the whole channel, so it may stand in another track.
+        let from = if moves_mixer(song.tracks[i], pan) { i } else {
+            song.tracks.find_index({ t => t.channel == song.tracks[i].channel && moves_mixer(t, pan) }) ?? continue
+        }
+        let start: f64 = 0.0
+        let points: Vec<session.Point> = []
+        for x in mixer_moves(song.tracks[from].controls, pan) {
+            if x.beat <= first { start = x.value; continue }
+            let before = if points.is_empty() { start } else { points[points.len() - 1].value }
+            if x.beat >= last || at + x.beat > session.MAX_BEATS || x.value == before { continue }
+            // Moves this close together make a curve; others jump.
+            let since = if points.is_empty() { std.f64.INFINITY } else { at + x.beat - points[points.len() - 1].beat }
+            if since > MIX_STEP { points.push(session.Point { beat: at + x.beat, value: before }) }
+            points.push(session.Point { beat: at + x.beat, value: x.value })
+        }
+        if pan { m.song.set_track_pan(track, start) } else { m.song.set_track_gain(track, start) }
+        if points.is_empty() { continue }
+        let id = session.Control { track, target: 0, param: if pan { session.PAN } else { session.VOLUME } }
+        if !m.song.draw_points(id, points, 0.002) { fits = false }
+    }
+    fits
+}
+
+// Named parts and lyrics
+
+/// Makes the markers of a file named parts of the song, and returns how many found no place.
+priv fn place_markers(mut m: Model, song: midi.Song, at: f64, empty: bool) -> u64 {
+    let lost: u64 = 0
+    for x in song.markers {
+        if x.text.trim().is_empty() { continue }
+        if m.song.add_marker(place_of(x.beat, at, empty), x.text).is_none() { lost += 1 }
+    }
+    lost
+}
+
+// How files write a new line. Karaoke files begin a line with / and a verse with a backslash.
+priv const LINE_MARKS: [(str, str); 4] = [("\r\n", "\n"), ("\r", "\n"), ("/", "\n"), ("\\", "\n\n")]
+
+/// The lyrics of a file as text. Its pieces are syllables, and end with a space or a line break where a word or line does.
+priv fn lyrics_of(song: midi.Song) -> str {
+    let spaced = song.lyrics.any({ x => x.text.contains(" ") || x.text.contains("\r") || x.text.contains("\n") })
+    let out = ""
+    for x in song.lyrics {
+        let text = x.text.clone()
+        for (mark, line) in LINE_MARKS { text = std.text.replace(text, mark, line) }
+        out.push(text)
+        // Without a single space in the file, each piece is a word unless it ends with a hyphen.
+        if !spaced && !out.ends_with("-") && !out.ends_with("\n") { out.push(" ") }
+    }
+    out.trim().clone()
+}
+
+/// Puts the lyrics below the notes beside the song, unless they are there. False without room.
+priv fn place_lyrics(mut m: Model, song: midi.Song) -> bool {
+    let words = lyrics_of(song)
+    let old = m.song.notepad()
+    if words.is_empty() || old.contains(words) { return true }
+    if !m.song.set_notepad(if old.trim().is_empty() { words } else { "${old}\n\n$words" }) { return false }
+    sync_notepad(mut m)
+    true
+}
+
+// A SoundFont for all parts
+
+/// A track that a file gave a standard number, by which a SoundFont names its sounds too.
+@derive(Copy)
+priv struct MidiPlayer { track: u32, program: u8, bank: u8, drums: bool }
+
+// The bank chosen before the first note.
+priv fn bank_of(t: midi.Track) -> u8 {
+    let bank: u8 = 0
+    for c in t.controls { if c.number == BANK && (t.notes.is_empty() || c.beat <= t.notes[0].start) { bank = c.value } }
+    bank
+}
+
+/// Remembers the parts of the file that just came in, and opens the panel of a SoundFont for them if this person uses such
+/// files: one is open, or a sound of one is in the song or among their own.
+priv fn offer_soundfont(mut m: Model, move players: Vec<MidiPlayer>) {
+    let known = m.sampled.has_soundfont() || !players.is_empty() && (
+        m.song.project().tracks.view_of().any({ t => t.instrument is .Some(d) && d.kind == catalog.SAMPLED })
+        || m.own.book.sounds.view_of().any({ s => s.devices.view_of().any({ d => d.kind == catalog.SAMPLED }) }))
+    m.sampled.players = players
+    if known && !m.sampled.players.is_empty() { m.menu = .Sampled }
+}
+
+/// Parts of the last MIDI file whose tracks are still there.
+priv fn waiting_players(m: Model) -> Vec<MidiPlayer> {
+    [x for x in m.sampled.players if m.song.track(x.track) is .Some(t) && t.kind == session.TRACK]
+}
+
+/// The sound of a SoundFont for a part: the same bank and number, or else the same number in the first bank. Bank 128 has the
+/// drums, whose first kit stands in for a missing one.
+priv fn soundfont_place(presets: [(u16, u16)], x: MidiPlayer) -> Option<u64> {
+    let number = x.program.to_u16()
+    let wishes: [(u16, u16); 2] = if x.drums { [(128, number), (128, 0)] } else { [(x.bank.to_u16(), number), (0, number)] }
+    for wish in wishes { if presets.find_index({ p => p == wish }) is .Some(k) { return .Some(k) } }
+    .None
+}
