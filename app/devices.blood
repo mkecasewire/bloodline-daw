@@ -59,7 +59,7 @@ pub fn Model.editor_h(m: Model) -> f64 {
         return 1.0 + TABS_H + TITLE_H + catalog.MULTIBAND_BAND_PARAMS.to_f64() * band_height(m)
     }
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.DYNAMIC_EQ {
-        return 1.0 + TABS_H + TITLE_H + catalog.DYNEQ_BAND_PARAMS.to_f64() * CELL_H
+        return 1.0 + TABS_H + TITLE_H + catalog.DYNEQ_BAND_PARAMS.to_f64() * band_height(m)
     }
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.NOTE_PATTERN { return 1.0 + TABS_H + TITLE_H + PATTERN_H + 8.0 }
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.RESONATORS && m.h < LOW_H {
@@ -791,7 +791,7 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
         let wide: ui.Sizing = if has_drawing(x.kind) || x.kind == catalog.NOTE_PATTERN { px(12.0 + columns.to_f64() * (each + CELL_GAP)) } else { .Fill }
         v.col("fields", ui.Box { w: wide, h: .Fill, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             let shown = m.shown_settings(d, x)
-            let height = if x.kind == catalog.MULTIBAND { band_height(m) } else { CELL_H }
+            let height = if x.kind == catalog.MULTIBAND || x.kind == catalog.DYNAMIC_EQ { band_height(m) } else { CELL_H }
             for r in 0..rows_of(shown.len(), m.columns(x).0) { v.row_at("row", r, ui.Box { h: px(height), gap: CELL_GAP.to_f32() }) { mut v =>
                 let columns = m.columns(x).0
                 for i in r * columns..std.num.min(shown.len(), (r + 1) * columns) { draw_setting(mut v, m, x, shown[i], i) }
@@ -987,7 +987,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     let motion = m.swing(m.setting_control(id, index), value)
     let led = m.song.lane(m.setting_control(id, index)).is_some() || m.song.mover(m.setting_control(id, index)).is_some()
     let bar = m.control_ink(.Some(m.setting_control(id, index)), FILL)
-    let height = if x.kind == catalog.MULTIBAND { band_height(m) } else if voice_grid(m, x.kind) { voice_row(m) } else { CELL_H }
+    let height = if x.kind == catalog.MULTIBAND || x.kind == catalog.DYNAMIC_EQ { band_height(m) } else if voice_grid(m, x.kind) { voice_row(m) } else { CELL_H }
     v.stack_at("cell", place, ui.Box { w: px(w), h: px(height) }) { mut v =>
         if is_chosen(p) {
             let choice_w = if p.max == 1.0 || x.kind == catalog.MULTIBAND { std.f64.min(w, 44.0) } else { std.f64.clamp(w - 58.0, 44.0, 102.0) }

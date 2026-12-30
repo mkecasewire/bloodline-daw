@@ -185,3 +185,12 @@ test "a header of which only a thin strip shows has no control" {
     r.redraw()
     assert !r.controls(r.m.song.project().tracks[last].name).is_empty()
 }
+
+test "the tall panel of the dynamic equaliser leaves room to press in a low window that explains" {
+    // A window of 1,440 by 900 at 150%.
+    let r = taught(960.0, 600.0)
+    let track = r.m.song.project().tracks[0].id
+    r.m.pick_device(r.m.song.add_effect(track, catalog.DYNAMIC_EQ, 0) ?? 0)
+    r.redraw()
+    assert r.m.explain_h() > 0.0 && r.m.lanes_h() >= 18.0
+}
