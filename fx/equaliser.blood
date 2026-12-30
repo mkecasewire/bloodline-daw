@@ -81,6 +81,8 @@ priv fn band_coefs(v: [f64], rate: f64) -> Coefs {
 priv struct Band {
     now: Coefs = Coefs {}
     target: Coefs = Coefs {}
+    /// What each frame of a glide adds, but multiplies `g` by: a frequency moves evenly in octaves. In a straight
+    /// line it would cross most octaves in the first few frames, which clicks.
     step: Coefs = Coefs {}
     left: u64 = 0
     s1: simd<f64, 2>
@@ -99,7 +101,7 @@ priv fn Band.to(mut b: Band, target: Coefs, frames: u64) {
     let n = frames.to_f64()
     let from = b.now
     b.step = Coefs {
-        g: (target.g - from.g) / n
+        g: std.f64.pow(target.g / from.g, 1.0 / n)
         k: (target.k - from.k) / n
         m0: (target.m0 - from.m0) / n
         m1: (target.m1 - from.m1) / n
@@ -117,7 +119,7 @@ priv fn Band.run(mut b: Band, mut xs: [simd<f64, 2>]) {
         b.now = if b.left == 0 {
             b.target
         } else {
-            Coefs { g: c.g + d.g, k: c.k + d.k, m0: c.m0 + d.m0, m1: c.m1 + d.m1, m2: c.m2 + d.m2 }
+            Coefs { g: c.g * d.g, k: c.k + d.k, m0: c.m0 + d.m0, m1: c.m1 + d.m1, m2: c.m2 + d.m2 }
         }
         b.steady(mut xs[i..i + 1])
         i += 1
@@ -150,10 +152,10 @@ priv fn Band.steady(mut b: Band, mut xs: [simd<f64, 2>]) {
     b.s2 = s2
 }
 
-/// Zeroes what is too small to matter, before it decays into slow denormal numbers.
+/// Zeroes what is too small to matter, before it leaves here as slow f32 denormal numbers (below 1e-38).
 priv fn settle(s: simd<f64, 2>) -> simd<f64, 2> {
     let zero = std.simd.f64x2.splat(0.0)
-    std.simd.f64x2.select(std.simd.f64x2.abs(s) < std.simd.f64x2.splat(1.0e-60), zero, s)
+    std.simd.f64x2.select(std.simd.f64x2.abs(s) < std.simd.f64x2.splat(1.0e-30), zero, s)
 }
 
 priv struct Equaliser {

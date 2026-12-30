@@ -107,7 +107,7 @@ test "after a glide the response is that of the new settings" {
 test "the filters come to rest at zero, not at denormal numbers" {
     let d = device(EQUALISER, RATE, lively(EQUALISER))
     let _ = both(mut d, noise(5000, 1.0, 6))
-    // Long enough for the slowest band to pass 1e-60, not to reach the denormal range at 1e-308.
+    // Long enough for the slowest band to pass 1e-30, not to reach the denormal range of f64 at 1e-308.
     let _ = both(mut d, silence(40_000))
     assert d.unit is .Equaliser(_)
     let .Equaliser(e) = d.unit else { return }

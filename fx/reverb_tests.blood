@@ -38,6 +38,14 @@ priv fn band(xs: [f32], hz: f32, rate: f32) -> Vec<f32> {
     out
 }
 
+/// What `xs` holds below 100 Hz.
+priv fn lows(xs: [f32], rate: f32) -> Vec<f32> {
+    let f = audio.CytomicSvf.new_at_sr(100.0, 0.7071, rate)
+    let out: Vec<f32> = Vec.with_capacity(xs.len())
+    for x in xs { out.push(f.step(.LowPass, x)) }
+    out
+}
+
 test "damping shortens the highs and leaves the lows" {
     for rate in [44_100.0f64, 48_000.0, 96_000.0] {
         let d = wet(rate, [(REVERB_DECAY, 2.0), (REVERB_DAMPING, 60.0)])
@@ -99,4 +107,32 @@ test "the low cut keeps the lows out of the tail" {
     // A second-order cut takes 40 dB off a decade below it.
     let less = db(std.f64.sqrt(power(a[24_000..]) / power(b[24_000..])))
     assert (less + 40.0).abs() < 1.0
+}
+
+test "full damping with a short decay ends in silence, not on a constant offset" {
+    // Shortening the decay, then turning up the damping, while a low tone plays.
+    let short = device(REVERB, RATE, [(REVERB_DECAY, 1.8), (REVERB_DAMPING, 100.0)])
+    let dark = device(REVERB, RATE, [(REVERB_DECAY, 0.1), (REVERB_DAMPING, 0.0), (REVERB_LOW_CUT, 20.0), (REVERB_MIX, 100.0)])
+    let tone = sine(48_000, 150.0, 0.9, 48_000.0)
+    let _ = both(mut short, tone)
+    let _ = both(mut dark, tone)
+    assert short.set(REVERB_DECAY.to_u32(), 0.1)
+    assert dark.set(REVERB_DAMPING.to_u32(), 100.0)
+    let _ = both(mut dark, tone)
+    let _ = both(mut short, silence(96_000))
+    let _ = both(mut dark, silence(96_000))
+    let (a, b) = both(mut short, silence(1000))
+    let (c, e) = both(mut dark, silence(1000))
+    for xs in [a, b, c, e] { assert peak(xs) == 0.0 }
+}
+
+test "damping takes the highs, not the lows, even at its most extreme" {
+    for size in [25.0f64, 100.0, 200.0] {
+        for decay in [0.3f64, 1.0, 3.0] {
+            let d = wet(48_000.0, [(REVERB_DECAY, decay), (REVERB_SIZE, size), (REVERB_DAMPING, 100.0), (REVERB_LOW_CUT, 20.0)])
+            let (l, _) = both(mut d, impulse((2.5 * decay * 48_000.0).to_u64()))
+            assert (decay_time(lows(l, RATE), 48_000.0) / decay - 1.0).abs() < 0.1
+            assert decay_time(band(l, 8000.0, RATE), 48_000.0) / decay < 0.55
+        }
+    }
 }

@@ -2,8 +2,8 @@
 ///
 /// Input -> low cut -> pre-delay -> two all-pass diffusers per channel -> 16 delay lines mixed by a Hadamard matrix.
 /// The matrix keeps energy exactly, and each line loses 60 dB per decay time in proportion to its length (Jot and
-/// Chaigne, 1991), so the whole tail decays at the set rate and can never grow. A one-pole low-pass in each line
-/// makes the highs die sooner. Left input feeds the even lines and right the odd ones.
+/// Chaigne, 1991), so the whole tail decays at the set rate and can never grow. A shelf in each line makes the
+/// highs die sooner: a share of what lies above a fixed corner is taken away on every pass. Left input feeds the even lines and right the odd ones.
 ///
 /// `audio.HouseholderFdnReverb` has its line lengths, decay and pre-delay in frames at 48 kHz, holds at most
 /// 8192 frames per line, and jumps when size or pre-delay changes.
@@ -18,10 +18,14 @@ priv const REVERB_MIX: u64 = 5
 
 priv const SIZE_MAX: f64 = 2.0
 priv const PRE_DELAY_MAX_MS: f64 = 250.0
-/// Full damping makes this the share of the decay time left at `DAMPING_HZ`.
+/// The share of the decay time that full damping leaves at `DAMPING_HZ`. A large room with a short decay keeps more,
+/// because one pass through a line can take away about 15 dB at most.
 priv const DAMPED_SHARE: f64 = 0.1
 /// Where damping is measured, or 0.4 of the rate if that is lower.
 priv const DAMPING_HZ: f64 = 8000.0
+/// The corner of the damping shelf. It never moves: a filter tuned to the damping would end up below hearing at
+/// extreme settings, where it eats the lows and hardly forgets.
+priv const SHELF_HZ: f64 = 1500.0
 /// Line lengths at size 1, in milliseconds, spaced so that few echoes coincide.
 priv const LINE_MS: [f64; 16] = [
     19.31, 21.97, 24.83, 27.71, 30.59, 33.83, 37.03, 40.37, 43.91, 47.53, 51.29, 55.37, 59.69, 64.31, 69.37, 74.93,
@@ -47,10 +51,11 @@ priv fn reverb_param(index: u32) -> Option<Param> {
     }
 }
 
-/// What each line does to the sound on every pass: 16 gains, 16 low-pass poles, and the level going in.
+/// What each line does to the sound on every pass: 16 gains, 16 shares of the highs to take away, and the
+/// level going in.
 priv struct Losses {
     gain: [simd<f32, 4>; 4]
-    pole: [simd<f32, 4>; 4]
+    damp: [simd<f32, 4>; 4]
     input: simd<f32, 4>
 }
 
@@ -74,7 +79,9 @@ priv struct Reverb {
     /// Frames left of the crossfade from `length` to `next_length`.
     resize_left: u64 = 0
     resize_wanted: bool = false
+    /// The lows of each line, the memory of its shelf.
     low: [simd<f32, 4>; 4]
+    shelf_pole: f32
     losses: Losses
     target: Losses
     step: Losses
@@ -106,9 +113,10 @@ priv fn new_reverb(rate: f64) -> Reverb {
         next_length: [1; 16]
         want_length: [1; 16]
         low: zeros
-        losses: Losses { gain: zeros, pole: zeros, input: splat(0.0) }
-        target: Losses { gain: zeros, pole: zeros, input: splat(0.0) }
-        step: Losses { gain: zeros, pole: zeros, input: splat(0.0) }
+        shelf_pole: shelf_pole(rate).to_f32()
+        losses: Losses { gain: zeros, damp: zeros, input: splat(0.0) }
+        target: Losses { gain: zeros, damp: zeros, input: splat(0.0) }
+        step: Losses { gain: zeros, damp: zeros, input: splat(0.0) }
         pre: Vec.filled(2 * (frames_in(PRE_DELAY_MAX_MS / 1000.0, rate) + 1), 0.0)
         pre_delay: Tap {}
         diffusers: [
@@ -124,33 +132,40 @@ priv fn new_reverb(rate: f64) -> Reverb {
 
 priv fn line_frames(line: u64, size: f64, rate: f64) -> u64 { frames_in(LINE_MS[line] / 1000.0 * size, rate) }
 
-/// The pole of `y = (1 - p) x + p y'` that passes `share` of the amplitude at a frequency whose cosine is `c`.
-priv fn pole_for(share: f64, c: f64) -> f64 {
-    let a = 1.0 - share * share
-    if a < 1.0e-9 { return 0.0 }
-    let b = 1.0 - share * share * c
-    (b - std.f64.sqrt(b * b - a * a)) / a
+priv fn shelf_pole(rate: f64) -> f64 { std.f64.exp(-6.283185307179586 * SHELF_HZ / rate) }
+
+/// The share `u` for which `x + u * (low - x)` passes `level` of the amplitude at `DAMPING_HZ`, or 1 if even the
+/// lows alone hold more than that there. `low` is `x` through a one-pole low-pass, so the shelf never adds level.
+priv fn shelf_share(level: f64, rate: f64) -> f64 {
+    let p = shelf_pole(rate)
+    let c = std.f64.cos(6.283185307179586 * std.num.min(DAMPING_HZ, 0.4 * rate) / rate)
+    // With L the low-pass at that frequency: |1 + u (L - 1)|² = 1 - 2 a u + b u², where a = Re(1 - L), b = |1 - L|².
+    let d = 1.0 - 2.0 * p * c + p * p
+    let real = (1.0 - p) * (1.0 - p * c) / d
+    let a = 1.0 - real
+    let b = 1.0 - 2.0 * real + (1.0 - p) * (1.0 - p) / d
+    let under = a * a - b * (1.0 - level * level)
+    if under <= 0.0 { 1.0 } else { std.num.min(1.0, (a - std.f64.sqrt(under)) / b) }
 }
 
 priv fn Reverb.find_losses(r: Reverb) -> Losses {
-    let c = std.f64.cos(6.283185307179586 * std.num.min(DAMPING_HZ, 0.4 * r.rate) / r.rate)
     let high_decay = r.decay * (1.0 - r.damping * (1.0 - DAMPED_SHARE))
     let gain = [splat(0.0); 4]
-    let pole = [splat(0.0); 4]
+    let damp = [splat(0.0); 4]
     for i in 0..4 {
         let g: [f32; 4] = [0.0; 4]
-        let p: [f32; 4] = [0.0; 4]
+        let u: [f32; 4] = [0.0; 4]
         for j in 0..4 {
             let seconds = r.want_length[4 * i + j].to_f64() / r.rate
             g[j] = std.f64.pow(10.0, -3.0 * seconds / r.decay).to_f32()
-            p[j] = pole_for(std.f64.pow(10.0, -3.0 * seconds * (1.0 / high_decay - 1.0 / r.decay)), c).to_f32()
+            u[j] = shelf_share(std.f64.pow(10.0, -3.0 * seconds * (1.0 / high_decay - 1.0 / r.decay)), r.rate).to_f32()
         }
         gain[i] = std.simd.f32x4.from_array(g)
-        pole[i] = std.simd.f32x4.from_array(p)
+        damp[i] = std.simd.f32x4.from_array(u)
     }
     // Steady noise comes out about as loud as it went in, whatever the decay.
     let kept = std.f64.pow(10.0, -6.0 * LINE_MEAN_MS / 1000.0 * r.size / r.decay)
-    Losses { gain, pole, input: splat((0.25 * std.f64.sqrt(1.0 - kept)).to_f32()) }
+    Losses { gain, damp, input: splat((0.25 * std.f64.sqrt(1.0 - kept)).to_f32()) }
 }
 
 priv fn reverb_set(mut r: Reverb, index: u64, value: f64, snap: bool) {
@@ -197,7 +212,7 @@ priv fn Reverb.glide_losses(mut r: Reverb, frames: u64) {
     let share = splat(1.0 / frames.to_f32())
     for i in 0..4 {
         r.step.gain[i] = (r.target.gain[i] - r.losses.gain[i]) * share
-        r.step.pole[i] = (r.target.pole[i] - r.losses.pole[i]) * share
+        r.step.damp[i] = (r.target.damp[i] - r.losses.damp[i]) * share
     }
     r.step.input = (r.target.input - r.losses.input) * share
 }
@@ -211,7 +226,7 @@ priv fn Reverb.next_losses(mut r: Reverb) {
     }
     for i in 0..4 {
         r.losses.gain[i] = r.losses.gain[i] + r.step.gain[i]
-        r.losses.pole[i] = r.losses.pole[i] + r.step.pole[i]
+        r.losses.damp[i] = r.losses.damp[i] + r.step.damp[i]
     }
     r.losses.input = r.losses.input + r.step.input
 }
@@ -314,8 +329,9 @@ priv fn Reverb.tail(mut r: Reverb, l: f32, right: f32) -> (f32, f32) {
 
     let out: [simd<f32, 4>; 4] = [splat(0.0); 4]
     for i in 0..4 {
-        let y = x[i] + r.losses.pole[i] * (r.low[i] - x[i])
-        r.low[i] = y
+        let low = x[i] + splat(r.shelf_pole) * (r.low[i] - x[i])
+        let y = x[i] + r.losses.damp[i] * (low - x[i])
+        r.low[i] = low
         out[i] = y
         x[i] = y * r.losses.gain[i]
     }
