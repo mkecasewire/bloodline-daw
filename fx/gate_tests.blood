@@ -1,0 +1,209 @@
+namespace fx
+
+priv fn gate_test_gain(decibels: f64) -> f64 { std.f64.pow(10.0, decibels / 20.0) }
+
+/// A signal whose peak amplitude is `level` on every frame.
+priv fn gate_test_square(frames: u64, level: f64) -> Vec<f32> {
+    let xs: Vec<f32> = Vec.with_capacity(frames)
+    for i in 0..frames { xs.push((if i / 24 % 2 == 0 { level } else { -level }).to_f32()) }
+    xs
+}
+
+/// Frames until `reduction()` covers 63.2% of the way from `from` to `to`.
+priv fn gate_test_frames_to_63(mut d: Device, level: f64, from: f64, to: f64) -> u64 {
+    let n: u64 = 0
+    while n < 400_000 {
+        let _ = both(mut d, [level.to_f32()])
+        n += 1
+        if (d.reduction().to_f64() - from) / (to - from) >= 0.6321205588 { break }
+    }
+    n
+}
+
+/// Consecutive frames of silence for which an open gate stays at 0 dB reduction before closing starts.
+priv fn gate_test_hold_frames(mut d: Device, limit: u64) -> u64 {
+    let open_frames: u64 = 0
+    while open_frames < limit {
+        let _ = both(mut d, [0.0f32])
+        if d.reduction() > 0.0 { break }
+        open_frames += 1
+    }
+    open_frames
+}
+
+test "gate attack, hold and release follow set times across sample rates" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for ms in [5.0f64, 30.0, 100.0] {
+            let d = device(GATE, rate.to_f32(), [
+                (GATE_THRESHOLD, -20.0), (GATE_RATIO, 100.0), (GATE_FLOOR, -40.0),
+                (GATE_ATTACK, 0.1), (GATE_HOLD, 0.0), (GATE_RELEASE, 5.0), (GATE_HYSTERESIS, 0.0),
+            ])
+            let _ = both(mut d, silence(frames_in(0.15, rate)))
+            assert (d.reduction().to_f64() - 40.0).abs() < 0.01
+            assert d.set(GATE_ATTACK.to_u32(), ms)
+            let opened = gate_test_frames_to_63(mut d, 1.0, 40.0, 0.0).to_f64()
+            assert (opened - ms * rate / 1000.0).abs() <= 1.0
+        }
+
+        for pair in [(20.0f64, 10.0f64), (50.0, 50.0), (120.0, 150.0)] {
+            let (hold_ms, rel_ms) = pair
+            let e = device(GATE, rate.to_f32(), [
+                (GATE_THRESHOLD, -20.0), (GATE_RATIO, 100.0), (GATE_FLOOR, -40.0),
+                (GATE_ATTACK, 0.1), (GATE_HOLD, hold_ms), (GATE_RELEASE, rel_ms), (GATE_HYSTERESIS, 0.0),
+            ])
+            let _ = both(mut e, gate_test_square(frames_in(0.02, rate), 1.0))
+            assert e.reduction() == 0.0
+            let held = gate_test_hold_frames(mut e, frames_in(0.5, rate)).to_f64()
+            assert (held - hold_ms * rate / 1000.0).abs() <= 1.5
+            // The breaking frame of `gate_test_hold_frames` is frame 1 of release.
+            let closed = (1 + gate_test_frames_to_63(mut e, 0.0, 0.0, 40.0)).to_f64()
+            assert (closed - (rel_ms + 0.1) * rate / 1000.0).abs() <= 2.0
+        }
+    }
+}
+
+test "gate hysteresis prevents chatter when level oscillates across threshold" {
+    let base: Vec<(u64, f64)> = [
+        (GATE_THRESHOLD, -20.0), (GATE_RATIO, 100.0), (GATE_FLOOR, -60.0),
+        (GATE_ATTACK, 1.0), (GATE_HOLD, 0.0), (GATE_RELEASE, 10.0), (GATE_HYSTERESIS, 6.0),
+    ]
+    // Open at -14 dB, then oscillate between -18 dB and -24 dB (crossing -20 dB, staying above close at -26 dB).
+    let d_open = device(GATE, RATE, base)
+    let _ = both(mut d_open, gate_test_square(2400, gate_test_gain(-14.0)))
+    assert d_open.reduction() == 0.0
+    for _ in 0..10u64 {
+        let hi = gate_test_square(960, gate_test_gain(-18.0))
+        let (lh, _) = both(mut d_open, hi)
+        assert lh == hi
+        assert d_open.reduction() == 0.0
+        let lo = gate_test_square(960, gate_test_gain(-24.0))
+        let (ll, _) = both(mut d_open, lo)
+        assert ll == lo
+        assert d_open.reduction() == 0.0
+    }
+
+    // Closed at -34 dB, then oscillate between -22 dB and -28 dB (crossing -26 dB, staying below open at -20 dB).
+    let d_closed = device(GATE, RATE, base)
+    let _ = both(mut d_closed, gate_test_square(6000, gate_test_gain(-34.0)))
+    assert d_closed.reduction() > 59.0
+    for _ in 0..10u64 {
+        let _ = both(mut d_closed, gate_test_square(960, gate_test_gain(-22.0)))
+        assert d_closed.reduction() > 59.0
+        let _ = both(mut d_closed, gate_test_square(960, gate_test_gain(-28.0)))
+        assert d_closed.reduction() > 59.0
+    }
+
+    // Without hysteresis, dropping to -24 dB closes the gate.
+    let no_hyst = device(GATE, RATE, base)
+    assert no_hyst.set(GATE_HYSTERESIS.to_u32(), 0.0)
+    let _ = both(mut no_hyst, gate_test_square(2400, gate_test_gain(-14.0)))
+    let _ = both(mut no_hyst, gate_test_square(6000, gate_test_gain(-24.0)))
+    assert no_hyst.reduction() > 55.0
+}
+
+test "gate hold prevents chatter on brief dips and keeps low sine smoothly open" {
+    let d = device(GATE, RATE, [
+        (GATE_THRESHOLD, -20.0), (GATE_RATIO, 100.0), (GATE_FLOOR, -60.0),
+        (GATE_ATTACK, 1.0), (GATE_HOLD, 50.0), (GATE_RELEASE, 10.0), (GATE_HYSTERESIS, 0.0),
+    ])
+    let _ = both(mut d, gate_test_square(1440, gate_test_gain(-10.0)))
+    // 25 ms dips are shorter than 50 ms hold, so the gate never closes.
+    for _ in 0..5u64 {
+        let _ = both(mut d, silence(1200))
+        assert d.reduction() == 0.0
+        let burst = gate_test_square(1200, gate_test_gain(-10.0))
+        let (l, _) = both(mut d, burst)
+        assert l == burst
+        assert d.reduction() == 0.0
+    }
+    // An 80 ms dip outlasts the 50 ms hold and closes the gate.
+    let _ = both(mut d, silence(3840))
+    assert d.reduction() > 30.0
+
+    // A 100 Hz sine 2 dB above threshold stays smoothly open even with Hold = 0 ms and Hysteresis = 0 dB.
+    let low = device(GATE, RATE, [
+        (GATE_THRESHOLD, -40.0), (GATE_RATIO, 100.0), (GATE_FLOOR, -80.0),
+        (GATE_ATTACK, 1.0), (GATE_HOLD, 0.0), (GATE_RELEASE, 10.0), (GATE_HYSTERESIS, 0.0),
+    ])
+    let tone = sine(9600, 100.0, gate_test_gain(-38.0), 48_000.0)
+    let (l, _) = both(mut low, tone)
+    assert l[2000..] == tone[2000..]
+    assert low.reduction() == 0.0
+}
+
+test "gate acts as downward expander at low ratios and hard gate capped by floor at high ratios" {
+    // Ratio 2:1 downward expansion: 10 dB below -> 10 dB cut; 20 dB below -> 20 dB cut.
+    for pair in [(-10.0f64, 0.0f64), (-30.0, 10.0), (-40.0, 20.0)] {
+        let (in_db, want_red) = pair
+        let d = device(GATE, RATE, [
+            (GATE_THRESHOLD, -20.0), (GATE_RATIO, 2.0), (GATE_FLOOR, -80.0),
+            (GATE_ATTACK, 1.0), (GATE_HOLD, 0.0), (GATE_RELEASE, 10.0), (GATE_HYSTERESIS, 0.0),
+        ])
+        let (l, r) = both(mut d, gate_test_square(9600, gate_test_gain(in_db)))
+        assert l == r
+        assert (d.reduction().to_f64() - want_red).abs() < 0.05
+        assert (db(peak(l[8000..]).to_f64()) - (in_db - want_red)).abs() < 0.05
+    }
+
+    // Ratio 4:1: 10 dB below -> 30 dB cut.
+    let exp4 = device(GATE, RATE, [
+        (GATE_THRESHOLD, -20.0), (GATE_RATIO, 4.0), (GATE_FLOOR, -80.0),
+        (GATE_ATTACK, 1.0), (GATE_HOLD, 0.0), (GATE_RELEASE, 10.0), (GATE_HYSTERESIS, 0.0),
+    ])
+    let (l4, _) = both(mut exp4, gate_test_square(9600, gate_test_gain(-30.0)))
+    assert (exp4.reduction().to_f64() - 30.0).abs() < 0.05
+    assert (db(peak(l4[8000..]).to_f64()) - (-60.0)).abs() < 0.05
+
+    // Ratio 100:1 hard gate caps cleanly at Floor.
+    for floor_db in [-20.0f64, -40.0, -80.0] {
+        let hard = device(GATE, RATE, [
+            (GATE_THRESHOLD, -20.0), (GATE_RATIO, 100.0), (GATE_FLOOR, floor_db),
+            (GATE_ATTACK, 1.0), (GATE_HOLD, 0.0), (GATE_RELEASE, 10.0), (GATE_HYSTERESIS, 0.0),
+        ])
+        let (lh, _) = both(mut hard, gate_test_square(9600, gate_test_gain(-25.0)))
+        assert (hard.reduction().to_f64() - (-floor_db)).abs() < 0.05
+        assert (db(peak(lh[8000..]).to_f64()) - (-25.0 + floor_db)).abs() < 0.05
+    }
+}
+
+test "gate stereo link opens both channels from the louder side" {
+    let d = device(GATE, RATE, [
+        (GATE_THRESHOLD, -20.0), (GATE_RATIO, 100.0), (GATE_FLOOR, -60.0),
+        (GATE_ATTACK, 1.0), (GATE_HOLD, 0.0), (GATE_RELEASE, 10.0), (GATE_HYSTERESIS, 0.0),
+    ])
+    let left = gate_test_square(6000, gate_test_gain(-50.0))
+    let right = gate_test_square(6000, gate_test_gain(-10.0))
+    let want_l = left.clone()
+    let want_r = right.clone()
+    play(mut d, mut left, mut right, 128)
+    assert left == want_l
+    assert right == want_r
+    assert d.reduction() == 0.0
+}
+
+test "gate is bit-exact neutral when ratio is 1 or floor is 0 and reset clears reduction" {
+    let input = noise(4000, 0.9, 77)
+    input[100] = std.f32.MAX
+    input[101] = -std.f32.MAX
+    input[200] = 1.0e-30
+
+    let ratio_one = device(GATE, RATE, [(GATE_THRESHOLD, 0.0), (GATE_RATIO, 1.0), (GATE_FLOOR, -80.0)])
+    let (l1, r1) = both(mut ratio_one, input)
+    assert l1 == input
+    assert r1 == input
+    assert ratio_one.reduction() == 0.0
+
+    let floor_zero = device(GATE, RATE, [(GATE_THRESHOLD, 0.0), (GATE_RATIO, 100.0), (GATE_FLOOR, 0.0)])
+    let (l2, r2) = both(mut floor_zero, input)
+    assert l2 == input
+    assert r2 == input
+    assert floor_zero.reduction() == 0.0
+
+    let active = device(GATE, RATE, [
+        (GATE_THRESHOLD, -20.0), (GATE_RATIO, 100.0), (GATE_FLOOR, -60.0), (GATE_RELEASE, 10.0),
+    ])
+    let _ = both(mut active, silence(6000))
+    assert active.reduction() > 50.0
+    active.reset()
+    assert active.reduction() == 0.0
+}

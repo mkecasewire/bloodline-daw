@@ -1,0 +1,174 @@
+/// Stereo-linked dynamic sibilance reducer (de-esser).
+///
+/// A 4th-order sidechain band-pass (two cascaded `Svf64` stages at Q = 1.5) strongly rejects vowel formants while
+/// feeding a fast-attack, smooth-release stereo peak detector. On the audio path, subtracting `(1 - g) * bp1(x)`
+/// creates a passive dynamic bell cut with zero phase shift when idle and an exact `de_essed + removed == input`
+/// split for `Listen` mode.
+namespace fx
+
+priv const DE_ESS_FREQ: u64 = 0
+priv const DE_ESS_THRESHOLD: u64 = 1
+priv const DE_ESS_RANGE: u64 = 2
+priv const DE_ESS_LISTEN: u64 = 3
+
+priv const DE_ESS_Q: f64 = 1.5
+priv const DE_ESS_DET_ATT_MS: f64 = 1.0
+priv const DE_ESS_DET_REL_MS: f64 = 40.0
+priv const DE_ESS_RED_ATT_MS: f64 = 1.0
+priv const DE_ESS_RED_REL_MS: f64 = 50.0
+/// `-ln(10) / 20`, to turn positive attenuation in dB into linear gain via `exp`.
+priv const DE_ESS_DB_TO_LN: f64 = -0.11512925464970229
+
+priv fn de_esser_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        DE_ESS_FREQ => .Some(knob("Frequency", "Hz", 2000.0, 12_000.0, 6500.0))
+        DE_ESS_THRESHOLD => .Some(knob("Threshold", "dB", -60.0, 0.0, -24.0))
+        DE_ESS_RANGE => .Some(knob("Range", "dB", 0.0, 24.0, 12.0))
+        DE_ESS_LISTEN => .Some(choice("Listen", 1.0, 0.0))
+        _ => .None
+    }
+}
+
+priv struct DeEsser {
+    rate: f64
+    freq: Glide
+    threshold: Glide
+    range: Glide
+    listen: Glide
+    /// First band-pass stage: provides the unity-gain audio cut band and feeds stage two.
+    bp1_l: Svf64
+    bp1_r: Svf64
+    /// Second band-pass stage: steepens sidechain roll-off to 4th order for vowel rejection.
+    bp2_l: Svf64
+    bp2_r: Svf64
+    det_att: f64
+    det_rel: f64
+    red_att: f64
+    red_rel: f64
+    det: f64 = 0.0
+    red_held: f64 = 0.0
+    red_db: f64 = 0.0
+    frame: u64 = 0
+}
+
+priv fn new_de_esser(rate: f64) -> DeEsser {
+    let u = DeEsser {
+        rate
+        freq: Glide { now: 6500.0, target: 6500.0, step: 1.0, left: 0 }
+        threshold: Glide { now: -24.0, target: -24.0 }
+        range: Glide { now: 12.0, target: 12.0 }
+        listen: Glide { now: 0.0, target: 0.0 }
+        bp1_l: svf64_new()
+        bp1_r: svf64_new()
+        bp2_l: svf64_new()
+        bp2_r: svf64_new()
+        det_att: decay_of(DE_ESS_DET_ATT_MS, rate)
+        det_rel: decay_of(DE_ESS_DET_REL_MS, rate)
+        red_att: decay_of(DE_ESS_RED_ATT_MS, rate)
+        red_rel: decay_of(DE_ESS_RED_REL_MS, rate)
+    }
+    de_ess_tune(mut u)
+    u
+}
+
+/// Tunes all four band-pass stages to the current glided frequency.
+@inline
+priv fn de_ess_tune(mut u: DeEsser) {
+    let fc = u.freq.now
+    svf64_tune(mut u.bp1_l, u.rate, fc, DE_ESS_Q)
+    svf64_tune(mut u.bp1_r, u.rate, fc, DE_ESS_Q)
+    svf64_tune(mut u.bp2_l, u.rate, fc, DE_ESS_Q)
+    svf64_tune(mut u.bp2_r, u.rate, fc, DE_ESS_Q)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn de_esser_set(mut u: DeEsser, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    match index {
+        DE_ESS_FREQ => {
+            exp_glide_to(mut u.freq, value, n)
+            if n == 0 { de_ess_tune(mut u) }
+        }
+        DE_ESS_THRESHOLD => glide_to(mut u.threshold, value, n)
+        DE_ESS_RANGE => glide_to(mut u.range, value, n)
+        _ => glide_to(mut u.listen, value, n)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn de_esser_reset(mut u: DeEsser) {
+    exp_glide_to(mut u.freq, u.freq.target, 0)
+    glide_to(mut u.threshold, u.threshold.target, 0)
+    glide_to(mut u.range, u.range.target, 0)
+    glide_to(mut u.listen, u.listen.target, 0)
+    de_ess_tune(mut u)
+    svf64_reset(mut u.bp1_l)
+    svf64_reset(mut u.bp1_r)
+    svf64_reset(mut u.bp2_l)
+    svf64_reset(mut u.bp2_r)
+    u.det = 0.0
+    u.red_held = 0.0
+    u.red_db = 0.0
+    u.frame = 0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn de_esser_reduction(u: DeEsser) -> f32 { u.red_db.to_f32() }
+
+@budget(max_heap_allocs: 0)
+priv fn de_esser_process(mut u: DeEsser, mut left: [f32], mut right: [f32]) {
+    let most = LARGEST_F32.to_f64()
+    let cap = LOUDEST.to_f64()
+    for i in 0..left.len() {
+        if u.freq.left > 0 {
+            let _ = exp_glide_next(mut u.freq)
+            de_ess_tune(mut u)
+        }
+        let thresh = glide_next(mut u.threshold)
+        let range = glide_next(mut u.range)
+        let listen = glide_next(mut u.listen)
+
+        let xl = left[i].to_f64()
+        let xr = right[i].to_f64()
+        let (_, bp1_l, _) = svf64_step(mut u.bp1_l, xl)
+        let (_, bp1_r, _) = svf64_step(mut u.bp1_r, xr)
+        let (_, bp2_l, _) = svf64_step(mut u.bp2_l, bp1_l)
+        let (_, bp2_r, _) = svf64_step(mut u.bp2_r, bp1_r)
+
+        let side = std.num.min(cap, std.num.max(std.f64.abs(bp2_l), std.f64.abs(bp2_r)))
+        let det_c = if side > u.det { u.det_att } else { u.det_rel }
+        u.det = side + det_c * (u.det - side)
+
+        let side_db: f64 = if u.det > 1.0e-12 { 20.0 * std.f64.log10(u.det) } else { -240.0 }
+        let over = std.num.max(0.0, side_db - thresh)
+        let target_red = std.num.min(range, over * 0.75)
+
+        u.red_held = std.num.max(target_red, target_red + u.red_rel * (u.red_held - target_red))
+        u.red_db = u.red_held + u.red_att * (u.red_db - u.red_held)
+        if u.red_db < 1.0e-9 && u.red_held < 1.0e-9 {
+            u.red_db = 0.0
+            u.red_held = 0.0
+        }
+
+        if u.red_db > 0.0 || listen > 0.0 {
+            let cut = 1.0 - std.f64.exp(u.red_db * DE_ESS_DB_TO_LN)
+            let rem_l = cut * bp1_l
+            let rem_r = cut * bp1_r
+            let de_l = xl - rem_l
+            let de_r = xr - rem_r
+            let out_l = de_l * (1.0 - listen) + rem_l * listen
+            let out_r = de_r * (1.0 - listen) + rem_r * listen
+            left[i] = std.num.clamp(settle_f64(out_l), -most, most).to_f32()
+            right[i] = std.num.clamp(settle_f64(out_r), -most, most).to_f32()
+        }
+
+        u.frame += 1
+        if u.frame % 64 == 0 {
+            svf64_flush(mut u.bp1_l)
+            svf64_flush(mut u.bp1_r)
+            svf64_flush(mut u.bp2_l)
+            svf64_flush(mut u.bp2_r)
+            u.det = settle_f64(u.det)
+        }
+    }
+}

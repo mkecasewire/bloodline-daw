@@ -1,0 +1,253 @@
+/// Stereo phaser: up to 12 cascaded first-order TPT all-pass filters with octave sweep and bipolar feedback.
+///
+/// Each channel runs 12 trapezoidal first-order all-pass stages in `f64` (strictly unity magnitude across all
+/// frequencies). Taps after stages 4, 6, 8 and 12 crossfade smoothly through four `Glide` weights so changing
+/// `Stages` never clicks. The sine LFO sweeps the all-pass corner frequency up to ±2.5 octaves around `Center`,
+/// and `Spread` offsets the right LFO phase by 0..180 degrees.
+namespace fx
+
+/// Four all-pass stages (two notches).
+pub const PHASER_4: u32 = 0
+/// Six all-pass stages (three notches, middle notch at `Center`).
+pub const PHASER_6: u32 = 1
+/// Eight all-pass stages (four notches).
+pub const PHASER_8: u32 = 2
+/// Twelve all-pass stages (six notches).
+pub const PHASER_12: u32 = 3
+
+priv const PHASER_SYNC: u64 = 0
+priv const PHASER_RATE: u64 = 1
+priv const PHASER_BEATS: u64 = 2
+priv const PHASER_DEPTH: u64 = 3
+priv const PHASER_FEEDBACK: u64 = 4
+priv const PHASER_SPREAD: u64 = 5
+priv const PHASER_CENTER: u64 = 6
+priv const PHASER_STAGES: u64 = 7
+priv const PHASER_MIX: u64 = 8
+
+priv const PHASER_STAGES_COUNT: u64 = 12
+/// `2.5 * ln(2)`: exponent factor for a ±2.5 octave sweep around `Center`.
+priv const PHASER_SWEEP_LN: f64 = 1.7328679513998633
+priv const PHASER_MIN_FC: f64 = 20.0
+priv const PHASER_MAX_FC_RATIO: f64 = 0.45
+/// Longer glides on depth, feedback, center and stereo phase spread keep abrupt jumps click-free.
+priv const PHASER_DEPTH_GLIDE_S: f64 = 0.04
+priv const PHASER_FB_GLIDE_S: f64 = 0.04
+priv const PHASER_CENTER_GLIDE_S: f64 = 0.05
+priv const PHASER_SPREAD_GLIDE_S: f64 = 0.08
+/// Ceiling on internal feedback state so even extreme `±f32.MAX` input stays strictly bounded.
+priv const PHASER_STATE_LIMIT: f64 = 5.0e6
+
+priv fn phaser_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        PHASER_SYNC => .Some(choice("Sync", 1.0, 0.0))
+        PHASER_RATE => .Some(knob("Rate", "Hz", 0.05, 10.0, 0.5))
+        PHASER_BEATS => .Some(knob("Beats", "beats", 0.25, 32.0, 4.0))
+        PHASER_DEPTH => .Some(knob("Depth", "%", 0.0, 100.0, 75.0))
+        PHASER_FEEDBACK => .Some(knob("Feedback", "%", -90.0, 90.0, 40.0))
+        PHASER_SPREAD => .Some(knob("Spread", "%", 0.0, 100.0, 50.0))
+        PHASER_CENTER => .Some(knob("Center", "Hz", 100.0, 4000.0, 700.0))
+        PHASER_STAGES => .Some(choice("Stages", 3.0, 1.0))
+        PHASER_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 50.0))
+        _ => .None
+    }
+}
+
+priv struct Phaser {
+    rate: f64
+    bpm: f64 = DEFAULT_BPM
+    sync: bool = false
+    rate_hz: f64 = 0.5
+    beats: f64 = 4.0
+    phase: f64 = 0.0
+    frame: u64 = 0
+    lfo_rate: Glide
+    depth: Glide
+    feedback: Glide
+    spread: Glide
+    center: Glide
+    /// Crossfade weights for 4, 6, 8 and 12 stages.
+    tap_w: [Glide; 4]
+    mix: Glide
+    state_l: [f64; 12]
+    state_r: [f64; 12]
+    prev_l: f64 = 0.0
+    prev_r: f64 = 0.0
+}
+
+priv fn new_phaser(rate: f64) -> Phaser {
+    Phaser {
+        rate
+        lfo_rate: Glide { now: 0.5, target: 0.5, step: 1.0, left: 0 }
+        depth: Glide {}
+        feedback: Glide {}
+        spread: Glide {}
+        center: Glide { now: 700.0, target: 700.0, step: 1.0, left: 0 }
+        tap_w: [Glide {}, Glide { now: 1.0, target: 1.0 }, Glide {}, Glide {}]
+        mix: Glide {}
+        state_l: [0.0; 12]
+        state_r: [0.0; 12]
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn phaser_set(mut p: Phaser, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, p.rate) }
+    match index {
+        PHASER_SYNC => {
+            p.sync = value >= 0.5
+            exp_glide_to(mut p.lfo_rate, mod_rate_hz(p.sync, p.rate_hz, p.beats, p.bpm), n)
+        }
+        PHASER_RATE => {
+            p.rate_hz = value
+            exp_glide_to(mut p.lfo_rate, mod_rate_hz(p.sync, p.rate_hz, p.beats, p.bpm), n)
+        }
+        PHASER_BEATS => {
+            p.beats = value
+            exp_glide_to(mut p.lfo_rate, mod_rate_hz(p.sync, p.rate_hz, p.beats, p.bpm), n)
+        }
+        PHASER_DEPTH => {
+            let n_depth: u64 = if snap { 0 } else { frames_in(PHASER_DEPTH_GLIDE_S, p.rate) }
+            glide_to(mut p.depth, value / 100.0, n_depth)
+        }
+        PHASER_FEEDBACK => {
+            let n_fb: u64 = if snap { 0 } else { frames_in(PHASER_FB_GLIDE_S, p.rate) }
+            glide_to(mut p.feedback, value / 100.0, n_fb)
+        }
+        PHASER_SPREAD => {
+            let n_spread: u64 = if snap { 0 } else { frames_in(PHASER_SPREAD_GLIDE_S, p.rate) }
+            glide_to(mut p.spread, value / 200.0, n_spread)
+        }
+        PHASER_CENTER => {
+            let n_center: u64 = if snap { 0 } else { frames_in(PHASER_CENTER_GLIDE_S, p.rate) }
+            exp_glide_to(mut p.center, value, n_center)
+        }
+        PHASER_STAGES => {
+            let picked = value.to_u32()
+            for k in 0..4u64 {
+                let want: f64 = if k.to_u32() == picked { 1.0 } else { 0.0 }
+                glide_to(mut p.tap_w[k], want, n)
+            }
+        }
+        _ => glide_to(mut p.mix, value / 100.0, n)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn phaser_set_tempo(mut p: Phaser, bpm: f64, snap: bool) {
+    p.bpm = bpm
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, p.rate) }
+    exp_glide_to(mut p.lfo_rate, mod_rate_hz(p.sync, p.rate_hz, p.beats, p.bpm), n)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn phaser_reset(mut p: Phaser) {
+    p.state_l = [0.0; 12]
+    p.state_r = [0.0; 12]
+    p.prev_l = 0.0
+    p.prev_r = 0.0
+    p.phase = 0.0
+    p.frame = 0
+    exp_glide_to(mut p.lfo_rate, mod_rate_hz(p.sync, p.rate_hz, p.beats, p.bpm), 0)
+    glide_to(mut p.depth, p.depth.target, 0)
+    glide_to(mut p.feedback, p.feedback.target, 0)
+    glide_to(mut p.spread, p.spread.target, 0)
+    exp_glide_to(mut p.center, p.center.target, 0)
+    for k in 0..4u64 {
+        let target = p.tap_w[k].target
+        glide_to(mut p.tap_w[k], target, 0)
+    }
+    glide_to(mut p.mix, p.mix.target, 0)
+}
+
+/// First-order TPT all-pass coefficient `g / (1 + g)` for the current center, depth and LFO phase.
+@inline
+priv fn phaser_coeff(center: f64, depth: f64, phase: f64, max_fc: f64, inv_rate: f64) -> f64 {
+    let raw_fc = if depth == 0.0 {
+        center
+    } else {
+        center * std.f64.exp(PHASER_SWEEP_LN * depth * std.f64.sin(TAU_F64 * phase))
+    }
+    let fc = std.num.clamp(raw_fc, PHASER_MIN_FC, max_fc)
+    let g = std.f64.tan(PI_F64 * fc * inv_rate)
+    g / (1.0 + g)
+}
+
+/// Steps 12 cascaded first-order TPT all-pass stages on one channel and blends the 4/6/8/12 taps.
+@inline
+priv fn phaser_chain(mut s: [f64; 12], input: f64, c: f64, w0: f64, w1: f64, w2: f64, w3: f64) -> f64 {
+    let x = input
+    let ap4: f64 = 0.0
+    let ap6: f64 = 0.0
+    let ap8: f64 = 0.0
+    for k in 0..PHASER_STAGES_COUNT {
+        let v = (x - s[k]) * c
+        let lp = v + s[k]
+        s[k] = lp + v
+        x = 2.0 * lp - x
+        if k == 3 {
+            ap4 = x
+        } else if k == 5 {
+            ap6 = x
+        } else if k == 7 {
+            ap8 = x
+        }
+    }
+    w0 * ap4 + w1 * ap6 + w2 * ap8 + w3 * x
+}
+
+@budget(max_heap_allocs: 0)
+priv fn phaser_process(mut p: Phaser, mut left: [f32], mut right: [f32]) {
+    let max_fc = PHASER_MAX_FC_RATIO * p.rate
+    let inv_rate = 1.0 / p.rate
+    let out_lim = LARGEST_F32.to_f64()
+    for i in 0..left.len() {
+        let eff_rate = exp_glide_next(mut p.lfo_rate)
+        let depth = glide_next(mut p.depth)
+        let fb = glide_next(mut p.feedback)
+        let spread = glide_next(mut p.spread)
+        let center = exp_glide_next(mut p.center)
+        let w0 = glide_next(mut p.tap_w[0])
+        let w1 = glide_next(mut p.tap_w[1])
+        let w2 = glide_next(mut p.tap_w[2])
+        let w3 = glide_next(mut p.tap_w[3])
+        let mix = glide_next(mut p.mix)
+
+        let phase_l = p.phase
+        let raw_r = phase_l + spread
+        let phase_r = if raw_r >= 1.0 { raw_r - 1.0 } else { raw_r }
+
+        let c_l = phaser_coeff(center, depth, phase_l, max_fc, inv_rate)
+        let c_r = if phase_r == phase_l { c_l } else { phaser_coeff(center, depth, phase_r, max_fc, inv_rate) }
+
+        let l = left[i]
+        let r = right[i]
+        let in_l = within(l, LOUDEST).to_f64()
+        let in_r = within(r, LOUDEST).to_f64()
+
+        let wet_l = phaser_chain(mut p.state_l, in_l + fb * p.prev_l, c_l, w0, w1, w2, w3)
+        let wet_r = phaser_chain(mut p.state_r, in_r + fb * p.prev_r, c_r, w0, w1, w2, w3)
+        p.prev_l = std.num.clamp(wet_l, -PHASER_STATE_LIMIT, PHASER_STATE_LIMIT)
+        p.prev_r = std.num.clamp(wet_r, -PHASER_STATE_LIMIT, PHASER_STATE_LIMIT)
+
+        p.phase += eff_rate * inv_rate
+        if p.phase >= 1.0 { p.phase -= std.f64.floor(p.phase) }
+
+        if mix != 0.0 {
+            let out_l = std.num.clamp(l.to_f64() * (1.0 - mix) + settle_f64(wet_l * mix), -out_lim, out_lim)
+            let out_r = std.num.clamp(r.to_f64() * (1.0 - mix) + settle_f64(wet_r * mix), -out_lim, out_lim)
+            left[i] = out_l.to_f32()
+            right[i] = out_r.to_f32()
+        }
+
+        p.frame += 1
+        if p.frame % 64 == 0 {
+            for k in 0..PHASER_STAGES_COUNT {
+                p.state_l[k] = settle_f64(p.state_l[k])
+                p.state_r[k] = settle_f64(p.state_r[k])
+            }
+            p.prev_l = settle_f64(p.prev_l)
+            p.prev_r = settle_f64(p.prev_r)
+        }
+    }
+}
