@@ -99,7 +99,7 @@ function cellPlan(seconds, rounds, notes = []) {
   return Float64Array.from(words)
 }
 
-function rig({ rows, cells = [], most, kept = memory(), playhead = { position: 0, playing: false } }) {
+function rig({ rows, cells = [], most, openMs, kept = memory(), playhead = { position: 0, playing: false } }) {
   const states = new Map()
   const log = { cells: new Map(), order: [], sounds: new Map(), status: new Map(), patches: [], dropped: [], reports: [], kept: [], live: [], told: [], buses: [], turns: [], lanes: [], writing: false }
   const stamp = (device) => states.get(device) ?? ''
@@ -147,7 +147,7 @@ function rig({ rows, cells = [], most, kept = memory(), playhead = { position: 0
     streamLanes: (change) => log.lanes.push(change),
     closeBus: (device) => log.buses.push(['close', device]),
   }
-  const tracks = createPluginTracks({ app, audio, newEngine: async () => new Engine(module, RATE), kept, most, report: (text) => log.reports.push(text), later: (run) => setTimeout(run, 5) })
+  const tracks = createPluginTracks({ app, audio, newEngine: async () => new Engine(module, RATE), kept, most, openMs, report: (text) => log.reports.push(text), later: (run) => setTimeout(run, 5) })
   const heard = (device) => tracks.sample(log.sounds.get(device)?.[0])?.channels[0]
   const cell = (id) => tracks.sample(log.cells.get(id)?.id)?.channels[0]
   return { tracks, log, states, heard, cell }
@@ -208,6 +208,45 @@ test('a track is heard as soon as its own plugin is done, even if another takes 
   slow()
   await tracks.settled()
   assert.equal(log.sounds.has(5), true)
+})
+
+test('a plugin that never opens holds up neither the others nor the next song', async () => {
+  const rows = [{ device: 5 }, { device: 6, track: 2, plugin: 'B', words: input(7, 2) }]
+  const { tracks, log, heard } = rig({ rows, openMs: 20 })
+  const companion = fakeCompanion()
+  const { open } = companion
+  let answer
+  const given = []
+  companion.open = (id, rate, signal) => (id === 'A' ? new Promise((resolve, reject) => {
+    let asked = true
+    answer = async () => ((asked = false), resolve(await open('A')))
+    signal.addEventListener('abort', () => asked && (given.push(id), reject(Error('The plugin was closed.'))))
+  }) : open(id))
+  tracks.use(companion, list)
+  tracks.sync()
+  await tracks.settled()
+  close(heard(6)[5000], noise[5000])
+  assert.deepEqual([log.status.get(5), log.status.get(6), log.reports.length], [STATUS.refused, STATUS.ready, 1])
+  // It has been asked to continue in its own window.
+  await answer()
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  await tracks.settled()
+  assert.equal(log.status.get(5), STATUS.ready)
+  assert.equal(companion.open_.size, 2)
+  // The next song has the same devices, and must not get the sound or the plugins of this one.
+  const before = log.sounds.get(6)[0]
+  tracks.leave()
+  assert.equal(companion.open_.size, 0)
+  tracks.sync()
+  assert.equal(log.status.get(6), STATUS.working)
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual(given, [])
+  tracks.leave()
+  assert.deepEqual(given, ['A'])
+  tracks.sync()
+  await tracks.settled()
+  assert.equal(log.status.get(6), STATUS.ready)
+  assert.notEqual(log.sounds.get(6)[0], before)
 })
 
 test('effects that look ahead before a plugin do not make the track late', async () => {

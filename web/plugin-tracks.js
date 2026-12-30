@@ -43,6 +43,8 @@ const STORE_MS = 2000
 const LOOK_AGAIN_MS = 1000
 // How often to look whether the song has stopped, or the window is closed, while a track is only processed at the playhead.
 const HELD_MS = 100
+// A plugin that takes longer to open does not keep the others waiting. It may be showing a question of its own.
+const OPEN_MS = 30000
 // What a hand does to a knob, for `app_plugin_turned`.
 const [TOUCH, MOVE, RELEASE] = [0, 1, 2]
 // A knob in a window follows its lane in steps of at least this much.
@@ -99,9 +101,10 @@ const isWheel = ({ setting }) => setting === BEND || setting === MODULATION || s
 
 /**
  * `app` calls the `app_plugin_*` functions, `audio` is what `createAudio` returns, `newEngine()` resolves to an `Engine` at
- * the output's rate, `kept` is what `openRenders` returns, `later` is `setTimeout` and `most` is the memory for cells in bytes.
+ * the output's rate, `kept` is what `openRenders` returns, `later` is `setTimeout`, `most` is the memory for cells in bytes
+ * and `openMs` is how long a plugin may take to open before the others go on.
  */
-export function createPluginTracks({ app, audio, newEngine, report, kept, later = setTimeout, most = MOST_CELL_BYTES }) {
+export function createPluginTracks({ app, audio, newEngine, report, kept, later = setTimeout, most = MOST_CELL_BYTES, openMs = OPEN_MS }) {
   let companion = null
   let installed = new Set()
   let lastSound = FIRST_RENDER
@@ -755,6 +758,36 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     if ((track.sound || (await recall(track))) && !companion) for (const stage of track.stages) setStatus(stage, STATUS.stored)
   }
 
+  /** Opens the plugin of a stage. If that takes too long, it goes on by itself, and its track is processed again after that. */
+  async function openIn(stage) {
+    const using = companion
+    stage.abort ??= new AbortController()
+    const { signal } = stage.abort
+    stage.opening ??= using.open(stage.plugin, audio.sampleRate(), signal)
+    const { opening } = stage
+    let timer
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Object.assign(Error('it has not answered yet. It may be asking you something in a window of its own'), { late: true })), openMs)
+    })
+    try {
+      const opened = await Promise.race([opening, late])
+      stage.opening = undefined
+      return opened
+    } catch (error) {
+      if (!error.late) stage.opening = undefined
+      else opening.catch(() => {}).then((opened) => {
+        if (!opened && stage.opening === opening) stage.opening = undefined
+        if (!opened || stage.closed || using !== companion) return
+        stage.refused = false
+        const track = [...tracks.values()].find((one) => one.stages.includes(stage))
+        if (track) wake(track)
+      })
+      throw error
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   /** Opens the plugin of a stage, unless it is open, and gives it the settings of the project. */
   async function prepare(stage) {
     if (stage.closed) return
@@ -768,7 +801,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       setStatus(stage, STATUS.working)
       let opened
       try {
-        opened = await companion.open(stage.plugin, audio.sampleRate())
+        opened = await openIn(stage)
         stage.untouched = await companion.state(opened.plugin)
         stage.wheeled = new Set()
         Object.assign(stage, { number: opened.plugin, latency: opened.latency, window: opened.window, takesSide: !!opened.side, listening: false, stale: !!app.state(stage.device) })
@@ -776,6 +809,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
         if (companion.sides) app.listens(stage.device, stage.takesSide)
       } catch (error) {
         if (opened) companion?.close(opened.plugin).catch(() => {})
+        if (stage.closed) return
         if (!companion || stage.crashed) throw error
         stage.refused = true
         setStatus(stage, STATUS.refused)
@@ -1243,6 +1277,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
 
   function closeStage(stage) {
     stage.closed = true
+    // One that is still opening may never answer.
+    stage.abort?.abort()
     clearTimeout(stage.timer)
     for (const { timer } of stage.hands.values()) clearTimeout(timer)
     windows.delete(stage.device)
@@ -1271,8 +1307,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   const settle = (promise) => promise.catch((error) => companion && report(error.message))
 
   /** Compares the plugins of the project with what is processed. */
-  function sync() {
-    const rows = app.list()
+  function sync(rows = app.list()) {
     const wanted = new Map()
     for (const row of rows) wanted.set(row.track, [...(wanted.get(row.track) ?? []), row])
     // Another song may use the same number for another plugin.
@@ -1301,7 +1336,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
           // The knobs that a hand holds in the window, those of them that it writes, and where lanes have moved others there.
           Object.assign(stage, { hands: new Map(), written: new Map(), followed: new Map() })
           stages.set(row.device, stage)
-          if (!companion) setStatus(stage, STATUS.offline)
+          // It may have to wait for others.
+          setStatus(stage, companion ? STATUS.working : STATUS.offline)
         }
         // A frozen track has the plugin in its sound already, so only its launcher cells need it.
         stage.frozen = row.frozen
@@ -1365,7 +1401,17 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     watch,
 
     /** Call it whenever the project changed. False if it has no plugins. */
-    sync,
+    sync: () => sync(),
+
+    /** Closes all plugins, because another project has taken the place of this one. Call `sync` for that. */
+    leave() {
+      for (const cell of cells.values()) {
+        clearTimeout(cell.timer)
+        if (cell.sound) later(() => audio.dropSample(cell.sound.id), 1000)
+      }
+      cells.clear()
+      sync([])
+    },
 
     /** Takes a paired companion and its plugins, or null once it is gone. */
     use(next, plugins = []) {
@@ -1374,7 +1420,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       companion = next
       for (const stage of stages.values()) {
         if (other) {
-          stage.number = stage.settings = stage.worded = undefined
+          stage.number = stage.settings = stage.worded = stage.opening = undefined
           stage.told = stage.toldSide = stage.shown = stage.listening = false
           stage.crashed = stage.refused = stage.edited = false
           if (!companion) setStatus(stage, [...tracks.values()].some((track) => track.sound && track.stages.includes(stage)) ? STATUS.stored : STATUS.offline)

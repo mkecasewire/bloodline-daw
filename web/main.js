@@ -3611,6 +3611,7 @@ async function switchSong(enter) {
     restoring = false
     forceWhole = true
     stretches.sync()
+    pluginTracks.leave()
     syncPlugins()
     audio.planChanged()
     midiOut.changed()

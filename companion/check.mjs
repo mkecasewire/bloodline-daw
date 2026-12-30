@@ -429,6 +429,19 @@ for (const name of ['Listener', 'Mono Listener']) {
 await assert.rejects(companion.listen(plugin.plugin, true), /no second input/)
 step('a second input arrives on its exact frames')
 
+if (rude) {
+  // One that is given up while it opens leaves no process behind. A page may have 64 plugins, so these would fill it.
+  for (let i = 0; i < 70; i++) {
+    const stop = new AbortController()
+    const opening = companion.open(rude.id, 48000, stop.signal)
+    stop.abort()
+    await assert.rejects(opening, /closed/)
+  }
+  const { plugin: number } = await companion.open(rude.id, 48000)
+  await companion.close(number)
+  step('plugins that are given up while they open leave nothing behind')
+}
+
 // Its sound tells its controls something on another thread, which is how some analysers get what they draw.
 const teller = list.plugins.find((p) => p.name === 'Teller')
 if (teller && companion.settings) {

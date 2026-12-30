@@ -133,6 +133,7 @@ answer is JSON with the same number as `re`, and `error` in words if it failed. 
 20 sample <id> <path>         {"re":20,"size":1638860}       like look, for a path from the folder on
 21 piece <offset> <id> <path> a binary frame of kind 4       like read
 22 listen 1 1                 {"re":22}                      switches the second input on (1) or off (0), and forgets tails
+23 cancel 6                  {"re":23}                      gives up a plugin that has not opened yet, by the number of the request for it
 
 {"event":"edit","plugin":1,"count":17,"setting":5,"value":0.7}    the user turned something; count grows by one each time. Without setting and value if it is not one knob
 {"event":"touch","plugin":1,"setting":5,"value":0.5}         a hand took hold of a knob, which stands there
