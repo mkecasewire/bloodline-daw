@@ -55,7 +55,7 @@ pub fn draw_ruler(mut v: ui.View<Msg>, m: Model) {
         }
         let from = std.f64.floor(m.x_of(p.loop_start))
         let to = std.f64.floor(m.x_of(p.loop_end))
-        let ink = rgb(if p.loop_on { DARK } else { RULE })
+        let ink = rgb(if p.loop_on { DARK } else { LOOP_OFF })
         block(mut v, from, 0.0, to - from, 13.0, ink)
         block(mut v, from, 0.0, 4.0, 18.0, ink)
         block(mut v, to - 4.0, 0.0, 4.0, 18.0, ink)

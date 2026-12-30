@@ -3158,6 +3158,8 @@ test "a file dropped onto an instrument pad changes the source and recording tog
     let .Some(d) = r.m.song.device(id) else { assert false; return }
     assert d.samples[(2 * catalog.PAD_LAYERS).to_u64()] == 1
     assert d.params[(2 * catalog.PAD_PARAMS).to_u64()] == catalog.PAD_SAMPLE.to_f64()
+    // It plays to its end, although the drum before it was short.
+    assert d.params[(2 * catalog.PAD_PARAMS + 4).to_u64()] == 8.0
     assert clips(r) == START && names(r) == "A B"
     r.key(CTRL, 122.0)
     assert r.m.song.save() == before
@@ -3170,6 +3172,18 @@ test "a file dropped onto an instrument pad changes the source and recording tog
     assert layered.params[(2 * catalog.PAD_PARAMS + 11).to_u64()] == 2.0
     r.key(CTRL, 122.0)
     assert r.m.song.save() == before
+}
+
+test "a recording on the pad of a tuned drum keeps its own pitch, and what was set by hand stays" {
+    let r = instrument_rig(catalog.DRUMS)
+    let id = edited(r)
+    // The lowest tom.
+    let at = (5 * catalog.PAD_PARAMS).to_u64()
+    assert r.m.song.device(id) is .Some(d) && d.params[at + 1] < 0.0 && d.params[at + 5] > 0.0
+    r.m.song.set_device_param(id, (at + 5).to_u32(), -0.5)
+    let (x, y, w, h) = r.control("Pad 6")
+    r.drag(0, (60.0, file(0.0)), (x + w / 2.0, y + h / 2.0))
+    assert r.m.song.device(id) is .Some(d) && d.params[at] == catalog.PAD_SAMPLE.to_f64() && d.params[at + 1] == 0.0 && d.params[at + 5] == -0.5
 }
 
 test "dropping on the same instrument pad keeps its selected layer and dropping on a layer targets it" {

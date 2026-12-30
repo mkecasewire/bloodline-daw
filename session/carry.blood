@@ -112,11 +112,13 @@ priv fn carry(mut p: Project, old: Project, pairs: [(Clip, Clip)], cut: bool) ->
 // Takes the automation under deleted clips away.
 priv fn cut_lanes(mut p: Project, gone: [Clip]) {
     let spans = spans_of([(c.clone(), c.clone()) for c in gone], p.bpm)
-    for t in mut p.tracks {
+    let cuts: Vec<(Control, Vec<Point>)> = []
+    for t in p.tracks {
         let mine = [x for x in spans if x.track == t.id]
         if mine.is_empty() { continue }
-        for l in mut t.lanes { l.points = cut_out(l.points, mine) }
+        for l in t.lanes { cuts.push((Control { track: t.id, target: l.target, param: l.param }, cut_out(l.points, mine))) }
     }
+    for (id, points) in move cuts { set_curve(mut p, id, points) }
 }
 
 // The lanes under the clips of a clipboard.

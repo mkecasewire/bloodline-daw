@@ -102,20 +102,25 @@ pub fn Session.clip_waits(s: Session, c: Clip) -> bool {
     !s.stretches.view_of().any({ x => x.frames > 0 && same_sound(x, need) })
 }
 
-/// The stretched audio that is missing, each once and without an id, the clips that sound next after `beat` first. None
-/// during a gesture.
+/// The stretched audio that is missing, each once and without an id: first for the clips that are heard, then for those
+/// on silent tracks, and of each the ones that sound next after `beat` first. None during a gesture.
 pub fn Session.missing_stretches(s: Session, beat: f64) -> Vec<Stretch> {
     if s.base.is_some() { return [] }
-    let wanted: Vec<(f64, Stretch)> = []
+    let loud = heard(s.p, targets(s.p))
+    let row: u64 = 0
+    let wanted: Vec<(bool, f64, Stretch)> = []
     for c in s.p.clips {
         let .Some(need) = need_of(s.lists, c, s.p.bpm) else { continue }
+        // The clips of a track lie together.
+        if row >= loud.len() || s.p.tracks[row].id != c.track { row = track_index(s.p, c.track) ?? loud.len() }
+        let silent = row >= loud.len() || !loud[row]
         // Clips that are over come last.
         let wait = if c.end(s.p.bpm) > beat { std.f64.max(0.0, c.start - beat) } else { 2.0 * MAX_BEATS + c.start }
-        wanted.push((wait, need))
+        wanted.push((silent, wait, need))
     }
-    wanted.sort_by { a, b => a.0.cmp(b.0) }
+    wanted.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.cmp(b.1) } }
     let out: Vec<Stretch> = []
-    for (_, need) in wanted {
+    for (_, _, need) in wanted {
         if s.stretches.len() + out.len() >= MAX_STRETCHES { break }
         if s.stretches.view_of().any({ x => same_sound(x, need) }) || out.view_of().any({ x => same_sound(x, need) }) { continue }
         out.push(need)

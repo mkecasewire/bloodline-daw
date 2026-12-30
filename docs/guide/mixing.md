@@ -57,7 +57,8 @@ The clips, the instrument and the effects are locked until you choose **Unfreeze
 brings all of them back. A group menu has **Freeze its tracks**.
 
 After a tempo change a frozen track plays its clips and effects again and stays locked.
-Choose **Freeze again**, or go back to the old tempo.
+Choose **Freeze again**, or go back to the old tempo. The same goes for a bass that ducks
+under the kick: once you change the kick, the frozen bass plays live until you freeze it again.
 
 **Flatten to audio** in the menu of a frozen track replaces its clips and effects with the
 audio for good. To do this with some clips only, select them, open the clip menu and choose

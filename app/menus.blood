@@ -110,6 +110,8 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             panel(mut v, m, (m.w - w) / 2.0, 80.0, w, preferences_h(m)) { mut v => draw_preferences(mut v, m, page) }
         }
         .Export => draw_export(mut v, m)
+        .Pads { x, y } => pads_menu(mut v, m, x, y)
+        .Slices => slices_panel(mut v, m)
         .RemoveUnused => {
             panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
                 v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
@@ -240,7 +242,7 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     let touching = m.touch_picked()
     if touching { count += 1.0 }
     if !m.picked.is_empty() { count += 2.0 }
-    if one_recording(m) { count += 2.0 }
+    if one_recording(m) { count += 5.0 }
     if m.range.is_some() { count += 3.0 }
     if m.clipboard.is_some() { count += 1.0 }
     let noted = m.picked.view_of().any({ id => m.song.clip_notes(id).is_some() })
@@ -264,6 +266,7 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
             item(mut v, "repeat", "Repeat…", w, false, Msg.OpenRepeat)
             shortcut_item(mut v, "Delete", "Delete", w, Msg.Delete)
             shortcut_item(mut v, "Split", "Ctrl+E", w, Msg.Split)
+            if one_recording(m) { item(mut v, "slices", "Cut at hits…", w, false, Msg.Slices { msg: .Open }) }
             if m.picked.len() == 1 { shortcut_item(mut v, "Rename", "F2", w, Msg.Rename) }
             if can_web(m) { shortcut_item(mut v, "Web effect…", "", w, Msg.Web { action: .Choose { index: 0 } }) }
             if m.picked.len() == 1 { shortcut_item(mut v, "Turn upside down…", "", w, Msg.Tool { action: .Invert }) }
@@ -272,6 +275,7 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
             if stretch == 2 { item(mut v, "fit", "Fit to the song", w, false, Msg.OpenTempoPitch { fit: true }) }
             if one_recording(m) { item(mut v, "effect", "Effect…", w, false, Msg.ClipEffect { msg: .Open }) }
             if one_recording(m) { item(mut v, "hear", "Turn into notes…", w, false, Msg.Hear { action: .Open }) }
+            if one_recording(m) { clip_sound_items(mut v, w, x, y) }
             if !m.picked.is_empty() { item(mut v, "edit-sound", "Edit audio…", w, false, Msg.EditSound { edit: .Choose { x, y } }) }
             if m.picked.len() == 2 { shortcut_item(mut v, "Join", "Ctrl+J", w, Msg.Join) }
             if touching { item(mut v, "crossfade", if m.blends_picked() { "Remove crossfade" } else { "Crossfade" }, w, false, Msg.Crossfade) }
@@ -392,7 +396,7 @@ pub fn swatches(mut v: ui.View<Msg>, chosen: u32, make: |u32| -> Msg) {
 }
 
 priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
-    let rows: [(str, str); 41] = [
+    let rows: [(str, str); 42] = [
         ("Ctrl+K", "Find any command, track, clip or audio file"),
         ("Space", "Play from the start marker, or stop"),
         ("Shift+Space", "Continue from where playback stopped"),
@@ -419,6 +423,7 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
         ("Esc", "Take back a drag, or close a menu"),
         ("Shift/Ctrl+click", "Add or remove a clip in the selection"),
         ("Ctrl+drag", "Copy clips"),
+        ("Ctrl+Alt+drag", "Slide the sound inside a clip; with Shift, by grid steps"),
         ("Drag over waveforms", "Select time, on one track or several"),
         ("Alt while dragging", "Ignore the grid"),
         ("Wheel", "Scroll; with Shift, sideways"),

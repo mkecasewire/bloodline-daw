@@ -1,0 +1,96 @@
+/// Tests for cutting a clip into slices.
+namespace session
+
+// At 60 bpm: clip 4 over beats 2 to 6 of track 1, from second 1 of its 8 s of audio, with a clip after it.
+priv fn sliceable() -> Session {
+    let s = fixture()
+    put_clip(mut s, 1, 2.0, 6.0)
+    put_clip(mut s, 1, 6.0, 8.0)
+    s
+}
+
+priv fn slices_of(s: Session) -> str {
+    let xs = [c.clone() for c in s.project().clips]
+    xs.sort_by { a, b => a.start.cmp(b.start) }
+    std.text.join(["${fixed(c.start)}:${fixed(c.offset)}+${fixed(c.dur)} ${fixed(c.fade_in)}/${fixed(c.fade_out)} ${fixed(c.cross_in)}/${fixed(c.cross_out)}" for c in xs], ", ")
+}
+
+test "slices in place cover the clip exactly and are one undo step" {
+    let s = sliceable()
+    assert s.set_fade_in(4, 0.25) && s.set_fade_out(4, 0.5)
+    let old = s.project().to_owned()
+    let made = s.slice_clip(4, [Slice { inside: 0.0, start: 2.0 }, Slice { inside: 1.0, start: 3.0, hit: true, fade_in: 0.0005 }, Slice { inside: 2.5, start: 4.5 }])
+    assert made.len() == 3 && made[0] == 4
+    // The hit is faded; the cut in the middle of the sound is blended, which keeps its level.
+    assert slices_of(s) == "2.000:1.000+1.000 0.250/0.002 0.000/0.000, 3.000:2.000+1.500 0.001/0.000 0.000/0.004, 4.500:3.500+1.500 0.000/0.500 0.004/0.000, 6.000:1.000+2.000 0.000/0.000 0.000/0.000"
+    let found = s.crossfades()
+    assert found.len() == 1 && found[0].straight
+    assert s.undo() && s.project() == old
+}
+
+test "the sum of the slices is the recording outside the short fades" {
+    let s = sliceable()
+    let cuts: Vec<Slice> = []
+    for i in 0..16u64 { cuts.push(Slice { inside: i.to_f64() * 0.25, start: 2.0 + i.to_f64() * 0.25, hit: i % 2 == 1, fade_in: 0.0005 }) }
+    assert s.slice_clip(4, cuts).len() == 16
+    // The gain of the recording at each place of the song, from the plan.
+    let w = read_words(s, 0.0)
+    let at = 20 + 6 * w[8].to_u64()
+    for step in 0..4000u64 {
+        let t = 2.0 + (step.to_f64() + 0.5) / 1000.0
+        let sum: f64 = 0.0
+        for i in 0..w[15].to_u64() {
+            let (start, offset, length) = (w[at + 9 * i + 2], w[at + 9 * i + 3], w[at + 9 * i + 4])
+            if t < start || t >= start + length || t >= 6.0 { continue }
+            // Every slice plays the place of the recording that the clip played here.
+            assert std.f64.abs(offset + t - start - (t - 1.0)) < 0.000001
+            let (into, out) = (std.f64.abs(w[at + 9 * i + 6]), std.f64.abs(w[at + 9 * i + 7]))
+            let gain = 1.0
+            if t - start < into { gain *= (t - start) / into }
+            if start + length - t < out { gain *= (start + length - t) / out }
+            sum += gain
+        }
+        let place = (t - 2.0) % 0.5
+        let faded = place >= 0.247 && place < 0.252
+        assert if faded { sum >= 0.0 && sum <= 1.000001 } else { std.f64.abs(sum - 1.0) < 0.000001 }
+    }
+}
+
+test "moved slices stop where the next one starts and at the old end" {
+    let s = sliceable()
+    let made = s.slice_clip(4, [Slice { inside: 0.0, start: 2.0 }, Slice { inside: 1.1, start: 3.0, hit: true }, Slice { inside: 1.9, start: 4.0, hit: true }, Slice { inside: 3.0, start: 5.1 }])
+    assert made.len() == 4
+    assert slices_of(s) == "2.000:1.000+1.000 0.000/0.002 0.000/0.000, 3.000:2.100+0.800 0.000/0.002 0.000/0.000, 4.000:2.900+1.100 0.000/0.000 0.000/0.004, 5.100:4.000+0.900 0.000/0.000 0.004/0.000, 6.000:1.000+2.000 0.000/0.000 0.000/0.000"
+}
+
+test "a clip that follows the tempo is cut in its own seconds" {
+    let s = sliceable()
+    // The recording is at 120 bpm, so four beats of the song are two of its seconds.
+    assert s.set_clip_tempo(4, 120.0)
+    let .Some(c) = s.clip(4) else { assert false; return }
+    let end = c.end(s.project().bpm)
+    assert s.slice_clip(4, [Slice { inside: 0.0, start: 2.0 }, Slice { inside: 0.5, start: 3.0, hit: true }]).len() == 2
+    let last: f64 = 0.0
+    for x in s.project().clips { if x.tempo == 120.0 { last = std.f64.max(last, x.end(s.project().bpm)) } }
+    assert std.f64.abs(last - end) < 0.000001 && s.clip(4) is .Some(x) && x.dur == 0.5
+}
+
+test "bad slices, note clips and too many clips change nothing" {
+    let s = sliceable()
+    let old = s.project().to_owned()
+    let bad: Vec<Vec<Slice>> = [
+        [], [Slice { inside: 0.5, start: 2.0 }], [Slice { inside: 0.0, start: std.f64.NAN }], [Slice { inside: 0.0, start: -1.0 }],
+        [Slice { inside: 0.0, start: 2.0 }, Slice { inside: 4.0, start: 3.0 }], [Slice { inside: 0.0, start: 2.0 }, Slice { inside: 1.0, start: 2.0 }],
+        [Slice { inside: 0.0, start: 2.0 }, Slice { inside: std.f64.NAN, start: 3.0 }],
+    ]
+    for xs in bad { assert s.slice_clip(4, xs).is_empty() }
+    assert s.slice_clip(99, [Slice { inside: 0.0, start: 2.0 }]).is_empty()
+    assert s.project() == old
+    // One slice more than there is room for, then exactly as many.
+    let long = s.add_clip(2, add_sample(mut s, 96000), 0.0) ?? 0
+    let room = MAX_CLIPS - s.project().clips.len() + 1
+    let before = s.project().to_owned()
+    let cuts = [Slice { inside: i.to_f64() * 0.0011, start: i.to_f64() * 0.0011, hit: true } for i in 0..room + 1]
+    assert s.slice_clip(long, cuts).is_empty() && s.project() == before
+    assert s.slice_clip(long, cuts[0..room]).len() == room && s.project().clips.len() == MAX_CLIPS
+}

@@ -330,3 +330,19 @@ test "clips and cells are dragged between the song and the launcher over the Lau
     r.click_on(0, "Copy to the song")
     assert r.m.song.project().clips.len() == 2 && r.m.song.project().clips[1].start == 4.0
 }
+
+test "a cell says that it is not ready until it has gone through the plugins of its track" {
+    let r = stage()
+    r.key(SHIFT_KEY, 63245.0)
+    r.click_on(0, "New notes")
+    r.key(0, 27.0)
+    let id = r.m.clip_at(.Some(Place { row: row_id(r, 0), track: track_id(r, 0) })) ?? 0
+    assert !r.m.launch.grid.cells[0].waits && !r.m.launcher_hint().contains("not ready")
+    let device = r.m.song.set_plugin_instrument(track_id(r, 0), "72C4DB717A4D459AB97E51745D84B39D", "Serum", "Xfer") ?? 0
+    r.redraw()
+    assert r.m.launch.grid.cells[0].waits && r.m.launcher_hint().contains("its notes may be silent")
+    let seconds = if r.m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { x.seconds(r.m.bpm()) } else { 0.0 }
+    assert r.m.song.set_cell_render(id, device, session.FIRST_RENDER + 1, seconds, true)
+    r.redraw()
+    assert !r.m.launch.grid.cells[0].waits && !r.m.launcher_hint().contains("not ready")
+}

@@ -39,7 +39,10 @@ priv fn pure(kind: u32) -> Instrument {
     }
     if kind == DRUMS {
         let i = make(DRUMS, 48_000.0)
-        for pad in 0..16u32 { assert i.set(pad * PAD_PARAMS, PAD_SAMPLE.to_f64()) }
+        // A plain recording in the middle on every pad, whatever the starting kit is.
+        for pad in 0..16u32 {
+            for (control, value) in [(0u32, PAD_SAMPLE.to_f64()), (1, 0.0), (4, 0.3), (5, 0.0), (6, 0.7)] { assert i.set(pad * PAD_PARAMS + control, value) }
+        }
         return i
     }
     let i = make(SAMPLER, 48_000.0)
@@ -113,8 +116,8 @@ test "parameter lists keep their order and accept their own defaults" {
 test "set refuses bad values and changes nothing" {
     let sample = tape()
     for kind in KINDS {
-        let i = make(kind, 48_000.0)
-        let same = make(kind, 48_000.0)
+        let i = if kind == DRUMS { pure(kind) } else { make(kind, 48_000.0) }
+        let same = if kind == DRUMS { pure(kind) } else { make(kind, 48_000.0) }
         assert i.note_on(50, 0.7)
         assert same.note_on(50, 0.7)
         for k in 0..param_count(kind) {
@@ -225,7 +228,7 @@ test "output stays finite and bounded whatever the parameters" (seed: u64) {
 test "no note hangs after random events" (seed: u64) {
     let sample = tape()
     for kind in KINDS {
-        let i = make(kind, 48_000.0)
+        let i = if kind == DRUMS { pure(kind) } else { make(kind, 48_000.0) }
         if kind == SAMPLER { assert i.set(SAMPLER_LOOP, 1.0) }
         let state = seed + 1
         let one_by_one = seed % 2 == 0
