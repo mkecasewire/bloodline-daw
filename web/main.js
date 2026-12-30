@@ -35,6 +35,7 @@ import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
 import { createMySounds } from './my-sounds.js'
 import { createCellTake } from './cell-take.js'
 import { createLastPlayed } from './last-played.js'
+import { createStrays } from './strays.js'
 import { createLiveTake } from './live-take.js'
 import { createFilm } from './film.js'
 import { createFinish } from './master.js'
@@ -251,8 +252,6 @@ let activeExport = null
 // Then an export takes time from the sound of a song that plays. With more there is room for both.
 const fewCores = navigator.hardwareConcurrency <= 4
 let restoring = false
-// Audio that waits in the app for the song it will belong to, which is not the open one.
-const strays = new Set()
 let forceWhole = false
 
 // Keep one update offer in the existing notice, without stealing keyboard focus.
@@ -408,6 +407,14 @@ const store = await openStore((text, error) => {
   }
 }, Date.now, tab.song, { flac: createFlacStorage(loadEngine) })
 tab.song = store.song()
+// Audio that waits in the app for the song it will belong to, which is not the open one.
+const strays = createStrays({
+  store,
+  importSample,
+  // An app that has stopped keeps nothing.
+  cancel: (id) => appFailed || ui.exports.app_import_cancel(ui.handle, id),
+  changed: () => ui.wake(),
+})
 const binary = await loading
 const listening = connectListening({ ui: () => ui, store, enqueue, report: show })
 const spectrum = clipSpectrum(surface, store, show)
@@ -1702,10 +1709,10 @@ function projectJson(handle) {
 /** The open song as JSON, without the audio that waits for another one. */
 function songJson() {
   const json = projectJson(ui.handle)
-  if (!strays.size || !json.length) return json
+  if (!strays.ids.size || !json.length) return json
   return withHiddenApp((app) => {
     loadInto(app, json)
-    for (const id of strays) ui.exports.app_import_cancel(app, id)
+    for (const id of strays.ids) ui.exports.app_import_cancel(app, id)
     return projectJson(app)
   })
 }
@@ -1720,7 +1727,7 @@ function saveBeforeLeaving() {
   // Moving the view alone doesn't change the project revision or start the save timer.
   if (!ui || appFailed || restoring || !store.writable()) return
   const { exports, handle } = ui
-  const json = projectJson(handle)
+  const json = songJson()
   if (json.length) store.leave(json)
   // Under the name `carry`, earlier versions could store false without being asked.
   settings.set('carryLanes', !!exports.app_carry(handle, 2))
@@ -1801,13 +1808,14 @@ function showMeasured(kind, values) {
   ui.wake()
 }
 
-/** Hands audio to the app and returns its sample id. The app keeps only the waveform. */
-async function importSample(name, { rate, channels }) {
+/** Hands audio to the app and returns its sample id, which `begun` gets before the app shows it. The app keeps only the waveform. */
+async function importSample(name, { rate, channels }, begun = () => {}) {
   const { exports, handle } = ui
   const id = lend(exports, [new TextEncoder().encode(name)], (ptr, length) =>
     exports.app_import_begin(handle, ptr, length, rate, channels.length, channels[0].length),
   )
   if (!id) throw Error('it is empty or too short, or the project is full')
+  begun(id)
   try {
     for (const { parts } of chunks(channels)) {
       // Mono goes in twice, so both slices always have the same length.
@@ -2164,8 +2172,19 @@ async function keepRecordings(made) {
   if (await saveNow(true)) store.rescue.end()
 }
 
+/** Says what the page before did not finish, which the song cannot show by itself. */
+function tellCutOff() {
+  const { name, lost } = store.cutOff()
+  if (name) show(`The page closed while ${name} was being imported, so its song was not made. Import it again.`)
+  if (!lost.length) return
+  const names = JSON.parse(new TextDecoder().decode(saved)).samples.filter(({ id }) => lost.includes(id)).map((sample) => sample.name)
+  const more = names.length > 5 ? ` and ${names.length - 5} more` : ''
+  show(`The page closed before ${files(lost.length)} could be stored: ${names.slice(0, 5).join(', ')}${more}. Clips that use ${lost.length === 1 ? 'it' : 'them'} are silent. Import ${lost.length === 1 ? 'it' : 'them'} again.`)
+}
+
 /** Brings back what a crash or a reload cut off: sound on a track of its own, and notes on theirs. Or says how old the song is. */
 async function recover(starting = false) {
+  if (starting) tellCutOff()
   const { rate, played, loop, at, from, end, channels, parts, track, notes = [] } = (await store.rescue.read()) ?? {}
   const last = channels ? end : 0
   const sounds = channels && played < last
@@ -2263,7 +2282,7 @@ function cancelDemo() {
   if (!current) return
   current.cancelled = true
   current.cancelPool?.()
-  cancelStrays(current.samples)
+  strays.drop(current.samples)
 }
 
 async function loadDemo(turn = demoTurn) {
@@ -2297,12 +2316,9 @@ async function loadDemo(turn = demoTurn) {
       onStem: (index, channels) => {
         if (!isCurrent()) return
         // Feed each stem to the app as soon as its worker finishes so there is no extra copy wait at the end.
-        const job = importStray(run.samples, DEMO_LOOPS[index], { rate, channels }).then((id) => {
-          if (!isCurrent()) return cancelStrays(run.samples)
+        const job = strays.add(run.samples, DEMO_LOOPS[index], { rate, channels }).then((id) => {
+          if (!isCurrent()) return strays.drop(run.samples)
           ids[index] = id
-          // The app shows it from now on, so it can be heard and used before the other loops are ready.
-          store.putSample(id, { rate, channels })
-          ui.wake()
         }).catch((error) => {
           if (isCurrent() && !importError) importError = error
         })
@@ -2326,7 +2342,7 @@ async function loadDemo(turn = demoTurn) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
     throw Error(`The demo song did not load: ${error.message.replace(/\.$/, '')}.`)
   } finally {
-    cancelStrays(run.samples)
+    strays.drop(run.samples)
     if (activeDemo === run) activeDemo = null
     if (turn === demoTurn) status('')
   }
@@ -2439,7 +2455,7 @@ async function openReaper(selection) {
     const json = pull(exports, Uint8Array, (ptr, size) => exports.app_reaper_needs(handle, ptr, size))
     const paths = JSON.parse(new TextDecoder().decode(json))
     const sources = paths.map((_, file) => ({ file, map: [] }))
-    reaperSet = { needs: { files: paths, sources }, found: new Map() }
+    reaperSet = { name, needs: { files: paths, sources }, found: new Map() }
     addReaperAudio(files)
   } catch (error) {
     status('')
@@ -2523,7 +2539,7 @@ async function buildDawproject(pending) {
     await streamDawprojectAudio(blob, entries, paths, async (index, bytes, path) => {
       if (!bytes) return
       const file = new File([bytes], path.split('/').at(-1) || 'audio.wav', { type: 'audio/wav' })
-      ids[index] = await importStray(samples, path, await audio.decode(file))
+      ids[index] = await strays.add(samples, path, await audio.decode(file))
     }, {
       signal: abort.signal,
       progress: ({ index, total }) => {
@@ -2545,7 +2561,7 @@ async function buildDawproject(pending) {
     }
     ui.wake()
   } finally {
-    cancelStrays(samples)
+    strays.drop(samples)
   }
 }
 
@@ -2762,15 +2778,16 @@ async function buildLiveSet() {
     }
   }
   if (handle !== ui.handle || set !== liveSet) return
-  return buildSet(set, ui.exports.app_live_build, 'The Live set was not imported: it does not fit in a project.')
+  return buildSet({ ...set, name: set.file.name }, ui.exports.app_live_build, 'The Live set was not imported: it does not fit in a project.')
 }
 
-async function buildSet({ needs, found }, build, problem, { cancelled = () => false, requireFound = false } = {}) {
+async function buildSet({ name, needs, found }, build, problem, { cancelled = () => false, requireFound = false } = {}) {
   problems.step('import')
   const { exports, handle } = ui
   const ids = new Uint32Array(needs.sources.length)
   const samples = new Map()
   const worker = new URL('./warp-worker.js', import.meta.url)
+  const done = store.importing(name)
   try {
     const wasm = needs.sources.some((source) => source.map.length) ? await loadEngine() : null
     let count = 0
@@ -2788,7 +2805,7 @@ async function buildSet({ needs, found }, build, problem, { cancelled = () => fa
         for (const [i, source] of needs.sources.entries()) {
           if (source.file !== index) continue
           const played = source.map.length ? { rate: sample.rate, channels: await ask(worker, { wasm, source, sample }) } : sample
-          ids[i] = await importStray(samples, file.name.replace(/\.[^.]+$/, '') || file.name, played)
+          ids[i] = await strays.add(samples, file.name.replace(/\.[^.]+$/, '') || file.name, played)
         }
       } catch (error) {
         if (error instanceof WebAssembly.RuntimeError) throw error
@@ -2806,7 +2823,8 @@ async function buildSet({ needs, found }, build, problem, { cancelled = () => fa
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
     if (!cancelled()) throw error
   } finally {
-    cancelStrays(samples)
+    done()
+    strays.drop(samples)
     status('')
   }
 }
@@ -3466,7 +3484,7 @@ function enginePlan(material) {
  * is saved meanwhile.
  */
 async function switchSong(enter) {
-  if (take) throw Error('Stop recording before you open another project.')
+  if (take || cellTake.active()) throw Error('Stop recording before you open another project.')
   restoring = true
   try {
     if (store.writable()) await saveCurrent()
@@ -3544,20 +3562,6 @@ async function openSong(id) {
   enqueue(() => recover(), 0)
 }
 
-/** Imports audio for a song that is still being put together. */
-async function importStray(samples, name, sample) {
-  const id = await importSample(name, sample)
-  strays.add(id)
-  samples.set(id, sample)
-  return id
-}
-
-function cancelStrays(samples) {
-  for (const id of samples.keys()) {
-    if (strays.delete(id) && !appFailed) ui.exports.app_import_cancel(ui.handle, id)
-  }
-}
-
 /** Starts a new song and lets `build` make it in the app from these samples. False, with the old song open, if it cannot. */
 function buildSong(samples, build) {
   return switchSong(async () => {
@@ -3567,12 +3571,8 @@ function buildSong(samples, build) {
       await store.openSong(before)
       return false
     }
-    for (const [id, sample] of samples) {
-      strays.delete(id)
-      store.putSample(id, sample)
-    }
     // Reported by the store. The song stays open and is saved again after the next change.
-    await saveNow(true)
+    await strays.settle(samples, () => saveNow(true))
     return true
   })
 }
