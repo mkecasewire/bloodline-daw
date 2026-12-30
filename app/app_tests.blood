@@ -2075,3 +2075,212 @@ test "ripple commands appear for a range and edit even the unselected track in o
         assert clips(r) == START
     }
 }
+
+// At 720 high the automatic detail is hidden. An explicit request for an instrument must still work.
+priv fn instrument_rig(kind: u32) -> Rig {
+    let r = Rig.new()
+    r.m.w = 1280.0
+    r.m.h = 720.0
+    r.s = ui.web.Surface.open<Msg>(1280.0, 720.0, false)
+    let track = id_of(r, "A")
+    assert r.m.song.add_effect(track, catalog.DELAY, 0).is_some()
+    r.redraw()
+    r.press_button("A menu")
+    r.press_button("Instrument")
+    r.press_button(catalog.kind_name(kind) ?? "")
+    assert r.m.song.project().tracks[0].instrument is .Some(x) && x.kind == kind
+    assert r.m.dock is .Some(d) && d.track == track && d.instrument && d.device != 0
+    r
+}
+
+test "each instrument takes a preset and a drag in one undo step each at 1280 by 720" {
+    for (kind, index) in [
+        (catalog.SYNTH, catalog.SYNTH_DETUNE), (catalog.SAMPLER, catalog.SAMPLER_TUNE), (catalog.DRUMS, 1),
+        (catalog.FM, catalog.FM_FEEDBACK), (catalog.WAVETABLE, catalog.WT_POSITION_A),
+    ] {
+        let r = instrument_rig(kind)
+        let id = edited(r)
+        let first = r.m.song.save()
+        r.press_button("Next")
+        let second = r.m.song.save()
+        assert second != first
+        if catalog.preset(kind, 1) is .Some(p) {
+            assert r.m.song.device(id) is .Some(x) && x.params == p.values
+        }
+        r.key(CTRL, 122.0)
+        assert r.m.song.save() == first
+        r.key(CTRL | SHIFT, 122.0)
+        assert r.m.song.save() == second
+        r.press_button("Previous")
+        assert r.m.song.save() == first
+
+        let .Some(p) = catalog.param(kind, index) else { assert false; return }
+        let (x, y, w, h) = r.control(p.name)
+        assert x >= 0.0 && x + w <= 1280.0 && y + h <= 720.0 - STATUS_H
+        r.drag(0, (x + w / 2.0, y + 23.0), (x + w + 200.0, y + 23.0))
+        assert r.m.song.device(id) is .Some(d) && d.params[index.to_u64()] == p.max
+        r.key(CTRL, 122.0)
+        assert r.m.song.save() == first
+        r.press_button("Remove instrument")
+        assert r.m.song.project().tracks[0].instrument.is_none() && kinds(r) == [catalog.DELAY]
+        r.key(CTRL, 122.0)
+        assert r.m.song.save() == first
+    }
+}
+
+test "the last wavetable setting is editable and paging the instrument adds no undo step" {
+    let r = instrument_rig(catalog.WAVETABLE)
+    let id = edited(r)
+    let before = r.m.song.save()
+    r.press_button("More")
+    r.press_button("More")
+    let (x, y, w, h) = r.control("Mod 6 amount")
+    assert x + w <= 1280.0 && y + h <= 720.0 - STATUS_H
+    r.drag(0, (x + w / 2.0, y + 23.0), (x - 50.0, y + 23.0))
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.WT_COUNT.to_u64() - 1] == -1.0
+    r.press_button("Earlier")
+    r.press_button("Earlier")
+    assert r.controls("Osc A position").len() == 1
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "changing the instrument or its sound asks before discarding edits" {
+    let r = instrument_rig(catalog.SYNTH)
+    let id = edited(r)
+    r.press_button("Bass")
+    r.press_button("Lead")
+    let .Some(p) = catalog.preset(catalog.SYNTH, 2) else { assert false; return }
+    assert r.m.song.device(id) is .Some(d) && d.params == p.values
+    let (x, y, w, _) = r.control("Detune")
+    r.drag(0, (x + w / 2.0, y + 23.0), (x + w * 0.75, y + 23.0))
+    let changed = r.m.song.save()
+    r.press_button("Next")
+    assert r.m.song.save() == changed
+    r.press_button("Replace sound")
+    assert r.m.song.save() != changed
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == changed
+    for action in ["Cancel", "Replace instrument"] {
+        r.press_button("Synth")
+        r.press_button("Sampler")
+        assert r.m.song.save() == changed
+        r.press_button(action)
+        if action == "Cancel" { assert r.m.song.save() == changed }
+    }
+    assert r.m.song.project().tracks[0].instrument is .Some(d) && d.kind == catalog.SAMPLER
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == changed
+}
+
+test "a file dropped onto an instrument pad changes the source and recording together" {
+    let r = instrument_rig(catalog.DRUMS)
+    let id = edited(r)
+    let before = r.m.song.save()
+    let (x, y, w, h) = r.control("Pad 3")
+    r.drag(0, (60.0, file(0.0)), (x + w / 2.0, y + h / 2.0))
+    assert r.m.dock is .Some(d) && d.pad == 2 && d.layer == 0
+    let .Some(d) = r.m.song.device(id) else { assert false; return }
+    assert d.samples[(2 * catalog.PAD_LAYERS).to_u64()] == 1
+    assert d.params[(2 * catalog.PAD_PARAMS).to_u64()] == catalog.PAD_SAMPLE.to_f64()
+    assert clips(r) == START && names(r) == "A B"
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    r.press_button("Pad 3")
+    r.press_button("2")
+    r.press_button("Choose file")
+    press_on(mut r, "loop", r.controls("loop").len() - 1)
+    let .Some(layered) = r.m.song.device(id) else { assert false; return }
+    assert layered.samples[16] == 0 && layered.samples[17] == 1
+    assert layered.params[(2 * catalog.PAD_PARAMS + 11).to_u64()] == 2.0
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "the sampler instrument takes a file by choice or by dropping it" {
+    let r = instrument_rig(catalog.SAMPLER)
+    let id = edited(r)
+    let before = r.m.song.save()
+    r.press_button("Choose file")
+    press_on(mut r, "loop", r.controls("loop").len() - 1)
+    assert r.m.song.device(id) is .Some(d) && d.samples == [1u32]
+    assert r.controls("Reveal file").len() == 1 && clips(r) == START
+    let assigned = r.m.song.save()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    r.drag(0, (60.0, file(0.0)), (420.0, 540.0))
+    assert r.m.song.save() == assigned
+    let (left, top, w, h) = r.control("Start handle")
+    let (right, _, end_w, _) = r.control("End handle")
+    let start = (left + w / 2.0, top + h / 2.0)
+    let quarter = (right + end_w - left) / 4.0
+    r.drag(0, start, (start.0 + quarter, start.1))
+    let .Some(d) = r.m.song.device(id) else { assert false; return }
+    let at = d.params[catalog.SAMPLER_START.to_u64()]
+    assert std.f64.abs(at - 0.25) < 0.01 && d.params[catalog.SAMPLER_LOOP_START.to_u64()] == at
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == assigned
+    r.tab_to("Start handle")
+    r.key(0, 63235.0)
+    assert r.m.song.device(id) is .Some(x) && x.params[catalog.SAMPLER_START.to_u64()] == 1.0 / 16000.0
+}
+
+test "the sampler instrument accepts a root by name or key number" {
+    let .Some(p) = catalog.param(catalog.SAMPLER, catalog.SAMPLER_ROOT) else { assert false; return }
+    assert parse_setting(p, "C#4") == .Some(61.0)
+    assert parse_setting(p, "61") == .Some(61.0)
+    assert parse_setting(p, "H4").is_none()
+}
+
+test "groups and returns explain why they cannot take an instrument" {
+    let r = Rig.new()
+    assert r.m.song.add_group("Bus").is_some() && r.m.song.add_return("Room").is_some()
+    r.redraw()
+    let before = r.m.song.save()
+    for menu in ["Bus menu", "Room menu"] {
+        r.press_button(menu)
+        r.press_button("Instrument")
+        assert r.m.notice.contains("instrument") && r.m.song.save() == before
+    }
+}
+
+// Find the control by its accessible name, then reach it using only Tab.
+priv fn Rig.tab_to(mut r: Rig, name: str) {
+    let labels = Vec.filled<u8>(20000, 0)
+    assert r.s.copy_names(mut labels).to_u64() <= labels.len()
+    let id = 0u64
+    for n in r.s.controls {
+        let at = n.label_at.to_u64()
+        if labels[at..at + n.label_len.to_u64()] == std.bytes.of_str(name) { id = n.id }
+    }
+    assert id != 0
+    for _ in 0..r.s.controls.len() {
+        if r.s.win.focused().bits == id { return }
+        r.send(7, 0, 9.0, 0.0)
+    }
+    assert r.s.win.focused().bits == id
+}
+
+test "the keyboard alone can choose, edit and remove an instrument" {
+    let r = Rig.new()
+    for name in ["A menu", "Instrument", "Synth", "Next"] {
+        r.tab_to(name)
+        r.key(0, 13.0)
+    }
+    let id = edited(r)
+    let .Some(p) = catalog.preset(catalog.SYNTH, 1) else { assert false; return }
+    assert r.m.song.device(id) is .Some(d) && d.params == p.values
+    r.tab_to("Detune")
+    r.key(0, HOME)
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.SYNTH_DETUNE.to_u64()] == -2400.0
+    r.key(CTRL, 122.0)
+    assert r.m.song.device(id) is .Some(d) && d.params == p.values
+    r.tab_to("Detune")
+    r.key(0, 13.0)
+    assert r.m.edit is .Some(e) && e.focused && r.s.win.focused() == edit_id(r.m, e.what)
+    r.key(0, 27.0)
+    assert r.m.edit.is_none() && r.m.dock.is_some()
+    r.tab_to("Remove instrument")
+    r.key(0, 13.0)
+    assert r.m.song.project().tracks[0].instrument.is_none()
+}
