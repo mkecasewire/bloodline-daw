@@ -1,0 +1,102 @@
+/// The mix in pictures: loudness, stereo picture and a fine spectrum of the main track or a track, for the Meters panel.
+/// The sound comes from outlets behind those of the recorder, so it is that after the level, as it is heard.
+namespace engine;
+
+/// Most sources at a time.
+pub const MAX_VIEWS: u64 = 2
+/// Points of the stereo picture, as pairs of left and right.
+pub const VIEW_POINTS: u64 = 256
+/// Where the spectrum and the points begin in what `Engine.read_view` writes, and how many values that are.
+pub const VIEW_FINE: u64 = 12
+pub const VIEW_STEREO: u64 = VIEW_FINE + meter.FINE_BANDS
+pub const VIEWED: u64 = VIEW_STEREO + 2 * VIEW_POINTS
+
+priv struct Viewed {
+    source: u32
+    meter: meter.Meter
+    left: [f32; 256] = [0.0; 256]
+    right: [f32; 256] = [0.0; 256]
+    next: u64 = 0
+    /// Frames until the next point, and from one to the next: the points span a thirtieth of a second.
+    wait: u64 = 0
+    every: u64
+    /// Frames measured since this source was chosen.
+    fed: u64 = 0
+}
+
+/// Measures these sources, 0 for the main track, and no others. One that was measured before goes on. False, changing
+/// nothing, for too many. Allocates.
+pub fn Engine.set_views(mut e: Engine, sources: [u32]) -> bool {
+    if sources.len() > MAX_VIEWS { return false }
+    let old = std.mem.replace(mut e.views, [])
+    for i in 0..sources.len() {
+        let source = sources[i]
+        if old.find_index({ x => x.source == source }) is .Some(at) {
+            try { e.views.push(old.remove(at)?) } catch { std.NotFound { .. } => () }
+        } else if meter.Meter.new(e.rate.to_f32()) is .Some(m) {
+            e.views.push(Viewed { source, meter: move m, every: std.num.max(1, (e.rate / 30.0 / VIEW_POINTS.to_f64()).to_u64()) })
+        }
+        let _ = e.place_outlet(MAX_OUTLETS + i, source, AFTER_LEVEL, 0)
+    }
+    if e.outlets.len() > MAX_OUTLETS { for i in sources.len()..MAX_VIEWS { let _ = e.place_outlet(MAX_OUTLETS + i, 0, OUTLET_OFF, 0) } }
+    true
+}
+
+/// Takes the sound of the render that ends now.
+@budget(max_heap_allocs: 0)
+fn Engine.feed_views(mut e: Engine, n: u64) {
+    for i in 0..e.views.len() {
+        let o: view Outlet = e.outlets[MAX_OUTLETS + i]
+        let _ = e.views[i].meter.feed(o.left[0..n], o.right[0..n])
+        e.views[i].fed += n
+        let at = e.views[i].wait
+        while at < n {
+            let place = e.views[i].next
+            e.views[i].left[place] = o.left[at]
+            e.views[i].right[place] = o.right[at]
+            e.views[i].next = (place + 1) % VIEW_POINTS
+            at += e.views[i].every
+        }
+        e.views[i].wait = at - n
+    }
+}
+
+/// Writes what a source sounds like now, in the order of docs/architecture.md, if `out` holds it. Returns the values
+/// needed, 0 without that source.
+@budget(max_heap_allocs: 0)
+pub fn Engine.read_view(e: Engine, number: u64, mut out: [f32]) -> u64 {
+    if number >= e.views.len() { return 0 }
+    if out.len() < VIEWED { return VIEWED }
+    let x = e.views[number]
+    let r = x.meter.read()
+    let (hz, db) = x.meter.strongest_tone() ?? (0.0, meter.FLOOR_DB.to_f64())
+    let values: [f32; 12] = [
+        x.source.to_f32(), (x.fed.to_f64() / e.rate).to_f32(), r.momentary_lufs, r.short_term_lufs, r.integrated_lufs, r.loudness_range_lu,
+        r.true_peak_dbtp, r.correlation, r.level_left_db, r.level_right_db, hz.to_f32(), db.to_f32(),
+    ]
+    for i in 0..values.len() { out[i] = values[i] }
+    let _ = x.meter.read_fine(mut out[VIEW_FINE..VIEW_STEREO])
+    for i in 0..VIEW_POINTS {
+        // The oldest first.
+        let from = (x.next + i) % VIEW_POINTS
+        out[VIEW_STEREO + 2 * i] = x.left[from]
+        out[VIEW_STEREO + 2 * i + 1] = x.right[from]
+    }
+    VIEWED
+}
+
+/// Measures up to two sources for the Meters panel, or none; see `Engine.set_views`.
+@export("bl_view")
+pub fn bl_view(handle: u64, sources: [u32]) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.set_views(sources)
+}
+
+/// Writes what one of them sounds like; see `Engine.read_view`.
+@export("bl_viewed")
+pub fn bl_viewed(handle: u64, number: u32, mut out: [f32]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.read_view(number.to_u64(), mut out).to_u32()
+}

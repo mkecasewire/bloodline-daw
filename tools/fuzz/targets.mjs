@@ -339,6 +339,8 @@ const CALLS = {
     bl_meters: ['h', 'out'],
     bl_watch: ['h', 'id'],
     bl_watched: ['h', 'out'],
+    bl_view: ['h', 'ids'],
+    bl_viewed: ['h', 'channel', 'out'],
     bl_demo_sample: ['channel', 'bpm', 'rate', 'out', 'same'],
     bl_tempo: ['f32', 'same', 'rate'],
     bl_sound: ['text', 'bpm', 'semitones', 'rate', 'out', 'same'],
