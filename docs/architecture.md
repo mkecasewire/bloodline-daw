@@ -16,7 +16,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 |---|---|---|
 | `session/` | pure Blood package, no UI or host access | the project: tracks, clips, tempo, loop, undo, JSON, and the plan sent to the engine |
 | `engine/` | Blood package, builds `engine.wasm` | turning a plan plus samples into audio |
-| `ableton/` | pure Blood package | reading an Ableton Live set into plain data |
+| `ableton/`, `reaper/` | pure Blood packages | reading an Ableton Live set or REAPER project into plain data |
 | `stretch/` | pure Blood package | tempo of a recording, time and pitch |
 | `fx/`, `glitch/`, `dyneq/` | pure Blood packages | effects, including beat-based processing and dynamic EQ |
 | `synth/`, `organ/` | pure Blood packages | instruments, including drawbar organ and electric piano |
@@ -31,7 +31,8 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `lab/`, `listen/`, `granular/`, `vocoder/` | Blood packages, not connected yet | notes turned into audio, analysis of recordings, two more sound makers |
 | `align/`, `beats/`, `reference/`, `notefx/`, `strings/`, `remix/` | Blood packages, not connected yet | fitting recordings together, beats of live playing, matching a reference, live note effects, plucked instruments, rearranged loops |
 | `advice/` | pure Blood package, not connected yet | offline checks of individual tracks and the mix |
-| `play/`, `process/`, `reaper/`, `tuning/` | Blood packages, empty for now | live playing, effects on whole recordings, REAPER files, tunings |
+| `play/` | Blood package, builds `play.wasm`, not connected yet | playing an instrument live from keys |
+| `process/`, `tuning/` | Blood packages, empty for now | effects on whole recordings, tunings |
 | `launch/` | pure Blood package, in the engine | when the clips of the launcher start and end |
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
@@ -71,15 +72,15 @@ clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, 
 note count (1)  notes of each track, in track order                        × track_count
 note   (4)   start_s, end_s, pitch, velocity                               × note_count
 lane   (4)   what, index, param, point_count                               × lane_count
-point  (2)   at_s, value                                                  × point_count
+point  (2)   at_s, value                                                   × point_count
 cell   (10)  track_index, row_id, id, sample_id, offset_s, dur_s, gain, fade_in_s, fade_out_s, once   × cell_count
 ```
 
 `gain` is linear. `audible` combines mute and solo, also through groups. The length must match the counts exactly.
-`material` is a positive integer local to a session. The session compares tempo, clips, cells, and the ids, order, kinds and
+`material` is a positive integer local to a session. The session compares tempo, clips, cells, automation, and the ids, order, kinds and
 routes of tracks and sends, and the devices in use across edits, undo, redo, gesture restarts, resets and loads. A difference advances the
 number, and so do the beginning and end of a take.
-It is never saved. With `whole = 0`, clip, note, lane, point and cell counts are zero. The tables after sends are omitted.
+It is never saved. With `whole = 0`, the clip, note, lane, point and cell counts are zero, and none of the tables after the sends follow.
 Such a plan can reuse the newest accepted material, including material waiting for the current crossfade to end,
 only when its number, tempo, ordered track ids, kinds and outputs, ordered device ids, kinds and owners, and ordered send ids and endpoints match. Send gains, device settings and device
 samples may differ.
@@ -88,7 +89,7 @@ Up to 2,048 lanes share 100,000 points in lane order. Each targets a different p
 For `what = 0`, `index` names a track (`param` 0 volume or 1 pan) or the main track at `track_count` (volume only).
 For `what = 1`, `index` names a device row and `param` its catalog parameter. For `what = 2`, `index` names a send
 row in the original send order and `param` is 0 for level. Lane edits require a whole plan with a new material number.
-Every lane has at least one point. Times increase, with two equal times allowed for a jump. The first value
+A device that is switched off has no lanes. Every lane has at least one point. Times increase, with two equal times allowed for a jump. The first value
 ends the incoming line and the second applies from that time on. Outside the points the endpoint values hold.
 
 The engine reads lanes at the end of each timeline step of up to 64 frames, or at the playhead while stopped.
@@ -119,7 +120,7 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
 - `begin_take(track, beat)` starts a take and `end_take(sample, offset)` places the recording as one undo step.
   In between, `session` refuses undo, redo, tempo and loop changes, loading, replacing the project and deleting the
   track. The plan then leaves out the loop and that track's clips.
-- Saved files have version 6, and versions 1 to 5 still open. The number must rise with every new stored field, because
+- Saved files have version 7, and versions 1 to 6 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -162,6 +163,22 @@ A seek, a wrap or a stop clears its captured audio. Other devices keep their nor
   placed in clips.
 - A file keeps only the lists in use, with five numbers for each note: start, length, pitch, velocity, mute.
 
+## Automation in `session`
+
+- `Track.lanes` and `Project.main_lanes` hold at most one `Lane` for each control: volume and pan of a track, group or
+  return, the volume of the main track, the level of a send, and every setting of a device in `catalog/`. Calls name one by a
+  `Control`: the track (0 for the main track), the target (0 for the track itself, or its device or send) and the parameter.
+  `control_range` says what values it takes. Settings of plugins cannot be automated.
+- A point has a beat and a value. The value runs straight between points and holds before the first and after the last.
+  Two points on a beat are a jump; of more, the first and the last stay. While a lane exists its control's stored value is
+  kept but not used. A lane never is empty: it comes with its first point and goes with its last.
+- `set_lane_points` replaces a whole lane. `add_point`, `move_points` and `delete_points` name points by their place in it; a
+  moved point removes those it passes, so a drag uses `restart` as clips do. `draw_points` thins a stroke drawn by hand to a
+  share of the range. `clear_lane_range` and `move_lane_range` work on a range of time and leave the curve outside it alone.
+- A copied track or effect brings its lanes, which name the new ids. Lanes go with their device or send. `ripple` moves
+  automation with the bars; moving clips does not.
+- Up to 2,048 lanes and 100,000 points. In the undo history eight points count as one clip.
+
 ## Clip launcher in `session`
 
 - `Project.rows` holds up to 64 rows in order. `Project.cells` holds at most one cell for each row and ordinary track, and
@@ -190,13 +207,13 @@ bl_play(h, at_s: f64) -> bool
 bl_stop(h) -> bool
 bl_seek(h, at_s: f64) -> bool                    keeps playing if it was
 bl_render(h, mut left: [f32], mut right: [f32]) -> u32              frames written (equal lengths, up to 4096)
-bl_position(h) -> f64                            seconds
+bl_position(h) -> f64                            seconds; what is heard, so bl_latency behind the timeline
 bl_playing(h) -> bool
 bl_count_in(h, at_s: f64, beats: u32) -> u32     frames until playback starts at at_s, 0 on failure
 bl_launch(h, seq: u32, action: u32, id: u32, expected: u32, grid: u32, at_s: f64, mut out: [f64]) -> u32    0 accepted, see below
 bl_launches(h, mut out: [f64]) -> u32            what each track plays and waits for, 0 while all follow the song
 bl_live(h, track: u32, key: u32, velocity: f64, on: bool) -> bool     starts or ends a note played by hand, see below
-bl_latency(h) -> u32                             frames from timeline to output, 0 for now
+bl_latency(h) -> u32                             frames from timeline to output, for the newest plan
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
 bl_measure(h, on: bool) -> bool                  measures the main track, from nothing if it already did, or stops
 bl_measure_audio(h, left: [f32], right: [f32]) -> bool    up to 4096 frames that do not come from the timeline
@@ -217,6 +234,8 @@ hold exactly those. It needs no handle, allocates, and takes seconds for a long 
 Render steps end at multiples of 64 timeline frames, or sooner for a loop, jump or change of plan. Tracks and groups run
 last to first, then returns, then the main track. The metronome comes after the main fader, so the main volume does not
 change it.
+Every path to a strip is delayed to match its latest input, and the metronome by the total, so effects with latency do not
+put tracks out of time.
 
 During a count-in `bl_playing` is true, `bl_position` stays at the requested time, and the beat clicks even with the
 metronome off. The worklet receives `{ type: 'count', at, beats, seq }` and answers `{ type: 'count', seq, frame, latency }`,
@@ -340,7 +359,15 @@ app_inputs(h, names: [u8], device: u32)          names of the inputs, one per li
 app_input_level(h, peak: f32)                    the input's peak since the last call
 app_take(h, id: u32, offset_s: f64, pass_s: f64, takes: u32) -> bool    ends a take; id 0 when nothing was recorded; takes must be 1
 app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll, Ctrl+wheel zoom, Alt+wheel over the track headers for their height; true if handled
+app_launch(h, mut out: [f64]) -> u32             takes the oldest launch: action, id, grid and expected of bl_launch, and at_s; 0 when there is none
+app_launched(h, code: u32)                       the engine's answer to it
+app_launches(h, values: [f64]) -> bool           layout of bl_launches, empty while all tracks follow the song
+app_touch(h, on: bool)                           larger targets in the launcher, for fingers
 app_cursor(h) -> u32                             the mouse cursor for where the pointer is or what it drags
+app_reaper_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 RPP without changing the song
+app_reaper_needs(h, mut out: [u8]) -> u32        requested path strings as JSON, same size convention as app_live_needs
+app_reaper_found(h, found: [u8]) -> bool         one flag per requested recording
+app_reaper_build(h, ids: [u32]) -> bool          after Import only, one sample id per path, 0 to skip a recording
 app_live_open(h, name: [u8], xml: [u8]) -> bool  reads an unpacked Live set and asks for its audio; false after a notice that says why not
 app_live_needs(h, mut out: [u8]) -> u32          JSON of its files and sources; bytes needed, writes only if `out` is large enough
 app_live_found(h, found: [u8]) -> bool           one number per file, 0 while it is missing
@@ -367,9 +394,19 @@ storage, `44` find the companion app, `45` ask it to show a code, `46` pair with
 `138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards. `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
+REAPER import uses `151` to pick a project, `152` to add recordings (0 for files, 1 for a folder,
+−1 to release the selection on cancel), and `153` to decode and import. The host matches only supplied
+files, by the longest unique path suffix. ZIP contents stay in memory. Project paths never request
+filesystem or network access. `app/reaper.blood` checks the folder layout and track limits before
+resetting the session, uses `arrange` for the audio, then inserts the groups. A folder with audio gets
+a separate child for its clips. Like Live import, replacement clears the previous project's undo history.
+
 Recording effects: `8` close the input (0) or open it with channel 1, channel 2 or both in stereo (3), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the
 delay from playing a sound to recording it. `2` also ends a recording.
+
+Effect `154` launches cells: the host takes one request with `app_launch`, passes it to the engine and answers with
+`app_launched`. 155 to 157 are kept for the launcher.
 
 Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
 **100** trims the clip to the range of the prepared result.
@@ -426,6 +463,19 @@ successful autosave removes unreferenced files from IndexedDB.
 On load, samples keep the ids in the saved project, so the host can feed the engine from storage. The host calls
 `app_import_begin` only for new audio; peaks are saved inside the project.
 
+## The clip launcher
+
+`app/launcher.blood` connects the grid of `app/grid.blood` to the project and the engine. It takes the place of the
+arrangement, by its button or the G key, and closes the mixer.
+
+- `Grid` holds copies for drawing. `list_grid` fills it from the project when its revision or the window changes, and with
+  what plays before every frame.
+- What plays is only what `app_launches` reported last. A press changes nothing until the engine has accepted it. The engine
+  does not know which Stop cell silenced a track, so `Launcher.stops` keeps that for the grid.
+- The grid's requests name places on the screen; `grid_action` turns them into ids. Everything that fills a cell goes
+  through `ask_fill`, which asks before it replaces one.
+- Set the tempo with `change_bpm`, not `set_bpm`: it says why a tempo is refused when a cell would become too short.
+
 ## The note editor
 
 `app/roll.blood` and `app/roll_view.blood` hold the piano grid, and `app/notes_panel.blood` joins it to one note clip.
@@ -463,6 +513,26 @@ of the window. The host maps drum classes to kit keys 36, 38, 42, 46 and 45.
 panel. It converts times to beats at the song tempo, optionally snaps starts on the song grid, and bounds
 each note to the clip. A single session gesture inserts the track, instrument and note clip below the
 recording. Cancelling, a stale result or an empty detection leaves the arrangement unchanged.
+
+## Automation lanes
+
+`app/automation.blood` holds the lane of one parameter: the curve (`draw_lane`), the controls beside it (`draw_lane_head`)
+and their menus (`draw_lane_menu`, drawn last, over everything). It is not in the arrangement yet, because the project has no
+lanes. `AutoLane` keeps the selection, its height and a copy of one list of `LanePoint`, but no project state:
+
+- `AutoLane.show(points)` shows a list. False, changing nothing, for points out of order, outside the range of the
+  parameter (`LaneKnob`) or more than two on a beat. `AutoLane.place` gives it the view of the song, the grid and the
+  playhead, before every frame.
+- Its messages are `Msg.Lane`, with the lane's id, and go to `on_lane`.
+- `AutoLane.take()` gives the new points once after each gesture, key or typed value that changed them: one undo step. An
+  empty list means that the lane is deleted. A drag shows its result before that. To take it back, the caller shows the
+  older points.
+- `AutoLane.wish()` says once that the user wants to hide the lane, show another of `choices` in it or open one more.
+- `AutoLane.now()` is the value at the playhead, for the controls of the parameter. `AutoLane.hint` and `AutoLane.cursor`
+  answer the status bar and `app_cursor`.
+
+Values run straight between points, as the engine will play them, so on a scale in decibels or octaves the line bends.
+Curves with more than 192 corners in view are painted by pixel columns, because a canvas draws at most 256 strokes.
 
 ## Project files
 
@@ -534,6 +604,16 @@ edits_sound(rate: f32, left: [f32], right: [f32], mut out: [f64]) -> u32    firs
 clip plays is edited, and the new recording holds nothing else. Normalise has a panel. The others set `ToolPanel.at_once`:
 no panel, and the result applies itself. Remove silence makes no recording: the worker answers with a shorter range of the
 same one, and request 100 trims the clip to it.
+
+“Tempo and pitch” uses the `stretch` job. In `app/tempo_pitch.blood`, the output/input duration ratio is
+the original BPM divided by the new BPM. Bars use the song tempo and time signature. “Fit to the song”
+uses `ToolPanel.at_once` with the recording’s recognised tempo and zero pitch change. If a loop is a whole
+number of bars to within half a source frame, Fit uses that exact bar count at the new tempo.
+
+`web/stretch-job.js` takes `{ ratio, semitones }` and sends just the selected range to `bl_warp` with the
+map `[0, 0, dur, dur * ratio]`. The panel and worker enforce the same limits. Pitch is within ±48 semitones,
+`ratio * 2^(semitones / 12)` must be between 0.25 and 4, and neither end of the map can exceed 200 million
+frames. The new recording starts at offset zero and the clip keeps its position in the song.
 
 ## Finishing a mix
 
@@ -645,6 +725,19 @@ open the reports carry `measured` too; the page sends `{ type: 'measure', action
 the song" exports to memory and measures those bytes on the main thread. Audio data is copied to the worklet in small chunks so loading a file does not interrupt playback.
 Projects and decoded samples are kept in IndexedDB.
 
+### Offline startup and updates
+
+After the UI opens and the stored project has been read, `web/main.js` starts `startOffline` without
+waiting for it. The app can still run online if registration is unavailable or refused. The production
+worker caches the files listed by `tools/build.mjs` together, checking their hashes before installation.
+The development server substitutes a worker that clears the site's caches and never handles fetches.
+
+A waiting version gets one notice in the page. The Reload button sends request `147` to the host to switch workers. Other open
+Bloodline tabs block that switch and the notice asks the user to close them and try again.
+The host checks song playback, file preview, recording and pending or failed saves both at the click
+and when the new controller takes over. If the app becomes busy during activation, the page stays put
+until another click. A take blocks the switch until its audio is stored.
+
 ## Listening without the editor
 
 Serve `dist/` over HTTPS or localhost. Open `/player/` and drop or select a file, or put a project on
@@ -669,3 +762,16 @@ order or available by range, and a reader that releases each verified chunk as i
 
 After building, run `node player/check.mjs` with Playwright available to Node. Set `CHROMIUM` to a local
 Chromium executable to use it. The check creates a song with `web/bundle.js` and uses a loopback server.
+### Recovery
+
+`web/main.js` installs `createProblems` from `web/problems.js`. The host loads the editor once and passes
+the same bytes to `start` and their SHA-256 hash to the local problem report. The UI reports traps and watches
+the graphics device before teardown. The audio host reports processor failures separately from device changes.
+Only live playback reports start the two-second sound check. Hiding the tab, exporting, stopping playback
+or interrupting the audio context suspends it until playback reports resume. A short delay lets queued
+reports through after the main thread has been busy.
+
+Recovery reads `app_save` directly, even between autosaves. After an editor trap the host stops running
+the editor and offers the last committed JSON from `store.project()` for download. It never saves that
+older copy over the project. Storage reports can include the original error as a second argument so the
+panel can distinguish a full disk from a permission failure. Audio files stay separate from the JSON.
