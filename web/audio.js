@@ -111,6 +111,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let heardAt = 0
   // Sample id to a token for that upload; a dropped or replaced upload loses its token and stops.
   const sent = new Map()
+  // The samples of the newest whole plan.
+  let used = new Set()
   let uploads = Promise.resolve()
   const waiting = []
   // Count-ins that wait for an answer, by their transport number.
@@ -232,7 +234,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   function sendPlan(plan, serial) {
     port.postMessage({ type: 'plan', words: plan, serial })
     if (!wholePlan(plan)) return
-    for (const id of planSamples(plan)) {
+    used = new Set(planSamples(plan))
+    for (const id of used) {
       if (sent.has(id)) continue
       const token = {}
       sent.set(id, token)
@@ -248,7 +251,13 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (!current()) return
     if (!sample) throw Error('it is missing from storage, so its clips are silent')
     const { channels } = sample
-    const { ok } = await request({ type: 'begin', id, channels: channels.length, frames: channels[0].length })
+    const begin = () => request({ type: 'begin', id, channels: channels.length, frames: channels[0].length })
+    let { ok } = await begin()
+    if (!ok && current()) {
+      // Room for it may come from samples that nothing plays. They are sent again when a plan needs them.
+      for (const other of [...sent.keys()]) if (other !== id && !used.has(other)) drop(other)
+      ok = (await begin()).ok
+    }
     if (!ok && current()) throw Error('the project holds too much audio')
     const flying = []
     for (const { at, parts } of chunks(channels)) {
@@ -257,6 +266,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       flying.push(request({ type: 'write', id, at, parts: copies }, copies.map((data) => data.buffer)))
       if (flying.length >= CHUNKS_IN_FLIGHT) await flying.shift()
     }
+  }
+
+  function drop(id) {
+    if (sent.delete(id) && port && !failed) port.postMessage({ type: 'drop', id })
   }
 
   async function load(id, rate) {
@@ -373,9 +386,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     load: (id) => load(id, ensureContext().sampleRate),
 
     /** Release any copy already sent to the engine and cancel an upload still in progress. */
-    dropSample(id) {
-      if (sent.delete(id) && port && !failed) port.postMessage({ type: 'drop', id })
-    },
+    dropSample: drop,
 
     /** Forgets every sample, for a new project. */
     dropSamples() {
