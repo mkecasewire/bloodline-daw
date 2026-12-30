@@ -1,0 +1,55 @@
+/// The controls for sends before the fader, sends between returns and the delay of a track.
+namespace app;
+
+test "a send goes before the fader and back from its menu, and says so" {
+    let r = desk()
+    let a = id_of(r, "A")
+    let room = id_of(r, "Room")
+    r.m.song.set_send(a, room, 0.5)
+    r.m.menu = .Send { track: a, to: room }
+    r.redraw()
+    hit(mut r, "Before the fader", 0.5, 0.5)
+    assert r.m.song.track(a) is .Some(t) && t.sends[0].before && t.sends[0].gain == 0.5
+    r.m.menu = .Send { track: a, to: room }
+    r.redraw()
+    hit(mut r, "Before the fader", 0.5, 0.5)
+    assert r.m.song.track(a) is .Some(t) && !t.sends[0].before
+}
+
+test "a return feeds another one, and what would go round is refused with the reason" {
+    let r = desk()
+    let room = id_of(r, "Room")
+    let echo = id_of(r, "Echo")
+    assert r.controls("Room to Room").is_empty()
+    r.m.set_knob(.Send { track: echo, to: room }, 0.5)
+    assert r.m.send(echo, room) == .Some(0.5)
+    r.m.set_knob(.Send { track: room, to: echo }, 0.5)
+    assert r.m.send(room, echo).is_none() && r.m.notice.contains("Echo already reaches Room")
+}
+
+test "a delay is set in steps and typed, stays in its limits and shows in the strip" {
+    for mixer in [true, false] {
+        let r = desk()
+        r.m.mixer = mixer
+        let a = id_of(r, "A")
+        assert r.controls("Track delay of A").is_empty()
+        r.m.menu = .Delay { id: a }
+        r.redraw()
+        hit(mut r, "\u{2212}10", 0.5, 0.5)
+        hit(mut r, "\u{2212}1", 0.5, 0.5)
+        assert r.m.song.track(a) is .Some(t) && std.f64.abs(t.delay + 0.011) < 1.0e-9
+        assert r.m.menu is .Delay { .. }
+        hit(mut r, "\u{2212}11 ms", 0.5, 0.5)
+        assert r.m.edit is .Some(_) && r.m.menu is .Delay { .. }
+        r.m.finish_edit()
+        r.m.type_delay(a, " 12,5 ms")
+        assert shift_text(r.m.delay_of(a)) == "+12.5 ms"
+        for bad in ["101", "-101", "soon", ""] {
+            r.m.type_delay(a, bad)
+            assert shift_text(r.m.delay_of(a)) == "+12.5 ms" && r.m.notice.contains("-100 to 100")
+        }
+        r.m.menu = .None
+        r.redraw()
+        assert r.controls("Track delay of A").is_empty() != mixer
+    }
+}

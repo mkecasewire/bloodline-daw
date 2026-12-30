@@ -34,6 +34,8 @@ pub struct Set {
     pub left_out: Vec<str> = []
     pub groups: Vec<Strip> = []
     pub returns: Vec<Strip> = []
+    /// Whether all sends to each of them are taken before the fader. Live has one switch for each return.
+    pub sends_before: Vec<bool> = []
     pub main: Strip = Strip {}
     /// The rows of the Session View by name, which is empty for one without a name of its own.
     pub scenes: Vec<str> = []

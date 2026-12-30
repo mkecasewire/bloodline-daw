@@ -77,5 +77,5 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
 - Other envelopes inside clips: a pitch that moves, MIDI controllers, devices, envelopes with a loop of their own, and a
   moving gain on a track with effects.
-- Sends from one return to another.
+- A send of a return that would feed itself, directly or through others.
 - Notes and clips that are switched off.

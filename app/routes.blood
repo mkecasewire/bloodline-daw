@@ -1,0 +1,72 @@
+/// The delay of a track, and what the mixer says about sends that cannot be.
+namespace app
+
+priv const DELAY_W: f64 = 214.0
+priv const DELAY_H: f64 = 62.0
+
+/// What moves how a track reaches the mix.
+pub enum RoutesMsg {
+    /// Whether a send takes the sound before the fader.
+    Before { track: u32, to: u32, on: bool }
+    /// The delay of a track in milliseconds.
+    Delay { id: u32, ms: f64 }
+}
+
+/// Handles a message about sends and delays.
+pub fn Model.on_routes(mut m: Model, msg: RoutesMsg) {
+    let _ = match msg {
+        .Before { track, to, on } => m.song.set_send_before(track, to, on)
+        .Delay { id, ms } => m.song.set_track_delay(id, ms / 1000.0)
+    }
+}
+
+/// The delay of a track in milliseconds.
+pub fn Model.delay_of(m: Model, id: u32) -> f64 { if m.song.track(id) is .Some(t) { t.delay * 1000.0 } else { 0.0 } }
+
+/// A delay as text, such as −12.5 ms.
+pub fn shift_text(ms: f64) -> str {
+    let tenths = std.f64.round(ms * 10.0)
+    "${if tenths < 0.0 { "\u{2212}" } else if tenths > 0.0 { "+" } else { "" }}${short_number(std.f64.abs(tenths) / 10.0, 1)} ms"
+}
+
+/// Sets the delay that was typed.
+pub fn Model.type_delay(mut m: Model, id: u32, text: str) {
+    let number = text.trim().replace("\u{2212}", "-").replace("ms", "").replace("+", "").replace(",", ".")
+    let ms = try { std.num.parse_f64(number.trim())? } catch { std.Malformed => std.f64.NAN }
+    if ms >= -1000.0 * session.MAX_TRACK_DELAY && ms <= 1000.0 * session.MAX_TRACK_DELAY { m.on_routes(.Delay { id, ms }) }
+    else { m.notice = "The delay is a number of milliseconds from -100 to 100." }
+}
+
+/// Why a send is refused, in words.
+pub fn Model.no_send(m: Model, track: u32, to: u32) -> str {
+    if m.song.project().tracks.is_empty() || m.song.can_send(track, to) { return "There is no room for more sends." }
+    let from = if m.song.track(track) is .Some(t) { t.name.clone() } else { "" }
+    let name = if m.song.track(to) is .Some(t) { t.name.clone() } else { "" }
+    "$name already reaches $from, through sends, groups or an effect that follows it. The sound would go round in a circle."
+}
+
+/// The small window for the delay of a track.
+pub fn delay_menu(mut v: ui.View<Msg>, m: Model, id: u32, x: f64, y: f64) {
+    let .Some(t) = m.song.track(id) else { return }
+    let ms = m.delay_of(id)
+    panel(mut v, m, x, y, DELAY_W, DELAY_H) { mut v =>
+        v.col("delay", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(6.0) }) { mut v =>
+            v.row("value", ui.Box { h: px(22.0) }) { mut v =>
+                if m.edit is .Some(e) && e.what == (Editing.Delay { id }) {
+                    edit_field(mut v, e, "Delay of ${t.name}", DELAY_W - 12.0, 22.0)
+                    return
+                }
+                v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v => write(mut v, "Track delay", 0.0, 4.0, 110.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
+                let style = button_style(mut v, .Plain, true, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+                v.button_box("type", shift_text(ms), px(76.0), px(22.0), style, Msg.Edit { what: .Delay { id } })
+                v.describe(0, "Type the delay of ${t.name}. Below 0 it is heard before the others.")
+            }
+            v.row("steps", ui.Box { h: px(22.0), gap: 4.0 }) { mut v =>
+                for (key, text, to) in [("a", "\u{2212}10", ms - 10.0), ("b", "\u{2212}1", ms - 1.0), ("c", "0", 0.0), ("d", "+1", ms + 1.0), ("e", "+10", ms + 10.0)] {
+                    button(mut v, key, text, .Plain, 37.0, 22.0, false, Msg.Routes { msg: .Delay { id, ms: to } })
+                    v.describe(0, if to == 0.0 { "No delay" } else { "$text milliseconds" })
+                }
+            }
+        }
+    }
+}

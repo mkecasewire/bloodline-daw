@@ -11,6 +11,8 @@ priv const EFFECT_ROWS: u64 = 5
 priv const SEND_H: f64 = 36.0
 priv const SENDS_BUTTON_H: f64 = 30.0
 priv const PAN_H: f64 = 22.0
+// The delay of a track beside its route.
+priv const DELAY_MARK_W: f64 = 50.0
 priv const READOUT_H: f64 = 26.0
 priv const SWITCHES_H: f64 = 34.0
 priv const STRIP_MIN_W: f64 = 110.0
@@ -278,6 +280,10 @@ priv fn title(mut v: ui.View<Msg>, name: str, kind: str, w: f64, chosen: bool) {
 
 priv fn draw_route(mut v: ui.View<Msg>, m: Model, t: session.Track, w: f64) {
     let id = t.id
+    // A track that is heard earlier or later says so beside where it goes.
+    let ms = m.delay_of(id)
+    let whole = w
+    let w = if ms == 0.0 { w } else { w - DELAY_MARK_W }
     v.row("route", ui.Box { h: px(ROUTE_H), pad: ui.Insets { left: 6.0, top: 5.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         let name = if m.song.track(t.group) is .Some(g) { g.name.clone() } else { "Main" }
         if t.kind == session.RETURN {
@@ -288,6 +294,9 @@ priv fn draw_route(mut v: ui.View<Msg>, m: Model, t: session.Track, w: f64) {
             group(mut v, "box") { mut v =>
                 value_button(mut v, "to", "${t.name} goes to", "To $name", .Field, w - 15.0, 18.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Route { id } })
             }
+        }
+        if w < whole {
+            value_button(mut v, "delay", "Track delay of ${t.name}", shift_text(ms), .Link, DELAY_MARK_W, 18.0, ui.Font.aligned(10.0, 0, .Right), Msg.Open { menu: .Delay { id } })
         }
     }
 }
@@ -326,7 +335,7 @@ priv fn draw_sends(mut v: ui.View<Msg>, m: Model, t: session.Track, w: f64) {
     let id = t.id
     if m.is_low() {
         v.row("sends", ui.Box { h: px(SENDS_BUTTON_H), pad: ui.Insets { left: 6.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            if t.kind != session.RETURN && !m.returns().is_empty() {
+            if m.returns().view_of().any({ x => x.0 != id }) {
                 let n = t.sends.len()
                 button(mut v, "open", "$n ${if n == 1 { "send" } else { "sends" }}", .Plain, w - 13.0, 22.0, false, Msg.Open { menu: .Sends { id } })
             }
@@ -334,7 +343,7 @@ priv fn draw_sends(mut v: ui.View<Msg>, m: Model, t: session.Track, w: f64) {
         return
     }
     v.col("sends", ui.Box { h: px(SEND_H * m.send_rows().to_f64()), pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-        if t.kind == session.RETURN {
+        if t.kind == session.RETURN && m.returns().len() == 1 {
             write(mut v, "No sends", 8.0, 2.0, w - 18.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             return
         }
@@ -354,12 +363,19 @@ priv fn draw_send(mut v: ui.View<Msg>, m: Model, t: session.Track, to: u32, name
     let gain = m.send(track, to)
     let label = "${t.name} to $name"
     v.col_at("send", to.to_u64(), ui.Box { w: px(w), h: px(SEND_H) }) { mut v =>
+        // Its own row stays empty on a return, so that the others are level with those of the tracks.
+        if to == track { return }
+        let before = t.sends.view_of().any({ x => x.to == to && x.before })
         v.row("top", ui.Box { h: px(18.0) }) { mut v =>
             if m.edit is .Some(e) && e.what == (Editing.Level { knob }) {
                 edit_field(mut v, e, label, w, 18.0)
                 return
             }
-            v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v => write(mut v, name, 0.0, 2.0, w - 58.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
+            v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v => write(mut v, if before && !small { "Pre $name" } else { name }, 0.0, 2.0, w - if small && gain.is_some() { 90.0 } else { 58.0 }, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
+            if small && gain.is_some() {
+                button(mut v, "before", "Pre", if before { .On } else { .Plain }, 30.0, 17.0, false, Msg.Routes { msg: .Before { track, to, on: !before } })
+                v.describe(if before { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "$label before the fader")
+            }
             let press = if gain.is_none() { Msg.ResetKnob { knob } } else if small { Msg.RemoveSend { track, to } } else { Msg.Open { menu: .Send { track, to } } }
             let style = button_style(mut v, .Bare, true, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right))
             v.button_box("level", send_text(gain), px(56.0), .Fill, style, move press)
@@ -513,8 +529,10 @@ pub fn send_menu(mut v: ui.View<Msg>, m: Model, track: u32, to: u32) {
     let w: f64 = 150.0
     let x = m.strip_x(row_of(m, track)) + 5.0
     let y = TITLE_END + ROUTE_H + EFFECTS_H + SEND_H * row + 18.0
-    panel(mut v, m, x, y, w, (if m.control_of(knob) is .Some(of) { 4.0 + motion_lines(m, of) } else { 3.0 }) * ITEM_H) { mut v =>
+    panel(mut v, m, x, y, w, (if m.control_of(knob) is .Some(of) { 5.0 + motion_lines(m, of) } else { 4.0 }) * ITEM_H) { mut v =>
         item(mut v, "type", "Type its level", w, false, Msg.Edit { what: .Level { knob } })
+        let before = m.song.track(track) is .Some(t) && t.sends.view_of().any({ x => x.to == to && x.before })
+        item(mut v, "before", "Before the fader", w, before, Msg.Routes { msg: .Before { track, to, on: !before } })
         item(mut v, "reset", "Reset to 0 dB", w, false, Msg.ResetKnob { knob })
         item(mut v, "remove", "Remove", w, false, Msg.RemoveSend { track, to })
         if m.control_of(knob) is .Some(of) {
