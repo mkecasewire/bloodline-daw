@@ -17,6 +17,8 @@ class Player extends AudioWorkletProcessor {
     this.launches = []
     this.elapsed = 0
     this.quiet = true
+    // Messages about samples that still have to be carried out, in order.
+    this.incoming = []
     this.measuring = false
     this.port.onmessage = ({ data }) => {
       if (this.failed) return
@@ -49,11 +51,12 @@ class Player extends AudioWorkletProcessor {
         return
       }
       case 'begin':
-        return this.answer(this.engine.begin(message.id, message.channels, message.frames))
       case 'write':
-        return this.answer(this.engine.write(message.id, message.at, message.parts), { position: x.bl_position(handle) })
       case 'drop':
-        x.bl_sample_drop(handle, message.id)
+        this.incoming.push(message)
+        // During playback `process` takes them one by one: Firefox delivers every waiting message before it renders
+        // again, and a long file would keep it from doing so.
+        if (!x.bl_playing(handle)) while (this.incoming.length) this.takeIn()
         return
       case 'measure':
         this.measuring = !!x.bl_measure(handle, message.action) && !!message.action
@@ -86,6 +89,14 @@ class Player extends AudioWorkletProcessor {
     if (this.count) this.answerCount(-1)
     this.seq = message.seq
     this.report()
+  }
+
+  takeIn() {
+    const { type, id, channels, frames, at, parts } = this.incoming.shift()
+    const { x, handle } = this.engine
+    if (type === 'drop') x.bl_sample_drop(handle, id)
+    else if (type === 'begin') this.answer(this.engine.begin(id, channels, frames))
+    else this.answer(this.engine.write(id, at, parts), { position: x.bl_position(handle) })
   }
 
   /** `more` for a write says where the song was when it arrived. */
@@ -157,6 +168,7 @@ class Player extends AudioWorkletProcessor {
       this.engine.render(left.length)
       left.set(this.engine.left)
       right.set(this.engine.right)
+      if (this.incoming.length) this.takeIn()
       this.elapsed += left.length
       // Once stopped, one last report shows the meters at zero and then the page can rest.
       if (!this.quiet && this.elapsed >= sampleRate / REPORTS_PER_SECOND) this.report()

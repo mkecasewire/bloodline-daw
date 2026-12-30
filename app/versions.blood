@@ -1,0 +1,190 @@
+/// Earlier project versions. The host keeps the audio and gives us just the list.
+namespace app;
+
+priv const LIST: u32 = 50
+priv const KEEP: u32 = 51
+priv const RESTORE: u32 = 52
+priv const DELETE_VERSION: u32 = 53
+priv const PAGE: u64 = 6
+
+@derive(std.Json)
+priv struct Version { id: u64, time: str, name: str, tracks: u64, clips: u64, seconds: f64 }
+
+@derive(std.Json)
+priv struct History { writable: bool, rows: Vec<Version> }
+
+/// The current page, name being typed and any pending confirmation.
+pub struct Versions {
+    history: Option<History> = .None
+    pub field: ui.TextField = ui.TextField {}
+    first: u64 = 0
+    deleting: Option<u64> = .None
+    pub busy: bool = false
+}
+
+/// Controls of the earlier versions panel.
+pub enum VersionAction {
+    Open, Name { change: ui.FieldChange }, Keep, Restore { id: u64 }, Ask { id: u64 }, Delete, Cancel, Older, Newer
+}
+
+/// Only send one change at a time, and keep the song still until the host answers.
+pub fn Model.version(mut m: Model, move action: VersionAction) {
+    if action is .Open {
+        m.menu = .Versions
+        m.versions = Versions {}
+        m.ask(LIST, 0.0)
+        return
+    }
+    let .Some(history) = m.versions.history else { return }
+    let writable = history.writable
+    let count = history.rows.len()
+    match move action {
+        .Older => if m.versions.first + PAGE < count { m.versions.first += PAGE; m.versions.deleting = .None }
+        .Newer => if m.versions.first >= PAGE { m.versions.first -= PAGE; m.versions.deleting = .None }
+        .Name { change } => { let _ = m.versions.field.apply_change(change) }
+        .Ask { id } => m.versions.deleting = .Some(id)
+        .Cancel => m.versions.deleting = .None
+        .Keep => if writable && valid_name(m.versions.field.value) {
+            m.versions.busy = true
+            m.versions.first = 0
+            m.ask(KEEP, 0.0)
+        }
+        .Restore { id } => if writable {
+            if m.taking() { m.notice = stop_first("open another project"); return }
+            m.versions.busy = true
+            m.ask(RESTORE, id.to_f64())
+        }
+        .Delete => if writable && m.versions.deleting is .Some(id) {
+            m.versions.busy = true
+            m.ask(DELETE_VERSION, id.to_f64())
+        }
+        .Open => ()
+    }
+}
+
+priv fn valid_name(text: str) -> bool {
+    text.len() <= 256 && !text.trim().is_empty()
+}
+
+/// Reads the newest-first list from storage. IDs must round trip through a host effect.
+pub fn Model.show_versions(mut m: Model, json: [u8]) -> bool {
+    if !(m.menu is .Versions) { return false }
+    m.stale = true
+    m.versions.busy = false
+    m.versions.deleting = .None
+    if json.len() > 8388608 { return false }
+    let history = std.json.decode_bytes<History>(json) catch { std.json.Bad { .. } => return false }
+    for row in history.rows {
+        if row.id == 0 || row.id > 9007199254740991 || row.time.len() > 256 || row.name.len() > 256 { return false }
+        if !(row.seconds >= 0.0 && row.seconds < 1.0e12) { return false }
+    }
+    if m.versions.first >= history.rows.len() {
+        m.versions.first = if history.rows.is_empty() { 0 } else { (history.rows.len() - 1) / PAGE * PAGE }
+    }
+    m.versions.field = ui.TextField {}
+    m.versions.history = .Some(move history)
+    true
+}
+
+/// Hands the open panel a list of versions and whether this tab may write.
+@export("app_versions")
+pub fn app_versions(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.show_versions(json)
+}
+
+/// Writes the requested name in UTF-8 if it fits. Returns the bytes needed.
+@export("app_version_name")
+pub fn app_version_name(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let name = s.model.versions.field.value
+    if !valid_name(name) { return 0 }
+    if out.len() >= name.len() {
+        for i in 0..name.len() { out[i] = name.byte(i) }
+    }
+    name.len().to_u32()
+}
+
+priv fn label(mut v: ui.View<Msg>, key: str, text: str, bold: bool) {
+    let style = v.style(ui.Style {
+        font: ui.Font.sized(if bold { 12.0 } else { 11.0 }, if bold { ui.FACE_SEMIBOLD } else { 0 })
+        color: .Some(rgb(if bold { TEXT } else { DIM_TEXT }))
+    })
+    v.text_box(key, text, .Fill, px(16.0), style)
+}
+
+priv fn version_row(mut v: ui.View<Msg>, x: Version, writable: bool, deleting: Option<u64>) {
+    v.row_ix(x.id, ui.Box { w: .Fill, h: px(37.0), gap: 8.0, align: .Center }) { mut v =>
+        v.col("summary", ui.Box { w: .Fill, h: px(34.0) }) { mut v =>
+            label(mut v, "name", if x.name.is_empty() { x.time } else { x.name }, true)
+            let time = if x.name.is_empty() { "" } else { "${x.time}    " }
+            let tracks = if x.tracks == 1 { "1 track" } else { "${x.tracks} tracks" }
+            let clips = if x.clips == 1 { "1 clip" } else { "${x.clips} clips" }
+            label(mut v, "details", "${time}${tracks}    ${clips}    ${clock_text(x.seconds, 1)}", false)
+        }
+        if writable {
+            if deleting is .Some(id) && id == x.id {
+                button(mut v, "cancel", "Cancel", .Plain, 64.0, 24.0, false, Msg.Version { action: .Cancel })
+                button(mut v, "delete", "Delete version", .On, 100.0, 24.0, false, Msg.Version { action: .Delete })
+            } else {
+                button(mut v, "restore", "Restore", .Plain, 80.0, 24.0, false, Msg.Version { action: .Restore { id: x.id } })
+                button(mut v, "ask", "Delete…", .Plain, 84.0, 24.0, false, Msg.Version { action: .Ask { id: x.id } })
+            }
+        }
+    }
+}
+
+priv fn name_field(mut v: ui.View<Msg>, field: ui.TextField) {
+    v.row("keep", ui.Box { w: .Fill, h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+        let text = v.style(ui.Style { color: .Some(rgb(TEXT)), font: ui.Font.sized(11.0, 0) })
+        v.text("name", "Version name", text)
+        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(BUTTON_EDGE)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+        let spec = ui.FieldSpec { w: .Fill, h: px(26.0), style, font: .Some(ui.Font.sized(12.0, 0)) }
+        v.text_field("field", "Version name", field, spec, |move change| Msg.Version { action: .Name { change } })
+        v.on_key(.Enter, ui.Mods {}, Msg.Version { action: .Keep })
+        button(mut v, "save", "Keep this version", if valid_name(field.value) { .On } else { .Plain }, 132.0, 26.0, false, Msg.Version { action: .Keep })
+    }
+}
+
+/// Draws the version list, including a read-only mode for another tab.
+pub fn draw_versions(mut v: ui.View<Msg>, m: Model) {
+    let state = m.versions
+    panel(mut v, m, (m.w - 600.0) / 2.0, (m.h - 390.0) / 2.0, 600.0, 390.0) { mut v =>
+        v.col("versions", ui.Box { w: .Fill, h: .Fill, gap: 5.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            label(mut v, "title", "Earlier versions", true)
+            if state.busy {
+                label(mut v, "busy", "Updating versions…", false)
+            } else if state.history is .Some(h) {
+                if h.writable {
+                    name_field(mut v, state.field)
+                    let hint = if state.deleting.is_some() { "Delete this version? You cannot undo this." }
+                        else if m.taking() { stop_first("open another project") }
+                        else if state.field.value.len() > 256 { "Use a shorter name." }
+                        else { "Restoring keeps the current project here so you can go back." }
+                    label(mut v, "hint", hint, false)
+                } else {
+                    label(mut v, "readonly", "Read-only in this tab. You can view versions but cannot change them.", false)
+                }
+                if h.rows.is_empty() { label(mut v, "empty", "No earlier versions yet.", false) }
+                for i in state.first..std.num.min(h.rows.len(), state.first + PAGE) {
+                    version_row(mut v, h.rows[i], h.writable, state.deleting)
+                }
+            } else {
+                label(mut v, "loading", "Reading versions…", false)
+            }
+            v.space()
+            if !state.busy {
+                v.row("buttons", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v =>
+                    if state.first > 0 { button(mut v, "newer", "Newer", .Plain, 76.0, 26.0, false, Msg.Version { action: .Newer }) }
+                    if state.history is .Some(h) && state.first + PAGE < h.rows.len() {
+                        button(mut v, "older", "Older", .Plain, 76.0, 26.0, false, Msg.Version { action: .Older })
+                    }
+                    v.space()
+                    button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.Escape)
+                }
+            }
+        }
+    }
+}
