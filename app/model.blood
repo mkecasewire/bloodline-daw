@@ -265,6 +265,8 @@ pub enum Msg {
     ClearOver { id: u32 }
     /// For the Ideas panel; see `on_idea`.
     Idea { action: IdeaAction }
+    /// For playing by hand; see `on_live`.
+    Live { msg: LiveMsg }
 }
 
 /// The host's side: see `app_host_state`.
@@ -357,6 +359,7 @@ pub struct Model {
     pub loudness: Option<Loudness> = .None
     pub ideas: Ideas = Ideas {}
     pub finish: Finish = Finish {}
+    pub live_play: LivePlay = LivePlay {}
     /// Something outside a UI message changed the picture.
     pub stale: bool
     pub effects: Vec<(u32, f64)>

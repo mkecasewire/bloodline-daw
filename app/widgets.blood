@@ -5,7 +5,7 @@ namespace app;
 pub enum Look { Plain, Field, On, Record, Muted, Bare, Link, Off }
 
 @derive(Copy, Eq)
-pub enum Icon { Undo, Redo, Metronome, Play, Pause, Stop, Loop, Follow, Caret, Fold, Open, Plus, Tick, Record, Gear }
+pub enum Icon { Undo, Redo, Metronome, Play, Pause, Stop, Loop, Follow, Caret, Fold, Open, Plus, Tick, Record, Gear, Keyboard }
 
 /// A length in pixels.
 pub fn px(pt: f64) -> ui.Sizing { .Fixed { pt: pt.to_f32() } }
@@ -120,6 +120,12 @@ pub fn icon_at(mut v: ui.View<Msg>, icon: Icon, w: f64, h: f64, ink: u32) {
             }
             .Fold => for i in 0..6 { block(mut v, x + i.to_f64() * 0.67, y + i.to_f64(), 8.0 - i.to_f64() * 1.33, 1.0, rgb(DIM_TEXT)) }
             .Open => for i in 0..6 { block(mut v, x + 1.0 + i.to_f64(), y + i.to_f64() * 0.67, 1.0, 8.0 - i.to_f64() * 1.33, rgb(DIM_TEXT)) }
+            .Keyboard => {
+                block(mut v, x, y, 16.0, 12.0, rgb(ink))
+                let paper = if ink == TEXT { WHITE } else { ON }
+                for i in 0..3 { block(mut v, x + 1.0 + i.to_f64() * 5.0, y + 1.0, 4.0, 10.0, rgb(paper)) }
+                for i in 0..2 { block(mut v, x + 4.0 + i.to_f64() * 5.0, y + 1.0, 3.0, 6.0, rgb(ink)) }
+            }
             .Caret => for i in 0..4 { block(mut v, x + 1.375 + i.to_f64() * 0.75, y + 1.0 + i.to_f64(), 5.25 - i.to_f64() * 1.5, 1.0, rgb(ink)) }
             _ => v.canvas_static("lines", ui.Size { w: iw.to_f32(), h: ih.to_f32() }, |mut c| { paint_icon(mut c, icon, rgb(ink)) })
         }
@@ -132,7 +138,7 @@ priv fn icon_size(icon: Icon) -> (f64, f64) {
         .Play | .Pause | .Tick => (12.0, 12.0)
         .Stop | .Plus | .Record => (10.0, 10.0)
         .Loop => (16.0, 14.0)
-        .Follow => (16.0, 12.0)
+        .Follow | .Keyboard => (16.0, 12.0)
         .Caret | .Fold => (8.0, 6.0)
         .Open => (8.0, 8.0)
     }
