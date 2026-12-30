@@ -202,7 +202,10 @@ pub fn app_live_midi(handle: u64, names: [u8]) -> bool {
     defer { std.hot.box_put<State>(handle, move s) }
     let text = try { std.text.from_utf8_slice(names)? } catch { std.Malformed => return false }
     s.model.live_play.midi = true
-    s.model.live_play.names = [n.clone() for n in text.split("\n") if !n.is_empty()]
+    let old_count = s.model.live_play.names.len()
+    let new_names = [n.clone() for n in text.split("\n") if !n.is_empty()]
+    if new_names.len() < old_count { s.model.release_all_step_notes() }
+    s.model.live_play.names = new_names
     s.model.stale = true
     true
 }

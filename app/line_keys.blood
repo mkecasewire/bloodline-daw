@@ -47,6 +47,9 @@ pub fn line_commands() -> Vec<Command> {
         point("Type its place", "P", .Edit { field: .Beat }),
         point("Type its value", "T", .Edit { field: .Value }),
         Command { also: "Backspace", ..point("Delete", "Delete", .Delete) },
+        bend_key("Bend the line after it up", "Ctrl+Up", .Bend { up: true }),
+        bend_key("Bend the line after it down", "Ctrl+Down", .Bend { up: false }),
+        bend_key("Make the line after it straight", "", .Straighten),
         Command { name: "Automation: Select all points", keys: "Ctrl+A", msg: .LaneRange { msg: .SelectAll }, reach: .Line, needs: .AutoLane, lanes: true },
         Command { name: "Automation: Draw by hand", keys: "D", msg: .LaneRange { msg: .Draw { on: true } }, reach: .Line, needs: .AutoLane, lanes: true },
         Command { name: "Automation: Stop drawing by hand", keys: "V", msg: .LaneRange { msg: .Draw { on: false } }, reach: .Line, needs: .AutoLane, lanes: true },
@@ -55,6 +58,11 @@ pub fn line_commands() -> Vec<Command> {
 
 priv fn point(name: str, keys: str, move msg: LaneMsg) -> Command {
     Command { name: "Point: $name", keys: keys.clone(), msg: .LinePoint { msg }, reach: .Line, needs: .Line, lanes: true }
+}
+
+// The same for what only automation has. A level line does not bend.
+priv fn bend_key(name: str, keys: str, move msg: LaneMsg) -> Command {
+    Command { name: "Point: $name", keys: keys.clone(), msg: .LaneRange { msg }, reach: .Line, needs: .AutoLane, lanes: true }
 }
 
 /// The keys of a line. `keys_of` says which ones a command has: two at most.
@@ -118,17 +126,24 @@ pub fn Model.told_control(m: Model, of: session.Control) -> str {
 /// The selection of a lane in words: a point with its place in the list, or how many there are.
 pub fn AutoLane.told(l: AutoLane, name: str) -> str {
     let count = l.list.len()
-    if l.lead() is .Some(ix) { return "$name, ${told_place(l.list[ix].beat, l.lines.meter)}, ${l.text(l.list[ix].value)}, ${ix + 1} of $count" }
+    if l.lead() is .Some(ix) { return "$name, ${told_place(l.list[ix].beat, l.lines.meter)}, ${l.text(l.list[ix].value)}, ${ix + 1} of $count${l.told_bend(ix)}" }
     let mine = l.chosen().len()
     if mine > 0 { "$name, $mine of $count points selected" } else { "$name, ${std.text.lower(count_text(count))}" }
 }
 
-// Whether something was asked for that a person who sees nothing has to hear about.
-priv fn is_told(msg: LaneMsg) -> bool {
-    msg is .Step { .. } | .Add | .Nudge { .. } | .Shift { .. } | .Jump | .Delete | .Enter | .Other | .SelectAll | .EditDone | .TypedTab
+// How the line after a point bends, in words, if it does.
+priv fn AutoLane.told_bend(l: AutoLane, ix: u64) -> str {
+    let a = l.list[ix]
+    if a.bend == 0.0 || ix + 1 >= l.list.len() || a.value == l.list[ix + 1].value { return "" }
+    ", then a line bent ${if (a.bend < 0.0) == (l.list[ix + 1].value > a.value) { "up" } else { "down" }} by ${short_number(std.f64.abs(a.bend) * 100.0, 0)}%"
 }
 
-priv fn is_move(msg: LaneMsg) -> bool { msg is .Nudge { .. } | .Shift { .. } }
+// Whether something was asked for that a person who sees nothing has to hear about.
+priv fn is_told(msg: LaneMsg) -> bool {
+    msg is .Step { .. } | .Add | .Nudge { .. } | .Shift { .. } | .Bend { .. } | .Straighten | .Jump | .Delete | .Enter | .Other | .SelectAll | .EditDone | .TypedTab
+}
+
+priv fn is_move(msg: LaneMsg) -> bool { msg is .Nudge { .. } | .Shift { .. } | .Bend { .. } }
 
 /// Handles a message of a lane, reads out what came of a key and makes moves of one selection in a row one undo step.
 pub fn Model.on_lane_key(mut m: Model, id: u32, move msg: LaneMsg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
