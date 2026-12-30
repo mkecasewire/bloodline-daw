@@ -25,71 +25,34 @@ priv fn keep_tail(mut c: Clip, beat: f64, bpm: Tempo) {
     fit_fades(mut c)
 }
 
-priv fn sorted_ids(ids: [u32]) -> Vec<u32> {
-    if ids.len() <= 8 { return [] }
-    let out = ids.to_vec()
-    out.sort_unstable()
-    out
-}
-
-priv fn find_u32(sorted: [u32], value: u32) -> Option<u64> {
-    let lo: u64 = 0
-    let hi = sorted.len()
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2
-        let v = sorted[mid]
-        if v == value { return .Some(mid) }
-        if v < value { lo = mid + 1 } else { hi = mid }
-    }
-    .None
-}
-
-priv fn has_in(ids: [u32], sorted: [u32], id: u32) -> bool {
-    if sorted.is_empty() { has(ids, id) } else { find_u32(sorted, id).is_some() }
-}
-
-// Applies one placed clip against existing clips at the given indices (or all when `only_all` is empty via the single-clip path).
-priv fn trim_over(mut p: Project, bpm: Tempo, w: Clip, indices: [u64], mut tails: Vec<Clip>) -> bool {
-    let from = w.start
-    let to = w.end(bpm)
-    let removed = false
-    for idx in indices {
-        if p.clips[idx].dur <= 0.0 || p.clips[idx].track != w.track { continue }
-        let end = p.clips[idx].end(bpm)
-        if end <= from + TOUCH || p.clips[idx].start >= to - TOUCH { continue }
-        let head = p.clips[idx].inside(from, bpm) >= MIN_CLIP_S
-        let tail = p.clips[idx].dur - p.clips[idx].inside(to, bpm) >= MIN_CLIP_S && to <= MAX_BEATS
-        if head && tail {
-            let t = p.clips[idx].clone()
-            keep_tail(mut t, to, bpm)
-            tails.push(move t)
-        }
-        if head {
-            keep_head(mut p.clips[idx], from, bpm)
-        } else if tail {
-            keep_tail(mut p.clips[idx], to, bpm)
-        } else {
-            p.clips[idx].dur = 0.0
-            removed = true
-        }
-    }
-    removed
-}
+// Where a clip in `clips` begins and ends.
+@derive(Copy)
+priv struct Lying { at: u64, from: f64, to: f64 }
 
 // Puts clips into the project, clearing the space under each one. `placed` must not be in the project.
 priv fn place(mut p: Project, move placed: Vec<Clip>) {
     if placed.is_empty() { return }
     let bpm = p.bpm.clone()
-    if placed.len() == 1 {
-        let w = placed[0].clone()
+    // The clips on each track that gets some, so that thousands of clips do not each go through all others.
+    let rows: Map<u32, u64> = Map.new()
+    let lying: Vec<Vec<Lying>> = []
+    for w in placed {
+        if rows.get_cloned(w.track).is_some() { continue }
+        rows.insert(w.track, lying.len())
+        lying.push([])
+    }
+    for i in 0..p.clips.len() {
+        let c: view Clip = p.clips[i]
+        if rows.get_cloned(c.track) is .Some(k) { lying[k].push(Lying { at: i, from: c.start, to: c.end(bpm) }) }
+    }
+    for w in placed {
         let from = w.start
         let to = w.end(bpm)
+        let .Some(k) = rows.get_cloned(w.track) else { continue }
         let tails: Vec<Clip> = []
-        let removed = false
-        for c in mut p.clips {
-            if c.track != w.track { continue }
-            let end = c.end(bpm)
-            if end <= from + TOUCH || c.start >= to - TOUCH { continue }
+        for x in mut lying[k] {
+            if x.to <= from + TOUCH || x.from >= to - TOUCH { continue }
+            let c = p.clips[x.at].clone()
             let head = c.inside(from, bpm) >= MIN_CLIP_S
             let tail = c.dur - c.inside(to, bpm) >= MIN_CLIP_S && to <= MAX_BEATS
             if head && tail {
@@ -103,40 +66,30 @@ priv fn place(mut p: Project, move placed: Vec<Clip>) {
                 keep_tail(mut c, to, bpm)
             } else {
                 c.dur = 0.0
-                removed = true
             }
+            // One without length lies nowhere, and goes at the end.
+            x.from = if c.dur > 0.0 { c.start } else { std.f64.INFINITY }
+            x.to = c.end(bpm)
+            p.clips[x.at] = move c
         }
-        if removed { p.clips.retain { c => c.dur > 0.0 } }
-        for t in mut tails { t.id = new_id(mut p) }
-        if !tails.is_empty() { p.clips.append_move(move tails) }
-        p.clips.append_move(move placed)
-        return
-    }
-    let tracks: Vec<u32> = [w.track for w in placed]
-    tracks.sort_unstable()
-    tracks.dedup()
-    let buckets: Vec<Vec<u64>> = [[] for _ in 0..tracks.len()]
-    for i in 0..p.clips.len() {
-        if find_u32(tracks, p.clips[i].track) is .Some(b) { buckets[b].push(i) }
-    }
-    let removed = false
-    for w in placed {
-        let .Some(b) = find_u32(tracks, w.track) else { continue }
-        let tails: Vec<Clip> = []
-        if trim_over(mut p, bpm, w, buckets[b], mut tails) { removed = true }
-        for t in move tails {
+        for t in mut tails {
             t.id = new_id(mut p)
-            buckets[b].push(p.clips.len())
-            p.clips.push(move t)
+            lying[k].push(Lying { at: p.clips.len(), from: t.start, to: t.end(bpm) })
+            p.clips.push(t.clone())
         }
     }
-    if removed { p.clips.retain { c => c.dur > 0.0 } }
+    p.clips.retain { c => c.dur > 0.0 }
     p.clips.append_move(move placed)
 }
 
 priv fn picked(p: Project, ids: [u32]) -> Vec<Clip> {
-    let sorted = sorted_ids(ids)
-    [c.clone() for c in p.clips if has_in(ids, sorted, c.id)]
+    let wanted = id_set(ids)
+    [c.clone() for c in p.clips if wanted.contains(c.id)]
+}
+
+priv fn remove_clips(mut p: Project, ids: [u32]) {
+    let gone = id_set(ids)
+    p.clips.retain { c => !gone.contains(c.id) }
 }
 
 /// Places a whole sample on a track at a beat. `.None` for a group, a return, an unknown track or sample, a sample still
@@ -187,15 +140,14 @@ priv fn shift(p: Project, mut group: Vec<Clip>, beats: f64, tracks: i64) -> bool
 /// and at the first and last track. If one would land on a group or return, only their time changes.
 /// Unknown ids are ignored; false if none is known.
 pub fn Session.move_clips(mut s: Session, ids: [u32], beats: f64, tracks: i64) -> bool {
-    let sorted = sorted_ids(ids)
-    let group = [c.clone() for c in s.p.clips if has_in(ids, sorted, c.id)]
+    let group = picked(s.p, ids)
     if group.is_empty() || !beats.is_finite() { return false }
     s.left_behind = false
     let old = group.clone()
     if !shift(s.p, mut group, beats, tracks) { return true }
     let pairs = [(old[i].clone(), group[i].clone()) for i in 0..group.len()]
     let before = s.p.clone()
-    s.p.clips.retain { c => !has_in(ids, sorted, c.id) }
+    remove_clips(mut s.p, ids)
     place(mut s.p, move group)
     carry_along(mut s, before, pairs, true)
     finish(mut s, move before)
@@ -208,9 +160,11 @@ pub fn Session.set_clip_starts(mut s: Session, moves: [(u32, f64)]) -> bool {
     let old: Vec<Clip> = []
     let group: Vec<Clip> = []
     let changed = false
+    let places = clip_places(s.p)
     for (id, beat) in moves {
-        if !beat.is_finite() || has(ids, id) { return false }
-        let .Some(i) = clip_index(s.p, id) else { return false }
+        // Each clip once.
+        if !beat.is_finite() { return false }
+        let .Some(i) = places.remove(id) else { return false }
         let c = s.p.clips[i].clone()
         let next = std.f64.clamp(beat, 0.0, MAX_BEATS)
         if next != c.start { changed = true }
@@ -221,10 +175,9 @@ pub fn Session.set_clip_starts(mut s: Session, moves: [(u32, f64)]) -> bool {
     }
     s.left_behind = false
     if !changed { return true }
-    let sorted = sorted_ids(ids)
     let pairs = [(old[i].clone(), group[i].clone()) for i in 0..group.len()]
     let before = s.p.clone()
-    s.p.clips.retain { c => !has_in(ids, sorted, c.id) }
+    remove_clips(mut s.p, ids)
     place(mut s.p, move group)
     carry_along(mut s, before, pairs, true)
     finish(mut s, move before)
@@ -294,20 +247,49 @@ priv fn replace_trimmed(mut s: Session, i: u64, move c: Clip, off: Option<Clip>)
 
 priv fn replace_clip(mut s: Session, i: u64, move c: Clip) -> bool { replace_trimmed(mut s, i, move c, .None) }
 
+// Whether both parts of a clip that is cut at a beat reach the minimum length.
+priv fn can_split(c: Clip, beat: f64, bpm: Tempo) -> bool {
+    within(beat, c.beat_at(MIN_CLIP_S, bpm), std.f64.min(MAX_BEATS, c.beat_at(c.dur - MIN_CLIP_S, bpm)))
+}
+
+// Cuts the clip at place `i` and returns the id of the right part.
+priv fn split_at(mut p: Project, i: u64, beat: f64, bpm: Tempo) -> u32 {
+    let c = p.clips[i].clone()
+    c.id = new_id(mut p)
+    let right = c.id
+    keep_tail(mut c, beat, bpm)
+    keep_head(mut p.clips[i], beat, bpm)
+    p.clips.push(move c)
+    right
+}
+
 /// Cuts a clip in two at a beat and returns the id of the right part; the left part keeps `id`.
 /// `.None` unless both parts reach the minimum length.
 pub fn Session.split(mut s: Session, id: u32, beat: f64) -> Option<u32> {
     let .Some(i) = clip_index(s.p, id) else { return .None }
     let bpm = s.p.bpm.clone()
-    let c = s.p.clips[i].clone()
-    if !within(beat, c.beat_at(MIN_CLIP_S, bpm), std.f64.min(MAX_BEATS, c.beat_at(c.dur - MIN_CLIP_S, bpm))) { return .None }
+    if !can_split(s.p.clips[i], beat, bpm) { return .None }
     let before = s.p.clone()
-    c.id = new_id(mut s.p)
-    let right = c.id
-    keep_tail(mut c, beat, bpm)
-    keep_head(mut s.p.clips[i], beat, bpm)
-    s.p.clips.push(move c)
+    let right = split_at(mut s.p, i, beat, bpm)
     if finish(mut s, move before) { .Some(right) } else { .None }
+}
+
+/// Cuts each of the clips that reach over a beat, as `split` does, in one undo step. Returns the ids of the right parts.
+pub fn Session.split_clips(mut s: Session, ids: [u32], beat: f64) -> Vec<u32> {
+    s.begin()
+    let before = s.p.clone()
+    let bpm = s.p.bpm.clone()
+    let places = clip_places(s.p)
+    let made: Vec<u32> = []
+    for id in ids {
+        let .Some(i) = places.get_cloned(id) else { continue }
+        if !can_split(s.p.clips[i], beat, bpm) { continue }
+        made.push(split_at(mut s.p, i, beat, bpm))
+    }
+    // If not all can be cut, as on a frozen track, those that can are.
+    if !finish(mut s, move before) { made = [right for id in ids if s.split(id, beat) is .Some(right)] }
+    s.commit()
+    made
 }
 
 /// Copies clips to directly after the selection's end, keeping their relative positions. Returns the new ids,
@@ -331,7 +313,7 @@ pub fn Session.duplicate_clips(mut s: Session, ids: [u32]) -> Vec<u32> {
 /// Deletes clips. Unknown ids are ignored; false if none is known.
 pub fn Session.delete_clips(mut s: Session, ids: [u32]) -> bool {
     let before = s.p.clone()
-    s.p.clips.retain { c => !has(ids, c.id) }
+    remove_clips(mut s.p, ids)
     if s.carries() { cut_lanes(mut s.p, picked(before, ids)) }
     s.p.clips.len() < before.clips.len() && finish(mut s, move before)
 }
@@ -358,9 +340,10 @@ pub fn Session.split_range(mut s: Session, tracks: [u32], from: f64, to: f64) ->
     let before = s.p.clone()
     let made: Vec<u32> = []
     let cut: Vec<Clip> = []
+    let places = clip_places(s.p)
     // A part that is not a whole clip takes a new id, and `place` cuts it out of the clip it came from.
     for c in pieces(s.p, tracks, from, to) {
-        if s.p.clips.view_of().any({ x => x.id == c.id && x.start == c.start && x.dur == c.dur }) {
+        if places.get_cloned(c.id) is .Some(i) && s.p.clips[i].start == c.start && s.p.clips[i].dur == c.dur {
             made.push(c.id)
         } else {
             let id = new_id(mut s.p)
@@ -530,13 +513,13 @@ priv fn valid_colour(colour: Option<u32>) -> bool { if colour is .Some(k) { k < 
 /// ignored. False if none is known, and for a number that is no track colour.
 pub fn Session.set_clip_colour(mut s: Session, ids: [u32], colour: Option<u32>) -> bool {
     if !valid_colour(colour) { return false }
-    let sorted = sorted_ids(ids)
+    let wanted = id_set(ids)
     let before = s.p.clone()
     let found = false
-    for c in mut s.p.clips { if has_in(ids, sorted, c.id) { c.colour = colour; found = true } }
+    for c in mut s.p.clips { if wanted.contains(c.id) { c.colour = colour; found = true } }
     for c in mut s.p.cells {
         let .Some(x) = c.clip.clone() else { continue }
-        if has_in(ids, sorted, x.id) { c.clip = .Some(CellClip { colour, ..x }); found = true }
+        if wanted.contains(x.id) { c.clip = .Some(CellClip { colour, ..x }); found = true }
     }
     found && finish(mut s, move before)
 }

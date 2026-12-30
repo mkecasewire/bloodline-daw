@@ -752,10 +752,7 @@ priv fn split(mut m: Model) {
         if m.song.split_range(r.tracks, r.from, r.to).is_empty() { m.notice = "There are no clips to split in this range." }
         return
     }
-    let made: Vec<u32> = []
-    m.song.begin()
-    for id in m.picked { if m.song.split(id, m.marker) is .Some(right) { made.push(right) } }
-    m.song.commit()
+    let made = m.song.split_clips(m.picked, m.marker)
     if made.is_empty() { m.notice = "To split a clip, select it and place the start marker inside it, or drag over a part of it." }
     m.picked.append_move(move made)
 }
