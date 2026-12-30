@@ -210,6 +210,94 @@ test "split then trim gives back the hidden audio" {
     assert layout(s, 1) == "$a:0.0-8.0@0.0"
 }
 
+test "splits and placements at the minimum length reload" {
+    // Exact repro: 62 bpm, 1 s at 44.1 kHz, start at 2/37, split on the left minimum.
+    let s = Session.new()
+    s.set_bpm(62.0)
+    let track = s.add_track("A") ?? 0
+    let sample = s.begin_sample("one", 44100.0, 1, 44100) ?? 0
+    assert s.feed_sample(sample, Vec.filled<f32>(44100, 0.25), [])
+    let start = 2.0 / 37.0
+    let c = s.add_clip(track, sample, start) ?? 0
+    assert s.split(c, start + seconds_to_beats(MIN_CLIP_S, 62.0)).is_some()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+
+    // Sweep 2,500 tempo and start combinations on both the left and right split limits.
+    let grid = Session.new()
+    let gt = grid.add_track("A") ?? 0
+    let gs = add_sample(mut grid, 8000)
+    let split_hits: u64 = 0
+    for ti in 0..50u64 {
+        let bpm = if ti == 0 { 62.0 } else { MIN_BPM + ti.to_f64() * ((MAX_BPM - MIN_BPM) / 49.0) }
+        grid.set_bpm(bpm)
+        let least = seconds_to_beats(MIN_CLIP_S, bpm)
+        for si in 0..50u64 {
+            let pos = if si < 40 {
+                si.to_f64() * 17.0 + (si + 2).to_f64() / 37.0
+            } else {
+                MAX_BEATS - 20.0 + (si - 40).to_f64() + (si + 1).to_f64() / 37.0
+            }
+            let clip = grid.add_clip(gt, gs, pos) ?? 0
+            let .Some(added) = grid.clip(clip) else { fail NotFound {} }
+            let end = added.end(bpm)
+            for cut in [pos + least, end - least] {
+                if grid.split(clip, cut).is_some() {
+                    split_hits += 1
+                    let check = Session.new()
+                    check.load(std.bytes.of_str(grid.save()))?
+                    assert grid.undo()
+                }
+            }
+            assert grid.delete_clips([clip])
+        }
+    }
+    assert split_hits >= 4000
+
+    // Placements (`place`) that trim an underlying clip right at its head or tail minimum.
+    let ps = Session.new()
+    let pt = ps.add_track("A") ?? 0
+    let base_sample = add_sample(mut ps, 8000)
+    let short_sample = add_sample(mut ps, 1600)
+    let place_checks: u64 = 0
+    for ti in 0..25u64 {
+        let bpm = if ti == 0 { 62.0 } else { MIN_BPM + ti.to_f64() * ((MAX_BPM - MIN_BPM) / 24.0) }
+        ps.set_bpm(bpm)
+        let least = seconds_to_beats(MIN_CLIP_S, bpm)
+        let short_beats = seconds_to_beats(0.2, bpm)
+        for si in 0..20u64 {
+            let pos = si.to_f64() * 13.0 + (si + 2).to_f64() / 37.0
+            let base = ps.add_clip(pt, base_sample, pos) ?? 0
+            let .Some(b) = ps.clip(base) else { fail NotFound {} }
+            let end = b.end(bpm)
+            // Leave a head right at MIN_CLIP_S (both with and without a tail).
+            for sample_id in [short_sample, base_sample] {
+                assert ps.add_clip(pt, sample_id, pos + least).is_some()
+                let check_head = Session.new()
+                check_head.load(std.bytes.of_str(ps.save()))?
+                assert ps.undo()
+            }
+            // Leave a tail right at MIN_CLIP_S (with a head via short_sample, and tail-only via base_sample).
+            for nudge in [0.0f64, 1.0e-12] {
+                let over_start = std.f64.max(0.0, end - least - short_beats - nudge)
+                assert ps.add_clip(pt, short_sample, over_start).is_some()
+                let check_tail = Session.new()
+                check_tail.load(std.bytes.of_str(ps.save()))?
+                assert ps.undo()
+                if pos >= least + nudge {
+                    assert ps.add_clip(pt, base_sample, pos - least - nudge).is_some()
+                    let check_tail_only = Session.new()
+                    check_tail_only.load(std.bytes.of_str(ps.save()))?
+                    assert ps.undo()
+                }
+                place_checks += 1
+            }
+            assert ps.delete_clips([base])
+        }
+    }
+    assert place_checks == 1000
+}
+
 test "fades meet but never overlap" {
     let s = fixture()
     let id = put_clip(mut s, 1, 0.0, 4.0)
