@@ -17,8 +17,6 @@ changes between releases, and its `main` branch is ahead of 0.0.24.
    `BLOOD_WASM_LD` (full paths).
    On Ubuntu 24.04, install `clang-18 lld-18` and prepend `/usr/lib/llvm-18/bin` to `PATH`.
 3. Run `blood pkg fetch`.
-4. Use Node 20 for the directory-based test command below. On Node 22 and 24, run
-   `node --test web/*.test.mjs tools/*.test.mjs` instead.
 
 ## Pick up work
 

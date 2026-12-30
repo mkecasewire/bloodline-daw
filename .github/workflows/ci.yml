@@ -70,9 +70,9 @@ jobs:
           blood --version
           blood pkg fetch
           blood check
-          blood lint engine/ session/ app/
-          # A single invocation includes app tests as soon as they exist.
-          blood test engine/ session/ app/
+          # New packages are covered as soon as they exist. `blood test` refuses one without tests.
+          blood lint $(dirname */package.blood)
+          blood test $(dirname */*_tests.blood | sort -u)
 
       - name: Build and test WebAssembly
         run: |
@@ -84,7 +84,7 @@ jobs:
 
       - name: Run Node tests
         run: |
-          node --test web/ tools/
+          node --test web/*.test.mjs tools/*.test.mjs
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
