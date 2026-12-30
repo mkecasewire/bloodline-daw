@@ -354,7 +354,7 @@ void Page::request (const std::string& message) {
 
 	if (word == "hello") {
 		if (pairing.knows (first, origin)) paired = true;
-		text (ok + ",\"version\":1,\"notes\":true,\"settings\":true,\"paired\":" + (paired ? "true}" : "false}"));
+		text (ok + ",\"version\":1,\"notes\":true,\"settings\":true,\"wheels\":true,\"paired\":" + (paired ? "true}" : "false}"));
 	} else if (word == "pair") {
 		text (pairing.ask (this) ? ok + "}" : failure (re, "Too many wrong codes. Try again in a minute"));
 	} else if (word == "code") {

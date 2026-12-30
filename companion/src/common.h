@@ -37,6 +37,8 @@ struct Move {
 	double value;
 };
 static_assert (sizeof (Move) == 16, "the page sends 16 bytes");
+/** A `Move::setting` from here on is a MIDI controller: 1 modulation, 64 pedal, 128 pressure, 129 bend. VST3 keeps these numbers for hosts. */
+constexpr uint32_t CONTROLLER = 0x80000000;
 enum Kind : uint32_t { AUDIO = 1, STATE = 2, VST2_STATE = 3 };
 
 std::string narrow (const std::wstring& text);
