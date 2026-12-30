@@ -1,2 +1,113 @@
 /// The built-in drum sounds and loops, made by code.
+///
+/// `SOUNDS` lists them and `render` makes one. Nothing is sampled: every sound is synthesised when asked for.
 namespace sounds
+
+@derive(Copy, Eq, Show)
+pub enum Category {
+    Kick, Snare, Clap, Hat, Tom, Percussion, Bass, Stab, Riser, Impact
+    DrumLoop, BassLoop, ChordLoop, Texture
+}
+
+/// What a loop fits with. Loops of one `set` share a key, a swing and a chord sequence.
+pub struct Loop {
+    pub set: str
+    /// Beats per minute it was written for.
+    pub tempo: f64
+    pub beats: u32
+    pub key: str
+}
+
+/// An entry in the library.
+pub struct Sound {
+    /// Never changes, so it can be saved in a project.
+    pub id: str
+    pub name: str
+    pub category: Category
+    /// Words to search for, separated by spaces.
+    pub tags: str
+    /// Whether `render` fills both channels.
+    pub stereo: bool
+    /// MIDI note of a pitched sound: its root.
+    pub root: Option<u8> = .None
+    /// `.None` for a one-shot.
+    pub timing: Option<Loop> = .None
+    priv recipe: Recipe
+}
+
+@derive(Copy)
+priv enum Recipe {
+    Shot(Shot)
+    Loop(Set, Part)
+}
+
+/// Finished audio. `right` is empty when the sound is mono.
+pub struct Audio {
+    pub rate: f64
+    pub left: Vec<f32>
+    pub right: Vec<f32>
+}
+
+/// The entry with this id.
+pub fn find(id: str) -> Option<Sound> {
+    for i in 0..SOUNDS.len() {
+        if SOUNDS[i].id == id { return .Some(SOUNDS[i].clone()) }
+    }
+    .None
+}
+
+/// Makes a sound. A loop lasts exactly its beats at `tempo`, to the nearest frame, and repeats without a seam;
+/// one-shots ignore `tempo`. The same arguments always give the same samples.
+/// `.None` for an unknown id, a tempo outside 20 to 400 or a rate outside 8000 to 192000.
+pub fn render(id: str, tempo: f64, rate: f64) -> Option<Audio> {
+    let .Some(sound) = find(id) else { return .None }
+    if !(tempo >= 20.0 && tempo <= 400.0 && rate >= 8000.0 && rate <= 192_000.0) { return .None }
+    match sound.recipe {
+        .Shot(shot) => {
+            let b = render_shot(shot, 1)
+            .Some(b.convert((b.frames.to_f64() * rate / RATE + 0.5).to_u64(), rate, sound.stereo))
+        }
+        .Loop(set, part) => {
+            let .Some(info) = sound.timing else { return .None }
+            let seconds = info.beats.to_f64() * 60.0 / tempo
+            let b = build_loop(set, part, info.beats, (seconds * RATE + 0.5).to_u64())
+            b.finish(sound)
+            .Some(b.convert((seconds * rate + 0.5).to_u64(), rate, sound.stereo))
+        }
+    }
+}
+
+/// A one-shot at 48 kHz, at its category's loudness. Takes differ only in their noise.
+priv fn render_shot(shot: Shot, take: u32) -> Bus {
+    let b = build(shot, audio.hash_event_seed(0x500D5, 0, take))
+    for i in 0..SOUNDS.len() {
+        if SOUNDS[i].recipe is .Shot(x) && x == shot { b.finish(SOUNDS[i]) }
+    }
+    b
+}
+
+/// Gives the sound its entry's channels and its category's loudness.
+fn Bus.finish(mut b: Bus, sound: Sound) {
+    if !sound.stereo { b.mono() }
+    b.level(loudness_of(sound.category))
+}
+
+/// The loudness every sound of a category is set to; see `Bus.loudness`.
+priv fn loudness_of(category: Category) -> f32 {
+    match category {
+        .Kick => -13.0
+        .Snare => -14.0
+        .Clap => -15.0
+        .Hat => -18.0
+        .Tom => -14.0
+        .Percussion => -18.0
+        .Bass => -15.0
+        .Stab => -16.0
+        .Riser => -16.0
+        .Impact => -13.0
+        .DrumLoop => -23.0
+        .BassLoop => -25.0
+        .ChordLoop => -27.0
+        .Texture => -34.0
+    }
+}
