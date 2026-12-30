@@ -10,7 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 const KEYS = {
   Enter: '\uE007', Escape: '\uE00C', Tab: '\uE004', Delete: '\uE017', Backspace: '\uE003', End: '\uE010', Home: '\uE011',
-  ArrowLeft: '\uE012', ArrowUp: '\uE013', ArrowRight: '\uE014', ArrowDown: '\uE015',
+  ArrowLeft: '\uE012', ArrowUp: '\uE013', ArrowRight: '\uE014', ArrowDown: '\uE015', F10: '\uE03A',
 }
 // The bits for modifiers are those of the Chrome DevTools Protocol.
 const MODIFIERS = [[1, '\uE00A'], [2, '\uE009'], [4, '\uE03D'], [8, '\uE008']]
@@ -55,7 +55,7 @@ export async function open(url) {
   let session
   async function call(method, path, body) {
     const answer = await fetch(`http://${base}/session${path}`, {
-      method, body: body && JSON.stringify(body), signal: AbortSignal.timeout(60_000),
+      method, body: body && JSON.stringify(body), headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(60_000),
     })
     const { value } = await answer.json()
     if (!answer.ok) throw Error(`${method} ${path}: ${value.message}`)
