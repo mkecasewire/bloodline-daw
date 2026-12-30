@@ -29,9 +29,9 @@ std::string choose_folder (const std::string&) { return ""; }
 /** Nothing on a Mac ends helpers when the companion ends, so each one watches its pipe. This works even if the plugin hangs. */
 static void end_with_companion (Stream in) {
 	std::thread ([in] {
-		// macOS always reports that the other side is gone, and messages that wait are left alone.
-		pollfd pipe {static_cast<int> (in), 0, 0};
-		while (poll (&pipe, 1, -1) < 0 || !(pipe.revents & (POLLHUP | POLLERR | POLLNVAL))) {}
+		// macOS does not wake `poll` when the other side goes while a message still waits, but says so when asked again.
+		pollfd pipe {static_cast<int> (in), POLLHUP, 0};
+		do poll (&pipe, 1, 1000); while (!(pipe.revents & (POLLHUP | POLLERR | POLLNVAL)));
 		_exit (1);
 	}).detach ();
 }
