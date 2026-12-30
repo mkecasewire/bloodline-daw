@@ -1,0 +1,9 @@
+/// Tests for the settings of Which notes.
+namespace catalog
+
+test "which notes is an effect on notes that lets everything through at first" {
+    assert NOTE_PASS == 211 && is_note_effect(NOTE_PASS) && !is_effect(NOTE_PASS) && kind_name(NOTE_PASS) == .Some("Which notes")
+    assert param_count(NOTE_PASS) == 9 && param(NOTE_PASS, 9) is .None
+    for p in params(NOTE_PASS) { assert p.accepts(p.default) }
+    assert [p.default for p in params(NOTE_PASS)] == [0.0, 127.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+}
