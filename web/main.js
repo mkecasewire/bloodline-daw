@@ -2181,6 +2181,9 @@ async function loadDemo(turn = demoTurn) {
           }
           ids[index] = id
           run.ids.push(id)
+          // The app shows it from now on, so it can be heard and used before the other loops are ready.
+          store.putSample(id, { rate, channels })
+          ui.wake()
         }).catch((error) => {
           if (isCurrent() && !importError) importError = error
         })
@@ -2188,7 +2191,7 @@ async function loadDemo(turn = demoTurn) {
       },
     })
     run.cancelPool = pool.cancel
-    const loops = await pool.promise
+    await pool.promise
     if (!isCurrent()) return
     await Promise.all(imports)
     if (!isCurrent()) return
@@ -2198,7 +2201,6 @@ async function loadDemo(turn = demoTurn) {
     if (!lend(exports, [Uint32Array.from(ids)], (ptr, length) => exports.app_demo(handle, ptr, length))) {
       throw Error('the app refused it')
     }
-    loops.forEach((channels, i) => store.putSample(ids[i], { rate, channels }))
     run.ids.length = 0
     const bpm = planBpm(readPlan())
     if (bpm !== DEMO_BPM) inform(`The demo song is at ${bpm} bpm but its loops are made for ${DEMO_BPM}.`)

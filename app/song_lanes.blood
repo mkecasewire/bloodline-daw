@@ -200,7 +200,7 @@ pub fn Model.show_lane(mut m: Model, of: session.Control, mut cmds: ui.Cmds<Msg>
 }
 
 // Scrolls so that a lane is in view.
-priv fn Model.reveal_lane(mut m: Model, of: session.Control) {
+fn Model.reveal_lane(mut m: Model, of: session.Control) {
     let .Some(row) = m.song.project().tracks.find_index({ t => t.id == of.track }) else { return }
     let y = m.row_y(row) + m.height(of.track)
     for i in m.autos_of(of.track) {
@@ -285,6 +285,7 @@ pub fn Model.on_auto(mut m: Model, id: u32, move msg: LaneMsg, move cmds: ui.Cmd
     m.autos.kept = std.mem.replace(mut m.autos.open[i].auto.kept, .None)
     if m.autos.open[i].auto.take() is .Some(xs) {
         if xs.is_empty() { m.autos.open[i].gone = true }
+        m.join_step()
         if !m.song.set_lane_points(of, xs) {
             m.notice = "A project holds up to ${session.MAX_LANES} lanes with ${session.MAX_POINTS} points."
             // Shows the stored points again.
@@ -328,6 +329,7 @@ pub fn Model.sync_autos(mut m: Model) {
             let xs: Vec<session.Point> = if m.song.lane(o.of) is .Some(l) { l.points.clone() } else { [] }
             if o.gone && !xs.is_empty() { o.gone = false; o.shown = true }
             o.auto.name = knob_name(m, o.of)
+            o.auto.keys = m.shortcuts.line.clone()
             o.auto.knob = lane_knob(m, o.of)
             o.auto.base = m.song.control_value(o.of) ?? m.plugin_value(o.of) ?? 0.5
             o.auto.texts = if o.auto.knob is .Plugin { m.setting_texts(o.of) } else { [] }
@@ -339,6 +341,7 @@ pub fn Model.sync_autos(mut m: Model) {
         o.auto.can_paste = m.autos.kept.is_some()
         o.auto.live = m.written(o.of)
         o.auto.place(w, m.zoom, m.left, lines.clone(), at)
+        o.auto.here = m.key_beat()
         m.autos.heights.insert(o.of.track, (m.autos.heights.get_cloned(o.of.track) ?? 0.0) + o.auto.h)
     }
     m.autos.open = move open

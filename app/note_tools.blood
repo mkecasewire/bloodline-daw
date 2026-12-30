@@ -231,6 +231,7 @@ pub fn draw_change_menu(mut v: ui.View<Msg>, r: Roll) {
                         let on = r.changing is .Some(c) && c.tool == NOTE_TOOLS[i]
                         roll_choice(mut v, i, NOTE_TOOLS[i].name(), w / 2.0, on, Msg.Roll { msg: .Change { msg: .Pick { ix: i } } })
                     }
+                    if to == NOTE_TOOLS.len() { roll_choice(mut v, to, "Groove…", w / 2.0, false, Msg.Groove { msg: .Open }) }
                 }
             }
         }

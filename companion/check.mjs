@@ -115,6 +115,14 @@ rmSync(setsFolder, { recursive: true, force: true })
 for (const inside of ['Söng Project', 'AppData']) mkdirSync(join(setsFolder, inside), { recursive: true })
 for (const name of ['Söng Project/Söng {1}.als', 'Söng Project/notes.txt', 'AppData/Hidden.als']) writeFileSync(join(setsFolder, name), set)
 writeFileSync(join(setsFolder, 'fake.als'), 'a password, not a set')
+// The music folder comes first, however deep a set is in there, and then what lies high on a drive before what lies deep.
+const musicFolder = join(WINE ? join(drive, 'users', userInfo().username) : process.env.USERPROFILE, 'Music/bloodline-check')
+const [inMusic, high, deep] = ['bloodline-check/1/2/3/4/5/Music.als', 'high.als', '0/1/2/3/4/5/6/deep.als']
+rmSync(musicFolder, { recursive: true, force: true })
+for (const path of [join(musicFolder, '..', inMusic), join(setsFolder, high), join(setsFolder, deep)]) {
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, set)
+}
 assert.ok(companion.sets)
 const press = (what) => new Promise((resolve) => spawn(...run(join(dirname(exe), 'Answer.exe'), what)).on('exit', (code) => resolve(assert.equal(code, 0, `nothing to press: ${what}`))))
 const refused = /may not look for sets/
@@ -133,12 +141,17 @@ await assert.rejects(companion.file(setPath), /no such audio file/, 'after a no'
 step('Live sets are neither listed nor read until the user allows it')
 await press('tick')
 const sets = []
+const started = Date.now()
 const search = companion.findSets((files) => sets.push(...files))
-await until(() => sets.some((one) => one.path === setPath) && sets.some((one) => one.path.endsWith('/fake.als')), 240_000)
+const at = (end) => sets.findIndex((one) => one.path.endsWith(`/${end}`))
+await until(() => sets.some((one) => one.path === setPath) && [inMusic, high, 'fake.als'].every((end) => at(end) >= 0), 240_000)
+const seconds = ((Date.now() - started) / 1000).toFixed(1)
 await companion.stopSets()
 await search
-const mine = sets.filter((one) => one.path.startsWith(setsShown))
-assert.deepEqual(mine.map((one) => one.path).sort(), [setPath, `${setsShown}/fake.als`].sort())
+assert.ok(at(inMusic) < at(high) && (at(deep) < 0 || at(high) < at(deep)), 'likely places come first')
+assert.equal(new Set(sets.map((one) => one.path)).size, sets.length, 'nothing is listed twice')
+const mine = sets.filter((one) => one.path.startsWith(setsShown) && !one.path.endsWith(deep))
+assert.deepEqual(mine.map((one) => one.path).sort(), [setPath, `${setsShown}/fake.als`, `${setsShown}/${high}`].sort())
 const first = mine.find((one) => one.path === setPath)
 assert.equal(first.size, set.length)
 assert.ok(Math.abs(first.time - Date.now()) < 600_000)
@@ -148,7 +161,8 @@ await press('tick')
 await assert.rejects(companion.file(setPath), /no such audio file/, 'switched off again')
 await assert.rejects(companion.findSets(nobody), refused)
 rmSync(setsFolder, { recursive: true })
-step('Live sets are found, nothing else is listed, and it can be switched off again')
+rmSync(musicFolder, { recursive: true })
+step(`Live sets are found in ${seconds} s, likely places first, nothing else is listed, and it can be switched off again`)
 
 // ---- Folders of sounds that the user chooses
 const [near, nearShown] = [`${folder}-packs`, `${shown}-packs`]

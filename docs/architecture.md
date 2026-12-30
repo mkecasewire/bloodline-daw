@@ -431,7 +431,8 @@ launcher have no line. In the app, `app/level.blood` finds, drags and draws it, 
 
 - An audio clip with a `tempo`, that of its audio, follows the song: it lasts `dur * tempo / 60` beats and plays at
   `Clip.speed`, the song's tempo divided by its own. `pitch` is in semitones. A tempo change that would take the speed of a
-  clip outside 0.25 to 4 is refused, and so is one while such a clip plays, and such a file too. `set_clip_tempo` and `set_clip_pitch` set them.
+  clip outside 0.25 to 4 is refused, and so is a slide while such a clip plays, and such a file too. Every edit ends in
+  `cut_at_changes`, which cuts such clips where the tempo changes at once. `set_clip_tempo` and `set_clip_pitch` set them.
 - The host makes the stretched audio, always of the whole sample, and keeps it under an id from the sequence of the samples.
   Clips that need the same sample, speed and pitch share one. It is saved as `renders` and not undone. `stretches` lists what
   there is: the host keeps the audio of those ids and may throw away the rest.
@@ -1141,13 +1142,17 @@ with the tracks, clips and audio files. The search hands the message to `on`, so
 
 `app/access.blood` is what the arrangement offers to those who do not see it or do not use a pointer.
 
-- Blood puts an invisible button on the page for each control. `name_clips` adds one for every clip in view, at most 200,
-  whose name says what and where it is. Tab stops only at the selected one, and the arrow keys go to the others.
+- Blood puts an invisible button on the page for each control. `name_clips` adds one for each clip in view, at most
+  64 beside the selected ones, because each costs time in every frame. Its name says what and where it is. Tab stops only at the
+  selected one, and the arrow keys go to the others.
 - Use `describe_slider` for anything with a value and `letter_button` where the text is a single letter. Its value starts
   with U+0001, which the host turns into the role.
 - `Model.say` announces a change. Nothing is said while the song plays, unless the person switched that on. A notice in the
   status bar is announced by itself.
 - Set `m.access.focus` to move the focus after a change. A control must keep its id while it has the focus.
+- Commands with `reach: .Line` are the keys of automation lanes and level lines (`app/line_keys.blood`, `range_commands`). They
+  work only there, so they may be the same as others. `Model.on_lane_key` announces what a key did in a lane and joins moves in a
+  row into one undo step; `on_level_line` does both for the level line, whose element is drawn by `draw_level_keys`.
 - `e2e/tests/keyboard.spec.mjs` makes, exports and walks through a song without a pointer.
 
 ## The clip launcher
@@ -1329,10 +1334,11 @@ is handled. `app_save` gives the project from before the gesture meanwhile.
 
 ## Groove
 
-`app/groove.blood` holds "Groove…", for whole note clips and for pieces of recordings. What is heard is an open gesture too.
+`app/groove.blood` holds "Groove…", for note clips, chosen notes, cells of notes and pieces of recordings. What is heard is an open gesture too.
 `end_groove` runs before every message: playing and the panel's own messages leave it open, a press on a clip learns from that
 clip, and anything else takes it back. `Grooving.kept_lists` and `kept_pieces` remember what was there before the last groove
-that was kept, so that a second one replaces it. Notes near the middle between two steps move with the steps beside them.
+that was kept, note by note (`Grain`), so that a second one replaces it. Notes that are not meant (`Grooving.takes`) keep every bit, and
+`between_still` holds the others clear of them. Messages of the launcher's grid go through `groove_in_grid`, so launching works meanwhile. Notes near the middle between two steps move with the steps beside them.
 The hits of a recording come from effect `133`; `take_hits` passes the answer on while this panel is open.
 
 `Session.shift_clips` moves pieces and sets their gain. They keep their order: a clip that the next one reaches ends there, and
@@ -1412,7 +1418,9 @@ to use a local Chromium executable. The check imports test tones and prints fram
 `web/exchange.js` reads and writes `.bloodtracks` files and `app/exchange.blood` shows them. The preview keeps a second
 `Session`: the song with all the tracks of the file. While the panel is open `app_plan` gives that one's plan, so the engine
 plays the friend's tracks in place, without a change to the song, its revision or what is saved. Tracks that should not be
-heard are muted in it. Its `material` numbers start at 2^40, so neither session's plan is taken for the other's.
+heard are muted in it. If the whole file does not fit, it holds only the chosen tracks. A song without clips may take over
+the tempo and the bars of the file (`Session.add_tracks_in_time`); until then `Model.bpm` gives that tempo while the panel is
+open. Clips that cannot follow the tempo keep their own speed in the preview (`Session.free_clips`). Its `material` numbers start at 2^40, so neither session's plan is taken for the other's.
 
 After effect `145` the host asks `app_tracks_audio` which audio the new sample ids in the plan stand for, and hands it to the
 engine from memory. These ids are free in the song, which may use them later, so the engine drops them when the preview ends.
