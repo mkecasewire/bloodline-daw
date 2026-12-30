@@ -849,7 +849,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     let bar = m.control_ink(.Some(m.setting_control(id, index)), FILL)
     let height = if x.kind == catalog.MULTIBAND { band_height(m) } else if voice_grid(m, x.kind) { voice_row(m) } else { CELL_H }
     v.stack_at("cell", place, ui.Box { w: px(w), h: px(height) }) { mut v =>
-        if p.whole && p.max <= 20.0 {
+        if p.whole && (p.max <= 20.0 || p.split > 0.0) {
             let choice_w = if p.max == 1.0 || x.kind == catalog.MULTIBAND { std.f64.min(w, 44.0) } else { std.f64.clamp(w - 58.0, 44.0, 102.0) }
             write(mut v, name, 0.0, 8.0, w - choice_w - 8.0, 14.0, if led || motion.is_some() { LINK } else { TEXT }, ui.Font.sized(11.0, 0))
             v.row("choice", ui.Box { w: px(w), h: px(30.0), align: .Center, justify: .End }) { mut v =>
@@ -927,16 +927,33 @@ pub fn draw_choices(mut v: ui.View<Msg>, m: Model, index: u32, item: |mut ui.Vie
     let .Some((p, value)) = m.setting(d.device, index) else { return }
     let .Some(found) = m.song.device(d.device) else { return }
     let device = found.to_owned()
-    for i in 0..(p.max - p.min).to_u64() + 1 { v.col_ix(i, ui.Box {}) { mut v =>
-        let x = p.min + i.to_f64()
-        item(mut v, note_choice(device, index, x) ?? choice_text(device.kind, index, x), x == value, Msg.Device { msg: .Set { index, value: x } })
-    } }
+    let rows = m.choice_rows(index)
+    let count = (p.max - p.min).to_u64() + 1
+    v.row("columns", ui.Box { h: .Fill }) { mut v =>
+        for c in 0..rows_of(count, rows) { v.col_ix(c, ui.Box { w: px(SETTING_MENU_W) }) { mut v =>
+            for i in c * rows..std.num.min(count, (c + 1) * rows) { v.col_ix(i, ui.Box {}) { mut v =>
+                let x = p.min + i.to_f64()
+                item(mut v, note_choice(device, index, x) ?? choice_text(device.kind, index, x), x == value, Msg.Device { msg: .Set { index, value: x } })
+            } }
+        } }
+    }
 }
 
 /// How many choices a setting has.
 pub fn Model.choices(m: Model, index: u32) -> f64 {
     let .Some(d) = m.dock else { return 0.0 }
     if m.setting(d.device, index) is .Some((p, _)) { p.max - p.min + 1.0 } else { 0.0 }
+}
+
+/// How many of them stand below each other in the menu, which gets another column where the window ends.
+pub fn Model.choice_rows(m: Model, index: u32) -> u64 {
+    std.num.clamp(std.f64.floor((m.h - 20.0) / ITEM_H).to_u64(), 1, std.num.max(1, m.choices(index).to_u64()))
+}
+
+/// The width and height of that menu.
+pub fn Model.choice_size(m: Model, index: u32) -> (f64, f64) {
+    let rows = m.choice_rows(index)
+    (rows_of(m.choices(index).to_u64(), rows).to_f64() * SETTING_MENU_W, rows.to_f64() * ITEM_H)
 }
 
 priv fn curve_y(top: f64, h: f64, db: f64) -> f32 {

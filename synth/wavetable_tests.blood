@@ -11,7 +11,8 @@ priv fn table_tone(bank: WaveBank, table: f64, pos: f64, warp: f64, hz: f64) -> 
 test "wavetable aliases stay below -80 dB through C8 at 48 kHz" {
     let bank = new_wave_bank()
     let worst = -200.0
-    for table in 0..20u64 {
+    for table in 0..TABLES {
+        if table == RECORDED { continue }
         for key in [45.0f64, 72.0, 84.0, 96.0, 100.0, 103.0, 108.0] {
             let hz = hertz(key)
             for warp in [0.0f64, 1.0, 2.0] {
@@ -27,7 +28,8 @@ test "wavetable aliases stay below -80 dB through C8 at 48 kHz" {
 
 test "wavetable sweeps interpolate across cycle boundaries" {
     let bank = new_wave_bank()
-    for table in 0..20u64 {
+    for table in 0..TABLES {
+        if table == RECORDED { continue }
         for other in 0..table { assert bank.cycles[table] != bank.cycles[other] }
         let first = table_tone(bank, table.to_f64(), 0.0, 0.0, 440.0)
         let last = table_tone(bank, table.to_f64(), 1.0, 0.0, 440.0)

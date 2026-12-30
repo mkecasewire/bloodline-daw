@@ -55,7 +55,7 @@ pub struct Swing {
 pub fn Model.swing(m: Model, of: session.Control, value: f64) -> Option<Swing> {
     let .Some(x) = m.song.motion(of) else { return .None }
     let s = if of.target == 0 && of.param == session.PAN { catalog.PAN_SLIDER } else if m.song.device(of.target) is .Some(d) {
-        if catalog.param(d.kind, of.param) is .Some(p) { p.slider() } else { return .None }
+        if catalog.param(d.kind, of.param) is .Some(p) { p.slider().part(value) } else { return .None }
     } else { catalog.LEVEL_SLIDER }
     if x.shape == catalog.FOLLOW {
         let to = s.moved(value, x.depth)

@@ -204,7 +204,7 @@ pub fn preset_count(kind: u32) -> u32 {
         VOCODER => VOCODER_SOUNDS.len().to_u32()
         SYNTH => PRESETS.len().to_u32() + SYNTH_NEW
         FM => FM_PRESETS.len().to_u32() + FM_NEW
-        WAVETABLE => WT_PRESET_COUNT
+        WAVETABLE => WT_PRESET_COUNT + WT_MORE
         ORGAN | PIANO => keys_count(kind)
         STRINGS => STRINGS_PRESETS.len().to_u32()
         GRANULAR => GRANULAR_PRESETS.len().to_u32()
@@ -216,7 +216,7 @@ pub fn preset_count(kind: u32) -> u32 {
 pub fn preset(kind: u32, index: u32) -> Option<Preset> {
     if index >= preset_count(kind) { return .None }
     if kind is ORGAN | PIANO { return keys_preset(kind, index) }
-    if kind == WAVETABLE { return wavetable_preset(index) }
+    if kind == WAVETABLE { return if index < WT_PRESET_COUNT { wavetable_preset(index) } else { .Some(wavetable_more(index - WT_PRESET_COUNT)) } }
     let i = index.to_u64()
     if kind == AMP {
         let p = AMP_SOUNDS[i]
