@@ -1,0 +1,85 @@
+/// The `master_*` WebAssembly exports. A job is opened, fed, run once, read and closed.
+namespace master
+
+/// The most frames a job takes: about 24 bytes are needed for each, and WebAssembly has 4 GB.
+priv const MAX_FRAMES: u64 = 130000000
+
+struct Job {
+    rate: f32
+    frames: u64
+    /// The mix, until the job has run.
+    left: Vec<f32>
+    right: Vec<f32>
+    out: Option<Output> = .None
+}
+
+/// Starts a stereo job of a known length. 0 if the rate or the length is not supported.
+@export("master_open")
+pub fn master_open(rate: f32, frames: u32) -> u64 {
+    let n = frames.to_u64()
+    if n == 0 || n > MAX_FRAMES || meter.Meter.new(rate).is_none() { return 0 }
+    std.hot.box_new<Job>(Job { rate, frames: n, left: Vec.with_capacity(n), right: Vec.with_capacity(n) })
+}
+
+/// Adds the next frames. False for unequal sides, more than was declared, or numbers that are not finite.
+@export("master_feed")
+pub fn master_feed(handle: u64, left: [f32], right: [f32]) -> bool {
+    let .Some(j) = std.hot.try_box_take<Job>(handle) else { return false }
+    defer { std.hot.box_put<Job>(handle, move j) }
+    if j.out.is_some() || left.len() != right.len() || left.len() > j.frames - j.left.len() { return false }
+    for i in 0..left.len() { if !std.f32.is_finite(left[i]) || !std.f32.is_finite(right[i]) { return false } }
+    for x in left { j.left.push(x) }
+    for x in right { j.right.push(x) }
+    true
+}
+
+/// Works on the complete mix: target 0 streaming, 1 loud, 2 quiet, 3 keep the level; amount 0 to 1. Takes a while.
+@export("master_run")
+pub fn master_run(handle: u64, target: u32, amount: f64) -> bool {
+    let .Some(j) = std.hot.try_box_take<Job>(handle) else { return false }
+    defer { std.hot.box_put<Job>(handle, move j) }
+    let targets = [STREAMING, LOUD, QUIET, KEEP]
+    if j.out.is_some() || j.left.len() != j.frames || target.to_u64() >= targets.len() { return false }
+    let .Some(out) = move render(j.left, j.right, j.rate, targets[target.to_u64()], amount, meter.MAX_BLOCK) else { return false }
+    j.left = []
+    j.right = []
+    j.out = .Some(move out)
+    true
+}
+
+/// The report of a finished job: loudness, true peak and reference loudness before, the same three after, the loudness
+/// asked for, the peak ceiling, the LU missing (-1 if that cannot be told) and 1 if the loudness was reached.
+/// Returns the numbers needed, 0 before the job has run, and writes only if `out` holds them.
+@export("master_report")
+pub fn master_report(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(j) = std.hot.try_box_take<Job>(handle) else { return 0 }
+    defer { std.hot.box_put<Job>(handle, move j) }
+    let .Some(o) = j.out else { return 0 }
+    let r = o.report
+    let values = [
+        r.before.lufs, r.before.dbtp, r.before.reference_lufs, r.after.lufs, r.after.dbtp, r.after.reference_lufs
+        r.goal_lufs, r.ceiling_dbtp, r.shortfall_lu() ?? -1.0, if r.reached { 1.0 } else { 0.0 }
+    ]
+    if out.len() >= values.len() { for i in 0..values.len() { out[i] = values[i] } }
+    values.len().to_u32()
+}
+
+/// Copies the finished audio from frame `at` on. Returns the frames written.
+@export("master_read")
+pub fn master_read(handle: u64, at: u32, mut left: [f32], mut right: [f32]) -> u32 {
+    let .Some(j) = std.hot.try_box_take<Job>(handle) else { return 0 }
+    defer { std.hot.box_put<Job>(handle, move j) }
+    let .Some(o) = j.out else { return 0 }
+    let from = at.to_u64()
+    if left.len() != right.len() || from >= o.left.len() { return 0 }
+    let n = std.num.min(left.len(), o.left.len() - from)
+    for i in 0..n {
+        left[i] = o.left[from + i]
+        right[i] = o.right[from + i]
+    }
+    n.to_u32()
+}
+
+/// Forgets a job, finished or not.
+@export("master_close")
+pub fn master_close(handle: u64) -> bool { std.hot.try_box_drop<Job>(handle) }

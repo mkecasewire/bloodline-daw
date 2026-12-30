@@ -1,0 +1,66 @@
+/// Note clips as Live holds them, with every note, before anything is made of them.
+namespace ableton
+
+priv const MAX_NOTES: u64 = 200000
+
+/// A note of a clip. `start` and `length` are in beats of the clip's content, `key` counts from 0 with 60 for middle C,
+/// `velocity` and `release` go from 0 to 127, and `chance` from 0 to 1. A note that is `off` stays silent.
+@derive(Copy, Eq)
+pub struct NoteEvent {
+    pub start: f64
+    pub length: f64
+    pub key: f64
+    pub velocity: f64
+    pub release: f64
+    pub chance: f64
+    pub off: bool
+}
+
+/// A clip of notes. `colour` is Live's palette index. A clip that is `off` stays silent.
+@derive(Eq)
+pub struct NoteClip {
+    pub name: str
+    pub colour: u32
+    pub off: bool
+    pub place: Place
+    pub notes: Vec<NoteEvent>
+    pub envelopes: Vec<Envelope>
+}
+
+// The note clips of a track's arrangement, and the envelopes of its audio clips.
+pub fn Reader.contents(mut r: Reader, mut track: Track, node: u32) {
+    let targets = r.targets(node)
+    for clip in r.doc.all(r.doc.find(node, "DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events"), "MidiClip") {
+        let .Some(place) = r.place(clip) else { continue }
+        if r.note_clips == MAX_CLIPS {
+            r.set.cut_short = true
+            return
+        }
+        r.note_clips += 1
+        let notes: Vec<NoteEvent> = []
+        for n in r.note_events(clip) {
+            if !(n.length > 0.0) || n.length > FAR || n.start.abs() > FAR { continue }
+            if r.notes_read == MAX_NOTES {
+                r.set.cut_short = true
+                break
+            }
+            r.notes_read += 1
+            notes.push(n)
+        }
+        notes.sort_by { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } }
+        track.note_clips.push(NoteClip {
+            name: r.doc.text(clip, "Name"), colour: r.colour(clip), off: r.doc.on(clip, "Disabled"), place, notes
+            envelopes: r.envelopes(clip, place, targets)
+        })
+    }
+    for clip in r.doc.all(r.doc.find(node, "DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events"), "AudioClip") {
+        if r.doc.on(clip, "Disabled") { continue }
+        let .Some(place) = r.place(clip) else { continue }
+        let envelopes = r.envelopes(clip, place, targets)
+        if !envelopes.is_empty() { track.clip_moves.push(ClipMoves { name: r.doc.text(clip, "Name"), place, envelopes }) }
+    }
+}
+
+pub fn Reader.colour(r: Reader, node: u32) -> u32 {
+    std.f64.clamp(r.doc.num(node, "Color") ?? 0.0, 0.0, 1000.0).to_u32()
+}

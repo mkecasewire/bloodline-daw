@@ -1,0 +1,77 @@
+/// Keyboard patterns, reference pitches and independent checks on the resulting Hz.
+namespace tuning
+
+priv fn expect_hz(actual: Option<f64>, hz: f64) {
+    let .Some(value) = actual else { assert false; return }
+    assert (value / hz - 1.0).abs() < 1.0e-11
+}
+
+test "zero-size maps give consecutive degrees and preserve standard concert pitch" {
+    let s = Scale { description: "Twelve", cents: [i.to_f64() * 100.0 for i in 1..=12] }
+    let k = read_kbm(std.bytes.of_str("! Linear\n0\n0\n127\n60\n69\n440\n0\n"))?
+    let f = frequencies(s, k)?
+    assert f == frequencies(s, KeyboardMap {})?
+    assert f[69] == .Some(440.0)
+    expect_hz(f[0], 8.175798915643707)
+    expect_hz(f[57], 220.0)
+    expect_hz(f[60], 261.6255653005986)
+    expect_hz(f[81], 880.0)
+    expect_hz(f[127], 12543.853951415975)
+}
+
+priv fn tritave() -> Scale {
+    // Four successive pitches at 200, 250, 300 and 600 Hz.
+    Scale { description: "Three to one", cents: [386.313713864835, 701.955000865387, 1901.955000865387] }
+}
+
+test "gaps repeat either side of the middle key and octave zero uses the last scale pitch" {
+    let k = read_kbm(std.bytes.of_str("\u{FEFF}! Header\r\n5\t! size\r55\r65\r60\r62\r300.0\r0\r! Pattern\r0\rx\r2\r1\r0\r"))?
+    let scale = read_scl(std.bytes.of_str("Three to one\n3\n5/4\n3/2\n3"))?
+    let f = frequencies(scale, k)?
+    assert f[54].is_none() && f[66].is_none()
+    expect_hz(f[55], 200.0 / 3.0)
+    assert f[56].is_none() && f[61].is_none()
+    expect_hz(f[57], 100.0)
+    expect_hz(f[58], 250.0 / 3.0)
+    expect_hz(f[59], 200.0 / 3.0)
+    expect_hz(f[60], 200.0)
+    assert f[62] == .Some(300.0)
+    expect_hz(f[63], 250.0)
+    expect_hz(f[64], 200.0)
+    expect_hz(f[65], 600.0)
+}
+
+test "the reference can be outside the playable range but cannot be a gap" {
+    let k = read_kbm(std.bytes.of_str("4\n64\n71\n60\n60\n200\n3\n0\nX\n1"))?
+    let f = frequencies(tritave(), k)?
+    assert f[60].is_none() && f[65].is_none() && f[67].is_none() && f[71].is_none()
+    expect_hz(f[64], 600.0)
+    expect_hz(f[66], 750.0)
+    expect_hz(f[68], 1800.0)
+    for text in ["2\n0\n127\n60\n61\n440\n2\n0\nx", "2\n0\n127\n60\n61\n440\n2\n0"] {
+        assert (try read_kbm(std.bytes.of_str(text))).err() == .Some(Invalid.BadReference)
+    }
+}
+
+test "negative degrees, reversed patterns and spans beyond a single period" {
+    let reverse = read_kbm(std.bytes.of_str("2\n0\n127\n60\n60\n200\n-3\n0\n-1"))?
+    let f = frequencies(tritave(), reverse)?
+    expect_hz(f[58], 600.0)
+    expect_hz(f[59], 300.0)
+    expect_hz(f[61], 100.0)
+    expect_hz(f[62], 200.0 / 3.0)
+    let wide = read_kbm(std.bytes.of_str("2\n0\n127\n60\n60\n200\n6\n0\n4"))?
+    let g = frequencies(tritave(), wide)?
+    expect_hz(g[59], 250.0 / 3.0)
+    expect_hz(g[61], 750.0)
+    expect_hz(g[62], 1800.0)
+}
+
+test "public data gets the same validation as file input" {
+    assert (try frequencies(Scale { description: "", cents: [] }, KeyboardMap {})).is_err()
+    assert (try frequencies(Scale { description: "", cents: [std.f64.NAN] }, KeyboardMap {})).is_err()
+    assert (try frequencies(tritave(), KeyboardMap { reference: 128 })).is_err()
+    assert (try frequencies(tritave(), KeyboardMap { first: 127, last: 10 })).is_err()
+    assert (try frequencies(tritave(), KeyboardMap { pattern: [.None] })).is_err()
+    assert (try frequencies(tritave(), KeyboardMap { hz: std.f64.INFINITY })).is_err()
+}
