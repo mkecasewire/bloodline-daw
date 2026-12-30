@@ -207,7 +207,7 @@ pub fn panel(mut v: ui.View<Msg>, m: Model, x: f64, y: f64, w: f64, h: f64, body
         v.decorative()
         v.col("place", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
             let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DARK)), corners: .Sharp, pad: ui.Insets.all(1.0) })
-            v.col("box", ui.Box { w: px(w + 2.0), h: px(h + 2.0), style: frame }, body)
+            v.col("box", ui.Box { w: px(w + 2.0), h: if m.menu is .Project { .Hug } else { px(h + 2.0) }, style: frame }, body)
         }
     }
 }
