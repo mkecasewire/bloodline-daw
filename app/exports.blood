@@ -252,6 +252,19 @@ pub fn app_live_build(handle: u64, ids: [u32]) -> bool {
     s.model.build_live(ids)
 }
 
+/// Writes the list of the song's import as text if `out` is long enough; returns the bytes it needs, 0 without an import.
+@export("app_import_text")
+pub fn app_import_text(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = s.model.import_text()
+    let need = text.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = text.byte(i) }
+    }
+    need.to_u32()
+}
+
 /// Writes what became of the last Live set as JSON if `out` is long enough; returns the bytes it needs.
 @export("app_live_report")
 pub fn app_live_report(handle: u64, mut out: [u8]) -> u32 {

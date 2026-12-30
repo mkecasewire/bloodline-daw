@@ -14,6 +14,8 @@ you have open, and you cannot undo it, so [keep a copy](storage.md) first.
    **Add folder…** for the next, until nothing is missing. The next set looks in the same folders by itself, until you
    close or reload the page.
 3. Click **Import**. A list then says what came in, what changed and what was left out. **More** shows the rest of a long one.
+   Click a line that names a track to go to it. The song keeps the list: open it again at any time with
+   **What the import changed…** under **Import** in the project menu. **Copy as text** puts it on the clipboard, to send it to somebody.
 
 Locators become the parts of the song above the ruler.
 
