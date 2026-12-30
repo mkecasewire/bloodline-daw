@@ -361,3 +361,84 @@ for (const before of [false, true]) {
     await close('bounced')
   })
 }
+
+/** The song with clips in the launcher of two tracks: a loop and notes. */
+function launcherSong() {
+  const app = song(false)
+  const json = app.json()
+  const { project } = json
+  const cell = (row, track, clip) => ({ row, track, clip: { offset: 0, gain: 1, fade_in: 0, fade_out: 0, once: false, ...clip } })
+  project.rows = [{ id: 300, name: 'One' }]
+  project.cells = [
+    cell(300, 102, { id: 301, sample: project.clips[0].sample, name: 'Loop', dur: 0.5 }),
+    cell(300, 103, { id: 302, sample: 51, name: 'Line', dur: 2, tempo: 60 }),
+  ]
+  project.next_id = 400
+  json.notes.push({ ...json.notes[0], id: 51 })
+  assert(app.load(json), 'the app refused the cells')
+  return app
+}
+
+const freezeAll = (app) => turnIntoAudio(app, () => {
+  app.press('Group menu')
+  app.press('Freeze and flatten')
+  app.press('Freeze its tracks')
+})
+
+/** What the engine says that tracks play, for the app. */
+const report = (app, ...values) => {
+  assert(lend(app.x, [Float64Array.from(values)], (ptr, n) => app.x.app_launches(app.handle, ptr, n)))
+  app.step()
+}
+
+test('tracks with launcher clips are frozen, and a launched one sounds as it did before', async () => {
+  const [live, app] = [launcherSong(), launcherSong()]
+  const [before, saved] = [await listen(app), app.json().project]
+  await freezeAll(app)
+  assert.equal(devices(app), 2, 'only the effects of the group and the return are live')
+  const apart = difference(before, await listen(app))
+  assert(apart < -85, `frozen and live differ by ${apart} dB`)
+  assert(app.load(app.json()), 'a saved song with both can be opened')
+
+  const playing = [102, 301, 0, 0, 0, 0, 103, 302, 0, 0, 0, 0]
+  const quiet = app.plan()
+  const engines = [live, app].map((one) => ({ one, engine: engineFor(one) }))
+  const heard = engines.map(({ one, engine }) => {
+    if (one === app) assert.equal(engine.plan(quiet), 0)
+    if (one === app) report(app, ...playing)
+    assert.equal(engine.plan(one.plan()), 0)
+    lend(engine.x, [new Float64Array(2)], (ptr, n) => assert.equal(engine.x.bl_launch(engine.handle, 1, 1, 300, 0, 0, 0, ptr, n), 0))
+    const out = [[], []]
+    const take = (blocks) => {
+      for (let i = 0; i < blocks; i++) {
+        engine.render(480)
+        out[0].push(...engine.left)
+        out[1].push(...engine.right)
+      }
+    }
+    take(100)
+    const sounding = out.map((side) => side.slice())
+    // Back, and the app has the render again at the next report.
+    lend(engine.x, [new Float64Array(2)], (ptr, n) => assert.equal(engine.x.bl_launch(engine.handle, 2, 5, 0, 0, 0, 0, ptr, n), 0))
+    take(3)
+    if (one === app) report(app)
+    assert.equal(engine.plan(one.plan()), 0)
+    take(300)
+    return { sounding: { frames: sounding[0].length, sides: sounding }, out }
+  })
+  assert(heard[0].sounding.sides[0].some((x) => Math.abs(x) > 0.05), 'the cells are heard')
+  assert.equal(difference(heard[0].sounding, heard[1].sounding), -Infinity)
+  assert.deepEqual([...app.plan().slice(14)], [...quiet.slice(14)])
+  // Then the song goes on from its render, without a jump.
+  const { out: [left] } = heard[1]
+  assert(left.slice(-120000).some((x) => Math.abs(x) > 0.02) && left.every(Number.isFinite))
+  let [most, jump] = [0, 0]
+  heard[0].out[0].forEach((x, i, all) => { if (i) most = Math.max(most, Math.abs(x - all[i - 1])) })
+  left.forEach((x, i) => { if (i) jump = Math.max(jump, Math.abs(x - left[i - 1])) })
+  assert(jump <= most * 1.2, `a step of ${jump}, and ${most} without freezing`)
+
+  app.press('Group menu')
+  app.press('Freeze and flatten')
+  app.press('Unfreeze its tracks')
+  assert.deepEqual({ ...app.json().project, next_id: 0 }, { ...saved, next_id: 0 })
+})

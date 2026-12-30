@@ -97,21 +97,21 @@ point  (2)   at_s, value                                                   × po
 motion (8+n) what, index, param, shape, beats, depth, seed, n, n values     until the notes of cells
 cell note (4)  start_beat, end_beat, pitch*, velocity                      × notes of all cells
 cell   (13)  track_index, row_id, id, sample_id, offset_s, dur, gain, fade_in_s, fade_out_s, once, speed, in_beats, from   × cell_count
------------- whole - 1 words: without cells the changes of tempo and signature, if there are any ------------
-counts (2)   tempo_count, signature_count
-tempo  (3)   beat, bpm, ramp (0 or 1)                                      × tempo_count
-signature (2)  first beat, beats_per_bar                                   × signature_count
------------- whole - 1 words: with cells what the launcher does by itself, if it does anything ------------
+------------ whole - 1 words: with cells what the launcher does by itself, if it does anything or there are changes ------------
 counts (3)   row_count, then_count, variant_count
 row    (7)   id, bpm or 0, after or 0, rounds, first, second, chance       × row_count, all rows from top to bottom
 then   (6)   index of the cell, after, rounds, first, second, chance       × then_count
 variant (6)  index of the cell, bpm, sample_id, offset_s, speed, once 2    × variant_count, by cell
+------------ behind that, the changes of tempo and signature, if there are any ------------
+counts (2)   tempo_count, signature_count
+tempo  (3)   beat, bpm, ramp (0 or 1)                                      × tempo_count
+signature (2)  first beat, beats_per_bar                                   × signature_count
 ------------ only in version 3, which is always whole ------------
 tuning (128) where each key sounds, in semitones with 440 Hz at 69, or -1 for a silent key
 ```
 
-The header holds the first tempo and signature, and the last tables those after them. `engine/tempo.blood` has a small copy of
-the conversion for the metronome and the effects; its tests use the same table of times as those of `session/tempo.blood`.
+`whole` counts both of these parts. The header holds the first tempo and signature, and the last tables those after them.
+`engine/tempo.blood` has a small copy of the conversion for the metronome and the effects; its tests use the same table of times as those of `session/tempo.blood`.
 
 A song in equal temperament has a plan of version 2, one in another tuning version 3. The table ends the plan, after the cells
 or the changes; `web/wasm.js` leaves it out where it counts from the end. `synth.Instrument.tune_keys` takes it, and each note
@@ -171,7 +171,9 @@ An export leaves the cells, their notes and their rules out (`mixPlan`).
 After `after` beats, or rounds of the cell if `rounds` is 1, comes `first`, or `second` with `chance` from 0 to 1: 0 play on,
 1 stop, 2 next, 3 previous, 4 first, 5 last, 6 any other. A cell's block is the cells above and below it on the track without
 a gap or Stop, a row's the rows without an empty one. A variant is the audio of a cell that follows the tempo, stretched for
-the tempo of its row or for the one that plays; `Session.set_pace` asks for the latter. Until it is there, the nearest plays at another speed.
+the tempo of its row or for the one that plays; `Session.set_pace` asks for the latter. The
+three tempos of the song that hold longest, besides the first, have audio of their own too. Until it is there, or at any other
+tempo, the nearest plays at another speed.
 
 Kinds are 0 track, 1 group and 2 return. `out` is the index of an earlier group, or `track_count` for the main track.
 A return goes there too, or into an earlier group. Only ordinary tracks have clips of the song. A clip on a group, a return or the
@@ -230,11 +232,13 @@ Rows that a zone does not need are left out, so an instrument from before versio
   name such as "Change the song" until a line is added there. `go_to_step(done)` goes over many steps as one change.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
-- Saved files have version 58, and versions 1 to 55 still open. The number must rise with every new stored field, because
+- Saved files have version 58, and versions 1 to 56 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 35 `Project.tuning` holds the name, the root and the 128 places of the plan, not the Scala text. `set_tuning` is
   one undo step and checks the table. A song without it is saved as before.
+- `Session` keeps the list of an import (`imported`, since version 56, at most 65,536 bytes of text) outside `Project` too. Each
+  sentence has the ids of the tracks it names; `app/imported.blood` shows it.
 - `Session` keeps the plain-text song `notepad` (up to 16,384 bytes) outside `Project` so text undo and song undo stay separate.
 
 ## Effects and instruments in `session`
@@ -804,6 +808,8 @@ frame on the audio clock in place of the frames ago and posts them as `switches`
 
 - While a row's tempo differs from the song's, no track plays the song, its loop does not go round, and the metronome,
   arpeggios and effects in time follow the row. Any Back moves the song to the beat that was reached and returns to its tempo.
+- Where the song changes its tempo or its bars, `launch/tempo.blood` has the cells follow at the song's place, also through a loop.
+  A slide goes in steps of 40 ms that each cover the beats of the song exactly. Beats and bars to launch on are those of the song there.
 - Whatever comes by itself is decided in `launch/follow.blood` on the audio thread, from the plan alone.
 
 - A cell starts at full level on its frame while the source before it fades out in 3 ms. A cut at either end of its
@@ -814,6 +820,7 @@ frame on the audio clock in place of the frames ago and posts them as `switches`
 - An edit of its notes and a change of tempo keep a cell of notes, or of audio that follows the tempo, playing at the same beat
   of its cycle. Another sample under the same id, such as its stretched audio, takes over in
   3 ms at the same place. `Launcher.began` says where the cycle began, which can be before frame 0 after a slower tempo.
+- A held key takes the end that its note has at the new tempo (`Engine.follow_tempo`).
 - The notes that a track has in the song are silent while a cell plays there. Back starts long ones late, as a seek does.
 - A play, a seek and a stop return every track to the song. A loop wraps the song only, and the cells run on.
 - A new plan keeps what is playing, by id. A cell with another window or length plays the old one to the end of its round,
@@ -942,7 +949,7 @@ app_companion(h, state: u32, plugins: u32, text: [u8]) -> bool  the companion ap
 app_live_sets(h, json: [u8]) -> bool             news of the list of Live sets; false and no change if it is damaged
 app_live_summary(xml: [u8], plugins: [u8], mut out: [u8]) -> u32    JSON of what a Live set holds, without opening it; writes only if `out` holds it
 app_plugin_names(h, json: [u8]) -> bool          the companion's plugins, a list of { id, name, vendor, instrument }
-app_plugin_list(h, mut out: [u8]) -> u32         JSON of the plugins in use: { device, track (0 main), level, bus (a group, a return or main), key (the track it listens to), plugin, instrument, name, stamp, moves, end, sound }, moves with { setting, points } in seconds and values by turns, track by track in chain order; the sound of a track goes only into those of a higher level
+app_plugin_list(h, mut out: [u8]) -> u32         JSON of the plugins in use: { device, track (0 main), level, bus (a group, a return or main), key (the track it listens to), plugin, instrument, name, stamp, moves, end, sound, frozen (only cells need it, because its track plays a render) }, moves with { setting, points } in seconds and values by turns, track by track in chain order; the sound of a track goes only into those of a higher level
 app_plugin_input(h, device: u32, mut out: [f64]) -> u32     the engine plan of what goes into a plugin
 app_plugin_key_input(h, device: u32, mut out: [f64]) -> u32   the engine plan of the track that a plugin listens to, 0 if there is none
 app_plugin_listens(h, device: u32, has: bool) -> bool       whether a plugin has a second input, for its panel
@@ -1021,6 +1028,7 @@ app_live_found(h, found: [u8]) -> bool           one number per file: 0 missing,
 app_live_looking(h, files: u32) -> bool          files looked through so far; false if the search shall stop
 app_live_unsure(h, json: [u8]) -> bool           for each file the folder of another with only the same name, or ""
 app_live_build(h, ids: [u32]) -> bool            replaces the project; one sample per source, 0 where there is none
+app_import_text(h, mut out: [u8]) -> u32         the list of the song's import as text, for request `228`; 0 without an import
 app_live_report(h, mut out: [u8]) -> u32         what became of the last set as JSON: `notice`, `came`, `changed`, `left_out`; for tools/live_sets.mjs
 app_finish(h, state: u32, values: [f64], text: [u8]) -> bool    finishing the mix: 0 no result, text says why; 1 mixing and 2 working, with the part done; 3 done, with the numbers of `master_report`; false if the app did not ask
 app_tracks_json(h, mut out: [u8]) -> u32         tracks to put into a file (effect 144) or to add (146); bytes needed
@@ -1099,6 +1107,7 @@ Clip tool effects use **67** with argument **0** to start a job or **1** to appl
 Idea effects: `55` make the idea and loop it, `56` stop that or an addition under way, `57` add the idea to the song.
 
 Built-in sounds: `75` play the chosen one, `76` stop it, `77` make the one of wish arg and place it.
+`228` copy the text of `app_import_text`.
 Own sample folders: `216` show what is kept (−1), choose a new folder (0) or open the one with id arg again, `217` forget the one with id arg, `218` keep the stars and the sounds used last (`app_samples_marks`).
 
 Finishing effects: `148` starts, with 1000 × target (0 streaming, 1 loud, 2 quiet, 3 keep the level) + percent, `149` plays
@@ -1211,7 +1220,7 @@ arrangement, by its button or the G key, and closes the mixer.
   drops what its tracks still waited for from the frame it was asked on, as in the engine. At the end the rest becomes
   spans for `Session.capture`. `app_switches` adds the switches that came by themselves, but no tempos of rows. A performance that would replace something waits in `Model.capture` for an answer.
 - Set the tempo with `change_bpm`, not `set_bpm`: it changes the tempo in force at the start marker and says why one is refused.
-- Cells need one tempo and one time signature for the whole song, so with cells there can be no changes, and the other way round.
+- A change of tempo is refused if a cell would be too short at it, or would have to play more than four times as fast or slow.
 - `open_cell` shows a cell of notes in the note editor, below the grid. `NotesPanel.cell` tells it from a clip of the song: its
   beats start at 0 and its playhead is that of the cell.
 - A drag goes from one view to the other when it reaches the Launch button, or with G. `carry_over` switches the view and
@@ -2075,8 +2084,12 @@ track keeps its clips, instrument, devices and lanes, so unfreezing brings back 
 - A render belongs to a tempo. At another one the track plays live and stays locked, and the render is used again when the
   tempo comes back. The menu offers to freeze it again.
 - `finish` refuses an edit of what is in a render: clips, instrument, devices and their lanes. `take_refusal` tells the app
-  to say so. `ripple` unfreezes the tracks it changes instead. A track with cells of the clip launcher
-  cannot be frozen.
+  to say so. `ripple` unfreezes the tracks it changes instead.
+- Cells of the clip launcher are not in a render: they stay on a frozen track and may be edited. For the engine they need the
+  instrument and effects, so `Session.wake` has the plan treat such a track as if it were not frozen, without a change of the
+  project. The app wakes a track when a launch is asked for, before the engine gets it, and until the engine reports that it plays
+  the song again; after a Stop its effects ring out. When a row that follows another may come by itself, all frozen tracks with
+  cells are awake while anything is launched. `flatten` leaves cells with their devices and puts the audio on a new track below.
 - The tracks that an effect follows, and those they follow in turn, are in the plan too, inside a group at level 0: they
   reach the effect but never the render. `key_song` picks them, with the level only of those on their way into a followed
   group or return. The host cuts the render where the part itself has ended and rung out.

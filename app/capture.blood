@@ -51,7 +51,7 @@ priv fn Model.begin_capture(mut m: Model) {
     if m.launched() { m.notice = "Press All back first, so that the performance starts from the song."; return }
     let paced = p.rows.view_of().any({ r => r.tempo != 0.0 })
     m.capture = Capture { on: true, bpm: p.bpm.start() }
-    if paced { m.notice = "Ready to capture. The tempos of rows are not written down: the song keeps its ${tempo_text(m.bpm().start())}." }
+    if paced { m.notice = "Ready to capture. The tempos of rows are not written down: the song keeps its ${if m.bpm().is_steady() { tempo_text(m.bpm().start()) } else { "own tempo" }}." }
 }
 
 /// A launch that the engine accepted: the action and id of `bl_launch`, the frame of the switch, the first frame that
@@ -160,10 +160,19 @@ priv fn Model.covered(m: Model) -> Vec<str> {
 }
 
 priv fn Model.add_performance(mut m: Model) {
+    for x in m.capture.played {
+        if m.song.track(x.track) is .Some(t) && t.frozen.is_some() {
+            m.menu = .None
+            m.notice = "${t.name} is frozen. Unfreeze it, then press Capture to add the performance."
+            return
+        }
+    }
     let old = std.mem.replace(mut m.capture, Capture {})
     if old.played.is_empty() { return }
     let .Some(made) = m.song.capture(old.played) else {
-        m.notice = "The performance does not fit into the song. A project holds up to ${session.MAX_CLIPS} clips."
+        let slides = m.bpm().points().any({ p => p.ramp }) && old.played.view_of().any({ x => x.clip is .Some(c) && c.tempo != 0.0 && !m.song.has_notes(c) })
+        m.notice = if slides { "Audio that follows the tempo cannot be written into the song where the tempo slides. Stop before that, or launch it later." }
+            else { "The performance does not fit into the song. A project holds up to ${session.MAX_CLIPS} clips." }
         return
     }
     m.range = .None

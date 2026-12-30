@@ -1,6 +1,6 @@
 /// What comes next by itself: a cell starts another cell of its track, and a row another row. A row can bring a tempo.
 ///
-/// While that tempo holds, no track follows the song, whose clips have their places at the song's own tempo. A track that
+/// While that tempo holds, no track follows the song, whose clips have their places at the song's own tempos. A track that
 /// goes back to the song takes the song's tempo back with it, and the song goes on at the beat that was reached.
 namespace launch
 
@@ -99,6 +99,7 @@ pub fn Launcher.bpm(l: Launcher) -> f64 { l.clock.bpm }
 /// The beat at a frame that is not before the next one. The song's own beat, until a row brings a tempo.
 pub fn Launcher.beat_at(l: Launcher, frame: u64) -> f64 {
     if l.pace is .Some(p) { return p.beat + (frame.to_f64() - p.at) * p.bpm / (60.0 * l.rate.to_f64()) }
+    if l.changes() { return l.song_beat(l.song_at(frame).to_f64()) }
     (l.song_at(frame).to_f64() - l.home.origin.to_f64()) * l.home.bpm / (60.0 * l.rate.to_f64())
 }
 
@@ -247,18 +248,20 @@ fn Launcher.follow_row(mut l: Launcher, t: Timer) {
 fn Launcher.set_tempo(mut l: Launcher, bpm: f64, at: f64) {
     let old = l.clock.bpm
     let per_beat = 60.0 * l.rate.to_f64()
-    if bpm == 0.0 || bpm == l.home.bpm {
+    if bpm == 0.0 || (bpm == l.home.bpm && !l.changes()) {
         let .Some(p) = l.pace else { return }
         let beat = std.f64.max(0.0, whole_beat(p.beat + (at - p.at) * p.bpm / per_beat, per_beat / p.bpm))
         l.pace = .None
         l.clock = l.home
-        l.song = (l.home.origin.to_f64() + beat * per_beat / l.home.bpm + 0.5001).to_u64()
+        l.song = (if l.changes() { l.song_frame_of(beat) } else { l.home.origin.to_f64() + beat * per_beat / l.home.bpm } + 0.5001).to_u64()
         if p.looped && l.song >= l.home.loop_end && l.home.loop_end > 0 {
             l.song = l.home.loop_start + (l.song - l.home.loop_start) % (l.home.loop_end - l.home.loop_start)
         }
+        if l.changes() { l.clock.bpm = l.song_tempo() }
     } else {
         let looped = if l.pace is .Some(p) { p.looped } else { l.song < l.home.loop_end }
         let now = if l.pace is .Some(p) { p.beat + (at - p.at) * p.bpm / per_beat }
+            else if l.changes() { l.song_beat(std.f64.max(0.0, l.song.to_f64() + (at - l.frame.to_f64()))) }
             else { (l.song.to_f64() + (at - l.frame.to_f64()) - l.home.origin.to_f64()) * l.home.bpm / per_beat }
         l.pace = .Some(Pace { bpm, at, beat: std.f64.max(0.0, whole_beat(now, per_beat / old)), looped })
         l.clock = Clock { bpm, beats_per_bar: l.home.beats_per_bar }
@@ -327,12 +330,19 @@ priv fn Launcher.aim(mut l: Launcher) {
 }
 
 // The next beat or bar at the tempo of a row.
-fn Launcher.paced_target(l: Launcher, p: Pace, beats: f64) -> u64 {
+fn Launcher.paced_target(l: Launcher, p: Pace, beats: f64, whole_bars: bool) -> u64 {
     let step = 60.0 * l.rate.to_f64() / p.bpm
     let frame = l.frame.to_f64()
-    let place = (p.beat + (frame - p.at) / step) / beats
-    let at = p.at + (std.f64.floor(place) * beats - p.beat) * step
-    if at + 0.5001 < frame { at += beats * step }
+    let beat = p.beat + (frame - p.at) / step
+    let last = std.f64.floor(beat / beats) * beats
+    let next = last + beats
+    if l.changes() {
+        let (a, b) = l.lines(beat, whole_bars)
+        last = a
+        next = b
+    }
+    let at = p.at + (last - p.beat) * step
+    if at + 0.5001 < frame { at = p.at + (next - p.beat) * step }
     std.num.max(l.frame, (at + 0.5001).to_u64())
 }
 

@@ -319,7 +319,7 @@ pub fn draw_notepad(mut v: ui.View<Msg>, m: Model) {
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
     let pad = ui.Insets { left: notepad_x(m).to_f32(), top: notepad_y(m).to_f32(), right: 0.0, bottom: 0.0 }
     v.stack("notepad", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
-        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DARK)), corners: .Sharp, overlay: true, blocks_input: true })
+        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, overlay: true, blocks_input: true })
         v.col("box", ui.Box { w: px(NOTEPAD_W), h: px(NOTEPAD_H), style: frame }) { mut v =>
             draw_notepad_body(mut v, m)
         }
@@ -335,8 +335,7 @@ priv fn draw_notepad_body(mut v: ui.View<Msg>, m: Model) {
         // Header row with title and close button.
         v.row("head", ui.Box { h: px(22.0), gap: 6.0 }) { mut v =>
             let title = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
-            v.text("title", "Notes", title)
-            v.space()
+            v.text_box("title", "Notes", .Fill, px(16.0), title)
             let count_ink = if notepad_near_limit(full) { RED } else { DIM_TEXT }
             let count_style = v.style(ui.Style { font: small, color: .Some(rgb(count_ink)) })
             v.text("count", "${full.len()} / ${session.MAX_NOTEPAD}", count_style)

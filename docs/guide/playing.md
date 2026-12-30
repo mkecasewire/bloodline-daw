@@ -47,7 +47,8 @@ Once connected, the MIDI keyboard plays the selected track even with the panel
 closed. The sustain pedal holds notes until you lift it.
 Bloodline tries to reconnect when you reload if the browser still allows access.
 
-Use Chrome, Edge or Firefox for MIDI. Safari does not support it.
+Use Chrome, Edge or Firefox for MIDI. Safari does not support it. Firefox may first ask to add a
+permission for this site: allow that, and then MIDI itself.
 
 ## Bend a note or add vibrato
 

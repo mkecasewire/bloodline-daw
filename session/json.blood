@@ -40,6 +40,8 @@ priv struct Saved {
     samples: Vec<SavedSample>
     @std.Json(omit_empty)
     notepad: str = ""
+    @std.Json(omit_empty)
+    imported: Option<ImportList> = .None
 }
 
 // `Saved` without the notes and renders, which are read on their own: with them, Blood 0.0.24 decodes every clip a quarter slower.
@@ -50,6 +52,8 @@ priv struct Opened {
     samples: Vec<SavedSample>
     @std.Json(omit_empty)
     notepad: str = ""
+    @std.Json(omit_empty)
+    imported: Option<ImportList> = .None
 }
 
 /// The project as JSON, with the peaks of every complete sample. An open gesture is saved as it stands.
@@ -64,7 +68,7 @@ priv fn encoded(s: Session, p: Project) -> str {
         peaks: std.enc.base64_str(x.levels[0], .Standard)
     } for x in s.samples if x.complete()]
     let renders = [x for x in s.stretches if x.frames > 0]
-    std.json.encode(Saved { version: VERSION, notes: save_lists(s, p), renders, project: with_texts(s, p), samples, notepad: s.notepad.clone() })
+    std.json.encode(Saved { version: VERSION, notes: save_lists(s, p), renders, project: with_texts(s, p), samples, notepad: s.notepad.clone(), imported: s.imported.clone() })
 }
 
 /// Replaces everything with a saved project and forgets the undo history. On failure nothing changes.
@@ -80,6 +84,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
         std.json.Bad { at, .. } => fail LoadError { reason: "damaged project file (byte $at)" }
     }
     check_notepad(f.notepad)?
+    check_imported(f.imported)?
     if version < 9 { add_key_settings(mut f.project) }
     if version < 53 { for t in mut f.project.tracks { if t.instrument is .Some(d) { t.instrument = .Some(fill_instrument(d.clone())) } } }
     if version < 40 { for t in mut f.project.tracks { for d in mut t.effects { extend_arpeggiator(mut d) } } }
@@ -120,6 +125,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     s.next_sample = next
     replace_project(mut s, move project)
     s.notepad = f.notepad
+    s.imported = f.imported
     s.stretches = stretches
     sweep_stretches(mut s)
 }
@@ -262,7 +268,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         }
         check_effects(t.effects, samples, t.kind == TRACK)?
         if t.frozen is .Some(f) {
-            check(t.kind == TRACK && f.bpm.is_valid() && !p.cells.view_of().any({ c => c.track == t.id }), "invalid frozen track")?
+            check(t.kind == TRACK && f.bpm.is_valid(), "invalid frozen track")?
             let .Some(k) = sample_index(samples, f.sample) else { fail LoadError { reason: "a frozen track lacks its audio" } }
             check(within(f.seconds, MIN_CLIP_S, samples[k].seconds() + SLACK_S), "invalid frozen track")?
         }

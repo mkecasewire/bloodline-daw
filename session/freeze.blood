@@ -42,7 +42,7 @@ priv fn stand_in(t: Track, bpm: Tempo, ready: Vec<Render>) -> Option<(Render, u6
 }
 
 /// The tracks that `freeze` can turn into audio: the ordinary ones in a group, or the track itself, that have clips and a
-/// device in use, no cells in the launcher, and no render that fits.
+/// device in use, and no render that fits. Cells in the launcher are not part of a render.
 pub fn Session.can_freeze(s: Session, id: u32) -> Vec<u32> {
     let ids = family(s.p, id)
     [t.id for t in s.p.tracks if has(ids, t.id) && freezes(s, t)]
@@ -50,7 +50,27 @@ pub fn Session.can_freeze(s: Session, id: u32) -> Vec<u32> {
 
 priv fn freezes(s: Session, t: Track) -> bool {
     t.kind == TRACK && !t.plays_outside() && !s.recording().contains(t.id) && !t.plays_frozen(s.p.bpm) && uses_devices(t)
-        && s.p.clips.view_of().any({ c => c.track == t.id }) && !s.p.cells.view_of().any({ c => c.track == t.id })
+        && s.p.clips.view_of().any({ c => c.track == t.id })
+}
+
+priv fn has_cells(p: Project, track: u32) -> bool { p.cells.view_of().any({ c => c.track == track && c.clip.is_some() }) }
+
+/// Has these frozen tracks play live in the plan until the next call, because cells of theirs go through the instrument and the
+/// effects. Those without cells are left out. It changes neither the project nor its history.
+pub fn Session.wake(mut s: Session, tracks: [u32]) {
+    let awake = [t.id for t in s.p.tracks if has(tracks, t.id) && t.frozen.is_some() && has_cells(s.p, t.id)]
+    if s.awake == awake { return }
+    s.awake = awake
+    new_material(mut s)
+    s.rev += 1
+}
+
+/// Whether `wake` has this track play live.
+pub fn Session.is_awake(s: Session, track: u32) -> bool { has(s.awake, track) }
+
+priv fn with_awake(s: Session, move p: Project) -> Project {
+    for t in mut p.tracks { if has(s.awake, t.id) { t.frozen = .None } }
+    p
 }
 
 priv fn uses_devices(t: Track) -> bool { track_devices(t).view_of().any({ d => d.on }) }
@@ -160,7 +180,7 @@ priv fn device_lanes(t: Track) -> Vec<Lane> {
     [l.clone() for l in track_heard_lanes(t) if l.target != 0 && !t.sends.view_of().any({ x => x.id == l.target })]
 }
 
-// Whether a track holds the same clips, cells, devices and automation of devices in two projects.
+// Whether a track holds the same clips, devices and automation of devices in two projects.
 priv fn same_content(a: Project, b: Project, id: u32) -> bool {
     let .Some(i) = track_index(a, id) else { return false }
     let .Some(k) = track_index(b, id) else { return false }
@@ -168,7 +188,6 @@ priv fn same_content(a: Project, b: Project, id: u32) -> bool {
     let y: view Track = b.tracks[k]
     x.instrument == y.instrument && x.effects == y.effects && device_lanes(x) == device_lanes(y)
         && [c.clone() for c in a.clips if c.track == id] == [c.clone() for c in b.clips if c.track == id]
-        && [c.clone() for c in a.cells if c.track == id] == [c.clone() for c in b.cells if c.track == id]
 }
 
 // Whether an edit left alone what is on tracks that are frozen before and after it.
@@ -217,8 +236,9 @@ pub fn Session.unfreeze(mut s: Session, tracks: [u32]) -> bool {
     any && finish(mut s, move before)
 }
 
-/// Replaces the clips and devices of a frozen track with its render, as one clip from where the first one began. False unless
-/// the track plays its render.
+/// Replaces the clips and devices of a frozen track with its render, as one clip from where the first one began. If the track
+/// has cells, these need its devices: they stay there, and the clip goes to a new track below, with the same level, pan, sends
+/// and group. False unless the track plays its render.
 pub fn Session.flatten(mut s: Session, track: u32) -> bool {
     let .Some(i) = track_index(s.p, track) else { return false }
     let .Some(f) = s.p.tracks[i].frozen.clone() else { return false }
@@ -226,13 +246,19 @@ pub fn Session.flatten(mut s: Session, track: u32) -> bool {
     let offset = beats_to_seconds(start, s.p.bpm)
     if !s.p.tracks[i].plays_frozen(s.p.bpm) || f.seconds - offset < MIN_CLIP_S { return false }
     let before = s.p.clone()
-    let id = new_id(mut s.p)
     let name = s.p.tracks[i].name.clone()
     s.p.tracks[i].frozen = .None
-    s.p.tracks[i].instrument = .None
-    s.p.tracks[i].effects = []
     s.p.clips.retain { c => c.track != track }
-    s.p.clips.push(Clip { id, track, sample: f.sample, name, start, offset, dur: f.seconds - offset, gain: 1.0, fade_in: 0.0, fade_out: 0.0 })
+    let to = track
+    if has_cells(s.p, track) {
+        let .Some(below) = track_below(mut s.p, i, "audio") else { s.p = before; return false }
+        to = below
+    } else {
+        s.p.tracks[i].instrument = .None
+        s.p.tracks[i].effects = []
+    }
+    let id = new_id(mut s.p)
+    s.p.clips.push(Clip { id, track: to, sample: f.sample, name, start, offset, dur: f.seconds - offset, gain: 1.0, fade_in: 0.0, fade_out: 0.0 })
     finish(mut s, move before)
 }
 
@@ -260,20 +286,8 @@ pub fn Session.bounce(mut s: Session, parts: [(Part, u32)]) -> Vec<u32> {
         let track = part.track()
         let other = s.p.clips.view_of().any({ c => c.track == track && c.end(bpm) > start + TOUCH && c.start < end - TOUCH })
         if other || uses_devices(s.p.tracks[i]) {
-            let t = s.p.tracks[i].clone()
-            t.id = new_id(mut s.p)
-            t.name = clean_name("${t.name} (bounced)") ?? "Bounced"
-            // Before the copy gets new ids, which its lanes follow.
-            let gone = [d.id for d in track_devices(t)]
-            t.lanes.retain { l => !has(gone, l.target) }
-            t.instrument = .None
-            t.effects = []
-            t.frozen = .None
-            let ids = [(x.id, if x.id == s.p.tracks[i].id { t.id } else { x.id }) for x in s.p.tracks]
-            rename_followed(mut t, ids)
-            renew_parts(mut s.p, mut t)
-            track = t.id
-            s.p.tracks.insert(i + 1, move t) catch { NotFound { .. } => { s.p = before; return [] } }
+            let .Some(below) = track_below(mut s.p, i, "bounced") else { s.p = before; return [] }
+            track = below
         } else {
             // Without devices nothing rings on, and rounding to a whole frame must not cut into the next clip.
             dur = std.f64.min(dur, beats_to_seconds(end, bpm) - at)
@@ -285,6 +299,25 @@ pub fn Session.bounce(mut s: Session, parts: [(Part, u32)]) -> Vec<u32> {
         place(mut s.p, [Clip { id, track, sample, name: clips[0].name.clone(), start, offset, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, colour }])
     }
     if finish(mut s, move before) { made } else { [] }
+}
+
+// Adds a copy of a track without devices and clips below it, for audio that has been through them already.
+priv fn track_below(mut p: Project, i: u64, what: str) -> Option<u32> {
+    let t = p.tracks[i].clone()
+    t.id = new_id(mut p)
+    t.name = clean_name("${t.name} ($what)") ?? "Bounced"
+    // Before the copy gets new ids, which its lanes follow.
+    let gone = [d.id for d in track_devices(t)]
+    t.lanes.retain { l => !has(gone, l.target) }
+    t.instrument = .None
+    t.effects = []
+    t.frozen = .None
+    let ids = [(x.id, if x.id == p.tracks[i].id { t.id } else { x.id }) for x in p.tracks]
+    rename_followed(mut t, ids)
+    renew_parts(mut p, mut t)
+    let id = t.id
+    p.tracks.insert(i + 1, move t) catch { NotFound { .. } => return .None }
+    .Some(id)
 }
 
 // Takes the clips of a part away, and cuts out those that reach beyond a range.

@@ -18,7 +18,10 @@ function standIns() {
     }
   }
   const { mediaDevices } = navigator
-  mediaDevices.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: 'm', label: 'Microphone' }]
+  mediaDevices.enumerateDevices = async () => [
+    { kind: 'audioinput', deviceId: 'm', label: 'Microphone' },
+    { kind: 'audiooutput', deviceId: 'default', label: 'Speakers' },
+  ]
   mediaDevices.getUserMedia = async () => {
     const tone = new OscillatorNode(contexts.at(-1))
     const out = new MediaStreamAudioDestinationNode(contexts.at(-1), { channelCount: 1 })
@@ -150,6 +153,7 @@ test('Room takes a recording of a room', async ({ page }) => {
   const { id, name } = await stored(page, (p) => p.clips.length === 1 && p.tracks[0] && { id: p.clips[0].sample, name: p.tracks[0].name })
   await press(page, `Effects of ${name}`)
   await press(page, '+ Add')
+  await press(page, 'Space and voice')
   await press(page, 'Room')
   await press(page, 'Choose recording')
   await page.getByRole('button', { name: 'Hall', exact: true }).last().click({ force: true })

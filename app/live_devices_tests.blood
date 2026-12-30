@@ -406,13 +406,6 @@ test "a warped Simpler keeps the tempo" {
     assert y.instrument is .Some(d) && holds(d, 0, [60.0, 0.0]) && told(y.changed, "Other keys")
 }
 
-test "of several recordings the one that most notes play" {
-    let parts = "${part_xml("soft.wav", "0", "63", "")}${part_xml("loud.wav", "64", "127", "")}"
-    let set = set_with("Keys", simpler_xml(parts, "", "").replace("OriginalSimpler", "MultiSampler"), "", "${note_xml(60, 100)}${note_xml(62, 101)}${note_xml(64, 20)}")
-    add_live_recordings(mut set)
-    assert set.files.len() == 1 && set.files[0].path == "loud.wav" && told(live_devices_of(set, []).left_out, "1 more recording ")
-}
-
 test "synths get a sound by the name of the track" {
     for (name, kind, want, values) in [
         ("Sub Bass", "Operator", catalog.SYNTH, 1u32), ("Warm PAD", "UltraAnalog", catalog.SYNTH, 3), ("7", "Drift", catalog.SYNTH, 4), ("Keys", "LoungeLizard", catalog.PIANO, 0)

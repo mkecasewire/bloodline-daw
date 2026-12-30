@@ -181,3 +181,27 @@ test "the parts of a song come in order, one to a beat" {
     back.load(std.bytes.of_str(s.save()))?
     assert back.project().markers.len() == 2
 }
+
+priv fn with_plugin(state: str) -> Arrangement {
+    let p = Plugin { id: "534E5448", name: "Old Synth", state: state.clone(), vst2: true }
+    Arrangement {
+        name: "Song", tracks: [Track {
+            id: 1, name: "Keys", colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false
+            effects: [Device { id: 2, kind: PLUGIN, on: false, params: [], plugin: .Some(p) }]
+        }]
+    }
+}
+
+test "long settings of plugins survive an arrangement, and a refused one leaves none behind" {
+    let long = std.enc.base64_str(Vec.filled<u8>(3000, 7), .Standard)
+    let s = Session.new()
+    assert s.arrange(with_plugin(long))
+    assert s.project().tracks[0].effects[0].plugin is .Some(x) && x.state.len() < 100 && s.settings(x.state) == long
+    assert s.save().contains(long)
+    // Neither text that is not base64, nor a key of another text, is taken for settings.
+    for bad in ["not base64!", "#12345"] { assert !s.arrange(with_plugin(bad)) }
+    // A device without its settings is refused only after the texts were stored.
+    let other = with_plugin(std.enc.base64_str(Vec.filled<u8>(3000, 9), .Standard))
+    other.tracks[0].effects.push(Device { id: 3, kind: 999999, on: true, params: [] })
+    assert !s.arrange(move other) && s.texts.len() == 1 && s.save().contains(long)
+}

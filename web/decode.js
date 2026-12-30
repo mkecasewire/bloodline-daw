@@ -109,6 +109,8 @@ function mixChunk(channels, left, right, count) {
   if (channels.length > 2) {
     const g = Math.SQRT1_2
     for (let ch = 2; ch < channels.length; ch++) {
+      // The fourth channel of 5.1 is the subwoofer, which stereo leaves out.
+      if (channels.length === 6 && ch === 3) continue
       const data = channels[ch]
       for (let i = 0; i < count; i++) {
         const mid = data[i] * g
@@ -194,23 +196,7 @@ export async function decodeWaveBlob(x, blob, targetRate, { chunkFrames = CHUNK,
         const want = Math.min(step, frames - pos)
         const got = await decodeFramesAt(pos, want)
         if (got <= 0) return null
-        if (outChannels === 1) {
-          outL.set(chanBufs[0].subarray(0, got), pos)
-        } else {
-          outL.set(chanBufs[0].subarray(0, got), pos)
-          outR.set(chanBufs[1].subarray(0, got), pos)
-          if (channels > 2) {
-            const g = Math.SQRT1_2
-            for (let ch = 2; ch < channels; ch++) {
-              const data = chanBufs[ch]
-              for (let i = 0; i < got; i++) {
-                const mid = data[i] * g
-                outL[pos + i] += mid
-                outR[pos + i] += mid
-              }
-            }
-          }
-        }
+        mixChunk(chanBufs, outL.subarray(pos), outR?.subarray(pos), got)
         pos += got
       }
       return {

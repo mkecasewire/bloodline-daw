@@ -1435,7 +1435,7 @@ priv fn lane_popup(mut v: ui.View<Msg>, l: AutoLane, x: f64, y: f64, w: f64, h: 
             right: 0.0, bottom: 0.0
         }
         v.col("place", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
-            let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DARK)), corners: .Sharp, pad: ui.Insets.all(1.0) })
+            let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, pad: ui.Insets.all(1.0) })
             v.col("box", ui.Box { w: px(wide + 2.0), h: px(tall + 2.0), style: frame }, body)
         }
     }

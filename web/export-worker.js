@@ -1,5 +1,6 @@
 // Renders and encodes audio exports off the main thread so the interface stays responsive and can cancel cleanly.
 import { exportStems } from './stems.js'
+import { rest } from './wasm.js'
 import { exportFiles, resampleChannels } from './wav.js'
 
 let active = null
@@ -38,6 +39,10 @@ function stems({ wasm, plan, saved, projectRate, settings }, onProgress, signal)
 globalThis.onmessage = async ({ data }) => {
   if (data?.type === 'cancel') {
     active?.abort()
+    return
+  }
+  if (data?.type === 'playing') {
+    rest(data.playing)
     return
   }
   if (data?.type === 'sample') {

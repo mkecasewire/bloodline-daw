@@ -212,6 +212,8 @@ priv fn used_zones(strip: ableton.Strip, notes: [ableton.NoteClip]) -> Vec<u64> 
         for p in pads { for z in p.zones { made.push(z) } }
         return made
     }
+    let several = layered_zones(strip)
+    if several.len() > 1 { return several }
     if main_zone(strip, notes) is .Some(z) { [z] } else { [] }
 }
 
@@ -284,6 +286,7 @@ priv fn add_instrument(mut out: LiveDevices, set: ableton.Set, strip: ableton.St
     let found = find_instrument(strip.devices)
     if found is .Some(d) && d.bend is .Some(range) { out.bend = .Some(std.f64.clamp(range, 0.0, 48.0)) }
     if kit_of(strip, notes) is .Some(d) { return add_drums(mut out, set, strip, d, notes, ids) }
+    if add_zones(mut out, set, strip, found, notes, ids) { return }
     if main_zone(strip, notes) is .Some(z) { return add_sampler(mut out, set, strip, z, found, notes, ids) }
     if found.is_none() && sounding(notes).is_empty() { return }
     if found is .Some(d) && add_synth(mut out, d) { return }
@@ -484,7 +487,7 @@ priv fn add_sampler(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip
         set_value(mut tool, catalog.ST_BALANCE, z.pan * 100.0)
         out.effects.push(tool)
     }
-    if others > 0 { out.left_out.push("${many(others, "more recording")} of the sampler. The one that plays most notes came across.") }
+    if others > 0 { out.left_out.push("${many(others, "more recording")} of the sampler. None of the files was found.") }
     if !lost.is_empty() { out.left_out.push("Of the sampler: ${std.text.join(lost, ", ")}.") }
 }
 
@@ -1488,7 +1491,7 @@ fn Draft.take(mut x: Draft, d: ableton.Device, index: u64, names: str, f: f64 ->
 }
 
 // Takes only the automation and the macro.
-priv fn Draft.follow(mut x: Draft, d: ableton.Device, index: u64, names: str, f: f64 -> f64) {
+fn Draft.follow(mut x: Draft, d: ableton.Device, index: u64, names: str, f: f64 -> f64) {
     let .Some(p) = param_of(d, names) else { return }
     x.used.push(p.name.clone())
     let .Some(ours) = catalog.param(x.device.kind, index.to_u32()) else { return }

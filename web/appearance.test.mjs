@@ -106,9 +106,9 @@ test('every colour of the interface comes from the theme', () => {
   for (const text of plain) {
     assert.equal(text.match(/#[\da-f]{3,8}\b(?=[;, )])/i)?.[0], undefined, text)
   }
-  for (const file of ['style.css', 'help.css', 'tuner-panel.js', 'problems.js', 'blood-ui/host.js']) {
+  for (const file of ['style.css', 'help.css', 'tuner-panel.js', 'steps.js', 'problems.js', 'blood-ui/host.js']) {
     for (const [, name] of read(file).matchAll(/var\(--([\w-]+)/g)) {
-      assert(defined.has(name) || ['size', 'guide-width', 'accent'].includes(name), `${file} uses --${name}, which no theme has`)
+      assert(defined.has(name) || ['size', 'guide-width', 'accent', 'level'].includes(name), `${file} uses --${name}, which no theme has`)
     }
   }
 })

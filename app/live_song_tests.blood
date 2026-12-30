@@ -96,6 +96,12 @@ test "looped note clips are written out and share their notes" {
     assert says(report.left_out, "1 note that is switched off") && says(report.left_out, "1 note clip that is switched off")
 }
 
+test "a note clip too short to play is named" {
+    let clips = "${riff("8", "8.000015", "4", event("0", ""))}${riff("12", "16", "4", event("0", ""))}"
+    let (s, report) = imported(set_from(live_strip("MidiTrack", 1, -1, "Keys", [], "", clips, "")))?
+    assert s.project().clips.view_of().all({ c => c.start >= 12.0 }) && says(report.left_out, "1 clip of notes, too short to play.") && report.left_out.len() == 1
+}
+
 test "automation of a Live set becomes lanes, with its jumps" {
     let volume = curve("9", [("-63072000", "1"), ("4", "1"), ("4", "0.5"), ("8", "0")])
     let still = curve("8", [("-63072000", "-1"), ("4", "-1")])
@@ -260,12 +266,13 @@ test "the report of an import can be read to its end, long sentences too" {
     let r = Rig.empty()
     let long = std.text.join(["word$i" for i in 0..60u32], " ")
     let report = LiveReport { came: ["Line $i" for i in 0..80u32], changed: [], left_out: [long.clone()] }
-    let lines = report_lines(report)
-    assert lines[0].0 && lines[0].1 == "Imported" && lines[82].0 && lines[82].1 == "Left out"
-    let told = std.text.join([x.1.trim().clone() for x in lines[83..]], " ")
-    assert told == long && !lines.view_of().any({ x => x.1.len() > 104 })
-    r.m.live = .Some(LiveImport { name: "Song", set: ableton.Set {}, found: [], report })
-    r.m.menu = .LeftOut
+    r.m.song.keep_import("Song", report.lines([]))
+    let .Some(kept) = r.m.song.imported() else { assert false; return }
+    let lines = report_lines(kept)
+    assert lines[0].title && lines[0].text == "Imported" && lines[82].title && lines[82].text == "Left out"
+    let told = std.text.join([x.text.trim().clone() for x in lines[83..]], " ")
+    assert told == long && !lines.view_of().any({ x => x.text.len() > 104 })
+    r.m.open_imported()
     r.redraw()
     assert r.controls("Close").len() == 1
     assert r.controls("More").len() == 1 && report_fit(r.m) < 60

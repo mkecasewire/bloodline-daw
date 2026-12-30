@@ -1766,7 +1766,8 @@ test "a Live set replaces the project once its audio is there" {
     // A wrong number of samples or an unknown one changes nothing.
     assert !r.m.build_live([]) && !r.m.build_live([99]) && r.m.song.revision() == before
     let id = sample(mut r.m, "clap", 1.0)
-    assert r.m.build_live([id])
+    // Once is enough: the set is let go then.
+    assert r.m.build_live([id]) && !r.m.build_live([id]) && !r.m.build_live([])
     let p = r.m.song.project()
     assert p.name == "Song" && p.tracks.len() == 1 && p.tracks[0].name == "Claps"
     assert p.clips.len() == 1 && p.clips[0].start == 4.0 && p.clips[0].dur == 1.0 && p.clips[0].sample == id
@@ -1914,6 +1915,9 @@ test "REAPER shows the selected take and missing recording before replacing the 
     assert c.name == "New take" && c.sample == id && c.track == lead.id
     assert c.start == 3.0 && c.dur == 1.0 && c.offset == 0.5
     assert c.gain == 0.375 && c.fade_in == 0.125 && c.fade_out == 0.25
+    // What was missing and left out can be read again later.
+    let text = r.m.import_text()
+    assert text.contains("- The recording room.wav, which was missing.") && text.contains("Unselected takes")
 }
 
 test "cancelling a REAPER import while the host decodes ignores the late result" {
@@ -2280,6 +2284,22 @@ test "the loudness panel asks for measurements, shows them and drops those of an
     r.press_button("LUFS")
     assert r.m.loudness.is_none()
     assert r.m.effects == [(MEASURE, 1.0), (MEASURE_FILE, 0.0), (MEASURE, 1.0), (MEASURE, 0.0)]
+}
+
+test "a loop chosen or heard while the demo loads stays so when the demo song arrives, and another file does not" {
+    for plays in [false, true] {
+        let r = Rig.new()
+        let ids = [sample(mut r.m, name, 1.0) for name in ["Drums", "Bass", "Chords", "Lead"]]
+        r.m.select_file(ids[0], false)
+        if plays { r.m.preview_play(true) }
+        assert r.m.demo(ids)
+        assert r.m.preview.sample == ids[0] && r.m.preview.playing == plays
+    }
+    let r = Rig.new()
+    let old = sample(mut r.m, "Old", 1.0)
+    let ids = [sample(mut r.m, name, 1.0) for name in ["Drums", "Bass", "Chords", "Lead"]]
+    r.m.select_file(old, false)
+    assert r.m.demo(ids) && r.m.preview.sample == 0
 }
 
 test "file player selects by click and arrow, previews independently, and Enter still places" {

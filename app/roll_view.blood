@@ -473,7 +473,7 @@ priv fn roll_menu(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, rows: u64, body: 
         v.decorative()
         let pad = ui.Insets { left: (FILES_W + x).to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
         v.col("place", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
-            let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DARK)), corners: .Sharp, pad: ui.Insets.all(1.0) })
+            let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, pad: ui.Insets.all(1.0) })
             v.col("box", ui.Box { w: px(w + 4.0), h: px(rows.to_f64() * MENU_ITEM_H + 6.0), style: frame }, body)
         }
     }

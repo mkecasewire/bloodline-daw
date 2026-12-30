@@ -44,12 +44,17 @@ pub fn new_device(id: u32, kind: u32) -> Device {
 /// a known track, and what a later clip on the same track covers; groups that are not above their members, sends to
 /// anything but a return, lanes without a control, and what an effect follows if that is unknown or goes in a circle. False, changing nothing, beyond the project's limits, for an
 /// invalid device, note, tempo or pitch of a clip, for tempos or signatures that a song cannot have, and during a take.
-pub fn Session.arrange(mut s: Session, move a: Arrangement) -> bool {
+pub fn Session.arrange(mut s: Session, move song: Arrangement) -> bool {
+    let a = move song
     if s.take.is_some() || a.tracks.len() > MAX_TRACKS || a.clips.len() + a.note_clips.len() > MAX_CLIPS || a.rows.len() > MAX_ROWS { return false }
     let tempo = if a.tempos.is_empty() { Tempo.steady(finite(a.bpm, MIN_BPM, MAX_BPM)) } else { Tempo.new(a.tempos.clone()) ?? return false }
     let meter = if a.signatures.is_empty() { Meter.steady(std.num.clamp(a.beats_per_bar, 1, MAX_BEATS_PER_BAR)) } else { Meter.of(a.signatures.clone()) }
     if !meter.is_valid() { return false }
     let before = s.p.clone()
+    // First of all, since every step below copies devices. The settings are checked while they are there.
+    if !a.tracks.view_of().all({ t => t.effects.view_of().all(plugins_valid) && (t.instrument is .None || t.instrument is .Some(d) && plugins_valid(d)) })
+        || !a.main_effects.view_of().all(plugins_valid) { return false }
+    store_tracks(mut s, mut a.tracks, mut a.main_effects)
     let start = finite(a.loop_start, 0.0, MAX_BEATS - MIN_LOOP)
     s.p = Project {
         name: clean_name(a.name) ?? "Untitled", bpm: tempo
@@ -99,7 +104,7 @@ pub fn Session.arrange(mut s: Session, move a: Arrangement) -> bool {
     s.p.clips = kept
     place_cells(mut s, old, lists, a.rows, a.cells, a.note_cells)
     // Whatever cannot be saved and opened again is refused here.
-    if (try check_project(s.p, s.samples, s.lists)).is_err() { return take_back(mut s, move before) }
+    if (try check_project(without_texts(s.p), s.samples, s.lists)).is_err() { return take_back(mut s, move before) }
     finish(mut s, move before)
 }
 
@@ -118,8 +123,13 @@ pub fn Session.start_over(mut s: Session, keep: [u32]) {
 
 priv fn take_back(mut s: Session, move before: Project) -> bool {
     s.p = before
+    trim_texts(mut s)
     sweep(mut s)
     false
+}
+
+priv fn plugins_valid(d: Device) -> bool {
+    (d.plugin is .None || d.plugin is .Some(x) && valid_plugin(x)) && (d.original is .None || d.original is .Some(y) && valid_original(y))
 }
 
 priv fn place_tracks(mut p: Project, tracks: Vec<Track>) {
@@ -151,9 +161,11 @@ priv fn place_tracks(mut p: Project, tracks: Vec<Track>) {
     if !returns_fit(p) { for t in mut p.tracks { if t.kind == RETURN { t.sends = [] } } }
 }
 
-// The last cell of a place counts. Left out are cells without a row, a track, or complete audio or notes.
+// The last cell of a place counts. Left out are cells without a row, a track, or complete audio or notes,
+// and those that cannot play at every tempo of the song.
 priv fn place_cells(mut s: Session, old: [u32], lists: [u32], rows: Vec<Row>, cells: Vec<Cell>, note_cells: Vec<Cell>) {
     let named = [(r.id, new_id(mut s.p)) for r in rows]
+    let (low, high) = s.p.bpm.range()
     for i in 0..rows.len() { 
         let r = rows[i]
         s.p.rows.push(Row { id: named[i].1, name: clean_name(r.name) ?? "Row", then: if valid_rule(r.then) { r.then } else { .None } })
@@ -182,7 +194,7 @@ priv fn place_cells(mut s: Session, old: [u32], lists: [u32], rows: Vec<Row>, ce
         }
         if !within(x.offset, 0.0, length) || !(x.dur > 0.0) { continue }
         made.dur = std.f64.min(x.dur, length - x.offset)
-        if !(made.seconds(s.p.bpm) >= MIN_CELL_S && made.beats(s.p.bpm) >= MIN_CELL_BEATS) { continue }
+        if !lasts(made, low, high) || (!noted && made.tempo != 0.0 && !(low / made.tempo >= MIN_SPEED && high / made.tempo <= MAX_SPEED)) { continue }
         made.id = new_id(mut s.p)
         if !valid_rule(x.then) { made.then = .None }
         made.name = clean_name(x.name) ?? if noted { "Notes" } else { "Audio" }
