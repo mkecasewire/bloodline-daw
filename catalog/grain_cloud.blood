@@ -1,0 +1,99 @@
+/// Settings of the grain cloud in saved order, the scales it can keep to, and its factory sounds.
+namespace catalog
+
+/// How long a grain lasts.
+pub const GRAINS_LENGTH: u64 = 0
+/// How many grains start in a second while `GRAINS_IN_TIME` is off.
+pub const GRAINS_DENSITY: u64 = 1
+/// Starts the grains in time with the song, a place in `GRAINS_STEPS`.
+pub const GRAINS_IN_TIME: u64 = 2
+/// How far back in the last seconds the grains begin.
+pub const GRAINS_POSITION: u64 = 3
+/// How much further back each may begin by chance.
+pub const GRAINS_SPREAD: u64 = 4
+/// Moves the pitch of all grains.
+pub const GRAINS_PITCH: u64 = 5
+/// How far the pitch of each may lie from that by chance.
+pub const GRAINS_PITCH_SPREAD: u64 = 6
+/// Which distances from the pitch of the sound are allowed, a place in `GRAINS_SCALES`.
+pub const GRAINS_SCALE: u64 = 7
+/// How many of the grains play backwards.
+pub const GRAINS_REVERSE: u64 = 8
+/// How far to the sides they may lie by chance.
+pub const GRAINS_PAN: u64 = 9
+/// How much of the cloud goes into it again.
+pub const GRAINS_FEEDBACK: u64 = 10
+/// Stops recording, so that the grains stay in the moment that was caught.
+pub const GRAINS_FREEZE: u64 = 11
+/// How unevenly free grains follow each other.
+pub const GRAINS_TIMING: u64 = 12
+/// How much of the sound is the cloud.
+pub const GRAINS_MIX: u64 = 13
+/// Number of parameters.
+pub const GRAINS_PARAMS: u64 = 14
+
+/// The most grains that sound at once.
+pub const GRAINS_MOST: u64 = 64
+/// The seconds of sound that the effect keeps.
+pub const GRAINS_MEMORY: f64 = 4.0
+/// Beats between two grains, for each choice of `GRAINS_IN_TIME`. The first is unused.
+pub const GRAINS_STEPS: [f64; 7] = [0.0, 1.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125]
+/// Those choices in words.
+pub const GRAINS_STEP_NAMES: [str; 7] = ["Off", "1/4", "1/8", "1/8 triplet", "1/16", "1/16 triplet", "1/32"]
+/// The scales by number.
+pub const GRAINS_SCALES: [str; 7] = ["Any pitch", "Semitones", "Major", "Minor", "Five notes", "Fifths", "Octaves"]
+// A bit for each semitone above the pitch of the sound.
+priv const GRAINS_KEYS: [u32; 7] = [0, 0xfff, 0xab5, 0x5ad, 0x295, 0x81, 0x1]
+
+/// One grain cloud setting in saved order.
+pub fn grains_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        GRAINS_LENGTH => .Some(knob("Length", "ms", 10.0, 500.0, 120.0))
+        GRAINS_DENSITY => .Some(knob("Density", "per s", 1.0, 200.0, 25.0))
+        GRAINS_IN_TIME => .Some(choice("In time", 6.0, 0.0))
+        GRAINS_POSITION => .Some(knob("Position", "s", 0.0, 3.5, 0.1))
+        GRAINS_SPREAD => .Some(knob("Position spread", "s", 0.0, 2.0, 0.2))
+        GRAINS_PITCH => .Some(knob("Pitch", "semitones", -24.0, 24.0, 0.0))
+        GRAINS_PITCH_SPREAD => .Some(knob("Pitch spread", "semitones", 0.0, 24.0, 0.0))
+        GRAINS_SCALE => .Some(choice("Scale", 6.0, 0.0))
+        GRAINS_REVERSE => .Some(knob("Reverse", "%", 0.0, 100.0, 0.0))
+        GRAINS_PAN => .Some(knob("Pan spread", "%", 0.0, 100.0, 60.0))
+        GRAINS_FEEDBACK => .Some(knob("Feedback", "%", 0.0, 90.0, 0.0))
+        GRAINS_FREEZE => .Some(choice("Freeze", 1.0, 0.0))
+        GRAINS_TIMING => .Some(knob("Timing spread", "%", 0.0, 100.0, 50.0))
+        GRAINS_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 50.0))
+        _ => .None
+    }
+}
+
+/// The allowed distance in semitones nearest to this one, for a choice of `GRAINS_SCALE`. Of two it is the lower.
+pub fn grains_pitch(semitones: f64, scale: u32) -> f64 {
+    let keys = GRAINS_KEYS[std.num.min(scale, 6).to_u64()]
+    if keys == 0 { return semitones }
+    let from = std.f64.floor(semitones)
+    let best = semitones - 100.0
+    for step in 0..=12u32 {
+        for to in [from - step.to_f64(), from + step.to_f64()] {
+            let key = (to - 12.0 * std.f64.floor(to / 12.0)).to_u32()
+            if (keys >> key) & 1 == 1 && std.f64.abs(to - semitones) < std.f64.abs(best - semitones) { best = to }
+        }
+    }
+    best
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct GrainsSound {
+    pub name: str
+    pub values: [f64; 14]
+}
+
+/// Six starting points, from a haze behind the sound to a rhythm made of it.
+pub const GRAINS_SOUNDS: [GrainsSound; 6] = [
+    //                                             length, density, in time, position, spread, pitch, spread, scale, reverse, pan, feedback, freeze, timing, mix
+    GrainsSound { name: "Haze behind a voice", values: [180.0, 30.0, 0.0, 0.15, 0.4, 0.0, 0.1, 0.0, 20.0, 80.0, 30.0, 0.0, 60.0, 35.0] }
+    GrainsSound { name: "Guitar into a pad", values: [450.0, 40.0, 0.0, 0.3, 1.5, 0.0, 12.0, 6.0, 40.0, 100.0, 55.0, 0.0, 70.0, 75.0] }
+    GrainsSound { name: "Glitter above chords", values: [70.0, 18.0, 0.0, 0.1, 0.8, 12.0, 12.0, 5.0, 30.0, 100.0, 40.0, 0.0, 100.0, 35.0] }
+    GrainsSound { name: "Sixteenths from a loop", values: [90.0, 25.0, 4.0, 0.0, 1.0, 0.0, 0.0, 0.0, 15.0, 50.0, 0.0, 0.0, 0.0, 60.0] }
+    GrainsSound { name: "Dark floor under a synth", values: [500.0, 24.0, 0.0, 0.2, 1.0, -12.0, 0.1, 0.0, 50.0, 70.0, 45.0, 0.0, 50.0, 50.0] }
+    GrainsSound { name: "Hold the first moment", values: [350.0, 45.0, 0.0, 1.0, 0.6, 0.0, 0.1, 0.0, 30.0, 90.0, 0.0, 1.0, 80.0, 70.0] }
+]

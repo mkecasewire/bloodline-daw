@@ -36,6 +36,7 @@ priv fn same_material(a: Plan, b: Plan) -> bool {
         let y = b.tracks[i]
         if x.id != y.id || x.kind != y.kind || x.out != y.out { return false }
     }
+    for d in a.devices { if !as_late(d, a.params[d.first..d.first + d.count], b.params[d.first..d.first + d.count]) { return false } }
     for i in 0..a.sends.len() {
         let x = a.sends[i]
         let y = b.sends[i]
