@@ -31,6 +31,7 @@ the file changes or the user asks.
 Windows gives a window time to draw and to run its timers only once no other message is left. A plugin may report new values with
 every piece of audio, so these are collected and shown 30 times a second. A plugin is switched off and on again only for changes that
 need it, such as another delay, not each time that one of its values or names has changed.
+What the sound part of a plugin tells its window directly is passed on at once, on the thread it comes from.
 
 It runs on Windows. Everything that belongs to one system is behind `companion/src/platform.h`, with a folder for each system beside it.
 That for macOS does all that the one for Windows does. That for Linux is still an empty shell.

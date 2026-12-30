@@ -15,6 +15,7 @@
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "public.sdk/source/common/memorystream.h"
+#include "public.sdk/source/common/threadchecker.h"
 #include "public.sdk/source/vst/hosting/eventlist.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 #include "public.sdk/source/vst/hosting/module.h"
@@ -723,6 +724,13 @@ void Plugin::show_meters () {
 }
 
 } // namespace
+
+/** The kit's own one has `PlugProvider` throw away what the sound of a plugin tells its window from another thread, such as
+ *  what its analyser draws. Other hosts pass it on at once, so plugins are ready for it. */
+struct AnyThread : ThreadChecker {
+	bool test (const char*, bool) override { return true; }
+};
+std::unique_ptr<ThreadChecker> ThreadChecker::create () { return std::make_unique<AnyThread> (); }
 
 static int run_plugin (Pipe& pipe, uint32_t number, const std::string& re, const std::string& id, double rate, const std::string& path) {
 	static Plugin plugin (pipe, number);
