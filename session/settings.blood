@@ -12,8 +12,12 @@ pub fn Session.settings(s: Session, state: str) -> view str from { s, state } { 
 
 /// The plugin of a device of this session with its settings in place.
 pub fn Session.whole_plugin(s: Session, d: Device) -> Option<Plugin> {
-    let .Some(x) = d.plugin else { return .None }
-    .Some(Plugin { state: s.settings(x.state).to_owned(), replacement_state: s.settings(x.replacement_state).to_owned(), ..x.clone() })
+    whole_text(s.texts, d.plugin)
+}
+
+priv fn whole_text(texts: Vec<Text>, plugin: Option<Plugin>) -> Option<Plugin> {
+    let .Some(x) = plugin else { return .None }
+    .Some(Plugin { state: text_of(texts, x.state).to_owned(), replacement_state: text_of(texts, x.replacement_state).to_owned(), ..x.clone() })
 }
 
 priv fn text_of(texts: Vec<Text>, state: str) -> view str from { texts, state } {
@@ -42,29 +46,31 @@ priv fn text_key(mut s: Session, move text: str) -> str {
 priv fn store_texts(mut s: Session) {
     let p = std.mem.replace(mut s.p, empty_project())
     for t in mut p.tracks {
-        for d in mut t.effects { store_text(mut s, mut d) }
+        for d in mut t.effects { store_text(mut s, mut d.plugin) }
         if std.mem.replace(mut t.instrument, .None) is .Some(d) {
             let own = move d
-            store_text(mut s, mut own)
+            store_text(mut s, mut own.plugin)
             t.instrument = .Some(move own)
         }
     }
-    for d in mut p.main_effects { store_text(mut s, mut d) }
+    for d in mut p.main_effects { store_text(mut s, mut d.plugin) }
+    for x in mut p.others { store_text(mut s, mut x.kept.plugin) }
     s.p = p
 }
 
-priv fn store_text(mut s: Session, mut d: Device) {
-    if std.mem.replace(mut d.plugin, .None) is .Some(x) {
+priv fn store_text(mut s: Session, mut plugin: Option<Plugin>) {
+    if std.mem.replace(mut plugin, .None) is .Some(x) {
         let own = move x
         own.state = text_key(mut s, std.mem.replace(mut own.state, ""))
         own.replacement_state = text_key(mut s, std.mem.replace(mut own.replacement_state, ""))
-        d.plugin = .Some(move own)
+        plugin = .Some(move own)
     }
 }
 
-// The project with the texts in their places.
+// The project as it is saved: with the texts in their places, and without the settings that wait behind devices.
 priv fn with_texts(s: Session, p: Project) -> Project {
     let whole = p.clone()
+    whole.others.clear()
     if s.texts.is_empty() { return whole }
     for t in mut whole.tracks {
         for d in mut t.effects { d.plugin = s.whole_plugin(d) }
@@ -79,8 +85,10 @@ priv fn with_texts(s: Session, p: Project) -> Project {
 }
 
 priv fn mark_texts(texts: Vec<Text>, p: Project, mut used: Vec<bool>) {
-    for d in all_devices(p) {
-        let .Some(x) = d.plugin else { continue }
+    let plugins = [d.plugin.clone() for d in all_devices(p)]
+    for x in p.others { plugins.push(x.kept.plugin.clone()) }
+    for y in plugins {
+        let .Some(x) = y else { continue }
         for i in 0..texts.len() { if texts[i].key == x.state || texts[i].key == x.replacement_state { used[i] = true } }
     }
 }

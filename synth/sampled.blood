@@ -100,6 +100,8 @@ struct Sampled {
     /// The keys that are down, how hard they were hit, whether by hand, and when.
     down: [bool; 128] = [false; 128]
     strength: [u8; 128] = [0; 128]
+    /// Where the tuning puts each key, for the sounds when it goes up.
+    places: [f64; 128] = [0.0; 128]
     by_hand: [bool; 128] = [false; 128]
     since: [u64; 128] = [0; 128]
     clock: u64 = 0
@@ -227,7 +229,7 @@ priv fn Sampled.controls(s: Sampled, live: bool, values: Values) -> [f64; 9] {
     out
 }
 
-fn Sampled.press(mut s: Sampled, key: u32, velocity: f64, live: bool, mut values: Values) {
+fn Sampled.press(mut s: Sampled, key: u32, place: f64, velocity: f64, live: bool, mut values: Values) {
     if velocity <= 0.0 || s.zones.is_empty() { return }
     s.lift(key, mut values)
     s.switch_to(key)
@@ -237,15 +239,16 @@ fn Sampled.press(mut s: Sampled, key: u32, velocity: f64, live: bool, mut values
     let loud = std.f64.clamp(std.f64.round(velocity * 127.0), 1.0, 127.0).to_u8()
     let joined = false
     for i in 0..128u64 { if s.down[i] && !s.switches[i] { joined = true } }
-    s.begin(key, loud, turn, live, multisample.Moment { style: s.style, down: s.down, joined, controls: s.controls(live, values) }, 0.0, mut values)
+    s.begin(key, place, loud, turn, live, multisample.Moment { style: s.style, down: s.down, joined, controls: s.controls(live, values) }, 0.0, mut values)
     s.down[k] = true
     s.strength[k] = loud
+    s.places[k] = place
     s.by_hand[k] = live
     s.since[k] = s.clock
 }
 
 /// Starts the zones for a key that goes down, or up after `held` seconds.
-priv fn Sampled.begin(mut s: Sampled, key: u32, loud: u8, turn: u64, live: bool, moment: multisample.Moment, held: f64, mut values: Values) {
+priv fn Sampled.begin(mut s: Sampled, key: u32, place: f64, loud: u8, turn: u64, live: bool, moment: multisample.Moment, held: f64, mut values: Values) {
     s.presses += 1
     let chosen = multisample.choose_now(s.instrument, key.to_u8(), loud, turn, chance_of(key, turn), moment)
     for i in 0..chosen.count { s.choke(chosen.hits[i].zone) }
@@ -254,8 +257,9 @@ priv fn Sampled.begin(mut s: Sampled, key: u32, loud: u8, turn: u64, live: bool,
         let hit = chosen.hits[i]
         let .Some(slot) = s.room() else { return }
         let z: view multisample.Zone = s.zones[hit.zone].zone
+        let pitch = if place == key.to_f64() { hit.speed } else { hit.speed * std.f64.exp2((place - key.to_f64()) * z.key_track / 1200.0) }
         let v = Voice {
-            used: true, held: !moment.release, live, key, press: s.presses, zone: hit.zone, pitch: hit.speed
+            used: true, held: !moment.release, live, key, press: s.presses, zone: hit.zone, pitch
             pos: s.zones[hit.zone].start, opening: if s.zones[hit.zone].start > 0.0 { 0.0 } else { 1.0 }
             // `hit.gain` follows velocity in full.
             gain: z.gain + (hit.gain - z.gain) * follow
@@ -332,7 +336,7 @@ fn Sampled.lift(mut s: Sampled, key: u32, mut values: Values) {
     let live = s.by_hand[k]
     let held = (s.clock - s.since[k]).to_f64() * TICK.to_f64() / s.rate
     let moment = multisample.Moment { release: true, style: s.style, down: s.down, controls: s.controls(live, values) }
-    s.begin(key, s.strength[k], std.u64.saturating_sub(s.turns[k], 1), live, moment, held, mut values)
+    s.begin(key, s.places[k], s.strength[k], std.u64.saturating_sub(s.turns[k], 1), live, moment, held, mut values)
 }
 
 /// Ends everything, one-shots too. Zones that take turns begin again, so a song played twice sounds the same.

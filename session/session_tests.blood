@@ -531,7 +531,12 @@ priv fn random_edit(mut s: Session, mut t: std.Tape, tempo: bool) {
         23 => { let _ = s.remove_send(track, other) }
         24 => { let _ = s.set_instrument(track, catalog.INSTRUMENTS[t.pick(catalog.INSTRUMENTS.len())]) }
         25 => { let _ = s.add_effect(chain, catalog.EFFECTS[t.pick(catalog.EFFECTS.len())], t.pick(4)) }
-        26 => { let _ = s.copy_effect(device, chain, t.pick(4)) }
+        26 => match t.pick(4) {
+            0 => { let _ = s.copy_effect(device, chain, t.pick(4)) }
+            1 => { let _ = s.move_effects([device], chain, t.pick(4)) }
+            2 => { let _ = s.paste_effects(s.copy_effects([device]), chain, t.pick(4)) }
+            _ => { let _ = if t.bool() { s.switch_settings(device) } else { s.match_settings(device) } }
+        }
         27 => { let _ = if t.bool() { s.reorder_effect(device, t.pick(4)) } else { s.remove_device(device) } }
         28 => { let _ = s.set_device_param(device, t.pick(8).to_u32(), by) }
         29 => { let _ = if t.bool() { s.set_device_on(device, t.bool()) } else { s.set_device_sample(device, 0, t.pick(2).to_u32()) } }

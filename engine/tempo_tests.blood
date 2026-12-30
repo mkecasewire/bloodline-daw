@@ -17,7 +17,7 @@ test "beats and seconds agree with the table that session/tempo_tests.blood uses
     ]
     for (beat, second) in table {
         assert (beat_at(p.paces, second, 1.0).0 - beat).abs() < 1.0e-9
-        assert song_beat_frame(p.paces, beat.to_u64(), 48000.0) == (second * 48000.0 + 0.5).to_u64()
+        assert song_beat_frame(p.paces, beat, 48000.0) == (second * 48000.0 + 0.5).to_u64()
     }
     assert (beat_at(p.paces, 7.243720864865315, 1.0).1 - 90.0).abs() < 1.0e-9
 }

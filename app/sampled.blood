@@ -18,6 +18,8 @@ pub enum SampledMsg {
     Page { page: u64 }
     /// Loads a sound of the open file.
     Load { index: u64 }
+    /// Loads a sound of the open SoundFont for every part of the last MIDI file.
+    Parts
 }
 
 // One file of an SFZ instrument that is text. The host sends the path as it is in the chosen folder.
@@ -34,8 +36,11 @@ pub struct SampledSet {
     pub sounds: Vec<(str, u64)>
 }
 
-/// The sound whose recordings the host is reading.
-priv struct Loading { name: str, loaded: multisample.Loaded }
+/// The sounds whose recordings the host is reading. `goals` has a track and one of the sounds for each part of a MIDI file; it
+/// is empty for a sound that the user chose from the list.
+priv struct Loading { name: str, sounds: Vec<LoadingSound>, goals: Vec<(u32, u64)> = [] }
+
+priv struct LoadingSound { name: str, loaded: multisample.Loaded }
 
 /// Settings of the file that are not played, for the instrument made from it. Kept until the page closes.
 priv struct LeftOutOf { device: u32, text: str }
@@ -46,6 +51,8 @@ pub struct SampledState {
     pub page: u64 = 0
     priv loading: Option<Loading> = .None
     priv left_out: Vec<LeftOutOf> = []
+    /// The parts of the last MIDI file, which can all play a SoundFont.
+    priv players: Vec<MidiPlayer> = []
 }
 
 @derive(std.Json)
@@ -119,7 +126,7 @@ priv fn load_sound(mut m: Model, index: u64) -> bool {
                 return false
             }
             let name = if m.sampled.set is .Some(set) { set.sounds[index].0.clone() } else { "" }
-            m.sampled.loading = .Some(Loading { name, loaded })
+            m.sampled.loading = .Some(Loading { name: name.clone(), sounds: [LoadingSound { name, loaded }] })
             m.notice = ""
             m.ask(LOAD_SAMPLED, 0.0)
             true
@@ -129,6 +136,35 @@ priv fn load_sound(mut m: Model, index: u64) -> bool {
             false
         }
     }
+}
+
+fn SampledState.has_soundfont(s: SampledState) -> bool { s.set is .Some(set) && set.file is .Sf2 { .. } }
+
+// Reads the sounds of the open SoundFont for all parts of the last MIDI file and asks the host for their recordings.
+priv fn load_players(mut m: Model) -> bool {
+    let places: Vec<u64> = []
+    let sounds: Vec<LoadingSound> = []
+    let goals: Vec<(u32, u64)> = []
+    let title = ""
+    if m.sampled.set is .Some(set) && set.file is .Sf2 { bytes, tables } {
+        title = set.name.clone()
+        let numbers = [(p.bank, p.program) for p in tables.presets]
+        for x in waiting_players(m) {
+            let .Some(at) = soundfont_place(numbers, x) else { continue }
+            if places.find_index({ k => k == at }) is .Some(k) { goals.push((x.track, k)); continue }
+            let .Ok(loaded) = multisample.read_sf2(bytes, tables, at) else { continue }
+            if loaded.instrument.zones.len() > multisample.MAX_STORED || loaded.instrument.recordings.len() > multisample.MAX_RECORDINGS { continue }
+            goals.push((x.track, sounds.len()))
+            places.push(at)
+            let name = if tables.presets[at].name.is_empty() { "Sound ${at + 1}" } else { tables.presets[at].name.clone() }
+            sounds.push(LoadingSound { name, loaded })
+        }
+    }
+    if goals.is_empty() { m.notice = "This file has no sound for these parts."; return false }
+    m.sampled.loading = .Some(Loading { name: title, sounds, goals })
+    m.notice = ""
+    m.ask(LOAD_SAMPLED, 0.0)
+    true
 }
 
 priv fn read_sound(set: SampledSet, index: u64) -> Result<multisample.Loaded, multisample.Error> {
@@ -146,10 +182,12 @@ priv fn read_sound(set: SampledSet, index: u64) -> Result<multisample.Loaded, mu
 pub fn Model.sampled_needs(m: Model) -> str {
     let .Some(x) = m.sampled.loading else { return "" }
     let list: Vec<SampledNeed> = []
-    for r in x.loaded.instrument.recordings {
-        match r.source {
-            .File { path } => list.push(SampledNeed { name: "${x.name}: ${without_ending(r.name)}", path: path.clone(), at: 0, frames: 0, rate: 0 })
-            .Inside { samples } => list.push(SampledNeed { name: "${x.name}: ${r.name}", path: "", at: samples.first(), frames: samples.frames, rate: samples.rate })
+    for s in x.sounds {
+        for r in s.loaded.instrument.recordings {
+            match r.source {
+                .File { path } => list.push(SampledNeed { name: "${s.name}: ${without_ending(r.name)}", path: path.clone(), at: 0, frames: 0, rate: 0 })
+                .Inside { samples } => list.push(SampledNeed { name: "${s.name}: ${r.name}", path: "", at: samples.first(), frames: samples.frames, rate: samples.rate })
+            }
         }
     }
     std.json.encode(SampledNeeds { name: x.name.clone(), recordings: list })
@@ -163,25 +201,86 @@ priv fn sampled_track(m: Model) -> Option<u32> {
     if d.instrument && m.song.track(d.track) is .Some(t) && t.kind == session.TRACK { .Some(d.track) } else { .None }
 }
 
-/// Puts the loaded sound on the track whose instrument is open, or on a new one, as one undo step. `ids` has the sample of
-/// each recording, 0 for a missing one, whose zones are left out. `about` has three numbers for each: the frames per second
-/// of its own file, 0 if unknown, and the first and end frame of the loop in that file, or -1.
+/// Puts the loaded sound on the track whose instrument is open, or on a new one, as one undo step; or the sounds for the parts
+/// of a MIDI file on their tracks. `ids` has the sample of each recording, 0 for a missing one, whose zones are left out.
+/// `about` has three numbers for each: the frames per second of its own file, 0 if unknown, and the first and end frame of the
+/// loop in that file, or -1.
 pub fn Model.add_sampled(mut m: Model, ids: [u32], about: [f64]) -> bool {
     m.stale = true
     let .Some(x) = std.mem.replace(mut m.sampled.loading, .None) else { return false }
-    let count = x.loaded.instrument.recordings.len()
+    let count: u64 = 0
+    for s in x.sounds { count += s.loaded.instrument.recordings.len() }
     if !(m.menu is .Sampled) || ids.len() != count || about.len() != 3 * count || about.any({ n => !n.is_finite() }) { return false }
+    let missing = [id for id in ids if id == 0].len()
+    let made: Vec<PlacedSound> = []
+    let from: u64 = 0
+    for s in x.sounds {
+        let to = from + s.loaded.instrument.recordings.len()
+        made.push(place_zones(m, s.loaded, ids[from..to], about[3 * from..3 * to]))
+        from = to
+    }
+    if made.all({ s => s.words.is_empty() }) { m.notice = "None of the recordings of ${x.name} were found."; return false }
+    m.song.begin()
+    let done: Vec<(u32, u32, u64)> = []
+    let old = if x.goals.is_empty() { sampled_track(m) } else { Option<u32>.None }
+    let plain = if m.song.track(old ?? 0) is .Some(t) { unnamed(t.name) } else { false }
+    let before: Option<session.Device> = if m.song.track(old ?? 0) is .Some(t) { t.instrument.clone() } else { .None }
+    if x.goals.is_empty() {
+        let track = old ?? m.song.add_track(x.name) ?? 0
+        if track != 0 && m.song.set_sampled(track, made[0].words, made[0].samples) is .Some(id) { done.push((track, id, 0)) }
+    } else {
+        for (track, k) in x.goals {
+            if made[k].words.is_empty() { continue }
+            let .Some(id) = m.song.set_sampled(track, made[k].words, made[k].samples) else { done.clear(); break }
+            done.push((track, id, k))
+        }
+    }
+    if done.is_empty() {
+        m.song.cancel()
+        m.notice = "There is no room for this instrument in the project."
+        return false
+    }
+    // The same sound with more of its file keeps what was set by hand.
+    if before is .Some(d) && d.kind == catalog.SAMPLED && sampled_name(m, d) == x.name {
+        for i in [catalog.SAMPLED_TUNE, catalog.SAMPLED_RELEASE, catalog.SAMPLED_VELOCITY, catalog.SAMPLED_LEVEL] { let _ = m.song.set_device_param(done[0].1, i, d.params[i.to_u64()]) }
+    }
+    if old is .Some(t) && plain { name_after(mut m, t, x.name) }
+    m.song.commit()
+    m.menu = .None
+    m.notice = if missing == 0 { "" } else { "$missing ${if missing == 1 { "recording was" } else { "recordings were" }} not found. The keys that need them are silent." }
+    for (_, id, k) in done {
+        let unused = [l.name.clone() for l in x.sounds[k].loaded.left_out]
+        if !unused.is_empty() { m.sampled.left_out.push(LeftOutOf { device: id, text: std.text.join(unused, ", ") }) }
+    }
+    if !x.goals.is_empty() {
+        let all = waiting_players(m).len()
+        if missing == 0 {
+            m.notice = if done.len() == all { "All ${counted(all, "part")} play ${x.name}." } else { "${done.len()} of ${counted(all, "part")} play ${x.name}. It has no sound for the others." }
+        }
+        m.check_dock()
+        return true
+    }
+    let track = done[0].0
+    if old.is_none() { m.heights.remove(track); choose_track(mut m, track) }
+    open_instrument(mut m, track)
+    if old.is_none() && m.song.project().tracks.find_index({ t => t.id == track }) is .Some(row) { m.reveal_row(row) }
+    true
+}
+
+// The zones of a sound for `set_sampled`, and the samples they play. No zones if none of its recordings is there.
+priv struct PlacedSound { words: Vec<f64>, samples: Vec<u32> }
+
+priv fn place_zones(m: Model, loaded: multisample.Loaded, ids: [u32], about: [f64]) -> PlacedSound {
     let samples: Vec<u32> = []
     let places: Vec<u64> = []
-    let missing = 0u64
     for id in ids {
         // One sample may stand for two recordings that are the same.
         places.push(samples.find_index({ k => k == id }) ?? samples.len())
-        if id == 0 { missing += 1 } else if !samples.contains(id) { samples.push(id) }
+        if id != 0 && !samples.contains(id) { samples.push(id) }
     }
-    let words = multisample.choice_words(x.loaded.instrument.choices)
-    let about_words = words.len()
-    for z in x.loaded.instrument.zones {
+    let words = multisample.choice_words(loaded.instrument.choices)
+    let none = words.len()
+    for z in loaded.instrument.zones {
         let id = ids[z.recording]
         let own = about[3 * z.recording..3 * z.recording + 3]
         let rate = if own[0] > 0.0 { own[0] } else if m.song.sample(id) is .Some(s) { s.rate } else { continue }
@@ -189,32 +288,8 @@ pub fn Model.add_sampled(mut m: Model, ids: [u32], about: [f64]) -> bool {
         let looped: Option<(f64, f64)> = if own[1] >= 0.0 && own[2] > own[1] { .Some((own[1] / rate, own[2] / rate)) } else { .None }
         multisample.push_zone(mut words, multisample.Zone { recording: places[z.recording], ..z.clone() }, rate, looped)
     }
-    if words.len() == about_words { m.notice = "None of the recordings of ${x.name} were found."; return false }
-    m.song.begin()
-    let old = sampled_track(m)
-    let plain = if m.song.track(old ?? 0) is .Some(t) { unnamed(t.name) } else { false }
-    let track = old ?? m.song.add_track(x.name) ?? 0
-    let before: Option<session.Device> = if m.song.track(track) is .Some(t) { t.instrument.clone() } else { .None }
-    let id = if track == 0 { 0 } else { m.song.set_sampled(track, words, samples) ?? 0 }
-    if id == 0 {
-        m.song.cancel()
-        m.notice = "There is no room for this instrument in the project."
-        return false
-    }
-    // The same sound with more of its file keeps what was set by hand.
-    if before is .Some(d) && d.kind == catalog.SAMPLED && sampled_name(m, d) == x.name {
-        for i in [catalog.SAMPLED_TUNE, catalog.SAMPLED_RELEASE, catalog.SAMPLED_VELOCITY, catalog.SAMPLED_LEVEL] { let _ = m.song.set_device_param(id, i, d.params[i.to_u64()]) }
-    }
-    if old is .Some(t) && plain { name_after(mut m, t, x.name) }
-    m.song.commit()
-    m.menu = .None
-    m.notice = if missing == 0 { "" } else { "$missing ${if missing == 1 { "recording was" } else { "recordings were" }} not found. The keys that need them are silent." }
-    let unused = [x.name.clone() for x in x.loaded.left_out]
-    if !unused.is_empty() { m.sampled.left_out.push(LeftOutOf { device: id, text: std.text.join(unused, ", ") }) }
-    if old.is_none() { m.heights.remove(track); choose_track(mut m, track) }
-    open_instrument(mut m, track)
-    if old.is_none() && m.song.project().tracks.find_index({ t => t.id == track }) is .Some(row) { m.reveal_row(row) }
-    true
+    if words.len() == none { words.clear() }
+    PlacedSound { words, samples }
 }
 
 /// Whether a sampled instrument of the song plays this sample. It is then not a file to place in the song.
@@ -230,6 +305,7 @@ priv fn sampled_command(mut m: Model, msg: SampledMsg) {
         .Browse { folder } => m.ask(CHOOSE_SAMPLED, if folder { 1.0 } else { 0.0 })
         .Page { page } => m.sampled.page = page
         .Load { index } => { let _ = load_sound(mut m, index) }
+        .Parts => { let _ = load_players(mut m) }
     }
 }
 
@@ -240,24 +316,29 @@ priv fn draw_sampled_menu(mut v: ui.View<Msg>, m: Model) {
     let small = ui.Font.sized(11.0, 0)
     let w = SOUNDS_W
     let count = if m.sampled.set is .Some(set) { set.sounds.len() } else { 0 }
-    let size = std.f64.clamp(std.f64.floor((m.h - 190.0) / ITEM_H), 1.0, SOUNDS_ROWS.to_f64()).to_u64()
+    let size = std.f64.clamp(std.f64.floor((m.h - 190.0 - ITEM_H) / ITEM_H), 1.0, SOUNDS_ROWS.to_f64()).to_u64()
     let pages = std.num.max(1, rows_of(count, size))
     let page = std.num.min(m.sampled.page, pages - 1)
     let first = page * size
     let end = std.num.min(count, first + size)
     let rows = if m.sampled.loading.is_some() { 0 } else { std.num.min(size, count) }
-    let h = 118.0 + rows.to_f64() * ITEM_H
+    // A MIDI file that just came in can use the whole file at once.
+    let parts = waiting_players(m).len()
+    let all = m.sampled.has_soundfont() && parts > 0 && m.sampled.loading.is_none()
+    let h = 118.0 + (rows + if all { 1 } else { 0 }).to_f64() * ITEM_H
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.stack("head", ui.Box { h: px(74.0) }) { mut v =>
             let title = if m.sampled.set is .Some(set) { set.name.clone() } else { "SF2 and SFZ instruments" }
             write(mut v, title, 16.0, 12.0, w - 32.0, 18.0, TEXT, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
             let what = if m.sampled.loading is .Some(x) { "Reading the recordings of ${x.name}. Press Escape to cancel." }
+                else if parts > 0 && !m.sampled.has_soundfont() { "Choose a SoundFont (.sf2) for your MIDI file, or cancel." }
                 else if count > 0 { "Choose a sound. Only its recordings are added to the song." }
                 else { "Choose an .sf2 file, a ZIP, or the folder of an .sfz instrument." }
             write(mut v, what, 16.0, 33.0, w - 32.0, 16.0, TEXT, small)
             let place = if sampled_track(m) is .Some(id) && m.song.track(id) is .Some(t) { "It becomes the instrument of “${t.name}”." } else { "It gets a track of its own." }
             write(mut v, place, 16.0, 51.0, w - 32.0, 16.0, DIM_TEXT, small)
         }
+        if all { v.col("all", ui.Box {}) { mut v => item(mut v, "sound", "Use it for ${if parts == 1 { "the part" } else { "all $parts parts" }} of your MIDI file", w, false, Msg.Sampled { msg: .Parts }) } }
         if m.sampled.set is .Some(set) {
             for i in first..first + rows {
                 if i >= end { v.stack_at("blank", i, ui.Box { h: px(ITEM_H) }) { mut v => v.decorative() }; continue }

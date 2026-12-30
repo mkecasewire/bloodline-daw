@@ -1,6 +1,6 @@
 {
-  "version": 33,
-  "commit": "5c036eda3e208478ffe0f2fa38a2d2136c88a354",
+  "version": 48,
+  "commit": "896975de454be46661d740325680f743622569f8",
   "date": "2026-12-30",
   "uses": "An SFZ instrument with two playing styles, a slider, vibrato, sounds on release and a high-pass filter",
   "sha256": "7499daf9fb0ce72d0106d77bba6c429627941e19d6de0f1184f487430ade0484",

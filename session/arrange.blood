@@ -126,14 +126,15 @@ priv fn place_tracks(mut p: Project, tracks: Vec<Track>) {
         let inside = kind != RETURN && tracks[0..i].any({ g => g.kind == GROUP && g.id == t.group })
         let sends: Vec<Send> = []
         for x in t.sends {
-            if kind == RETURN || !has(returns, x.to) { continue }
+            if !has(returns, x.to) || x.to == t.id { continue }
             let to = renamed(rows, x.to)
-            if !sends.view_of().any({ y => y.to == to }) { sends.push(Send { id: x.id, to, gain: finite(x.gain, 0.0, MAX_GAIN) }) }
+            if !sends.view_of().any({ y => y.to == to }) { sends.push(Send { id: x.id, to, gain: finite(x.gain, 0.0, MAX_GAIN), before: x.before }) }
         }
         let made = Track {
             id: rows[i].1, name: clean_name(t.name) ?? "Track", colour: t.colour % PALETTE_SIZE
             gain: finite(t.gain, 0.0, MAX_GAIN), pan: finite(t.pan, -1.0, 1.0), kind
-            group: if inside { renamed(rows, t.group) } else { 0 }, solo: t.solo && kind != RETURN, sends, ..t
+            group: if inside { renamed(rows, t.group) } else { 0 }, solo: t.solo && kind != RETURN, sends
+            delay: finite(t.delay, -MAX_TRACK_DELAY, MAX_TRACK_DELAY), ..t
         }
         made.frozen = .None
         keep_known(mut made)
@@ -141,12 +142,16 @@ priv fn place_tracks(mut p: Project, tracks: Vec<Track>) {
         p.tracks.push(move made)
         p.tracks[i].lanes = fitted_lanes(p, p.tracks[i].id, p.tracks[i].lanes)
     }
+    if !returns_fit(p) { for t in mut p.tracks { if t.kind == RETURN { t.sends = [] } } }
 }
 
 // The last cell of a place counts. Left out are cells without a row, a track, or complete audio or notes.
 priv fn place_cells(mut s: Session, old: [u32], lists: [u32], rows: Vec<Row>, cells: Vec<Cell>, note_cells: Vec<Cell>) {
     let named = [(r.id, new_id(mut s.p)) for r in rows]
-    for i in 0..rows.len() { s.p.rows.push(Row { id: named[i].1, name: clean_name(rows[i].name) ?? "Row" }) }
+    for i in 0..rows.len() { 
+        let r = rows[i]
+        s.p.rows.push(Row { id: named[i].1, name: clean_name(r.name) ?? "Row", then: if valid_rule(r.then) { r.then } else { .None } })
+    }
     for i in 0..cells.len() + note_cells.len() {
         let noted = i >= cells.len()
         let c = if noted { note_cells[i - cells.len()].clone() } else { cells[i].clone() }
@@ -173,11 +178,18 @@ priv fn place_cells(mut s: Session, old: [u32], lists: [u32], rows: Vec<Row>, ce
         made.dur = std.f64.min(x.dur, length - x.offset)
         if !(made.seconds(s.p.bpm) >= MIN_CELL_S && made.beats(s.p.bpm) >= MIN_CELL_BEATS) { continue }
         made.id = new_id(mut s.p)
+        if !valid_rule(x.then) { made.then = .None }
         made.name = clean_name(x.name) ?? if noted { "Notes" } else { "Audio" }
         made.gain = finite(x.gain, 0.0, MAX_GAIN)
         made.fade_in = finite(x.fade_in, 0.0, made.dur)
         made.fade_out = finite(x.fade_out, 0.0, made.dur - made.fade_in)
         put_cell(mut s.p, Cell { row, track, clip: .Some(move made) })
+    }
+    // A tempo at which a cell cannot play is left out.
+    for i in 0..rows.len() {
+        if !within(rows[i].tempo, MIN_BPM, MAX_BPM) { continue }
+        s.p.rows[i].tempo = rows[i].tempo
+        if !rows_fit(s.p) { s.p.rows[i].tempo = 0.0 }
     }
 }
 
@@ -253,6 +265,7 @@ priv fn place_clip(p: Project, old: [u32], c: Clip, sample: u32, length: f64, mu
         dur, gain: finite(c.gain, 0.0, MAX_GAIN), fade_in: finite(c.fade_in, 0.0, dur), fade_out: finite(c.fade_out, 0.0, dur), ..c.clone()
     }
     if !valid_line(made.line, length) || length == MAX_BEATS { made.line = [] }
+    if !valid_colour(made.colour) { made.colour = .None }
     fit_fades(mut made)
     kept.push(move made)
 }
