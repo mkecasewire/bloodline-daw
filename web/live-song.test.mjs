@@ -156,3 +156,29 @@ test('a scene of an imported set plays its loop in time, round after round', asy
     assert.ok(late < 0.004, `${late} s off at ${bpm} bpm`)
   }
 })
+
+test('racks with chains side by side sound as loud as the sum of their chains', async () => {
+  const recording = clicks(steady)
+  const gain = (value) => `<StereoGain><On>${v('Manual', true)}</On><Gain>${v('Manual', value)}<MidiControllerRange>${v('Min', 0)}${v('Max', 2)}</MidiControllerRange></Gain></StereoGain>`
+  const chain = (level, devices) => `<AudioEffectBranch><Name>${v('UserName', 'One')}</Name><DeviceChain><AudioToAudioDeviceChain><Devices>${devices}</Devices></AudioToAudioDeviceChain></DeviceChain><MixerDevice><Volume>${v('Manual', level)}</Volume></MixerDevice></AudioEffectBranch>`
+  const rack = (...chains) => `<AudioEffectGroupDevice><On>${v('Manual', true)}</On><Branches>${chains.join('')}</Branches></AudioEffectGroupDevice>`
+  const heard = async (devices) => {
+    const xml = liveSet(steady, [0, 1]).replace('</MainSequencer>', `</MainSequencer><DeviceChain><Devices>${devices}</Devices></DeviceChain>`)
+    const song = importSet(xml, recording)
+    return { tracks: song.project().tracks.length, sound: render(await song.at(120), song.samples) }
+  }
+  const plain = await heard('')
+  assert.equal(plain.tracks, 1)
+  const [dry, wet] = [chain(0.5, ''), chain(0.25, gain(0.5))]
+  for (const [name, devices, level, tracks] of [
+    ['a send to a return', rack(dry, wet), 0.5 + 0.25 * 0.5, 2],
+    ['a group, for the effect behind it', rack(dry, wet) + gain(0.5), (0.5 + 0.25 * 0.5) * 0.5, 3],
+    ['a group in a group', rack(chain(0.5, rack(wet, wet)), wet) + gain(0.5), (0.5 * 0.25 + 0.125) * 0.5, 5],
+  ]) {
+    const { tracks: found, sound } = await heard(devices)
+    assert.equal(found, tracks, name)
+    let most = 0
+    for (let i = 0; i < sound.length; i++) most = Math.max(most, Math.abs(sound[i] - level * plain.sound[i]))
+    assert.ok(most < 0.0002, `${name}: ${most} off`)
+  }
+})
