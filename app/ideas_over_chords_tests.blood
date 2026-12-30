@@ -57,3 +57,22 @@ test "an idea with chords of its own, or away from those of the song, is as befo
     plain.redraw()
     assert plain.controls("Follow the chords of the song").is_empty()
 }
+
+test "between the beats a melody keeps to the key of the song, whatever key the panel has" {
+    let r = Rig.new()
+    if session.parse_chord("Am") is .Some(c) { assert r.m.song.put_chord(session.SongChord { beat: 0.0, length: 64.0, ..c }) }
+    r.m.ideas.open = true
+    // C sharp major shares two notes with A minor.
+    r.m.ideas.tonic = 1
+    r.m.ideas.mode = 0
+    r.m.ideas.bars = 16
+    let between: u64 = 0
+    for style in 0..patterns.STYLE_COUNT {
+        r.m.ideas.style = style
+        for n in r.m.idea_notes(3) ?? [] {
+            assert n.pitch % 12 is 0 | 2 | 4 | 5 | 7 | 9 | 11
+            if !(n.pitch % 12 is 0 | 4 | 9) { between += 1 }
+        }
+    }
+    assert between > 0
+}

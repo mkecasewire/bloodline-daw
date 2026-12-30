@@ -32,7 +32,7 @@ chords and double-click one to change it. Recordings give plain chords only, wit
 ## Write notes over the chords
 
 Open a note clip. The notes of the present chord have a tinted background, so you see where a melody can rest. **Draw chord**
-writes the chord at the start marker into the clip and moves the marker on. Press it again for the next chord.
+writes the chord at the start marker into the clip and moves the marker on. Press it again for the next chord. The button shows which one it writes, such as **Draw F**.
 
 ## Move notes to the chords
 

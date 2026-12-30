@@ -33,7 +33,7 @@ pub fn Model.idea_notes(m: Model, part: u64) -> Option<Vec<notes.Note>> {
     let made = [notes.Note { start: n.start, length: n.length, pitch: n.pitch, velocity: n.velocity } for n in list]
     if part == 0 || !m.idea_follows() { return .Some(made) }
     let chords = chords_under(m, m.marker, idea_beats(x))
-    .Some(match part { 1 => chords_over(made, chords), 2 => bass_over(made, chords), _ => melody_over(made, chords) })
+    .Some(match part { 1 => chords_over(made, chords), 2 => bass_over(made, chords), _ => melody_over(made, chords, m.song.chord_key()) })
 }
 
 // The stretches of a note with one chord or none. A new one begins with each chord.
@@ -92,16 +92,17 @@ priv fn bass_over(xs: [notes.Note], chords: [session.SongChord]) -> Vec<notes.No
     out
 }
 
-// Notes on a beat and long ones belong to the chord, and those between them may pass by.
-priv fn melody_over(xs: [notes.Note], chords: [session.SongChord]) -> Vec<notes.Note> {
-    [over_chord(n, chords) for n in xs]
+// Notes on a beat and long ones belong to the chord, and those between them may be others of the song's key.
+priv fn melody_over(xs: [notes.Note], chords: [session.SongChord], key: session.SongKey) -> Vec<notes.Note> {
+    [over_chord(n, chords, key) for n in xs]
 }
 
-priv fn over_chord(n: notes.Note, chords: [session.SongChord]) -> notes.Note {
+priv fn over_chord(n: notes.Note, chords: [session.SongChord], key: session.SongKey) -> notes.Note {
     for c in chords {
         if n.start < c.beat - MEANT || n.start >= c.end() - MEANT { continue }
         let rests = std.f64.abs(n.start - std.f64.round(n.start)) < MEANT || n.length >= 1.0 || n.start + n.length > c.end() + MEANT
-        return if rests { notes.Note { pitch: nearest_suiting(n.pitch, { p => c.has(p) }), ..n } } else { n }
+        let scale = session.SONG_SCALES[key.scale.to_u64()].intervals()
+        return notes.Note { pitch: nearest_suiting(n.pitch, { p => c.has(p) || (!rests && scale.contains((p + 120 - key.tonic.to_i32()) % 12)) }), ..n }
     }
     n
 }

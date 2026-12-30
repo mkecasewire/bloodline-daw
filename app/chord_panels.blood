@@ -52,7 +52,7 @@ pub fn draw_chord_panel(mut v: ui.View<Msg>, m: Model) {
                 for i in half * 10..half * 10 + 10 { v.col_ix(i, ui.Box { w: .Hug }) { mut v =>
                     let text = if i == 0 { "major" } else { session.CHORD_KINDS[i] }
                     // The long names have the room that short ones leave.
-                    let w = match i { 0 | 6 | 11 => 41.0, 1 | 8 | 12 | 13 | 14 | 15 => 27.0, 17 | 18 | 19 => 41.0, 10 => 41.0, _ => 33.0 }
+                    let w = match i { 0 | 6 | 11 => 41.0, 1 | 8 | 12 | 13 | 14 | 15 => 27.0, 17 | 18 => 36.0, 10 | 19 => 39.0, _ => 33.0 }
                     chord_choice(mut v, "Kind $text", text, now is .Some(y) && y.kind.to_u64() == i, w, .Name { root: c.root, kind: i.to_u32(), bass: c.bass })
                 } }
             } } }
