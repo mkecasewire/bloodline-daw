@@ -118,6 +118,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.FILTER => [(catalog.FLT_CUTOFF, 800.0), (catalog.FLT_RESONANCE, 35.0), (catalog.FLT_DRIVE, 25.0), (catalog.FLT_LFO_AMOUNT, 1.5), (catalog.FLT_LFO_RATE, 2.0), (catalog.FLT_STEREO, 60.0), (catalog.FLT_MIX, 80.0)]
         catalog.RESONATORS => [(catalog.RESON_CHORD, 2.0), (catalog.RESON_DECAY, 0.4), (catalog.RESON_BRIGHT, 70.0), (catalog.RESON_MIX, 80.0)]
         catalog.TREMOLO => [(catalog.TRM_DEPTH.to_u64(), 80.0), (catalog.TRM_RATE.to_u64(), 5.0), (catalog.TRM_OFFSET.to_u64(), 90.0), (catalog.TRM_HARMONIC.to_u64(), 40.0)]
+        catalog.ROTARY => [(ROTARY_SPEED, 1.0), (ROTARY_MIX, 80.0), (ROTARY_DRIVE, 40.0), (ROTARY_MIC_ANGLE, 140.0), (ROTARY_MIC_DIST, 50.0)]
         _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
     }
 }
@@ -160,6 +161,7 @@ test "the kinds and their parameters keep their numbers" {
         "22 Filter: Type, Slope, Cutoff Hz, Resonance %, Morph %, Drive %, LFO amount oct, LFO shape, LFO sync, Mix %, LFO rate Hz, LFO time, Stereo phase °, Env amount oct, Env attack ms, Env release ms",
         "27 Resonators: Kind, Chord, Root key, Spread, Decay s, Brightness %, Struck at %, Mix %, Note 1 key, Fine 1 cents, Level 1 %, Pan 1 %, Note 2 key, Fine 2 cents, Level 2 %, Pan 2 %, Note 3 key, Fine 3 cents, Level 3 %, Pan 3 %, Note 4 key, Fine 4 cents, Level 4 %, Pan 4 %, Note 5 key, Fine 5 cents, Level 5 %, Pan 5 %, Note 6 key, Fine 6 cents, Level 6 %, Pan 6 %",
         "28 Tremolo and pan: Mode, Depth %, Sync, Rate Hz, Division, Shape, Hardness %, Offset °, Harmonic %, Dynamics %, Mix %",
+        "36 Rotating speaker: Speed, Mix %, Drive %, Balance %, Mic angle °, Mic distance %, Horn slow Hz, Horn fast Hz, Drum slow Hz, Drum fast Hz, Horn time s, Drum time s",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {

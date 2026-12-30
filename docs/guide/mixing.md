@@ -186,6 +186,7 @@ In a narrow window some of the numbers are left out.
 | **Filter** | Sweep, wobble or morph the tone with an LFO, envelope follower and drive. |
 | **Resonators** | Let drums or noise ring in a chord, like strings, tubes, plates or bars. |
 | **Tremolo and pan** | Move level or stereo position in time with the song or at a free rate, with harmonic split and dynamic speed. |
+| **Rotating speaker** | Spin the sound through a horn and drum. Switch **Speed** between **Slow**, **Fast** and **Stop**, or adjust **Drive**, **Balance** and microphone placement. |
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.
@@ -348,6 +349,27 @@ The **Playing** column measures what you’ve played since the last reset.
 Click **Measure the song** to fill the **Exported file** column without saving
 a file. Check its true peak. The panel warns above −1 dBTP.
 Use **Close** to stop measuring. Then [export](export.md) or [finish the mix](finish.md).
+
+## See the mix
+
+Choose **Finish and share › Meters** in the project menu, or search for **Meters** with **Ctrl+K**. Play the song.
+The panel stays open in the arrangement, the mixer and the launcher while you turn knobs.
+
+- **Main** shows the whole mix. **Chosen track** shows the track you select, after its volume, and follows when you
+  select another one.
+- The dark square is the stereo picture. An upright line is mono. The wider the cloud, the wider the sound. Below it,
+  **Correlation** near +1 is almost mono. Below 0, some sounds get lost in mono.
+- The large graph shows bass on the left and treble on the right. The areas are the sound now, the thick line is the slow
+  average and the thin line the highest so far. Under it you read the **strongest tone** with its key.
+- The lower graph shows the loudness of the last minutes. Click **Goal** to move its line to −14, −10, −20 or −23 LUFS.
+- **Start again** clears the lines and measures from nothing. Playing from the beginning measures the loudness anew.
+
+To find out where two sounds fight, pick a track with the arrows beside **Compare with**. A second line shows it, a
+red bar marks where both are loud, and the text names the frequencies. Turn one of them down there with an **Equaliser**.
+
+**Listen to** changes what you hear: **Mono**, only **Left**, only **Right**, or the **Difference**, which is what
+gets lost in mono. A red sign at the bottom stays until you click it. Exports and recordings always have the whole mix,
+and another song starts in stereo.
 
 ## Check the mix
 
