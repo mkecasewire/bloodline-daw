@@ -78,6 +78,8 @@ priv struct PluginRow {
     track: u32
     // The sound of a track goes only into those of a higher level, and is followed only from there.
     level: u32
+    // For opening order only. Plugin input is deliberately at full level.
+    muted: bool = false
     // Whether it is a group, a return or the main track, which other tracks run into.
     bus: bool
     plugin: str
@@ -303,6 +305,11 @@ pub fn Session.plugin_list(s: Session) -> str {
     let rows: Vec<PluginRow> = []
     for t in s.p.tracks { if !t.plays_frozen(s.p.bpm) || has_cells(s.p, t.id) { list_plugins(s, t.id, track_devices(t), mut rows) } }
     list_plugins(s, 0, s.p.main_effects, mut rows)
+    if rows.is_empty() { return "[]" }
+    let audible = heard(s.p, targets(s.p))
+    for i in 0..rows.len() {
+        if track_index(s.p, rows[i].track) is .Some(place) { rows[i].muted = !audible[place] }
+    }
     if !rows.view_of().any({ r => r.instrument }) { return std.json.encode(rows) }
     for w in wheel_rows(s.lists, s.p, Take {}) {
         let id = s.p.tracks[w.track].id

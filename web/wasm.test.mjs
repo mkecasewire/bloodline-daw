@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { needsConversion, planSender } from './audio.js'
 import { Engine } from './engine.js'
 import { savedSampleIds } from './store.js'
-import { breathe, CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, mixPlan, planLanesEnd, planSamples, planSeconds, pull, rest, warp } from './wasm.js'
+import { breathe, CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, mixPlan, planActiveAt, planLanesEnd, planSamples, planSeconds, pull, rest, warp } from './wasm.js'
 import { encodeWav, monoFiles, renderMix } from './wav.js'
 
 const RATE = 48000
@@ -18,6 +18,8 @@ const plan = (...clips) =>
   Float64Array.from([2, 120, 4, 1, 1, 0, 1, 1, 1, 0, 0, 0, 0, 1, 1, clips.length, 0, 0, 0, 0, ...track(1), ...clips.flat(), 0])
 
 test('work rests for as long as it took while something plays', async () => {
+  // Initialise Node’s MessageChannel before measuring the delay added by rest.
+  await breathe()
   const work = () => { for (const end = performance.now() + 40; performance.now() < end;); }
   const pause = async () => {
     work()
@@ -54,6 +56,7 @@ test('a plan tells which samples it uses and where it ends', () => {
   const words = plan(clip(7, 2, 1.5), clip(3, 0, 1), clip(7, 0, 1))
   assert.deepEqual(planSamples(words), [7, 3])
   assert.equal(planSeconds(words), 3.5)
+  assert.deepEqual([0, 1, 2, 3.5].map((at) => planActiveAt(words, at)), [true, false, true, false])
   assert.deepEqual([planSamples(plan()), planSeconds(plan())], [[], 0])
 })
 
@@ -82,6 +85,7 @@ test('the last note counts for the length, but not in a plan without material', 
   words[16] = 2
   words[words.length - 9] = 2
   assert.equal(planSeconds(Float64Array.from(words)), 9.25)
+  assert.equal(planActiveAt(Float64Array.from(words), 9), true)
   const small = words.slice(0, 26)
   small[14] = small[15] = small[16] = 0
   assert.equal(planSeconds(Float64Array.from(small)), 0)

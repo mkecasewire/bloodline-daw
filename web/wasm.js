@@ -135,6 +135,17 @@ export function planNotes(plan) {
   return Array.from({ length: plan[16] }, (_, i) => plan.subarray(from + i * NOTE_WORDS, from + (i + 1) * NOTE_WORDS))
 }
 
+/** Whether a clip or note covers this position, in seconds. */
+export function planActiveAt(plan, position) {
+  for (let i = clipsAt(plan), end = i + plan[15] * CLIP_WORDS; i < end; i += CLIP_WORDS) {
+    if (plan[i + 2] <= position && position < plan[i + 2] + plan[i + 4]) return true
+  }
+  for (let i = notesAt(plan), end = i + plan[16] * NOTE_WORDS; i < end; i += NOTE_WORDS) {
+    if (plan[i] <= position && position < plan[i + 1]) return true
+  }
+  return false
+}
+
 /** Seconds from 0 to the end of the last clip or note. */
 export function planSeconds(plan) {
   let end = 0
