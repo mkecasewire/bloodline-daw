@@ -1,0 +1,69 @@
+/// Settings and factory sounds of the effect that turns down what whistles, in saved order.
+namespace catalog
+
+/// The most that is taken away from what sticks out, in dB.
+pub const SOFT_STRENGTH: u64 = 0
+/// How far something has to stick out before it is turned down, in dB.
+pub const SOFT_OVER: u64 = 1
+/// The widest that something may be to stick out. What is wider belongs to the sound.
+pub const SOFT_WIDTH: u64 = 2
+/// Nothing below this frequency is touched.
+pub const SOFT_FROM_HZ: u64 = 3
+/// Nothing above this frequency is touched.
+pub const SOFT_TO_HZ: u64 = 4
+/// Plays only what is taken away.
+pub const SOFT_HEAR: u64 = 5
+/// How much of the result is heard.
+pub const SOFT_MIX: u64 = 6
+/// The share of the strength below about 1.5 kHz.
+pub const SOFT_LOWS: u64 = 7
+/// The share of the strength between.
+pub const SOFT_MIDS: u64 = 8
+/// The share of the strength above about 6 kHz.
+pub const SOFT_HIGHS: u64 = 9
+/// How long it takes until something is turned down.
+pub const SOFT_ATTACK: u64 = 10
+/// How long it takes until it is back.
+pub const SOFT_RELEASE: u64 = 11
+/// Left and right together, or the middle and the sides each on their own.
+pub const SOFT_SIDES: u64 = 12
+
+/// The choices of `SOFT_HEAR`.
+pub const SOFT_SWITCH: [str; 2] = ["Off", "On"]
+/// The choices of `SOFT_SIDES`.
+pub const SOFT_PAIRS: [str; 2] = ["Left and right", "Middle and sides"]
+
+priv fn soften_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        SOFT_STRENGTH => .Some(knob("Strength", "dB", 0.0, 24.0, 8.0))
+        SOFT_OVER => .Some(knob("Sticks out by", "dB", 2.0, 20.0, 8.0))
+        SOFT_WIDTH => .Some(knob("Widest peak", "oct", 0.1, 1.0, 0.3))
+        SOFT_FROM_HZ => .Some(knob("Works from", "Hz", 20.0, 10000.0, 500.0))
+        SOFT_TO_HZ => .Some(knob("Works up to", "Hz", 1000.0, 20000.0, 16000.0))
+        SOFT_HEAR => .Some(choice("Hear what goes", 1.0, 0.0))
+        SOFT_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        SOFT_LOWS => .Some(knob("Lows", "%", 0.0, 200.0, 100.0))
+        SOFT_MIDS => .Some(knob("Mids", "%", 0.0, 200.0, 100.0))
+        SOFT_HIGHS => .Some(knob("Highs", "%", 0.0, 200.0, 100.0))
+        SOFT_ATTACK => .Some(knob("Attack", "ms", 1.0, 200.0, 10.0))
+        SOFT_RELEASE => .Some(knob("Release", "ms", 10.0, 1000.0, 80.0))
+        SOFT_SIDES => .Some(choice("Listens to", 1.0, 0.0))
+        _ => .None
+    }
+}
+
+/// A name and a value for every setting, in index order.
+pub struct SoftenSound {
+    pub name: str
+    pub values: [f64; 13]
+}
+
+/// Six starting points, named after what they are for.
+pub const SOFTEN_SOUNDS: [SoftenSound; 6] = [
+    SoftenSound { name: "Voice that hurts", values: [9.0, 6.0, 0.3, 1500.0, 12000.0, 0.0, 100.0, 50.0, 100.0, 100.0, 8.0, 70.0, 0.0] }
+    SoftenSound { name: "Ringing cymbals", values: [10.0, 7.0, 0.2, 2500.0, 18000.0, 0.0, 100.0, 50.0, 80.0, 130.0, 15.0, 150.0, 0.0] }
+    SoftenSound { name: "Fizzy electric guitar", values: [10.0, 7.0, 0.25, 1800.0, 10000.0, 0.0, 100.0, 60.0, 120.0, 100.0, 15.0, 120.0, 0.0] }
+    SoftenSound { name: "Room that rings", values: [8.0, 8.0, 0.2, 200.0, 5000.0, 0.0, 100.0, 120.0, 100.0, 50.0, 30.0, 250.0, 0.0] }
+    SoftenSound { name: "Sharp synth", values: [12.0, 5.0, 0.4, 1500.0, 16000.0, 0.0, 100.0, 60.0, 100.0, 120.0, 5.0, 60.0, 0.0] }
+    SoftenSound { name: "Whole mix, gently", values: [4.0, 9.0, 0.3, 1000.0, 16000.0, 0.0, 100.0, 60.0, 100.0, 100.0, 20.0, 150.0, 1.0] }
+]

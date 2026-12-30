@@ -70,6 +70,8 @@ pub const DISTORTION: u32 = 34
 pub const VOWEL: u32 = 43
 /// Oversampled hard and soft peak clipper with true-peak option.
 pub const CLIPPER: u32 = 44
+/// Turns down narrow bands that stick out, for as long as they do.
+pub const SOFTEN: u32 = 45
 /// Wow, noise and other faults of tape, records, radios and early samplers, and a slow stop.
 pub const WORN: u32 = 29
 /// Steps in time with the song that turn the sound down and move its filter, place, pitch or echo.
@@ -77,14 +79,14 @@ pub const STEP_FX: u32 = 30
 /// Freezes, blurs, thins out and moves the spectrum.
 pub const SPECTRAL: u32 = 37
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 37] = [
+pub const EFFECTS: [u32; 38] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
     AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, SPACE,
     PITCHER, SHIFTER, RESONATORS, TREMOLO, WORN, STEP_FX, WARMTH, DRUM_BUS,
     GRAINS, DISTORTION, ROTARY, SPECTRAL,
-    VOWEL, CLIPPER,
+    VOWEL, CLIPPER, SOFTEN,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -179,6 +181,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         DISTORTION => .Some("Distortion")
         VOWEL => .Some("Vowels")
         CLIPPER => .Some("Clipper")
+        SOFTEN => .Some("Harshness")
         WORN => .Some("Worn tape and vinyl")
         STEP_FX => .Some("Step effect")
         WARMTH => .Some("Bass and air")
@@ -247,6 +250,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         DISTORTION => distortion_param(index)
         VOWEL => vowel_param(index)
         CLIPPER => clipper_param(index)
+        SOFTEN => soften_param(index)
         WORN => worn_param(index)
         STEP_FX => step_param(index)
         WARMTH => warmth_param(index)
@@ -290,11 +294,11 @@ pub fn is_effect(kind: u32) -> bool {
 
 /// Whether this turns the sound down by what it hears, so that there is something to show; see `fx.Device.reduction`.
 pub fn turns_down(kind: u32) -> bool {
-    kind == COMPRESSOR || kind == LIMITER || kind == GATE || kind == DE_ESSER || kind == MULTIBAND || kind == DYNAMIC_EQ || kind == DUCKER || kind == DRUM_BUS
+    kind == COMPRESSOR || kind == LIMITER || kind == GATE || kind == DE_ESSER || kind == MULTIBAND || kind == DYNAMIC_EQ || kind == DUCKER || kind == DRUM_BUS || kind == SOFTEN
 }
 
 /// Whether an effect hears a moment ahead, which makes everything that much later.
-pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR || kind == DISTORTION || kind == CLIPPER || kind == SPECTRAL || kind == PITCHER }
+pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR || kind == DISTORTION || kind == CLIPPER || kind == SPECTRAL || kind == PITCHER || kind == SOFTEN }
 
 /// Whether another track can control this effect.
 pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER }
