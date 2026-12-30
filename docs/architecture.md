@@ -618,6 +618,9 @@ storage, `44` find the companion app, `45` ask it to show a code, `46` pair with
 SF2 and SFZ instruments use `177` to choose a file (0) or a folder (1) and `178` to load the recordings of the chosen sound;
 `179` is kept for them. See the [design](design/sampled-instruments.md).
 
+Browsers prepare each part of `engine.wasm` when it first runs, which takes longer than a block for the first notes of a sampled
+instrument. So the worklet plays a few on a second engine before there is sound (`web/warm.js`).
+
 REAPER import uses `151` to pick a project, `152` to add recordings (0 for files, 1 for a folder,
 −1 to release the selection on cancel), and `153` to decode and import. The host matches only supplied
 files, by the longest unique path suffix. ZIP contents stay in memory. Project paths never request
@@ -834,6 +837,8 @@ first, then built-in ones, else "Modified".
   lacks into it, and its last step is `app_sound_place`. A newer choice or another project makes that refuse.
 - A `.bloodsounds` file is the same list as `sounds.json` in the archive of `web/bundle.js`, with the audio. The app checks
   every field of a list, stored or from a file, before it takes any of it. A list it cannot read is never written over.
+- A sampled instrument is placed as a new device, without the zones whose recording is missing. A list may be as large as a
+  saved song; a sound that would make it larger is refused.
 
 ## Check the mix
 

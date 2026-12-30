@@ -23,7 +23,7 @@ While the playhead crosses a clip, check the pairs of vertical bars on the right
 
 Turn the knobs of an instrument or effect and its sound is called **Modified**. To use it in
 other songs, click that name and choose **Save sound…**. Type a name and press **Enter**. Your
-sounds come first in the same list. The recordings of a sampler or drum machine are kept too.
+sounds come first in the same list. The recordings of an instrument are kept too.
 
 To keep all effects of a track together, open **FX**, click **Chains** and choose
 **Save chain…**. Choosing a chain replaces the effects on the track. **Undo** brings them back.
