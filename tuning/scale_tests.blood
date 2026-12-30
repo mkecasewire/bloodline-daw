@@ -1,0 +1,46 @@
+namespace tuning
+
+test "Scala distinguishes decimal cents from ratios and keeps their order" {
+    let text = "! header\r\nScale name\r\n! comment\r\n 8 \r\n100.0 cents\n-5.0\n408.\n10/20\n +.5\n  5 /\t4 E\n3/2G\n2"
+    let s = read_scl(std.bytes.of_str(text))?
+    assert s.description == "Scale name"
+    assert s.cents.len() == 8
+    assert s.cents[0] == 100.0 && s.cents[1] == -5.0 && s.cents[2] == 408.0
+    assert s.cents[3] == -1200.0 && s.cents[4] == 0.5
+    assert (s.cents[5] - 386.313713864835).abs() < 1.0e-9
+    assert (s.cents[6] - 701.955000865387).abs() < 1.0e-9
+    assert s.cents[7] == 1200.0
+}
+
+test "Scala permits no description, zero entries and large ratios" {
+    let s = read_scl(std.bytes.of_str("! header\n\n0\n"))?
+    assert s.description == "" && s.cents.is_empty()
+    let text = "Equal\n1\n2147483647/2147483647\n! end\n"
+    assert read_scl(std.bytes.of_str(text))?.cents == [0.0]
+}
+
+test "Scala accepts an eight bit description and old Mac line endings" {
+    let s = read_scl([67, 97, 102, 233, 13, 49, 13, 50])?
+    assert s.description == "Café" && s.cents == [1200.0]
+}
+
+test "Scala refuses missing or extra entries and broken pitch values" {
+    for text in ["", "no count", "X\n-1", "X\n2\n2", "X\n1\n2\n3", "X\n1.0\n2", "X\n1\n! absent"] {
+        assert (try read_scl(std.bytes.of_str(text))).is_err()
+    }
+    for pitch in ["0", "0/3", "3/0", "-2", "-2/3", "1/-2", "1/", "/2", "1//2", "1/2/3",
+                  "1.5/2", "3/1.5", "3..", ".", "+.", "1.0e999", "3,5", "2-3", "3+4", "1_000", "NaN", "Infinity", "18446744073709551616"] {
+        assert (try read_scl(std.bytes.of_str("X\n1\n$pitch"))).is_err()
+    }
+}
+
+test "Scala bounds work before reserving the pitch table" {
+    for count in ["4097", "18446744073709551615", "18446744073709551616"] {
+        assert (try read_scl(std.bytes.of_str("X\n$count\n"))).err() == .Some(Invalid.TooLarge)
+    }
+    let huge = std.text.repeat("9", 10000)
+    assert (try read_scl(std.bytes.of_str("X\n1\n$huge.0"))).is_err()
+    let values = std.text.repeat("2/1\n", 4096)
+    let scale = read_scl(std.bytes.of_str("$huge\n4096\n$values"))?
+    assert scale.description == huge && scale.cents.len() == 4096
+}

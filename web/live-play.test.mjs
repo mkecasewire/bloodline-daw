@@ -1,0 +1,157 @@
+// Playing by hand with made-up MIDI and key events.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createLivePlay } from './live-play.js'
+
+function rig(t) {
+  const names = ['window', 'document', 'navigator']
+  const before = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name))
+  const window = new EventTarget()
+  const port = { id: 'p', name: 'Keys', type: 'input', state: 'connected' }
+  const access = { inputs: new Map([['p', port]]) }
+  const globals = [window, Object.assign(new EventTarget(), { hidden: false }), { requestMIDIAccess: async () => access }]
+  names.forEach((name, i) => Object.defineProperty(globalThis, name, { configurable: true, value: globals[i] }))
+  const played = []
+  const notes = []
+  const seen = { keys: [], devices: [], problems: [], wheels: [] }
+  // The context's clock is a second behind that of the page.
+  const context = { state: 'running', currentTime: 0, getOutputTimestamp: () => ({ contextTime: 1, performanceTime: 2000 }) }
+  const live = createLivePlay({
+    context,
+    play: (...note) => played.push(note.join(' ')),
+    wheels: (...values) => seen.wheels.push(values),
+    onNote: (note) => notes.push(note),
+    onKeys: (keys) => seen.keys.push(keys),
+    onDevices: (devices) => seen.devices.push(devices),
+    report: (text) => seen.problems.push(text),
+  })
+  t.after(() => {
+    live.close()
+    names.forEach((name, i) => (before[i] ? Object.defineProperty(globalThis, name, before[i]) : delete globalThis[name]))
+  })
+  function key(type, code) {
+    const event = Object.assign(new Event(type, { cancelable: true }), { code })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  const midi = (data, receivedTime = 2500) => port.onmidimessage({ data, receivedTime })
+  const take = () => played.splice(0)
+  return { live, window, port, access, key, midi, take, notes, seen }
+}
+
+test('computer keys play the chosen track only while they are switched on', (t) => {
+  const { live, window, key, take, seen } = rig(t)
+  live.setTrack(3)
+  assert.equal(key('keydown', 'KeyA'), false)
+  live.useKeys(true)
+  assert.equal(key('keydown', 'KeyA'), true)
+  key('keydown', 'KeyD')
+  assert.deepEqual(take(), ['3 60 0.8 true', '3 64 0.8 true'])
+  // The window loses the focus with keys held.
+  window.dispatchEvent(new Event('blur'))
+  assert.deepEqual(take(), ['3 60 0 false', '3 64 0 false'])
+  key('keyup', 'KeyA')
+  key('keydown', 'KeyX')
+  key('keydown', 'KeyA')
+  assert.equal(seen.keys.at(-1).octave, 5)
+  // Another track, and then none.
+  live.setTrack(4)
+  key('keydown', 'KeyS')
+  live.setTrack(0)
+  key('keydown', 'KeyF')
+  assert.deepEqual(take(), ['3 72 0.8 true', '3 72 0 false', '4 74 0.8 true', '4 74 0 false'])
+  live.setTrack(4)
+  key('keydown', 'KeyG')
+  live.useKeys(false)
+  assert.deepEqual(take(), ['4 79 0.8 true', '4 79 0 false'])
+})
+
+test('a MIDI keyboard plays without the switch, with its pedal, and ends when it is unplugged', async (t) => {
+  const { live, port, access, midi, key, take, notes, seen } = rig(t)
+  live.setTrack(3)
+  assert.equal(await live.useMidi(), true)
+  assert.deepEqual(seen.devices, [['Keys']])
+  midi([0x90, 60, 127])
+  midi([0xb0, 64, 127])
+  midi([0x80, 60, 0])
+  assert.deepEqual(take(), ['3 60 1 true'])
+  assert.deepEqual(notes[0], { type: 'on', pitch: 60, velocity: 1, time: 1.5, track: 3, source: 'midi' })
+  midi([0xb0, 64, 0])
+  assert.deepEqual(take(), ['3 60 0 false'])
+  // Two keyboards on one pitch: the last to let go ends the note.
+  live.useKeys(true)
+  midi([0x90, 60, 127])
+  key('keydown', 'KeyA')
+  midi([0x80, 60, 0])
+  assert.deepEqual(take(), ['3 60 1 true', '3 60 0.8 true'])
+  key('keyup', 'KeyA')
+  assert.deepEqual(take(), ['3 60 0 false'])
+  midi([0x90, 62, 127])
+  port.state = 'disconnected'
+  access.onstatechange({ timeStamp: 3000 })
+  assert.deepEqual(take(), ['3 62 1 true', '3 62 0 false'])
+  assert.deepEqual(seen.devices.at(-1), [])
+})
+
+test('the wheels work before the first note, stay independent and reset on blur or a new track', async (t) => {
+  const { live, window, midi, seen, notes } = rig(t)
+  await live.useMidi()
+  midi([0xe0, 127, 127]) // No track yet.
+  live.setTrack(3)
+  midi([0xe9, 0, 0])
+  midi([0xb9, 1, 64])
+  midi([0xe9, 0, 64])
+  midi([0xe9, 127, 127])
+  midi([0xe9, -1, 1])
+  midi([0xb9, 1, 128])
+  midi([0xb9, 64, 127])
+  midi([0xd9, 100])
+  live.setTrack(3)
+  assert.deepEqual(seen.wheels, [[3, -1, 0], [3, -1, 64 / 127], [3, 0, 64 / 127], [3, 1, 64 / 127]])
+  window.dispatchEvent(new Event('blur'))
+  assert.deepEqual(seen.wheels.at(-1), [3, 0, 0])
+  midi([0xb0, 1, 127])
+  live.setTrack(5)
+  midi([0xe0, 0, 32])
+  live.close()
+  assert.deepEqual(seen.wheels.slice(-4), [[3, 0, 1], [3, 0, 0], [5, -0.5, 0], [5, 0, 0]])
+  assert.deepEqual(notes, [])
+})
+
+test('unplugging a keyboard releases its keys and only the wheels it still controls', async (t) => {
+  const { live, midi, port, access, seen, take } = rig(t)
+  const second = { ...port, id: 'second' }
+  access.inputs.set(second.id, second)
+  await live.useMidi()
+  live.setTrack(8)
+  midi([0x90, 60, 127])
+  midi([0xe0, 127, 127])
+  midi([0xb0, 1, 64])
+  second.onmidimessage({ data: [0xb0, 1, 127] })
+  port.state = 'disconnected'
+  access.onstatechange()
+  assert.deepEqual(take(), ['8 60 1 true', '8 60 0 false'])
+  assert.deepEqual(seen.wheels.at(-1), [8, 0, 1])
+  // A replacement may reuse the same port ID. The old controller never sent a note.
+  access.inputs.set(second.id, { ...second })
+  access.onstatechange()
+  assert.deepEqual(seen.wheels.at(-1), [8, 0, 0])
+})
+
+test('a note written in the editor sounds for a moment, is not recorded, and gives way to the next', async (t) => {
+  const { live, take, notes } = rig(t)
+  live.sound(60, 0.5)
+  assert.deepEqual(take(), [], 'no track')
+  live.setTrack(3)
+  live.sound(60, 0.5)
+  live.sound(62, 0.5)
+  live.sound(null)
+  assert.deepEqual(take(), ['3 60 0.5 true', '3 60 0 false', '3 62 0.5 true'])
+  await new Promise((done) => setTimeout(done, 200))
+  assert.deepEqual(take(), ['3 62 0 false'])
+  // It ends with its track.
+  live.sound(64, 1)
+  live.setTrack(4)
+  assert.deepEqual(take(), ['3 64 1 true', '3 64 0 false'])
+  assert.deepEqual(notes, [])
+})

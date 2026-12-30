@@ -34,6 +34,7 @@ pub fn Model.playhead(m: Model) -> f64 { session.seconds_to_beats(m.position(), 
 
 /// Puts the playhead at a position now.
 pub fn Model.place(mut m: Model, at: f64, playing: bool) {
+    if m.clock.playing && !playing { m.end_capture() }
     m.clock = Clock { playing, at, since: m.clock.now, now: m.clock.now }
 }
 
@@ -41,6 +42,7 @@ pub fn Model.place(mut m: Model, at: f64, playing: bool) {
 pub fn Model.transport(mut m: Model, at: f64, playing: bool) {
     if !at.is_finite() || at < 0.0 { return }
     m.stale = true
+    if m.follow_take(at, playing) { return }
     if playing && m.clock.playing {
         m.clock.report = .Some(at)
     } else {
@@ -55,8 +57,17 @@ pub fn Model.tick(mut m: Model, now: u64) {
     let before = m.clock.now
     m.clock.now = std.num.max(now, before)
     // No further than a tenth of a second at once, should a frame take longer.
-    m.scroll_drag(std.f64.min(0.1, (m.clock.now - before).to_f64() / 1000000000.0))
+    let passed = std.f64.min(0.1, (m.clock.now - before).to_f64() / 1000000000.0)
+    m.scroll_drag(passed)
+    m.scroll_notes(passed)
     m.list_files()
+    m.place_builtins()
+    m.list_grid()
+    m.sync_notes()
+    m.tick_moves()
+    m.sound_written()
+    m.sync_autos()
+    m.check_tracks()
     if !m.clock.playing { return }
     m.stale = true
     let reached = m.position()
@@ -65,10 +76,15 @@ pub fn Model.tick(mut m: Model, now: u64) {
         // Reports arrive a little late and uneven, so small errors are only taken up slowly.
         m.place(if std.f64.abs(error) > JUMP_S { at } else { reached + error * 0.1 }, true)
     }
-    let x = m.x_of(m.playhead())
-    if m.follow && !m.follow_paused && m.drag.is_none() && (x < 0.0 || x > m.timeline_w()) {
-        m.left = m.playhead()
-        m.clamp_view()
+    if m.follow && !m.follow_paused && m.drag.is_none() {
+        let beat = m.playhead()
+        let x = m.x_of(beat)
+        if m.centre_playhead {
+            m.left = std.f64.max(0.0, beat - m.timeline_w() * 0.5 / m.zoom)
+        } else if x < 0.0 || x > m.timeline_w() {
+            m.left = beat
+            m.clamp_view()
+        }
     }
 }
 
@@ -78,6 +94,11 @@ pub fn Model.meters(mut m: Model, peaks: [f32]) {
     for i in 0..std.num.min(peaks.len(), 2 + 2 * session.MAX_TRACKS) {
         let was = if i < old.len() && m.clock.playing { old[i] } else { Level {} }
         let x = if peaks[i].is_finite() { std.f64.max(0.0, peaks[i].to_f64()) } else { 0.0 }
+        let tracks = m.song.project().tracks.view_of()
+        if x > 1.0 && i / 2 <= tracks.len() {
+            let id = if i < 2 { 0 } else { tracks[i / 2 - 1].id }
+            if !m.overs.contains(id) { m.overs.push(id) }
+        }
         m.levels.push(Level { now: std.f64.max(x, was.now * 0.8), peak: std.f64.max(x, was.peak * 0.97) })
     }
     m.stale = true

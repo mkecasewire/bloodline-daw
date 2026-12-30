@@ -81,3 +81,20 @@ pub fn read_wave(data: [u8]) -> u32 {
     if m.loops.any({ l => l.start >= l.end || l.end > info.frames }) { return BAD_OUTPUT }
     0
 }
+
+/// Checks the track and file references the importer needs from a REAPER project.
+@export("read_reaper")
+pub fn read_reaper(data: [u8]) -> u32 {
+    let set = reaper.read(data) catch { reaper.Refused { .. } => return 2 }
+    if !time(set.bpm) || set.bpm == 0.0 || set.beats_per_bar == 0 || set.beats_per_bar > 16 { return BAD_OUTPUT }
+    for i in 0..set.tracks.len() {
+        let t = set.tracks[i]
+        if t.parent is .Some(p) && (p >= i || !set.tracks[p].folder) { return BAD_OUTPUT }
+        if !t.gain.is_finite() || !t.pan.is_finite() { return BAD_OUTPUT }
+        for c in t.clips {
+            if c.file >= set.files.len() || !time(c.start) || !time(c.offset) || !time(c.dur)
+                || !time(c.fade_in) || !time(c.fade_out) || !c.gain.is_finite() { return BAD_OUTPUT }
+        }
+    }
+    0
+}

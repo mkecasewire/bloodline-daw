@@ -1,0 +1,442 @@
+#include "server.h"
+#include <bcrypt.h>
+#include <ws2tcpip.h>
+#include <algorithm>
+#include <cstdio>
+#include <map>
+#include <set>
+#include <sstream>
+
+/** Published addresses of Bloodline. Pages on this computer are always allowed to ask. */
+static const std::vector<std::string> ADDRESSES {};
+
+// ---- Random numbers and hashes
+
+static Bytes random_bytes (size_t count) {
+	Bytes bytes (count);
+	if (BCryptGenRandom (nullptr, bytes.data (), static_cast<ULONG> (count), BCRYPT_USE_SYSTEM_PREFERRED_RNG)) ExitProcess (1);
+	return bytes;
+}
+static Bytes hash (LPCWSTR kind, size_t size, const std::string& text) {
+	Bytes result (size);
+	BCRYPT_ALG_HANDLE algorithm;
+	BCRYPT_HASH_HANDLE work;
+	if (BCryptOpenAlgorithmProvider (&algorithm, kind, nullptr, 0) || BCryptCreateHash (algorithm, &work, nullptr, 0, nullptr, 0, 0)) ExitProcess (1);
+	BCryptHashData (work, reinterpret_cast<PUCHAR> (const_cast<char*> (text.data ())), static_cast<ULONG> (text.size ()), 0);
+	BCryptFinishHash (work, result.data (), static_cast<ULONG> (size), 0);
+	BCryptDestroyHash (work);
+	BCryptCloseAlgorithmProvider (algorithm, 0);
+	return result;
+}
+static std::string hex (const Bytes& bytes) {
+	std::string text;
+	for (auto b : bytes) { text += "0123456789abcdef"[b >> 4]; text += "0123456789abcdef"[b & 15]; }
+	return text;
+}
+static std::string base64 (const Bytes& bytes) {
+	static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	std::string text;
+	for (size_t i = 0; i < bytes.size (); i += 3) {
+		uint32_t v = 0;
+		for (size_t k = 0; k < 3; k++) v = v << 8 | (i + k < bytes.size () ? bytes[i + k] : 0);
+		for (size_t k = 0; k < 4; k++) text += i + k > bytes.size () ? '=' : letters[v >> (18 - 6 * k) & 63];
+	}
+	return text;
+}
+
+// ---- Pairing
+
+/** Which pages may use the companion: the SHA-256 of each key, and the address it was given to. */
+class Pairing {
+public:
+	void start (const std::wstring& folder) {
+		file = folder + L"\\paired.txt";
+		if (FILE* from = _wfopen (file.c_str (), L"rb")) {
+			char key[65], origin[256];
+			while (fscanf (from, "%64s %255s", key, origin) == 2) known.insert ({key, origin});
+			fclose (from);
+		}
+	}
+	bool knows (const std::string& key, const std::string& origin) {
+		std::lock_guard<std::mutex> guard (lock);
+		return key.size () == 64 && known.count ({hex (hash (BCRYPT_SHA256_ALGORITHM, 32, key)), origin});
+	}
+	/** A new code for one connection, or false while guessing is stopped. */
+	bool ask (const void* page) {
+		std::lock_guard<std::mutex> guard (lock);
+		if (GetTickCount64 () < closed_until) return false;
+		uint32_t number;
+		// Numbers past the last whole million would make some codes likelier than others.
+		do memcpy (&number, random_bytes (4).data (), 4); while (number >= 4294000000u);
+		char text[7];
+		snprintf (text, sizeof text, "%06u", number % 1000000);
+		code = text;
+		asking = page;
+		return true;
+	}
+	/** The key for the page, or nothing if the code is wrong. */
+	std::string answer (const void* page, const std::string& typed, const std::string& origin) {
+		std::lock_guard<std::mutex> guard (lock);
+		if (asking != page || code.empty ()) return "";
+		if (typed != code) {
+			// Counted across codes, so that asking for a new one does not give new tries.
+			if (++wrong >= 5) { wrong = 0; closed_until = GetTickCount64 () + 60000; code.clear (); }
+			return "";
+		}
+		code.clear ();
+		wrong = 0;
+		auto key = hex (random_bytes (32));
+		known.insert ({hex (hash (BCRYPT_SHA256_ALGORITHM, 32, key)), origin});
+		save ();
+		return key;
+	}
+	void leave (const void* page) {
+		std::lock_guard<std::mutex> guard (lock);
+		if (asking == page) { asking = nullptr; code.clear (); }
+	}
+	void forget () {
+		std::lock_guard<std::mutex> guard (lock);
+		known.clear ();
+		save ();
+	}
+	std::string shown () {
+		std::lock_guard<std::mutex> guard (lock);
+		return code;
+	}
+
+private:
+	std::mutex lock;
+	std::set<std::pair<std::string, std::string>> known;
+	std::wstring file;
+	std::string code;
+	const void* asking {nullptr};
+	int wrong {0};
+	ULONGLONG closed_until {0};
+	void save () {
+		if (FILE* to = _wfopen (file.c_str (), L"wb")) {
+			for (auto& k : known) fprintf (to, "%s %s\n", k.first.c_str (), k.second.c_str ());
+			fclose (to);
+		}
+	}
+};
+
+// ---- One page
+
+static Scanner* scanner;
+static Pairing pairing;
+static std::function<void ()> changed;
+static std::atomic<uint32_t> last_plugin {0};
+
+class Page {
+public:
+	explicit Page (SOCKET socket) : socket (socket) {}
+	void run ();
+	void text (const std::string& message) { frame (1, message.data (), message.size ()); }
+	void end () { shutdown (socket, SD_BOTH); }
+	std::atomic<bool> paired {false};
+	int plugins () {
+		std::lock_guard<std::mutex> guard (lock);
+		return static_cast<int> (children.size ());
+	}
+
+private:
+	SOCKET socket;
+	std::string origin;
+	std::mutex sending, lock;
+	std::map<uint32_t, std::shared_ptr<Child>> children;
+
+	bool give (const void* data, size_t size);
+	bool take (void* data, size_t size);
+	void frame (int kind, const void* data, size_t size);
+	/** 1 text, 2 binary, 0 when the page has gone or breaks the rules. */
+	int receive (Bytes& data);
+	bool greet ();
+	void request (const std::string& message);
+	void open (const std::string& re, const std::string& id, const std::string& rate);
+	std::shared_ptr<Child> child (uint32_t number) {
+		std::lock_guard<std::mutex> guard (lock);
+		auto found = children.find (number);
+		return found == children.end () ? nullptr : found->second;
+	}
+	std::shared_ptr<Child> remove (uint32_t number) {
+		std::lock_guard<std::mutex> guard (lock);
+		auto found = children.find (number);
+		if (found == children.end ()) return nullptr;
+		auto taken = found->second;
+		children.erase (found);
+		return taken;
+	}
+};
+
+static std::mutex pages_lock;
+static std::set<std::shared_ptr<Page>> pages;
+
+bool Page::give (const void* data, size_t size) {
+	auto* at = static_cast<const char*> (data);
+	while (size) {
+		int done = send (socket, at, static_cast<int> (std::min<size_t> (size, 1u << 20)), 0);
+		if (done <= 0) return false;
+		at += done;
+		size -= static_cast<size_t> (done);
+	}
+	return true;
+}
+bool Page::take (void* data, size_t size) {
+	auto* at = static_cast<char*> (data);
+	while (size) {
+		int done = recv (socket, at, static_cast<int> (std::min<size_t> (size, 1u << 20)), 0);
+		if (done <= 0) return false;
+		at += done;
+		size -= static_cast<size_t> (done);
+	}
+	return true;
+}
+
+void Page::frame (int kind, const void* data, size_t size) {
+	unsigned char head[10] {static_cast<unsigned char> (0x80 | kind)};
+	size_t length = 2;
+	if (size < 126) head[1] = static_cast<unsigned char> (size);
+	else {
+		int bytes = size < 65536 ? 2 : 8;
+		head[1] = bytes == 2 ? 126 : 127;
+		for (int i = 0; i < bytes; i++) head[2 + i] = static_cast<unsigned char> (static_cast<uint64_t> (size) >> (8 * (bytes - 1 - i)));
+		length += static_cast<size_t> (bytes);
+	}
+	std::lock_guard<std::mutex> guard (sending);
+	if (!give (head, length) || !give (data, size)) end ();
+}
+
+int Page::receive (Bytes& data) {
+	data.clear ();
+	int kind = 0;
+	for (;;) {
+		unsigned char head[2], more[8], mask[4];
+		if (!take (head, 2) || !(head[1] & 0x80) || (head[0] & 0x70)) return 0;
+		int code = head[0] & 15;
+		uint64_t size = head[1] & 127;
+		if (size > 125) {
+			int bytes = size == 126 ? 2 : 8;
+			if (!take (more, static_cast<size_t> (bytes))) return 0;
+			size = 0;
+			for (int i = 0; i < bytes; i++) size = size << 8 | more[i];
+		}
+		if (size > (paired ? MAX_MESSAGE : 1024) - data.size () || !take (mask, 4)) return 0;
+		size_t from = data.size ();
+		data.resize (from + static_cast<size_t> (size));
+		if (size && !take (&data[from], static_cast<size_t> (size))) return 0;
+		for (size_t i = 0; i < size; i++) data[from + i] ^= mask[i & 3];
+		if (code >= 8) {
+			if (code == 8) return 0;
+			if (code == 9) frame (10, data.data () + from, static_cast<size_t> (size));
+			data.resize (from);
+			continue;
+		}
+		// The first part names the kind, the others say 0.
+		if ((code == 0) != (kind != 0) || code > 2) return 0;
+		if (code) kind = code;
+		if (head[0] & 0x80) return kind;
+	}
+}
+
+static std::string header (const std::string& request, const std::string& name) {
+	std::string lower = request;
+	std::transform (lower.begin (), lower.end (), lower.begin (), [] (unsigned char c) { return static_cast<char> (tolower (c)); });
+	auto at = lower.find ("\r\n" + name + ":");
+	// Two of the same header could be read in two ways.
+	if (at == std::string::npos || lower.find ("\r\n" + name + ":", at + 1) != std::string::npos) return "";
+	at += name.size () + 3;
+	auto end = request.find ("\r\n", at);
+	at = request.find_first_not_of (" \t", at);
+	auto value = at < end ? request.substr (at, end - at) : "";
+	return value.substr (0, value.find_last_not_of (" \t") + 1);
+}
+
+static bool allowed (const std::string& origin) {
+	if (std::find (ADDRESSES.begin (), ADDRESSES.end (), origin) != ADDRESSES.end ()) return true;
+	for (std::string local : {"http://localhost", "http://127.0.0.1"}) {
+		if (origin == local) return true;
+		if (origin.compare (0, local.size () + 1, local + ":")) continue;
+		auto port = origin.substr (local.size () + 1);
+		if (!port.empty () && port.size () <= 5 && port.find_first_not_of ("0123456789") == std::string::npos) return true;
+	}
+	return false;
+}
+
+bool Page::greet () {
+	std::string request;
+	while (request.size () < 8192 && request.find ("\r\n\r\n") == std::string::npos) {
+		char c;
+		if (!take (&c, 1)) return false;
+		request += c;
+	}
+	origin = header (request, "origin");
+	auto key = header (request, "sec-websocket-key");
+	bool upgrade = _stricmp (header (request, "upgrade").c_str (), "websocket") == 0;
+	bool right = request.compare (0, 6, "GET / ") == 0 && header (request, "host") == "127.0.0.1:" + std::to_string (PORT) && allowed (origin);
+	if (!right || !upgrade || key.empty ()) {
+		std::string no = "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+		give (no.data (), no.size ());
+		return false;
+	}
+	auto accept = base64 (hash (BCRYPT_SHA1_ALGORITHM, 20, key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"));
+	std::string yes = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n";
+	return give (yes.data (), yes.size ());
+}
+
+void Page::run () {
+	int on = 1;
+	DWORD patience = 5000, forever = 0;
+	setsockopt (socket, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<char*> (&on), sizeof on);
+	setsockopt (socket, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char*> (&patience), sizeof patience);
+	if (greet ()) {
+		setsockopt (socket, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char*> (&forever), sizeof forever);
+		Bytes data;
+		for (int kind; (kind = receive (data)) != 0;) {
+			if (kind == 1) { request (std::string (data.begin (), data.end ())); continue; }
+			Head head;
+			if (!paired || data.size () < sizeof head) break;
+			memcpy (&head, data.data (), sizeof head);
+			auto to = child (head.plugin);
+			if (!to) text (failure (std::to_string (head.re), "This plugin is not open"));
+			else if (!to->send (Pipe::BINARY, data)) text (failure (std::to_string (head.re), "The plugin is busy"));
+		}
+	}
+	pairing.leave (this);
+	std::map<uint32_t, std::shared_ptr<Child>> left;
+	{ std::lock_guard<std::mutex> guard (lock); left.swap (children); }
+	for (auto& c : left) c.second->stop ();
+	shutdown (socket, SD_BOTH);
+}
+
+void Page::open (const std::string& re, const std::string& id, const std::string& rate_text) {
+	Found found;
+	char* end;
+	double rate = strtod (rate_text.c_str (), &end);
+	if (*end || !(rate >= 8000 && rate <= 192000)) return text (failure (re, "This sample rate is not supported"));
+	if (!scanner->find (id, found)) return text (failure (re, "This plugin is not on this computer"));
+	if (plugins () >= 64) return text (failure (re, "Too many plugins are open"));
+
+	uint32_t number = ++last_plugin;
+	std::wstring arguments = L"plugin " + std::to_wstring (number) + L" " + widen (re) + L" " + widen (id) + L" " + std::to_wstring (rate) + L" \"" + found.path + L"\"";
+	// The process may answer before this function returns, so it has to find itself in the list.
+	std::weak_ptr<Page> weak;
+	{
+		std::lock_guard<std::mutex> guard (pages_lock);
+		for (auto& p : pages) if (p.get () == this) weak = p;
+	}
+	std::lock_guard<std::mutex> guard (lock);
+	auto child = Child::start (arguments,
+		[weak, number] (Pipe::Type type, const Bytes& data) {
+			auto page = weak.lock ();
+			if (!page) return;
+			if (type == Pipe::REFUSED) { if (auto c = page->remove (number)) c->stop (); }
+			else if (auto c = page->child (number)) c->opened = true;
+			page->frame (type == Pipe::BINARY ? 2 : 1, data.data (), data.size ());
+			if (type == Pipe::REFUSED) changed ();
+		},
+		[weak, number, re] {
+			auto page = weak.lock ();
+			auto c = page ? page->remove (number) : nullptr;
+			if (!c) return;
+			page->text (c->opened ? "{\"event\":\"gone\",\"plugin\":" + std::to_string (number) + "}" : failure (re, "The plugin crashed while it opened"));
+			changed ();
+		});
+	if (!child) return text (failure (re, "Windows could not start the plugin"));
+	children[number] = child;
+}
+
+void Page::request (const std::string& message) {
+	std::stringstream stream (message);
+	std::string re, word, first, second;
+	stream >> re >> word >> first >> second;
+	if (re.empty () || re.size () > 9 || re.find_first_not_of ("0123456789") != std::string::npos) return end ();
+	auto ok = "{\"re\":" + re;
+
+	if (word == "hello") {
+		if (pairing.knows (first, origin)) paired = true;
+		text (ok + ",\"version\":1,\"notes\":true,\"paired\":" + (paired ? "true}" : "false}"));
+	} else if (word == "pair") {
+		text (pairing.ask (this) ? ok + "}" : failure (re, "Too many wrong codes. Try again in a minute"));
+	} else if (word == "code") {
+		auto key = pairing.answer (this, first, origin);
+		if (!key.empty ()) paired = true;
+		text (key.empty () ? failure (re, "That code is not right") : ok + ",\"key\":\"" + key + "\"}");
+	} else if (!paired) {
+		text (failure (re, "This page is not paired"));
+	} else if (word == "list") {
+		text (ok + scanner->list ());
+	} else if (word == "scan") {
+		scanner->scan (true);
+		text (ok + "}");
+	} else if (word == "open") {
+		open (re, first, second);
+	} else if (word == "close") {
+		auto c = remove (strtoul (first.c_str (), nullptr, 10));
+		if (c) c->stop ();
+		text (c ? ok + "}" : failure (re, "This plugin is not open"));
+	} else if (word == "show" || word == "hide" || word == "state" || word == "reset") {
+		auto c = child (strtoul (first.c_str (), nullptr, 10));
+		auto pass = re + " " + word;
+		if (!c) text (failure (re, "This plugin is not open"));
+		else if (!c->send (Pipe::TEXT, Bytes (pass.begin (), pass.end ()))) text (failure (re, "The plugin is busy"));
+	} else {
+		text (failure (re, "Unknown request"));
+	}
+	changed ();
+}
+
+// ---- All pages
+
+bool start_server (Scanner& the_scanner, const std::wstring& folder, std::function<void ()> on_change) {
+	scanner = &the_scanner;
+	changed = std::move (on_change);
+	pairing.start (folder);
+	WSADATA data;
+	if (WSAStartup (MAKEWORD (2, 2), &data)) return false;
+	SOCKET door = socket (AF_INET, SOCK_STREAM, 0);
+	sockaddr_in address {};
+	address.sin_family = AF_INET;
+	address.sin_port = htons (PORT);
+	address.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
+	int only = 1;
+	setsockopt (door, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<char*> (&only), sizeof only);
+	if (bind (door, reinterpret_cast<sockaddr*> (&address), sizeof address) || listen (door, 8)) return false;
+	std::thread ([door] {
+		for (;;) {
+			SOCKET next = accept (door, nullptr, nullptr);
+			if (next == INVALID_SOCKET) { Sleep (100); continue; }
+			auto page = std::make_shared<Page> (next);
+			{
+				std::lock_guard<std::mutex> guard (pages_lock);
+				if (pages.size () >= 16) { closesocket (next); continue; }
+				pages.insert (page);
+			}
+			std::thread ([page, next] {
+				page->run ();
+				{ std::lock_guard<std::mutex> guard (pages_lock); pages.erase (page); }
+				closesocket (next);
+				changed ();
+			}).detach ();
+		}
+	}).detach ();
+	return true;
+}
+
+Status status () {
+	Status now {0, 0, scanner->busy (), pairing.shown ()};
+	std::lock_guard<std::mutex> guard (pages_lock);
+	for (auto& p : pages) if (p->paired) { now.pages++; now.plugins += p->plugins (); }
+	return now;
+}
+
+void forget_pages () {
+	pairing.forget ();
+	std::lock_guard<std::mutex> guard (pages_lock);
+	for (auto& p : pages) p->end ();
+}
+
+void tell_pages (const std::string& text) {
+	std::vector<std::shared_ptr<Page>> all;
+	{ std::lock_guard<std::mutex> guard (pages_lock); all.assign (pages.begin (), pages.end ()); }
+	for (auto& p : all) if (p->paired) p->text (text);
+}

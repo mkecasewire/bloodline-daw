@@ -1,7 +1,8 @@
 // Recording without a browser: its parts, then the page and the audio thread together on a fake AudioContext.
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { beforeEach, test } from 'node:test'
-import { createRecorder, explain, findDelay, Take, testSound } from './recorder.js'
+import { createRecorder, explain, findDelay, findTakes, startTake, Take, testSound } from './recorder.js'
 
 const RATE = 48000
 const BLOCK = 128
@@ -290,7 +291,7 @@ beforeEach(() => {
     audioWorklet: { addModule: async () => {} },
     createMediaStreamSource: () => new FakeNode(),
   })
-  Object.defineProperty(context, 'currentTime', { get: () => context.frame / RATE })
+  Object.defineProperty(context, 'currentTime', { get: () => context.frame / context.sampleRate })
   problems = []
   levels = []
   recorder = createRecorder({
@@ -419,6 +420,19 @@ test('the input is heard in the speakers only when asked', async () => {
   assert.equal(monitored(), 0)
 })
 
+test('the input goes where it is listened to, and is recorded bit for bit all the same', async () => {
+  const heard = []
+  recorder = createRecorder({ context, onLevel() {}, onProblem() {}, listen: (node) => heard.push(node) })
+  await recorder.open()
+  recorder.monitor(true)
+  assert.equal(heard.length, 1)
+  assert.deepEqual([heard[0].gain.value, heard[0].targets.size], [1, 0])
+  const sung = Float32Array.from({ length: BLOCK * 40 }, (_, i) => Math.sin(i * 12.9898) / 3)
+  recorder.start(0)
+  render(sung.length, (at, count) => [sung.subarray(at, at + count)])
+  assert.deepEqual((await recorder.stop()).channels[0], sung)
+})
+
 test('closing the input takes everything apart', async () => {
   await recorder.open('', 2)
   recorder.close()
@@ -508,7 +522,7 @@ test('a silence that may be intended is reported as such', async () => {
   render(BLOCK * 400)
   await recorder.stop()
   assert.equal(problems.length, 1)
-  assert.match(problems[0][0], /completely silent for about 0.2 seconds 1.1 seconds into .* If that was not you/)
+  assert.match(problems[0][0], /completely silent for about 0.2 seconds, 1.1 seconds into .* If that was not you/)
 })
 
 for (const [name, event, text] of [
@@ -673,4 +687,136 @@ test('lists the inputs, with a number where the browser hides the name', async (
     { id: 'a', label: 'Microphone' },
     { id: '', label: 'Input 2' },
   ])
+})
+
+// --- A take of the song, with the real engine on the same audio thread
+
+const RecorderProcessor = Processor
+await import('./worklet.js')
+const Player = Processor
+Processor = RecorderProcessor
+const wasm = await readFile(new URL('../dist/engine.wasm', import.meta.url))
+
+// 137 beats per minute with the metronome on, so that every beat clicks, and nothing else.
+const CLICKS = Float64Array.from([2, 137, 4, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0])
+const FROM = 60 / 137
+
+/** The engine as the page sees it: `count` for a take, and `block()` for the next frames of its output. */
+function engine(rate, words = CLICKS) {
+  globalThis.sampleRate = rate
+  let answer
+  globalThis.nextPort = { postMessage: (message) => message.type === 'count' && answer(message) }
+  const player = new Player({ processorOptions: { wasm } })
+  const send = (data) => player.port.onmessage({ data })
+  send({ type: 'plan', words })
+  return {
+    send,
+    count: () => new Promise((resolve) => {
+      answer = resolve
+      send({ type: 'count', at: FROM, beats: 2, seq: 1 })
+    }),
+    block() {
+      const out = [new Float32Array(BLOCK), new Float32Array(BLOCK)]
+      player.process([], [out])
+      return out[0]
+    },
+  }
+}
+
+for (const [rate, delay] of [[44100, 1234], [48000, 3001]]) {
+  test(`clicks fed back in land on their beat to the frame, at ${rate} Hz and ${delay} frames late`, async (t) => {
+    t.after(() => (globalThis.sampleRate = RATE))
+    context.sampleRate = rate
+    const song = engine(rate)
+    recorder = createRecorder({ context, onLevel() {}, onProblem: (...problem) => problems.push(problem) })
+    await recorder.open('', 1)
+    const played = []
+    // Everything the engine plays comes back `delay` frames later.
+    const loop = () => {
+      globalThis.currentFrame = context.frame
+      played.push(...song.block())
+      return [Float32Array.from({ length: BLOCK }, (_, i) => played[context.frame + i - delay] ?? 0)]
+    }
+    render(BLOCK * 7, loop)
+    const take = startTake(recorder, rate, song.count, () => delay / rate)
+    render(rate * 3, loop)
+    await take.started
+    // Unplugging ends the recording but keeps it.
+    track.onended()
+    assert.equal(problems[0][1], true)
+    const { channels, offset } = await take.stop()
+
+    const alone = engine(rate)
+    alone.send({ type: 'play', at: FROM, seq: 1 })
+    const want = Array.from({ length: Math.floor(rate / BLOCK) }, () => [...alone.block()]).flat()
+    const first = Math.round(offset * rate)
+    assert.ok(Math.abs(offset * rate - first) < 1e-6)
+    // Compared only where both click: playing from a stop fades in, a counted start does not.
+    const onsets = (sound) => sound.flatMap((x, i) => (x && !sound.slice(Math.max(0, i - 500), i).some(Boolean) ? [i] : []))
+    const beat = (60 / 137) * rate
+    const got = onsets([...channels[0].subarray(first, first + want.length)])
+    assert.ok(got.length >= 2)
+    got.forEach((at, n) => assert.ok(at - 1 === Math.round(n * beat), `click ${n} is at ${at}`))
+    assert.deepEqual(got, onsets(want))
+  })
+}
+
+test('a song that does not start is no take', async () => {
+  await recorder.open()
+  const take = startTake(recorder, RATE, async () => ({ frame: -1, latency: 0 }), () => 0)
+  await assert.rejects(take.started, /could not start/)
+  render(BLOCK)
+  assert.equal((await take.stop()).offset, Infinity)
+})
+
+test('twenty rounds of a loop lie a whole number of frames apart, and pieces hold the same sound', async (t) => {
+  const rate = 44100
+  t.after(() => (globalThis.sampleRate = RATE))
+  context.sampleRate = rate
+  // A loop of one beat, which is 19313.87 frames, begins at beat 1. The loop of the engine has whole frames.
+  const loop = { start: FROM, end: 2 * FROM }
+  const words = CLICKS.slice()
+  words.set([1, loop.start, loop.end], 4)
+  const song = engine(rate, words)
+  recorder = createRecorder({ context, onLevel() {}, onProblem: (...problem) => problems.push(problem) })
+  await recorder.open('', 1)
+  const back = () => {
+    globalThis.currentFrame = context.frame
+    return [song.block()]
+  }
+  const infos = []
+  const pieces = []
+  const keep = { begin: (info) => infos.push(info), piece: (at, channels) => pieces.push([at, channels[0]]) }
+  const take = startTake(recorder, rate, song.count, () => 0, { loop, keep })
+  render(rate * 9.6, back)
+  await take.started
+  const { channels, offset, pass, takes, take: heard } = await take.stop()
+  // 9.6 s less the count-in of two beats: 19 whole rounds and most of the next, which silence fills up.
+  assert.deepEqual([takes, heard], [20, 18])
+  const first = Math.round(offset * rate)
+  const step = Math.round(pass * rate)
+  assert.ok(Math.abs(pass * rate - step) < 1e-6 && Math.abs(channels[0].length - first - 20 * step) <= 1)
+  const click = channels[0].findIndex((x, i) => i >= first && x) - first
+  for (let n = 0; n < 20; n++) {
+    const at = first + n * step
+    assert.equal(channels[0].subarray(at, at + step).findIndex(Boolean), click, `round ${n}`)
+  }
+  assert.equal(infos.length, 1)
+  assert.equal(pieces.length, 2)
+  for (const [at, sound] of pieces) assertSame(sound, channels[0].subarray(at - infos[0].played + first, at - infos[0].played + first + sound.length))
+})
+
+test('takes are counted by whole rounds and what is worth keeping after them', () => {
+  const loop = { start: 1, end: 3 }
+  const find = (seconds) => {
+    const { offset, pass, takes, take, end } = findTakes({ from: 1000, end: 1500 + seconds * 1000, played: 1500, loop, rate: 1000 })
+    return [offset, pass, takes, take, end]
+  }
+  assert.deepEqual(find(1.9), [0.5, 0, 1, 0, 3400])
+  // A stop just after the turn is not a take of its own.
+  assert.deepEqual(find(2.2), [0.5, 0, 1, 0, 3500])
+  assert.deepEqual(find(2.5), [0.5, 2, 2, 0, 5500])
+  assert.deepEqual(find(4), [0.5, 2, 2, 1, 5500])
+  // Of more than a clip can have, the last ones stay.
+  assert.deepEqual(find(2000), [2.5, 2, 999, 998, 2001500])
 })

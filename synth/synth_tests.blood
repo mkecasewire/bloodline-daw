@@ -3,12 +3,17 @@ namespace synth;
 /// A recording for the sampler: a second of a 110 Hz sine.
 priv fn tape() -> Vec<f32> { sine(110.0, 48_000.0, 48_000, 0.9) }
 
-/// The pitched instruments can make a sine at concert pitch. The kit has its own pad tests.
+/// Pitched instruments with an adjustable release.
 priv const PITCHED: [u32; 4] = [SYNTH, SAMPLER, FM, WAVETABLE]
 
 /// The synth with its oscillator, the sampler with a loop
 /// over whole cycles of `tape`, whose root is key 45.
 priv fn pure(kind: u32) -> Instrument {
+    if kind == ORGAN || kind == PIANO {
+        let i = make(kind, 48_000.0)
+        if kind == PIANO { set_all(mut i, [(0, 0.0), (1, 0.0)]) }
+        return i
+    }
     if kind == WAVETABLE {
         let i = make(kind, 48_000.0)
         set_all(mut i, [
@@ -16,6 +21,11 @@ priv fn pure(kind: u32) -> Instrument {
             (catalog.WT_RESONANCE, 0.0), (catalog.WT_ATTACK, 0.001), (catalog.WT_SUSTAIN, 1.0),
             (catalog.WT_VELOCITY, 0.0), (catalog.WT_LEVEL, 1.0),
         ])
+        return i
+    }
+    if kind == SAMPLED {
+        let i = make(kind, 48_000.0)
+        set_all(mut i, [(SAMPLED_VELOCITY, 0.0), (SAMPLED_LEVEL, 1.0)])
         return i
     }
     if kind == SYNTH { return plain(3.0, 48_000.0) }
@@ -29,7 +39,10 @@ priv fn pure(kind: u32) -> Instrument {
     }
     if kind == DRUMS {
         let i = make(DRUMS, 48_000.0)
-        for pad in 0..16u32 { assert i.set(pad * PAD_PARAMS, PAD_SAMPLE.to_f64()) }
+        // A plain recording in the middle on every pad, whatever the starting kit is.
+        for pad in 0..16u32 {
+            for (control, value) in [(0u32, PAD_SAMPLE.to_f64()), (1, 0.0), (4, 0.3), (5, 0.0), (6, 0.7)] { assert i.set(pad * PAD_PARAMS + control, value) }
+        }
         return i
     }
     let i = make(SAMPLER, 48_000.0)
@@ -45,6 +58,9 @@ priv fn release_of(kind: u32) -> u32 {
     if kind == FM { FM_RELEASE } else if kind == SYNTH { SYNTH_RELEASE } else { SAMPLER_RELEASE }
 }
 priv fn level_of(kind: u32) -> u32 {
+    if kind == ORGAN { return catalog.ORGAN_LEVEL }
+    if kind == SAMPLED { return SAMPLED_LEVEL }
+    if kind == PIANO { return catalog.PIANO_LEVEL }
     if kind == WAVETABLE { return catalog.WT_LEVEL }
     if kind == DRUMS { 6 } else if kind == FM { FM_LEVEL } else if kind == SYNTH { SYNTH_LEVEL } else { SAMPLER_LEVEL }
 }
@@ -100,8 +116,8 @@ test "parameter lists keep their order and accept their own defaults" {
 test "set refuses bad values and changes nothing" {
     let sample = tape()
     for kind in KINDS {
-        let i = make(kind, 48_000.0)
-        let same = make(kind, 48_000.0)
+        let i = if kind == DRUMS { pure(kind) } else { make(kind, 48_000.0) }
+        let same = if kind == DRUMS { pure(kind) } else { make(kind, 48_000.0) }
         assert i.note_on(50, 0.7)
         assert same.note_on(50, 0.7)
         for k in 0..param_count(kind) {
@@ -212,7 +228,7 @@ test "output stays finite and bounded whatever the parameters" (seed: u64) {
 test "no note hangs after random events" (seed: u64) {
     let sample = tape()
     for kind in KINDS {
-        let i = make(kind, 48_000.0)
+        let i = if kind == DRUMS { pure(kind) } else { make(kind, 48_000.0) }
         if kind == SAMPLER { assert i.set(SAMPLER_LOOP, 1.0) }
         let state = seed + 1
         let one_by_one = seed % 2 == 0
@@ -526,4 +542,26 @@ test "catalog instrument limits and defaults agree with what the instrument acce
         assert a.any({ x => x != 0.0 })
     }
     for kind in catalog.EFFECTS { assert Instrument.new(kind, 48000.0) is .None }
+}
+
+test "project keyboard presets play the original registrations in stereo" {
+    for kind in [ORGAN, PIANO] {
+        let keyboard: organ.Kind = if kind == ORGAN { .Organ } else { .Piano }
+        for index in 0..catalog.preset_count(kind) {
+            let .Some(patch) = catalog.preset(kind, index) else { assert false; return }
+            let i = make(kind, 48_000.0)
+            for k in 0..patch.values.len() { assert i.set(k.to_u32(), patch.values[k]) }
+            let .Some(original) = organ.Instrument.new(keyboard, 48_000.0) else { assert false; return }
+            let slot = if kind == ORGAN { index } else { index + 4 }
+            assert original.load_preset(slot)
+            assert i.note_on(57, 0.9) && original.note_on(57, 0.9)
+            let l = [0.0f32; 1024]
+            let r = [0.0f32; 1024]
+            let a = [0.0f32; 1024]
+            let b = [0.0f32; 1024]
+            assert i.render(mut l, mut r, [], [])
+            assert original.render(mut a, mut b, [], [])
+            assert l == a && r == b && peak(l) > 0.05
+        }
+    }
 }

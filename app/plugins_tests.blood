@@ -1,0 +1,76 @@
+/// Drives the plugin list and a plugin's settings with real events.
+namespace app;
+
+priv const FOUND: str = "[{\"id\":\"AB12\",\"name\":\"Pro-Q 3\",\"vendor\":\"FabFilter\",\"instrument\":false},{\"id\":\"AB13\",\"name\":\"Diva\",\"vendor\":\"u-he\",\"instrument\":true},{\"id\":\"AB14\",\"name\":\"Compressor\",\"vendor\":\"Other\",\"instrument\":false}]"
+
+test "a plugin is found by its name, added after the chosen effect and opened" {
+    let r = effects_rig()
+    add_named(mut r, "Equaliser")
+    r.click_on(0, "+ Add")
+    r.click_on(0, "VST3 plugin…")
+    assert r.m.menu is .Plugins && r.m.effects[r.m.effects.len() - 1].0 == 44
+    assert r.m.set_companion(4, 3, "") && r.m.set_plugins(std.bytes.of_str(FOUND))
+    // Instruments are left out, and the rest is in order of name.
+    r.redraw()
+    assert r.controls("Diva, u-he").is_empty() && r.controls("Compressor, Other").len() == 1
+    assert [x.name.clone() for x in r.m.vst.known] == ["Compressor", "Diva", "Pro-Q 3"]
+    r.m.vst.filter.set("fab q")
+    r.redraw()
+    assert r.controls("Compressor, Other").is_empty()
+    r.click_on(0, "Pro-Q 3, FabFilter")
+    assert r.m.menu is .None && kinds(r) == [catalog.EQUALISER, session.PLUGIN]
+    let id = edited(r)
+    assert r.m.effects[r.m.effects.len() - 1] == (48, id.to_f64())
+    r.m.vst.status.insert(id, 2)
+    r.redraw()
+    r.click_on(0, "Open its window")
+    assert r.m.effects[r.m.effects.len() - 1] == (48, id.to_f64())
+    r.key(CTRL, 122.0)
+    assert kinds(r) == [catalog.EQUALISER]
+}
+
+test "a long list of plugins has pages, and the main track takes one too" {
+    let r = effects_rig()
+    let json = "[{\"id\":\"0\",\"name\":\"Plugin 10\",\"vendor\":\"\",\"instrument\":false}"
+    for i in 11..36 { json = "${json},{\"id\":\"$i\",\"name\":\"Plugin $i\",\"vendor\":\"\",\"instrument\":false}" }
+    assert r.m.set_plugins(std.bytes.of_str("$json]")) && !r.m.set_plugins([1u8, 2])
+    r.click_on(0, "+ Add")
+    r.click_on(0, "VST3 plugin…")
+    r.click_on(0, "More")
+    r.click_on(0, "More")
+    assert r.controls("Plugin 29").is_empty() && r.controls("Plugin 35").len() == 1
+    r.click_on(0, "Cancel")
+    r.m.target_effects(0)
+    r.redraw()
+    r.click_on(0, "+ Add")
+    r.click_on(0, "VST3 plugin…")
+    r.click_on(0, "Plugin 12")
+    assert r.m.song.project().main_effects.len() == 1
+}
+
+test "a VST3 instrument is chosen for a track, shown and removed" {
+    let r = effects_rig()
+    let track = if r.m.dock is .Some(d) { d.track } else { 0 }
+    r.press_button("Instrument")
+    r.redraw()
+    r.click_on(0, "VST3 instrument…")
+    assert r.m.set_companion(4, 3, "") && r.m.set_plugins(std.bytes.of_str(FOUND))
+    r.redraw()
+    assert r.controls("Pro-Q 3, FabFilter").is_empty()
+    r.click_on(0, "Diva, u-he")
+    assert r.m.song.track(track) is .Some(t) && t.instrument is .Some(d) && d.kind == session.PLUGIN
+    let id = edited(r)
+    assert r.m.menu is .None && r.m.effects[r.m.effects.len() - 1] == (48, id.to_f64())
+    // It is played by hand as the built-in ones are, once the companion runs it.
+    r.m.use_keys(true)
+    r.redraw()
+    assert r.m.live_track() == track && !r.m.plugin_runs(id)
+    r.m.vst.status.insert(id, 2)
+    r.redraw()
+    assert r.m.plugin_runs(id)
+    r.m.use_keys(false)
+    r.redraw()
+    r.click_on(0, "Open its window")
+    r.click_on(0, "Remove instrument")
+    assert r.m.song.track(track) is .Some(t) && t.instrument.is_none()
+}

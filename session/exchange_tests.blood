@@ -1,0 +1,185 @@
+/// Tests for tracks sent as a file.
+namespace session
+
+// Two samples (one in a drum slot), notes, a group in a group, an effect and two returns. Its ids clash with `fixture`.
+// The list is: 3 4 1<4 5<4 2<5 6 7, where 6 and 7 are returns.
+priv fn sender() -> Session {
+    let s = nested()
+    let other = s.add_return("Echo") ?? 0
+    s.set_name("Theirs")
+    s.set_sample_bpm(1, 98.0)
+    let hit = s.begin_sample("kick", 8000.0, 1, 4000) ?? 0
+    s.feed_sample(hit, Vec.filled<f32>(4000, -0.25), [])
+    let a = s.add_clip(1, 1, 2.0) ?? 0
+    s.trim_end(a, 6.0)
+    s.set_fade_in(a, 0.5)
+    s.add_note_clip(2, "Beat", 4.0, 8.0, scale())
+    let drums = s.set_instrument(2, catalog.DRUMS) ?? 0
+    s.set_device_sample(drums, 1, hit)
+    s.add_effect(5, catalog.DELAY, 0)
+    s.set_send(2, 6, 0.5)
+    s.set_send(2, other, 0.25)
+    s.set_track_solo(2, true)
+    s
+}
+
+// A track's place in the list from row `from` on.
+priv fn row_text(p: Project, id: u32, from: u64) -> str {
+    if track_index(p, id) is .Some(i) && i >= from { "${i - from}" } else { "-" }
+}
+
+priv fn source_text(s: Session, id: u32) -> str {
+    if s.sample(id) is .Some(x) { return "${x.name} ${x.bpm} ${x.frames}" }
+    if list_index(s.lists, id) is .Some(k) { "${s.lists[k].notes.len()} notes" } else { "?" }
+}
+
+// What a project holds apart from its ids, for comparing one with its copy.
+priv fn shape(s: Session, from: u64) -> str {
+    let p = s.project()
+    let out = ""
+    for t in p.tracks.view_of()[from..] {
+        out.push("${t.name} ${t.kind} ${t.gain} in ${row_text(p, t.group, from)}")
+        for x in t.sends { out.push(" send ${row_text(p, x.to, from)} ${x.gain}") }
+        for d in track_devices(t) {
+            out.push(" device ${d.kind}")
+            for id in d.samples { if id != 0 { out.push(" ${source_text(s, id)}") } }
+        }
+        for c in p.clips {
+            if c.track == t.id { out.push(" clip ${c.start} ${c.offset} ${c.dur} ${c.fade_in} ${c.tempo} ${source_text(s, c.sample)}") }
+        }
+        out.push("\n")
+    }
+    out
+}
+
+priv fn refusal(mut s: Session, file: [u8], samples: [(u32, u32)]) -> str {
+    let before = s.save()
+    let rev = s.revision()
+    let reason = try { s.add_tracks(file, samples)?; "" } catch { LoadError { reason } => reason.clone() }
+    if !reason.is_empty() { assert s.save() == before && s.revision() == rev }
+    reason
+}
+
+test "tracks go to another song and back as new tracks with new ids" {
+    let a = sender()
+    // The outer group brings all its members. The echo stays behind, and so does the send to it.
+    let file = a.export_tracks([4, 6]) ?? ""
+    let b = fixture()
+    let clip = put_clip(mut b, 1, 0.0, 2.0)
+    b.set_bpm(90.0)
+    b.set_beats_per_bar(3)
+    let before = b.project().to_owned()
+
+    let seen = b.preview_tracks(std.bytes.of_str(file), [1])?
+    assert seen.tracks == ["Outer", "A", "Inner", "B", "Room"] && seen.clips == 2 && seen.length == 12.0
+    assert seen.missing == ["kick"] && seen.too_many.is_empty()
+    assert seen.other_bpm == .Some(60.0) && seen.other_beats_per_bar == .Some(4)
+    assert b.project() == before
+
+    // Sample 1 is the same recording in both songs. The other arrives under a new id.
+    let hit = b.begin_sample("kick", 8000.0, 1, 4000) ?? 0
+    b.feed_sample(hit, Vec.filled<f32>(4000, -0.25), [])
+    let ids = b.add_tracks(std.bytes.of_str(file), [(1, 1), (2, hit)])?
+    assert ids.len() == 5 && b.project().tracks.len() == 8 && b.samples().len() == 2
+    assert [t.clone() for t in b.project().tracks.view_of()[0..3]] == before.tracks
+    assert b.clip(clip) == before.clips.get_view(0)
+    for t in b.project().tracks { assert !t.solo }
+    // The drum sample keeps no tempo, and the sender's sends end at the room.
+    let sent = Session.new()
+    sent.load(std.bytes.of_str(file))?
+    assert shape(b, 3) == std.text.replace(shape(sent, 0), "tone 98.0", "tone 0.0")
+    assert b.project().tracks[6].sends.len() == 1 && !shape(b, 3).contains("?")
+    // Saving checks every rule, above all that no id is used twice.
+    let again = Session.new()
+    again.load(std.bytes.of_str(b.save()))?
+
+    // A second time makes a second copy, and each addition is one step.
+    assert (b.add_tracks(std.bytes.of_str(file), [(1, 1), (2, hit)])?).len() == 5
+    assert shape(b, 3).starts_with(shape(again, 3)) && b.samples().len() == 2
+    again.load(std.bytes.of_str(b.save()))?
+    assert b.undo() && b.undo() && b.project() == before
+    assert b.redo() && b.project().tracks.len() == 8
+
+    // And back again.
+    let back = b.export_tracks(ids) ?? ""
+    let n = a.project().tracks.len()
+    a.add_tracks(std.bytes.of_str(back), [(1, 1), (hit, 2)])?
+    assert std.text.replace(shape(a, n), "tone 98.0", "tone 0.0") == shape(b, 3)
+}
+
+test "a member brings its groups and nothing beside them" {
+    let a = sender()
+    let sent = Session.new()
+    sent.load(std.bytes.of_str(a.export_tracks([2, 2]) ?? ""))?
+    assert tree(sent) == "4 5<4 2<5"
+    assert sent.project().tracks[2].sends.is_empty() && sent.samples().len() == 1
+    assert a.export_tracks([]) == .None && a.export_tracks([99]) == .None
+}
+
+test "a recording without audio keeps its clips and its name" {
+    let file = std.bytes.of_str(sender().export_tracks([1]) ?? "")
+    let b = Session.new()
+    assert b.preview_tracks(file, [])?.missing == ["tone"]
+    b.add_tracks(file, [])?
+    let c = b.project().clips[0].clone()
+    assert b.sample(c.sample) is .Some(x) && x.name == "tone" && x.bpm == 98.0
+    // Its waveform came along.
+    let peaks = [Peak { min: 0.0, max: 0.0 }]
+    assert b.peaks(c.sample, 0.0, 1.0, mut peaks) && peaks[0].max > 0.4
+    let again = Session.new()
+    again.load(std.bytes.of_str(b.save()))?
+}
+
+test "damaged, hostile and unfitting files change nothing" {
+    let a = sender()
+    let file = a.export_tracks([4, 6]) ?? ""
+    let b = fixture()
+    let hit = b.begin_sample("kick", 8000.0, 1, 4000) ?? 0
+    for (from, to) in [
+        ("\"version\":17", "\"version\":115"), ("\"pan\":0.0", "\"pan\":7.0"), ("\"group\":4", "\"group\":44"),
+        ("\"to\":6", "\"to\":5"), ("\"to\":6", "\"to\":77"), ("\"frames\":4000", "\"frames\":4000000000"), ("\"tracks\":[", "\"tracks\":[["),
+    ] {
+        let bad = std.text.replace(file, from, to)
+        assert bad != file
+        assert refusal(mut b, std.bytes.of_str(bad), [(1, 1)]) != ""
+        assert try { b.preview_tracks(std.bytes.of_str(bad), [])?; false } catch { LoadError { .. } => true }
+    }
+    for n in 0..file.len() / 97 { assert refusal(mut b, std.bytes.of_str(file[0..n * 97]), []) != "" }
+    assert refusal(mut b, std.bytes.of_str(Session.new().save()), []) == "there are no tracks in the file"
+    // Audio of another length, still arriving, or unknown.
+    for pair in [(2u32, 1u32), (2, hit), (2, 99), (1, 0)] {
+        assert refusal(mut b, std.bytes.of_str(file), [pair]) == "the audio does not match the tracks"
+    }
+}
+
+test "the limits are said before and kept after" {
+    let file = std.bytes.of_str(sender().export_tracks([4, 6]) ?? "")
+    let b = fixture()
+    while b.project().tracks.len() < MAX_TRACKS - 5 { b.add_track("more") }
+    assert b.preview_tracks(file, [1])?.too_many.is_empty()
+    b.add_track("one too many")
+    // The recordings: 999 here, of which the file has one, and one of its own.
+    while b.samples().len() < MAX_SAMPLES { b.begin_sample("x", 8000.0, 1, 8) }
+    assert b.preview_tracks(file, [1])?.too_many == ["tracks", "recordings"]
+    assert refusal(mut b, file, [(1, 1)]) == "the song would have too many tracks, recordings"
+
+    let many = Session.new()
+    many.add_track("Notes")
+    let xs = tune([(i.to_f64() / 4.0, 0.25, 60) for i in 0..1000i32])
+    let first = many.add_note_clip(1, "n", 0.0, 250.0, xs) ?? 0
+    // 150 clips that share one list: few notes to store, 150,000 to play.
+    for i in 1..150i32 { many.copy_clips([first], 250.0 * i.to_f64(), 0) }
+    assert many.project().clips.len() == 150
+    let notes = std.bytes.of_str(many.export_tracks([1]) ?? "")
+    assert many.preview_tracks(notes, [])?.too_many == ["notes"]
+    assert refusal(mut many, notes, []) == "the song would have too many notes"
+}
+
+test "an open gesture ends before tracks are added" {
+    let file = std.bytes.of_str(sender().export_tracks([3]) ?? "")
+    let b = fixture()
+    b.begin()
+    b.set_track_gain(1, 0.5)
+    b.add_tracks(file, [])?
+    assert !b.in_gesture() && b.undo() && b.project().tracks.len() == 3 && b.project().tracks[0].gain == 0.5
+}

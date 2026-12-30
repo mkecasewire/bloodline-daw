@@ -1,0 +1,292 @@
+/// Tests for the rows and cells of the clip launcher.
+namespace session
+
+// The session fixture (60 bpm, tracks 1, 2 and 3, sample 1 of 8 s) with rows 4 and 5.
+priv fn grid_fixture() -> Session {
+    let s = fixture()
+    s.add_row("Intro")
+    s.add_row("Verse")
+    s
+}
+
+// Every cell as `row/track:id`, or `row/track:stop`, in order of place.
+priv fn grid(s: Session) -> str {
+    let out = ""
+    for r in s.project().rows {
+        for t in s.project().tracks {
+            let .Some(c) = s.cell(r.id, t.id) else { continue }
+            if !out.is_empty() { out.push(" ") }
+            out.push("${r.id}/${t.id}:")
+            if c.clip is .Some(x) { out.push("${x.id}") } else { out.push("stop") }
+        }
+    }
+    out
+}
+
+test "rows are added, renamed, moved and deleted, one undo step each" {
+    let s = grid_fixture()
+    assert s.add_row("  ").is_none() && !s.rename_row(4, " ") && !s.rename_row(1, "x") && !s.delete_row(1) && !s.reorder_row(9, 0)
+    assert s.set_cell_stop(4, 1) && s.set_cell_stop(5, 1)
+    assert s.rename_row(4, " Break ") && s.reorder_row(4, 99)
+    assert [r.id for r in s.project().rows] == [5, 4] && s.project().rows[1].name == "Break"
+    assert s.delete_row(4) && grid(s) == "5/1:stop"
+    assert s.undo() && grid(s) == "5/1:stop 4/1:stop"
+    assert s.undo() && s.undo() && s.project().rows[0].name == "Intro"
+}
+
+test "cells are filled, moved, copied and cleared, one undo step each" {
+    let s = grid_fixture()
+    assert s.set_cell_sample(4, 1, 1) == .Some(6)
+    assert s.set_cell_stop(4, 2)
+    assert s.copy_cell(4, 1, 5, 3) && grid(s) == "4/1:6 4/2:stop 5/3:7"
+    // A moved cell keeps its id and replaces what is there.
+    assert s.move_cell(4, 1, 4, 2) && grid(s) == "4/2:6 5/3:7"
+    assert s.undo() && grid(s) == "4/1:6 4/2:stop 5/3:7"
+    assert s.copy_cell(4, 2, 4, 1) && grid(s) == "4/1:stop 4/2:stop 5/3:7"
+    assert s.move_cell(5, 3, 5, 3) && s.copy_cell(5, 3, 5, 3) && grid(s) == "4/1:stop 4/2:stop 5/3:7"
+    assert s.clear_cell(4, 1) && !s.clear_cell(4, 1) && s.cell(4, 1).is_none()
+    assert s.undo() && s.undo() && s.undo() && s.undo() && grid(s) == "4/1:6"
+}
+
+test "a song clip goes into a cell as a copy" {
+    let s = grid_fixture()
+    let c = put_clip(mut s, 1, 2.0, 5.0)
+    s.set_clip_gain(c, 0.5)
+    s.set_fade_in(c, 0.25)
+    let id = s.set_cell_clip(4, 2, c) ?? 0
+    assert s.delete_clips([c])
+    assert s.cell(4, 2) is .Some(x) && x.clip == .Some(CellClip {
+        id, sample: 1, name: "tone", offset: 1.0, dur: 3.0, gain: 0.5, fade_in: 0.25, fade_out: 0.0, once: false
+    })
+    assert id != c
+}
+
+test "a cell's mode, gain and window" {
+    let s = grid_fixture()
+    s.set_cell_sample(4, 1, 1)
+    assert s.set_cell_once(4, 1, true) && s.set_cell_gain(4, 1, 99.0) && s.set_cell_window(4, 1, 6.0, 99.0)
+    assert s.cell(4, 1) is .Some(c) && c.clip is .Some(x) && x.once && x.gain == MAX_GAIN && x.offset == 6.0 && x.dur == 2.0
+    let rev = s.revision()
+    assert !s.set_cell_gain(4, 1, std.f64.NAN) && !s.set_cell_window(4, 1, std.f64.NAN, 1.0) && !s.set_cell_window(4, 1, 8.0, 1.0)
+    assert !s.set_cell_window(4, 1, 0.0, -1.0)
+    // A Stop and an empty cell have none.
+    s.set_cell_stop(4, 2)
+    for track in [2u32, 3] {
+        assert !s.set_cell_once(4, track, true) && !s.set_cell_gain(4, track, 1.0) && !s.set_cell_window(4, track, 0.0, 1.0)
+    }
+    assert s.revision() == rev + 1
+}
+
+test "a cell lasts at least 20 ms and a sixteenth of a beat, also after a change of tempo" {
+    let s = grid_fixture()
+    s.set_cell_sample(4, 1, 1)
+    // At 60 bpm a sixteenth of a beat is 62.5 ms, at 300 it is 12.5 ms.
+    assert !s.set_cell_window(4, 1, 0.0, 0.0624) && s.set_cell_window(4, 1, 0.0, 0.0625)
+    assert !s.set_bpm(59.0) && s.project().bpm == 60.0 && s.set_bpm(300.0)
+    assert !s.set_cell_window(4, 1, 0.0, 0.019) && s.set_cell_window(4, 1, 0.0, 0.02)
+    let short = add_sample(mut s, 100)
+    assert s.set_cell_sample(4, 2, short).is_none()
+}
+
+test "cells are only on ordinary tracks, and hold complete recordings" {
+    let s = grid_fixture()
+    let g = s.add_group("G") ?? 0
+    let r = s.add_return("R") ?? 0
+    let fed = s.begin_sample("half", 8000.0, 1, 8000) ?? 0
+    s.set_cell_stop(4, 1)
+    let rev = s.revision()
+    for (row, track) in [(4u32, g), (4, r), (4, 99u32), (99, 1), (1, 4)] {
+        assert s.set_cell_sample(row, track, 1).is_none() && !s.set_cell_stop(row, track)
+        assert !s.move_cell(4, 1, row, track) && !s.copy_cell(4, 1, row, track)
+    }
+    assert s.set_cell_clip(4, 1, 99).is_none()
+    assert s.set_cell_sample(4, 1, fed).is_none() && s.set_cell_sample(4, 1, 99).is_none()
+    assert s.revision() == rev
+}
+
+test "a track takes its column along" {
+    let s = grid_fixture()
+    s.set_cell_sample(4, 1, 1)
+    s.set_cell_stop(5, 1)
+    s.set_cell_stop(4, 2)
+    s.reorder_track(1, 2)
+    assert grid(s) == "4/2:stop 4/1:6 5/1:stop"
+    let copy = s.duplicate_track(1) ?? 0
+    assert s.cell(5, copy) is .Some(c) && c.clip.is_none()
+    assert s.cell(4, copy) is .Some(c) && c.clip is .Some(x) && x.id != 6 && x.sample == 1
+    assert s.delete_track(1) && s.cell(4, 1).is_none() && s.cell(4, copy).is_some()
+    // A group takes the columns of its members.
+    let g = s.add_group("G") ?? 0
+    s.set_track_group(copy, g)
+    assert s.delete_track(g) && grid(s) == "4/2:stop"
+    assert s.undo() && s.cell(4, copy).is_some()
+    // An import replaces the whole song.
+    assert s.arrange(Arrangement {}) && s.project().rows.is_empty() && s.project().cells.is_empty()
+}
+
+test "a recording stays while a cell uses it, now or in the history" {
+    let s = grid_fixture()
+    s.set_cell_sample(4, 1, 1)
+    assert !s.drop_sample(1)
+    s.clear_cell(4, 1)
+    assert !s.drop_sample(1)
+    s.undo()
+    s.undo()
+    // Only redo still has it.
+    assert grid(s) == "" && !s.drop_sample(1)
+    s.add_row("new")
+    assert s.drop_sample(1)
+}
+
+test "the limits of the grid" {
+    let s = fixture()
+    let clips = [Clip {
+        id: 0, track: 1, sample: 1, name: "c", start: i.to_f64(), offset: 0.0, dur: 0.5, gain: 1.0, fade_in: 0.0, fade_out: 0.0
+    } for i in 0..MAX_CLIPS - 1]
+    let tracks = [t.clone() for t in s.project().tracks]
+    assert s.arrange(Arrangement { tracks, clips })
+    let ids = [t.id for t in s.project().tracks]
+    for _ in 0..MAX_ROWS { assert s.add_row("R").is_some() }
+    assert s.add_row("R").is_none()
+    let row = s.project().rows[0].id
+    // Cells with audio count with the clips; a Stop does not.
+    assert s.set_cell_sample(row, ids[0], 1).is_some() && s.set_cell_sample(row, ids[1], 1).is_none()
+    assert s.set_cell_stop(row, ids[1]) && s.add_clip(ids[0], 1, 50000.0).is_none()
+}
+
+priv fn saved_grid() -> str {
+    let s = grid_fixture()
+    s.set_cell_sample(4, 1, 1)
+    s.set_cell_once(4, 1, true)
+    s.set_cell_stop(5, 2)
+    s.add_group("G")
+    s.save()
+}
+
+test "a saved grid loads back the same, and older files have none" {
+    let text = saved_grid()
+    let s = Session.new()
+    s.load(std.bytes.of_str(text))?
+    assert s.save() == text && grid(s) == "4/1:6 5/2:stop"
+    assert s.cell(4, 1) is .Some(c) && c.clip is .Some(x) && x.once
+    // A file from before the clip launcher.
+    let old = saved_song().replace("\"rows\":[],\"cells\":[],", "").replace("\"version\":17", "\"version\":4")
+    assert !old.contains("cells")
+    s.load(std.bytes.of_str(old))?
+    assert s.save() == saved_song()
+    // A `next_id` that is reset stays above the ids of rows and cells.
+    let empty = grid_fixture()
+    empty.set_cell_sample(5, 3, 1)
+    s.load(std.bytes.of_str(empty.save().replace("\"next_id\":7", "\"next_id\":2000000000")))?
+    assert s.add_row("new") == .Some(7)
+}
+
+test "damaged grids are refused and change nothing" {
+    let good = saved_grid()
+    let s = Session.new()
+    let before = s.save()
+    for (from, to, reason) in [
+        ("\"row\":5,\"track\":2", "\"row\":4,\"track\":1", "two cells share a place"),
+        ("\"row\":5", "\"row\":9", "a cell is in a missing row"),
+        ("\"row\":5,\"track\":2", "\"row\":5,\"track\":9", "a cell is on a missing track"),
+        ("\"row\":5,\"track\":2", "\"row\":5,\"track\":7", "a cell is on a group or return"),
+        ("\"sample\":1", "\"sample\":2", "a cell uses a missing sample"),
+        ("\"dur\":8.0", "\"dur\":8.1", "invalid cell length"),
+        ("\"dur\":8.0", "\"dur\":0.01", "a cell is too short, or there are too many clips"),
+        ("\"offset\":0.0", "\"offset\":-1.0", "invalid cell length"),
+        ("\"fade_in\":0.0", "\"fade_in\":9.0", "invalid cell fade"),
+        ("\"name\":\"Verse\"", "\"name\":\"\"", "invalid row"),
+        ("\"id\":6", "\"id\":5", "two tracks, clips, sends or devices share an id"),
+        ("\"id\":5", "\"id\":0", "invalid id"),
+    ] {
+        assert good.contains(from)
+        assert load_reason(mut s, good.replace(from, to)) == reason
+        assert s.save() == before
+    }
+    let stop = "\"clip\":null}"
+    let many = "$stop,{\"row\":5,\"track\":2,$stop"
+    for _ in 0..4 { many = many.replace(stop, "$stop,{\"row\":5,\"track\":2,$stop") }
+    assert load_reason(mut s, good.replace(stop, many)) == "too many cells"
+}
+
+test "the plan holds the cells by track, and leaves out those of a track being recorded" {
+    let s = grid_fixture()
+    let id = s.set_cell_sample(5, 2, 1) ?? 0
+    assert s.set_cell_window(5, 2, 1.0, 2.0) && s.set_cell_gain(5, 2, 0.5) && s.set_cell_once(5, 2, true)
+    let before = read_words(s, 0.0)
+    assert s.set_cell_stop(4, 3)
+    let words = read_words(s, 0.0)
+    assert words[19] == 2.0 && words[13] != before[13]
+    assert words[words.len() - 20..] == [
+        1.0, 5.0, id.to_f64(), 1.0, 1.0, 2.0, 0.5, 0.0, 0.0, 1.0,
+        2.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    ]
+    // A row's name is not sound, so nothing new is sent.
+    assert s.rename_row(4, "Outro") && read_words(s, words[13])[14] == 0.0 && read_words(s, words[13])[19] == 0.0
+    assert s.begin_take(2, 0.0)
+    assert read_words(s, 0.0)[19] == 1.0
+}
+
+priv fn beat_note(start: f64, length: f64, pitch: i32) -> notes.Note { notes.Note { start, length, pitch, velocity: 0.5, mute: false } }
+
+// The notes of a cell as they are stored.
+priv fn cell_text(s: Session, row: u32, track: u32) -> str {
+    let id = if s.cell(row, track) is .Some(c) && c.clip is .Some(x) { x.id } else { return "" }
+    std.text.join(["${n.pitch}:${n.start}+${n.length}" for n in s.clip_notes(id) ?? []], " ")
+}
+
+test "a cell holds notes, which are edited, copied, moved and taken back like those of the song" {
+    let s = grid_fixture()
+    let id = s.set_cell_notes(4, 1, " ", 4.0, []) ?? 0
+    assert s.cell_of(id) is .Some(c) && c.clip is .Some(x) && x.name == "Notes" && x.is_notes() && x.beats(60.0) == 4.0
+    assert s.set_clip_notes(id, [beat_note(0.0, 1.0, 60), beat_note(3.0, 2.0, 64)])
+    assert s.copy_cell(4, 1, 5, 2) && s.move_cell(4, 1, 5, 1)
+    // The copy keeps its notes when the first cell changes.
+    assert s.set_clip_notes(id, [beat_note(1.0, 1.0, 72)])
+    assert cell_text(s, 5, 1) == "72:1.0+1.0" && cell_text(s, 5, 2) == "60:0.0+1.0 64:3.0+2.0"
+    assert s.undo() && cell_text(s, 5, 1) == "60:0.0+1.0 64:3.0+2.0"
+    assert s.clear_cell(5, 1) && s.clear_cell(5, 2) && s.undo() && cell_text(s, 5, 2) == "60:0.0+1.0 64:3.0+2.0"
+    // Between the song and a cell, both ways. A cell is placed once and not as a loop.
+    let clip = s.add_cell_clip(5, 2, 3, 8.0) ?? 0
+    assert s.clip(clip) is .Some(c) && c.start == 8.0 && c.dur == 4.0 && c.tempo == NOTE_TEMPO && s.placed_notes(c).len() == 2
+    assert s.set_cell_clip(4, 3, clip).is_some() && cell_text(s, 4, 3) == "60:0.0+1.0 64:3.0+2.0"
+    assert s.add_cell_clip(4, 1, 3, 0.0).is_none() && s.add_cell_clip(5, 2, 4, 0.0).is_none() && s.add_cell_clip(5, 2, 3, -1.0).is_none()
+    // Its length counts in beats, at every tempo.
+    assert s.set_cell_window(5, 2, 0.0, 8.0) && s.set_bpm(240.0) && s.cell(5, 2) is .Some(c) && c.clip is .Some(x) && x.dur == 8.0
+    assert !s.set_cell_window(5, 2, 0.0, 0.0624) && s.set_cell_notes(4, 1, "N", 4.0, [beat_note(0.0, -1.0, 60)]).is_none()
+    assert s.set_cell_notes(9, 1, "N", 4.0, []).is_none() && s.set_cell_notes(4, 1, "N", std.f64.NAN, []).is_none()
+}
+
+test "notes in cells are saved, planned in beats and counted with those of the song" {
+    let s = grid_fixture()
+    let muted = notes.Note { mute: true, ..beat_note(2.0, 0.5, 62) }
+    let id = s.set_cell_notes(5, 2, "Bass", 4.0, [beat_note(0.0, 2.0, 60), muted, beat_note(3.5, 2.0, 64), beat_note(4.0, 1.0, 65)]) ?? 0
+    let clip = s.set_cell_sample(4, 1, 1) ?? 0
+    s.set_cell_window(5, 2, 1.0, 3.0)
+    s.set_cell_once(5, 2, true)
+    let words = read_words(s, 0.0)
+    assert words[16] == 0.0 && words[19] == 2.0
+    // One note begins in the window, which cuts its end. Then the cells.
+    assert words[words.len() - 24..] == [
+        2.5, 3.0, 64.0, 0.5
+        1.0, 5.0, id.to_f64(), 0.0, 1.0, 3.0, 1.0, 0.0, 0.0, 1.0
+        0.0, 4.0, clip.to_f64(), 1.0, 0.0, 8.0, 1.0, 0.0, 0.0, 0.0
+    ]
+    let text = s.save()
+    let other = Session.new()
+    other.load(std.bytes.of_str(text))?
+    assert other.save() == text && cell_text(other, 5, 2) == cell_text(s, 5, 2)
+    for (from, to) in [("\"tempo\":60.0", "\"tempo\":0.0"), ("\"tempo\":60.0", "\"tempo\":61.0"), ("\"tempo\":0.0", "\"tempo\":60.0")] {
+        assert text.contains(from) && load_reason(mut other, text.replace(from, to)) == "invalid cell tempo" && other.save() == text
+    }
+    // A file from before cells could hold notes.
+    let old = saved_grid()
+    other.load(std.bytes.of_str(old.replace(",\"tempo\":0.0}}", "}}").replace("\"version\":17", "\"version\":10")))?
+    assert other.save() == old
+    // The song and a cell share one budget.
+    let many = [beat_note(i.to_f64() * 0.01, 0.005, 60) for i in 0..MAX_NOTES / 2]
+    assert s.set_cell_notes(4, 3, "Many", 2000.0, many).is_some()
+    assert s.add_note_clip(1, "Many", 0.0, 2000.0, many).is_none() && s.copy_cell(4, 3, 5, 3) == false
+    many.truncate(MAX_NOTES / 2 - 4)
+    assert s.add_note_clip(1, "Many", 0.0, 2000.0, many).is_some()
+}

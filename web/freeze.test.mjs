@@ -1,0 +1,348 @@
+// Freezing and bouncing with the real app and engine: node --test web/freeze.test.mjs, after node tools/build.mjs
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { test } from 'node:test'
+import { A11Y, STRIDE } from './blood-ui/abi.js'
+import { Engine } from './engine.js'
+import { createFreezer } from './freeze.js'
+import { renderPart } from './render-worker.js'
+import { drainEffects, instantiate, lend, planSamples, pull } from './wasm.js'
+import { renderMix } from './wav.js'
+
+const RATE = 48000
+const bytes = await readFile(new URL('../dist/engine.wasm', import.meta.url))
+const engineModule = new WebAssembly.Module(bytes)
+const appModule = new WebAssembly.Module(await readFile(new URL('../dist/app.wasm', import.meta.url)))
+
+/** The app on a surface that is never shown. Controls are pressed by the name a screen reader gives them. */
+function openApp() {
+  const x = instantiate(appModule)
+  const handle = x.open_surface(1440, 900, 0)
+  const samples = new Map()
+  let now = 0n
+  const read = (name, Type, ...args) => pull(x, Type, (ptr, length) => x[name](handle, ...args, ptr, length))
+  const text = (data) => new TextDecoder().decode(data)
+  function step(kind = 0, mods = 0, a = 0, b = 0) {
+    now += 16_666_667n
+    lend(x, [new Uint32Array(32)], (ptr, length) => x.step_surface(handle, now, kind, mods, a, b, ptr, length))
+  }
+  function controls() {
+    step()
+    const names = x.blood_alloc(65536, 16) >>> 0
+    const nodes = x.blood_alloc(500 * STRIDE.control, 16) >>> 0
+    const length = x.read_surface_names(handle, names, 65536)
+    const count = x.read_surface_controls(handle, nodes, 500)
+    const view = new DataView(x.memory.buffer, nodes)
+    const all = Array.from({ length: count }, (_, i) => {
+      const at = i * STRIDE.control
+      const [left, top, w, h] = [0, 4, 8, 12].map((k) => view.getFloat32(at + A11Y.x + k, true))
+      const from = view.getUint32(at + A11Y.labelAt, true)
+      const name = text(new Uint8Array(x.memory.buffer, names, length).slice(from, from + view.getUint32(at + A11Y.labelLen, true)))
+      return { name, x: left + w / 2, y: top + h / 2 }
+    })
+    x.blood_free(names, 65536)
+    x.blood_free(nodes, 500 * STRIDE.control)
+    return all
+  }
+  const app = {
+    x,
+    handle,
+    samples,
+    step,
+    controls,
+    press(name) {
+      const found = controls().findLast((one) => one.name === name)
+      assert(found, `there is no "${name}" among ${controls().map((one) => one.name).join(', ')}`)
+      for (const kind of [3, 4, 5]) step(kind, 0, found.x * 16, found.y * 16)
+      now += 1_000_000_000n
+      step()
+    },
+    key(mods, code) {
+      step(7, mods, code)
+      step()
+    },
+    import(name, { rate, channels }) {
+      const id = lend(x, [new TextEncoder().encode(name)], (ptr, n) => x.app_import_begin(handle, ptr, n, rate, channels.length, channels[0].length))
+      assert(id && lend(x, [channels[0], channels[1] ?? channels[0]], (...slices) => x.app_import_feed(handle, id, ...slices)))
+      return id
+    },
+    plan: () => read('app_plan', Float64Array, 0),
+    json: () => JSON.parse(text(read('app_save', Uint8Array))),
+    load: (json) => lend(x, [new TextEncoder().encode(JSON.stringify(json))], (ptr, n) => x.app_load(handle, ptr, n)),
+    render: {
+      request: () => JSON.parse(text(read('app_render_request', Uint8Array)) || '[]'),
+      input: (place) => read('app_render_input', Float64Array, place),
+      done: (ids) => lend(x, [Uint32Array.from(ids)], (ptr, n) => x.app_render_done(handle, ptr, n)),
+      cancel: (id) => x.app_import_cancel(handle, id),
+    },
+  }
+  return app
+}
+
+/** Presses what asks for audio, and does the host's part. */
+async function turnIntoAudio(app, ask, before = () => {}) {
+  ask()
+  assert(drainEffects(app.x, app.handle).some(([effect]) => effect === 181), 'the app asked for nothing')
+  const reports = []
+  await createFreezer({
+    app: app.render,
+    audio: { sampleRate: () => RATE, load: async (id) => app.samples.get(id), provide: async () => {}, dropSample() {} },
+    make: async (job) => {
+      before()
+      return { channels: await renderPart({ ...job, wasm: bytes }) }
+    },
+    ready: async () => {},
+    importSample: async (name, sample) => app.import(name, sample),
+    store: { putSample: (id, sample) => app.samples.set(id, sample) },
+    status() {},
+    report: (words) => reports.push(words),
+  }).run()
+  assert.deepEqual(reports, [])
+  app.step()
+}
+
+function engineFor(app) {
+  const engine = new Engine(engineModule, RATE)
+  for (const id of planSamples(app.plan())) {
+    const { channels } = app.samples.get(id)
+    assert(engine.begin(id, channels.length, channels[0].length))
+    for (let at = 0; at < channels[0].length; at += 16384) engine.write(id, at, channels.map((data) => data.subarray(at, at + 16384)))
+  }
+  return engine
+}
+
+async function listen(app) {
+  const { blocks, frames } = await renderMix(engineFor(app), app.plan(), RATE)
+  return { frames, sides: [0, 1].map((side) => blocks.flatMap((block) => [...block[side]])) }
+}
+
+/** The largest difference, in dB below full level. */
+function difference(a, b) {
+  let most = 0
+  for (const side of [0, 1]) {
+    for (let i = 0; i < Math.max(a.frames, b.frames); i++) most = Math.max(most, Math.abs((a.sides[side][i] ?? 0) - (b.sides[side][i] ?? 0)))
+  }
+  return 20 * Math.log10(most)
+}
+
+const names = (app) => app.json().project.tracks.map((track) => track.name)
+
+/** The song of `song` in the app: devices come from its own menus, and the rest is written into the project. */
+function song(automated = true) {
+  const app = openApp()
+  const wave = Float32Array.from({ length: RATE }, (_, i) => 0.5 * Math.sin(i * 0.06) * Math.exp(-(i % 12000) / 3000))
+  const sample = app.import('Loop', { rate: RATE, channels: [wave] })
+  app.samples.set(sample, { rate: RATE, channels: [wave] })
+  app.x.app_import_end(app.handle, sample, 500, 150)
+  app.press('Effects of Loop')
+  for (const name of ['Limiter', 'Delay', 'Chorus', 'Reverb', 'Saturator']) {
+    app.press('+ Add')
+    app.press(name)
+  }
+  app.press('Loop menu')
+  app.press('Instrument')
+  app.press('Synth')
+  const json = app.json()
+  const { project } = json
+  const [plain] = project.tracks
+  const [limiter, delay, chorus, reverb, saturator] = plain.effects
+  const track = (id, name, more) => ({ ...plain, id, name, instrument: null, effects: [], sends: [], lanes: [], ...more })
+  const lane = (target, param, ...points) => ({ target, param, points: points.map(([beat, value]) => ({ beat, value })) })
+  project.tracks = [
+    track(101, 'Group', { kind: 1, effects: [saturator], gain: 0.7 }),
+    track(102, 'Audio', {
+      group: 101, gain: 0.8, pan: -0.3, effects: [limiter, delay], sends: [{ id: 110, to: 104, gain: 0.5 }],
+      // The mix of the delay and the pan of the track.
+      lanes: [lane(0, 1, [0, -0.3], [6, 0.6]), lane(delay.id, 5, [0, 0], [4, 80]), lane(110, 0, [0, 0.2], [5, 1])],
+    }),
+    track(103, 'Notes', { group: 101, gain: 0.6, instrument: plain.instrument, effects: [chorus] }),
+    track(104, 'Return', { kind: 2, effects: [reverb] }),
+  ]
+  const [clip] = project.clips
+  const window = (id, start, more) => ({ ...clip, id, start, ...more })
+  const notes = { track: 103, sample: 50, tempo: 60 }
+  project.clips = [
+    window(120, 0, { track: 102 }), window(121, 2.3, { track: 102, offset: 0.1, dur: 0.7, gain: 0.5, fade_in: 0.05 }),
+    window(122, 0.5, { ...notes, dur: 2 }), window(123, 4, { ...notes, dur: 1.5 }),
+  ]
+  project.next_id = 200
+  if (!automated) for (const track of project.tracks) track.lanes = []
+  json.notes = [{ id: 50, notes: [0, 1, 57, 0.8, 0, 0.5, 1, 64, 0.6, 0, 1.25, 0.5, 69, 0.9, 0] }]
+  assert(app.load(json), 'the app refused the song')
+  return app
+}
+
+const devices = (app) => app.plan()[9]
+
+// What rings on is cut below -100 dB, on every track by itself once they are apart.
+test('without automation a frozen group sounds the same down to -85 dB', async () => {
+  const app = song(false)
+  const live = await listen(app)
+  await turnIntoAudio(app, () => {
+    app.press('Group menu')
+    app.press('Freeze its tracks')
+  })
+  const apart = difference(live, await listen(app))
+  assert(apart < -85, `frozen and live differ by ${apart} dB`)
+})
+
+// Live, a track's volume, pan and sends move ahead of its sound by the delay of its effects, here 5 ms. A render has none.
+const AUTOMATED_DB = -55
+
+test('a frozen group sounds as it did, and all of it comes back', async () => {
+  const app = song()
+  const [plan, live] = [app.plan(), await listen(app)]
+  assert(live.sides[0].some((x) => Math.abs(x) > 0.1))
+  await turnIntoAudio(app, () => {
+    app.press('Group menu')
+    app.press('Freeze its tracks')
+  })
+  // Those of the group and the return.
+  assert.equal(devices(app), 2)
+  const frozen = await listen(app)
+  assert(difference(live, frozen) < AUTOMATED_DB, `frozen and live differ by ${difference(live, frozen)} dB`)
+
+  // Saved and opened again.
+  const again = openApp()
+  assert(again.load(app.json()))
+  again.samples = app.samples
+  assert.deepEqual(again.plan().subarray(14), app.plan().subarray(14))
+
+  // The level stays live. A new tempo has the devices play, and the old one the render.
+  app.press('M') // the last one, of the return
+  assert(difference(live, await listen(app)) > -40)
+  app.key(1, 122)
+  const { project, ...rest } = app.json()
+  assert(again.load({ ...rest, project: { ...project, bpm: 100 } }))
+  assert.equal(devices(again), 6)
+
+  app.press('Group menu')
+  app.press('Unfreeze its tracks')
+  assert.deepEqual(app.plan().subarray(14), plan.subarray(14))
+  app.key(1, 122)
+  assert.equal(devices(app), 2)
+
+  app.press('Audio menu')
+  app.press('Flatten to audio')
+  assert(difference(live, await listen(app)) < AUTOMATED_DB)
+  assert.deepEqual(app.json().project.tracks[1].effects, [])
+})
+
+test('bounced clips sound as they did', async () => {
+  const app = song()
+  const live = await listen(app)
+  await turnIntoAudio(app, () => {
+    app.key(1, 97)
+    app.step(7, 2, 63245)
+    app.step()
+    app.press('Bounce in place')
+  })
+  assert.deepEqual(names(app), ['Group', 'Audio', 'Audio (bounced)', 'Notes', 'Notes (bounced)', 'Return'])
+  const { tracks, clips } = app.json().project
+  assert.deepEqual(clips.map((clip) => [clip.track, clip.start]), [[tracks[2].id, 0], [tracks[4].id, 0.5]])
+  const apart = difference(live, await listen(app))
+  assert(apart < AUTOMATED_DB, `bounced and live differ by ${apart} dB`)
+  // One step.
+  app.key(1, 122)
+  assert.deepEqual(names(app), ['Group', 'Audio', 'Notes', 'Return'])
+})
+
+test('audio made from a track that changed meanwhile is not used, and leaves nothing behind', async () => {
+  const app = song()
+  const count = app.json().samples.length
+  await turnIntoAudio(
+    app,
+    () => {
+      app.press('Audio menu')
+      app.press('Freeze')
+    },
+    () => {
+      app.press('Effects of Audio')
+      app.press('+ Add')
+      app.press('Phaser')
+    },
+  )
+  assert.equal(devices(app), 7)
+  assert.equal(app.json().samples.length, count)
+})
+
+/** Bass ducks under Kick, which has a limiter that delays it and ducks under Click. */
+function duckingSong(before) {
+  const app = openApp()
+  const wave = Float32Array.from({ length: RATE }, (_, i) => 0.5 * Math.sin(i * 0.06) * Math.exp(-(i % 12000) / 6000))
+  const sample = app.import('Bass', { rate: RATE, channels: [wave] })
+  app.samples.set(sample, { rate: RATE, channels: [wave] })
+  app.x.app_import_end(app.handle, sample, 500, 150)
+  app.press('Effects of Bass')
+  for (const name of ['Compressor', 'Delay', 'Limiter']) {
+    app.press('+ Add')
+    app.press(name)
+  }
+  const json = app.json()
+  const { project } = json
+  const [plain] = project.tracks
+  const [compressor, delay, limiter] = plain.effects
+  const track = (id, name, effects) => ({ ...plain, id, name, effects })
+  // Deep and fast, so that it is easy to hear.
+  const duck = (id, key) => ({ ...compressor, id, key, key_before: before, params: compressor.params.map((value, i) => [-40, 8, 5, 80][i] ?? value) })
+  project.tracks = [
+    track(101, 'Bass', [duck(130, 102), delay]),
+    track(102, 'Kick', [limiter, duck(131, 103)]),
+    track(103, 'Click', []),
+  ]
+  const [clip] = project.clips
+  const window = (id, track, start, more) => ({ ...clip, id, track, start, name: `Clip ${id}`, ...more })
+  project.clips = [
+    window(120, 101, 0), window(121, 101, 2), window(122, 101, 4),
+    ...[0.5, 1.5, 2.5, 3.5, 4.5, 6.5, 9].map((start, i) => window(140 + i, 102, start, { dur: 0.2 })), window(150, 103, 2.4, { dur: 0.3 }),
+  ]
+  project.next_id = 200
+  assert(app.load(json), 'the app refused the song')
+  return app
+}
+
+for (const before of [false, true]) {
+  test(`a track that follows another ${before ? 'before' : 'after'} its effects sounds as it did, frozen, flattened and bounced`, async () => {
+    const app = duckingSong(before)
+    const live = await listen(app)
+    // The keys can be heard at all.
+    const json = app.json()
+    for (const { effects } of json.project.tracks) for (const effect of effects) Object.assign(effect, { key: 0, key_before: false })
+    const alone = duckingSong(before)
+    assert(alone.load(json))
+    alone.samples = app.samples
+    assert(difference(live, await listen(alone)) > -20)
+
+    const close = async (what) => {
+      const apart = difference(live, await listen(app))
+      assert(apart < -80, `${what} and live differ by ${apart} dB`)
+    }
+    await turnIntoAudio(app, () => {
+      app.press('Bass menu')
+      app.press('Freeze')
+    })
+    await close('frozen')
+    // Only as long as the bass itself sounds, although the kick goes on.
+    const { tracks } = app.json().project
+    assert(tracks[0].frozen && !tracks[0].frozen.outdated && tracks[0].frozen.seconds < 5 + 30)
+    app.press('Bass menu')
+    app.press('Flatten to audio')
+    await close('flattened')
+    app.key(1, 122)
+    app.key(1, 122)
+    assert.equal(app.json().project.tracks[0].frozen, null)
+
+    // One clip from the middle.
+    await turnIntoAudio(app, () => {
+      // The second one begins at beat 2, 408 from the left.
+      const lane = app.controls().find(({ name }) => name === 'Bass menu')
+      for (const kind of [3, 4, 5]) app.step(kind, 0, 414 * 16, (lane.y + 20) * 16)
+      app.step(7, 2, 63245)
+      app.step()
+      app.press('Bounce in place')
+    })
+    assert.equal(names(app)[1], 'Bass (bounced)')
+    assert.deepEqual(app.json().project.clips.filter(({ track }) => track === 101).map(({ start }) => start), [0, 4])
+    await close('bounced')
+  })
+}

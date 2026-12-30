@@ -1,0 +1,158 @@
+/// The Ideas panel, driven with pointer and key events.
+namespace app;
+
+priv fn idea_rig() -> Rig {
+    let r = Rig.new()
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Ideas")
+    assert r.m.ideas.open
+    r
+}
+
+// What the host does when it has made the parts asked for.
+priv fn deliver(mut r: Rig, count: u64) -> bool {
+    let ids = [idea_sample(mut r.m) for _ in 0..count]
+    let ok = r.m.place_idea(ids)
+    r.redraw()
+    ok
+}
+
+priv fn idea_sample(mut m: Model) -> u32 {
+    let data: Vec<f32> = [0.25f32 for _ in 0..16000]
+    let id = m.song.begin_sample("Backbeat drums", 8000.0, 1, 16000) ?? 0
+    assert m.song.feed_sample(id, data, data)
+    id
+}
+
+priv fn idea_asks(r: Rig) -> Vec<u32> { [e.0 for e in r.m.effects] }
+
+test "an idea is chosen, heard, made again after a change, and stopped" {
+    let r = idea_rig()
+    r.press_button("Style of the idea")
+    r.press_button("Waltz (3/4)")
+    r.press_button("Key of the idea")
+    r.press_button("F#")
+    r.press_button("Scale of the idea")
+    r.press_button("Dorian")
+    r.press_button("8 bars")
+    r.press_button("Busy")
+    r.press_button("Melody")
+    assert r.m.effects.is_empty()
+    let text = r.m.idea_request()
+    for part in ["\"style\":10,", "\"mode\":\"dorian\"", "\"tonic\":6,", "\"bars\":8,", "\"density\":95,", "\"part\":\"bass\""] { assert text.contains(part) }
+    assert !text.contains("melody")
+
+    r.press_button("Listen")
+    assert idea_asks(r) == [55] && r.m.ideas.stage is .Making
+    r.m.idea_progress(0.5)
+    r.m.idea_progress(1.0)
+    r.redraw()
+    assert r.m.ideas.stage is .Playing
+
+    // Another bass keeps the seed that the chords come from, and the other parts.
+    let (seed, seeds) = (r.m.ideas.seed, r.m.ideas.seeds)
+    r.press_button("Another bass")
+    assert r.m.ideas.seed == seed && r.m.ideas.seeds[2] != seeds[2] && r.m.ideas.seeds[0] == seeds[0] && r.m.ideas.seeds[1] == seeds[1]
+    r.press_button("Another idea")
+    assert r.m.ideas.seed != seed && idea_asks(r) == [55, 55, 55]
+    r.press_button("Stop")
+    assert idea_asks(r) == [55, 55, 55, 56] && r.m.ideas.stage is .Idle
+    // A late report changes nothing.
+    r.m.idea_progress(1.0)
+    assert r.m.ideas.stage is .Idle
+}
+
+test "a tempo changed while listening is asked for again, and what is added has it" {
+    let r = idea_rig()
+    r.press_button("Add as audio")
+    r.press_button("Listen")
+    r.m.idea_progress(1.0)
+    r.redraw()
+    let (x, y, w, h) = r.control("Tempo, beats per minute")
+    r.drag(0, (x + w / 2.0, y + h / 2.0), (x + w / 2.0, y + h / 2.0 - 20.0))
+    let bpm = r.m.bpm()
+    assert bpm != 120.0 && idea_asks(r) == [55, 55] && r.m.idea_request().contains("\"bpm\":${std.json.encode(bpm)}")
+    r.press_button("Add to song")
+    assert idea_asks(r) == [55, 55, 57] && deliver(mut r, 4)
+}
+
+test "an idea becomes named, coloured tracks at the marker in one undo step, also twice" {
+    let r = idea_rig()
+    r.press_button("Add as audio")
+    let before = r.m.song.save()
+    r.m.marker = 8.0
+    r.press_button("Chords")
+    r.press_button("Add to song")
+    // Choices wait until it is in the song.
+    r.press_button("Busy")
+    assert r.m.ideas.feel == 1
+    assert !deliver(mut r, 4) && r.m.song.project().tracks.len() == 2
+    assert deliver(mut r, 3)
+    let p = r.m.song.project()
+    assert [t.name.clone() for t in p.tracks] == ["A", "B", "Drums", "Bass", "Melody"]
+    assert p.tracks[0].gain == 1.0 && p.tracks[2].gain < 0.7
+    assert p.tracks[2].colour != p.tracks[3].colour && r.m.picked.len() == 3
+    for id in r.m.picked { assert r.m.song.clip(id) is .Some(c) && c.start == 8.0 }
+
+    // Nothing is placed unless it was asked for.
+    assert !deliver(mut r, 3)
+    r.press_button("Add to song")
+    assert deliver(mut r, 3) && r.m.song.project().tracks.len() == 8
+    r.key(CTRL, 122.0)
+    assert r.m.song.project().tracks.len() == 5
+    r.key(CTRL, 122.0)
+    assert r.m.song.project().tracks.len() == 2 && r.m.song.project().clips.len() == 3 && r.m.song.save().len() >= before.len()
+}
+
+test "Stop, Escape and playing the song end an idea" {
+    let r = idea_rig()
+    r.press_button("Add as audio")
+    r.press_button("Add to song")
+    r.press_button("Stop")
+    assert idea_asks(r) == [57, 56] && !deliver(mut r, 4)
+    r.press_button("Listen")
+    r.key(0, 32.0)
+    assert idea_asks(r) == [57, 56, 55, 56, 1] && r.m.ideas.stage is .Idle
+    r.press_button("Listen")
+    assert idea_asks(r) == [57, 56, 55, 56, 1, 2, 55]
+    r.key(0, 27.0)
+    assert !r.m.ideas.open && r.m.idea_request().is_empty() && r.m.effects[7].0 == 56
+}
+
+test "an idea is added as notes that can be edited, on instruments, without the host" {
+    let r = idea_rig()
+    r.m.marker = 8.0
+    r.press_button("Style of the idea")
+    r.press_button("Waltz (3/4)")
+    r.press_button("Listen")
+    r.press_button("Another bass")
+    r.press_button("Chords")
+    r.press_button("Add to song")
+    // The loop ends, and no audio is asked for.
+    assert idea_asks(r) == [55, 55, 55, 56] && r.m.ideas.stage is .Idle
+    let p = r.m.song.project()
+    assert [t.name.clone() for t in p.tracks] == ["A", "B", "Drums", "Bass", "Melody"]
+    let kinds: Vec<u32> = []
+    for t in p.tracks { if t.instrument is .Some(d) { kinds.push(d.kind) } }
+    assert kinds == [catalog.DRUMS, catalog.SYNTH, catalog.SYNTH] && r.m.picked.len() == 3
+    for id in r.m.picked {
+        // Four bars of three beats, and every note inside them.
+        assert r.m.song.clip(id) is .Some(c) && c.start == 8.0 && c.dur == 12.0
+        let xs = r.m.song.clip_notes(id) ?? []
+        assert !xs.is_empty() && xs.all({ n => n.start >= 0.0 && n.start < 12.0 })
+    }
+    r.key(CTRL, 122.0)
+    assert r.m.song.project().tracks.len() == 2
+}
+
+test "the notes added are those that were heard, and another part changes only itself" {
+    let r = idea_rig()
+    r.press_button("Add to song")
+    let first = [(r.m.song.clip_notes(id) ?? []).to_vec() for id in r.m.picked]
+    r.press_button("Add to song")
+    assert [(r.m.song.clip_notes(id) ?? []).to_vec() for id in r.m.picked] == first
+    r.press_button("Another melody")
+    r.press_button("Add to song")
+    let last = [(r.m.song.clip_notes(id) ?? []).to_vec() for id in r.m.picked]
+    assert last[0..3] == first[0..3] && last[3] != first[3]
+}

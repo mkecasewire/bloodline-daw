@@ -266,7 +266,7 @@ priv fn WaveVoice.modulate(v: WaveVoice, ranges: [ControlRange], values: Values,
 
 priv fn WaveVoice.aim(mut v: WaveVoice, bank: WaveBank, ranges: [ControlRange], values: Values, rate: f64, n: Note, jump: bool) {
     let p = v.modulate(ranges, values, n)
-    let hz = 440.0 * std.f64.exp2((n.pitch.to_f64() - 69.0) / 12.0)
+    let hz = 440.0 * std.f64.exp2((n.pitch.to_f64() + n.bend(values) - 69.0) / 12.0)
     let copies = p[catalog.WT_UNISON.to_u64()]
     let mix = p[catalog.WT_MIX.to_u64()]
     for o in 0..2u64 {
