@@ -18,7 +18,7 @@ pub const DRIVE: u32 = 11
 /// Rotating speaker depth.
 pub const ROTOR: u32 = 12
 /// Slow (0) or fast (1).
-pub const FAST: u32 = 13
+pub const FAST: u32 = catalog.ORGAN_SPEED
 /// Seconds from one speed to the other.
 pub const SPIN_TIME: u32 = 14
 /// Strength of the tine's second bending mode.
@@ -82,10 +82,8 @@ pub struct Instrument {
 pub fn Instrument.new(kind: Kind, rate: f32) -> Option<Instrument> {
     if !(rate >= 8000.0 && rate <= 192000.0) { return .None }
     let sr = rate.to_f64()
-    let defaults: [f64; 20] = [
-        0.0, 0.0, 8.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.5, 0.5, 0.0, 4.0, 0.3,
-    ]
+    let defaults = [0.0f64; 20]
+    for j in 0..defaults.len() { defaults[j] = catalog.KEY_PARAMS[j].default }
     let table = Vec.from_fn(TABLE + 1) { j => std.f64.sin(std.f64.TAU * j.to_f64() / TABLE.to_f64()) }
     .Some(Instrument {
         kind, rate: sr, table, voices: Vec.filled(2 * VOICES, Voice {})
@@ -106,13 +104,7 @@ pub fn Instrument.active(i: Instrument) -> bool { i.voices.any({ v => v.used }) 
 pub fn Instrument.set(mut i: Instrument, index: u32, value: f64) -> bool {
     if index > LEVEL || !value.is_finite() { return false }
     if index != LEVEL && (index < HARDNESS) != (i.kind == .Organ) { return false }
-    let valid = match index {
-        FAST => value == 0.0 || value == 1.0
-        SPIN_TIME => value >= 0.05 && value <= 10.0
-        TREMOLO_HZ => value >= 0.1 && value <= 12.0
-        _ => value >= 0.0 && value <= if index < PERCUSSION { 8.0 } else { 1.0 }
-    }
-    if !valid { return false }
+    if !catalog.KEY_PARAMS[index.to_u64()].accepts(value) { return false }
     i.target[index.to_u64()] = value
     if !i.active() { i.settings = i.target; i.glide = 0 }
     else { i.glide = (0.01 * i.rate).to_u64() }
@@ -163,6 +155,13 @@ pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
 /// Releases every held key and lets the dampers finish.
 pub fn Instrument.release_all(mut i: Instrument) {
     for v in mut i.voices { v.held = false }
+}
+
+/// Fade all sounding notes, including releases, as quickly as stolen notes.
+pub fn Instrument.silence(mut i: Instrument) {
+    for v in mut i.voices {
+        if v.used { v.held = false; v.stolen = true }
+    }
 }
 
 @inline
