@@ -253,7 +253,7 @@ priv fn clip_entry(m: Model, mut e: Entry) {
 priv fn track_entry(m: Model, id: u32, mut e: Entry) {
     // How many tracks an entry acts on, where it is more than this one.
     let count = m.along(id).len()
-    let all = if count > 1 { " $count tracks" } else { "" }
+    let all = if count > 1 { " ${tr_count(m.prefs.lang, count, "menu.track_count_one", "menu.track_count_other")}" } else { "" }
     let renders = render_rows(m, id)
     match e.label {
         "Rename" => e.keys = m.key_or("F2", "")
@@ -393,12 +393,39 @@ pub fn draw_grouped(mut v: ui.View<Msg>, m: Model) {
     }
 }
 
+priv fn group_label(lang: Language, name: str) -> str {
+    let key = match name {
+        "Project" => "menu.group.project"
+        "Play and write" => "menu.group.play_write"
+        "Import" => "menu.group.import"
+        "Finish and share" => "menu.group.finish_share"
+        "Edit" => "menu.group.edit"
+        "Sound" => "menu.group.sound"
+        "Edit audio" => "menu.group.edit_audio"
+        "Time" => "menu.group.time"
+        "Notes" => "menu.group.notes"
+        "Takes" => "menu.group.takes"
+        "Send and delay" => "menu.group.send_delay"
+        "Freeze and flatten" => "menu.group.freeze_flatten"
+        "Export" => "menu.group.export"
+        "Row and track" => "menu.group.row_track"
+        "Loudness" => "menu.group.loudness"
+        "Colour" => "menu.group.colour"
+        "Movement" => "menu.group.movement"
+        "Space and voice" => "menu.group.space_voice"
+        "More" => "menu.group.more"
+        _ => return name.clone()
+    }
+    tr(lang, key)
+}
+
 priv fn draw_entry(mut v: ui.View<Msg>, m: Model, e: Entry, w: f64) {
+    let lang = m.prefs.lang
     v.stack("line", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
         let dim = !e.why.is_empty()
         entry_button(mut v, e.label, w, e.on, dim, if dim { Msg.Grouped { msg: .Why { text: e.why.clone() } } } else { e.msg.clone() })
         if dim {
-            v.describe(0, "Not now. ${e.why}")
+            v.describe(0, tr1(lang, "menu.not_now", e.why))
             let text = e.why.clone()
             v.on_input(|move i| { if i.kind is .Move && m.notice != text { .Send(Msg.Grouped { msg: .Why { text: text.clone() } }) } else { .Pass } })
         } else if e.on { v.describe(ui.SELECTABLE | ui.SELECTED, e.keys) } else { v.describe(0, e.keys) }
@@ -407,10 +434,11 @@ priv fn draw_entry(mut v: ui.View<Msg>, m: Model, e: Entry, w: f64) {
 }
 
 priv fn draw_group_line(mut v: ui.View<Msg>, m: Model, name: str, w: f64, after: bool) {
+    let lang = m.prefs.lang
     let open = m.grouped.open == name
     v.stack("line", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
-        entry_button(mut v, name, w, open, false, Msg.Grouped { msg: .Open { name: name.clone() } })
-        v.describe(if open { ui.EXPANDED } else { 0 }, "Opens more entries")
+        entry_button(mut v, group_label(lang, name), w, open, false, Msg.Grouped { msg: .Open { name: name.clone() } })
+        v.describe(if open { ui.EXPANDED } else { 0 }, tr(lang, "menu.opens_more"))
         let of = name.clone()
         // On the way over to an open group the pointer crosses the near ends of other lines. Those leave it open.
         let any = m.grouped.open.is_empty()
