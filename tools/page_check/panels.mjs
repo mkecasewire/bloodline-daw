@@ -306,7 +306,8 @@ export function collectControls() {
     if (el.type === 'hidden' || el.hidden) continue
     if (el.closest('[inert], [aria-hidden="true"]')) continue
     if (modalOpen && el.closest('#access')) continue
-    // Inline prose links inside the scrollable help guide are not app controls.
+    // Links and the buttons between the words of the guide scroll with its text, so its edge may cut them.
+    if (el.closest('#guide article')) continue
     if (el.tagName === 'A' && el.closest('#guide')) continue
     if (el.checkVisibility && !el.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true })) continue
     const r = el.getBoundingClientRect()

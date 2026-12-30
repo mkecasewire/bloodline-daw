@@ -27,6 +27,7 @@ const markup = `
   #backup li { display: flex; align-items: center; gap: 10px; padding: 6px 2px }
   #backup li label { flex: 1; min-width: 0; overflow-wrap: anywhere }
   #backup li small { display: block }
+  #backup input[type=checkbox] { width: 18px; height: 18px; margin: 0; vertical-align: middle }
   #backup progress { width: 100%; accent-color: var(--on) }
 </style>
 <h2 id="backup-title"></h2>
