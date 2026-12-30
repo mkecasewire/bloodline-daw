@@ -1,0 +1,65 @@
+namespace session
+
+test "swapping one of two clips keeps its identity and survives undo, redo and reload" {
+    let s = fixture()
+    let id = put_clip(mut s, 1, 2.0, 5.0)
+    let other = put_clip(mut s, 1, 5.0, 8.0)
+    assert s.rename_clip(id, "Verse") && s.set_clip_gain(id, 0.75)
+    assert s.set_fade_in(id, 1.5) && s.set_fade_out(id, 1.0)
+    assert s.set_bpm(120.0) // Now they overlap. A shorter replacement must not move the other clip.
+    let result = s.begin_sample("Processed", 8000.0, 1, 20000) ?? 0
+    assert s.feed_sample(result, Vec.filled<f32>(20000, -0.5), [])
+    let before = s.save()
+    assert s.replace_audio(id, result, 0.5, 2.0)
+    let .Some(c) = s.clip(id) else { fail NotFound {} }
+    assert c.start == 2.0 && c.track == 1 && c.name == "Verse" && c.gain == 0.75
+    assert c.sample == result && c.offset == 0.5 && c.dur == 2.0
+    assert c.fade_in == 1.5 && c.fade_out == 0.5
+    assert s.clip(other) is .Some(b) && b.sample == 1 && b.start == 5.0 && b.offset == 1.0 && b.dur == 3.0
+    let after = s.save()
+    assert s.undo() && s.save() == before
+    assert !s.drop_sample(result)
+    assert s.redo() && s.save() == after
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(after))?
+    assert copy.save() == after
+}
+
+test "a longer replacement clears covered neighbours like trimming the right edge" {
+    let s = fixture()
+    let id = put_clip(mut s, 1, 0.0, 1.0)
+    let covered = put_clip(mut s, 1, 1.0, 2.0)
+    let tail = put_clip(mut s, 1, 2.0, 5.0)
+    assert s.set_fade_in(id, 0.25) && s.set_fade_out(id, 0.75)
+    let result = add_sample(mut s, 24000)
+    let before = s.save()
+    assert s.replace_audio(id, result, 0.0, 3.0)
+    assert s.clip(covered).is_none()
+    assert layout(s, 1) == "$id:0.0-3.0@0.0 $tail:3.0-5.0@2.0"
+    assert s.clip(id) is .Some(c) && c.fade_in == 0.25 && c.fade_out == 0.75
+    assert s.undo() && s.save() == before
+}
+
+test "invalid ranges, unfinished audio and deleted clips leave the project and redo intact" {
+    let s = fixture()
+    let id = put_clip(mut s, 2, 1.0, 3.0)
+    let result = add_sample(mut s, 8000)
+    let partial = s.begin_sample("Incomplete", 8000.0, 1, 8000) ?? 0
+    assert s.feed_sample(partial, [0.5], [])
+    assert s.delete_clips([id])
+    let deleted = s.revision()
+    assert !s.replace_audio(id, result, 0.0, 1.0) && s.revision() == deleted
+    assert s.undo()
+    let revision = s.revision()
+    let saved = s.save()
+    assert !s.replace_audio(id, 0, 0.0, 1.0)
+    assert !s.replace_audio(id, partial, 0.0, 1.0)
+    for (offset, dur) in [
+        (-0.5f64, 0.5f64), (0.5, 0.501), (0.0, 0.0005), (0.0, -1.0),
+        (std.f64.INFINITY, 1.0), (0.0, std.f64.NAN), (std.f64.NAN, 0.1), (0.0, std.f64.INFINITY)
+    ] {
+        assert !s.replace_audio(id, result, offset, dur)
+    }
+    assert s.revision() == revision && s.save() == saved && s.redo()
+    assert s.undo() && s.replace_audio(id, result, 0.9, 0.1)
+}

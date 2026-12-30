@@ -1,0 +1,422 @@
+/// The SF2 reader. An SF2 file is a tree of chunks: the recordings in one, and tables that point to each other.
+/// A preset has zones that name instruments, and an instrument has zones that name recordings.
+namespace multisample
+
+/// Generators and modulators read for one instrument. Tables that point back and forth stop here.
+priv const MAX_STEPS: u64 = 4_000_000
+
+/// One playable sound of a file, with its MIDI bank and program.
+@derive(Eq, Show)
+pub struct Preset { pub name: str, pub bank: u16, pub program: u16 }
+
+/// A recording inside an SF2 file.
+@derive(Copy, Eq, Show)
+pub struct Samples {
+    pub frames: u64
+    /// Frames per second.
+    pub rate: u32
+    /// The other side of a stereo recording, if a zone plays it too: an index into `Instrument.recordings`.
+    /// Each side has its own zones, so a key press sounds both.
+    pub pair: Option<u64> = .None
+    /// Where the 16-bit values start in the file.
+    priv at: u64
+    /// Where the lowest 8 bits of 24 start.
+    priv fine: Option<u64> = .None
+}
+
+@derive(Copy)
+priv struct Table { at: u64 = 0, count: u64 = 0 }
+
+/// The three tables that say what zones hold, for presets or for instruments.
+@derive(Copy)
+priv struct Tables { heads: Table, bags: Table, mods: Table, gens: Table }
+
+/// The contents of an SF2 file, without its recordings. Pass the same bytes to every call.
+pub struct Sf2 {
+    pub presets: Vec<Preset>
+    priv size: u64
+    priv sound: Table
+    priv fine: Option<u64>
+    priv upper: Tables
+    priv lower: Tables
+    priv samples: Table
+}
+
+priv const RIFF: u32 = 0x46464952
+priv const SFBK: u32 = 0x6b626673
+priv const LIST: u32 = 0x5453494c
+
+/// Reads the tables of an SF2 file.
+pub fn open_sf2(bytes: [u8]) -> Result<Sf2, Error> { try open(bytes) }
+
+priv fn u16_at(bytes: [u8], at: u64) -> u64 { std.bytes.load_u16_le(bytes, at).to_u64() }
+priv fn u32_at(bytes: [u8], at: u64) -> u64 { std.bytes.load_u32_le(bytes, at).to_u64() }
+
+/// Text of up to 20 bytes, ended by a zero.
+priv fn name_at(bytes: [u8], at: u64) -> str {
+    let end = at
+    while end < at + 20 && bytes[end] != 0 { end += 1 }
+    std.text.from_windows_1252(bytes[at..end]).trim()
+}
+
+priv fn table(t: Table, record: u64) -> Table fails { Error } {
+    // The last record only marks the end.
+    if t.count < record || t.count % record != 0 { fail .Damaged }
+    Table { at: t.at, count: t.count / record - 1 }
+}
+
+priv fn open(bytes: [u8]) -> Sf2 fails { Error } {
+    if bytes.len() < 12 { fail (if bytes.len() < 4 || std.bytes.load_u32_le(bytes, 0) == RIFF { Error.Truncated } else { Error.NotSf2 }) }
+    if std.bytes.load_u32_le(bytes, 0) != RIFF || std.bytes.load_u32_le(bytes, 8) != SFBK { fail .NotSf2 }
+    // Chunks by name, as bytes. The size in the first header is often wrong, so it is not used.
+    let chunks = Map.new<u32, Table>()
+    let at: u64 = 12
+    while at + 8 <= bytes.len() {
+        let size = u32_at(bytes, at + 4)
+        if size > bytes.len() - at - 8 { fail .Truncated }
+        let id = std.bytes.load_u32_le(bytes, at)
+        if id == LIST && size >= 4 {
+            let inner = at + 12
+            let end = at + 8 + size
+            while inner + 8 <= end {
+                let part = u32_at(bytes, inner + 4)
+                if part > end - inner - 8 { fail .Truncated }
+                let key = std.bytes.load_u32_le(bytes, inner)
+                // INFO can repeat names many times; the first of each counts.
+                if chunks.len() < 100 && !chunks.contains(key) { chunks.insert(key, Table { at: inner + 8, count: part }) }
+                inner += 8 + part + part % 2
+            }
+        }
+        at += 8 + size + size % 2
+    }
+    let version = chunk(chunks, "ifil")?
+    if version.count < 4 { fail .Damaged }
+    if u16_at(bytes, version.at) == 3 { fail .Compressed }
+    if u16_at(bytes, version.at) != 2 { fail .NotSf2 }
+    let sound = chunk(chunks, "smpl")?
+    let frames = sound.count / 2
+    let fine: Option<u64> = .None
+    if chunks.lookup(id_of("sm24")) is .Some(f) {
+        if u16_at(bytes, version.at + 2) >= 4 && f.count >= frames { fine = .Some(f.at) }
+    }
+    let upper = Tables {
+        heads: table(chunk(chunks, "phdr")?, 38)?
+        bags: table(chunk(chunks, "pbag")?, 4)?
+        mods: table(chunk(chunks, "pmod")?, 10)?
+        gens: table(chunk(chunks, "pgen")?, 4)?
+    }
+    let lower = Tables {
+        heads: table(chunk(chunks, "inst")?, 22)?
+        bags: table(chunk(chunks, "ibag")?, 4)?
+        mods: table(chunk(chunks, "imod")?, 10)?
+        gens: table(chunk(chunks, "igen")?, 4)?
+    }
+    let samples = table(chunk(chunks, "shdr")?, 46)?
+    if upper.heads.count > 65_536 { fail .Limit }
+    let presets: Vec<Preset> = []
+    for i in 0..upper.heads.count {
+        let p = upper.heads.at + 38 * i
+        presets.push(Preset {
+            name: name_at(bytes, p)
+            program: std.bytes.load_u16_le(bytes, p + 20)
+            bank: std.bytes.load_u16_le(bytes, p + 22)
+        })
+    }
+    if presets.is_empty() { fail .Empty }
+    Sf2 { presets: move presets, size: bytes.len(), sound: Table { at: sound.at, count: frames }, fine, upper, lower, samples }
+}
+
+priv fn id_of(name: str) -> u32 { std.bytes.load_u32_le(std.bytes.of_str(name), 0) }
+
+priv fn chunk(chunks: Map<u32, Table>, name: str) -> Table fails { Error } {
+    chunks.lookup(id_of(name)) ?? (fail .Truncated)
+}
+
+priv const PAN: u64 = 17
+priv const INSTRUMENT: u64 = 41
+priv const SAMPLE: u64 = 53
+priv const FILTER_DECAY: u64 = 28
+priv const ROOT: u64 = 58
+
+/// The settings of one zone, by generator number, on top of those of the global zone.
+priv struct Layer {
+    amounts: [i64; 64]
+    keys: (u8, u8)
+    velocities: (u8, u8)
+    /// How much velocity lowers the level, in centibels.
+    velocity: i64
+    /// The instrument or recording.
+    target: Option<u64> = .None
+}
+
+/// What the description of the format says a setting is when it is not written.
+priv fn default_amount(id: u64) -> i64 {
+    match id {
+        8 => 13500
+        21 | 23 | 25 | 26 | 27 | 28 | 30 | 33 | 34 | 35 | 36 | 38 => -12000
+        56 => 100
+        46 | 47 | 58 => -1
+        _ => 0
+    }
+}
+
+/// The range of the sum of both levels, for the settings that are used.
+priv fn range_of(id: u64) -> (i64, i64) {
+    match id {
+        8 => (1500, 13500)
+        9 => (0, 960)
+        11 => (-12000, 12000)
+        17 => (-500, 500)
+        25 | 27 | 33 | 35 => (-12000, 5000)
+        26 | 28 | 30 | 34 | 36 | 38 => (-12000, 8000)
+        29 => (0, 1000)
+        37 | 48 => (0, 1440)
+        51 => (-120, 120)
+        52 => (-99, 99)
+        56 => (0, 1200)
+        _ => (-32768, 32767)
+    }
+}
+
+/// Settings that only an instrument can hold.
+priv fn only_lower(id: u64) -> bool {
+    match id { 0 | 1 | 2 | 3 | 4 | 12 | 45 | 46 | 47 | 50 | 54 | 57 | 58 => true, _ => false }
+}
+
+/// Settings without a place in the model. The rest of the 60 are used.
+priv fn unused_name(id: u64) -> Option<str> {
+    let name = match id {
+        5 => "vibrato and LFO to pitch"
+        6 => "vibrato and LFO to pitch"
+        7 => "envelope to pitch"
+        10 => "LFO to filter"
+        13 => "LFO to volume"
+        15 => "chorus"
+        16 => "reverb"
+        31 | 32 | 39 | 40 => "key to envelope times"
+        46 => "fixed key"
+        47 => "fixed velocity"
+        _ => return .None
+    }
+    .Some(name)
+}
+
+priv struct Walk { left_out: Tally = Tally {}, steps: u64 = 0 }
+
+priv fn Walk.step(mut w: Walk, count: u64) fails { Error } {
+    if count > MAX_STEPS - w.steps { fail .Limit }
+    w.steps += count
+}
+
+/// The part of table `to` that record `i` points at, through the 16-bit index `offset` bytes into it.
+priv fn span(bytes: [u8], from: Table, record: u64, offset: u64, i: u64, to: Table) -> (u64, u64) fails { Error } {
+    let a = u16_at(bytes, from.at + record * i + offset)
+    let b = u16_at(bytes, from.at + record * (i + 1) + offset)
+    if a > b || b > to.count { fail .Damaged }
+    (a, b)
+}
+
+/// Reads zone `bag` on top of `base`. `last` is the generator that ends a zone and names its target.
+priv fn Walk.layer(mut w: Walk, bytes: [u8], t: Tables, bag: u64, base: Layer, last: u64) -> Layer fails { Error } {
+    let l = Layer { target: .None, ..base }
+    let gens = span(bytes, t.bags, 4, 0, bag, t.gens)?
+    let mods = span(bytes, t.bags, 4, 2, bag, t.mods)?
+    w.step(1 + gens.1 - gens.0 + mods.1 - mods.0)?
+    for i in gens.0..gens.1 {
+        let at = t.gens.at + 4 * i
+        let id = u16_at(bytes, at)
+        if id == last {
+            l.target = .Some(u16_at(bytes, at + 2))
+            break
+        }
+        if id == 43 { l.keys = (bytes[at + 2], bytes[at + 3]); continue }
+        if id == 44 { l.velocities = (bytes[at + 2], bytes[at + 3]); continue }
+        if id >= 64 || (last == INSTRUMENT && only_lower(id)) { continue }
+        let amount = std.bytes.load_i16_le(bytes, at + 2).to_i64()
+        l.amounts[id] = amount
+        if unused_name(id) is .Some(name) {
+            if amount != (if last == SAMPLE { default_amount(id) } else { 0 }) { w.left_out.add(name) }
+        }
+    }
+    for i in mods.0..mods.1 {
+        let at = t.mods.at + 10 * i
+        let amount = std.bytes.load_i16_le(bytes, at + 4).to_i64()
+        // Velocity, falling and concave, to level: the one that every instrument has unless it says otherwise.
+        if u16_at(bytes, at) == 0x0502 && u16_at(bytes, at + 2) == 48 && u16_at(bytes, at + 6) == 0 && u16_at(bytes, at + 8) == 0 {
+            l.velocity = amount
+        } else if amount != 0 {
+            w.left_out.add("modulator")
+        }
+    }
+    l
+}
+
+/// Reads one preset as an instrument. `preset` is an index into `file.presets`.
+///
+/// Built-in modulation other than velocity to level is not applied: controllers belong to the player.
+pub fn read_sf2(bytes: [u8], file: Sf2, preset: u64) -> Result<Loaded, Error> { try load_sf2(bytes, file, preset) }
+
+priv fn load_sf2(bytes: [u8], file: Sf2, preset: u64) -> Loaded fails { Error } {
+    if bytes.len() != file.size { fail .Damaged }
+    if preset >= file.presets.len() { fail .NoPreset }
+    let w = Walk {}
+    let instrument = Instrument {}
+    let numbers = Map.new<u64, u64>()
+    let defaults = Layer { amounts: [0; 64], keys: (0, 127), velocities: (0, 127), velocity: 960 }
+    for id in 0..64u64 { defaults.amounts[id] = default_amount(id) }
+
+    let bags = span(bytes, file.upper.heads, 38, 24, preset, file.upper.bags)?
+    let upper_base = Layer { amounts: [0; 64], keys: (0, 127), velocities: (0, 127), velocity: 0 }
+    for bag in bags.0..bags.1 {
+        let upper = w.layer(bytes, file.upper, bag, upper_base, INSTRUMENT)?
+        let .Some(target) = upper.target else {
+            // Only a first zone without a target is global.
+            if bag == bags.0 { upper_base = upper }
+            continue
+        }
+        if target >= file.lower.heads.count { fail .Damaged }
+        let lower_bags = span(bytes, file.lower.heads, 22, 20, target, file.lower.bags)?
+        let lower_base = defaults
+        for lower_bag in lower_bags.0..lower_bags.1 {
+            let lower = w.layer(bytes, file.lower, lower_bag, lower_base, SAMPLE)?
+            let .Some(sample) = lower.target else {
+                if lower_bag == lower_bags.0 { lower_base = lower }
+                continue
+            }
+            let keys = overlap(upper.keys, lower.keys)
+            let velocities = overlap(upper.velocities, lower.velocities)
+            if keys.0 > keys.1 || velocities.0 > velocities.1 { continue }
+            if sample >= file.samples.count { fail .Damaged }
+            let head = file.samples.at + 46 * sample
+            let .Some(found) = file.samples_at(bytes, head) else {
+                w.left_out.add("damaged or missing recording")
+                continue
+            }
+            if instrument.zones.len() == MAX_ZONES { fail .Limit }
+            let n = numbers.lookup(sample) ?? instrument.recordings.len()
+            if n == instrument.recordings.len() {
+                numbers.insert(sample, n)
+                instrument.recordings.push(Recording { name: name_at(bytes, head), source: .Inside { samples: found } })
+            }
+            let z = zone_of(bytes, head, found.frames, upper, lower)
+            if z.loop_kind == .Off && lower.amounts[54] & 1 == 1 { w.left_out.add("damaged loop") }
+            z.recording = n
+            z.key_low = keys.0
+            z.key_high = keys.1
+            z.velocity_low = velocities.0
+            z.velocity_high = velocities.1
+            instrument.zones.push(z)
+        }
+    }
+    if instrument.zones.is_empty() { fail .Empty }
+    for i in 0..numbers.len() {
+        let sample = numbers.keys_view()[i]
+        let head = file.samples.at + 46 * sample
+        let kind = u16_at(bytes, head + 44)
+        if kind != 2 && kind != 4 { continue }
+        let other = numbers.lookup(u16_at(bytes, head + 42))
+        if instrument.recordings[i].source is .Inside(s) {
+            let paired = Samples { pair: other, ..s }
+            instrument.recordings[i].source = .Inside { samples: paired }
+        }
+    }
+    Loaded { instrument: move instrument, left_out: w.left_out.list() }
+}
+
+priv fn overlap(a: (u8, u8), b: (u8, u8)) -> (u8, u8) {
+    (std.num.max(a.0, b.0), std.num.min(127, std.num.min(a.1, b.1)))
+}
+
+/// The recording that the header at `head` describes, if it lies in this file.
+priv fn Sf2.samples_at(file: Sf2, bytes: [u8], head: u64) -> Option<Samples> {
+    let start = u32_at(bytes, head + 20)
+    let end = u32_at(bytes, head + 24)
+    let rate = std.bytes.load_u32_le(bytes, head + 36)
+    let in_rom = u16_at(bytes, head + 44) >= 0x8000
+    if in_rom || start >= end || end > file.sound.count || rate == 0 || rate > 768_000 { return .None }
+    let fine: Option<u64> = if file.fine is .Some(f) { .Some(f + start) } else { .None }
+    .Some(Samples { frames: end - start, rate, at: file.sound.at + 2 * start, fine })
+}
+
+/// Seconds from the format's logarithmic times.
+priv fn seconds(amount: i64) -> f64 { if amount <= -12000 { 0.0 } else { std.f64.exp2(amount.to_f64() / 1200.0) } }
+
+priv fn zone_of(bytes: [u8], head: u64, frames: u64, upper: Layer, lower: Layer) -> Zone {
+    let sum: [i64; 64] = [0; 64]
+    for id in 0..64u64 {
+        let r = range_of(id)
+        sum[id] = std.num.clamp(lower.amounts[id] + upper.amounts[id], r.0, r.1)
+    }
+    let own = u32_at(bytes, head + 20).to_i64()
+    let last = frames.to_i64()
+    let loop_start = u32_at(bytes, head + 28).to_i64() - own + sum[2] + 32768 * sum[45]
+    let loop_end = u32_at(bytes, head + 32).to_i64() - own + sum[3] + 32768 * sum[50]
+    let start = std.num.clamp(sum[0] + 32768 * sum[4], 0, last)
+    let end = std.num.clamp(last + sum[1] + 32768 * sum[12], start, last)
+    let loops = loop_start >= 0 && loop_start < loop_end && loop_end <= last
+    let written = bytes[head + 40]
+    let root = if sum[ROOT] >= 0 && sum[ROOT] <= 127 {
+        sum[ROOT].to_f64()
+    } else if written <= 127 {
+        written.to_f64()
+    } else {
+        60.0
+    }
+    let z = Zone {
+        root
+        tune: (100 * sum[51] + sum[52]).to_f64() + bytes[head + 41].to_i8().to_f64()
+        key_track: sum[56].to_f64()
+        start: start.to_u64()
+        end: .Some(end.to_u64())
+        gain: from_db(sum[48].to_f64() / -10.0)
+        pan: sum[PAN].to_f64() / 500.0
+        velocity_curve: std.num.clamp(lower.velocity + upper.velocity, 0, 1440).to_f64() / 480.0
+        amp: Envelope {
+            delay: seconds(sum[33])
+            attack: seconds(sum[34])
+            hold: seconds(sum[35])
+            // The format gives the time to fall by 100 dB.
+            decay: seconds(sum[36]) * 0.6
+            sustain: from_db(sum[37].to_f64() / -10.0)
+            release: seconds(sum[38]) * 0.6
+        }
+        group: sum[57]
+        stopped_by: sum[57]
+    }
+    if loops && (sum[54] & 3 == 1 || sum[54] & 3 == 3) {
+        z.loop_kind = if sum[54] & 3 == 1 { .Always } else { .UntilRelease }
+        z.loop_start = .Some(loop_start.to_u64())
+        z.loop_end = .Some(loop_end.to_u64())
+    }
+    if sum[8] < 13500 || sum[9] > 0 || sum[11] < 0 {
+        z.filter = .Some(Filter {
+            cutoff: 8.175798915643707 * std.f64.exp2(sum[8].to_f64() / 1200.0)
+            resonance: sum[9].to_f64() / 10.0
+            depth: sum[11].to_f64()
+            envelope: Envelope {
+                delay: seconds(sum[25])
+                attack: seconds(sum[26])
+                hold: seconds(sum[27])
+                decay: seconds(sum[FILTER_DECAY])
+                sustain: 1.0 - sum[29].to_f64() / 1000.0
+                release: seconds(sum[30])
+            }
+        })
+    }
+    z
+}
+
+/// Copies frames of a recording, from frame `from` on, into `out` as values from -1 to 1. Returns how many
+/// there were. `bytes` is the SF2 file.
+pub fn read_samples(bytes: [u8], samples: Samples, from: u64, mut out: [f32]) -> u64 {
+    if from >= samples.frames || samples.at > bytes.len() || samples.frames > (bytes.len() - samples.at) / 2 { return 0 }
+    let count = std.num.min(out.len(), samples.frames - from)
+    let fine: Option<u64> = samples.fine
+    if fine is .Some(f) && (f > bytes.len() || samples.frames > bytes.len() - f) { return 0 }
+    for i in 0..count {
+        let x = std.bytes.load_i16_le(bytes, samples.at + 2 * (from + i)).to_i32() * 256
+        if fine is .Some(f) { x += bytes[f + from + i].to_i32() }
+        out[i] = x.to_f32() / 8388608.0
+    }
+    count
+}

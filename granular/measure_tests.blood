@@ -1,0 +1,172 @@
+namespace granular
+
+// Read a flat stretch inside one long grain so the window does not
+// contribute sidebands to the resampling measurements.
+priv fn held(hz: f64, key: u32, cents: f64) -> Vec<f32> {
+    let i = instrument(48_000.0)
+    apply(mut i, [
+        (DENSITY, 1.0), (LENGTH, 500.0), (EDGE, 0.05), (POSITION, 0.1),
+        (SPEED, 0.0), (TUNE, cents), (LEVEL, 1.0),
+    ])
+    assert i.note_on(key, 1.0)
+    let (x, _) = play(mut i, sine(hz), [], 18_000, 128)
+    x.slice(2000, 18_000)
+}
+
+priv fn measured_hz(x: [f32]) -> f64 {
+    let first: f64 = 0.0
+    let last: f64 = 0.0
+    let count: u64 = 0
+    for j in 1..x.len() {
+        if x[j - 1] < 0.0 && x[j] >= 0.0 {
+            last = j.to_f64() - x[j].to_f64() / (x[j] - x[j - 1]).to_f64()
+            if count == 0 { first = last }
+            count += 1
+        }
+    }
+    assert count > 2
+    (count - 1).to_f64() * 48_000.0 / (last - first)
+}
+
+test "pitch follows the key and fine tuning at five pitches" {
+    let worst: f64 = 0.0
+    for key in [48u32, 55, 60, 67, 72] {
+        for fine in [0.0f64, 29.0] {
+            let want = 220.0 * std.f64.exp2((key.to_f64() - 60.0 + fine / 100.0) / 12.0)
+            let heard = measured_hz(held(220.0, key, fine))
+            worst = std.f64.max(worst, (1200.0 * std.f64.log2(heard / want)).abs())
+        }
+    }
+    dbg(worst)
+    assert worst < 0.5
+}
+
+test "one octave up suppresses tones that would fold into the audible band" {
+    let reference = rms(held(1000.0, 72, 0.0))
+    assert reference > 0.45
+    let loudest: f64 = 0.0
+    for hz in [14_000.0f64, 15_000.0, 16_000.0, 18_000.0, 20_000.0, 22_000.0] {
+        let ratio = rms(held(hz, 72, 0.0)) / reference
+        loudest = std.f64.max(loudest, ratio)
+    }
+    dbg(20.0 * std.f64.log10(loudest))
+    assert loudest < 0.001
+}
+
+test "one, eight and sixty four grains have similar levels with aligned or scattered positions" {
+    let i = instrument(48_000.0)
+    let x = noise(325)
+    for spread in [0.0f64, 0.35] {
+        assert i.set(POSITION_SPREAD, spread)
+        let quiet: f64 = 1.0
+        let loud: f64 = 0.0
+        for count in [1.0f64, 8.0, 64.0] {
+            i.silence()
+            assert i.set(DENSITY, count)
+            assert i.note_on(60, 1.0)
+            let (l, _) = play(mut i, x, [], 28_800, 256)
+            let level = rms(l[9600..])
+            dbg((spread, count, level))
+            quiet = std.num.min(quiet, level)
+            loud = std.num.max(loud, level)
+        }
+        assert quiet > 0.05
+        assert 20.0 * std.f64.log10(loud / quiet) < 2.5
+    }
+}
+
+test "grain edges return to zero and density changes do not click" {
+    let i = instrument(48_000.0)
+    apply(mut i, [
+        (DENSITY, 1.0), (LENGTH, 5.0), (SPEED, 0.0), (POSITION, 0.5), (LEVEL, 1.0),
+    ])
+    let x: Vec<f32> = Vec.filled(2400, 1.0)
+    assert i.note_on(60, 1.0)
+    let (l, _) = play(mut i, x, [], 2400, 37)
+    assert l[1200] == 0.0 && l[1199] == 0.0 && l[1320] > 0.6
+    for j in 1..l.len() { assert (l[j] - l[j - 1]).abs() < 0.03 }
+    assert i.set(DENSITY, 64.0)
+    let (dense, _) = play(mut i, x, [], 1600, 31)
+    assert i.set(DENSITY, 8.0)
+    let (after, _) = play(mut i, x, [], 256, 128)
+    assert (after[0] - dense[1599]).abs() < 0.03
+    for j in 1..after.len() { assert (after[j] - after[j - 1]).abs() < 0.03 }
+}
+
+test "the scan head can stop or move independently of grain pitch and direction" {
+    let x: Vec<f32> = Vec.from_fn(48_000) { j => j.to_f32() / 48_000.0 }
+    for speed in [0.0f64, 0.5, 1.0, -0.5] {
+        for reverse in [0.0f64, 1.0] {
+            let i = instrument(48_000.0)
+            apply(mut i, [(POSITION, 0.5), (SPEED, speed), (REVERSE, reverse), (LENGTH, 100.0), (DENSITY, 1.0)])
+            assert i.note_on(72, 1.0)
+            let (l, _) = play(mut i, x, [], 9600, 128)
+            assert (l[2500] < l[2400]) == (reverse == 1.0)
+            let slope = (l[7200] - l[2400]).to_f64() / (l[2500] - l[2400]).to_f64()
+            let expected = if reverse == 1.0 { -24.0 * speed } else { 24.0 * speed }
+            assert (slope - expected).abs() < 0.02
+        }
+    }
+}
+
+test "loop limits isolate a region, and one shot playback finishes" {
+    let sample: Vec<f32> = Vec.from_fn(1600) { k => if k >= 400 && k < 1200 { 1.0f32 } else { -1.0f32 } }
+    let i = instrument(8000.0)
+    apply(mut i, [(LOOP_START, 0.25), (LOOP_END, 0.75)])
+    assert i.note_on(60, 1.0)
+    let (l, _) = play(mut i, sample, [], 4800, 37)
+    assert l.all({ x => x >= 0.0 }) && rms(l) > 0.1
+    i.silence()
+    assert i.set(LOOP, 0.0)
+    assert i.note_on(60, 1.0)
+    let (once, _) = play(mut i, sample, [], 3200, 128)
+    assert once[1500] < 0.0 && once[1600..].all({ x => x == 0.0 })
+    assert !i.active()
+}
+
+test "velocity sets amplitude and the filter attenuates treble" {
+    let x = sine(8000.0)
+    let i = instrument(48_000.0)
+    assert i.note_on(60, 1.0)
+    let (full, _) = play(mut i, x, [], 9600, 128)
+    i.silence()
+    assert i.note_on(60, 0.25)
+    let (soft, _) = play(mut i, x, [], 9600, 128)
+    assert (rms(soft) / rms(full) - 0.25).abs() < 0.0001
+    i.silence()
+    assert i.set(CUTOFF, 500.0)
+    assert i.note_on(60, 1.0)
+    let (dark, _) = play(mut i, x, [], 9600, 128)
+    assert rms(dark) < 0.1 * rms(full)
+}
+
+test "the volume envelope holds at sustain and reaches silence after release" {
+    let i = instrument(8000.0)
+    apply(mut i, [
+        (POSITION, 0.5), (DENSITY, 1.0), (LENGTH, 500.0), (EDGE, 0.05), (SPEED, 0.0),
+        (ATTACK, 0.1), (DECAY, 0.05), (SUSTAIN, 0.5), (RELEASE, 0.1), (LEVEL, 1.0),
+    ])
+    let x: Vec<f32> = Vec.filled(8000, 1.0)
+    assert i.note_on(60, 1.0)
+    let (held, _) = play(mut i, x, [], 1600, 73)
+    assert (held[399] - 0.5).abs() < 0.001
+    assert (held[799] - 1.0).abs() < 0.001
+    assert (held[1200] - 0.5).abs() < 0.001
+    assert (held[1599] - 0.5).abs() < 0.001
+    i.note_off(60)
+    let (tail, _) = play(mut i, x, [], 900, 128)
+    assert (tail[399] - 0.25).abs() < 0.001
+    assert tail[801..].all({ v => v == 0.0 })
+    assert !i.active()
+}
+
+test "the smallest positive sustain cannot leave a released key hanging" {
+    let i = instrument(8000.0)
+    apply(mut i, [(ATTACK, 0.001), (DECAY, 0.001), (SUSTAIN, std.f64.from_bits(1)), (RELEASE, 0.005)])
+    assert i.note_on(60, 1.0)
+    let x: Vec<f32> = Vec.filled(500, 0.5)
+    let _ = play(mut i, x, [], 128, 128)
+    i.release_all()
+    let _ = play(mut i, x, [], 128, 128)
+    assert !i.active()
+}
