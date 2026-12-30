@@ -222,7 +222,7 @@ priv fn compare_clips(lists: Vec<NoteList>, a: Project, b: Project) -> Option<St
         for c in a.clips { let _ = known.insert(c.sample) }
         let copies = fresh.view_of().all({ c => known.contains(c.sample) })
         let what = if n == 1 { "clip “${fresh[0].name}”" } else { "$n clips" }
-        return .Some(Step { name: if copies { "Copy $what" } else if gone.len() == n { "Replace $what" } else { "Add $what" }, place: place_of(b, fresh) })
+        return .Some(Step { name: if copies && fresh.view_of().all({ c => c.link.is_some() }) { "Copy linked $what" } else if copies { "Copy $what" } else if gone.len() == n { "Replace $what" } else { "Add $what" }, place: place_of(b, fresh) })
     }
     if !moved.is_empty() {
         return .Some(Step { name: if moved.len() == 1 { "Move clip “${moved[0].name}”" } else { "Move ${moved.len()} clips" }, place: place_of(b, moved) })
@@ -260,6 +260,7 @@ priv fn clip_change(lists: Vec<NoteList>, a: Clip, b: Clip) -> str {
     if a.fade_in != b.fade_in || a.fade_out != b.fade_out { return "Change a fade" }
     if a.name != b.name { return "Rename a clip" }
     if a.colour != b.colour { return "Colour a clip" }
+    if a.link != b.link { return "Make a clip independent" }
     "Change clips"
 }
 
