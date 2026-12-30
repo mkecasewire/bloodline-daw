@@ -104,7 +104,7 @@ pub const WT_RECORDING: u32 = 20
 /// The names of the tables by their numbers, which songs keep.
 pub const WT_TABLES: [str; 33] = [
     "Saw", "Square", "Triangle", "Octaves", "Fifths", "Reed", "Vowel", "Glass", "Chime", "Hollow",
-    "Brass", "Pipe", "Comb", "Bell", "Wire", "Organ", "Nasal", "Flute", "Clavinet", "Air",
+    "Brass", "Pipe", "Comb", "Bell", "Wire", "Organ", "Nasal", "Flute", "Strung keys", "Air",
     "Recording", "Four vowels", "Opening voice", "Growl", "Snarl", "Church bell", "Organ stops", "Folded", "Synced",
     "Steps", "Broken code", "Pitched noise", "Plucked string",
 ]
