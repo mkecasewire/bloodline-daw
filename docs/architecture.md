@@ -1550,6 +1550,18 @@ the worker and discards pending replies. Closing the panel leaves the check runn
 view with the song revision it represents, so edits mark it out of date. Visiting a finding uses its time in
 seconds and stable track id. Ignore only removes a row from this report.
 
+### A first balance
+
+"First balance…" (`app/start_levels.blood`) uses the same worker with the `advice_balance_*` functions of `advice.wasm`, which have the
+signatures of the check. Request `271` listens and `272` stops. `app_start_levels(h, progress, json)` answers like `app_mix_check`;
+the rows are `advice.Heard`, the mix first. Each has the loudness of a track after its fader, shares of its spectrum, and loudness and
+peak of up to 1,024 stretches of the song. `advice/balance.blood` guesses the parts and works out the moves in the app, so that a
+corrected guess or another amount needs no new listening.
+
+While the panel is open the song holds the proposal in an open gesture, as with a groove, and `Model.saved` leaves it out. The
+louder of before and after is turned down on Main by the difference that `foretell` works out from the stretches. `Session.set_stands`
+changes all tracks as one edit. What was heard is kept with the revision of the song and used again until the song changes.
+
 ## Frequencies in the clip detail
 
 The Waveform and Frequencies buttons change only the view. After a UI step, `web/clip-spectrum.js` reads

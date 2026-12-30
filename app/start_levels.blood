@@ -410,14 +410,14 @@ priv fn levels_row(mut v: ui.View<Msg>, m: Model, i: u64, w: f64) {
     let why = m.why_still(i)
     let says = why.clone()
     if why.is_empty() {
-        says = "${gain_text(s.was[i].0)} → ${gain_text(to.gain)}${if to.short { ", as far as it goes" } else { "" }}"
+        says = "${gain_text(s.was[i].0)} → ${gain_text(to.gain)}${if to.short { " (most)" } else { "" }}"
     }
     let more: Vec<str> = []
     if to.pan != s.was[i].1 { more.push(pan_text(to.pan)) }
     if to.low_cut is .Some(hz) { more.push("cut ${short_number(hz, 0)} Hz") }
-    v.stack("says", ui.Box { w: px(238.0), h: px(16.0) }) { mut v =>
-        write(mut v, says, 0.0, 1.0, if more.is_empty() { 238.0 } else { 150.0 }, 14.0, if why.is_empty() { TEXT } else { DIM_TEXT }, small)
-        write(mut v, std.text.join(more, ", "), 150.0, 1.0, 88.0, 14.0, DIM_TEXT, small)
+    v.stack("says", ui.Box { w: px(264.0), h: px(16.0) }) { mut v =>
+        write(mut v, says, 0.0, 1.0, if more.is_empty() { 264.0 } else { 172.0 }, 14.0, if why.is_empty() { TEXT } else { DIM_TEXT }, small)
+        write(mut v, std.text.join(more, ", "), 176.0, 1.0, 88.0, 14.0, DIM_TEXT, small)
     }
     value_button(mut v, "leave", "Leave ${t.name} as it is", "Leave", if x.leave { .On } else { .Plain }, 60.0, 20.0, ui.Font.aligned(11.0, 0, .Center), ask_levels(.Leave { id: x.id }))
     v.describe(if x.leave { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
