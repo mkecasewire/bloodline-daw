@@ -1,0 +1,71 @@
+/// Drives the panel that finishes a mix with real events.
+namespace app;
+
+priv const DONE: [f64; 10] = [-24.0, -8.0, -24.0, -14.0, -1.2, -14.0, -14.0, -1.0, 0.0, 1.0]
+
+priv fn opened() -> Rig {
+    let r = Rig.new()
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Finish for release…")
+    assert r.m.menu is .Finish
+    r
+}
+
+test "a mix is finished, compared, saved and given up, and the song stays as it was" {
+    let r = opened()
+    let song = r.m.song.save()
+    r.click_on(0, "Loud")
+    r.click_on(0, "50%")
+    r.click_on(0, "Start")
+    assert r.m.effects == [(148, 1050.0)]
+    assert r.m.finishing(1, [0.4], "") && r.m.finishing(2, [0.1], "")
+    // Closing the panel does not stop the work, and it cannot be started twice.
+    r.click_on(0, "Close")
+    assert r.m.menu is .None
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Finish for release…")
+    assert r.controls("Start").is_empty() && !r.controls("Stop").is_empty()
+    assert !r.m.finishing(3, [1.0], "") && r.m.finishing(3, DONE, "")
+    r.redraw()
+    r.click_on(0, "Hear before")
+    r.click_on(0, "Hear after")
+    r.click_on(0, "Save WAV")
+    // Closing ends the comparison and keeps the result.
+    r.click_on(0, "Close")
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Finish for release…")
+    r.click_on(0, "Change settings")
+    assert r.m.effects == [(148, 1050.0), (149, 1.0), (149, 2.0), (150, 1.0), (149, 0.0), (150, 0.0)]
+    assert r.m.finish.target == 1 && r.m.finish.percent == 50 && !r.controls("Start").is_empty()
+    assert r.m.song.save() == song
+}
+
+test "work is stopped, a problem is shown until the next start, and late reports are refused" {
+    let r = opened()
+    r.click_on(0, "Start")
+    // The last one: the transport has a Stop too.
+    let (x, y, w, h) = r.controls("Stop")[r.controls("Stop").len() - 1]
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert [e.0 for e in r.m.effects] == [148, 150] && r.m.finish.stage is .Settings
+    assert !r.m.finishing(1, [0.5], "") && !r.m.finishing(3, DONE, "")
+    r.click_on(0, "Start")
+    assert r.m.finishing(0, [], "Too long") && r.m.finish.problem == "Too long"
+    r.redraw()
+    r.click_on(0, "Start")
+    assert r.m.finish.problem == "" && r.m.finish.stage is .Mixing
+    assert !r.m.finishing(1, [std.f64.NAN], "") && !r.m.finishing(1, [], "") && !r.m.finishing(9, [], "")
+    // Another project ends the work.
+    assert r.m.load(r.m.song.save())
+    assert r.m.effects[r.m.effects.len() - 1] == (150, 0.0)
+}
+
+test "an empty song has nothing to finish, and a missed goal is told in plain words" {
+    let r = Rig.empty()
+    r.m.on_finish(.Open)
+    assert r.m.menu is .None && r.m.notice == "There is nothing to finish yet."
+    assert finish_words(DONE).0 == "It reached the goal of \u{2212}14.0 LUFS."
+    let short = [-30.0f64, -1.0, -30.0, -17.5, -1.0, -17.5, -14.0, -1.0, 3.5, 0.0]
+    assert finish_words(short).0 == "It is 3.5 dB below the goal of \u{2212}14.0 LUFS: its loudest peaks are in the way."
+    let silent = [-120.0f64, -120.0, -120.0, -120.0, -120.0, -120.0, -14.0, -1.0, -1.0, 0.0]
+    assert finish_words(silent).0 == "The song is silent, so there was nothing to work on."
+}

@@ -13,14 +13,14 @@ pub enum ClipField { Start, End, Length, Gain, FadeIn, FadeOut }
 /// The clip the detail shows: the one selected last. None on a low window, and while a press that began without a
 /// selection lasts, so that the lanes do not move under the pointer.
 pub fn Model.detail_clip(m: Model) -> Option<u32> {
-    if m.dock.is_some() || m.rec.open || m.h < DETAIL_MIN_H || m.picked.is_empty() { return .None }
+    if m.notes_h() > 0.0 || m.dock.is_some() || m.rec.open || m.h < DETAIL_MIN_H || m.picked.is_empty() { return .None }
     if m.drag is .Some(d) && d.picked.is_empty() { return .None }
     let id = m.picked[m.picked.len() - 1]
     if m.song.clip(id).is_some() { .Some(id) } else { .None }
 }
 
-/// The height of the clip detail, the effects or the recording panel under the lanes; 0 when none shows.
-pub fn Model.detail_h(m: Model) -> f64 { if m.dock.is_some() { m.dock_h() } else if m.rec.open || m.detail_clip().is_some() { DETAIL_H } else { 0.0 } }
+/// The height of the clip detail, the notes, the effects or the recording panel under the lanes; 0 when none shows.
+pub fn Model.detail_h(m: Model) -> f64 { if m.notes_h() > 0.0 { m.notes_h() } else if m.dock.is_some() { m.dock_h() } else if m.rec.open || m.detail_clip().is_some() { DETAIL_H } else { 0.0 } }
 
 priv fn Model.detail_w(m: Model) -> f64 { std.f64.max(1.0, m.w - DETAIL_X) }
 
@@ -45,7 +45,7 @@ pub fn Model.grab_detail(m: Model, x: f64, y: f64) -> Grab {
     let .Some(id) = m.detail_clip() else { return .None }
     let .Some(c) = m.song.clip(id) else { return .None }
     let top = m.h - STATUS_H - DETAIL_H + 1.0 + DETAIL_RULER_H
-    if y >= top && y < top + 2.0 * GRIP {
+    if y >= top && y < top + 2.0 * GRIP && !m.has_notes(c) {
         let (a, b) = detail_handles(m, c)
         if std.f64.abs(x - DETAIL_X - a) <= GRIP { return .DetailFade { clip: id, right: false } }
         if std.f64.abs(x - DETAIL_X - b) <= GRIP { return .DetailFade { clip: id, right: true } }
@@ -134,6 +134,8 @@ pub fn draw_detail(mut v: ui.View<Msg>, m: Model) {
                 let fields: [(str, ClipField); 6] = [("Start", .Start), ("End", .End), ("Length", .Length), ("Gain", .Gain), ("Fade in", .FadeIn), ("Fade out", .FadeOut)]
                 for row in 0..3 { v.row_at("row", row, ui.Box { h: px(38.0), gap: 11.0 }) { mut v =>
                     for i in 0..2 {
+                        // Notes have no level and no fades.
+                        if 2 * row + i >= 3 && m.has_notes(c) { continue }
                         let (name, field) = fields[2 * row + i]
                         draw_field(mut v, m, c, i, name, field)
                     }
@@ -160,7 +162,8 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
         write(mut v, c.name, 10.0, 5.0, w, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         write(mut v, track, 10.0, 35.0, w, 14.0, TEXT, ui.Font.sized(11.0, 0))
         if m.song.sample(c.sample) is .Some(s) { write(mut v, s.name, 10.0, 54.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
-        write(mut v, "Starts ${clock_text(c.offset, 1)} into the file", 10.0, 73.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        let about = if m.song.clip_notes(c.id) is .Some(xs) { counted(xs.len(), "note") } else { "Starts ${clock_text(c.offset, 1)} into the file" }
+        write(mut v, about, 10.0, 73.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
         if m.song.sample(c.sample) is .Some(s) && s.bpm > 0.0 {
             let bpm = s.bpm
             let sample = s.id
@@ -175,6 +178,7 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
                 button(mut v, "double", "\u{00d7}2", .Plain, 28.0, 22.0, false, Msg.ScaleTempo { sample, by: 2.0 })
             }
         }
+        if m.has_notes(c) { button(mut v, "notes", "Edit notes", .Plain, 119.0, 22.0, false, Msg.EditNotes { clip: 0 }) }
         v.row("buttons", ui.Box { h: px(26.0), gap: 6.0 }) { mut v =>
             button(mut v, "split", "Split", .Plain, 58.0, 26.0, false, Msg.Split)
             button(mut v, "duplicate", "Duplicate", .Plain, 59.0, 26.0, false, Msg.Duplicate)
@@ -221,6 +225,7 @@ priv fn paint_detail(mut v: ui.View<Msg>, m: Model, c: session.Clip, hue: ui.Col
     block(mut v, 0.0, DETAIL_RULER_H, w, 1.0, rgb(RULE))
     let peaks: Vec<session.Peak> = []
     paint_wave(mut v, m, c, 0.0, w.to_u64(), 0.0, c.dur / w, mid, body / 2.0 - 2.0, detail_ink(hue), mut peaks)
+    paint_notes(mut v, m, c, (0.0, w), c.start, zoom, top + 2.0, body - 4.0, detail_ink(hue))
     paint_dashes(mut v, (m.marker - c.start) * zoom, w, DETAIL_RULER_H, h)
     let a = c.fade_in / c.dur * w
     let b = (1.0 - c.fade_out / c.dur) * w
@@ -233,11 +238,26 @@ priv fn paint_detail(mut v: ui.View<Msg>, m: Model, c: session.Clip, hue: ui.Col
     v.stack("over", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.decorative()
         let (left, right) = detail_handles(m, c)
-        for x in [left, right] { grip(mut v, std.f64.round(x - GRIP / 2.0), top + 1.0, GRIP + 1.0) }
+        if !m.has_notes(c) { for x in [left, right] { grip(mut v, std.f64.round(x - GRIP / 2.0), top + 1.0, GRIP + 1.0) } }
         for i in 0..count {
             let beat = (first + i.to_f64()) * tick
             if std.f64.rem_euclid(beat, label) != 0.0 { continue }
             write(mut v, ruler_label(beat, p.beats_per_bar), std.f64.floor((beat - c.start) * zoom) + 4.0, 2.0, 60.0, 14.0, DARK, ui.Font.sized(10.5, ui.FACE_MONO))
         }
     }
+}
+
+/// Selects the chosen track's clip at the start marker, or else its first one.
+pub fn Model.pick_track_clip(mut m: Model) {
+    let first: Option<(u32, f64)> = .None
+    for c in m.song.project().clips {
+        if m.track != .Some(c.track) { continue }
+        if c.start <= m.marker && m.marker < c.end(m.bpm()) { first = .Some((c.id, c.start)); break }
+        if first is .Some(f) && f.1 <= c.start { continue }
+        first = .Some((c.id, c.start))
+    }
+    let .Some(found) = first else { return }
+    m.picked = [found.0]
+    m.range = .None
+    m.on_track = false
 }

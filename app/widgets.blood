@@ -5,7 +5,7 @@ namespace app;
 pub enum Look { Plain, Field, On, Record, Muted, Bare, Link, Off }
 
 @derive(Copy, Eq)
-pub enum Icon { Undo, Redo, Metronome, Play, Pause, Stop, Loop, Follow, Caret, Fold, Open, Plus, Tick, Record }
+pub enum Icon { Undo, Redo, Metronome, Play, Pause, Stop, Loop, Follow, Caret, Fold, Open, Plus, Tick, Record, Gear }
 
 /// A length in pixels.
 pub fn px(pt: f64) -> ui.Sizing { .Fixed { pt: pt.to_f32() } }
@@ -128,7 +128,7 @@ pub fn icon_at(mut v: ui.View<Msg>, icon: Icon, w: f64, h: f64, ink: u32) {
 
 priv fn icon_size(icon: Icon) -> (f64, f64) {
     match icon {
-        .Undo | .Redo | .Metronome => (14.0, 14.0)
+        .Undo | .Redo | .Metronome | .Gear => (14.0, 14.0)
         .Play | .Pause | .Tick => (12.0, 12.0)
         .Stop | .Plus | .Record => (10.0, 10.0)
         .Loop => (16.0, 14.0)
@@ -174,6 +174,13 @@ priv fn paint_icon(mut c: ui.canvas.Ctx, icon: Icon, ink: ui.Color) {
         .Plus => {
             trace(mut c, [(5.0, 0.0), (5.0, 10.0)], 1.5, ink)
             trace(mut c, [(0.0, 5.0), (10.0, 5.0)], 1.5, ink)
+        }
+        .Gear => {
+            // A ring with eight teeth.
+            for (x, y) in [(1.0f32, 0.0f32), (0.707, 0.707), (0.0, 1.0), (-0.707, 0.707), (-1.0, 0.0), (-0.707, -0.707), (0.0, -1.0), (0.707, -0.707)] {
+                trace(mut c, [(7.0 + x * 4.0, 7.0 + y * 4.0), (7.0 + x * 6.5, 7.0 + y * 6.5)], 2.0, ink)
+            }
+            trace(mut c, [(11.0, 7.0), (9.8, 9.8), (7.0, 11.0), (4.2, 9.8), (3.0, 7.0), (4.2, 4.2), (7.0, 3.0), (9.8, 4.2), (11.0, 7.0)], 1.8, ink)
         }
         .Tick => trace(mut c, [(2.0, 6.5), (4.6, 9.1), (10.0, 3.4)], 1.5, ink)
         _ => ()
