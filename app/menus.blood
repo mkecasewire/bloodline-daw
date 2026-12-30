@@ -10,9 +10,9 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
     match m.menu {
         .Follow => follow_menu(mut v, m)
         .None => ()
-        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 28.0 * ITEM_H + 4.0 * GROUP_GAP) { mut v =>
+        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 29.0 * ITEM_H + 4.0 * GROUP_GAP) { mut v =>
             // A low window has no room between the groups.
-            let gap = if m.h < BAR_H + 28.0 * ITEM_H + 4.0 * GROUP_GAP + 2.0 { 1.0 } else { GROUP_GAP }
+            let gap = if m.h < BAR_H + 29.0 * ITEM_H + 4.0 * GROUP_GAP + 2.0 { 1.0 } else { GROUP_GAP }
             item(mut v, "rename", "Rename", 170.0, false, Msg.Edit { what: .Name })
             item(mut v, "new", "New project", 170.0, false, Msg.NewProject)
             item(mut v, "template", "New from template…", 170.0, false, Msg.Template { msg: .Choose })
@@ -28,6 +28,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             item(mut v, "tuner", "Tuner", 170.0, false, Msg.Tuner)
             divider(mut v, 2, 170.0, gap)
             item(mut v, "import", "Import audio", 170.0, false, Msg.Import)
+            item(mut v, "folder", "Import a folder…", 170.0, false, Msg.ImportFolder)
             item(mut v, "import-midi", "Import MIDI", 170.0, false, Msg.ImportMidi)
             item(mut v, "live", "Import from Ableton…", 170.0, false, Msg.OpenLiveSet)
             item(mut v, "reaper", "Import REAPER project…", 170.0, false, Msg.Reaper { msg: .Choose })
@@ -206,7 +207,7 @@ pub fn panel(mut v: ui.View<Msg>, m: Model, x: f64, y: f64, w: f64, h: f64, body
         v.decorative()
         v.col("place", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
             let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DARK)), corners: .Sharp, pad: ui.Insets.all(1.0) })
-            v.col("box", ui.Box { w: px(w + 2.0), h: if m.menu is .Project { .Hug } else { px(h + 2.0) }, style: frame }, body)
+            v.col("box", ui.Box { w: px(w + 2.0), h: px(h + 2.0), style: frame }, body)
         }
     }
 }
