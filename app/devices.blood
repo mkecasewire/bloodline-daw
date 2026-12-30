@@ -352,6 +352,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
 
 /// Moves a setting by the way the pointer has gone since the press, or to the pointer if the press was on the slider.
 pub fn Model.drag_setting(mut m: Model, id: u32, index: u32, strip: bool, d: Drag, t: Touch) {
+    if m.drag_point(id, index, d, t) { return }
     let .Some((p, stored)) = m.setting(id, index) else { return }
     let old = m.held_from(m.setting_control(id, index)) ?? stored
     let w = std.f64.max(1.0, t.width)

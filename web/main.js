@@ -23,6 +23,7 @@ import { createFreezer } from './freeze.js'
 import { createGuide, listNews, newsLine } from './help.js'
 import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
+import { createSampleLend } from './sample-lend.js'
 import { createSlicing } from './slice-worker.js'
 import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
 import { encodeSampleWavFloat32, findDawproject, isDawprojectFile, matchDawprojectPaths, openDawprojectPreview, packDawprojectStream, streamDawprojectAudio } from './dawproject-import.js'
@@ -97,6 +98,7 @@ const EFFECT = {
   measure: 14,
   measureFile: 15,
   watch: 227,
+  lendSound: 232,
   cancelExport: 16,
   preview: 20,
   stopPreview: 21,
@@ -413,6 +415,7 @@ const listening = connectListening({ ui: () => ui, store, enqueue, report: show 
 const spectrum = clipSpectrum(surface, store, show)
 const hearNotes = createHearNotes({ ui: () => ui, store, report: show })
 const findPitch = createClipPitch({ ui: () => ui, store })
+const lendSound = createSampleLend({ ui: () => ui, store })
 const slicing = createSlicing({ ui: () => ui, store })
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
 for (const effect of webEffects) clipJobs.register(effect.name, new URL('./effects/worker.js', import.meta.url))
@@ -1253,6 +1256,8 @@ function perform(effect, argument) {
       return enqueue(buildLiveSet)
     case EFFECT.measure:
       return audio.measure(argument)
+    case EFFECT.lendSound:
+      return lendSound(argument)
     case EFFECT.watch:
       return audio.watch(argument)
     case EFFECT.measureFile:

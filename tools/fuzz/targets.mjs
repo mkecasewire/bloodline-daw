@@ -417,6 +417,8 @@ const CALLS = {
     app_samples_heard: ['h', 'id', 'time', 'time'],
     app_samples_beat: ['h', 'time'],
     app_clip_pitch: ['h', 'id', 'map'],
+    app_sample_wanted: ['h', 'out64'],
+    app_sample_lent: ['h', 'id', 'frames', 'f32', 'same'],
     app_save: ['h', 'out8'],
     app_load: ['h', 'json'],
     app_demo: ['h', 'ids'],

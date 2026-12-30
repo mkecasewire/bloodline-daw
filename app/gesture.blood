@@ -183,6 +183,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
             return
         }
         if grab is .Strip { id } { m.start_edit(.Track { id }); return }
+        if grab is .Setting { id, index, strip: _ } && m.reset_point(id, index) { return }
         if grab is .Setting { id, index, strip: _ } { m.start_edit(.Setting { id, index }); return }
         if grab is .Band { id, band } { m.start_edit(.Setting { id, index: (band * catalog.BAND_PARAMS + catalog.BAND_FREQ).to_u32() }); return }
         if grab is .Part { id } { m.start_edit(.Part { id }); return }

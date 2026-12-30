@@ -9,6 +9,7 @@ pub enum InstrumentMsg {
     Sound { index: u32 }
     Apply { kind: u32, index: u32 }
     Page { page: u64 }
+    Zoom { way: SampleZoom }
     Pad { pad: u32 }
     Layer { layer: u32 }
     Assign { sample: u32 }
@@ -78,6 +79,7 @@ priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
         }
         .Apply { kind, index } => apply_sound(mut m, d, kind, index)
         .Page { page } => m.dock = .Some(Dock { page: page.to_u32(), ..d })
+        .Zoom { way } => m.zoom_sample(way)
         .Pad { pad } => select_pad(mut m, pad)
         .Layer { layer } => select_layer(mut m, layer)
         .Assign { sample } => if m.dock is .Some(d) { let _ = assign_sample(mut m, d, sample) }
@@ -240,7 +242,7 @@ priv fn instrument_indices(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
 }
 
 priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
-    if m.song.device(d.device) is .Some(x) && ((x.kind == catalog.SAMPLER && !voice_grid(m, x.kind)) || x.kind == catalog.DRUMS) {
+    if m.song.device(d.device) is .Some(x) && x.kind == catalog.DRUMS {
         draw_samples(mut v, m, d, x.to_owned())
         return
     }
@@ -255,7 +257,7 @@ priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
             } else if voice_grid(m, x.kind) {
                 voice_strip(mut v, m, d, x.to_owned())
                 if x.kind == catalog.SAMPLER { sample_file(mut v, m, d, x.to_owned()) }
-            } else if x.kind == catalog.GRANULAR {
+            } else if x.kind == catalog.GRANULAR || x.kind == catalog.SAMPLER {
                 if x.samples[0] == 0 {
                     let dim = v.style(ui.Style { color: .Some(rgb(DIM_TEXT)), font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(8.0, 6.0) })
                     v.col("empty", ui.Box { h: .Fill }) { mut v =>
@@ -294,6 +296,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let total = if x.kind == catalog.DRUMS { catalog.PAD_PARAMS.to_u64() } else { x.params.len() }
     // Sections break into pages of their own.
     let pages = if x.kind == catalog.STRINGS { m.section_count(strings_sections()) } else { rows_of(total, page_size(m, x.kind)) }
+    if has_sample_view(x.kind) { pages = m.sample_pages(x.kind) }
     let page = std.num.min(d.page.to_u64(), pages - 1)
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         button(mut v, "kind", catalog.kind_name(x.kind) ?? "", .Field, 116.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
@@ -313,11 +316,12 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
             button(mut v, "more", "More", .Plain, 54.0, 23.0, false, Msg.Instrument { msg: .Page { page: (page + 1) % pages } })
         }
     }
+    if has_sample_view(x.kind) { draw_sample_view(mut v, m, d, x); return }
     if x.kind == catalog.STRINGS { draw_strings(mut v, m, d, x) } else { draw_fields(mut v, m, d, x) }
 }
 
 // Below the width of five columns the synth uses the same paged controls as FM.
-priv fn voice_grid(m: Model, kind: u32) -> bool { (kind == catalog.SYNTH || kind == catalog.SAMPLER) && m.w >= 1180.0 }
+priv fn voice_grid(m: Model, kind: u32) -> bool { kind == catalog.SYNTH && m.w >= 1180.0 }
 
 priv fn voice_row(m: Model) -> f64 { if m.editor_h() >= DOCK_H { CELL_H } else { 31.0 } }
 
@@ -537,7 +541,7 @@ priv fn sample_touch(mut m: Model, t: Touch) -> bool {
     } else {
         let wave = if voice_grid(m, kind) {
             t.x >= FILES_W + 8.0 && t.x < FILES_W + 8.0 + wave_width(m) && y < 26.0 + voice_row(m) * 4.0
-        } else { left }
+        } else { left || m.on_sample_picture(t.x, t.y) }
         if !wave && !file { return true }
     }
     if dropped is .Some(clip) { drop_clip_sound(mut m, clip) }
