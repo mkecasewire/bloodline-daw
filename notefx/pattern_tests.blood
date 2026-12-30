@@ -1,0 +1,165 @@
+/// Tests for the step pattern. A sixteenth lasts 6,000 frames, as in the other tests of this package.
+namespace notefx
+
+priv fn plays(note: u32) -> catalog.PatternStep { catalog.PatternStep { note } }
+
+/// A pattern of these steps, sixteenths unless `settings` say otherwise.
+priv fn pattern(steps: [catalog.PatternStep], settings: [(u32, f64)]) -> Effect {
+    let e = make(.Pattern, settings)
+    assert e.set(catalog.PATTERN_COUNT, steps.len.to_f64())
+    for i in 0..steps.len { assert e.set(catalog.PATTERN_STEP + i.to_u32(), steps[i].packed()) }
+    e
+}
+
+/// Rolls, ties, chance, all keys and single ones, so that every part is at work.
+priv fn busy_pattern() -> Effect {
+    let all = plays(catalog.STEP_ALL)
+    let next = plays(catalog.STEP_NEXT)
+    pattern([
+        catalog.PatternStep { roll: 3, length: 20, ..all }, catalog.PatternStep { tie: true, length: 7, ..next }, catalog.PatternStep { chance: 60, octave: -1, ..next }
+        catalog.PatternStep { velocity: 40, ..plays(2) }, catalog.PatternStep { octave: 1, roll: 4, ..next }
+    ], [(catalog.PATTERN_SIZE, 5.0), (catalog.PATTERN_SWING, 0.21), (catalog.PATTERN_DIRECTION, 3.0)])
+}
+
+/// The keys from C up that make chords of one to five notes.
+priv const CHORD: [u32; 5] = [60, 64, 67, 71, 74]
+
+/// The starts as sixteenths and keys, for a chord held for `beats` beats of the playing song.
+priv fn steps_of(mut e: Effect, held: [u32], beats: u64) -> Vec<(f64, u32)> {
+    // From the highest down: the order must not matter.
+    let input = [on(0, held[held.len - 1 - i]) for i in 0..held.len]
+    for k in held { input.push(off(beats * 24_000, k)) }
+    let got = play(mut e, input, beats * 24_000 + 100, 128, true, 0, 0)
+    assert well_formed(got)
+    [(x.frame.to_f64() / 6000.0, x.pitch) for x in got if x.on]
+}
+
+test "chords of one to five keys play each kind of step on its frame" {
+    // The third key, all, a rest, and the next one twice.
+    let steps = [plays(3), plays(catalog.STEP_ALL), plays(catalog.STEP_REST), plays(catalog.STEP_NEXT), catalog.PatternStep { octave: 1, ..plays(catalog.STEP_NEXT) }]
+    let single: [[u32; 3]; 5] = [[60, 60, 72], [60, 64, 72], [67, 60, 76], [67, 71, 72], [67, 71, 86]]
+    for n in 1..=5u64 {
+        let held = CHORD[0..n]
+        let e = pattern(steps, [])
+        let (third, next, after) = (single[n - 1][0], single[n - 1][1], single[n - 1][2])
+        let input = [on(0, k) for k in held]
+        for k in held { input.push(off(30_000, k)) }
+        let want: Vec<Event> = [on(0, third), off(3000, third)]
+        for k in held { want.push(on(6000, k)) }
+        for k in held { want.push(off(9000, k)) }
+        for x in [on(18_000, next), off(21_000, next), on(24_000, after), off(27_000, after)] { want.push(x) }
+        assert play(mut e, input, 48_000, 4096, true, 0, 0) == want
+    }
+}
+
+test "octaves, velocity, length and rolls" {
+    let step = catalog.PatternStep { note: 1, octave: -2, velocity: 50, length: 15, roll: 3 }
+    let e = pattern([step, plays(0), plays(0), plays(0)], [])
+    let got = play(mut e, [Event { velocity: 0.8, ..on(0, 60) }], 24_000, 4096, true, 0, 0)
+    let hit = Event { velocity: 0.4, ..on(0, 36) }
+    assert got == [hit, off(1500, 36), Event { frame: 2000, ..hit }, off(3500, 36), Event { frame: 4000, ..hit }, off(5500, 36)]
+    // Beyond the keyboard there is nothing.
+    let high = pattern([catalog.PatternStep { octave: 3, ..plays(1) }, catalog.PatternStep { octave: -3, ..plays(1) }], [])
+    assert steps_of(mut high, [30], 1) == [(0.0, 66), (2.0, 66)]
+}
+
+test "a tie goes on with the note before it, over the end of the pattern too" {
+    let tie = catalog.PatternStep { tie: true, ..plays(2) }
+    let e = pattern([plays(1), tie, catalog.PatternStep { length: 5, ..tie }, plays(0)], [])
+    assert play(mut e, [on(0, 60)], 24_000, 128, true, 0, 0) == [on(0, 60), off(13_500, 60)]
+    // From the last step into the first. At the very beginning nothing goes on, so the step plays by itself.
+    let round = pattern([tie, plays(0), plays(0), plays(1)], [])
+    assert play(mut round, [on(0, 60), on(0, 64)], 48_000, 128, true, 0, 0) == [on(0, 64), off(3000, 64), on(18_000, 60), off(27_000, 60), on(42_000, 60)]
+    // Behind a rest it is silent.
+    let after = pattern([plays(1), plays(0), tie, tie], [])
+    assert steps_of(mut after, [60, 64], 2) == [(0.0, 60), (4.0, 60)]
+    // Ties alone hold one note, which ends with the key.
+    let drone = pattern([tie], [])
+    assert play(mut drone, [on(0, 60), off(50_000, 60)], 60_000, 128, true, 0, 0) == [on(0, 60), off(50_000, 60)]
+}
+
+test "directions, with odd numbers of steps" {
+    let steps = [plays(1), plays(2), plays(3)]
+    for (direction, want) in [(0.0f64, [60u32, 64, 67, 60, 64, 67, 60, 64]), (1.0, [67, 64, 60, 67, 64, 60, 67, 64]), (2.0, [60, 64, 67, 64, 60, 64, 67, 64])] {
+        let e = pattern(steps, [(catalog.PATTERN_DIRECTION, direction)])
+        assert [k for (_, k) in steps_of(mut e, CHORD[0..3], 2)] == want
+    }
+    let e = pattern(steps, [(catalog.PATTERN_DIRECTION, 3.0)])
+    let keys = [k for (_, k) in steps_of(mut e, CHORD[0..3], 8)]
+    for k in CHORD[0..3] { assert keys.count({ x => x == k }) > 4 }
+    let one = pattern([plays(1)], [(catalog.PATTERN_DIRECTION, 2.0)])
+    assert steps_of(mut one, [60], 1).len() == 4
+}
+
+test "size, feel and swing place the steps" {
+    let steps = [plays(1), plays(2)]
+    let swung = pattern(steps, [(catalog.PATTERN_SWING, 0.25)])
+    assert steps_of(mut swung, [60, 64], 1) == [(0.0, 60), (1.25, 64), (2.0, 60), (3.25, 64)]
+    let triplet = pattern(steps, [(catalog.PATTERN_SIZE, 3.0), (catalog.PATTERN_FEEL, 1.0)])
+    assert play(mut triplet, [on(0, 60)], 24_000, 128, true, 0, 0) == [on(0, 60), off(4000, 60), on(8000, 60), off(12_000, 60), on(16_000, 60), off(20_000, 60)]
+}
+
+test "a chord changed in the middle keeps the rhythm, and a tied note of a key that is gone ends" {
+    let e = pattern([plays(1), plays(0), plays(2), plays(3)], [])
+    let input = [on(0, 60), on(0, 64), on(0, 67), off(13_000, 60), off(13_000, 64), off(13_000, 67), on(13_000, 65), on(13_000, 69)]
+    let got = play(mut e, input, 36_000, 128, true, 0, 0)
+    assert got == [on(0, 60), off(3000, 60), on(12_000, 64), off(13_000, 64), on(18_000, 65), off(21_000, 65), on(24_000, 65), off(27_000, 65)]
+    let tie = catalog.PatternStep { tie: true, ..plays(1) }
+    let long = pattern([plays(1), tie, tie, tie], [])
+    let moved = [on(0, 60), on(7000, 62), off(8000, 60), off(24_000, 62)]
+    assert play(mut long, moved, 30_000, 128, true, 0, 0) == [on(0, 60), off(12_000, 60), on(12_000, 62), off(21_000, 62)]
+}
+
+test "hold goes on until a new chord, and without it the keys end the pattern" {
+    let input = [on(0, 60), off(100, 60), on(14_000, 62), off(14_100, 62)]
+    let held = pattern([plays(1)], [(catalog.PATTERN_HOLD, 1.0)])
+    let got = play(mut held, input, 24_000, 128, true, 0, 0)
+    assert got == [on(0, 60), off(3000, 60), on(6000, 60), off(9000, 60), on(12_000, 60), off(15_000, 60), on(18_000, 62), off(21_000, 62)]
+    // Turned off, it ends what sounds.
+    assert held.process([], Time { beat: 1.0, playing: true }, 64) && held.set(catalog.PATTERN_HOLD, 0.0)
+    assert held.process([], Time { beat: 1.0 + 64.0 / 24_000.0, playing: true }, 64) && held.events() == [off(0, 62)]
+    let free = pattern([plays(1)], [])
+    assert play(mut free, input, 24_000, 128, true, 0, 0) == [on(0, 60), off(100, 60)]
+}
+
+test "chance leaves out as many steps as asked, the same ones every time" {
+    let e = pattern([catalog.PatternStep { chance: 25, ..plays(1) }], [(catalog.PATTERN_SIZE, 5.0)])
+    let first = steps_of(mut e, [60], 100)
+    assert first.len() > 150 && first.len() < 250
+    e.reset()
+    assert steps_of(mut e, [60], 100) == first
+    e.reset()
+    assert e.set(catalog.PATTERN_SEED, 7.0) && steps_of(mut e, [60], 100) != first
+}
+
+test "while the song is stopped the first key begins the pattern" {
+    let e = pattern([plays(1), plays(0), plays(1)], [])
+    assert play(mut e, [on(100, 60)], 15_200, 512, false, 0, 0) == [on(100, 60), off(3100, 60), on(12_100, 60), off(15_100, 60)]
+}
+
+test "a size that follows the song counts steps from the song's beginning" {
+    let e = pattern([plays(1), plays(2), plays(3), plays(4)], [])
+    assert e.follow([(catalog.PATTERN_SIZE, [(0.0, 4.0), (1.0, 4.0), (1.0, 3.0)])])
+    // The eighth at beat 1 is the third.
+    assert steps_of(mut e, CHORD[0..4], 2) == [(0.0, 60), (1.0, 64), (2.0, 67), (3.0, 71), (4.0, 67), (6.0, 71)]
+}
+
+test "a pattern changed while it plays leaves no note behind" {
+    for seed in 0..20u64 {
+        let e = busy_pattern()
+        let all: Vec<Event> = []
+        for i in 0..400u64 {
+            let x = draw(seed.to_f64(), i)
+            let step = catalog.PATTERN_STEP + (x % 5).to_u32()
+            assert e.set(step, ((x >> 8) % 123_200_000).to_f64())
+            if x % 11 == 0 { assert e.set(catalog.PATTERN_COUNT, ((x >> 40) % 32 + 1).to_f64()) }
+            let input: Vec<Event> = if i % 9 == 0 { [on(3, 60), on(5, 64)] } else if i % 9 == 7 { [off(3, 60), off(9, 64)] } else { [] }
+            assert e.process(input, Time { beat: i.to_f64() / 8.0, playing: true }, 3000)
+            for y in e.events() { all.push(Event { frame: i * 3000 + y.frame, ..y }) }
+        }
+        e.release_all()
+        assert e.process([], Time {}, 64)
+        for y in e.events() { all.push(Event { frame: 1_200_000, ..y }) }
+        assert all.len() > 200 && well_formed(all)
+    }
+}

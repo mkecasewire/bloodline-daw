@@ -82,9 +82,9 @@ pub fn Session.set_outlet(mut s: Session, id: u32, outlet: Outlet) -> bool {
 // The place of a curve of `Wheels` among the moves: the pressure stands behind the controllers.
 priv fn wheel_move(param: u32) -> u32 { if param == 2 { 2 + catalog.HARDWARE_CONTROLLERS } else { param } }
 
-priv fn flat(rows: [[f64; 4]]) -> Vec<f64> {
+priv fn flat(rows: [[f64; 6]]) -> Vec<f64> {
     let all = Vec.with_capacity<f64>(rows.len * 4)
-    for r in rows { for x in r { all.push(x) } }
+    for r in rows { for x in r[0..4] { all.push(x) } }
     all
 }
 
@@ -94,14 +94,18 @@ pub fn Session.hardware(s: Session) -> str {
     let played = [t.id for t in s.p.tracks if t.plays_outside() && !t.plays_frozen(s.p.bpm)]
     if played.is_empty() { return "" }
     let audible = heard(s.p, targets(s.p))
-    // Only these tracks, so that a large song costs nothing more.
+    // Only these tracks and those they take notes from, so that a large song costs nothing more.
+    let heard_on = played.clone()
+    for id in played { heard_on.append_move(note_sources(s.p, id)) }
     let p = empty_project()
     p.bpm = s.p.bpm.clone()
     p.beats_per_bar = s.p.beats_per_bar.clone()
     p.throws = s.p.throws
-    p.tracks = [Track { lanes: track_heard_lanes(t), ..t.clone() } for t in s.p.tracks if has(played, t.id)]
-    p.clips = [c.clone() for c in s.p.clips if has(played, c.track)]
-    p.cells = [c.clone() for c in s.p.cells if has(played, c.track)]
+    p.tracks = [Track { lanes: track_heard_lanes(t), ..t.clone() } for t in s.p.tracks if has(heard_on, t.id)]
+    p.clips = [c.clone() for c in s.p.clips if has(heard_on, c.track)]
+    p.cells = [c.clone() for c in s.p.cells if has(heard_on, c.track)]
+    p.rows = s.p.rows.clone()
+    p = with_layer_cells(p, s.lists)
     let take = s.take.clone() ?? Take {}
     let notes = note_rows(s.lists, p, take, p.heard_ends())
     let wheels = wheel_rows(s.lists, p, take)
@@ -111,6 +115,7 @@ pub fn Session.hardware(s: Session) -> str {
     for i in 0..p.tracks.len() {
         let t: view Track = p.tracks[i]
         let .Some(d) = t.instrument else { continue }
+        if !has(played, t.id) { continue }
         let moves: Vec<HardwareMove> = []
         for w in wheels { if w.track == i { moves.push(HardwareMove { what: wheel_move(w.param.to_u32()), points: seconds_of(w.points, p.bpm) }) } }
         for l in t.lanes { if l.target == d.id { moves.push(HardwareMove { what: 2 + l.param - catalog.HARDWARE_VALUES, points: seconds_of(l.points, p.bpm) }) } }
