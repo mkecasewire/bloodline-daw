@@ -889,6 +889,8 @@ app_plugin_status(h, device: u32, status: u32) -> bool      0 no companion, 1 pr
 app_plugin_settings(h, device: u32, json: [u8]) -> bool     what automation can move: a list of { id, name, value }
 app_plugin_texts(h, device: u32, setting: u32, json: [u8]) -> bool    how the plugin writes 1,001 values of a setting, evenly from 0 to 1
 app_plugin_moved(h, device: u32, setting: u32) -> bool     the user turned this knob in the plugin's window
+app_stand_ins(h, mut out: [u8]) -> u32           the remembered choices for missing plugins as JSON; writes only if `out` holds it
+app_use_stand_ins(h, json: [u8]) -> bool         take them again from the host's settings; false changes nothing
 app_plugin_writes(h) -> bool                      whether a knob turned in a plugin's window writes its lane now
 app_plugin_turned(h, device: u32, setting: u32, phase: u32, value: f64) -> bool    a hand touches (0), moves (1) or releases (2) that knob; true while it writes, and for 2 if there is a lane now
 app_clicks(h, mut out: [f64]) -> u32             the metronome: level in dB, sound, clicks in a beat, when, whether the song has them now; 5
@@ -1005,7 +1007,7 @@ a separate child for its clips. Like Live import, replacement clears the previou
 Recording effects: `8` close the device (0) or open it (1), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the
 delay from playing a sound to recording it, `190` hear the inputs of `app_input_routes` through their tracks (1) or not (0, as at first and after
-`8`), `191` leave out the effects that look ahead (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1), `206` remember that the news were seen and open the guide at them (1) or not (0), `211` get ready what armed tracks record of the song, as `app_input_routes` tells, `212` the take of
+`8`), `191` leave out the effects that look ahead (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1), `206` remember that the news were seen and open the guide at them (1) or not (0), `220` store what `app_stand_ins` writes, `211` get ready what armed tracks record of the song, as `app_input_routes` tells, `212` the take of
 the next `9` leaves the song alone and begins with its first sound. `2` also ends a recording.
 
 Effect `154` launches cells: the host takes one request with `app_launch`, passes it to the engine and answers with
@@ -1773,6 +1775,13 @@ A session holds settings from 1,024 characters on once, for the project and all 
 
 Since version 16 of the saved file, `session.Plugin` has `vst2`, `instrument`, `replacement` and `replacement_state`. For a VST2
 plugin `id` and `state` stay the original ones; the companion gets the other two (`active_id`, `active_state`).
+
+Since version 46, `Device.original` holds a plugin that this device stands in for: the plugin with its settings, whether it was
+on, and the automation of its settings, which moves along when time is inserted or removed. `replace_plugins` puts it there and
+gives the device the kind and the usual settings of the stand-in; the device keeps its id and its place, so a full chain is no
+obstacle. `use_original` swaps them back. Replacing a stand-in keeps the first original. `Plugin.was_off` tells a plugin that was
+off in Live from one that is off only because it cannot run here. An import puts a missing instrument behind our own one in the
+same way. `app/missing_plugins.blood` groups the places by plugin id for the list, and remembers choices under that key.
 
 ## Importing audio, folders and video
 

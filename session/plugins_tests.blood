@@ -319,7 +319,7 @@ test "version 10 VST3 tracks still play with their original id and state" {
     let (s, a, _) = plugged()
     assert s.set_plugin_state(a, "QUJD")
     let old = s.save().replace("\"version\":$VERSION", "\"version\":10")
-        .replace(",\"vst2\":false,\"instrument\":false,\"replacement\":\"\",\"replacement_state\":\"\"", "")
+        .replace(",\"vst2\":false,\"instrument\":false,\"was_off\":false,\"replacement\":\"\",\"replacement_state\":\"\"", "")
     assert !old.contains("vst2")
     let copy = Session.new()
     copy.load(std.bytes.of_str(old))?

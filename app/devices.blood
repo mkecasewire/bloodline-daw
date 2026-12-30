@@ -625,6 +625,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         }
         if x.kind == catalog.ROOM { room_title(mut v, m, x) }
         if catalog.takes_key(x.kind) { draw_key(mut v, m, x) }
+        if x.kind != session.PLUGIN { original_button(mut v, x) }
         if curve {
             group(mut v, "bands") { mut v =>
                 for band in 0..catalog.BANDS { v.col_ix(band, ui.Box { w: px(28.0), h: px(21.0) }) { mut v =>

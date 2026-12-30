@@ -154,6 +154,7 @@ const EFFECT = {
   news: 206,
   exportFilm: 225,
   exportPicture: 226,
+  keepStandIns: 220,
   launch: 154,
   chooseMidi: 138,
   saveMidi: 139,
@@ -861,6 +862,8 @@ try {
     )
   }
   if (settings.get('carryLanes') === false) opened.exports.app_carry(opened.handle, 0)
+  const standIns = settings.get('standIns')
+  if (standIns) lend(opened.exports, [new TextEncoder().encode(JSON.stringify(standIns))], (ptr, length) => opened.exports.app_use_stand_ins(opened.handle, ptr, length))
   const clicks = settings.get('clicks')
   if (clicks) opened.exports.app_use_clicks(opened.handle, clicks.level, clicks.sound, clicks.parts, clicks.time)
   const notesHeight = settings.get('notesHeight')
@@ -1151,6 +1154,8 @@ function perform(effect, argument) {
     case EFFECT.news:
       settings.set('news', listNews(guide))
       return argument ? openGuide('new') : undefined
+    case EFFECT.keepStandIns:
+      return settings.set('standIns', JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_stand_ins(ui.handle, ptr, length)))))
     case EFFECT.storeSounds: return argument ? mySounds.use(argument) : mySounds.keep()
     case EFFECT.soundFile: return [mySounds.save, mySounds.choose, mySounds.keepChosen, mySounds.hear, mySounds.hush, mySounds.forget][argument]?.()
     case EFFECT.launch:

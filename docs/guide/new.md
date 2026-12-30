@@ -7,6 +7,11 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Replace plugins that you do not have.** One list names every missing plugin of a song once. Choose another plugin or one of our
+  effects for all its places, and go back to the original at any time. [Missing plugins…](app) Read more in
+  [Plugins](plugins.md).
+- **Open Ableton sets that use old plugins.** A VST2 plugin now finds its VST3 version on your computer more often, and sets with
+  very large plugin settings open too. Read more in [From Ableton Live](ableton.md).
 - **Launch loops from pads or number keys.** In the launcher, press **1** to **9** for a row, or right-click a cell and choose
   **Assign to a controller…**. Read more in [Launching loops](launcher.md).
 - **Hear all of an SF2 or SFZ instrument.** Vibrato, sounds on letting go, playing styles you choose by name or key, and the sliders of the file.

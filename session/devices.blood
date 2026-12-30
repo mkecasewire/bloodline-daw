@@ -26,6 +26,8 @@ pub struct Device {
     pub key_before: bool = false
     /// Settings that move by themselves, sorted by setting, at most one each.
     pub motions: Vec<Motion> = []
+    /// The missing plugin that this device stands in for.
+    pub original: Option<Original> = .None
 }
 
 // A new device with the default settings.
@@ -304,6 +306,7 @@ priv fn check_device(d: Device, samples: Vec<Sample>) fails { LoadError } {
 // `known` says that the catalog has this kind.
 priv fn check_kind(d: Device, known: bool, reason: str) fails { LoadError } {
     if d.plugin is .Some(x) { check(d.kind == PLUGIN && valid_plugin(x), "invalid plugin")? } else { check(known, reason)? }
+    check(d.original.is_none() || d.original is .Some(x) && valid_original(x), "invalid plugin")?
 }
 
 // `with_notes` says that effects on notes may come first.

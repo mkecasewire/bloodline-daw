@@ -25,7 +25,7 @@ priv struct Placement {
     /// For one recording on both sides.
     pan_l: f64
     pan_r: f64
-    /// Something moves it that `Motion` works out.
+    /// Something moves it that `ZoneMotion` works out.
     moves: bool
     /// Its filter is not the plain low-pass.
     staged: bool
@@ -79,7 +79,7 @@ priv struct Voice {
     release: f64 = 0.0
     sweep: Contour = Contour {}
     filter: LowPass = LowPass {}
-    motion: Motion = Motion {}
+    motion: ZoneMotion = ZoneMotion {}
     stages: Stages = Stages {}
 }
 

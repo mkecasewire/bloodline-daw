@@ -27,6 +27,8 @@ pub struct Plugin {
     pub vst2: bool = false
     /// An imported instrument that is kept among the effects, where it cannot run.
     pub instrument: bool = false
+    /// It was off, or in a rack, in the set that it came from. One that has no version to run is always off here.
+    pub was_off: bool = false
     /// Class id and settings of the VST3 version used in place of the VST2 plugin.
     pub replacement: str = ""
     pub replacement_state: str = ""
