@@ -21,12 +21,12 @@ and open <http://localhost:4173/tools/pages/plugins.html>.
 
 ## Test
 
-Build with `-DTEST_PLUGIN=ON`, copy `Rude.vst3` into a folder `VST3` next to the program, and run
+Build with `-DTEST_PLUGIN=ON`, copy `Rude.vst3` into a folder `VST3` next to the program, leave `Answer.exe` beside it, and run
 `node companion/check.mjs <path to BloodlineCompanion.exe>` with Node 22. `node --test web/companion.test.mjs` tests the page's
 side alone.
 
 ## Files
 
-The list of plugins and the paired pages are in `%LOCALAPPDATA%\Bloodline Companion`. Nothing else is written, and nothing is
+The list of plugins, the paired pages and whether they may find Live sets are in `%LOCALAPPDATA%\Bloodline Companion`. Nothing else is written, and nothing is
 installed. The VST3 kit's licence is in [LICENSE-vst3sdk.txt](LICENSE-vst3sdk.txt). VST is a registered trademark of Steinberg
 Media Technologies GmbH.

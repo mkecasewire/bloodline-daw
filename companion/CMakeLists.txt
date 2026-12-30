@@ -57,7 +57,7 @@ elseif(MSVC)
   target_compile_options(BloodlineCompanion PRIVATE /W4 /utf-8 /EHsc)
 endif()
 
-# A plugin that crashes and hangs on request, for check.mjs.
+# A plugin that crashes and hangs on request, and a program that answers questions, for check.mjs.
 option(TEST_PLUGIN "Build test/rude.cpp" OFF)
 if(TEST_PLUGIN)
   set(plugin_sources
@@ -72,5 +72,12 @@ if(TEST_PLUGIN)
   if(MINGW)
     target_compile_options(Rude PRIVATE -w)
     target_link_options(Rude PRIVATE -static -s)
+  endif()
+  # Presses the buttons of the companion's window.
+  add_executable(Answer WIN32 test/answer.cpp)
+  target_compile_definitions(Answer PRIVATE UNICODE _UNICODE)
+  target_link_libraries(Answer PRIVATE user32)
+  if(MINGW)
+    target_link_options(Answer PRIVATE -municode -static -s)
   endif()
 endif()

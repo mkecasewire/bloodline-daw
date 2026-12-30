@@ -25,11 +25,15 @@ pub struct Autos {
     priv heights: Map<u32, f64>
     priv next: u32 = 1
     priv seen: u64 = 0
+    /// The lane used last, for the command search.
+    pub last: Option<u32> = .None
+    /// The range of a lane copied last.
+    pub kept: Option<LaneCopy> = .None
 }
 
 pub fn Autos.new() -> Autos { Autos { heights: Map.new() } }
 
-priv fn Autos.visible(a: Autos, o: OpenLane) -> bool { a.on && o.shown && o.known }
+fn Autos.visible(a: Autos, o: OpenLane) -> bool { a.on && o.shown && o.known }
 
 /// The lanes to draw below a track, or above the main one for 0.
 pub fn Model.autos_of(m: Model, track: u32) -> Vec<u64> {
@@ -246,6 +250,7 @@ pub fn Model.toggle_track_autos(mut m: Model, track: u32) {
 
 /// Handles a message of a lane.
 pub fn Model.on_auto(mut m: Model, id: u32, move msg: LaneMsg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if !(msg is .Hover { .. }) { m.autos.last = .Some(id) }
     if id == NOTE_LANE { return m.on_note_lane(move msg, move cmds) }
     if !(msg is .Hover { .. }) {
         if m.drag.is_some() { return cmds }
@@ -270,7 +275,9 @@ pub fn Model.on_auto(mut m: Model, id: u32, move msg: LaneMsg, move cmds: ui.Cmd
         for k in 0..m.autos.open.len() { if k != i { m.autos.open[k].auto.drop_selection() } }
         if of.track != 0 { m.track = .Some(of.track); m.on_track = false }
     }
+    m.autos.open[i].auto.kept = std.mem.replace(mut m.autos.kept, .None)
     let out = on_lane(mut m.autos.open[i].auto, move msg, move cmds)
+    m.autos.kept = std.mem.replace(mut m.autos.open[i].auto.kept, .None)
     if m.autos.open[i].auto.take() is .Some(xs) {
         if xs.is_empty() { m.autos.open[i].gone = true }
         if !m.song.set_lane_points(of, xs) {
@@ -324,6 +331,8 @@ pub fn Model.sync_autos(mut m: Model) {
             if !o.auto.shows(xs) { let _ = o.auto.show(xs) }
         }
         if !m.autos.visible(o) { continue }
+        o.auto.can_paste = m.autos.kept.is_some()
+        o.auto.live = m.written(o.of)
         o.auto.place(w, m.zoom, m.left, lines.clone(), at)
         m.autos.heights.insert(o.of.track, (m.autos.heights.get_cloned(o.of.track) ?? 0.0) + o.auto.h)
     }
@@ -394,10 +403,12 @@ pub fn draw_autos_menu(mut v: ui.View<Msg>, m: Model) {
 /// The menu of a control that can be automated.
 pub fn control_menu(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, y: f64) {
     let has = m.song.lane(of).is_some()
-    let lines = if has { 2.0 } else { 1.0 } + motion_lines(m, of)
+    let learnable = can_assign_controller(of)
+    let lines = (if has { 2.0 } else { 1.0 }) + (if learnable { 1.0 } else { 0.0 }) + motion_lines(m, of)
     panel(mut v, m, x, y, 170.0, lines * ITEM_H) { mut v =>
         item(mut v, "lane", "Show automation lane", 170.0, false, Msg.ShowLane { of })
         if has { item(mut v, "clear", "Delete automation", 170.0, false, Msg.ClearLane { of }) }
+        if learnable { item(mut v, "assign", "Assign to a controller", 170.0, false, Msg.Controllers { msg: .Learn { of } }) }
         motion_items(mut v, m, of, x, y, 170.0)
     }
 }

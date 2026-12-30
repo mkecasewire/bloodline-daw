@@ -69,6 +69,16 @@ pub struct Chain {
     pub mute: bool
     pub devices: Vec<Device>
     pub key: Option<u32> = .None
+    /// The automation of `gain` and `pan`.
+    pub volume: Vec<Point> = []
+    pub position: Vec<Point> = []
+    /// The keys and velocities that reach it, ends included, and its zones without the levels around it: for the chains of an
+    /// instrument rack that has several.
+    pub low_key: u32 = 0
+    pub high_key: u32 = 127
+    pub soft: u32 = 0
+    pub loud: u32 = 127
+    pub zones: Vec<Zone> = []
 }
 
 pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
@@ -91,6 +101,7 @@ pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
     }
     r.strips += 1
     let list = r.doc.find(node, "DeviceChain/DeviceChain/Devices")
+    r.follow_macros(list, 0)
     let zones: Vec<Zone> = []
     r.zones(list, EVERY_KEY, mut zones)
     Strip {
@@ -138,9 +149,21 @@ pub fn Reader.device_list(mut r: Reader, list: u32, depth: u64) -> Vec<Device> {
         // 0 for stereo, 1 for left and right apart, 2 for middle and sides. Unlike a setting it has no `Manual`.
         if kind == "Eq8" && r.doc.num(d, "Mode") is .Some(value) { params.push(Param { name: "Mode", value }) }
         let chains: Vec<Chain> = []
-        for b in r.branches(d) {
+        let branches = r.branches(d)
+        for b in branches {
             let (gain, pan, mute) = r.branch_mixer(b)
-            chains.push(Chain { name: r.track_name(b), gain, pan, mute, devices: r.device_list(r.branch_devices(b), depth + 1), key: r.pad_key(b) })
+            let chain = Chain { name: r.track_name(b), gain, pan, mute, devices: r.device_list(r.branch_devices(b), depth + 1), key: r.pad_key(b) }
+            chain.volume = r.moves(r.doc.find(b, "MixerDevice/Volume"), 0.0, 2.0)
+            chain.position = r.moves(r.doc.find(b, "MixerDevice/Panorama"), -1.0, 1.0)
+            if kind == "InstrumentGroupDevice" && branches.len() > 1 {
+                let ranges = r.doc.child(b, "ZoneSettings")
+                chain.low_key = r.whole(ranges, "KeyRange/Min", 0.0).to_u32()
+                chain.high_key = r.whole(ranges, "KeyRange/Max", 127.0).to_u32()
+                chain.soft = r.whole(ranges, "VelocityRange/Min", 0.0).to_u32()
+                chain.loud = r.whole(ranges, "VelocityRange/Max", 127.0).to_u32()
+                if !mute && r.narrow(ranges, EVERY_KEY) is .Some(reach) { r.zones(r.branch_devices(b), reach, mut chain.zones) }
+            }
+            chains.push(move chain)
         }
         let name = r.doc.text(d, "UserName")
         if name.is_empty() { name = r.device_name(d) }
@@ -171,12 +194,10 @@ pub fn Reader.events(r: Reader, envelope: u32) -> u32 {
     if events != 0 { events } else { r.doc.child(envelope, "Events") }
 }
 
-// The automation of a switch, if it ever changes. Each value holds until the next one.
+// The automation of a switch, by its own envelope or by a macro, if it ever changes. Each value holds until the next one.
 pub fn Reader.switches(mut r: Reader, switch: u32) -> Vec<Point> {
-    let .Some(e) = r.curve(switch) else { return [] }
-    if !r.moving(e) { return [] }
     let made: Vec<Point> = []
-    for p in r.points(e, 0.0) {
+    for p in r.course(switch) {
         let value = if p.value >= 0.5 { 1.0 } else { 0.0 }
         if made.is_empty() || value != made[made.len() - 1].value { made.push(Point { time: p.time, value }) }
     }
@@ -213,7 +234,7 @@ pub fn Reader.params(mut r: Reader, node: u32, before: str, mut found: Vec<Param
         if r.doc.child(c, "Manual") != 0 {
             if name != "On" && setting(r.doc.text(c, "Manual")) is .Some(value) {
                 let range = r.doc.child(c, "MidiControllerRange")
-                let moves: Vec<Point> = if r.curve(c) is .Some(e) { r.points(e, 0.0) } else { [] }
+                let moves = r.course(c)
                 found.push(Param { name, value, low: r.doc.num(range, "Min") ?? 0.0, high: r.doc.num(range, "Max") ?? 0.0, moves })
             }
         } else if std.text.split(name, ".").len() < 8 {

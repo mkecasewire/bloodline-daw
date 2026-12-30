@@ -103,6 +103,7 @@ pub fn Session.start_over(mut s: Session, keep: [u32]) {
     s.commit()
     s.undos.clear()
     s.redos.clear()
+    trim_texts(mut s)
     s.renders.clear()
     s.samples.retain { x => has(keep, x.id) || uses(s.p, x.id) }
     sweep(mut s)

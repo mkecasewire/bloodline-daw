@@ -34,6 +34,7 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
   const waiting = new Map()
   let last = 0
   let closed = false
+  let setsFound
   const settle = (re, action) => {
     const promise = waiting.get(re)
     waiting.delete(re)
@@ -49,6 +50,15 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     if (typeof data !== 'string') return settle(new DataView(data).getUint32(4, true), ({ resolve }) => resolve(data))
     const message = JSON.parse(data)
     if (!('re' in message)) {
+      if (message.event === 'sets') {
+        // A search that was stopped may still say so after the next one began.
+        if (message.search !== setsFound?.search) return
+        if (message.files.length) setsFound.onFiles(message.files)
+        if (message.asks) setsFound.onAsk()
+        if (message.refused) setsFound.reject(new Error('The Bloodline Companion may not look for sets. You can allow it in its own window.'))
+        if (message.done) setsFound.resolve()
+        return
+      }
       if (message.event === 'gone') drop(message.plugin, 'The plugin crashed.')
       return onEvent(message)
     }
@@ -58,6 +68,7 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
   socket.onclose = () => {
     closed = true
     drop(undefined, GONE)
+    setsFound?.reject(new Error(GONE))
     onClose()
   }
 
@@ -94,6 +105,8 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     wheels: !!hello.wheels,
     /** Whether it reads the audio files that a song names. Earlier versions do not. */
     files: !!hello.files,
+    /** Whether it lists the Live sets of this computer. Earlier versions do not. */
+    sets: !!hello.sets,
     /** The companion shows a code for the user to type into the page. */
     async showCode() {
       await ask('pair')
@@ -204,6 +217,18 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
         },
       }
     },
+    /**
+     * Looks for Ableton Live sets on all drives of this computer. `onFiles` gets them as `{ path, size, time }` while it looks,
+     * with the time of the last change in milliseconds. `onAsk` is called if the companion first asks the user, who has to allow
+     * this there. Resolves at the end, or after `stopSets`; rejects if it is not allowed.
+     */
+    findSets: (onFiles, onAsk = () => {}) =>
+      new Promise((resolve, reject) => {
+        ask('sets').catch(reject)
+        // Known before the answer, because the first event may come together with it.
+        setsFound = { search: last, onFiles, onAsk, resolve, reject }
+      }),
+    stopSets: () => ask('sets stop'),
     /** A port for the sound of an instrument that is played by hand, through the plugins with these numbers. */
     stream: (chain) => socket.stream(chain),
     end: () => socket.close(),

@@ -1,7 +1,8 @@
 // The audio thread: runs engine.wasm and reports position and meters.
 import { Engine } from './engine.js'
+import { HeardInputs } from './heard-inputs.js'
 import { createLoad } from './load.js'
-import { PlayedStream } from './played-stream.js'
+import { BusStream, PlayedStream } from './played-stream.js'
 import { warmUp } from './warm.js'
 import { alloc, pull } from './wasm.js'
 
@@ -28,11 +29,11 @@ class Player extends AudioWorkletProcessor {
     this.load = createLoad(sampleRate)
     // How much gives way because the computer is too slow. It goes back to 0 only at rest, so it cannot flutter.
     this.level = 0
-    // Whether the engine takes the input, and whether the page asked for that.
-    this.taking = false
-    this.hearing = false
     // The instrument in the companion that is played by hand.
     this.played = null
+    // Device id to how late sound comes back to its place, and to the stream that brings it.
+    this.reach = new Map()
+    this.buses = new Map()
     // The last message about the wheels.
     this.wheels = null
     // The track whose keys go through effects on notes, or 0.
@@ -48,6 +49,7 @@ class Player extends AudioWorkletProcessor {
     try {
       const module = new WebAssembly.Module(processorOptions.wasm)
       this.engine = new Engine(module, sampleRate)
+      this.heard = new HeardInputs(this.engine)
       try {
         warmUp(module, sampleRate)
       } catch {
@@ -71,8 +73,12 @@ class Player extends AudioWorkletProcessor {
         const code = this.engine.plan(message.words)
         if (code === 11) this.port.postMessage({ type: 'refused', code, serial: message.serial })
         else if (code) this.port.postMessage({ type: 'refused', code })
+        else if (message.waitForRooms) this.roomWait = message.serial
         return
       }
+      case 'roomsReady':
+        if (this.roomWait === message.serial) this.roomWait = undefined
+        return
       case 'begin':
       case 'write':
       case 'drop':
@@ -86,14 +92,29 @@ class Player extends AudioWorkletProcessor {
         this.report()
         return
       case 'hear':
-        this.hearing = message.track > 0
-        // Turned off, the engine takes the input until that has faded out.
-        this.taking = true
-        x.bl_hear(handle, message.track)
+        this.heard.set(message.inputs)
         this.quiet = false
         return
       case 'skipLate':
         x.bl_skip_late(handle, message.on)
+        return
+      case 'reach': {
+        const reach = new Map(message.list.map(({ device, frames }) => [device, frames]))
+        for (const device of this.reach.keys()) if (!reach.has(device)) this.closeBus(device), x.bl_outside(handle, device, 0, false)
+        for (const [device, frames] of reach) x.bl_outside(handle, device, frames, this.buses.has(device))
+        this.reach = reach
+        return
+      }
+      case 'openBus': {
+        const { device } = message
+        const late = (times) => this.port.postMessage({ type: 'late', device, times })
+        this.closeBus(device)
+        this.buses.set(device, new BusStream({ ...message, rate: sampleRate, late }))
+        x.bl_outside(handle, device, this.reach.get(device) ?? 0, true)
+        return
+      }
+      case 'closeBus':
+        this.closeBus(message.device)
         return
       case 'live':
         // Heard in the block that comes next.
@@ -245,6 +266,11 @@ class Player extends AudioWorkletProcessor {
     this.played = null
   }
 
+  closeBus(device) {
+    this.buses.get(device)?.end()
+    if (this.buses.delete(device)) this.engine.x.bl_outside(this.engine.handle, device, this.reach.get(device) ?? 0, false)
+  }
+
   /** Where the engine makes sound, in seconds, which is ahead of what is heard by the delay of the effects. */
   made() {
     const { x, handle } = this.engine
@@ -259,9 +285,9 @@ class Player extends AudioWorkletProcessor {
     // Echoes can be further apart than reports, so silent meters alone do not mean it is over.
     this.quiet = !playing && !x.bl_ringing(handle) && peaks.every((peak) => peak === 0)
     if (this.quiet) this.rest()
-    const state = { type: 'state', seq: this.seq, position: x.bl_position(handle), made: this.made(), playing, peaks }
+    const state = { type: 'state', seq: this.seq, position: x.bl_position(handle), made: this.made(), playing, mixing: !!x.bl_mixes_live(handle), peaks }
     const launches = pull(x, Float64Array, (ptr, length) => x.bl_launches(handle, ptr, length))
-    if (this.hearing) state.latency = x.bl_latency(handle)
+    if (this.heard.on) state.latency = x.bl_latency(handle)
     if (launches.length) state.launches = launches
     if (this.measuring) state.measured = pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
     this.port.postMessage(state, [peaks.buffer])
@@ -275,15 +301,14 @@ class Player extends AudioWorkletProcessor {
       if (this.count) {
         const { x, handle } = this.engine
         const { at, beats, seq } = this.count
-        const valid = Number.isFinite(at) && Number.isInteger(beats) && beats > 0 && beats <= 0xffffffff
+        const valid = Number.isFinite(at) && Number.isInteger(beats) && beats >= 0 && beats <= 0xffffffff
         const wait = valid ? x.bl_count_in(handle, at, beats) >>> 0 : 0
         this.answerCount(wait ? currentFrame + wait : -1)
         this.seq = seq
         this.report()
       }
       if (this.launches.length) this.launch()
-      // Without channels, nothing is connected or the input has gone, and silence follows.
-      if (this.taking && input?.length) this.taking = this.engine.hear(input[0], input[1] ?? input[0]) || this.hearing
+      this.heard.give(input)
       this.turn(left.length)
       if (this.played) {
         const { x, handle } = this.engine
@@ -291,10 +316,13 @@ class Player extends AudioWorkletProcessor {
         this.engine.played(this.played.track, left, right)
         if (!on) this.endPlayed()
       }
-      const busy = this.load.overloaded(() => this.engine.render(left.length), left.length)
+      for (const bus of this.buses.values()) bus.before(this.engine, left.length)
+      if (!this.roomWait && !this.incoming.length) this.engine.x.bl_room_step?.(this.engine.handle)
+      const busy = this.load.overloaded(() => this.engine.render(left.length, true), left.length)
       if (busy && !this.quiet) this.shed()
       left.set(this.engine.left)
       right.set(this.engine.right)
+      for (const bus of this.buses.values()) bus.after(this.engine, left.length)
       if (this.incoming.length) this.takeIn()
       this.elapsed += left.length
       // Once stopped, one last report shows the meters at zero and then the page can rest.

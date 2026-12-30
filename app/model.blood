@@ -134,7 +134,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, NewBeat, Match, Followed { of: session.Control, x: f64, y: f64 } }
+pub enum Menu { None, LiveSets, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, PickInput { track: u32 }, FewInputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, NewBeat, Match, Followed { of: session.Control, x: f64, y: f64 } }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, Part { id: u32 }, Row { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
@@ -256,6 +256,7 @@ pub enum Msg {
     Template { msg: TemplateMsg }
     Demo
     OpenLiveSet
+    LiveSets { msg: LiveSetsMsg }
     Reaper { msg: ReaperMsg }
     Time { msg: TimeMsg }
     Sampled { msg: SampledMsg }
@@ -267,6 +268,8 @@ pub enum Msg {
     ExportMidi { scope: MidiScope }
     ExportSheet { scope: MidiScope }
     FindAudio
+    /// Takes the recordings of a Live set that have only the right name.
+    TakeUnsure
     BuildLiveSet
     Tuner
     DrumSteps
@@ -276,7 +279,8 @@ pub enum Msg {
     CloseRecorder
     OpenInput
     ChooseInput { device: u64 }
-    ChooseChannel { channel: u32 }
+    PickInput { track: u32, pick: Pick }
+    MoreArmed
     CountIn { bars: u32 }
     MeasureDelay
     /// Turns hearing the input through the armed track on or off.
@@ -291,6 +295,8 @@ pub enum Msg {
     /// For the panel that matches a song; see `on_match`.
     Match { action: MatchAction }
     Guide
+    /// Opens the page What is new, or only takes its line away.
+    News { read: bool }
     /// Opens the preferences at a page.
     Preferences { page: Page }
     /// For MIDI clock sync; see `on_sync`.
@@ -307,6 +313,7 @@ pub enum Msg {
     TypeCode { change: ui.FieldChange }
     EnterCode
     ScanPlugins
+    Controllers { msg: ControllerMsg }
     /// Replaces the project without asking.
     ReplaceNow { demo: bool }
     /// Adds a note clip to a track, or with 0 where the selection or the start marker is.
@@ -331,6 +338,8 @@ pub enum Msg {
     /// Lets automation go along with clips, or keeps it in place.
     ToggleCarry
     ToggleTrackAutos { id: u32 }
+    /// For the automation lane that has a range selected.
+    LaneRange { msg: LaneMsg }
     ShowLane { of: session.Control }
     ClearLane { of: session.Control }
     OpenMotion { of: session.Control, x: f64, y: f64 }
@@ -483,6 +492,7 @@ pub struct Model {
     pub host: Host
     pub rec: Recorder = Recorder {}
     pub prefs: Prefs
+    pub controllers: Controllers = Controllers {}
     pub sync: Sync = Sync {}
     pub vst: Vst = Vst {}
     pub own: OwnSounds = OwnSounds {}
@@ -490,10 +500,14 @@ pub struct Model {
     pub copied_motion: Option<session.Motion> = .None
     pub notice: str
     pub import_progress: str = ""
+    /// What an update added, until it is read or closed.
+    pub news: str = ""
     /// The revision that is also in a project file.
     pub filed: Option<u64> = .None
     /// The Live set being imported, or imported last.
     pub live: Option<LiveImport>
+    /// The Live sets found on the computer.
+    pub live_sets: LiveSets = LiveSets {}
     pub reaper: Option<ReaperImport> = .None
     pub sampled: SampledState = SampledState {}
     /// The MIDI file made last, for the host to save.
@@ -605,6 +619,7 @@ pub fn Model.prune(mut m: Model) {
         m.track = .None
         m.on_track = false
     }
-    if m.rec.armed is .Some(id) && m.song.track(id).is_none() { m.disarm() }
+    let gone = [a.track for a in m.rec.armed if m.song.track(a.track).is_none()]
+    for id in gone { m.drop_track(id) }
     m.check_keys()
 }
