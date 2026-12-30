@@ -32,7 +32,7 @@ priv struct Render {
     ready: bool = true
 }
 
-@derive(std.Json)
+@derive(Copy, std.Json)
 priv struct CellRow {
     cell: u32
     track: u32
