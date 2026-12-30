@@ -158,7 +158,7 @@ test "a meter change starts a new bar at the edit and counts three beats to the 
     l.start()
     assert schedule(mut l, 1, .Bar, .Go(1))? == 96000
     assert advance(mut l, 100).is_empty()
-    assert l.set_clock(Clock { beats_per_bar: 3, origin: 1334 })
+    assert l.set_clock(Clock { beats_per_bar: 3.0, origin: 1334 })
     assert l.pending(10) == .Some((1, 1334))
     let events = advance(mut l, 1)
     assert events.len() == 1 && events[0].frame == 1334

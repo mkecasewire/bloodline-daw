@@ -79,8 +79,8 @@ export function spectrogram({ module, samples, rate, bytes = 16 * 1024 * 1024, w
   worker.postMessage({ type: 'open', module, samples, rate }, [samples.buffer])
 
   return {
-    /** Show [first, end) in global columns. Step is frames per pixel. Scale is 0 linear, 1 log or 2 mel. */
-    show({ first, end, step, rows, scale }, render) {
+    /** Show [first, end) in global columns. Step is frames per pixel. Scale is 0 linear, 1 log or 2 mel. With `low` and `high` only these pitches, on a log scale. */
+    show({ first, end, step, rows, scale, low, high }, render) {
       if (closed) return
       if (!Number.isInteger(first) || first < 0 || !Number.isInteger(end) || end <= first ||
           end > 0xffffffff || end - first > 65536 || !Number.isInteger(width) || width < 1 || width > 1024 ||
@@ -92,7 +92,7 @@ export function spectrogram({ module, samples, rate, bytes = 16 * 1024 * 1024, w
       queue = []
       let keep = false
       for (let x = Math.floor(first / width) * width; x < end; x += width) {
-        const key = [x, step, rows, scale].join('/')
+        const key = [x, step, rows, scale, low, high].join('/')
         const pixels = recent.get(key)
         if (pixels) {
           recent.delete(key)
@@ -101,7 +101,7 @@ export function spectrogram({ module, samples, rate, bytes = 16 * 1024 * 1024, w
         } else if (key === running?.key && !running.cancelled) {
           keep = true
         } else {
-          queue.push({ key, first: x, step, rows, scale, width })
+          queue.push({ key, first: x, step, rows, scale, width, low, high })
         }
       }
       const distance = (tile) => Math.abs(tile.first + width / 2 - middle)
@@ -146,12 +146,15 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
         cancelled = true
       } else {
         cancelled = false
-        const { rows, width, scale, step } = data
+        const { rows, width, scale, step, low, high } = data
         const size = rows * Math.min(width, 16) * 4
         const out = alloc(x, size)
         try {
           const pixels = await renderTile(data, (first, count) => {
-            if (!x.spectro_levels(source, frames, rate, 0, step, first, count, rows, scale, out, count * rows)) {
+            const drawn = high
+              ? x.spectro_zoom(source, frames, rate, 0, step, first, count, rows, low, high, out, count * rows)
+              : x.spectro_levels(source, frames, rate, 0, step, first, count, rows, scale, out, count * rows)
+            if (!drawn) {
               throw Error('Unsupported spectrogram dimensions or sample rate')
             }
             return new Float32Array(x.memory.buffer, out, count * rows)
