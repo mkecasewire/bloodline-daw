@@ -1,0 +1,37 @@
+/// Setting the tempo by tapping along.
+namespace app;
+
+/// Beats the tempo is averaged over.
+priv const MOST_BEATS: u64 = 16
+
+/// A series of taps, on the UI clock.
+pub struct Taps {
+    priv times: Vec<u64> = []
+    /// The project's revision after the last tap set the tempo; the next tap replaces that undo step.
+    priv set: Option<u64> = .None
+}
+
+/// A tap in time with the music. From the second one on, the average time between them is the project's tempo.
+pub fn Model.tap(mut m: Model, now: u64) {
+    let n = m.taps.times.len()
+    if n > 0 {
+        let gap = now - m.taps.times[n - 1]
+        // A pause longer than a beat at the lowest tempo, or a clearly different speed, starts again.
+        let beat = if n > 1 { (m.taps.times[n - 1] - m.taps.times[0]) / (n - 1) } else { gap }
+        if gap.to_f64() > 60000000000.0 / session.MIN_BPM || gap * 5 > beat * 9 || gap * 9 < beat * 5 { m.taps = Taps {} }
+    }
+    m.taps.times.push(now)
+    if m.taps.times.len() > MOST_BEATS + 1 { m.taps.times.drop_front(1) }
+    let beats = m.taps.times.len() - 1
+    let span = now - m.taps.times[0]
+    if beats == 0 || span == 0 {
+        m.notice = "Keep clicking Tap in time with the music."
+        return
+    }
+    // A whole series is one undo step.
+    if m.taps.set == .Some(m.song.revision()) { let _ = m.song.undo() }
+    let before = m.song.revision()
+    // Whole numbers: a hand is no more exact than that.
+    let _ = m.song.set_bpm(std.f64.round(60000000000.0 * beats.to_f64() / span.to_f64()))
+    m.taps.set = if m.song.revision() == before { .None } else { .Some(m.song.revision()) }
+}

@@ -7,17 +7,19 @@ priv const ITEM_H: f64 = 24.0
 pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
     match m.menu {
         .None => ()
-        .Project => panel(mut v, m, 78.0, BAR_H, 170.0, 3.0 * ITEM_H) { mut v =>
+        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 5.0 * ITEM_H) { mut v =>
             item(mut v, "rename", "Rename", 170.0, false, Msg.Edit { what: .Name })
             item(mut v, "new", "New project", 170.0, false, Msg.NewProject)
+            item(mut v, "import", "Import audio", 170.0, false, Msg.Import)
+            item(mut v, "export", "Export WAV", 170.0, false, Msg.Export)
             item(mut v, "demo", "Load the demo song", 170.0, false, Msg.Demo)
         }
-        .Signature => panel(mut v, m, m.w / 2.0 - 190.0, BAR_H, 90.0, 6.0 * ITEM_H) { mut v =>
+        .Signature => panel(mut v, m, signature_x(mut v, m), BAR_H, 90.0, 6.0 * ITEM_H) { mut v =>
             for n in 2..8 { v.col_ix(n, ui.Box {}) { mut v =>
                 item(mut v, "beats", "${n}/4", 90.0, m.song.project().beats_per_bar.to_u64() == n, Msg.SetBeats { n: n.to_u32() })
             } }
         }
-        .Grid => panel(mut v, m, m.w - 372.0, BAR_H, 110.0, 7.0 * ITEM_H) { mut v =>
+        .Grid => panel(mut v, m, m.w - 8.0 - tools_w(m), BAR_H, 110.0, 7.0 * ITEM_H) { mut v =>
             let sizes: [session.Grid; 7] = [.Adaptive, .Bar, .Half, .Quarter, .Eighth, .Sixteenth, .Off]
             for i in 0..sizes.len() { v.col_ix(i, ui.Box {}) { mut v =>
                 item(mut v, "size", grid_name(sizes[i]), 110.0, m.grid == sizes[i], Msg.SetGrid { grid: sizes[i] })
@@ -105,13 +107,13 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
 }
 
 priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
-    let rows: [(str, str); 19] = [
+    let rows: [(str, str); 20] = [
         ("Space", "Play from the start marker, or stop"),
         ("Shift+Space", "Continue from where playback stopped"),
         ("Home", "Move the start marker to the beginning"),
-        ("Ctrl+L", "Loop the selected clips"),
+        ("Ctrl+L", "Loop the selection"),
         ("Alt+T", "Add a track"),
-        ("Ctrl+E", "Split the selected clips at the start marker"),
+        ("Ctrl+E", "Split clips at the start marker, or around selected time"),
         ("Ctrl+D", "Duplicate the selection"),
         ("Delete", "Delete the selection"),
         ("Ctrl+Z", "Undo"),
@@ -119,6 +121,7 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
         ("Esc", "Take back a drag, or close a menu"),
         ("Shift+click", "Add a clip to the selection"),
         ("Ctrl+drag", "Copy clips"),
+        ("Drag over waveforms", "Select time, on one track or several"),
         ("Alt while dragging", "Ignore the grid"),
         ("Wheel", "Scroll; with Shift, sideways"),
         ("Ctrl+wheel", "Zoom around the pointer"),
@@ -126,7 +129,7 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
         ("Drag the ruler", "Sideways to scroll, up or down to zoom"),
         ("Double-click a slider", "Reset it"),
     ]
-    panel(mut v, m, (m.w - 420.0) / 2.0, 80.0, 420.0, 19.0 * 20.0 + 74.0) { mut v =>
+    panel(mut v, m, (m.w - 420.0) / 2.0, 80.0, 420.0, 20.0 * 20.0 + 74.0) { mut v =>
         v.stack("list", ui.Box { h: .Fill }) { mut v =>
             write(mut v, "Keyboard and mouse", 16.0, 12.0, 300.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
             for i in 0..rows.len() {
@@ -134,7 +137,7 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
                 write(mut v, rows[i].0, 16.0, y, 130.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
                 write(mut v, rows[i].1, 150.0, y, 260.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             }
-            let pad = ui.Insets { left: 330.0, top: 422.0, right: 0.0, bottom: 0.0 }
+            let pad = ui.Insets { left: 330.0, top: 442.0, right: 0.0, bottom: 0.0 }
             v.col("place", ui.Box { h: .Fill, pad }) { mut v => button(mut v, "close", "Close", .Plain, 74.0, 24.0, false, Msg.Escape) }
         }
     }

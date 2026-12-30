@@ -13,6 +13,8 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `host.js` | a list of app shortcuts (`shortcutCode`) is sent to the app and kept from the browser; all other keys stay with the browser | the stock host drops keys with Ctrl or Alt, Home, Delete and the arrows |
 | `host.js` | Enter in a text field reaches the app | it finishes a rename |
 | `host.js` | field and focus colors, square corners | they were made for dark themes |
+| `render.js` | text sits on the baseline CSS would give it | canvas's 'middle' is 1 to 2 pixels higher in system-ui |
+| `render.js` | the tabular mono face is semibold | the position display |
 | `render.js` | plain rectangles take a short path on Canvas 2D | a waveform is thousands of them |
 
 The page needs `<div id="surface">` holding `<canvas id="back">`, `<canvas id="labels">` and `<div id="access">`.

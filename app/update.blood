@@ -74,6 +74,10 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ToggleLoop => { let _ = m.song.set_loop_on(!m.song.project().loop_on) }
         .LoopSelection => loop_selection(mut m)
         .ToggleMetronome => { let _ = m.song.set_metronome(!m.song.project().metronome) }
+        .Tap => {
+            let now = m.clock.now
+            m.tap(now)
+        }
         .ToggleFollow => {
             m.follow = !m.follow
             m.follow_paused = false
@@ -86,7 +90,11 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Redo => { let _ = m.song.redo() }
         .Split => split(mut m)
         .Duplicate => {
-            if !m.picked.is_empty() {
+            if m.range is .Some(r) {
+                let made = m.song.duplicate_range(r.tracks, r.from, r.to)
+                // The copy becomes the range, so repeated presses build a loop.
+                if !made.is_empty() { m.range = .Some(Range { from: r.to, to: r.to + r.to - r.from, tracks: r.tracks.clone() }) }
+            } else if !m.picked.is_empty() {
                 let made = m.song.duplicate_clips(m.picked)
                 if !made.is_empty() { m.picked = made }
             } else if m.on_track && m.track is .Some(id) {
@@ -94,7 +102,11 @@ priv fn command(mut m: Model, move msg: Msg) {
             }
         }
         .Delete => {
-            if !m.picked.is_empty() {
+            if m.range is .Some(r) {
+                m.song.begin()
+                let _ = m.song.delete_clips(m.song.split_range(r.tracks, r.from, r.to))
+                m.song.commit()
+            } else if !m.picked.is_empty() {
                 let _ = m.song.delete_clips(m.picked)
             } else if m.on_track && m.track is .Some(id) {
                 let _ = m.song.delete_track(id)
@@ -156,6 +168,7 @@ priv fn replace_now(mut m: Model, demo: bool) {
 
 priv fn choose_track(mut m: Model, id: u32) {
     m.picked.clear()
+    m.range = .None
     m.track = .Some(id)
     m.on_track = true
 }
@@ -165,6 +178,10 @@ priv fn duplicate_track(mut m: Model, id: u32) {
 }
 
 priv fn loop_selection(mut m: Model) {
+    if m.range is .Some(r) {
+        loop_over(mut m, r.from, r.to)
+        return
+    }
     if m.picked.is_empty() {
         m.song.set_loop_on(!m.song.project().loop_on)
         return
@@ -178,6 +195,10 @@ priv fn loop_selection(mut m: Model) {
             to = std.f64.max(to, c.end(bpm))
         }
     }
+    loop_over(mut m, from, to)
+}
+
+priv fn loop_over(mut m: Model, from: f64, to: f64) {
     m.song.begin()
     m.song.set_loop(from, std.f64.max(to, from + session.MIN_LOOP))
     m.song.set_loop_on(true)
@@ -185,11 +206,15 @@ priv fn loop_selection(mut m: Model) {
 }
 
 priv fn split(mut m: Model) {
+    if m.range is .Some(r) {
+        if m.song.split_range(r.tracks, r.from, r.to).is_empty() { m.notice = "There are no clips to split in this range." }
+        return
+    }
     let made: Vec<u32> = []
     m.song.begin()
     for id in m.picked { if m.song.split(id, m.marker) is .Some(right) { made.push(right) } }
     m.song.commit()
-    if made.is_empty() { m.notice = "To split a clip, select it and place the start marker inside it." }
+    if made.is_empty() { m.notice = "To split a clip, select it and place the start marker inside it, or drag over a part of it." }
     m.picked.append_move(move made)
 }
 
