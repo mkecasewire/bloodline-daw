@@ -1,0 +1,36 @@
+/// Which notes: the effect that lets some notes through to the instrument and can hold them. `notefx/pass.blood` plays it.
+namespace catalog
+
+/// Lets some notes through and can hold them.
+pub const NOTE_PASS: u32 = 211
+
+/// Lower keys do not pass.
+pub const PASS_LOW: u32 = 0
+/// Higher keys do not pass.
+pub const PASS_HIGH: u32 = 1
+/// Softer notes do not pass.
+pub const PASS_SOFTEST: u32 = 2
+/// Louder notes do not pass.
+pub const PASS_LOUDEST: u32 = 3
+/// 0 all notes, 1 the highest that sounds, 2 the lowest, 3 the newest.
+pub const PASS_ONLY: u32 = 4
+/// 1 every note, 2 the first of every two, up to the first of every eight.
+pub const PASS_EVERY: u32 = 5
+/// The most notes at once, 0 without limit.
+pub const PASS_MOST: u32 = 6
+/// 0 ends notes with their keys, 1 with the next chord, 2 with the first key after all were let go.
+pub const PASS_HOLD: u32 = 7
+/// How hard a note that does not pass is played, in percent of its strength. 0 leaves it out.
+pub const PASS_OTHERS: u32 = 8
+
+priv const PASS_PARAMS: [Param; 9] = [
+    Param { name: "Lowest key", unit: "key", min: 0.0, max: 127.0, default: 0.0, whole: true }
+    Param { name: "Highest key", unit: "key", min: 0.0, max: 127.0, default: 127.0, whole: true }
+    Param { name: "Softest", unit: "", min: 0.0, max: 1.0, default: 0.0 }
+    Param { name: "Loudest", unit: "", min: 0.0, max: 1.0, default: 1.0 }
+    Param { name: "Only", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true }
+    Param { name: "Every", unit: "", min: 1.0, max: 8.0, default: 1.0, whole: true }
+    Param { name: "At once", unit: "", min: 0.0, max: 16.0, default: 0.0, whole: true }
+    Param { name: "Hold notes", unit: "", min: 0.0, max: 2.0, default: 0.0, whole: true }
+    Param { name: "Other notes", unit: "%", min: 0.0, max: 100.0, default: 0.0 }
+]

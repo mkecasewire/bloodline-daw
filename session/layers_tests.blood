@@ -160,8 +160,8 @@ test "a layer has a cell beside each of its source" {
     s.set_cell_sample(three, 1, 1)
     let p = with_layer_cells(s.p.clone(), s.lists)
     let rows = cell_rows(s.lists, p, Take {})
-    assert p.cells.len() == 9 && rows[at(p, one, 2)] == [[1.0, 2.0, 72.0, 0.5]] && rows[at(p, one, 3)] == rows[at(p, one, 2)]
-    assert rows[at(p, two, 2)] == [[0.0, 1.0, 73.0, 0.5]] && rows[at(p, two, 3)] == [[0.0, 1.0, 40.0, 0.5]]
+    assert p.cells.len() == 9 && rows[at(p, one, 2)] == [[1.0, 2.0, 72.0, 0.5, 0.0, 0.0]] && rows[at(p, one, 3)] == rows[at(p, one, 2)]
+    assert rows[at(p, two, 2)] == [[0.0, 1.0, 73.0, 0.5, 0.0, 0.0]] && rows[at(p, two, 3)] == [[0.0, 1.0, 40.0, 0.5, 0.0, 0.0]]
     assert p.cells[at(p, three, 2)].clip.is_none() && p.cells[at(p, three, 3)].clip.is_none()
     assert read_words(s, 0.0)[19] == 9.0
     let ids = s.layer_cells(cell)

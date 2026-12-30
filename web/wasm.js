@@ -10,6 +10,9 @@ const CLIP_WORDS = 9
 const NOTE_WORDS = 4
 const LANE_WORDS = 4
 const POINT_WORDS = 2
+// What a lane moves, by its first word: those of the launcher's cells, and those whose times count from the start of a note.
+const CELL_LANES = [4, 7]
+const NOTE_LANES = 6
 const CELL_WORDS = 13
 const HEADER_WORDS = 20
 const TUNING_WORDS = 128
@@ -147,9 +150,42 @@ export function planSeconds(plan) {
 export function planLanesEnd(plan) {
   let end = 0
   if (!plan[18]) return end
-  const points = notesAt(plan) + plan[16] * NOTE_WORDS + plan[17] * LANE_WORDS
-  for (let i = points; i < points + plan[18] * POINT_WORDS; i += POINT_WORDS) end = Math.max(end, plan[i])
+  const lanes = notesAt(plan) + plan[16] * NOTE_WORDS
+  let at = lanes + plan[17] * LANE_WORDS
+  for (let i = lanes; i < lanes + plan[17] * LANE_WORDS; i += LANE_WORDS) {
+    const next = at + plan[i + 3] * POINT_WORDS
+    if (plan[i] < NOTE_LANES) for (; at < next; at += POINT_WORDS) end = Math.max(end, plan[at])
+    at = next
+  }
   return end
+}
+
+/** The words of a plan without the lanes that move cells. */
+function withoutCellLanes(words) {
+  const lanes = notesAt(words) + words[16] * NOTE_WORDS
+  const points = lanes + words[17] * LANE_WORDS
+  const kept = [words.subarray(0, lanes)]
+  const keptPoints = []
+  let at = points
+  for (let i = lanes; i < points; i += LANE_WORDS) {
+    const next = at + words[i + 3] * POINT_WORDS
+    if (!CELL_LANES.includes(words[i])) {
+      kept.push(words.subarray(i, i + LANE_WORDS))
+      keptPoints.push(words.subarray(at, next))
+    }
+    at = next
+  }
+  if (keptPoints.length === words[17]) return words
+  const parts = [...kept, ...keptPoints, words.subarray(at)]
+  const out = new Float64Array(parts.reduce((sum, part) => sum + part.length, 0))
+  let to = 0
+  for (const part of parts) {
+    out.set(part, to)
+    to += part.length
+  }
+  out[17] = keptPoints.length
+  out[18] = keptPoints.reduce((sum, part) => sum + part.length, 0) / POINT_WORDS
+  return out
 }
 
 /** The same arrangement without metronome, loop and clip launcher, for an export. */
@@ -167,7 +203,7 @@ export function mixPlan(plan) {
   words[19] = 0
   words[3] = 0
   words[4] = 0
-  return words
+  return withoutCellLanes(words)
 }
 
 let resting = false

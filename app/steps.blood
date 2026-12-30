@@ -3,11 +3,11 @@ namespace app
 
 priv const OPEN_STEPS: u32 = 121
 
-// The selected track, if it is a drum machine without a clip in the way of `dur` beats at the start marker.
+// The selected track, if it has drums and is without a clip in the way of `dur` beats at the start marker.
 priv fn drums_with_room(m: Model, dur: f64) -> Option<u32> {
     let .Some(t) = m.song.track(m.track ?? 0) else { return .None }
     let .Some(kit) = t.instrument else { return .None }
-    if kit.kind != catalog.DRUMS || t.frozen.is_some() { return .None }
+    if !catalog.is_drums(kit.kind) || t.frozen.is_some() { return .None }
     if m.song.project().clips.view_of().any({ c => c.track == t.id && c.start < m.marker + dur && c.end(m.bpm()) > m.marker }) { return .None }
     .Some(t.id)
 }
