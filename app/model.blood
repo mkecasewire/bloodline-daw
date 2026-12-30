@@ -544,6 +544,7 @@ pub struct Model {
     pub edit: Option<Edit>
     pub host: Host
     pub rec: Recorder = Recorder {}
+    pub cell_take: CellTake = CellTake {}
     pub prefs: Prefs
     pub controllers: Controllers = Controllers {}
     pub sync: Sync = Sync {}

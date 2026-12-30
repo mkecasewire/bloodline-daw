@@ -234,7 +234,8 @@ class Player extends AudioWorkletProcessor {
   }
 
   answerLaunch(code, frame = -1, beat = 0) {
-    this.port.postMessage({ type: 'launch', seq: this.launches.shift().seq, code, frame, beat, asked: currentFrame })
+    const { x, handle } = this.engine
+    this.port.postMessage({ type: 'launch', seq: this.launches.shift().seq, code, frame, beat, asked: currentFrame, latency: x.bl_latency(handle) })
   }
 
   dropLaunches() {

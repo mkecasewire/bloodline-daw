@@ -707,6 +707,20 @@ the wheels goes to `app_take_wheels` in the same way, first the position they ha
 the keys and decides where they land: which round of the loop, the grid, and the length of the clip. Request `171` says
 before `9` that the take has notes. A take of notes alone ends at once in the app; the answer to `2` is only for audio.
 
+### Recording into cells of the launcher
+
+Request `219` begins (0), ends on the bar (1) or takes back (2) a recording into cells. `app/cell_take.blood` says which cells
+it fills and turns the keys into notes; `web/cell-take.js` counts the frames. `app_cell_take` tells it the start, the step and the length.
+
+- The first beat is the frame that the engine answers to a launch: a stop of each track that records, or the launch of the cell to which notes
+  are added. From rest it is the answer to `count`.
+- The end is a bar or beat of the song at least 80 ms ahead. Before it, the host makes a sample of the exact length from what the
+  recorder has so far (`soFar`), `app_cell_loop` makes the cells, the plan goes out at once, and the cells are launched on that line.
+  The rest of the sound arrives while the beginning of the cell plays and goes into the same sample with `patch`; then
+  `app_import_again` has the waveform drawn anew. The engine asks `sample` for recordings that are not stored yet.
+- Notes added to a cell are only in the plan until the end (`try_notes`), so all rounds are one undo step.
+- If the song stops, the cells are made up to the next possible end and nothing is launched. A lost input ends it on the bar with what there is.
+
 ### Keeping what was just played
 
 `web/last-played.js` remembers the notes and wheels of the last five minutes for each track, in memory only and without those
@@ -777,7 +791,7 @@ frame on the audio clock in place of the frames ago and posts them as `switches`
   gives way to the song, and one that waits and is gone is dropped.
 
 The worklet receives `{ type: 'launch', seq, action, id, expected, grid, at }`, repeats code 2 by itself, and answers
-`{ type: 'launch', seq, code, frame, beat, asked }` with the context's `frame`, or −1. `asked` is the first frame not yet
+`{ type: 'launch', seq, code, frame, beat, asked, latency }` with the context's `frame`, or −1, and `latency` as in the answer to `count`. `asked` is the first frame not yet
 played when it answered. A later play, stop, seek or count-in
 drops launches that still wait to be asked, with code 2. Its `state` reports have `launches` when `bl_launches` writes any.
 `launch` in `web/audio.js` sends one and returns the answer.
@@ -842,6 +856,7 @@ app_preview_sample(h) -> u32                     selected audio file, 0 for none
 app_preview_state(h, id: u32, position_s: f64, playing: bool)     file player status
 app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) -> u32     sample id, 0 on failure
 app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; updates waveform peaks
+app_import_again(h, id: u32) -> bool             feeds a stored sample anew, all of it, after a part of it changed
 app_import_tempo(h, id: u32, bpm: f64) -> bool   the tempo recognised in it, before app_import_end
 app_stretch_next(h, mut out: [f64]) -> u32       the stretched audio to make now: id, sample, speed, semitones, and the beginning and length of a loop in seconds, length 0 for the whole sample; 0 when nothing is missing, otherwise 6
 app_stretch_done(h, id: u32, frames: u32) -> bool     it is in the engine; frames 0 means it cannot be made; false if nobody wants it now
@@ -947,6 +962,11 @@ app_launched(h, code: u32)                       the engine's answer to it
 app_launches(h, values: [f64]) -> bool           layout of bl_launches, empty while all tracks follow the song
 app_switches(h, values: [f64]) -> bool           layout of bl_switches, with the frame on the audio clock in place of the frames ago
 app_capture(h, action: u32, id: u32, frame: f64, asked: f64, beat: f64) -> bool    a launch the engine accepted, for capturing
+app_cell_take(h, mut out: [f64]) -> u32          a recording into cells to begin, 11 numbers, see `cell_request` in app/cell_take.blood; 0 if none
+app_cell_began(h, joined: bool) -> bool          its first beat has come; joined if its notes go into a cell that plays already
+app_cell_loop(h, samples: [u32], seconds: f64) -> bool    makes the cells, a sample for each track that records sound
+app_cell_ids(h, mut out: [u32]) -> u32           the cells just made, to launch
+app_cell_done(h) -> bool                         it is over or was taken back
 app_touch(h, on: bool)                           larger targets in the launcher, for fingers
 app_cursor(h) -> u32                             the mouse cursor for where the pointer is or what it drags
 app_sampled_open(h, kind, name: [u8], file: [u8], frames) -> bool  sounds of an SF2 file without its recordings (0) or of SFZ texts as JSON (1)

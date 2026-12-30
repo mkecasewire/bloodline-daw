@@ -29,6 +29,7 @@ import { createLivePlay } from './live-play.js'
 import { convertPluginSettings, findOnComputer, unpackSet } from './live-set.js'
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
 import { createMySounds } from './my-sounds.js'
+import { createCellTake } from './cell-take.js'
 import { createLastPlayed } from './last-played.js'
 import { createLiveTake } from './live-take.js'
 import { createFilm } from './film.js'
@@ -69,6 +70,7 @@ const EFFECT = {
   newProject: 7,
   input: 8,
   record: 9,
+  cellTake: 219,
   chooseLiveSet: 11,
   chooseAudioFolder: 12,
   buildLiveSet: 13,
@@ -436,7 +438,7 @@ const trying = new Map()
 const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
 const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? beats.sample(id) ?? mySounds.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({
-  store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => stretches.sample(id) ?? pluginTracks.sample(id),
+  store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => cellTake.sample(id) ?? stretches.sample(id) ?? pluginTracks.sample(id),
   onPlayed: (track) => pluginTracks.played(track),
   onLate: (device, times) => pluginTracks.late(device, times),
   onCells: (any) => pluginTracks.launcher(any),
@@ -785,7 +787,7 @@ navigator.mediaDevices?.addEventListener('devicechange', () => {
 })
 watchSound({
   context: () => audio.opened(),
-  active: () => songPlaying || !!take,
+  active: () => songPlaying || !!take || cellTake.active(),
   onQuiet() {
     // This is said here, in one sentence and without a dialog.
     problems.playing(false)
@@ -810,7 +812,7 @@ watchSound({
 // The browser asks only when the page says so.
 addEventListener('beforeunload', (event) => {
   if (appFailed || !ui) return
-  const lost = take || liveTake.active() || storing || working || ui.exports.app_revision(ui.handle) !== storedRevision
+  const lost = take || cellTake.active() || liveTake.active() || storing || working || ui.exports.app_revision(ui.handle) !== storedRevision
   if (!lost) return
   saveNow()
   event.preventDefault()
@@ -1010,6 +1012,7 @@ function perform(effect, argument) {
       problems.step('stop')
       problems.playing(false)
       audio.stop()
+      if (cellTake.active()) return cellTake.halt()
       if (liveTake.active() && !take) {
         // The app has placed the notes already.
         saveNow(true).then((ok) => ok && store.rescue.end())
@@ -1032,6 +1035,8 @@ function perform(effect, argument) {
       return void (takeSound = true)
     case EFFECT.songSources:
       return songSources()
+    case EFFECT.cellTake:
+      return argument === 0 ? cellTake.begin() : argument === 1 ? cellTake.finish() : cellTake.cancel()
     case EFFECT.record:
       return record(argument)
     case EFFECT.measureDelay:
@@ -1583,7 +1588,11 @@ async function saveNow(force = false) {
   return ok
 }
 
-function onState({ position, time, playing, mixing = false, peaks, measured, effect, latency, launches = new Float64Array(0), switches }) {
+// Whether the song played at the last report.
+let heardPlaying = false
+
+function onState(state) {
+  const { position, time, playing, mixing = false, peaks, measured, effect, latency, launches = new Float64Array(0), switches } = state
   if (!ui || appFailed) return
   songPlaying = playing
   refreshReload()
@@ -1601,6 +1610,9 @@ function onState({ position, time, playing, mixing = false, peaks, measured, eff
   lend(exports, [peaks], (ptr, length) => exports.app_meters(handle, ptr, length))
   controls.sync()
   lend(exports, [launches], (ptr, length) => exports.app_launches(handle, ptr, length))
+  if (playing) cellTake.heard(state)
+  else if (heardPlaying) cellTake.halt()
+  heardPlaying = playing
   // Six numbers for each track. The second is what it plays and the fifth what comes next.
   if (playing) pluginTracks.watch()
   midiOut.update({ position, time, playing, launches })
@@ -1751,6 +1763,8 @@ function onRecordingProblem(text, ended, passing) {
   if (passing) inform(text)
   else show(text)
   if (!ended) return
+  // The song goes on, with what there is as a loop.
+  if (cellTake.active()) return cellTake.finish()
   audio.stop()
   keepTake()
 }
@@ -1915,6 +1929,47 @@ function record(at) {
     keepTake()
   })
 }
+
+const cellTake = createCellTake({
+  audio,
+  recorder: () => recorder,
+  delay: recordingDelay,
+  liveTake,
+  app: {
+    request: () => pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_cell_take(ui.handle, ptr, length)),
+    routes: inputRoutes,
+    began: (joined) => ui.exports.app_cell_began(ui.handle, joined),
+    loop(ids, seconds) {
+      const made = lend(ui.exports, [Uint32Array.from(ids)], (ptr, length) => ui.exports.app_cell_loop(ui.handle, ptr, length, seconds))
+      ui.wake()
+      return made ? [...pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_cell_ids(ui.handle, ptr, length))] : []
+    },
+    done() {
+      ui.exports.app_cell_done(ui.handle)
+      refreshReload()
+      ui.wake()
+      settle(reopenInput())
+    },
+    accepted: (action, id, { frame, asked, beat }) => ui.exports.app_capture(ui.handle, LAUNCHES[action], id, frame, asked, beat),
+  },
+  importSample,
+  again(id, { channels }) {
+    if (!ui.exports.app_import_again(ui.handle, id)) return
+    for (const { parts } of chunks(channels)) {
+      lend(ui.exports, [parts[0], parts[1] ?? parts[0]], (left, n, right, m) => ui.exports.app_import_feed(ui.handle, id, left, n, right, m))
+    }
+  },
+  // Not at the next frame of the page, which may be hidden.
+  plan() {
+    stretches.sync()
+    syncPlugins()
+    audio.planChanged()
+  },
+  stop: () => audio.stop(),
+  keep: store.rescue,
+  store: keepRecordings,
+  report: show,
+})
 
 /** Ends the take in the app, with a sample for each track that records sound. */
 function endTake(ids, { offset, pass, takes, take: chosen } = { offset: 0, pass: 0, takes: 1, take: 0 }) {

@@ -171,6 +171,8 @@ pub struct Project {
 pub struct Session {
     priv p: Project
     priv samples: Vec<Sample>
+    // A sample whose waveform is made anew; see `refeed_sample`.
+    priv again: Option<Sample> = .None
     // Samples and lists of notes share one id sequence.
     priv next_sample: u32
     priv lists: Vec<NoteList> = []

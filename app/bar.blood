@@ -96,7 +96,7 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
             transport_button(mut v, "play", m.with_key(if playing { "Pause" } else { "Play" }, "Space"), if playing { .Pause } else { .Play }, if playing { .Record } else { .Plain }, 34.0, 24.0, Msg.PlayStop)
             transport_button(mut v, "stop", "Stop and return to the start marker", .Stop, .Plain, 29.0, 24.0, Msg.Stop)
             transport_button(mut v, "loop", m.with_key("Loop", "Ctrl+L"), .Loop, if p.loop_on { .On } else { .Plain }, 29.0, 24.0, Msg.ToggleLoop)
-            transport_button(mut v, "record", if m.taking() { "Stop recording" } else { "Record" }, .Record, if m.taking() { .Record } else { .Plain }, 29.0, 24.0, Msg.Record)
+            transport_button(mut v, "record", if (m.taking() || m.cell_taking()) { "Stop recording" } else { "Record" }, .Record, if (m.taking() || m.cell_taking()) { .Record } else { .Plain }, 29.0, 24.0, Msg.Record)
         }
         let edge = fill(mut v, BUTTON_EDGE)
         v.stack("position", ui.Box { w: px(155.0), h: px(26.0), style: edge }) { mut v =>

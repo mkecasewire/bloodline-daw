@@ -76,6 +76,25 @@ cell and choose **Insert stop**.
 Moving the playhead or stopping returns every track to the song. An export contains the song
 without the launcher.
 
+## Record a loop
+
+1. [Arm](recording.md) one or more tracks. Every empty cell of an armed track shows a round red button.
+2. Press the button. Recording begins on the next bar, or as chosen at the top: **Beat**, or **Now**, which takes the next beat
+   too. All armed tracks record into this row, sound and notes together. The other loops go on.
+3. Press it again. It becomes a square while you record. The recording ends on the bar and goes on as a loop without a gap.
+
+- For a loop of 1, 2, 4 or 8 bars, choose that under **Length of a recording in the launcher** in the Recording panel. It then ends by itself.
+- If the song is stopped, the first recording starts it, after the count-in you chose.
+- Press too late, just before a bar, and one more bar is recorded.
+- The delay of your input is taken out, as in a [recording in the song](recording.md).
+- If a cell of the row is taken, sound goes to the next free cell below. Notes are **added** to a cell that has some: play as many
+  rounds as you like, and press again to stop. **Ctrl+Z** meanwhile takes back what you added. In the menu of the cell, choose **Record more notes**.
+- **Esc** or a second press before it begins takes the recording back. **Ctrl+Z** takes back a finished one, all its tracks at once.
+- If you stop the song, the recording stays, filled up to the next bar with silence.
+- If the page closes in the middle, the recording comes back on a track of the song when you open it again.
+
+The pedal and the wheels are not recorded into cells. Clips launched while you record can be kept with **Capture** afterwards.
+
 ## Launch with pads and number keys
 
 While the launcher is open, **1** to **9** launch the first nine rows and **0** the tenth.

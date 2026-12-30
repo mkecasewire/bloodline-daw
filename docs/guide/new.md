@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Record straight into the launcher.** Arm a track and press the round button in an empty cell. Press it again, and what you
+  played goes on as a loop without a gap. Read more in [Launching loops](launcher.md).
 - **Turn several settings with one knob.** Right-click a slider and choose **Move with a macro…**, then do the same with others.
   Macros of Ableton racks come along too. [Effects of the track](app) Read more in [Mixing](mixing.md).
 - **Record your own mix.** A track can record Main, a group, a return or another track, with every knob you turn and every clip you launch.
