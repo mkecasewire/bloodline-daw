@@ -34,6 +34,8 @@ priv const CANCEL_EXPORT: u32 = 16
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if m.menu is .Versions && m.versions.busy { return cmds }
     let detail = m.detail_h()
+    let outdated = m.song.outdated()
+    let _ = m.song.take_refusal()
     match move msg {
         .Hover { grab } => m.hover = grab
         .Typed { change } => if m.edit is .Some(e) { m.edit = .Some(typed(e, change)) }
@@ -117,6 +119,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.track != track { m.reveal_strip() }
         }
     }
+    m.explain_frozen(outdated)
     check_tool(mut m)
     check_hearing(mut m)
     check_idea(mut m)
@@ -287,6 +290,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Idea { action } => on_idea(mut m, action)
         .Live { msg: asked } => m.on_live(asked)
         .Tracks { msg: asked } => m.on_tracks(asked)
+        .Render { msg: asked } => m.on_render(asked)
         .FindAudio => {
             m.menu = .LiveSet
             m.ask(CHOOSE_AUDIO_FOLDER, 0.0)

@@ -31,7 +31,8 @@ place them all at the same position.
   the text file in the ZIP tell you which groups.
 - A track that ducks another through a sidechain does so in the files too, without being heard there.
 - A VST3 plugin on a group is only in the file of that group, so turn on **Groups too** to get it.
-- **Without effects** gives you the plain tracks and leaves the returns out. Plugins stay in.
+- **Without effects** gives you the plain tracks and leaves the returns out. Plugins stay in, and so do the effects
+  of frozen tracks.
 - **Groups too** adds a file for each group, in a folder. It repeats what is in the track files, so use one or the other.
 
 If a file would be too loud, all are turned down by the same amount. Choose **32-bit float** to avoid that. A ZIP

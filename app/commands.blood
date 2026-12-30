@@ -16,7 +16,7 @@ pub struct Command {
 
 /// What a command works on. Without it, the search says what to do first.
 @derive(Copy, Eq)
-pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Notes, Time, Track, Plain, Group, NoteTrack, Sender, Launcher, Clips, Fits }
+pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Notes, Time, Track, Plain, Group, NoteTrack, Frozen, Sender, Launcher, Clips, Fits }
 
 /// What the search finds.
 @derive(Eq)
@@ -168,6 +168,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Open the right-click menu", keys: "Shift+F10", msg: .MenuKey, lanes: true },
         Command { name: "New note clip", msg: .NewNotes { track: 0 }, lanes: true },
         Command { name: "Edit notes", keys: "Enter", msg: .EditNotes { clip: 0 }, needs: .NoteClip, lanes: true },
+        Command { name: "Bounce in place", msg: .Render { msg: .Bounce }, needs: .Selected },
         Command { name: "Export MIDI of the selected clips", msg: .ExportMidi { scope: .Clips }, needs: .NoteClip },
         Command { name: "Edit audio: Reverse", msg: .EditSound { edit: .Reverse }, needs: .Audio, lanes: true },
         Command { name: "Edit audio: Normalise…", msg: .EditSound { edit: .Normalise }, needs: .Audio, lanes: true },
@@ -199,6 +200,9 @@ priv fn track_commands(m: Model) -> Vec<Command> {
         Command { name: "Choose track to record", msg: .Arm { id }, needs: .Plain, track: true },
         Command { name: "New note clip on the track", msg: .NewNotes { track: id }, needs: .Plain, lanes: true, track: true },
         Command { name: "Export MIDI of the track", msg: .ExportMidi { scope: .Track { id } }, needs: .NoteTrack, track: true },
+        Command { name: "Freeze track or its tracks", msg: .Render { msg: .Freeze { id } }, needs: .Track, track: true },
+        Command { name: "Unfreeze track or its tracks", msg: .Render { msg: .Unfreeze { id } }, needs: .Frozen, track: true },
+        Command { name: "Flatten track to audio", msg: .Render { msg: .Flatten { id } }, needs: .Frozen, track: true },
         Command { name: "Group track", msg: .Group { id }, needs: .Plain, track: true },
         Command { name: "Ungroup", msg: .Ungroup { id }, needs: .Group, track: true },
         Command { name: "Send track to…", msg: .Open { menu: .Sends { id } }, needs: .Sender, track: true },
@@ -237,6 +241,7 @@ priv fn missing(m: Model, needs: Need) -> str {
         .Plain => (kind == .Some(session.TRACK), "Select an audio or instrument track first.")
         .Group => (kind == .Some(session.GROUP), "Select a group first.")
         .NoteTrack => (clips.any({ c => c.track == id && m.song.clip_notes(c.id).is_some() }), "Select a track with note clips first.")
+        .Frozen => (!m.song.frozen_tracks(id).is_empty(), "Freeze the track first.")
         .Launcher => (m.launch.open, "Open the clip launcher first.")
         .Clips => (!m.picked.is_empty(), "Select clips first.")
         .Fits => (tempo_commands(m) == 2, "Select one audio clip whose tempo is known first.")

@@ -140,7 +140,8 @@ priv fn picker_note(m: Model) -> str {
 pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let device = x.id
     let status = m.vst.status.get(device) ?? 0
-    let text = match status {
+    let frozen = m.dock is .Some(d) && m.song.track(d.track) is .Some(t) && t.plays_frozen(m.bpm())
+    let text = if frozen { "This track is frozen with the sound of the plugin, which needs no companion. Unfreeze it to change the plugin." } else { match status {
         1 => "The companion is processing this track..."
         2 => "This track plays through the plugin."
         3 => "This plugin is not on this computer. The track plays without it."
@@ -148,12 +149,13 @@ pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         5 => "This plugin could not be used. The track plays without it."
         6 => "This track plays the stored sound of the plugin. Connect the companion to change it."
         _ => "The Bloodline Companion is not connected. The track plays without this plugin."
-    }
+    } }
     v.stack("plugin", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         if x.plugin is .Some(p) && !p.vendor.is_empty() { write(mut v, "VST3 plugin by ${p.vendor}", 12.0, 2.0, m.w - FILES_W - 24.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
         write(mut v, text, 12.0, 22.0, m.w - FILES_W - 24.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
         let pad = ui.Insets { left: 12.0, top: 48.0, right: 0.0, bottom: 0.0 }
         v.row("buttons", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+            if frozen { return }
             if status == 0 || status == 6 { button(mut v, "connect", "Connect", .On, 90.0, 26.0, false, Msg.Preferences { page: .Plugins }) }
             else if status != 3 { button(mut v, "window", "Open its window", .On, 130.0, 26.0, false, Msg.Plugin { msg: .Window { device } }) }
         }

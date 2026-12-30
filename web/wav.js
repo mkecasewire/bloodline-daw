@@ -2,7 +2,7 @@
 // with many channels apart.
 import { encode } from './encode.js'
 import { Engine } from './engine.js'
-import { alloc, breathe, chunks, lend, mixPlan, planSamples, planSeconds, pull } from './wasm.js'
+import { alloc, breathe, chunks, lend, mixPlan, planLanesEnd, planSamples, planSeconds, pull } from './wasm.js'
 
 const BLOCK = 4096
 // About 12 ms of work between pauses on a typical machine.
@@ -18,6 +18,8 @@ const MAX_WAV24_FRAMES = Math.floor((MAX_WAV_BYTES - HEADER_PCM_BYTES) / 6)
 // Safety cap for non-WAV in-memory exports (about 4 hours at 48 kHz) and loop tail wraparound (5 minutes).
 const MAX_EXPORT_FRAMES = 48000 * 3600 * 4
 const MAX_TAIL_SECONDS = 300
+// How long automation goes on after the last clip. The engine lets nothing ring for longer after a stop.
+const LANES_TAIL_S = 30
 const HEADER_WORDS = 20
 const TRACK_WORDS = 6
 const DEVICE_WORDS = 6
@@ -182,7 +184,9 @@ export async function renderMix(engine, plan, rate, options = {}) {
   }
 
   if (ringOut && !foldTail) {
-    for (let left = frames; left > 0; left -= BLOCK) await add(Math.min(BLOCK, left))
+    // Automation stands still once the song stops, so it plays on while there is some left for what still rings.
+    const played = Math.max(frames, Math.min(maxFrames, Math.round(Math.min(planLanesEnd(plan), planSeconds(plan) + LANES_TAIL_S) * rate) - startFrame))
+    for (let left = played; left > 0; left -= BLOCK) await add(Math.min(BLOCK, left))
     engine.x.bl_stop(engine.handle)
     while ((engine.x.bl_ringing(engine.handle) || length < frames) && length < maxFrames) await add(Math.min(BLOCK, maxFrames - length))
     while (length > end) {

@@ -414,6 +414,27 @@ test('plugins on groups, returns and the main track are in the files that can ho
   assert.deepEqual([plain.names, plain.bare, plain.plugins], [['02 Pad.wav', '03 Bass.wav'], [], false])
 })
 
+test('a frozen track is named when effects are to stay out, and automation after the last clip plays on', async () => {
+  const saved = savedOf('Song', ['Pad', 'Bass'])
+  saved.project.tracks[0].frozen = { sample: 1, seconds: 0, bpm: 120 }
+  const plan = planOf([track(1), track(2)], [clip(0, 1, 0, 0.5), clip(1, 2, 0, 0.5)], {
+    devices: [[1, ...EFFECT.delay]],
+    // The level of the echoes rises after the clips.
+    lanes: [[0, 1, 0, 0.5, 0.2, 1.5, 2]],
+  })
+  const plain = await run({ plan, saved, effects: false })
+  assert.equal(plain.frozen, true)
+  assert.match(plain.note, /Frozen tracks keep their effects/)
+  const { stems, frozen } = await run({ plan, saved, bits: 32 })
+  assert.equal(frozen, false)
+  const { frames, blocks } = await renderMix(loaded(plan), plan, RATE)
+  const expected = [0, 1].map((ch) => Float32Array.from(blocks.flatMap((block) => [...block[ch]])))
+  assert.ok(Math.abs(frames - stems[0][0].length) < RATE / 10)
+  const length = Math.min(frames, stems[0][0].length)
+  const cut = (channels) => channels.map((data) => data.subarray(0, length))
+  assert.ok(difference(stems.map(cut), cut(expected)) < 1e-4)
+})
+
 test('without effects the tracks are plain, and returns stay out', async () => {
   const { stems, names, note, uneven } = await run({ plan: band([EFFECT.compressor]), saved: BAND, bits: 32, effects: false, range: [0, 1.7] })
   assert.deepEqual(names, ['02 Drums.wav', '03 Bass.wav', '04 Keys.wav'])

@@ -1,7 +1,7 @@
 // Exporting every track as its own WAV file, together in one ZIP. Holds the audio of one file at a time.
 import { PACK_FOLDER, deleteOldPacks, writeArchive } from './bundle.js'
 import { Engine } from './engine.js'
-import { breathe, chunks, mixPlan, planBpm, planSamples, planSeconds, wholePlan } from './wasm.js'
+import { breathe, chunks, mixPlan, planBpm, planLanesEnd, planSamples, planSeconds, wholePlan } from './wasm.js'
 
 const BLOCK = 4096
 // Blocks between pauses, and in one piece of a file: a few milliseconds of work.
@@ -17,6 +17,8 @@ const KEY_LISTEN = 9
 // Sample ids from here on are the sounds of plugins.
 const FIRST_RENDER = 2 ** 30
 const MAX_TAIL_SECONDS = 300
+// How long automation goes on after the last clip, as in the mix.
+const LANES_TAIL_SECONDS = 30
 // The effects of `catalog/` that treat a sum like its parts: equaliser, delay, reverb and stereo tool.
 const ADDITIVE = new Set([1, 3, 4, 13])
 const MAX_ZIP_BYTES = 0xfffffffe
@@ -39,7 +41,8 @@ const encoder = new TextEncoder()
  *
  * Tracks are heard through their groups, and every return in use has a file too, so tracks and returns add up to the
  * mix. `uneven` names the groups whose effects prevent that, and `bare` those whose plugins are heard only in the
- * group's own file. `plugins` says that tracks hold plugins although effects were to stay out.
+ * group's own file. `plugins` says that tracks hold plugins although effects were to stay out, and
+ * `frozen` that some are frozen with their effects.
  *
  * Resolves to the ZIP, its name, the gain applied to every file, the number of files and of missing samples.
  */
@@ -55,6 +58,8 @@ export async function exportStems(
   const [from, to] = span(plan, range)
   const base = Math.round(to * rate) - Math.round(from * rate)
   if (!(base > 0)) throw Error('There is nothing to export yet')
+  // Where playback stops, and only what still rings goes on.
+  const stop = range === 'song' ? Math.max(base, Math.round(Math.min(planLanesEnd(plan), to + LANES_TAIL_SECONDS) * rate)) : base
   const song = readSong(plan, saved.project.tracks)
   if (tracks === 'all') for (const track of song.tracks) track.row[3] = 1
   if (!effects) {
@@ -67,7 +72,10 @@ export async function exportStems(
   if (!stems.length) throw Error('No track can be heard, so there are no stems to export')
   const uneven = unevenGroups(song, stems)
   const bare = song.tracks.filter((track) => track.row[4] === GROUP && track.row[3] && track.clips.length).map(({ name }) => name)
-  const plugins = !effects && song.tracks.some((track) => track.row[3] && track.clips.some((clip) => clip[1] >= FIRST_RENDER))
+  const baked = (test) => !effects && song.tracks.some((track) => track.row[3] && track.clips.some((clip) => test(track, clip)))
+  const plugins = baked((_, clip) => clip[1] >= FIRST_RENDER)
+  const freezes = new Map(saved.project.tracks.map(({ id, frozen }) => [id, frozen?.sample]))
+  const frozen = baked((track, clip) => clip[1] === freezes.get(track.row[0]))
 
   const fileSize = () => wavHeader(frames, rate, bits).length + frames * 2 * (bits / 8)
   // Effects and notes may ring on after the end of a whole song. The first pass finds out for how long.
@@ -125,12 +133,12 @@ export async function exportStems(
   function renderSlice(at, limit, use) {
     const end = Math.min(limit, at + BLOCK * BLOCKS_PER_SLICE)
     for (let i = at; i < end;) {
-      const size = Math.min(BLOCK, (i < base ? Math.min(end, base) : end) - i)
+      const size = Math.min(BLOCK, (i < stop ? Math.min(end, stop) : end) - i)
       engine.render(size)
       use(engine.left, engine.right, i)
       i += size
       // A whole song stops where the mix does, and rings on.
-      if (range === 'song' && i === base) engine.x.bl_stop(engine.handle)
+      if (range === 'song' && i === stop) engine.x.bl_stop(engine.handle)
     }
     return end - at
   }
@@ -141,8 +149,8 @@ export async function exportStems(
     let peak = 0
     for (const stem of stems) {
       await prepare(stem)
-      for (let at = 0; at < base || (at < longest && engine.x.bl_ringing(engine.handle));) {
-        at += renderSlice(at, at < base ? base : longest, (left, right, start) => {
+      for (let at = 0; at < stop || (at < longest && engine.x.bl_ringing(engine.handle));) {
+        at += renderSlice(at, at < stop ? stop : longest, (left, right, start) => {
           for (let i = 0; i < left.length; i++) {
             const level = Math.max(Math.abs(left[i]), Math.abs(right[i]))
             peak = Math.max(peak, level)
@@ -177,7 +185,7 @@ export async function exportStems(
     done++
   }
 
-  const note = encoder.encode(describe({ plan, saved, song, rate, bits, range, from, to, tracks, effects, stems, gain, uneven, bare, plugins }))
+  const note = encoder.encode(describe({ plan, saved, song, rate, bits, range, from, to, tracks, effects, stems, gain, uneven, bare, plugins, frozen }))
   // The ZIP writer takes one character for each byte of a name.
   const entries = [
     { name: NOTE_NAME, size: note.length, chunks: () => [note] },
@@ -209,7 +217,7 @@ export async function exportStems(
     })
     const file = await output.finish()
     signal?.throwIfAborted()
-    return { file, name: `${fileName(saved.project.name)} stems.zip`, gain, count: stems.length, missing: missing.size, uneven, bare, plugins }
+    return { file, name: `${fileName(saved.project.name)} stems.zip`, gain, count: stems.length, missing: missing.size, uneven, bare, plugins, frozen }
   } catch (error) {
     await output.discard()
     if (error?.name === 'QuotaExceededError') {
@@ -422,7 +430,7 @@ function fileName(name) {
   return name.toWellFormed().replace(/[\p{Cc}<>:"/\\|?*]/gu, '_').replace(/^[. ]+|[. ]+$/g, '') || 'Untitled'
 }
 
-function describe({ plan, saved, song, rate, bits, range, from, to, tracks, effects, stems, gain, uneven, bare, plugins }) {
+function describe({ plan, saved, song, rate, bits, range, from, to, tracks, effects, stems, gain, uneven, bare, plugins, frozen }) {
   const decibels = (value) => (value ? `${(20 * Math.log10(value)).toFixed(2)} dB` : 'silent')
   const main = plan[7]
   const count = (kind) => stems.filter((stem) => stem.kind === kind).length
@@ -448,6 +456,7 @@ function describe({ plan, saved, song, rate, bits, range, from, to, tracks, effe
     if (!uneven.length && !bare.length) lines.push('Played together, the files are the mix before the volume and effects of the main track.')
   } else {
     if (plugins) lines.push('Tracks with VST3 plugins keep them, because only their finished sound is known.')
+    if (frozen) lines.push('Frozen tracks keep their effects. Unfreeze them first to leave the effects out.')
     lines.push('Effects and returns are left out, so the files do not add up to the mix. Instruments, levels, pan and automation of both are in.')
   }
   if (count(GROUP)) lines.push('The files in the folder Groups repeat what is in the track files. Use either the group or its tracks.')
