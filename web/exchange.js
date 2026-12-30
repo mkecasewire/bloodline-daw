@@ -52,7 +52,7 @@ const describe = ({ rate, channels }) => ({ rate, channels: channels.length, fra
 const sameFormat = (a, b) => a.rate === b.rate && a.channels === b.channels && a.frames === b.frames
 
 /** Compares bits, so that NaN equals itself. */
-async function sameAudio(a, b) {
+export async function sameAudio(a, b) {
   if (!sameFormat(describe(a), describe(b))) return false
   for (const [i, channel] of a.channels.entries()) {
     const [x, y] = [channel, b.channels[i]].map((data) => new Uint32Array(data.buffer, data.byteOffset, data.length))

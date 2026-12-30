@@ -27,6 +27,7 @@ import { createPlugins } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
 import { createRecorder, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
+import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled.js'
 import { openSettings } from './settings.js'
 import { openStore, savedSampleIds } from './store.js'
 import { createSteps } from './steps.js'
@@ -51,6 +52,8 @@ const EFFECT = {
   chooseReaper: 151,
   addReaperAudio: 152,
   buildReaper: 153,
+  chooseSampled: 177,
+  loadSampled: 178,
   measure: 14,
   measureFile: 15,
   cancelExport: 16,
@@ -591,6 +594,10 @@ function perform(effect, argument) {
       const pending = reaperSet
       return enqueue(() => buildReaper(pending))
     }
+    case EFFECT.chooseSampled:
+      return chooseInstrument(!!argument)
+    case EFFECT.loadSampled:
+      return enqueue(loadInstrument)
     case EFFECT.chooseLiveSet:
       return setPicker.click()
     case EFFECT.chooseAudioFolder:
@@ -1188,6 +1195,63 @@ async function loadDemo() {
     throw Error(`The demo song did not load: ${error.message}.`)
   } finally {
     status('')
+  }
+}
+
+// The files of the SF2 or SFZ instrument whose sounds the app shows.
+let instrument = null
+
+function chooseInstrument(folder) {
+  const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, webkitdirectory: folder })
+  input.onchange = () => {
+    const files = [...input.files]
+    if (files.length) enqueue(async () => openInstrument(await openZip(files)))
+  }
+  input.click()
+}
+
+async function openInstrument(files) {
+  status('Reading the instrument…')
+  try {
+    const { name, kind, data, frames, source } = await readInstrument(files)
+    const { exports, handle } = ui
+    if (lend(exports, [new TextEncoder().encode(name), data], (...slices) => exports.app_sampled_open(handle, kind, ...slices, frames))) {
+      instrument = source
+    }
+    ui.wake()
+  } finally {
+    status('')
+  }
+}
+
+async function loadInstrument() {
+  const { exports, handle } = ui
+  const wanted = () => new TextDecoder().decode(pull(exports, Uint8Array, (ptr, length) => exports.app_sampled_needs(handle, ptr, length)))
+  const asked = wanted()
+  if (!asked) return
+  const needs = JSON.parse(asked)
+  problems.step('import')
+  try {
+    await loadSampled(instrument, {
+      // The user can cancel, and even choose another sound, while this one loads.
+      needs: () => (wanted() === asked ? needs : null),
+      rate: audio.sampleRate(),
+      decode: (file) => audio.decode(file),
+      add: importSample,
+      cancel: (id) => exports.app_import_cancel(handle, id),
+      store: (id, sample) => store.putSample(id, sample),
+      twin: (id, after) => exports.app_sampled_twin(handle, id, after),
+      read: (id) => store.sample(id),
+      finish: (ids, about) => lend(exports, [ids, about], (...slices) => exports.app_sampled_add(handle, ...slices)),
+      progress: (done, total) => status(`Reading recording ${done + 1} of ${total}…`),
+    })
+  } catch (error) {
+    // Ends the loading in the app, which would otherwise wait.
+    if (!(error instanceof WebAssembly.RuntimeError)) lend(exports, [], () => exports.app_sampled_add(handle, 0, 0, 0, 0))
+    throw error
+  } finally {
+    status('')
+    if (!appFailed) ui.wake()
   }
 }
 
@@ -1873,8 +1937,9 @@ addEventListener('drop', (event) => {
   const entries = [...(event.dataTransfer.items ?? [])].map((item) => item.webkitGetAsEntry?.()).filter(Boolean)
   const folders = entries.some((entry) => entry.isDirectory)
   enqueue(async () => {
-    const selection = folders ? await reaperDrop(entries) : files
-    if (selection.some((file) => /\.(rpp|zip)$/i.test(file.name))) return openReaper(selection)
+    const selection = await openZip(folders ? await reaperDrop(entries) : files)
+    if (holdsInstrument(selection)) return openInstrument(selection)
+    if (selection.some((file) => /\.(rpp|zip)$/i.test(file.name)) || files.some((file) => /\.zip$/i.test(file.name))) return openReaper(selection)
     return importFiles(selection, ...point)
   })
 })

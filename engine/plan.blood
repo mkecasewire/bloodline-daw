@@ -42,6 +42,8 @@ priv const MAX_CELLS: u64 = 16_384
 priv const MAX_SENDS: u64 = 1024
 priv const MAX_CLIPS: u64 = 10_000
 priv const MAX_DEVICES: u64 = 512
+/// More than any kind has, a sampled instrument with all its zones included.
+priv const MAX_DEVICE_PARAMS: u64 = 1024 + multisample.MAX_STORED * multisample.ZONE_WORDS
 priv const MAX_CHAIN: u64 = 16
 /// The longest time the engine accepts anywhere, in seconds (about 11 days).
 priv const MAX_SECONDS: f64 = 1_000_000.0
@@ -133,6 +135,8 @@ priv struct Plan {
     devices: Vec<DeviceSpec> = []
     params: Vec<f64> = []
     device_samples: Vec<u32> = []
+    /// The zones of each device, empty for all but sampled instruments and in a short plan.
+    zones: Vec<Vec<f64>> = []
     sends: Vec<Send> = []
     /// Every track after those it gets sound or a key from.
     order: Vec<u64> = []
@@ -177,7 +181,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let .Some(track_count) = whole(words[8], MAX_TRACKS) else { return .Err(PLAN_HEADER) }
     let .Some(device_count) = whole(words[9], MAX_DEVICES) else { return .Err(PLAN_DEVICE) }
     // No kind comes near these per device; the exact numbers are checked below.
-    let .Some(param_count) = whole(words[10], device_count * 1024) else { return .Err(PLAN_DEVICE) }
+    let .Some(param_count) = whole(words[10], device_count * MAX_DEVICE_PARAMS) else { return .Err(PLAN_DEVICE) }
     let .Some(device_sample_count) = whole(words[11], device_count * 1024) else { return .Err(PLAN_DEVICE) }
     let .Some(send_count) = whole(words[12], MAX_SENDS) else { return .Err(PLAN_ROUTING) }
     // Each send needs a source and a distinct return.
@@ -236,7 +240,10 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         tracks.push(TrackSpec { id, gain, pan, left, right, audible, kind, out })
     }
 
-    let params = words[params_at..device_samples_at]
+    let sent = words[params_at..device_samples_at]
+    let params: Vec<f64> = []
+    let zones: Vec<Vec<f64>> = Vec.with_capacity(device_count)
+    let taken = 0u64
     let devices: Vec<DeviceSpec> = Vec.with_capacity(device_count)
     let device_samples: Vec<u32> = Vec.with_capacity(device_sample_count)
     let param_at = 0u64
@@ -265,22 +272,29 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
             if key != NO_UNIT && !catalog.takes_key(kind) { return .Err(PLAN_DEVICE) }
         }
         let count = catalog.param_count(kind).to_u64()
-        let slots = catalog.sample_count(kind).to_u64()
-        if d[4] != count.to_f64() || d[5] != slots.to_f64() { return .Err(PLAN_DEVICE) }
-        if count > param_count - param_at || slots > device_sample_count - sample_at { return .Err(PLAN_DEVICE) }
+        let sampled = kind == catalog.SAMPLED
+        let slots = if sampled { whole(d[5], multisample.MAX_RECORDINGS) ?? return .Err(PLAN_DEVICE) } else { catalog.sample_count(kind).to_u64() }
+        let total = if sampled && full { whole(d[4], MAX_DEVICE_PARAMS) ?? return .Err(PLAN_DEVICE) } else { count }
+        if d[4] != total.to_f64() || total < count || d[5] != slots.to_f64() { return .Err(PLAN_DEVICE) }
+        if total > param_count - taken || slots > device_sample_count - sample_at { return .Err(PLAN_DEVICE) }
         for k in 0..count {
             let .Some(p) = catalog.param(kind, k.to_u32()) else { return .Err(PLAN_DEVICE) }
-            if !p.accepts(params[param_at + k]) { return .Err(PLAN_DEVICE) }
+            if !p.accepts(sent[taken + k]) { return .Err(PLAN_DEVICE) }
+            params.push(sent[taken + k])
         }
+        let own = sent[taken + count..taken + total]
+        if !multisample.valid_zones(own, slots) { return .Err(PLAN_DEVICE) }
+        zones.push(own.to_vec())
         for k in 0..slots {
             let .Some(s) = whole(words[device_samples_at + sample_at + k], 4_294_967_295) else { return .Err(PLAN_DEVICE) }
             device_samples.push(s.to_u32())
         }
         devices.push(DeviceSpec { id, owner, instrument, kind, first: param_at, count, first_slot: sample_at, slots, key, key_after: role > 1 && role % 2 == 1 })
         param_at += count
+        taken += total
         sample_at += slots
     }
-    if param_at != param_count || sample_at != device_sample_count { return .Err(PLAN_DEVICE) }
+    if taken != param_count || sample_at != device_sample_count { return .Err(PLAN_DEVICE) }
 
     let sends: Vec<Send> = Vec.with_capacity(send_count)
     let pairs = std.Set.with_capacity<u64>(send_count)
@@ -349,7 +363,8 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         gain: words[7].to_f32()
         tracks: move tracks
         devices: move devices
-        params: params.to_vec()
+        params: move params
+        zones: move zones
         device_samples: move device_samples
         sends: move sends
         order: move order
