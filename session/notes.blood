@@ -223,8 +223,8 @@ priv fn sweep(mut s: Session) {
     if s.lists.is_empty() { return }
     let used = Vec.filled(s.lists.len(), false)
     mark_lists(s.lists, s.p, mut used)
-    for p in s.undos { mark_lists(s.lists, p, mut used) }
-    for p in s.redos { mark_lists(s.lists, p, mut used) }
+    for u in s.undos { mark_step_lists(s.lists, u, mut used) }
+    for u in s.redos { mark_step_lists(s.lists, u, mut used) }
     if s.base is .Some(b) { mark_lists(s.lists, b, mut used) }
     let k: u64 = 0
     s.lists.retain { _ =>
@@ -240,7 +240,7 @@ priv fn trim_notes(mut s: Session) {
         let held: u64 = 0
         for x in s.lists { held += x.notes.len() + x.wheels.size() }
         if held <= MAX_HISTORY_NOTES { return }
-        s.undos.drop_front(1)
+        drop_oldest_undo(mut s)
         sweep(mut s)
     }
 }

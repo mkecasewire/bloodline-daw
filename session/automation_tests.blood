@@ -226,11 +226,11 @@ test "the history counts points" {
     let s = fixture()
     let long = [Point { beat: i.to_f64() / 2.0, value: 1.0 } for i in 0..MAX_POINTS]
     assert s.set_lane_points(GAIN, long)
-    // Every step weighs an eighth of 100,000, and 200,000 are kept.
+    // Delta undo stores only the changed gain, not the 100,000 unchanged points, so all 35 steps fit.
     for i in 0..30u64 { assert s.set_track_gain(1, i.to_f64() / 100.0) }
     let steps: u64 = 0
     while s.undo() { steps += 1 }
-    assert steps == 16
+    assert steps == 35
 }
 
 test "copies have automation of their own, and it goes with its device or send" {

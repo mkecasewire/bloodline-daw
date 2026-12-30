@@ -53,8 +53,63 @@ pub fn Session.switch_settings(mut s: Session, id: u32) -> bool {
         s.p = before
         return false
     }
-    for p in mut s.undos { if settings_in(p, id) == .Some(now.clone()) && other_of(p, id) == old { exchange(mut p, next, made) } }
-    for p in mut s.redos { if settings_in(p, id) == .Some(now.clone()) && other_of(p, id) == old { exchange(mut p, next, made) } }
+    // Reconstruct boundary states once, apply `exchange` to matching ones, and rebuild only affected step deltas.
+    let undo_states: Vec<Project> = [before.clone()]
+    let cur = before.clone()
+    let n_u = s.undos.len()
+    for i in 0..n_u {
+        let k = n_u - 1 - i
+        let step_copy = s.undos[k].clone()
+        apply_step_undo(mut cur, mut step_copy)
+        undo_states.push(cur.clone())
+    }
+    let undo_changed = Vec.filled(undo_states.len(), false)
+    for i in 1..undo_states.len() {
+        if settings_in(undo_states[i], id) == .Some(now.clone()) && other_of(undo_states[i], id) == old {
+            exchange(mut undo_states[i], next, made)
+            undo_changed[i] = true
+        }
+    }
+    // Note: s.p is already exchanged; undo_states[0] represents the new current state.
+    undo_states[0] = s.p.clone()
+    undo_changed[0] = true
+    for i in 0..n_u {
+        if undo_changed[i] || undo_changed[i + 1] {
+            let k = n_u - 1 - i
+            let d = diff_projects(undo_states[i + 1], undo_states[i])
+            let w = delta_weight(d)
+            s.history_weight = std.u64.saturating_sub(s.history_weight, s.undos[k].weight) + w
+            s.undos[k].deltas = [move d]
+            s.undos[k].weight = w
+        }
+    }
+    let redo_states: Vec<Project> = [before.clone()]
+    let cur_r = before.clone()
+    let n_r = s.redos.len()
+    for i in 0..n_r {
+        let k = n_r - 1 - i
+        let step_copy = s.redos[k].clone()
+        apply_step_redo(mut cur_r, mut step_copy)
+        redo_states.push(cur_r.clone())
+    }
+    let redo_changed = Vec.filled(redo_states.len(), false)
+    for i in 1..redo_states.len() {
+        if settings_in(redo_states[i], id) == .Some(now.clone()) && other_of(redo_states[i], id) == old {
+            exchange(mut redo_states[i], next, made)
+            redo_changed[i] = true
+        }
+    }
+    redo_states[0] = s.p.clone()
+    redo_changed[0] = true
+    for i in 0..n_r {
+        if redo_changed[i] || redo_changed[i + 1] {
+            let k = n_r - 1 - i
+            let d = diff_projects(redo_states[i], redo_states[i + 1])
+            let w = delta_weight(d)
+            s.redos[k].deltas = [move d]
+            s.redos[k].weight = w
+        }
+    }
     changed(mut s, before)
     true
 }

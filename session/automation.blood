@@ -376,7 +376,7 @@ pub fn Session.write_moves(mut s: Session, id: Control, runs: [Vec<Point>], back
     // Recording a step has cleared the mark, and the step before it already leads back to where the pass began.
     let recorded = s.wrote == 0
     s.wrote = if joins || recorded { pass } else { 0 }
-    if joins && recorded { let _ = s.undos.pop() catch { NotFound { .. } => return done } }
+    if joins && recorded { merge_last_undo(mut s) }
     done
 }
 
