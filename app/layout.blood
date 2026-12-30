@@ -141,10 +141,10 @@ pub fn Model.lowest(m: Model) -> f64 {
     std.f64.ceil(std.f64.max(0.0, content - m.lanes_h()))
 }
 
-/// Where the song, the loop, the start marker and the playhead have all ended.
+/// Where the song, the loop, the start marker, the playhead and the parts have all ended.
 pub fn Model.end(m: Model) -> f64 {
     let p = m.song.project()
-    std.f64.max(std.f64.max(p.length(), p.loop_end), std.f64.max(m.marker, m.playhead()))
+    std.f64.max(std.f64.max(p.length(), p.loop_end), std.f64.max(std.f64.max(m.marker, m.playhead()), m.last_part()))
 }
 
 /// Beats between grid lines; 0 when the grid is off.
@@ -217,7 +217,7 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
         // Ctrl+wheel over the list must not zoom the page either.
         if mods & 9 == 0 {
             let rows = m.wheel_rows(dy, FILE_H)
-            m.scroll_files(rows)
+            if m.builtin.shown { m.scroll_builtin(rows) } else { m.scroll_files(rows) }
         }
         return true
     }

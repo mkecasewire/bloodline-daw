@@ -23,6 +23,11 @@ priv fn pure(kind: u32) -> Instrument {
         ])
         return i
     }
+    if kind == SAMPLED {
+        let i = make(kind, 48_000.0)
+        set_all(mut i, [(SAMPLED_VELOCITY, 0.0), (SAMPLED_LEVEL, 1.0)])
+        return i
+    }
     if kind == SYNTH { return plain(3.0, 48_000.0) }
     if kind == FM {
         let i = make(FM, 48_000.0)
@@ -51,6 +56,7 @@ priv fn release_of(kind: u32) -> u32 {
 }
 priv fn level_of(kind: u32) -> u32 {
     if kind == ORGAN { return catalog.ORGAN_LEVEL }
+    if kind == SAMPLED { return SAMPLED_LEVEL }
     if kind == PIANO { return catalog.PIANO_LEVEL }
     if kind == WAVETABLE { return catalog.WT_LEVEL }
     if kind == DRUMS { 6 } else if kind == FM { FM_LEVEL } else if kind == SYNTH { SYNTH_LEVEL } else { SAMPLER_LEVEL }

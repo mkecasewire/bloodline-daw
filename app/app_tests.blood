@@ -3,8 +3,8 @@ namespace app;
 
 // Modifier bits of the host.
 pub const CTRL: u32 = 1
-priv const SHIFT: u32 = 2
-priv const ALT: u32 = 4
+pub const SHIFT: u32 = 2
+pub const ALT: u32 = 4
 
 // Key codes of the host for keys without a character.
 priv const HOME: f64 = 63273.0
@@ -890,6 +890,8 @@ test "the clip detail shows for a selected clip when there is room" {
     r.lift(0, at(1.0), strip(0.0))
     assert r.m.detail_h() == DETAIL_H && r.m.lanes_h() == tall - DETAIL_H
     r.m.h = 720.0
+    assert r.m.detail_h() == DETAIL_H
+    r.m.h = 590.0
     assert r.m.detail_h() == 0.0
 }
 
@@ -1374,7 +1376,7 @@ test "a right click inside a range keeps the range and a focused slider owns Shi
 }
 
 // Holds a drag still for some frames of 16 ms.
-priv fn Rig.wait(mut r: Rig, frames: u64) { for _ in 0..frames { r.send(0, 0, 0.0, 0.0) } }
+pub fn Rig.wait(mut r: Rig, frames: u64) { for _ in 0..frames { r.send(0, 0, 0.0, 0.0) } }
 
 // The beat under a surface x, on a quarter-note grid.
 priv fn near(r: Rig, x: f64) -> f64 { std.f64.round(r.m.beat_at(x)) }
@@ -1431,7 +1433,7 @@ test "a scrolling drag stops one screen after the song's old end" {
 
 // Two tracks with a clip and 20 without, on a window too low for the clip detail.
 priv fn Rig.many() -> Rig {
-    let r = Rig { m: Model.new(1440.0, 700.0), s: ui.web.Surface.open<Msg>(1440.0, 700.0, false), t: 0 }
+    let r = Rig { m: Model.new(1440.0, 590.0), s: ui.web.Surface.open<Msg>(1440.0, 590.0, false), t: 0 }
     let id = sample(mut r.m, "loop", 2.0)
     for i in 0..22 {
         let track = r.m.song.add_track("T${i}") ?? 0
@@ -1444,7 +1446,7 @@ priv fn Rig.many() -> Rig {
 }
 
 test "clips, selected time and tracks take the view down with them" {
-    let low = 700.0 - STATUS_H - 10.0
+    let low = 590.0 - STATUS_H - 10.0
     let r = Rig.many()
     r.press(0, at(1.0), strip(0.0))
     r.move_to(0, at(1.0), low)
@@ -1466,7 +1468,7 @@ test "clips, selected time and tracks take the view down with them" {
     let x = r.m.w - HEADS_W + 60.0
     r.press(0, x, head(0.0))
     r.move_to(0, x, low)
-    r.wait(20)
+    r.wait(30)
     let row = r.m.row_at(low)
     assert r.m.left == 0.0 && row > 9
     r.send(5, 0, x, low)
@@ -2371,8 +2373,8 @@ test "a take is armed, counted in, recorded and placed as one undo step" {
     assert asked(mut r) == "2:0" && r.m.rec.stage is .Saving && !r.m.clock.playing
     // Half a second was recorded before the song began, and one second after that.
     let id = sample(mut r.m, "take", 1.5)
-    assert !r.m.take(id, 0.5, 0.0, 2) && r.m.taking()
-    assert r.m.take(id, 0.5, 0.0, 1) && !r.m.taking()
+    assert !r.m.take(id, 0.5, 0.0, 1000, 0) && r.m.taking()
+    assert r.m.take(id, 0.5, 0.0, 1, 0) && !r.m.taking()
     assert clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4"
     assert r.m.picked.len() == 1 && r.m.song.clip(r.m.picked[0]) is .Some(c) && c.offset == 0.5
     r.key(CTRL, 122.0)
@@ -2402,7 +2404,7 @@ test "what a take does not allow is refused with the reason" {
     assert asked(mut r) == "" && r.m.notice == "Stop recording before you move the playhead."
     // Escape in the count-in ends the take without a clip.
     r.key(0, 27.0)
-    assert asked(mut r) == "2:0" && !r.m.take(0, 0.0, 0.0, 1) && !r.m.taking()
+    assert asked(mut r) == "2:0" && !r.m.take(0, 0.0, 0.0, 1, 0) && !r.m.taking()
     assert clips(r) == START && r.m.song.can_undo()
 }
 
@@ -2415,7 +2417,7 @@ test "playback or an input that ends by itself keeps the take, and disarming clo
     r.m.transport(1.75, false)
     assert asked(mut r) == "2:0" && r.m.rec.stage is .Saving
     let id = sample(mut r.m, "take", 1.0)
-    assert r.m.take(id, 0.0, 0.0, 1) && clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4"
+    assert r.m.take(id, 0.0, 0.0, 1, 0) && clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4"
     r.redraw()
     r.push("Record")
     assert !r.m.taking() && r.m.notice.contains("Try again") && asked(mut r) == ""

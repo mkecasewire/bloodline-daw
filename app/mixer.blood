@@ -66,7 +66,7 @@ priv fn Model.returns(m: Model) -> Vec<(u32, str)> {
 }
 
 /// Where the strips end: at the status bar, or at the effects panel.
-pub fn Model.desk_end(m: Model) -> f64 { m.h - STATUS_H - if m.dock.is_some() { m.dock_h() } else if m.rec.open { DETAIL_H } else { 0.0 } }
+pub fn Model.desk_end(m: Model) -> f64 { m.h - STATUS_H - if m.dock.is_some() { m.dock_h() } else if m.rec.open { DETAIL_H } else if m.launch.open { m.notes_h() } else { 0.0 } }
 
 priv fn Model.is_low(m: Model) -> bool { m.h < DESK_MIN_H || m.desk_end() < DESK_MIN_END }
 
@@ -202,6 +202,7 @@ priv fn draw_tools(mut v: ui.View<Msg>, m: Model, shown: u64) {
         v.describe(0, "Puts the selected tracks into a new group.")
         button(mut v, "return", "+ Return", .Plain, 86.0, 23.0, false, Msg.AddReturn)
         if p.tracks.view_of().any({ t => t.solo }) { button(mut v, "clear", "Clear solo", .Link, 60.0, 23.0, false, Msg.ClearSolo) }
+        draw_write(mut v, m, 23.0)
         v.space()
         let returns = m.returns().len()
         let strips = p.tracks.len() - returns
@@ -376,7 +377,7 @@ priv fn bar_slider(mut v: ui.View<Msg>, m: Model, label: str, text: str, knob: K
     v.stack("slider", ui.Box { w: px(w), h: px(18.0) }) { mut v =>
         block(mut v, 0.0, 6.0, w, 6.0, rgb(RULE))
         block(mut v, 1.0, 7.0, w - 2.0, 4.0, rgb(TROUGH))
-        if !pan { block(mut v, 0.0, 6.0, w * at, 6.0, rgb(if m.is_led(knob) { ON } else { FILL })) }
+        if !pan { block(mut v, 0.0, 6.0, w * at, 6.0, rgb(m.control_ink(m.control_of(knob), FILL))) }
         block(mut v, std.f64.clamp(std.f64.round(w * at) - 1.0, 0.0, w - 3.0), 4.0, 3.0, 10.0, rgb(TEXT))
         knob_input(mut v, m, knob, label, text, .Knob { knob })
     }
@@ -395,7 +396,7 @@ priv fn draw_fader(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, first:
             let y = FADER_PAD + std.f64.round(long * (1.0 - fader_at(m.knob(knob))))
             block(mut v, rail - 12.0, y - 6.0, 25.0, HANDLE_H, rgb(TEXT))
             block(mut v, rail - 11.0, y - 5.0, 23.0, HANDLE_H - 2.0, rgb(FIELD))
-            block(mut v, rail - 11.0, y, 23.0, 1.0, rgb(if m.is_led(knob) { ON } else { TEXT }))
+            block(mut v, rail - 11.0, y, 23.0, 1.0, rgb(m.control_ink(m.control_of(knob), TEXT)))
             // A short fader names fewer marks, 0 dB always among them.
             let every: u64 = if long < 110.0 { 4 } else if long < 200.0 { 2 } else { 1 }
             for i in 0..9 {

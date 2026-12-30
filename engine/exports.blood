@@ -113,6 +113,15 @@ pub fn bl_live(handle: u64, track: u32, key: u32, velocity: f64, on: bool) -> bo
     e.play_live(track, key, velocity, on)
 }
 
+/// Lets more give way because the computer is too slow, up to level 8, or nothing again at 0. Returns 0 if that changed
+/// nothing, 1 for fewer voices, 2 for effects that are off; see `Engine.shed`.
+@export("bl_shed")
+pub fn bl_shed(handle: u64, level: u32) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.shed(level)
+}
+
 /// Sends the input of `bl_input` through a track, by its id, or nowhere for 0. Off at first.
 @export("bl_hear")
 pub fn bl_hear(handle: u64, track: u32) -> bool {
@@ -213,6 +222,20 @@ pub fn bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], m
         render_demo(index, bpm, mut left[0..frames], mut right[0..frames])
     }
     frames.to_u32()
+}
+
+/// Makes a built-in sound (`sounds.SOUNDS`) by its id; with an empty `left` it only returns the frames
+/// needed. Otherwise `left` must hold exactly those, and `right` too or, for a mono sound, nothing. 0 for bad values. A loop is made at `bpm`, `semitones` higher.
+@export("bl_sound")
+pub fn bl_sound(id: [u8], bpm: f64, semitones: i32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32 {
+    let name = try { std.text.from_utf8_slice(id)? } catch { std.Malformed => return 0 }
+    let rate = sample_rate.to_f64()
+    if left.is_empty() { return sounds.frames(name, bpm, rate).to_u32() }
+    let .Some(a) = sounds.render_shifted(name, bpm, rate, semitones) else { return 0 }
+    if left.len() != a.left.len() || right.len() != a.right.len() { return 0 }
+    for i in 0..left.len() { left[i] = a.left[i] }
+    for i in 0..right.len() { right[i] = a.right[i] }
+    a.left.len().to_u32()
 }
 
 /// Plays a recording along a map of time (`stretch.warp`); returns the frames needed, 0 for a map or pitch it refuses, and
