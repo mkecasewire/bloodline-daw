@@ -127,15 +127,15 @@ priv fn draw_finding(mut v: ui.View<Msg>, m: Model, index: u64, w: f64) {
     if row.other != 0 { names.push(" + ${track_label(m, row.other)}") }
     v.row("finding", ui.Box { h: px(58.0), gap: 6.0, align: .Center }) { mut v =>
         v.stack("jump", ui.Box { w: px(w - 100.0), h: px(58.0) }) { mut v =>
-            let clear = invisible(mut v)
-            v.button_box("go", row.title, .Fill, .Fill, clear, Msg.CheckMix { action: .Visit { index } })
-            v.describe(0, "$names  ${row.detail}  ${row.action}")
             let width = w - 104.0
             block(mut v, 0.0, 0.0, width, 1.0, rgb(SOFT_RULE))
             write(mut v, row.title, 0.0, 5.0, width - 190.0, 16.0, LINK, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
             write(mut v, row.detail, width - 190.0, 5.0, 190.0, 16.0, TEXT, ui.Font.aligned(11.0, 0, .Right))
             write(mut v, "${clock_text(row.at, 1)}   $names", 0.0, 22.0, width, 14.0, TEXT, ui.Font.sized(11.0, 0))
             write(mut v, row.action, 0.0, 38.0, width, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            let clear = invisible(mut v)
+            v.button_box("go", row.title, .Fill, .Fill, clear, Msg.CheckMix { action: .Visit { index } })
+            v.describe(0, "$names  ${row.detail}  ${row.action}")
         }
         button(mut v, "ignore", "Ignore", .Plain, 66.0, 24.0, false, Msg.CheckMix { action: .Ignore { index } })
     }
