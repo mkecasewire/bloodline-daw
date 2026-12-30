@@ -225,6 +225,10 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   other audio in the clip ends its takes.
 - `Clip.colour` and `CellClip.colour` are `.None` for clips that look like their track, and then not in the file, because a song
   can hold thousands. `set_clip_colour` sets it for clips and cells alike. Whatever draws a clip uses `c.colour ?? t.colour`.
+- Clips and cells with the same `link` share their contents (`session/linked.blood`). An edit changes one clip as ever; `finish`
+  compares the song with the one before and gives the other copies the same source, gain, level line, pitch and tempo. Code that
+  copies a clip sets `link: .None`; only pieces of a split clip keep it. An edit that moves the window of a clip together with
+  its notes must do so for all copies, as `make_room` does. A file whose links are wrong opens with independent clips.
 - `session/takes.blood` builds one take from several. Pieces belong together if they touch and have the same takes, so
   nothing more is saved. `play_take(track, take, from, to)` cuts, joins equal neighbours and sets crossfades of `TAKE_FADE_S`;
   `move_seam` lets one piece grow over the next ones; `choose_take` never joins, so that one can go through the takes of a
@@ -544,6 +548,8 @@ bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: mast
 bl_measure(h, on: bool) -> bool                  measures the main track, from nothing if it already did, or stops
 bl_watch(h, device: u32) -> bool                 measures what one effect does, from nothing, or none for 0
 bl_watched(h, mut out: [f32]) -> u32             what it did since the last call; 0 when not watching
+bl_view(h, sources: [u32]) -> bool               measures up to two tracks after their level, 0 for Main, and no others; one that stays goes on
+bl_viewed(h, number: u32, mut out: [f32]) -> u32  what one of them sounds like, 645 numbers; 0 without it
 bl_measure_audio(h, left: [f32], right: [f32]) -> bool    up to 4096 frames that do not come from the timeline
 bl_measured(h, mut out: [f32]) -> u32            the measurements; 0 when not measuring
 bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32
@@ -863,6 +869,14 @@ and 31 after it. Levels are in dB, −120 for silence. Only one effect is watche
 another effect is opened, and with 0 when none is. `bl_watch` allocates, `bl_render` does not. At rest every level
 goes to −120. `web/worklet.js` sends the numbers with its reports, about 30 times a second.
 
+`bl_viewed` writes for the Meters panel: the track, 0 for Main; the seconds measured; loudness now, over three seconds and
+since the start of the song, and its range; true peak; correlation; level left and right; the strongest tone in Hz, 0 without
+one, and its level; then 121 levels from 20 Hz to 20 kHz, twelve to an octave and not smoothed; then 256 points of left and
+right, the oldest first, over about a thirtieth of a second. The sound comes from two outlets behind the sixteen of `bl_outlet`,
+so the metronome is not in it. The app (`app/meter_view.blood`) sends 232 when the sources change, with 1 to measure from
+nothing, and the page reads `app_view_sources`. Request 233 says how the person listens, by the place in `EARS`: `web/ears.js`
+changes only what the worklet gives to the speakers, after the outlets were read, so no export, recording or plan knows of it.
+
 `bl_plan` codes: 1 bad handle, 2 wrong length, 3 version, 4 header, 5 track, 6 clip (including speed),
 7 device, 8 send or group, 9 note, 10 automation, 11 material mismatch, 12 cell. Limits: 256 tracks, 10,000 clips, gain
 0..100, times 0..1,000,000 s. There is no limiter, so output can pass ±1.0. Send at most one plan per animation frame.
@@ -914,6 +928,8 @@ app_effect_arg(h) -> f64                         argument of the effect just ret
 app_transport(h, position_s: f64, playing: bool)
 app_meters(h, peaks: [f32])                      layout of bl_meters
 app_effect_meters(h, device: u32, values: [f32]) -> bool    layout of bl_watched; empty for device 0 when none is watched
+app_view_sources(h, mut out: [u32]) -> u32       what the Meters panel wants measured, for bl_view; empty while it is closed
+app_viewed(h, number: u32, values: [f32]) -> bool    layout of bl_viewed; false for a source the panel does not show
 app_measured(h, kind: u32, values: [f32]) -> bool    layout of bl_measured; 0 what plays, 1 the exported file, empty if that failed
 app_preview_sample(h) -> u32                     selected audio file, 0 for none
 app_preview_state(h, id: u32, position_s: f64, playing: bool)     file player status
@@ -944,6 +960,8 @@ app_hear_progress(h, value: f64)                 fraction complete, −1 on fail
 app_hear_place(h, data: [f64]) -> bool           rows of start seconds, duration seconds, MIDI pitch and velocity
 app_clip_pitch(h, clip: u32, rows: [f64]) -> bool rows of seconds, MIDI pitch and cents; false if nothing waits for this clip
 app_hits(h, clip: u32, rows: [f64]) -> bool      rows of seconds in the clip, least sensitivity and fade seconds; see “Cutting at hits”
+app_harmony_request(h, mut out: [u8]) -> u32      JSON bytes needed, 0 while the panel for backing voices is closed
+app_harmony(h, clip: u32, progress: f64, samples: [u32]) -> bool   progress of the voices; see “Backing voices”
 app_idea_request(h, mut out: [u8]) -> u32         JSON bytes needed, 0 while the Ideas panel is closed
 app_idea(h, progress: f64)                       0 to 1 while an idea is made, 1 once it is heard, negative when it has stopped
 app_builtin_request(h, wish: u32, mut out: [u8]) -> u32     JSON bytes needed, 0 when nothing is wanted; wish 0 is the sound to be heard
@@ -1459,6 +1477,18 @@ A slice that is too short for its slot goes on with its own end, so a beat has n
 Before and After change the song itself, in a gesture that is always taken back: `end_trial` does so before any other message
 is handled. `app_save` gives the project from before the gesture meanwhile.
 
+## A song from a loop
+
+`patterns/song_plans.blood` has the plans: the parts, how long each is beside the others, and which kinds of tracks play in it. It
+fits them to a tempo and guesses what a track does. `app/arrange_loop.blood` holds "Make a song from this…" and writes the song in one
+gesture: `Session.lay_out` repeats a stretch of the song, or `lay_out_row` a row of the launcher, over spans that must be empty, and the
+markers, fills and lanes come on top. A track that plays on through several parts is one span, so nothing is cut between them; a loop
+longer than a part goes on in the next short one. Behind the last clip the tempo and the bars become those of the loop. Elsewhere, audio
+at its own speed follows the tempo if that differs.
+
+The riser and the crash are wishes of the built-in sounds with the goal `Song`. The host makes them before anything is
+written, so that the song stays one undo step.
+
 ## Groove
 
 `app/groove.blood` holds "Groove…", for note clips, chosen notes, cells of notes and pieces of recordings. What is heard is an open gesture too.
@@ -1792,6 +1822,28 @@ not change the result. The settings of the job hold the name of the new recordin
 place in seconds of the clip. The worker repairs only the part the clip plays, so the new recording starts at its offset
 0 and lasts as long as the clip. The wasm holds the audio twice: 440 MB for ten minutes in stereo at 48 kHz.
 
+### Remove a sound
+
+`app/paint_out.blood` holds the panel "Remove a sound…", `web/paint-worker.js` its worker, and `repair/paint_out.blood` the work:
+
+```
+repair_tone(left: [f32], right: [f32], rate: u32, at: f64, hz: f64, mut out: [f64]) -> u32     finds and follows a tone
+repair_paint(mut left: [f32], mut right: [f32], rate: u32, points: [f64], partials: f64, gain: f64) -> u32    0 done, 1 refused, 2 too large
+```
+
+The panel keeps a list of shapes, and every change starts the `paint` job with all of them. A shape has its points as
+seconds of the clip and Hz, `gain` (what stays, or -1 to fill) and `partials`: 0 for an area, -1 for a point on a tone that is
+still to be found, else the overtones as a sum of 2^(number - 1). The worker hands `repair.wasm` only the audio from 0.75 s before to 0.75 s
+after each shape, or 30 s each way to find a tone. Its `notes` say what became of the last shape; see `app_paint_found`.
+`settings.hear` is the part of the clip that Before and After play.
+
+The audio is taken apart in Hann windows, and only the change is put together again and faded over 5 ms, so what lies before and
+after keeps every bit. Filling works for each frequency by itself: eight windows on either side give the level, and a bin
+that is steady on both sides, as in a held note, goes on with its own phase, bent to meet the other side. Others keep the phase they have.
+
+`web/paint-view.js` draws the spectrum (`spectro_zoom`) and the outlines on two canvases above the panel, from
+`app_paint_view`. After a job it shows the result.
+
 ### Tempo and pitch
 
 “Tempo and pitch” uses the `stretch` job. In `app/tempo_pitch.blood`, the output/input duration ratio is
@@ -1821,6 +1873,25 @@ scale, −1 to leave it as sung, else the MIDI pitch, at most an octave away. `t
 The worker returns `notes` with its audio. The host hands them over with `app_tune_notes(handle, clip, rows)` before it
 reports the result. The panel keeps them, with the choices made by hand, while a change starts the job again. The exports
 are not in `stretch/`, because those would also end up in the engine.
+
+### Backing voices
+
+`app/harmonies.blood` holds "Add backing voices…" and `web/harmonies.js` its worker. Effect `241` asks for the voices that
+`app_harmony_request` describes as JSON, and `242` ends the work. The worker hears the clip once and keeps that while the panel is
+open. For each voice it calls, after `tune_find`:
+
+```
+tune_voice(job: u64, index: u32, root: u32, scale: u32, higher: f64, chords: [f64], steps: [f64], left, right, mut out: [f32]) -> bool
+```
+
+`steps` counts in notes of a scale of seven, 2 for a third above; `higher` is how far the clip is transposed; `chords` has rows of
+start, end, root and kind in seconds of the clip. `tune/harmonies.blood` chooses the notes and gives each voice its own delay,
+drift, vibrato and formants; `stretch.Tuner.with_changes` moves the pitch. To follow the chords, the worker renders the song under
+the clip and gives it to `listen.wasm`. `times` in the request turns seconds of the song into seconds of the clip.
+
+The page imports a mono recording for each voice and hands over the ids with `app_harmony(clip, 1, samples)`. A negative progress
+means a failure, −2 that there is no single voice. The app drops recordings that are not kept. While they are tried, the song holds
+the tracks in a gesture that is always taken back, as for a new beat.
 
 ### Web effects on a clip
 
