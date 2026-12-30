@@ -8,67 +8,31 @@ namespace fx
 pub const MAX_BLOCK: u64 = 4096
 
 /// Device kinds. The codes are saved in projects, so they never change.
-pub const EQUALISER: u32 = 1
+pub const EQUALISER: u32 = catalog.EQUALISER
 /// Stereo-linked compressor.
-pub const COMPRESSOR: u32 = 2
+pub const COMPRESSOR: u32 = catalog.COMPRESSOR
 /// Echo with filtered feedback.
-pub const DELAY: u32 = 3
+pub const DELAY: u32 = catalog.DELAY
 /// Algorithmic room.
-pub const REVERB: u32 = 4
+pub const REVERB: u32 = catalog.REVERB
 /// Look-ahead peak limiter for the main track.
-pub const LIMITER: u32 = 5
+pub const LIMITER: u32 = catalog.LIMITER
 /// Every kind, in menu order.
-pub const KINDS: [u32; 5] = [EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER]
+pub const KINDS: [u32; 5] = catalog.EFFECTS
 
-/// One parameter of a kind. Its index is its position in `params`, and never changes.
-pub struct Param {
-    pub name: str
-    /// `Hz`, `dB`, `s`, `ms`, `%`, or empty.
-    pub unit: str
-    pub min: f64
-    pub max: f64
-    pub default: f64
-    /// Only whole numbers are accepted: a switch (0 or 1) or a choice.
-    pub whole: bool
-}
-
-priv fn knob(name: str, unit: str, min: f64, max: f64, default: f64) -> Param {
-    Param { name: name.clone(), unit: unit.clone(), min, max, default, whole: false }
-}
-
-priv fn choice(name: str, max: f64, default: f64) -> Param {
-    Param { name: name.clone(), unit: "", min: 0.0, max, default, whole: true }
-}
-
-/// The name of a kind, or `.None` for an unknown code.
+/// The name of an effect, or .None for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
-    match kind {
-        EQUALISER => .Some("Equaliser")
-        COMPRESSOR => .Some("Compressor")
-        DELAY => .Some("Delay")
-        REVERB => .Some("Reverb")
-        LIMITER => .Some("Limiter")
-        _ => .None
-    }
+    if catalog.is_effect(kind) { catalog.kind_name(kind) } else { .None }
 }
 
-/// Describes one parameter, or `.None` if the kind or the index is unknown.
-pub fn param(kind: u32, index: u32) -> Option<Param> {
-    match kind {
-        EQUALISER => equaliser_param(index)
-        COMPRESSOR => compressor_param(index)
-        DELAY => delay_param(index)
-        REVERB => reverb_param(index)
-        LIMITER => limiter_param(index)
-        _ => .None
-    }
+/// Describes a parameter of an effect.
+pub fn param(kind: u32, index: u32) -> Option<catalog.Param> {
+    if catalog.is_effect(kind) { catalog.param(kind, index) } else { .None }
 }
 
-/// The parameters of a kind in index order; empty for an unknown kind.
-pub fn params(kind: u32) -> Vec<Param> {
-    let all: Vec<Param> = []
-    while param(kind, all.len().to_u32()) is .Some(p) { all.push(p.clone()) }
-    all
+/// Parameters in index order, empty for any other kind.
+pub fn params(kind: u32) -> Vec<catalog.Param> {
+    if catalog.is_effect(kind) { catalog.params(kind) } else { [] }
 }
 
 priv enum Unit {
@@ -92,11 +56,11 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
     if !(rate >= 8000.0 && rate <= 192_000.0) { return .None }
     let hz = rate.to_f64()
     let unit: Unit = match kind {
-        EQUALISER => .Equaliser(new_equaliser(hz))
-        COMPRESSOR => .Compressor(new_compressor(hz))
-        DELAY => .Delay(new_delay(hz))
-        REVERB => .Reverb(new_reverb(hz))
-        LIMITER => .Limiter(new_limiter(hz))
+        catalog.EQUALISER => .Equaliser(new_equaliser(hz))
+        catalog.COMPRESSOR => .Compressor(new_compressor(hz))
+        catalog.DELAY => .Delay(new_delay(hz))
+        catalog.REVERB => .Reverb(new_reverb(hz))
+        catalog.LIMITER => .Limiter(new_limiter(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -115,8 +79,7 @@ pub fn Device.kind(d: Device) -> u32 { d.kind }
 /// parameter, a value that is not finite or out of range, or a fraction where only whole numbers make sense.
 pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
     let .Some(p) = param(d.kind, index) else { return false }
-    if !(value >= p.min && value <= p.max) { return false }
-    if p.whole && std.f64.floor(value) != value { return false }
+    if !p.accepts(value) { return false }
     let i = index.to_u64()
     let snap = d.fresh
     match move d.unit {
