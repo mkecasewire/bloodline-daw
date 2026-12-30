@@ -71,15 +71,15 @@ clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, 
 note count (1)  notes of each track, in track order                        × track_count
 note   (4)   start_s, end_s, pitch, velocity                               × note_count
 lane   (4)   what, index, param, point_count                               × lane_count
-point  (2)   at_s, value                                                  × point_count
+point  (2)   at_s, value                                                   × point_count
 cell   (10)  track_index, row_id, id, sample_id, offset_s, dur_s, gain, fade_in_s, fade_out_s, once   × cell_count
 ```
 
 `gain` is linear. `audible` combines mute and solo, also through groups. The length must match the counts exactly.
-`material` is a positive integer local to a session. The session compares tempo, clips, cells, and the ids, order, kinds and
+`material` is a positive integer local to a session. The session compares tempo, clips, cells, automation, and the ids, order, kinds and
 routes of tracks and sends, and the devices in use across edits, undo, redo, gesture restarts, resets and loads. A difference advances the
 number, and so do the beginning and end of a take.
-It is never saved. With `whole = 0`, clip, note, lane, point and cell counts are zero. The tables after sends are omitted.
+It is never saved. With `whole = 0`, the clip, note, lane, point and cell counts are zero, and none of the tables after the sends follow.
 Such a plan can reuse the newest accepted material, including material waiting for the current crossfade to end,
 only when its number, tempo, ordered track ids, kinds and outputs, ordered device ids, kinds and owners, and ordered send ids and endpoints match. Send gains, device settings and device
 samples may differ.
@@ -97,6 +97,11 @@ whole settings rounded after interpolation. A lane overrides the stored control 
 
 The clip table holds audio clips only. Notes are sent placed, cut at the end of their clip and without muted ones, sorted
 by start within a track.
+
+A lane automates one control: `what` is 0 for a track (`param` 0 volume, 1 pan), 1 for a device (`param` as in `catalog/`)
+and 2 for a send (`param` 0 level). `index` is its row in that table, or `track_count` for the volume of the main track.
+Points follow in the order of the lanes, at least one for each, by time within a lane. Two at one time are a jump. A device
+that is switched off has no lanes.
 
 Cells are those of the clip launcher, on ordinary tracks, at most one for each row and track. An id of 0 is a Stop, whose
 other values are 0. Track, row and cell ids share one id space. A window lasts at least 20 ms and a sixteenth of a beat.
@@ -119,7 +124,7 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
 - `begin_take(track, beat)` starts a take and `end_take(sample, offset)` places the recording as one undo step.
   In between, `session` refuses undo, redo, tempo and loop changes, loading, replacing the project and deleting the
   track. The plan then leaves out the loop and that track's clips.
-- Saved files have version 6, and versions 1 to 5 still open. The number must rise with every new stored field, because
+- Saved files have version 7, and versions 1 to 6 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -161,6 +166,22 @@ A seek, a wrap or a stop clears its captured audio. Other devices keep their nor
   steps while all lists hold more than a million notes. A project holds up to 200,000 notes, both in its lists and as
   placed in clips.
 - A file keeps only the lists in use, with five numbers for each note: start, length, pitch, velocity, mute.
+
+## Automation in `session`
+
+- `Track.lanes` and `Project.main_lanes` hold at most one `Lane` for each control: volume and pan of a track, group or
+  return, the volume of the main track, the level of a send, and every setting of a device in `catalog/`. Calls name one by a
+  `Control`: the track (0 for the main track), the target (0 for the track itself, or its device or send) and the parameter.
+  `control_range` says what values it takes. Settings of plugins cannot be automated.
+- A point has a beat and a value. The value runs straight between points and holds before the first and after the last.
+  Two points on a beat are a jump; of more, the first and the last stay. While a lane exists its control's stored value is
+  kept but not used. A lane never is empty: it comes with its first point and goes with its last.
+- `set_lane_points` replaces a whole lane. `add_point`, `move_points` and `delete_points` name points by their place in it; a
+  moved point removes those it passes, so a drag uses `restart` as clips do. `draw_points` thins a stroke drawn by hand to a
+  share of the range. `clear_lane_range` and `move_lane_range` work on a range of time and leave the curve outside it alone.
+- A copied track or effect brings its lanes, which name the new ids. Lanes go with their device or send. `ripple` moves
+  automation with the bars; moving clips does not.
+- Up to 2,048 lanes and 100,000 points. In the undo history eight points count as one clip.
 
 ## Clip launcher in `session`
 
