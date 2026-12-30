@@ -1,0 +1,4 @@
+/// The browser owns the panel and closes its microphone when the panel closes.
+namespace app
+
+priv const OPEN_TUNER: u32 = 90

@@ -1,7 +1,8 @@
 // Recording without a browser: its parts, then the page and the audio thread together on a fake AudioContext.
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { beforeEach, test } from 'node:test'
-import { createRecorder, explain, findDelay, Take, testSound } from './recorder.js'
+import { createRecorder, explain, findDelay, startTake, Take, testSound } from './recorder.js'
 
 const RATE = 48000
 const BLOCK = 128
@@ -290,7 +291,7 @@ beforeEach(() => {
     audioWorklet: { addModule: async () => {} },
     createMediaStreamSource: () => new FakeNode(),
   })
-  Object.defineProperty(context, 'currentTime', { get: () => context.frame / RATE })
+  Object.defineProperty(context, 'currentTime', { get: () => context.frame / context.sampleRate })
   problems = []
   levels = []
   recorder = createRecorder({
@@ -417,6 +418,19 @@ test('the input is heard in the speakers only when asked', async () => {
   assert.equal(monitored(), 1)
   recorder.monitor(false)
   assert.equal(monitored(), 0)
+})
+
+test('the input goes where it is listened to, and is recorded bit for bit all the same', async () => {
+  const heard = []
+  recorder = createRecorder({ context, onLevel() {}, onProblem() {}, listen: (node) => heard.push(node) })
+  await recorder.open()
+  recorder.monitor(true)
+  assert.equal(heard.length, 1)
+  assert.deepEqual([heard[0].gain.value, heard[0].targets.size], [1, 0])
+  const sung = Float32Array.from({ length: BLOCK * 40 }, (_, i) => Math.sin(i * 12.9898) / 3)
+  recorder.start(0)
+  render(sung.length, (at, count) => [sung.subarray(at, at + count)])
+  assert.deepEqual((await recorder.stop()).channels[0], sung)
 })
 
 test('closing the input takes everything apart', async () => {
@@ -673,4 +687,84 @@ test('lists the inputs, with a number where the browser hides the name', async (
     { id: 'a', label: 'Microphone' },
     { id: '', label: 'Input 2' },
   ])
+})
+
+// --- A take of the song, with the real engine on the same audio thread
+
+const RecorderProcessor = Processor
+await import('./worklet.js')
+const Player = Processor
+Processor = RecorderProcessor
+const wasm = await readFile(new URL('../dist/engine.wasm', import.meta.url))
+
+// 137 beats per minute with the metronome on, so that every beat clicks, and nothing else.
+const CLICKS = Float64Array.from([2, 137, 4, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0])
+const FROM = 60 / 137
+
+/** The engine as the page sees it: `count` for a take, and `block()` for the next frames of its output. */
+function engine(rate) {
+  globalThis.sampleRate = rate
+  let answer
+  globalThis.nextPort = { postMessage: (message) => message.type === 'count' && answer(message) }
+  const player = new Player({ processorOptions: { wasm } })
+  const send = (data) => player.port.onmessage({ data })
+  send({ type: 'plan', words: CLICKS })
+  return {
+    send,
+    count: () => new Promise((resolve) => {
+      answer = resolve
+      send({ type: 'count', at: FROM, beats: 2, seq: 1 })
+    }),
+    block() {
+      const out = [new Float32Array(BLOCK), new Float32Array(BLOCK)]
+      player.process([], [out])
+      return out[0]
+    },
+  }
+}
+
+for (const [rate, delay] of [[44100, 1234], [48000, 3001]]) {
+  test(`clicks fed back in land on their beat to the frame, at ${rate} Hz and ${delay} frames late`, async (t) => {
+    t.after(() => (globalThis.sampleRate = RATE))
+    context.sampleRate = rate
+    const song = engine(rate)
+    recorder = createRecorder({ context, onLevel() {}, onProblem: (...problem) => problems.push(problem) })
+    await recorder.open('', 1)
+    const played = []
+    // Everything the engine plays comes back `delay` frames later.
+    const loop = () => {
+      globalThis.currentFrame = context.frame
+      played.push(...song.block())
+      return [Float32Array.from({ length: BLOCK }, (_, i) => played[context.frame + i - delay] ?? 0)]
+    }
+    render(BLOCK * 7, loop)
+    const take = startTake(recorder, rate, song.count, () => delay / rate)
+    render(rate * 3, loop)
+    await take.started
+    // Unplugging ends the recording but keeps it.
+    track.onended()
+    assert.equal(problems[0][1], true)
+    const { channels, offset } = await take.stop()
+
+    const alone = engine(rate)
+    alone.send({ type: 'play', at: FROM, seq: 1 })
+    const want = Array.from({ length: Math.floor(rate / BLOCK) }, () => [...alone.block()]).flat()
+    const first = Math.round(offset * rate)
+    assert.ok(Math.abs(offset * rate - first) < 1e-6)
+    // Compared only where both click: playing from a stop fades in, a counted start does not.
+    const onsets = (sound) => sound.flatMap((x, i) => (x && !sound.slice(Math.max(0, i - 500), i).some(Boolean) ? [i] : []))
+    const beat = (60 / 137) * rate
+    const got = onsets([...channels[0].subarray(first, first + want.length)])
+    assert.ok(got.length >= 2)
+    got.forEach((at, n) => assert.ok(at - 1 === Math.round(n * beat), `click ${n} is at ${at}`))
+    assert.deepEqual(got, onsets(want))
+  })
+}
+
+test('a song that does not start is no take', async () => {
+  await recorder.open()
+  const take = startTake(recorder, RATE, async () => ({ frame: -1, latency: 0 }), () => 0)
+  await assert.rejects(take.started, /could not start/)
+  render(BLOCK)
+  assert.equal((await take.stop()).offset, Infinity)
 })

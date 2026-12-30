@@ -152,11 +152,11 @@ test "groups, returns and sends survive saving, and damaged ones are refused" {
         ("\"track\":3", "\"track\":4", "a clip is on a group or return"),
         ("\"track\":3", "\"track\":6", "a clip is on a group or return"),
         ("\"kind\":2,\"group\":0", "\"kind\":2,\"group\":4", "invalid return"),
-        ("\"kind\":2,\"group\":0,\"sends\":[]", "\"kind\":2,\"group\":0,\"sends\":[{\"id\":7,\"to\":6,\"gain\":1.0}]", "two tracks, clips or sends share an id"),
+        ("\"kind\":2,\"group\":0,\"sends\":[]", "\"kind\":2,\"group\":0,\"sends\":[{\"id\":7,\"to\":6,\"gain\":1.0}]", "two tracks, clips, sends or devices share an id"),
         ("\"solo\":false,\"kind\":2", "\"solo\":true,\"kind\":2", "invalid return"),
         ("\"to\":6", "\"to\":3", "invalid send"), ("\"to\":6", "\"to\":99", "invalid send"),
         ("\"gain\":0.5", "\"gain\":4.5", "invalid send"), ("\"gain\":0.5", "\"gain\":-1.0", "invalid send"),
-        ("\"sends\":[{\"id\":7,", "\"sends\":[{\"id\":$clip,", "two tracks, clips or sends share an id"),
+        ("\"sends\":[{\"id\":7,", "\"sends\":[{\"id\":$clip,", "two tracks, clips, sends or devices share an id"),
         ("\"sends\":[{\"id\":7,", "\"sends\":[{\"id\":70,", "invalid id"),
         ("\"sends\":[{\"id\":7,", "\"sends\":[{\"id\":0,", "invalid id"),
     ] {
@@ -173,13 +173,13 @@ test "groups, returns and sends survive saving, and damaged ones are refused" {
     let high = good.replace("\"next_id\":${p.next_id}", "\"next_id\":2147483647")
     copy.load(std.bytes.of_str(high))?
     assert copy.project().next_id == p.next_id
-    assert load_reason(mut copy, good.replace("\"version\":2", "\"version\":3")) == "made by a different version of Bloodline"
+    assert load_reason(mut copy, good.replace("\"version\":11", "\"version\":12")) == "made by a different version of Bloodline"
 }
 
 test "a project saved before groups opens with the same plan" {
     let now = Session.new()
     now.load(std.bytes.of_str(saved_song()))?
-    let old = saved_song().replace("\"version\":2", "\"version\":1").replace(",\"kind\":0,\"group\":0,\"sends\":[]", "")
+    let old = saved_song().replace("\"version\":11", "\"version\":1").replace(",\"kind\":0,\"group\":0,\"sends\":[],\"instrument\":null,\"effects\":[]", "").replace(",\"main_effects\":[]", "")
     assert !old.contains("kind") && !old.contains("sends")
     let s = Session.new()
     s.load(std.bytes.of_str(old))?
@@ -208,7 +208,7 @@ test "a take refuses what would pull the ground away and is one undo step" {
     assert during[14] == 1.0 && during[4] == 0.0 && during[15] == 1.0
     let refused = [
         s.begin_take(3, 0.0), s.undo(), s.redo(), s.can_undo(), s.can_redo(), s.set_bpm(90.0), s.set_loop(0.0, 2.0), s.set_loop_on(false),
-        s.delete_track(2), s.delete_track(5), s.delete_track(4), s.reset([]), s.arrange([], []),
+        s.delete_track(2), s.delete_track(5), s.delete_track(4), s.reset([]), s.arrange(Arrangement {}),
     ]
     for ok in refused { assert !ok }
     assert load_reason(mut s, saved) == "stop recording first"

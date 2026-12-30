@@ -1,11 +1,12 @@
 // File previews have their own route to the speakers, independent of the song.
 const FADE = 0.005
 
-/** Reads at most one file at a time, retaining only the selected file. Zero clears the selection. */
+/** Reads at most one file at a time, retaining only the selected file. Zero clears the selection. A sample with `loop` repeats. */
 export function createPreview({ context, store, report, onState }) {
   let selected = 0
   let loading = false
   let buffer = null
+  let loop = false
   let wanted = false
   let active = null
   let nextStart = 0
@@ -40,17 +41,20 @@ export function createPreview({ context, store, report, onState }) {
     const ctx = context()
     const source = ctx.createBufferSource()
     source.buffer = buffer
+    source.loop = loop
     const envelope = ctx.createGain()
     source.connect(envelope)
     envelope.connect(output())
     const { gain } = envelope
     const start = Math.max(ctx.currentTime, nextStart)
-    const end = start + buffer.duration
+    const end = loop ? Infinity : start + buffer.duration
     const fade = Math.min(FADE, buffer.duration / 2)
     gain.setValueAtTime(0, start)
     gain.linearRampToValueAtTime(1, start + fade)
-    gain.setValueAtTime(1, end - fade)
-    gain.linearRampToValueAtTime(0, end)
+    if (!loop) {
+      gain.setValueAtTime(1, end - fade)
+      gain.linearRampToValueAtTime(0, end)
+    }
     source.onended = () => {
       source.disconnect()
       envelope.disconnect()
@@ -80,6 +84,7 @@ export function createPreview({ context, store, report, onState }) {
           const audio = context().createBuffer(channels.length, channels[0].length, rate)
           channels.forEach((data, i) => audio.copyToChannel(data, i))
           buffer = audio
+          loop = !!sample.loop
           if (wanted) start()
         } catch (error) {
           if (id !== selected) continue

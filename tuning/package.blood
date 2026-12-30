@@ -1,0 +1,5 @@
+/// Reads tuning files and gives the pitch of every key.
+Package {
+    name: "tuning"
+    caps: []
+}

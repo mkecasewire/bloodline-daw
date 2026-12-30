@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { packProject, unpackProject } from './bundle.js'
 import { openStore } from './store.js'
+
+// IndexedDB compares keys that are arrays by what is in them; a Map does not.
+const asKey = (key) => (Array.isArray(key) ? JSON.stringify(key) : key)
+const fromKey = (key) => (String(key).startsWith('[') ? JSON.parse(key) : key)
 
 // Only the IndexedDB operations used by store.js. Run requests in order, including
 // any added by onsuccess. A tab closing before commit loses the entire transaction.
@@ -28,15 +33,15 @@ function browser(stores = {}) {
         objectStore(name) {
           assert.ok(names.includes(name))
           return {
-            get: (key) => request(() => structuredClone(draft[name].get(key))),
-            getAllKeys: () => request(() => [...draft[name].keys()]),
-            delete: (key) => request(() => draft[name].delete(key)),
+            get: (key) => request(() => structuredClone(draft[name].get(asKey(key)))),
+            getAllKeys: () => request(() => [...draft[name].keys()].map(fromKey)),
+            delete: (key) => request(() => draft[name].delete(asKey(key))),
             put: (value, key) => request(() => {
               if (env.quota > 0) {
                 env.quota--
                 tx.error = new DOMException('Full', 'QuotaExceededError')
               }
-              draft[name].set(key, structuredClone(value))
+              draft[name].set(asKey(key), structuredClone(value))
               return key
             }),
           }
@@ -361,4 +366,80 @@ test('undoing every edit before the next checkpoint leaves one version', async (
   await s.saveProject(song('first'))
   assert.equal(await s.keepVersion(), id)
   assert.equal((await s.versions()).length, 1)
+})
+
+test('a project file replaces the project and audio with the same ids, whole or not at all', async () => {
+  const mine = song('mine', [{ id: 1 }, { id: 2 }])
+  const bytes = song('file', [{ id: 1 }, { id: 3 }])
+  const { json, samples } = await unpackProject(await packProject(bytes, new Map([[1, audio(5)], [3, audio(6)]])))
+  let outcomes = ''
+  // Close the page after each request in turn, until opening gets through.
+  for (let crash = 1; !outcomes.endsWith('new'); crash++) {
+    const env = browser()
+    let s = await env.open()
+    await s.putSample(1, audio(1))
+    await s.putSample(2, audio(2))
+    await s.saveProject(mine)
+    env.crash = crash
+    const opened = await s.openProject(json, samples)
+    env.crash = Infinity
+    s = await env.open()
+    assert.deepEqual(await s.project(), opened ? bytes : mine)
+    assert.deepEqual(await s.sample(1), audio(opened ? 5 : 1))
+    assert.deepEqual(await s.sample(2), opened ? undefined : audio(2))
+    assert.deepEqual(await s.sample(3), opened ? audio(6) : undefined)
+    if (opened) {
+      const old = (await s.versions()).at(-1)
+      assert.deepEqual(await s.sample(1, old.id), audio(1))
+    } else assert.equal(env.audioCount(), 2)
+    outcomes += opened ? 'new' : 'old '
+  }
+  assert.ok(outcomes.startsWith('old old '))
+})
+
+test('a recording too long for one stored value survives a reload, a project file and the clean-up', async () => {
+  const env = browser()
+  const frames = (1 << 20) + 5
+  const long = { rate: 48000, channels: [1, 2].map((n) => Float32Array.from({ length: frames }, (_, i) => (i % 9973) * n / 32768)) }
+  const same = (sample) => sample?.rate === 48000 && sample.channels.length === 2 &&
+    sample.channels.every((data, i) => Buffer.from(data.buffer).equals(Buffer.from(long.channels[i].buffer)))
+  let s = await env.open()
+  await s.putSample(1, long)
+  await s.saveProject(song('take', [{ id: 1 }]))
+  // What it is, and three pieces of at most 2^19 frames.
+  assert.equal(env.audioCount(), 4)
+  s = await env.open()
+  assert.ok(same(await s.sample(1)))
+
+  const { json, samples } = await unpackProject(await packProject(await s.project(), new Map([[1, await s.sample(1)]])))
+  await s.clear()
+  assert.equal(await s.openProject(json, samples), true)
+  s = await env.open()
+  assert.ok(same(await s.sample(1)))
+  assert.equal(env.audioCount(), 8)
+  // The first copy goes with the last version that used it, in all its pieces.
+  for (const { id } of await s.versions()) await s.deleteVersion(id)
+  assert.equal(env.audioCount(), 4)
+  assert.ok(same(await s.sample(1)))
+  await s.saveProject(song('empty'))
+  for (const { id } of await s.versions()) await s.deleteVersion(id)
+  assert.equal(env.audioCount(), 0)
+})
+
+test('no room for a project file leaves everything as it was, and a second tab opens it in memory only', async () => {
+  const env = browser()
+  const s = await env.open()
+  await s.putSample(1, audio(1))
+  await s.saveProject(song('mine', [{ id: 1 }]))
+  env.quota = Infinity
+  assert.equal(await s.openProject(song('file', [{ id: 1 }]), new Map([[1, audio(5)]])), false)
+  assert.match(env.messages.at(-1), /no storage space left.*has not changed/)
+  env.quota = 0
+  assert.deepEqual(await s.sample(1), audio(1))
+  env.owner = false
+  const other = await env.open()
+  assert.equal(await other.openProject(song('file', [{ id: 1 }, { id: 2 }]), new Map([[2, audio(5)]])), true)
+  assert.equal(await other.sample(1), undefined)
+  assert.deepEqual(await other.sample(2), audio(5))
+  assert.deepEqual(await (await env.open()).project(), song('mine', [{ id: 1 }]))
 })

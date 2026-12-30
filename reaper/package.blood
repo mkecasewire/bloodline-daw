@@ -1,0 +1,5 @@
+/// Reads REAPER project files into plain data.
+Package {
+    name: "reaper"
+    caps: []
+}

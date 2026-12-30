@@ -4,6 +4,8 @@ import { expiredVersions, summary } from './history.js'
 const PROJECT_KEY = 'current'
 const HISTORY_KEY = 'history'
 const INTERVAL = 10 * 60 * 1000
+// Longer samples are stored in pieces of this many frames. Chromium refuses values over 127 MB.
+const PIECE = 1 << 19
 
 /** Whether this page is the only one that may write; other tabs would overwrite each other's samples. */
 async function claimStorage() {
@@ -15,7 +17,8 @@ async function claimStorage() {
         resolve(true)
         return new Promise(() => {})
       })
-      .catch(() => resolve(false))
+      // Where locks are refused, so is the database, and that gets its own message.
+      .catch((error) => resolve(error.name === 'SecurityError'))
   })
 }
 
@@ -45,10 +48,53 @@ export function savedSampleIds(json) {
   return new Set(samples.map((sample) => sample.id))
 }
 
+/** The ids of all audio a saved project plays: its samples, and what was made from them for another tempo or pitch. */
+export function savedAudioIds(json) {
+  const ids = savedSampleIds(json)
+  if (ids) for (const { id } of JSON.parse(new TextDecoder().decode(json)).renders ?? []) ids.add(id)
+  return ids
+}
+
 function sameBytes(a, b) {
   if (a?.length !== b.length) return false
   for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) return false
   return true
+}
+
+/** Pieces go under `[key, first frame]`, and what they belong to under the key. Calls `done` after the last request. */
+function putSample(samples, key, sample, done) {
+  const { rate, channels } = sample
+  const frames = channels[0].length
+  if (frames <= PIECE) {
+    samples.put(sample, key).onsuccess = done
+    return
+  }
+  samples.put({ rate, frames, count: channels.length }, key)
+  let at = 0
+  // One at a time, so that only one copy of a piece is in memory.
+  const next = () => {
+    if (at >= frames) return done?.()
+    samples.put(channels.map((data) => data.slice(at, at + PIECE)), [key, at]).onsuccess = next
+    at += PIECE
+  }
+  next()
+}
+
+/** Has the sample as its `result` when the transaction ends. */
+function getSample(samples, key) {
+  const found = {}
+  samples.get(key).onsuccess = ({ target: { result: head } }) => {
+    found.result = head
+    if (!head?.frames) return
+    const channels = Array.from({ length: head.count }, () => new Float32Array(head.frames))
+    for (let at = 0; at < head.frames; at += PIECE) {
+      samples.get([key, at]).onsuccess = ({ target }) => {
+        channels.forEach((data, channel) => data.set(target.result[channel], at))
+      }
+    }
+    found.result = { rate: head.rate, channels }
+  }
+  return found
 }
 
 function collect(samples, history) {
@@ -58,7 +104,7 @@ function collect(samples, history) {
   }
   const keys = samples.getAllKeys()
   keys.onsuccess = () => {
-    for (const key of keys.result) if (!used.has(key)) samples.delete(key)
+    for (const key of keys.result) if (!used.has(Array.isArray(key) ? key[0] : key)) samples.delete(key)
   }
 }
 
@@ -108,7 +154,7 @@ export async function openStore(report, now = Date.now) {
     })
   } catch (error) {
     db = null
-    report(`This project cannot be saved in the browser: ${explain(error)}. It will be lost when you close the page.`)
+    report(`This project cannot be saved in the browser: ${explain(error)}. It will be lost when you close the page.`, error)
   }
   let writable = !!db && owner
   let asked = false
@@ -120,7 +166,7 @@ export async function openStore(report, now = Date.now) {
     history = { revision: 0, links: new Map(), staged: new Map(), versions: [] }
     if (current) {
       try {
-        const ids = savedSampleIds(current)
+        const ids = savedAudioIds(current)
         if (!ids) throw Error('Invalid sample list')
         for (const id of ids) history.links.set(id, id)
         summary(current)
@@ -202,7 +248,7 @@ export async function openStore(report, now = Date.now) {
       last = time
       return id
     } catch (error) {
-      report(`Could not keep a project version: ${explain(error)}.`)
+      report(`Could not keep a project version: ${explain(error)}.`, error)
       return false
     }
   }
@@ -224,7 +270,7 @@ export async function openStore(report, now = Date.now) {
   const unsaved = new Map()
   function stage(next, samples, id, sample) {
     const key = `audio:${next.revision}:${id}`
-    samples.put(sample, key)
+    putSample(samples, key, sample)
     next.staged.set(id, key)
   }
 
@@ -233,7 +279,7 @@ export async function openStore(report, now = Date.now) {
     if (!asked) navigator.storage?.persist?.().catch((error) => console.warn('Storage may be cleared by the browser', error))
     asked = true
     try {
-      const listed = savedSampleIds(json)
+      const listed = savedAudioIds(json)
       if (!listed) throw Error('Invalid sample list')
       const changed = !sameBytes(current, json)
       const first = !current
@@ -259,7 +305,7 @@ export async function openStore(report, now = Date.now) {
       if (now() - last >= INTERVAL && !history.snapshot) await checkpoint('')
       return true
     } catch (error) {
-      report(`Your last changes could not be saved: ${explain(error)}. Keep this page open, or export your mix.`)
+      report(`Your last changes could not be saved: ${explain(error)}. Keep this page open, or export your mix.`, error)
       return false
     }
   }
@@ -287,7 +333,7 @@ export async function openStore(report, now = Date.now) {
       last = time
       return true
     } catch (error) {
-      report(`Could not replace the saved project: ${explain(error)}.`)
+      report(`Could not replace the saved project: ${explain(error)}.`, error)
       return false
     }
   }
@@ -311,8 +357,11 @@ export async function openStore(report, now = Date.now) {
         ? history?.staged.get(id) ?? history?.links.get(id)
         : history?.versions.find((v) => v.id === version)?.links.get(id)
       if (key === undefined) return
-      return transaction(db, 'readonly', (_, samples) => samples.get(key))
+      return transaction(db, 'readonly', (_, samples) => getSample(samples, key))
     }),
+
+    /** Whether there is audio for an id in the active project, without reading it. */
+    has: (id) => unsaved.has(id) || history.staged.has(id) || history.links.has(id),
 
     /** An import is staged separately until the matching project is saved. */
     putSample: (id, sample) => enqueue(async () => {
@@ -322,7 +371,7 @@ export async function openStore(report, now = Date.now) {
         await write((next, versions, projects, samples) => stage(next, samples, id, sample))
         unsaved.delete(id)
       } catch (error) {
-        report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`)
+        report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
       }
     }),
 
@@ -337,6 +386,52 @@ export async function openStore(report, now = Date.now) {
       return writable
     }),
 
+    /**
+     * Replaces the project and all its audio in one transaction: closing the page or running out of space leaves the old
+     * project. `progress(done, total)` counts audio files. In a page that cannot save, it all stays in memory.
+     */
+    openProject: (json, samples, progress = () => {}) => enqueue(async () => {
+      const before = writable
+      writable = !!db && owner
+      if (!writable) {
+        history.links = new Map()
+        history.staged = new Map()
+        unsaved.clear()
+        for (const [id, sample] of samples) unsaved.set(id, sample)
+        return true
+      }
+      try {
+        const time = now()
+        const match = await matchingSnapshot()
+        const audio = [...samples]
+        await write((next, versions, projects, stored) => {
+          if (!unreadable) keep(next, versions, current, time, match)
+          next.staged.clear()
+          next.snapshot = undefined
+          // New keys, because the old project may use the same ids.
+          next.links = new Map(audio.map(([id]) => [id, `audio:${next.revision}:${id}`]))
+          projects.put(json, PROJECT_KEY)
+          // One after another, so that the browser copies only one at a time.
+          function put(done) {
+            progress(done, audio.length)
+            if (done === audio.length) return
+            const [id, sample] = audio[done]
+            putSample(stored, next.links.get(id), sample, () => put(done + 1))
+          }
+          put(0)
+        })
+        current = json
+        unreadable = false
+        unsaved.clear()
+        last = time
+        return true
+      } catch (error) {
+        writable &&= before
+        report(`The project file was not opened: ${explain(error)}. Your project has not changed.`)
+        return false
+      }
+    }),
+
     /** Newest first. Metadata only, without loading project JSON or audio. */
     versions: () => enqueue(() => history?.versions.map(({ links, ...info }) => info) ?? []),
     keepVersion: (name = '') => enqueue(() => writable && checkpoint(name.trim())),
@@ -348,7 +443,7 @@ export async function openStore(report, now = Date.now) {
         await commit((next, versions) => remove(next, versions, [id]))
         return true
       } catch (error) {
-        report(`Could not delete the project version: ${explain(error)}.`)
+        report(`Could not delete the project version: ${explain(error)}.`, error)
         return false
       }
     }),
