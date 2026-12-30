@@ -19,7 +19,13 @@ pub enum GridKind { Empty, Audio, Stop, Missing }
 pub enum GridState { Song, Live, Next, Stopped }
 
 /// A named group of cells to launch together.
-pub struct GridRow { pub id: u32 = 0, pub name: str = "" }
+pub struct GridRow {
+    pub id: u32 = 0
+    pub name: str = ""
+    /// Its tempo and what follows it, briefly and in full.
+    pub sign: str = ""
+    pub follows: str = ""
+}
 
 /// Track header and meter. Progress and meter are fractions from zero to one.
 pub struct GridTrack {
@@ -28,6 +34,8 @@ pub struct GridTrack {
     pub colour: u32 = 0
     pub state: GridState = .Song
     pub target: str = ""
+    /// When it falls silent by itself.
+    pub coming: str = ""
     pub progress: f64 = 0.0
     pub level: str = ""
     pub mute: bool = false
@@ -48,6 +56,11 @@ pub struct GridCell {
     pub notes: bool = false
     /// The plugins of its track are not in its sound yet.
     pub waits: bool = false
+    /// What follows it, briefly and in full.
+    pub sign: str = ""
+    pub follows: str = ""
+    /// When it starts by itself, if nobody does anything.
+    pub coming: str = ""
 }
 
 /// One request for the caller. Copy to the same slot means copy to the clipboard.
@@ -361,12 +374,15 @@ priv fn Grid.label(g: Grid) -> str {
         .Audio => "${cell.name}${if cell.notes { ", notes" } else { "" }}${if cell.waits { ", without its plugins" } else { "" }}"
     }
     let state = match cell.state { .Next => ", Next ${cell.target}. Escape to cancel", .Song => "", _ => ", ${grid_source_text(cell.state)}" }
+    let coming = if !cell.coming.is_empty() { ", comes by itself at ${cell.coming}" } else { "" }
+    let follows = if cell.follows.is_empty() { "" } else { " ${cell.follows}." }
+    let leads = if g.rows[p.row].follows.is_empty() { "" } else { " The row: ${g.rows[p.row].follows}." }
     let play = if cell.kind is .Audio | .Stop && cell.state != .Next { " Go $name with L." } else { "" }
     let sound = if track.state == .Next { "Next ${track.target}" } else { grid_source_text(track.state) }
     let mute = if track.mute { " Muted." } else { "" }
     let solo = if track.solo { " Solo." } else { "" }
     let move_hint = if g.touch && g.selected == .Some(p) && cell.kind != .Empty { " Move $name." } else { "" }
-    "Clip launcher. $row, ${track.name}, $sound. $name$state.$play$move_hint Shift L launches $row. X stops ${track.name}. B returns ${track.name} to Song.$mute$solo"
+    "Clip launcher. $row, ${track.name}, $sound. $name$state$coming.$follows$leads$play$move_hint Shift L launches $row. X stops ${track.name}. B returns ${track.name} to Song.$mute$solo"
 }
 
 /// Draw just the grid area. The caller owns the surrounding workbench and handles requests.
@@ -503,8 +519,9 @@ priv fn grid_strip(mut v: ui.View<GridMsg>, t: GridTrack, x: f64, bottom: f64) {
     grid_block(mut v, x, 0.0, 4.0, GRID_TOP - 1.0, track_colour(t.colour))
     grid_block(mut v, x + w - 1.0, 0.0, 1.0, GRID_TOP, rgb(RULE))
     let queued = t.state is .Next && !t.target.is_empty()
-    let state = if queued { "Next ${t.target}" } else { grid_source_text(t.state) }
-    let room = if queued { 69.0 } else { 46.0 }
+    let ends = !queued && !t.coming.is_empty()
+    let state = if queued { "Next ${t.target}" } else if ends { "Stop ${t.coming}" } else { grid_source_text(t.state) }
+    let room = if queued || ends { 69.0 } else { 46.0 }
     grid_write(mut v, t.name, x + 9.0, 6.0, w - room - 18.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     grid_write(mut v, state, x + w - room - 6.0, 6.0, room, if queued { LINK } else { DIM_TEXT }, ui.Font.aligned(10.5, 0, .Right))
     grid_line(mut v, t.state, t.progress, x + 5.0, 26.0, w - 8.0)
@@ -548,9 +565,9 @@ priv fn grid_content(mut v: ui.View<GridMsg>, cell: GridCell, x: f64, y: f64, h:
     if handle { grid_face(mut v, x + GRID_TRACK - 44.0, y, 44.0, h, "Move", .Plain) }
     let width = GRID_TRACK - 54.0 - if handle { 44.0 } else if cell.notes { 16.0 } else { 0.0 }
     let label = if stop { "Stop" } else { cell.name.clone() }
-    let state = if next && !cell.target.is_empty() { cell.target.clone() } else if cell.state is .Song { if cell.waits { "Not ready" } else { "" } } else { grid_source_text(cell.state) }
+    let state = if next && !cell.target.is_empty() { cell.target.clone() } else if !cell.coming.is_empty() { cell.coming.clone() } else if cell.state is .Song { if cell.waits { "Not ready" } else { cell.sign.clone() } } else { grid_source_text(cell.state) }
     grid_write(mut v, label, x + 48.0, mid - 16.0, width, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
-    grid_write(mut v, state, x + 48.0, mid - 1.0, std.f64.min(width, 52.0), if next { LINK } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
+    grid_write(mut v, state, x + 48.0, mid - 1.0, std.f64.min(width, 52.0), if next || !cell.coming.is_empty() { LINK } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
     if !handle && !stop {
         grid_write(mut v, cell.beats, x + GRID_TRACK - 34.0, mid - 1.0, 28.0, DIM_TEXT, ui.Font.aligned(10.5, ui.FACE_MONO, .Right))
     }
@@ -591,7 +608,9 @@ priv fn paint_launcher_grid(g: Grid, mut v: ui.View<GridMsg>) {
         let y = GRID_TOP + i.to_f64() * h
         let number = if row < 9 { "0${row + 1}" } else { "${row + 1}" }
         grid_write(mut v, number, 6.0, y + h / 2.0 - 7.0, 18.0, DIM_TEXT, ui.Font.sized(10.5, ui.FACE_MONO))
-        grid_write(mut v, g.rows[row].name, 26.0, y + h / 2.0 - 7.0, GRID_LEFT - 72.0, TEXT, ui.Font.sized(11.0, ui.FACE_MEDIUM))
+        let lift = if g.rows[row].sign.is_empty() { 7.0 } else { 15.0 }
+        grid_write(mut v, g.rows[row].name, 26.0, y + h / 2.0 - lift, GRID_LEFT - 72.0, TEXT, ui.Font.sized(11.0, ui.FACE_MEDIUM))
+        grid_write(mut v, g.rows[row].sign, 26.0, y + h / 2.0, GRID_LEFT - 72.0, DIM_TEXT, ui.Font.sized(10.5, 0))
         grid_face(mut v, GRID_LEFT - 44.0, y, 44.0, h, "Go", .Plain)
         grid_block(mut v, 0.0, y + h - 1.0, g.w, 1.0, rgb(ROW_RULE))
         for j in 0..cols {

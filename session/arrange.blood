@@ -144,7 +144,7 @@ priv fn place_cells(mut s: Session, old: [u32], lists: [u32], rows: Vec<Row>, ce
     let named = [(r.id, new_id(mut s.p)) for r in rows]
     for i in 0..rows.len() { 
         let r = rows[i]
-        s.p.rows.push(Row { id: named[i].1, name: clean_name(r.name) ?? "Row", tempo: if within(r.tempo, MIN_BPM, MAX_BPM) { r.tempo } else { 0.0 }, then: if valid_rule(r.then) { r.then } else { .None } })
+        s.p.rows.push(Row { id: named[i].1, name: clean_name(r.name) ?? "Row", then: if valid_rule(r.then) { r.then } else { .None } })
     }
     for i in 0..cells.len() + note_cells.len() {
         let noted = i >= cells.len()
@@ -178,6 +178,12 @@ priv fn place_cells(mut s: Session, old: [u32], lists: [u32], rows: Vec<Row>, ce
         made.fade_in = finite(x.fade_in, 0.0, made.dur)
         made.fade_out = finite(x.fade_out, 0.0, made.dur - made.fade_in)
         put_cell(mut s.p, Cell { row, track, clip: .Some(move made) })
+    }
+    // A tempo at which a cell cannot play is left out.
+    for i in 0..rows.len() {
+        if !within(rows[i].tempo, MIN_BPM, MAX_BPM) { continue }
+        s.p.rows[i].tempo = rows[i].tempo
+        if !rows_fit(s.p) { s.p.rows[i].tempo = 0.0 }
     }
 }
 

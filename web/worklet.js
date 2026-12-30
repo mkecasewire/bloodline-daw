@@ -21,6 +21,10 @@ class Player extends AudioWorkletProcessor {
     // Launches that wait for the next block, in order.
     this.launches = []
     this.elapsed = 0
+    // The frame of the context that the engine renders next.
+    this.next = 0
+    // The tempo of a row in the launcher, as last reported.
+    this.pace = 0
     this.quiet = true
     // Messages about samples that still have to be carried out, in order.
     this.incoming = []
@@ -263,6 +267,13 @@ class Player extends AudioWorkletProcessor {
     const launches = pull(x, Float64Array, (ptr, length) => x.bl_launches(handle, ptr, length))
     if (this.hearing) state.latency = x.bl_latency(handle)
     if (launches.length) state.launches = launches
+    // First the tempo of a row, then four numbers for each switch that came by itself. The third is how long ago it was.
+    const switches = pull(x, Float64Array, (ptr, length) => x.bl_switches(handle, ptr, length))
+    if (switches.length > 1 || (switches.length && switches[0] !== this.pace)) {
+      this.pace = switches[0]
+      for (let i = 3; i < switches.length; i += 4) switches[i] = this.next - switches[i]
+      state.switches = switches
+    }
     if (this.measuring) state.measured = pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
     this.port.postMessage(state, [peaks.buffer])
   }
@@ -270,6 +281,7 @@ class Player extends AudioWorkletProcessor {
   process([input], outputs) {
     const [left, right] = outputs[0]
     if (this.failed) return false
+    this.next = currentFrame
     try {
       // Only here does currentFrame identify the first frame we are about to play.
       if (this.count) {
@@ -295,6 +307,7 @@ class Player extends AudioWorkletProcessor {
       if (busy && !this.quiet) this.shed()
       left.set(this.engine.left)
       right.set(this.engine.right)
+      this.next = currentFrame + left.length
       if (this.incoming.length) this.takeIn()
       this.elapsed += left.length
       // Once stopped, one last report shows the meters at zero and then the page can rest.

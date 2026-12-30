@@ -264,6 +264,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
         .Name => row.child("project")
         .Tempo => row.child("transport").child("tempo")
         .Row { .. } => page.child("middle").child("launcher").child("title")
+        .RowTempo { .. } => ui.Id.root().child("root").child("menu").child("place").child("box").child("following").child("settings").child("tempo").child("field")
         .Track { .. } if m.launch.open => page.child("middle").child("launcher").child("title")
         .Track { id } => if m.mixer { strip_path(id).child("controls").child("title") } else {
             page.child("middle").child("heads").child("tracks").child("rows").child("row").index(id.to_u64()).child("head").index(id.to_u64())
