@@ -199,6 +199,8 @@ let forceWhole = false
 let updateText = ''
 let switchVersion
 let songPlaying = false
+// The recording that runs. Declared here because timers ask for it while the editor still starts.
+let take = null
 let previewPlaying = false
 // Recordings on their way into storage.
 let storing = 0
@@ -574,7 +576,7 @@ addEventListener('pagehide', (event) => {
 navigator.mediaDevices?.addEventListener('devicechange', () => {
   problems.playing(false)
   audio.resume()
-  settle(reopenInput())
+  if (ui) settle(reopenInput())
 })
 watchSound({
   context: () => audio.opened(),
@@ -1364,7 +1366,6 @@ let inputRequest = 0
 let inputWanted = 0
 let inputLost = ''
 let countIn = 4
-let take = null
 // What the next take has of played notes: 0 none, 1 beside audio, 2 nothing else.
 let takeNotes = 0
 // Where the loop ends that the next take goes round, in seconds; null if it does not.
