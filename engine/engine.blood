@@ -727,6 +727,11 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
     let coming = e.edge(false)
     let leaving = e.edge(true)
     let rest = to_frame(REST_S, e.rate)
+    // A held slice belongs to the passage that captured it. Discard it on jumps, wraps and stop.
+    if e.landed || (e.tailing && e.tail == 0) {
+        for u in mut e.units { if u.kind == catalog.GLITCH { u.stale = true } }
+    }
+    let clock = EffectClock { frame: if e.playing { e.pos } else { e.pos + e.tail }, rate: e.rate, bpm: e.current.plan.bpm }
     for bus in mut e.current.buses {
         std.slice.fill(mut bus.left[0..n], 0.0)
         std.slice.fill(mut bus.right[0..n], 0.0)
@@ -759,7 +764,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
                 e.mix_r[k] = bus.right[k]
             }
         }
-        let heard = run_chain(mut e.current.strips[i].chain, e.current.slots, mut e.units, rest,
+        let heard = run_chain(mut e.current.strips[i].chain, e.current.slots, mut e.units, rest, clock,
                               mut e.mix_l[0..n], mut e.mix_r[0..n])
         if !heard && e.current.strips[i].is_steady() { continue }
         route(mut e.current.strips[i], mut e.current.taps, mut e.current.buses,
@@ -772,7 +777,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
         e.landed = false
     }
     if e.swap_left > 0 && e.playing { e.render_removed(leaving, n) }
-    let _ = run_chain(mut e.current.main, e.current.slots, mut e.units, rest,
+    let _ = run_chain(mut e.current.main, e.current.slots, mut e.units, rest, clock,
                       mut e.current.buses[0].left[0..n], mut e.current.buses[0].right[0..n])
     for i in 0..n {
         let g = ramp_next(mut e.gain) * ramp_next(mut e.current.main_dip) * ramp_next(mut e.fade)
