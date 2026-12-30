@@ -1,0 +1,80 @@
+/// Signatures of eighths and sixteenths.
+namespace session
+
+priv fn sign(text: str) -> Signature { Signature.parse(text) ?? Signature { bar: 0, beats: 0 } }
+
+test "signatures are read, written and accented" {
+    for (text, groups, long) in [
+        ("4/4", "1+1+1+1", 4.0f64), ("6/8", "3+3", 3.0), ("9/8", "3+3+3", 4.5), ("12/8", "3+3+3+3", 6.0), ("7/8", "2+2+3", 3.5)
+        ("5/8", "2+3", 2.5), ("3/8", "3", 1.5), ("5/16", "2+3", 1.25), ("3/2", "1+1+1", 6.0), ("1/8", "1", 0.5), ("16/16", "2+2+2+2+2+2+2+2", 4.0),
+    ] {
+        let s = sign(text)
+        assert s.text() == text && s.full_text() == text && s.groups() == groups && s.long() == long
+        // The usual groups are the same signature, not one of its own.
+        assert sign("$groups/${s.value}") == s
+    }
+    let own = sign(" 3+2+2 / 8 ")
+    assert own.text() == "7/8" && own.full_text() == "3+2+2/8" && own.strong() == 0b0101001 && !own.same(sign("7/8")) && sign("5").text() == "5/4"
+    for bad in ["", "/", "7/", "/8", "0/8", "17/8", "7/3", "7/8/2", "9+8/8", "2+/8", "2+0/8", "-3/4", "3.5/4", "x/8", "7/32"] { assert Signature.parse(bad).is_none() }
+    assert Signature.new(2, 1) == .Some(Signature { bar: 0, beats: 8 }) && Signature.new(12, 32) == .Some(sign("3/8"))
+    assert Signature.new(17, 8).is_none() && Signature.new(3, 0).is_none() && Signature.new(0, 4).is_none()
+}
+
+test "places in 1000 bars of mixed signatures, there and back" {
+    let kinds = [sign(x) for x in ["4/4", "7/8", "5/16", "3+2+2/8", "3/2", "12/8", "1/16", "9/8", "15/16"]]
+    let m = Meter.of([Signature { bar: 3 * i, ..kinds[(i * i % 9).to_u64()] } for i in 0u32..334])
+    assert m.is_valid()
+    let start = 0.0f64
+    for bar in 0..1000u64 {
+        let s = kinds[(bar / 3) * (bar / 3) % 9]
+        assert m.beat_of(bar.to_f64()) == start && m.at(start) == s.long() && (m.bars(start) - bar.to_f64()).abs() < 1e-9
+        for n in 0..(s.long() * 4.0).to_u64() {
+            let beat = start + n.to_f64() / 4.0
+            let text = position_text(beat, m)
+            assert text.starts_with("${bar + 1}.") && parse_position(text, m) == .Some(beat)
+        }
+        start += s.long()
+    }
+    assert position_text(1.5, Meter.of([sign("6/8")])) == "1.4.1" && position_text(3.75, Meter.of([sign("6/8")])) == "2.2.2"
+    assert parse_position("1.7", Meter.of([sign("6/8")])).is_none() && parse_position("1.1.3", Meter.of([sign("6/8")])).is_none()
+    assert length_text(5.25, sign("7/8")) == "1.3.1" && parse_length("1.3.1", sign("7/8")) == .Some(5.25)
+}
+
+priv fn adaptive(text: str, px: f64) -> f64 { Grid.Adaptive.step(sign(text), px) }
+
+test "lines and snapping begin again with bars that end in half a beat" {
+    let l = Lines { grid: .Quarter, meter: Meter.of([sign("7/8")]) }
+    assert [x.0 for x in l.meter.lines(0.0, 8.0, |s| (1.0, s.long()))] == [0.0, 1.0, 2.0, 3.0, 3.5, 4.5, 5.5, 6.5, 7.0, 8.0]
+    assert [x.0 for x in l.meter.lines(0.0, 8.0, |s| (1.0, s.long())) if x.1] == [0.0, 3.5, 7.0]
+    assert [l.near(b) for b in [3.2f64, 3.4, 4.1, 6.9]] == [3.0, 3.5, 4.5, 7.0]
+    assert l.before(4.4) == 3.5 && l.after(3.1) == 3.5 && l.after(3.5) == 3.5 && l.after(3.6) == 4.5
+    assert [adaptive("6/8", px) for px in [100.0f64, 40.0, 30.0, 10.0, 5.0]] == [0.25, 0.5, 1.5, 3.0, 6.0]
+    assert [adaptive("7/8", px) for px in [40.0f64, 30.0, 5.0]] == [0.5, 3.5, 7.0]
+    assert adaptive("12/8", 9.0) == 3.0 && adaptive("9/8", 9.0) == 4.5
+}
+
+test "a song keeps its signatures of eighths, and one of quarters is saved as before" {
+    let s = fixture()
+    assert s.set_signature(0, 3) && s.save().contains("\"beats_per_bar\":3,")
+    assert s.put_signature(sign("6/8")) && s.put_signature(Signature { bar: 2, ..sign("3+2+2/8") }) && s.put_signature(Signature { bar: 4, beats: 4 })
+    let text = s.save()
+    let list = "[{\"bar\":0,\"beats\":6,\"value\":8},{\"bar\":2,\"beats\":7,\"value\":8,\"accents\":41},{\"bar\":4,\"beats\":4}]"
+    assert text.contains(list) && s.project().beats_per_bar.beat_of(5.0) == 17.0
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(text))?
+    assert copy.project() == s.project()
+    let w = read_words(copy, 0.0)
+    assert w[2] == 18.0f64 * 4096.0 + 2054.0 && w[w.len() - 4..] == [6.0, 8192.0 * 41.0 + 2055.0, 13.0, 4.0]
+    for (from, to) in [("\"value\":8", "\"value\":3"), ("\"value\":8", "\"value\":0"), ("\"accents\":41", "\"accents\":40"), ("\"accents\":41", "\"accents\":129")] {
+        assert load_reason(mut copy, text.replace(from, to)) == "invalid beats per bar"
+    }
+    assert !s.put_signature(Signature { bar: 0, beats: 4, value: 5 }) && !s.put_signature(Signature { bar: 0, beats: 17, value: 8 })
+}
+
+priv fn signs_text(m: Meter) -> str { std.text.join(["${x.bar}:${x.full_text()}" for x in m.signatures()], " ") }
+
+test "inserting and removing time takes signatures of eighths along" {
+    let m = Meter.of([sign("7/8"), Signature { bar: 2, ..sign("6/8") }])
+    assert signs_text(m.rippled(.Insert, 3.5, 7.0)) == "0:7/8 3:6/8" && signs_text(m.rippled(.Remove, 0.0, 3.5)) == "0:7/8 1:6/8"
+    assert signs_text(m.rippled(.Remove, 0.0, 7.0)) == "0:6/8"
+}
