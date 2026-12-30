@@ -13,6 +13,8 @@ pub const MIN_CLIP_S: f64 = 0.001
 pub const MIN_LOOP: f64 = 0.25
 /// Slowest tempo.
 pub const MIN_BPM: f64 = 20.0
+/// The tempo of a new project.
+pub const DEFAULT_BPM: f64 = 120.0
 /// Fastest tempo.
 pub const MAX_BPM: f64 = 400.0
 /// Most beats in a bar.
@@ -89,7 +91,7 @@ pub struct Session {
 priv fn empty_project() -> Project {
     Project {
         name: "Untitled"
-        bpm: 120.0
+        bpm: DEFAULT_BPM
         beats_per_bar: 4
         loop_on: false
         loop_start: 0.0
