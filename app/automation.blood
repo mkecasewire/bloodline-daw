@@ -220,7 +220,7 @@ pub struct AutoLane {
 
 /// An empty lane.
 pub fn AutoLane.new(id: u32, home: ui.Id, head: ui.Id, name: str, knob: LaneKnob, base: f64) -> AutoLane {
-    AutoLane { id, home, head, name: name.clone(), knob, base, keys: line_keys({ c => [c.keys.clone(), c.also.clone()] }) }
+    AutoLane { id, home, head, name: name.clone(), knob, base, keys: line_keys({ c => c.own_keys() }) }
 }
 
 /// Shows these points. False, changing nothing, if they are out of order, off the song, outside the parameter's range or

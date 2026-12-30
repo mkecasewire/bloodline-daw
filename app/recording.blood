@@ -47,6 +47,8 @@ pub struct Recorder {
     pub notes: Option<session.PlayedNotes> = .None
     /// The wheels of the take under way.
     pub turned: Vec<Turned> = []
+    /// The fingers of the take under way, on a keyboard that tells them apart.
+    pub touched: Vec<Touched> = []
     /// When the take's first beat sounded, on the UI clock.
     pub began: u64 = 0
     pub input: u32 = INPUT_CLOSED
@@ -103,6 +105,88 @@ pub fn Model.arm(mut m: Model, id: u32) {
     if m.records_input() && m.rec.input != INPUT_OPEN && m.rec.input != INPUT_OPENING { m.open_input() }
     m.settle_sources()
     m.reveal_row(m.song.project().tracks.find_index({ t => t.id == id }) ?? 0)
+}
+
+/// Arms or disarms all chosen tracks together. If only one track is chosen, delegates to `arm`.
+/// Frozen tracks, non-recordable tracks, and audio tracks with no free input are left unchanged and named.
+pub fn Model.arm_along(mut m: Model, id: u32) {
+    let chosen = m.along(id)
+    if chosen.len() <= 1 { m.arm(id); return }
+
+    let keys_in_chosen = false
+    let should_arm = false
+    for tid in chosen {
+        if !m.song.frozen_tracks(tid).is_empty() { continue }
+        let .Some(t) = m.song.track(tid) else { continue }
+        if t.kind != session.TRACK { continue }
+        if t.instrument.is_some() && m.armed_at(tid).is_none() {
+            if m.rec.keys == .Some(tid) { keys_in_chosen = true } else { should_arm = true }
+        } else if m.armed_at(tid).is_none() {
+            should_arm = true
+        }
+    }
+
+    let changed: u32 = 0
+    let refused: Vec<str> = []
+    if should_arm {
+        let added_audio = false
+        let keys_taken = keys_in_chosen
+        for tid in chosen {
+            let .Some(t) = m.song.track(tid) else { continue }
+            let name = t.name.clone()
+            if !m.song.frozen_tracks(tid).is_empty() || t.kind != session.TRACK {
+                refused.push(name)
+                continue
+            }
+            if t.instrument.is_some() && m.armed_at(tid).is_none() {
+                if m.rec.keys == .Some(tid) { continue }
+                if keys_taken {
+                    refused.push(name)
+                } else {
+                    m.arm_keys(tid)
+                    keys_taken = true
+                    changed += 1
+                }
+                continue
+            }
+            if m.armed_at(tid).is_some() { continue }
+            if m.try_add_armed(tid) {
+                added_audio = true
+                changed += 1
+            } else {
+                refused.push(name)
+            }
+        }
+        if added_audio {
+            m.hear_armed()
+            m.show_recorder()
+            if m.records_input() && m.rec.input != INPUT_OPEN && m.rec.input != INPUT_OPENING { m.open_input() }
+            m.settle_sources()
+        }
+    } else {
+        for tid in chosen {
+            let .Some(t) = m.song.track(tid) else { continue }
+            if !m.song.frozen_tracks(tid).is_empty() || t.kind != session.TRACK { continue }
+            if m.armed_at(tid).is_some() {
+                m.drop_track(tid)
+                changed += 1
+            } else if m.rec.keys == .Some(tid) {
+                m.drop_keys()
+                changed += 1
+            }
+        }
+    }
+
+    let word = if should_arm { "Armed" } else { "Disarmed" }
+    let tracks_word = if changed == 1 { "1 track" } else { "$changed tracks" }
+    if refused.is_empty() {
+        m.say("$word $tracks_word.")
+    } else {
+        let names = std.text.join(refused, ", ")
+        let msg = if changed == 0 { "Could not arm $names." } else { "$word $tracks_word. Could not arm $names." }
+        m.notice = msg.clone()
+        m.say(msg)
+    }
 }
 
 /// Lets go of the tracks and the input, and closes the panel.
@@ -178,6 +262,7 @@ pub fn Model.ready_to_record(mut m: Model) -> bool {
 /// unless the marker is behind it.
 pub fn Model.record(mut m: Model) {
     if m.taking() { m.finish_take(); return }
+    if m.copies_outside() { m.notice = "Wait until the sampled copy is done, or stop it first."; return }
     // What the launcher plays can be recorded into the song.
     if (m.launch.open && !m.records_song()) || m.cell_taking() { m.record_cell(m.launch.grid.cursor.row); return }
     if !m.ready_to_record() { return }
@@ -292,7 +377,7 @@ pub fn Model.input_state(mut m: Model, state: u32, channels: u32) {
     if state > INPUT_REFUSED { return }
     if state != INPUT_OPEN { m.hear(false) }
     m.stale = true
-    m.rec.input = if m.rec.armed.is_empty() { INPUT_CLOSED } else { state }
+    m.rec.input = if m.rec.armed.is_empty() && !m.copy_listens() { INPUT_CLOSED } else { state }
     m.fit_inputs(if m.rec.input == INPUT_OPEN { channels } else { 0 })
 }
 

@@ -37,8 +37,8 @@ pub fn Session.begin_takes(mut s: Session, audio: [u32], keys: u32, beat: f64) -
 pub fn Session.recording(s: Session) -> Vec<u32> { if s.take is .Some(t) { t.audio.clone() } else { [] } }
 
 /// Notes that were played, for a clip of `dur` beats from beat `start` on. They count from the start of the clip, or with
-/// `takes` from the start of the first one.
-pub struct PlayedNotes { pub start: f64, pub dur: f64, pub notes: Vec<notes.Note>, pub takes: Option<Takes> = .None, pub wheels: Wheels = Wheels {} }
+/// `takes` from the start of the first one. The `curve` of a note is one more than the place of its own in `curves`, or 0.
+pub struct PlayedNotes { pub start: f64, pub dur: f64, pub notes: Vec<notes.Note>, pub takes: Option<Takes> = .None, pub wheels: Wheels = Wheels {}, pub curves: Vec<NoteCurves> = [] }
 
 /// Ends the take as `end_take` does, and places the notes in the same undo step. `samples` holds the
 /// recording of each audio track, in the order of `begin_takes`, or 0. Returns the clips it made: those of the audio, then that
@@ -54,8 +54,11 @@ pub fn Session.end_takes(mut s: Session, samples: [u32], offset: f64, played: Pl
     }
     if t.keys != 0 && !played.notes.is_empty() && s.track(t.keys) is .Some(track) {
         let name = track.name.clone()
-        if place_notes(mut s, t.keys, name, played.start, played.dur, played.notes, played.takes) is .Some(id) {
-            // Without room for the wheels the notes still count.
+        let bent = s.own_curves(played.notes, played.curves)
+        let id = place_notes(mut s, t.keys, name, played.start, played.dur, bent, played.takes)
+        // Without room for the curves or the wheels the notes still count.
+        if id.is_none() && !played.curves.is_empty() { id = place_notes(mut s, t.keys, name, played.start, played.dur, s.own_curves(played.notes, []), played.takes) }
+        if id is .Some(id) {
             let _ = s.set_clip_wheels(id, played.wheels)
             made.push(id)
         }
