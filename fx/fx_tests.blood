@@ -104,6 +104,8 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.STEREO_TOOL => [(ST_WIDTH, 140.0), (ST_BALANCE, -20.0), (ST_MONO_BELOW, 200.0)]
         catalog.GLITCH => [(glitch.MODE.to_u64(), 4.0), (glitch.PATTERN.to_u64(), 43690.0), (glitch.MIX.to_u64(), 0.7)]
         catalog.DYNAMIC_EQ => [(dyneq.ON, 1.0), (dyneq.THRESHOLD, -48.0), (dyneq.ATTACK, 1.0)]
+        catalog.AMP => [(amp.CHARACTER, amp.CRUNCH.to_f64()), (amp.GAIN, 70.0), (amp.CABINET, 3.0)]
+        catalog.MULTIBAND => [(5, -36.0), (6, 4.0), (7, 1.0), (16, 2.0)]
         _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
     }
 }
@@ -113,6 +115,12 @@ test "the kinds and their parameters keep their numbers" {
     for b in 1..=6 {
         for name in ["On", "Shape", "Frequency Hz", "Gain limit dB", "Q", "Threshold dB", "Ratio", "Attack ms", "Release ms"] {
             bands.push("Band $b $name")
+        }
+    }
+    let dynamics: Vec<str> = []
+    for b in 1..=4 {
+        for name in ["Threshold dB", "Ratio", "Attack ms", "Release ms", "Knee dB", "Gain dB", "On", "Solo", "Upwards", "Max lift dB"] {
+            dynamics.push("$b $name")
         }
     }
     let want = [
@@ -132,6 +140,8 @@ test "the kinds and their parameters keep their numbers" {
         "14 Transient shaper: Attack %, Sustain %",
         "15 Glitch: Mode, Division, Stop, Tape time beats, Gate pattern, Swing, Sweep period beats, Start cutoff Hz, End cutoff Hz, Mix",
         "16 Dynamic EQ: ${std.text.join(bands, ", ")}",
+        "17 Amp: Character, Input dB, Gate, Gate level dB, Gain %, Bass %, Middle %, Treble %, Sag %, Cabinet, Microphone %, Output dB",
+        "18 Multiband compressor: Bands, Low border Hz, Mid border Hz, High border Hz, Mix %, ${std.text.join(dynamics, ", ")}",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {
@@ -148,7 +158,7 @@ test "the kinds and their parameters keep their numbers" {
         assert param(kind, parts.len().to_u32()) is .None
         assert device(kind, RATE, []).kind() == kind
     }
-    for unknown in [0u32, 17, std.u32.MAX] {
+    for unknown in [0u32, 19, std.u32.MAX] {
         assert kind_name(unknown) is .None
         assert param(unknown, 0) is .None
         assert params(unknown).is_empty()
@@ -256,7 +266,10 @@ priv fn journey(kind: u32, block: u64) -> (Vec<f32>, Vec<f32>) {
     }
     play(mut d, mut left[0..1500], mut right[0..1500], block)
     let list = params(kind)
-    for i in 0..list.len() { assert d.set(i.to_u32(), if list[i].whole { 1.0 } else { 0.7 * list[i].min + 0.3 * list[i].max }) }
+    for i in 0..list.len() {
+        let p = list[i]
+        assert d.set(i.to_u32(), if p.whole { std.num.max(1.0, p.min) } else { 0.7 * p.min + 0.3 * p.max })
+    }
     play(mut d, mut left[1500..2000], mut right[1500..2000], block)
     // Again before the first glide has ended.
     for i in 0..list.len() { assert d.set(i.to_u32(), list[i].default) }
@@ -792,11 +805,13 @@ test "catalog effect limits and defaults agree with what the device accepts and 
             let index = i.to_u32()
             assert explicit.set(index, p.min)
             assert explicit.set(index, p.max)
-            // The adjacent f64 on each side. All these maxima are non-negative.
+            // The adjacent f64 on each side, including the negative gate threshold.
             let below = if p.min > 0.0 { std.f64.from_bits(p.min.to_bits() - 1) }
                 else { -std.f64.from_bits(p.min.abs().to_bits() + 1) }
+            let above = if p.max < 0.0 { std.f64.from_bits(p.max.to_bits() - 1) }
+                else { std.f64.from_bits(p.max.to_bits() + 1) }
             assert !explicit.set(index, below)
-            assert !explicit.set(index, std.f64.from_bits(p.max.to_bits() + 1))
+            assert !explicit.set(index, above)
             assert explicit.set(index, p.default)
         }
         let (a, b) = both(mut fresh, input)
@@ -804,4 +819,72 @@ test "catalog effect limits and defaults agree with what the device accepts and 
         assert a == c && b == d && peak(a) > 0.0
     }
     for kind in catalog.INSTRUMENTS { assert Device.new(kind, RATE) is .None }
+}
+
+test "the amp plays each cabinet sound exactly as the standalone amplifier" {
+    let input = sine(2048, 110.0, 0.4, RATE.to_f64())
+    for index in 0..catalog.preset_count(AMP) {
+        let .Some(p) = catalog.preset(AMP, index) else { assert false; return }
+        let .Some(a) = move amp.Amp.new(RATE) else { assert false; return }
+        let d = device(AMP, RATE, [])
+        for i in 0..amp.PARAMS {
+            assert a.set(i.to_u32(), amp.SOUNDS[index.to_u64()].values[i])
+            assert d.set(i.to_u32(), p.values[i])
+        }
+        let l = input.clone()
+        let r = noise(input.len(), 0.2, 76)
+        let left = l.clone()
+        let right = r.clone()
+        a.process(mut l, mut r)
+        play(mut d, mut left, mut right, 37)
+        assert left == l && right == r && peak(l) > 0.01 && l != input
+    }
+}
+
+test "switching band counts then resetting restores the same crossovers as opening the saved preset" {
+    let input = noise(4096, 0.8, 32)
+    for rate in [8000.0f32, RATE] {
+        let d = device(MULTIBAND, rate, [])
+        // Start at the two-band vocal preset with its high crossover. Apply the next
+        // controls in reverse order, deliberately moving borders past their old neighbours.
+        for index in [3u32, 1, 6, 5, 7] {
+            let .Some(p) = catalog.preset(MULTIBAND, index) else { assert false; return }
+            let fresh = device(MULTIBAND, rate, [])
+            for i in 0..p.values.len() {
+                let j = p.values.len() - 1 - i
+                assert d.set(j.to_u32(), p.values[j])
+                assert fresh.set(i.to_u32(), p.values[i])
+            }
+            let _ = both(mut d, input[..128])
+            d.reset()
+            assert d.reduction() == 0.0
+            let (l, r) = both(mut d, input)
+            let (a, b) = both(mut fresh, input)
+            assert l == a && r == b && peak(l) > 0.01
+        }
+    }
+}
+
+test "multiband reduction shows the largest cut and never counts upwards gain as a cut" {
+    let source = sine(16_000, 100.0, 0.6, RATE.to_f64())
+    let d = device(MULTIBAND, RATE, [(5, -36.0), (6, 4.0), (7, 1.0)])
+    let (lower, _) = both(mut d, source)
+    assert d.reduction() > 10.0 && peak(lower[8000..]) < 0.25
+    assert d.set(13, 1.0) && d.set(5, -3.0)
+    d.reset()
+    let (higher, _) = both(mut d, source)
+    assert d.reduction() == 0.0 && peak(higher[8000..]) > 0.6
+}
+
+test "a saved low crossover can rise past the previous middle border" {
+    // 1400 Hz is the default middle border. A 1200 Hz low border only fits
+    // after the middle has risen to 3000 Hz. The file supplies the low one first.
+    let opened = device(MULTIBAND, RATE, [(1, 1200.0), (2, 3000.0), (12, 1.0)])
+    let edited = device(MULTIBAND, RATE, [(2, 3000.0), (1, 1200.0), (12, 1.0)])
+    let tone = sine(4800, 1200.0, 0.8, RATE.to_f64())
+    let (a, _) = both(mut opened, tone)
+    let (b, _) = both(mut edited, tone)
+    assert a == b
+    // The soloed low-pass is 6 dB down at its crossover.
+    assert (spectrum_at(a[2400..], 1200.0, RATE.to_f64()) / 1200.0 - 0.4).abs() < 0.0001
 }
