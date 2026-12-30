@@ -1,2 +1,122 @@
 /// Finds how recordings of the same moment, or the same music, fit together in time.
+///
+/// - `line_up`: where one recording starts within another, and how much faster its clock ran.
+/// - `phase`: the small shift and the polarity with which two close microphones add up best.
+/// - `follow`: a map of time that lays a second performance over the first.
+///
+/// Both recordings have the same sample rate. For mono, `right` is empty. Recordings that are empty, silent, not finite
+/// or too long, and rates outside 8 to 192 kHz, are refused with none.
 namespace align
+
+/// Longest recording `line_up` and `phase` take, in seconds.
+pub const LONGEST_S: f64 = 3600.0
+
+// About -120 dB below full scale: silence.
+priv const SILENT: f32 = 0.000001
+
+/// Both channels in one, with a peak of 1 so that no later sum can overflow. None if there is nothing to compare.
+priv fn mono(left: [f32], right: [f32], rate: f64, longest_s: f64) -> Option<Vec<f32>> {
+    if !(rate >= 8000.0 && rate <= 192000.0) || left.is_empty() || left.len().to_f64() > longest_s * rate { return .None }
+    if !right.is_empty() && right.len() != left.len() { return .None }
+    let peak: f32 = 0.0
+    for x in left {
+        if !x.is_finite() { return .None }
+        peak = std.f32.max(peak, x.abs())
+    }
+    for x in right {
+        if !x.is_finite() { return .None }
+        peak = std.f32.max(peak, x.abs())
+    }
+    if !(peak >= SILENT) { return .None }
+    let out: Vec<f32> = Vec.with_capacity(left.len())
+    if right.is_empty() {
+        for x in left { out.push(x / peak) }
+        return .Some(move out)
+    }
+    let (both, apart) = (0.0f64, 0.0f64)
+    for i in 0..left.len() {
+        let (l, r) = ((left[i] / peak).to_f64(), (right[i] / peak).to_f64())
+        both += (l + r) * (l + r)
+        apart += (l - r) * (l - r)
+    }
+    // Sides of opposite polarity cancel in the sum: subtract them instead.
+    let sign: f32 = if both < 0.1 * apart { -0.5 } else { 0.5 }
+    for i in 0..left.len() { out.push(0.5 * (left[i] / peak) + sign * (right[i] / peak)) }
+    .Some(move out)
+}
+
+/// The smallest power of two that is at least `n`.
+priv fn power_of_two(n: u64) -> u64 {
+    let p: u64 = 1
+    while p < n { p *= 2 }
+    p
+}
+
+/// A complex spectrum with all its bins.
+priv struct Bins { re: Vec<f32>, im: Vec<f32> }
+
+/// Spectrum of `count` samples from `from`, padded to `n`. Beyond both ends of `x` there is silence.
+priv fn spectrum(x: [f32], from: i64, count: u64, n: u64, hann: bool) -> Bins {
+    let b = Bins { re: Vec.filled(n, 0.0f32), im: Vec.filled(n, 0.0f32) }
+    let turn = std.f64.TAU / count.to_f64()
+    for i in 0..count {
+        let at = from + i.to_i64()
+        if at < 0 || at >= x.len().to_i64() { continue }
+        let w: f32 = if hann { (0.5 - 0.5 * std.f64.cos(turn * (i.to_f64() + 0.5))).to_f32() } else { 1.0 }
+        b.re[i] = x[at.to_u64()] * w
+    }
+    audio.fft_radix2_inplace(mut b.re, mut b.im, n)
+    b
+}
+
+/// Makes every part of a real signal's spectrum equally strong between two bins and empties the rest, so that tone and
+/// level no longer matter and correlation peaks are narrow. False if there was no sound.
+priv fn level_out(mut b: Bins, low: u64, high: u64) -> bool {
+    let n = b.re.len()
+    let sums: Vec<f64> = Vec.with_capacity(n / 2 + 2)
+    sums.push(0.0)
+    for k in 0..=n / 2 {
+        let p = b.re[k] * b.re[k] + b.im[k] * b.im[k]
+        sums.push(sums[k] + p.to_f64())
+    }
+    let mean = (sums[high] - sums[low]) / (high - low).to_f64()
+    if !(mean > 1.0e-12) { return false }
+    for k in 0..=n / 2 {
+        let gain: f32 = 0.0
+        if k >= low && k < high {
+            let (from, to) = (if k > low + 8 { k - 8 } else { low }, std.num.min(high, k + 9))
+            gain = (1.0 / std.f64.sqrt((sums[to] - sums[from]) / (to - from).to_f64() + 1.0e-7 * mean)).to_f32()
+        }
+        b.re[k] *= gain
+        b.im[k] *= gain
+        if k > 0 && k < n / 2 {
+            b.re[n - k] = b.re[k]
+            b.im[n - k] = -b.im[k]
+        }
+    }
+    true
+}
+
+/// How well two signals fit at a shift that need not be whole, from their cross-spectrum up to the highest frequency.
+priv fn fit_at(re: [f32], im: [f32], shift: f64) -> f64 {
+    let turn = std.f64.TAU * shift / (2 * (re.len() - 1)).to_f64()
+    let (cr, ci) = (std.f64.cos(turn), std.f64.sin(turn))
+    let (wr, wi, sum) = (1.0f64, 0.0f64, 0.0f64)
+    for k in 0..re.len() {
+        sum += re[k].to_f64() * wr - im[k].to_f64() * wi
+        let next = wr * cr - wi * ci
+        wi = wr * ci + wi * cr
+        wr = next
+    }
+    sum
+}
+
+/// The highest point near the whole number `at`, for a fit that is positive there.
+priv fn summit(re: [f32], im: [f32], at: f64, low: f64, high: f64) -> f64 {
+    let (lo, hi) = (std.f64.max(low, at - 1.0), std.f64.min(high, at + 1.0))
+    for _ in 0..22 {
+        let third = (hi - lo) / 3.0
+        if fit_at(re, im, lo + third) < fit_at(re, im, hi - third) { lo += third } else { hi -= third }
+    }
+    0.5 * (lo + hi)
+}
