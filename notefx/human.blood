@@ -1,0 +1,123 @@
+/// Human touch: spreads the notes of a chord like a strum, and gives every note small differences in time, strength and
+/// length. A note can only come later, because a key played by hand cannot be known before it is pressed.
+///
+/// What chance decides depends on the note's place in the song and its key, so a note differs in the same way each time.
+namespace notefx
+
+/// Keys pressed within this many milliseconds of the first belong to its chord.
+priv const CHORD_MS: f64 = 30.0
+/// By hand the notes of a chord come one by one, so nobody knows how many there will be. The strum is as fast as one of four.
+priv const HAND_STEPS: f64 = 3.0
+/// The most that chance makes a note longer, in beats.
+priv const LONGER: f64 = 1.0
+/// Hits on a key further apart than this many beats begin with the right hand again.
+priv const HAND_REST: f64 = 1.0
+/// Places in the song that chance tells apart, for each beat.
+priv const PLACES: f64 = 960.0
+
+// What Human touch remembers of the notes before.
+priv struct Touch {
+    /// The clock at the first key of the present chord. NaN without one.
+    chord: f64 = std.f64.NAN
+    /// How many notes it has, whether several came at once, and the latest start of them.
+    size: u64 = 0
+    spread: bool = false
+    last: f64 = 0.0
+    /// When each key was hit last, and whether by the left hand.
+    hit: [f64; 128] = [-1.0e18; 128]
+    left: [bool; 128] = [false; 128]
+}
+
+// How far into a strum the note lies that has the part `x` of the chord before it.
+priv fn strum_place(x: f64, faster: f64) -> f64 { 1.0 - std.f64.pow(1.0 - x, 1.0 + 2.0 * faster) }
+
+// Handles all keys of one frame, from `next` on, and returns the first event after them. Together they are a chord.
+fn Effect.touch_keys(mut e: Effect, input: [Event], next: u64) -> u64 {
+    let frame = input[next].frame
+    // The strength of each new key, below 0 for none.
+    let new = [-1.0f64; 128]
+    let count: u64 = 0
+    let i = next
+    while i < input.len && input[i].frame == frame {
+        let x = input[i]
+        let p = x.pitch.to_u64()
+        e.release(x.pitch, frame)
+        if new[p] >= 0.0 { count -= 1 }
+        new[p] = if x.on { x.velocity } else { -1.0 }
+        if x.on { count += 1 }
+        i += 1
+    }
+    if count == 0 { return i }
+    let now = e.clock + frame.to_f64() * e.speed
+    e.refresh(now)
+    let begins = !(now - e.touch.chord < CHORD_MS * e.ms)
+    if begins {
+        // Notes of the chord before that still wait come now, so that chords never cross.
+        for k in 0..VOICES { if e.voices[k].used && !e.voices[k].sounding { e.voices[k].start = now; e.start_voice(k, frame) } }
+        e.touch.chord = now
+        e.touch.size = 0
+        e.touch.spread = count > 1
+        e.touch.last = now
+        e.turn += 1
+    }
+    let stroke = e.value(catalog.HUMAN_STROKE)
+    let down = stroke == 1.0 || (stroke == 2.0 && e.turn % 2 == 0)
+    for k in 0..KEYS {
+        let p = if down { KEYS - 1 - k } else { k }
+        if new[p] < 0.0 { continue }
+        let place = if begins && count > 1 { e.touch.size.to_f64() / (count - 1).to_f64() }
+            else if e.touch.spread { 1.0 } else { std.f64.min(1.0, e.touch.size.to_f64() / HAND_STEPS) }
+        e.touch.size += 1
+        e.touch_note(p.to_u32(), new[p], now, place, begins && count > 1, frame)
+    }
+    i
+}
+
+// The first, second or third of the chances in a random word, from 0 to 1.
+priv fn share(word: u64, i: u64) -> f64 { (((word >> (20 * i)) & 0xfffff) % 10_001).to_f64() / 10_000.0 }
+
+// Starts one note, `place` of the way through its strum.
+fn Effect.touch_note(mut e: Effect, pitch: u32, key_strength: f64, now: f64, place: f64, together: bool, frame: u64) {
+    let p = pitch.to_u64()
+    let strength = key_strength
+    let seed = e.value(catalog.HUMAN_SEED)
+    // A song that stands still has only one place, so there the notes are counted.
+    let at = if e.still { e.count } else { (std.f64.round((now + e.origin) * PLACES) + 1.0e13).to_u64() }
+    e.count += 1
+    let word = draw(seed, at.wrapping_mul(KEYS).wrapping_add(p))
+    let strum = e.value(catalog.HUMAN_STRUM)
+    let start = e.touch.chord + strum * e.ms * strum_place(place, e.value(catalog.HUMAN_FASTER) / 100.0) + share(word, 0) * e.value(catalog.HUMAN_LATE) * e.ms
+    // Within a strum, and among keys that came one by one, chance changes no order.
+    if strum > 0.0 || !together { start = std.f64.max(start, e.touch.last) }
+    start = std.f64.max(start, now)
+    e.touch.last = std.f64.max(e.touch.last, start)
+
+    if together {
+        let grow = e.value(catalog.HUMAN_GROW) / 100.0
+        strength *= if grow > 0.0 { 1.0 - grow * (1.0 - place) } else { 1.0 + grow * place }
+    }
+    e.touch.left[p] = now - e.touch.hit[p] <= HAND_REST && !e.touch.left[p]
+    e.touch.hit[p] = now
+    if e.touch.left[p] { strength *= 1.0 - e.value(catalog.HUMAN_LEFT) / 200.0 }
+    strength *= 1.0 + (2.0 * share(word, 1) - 1.0) * e.value(catalog.HUMAN_STRENGTH) / 100.0
+    let velocity = std.f64.clamp(strength, SOFTEST, 1.0)
+
+    // The hit before on this key ends at the latest where this one begins.
+    for v in mut e.voices { if v.used && v.pitch == pitch { v.end = std.f64.min(v.end, start) } }
+    let bend = (2.0 * share(word, 2) - 1.0) * e.value(catalog.HUMAN_LENGTH) / 100.0
+    e.add(Voice { key: pitch, pitch, velocity, start, lag: start - now, bend }, frame)
+}
+
+// Ends the notes of a key that went up, as much later as they began, and by chance a little longer or shorter.
+fn Effect.touch_end(mut e: Effect, pitch: u32, frame: u64) {
+    let time = e.clock + frame.to_f64() * e.speed
+    for i in 0..VOICES {
+        let v = e.voices[i]
+        if !v.used || v.key != pitch { continue }
+        let long = time - (v.start - v.lag)
+        // The end cannot lie in the past.
+        let end = std.f64.max(time, time + v.lag + std.f64.min(LONGER, long * v.bend))
+        e.voices[i].key = NO_KEY
+        e.voices[i].end = std.f64.min(v.end, end)
+    }
+}
