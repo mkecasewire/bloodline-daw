@@ -1,0 +1,385 @@
+/// The characters, and the path of the sound through one of them.
+namespace amp
+
+/// One amplifying stage: filters, gain and a bend.
+@derive(Copy)
+priv struct Stage {
+    /// Lows below this do not reach the bend, so that they do not turn to mud.
+    low: f64 = 0.0
+    /// Gain in dB with the gain control at 0 % and at 100 %.
+    least: f64 = 0.0
+    most: f64 = 0.0
+    /// Highs above this are softened after the bend.
+    high: f64 = 0.0
+    /// Distance from the middle of the curve: it makes the two halves of the wave bend differently.
+    bias: f32 = 0.0
+}
+
+/// What makes a character.
+priv struct Character {
+    /// How many of the stages are used.
+    count: u64
+    stages: [Stage; 4]
+    /// The last stage bends harder than the others.
+    hard: bool
+    parts: Parts
+    /// Gain in dB from the tone controls into the output stage.
+    drive: f64
+    /// Highs above this are lost in the output stage.
+    high: f64
+    /// Evens out the loudness with the gain control at 0, 25, 50, 75 and 100 %, in dB.
+    level: [f64; 5]
+}
+
+priv const SCOOPED: Parts = Parts { r1: 250.0e3, r2: 1.0e6, r3: 25.0e3, r4: 56.0e3, c1: 250.0e-12, c2: 20.0e-9, c3: 20.0e-9 }
+priv const FORWARD: Parts = Parts { r1: 220.0e3, r2: 1.0e6, r3: 25.0e3, r4: 33.0e3, c1: 470.0e-12, c2: 22.0e-9, c3: 22.0e-9 }
+priv const DEEP: Parts = Parts { r1: 250.0e3, r2: 1.0e6, r3: 50.0e3, r4: 47.0e3, c1: 330.0e-12, c2: 47.0e-9, c3: 33.0e-9 }
+
+priv fn character(which: u32) -> Character {
+    match which {
+        catalog.AMP_CLEAN => Character {
+            count: 2
+            stages: [
+                Stage { low: 40.0, least: -8.0, most: 10.0, high: 14_000.0, bias: 0.1 }
+                Stage { low: 30.0, least: -4.0, most: 8.0, high: 12_000.0, bias: -0.1 }
+                Stage {}
+                Stage {}
+            ]
+            hard: false, parts: SCOOPED, drive: 6.0, high: 12_000.0
+            level: [19.4, 11.9, 4.6, -2.2, -7.9]
+        }
+        catalog.AMP_WARM => Character {
+            count: 2
+            stages: [
+                Stage { low: 50.0, least: 4.0, most: 20.0, high: 9000.0, bias: 0.3 }
+                Stage { low: 60.0, least: 0.0, most: 14.0, high: 8000.0, bias: -0.35 }
+                Stage {}
+                Stage {}
+            ]
+            hard: false, parts: SCOOPED, drive: 12.0, high: 9000.0
+            level: [0.7, -6.0, -11.4, -15.1, -17.1]
+        }
+        catalog.AMP_CRUNCH => Character {
+            count: 3
+            stages: [
+                Stage { low: 90.0, least: 6.0, most: 20.0, high: 9000.0, bias: 0.2 }
+                Stage { low: 150.0, least: 4.0, most: 17.0, high: 7000.0, bias: -0.3 }
+                Stage { low: 70.0, least: 0.0, most: 10.0, high: 8000.0, bias: 0.15 }
+                Stage {}
+            ]
+            hard: false, parts: FORWARD, drive: 12.0, high: 9500.0
+            level: [-6.8, -13.1, -16.8, -18.5, -19.1]
+        }
+        catalog.AMP_HIGH_GAIN => Character {
+            count: 4
+            stages: [
+                Stage { low: 90.0, least: 10.0, most: 20.0, high: 9000.0, bias: 0.15 }
+                Stage { low: 170.0, least: 8.0, most: 18.0, high: 6000.0, bias: -0.25 }
+                Stage { low: 110.0, least: 8.0, most: 18.0, high: 6000.0, bias: 0.2 }
+                Stage { low: 60.0, least: 4.0, most: 12.0, high: 8000.0, bias: -0.15 }
+            ]
+            hard: true, parts: FORWARD, drive: 10.0, high: 9000.0
+            level: [-16.1, -18.0, -18.6, -18.8, -18.9]
+        }
+        _ => Character {
+            count: 2
+            stages: [
+                Stage { low: 18.0, least: -4.0, most: 17.0, high: 8000.0, bias: 0.25 }
+                Stage { low: 22.0, least: -4.0, most: 10.0, high: 6000.0, bias: -0.2 }
+                Stage {}
+                Stage {}
+            ]
+            hard: false, parts: DEEP, drive: 9.0, high: 7000.0
+            level: [9.9, 1.3, -6.5, -12.6, -16.3]
+        }
+    }
+}
+
+/// Everything that moves with the settings, as numbers that can be moved on straight lines.
+@derive(Copy)
+priv struct Live {
+    input: f64 = 0.0
+    gains: [f64; 4] = [0.0; 4]
+    level: f64 = 0.0
+    sag: f64 = 0.0
+    tone: [f64; 7] = [0.0; 7]
+    filters: [[f64; 6]; 5] = [[0.0; 6]; 5]
+}
+
+/// Goes this share of the way that is left.
+@inline
+priv fn Live.approach(mut x: Live, goal: Live, share: f64) {
+    x.input += (goal.input - x.input) * share
+    x.level += (goal.level - x.level) * share
+    x.sag += (goal.sag - x.sag) * share
+    for i in 0..4u64 { x.gains[i] += (goal.gains[i] - x.gains[i]) * share }
+    for i in 0..7u64 { x.tone[i] += (goal.tone[i] - x.tone[i]) * share }
+    for i in 0..SECTIONS { for k in 0..6u64 { x.filters[i][k] += (goal.filters[i][k] - x.filters[i][k]) * share } }
+}
+
+/// What the filters of both channels remember.
+priv struct Memory {
+    up: [Halfband; 3]
+    down: [Halfband; 3]
+    low: [simd<f32, 4>; 4]
+    high: [simd<f32, 4>; 4]
+    tone: [simd<f64, 2>; 3]
+    out: simd<f32, 4>
+    rest: simd<f32, 4>
+}
+
+priv fn new_memory() -> Memory {
+    let zero = std.simd.f32x4.splat(0.0)
+    Memory {
+        up: [new_halfband(); 3]
+        down: [new_halfband(); 3]
+        low: [zero; 4]
+        high: [zero; 4]
+        tone: [std.simd.f64x2.splat(0.0); 3]
+        out: zero
+        rest: zero
+    }
+}
+
+priv fn Memory.settle(mut s: Memory) {
+    for h in mut s.up { settle_halfband(mut h) }
+    for h in mut s.down { settle_halfband(mut h) }
+    for x in mut s.low { x = settled4(x) }
+    for x in mut s.high { x = settled4(x) }
+    // These three nearly cancel each other, so that clearing one alone would start the slowest part of the filter again.
+    let size = std.simd.f64x2.abs(s.tone[0]) + std.simd.f64x2.abs(s.tone[1]) + std.simd.f64x2.abs(s.tone[2])
+    let zero = std.simd.f64x2.splat(0.0)
+    let gone = size < std.simd.f64x2.splat(1.0e-18)
+    for x in mut s.tone { x = std.simd.f64x2.select(gone, zero, x) }
+    s.out = settled4(s.out)
+    s.rest = settled4(s.rest)
+}
+
+/// The fixed numbers of a character at a rate.
+@derive(Copy)
+priv struct Path {
+    count: u64 = 0
+    /// One-pole coefficients.
+    low: [f32; 4] = [0.0; 4]
+    high: [f32; 4] = [0.0; 4]
+    bias: [f32; 4] = [0.0; 4]
+    hard: bool = false
+    out: f32 = 0.0
+    /// Removes what the uneven bends leave at 0 Hz.
+    rest: f32 = 0.0
+}
+
+/// A complete amplifier for two channels.
+priv struct Voice {
+    rate: f64
+    over: u64
+    kind: u32
+    cabinet: u32
+    path: Path
+    live: Live
+    goal: Live
+    /// Frames left on the way from `live` to `goal`.
+    left: u64
+    memory: Memory
+    cone: Cone
+    echoes: Echoes
+    pos: u64
+    /// How much the output stage has been giving lately, 0 to 1. It rises in 20 ms and falls in 150 ms.
+    load: f32
+    rise: f32
+    fall: f32
+}
+
+/// Share of the level that is lost under full load with the sag control at 100 %: 3.1 dB.
+priv const DEEPEST_SAG: f32 = 0.3
+
+priv fn new_voice(rate: f64) -> Voice {
+    let live = Live {}
+    Voice {
+        rate
+        over: oversampling(rate)
+        kind: 0
+        cabinet: 0
+        path: Path {}
+        live
+        goal: live
+        left: 0
+        memory: new_memory()
+        cone: new_cone(rate)
+        echoes: Echoes {}
+        pos: 0
+        load: 0.0
+        rise: (1.0 - std.f64.exp(-1.0 / (0.02 * rate))).to_f32()
+        fall: (1.0 - std.f64.exp(-1.0 / (0.15 * rate))).to_f32()
+    }
+}
+
+/// Starts from silence with these choices. `load` carries the state of the supply over from another voice.
+priv fn voice_start(mut v: Voice, kind: u32, cabinet: u32, now: [f64; 12], load: f32) {
+    v.kind = kind
+    v.cabinet = cabinet
+    v.path = path(kind, v.rate, v.rate * v.over.to_f64())
+    v.memory = new_memory()
+    cone_clear(mut v.cone)
+    if cabinet != NO_CABINET { v.echoes = echoes(cabinet, v.rate) }
+    v.pos = 0
+    v.load = load
+    v.goal = v.settings(now)
+    v.live = v.goal
+    v.left = 0
+}
+
+priv fn voice_plays(v: Voice, kind: u32, cabinet: u32) -> bool { v.kind == kind && v.cabinet == cabinet }
+
+/// Called once per tick: heads for new settings, and clears what has died away.
+priv fn voice_retune(mut v: Voice, now: [f64; 12], moving: bool) {
+    if moving {
+        v.goal = v.settings(now)
+        v.left = TICK
+    }
+    v.memory.settle()
+    if v.cabinet != NO_CABINET { cone_settle(mut v.cone) }
+    v.load = settled(v.load)
+}
+
+@inline
+priv fn voice_input_gain(v: Voice) -> f32 { v.live.input.to_f32() }
+
+/// Share of the way that a one-pole filter goes in a step (trapezoidal rule).
+priv fn pole(hz: f64, rate: f64) -> f32 {
+    let g = std.f64.tan(PI * std.num.min(hz, 0.45 * rate) / rate)
+    (g / (1.0 + g)).to_f32()
+}
+
+priv fn path(kind: u32, rate: f64, fast: f64) -> Path {
+    let c = character(kind)
+    let p = Path { count: c.count, hard: c.hard, out: pole(c.high, fast), rest: pole(12.0, rate) }
+    for i in 0..p.count {
+        p.low[i] = pole(c.stages[i].low, fast)
+        p.high[i] = pole(c.stages[i].high, fast)
+        p.bias[i] = c.stages[i].bias
+    }
+    p
+}
+
+priv fn Voice.settings(v: Voice, now: [f64; 12]) -> Live {
+    let c = character(v.kind)
+    let gain = now[GAIN] / 100.0
+    let x = Live { input: db_to_gain(now[INPUT]), sag: now[SAG] / 100.0 }
+    for i in 0..c.count {
+        let s = c.stages[i]
+        x.gains[i] = db_to_gain(s.least + (s.most - s.least) * gain)
+    }
+    let at = std.num.min(3, (gain * 4.0).to_u64())
+    let level = c.level[at] + (c.level[at + 1] - c.level[at]) * (gain * 4.0 - at.to_f64())
+    x.tone = digital(tone_circuit(c.parts, bass_track(now[BASS] / 100.0), now[MIDDLE] / 100.0, now[TREBLE] / 100.0), v.rate * v.over.to_f64())
+    // The tone filter carries the gain that follows it.
+    let drive = db_to_gain(c.drive)
+    for i in 0..4u64 { x.tone[i] *= drive }
+    if v.cabinet != NO_CABINET {
+        x.filters = cabinet_filters(v.cabinet, now[MICROPHONE] / 100.0, v.rate)
+        // The edge of the speaker is quieter by about this much.
+        level += cabinet_size(v.cabinet).level + 3.5 * now[MICROPHONE] / 100.0
+    }
+    x.level = db_to_gain(now[OUTPUT] + level)
+    x
+}
+
+/// A curve that starts straight and reaches 1 only far out.
+@inline
+priv fn soft(x: simd<f32, 4>) -> simd<f32, 4> { x / std.simd.f32x4.sqrt(std.simd.f32x4.splat(1.0) + x * x) }
+
+/// The same with a sharper knee.
+@inline
+priv fn firm(x: simd<f32, 4>) -> simd<f32, 4> {
+    let square = x * x
+    x / std.simd.f32x4.sqrt(std.simd.f32x4.sqrt(std.simd.f32x4.splat(1.0) + square * square))
+}
+
+/// Both channels through the stages, the tone controls and the output stage, and how hard the busier one worked.
+@inline
+priv fn Memory.step(mut s: Memory, p: Path, live: Live, over: u64, input: simd<f32, 4>) -> (simd<f32, 4>, f32) {
+    let xs: [simd<f32, 4>; 8] = [input; 8]
+    xs[0] = steep(EVEN, mut s.up[0].a, input)
+    xs[1] = steep(ODD, mut s.up[0].b, input)
+    let size: u64 = 2
+    let step: u64 = 1
+    while size < over {
+        let from = xs
+        for i in 0..size {
+            xs[2 * i] = wide(EVEN_WIDE, mut s.up[step].a, from[i])
+            xs[2 * i + 1] = wide(ODD_WIDE, mut s.up[step].b, from[i])
+        }
+        size *= 2
+        step += 1
+    }
+    for k in 0..p.count {
+        let gain = std.simd.f32x4.splat(live.gains[k].to_f32())
+        let bias = std.simd.f32x4.splat(p.bias[k])
+        let low_share = std.simd.f32x4.splat(p.low[k])
+        let high_share = std.simd.f32x4.splat(p.high[k])
+        let hard = p.hard && k + 1 == p.count
+        let middle = if hard { firm(bias) } else { soft(bias) }
+        let low = s.low[k]
+        let high = s.high[k]
+        for i in 0..over {
+            let v = (xs[i] - low) * low_share
+            let under = low + v
+            low = under + v
+            let driven = (xs[i] - under) * gain + bias
+            let bent = (if hard { firm(driven) } else { soft(driven) }) - middle
+            let w = (bent - high) * high_share
+            let y = high + w
+            high = y + w
+            xs[i] = y
+        }
+        s.low[k] = low
+        s.high[k] = high
+    }
+    let tone: [simd<f64, 2>; 7] = [std.simd.f64x2.splat(0.0); 7]
+    for i in 0..7u64 { tone[i] = std.simd.f64x2.splat(live.tone[i]) }
+    let work = std.simd.f32x4.splat(0.0)
+    let out_share = std.simd.f32x4.splat(p.out)
+    for i in 0..over {
+        let x = std.simd.f64x2.from_array([std.simd.f32x4.lane(xs[i], 0).to_f64(), std.simd.f32x4.lane(xs[i], 1).to_f64()])
+        let t = tone_step(tone, mut s.tone, x)
+        let bent = soft(pair(std.simd.f64x2.lane(t, 0).to_f32(), std.simd.f64x2.lane(t, 1).to_f32()))
+        work = work + std.simd.f32x4.abs(bent)
+        let w = (bent - s.out) * out_share
+        let y = s.out + w
+        s.out = y + w
+        xs[i] = y
+    }
+    while size > 2 {
+        size /= 2
+        step -= 1
+        for i in 0..size { xs[i] = halve_wide(mut s.down[step], xs[2 * i], xs[2 * i + 1]) }
+    }
+    let y = halve_steep(mut s.down[0], xs[0], xs[1])
+    let v = (y - s.rest) * std.simd.f32x4.splat(p.rest)
+    let under = s.rest + v
+    s.rest = under + v
+    (y - under, std.simd.f32x4.reduce_max(work) / over.to_f32())
+}
+
+@inline
+priv fn pair(left: f32, right: f32) -> simd<f32, 4> { std.simd.f32x4.from_array([left, right, 0.0, 0.0]) }
+
+/// One frame. The two channels load the same supply.
+@inline
+priv fn voice_frame(mut v: Voice, left: f32, right: f32) -> (f32, f32) {
+    if v.left > 0 {
+        if v.left == 1 { v.live = v.goal } else { v.live.approach(v.goal, 1.0 / v.left.to_f64()) }
+        v.left -= 1
+    }
+    let supply = 1.0 - DEEPEST_SAG * v.live.sag.to_f32() * v.load
+    let (out, work) = v.memory.step(v.path, v.live, v.over, pair(left, right))
+    v.load += (work - v.load) * (if work > v.load { v.rise } else { v.fall })
+    let level = supply * v.live.level.to_f32()
+    let l = std.simd.f32x4.lane(out, 0) * level
+    let r = std.simd.f32x4.lane(out, 1) * level
+    if v.cabinet == NO_CABINET { return (l, r) }
+    let heard = cone_step(mut v.cone, v.live.filters, v.echoes, v.pos, l, r)
+    v.pos = if v.pos + 1 == v.cone.left.len() { 0 } else { v.pos + 1 }
+    heard
+}

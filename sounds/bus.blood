@@ -15,6 +15,8 @@ struct Bus {
     data: Vec<f32>
     frames: u64
     wrap: bool
+    /// Semitones every note is moved by.
+    shift: f32 = 0.0
 }
 
 fn Bus.new(frames: u64, wrap: bool) -> Bus { Bus { data: Vec.filled(frames * 2, 0.0), frames, wrap } }

@@ -1,4 +1,5 @@
 /// Every colour and size of the interface. The design is docs/design/a-neutral-workbench.png.
+/// The app draws in the light colours below; app/themes.blood says what each becomes in the other themes.
 namespace app;
 
 // Rows, top to bottom. The lanes take what is left.
@@ -9,16 +10,22 @@ pub const MAIN_H: f64 = 44.0
 pub const DETAIL_H: f64 = 156.0
 pub const STATUS_H: f64 = 22.0
 /// Lowest window that still has room for the clip detail.
-pub const DETAIL_MIN_H: f64 = 760.0
+pub const DETAIL_MIN_H: f64 = 600.0
+/// In a window lower than this the notes and the effects take less.
+pub const LOW_H: f64 = 760.0
 // Columns. The timeline takes what is left.
 pub const FILES_W: f64 = 208.0
 pub const HEADS_W: f64 = 248.0
-pub const DETAIL_FIELDS_W: f64 = 232.0
+pub const DETAIL_FIELDS_W: f64 = 341.0
 
+/// A track's row, unless its height was changed. The last pixel is the line under it.
 pub const ROW_H: f64 = 66.0
+/// A folded row, as high as the name and its buttons.
+pub const FOLD_H: f64 = 27.0
+/// Lowest row that is not folded.
+pub const OPEN_H: f64 = 40.0
+pub const MAX_ROW_H: f64 = 4.0 * ROW_H
 pub const ADD_H: f64 = 52.0
-/// A clip leaves one pixel for the line under its row.
-pub const CLIP_H: f64 = 65.0
 pub const CLIP_HEAD_H: f64 = 15.0
 pub const LOOP_H: f64 = 14.0
 pub const HANDLE: f64 = 6.0
@@ -56,6 +63,27 @@ pub const FACE_DIGITS: u8 = ui.FACE_TABULAR_MONO
 /// How strongly the block over a time range covers what is under it.
 pub const RANGE_ALPHA: f32 = 0.35
 pub const OUTLINE: u32 = 0x111111
+/// Red lines and marks without text on them: the playhead, the record mark, a level that is too high.
+pub const SIGNAL: u32 = 0xA4152A
+/// The loop in the ruler while it is off. Its label is white.
+pub const LOOP_OFF: u32 = 0x6C6E70
+/// The chosen file in the list.
+pub const CHOSEN: u32 = 0x3A3B3D
+/// The keys of a piano.
+pub const IVORY: u32 = 0xFEFEFE
+pub const EBONY: u32 = 0x2C2C2D
+/// Marks and icons on a strong colour. Text there is `WHITE`, which behind text is paper and turns dark.
+pub const CHALK: u32 = 0xFDFDFD
+/// The body of a clip that is being recorded.
+pub const TAKE: u32 = 0xEDD0D4
+// The note editor and the automation lanes.
+pub const PAPER: u32 = 0xE9EAEB
+pub const PAPER_DARK: u32 = 0xC6C7C8
+pub const PAPER_SCALE: u32 = 0xE3E7EF
+pub const LINE_STEP: u32 = 0xD0D2D5
+pub const LINE_BEAT: u32 = 0xAFB1B4
+pub const LINE_LANE: u32 = 0xD6D8D9
+pub const LINE_BAR: u32 = 0xA9ABAD
 pub const TROUGH: u32 = 0xE4E5E6
 pub const FILL: u32 = 0x55585B
 pub const METER: u32 = 0x3B3D3F
@@ -64,7 +92,7 @@ pub const METER_PEAK: u32 = 0xF2F2F2
 
 /// Track colours, by palette index.
 pub const TRACK_COLOURS: [u32; 12] = [
-    0xE0785C, 0xDD9F48, 0xC6B63F, 0x82B35C, 0x4FAE95, 0x62A5CF, 0xA08BDD, 0xD285B4,
+    0xE0785C, 0xD69947, 0xC6B63F, 0x82B35C, 0x4FAE95, 0x6097C0, 0xA08BDD, 0xD285B4,
     0xB98A6A, 0x9A9FA6, 0x5F8FD9, 0xC76B8A,
 ]
 
@@ -73,6 +101,30 @@ pub fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
 
 /// A track's colour.
 pub fn track_colour(ix: u32) -> ui.Color { rgb(TRACK_COLOURS[(ix % 12).to_u64()]) }
+
+/// A track's colour behind a value of the note editor, the song map or the clip detail.
+pub struct TrackInks {
+    /// A muted note.
+    pub pale: ui.Color
+    /// A column of the velocities.
+    pub column: ui.Color
+    /// A clip in the song map.
+    pub map: ui.Color
+    /// Lines of the bars and beats in the clip detail.
+    pub bar: ui.Color
+    pub beat: ui.Color
+}
+
+/// Those colours for a track colour.
+pub fn TrackInks.of(hue: ui.Color) -> TrackInks {
+    TrackInks {
+        pale: ui.Color.mix_srgb(hue, rgb(PAPER), 0.7)
+        column: ui.Color.mix_srgb(hue, rgb(0), 0.3)
+        map: ui.Color.mix_srgb(hue, rgb(0), 0.5)
+        bar: ui.Color.mix_srgb(hue, rgb(LANE), 0.2)
+        beat: ui.Color.mix_srgb(hue, rgb(WHITE), 0.42)
+    }
+}
 
 /// The waveform of the clip detail: a dark, strong shade of the track's colour.
 pub fn detail_ink(hue: ui.Color) -> ui.Color {

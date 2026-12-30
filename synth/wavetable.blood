@@ -1,0 +1,338 @@
+/// A 16-voice synth with two scanning oscillators, a sine sub and six modulation routes.
+namespace synth
+
+// A cycle is stored as the amplitudes of its first sixteen sine harmonics. Matching
+// their phase makes it possible to move between cycles without cancelling the pitch.
+priv const PARTIALS: u64 = 16
+priv const RECORDED: u64 = 20
+
+priv struct WaveBank {
+    cycles: [[[f32; 16]; 4]; 21]
+}
+
+// The bright end of each table. n is the harmonic number starting at one.
+priv fn spectrum(table: u64, n: u64) -> f64 {
+    if n == 1 { return 1.0 }
+    let h = n.to_f64()
+    match table {
+        0 => 1.0 / h // Saw
+        1 => if n % 2 == 1 { 1.0 / h } else { 0.0 } // Square
+        2 => if n % 4 == 1 { 1.0 / (h * h) } else if n % 4 == 3 { -1.0 / (h * h) } else { 0.0 } // Triangle
+        3 => if n == 2 || n == 4 || n == 8 || n == 16 { 1.4 / h } else { 0.0 } // Octaves
+        4 => if n % 3 == 0 { 2.0 / h } else { 0.0 } // Fifths
+        5 => if n % 2 == 1 { 2.0 / h } else { -0.4 / h } // Reed
+        6 => 0.85 / (1.0 + (h - 4.0) * (h - 4.0)) + 0.5 / (1.0 + (h - 9.0) * (h - 9.0)) // Vowel
+        7 => if n == 6 || n == 13 { 0.45 } else { 0.0 } // Glass
+        8 => if n % 5 == 0 { 2.0 / h } else if n == 2 { 0.3 } else { 0.0 } // Chime
+        9 => if n % 4 == 3 { -1.6 / h } else { 0.0 } // Hollow
+        10 => 3.0 / (2.0 + h * h * 0.35) // Brass
+        11 => if n <= 4 { 2.0 / (h * h) } else { 0.0 } // Pipe
+        12 => if n % 3 == 1 { 2.5 / h } else { 0.0 } // Comb
+        13 => if n == 3 || n == 7 || n == 11 || n == 16 { -0.35 } else { 0.0 } // Bell
+        14 => std.f64.sin(h * 1.7) / h // Wire
+        15 => if n == 2 || n == 3 || n == 4 || n == 6 { 0.45 } else { 0.0 } // Organ
+        16 => 0.8 / (1.0 + (h - 5.0) * (h - 5.0)) // Nasal
+        17 => 1.0 / (h * h) // Flute
+        18 => if n % 2 == 0 { -1.5 / h } else { 0.8 / h } // Clavinet
+        _ => if n > 9 { std.f64.sin(h * 2.3) * 0.22 } else { 0.0 } // Air
+    }
+}
+
+// The sum of absolute amplitudes bounds the peak even as harmonics disappear at high pitches.
+priv fn scale_cycle(mut cycle: [f32]) {
+    let sum: f32 = 0.0
+    for x in cycle { sum += x.abs() }
+    if sum > 0.0 { for x in mut cycle { x /= sum } }
+}
+
+priv fn new_wave_bank() -> WaveBank {
+    let bank = WaveBank { cycles: [[[0.0; 16]; 4]; 21] }
+    let roll = [2.0f64, 0.5, 0.12, 0.0]
+    for table in 0..RECORDED {
+        // Open the spectrum from the bottom up. The four cycles progressively lift
+        // the roll-off, leaving the fundamental alone.
+        for h in 0..PARTIALS {
+            let a = spectrum(table, h + 1)
+            for frame in 0..4u64 {
+                bank.cycles[table][frame][h] = (a / (1.0 + h.to_f64() * roll[frame])).to_f32()
+            }
+        }
+        for cycle in mut bank.cycles[table] { scale_cycle(mut cycle) }
+    }
+    for cycle in mut bank.cycles[RECORDED] { cycle[0] = 1.0 }
+    bank
+}
+
+// Take four equally spaced complete cycles of a mono recording. Keep the magnitudes
+// and discard the DC offset and phase, so the start need not be a zero crossing.
+priv fn record_cycles(mut bank: WaveBank, recording: [f32], cycle_frames: u64) -> bool {
+    if cycle_frames < 4 || cycle_frames > 65_536 || recording.len() < cycle_frames { return false }
+    let cycles: [[f32; 16]; 4] = [[0.0; 16]; 4]
+    for frame in 0..4u64 {
+        let start = ((recording.len() / cycle_frames - 1) * frame / 3) * cycle_frames
+        // Subtract the first sample so that an exactly constant cycle stays silent.
+        // Scale in f64 before accumulating to handle even the largest finite f32.
+        let dc = recording[start].to_f64()
+        let peak: f64 = 0.0
+        for x in recording[start..start + cycle_frames] {
+            if !std.f32.is_finite(x) { return false }
+            peak = std.num.max(peak, (x.to_f64() - dc).abs())
+        }
+        if peak == 0.0 { continue }
+        for h in 0..std.num.min(PARTIALS, (cycle_frames - 1) / 2) {
+            let re = 0.0
+            let im = 0.0
+            let turn = std.f64.TAU * (h + 1).to_f64() / cycle_frames.to_f64()
+            for k in 0..cycle_frames {
+                let x = (recording[start + k].to_f64() - dc) / peak
+                re += x * std.f64.cos(turn * k.to_f64())
+                im += x * std.f64.sin(turn * k.to_f64())
+            }
+            cycles[frame][h] = (std.f64.sqrt(re * re + im * im) / cycle_frames.to_f64()).to_f32()
+        }
+        // A cycle entirely above the retained band should stay silent. Normalizing
+        // the rounding error of its projection would turn it into a loud tone.
+        if cycles[frame].any({ x => x > 1.0e-7 }) {
+            scale_cycle(mut cycles[frame])
+        } else {
+            cycles[frame] = [0.0; 16]
+        }
+    }
+    bank.cycles[RECORDED] = cycles
+    true
+}
+
+priv struct WaveOsc {
+    phase: f64 = 0.0
+    speed: f64 = 0.0
+    amp: [f32; 16] = [0.0; 16]
+    step: [f32; 16] = [0.0; 16]
+}
+
+priv fn aim_wave(mut o: WaveOsc, bank: WaveBank, table: f64, position: f64, warp: f64, speed: f64, jump: bool) {
+    let a = std.num.min(table.to_u64(), RECORDED - 1)
+    let b = std.num.min((3.0 * position).to_u64(), 2)
+    let u = (table - a.to_f64()).to_f32()
+    let v = (3.0 * position - b.to_f64()).to_f32()
+    let weights = [(1.0 - u) * (1.0 - v), (1.0 - u) * v, u * (1.0 - v), u * v]
+    let odd = (1.0 - (warp - 1.0).abs()).to_f32()
+    let octave = std.num.max(warp - 1.0, 0.0).to_f32()
+    let mix: [f32; 16] = [0.0; 16]
+    for h in 0..PARTIALS {
+        mix[h] = weights[0] * bank.cycles[a][b][h] + weights[1] * bank.cycles[a][b + 1][h]
+            + weights[2] * bank.cycles[a + 1][b][h] + weights[3] * bank.cycles[a + 1][b + 1][h]
+        // Odd warp removes even harmonics. Octave warp doubles each harmonic's
+        // frequency, retaining some of the original to anchor the pitch.
+        let even = h % 2 == 1
+        let shifted = if even { mix[h / 2] } else { 0.0 }
+        let keep = 1.0 - 0.7 * octave - if even { odd } else { 0.0 }
+        let amplitude = mix[h] * keep + 0.7 * octave * shifted
+        // Fade from 90% of Nyquist to silence before the harmonic can fold back.
+        let band = std.num.clamp((0.5 - speed * (h + 1).to_f64()) * 20.0, 0.0, 1.0).to_f32()
+        let target = amplitude * band
+        // A sudden pitch jump must not carry old harmonics past Nyquist even for a tick.
+        if jump || band == 0.0 { o.amp[h] = target }
+        o.step[h] = (target - o.amp[h]) / TICK.to_f32()
+    }
+    o.speed = speed
+}
+
+// Clenshaw's recurrence evaluates the entire sine series with one sine and cosine.
+@inline
+priv fn next_wave(mut o: WaveOsc) -> f32 {
+    let phase = o.phase.to_f32()
+    o.phase = std.f64.fract(o.phase + o.speed)
+    let twice = 2.0 * audio.fast_sin01(phase + 0.25)
+    let p: f32 = 0.0
+    let q: f32 = 0.0
+    for k in 0..PARTIALS {
+        let h = PARTIALS - 1 - k
+        let x = o.amp[h] + twice * p - q
+        o.amp[h] += o.step[h]
+        q = p
+        p = x
+    }
+    p * audio.fast_sin01(phase)
+}
+
+priv const WT_VOICES: u64 = 16
+
+/// Modulation uses the same range as the knob, in octaves for filter frequencies.
+priv fn wavetable_value(index: u32, x: f64) -> f64 {
+    if index == catalog.WT_CUTOFF || index == catalog.WT_HIGH_PASS { std.f64.log2(x) } else { x }
+}
+
+@derive(Copy)
+priv struct ControlRange {
+    low: f64 = 0.0
+    high: f64 = 0.0
+}
+
+@derive(Copy)
+priv struct WaveGain {
+    from: f32 = 0.0
+    step: f32 = 0.0
+}
+
+priv fn WaveGain.aim(mut g: WaveGain, target: f32, jump: bool) {
+    g.from = if jump { target } else { g.from + TICK.to_f32() * g.step }
+    g.step = (target - g.from) / TICK.to_f32()
+}
+
+priv fn WaveGain.is_silent(g: WaveGain) -> bool { g.from == 0.0 && g.step == 0.0 }
+
+@inline
+priv fn WaveGain.at(g: WaveGain, frame: u64) -> f32 { g.from + frame.to_f32() * g.step }
+
+/// Each extra lane fades in as unison increases. Both oscillators share the same spread.
+priv struct WaveVoice {
+    lanes: [WaveOsc; 8] = [
+        WaveOsc {}, WaveOsc {}, WaveOsc {}, WaveOsc {},
+        WaveOsc {}, WaveOsc {}, WaveOsc {}, WaveOsc {},
+    ]
+    gains: [WaveGain; 8] = [WaveGain {}; 8]
+    sub: f64 = 0.0
+    sub_step: f64 = 0.0
+    sub_gain: WaveGain = WaveGain {}
+    level: WaveGain = WaveGain {}
+    low: audio.CytomicSvf = audio.CytomicSvf {}
+    high: audio.CytomicSvf = audio.CytomicSvf {}
+    // Note owns the first envelope, so stealing also sees its current level.
+    env: [Envelope; 2] = [Envelope {}; 2]
+    phase: [f64; 3] = [0.0; 3]
+    amp: Rates = Rates { attack: 1.0, decay: 0.0, release: 0.0 }
+    sustain: f64 = 0.0
+    frame: u64 = 0
+}
+
+priv struct Wavetable {
+    voices: Vec<WaveVoice>
+    bank: WaveBank
+    ranges: [ControlRange; 37] = [ControlRange {}; 37]
+    rate: f64
+}
+
+priv fn new_wavetable(rate: f64, mut values: Values) -> Wavetable {
+    let w = Wavetable { voices: Vec.filled(WT_VOICES * 2, WaveVoice {}), bank: new_wave_bank(), rate }
+    for k in 0..catalog.WT_SOURCE {
+        if catalog.param(WAVETABLE, k) is .Some(p) {
+            let x = wavetable_value(k, p.default)
+            values.all[k.to_u64()] = Smooth { now: x, target: x }
+            w.ranges[k.to_u64()] = ControlRange { low: wavetable_value(k, p.min), high: wavetable_value(k, p.max) }
+        }
+    }
+    w
+}
+
+/// Replace table 20 from a mono recording of cycles of the given length while the instrument is idle.
+pub fn Instrument.record_wavetable(mut i: Instrument, recording: [f32], cycle_frames: u64) -> bool {
+    if i.active() { return false }
+    for w in mut i.tables { return record_cycles(mut w.bank, recording, cycle_frames) }
+    false
+}
+
+priv fn wavetable_start(mut w: Wavetable, slot: u64, n: Note, values: Values) {
+    w.voices[slot] = WaveVoice {}
+    w.voices[slot].aim(w.bank, w.ranges, values, w.rate, n, true)
+}
+
+priv fn wavetable_tick(mut w: Wavetable, notes: Notes, values: Values) {
+    for i in 0..w.voices.len() {
+        if notes.slots[i].used { w.voices[i].aim(w.bank, w.ranges, values, w.rate, notes.slots[i], false) }
+    }
+}
+
+/// Read all sources before applying any connection. Feedback into a source takes effect on the next tick.
+priv fn WaveVoice.modulate(v: WaveVoice, ranges: [ControlRange], values: Values, n: Note) -> [f64; 37] {
+    let source = [
+        n.envelope.level, v.env[0].level, v.env[1].level,
+        audio.fast_sin01(v.phase[0].to_f32()).to_f64(),
+        audio.fast_sin01(v.phase[1].to_f32()).to_f64(),
+        audio.fast_sin01(v.phase[2].to_f32()).to_f64(),
+    ]
+    let p: [f64; 37] = [0.0; 37]
+    for k in 0..p.len() { p[k] = values.all[k].now }
+    for r in 0..6u64 {
+        let base = catalog.WT_SOURCE.to_u64() + 3 * r
+        let amount = values.all[base + 2].now
+        if amount == 0.0 { continue }
+        let from = values.all[base].target.to_u64()
+        let to = values.all[base + 1].target.to_u64()
+        p[to] += source[from] * amount * (ranges[to].high - ranges[to].low)
+    }
+    for k in 0..p.len() { p[k] = std.f64.clamp(p[k], ranges[k].low, ranges[k].high) }
+    p
+}
+
+priv fn WaveVoice.aim(mut v: WaveVoice, bank: WaveBank, ranges: [ControlRange], values: Values, rate: f64, n: Note, jump: bool) {
+    let p = v.modulate(ranges, values, n)
+    let hz = 440.0 * std.f64.exp2((n.pitch.to_f64() + n.bend(values) - 69.0) / 12.0)
+    let copies = p[catalog.WT_UNISON.to_u64()]
+    let mix = p[catalog.WT_MIX.to_u64()]
+    for o in 0..2u64 {
+        let base = 4 * o
+        let part = if o == 0 { 1.0 - mix } else { mix }
+        for lane in 0..4u64 {
+            let k = base + lane
+            let share = std.f64.clamp(copies - lane.to_f64(), 0.0, 1.0) / copies
+            let silent = v.gains[k].is_silent()
+            v.gains[k].aim((part * share).to_f32(), jump)
+            if v.gains[k].is_silent() { continue }
+            let offset = (lane.to_f64() - (copies - 1.0) * 0.5) * p[catalog.WT_DETUNE.to_u64()]
+            let speed = hz * std.f64.exp2((p[base + 3] + offset) / 1200.0) / rate
+            aim_wave(mut v.lanes[k], bank, p[base], p[base + 1], p[base + 2], speed, jump || silent)
+        }
+    }
+    v.sub_step = hz * 0.5 / rate
+    let sub = if v.sub_step < 0.5 { p[catalog.WT_SUB.to_u64()] } else { 0.0 }
+    v.sub_gain.aim(sub.to_f32(), jump)
+    let gain = n.target_gain(p[catalog.WT_VELOCITY.to_u64()], p[catalog.WT_LEVEL.to_u64()])
+    v.level.aim(gain.to_f32(), jump)
+    let low = std.f64.exp2(p[catalog.WT_CUTOFF.to_u64()]).to_f32()
+    let high = std.f64.exp2(p[catalog.WT_HIGH_PASS.to_u64()]).to_f32()
+    v.low.set_params_at_sr(low, (0.707 + 3.0 * p[catalog.WT_RESONANCE.to_u64()]).to_f32(), rate.to_f32())
+    v.high.set_params_at_sr(high, (0.707 + 3.0 * p[catalog.WT_HIGH_RESONANCE.to_u64()]).to_f32(), rate.to_f32())
+    let amp = catalog.WT_ATTACK.to_u64()
+    v.amp = Rates.new(p[amp], p[amp + 1], p[amp + 3], rate)
+    v.sustain = p[amp + 2]
+    let elapsed = v.frame.to_f64() / rate
+    if !jump && v.frame > 0 {
+        for e in 0..2u64 {
+            let a = catalog.WT_ATTACK_2.to_u64() + 4 * e
+            if !n.held { v.env[e].release() }
+            let _ = v.env[e].step(Rates.new(p[a], p[a + 1], p[a + 3], 1.0 / elapsed), p[a + 2])
+        }
+        for l in 0..3u64 {
+            let a = catalog.WT_RATE.to_u64() + 2 * l
+            let sync = std.f64.round(p[a + 1])
+            let speed = if sync == 0.0 { p[a] } else { p[catalog.WT_BPM.to_u64()] / 60.0 * std.f64.exp2(4.0 - sync) }
+            v.phase[l] = std.f64.fract(v.phase[l] + elapsed * speed)
+        }
+    }
+    v.frame = 0
+}
+
+priv fn wavetable_render(mut w: Wavetable, mut notes: Notes, mut left: [f32], mut right: [f32]) {
+    for i in 0..w.voices.len() {
+        if !notes.slots[i].used { continue }
+        w.voices[i].add(mut notes.slots[i], notes.fade_step, mut left, mut right)
+    }
+}
+
+priv fn WaveVoice.add(mut v: WaveVoice, mut n: Note, fade: f64, mut left: [f32], mut right: [f32]) {
+    let bus: [f32; 8] = [0.0; 8]
+    for k in 0..v.lanes.len() {
+        if v.gains[k].is_silent() { continue }
+        for j in 0..left.len() { bus[j] += next_wave(mut v.lanes[k]) * v.gains[k].at(v.frame + j) }
+    }
+    for j in 0..left.len() {
+        let sub = audio.fast_sin01(v.sub.to_f32()) * v.sub_gain.at(v.frame)
+        v.sub = std.f64.fract(v.sub + v.sub_step)
+        let x = v.low.step(.LowPass, v.high.step(.HighPass, bus[j] + sub))
+        let out = std.f32.clamp(x, -3.0, 3.0) * v.level.at(v.frame) * n.step(v.amp, v.sustain, fade).to_f32()
+        left[j] += out
+        right[j] += out
+        v.frame += 1
+        if !n.used { break }
+    }
+}

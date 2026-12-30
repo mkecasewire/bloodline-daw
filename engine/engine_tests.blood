@@ -331,14 +331,14 @@ test "broken plans are refused and the old plan stays" {
         (15, 2.0, PLAN_LENGTH), (15, 1.0e18, PLAN_HEADER), (15, -1.0, PLAN_HEADER), (15, std.f64.NAN, PLAN_HEADER),
         (20, 0.5, PLAN_TRACK), (20, -1.0, PLAN_TRACK), (21, std.f64.NAN, PLAN_TRACK), (21, 1.0e9, PLAN_TRACK),
         (22, 1.01, PLAN_TRACK), (23, 0.5, PLAN_TRACK),
-        (26, 1.0, PLAN_CLIP), (26, -1.0, PLAN_CLIP), (27, 1.0e10, PLAN_CLIP), (28, -0.1, PLAN_CLIP),
+        (26, 2.0, PLAN_CLIP), (26, -1.0, PLAN_CLIP), (27, 1.0e10, PLAN_CLIP), (28, -0.1, PLAN_CLIP),
         (28, std.f64.NAN, PLAN_CLIP), (29, -0.1, PLAN_CLIP), (30, -1.0, PLAN_CLIP), (30, std.f64.INFINITY, PLAN_CLIP),
-        (31, -1.0, PLAN_CLIP), (32, -1.0, PLAN_CLIP), (33, std.f64.NAN, PLAN_CLIP),
+        (31, -1.0, PLAN_CLIP), (32, -1.0e10, PLAN_CLIP), (33, std.f64.NAN, PLAN_CLIP),
         (8, 257.0, PLAN_HEADER), (15, 10001.0, PLAN_HEADER), (13, 0.0, PLAN_HEADER),
-        (13, 0.5, PLAN_HEADER), (14, 0.0, PLAN_HEADER), (14, 2.0, PLAN_HEADER), (19, 1.0, PLAN_HEADER),
-        (9, 1.0, PLAN_DEVICE), (10, 1.0, PLAN_DEVICE), (11, 1.0, PLAN_DEVICE),
-        (12, 1.0, PLAN_ROUTING), (24, 1.0, PLAN_ROUTING), (25, 0.0, PLAN_ROUTING),
-        (16, 1.0, PLAN_NOTE), (35, 1.0, PLAN_NOTE), (34, 2.0, PLAN_CLIP),
+        (13, 0.5, PLAN_HEADER), (14, 0.0, PLAN_HEADER), (14, 2.0, PLAN_HEADER), (19, 1.0, PLAN_LENGTH),
+        (9, 1.0, PLAN_LENGTH), (10, 1.0, PLAN_DEVICE), (11, 1.0, PLAN_DEVICE),
+        (12, 1.0, PLAN_ROUTING), (24, 3.0, PLAN_ROUTING), (25, 0.0, PLAN_ROUTING),
+        (16, 1.0, PLAN_LENGTH), (35, 1.0, PLAN_NOTE), (34, 17.0, PLAN_CLIP), (34, 0.06, PLAN_CLIP), (34, 0.0, PLAN_CLIP), (34, std.f64.NAN, PLAN_CLIP),
         (17, 1.0, PLAN_AUTOMATION), (18, 1.0, PLAN_AUTOMATION),
     ]
     let e = open()
@@ -811,4 +811,27 @@ test "short plans during a crossfade follow the newest waiting material" {
     assert render_without_heap(mut e, 2) == 256
     let (l, _) = render(mut e, 10, 10)
     for x in l { assert x == 0.25 }
+}
+
+// Samples 1 and 2 hold a constant each. The first plays frames 0 to 1200, the second 800 to 2000, with fades between them.
+priv fn play(first: f32, second: f32, curve: f64, block: u64) -> Vec<f32> {
+    let e = open()
+    add_constant(mut e, 1, 4000, first)
+    add_constant(mut e, 2, 4000, second)
+    let a = [0.0f64, 1.0, 0.0, 0.0, 1200.0, 1.0, 0.0, 400.0 * curve]
+    let b = [0.0f64, 2.0, 800.0, 0.0, 1200.0, 1.0, 400.0 * curve, 0.0]
+    assert e.set_plan(plan([1.0], [a, b])) == PLAN_OK && e.play(0.0)
+    let (left, _) = render(mut e, 2000, block)
+    left
+}
+
+test "a crossfade keeps the level of equal and of different recordings, in every block size" {
+    let straight = play(0.5, 0.5, 1.0, 128)
+    for i in 700..1300 { assert near(straight[i], 0.5) }
+    let a = play(0.5, 0.0, -1.0, 128)
+    let b = play(0.0, 0.5, -1.0, 128)
+    for i in 700..1300 { assert near(a[i] * a[i] + b[i] * b[i], 0.25) }
+    assert near(a[1000], 0.5 * std.f32.sqrt(0.5)) && near(a[1000], b[1000])
+    let both = play(0.5, 0.25, -1.0, 128)
+    for block in [1u64, 64, 100, 2000] { assert play(0.5, 0.25, -1.0, block) == both }
 }

@@ -8,18 +8,20 @@ priv fn fit_fades(mut c: Clip) {
 
 // Keeps the part of a clip before `beat`. A cut edge loses its fade.
 priv fn keep_head(mut c: Clip, beat: f64, bpm: f64) {
-    c.dur = beats_to_seconds(beat - c.start, bpm)
+    c.dur = c.inside(beat, bpm)
     c.fade_out = 0.0
+    c.cross_out = 0.0
     fit_fades(mut c)
 }
 
 // Keeps the part of a clip after `beat`.
 priv fn keep_tail(mut c: Clip, beat: f64, bpm: f64) {
-    let skip = beats_to_seconds(beat - c.start, bpm)
+    let skip = c.inside(beat, bpm)
     c.start = beat
     c.offset += skip
     c.dur -= skip
     c.fade_in = 0.0
+    c.cross_in = 0.0
     fit_fades(mut c)
 }
 
@@ -33,8 +35,8 @@ priv fn place(mut p: Project, move placed: Vec<Clip>) {
         for c in mut p.clips {
             let end = c.end(bpm)
             if c.track != w.track || end <= from + TOUCH || c.start >= to - TOUCH { continue }
-            let head = beats_to_seconds(from - c.start, bpm) >= MIN_CLIP_S
-            let tail = beats_to_seconds(end - to, bpm) >= MIN_CLIP_S && to <= MAX_BEATS
+            let head = c.inside(from, bpm) >= MIN_CLIP_S
+            let tail = c.dur - c.inside(to, bpm) >= MIN_CLIP_S && to <= MAX_BEATS
             if head && tail {
                 let t = c.clone()
                 keep_tail(mut t, to, bpm)
@@ -57,10 +59,10 @@ priv fn place(mut p: Project, move placed: Vec<Clip>) {
 
 priv fn picked(p: Project, ids: [u32]) -> Vec<Clip> { [c.clone() for c in p.clips if has(ids, c.id)] }
 
-/// Places a whole sample on a track at a beat. `.None` if the track or sample is unknown, the sample is still
-/// being fed, or the beat is outside 0 to `MAX_BEATS`.
+/// Places a whole sample on a track at a beat. `.None` for a group, a return, an unknown track or sample, a sample still
+/// being fed, or a beat outside 0 to `MAX_BEATS`.
 pub fn Session.add_clip(mut s: Session, track: u32, sample: u32, start: f64) -> Option<u32> {
-    if track_index(s.p, track).is_none() || !within(start, 0.0, MAX_BEATS) { return .None }
+    if kind_of(s.p, track) != .Some(TRACK) || !within(start, 0.0, MAX_BEATS) { return .None }
     let .Some(k) = sample_index(s.samples, sample) else { return .None }
     if !s.samples[k].complete() { return .None }
     let name = s.samples[k].name.clone()
@@ -72,7 +74,8 @@ pub fn Session.add_clip(mut s: Session, track: u32, sample: u32, start: f64) -> 
 }
 
 // Shifts clips by `beats` and by `tracks` rows, keeping their relative positions: the whole group stops at beat 0
-// and at the first and last track. False when it stays where it is.
+// and at the first and last track. It changes only its time if a clip would land on a group or return.
+// False when it stays where it is.
 priv fn shift(p: Project, mut group: Vec<Clip>, beats: f64, tracks: i64) -> bool {
     let first = MAX_BEATS
     let last: f64 = 0.0
@@ -87,6 +90,9 @@ priv fn shift(p: Project, mut group: Vec<Clip>, beats: f64, tracks: i64) -> bool
     }
     let by = std.f64.clamp(beats, -first, MAX_BEATS - last)
     let rows = std.num.clamp(tracks, -top, p.tracks.len().to_i64() - 1 - bottom)
+    if group.view_of().any({ c =>
+        p.tracks[((track_index(p, c.track) ?? 0).to_i64() + rows).to_u64()].kind != TRACK
+    }) { rows = 0 }
     if by == 0.0 && rows == 0 { return false }
     for c in mut group {
         c.start = std.f64.min(c.start + by, MAX_BEATS)
@@ -97,14 +103,19 @@ priv fn shift(p: Project, mut group: Vec<Clip>, beats: f64, tracks: i64) -> bool
 }
 
 /// Moves clips by `beats` and by `tracks` rows, keeping their relative positions: the whole group stops at beat 0
-/// and at the first and last track. Unknown ids are ignored; false if none is known.
+/// and at the first and last track. If one would land on a group or return, only their time changes.
+/// Unknown ids are ignored; false if none is known.
 pub fn Session.move_clips(mut s: Session, ids: [u32], beats: f64, tracks: i64) -> bool {
     let group = picked(s.p, ids)
     if group.is_empty() || !beats.is_finite() { return false }
+    s.left_behind = false
     if !shift(s.p, mut group, beats, tracks) { return true }
+    let old = picked(s.p, ids)
+    let pairs = [(old[i].clone(), group[i].clone()) for i in 0..group.len()]
     let before = s.p.clone()
     s.p.clips.retain { c => !has(ids, c.id) }
     place(mut s.p, move group)
+    carry_along(mut s, before, pairs, true)
     finish(mut s, move before)
 }
 
@@ -113,37 +124,41 @@ pub fn Session.copy_clips(mut s: Session, ids: [u32], beats: f64, tracks: i64) -
     let group = picked(s.p, ids)
     if group.is_empty() || !beats.is_finite() || !shift(s.p, mut group, beats, tracks) { return [] }
     let before = s.p.clone()
+    let old = picked(before, ids)
     for c in mut group { c.id = new_id(mut s.p) }
     let made = [c.id for c in group]
+    let pairs = [(old[i].clone(), group[i].clone()) for i in 0..group.len()]
     place(mut s.p, move group)
+    carry_along(mut s, before, pairs, false)
     if finish(mut s, move before) { made } else { [] }
 }
 
-/// Moves a clip's left edge to a beat, limited by the source audio, beat 0 and the minimum length.
+/// Moves a clip's left edge to a beat, limited by the start of its source or of its take, beat 0 and the minimum length.
 pub fn Session.trim_start(mut s: Session, id: u32, beat: f64) -> bool {
     let .Some(i) = clip_index(s.p, id) else { return false }
     if !beat.is_finite() { return false }
     let bpm = s.p.bpm
     let c = s.p.clips[i].clone()
-    let lo = std.f64.max(0.0, c.start - seconds_to_beats(c.offset, bpm))
-    let hi = std.f64.min(MAX_BEATS, c.end(bpm) - seconds_to_beats(MIN_CLIP_S, bpm))
+    let lo = std.f64.max(0.0, c.beat_at(before_take(c) - c.offset, bpm))
+    let hi = std.f64.min(MAX_BEATS, c.beat_at(c.dur - MIN_CLIP_S, bpm))
     let at = std.f64.max(lo, std.f64.min(hi, beat))
     if at == c.start { return true }
-    let skip = beats_to_seconds(at - c.start, bpm)
+    let skip = c.inside(at, bpm)
     c.start = at
     c.offset = std.f64.max(0.0, c.offset + skip)
     c.dur = std.f64.max(MIN_CLIP_S, c.dur - skip)
     replace_clip(mut s, i, move c)
 }
 
-/// Moves a clip's right edge to a beat, limited by the source audio and the minimum length.
+/// Moves a clip's right edge to a beat, limited by the source audio, the last take in it and the minimum length. A note clip may be longer
+/// than its notes.
 pub fn Session.trim_end(mut s: Session, id: u32, beat: f64) -> bool {
     let .Some(i) = clip_index(s.p, id) else { return false }
     if !beat.is_finite() { return false }
     let c = s.p.clips[i].clone()
-    let .Some(k) = sample_index(s.samples, c.sample) else { return false }
-    let most = s.samples[k].seconds() - c.offset
-    let dur = std.f64.max(MIN_CLIP_S, std.f64.min(most, beats_to_seconds(beat - c.start, s.p.bpm)))
+    let .Some(length) = source_length(s.samples, s.lists, c.sample) else { return false }
+    let most = reach(c, length) - after_take(c) - c.offset
+    let dur = std.f64.max(MIN_CLIP_S, std.f64.min(most, c.inside(beat, s.p.bpm)))
     // Converting an unchanged edge to beats and back may be off by a rounding error.
     if std.f64.abs(dur - c.dur) < 0.000000001 { return true }
     c.dur = dur
@@ -163,9 +178,8 @@ priv fn replace_clip(mut s: Session, i: u64, move c: Clip) -> bool {
 pub fn Session.split(mut s: Session, id: u32, beat: f64) -> Option<u32> {
     let .Some(i) = clip_index(s.p, id) else { return .None }
     let bpm = s.p.bpm
-    let least = seconds_to_beats(MIN_CLIP_S, bpm)
     let c = s.p.clips[i].clone()
-    if !within(beat, c.start + least, std.f64.min(MAX_BEATS, c.end(bpm) - least)) { return .None }
+    if !within(beat, c.beat_at(MIN_CLIP_S, bpm), std.f64.min(MAX_BEATS, c.beat_at(c.dur - MIN_CLIP_S, bpm))) { return .None }
     let before = s.p.clone()
     c.id = new_id(mut s.p)
     let right = c.id
@@ -197,6 +211,7 @@ pub fn Session.duplicate_clips(mut s: Session, ids: [u32]) -> Vec<u32> {
 pub fn Session.delete_clips(mut s: Session, ids: [u32]) -> bool {
     let before = s.p.clone()
     s.p.clips.retain { c => !has(ids, c.id) }
+    if s.carries() { cut_lanes(mut s.p, picked(before, ids)) }
     s.p.clips.len() < before.clips.len() && finish(mut s, move before)
 }
 
@@ -244,13 +259,21 @@ pub fn Session.duplicate_range(mut s: Session, tracks: [u32], from: f64, to: f64
     let parts = pieces(s.p, tracks, from, to)
     if parts.is_empty() { return [] }
     let before = s.p.clone()
+    let old = parts.clone()
     for c in mut parts {
         c.id = new_id(mut s.p)
         c.start += to - from
     }
     let made = [c.id for c in parts]
+    let pairs = [(old[i].clone(), parts[i].clone()) for i in 0..parts.len()]
     place(mut s.p, move parts)
+    carry_along(mut s, before, pairs, false)
     if finish(mut s, move before) { made } else { [] }
+}
+
+// Level and fades belong to audio. A note clip has neither: its notes have velocities.
+priv fn edit_audio(mut s: Session, id: u32, f: (mut Clip) -> ()) -> bool {
+    !(s.clip(id) is .Some(c) && is_notes(s, c)) && edit_clip(mut s, id, f)
 }
 
 priv fn edit_clip(mut s: Session, id: u32, f: (mut Clip) -> ()) -> bool {
@@ -260,21 +283,140 @@ priv fn edit_clip(mut s: Session, id: u32, f: (mut Clip) -> ()) -> bool {
     finish(mut s, move before)
 }
 
-/// Sets a clip's gain, clamped to 0 to `MAX_GAIN`.
+/// Sets an audio clip's gain, clamped to 0 to `MAX_GAIN`.
 pub fn Session.set_clip_gain(mut s: Session, id: u32, gain: f64) -> bool {
-    gain.is_finite() && edit_clip(mut s, id, { mut c => c.gain = std.f64.clamp(gain, 0.0, MAX_GAIN) })
+    gain.is_finite() && edit_audio(mut s, id, { mut c => c.gain = std.f64.clamp(gain, 0.0, MAX_GAIN) })
 }
 
-/// Sets a clip's fade in, in seconds. It stops where the fade out begins.
+/// Sets an audio clip's fade in, in seconds. It stops where the fade out begins.
 pub fn Session.set_fade_in(mut s: Session, id: u32, seconds: f64) -> bool {
-    seconds.is_finite() && edit_clip(mut s, id, { mut c =>
+    seconds.is_finite() && edit_audio(mut s, id, { mut c =>
         c.fade_in = std.f64.max(0.0, std.f64.min(seconds, c.dur - c.fade_out))
     })
 }
 
-/// Sets a clip's fade out, in seconds. It stops where the fade in ends.
+/// Sets an audio clip's fade out, in seconds. It stops where the fade in ends.
 pub fn Session.set_fade_out(mut s: Session, id: u32, seconds: f64) -> bool {
-    seconds.is_finite() && edit_clip(mut s, id, { mut c =>
+    seconds.is_finite() && edit_audio(mut s, id, { mut c =>
         c.fade_out = std.f64.max(0.0, std.f64.min(seconds, c.dur - c.fade_in))
     })
+}
+
+// The tracks that can hold clips, from the top. A clipboard counts its rows in these.
+priv fn clip_rows(p: Project) -> Vec<u32> { [t.id for t in p.tracks if t.kind == TRACK] }
+
+/// A snapshot, independent of clip and track ids. Rows, which skip groups and returns, and start beats are relative to
+/// the selection.
+pub struct Clipboard {
+    priv items: Vec<(u64, Clip)>
+    // The notes of its note clips, because the session forgets lists that nothing in it needs.
+    priv lists: Vec<NoteList>
+    priv range_length: Option<f64>
+    // Empty if automation stays in place.
+    priv curves: Vec<CopiedCurve>
+}
+
+priv fn snapshot(s: Session, move clips: Vec<Clip>, top: u64, from: f64, length: Option<f64>) -> Option<Clipboard> {
+    if clips.is_empty() { return .None }
+    let items: Vec<(u64, Clip)> = []
+    let lists: Vec<NoteList> = []
+    let rows = clip_rows(s.p)
+    let curves = if s.carries() { copied_curves(s.p, clips, rows, top, from) } else { [] }
+    for c in move clips {
+        if list_index(s.lists, c.sample) is .Some(k) && !lists.view_of().any({ x => x.id == c.sample }) {
+            lists.push(NoteList { id: c.sample, notes: s.lists[k].notes.clone(), wheels: s.lists[k].wheels.clone() })
+        }
+        let row = rows.find_index({ x => x == c.track }) ?? top
+        c.start -= from
+        items.push((row - top, move c))
+    }
+    .Some(Clipboard { items, lists, range_length: length, curves })
+}
+
+/// Copies the selected clips relative to the earliest start and the topmost selected row.
+pub fn Session.copy_selection(s: Session, ids: [u32]) -> Option<Clipboard> {
+    let group = picked(s.p, ids)
+    let rows = clip_rows(s.p)
+    let top = rows.len()
+    let from = MAX_BEATS
+    for c in group {
+        top = std.num.min(top, rows.find_index({ x => x == c.track }) ?? top)
+        from = std.f64.min(from, c.start)
+    }
+    snapshot(s, move group, top, from, .None)
+}
+
+/// Copies the audible pieces in the range, retaining leading and trailing space.
+pub fn Session.copy_range(s: Session, tracks: [u32], from: f64, to: f64) -> Option<Clipboard> {
+    if !is_range(from, to) { return .None }
+    let .Some(top) = clip_rows(s.p).find_index({ x => has(tracks, x) }) else { return .None }
+    snapshot(s, pieces(s.p, tracks, from, to), top, from, .Some(to - from))
+}
+
+/// Pastes at the chosen track or the first one, skipping groups and returns. Returns new ids and the next paste position.
+/// Missing files are skipped. Any tracks needed below the destination share the same undo step.
+pub fn Session.paste(mut s: Session, copy: Clipboard, track: Option<u32>, at: f64) -> (Vec<u32>, f64) {
+    if !within(at, 0.0, MAX_BEATS) { return ([], at) }
+    let rows = clip_rows(s.p)
+    let top: u64 = 0
+    if track is .Some(id) && track_index(s.p, id) is .Some(i) {
+        for t in s.p.tracks[0..i] { if t.kind == TRACK { top += 1 } }
+    }
+    let parts: Vec<Clip> = []
+    let end = at
+    let before = s.p.clone()
+    let lists = [(x.id, restore_list(mut s, x)) for x in copy.lists]
+    for (row, original) in copy.items {
+        let c = original.clone()
+        if lists.find_index({ x => x.0 == c.sample }) is .Some(k) {
+            c.sample = lists[k].1
+        } else if s.sample(c.sample).is_none() { continue }
+        c.start += at
+        if c.start > MAX_BEATS || top + row >= MAX_TRACKS { s.p = before; sweep(mut s); return ([], at) }
+        while top + row >= rows.len() {
+            // Build the missing rows in this edit, without cloning the project once per row.
+            let index = s.p.tracks.len()
+            let id = new_id(mut s.p)
+            s.p.tracks.push(Track {
+                id, name: "Track ${index + 1}", colour: (index % PALETTE_SIZE.to_u64()).to_u32()
+                gain: 1.0, pan: 0.0, mute: false, solo: false
+            })
+            rows.push(id)
+        }
+        c.track = rows[top + row]
+        c.id = new_id(mut s.p)
+        end = std.f64.max(end, c.end(s.p.bpm))
+        parts.push(move c)
+    }
+    let made = [c.id for c in parts]
+    place(mut s.p, move parts)
+    s.left_behind = s.carries() && paste_curves(mut s.p, copy.curves, rows, top, at)
+    if made.is_empty() || !finish(mut s, move before) { return ([], at) }
+    (made, if copy.range_length is .Some(length) { at + length } else { end })
+}
+
+/// Renames just this clip, leaving its sample and other clips unchanged.
+pub fn Session.rename_clip(mut s: Session, id: u32, name: str) -> bool {
+    let .Some(clean) = clean_name(name) else { return false }
+    edit_clip(mut s, id) { mut c => c.name = clean.clone() }
+}
+
+/// Joins two pieces of the same recording without changing the sound. Keeps the earlier id.
+pub fn Session.join_clips(mut s: Session, a: u32, b: u32) -> Option<u32> {
+    let .Some(i) = clip_index(s.p, a) else { return .None }
+    let .Some(j) = clip_index(s.p, b) else { return .None }
+    let (first, last) = if s.p.clips[i].start < s.p.clips[j].start { (i, j) } else { (j, i) }
+    let left = s.p.clips[first]
+    let right = s.p.clips[last]
+    if left.track != right.track || left.sample != right.sample || left.gain != right.gain
+        || left.takes != right.takes || left.line != right.line || left.tempo != right.tempo || left.pitch != right.pitch
+        || left.cross_out != 0.0 || left.fade_out != 0.0 || right.fade_in != 0.0
+        || (left.end(s.p.bpm) - right.start).abs() > TOUCH
+        || (left.offset + left.dur - right.offset).abs() > TOUCH { return .None }
+    let before = s.p.clone()
+    let id = left.id
+    let joined = Clip { dur: left.dur + right.dur, fade_out: right.fade_out, cross_out: right.cross_out, ..left.clone() }
+    s.p.clips[first] = move joined
+    s.p.clips.remove(last) catch { NotFound { .. } => return .None }
+    if finish(mut s, move before) { .Some(id) } else { .None }
 }

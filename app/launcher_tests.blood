@@ -1,0 +1,384 @@
+/// Drives the launcher in the whole interface with pointer, key and wheel input.
+namespace app
+
+priv const SHIFT_KEY: u32 = 2
+priv const G_KEY: f64 = 103.0
+
+// Two tracks and two rows, and two files in the list: "beat" of 4 beats and "tiny" of a sixteenth of a beat.
+priv fn stage() -> Rig {
+    let r = Rig.empty()
+    for (name, frames) in [("beat", 16000u64), ("tiny", 250)] {
+        let data: Vec<f32> = [0.5f32 for _ in 0..frames]
+        let id = r.m.song.begin_sample(name, 8000.0, 1, frames) ?? 0
+        assert r.m.song.feed_sample(id, data, data)
+    }
+    for name in ["A", "B"] { assert r.m.song.add_track(name).is_some() && r.m.song.add_row("Row $name").is_some() }
+    r.redraw()
+    r.key(0, G_KEY)
+    assert r.m.launch.open
+    r
+}
+
+// The middle of a cell's name, and of its Go button.
+priv fn body(row: f64, col: f64) -> (f64, f64) { (FILES_W + GRID_LEFT + col * GRID_TRACK + 80.0, BAR_H + GRID_TOP + row * 48.0 + 24.0) }
+priv fn go(row: f64, col: f64) -> (f64, f64) { (FILES_W + GRID_LEFT + col * GRID_TRACK + 20.0, BAR_H + GRID_TOP + row * 48.0 + 24.0) }
+priv fn list_row(row: f64) -> (f64, f64) { (60.0, BAR_H + RULER_H + 34.0 + 24.0 * row + 12.0) }
+priv fn track_id(r: Rig, ix: u64) -> u32 { r.m.song.project().tracks[ix].id }
+priv fn row_id(r: Rig, ix: u64) -> u32 { r.m.song.project().rows[ix].id }
+
+// The cells as "row/track:name" in the order of the grid.
+priv fn cells(r: Rig) -> str {
+    let out: Vec<str> = []
+    for row in r.m.song.project().rows {
+        for t in r.m.song.project().tracks {
+            if r.m.song.cell(row.id, t.id) is .Some(c) { out.push("${row.name}/${t.name}:${if c.clip is .Some(x) { x.name.clone() } else { "stop" }}") }
+        }
+    }
+    std.text.join(out, " ")
+}
+
+// The launches asked for so far, without the second at which a song at rest would start.
+priv fn launches(mut r: Rig) -> str {
+    let out: Vec<str> = []
+    for x in std.mem.replace(mut r.m.launch.requests, []) { out.push("${x[0].to_u32()} ${x[1].to_u32()} ${x[2].to_u32()} ${x[3].to_u32()}") }
+    r.m.effects.clear()
+    std.text.join(out, ", ")
+}
+
+test "files dragged from the list fill cells and ask before they replace one" {
+    let r = stage()
+    r.drag(0, list_row(0.0), body(0.0, 0.0))
+    assert cells(r) == "Row A/A:beat"
+    // Below the rows and beside the tracks they get new ones, in one step.
+    r.drag(0, list_row(0.0), body(4.0, 5.0))
+    assert cells(r) == "Row A/A:beat Row 3/beat:beat" && r.m.song.project().tracks.len() == 3
+    r.key(CTRL, 122.0)
+    assert cells(r) == "Row A/A:beat" && r.m.song.project().rows.len() == 2 && r.m.song.project().tracks.len() == 2
+    r.drag(0, list_row(1.0), body(0.0, 0.0))
+    assert cells(r) == "Row A/A:beat" && r.m.menu is .ReplaceCell
+    r.key(0, 27.0)
+    assert cells(r) == "Row A/A:beat"
+    r.drag(0, list_row(1.0), body(0.0, 0.0))
+    r.click_on(0, "Replace")
+    assert cells(r) == "Row A/A:tiny"
+    // Recordings in cells count as used.
+    assert in_song(r.m, r.m.files[1]) && !in_song(r.m, r.m.files[0])
+    r.m.remove_unused()
+    assert r.m.song.samples().len() == 2 && r.m.song.project().clips.is_empty()
+}
+
+test "cells move and copy by dragging, and copy, paste and clear by keys" {
+    let r = stage()
+    r.drag(0, list_row(0.0), body(0.0, 0.0))
+    r.key(0, 108.0)
+    assert launches(mut r).starts_with("0 ")
+    r.drag(0, body(0.0, 0.0), body(1.0, 1.0))
+    assert cells(r) == "Row B/B:beat"
+    r.drag(CTRL, body(1.0, 1.0), body(0.0, 0.0))
+    assert cells(r) == "Row A/A:beat Row B/B:beat"
+    r.click(0, body(0.0, 0.0).0, body(0.0, 0.0).1)
+    r.key(CTRL, 99.0)
+    r.click(0, body(1.0, 0.0).0, body(1.0, 0.0).1)
+    r.key(CTRL, 118.0)
+    assert cells(r) == "Row A/A:beat Row B/A:beat Row B/B:beat"
+    r.key(0, DELETE)
+    assert cells(r) == "Row A/A:beat Row B/B:beat"
+    let saved = r.m.song.save()
+    assert r.m.load(saved)
+    r.redraw()
+    assert r.m.launch.open && cells(r) == "Row A/A:beat Row B/B:beat"
+}
+
+test "cells, rows and tracks ask the engine, and the grid shows only what it answers" {
+    let r = stage()
+    r.drag(0, list_row(0.0), body(0.0, 0.0))
+    let _ = launches(mut r)
+    let clip = r.m.clip_at(.Some(Place { row: row_id(r, 0), track: track_id(r, 0) })) ?? 0
+    r.click(0, go(0.0, 0.0).0, go(0.0, 0.0).1)
+    assert r.m.effects.len() == 1 && r.m.effects[0].0 == 154
+    assert launches(mut r) == "0 $clip 2 0"
+    assert r.m.launch.grid.cells[0].state == .Song
+    let a = track_id(r, 0).to_f64()
+    assert r.m.set_playing([a, 0.0, 0.0, 7.0, clip.to_f64(), 4.0])
+    r.redraw()
+    assert r.m.launch.grid.cells[0].state == .Next && r.m.launch.grid.cells[0].target == "2.1.1"
+    // The same button now takes back that very launch.
+    r.click(0, go(0.0, 0.0).0, go(0.0, 0.0).1)
+    assert launches(mut r) == "6 ${track_id(r, 0)} 2 7"
+    assert r.m.set_playing([a, clip.to_f64(), 0.5, 0.0, 0.0, 0.0])
+    r.redraw()
+    assert r.m.launch.grid.cells[0].state == .Live && r.m.launch.grid.tracks[0].progress == 0.5
+    // Rows, an empty row, stop and back by keys, and another start.
+    r.click_on(0, "Start cells on the next beat")
+    r.key(SHIFT_KEY, 76.0)
+    r.key(0, 120.0)
+    r.key(0, 98.0)
+    r.key(SHIFT_KEY, 66.0)
+    assert launches(mut r) == "1 ${row_id(r, 0)} 1 0, 2 ${track_id(r, 0)} 1 0, 3 ${track_id(r, 0)} 1 0, 5 0 1 0"
+    r.key(0, 63233.0)
+    r.key(SHIFT_KEY, 76.0)
+    assert launches(mut r).is_empty() && r.m.notice.contains("empty")
+    r.m.launch_answer(5)
+    assert r.m.notice.contains("still loading")
+    // Undo and going back to the song's view leave the performance alone.
+    r.key(CTRL, 122.0)
+    assert cells(r).is_empty() && r.m.launched()
+    r.key(0, G_KEY)
+    assert !r.m.launch.open && status_text(r.m).contains("All back")
+    assert !r.m.set_playing([1.0]) && !r.m.set_playing([a, std.f64.NAN, 0.0, 0.0, 0.0, 0.0]) && r.m.launched()
+    assert r.m.set_playing([]) && !r.m.launched()
+}
+
+test "a row with a stop shows which cell waits to silence its track" {
+    let r = stage()
+    r.key(SHIFT_KEY, 63245.0)
+    r.click_on(0, "Insert stop")
+    assert cells(r) == "Row A/A:stop"
+    r.key(SHIFT_KEY, 76.0)
+    assert launches(mut r) == "1 ${row_id(r, 0)} 2 0" && r.m.launch.grid.cells[0].state == .Song
+    let a = track_id(r, 0).to_f64()
+    assert r.m.set_playing([a, 0.0, 0.0, 3.0, -1.0, 8.0])
+    r.redraw()
+    assert r.m.launch.grid.cells[0].state == .Next
+    assert r.m.set_playing([a, -1.0, 0.0, 0.0, 0.0, 0.0])
+    r.redraw()
+    assert r.m.launch.grid.cells[0].state == .Stopped && r.m.launch.grid.tracks[0].state == .Stopped
+}
+
+test "clips of the song are copied to the first free rows of their tracks" {
+    let r = Rig.new()
+    r.key(CTRL, 97.0)
+    r.m.menu = .Lane { x: 400.0, y: 300.0 }
+    r.redraw()
+    r.click_on(0, "Copy to launcher")
+    assert cells(r) == "Row 1/A:loop Row 1/B:loop Row 2/A:loop" && r.m.song.project().clips.len() == 3
+    r.key(CTRL, 122.0)
+    assert r.m.song.project().rows.is_empty()
+}
+
+test "a dropped file goes to its cell and the next one to the free cell below" {
+    let r = stage()
+    let (x, y) = body(1.0, 1.0)
+    for _ in 0..2 {
+        let data: Vec<f32> = [0.5f32 for _ in 0..8000]
+        let id = r.m.song.begin_sample("new", 8000.0, 1, 8000) ?? 0
+        assert r.m.song.feed_sample(id, data, data) && r.m.import_end(id, x, y)
+    }
+    assert cells(r) == "Row B/B:new Row 3/B:new" && r.m.song.project().clips.is_empty()
+}
+
+test "a tempo at which a cell would be too short is refused with a reason" {
+    let r = stage()
+    // 250 frames at 8 kHz are a sixteenth of a beat at 120 bpm.
+    r.drag(0, list_row(1.0), body(0.0, 0.0))
+    let (x, y, _, _) = r.control("Tempo, beats per minute")
+    r.drag(0, (x + 10.0, y + 8.0), (x + 10.0, y + 60.0))
+    assert r.m.bpm() == 120.0 && r.m.notice.contains("120 BPM") && r.m.notice.contains("tiny")
+    r.drag(0, (x + 10.0, y + 22.0), (x + 10.0, y + 2.0))
+    assert r.m.bpm() == 130.0 && r.m.notice.is_empty()
+    r.m.start_edit(.Tempo)
+    if r.m.edit is .Some(e) {
+        let field = e.field.clone()
+        field.set("90")
+        r.m.edit = .Some(Edit { what: e.what, field, focused: true })
+    }
+    // Leaving the field by a click elsewhere must not hide the reason.
+    r.click(0, list_row(0.0).0, list_row(0.0).1)
+    assert r.m.bpm() == 130.0 && r.m.notice.contains("120 BPM")
+}
+
+// Types into a field of the details.
+priv fn type_value(mut r: Rig, name: str, text: str) {
+    r.click_on(0, name)
+    if r.m.edit is .Some(e) {
+        let field = e.field.clone()
+        field.set(text)
+        r.m.edit = .Some(Edit { what: e.what, field, focused: true })
+    } else { assert false }
+    r.redraw()
+    r.key(0, 13.0)
+}
+
+test "a cell follows the tempo from its details, and keeps that on the way to the song" {
+    let r = stage()
+    r.drag(0, list_row(0.0), body(0.0, 0.0))
+    r.click(0, body(0.0, 0.0).0, body(0.0, 0.0).1)
+    r.key(0, 13.0)
+    r.click_on(0, "Follow tempo")
+    let at = Place { row: row_id(r, 0), track: track_id(r, 0) }
+    let id = r.m.clip_at(.Some(at)) ?? 0
+    assert r.m.menu is .CellDetails && r.m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) && x.tempo == 120.0
+    type_value(mut r, "Pitch", "3")
+    type_value(mut r, "Clip tempo", "100")
+    assert r.m.song.cell_of(id) is .Some(c) && c.clip is .Some(y) && y.tempo == 100.0 && y.pitch == 3.0
+    type_value(mut r, "Clip tempo", "10")
+    assert r.m.notice.contains("Type the tempo") && r.m.song.cell_of(id) is .Some(c) && c.clip is .Some(z) && z.tempo == 100.0
+    r.key(0, 27.0)
+    r.redraw()
+    assert r.m.menu is .None && r.m.launcher_hint().contains("Stretching")
+    r.m.launcher_act(.ToSong)
+    let clip = r.m.song.project().clips[0].clone()
+    assert clip.tempo == 100.0 && clip.pitch == 3.0
+    // A tempo out of reach is refused with a reason.
+    assert !r.m.change_bpm(20.0) && r.m.notice.contains("cannot play that fast or slow")
+}
+
+test "names are typed in place, details change a cell and the wheel scrolls the grid" {
+    let r = stage()
+    r.drag(0, list_row(0.0), body(0.0, 0.0))
+    for (x, y, old) in [(FILES_W + 40.0, body(0.0, 0.0).1, "Row A"), (body(0.0, 0.0).0 - 40.0, BAR_H + 12.0, "A")] {
+        r.press(0, x, y)
+        r.send(5, 0, x, y)
+        r.press(0, x, y)
+        r.lift(0, x, y)
+        assert r.m.edit is .Some(e) && e.field.value == old
+        assert r.controls("Name").len() == 1
+        r.key(0, 27.0)
+    }
+    r.click(0, body(0.0, 0.0).0, body(0.0, 0.0).1)
+    r.key(0, 13.0)
+    assert r.m.menu is .CellDetails
+    r.click_on(0, "Play once")
+    let (x, y, w, _) = r.control("Cell volume")
+    r.drag(0, (x + w / 2.0, y + 18.0), (x + w * 0.25, y + 18.0))
+    let at = Place { row: row_id(r, 0), track: track_id(r, 0) }
+    assert r.m.menu is .CellDetails && r.m.song.cell(at.row, at.track) is .Some(c) && c.clip is .Some(z) && z.once && z.gain < 0.5
+    r.key(0, 27.0)
+    for i in 0..30 { let _ = r.m.song.add_row("More $i") }
+    r.redraw()
+    assert r.m.wheel(600.0, 400.0, 0.0, 480.0, 0) && r.m.launch.grid.first_row == 10
+    // Both views fit in small windows.
+    for (w, h) in [(1280.0f64, 720.0f64), (830.0, 420.0)] {
+        r.m.w = w
+        r.m.h = h
+        r.redraw()
+    }
+}
+
+// The notes of a cell as they are stored, or "-" without any.
+priv fn cell_notes(r: Rig, row: u64, col: u64) -> str {
+    let .Some(id) = r.m.clip_at(.Some(Place { row: row_id(r, row), track: track_id(r, col) })) else { return "-" }
+    if r.m.song.clip_notes(id) is .Some(xs) { listed(xs.to_vec()) } else { "-" }
+}
+
+// A beat of a cell and a pitch in the open editor.
+priv fn cell_spot(r: Rig, beat: f64, pitch: i32) -> (f64, f64) {
+    let .Some(n) = r.m.notes else { assert false; return (0.0, 0.0) }
+    let top = 900.0 - STATUS_H - r.m.notes_h() + 1.0 + TABS_H
+    (GRID_X + n.roll.x_of(beat), top + GRID_Y + n.roll.y_of(pitch) + PITCH_H / 2.0)
+}
+
+test "a cell of notes is made in the menu, written in the editor and copied like any other" {
+    let r = stage()
+    r.key(SHIFT_KEY, 63245.0)
+    r.click_on(0, "New notes")
+    assert cells(r) == "Row A/A:A" && cell_notes(r, 0, 0) == ""
+    assert r.controls("+ New note clip").is_empty()
+    assert r.m.launch.open && r.m.notes_h() > 0.0 && r.m.song.project().tracks[0].instrument.is_some()
+    let p = cell_spot(r, 1.1, 60)
+    r.click(0, p.0, p.1)
+    r.drag(0, cell_spot(r, 2.1, 64), cell_spot(r, 2.9, 64))
+    assert cell_notes(r, 0, 0) == "C4:1+0.25 E4:2+1"
+    r.key(CTRL, 122.0)
+    assert cell_notes(r, 0, 0) == "C4:1+0.25"
+    // The playhead is that of the cell, while it plays.
+    let id = r.m.clip_at(.Some(Place { row: row_id(r, 0), track: track_id(r, 0) })) ?? 0
+    assert r.m.notes is .Some(n) && n.roll.playhead.is_none()
+    assert r.m.set_playing([track_id(r, 0).to_f64(), id.to_f64(), 0.5, 0.0, 0.0, 0.0])
+    r.redraw()
+    assert r.m.notes is .Some(n) && n.roll.playhead == .Some(2.0)
+    // Escape gives the keys back to the grid.
+    r.key(0, 27.0)
+    assert r.m.notes_h() == 0.0 && r.m.launch.open
+    r.key(CTRL, 99.0)
+    r.click(0, body(1.0, 1.0).0, body(1.0, 1.0).1)
+    r.key(CTRL, 118.0)
+    assert cells(r) == "Row A/A:A Row B/B:A" && cell_notes(r, 1, 1) == "C4:1+0.25"
+    r.key(0, DELETE)
+    assert cells(r) == "Row A/A:A"
+    let _ = launches(mut r)
+    r.click(0, go(0.0, 0.0).0, go(0.0, 0.0).1)
+    assert launches(mut r) == "0 $id 2 0"
+    // Four bars, and back with Enter.
+    r.click(0, body(0.0, 0.0).0, body(0.0, 0.0).1)
+    r.key(SHIFT_KEY, 63245.0)
+    r.click_on(0, "Details…")
+    r.click_on(0, "4 bars")
+    assert r.m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) && x.dur == 16.0
+    r.key(0, 27.0)
+    r.key(0, 13.0)
+    assert r.m.notes_h() > 0.0 && r.m.notes is .Some(n) && n.roll.to == 16.0
+    // An empty cell of an instrument's track gets new notes at once. The song's view closes the editor.
+    r.key(0, 27.0)
+    r.click(0, body(1.0, 0.0).0, body(1.0, 0.0).1)
+    r.key(0, 13.0)
+    assert cells(r) == "Row A/A:A Row B/A:A" && r.m.notes_h() > 0.0
+    r.key(0, 27.0)
+    r.key(0, G_KEY)
+    assert !r.m.launch.open && r.m.notes_h() == 0.0
+}
+
+test "clips and cells are dragged between the song and the launcher over the Launch button" {
+    let r = stage()
+    let track = track_id(r, 0)
+    let clip = r.m.song.add_note_clip(track, "Bass", 0.0, 4.0, [notes.Note { start: 1.0, length: 0.5, pitch: 60, velocity: 0.8, mute: false }]) ?? 0
+    r.redraw()
+    r.key(0, G_KEY)
+    let (x, y, w, h) = r.control("Launch")
+    let button = (x + w / 2.0, y + h / 2.0)
+    assert launch_x(r.m) == .Some(x) && w == LAUNCH_W
+    let name = (TIMELINE_X + 10.0, LANES_Y + 7.0)
+    r.press(0, name.0, name.1)
+    r.move_to(0, name.0 + 60.0, name.1)
+    r.move_to(0, button.0, button.1)
+    r.move_to(0, button.0 + 1.0, button.1)
+    assert r.m.launch.open && r.m.song.project().clips[0].start == 0.0
+    r.move_to(0, body(1.0, 1.0).0, body(1.0, 1.0).1)
+    r.lift(0, body(1.0, 1.0).0, body(1.0, 1.0).1)
+    assert cells(r) == "Row B/B:Bass" && cell_notes(r, 1, 1) == "C4:1+0.5" && r.m.song.clip(clip) is .Some(c) && c.start == 0.0
+    // The other way, onto the second track.
+    r.press(0, body(1.0, 1.0).0, body(1.0, 1.0).1)
+    r.move_to(0, body(0.0, 1.0).0, body(0.0, 1.0).1)
+    r.move_to(0, button.0, button.1)
+    assert !r.m.launch.open
+    let to = (TIMELINE_X + 8.0 * r.m.zoom, LANES_Y + ROW_H + 40.0)
+    r.move_to(0, to.0 - 50.0, to.1)
+    r.move_to(0, to.0, to.1)
+    r.lift(0, to.0, to.1)
+    let p = r.m.song.project()
+    assert p.clips.len() == 2 && p.clips[1].track == track_id(r, 1) && p.clips[1].start == 8.0 && p.clips[1].name == "Bass"
+    assert r.m.is_picked(p.clips[1].id) && cells(r) == "Row B/B:Bass" && !r.m.song.in_gesture()
+    r.key(CTRL, 122.0)
+    assert r.m.song.project().clips.len() == 1
+    // G does the same on the way, and Escape takes it back.
+    r.press(0, name.0, name.1)
+    r.move_to(0, name.0 + 60.0, name.1)
+    r.key(0, G_KEY)
+    assert r.m.launch.open
+    r.move_to(0, body(0.0, 0.0).0, body(0.0, 0.0).1)
+    r.key(0, 27.0)
+    r.lift(0, body(0.0, 0.0).0, body(0.0, 0.0).1)
+    assert cells(r) == "Row B/B:Bass" && !r.m.song.in_gesture() && r.m.drag.is_none()
+    // By the menu, to the start marker.
+    r.m.marker = 4.0
+    r.click(0, body(1.0, 1.0).0, body(1.0, 1.0).1)
+    r.key(SHIFT_KEY, 63245.0)
+    r.click_on(0, "Copy to the song")
+    assert r.m.song.project().clips.len() == 2 && r.m.song.project().clips[1].start == 4.0
+}
+
+test "a cell says that it is not ready until it has gone through the plugins of its track" {
+    let r = stage()
+    r.key(SHIFT_KEY, 63245.0)
+    r.click_on(0, "New notes")
+    r.key(0, 27.0)
+    let id = r.m.clip_at(.Some(Place { row: row_id(r, 0), track: track_id(r, 0) })) ?? 0
+    assert !r.m.launch.grid.cells[0].waits && !r.m.launcher_hint().contains("not ready")
+    let device = r.m.song.set_plugin_instrument(track_id(r, 0), "72C4DB717A4D459AB97E51745D84B39D", "Serum", "Xfer") ?? 0
+    r.redraw()
+    assert r.m.launch.grid.cells[0].waits && r.m.launcher_hint().contains("its notes may be silent")
+    let seconds = if r.m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { x.seconds(r.m.bpm()) } else { 0.0 }
+    assert r.m.song.set_cell_render(id, device, session.FIRST_RENDER + 1, seconds, true)
+    r.redraw()
+    assert !r.m.launch.grid.cells[0].waits && !r.m.launcher_hint().contains("not ready")
+}

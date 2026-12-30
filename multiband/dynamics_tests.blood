@@ -1,0 +1,112 @@
+namespace multiband
+
+priv fn db(gain: f64) -> f64 { 20.0 * std.f64.log10(gain) }
+priv fn level(dbfs: f64) -> f64 { std.f64.pow(10.0, dbfs / 20.0) }
+
+// Feed the detector after splitting, so the measured curve does not include crossover rolloff.
+priv fn constant(mut d: Device, band: u64, n: u64, value: f64) -> f64 {
+    let out = pair(0.0)
+    for _ in 0..n { out = apply(mut d.active.bands[band], pair(value), d.fade.to_f64()) }
+    std.simd.f64x2.to_array(out)[0]
+}
+
+test "each band follows the soft knee in both directions, including the lift ceiling" {
+    for i in 0..4u32 {
+        let start = 5 + 10 * i
+        for up in [0.0f64, 1.0] {
+            for knee in [0.0f64, 12.0, 24.0] {
+                for input in [-75.0f64, -32.0, -25.0, -20.0, -17.0, -9.0, 0.0, 6.0] {
+                    let d = make(RATE)
+                    assert d.set(0, 4.0) && d.set(start, -20.0) && d.set(start + 1, 4.0)
+                    assert d.set(start + 2, 1.0) && d.set(start + 4, knee)
+                    assert d.set(start + 8, up) && d.set(start + 9, 11.0)
+                    let direction: f64 = if up == 1.0 { -1.0 } else { 1.0 }
+                    let over = (input + 20.0) * direction
+                    let wanted = if over * 2.0 <= -knee { 0.0 } else if over * 2.0 >= knee { over * 0.75 }
+                        else { 0.75 * (over + knee / 2.0) * (over + knee / 2.0) / (2.0 * knee) }
+                    let reduction = if up == 1.0 { -std.num.min(11.0, wanted) } else { wanted }
+                    let y = constant(mut d, i.to_u64(), 1200, level(input))
+                    assert (db(y) - (input - reduction)).abs() < 0.001
+                    assert (d.reduction(i).to_f64() - reduction).abs() < 0.001
+                }
+            }
+        }
+    }
+}
+
+test "attack and release reach 63 percent at the requested times" {
+    for rate in [44100.0f32, 48000.0, 96000.0] {
+        for ms in [5.0f64, 30.0, 200.0] {
+            for up in [false, true] {
+                let d = make(rate)
+                assert d.set(5, -20.0) && d.set(6, 2.0) && d.set(7, ms)
+                assert d.set(8, ms) && d.set(9, 0.0) && d.set(14, 12.0)
+                if up { assert d.set(13, 1.0) }
+                let loud = if up { 0.01f64 } else { 1.0 }
+                let quiet = if up { 1.0f64 } else { 0.0 }
+                let n = std.f64.round(ms * rate.to_f64() / 1000.0).to_u64()
+                let _ = constant(mut d, 0, n, loud)
+                assert (d.reduction(0).abs() - 6.3212056).abs() < 0.01
+                assert d.set(7, 0.1)
+                let _ = constant(mut d, 0, 2000, loud)
+                let _ = constant(mut d, 0, n + std.f64.round(0.0001 * rate.to_f64()).to_u64(), quiet)
+                assert (d.reduction(0).abs() - 3.6787944).abs() < 0.02
+            }
+        }
+    }
+}
+
+test "stereo linking uses the louder channel and preserves their ratio" {
+    let d = make(RATE)
+    assert d.set(5, -20.0) && d.set(6, 4.0) && d.set(8, 20.0) && d.set(9, 0.0)
+    let left = Vec.filled<f32>(12000, 0.01)
+    let right = Vec.filled<f32>(12000, 1.0)
+    run(mut d, mut left, mut right, 128)
+    assert (db(right[11999].to_f64()) + 15.0).abs() < 0.01
+    for i in 0..left.len() { assert (left[i] - 0.01 * right[i]).abs() < 0.000001 }
+}
+
+test "suggest is gentle at each given level and presets are valid" {
+    for n in 2..=4u64 {
+        for dbfs in [-120.0f64, -72.0, -38.0, -15.0, 0.0, 6.0] {
+            let levels = Vec.filled(n, dbfs)
+            let .Some(v) = suggest(levels) else { assert false; return }
+            let d = make(RATE)
+            for i in 0..45u64 { assert d.set(i.to_u32(), v[i]) }
+            assert v[0] == n.to_f64()
+            for i in 0..n {
+                let y = constant(mut d, i, 18000, level(dbfs))
+                assert (db(y) - dbfs).abs() <= 3.0
+                if dbfs >= -66.0 { assert (d.reduction(i.to_u32()) - 2.0).abs() < 0.001 }
+            }
+        }
+    }
+    assert suggest([]).is_none() && suggest([0.0, std.f64.NAN]).is_none()
+    assert suggest([0.0, 0.0, 0.0, 0.0, 0.0]).is_none()
+    assert PRESET_COUNT == 8 && preset(8).is_none()
+    for i in 0..PRESET_COUNT {
+        let .Some(p) = move preset(i) else { assert false; return }
+        assert !p.name.is_empty()
+        let d = make(RATE)
+        for j in 0..45u64 { assert d.set(j.to_u32(), p.values[j]) }
+        assert peak(mono(mut d, noise(4800, 12))) > 0.01
+    }
+}
+
+test "peak levels stay within two millionths of a dB across the detector range" {
+    for i in -10000..=17000i32 {
+        let input = i.to_f64() / 100.0
+        assert (peak_db(level(input)) - input).abs() < 0.000002
+    }
+}
+
+test "upwards mode ignores a noise floor and does not lift the zero crossings of a loud sine" {
+    let d = make(RATE)
+    assert d.set(0, 2.0) && d.set(1, 1200.0)
+    assert d.set(5, -20.0) && d.set(6, 4.0) && d.set(13, 1.0)
+    let _ = constant(mut d, 0, 24000, 0.000001)
+    assert d.reduction(0) == 0.0
+    let out = mono(mut d, sine(48000, 200.0, 0.7))
+    assert peak(out[40000..]) < 0.71
+    assert d.reduction(0).abs() < 0.02
+}

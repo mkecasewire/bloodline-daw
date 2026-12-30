@@ -1,0 +1,11 @@
+/// The vocoder's controls and starting sounds, which `catalog` holds for the app too.
+namespace vocoder
+
+/// Number of controls.
+pub const PARAM_COUNT: u32 = catalog.VOC_PARAMS
+
+/// Describe a control or return none for an unknown index.
+pub fn param(index: u32) -> Option<catalog.Param> { catalog.vocoder_param(index) }
+
+/// All controls for the interface.
+pub fn params() -> Vec<catalog.Param> { catalog.params(catalog.VOCODER) }

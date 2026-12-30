@@ -1,0 +1,30 @@
+/// Original registrations and tine settings. Use the kind to filter a preset menu.
+namespace organ
+
+/// One factory setting with all controls in index order.
+pub struct Preset {
+    pub name: str
+    pub kind: Kind
+    pub values: [f64; 20]
+}
+
+/// Number of entries in the preset menu.
+pub fn preset_count() -> u32 { catalog.KEY_SOUNDS.len().to_u32() }
+
+/// Returns a preset to inspect before construction.
+pub fn preset(index: u32) -> Option<Preset> {
+    if index >= preset_count() { return .None }
+    let p = catalog.KEY_SOUNDS[index.to_u64()]
+    let kind: Kind = if p.kind == catalog.ORGAN { .Organ } else { .Piano }
+    .Some(Preset { name: p.name.clone(), kind, values: p.values })
+}
+
+/// Applies a preset with the same glide as a knob change. Refuses the wrong instrument.
+pub fn Instrument.load_preset(mut i: Instrument, index: u32) -> bool {
+    let .Some(p) = preset(index) else { return false }
+    if p.kind != i.kind { return false }
+    i.target = p.values
+    if !i.active() { i.settings = i.target; i.glide = 0 }
+    else { i.glide = (0.01 * i.rate).to_u64() }
+    true
+}

@@ -1,0 +1,136 @@
+/// Instrument settings, in saved parameter order.
+namespace catalog
+
+/// 0 saw, 1 pulse, 2 triangle, 3 sine.
+pub const SYNTH_WAVE_1: u32 = 0
+/// Synth 2 waveform parameter.
+pub const SYNTH_WAVE_2: u32 = 1
+/// Of oscillator 2 against oscillator 1, which stays in tune.
+pub const SYNTH_DETUNE: u32 = 2
+/// 0 is oscillator 1 alone, 1 is oscillator 2 alone.
+pub const SYNTH_MIX: u32 = 3
+/// Synth width parameter.
+pub const SYNTH_WIDTH: u32 = 4
+/// Synth noise parameter.
+pub const SYNTH_NOISE: u32 = 5
+/// Synth cutoff parameter.
+pub const SYNTH_CUTOFF: u32 = 6
+/// Synth resonance parameter.
+pub const SYNTH_RESONANCE: u32 = 7
+/// How far the filter envelope moves the cutoff at its peak.
+pub const SYNTH_FILTER_AMOUNT: u32 = 8
+/// Synth filter attack parameter.
+pub const SYNTH_FILTER_ATTACK: u32 = 9
+/// Synth filter decay parameter.
+pub const SYNTH_FILTER_DECAY: u32 = 10
+/// Synth filter sustain parameter.
+pub const SYNTH_FILTER_SUSTAIN: u32 = 11
+/// Synth filter release parameter.
+pub const SYNTH_FILTER_RELEASE: u32 = 12
+/// Synth attack parameter.
+pub const SYNTH_ATTACK: u32 = 13
+/// Synth decay parameter.
+pub const SYNTH_DECAY: u32 = 14
+/// Synth sustain parameter.
+pub const SYNTH_SUSTAIN: u32 = 15
+/// Synth release parameter.
+pub const SYNTH_RELEASE: u32 = 16
+/// Each note has its own sine LFO, which starts at zero with the note.
+pub const SYNTH_LFO_RATE: u32 = 17
+/// Synth LFO pitch parameter.
+pub const SYNTH_LFO_PITCH: u32 = 18
+/// Synth LFO filter parameter.
+pub const SYNTH_LFO_FILTER: u32 = 19
+/// Time to slide from the previous note's pitch, whatever the distance.
+pub const SYNTH_GLIDE: u32 = 20
+/// 0 plays every note at full level, 1 makes the level follow velocity.
+pub const SYNTH_VELOCITY: u32 = 21
+/// Linear gain.
+pub const SYNTH_LEVEL: u32 = 22
+
+/// The key that plays the sample at its own pitch. Read when a note starts.
+pub const SAMPLER_ROOT: u32 = 0
+/// Sampler tune parameter.
+pub const SAMPLER_TUNE: u32 = 1
+/// Start, end and loop start are fractions of the sample. All loop settings are read when a note starts.
+pub const SAMPLER_START: u32 = 2
+/// Sampler end parameter.
+pub const SAMPLER_END: u32 = 3
+/// 1 repeats from the loop start to the end for as long as the note sounds, release included.
+pub const SAMPLER_LOOP: u32 = 4
+/// Sampler loop start parameter.
+pub const SAMPLER_LOOP_START: u32 = 5
+/// Length of the crossfade over the loop's seam, in seconds of the sample. 0 suits a loop that already
+/// joins exactly, such as a single cycle.
+pub const SAMPLER_CROSSFADE: u32 = 6
+/// Sampler attack parameter.
+pub const SAMPLER_ATTACK: u32 = 7
+/// Sampler decay parameter.
+pub const SAMPLER_DECAY: u32 = 8
+/// Sampler sustain parameter.
+pub const SAMPLER_SUSTAIN: u32 = 9
+/// Sampler release parameter.
+pub const SAMPLER_RELEASE: u32 = 10
+/// Sampler velocity parameter.
+pub const SAMPLER_VELOCITY: u32 = 11
+/// Sampler level parameter.
+pub const SAMPLER_LEVEL: u32 = 12
+
+/// Tuning of all zones of a sampled instrument, in cents.
+pub const SAMPLED_TUNE: u32 = 0
+/// Multiplies the release time of every zone. Read when a key is let go.
+pub const SAMPLED_RELEASE: u32 = 1
+/// 1 follows velocity as the instrument says, 0 plays every zone at full level.
+pub const SAMPLED_VELOCITY: u32 = 2
+/// Linear gain.
+pub const SAMPLED_LEVEL: u32 = 3
+
+/// Attack is a straight line to full level. Decay and release are the time to fall by 60 dB.
+priv const SYNTH_PARAMS: [Param; 23] = [
+    Param { name: "Osc 1 wave", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
+    Param { name: "Osc 2 wave", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
+    Param { name: "Detune", unit: "cents", min: -2400.0, max: 2400.0, default: 8.0 },
+    Param { name: "Mix", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+    Param { name: "Pulse width", unit: "", min: 0.05, max: 0.95, default: 0.5 },
+    Param { name: "Noise", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Cutoff", unit: "Hz", min: 20.0, max: 20_000.0, default: 4000.0 },
+    Param { name: "Resonance", unit: "", min: 0.0, max: 1.0, default: 0.1 },
+    Param { name: "Filter envelope", unit: "octaves", min: -8.0, max: 8.0, default: 0.0 },
+    Param { name: "Filter attack", unit: "s", min: 0.001, max: 10.0, default: 0.005 },
+    Param { name: "Filter decay", unit: "s", min: 0.005, max: 20.0, default: 0.5 },
+    Param { name: "Filter sustain", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+    Param { name: "Filter release", unit: "s", min: 0.005, max: 20.0, default: 0.3 },
+    Param { name: "Attack", unit: "s", min: 0.001, max: 10.0, default: 0.005 },
+    Param { name: "Decay", unit: "s", min: 0.005, max: 20.0, default: 0.5 },
+    Param { name: "Sustain", unit: "", min: 0.0, max: 1.0, default: 0.8 },
+    Param { name: "Release", unit: "s", min: 0.005, max: 20.0, default: 0.3 },
+    Param { name: "LFO rate", unit: "Hz", min: 0.05, max: 20.0, default: 5.0 },
+    Param { name: "LFO to pitch", unit: "cents", min: 0.0, max: 1200.0, default: 0.0 },
+    Param { name: "LFO to filter", unit: "octaves", min: 0.0, max: 4.0, default: 0.0 },
+    Param { name: "Glide", unit: "s", min: 0.0, max: 5.0, default: 0.0 },
+    Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 0.7 },
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.2 },
+]
+
+priv const SAMPLER_PARAMS: [Param; 13] = [
+    Param { name: "Root", unit: "key", min: 0.0, max: 127.0, default: 60.0, whole: true },
+    Param { name: "Tune", unit: "cents", min: -2400.0, max: 2400.0, default: 0.0 },
+    Param { name: "Start", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "End", unit: "", min: 0.0, max: 1.0, default: 1.0 },
+    Param { name: "Loop", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
+    Param { name: "Loop start", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Crossfade", unit: "s", min: 0.0, max: 0.5, default: 0.01 },
+    Param { name: "Attack", unit: "s", min: 0.0, max: 10.0, default: 0.0 },
+    Param { name: "Decay", unit: "s", min: 0.005, max: 20.0, default: 0.5 },
+    Param { name: "Sustain", unit: "", min: 0.0, max: 1.0, default: 1.0 },
+    Param { name: "Release", unit: "s", min: 0.005, max: 20.0, default: 0.05 },
+    Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 1.0 },
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+]
+
+priv const SAMPLED_PARAMS: [Param; 4] = [
+    Param { name: "Tune", unit: "cents", min: -2400.0, max: 2400.0, default: 0.0 },
+    Param { name: "Release length", unit: "x", min: 0.1, max: 10.0, default: 1.0 },
+    Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 1.0 },
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+]

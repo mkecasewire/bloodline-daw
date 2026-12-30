@@ -97,7 +97,7 @@ fn Sampler.start(mut s: Sampler, slot: u64, n: Note, v: Values) {
 }
 
 priv fn Reader.aim(mut r: Reader, n: Note, v: Values) {
-    r.speed = std.f64.exp2((n.pitch.to_f64() - r.root + v.now(SAMPLER_TUNE) / 100.0) / 12.0)
+    r.speed = std.f64.exp2((n.pitch.to_f64() + n.bend(v) - r.root + v.now(SAMPLER_TUNE) / 100.0) / 12.0)
     r.filter = filter_for(r.speed)
 }
 
@@ -252,7 +252,7 @@ priv fn filter_for(speed: f64) -> u64 {
     std.f64.clamp(std.f64.ceil(PER_OCTAVE * std.f64.log2(speed) - 0.25), 0.0, (FILTERS - 1).to_f64()).to_u64()
 }
 
-priv fn Kernel.new() -> Kernel {
+fn Kernel.new() -> Kernel {
     let k = Kernel { table: [], start: [0; 13], taps: [0; 13], phases: [0; 13] }
     let total: u64 = 0
     for f in 0..FILTERS {
@@ -301,7 +301,7 @@ priv fn bessel(x: f64) -> f64 {
 
 /// Writes the weights for reading at `pos`. At the recording's own speed and on a frame, that frame is
 /// taken as it is.
-priv fn Kernel.weigh(k: Kernel, filter: u64, speed: f64, pos: f64, mut weights: [f32]) -> Taps {
+fn Kernel.weigh(k: Kernel, filter: u64, speed: f64, pos: f64, mut weights: [f32]) -> Taps {
     let whole = std.f64.floor(pos)
     let between = pos - whole
     if speed == 1.0 && between == 0.0 {

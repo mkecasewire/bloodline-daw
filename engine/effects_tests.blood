@@ -1,0 +1,356 @@
+namespace engine
+
+
+/// Adds devices to a plan without any. Each is `(id, owner, kind)` with default settings; `owner` is a track index,
+/// or the track count for the main track.
+priv fn with_devices(words: Vec<f64>, devices: [(f64, f64, u32)]) -> Vec<f64> {
+    let at = 20 + 6 * words[8].to_u64()
+    let out = words[0..at].to_vec()
+    let values: Vec<f64> = []
+    let samples = 0u64
+    for (id, owner, kind) in devices {
+        let settings = catalog.params(kind)
+        // A sampled instrument gets one looped zone for all keys.
+        let zones = if kind == catalog.SAMPLED { multisample.zone_words(multisample.Zone { loop_kind: .Always }, RATE, .None).to_vec() } else { [] }
+        let slots = slots_for(kind)
+        let role = if catalog.is_instrument(kind) { 1.0f64 } else { 0.0 }
+        out.append_copy([id, owner, role, kind.to_f64(), (settings.len() + zones.len()).to_f64(), slots.to_f64()])
+        for p in settings { values.push(p.default) }
+        values.append_copy(zones)
+        samples += slots
+    }
+    out[9] = devices.len().to_f64()
+    out[10] = values.len().to_f64()
+    out[11] = samples.to_f64()
+    out.append_copy(values)
+    for _ in 0..samples { out.push(0.0) }
+    for x in words[at..] { out.push(x) }
+    out
+}
+
+priv fn slots_for(kind: u32) -> u64 { if kind == catalog.SAMPLED { 1 } else { catalog.sample_count(kind).to_u64() } }
+
+/// Where the settings of a plan with one track start.
+priv fn settings_at(devices: u64) -> u64 { 26 + 6 * devices }
+
+priv fn loudest(xs: [f32]) -> f32 {
+    let most: f32 = 0.0
+    for x in xs { most = std.num.max(most, x.abs()) }
+    most
+}
+
+/// A burst of 200 frames on one track.
+priv fn burst() -> (Engine, Vec<f64>) {
+    let e = open()
+    add_constant(mut e, 1, 200, 0.5)
+    (move e, plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 200.0)]))
+}
+
+test "a track, a group and the main track each run their effects in order" {
+    let ids = [1.0f64, 2.0]
+    for owner in [0.0f64, 1.0, 2.0] {
+        let e = open()
+        add_steps(mut e, 1, 900)
+        let words = plan(ids, [clip(1.0, 1.0, 0.0, 0.0, 900.0)])
+        words[24] = 1.0
+        words[31] = 0.0 // the second track plays into the group
+        let chain: [(f64, f64, u32)] = [(8.0, owner, catalog.DELAY), (9.0, owner, catalog.COMPRESSOR)]
+        assert e.set_plan(with_devices(words, chain)) == PLAN_OK
+        assert e.play(0.0)
+        let (l, r) = render(mut e, 6000, 128)
+        let (want_l, _) = {
+            let dry = open()
+            add_steps(mut dry, 1, 900)
+            assert dry.set_plan(words) == PLAN_OK && dry.play(0.0)
+            render(mut dry, 6000, 128)
+        }
+        let want_r = want_l.clone()
+        for kind in [catalog.DELAY, catalog.COMPRESSOR] {
+            let .Some(d) = fx.Device.new(kind, 8000.0) else { return }
+            let at = 0u64
+            while at < 6000 {
+                let to = std.num.min(at + 64, 6000)
+                d.process(mut want_l[at..to], mut want_r[at..to])
+                at = to
+            }
+        }
+        for i in 0..6000u64 { assert near(l[i], want_l[i]) && near(r[i], want_r[i]) }
+        assert !silent(l[3000..])
+    }
+}
+
+test "bad devices are refused and an instrument is accepted but silent" {
+    let e = open()
+    let empty = plan([1.0], [])
+    let devices = [(5.0f64, 0.0f64, catalog.SAMPLER), (6.0, 0.0, catalog.DELAY), (7.0, 1.0, catalog.LIMITER)]
+    let good = with_devices(empty, devices)
+    assert e.set_plan(good) == PLAN_OK
+    assert e.play(0.0)
+    let (l, _) = render(mut e, 500, 128)
+    assert silent(l)
+    let at = settings_at(3)
+    let sampler = catalog.param_count(catalog.SAMPLER).to_u64()
+    let cases = [
+        (26u64, 0.0f64), (26, 1.0), (26, 6.0), (26, 0.5), // id: none, a track's, twice, a fraction
+        (27, 1.0), (27, 2.0), (33, 1.5), (39, 0.0 - 1.0), // owner: an instrument on the main track, none, a fraction
+        (28, 0.0), (34, 1.0), (28, 2.0), (29, 3.0), (35, 6.0), (35, std.f64.NAN), // role and kind
+        (30, 1.0), (31, 0.0), (36, 5.0), (37, 1.0), // counts
+        (at, std.f64.NAN), (at + sampler, 3.0), (at + sampler + 4, 0.5), // out of range, half a switch
+        (good.len() - 2, 0.5), (9, 513.0), (9, 0.5), (10, 0.0 - 1.0), (11, 1.0e12),
+    ]
+    for (word, value) in cases {
+        let bad = good.clone()
+        bad[word] = value
+        assert e.set_plan(bad) == PLAN_DEVICE
+    }
+    assert e.set_plan(with_devices(empty, [(6.0, 1.0, catalog.DELAY), (7.0, 0.0, catalog.DELAY)])) == PLAN_DEVICE
+    let many: Vec<(f64, f64, u32)> = Vec.from_fn(17) { i => ((i + 2).to_f64(), 0.0f64, catalog.COMPRESSOR) }
+    assert e.set_plan(with_devices(empty, many)) == PLAN_DEVICE
+    assert e.set_plan(with_devices(empty, many[0..16])) == PLAN_OK
+}
+
+test "a reverb rings on through a reorder and new clips, and is gone from memory once deleted" {
+    let (e, dry) = burst()
+    let reverb: (f64, f64, u32) = (5.0, 0.0, catalog.REVERB)
+    let eq: (f64, f64, u32) = (6.0, 0.0, catalog.EQUALISER)
+    assert e.set_plan(with_devices(dry, [reverb, eq])) == PLAN_OK
+    assert e.play(0.0)
+    let _ = render(mut e, 1600, 128)
+    let (before, _) = render(mut e, 800, 128)
+    assert e.set_plan(with_devices(dry, [eq, reverb])) == PLAN_OK
+    let _ = render(mut e, 48, 48)
+    let (after, _) = render(mut e, 800, 128)
+    assert loudest(before) > 0.001 && loudest(after) > 0.3 * loudest(before)
+    let moved = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 100.0)]), [eq, reverb])
+    assert e.set_plan(moved) == PLAN_OK
+    let (again, _) = render(mut e, 400, 128)
+    assert loudest(again) > 0.2 * loudest(before)
+    assert e.set_plan(dry) == PLAN_OK
+    let (gone, _) = render(mut e, 128, 128)
+    assert silent(gone[24..])
+    assert e.set_plan(dry) == PLAN_OK
+    assert e.units.is_empty()
+    // The same id comes back with an empty tail.
+    assert e.set_plan(with_devices(dry, [reverb])) == PLAN_OK
+    let (back, _) = render(mut e, 400, 128)
+    assert silent(back)
+}
+
+/// The largest change of slope: a click bends the curve, a sine hardly does.
+priv fn largest_bend(xs: [f32]) -> f32 {
+    let most: f32 = 0.0
+    for i in 2..xs.len() { most = std.num.max(most, (xs[i] - 2.0 * xs[i - 1] + xs[i - 2]).abs()) }
+    most
+}
+
+test "adding, moving and removing effects under a sine does not click" {
+    for owner in [0.0f64, 1.0] {
+        let e = Engine.new(48_000.0) ?? panic_engine()
+        let wave = Vec.from_fn(48_000) { i => 0.5 * std.f32.sin(6.2831855 * (i % 480).to_f32() / 480.0) }
+        assert e.begin_sample(1, 1, 48_000) && e.write_sample(1, 0, 0, wave)
+        let dry = plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0)])
+        let a: (f64, f64, u32) = (5.0, owner, catalog.REVERB)
+        let b: (f64, f64, u32) = (6.0, owner, catalog.COMPRESSOR)
+        let c: (f64, f64, u32) = (7.0, owner, catalog.DELAY)
+        let steps: Vec<Vec<f64>> = [
+            dry.clone(), with_devices(dry, [a]), with_devices(dry, [a, b, c]), with_devices(dry, [c, a, b]),
+            with_devices(dry, [c]), dry.clone(),
+        ]
+        let all: Vec<f32> = []
+        for i in 0..steps.len() {
+            assert e.set_plan(steps[i]) == PLAN_OK
+            if i == 0 { assert e.play(0.0) }
+            let (l, _) = render(mut e, 1130, 128)
+            all.append_copy(l)
+        }
+        // The 3 ms dip moves a level of 0.5 by 0.0035 a frame on top of the sine's own 0.0065.
+        assert largest_step(all) < 0.013
+        assert largest_bend(all) < 0.006
+    }
+}
+
+test "a knob moves without a dip, through a short plan" {
+    let (e, _) = burst()
+    add_constant(mut e, 2, 8000, 0.5)
+    let words = with_devices(plan([1.0], [clip(0.0, 2.0, 0.0, 0.0, 8000.0)]), [(5.0, 0.0, catalog.COMPRESSOR)])
+    let threshold = settings_at(1)
+    words[threshold] = 0.0
+    words[threshold + 4] = 0.0
+    assert e.set_plan(words) == PLAN_OK
+    assert e.play(0.0)
+    let (all, _) = render(mut e, 400, 128)
+    assert near(all[399], 0.5)
+    let small = words[0..threshold + catalog.param_count(catalog.COMPRESSOR).to_u64()].to_vec()
+    small[14] = 0.0
+    small[15] = 0.0
+    small[threshold + 5] = 6.0 // makeup
+    assert e.set_plan(small) == PLAN_OK
+    let (l, _) = render(mut e, 1000, 128)
+    all.append_copy(l)
+    assert (l[999] - 0.5 * 1.9952623).abs() < 0.001
+    for i in 1..l.len() { assert l[i] >= l[i - 1] - 1.0e-5 }
+    small[26] = 6.0
+    assert e.set_plan(small) == PLAN_MATERIAL
+}
+
+test "after a stop effects ring out, and a second stop silences them in 5 ms" {
+    let (e, dry) = burst()
+    let words = with_devices(dry, [(5.0, 0.0, catalog.DELAY)]) // echoes every 3000 frames
+    assert e.set_plan(words) == PLAN_OK
+    assert !e.is_ringing()
+    assert e.play(0.0)
+    let _ = render(mut e, 1000, 128)
+    e.stop()
+    assert e.is_ringing() && !e.is_playing()
+    let (l, _) = render(mut e, 2100, 128)
+    assert loudest(l[1000..]) > 0.1
+    assert e.position() == 1000.0 / RATE
+    e.stop()
+    let (hushed, _) = render(mut e, 7000, 128)
+    assert silent(hushed[40..]) && !e.is_ringing()
+    // The delay was emptied, and playing again starts at full level.
+    assert e.play(0.05)
+    let (again, _) = render(mut e, 2800, 128)
+    assert silent(again)
+    // Playing during a tail keeps it.
+    assert e.play(0.0)
+    let _ = render(mut e, 1000, 128)
+    e.stop()
+    let _ = render(mut e, 500, 128)
+    assert e.play(0.5)
+    let (kept, _) = render(mut e, 2500, 128)
+    assert loudest(kept) > 0.1
+    // Left alone, it ends by itself.
+    e.stop()
+    let _ = render(mut e, 160_000, 4096)
+    assert !e.is_ringing()
+}
+
+test "a tail that would go on for minutes ends within 30 seconds, with a fade" {
+    let (e, dry) = burst()
+    let words = with_devices(dry, [(5.0, 0.0, catalog.DELAY)])
+    words[settings_at(1) + 1] = 95.0
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let _ = render(mut e, 400, 128)
+    e.stop()
+    let (l, _) = render(mut e, 241_000, 4096)
+    assert loudest(l[220_000..232_000]) > 1.0e-4
+    assert silent(l[240_040..]) && !e.is_ringing()
+}
+
+test "clips fade before a seek but echoes do not" {
+    let (e, dry) = burst()
+    assert e.set_plan(with_devices(dry, [(5.0, 0.0, catalog.DELAY)])) == PLAN_OK
+    assert e.play(0.0)
+    let _ = render(mut e, 3050, 128)
+    let (before, _) = render(mut e, 20, 20)
+    assert e.seek(0.8)
+    let (after, _) = render(mut e, 100, 100)
+    assert loudest(before) > 0.1 && loudest(after[60..]) > 0.8 * loudest(before)
+}
+
+test "a mute resets the effects and they rest until sound comes back" {
+    let (e, dry) = burst()
+    let words = with_devices(dry, [(5.0, 0.0, catalog.DELAY)])
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let _ = render(mut e, 1000, 128)
+    words[23] = 0.0
+    assert e.set_plan(words) == PLAN_OK
+    let _ = render(mut e, 500, 128)
+    // Nothing is left to ring, although the echo has not come yet.
+    e.stop()
+    let _ = render(mut e, 64, 64)
+    assert !e.is_ringing()
+    words[23] = 1.0
+    assert e.set_plan(words) == PLAN_OK && e.play(0.2)
+    let (l, _) = render(mut e, 6000, 128)
+    assert silent(l)
+    assert e.seek(0.0)
+    let (again, _) = render(mut e, 4000, 128)
+    assert loudest(again[3100..]) > 0.1
+}
+
+/// Every kind of change while effects run, in blocks of `block`.
+priv fn busy_effects(block: u64) -> Vec<f32> {
+    let e = open()
+    add_steps(mut e, 1, 900)
+    let dry = plan([1.0, 2.0], [clip(0.0, 1.0, 100.0, 50.0, 700.0), clip(1.0, 1.0, 1000.0, 0.0, 300.0)])
+    let a: (f64, f64, u32) = (5.0, 0.0, catalog.REVERB)
+    let b: (f64, f64, u32) = (6.0, 0.0, catalog.DELAY)
+    let c: (f64, f64, u32) = (7.0, 1.0, catalog.EQUALISER)
+    let d: (f64, f64, u32) = (8.0, 2.0, catalog.LIMITER)
+    let first = with_devices(dry, [a, b, c, d])
+    let second = with_devices(dry, [b, a, d])
+    assert e.set_plan(first) == PLAN_OK && e.play(0.0)
+    let all: Vec<f32> = []
+    for step in 0..9 {
+        let (l, r) = render(mut e, 4099, block)
+        all.append_copy(l)
+        all.append_copy(r)
+        match step {
+            0 => { assert e.set_plan(second) == PLAN_OK }
+            1 => { assert e.seek(0.02) }
+            2 => { e.stop() }
+            3 => { assert e.set_plan(first) == PLAN_OK }
+            4 => { assert e.count_in(0.0, 1) == 4000 }
+            5 => {
+                // Sleep for real, wake up inside a step.
+                let (rest, _) = render(mut e, 90_000, block)
+                all.append_copy(rest)
+                assert e.seek(0.0)
+            }
+            6 => { e.stop() }
+            7 => { e.stop() }
+            _ => {}
+        }
+    }
+    all
+}
+
+test "with effects the output does not depend on the block size" {
+    let want = busy_effects(128)
+    assert !silent(want)
+    for block in [7u64, 333, 4096] { assert busy_effects(block) == want }
+}
+
+test "the metronome is not run through the effects of the main track" {
+    let words = plan([], [])
+    words[3] = 1.0
+    let dry = open()
+    assert dry.set_plan(words) == PLAN_OK && dry.play(0.0)
+    let wet = open()
+    assert wet.set_plan(with_devices(words, [(5.0, 0.0, catalog.DELAY)])) == PLAN_OK && wet.play(0.0)
+    let (a, _) = render(mut dry, 9000, 128)
+    let (b, _) = render(mut wet, 9000, 128)
+    assert !silent(a) && a == b
+}
+
+test "rendering effects allocates nothing through dips, mutes, sleep, stops and the end of a tail" {
+    let (e, dry) = burst()
+    let kinds = catalog.EFFECTS
+    let all: Vec<(f64, f64, u32)> = Vec.from_fn(5) { i => ((i + 5).to_f64(), 0.0f64, kinds[i]) }
+    let words = with_devices(dry, all)
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    assert render_without_heap(mut e, 10) == 1280
+    all.push((20.0, 1.0, catalog.REVERB))
+    let more = with_devices(dry, all)
+    more[settings_at(6) + 3] = 6.0
+    assert e.set_plan(more) == PLAN_OK // dips, then switches and changes a knob inside render
+    assert render_without_heap(mut e, 10) == 1280
+    more[23] = 0.0
+    assert e.set_plan(more) == PLAN_OK
+    assert render_without_heap(mut e, 20) == 2560
+    more[23] = 1.0
+    assert e.set_plan(more) == PLAN_OK && e.seek(0.0)
+    assert render_without_heap(mut e, 10) == 1280
+    e.stop()
+    assert render_without_heap(mut e, 1500) == 192_000
+    assert !e.is_ringing()
+    assert e.play(0.0)
+    assert render_without_heap(mut e, 4) == 512
+    e.stop()
+    assert render_without_heap(mut e, 1) == 128
+    e.stop()
+    assert render_without_heap(mut e, 20) == 2560
+    assert !e.is_ringing()
+}

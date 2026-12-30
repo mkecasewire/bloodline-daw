@@ -1,0 +1,7 @@
+/// Follows the beats and bars of a recording whose tempo moves. Builds `beats.wasm`.
+Package {
+    name: "beats"
+    caps: [.Fs]
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+    ffi: Ffi { symbols: ["beats_*"] }
+}
