@@ -1,0 +1,136 @@
+namespace fx
+
+priv fn ts_test_rms(xs: [f32]) -> f64 {
+    std.f64.sqrt(power(xs) / xs.len().to_f64())
+}
+
+/// Drum-like hit: a sharp 5 ms onset burst followed by a 180 ms exponentially decaying sustain tail.
+priv fn ts_test_drum_hit(rate: f64) -> Vec<f32> {
+    let total = frames_in(0.25, rate)
+    let xs: Vec<f32> = Vec.with_capacity(total)
+    for i in 0..total {
+        let t = i.to_f64() / rate
+        let env: f64 = if t < 0.005 {
+            0.8 * std.num.min(1.0, t / 0.0005)
+        } else {
+            0.35 * std.f64.exp(-(t - 0.005) / 0.060)
+        }
+        xs.push((env * std.f64.sin(TAU * 400.0 * t)).to_f32())
+    }
+    xs
+}
+
+test "transient shaper neutral defaults pass input bit-exact" {
+    let orig_l = noise(4000, 0.8, 201)
+    let orig_r = noise(4000, 0.7, 202)
+    orig_l[100] = std.f32.MAX
+    orig_r[100] = -std.f32.MAX
+    orig_l[200] = 1.0e-30
+    orig_r[200] = -1.0e-30
+    let left = orig_l.clone()
+    let right = orig_r.clone()
+    let d = device(TRANSIENT_SHAPER, RATE, [])
+    play(mut d, mut left, mut right, 256)
+    assert left == orig_l
+    assert right == orig_r
+}
+
+test "transient shaper shapes attack and sustain independently across sample rates" {
+    let att_boost_44: f64 = 0.0
+    let sus_boost_44: f64 = 0.0
+    let att_boost_96: f64 = 0.0
+    let sus_boost_96: f64 = 0.0
+
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let hit = ts_test_drum_hit(rate)
+        let att_end = frames_in(0.008, rate)
+        let sus_start = frames_in(0.040, rate)
+        let sus_end = frames_in(0.180, rate)
+        let dry_pk = peak(hit[0..att_end]).to_f64()
+        let dry_sus = ts_test_rms(hit[sus_start..sus_end])
+
+        // Positive Attack boosts the transient peak while leaving the late sustain tail near unity.
+        let d_att_up = device(TRANSIENT_SHAPER, rate.to_f32(), [(TS_ATTACK, 100.0)])
+        let (l_au, r_au) = both(mut d_att_up, hit)
+        assert l_au == r_au
+        let au_pk_db = db(peak(l_au[0..att_end]).to_f64() / dry_pk)
+        let au_sus_db = db(ts_test_rms(l_au[sus_start..sus_end]) / dry_sus)
+        assert au_pk_db > 4.0
+        assert au_sus_db.abs() < 0.5
+
+        // Negative Attack cuts the transient peak while leaving the late sustain tail near unity.
+        let d_att_dn = device(TRANSIENT_SHAPER, rate.to_f32(), [(TS_ATTACK, -100.0)])
+        let (l_ad, _) = both(mut d_att_dn, hit)
+        let ad_pk_db = db(peak(l_ad[0..att_end]).to_f64() / dry_pk)
+        let ad_sus_db = db(ts_test_rms(l_ad[sus_start..sus_end]) / dry_sus)
+        assert ad_pk_db < -4.0
+        assert ad_sus_db.abs() < 0.5
+
+        // Positive Sustain boosts the decay tail while leaving the initial onset transient near unity.
+        let d_sus_up = device(TRANSIENT_SHAPER, rate.to_f32(), [(TS_SUSTAIN, 100.0)])
+        let (l_su, _) = both(mut d_sus_up, hit)
+        let su_pk_db = db(peak(l_su[0..att_end]).to_f64() / dry_pk)
+        let su_sus_db = db(ts_test_rms(l_su[sus_start..sus_end]) / dry_sus)
+        assert su_sus_db > 4.0
+        assert su_pk_db.abs() < 0.5
+
+        // Negative Sustain attenuates the decay tail while leaving the initial onset transient near unity.
+        let d_sus_dn = device(TRANSIENT_SHAPER, rate.to_f32(), [(TS_SUSTAIN, -100.0)])
+        let (l_sd, _) = both(mut d_sus_dn, hit)
+        let sd_pk_db = db(peak(l_sd[0..att_end]).to_f64() / dry_pk)
+        let sd_sus_db = db(ts_test_rms(l_sd[sus_start..sus_end]) / dry_sus)
+        assert sd_sus_db < -4.0
+        assert sd_pk_db.abs() < 0.5
+
+        if rate == 44_100.0 {
+            att_boost_44 = au_pk_db
+            sus_boost_44 = su_sus_db
+        }
+        if rate == 96_000.0 {
+            att_boost_96 = au_pk_db
+            sus_boost_96 = su_sus_db
+        }
+    }
+
+    assert (att_boost_44 - att_boost_96).abs() < 1.0
+    assert (sus_boost_44 - sus_boost_96).abs() < 1.0
+}
+
+test "transient shaper leaves a steady sine near unity" {
+    let total = frames_in(1.0, 48_000.0)
+    let steady_from = total / 2
+    let tone = sine(total, 1000.0, 0.5, 48_000.0)
+    let dry_rms = ts_test_rms(tone[steady_from..])
+    let cases = [
+        (100.0f64, 0.0f64), (-100.0, 0.0), (0.0, 100.0), (0.0, -100.0), (100.0, 100.0), (-100.0, -100.0),
+    ]
+    for c in cases {
+        let d = device(TRANSIENT_SHAPER, RATE, [(TS_ATTACK, c.0), (TS_SUSTAIN, c.1)])
+        let (l, _) = both(mut d, tone)
+        let delta_db = db(ts_test_rms(l[steady_from..]) / dry_rms)
+        assert delta_db.abs() < 0.25
+    }
+}
+
+test "transient shaper preserves stereo balance and reproduces fresh output after reset" {
+    let hit = ts_test_drum_hit(48_000.0)
+    let left = hit.clone()
+    let right: Vec<f32> = Vec.with_capacity(hit.len())
+    for x in hit { right.push(0.25 * x) }
+
+    let d = device(TRANSIENT_SHAPER, RATE, [(TS_ATTACK, 100.0), (TS_SUSTAIN, 50.0)])
+    play(mut d, mut left, mut right, 256)
+    for i in 0..left.len() {
+        assert (left[i].to_f64() * 0.25 - right[i].to_f64()).abs() < 1.0e-5
+    }
+
+    // After resetting a used device (even mid-glide), output matches a fresh instance bit-for-bit.
+    assert d.set(TS_ATTACK.to_u32(), -50.0)
+    let _ = both(mut d, noise(200, 0.7, 203))
+    d.reset()
+    let fresh = device(TRANSIENT_SHAPER, RATE, [(TS_ATTACK, -50.0), (TS_SUSTAIN, 50.0)])
+    let (a_l, a_r) = both(mut d, hit)
+    let (b_l, b_r) = both(mut fresh, hit)
+    assert a_l == b_l
+    assert a_r == b_r
+}

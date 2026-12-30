@@ -1,0 +1,23 @@
+namespace master
+
+test "a sustained tone below the absolute loudness gate is quiet rather than silent" {
+    let (l, r) = test_mix(24000, 48000.0, 0.0001)
+    let .Some(out) = render(l, r, 48000.0, STREAMING, 1.0, 79) else { assert false; return }
+    assert out.report.before.lufs == meter.FLOOR_DB.to_f64()
+    let (loud, peak) = verify_levels(out.left, out.right, 48000.0)
+    assert (loud - STREAMING.lufs).abs() <= 0.5
+    assert peak <= STREAMING.ceiling_dbtp && out.report.reached
+}
+
+test "an isolated impulse prioritises the ceiling without moving or stretching the hit" {
+    let l: Vec<f32> = Vec.filled(48000, 0.0)
+    l[23099] = 1.0
+    let .Some(out) = render(l, [], 48000.0, LOUD, 1.0, 1) else { assert false; return }
+    let (loud, peak) = verify_levels(out.left, out.right, 48000.0)
+    assert out.report.limited && !out.report.reached
+    let .Some(shortfall) = out.report.shortfall_lu() else { assert false; return }
+    assert (shortfall - (LOUD.lufs - loud)).abs() < 0.01
+    assert loud < LOUD.lufs - 0.5 && peak <= LOUD.ceiling_dbtp
+    assert out.left.len() == l.len() && out.left[23099] > 0.5
+    for x in out.left { assert x.abs() <= out.left[23099] }
+}

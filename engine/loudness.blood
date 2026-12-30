@@ -1,0 +1,30 @@
+/// Loudness, true peak, correlation and spectrum of the main track, measured only while someone looks.
+namespace engine;
+
+/// Values `Engine.read_measured` writes, in the order of docs/architecture.md.
+pub const MEASURED: u64 = 12 + meter.SPECTRUM_BANDS
+
+/// Starts measuring, from nothing if it already was, or stops and frees the memory it took.
+pub fn Engine.set_measuring(mut e: Engine, on: bool) {
+    e.measured = []
+    if on && meter.Meter.new(e.rate.to_f32()) is .Some(m) { e.measured.push(m) }
+}
+
+/// Measures audio that does not come from the timeline. False when closed, for unequal lengths or over `MAX_BLOCK`.
+pub fn Engine.measure_audio(mut e: Engine, left: [f32], right: [f32]) -> bool {
+    !e.measured.is_empty() && e.measured[0].feed(left, right)
+}
+
+/// Writes the measurements if `out` holds them. Returns the values needed, 0 when closed.
+pub fn Engine.read_measured(e: Engine, mut out: [f32]) -> u64 {
+    if e.measured.is_empty() { return 0 }
+    if out.len() < MEASURED { return MEASURED }
+    let r = e.measured[0].read()
+    let values: [f32; 12] = [
+        r.momentary_lufs, r.max_momentary_lufs, r.short_term_lufs, r.max_short_term_lufs, r.integrated_lufs, r.loudness_range_lu,
+        r.true_peak_left_dbtp, r.true_peak_right_dbtp, r.true_peak_dbtp, r.correlation, r.level_left_db, r.level_right_db,
+    ]
+    for i in 0..values.len() { out[i] = values[i] }
+    for i in 0..meter.SPECTRUM_BANDS { out[values.len() + i] = r.spectrum[i] }
+    MEASURED
+}

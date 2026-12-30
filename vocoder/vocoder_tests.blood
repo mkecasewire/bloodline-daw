@@ -1,0 +1,261 @@
+namespace vocoder
+
+priv const RATE: f32 = 48000.0
+
+priv fn make(rate: f32, count: f64) -> Device {
+    let .Some(d) = move Device.new(rate) else { assert false; return make(RATE, count) }
+    assert d.set(0, count)
+    d
+}
+
+priv fn sine(n: u64, hz: f64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n { out.push((0.5 * std.f64.sin(std.f64.TAU * i.to_f64() * hz / RATE.to_f64())).to_f32()) }
+    out
+}
+
+priv fn noise(n: u64, seed: u64) -> Vec<f32> {
+    let state = seed
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for _ in 0..n { out.push(audio.rng_bipolar(mut state) * 0.5) }
+    out
+}
+
+priv fn run(mut d: Device, mut left: [f32], mut right: [f32], a: [f32], b: [f32], block: u64) {
+    let at: u64 = 0
+    while at < left.len() {
+        let end = std.num.min(left.len(), at + block)
+        d.process(mut left[at..end], mut right[at..end], a[at..end], b[at..end])
+        at = end
+    }
+}
+
+priv fn mono(mut d: Device, carrier: [f32], voice: [f32]) -> Vec<f32> {
+    let l = carrier.to_vec()
+    let r = carrier.to_vec()
+    run(mut d, mut l, mut r, voice, voice, 128)
+    assert l == r
+    l
+}
+
+priv fn peak(samples: [f32]) -> f32 {
+    let top: f32 = 0.0
+    for x in samples {
+        assert x.is_finite()
+        top = std.num.max(top, x.abs())
+    }
+    top
+}
+
+priv fn rms(samples: [f32]) -> f64 {
+    let total: f64 = 0.0
+    for x in samples { total += x.to_f64() * x.to_f64() }
+    std.f64.sqrt(total / samples.len().to_f64())
+}
+
+test "rates and numbered parameters are validated and refusals leave sound unchanged" {
+    for rate in [0.0f32, -48000.0, 7999.0, 192001.0, std.f32.NAN, std.f32.INFINITY] {
+        assert Device.new(rate).is_none()
+    }
+    let carrier = noise(4096, 503)
+    let voice = noise(4096, 91)
+    for rate in [8000.0f32, 192000.0] {
+        let d = make(rate, 32.0)
+        assert d.latency() == 0
+        let out = mono(mut d, carrier, voice)
+        assert peak(out) > 0.01 && peak(out) < 10.0
+    }
+    let names = ["Bands", "Attack", "Release", "Shift", "Sibilance", "Built-in carrier", "Root", "Chord", "Hold", "Mix", "Output"]
+    let list = params()
+    assert list.len() == names.len()
+    let plain = make(RATE, 16.0)
+    let touched = make(RATE, 16.0)
+    for i in 0..list.len() {
+        let p = list[i]
+        assert p.name == names[i]
+        assert p.min < p.max && p.default >= p.min && p.default <= p.max
+        let d = make(RATE, 16.0)
+        assert d.set(i.to_u32(), p.min) && d.set(i.to_u32(), p.max)
+        for bad in [p.min - 0.001, p.max + 0.001, std.f64.NAN, std.f64.INFINITY, -std.f64.INFINITY, 1.0e300] {
+            assert !touched.set(i.to_u32(), bad)
+        }
+        if p.whole { assert !touched.set(i.to_u32(), p.min + 0.5) }
+    }
+    for i in [PARAM_COUNT, std.u32.MAX] {
+        assert param(i).is_none() && !touched.set(i, 0.0)
+    }
+    assert mono(mut plain, carrier, voice) == mono(mut touched, carrier, voice)
+}
+
+test "invalid blocks do nothing and the two read-only voice channels may be the same" {
+    let raw = noise(MAX_BLOCK + 1, 1234)
+    let voice = noise(MAX_BLOCK + 1, 21)
+    let d = make(RATE, 16.0)
+    let a = raw.clone()
+    let b = raw.clone()
+    d.process(mut a, mut b, voice, voice)
+    d.process(mut a[0..10], mut b[0..9], voice[0..10], voice[0..10])
+    d.process(mut a[0..10], mut b[0..10], voice[0..10], voice[0..9])
+    d.process(mut a[0..10], mut b[0..10], voice[0..11], voice[0..10])
+    d.process(mut a[0..0], mut b[0..0], voice[0..0], voice[0..0])
+    assert a == raw && b == raw
+    d.process(mut a[0..MAX_BLOCK], mut b[0..MAX_BLOCK], voice[0..MAX_BLOCK], voice[0..MAX_BLOCK])
+    assert a != raw && a == b
+}
+
+priv fn journey(block: u64) -> (Vec<f32>, Vec<f32>) {
+    let d = make(RATE, 32.0)
+    let l = noise(10000, 10)
+    let r = noise(10000, 12)
+    let a = noise(10000, 32)
+    let b = sine(10000, 1990.0)
+    let points = [0u64, 2000, 2140, 2500, 3800, 4100, 5000, 10000]
+    for i in 0..7u64 {
+        if i > 0 {
+            for j in 0..11u64 { assert d.set(j.to_u32(), PRESETS[i - 1][j]) }
+            assert d.set(8, if i == 2 { 1.0 } else { 0.0 })
+        }
+        let start = points[i]
+        let end = points[i + 1]
+        run(mut d, mut l[start..end], mut r[start..end], a[start..end], b[start..end], block)
+    }
+    (l, r)
+}
+
+test "playing through presets and rapid bank changes is independent of block size" {
+    let (a, b) = journey(4096)
+    assert peak(a) > 0.01 && a != b
+    for block in [1u64, 37, 128] {
+        let (l, r) = journey(block)
+        assert l == a && r == b
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn no_heap(mut d: Device, list: [Param], mut l: [f32], mut r: [f32], voice: [f32]) {
+    for round in 0..3 {
+        for i in 0..list.len() {
+            let p = list[i]
+            assert d.set(i.to_u32(), if round == 0 { p.min } else if round == 1 { p.max } else { p.default })
+            assert !d.set(i.to_u32(), std.f64.NAN)
+            d.process(mut l, mut r, voice, voice)
+        }
+        assert d.set(0, 8.0) && d.set(0, 32.0)
+        d.process(mut l, mut r, voice, voice)
+        d.reset()
+        assert d.latency() == 0
+    }
+}
+
+test "set, process and reset allocate nothing after construction" {
+    let d = make(RATE, 16.0)
+    let l = noise(1024, 42)
+    let r = noise(1024, 11)
+    let voice = noise(1024, 50)
+    let list = params()
+    let start = std.perf.heap_allocs()
+    no_heap(mut d, list, mut l, mut r, voice)
+    assert std.perf.heap_allocs() == start
+}
+
+test "reset retains the settings and returns to the same sound as a fresh device" {
+    let d = make(RATE, 8.0)
+    let fresh = make(RATE, 8.0)
+    let carrier = noise(4096, 27)
+    let voice = noise(4096, 77)
+    let _ = mono(mut d, carrier, voice)
+    for i in 0..11u64 {
+        assert d.set(i.to_u32(), PRESETS[3][i])
+        assert fresh.set(i.to_u32(), PRESETS[3][i])
+    }
+    let _ = mono(mut d, carrier[0..100], voice[0..100])
+    d.reset()
+    assert mono(mut d, carrier, voice) == mono(mut fresh, carrier, voice)
+}
+
+test "nonfinite samples are silence and extreme finite inputs produce finite sound" {
+    let input = noise(4096, 951)
+    let holes = input.clone()
+    for i in 0..300u64 {
+        input[i + 20] = [std.f32.INFINITY, -std.f32.INFINITY, std.f32.NAN][i % 3]
+        holes[i + 20] = 0.0
+    }
+    let a = make(RATE, 24.0)
+    let b = make(RATE, 24.0)
+    assert mono(mut a, input, input) == mono(mut b, holes, holes)
+    for i in 0..4000u64 { input[i] = if i % 2 == 0 { std.f32.MAX } else { -std.f32.MAX } }
+    assert a.set(10, 18.0) && a.set(9, 50.0)
+    assert peak(mono(mut a, input, input)).is_finite()
+}
+
+test "dry bypass is exact and mix reaches it after a glide" {
+    let input = noise(4096, 9)
+    input[42] = std.f32.MAX
+    input[43] = -std.f32.MAX
+    input[44] = 1.0e-32
+    let voice = noise(4096, 11)
+    let dry = make(RATE, 8.0)
+    assert dry.set(9, 0.0)
+    assert mono(mut dry, input, voice) == input
+    let d = make(RATE, 16.0)
+    let _ = mono(mut d, input, voice)
+    assert d.set(9, 0.0)
+    let out = mono(mut d, input, voice)
+    assert out[0..500] != input[0..500]
+    assert out[1000..] == input[1000..]
+}
+
+test "changing bank size twice on a sine makes no click" {
+    let input = sine(24000, 220.0)
+    for up in [true, false] {
+        let d = make(RATE, if up { 8.0 } else { 32.0 })
+        let result = mono(mut d, input[0..12000], input[0..12000])
+        assert d.set(0, if up { 32.0 } else { 8.0 })
+        result.append_copy(mono(mut d, input[12000..12128], input[12000..12128]))
+        assert d.set(0, 16.0)
+        result.append_copy(mono(mut d, input[12128..], input[12128..]))
+        let scale = peak(result[11000..])
+        assert scale > 0.01
+        for i in 11000..result.len() {
+            let corner = (result[i] - 2.0 * result[i - 1] + result[i - 2]).abs()
+            assert corner / scale < 0.006
+        }
+    }
+}
+
+test "long random moves stay bounded at different sample rates" (seed: u64) {
+    let list = params()
+    let rate = [8000.0f32, 44100.0, 48000.0, 192000.0][seed % 4]
+    let d = make(rate, 32.0)
+    let state = 111 + seed * 3271
+    let top: f32 = 0.0
+    for round in 0..1200u64 {
+        for _ in 0..3 {
+            let i = (audio.rng_u01(mut state) * list.len().to_f32()).to_u64() % list.len()
+            let p = list[i]
+            let value = std.num.clamp(audio.rng_u01(mut state).to_f64() * 2.0 - 0.5, 0.0, 1.0)
+            let x = p.min + (p.max - p.min) * value
+            assert d.set(i.to_u32(), if p.whole { std.f64.round(x) } else { x })
+        }
+        let n = 1 + (audio.rng_u01(mut state) * 200.0).to_u64()
+        let l = noise(n, state)
+        let r = noise(n, state ^ 132)
+        let control = noise(n, state ^ 922)
+        let pulse: Vec<f32> = Vec.filled(n, 0.0)
+        if round % 2 == 0 { pulse[0] = 1.0 }
+        d.process(mut l, mut r, control, pulse)
+        top = std.num.max(top, std.num.max(peak(l), peak(r)))
+        assert top < 32.0
+    }
+    assert top > 0.1
+    assert d.set(8, 0.0) && d.set(2, 5.0)
+    let silence = Vec.filled<f32>(4096, 0.0)
+    let l = silence.clone()
+    let r = silence.clone()
+    for _ in 0..rate.to_u64() / 2048 + 1 {
+        std.slice.fill(mut l[0..], 0.0)
+        std.slice.fill(mut r[0..], 0.0)
+        d.process(mut l, mut r, silence, silence)
+    }
+    assert peak(l) == 0.0 && peak(r) == 0.0
+}

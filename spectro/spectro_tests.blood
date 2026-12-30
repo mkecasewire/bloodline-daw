@@ -1,0 +1,86 @@
+namespace spectro
+
+priv fn picture(samples: [f32], v: View) -> Vec<f32> {
+    let out = Vec.filled<f32>(v.columns.to_u64() * v.rows.to_u64(), 1234.0)
+    assert levels(samples, v, mut out)
+    out
+}
+
+priv fn peak_row(image: [f32], x: u64, w: u64) -> u64 {
+    let best: u64 = 0
+    for row in 1..image.len() / w {
+        if image[row * w + x] > image[best * w + x] { best = row }
+    }
+    best
+}
+
+priv fn expected(scale: Scale, hz: f64) -> u64 {
+    let part = match scale {
+        .Linear => (hz - 20.0) / 3980.0
+        .Log => std.f64.log10(hz / 20.0) / std.f64.log10(200.0)
+        .Mel => std.f64.log10((hz + 700.0) / 720.0) / std.f64.log10(4700.0 / 720.0)
+    }
+    (part * 80.0).to_u64()
+}
+
+test "a half scale sine measures minus six dB at all scales and zooms" {
+    for hz in [1000.0f64, 1223.0] {
+        let samples = Vec.filled<f32>(65536, 0.0)
+        for i in 0..samples.len() { samples[i] = (0.5 * std.f64.sin(std.f64.TAU * hz * i.to_f64() / 8000.0)).to_f32() }
+        for scale in [Scale.Linear, .Log, .Mel] {
+            for step in [8.0f64, 128.0, 8192.0] {
+                let v = View { rate: 8000, origin: 8192.0, step, rows: 80, columns: 3, scale }
+                let image = picture(samples, v)
+                let row = peak_row(image, 1, 3)
+                assert row == expected(scale, hz)
+                assert (image[row * 3 + 1] + 6.0206).abs() < 0.1
+            }
+        }
+    }
+}
+
+test "a click survives the largest columns and tiles join at fractional zoom" {
+    let samples = Vec.filled<f32>(100000, 0.0)
+    for step in [8.0f64, 85.75, 1024.0, 16384.0] {
+        let at = (8192.0 + 2.45 * step).to_u64()
+        samples[at] = 1.0
+        let v = View { rate: 8000, origin: 8192.0, step, rows: 40, columns: 5, scale: .Log }
+        let full = picture(samples, v)
+        let left = picture(samples, View { columns: 2, ..v })
+        let right = picture(samples, View { columns: 3, first: 2, ..v })
+        for row in 0..40u64 {
+            let i = row * 5
+            assert full[i..i + 2] == left[row * 2..row * 2 + 2]
+            assert full[i + 2..i + 5] == right[row * 3..row * 3 + 3]
+            assert full[i + 2] > -80.0
+            for x in [0u64, 1, 3, 4] { assert full[i + 2] > full[i + x] }
+        }
+        samples[at] = 0.0
+    }
+}
+
+test "a rising sweep passes through the expected frequencies" {
+    let samples = Vec.filled<f32>(64000, 0.0)
+    for i in 0..samples.len() {
+        let t = i.to_f64() / 8000.0
+        samples[i] = std.f64.sin(std.f64.TAU * (500.0 * t + 125.0 * t * t)).to_f32()
+    }
+    for step in [8.0f64, 128.0, 512.0] {
+        for at in [8000u64, 32000, 56000] {
+            let v = View { rate: 8000, origin: at.to_f64() - 1.5 * step, step, rows: 80, columns: 3, scale: .Linear }
+            let row = peak_row(picture(samples, v), 1, 3)
+            let want = expected(.Linear, 500.0 + at.to_f64() / 32.0)
+            assert row <= want + 1 && row + 1 >= want
+        }
+    }
+}
+
+test "bad dimensions are refused and damaged or silent input has a finite floor" {
+    let out = Vec.filled<f32>(8, 1.0)
+    let samples: Vec<f32> = [std.f32.NAN, 0.0, std.f32.INFINITY]
+    assert !spectro_levels(samples, 44100, 0.0, 1.0, 0, 3, 3, 1, mut out)
+    assert !spectro_levels(samples, 44100, 0.0, std.f64.NAN, 0, 2, 4, 1, mut out)
+    assert !spectro_levels(samples, 44100, 0.0, 1.0, 0, 2, 4, 3, mut out)
+    assert spectro_levels(samples, 44100, 0.0, 1.0, 0, 2, 4, 1, mut out)
+    for x in out { assert x == -120.0 }
+}
