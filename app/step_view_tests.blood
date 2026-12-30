@@ -1,0 +1,242 @@
+/// Shows drum clips as steps, changes them with pointer and keys, and checks the notes that come out.
+namespace app;
+
+priv const KICK: i32 = 36
+priv const SNARE: i32 = 38
+priv const HAT: i32 = 42
+
+priv fn drum_hit(start: f64, pitch: i32, velocity: f64) -> notes.Note { notes.Note { start, length: 0.2, pitch, velocity } }
+
+// A bar as a Live set brings it: swung sixteenths of a hat, a kick played a little early, a snare with a drag before it, a
+// group and a chance.
+priv fn swung_bar(at: f64) -> Vec<notes.Note> {
+    let out: Vec<notes.Note> = []
+    for i in 0..16u64 { out.push(drum_hit(at + i.to_f64() * 0.25 + if i % 2 == 1 { 0.0713 } else { 0.0 }, HAT, 0.3 + i.to_f64() / 40.0)) }
+    for start in [0.0f64, 1.4871, 2.5] { out.push(drum_hit(at + start, KICK, 0.9)) }
+    for start in [1.0f64, 2.8333, 2.9167, 3.0] { out.push(drum_hit(at + start, SNARE, 0.7)) }
+    out.push(notes.Note { chance: 0.4, range: -0.2, ..drum_hit(at + 3.75, KICK, 0.5) })
+    out.push(notes.Note { group: 1, chance: 0.5, ..drum_hit(at + 3.5, 46, 0.6) })
+    out.push(notes.Note { group: 1, chance: 0.5, ..drum_hit(at + 3.5, 49, 0.6) })
+    out.sort_by { a, b => a.start.cmp(b.start) }
+    out
+}
+
+// A drum clip from beat 4 on, open as steps.
+priv fn stepping(xs: Vec<notes.Note>, dur: f64) -> (Rig, u32) {
+    let r = Rig.empty()
+    let t = r.m.song.add_track("Drums") ?? 0
+    assert r.m.song.set_instrument(t, catalog.DRUMS).is_some()
+    let clip = r.m.song.add_note_clip(t, "Beat", 4.0, dur, xs) ?? 0
+    r.m.open_notes(clip)
+    r.redraw()
+    r.pick("Steps")
+    assert r.m.shows_steps() && r.controls("Steps of the drum clip").len() == 1 && r.controls("Piano keys").is_empty()
+    (move r, clip)
+}
+
+priv fn beat_of(r: Rig, clip: u32) -> Vec<notes.Note> { (r.m.song.clip_notes(clip) ?? []).to_vec() }
+
+// The hits of a pad as start and strength.
+priv fn pad_row(r: Rig, clip: u32, key: i32) -> str {
+    std.text.join(["${short_number(n.start, 3)}:${short_number(n.velocity, 2)}" for n in beat_of(r, clip) if n.pitch == key], " ")
+}
+
+// The middle of a step in the window.
+priv fn step_spot(r: Rig, key: i32, at: u64) -> (f64, f64) {
+    let .Some(n) = r.m.notes else { assert false; return (0.0, 0.0) }
+    let l = lay_steps(r.m.step_grid, n.roll)
+    let (x, y, _, _) = r.controls("Steps of the drum clip")[0]
+    let i = l.rows.find_index({ p => p == key }) ?? 0
+    (x + l.x(at - l.first) + l.cell / 2.0, y + (i - l.top).to_f64() * STEP_ROW_H + STEP_ROW_H / 2.0)
+}
+
+test "every note of a swung beat is in one step, and changing a step leaves all others exactly as they were" {
+    let xs = swung_bar(0.0)
+    xs.append_move(swung_bar(4.0))
+    let g = StepRule { from: 0.0, to: 8.0, w: 0.25 }
+    let keys: [i32; 5] = [KICK, SNARE, HAT, 46, 49]
+    let seen: Vec<u64> = []
+    for key in keys { for c in step_cells(xs, g, key) { for i in c.hits { seen.push(i) } } }
+    seen.sort()
+    assert seen == [i for i in 0..xs.len()]
+    // A swung hat belongs to its own step, and the early kick to the step it was meant for.
+    let hats = step_cells(xs, g, HAT)
+    assert hats.len() == 32 && hats[1].at == 1 && hats[1].off > 0.25 && hats[1].off < 0.3
+    assert step_cells(xs, g, KICK)[1].at == 6 && step_cells(xs, g, KICK)[1].off < 0.0
+    for key in keys { for at in 0..32u64 {
+        let there = step_cells(xs, g, key).any({ c => c.at == at })
+        if there {
+            let .Some(less) = change_step(xs, g, key, at, .Clear, 0.0) else { assert false; return }
+            assert less.len() < xs.len() && less.all({ n => xs.contains(n) })
+        } else {
+            let .Some(more) = change_step(xs, g, key, at, .Level { to: 0.8 }, 0.0) else { assert false; return }
+            assert more.len() == xs.len() + 1 && xs.all({ n => more.contains(n) })
+            assert change_step(more, g, key, at, .Clear, 0.0) == .Some(xs.clone())
+        }
+    } }
+}
+
+test "swing as wide as Drum steps makes it stays on its step, and rolls are one step" {
+    let g = StepRule { from: 2.0, to: 6.0, w: 0.25 }
+    let grid = Vec.filled(128, 0.0f64)
+    for i in 0..16u64 { grid[i] = 0.8 }
+    let .Some(made) = patterns.step_notes(16, 1, 4.0, 0.5, grid) else { assert false; return }
+    let xs = [drum_hit(2.0 + n.start, n.pitch, n.velocity) for n in made]
+    assert [c.at for c in step_cells(xs, g, KICK)] == [i for i in 0..16u64]
+    for n in ROLLS {
+        let .Some(rolled) = change_step([drum_hit(2.5, SNARE, 0.5)], g, SNARE, 2, .Hits { n }, 0.0) else { assert false; return }
+        let cells = step_cells(rolled, g, SNARE)
+        assert rolled.len() == n && cells.len() == 1 && cells[0].even && cells[0].at == 2
+        let .Some(late) = change_step(rolled, g, SNARE, 2, .Shift { to: 0.1 }, 0.0) else { assert false; return }
+        assert std.f64.abs(late[0].start - 2.525) < 0.000001 && step_cells(late, g, SNARE)[0].hits.len() == n
+        let .Some(one) = change_step(rolled, g, SNARE, 2, .Hits { n: 1 }, 0.0) else { assert false; return }
+        assert one.len() == 1 && one[0].start == 2.5 && one[0].length == 0.25
+    }
+    // Sixteenths of 1/64 are a roll in each step.
+    let fast = [drum_hit(2.0 + i.to_f64() / 16.0, HAT, 0.5) for i in 0..64u64]
+    assert step_cells(fast, g, HAT).len() == 16 && step_cells(fast, g, HAT).all({ c => c.even && c.hits.len() == 4 })
+}
+
+test "steps are set, dragged, cleared and changed by pointer, each as one undo step" {
+    let (r, clip) = stepping([drum_hit(0.0, KICK, 0.9)], 4.0)
+    let p = step_spot(r, SNARE, 4)
+    r.click(0, p.0, p.1)
+    assert pad_row(r, clip, SNARE) == "1:0.8"
+    r.drag(0, p, (p.0, p.1 + 30.0))
+    assert pad_row(r, clip, SNARE) == "1:0.5"
+    // A click alone only chooses the step.
+    r.click(0, p.0, p.1)
+    assert pad_row(r, clip, SNARE) == "1:0.5"
+    r.pick("Roll of 3 hits")
+    assert pad_row(r, clip, SNARE) == "1:0.5 1.083:0.5 1.167:0.5"
+    r.pick("Later")
+    assert pad_row(r, clip, SNARE) == "1.012:0.5 1.096:0.5 1.179:0.5"
+    r.pick("Less often")
+    assert beat_of(r, clip).count({ n => n.chance < 0.95 }) == 3
+    r.click(RIGHT_BUTTON, p.0, p.1)
+    assert pad_row(r, clip, SNARE) == "" && pad_row(r, clip, KICK) == "0:0.9"
+    for want in ["1.012:0.5 1.096:0.5 1.179:0.5", "1.012:0.5 1.096:0.5 1.179:0.5", "1:0.5 1.083:0.5 1.167:0.5", "1:0.5", "1:0.8", ""] {
+        r.key(CTRL, 122.0)
+        assert pad_row(r, clip, SNARE) == want
+    }
+    assert r.m.shows_steps()
+    r.pick("Notes")
+    assert !r.m.shows_steps() && r.controls("Piano keys").len() == 1
+}
+
+test "everything works with the keyboard" {
+    let (r, clip) = stepping([drum_hit(0.0, KICK, 0.9)], 4.0)
+    // Right, down to the next pads and Enter.
+    let rows = step_rows((r.m.notes ?? return).roll)
+    let snare = (rows.find_index({ p => p == SNARE }) ?? 0) - (rows.find_index({ p => p == r.m.step_grid.key }) ?? 0)
+    for _ in 0..4 { r.key(0, 63235.0) }
+    for _ in 0..snare { r.key(0, 63233.0) }
+    r.key(0, ENTER)
+    assert pad_row(r, clip, SNARE) == "1:0.8" && r.m.spoken().contains("step 5, strength 80%")
+    r.key(CTRL, 63233.0)
+    assert pad_row(r, clip, SNARE) == "1:0.75"
+    r.key(0, 50.0)
+    assert pad_row(r, clip, SNARE) == "1:0.75 1.125:0.75"
+    r.key(SHIFT, 63234.0)
+    assert pad_row(r, clip, SNARE) == "0.988:0.75 1.113:0.75"
+    r.key(SHIFT, 63233.0)
+    assert beat_of(r, clip).count({ n => std.f64.abs(n.chance - 0.9) < 0.001 }) == 2
+    r.key(0, 49.0)
+    assert pad_row(r, clip, SNARE) == "0.988:0.75"
+    r.key(0, DELETE)
+    assert pad_row(r, clip, SNARE) == "" && r.m.song.clip(clip).is_some()
+    r.key(CTRL, 122.0)
+    assert pad_row(r, clip, SNARE) == "0.988:0.75"
+}
+
+test "a row with its own length runs against the others through 64 bars, and gets its notes back" {
+    let xs: Vec<notes.Note> = []
+    for bar in 0..64u64 { xs.append_move(swung_bar(bar.to_f64() * 4.0)) }
+    let (r, clip) = stepping(xs, 256.0)
+    let before = beat_of(r, clip)
+    assert before.len() == 64 * 26
+    r.m.step_grid.key = HAT
+    r.pick("Shorter row")
+    // One bar of sixteen steps, then fifteen, fourteen and thirteen.
+    for _ in 0..3 { r.pick("Shorter row") }
+    let after = beat_of(r, clip)
+    let hats = [n for n in after if n.pitch == HAT]
+    assert hats.len() == 1024 && [n for n in after if n.pitch != HAT] == [n for n in before if n.pitch != HAT]
+    for i in 13..hats.len() { assert std.f64.abs(hats[i].start - hats[i - 13].start - 3.25) < 0.0001 && hats[i].velocity == hats[i - 13].velocity }
+    // A change of one step is one of every round, also where the row comes by later.
+    r.m.step_grid.at = 14
+    r.pick("Louder")
+    let louder = [n for n in beat_of(r, clip) if n.pitch == HAT]
+    assert louder.len() == 1024
+    for i in 0..1024u64 { assert std.f64.abs(louder[i].velocity - hats[i].velocity - if i % 13 == 1 { 0.05 } else { 0.0 }) < 0.0001 }
+    r.key(CTRL, 122.0)
+    r.pick("As long as the clip")
+    let back = beat_of(r, clip)
+    assert back.len() == before.len() && before.all({ n => back.contains(n) })
+    for _ in 0..5 { r.key(CTRL, 122.0) }
+    assert beat_of(r, clip) == before
+    r.key(CTRL, 63235.0)
+    // Sideways through all bars.
+    for _ in 0..70 { r.m.wheel_steps(1.0, 0.0, 0) }
+    r.redraw()
+    let p = step_spot(r, 39, 1023)
+    r.click(0, p.0, p.1)
+    assert beat_of(r, clip).any({ n => n.pitch == 39 && n.start > 255.7 })
+}
+
+test "a fill and another version change only their own notes" {
+    let xs = swung_bar(0.0)
+    xs.append_move(swung_bar(4.0))
+    let (r, clip) = stepping(xs, 8.0)
+    let before = beat_of(r, clip)
+    r.pick("Fill the last bar")
+    let filled = beat_of(r, clip)
+    assert filled != before && [n for n in filled if n.start < 6.0] == [n for n in before if n.start < 6.0]
+    assert [n for n in filled if n.pitch == KICK] == [n for n in before if n.pitch == KICK]
+    assert filled.count({ n => n.start >= 6.0 && n.pitch >= 45 && n.pitch <= 50 && n.pitch != 46 }) > 0
+    r.key(CTRL, 122.0)
+    assert beat_of(r, clip) == before
+    for key in [KICK, SNARE, HAT, 49] {
+        r.m.step_grid.key = key
+        r.redraw()
+        r.pick("Another version")
+        let next = beat_of(r, clip)
+        assert pad_row(r, clip, key) != "" && [n for n in next if n.pitch != key] == [n for n in before if n.pitch != key]
+        assert [n for n in next if n.pitch == key] != [n for n in before if n.pitch == key]
+        assert next.all({ n => n.start >= 0.0 && n.start < 8.0 })
+        r.key(CTRL, 122.0)
+        assert beat_of(r, clip) == before
+    }
+}
+
+test "a cell is changed while it plays, and other instruments have no steps" {
+    let r = Rig.empty()
+    let t = r.m.song.add_track("Drums") ?? 0
+    r.m.song.set_instrument(t, catalog.DRUMS)
+    let line = r.m.song.add_row("One") ?? 0
+    let clip = r.m.song.set_cell_notes(line, t, "Beat", 4.0, [drum_hit(0.0, KICK, 0.9)]) ?? 0
+    r.m.launch.open = true
+    r.m.open_cell_notes(clip)
+    assert r.m.set_playing([t.to_f64(), clip.to_f64(), 0.5, 1.0, 0.0, 0.0])
+    r.redraw()
+    r.pick("Steps")
+    let p = step_spot(r, SNARE, 12)
+    r.click(0, p.0, p.1)
+    assert pad_row(r, clip, SNARE) == "3:0.8" && r.m.shows_steps() && r.m.playing(t).now == clip.to_f64()
+    r.key(CTRL, 122.0)
+    assert pad_row(r, clip, SNARE) == ""
+    r.m.song.set_instrument(t, catalog.SYNTH)
+    r.redraw()
+    assert !r.m.shows_steps() && r.controls("Steps").is_empty() && r.controls("Piano keys").len() == 1
+}
+
+test "a trimmed clip has its first step where it begins, and what it hides stays" {
+    let (r, clip) = stepping(swung_bar(0.0), 4.0)
+    assert r.m.song.trim_start(clip, 5.0)
+    r.redraw()
+    let before = beat_of(r, clip)
+    let p = step_spot(r, 39, 0)
+    r.click(0, p.0, p.1)
+    let after = beat_of(r, clip)
+    assert after.len() == before.len() + 1 && before.all({ n => after.contains(n) }) && after.any({ n => n.pitch == 39 && n.start == 1.0 })
+}

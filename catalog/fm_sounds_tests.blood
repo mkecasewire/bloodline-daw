@@ -1,0 +1,16 @@
+namespace catalog
+
+test "every FM sound has a name of its own and a group, and stays in its place" {
+    let names: Vec<str> = []
+    for i in 0..preset_count(FM) {
+        let .Some(p) = preset(FM, i) else { assert false; return }
+        assert !names.contains(p.name) && fm_group(i) is .Some(_)
+        names.push(p.name.clone())
+    }
+    assert names.len() == 51 && fm_group(51) is .None && fm_group(std.u32.MAX) is .None
+    for (place, name, group) in [
+        (0u32, "Reed keys", "Keys"), (5, "Round bass", "Bass"), (6, "Sliding wire bass", "Bass"), (10, "Crystal pluck", "Pluck"),
+        (11, "Soft tine keys", "Keys"), (19, "Solid bass", "Bass"), (27, "Deep tower bell", "Bells"), (34, "Nylon pluck", "Pluck"),
+        (39, "Airy voice pad", "Pad"), (44, "Reedy lead", "Lead"), (48, "Tuned electric tom", "Drums"), (50, "Humming machine", "Effect"),
+    ] { assert names[place.to_u64()] == name && fm_group(place) == .Some(group.clone()) }
+}

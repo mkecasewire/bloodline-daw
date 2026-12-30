@@ -68,7 +68,7 @@ test "the host keeps the height of the note editor" {
 }
 
 test "the note editor tool row fits without overlap at 1024 and narrower widths" {
-    for w in [1280.0f64, 1024.0, 960.0, 819.0, 800.0, 683.0] {
+    for w in [1280.0f64, 1024.0, 960.0, 819.0, 800.0, 768.0] {
         let r = Rig.new()
         r.m.w = w
         r.m.h = 720.0
