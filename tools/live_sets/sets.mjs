@@ -71,14 +71,14 @@ class Live {
     const curves = this.curves
     this.curves = ''
     const main = this.version < 12 && out === 'Main' ? 'Master' : out
-    return `<${tag} Id="${id}">${v('LomId', 0)}<Name>${v('EffectiveName', `3-${SECRET}`)}${v('UserName', SECRET)}${v('Annotation', SECRET)}${v('MemorizedFirstClipName', SECRET)}</Name>${v(this.old ? 'ColorIndex' : 'Color', 14)}${v('TrackGroupId', group)}<AutomationEnvelopes><Envelopes>${curves}</Envelopes></AutomationEnvelopes><DeviceChain><AudioOutputRouting>${v('Target', `AudioOut/${main}`)}</AudioOutputRouting>${mixer}<MainSequencer><ClipSlotList>${slots}</ClipSlotList>${targets}${sequencer}</MainSequencer><DeviceChain><Devices>${devices}</Devices></DeviceChain></DeviceChain></${tag}>`
+    return `<${tag} Id="${id}">${v('LomId', 0)}<Name>${v('EffectiveName', `3-${SECRET}`)}${v('UserName', SECRET)}${v('Annotation', SECRET)}${v('MemorizedFirstClipName', SECRET)}</Name>${this.old ? v('ColorIndex', 154) : v('Color', 14)}${v('TrackGroupId', group)}<AutomationEnvelopes><Envelopes>${curves}</Envelopes></AutomationEnvelopes><DeviceChain><AudioOutputRouting>${v('Target', `AudioOut/${main}`)}</AudioOutputRouting>${mixer}<MainSequencer><ClipSlotList>${slots}</ClipSlotList>${targets}${sequencer}</MainSequencer><DeviceChain><Devices>${devices}</Devices></DeviceChain></DeviceChain></${tag}>`
   }
 
   set(tracks, { tempo = 124, tempoPoints, signature = 201, signatures = '', scenes = 0, more = '', main = {}, loop = [0, 16] } = {}) {
     const strip = this.strip(this.version < 12 ? 'MasterTrack' : 'MainTrack', { ...main, more: this.setting('Tempo', tempo, { min: 60, max: 200, points: tempoPoints }) + this.setting('TimeSignature', signature) })
       .replace('<AutomationEnvelopes><Envelopes>', `$&${signatures}`)
     const list = this.old
-      ? `<SceneNames>${all(range(scenes), (i) => `<Scene Id="${i}" Value="${SECRET}" />`)}</SceneNames>`
+      ? `<SceneNames>${all(range(scenes), (i) => `<Scene Id="${i}" Value="${i === 1 ? 2 : SECRET}" />`)}</SceneNames>`
       : `<Scenes>${all(range(scenes), (i) => `<Scene Id="${i}">${v('Name', i % 2 ? '' : SECRET)}${v('Tempo', 120)}${v('IsTempoEnabled', false)}</Scene>`)}</Scenes>`
     const [major, minor] = { 9: ['4', '9.5_327'], 10: ['5', '10.0_377'], 11: ['5', '11.0_433'], 12: ['5', '12.0_12049'] }[this.version]
     return `<?xml version="1.0" encoding="UTF-8"?>\r\n<Ableton MajorVersion="${major}" MinorVersion="${minor}" Creator="Ableton Live ${this.version}"><LiveSet>${v('OverwriteProtectionNumber', 2816)}<Tracks>${tracks}</Tracks>${strip}<Transport>${v('LoopOn', true)}${v('LoopStart', loop[0])}${v('LoopLength', loop[1])}</Transport>${list}${more}</LiveSet></Ableton>`
