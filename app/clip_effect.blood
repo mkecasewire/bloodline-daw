@@ -91,7 +91,8 @@ priv fn on_clip_effect(mut m: Model, move msg: ClipEffectMsg) {
         .Sound { index } => {
             let .Some(p) = catalog.preset(kind, index) else { return }
             m.clip_effect.list = .Closed
-            use_values(mut m, p.values)
+            let values = sound_values(kind, p.values, m.clip_effect.values)
+            use_values(mut m, values)
             run_effect(mut m)
         }
         .Page { page } => m.clip_effect.page = std.num.min(page, effect_pages(m.clip_effect).2 - 1)
@@ -222,7 +223,7 @@ priv fn effect_panel(mut v: ui.View<Msg>, m: Model) {
             .Effects => list_of(mut v, [(catalog.kind_name(k) ?? "", k == e.kind) for k in kinds], |i| Msg.ClipEffect { msg: .Choose { kind: kinds[i] } })
             .Sounds => {
                 let sounds = [p for i in 0..catalog.preset_count(e.kind) if catalog.preset(e.kind, i) is .Some(p)]
-                list_of(mut v, [(p.name.clone(), p.values == e.values) for p in sounds], |i| Msg.ClipEffect { msg: .Sound { index: i.to_u32() } })
+                list_of(mut v, [(p.name.clone(), sound_values(e.kind, p.values, e.values) == e.values) for p in sounds], |i| Msg.ClipEffect { msg: .Sound { index: i.to_u32() } })
             }
             .Choices { index } => if clip_effect_param(e.kind, index) is .Some(p) {
                 let names = [(choice_text(e.kind, index, i.to_f64()), e.values[index.to_u64()] == i.to_f64()) for i in p.min.to_u64()..p.max.to_u64() + 1]
@@ -235,7 +236,7 @@ priv fn effect_panel(mut v: ui.View<Msg>, m: Model) {
 }
 
 priv fn effect_sound_name(e: ClipEffect) -> str {
-    for i in 0..catalog.preset_count(e.kind) { if catalog.preset(e.kind, i) is .Some(p) && p.values == e.values { return p.name.clone() } }
+    for i in 0..catalog.preset_count(e.kind) { if catalog.preset(e.kind, i) is .Some(p) && sound_values(e.kind, p.values, e.values) == e.values { return p.name.clone() } }
     "Choose sound"
 }
 

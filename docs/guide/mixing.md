@@ -183,9 +183,26 @@ In a narrow window some of the numbers are left out.
 | **Multiband compressor** | Control the bass, middle and treble separately. |
 | **Duck to the beat** | Turn a track down on every beat. |
 | **Vocoder** | Make a synth speak with the voice from another track. |
+| **Live tuning** | Correct the pitch of one voice, also while you sing. |
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.
+
+## Correct a voice while singing
+
+1. Add **Live tuning** to the track with the voice, before the reverb. It begins with the
+   [key of the song](notes.md) if you have set one. Otherwise choose **Key** and **Scale**.
+   **Use …** goes back to the key of the song.
+2. For single notes, set **Scale** to **Own notes** and turn each note from C to B on or off.
+3. Set **Speed**. `0` is hard and instant, an effect of its own. From about `100` nobody hears it work.
+4. Turn up **Keep vibrato** to keep the singer's own movement around each note. Turn up **Leave alone**
+   to touch only what is further off than that. **Amount** sets how much of the way it goes.
+5. **Formants** makes the voice smaller or larger without changing the notes.
+
+Breath and S sounds pass unchanged. It is made for one voice at a time, from about 70 to 1,000 Hz.
+It adds no delay, so it also works with [Hear yourself](recording.md); a sung note comes at most about one wave later,
+9 ms for a low A and 2 ms for a high one. With **Formants** above 0 low notes come a little later still.
+To correct single notes of a finished recording, use **Correct pitch…** in the menu of a clip.
 
 ## Shape the tone
 
