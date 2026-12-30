@@ -5,49 +5,28 @@ namespace glitch
 pub const MAX_BLOCK: u64 = 4096
 
 /// 0 bypass, 1 repeat, 2 reverse, 3 tape, 4 gate, 5 low-pass sweep, 6 high-pass sweep.
-pub const MODE: u32 = 0
+pub const MODE: u32 = catalog.GLITCH_MODE
 /// 0 quarter note, 1 eighth, 2 sixteenth, 3 thirty-second, 4 sixty-fourth.
-pub const DIVISION: u32 = 1
+pub const DIVISION: u32 = catalog.GLITCH_DIVISION
 /// 1 slows the tape to a stop, 0 starts it again.
-pub const STOP: u32 = 2
+pub const STOP: u32 = catalog.GLITCH_STOP
 /// Beats to stop or start.
-pub const TAPE_BEATS: u32 = 3
+pub const TAPE_BEATS: u32 = catalog.GLITCH_TAPE_BEATS
 /// Bit zero opens the first sixteenth, bit fifteen the last.
-pub const PATTERN: u32 = 4
+pub const PATTERN: u32 = catalog.GLITCH_PATTERN
 /// Delay the odd sixteenths by up to half a step.
-pub const SWING: u32 = 5
+pub const SWING: u32 = catalog.GLITCH_SWING
 /// Beats for a full sweep up and back down.
-pub const PERIOD: u32 = 6
+pub const PERIOD: u32 = catalog.GLITCH_PERIOD
 /// Cutoff at the beginning of the sweep, in Hz.
-pub const START_HZ: u32 = 7
+pub const START_HZ: u32 = catalog.GLITCH_START_HZ
 /// Cutoff halfway through the sweep, in Hz.
-pub const END_HZ: u32 = 8
+pub const END_HZ: u32 = catalog.GLITCH_END_HZ
 /// Wet fraction, zero to one.
-pub const MIX: u32 = 9
-
-/// Parameter ranges, units and initial values in saved order.
-pub struct Param {
-    pub name: str
-    pub unit: str = ""
-    pub min: f64 = 0.0
-    pub max: f64 = 1.0
-    pub default: f64 = 0.0
-    pub whole: bool = false
-}
+pub const MIX: u32 = catalog.GLITCH_MIX
 
 /// Controls accepted by Device.set.
-pub const PARAMS: [Param; 10] = [
-    Param { name: "Mode", max: 6.0, whole: true },
-    Param { name: "Division", max: 4.0, default: 2.0, whole: true },
-    Param { name: "Stop", default: 1.0, whole: true },
-    Param { name: "Tape time", unit: "beats", min: 0.0625, default: 0.5 },
-    Param { name: "Gate pattern", max: 65535.0, default: 21845.0, whole: true },
-    Param { name: "Swing" },
-    Param { name: "Sweep period", unit: "beats", min: 0.25, max: 16.0, default: 4.0 },
-    Param { name: "Start cutoff", unit: "Hz", min: 20.0, max: 20000.0, default: 120.0 },
-    Param { name: "End cutoff", unit: "Hz", min: 20.0, max: 20000.0, default: 12000.0 },
-    Param { name: "Mix", default: 1.0 },
-]
+pub const PARAMS: [catalog.Param; 10] = catalog.GLITCH_PARAMS
 
 /// One device. All delay and playback storage belongs to it from construction.
 pub struct Device {
@@ -95,6 +74,7 @@ pub fn Device.reset(mut d: Device) {
     d.mode = 0
     d.delta = 0.0
     d.frame = 0
+    d.origin = 0.0
     d.fade = 0.0
     d.last = (0.0, 0.0)
     d.slope = (0.0, 0.0)
@@ -107,8 +87,7 @@ pub fn Device.reset(mut d: Device) {
 pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
     let k = index.to_u64()
     if k >= PARAMS.len() { return false }
-    let p = PARAMS[k]
-    if !(value >= p.min && value <= p.max) || (p.whole && std.f64.floor(value) != value) { return false }
+    if !PARAMS[k].accepts(value) { return false }
     d.settings[k] = value
     true
 }
@@ -121,12 +100,14 @@ priv fn clean(x: f32) -> f32 {
     if std.f32.is_finite(x) { std.f32.clamp(x, -1.0e5, 1.0e5) } else { 0.0 }
 }
 
+/// Beat of the next frame if the song continues at the same tempo.
+pub fn Device.next_beat(d: Device) -> f64 { d.origin + d.frame.to_f64() * d.delta }
+
 priv fn Device.begin(mut d: Device, beat: f64, delta: f64) {
     // Re-anchor on a seek or a tempo change. Otherwise use an integer frame counter
     // so a host dividing the same passage into different blocks gets identical audio.
     let fresh = d.delta == 0.0
-    let expected = d.origin + d.frame.to_f64() * d.delta
-    let seek = (beat - expected).abs() > delta * 0.25
+    let seek = (beat - d.next_beat()).abs() > delta * 0.25
     if fresh || seek || d.delta != delta {
         d.origin = beat
         d.frame = 0
@@ -200,7 +181,7 @@ pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32], beat: f6
         remember(mut d.history, dry.0, dry.1)
         let before = d.slice.phase
         let gate = d.gate
-        let wet = d.effect(dry, d.origin + d.frame.to_f64() * d.delta)
+        let wet = d.effect(dry, d.next_beat())
         d.mix = move_gain(d.mix, d.settings[MIX.to_u64()], 500.0 / d.rate)
 
         // Keep attacks on the first frame if the splice already reproduces
