@@ -58,3 +58,16 @@ test "Reverse turns the line with the sound, in one step" {
     assert dots(r, id) == "0:2 3:0"
     assert r.m.song.undo() && dots(r, id) == "1:0 4:2"
 }
+
+test "Ctrl and Alt on the line slide the sound, and the points go with it" {
+    let (r, a, _) = slid()
+    r.click(0, at(10.0), strip(0.0))
+    let (x, y, w, h) = r.control("Level line")
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    r.click(0, at(10.0), line_y(r, 1.0))
+    let before = dots(r, a)
+    // On the point, then on the line beside it.
+    r.drag(HELD, (at(10.0), line_y(r, 1.0)), (at(10.3), line_y(r, 0.2)))
+    r.drag(HELD, (at(10.6), line_y(r, 1.0)), (at(10.9), line_y(r, 0.2)))
+    assert offset(r, a) == "0.2" && before == "10:1" && dots(r, a) == "10.6:1"
+}
