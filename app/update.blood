@@ -183,8 +183,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .CellDetails && other is .Nudge { .. } | .Follow { .. } | .Edit { what: .Clip { .. } | .ClipName { .. } } | .ResetKnob { .. } | .Launcher { .. }
                 || m.menu is .Following && other is .Launcher { .. } | .Edit { what: .RowTempo { .. } }
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
-                || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
                  || other is .ScrollReport { .. }
+                || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
                 || m.trying_groove()
             if !stays { m.menu = .None }
             let track = m.track
