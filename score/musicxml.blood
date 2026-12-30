@@ -1,0 +1,280 @@
+/// Writes a score as MusicXML 4.0.
+namespace score
+
+// Text from the song can hold anything. Leaves out what XML 1.0 does not allow.
+priv fn put_text(mut out: std.bytes.Bytes, text: str) {
+    for c in text.chars() {
+        match c {
+            38 => out.push_str("&amp;")
+            60 => out.push_str("&lt;")
+            62 => out.push_str("&gt;")
+            34 => out.push_str("&quot;")
+            9 | 10 | 13 => out.push_byte(32)
+            _ => if c >= 32 && c != 0xfffe && c != 0xffff { out.push_scalar(c) }
+        }
+    }
+}
+
+priv fn put_element(mut out: std.bytes.Bytes, name: str, text: str) {
+    out.push_str("<$name>")
+    put_text(mut out, text)
+    out.push_str("</$name>\n")
+}
+
+priv fn Value.name(v: Value) -> str {
+    match v {
+        .Breve => "breve", .Whole => "whole", .Half => "half", .Quarter => "quarter"
+        .Eighth => "eighth", .Sixteenth => "16th", .ThirtySecond => "32nd"
+    }
+}
+
+priv fn Shape.name(s: Shape) -> str {
+    match s { .Normal => "normal", .Cross => "x", .CircleCross => "circle-x", .Diamond => "diamond", .Triangle => "triangle" }
+}
+
+priv fn Level.name(l: Level) -> str {
+    match l { .Pianissimo => "pp", .Piano => "p", .MezzoPiano => "mp", .MezzoForte => "mf", .Forte => "f", .Fortissimo => "ff" }
+}
+
+priv fn Beam.name(b: Beam) -> str {
+    match b { .Begin => "begin", .Continue => "continue", .End => "end", .Forward => "forward hook", .Backward => "backward hook" }
+}
+
+priv fn Syllable.name(s: Syllable) -> str {
+    match s { .Single => "single", .Begin => "begin", .Middle => "middle", .End => "end" }
+}
+
+priv fn accidental_name(alter: i8) -> str {
+    match alter { -2 => "flat-flat", -1 => "flat", 0 => "natural", 1 => "sharp", _ => "double-sharp" }
+}
+
+// The drums that a part uses, in order of pitch.
+priv fn kit(part: Part) -> Vec<u8> {
+    let used: Vec<bool> = Vec.filled(128, false)
+    for s in part.staves { for m in s.measures { for v in m.voices { for e in v { for h in e.heads {
+        used[h.pitch.to_u64() % 128] = true
+    } } } } }
+    let out: Vec<u8> = []
+    for i in 0..128u64 { if used[i] { out.push(i.to_u8()) } }
+    out
+}
+
+priv fn put_part_head(mut out: std.bytes.Bytes, part: Part, id: u64) {
+    out.push_str("<score-part id=\"P$id\">\n")
+    put_element(mut out, "part-name", part.name)
+    let channel = part.channel + 1
+    if part.drums {
+        let used = kit(part)
+        for d in used {
+            out.push_str("<score-instrument id=\"P$id-I$d\">")
+            put_element(mut out, "instrument-name", drum(d).name)
+            out.push_str("</score-instrument>\n")
+        }
+        for d in used {
+            out.push_str("<midi-instrument id=\"P$id-I$d\"><midi-channel>$channel</midi-channel><midi-unpitched>${d + 1}</midi-unpitched></midi-instrument>\n")
+        }
+    } else if part.program is .Some(p) {
+        out.push_str("<score-instrument id=\"P$id-I1\">")
+        put_element(mut out, "instrument-name", part.name)
+        out.push_str("</score-instrument>\n<midi-instrument id=\"P$id-I1\"><midi-channel>$channel</midi-channel><midi-program>${p + 1}</midi-program></midi-instrument>\n")
+    }
+    out.push_str("</score-part>\n")
+}
+
+priv fn put_attributes(mut out: std.bytes.Bytes, score: Score, part: Part, b: u64) {
+    let bar = score.bars[b]
+    let first = b == 0
+    let new_key = first || score.bars[b - 1].sharps != bar.sharps || score.bars[b - 1].minor != bar.minor
+    let new_time = first || score.bars[b - 1].numerator != bar.numerator || score.bars[b - 1].denominator != bar.denominator
+    if !new_key && !new_time { return }
+    out.push_str("<attributes>\n")
+    if first { out.push_str("<divisions>$TICKS</divisions>\n") }
+    if new_key && !part.drums {
+        out.push_str("<key><fifths>${part.sharps(bar)}</fifths>")
+        if bar.minor { out.push_str("<mode>minor</mode>") }
+        out.push_str("</key>\n")
+    }
+    if new_time { out.push_str("<time><beats>${bar.numerator}</beats><beat-type>${bar.denominator}</beat-type></time>\n") }
+    if first {
+        if part.staves.len() > 1 { out.push_str("<staves>${part.staves.len()}</staves>\n") }
+        for s in 0..part.staves.len() {
+            let sign = match part.staves[s].clef {
+                .Treble => "<sign>G</sign><line>2</line>"
+                .Alto => "<sign>C</sign><line>3</line>"
+                .Bass => "<sign>F</sign><line>4</line>"
+                .Percussion => "<sign>percussion</sign>"
+            }
+            out.push_str("<clef number=\"${s + 1}\">$sign</clef>\n")
+        }
+        if part.transpose.diatonic != 0 {
+            let t = part.transpose
+            out.push_str("<transpose><diatonic>${t.diatonic % 7}</diatonic><chromatic>${t.chromatic % 12}</chromatic>")
+            if t.chromatic / 12 != 0 { out.push_str("<octave-change>${t.chromatic / 12}</octave-change>") }
+            out.push_str("</transpose>\n")
+        }
+    }
+    out.push_str("</attributes>\n")
+}
+
+// `offset` moves the mark from the note it stands before to its own place.
+priv fn put_direction(mut out: std.bytes.Bytes, above: bool, kind: str, offset: i64, staff: u64, sound: str) {
+    out.push_str(if above { "<direction placement=\"above\"><direction-type>" } else { "<direction placement=\"below\"><direction-type>" })
+    out.push_str(kind)
+    out.push_str("</direction-type>")
+    if offset != 0 { out.push_str("<offset>$offset</offset>") }
+    out.push_str("<staff>$staff</staff>")
+    out.push_str(sound)
+    out.push_str("</direction>\n")
+}
+
+@derive(Copy)
+priv struct Marks { tempo: u64 = 0, rehearsal: u64 = 0, dynamic: u64 = 0 }
+
+// Marks for the whole score stand over the first part, loudness under each part.
+priv fn put_marks(mut out: std.bytes.Bytes, mut m: Marks, score: Score, p: u64, bar: u64, at: u64, until: u64) {
+    while p == 0 && m.rehearsal < score.rehearsals.len() && score.rehearsals[m.rehearsal].bar == bar && score.rehearsals[m.rehearsal].at < until {
+        let r = score.rehearsals[m.rehearsal]
+        let text = std.bytes.Bytes.new()
+        put_element(mut text, "rehearsal", r.text)
+        put_direction(mut out, true, text.to_str() ?? "", r.at.to_i64() - at.to_i64(), 1, "")
+        m.rehearsal += 1
+    }
+    while p == 0 && m.tempo < score.tempos.len() && score.tempos[m.tempo].bar == bar && score.tempos[m.tempo].at < until {
+        let t = score.tempos[m.tempo]
+        let dot = if t.dots > 0 { "<beat-unit-dot/>" } else { "" }
+        let quarters = t.bpm * if t.dots > 0 { 1.5 } else { 1.0 }
+        put_direction(mut out, true,
+            "<metronome><beat-unit>${t.value.name()}</beat-unit>$dot<per-minute>${hundredths(t.bpm)}</per-minute></metronome>"
+            t.at.to_i64() - at.to_i64(), 1, "<sound tempo=\"${hundredths(quarters)}\"/>")
+        m.tempo += 1
+    }
+    let marks = score.parts[p].dynamics
+    while m.dynamic < marks.len() && marks[m.dynamic].bar == bar && marks[m.dynamic].at < until {
+        let d = marks[m.dynamic]
+        put_direction(mut out, false, "<dynamics><${d.level.name()}/></dynamics>", d.at.to_i64() - at.to_i64(), 1, "")
+        m.dynamic += 1
+    }
+}
+
+@derive(Copy)
+priv struct Place { part: u64, drums: bool, staves: u64, staff: u64, voice: u64, voices: u64 }
+
+priv fn put_event(mut out: std.bytes.Bytes, e: Event, w: Place) {
+    for i in 0..std.num.max(e.heads.len(), 1) {
+        out.push_str("<note>")
+        if i > 0 { out.push_str("<chord/>") }
+        let head = e.heads.get_cloned(i)
+        if head is .Some(h) {
+            let step = "CDEFGAB"[h.step.to_u64()..h.step.to_u64() + 1]
+            if w.drums {
+                out.push_str("<unpitched><display-step>$step</display-step><display-octave>${h.octave}</display-octave></unpitched>")
+            } else {
+                out.push_str("<pitch><step>$step</step>")
+                if h.alter != 0 { out.push_str("<alter>${h.alter}</alter>") }
+                out.push_str("<octave>${h.octave}</octave></pitch>")
+            }
+        } else {
+            out.push_str(if e.full_bar { "<rest measure=\"yes\"/>" } else { "<rest/>" })
+        }
+        out.push_str("<duration>${e.length}</duration>")
+        if head is .Some(h) {
+            if h.tied_from { out.push_str("<tie type=\"stop\"/>") }
+            if h.tied_to { out.push_str("<tie type=\"start\"/>") }
+            if w.drums { out.push_str("<instrument id=\"P${w.part + 1}-I${h.pitch}\"/>") }
+        }
+        out.push_str("<voice>${w.staff * 4 + w.voice + 1}</voice>")
+        if !e.full_bar { out.push_str("<type>${e.value.name()}</type>") }
+        for _ in 0..e.dots { out.push_str("<dot/>") }
+        if head is .Some(h) { if h.accidental { out.push_str("<accidental>${accidental_name(h.alter)}</accidental>") } }
+        if e.triplet {
+            out.push_str("<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>")
+        }
+        if head is .Some(h) {
+            if w.voices > 1 { out.push_str(if w.voice == 0 { "<stem>up</stem>" } else { "<stem>down</stem>" }) }
+            if h.shape != .Normal { out.push_str("<notehead>${h.shape.name()}</notehead>") }
+        }
+        if w.staves > 1 { out.push_str("<staff>${w.staff + 1}</staff>") }
+        if i == 0 { for n in 0..e.beams.len() { out.push_str("<beam number=\"${n + 1}\">${e.beams[n].name()}</beam>") } }
+        let from = false
+        let to = false
+        if head is .Some(h) {
+            from = h.tied_from
+            to = h.tied_to
+        }
+        let start = i == 0 && e.tuplet_start
+        let stop = i == 0 && e.tuplet_stop
+        if from || to || start || stop {
+            out.push_str("<notations>")
+            if from { out.push_str("<tied type=\"stop\"/>") }
+            if to { out.push_str("<tied type=\"start\"/>") }
+            if start { out.push_str("<tuplet type=\"start\" bracket=\"yes\"/>") }
+            if stop { out.push_str("<tuplet type=\"stop\"/>") }
+            out.push_str("</notations>")
+        }
+        if i == 0 {
+            if e.lyric is .Some(l) {
+                out.push_str("<lyric><syllabic>${l.syllable.name()}</syllabic>")
+                put_element(mut out, "text", l.text)
+                out.push_str("</lyric>")
+            }
+        }
+        out.push_str("</note>\n")
+    }
+}
+
+priv fn put_octaves(mut out: std.bytes.Bytes, octaves: i8, start: bool, staff: u64) {
+    let size = 7 * std.i64.abs(octaves.to_i64()) + 1
+    // "down" is a sign above the staff: the notes are written lower than they sound.
+    let kind = if !start { "stop" } else if octaves > 0 { "down" } else { "up" }
+    put_direction(mut out, octaves > 0, "<octave-shift type=\"$kind\" size=\"$size\"/>", 0, staff + 1, "")
+}
+
+priv fn put_measure(mut out: std.bytes.Bytes, score: Score, p: u64, b: u64, mut marks: Marks) {
+    let part = score.parts[p]
+    let bar = score.bars[b]
+    out.push_str("<measure number=\"${b + 1}\">\n")
+    put_attributes(mut out, score, part, b)
+    if p == 0 && b == 0 && score.swing {
+        put_direction(mut out, true, "<words>Swing</words>", 0, 1
+            "<sound><swing><first>2</first><second>1</second><swing-type>eighth</swing-type></swing></sound>")
+    }
+    for s in 0..part.staves.len() {
+        let measures = part.staves[s].measures
+        let m = measures[b]
+        if s > 0 { out.push_str("<backup><duration>${bar.length}</duration></backup>\n") }
+        if m.octaves != 0 && (b == 0 || measures[b - 1].octaves != m.octaves) { put_octaves(mut out, m.octaves, true, s) }
+        for v in 0..m.voices.len() {
+            if v > 0 { out.push_str("<backup><duration>${bar.length}</duration></backup>\n") }
+            for e in m.voices[v] {
+                if s == 0 && v == 0 { put_marks(mut out, mut marks, score, p, b, e.at, e.at + e.length) }
+                put_event(mut out, e, Place { part: p, drums: part.drums, staves: part.staves.len(), staff: s, voice: v, voices: m.voices.len() })
+            }
+            if s == 0 && v == 0 { put_marks(mut out, mut marks, score, p, b, bar.length, std.u64.MAX) }
+        }
+        if m.octaves != 0 && (b + 1 == measures.len() || measures[b + 1].octaves != m.octaves) { put_octaves(mut out, m.octaves, false, s) }
+    }
+    if b + 1 == score.bars.len() { out.push_str("<barline location=\"right\"><bar-style>light-heavy</bar-style></barline>\n") }
+    out.push_str("</measure>\n")
+}
+
+/// Writes a score from `build` as an uncompressed `score-partwise` document.
+pub fn musicxml(score: Score) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE score-partwise PUBLIC \"-//Recordare//DTD MusicXML 4.0 Partwise//EN\" \"http://www.musicxml.org/dtds/partwise.dtd\">\n<score-partwise version=\"4.0\">\n")
+    if !score.title.is_empty() {
+        out.push_str("<work>")
+        put_element(mut out, "work-title", score.title)
+        out.push_str("</work>\n")
+    }
+    out.push_str("<identification><encoding><software>Bloodline</software></encoding></identification>\n<part-list>\n")
+    for p in 0..score.parts.len() { put_part_head(mut out, score.parts[p], p + 1) }
+    out.push_str("</part-list>\n")
+    for p in 0..score.parts.len() {
+        out.push_str("<part id=\"P${p + 1}\">\n")
+        let marks = Marks {}
+        for b in 0..score.bars.len() { put_measure(mut out, score, p, b, mut marks) }
+        out.push_str("</part>\n")
+    }
+    out.push_str("</score-partwise>\n")
+    out.to_str() ?? ""
+}

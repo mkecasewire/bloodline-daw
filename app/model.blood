@@ -23,7 +23,7 @@ pub enum Area {
 
 /// A value set by a slider.
 @derive(Copy, Eq)
-pub enum Knob { Master, Volume { id: u32 }, Pan { id: u32 } }
+pub enum Knob { Master, Preview, Volume { id: u32 }, Pan { id: u32 } }
 
 /// What a press took hold of, or what the pointer is over.
 @derive(Copy, Eq)
@@ -95,7 +95,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Project, Signature, Grid, Keys, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut }
+pub enum Menu { None, Project, Signature, Grid, Keys, RemoveUnused, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page } }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField } }
@@ -150,6 +150,10 @@ pub enum Msg {
     AddTrack
     Fold { id: u32 }
     AddFile { sample: u32 }
+    StepFile { down: bool }
+    TogglePreview
+    ToggleAuto
+    RemoveUnused
     DuplicateTrack { id: u32 }
     DeleteTrack { id: u32 }
     Colour { id: u32, colour: u32 }
@@ -165,6 +169,12 @@ pub enum Msg {
     OpenLiveSet
     FindAudio
     BuildLiveSet
+    /// Opens the preferences at a page.
+    Preferences { page: Page }
+    /// Sends the sound to a device of the list, counted from 1; 0 is the computer's own choice.
+    UseOutput { place: u32 }
+    AllowOutputs
+    KeepStorage
     /// Replaces the project without asking.
     ReplaceNow { demo: bool }
 }
@@ -200,6 +210,7 @@ pub struct Model {
     pub wheel_y: f64
     /// The files the audio list shows, by name, and the revision that was made for.
     pub files: Vec<u32>
+    pub preview: Preview = Preview {}
     pub files_of: Option<u64>
     pub files_top: u64
     pub filter: ui.TextField
@@ -226,6 +237,7 @@ pub struct Model {
     pub menu: Menu
     pub edit: Option<Edit>
     pub host: Host
+    pub prefs: Prefs
     pub notice: str
     /// The Live set being imported, or imported last.
     pub live: Option<LiveImport>
@@ -242,7 +254,7 @@ pub fn Model.new(w: f64, h: f64) -> Model {
         files: [], files_of: .None, files_top: 0, filter: ui.TextField {}
         grid: .Adaptive, snapping: true, marker: 0.0, picked: [], range: .None, track: .None, on_track: false
         clock: Clock {}, taps: Taps {}, follow: true, follow_paused: false, levels: [], drag: .None, hover: .None
-        menu: .None, edit: .None, host: Host {}, notice: "", live: .None, dropped: .None, stale: true, effects: []
+        menu: .None, edit: .None, host: Host {}, prefs: Prefs {}, notice: "", live: .None, dropped: .None, stale: true, effects: []
     }
 }
 
@@ -255,6 +267,7 @@ pub fn Model.is_picked(m: Model, clip: u32) -> bool { m.picked.view_of().any({ x
 
 /// Forgets the selection and view after the project was replaced.
 pub fn Model.reset_view(mut m: Model) {
+    m.preview = Preview { gain: m.preview.gain, auto: m.preview.auto }
     m.clipboard = .None
     m.picked.clear()
     m.range = .None

@@ -1,0 +1,311 @@
+/// Made-up songs whose beats are known.
+namespace beats
+
+priv const RATE: f64 = 11_025.0
+
+priv fn random(mut state: u64) -> f64 {
+    state = state ^ (state << 13)
+    state = state ^ (state >> 7)
+    state = state ^ (state << 17)
+    (state >> 11).to_f64() / 4503599627370496.0 - 1.0
+}
+
+/// Adds a drum: a falling tone, noise, or both.
+priv fn drum(mut out: Vec<f32>, at: f64, hz: f64, tone: f64, noise: f64, fade_s: f64, mut seed: u64) {
+    let from = (std.f64.max(at, 0.0) * RATE).to_u64()
+    let last = 0.0
+    for i in from..std.num.min(from + (6.0 * fade_s * RATE).to_u64(), out.len()) {
+        let t = (i - from).to_f64() / RATE
+        let hiss = random(mut seed)
+        let bright = hiss - last
+        last = hiss
+        let x = tone * std.f64.sin(std.f64.TAU * hz * t * (1.0 + 0.5 * std.f64.exp(-t * 40.0))) + noise * bright
+        out[i] += (x * std.f64.exp(-t / fade_s)).to_f32()
+    }
+}
+
+priv fn chord(mut out: Vec<f32>, at: f64, length: f64, root: f64, gain: f64) {
+    let from = (std.f64.max(at, 0.0) * RATE).to_u64()
+    let count = (length * RATE).to_u64()
+    for i in from..std.num.min(from + count, out.len()) {
+        let t = (i - from).to_f64() / RATE
+        let edge = std.f64.min(1.0, std.f64.min(t, length - t) / 0.02)
+        let x = 0.0
+        for ratio in [1.0f64, 1.2599, 1.4983] { x += std.f64.sin(std.f64.TAU * root * ratio * t) }
+        out[i] += (gain * edge * x).to_f32()
+    }
+}
+
+@derive(Copy) priv enum Style { Rock, Waltz, Six, OffBeat }
+
+priv struct Song { sound: Vec<f32>, beats: Vec<f64> }
+
+/// Plays a band over the beat times given, each hit up to `loose` seconds early or late. `swing` is where the
+/// off-beat falls, 0.5 for straight.
+priv fn play(beats: [f64], end: f64, style: Style, swing: f64, loose: f64) -> Song {
+    let out: Vec<f32> = Vec.filled((end * RATE).to_u64(), 0.0f32)
+    let seed: u64 = 88172645463325252
+    let roots: [f64; 4] = [220.0, 293.66, 329.63, 246.94]
+    let bar: u64 = match style { .Waltz => 3, .Six => 6, _ => 4 }
+    for i in 0..beats.len() {
+        let step = if i + 1 < beats.len() { beats[i + 1] - beats[i] } else { beats[i] - beats[i - 1] }
+        let at = beats[i] + loose * random(mut seed)
+        let half = beats[i] + swing * step + loose * random(mut seed)
+        let place = i % bar
+        let root = roots[i / bar % 4]
+        match style {
+            .OffBeat => {
+                drum(mut out, at, 60.0, 0.7, 0.05, 0.08, mut seed)
+                drum(mut out, at, 0.0, 0.0, 0.08, 0.02, mut seed)
+                chord(mut out, half, 0.12, root, 0.15)
+            }
+            _ => {
+                let kick = match style { .Rock => place % 2 == 0, _ => place == 0 }
+                let snare = match style { .Six => place == 3, _ => !kick }
+                if kick { drum(mut out, at, 60.0, 0.7, 0.05, 0.08, mut seed) }
+                if snare { drum(mut out, at, 190.0, 0.2, 0.2, 0.05, mut seed) }
+                drum(mut out, at, 0.0, 0.0, 0.08, 0.02, mut seed)
+                match style { .Six => chord(mut out, at, 0.15, 2.0 * root, 0.06), _ => drum(mut out, half, 0.0, 0.0, 0.06, 0.02, mut seed) }
+                if place == 0 { chord(mut out, at, 0.95 * step * bar.to_f64(), root, 0.05) }
+            }
+        }
+    }
+    Song { sound: move out, beats: beats.to_vec() }
+}
+
+/// Beat times from a tempo that depends on the time.
+priv fn grid(end: f64, bpm: f64 -> f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let t = 0.4
+    while t < end - 0.2 { out.push(t); t += 60.0 / bpm(t) }
+    out
+}
+
+priv fn listen(sound: [f32], hints: Hints) -> Beats {
+    let .Some(f) = Follower.new(RATE.to_f32()) else { return Beats { times: [], place: [], beats_per_bar: 0, stretches: [] } }
+    assert f.feed(sound, [])
+    let .Some(b) = f.finish(hints) else { return Beats { times: [], place: [], beats_per_bar: 0, stretches: [] } }
+    b
+}
+
+/// Beats within 40 ms, as a share of those wanted and those found (the F-measure).
+priv fn hit_share(want: [f64], got: [f64]) -> f64 {
+    let hits = 0.0f64
+    for w in want { for g in got { if std.f64.abs(w - g) <= 0.04 { hits += 1.0; break } } }
+    2.0 * hits / std.num.max(want.len() + got.len(), 1).to_f64()
+}
+
+/// Syllables of uneven length in phrases, voiced and hissed, as someone talking.
+priv fn speech(end: f64, start: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled((end * RATE).to_u64(), 0.0f32)
+    let seed = start
+    for _ in 0..5u64 { random(mut seed) }
+    let t = 0.2
+    while t < end {
+        for _ in 0..(6.0 + 4.0 * random(mut seed)).to_u64() {
+            let length = 0.19 + 0.09 * random(mut seed)
+            if random(mut seed) > 0.2 { drum(mut out, t, 0.0, 0.0, 0.08, 0.03, mut seed) }
+            chord(mut out, t + 0.04, length, 130.0 + 30.0 * random(mut seed), 0.08 + 0.05 * random(mut seed))
+            t += length + 0.03 + 0.03 * random(mut seed)
+        }
+        t += 0.5 + 0.35 * random(mut seed)
+    }
+    out
+}
+
+/// One line of the table: shares for a steady song, a loose player, a drifting tempo, a step of 15% and swing.
+priv fn row(bpm: f64, half: bool) {
+    let lines: Vec<str> = []
+    for k in 0..5u64 {
+        let times = grid(24.0) { t => match k {
+            2 => bpm * (1.0 + 0.08 * std.f64.sin(t / 4.0))
+            3 => if t < 12.0 { bpm } else { bpm * (if bpm > 150.0 { 0.85 } else { 1.15 }) }
+            _ => bpm
+        } }
+        let loose = match k { 0 => 0.0, 1 => 0.012, _ => 0.005 }
+        let song = play(times, 24.0, .Rock, if k == 4 { 0.66 } else { 0.5 }, loose)
+        let b = listen(song.sound, Hints {})
+        let share = hit_share(song.beats, b.times)
+        let note = ""
+        if half && share < 0.9 { share = hit_share(song.beats, b.half().times); note = " in half time" }
+        lines.push("${audio.fmt_fixed(share.to_f32(), 2)}$note")
+        assert share >= 0.9
+    }
+    let _ = dbg("$bpm: steady ${lines[0]}, loose ${lines[1]}, drift ${lines[2]}, step ${lines[3]}, swing ${lines[4]}")
+}
+
+// Eighth notes in a slow song may be read as the beat. Then `half` must put it right.
+test "finds slow beats" { row(60.0, true); row(75.0, true); row(90.0, false) }
+test "finds usual beats" { row(105.0, false); row(120.0, false); row(140.0, false) }
+test "finds fast beats" { row(160.0, false); row(180.0, false); row(200.0, false) }
+
+/// True if at least nine in ten beats have the place in the bar that they were played with.
+priv fn bars_right(song: Song, b: Beats, bar: u64) -> bool {
+    let right: u64 = 0
+    for i in 0..song.beats.len() {
+        for k in 0..b.times.len() {
+            if std.f64.abs(song.beats[i] - b.times[k]) <= 0.04 && b.place[k].to_u64() == i % bar { right += 1; break }
+        }
+    }
+    b.beats_per_bar.to_u64() == bar && 10 * right >= 9 * song.beats.len()
+}
+
+test "finds bars of three, four and six" {
+    for bpm in [90.0f64, 130.0] {
+        let three = play(grid(24.0) { _ => bpm }, 24.0, .Waltz, 0.5, 0.005)
+        assert bars_right(three, listen(three.sound, Hints {}), 3)
+        let four = play(grid(24.0) { _ => bpm }, 24.0, .Rock, 0.5, 0.005)
+        assert bars_right(four, listen(four.sound, Hints {}), 4)
+        let six = play(grid(24.0) { _ => bpm }, 24.0, .Six, 0.5, 0.005)
+        assert bars_right(six, listen(six.sound, Hints {}), 6)
+    }
+}
+
+test "is not led astray by loud chords off the beat" {
+    for bpm in [90.0f64, 125.0] {
+        let song = play(grid(24.0) { _ => bpm }, 24.0, .OffBeat, 0.5, 0.005)
+        assert hit_share(song.beats, listen(song.sound, Hints {}).times) > 0.95
+    }
+}
+
+test "finds no beat in silence, noise or a held chord" {
+    let quiet: Vec<f32> = Vec.filled(200_000, 0.0f32)
+    assert listen(quiet, Hints {}).times.len() == 0
+    let seed: u64 = 1234567
+    let noise: Vec<f32> = []
+    for _ in 0..220_000u64 { noise.push((0.2 * random(mut seed)).to_f32()) }
+    assert listen(noise, Hints {}).times.len() == 0
+    let held: Vec<f32> = Vec.filled(220_000, 0.0f32)
+    chord(mut held, 0.1, 19.0, 220.0, 0.1)
+    assert listen(held, Hints {}).times.len() == 0
+}
+
+test "finds no beat in speech" {
+    for k in 0..8u64 { assert listen(speech(20.0, 777 + 1000 * k), Hints {}).times.len() == 0 }
+}
+
+test "leaves a pause empty and starts again after it" {
+    let times: Vec<f64> = []
+    for i in 0..24u64 { times.push(0.5 + 0.5 * i.to_f64()) }
+    let song = play(times, 27.0, .Rock, 0.5, 0.0)
+    let later: Vec<f64> = []
+    for i in 0..20u64 { later.push(17.3 + 0.46 * i.to_f64()) }
+    let second = play(later, 27.0, .Rock, 0.5, 0.0)
+    for i in 0..song.sound.len() { song.sound[i] += second.sound[i] }
+    let b = listen(song.sound, Hints {})
+    assert b.stretches.len() == 2
+    for t in b.times { assert t < 13.5 || t > 16.7 }
+    for t in later { times.push(t) }
+    assert hit_share(times, b.times) > 0.93
+}
+
+test "follows beats set by hand" {
+    let times = grid(24.0) { _ => 120.0 }
+    let song = play(times, 24.0, .Rock, 0.5, 0.0)
+    // On the off-beats.
+    let off: Vec<f64> = []
+    for t in times { off.push(t + 0.25) }
+    let set: Vec<SetBeat> = []
+    for i in 10..13u64 { set.push(SetBeat { time: off[i], first: i == 11 }) }
+    let b = listen(song.sound, Hints { set: set.clone() })
+    assert hit_share(off, b.times) > 0.93
+    for s in set {
+        let at: Option<u64> = .None
+        for i in 0..b.times.len() { if b.times[i] == s.time { at = .Some(i) } }
+        let .Some(i) = at else { fail_here(); return }
+        if s.first { assert b.place[i] == 0 }
+    }
+    // Every other beat.
+    let slow: Vec<f64> = []
+    for i in 0..times.len() { if i % 2 == 0 { slow.push(times[i]) } }
+    let half = listen(song.sound, Hints { set: [SetBeat { time: slow[4] }, SetBeat { time: slow[5] }] })
+    assert hit_share(slow, half.times) > 0.93
+}
+
+priv fn fail_here() { assert false }
+
+test "refuses hints that make no sense" {
+    let .Some(f) = Follower.new(8000.0) else { fail_here(); return }
+    let sound: Vec<f32> = Vec.filled(40_000, 0.0f32)
+    assert f.feed(sound, [])
+    assert f.finish(Hints { beats_per_bar: 5 }) is .None
+    assert f.finish(Hints { set: [SetBeat { time: 2.0 }, SetBeat { time: 1.0 }] }) is .None
+    assert f.finish(Hints { set: [SetBeat { time: 9.0 }] }) is .None
+    assert f.finish(Hints { set: [SetBeat { time: std.f64.NAN }] }) is .None
+    // As close together as allowed, and at the very end.
+    let last = f.duration()
+    let .Some(end) = f.finish(Hints { set: [SetBeat { time: last - 0.291 }, SetBeat { time: last }] }) else { fail_here(); return }
+    assert end.times[end.times.len() - 1] == last
+    // Set beats stay even in silence.
+    let .Some(b) = f.finish(Hints { set: [SetBeat { time: 1.0 }, SetBeat { time: 1.5 }] }) else { fail_here(); return }
+    assert b.times.len() >= 2
+    assert !f.feed([0.0f32, 0.0], [0.0f32])
+    assert !f.feed([std.f32.NAN], [])
+    assert Follower.new(100.0) is .None
+}
+
+test "double and half time keep the bars" {
+    let b = Beats {
+        times: [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0], place: [3, 0, 1, 2, 3, 0, 1, 2, 3], beats_per_bar: 4
+        stretches: [Stretch { from: 0, count: 9, confidence: 0.8 }]
+    }
+    let half = b.half()
+    assert half.times == [1.5, 2.5, 3.5, 4.5]
+    assert half.place == [0, 1, 2, 3]
+    let double = b.double()
+    assert double.times.len() == 17
+    assert double.times[1] == 1.25
+    assert double.place[2] == 0
+    assert double.stretches[0].count == 17
+}
+
+test "gives the same beats however the sound is divided" {
+    // Stereo at 44,100 Hz, so that the filters take part.
+    let song = play(grid(14.0) { _ => 118.0 }, 14.0, .Rock, 0.5, 0.005)
+    let wide: Vec<f32> = []
+    for i in 0..song.sound.len() - 1 {
+        for k in 0..4u64 { wide.push(song.sound[i] + (song.sound[i + 1] - song.sound[i]) * k.to_f32() / 4.0) }
+    }
+    let .Some(whole) = Follower.new(44_100.0) else { fail_here(); return }
+    let .Some(parts) = Follower.new(44_100.0) else { fail_here(); return }
+    assert whole.feed(wide, wide)
+    let at: u64 = 0
+    let size: u64 = 1
+    while at < wide.len() {
+        let to = std.num.min(at + size, wide.len())
+        assert parts.feed(wide[at..to], wide[at..to])
+        at = to
+        size = size * 7 % 4099 + 1
+    }
+    let .Some(a) = whole.finish(Hints {}) else { fail_here(); return }
+    let .Some(b) = parts.finish(Hints {}) else { fail_here(); return }
+    assert a == b
+    assert hit_share(song.beats, a.times) > 0.93
+}
+
+/// The largest distance between beats and a curve, in seconds.
+priv fn curve_error(times: [f64], curve: [TempoPoint]) -> f64 {
+    let worst = 0.0
+    for i in 0..times.len() {
+        let at: u64 = 0
+        for k in 0..curve.len() { if curve[k].beat <= i { at = k } }
+        let t = curve[at].time + (i - curve[at].beat).to_f64() * 60.0 / curve[at].bpm
+        worst = std.f64.max(worst, std.f64.abs(t - times[i]))
+    }
+    worst
+}
+
+test "describes beats with few tempo points" {
+    let steady = tempo_curve(grid(60.0) { _ => 97.0 }, 0.01)
+    assert steady.len() == 1
+    assert std.f64.abs(steady[0].bpm - 97.0) < 0.1
+    let step = grid(60.0) { t => if t < 30.0 { 100.0 } else { 130.0 } }
+    assert tempo_curve(step, 0.01).len() == 2
+    let drift = grid(120.0) { t => 110.0 + 8.0 * std.f64.sin(t / 10.0) }
+    let curve = tempo_curve(drift, 0.02)
+    assert curve.len() * 4 < drift.len()
+    assert curve_error(drift, curve) <= 0.020001
+    assert tempo_curve([1.0], 0.01).len() == 0
+    assert tempo_curve([1.0, 1.0], 0.01).len() == 0
+    assert tempo_curve([1.0, 2.0], 0.0).len() == 0
+}

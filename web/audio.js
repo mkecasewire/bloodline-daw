@@ -1,5 +1,6 @@
 // Audio output, decoding and export. Owns the AudioContext and the worklet that runs engine.wasm.
 import { Engine } from './engine.js'
+import { createPreview } from './preview.js'
 import { breathe, chunks, planMaterial, planSamples, wholePlan } from './wasm.js'
 import { encodeWav, renderMix } from './wav.js'
 
@@ -90,7 +91,7 @@ export function planSender(read, post, now = () => performance.now(), later = se
  * `store` holds the samples, `onState({ position, playing, peaks })` hears from the engine, `onSound()` hears when output
  * starts or stops and `report(text)` tells the user about problems.
  */
-export function createAudio({ store, readPlan, onState, onSound, report }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview }) {
   let context = null
   let opening = null
   let port = null
@@ -233,7 +234,10 @@ export function createAudio({ store, readPlan, onState, onSound, report }) {
     return sample && convert(sample, rate)
   }
 
+  const preview = createPreview({ context: ensureContext, store, report, onState: onPreview })
+
   return {
+    preview,
     /** Call on every user gesture: browsers allow sound only after one. */
     gesture() {
       open().catch((error) => report(error.message))
@@ -241,7 +245,10 @@ export function createAudio({ store, readPlan, onState, onSound, report }) {
     },
     resume,
 
-    play: (at) => command('play', at),
+    play(at) {
+      preview.stop()
+      command('play', at)
+    },
     stop: () => command('stop'),
     seek: (at) => command('seek', at),
 
@@ -251,6 +258,11 @@ export function createAudio({ store, readPlan, onState, onSound, report }) {
       if (!failed) sender?.update()
     },
 
+    /** Release any copy already sent to the engine and cancel an upload still in progress. */
+    dropSample(id) {
+      if (sent.delete(id) && port && !failed) port.postMessage({ type: 'drop', id })
+    },
+
     /** Forgets every sample, for a new project. */
     dropSamples() {
       for (const id of sent.keys()) port.postMessage({ type: 'drop', id })
@@ -258,6 +270,8 @@ export function createAudio({ store, readPlan, onState, onSound, report }) {
     },
 
     running: () => context?.state === 'running' && !failed,
+
+    context: ensureContext,
 
     sampleRate: () => ensureContext().sampleRate,
 

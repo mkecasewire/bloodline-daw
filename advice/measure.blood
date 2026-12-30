@@ -1,0 +1,142 @@
+/// Measurements over complete, time-aligned half-second windows.
+namespace advice
+
+priv fn db(power: f64) -> f64 { 10.0 * std.f64.log10(std.f64.max(1.0e-12, power)) }
+
+@derive(Copy)
+priv struct Stats {
+    left: f64
+    right: f64
+    offset: f64
+    bass: f64
+    loss: f64
+    correlation: f64
+}
+
+priv fn statistics(l: [f32], r: [f32], rate: f64) -> Stats {
+    let n = l.len().to_f64()
+    let mean_l: f64 = 0.0
+    let mean_r: f64 = 0.0
+    for i in 0..l.len() {
+        mean_l += l[i].to_f64() / n
+        mean_r += r[i].to_f64() / n
+    }
+    // Remove DC, then use two cascaded 150 Hz low passes on each side.
+    let alpha = 1.0 - std.f64.exp(-std.f64.TAU * 150.0 / rate)
+    let first_l: f64 = 0.0
+    let first_r: f64 = 0.0
+    let low_l: f64 = 0.0
+    let low_r: f64 = 0.0
+    let stereo: f64 = 0.0
+    let mono: f64 = 0.0
+    let left: f64 = 0.0
+    let right: f64 = 0.0
+    let lag1: f64 = 0.0
+    let lag2: f64 = 0.0
+    for i in 0..l.len() {
+        let x = l[i].to_f64() - mean_l
+        let y = r[i].to_f64() - mean_r
+        left += x * x
+        right += y * y
+        // A quiet sine wave can have zero lag-one correlation, but not
+        // also zero lag-two correlation. Check both before calling it noise.
+        if i > 0 { lag1 += x * (l[i - 1].to_f64() - mean_l) + y * (r[i - 1].to_f64() - mean_r) }
+        if i > 1 { lag2 += x * (l[i - 2].to_f64() - mean_l) + y * (r[i - 2].to_f64() - mean_r) }
+        first_l += alpha * (x - first_l)
+        first_r += alpha * (y - first_r)
+        low_l += alpha * (first_l - low_l)
+        low_r += alpha * (first_r - low_r)
+        stereo += 0.5 * (low_l * low_l + low_r * low_r)
+        mono += 0.25 * (low_l + low_r) * (low_l + low_r)
+    }
+    Stats {
+        left: left / n, right: right / n
+        offset: if mean_l.abs() > mean_r.abs() { mean_l } else { mean_r }
+        bass: stereo / n
+        loss: if stereo > 0.0 { db(mono / stereo) } else { 0.0 }
+        correlation: if left + right > 0.0 { std.f64.max(lag1.abs(), lag2.abs()) / (left + right) } else { 0.0 }
+    }
+}
+
+// Goertzel power at one candidate frequency. Use the stronger side so a
+// mains tone on just one input still counts.
+priv fn line_power(l: [f32], r: [f32], rate: f64, hz: f64) -> f64 {
+    let c = 2.0 * std.f64.cos(std.f64.TAU * hz / rate)
+    let largest: f64 = 0.0
+    for side in 0..2 {
+        let a: f64 = 0.0
+        let b: f64 = 0.0
+        for i in 0..l.len() {
+            let next = (if side == 0 { l[i] } else { r[i] }).to_f64() + c * a - b
+            b = a
+            a = next
+        }
+        largest = std.f64.max(largest, a * a + b * b - c * a * b)
+    }
+    let n = l.len().to_f64()
+    4.0 * largest / (n * n)
+}
+
+priv fn hum_level(l: [f32], r: [f32], rate: f64, hz: f64) -> f64 {
+    let level = db(line_power(l, r, rate, hz))
+    if level < -54.0 { return -120.0 }
+    // Reject nearby pitches and broad bass. Adjacent Fourier bins are two Hz away.
+    for neighbour in [hz - 2.0, hz + 2.0] {
+        if level - db(line_power(l, r, rate, neighbour)) < 18.0 { return -120.0 }
+    }
+    level
+}
+
+@derive(Copy)
+priv struct Band {
+    index: u64
+    level: f32
+    pan: f64
+}
+
+// Both the meter and this window must show substantial energy. A clear
+// spectral maximum avoids pairing arbitrary peaks of broadband material.
+priv fn dominant(reading: meter.Reading, stats: Stats) -> Band {
+    let best: u64 = 0
+    let next = meter.FLOOR_DB
+    for i in 1..meter.SPECTRUM_BANDS {
+        if reading.spectrum[i] > reading.spectrum[best] {
+            next = reading.spectrum[best]
+            best = i
+        } else { next = std.f32.max(next, reading.spectrum[i]) }
+    }
+    let power = stats.left + stats.right
+    let level = reading.spectrum[best]
+    let strong = db(0.5 * power) >= -36.0 && level >= -34.0 && level - next >= 6.0
+    Band {
+        index: if strong { best } else { meter.SPECTRUM_BANDS }, level
+        pan: if power > 0.0 { (stats.right - stats.left) / power } else { 0.0 }
+    }
+}
+
+/// Find a sustained shared dominant band in two tracks. Both scans must start at the same time.
+pub fn masking(a: Report, b: Report) -> Option<Finding> {
+    let .Track { id } = a.source else { return .None }
+    let .Track { id: other } = b.source else { return .None }
+    if id == other || a.rate != b.rate { return .None }
+    let run: u64 = 0
+    let worst: f32 = 0.0
+    for i in 0..std.num.min(a.bands.len(), b.bands.len()) {
+        let x = a.bands[i]
+        let y = b.bands[i]
+        let gap = (x.level - y.level).abs()
+        if x.index != y.index || x.index == meter.SPECTRUM_BANDS || gap > 4.0 || (x.pan - y.pan).abs() > 0.6 {
+            run = 0
+            continue
+        }
+        if run == 0 || x.index != a.bands[i - 1].index { run = 0; worst = 0.0 }
+        worst = std.f32.max(worst, gap)
+        run += 1
+        if run == 3 {
+            let rate = a.rate.to_f64()
+            let at = (i - 2).to_f64() * std.f64.round(rate / 2.0) / rate
+            return .Some(finding(a.source, .Masking { other }, at, worst.to_f64(), .Some(meter.spectrum_band_hz(x.index))))
+        }
+    }
+    .None
+}

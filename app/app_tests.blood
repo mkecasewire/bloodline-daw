@@ -1354,3 +1354,104 @@ test "a Live set replaces the project once its audio is there" {
     if r.m.live is .Some(x) { assert x.set.left_out[0].contains("clap.wav") }
     r.redraw()
 }
+
+test "preferences open from the project menu, change pages and pass on what is chosen" {
+    let r = Rig.new()
+    assert r.m.set_outputs(2, 1, "Speakers\nHeadphones")
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Preferences")
+    assert r.m.menu == (Menu.Preferences { page: .Audio })
+    r.click_on(0, "Headphones")
+    r.click_on(0, "The computer's default output")
+    r.click_on(0, "Files")
+    assert r.m.menu == (Menu.Preferences { page: .Files })
+    assert r.m.set_storage(1250000000.0, 60000000000.0, 0)
+    r.redraw()
+    r.click_on(0, "Ask the browser to keep them")
+    assert r.m.menu == (Menu.Preferences { page: .Files })
+    assert [e.0 for e in r.m.effects] == [40, 42, 42, 40, 43] && r.m.effects[1].1 == 2.0 && r.m.effects[2].1 == 0.0
+    r.click_on(0, "Close")
+    assert r.m.menu is .None
+}
+
+test "sixteen devices fit in the smallest window" {
+    let r = Rig { m: Model.new(830.0, 620.0), s: ui.web.Surface.open<Msg>(830.0, 620.0, false), t: 0 }
+    let names = "Device 1"
+    for i in 2..17 { names = "${names}\nDevice ${i}" }
+    assert r.m.set_outputs(2, 0, names)
+    on(mut r.m, .Preferences { page: .Audio }, ui.Cmds.new())
+    r.redraw()
+    let (_, last, _, h) = r.control("Device 16")
+    let (_, close, _, high) = r.control("Close")
+    assert last + h <= close && close + high <= 620.0
+}
+
+test "device lists and storage that make no sense are refused" {
+    let m = Model.new(1440.0, 900.0)
+    assert m.set_outputs(2, 1, "Speakers") && m.set_storage(5.0, 10.0, 1)
+    assert !m.set_outputs(3, 0, "") && !m.set_outputs(2, 2, "Speakers") && !m.set_outputs(2, 1, "")
+    assert !m.set_storage(std.f64.NAN, 1.0, 0) && !m.set_storage(1.0, std.f64.INFINITY, 0) && !m.set_storage(1.0, 1.0, 4)
+    assert m.prefs.names.len() == 1 && m.prefs.chosen == 1 && m.prefs.used == 5.0 && m.prefs.kept is .Never
+    assert size_text(2400000.0) == "2.4 MB" && size_text(1250000000.0) == "1.3 GB"
+}
+
+priv fn Rig.press_button(mut r: Rig, name: str) {
+    let (x, y, w, h) = r.control(name)
+    r.click(0, x + w / 2.0, y + h / 2.0)
+}
+
+test "file player selects by click and arrow, previews independently, and Enter still places" {
+    let r = Rig.new()
+    let other = sample(mut r.m, "Bass", 1.0)
+    r.redraw()
+    r.click(0, 50.0, file(0.0))
+    assert r.m.preview.sample == other && !r.m.preview.playing
+    r.press_button("Play preview")
+    assert r.m.preview.playing && r.m.effects[0] == (20, other.to_f64())
+    r.press_button("Stop preview")
+    assert !r.m.preview.playing && r.m.effects[1].0 == 21
+    r.press_button("Auto")
+    assert r.m.preview.auto
+    r.click(0, 50.0, file(1.0))
+    assert r.m.preview.sample == 1 && r.m.preview.playing
+    r.key(0, 63232.0)
+    assert r.m.preview.sample == other && r.m.preview.playing
+    r.key(0, 63233.0)
+    assert r.m.preview.sample == 1
+    r.key(0, 63232.0)
+    let n = r.m.song.project().clips.len()
+    r.key(0, 13.0)
+    assert r.m.song.project().clips.len() == n + 1
+    assert r.m.song.project().clips[n].sample == other
+    r.click(0, at(1.0), strip(0.0))
+    assert r.m.preview.sample == 1 && !r.m.preview.playing
+    r.press_button("Play preview")
+    r.key(0, 32.0)
+    assert r.m.clock.playing && !r.m.preview.playing
+    r.press_button("Play preview")
+    assert r.m.clock.playing && r.m.preview.playing
+    let (x, y, w, h) = r.control("Preview volume")
+    r.click(0, x + w / 4.0, y + h / 2.0)
+    assert r.m.preview.gain < 0.5 && r.m.song.project().master_gain == 1.0
+}
+
+test "removing unused files asks first and protects the song and its history" {
+    let r = Rig.new()
+    let keep = sample(mut r.m, "History", 1.0)
+    let remove = sample(mut r.m, "Discard", 1.0)
+    let clip = r.m.song.add_clip(1, keep, 30.0) ?? 0
+    assert r.m.song.delete_clips([clip])
+    r.redraw()
+    r.click(0, 40.0, file(0.0))
+    assert r.m.preview.sample == remove
+    r.press_button("Remove unused")
+    assert r.m.menu is .RemoveUnused
+    r.press_button("Cancel")
+    assert r.m.song.sample(remove).is_some()
+    r.press_button("Remove unused")
+    r.press_button("Remove files")
+    assert r.m.song.sample(remove).is_none() && r.m.preview.sample == 0
+    assert r.m.song.sample(keep).is_some() && r.m.song.sample(1).is_some()
+    assert r.m.notice.contains("Kept 1")
+    assert r.m.song.undo() && r.m.song.clip(clip).is_some()
+}
