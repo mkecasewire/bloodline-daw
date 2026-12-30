@@ -90,8 +90,6 @@ priv fn find_effect(p: Project, id: u32) -> Option<(u32, u64)> {
 priv fn insert_effect(mut s: Session, track: u32, at: u64, move d: Device, move before: Project) -> Option<u32> {
     let id = d.id
     let fits = false
-    // Only ordinary tracks can be processed ahead of playback.
-    if d.kind == PLUGIN && kind_of(before, track) != .Some(TRACK) { s.p = before; return .None }
     edit_chain(mut s.p, track) { mut chain =>
         if chain.len() < MAX_EFFECTS {
             fits = true
@@ -213,11 +211,11 @@ priv fn check_device(d: Device, samples: Vec<Sample>) fails { LoadError } {
     for id in d.samples { check(id == 0 || sample_index(samples, id).is_some(), "a device uses a missing sample")? }
 }
 
-priv fn check_effects(chain: Vec<Device>, samples: Vec<Sample>, plugins: bool) fails { LoadError } {
+priv fn check_effects(chain: Vec<Device>, samples: Vec<Sample>) fails { LoadError } {
     check(chain.len() <= MAX_EFFECTS, "too many effects on a track")?
     for d in chain {
         if d.plugin is .Some(x) {
-            check(d.kind == PLUGIN && plugins && valid_plugin(x), "invalid plugin")?
+            check(d.kind == PLUGIN && valid_plugin(x), "invalid plugin")?
         } else { check(catalog.is_effect(d.kind), "unknown effect")? }
         check_device(d, samples)?
     }
