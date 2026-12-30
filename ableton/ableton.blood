@@ -114,7 +114,6 @@ struct Reader {
     late: u64 = 0
     early: u64 = 0
     // Tracks that automation switches on and off.
-    switched: u64 = 0
     muted: u64 = 0
     rerouted: u64 = 0
     // Clips that sound different, by the kind of stretching in Live.
@@ -129,6 +128,11 @@ struct Reader {
     zones_read: u64 = 0
     devices_read: u64 = 0
     plugin_text: u64 = 0
+    // The grooves of the set, the clips of notes that got theirs, the audio clips that did not, and whether chance was left out.
+    pool: Vec<SetGroove> = []
+    swung: u64 = 0
+    stiff: u64 = 0
+    chancy: bool = false
     // The envelopes of the track being read, by the id of the setting that they control.
     curves: Map<str, u32> = Map.new<str, u32>()
     // The automation that settings get from the macro of a rack, by setting.
@@ -155,9 +159,11 @@ pub fn read(xml: [u8]) -> Set fails { Refused } {
     if live == 0 || doc.find(live, "Tracks") == 0 { fail refuse("it is not an Ableton Live set") }
     let r = Reader { doc: move doc, set: Set {} }
     r.song(live)
+    r.grooves(live)
     r.tracks(live)
     r.returns(live)
     r.scenes(live)
+    r.groove_report()
     r.report()
     move r.set
 }
@@ -171,11 +177,14 @@ pub fn Reader.song(mut r: Reader, live: u32) {
     let main = r.doc.child(live, "MasterTrack")
     if main == 0 { main = r.doc.child(live, "MainTrack") }
     let mixer = r.doc.find(main, "DeviceChain/Mixer")
-    r.set.bpm = std.f64.clamp(r.doc.num(mixer, "Tempo/Manual") ?? 120.0, MIN_BPM, MAX_BPM)
+    let own = r.doc.num(mixer, "Tempo/Manual") ?? 120.0
+    r.set.bpm = std.f64.clamp(own, MIN_BPM, MAX_BPM)
     // This finds the curves of the main track, the tempo's among them.
     r.set.main = r.strip(main, .None)
     let tempos = r.moves(r.doc.child(mixer, "Tempo"), MIN_BPM, MAX_BPM)
-    if !tempos.is_empty() { r.set.bpm = tempos[0].value }
+    if !tempos.is_empty() { r.set.bpm = tempos[0].value } else if r.set.bpm != own {
+        r.change("The tempo of ${std.f64.round(std.f64.clamp(own, 0.0, 1000000.0)).to_u64()} beats a minute. It is ${r.tempo()} here, which is as far as it goes.")
+    }
     if tempos.view_of().any({ p => p.value != r.set.bpm }) { r.set.tempos = tempos }
     r.set.master_gain = r.doc.num(mixer, "Volume/Manual") ?? 1.0
     r.signatures(main, r.doc.child(mixer, "TimeSignature"))
@@ -273,7 +282,7 @@ pub fn Reader.tracks(mut r: Reader, live: u32) {
         }
         let track = Track {
             name: name.clone()
-            colour: std.f64.clamp(r.doc.num(node, "Color") ?? 0.0, 0.0, 1000.0).to_u32()
+            colour: r.colour(node)
             gain, mute
             pan: std.f64.clamp(r.doc.num(mixer, "Pan/Manual") ?? 0.0, -1.0, 1.0)
             solo: r.doc.on(mixer, "SoloSink")
@@ -306,7 +315,6 @@ pub fn Reader.report(mut r: Reader) {
     if !warps.is_empty() { r.change("Stretched clips that sound different, because Live uses ${std.text.join(warps, ", ")}.") }
     if r.pitch_warp > 0 { r.change("${count(r.pitch_warp, "clip")} in Re-Pitch: a new tempo no longer changes the pitch.") }
     if r.rerouted > 0 { r.change("${count(r.rerouted, "track")} that Live plays through another track or output: now through the group or Main.") }
-    if r.switched > 0 { r.leave("Automation that switches ${count(r.switched, "track")} on and off.") }
     if r.foreign_moves > 0 { r.leave("Automation of macros, for ${count(r.foreign_moves, "setting")} of plugins or Max devices.") }
     if r.muted > 0 { r.leave("${count(r.muted, "audio clip")} that ${if r.muted == 1 { "is" } else { "are" }} switched off.") }
     if r.launched > 0 { r.change("${count(r.launched, "clip")} with a launch mode, legato or quantisation of ${if r.launched == 1 { "its" } else { "their" }} own: now as chosen at the top of the launcher.") }
@@ -461,6 +469,7 @@ pub fn Reader.audio_clip(mut r: Reader, mut track: Track, clip: u32) {
         r.muted += 1
         return
     }
+    r.audio_groove(clip)
     let .Some(file) = r.file(r.doc.child(clip, "SampleRef")) else {
         r.broken += 1
         return

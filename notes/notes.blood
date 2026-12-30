@@ -15,6 +15,12 @@ pub struct Note {
     pub pitch: i32
     pub velocity: f64 = 1.0
     pub mute: bool = false
+    /// How often it plays, from 0 to 1.
+    pub chance: f64 = 1.0
+    /// How far its velocity may go up or down, from -1 to 1.
+    pub range: f64 = 0.0
+    /// Exactly one of the notes with the same number plays; 0 is none.
+    pub group: u32 = 0
 }
 
 /// Invalid input, or an edit whose result would exceed the time or size limit.
@@ -25,7 +31,8 @@ priv fn between(x: f64, lo: f64, hi: f64) -> bool { x >= lo && x <= hi }
 
 priv fn check_note(n: Note) fails { Invalid } {
     if !between(n.start, 0.0, LIMIT) || !between(n.length, MIN_LENGTH, LIMIT) ||
-        !between(n.velocity, 0.0, 1.0) || n.pitch < 0 || n.pitch > 127 {
+        !between(n.velocity, 0.0, 1.0) || n.pitch < 0 || n.pitch > 127 ||
+        !between(n.chance, 0.0, 1.0) || !between(n.range, -1.0, 1.0) {
         fail .BadNote
     }
 }

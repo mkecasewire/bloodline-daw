@@ -55,6 +55,9 @@ pub enum Grab {
     /// A point of a clip's level line, and the line between them.
     Level { clip: u32, point: u64 }
     AddLevel { clip: u32 }
+    /// The lane of a take, and the edge between two pieces in any of them.
+    TakeLane { track: u32, take: u32 }
+    Seam { left: u32 }
     Detail { clip: u32 }
     DetailFade { clip: u32, right: bool }
     File { sample: u32 }
@@ -134,7 +137,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, LiveSets, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, NewBeat, Match, Followed { of: session.Control, x: f64, y: f64 } }
+pub enum Menu { None, Align, Groove, LiveSets, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, PickInput { track: u32 }, FewInputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, NewBeat, Match, Followed { of: session.Control, x: f64, y: f64 } }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, Part { id: u32 }, Row { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
@@ -165,6 +168,8 @@ pub enum Msg {
     ToggleLoop
     LoopSelection
     ToggleMetronome
+    /// Throws anew for the notes that play by chance.
+    NewThrow
     Tap
     View { action: ViewCommand }
     FitSong
@@ -200,6 +205,8 @@ pub enum Msg {
     ScaleTempo { sample: u32, by: f64 }
     /// Plays another take of a clip.
     ChooseTake { clip: u32, take: u32 }
+    /// For the lanes of takes; see `on_takes`.
+    Takes { msg: TakeMsg }
     Delete
     AddTrack
     AddInstrument
@@ -216,12 +223,15 @@ pub enum Msg {
     TempoPitch { index: u64, change: ui.FieldChange }
     Hear { action: HearAction }
     Beats { action: BeatsAction }
+    Align { action: AlignAction }
     EditSound { edit: SoundEdit }
     /// For the panel that cuts a clip at its hits; see `on_slices`.
     Slices { msg: SliceMsg }
     Tune { edit: TuneEdit }
     /// For the panel that turns a loop into a new beat; see `on_beat`.
     Beat { msg: BeatMsg }
+    /// For the panel that gives clips a groove; see `on_groove`.
+    Groove { msg: GrooveMsg }
     CheckMix { action: CheckAction }
     ClipEffect { msg: ClipEffectMsg }
     /// Plays a clip as an instrument; see `on_clip_sound`.
@@ -268,8 +278,11 @@ pub enum Msg {
     ExportMidi { scope: MidiScope }
     ExportSheet { scope: MidiScope }
     FindAudio
+    /// Takes the recordings of a Live set that have only the right name.
+    TakeUnsure
     BuildLiveSet
     Tuner
+    Video
     DrumSteps
     Arm { id: u32 }
     /// Starts or ends a take.
@@ -277,7 +290,8 @@ pub enum Msg {
     CloseRecorder
     OpenInput
     ChooseInput { device: u64 }
-    ChooseChannel { channel: u32 }
+    PickInput { track: u32, pick: Pick }
+    MoreArmed
     CountIn { bars: u32 }
     MeasureDelay
     /// Turns hearing the input through the armed track on or off.
@@ -335,6 +349,8 @@ pub enum Msg {
     /// Lets automation go along with clips, or keeps it in place.
     ToggleCarry
     ToggleTrackAutos { id: u32 }
+    /// For the automation lane that has a range selected.
+    LaneRange { msg: LaneMsg }
     ShowLane { of: session.Control }
     ClearLane { of: session.Control }
     OpenMotion { of: session.Control, x: f64, y: f64 }
@@ -358,6 +374,8 @@ pub enum Msg {
     Group { id: u32 }
     AddReturn
     Ungroup { id: u32 }
+    /// Gives the drums of a track tracks of their own, or one pad.
+    SplitDrums { track: u32, only: Option<u32> }
     /// Puts a track into a group, or with 0 into none.
     Route { id: u32, group: u32 }
     RemoveSend { track: u32, to: u32 }
@@ -410,6 +428,8 @@ pub struct Model {
     pub heights: Map<u32, Height>
     /// The open automation lanes.
     pub autos: Autos
+    /// The tracks that show a lane for each take.
+    pub takes_open: Vec<u32> = []
     /// Wheel movement over the audio list not yet amounting to a whole row.
     pub wheel_y: f64
     /// The files the audio list shows, by name, and the revision that was made for.
@@ -473,12 +493,14 @@ pub struct Model {
     pub tool: ToolPanel = ToolPanel {}
     pub tempo_pitch: TempoPitch = TempoPitch {}
     pub beating: Beating = Beating {}
+    pub aligning: AlignState = AlignState {}
     pub hearing: HearPanel = HearPanel {}
     pub clip_effect: ClipEffect = ClipEffect {}
     pub clip_sound: ClipSound = ClipSound {}
     pub slicing: Slicing = Slicing {}
     pub cleanup: Cleanup = Cleanup {}
     pub beat: NewBeat = NewBeat {}
+    pub groove: Grooving = Grooving {}
     /// The targets last used to normalise a clip.
     pub normal: Normal = Normal {}
     pub tune: TunePanel = TunePanel {}
@@ -561,6 +583,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.capture = Capture {}
     close_listen(mut m)
     cancel_tool(mut m)
+    cancel_align(mut m)
     close_ideas(mut m)
     reset_notepad(mut m)
     m.clip_sound = ClipSound {}
@@ -592,6 +615,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.top = 0.0
     m.heights = Map.new()
     m.autos = Autos.new()
+    m.takes_open.clear()
     m.moves = Moves { on: m.moves.on, pass: m.moves.pass }
     m.left = 0.0
     m.before_zoom = .None
@@ -616,6 +640,7 @@ pub fn Model.prune(mut m: Model) {
         m.track = .None
         m.on_track = false
     }
-    if m.rec.armed is .Some(id) && m.song.track(id).is_none() { m.disarm() }
+    let gone = [a.track for a in m.rec.armed if m.song.track(a.track).is_none()]
+    for id in gone { m.drop_track(id) }
     m.check_keys()
 }
