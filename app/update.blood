@@ -371,6 +371,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.menu = .LiveSet
             m.ask(CHOOSE_AUDIO_FOLDER, 1.0)
         }
+        .StopLooking => m.stop_looking()
         .FindAudio => {
             m.menu = .LiveSet
             m.ask(CHOOSE_AUDIO_FOLDER, 0.0)

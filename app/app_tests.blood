@@ -1776,8 +1776,28 @@ test "a Live set replaces the project once its audio is there" {
     assert r.m.effects.len() == 1 && r.m.effects[0] == (12, 1.0) && r.m.menu is .LiveSet
     assert r.m.live_found([1])
     r.redraw()
+    assert !r.controls("Import").is_empty()
+
+    // While a folder is looked through the window counts, and the search can be stopped.
+    assert r.m.live_looking(43000)
+    r.redraw()
+    assert r.controls("Import").is_empty()
+    r.pick("Stop looking")
+    assert r.m.menu is .LiveSet && !r.m.live_looking(43001)
+    // The end of a search makes room for the next. Closing the window ends one as well.
+    assert r.m.live_found([1]) && r.m.live_looking(1)
+    r.m.menu = .None
+    assert !r.m.live_looking(2) && r.m.live_found([1])
+    r.m.menu = .LiveSet
+    r.redraw()
     assert r.controls("Use it anyway").is_empty() && r.m.build_live([sample(mut r.m, "clap", 1.0)])
     if r.m.live is .Some(x) { assert x.report.left_out.is_empty() && says(x.report.changed, "1 audio file, taken by the name alone: clap.wav") }
+
+    // It lies at the right place in a `Samples` folder of a project without a name.
+    assert r.m.open_live("Song", set) && r.m.live_found([2])
+    r.redraw()
+    assert r.m.build_live([sample(mut r.m, "clap", 1.0)])
+    if r.m.live is .Some(x) { assert says(x.report.changed, "1 audio file, taken by the place in the folder you chose, since the set gives no sizes: clap.wav") }
     r.redraw()
 }
 

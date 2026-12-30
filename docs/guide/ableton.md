@@ -18,7 +18,12 @@ Every Live project has folders such as `Samples/Imported`, so two songs can both
 such a file only from the folder of the set itself, or if it has the size that the set names. Otherwise it stays missing, and
 the window and the list after the import say where a file of the same name is. If you know that
 those are the right ones, for example in a folder of sounds that you share between songs, click **Use all** in the window. If you renamed the project, choose its own
-folder, with the `.als` file in it.
+folder, with the `.als` file in it, or a larger folder that holds it.
+
+You can also choose just the `Samples` folder of the project. If the set names no sizes, Bloodline then takes the files that
+lie at the right place in it and are as long as they were, as long as most of them are there. The list after the import names them.
+
+A large folder can take a while. The window counts the files, and **Stop looking** goes on with what was found so far.
 
 In Live, the command **Collect All and Save** in the **File** menu puts all recordings into the folder of the
 project first, so that one folder is enough.
