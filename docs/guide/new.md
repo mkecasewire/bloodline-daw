@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Find the sidechain.** **Compressor**, **Vocoder** and plugins with a second input now all call it **Sidechain**, at the top right of
+  the effect. Choose the kick there to duck the bass. [Sidechain: listen to another track…](app) Read more in [Mixing](mixing.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the
@@ -137,7 +139,7 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Hear the automation of old plugins.** When an Ableton set automates a VST2 plugin, its VST3 version now follows, if both call the
   setting the same. Read more in [From Ableton Live](ableton.md).
 - **Duck with your own compressor.** A VST3 plugin with a sidechain can listen to another track, and Ableton sets bring that along.
-  Select the plugin on a track and choose the track beside **Listens to**. Plugins also follow every tempo change now. This needs the
+  Select the plugin on a track and choose the track beside **Sidechain**. Plugins also follow every tempo change now. This needs the
   newest companion. Read more in [Plugins](plugins.md).
 - **Record straight into the launcher.** Arm a track and press the round button in an empty cell. Press it again, and what you
   played goes on as a loop without a gap. Read more in [Launching loops](launcher.md).

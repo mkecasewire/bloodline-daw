@@ -744,7 +744,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         }
         if x.kind == catalog.DRUM_BUS { boom_button(mut v, m, x) }
         if x.kind == catalog.RESONATORS { resonators_title(mut v, m, x) }
-        if catalog.takes_key(x.kind) || (!d.instrument && m.plugin_listens(x)) { draw_key(mut v, m, x) }
+        if m.has_sidechain() { draw_key(mut v, m, x) }
         if x.kind != session.PLUGIN { original_button(mut v, x) }
         if curve {
             group(mut v, "bands") { mut v =>
@@ -793,14 +793,18 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
 pub const FOLLOW_W: f64 = 160.0
 priv const FOLLOW_PLACE_W: f64 = 98.0
 
-// What an effect does without a track to follow.
-priv fn no_key(kind: u32) -> str { if kind == catalog.VOCODER || kind == session.PLUGIN { "No track" } else { "Its own sound" } }
+priv const NO_KEY: str = "No track"
 
-// What the effect follows, and whether it takes that before or after the effects there.
+/// Whether the open effect has a sidechain, so that its panel shows the field for it.
+pub fn Model.has_sidechain(m: Model) -> bool {
+    m.dock is .Some(d) && !d.instrument && m.song.device(d.device) is .Some(x) && (catalog.takes_key(x.kind) || m.plugin_listens(x))
+}
+
+// The track at the sidechain input, and whether it is taken before or after the effects there.
 priv fn draw_key(mut v: ui.View<Msg>, m: Model, x: session.Device) {
-    let name = if m.song.track(x.key) is .Some(t) { t.name.clone() } else { no_key(x.kind) }
-    line(mut v, "follows", if x.kind == catalog.VOCODER { "Voice" } else if x.kind == session.PLUGIN { "Listens to" } else { "Follows" }, 11.0, 0, TEXT)
-    value_button(mut v, "key", if x.kind == session.PLUGIN { "Track to listen to" } else { "Track to follow" }, name, .Field, FOLLOW_W, 23.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Key })
+    let name = if m.song.track(x.key) is .Some(t) { t.name.clone() } else { NO_KEY }
+    line(mut v, "follows", "Sidechain", 11.0, 0, TEXT)
+    value_button(mut v, "key", "Sidechain track", name, .Field, FOLLOW_W, 23.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Key })
     if x.key == 0 { return }
     group(mut v, "place") { mut v =>
         for before in [true, false] {
@@ -816,7 +820,7 @@ pub fn key_menu(mut v: ui.View<Msg>, m: Model) {
     let .Some(d) = m.dock else { return }
     let .Some(x) = m.song.device(d.device) else { return }
     let key = x.key
-    let names: Vec<(u32, str)> = [(0, no_key(x.kind))]
+    let names: Vec<(u32, str)> = [(0, NO_KEY)]
     for id in m.song.key_choices(d.device) { if m.song.track(id) is .Some(t) { names.push((id, t.name.clone())) } }
     let rows = std.num.min(names.len(), std.f64.floor((m.h - 20.0) / ITEM_H).to_u64())
     let columns = rows_of(names.len(), rows)
