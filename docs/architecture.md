@@ -810,6 +810,7 @@ app_live_converted(h, source: u32, data: [u8]) -> bool    supplies base64 VST3 s
 app_live_found(h, found: [u8]) -> bool           one number per file, 0 while it is missing
 app_live_unsure(h, json: [u8]) -> bool           for each file the folder of another with only the same name, or ""
 app_live_build(h, ids: [u32]) -> bool            replaces the project; one sample per source, 0 where there is none
+app_live_report(h, mut out: [u8]) -> u32         what became of the last set as JSON: `notice`, `came`, `changed`, `left_out`; for tools/live_sets.mjs
 app_finish(h, state: u32, values: [f64], text: [u8]) -> bool    finishing the mix: 0 no result, text says why; 1 mixing and 2 working, with the part done; 3 done, with the numbers of `master_report`; false if the app did not ask
 app_tracks_json(h, mut out: [u8]) -> u32         tracks to put into a file (effect 144) or to add (146); bytes needed
 app_tracks_open(h, name: [u8], json: [u8], audio: [u32]) -> bool     previews a file's tracks; `audio` lists the recordings that came with it
@@ -1532,6 +1533,9 @@ are guesses. An envelope with values outside these stays in the list of what was
 
 Up to Live 9 the automation of a setting lies inside it, in `ArrangerAutomation`; later sets keep it in the
 `AutomationEnvelopes` of the track. `Reader.curve` finds both.
+
+`tools/live_sets.mjs` imports whole folders of sets without a page, with silence for the recordings, and reads the report through
+`app_live_report`. It imports each set twice: as it is, to check the song, and once with every name taken out, for the sentences.
 
 ### Instruments and effects of a set
 

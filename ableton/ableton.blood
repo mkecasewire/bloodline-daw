@@ -177,11 +177,14 @@ pub fn Reader.song(mut r: Reader, live: u32) {
     let main = r.doc.child(live, "MasterTrack")
     if main == 0 { main = r.doc.child(live, "MainTrack") }
     let mixer = r.doc.find(main, "DeviceChain/Mixer")
-    r.set.bpm = std.f64.clamp(r.doc.num(mixer, "Tempo/Manual") ?? 120.0, MIN_BPM, MAX_BPM)
+    let own = r.doc.num(mixer, "Tempo/Manual") ?? 120.0
+    r.set.bpm = std.f64.clamp(own, MIN_BPM, MAX_BPM)
     // This finds the curves of the main track, the tempo's among them.
     r.set.main = r.strip(main, .None)
     let tempos = r.moves(r.doc.child(mixer, "Tempo"), MIN_BPM, MAX_BPM)
-    if !tempos.is_empty() { r.set.bpm = tempos[0].value }
+    if !tempos.is_empty() { r.set.bpm = tempos[0].value } else if r.set.bpm != own {
+        r.change("The tempo of ${std.f64.round(std.f64.clamp(own, 0.0, 1000000.0)).to_u64()} beats a minute. It is ${r.tempo()} here, which is as far as it goes.")
+    }
     if tempos.view_of().any({ p => p.value != r.set.bpm }) { r.set.tempos = tempos }
     r.set.master_gain = r.doc.num(mixer, "Volume/Manual") ?? 1.0
     r.signatures(main, r.doc.child(mixer, "TimeSignature"))
@@ -279,7 +282,7 @@ pub fn Reader.tracks(mut r: Reader, live: u32) {
         }
         let track = Track {
             name: name.clone()
-            colour: std.f64.clamp(r.doc.num(node, "Color") ?? 0.0, 0.0, 1000.0).to_u32()
+            colour: r.colour(node)
             gain, mute
             pan: std.f64.clamp(r.doc.num(mixer, "Pan/Manual") ?? 0.0, -1.0, 1.0)
             solo: r.doc.on(mixer, "SoloSink")

@@ -396,6 +396,7 @@ const CALLS = {
     app_sampled_add: ['h', 'ids', 'out64'],
     app_live_open: ['h', 'text', 'xml'],
     app_live_needs: ['h', 'out8'],
+    app_live_report: ['h', 'out8'],
     app_live_found: ['h', 'out8'],
     app_live_unsure: ['h', 'json'],
     app_live_converted: ['h', 'id', 'text'],
