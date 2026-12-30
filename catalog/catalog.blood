@@ -23,8 +23,10 @@ pub const SAMPLER: u32 = 102
 pub const DRUMS: u32 = 103
 /// Four-operator FM synth.
 pub const FM: u32 = 104
+/// Two scanning oscillators, a sub and a modulation matrix.
+pub const WAVETABLE: u32 = 105
 /// Every kind of instrument.
-pub const INSTRUMENTS: [u32; 4] = [SYNTH, SAMPLER, DRUMS, FM]
+pub const INSTRUMENTS: [u32; 5] = [SYNTH, SAMPLER, DRUMS, FM, WAVETABLE]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
 pub struct Param {
@@ -58,6 +60,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         SAMPLER => .Some("Sampler")
         DRUMS => .Some("Drum machine")
         FM => .Some("FM synth")
+        WAVETABLE => .Some("Wavetable")
         _ => .None
     }
 }
@@ -72,6 +75,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         LIMITER => limiter_param(index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
         DRUMS => if index < DRUM_PADS * PAD_PARAMS { .Some(pad_param(index)) } else { .None }
+        WAVETABLE => if index < WT_COUNT { .Some(WT_PARAMS[index.to_u64()].clone()) } else { .None }
         FM => if index.to_u64() < FM_PARAMS.len() { .Some(FM_PARAMS[index.to_u64()].clone()) } else { .None }
         SAMPLER => if index.to_u64() < SAMPLER_PARAMS.len() { .Some(SAMPLER_PARAMS[index.to_u64()].clone()) } else { .None }
         _ => .None
