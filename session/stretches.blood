@@ -100,10 +100,11 @@ priv fn cut_at_changes(lists: Vec<NoteList>, mut p: Project) {
 
 // Whether every audio clip that follows the tempo can do so.
 priv fn speeds_fit(lists: Vec<NoteList>, p: Project) -> bool {
+    let (low, high) = p.bpm.range()
     !p.clips.view_of().any({ c =>
         c.tempo != 0.0 && !follows(c, p.bpm) && list_index(lists, c.sample).is_none()
     }) && !p.cells.view_of().any({ c =>
-        c.clip is .Some(x) && x.tempo != 0.0 && !(within(p.bpm.start() / x.tempo, MIN_SPEED, MAX_SPEED) && fits_row(p, c)) && list_index(lists, x.sample).is_none()
+        c.clip is .Some(x) && x.tempo != 0.0 && !(low / x.tempo >= MIN_SPEED && high / x.tempo <= MAX_SPEED && fits_row(p, c)) && list_index(lists, x.sample).is_none()
     })
 }
 

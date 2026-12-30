@@ -270,8 +270,8 @@ pub fn Session.cell_input(s: Session, cell: u32, device: u32, mut out: [f64]) ->
     if !runs(chain[at]) { return 0 }
     let (from, after) = plugin_before(chain, at)
     let alone = empty_project()
-    alone.bpm = s.p.bpm.clone()
-    alone.beats_per_bar = s.p.beats_per_bar.clone()
+    // It is made once, for the tempo that the song begins with.
+    alone.bpm = Tempo.steady(s.p.bpm.start())
     alone.tuning = s.p.tuning.clone()
     let effects = [d.clone() for d in chain[from..at]]
     let rounds: u64 = if x.once { 1 } else { 2 }

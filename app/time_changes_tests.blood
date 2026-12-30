@@ -55,7 +55,7 @@ test "a right click on the ruler changes the tempo and the signature there, and 
     assert r.m.song.project() == before
 }
 
-test "a refused change says why" {
+test "a song with cells takes changes, and a refused one says why" {
     let r = Rig.new()
     r.m.song.add_row("Row 1")
     let row = r.m.song.project().rows[0].id
@@ -63,10 +63,11 @@ test "a refused change says why" {
     assert r.m.song.set_cell_clip(row, c.track, c.id).is_some()
     r.m.marker = 8.0
     on(mut r.m, .Time { msg: .Tempo }, ui.Cmds.new())
-    assert r.m.notice == ONE_TEMPO && r.m.bpm().is_steady()
-    r.m.notice = ""
+    enter(mut r, "90")
+    assert tempos(r) == "0:120 8:90"
     on(mut r.m, .Time { msg: .Signature { beats: 3 } }, ui.Cmds.new())
-    assert r.m.notice == ONE_TEMPO && r.m.bars().is_steady()
+    assert signatures(r) == "0:4 2:3" && r.m.notice.is_empty()
+    while r.m.song.can_undo() && !r.m.bpm().is_steady() { let _ = r.m.song.undo() }
     assert r.m.song.delete_row(row) && r.m.song.set_clip_tempo(c.id, 120.0)
     r.m.marker = 40.0
     assert c.end(r.m.bpm()) < 40.0 && r.m.song.set_tempo(40.0, 90.0, false)

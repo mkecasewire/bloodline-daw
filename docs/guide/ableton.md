@@ -110,9 +110,8 @@ Jumps of the tempo come across as they are, and so do slow changes, as slides. A
 tempo, so a warped clip is cut where the tempo changes. Where the tempo slides under warped clips, it goes in small steps
 instead, with every beat within 5 ms of its place. The list after the import says so.
 
-- The launcher needs one tempo for the whole song. If the tempo changes and the set has an
-  arrangement, that comes in and the Session View stays behind. If only the time signature changes, or the arrangement is
-  empty, the Session View comes in without the changes.
+- The Session View comes in too, and its clips follow the tempo of the song as they do in Live. One that would play more
+  than four times faster or slower than its recording somewhere in the song is left out.
 - Bars here hold whole quarter notes. In place of 7/8 the signature before it goes on.
 - A part of a warped clip more than four times faster or slower than its recording is left out.
 

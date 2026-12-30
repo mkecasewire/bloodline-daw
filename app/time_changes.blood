@@ -16,8 +16,6 @@ pub enum TimeMsg {
     DeleteSignature
 }
 
-/// Why the launcher and changes exclude each other.
-pub const ONE_TEMPO: str = "The clip launcher needs one tempo and one time signature for the whole song, so it works only without changes of them."
 // Beats closer than this are the same place.
 priv const SAME_BEAT: f64 = 0.000001
 priv const TIME_W: f64 = 230.0
@@ -79,9 +77,6 @@ pub fn Model.change_signature(mut m: Model, beats: u32) {
 priv fn refused(m: Model, beat: f64, bpm: f64) -> str {
     if m.taking() { return stop_first("change the tempo or time signature") }
     let p = m.song.project()
-    if !p.cells.is_empty() && beat > SAME_BEAT {
-        return ONE_TEMPO
-    }
     let least = std.f64.INFINITY
     let short: str = ""
     for c in p.cells {
@@ -99,7 +94,7 @@ priv fn refused(m: Model, beat: f64, bpm: f64) -> str {
             return "“${c.name}” follows the tempo, so the tempo cannot slide while it plays or leave its range. Switch off Follow tempo for it first."
         }
     }
-    if p.clips.view_of().any({ c => c.tempo != 0.0 }) { return "A clip that follows the tempo cannot play that fast or slow." }
+    if p.clips.view_of().any({ c => c.tempo != 0.0 }) || p.cells.view_of().any({ c => c.clip is .Some(x) && x.tempo != 0.0 }) { return "A clip that follows the tempo cannot play that fast or slow." }
     "The song cannot take that change."
 }
 

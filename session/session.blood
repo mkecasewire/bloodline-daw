@@ -695,8 +695,9 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     if whole { for i in 0..tracks { if p.tracks[i].delay != 0.0 { lanes.push(([0.0, i.to_f64(), 2.0], waits[i].view_of())) } } }
     let points: u64 = 0
     for (_, xs) in lanes { points += xs.len() }
-    // What the launcher does by itself, or where the tempo and the time signature change; nothing at all if neither is so.
-    let changes = if !whole { [] } else if cells > 0 { rule_words(p, samples, lists, stretches, heard_cells, take, live) } else { changes_of(p) }
+    // What the launcher does by itself, and where the tempo and the time signature change; nothing at all if neither is so.
+    let changes: Vec<f64> = if whole && cells > 0 { rule_words(p, samples, lists, stretches, heard_cells, take, live) } else { [] }
+    if whole { changes.append_move(changes_of(p)) }
     let lined = whole && p.clips.view_of().any({ c => !c.line.is_empty() })
     let blended = if lined { heard_clips(samples, p) } else { [] }
     // The lines over clips, each with the clip's place in the table.
@@ -817,7 +818,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
 }
 
 priv fn changes_of(p: Project) -> Vec<f64> {
-    if is_even(p) { return [] }
+    if p.bpm.is_steady() && p.beats_per_bar.is_steady() { return [] }
     let tempos = p.bpm.points()[1..]
     let bars = p.beats_per_bar.list[1..]
     let words = [tempos.len.to_f64(), bars.len.to_f64()]

@@ -431,6 +431,9 @@ async function sameSound() {
 }
 
 /** The third song comes from Ableton Live: a made-up set with 21 tracks, dropped as the folder of its project. */
+// The whole song is in view after an import, and a bar is this wide.
+const SET_BAR = 59.2
+
 async function importSet() {
   const folder = await writeLiveSong(page.profile)
   await startOver()
@@ -439,11 +442,19 @@ async function importSet() {
   await click('Import')
   const p = await stored('the set', p => p.tracks.length === 29)
   assert.deepEqual(p.markers.map(m => m.name), ['Intro', 'Verse', 'Hook'], 'Expected the locators as the parts of the song')
+  assert.equal(p.rows.length, 3, 'Expected the scenes as rows of the launcher')
   await click('Close')
 }
 
-// The whole song is in view after an import, and a bar is this wide.
-const SET_BAR = 59.2
+// A scene from bar 10 on. The tempo changes in bar 11, while its notes and loops play.
+async function launchSet() {
+  await press(LANES_X + SET_BAR * 9 + 2, LANES_Y - 8)
+  await key('g')
+  await press(330, 184)
+  await delay(4500)
+  await click('Stop and return to the start marker')
+  await key('g')
+}
 
 async function changeSet() {
   // A loop that follows the tempo goes to where the tempo changes, and is cut there.
@@ -468,10 +479,11 @@ async function changeSet() {
   await press(notes.x + notes.w * 0.2, notes.y + notes.h / 2)
   await stored('another note', (p, notes) => notes === before + 1)
   await click('Close')
-  await click('snare menu')
+  // The launcher has clips for the drums, which would not play on a frozen track.
+  await click('Claps menu')
   await click('Freeze and flatten')
   await click('Freeze')
-  await stored('a frozen track', p => p.tracks.some(t => t.name === 'snare' && t.frozen))
+  await stored('a frozen track', p => p.tracks.some(t => t.name === 'Claps' && t.frozen))
 }
 
 async function recordOver() {
@@ -497,7 +509,7 @@ let step
 try {
   await page.allowDownloads(page.profile)
   for (step of [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, keepLateWork, openOldSong,
-    secondSong, drumSteps, follow, writePan, captureCells, freeze, sameSound, importSet, changeSet, recordOver, sameSet]) {
+    secondSong, drumSteps, follow, writePan, captureCells, freeze, sameSound, importSet, launchSet, changeSet, recordOver, sameSet]) {
     await step()
     console.log('Passed:', step.name)
   }

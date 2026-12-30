@@ -97,21 +97,21 @@ point  (2)   at_s, value                                                   × po
 motion (8+n) what, index, param, shape, beats, depth, seed, n, n values     until the notes of cells
 cell note (4)  start_beat, end_beat, pitch*, velocity                      × notes of all cells
 cell   (13)  track_index, row_id, id, sample_id, offset_s, dur, gain, fade_in_s, fade_out_s, once, speed, in_beats, from   × cell_count
------------- whole - 1 words: without cells the changes of tempo and signature, if there are any ------------
-counts (2)   tempo_count, signature_count
-tempo  (3)   beat, bpm, ramp (0 or 1)                                      × tempo_count
-signature (2)  first beat, beats_per_bar                                   × signature_count
------------- whole - 1 words: with cells what the launcher does by itself, if it does anything ------------
+------------ whole - 1 words: with cells what the launcher does by itself, if it does anything or there are changes ------------
 counts (3)   row_count, then_count, variant_count
 row    (7)   id, bpm or 0, after or 0, rounds, first, second, chance       × row_count, all rows from top to bottom
 then   (6)   index of the cell, after, rounds, first, second, chance       × then_count
 variant (6)  index of the cell, bpm, sample_id, offset_s, speed, once 2    × variant_count, by cell
+------------ behind that, the changes of tempo and signature, if there are any ------------
+counts (2)   tempo_count, signature_count
+tempo  (3)   beat, bpm, ramp (0 or 1)                                      × tempo_count
+signature (2)  first beat, beats_per_bar                                   × signature_count
 ------------ only in version 3, which is always whole ------------
 tuning (128) where each key sounds, in semitones with 440 Hz at 69, or -1 for a silent key
 ```
 
-The header holds the first tempo and signature, and the last tables those after them. `engine/tempo.blood` has a small copy of
-the conversion for the metronome and the effects; its tests use the same table of times as those of `session/tempo.blood`.
+`whole` counts both of these parts. The header holds the first tempo and signature, and the last tables those after them.
+`engine/tempo.blood` has a small copy of the conversion for the metronome and the effects; its tests use the same table of times as those of `session/tempo.blood`.
 
 A song in equal temperament has a plan of version 2, one in another tuning version 3. The table ends the plan, after the cells
 or the changes; `web/wasm.js` leaves it out where it counts from the end. `synth.Instrument.tune_keys` takes it, and each note
@@ -171,7 +171,9 @@ An export leaves the cells, their notes and their rules out (`mixPlan`).
 After `after` beats, or rounds of the cell if `rounds` is 1, comes `first`, or `second` with `chance` from 0 to 1: 0 play on,
 1 stop, 2 next, 3 previous, 4 first, 5 last, 6 any other. A cell's block is the cells above and below it on the track without
 a gap or Stop, a row's the rows without an empty one. A variant is the audio of a cell that follows the tempo, stretched for
-the tempo of its row or for the one that plays; `Session.set_pace` asks for the latter. Until it is there, the nearest plays at another speed.
+the tempo of its row or for the one that plays; `Session.set_pace` asks for the latter. The
+three tempos of the song that hold longest, besides the first, have audio of their own too. Until it is there, or at any other
+tempo, the nearest plays at another speed.
 
 Kinds are 0 track, 1 group and 2 return. `out` is the index of an earlier group, or `track_count` for the main track.
 A return goes there too, or into an earlier group. Only ordinary tracks have clips of the song. A clip on a group, a return or the
@@ -797,6 +799,8 @@ frame on the audio clock in place of the frames ago and posts them as `switches`
 
 - While a row's tempo differs from the song's, no track plays the song, its loop does not go round, and the metronome,
   arpeggios and effects in time follow the row. Any Back moves the song to the beat that was reached and returns to its tempo.
+- Where the song changes its tempo or its bars, `launch/tempo.blood` has the cells follow at the song's place, also through a loop.
+  A slide goes in steps of 40 ms that each cover the beats of the song exactly. Beats and bars to launch on are those of the song there.
 - Whatever comes by itself is decided in `launch/follow.blood` on the audio thread, from the plan alone.
 
 - A cell starts at full level on its frame while the source before it fades out in 3 ms. A cut at either end of its
@@ -807,6 +811,7 @@ frame on the audio clock in place of the frames ago and posts them as `switches`
 - An edit of its notes and a change of tempo keep a cell of notes, or of audio that follows the tempo, playing at the same beat
   of its cycle. Another sample under the same id, such as its stretched audio, takes over in
   3 ms at the same place. `Launcher.began` says where the cycle began, which can be before frame 0 after a slower tempo.
+- A held key takes the end that its note has at the new tempo (`Engine.follow_tempo`).
 - The notes that a track has in the song are silent while a cell plays there. Back starts long ones late, as a seek does.
 - A play, a seek and a stop return every track to the song. A loop wraps the song only, and the cells run on.
 - A new plan keeps what is playing, by id. A cell with another window or length plays the old one to the end of its round,
@@ -1204,7 +1209,7 @@ arrangement, by its button or the G key, and closes the mixer.
   drops what its tracks still waited for from the frame it was asked on, as in the engine. At the end the rest becomes
   spans for `Session.capture`. `app_switches` adds the switches that came by themselves, but no tempos of rows. A performance that would replace something waits in `Model.capture` for an answer.
 - Set the tempo with `change_bpm`, not `set_bpm`: it changes the tempo in force at the start marker and says why one is refused.
-- Cells need one tempo and one time signature for the whole song, so with cells there can be no changes, and the other way round.
+- A change of tempo is refused if a cell would be too short at it, or would have to play more than four times as fast or slow.
 - `open_cell` shows a cell of notes in the note editor, below the grid. `NotesPanel.cell` tells it from a clip of the song: its
   beats start at 0 and its playhead is that of the cell.
 - A drag goes from one view to the other when it reaches the Launch button, or with G. `carry_over` switches the view and

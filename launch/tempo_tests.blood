@@ -1,0 +1,85 @@
+/// Cells in a song whose tempo and bars change. At 48 kHz a beat is 24,000 frames at 120 bpm and 48,000 at 60.
+namespace launch
+
+// 120 bpm in bars of four, and from beat 8 on 60 bpm in bars of three.
+priv fn slower() -> Launcher fails { std.NotFound } {
+    let l = stage()?
+    assert l.set_song([Piece { beat: 0.0, second: 0.0, bpm: 120.0 }, Piece { beat: 8.0, second: 4.0, bpm: 60.0 }],
+        [Bars { beat: 0.0, beats: 4.0 }, Bars { beat: 8.0, beats: 3.0 }])
+    l
+}
+
+priv fn ends(events: Vec<Event>) -> Vec<u64> { [e.frame for e in events if e.seq == 0] }
+
+test "a cell follows a jump of the tempo, and beats and bars are those of the song there" {
+    let l = slower()?
+    l.start()
+    assert schedule(mut l, 1, .Now, .Go(2))? == 0
+    // Six beats, then two more at 120 and four at 60.
+    assert ends(advance(mut l, 200000)) == [144000] && l.bpm() == 60.0
+    assert (l.phase(20).get()? - (2.0 + 8000.0 / 48000.0)).abs() < 0.000001
+    assert l.end(20) == .Some(192000 + 4 * 48000)
+    // Beat 8 and a sixth: the next beat is 9, the next bar line 11.
+    assert schedule(mut l, 2, .Beat, .Go(1))? == 240000
+    assert schedule(mut l, 3, .Bar, .Go(1))? == 336000
+    assert (l.beat_at(336000) - 11.0).abs() < 0.000001
+    // A clock with another loop leaves all of that as it is.
+    assert l.set_clock(Clock { loop_start: 0, loop_end: 1000000 }) && l.bpm() == 60.0 && l.pending(10) == .Some((3, 336000))
+}
+
+test "a cell keeps every beat while the tempo slides, whatever the size of a block" {
+    // From 60 to 120 over 16 beats: beat n is at 16 ln(1 + n / 16) seconds.
+    let first: Vec<Event> = []
+    for size in [1000u64, 4096, 77] {
+        let l = stage()?
+        assert l.set_song([Piece { beat: 0.0, second: 0.0, bpm: 60.0, rise: 3.75 }, Piece { beat: 16.0, second: 16.0 * std.f64.ln(2.0), bpm: 120.0 }], [Bars { beat: 0.0, beats: 4.0 }])
+        l.start()
+        schedule(mut l, 1, .Now, .Go(1))?
+        let events: Vec<Event> = []
+        while l.frame() < 700000 { for e in advance(mut l, std.num.min(size, 700000 - l.frame())) { events.push(e) } }
+        let at = ends(events)
+        assert at.len() == 5
+        for k in 0..4u64 {
+            let beat = 4.0 * (k + 1).to_f64()
+            let frame = 48000.0 * 16.0 * std.f64.log1p(beat / 16.0)
+            assert (at[k].to_f64() - frame).abs() <= 1.0
+        }
+        assert (at[4].to_f64() - at[3].to_f64() - 96000.0).abs() <= 1.0 && l.bpm() == 120.0
+        if first.is_empty() { first = events } else { assert events == first }
+    }
+}
+
+test "in a loop the tempo goes round with the song, and the cell goes on" {
+    let l = slower()?
+    assert l.set_clock(Clock { loop_start: 96000, loop_end: 384000 })
+    l.seek(96000)
+    l.start()
+    schedule(mut l, 1, .Now, .Go(1))?
+    // Four beats at 120 and four at 60, over and over.
+    assert ends(advance(mut l, 600000)) == [192000, 384000, 480000, 672000]
+    assert l.song_frame() == 696000 - 288000 * 2
+}
+
+test "a row with a tempo of its own leaves the changes of the song, and Back returns to them" {
+    let l = slower()?
+    assert l.set_rules(Vec.filled(4, Option<Then>.None), [Rule { tempo: 90.0 }, Rule {}])
+    l.start()
+    schedule(mut l, 1, .Now, .Row(100))?
+    let _ = advance(mut l, 8 * 32000 + 100)
+    assert l.tempo() == 90.0 && l.bpm() == 90.0
+    // Beat 8 has gone by. The bars there have three beats.
+    assert schedule(mut l, 2, .Bar, .Back(10))? == 11 * 32000
+    let _ = advance(mut l, 3 * 32000)
+    assert l.tempo() == 0.0 && l.bpm() == 60.0
+    assert l.song_frame() == 192000 + 3 * 48000 + 100
+    // A seek back is at the first tempo again.
+    l.seek(1000)
+    assert l.bpm() == 120.0
+}
+
+test "a tempo at which a cell would be too short is refused" {
+    let l = Launcher.new(48000, 1, [10], [100], [Cell { id: 1, track: 10, row: 100, duration: .Seconds(0.1) }]).get()?
+    let bars = [Bars { beat: 0.0, beats: 4.0 }]
+    assert !l.set_song([Piece { beat: 0.0, second: 0.0, bpm: 120.0 }, Piece { beat: 8.0, second: 4.0, bpm: 30.0 }], bars)
+    assert !l.set_song([], bars) && !l.set_song([Piece { beat: 0.0, second: 0.0, bpm: 500.0 }], bars) && l.bpm() == 120.0
+}

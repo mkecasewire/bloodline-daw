@@ -148,7 +148,10 @@ A row brings its whole next row, with its Stops and its tempo, if you started it
 **Tempo of the row** changes the tempo when that row starts, on its beat, also when it comes by itself. A row without a tempo
 leaves it as it is. While it differs from the song's tempo, tracks that would play the song are silent, and the bottom line
 shows the tempo. Any **Back** returns to the song and its tempo. Loops that do not follow the tempo keep their speed.
-Cells that play through VST3 plugins are prepared at the song's tempo and sound higher or lower at another one.
+Cells that play through VST3 plugins are prepared at the song's first tempo and sound higher or lower at another one.
+
+If the [tempo of the song changes](time.md), loops that follow it change with the song and stay on its beats. With more than
+four tempos in a song, recorded loops sound a little higher or lower at some of them.
 
 ## Capture a performance
 
@@ -167,7 +170,8 @@ is not saved with the project.
 What cells and rows did by themselves is written down too. The tempos of rows are not: the clips come at the tempo of the
 song, on the same beats. The bottom line says so when you start.
 
-Clips land where you heard them. A repeating loop becomes one clip for each time it played,
+Clips land where you heard them, also through changes of tempo. Where the tempo slides, recorded loops that follow it cannot be
+written down, and Bloodline says so. A repeating loop becomes one clip for each time it played,
 and the last one is cut where it stopped. Only the time a track spent away from the song is
 replaced; the rest stays. **Undo** takes the whole performance out again.
 
