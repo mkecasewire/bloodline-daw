@@ -278,7 +278,8 @@ priv fn track_heard_lanes(t: Track) -> Vec<Lane> {
 }
 
 priv fn ramp(s: catalog.Slider, x: Moved, xs: [Point]) -> Vec<Point> {
-    let out = [Point { beat: xs[0].beat, value: unrounded(s, x.place(xs[0].value)) }]
+    if s.whole { return stairs(s, x, xs) }
+    let out = [Point { beat: xs[0].beat, value: s.at(x.place(xs[0].value)) }]
     for i in 1..xs.len() {
         let (a, b) = (xs[i - 1], xs[i])
         let n: f64 = if a.beat == b.beat || !(s.log || s.root) { 1.0 } else {
@@ -286,14 +287,37 @@ priv fn ramp(s: catalog.Slider, x: Moved, xs: [Point]) -> Vec<Point> {
         }
         for k in 1..n.to_u64() + 1 {
             let part = k.to_f64() / n
-            out.push(Point { beat: a.beat + (b.beat - a.beat) * part, value: unrounded(s, x.place(a.value + (b.value - a.value) * part)) })
+            out.push(Point { beat: a.beat + (b.beat - a.beat) * part, value: s.at(x.place(a.value + (b.value - a.value) * part)) })
         }
     }
     out
 }
 
-// The engine rounds a choice when it plays it, so its line may run between two of them.
-priv fn unrounded(s: catalog.Slider, travel: f64) -> f64 { catalog.Slider { whole: false, ..s }.at(travel) }
+// The engine refuses a plan in which a switch or a choice has a point between two of its values, so it jumps from one to the next,
+// where its slider would. Its value never moves in octaves.
+priv fn stairs(s: catalog.Slider, x: Moved, xs: [Point]) -> Vec<Point> {
+    let now = s.at(x.place(xs[0].value))
+    let out: Vec<Point> = [Point { beat: xs[0].beat, value: now }]
+    let whole = s.max - s.min
+    for i in 1..xs.len() {
+        let (a, b) = (xs[i - 1], xs[i])
+        let (from, to) = (s.min + x.place(a.value) * whole, s.min + x.place(b.value) * whole)
+        let next = s.at(x.place(b.value))
+        while now != next {
+            let new = if next > now { now + 1.0 } else { now - 1.0 }
+            let part = if to == from { 1.0 } else { std.f64.clamp(((now + new) / 2.0 - from) / (to - from), 0.0, 1.0) }
+            let beat = a.beat + (b.beat - a.beat) * part
+            // Of several steps on one beat only the first and the last count.
+            let n = out.len()
+            if n > 1 && beat - out[n - 2].beat < TOUCH { out[n - 1].value = new } else {
+                if beat - out[n - 1].beat >= TOUCH { out.push(Point { beat, value: now }) }
+                out.push(Point { beat, value: new })
+            }
+            now = new
+        }
+    }
+    out
+}
 
 priv fn has_macros(p: Project) -> bool { !p.main_macros.is_empty() || p.tracks.view_of().any({ t => !t.macros.is_empty() }) }
 
