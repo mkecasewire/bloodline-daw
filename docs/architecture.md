@@ -1500,6 +1500,9 @@ first, then built-in ones, else "Modified".
   scratch song, and the page renders it with `web/render-worker.js` and plays it in the preview player.
 - Before it stores a new recording, the page compares it with those that have the same name, rate and length. If one has the
   same audio, `app_sounds_same` puts it in place of the new one, and so do changes that are still waiting to be stored.
+- The ready chains are in `catalog/chains.blood`, as settings of our effects, and `app/ready_chains.blood` lists them below the own
+  ones. They have no id and are never stored; a song keeps only their effects. They replace or follow the effects on a sound, and
+  leave those on notes alone. `engine/chains_tests.blood` holds each to 3 dB more loudness and Main to −1 dBFS.
 - A sampled instrument is placed as a new device, without the zones whose recording is missing. A list may be as large as a
   saved song; a sound that would make it larger is refused.
 

@@ -22,6 +22,8 @@ export const PANELS = [
   panel('arrangement'),
   panel('audio clip', audio, 'Show the selected clip below the tracks'),
   panel('note clip', notes, 'Show the selected clip below the tracks'),
+  panel('ready chains', audio, 'Ready chains of effects…'),
+  { name: 'ready chains question', open: [audio, 'Add effect: Delay', 'Ready chains of effects…', { click: 'Clear voice' }], after: [undo] },
   panel('command search', { press: 'k', modifiers: 2 }),
   toggled('automation', audio, 'Show or hide automation'),
   toggled('mixer', 'Mixer or arrangement'),

@@ -1,0 +1,116 @@
+/// Puts ready chains on tracks, with real events.
+namespace app;
+
+priv fn first_track(r: Rig) -> u32 { r.m.song.project().tracks[0].id }
+
+priv fn kinds_on(r: Rig, track: u32) -> Vec<u32> { [d.kind for d in r.m.chain(track)] }
+
+priv fn chain_kinds(index: u32) -> Vec<u32> { if catalog.chain(index) is .Some(c) { [e.kind for e in c.effects] } else { [] } }
+
+// Chooses a chain in the list of the open track.
+priv fn choose_ready(mut r: Rig, group: str, name: str) {
+    press_on(mut r, "Chains", 0)
+    press_on(mut r, group, r.controls(group).len() - 1)
+    press_on(mut r, name, 0)
+}
+
+test "a ready chain goes on an empty track in one undo step and is marked in the list" {
+    let r = effects_rig()
+    let before = r.m.song.save()
+    choose_ready(mut r, "Drums", "Tight drums")
+    let track = first_track(r)
+    assert r.m.menu is .None && kinds_on(r, track) == chain_kinds(6) && edited(r) == r.m.chain(track)[0].id
+    let after = r.m.song.save()
+    assert opens_same(after)
+    // The group of this track stays open.
+    press_on(mut r, "Chains", 0)
+    assert is_chain(r.m.chain(track), catalog.chain(6) ?? no_chain()) && !r.controls("Dusty drums").is_empty()
+    r.key(0, 27.0)
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    let _ = r.m.song.redo()
+    assert r.m.song.save() == after
+}
+
+// Whether a saved song opens as the same song.
+priv fn opens_same(json: str) -> bool {
+    let s = session.Session.new()
+    let ok = try { s.load(std.bytes.of_str(json))?; true } catch { _ => false }
+    ok && s.save() == json
+}
+
+priv fn no_chain() -> catalog.Chain { catalog.Chain { name: "", group: "", about: "", effects: [] } }
+
+test "a chain goes behind the present effects or replaces them in one undo step, and Cancel changes nothing" {
+    let r = effects_rig()
+    let track = first_track(r)
+    add_named(mut r, "Delay")
+    assert r.m.song.add_effect(track, catalog.NOTE_ECHO, 0).is_some()
+    r.redraw()
+    let before = r.m.song.save()
+    let steps = r.m.song.steps().len()
+    choose_ready(mut r, "Voice", "Clear voice")
+    assert r.m.menu is .MySounds { view: .Ready { index: 0 } }
+    press_on(mut r, "Cancel", 0)
+    assert r.m.menu is .None && r.m.song.save() == before && r.m.song.steps().len() == steps
+    choose_ready(mut r, "Voice", "Clear voice")
+    r.key(0, 27.0)
+    assert r.m.menu is .None && r.m.song.save() == before && r.m.song.steps().len() == steps
+    // Effects on notes stay in front whatever is chosen.
+    for (button, stay) in [("Put behind", 2u64), ("Replace it", 1u64)] {
+        choose_ready(mut r, "Voice", "Clear voice")
+        press_on(mut r, button, 0)
+        let want = [catalog.NOTE_ECHO, catalog.DELAY][0..stay].to_vec()
+        want.append_copy(chain_kinds(0))
+        assert kinds_on(r, track) == want
+        r.key(CTRL, 122.0)
+        assert r.m.song.save() == before
+    }
+}
+
+test "a chain that does not fit behind can only replace" {
+    let r = effects_rig()
+    let track = first_track(r)
+    for _ in 0..session.MAX_EFFECTS - 3 { assert r.m.song.add_effect(track, catalog.GATE, 0).is_some() }
+    r.redraw()
+    let before = r.m.song.save()
+    choose_ready(mut r, "Voice", "Clear voice")
+    assert r.controls("Put behind").is_empty()
+    r.m.on_ready(.Put { index: 0, replace: false })
+    assert !r.m.notice.is_empty() && r.m.song.save() == before && !r.m.song.in_gesture()
+    r.redraw()
+    choose_ready(mut r, "Voice", "Clear voice")
+    press_on(mut r, "Replace them", 0)
+    assert kinds_on(r, track) == chain_kinds(0)
+    // With exactly enough room it fits.
+    for _ in 0..session.MAX_EFFECTS - 8 { assert r.m.song.add_effect(track, catalog.GATE, 0).is_some() }
+    r.redraw()
+    choose_ready(mut r, "Voice", "Clear voice")
+    press_on(mut r, "Put behind", 0)
+    assert kinds_on(r, track).len() == session.MAX_EFFECTS
+}
+
+test "every ready chain fits a track and Main, and is saved as it is" {
+    let r = effects_rig()
+    for track in [first_track(r), 0u32] {
+        for index in 0..catalog.CHAIN_COUNT {
+            r.m.on_ready(.Open { track })
+            r.m.on_ready(.Put { index, replace: true })
+            assert r.m.notice.is_empty() && is_chain(r.m.chain(track), catalog.chain(index) ?? no_chain())
+        }
+        let json = r.m.song.save()
+        assert opens_same(json)
+    }
+}
+
+test "the search opens the ready chains of a track, and those for Main on Main" {
+    let r = Rig.new()
+    r.m.track = .Some(first_track(r))
+    r.run("ready chains")
+    assert r.m.dock is .Some(d) && d.track == first_track(r) && !r.controls("Clear voice").is_empty()
+    r.key(0, 27.0)
+    r.m.on_ready(.Open { track: 0 })
+    r.redraw()
+    press_on(mut r, "Careful Main", 0)
+    assert kinds_on(r, 0) == chain_kinds(20)
+}

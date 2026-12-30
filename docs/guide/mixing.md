@@ -120,6 +120,19 @@ Hold **Alt** and use the arrows to move the selected effect. **Delete**
 removes it. In a short window the mixer hides the effects list.
 Use **FX** in the arrangement to reach it.
 
+## Start from a ready chain
+
+A good vocal sound is several effects in the right order. Open **FX** on a track, a group or Main and click **Chains**. Below
+your own chains are the ready ones, in groups: voice, drums, bass, guitar, keys, special ones such as an old tape or a
+telephone, and careful ones for Main. A line under each name says what it does. Click one to put it on the track.
+
+If the track has effects already, choose **Put behind** to add the new ones after them, or **Replace them** to take the old ones
+out. Effects on notes, such as an arpeggiator, stay either way. One **Undo** takes everything back.
+
+The chains expect a recording of usual loudness. If one does too much, raise **Threshold** of its compressor. If it does too little,
+lower it. All of its effects are ordinary ones that you can change, move or remove. To keep
+what you made of it, choose **Save chain…** in the same list.
+
 ## Use an effect on another track
 
 Drag the name of an effect onto another track, in the arrangement or the mixer, or onto **Main**. It moves there.
