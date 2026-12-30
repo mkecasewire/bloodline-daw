@@ -1,0 +1,2 @@
+/// Loudness, true peak, stereo and spectrum measurement.
+namespace meter

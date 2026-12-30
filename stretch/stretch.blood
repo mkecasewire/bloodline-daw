@@ -1,0 +1,2 @@
+/// Changes the length and pitch of audio, and estimates its tempo.
+namespace stretch

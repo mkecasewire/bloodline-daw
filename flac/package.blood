@@ -1,0 +1,5 @@
+/// Lossless audio compression.
+Package {
+    name: "flac"
+    caps: []
+}

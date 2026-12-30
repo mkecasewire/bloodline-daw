@@ -1,0 +1,5 @@
+/// Editing tools for notes: quantise, scales, chords and arpeggios.
+Package {
+    name: "notes"
+    caps: []
+}

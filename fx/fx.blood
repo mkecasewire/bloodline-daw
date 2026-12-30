@@ -1,0 +1,223 @@
+/// Track effects: equaliser, compressor, delay, reverb and limiter.
+///
+/// Every effect is a `Device`: made from a kind and a sample rate, set by parameter number, and run in place on
+/// stereo blocks. All memory is taken in `Device.new`; `set`, `process` and `reset` allocate nothing.
+namespace fx
+
+/// The most frames one `Device.process` call takes.
+pub const MAX_BLOCK: u64 = 4096
+
+/// Device kinds. The codes are saved in projects, so they never change.
+pub const EQUALISER: u32 = 1
+/// Stereo-linked compressor.
+pub const COMPRESSOR: u32 = 2
+/// Echo with filtered feedback.
+pub const DELAY: u32 = 3
+/// Algorithmic room.
+pub const REVERB: u32 = 4
+/// Look-ahead peak limiter for the main track.
+pub const LIMITER: u32 = 5
+/// Every kind, in menu order.
+pub const KINDS: [u32; 5] = [EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER]
+
+/// One parameter of a kind. Its index is its position in `params`, and never changes.
+pub struct Param {
+    pub name: str
+    /// `Hz`, `dB`, `s`, `ms`, `%`, or empty.
+    pub unit: str
+    pub min: f64
+    pub max: f64
+    pub default: f64
+    /// Only whole numbers are accepted: a switch (0 or 1) or a choice.
+    pub whole: bool
+}
+
+priv fn knob(name: str, unit: str, min: f64, max: f64, default: f64) -> Param {
+    Param { name: name.clone(), unit: unit.clone(), min, max, default, whole: false }
+}
+
+priv fn choice(name: str, max: f64, default: f64) -> Param {
+    Param { name: name.clone(), unit: "", min: 0.0, max, default, whole: true }
+}
+
+/// The name of a kind, or `.None` for an unknown code.
+pub fn kind_name(kind: u32) -> Option<str> {
+    match kind {
+        EQUALISER => .Some("Equaliser")
+        COMPRESSOR => .Some("Compressor")
+        DELAY => .Some("Delay")
+        REVERB => .Some("Reverb")
+        LIMITER => .Some("Limiter")
+        _ => .None
+    }
+}
+
+/// Describes one parameter, or `.None` if the kind or the index is unknown.
+pub fn param(kind: u32, index: u32) -> Option<Param> {
+    match kind {
+        EQUALISER => equaliser_param(index)
+        COMPRESSOR => compressor_param(index)
+        DELAY => delay_param(index)
+        REVERB => reverb_param(index)
+        LIMITER => limiter_param(index)
+        _ => .None
+    }
+}
+
+/// The parameters of a kind in index order; empty for an unknown kind.
+pub fn params(kind: u32) -> Vec<Param> {
+    let all: Vec<Param> = []
+    while param(kind, all.len().to_u32()) is .Some(p) { all.push(p.clone()) }
+    all
+}
+
+priv enum Unit {
+    Equaliser(Equaliser)
+    Compressor(Compressor)
+    Delay(Delay)
+    Reverb(Reverb)
+    Limiter(Limiter)
+}
+
+/// One effect with its settings and its sound still ringing.
+pub struct Device {
+    priv kind: u32
+    priv unit: Unit
+    /// No audio has gone through since `new` or `reset`, so settings apply at once instead of gliding.
+    priv fresh: bool
+}
+
+/// A device with every parameter at its default, or `.None` for an unknown kind or a rate outside 8000..=192000.
+pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
+    if !(rate >= 8000.0 && rate <= 192_000.0) { return .None }
+    let hz = rate.to_f64()
+    let unit: Unit = match kind {
+        EQUALISER => .Equaliser(new_equaliser(hz))
+        COMPRESSOR => .Compressor(new_compressor(hz))
+        DELAY => .Delay(new_delay(hz))
+        REVERB => .Reverb(new_reverb(hz))
+        LIMITER => .Limiter(new_limiter(hz))
+        _ => { return .None }
+    }
+    let d = Device { kind, unit: move unit, fresh: true }
+    let index: u32 = 0
+    while param(kind, index) is .Some(p) {
+        let _ = d.set(index, p.default)
+        index += 1
+    }
+    .Some(move d)
+}
+
+/// The kind this device was made from.
+pub fn Device.kind(d: Device) -> u32 { d.kind }
+
+/// Changes a parameter; while audio plays the sound glides there. False, with nothing changed, for an unknown
+/// parameter, a value that is not finite or out of range, or a fraction where only whole numbers make sense.
+pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
+    let .Some(p) = param(d.kind, index) else { return false }
+    if !(value >= p.min && value <= p.max) { return false }
+    if p.whole && std.f64.floor(value) != value { return false }
+    let i = index.to_u64()
+    let snap = d.fresh
+    match move d.unit {
+        .Equaliser(u) => {
+            equaliser_set(mut u, i, value, snap)
+            d.unit = .Equaliser(move u)
+        }
+        .Compressor(u) => {
+            compressor_set(mut u, i, value, snap)
+            d.unit = .Compressor(move u)
+        }
+        .Delay(u) => {
+            delay_set(mut u, i, value, snap)
+            d.unit = .Delay(move u)
+        }
+        .Reverb(u) => {
+            reverb_set(mut u, i, value, snap)
+            d.unit = .Reverb(move u)
+        }
+        .Limiter(u) => {
+            limiter_set(mut u, i, value, snap)
+            d.unit = .Limiter(move u)
+        }
+    }
+    true
+}
+
+/// Runs the effect in place. Values that are not finite count as silence. Does nothing if the lengths differ or
+/// exceed `MAX_BLOCK`.
+pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32]) {
+    let n = left.len()
+    if right.len() != n || n > MAX_BLOCK || n == 0 { return }
+    d.fresh = false
+    for i in 0..n {
+        left[i] = finite(left[i])
+        right[i] = finite(right[i])
+    }
+    match move d.unit {
+        .Equaliser(u) => {
+            equaliser_process(mut u, mut left, mut right)
+            d.unit = .Equaliser(move u)
+        }
+        .Compressor(u) => {
+            compressor_process(mut u, mut left, mut right)
+            d.unit = .Compressor(move u)
+        }
+        .Delay(u) => {
+            delay_process(mut u, mut left, mut right)
+            d.unit = .Delay(move u)
+        }
+        .Reverb(u) => {
+            reverb_process(mut u, mut left, mut right)
+            d.unit = .Reverb(move u)
+        }
+        .Limiter(u) => {
+            limiter_process(mut u, mut left, mut right)
+            d.unit = .Limiter(move u)
+        }
+    }
+}
+
+/// Silences whatever still rings and finishes every glide. The settings stay.
+pub fn Device.reset(mut d: Device) {
+    d.fresh = true
+    match move d.unit {
+        .Equaliser(u) => {
+            equaliser_reset(mut u)
+            d.unit = .Equaliser(move u)
+        }
+        .Compressor(u) => {
+            compressor_reset(mut u)
+            d.unit = .Compressor(move u)
+        }
+        .Delay(u) => {
+            delay_reset(mut u)
+            d.unit = .Delay(move u)
+        }
+        .Reverb(u) => {
+            reverb_reset(mut u)
+            d.unit = .Reverb(move u)
+        }
+        .Limiter(u) => {
+            limiter_reset(mut u)
+            d.unit = .Limiter(move u)
+        }
+    }
+}
+
+/// How many frames late the output is.
+pub fn Device.latency(d: Device) -> u32 {
+    match d.unit {
+        .Limiter(u) => limiter_latency(u)
+        _ => 0
+    }
+}
+
+/// How far the compressor or limiter is turning the sound down right now, in dB, 0 or more; 0 for other kinds.
+pub fn Device.reduction(d: Device) -> f32 {
+    match d.unit {
+        .Compressor(u) => compressor_reduction(u)
+        .Limiter(u) => limiter_reduction(u)
+        _ => 0.0
+    }
+}

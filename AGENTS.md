@@ -15,7 +15,27 @@ changes between releases, and its `main` branch is ahead of 0.0.24.
    `std-store` folder together, and put that folder on `PATH`. Linux x86-64 needs an x86-64-v3 processor.
 2. Install `clang` and `lld`. `tools/build.mjs` looks for `clang` and `wasm-ld` on `PATH`, or in `BLOOD_CC` and
    `BLOOD_WASM_LD` (full paths).
+   On Ubuntu 24.04, install `clang-18 lld-18` and prepend `/usr/lib/llvm-18/bin` to `PATH`.
 3. Run `blood pkg fetch`.
+
+## Pick up work
+
+Open work is a draft pull request whose description is the brief. Labels say what state it is in.
+
+| Label | Meaning |
+|---|---|
+| `ready` | free to take now |
+| `waiting` | do not start; the brief names what must land first |
+| `in progress` | taken |
+| `review` | finished, waiting for review |
+
+1. Choose one from `gh pr list --label ready`. Read its comments: if someone has claimed it, choose another.
+2. Comment `Claimed by <your name>`, then replace the label `ready` with `in progress`. If two claims cross, the earlier
+   comment wins.
+3. Check out its branch, merge the latest `main` into it, and push your work there. Do not open a second pull request.
+4. If the brief is wrong or contradicts the code, ask in a comment before building around it.
+5. When done, fill in **Result**, mark the pull request ready for review and change the label to `review`. Do not merge.
+6. If you stop early, push what works, say what is left in a comment, and set the label back to `ready`.
 
 ## Check your work
 
@@ -24,7 +44,7 @@ blood test engine/ session/     # name the packages you changed
 blood check && blood lint engine/ session/
 node tools/build.mjs            # dist/engine.wasm and dist/app.wasm; add "engine" or "app" to build one
 node tools/engine_smoke.mjs     # drives the built engine
-node --test web/ tools/         # needs dist/engine.wasm
+node --test                     # needs dist/engine.wasm
 ```
 
 Everything must pass before you hand work back. Say in the pull request what you ran and what you could not run.
