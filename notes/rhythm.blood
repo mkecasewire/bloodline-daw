@@ -1,0 +1,143 @@
+/// Grid edits, timing and arpeggios.
+namespace notes
+
+/// Start moves a whole note, End resizes it, Both snaps each edge separately.
+@derive(Copy, Eq)
+pub enum Edge { Start, End, Both }
+
+/// Applies to the base grid spacing in beats.
+@derive(Copy)
+pub enum Division { Straight, Triplet, Dotted }
+
+/// Strength is a percentage. Swing delays odd lines by a fraction of a step. Window is in beats.
+@derive(Copy)
+pub struct Grid {
+    pub step: f64
+    pub division: Division = .Straight
+    pub edge: Edge = .Start
+    pub strength: f64 = 100.0
+    pub swing: f64 = 0.0
+    pub window: f64 = 0.0
+}
+
+// A swung grid repeats in pairs. Compare with the midpoints around the delayed line.
+priv fn nearest(beat: f64, step: f64, swing: f64) -> f64 {
+    let line = std.f64.floor(beat / (2.0 * step)) * 2.0
+    let middle = line + 1.0 + swing
+    if beat < (line + (1.0 + swing) * 0.5) * step { return line * step }
+    if beat < (middle + (1.0 - swing) * 0.5) * step { return middle * step }
+    (line + 2.0) * step
+}
+
+priv fn destination(beat: f64, step: f64, g: Grid) -> f64 {
+    let line = nearest(beat, step, g.swing)
+    if std.f64.abs(beat - line) <= g.window { beat } else { line }
+}
+
+priv fn towards(beat: f64, target: f64, strength: f64) -> f64 {
+    if strength == 100.0 { return target }
+    beat + (target - beat) * (strength / 100.0)
+}
+
+// If both edges would snap together, use the first line that leaves room for a note.
+priv fn next_line(beat: f64, step: f64, swing: f64) -> f64 {
+    let pair = std.f64.floor(beat / (2.0 * step)) * 2.0
+    let odd = (pair + 1.0 + swing) * step
+    if pair * step >= beat { return pair * step }
+    if odd >= beat { odd } else { (pair + 2.0) * step }
+}
+
+/// Snaps the chosen edges. A tie goes to the later grid line.
+pub fn quantise(xs: [Note], grid: Grid) -> Vec<Note> fails { Invalid } {
+    let step = grid.step * match grid.division { .Straight => 1.0, .Triplet => 2.0 / 3.0, .Dotted => 1.5 }
+    if !between(step, 2.0 * MIN_LENGTH, LIMIT) || !between(grid.strength, 0.0, 100.0) ||
+        !between(grid.swing, 0.0, 0.5) || !between(grid.window, 0.0, LIMIT) { fail .BadSetting }
+    let out = xs.to_vec()
+    for n in mut out {
+        check_note(n)?
+        if grid.strength == 0.0 { continue }
+        let end = n.start + n.length
+        let onset = if grid.edge == .End { n.start } else { destination(n.start, step, grid) }
+        let start = towards(n.start, onset, grid.strength)
+        if grid.edge != .Start {
+            let target = destination(end, step, grid)
+            if target < onset + MIN_LENGTH { target = next_line(onset + MIN_LENGTH, step, grid.swing) }
+            let finish = towards(end, target, grid.strength)
+            if finish != end || start != n.start { n.length = std.f64.max(MIN_LENGTH, finish - start) }
+        }
+        n.start = start
+        if start > LIMIT || n.length > LIMIT { fail .TooLarge }
+    }
+    out
+}
+
+/// Applies independent uniform offsets up to the given amounts, clipping at beat zero and velocity limits.
+pub fn humanise(xs: [Note], time: f64, velocity: f64, seed: u64) -> Vec<Note> fails { Invalid } {
+    if !between(time, 0.0, LIMIT) || !between(velocity, 0.0, 1.0) { fail .BadSetting }
+    let rng = std.rand.seeded(seed)
+    let out = xs.to_vec()
+    for n in mut out {
+        check_note(n)?
+        n.start = std.f64.max(0.0, n.start + (2.0 * rng.unit() - 1.0) * time)
+        n.velocity = std.f64.clamp(n.velocity + (2.0 * rng.unit() - 1.0) * velocity, 0.0, 1.0)
+        if n.start > LIMIT { fail .TooLarge }
+    }
+    out
+}
+
+/// UpDown visits the endpoints once per turn. AsPlayed follows input order.
+@derive(Copy, Eq)
+pub enum Pattern { Up, Down, UpDown, AsPlayed, Random }
+
+/// Rate is beats per note, gate is a fraction of that interval, octaves includes the original.
+@derive(Copy)
+pub struct Arp {
+    pub pattern: Pattern = .Up
+    pub rate: f64
+    pub gate: f64 = 1.0
+    pub octaves: u32 = 1
+    pub seed: u64 = 0
+}
+
+/// Repeats the selection as a chord from its first onset until its last end.
+pub fn arpeggiate(xs: [Note], arp: Arp) -> Vec<Note> fails { Invalid } {
+    if !between(arp.rate, MIN_LENGTH, LIMIT) || !between(arp.gate, 0.0, 1.0) ||
+        arp.octaves == 0 || arp.octaves > 11 { fail .BadSetting }
+    if xs.len == 0 { return [] }
+    let first = LIMIT
+    let last = 0.0f64
+    for n in xs {
+        check_note(n)?
+        first = std.f64.min(first, n.start)
+        last = std.f64.max(last, n.start + n.length)
+    }
+    let steps = std.f64.ceil((last - first) / arp.rate)
+    if steps > 1000000.0 || xs.len > 1000000 / arp.octaves.to_u64() { fail .TooLarge }
+    let pool: Vec<Note> = []
+    for octave in 0..arp.octaves {
+        for n in xs { emit(mut pool, n, n.pitch.to_i64() + 12 * octave.to_i64()) }
+    }
+    if arp.pattern is .Up | .Down | .UpDown {
+        pool.sort_by { a, b => if arp.pattern == .Down { b.pitch.cmp(a.pitch) } else { a.pitch.cmp(b.pitch) } }
+    }
+    let count = pool.len()
+    let rng = std.rand.seeded(arp.seed)
+    let out = Vec.with_capacity<Note>(steps.to_u64())
+    for i in 0..steps.to_u64() {
+        let start = first + i.to_f64() * arp.rate
+        if start >= last { break }
+        if start > LIMIT { fail .TooLarge }
+        let length = std.f64.max(MIN_LENGTH, std.f64.min(last - start, arp.rate * arp.gate))
+        let index = match arp.pattern {
+            .Random => rng.below(count)
+            .UpDown if count > 1 => {
+                let period = 2 * (count - 1)
+                let phase = i % period
+                std.num.min(phase, period - phase)
+            }
+            _ => i % count
+        }
+        out.push(Note { start, length, ..pool[index] })
+    }
+    out
+}
