@@ -359,6 +359,8 @@ const CALLS = {
     app_tracks_add: ['h', 'json', 'ids'],
     app_host_state: ['h', 'channel', 'channel', 'rate'],
     app_notice: ['h', 'text'],
+    app_versions: ['h', 'json'],
+    app_version_name: ['h', 'out8'],
     app_companion: ['h', 'channel', 'frames', 'text'],
     app_plugin_names: ['h', 'json'],
     app_plugin_list: ['h', 'out8'],

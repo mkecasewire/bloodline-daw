@@ -345,6 +345,8 @@ app_demo(h, ids: [u32]) -> bool                  replaces the project with the d
 app_midi_import(h, name: [u8], file: [u8], x: f32, y: f32) -> bool     adds its parts as tracks where it was dropped; negative x at the start marker
 app_midi_file(h, mut out: [u8]) -> u32           the MIDI file made last; bytes needed, writes only if `out` is large enough
 app_host_state(h, save: u32, sound: u32, sample_rate: f32)       save 0 saved, 1 saving, 2 not saved; sound 0 off, 1 on
+app_versions(h, json: [u8]) -> bool              fills the open Earlier versions panel
+app_version_name(h, mut out: [u8]) -> u32        UTF-8 name to keep; bytes needed, writes only if `out` is large enough
 app_notice(h, text: [u8])                        a message from the host for the status bar
 app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, one name a line; state 0 fixed by the browser, 1 names hidden, 2 listed; chosen from 1, 0 the default
 app_companion(h, state: u32, plugins: u32, text: [u8]) -> bool  the companion app: 0 looking, 1 not found, 2 not paired, 3 shows a code, 4 ready, 5 scanning; text has failed files, one a line, or in state 3 why a code was refused
@@ -482,6 +484,20 @@ arrangement, by its button or the G key, and closes the mixer.
 - The grid's requests name places on the screen; `grid_action` turns them into ids. Everything that fills a cell goes
   through `ask_fill`, which asks before it replaces one.
 - Set the tempo with `change_bpm`, not `set_bpm`: it says why a tempo is refused when a cell would become too short.
+
+## Earlier versions
+
+Effect `50` requests the list, `51` keeps the current project with the name from `app_version_name`, `52` restores
+a version and `53` deletes one after confirmation. Restore and delete take the version id. The host answers
+`app_versions` with `{ writable, rows: [{ id, time, name, tracks, clips, seconds }] }` in newest-first order.
+The host formats the local date and time. A read-only tab shows the list without controls for changing it.
+
+In a writable tab, save pending edits and keep a version before naming, loading the demo or importing a Live set.
+If saving fails, stop. In read-only tabs the demo and Live sets still open in memory without saving.
+Refuse restoration during a take. Otherwise, validate the saved bytes on a temporary surface, save the current
+project, stop playback, cancel the clip tool and drop cached samples. The store keeps the outgoing version while switching the project and its audio links together.
+Only load the new project after the transaction succeeds. Send a whole plan even on failure so the engine fetches
+the right recordings again, including any whose sample ids were reused.
 
 ## The note editor
 

@@ -74,7 +74,7 @@ priv fn elapsed(m: Model) -> f64 {
 }
 
 // The round of the loop and the beat of the song, `t` beats into a take that has lasted `whole`.
-priv fn spot(m: Model, t: f64, whole: f64) -> (u64, f64) {
+priv fn loop_spot(m: Model, t: f64, whole: f64) -> (u64, f64) {
     let at = m.rec.from + t
     let .Some((a, b)) = loop_of(m) else { return (0, at) }
     let round = 0u64
@@ -106,13 +106,13 @@ pub fn Model.kept_notes(m: Model, whole: f64) -> session.PlayedNotes {
             from = 0.0
         }
         if from >= whole { continue }
-        let (round, beat) = spot(m, from, whole)
+        let (round, beat) = loop_spot(m, from, whole)
         let start = if step > 0.0 { std.f64.round(beat / step) * step } else { beat }
         xs.push((round, notes.Note { start, length: std.f64.max(notes.MIN_LENGTH, to - from), pitch: p.pitch, velocity: p.velocity }))
         last = std.num.max(last, round)
     }
     let turns = loop_of(m)
-    let (now, _) = spot(m, whole, whole)
+    let (now, _) = loop_spot(m, whole, whole)
     let start = if last > 0 && turns is .Some((a, _)) { a } else { m.rec.from }
     let end = if turns is .Some((_, b)) && now > 0 { b } else { linear_end(m, m.rec.from + whole) }
     let kept: Vec<notes.Note> = []
@@ -149,7 +149,7 @@ priv fn draw_played(mut v: ui.View<Msg>, m: Model) {
     let .Some(id) = m.rec.keys else { return }
     if !(m.rec.stage is .Running) { return }
     let whole = elapsed(m)
-    let (now, here) = spot(m, whole, whole)
+    let (now, here) = loop_spot(m, whole, whole)
     let left = if now > 0 && loop_of(m) is .Some((a, _)) { a } else { m.rec.from }
     let from = std.f64.max(0.0, std.f64.floor(m.x_of(left)))
     let to = std.f64.min(std.f64.floor(m.x_of(here)), m.timeline_w())

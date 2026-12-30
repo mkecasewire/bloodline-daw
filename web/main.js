@@ -83,6 +83,7 @@ const EFFECT = {
   useKeys: 169,
   useMidi: 170,
 }
+const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53 }
 // The setting that says MIDI keyboards were asked for.
 const MIDI_KEY = 'midiKeyboard'
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
@@ -120,6 +121,8 @@ let saveTimer = 0
 let projectFile = null
 let opening = null
 let jobs = Promise.resolve()
+let restoring = false
+let forceWhole = false
 
 // Keep one update offer in the existing notice, without stealing keyboard focus.
 let updateText = ''
@@ -231,7 +234,7 @@ const trying = new Map()
 const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
 const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({
-  store: audioStore, readPlan, onState, onPreview, report: show, processed: (id) => pluginTracks.sample(id),
+  store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => pluginTracks.sample(id),
   onSound() {
     if (!audio.running()) problems.playing(false)
     sendHostState()
@@ -420,6 +423,7 @@ function selectPreview() {
 }
 
 function update() {
+  if (restoring) return
   selectPreview()
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
   livePlay.setTrack(ui.exports.app_live_track(ui.handle))
@@ -440,6 +444,7 @@ function update() {
 }
 
 function perform(effect, argument) {
+  if (Object.values(VERSIONS).includes(effect)) return enqueue(() => versions(effect, argument))
   if (effect >= 67 && effect <= 69) return clipJobs.perform(effect, argument, audio.preview)
   switch (effect) {
     case EFFECT.trimClip: {
@@ -725,9 +730,9 @@ function saveBeforeLeaving() {
   if (validView(view)) settings.set('arrangement', view)
 }
 
-function saveNow() {
+async function saveNow(force = false) {
   // While a file is being opened, the old project must not be written over it.
-  if (!saveTimer || opening || appFailed) return
+  if ((!saveTimer && force !== true) || opening || appFailed) return false
   clearTimeout(saveTimer)
   saveTimer = 0
   problems.step('save')
@@ -736,16 +741,16 @@ function saveNow() {
     json = projectJson(ui.handle)
   } catch (error) {
     onAppError(error)
-    return
+    return false
   }
   // Empty when the app is already closed.
-  if (!json.length) return
+  if (!json.length) return false
   pendingSaves++
-  store.saveProject(json).then((ok) => {
-    // A newer save can be queued in the store even after its timer fired.
-    pendingSaves--
-    if (!saveTimer && !pendingSaves) sendHostState(ok ? SAVE.saved : SAVE.failed)
-  })
+  const ok = await store.saveProject(json)
+  // A newer save can be queued in the store even after its timer fired.
+  pendingSaves--
+  if (!saveTimer && !pendingSaves) sendHostState(ok ? SAVE.saved : SAVE.failed)
+  return ok
 }
 
 function onState({ position, playing, peaks, measured, launches = new Float64Array(0) }) {
@@ -1006,6 +1011,7 @@ function saveMidi(name) {
 }
 
 async function loadDemo() {
+  await keepCurrent()
   const progress = 'Making the demo song…'
   status(progress)
   const { exports, handle } = ui
@@ -1152,6 +1158,7 @@ function buildLiveSet() {
 
 async function buildSet({ needs, found }, build, problem, { cancelled = () => false, requireFound = false } = {}) {
   problems.step('import')
+  await keepCurrent()
   const { exports, handle } = ui
   const ids = new Uint32Array(needs.sources.length)
   const samples = new Map()
@@ -1584,3 +1591,70 @@ addEventListener(
   },
   { capture: true, passive: false },
 )
+
+// Project versions. Flush an edit even when its autosave timer has not fired yet.
+async function saveCurrent() {
+  if (!(await saveNow(true))) throw Error('Could not save this project. It has not been replaced.')
+}
+
+async function keepCurrent(name) {
+  // Demo and Live imports can still run in memory when this tab cannot save.
+  if (!store.writable()) return
+  await saveCurrent()
+  if (!(await store.keepVersion(name))) throw Error('Could not keep the current version.')
+}
+
+async function versions(effect, id) {
+  const { exports, handle } = ui
+  try {
+    if (effect === VERSIONS.restore) {
+      await restore(id)
+      return
+    }
+    if (effect === VERSIONS.keep) {
+      const name = pull(exports, Uint8Array, (ptr, n) => exports.app_version_name(handle, ptr, n))
+      await keepCurrent(new TextDecoder().decode(name))
+    }
+    if (effect === VERSIONS.remove && !(await store.deleteVersion(id))) throw Error('Could not delete that version.')
+  } catch (error) {
+    show(error.message)
+  }
+  const rows = (await store.versions()).map((v) => ({ ...v, time: new Date(v.time).toLocaleString() }))
+  const json = new TextEncoder().encode(JSON.stringify({ writable: store.writable(), rows }))
+  lend(exports, [json], (ptr, n) => exports.app_versions(handle, ptr, n))
+  ui.wake()
+}
+
+// A pending engine update must not start uploading the old recordings while their IDs change.
+function enginePlan(material) {
+  if (restoring) return new Float64Array()
+  const plan = readPlan(forceWhole ? 0 : material)
+  forceWhole = false
+  return plan
+}
+
+async function restore(id) {
+  if (take) throw Error('Stop recording before you open another project.')
+  const preview = await store.readVersion(id)
+  if (!preview || !withHiddenApp((app) => loadInto(app, preview))) {
+    throw Error('This version cannot be opened. Your project is unchanged.')
+  }
+  await saveCurrent()
+  restoring = true
+  try {
+    audio.stop()
+    audio.seek(0)
+    clipJobs.perform(68, 0, audio.preview) // Cancel prepared audio before sample IDs change.
+    audio.preview.select(0)
+    audio.dropSamples()
+    if (!(await store.restoreVersion(id))) throw Error('Could not restore this version.')
+    if (!loadInto(ui.handle, await store.project())) throw Error('Could not open the restored project.')
+    revision = ui.exports.app_revision(ui.handle)
+  } finally {
+    restoring = false
+    forceWhole = true
+    syncPlugins()
+    audio.planChanged()
+    ui.wake()
+  }
+}
