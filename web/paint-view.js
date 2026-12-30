@@ -41,6 +41,7 @@ export function paintView(surface, store, result, report) {
     canvas.id = id
     canvas.hidden = true
     canvas.setAttribute('aria-hidden', 'true')
+    canvas.dataset.ownSize = '' // or the app gives it the size of the window
     surface.append(canvas)
     return canvas
   }

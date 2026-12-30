@@ -195,7 +195,7 @@ Right-click the clip and look under **Sound**, **Time** or **Notes** for these. 
 
 ## Remove a sound from a take
 
-**Sound › Remove a sound…** shows the spectrum of an audio clip: time from left to right, low sounds at the bottom, louder ones
+**Edit audio › Remove a sound…** shows the spectrum of an audio clip: time from left to right, low sounds at the bottom, louder ones
 darker. [Remove a sound…](app)
 
 1. Zoom in on the noise with Ctrl and the wheel, or with **+** beside **Time**. The wheel alone moves through time. With Alt it

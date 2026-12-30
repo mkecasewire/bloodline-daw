@@ -378,6 +378,12 @@ export function collectControls() {
   return { controls: out, viewport: { w: innerWidth, h: innerHeight } }
 }
 
+// The resize that `repaint` does must not give a picture inside a panel the size of the window.
+const STRETCHED = `[...document.querySelectorAll('#surface canvas')].filter((c) => {
+  const { width, height } = c.getBoundingClientRect()
+  return width && height && Math.abs(c.width / c.height / (width / height) - 1) > 0.05
+}).map((c) => 'Stretched picture: ' + c.id)`
+
 /** Opens every panel in one theme and size. Gives a list of `[panel, fault]`, and saves the pictures in `folder`. */
 export async function panelFaults(open, { theme, size, folder, readPng, only = PANELS }) {
   const [width, height, percent] = SIZES[size]
@@ -412,6 +418,7 @@ export async function panelFaults(open, { theme, size, folder, readPng, only = P
           const seen = await page.picture()
           await repaint(page, [width, height], true)
           const faults = [
+            ...await page.run(STRETCHED),
             ...textFaults(runs, readPng(await page.picture()), theme === 'contrast' ? 7 : 4.5, FAINT[theme]),
             ...controlFaults(foundControls.controls, foundControls.viewport, name),
           ]
