@@ -165,7 +165,7 @@ pub fn app_import_end(handle: u64, id: u32, x: f32, y: f32) -> bool {
 pub fn app_import_cancel(handle: u64, id: u32) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.song.drop_sample(id)
+    s.model.drop_file(id)
 }
 
 /// Writes the project as JSON if `out` is long enough; returns the bytes it needs.

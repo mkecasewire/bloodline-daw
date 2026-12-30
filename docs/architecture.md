@@ -1580,7 +1580,14 @@ changes, the host loads the project into a second, hidden surface.
 `app_file_ready` answers with effect `26`, at once if the project is empty or `app_file_saved` named its current revision,
 otherwise after the user agrees. `store.openProject` then writes the project and its audio in one transaction, with the old
 project kept as a version. Its audio gets new storage keys, so equal sample ids do not mix. The engine drops all
-samples and loads them again. Autosave waits meanwhile.
+samples and loads them again. Autosave waits meanwhile. Audio that arrives with `putSample` while another project takes over
+still belongs to the song before, so `keepLate` stores it there.
+
+While an Ableton set, a REAPER project, a DAWproject or the demo is imported, `web/strays.js` keeps its audio out of the open
+song. The app shows each file at once and `store.hold` plays it from memory. The new song and its audio are then stored in one
+transaction, so an import that is stopped or cut off leaves nothing, except files that the open song uses by then. `store.importing`
+leaves the name of a set or REAPER project in `localStorage` meanwhile, and `store.cutOff` tells the next page about it, and about
+audio that the page before listed in the song but could not store.
 
 ## Own sounds
 
