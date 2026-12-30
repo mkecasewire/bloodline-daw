@@ -1137,8 +1137,9 @@ with the tracks, clips and audio files. The search hands the message to `on`, so
 
 `app/access.blood` is what the arrangement offers to those who do not see it or do not use a pointer.
 
-- Blood puts an invisible button on the page for each control. `name_clips` adds one for every clip in view, at most 200,
-  whose name says what and where it is. Tab stops only at the selected one, and the arrow keys go to the others.
+- Blood puts an invisible button on the page for each control. `name_clips` adds one for each clip in view, at most
+  64 beside the selected ones, because each costs time in every frame. Its name says what and where it is. Tab stops only at the
+  selected one, and the arrow keys go to the others.
 - Use `describe_slider` for anything with a value and `letter_button` where the text is a single letter. Its value starts
   with U+0001, which the host turns into the role.
 - `Model.say` announces a change. Nothing is said while the song plays, unless the person switched that on. A notice in the
