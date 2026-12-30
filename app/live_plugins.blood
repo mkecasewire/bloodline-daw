@@ -1,4 +1,4 @@
-/// Matching and placing plugins from a Live set. Only VST3 effects can run.
+/// The plugins of a Live set: which of them the companion has, and the settings of old VST2 versions.
 namespace app
 
 /// A proposed conversion of one device, not of every instance of the same plugin.
@@ -11,14 +11,17 @@ pub struct LiveConversion {
     pub converted: str = ""
 }
 
-/// Only an exact maker and name with a single matching effect is a candidate.
-pub fn Vst.replacement(v: Vst, name: str, vendor: str) -> str {
+/// The VST3 version of a VST2 plugin: the only one with exactly this maker and name. VST2 names often begin with the maker, which
+/// then need not be known, as in “FabFilter Pro-Q 3”.
+pub fn Vst.replacement(v: Vst, name: str, vendor: str, instrument: bool) -> str {
     let maker = std.text.lower(vendor.trim())
     let title = std.text.lower(name.trim())
-    if maker.is_empty() || title.is_empty() { return "" }
+    if title.is_empty() { return "" }
     let found = ""
     for k in v.known {
-        if k.id.len() == 32 && std.text.lower(k.name.trim()) == title && std.text.lower(k.vendor.trim()) == maker {
+        let (by, called) = (std.text.lower(k.vendor.trim()), std.text.lower(k.name.trim()))
+        if k.id.len() != 32 || k.instrument != instrument || by.is_empty() { continue }
+        if (called == title && by == maker) || "$by $called" == title {
             if !found.is_empty() && found != k.id { return "" }
             found = k.id.clone()
         }
@@ -54,11 +57,16 @@ pub fn LiveImport.prepare_plugins(mut x: LiveImport, vst: Vst) {
 
 priv fn prepare_strip(vst: Vst, strip: ableton.Strip, mut requests: Vec<LiveConversion>, mut room: u64) {
     room = std.u64.saturating_sub(room, state_bytes(strip.devices))
-    for d in strip.devices {
-        if requests.len() >= session.MAX_DEVICES { break }
+    prepare_chain(vst, strip.devices, mut requests)
+}
+
+priv fn prepare_chain(vst: Vst, devices: [ableton.Device], mut requests: Vec<LiveConversion>) {
+    for d in devices {
+        if requests.len() >= session.MAX_DEVICES { return }
+        if d.chains.len() == 1 { prepare_chain(vst, d.chains[0].devices, mut requests) }
         let .Some(p) = d.plugin else { continue }
-        if !p.vst2 || p.instrument || p.damaged || p.id.is_empty() || p.state.is_empty() { continue }
-        let id = vst.replacement(p.name, p.vendor)
+        if !p.vst2 || p.damaged || p.id.is_empty() || p.state.is_empty() { continue }
+        let id = vst.replacement(p.name, p.vendor, p.instrument)
         if !id.is_empty() {
             requests.push(LiveConversion { source: p.source, original: p.id.clone(), replacement: id, state: p.state.clone() })
         }
@@ -92,27 +100,6 @@ pub fn app_live_converted(handle: u64, source: u32, data: [u8]) -> bool {
     kept
 }
 
-priv struct PluginOrder {
-    before: Vec<u64>
-    seen: u64 = 0
-    added: u64 = 0
-    natives: u64 = 0
-}
-
-/// Inserts plugins into a strip. The optional counts of mapped effects before each plugin come from the device importer.
-pub fn Model.live_plugins(mut m: Model, track: u32, strip: ableton.Strip, before: [u64], conversions: [LiveConversion], mut report: Vec<str>) {
-    let label = if track == 0 { "Main" } else { strip.name.clone() }
-    let order = PluginOrder { before: before.to_vec() }
-    put_plugins(mut m, track, label, strip.devices, conversions, false, mut order, mut report)
-}
-
-priv fn PluginOrder.position(order: PluginOrder) -> u64 {
-    if order.seen >= order.before.len() { return order.natives + order.added }
-    let ahead = order.before[order.seen]
-    if ahead >= session.MAX_EFFECTS { return session.MAX_EFFECTS }
-    ahead + order.added
-}
-
 priv fn accepted_state(conversions: [LiveConversion], source: u32, id: str) -> str {
     for c in conversions {
         if c.source == source && c.replacement == id { return c.converted.clone() }
@@ -120,119 +107,25 @@ priv fn accepted_state(conversions: [LiveConversion], source: u32, id: str) -> s
     ""
 }
 
-priv fn match_plugin(vst: Vst, p: ableton.Plugin, enabled: bool, rack: bool, conversions: [LiveConversion]) -> (session.Plugin, bool, str) {
-    let name = if p.name.is_empty() { "Unknown plugin" } else { p.name.clone() }
+/// How a plugin of a set comes into the song.
+@derive(Copy)
+pub enum LiveMatch { Ready, Waits, Missing, Replaced, Reset, NoVersion }
+
+/// The plugin for the song. `Waits` is one that nobody looked for yet, because there was no companion.
+pub fn Vst.match_live(v: Vst, p: ableton.Plugin, conversions: [LiveConversion]) -> (session.Plugin, LiveMatch) {
     let plugin = session.Plugin {
-        id: p.id.clone(), vendor: p.vendor.clone(), name: name.clone(), state: p.state.clone()
-        vst2: p.vst2, instrument: p.instrument
+        id: p.id.clone(), vendor: p.vendor.clone(), name: if p.name.is_empty() { "Unknown plugin" } else { p.name.clone() }
+        state: p.state.clone(), vst2: p.vst2
     }
-    let available = false
-    let reason = ""
-    if p.instrument { reason = "instrument, kept off" }
-    else if rack { reason = "rack, kept off" }
-    else if p.vst2 {
-        plugin.replacement = vst.replacement(p.name, p.vendor)
-        available = !plugin.replacement.is_empty()
-        if available {
-            plugin.replacement_state = accepted_state(conversions, p.source, plugin.replacement)
-            reason = if plugin.replacement_state.is_empty() { "replaced by VST3 with defaults" } else { "replaced by VST3 with converted settings" }
-        } else { reason = "no unique VST3 replacement, kept off" }
-    } else {
-        let found = installed(vst, p.id)
-        available = !found.is_empty()
-        if available { plugin.id = found }
-        else { reason = "missing VST3, kept off" }
+    if p.vst2 {
+        plugin.replacement = v.replacement(p.name, p.vendor, p.instrument)
+        if plugin.replacement.is_empty() { return (move plugin, .NoVersion) }
+        plugin.replacement_state = accepted_state(conversions, p.source, plugin.replacement)
+        let kept = !plugin.replacement_state.is_empty()
+        return (move plugin, if kept { .Replaced } else { .Reset })
     }
-    let on = available && enabled
-    if available {
-        if !reason.is_empty() { reason.push(", ") }
-        reason.push(if on { "on" } else { "off in Live" })
-    }
-    if p.damaged { reason.push(", settings damaged or too large") }
-    (move plugin, on, move reason)
-}
-
-// A parallel rack cannot be reproduced by serial effects. Keep its devices switched off in source order.
-priv fn put_plugins(mut m: Model, track: u32, label: str, devices: [ableton.Device], conversions: [LiveConversion],
-                    rack: bool, mut order: PluginOrder, mut report: Vec<str>) {
-    for d in devices {
-        if d.plugin is .Some(p) {
-            let at = order.position()
-            order.seen += 1
-            let (plugin, on, reason) = match_plugin(m.vst, p, d.on, rack, conversions)
-            if m.song.import_plugin(track, plugin, at, on).is_none() { reason = "left out, no room or invalid data" }
-            else { order.added += 1 }
-            report.push("$label · ${plugin.name} · $reason.")
-        } else if d.chains.is_empty() {
-            order.natives += 1
-        }
-        for chain in d.chains { put_plugins(mut m, track, label, chain.devices, conversions, true, mut order, mut report) }
-    }
-}
-
-priv fn has_plugins(devices: [ableton.Device]) -> bool {
-    for d in devices {
-        if d.plugin.is_some() { return true }
-        for c in d.chains { if has_plugins(c.devices) { return true } }
-    }
-    false
-}
-
-// Find the closest group that has plugins. The audio importer has folded the group gains into the tracks.
-priv fn parent_strip(strip: ableton.Strip, groups: [ableton.Strip], ids: [u32]) -> u32 {
-    let parent = strip.group
-    for _ in 0..groups.len() {
-        let .Some(i) = parent else { break }
-        if i >= ids.len() { break }
-        if ids[i] != 0 { return ids[i] }
-        parent = groups[i].group
-    }
-    0
-}
-
-/// The audio importer does not yet make group and return strips. Supply those needed by plugins.
-pub fn Model.place_live_plugins(mut m: Model, mut x: LiveImport) {
-    m.vst.report_page = 0
-    let report: Vec<str> = []
-    let ids = [t.id for t in m.song.project().tracks]
-    for i in 0..x.set.tracks.len() {
-        m.live_plugins(ids[i], x.set.tracks[i].strip, [], x.conversions, mut report)
-    }
-    let groups = Vec.filled<u32>(x.set.groups.len(), 0)
-    for i in 0..groups.len() {
-        let group: view ableton.Strip = x.set.groups[i]
-        if !has_plugins(group.devices) { continue }
-        let .Some(id) = m.song.add_group(group.name) else {
-            report.push("No room for plugins on group “${group.name}”.")
-            continue
-        }
-        groups[i] = id
-        m.live_plugins(id, group, [], x.conversions, mut report)
-        let parent = parent_strip(group, x.set.groups, groups)
-        if parent != 0 { m.song.set_track_group(id, parent) }
-    }
-    for i in 0..ids.len() {
-        let parent = parent_strip(x.set.tracks[i].strip, x.set.groups, groups)
-        if parent != 0 { m.song.set_track_group(ids[i], parent) }
-    }
-    for i in 0..x.set.returns.len() {
-        let bus: view ableton.Strip = x.set.returns[i]
-        if !has_plugins(bus.devices) { continue }
-        let .Some(id) = m.song.add_return(bus.name) else {
-            report.push("No room for plugins on return “${bus.name}”.")
-            continue
-        }
-        m.live_plugins(id, bus, [], x.conversions, mut report)
-        m.song.set_track_gain(id, bus.gain)
-        m.song.set_track_pan(id, bus.pan)
-        m.song.set_track_mute(id, bus.mute)
-        for k in 0..ids.len() {
-            let sends: view Vec<f64> = x.set.tracks[k].strip.sends
-            if i < sends.len() && sends[i] > 0.0 { m.song.set_send(ids[k], id, sends[i]) }
-        }
-    }
-    m.live_plugins(0, x.set.main, [], x.conversions, mut report)
-    x.conversions.clear()
-    report.append_move(std.mem.replace(mut x.set.left_out, []))
-    x.set.left_out = move report
+    let found = installed(v, p.id)
+    if found.is_empty() { return (move plugin, if v.known.is_empty() && !p.id.is_empty() { .Waits } else { .Missing }) }
+    plugin.id = found
+    (move plugin, .Ready)
 }

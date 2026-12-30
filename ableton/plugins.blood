@@ -2,6 +2,7 @@
 namespace ableton
 
 /// The plug-in's original identity and saved audio processor state. Device.on holds its switch.
+@derive(Eq)
 pub struct Plugin {
     /// Node number of this plug-in in the original set, unique even for identical devices.
     pub source: u32 = 0

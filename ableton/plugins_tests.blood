@@ -45,7 +45,7 @@ test "VST2 in a rack has its own buffer, and instances with repeated Live IDs re
     assert p.source != q.source && p.id == q.id && p.id == "FFFFFFFF"
     assert p.vst2 && !p.instrument && p.name == "Room" && p.vendor == "Studio"
     assert p.state == "QUJD" && q.state == "AA==" && !p.damaged && !q.damaged
-    assert says(s, "Eq8") && !says(s, "Room")
+    assert !says(s, "Room")
 }
 
 test "bad settings keep the plug-in and do not contaminate the next device" {

@@ -31,7 +31,7 @@ first clip, dragging from the list gives you the whole file again.
 
 ## Import an Ableton Live set
 
-See [Bringing plugins over from Live](ableton.md) for the import steps, matching effects and recovering missing plugins.
+See [Bring in a song from Ableton Live](ableton.md), which also says what happens to plugins.
 
 ## Import a REAPER project
 

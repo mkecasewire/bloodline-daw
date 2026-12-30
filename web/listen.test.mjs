@@ -51,9 +51,11 @@ async function run(job) {
 test('harmony identifies a held C major chord and reports its span in seconds', async () => {
   const notes = [261.63, 329.63, 392]
   const chord = signal(2 * rate, (t) => notes.reduce((sum, hz) => sum + 0.2 * sine(hz, t), 0))
-  const { key, chords } = await run((progress) => harmony(audio(chord), progress))
+  const { key, runnerUp, chords } = await run((progress) => harmony(audio(chord), progress))
   assert.deepEqual(key.slice(0, 2), [0, 0])
   assert.ok(key[2] > 0 && key[2] <= 1)
+  assert.notDeepEqual(runnerUp.slice(0, 2), key.slice(0, 2))
+  assert.ok(runnerUp[2] >= 0 && runnerUp[2] <= key[2])
   assert.deepEqual(chords, [[0, 2, 0, 0]])
 })
 
@@ -123,7 +125,9 @@ test('repeat separates a one-off high tone from a repeated bass pulse', async ()
 
 test('one frame is valid, but empty, unequal and non-finite audio is refused', async () => {
   const tiny = audio(Float32Array.of(0.1))
-  assert.equal((await harmony(tiny)).key, null)
+  const quiet = await harmony(tiny)
+  assert.equal(quiet.key, null)
+  assert.equal(quiet.runnerUp, null)
   assert.deepEqual(await melody(tiny), [])
   assert.deepEqual(await drums(tiny), [])
   await split('hits', ...tiny.channels)

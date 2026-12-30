@@ -36,11 +36,12 @@ function player(bytes = wasm) {
   return {
     made,
     send: (message) => made.port.onmessage({ data: message }),
-    render(blocks) {
+    // `input` gives the channels of each block, none while nothing is connected.
+    render(blocks, input = () => []) {
       let last
       for (let i = 0; i < blocks; i++) {
         last = [new Float32Array(BLOCK).fill(9), new Float32Array(BLOCK).fill(9)]
-        made.process([], [last])
+        made.process([input(i)], [last])
       }
       return last
     },
@@ -272,8 +273,8 @@ test('a launch is answered with the frame and the beat of the bar, and heard fro
   p.render(1)
   const beat = RATE / 2
   assert.deepEqual(posted.slice(0, 2), [
-    { type: 'launch', seq: 1, code: 0, frame: 5000 + beat - 10 * BLOCK, beat: 1 },
-    { type: 'launch', seq: 2, code: 4, frame: -1, beat: 0 },
+    { type: 'launch', seq: 1, code: 0, frame: 5000 + beat - 10 * BLOCK, beat: 1, asked: 5000 },
+    { type: 'launch', seq: 2, code: 4, frame: -1, beat: 0, asked: 5000 },
   ])
   assert.deepEqual([...posted[2].launches], [1, 0, 0, 1, 20, 1])
   // The switch falls inside the last of these blocks.
@@ -302,12 +303,12 @@ test('a launch waits for a stop to finish, starts the song, and a newer transpor
   posted = []
   p.send({ type: 'launch', seq: 2, action: 5, id: 0, expected: 0, grid: 0, at: 0 })
   p.send({ type: 'stop', seq: 3 })
-  assert.deepEqual(posted[0], { type: 'launch', seq: 2, code: 2, frame: -1, beat: 0 })
+  assert.deepEqual(posted[0], { type: 'launch', seq: 2, code: 2, frame: -1, beat: 0, asked: 5000 })
   p.render(20)
   assert.equal(posted.at(-1).launches, undefined)
 })
 
-test('a key played by hand sounds in the next block of a stopped song and moves its meter', () => {
+function withSynth() {
   const p = player()
   // One track with the synth at its defaults, and no clips.
   const params = [0.0, 0.0, 8.0, 0.5, 0.5, 0.0, 4000.0, 0.1, 0.0, 0.005, 0.5, 0.5, 0.3, 0.005, 0.5, 0.8, 0.3, 5.0, 0.0, 0.0, 0.0, 0.7, 0.2]
@@ -317,6 +318,11 @@ test('a key played by hand sounds in the next block of a stopped song and moves 
   words[15] = 0
   p.send({ type: 'plan', words: Float64Array.from(words) })
   p.render(20)
+  return p
+}
+
+test('a key played by hand sounds in the next block of a stopped song and moves its meter', () => {
+  const p = withSynth()
   assert.deepEqual(posted, [])
   p.send({ type: 'live', track: 1, pitch: 60, velocity: 0.8, on: true })
   assert.ok(p.render(1)[0].some((x) => x !== 0))
@@ -331,4 +337,48 @@ test('a key played by hand sounds in the next block of a stopped song and moves 
   // Nonsense is ignored.
   p.send({ type: 'live', track: 7, pitch: NaN, velocity: 'x', on: true })
   assert.equal(p.render(1)[0][0], 0)
+})
+
+test('both wheels reach a live instrument, leave transport alone and refuse invalid values', () => {
+  const bent = withSynth()
+  const modulated = withSynth()
+  const reference = withSynth()
+  bent.send({ type: 'wheels', track: 1, bend: 1, modulation: 0 })
+  for (const player of [bent, modulated, reference]) {
+    player.send({ type: 'live', track: 1, pitch: 69, velocity: 1, on: true })
+  }
+  modulated.send({ type: 'wheels', track: 0x100000001, bend: -1, modulation: 1 })
+  modulated.send({ type: 'wheels', track: 1, bend: NaN, modulation: 1 })
+  modulated.send({ type: 'wheels', track: 1, bend: 1, modulation: Infinity })
+  const plain = reference.render(20)
+  assert.deepEqual(modulated.render(20), plain)
+  assert.notDeepEqual(bent.render(20), plain)
+  modulated.send({ type: 'wheels', track: 1, bend: 0, modulation: 1 })
+  assert.notDeepEqual(modulated.render(40), reference.render(40))
+  assert.ok(posted.every(message => message.type === 'state' && !message.playing))
+})
+
+test('the input is heard through its track only when asked, and silence follows when it goes', () => {
+  const p = loaded()
+  const voice = () => [new Float32Array(BLOCK).fill(0.25)]
+  assert.equal(p.render(10, voice)[0][BLOCK - 1], 0)
+  assert.deepEqual(posted, [])
+  p.send({ type: 'hear', track: 1 })
+  // Mono is heard on both sides, stereo as it is.
+  assert.deepEqual(p.render(10, voice).map((side) => side[BLOCK - 1]), [0.25, 0.25])
+  const stereo = () => [new Float32Array(BLOCK).fill(0.25), new Float32Array(BLOCK).fill(-0.5)]
+  assert.deepEqual(p.render(1, stereo).map((side) => side[5]), [0.25, -0.5])
+  p.render(20, voice)
+  assert.equal(posted.at(-1).latency, 0)
+  assert.equal(posted.at(-1).playing, false)
+  // The input goes and comes back.
+  assert.deepEqual([...p.render(1)[0]], Array(BLOCK).fill(0))
+  assert.equal(p.render(1, voice)[0][0], 0.25)
+  p.send({ type: 'hear', track: 0 })
+  p.render(10, voice)
+  assert.deepEqual([...p.render(1, voice)[0]], Array(BLOCK).fill(0))
+  p.render(100, voice)
+  posted = []
+  p.render(400, voice)
+  assert.deepEqual(posted, [])
 })

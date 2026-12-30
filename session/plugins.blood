@@ -1,7 +1,8 @@
-/// Plugin slots. The host processes playable VST3 effects ahead of playback.
+/// VST3 plugins of the user's computer, effects and instruments, and those of imported songs. The host has them processed ahead of
+/// playback and says which sound to play.
 namespace session
 
-/// `Device.kind` of a plugin. It is outside `catalog` because the engine never runs one.
+/// `Device.kind` of a plugin. It is not in `catalog`, because the engine never runs one.
 pub const PLUGIN: u32 = 1000
 /// The samples the host makes from plugins have ids from here, above those of any recording.
 pub const FIRST_RENDER: u32 = ID_CAP
@@ -20,9 +21,9 @@ pub struct Plugin {
     pub state: str = ""
     /// For VST2, id and state always describe the original, even after a replacement is found.
     pub vst2: bool = false
-    /// Imported instruments keep their place but cannot run as effects.
+    /// An imported instrument that is kept among the effects, where it cannot run.
     pub instrument: bool = false
-    /// Class id and settings of a VST3 effect used in place of the VST2 plugin.
+    /// Class id and settings of the VST3 version used in place of the VST2 plugin.
     pub replacement: str = ""
     pub replacement_state: str = ""
 }
@@ -54,6 +55,8 @@ priv struct PluginRow {
     // The sound of a track goes only into those of a higher level.
     level: u32
     plugin: str
+    // Whether it plays the notes of its track.
+    instrument: bool
     name: str
     // Changes with the settings.
     stamp: str
@@ -69,7 +72,8 @@ priv fn hex_id(id: str) -> bool {
 
 priv fn class_id(id: str) -> bool { id.len() == 32 && hex_id(id) }
 
-priv fn valid_plugin(x: Plugin) -> bool {
+/// Whether a project can hold this plugin.
+pub fn valid_plugin(x: Plugin) -> bool {
     // Older project files also accept short hexadecimal companion ids.
     if x.id.len() > MAX_PLUGIN_ID || !hex_id(x.id) || !valid_name(x.name) || x.vendor.len() > MAX_NAME { return false }
     if x.vst2 && !x.id.is_empty() && x.id.len() != 8 { return false }
@@ -94,7 +98,7 @@ priv fn chain_text(chain: [Device]) -> u64 {
 
 priv fn plugin_text(p: Project) -> u64 {
     let size = chain_text(p.main_effects)
-    for t in p.tracks { size += chain_text(t.effects) }
+    for t in p.tracks { size += chain_text(track_devices(t)) }
     size
 }
 
@@ -104,13 +108,6 @@ pub fn Session.add_plugin(mut s: Session, track: u32, id: str, name: str, vendor
     let plugin = Plugin { id: id.clone(), name: clean_name(name) ?? "Plugin", vendor: clean_name(vendor) ?? "" }
     if id.is_empty() { return .None }
     add_slot(mut s, track, plugin, at, true)
-}
-
-/// Inserts an imported plugin in chain order. Unsupported slots stay switched off, even on Main (track 0).
-pub fn Session.import_plugin(mut s: Session, track: u32, plugin: Plugin, at: u64, on: bool) -> Option<u32> {
-    if !plugin.vst2 && !plugin.id.is_empty() && !class_id(plugin.id) { return .None }
-    let enabled = on && !plugin.active_id().is_empty()
-    add_slot(mut s, track, plugin, at, enabled)
 }
 
 priv fn add_slot(mut s: Session, track: u32, plugin: Plugin, at: u64, on: bool) -> Option<u32> {
@@ -133,6 +130,18 @@ pub fn Session.replace_plugin(mut s: Session, device: u32, replacement: str) -> 
 
 priv fn can_process(s: Session, id: u32) -> bool {
     s.device(id) is .Some(d) && d.plugin is .Some(x) && !x.active_id().is_empty()
+}
+
+/// Gives a track a VST3 instrument in place of the one it has. `.None` for a group, a return, an unknown track, an id that
+/// is not hexadecimal, or no room.
+pub fn Session.set_plugin_instrument(mut s: Session, track: u32, id: str, name: str, vendor: str) -> Option<u32> {
+    let .Some(i) = track_index(s.p, track) else { return .None }
+    let plugin = Plugin { id: id.clone(), name: clean_name(name) ?? "Plugin", vendor: clean_name(vendor) ?? "" }
+    if s.p.tracks[i].kind != TRACK || !valid_plugin(plugin) { return .None }
+    let before = s.p.clone()
+    let new = new_id(mut s.p)
+    s.p.tracks[i].instrument = .Some(Device { id: new, kind: PLUGIN, on: true, params: [], plugin: .Some(plugin) })
+    if finish(mut s, move before) { .Some(new) } else { .None }
 }
 
 /// Keeps the settings of a plugin, in base64, as one undo step. False for another device, or for settings that are damaged
@@ -165,7 +174,7 @@ pub fn Session.set_render(mut s: Session, device: u32, sample: u32, seconds: f64
 /// The plugins in use as JSON, track by track and then the main track, in chain order. A track that plays its render needs none.
 pub fn Session.plugin_list(s: Session) -> str {
     let rows: Vec<PluginRow> = []
-    for t in s.p.tracks { if !t.plays_frozen(s.p.bpm) { list_plugins(s, t.id, t.effects, mut rows) } }
+    for t in s.p.tracks { if !t.plays_frozen(s.p.bpm) { list_plugins(s, t.id, track_devices(t), mut rows) } }
     list_plugins(s, 0, s.p.main_effects, mut rows)
     std.json.encode(rows)
 }
@@ -176,11 +185,12 @@ priv fn list_plugins(s: Session, track: u32, chain: Vec<Device>, mut rows: Vec<P
     // Members stand below their group.
     let level: u32 = match kind_of(s.p, track) { .Some(TRACK) => 0, .Some(GROUP) => 1000 - (track_index(s.p, track) ?? 0).to_u32(), .Some(_) => 1001, .None => 1002 }
     for d in chain {
+        let instrument = s.track(track) is .Some(t) && t.instrument is .Some(x) && x.id == d.id
         if runs(d) && d.plugin is .Some(x) {
             let stamp = "${std.hash.xxh64(std.bytes.of_str(x.active_state()), 0)}"
             let sound: u32 = 0
             for r in s.renders { if r.device == d.id { sound = r.sample } }
-            rows.push(PluginRow { device: d.id, track, level, plugin: x.active_id(), name: x.name.clone(), stamp, end, sound })
+            rows.push(PluginRow { device: d.id, track, level, plugin: x.active_id(), instrument, name: x.name.clone(), stamp, end, sound })
         }
     }
 }
@@ -208,10 +218,12 @@ priv fn chain_end(p: Project, track: u32) -> f64 {
 
 /// Writes the plan of what goes into a plugin: all that reaches its track, group, return or the main track, through the
 /// devices up to there, at full level. After another plugin it begins with one clip of sample `FIRST_RENDER`, the sound of
-/// that one. Returns the length it needs, 0 if there is no such plugin in use.
+/// that one. The plan of an instrument holds the notes for it and the audio clips of its track. Returns the length it needs, 0 if there is no such plugin in use.
 pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
-    let .Some((track, at)) = find_effect(s.p, device) else { return 0 }
-    let chain = if s.track(track) is .Some(t) { t.effects.clone() } else { s.p.main_effects.clone() }
+    let track: u32 = 0
+    for t in s.p.tracks { if track_devices(t).any({ d => d.id == device }) { track = t.id } }
+    let chain = if s.track(track) is .Some(t) { track_devices(t) } else { s.p.main_effects.clone() }
+    let .Some(at) = chain.find_index({ d => d.id == device }) else { return 0 }
     if !runs(chain[at]) { return 0 }
     let seconds = chain_end(s.p, track) + RENDER_TAIL_S
     let from: u64 = 0
@@ -230,16 +242,16 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
         t.lanes = move lanes
         alone.tracks = [t]
         prune_lanes(mut alone)
-        return write_plan(alone, s.lists, s.stretches, [Render { device: id, sample: FIRST_RENDER, seconds }], 1.0, true, Take {}, mut out)
+        return write_plan(alone, s.samples, s.lists, s.stretches, [Render { device: id, sample: FIRST_RENDER, seconds }], 1.0, true, Take {}, mut out)
     }
     if kind_of(s.p, track) == .Some(TRACK) {
+        // An instrument in front of the plugin is the first of these devices, which is all the plan asks for.
         let t = plain_track(track, TRACK, move effects)
-        if s.track(track) is .Some(x) { t.instrument = x.instrument.clone() }
         t.lanes = move lanes
         alone.tracks = [t]
         alone.clips = [c.clone() for c in s.p.clips if c.track == track]
         prune_lanes(mut alone)
-        return write_plan(alone, s.lists, s.stretches, [], 1.0, true, Take {}, mut out)
+        return write_plan(alone, s.samples, s.lists, s.stretches, [], 1.0, true, Take {}, mut out)
     }
     // The sounds of plugins before it are as long as they can get, so that only a change of the song changes the plan.
     let renders = [Render { seconds, ..r } for r in s.renders if !has([d.id for d in chain], r.device)]
@@ -269,7 +281,7 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
         alone.tracks.push(Track { lanes: move lanes, ..plain_track(track, RETURN, move effects) })
     }
     prune_lanes(mut alone)
-    write_plan(alone, s.lists, s.stretches, renders, 1.0, true, s.take ?? Take {}, mut out)
+    write_plan(alone, s.samples, s.lists, s.stretches, renders, 1.0, true, s.take ?? Take {}, mut out)
 }
 
 priv fn plain_track(id: u32, kind: u32, move effects: Vec<Device>) -> Track {
@@ -286,11 +298,8 @@ priv fn render_of(chain: Vec<Device>, renders: Vec<Render>) -> Option<(Render, u
     found
 }
 
-// The devices that the engine runs: an instrument and the effects after the last plugin with a sound.
-priv fn live_devices(instrument: Option<Device>, chain: Vec<Device>, render: Option<(Render, u64)>) -> Vec<Device> {
-    let first: u64 = 0
-    let all: Vec<Device> = []
-    if render is .Some((_, k)) { first = k } else if instrument is .Some(d) && d.on { all.push(d.clone()) }
-    for d in chain[first..] { if d.on && d.kind != PLUGIN { all.push(d.clone()) } }
-    all
+// The devices that the engine runs: those after the last plugin with a sound.
+priv fn live_devices(chain: Vec<Device>, render: Option<(Render, u64)>) -> Vec<Device> {
+    let first = if render is .Some((_, k)) { k } else { 0u64 }
+    [d.clone() for d in chain[first..] if d.on && d.kind != PLUGIN]
 }

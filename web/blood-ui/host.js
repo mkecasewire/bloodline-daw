@@ -311,7 +311,7 @@ const HELD_CURSORS = { grab: 'grabbing' }
 const NAMED_KEYS = { ' ': 32, Home: 63273, End: 63275, Delete: 63272, Backspace: 127, ArrowUp: 63232, ArrowDown: 63233, ArrowLeft: 63234, ArrowRight: 63235 }
 const PLAIN_KEYS = new Set(Object.keys(NAMED_KEYS))
 const PLAIN_LETTERS = new Set(['w', 'd', 'v', 'g', 'm'])
-const COMMAND_KEYS = new Set(['l', 'e', 'd', 'z', 'y', 'a', 'c', 'x', 'v', 'j'])
+const COMMAND_KEYS = new Set(['l', 'e', 'd', 'z', 'y', 'a', 'c', 'x', 'v', 'j', 'k'])
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 export const modBits = e => (e.metaKey ? (isMac ? 1 : 8) : 0) | (e.ctrlKey ? (isMac ? 8 : 1) : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0)
 // Bloodline: use the host function-key codes. Blood gives focused controls first choice of arrows.
@@ -335,6 +335,9 @@ export function shortcutCode(e) {
   if ((mods === 1 && COMMAND_KEYS.has(letter)) || (mods === 3 && letter === 'z')) return letter.codePointAt(0)
   return (mods & ~2) === 4 && letter === 't' ? 116 : 0
 }
+// Ctrl+K opens the search from any field. In a field of a menu, Up, Down and the page keys choose a line of its list.
+const LIST_KEYS = new Set([63232, 63233, 63276, 63277])
+export const worksWhileTyping = (code, mods, inMenu) => (code === 107 && mods === 1) || (inMenu && mods === 0 && LIST_KEYS.has(code))
 const keyCode = key => key === 'Enter' ? 13
   : key === 'Escape' ? 27
   : typeof key === 'string' && key.length === 1 ? key.codePointAt(0)
@@ -1258,11 +1261,11 @@ export async function start(opts = {}) {
     const inSurface = node => !!node && (surface.contains(node) || access.contains(node) || accessOverlay.contains(node))
     // Bloodline: runs before the stock handlers and takes only the app's own shortcuts.
     listen(window, 'keydown', e => {
-      if (tornDown || ui.dead || e.defaultPrevented || e.isComposing || isTextTarget(e.target)) return
+      if (tornDown || ui.dead || e.defaultPrevented || e.isComposing) return
       const inside = inSurface(e.target)
       if (!inside && !isRootTarget(e.target)) return
       const code = shortcutCode(e)
-      if (!code) return
+      if (!code || (isTextTarget(e.target) && !worksWhileTyping(code, modBits(e), accessOverlay.contains(e.target)))) return
       e.preventDefault()
       e.stopPropagation()
       if (!e.repeat || (e.key !== ' ' && code !== 116)) send(ev.key, modBits(e), code)

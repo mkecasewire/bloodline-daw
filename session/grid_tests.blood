@@ -122,7 +122,7 @@ test "a track takes its column along" {
     assert s.delete_track(g) && grid(s) == "4/2:stop"
     assert s.undo() && s.cell(4, copy).is_some()
     // An import replaces the whole song.
-    assert s.arrange([], []) && s.project().rows.is_empty() && s.project().cells.is_empty()
+    assert s.arrange(Arrangement {}) && s.project().rows.is_empty() && s.project().cells.is_empty()
 }
 
 test "a recording stays while a cell uses it, now or in the history" {
@@ -145,7 +145,7 @@ test "the limits of the grid" {
         id: 0, track: 1, sample: 1, name: "c", start: i.to_f64(), offset: 0.0, dur: 0.5, gain: 1.0, fade_in: 0.0, fade_out: 0.0
     } for i in 0..MAX_CLIPS - 1]
     let tracks = [t.clone() for t in s.project().tracks]
-    assert s.arrange(move tracks, move clips)
+    assert s.arrange(Arrangement { tracks, clips })
     let ids = [t.id for t in s.project().tracks]
     for _ in 0..MAX_ROWS { assert s.add_row("R").is_some() }
     assert s.add_row("R").is_none()
@@ -171,7 +171,7 @@ test "a saved grid loads back the same, and older files have none" {
     assert s.save() == text && grid(s) == "4/1:6 5/2:stop"
     assert s.cell(4, 1) is .Some(c) && c.clip is .Some(x) && x.once
     // A file from before the clip launcher.
-    let old = saved_song().replace("\"rows\":[],\"cells\":[],", "").replace("\"version\":11", "\"version\":4")
+    let old = saved_song().replace("\"rows\":[],\"cells\":[],", "").replace("\"version\":17", "\"version\":4")
     assert !old.contains("cells")
     s.load(std.bytes.of_str(old))?
     assert s.save() == saved_song()

@@ -1,33 +1,51 @@
-# Bring plugins over from Ableton Live
+# Bring in a song from Ableton Live
 
-[Files and formats](files.md) · [Mixing](mixing.md) · [Saving and backups](storage.md)
+[First song and guide index](README.md) · [Files and formats](files.md) · [Mixing](mixing.md)
 
-**Save a copy** of the song you have open. Importing a Live set replaces it.
-Keep the original set and its recordings too.
+Bloodline opens a Live set (`.als`) and rebuilds its arrangement. This replaces the song
+you have open, and you cannot undo it, so [keep a copy](storage.md) first.
 
-## Before you import
+1. Click the project name at the top left and choose **Import from Ableton…**, or drop
+   the `.als` file on the page.
+2. A set names its recordings but does not hold them. Click **Choose folder…** and pick the
+   folder they are in. Repeat for other folders until nothing is missing.
+3. Click **Import**. A list then says what came in, what changed and what was left out.
 
-1. If you have the VST3 effects on a Windows computer, start Bloodline Companion there and open Bloodline on the same computer.
-2. Click the project name and choose **Preferences**, then **Plugins**. Pair with the companion and let it finish looking for effects. You can still import without it.
-3. Choose **Import from Ableton…** from the project menu. Pick the `.als` file and use **Choose folder…** to find the recordings.
-4. Click **Import**. Check the report before closing it. Use **More** and **Earlier** for longer lists.
+In Live, the command **Collect All and Save** in the **File** menu puts all recordings into the folder of the
+project first, so that one folder is enough.
 
-## Read the report
+| In Live | In Bloodline |
+| --- | --- |
+| Tracks, groups, returns | The same, with names, colours, volume, pan, mute, solo and sends |
+| Warped clips | Follow the tempo, also when you change it later |
+| Clips that are not warped | Keep their speed |
+| Looped clips | One clip for each time round |
+| Note clips | Note clips |
+| Drum Rack, Simpler, Sampler | Drum machine or sampler with your recordings |
+| Other instruments of Live | The Synth, with a sound that fits the name of the track |
+| Common effects, such as EQ Eight, Compressor, Reverb and Delay | The closest effect, with its settings |
+| The sidechain of Compressor | The same, listening to the same track |
+| Automation of volume, pan, sends and those devices | The same, with straight lines instead of curves |
 
-- **On** means the companion listed the matching VST3 effect and it was on in Live. An effect that was off stays off. Click **FX** on its track to check its settings and processing status. Give the companion time to process the track before exporting.
-- **Missing VST3** means no installed effect matched its class ID. Two plugins with the same name can be different. The slot keeps the name and settings with the effect off.
-- **Replaced by VST3** means one effect matched the VST2 name and maker. Bloodline uses the converted settings only if the replacement accepts them and supplies a new state. Otherwise it starts at its defaults. Listen and compare with Live.
-- **Instrument** or **rack** means the plugin stays off. The companion cannot play plugin instruments or recreate the parallel paths of a Live rack. Export those sounds as audio in Live if you need them.
-- Damaged settings and settings that exceed the project's limit cannot be recovered from the imported song. A chain holds up to 16 effects. Check the report for anything left out.
+Colours are the nearest that Bloodline has. All clips are stretched in one way, which is
+closest to **Complex** in Live. Clips in **Beats**, **Tones** or **Texture** can sound
+different. After the import, clips with dashes under their name are still being stretched.
 
-## If you install the plugin later
+## Plugins
 
-Open **Preferences**, choose **Plugins** and click **Look for new plugins**.
-Open **FX** and select the missing effect. For a matching VST3 effect, switch it on.
-For an unresolved VST2 effect, **Use VST3 defaults** appears when exactly one VST3
-replacement matches. Click it, then turn the effect on. To try converting the original
-VST2 settings, import the Live set again with the companion connected.
+Start the Bloodline Companion and connect it in **Preferences**, **Plugins**, before you import. Bloodline then puts
+your VST3 plugins back on their tracks, groups, returns and Main, with the settings that Live saved.
 
-Choose **Save a copy** to keep the plugin slots in a `.bloodline` file. It stores
-the settings, including the original VST2 data, but it cannot install plugins.
-To share the sound with someone who does not have the same effects, [export a mix](export.md).
+- A **VST2** plugin becomes its VST3 version, if you have that. Its settings come along if the VST3 version accepts them;
+  the list after the import says whether it did.
+- An instrument that you do not have is played by our Synth.
+- A VST3 effect that you do not have keeps its place and settings. It plays as soon as it is installed: open **Preferences**,
+  **Plugins** and click **Look for new plugins**.
+- Plugins in racks with several chains side by side are kept, but switched off.
+
+## What stays behind
+
+- The Session View.
+- Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
+- Envelopes inside clips, and changes of tempo during the song.
+- Notes and clips that are switched off.
