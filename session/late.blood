@@ -9,10 +9,14 @@ pub fn Session.fill_pads(mut s: Session, id: u32, pads: [u32], sample: u32, asks
     if !(s.sample(sample) is .Some(x) && x.complete()) { return false }
     let waits = false
     let any = false
-    // Reconstruct undo states from current back to oldest (undo_states[0] is s.p, undo_states[n_u] is oldest).
+    // While a gesture is open, history is anchored at s.base rather than s.p.
+    let open_base = s.base.take()
+    let has_base = open_base.is_some()
+    let anchor = if open_base is .Some(b) { b.clone() } else { s.p.clone() }
+    // Reconstruct undo states from anchor back to oldest (undo_states[0] is anchor, undo_states[n_u] is oldest).
     let n_u = s.undos.len()
-    let undo_states: Vec<Project> = [s.p.clone()]
-    let cur = s.p.clone()
+    let undo_states: Vec<Project> = [anchor.clone()]
+    let cur = anchor.clone()
     for i in 0..n_u {
         let k = n_u - 1 - i
         let step_copy = s.undos[k].clone()
@@ -28,16 +32,22 @@ pub fn Session.fill_pads(mut s: Session, id: u32, pads: [u32], sample: u32, asks
             any = true
         }
     }
-    if s.base.take() is .Some(b) {
-        if fill_step(mut b, id, pads, sample, mut waits, asks) { any = true }
-        s.base = .Some(move b)
+    let base_changed = false
+    let filled_base: Option<Project> = .None
+    if move open_base is .Some(b) {
+        base_changed = fill_step(mut b, id, pads, sample, mut waits, asks)
+        if base_changed { any = true }
+        filled_base = .Some(move b)
     }
     let before = s.p.clone()
     let now = fill_step(mut s.p, id, pads, sample, mut waits, asks)
-    if now {
-        undo_states[0] = s.p.clone()
+    let anchor_changed = if has_base { base_changed } else { now }
+    if anchor_changed {
+        let new_anchor = if filled_base is .Some(b) { b.clone() } else { s.p.clone() }
+        undo_states[0] = new_anchor
         undo_changed[0] = true
     }
+    s.base = move filled_base
     for i in 0..n_u {
         if undo_changed[i] || undo_changed[i + 1] {
             let k = n_u - 1 - i
@@ -49,10 +59,10 @@ pub fn Session.fill_pads(mut s: Session, id: u32, pads: [u32], sample: u32, asks
             s.undos[k].material = project_material_changed(undo_states[i], undo_states[i + 1])
         }
     }
-    // Reconstruct redo states from before (s.p before fill_step) forward to newest (redo_states[n_r]).
+    // Reconstruct redo states from anchor forward to newest (redo_states[n_r]).
     let n_r = s.redos.len()
-    let redo_states: Vec<Project> = [before.clone()]
-    let cur_r = before.clone()
+    let redo_states: Vec<Project> = [move anchor]
+    let cur_r = redo_states[0].clone()
     for i in 0..n_r {
         let k = n_r - 1 - i
         let step_copy = s.redos[k].clone()
@@ -67,8 +77,8 @@ pub fn Session.fill_pads(mut s: Session, id: u32, pads: [u32], sample: u32, asks
             any = true
         }
     }
-    if now {
-        redo_states[0] = s.p.clone()
+    if anchor_changed {
+        redo_states[0] = undo_states[0].clone()
         redo_changed[0] = true
     }
     for i in 0..n_r {

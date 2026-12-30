@@ -57,6 +57,7 @@ pub struct Send {
 
 /// One track, group or return. `gain` is linear, `pan` runs from -1 to 1. A group stands above its members in the list.
 /// Clips are on tracks only. A return is in no group and has no solo. It can send to other returns, but never round in a circle.
+// A new field here needs a line in `TrackPatch` (with diff/apply/weight), or undo silently leaves it as is.
 @derive(Eq, std.Json)
 pub struct Track {
     pub id: u32
@@ -93,6 +94,7 @@ pub struct Track {
 
 /// A piece of a sample, or a window on a list of notes, on a track. `start` is in beats; `offset`, `dur` and the fades
 /// count in the source, in seconds for audio and in beats for notes. `beat_at` and `inside` convert them.
+// A new field that changes sound needs a line in `same_clip_sound`, or the engine does not hear the change.
 @derive(Eq, std.Json)
 pub struct Clip {
     pub id: u32
@@ -130,6 +132,7 @@ pub struct Clip {
 }
 
 /// Everything undo covers. Tracks are in display order; clips are in no particular order.
+// A new field here needs a line in `ProjectDelta` (with diff/apply/weight), or undo silently leaves it as is.
 @derive(Eq, std.Json)
 pub struct Project {
     pub name: str

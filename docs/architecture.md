@@ -245,6 +245,8 @@ Rows that a zone does not need are left out, so an instrument from before versio
 - `session/steps.blood` names undo steps by comparing the song before and after, so no edit has to say what it is and nothing is
   kept for it. Names are made when shown: `next_step` for one, `steps` for all. A new field of the project falls under a general
   name such as "Change the song" until a line is added there. `go_to_step(done)` goes over many steps as one change.
+- A new field on `Project` or `Track` needs a line in `ProjectDelta` or `TrackPatch`, or undo silently leaves it as is; a new
+  sound-affecting field on `Clip` or `CellClip` needs a line in `same_clip_sound` or `same_cell_sound`, or the engine does not hear the change.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
 - Saved files have version 67, and those below still open. The number must rise with every new stored field, because
