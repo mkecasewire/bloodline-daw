@@ -190,7 +190,7 @@ priv fn know_track(m: Model, t: session.Track, clips: Vec<u32>) -> LoopTrack {
         else if m.song.cell_of(id) is .Some(cell) && cell.clip is .Some(x) { names.push(" ${x.name}") }
     }
     heard.sort_by { a, b => a.0.cmp(b.0) }
-    let kit = t.instrument is .Some(d) && d.kind == catalog.DRUMS
+    let kit = t.instrument is .Some(d) && catalog.is_drums(d.kind)
     let name = if patterns.named_role(t.name).is_some() { t.name.clone() } else { names }
     let counts: Vec<u32> = [0u32 for _ in 0..128]
     for (_, pitch) in heard { if pitch >= 0 && pitch < 128 { counts[pitch.to_u64()] += 1 } }
