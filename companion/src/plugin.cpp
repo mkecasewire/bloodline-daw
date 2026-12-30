@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <set>
@@ -521,7 +522,7 @@ void Plugin::process (Bytes& message) {
 		}
 	}
 	// One broken sample would stay in the song for good.
-	for (uint32_t i = 0; i < head.frames * 2; i++) if (!std::isfinite (samples[i])) samples[i] = 0;
+	for (uint32_t i = 0; i < head.frames * 2; i++) if (!std::isfinite (samples[i])) std::_Exit (3);
 	memcpy (message.data (), &head, sizeof head);
 	pipe.send (Pipe::BINARY, message.data (), message.size ());
 	if (!moved.empty ()) tell_window (moved);

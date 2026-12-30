@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { Engine } from './engine.js'
+import { packProject, unpackProject } from './bundle.js'
 import { BEND, MODULATION } from './played-stream.js'
 import { CLOCK } from './plugin-clock.js'
 import { STATUS, createPluginTracks, movesIn, toBase64 } from './plugin-tracks.js'
@@ -99,7 +100,7 @@ function cellPlan(seconds, rounds, notes = []) {
   return Float64Array.from(words)
 }
 
-function rig({ rows, cells = [], most, openMs, kept = memory(), playhead = { position: 0, playing: false } }) {
+function rig({ rows, cells = [], most, openMs, settings, fault, kept = memory(), playhead = { position: 0, playing: false } }) {
   const states = new Map()
   const log = { cells: new Map(), order: [], sounds: new Map(), status: new Map(), patches: [], dropped: [], reports: [], kept: [], live: [], told: [], buses: [], turns: [], lanes: [], writing: false }
   const stamp = (device) => states.get(device) ?? ''
@@ -147,7 +148,7 @@ function rig({ rows, cells = [], most, openMs, kept = memory(), playhead = { pos
     streamLanes: (change) => log.lanes.push(change),
     closeBus: (device) => log.buses.push(['close', device]),
   }
-  const tracks = createPluginTracks({ app, audio, newEngine: async () => new Engine(module, RATE), kept, most, openMs, report: (text) => log.reports.push(text), later: (run) => setTimeout(run, 5) })
+  const tracks = createPluginTracks({ app, audio, settings, fault, newEngine: async () => new Engine(module, RATE), kept, most, openMs, report: (text) => log.reports.push(text), later: (run) => setTimeout(run, 5) })
   const heard = (device) => tracks.sample(log.sounds.get(device)?.[0])?.channels[0]
   const cell = (id) => tracks.sample(log.cells.get(id)?.id)?.channels[0]
   return { tracks, log, states, heard, cell }
@@ -1256,4 +1257,64 @@ test('tempo changes go to a companion that knows them, and are said to be missin
     assert.equal(seen.some((move) => move.setting === CLOCK && move.value === 90), sides)
     assert.equal(log.reports.length, sides ? 0 : 1)
   }
+})
+
+test('a crash while saving bypasses the middle plugin and keeps the last settings of all three', async () => {
+  const rows = [{ device: 5 }, { device: 6, plugin: 'B', name: 'Middle' }, { device: 7, plugin: 'C' }]
+  const plugins = [...list, { id: 'C' }]
+  const saved = new Map()
+  const notices = new Map()
+  const fault = (device, name) => name ? notices.set(device, name) : notices.delete(device)
+  const { tracks, states, heard, log } = rig({ rows, settings: saved, fault })
+  const companion = fakeCompanion()
+  const good = toBase64(Uint8Array.of(3))
+  tracks.use(companion, plugins)
+  tracks.sync()
+  await tracks.settled()
+  companion.open_.get(2).gain = 3
+  tracks.onEvent({ event: 'edit', plugin: 2 })
+  await tracks.flush()
+  assert.equal(states.get(6), good)
+  const state = companion.state
+  companion.state = async n => {
+    if (n !== 2) return state(n)
+    companion.open_.delete(n)
+    tracks.onEvent({ event: 'gone', plugin: n })
+    throw Object.assign(Error('The plugin crashed.'), { crashed: true })
+  }
+  for (const [n, child] of companion.open_) {
+    child.gain = n + 1
+    tracks.onEvent({ event: 'edit', plugin: n })
+  }
+  await tracks.flush()
+  await tracks.settled()
+  close(heard(7)[500], noise[500] * 8)
+  assert.deepEqual([...log.status.values()], [STATUS.ready, STATUS.stopped, STATUS.ready])
+  assert.equal(notices.get(6), 'Middle')
+  const file = await packProject(new TextEncoder().encode(JSON.stringify(rows.map(({ device }) => states.get(device)))), new Map())
+  const { json } = await unpackProject(file)
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(json)), [toBase64(Uint8Array.of(2)), good, toBase64(Uint8Array.of(4))])
+
+  // A companion restart brings back the surviving children with their settings.
+  const next = fakeCompanion()
+  tracks.use(null)
+  tracks.use(next, plugins)
+  await tracks.settled()
+  assert.deepEqual([...next.open_.values()].map(x => x.gain), [2, 4])
+  tracks.show(6)
+  await tracks.settled()
+  assert.equal(notices.size, 0)
+  tracks.onEvent({ event: 'gone', plugin: 3 })
+  await tracks.settled()
+  tracks.leave()
+
+  const other = rig({ rows: [{ device: 1, plugin: 'B' }], settings: saved })
+  const last = fakeCompanion()
+  other.tracks.use(last, plugins)
+  other.tracks.sync()
+  await other.tracks.settled()
+  assert.equal(last.open_.size, 0)
+  other.tracks.show(1)
+  await other.tracks.settled()
+  assert.equal(last.open_.size, 1)
 })

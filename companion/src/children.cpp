@@ -1,6 +1,7 @@
 #include "children.h"
 #include <algorithm>
 #include <cstdio>
+#include <chrono>
 #include <sstream>
 
 bool Pipe::send (Type type, const void* data, size_t size) {
@@ -25,11 +26,20 @@ std::shared_ptr<Child> Child::start (const std::vector<std::string>& arguments, 
 	auto child = std::make_shared<Child> ();
 	child->process = Process::start (arguments, child->pipe.in, child->pipe.out);
 	if (!child->process) return nullptr;
+	std::thread ([child] { child->watch (); }).detach ();
 	std::thread writer ([child] { child->write (); });
 	std::thread ([child, receive, gone, writer = std::move (writer)] () mutable {
 		Pipe::Type type;
 		Bytes data;
-		while (child->pipe.receive (type, data)) if (!child->stopped) receive (type, data);
+		while (child->pipe.receive (type, data)) if (!child->stopped) {
+			if (type != Pipe::TEXT || (data.size () >= 6 && !memcmp (data.data (), "{\"re\":", 6))) {
+				std::lock_guard<std::mutex> guard (child->lock);
+				if (child->pending) --child->pending;
+				++child->answers;
+				child->progress.notify_one ();
+			}
+			receive (type, data);
+		}
 		if (!child->stopped) gone ();
 		child->finish ();
 		writer.join ();
@@ -41,8 +51,25 @@ bool Child::send (Pipe::Type type, Bytes data) {
 	std::lock_guard<std::mutex> guard (lock);
 	if (stopping || waiting.size () >= 32) return false;
 	waiting.push_back ({type, std::move (data)});
+	if (!pending++) progress.notify_one ();
 	more.notify_one ();
 	return true;
+}
+
+// Neither waiting for a blocked pipe nor a steady stream of meter events can hide a hung request.
+void Child::watch () {
+	std::unique_lock<std::mutex> guard (lock);
+	while (!stopping) {
+		progress.wait (guard, [this] { return stopping || pending; });
+		if (stopping) return;
+		auto before = answers;
+		// Opening may involve a licence dialog. Once open, a plugin should answer in milliseconds.
+		auto limit = std::chrono::seconds (answers ? 8 : 30);
+		if (!progress.wait_for (guard, limit, [this, before] { return stopping || answers != before; })) {
+			process->kill ();
+			return;
+		}
+	}
 }
 
 void Child::write () {
@@ -63,6 +90,7 @@ void Child::finish () {
 	std::lock_guard<std::mutex> guard (lock);
 	stopping = true;
 	more.notify_one ();
+	progress.notify_one ();
 }
 
 void Child::stop () {

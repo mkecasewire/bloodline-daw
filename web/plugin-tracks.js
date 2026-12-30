@@ -104,7 +104,7 @@ const isWheel = ({ setting }) => setting === BEND || setting === MODULATION || s
  * the output's rate, `kept` is what `openRenders` returns, `later` is `setTimeout`, `most` is the memory for cells in bytes
  * and `openMs` is how long a plugin may take to open before the others go on.
  */
-export function createPluginTracks({ app, audio, newEngine, report, kept, later = setTimeout, most = MOST_CELL_BYTES, openMs = OPEN_MS }) {
+export function createPluginTracks({ app, audio, newEngine, report, kept, settings, fault = () => {}, later = setTimeout, most = MOST_CELL_BYTES, openMs = OPEN_MS }) {
   let companion = null
   let installed = new Set()
   let lastSound = FIRST_RENDER
@@ -159,9 +159,39 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     app.status(stage.device, status)
   }
 
-  // After a crash only the user starts a plugin again.
-  // One that is played by hand has its plugins to itself.
-  const blocked = (track) => track.gone || track.live || track.stages.some((stage) => stage.crashed)
+  // The project keeps its plugin and its last good settings. Only the failed process is left out.
+  // Count by class, since the next song can give the same device number to a different plugin.
+  const saved = settings?.get('pluginCrashes')
+  const failures = new Map(Array.isArray(saved) ? saved.filter(row =>
+    Array.isArray(row) && typeof row[0] === 'string' && (row[1] === 1 || row[1] === 2)) : [])
+  function countFailure(id, count) {
+    failures.set(id, count)
+    settings?.set('pluginCrashes', [...failures])
+  }
+
+  function bypass(stage, repeated = false) {
+    if (stage.closed || stage.crashed) return
+    if (!repeated) countFailure(stage.plugin, Math.min(2, (failures.get(stage.plugin) ?? 0) + 1))
+    stage.number = stage.settings = stage.worded = undefined
+    stage.crashed = true
+    stage.shown = stage.edited = false
+    windows.delete(stage.device)
+    clearTimeout(stage.timer)
+    letGo(stage)
+    setStatus(stage, STATUS.stopped)
+    fault(stage.device, stage.name, repeated)
+    const track = [...tracks.values()].find(one => one.stages.includes(stage))
+    if (!track || repeated) return
+    track.fits = false
+    if (track.lent) takeBack(track)
+    for (const cell of cells.values()) if (tracks.get(cell.track) === track && cell.sound?.ready) forgetCell(cell)
+    wake(track)
+    wakeCells(track)
+    arrange()
+  }
+
+  // Only a plugin that is played by hand has its track to itself.
+  const blocked = (track) => track.gone || track.live
   const usable = (stage) => stage.number !== undefined
   const framesOf = (track) => Math.ceil((track.end + TAIL_S) * audio.sampleRate())
   /** Whether a track needs a sound of its own first, rather than changes in the one it has. */
@@ -269,8 +299,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
         else for (const track of batch) await recallAlone(track)
       } catch (error) {
         const { track } = error
-        // Without the companion, or after a change, it is tried in another way. A crashed plugin has said so already, and
-        // its track waits for the user.
+        // A crash already asked for a new pass without the failed plugin.
         if (using === companion && !again && !(track && blocked(track))) {
           report(`A track could not be played through its plugins: ${error.message}`)
           for (const stage of track?.stages ?? []) setStatus(stage, STATUS.refused)
@@ -473,7 +502,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     for (const track of list) {
       await blame(track, async () => {
         // A stored result that still fits saves the work.
-        if (track.fits || (!track.sound && (await recall(track)))) {
+        if (!track.stages.some(stage => stage.crashed) && (track.fits || (!track.sound && (await recall(track))))) {
           for (const stage of track.stages) if (stage.status !== STATUS.missing) setStatus(stage, usable(stage) ? STATUS.ready : STATUS.stored)
         } else if (!track.stages.some(usable) || !track.end) {
           if (track.sound) forget(track)
@@ -665,7 +694,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
         if (cell.left) return cell.sound && forgetCell(cell)
         const key = await cellKey(cell)
         // A turn of a knob that is not in the project yet is not in the key either.
-        const found = key && !chainOf(cell).some((stage) => stage.edited) && (await kept.get(key))
+        const found = key && !chainOf(cell).some((stage) => stage.edited || stage.crashed) && (await kept.get(key))
         const fits = found?.channels[0].length === cycleOf(cell)
         const channels = fits ? found.channels : await cycle(cell, false)
         if (!channels || !same()) return
@@ -691,8 +720,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       if (cells.get(cell.id) !== cell) return
       const track = tracks.get(cell.track)
       cell.dirty = true
-      // Without the companion, or once a crashed plugin is back, it is tried again.
-      if (using !== companion || (track && blocked(track))) return
+      // A crash leaves this cell waiting for a pass with the surviving plugins.
+      if (using !== companion || (track && blocked(track)) || error.crashed || track?.stages.some(stage => stage.crashed && error.message === 'The plugin crashed.')) return
       report(`A launcher cell could not be played through its plugins: ${error.message}`)
       cell.dirty = false
       if (misfits(cell)) cell.left = true
@@ -790,8 +819,9 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
 
   /** Opens the plugin of a stage, unless it is open, and gives it the settings of the project. */
   async function prepare(stage) {
-    if (stage.closed) return
+    if (stage.closed || stage.crashed) return
     if (!usable(stage) && !stage.refused) {
+      if (failures.get(stage.plugin) === 2) return bypass(stage, true)
       if (!installed.has(stage.plugin)) return setStatus(stage, STATUS.missing)
       if (stage.instrument && !companion.notes) {
         stage.refused = true
@@ -800,17 +830,20 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       }
       setStatus(stage, STATUS.working)
       let opened
+      const using = companion
       try {
         opened = await openIn(stage)
-        stage.untouched = await companion.state(opened.plugin)
+        const untouched = await using.state(opened.plugin)
+        if (using !== companion || stage.closed) return void using.close(opened.plugin).catch(() => {})
+        stage.untouched = untouched
         stage.wheeled = new Set()
         Object.assign(stage, { number: opened.plugin, latency: opened.latency, window: opened.window, takesSide: !!opened.side, listening: false, stale: !!app.state(stage.device) })
-        if (stage.closed) return void companion.close(stage.number).catch(() => {})
         if (companion.sides) app.listens(stage.device, stage.takesSide)
       } catch (error) {
-        if (opened) companion?.close(opened.plugin).catch(() => {})
+        if (opened) using.close(opened.plugin).catch(() => {})
         if (stage.closed) return
-        if (!companion || stage.crashed) throw error
+        if (using !== companion || stage.crashed) throw error
+        if (error.crashed) return bypass(stage)
         stage.refused = true
         setStatus(stage, STATUS.refused)
         return report(`${stage.name} could not be opened: ${error.message}`)
@@ -1214,7 +1247,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       toldOffline = true
       report('While launcher cells or live notes play, plugins on groups, returns and Main need the Bloodline Companion. You hear the song without them.')
     }
-    const able = companion && (hasCells || byHand) ? wanted.filter((track) => track.sound && !needsNew(track) && !track.stages.some((stage) => stage.crashed)) : []
+    const able = companion && (hasCells || byHand) ? wanted.filter((track) => track.sound && !needsNew(track) && track.stages.some(usable)) : []
     if (able.length) blocks ||= audio.blocks() + SPARE_BLOCKS
     const list = able.flatMap((track) => placesOf(track).map((chain) => ({
       device: chain.at(-1).device,
@@ -1277,6 +1310,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
 
   function closeStage(stage) {
     stage.closed = true
+    if (stage.crashed) fault(stage.device)
     // One that is still opening may never answer.
     stage.abort?.abort()
     clearTimeout(stage.timer)
@@ -1290,8 +1324,13 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     if (!companion || !usable(stage)) return
     // The knob that a hand is writing belongs to its lane.
     if (stage.written.size) return void (stage.timer = later(() => settle(keep(stage)), KEEP_MS))
-    const text = toBase64(await companion.state(stage.number))
-    if (stage.closed) return
+    const using = companion
+    const { number, stamp } = stage
+    const bytes = await using.state(number)
+    // The answer may belong to a closed song, a previous process or a change that was undone.
+    if (stage.closed || using !== companion || stage.number !== number || stage.stamp !== stamp) return
+    if (!bytes.length) return report(`${stage.name} gave no settings. The last ones have been kept.`)
+    const text = toBase64(bytes)
     if (text === app.state(stage.device)) return void (stage.edited = false)
     if (!app.keep(stage.device, text)) {
       // The project is busy with a drag, or this is more than it can hold.
@@ -1304,7 +1343,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     stage.stamp = app.list().find((row) => row.device === stage.device)?.stamp
   }
 
-  const settle = (promise) => promise.catch((error) => companion && report(error.message))
+  const settle = (promise) => promise.catch((error) => companion && !error.crashed && report(error.message))
 
   /** Compares the plugins of the project with what is processed. */
   function sync(rows = app.list()) {
@@ -1403,6 +1442,14 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     /** Call it whenever the project changed. False if it has no plugins. */
     sync: () => sync(),
 
+    /** Before saving a copy, collect edits still waiting for the half-second timer, independently. */
+    async flush() {
+      await Promise.all([...stages.values()].filter(stage => stage.edited && !stage.written.size).map(stage => {
+        clearTimeout(stage.timer)
+        return settle(keep(stage))
+      }))
+    },
+
     /** Closes all plugins, because another project has taken the place of this one. Call `sync` for that. */
     leave() {
       for (const cell of cells.values()) {
@@ -1422,7 +1469,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
         if (other) {
           stage.number = stage.settings = stage.worded = stage.opening = undefined
           stage.told = stage.toldSide = stage.shown = stage.listening = false
-          stage.crashed = stage.refused = stage.edited = false
+          stage.refused = stage.edited = false
+          if (stage.crashed) continue
           if (!companion) setStatus(stage, [...tracks.values()].some((track) => track.sound && track.stages.includes(stage)) ? STATUS.stored : STATUS.offline)
         }
       }
@@ -1472,12 +1520,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       if (event === 'touch') return void (quiet || turn(stage, setting, TOUCH, value))
       // Some plugins say again what a lane has just shown in their window.
       if (event === 'edit' && !stage.hands.has(setting) && Math.abs(stage.followed.get(setting) - value) < LEAST_MOVE) return
-      if (event === 'gone') {
-        stage.number = undefined
-        stage.crashed = true
-        letGo(stage)
-        return setStatus(stage, STATUS.stopped)
-      }
+      if (event === 'gone') return bypass(stage)
       if (event === 'changed') stage.latency = latency
       else if (event !== 'edit') return
       if (setting !== undefined && !quiet) app.moved(stage.device, setting)
@@ -1497,8 +1540,15 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     show(device) {
       windows.add(device)
       const stage = stages.get(device)
-      if (!stage || !companion) return
-      if (stage.crashed || stage.refused) stage.crashed = stage.refused = false
+      if (!stage) return
+      if (stage.crashed) {
+        // Keep the first strike so that a failed manual retry still counts as two.
+        countFailure(stage.plugin, 1)
+        fault(stage.device)
+        stage.crashed = false
+      }
+      stage.refused = false
+      if (!companion) return
       const track = [...tracks.values()].find((one) => one.stages.includes(stage))
       if (usable(stage)) settle(prepare(stage))
       else if (track) {

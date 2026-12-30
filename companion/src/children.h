@@ -28,7 +28,11 @@ private:
 	Pipe pipe;
 	std::unique_ptr<Process> process;
 	std::mutex lock;
-	std::condition_variable more;
+	std::condition_variable more, progress;
+	// The first request opens the plugin. Events from its window never count as answers.
+	size_t pending {1};
+	uint64_t answers {0};
+	void watch ();
 	std::deque<Item> waiting;
 	bool stopping {false};
 	std::atomic<bool> stopped {false};
