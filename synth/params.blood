@@ -107,13 +107,14 @@ priv fn Smooth.tick(mut s: Smooth) {
 
 /// Current values of all parameters.
 struct Values {
+    wheels: Wheels
     all: Vec<Smooth>
     ticks: u32
 }
 
 fn Values.new(kind: u32, tick_rate: f64) -> Values {
     let count = param_count(kind)
-    let v = Values { all: Vec.filled(count.to_u64(), Smooth {}), ticks: std.f64.ceil(SMOOTH_S * tick_rate).to_u32() }
+    let v = Values { wheels: Wheels { seconds: 1.0 / tick_rate }, all: Vec.filled(count.to_u64(), Smooth {}), ticks: std.f64.ceil(SMOOTH_S * tick_rate).to_u32() }
     for i in 0..count {
         if param(kind, i) is .Some(p) { v.all[i.to_u64()] = Smooth { now: p.default, target: p.default } }
     }

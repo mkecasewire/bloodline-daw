@@ -37,7 +37,7 @@ supported yet:
 - Filters other than low-pass, and equalisers, reverb and chorus set in the file.
 - Sounds that play when you let go of a key, or only with the pedal or a connected note.
 - Switching between ways of playing with special keys. The first or preset one is used.
-- Pitch bend, the modulation wheel and other controllers.
+- What the file does with pedals and other controllers. The pitch and modulation wheels work as on every instrument.
 - Editing the zones.
 
 ## If it does not load

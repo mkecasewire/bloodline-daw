@@ -97,7 +97,7 @@ fn Sampler.start(mut s: Sampler, slot: u64, n: Note, v: Values) {
 }
 
 priv fn Reader.aim(mut r: Reader, n: Note, v: Values) {
-    r.speed = std.f64.exp2((n.pitch.to_f64() - r.root + v.now(SAMPLER_TUNE) / 100.0) / 12.0)
+    r.speed = std.f64.exp2((n.pitch.to_f64() + n.bend(v) - r.root + v.now(SAMPLER_TUNE) / 100.0) / 12.0)
     r.filter = filter_for(r.speed)
 }
 

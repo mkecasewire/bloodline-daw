@@ -178,7 +178,9 @@ priv fn Player.find_soonest(mut p: Player) {
 /// Ends the written note of one key. A drum hit rings out, however short its note, and a hand on the key holds it.
 priv fn Player.let_go(mut p: Player, key: u64) {
     p.ends[key] = 0
-    if p.kind != synth.DRUMS && !p.live[key] { p.instrument.note_off(key.to_u32()) }
+    if p.kind == synth.DRUMS { return }
+    if p.live[key] { p.instrument.hold_as(key.to_u32(), true) }
+    else { p.instrument.note_off(key.to_u32()) }
 }
 
 /// Releases the keys whose time has come.

@@ -82,6 +82,17 @@ test "a zone plays at its pitch, with its tuning and the instrument's" {
     assert cents_off(out[7232..], 220.0 * std.f64.exp2(-1.0 / 12.0), 48_000.0).abs() < 1.0
 }
 
+test "live notes follow the pitch wheel and written ones do not" {
+    for live in [true, false] {
+        let i = with_zones([multisample.Zone { root: 45.0, loop_kind: .Always, velocity_depth: 0.0 }])
+        assert i.wheels(1.0, 0.0)
+        assert if live { i.live_note(57, 0.5) } else { i.note_on(57, 0.5) }
+        let out = play(mut i, tape(), 40_000)
+        let want = if live { 220.0 * std.f64.exp2(2.0 / 12.0) } else { 220.0 }
+        assert cents_off(out[7232..], want, 48_000.0).abs() < 1.0
+    }
+}
+
 test "a loop between frames is clean and goes on or ends with the key" {
     let sample = tape()
     // Twenty cycles of 110 Hz from the tenth on: 436.36 frames each.

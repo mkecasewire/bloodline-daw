@@ -1,0 +1,161 @@
+/// Crossfades between two audio clips that touch. The clips never overlap in the project: both store how long the blend is,
+/// and the plan lets each of them play on beyond the edge. `finish` keeps only blends whose clips still meet.
+namespace session
+
+/// Shortest crossfade, in seconds of the song.
+pub const MIN_CROSSFADE_S: f64 = 0.001
+/// Length of a new crossfade, in seconds of the song.
+pub const CROSSFADE_S: f64 = 0.1
+
+/// What became of a request for a crossfade.
+@derive(Copy, Eq, Show)
+pub enum Blend {
+    /// It is set, or taken away.
+    Done
+    /// The clips are not two audio clips that touch on one track.
+    Apart
+    /// Neither recording has sound beyond the edge, or no room is left between other fades.
+    NoSound
+    /// The track is frozen.
+    Locked
+}
+
+/// Two clips that blend into each other around the beat where they touch.
+@derive(Copy, Eq, Show)
+pub struct Crossfade {
+    pub left: u32
+    pub right: u32
+    /// Seconds of the song from its beginning to the edge: how much earlier the right clip is heard.
+    pub before: f64
+    /// Seconds of the song from the edge to its end: how much longer the left clip is heard.
+    pub after: f64
+    /// The right clip goes on where the left one stops in the same recording, so straight fades keep the level.
+    pub straight: bool
+}
+
+priv fn touch(p: Project, a: Clip, b: Clip) -> bool {
+    a.track == b.track && (a.end(p.bpm) - b.start).abs() <= TOUCH
+}
+
+// The crossfade of up to `length` seconds between two clips that touch. It lies half on each side of the edge, unless a
+// recording ends sooner; then the other one plays further. `taken` seconds of the left clip belong to the blend before it.
+priv fn blend(samples: Vec<Sample>, bpm: f64, a: Clip, b: Clip, taken: f64, length: f64) -> Option<Crossfade> {
+    let .Some(i) = sample_index(samples, a.sample) else { return .None }
+    if sample_index(samples, b.sample).is_none() || a.fade_out > 0.0 || b.fade_in > 0.0 { return .None }
+    let left = a.speed(bpm)
+    let right = b.speed(bpm)
+    let early = std.f64.max(0.0, std.f64.min(b.offset / right, (a.dur - a.fade_in) / left - taken))
+    let late = std.f64.max(0.0, std.f64.min((samples[i].seconds() - a.offset - a.dur) / left, (b.dur - b.fade_out) / right))
+    let before = std.f64.min(length - std.f64.min(length / 2.0, late), early)
+    let after = std.f64.min(length - before, late)
+    if !(before + after >= MIN_CROSSFADE_S) { return .None }
+    let straight = a.sample == b.sample && a.gain == b.gain && a.tempo == b.tempo && a.pitch == b.pitch
+        && (a.offset + a.dur - b.offset).abs() <= TOUCH
+    .Some(Crossfade { left: a.id, right: b.id, before, after, straight })
+}
+
+// Every crossfade with the places of its two clips in `p.clips`. Where two compete for one clip, the earlier wins.
+priv fn blends(samples: Vec<Sample>, p: Project) -> Vec<(u64, u64, Crossfade)> {
+    let rows: Vec<u64> = []
+    for i in 0..p.clips.len() { if p.clips[i].cross_in > 0.0 || p.clips[i].cross_out > 0.0 { rows.push(i) } }
+    rows.sort_by { i, j =>
+        let a: view Clip = p.clips[i]
+        let b: view Clip = p.clips[j]
+        if a.track != b.track { a.track.cmp(b.track) } else { a.start.cmp(b.start) }
+    }
+    let out: Vec<(u64, u64, Crossfade)> = []
+    let taken: f64 = 0.0
+    for k in 1..rows.len() {
+        let a: view Clip = p.clips[rows[k - 1]]
+        let b: view Clip = p.clips[rows[k]]
+        let before = taken
+        taken = 0.0
+        let length = std.f64.min(a.cross_out, b.cross_in)
+        if length <= 0.0 || !touch(p, a, b) { continue }
+        if blend(samples, p.bpm, a, b, before, length) is .Some(x) {
+            taken = x.after
+            out.push((rows[k - 1], rows[k], x))
+        }
+    }
+    out
+}
+
+// Ends the crossfades whose clips no longer meet, and shortens those that have lost some of their room. Those on a
+// frozen track wait until it is unfrozen, so that another tempo is no change to it; `blends` leaves them out meanwhile.
+priv fn fit_crossfades(samples: Vec<Sample>, mut p: Project) {
+    if !p.clips.view_of().any({ c => c.cross_in > 0.0 || c.cross_out > 0.0 }) { return }
+    let ins = Vec.filled(p.clips.len(), 0.0f64)
+    let outs = Vec.filled(p.clips.len(), 0.0f64)
+    for (a, b, x) in blends(samples, p) {
+        outs[a] = x.before + x.after
+        ins[b] = x.before + x.after
+    }
+    for i in 0..p.clips.len() {
+        let row = track_index(p, p.clips[i].track) ?? 0
+        if p.tracks[row].frozen.is_some() { continue }
+        // A rounding error is not a change.
+        if p.clips[i].cross_in > ins[i] + 0.000000001 || ins[i] == 0.0 { p.clips[i].cross_in = ins[i] }
+        if p.clips[i].cross_out > outs[i] + 0.000000001 || outs[i] == 0.0 { p.clips[i].cross_out = outs[i] }
+    }
+}
+
+// How a clip sounds with its crossfades: seconds of the song it plays before its start and after its end, and the
+// lengths of those fades as the plan has them.
+@derive(Copy)
+priv struct Heard {
+    before: f64 = 0.0
+    fade_in: f64 = 0.0
+    after: f64 = 0.0
+    fade_out: f64 = 0.0
+}
+
+// One for each clip, or none at all without crossfades.
+priv fn heard_clips(samples: Vec<Sample>, p: Project) -> Vec<Heard> {
+    let found = blends(samples, p)
+    if found.is_empty() { return [] }
+    let out = Vec.filled(p.clips.len(), Heard {})
+    for (a, b, x) in found {
+        let fade = if x.straight { x.before + x.after } else { -(x.before + x.after) }
+        out[a].after = x.after
+        out[a].fade_out = fade
+        out[b].before = x.before
+        out[b].fade_in = fade
+    }
+    out
+}
+
+/// All crossfades, by track and then by time.
+pub fn Session.crossfades(s: Session) -> Vec<Crossfade> { [x.2 for x in blends(s.samples, s.p)] }
+
+/// The audio clip that touches an audio clip at its right or left edge.
+pub fn Session.neighbour(s: Session, id: u32, right: bool) -> Option<u32> {
+    let .Some(c) = s.clip(id) else { return .None }
+    if is_notes(s, c) { return .None }
+    for x in s.p.clips {
+        if x.id != id && !is_notes(s, x) && (if right { touch(s.p, c, x) } else { touch(s.p, x, c) }) { return .Some(x.id) }
+    }
+    .None
+}
+
+/// Blends two audio clips that touch over `seconds` of the song, or as far as their recordings go. It replaces the fades at
+/// that edge. Neither clip moves. A length below `MIN_CROSSFADE_S` takes the crossfade away. Changes nothing unless `Done`.
+pub fn Session.crossfade(mut s: Session, a: u32, b: u32, seconds: f64) -> Blend {
+    if !seconds.is_finite() { return .Apart }
+    let (left, right) = if s.neighbour(a, true) == .Some(b) { (a, b) } else if s.neighbour(b, true) == .Some(a) { (b, a) } else { return .Apart }
+    let .Some(i) = clip_index(s.p, left) else { return .Apart }
+    let .Some(j) = clip_index(s.p, right) else { return .Apart }
+    let before = s.p.clone()
+    let length = if seconds < MIN_CROSSFADE_S { 0.0 } else { seconds }
+    s.p.clips[i].cross_out = length
+    s.p.clips[j].cross_in = length
+    if length > 0.0 {
+        s.p.clips[i].fade_out = 0.0
+        s.p.clips[j].fade_in = 0.0
+        fit_crossfades(s.samples, mut s.p)
+        if s.p.clips[j].cross_in == 0.0 {
+            s.p = before
+            return .NoSound
+        }
+    }
+    if finish(mut s, move before) { .Done } else { .Locked }
+}

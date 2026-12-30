@@ -260,12 +260,15 @@ priv fn check_device(d: Device, samples: Vec<Sample>) fails { LoadError } {
     for id in d.samples { check(id == 0 || sample_index(samples, id).is_some(), "a device uses a missing sample")? }
 }
 
+// `known` says that the catalog has this kind.
+priv fn check_kind(d: Device, known: bool, reason: str) fails { LoadError } {
+    if d.plugin is .Some(x) { check(d.kind == PLUGIN && valid_plugin(x), "invalid plugin")? } else { check(known, reason)? }
+}
+
 priv fn check_effects(chain: Vec<Device>, samples: Vec<Sample>) fails { LoadError } {
     check(chain.len() <= MAX_EFFECTS, "too many effects on a track")?
     for d in chain {
-        if d.plugin is .Some(x) {
-            check(d.kind == PLUGIN && valid_plugin(x), "invalid plugin")?
-        } else { check(catalog.is_effect(d.kind), "unknown effect")? }
+        check_kind(d, catalog.is_effect(d.kind), "unknown effect")?
         check_device(d, samples)?
     }
 }

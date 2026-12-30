@@ -95,7 +95,10 @@ try {
   await page.keyboard.press('Space')
   await frame()
   const download = page.waitForEvent('download')
-  await click(1350, 20)
+  await click(1230, 20)
+  await button('Export').waitFor({ state: 'attached' })
+  const start = await button('Export').boundingBox()
+  await click(start.x + start.width / 2, start.y + start.height / 2)
   const mix = await download
   assert.equal(mix.suggestedFilename(), 'Bloodline mix.wav')
   const wav = await readFile(await mix.path())
