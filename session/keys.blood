@@ -5,17 +5,22 @@ namespace session
 /// before its effects, otherwise after them. Its volume, mute and solo never count. False for a kind without a key, an
 /// unknown track, or a track that already gets sound or a key from here, which would go round in a circle.
 pub fn Session.set_device_key(mut s: Session, id: u32, track: u32, before: bool) -> bool {
-    let takes = if s.device(id) is .Some(d) { catalog.takes_key(d.kind) } else { false }
-    if !takes || (track != 0 && track_index(s.p, track).is_none()) { return false }
+    if !can_listen(s, id) || (track != 0 && track_index(s.p, track).is_none()) { return false }
     edit_device(mut s, id) { mut d => d.key = track; d.key_before = before && track != 0 }
+}
+
+// Whether a device of this kind can follow another track. For a plugin that takes a second input, which only the host knows.
+priv fn kind_listens(kind: u32) -> bool { kind == PLUGIN || catalog.takes_key(kind) }
+
+priv fn can_listen(s: Session, id: u32) -> bool {
+    s.device(id) is .Some(d) && kind_listens(d.kind) && find_effect(s.p, id).is_some()
 }
 
 /// The tracks, groups and returns that an effect can follow.
 pub fn Session.key_choices(s: Session, id: u32) -> Vec<u32> {
     let choices: Vec<u32> = []
-    let takes = if s.device(id) is .Some(d) { catalog.takes_key(d.kind) } else { false }
     let .Some((owner, _)) = find_effect(s.p, id) else { return choices }
-    if !takes { return choices }
+    if !can_listen(s, id) { return choices }
     let after = if owner == 0 { [] } else { fed_by(s.p, owner) }
     for t in s.p.tracks { if !has(after, t.id) { choices.push(t.id) } }
     choices
@@ -96,6 +101,7 @@ priv fn prune_keys(mut p: Project) {
     for d in mut p.main_effects { d.motions.retain { x => goes_on(x, ids) } }
     for t in mut p.tracks { for d in mut t.effects { prune_key(mut d, ids) } }
     for d in mut p.main_effects { prune_key(mut d, ids) }
+    each_original(mut p) { mut x => if x.key != 0 && !has(ids, x.key) { x.key = 0; x.key_before = false } }
 }
 
 priv fn prune_key(mut d: Device, ids: [u32]) {

@@ -144,12 +144,19 @@ pub fn Session.render_input(s: Session, part: Part, mut out: [f64]) -> u64 {
         // Whatever sounds after the tail of the part would only make the render longer.
         let until = std.f64.min(end + seconds_to_beats(KEY_TAIL_S, s.p.bpm), MAX_BEATS)
         made.clips.append_move(pieces(keys, ids, 0.0, until))
-        // A group at level 0 keeps them out of the render.
-        made.tracks.push(Track { gain: 0.0, ..plain_track(FIRST_RENDER, GROUP, []) })
-        for x in keys.tracks { made.tracks.push(Track { group: if x.group == 0 && x.kind != RETURN { FIRST_RENDER } else { x.group }, ..x.clone() }) }
-        for x in mut made.tracks { if x.kind == RETURN { x.gain = 0.0; x.lanes.retain { l => l.target != 0 } } }
+        add_unheard(mut made, FIRST_RENDER, keys.tracks)
     }
     write_plan(made, s.samples, s.lists, s.stretches, renders, 1.0, true, Take {}, false, mut out)
+}
+
+// Adds tracks that are only there to be followed: a new group at level 0 keeps them out of the render.
+priv fn add_unheard(mut made: Project, id: u32, tracks: Vec<Track>) {
+    made.tracks.push(Track { gain: 0.0, ..plain_track(id, GROUP, []) })
+    for x in tracks {
+        let t = x.clone()
+        if t.kind == RETURN { t.gain = 0.0; t.motions = []; t.lanes.retain { l => l.target != 0 } } else if t.group == 0 { t.group = id }
+        made.tracks.push(move t)
+    }
 }
 
 // Automation of volume, pan and sends is not among them. It stays live.
@@ -308,35 +315,46 @@ priv fn thaw_changed(mut p: Project, before: Project) {
 pub fn Session.followed(s: Session, track: u32) -> Vec<u32> { followed(s.p, track) }
 
 priv fn followed(p: Project, track: u32) -> Vec<u32> {
-    let found: Vec<u32> = [track]
+    // The level of the track itself, which may move with others, is not in its render.
+    if track_index(p, track) is .Some(i) { trail_of(p, track, device_keys(track_devices(p.tracks[i]))) } else { [] }
+}
+
+// The tracks that the devices in use follow.
+priv fn device_keys(chain: Vec<Device>) -> Vec<u32> {
+    let keys = [d.key for d in chain if d.on && d.key != 0]
+    for d in chain { if d.on { add_followed(mut keys, d.motions) } }
+    keys
+}
+
+// These tracks and all whose sound or key gets there, without `own`.
+priv fn trail_of(p: Project, own: u32, keys: Vec<u32>) -> Vec<u32> {
+    let found: Vec<u32> = []
+    let more = keys.clone()
     let next: u64 = 0
-    while next < found.len() {
-        let .Some(i) = track_index(p, found[next]) else { break }
-        let keys = [d.key for d in p.tracks[i].effects if d.on && d.key != 0]
-        for d in track_devices(p.tracks[i]) { if d.on { add_followed(mut keys, d.motions) } }
-        if next > 0 {
-            // The level of what is followed may move with others. That of the track itself is not in its render.
-            add_followed(mut keys, p.tracks[i].motions)
-            for x in p.tracks[i].sends { add_followed(mut keys, x.motions) }
-        }
+    while next < more.len() {
+        let key = more[next]
         next += 1
-        for key in keys {
-            if has(found, key) { continue }
-            found.push(key)
-            for id in sources(p, key) { if !has(found, id) { found.push(id) } }
-        }
+        if key == own || has(found, key) { continue }
+        found.push(key)
+        for id in sources(p, key) { more.push(id) }
+        let .Some(i) = track_index(p, key) else { continue }
+        let t: view Track = p.tracks[i]
+        more.append_move(device_keys(track_devices(t)))
+        // The level of what is followed may move with others.
+        add_followed(mut more, t.motions)
+        for x in t.sends { add_followed(mut more, x.motions) }
     }
-    found.drop_front(1)
     found
 }
 
 // The tracks that a track follows, as they sound in the keys and in the order of the song. The level of a track counts only on
 // its way into a group or return among them.
-priv fn key_song(p: Project, track: u32) -> Project {
+priv fn key_song(p: Project, track: u32) -> Project { song_of(p, followed(p, track)) }
+
+priv fn song_of(p: Project, ids: Vec<u32>) -> Project {
     let made = empty_project()
     made.bpm = p.bpm.clone()
     made.beats_per_bar = p.beats_per_bar.clone()
-    let ids = followed(p, track)
     if ids.is_empty() { return made }
     let song = p.clone()
     for t in mut song.tracks { t.solo = false }
