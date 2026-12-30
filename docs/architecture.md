@@ -20,7 +20,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `stretch/` | Blood package, builds `stretch.wasm` | tempo and hits of a recording, time and pitch |
 | `fx/`, `glitch/`, `dyneq/`, `amp/`, `multiband/`, `vocoder/` | pure Blood packages | effects, including beat-based processing, dynamic EQ, guitar and bass amps, multiband compression and a vocoder |
 | `multisample/` | pure Blood package | reads SF2 and SFZ instruments into zones, and says which zones a key plays |
-| `synth/`, `organ/`, `strings/` | pure Blood packages | instruments, including drawbar organ, electric piano and plucked or struck strings |
+| `synth/`, `organ/`, `strings/` | pure Blood packages | instruments, including drawbar organ, electric piano, plucked or struck strings, and winds and brass |
 | `remix/` | pure Blood package | a new order for the slices of a loop |
 | `midi/` | pure Blood package | reading and writing MIDI files |
 | `catalog/` | pure Blood package | the kinds of devices with their settings, ranges and sample slots |
@@ -132,7 +132,8 @@ number, and so do the beginning and end of a take.
 It is never saved. With `whole = 0`, the clip, note, lane, point and cell counts are zero, and none of the tables after the sends follow.
 Such a plan can reuse the newest accepted material, including material waiting for the current crossfade to end,
 only when its number, tempo, ordered track ids, kinds and outputs, ordered device ids, kinds and owners, and ordered send ids and endpoints match. Send gains, device settings and device
-samples may differ.
+samples may differ, except a setting that decides how late a device is (`catalog.sets_delay`): the device is then made anew, which needs
+the whole plan. Nothing moves such a setting, so it has no control range.
 
 `speed` is how many seconds of the named sample one second of the song plays. `offset_s` counts in that sample; `dur_s` and
 the fades count in the song. A fade below 0 has the length of its absolute value and
@@ -297,14 +298,20 @@ without new project fields or a new plan version.
 | 20 | Duck to the beat | Every, depth, hold, recover, shape |
 | 21 | Vocoder | Bands, attack, release, shift, sibilance, built-in synth, root, chord, hold, mix, output |
 | 24 | Space | Decay, size, pre-delay, shimmer and its pitch, freeze, tail and its length, damping of highs, mix, damping of lows, low cut, early sound, density, movement, unit of the pre-delay, duck, add while frozen |
+| 25 | Pitch and harmony | Voice 1, level 1, voice 2, level 2, in key, steps 1 and 2, key, scale, keep natural, double, smooth, fine tuning, pan and delay of both, mix |
 | 26 | Shifter | Ring on, shift, fine, ring frequency and wave, direction, width, feedback, delay, mix, what moves it, amount, LFO rate, time and rhythm |
 | 32 | Drum bus | Character, drive, crunch, hit, boom, boom note, boom decay, damp, squeeze, mix, output |
 | 33 | Grain cloud | Length, density, in time, position, position spread, pitch, pitch spread, scale, reverse, pan spread, feedback, freeze, timing spread, mix |
 | 34 | Distortion | Bands, kind and drive of the first band, tone before and after, high cut, gate, match level, output, mix, level and on of the first band, low cut, feedback, feedback pitch. Then a border, kind, drive, level and on for the second and the third band |
+| 27 | Resonators | Kind, chord, root, spread, decay, brightness, struck at, mix, then six resonators of note, fine tuning, level and pan |
+| 30 | Step effect | Steps, length, swing, depth, attack, hold, release, moves, range, mix, cutoff, resonance, echo gap, repeats, then 32 levels, 32 moves and 32 ties |
+| 37 | Freeze and blur | Freeze, fade, blur, smear, tones to keep, strongest tones, gate, shift, stretch, window, mix |
 | 106 | Organ | Nine drawbars, percussion, click, drive, rotor depth, speed, spin time, level |
 | 107 | Electric piano | Hardness, pickup, tremolo depth, tremolo rate, level |
 | 108 | Strings | Model, hardness, sharpness, pluck position, brightness, ring, release, pickup position, material, body, level |
 | 109 | Granular | Position, speed, loop, loop start, loop end, reverse, length, grains, edge, position, pitch, time, level and pan spreads, root, tune, attack, decay, sustain, release, cutoff, level, seed |
+| 113 | Voices | Vowel, deep to high, singers, natural to robotic, breath, brightness, vibrato, attack, release, level, detune, timing, timbre, width, vibrato rate and delay, drift, start, one voice, glide, decay, sustain, velocity, velocity and wheel to vowel, vowel slide, steps, number of steps, eight vowels |
+| 115 | Winds and brass | Model, breath, tension, bore, brightness, breath noise, vibrato, vibrato delay, voices, level, attack, release, slur, velocity, wheel, vibrato speed, width |
 
 Room uses the shared controls in `catalog/room.blood`. Responses 0 to 2 are generated.
 Response 3 uses the single sample slot. With no usable recording the signal passes through.
@@ -317,8 +324,26 @@ The old response continues until the new one is ready. Switching takes 20 ms. If
 arrives during the fade, the most recent one waits for the exact frame when that fade ends.
 Dry and wet levels change without rebuilding the response. Only these two can be automated or move by themselves. No preparation runs inside `bl_render`.
 
+Freeze and blur (37) works on windows of 1,024 to 8,192 frames, with the transform of `convolve/`. It is always 10,240 frames
+late, whatever the window, because only a whole plan lines the tracks up. The work for a window is spread over the time until
+the next one, in steps of 32 frames. A held moment fades after a stop, as a vowel of the vocoder does, and the next start
+catches a new one as soon as there is sound.
+
+`synth/winds.blood` blows a delay line with a jet, a reed or lips, at twice the rate below 64 kHz. The delay of its filters is taken from
+the length of the tube, and each voice then compares its phase with the wanted pitch and trims what is left, by 2% at most. With one
+voice, a key that is struck while another is held slides the tube and keeps the breath. Pressure adds breath, and so does the modulation
+wheel when its setting says so.
+
 `synth/voicing.blood` holds what Synth, FM, Wavetable and Sampler share: the keys of one voice that slides, the copies of a note,
 the LFOs and the pitch envelope. All copies of a note are one voice for `shed`, which lets them go together.
+
+`synth/voices.blood` is the choir (113). A singer is a pulse of the vocal cords with rounded corners, a shelf and breath, through
+five trapezoidal resonances, four singers at once in SIMD. The first three formants are the averages of Peterson and Barney
+(1952) for men, women and children; settings in between go in octaves. They and the pitch are worked out every eight frames, and
+the lowest formant never lies below the note. Chance depends on the key and the singer only, so a song sounds the same live,
+exported and frozen. The steps of the vowel begin with each note and count in the tempo of the song. All singers of a note are
+one voice for `shed`. The setting for the wheel takes as much from its vibrato as it moves the vowel.
+The unit `vowel` shows 0 to 4 as A, E, I, O and U.
 
 The catalogue supplies defaults, ranges and four factory presets for each keyboard. The synth maps the
 compact saved indices to the controls of the shared keyboard model. Strings (108) needs no sample slot
@@ -676,7 +701,7 @@ where `frame` is `currentFrame` plus the wait, or −1 for a request that failed
 A key is taken before the fader, so a muted track, or one silenced by a solo, still controls the effect and keeps running.
 Delay compensation brings the key in time with the sound it controls. If the key comes later, the track holds its own
 sound back. A device before a plugin on the same track follows its own sound (a vocoder does nothing), because the page renders that track alone.
-The ducker and the grain cloud take the beat of the sound that reaches them, also when that is late.
+The ducker, the grain cloud and the step effect take the beat of the sound that reaches them, also when that is late.
 What chance decides about a grain comes from the place in the song where it starts. A cloud that is frozen before there was any
 sound records four seconds first, live and in an export. A stop silences a frozen cloud and keeps the moment it caught.
 A vowel held by the vocoder fades after a stop and is gone at the next start.
@@ -707,8 +732,8 @@ Other tracks that play the notes of that track come as `{ type: 'layers', track,
 key, softest and loudest strength from 1 to 127, and the semitones to add. The worklet starts them in the same block, and `web/layers.js` remembers
 what each held key started. The page itself plays layers on hardware synths, and all layers of a hardware synth.
 The worklet forwards `{ type: 'live', track, pitch, velocity, on }` and `{ type: 'wheels', track, bend, modulation, pressure }`
-in arrival order. MIDI pitch bend uses all 14 bits, with 8192 for centre. CC1 sets modulation. Pressure is that of the whole
-keyboard, or of the hardest key where a keyboard sends one for each (`web/note-input.js`). The most recent
+in arrival order. MIDI pitch bend uses all 14 bits, with 8192 for centre. CC1 sets modulation.
+CC2, a breath controller, counts as pressure. Pressure is that of the whole keyboard, or of the hardest key where a keyboard sends one for each (`web/note-input.js`). The most recent
 keyboard to move each wheel owns it. Disconnecting that keyboard resets its controls. Losing focus or changing
 tracks resets them all.
 
@@ -717,7 +742,8 @@ pitch offset per instrument. A move takes 10 ms on the eight-frame control clock
 either way. Modulation adds a 5 Hz sine vibrato up to half a semitone deep. Existing phases, envelopes and
 sample positions continue. What pressure does is a setting of the synth, the FM synth and the wavetable synth
 (`catalog.pressure_setting`): vibrato half as deep as that of the wheel, a filter up to two octaves further open (the brightness of the FM synth), a level up to
-6 dB higher, or nothing. The other instruments take it as vibrato, and drums ignore it. Without pressure every sample is as it was. Written attacks follow a second pair of
+6 dB higher, or nothing. The winds take it as more breath.
+The other instruments take it as vibrato, and drums ignore it. Without pressure every sample is as it was. Written attacks follow a second pair of
 wheels, which the lanes with `what = 3` move in the same way. When the hand and the song hold one pitched key,
 the latest attack sets the origin until either holder lets go. The remaining holder then controls that voice.
 Drum hits keep their origin for their lifetime. The hand's wheels are transient and do not enter the plan.
@@ -1110,7 +1136,7 @@ app_cell_loop(h, samples: [u32], seconds: f64) -> bool    makes the cells, a sam
 app_cell_ids(h, mut out: [u32]) -> u32           the cells just made, to launch
 app_cell_done(h) -> bool                         it is over or was taken back
 app_touch(h, on: bool)                           larger targets in the launcher, for fingers
-app_pointer(h, kind: u32, x: f32, y: f32) -> u32 the pointer used now (0 mouse, 1 finger, 2 pen) and where; returns what a finger that sets off there does: 0 takes hold, 1 scrolls, 2 takes hold sideways and scrolls up and down, 4 presses at once
+app_pointer(h, kind: u32, x: f32, y: f32) -> u32 the pointer used now (0 mouse, 1 finger, 2 pen, 3 a finger that was just lifted, after which the buttons for fingers show) and where; returns what a finger or pen that sets off there does: 0 takes hold, as a pen does nearly everywhere, 1 scrolls, 2 takes hold sideways and scrolls up and down, 4 presses at once
 app_held(h) -> u32                               the keys that the buttons for fingers hold down: 1 Ctrl or Cmd, 2 Shift, 4 Alt
 app_cursor(h) -> u32                             the mouse cursor for where the pointer is or what it drags
 app_sampled_open(h, kind, name: [u8], file: [u8], frames) -> bool  sounds of an SF2 file without its recordings (0) or of SFZ texts as JSON (1)
@@ -2427,7 +2453,7 @@ converted when idle.
 One finger moves what is made to be moved and scrolls everywhere else. `web/blood-ui/touch.js` turns touch events into presses, scrolls,
 zooms and menus. It knows nothing of the page, so its rules are tested as a table. `host.js` asks `app_pointer` what lies under a finger that
 sets off, sends presses as those of the mouse and scrolls as wheel events, and adds the keys of `app_held` to each press. A pen always
-presses, and touches just after it count as the palm. `app/fingers.blood` has the zones, the buttons in place of keys and the widths of a narrow window:
+presses, holds down piano keys as a finger does, and touches just after it count as the palm. `app/fingers.blood` has the zones, the buttons in place of keys and the widths of a narrow window:
 under `WIDE_W` the files fold and the headers narrow, and under `REDUCED_W` only the view for listening is left. Use `Model.timeline_x`,
 `heads_w` and `status_h` for places in the window, not the constants of the wide one.
 
