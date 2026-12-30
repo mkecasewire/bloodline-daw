@@ -176,3 +176,22 @@ test "the metronome and a count-in are as late as the song, without allocating" 
     let _ = render_without_heap(mut e, 4)
     assert std.perf.heap_allocs() == before
 }
+
+test "a stand-in for a group or the main track is as late as what it stands in for, also after a loop" {
+    // Row 1 goes through a limiter into the group in row 0. An impulse at frame 100 stands in for the group, then for the main track.
+    for row in [0.0f64, 2.0] {
+        let words = plan([1.0, 2.0], [clip(row, 1.0, 0.0, 0.0, 200.0)])
+        words[24] = 1.0
+        words[31] = 0.0
+        words[4] = 1.0
+        words[6] = 104.0 / 8000.0
+        let e = open()
+        add_impulse(mut e)
+        assert e.set_plan(with_devices(words, [(9.0, 1.0, catalog.LIMITER), (10.0, 2.0, catalog.LIMITER)])) == PLAN_OK
+        assert e.play(0.0)
+        let (l, _) = render(mut e, 500, 50)
+        let due = 100 + 2 * limiter_delay()
+        assert e.latency() == 2 * limiter_delay()
+        for i in 0..l.len() { assert (l[i] != 0.0) == (i >= due && (i - due) % 104 == 0) }
+    }
+}

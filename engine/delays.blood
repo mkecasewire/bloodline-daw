@@ -84,6 +84,7 @@ priv fn prepare_delays(mut m: Mix, old: Mix, units: [Unit]) {
     }
     let main_delay = chain_latency(m.main, m.slots, units)
     m.latency = ready[0] + main_delay
+    for i in 0..ready.len() { m.buses[i].wait = ready[i] }
     if !m.main.same { m.main_hold = main_delay }
     let clicks = std.num.min(m.latency, MAX_DELAY)
     m.click_delay = clicks

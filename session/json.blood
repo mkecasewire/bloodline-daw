@@ -189,9 +189,9 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
             check(d.plugin.is_none(), "unknown instrument")?
             check_device(d, samples)?
         }
-        check_effects(t.effects, samples, t.kind == TRACK)?
+        check_effects(t.effects, samples)?
     }
-    check_effects(p.main_effects, samples, false)?
+    check_effects(p.main_effects, samples)?
     check(plugin_text(p) <= MAX_PLUGIN_TEXT, "the plugins have too many settings")?
     for c in p.clips {
         let .Some(kind) = kind_of(p, c.track) else { fail LoadError { reason: "a clip is on a missing track" } }
