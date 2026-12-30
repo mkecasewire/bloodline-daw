@@ -131,7 +131,6 @@ priv fn filled(kind: u32, name: str, first: [f64], more: [(u32, f64)]) -> Preset
 }
 
 priv const SYNTH_NEW: u32 = 10
-priv const FM_NEW: u32 = 5
 
 /// Sounds with unison, one voice and movement. The first list reads as in `PRESETS`.
 priv fn new_synth_preset(index: u32) -> Preset {
@@ -203,28 +202,31 @@ pub fn preset_count(kind: u32) -> u32 {
         MULTIBAND => MULTIBAND_PRESET_COUNT
         VOCODER => VOCODER_SOUNDS.len().to_u32()
         FILTER => FILTER_SOUNDS.len().to_u32()
+        RESONATORS => RESONATORS_SOUNDS.len().to_u32()
         SPACE => SPACE_SOUNDS.len().to_u32()
         PITCHER => PITCHER_SOUNDS.len().to_u32()
         SHIFTER => SHIFTER_SOUNDS.len().to_u32()
-        RESONATORS => RESONATORS_SOUNDS.len().to_u32()
         TREMOLO => TREMOLO_SOUNDS.len().to_u32()
         ROTARY => ROTARY_SOUNDS.len().to_u32()
         DRUM_BUS => DRUM_BUS_SOUNDS.len().to_u32()
         GRAINS => GRAINS_SOUNDS.len().to_u32()
         DISTORTION => DISTORTION_SOUNDS.len().to_u32()
+        VOWEL => VOWEL_SOUNDS.len().to_u32()
         CLIPPER => CLIPPER_SOUNDS.len().to_u32()
         WORN => WORN_SOUNDS.len().to_u32()
         STEP_FX => STEP_SOUNDS.len().to_u32()
         WARMTH => WARMTH_SOUNDS.len().to_u32()
         SPECTRAL => SPECTRAL_SOUNDS.len().to_u32()
         SYNTH => PRESETS.len().to_u32() + SYNTH_NEW
-        FM => FM_PRESETS.len().to_u32() + FM_NEW
+        FM => FM_EARLIER + FM_MORE
         WAVETABLE => WT_PRESET_COUNT + WT_MORE
         ORGAN | PIANO => keys_count(kind)
         STRINGS => STRINGS_PRESETS.len().to_u32()
         GRANULAR => GRANULAR_PRESETS.len().to_u32()
         CHOIR => VOICES_SOUNDS
         WINDS => WINDS_PRESETS.len().to_u32()
+        ACID => ACID_PRESETS.len().to_u32()
+        DRUM_SYNTH => SYNTH_KITS.len().to_u32()
         _ => 0
     }
 }
@@ -236,6 +238,7 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
     if kind == STEP_FX { return .Some(step_sound(index)) }
     if kind == WAVETABLE { return if index < WT_PRESET_COUNT { wavetable_preset(index) } else { .Some(wavetable_more(index - WT_PRESET_COUNT)) } }
     if kind == CHOIR { return .Some(voices_preset(index)) }
+    if kind == DRUM_SYNTH { return .Some(drum_synth_preset(index)) }
     let i = index.to_u64()
     if kind == AMP {
         let p = AMP_SOUNDS[i]
@@ -289,6 +292,10 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
         let p = DISTORTION_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
+    if kind == VOWEL {
+        let p = VOWEL_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
     if kind == CLIPPER {
         let p = CLIPPER_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
@@ -306,6 +313,7 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     if kind == FM {
+        if index >= FM_EARLIER { return .Some(more_fm_preset(index - FM_EARLIER)) }
         if i >= FM_PRESETS.len() { return .Some(new_fm_preset(index - FM_PRESETS.len().to_u32())) }
         return .Some(filled(FM, FM_PRESETS[i].name, FM_PRESETS[i].values, []))
     }
@@ -321,6 +329,7 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
         let p = WINDS_PRESETS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
+    if kind == ACID { return .Some(filled(ACID, ACID_PRESETS[i].name, ACID_PRESETS[i].values, [])) }
     if i >= PRESETS.len() { return .Some(new_synth_preset(index - PRESETS.len().to_u32())) }
     .Some(filled(SYNTH, PRESETS[i].name, PRESETS[i].values, []))
 }

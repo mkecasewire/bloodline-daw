@@ -1,5 +1,6 @@
 // Turns MIDI devices and the computer keyboard into note and control events on the audio clock.
 // Makes no sound itself. See createNoteInput() for the interface.
+import { createMpe } from './mpe.js'
 import { outputTimestamp } from './output-time.js'
 
 const MIN_OCTAVE = -1
@@ -220,7 +221,9 @@ function sameDevices(a, b) {
  *
  * Options:
  * - `context`: an `AudioContext` (or `() => AudioContext`) used to timestamp events on the audio clock.
- * - `onNote({ type, pitch, velocity, time, channel, source, deviceId })`: called on note-on (`'on'`) and note-off (`'off'`).
+ * - `onNote({ type, pitch, velocity, time, channel, source, deviceId, finger? })`: called on note-on (`'on'`) and note-off (`'off'`).
+ *   A keyboard with a channel for each finger says where the `finger` is, `{ bend, brightness, pressure }` as in mpe.js.
+ * - `onFinger({ pitch, finger, time, channel, deviceId })`: called when the finger on a key that is down moves.
  * - `onControl({ type, value, time, channel, source, deviceId, down? })`: called for `'sustain'`, `'pitchBend'`,
  *   `'modulation'` and `'pressure'`. Pressure of single keys counts as that of the hardest pressed one.
  * - `onRelease(deviceId)`: called when an input is disconnected or all its keys and controls are released together.
@@ -229,7 +232,7 @@ function sameDevices(a, b) {
  * - `taken(deviceId, data)`: whether a note-on is for something else, such as a pad that launches a clip.
  * - `onKeyboard({ enabled, octave, velocity })`: called when computer keyboard settings change.
  */
-export function createNoteInput({ context, onNote, onControl, onRelease, onDevices, onProblem, onKeyboard, taken = () => false } = {}) {
+export function createNoteInput({ context, onNote, onFinger, onControl, onRelease, onDevices, onProblem, onKeyboard, taken = () => false } = {}) {
   const win = typeof globalThis.window !== 'undefined' ? globalThis.window : null
   const doc = typeof globalThis.document !== 'undefined' ? globalThis.document : null
 
@@ -244,6 +247,8 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
   const attachedPorts = new Map()
   // Active note and sustain state per MIDI device and channel: deviceId -> Map<channel, { sustainDown, pressed, sustained }>.
   const midiState = new Map()
+
+  const mpe = createMpe()
 
   // Computer keyboard state: disabled until switched on.
   let keyboardOn = false
@@ -294,6 +299,7 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
       state.sustainDown = false
     }
     midiState.delete(deviceId)
+    mpe.forget(deviceId)
     for (const { pitch, channel } of noteOffs) {
       emitNote({ type: 'off', pitch, velocity: 0, time, channel, source: 'midi', deviceId })
     }
@@ -328,14 +334,30 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
     emitControl({ type: 'pressure', value, time, channel, source: 'midi', deviceId })
   }
 
+  // Whether a message only moves the finger of its channel.
+  function moveFinger(deviceId, channel, data, time) {
+    const kind = data[0] & 0xf0
+    if (kind !== 0xe0 && kind !== 0xd0 && !(kind === 0xb0 && data[1] === 74)) return false
+    // Remember the device, even if the finger moved before its first note. Once the key is up, the pedal holds the note as it is.
+    for (const pitch of channelState(deviceId, channel).pressed) onFinger?.({ pitch, finger: mpe.finger(deviceId, channel), time, channel, deviceId })
+    return true
+  }
+
   function handleMidiMessage(deviceId, event) {
     if (closed) return
     if (selectedId !== null && selectedId !== deviceId) return
     const parsed = parseMidiMessage(event?.data)
-    if (!parsed) return
-    if (parsed.kind === 'noteOn' && taken(deviceId, event.data)) return
+    const pad = parsed?.kind === 'noteOn' && taken(deviceId, event.data)
+    if (pad) return
     const time = audioTime(midiEventMs(event))
-    const { channel } = parsed
+    if (mpe.hear(deviceId, event?.data)) {
+      // What these channels did to all notes until now was meant for one.
+      for (const type of ['pitchBend', 'pressure']) emitControl({ type, value: 0, time, channel: 0, source: 'midi', deviceId })
+    }
+    const channel = event?.data?.[0] & 0x0f
+    const master = mpe.master(deviceId, channel)
+    if (master !== undefined && moveFinger(deviceId, channel, event.data, time)) return
+    if (!parsed) return
 
     switch (parsed.kind) {
       case 'noteOn': {
@@ -347,14 +369,17 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
           if (closed) return
         }
         channelState(deviceId, channel).pressed.add(parsed.pitch)
-        emitNote({ type: 'on', pitch: parsed.pitch, velocity: parsed.velocity, time, channel, source: 'midi', deviceId })
+        emitNote({
+          type: 'on', pitch: parsed.pitch, velocity: parsed.velocity, time, channel, source: 'midi', deviceId,
+          ...(master !== undefined && { finger: mpe.finger(deviceId, channel) }),
+        })
         break
       }
       case 'noteOff': {
         const state = midiState.get(deviceId)?.get(channel)
         if (!state || !state.pressed.delete(parsed.pitch)) return
         if (state.keyPressures.delete(parsed.pitch)) pressHardest(state, time, channel, deviceId)
-        if (state.sustainDown) {
+        if (state.sustainDown || midiState.get(deviceId)?.get(master)?.sustainDown) {
           state.sustained.add(parsed.pitch)
         } else {
           emitNote({ type: 'off', pitch: parsed.pitch, velocity: parsed.velocity, time, channel, source: 'midi', deviceId })
@@ -373,6 +398,15 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
         for (const pitch of toRelease) {
           emitNote({ type: 'off', pitch, velocity: 0, time, channel, source: 'midi', deviceId })
         }
+        // The pedal for all fingers holds the notes of each.
+        for (const member of parsed.down ? [] : mpe.members(deviceId, channel)) {
+          const its = midiState.get(deviceId)?.get(member)
+          if (!its || its.sustainDown) continue
+          for (const pitch of [...its.sustained]) {
+            its.sustained.delete(pitch)
+            emitNote({ type: 'off', pitch, velocity: 0, time, channel: member, source: 'midi', deviceId })
+          }
+        }
         break
       }
       case 'pitchBend':
@@ -380,7 +414,10 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
       case 'pressure':
         // Remember the device even if the wheel moved before the first note.
         channelState(deviceId, channel)
-        emitControl({ type: parsed.kind, value: parsed.value, time, channel, source: 'midi', deviceId })
+        emitControl({
+          type: parsed.kind, value: parsed.kind === 'pitchBend' ? mpe.wheel(deviceId, channel, parsed.value) : parsed.value,
+          time, channel, source: 'midi', deviceId,
+        })
         break
       case 'keyPressure': {
         const state = channelState(deviceId, channel)
@@ -634,6 +671,13 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
 
     /** The chosen MIDI input id, or `null` when listening to all inputs. */
     selectedInput: () => selectedId,
+
+    /** Whether keyboards send each finger on a channel of its own: `auto`, `on` or `off`; see mpe.js. */
+    setFingers(mode) {
+      if (closed) return
+      releaseAllMidi(audioTime())
+      mpe.setMode(mode)
+    },
 
     /** Switches the computer keyboard on or off. Switching off releases any held keyboard notes. */
     setKeyboardEnabled(on) {

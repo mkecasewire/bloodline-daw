@@ -1,0 +1,153 @@
+/// Which notes: lets some notes through and can hold them. Keys pressed on one frame count as pressed together, whatever
+/// their order, so a chord comes out the same from a hand, a clip and a cell. A note that had to make way does not come
+/// back when the other one ends.
+namespace notefx
+
+/// Keys pressed within this many beats belong to one chord, 50 ms at 120 beats per minute.
+priv const CHORD_SPREAD: f64 = 0.1
+
+/// How a voice of `Pass` came in and what ends it.
+@derive(Copy, Eq)
+enum Place {
+    /// It passed. With hold on it can outlive its key.
+    Through
+    /// It passed, but a newer chord has begun, so it ends with its key.
+    Older
+    /// Its key is up, and it is held.
+    Held
+    /// It did not pass and plays softly.
+    Aside
+}
+
+/// Ends the notes that only `Pass` still holds, for example when the song stops. Keys that are down go on.
+pub fn Effect.let_go(mut e: Effect) {
+    if e.kind != .Pass { return }
+    for v in mut e.voices { if v.used && v.place == .Held { v.place = .Older; v.end = e.clock } }
+}
+
+// Finds anew when hold ends for what it holds, because the song may have jumped or the setting changed.
+fn Effect.time_held(mut e: Effect) {
+    if e.kind != .Pass || !(e.voices.any { v => v.used && v.place == .Held }) { return }
+    let end = e.hold_end(e.clock)
+    for v in mut e.voices { if v.used && v.place == .Held { v.end = end } }
+}
+
+// The first time on the clock from `from` on at which hold is off.
+priv fn Effect.hold_end(e: Effect, from: f64) -> f64 {
+    let .Some(i) = e.course(catalog.PASS_HOLD) else { return if e.value(catalog.PASS_HOLD) == 0.0 { from } else { std.f64.INFINITY } }
+    if e.value_of(i, from) == 0.0 { return from }
+    let xs = e.courses[i].points.view_of()
+    for k in 0..xs.len() {
+        // Below a half it counts as off.
+        if xs[k].0 - e.origin <= from + NEAR || xs[k].1 >= 0.5 { continue }
+        let beat = if k == 0 || xs[k].0 == xs[k - 1].0 { xs[k].0 } else {
+            xs[k - 1].0 + (xs[k].0 - xs[k - 1].0) * std.f64.clamp((xs[k - 1].1 - 0.5) / (xs[k - 1].1 - xs[k].1), 0.0, 1.0)
+        }
+        return std.f64.max(from, beat - e.origin)
+    }
+    std.f64.INFINITY
+}
+
+// Takes the keys that change on the frame of `input[first]`. Returns the place after them.
+fn Effect.pass_keys(mut e: Effect, input: [Event], first: u64) -> u64 {
+    let frame = input[first].frame
+    let next = first
+    // `keys` collects those that go down together.
+    while next < input.len && input[next].frame == frame {
+        let x = input[next]
+        next += 1
+        if e.keys.contains(x.pitch) { e.pass_chord(frame) }
+        if x.on {
+            e.keys.push(x.pitch)
+            e.strength[x.pitch.to_u64()] = x.velocity
+        } else { e.pass_release(x.pitch, frame) }
+    }
+    e.pass_chord(frame)
+    next
+}
+
+priv fn Effect.pass_release(mut e: Effect, pitch: u32, frame: u64) {
+    e.down[pitch.to_u64()] = false
+    let end = e.hold_end(e.clock + frame.to_f64() * e.speed)
+    for i in 0..VOICES {
+        let v = e.voices[i]
+        if !v.used || v.key != pitch || v.place == .Held { continue }
+        if v.place == .Through && end > e.clock + frame.to_f64() * e.speed {
+            e.voices[i].place = .Held
+            e.voices[i].end = end
+        } else { e.stop_voice(i, frame) }
+    }
+}
+
+// Decides about the collected keys, from the lowest up.
+priv fn Effect.pass_chord(mut e: Effect, frame: u64) {
+    if e.keys.is_empty() { return }
+    let start = e.clock + frame.to_f64() * e.speed
+    e.refresh(start)
+    // A key that starts again without having ended.
+    for i in 0..e.keys.len() { if e.voices.any({ v => v.used && v.key == e.keys[i] && v.place != .Held }) { e.pass_release(e.keys[i], frame) } }
+    let every = e.value(catalog.PASS_EVERY).to_u64()
+    let passing = [false; 128]
+    let any = false
+    // The highest and the lowest one that pass so far.
+    let high: u64 = 0
+    let low: u64 = 127
+    for p in 0..KEYS {
+        if !e.keys.contains(p.to_u32()) { continue }
+        let (key, velocity) = (p.to_f64(), e.strength[p])
+        if key < e.value(catalog.PASS_LOW) || key > e.value(catalog.PASS_HIGH) { continue }
+        if velocity < e.value(catalog.PASS_SOFTEST) || velocity > e.value(catalog.PASS_LOUDEST) { continue }
+        e.count += 1
+        if (e.count - 1) % every != 0 { continue }
+        passing[p] = true
+        high = p
+        if !any { low = p }
+        any = true
+    }
+    if any { e.begin_chord(start, frame) }
+    let only = e.value(catalog.PASS_ONLY)
+    let most = e.value(catalog.PASS_MOST).to_u64()
+    let sounding: u64 = 0
+    // Whether the one note that may sound is a new one.
+    let wins = any
+    for i in 0..VOICES {
+        let v = e.voices[i]
+        if !v.used || v.place == .Aside { continue }
+        let p = v.pitch.to_u64()
+        if (only == 1.0 && p > high) || (only == 2.0 && p < low) { wins = false }
+        // A held note that is played again starts again.
+        if passing[p] { e.stop_voice(i, frame) } else { sounding += 1 }
+    }
+    if only > 0.0 && wins {
+        for i in 0..VOICES { if e.voices[i].used && e.voices[i].place != .Aside { e.stop_voice(i, frame) } }
+    }
+    for p in 0..KEYS {
+        if !e.keys.contains(p.to_u32()) { continue }
+        let v = Voice { key: p.to_u32(), pitch: p.to_u32(), velocity: e.strength[p], start }
+        if passing[p] {
+            e.down[p] = true
+            if if only > 0.0 { wins && p == (if only == 2.0 { low } else { high }) } else { most == 0 || sounding < most } {
+                sounding += 1
+                e.add(v, frame)
+                continue
+            }
+        }
+        // Do not strike a note that sounds already.
+        let soft = v.velocity * e.value(catalog.PASS_OTHERS) / 100.0
+        if soft >= SOFTEST && e.sharing[p] == 0 { e.add(Voice { velocity: soft, place: .Aside, ..v }, frame) }
+    }
+    e.keys.clear()
+}
+
+// Ends what hold keeps until now, if these keys are a new chord.
+priv fn Effect.begin_chord(mut e: Effect, start: f64, frame: u64) {
+    let hold = e.value(catalog.PASS_HOLD)
+    if hold == 1.0 {
+        if start <= e.chord + CHORD_SPREAD + NEAR { return }
+        e.chord = start
+    } else if hold == 2.0 && e.down.any({ d => d }) { return }
+    for i in 0..VOICES {
+        if !e.voices[i].used { continue }
+        if e.voices[i].place == .Held { e.stop_voice(i, frame) } else if hold == 1.0 && e.voices[i].place == .Through { e.voices[i].place = .Older }
+    }
+}

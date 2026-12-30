@@ -20,6 +20,8 @@ public:
 	/** Asks it to end and makes it end after three seconds. Returns at once. */
 	void stop ();
 	std::atomic<bool> opened {false};
+	/** The number of the request that opens it. */
+	std::string request;
 
 private:
 	struct Item { Pipe::Type type; Bytes data; };

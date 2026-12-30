@@ -72,6 +72,8 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
       if (message.event === 'gone') drop(message.plugin, 'The plugin crashed.')
       return onEvent(message)
     }
+    // It opened after all, but nobody waits for it any more.
+    if (message.plugin && !waiting.has(message.re)) return void ask(`close ${message.plugin}`).catch(() => {})
     settle(message.re, ({ resolve, reject }) => ('error' in message ? reject(new Error(message.error)) : resolve(message)))
   }
   socket.onerror = null
@@ -163,8 +165,18 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     async scan() {
       await ask('scan')
     },
-    /** Opens a plugin of the list. The answer's `plugin` is its number in every other call. */
-    open: (id, sampleRate) => ask(`open ${id} ${sampleRate}`),
+    /** Opens a plugin of the list. The answer's `plugin` is its number in every other call. An aborted `signal` gives it up. */
+    open(id, sampleRate, signal) {
+      const answer = ask(`open ${id} ${sampleRate}`)
+      const re = last
+      signal?.addEventListener('abort', () => {
+        if (!waiting.has(re)) return
+        settle(re, ({ reject }) => reject(new Error('The plugin was closed.')))
+        // An earlier companion does not know this, and closes it once it is open.
+        ask(`cancel ${re}`).catch(() => {})
+      })
+      return answer
+    },
     async show(plugin) {
       await ask(`show ${plugin}`, plugin)
     },
