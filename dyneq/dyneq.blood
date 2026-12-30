@@ -1,0 +1,2 @@
+/// An equaliser whose bands move with the sound.
+namespace dyneq
