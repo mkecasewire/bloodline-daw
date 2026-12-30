@@ -112,14 +112,13 @@ priv fn fill_grid(mut g: Grid, song: session.Session) {
 }
 
 priv fn Model.show_playing(mut m: Model) {
-    let bar = m.song.project().beats_per_bar
     let all = m.song.project().tracks.view_of()
     let cols = m.launch.grid.tracks.len()
     for col in 0..cols {
         let id = m.launch.grid.tracks[col].id
         let p = m.playing(id)
         let next = p.seq != 0.0
-        let target = if next { session.position_text(p.beat, bar) } else { "" }
+        let target = if next { session.position_text(p.beat, m.bars()) } else { "" }
         m.launch.grid.tracks[col].state = if next { .Next } else if p.now == 0.0 { .Song } else if p.now < 0.0 { .Stopped } else { .Live }
         m.launch.grid.tracks[col].target = target.clone()
         m.launch.grid.tracks[col].progress = p.progress
@@ -227,7 +226,7 @@ pub fn Model.launcher_act(mut m: Model, act: LauncherAct) {
         .Details => if m.clip_at(m.cursor_place()).is_some() { m.menu = .CellDetails }
         .Bars { bars } => if m.cursor_place() is .Some(p) && m.song.cell(p.row, p.track) is .Some(c) && c.clip is .Some(x) {
             let offset = x.offset
-            let _ = m.song.set_cell_window(p.row, p.track, offset, (bars * m.song.project().beats_per_bar).to_f64())
+            let _ = m.song.set_cell_window(p.row, p.track, offset, (bars * m.bars().at(0.0)).to_f64())
         }
         .NewNotes => if m.cursor_place() is .Some(p) { m.ask_fill(.Notes, p) }
         .ToSong => {
@@ -392,7 +391,7 @@ priv fn Model.new_cell_notes(mut m: Model, to: Place) {
     let name = t.name.clone()
     let silent = t.instrument.is_none()
     m.song.begin()
-    let bar = m.song.project().beats_per_bar.to_f64()
+    let bar = m.bars().at(0.0).to_f64()
     if (silent && m.song.set_instrument(to.track, catalog.SYNTH).is_none()) || m.song.set_cell_notes(to.row, to.track, name, bar, []).is_none() {
         m.song.cancel()
         m.notice = "The project is full."
@@ -447,7 +446,7 @@ priv fn Model.carry_cell(mut m: Model, now: Option<Touch>) -> bool {
     let last = now ?? from
     let at = Touch { x: last.x + FILES_W, y: last.y + BAR_H, ..last }
     m.drag = .Some(Drag {
-        grab: .Cell { row: p.row, track: p.track }, x: from.x + FILES_W, y: from.y + BAR_H, beat: 0.0, row: 0, left: m.left, zoom: m.zoom, bpm: m.bpm()
+        grab: .Cell { row: p.row, track: p.track }, x: from.x + FILES_W, y: from.y + BAR_H, beat: 0.0, row: 0, left: m.left, zoom: m.zoom, bpm: m.bpm().to_owned()
         copy: true, shift: false, moved: true, at, entered: false
         clips: m.song.project().clips.clone(), picked: m.picked.clone(), heights: m.heights.clone(), end: m.end()
     })
@@ -605,7 +604,7 @@ priv fn Model.clips_to_launcher(mut m: Model) {
     }
     if made == 0 {
         m.song.cancel()
-        if m.notice.is_empty() { m.notice = NO_CELL }
+        if m.notice.is_empty() { m.notice = if m.bpm().is_steady() && m.bars().is_steady() { NO_CELL } else { ONE_TEMPO } }
         return
     }
     m.song.commit()
@@ -615,27 +614,6 @@ priv fn Model.clips_to_launcher(mut m: Model) {
 /// Whether a cell uses a recording.
 pub fn in_cells(m: Model, sample: u32) -> bool {
     m.song.project().cells.view_of().any({ c => c.clip is .Some(x) && x.sample == sample })
-}
-
-/// Sets the tempo, and says so if a cell would become too short for it.
-pub fn Model.change_bpm(mut m: Model, bpm: f64) -> bool {
-    if m.song.set_bpm(bpm) { return true }
-    if m.taking() || !bpm.is_finite() { return false }
-    let least = std.f64.INFINITY
-    let name: str = ""
-    for c in m.song.project().cells {
-        if c.clip is .Some(x) && x.tempo == 0.0 && x.dur < least {
-            least = x.dur
-            name = x.name.clone()
-        }
-    }
-    if !least.is_finite() || least * bpm / 60.0 >= session.MIN_CELL_BEATS {
-        m.notice = "A clip that follows the tempo cannot play that fast or slow."
-        return false
-    }
-    let slowest = std.f64.ceil(session.MIN_CELL_BEATS * 60.0 / least * 100.0) / 100.0
-    m.notice = "The tempo cannot go below ${tempo_text(slowest)}: the cell “$name” would be shorter than a sixteenth of a beat."
-    false
 }
 
 // Drawing
@@ -792,7 +770,7 @@ pub fn draw_cell_details(mut v: ui.View<Msg>, m: Model) {
                 if notes {
                     group(mut v, "bars") { mut v =>
                         for bars in [1u32, 2, 4, 8] {
-                            let on = x.dur == (bars * m.song.project().beats_per_bar).to_f64()
+                            let on = x.dur == (bars * m.bars().at(0.0)).to_f64()
                             let text = if bars == 1 { "1 bar" } else { "$bars bars" }
                             button(mut v, text, text, if on { .On } else { .Plain }, 58.0, 22.0, true, Msg.Launcher { act: .Bars { bars } })
                         }

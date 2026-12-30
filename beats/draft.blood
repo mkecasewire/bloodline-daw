@@ -1,0 +1,324 @@
+/// Beats that a person corrects: they move, come and go, and the bars are counted again.
+namespace beats
+
+/// Fewest and most beats in a bar that a person can choose.
+pub const LEAST_BAR: u32 = 2
+pub const MOST_BAR: u32 = 7
+/// Two beats are never closer than this, in seconds.
+pub const CLOSEST_S: f64 = 0.06
+/// Beats this close are the same one, heard twice.
+priv const SAME_S: f64 = 0.03
+
+/// One beat.
+@derive(Copy, Eq, Show)
+pub struct Mark {
+    pub time: f64
+    /// A person put it here, so it stays.
+    pub set: bool = false
+    /// A new stretch starts here, after a pause.
+    pub begins: bool = false
+    /// From here on bars have this many beats, and one begins here. 0 goes on as before.
+    pub bar: u32 = 0
+    /// A person chose the bar.
+    pub chosen: bool = false
+}
+
+/// All beats of a recording, in order. The first one always begins a stretch.
+@derive(Eq)
+pub struct Draft { pub marks: Vec<Mark>, pub usual: u32 = 4 }
+
+/// The beats as they were found.
+pub fn Draft.of(b: Beats) -> Draft {
+    let d = Draft { marks: [Mark { time: t } for t in b.times], usual: std.num.clamp(b.beats_per_bar, LEAST_BAR, MOST_BAR) }
+    for s in b.stretches {
+        d.marks[s.from].begins = true
+        let next: Option<u32> = .None
+        for i in s.from..s.from + s.count {
+            let p = b.place[i]
+            if p == 0 && next != Option.Some(0u32) { d.marks[i].bar = d.usual }
+            if p == 0 || next.is_some() { next = .Some((p + 1) % d.usual) }
+        }
+    }
+    d
+}
+
+/// The place of each beat in its bar and the beats in that bar. Beats before the first bar of a stretch count back from it.
+pub fn Draft.places(d: Draft) -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    let bar = d.usual
+    let place: u32 = 0
+    for i in 0..d.marks.len() {
+        let x = d.marks[i]
+        if x.begins && x.bar == 0 {
+            // Up to the first bar of the stretch.
+            let to = i + 1
+            while to < d.marks.len() && d.marks[to].bar == 0 && !d.marks[to].begins { to += 1 }
+            let known = to < d.marks.len() && d.marks[to].bar != 0 && !d.marks[to].begins
+            if known { bar = d.marks[to].bar }
+            place = if known { ((bar.to_u64() - (to - i) % bar.to_u64()) % bar.to_u64()).to_u32() } else { 0 }
+        }
+        if x.bar != 0 { bar = x.bar; place = 0 }
+        out.push((place % bar, bar))
+        place = (place + 1) % bar
+    }
+    out
+}
+
+/// The beats for `straighten` and the average. `beats_per_bar` is the longest bar.
+pub fn Draft.beats(d: Draft) -> Beats {
+    let b = Beats { times: [x.time for x in d.marks], place: [], beats_per_bar: 1, stretches: [] }
+    for (place, bar) in d.places() {
+        b.place.push(place)
+        b.beats_per_bar = std.num.max(b.beats_per_bar, bar)
+    }
+    for i in 0..d.marks.len() {
+        if d.marks[i].begins || i == 0 { b.stretches.push(Stretch { from: i, count: 0, confidence: 1.0 }) }
+        b.stretches[b.stretches.len() - 1].count += 1
+    }
+    b
+}
+
+/// The bar lengths in use, each once, in the order in which they come.
+pub fn Draft.bars(d: Draft) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for (_, bar) in d.places() { if !out.contains(bar) { out.push(bar) } }
+    out
+}
+
+/// The beat next to a time. None without beats.
+pub fn Draft.nearest(d: Draft, time: f64) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..d.marks.len() {
+        if best is .Some(k) && (d.marks[k].time - time).abs() <= (d.marks[i].time - time).abs() { continue }
+        best = .Some(i)
+    }
+    best
+}
+
+/// Puts a beat in another place, between its neighbours and in a recording of `dur` seconds, and says that it is right.
+pub fn Draft.move_to(mut d: Draft, beat: u64, time: f64, dur: f64) -> bool {
+    if beat >= d.marks.len() || !time.is_finite() { return false }
+    let low = if beat > 0 { d.marks[beat - 1].time + CLOSEST_S } else { 0.0 }
+    let high = if beat + 1 < d.marks.len() { d.marks[beat + 1].time - CLOSEST_S } else { dur }
+    if high < low { return false }
+    d.marks[beat].time = std.f64.clamp(time, low, high)
+    d.marks[beat].set = true
+    true
+}
+
+/// Adds a beat that a person sets. It belongs to the stretch beside it. Returns its place in the list, or none if another
+/// beat is too close or it is outside the recording.
+pub fn Draft.add(mut d: Draft, time: f64, dur: f64) -> Option<u64> {
+    if !(time >= 0.0 && time <= dur) { return .None }
+    let at: u64 = 0
+    while at < d.marks.len() && d.marks[at].time < time { at += 1 }
+    if at > 0 && time - d.marks[at - 1].time < CLOSEST_S { return .None }
+    if at < d.marks.len() && d.marks[at].time - time < CLOSEST_S { return .None }
+    let x = Mark { time, set: true }
+    if at == 0 {
+        x.begins = true
+        if !d.marks.is_empty() { d.marks[0].begins = false }
+    } else if at < d.marks.len() && d.marks[at].begins && d.marks[at].time - time < time - d.marks[at - 1].time {
+        x.begins = true
+        d.marks[at].begins = false
+    }
+    if d.marks.is_empty() { x.bar = d.usual }
+    d.marks.push(x)
+    let i = d.marks.len() - 1
+    while i > at { d.marks[i] = d.marks[i - 1]; i -= 1 }
+    d.marks[at] = x
+    .Some(at)
+}
+
+/// Takes a beat away. A bar or stretch that began with it begins with the next one.
+pub fn Draft.remove(mut d: Draft, beat: u64) -> bool {
+    if beat >= d.marks.len() { return false }
+    let old = d.marks[beat]
+    d.marks = [d.marks[i] for i in 0..d.marks.len() if i != beat]
+    if beat < d.marks.len() { hand_on(old, mut d.marks[beat]) }
+    true
+}
+
+// Gives what began with one beat to the one after it, unless something begins there anyway.
+priv fn hand_on(old: Mark, mut next: Mark) {
+    if next.begins { return }
+    next.begins = old.begins
+    if next.bar == 0 { next.bar = old.bar; next.chosen = old.chosen }
+}
+
+/// Every other beat, keeping those that begin the first bar of each stretch.
+pub fn Draft.half(mut d: Draft) {
+    let places = d.places()
+    let kept: Vec<Mark> = []
+    let lost: Option<Mark> = .None
+    let turn: u64 = 0
+    for i in 0..d.marks.len() {
+        let x = d.marks[i]
+        if x.begins || i == 0 {
+            lost = .None
+            turn = 0
+            for k in i..d.marks.len() {
+                if k > i && d.marks[k].begins { break }
+                if places[k].0 == 0 { turn = (k - i) % 2; break }
+            }
+            turn += i
+        }
+        if (i + turn) % 2 == 0 {
+            if lost is .Some(old) { hand_on(old, mut x) }
+            lost = .None
+            kept.push(x)
+        } else { lost = .Some(x) }
+    }
+    if !kept.is_empty() { kept[0].begins = true }
+    d.marks = kept
+}
+
+/// One more beat halfway between each two of a stretch. False if they would be too close.
+pub fn Draft.double(mut d: Draft) -> bool {
+    let out: Vec<Mark> = []
+    for i in 0..d.marks.len() {
+        if i > 0 && !d.marks[i].begins {
+            let gap = d.marks[i].time - d.marks[i - 1].time
+            if gap < 2.0 * CLOSEST_S { return false }
+            out.push(Mark { time: d.marks[i - 1].time + gap / 2.0 })
+        }
+        out.push(d.marks[i])
+    }
+    d.marks = out
+    true
+}
+
+/// Says that a bar begins with this beat. A count that was only found moves along with it; one that a person chose stays
+/// as it is up to here.
+pub fn Draft.start_bar(mut d: Draft, beat: u64) -> bool {
+    if beat >= d.marks.len() { return false }
+    let bar = d.places()[beat].1
+    let from = beat
+    while from > 0 && d.marks[from].bar == 0 && !d.marks[from].begins { from -= 1 }
+    if from != beat && d.marks[from].bar != 0 && !d.marks[from].chosen { d.marks[from].bar = 0 }
+    d.marks[beat].bar = bar
+    d.marks[beat].chosen = true
+    true
+}
+
+/// Gives bars this many beats, from the bar of this beat on up to the next one that a person chose. Without a beat, from
+/// the start.
+pub fn Draft.set_bar(mut d: Draft, beat: Option<u64>, bar: u32) -> bool {
+    if bar < LEAST_BAR || bar > MOST_BAR || d.marks.is_empty() { return false }
+    let places = d.places()
+    let from: u64 = 0
+    if beat is .Some(i) {
+        if i >= d.marks.len() { return false }
+        from = i
+        while from > 0 && places[from].0 != 0 && !d.marks[from].begins { from -= 1 }
+    }
+    // Before the first bar of a stretch, that bar is the one.
+    while from + 1 < d.marks.len() && places[from].0 != 0 { from += 1 }
+    d.marks[from].bar = bar
+    d.marks[from].chosen = true
+    for i in from + 1..d.marks.len() {
+        if d.marks[i].chosen { break }
+        if d.marks[i].bar != 0 { d.marks[i].bar = bar }
+    }
+    if beat.is_none() { d.usual = bar }
+    true
+}
+
+/// Seconds from beat to beat around one of them: the middle one of up to eight steps. 0 for a beat alone.
+pub fn Draft.step_near(d: Draft, beat: u64) -> f64 {
+    let steps: Vec<f64> = []
+    for i in std.num.max(beat.saturating_sub(4), 1)..std.num.min(beat + 5, d.marks.len()) {
+        if !d.marks[i].begins { steps.push(d.marks[i].time - d.marks[i - 1].time) }
+    }
+    for x in steps {
+        let shorter: u64 = 0
+        let up_to: u64 = 0
+        for y in steps {
+            if y < x { shorter += 1 }
+            if y <= x { up_to += 1 }
+        }
+        if shorter <= steps.len() / 2 && up_to > steps.len() / 2 { return x }
+    }
+    0.0
+}
+
+/// What a person has said, for `Follower.finish`: the beats they set, and how far apart beats are near `beat`.
+pub fn Draft.hints(d: Draft, beat: u64) -> Hints {
+    let h = Hints { step: d.step_near(beat) }
+    let last = -1.0
+    for i in 0..d.marks.len() {
+        // The one in hand comes first; others too close to the one before are left out.
+        if !d.marks[i].set || d.marks[i].time - last < 0.29 { continue }
+        if i < beat && beat < d.marks.len() && d.marks[beat].time - d.marks[i].time < 0.29 { continue }
+        last = d.marks[i].time
+        h.set.push(SetBeat { time: last })
+    }
+    h
+}
+
+/// Takes the beats around a set one from a new search. It goes from there to both sides, up to the next beat that a person
+/// has set or that both agree on. False, changing nothing, if the search does not know the beat.
+pub fn Draft.adapt(mut d: Draft, beat: u64, heard: [f64]) -> bool {
+    if beat >= d.marks.len() { return false }
+    let centre = d.marks[beat].time
+    let own: Option<u64> = .None
+    for k in 0..heard.len() { if (heard[k] - centre).abs() < SAME_S { own = .Some(k) } }
+    let .Some(own) = own else { return false }
+
+    // To the right: `right` is the first old beat that stays. A set beat takes the place of one heard close to it.
+    let after: Vec<f64> = []
+    let right = beat + 1
+    let k = own + 1
+    let last = centre
+    loop {
+        // Old beats that the search does not have go, up to one that is set or in both.
+        let next = if k < heard.len() { heard[k] } else { std.f64.INFINITY }
+        while right < d.marks.len() && !d.marks[right].set && d.marks[right].time < next - SAME_S { right += 1 }
+        if right < d.marks.len() && (d.marks[right].set && d.marks[right].time < next + (next - last) / 2.0 || d.marks[right].time <= next + SAME_S) { break }
+        if k >= heard.len() { break }
+        after.push(next)
+        last = next
+        k += 1
+    }
+    // To the left: `left` old beats stay.
+    let before: Vec<f64> = []
+    let left = beat
+    let j = own
+    last = centre
+    loop {
+        let next = if j > 0 { heard[j - 1] } else { std.f64.NEG_INFINITY }
+        while left > 0 && !d.marks[left - 1].set && d.marks[left - 1].time > next + SAME_S { left -= 1 }
+        if left > 0 && (d.marks[left - 1].set && d.marks[left - 1].time > next - (last - next) / 2.0 || d.marks[left - 1].time >= next - SAME_S) { break }
+        if j == 0 { break }
+        before.push(next)
+        last = next
+        j -= 1
+    }
+    before.reverse()
+
+    let out: Vec<Mark> = [d.marks[i] for i in 0..left]
+    for t in before { out.push(Mark { time: t }) }
+    out.push(d.marks[beat])
+    for t in after { out.push(Mark { time: t }) }
+    for i in right..d.marks.len() { out.push(d.marks[i]) }
+    // Bars and stretches that began with a beat that went begin with the one next to its place.
+    for i in left..right {
+        let old = d.marks[i]
+        if i == beat || (old.bar == 0 && !old.begins) { continue }
+        let near = left
+        for n in left..left + before.len() + 1 + after.len() {
+            if (out[n].time - old.time).abs() < (out[near].time - old.time).abs() { near = n }
+        }
+        hand_on(old, mut out[near])
+    }
+    // Beats that were found before the first one of a stretch belong to it.
+    let opens = false
+    for i in left..left + before.len() + 1 {
+        if out[i].begins { opens = true }
+        out[i].begins = false
+    }
+    out[left].begins = opens
+    out[0].begins = true
+    d.marks = out
+    true
+}

@@ -22,7 +22,7 @@ priv enum Kind { Audio, Following, Noted }
 // tempo is a beat.
 priv fn put_any(mut s: Session, kind: Kind, track: u32, from: f64, to: f64) -> u32 {
     if !(kind is .Noted) {
-        let bpm = s.project().bpm
+        let bpm = s.project().bpm.start()
         s.set_bpm(60.0)
         let id = put_clip(mut s, track, from, to)
         if kind is .Following { s.set_clip_tempo(id, 60.0) }
@@ -40,7 +40,7 @@ priv fn put_any(mut s: Session, kind: Kind, track: u32, from: f64, to: f64) -> u
 priv fn heard_notes(s: Session, track: u32) -> str {
     let w = read_words(s, 0.0)
     let tracks = w[8].to_u64()
-    let bpm = w[1]
+    let bpm = Tempo.steady(w[1])
     let counts = w.len() - 4 * w[16].to_u64() - tracks
     let row = track_index(s.project(), track) ?? 0
     let at = counts + tracks
@@ -225,7 +225,7 @@ test "damaged notes are refused, and older files have none" {
         assert load_reason(mut s, good.replace(from, to)) == why
         assert s.save() == good
     }
-    let old = saved_song().replace("\"version\":22", "\"version\":3").replace(",\"tempo\":0.0", "").replace("\"notes\":[],", "")
+    let old = saved_song().replace("\"version\":25", "\"version\":3").replace(",\"tempo\":0.0", "").replace("\"notes\":[],", "")
     assert !old.contains("tempo") && !old.contains("notes")
     s.load(std.bytes.of_str(old))?
     assert s.save() == saved_song()

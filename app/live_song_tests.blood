@@ -190,3 +190,12 @@ test "more scenes than fit keep those with clips" {
     assert s.project().rows.len() == session.MAX_ROWS && s.project().cells.len() == session.MAX_ROWS && s.project().rows[1].name == "Scene 4"
     assert says(report.left_out, "Scenes after the first 64 with clips: 16.")
 }
+
+test "an import names a folder for each place that holds missing files" {
+    let paths = ["D:/Samples/Drums/a.wav", "C:/Users/me/Music/Song/b.wav", "D:/Samples/Drums/Kit/c.wav", "D:/Samples/Vox/d.wav", "E:/e.wav"]
+    let files: Vec<ableton.File> = [ableton.File { path: p.clone(), size: 0, seconds: 1.0 } for p in paths]
+    let x = LiveImport { name: "Song", set: ableton.Set { files }, found: [false for _ in paths] }
+    assert x.folders() == [("D:\\Samples", 3), ("C:\\Users\\me\\Music\\Song", 1), ("E:", 1)]
+    x.found[3] = true
+    assert x.folders()[0] == ("D:\\Samples\\Drums", 2)
+}

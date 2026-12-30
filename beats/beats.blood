@@ -36,6 +36,8 @@ pub struct Hints {
     pub set: Vec<SetBeat> = []
     /// 3, 4 or 6 beats in a bar, or 0 to find out.
     pub beats_per_bar: u32 = 0
+    /// Seconds from beat to beat, or 0 to find out. Outside the range of `SLOWEST` to `FASTEST` it says nothing.
+    pub step: f64 = 0.0
 }
 
 /// A part of the recording that has a beat.
@@ -93,7 +95,7 @@ pub fn Follower.finish(f: Follower, hints: Hints) -> Option<Beats> {
     }
     let ear = f.ear.clone()
     close_ear(mut ear)
-    let found = follow(ear, hints.set, end)
+    let found = follow(ear, hints, end)
     let bars = find_bars(ear, found, hints)
     .Some(Beats {
         times: move found.times

@@ -1,0 +1,181 @@
+/// Tests for the Notes panel: opening, plain-text multiline editing, bar jumps, limits and undo separation.
+namespace app;
+
+priv fn notepad_open(mut r: Rig) {
+    r.m.menu = .Project
+    r.redraw()
+    let (x, y, w, h) = r.control("Notes")
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert r.m.notepad.open
+}
+
+priv fn notepad_apply(mut r: Rig, move msg: NotepadMsg) {
+    let cmds = on(mut r.m, Msg.Notepad { msg }, ui.Cmds.new())
+    let _ = cmds
+    r.redraw()
+}
+
+priv fn notepad_type(mut r: Rig, text: str) {
+    let end = r.m.notepad.field.value.len()
+    let change = ui.FieldChange {
+        operation: .Type
+        selection: ui.FieldSelection { anchor: end, caret: end }
+        text: text.clone()
+        time_ns: r.t
+        basis: .Some(r.m.notepad.field.rev)
+    }
+    notepad_apply(mut r, .Typed { change })
+}
+
+test "notes panel opens and closes from the project menu and command palette" {
+    let r = Rig.new()
+    assert !r.m.notepad.open
+
+    // Open via Project menu item "Notes".
+    notepad_open(mut r)
+    assert r.m.menu is .None
+
+    // Close via Escape.
+    r.key(0, 27.0)
+    assert !r.m.notepad.open
+
+    // Open via command palette ("Notes").
+    r.key(CTRL, 107.0)
+    assert r.m.menu is .Find
+    r.m.find.field.set("Notes")
+    r.m.look_up()
+    r.redraw()
+    r.key(0, 13.0)
+    assert r.m.notepad.open
+
+    // Close via the × button.
+    let (cx, cy, cw, ch) = r.control("×")
+    r.click(0, cx + cw / 2.0, cy + ch / 2.0)
+    assert !r.m.notepad.open
+}
+
+test "notes text survives save and load and older version 15 loads empty" {
+    let r = Rig.new()
+    let sample = "Verse 1: café\nשלום עולם\nDrop at bar 8 🎵"
+    assert r.m.song.set_notepad(sample)
+    let saved = r.m.song.save()
+
+    let r2 = Rig.new()
+    r2.m.song.load(saved)?
+    reset_notepad(mut r2.m)
+    assert r2.m.song.notepad() == sample
+    assert r2.m.notepad.lines.len() == 3
+    assert r2.m.notepad.lines[0] == "Verse 1: café"
+    assert r2.m.notepad.lines[1] == "שלום עולם"
+    assert r2.m.notepad.lines[2] == "Drop at bar 8 🎵"
+
+    // Version 15 JSON without "notepad" opens cleanly with empty notepad.
+    let empty_r = Rig.new()
+    let old = empty_r.m.song.save().replace("\"version\":18", "\"version\":17")
+    let r3 = Rig.new()
+    r3.m.song.load(old)?
+    reset_notepad(mut r3.m)
+    assert r3.m.song.notepad() == ""
+    assert r3.m.notepad.lines.len() == 1
+    assert r3.m.notepad.lines[0] == ""
+}
+
+test "typing a space in focused notes field does not start playback" {
+    let r = Rig.new()
+    notepad_open(mut r)
+    assert !r.m.clock.playing
+
+    // Press Space while the Notes text field is focused.
+    r.key(0, 32.0)
+    assert !r.m.clock.playing
+}
+
+test "notes text undo and song undo stay separate" {
+    let r = Rig.new()
+    let before_bpm = r.m.bpm().start()
+    assert r.m.song.set_bpm(132.0)
+
+    notepad_open(mut r)
+    notepad_type(mut r, "chorus")
+    assert r.m.song.notepad() == "chorus"
+
+    // Ctrl+Z while the Notes field is focused undoes text, not BPM.
+    r.key(CTRL, 122.0)
+    assert r.m.song.notepad() == ""
+    assert r.m.bpm().start() == 132.0
+
+    // Type again, close Notes, and undo the song edit: BPM reverts, notepad text stays.
+    notepad_type(mut r, "keep me")
+    assert r.m.song.notepad() == "keep me"
+    notepad_apply(mut r, .Close)
+    let _ = on(mut r.m, Msg.Undo, ui.Cmds.new())
+    assert r.m.bpm().start() == before_bpm
+    assert r.m.song.notepad() == "keep me"
+}
+
+test "find_bar_refs parses valid bar mentions and ignores invalid ones" {
+    let refs = find_bar_refs("Intro bar 1, Bar 12, fix bass in BAR 16, barcode 99, bar 0, bar 999999999999999999")
+    assert refs.len() == 3
+    assert refs[0] == 1
+    assert refs[1] == 12
+    assert refs[2] == 16
+}
+
+test "jumping to a bar moves marker to exact beat and warns past song end" {
+    let r = Rig.new()
+    let bpb = r.m.song.project().beats_per_bar.at(0.0).to_f64()
+    notepad_open(mut r)
+    notepad_apply(mut r, .JumpBar { bar: 0 })
+    assert r.m.marker == 0.0
+    assert r.m.notice.contains("start at 1")
+
+    notepad_apply(mut r, .JumpBar { bar: 2 })
+    assert r.m.marker == bpb
+
+    // Bars of three from the second on.
+    assert r.m.song.set_signature(1, 3)
+    notepad_apply(mut r, .JumpBar { bar: 3 })
+    assert r.m.marker == bpb + 3.0
+    assert r.m.song.delete_signature(1)
+
+    // Jump beyond the current end of the song.
+    notepad_apply(mut r, .JumpBar { bar: 100 })
+    assert r.m.marker == 99.0 * bpb
+    assert r.m.notice.contains("beyond")
+}
+
+test "notes warn near the length limit and refuse edits past MAX_NOTEPAD" {
+    let r = Rig.new()
+    let near = std.text.repeat("a", session.MAX_NOTEPAD * 3 / 4)
+    assert r.m.song.set_notepad(near)
+    assert notepad_near_limit(r.m.song.notepad())
+
+    notepad_open(mut r)
+    assert notepad_footer_text(r.m).contains("nearing limit")
+
+    // Fill to MAX_NOTEPAD, then try to append one more character.
+    let full = std.text.repeat("b", session.MAX_NOTEPAD)
+    assert r.m.song.set_notepad(full)
+    sync_notepad(mut r.m)
+    notepad_type(mut r, "!")
+    assert r.m.song.notepad().len() == session.MAX_NOTEPAD
+    assert r.m.notepad.warning.contains("exceed")
+}
+
+test "enter splits lines and backspace at column zero joins them" {
+    let r = Rig.new()
+    notepad_apply(mut r, .Toggle)
+    notepad_type(mut r, "hello world")
+    r.m.notepad.field.select(5, 5)
+    notepad_apply(mut r, .Enter)
+    assert r.m.notepad.lines.len() == 2
+    assert r.m.notepad.lines[0] == "hello"
+    assert r.m.notepad.lines[1] == " world"
+    assert r.m.notepad.active == 1
+
+    r.m.notepad.field.select(0, 0)
+    notepad_apply(mut r, .Backspace)
+    assert r.m.notepad.lines.len() == 1
+    assert r.m.notepad.lines[0] == "hello world"
+    assert r.m.song.notepad() == "hello world"
+}

@@ -8,9 +8,10 @@ const ALIASES = ['', 'default', 'communications']
 
 /**
  * `context()` gives the AudioContext and `onChange({ state, chosen, names })` hears about the list: `chosen` is 0 for the
- * computer's own choice, otherwise a place in `names` counted from 1. `report(text)` tells the user about problems.
+ * computer's own choice, otherwise a place in `names` counted from 1. `report(text)` tells the user about problems, and `missing(text)` that the
+ * chosen device is not there, until it gets an empty text.
  */
-export function createOutput({ media, context, settings, onChange, report }) {
+export function createOutput({ media, context, settings, onChange, report, missing = report }) {
   let devices = []
   let warned = false
   const possible = () => !!media?.enumerateDevices && typeof context().setSinkId === 'function'
@@ -37,8 +38,9 @@ export function createOutput({ media, context, settings, onChange, report }) {
       at = -1
     }
     if (wanted && at < 0 && !warned) {
-      report(`${wanted.name} is not available, so the sound goes to this computer's default output.`)
+      missing(`${wanted.name} is not available, so the sound goes to this computer's default output. It goes back when the device returns.`)
     }
+    if (warned && !(wanted && at < 0)) missing('')
     warned = !!wanted && at < 0
     const names = devices.map((device) => device.label.replaceAll('\n', ' '))
     onChange({ state: hidden ? OUTPUTS.hidden : OUTPUTS.listed, chosen: at + 1, names })

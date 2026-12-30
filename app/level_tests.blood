@@ -4,7 +4,7 @@ namespace app;
 // The line of a clip as beats of the song and levels. At 120 bpm.
 priv fn dots(r: Rig, id: u32) -> str {
     let .Some(c) = r.m.song.clip(id) else { return "" }
-    std.text.join(["${short_number(c.beat_at(p.at - c.offset, 120.0), 2)}:${short_number(p.level, 2)}" for p in c.line], " ")
+    std.text.join(["${short_number(c.beat_at(p.at - c.offset, session.Tempo.steady(120.0)), 2)}:${short_number(p.level, 2)}" for p in c.line], " ")
 }
 
 // The y of a level on the first track.

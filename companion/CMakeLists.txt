@@ -46,7 +46,7 @@ target_compile_definitions(sdk PUBLIC $<IF:$<CONFIG:Debug>,DEVELOPMENT=1,RELEASE
   _WIN32_WINNT=0x0A00)
 target_link_libraries(sdk PUBLIC ole32 oleaut32 uuid shell32)
 
-add_executable(BloodlineCompanion WIN32 src/main.cpp src/server.cpp src/children.cpp src/plugin.cpp)
+add_executable(BloodlineCompanion WIN32 src/main.cpp src/server.cpp src/children.cpp src/plugin.cpp src/files.cpp)
 target_link_libraries(BloodlineCompanion PRIVATE sdk ws2_32 bcrypt gdi32 user32)
 if(MINGW)
   target_compile_options(sdk PRIVATE -w)
