@@ -25,6 +25,7 @@ priv const USE_OUTPUT: u32 = 42
 priv const KEEP_STORAGE: u32 = 43
 priv const USE_THEME: u32 = 88
 priv const USE_SIZE: u32 = 89
+priv const USE_MOTION: u32 = 91
 priv const USE_LANGUAGE: u32 = 231
 priv const FIND_COMPANION: u32 = 44
 priv const SHOW_CODE: u32 = 45
@@ -580,6 +581,10 @@ priv fn command(mut m: Model, move msg: Msg) {
         .UseSize { percent } => {
             m.menu = .Preferences { page: .Appearance }
             m.ask(USE_SIZE, percent.to_f64())
+        }
+        .UseMotion { motion } => {
+            m.menu = .Preferences { page: .Appearance }
+            m.ask(USE_MOTION, motion.to_f64())
         }
         .UseLanguage { lang } => {
             m.menu = .Preferences { page: .Appearance }

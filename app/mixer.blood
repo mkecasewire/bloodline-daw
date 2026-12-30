@@ -339,7 +339,7 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
                         2 => "Return"
                         _ => two_digits([x.id for x in p.tracks[0..ix + 1] if x.kind == session.TRACK].len())
                     }
-                    if narrow { write(mut v, t.name, 2.0, 5.0, w - 3.0, 14.0, TEXT, ui.Font.sized(9.5, if chosen { ui.FACE_BOLD } else { ui.FACE_SEMIBOLD })) }
+                    if narrow { write(mut v, if m.is_armed(id) { "R · ${t.name}" } else { t.name.clone() }, 2.0, 5.0, w - 3.0, 14.0, TEXT, ui.Font.sized(9.5, if chosen { ui.FACE_BOLD } else { ui.FACE_SEMIBOLD })) }
                     else {
                         title(mut v, t.name, "", w, chosen)
                         v.row("right", ui.Box { h: .Fill, pad: ui.Insets { left: (w - if t.kind == session.GROUP { 62.0 } else { 44.0 }).to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
@@ -532,7 +532,7 @@ priv fn draw_fader(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, first:
             let peak = std.f64.round(long * fader_at(held))
             if peak >= 2.0 { for x in [0.0f64, 8.0] { block(mut v, x, FADER_PAD + long - peak, 6.0, 2.0, rgb(if held > 1.0 { SIGNAL } else { METER_PEAK })) } }
             if over {
-                block(mut v, 0.0, 0.0, 14.0, FADER_PAD - 2.0, rgb(SIGNAL))
+                overload_mark(mut v)
                 let clear = invisible(mut v)
                 v.button_box("over", "Clear the overload mark", px(16.0), px(22.0), clear, Msg.ClearOver { id })
             }
@@ -572,7 +572,7 @@ priv fn peak_button(mut v: ui.View<Msg>, name: str, text: str, over: bool, w: f6
     v.stack("peak", ui.Box { w: px(w), h: px(h) }) { mut v =>
         let clear = button_style(mut v, .Bare, true, ui.Font.sized(0.0, 0))
         v.button_box("press", name, .Fill, .Fill, clear, Msg.Strips { msg: .ResetPeaks })
-        v.describe(0, "$text dB. Resets all peaks.")
+        v.describe(0, if over { "Too loud. $text dB. Resets all peaks." } else { "$text dB. Resets all peaks." })
         let ink = v.style(ui.Style { color: .Some(rgb(if over { RED } else { DIM_TEXT })), font: ui.Font.aligned(10.0, if over { ui.FACE_BOLD } else { 0 }, align), pad: ui.Insets.zero() })
         v.text_box("text", text, .Fill, .Fill, ink)
         v.decorative()

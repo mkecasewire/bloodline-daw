@@ -139,7 +139,9 @@ priv fn Model.show_playing(mut m: Model) {
         m.launch.grid.tracks[col].state = if next { .Next } else if p.now == 0.0 { .Song } else if p.now < 0.0 { .Stopped } else { .Live }
         m.launch.grid.tracks[col].target = target.clone()
         m.launch.grid.tracks[col].coming = if p.next < 0.0 { coming.clone() } else { "" }
-        m.launch.grid.tracks[col].progress = p.progress
+        // Leave one steady stroke under a playing cell, two under the one waiting.
+        let progress = if m.prefs.calm { 1.0 } else { p.progress }
+        m.launch.grid.tracks[col].progress = progress
         // Peaks come for every track of the project, groups and returns included.
         let at = 2 + 2 * (all.find_index({ t => t.id == id }) ?? 0)
         m.launch.grid.tracks[col].meter = if at + 1 < m.levels.len() {
@@ -158,7 +160,7 @@ priv fn Model.show_playing(mut m: Model) {
             let on = p.now == source
             m.launch.grid.cells[ix].state = if waits { .Next } else if !on { .Song } else if source < 0.0 { .Stopped } else { .Live }
             m.launch.grid.cells[ix].target = if waits { target.clone() } else { "" }
-            m.launch.grid.cells[ix].progress = p.progress
+            m.launch.grid.cells[ix].progress = progress
             m.launch.grid.cells[ix].coming = if p.next == source && source > 0.0 { coming.clone() } else { "" }
         }
     }

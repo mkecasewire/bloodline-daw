@@ -6,12 +6,12 @@ import { openSettings } from './settings.js'
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
-function computer({ dark = false, contrast = false } = {}) {
-  const queries = { dark: { matches: dark }, contrast: { matches: contrast } }
+function computer({ dark = false, contrast = false, reduced = false } = {}) {
+  const queries = { dark: { matches: dark }, contrast: { matches: contrast }, reduced: { matches: reduced } }
   for (const query of Object.values(queries)) {
     query.addEventListener = (_, listener) => { query.tell = (matches) => { query.matches = matches; listener() } }
   }
-  return { ...queries, media: (text) => (text.includes('contrast') ? queries.contrast : queries.dark) }
+  return { ...queries, media: (text) => (text.includes('motion') ? queries.reduced : text.includes('contrast') ? queries.contrast : queries.dark) }
 }
 
 function page(disk, queries = computer()) {
@@ -55,6 +55,24 @@ test('the computer\'s theme is followed while it changes, once that is chosen', 
   queries.contrast.tell(true)
   assert.deepEqual(appearance.now(), [3, 2, 100])
   assert.equal(told(), 3)
+})
+
+test('less motion follows the computer live until overridden, including after reload', () => {
+  const queries = computer({ reduced: true })
+  const store = disk()
+  const { root, appearance } = page(store, queries)
+  assert.deepEqual(appearance.motion(), [0, true])
+  assert.equal(root.dataset.motion, 'less')
+  assert.match(read('style.css'), /:root\[data-motion="less"\] #loading-wheel \{ animation: none/)
+  queries.reduced.tell(false)
+  assert.equal(root.dataset.motion, 'full')
+  appearance.useMotion(1)
+  assert.deepEqual(page(store).appearance.motion(), [1, true])
+  appearance.useMotion(2)
+  queries.reduced.tell(true)
+  assert.deepEqual(appearance.motion(), [2, false])
+  appearance.useMotion(0)
+  assert.deepEqual(appearance.motion(), [0, true])
 })
 
 test('damaged settings fall back to the standard look', () => {
@@ -127,7 +145,7 @@ function oklab(rgb) {
   return times([[0.2104542553, 0.793617785, -0.0040720468], [1.9779984951, -2.428592205, 0.4505937099], [0.0259040371, 0.7827717662, -0.808675766]], [l, m, s])
 }
 
-test('neighbouring track colours stay apart with common colour blindness', (t) => {
+test('all pairs of track colours stay apart with common colour blindness', (t) => {
   const palettes = [['theme.blood', 'TRACK_COLOURS'], ['themes.blood', 'DARK_TRACKS'], ['themes.blood', 'CONTRAST_TRACKS']]
   palettes.forEach(([file, name], theme) => {
     const colours = read('../app/' + file).match(new RegExp(`${name}: [^=]+= \\[([^\\]]+)\\]`))[1].match(/0x\w{6}/g).map((x) => x.slice(2))
@@ -136,14 +154,14 @@ test('neighbouring track colours stay apart with common colour blindness', (t) =
       const seen = colours.map((hex) => oklab(times(matrix, linear(hex)).map((x) => Math.min(1, Math.max(0, x)))))
       // Distance in OKLab, times 100. About 2 is the smallest difference people see.
       const apart = (a, b) => 100 * Math.hypot(...seen[a].map((x, i) => x - seen[b][i]))
-      const others = []
+      const pairs = []
       for (let i = 0; i < 12; i++) {
-        const next = (i + 1) % 12
-        assert(apart(i, next) >= 4, `${THEMES[theme]}, ${kind}: track colours ${i} and ${next} are ${apart(i, next).toFixed(1)} apart`)
-        for (let j = i + 2; j < 12; j++) if (i || j < 11) others.push([apart(i, j), i, j])
+        for (let j = i + 1; j < 12; j++) pairs.push([apart(i, j), i, j])
       }
-      const [closest, i, j] = others.sort((a, b) => a[0] - b[0])[0]
-      t.diagnostic(`${THEMES[theme]}, ${kind}: closest others are ${i} and ${j}, ${closest.toFixed(1)}`)
+      const [closest, i, j] = pairs.sort((a, b) => a[0] - b[0])[0]
+      const detail = `${THEMES[theme]}, ${kind}: closest track colours ${i} and ${j} are ${closest.toFixed(2)} apart`
+      assert(closest >= 4, detail)
+      t.diagnostic(detail)
     }
   })
 })

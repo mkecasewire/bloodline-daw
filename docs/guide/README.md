@@ -80,6 +80,14 @@ and the line at the bottom left says what it needs.
 If the window is too bright or too small, click the gear at the top right and open **Appearance**.
 It has **Light**, **Dark**, **High contrast** and **The same as this computer**, and sizes from 80% to 150%.
 
+**Auto motion** follows your computer’s setting. Choose **Less motion** to follow playback by pages,
+stop scrolling as soon as you lift your finger and keep the loading wheel and launcher lines still.
+Choose **Full motion** to allow scrolling and animation again.
+
+An underline marks **R** (armed), **M** (muted) and **S** (solo) when on. An exclamation mark above
+the meters means the level went too high. In the launcher, **Live** has one line and **Next** has two.
+A striped edge marks a missing recording.
+
 | I want to… | Read |
 | --- | --- |
 | See what the last updates added | [What is new](new.md) |
