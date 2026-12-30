@@ -27,7 +27,7 @@ priv fn seen(xs: [f32], hz: f64, rate: f64) -> (f64, f64) {
 }
 
 /// How many cents a sound close to `hz` is off, from the way its phase moves.
-priv fn cents_off(xs: [f32], hz: f64, rate: f64) -> f64 {
+priv fn cents_from(xs: [f32], hz: f64, rate: f64) -> f64 {
     let n = (0.2 * rate).to_u64()
     let hop = (0.05 * rate).to_u64()
     let (_, a) = seen(xs[0..n], hz, rate)
@@ -52,7 +52,7 @@ test "each resonator rings within 3 cents of its note over five octaves" {
                     let hz = hz_of(note + fine / 100.0)
                     let (level, _) = seen(l[0..(0.2 * rate).to_u64()], hz, rate)
                     assert level > 1.0e-5
-                    assert cents_off(l, hz, rate).abs() < 0.5
+                    assert cents_from(l, hz, rate).abs() < 0.5
                 }
             }
         }
@@ -68,7 +68,7 @@ test "the chord gives the resonators its notes" {
             assert catalog.resonator_note(57.0, chord, spread, i) == want[i]
             let d = ringer(RATE, i, [(catalog.RESON_CHORD, chord.to_f64()), (catalog.RESON_ROOT, 57.0), (catalog.RESON_SPREAD, spread.to_f64()), (catalog.RESON_BRIGHT, 0.0)])
             let (l, _) = both(mut d, impulse(14_400))
-            assert cents_off(l, hz_of(want[i]), 48_000.0).abs() < 1.0
+            assert cents_from(l, hz_of(want[i]), 48_000.0).abs() < 1.0
         }
     }
 }
@@ -100,7 +100,7 @@ test "the four kinds have the overtones that their shape gives them" {
         let hz = hz_of(48.0)
         for place in want[kind] {
             let (there, _) = seen(l[0..9600], place * hz, 48_000.0)
-            assert there > 2.0e-5 && cents_off(l, place * hz, 48_000.0).abs() < 1.0
+            assert there > 2.0e-5 && cents_from(l, place * hz, 48_000.0).abs() < 1.0
             let (beside, _) = seen(l[0..9600], (place - 0.3) * hz, 48_000.0)
             assert beside < 0.01 * there
         }

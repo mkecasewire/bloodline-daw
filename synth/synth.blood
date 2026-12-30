@@ -26,7 +26,7 @@ pub const CHOIR: u32 = catalog.CHOIR
 /// Flutes, reeds and brass made by calculation, one voice that slurs or up to eight.
 pub const WINDS: u32 = catalog.WINDS
 /// Every kind of instrument.
-pub const KINDS: [u32; 11] = catalog.INSTRUMENTS
+pub const KINDS: [u32; 12] = catalog.INSTRUMENTS
 
 /// The most frames one `Instrument.render` call may ask for.
 pub const MAX_BLOCK: u64 = 4096
