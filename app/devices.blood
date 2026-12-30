@@ -67,7 +67,7 @@ pub fn Model.editor_h(m: Model) -> f64 {
 
 priv fn band_height(m: Model) -> f64 { if m.h < LOW_H { 31.0 } else { CELL_H } }
 
-fn Model.dock_top(m: Model) -> f64 { m.h - STATUS_H - m.dock_h() }
+fn Model.dock_top(m: Model) -> f64 { m.h - m.status_h() - m.dock_h() }
 
 priv fn Model.chain_rows(m: Model) -> u64 {
     std.f64.floor((m.editor_h() - 1.0 - TABS_H - TITLE_H - CHAIN_FOOT_H) / DEVICE_H).to_u64()
@@ -353,8 +353,17 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.RESONATORS && index.to_u64() == catalog.RESON_KIND { [x.clone() for x in catalog.RESON_KINDS] }
         else if kind == catalog.RESONATORS && index.to_u64() == catalog.RESON_CHORD { [x.clone() for x in catalog.RESON_CHORDS] }
         else if kind == catalog.RESONATORS && index.to_u64() == catalog.RESON_SPREAD { [x.clone() for x in catalog.RESON_SPREADS] }
+        else if kind == catalog.TREMOLO && index == catalog.TRM_MODE { [x.clone() for x in catalog.TREMOLO_MODES] }
+        else if kind == catalog.TREMOLO && index == catalog.TRM_SYNC { [x.clone() for x in catalog.TREMOLO_SYNCS] }
+        else if kind == catalog.TREMOLO && index == catalog.TRM_DIVISION { [x.clone() for x in catalog.TRM_DIVISIONS] }
+        else if kind == catalog.TREMOLO && index == catalog.TRM_SHAPE { [x.clone() for x in catalog.TREMOLO_SHAPES] }
         else if kind == catalog.PHASER && index.to_u64() == catalog.PHASER_STAGES { ["4", "6", "8", "12"] }
         else if kind == catalog.STRINGS && index == 0 { ["String", "Struck bar", "Electric piano"] }
+        else if kind == catalog.FILTER && index.to_u64() == catalog.FLT_TYPE { [x.clone() for x in catalog.FLT_TYPES] }
+        else if kind == catalog.FILTER && index.to_u64() == catalog.FLT_SLOPE { [x.clone() for x in catalog.FLT_SLOPES] }
+        else if kind == catalog.FILTER && index.to_u64() == catalog.FLT_LFO_SHAPE { [x.clone() for x in catalog.FLT_SHAPES] }
+        else if kind == catalog.FILTER && index.to_u64() == catalog.FLT_LFO_SYNC { [x.clone() for x in catalog.FLT_SYNCS] }
+        else if kind == catalog.FILTER && index.to_u64() == catalog.FLT_LFO_DIV { [x.clone() for x in catalog.FLT_DIVS] }
         else { [] }
     let i = value.to_u64()
     if i < names.len() { names[i].clone() } else { short_number(value, 0) }

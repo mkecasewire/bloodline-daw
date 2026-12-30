@@ -12,6 +12,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .None => ()
         .Project | .Lane { .. } | .Track { .. } | .Cell | .AddEffect => draw_grouped(mut v, m)
         .Versions => draw_versions(mut v, m)
+        .Songs => draw_songs(mut v, m)
         .Part { id, x } => part_menu(mut v, m, id, x)
         .Ruler { x } => ruler_menu(mut v, m, x)
         .Signature => panel(mut v, m, signature_x(mut v, m), BAR_H, 150.0, 7.0 * ITEM_H) { mut v =>
@@ -101,7 +102,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Inputs => {
             let names = m.rec.names
             let h = std.num.max(1, names.len()).to_f64() * ITEM_H
-            panel(mut v, m, 10.0, m.h - STATUS_H - DETAIL_H + 51.0 - h, 300.0, h) { mut v =>
+            panel(mut v, m, 10.0, m.h - m.status_h() - DETAIL_H + 51.0 - h, 300.0, h) { mut v =>
                 if names.is_empty() { item(mut v, "none", "The browser's input", 300.0, true, Msg.OpenInput) }
                 for i in 0..names.len() { v.col_ix(i, ui.Box {}) { mut v =>
                     item(mut v, "input", names[i], 300.0, m.rec.device == i, Msg.ChooseInput { device: i })
@@ -136,11 +137,11 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Replace { demo } => {
             let text = if demo { "Replace this project with the demo song?" } else { "Start a new project?" }
             let yes = if demo { "Load demo song" } else { "New project" }
-            question(mut v, m, text, "Saved projects are kept in Earlier versions.", yes, Msg.ReplaceNow { demo })
+            question(mut v, m, text, "This project is not saved in this browser and will be lost.", yes, Msg.ReplaceNow { demo })
         }
-        .OpenFile => question(mut v, m, "Replace this project with the file?", "This project has changes that are not saved to a file.", "Open file", Msg.OpenFileNow)
+        .OpenFile => question(mut v, m, "Replace this project with the file?", "This project is not saved, neither in this browser nor to a file.", "Open file", Msg.OpenFileNow)
         .Templates => draw_templates(mut v, m)
-        .UseTemplate { which } => question(mut v, m, "Replace this project with the ${template_name(which)} template?", "Saved projects are kept in Earlier versions.", "Use template", Msg.Template { msg: .Make { which } })
+        .UseTemplate { which } => question(mut v, m, "Replace this project with the ${template_name(which)} template?", "This project is not saved in this browser and will be lost.", "Use template", Msg.Template { msg: .Make { which } })
     }
 }
 
@@ -310,7 +311,7 @@ priv fn apply_repeat(mut m: Model, how: session.Repeat) {
 pub fn track_menu_at(m: Model, id: u32) -> (f64, f64) {
     let row = m.song.project().tracks.find_index({ x => x.id == id }) ?? 0
     let under = if m.is_folded(id) { FOLD_H - 1.0 } else { 32.0 }
-    if m.mixer { (m.strip_x(row), TITLE_END) } else { (m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under) }
+    if m.mixer { (m.strip_x(row), TITLE_END) } else { (m.w - m.heads_w() + 32.0, LANES_Y + m.row_y(row) + under) }
 }
 
 /// The track colours to choose from, 66 pixels high.
