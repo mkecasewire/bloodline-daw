@@ -38,6 +38,8 @@ export const PANELS = [
   panel('tuner', 'Tuner'),
   panel('metronome', 'Metronome sound and level…'),
   panel('time changes', 'Tempo and time signature changes…'),
+  panel('songs', 'Songs…'),
+  panel('backup', 'Back up all songs…'),
   panel('live sets', 'Look through Ableton sets…'),
   panel('earlier versions', 'Earlier versions…'),
   panel('export', 'Export song or tracks as WAV…'),

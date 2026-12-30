@@ -75,7 +75,9 @@ async function visitor(browser, profile) {
       await page.goto(`${address}/blank`)
       return page.evaluate(async () => {
         const { openStore } = await import('/store.js')
-        const store = await openStore(() => {})
+        const { createFlacStorage } = await import('/flac-storage.js')
+        const { loadEngine } = await import('/audio.js')
+        const store = await openStore(() => {}, Date.now, undefined, { flac: createFlacStorage(loadEngine) })
         const sum = async (data) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map((byte) => byte.toString(16).padStart(2, '0')).join('')
         const all = []
         for (const { id, name } of await store.songs()) {
@@ -102,7 +104,9 @@ async function fill(user, count, seconds) {
   await user.page.goto(`${address}/blank`)
   await user.page.evaluate(async (count) => {
     const { openStore } = await import('/store.js')
-    const store = await openStore(() => {})
+    const { createFlacStorage } = await import('/flac-storage.js')
+    const { loadEngine } = await import('/audio.js')
+    const store = await openStore(() => {}, Date.now, undefined, { flac: createFlacStorage(loadEngine) })
     const [{ id }] = await store.songs()
     const { json, samples } = await store.wholeSong(id)
     if (!samples.size) throw Error('the import was not stored')

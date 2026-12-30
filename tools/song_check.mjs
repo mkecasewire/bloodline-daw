@@ -318,7 +318,9 @@ async function backUp() {
   const says = (text) => panel(`panel.querySelector('[data-status]').textContent.includes('${text}')`)
   const songs = () => page.run(`(async () => {
     const { openStore } = await import('./store.js')
-    const store = await openStore(() => {})
+    const { createFlacStorage } = await import('./flac-storage.js')
+    const { loadEngine } = await import('./audio.js')
+    const store = await openStore(() => {}, Date.now, undefined, { flac: createFlacStorage(loadEngine) })
     const found = []
     for (const { id } of await store.songs()) {
       const { json, samples, missing } = await store.wholeSong(id)
@@ -332,6 +334,7 @@ async function backUp() {
   // Nobody could press the buttons of a save dialog here.
   await page.run('delete window.showSaveFilePicker')
   await click('Project menu')
+  await click('Project')
   await click('Back up all songs…')
   const file = await download(() => button('Back up'), 'All.bloodbackup')
   await says(`Backed up ${before.length} of ${before.length} songs`)
@@ -530,6 +533,7 @@ async function sameSet() {
   assert(parts.includes('Verse.wav') && parts.includes('Bells.wav') && parts.length > 1e6, 'Expected a file for every track')
   await startOver()
   await page.drop(path, 700, 300)
+  await box('Top Loop menu')
   await stored('the set again', p => p.tracks.length === 30)
   const after = await exported('After set.wav', ['Whole mix', 'Whole song'])
   assert(before.length > 1e6 && before.equals(after), 'Expected the same sound after saving and opening')
