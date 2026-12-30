@@ -248,6 +248,8 @@ pub enum Msg {
     Tracks { msg: TracksMsg }
     /// For the note editor; see `on_roll`.
     Roll { msg: RollMsg }
+    /// For an automation lane; see `on_lane`.
+    Lane { id: u32, msg: LaneMsg }
     ToggleMixer
     /// Opens an effect of a track, or of the main track for 0, in the panel.
     OpenEffect { track: u32, id: u32 }
