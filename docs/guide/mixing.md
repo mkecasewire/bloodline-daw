@@ -226,6 +226,7 @@ In a narrow window some of the numbers are left out.
 | **Amp** | Play a guitar or bass through an amplifier and a speaker. |
 | **Multiband compressor** | Control the bass, middle and treble separately. |
 | **Duck to the beat** | Turn a track down on every beat. |
+| **Step effect** | Draw a pattern of steps that chops the sound, or moves its filter, side, pitch or echo. |
 | **Vocoder** | Make a synth speak with the voice from another track. |
 | **Worn tape and vinyl** | Make a clean sound old, like a tape, a record, a radio or an early sampler, and stop it like a record. |
 | **Filter** | Sweep, wobble or morph the tone with an LFO, envelope follower and drive. |
@@ -315,6 +316,23 @@ sounds, such as **Guitar into a pad**.
   to catch a word. If it is on from the start, the cloud catches the first four seconds that it hears.
 
 The same song always gives the same cloud, also in an export. Raise **Mix** to 100 on a return.
+
+## Draw a pattern with Step effect
+
+Put **Step effect** on a pad, a chord or a drum loop and choose a pattern under **Choose sound**. Then make it your own.
+
+- Drag across the upper lane to draw the level of the steps. **Steps** and **Length** set how many there are and how long each is.
+  The pattern keeps to the bars of the song, wherever you start.
+- **Attack**, **Hold** and **Release** follow each other within a step, in percent of its length. With all of it in **Hold** the steps
+  are hard, with a long **Attack** and **Release** they flow. **Depth** lets some of the sound through between them.
+- **Tied** joins a step to the one before, so that both are one long step. **Swing** delays every second one.
+- **Moves** chooses what the lower lane does: **Cutoff**, **Pan**, **Pitch** or **Echo**. Drag up or down from its middle.
+  **Range** says how far a full move goes. That is five octaves of cutoff, an octave of pitch, or all the way to one side.
+  Only steps above the middle go to the echo, which goes on after them. **Echo gap** is the time between two echoes in steps.
+- With the keyboard, **Left** and **Right** go from step to step and **Up** and **Down** change one, with **Shift** a little at a time.
+  Double-click a step to type its value, or right-click it to automate it.
+
+**Pitch** suits single notes and short chords best. When it goes up, the sound of a step begins up to 40 milliseconds late.
 
 ## Make a synth speak
 

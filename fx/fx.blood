@@ -71,8 +71,10 @@ pub const DISTORTION: u32 = catalog.DISTORTION
 pub const CLIPPER: u32 = catalog.CLIPPER
 /// Wow, noise and other faults of tape, records, radios and early samplers, and a slow stop.
 pub const WORN: u32 = catalog.WORN
+/// Steps in time with the song.
+pub const STEP_FX: u32 = catalog.STEP_FX
 /// Every kind, in menu order.
-pub const KINDS: [u32; 32] = catalog.EFFECTS
+pub const KINDS: [u32; 33] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -122,6 +124,7 @@ priv enum Unit {
     Distortion(Distortion)
     Clipper(Clipper)
     Worn(Worn)
+    StepFx(StepFx)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -187,6 +190,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.DISTORTION => .Distortion(new_distortion(hz))
         catalog.CLIPPER => .Clipper(new_clipper(hz))
         catalog.WORN => .Worn(new_worn(hz))
+        catalog.STEP_FX => .StepFx(new_step_fx(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -350,6 +354,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             worn_set(mut u, i, value, snap)
             d.unit = .Worn(move u)
         }
+        .StepFx(u) => {
+            step_fx_set(mut u, i, value, snap)
+            d.unit = .StepFx(move u)
+        }
     }
     true
 }
@@ -409,6 +417,10 @@ pub fn Device.set_tempo(mut d: Device, bpm: f64) -> bool {
             tremolo_set_tempo(mut u, bpm, snap)
             d.unit = .Tremolo(move u)
         }
+        .StepFx(u) => {
+            step_fx_set_tempo(mut u, bpm)
+            d.unit = .StepFx(move u)
+        }
         other => {
             d.unit = move other
         }
@@ -427,12 +439,13 @@ pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32]) {
         .Shifter(u) => shifter_place(u)
         .Tremolo(u) => tremolo_place(u)
         .GrainCloud(u) => grain_cloud_place(u)
+        .StepFx(u) => step_fx_place(u)
         _ => (0.0f64, DEFAULT_BPM)
     }
     d.process_at(mut left, mut right, beat, bpm)
 }
 
-/// Like `process`, with the first frame's beat and tempo for Glitch, what keeps to the beat, the ducker and Space, including on seeks and loop wraps.
+/// Like `process`, with the first frame's beat and tempo for Glitch,, the ducker what keeps to the beat, the step effect and Space, including on seeks and loop wraps.
 pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat: f64, bpm: f64) {
     let n = left.len()
     if right.len() != n || n > MAX_BLOCK || n == 0 { return }
@@ -568,6 +581,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
         .Worn(u) => {
             worn_process(mut u, mut left, mut right)
             d.unit = .Worn(move u)
+        }
+        .StepFx(u) => {
+            step_fx_process(mut u, mut left, mut right, beat, bpm, fresh)
+            d.unit = .StepFx(move u)
         }
     }
 }
@@ -730,6 +747,10 @@ pub fn Device.reset(mut d: Device) {
         .Worn(u) => {
             worn_reset(mut u)
             d.unit = .Worn(move u)
+        }
+        .StepFx(u) => {
+            step_fx_reset(mut u)
+            d.unit = .StepFx(move u)
         }
     }
 }

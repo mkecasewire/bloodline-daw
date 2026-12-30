@@ -239,7 +239,7 @@ priv fn likeness(x: Lost, k: Known) -> u64 {
     if maker { 1 } else { 0 }
 }
 
-priv const OWN_SIGNS: [(str, u32); 56] = [
+priv const OWN_SIGNS: [(str, u32); 59] = [
     ("resonator", catalog.RESONATORS), ("corpus", catalog.RESONATORS)
     ("vinyl", catalog.WORN), ("cassette", catalog.WORN), ("lofi", catalog.WORN), ("wowflutter", catalog.WORN)
     ("deess", catalog.DE_ESSER), ("multiband", catalog.MULTIBAND), ("transient", catalog.TRANSIENT_SHAPER), ("vocoder", catalog.VOCODER)
@@ -248,7 +248,8 @@ priv const OWN_SIGNS: [(str, u32); 56] = [
     ("proc", catalog.COMPRESSOR), ("shimmer", catalog.SPACE), ("verb", catalog.REVERB), ("room", catalog.REVERB), ("plate", catalog.REVERB), ("delay", catalog.DELAY)
     ("echo", catalog.DELAY), ("satur", catalog.SATURATOR), ("tape", catalog.SATURATOR), ("decap", catalog.SATURATOR), ("drive", catalog.SATURATOR)
     ("dist", catalog.DISTORTION), ("fuzz", catalog.DISTORTION), ("chorus", catalog.CHORUS), ("flang", catalog.FLANGER), ("phas", catalog.PHASER), ("rotary", catalog.ROTARY)
-    ("crush", catalog.BITCRUSHER), ("grain", catalog.GRAINS), ("glitch", catalog.GLITCH), ("gate", catalog.GATE), ("stereo", catalog.STEREO_TOOL), ("width", catalog.STEREO_TOOL)
+    ("crush", catalog.BITCRUSHER)
+    ("trancegate", catalog.STEP_FX), ("gatekeeper", catalog.STEP_FX), ("stepfilter", catalog.STEP_FX), ("grain", catalog.GRAINS), ("glitch", catalog.GLITCH), ("gate", catalog.GATE), ("stereo", catalog.STEREO_TOOL), ("width", catalog.STEREO_TOOL)
     ("imager", catalog.STEREO_TOOL), ("guitarrig", catalog.AMP), ("amplitube", catalog.AMP), ("proq", catalog.EQUALISER), ("equal", catalog.EQUALISER)
     ("eq", catalog.EQUALISER), ("filter", catalog.FILTER), ("tremolo", catalog.TREMOLO), ("autopan", catalog.TREMOLO), ("frequencyshift", catalog.SHIFTER), ("ringmod", catalog.SHIFTER)
     ("drum", catalog.DRUM_BUS), ("clip", catalog.CLIPPER)

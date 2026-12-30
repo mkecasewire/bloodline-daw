@@ -62,6 +62,9 @@ pub fn Model.editor_h(m: Model) -> f64 {
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.RESONATORS && m.h < LOW_H {
         return 1.0 + TABS_H + TITLE_H + RESON_ROWS * CELL_H
     }
+    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.STEP_FX {
+        return 1.0 + TABS_H + TITLE_H + rows_of(step_settings().len(), step_columns(m)).to_f64() * CELL_H + steps_height(m)
+    }
     if m.h < LOW_H { DOCK_LOW_H } else { DOCK_H }
 }
 
@@ -145,6 +148,8 @@ pub enum DeviceMsg {
     TuneBoom
     /// Tunes the resonators to the key of the song.
     InKey
+    /// Moves the focus to a step of the step effect.
+    GoToStep { index: u32 }
 }
 
 /// Handles a message of the panel. Those that move or remove a row keep the keyboard's focus in the list.
@@ -220,6 +225,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             let track = if m.song.device(d.device) is .Some(x) { x.key } else { 0 }
             let _ = m.song.set_device_key(d.device, track, before)
         }
+        .GoToStep { index } => m.focus_step(index, mut cmds)
         .Nudge { index, up, fine } => {
             let .Some((p, stored)) = m.setting(d.device, index) else { return }
             let value = m.led(m.setting_control(d.device, index)) ?? stored
@@ -363,6 +369,8 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.DRUMS && index % catalog.PAD_PARAMS == 0 { ["Kick", "Snare", "Hat", "Clap", "Tom", "Cymbal", "Sample"] }
         else if kind == catalog.SATURATOR && index.to_u64() == catalog.SAT_CURVE { ["Soft", "Tube", "Hard", "Fold"] }
         else if kind == catalog.DUCKER { ["1/4 beat", "1/2 beat", "1 beat", "2 beats", "4 beats"] }
+        else if kind == catalog.STEP_FX && index == catalog.STEP_LENGTH { [x.clone() for x in catalog.STEP_LENGTHS] }
+        else if kind == catalog.STEP_FX && index == catalog.STEP_MOVES { [x.clone() for x in catalog.STEP_MOVE_NAMES] }
         else if kind == catalog.VOCODER && index == catalog.VOC_CHORD { [x.clone() for x in catalog.VOC_CHORDS] }
         else if kind == catalog.SHIFTER { catalog.shifter_choices(index) }
         else if kind == catalog.RESONATORS && index.to_u64() == catalog.RESON_KIND { [x.clone() for x in catalog.RESON_KINDS] }
@@ -729,6 +737,7 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
                 let columns = m.columns(x).0
                 for i in r * columns..std.num.min(shown.len(), (r + 1) * columns) { draw_setting(mut v, m, x, shown[i], i) }
             } }
+            if x.kind == catalog.STEP_FX { draw_pattern(mut v, m, x) }
         }
         if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else if has_drawing(x.kind) { draw_transfer(mut v, m, x) }
     }
@@ -808,6 +817,7 @@ priv fn draw_ducking(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 priv fn Model.shown_settings(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
     if x.kind == catalog.HARDWARE { return hardware_settings() }
     if x.kind == catalog.ROOM { return [catalog.ROOM_SOURCE, 0, 1, 2, 3, 4, 5, 6, 7] }
+    if x.kind == catalog.STEP_FX { return step_settings() }
     if x.kind == catalog.AMP {
         // Character and cabinet first, then drive, tone and levels.
         return [0, 9, 10, 1, 4, 8, 5, 6, 7, 2, 3, 11]
@@ -855,6 +865,7 @@ fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
     let columns = if x.kind == catalog.MULTIBAND { x.params[0].to_u64() + 1 }
         else if x.kind == catalog.AMP { 3 }
         else if x.kind == catalog.RESONATORS { RESON_COLUMNS }
+        else if x.kind == catalog.STEP_FX { step_columns(m) }
         else if x.kind == catalog.HARDWARE || x.kind == catalog.DISTORTION { 5 }
         else if catalog.is_instrument(x.kind) { instrument_columns(m, x.kind) }
         else if x.kind == catalog.NOTE_SCALE { if x.params[catalog.SCALE_SCALE.to_u64()] == catalog.SCALE_OWN.to_f64() { rows_of(17, rows) } else { rows_of(6, rows) } }

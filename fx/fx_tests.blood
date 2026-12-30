@@ -116,6 +116,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.DUCKER => [(catalog.DUCK_EVERY, 0.0), (catalog.DUCK_DEPTH, 90.0), (catalog.DUCK_RECOVER, 80.0), (catalog.DUCK_SHAPE, 40.0)]
         catalog.DRUM_BUS => [(0, 1.0), (1, 60.0), (2, 40.0), (3, 50.0), (4, 60.0), (7, 9000.0), (8, 50.0), (9, 80.0)]
         catalog.WORN => [(WORN_KIND, 0.0), (WORN_WOW, 10.0), (WORN_FLUTTER, 5.0), (WORN_SATURATION, 50.0), (WORN_CRACKLE, 30.0), (WORN_DROPOUTS, 20.0), (WORN_MIX, 90.0)]
+        catalog.STEP_FX => [(catalog.STEP_MOVES.to_u64(), 3.0), (catalog.STEP_LENGTH.to_u64(), 0.0), (catalog.STEP_WAYS.to_u64(), 60.0), (catalog.STEP_LEVELS.to_u64() + 1, 80.0), (catalog.STEP_TIES.to_u64() + 1, 1.0), (catalog.STEP_MIX.to_u64(), 80.0)]
         catalog.VOCODER => [(0, 24.0), (3, 2.5), (5, 1.0), (9, 80.0)]
         catalog.FILTER => [(catalog.FLT_CUTOFF, 800.0), (catalog.FLT_RESONANCE, 35.0), (catalog.FLT_DRIVE, 25.0), (catalog.FLT_LFO_AMOUNT, 1.5), (catalog.FLT_LFO_RATE, 2.0), (catalog.FLT_STEREO, 60.0), (catalog.FLT_MIX, 80.0)]
         catalog.SPACE => [(SPACE_DECAY, 3.0), (SPACE_SHIMMER, 60.0), (SPACE_LOW_CUT, 20.0), (SPACE_EARLY, 60.0), (SPACE_MOVEMENT, 80.0), (SPACE_MIX, 60.0)]
@@ -143,6 +144,8 @@ test "the kinds and their parameters keep their numbers" {
             dynamics.push("$b $name")
         }
     }
+    let steps: Vec<str> = []
+    for what in ["level %", "move %", "tied"] { for i in 1..=32 { steps.push("Step $i $what") } }
     let want = [
         "1 Equaliser: Band 1 on, Band 1 shape, Band 1 frequency Hz, Band 1 gain dB, Band 1 Q, Band 2 on, Band 2 shape, Band 2 frequency Hz, Band 2 gain dB, Band 2 Q, Band 3 on, Band 3 shape, Band 3 frequency Hz, Band 3 gain dB, Band 3 Q, Band 4 on, Band 4 shape, Band 4 frequency Hz, Band 4 gain dB, Band 4 Q",
         "2 Compressor: Threshold dB, Ratio, Attack ms, Release ms, Knee dB, Makeup dB, Mix %, Key low cut Hz, Key high cut Hz, Listen to key",
@@ -171,6 +174,7 @@ test "the kinds and their parameters keep their numbers" {
         "27 Resonators: Kind, Chord, Root key, Spread, Decay s, Brightness %, Struck at %, Mix %, Note 1 key, Fine 1 cents, Level 1 %, Pan 1 %, Note 2 key, Fine 2 cents, Level 2 %, Pan 2 %, Note 3 key, Fine 3 cents, Level 3 %, Pan 3 %, Note 4 key, Fine 4 cents, Level 4 %, Pan 4 %, Note 5 key, Fine 5 cents, Level 5 %, Pan 5 %, Note 6 key, Fine 6 cents, Level 6 %, Pan 6 %",
         "28 Tremolo and pan: Mode, Depth %, Sync, Rate Hz, Division, Shape, Hardness %, Offset °, Harmonic %, Dynamics %, Mix %",
         "29 Worn tape and vinyl: Kind, Wear %, Wow cents, Flutter cents, Saturation %, Loss of highs %, Crackle %, Hiss %, Stop, Stop time s, Hum %, Dropouts %, Narrowing %, Noise follows, Mix %",
+        "30 Step effect: Steps, Length, Swing %, Depth %, Attack %, Hold %, Release %, Moves, Range %, Mix %, Cutoff Hz, Resonance %, Echo gap, Repeats %, ${std.text.join(steps, ", ")}",
         "32 Drum bus: Character, Drive %, Crunch %, Hit %, Boom %, Boom note key, Boom decay s, Damp Hz, Squeeze %, Mix %, Output dB",
         "33 Grain cloud: Length ms, Density per s, In time, Position s, Position spread s, Pitch semitones, Pitch spread semitones, Scale, Reverse %, Pan spread %, Feedback %, Freeze, Timing spread %, Mix %",
         "34 Distortion: Bands, 1 Kind, 1 Drive dB, Tone before dB, Tone after dB, High cut Hz, Gate dB, Match level, Output dB, Mix %, 1 Level dB, 1 On, Low cut Hz, Feedback %, Feedback pitch Hz, Low border Hz, 2 Kind, 2 Drive dB, 2 Level dB, 2 On, High border Hz, 3 Kind, 3 Drive dB, 3 Level dB, 3 On",
@@ -362,7 +366,7 @@ test "neutral settings return the input unchanged" {
     let cases: Vec<(u32, u32)> = [
         (COMPRESSOR, COMP_MIX.to_u32()), (DELAY, DELAY_MIX.to_u32()), (REVERB, REVERB_MIX.to_u32()),
         (CHORUS, CHORUS_MIX.to_u32()), (FLANGER, FLANGER_MIX.to_u32()), (PHASER, PHASER_MIX.to_u32()),
-        (BITCRUSHER, CRUSH_MIX.to_u32()), (SPACE, SPACE_MIX.to_u32()), (SHIFTER, catalog.SHIFT_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX), (DRUM_BUS, catalog.DB_MIX), (GRAINS, catalog.GRAINS_MIX.to_u32()), (RESONATORS, catalog.RESON_MIX.to_u32()), (WORN, WORN_MIX.to_u32()),
+        (BITCRUSHER, CRUSH_MIX.to_u32()), (SPACE, SPACE_MIX.to_u32()), (SHIFTER, catalog.SHIFT_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX), (DRUM_BUS, catalog.DB_MIX), (GRAINS, catalog.GRAINS_MIX.to_u32()), (RESONATORS, catalog.RESON_MIX.to_u32()), (WORN, WORN_MIX.to_u32()), (STEP_FX, catalog.STEP_MIX),
     ]
     for c in cases {
         let d = device(c.0, RATE, lively(c.0))
@@ -526,6 +530,8 @@ priv fn bound(kind: u32) -> f32 {
         catalog.GRAINS => 40.0
         // +24 dB drive (15.85x) in delta mode plus FIR overshoot.
         catalog.CLIPPER => 24.0
+        // The top of the resonance, and ten times that if every echo adds up in step.
+        catalog.STEP_FX => 170.0
         // +18 dB maximum attack/sustain boost.
         _ => 8.0
     }
@@ -557,6 +563,8 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         catalog.GRAINS => 0.6 + 4.0 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[catalog.GRAINS_FEEDBACK] / 100.0)))
         // Noise that does not follow the music never ends. Otherwise the sound that a stop or start still holds back, and the fade of the noise.
         catalog.WORN => if values[WORN_FOLLOW] == 0.0 { 1.0e9 } else { 2.0 + 1.5 * values[WORN_STOP_TIME] }
+        // Echoes up to 2 seconds apart.
+        catalog.STEP_FX => 0.5 + 2.0 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[catalog.STEP_ECHO_REPEATS.to_u64()] / 100.0)))
         _ => 0.01
     }
 }
@@ -604,6 +612,7 @@ priv fn wander_at(kind: u32, rate: f32, seed: u64) {
     for i in 0..list.len() { assert d.set(i.to_u32(), list[i].default) }
     if kind == DELAY { assert d.set(DELAY_TIME.to_u32(), 0.05) }
     if kind == REVERB { assert d.set(REVERB_DECAY.to_u32(), 0.3) }
+    if kind == STEP_FX { assert d.set(catalog.STEP_ECHO_REPEATS, 0.0) }
     let gone = false
     for _ in 0..40 {
         let (l, r) = both(mut d, silence(rate.to_u64() / 4))
@@ -637,6 +646,7 @@ test "long random movement stays bounded: grain cloud" (seed: u64) { wander(GRAI
 test "long random movement stays bounded: distortion" (seed: u64) { wander(DISTORTION, seed) }
 test "long random movement stays bounded: clipper" (seed: u64) { wander(CLIPPER, seed) }
 test "long random movement stays bounded: worn" (seed: u64) { wander(WORN, seed) }
+test "long random movement stays bounded: step effect" (seed: u64) { wander(STEP_FX, seed) }
 
 /// The sharpest corner: the largest second difference. A smooth low tone has almost none; a jump has its own height.
 priv fn sharpest(xs: [f32]) -> f32 {
