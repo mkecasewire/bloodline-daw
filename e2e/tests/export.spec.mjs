@@ -88,7 +88,10 @@ test('a ten-minute export keeps the page responsive and playback going', { tag: 
     const { left, stall } = await bl.heard()
     return { slowest, frames, stall, silent: left.filter((value) => !value).length, seconds: (wav.size - 44) / 6 / rate }
   })
-  test.info().annotations.push({ type: 'slowest frame', description: `${Math.round(result.slowest)} ms of ${result.frames}` })
+  test.info().annotations.push(
+    { type: 'slowest frame', description: `${Math.round(result.slowest)} ms of ${result.frames}` },
+    { type: 'longest hold-up of the audio thread', description: `${result.stall} ms` },
+  )
   expect(result.seconds).toBe(600)
   expect(result.frames).toBeGreaterThan(10)
   // A pause people notice; a frozen page would take seconds.
