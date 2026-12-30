@@ -8,7 +8,7 @@ pub struct Command {
     /// The shortcut as the help writes it. `shortcuts` in view.blood listens for it.
     pub keys: str = ""
     pub needs: Need = .Nothing
-    /// Its result shows only in the arrangement, so the mixer closes.
+    /// Its result shows only in the arrangement, so the mixer and the launcher close.
     pub lanes: bool = false
     /// It works on the chosen track, whose row comes into view.
     pub track: bool = false
@@ -16,7 +16,7 @@ pub struct Command {
 
 /// What a command works on. Without it, the search says what to do first.
 @derive(Copy, Eq)
-pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Notes, Time, Track, Plain, Group, NoteTrack, Sender }
+pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Notes, Time, Track, Plain, Group, NoteTrack, Sender, Launcher, Clips, Fits }
 
 /// What the search finds.
 @derive(Eq)
@@ -80,6 +80,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Import audio", msg: .Import },
         Command { name: "Import MIDI", msg: .ImportMidi },
         Command { name: "Import from Ableton…", msg: .OpenLiveSet },
+        Command { name: "Import REAPER project…", msg: .Reaper { msg: .Choose } },
         Command { name: "Add tracks from a file…", msg: .Tracks { msg: .Choose } },
         Command { name: "Send tracks as a file…", msg: .Tracks { msg: .Send } },
         Command { name: "Open file", keys: "Ctrl+O", msg: .OpenFile },
@@ -92,6 +93,23 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "New project", msg: .NewProject },
         Command { name: "Load the demo song", msg: .Demo },
         Command { name: "Mixer or arrangement", keys: "M", msg: .ToggleMixer },
+        Command { name: "Clip launcher or arrangement", keys: "G", msg: .Launcher { act: .Toggle } },
+        Command { name: "Launcher: Launch the cell", msg: .Launcher { act: .Do { action: .Launch } }, needs: .Launcher },
+        Command { name: "Launcher: Launch the row", msg: .Launcher { act: .Do { action: .LaunchRow } }, needs: .Launcher },
+        Command { name: "Launcher: Stop the track", msg: .Launcher { act: .Do { action: .Stop } }, needs: .Launcher },
+        Command { name: "Launcher: Stop grid", msg: .Launcher { act: .Do { action: .StopAll } }, needs: .Launcher },
+        Command { name: "Launcher: Back to the song on the track", msg: .Launcher { act: .Do { action: .Back } }, needs: .Launcher },
+        Command { name: "Launcher: All back to the song", msg: .Launcher { act: .Do { action: .BackAll } }, needs: .Launcher },
+        Command { name: "Launcher: Details of the cell…", msg: .Launcher { act: .Do { action: .Details } }, needs: .Launcher },
+        Command { name: "Launcher: Copy the cell", msg: .Launcher { act: .Do { action: .Copy } }, needs: .Launcher },
+        Command { name: "Launcher: Paste into the cell", msg: .Launcher { act: .Do { action: .Paste } }, needs: .Launcher },
+        Command { name: "Launcher: Clear the cell", msg: .Launcher { act: .Do { action: .Clear } }, needs: .Launcher },
+        Command { name: "Launcher: Insert stop", msg: .Launcher { act: .Do { action: .InsertStop } }, needs: .Launcher },
+        Command { name: "Launcher: Rename row", msg: .Launcher { act: .Do { action: .RenameRow } }, needs: .Launcher },
+        Command { name: "Launcher: Add row", msg: .Launcher { act: .Do { action: .AddRow } }, needs: .Launcher },
+        Command { name: "Launcher: Move row up", msg: .Launcher { act: .MoveRow { down: false } }, needs: .Launcher },
+        Command { name: "Launcher: Move row down", msg: .Launcher { act: .MoveRow { down: true } }, needs: .Launcher },
+        Command { name: "Launcher: Delete row", msg: .Launcher { act: .DeleteRow }, needs: .Launcher },
         Command { name: "Ideas", msg: .Idea { action: .Toggle }, lanes: true },
         Command { name: "Play an instrument", msg: .Live { msg: .Toggle } },
         Command { name: "Tuner", msg: .Tuner },
@@ -157,6 +175,9 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Edit audio: Swap left and right", msg: .EditSound { edit: .Swap }, needs: .Audio, lanes: true },
         Command { name: "Edit audio: Remove offset", msg: .EditSound { edit: .Offset }, needs: .Audio, lanes: true },
         Command { name: "Turn upside down…", msg: .Tool { action: .Invert }, needs: .Audio, lanes: true },
+        Command { name: "Tempo and pitch…", msg: .OpenTempoPitch { fit: false }, needs: .Audio, lanes: true },
+        Command { name: "Fit to the song", msg: .OpenTempoPitch { fit: true }, needs: .Fits, lanes: true },
+        Command { name: "Copy to launcher", msg: .Launcher { act: .CopyClips }, needs: .Clips },
         Command { name: "Insert silence here", msg: .Ripple { edit: .Insert }, needs: .Time, lanes: true },
         Command { name: "Remove this time", msg: .Ripple { edit: .Remove }, needs: .Time, lanes: true },
         Command { name: "Repeat this time", msg: .Ripple { edit: .Repeat }, needs: .Time, lanes: true },
@@ -213,6 +234,9 @@ priv fn missing(m: Model, needs: Need) -> str {
         .Plain => (kind == .Some(session.TRACK), "Select an audio or instrument track first.")
         .Group => (kind == .Some(session.GROUP), "Select a group first.")
         .NoteTrack => (clips.any({ c => c.track == id && m.song.clip_notes(c.id).is_some() }), "Select a track with note clips first.")
+        .Launcher => (m.launch.open, "Open the clip launcher first.")
+        .Clips => (!m.picked.is_empty(), "Select clips first.")
+        .Fits => (tempo_commands(m) == 2, "Select one audio clip whose tempo is known first.")
         .Sender => (kind.is_some() && kind != .Some(session.RETURN) && m.song.project().tracks.view_of().any({ t => t.kind == session.RETURN }), "Select a track first, and add a return.")
     }
     if met { "" } else { why }
@@ -275,7 +299,7 @@ priv fn run_found(mut m: Model, at: u64, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
             if c.name != name { continue }
             let why = missing(m, c.needs)
             if !why.is_empty() { m.notice = why; return cmds }
-            if c.lanes { m.mixer = false }
+            if c.lanes { m.show_lanes() }
             if c.track && chosen_track(m) is .Some(id) { m.show_track(id) }
             return on(mut m, move c.msg, move cmds)
         }
@@ -285,7 +309,7 @@ priv fn run_found(mut m: Model, at: u64, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
         }
         .Clip { id } => if m.song.clip(id) is .Some(c) {
             let (track, start) = (c.track, c.start)
-            m.mixer = false
+            m.show_lanes()
             m.range = .None
             m.on_track = false
             m.track = .Some(track)
@@ -298,7 +322,7 @@ priv fn run_found(mut m: Model, at: u64, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
             }
         }
         .File { id } => {
-            m.mixer = false
+            m.show_lanes()
             m.filter = ui.TextField {}
             m.files_of = .None
             m.select_file(id, false)
@@ -311,6 +335,12 @@ priv fn run_found(mut m: Model, at: u64, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     }
     m.clamp_view()
     cmds
+}
+
+// Closes the views that cover the arrangement.
+priv fn Model.show_lanes(mut m: Model) {
+    m.mixer = false
+    if m.launch.open { m.show_launcher(false) }
 }
 
 // Brings a track's row and strip into view.

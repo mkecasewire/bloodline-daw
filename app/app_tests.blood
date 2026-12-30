@@ -685,7 +685,7 @@ test "pressing Tap counts once, and a series is one undo step" {
 }
 
 test "the bar fits down to 830 pixels, and its menus open under their buttons" {
-    let widths: [f64; 14] = [830.0, 864.0, 865.0, 994.0, 995.0, 1049.0, 1050.0, 1234.0, 1235.0, 1304.0, 1305.0, 1364.0, 1365.0, 1440.0]
+    let widths: [f64; 16] = [830.0, 864.0, 865.0, 994.0, 995.0, 1049.0, 1050.0, 1109.0, 1110.0, 1294.0, 1295.0, 1364.0, 1365.0, 1424.0, 1425.0, 1440.0]
     for w in widths {
         for name in ["A", "A long project name that is cut off"] {
             let r = Rig { m: Model.new(w, 900.0), s: ui.web.Surface.open<Msg>(w.to_f32(), 900.0, false), t: 0 }
@@ -710,7 +710,7 @@ test "the bar fits down to 830 pixels, and its menus open under their buttons" {
 
 test "menus open, act and close with Escape or a click elsewhere" {
     let r = Rig.new()
-    let grid = r.m.w - 415.0
+    let grid = r.m.w - 475.0
     r.click(0, grid, 19.0)
     assert r.m.menu is .Grid
     r.key(0, 27.0)
@@ -1660,6 +1660,144 @@ test "a Live set replaces the project once its audio is there" {
     assert r.m.song.project().clips.is_empty()
     if r.m.live is .Some(x) { assert x.set.left_out[0].contains("clap.wav") }
     r.redraw()
+}
+
+// Hand-written, including an unselected take and a recording that is not supplied.
+priv const REAPER_SONG: str = """
+<REAPER_PROJECT 0.1 "7.0" 0
+  TEMPO 90 6 8
+  <TRACK
+    NAME Vocals
+    ISBUS 1 1
+    VOLPAN 0.75 -0.125
+    MUTESOLO 1 0
+  >
+  <TRACK
+    NAME Lead
+    PEAKCOL 16777471
+    MUTESOLO 0 2
+    ISBUS 2 -1
+    <ITEM
+      POSITION 2
+      LENGTH 1
+      FADEIN 0 0.125
+      FADEOUT 0 0.25
+      VOLPAN 0.5 0 1 -1
+      <SOURCE WAVE
+        FILE old.wav
+      >
+      TAKE SEL
+      NAME "New take"
+      SOFFS 0.5
+      TAKEVOLPAN 0 0.75 -1
+      <SOURCE WAVE
+        FILE "Audio/lead.wav"
+      >
+    >
+  >
+  <TRACK
+    NAME Room
+    <ITEM
+      LENGTH 1
+      PLAYRATE 1.25 1 2
+      <SOURCE WAVE
+        FILE room.wav
+      >
+    >
+  >
+>
+"""
+
+test "REAPER shows the selected take and missing recording before replacing the song" {
+    let r = Rig.new()
+    let before = r.m.song.save()
+    r.press_button("Project menu")
+    r.press_button("Import REAPER project…")
+    assert r.m.effects[0].0 == 151
+    let data = std.bytes.of_str(REAPER_SONG)
+    assert r.m.open_reaper("Session", data) && r.m.menu is .Reaper
+    assert r.m.reaper_needs() == "[\"Audio/lead.wav\",\"room.wav\"]"
+    assert !r.m.reaper_found([1]) && r.m.reaper_found([1, 0])
+    r.redraw()
+    r.press_button("Add recordings")
+    assert r.m.effects[1].0 == 152
+    r.press_button("Cancel")
+    assert r.m.menu is .None && !r.m.build_reaper([0, 0]) && r.m.song.save() == before
+
+    assert r.m.open_reaper("Session", data) && r.m.reaper_found([1, 0])
+    let .Some(info) = r.m.reaper else { assert false; return }
+    assert info.found == [true, false]
+    assert info.set.left_out.view_of().any { note => note.contains("Unselected takes") }
+    assert info.set.left_out.view_of().any { note => note.contains("rate") }
+    assert info.set.left_out.view_of().any { note => note.contains("pitch") }
+    r.redraw()
+    assert !r.m.build_reaper([0, 0])
+    r.press_button("Import")
+    assert r.m.effects[r.m.effects.len() - 1].0 == 153 && r.m.song.save() == before
+    assert !r.m.build_reaper([]) && r.m.song.save() == before
+    r.redraw()
+    r.press_button("Import")
+    assert !r.m.build_reaper([99, 0]) && r.m.song.save() == before
+    r.redraw()
+    r.press_button("Import")
+    let id = sample(mut r.m, "lead", 2.0)
+    assert r.m.build_reaper([id, 0])
+    let p = r.m.song.project()
+    assert p.name == "Session" && p.bpm == 90.0 && p.beats_per_bar == 3
+    assert p.tracks.len() == 3 && p.clips.len() == 1
+    let group = p.tracks[0]
+    let lead = p.tracks[1]
+    assert group.kind == session.GROUP && group.name == "Vocals" && group.mute
+    assert group.gain == 0.75 && group.pan == -0.125
+    assert lead.name == "Lead" && lead.group == group.id && lead.solo && lead.colour == 0
+    assert p.tracks[2].name == "Room" && p.tracks[2].group == 0
+    let c = p.clips[0]
+    assert c.name == "New take" && c.sample == id && c.track == lead.id
+    assert c.start == 3.0 && c.dur == 1.0 && c.offset == 0.5
+    assert c.gain == 0.375 && c.fade_in == 0.125 && c.fade_out == 0.25
+}
+
+test "cancelling a REAPER import while the host decodes ignores the late result" {
+    let r = Rig.new()
+    let id = sample(mut r.m, "lead", 2.0)
+    let before = r.m.song.save()
+    assert r.m.open_reaper("Session", std.bytes.of_str(REAPER_SONG)) && r.m.reaper_found([1, 0])
+    r.redraw()
+    r.press_button("Import")
+    assert r.controls("Import").is_empty()
+    // The host could not stage the supplied file. Only another explicit Import can replace the song.
+    assert r.m.reaper_found([0, 0]) && !r.m.build_reaper([id, 0]) && r.m.song.save() == before
+    r.redraw()
+    r.press_button("Import")
+    r.press_button("Cancel")
+    assert !r.m.build_reaper([id, 0]) && r.m.menu is .None && r.m.song.save() == before
+}
+
+test "nested REAPER folders keep their own audio separate from the group controls" {
+    let r = Rig.new()
+    let id = sample(mut r.m, "lead", 2.0)
+    let text = REAPER_SONG.replace("ISBUS 2 -1", "ISBUS 1 1").replace("NAME Room", "NAME Room\n    ISBUS 2 -2")
+    assert r.m.open_reaper("Nested", std.bytes.of_str(text))
+    assert r.m.reaper_found([1, 0])
+    r.redraw()
+    r.press_button("Import")
+    assert r.m.build_reaper([id, 0])
+    let p = r.m.song.project()
+    assert p.tracks.len() == 4 && p.clips.len() == 1
+    let folder = p.tracks[1]
+    assert folder.name == "Lead" && folder.kind == session.GROUP && folder.group == p.tracks[0].id
+    let child = p.tracks[2]
+    assert child.kind == session.TRACK && child.group == folder.id && !child.solo && child.gain == 1.0
+    assert p.clips[0].track == child.id && p.tracks[3].group == folder.id && p.tracks[3].name == "Room"
+}
+
+test "a damaged REAPER file leaves the song untouched" {
+    let r = Rig.new()
+    let before = r.m.song.save()
+    for text in ["<REAPER_PROJECT\n<TRACK", "<REAPER_PROJECT\nTEMPO nan 4 4\n>"] {
+        assert !r.m.open_reaper("Bad", std.bytes.of_str(text))
+        assert r.m.menu is .None && !r.m.notice.is_empty() && r.m.song.save() == before
+    }
 }
 
 test "Tuner closes the project menu without changing the song or interrupting playback" {
