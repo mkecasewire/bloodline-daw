@@ -269,4 +269,5 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_motions(p)?
     check_grid(p, samples, lists)?
     check_markers(p)?
+    if p.video is .Some(v) { check(valid_video(v), "invalid video")? }
 }
