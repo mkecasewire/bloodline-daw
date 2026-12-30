@@ -1,30 +1,31 @@
 // Renders and encodes audio exports off the main thread so the interface stays responsive and can cancel cleanly.
 import { exportStems } from './stems.js'
-import { exportFiles, resampleChannels } from './wav.js'
+import { exportFiles } from './wav.js'
 
 let active = null
-// What waits for a recording, by its id. Stems ask for one at a time, because all of them may not fit in memory.
-const asked = new Map()
+// What waits for a recording, in the order of the questions. Stems ask when their turn comes, because all of them may not fit in memory.
+const asked = []
+// How many stems to make at once. The page says so again when the song starts or stops.
+let room = 1
 
 function ask(id) {
   return new Promise((resolve) => {
-    asked.set(id, resolve)
+    asked.push({ id, resolve })
     globalThis.postMessage({ type: 'need', id })
   })
 }
 
 /** Exports every track on its own. `saved` is the project as `app_save` gives it, in UTF-8. */
-function stems({ wasm, plan, saved, projectRate, settings }, onProgress, signal) {
+function stems({ wasm, plan, saved, projectRate, settings, budget }, onProgress, signal) {
   return exportStems(
     {
       module: new WebAssembly.Module(wasm),
       rate: settings.rate >= 8000 && settings.rate <= 192000 ? Math.round(settings.rate) : projectRate,
       plan,
       saved: JSON.parse(new TextDecoder().decode(saved)),
-      sample: async (id, rate) => {
-        const found = await ask(id)
-        return found && { channels: resampleChannels(found.channels, found.rate, rate) }
-      },
+      sample: ask,
+      room: () => room,
+      budget,
       bits: settings.bits,
       range: settings.range === 'song' ? 'song' : [settings.start_s, settings.end_s],
       effects: settings.effects,
@@ -41,12 +42,17 @@ globalThis.onmessage = async ({ data }) => {
     return
   }
   if (data?.type === 'sample') {
-    asked.get(data.id)?.(data.sample)
-    asked.delete(data.id)
+    const at = asked.findIndex(({ id }) => id === data.id)
+    if (at >= 0) asked.splice(at, 1)[0].resolve(data.sample)
+    return
+  }
+  if (data?.type === 'room') {
+    room = data.room
     return
   }
   const controller = new AbortController()
   active = controller
+  room = data.room ?? 1
   let lastReport = 0
   function report(value, stage) {
     const now = performance.now()
