@@ -60,11 +60,11 @@ pub fn bl_count_in(handle: u64, at_s: f64, beats: u32) -> u32 {
     e.count_in(at_s, beats)
 }
 
-/// Frames from the timeline to output. No devices introduce latency yet.
+/// Frames from the timeline to output. The delay of a limiter is not made up for yet.
 @export("bl_latency")
 pub fn bl_latency(_handle: u64) -> u32 { 0 }
 
-/// Stops after a short fade.
+/// Stops: clips fade out and effects ring on. A second stop silences those too.
 @export("bl_stop")
 pub fn bl_stop(handle: u64) -> bool {
     let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
@@ -103,6 +103,14 @@ pub fn bl_playing(handle: u64) -> bool {
     let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
     defer { std.hot.box_put<Engine>(handle, move e) }
     e.is_playing()
+}
+
+/// Whether effects still sound after a stop.
+@export("bl_ringing")
+pub fn bl_ringing(handle: u64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.is_ringing()
 }
 
 /// Peaks since the last call. Returns the values needed; reads and clears only if `out` holds them.

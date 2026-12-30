@@ -1,0 +1,152 @@
+/// Matched analysis and synthesis filters. Lanes 0 and 1 carry the sound to
+/// shape. Lanes 2 and 3 measure the controlling sound at exactly the same frequencies.
+namespace vocoder
+
+@derive(Copy)
+priv struct State {
+    one: simd<f32, 4>
+    two: simd<f32, 4>
+}
+
+priv struct Filter {
+    first: State
+    second: State
+    a: f32
+    b: f32
+    g: f32
+    width: f32
+    out: simd<f32, 4>
+}
+
+@inline(always)
+priv fn splat(x: f32) -> simd<f32, 4> { std.simd.f32x4.splat(x) }
+
+priv fn filter(hz: f64, rate: f64, spacing: f64) -> Filter {
+    let omega = std.f64.TAU * hz / rate
+    let g = std.f64.tan(0.5 * omega)
+    // Use the distance to the next centre as the bandwidth in log Hz.
+    // The bilinear transform narrows high bands, hence omega / sin(omega).
+    let k = 2.0 * std.f64.sinh(0.5 * spacing * omega / std.f64.sin(omega))
+    let norm = 1.0 / (1.0 + g * (g + k))
+    let rest = State { one: splat(0.0), two: splat(0.0) }
+    Filter { first: rest, second: rest, a: norm.to_f32(), b: (norm * g).to_f32(), g: g.to_f32(), width: k.to_f32(), out: splat(0.0) }
+}
+
+// Trapezoidal state-variable band pass with unity gain at its centre.
+@inline(always)
+priv fn step(mut s: State, x: simd<f32, 4>, a: f32, b: f32, g: f32, width: f32) -> simd<f32, 4> {
+    let bp = splat(a) * s.one + splat(b) * (x - s.two)
+    s.one = bp + bp - s.one
+    s.two += splat(2.0 * g) * bp
+    splat(width) * bp
+}
+
+priv struct Bank {
+    filters: Vec<Filter>
+    count: u64 = 0
+    age: u64 = 0
+    treble: u64 = 0
+    per_semitone: f32 = 0.0
+    level: f32 = 0.0
+    hiss: f32 = 0.0
+    envelope: [f32; 32] = [0.0; 32]
+}
+
+priv fn bank() -> Bank {
+    Bank { filters: Vec.filled(32, filter(100.0, 48000.0, 0.25)) }
+}
+
+priv fn tune(mut b: Bank, rate: f64, count: u64) {
+    let top = std.num.min(9000.0, rate * 0.375)
+    let spacing = std.f64.ln(top / 80.0) / (count - 1).to_f64()
+    b.count = count
+    b.age = 0
+    b.per_semitone = (std.f64.ln(2.0) / (12.0 * spacing)).to_f32()
+    // For the same input noise, narrower bands have less energy.
+    b.level = std.f32.sqrt(count.to_f32() * 0.5)
+    b.hiss = 0.0
+    b.treble = 0
+    for i in 0..count {
+        let hz = 80.0 * std.f64.exp(spacing * i.to_f64())
+        b.filters[i] = filter(hz, rate, spacing)
+        b.envelope[i] = 0.0
+        if hz < top * 0.4 { b.treble = i + 1 }
+    }
+}
+
+@inline(always)
+priv fn amplitude(b: Bank, i: i64) -> f32 {
+    if i < 0 || i >= b.count.to_i64() { 0.0 } else { b.envelope[i.to_u64()] }
+}
+
+// Transfer the shape to new centres, including when the user is holding it.
+priv fn transfer(mut to: Bank, from: Bank) {
+    to.hiss = from.hiss
+    for i in 0..to.count {
+        let pos = i.to_f32() * (from.count - 1).to_f32() / (to.count - 1).to_f32()
+        let j = pos.to_i64()
+        let weight = pos - j.to_f32()
+        to.envelope[i] = amplitude(from, j) * (1.0 - weight) + amplitude(from, j + 1) * weight
+    }
+}
+
+// Stop quiet filter tails before they enter the slow subnormal range.
+@inline
+priv fn settle(x: simd<f32, 4>) -> simd<f32, 4> {
+    std.simd.f32x4.select(std.simd.f32x4.abs(x) < splat(1.0e-20), splat(0.0), x)
+}
+
+priv fn speak(mut b: Bank, x: simd<f32, 4>, noise: f32, attack: f32, release: f32,
+    shift: f32, hold: bool) -> simd<f32, 4> {
+    // Send extra excitation only through the upper synthesis filters.
+    let hiss = noise * b.hiss
+    let high = x + std.simd.f32x4.from_array([hiss, hiss, 0.0, 0.0])
+    let treble: f32 = 0.0
+    let total: f32 = 0.0
+    for i in 0..b.count {
+        let input = if i >= b.treble { high } else { x }
+        let f = b.filters[i]
+        let y = step(mut b.filters[i].first, input, f.a, f.b, f.g, f.width)
+        let z = step(mut b.filters[i].second, y, f.a, f.b, f.g, f.width)
+        b.filters[i].out = z
+        if !hold {
+            let v = std.simd.f32x4.to_array(z)
+            let peak = std.num.max(v[2].abs(), v[3].abs())
+            let old = b.envelope[i]
+            let speed = if peak > old { attack } else { release }
+            let next = old + speed * (peak - old)
+            b.envelope[i] = if next < 1.0e-15 { 0.0 } else { next }
+            total += next * next
+            if i >= b.treble { treble += next * next }
+        }
+    }
+    // Count frames here, independent of the caller's block boundaries.
+    b.age += 1
+    if b.age == 64 {
+        b.age = 0
+        for i in 0..b.count {
+            b.filters[i].first.one = settle(b.filters[i].first.one)
+            b.filters[i].first.two = settle(b.filters[i].first.two)
+            b.filters[i].second.one = settle(b.filters[i].second.one)
+            b.filters[i].second.two = settle(b.filters[i].second.two)
+        }
+    }
+    if !hold {
+        // Sibilants concentrate energy at the top of the voice spectrum.
+        b.hiss = std.num.clamp((treble / (total + 1.0e-12) - 0.2) * 2.0, 0.0, 1.0)
+    }
+
+    let offset = shift * b.per_semitone
+    let whole = std.f32.floor(offset).to_i64()
+    let blend = offset - whole.to_f32()
+    let sum = splat(0.0)
+    for i in 0..b.count {
+        let j = i.to_i64() - whole
+        let amount = amplitude(b, j) * (1.0 - blend) + amplitude(b, j - 1) * blend
+        // At the overlap two cascaded band passes approach opposite phase.
+        // Alternate polarity to keep neighbouring bands from cancelling there.
+        let gain = if i % 2 == 0 { amount } else { -amount }
+        sum += b.filters[i].out * splat(gain)
+    }
+    sum * splat(b.level)
+}

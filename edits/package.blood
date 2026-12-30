@@ -2,5 +2,5 @@
 Package {
     name: "edits"
     caps: [.Fs]
-    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+    deps: [Dep { name: "meter", caps: [.Fs] }]
 }

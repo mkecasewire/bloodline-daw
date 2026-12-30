@@ -1,0 +1,426 @@
+/// Puts the parts of a score together.
+namespace score
+
+// Written heads of a chord, low to high.
+priv fn heads_of(notes: [Placed], part: Part, bar: Bar) -> Vec<Head> {
+    let sharps = part.sharps(bar)
+    let out: Vec<Head> = []
+    for n in notes {
+        if part.drums {
+            let d = drum(n.pitch)
+            out.push(Head { pitch: n.pitch, step: d.step, alter: 0, octave: d.octave, shape: d.shape })
+        } else {
+            let (step, alter, octave) = spell(n.pitch.to_i64() - part.transpose.chromatic.to_i64(), sharps)
+            out.push(Head { pitch: n.pitch, step, alter, octave })
+        }
+    }
+    out
+}
+
+// Steps through the chords of one voice, bar by bar.
+priv struct Walk { chords: Vec<Chord>, next: u64 = 0, heads: Vec<Head> = [] }
+
+priv fn Walk.pieces(mut w: Walk, bar: Bar) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let end = bar.start + bar.length
+    let t: u64 = 0
+    while w.next < w.chords.len() && w.chords[w.next].start < end {
+        let from = std.num.max(w.chords[w.next].start, bar.start) - bar.start
+        let to = std.num.min(w.chords[w.next].end, end) - bar.start
+        if from > t { out.push(Piece { from: t, to: from, chord: REST }) }
+        out.push(Piece { from, to, chord: w.next })
+        t = to
+        if w.chords[w.next].end > end { break }
+        w.next += 1
+    }
+    if t < bar.length { out.push(Piece { from: t, to: bar.length, chord: REST }) }
+    out
+}
+
+priv struct Sung { at: u64, lyric: Lyric, used: bool = false }
+
+@derive(Copy)
+priv struct Budget { left: u64 = MAX_SYMBOLS }
+
+priv fn Budget.take(mut b: Budget, n: u64) fails { Error } {
+    if n > b.left { fail .TooMany }
+    b.left -= n
+}
+
+// Fills one bar. Each head knows if it continues from the note before or into the next.
+priv fn Walk.events(mut w: Walk, part: Part, bar: Bar, pieces: [Piece], mut sung: Vec<Sung>, mut budget: Budget) -> Vec<Event> fails { Error } {
+    let out: Vec<Event> = []
+    for (piece, event) in move spell_out(bar, pieces) {
+        budget.take(1)?
+        if piece.chord != REST {
+            let c = w.chords[piece.chord]
+            let from = bar.start + piece.from
+            budget.take(c.notes.len())?
+            if from == c.start {
+                w.heads = heads_of(c.notes, part, bar)
+                let i = first_sung(sung, from)
+                if i < sung.len() && sung[i].at == from && !sung[i].used {
+                    sung[i].used = true
+                    event.lyric = .Some(sung[i].lyric.clone())
+                }
+            }
+            for h in w.heads {
+                event.heads.push(Head { tied_from: from > c.start, tied_to: bar.start + piece.to < c.end, ..h })
+            }
+        }
+        out.push(move event)
+    }
+    beam(bar, mut out)
+    out
+}
+
+// Marks each accidental once in a bar, unless another one has changed the line since.
+priv fn accidentals(mut voices: Vec<Vec<Event>>, sharps: i8) {
+    let order: Vec<(u64, u64, u64)> = []
+    for v in 0..voices.len() { for i in 0..voices[v].len() { order.push((voices[v][i].at, v, i)) } }
+    order.sort_by { a, b => a.0.cmp(b.0) }
+    // Octaves -2 to 12, seven steps each.
+    let line: Vec<i8> = []
+    for i in 0..105u64 { line.push(key_alter((i % 7).to_u8(), sharps)) }
+    for (_, v, i) in order {
+        for h in mut voices[v][i].heads {
+            if h.tied_from { continue }
+            let at = (height(h) + 14).to_u64()
+            h.accidental = line[at] != h.alter
+            line[at] = h.alter
+        }
+    }
+}
+
+priv fn staff(part: Part, bars: [Bar], clef: Clef, move upper: Vec<Chord>, move lower: Vec<Chord>, mut sung: Vec<Sung>, mut budget: Budget) -> Staff fails { Error } {
+    let out = Staff { clef }
+    let u = Walk { chords: move upper }
+    let l = Walk { chords: move lower }
+    for bar in bars {
+        let m = Measure {}
+        let above = u.pieces(bar)
+        m.voices.push(u.events(part, bar, above, mut sung, mut budget)?)
+        let below = l.pieces(bar)
+        if below.len() > 1 || below[0].chord != REST { m.voices.push(l.events(part, bar, below, mut sung, mut budget)?) }
+        if !part.drums { accidentals(mut m.voices, part.sharps(bar)) }
+        m.octaves = octave_sign(m.voices, clef)
+        out.measures.push(move m)
+    }
+    out
+}
+
+priv fn level_of(velocity: f64) -> Level {
+    if velocity <= 32.0 { return .Pianissimo }
+    if velocity <= 48.0 { return .Piano }
+    if velocity <= 64.0 { return .MezzoPiano }
+    if velocity <= 80.0 { return .MezzoForte }
+    if velocity <= 104.0 { .Forte } else { .Fortissimo }
+}
+
+// One mark for each phrase that is clearly louder or softer. A phrase ends with a beat of silence, or after four bars.
+priv fn dynamics_of(notes: [Placed], bars: [Bar]) -> Vec<Dynamic> {
+    let out: Vec<Dynamic> = []
+    let shown = -100.0
+    let i: u64 = 0
+    while i < notes.len() {
+        let start = notes[i].start
+        let bar = bar_at(bars, start)
+        let limit = if bar + 4 < bars.len() { bars[bar + 4].start } else { std.u64.MAX }
+        let end = start
+        let sum = 0.0
+        let from = i
+        while i < notes.len() && notes[i].start < limit && (notes[i].start < end + TICKS || notes[i].start < start + bars[bar].length) {
+            sum += notes[i].velocity.to_f64()
+            end = std.num.max(end, notes[i].end)
+            i += 1
+        }
+        let mean = sum / (i - from).to_f64()
+        let louder = std.f64.abs(mean - shown) >= 8.0
+        if louder && (out.is_empty() || level_of(mean) != out[out.len() - 1].level) {
+            out.push(Dynamic { bar, at: start - bars[bar].start, level: level_of(mean) })
+            shown = mean
+        }
+    }
+    out
+}
+
+// A bar with one tempo change shows it in place. A bar with more shows only where they lead.
+priv fn tempos_of(song: midi.Song, bars: [Bar], mut report: Report) -> Vec<Tempo> fails { Error } {
+    let tempos = song.tempos.clone()
+    tempos.sort_by { a, b => by_beat(a.beat, b.beat) }
+    let at: Vec<u64> = []
+    for t in tempos {
+        if !(t.bpm > 0.0 && t.bpm < 1.0e9) { fail .InvalidSong }
+        at.push(tick(t.beat)?)
+    }
+    let out: Vec<Tempo> = []
+    let shown = 0.0
+    let i: u64 = 0
+    for b in 0..bars.len() {
+        let bar = bars[b]
+        let compound = bar.denominator == 8 && bar.numerator % 3 == 0
+        let from = i
+        while i < tempos.len() && at[i] <= bar.start { i += 1 }
+        let inside = i
+        while inside < tempos.len() && at[inside] < bar.start + bar.length { inside += 1 }
+        let pick = [if i > from { i - 1 } else { REST }, if inside == i + 1 { i } else { REST }]
+        if inside > i + 1 { i = inside - 1 } else { i = inside }
+        for p in pick {
+            if p == REST || std.f64.abs(tempos[p].bpm - shown) <= shown * 0.01 { continue }
+            shown = tempos[p].bpm
+            out.push(Tempo {
+                bar: b, at: std.num.max(at[p], bar.start) - bar.start
+                value: .Quarter, dots: if compound { 1 } else { 0 }
+                bpm: if compound { shown / 1.5 } else { shown }
+            })
+        }
+    }
+    report.tempos = tempos.len() - out.len()
+    out
+}
+
+priv fn first_sung(sung: [Sung], at: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = sung.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if sung[mid].at < at { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+priv fn nearest(raws: [Raw], t: f64) -> u64 {
+    let lo: u64 = 0
+    let hi = raws.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if raws[mid].start < t { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == raws.len() || (lo > 0 && t - raws[lo - 1].start <= raws[lo].start - t) { lo - 1 } else { lo }
+}
+
+// The part whose notes start where the words do.
+priv fn singer(parts: [Vec<Raw>], song: midi.Song, played: [u64]) -> u64 {
+    let best: u64 = 0
+    let most: u64 = 0
+    for p in 0..parts.len() {
+        if song.tracks[played[p]].channel == 9 { continue }
+        let hits: u64 = 0
+        for l in song.lyrics {
+            let t = l.beat * TICKS.to_f64()
+            if std.f64.abs(parts[p][nearest(parts[p], t)].start - t) <= NEAR { hits += 1 }
+        }
+        if hits > most || (hits == most && hits > 0 && parts[p].len() < parts[best].len()) {
+            most = hits
+            best = p
+        }
+    }
+    best
+}
+
+// Words in time order, moved with the notes they belong to. A hyphen joins a syllable to the next.
+priv fn words(song: midi.Song, raws: [Raw], beats: [Beat], swing: bool) -> Vec<Sung> {
+    let lyrics = song.lyrics.clone()
+    lyrics.sort_by { a, b => by_beat(a.beat, b.beat) }
+    let moves = Moves {}
+    let placed = place(raws, beats, swing, mut moves)
+    let out: Vec<Sung> = []
+    let inside = false
+    for l in lyrics {
+        let t = l.beat * TICKS.to_f64()
+        let n = nearest(raws, t)
+        if std.f64.abs(raws[n].start - t) > 6.0 { continue }
+        let text = l.text.replace("/", "").replace("\\", "").trim()
+        let open = text.ends_with("-")
+        if open { text = text[0..text.len() - 1].trim() }
+        if text.is_empty() || (!out.is_empty() && out[out.len() - 1].at == placed[n].start) { continue }
+        let syllable: Syllable = match (inside, open) {
+            (false, false) => .Single
+            (false, true) => .Begin
+            (true, true) => .Middle
+            (true, false) => .End
+        }
+        inside = open
+        out.push(Sung { at: placed[n].start, lyric: Lyric { text: move text, syllable } })
+    }
+    out
+}
+
+priv fn raws_of(track: midi.Track) -> Vec<Raw> fails { Error } {
+    if track.channel > 15 { fail .InvalidSong }
+    let out: Vec<Raw> = []
+    for n in track.notes {
+        if !(n.start >= 0.0 && n.length >= 0.0) || n.pitch > 127 || n.velocity == 0 || n.velocity > 127 { fail .InvalidSong }
+        if n.start + n.length > 1.0e9 { fail .TooLong }
+        let scale = TICKS.to_f64()
+        out.push(Raw { start: n.start * scale, end: (n.start + n.length) * scale, pitch: n.pitch, velocity: n.velocity })
+    }
+    out.sort_by { a, b => by_beat(a.start, b.start).then(a.pitch.cmp(b.pitch)) }
+    out
+}
+
+// The part without its music, and any notes that MusicXML has no octave for left out.
+priv fn part_for(track: midi.Track, number: u64, options: Options, mut raws: Vec<Raw>, mut report: Report) -> Part fails { Error } {
+    let part = Part {
+        name: if track.name.trim().is_empty() { "Part $number" } else { track.name.trim() }
+        channel: track.channel, drums: track.channel == 9
+    }
+    if track.program is .Some(p) {
+        if p.number > 127 { fail .InvalidSong }
+        part.program = .Some(p.number)
+    }
+    if part.drums { return part }
+    let shift = Shift {}
+    if part.program is .Some(p) { if !options.sounding { shift = shift_for(p) } }
+    let low: i64 = 127
+    let high: i64 = 0
+    for r in raws {
+        low = std.num.min(low, r.pitch.to_i64())
+        high = std.num.max(high, r.pitch.to_i64())
+    }
+    // Written octaves run from 0 to 9. Leave a semitone for names such as B sharp.
+    if low + shift.semitones < 13 || high + shift.semitones > 130 {
+        shift = Shift {}
+        if low < 13 && high <= 118 { shift = Shift { semitones: 12, steps: 7 } }
+        if low < 13 && high > 118 {
+            let count = raws.len()
+            raws.retain { r => r.pitch >= 13 }
+            report.out_of_range += count - raws.len()
+        }
+    }
+    part.transpose = Transpose { chromatic: (-shift.semitones).to_i8(), diatonic: (-shift.steps).to_i8() }
+    part
+}
+
+priv fn make(song: midi.Song, options: Options) -> Score fails { Error } {
+    let score = Score { title: options.title.clone() }
+    let report = Report {}
+    let played: Vec<u64> = []
+    let raws: Vec<Vec<Raw>> = []
+    let parts: Vec<Part> = []
+    let every: Vec<Raw> = []
+    let end = 0.0
+    for i in 0..song.tracks.len() {
+        let t = song.tracks[i]
+        report.bends += t.bends.len()
+        report.controls += t.controls.len()
+        report.pressures += t.pressures.len()
+        report.programs += t.changes.len()
+        let notes = raws_of(t)?
+        if notes.is_empty() { continue }
+        report.notes += notes.len()
+        parts.push(part_for(t, parts.len() + 1, options, mut notes, mut report)?)
+        for r in notes {
+            end = std.num.max(end, r.end)
+            every.push(r)
+        }
+        played.push(i)
+        raws.push(move notes)
+    }
+    if every.is_empty() { fail .Empty }
+    every.sort_by { a, b => by_beat(a.start, b.start) }
+
+    // A late last note can move past the bar line, so make room and trim it below.
+    let bars = bars_until(song, std.f64.ceil(end).to_u64() + 4, mut report)?
+    if song.keys.is_empty() {
+        report.key_guessed = true
+        let sharps = guess_key(song)
+        for b in mut bars { b.sharps = sharps }
+    }
+    let beats: Vec<Beat> = []
+    for bar in bars { for b in bar.beats { beats.push(Beat { at: bar.start + b.at, ..b }) } }
+    if parts.len() * bars.len() > MAX_SYMBOLS { fail .TooMany }
+    score.swing = is_swung(every, beats)
+
+    let moves = Moves {}
+    let voiced: Vec<Vec<(Vec<Chord>, Vec<Chord>)>> = []
+    let last: u64 = 0
+    for p in 0..parts.len() {
+        let staves: Vec<Vec<Raw>> = []
+        let wide = raws[p][0].pitch
+        let keyboard = false
+        if parts[p].program is .Some(n) { keyboard = is_keyboard(n) } else {
+            let low = wide
+            let high = wide
+            for r in raws[p] {
+                low = std.num.min(low, r.pitch)
+                high = std.num.max(high, r.pitch)
+            }
+            keyboard = low < 53 && high > 67
+        }
+        if keyboard && !parts[p].drums {
+            let (right, left) = hands(raws[p])
+            staves.push(move right)
+            staves.push(move left)
+        } else {
+            staves.push(raws[p].clone())
+        }
+        let out: Vec<(Vec<Chord>, Vec<Chord>)> = []
+        let all: Vec<Placed> = []
+        for i in 0..staves.len() {
+            let notes = tidy(place(staves[i], beats, score.swing, mut moves), mut report)
+            let mean = mean_pitch(notes) - parts[p].transpose.chromatic.to_f64()
+            let clef: Clef = if parts[p].drums { .Percussion } else if keyboard {
+                if i == 0 { .Treble } else { .Bass }
+            } else { clef_for(parts[p].program, mean) }
+            parts[p].staves.push(Staff { clef })
+            let pair = if parts[p].drums { drum_voices(notes, beats) } else { voices(notes, mut report) }
+            for c in pair.0 { last = std.num.max(last, c.end) }
+            for c in pair.1 { last = std.num.max(last, c.end) }
+            for n in notes { all.push(n) }
+            out.push(move pair)
+        }
+        all.sort_by { a, b => by_start(a, b) }
+        parts[p].dynamics = dynamics_of(all, bars)
+        voiced.push(move out)
+    }
+    bars.truncate(bar_at(bars, std.num.max(last, 1) - 1) + 1)
+
+    let sung: Vec<Sung> = []
+    let voice: u64 = 0
+    for l in song.lyrics { tick(l.beat)? }
+    if !song.lyrics.is_empty() {
+        voice = singer(raws, song, played)
+        if !parts[voice].drums { sung = words(song, raws[voice], beats, score.swing) }
+    }
+    let budget = Budget {}
+    let p: u64 = 0
+    for staves in move voiced {
+        let i: u64 = 0
+        let silent: Vec<Sung> = []
+        for (upper, lower) in move staves {
+            let clef = parts[p].staves[i].clef
+            let done = if p == voice {
+                staff(parts[p], bars, clef, move upper, move lower, mut sung, mut budget)?
+            } else {
+                staff(parts[p], bars, clef, move upper, move lower, mut silent, mut budget)?
+            }
+            parts[p].staves[i] = move done
+            i += 1
+        }
+        p += 1
+    }
+    report.lyrics = song.lyrics.len()
+    for s in sung { if s.used { report.lyrics -= 1 } }
+
+    for m in song.markers {
+        let at = tick(m.beat)?
+        if at > last || m.text.trim().is_empty() {
+            report.markers += 1
+            continue
+        }
+        let bar = bar_at(bars, at)
+        score.rehearsals.push(Rehearsal { bar, at: std.num.min(at - bars[bar].start, bars[bar].length), text: m.text.trim() })
+    }
+    score.rehearsals.sort_by { a, b => a.bar.cmp(b.bar).then(a.at.cmp(b.at)) }
+    score.tempos = tempos_of(song, bars, mut report)?
+    report.largest_move = moves.largest / TICKS.to_f64()
+    report.average_move = moves.sum / std.num.max(moves.count, 1).to_f64() / TICKS.to_f64()
+    score.bars = move bars
+    score.parts = move parts
+    score.report = move report
+    score
+}
+
+/// Turns played notes into a score that a person can read.
+pub fn build(song: midi.Song, options: Options) -> Result<Score, Error> { try make(song, options) }
