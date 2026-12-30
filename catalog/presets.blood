@@ -208,6 +208,7 @@ pub fn preset_count(kind: u32) -> u32 {
         ORGAN | PIANO => keys_count(kind)
         STRINGS => STRINGS_PRESETS.len().to_u32()
         GRANULAR => GRANULAR_PRESETS.len().to_u32()
+        ACID => ACID_PRESETS.len().to_u32()
         _ => 0
     }
 }
@@ -242,6 +243,7 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
         let p = GRANULAR_PRESETS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
+    if kind == ACID { return .Some(filled(ACID, ACID_PRESETS[i].name, ACID_PRESETS[i].values, [])) }
     if i >= PRESETS.len() { return .Some(new_synth_preset(index - PRESETS.len().to_u32())) }
     .Some(filled(SYNTH, PRESETS[i].name, PRESETS[i].values, []))
 }

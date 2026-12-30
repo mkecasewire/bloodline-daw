@@ -55,6 +55,15 @@ priv fn pure(kind: u32) -> Instrument {
         assert i.set(7, 1.0)
         return i
     }
+    if kind == ACID {
+        // Little is left of the saw but its lowest tone.
+        let i = make(ACID, 48_000.0)
+        set_all(mut i, [
+            (catalog.ACID_CUTOFF, 100.0), (catalog.ACID_RESONANCE, 0.0), (catalog.ACID_AMOUNT, 0.0), (catalog.ACID_ACCENT, 0.0),
+            (catalog.ACID_DRIVE, 0.0), (catalog.ACID_LEVEL, 1.0),
+        ])
+        return i
+    }
     let i = make(SAMPLER, 48_000.0)
     set_all(mut i, [
         (SAMPLER_ROOT, 45.0), (SAMPLER_LOOP, 1.0), (SAMPLER_ATTACK, 0.001), (SAMPLER_VELOCITY, 0.0), (SAMPLER_LEVEL, 1.0),
@@ -74,6 +83,7 @@ priv fn level_of(kind: u32) -> u32 {
     if kind == WAVETABLE { return catalog.WT_LEVEL }
     if kind == STRINGS { return 10 }
     if kind == GRANULAR { return 21 }
+    if kind == ACID { return catalog.ACID_LEVEL }
     if kind == DRUMS { 6 } else if kind == FM { FM_LEVEL } else if kind == SYNTH { SYNTH_LEVEL } else { SAMPLER_LEVEL }
 }
 

@@ -74,8 +74,10 @@ pub const GRANULAR: u32 = 109
 pub const SAMPLED: u32 = 110
 /// A synth or drum machine outside the computer, played over MIDI. It is not in `INSTRUMENTS`, because the engine never runs it.
 pub const HARDWARE: u32 = 111
+/// One voice with a steep filter, accents and slides.
+pub const ACID: u32 = 112
 /// Every kind of instrument that the engine runs.
-pub const INSTRUMENTS: [u32; 10] = [SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO, STRINGS, GRANULAR, SAMPLED]
+pub const INSTRUMENTS: [u32; 11] = [SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO, STRINGS, GRANULAR, SAMPLED, ACID]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
 pub struct Param {
@@ -140,6 +142,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         GRANULAR => .Some("Granular")
         SAMPLED => .Some("SF2 / SFZ")
         HARDWARE => .Some("Hardware synth")
+        ACID => .Some("Bass line")
         _ => .None
     }
 }
@@ -177,6 +180,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         SAMPLED => if index.to_u64() < SAMPLED_PARAMS.len() { .Some(SAMPLED_PARAMS[index.to_u64()].clone()) } else { .None }
         SAMPLER => if index.to_u64() < SAMPLER_PARAMS.len() { .Some(SAMPLER_PARAMS[index.to_u64()].clone()) } else { .None }
         HARDWARE => hardware_param(index)
+        ACID => if index.to_u64() < ACID_PARAMS.len() { .Some(ACID_PARAMS[index.to_u64()].clone()) } else { .None }
         STRINGS => if index.to_u64() < STRINGS_PARAMS.len() { .Some(STRINGS_PARAMS[index.to_u64()].clone()) } else { .None }
         GRANULAR => if index.to_u64() < GRANULAR_PARAMS.len() { .Some(GRANULAR_PARAMS[index.to_u64()].clone()) } else { .None }
         _ => .None
