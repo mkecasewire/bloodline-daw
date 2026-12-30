@@ -193,4 +193,7 @@ test "the tall panel of the dynamic equaliser leaves room to press in a low wind
     r.m.pick_device(r.m.song.add_effect(track, catalog.DYNAMIC_EQ, 0) ?? 0)
     r.redraw()
     assert r.m.explain_h() > 0.0 && r.m.lanes_h() >= 18.0
+    // Each band keeps its own column.
+    let (first, last) = (r.controls("Band 1 Frequency")[0], r.controls("Band 1 Release")[0])
+    assert first.0 == last.0 && first.1 < last.1
 }
