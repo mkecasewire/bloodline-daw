@@ -1,0 +1,216 @@
+/// Tests for the encoder. Files from the reference encoder give the expected headers and sizes.
+namespace flac_stream
+
+priv struct Encoded {
+    file: Vec<u8>
+    end: Finished
+}
+
+/// A whole file from audio handed over `piece` frames at a time.
+priv fn encode_pieces(
+    audio: [i32]
+    rate: u32
+    channels: u32
+    bits: u32
+    piece: u64
+) -> Encoded fails { std.NotFound } {
+    let .Some(e) = Encoder.new(rate, channels, bits) else { fail std.NotFound {} }
+    let body: Vec<u8> = []
+    let at: u64 = 0
+    while at < audio.len() {
+        let to = std.num.min(at + piece * channels.to_u64(), audio.len())
+        assert e.write(audio[at..to], mut body)
+        at = to
+    }
+    let end = (move e).finish(mut body)
+    let file = end.header.to_vec()
+    file.append_copy(body)
+    Encoded { file, end }
+}
+
+priv fn encode_all(audio: [i32], channels: u32, bits: u32) -> Vec<u8> fails { std.NotFound } {
+    let e = encode_pieces(audio, 48000, channels, bits, 1000000)?
+    e.file
+}
+
+test "headers and checksums equal those of the reference encoder" {
+    let compared: u64 = 0
+    for f in fixtures() {
+        if (f.bits != 16 && f.bits != 24) || f.rate < 8000 { continue }
+        let audio = signal(f.signal, f.channels, f.bits, f.frames)
+        let theirs = from_hex(f.hex)
+        let ours = encode_pieces(audio, f.rate, f.channels, f.bits, 1000)?
+        // Rate, channels, bits, length and MD5: bytes 18 to 41. The fields before them depend on the encoder.
+        assert ours.file[18..42] == theirs[18..42]
+        assert ours.end.frames == f.frames && ours.end.clipped == 0
+        assert decode_all(ours.file)?.audio == audio
+        compared += 1
+    }
+    assert compared > 15
+}
+
+test "the header gives the sizes of the blocks" {
+    let audio = signal(.Song, 2, 16, 10000)
+    let whole = encode_pieces(audio, 48000, 2, 16, 10000)?
+    // Blocks come out as soon as 4096 frames are in, so the first two can be told apart from the last.
+    let .Some(e) = Encoder.new(48000, 2, 16) else { fail std.NotFound {} }
+    let out: Vec<u8> = []
+    let sizes: Vec<u32> = []
+    for part in [audio[..8190], audio[8190..8192], audio[8192..16384], audio[16384..]] {
+        assert e.write(part, mut out)
+        sizes.push(out.len().to_u32())
+        out.clear()
+    }
+    let end = (move e).finish(mut out)
+    assert sizes[0] == 0 && sizes[1] > 0 && sizes[2] > 0 && sizes[3] == 0
+    let last = out.len().to_u32()
+    assert last > 0 && last < sizes[1]
+    // RFC 9639, 8.2: 16 bits each for the smallest and largest block in frames, then 24 bits each in bytes.
+    assert end.header == whole.end.header
+    assert end.header[..12] == b"fLaC\x80\x00\x00\x22\x10\x00\x10\x00"
+    assert std.bytes.load_u24_be(end.header, 12) == last
+    assert std.bytes.load_u24_be(end.header, 15) == std.num.max(sizes[1], sizes[2])
+}
+
+test "every layout and size comes back unchanged" {
+    for channels in 1u32..=8 {
+        for bits in [16u32, 24] {
+            for s in [Signal.Song, .Noise, .Silence, .Extremes, .MidSide, .LeftSide, .SideRight] {
+                for frames in [1u64, 2, 5, 33, 700] {
+                    let audio = signal(s, channels, bits, frames)
+                    assert decode_all(encode_all(audio, channels, bits)?)?.audio == audio
+                }
+            }
+        }
+    }
+}
+
+test "every kind of sample rate is written" {
+    let audio = signal(.Song, 1, 16, 5000)
+    // With and without a code of its own, in kHz, in Hz, in tens of Hz, and one that only fits in the header.
+    for rate in [
+        8000u32, 11025, 16000, 22050, 24000, 32000, 37000, 44100, 48000, 65535, 88200, 96000, 134560
+        176400, 191999, 192000
+    ] {
+        let got = decode_all(encode_pieces(audio, rate, 1, 16, 5000)?.file)?
+        assert got.info.rate == rate && got.audio == audio
+    }
+}
+
+test "the size of the pieces does not change the file" {
+    let audio = signal(.Song, 3, 16, 9000)
+    let whole = encode_pieces(audio, 48000, 3, 16, 9000)?.file
+    for piece in [1u64, 7, 4095, 4096, 4097] {
+        assert encode_pieces(audio, 48000, 3, 16, piece)?.file == whole
+    }
+}
+
+// Zeros mean "unknown" (RFC 9639, 8.2); `flac -t` accepts the file with a warning.
+test "no audio at all gives a header without length or MD5" {
+    let e = encode_pieces([], 44100, 2, 16, 1)?
+    assert e.file.len() == HEADER_BYTES && e.end.frames == 0
+    assert std.enc.hex_str(e.file[22..]) == "0000000000000000000000000000000000000000"
+    assert decode_all(e.file)?.audio.is_empty()
+}
+
+// The reference encoder writes 14 bytes for a full block of stereo silence, and 16 for the odd last one.
+test "silence costs as little as in the reference encoder" {
+    assert encode_all(signal(.Silence, 2, 16, 5000), 2, 16)?.len() <= HEADER_BYTES + 30
+}
+
+// `flac` promises at most 32 bytes on top of a block, and one more bit per frame for the difference of two channels.
+test "noise hardly costs more than plain samples" {
+    for channels in [1u32, 2, 8] {
+        for bits in [16u32, 24] {
+            for s in [Signal.Noise, .Extremes] {
+                let audio = signal(s, channels, bits, 8200)
+                let plain = audio.len() * bits.to_u64() / 8 + 3 * 32 + (if channels == 2 { 8200 / 8 } else { 0 })
+                assert encode_all(audio, channels, bits)?.len() <= HEADER_BYTES + plain
+            }
+        }
+    }
+}
+
+// `flac -5` 1.4.3 needs 52799 bytes for the blocks of this audio, which is 80000 bytes long.
+test "files are about as small as those of the reference encoder" {
+    assert encode_all(signal(.Song, 2, 16, 20000), 2, 16)?.len() - HEADER_BYTES < 52799 + 527
+}
+
+test "similar channels and unused low bits cost next to nothing" {
+    let one = signal(.Song, 1, 16, 8192)
+    let twice: Vec<i32> = []
+    let padded: Vec<i32> = []
+    for x in one {
+        twice.push(x)
+        twice.push(x)
+        padded.push(x * 256)
+    }
+    let mono = encode_all(one, 1, 16)?.len()
+    assert encode_all(twice, 2, 16)?.len() < mono + 10
+    // The same audio in 24 bits.
+    assert encode_all(padded, 1, 24)?.len() < mono + 20
+}
+
+// Float input. With 16 bits one step is 1 / 32768, which a float holds exactly.
+priv fn from_floats(x: [f32], bits: u32) -> (Vec<i32>, u64) fails { std.NotFound, flac.Error } {
+    let .Some(e) = Encoder.new(48000, 1, bits) else { fail std.NotFound {} }
+    let body: Vec<u8> = []
+    assert e.write_float(x, mut body)
+    let end = (move e).finish(mut body)
+    let file = end.header.to_vec()
+    file.append_copy(body)
+    (decode_all(file)?.audio, end.clipped)
+}
+
+test "floats are scaled by full scale, rounded to nearest and clipped" {
+    let step: f32 = 1.0 / 32768.0
+    let (got, clipped) = from_floats([
+        0.0, 0.5, -0.5, 1.0, -1.0, step, -step, step * 0.5, step * -0.5, step * 0.49, step * 1.51, 0.99999
+    ], 16)?
+    assert got == [0, 16384, -16384, 32767, -32768, 1, -1, 1, -1, 0, 2, 32767] && clipped == 0
+    let odd = [1.0001f32, -1.0001, 300.0, std.f32.INFINITY, std.f32.NEG_INFINITY, std.f32.NAN, 0.25]
+    let (loud, count) = from_floats(odd, 24)?
+    assert loud == [8388607, -8388608, 8388607, 8388607, -8388608, 0, 2097152] && count == 6
+}
+
+test "24-bit audio survives the way through floats" {
+    let audio = signal(.Noise, 1, 24, 3000)
+    let floats = [to_float(x, 24) for x in audio]
+    let (got, clipped) = from_floats(floats, 24)?
+    assert got == audio && clipped == 0
+}
+
+test "bad settings and samples are refused and change nothing" {
+    for c in [
+        (7999u32, 2u32, 16u32), (192001, 2, 16), (48000, 0, 16), (48000, 9, 16), (48000, 2, 0), (48000, 2, 20)
+        (48000, 2, 32)
+    ] {
+        assert Encoder.new(c.0, c.1, c.2).is_none()
+    }
+    let .Some(e) = Encoder.new(48000, 2, 16) else { fail std.NotFound {} }
+    let out: Vec<u8> = []
+    // Half a frame, and numbers that need 17 bits.
+    assert !e.write([1, 2, 3], mut out) && !e.write([0, 32768], mut out) && !e.write([-32769, 0], mut out)
+    assert !e.write_float([0.5], mut out)
+    assert e.write([1, -32768, 32767, 4], mut out)
+    let end = (move e).finish(mut out)
+    let file = end.header.to_vec()
+    file.append_copy(out)
+    assert decode_all(file)?.audio == [1, -32768, 32767, 4]
+}
+
+test "loud signals that a prediction overshoots come back unchanged" (seed: u64) {
+    // Square waves and steps between full scale values give the largest errors a predictor can make.
+    let rng = seed + 1
+    for bits in [16u32, 24] {
+        let top = (1i32 << (bits.to_i32() - 1)) - 1
+        let audio: Vec<i32> = []
+        while audio.len() < 12000 {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            let v = if rng >> 63 == 0 { top } else { -top - 1 }
+            for _ in 0..1 + (rng >> 40) % (1 + seed * 5) { audio.push(v) }
+        }
+        if audio.len() % 2 == 1 { audio.push(0) }
+        assert decode_all(encode_all(audio, 2, bits)?)?.audio == audio
+    }
+}

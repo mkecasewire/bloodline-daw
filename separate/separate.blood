@@ -1,2 +1,107 @@
 /// Splits a recording into parts.
 namespace separate
+
+/// Output order is hits/tones/remainder, centre/sides or background/foreground.
+@derive(Copy, Eq, Show)
+pub enum Method { Hits, Centre, Repeat }
+
+/// Reasons why a job or a piece cannot be processed.
+@derive(Copy, Eq, Show)
+pub enum Error { StereoRequired, InvalidRate, InvalidAmount, WrongLength, InvalidSample, Cancelled, Finished }
+
+/// A range of source frames, including the context needed for the next piece.
+@derive(Copy, Eq, Show)
+pub struct Request { pub start: u64, pub length: u64 }
+
+/// One part, with an empty right channel for mono.
+pub struct Audio { pub left: Vec<f32> = [], pub right: Vec<f32> = [] }
+
+/// Consecutive output frames starting at start. Only Hits has a nonempty remainder.
+pub struct Chunk {
+    pub start: u64
+    pub first: Audio = Audio {}
+    pub second: Audio = Audio {}
+    pub remainder: Audio = Audio {}
+}
+
+/// Separation strength chosen on the mixtures in the package tests.
+pub fn default_amount(method: Method) -> f32 {
+    match method { .Hits => HPSS_DEFAULT, .Centre => CENTRE_DEFAULT, .Repeat => REPET_DEFAULT }
+}
+
+/// A bounded offline job. The caller supplies just the requested samples on each step.
+pub struct Job {
+    priv method: Method
+    priv rate: u32
+    priv stereo: bool
+    priv total: u64
+    priv amount: f32
+    priv hop: u64
+    priv piece: u64
+    priv window: Vec<f32>
+    priv done: u64 = 0
+    priv cancelled: bool = false
+    priv tail: Audio = Audio {}
+    priv tone_tail: Audio = Audio {}
+}
+
+/// Set up a job at the source rate with strength in the range 0 to 1.
+pub fn Job.new(method: Method, rate: u32, stereo: bool, frames: u64, amount: f32) -> Result<Job, Error> {
+    if method is .Centre && !stereo { return .Err(.StereoRequired) }
+    if rate < 8000 || rate > 192000 { return .Err(.InvalidRate) }
+    if !std.f32.is_finite(amount) || amount < 0.0 || amount > 1.0 { return .Err(.InvalidAmount) }
+    let hop = 128u64
+    while rate.to_u64() > hop * 125 { hop *= 2 }
+    let n = hop * 4
+    let window = Vec.from_fn(n) { i => (0.5 - 0.5 * std.f64.cos(std.f64.TAU * i.to_f64() / n.to_f64())).to_f32() }
+    // Balance the pieces so the last REPET segment also has enough cycles.
+    let limit = if method is .Repeat { 12 * rate.to_u64() / hop } else { 128u64 }
+    let hops = frames / hop + if frames % hop == 0 { 0u64 } else { 1u64 }
+    let pieces = std.num.max(1u64, (hops + limit - 1) / limit)
+    let piece = ((hops + pieces - 1) / pieces) * hop
+    .Ok(Job { method, rate, stereo, total: frames, amount, hop, piece, window: move window })
+}
+
+/// Fraction of output frames already delivered.
+pub fn Job.progress(job: Job) -> f64 {
+    if job.total == 0 { 1.0 } else { job.done.to_f64() / job.total.to_f64() }
+}
+
+/// Stop between pieces and discard any pending overlap.
+pub fn Job.cancel(mut job: Job) {
+    job.cancelled = true
+    job.tail = Audio {}
+    job.tone_tail = Audio {}
+}
+
+/// Next input range, or None after completion or cancellation.
+pub fn Job.request(job: Job) -> Option<Request> {
+    if job.cancelled || job.done == job.total { return .None }
+    let context = if job.method is .Hits { 8 * job.hop } else { 0u64 }
+    let before = std.num.min(job.done, context)
+    let length = before + std.num.min(job.total - job.done, job.piece + context + 3 * job.hop)
+    .Some(Request { start: job.done - before, length })
+}
+
+/// Process one requested range. Errors leave the job at the same position.
+pub fn Job.process(mut job: Job, left: [f32], right: [f32]) -> Result<Chunk, Error> {
+    if job.cancelled { return .Err(.Cancelled) }
+    let .Some(req) = job.request() else { return .Err(.Finished) }
+    if left.len() != req.length || right.len() != (if job.stereo { req.length } else { 0u64 }) {
+        return .Err(.WrongLength)
+    }
+    if !valid(left) || !valid(right) { return .Err(.InvalidSample) }
+    let count = std.num.min(job.total - job.done, job.piece)
+    let offset = job.done - req.start
+    let chunk = render(mut job, left, right, offset, count)
+    job.done += count
+    .Ok(move chunk)
+}
+
+// Keep squared spectral amplitudes finite, including at the largest FFT size.
+priv fn valid(samples: [f32]) -> bool {
+    for x in samples {
+        if !std.f32.is_finite(x) || x.abs() > 1.0e10 { return false }
+    }
+    true
+}

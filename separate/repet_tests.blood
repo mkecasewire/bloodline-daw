@@ -1,0 +1,64 @@
+namespace separate
+
+test "the beat spectrum tracks a repeated figure under isolated notes" {
+    let mag = Vec.filled(300 * 16, 0.0f32)
+    for t in 0..300u64 {
+        let phase = t % 50
+        if phase < 8 { mag[t * 16 + 1] = 3.0 }
+        if phase >= 20 && phase < 32 { mag[t * 16 + 4] = 2.0 }
+        if t >= 94 && t < 179 { mag[t * 16 + 12] = 1.2 }
+    }
+    assert period(mag, 300, 16, 0.01) == 50
+}
+
+test "the median follows a loop and rejects an isolated note at the start and end" {
+    let mag: Vec<f32> = [1.0, 3.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 3.0]
+    let mask: [f32; 2] = [0.0; 2]
+    for t in [0u64, 4] {
+        repet(mag, 5, 2, t, 1, 0.0, mut mask)
+        assert mask[0] == 1.0 && mask[1] == 1.0 / 3.0
+        repet(mag, 5, 2, t, 1, 1.0, mut mask)
+        assert mask[0] == 1.0 && mask[1] == 0.0
+    }
+}
+
+// Six identical bass figures. The upper voice sweeps through several bass
+// harmonics once over the clip, or repeats in lockstep in the hard case.
+priv fn repeat_mix(synced: bool) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+    let cycle = if synced { 3584u64 } else { 3680u64 }
+    let length = 6 * cycle
+    let duration = (if synced { cycle } else { length }).to_f64() / 8000.0
+    let backing: Vec<f32> = []
+    let lead: Vec<f32> = []
+    let mix: Vec<f32> = []
+    for i in 0..length {
+        let time = (i % cycle).to_f64() / 8000.0
+        let hz = if time < 0.160 { 156.25 } else if time >= 0.208 && time < 0.406 { 234.375 } else { 0.0 }
+        let bass = 0.375 * std.f64.sin(std.f64.TAU * hz * time)
+        let t = if synced { time } else { i.to_f64() / 8000.0 }
+        let phase = std.f64.TAU * (180.0 * t + 280.0 * t * t / duration)
+        let amplitude = if synced { 0.25 } else { 0.15 }
+        let envelope = amplitude * (1.0 - std.f64.cos(std.f64.TAU * 4.0 * t))
+        let voice = envelope * (std.f64.sin(phase) + 0.3 * std.f64.sin(2.0 * phase))
+        backing.push(bass.to_f32())
+        lead.push(voice.to_f32())
+        mix.push((bass + voice).to_f32())
+    }
+    (move backing, move lead, move mix)
+}
+
+test "REPET lifts a moving voice but cannot tell two repeating parts apart" {
+    for synced in [false, true] {
+        let (backing, lead, mix) = repeat_mix(synced)
+        let out = split(.Repeat, 8000, default_amount(.Repeat), mix, [])
+        assert out.first.left.len() == mix.len() && out.second.left.len() == mix.len()
+        let bg = improvement(backing, mix, out.first.left)
+        let fg = improvement(lead, mix, out.second.left)
+        if synced {
+            // Both parts repeat. Expect both in the background, with no SDR gain.
+            assert bg.abs() < 0.2 && fg.abs() < 0.2
+        } else {
+            assert bg > 12.0 && fg > 17.0
+        }
+    }
+}
