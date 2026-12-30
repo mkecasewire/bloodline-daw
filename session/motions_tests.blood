@@ -76,7 +76,7 @@ test "motions survive saving, and damaged ones are refused" {
     assert load_reason(mut copy, s.save()) == "" && copy.project() == s.project()
     // Version 10 had none.
     let still = rack()
-    copy.load(std.bytes.of_str(still.save().replace(",\"motions\":[]", "").replace(",\"main_motions\":[]", "").replace("\"version\":22", "\"version\":10")))?
+    copy.load(std.bytes.of_str(still.save().replace(",\"motions\":[]", "").replace(",\"main_motions\":[]", "").replace("\"version\":23", "\"version\":10")))?
     assert copy.project() == still.project()
 }
 
@@ -147,10 +147,10 @@ test "a motion starts with each note only where every voice has the setting" {
     let synth = s.set_instrument(1, catalog.SYNTH) ?? 0
     let cutoff = Control { track: 1, target: synth, param: catalog.SYNTH_CUTOFF }
     let each = Motion { notes: true, ..swing_of(0, 0.5) }
-    assert s.has_notes(cutoff) && s.set_motion(cutoff, each)
+    assert s.can_start_with_notes(cutoff) && s.set_motion(cutoff, each)
     let words = read_words(s, 0.0)
     assert words[words.len() - 8] == 3.0 && words[words.len() - 6] == catalog.SYNTH_CUTOFF.to_f64()
-    for id in [at_level(1, 0), Control { param: catalog.SYNTH_NOISE, ..cutoff }] { assert !s.has_notes(id) && !s.set_motion(id, each) && s.set_motion(id, swing_of(0, 0.5)) }
+    for id in [at_level(1, 0), Control { param: catalog.SYNTH_NOISE, ..cutoff }] { assert !s.can_start_with_notes(id) && !s.set_motion(id, each) && s.set_motion(id, swing_of(0, 0.5)) }
     let copy = Session.new()
     copy.load(std.bytes.of_str(s.save()))?
     assert copy.project() == s.project()

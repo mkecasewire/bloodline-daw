@@ -65,6 +65,15 @@ pub fn Model.swing(m: Model, of: session.Control, value: f64) -> Option<Swing> {
     .Some(Swing { low: s.moved(value, -x.depth), now: if x.notes { .None } else { .Some(s.moved(value, x.depth * now)) }, high: s.moved(value, x.depth) })
 }
 
+/// A device with every setting where its motion has it at the playhead, as far as that is known here.
+pub fn Model.moved(m: Model, x: session.Device) -> session.Device {
+    let out = x.clone()
+    for i in 0..out.params.len() {
+        if m.swing(m.setting_control(x.id, i.to_u32()), x.params[i]) is .Some(s) { out.params[i] = s.now ?? x.params[i] }
+    }
+    out
+}
+
 /// The swing of a slider or fader.
 pub fn Model.knob_swing(m: Model, knob: Knob) -> Option<Swing> {
     if m.control_of(knob) is .Some(of) { m.swing(of, m.knob(knob)) } else { .None }
@@ -74,11 +83,25 @@ pub fn Model.knob_swing(m: Model, knob: Knob) -> Option<Swing> {
 pub fn motion_items(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, y: f64, w: f64) {
     let moves = m.song.motion(of).is_some()
     item(mut v, "move", if moves { "Change how it moves…" } else { "Move by itself" }, w, false, Msg.OpenMotion { of, x, y })
-    if moves { item(mut v, "stop", "Stop moving", w, false, Msg.StopMotion { of }) }
+    if moves {
+        item(mut v, "stop", "Stop moving", w, false, Msg.StopMotion { of })
+        item(mut v, "copy-motion", "Copy motion", w, false, Msg.CopyMotion { of })
+    }
+    if m.pasted_motion(of).is_some() { item(mut v, "paste-motion", "Paste motion", w, false, Msg.PasteMotion { of }) }
+}
+
+/// The copied motion as this control can take it: a round for each note only where there are notes. `.None` if nothing is
+/// copied or it cannot follow that track.
+pub fn Model.pasted_motion(m: Model, of: session.Control) -> Option<session.Motion> {
+    let .Some(x) = m.copied_motion else { return .None }
+    if x.track != 0 && !m.song.follow_choices(of).view_of().any({ id => id == x.track }) { return .None }
+    .Some(session.Motion { param: of.param, notes: x.notes && m.song.can_start_with_notes(of), ..x.clone() })
 }
 
 /// How many lines those are.
-pub fn motion_lines(m: Model, of: session.Control) -> f64 { if m.song.motion(of).is_some() { 2.0 } else { 1.0 } }
+pub fn motion_lines(m: Model, of: session.Control) -> f64 {
+    if m.song.motion(of).is_some() { 3.0 } else { 1.0 } + if m.pasted_motion(of).is_some() { 1.0 } else { 0.0 }
+}
 
 // Steps to begin with: those there are, or a row that falls from step to step.
 priv fn with_steps(x: session.Motion, count: u64) -> session.Motion {
@@ -92,7 +115,7 @@ pub fn motion_panel(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, 
     let .Some(now) = m.song.motion(of) else { return }
     let follows = now.shape == catalog.FOLLOW
     let w = if follows { 4.0 } else { 3.0 } * COLUMN_W
-    let notes = !follows && m.song.has_notes(of)
+    let notes = !follows && m.song.can_start_with_notes(of)
     let h = if notes { 12.0 } else { 11.0 } * ITEM_H + if now.shape == catalog.STEPS { STEPS_H + 2.0 * ITEM_H } else if now.shape == catalog.DRAWN { DRAW_H } else if now.shape == catalog.RANDOM || follows { ITEM_H } else { 0.0 }
     let (left, top) = if m.song.device(of.target).is_some() { (x - w / 2.0, m.dock_top() - h - 6.0) }
         else { (if x + w + 90.0 < m.w { x + 80.0 } else { x - w - 120.0 }, y - h / 2.0) }

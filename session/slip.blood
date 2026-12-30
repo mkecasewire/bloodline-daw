@@ -23,12 +23,7 @@ pub fn Session.slip_clips(mut s: Session, ids: [u32], beats: f64) -> bool {
             }
             let later = [notes.Note { start: n.start - to, ..n } for n in s.lists[k].notes]
             if tidy(later) is .Some(xs) {
-                let old: view Wheels = s.lists[k].wheels
-                let turned = Wheels {
-                    bend: [Point { beat: x.beat - to, ..x } for x in old.bend if x.beat - to <= MAX_BEATS]
-                    modulation: [Point { beat: x.beat - to, ..x } for x in old.modulation if x.beat - to <= MAX_BEATS]
-                }
-                let id = add_list(mut s, move xs, move turned)
+                let id = add_list(mut s, move xs, s.lists[k].wheels.later(-to))
                 made.push((c.sample, to, id))
                 s.p.clips[i].sample = id
                 s.p.clips[i].offset = 0.0

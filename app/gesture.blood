@@ -162,7 +162,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         m.choose_more(id, t.shift)
         return
     }
-    if grab is .Body { clip } && t.cmd && t.alt { grab = .Slip { clip } }
+    if grab is .Body { clip } | .Level { clip, .. } | .AddLevel { clip } && t.cmd && t.alt { grab = .Slip { clip } }
     if t.clicks == 2 && !(grab is .Slip { .. }) {
         if grab is .NotesEdge { m.toggle_tall_notes(); return }
         if grab is .Head { id } {

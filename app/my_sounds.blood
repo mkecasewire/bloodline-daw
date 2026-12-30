@@ -114,10 +114,13 @@ priv fn same_kind(a: session.Device, b: session.Device) -> bool {
     a.plugin.is_none() && b.plugin.is_none()
 }
 
+// The motions a sound keeps. What follows a track of the song does not mean anything in another one.
+priv fn own_motions(d: session.Device) -> Vec<session.Motion> { [x.clone() for x in d.motions if x.track == 0] }
+
 priv fn same_state(a: session.Device, b: session.Device) -> bool {
     let x = if a.plugin is .Some(p) { p.state.clone() } else { "" }
     let y = if b.plugin is .Some(p) { p.state.clone() } else { "" }
-    same_kind(a, b) && a.params == b.params && a.samples.len() == b.samples.len() && x == y
+    same_kind(a, b) && a.params == b.params && own_motions(a) == own_motions(b) && a.samples.len() == b.samples.len() && x == y
 }
 
 priv fn SoundBook.audio(b: SoundBook, id: u32) -> Option<SoundAudio> {
@@ -243,7 +246,7 @@ priv fn Model.take_devices(mut m: Model, from: [session.Device], chain: bool) ->
             samples.push(audio.id)
             m.own.book.samples.push(audio)
         }
-        out.push(session.Device { id: 0, kind: d.kind, on: d.on || !chain, params: d.params.clone(), samples, plugin: d.plugin.clone() })
+        out.push(session.Device { id: 0, kind: d.kind, on: d.on || !chain, params: d.params.clone(), samples, plugin: d.plugin.clone(), motions: own_motions(d) })
     }
     out
 }
@@ -275,7 +278,7 @@ priv fn Model.save_sound(mut m: Model, name: str, chain: bool, over: u32) {
 // Using
 
 // Gives a device the settings of a saved one. Only what differs is changed, because every change copies the project.
-priv fn fill_device(mut m: Model, id: u32, from: session.Device, pairs: [(u32, u32)]) -> bool {
+priv fn fill_device(mut m: Model, track: u32, id: u32, from: session.Device, pairs: [(u32, u32)]) -> bool {
     let .Some(found) = m.song.device(id) else { return false }
     let old = found.to_owned()
     if old.params.len() != from.params.len() || old.samples.len() != from.samples.len() { return false }
@@ -287,13 +290,26 @@ priv fn fill_device(mut m: Model, id: u32, from: session.Device, pairs: [(u32, u
         if old.samples[i] != sample && !m.song.set_device_sample(id, i.to_u32(), sample) { return false }
     }
     if from.plugin is .Some(p) { return m.song.set_plugin_state(id, p.state) }
+    put_own_motions(mut m.song, track, id, from.motions)
+}
+
+// Has a device move the way a sound does, and not in any other.
+priv fn put_own_motions(mut s: session.Session, track: u32, id: u32, to: [session.Motion]) -> bool {
+    let .Some(found) = s.device(id) else { return false }
+    for x in found.motions.clone() {
+        if !to.any({ y => y.param == x.param }) && !s.clear_motion(session.Control { track, target: id, param: x.param }) { return false }
+    }
+    for x in to {
+        let of = session.Control { track, target: id, param: x.param }
+        if !(s.motion(of) is .Some(y) && y == x) && !s.set_motion(of, x) { return false }
+    }
     true
 }
 
 priv fn add_saved(mut m: Model, track: u32, from: session.Device, at: u64) -> Option<u32> {
     let made = if from.plugin is .Some(p) { m.song.add_plugin(track, p.id, p.name, p.vendor, at) } else { m.song.add_effect(track, from.kind, at) }
     let .Some(id) = made else { return .None }
-    if fill_device(mut m, id, from, []) { .Some(id) } else { .None }
+    if fill_device(mut m, track, id, from, []) { .Some(id) } else { .None }
 }
 
 // The device that shows the sound afterwards; none if it does not fit.
@@ -310,14 +326,14 @@ priv fn place_devices(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u32, 
         return .Some(shown)
     }
     if m.song.device(goal.device) is .Some(x) && same_kind(x, first) {
-        return if fill_device(mut m, goal.device, first, pairs) { .Some(goal.device) } else { .None }
+        return if fill_device(mut m, goal.track, goal.device, first, pairs) { .Some(goal.device) } else { .None }
     }
     if !catalog.is_instrument(first.kind) {
         let at = if m.dock is .Some(d) && !d.instrument && d.device != 0 { d.row + 1 } else { session.MAX_EFFECTS }
         return add_saved(mut m, goal.track, first, at)
     }
     let .Some(id) = m.song.set_instrument(goal.track, first.kind) else { return .None }
-    if fill_device(mut m, id, first, pairs) { .Some(id) } else { .None }
+    if fill_device(mut m, goal.track, id, first, pairs) { .Some(id) } else { .None }
 }
 
 /// Puts a sound where it goes, as one undo step. `pairs` are ids of recordings here and in the song.
@@ -607,7 +623,7 @@ priv fn draw_all_sounds(mut v: ui.View<Msg>, m: Model) {
 
 priv fn valid_saved(mut scratch: session.Session, track: u32, d: session.Device, chain: bool, known: Map<u32, bool>) -> bool {
     if d.plugin is .Some(p) {
-        if d.kind != session.PLUGIN || !d.params.is_empty() || !d.samples.is_empty() { return false }
+        if d.kind != session.PLUGIN || !d.params.is_empty() || !d.samples.is_empty() || !d.motions.is_empty() { return false }
         let .Some(id) = scratch.add_plugin(track, p.id, p.name, p.vendor, 0) else { return false }
         let ok = scratch.set_plugin_state(id, p.state)
         scratch.remove_device(id)
@@ -617,7 +633,14 @@ priv fn valid_saved(mut scratch: session.Session, track: u32, d: session.Device,
     let settings = catalog.params(d.kind)
     if d.params.len() != settings.len() || d.samples.len() != catalog.sample_count(d.kind).to_u64() { return false }
     for i in 0..settings.len() { if !settings[i].accepts(d.params[i]) { return false } }
-    d.samples.view_of().all({ id => id == 0 || (known.get(id) ?? false) })
+    if !d.samples.view_of().all({ id => id == 0 || (known.get(id) ?? false) }) { return false }
+    if d.motions.is_empty() { return true }
+    let made = if catalog.is_instrument(d.kind) { scratch.set_instrument(track, d.kind) } else { scratch.add_effect(track, d.kind, 0) }
+    let .Some(id) = made else { return false }
+    // Whatever the song would not take as it stands is damaged.
+    let ok = put_own_motions(mut scratch, track, id, d.motions) && scratch.device(id) is .Some(x) && x.motions == d.motions
+    if catalog.is_effect(d.kind) { scratch.remove_device(id) }
+    ok
 }
 
 priv fn read_book(json: [u8]) -> Option<SoundBook> {

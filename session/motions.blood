@@ -124,7 +124,7 @@ priv fn rename_followed(mut t: Track, ids: [(u32, u32)]) {
 }
 
 /// Whether a motion of this control can start with each note.
-pub fn Session.has_notes(s: Session, id: Control) -> bool { with_notes(s.p, id) }
+pub fn Session.can_start_with_notes(s: Session, id: Control) -> bool { with_notes(s.p, id) }
 
 priv fn with_notes(p: Project, id: Control) -> bool {
     if track_index(p, id.track) is .Some(i) && p.tracks[i].instrument is .Some(d) { d.id == id.target && catalog.moves_with_notes(d.kind, id.param) } else { false }

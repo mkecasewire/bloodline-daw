@@ -76,6 +76,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Beats { action } => if m.drag.is_none() { on_beats(mut m, action) }
         .Hear { action } => if m.drag.is_none() { hear_action(mut m, action) }
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
+        .Cleanup { msg: act } => on_cleanup(mut m, act)
         .EditSound { edit } => if m.drag.is_none() { edit_sound(mut m, edit) }
         .Tune { edit } => if m.drag.is_none() { edit_tune(mut m, edit) }
         .Escape => {
@@ -133,7 +134,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.finish_edit()
             // The list of sends stays open while they change.
             let stays = m.menu is .Sends { .. } && other is .Nudge { .. } | .ResetKnob { .. } | .RemoveSend { .. }
-                || m.menu is .CellDetails && other is .Nudge { .. } | .ResetKnob { .. } | .Launcher { .. }
+                || m.menu is .CellDetails && other is .Nudge { .. } | .Follow { .. } | .Edit { what: .Clip { .. } } | .ResetKnob { .. } | .Launcher { .. }
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
             if !stays { m.menu = .None }
             let track = m.track
@@ -251,6 +252,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .OpenMotion { of, x, y } => m.open_motion(of, x, y)
         .SetMotion { of, to } => { let _ = m.set_motion(of, to) }
         .StopMotion { of } => { let _ = m.song.clear_motion(of) }
+        .CopyMotion { of } => m.copied_motion = m.song.motion(of).map({ move x => x.to_owned() })
+        .PasteMotion { of } => if m.pasted_motion(of) is .Some(to) { let _ = m.set_motion(of, to) }
         .OpenFollowed { of, x, y } => m.menu = .Followed { of, x, y }
         .FollowTrack { of, track, x, y } => {
             if m.song.motion(of) is .Some(now) { let _ = m.set_motion(of, session.Motion { track, ..now.to_owned() }) }
@@ -595,7 +598,8 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .ClipName { id } => if m.song.clip(id) is .Some(c) { c.name.clone() } else { return }
         .Track { id } => if m.song.track(id) is .Some(t) { t.name.clone() } else { return }
         .Part { id } => if m.song.marker(id) is .Some(x) { x.name.clone() } else { return }
-        .Clip { id, field } => if m.song.clip(id) is .Some(c) { m.clip_text(c, field) } else { return }
+        .Clip { id, field } => if m.song.clip(id) is .Some(c) { m.clip_text(c, field) }
+            else if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { clip_sound_text(field, x.tempo, x.pitch) } else { return }
         .Level { knob } => gain_text(m.knob(knob))
         .Setting { id, index } => if m.setting(id, index) is .Some((p, value)) { setting_text(p, value) } else { return }
     }

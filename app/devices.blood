@@ -839,7 +839,8 @@ priv fn draw_curve(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
                 write(mut v, text, 2.0, top + c.h * i.to_f64() / 4.0 - 6.0, left - 10.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
             }
             for (hz, text) in marks { write(mut v, text, left + c.w * std.f64.log10(hz / 20.0) / 3.0 - 16.0, out.h - 17.0, 32.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center)) }
-            let line = [equaliser_db(x.params, 20.0 * std.f64.pow(1000.0, i.to_f64() / CURVE_STEPS.to_f64()), m.rate()) for i in 0..CURVE_STEPS + 1]
+            let moved = m.moved(x)
+            let line = [equaliser_db(moved.params, 20.0 * std.f64.pow(1000.0, i.to_f64() / CURVE_STEPS.to_f64()), m.rate()) for i in 0..CURVE_STEPS + 1]
             v.canvas_static("line", ui.Size { w: out.w.to_f32(), h: out.h.to_f32() }, |mut ctx| {
                 let pen = ui.canvas.StrokeStyle { width: 2.0, ink: rgb(if x.on { ON } else { BUTTON_EDGE }) }
                 for i in 0..CURVE_STEPS {

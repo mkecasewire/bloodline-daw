@@ -133,6 +133,12 @@ function audible({ rate, channels, offset, dur, gain, fadeIn, fadeOut }) {
   }) }
 }
 
+// What a repair took away: before minus after, which is what the ear should find to be only the fault.
+export function removed(before, after) {
+  const part = (c) => after.channels[Math.min(c, after.channels.length - 1)]
+  return { rate: before.rate, channels: before.channels.map((data, c) => data.map((x, i) => x - (part(c)[i] ?? 0))) }
+}
+
 /** Connect the app's clip requests to the worker, sample store and existing preview player. */
 export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
   // Negative IDs are private to the preview player and never enter the project.
@@ -183,6 +189,7 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
       sample(id) {
         if (id === -1) return audible(jobs.before)
         if (id === -2) return audible(jobs.after)
+        if (id === -3) return removed(audible(jobs.before), audible(jobs.after))
         return store.sample(id)
       },
     },
@@ -196,7 +203,7 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
       listening = 0
       if (effect === 68) return jobs.stop()
       if (effect === 69) {
-        if ((argument === 1 && jobs.before) || (argument === 2 && jobs.after)) {
+        if ((argument === 1 && jobs.before) || ((argument === 2 || argument === 3) && jobs.after)) {
           listening = -argument
           preview.select(listening)
           preview.play()

@@ -140,3 +140,45 @@ test "a setting of an instrument can start its motion with each note, and others
     r.redraw()
     assert r.controls("Start with each note").is_empty() && !r.controls("Drawn").is_empty()
 }
+
+test "a motion is copied to other settings, as each of them can take it" {
+    let r = effects_rig()
+    add_named(mut r, "Delay")
+    let id = edited(r)
+    let mix = r.m.setting_control(id, catalog.DELAY_MIX.to_u32())
+    let drums = r.m.song.add_track("Drums") ?? 0
+    let synth = r.m.song.set_instrument(drums, catalog.SYNTH) ?? 0
+    let cutoff = session.Control { track: drums, target: synth, param: catalog.SYNTH_CUTOFF }
+    let drawn = session.Motion { param: 0, shape: catalog.DRAWN, beats: 2.0, depth: 0.5, points: [0.0, 1.0, 1.0, -1.0], notes: true }
+    assert r.m.song.set_motion(cutoff, drawn)
+    r.click_on(RIGHT_BUTTON, "Mix")
+    assert r.controls("Paste motion").is_empty()
+    r.key(0, 27.0)
+    r.m.menu = .Control { of: cutoff, x: 300.0, y: 300.0 }
+    r.redraw()
+    r.press_button("Copy motion")
+    r.click_on(RIGHT_BUTTON, "Mix")
+    r.press_button("Paste motion")
+    // The delay plays no notes, so its rounds follow the song.
+    assert motion_at(r.m, mix) == .Some(session.Motion { param: mix.param, notes: false, ..drawn.clone() })
+    r.key(CTRL, 122.0)
+    assert motion_at(r.m, mix).is_none()
+    // An instrument cannot follow its own track, so that is not offered there.
+    r.m.copied_motion = .Some(session.Motion { shape: catalog.FOLLOW, track: drums, notes: false, ..drawn.clone() })
+    assert r.m.pasted_motion(cutoff).is_none() && r.m.pasted_motion(mix).is_some()
+}
+
+test "the curve of the equaliser is drawn where its settings are now" {
+    let r = effects_rig()
+    add_named(mut r, "Equaliser")
+    let id = edited(r)
+    let gain = r.m.setting_control(id, (2 * catalog.BAND_PARAMS + 3).to_u32())
+    let .Some(d) = r.m.song.device(id) else { assert false; return }
+    let still = d.to_owned()
+    assert r.m.moved(still).params == still.params
+    // A square is at the top in the first half of its round: a quarter of 48 dB above 0.
+    assert r.m.song.set_motion(gain, session.Motion { param: 0, shape: 4, beats: 4.0, depth: 0.25 })
+    let now = r.m.moved(still).params
+    assert now[gain.param.to_u64()] == 12.0 && now[gain.param.to_u64() - 1] == still.params[gain.param.to_u64() - 1]
+    assert equaliser_db(now, now[gain.param.to_u64() - 1], 48000.0) > equaliser_db(still.params, now[gain.param.to_u64() - 1], 48000.0) + 6.0
+}

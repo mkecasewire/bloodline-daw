@@ -215,6 +215,13 @@ pub fn Launcher.end(l: Launcher, track: u32) -> Option<u64> {
     if l.tracks[i].end == std.u64.MAX { .None } else { .Some(l.tracks[i].end) }
 }
 
+/// Where the current cycle of a cell began, unrounded. After a change of tempo that can be before frame 0. `.None` on Song
+/// and Stopped.
+pub fn Launcher.began(l: Launcher, track: u32) -> Option<f64> {
+    let t = l.tracks[l.columns.lookup(track) ?? return .None]
+    if t.end == std.u64.MAX { .None } else { .Some(t.anchor + t.cycle.to_f64() * t.period) }
+}
+
 /// The first switch after the next frame, or the largest number. Those on that frame itself come from `due`.
 pub fn Launcher.next(l: Launcher) -> u64 {
     let next = std.u64.MAX
