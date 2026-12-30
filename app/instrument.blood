@@ -57,6 +57,7 @@ priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
     match msg {
         .Open { .. } => {}
         .Choose { kind } => {
+            if kind == catalog.SAMPLED { m.menu = .Sampled; return }
             if d.device == 0 { apply_sound(mut m, d, kind, 0) }
             else if m.song.device(d.device) is .Some(x) && x.kind != kind {
                 m.menu = .Instrument { menu: .Confirm { kind, index: 0 } }
@@ -73,7 +74,7 @@ priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
         .Page { page } => m.dock = .Some(Dock { page: page.to_u32(), ..d })
         .Pad { pad } => select_pad(mut m, pad)
         .Layer { layer } => select_layer(mut m, layer)
-        .Assign { sample } => assign_sample(mut m, sample)
+        .Assign { sample } => if m.dock is .Some(d) { let _ = assign_sample(mut m, d, sample) }
         .Reveal => reveal_sample(mut m)
     }
 }
@@ -196,7 +197,7 @@ priv fn instrument_indices(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
     }
     let drums = x.kind == catalog.DRUMS
     let size = page_size(m, x.kind)
-    let count = if drums { catalog.PAD_PARAMS.to_u64() } else { x.params.len() }
+    let count = if drums { catalog.PAD_PARAMS.to_u64() } else { catalog.param_count(x.kind).to_u64() }
     let first = std.num.min(d.page.to_u64(), (count - 1) / size) * size
     let offset = if drums { d.pad * catalog.PAD_PARAMS } else { 0 }
     [offset + i.to_u32() for i in first..std.num.min(count, first + size)]
@@ -211,7 +212,9 @@ priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
     v.col("chain", ui.Box { w: px(FILES_W), h: .Fill, style: bg }) { mut v =>
         device_header(mut v, m, d)
         if m.song.device(d.device) is .Some(x) {
-            if voice_grid(m, x.kind) {
+            if x.kind == catalog.SAMPLED {
+                sampled_strip(mut v, m, x.to_owned())
+            } else if voice_grid(m, x.kind) {
                 voice_strip(mut v, m, x.to_owned())
                 if x.kind == catalog.SAMPLER { sample_file(mut v, m, d, x.to_owned()) }
             } else if x.kind == catalog.GRANULAR {
@@ -236,6 +239,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     }
     let x = dev.to_owned()
     if voice_grid(m, x.kind) { draw_voice(mut v, m, d, x); return }
+    if x.kind == catalog.SAMPLED { draw_sampled(mut v, m, d, x); return }
     if x.kind == session.PLUGIN {
         v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
             button(mut v, "kind", device_name(x), .Field, 232.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
@@ -384,7 +388,7 @@ priv fn select_layer(mut m: Model, layer: u32) {
 // while typing or pressing an arrow needs one for the whole window.
 priv fn write_setting(mut m: Model, id: u32, index: u32, value: f64) -> bool {
     if !value.is_finite() { return false }
-    if m.refuse_led(m.setting_control(id, index)) { return true }
+    if m.write_value(m.setting_control(id, index), value) || m.refuse_led(m.setting_control(id, index)) { return true }
     let .Some(dev) = m.song.device(id) else { return false }
     if dev.kind != catalog.SAMPLER || index < catalog.SAMPLER_START || index > catalog.SAMPLER_CROSSFADE {
         return m.song.set_device_param(id, index, value)
@@ -423,6 +427,7 @@ priv fn reveal_sample(mut m: Model) {
     let .Some(dev) = m.song.device(d.device) else { return }
     let .Some(id) = dev.samples.get_cloned(sample_slot(d, dev.kind).to_u64()) else { return }
     if id == 0 { return }
+    m.show_builtin(false)
     if !m.files.view_of().any({ file => file == id }) {
         m.filter.set("")
         m.files_of = .None
@@ -436,9 +441,8 @@ priv fn reveal_sample(mut m: Model) {
 }
 
 // The assignment and enabling sample playback on the pad are a single edit.
-priv fn assign_sample(mut m: Model, sample: u32) {
-    let .Some(d) = m.dock else { return }
-    let kind = if m.song.device(d.device) is .Some(dev) { dev.kind } else { return }
+priv fn assign_sample(mut m: Model, d: Dock, sample: u32) -> bool {
+    let kind = if m.song.device(d.device) is .Some(dev) { dev.kind } else { return false }
     let slot = sample_slot(d, kind)
     m.song.begin()
     let ok = m.song.set_device_sample(d.device, slot, sample)
@@ -456,6 +460,7 @@ priv fn assign_sample(mut m: Model, sample: u32) {
         m.song.cancel()
         m.notice = "Cannot use that audio file. Choose another file."
     }
+    ok
 }
 
 priv const PAD_W: f64 = 48.0
@@ -469,7 +474,7 @@ priv fn sample_touch(mut m: Model, t: Touch) -> bool {
     if !d.instrument || t.x < 0.0 { return false }
     let y = t.y - (m.h - STATUS_H - m.dock_h() + 1.0 + TABS_H)
     if y < 0.0 || t.y >= m.h - STATUS_H { return false }
-    let sample = if m.drag is .Some(drag) && drag.grab is .File { sample } { sample } else { return false }
+    let grab = if m.drag is .Some(drag) && drag.grab is .File { .. } | .Builtin { .. } { drag.grab } else { return false }
     let kind = if m.song.device(d.device) is .Some(dev) { dev.kind } else { return false }
     if kind != catalog.SAMPLER && kind != catalog.DRUMS && kind != catalog.GRANULAR { return false }
     m.cancel_drag()
@@ -491,7 +496,8 @@ priv fn sample_touch(mut m: Model, t: Touch) -> bool {
         } else { left }
         if !wave && !file { return true }
     }
-    assign_sample(mut m, sample)
+    if grab is .Builtin { index } { m.assign_builtin(index) }
+    else if grab is .File { sample } && m.dock is .Some(x) { let _ = assign_sample(mut m, x, sample) }
     true
 }
 

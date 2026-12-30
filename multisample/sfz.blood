@@ -53,6 +53,8 @@ priv struct Sfz {
     /// Global, master, group and region.
     levels: Vec<Level> = [Level {}, Level {}, Level {}, Level {}]
     pending: Vec<Pending> = []
+    /// Where the file lies, and the `default_path` in it.
+    home: str = ""
     folder: str = ""
     key_offset: i64 = 0
     octave_offset: i64 = 0
@@ -66,10 +68,14 @@ priv struct Sfz {
 ///
 /// Zones that need a release, a pedal, a legato note or a key switch other than the first choice are left out,
 /// because they would otherwise sound with every note.
-pub fn read_sfz(text: [u8], include: |str| -> Option<Vec<u8>>) -> Result<Loaded, Error> { try load_sfz(text, include) }
+pub fn read_sfz(text: [u8], include: |str| -> Option<Vec<u8>>) -> Result<Loaded, Error> { try load_sfz("", text, include) }
 
-priv fn load_sfz(text: [u8], include: |str| -> Option<Vec<u8>>) -> Loaded fails { Error } {
-    let r = Sfz {}
+/// Reads an SFZ file that lies in `folder` of a larger one. All paths then count from the larger one, and `..` may go up
+/// as far as that.
+pub fn read_sfz_in(folder: str, text: [u8], include: |str| -> Option<Vec<u8>>) -> Result<Loaded, Error> { try load_sfz(folder, text, include) }
+
+priv fn load_sfz(home: str, text: [u8], include: |str| -> Option<Vec<u8>>) -> Loaded fails { Error } {
+    let r = Sfz { home: home.clone() }
     // Volume, pan and expression rest at these values.
     r.controllers[7] = 100.0
     r.controllers[10] = 64.0
@@ -208,7 +214,7 @@ priv fn Sfz.line(mut r: Sfz, line: str, include: |str| -> Option<Vec<u8>>) fails
 }
 
 priv fn Sfz.include(mut r: Sfz, name: str, include: |str| -> Option<Vec<u8>>) fails { Error } {
-    let .Some(path) = safe_path(name) else {
+    let .Some(path) = safe_path(r.home, name) else {
         r.left_out.add("#include")
         return
     }
@@ -254,17 +260,20 @@ priv fn Sfz.expand(mut r: Sfz, s: str) -> str fails { Error } {
     out
 }
 
-/// A path that stays inside the instrument's folder, or `None`.
-priv fn safe_path(name: str) -> Option<str> {
+/// A path from the top folder that stays inside it, or `None`. `home` is where the instrument lies.
+priv fn safe_path(home: str, name: str) -> Option<str> {
     let path = name.trim().replace("\\", "/")
     if path.is_empty() || path.len() > MAX_PATH || path.starts_with("/") { return .None }
     for b in std.bytes.of_str(path) {
         // A colon is in every address and drive letter.
         if b < 32 || b == 58 { return .None }
     }
-    let parts: Vec<str> = []
+    let parts = [part.clone() for part in home.split("/") if !part.is_empty()]
     for part in path.split("/") {
-        if part.trim() == ".." { return .None }
+        if part.trim() == ".." {
+            if home.is_empty() || parts.try_pop().is_none() { return .None }
+            continue
+        }
         if !part.is_empty() && part != "." { parts.push(part.clone()) }
     }
     if parts.is_empty() { .None } else { .Some(std.text.join(parts, "/")) }
@@ -503,7 +512,7 @@ priv fn Sfz.finish_zone(mut r: Sfz) fails { Error } {
         if x < c.low || x > c.high { r.left_out.add("zone for a controller"); return }
     }
     if l.sample.starts_with("*") { r.left_out.add("sample=*"); return }
-    let .Some(path) = safe_path("${r.folder}${l.sample}") else {
+    let .Some(path) = safe_path(r.home, "${r.folder}${l.sample}") else {
         r.left_out.add(if l.sample.is_empty() { "zone without sample" } else { "sample outside the folder" })
         return
     }

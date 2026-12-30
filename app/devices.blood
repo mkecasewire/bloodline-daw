@@ -191,7 +191,8 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             let _ = m.song.set_device_key(d.device, track, before)
         }
         .Nudge { index, up, fine } => {
-            let .Some((p, value)) = m.setting(d.device, index) else { return }
+            let .Some((p, stored)) = m.setting(d.device, index) else { return }
+            let value = m.led(m.setting_control(d.device, index)) ?? stored
             if p.whole { let _ = write_setting(mut m, d.device, index, value + if up { 1.0 } else { -1.0 }); return }
             let by: f64 = if fine { 0.002 } else { 0.02 }
             let _ = write_setting(mut m, d.device, index, value_at(p, travel_of(p, value) + if up { by } else { -by }))
@@ -317,7 +318,8 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
 
 /// Moves a setting by the way the pointer has gone since the press, or to the pointer if the press was on the slider.
 pub fn Model.drag_setting(mut m: Model, id: u32, index: u32, strip: bool, d: Drag, t: Touch) {
-    let .Some((p, old)) = m.setting(id, index) else { return }
+    let .Some((p, stored)) = m.setting(id, index) else { return }
+    let old = m.held_from(m.setting_control(id, index)) ?? stored
     let w = std.f64.max(1.0, t.width)
     let from = if strip && !d.shift { (d.x - t.left) / w } else { travel_of(p, old) }
     // Up counts too, unless the hand is following the slider.
@@ -333,11 +335,13 @@ pub fn Model.drag_band(mut m: Model, id: u32, band: u64, d: Drag, t: Touch) {
     let first = (band * catalog.BAND_PARAMS).to_u32()
     let freq = first + catalog.BAND_FREQ.to_u32()
     let gain = first + catalog.BAND_GAIN.to_u32()
-    if m.setting(id, freq) is .Some((p, old)) {
+    if m.setting(id, freq) is .Some((p, stored)) {
+        let old = m.held_from(m.setting_control(id, freq)) ?? stored
         let to = std.f64.clamp(old * std.f64.pow(10.0, (t.x - d.x) * slow * 3.0 / c.w), p.min, p.max)
         let _ = write_setting(mut m, id, freq, if t.x == d.x { old } else { three_digits(to) })
     }
-    if m.setting(id, gain) is .Some((_, old)) {
+    if m.setting(id, gain) is .Some((_, stored)) {
+        let old = m.held_from(m.setting_control(id, gain)) ?? stored
         let to = old + (d.y - t.y) * slow * CURVE_DB / (c.h / 2.0)
         let _ = write_setting(mut m, id, gain, if t.y == d.y { old } else { std.f64.round(to * 10.0) / 10.0 })
     }
@@ -732,6 +736,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         || x.kind == catalog.EQUALISER && index.to_u64() % catalog.BAND_PARAMS == catalog.BAND_GAIN
         && x.params[index.to_u64() - 2].to_u32() >= catalog.LOW_CUT
     let led = m.song.lane(m.setting_control(id, index)).is_some()
+    let bar = m.control_ink(.Some(m.setting_control(id, index)), FILL)
     let height = if x.kind == catalog.MULTIBAND { band_height(m) } else if voice_grid(m, x.kind) { voice_row(m) } else { CELL_H }
     v.stack_at("cell", place, ui.Box { w: px(w), h: px(height) }) { mut v =>
         if p.whole && p.max <= 20.0 {
@@ -768,7 +773,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         block(mut v, 0.0, 20.0, w, 6.0, rgb(RULE))
         block(mut v, 1.0, 21.0, w - 2.0, 4.0, rgb(TROUGH))
         if idle { return }
-        block(mut v, std.f64.min(at, zero), 20.0, std.f64.abs(at - zero), 6.0, rgb(if led { ON } else { FILL }))
+        block(mut v, std.f64.min(at, zero), 20.0, std.f64.abs(at - zero), 6.0, rgb(bar))
         block(mut v, std.f64.clamp(at - 1.0, 0.0, w - 3.0), 18.0, 3.0, 10.0, rgb(TEXT))
         let clear = invisible(mut v)
         v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what })
