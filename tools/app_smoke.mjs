@@ -48,12 +48,19 @@ function sample(name, seconds, rate = 48000) {
 }
 
 function plan() {
-  const words = pull(Float64Array, (p, n) => x.app_plan(app, p, n))
-  const [version, bpm, beats, , , from, to, , tracks, clips] = words
-  assert.equal(version, 1)
-  assert.equal(words.length, 12 + tracks * 6 + clips * 9)
+  const words = pull(Float64Array, (p, n) => x.app_plan(app, 0, p, n))
+  const [version, bpm, beats, , , from, to, , tracks] = words
+  const clips = words[15]
+  assert.equal(version, 2)
+  assert.ok(words[13] > 0)
+  assert.equal(words[14], 1)
+  const small = pull(Float64Array, (p, n) => x.app_plan(app, words[13], p, n))
+  assert.equal(small.length, 20 + tracks * 6)
+  assert.equal(small[14], 0)
+  assert.equal(small[15], 0)
+  assert.equal(words.length, 20 + tracks * 7 + clips * 9)
   assert(words.every(Number.isFinite) && bpm > 0 && beats > 0 && from < to)
-  for (let i = 12 + tracks * 6; i < words.length; i += 9) {
+  for (let i = 20 + tracks * 6; i < words.length - tracks; i += 9) {
     const [track, id, start, offset, length, , fadeIn, fadeOut] = words.subarray(i, i + 9)
     assert(track < tracks && id > 0 && start >= 0 && offset >= 0 && length > 0 && fadeIn + fadeOut <= length + 1e-6)
   }

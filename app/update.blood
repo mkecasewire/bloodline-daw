@@ -89,6 +89,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Undo => { let _ = m.song.undo() }
         .Redo => { let _ = m.song.redo() }
         .Split => split(mut m)
+        .UseTempo { bpm } => m.use_tempo(bpm)
+        .ScaleTempo { sample, by } => m.scale_tempo(sample, by)
         .Duplicate => {
             if m.range is .Some(r) {
                 let made = m.song.duplicate_range(r.tracks, r.from, r.to)
