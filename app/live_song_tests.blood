@@ -34,7 +34,7 @@ priv fn says(lines: Vec<str>, text: str) -> bool { lines.view_of().any({ x => x.
 
 // The set as the app imports it, saved and opened again.
 priv fn imported(set: ableton.Set) -> (session.Session, LiveReport) fails { session.LoadError } {
-    let (song, report) = live_song("Song", set, [])
+    let (song, report) = live_song("Song", set, [], Vst {}, [])
     let s = session.Session.new()
     assert s.arrange(move song)
     let other = session.Session.new()
@@ -127,14 +127,14 @@ test "instruments, effects and their automation land on their tracks" {
     let s = session.Session.new()
     let id = s.begin_sample("hat", 8000.0, 1, 8000) ?? 0
     s.feed_sample(id, Vec.filled<f32>(8000, 0.5), [])
-    let (song, report) = live_song("Song", set, [id])
+    let (song, report) = live_song("Song", set, [id], Vst {}, [])
     assert s.arrange(move song)
     let t = s.project().tracks.clone()
     assert s.project().clips.len() == 3 && t[0].effects.len() == 1 && t[1].effects.len() == 1 && t[1].lanes.is_empty()
     let .Some(d) = t[0].instrument.clone() else { assert false; return }
     assert d.kind == catalog.SAMPLER && d.samples[0] == id && d.id != t[0].effects[0].id
     assert t[0].lanes.len() == 1 && t[0].lanes[0].target == t[0].effects[0].id && t[0].lanes[0].points.len() == 2
-    assert says(report.left_out, "The plugin Pro-Q 3, on Hats.")
+    assert says(report.left_out, "Hats: The plugin Pro-Q 3.")
 }
 
 priv fn listens(to: str) -> str {
@@ -167,7 +167,7 @@ test "the Session View becomes the launcher" {
     let s = session.Session.new()
     let id = s.begin_sample("hat", 8000.0, 1, 8000) ?? 0
     s.feed_sample(id, Vec.filled<f32>(8000, 0.5), [])
-    let (song, report) = live_song("Song", set, [id])
+    let (song, report) = live_song("Song", set, [id], Vst {}, [])
     assert s.arrange(move song)
     let other = session.Session.new()
     other.load(std.bytes.of_str(s.save()))?

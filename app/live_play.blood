@@ -44,10 +44,10 @@ priv fn chosen_track(m: Model) -> Option<u32> {
     .None
 }
 
-/// The track whose instrument is played by hand, 0 for none. One in the companion would answer too late for that.
+/// The track whose instrument is played by hand, 0 for none.
 pub fn Model.live_track(m: Model) -> u32 {
     if m.taking() && m.rec.keys is .Some(id) { return id }
-    if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.instrument is .Some(d) && d.kind != session.PLUGIN && t.frozen.is_none() { id } else { 0 }
+    if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.instrument.is_some() && t.frozen.is_none() { id } else { 0 }
 }
 
 /// Handles a message of the panel.
@@ -95,8 +95,9 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay) {
     let sounds = m.live_track()
     let text = if chosen is .Some(id) && m.song.track(id) is .Some(t) {
         if t.frozen.is_some() { "“${t.name}” is frozen." }
-        else if sounds == 0 { if t.instrument.is_some() { "VST3 instruments play notes only." } else { "“${t.name}” has no instrument." } }
+        else if sounds == 0 { "“${t.name}” has no instrument." }
         else if t.mute { "“${t.name}” is muted." }
+        else if t.instrument is .Some(d) && d.kind == session.PLUGIN && !m.plugin_runs(d.id) { "${device_name(d)} is not connected. See its panel." }
         else { "Playing “${t.name}”" }
     } else { "Select a track to play its instrument." }
     write(mut v, text, 16.0, 13.0, if sounds == 0 { 230.0 } else { 270.0 }, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
@@ -132,7 +133,7 @@ priv fn draw_piano(mut v: ui.View<Msg>, x: LivePlay) {
     for i in 0..WHITE_KEYS.len() {
         let (step, _) = WHITE_KEYS[i]
         let held = is_held(x, base, step)
-        block(mut v, left + i.to_f64() * KEY_W + 1.0, PIANO_Y + 1.0, KEY_W - 1.0, KEY_H - 2.0, rgb(if held { ON } else { WHITE }))
+        block(mut v, left + i.to_f64() * KEY_W + 1.0, PIANO_Y + 1.0, KEY_W - 1.0, KEY_H - 2.0, rgb(if held { ON } else { IVORY }))
     }
     for i in 0..WHITE_KEYS.len() {
         let (step, name) = WHITE_KEYS[i]
@@ -141,7 +142,7 @@ priv fn draw_piano(mut v: ui.View<Msg>, x: LivePlay) {
     for (step, name, after) in BLACK_KEYS {
         let held = is_held(x, base, step)
         let at = left + after * KEY_W - 10.0
-        block(mut v, at, PIANO_Y, 21.0, 42.0, rgb(if held { ON } else { DARK }))
+        block(mut v, at, PIANO_Y, 21.0, 42.0, rgb(if held { ON } else { EBONY }))
         write(mut v, name, at, PIANO_Y + 24.0, 21.0, 14.0, WHITE, label)
     }
 }
