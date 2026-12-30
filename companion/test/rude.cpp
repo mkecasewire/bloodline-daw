@@ -2,7 +2,12 @@
 // "crash" and "hang" at the next audio, "edit" at once, and "touch" a little later, until its settings are something else.
 // With "shared", its knob is heard as soon as the host moves it in the window. A second one is an instrument that plays a steady level for its keys,
 // a third has a second input, and a fourth says where the song is.
+#ifdef _WIN32
 #include <windows.h>
+#else
+#import <Cocoa/Cocoa.h>
+#include <unistd.h>
+#endif
 #include <algorithm>
 #include <cstring>
 #include <string>
@@ -17,6 +22,25 @@
 using namespace Steinberg;
 using namespace Steinberg::Vst;
 
+/** Does something on the main thread a little later. */
+static void soon (void (*work) ()) {
+#ifdef _WIN32
+	static void (*waiting) ();
+	waiting = work;
+	SetTimer (nullptr, 0, 300, [] (HWND, UINT, UINT_PTR timer, DWORD) { KillTimer (nullptr, timer); waiting (); });
+#else
+	dispatch_after_f (dispatch_time (DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue (), reinterpret_cast<void*> (work), [] (void* work) { reinterpret_cast<void (*) ()> (work) (); });
+#endif
+}
+static void sleep_for_ever () {
+#ifdef _WIN32
+	Sleep (INFINITE);
+#else
+	for (;;) pause ();
+#endif
+}
+
+#ifdef _WIN32
 /** Dragging across it turns the knob from 0 to 1. It says where the knob is. */
 struct Window : CPluginView {
 	HWND inside {nullptr};
@@ -49,6 +73,63 @@ struct Window : CPluginView {
 	}
 	tresult PLUGIN_API removed () override { DestroyWindow (inside); return kResultOk; }
 };
+#else
+/** The same on a Mac. It can also be resized, in steps of 20 points. */
+@interface RudeView : NSView
+@property (nonatomic) SingleComponentEffect* of;
+@end
+@implementation RudeView
+- (void)turn:(NSEvent*)event {
+	auto value = std::clamp ([self convertPoint:event.locationInWindow fromView:nil].x / self.bounds.size.width, 0.0, 1.0);
+	self.of->setParamNormalized (1, value);
+	self.of->performEdit (1, value);
+	self.needsDisplay = YES;
+}
+- (void)mouseDown:(NSEvent*)event { self.of->beginEdit (1); [self turn:event]; }
+- (void)mouseDragged:(NSEvent*)event { [self turn:event]; }
+- (void)mouseUp:(NSEvent*)event { (void) event; self.of->endEdit (1); }
+- (void)look:(NSTimer*)timer { (void) timer; self.needsDisplay = YES; }
+- (void)drawRect:(NSRect)part {
+	(void) part;
+	auto value = self.of->getParamNormalized (1);
+	auto size = self.bounds.size;
+	[NSColor.whiteColor setFill];
+	NSRectFill (self.bounds);
+	[NSColor.systemTealColor setFill];
+	NSRectFill (NSMakeRect (0, 0, size.width * value, size.height / 2));
+	[[NSString stringWithFormat:@"Knob %.3f", value] drawAtPoint:NSMakePoint (16, size.height - 40) withAttributes:@{NSFontAttributeName: [NSFont systemFontOfSize:20], NSForegroundColorAttributeName: NSColor.blackColor}];
+}
+@end
+struct Window : CPluginView {
+	SingleComponentEffect& of;
+	RudeView* inside {nil};
+	NSTimer* timer {nil};
+	explicit Window (SingleComponentEffect& of) : of (of) { rect = ViewRect (0, 0, 420, 240); }
+	tresult PLUGIN_API isPlatformTypeSupported (FIDString type) override { return strcmp (type, kPlatformTypeNSView) ? kResultFalse : kResultTrue; }
+	tresult PLUGIN_API attached (void* parent, FIDString) override {
+		inside = [[RudeView alloc] initWithFrame:NSMakeRect (0, 0, rect.getWidth (), rect.getHeight ())];
+		inside.of = &of;
+		[(__bridge NSView*) parent addSubview:inside];
+		timer = [NSTimer scheduledTimerWithTimeInterval:0.03 target:inside selector:@selector (look:) userInfo:nil repeats:YES];
+		return kResultOk;
+	}
+	tresult PLUGIN_API removed () override {
+		[timer invalidate];
+		[inside removeFromSuperview];
+		return kResultOk;
+	}
+	tresult PLUGIN_API canResize () override { return kResultTrue; }
+	tresult PLUGIN_API checkSizeConstraint (ViewRect* size) override {
+		size->right = size->left + std::max<int32> (300, size->getWidth () / 20 * 20);
+		size->bottom = size->top + std::max<int32> (200, size->getHeight () / 20 * 20);
+		return kResultTrue;
+	}
+	tresult PLUGIN_API onSize (ViewRect* size) override {
+		inside.frame = NSMakeRect (0, 0, size->getWidth (), size->getHeight ());
+		return CPluginView::onSize (size);
+	}
+};
+#endif
 
 /** A setting that runs straight between the points the host sends, as VST3 asks. */
 class Course {
@@ -100,7 +181,7 @@ public:
 	}
 	tresult PLUGIN_API process (ProcessData& data) override {
 		if (!strcmp (word, "crash")) *static_cast<volatile int*> (nullptr) = 1;
-		if (!strcmp (word, "hang")) Sleep (INFINITE);
+		if (!strcmp (word, "hang")) sleep_for_ever ();
 		knob.begin (data);
 		for (int32 i = 0; i < data.numSamples; i++) {
 			auto by = knob.step (i);
@@ -119,8 +200,7 @@ public:
 		if (!strcmp (word, "edit")) { beginEdit (1); performEdit (1, 0.7); endEdit (1); }
 		if (!strcmp (word, "touch")) {
 			hand = this;
-			SetTimer (nullptr, 0, 300, [] (HWND, UINT, UINT_PTR timer, DWORD) {
-				KillTimer (nullptr, timer);
+			soon ([] {
 				hand->beginEdit (1);
 				hand->setParamNormalized (1, 0.9);
 				hand->performEdit (1, 0.9);
