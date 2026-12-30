@@ -39,20 +39,25 @@ Open work is a draft pull request whose description is the brief. Labels say wha
 
 ## Check your work
 
+Run checks in your own session, only those that your change touches, and each of them once when the work is finished. After a
+failure, repeat only what failed. Do not run a check again if nothing changed since it passed.
+
 ```sh
 blood test engine/ session/     # name the packages you changed
 blood check && blood lint engine/ session/
 node tools/build.mjs            # dist/engine.wasm and dist/app.wasm; add "engine" or "app" to build one
 node tools/engine_smoke.mjs     # drives the built engine
-node --test                     # needs dist/engine.wasm and dist/app.wasm
-node tools/old_songs.mjs        # opens a song of every saved version
+node --test web/x.test.mjs      # name the test files your change touches; most need both files in dist/
+node tools/old_songs.mjs        # after a change to the saved file: opens a song of every saved version
 ```
 
 A new version of the saved file needs a song of its own in `tools/old_songs/`, or that last check fails and says how to keep
 one. Never change or replace the songs of versions that are in main: people have songs like them.
 
-Everything must pass before you hand work back. Say in the pull request what you ran and what you could not run.
+What you ran must pass before you hand work back. Say in the pull request what you ran and what you could not run.
 
+GitHub's checks are for what cannot run in your session and for the last check before a merge. Do not use them to repeat what
+you ran, and do not wait for them. Every push to a pull request starts them, so push when a piece of work is finished.
 GitHub only builds a pull request and runs the Node tests. The maintainer joins finished ones and gives the one that carries
 them the label `round`, which adds the package tests, the browsers, the sound check and the benchmark.
 
