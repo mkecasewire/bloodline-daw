@@ -11,10 +11,22 @@ const TAIL_S = 10
 const ROOM_S = 30
 // A knob is heard this long after the playhead at the soonest.
 const AHEAD_S = 0.01
+// While the user turns a knob, processing stays this far ahead of the playhead, so that every step of the turn is heard. It
+// moves further ahead when sound arrives with less than `SPARE_S` left, and the next turn tries a little less.
+const LEAD_S = 0.03
+const SPARE_S = 0.005
+const LEAD_STEP_S = 0.01
+const MOST_LEAD_S = 0.1
+const LEAST_STEP = 256
+const PAUSE_MS = 3
+// The turn is over once nothing has moved for this long.
+const TURN_MS = 1000
 // Sound before the place where processing starts again, for filters and fades to settle.
 const SETTLE_S = 0.25
 const FIRST_STEP = 2048
 const LAST_STEP = 65536
+// While the song plays, a slow plugin must not keep a turned knob waiting.
+const LAST_STEP_PLAYING = 16384
 const BLOCK = 4096
 const BLEND = 64
 const SILENCE = 1e-5
@@ -45,6 +57,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   let companion = null
   let installed = new Set()
   let lastSound = FIRST_RENDER
+  let lead = LEAD_S
   // Track id to `{ stages, sound, fits, again, busy }`; device id to its stage. `sound` is the newest finished
   // result, and `fits` says that it came from storage and nothing has changed since.
   const tracks = new Map()
@@ -234,6 +247,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   }
 
   async function render(track) {
+    track.following = false
     const rate = audio.sampleRate()
     const chain = track.stages
     const last = chain.at(-1)
@@ -253,10 +267,12 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       : old
     for (const [place, stage] of chain.entries()) await ready(stage, place, frames)
     const { position, playing } = audio.playhead()
+    const follow = !renew && playing && Date.now() - track.turned < TURN_MS
     const from = renew ? 0 : Math.min(frames, Math.max(0, Math.floor((position + (playing ? AHEAD_S : 0)) * rate)))
-    // What comes next first, then the part before the playhead.
-    if (!(await stretch(track, sound, from, frames, !renew))) return
-    if (!(await stretch(track, sound, 0, from, !renew))) return
+    // What comes next first. Then all up to there once more from the start, and on for as long as an earlier sound may ring.
+    const settled = await stretch(track, sound, from, frames, !renew, follow)
+    if (settled === undefined) return
+    if (settled && (await stretch(track, sound, 0, Math.min(frames, settled + TAIL_S * rate), !renew)) === undefined) return
 
     let end = frames
     while (end && Math.abs(sound.channels[0][end - 1]) <= SILENCE && Math.abs(sound.channels[1][end - 1]) <= SILENCE) end--
@@ -277,14 +293,30 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     track.timer = later(() => store(track), STORE_MS)
   }
 
-  /** Processes one stretch of a track. False if something changed on the way, once some of it is done. */
-  async function stretch(track, sound, from, to, live) {
-    if (from >= to) return true
+  /** How many frames to process now to stay just ahead of the playhead. Undefined once there is no turn to follow. */
+  function due(track, done, rate) {
+    const { position, playing } = audio.playhead()
+    const frames = Math.ceil((position + lead) * rate) - done
+    if (!playing || Date.now() - track.turned > TURN_MS || Math.abs(frames) > rate) return
+    return frames < LEAST_STEP ? 0 : frames
+  }
+
+  /**
+   * Processes one stretch of a track. With `follow` it stays just ahead of the playhead while the user turns a knob, and
+   * starts writing where the playhead is by then. Resolves to the frame from which the sound has the plugins' settings of
+   * now, or to nothing if something changed on the way, once some of it is done.
+   */
+  async function stretch(track, sound, from, to, live, follow = false) {
+    if (from >= to) return from
     const { rate } = sound
+    let joined = !follow
+    let settled = from
+    if (follow) lead = Math.max(LEAD_S, lead - LEAD_STEP_S)
     const chain = [...track.stages]
     const begin = Math.max(0, from - Math.round(SETTLE_S * rate))
     for (const [place, stage] of chain.entries()) {
-      if (usable(stage)) await companion.reset(stage.number)
+      // A plugin that is drawing its knob is slow to do this. What still rings is put right at the end.
+      if (usable(stage) && !follow) await companion.reset(stage.number)
       if (!place || stage.words[9]) startAt(stage.engine, begin / rate)
     }
     const [bpm, beatsPerBar] = chain[0].words.subarray(1, 3)
@@ -292,6 +324,16 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     let fed = begin
     let done = begin
     while (done < to) {
+      if (follow) {
+        const frames = due(track, done, rate)
+        track.following = follow = frames !== undefined
+        if (frames === 0) {
+          await new Promise((resolve) => later(resolve, PAUSE_MS))
+          if (track.again || track.gone) return
+          continue
+        }
+        step = frames ?? FIRST_STEP
+      }
       let at = fed
       let sides = play(chain[0].engine, step)
       fed += step
@@ -308,9 +350,14 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
         at += early - stage.latency
         if (!sides[0].length) break
       }
-      if (track.gone) return false
-      step = Math.min(LAST_STEP, step * 2)
+      if (track.gone) return
+      step = Math.min(audio.playhead().playing ? LAST_STEP_PLAYING : LAST_STEP, step * 2)
       if (!sides[0].length) continue
+      if (!joined) {
+        const { position, playing } = audio.playhead()
+        from = settled = Math.max(at, Math.floor((position + (playing ? AHEAD_S : 0)) * rate))
+        joined = from < at + sides[0].length
+      }
       const first = Math.max(at, from)
       const limit = Math.min(at + sides[0].length, to)
       done = at + sides[0].length
@@ -324,11 +371,16 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
           sound.channels[side].set(part, first)
           return part
         })
-        if (live) audio.patch(sound.id, first, parts)
-        if (track.again) return false
+        if (live) {
+          audio.patch(sound.id, first, parts).then((position) => {
+            if ((position + SPARE_S) * rate > first) lead = Math.min(MOST_LEAD_S, lead + LEAD_STEP_S)
+          })
+        }
+        if (follow) settled = done
+        if (track.again) return
       }
     }
-    return true
+    return settled
   }
 
   function forget(track) {
@@ -450,7 +502,9 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       else if (event !== 'edit') return
       if (track) {
         track.fits = false
-        wake(track)
+        if (event === 'edit') track.turned = Date.now()
+        // Processing that follows the playhead picks an edit up by itself.
+        if (event !== 'edit' || !track.following) wake(track)
       }
       if (event === 'edit' && Date.now() > (stage.quietUntil ?? 0)) {
         clearTimeout(stage.timer)

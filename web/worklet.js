@@ -51,13 +51,17 @@ class Player extends AudioWorkletProcessor {
       case 'begin':
         return this.answer(this.engine.begin(message.id, message.channels, message.frames))
       case 'write':
-        return this.answer(this.engine.write(message.id, message.at, message.parts))
+        return this.answer(this.engine.write(message.id, message.at, message.parts), { position: x.bl_position(handle) })
       case 'drop':
         x.bl_sample_drop(handle, message.id)
         return
       case 'measure':
         this.measuring = !!x.bl_measure(handle, message.action) && !!message.action
         this.report()
+        return
+      case 'live':
+        // Heard in the block that comes next.
+        if (x.bl_live(handle, message.track, message.pitch, message.velocity, message.on)) this.quiet = false
         return
       case 'launch':
         this.launches.push(message)
@@ -84,8 +88,9 @@ class Player extends AudioWorkletProcessor {
     this.report()
   }
 
-  answer(ok) {
-    this.port.postMessage({ type: 'answer', ok })
+  /** `more` for a write says where the song was when it arrived. */
+  answer(ok, more) {
+    this.port.postMessage({ type: 'answer', ok, ...more })
   }
 
   answerCount(frame) {
