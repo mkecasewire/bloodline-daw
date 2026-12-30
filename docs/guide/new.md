@@ -25,7 +25,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **See minutes and seconds.** Right-click the ruler and choose **Ruler: Time** or **Both**. Click the position at the top and type
   a time such as 2:14 or a bar to go there. Read more in [Tempo and time](time.md).
 - **Open and save DAWproject files.** Bring songs over from Bitwig Studio, Studio One or Cubase, or take yours there: choose
-  **DAWproject** under **Files** when you export. [Import DAWproject…](app) Read more in [Files](files.md).
+  **DAWproject** under **Files** when you export. Tick **Also as sound** to render instrument tracks beside or in place of their notes;
+  frozen tracks and stretched clips come along as they sound. [Import DAWproject…](app) Read more in [Files](files.md) and [Export](export.md).
 - **Write notes one step at a time.** Turn on **Step by step** in the note editor when stopped, then play single notes or chords
   on a MIDI keyboard or computer keys. [Step by step](app) Read more in [Writing notes](notes.md).
 - **Hear a whole Sampler from Ableton.** A piano or a string section with many recordings now plays the right one on every key.
