@@ -5,6 +5,36 @@
 [Loop](time.md) a section where the parts play together. Start by turning down whichever
 part makes the others hard to hear.
 
+## Choose a sound for notes
+
+Open the track menu and choose **Instrument**. You can also open **FX** and select the
+**Instrument** tab. Pick **Synth**, **Sampler**, **Drum machine**, **FM synth** or
+**Wavetable**. The instrument plays the track’s notes. Its sound and any recorded
+audio on that track pass through the same effects. Groups and returns mix other tracks.
+
+Click the sound name to pick a preset or use **Previous** and **Next**. Drag a slider
+or double-click a value to type it. **Earlier** and **More** show other settings.
+From the keyboard use **Tab** to reach a control, **Enter** to choose or type, and
+the arrow keys to adjust it. **Undo** takes back a whole drag or preset change.
+
+- **Synth** has separate envelopes for the filter and the loudness. Pulse width
+  changes the tone only when at least one oscillator uses a pulse wave.
+- **Sampler** plays a recording pitched from its **Root** key. Type a name such as
+  `C4` or a MIDI number such as `60`. Drag **Start** and **End** on the waveform.
+  Turn **Loop** on to repeat from the loop point. Arrow keys on a handle move it one
+  frame at a time. Hold **Shift** for ten. Changes take effect on the next note.
+- **Drum machine** plays pads 1 to 16 on MIDI keys 36 to 51. Choose a pad and a layer
+  before choosing a recording. Drop a file on a layer or on the selected pad to fill
+  that layer. A drop on a different pad fills its first layer.
+
+Drag a file from **Project audio** onto the sampler or a pad. You can also use
+**Choose file** or **Replace**. **Reveal file** finds it in the list. The original
+recording stays intact. If a file is missing, replace it with an available recording.
+
+Click **On** to silence the instrument and keep its settings. To change instruments,
+click the kind and confirm the replacement. **Remove instrument** leaves the notes
+and effects in place.
+
 ## Balance the tracks
 
 Under each track name on the right, drag the long **volume** slider left to turn the
@@ -18,6 +48,20 @@ Double-click a slider to return to 0 dB or centre.
 - **M** mutes a track. Click it again to bring the track back.
 - **S** solos a track. Turn on **S** for the bass and drums to hear just those two.
   **Clear solo** above the tracks brings back the rest, leaving muted tracks muted.
+
+## Freeze a track
+
+A long chain of effects makes the computer work hard. Open the track menu and choose
+**Freeze** to play finished audio instead. Volume, pan, **M**, **S** and sends still work.
+The clips, the instrument and the effects are locked until you choose **Unfreeze**, which
+brings all of them back. A group menu has **Freeze its tracks**.
+
+After a tempo change a frozen track plays its clips and effects again and stays locked.
+Choose **Freeze again**, or go back to the old tempo.
+
+**Flatten to audio** in the menu of a frozen track replaces its clips and effects with the
+audio for good. To do this with some clips only, select them, open the clip menu and choose
+**Bounce in place**. **Undo** takes back each of these.
 
 ## Fix one loud clip
 
@@ -48,6 +92,43 @@ Open the track’s **Effects** panel and click **+ Add**. Both effects start wit
   syllables lose some bass. A gain limit of `-6` caps the cut at 6 dB. A positive limit
   boosts the band instead, so leave room on the main meter. **Attack** sets how quickly
   the change arrives and **Release** sets how long it takes to fade away.
+
+## Let the kick duck the bass
+
+There are two ways to turn a part down whenever the kick hits, so that both stay clear.
+
+- **Follow the kick.** Open the **Effects** panel of the bass, add a **Compressor** and choose the kick’s track
+  under **Follows**. Lower **Threshold** until the bass dips with every kick, and set how fast it comes back with
+  **Release**. This works for a voice over music too: put the compressor on the music and follow the voice.
+  The kick still ducks the bass while it is muted. If the drums are one recording, lower **Key high cut** to about
+  120 Hz so that only the kick counts. **Listen to key** plays what the compressor follows. Turn it off afterwards.
+- **Duck to the beat.** Add this effect to turn a track down on every beat of the song, without a kick track. **Depth**
+  is how far down it goes. **Hold** and **Recover** shape the way back, and **Every** changes how often it ducks.
+
+A track that gets sound from the bass, such as a group the bass is in, is not in the list, because the sound would go
+round in a circle.
+
+## Play through an amp
+
+Open **FX**, click **+ Add** and pick **Amp**. Click **Choose sound** above the controls.
+Try **Clear chords** for a clean guitar or **Growling bass** for a driven bass.
+Raise **Gain** for more distortion and trim **Output** to compare at the same volume.
+**Character** changes the amplifier. **Cabinet** changes the speaker sound. Pick **Off**
+to use another speaker effect later in the chain. If you hear hiss between notes,
+turn on **Gate** and raise **Gate level** until the hiss stops. Check that quiet notes
+still ring out.
+
+## Control the bass without turning down the whole mix
+
+Choose **+ Add** and **Multiband compressor**. Start with **Mix gentle** under
+**Choose sound**. Each column controls one band, from low on the left to high on the
+right. With **Mix** at 100%, turn on **Solo** in band 1 and adjust **Low border** to
+hear which notes it covers. Turn **Solo** off, then lower the band's **Threshold**
+until the loud bass notes sit in the mix. A **Ratio** of 1 leaves the level alone.
+
+**Bands** switches between two, three and four bands. The hidden bands keep their
+settings. **Upwards** brings up quieter sounds in a band and **Max lift** limits that
+boost. **Undo** restores all the settings from before a sound change.
 
 ## Two keyboard sounds
 

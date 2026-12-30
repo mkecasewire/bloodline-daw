@@ -9,7 +9,7 @@ on that track. You can use the same file in several clips and trim each one diff
 
 | Grab here | What happens |
 | --- | --- |
-| Name strip across the top of a clip | Click to select the clip. Drag to move it along the track or to another row. Shift-click another strip to add or remove that clip. |
+| Name strip across the top of a clip | Click to select the clip. Drag to move it along the track or to another row. Shift-click or Ctrl-click another strip to add or remove that clip. |
 | Waveform (the picture of the sound) | Click to place the start marker and clear the selection. Drag across the sound to select a stretch of time. Drag across rows to include more tracks. |
 | Left or right edge, halfway down | Drag inward to trim. Drag back out to reveal more of the original recording, up to the end of the file. |
 | Small square just under the name strip | Pull the left one to the right to fade in, or the right one to the left to fade out. Zoom in if you can't see the handles. |
@@ -26,6 +26,19 @@ moving or deleting that piece.
 For a break in the middle, drag across the waveform and press **Delete**. The music after
 the gap stays in time. To repeat a section instead, select it and use the
 [duplicate shortcut](shortcuts.md).
+
+## Blend two clips
+
+Where two audio clips touch, a **crossfade** turns one into the other without a hard cut.
+
+- Drag the small fade square of either clip across the edge into the other clip. The further you drag, the longer the
+  crossfade. To change it, drag the square at either end of the crossing lines. Drag it back to the edge to remove it.
+- Or select both clips, right-click and choose **Crossfade** for a short one of a tenth of a second. **Remove crossfade**
+  takes it away.
+
+The clips stay where they are. Each plays on a little beyond the edge, so at least one of the recordings needs sound there
+that you trimmed away. If there is none, Bloodline tells you. Moving a clip away, trimming the edge between them or
+setting a normal fade there ends the crossfade. Shortening a clip can shorten it.
 
 ## Repeat a clip
 
@@ -49,5 +62,7 @@ taller. Click a value, type and press **Enter**. **Start** moves the clip. **End
 **Length** trim its right edge. In 4/4, `3.1.1` means the start of bar 3, while a length of
 `2.0.0` means two whole bars. Enter fades in seconds.
 
-On the right, drag a track name up or down to change the order. Double-click the name to
-rename the track. Its triangle opens a menu with colours, **Duplicate** and **Delete**.
+On the right, drag a track name up or down to change the order. Double-click it to
+open the track's effects at the bottom. **Clip** there shows the track's clip at the start marker,
+or else its first one. To rename the track, click its name and press **F2**, or right-click it.
+Its triangle opens a menu with colours, **Duplicate** and **Delete**.

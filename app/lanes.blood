@@ -6,18 +6,20 @@ priv const FADES: u64 = ui.canvas.CTX_STROKES / 2
 
 /// Draws the lanes. They are only rebuilt when something in them changed, not while the playhead or meters move.
 pub fn draw_lanes(mut v: ui.View<Msg>, m: Model) {
-    if v.begin_memo("lanes", lanes_stamp(m)) is .Some(memo) {
+    let rows = track_rows(m)
+    if v.begin_memo("lanes", lanes_stamp(m, rows)) is .Some(memo) {
         let bg = v.style(ui.Style { bg: .Some(rgb(LANE)), clip_children: true })
-        v.stack("lanes", ui.Box { h: .Fill, style: bg }) { mut v => paint_lanes(mut v, m) }
+        v.stack("lanes", ui.Box { h: .Fill, style: bg }) { mut v => paint_lanes(mut v, m, rows) }
         v.end_memo(move memo)
     }
     // Keep typing out of the memo so it need not rebuild the waveforms.
     if m.edit is .Some(e) && e.what is .ClipName { id } && m.song.clip(id) is .Some(c) {
-        let row = m.song.project().tracks.find_index({ t => t.id == c.track }) ?? 0
-        let width = std.f64.min(m.timeline_w(), std.f64.clamp(session.seconds_to_beats(c.dur, m.bpm()) * m.zoom, 110.0, 240.0))
+        let .Some(row) = m.song.project().tracks.find_index({ t => t.id == c.track }) else { return }
+        if rows[row].folded_by.is_some() { return }
+        let width = std.f64.min(m.timeline_w(), std.f64.clamp((c.end(m.bpm()) - c.start) * m.zoom, 110.0, 240.0))
         let pad = ui.Insets {
             left: std.f64.clamp(m.x_of(c.start), 0.0, m.timeline_w() - width).to_f32()
-            top: std.f64.max(0.0, m.row_y(row)).to_f32(), right: 0.0, bottom: 0.0
+            top: std.f64.max(0.0, rows[row].y).to_f32(), right: 0.0, bottom: 0.0
         }
         v.col("clip-name", ui.Box { h: .Fill, pad }) { mut v => edit_field(mut v, e, "Clip name", width, 21.0) }
     }
@@ -27,10 +29,10 @@ pub fn draw_lanes(mut v: ui.View<Msg>, m: Model) {
 pub fn mix(h: u64, x: u64) -> u64 { ((h ^ x) ^ ((h ^ x) >> 29)).wrapping_mul(0x9E3779B97F4A7C15) }
 
 // Everything `paint_lanes` depends on.
-priv fn lanes_stamp(m: Model) -> u64 {
+priv fn lanes_stamp(m: Model, rows: [Row]) -> u64 {
     let h = mix(1, m.song.revision())
     for x in [m.zoom, m.left, m.marker, m.w, m.lanes_h()] { h = mix(h, x.to_bits()) }
-    for row in m.rows() { h = mix(mix(h, row.y.to_bits()), row.h.to_bits()) }
+    for row in rows { h = mix(mix(h, row.y.to_bits()), row.h.to_bits()) }
     h = mix(h, if m.hover.clip() is .Some(id) { id.to_u64() + 1 } else { 0 })
     h = mix(h, if is_dragging(m) { 1 } else { 0 })
     for id in m.picked { h = mix(h, id.to_u64()) }
@@ -43,24 +45,27 @@ priv fn lanes_stamp(m: Model) -> u64 {
 
 priv fn is_dragging(m: Model) -> bool { if m.drag is .Some(d) { d.moved } else { false } }
 
-priv fn paint_lanes(mut v: ui.View<Msg>, m: Model) {
+priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     let w = m.timeline_w()
     let h = m.lanes_h()
     paint_grid(mut v, m, w, h)
     let p = m.song.project()
     let end = m.left + w / m.zoom
-    let rows = m.rows()
+    if rows.any({ r => r.folded_by.is_some() }) { paint_groups(mut v, m, rows) }
     let peaks: Vec<session.Peak> = []
     let names: Vec<(str, f64, f64, f64, bool, bool)> = []
     let fades: Vec<(f64, f64, f64, f64, bool)> = []
+    let blends = m.song.crossfades()
     for row in rows {
-        let t = p.tracks[row.ix]
-        let quiet = !p.audible(t)
-        let inks = ClipInks.of(track_colour(t.colour), quiet)
+        if !row_visible(row, h) { continue }
         let y = row.y
         // A clip leaves room for the line under its row.
         let tall = row.h - 1.0
         block(mut v, 0.0, y + tall, w, 1.0, rgb(ROW_RULE))
+        let t = p.tracks[row.ix]
+        if t.kind != session.TRACK { continue }
+        let quiet = !p.audible(t)
+        let inks = ClipInks.of(track_colour(t.colour), quiet)
         // Selected clips come last, over what they cover.
         for picked in [false, true] {
             for c in p.clips {
@@ -74,10 +79,19 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model) {
                 let from = std.f64.max(x0, 0.0) + 5.0
                 names.push((c.name.clone(), from, y + 1.0, std.f64.min(x1, w) - from - 2.0, picked, quiet))
                 let active = picked || !is_dragging(m) && m.hover.clip() == .Some(c.id)
-                let (a, b) = fade_ends(m, c)
+                let (a, b) = fade_ends(m, c, blends)
+                // Each clip of a crossfade is heard beyond the edge, so the two lines cross.
+                for x in blends {
+                    if c.cross_out == 0.0 { break }
+                    if x.left != c.id { continue }
+                    let from = b
+                    let to = m.x_of(c.end(p.bpm) + session.seconds_to_beats(x.after, p.bpm))
+                    fades.push((from, y + CLIP_HEAD_H + 1.0, to, y + tall - 1.0, false))
+                    fades.push((from, y + tall - 1.0, to, y + CLIP_HEAD_H + 1.0, false))
+                }
                 if c.fade_in > 0.0 { fades.push((x0, y + tall - 1.0, a, y + CLIP_HEAD_H + 1.0, false)) }
                 if c.fade_out > 0.0 { fades.push((b, y + CLIP_HEAD_H + 1.0, x1, y + tall - 1.0, false)) }
-                if active && x1 - x0 >= 36.0 && !m.is_folded(t.id) {
+                if active && x1 - x0 >= 36.0 && !m.is_folded(t.id) && !m.has_notes(c) {
                     handle(mut v, a, y)
                     handle(mut v, b - HANDLE, y)
                 }
@@ -88,6 +102,7 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model) {
         let from = std.f64.clamp(std.f64.floor(m.x_of(r.from)), 0.0, w)
         let to = std.f64.clamp(std.f64.floor(m.x_of(r.to)), 0.0, w)
         for row in rows {
+            if !row_visible(row, h) { continue }
             if r.tracks.view_of().any({ id => id == p.tracks[row.ix].id }) { block(mut v, from, row.y, to - from, row.h, rgb(ON).with_alpha(RANGE_ALPHA)) }
         }
     }
@@ -95,9 +110,10 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model) {
     for (name, x, y, room, bold, quiet) in names {
         write(mut v, name, x, y, room, 13.0, if quiet { DARK } else { TEXT }, ui.Font.sized(10.5, if bold { ui.FACE_BOLD } else { 0 }))
     }
-    let bottom = m.row_y(p.tracks.len())
+    paint_hints(mut v, m, rows)
+    let bottom = bottom_y(m, rows)
     if p.tracks.len() > 0 && bottom < h {
-        write(mut v, "Drop audio here to make a new track", 12.0, bottom + 19.0, w - 24.0, 14.0, DARK, ui.Font.sized(11.0, 0))
+        write(mut v, "Drop audio or MIDI here to make a new track", 12.0, bottom + 19.0, w - 24.0, 14.0, DARK, ui.Font.sized(11.0, 0))
     }
     // shortcut: fades past the canvas limit are not drawn, split the canvas if anyone fades 128 visible clips.
     if !fades.is_empty() {
@@ -109,6 +125,35 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model) {
                 )
             }
         })
+    }
+}
+
+// Give each hidden audio track a stripe in the group that folded it. One pass
+// over the clips covers all visible groups, including tracks inside subgroups.
+priv fn paint_groups(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
+    let p = m.song.project()
+    let h = m.lanes_h()
+    let counts = Vec.filled(rows.len(), 0u64)
+    let stripes: Map<u32, (u64, u64, u32)> = Map.new()
+    for row in rows {
+        let .Some(group) = row.folded_by else { continue }
+        let t = p.tracks[row.ix]
+        if t.kind != session.TRACK || !row_visible(rows[group], h) { continue }
+        stripes.insert(t.id, (group, counts[group], t.colour))
+        counts[group] += 1
+    }
+    let w = m.timeline_w()
+    for c in p.clips {
+        let .Some((group, index, colour)) = stripes.get_cloned(c.track) else { continue }
+        let x = std.f64.floor(m.x_of(c.start))
+        let end = std.f64.floor(m.x_of(c.end(p.bpm)))
+        if end < 0.0 || x >= w { continue }
+        let count = counts[group].to_f64()
+        let step = std.f64.min(9.0, (FOLD_H - 5.0) / count)
+        let y = rows[group].y + std.f64.floor((FOLD_H - count * step) / 2.0 + index.to_f64() * step)
+        let from = std.f64.max(0.0, x)
+        let to = std.f64.min(w, std.f64.max(x + 1.0, end - 1.0))
+        block(mut v, from, y, to - from, std.f64.max(1.0, std.f64.floor(step) - 1.0), track_colour(colour))
     }
 }
 
@@ -165,14 +210,51 @@ priv fn paint_clip(mut v: ui.View<Msg>, m: Model, c: session.Clip, inks: ClipInk
     block(mut v, from, y + CLIP_HEAD_H, to - from, body, inks.body.with_alpha(alpha))
     let bpm = m.bpm()
     let n = (to - from).to_u64()
-    let into = session.beats_to_seconds(m.beat_at(from + TIMELINE_X) - c.start, bpm)
-    let column = session.beats_to_seconds(1.0 / m.zoom, bpm)
+    let into = c.inside(m.beat_at(from + TIMELINE_X), bpm)
+    let column = c.inside(c.start + 1.0 / m.zoom, bpm)
     paint_wave(mut v, m, c, from, n, into, column, y + CLIP_HEAD_H + std.f64.floor(body / 2.0), body / 2.0 - 2.0, inks.wave, mut peaks)
+    paint_notes(mut v, m, c, (from, to), m.left, m.zoom, y + CLIP_HEAD_H + 2.0, body - 5.0, inks.wave)
     block(mut v, from, y, to - from, 1.0, inks.edge)
     block(mut v, from, y + CLIP_HEAD_H - 1.0, to - from, 1.0, inks.edge)
+    // Dashes under the name until the stretched sound is ready.
+    if m.song.clip_waits(c) {
+        for i in 0..std.f64.ceil((to - from) / 8.0).to_u64() {
+            let x = from + 8.0 * i.to_f64()
+            block(mut v, x, y + CLIP_HEAD_H - 2.0, std.f64.min(5.0, to - x), 2.0, rgb(TEXT))
+        }
+    }
     block(mut v, from, y + tall - 1.0, to - from, 1.0, inks.edge)
     if x0 >= from { block(mut v, x0, y, 1.0, tall, inks.edge) }
     if x1 <= to { block(mut v, x1 - 1.0, y, 1.0, tall, inks.edge) }
+}
+
+/// Whether a clip holds notes instead of audio.
+pub fn Model.has_notes(m: Model, c: session.Clip) -> bool { m.song.clip_notes(c.id).is_some() }
+
+/// Paints the notes of a clip between two x, higher keys higher up. `left` is the beat at x 0. Nothing for audio.
+pub fn paint_notes(mut v: ui.View<Msg>, m: Model, c: session.Clip, span: (f64, f64), left: f64, zoom: f64, top: f64, tall: f64, ink: ui.Color) {
+    let xs = m.song.placed_notes(c)
+    if xs.is_empty() || tall < 1.0 { return }
+    let (low, high) = (xs[0].pitch, xs[0].pitch)
+    for n in xs {
+        low = std.num.min(low, n.pitch)
+        high = std.num.max(high, n.pitch)
+    }
+    let keys = (high - low + 1).to_f64()
+    let each = std.f64.min(6.0, tall / keys)
+    let thick = std.f64.max(1.0, std.f64.floor(each) - if each >= 3.0 { 1.0 } else { 0.0 })
+    let above = top + (tall - each * keys) / 2.0
+    // Where each key is painted up to, so that thousands of notes in one pixel cost one rectangle.
+    let done = Vec.filled<f64>(128, span.0)
+    for n in xs {
+        let key = n.pitch.to_u64()
+        let from = std.f64.floor((n.start - left) * zoom)
+        let to = std.f64.min(span.1, std.f64.max(from + 1.0, std.f64.floor((n.start + n.length - left) * zoom) - 1.0))
+        from = std.f64.max(from, done[key])
+        if to <= from { continue }
+        block(mut v, from, std.f64.floor(above + (high - n.pitch).to_f64() * each), to - from, thick, ink)
+        done[key] = to
+    }
 }
 
 /// Paints `n` columns of a clip's waveform from `x`, as loud as it plays. The first column is `into` seconds after the

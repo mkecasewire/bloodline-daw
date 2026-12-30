@@ -8,9 +8,9 @@ export const MODES = ['major', 'minor', 'dorian', 'mixolydian']
 /** Frames between two progress reports. */
 const PIECE = 48000
 
-const WHOLE = ['style', 'tonic', 'bars', 'density', 'complexity', 'seed', 'preset']
+const WHOLE = ['style', 'tonic', 'bars', 'density', 'complexity', 'seed', 'variation', 'preset']
 const DEFAULTS = {
-  part: 'drums', style: 0, mode: 'major', tonic: 0, bars: 4, density: 65, complexity: 50, seed: 1,
+  part: 'drums', style: 0, mode: 'major', tonic: 0, bars: 4, density: 65, complexity: 50, seed: 1, variation: 0,
   bpm: 120, rate: 48000, preset: 0, sound: [],
 }
 
@@ -26,7 +26,7 @@ export function styleNames(x) {
 
 /**
  * Yields the part done, from 0 to 1, and returns `{ channels, rate, name, bpm }`. The settings are those of `DEFAULTS`,
- * or `notes` as `{ start, length, pitch, velocity }` in quarter notes with `beats`, `name` and a `preset` number or
+ * where another `variation` changes only this part and keeps its chords and kick, or `notes` as `{ start, length, pitch, velocity }` in quarter notes with `beats`, `name` and a `preset` number or
  * `sound`, a value for each synth parameter.
  */
 export function* renderPart(x, settings) {
@@ -53,7 +53,7 @@ export function* renderPart(x, settings) {
 function openPart(x, s) {
   const [part, mode] = [PARTS.indexOf(s.part), MODES.indexOf(s.mode)]
   if (part < 0 || mode < 0) return 0n
-  return x.lab_part(part, s.style, mode, s.tonic, s.bars, s.density, s.complexity, s.seed, s.bpm, s.rate)
+  return x.lab_part(part, s.style, mode, s.tonic, s.bars, s.density, s.complexity, s.seed, s.bpm, s.rate, s.variation)
 }
 
 function openNotes(x, s) {

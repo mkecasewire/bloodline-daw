@@ -1,11 +1,18 @@
 // Audio output, decoding and export. Owns the AudioContext and the worklet that runs engine.wasm.
 import { Engine } from './engine.js'
 import { createPreview } from './preview.js'
-import { breathe, chunks, planMaterial, planSamples, wholePlan } from './wasm.js'
-import { encodeWav, renderMix } from './wav.js'
+import { breathe, chunks, mixPlan, planMaterial, planSamples, wholePlan } from './wasm.js'
+import { encodeWav, monoFiles, renderMix } from './wav.js'
 
 // Chunks on their way to the audio thread at once: enough to load quickly, few enough not to disturb playback.
 const CHUNKS_IN_FLIGHT = 8
+// Browsers mix these channel counts down to stereo. Of any other they keep the first two and drop the rest.
+const MIXED_BY_BROWSER = [1, 2, 4, 6]
+
+// The numbers of `bl_launch`.
+export const LAUNCHES = { go: 0, row: 1, stop: 2, back: 3, stopAll: 4, backAll: 5, cancel: 6 }
+export const LAUNCH_GRIDS = { now: 0, beat: 1, bar: 2 }
+const NO_ENGINE = { code: 1, frame: -1, beat: 0 }
 
 let engineBytes
 /** The bytes of engine.wasm, fetched once. */
@@ -32,9 +39,24 @@ async function convert(sample, rate) {
   const buffer = offline.createBuffer(channels.length, channels[0].length, sample.rate)
   channels.forEach((data, channel) => buffer.copyToChannel(data, channel))
   const source = new AudioBufferSourceNode(offline, { buffer })
-  source.connect(offline.destination)
+  if (MIXED_BY_BROWSER.includes(channels.length)) source.connect(offline.destination)
+  else mixDown(source, channels.length)
   source.start()
   return fromBuffer(await offline.startRendering())
+}
+
+/** Connects a source to stereo output: its first two channels stay left and right, the others go to the middle. */
+function mixDown(source, count) {
+  const { context } = source
+  const split = new ChannelSplitterNode(context, { numberOfOutputs: count })
+  const middle = new GainNode(context, { gain: Math.SQRT1_2 })
+  const stereo = new ChannelMergerNode(context, { numberOfInputs: 2 })
+  source.connect(split)
+  split.connect(stereo, 0, 0).connect(context.destination)
+  split.connect(stereo, 1, 1)
+  for (let channel = 2; channel < count; channel++) split.connect(middle, channel)
+  middle.connect(stereo, 0, 0)
+  middle.connect(stereo, 0, 1)
 }
 
 function fromBuffer(buffer) {
@@ -88,24 +110,39 @@ export function planSender(read, post, now = () => performance.now(), later = se
 }
 
 /**
- * `store` holds the samples, `onState({ position, playing, peaks })` hears from the engine, `onSound()` hears when output
- * starts or stops and `report(text)` tells the user about problems.
+ * `store` holds the samples, `onState({ position, playing, peaks, launches })` hears from the engine, `onSound()` hears when output
+ * starts or stops. `onEngineError(error)` handles a broken engine, `report(text)` other problems. `processed(id)` returns the sound of a track that ran
+ * through plugins, which is not in the store.
  */
-export function createAudio({ store, readPlan, onState, onSound, report, onPreview }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined }) {
   let context = null
   let opening = null
   let port = null
+  let engineNode = null
+  // The input of the recorder, the track that hears it, 0 for none, and whether effects that look ahead are left out.
+  let input = null
+  let hearing = 0
+  let skipping = false
   let failed = false
   let sender = null
   let changed = false
   let seq = 0
   let position = 0
+  let made = 0
+  let playing = false
+  // When the engine last said so.
+  let heardAt = 0
   // Sample id to a token for that upload; a dropped or replaced upload loses its token and stops.
   const sent = new Map()
+  // The samples of the newest whole plan.
+  let used = new Set()
   let uploads = Promise.resolve()
   const waiting = []
   // Count-ins that wait for an answer, by their transport number.
   const counts = new Map()
+  // Launches that wait for an answer, by their own number.
+  const launches = new Map()
+  let launched = 0
 
   function ensureContext() {
     if (context) return context
@@ -141,41 +178,74 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       target.audioWorklet.addModule(new URL('./worklet.js', import.meta.url)),
     ])
     const node = new AudioWorkletNode(target, 'bloodline-engine', {
-      numberOfInputs: 0,
+      // The input of the recorder, mono or stereo. The engine gets the channels as they are.
+      numberOfInputs: 1,
+      channelCount: 2,
+      channelCountMode: 'clamped-max',
       outputChannelCount: [2],
       processorOptions: { wasm },
     })
-    node.onprocessorerror = () => fail('unexpected error')
-    node.port.onmessage = ({ data }) => receive(data)
+    node.onprocessorerror = (event) => fail(node, event?.error ?? Error('The audio processor stopped'))
+    node.port.onmessage = ({ data }) => {
+      if (node.port === port) receive(node, data)
+    }
     node.connect(target.destination)
     port = node.port
-    sender = planSender(readPlan, sendPlan)
+    engineNode = node
+    input?.connect(node)
+    if (skipping) port.postMessage({ type: 'skipLate', on: true })
+    if (hearing) port.postMessage({ type: 'hear', track: hearing })
+    if (failed) {
+      failed = false
+      onSound()
+    }
+    // It may still be waiting to send a plan when its engine fails, and must not send that to the next one.
+    sender = planSender(readPlan, (words, serial) => {
+      if (node.port === port) sendPlan(words, serial)
+    })
     if (changed) sender.update()
   }
 
-  function receive(message) {
-    if (message.type === 'answer') waiting.shift()?.(message.ok)
-    else if (message.type === 'failed') fail(message.message)
+  function receive(node, message) {
+    if (message.type === 'answer') waiting.shift()?.(message)
+    else if (message.type === 'failed') fail(node, Error(message.message))
     else if (message.type === 'count') {
       counts.get(message.seq)?.(message)
       counts.delete(message.seq)
+    }
+    else if (message.type === 'launch') {
+      launches.get(message.seq)?.(message)
+      launches.delete(message.seq)
     }
     else if (message.type === 'refused') {
       if (message.code === 11 && sender.recover(message.serial)) return
       report(`The audio engine refused the arrangement (code ${message.code}). You are hearing an older version.`)
     } else if (message.seq === seq) {
       position = message.position
+      made = message.made
+      playing = message.playing
+      heardAt = performance.now()
       onState(message)
     }
   }
 
-  function fail(reason) {
-    if (failed) return
+  /**
+   * Gives up on an engine. The next gesture or command starts a new one, which gets the plan and samples again. Only the
+   * processor itself can declare a fatal error. Device changes may pause the context.
+   */
+  function fail(node, error) {
+    if (node.port !== port) return
+    node.disconnect()
+    input?.disconnect()
+    port = opening = engineNode = null
     failed = true
-    for (const resolve of waiting.splice(0)) resolve(false)
+    sent.clear()
+    for (const resolve of waiting.splice(0)) resolve({ ok: false })
     for (const resolve of counts.values()) resolve({ frame: -1, latency: 0 })
     counts.clear()
-    report(`Audio has stopped: ${reason}. Your project is safe; reload the page to hear it again.`)
+    for (const resolve of launches.values()) resolve(NO_ENGINE)
+    launches.clear()
+    onEngineError(error)
     silence()
     onSound()
   }
@@ -186,12 +256,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
   function command(type, at) {
     const mine = ++seq
-    if (at !== undefined) position = at
+    if (at !== undefined) position = made = at
     open()
       .then(() => {
         resume()
-        if (failed) silence()
-        else port.postMessage({ type, at, seq: mine })
+        port?.postMessage({ type, at, seq: mine })
       })
       .catch((error) => {
         report(error.message)
@@ -200,7 +269,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   }
 
   function request(message, transfer = []) {
-    if (failed) return Promise.resolve(false)
+    if (!port) return Promise.resolve({ ok: false })
     return new Promise((resolve) => {
       waiting.push(resolve)
       port.postMessage(message, transfer)
@@ -210,12 +279,13 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   function sendPlan(plan, serial) {
     port.postMessage({ type: 'plan', words: plan, serial })
     if (!wholePlan(plan)) return
-    for (const id of planSamples(plan)) {
+    used = new Set(planSamples(plan))
+    for (const id of used) {
       if (sent.has(id)) continue
       const token = {}
       sent.set(id, token)
       uploads = uploads
-        .then(() => upload(id, () => sent.get(id) === token && !failed))
+        .then(() => upload(id, () => sent.get(id) === token))
         .catch((error) => report(`An audio file could not be loaded: ${error.message}`))
     }
   }
@@ -226,8 +296,14 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (!current()) return
     if (!sample) throw Error('it is missing from storage, so its clips are silent')
     const { channels } = sample
-    const accepted = await request({ type: 'begin', id, channels: channels.length, frames: channels[0].length })
-    if (!accepted && current()) throw Error('the project holds too much audio')
+    const begin = () => request({ type: 'begin', id, channels: channels.length, frames: channels[0].length })
+    let { ok } = await begin()
+    if (!ok && current()) {
+      // Room for it may come from samples that nothing plays. They are sent again when a plan needs them.
+      for (const other of [...sent.keys()]) if (other !== id && !used.has(other)) drop(other)
+      ok = (await begin()).ok
+    }
+    if (!ok && current()) throw Error('the project holds too much audio')
     const flying = []
     for (const { at, parts } of chunks(channels)) {
       if (!current()) return
@@ -237,12 +313,25 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     }
   }
 
+  function drop(id) {
+    if (sent.delete(id) && port && !failed) port.postMessage({ type: 'drop', id })
+  }
+
   async function load(id, rate) {
-    const sample = await store.sample(id)
+    const sample = processed(id) ?? (await store.sample(id))
     return sample && convert(sample, rate)
   }
 
   const preview = createPreview({ context: ensureContext, store, report, onState: onPreview })
+
+  // Send keys and wheels in order, including those played while the worklet starts.
+  function sendLive(message) {
+    if (failed) return
+    if (port) return port.postMessage(message)
+    open()
+      .then(() => failed || port.postMessage(message))
+      .catch((error) => report(error.message))
+  }
 
   return {
     preview,
@@ -266,7 +355,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     async count(at, beats) {
       preview.stop()
       const mine = ++seq
-      position = at
+      position = made = at
       await open()
       resume()
       if (failed) return { frame: -1, latency: 0 }
@@ -274,6 +363,52 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
         counts.set(mine, resolve)
         port.postMessage({ type: 'count', at, beats, seq: mine })
       })
+    },
+
+    /**
+     * Launches a cell (`go`) or a `row`, stops a track or gives it `back` to the song, does that to all of them
+     * (`stopAll`, `backAll`), or takes back what track `id` waits for if that is still launch `expected`. `grid` is
+     * `now`, `beat` or `bar`. A song at rest starts at `at` seconds. Resolves to `{ seq, code, frame, beat }`: 0 or why not,
+     * as in `bl_launch`, the context's frame of the switch and the beat of the song there.
+     */
+    async launch({ action, id = 0, grid = 'bar', expected = 0, at = position }) {
+      const starts = action === 'go' || action === 'row'
+      if (starts) preview.stop()
+      const mine = ++launched
+      await open()
+      if (starts) resume()
+      if (failed) return { seq: mine, ...NO_ENGINE }
+      return new Promise((resolve) => {
+        launches.set(mine, resolve)
+        port.postMessage({ type: 'launch', seq: mine, action: LAUNCHES[action], id, expected, grid: LAUNCH_GRIDS[grid], at })
+      })
+    },
+
+    /** Starts or ends a note played by hand, in the next block of the engine. See `bl_live`. */
+    live(track, pitch, velocity, on) {
+      sendLive({ type: 'live', track, pitch, velocity, on })
+    },
+    wheels(track, bend, modulation) {
+      sendLive({ type: 'wheels', track, bend, modulation })
+    },
+
+    /** Takes the node with the sound of an input that was just opened, which `hear` sends through a track. */
+    connectInput(node) {
+      input = node
+      if (engineNode) input.connect(engineNode)
+    },
+
+    /** Sends the input through the effects of a track, or nowhere for 0. */
+    hear(track) {
+      hearing = track
+      if (port) return port.postMessage({ type: 'hear', track })
+      open().catch((error) => report(error.message))
+    },
+
+    /** Leaves out the effects that look ahead, from the next whole plan on. */
+    skipLate(on) {
+      skipping = on
+      port?.postMessage({ type: 'skipLate', on })
     },
 
     /** The AudioContext, for the recorder. */
@@ -284,20 +419,45 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     /** Starts (1) or ends (0) the measurement of what plays. See `bl_measure`. */
     measure(action) {
       open()
-        .then(() => port.postMessage({ type: 'measure', action }))
+        .then(() => port?.postMessage({ type: 'measure', action }))
         .catch((error) => report(error.message))
     },
 
     /** Replaces the arrangement and loads the samples it is the first to use. */
     planChanged() {
       changed = true
-      if (!failed) sender?.update()
+      if (port) sender.update()
     },
 
-    /** Release any copy already sent to the engine and cancel an upload still in progress. */
-    dropSample(id) {
-      if (sent.delete(id) && port && !failed) port.postMessage({ type: 'drop', id })
+    /** Where the engine is in the song now, in seconds. What is heard may be a little behind. */
+    playhead: () => ({ position: made + (playing ? (performance.now() - heardAt) / 1000 : 0), playing }),
+
+    /** Sends a sample to the engine before a plan needs it. While the sound is off, nothing waits for that. */
+    async provide(id) {
+      if (!port || failed || sent.has(id)) return
+      const token = {}
+      sent.set(id, token)
+      uploads = uploads
+        .then(() => upload(id, () => sent.get(id) === token && !failed))
+        .catch((error) => report(`A processed track could not be loaded: ${error.message}`))
+      if (context.state === 'running') await uploads
     },
+
+    /** Replaces a part of a sample that the engine has or is getting. Resolves to where the song was, in seconds, when it arrived. */
+    async patch(id, at, channels) {
+      if (!port || failed || !sent.has(id)) return
+      let last
+      for (const { at: into, parts } of chunks(channels)) {
+        const copies = parts.map((data) => data.slice())
+        last = request({ type: 'write', id, at: at + into, parts: copies }, copies.map((data) => data.buffer))
+      }
+      return (await last)?.position
+    },
+
+    load: (id) => load(id, ensureContext().sampleRate),
+
+    /** Release any copy already sent to the engine and cancel an upload still in progress. */
+    dropSample: drop,
 
     /** Forgets every sample, for a new project. */
     dropSamples() {
@@ -313,31 +473,47 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /** Decodes an audio file to the output's sample rate and at most two channels. */
     async decode(file) {
-      const buffer = await ensureContext().decodeAudioData(await file.arrayBuffer())
-      return convert(fromBuffer(buffer), buffer.sampleRate)
+      // For an empty file WebKit never answers, and then decodes nothing after it either.
+      if (!file.size) throw Error('it is empty')
+      const channels = []
+      let rate
+      for await (const part of monoFiles(await file.arrayBuffer())) {
+        const decoded = fromBuffer(await ensureContext().decodeAudioData(part))
+        channels.push(...decoded.channels)
+        rate = decoded.rate
+      }
+      if (!channels[0]?.length) throw Error('it has no audio')
+      return convert({ rate, channels }, rate)
     },
 
     /** Renders the arrangement as fast as it can. `missing` counts samples that could not be found. */
     async bounce(words) {
-      const rate = ensureContext().sampleRate
-      const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
-      let missing = 0
-      for (const id of planSamples(words)) {
-        const sample = await load(id, rate)
-        if (!sample) {
-          missing++
-          continue
+      try {
+        const rate = ensureContext().sampleRate
+        const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
+        let missing = 0
+        for (const id of planSamples(mixPlan(words))) {
+          const sample = await load(id, rate)
+          if (!sample) {
+            missing++
+            continue
+          }
+          if (!engine.begin(id, sample.channels.length, sample.channels[0].length)) {
+            throw Error('The project holds too much audio to export')
+          }
+          for (const { at, parts } of chunks(sample.channels)) {
+            engine.write(id, at, parts)
+            await breathe()
+          }
         }
-        if (!engine.begin(id, sample.channels.length, sample.channels[0].length)) {
-          throw Error('The project holds too much audio to export')
-        }
-        for (const { at, parts } of chunks(sample.channels)) {
-          engine.write(id, at, parts)
-          await breathe()
-        }
+        const mix = await renderMix(engine, words, rate)
+        return { wav: new Blob(await encodeWav(mix, rate), { type: 'audio/wav' }), peak: mix.peak, missing }
+      } catch (error) {
+        // This engine is separate from playback. Keep the live worklet running.
+        if (!(error instanceof WebAssembly.RuntimeError)) throw error
+        onEngineError(error)
+        throw Error('The audio engine stopped while exporting the mix.', { cause: error })
       }
-      const mix = await renderMix(engine, words, rate)
-      return { wav: new Blob(await encodeWav(mix, rate), { type: 'audio/wav' }), peak: mix.peak, missing }
     },
   }
 }

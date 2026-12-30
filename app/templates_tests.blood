@@ -1,0 +1,85 @@
+/// Starts songs from templates with pointer and keys.
+namespace app;
+
+priv fn laptop() -> Rig {
+    let r = Rig { m: Model.new(1280.0, 720.0), s: ui.web.Surface.open<Msg>(1280.0, 720.0, false), t: 0 }
+    r.redraw()
+    r
+}
+
+priv fn track_names(r: Rig) -> str { std.text.join([t.name.clone() for t in r.m.song.project().tracks], " ") }
+
+test "every template starts from an empty song, is saved and opened, and is undone in one step" {
+    let expected: [(str, str, u64); 4] = [
+        ("Beat", "Drums Bass", 4), ("Song", "Rhythm Drums Bass Melody Keys Voice Reverb", 10),
+        ("Voice", "Voice", 0), ("Loops", "Drums Bass Chords Lead Extras Reverb", 0),
+    ]
+    for (name, tracks, clips) in expected {
+        let r = laptop()
+        let empty = r.m.song.save()
+        r.click_on(0, name)
+        assert track_names(r) == tracks && r.m.song.project().clips.len() == clips
+        assert [e.0 for e in r.m.effects] == [NEW_PROJECT]
+        assert r.m.launch.open == (name == "Loops")
+        // Everything a template asked for was accepted.
+        for t in r.m.song.project().tracks {
+            if name != "Loops" { assert t.instrument.is_some() == (t.name == "Drums" || t.name == "Bass" || t.name == "Keys") }
+            if t.kind == session.RETURN || t.name == "Voice" { assert !t.effects.is_empty() }
+        }
+        let saved = r.m.song.save()
+        assert r.m.load(saved) && r.m.song.save() == saved
+
+        let again = laptop()
+        again.click_on(0, name)
+        assert again.m.song.save() == saved
+        again.key(CTRL, 122.0)
+        assert again.m.song.save() == empty
+    }
+}
+
+test "the song template joins its groups, sends and voice effects" {
+    let r = laptop()
+    r.click_on(0, "Song")
+    let tracks = r.m.song.project().tracks.view_of()
+    assert [t.group for t in tracks] == [0, tracks[0].id, tracks[0].id, 0, tracks[3].id, tracks[3].id, 0]
+    assert [t.sends.len() for t in tracks] == [0, 1, 0, 0, 1, 1, 0]
+    assert [d.kind for d in tracks[5].effects] == [catalog.EQUALISER, catalog.COMPRESSOR, catalog.DE_ESSER]
+    assert r.m.track == .Some(tracks[5].id)
+}
+
+test "with the keyboard alone, and a question before a song is replaced" {
+    let r = laptop()
+    r.m.song.add_track("Mine")
+    r.redraw()
+    let mine = r.m.song.save()
+    for answer in ["Cancel", "Use template"] {
+        for name in ["Project menu", "New from template…", "Loops template"] {
+            r.tab_to(name)
+            r.key(0, 13.0)
+        }
+        assert r.m.song.save() == mine && r.m.effects.is_empty()
+        r.tab_to(answer)
+        r.key(0, 13.0)
+        assert r.m.menu is .None
+    }
+    assert [x.name.clone() for x in r.m.song.project().rows] == ["Intro", "Verse", "Chorus", "Break", "Ending"]
+    // Escape closes the list. Another template leaves the launcher.
+    r.click_on(0, "Project menu")
+    r.click_on(0, "New from template…")
+    r.key(0, 27.0)
+    assert r.m.menu is .None && r.m.launch.open
+    r.click_on(0, "Project menu")
+    r.click_on(0, "New from template…")
+    r.click_on(0, "Beat template")
+    r.click_on(0, "Use template")
+    assert track_names(r) == "Drums Bass" && !r.m.launch.open
+}
+
+test "a template waits for the end of a take" {
+    let r = laptop()
+    let track = r.m.song.add_track("Mine") ?? 0
+    assert r.m.song.begin_take(track, 0.0)
+    r.m.rec.stage = .Running
+    let _ = on(mut r.m, .Template { msg: .Make { which: .Beat } }, ui.Cmds.new())
+    assert track_names(r) == "Mine" && r.m.notice == "Stop recording before you open another project."
+}
