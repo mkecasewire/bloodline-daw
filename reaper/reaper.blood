@@ -1,2 +1,264 @@
-/// Reads REAPER project files into plain data.
+/// Reads REAPER project text. The caller locates any audio named by the project.
 namespace reaper
+
+/// Largest project accepted, in bytes.
+pub const MAX_BYTES: u64 = 33554432
+
+/// Why the project could not be read.
+@derive(Eq, Show)
+pub struct Refused { pub reason: str }
+
+/// A project at its initial tempo. Loop and marker positions are in quarter notes.
+pub struct Set {
+    pub bpm: f64 = 120.0
+    pub numerator: u32 = 4
+    pub denominator: u32 = 4
+    pub beats_per_bar: u32 = 4
+    pub loop_on: bool = false
+    pub loop_start: f64 = 0.0
+    pub loop_end: f64 = 0.0
+    pub master_gain: f64 = 1.0
+    pub files: Vec<File> = []
+    pub tracks: Vec<Track> = []
+    pub markers: Vec<Marker> = []
+    pub left_out: Vec<str> = []
+}
+
+/// A path as written in the project.
+pub struct File { pub path: str }
+
+/// A marker or region boundary with REAPER's original flags and colour.
+pub struct Marker {
+    pub id: u32
+    pub start: f64
+    pub name: str
+    pub flags: u32 = 0
+    pub colour: u32 = 0
+}
+
+/// A track with its raw PEAKCOL value and the index of its enclosing folder, if any.
+pub struct Track {
+    pub name: str = ""
+    pub colour: u32 = 0
+    pub gain: f64 = 1.0
+    pub pan: f64 = 0.0
+    pub mute: bool = false
+    pub solo: bool = false
+    pub parent: Option<u64> = .None
+    pub folder: bool = false
+    pub clips: Vec<Clip> = []
+}
+
+/// The chosen take. File indexes Set.files. Start is in beats, offset in source seconds and durations in project seconds.
+pub struct Clip {
+    pub name: str = ""
+    pub file: u64 = 0
+    pub start: f64 = 0.0
+    pub dur: f64 = 0.0
+    pub offset: f64 = 0.0
+    pub fade_in: f64 = 0.0
+    pub fade_out: f64 = 0.0
+    pub gain: f64 = 1.0
+    pub rate: f64 = 1.0
+    pub semitones: f64 = 0.0
+    pub preserve_pitch: bool = true
+    pub mute: bool = false
+}
+
+priv fn refuse(reason: str) -> Refused { Refused { reason: reason.clone() } }
+
+priv fn omit(mut set: Set, message: str) {
+    if !set.left_out.contains(message) { set.left_out.push(message.clone()) }
+}
+
+priv fn file_index(mut set: Set, path: str) -> u64 fails { Refused } {
+    if path.len() > 4096 { fail refuse("an audio path is too long") }
+    if set.files.find_index({ f => f.path == path }) is .Some(i) { return i }
+    let i = set.files.len()
+    if i >= 1000 { fail refuse("more than 1000 audio files") }
+    set.files.push(File { path: path.clone() })
+    i
+}
+
+priv fn number(fields: [str], at: u64) -> f64 fails { Refused } {
+    if at >= fields.len() || fields[at].len() > 64 { fail refuse("missing or oversized number") }
+    let x = std.num.parse_f64(fields[at]) catch { std.Malformed => fail refuse("invalid project number") }
+    if !x.is_finite() || x.abs() > 1.0e12 { fail refuse("project number outside the supported range") }
+    x
+}
+
+priv fn whole(fields: [str], at: u64) -> u32 fails { Refused } {
+    let x = number(fields, at)?
+    if x < 0.0 || x > 4294967295.0 || x != std.f64.round(x) { fail refuse("invalid unsigned integer") }
+    x.to_u32()
+}
+
+priv struct Reader {
+    set: Set = Set {}
+    stack: Vec<str> = []
+    folders: Vec<u64> = []
+    close_folders: u64 = 0
+    item: Item = Item {}
+    items: u64 = 0
+    closed: bool = false
+}
+
+priv fn project_line(mut r: Reader, f: [str]) fails { Refused } {
+    match f[0] {
+        "<TRACK" => {
+            if r.set.tracks.len() >= 256 { fail refuse("more than 256 tracks") }
+            let t = Track {}
+            if !r.folders.is_empty() { t.parent = .Some(r.folders[r.folders.len() - 1]) }
+            r.set.tracks.push(move t)
+        }
+        "TEMPO" => {
+            let bpm = number(f, 1)?
+            let n = whole(f, 2)?
+            let d = whole(f, 3)?
+            if bpm <= 0.0 || bpm > 1000.0 || n == 0 || n > 256 || d == 0 || d > 256 {
+                fail refuse("invalid tempo or meter")
+            }
+            r.set.bpm = bpm
+            r.set.numerator = n
+            r.set.denominator = d
+        }
+        "LOOP" => r.set.loop_on = whole(f, 1)? != 0
+        "SELECTION" | "SELECTION2" => {
+            let start = number(f, 1)?
+            let end = number(f, 2)?
+            if end < start { fail refuse("the loop ends before it starts") }
+            if (f[0] == "SELECTION" && end > start) || r.set.loop_start == r.set.loop_end {
+                r.set.loop_start = start
+                r.set.loop_end = end
+            }
+        }
+        "MASTER_VOLUME" => r.set.master_gain = number(f, 1)?
+        "MARKER" => {
+            if r.set.markers.len() >= 10000 { fail refuse("more than 10000 markers") }
+            if f.len() < 4 { fail refuse("incomplete marker") }
+            let m = Marker { id: whole(f, 1)?, start: number(f, 2)?, name: f[3].clone() }
+            if f.len() > 4 { m.flags = whole(f, 4)? }
+            if f.len() > 5 { m.colour = whole(f, 5)? }
+            r.set.markers.push(move m)
+        }
+        _ => ()
+    }
+}
+
+priv fn track_line(mut r: Reader, f: [str]) fails { Refused } {
+    let i = r.set.tracks.len() - 1
+    match f[0] {
+        "<ITEM" => {
+            r.items += 1
+            if r.items > 10000 { fail refuse("more than 10000 items") }
+        }
+        "NAME" => {
+            if f.len() < 2 { fail refuse("missing track name") }
+            r.set.tracks[i].name = f[1].clone()
+        }
+        "PEAKCOL" => r.set.tracks[i].colour = whole(f, 1)?
+        "VOLPAN" => {
+            let gain = number(f, 1)?
+            let pan = number(f, 2)?
+            if gain < 0.0 || gain > 1000.0 || pan.abs() > 1.0 { fail refuse("invalid track gain or pan") }
+            r.set.tracks[i].gain = gain
+            r.set.tracks[i].pan = pan
+        }
+        "MUTESOLO" => {
+            r.set.tracks[i].mute = whole(f, 1)? != 0
+            r.set.tracks[i].solo = whole(f, 2)? != 0
+        }
+        "ISBUS" => {
+            let kind = whole(f, 1)?
+            let delta = number(f, 2)?
+            if kind == 1 && delta == 1.0 {
+                r.set.tracks[i].folder = true
+            } else if kind == 2 && delta < 0.0 && delta == std.f64.round(delta) && -delta <= r.folders.len().to_f64() {
+                r.close_folders = (-delta).to_u64()
+            } else if kind != 0 || delta != 0.0 { fail refuse("invalid track folder depth") }
+        }
+        ">" => {
+            r.folders.truncate(r.folders.len() - r.close_folders)
+            r.close_folders = 0
+            if r.set.tracks[i].folder { r.folders.push(i) }
+        }
+        _ => ()
+    }
+}
+
+priv fn line(mut r: Reader, f: [str]) fails { Refused } {
+    if f.is_empty() { return }
+    let key = f[0]
+    let depth = r.stack.len()
+    if r.closed || (depth == 0 && key != "<REAPER_PROJECT") || (depth != 0 && key == "<REAPER_PROJECT") {
+        fail refuse("expected a single REAPER project")
+    }
+    let tag = std.bytes.of_str(key)
+    if tag.is_empty() { fail refuse("empty project field name") }
+    if tag[0] == '>' && (f.len() != 1 || key != ">") { fail refuse("invalid block ending") }
+    if tag[0] == '<' {
+        if depth >= 64 || tag.len() == 1 { fail refuse("invalid or too deeply nested block") }
+        if key is "<VST" | "<JS" | "<AU" | "<CLAP" | "<DX" | "<LV2" | "<VIDEO_EFFECT" | "<CONTAINER" {
+            omit(mut r.set, "Plug-ins.")
+        }
+        if key.ends_with("ENV") || key.ends_with("ENV2") || key.ends_with("ENVEX") {
+            omit(mut r.set, "Envelopes.")
+        }
+    }
+    // Inspect fields only in their own block. Unknown blocks can carry arbitrary plug-in data.
+    if depth == 1 {
+        project_line(mut r, f)?
+    } else if depth >= 2 && r.stack[1] == "<TRACK" {
+        if depth == 2 {
+            track_line(mut r, f)?
+        } else if r.stack[2] == "<ITEM" {
+            if depth == 3 && key == ">" {
+                let item = std.mem.replace(mut r.item, Item {})
+                if finish_item(move item, mut r.set)? is .Some(clip) {
+                    let i = r.set.tracks.len() - 1
+                    r.set.tracks[i].clips.push(move clip)
+                }
+            } else {
+                item_line(mut r.item, r.stack[3..], f)?
+            }
+        }
+    }
+    if key == ">" {
+        r.stack.truncate(depth - 1)
+        r.closed = depth == 1
+    } else if tag[0] == '<' { r.stack.push(key.clone()) }
+}
+
+/// Read one UTF-8 RPP file without opening its media or loading plug-ins.
+pub fn read(data: [u8]) -> Set fails { Refused } {
+    if data.len() > MAX_BYTES { fail refuse("the project exceeds 32 MiB") }
+    let r = Reader {}
+    let at = 0u64
+    let lines = 0u64
+    while at < data.len() {
+        lines += 1
+        if lines > 1000000 { fail refuse("more than a million project lines") }
+        let start = at
+        while at < data.len() && data[at] != '\r' && data[at] != '\n' { at += 1 }
+        line(mut r, words(data[start..at])?)?
+        if at < data.len() {
+            let cr = data[at] == '\r'
+            at += 1
+            if cr && at < data.len() && data[at] == '\n' { at += 1 }
+        }
+    }
+    if !r.closed { fail refuse("missing or unfinished REAPER project") }
+    if !r.folders.is_empty() { fail refuse("unfinished track folder") }
+    // TEMPO can follow the items. Convert timeline positions only once, with the final header values.
+    let set = move r.set
+    let scale = set.bpm / 60.0
+    set.loop_start *= scale
+    set.loop_end *= scale
+    for m in mut set.markers { m.start *= scale }
+    for t in mut set.tracks { for c in mut t.clips { c.start *= scale } }
+    let ticks = set.numerator * 4
+    if ticks % set.denominator == 0 && ticks / set.denominator <= 16 {
+        set.beats_per_bar = ticks / set.denominator
+    } else { omit(mut set, "Meter outside Bloodline's whole beats per bar.") }
+    move set
+}
