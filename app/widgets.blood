@@ -198,10 +198,12 @@ pub fn slider(mut v: ui.View<Msg>, m: Model, key: str, label: str, knob: Knob, w
         let clear = invisible(mut v)
         v.button_box("press", label, .Fill, .Fill, clear, Msg.ResetKnob { knob })
         v.describe(0, text)
-        v.on_key(.Right, ui.Mods {}, Msg.Nudge { knob, up: true })
-        v.on_key(.Up, ui.Mods {}, Msg.Nudge { knob, up: true })
-        v.on_key(.Left, ui.Mods {}, Msg.Nudge { knob, up: false })
-        v.on_key(.Down, ui.Mods {}, Msg.Nudge { knob, up: false })
+        for shift in [false, true] {
+            v.on_key(.Right, ui.Mods { shift }, Msg.Nudge { knob, up: true })
+            v.on_key(.Up, ui.Mods { shift }, Msg.Nudge { knob, up: true })
+            v.on_key(.Left, ui.Mods { shift }, Msg.Nudge { knob, up: false })
+            v.on_key(.Down, ui.Mods { shift }, Msg.Nudge { knob, up: false })
+        }
         v.on_input(|move e| { pointer(m, e, .Knob { knob }) })
     }
 }
@@ -254,6 +256,8 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
         shift: e.mods.shift, cmd: e.mods.cmd, alt: e.mods.opt
     }
     match e.kind {
+        .Key { key, .. } if area is .File { .. } && key is .Left | .Right | .Up | .Down => .Take
+        .Down { button: .Right, .. } => .Send(.Context { area, x: t.x, y: t.y })
         .Down { button: .Left, clicks } => .Send(.Touch { area, t: Touch { phase: .Down, clicks, ..t } })
         .Move => {
             if m.drag.is_some() { return .Send(.Touch { area, t }) }
