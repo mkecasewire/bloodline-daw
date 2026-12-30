@@ -21,6 +21,8 @@ pub const STRINGS: u32 = catalog.STRINGS
 pub const GRANULAR: u32 = catalog.GRANULAR
 /// The zones of an SF2 or SFZ instrument, 64 voices.
 pub const SAMPLED: u32 = catalog.SAMPLED
+/// Sixteen notes of up to 128 partials each.
+pub const ADDITIVE: u32 = catalog.ADDITIVE
 /// Sings vowels, 16 notes of up to eight singers.
 pub const CHOIR: u32 = catalog.CHOIR
 /// Flutes, reeds and brass made by calculation, one voice that slurs or up to eight.
@@ -30,7 +32,7 @@ pub const ACID: u32 = catalog.ACID
 /// Sixteen pads of electronic drums made from scratch.
 pub const DRUM_SYNTH: u32 = catalog.DRUM_SYNTH
 /// Every kind of instrument.
-pub const KINDS: [u32; 14] = catalog.INSTRUMENTS
+pub const KINDS: [u32; 15] = catalog.INSTRUMENTS
 
 /// The most frames one `Instrument.render` call may ask for.
 pub const MAX_BLOCK: u64 = 4096
@@ -65,6 +67,7 @@ pub struct Instrument {
     priv pads: Vec<DrumSynth>
     priv fm: Vec<Fm>
     priv tables: Vec<Wavetable>
+    priv additives: Vec<Additive>
     priv choirs: Vec<Choir>
     priv winds: Vec<Winds>
     priv basses: Vec<BassLine>
@@ -95,6 +98,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     let pads: Vec<DrumSynth> = []
     let fm: Vec<Fm> = []
     let tables: Vec<Wavetable> = []
+    let additives: Vec<Additive> = []
     let choirs: Vec<Choir> = []
     let winds: Vec<Winds> = []
     let basses: Vec<BassLine> = []
@@ -127,6 +131,9 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     } else if kind == WAVETABLE {
         tables.push(new_wavetable(hz, mut values))
         voices = WT_VOICES
+    } else if kind == ADDITIVE {
+        additives.push(Additive.new(hz))
+        voices = ADDITIVE_VOICES
     } else if kind == CHOIR {
         choirs.push(new_choir(hz))
         voices = CHOIR_NOTES
@@ -162,6 +169,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
         pads: move pads
         fm: move fm
         tables: move tables
+        additives: move additives
         choirs: move choirs
         winds: move winds
         basses: move basses
@@ -320,6 +328,7 @@ fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live: boo
     for d in mut i.drums { drum_start(mut d, slot, n, i.values) }
     for d in mut i.pads { pad_start(mut d, slot, n, i.values) }
     for w in mut i.tables { wavetable_start(mut w, slot, n, i.values, slide) }
+    for d in mut i.additives { d.start(slot, n, i.values) }
     for c in mut i.choirs { c.start(slot, n, i.values, slide) }
     for f in mut i.fm { fm_start(mut f, slot, n, i.values, slide) }
     for w in mut i.winds { w.start(slot, n, i.values) }
@@ -425,6 +434,7 @@ priv fn Instrument.settle(mut i: Instrument) {
 priv fn Instrument.loudness(i: Instrument) -> (f64, f64) { loudness_of(i.kind, i.values) }
 
 priv fn loudness_of(kind: u32, values: Values) -> (f64, f64) {
+    if kind == ADDITIVE { return (values.now(catalog.ADDITIVE_VELOCITY), values.now(catalog.ADDITIVE_LEVEL)) }
     if kind == FM { return (values.now(FM_VELOCITY), values.now(FM_LEVEL)) }
     if kind == WINDS { return (values.now(catalog.WINDS_VELOCITY), values.now(catalog.WINDS_LEVEL)) }
     if catalog.is_drums(kind) || kind == WAVETABLE || kind == SAMPLED || kind == CHOIR { return (0.0, 1.0) }
@@ -570,6 +580,7 @@ priv fn render_block(mut i: Instrument, mut left: [f32], mut right: [f32], sampl
         for f in mut i.fm { fm_render(mut f, mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
         for s in mut i.sampled { s.render(i.at, mut left[done..to], mut right[done..to], sample_l, sample_r, bank) }
         for b in mut i.basses { b.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
+        for d in mut i.additives { d.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
         for w in mut i.tables { wavetable_render(mut w, mut i.notes, mut left[done..to], mut right[done..to]) }
         for c in mut i.choirs { c.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
         for w in mut i.winds { w.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
@@ -586,6 +597,7 @@ priv fn Instrument.tick(mut i: Instrument) {
     if i.values.written.moving() { i.values.written.advance() }
     for age in mut i.notes.ages { age += 1 }
     for n in mut i.notes.slots { if n.used { n.finger.advance(i.values.wheels.press, i.values.wheels.seconds) } }
+    for d in mut i.additives { d.tick(mut i.notes, mut i.values) }
     for w in mut i.tables { wavetable_tick(mut w, i.notes, mut i.values) }
     for c in mut i.choirs { c.tick(i.notes, i.values) }
     for w in mut i.winds { w.tick(mut i.notes, mut i.values) }

@@ -64,6 +64,12 @@ priv fn pure(kind: u32) -> Instrument {
         assert i.set(7, 1.0)
         return i
     }
+    if kind == ADDITIVE {
+        let i = make(ADDITIVE, 48_000.0)
+        set_all(mut i, [(catalog.ADDITIVE_BRIGHT_A, 0.0), (catalog.ADDITIVE_NOISE_A, 0.0),
+            (catalog.ADDITIVE_MIX, 0.0), (catalog.ADDITIVE_MOTION, 0.0), (catalog.ADDITIVE_ATTACK, 0.001)])
+        return i
+    }
     if kind == ACID {
         // Little is left of the saw but its lowest tone.
         let i = make(ACID, 48_000.0)
@@ -93,6 +99,7 @@ priv fn level_of(kind: u32) -> u32 {
     if kind == PIANO { return catalog.PIANO_LEVEL }
     if kind == WAVETABLE { return catalog.WT_LEVEL }
     if kind == STRINGS { return 10 }
+    if kind == ADDITIVE { return catalog.ADDITIVE_LEVEL }
     if kind == GRANULAR { return 21 }
     if kind == CHOIR { return catalog.VOICES_LEVEL }
     if kind == WINDS { return catalog.WINDS_LEVEL }

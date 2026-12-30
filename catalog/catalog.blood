@@ -111,6 +111,8 @@ pub const SAMPLED: u32 = 110
 pub const HARDWARE: u32 = 111
 /// Sings vowels by formant synthesis, one to eight singers for each note.
 pub const CHOIR: u32 = 113
+/// Two colours built from up to 128 harmonics.
+pub const ADDITIVE: u32 = 116
 /// Flutes, reeds and brass made by calculation.
 pub const WINDS: u32 = 115
 /// One voice with a steep filter, accents and slides.
@@ -118,9 +120,9 @@ pub const ACID: u32 = 112
 /// Sixteen pads of electronic drums made from scratch.
 pub const DRUM_SYNTH: u32 = 114
 /// Every kind of instrument that the engine runs.
-pub const INSTRUMENTS: [u32; 14] = [
+pub const INSTRUMENTS: [u32; 15] = [
     SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO,
-    STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS,
+    STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS, ADDITIVE,
 ]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
@@ -205,6 +207,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         GRANULAR => .Some("Granular")
         SAMPLED => .Some("SF2 / SFZ")
         HARDWARE => .Some("Hardware synth")
+        ADDITIVE => .Some("Harmonics")
         CHOIR => .Some("Voices")
         WINDS => .Some("Winds and brass")
         ACID => .Some("Bass line")
@@ -265,6 +268,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         ACID => if index.to_u64() < ACID_PARAMS.len() { .Some(ACID_PARAMS[index.to_u64()].clone()) } else { .None }
         STRINGS => if index.to_u64() < STRINGS_PARAMS.len() { .Some(STRINGS_PARAMS[index.to_u64()].clone()) } else { .None }
         GRANULAR => if index.to_u64() < GRANULAR_PARAMS.len() { .Some(GRANULAR_PARAMS[index.to_u64()].clone()) } else { .None }
+        ADDITIVE => if index.to_u64() < ADDITIVE_PARAMS.len() { .Some(ADDITIVE_PARAMS[index.to_u64()].clone()) } else { .None }
         CHOIR => if index.to_u64() < VOICES_PARAMS.len() { .Some(VOICES_PARAMS[index.to_u64()].clone()) } else { .None }
         WINDS => if index.to_u64() < WINDS_PARAMS.len() { .Some(WINDS_PARAMS[index.to_u64()].clone()) } else { .None }
         DRUM_SYNTH => drum_synth_param(index)

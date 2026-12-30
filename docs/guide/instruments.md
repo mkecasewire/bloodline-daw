@@ -44,6 +44,13 @@ silent until you choose an instrument again.
   **Island steel pan** and **Frosty pad**. The basses and leads play one note at a time: turn **One voice** off for chords.
 - **Wavetable** moves through a set of wave shapes. Try a preset, then change
   the position in a table or the mix between the two oscillators.
+- **Harmonics** builds each note from up to 128 tones. Hold a low note and move **A to B**
+  to blend the two colours. Raise **Movement** to travel towards B and back, and set the pace
+  with **Speed**. Try **Glass tide** for a slow change.
+  For either colour, raise **Brightness** to hear the upper tones. Move **Odd to even**
+  left for a hollow reed or right for a stronger octave. **Comb** cuts repeating gaps,
+  **Spread** pulls octaves apart for a bell sound and **Noise** adds air.
+  Raise **Damping** to make the highest tones fade first.
 - **Organ** mixes nine drawbars. Raise the shorter stops for brightness.
   **Rotor depth** adds a rotating speaker. Under **Rotor speed**, **Off**
   means slow and **On** means fast. **Spin time** sets how long the change

@@ -156,6 +156,11 @@ priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
         words[at + 4] = 0.0
         words[at + 5] = 15.0
         words[at + 9] = 0.0
+    } else if kind == catalog.ADDITIVE {
+        for index in [catalog.ADDITIVE_BRIGHT_A, catalog.ADDITIVE_NOISE_A, catalog.ADDITIVE_MIX, catalog.ADDITIVE_MOTION] {
+            words[at + index.to_u64()] = 0.0
+        }
+        words[at + catalog.ADDITIVE_ATTACK.to_u64()] = 0.001
     } else if kind == catalog.CHOIR {
         // One singer who keeps still, and as little above the note as there can be.
         for (index, value) in [
