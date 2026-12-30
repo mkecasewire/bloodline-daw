@@ -1,0 +1,74 @@
+/// Impulse responses made entirely from filters, delays and generated noise.
+namespace convolve
+
+/// Number of calculated responses available through preset.
+pub const PRESET_COUNT: u32 = 3
+
+/// Display name of a calculated response, indexed from zero.
+pub fn preset_name(index: u32) -> Option<str> {
+    match index {
+        0 => .Some("Paper Baffle")
+        1 => .Some("Wide Slaps")
+        2 => .Some("Velvet Tail")
+        _ => .None
+    }
+}
+
+/// Calculate mono, stereo or true stereo channels in the order accepted by prepare.
+pub fn preset(index: u32, rate: f32) -> Option<Vec<Vec<f32>>> {
+    if !valid_rate(rate) { return .None }
+    let hz = rate.to_f64()
+    match index {
+        0 => .Some([baffle(hz)])
+        1 => .Some([slaps(hz, 0.037), slaps(hz, 0.053)])
+        2 => .Some([tail(hz, 1, false), tail(hz, 2, true), tail(hz, 3, true), tail(hz, 4, false)])
+        _ => .None
+    }
+}
+
+// The difference of two low-pass responses rolls off both bass and treble.
+priv fn baffle(hz: f64) -> Vec<f32> {
+    let hi = std.f64.exp(-std.f64.TAU * 3200.0 / hz)
+    let lo = std.f64.exp(-std.f64.TAU * 90.0 / hz)
+    let a = 1.0 - hi
+    let b = 1.0 - lo
+    let frames = (0.025 * hz).to_u64()
+    let out: Vec<f32> = Vec.with_capacity(frames)
+    for _ in 0..frames {
+        out.push((a - b).to_f32())
+        a *= hi
+        b *= lo
+    }
+    out
+}
+
+// Different spacings on the two sides give the repeats a moving stereo image.
+priv fn slaps(hz: f64, spacing: f64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled((0.45 * hz).to_u64(), 0.0)
+    let gain: f32 = 0.8
+    for i in 1..=8u64 {
+        out[(i.to_f64() * spacing * hz).to_u64()] = gain
+        gain *= -0.45
+    }
+    out
+}
+
+// Independent damped noise tails. Across the stereo image the sound arrives later and quieter.
+priv fn tail(hz: f64, seed: u64, across: bool) -> Vec<f32> {
+    let frames = (1.8 * hz).to_u64()
+    let delay = if across { 0.023f64 } else { 0.009 }
+    let out: Vec<f32> = Vec.filled(frames, 0.0)
+    let state = seed
+    let gain = std.f64.sqrt((if across { 6.0 } else { 24.0 }) / hz)
+    let decay = std.f64.exp(-std.f64.ln(1000.0) / frames.to_f64())
+    let pole = std.f64.exp(-std.f64.TAU * 3200.0 / hz)
+    let low: f64 = 0.0
+    for i in (delay * hz).to_u64()..frames {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407)
+        let white = (state >> 40).to_f64() / 8_388_608.0 - 1.0
+        low = pole * low + (1.0 - pole) * white
+        out[i] = (gain * low).to_f32()
+        gain *= decay
+    }
+    out
+}

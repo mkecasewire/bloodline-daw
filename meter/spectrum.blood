@@ -1,0 +1,421 @@
+/// Real-time 31-band ISO 1/3-octave spectrum analyzer (20 Hz to 20 kHz).
+//
+// Design:
+// - Window: periodic Hann `w[i] = 0.5 * (1 - cos(2*pi*i / N))`.
+// - FFT size `N` and 75% overlap hop `H = N / 4` scale with sample rate so bin
+//   spacing stays within 5.9..11.7 Hz across 8..192 kHz:
+//     <= 12 kHz: N=1024, H=256
+//     <= 24 kHz: N=2048, H=512
+//     <= 48 kHz: N=4096, H=1024
+//     <= 96 kHz: N=8192, H=2048
+//     >  96 kHz: N=16384, H=4096
+// - Stereo power: a single complex radix-2 Cooley-Tukey FFT on `w*L + i*(w*R)`
+//   computes exact stereo-average peak-calibrated bin power via the polarization
+//   identity `|Z[k]|^2 + |Z[N-k]|^2 = 2*(|X_L[k]|^2 + |X_R[k]|^2)`, divided by
+//   `N * S2` (`S2 = 0.375 * N`). In-phase and anti-phase stereo signals measure
+//   identically without L+R cancellation.
+// - Band mapping: 31 log-spaced bands with `fc(b) = 20 * 10^(b/10)` and edges
+//   `fc / 10^(1/20)` .. `fc * 10^(1/20)`. Bands with `fc > rate / 2` stay at
+//   `FLOOR_DB` (-120 dB). Narrow low-frequency bands (`k_hi - k_lo < 1.5` bins)
+//   use Hann ENBW-scaled linear interpolation `1.5 * lerp(p[k0], p[k1], frac)`
+//   at `fc / df`; wider bands integrate exact fractional bin overlaps.
+// - Time smoothing: asymmetric dB-domain one-pole smoother updated on each
+//   completed FFT hop (`dt = H / rate`), with 20 ms attack and 200 ms release
+//   time constants, initialized to `FLOOR_DB`. Hop cadence depends only on sample
+//   count, so readings are bit-for-bit independent of `feed` block size.
+namespace meter
+
+priv const SPEC_ATTACK_S: f64 = 0.020
+priv const SPEC_RELEASE_S: f64 = 0.200
+priv const SPEC_NARROW_BINS: f64 = 1.5
+
+/// Precomputed bin-integration metadata for one 1/3-octave band.
+@derive(Copy)
+priv struct SpecBand {
+    above_nyquist: bool
+    narrow: bool
+    k0: u64
+    k1: u64
+    k_lo: f64
+    k_hi: f64
+    frac: f64
+}
+
+/// Streaming 31-band spectrum analyzer with preallocated FFT and scratch storage.
+priv struct SpectrumMeter {
+    n: u64
+    hop: u64
+    denom: f64
+    a_atk: f64
+    a_rel: f64
+    write_pos: u64
+    hop_fill: u64
+    filled: u64
+    ring_l: Vec<f64>
+    ring_r: Vec<f64>
+    fft_re: Vec<f64>
+    fft_im: Vec<f64>
+    win: Vec<f64>
+    tw_re: Vec<f64>
+    tw_im: Vec<f64>
+    bitrev_a: Vec<u64>
+    bitrev_b: Vec<u64>
+    power: Vec<f64>
+    bands_meta: [SpecBand; 31]
+    bands_db: [f64; 31]
+    bands_out: [f32; 31]
+}
+
+/// Selects the power-of-two FFT size `N` for `rate` Hz.
+priv fn spec_fft_size(rate: f64) -> u64 {
+    if rate <= 12_000.0 {
+        1024
+    } else if rate <= 24_000.0 {
+        2048
+    } else if rate <= 48_000.0 {
+        4096
+    } else if rate <= 96_000.0 {
+        8192
+    } else {
+        16_384
+    }
+}
+
+/// Builds the 31 precomputed 1/3-octave band descriptors for `rate` Hz and FFT size `n`.
+priv fn spec_build_bands(rate: f64, n: u64) -> [SpecBand; 31] {
+    let empty = SpecBand {
+        above_nyquist: true
+        narrow: false
+        k0: 1
+        k1: 1
+        k_lo: 0.5
+        k_hi: 0.5
+        frac: 0.0
+    }
+    let out: [SpecBand; 31] = [empty; 31]
+    let half = n / 2
+    let half_f = half.to_f64()
+    let df = rate / n.to_f64()
+    let nyquist = rate * 0.5
+    let half_step = std.f64.pow(10.0, 0.05)
+
+    for b in 0..SPECTRUM_BANDS {
+        let fc_public = spectrum_band_hz(b).to_f64()
+        if fc_public > nyquist {
+            out[b] = empty
+            continue
+        }
+        let fc = 20.0 * std.f64.pow(10.0, b.to_f64() / 10.0)
+        let f_lo = fc / half_step
+        let f_hi = fc * half_step
+        let k_lo = std.f64.max(0.5, f_lo / df)
+        let k_hi = std.f64.min(half_f, f_hi / df)
+        let width = k_hi - k_lo
+
+        if width < SPEC_NARROW_BINS {
+            let kf = std.f64.clamp(fc / df, 1.0, half_f)
+            let k0 = std.f64.clamp(std.f64.floor(kf), 1.0, half_f).to_u64()
+            let k1 = if k0 < half { k0 + 1 } else { half }
+            let frac = std.f64.clamp(kf - k0.to_f64(), 0.0, 1.0)
+            out[b] = SpecBand {
+                above_nyquist: false
+                narrow: true
+                k0
+                k1
+                k_lo
+                k_hi
+                frac
+            }
+        } else {
+            let k0 = std.f64.clamp(std.f64.floor(k_lo + 0.5), 1.0, half_f).to_u64()
+            let k1 = std.f64.clamp(std.f64.floor(k_hi + 0.5), k0.to_f64(), half_f).to_u64()
+            out[b] = SpecBand {
+                above_nyquist: false
+                narrow: false
+                k0
+                k1
+                k_lo
+                k_hi
+                frac: 0.0
+            }
+        }
+    }
+    out
+}
+
+/// Allocates and initializes all buffers and tables for `rate` Hz.
+priv fn spec_new(rate: f64) -> SpectrumMeter {
+    let safe_rate = if std.f64.is_finite(rate) && rate >= 1.0 { rate } else { 48_000.0 }
+    let n = spec_fft_size(safe_rate)
+    let hop = n / 4
+    let half = n / 2
+    let nf = n.to_f64()
+
+    // Periodic Hann window: w[i] = 0.5 * (1 - cos(2*pi*i / N)).
+    let win: Vec<f64> = Vec.with_capacity(n)
+    for i in 0..n {
+        win.push(0.5 * (1.0 - std.f64.cos(std.f64.TAU * i.to_f64() / nf)))
+    }
+
+    // Forward radix-2 twiddle factors W_N^k = exp(-i * 2*pi*k / N) for k = 0..N/2.
+    let tw_re: Vec<f64> = Vec.with_capacity(half)
+    let tw_im: Vec<f64> = Vec.with_capacity(half)
+    for k in 0..half {
+        let (si, co) = std.f64.sin_cos(-std.f64.TAU * k.to_f64() / nf)
+        tw_re.push(co)
+        tw_im.push(si)
+    }
+
+    // Precomputed bit-reversal swap pairs (only i < j).
+    let bitrev_a: Vec<u64> = Vec.with_capacity(half)
+    let bitrev_b: Vec<u64> = Vec.with_capacity(half)
+    let j: u64 = 0
+    for i in 1..n {
+        let bit = half
+        while (j & bit) != 0 {
+            j = j ^ bit
+            bit = bit >> 1
+        }
+        j = j ^ bit
+        if i < j {
+            bitrev_a.push(i)
+            bitrev_b.push(j)
+        }
+    }
+
+    let s2 = 0.375 * nf
+    let denom = nf * s2
+    let dt = hop.to_f64() / safe_rate
+    let a_atk = 1.0 - std.f64.exp(-dt / SPEC_ATTACK_S)
+    let a_rel = 1.0 - std.f64.exp(-dt / SPEC_RELEASE_S)
+    let floor_f64 = FLOOR_DB.to_f64()
+
+    SpectrumMeter {
+        n
+        hop
+        denom
+        a_atk
+        a_rel
+        write_pos: 0
+        hop_fill: 0
+        filled: 0
+        ring_l: Vec.filled<f64>(n, 0.0)
+        ring_r: Vec.filled<f64>(n, 0.0)
+        fft_re: Vec.filled<f64>(n, 0.0)
+        fft_im: Vec.filled<f64>(n, 0.0)
+        win: move win
+        tw_re: move tw_re
+        tw_im: move tw_im
+        bitrev_a: move bitrev_a
+        bitrev_b: move bitrev_b
+        power: Vec.filled<f64>(half + 1, 0.0)
+        bands_meta: spec_build_bands(safe_rate, n)
+        bands_db: [floor_f64; 31]
+        bands_out: [FLOOR_DB; 31]
+    }
+}
+
+/// Clears ring buffers, hop counters, and smoothed band levels without allocating.
+@budget(max_heap_allocs: 0)
+priv fn spec_reset(mut m: SpectrumMeter) {
+    let n = m.n
+    std.slice.fill(mut m.ring_l[0..n], 0.0)
+    std.slice.fill(mut m.ring_r[0..n], 0.0)
+    m.write_pos = 0
+    m.hop_fill = 0
+    m.filled = 0
+    let floor_f64 = FLOOR_DB.to_f64()
+    for b in 0..SPECTRUM_BANDS {
+        m.bands_db[b] = floor_f64
+        m.bands_out[b] = FLOOR_DB
+    }
+}
+
+/// In-place iterative radix-2 decimation-in-time complex FFT using precomputed tables.
+@budget(max_heap_allocs: 0)
+priv fn spec_fft(
+    mut re: [f64],
+    mut im: [f64],
+    bitrev_a: [u64],
+    bitrev_b: [u64],
+    tw_re: [f64],
+    tw_im: [f64],
+) {
+    let n = re.len()
+    for s in 0..bitrev_a.len() {
+        let a = bitrev_a[s]
+        let b = bitrev_b[s]
+        let tr = re[a]
+        re[a] = re[b]
+        re[b] = tr
+        let ti = im[a]
+        im[a] = im[b]
+        im[b] = ti
+    }
+
+    // Stage 1 (length = 2): twiddle is unity (1 + 0i).
+    let p: u64 = 0
+    while p < n {
+        let r0 = re[p]
+        let m0 = im[p]
+        let r1 = re[p + 1]
+        let m1 = im[p + 1]
+        re[p] = r0 + r1
+        im[p] = m0 + m1
+        re[p + 1] = r0 - r1
+        im[p + 1] = m0 - m1
+        p += 2
+    }
+
+    // Stages 2..log2(N).
+    let len: u64 = 4
+    while len <= n {
+        let half = len >> 1
+        let step = n / len
+        let start: u64 = 0
+        while start < n {
+            let tw_idx: u64 = 0
+            for k in 0..half {
+                let wr = tw_re[tw_idx]
+                let wi = tw_im[tw_idx]
+                tw_idx += step
+                let i0 = start + k
+                let i1 = i0 + half
+                let r1 = re[i1]
+                let m1 = im[i1]
+                let tr = wr * r1 - wi * m1
+                let ti = wr * m1 + wi * r1
+                let r0 = re[i0]
+                let m0 = im[i0]
+                re[i0] = r0 + tr
+                im[i0] = m0 + ti
+                re[i1] = r0 - tr
+                im[i1] = m0 - ti
+            }
+            start += len
+        }
+        len = len << 1
+    }
+}
+
+/// Runs one windowed FFT hop, updates bin power, integrates 31 bands, and smooths in dB.
+@budget(max_heap_allocs: 0)
+priv fn spec_run_hop(mut m: SpectrumMeter) {
+    let n = m.n
+    let half = n / 2
+    let wp = m.write_pos
+    let tail = n - wp
+
+    // Load oldest-to-newest N samples from ring buffers into fft_re (L) and fft_im (R).
+    for i in 0..tail {
+        let w = m.win[i]
+        m.fft_re[i] = w * m.ring_l[wp + i]
+        m.fft_im[i] = w * m.ring_r[wp + i]
+    }
+    for i in 0..wp {
+        let dst = tail + i
+        let w = m.win[dst]
+        m.fft_re[dst] = w * m.ring_l[i]
+        m.fft_im[dst] = w * m.ring_r[i]
+    }
+
+    spec_fft(
+        mut m.fft_re[0..n],
+        mut m.fft_im[0..n],
+        m.bitrev_a.view_of(),
+        m.bitrev_b.view_of(),
+        m.tw_re.view_of(),
+        m.tw_im.view_of(),
+    )
+
+    // Stereo-average peak-calibrated power spectral density per positive-frequency bin.
+    // DC (k = 0) is excluded; bands begin at 20 Hz.
+    let inv_denom = 1.0 / m.denom
+    m.power[0] = 0.0
+    for k in 1..half {
+        let mk = n - k
+        let r_pos = m.fft_re[k]
+        let i_pos = m.fft_im[k]
+        let r_neg = m.fft_re[mk]
+        let i_neg = m.fft_im[mk]
+        let p = (r_pos * r_pos + i_pos * i_pos + r_neg * r_neg + i_neg * i_neg) * inv_denom
+        m.power[k] = if std.f64.is_finite(p) && p > 0.0 { p } else { 0.0 }
+    }
+    // Nyquist bin spans half a positive-frequency bin [N/2 - 0.5, N/2]; multiplying
+    // |Z[N/2]|^2 by 2 matches interior bin density so the 0.5-bin overlap integral
+    // yields exact Parseval energy.
+    let r_nyq = m.fft_re[half]
+    let i_nyq = m.fft_im[half]
+    let p_nyq = (2.0 * (r_nyq * r_nyq + i_nyq * i_nyq)) * inv_denom
+    m.power[half] = if std.f64.is_finite(p_nyq) && p_nyq > 0.0 { p_nyq } else { 0.0 }
+
+    let floor_f64 = FLOOR_DB.to_f64()
+    for b in 0..SPECTRUM_BANDS {
+        let meta = m.bands_meta[b]
+        if meta.above_nyquist {
+            m.bands_db[b] = floor_f64
+            m.bands_out[b] = FLOOR_DB
+            continue
+        }
+        let band_power: f64 = if meta.narrow {
+            1.5 * (m.power[meta.k0] * (1.0 - meta.frac) + m.power[meta.k1] * meta.frac)
+        } else {
+            let tot: f64 = 0.0
+            for k in meta.k0..=meta.k1 {
+                let kf = k.to_f64()
+                let lo = std.f64.max(meta.k_lo, kf - 0.5)
+                let hi = std.f64.min(meta.k_hi, kf + 0.5)
+                if hi > lo {
+                    tot += m.power[k] * (hi - lo)
+                }
+            }
+            tot
+        }
+        let raw_db = power_to_db(band_power).to_f64()
+        let cur = m.bands_db[b]
+        let alpha = if raw_db > cur { m.a_atk } else { m.a_rel }
+        let next = cur + alpha * (raw_db - cur)
+        let clamped = if std.f64.is_finite(next) && next > floor_f64 { next } else { floor_f64 }
+        m.bands_db[b] = clamped
+        m.bands_out[b] = clamped.to_f32()
+    }
+}
+
+/// Feeds stereo frames into the ring buffer, triggering FFT hops every `H` frames once full.
+@budget(max_heap_allocs: 0)
+priv fn spec_feed(mut m: SpectrumMeter, left: [f32], right: [f32]) {
+    let len = std.num.min(left.len(), right.len())
+    if len == 0 { return }
+    let n = m.n
+    let hop = m.hop
+    let mask = n - 1
+    let idx: u64 = 0
+    while idx < len {
+        let need = hop - m.hop_fill
+        let chunk = std.num.min(len - idx, need)
+        let wp = m.write_pos
+        for i in 0..chunk {
+            m.ring_l[wp] = sanitize_sample(left[idx + i]).to_f64()
+            m.ring_r[wp] = sanitize_sample(right[idx + i]).to_f64()
+            wp = (wp + 1) & mask
+        }
+        m.write_pos = wp
+        if m.filled < n {
+            m.filled += std.num.min(chunk, n - m.filled)
+        }
+        m.hop_fill += chunk
+        idx += chunk
+        if m.hop_fill == hop {
+            m.hop_fill = 0
+            if m.filled >= n {
+                spec_run_hop(mut m)
+            }
+        }
+    }
+}
+
+/// Returns the current smoothed dB level for all 31 bands without allocating.
+@budget(max_heap_allocs: 0)
+priv fn spec_read_bands(m: SpectrumMeter) -> [f32; 31] {
+    m.bands_out
+}
