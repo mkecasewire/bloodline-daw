@@ -1329,10 +1329,11 @@ is handled. `app_save` gives the project from before the gesture meanwhile.
 
 ## Groove
 
-`app/groove.blood` holds "Groove…", for whole note clips and for pieces of recordings. What is heard is an open gesture too.
+`app/groove.blood` holds "Groove…", for note clips, chosen notes, cells of notes and pieces of recordings. What is heard is an open gesture too.
 `end_groove` runs before every message: playing and the panel's own messages leave it open, a press on a clip learns from that
 clip, and anything else takes it back. `Grooving.kept_lists` and `kept_pieces` remember what was there before the last groove
-that was kept, so that a second one replaces it. Notes near the middle between two steps move with the steps beside them.
+that was kept, note by note (`Grain`), so that a second one replaces it. Notes that are not meant (`Grooving.takes`) keep every bit, and
+`between_still` holds the others clear of them. Messages of the launcher's grid go through `groove_in_grid`, so launching works meanwhile. Notes near the middle between two steps move with the steps beside them.
 The hits of a recording come from effect `133`; `take_hits` passes the answer on while this panel is open.
 
 `Session.shift_clips` moves pieces and sets their gain. They keep their order: a clip that the next one reaches ends there, and

@@ -150,6 +150,12 @@ Notes that would lie outside the clip or the keyboard are left out, and the pane
 **1/8** and **1/16** choose how finely the groove divides a bar. Your notes keep their own small differences. Opening the panel
 again changes the last groove instead of adding to it, as long as you have not edited the clips since.
 
+To swing only some notes, select them in the note editor first and choose **Change notes…**, then **Groove…**. The panel says how
+many notes it changes. All others stay exactly as they are, and a moved note stops short of them.
+
+For the clips of a drum machine, the panel can also change one drum alone, for example the hi-hat over a straight kick. **+** and
+**−** go to the next pad that has notes, and **All pads** goes back.
+
 ## Let notes play by chance
 
 1. Click **Velocity** at the left of the strip under the notes and choose **Chance**.

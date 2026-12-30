@@ -34,6 +34,12 @@ Bloodline asks before it replaces a cell. **Undo** works here too.
 Double-click the cell to open its notes again. It plays through the instrument and effects of its
 track. When it stops or changes, held notes are let go.
 
+## Swing a cell
+
+Right-click a cell of notes and choose **Groove…**. The panel is the one for [note clips](notes.md). A cell that plays goes on and
+takes the change at once. While the panel is open you can start and stop cells, and a click on the name of another cell of
+notes takes its feel.
+
 ## Plugins
 
 Cells play through the VST3 plugins of their track, instruments included. Bloodline prepares them

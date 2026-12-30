@@ -70,6 +70,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   SoundFont of yours can play them all. [Import MIDI](app) Read more in [Files and formats](files.md).
 - **Let notes play by chance.** Give a note a chance, a range for its velocity, or let several notes take turns. Open the
   notes of a clip first. [Show how often notes play under the notes](app) Read more in [Writing notes](notes.md).
+- **Swing only the hi-hat, or a loop in the launcher.** Groove… now changes just the notes you selected, or one pad of a drum machine,
+  and works on cells of notes while they play. [Groove…](app) Read more in [Writing notes](notes.md).
 - **Make a part swing.** Give notes or the pieces of a loop a ready groove, or click another clip to take its feel.
   [Groove…](app) Read more in [Writing notes](notes.md).
 - **Line up recordings of the same moment.** Select two or more, for example a microphone and a pickup, and they move to where they fit
