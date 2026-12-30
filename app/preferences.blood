@@ -3,7 +3,7 @@ namespace app;
 
 /// The pages of the panel.
 @derive(Copy, Eq)
-pub enum Page { Audio, Files }
+pub enum Page { Audio, Files, Plugins }
 
 /// Whether the browser lets the user choose where the sound goes.
 @derive(Copy, Eq)
@@ -13,7 +13,11 @@ pub enum Outputs { Fixed, Hidden, Listed }
 @derive(Copy, Eq)
 pub enum Kept { May, Never, Refused, Unknown }
 
-/// What the host last said about devices and storage.
+/// How far the connection to the companion app has come. `Asking` is while it shows a code to type here.
+@derive(Copy, Eq)
+pub enum Companion { Looking, Missing, Unpaired, Asking, Ready, Scanning }
+
+/// What the host last said about devices, storage and plugins.
 pub struct Prefs {
     pub outputs: Outputs = .Fixed
     /// Names of the devices, and the chosen one counted from 1; 0 is the computer's own choice.
@@ -23,12 +27,20 @@ pub struct Prefs {
     pub used: f64 = -1.0
     pub room: f64 = -1.0
     pub kept: Kept = .Unknown
+    pub companion: Companion = .Looking
+    /// How many plugins the companion found, and the files it could not open, each with the reason.
+    pub plugins: u32 = 0
+    pub failed: Vec<str> = []
+    /// Why the last code was refused, and the code being typed.
+    pub refused: str = ""
+    pub code: ui.TextField = ui.TextField {}
 }
 
 priv const W: f64 = 540.0
 priv const H: f64 = 270.0
 priv const PAGES_W: f64 = 130.0
 priv const TEXT_X: f64 = PAGES_W + 18.0
+priv const FAILED_SHOWN: u64 = 6
 
 /// Draws what is inside the panel. `preferences_h` is its height.
 pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
@@ -39,10 +51,11 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
         v.col("pages", ui.Box { w: px(PAGES_W), h: .Fill, pad: ui.Insets { left: 0.0, top: 38.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             choice(mut v, "audio", "Audio", PAGES_W, page is .Audio, PANEL, Msg.Preferences { page: .Audio })
             choice(mut v, "files", "Files", PAGES_W, page is .Files, PANEL, Msg.Preferences { page: .Files })
+            choice(mut v, "plugins", "Plugins", PAGES_W, page is .Plugins, PANEL, Msg.Preferences { page: .Plugins })
         }
         // A container of its own: text is painted before the controls of its container.
         v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            match page { .Audio => audio_page(mut v, m.prefs), .Files => files_page(mut v, m.prefs) }
+            match page { .Audio => audio_page(mut v, m.prefs), .Files => files_page(mut v, m.prefs), .Plugins => plugins_page(mut v, m.prefs) }
         }
         placed(mut v, "close", W - 90.0, preferences_h(m) - 38.0) { mut v => button(mut v, "press", "Close", .Plain, 74.0, 24.0, false, Msg.Escape) }
     }
@@ -123,6 +136,53 @@ priv fn files_page(mut v: ui.View<Msg>, p: Prefs) {
     }
 }
 
+// The text of a page comes before its controls: what is written after a control is not painted.
+priv fn plugins_page(mut v: ui.View<Msg>, p: Prefs) {
+    heading(mut v, "VST3 plugins on this computer")
+    match p.companion {
+        .Looking => note(mut v, "Looking for the Bloodline Companion...", 38.0)
+        .Missing => {
+            note(mut v, "The Bloodline Companion was not found. It is a small Windows program", 38.0)
+            note(mut v, "that runs your plugins for Bloodline. Start it, then look again.", 56.0)
+            note(mut v, "Your browser may ask to let Bloodline reach apps on this computer.", 82.0)
+            placed(mut v, "look", TEXT_X, 108.0) { mut v => button(mut v, "press", "Look again", .On, 100.0, 26.0, false, Msg.Preferences { page: .Plugins }) }
+        }
+        .Unpaired => {
+            note(mut v, "The companion is running. Pair it once, so that only Bloodline can use it.", 38.0)
+            placed(mut v, "ask", TEXT_X, 64.0) { mut v => button(mut v, "press", "Show a code", .On, 110.0, 26.0, false, Msg.ShowCode) }
+        }
+        .Asking => {
+            note(mut v, "Type the six digits from the companion's window.", 38.0)
+            if !p.refused.is_empty() { note(mut v, p.refused, 100.0) }
+            placed(mut v, "code", TEXT_X, 62.0) { mut v =>
+                v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                    let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+                    let spec = ui.FieldSpec { w: px(90.0), h: px(26.0), style, font: .Some(ui.Font.sized(14.0, ui.FACE_MONO)) }
+                    v.text_field("digits", "Code", p.code, spec, |move change| Msg.TypeCode { change })
+                    v.on_key(.Enter, ui.Mods {}, Msg.EnterCode)
+                    v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+                    button(mut v, "pair", "Pair", .On, 70.0, 26.0, false, Msg.EnterCode)
+                    button(mut v, "again", "Show a new code", .Plain, 130.0, 26.0, false, Msg.ShowCode)
+                }
+            }
+        }
+        .Ready | .Scanning => {
+            let count = if p.plugins == 1 { "1 plugin found." } else { "${p.plugins} plugins found." }
+            note(mut v, if p.companion is .Scanning { "${count} Still looking..." } else { count }, 38.0)
+            note(mut v, "Add one to a track with FX, + Add, VST3 plugin.", 56.0)
+            if !p.failed.is_empty() {
+                let shown = if p.failed.len() > FAILED_SHOWN { FAILED_SHOWN - 1 } else { p.failed.len() }
+                note(mut v, "These files could not be opened:", 112.0)
+                for i in 0..shown { note(mut v, p.failed[i], 130.0 + 16.0 * i.to_f64()) }
+                if shown < p.failed.len() { note(mut v, "and ${p.failed.len() - shown} more", 130.0 + 16.0 * shown.to_f64()) }
+            }
+            if p.companion is .Ready {
+                placed(mut v, "scan", TEXT_X, 78.0) { mut v => button(mut v, "press", "Look for new plugins", .Plain, 150.0, 24.0, false, Msg.ScanPlugins) }
+            }
+        }
+    }
+}
+
 /// A number of bytes in MB or GB.
 pub fn size_text(bytes: f64) -> str {
     let mb = bytes / 1000000.0
@@ -149,4 +209,33 @@ pub fn Model.set_storage(mut m: Model, used: f64, room: f64, kept: u32) -> bool 
     m.prefs.room = room
     m.stale = true
     true
+}
+
+/// Takes the state of the companion app. `text` holds one failed file on each line or, while a code is asked for, why the
+/// last one was refused. False, and no change, for an unknown state or too much text.
+pub fn Model.set_companion(mut m: Model, state: u32, plugins: u32, text: str) -> bool {
+    let companion: Companion = match state { 0 => .Looking, 1 => .Missing, 2 => .Unpaired, 3 => .Asking, 4 => .Ready, 5 => .Scanning, _ => return false }
+    if text.len() > 100000 { return false }
+    let asking = companion is .Asking
+    // Every new code starts with an empty field.
+    if asking { m.prefs.code = ui.TextField {} }
+    m.prefs.companion = companion
+    m.prefs.plugins = plugins
+    m.prefs.refused = if asking { text.clone() } else { "" }
+    m.prefs.failed = if asking || text.is_empty() { [] } else { [line.clone() for line in text.split("\n")] }
+    m.stale = true
+    true
+}
+
+/// The six digits that were typed, or none if it is anything else. Spaces between them are fine.
+pub fn code_number(text: str) -> Option<f64> {
+    let value: f64 = 0.0
+    let digits: u32 = 0
+    for b in std.bytes.of_str(text) {
+        if b == 32 { continue }
+        if b < 48 || b > 57 || digits == 6 { return .None }
+        value = value * 10.0 + (b - 48).to_f64()
+        digits += 1
+    }
+    if digits == 6 { .Some(value) } else { .None }
 }

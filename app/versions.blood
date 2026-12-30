@@ -50,6 +50,7 @@ pub fn Model.version(mut m: Model, move action: VersionAction) {
             m.ask(KEEP, 0.0)
         }
         .Restore { id } => if writable {
+            if m.taking() { m.notice = stop_first("open another project"); return }
             m.versions.busy = true
             m.ask(RESTORE, id.to_f64())
         }
@@ -159,6 +160,7 @@ pub fn draw_versions(mut v: ui.View<Msg>, m: Model) {
                 if h.writable {
                     name_field(mut v, state.field)
                     let hint = if state.deleting.is_some() { "Delete this version? You cannot undo this." }
+                        else if m.taking() { stop_first("open another project") }
                         else if state.field.value.len() > 256 { "Use a shorter name." }
                         else { "Restoring keeps the current project here so you can go back." }
                     label(mut v, "hint", hint, false)

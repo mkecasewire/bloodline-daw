@@ -1,0 +1,112 @@
+/// REAPER item and take fields, following ReaTeam's State Chunk Definitions.
+namespace reaper
+
+// Keep only the candidate that will play. A TAKE line starts a new group of fields inside ITEM.
+priv struct Item {
+    start: f64 = 0.0
+    dur: f64 = 0.0
+    fade_in: f64 = 0.0
+    fade_out: f64 = 0.0
+    trim: f64 = 1.0
+    mute: bool = false
+    multiple: bool = false
+    selected: bool = false
+    active: bool = true
+    source: str = ""
+    path: str = ""
+    take: Clip = Clip {}
+}
+
+priv fn item_time(fields: [str], at: u64) -> f64 fails { Refused } {
+    let x = number(fields, at)?
+    if x < 0.0 || x > 1000000.0 { fail refuse("item time is outside the supported range") }
+    x
+}
+
+priv fn item_line(mut item: Item, parents: [str], fields: [str]) fails { Refused } {
+    let key = fields[0]
+    if parents.len() > 0 {
+        // An effect or a section can have its own file. Only take a direct child of the take source.
+        if item.active && parents.len() == 1 && parents[0] == "<SOURCE" && key == "FILE" {
+            if fields.len() < 2 || fields[1].trim().is_empty() { fail refuse("an item file has no path") }
+            if !item.path.is_empty() { fail refuse("an item source has more than one file") }
+            item.path = fields[1].clone()
+        }
+        return
+    }
+    if key == "TAKE" {
+        item.multiple = true
+        // SEL on its own selects an item in the editor. Only SEL on a TAKE line switches takes.
+        let selected = fields[1..].any { flag => flag == "SEL" }
+        if selected {
+            if item.selected { fail refuse("more than one take is selected in an item") }
+            item.selected = true
+            item.take = Clip {}
+            item.source = ""
+            item.path = ""
+        }
+        item.active = selected && !(fields[1..].any { flag => flag == "NULL" })
+        return
+    }
+    if !item.active { return }
+    match key {
+        "<SOURCE" => {
+            if fields.len() < 2 || fields[1].is_empty() || !item.source.is_empty() {
+                fail refuse("missing or duplicate item source type")
+            }
+            item.source = fields[1].clone()
+        }
+        "POSITION" => item.start = item_time(fields, 1)?
+        "LENGTH" => item.dur = item_time(fields, 1)?
+        "FADEIN" => item.fade_in = item_time(fields, 2)?
+        "FADEOUT" => item.fade_out = item_time(fields, 2)?
+        "MUTE" => item.mute = number(fields, 1)? != 0.0
+        "NAME" => {
+            if fields.len() < 2 { fail refuse("a take name is missing") }
+            item.take.name = fields[1].clone()
+        }
+        "VOLPAN" => {
+            // Item trim, first take pan, first take gain. Only the trim survives a take change.
+            item.trim = number(fields, 1)?
+            if fields.len() > 3 { item.take.gain = number(fields, 3)? }
+        }
+        "TAKEVOLPAN" => item.take.gain = number(fields, 2)?
+        "SOFFS" => item.take.offset = item_time(fields, 1)?
+        "PLAYRATE" => {
+            item.take.rate = number(fields, 1)?
+            if fields.len() > 2 { item.take.preserve_pitch = number(fields, 2)? != 0.0 }
+            if fields.len() > 3 { item.take.semitones = number(fields, 3)? }
+            if item.take.rate <= 0.0 || item.take.rate > 1000.0 || item.take.semitones.abs() > 1200.0 {
+                fail refuse("invalid playback rate or pitch")
+            }
+        }
+        _ => ()
+    }
+}
+
+priv fn finish_item(move item: Item, mut set: Set) -> Option<Clip> fails { Refused } {
+    if item.multiple { omit(mut set, "Unselected takes.") }
+    let source = item.source
+    if source is "MIDI" | "MIDIPOOL" {
+        omit(mut set, "MIDI items.")
+        return .None
+    }
+    let audio = source is "WAVE" | "FLAC" | "AIFF" | "MP3" | "VORBIS" | "OGG" | "WAVPACK"
+    if !audio || item.path.is_empty() {
+        omit(mut set, "Items with no audio file or an unsupported source.")
+        return .None
+    }
+    if item.dur == 0.0 { fail refuse("an audio item has no positive length") }
+    let clip = move item.take
+    if item.trim.abs() > 1000.0 || clip.gain.abs() > 1000.0 { fail refuse("item gain is too large") }
+    let gain = item.trim * clip.gain
+    if gain < 0.0 { omit(mut set, "Inverted take polarity.") }
+    clip.file = file_index(mut set, item.path)?
+    clip.start = item.start
+    clip.dur = item.dur
+    clip.fade_in = item.fade_in
+    clip.fade_out = item.fade_out
+    clip.mute = item.mute
+    clip.gain = gain.abs()
+    .Some(move clip)
+}
