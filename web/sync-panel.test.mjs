@@ -275,3 +275,15 @@ test('following moves tempo and transport, and losing the leader stops cleanly',
   assert.ok(problems.length === 1 && problems[0].includes('MIDI clock stopped'))
   panel.disable()
 })
+
+test('web/main.js imports createSyncPanel and wires resume, dispose, and effects 95-97', async () => {
+  const { readFileSync } = await import('node:fs')
+  const source = readFileSync(new URL('./main.js', import.meta.url), 'utf8')
+  assert.match(source, /import\s+\{\s*createSyncPanel\s*\}\s+from\s+'\.\/sync-panel\.js'/)
+  assert.match(source, /const\s+syncPanel\s*=\s*createSyncPanel\(/)
+  assert.match(source, /settle\(syncPanel\.resume\(\)\)/)
+  assert.match(source, /syncPanel\.dispose\(\)/)
+  assert.match(source, /syncOff:\s*95/)
+  assert.match(source, /syncOn:\s*96/)
+  assert.match(source, /syncApply:\s*97/)
+})

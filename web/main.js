@@ -37,6 +37,7 @@ import { openSettings } from './settings.js'
 import { openStore, savedSampleIds } from './store.js'
 import { createSteps } from './steps.js'
 import { createStretches } from './stretches.js'
+import { createSyncPanel } from './sync-panel.js'
 import { openTuner } from './tuner-panel.js'
 import { breathe, chunks, drainEffects, lend, planBpm, planSamples, pull } from './wasm.js'
 import { exportFilename, loadExportPrefs, saveExportPrefs } from './wav.js'
@@ -504,6 +505,7 @@ try {
   settle(output.refresh())
   startOffline(offerUpdate, updateNotice)
   settle(resumeMidi())
+  settle(syncPanel.resume())
   settle(mySounds.start())
   available()
     .then((formats) => {
