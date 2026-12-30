@@ -89,6 +89,9 @@ priv fn place_live(mut m: Model, mut x: LiveImport, ids: [u32]) -> bool {
     m.song.start_over(ids)
     m.reset_view()
     m.fit()
+    // An empty song would hide what came.
+    let p = m.song.project()
+    if p.clips.is_empty() && !p.cells.is_empty() { m.show_launcher(true) }
     true
 }
 
@@ -126,7 +129,10 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
         v.stack("live", ui.Box { h: .Fill }) { mut v =>
             let small = ui.Font.sized(11.0, 0)
             let clips: u64 = 0
-            for t in x.set.tracks { clips += t.clips.len() + t.note_clips.len() }
+            for t in x.set.tracks { 
+                clips += t.clips.len() + t.note_clips.len()
+                for s in t.slots { if !(s.held is .Nothing) { clips += 1 } }
+            }
             write(mut v, "Import “${x.name}”", 16.0, 12.0, LIVE_W - 32.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
             write(mut v, "${x.set.tracks.len()} tracks, $clips clips, ${short_number(x.set.bpm, 2)} bpm", 16.0, 32.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
             let ask = if count == 0 { "It uses no audio files." } else if missing == 0 { "All its audio files are found." } else {

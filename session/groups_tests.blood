@@ -173,13 +173,13 @@ test "groups, returns and sends survive saving, and damaged ones are refused" {
     let high = good.replace("\"next_id\":${p.next_id}", "\"next_id\":2147483647")
     copy.load(std.bytes.of_str(high))?
     assert copy.project().next_id == p.next_id
-    assert load_reason(mut copy, good.replace("\"version\":14", "\"version\":15")) == "made by a different version of Bloodline"
+    assert load_reason(mut copy, good.replace("\"version\":17", "\"version\":18")) == "made by a different version of Bloodline"
 }
 
 test "a project saved before groups opens with the same plan" {
     let now = Session.new()
     now.load(std.bytes.of_str(saved_song()))?
-    let old = saved_song().replace("\"version\":14", "\"version\":1").replace(",\"kind\":0,\"group\":0,\"sends\":[],\"instrument\":null,\"effects\":[]", "").replace(",\"main_effects\":[]", "")
+    let old = saved_song().replace("\"version\":17", "\"version\":1").replace(",\"kind\":0,\"group\":0,\"sends\":[],\"instrument\":null,\"effects\":[]", "").replace(",\"main_effects\":[]", "")
     assert !old.contains("kind") && !old.contains("sends")
     let s = Session.new()
     s.load(std.bytes.of_str(old))?

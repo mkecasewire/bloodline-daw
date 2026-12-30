@@ -56,7 +56,7 @@ priv const MAX_BOOST_DB: f64 = 48.0
 pub fn add_live_recordings(mut set: ableton.Set) {
     let wanted: Vec<ableton.File> = []
     for t in set.tracks {
-        for i in used_zones(t.strip, t.note_clips) { wanted.push(t.strip.zones[i].file.clone()) }
+        for i in used_zones(t.strip, t.all_notes()) { wanted.push(t.strip.zones[i].file.clone()) }
     }
     for f in wanted { let _ = set.recording(f) }
 }

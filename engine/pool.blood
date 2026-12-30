@@ -15,6 +15,18 @@ priv struct Unit {
     values: Vec<f64>
     /// Must be reset before it runs again.
     stale: bool = false
+    /// How far it has given way to the plain sound because the computer is too slow: 0 when on, 1 when off.
+    away: Ramp = Ramp {}
+    /// What goes into it rises when it comes back, so that nothing in it begins with a click.
+    feed: Ramp = Ramp { now: 1.0, target: 1.0 }
+    /// Frames before `away` moves, while what fades in gives nothing yet.
+    wait: u64 = 0
+    /// It stood still while it was off, so it must be reset before it runs again.
+    worn: bool = false
+    /// Scratch of `choose_effects`.
+    chosen: bool = false
+    /// Makes the plain sound as late as the effect.
+    line: Line = Line {}
     device: fx.Device
 }
 
@@ -85,7 +97,8 @@ priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, sk
         let values = m.plan.params[d.first..d.first + d.count].to_vec()
         for i in 0..d.count { let _ = device.set(i.to_u32(), values[i]) }
         m.slots.push(units.len())
-        units.push(Unit { id: d.id, kind: d.kind, values: move values, device: move device })
+        let line = new_line(device.latency().to_u64())
+        units.push(Unit { id: d.id, kind: d.kind, values: move values, line: move line, device: move device })
     }
     let row = 0u64
     for i in 0..=m.strips.len() {
@@ -134,9 +147,8 @@ priv fn apply_settings(m: Mix, mut units: Vec<Unit>) {
 /// Resets one waiting unit. Doing them one by one keeps a mute or a stop from taking a whole block.
 priv fn tidy(mut units: Vec<Unit>) {
     for u in mut units {
-        if u.stale {
-            u.stale = false
-            u.device.reset()
+        if u.stale || (u.worn && u.away.left == 0) {
+            renew(mut u)
             return
         }
     }
@@ -166,6 +178,7 @@ priv fn run_chain(
     let n = left.len()
     let at = 0u64
     let heard = false
+    let dry = Bus {}
     while at < n {
         if c.asleep {
             while at < n && left[at] == 0.0 && right[at] == 0.0 && keys_end(keys, key_of, c, at, at + 1) == 0 { at += 1 }
@@ -180,16 +193,11 @@ priv fn run_chain(
         for i in c.first..c.limit {
             let slot = slots[i]
             if slot == NO_UNIT { continue }
-            if units[slot].stale {
-                units[slot].stale = false
-                units[slot].device.reset()
-            }
+            if !enter_unit(mut units[slot], mut dry, mut left[at..to], mut right[at..to]) { continue }
             if key_of[i] != NO_UNIT {
                 let k = key_of[i]
                 units[slot].device.process_keyed(mut left[at..to], mut right[at..to], keys[k].now.left[at..to], keys[k].now.right[at..to])
-                continue
-            }
-            if units[slot].kind == catalog.DUCKER {
+            } else if units[slot].kind == catalog.DUCKER {
                 let from = at
                 while from < to {
                     let (frame, run) = clock.heard(late[i], from)
@@ -197,9 +205,10 @@ priv fn run_chain(
                     units[slot].device.process_at(mut left[from..end], mut right[from..end], frame * clock.bpm / (60.0 * clock.rate), clock.bpm)
                     from = end
                 }
-                continue
+            } else {
+                units[slot].device.process_at(mut left[at..to], mut right[at..to], beat, clock.bpm)
             }
-            units[slot].device.process_at(mut left[at..to], mut right[at..to], beat, clock.bpm)
+            leave_unit(mut units[slot], dry, mut left[at..to], mut right[at..to])
         }
         last = std.num.max(last, sound_end(left[at..to], right[at..to], QUIET))
         c.quiet = if last > 0 { to - at - last } else { c.quiet + (to - at) }

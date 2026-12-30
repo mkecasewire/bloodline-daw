@@ -86,6 +86,19 @@ of the same kind. What finds no match stays behind, and the status bar says so.
 A blue control follows its lane. Change the lane, or right-click the control and choose
 **Delete automation** to set it by hand again. To change it by ear, use **Write**.
 
+## Make a setting move by itself
+
+Right-click a setting of an effect or instrument and choose **Move by itself**. It swings up and
+down in time with the song, without a lane. In the panel you choose:
+
+- **Shape:** how it moves, for example smoothly (**Sine**) or in jumps (**Square**).
+- **Length:** how long one round takes, from a sixteenth note to eight bars.
+- **Amount:** how far it goes to either side.
+
+The blue band on the slider shows how far it swings, and the red mark where it is now. Drag the
+slider to move the middle. If the setting has a lane too, it swings around the lane. Right-click
+and choose **Stop moving** to end it.
+
 ## Good to know
 
 - Deleting an effect removes its lanes too. **Undo** brings both back.

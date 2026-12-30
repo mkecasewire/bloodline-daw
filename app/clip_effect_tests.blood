@@ -1,0 +1,106 @@
+/// Drives "Effect…" of a clip with real events. The test plays the host's part.
+namespace app;
+
+@derive(std.Json)
+priv struct EffectRequest { tool: str, clip: u32, settings: ClipEffectSettings }
+
+priv fn sent(r: Rig) -> ClipEffectSettings {
+    let none = EffectRequest { tool: "", clip: 0, settings: ClipEffectSettings { name: "", kind: 0, values: [], bpm: 0.0, beat: 0.0, room: 0.0, fade: 0.0 } }
+    let q = try { std.json.decode_bytes<EffectRequest>(std.bytes.of_str(job_request(r.m)))? } catch { std.json.Bad { .. } => none }
+    assert q.tool == "effect"
+    q.settings.clone()
+}
+
+// The first clip of the rig, 4 beats at beat 0 with the next one at beat 8, and its panel.
+priv fn effect_rig() -> Rig {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    r.m.menu = .Lane { x: at(1.0), y: strip(0.0) }
+    r.redraw()
+    press_on(mut r, "Effect…", 0)
+    r
+}
+
+priv fn pick_effect(mut r: Rig, name: str) {
+    press_on(mut r, "Choose effect", 0)
+    press_on(mut r, name, r.controls(name).len() - 1)
+}
+
+test "the panel asks for the chosen effect, its settings and the room before the next clip" {
+    let r = effect_rig()
+    assert r.m.menu is .ClipEffect && r.m.effects.view_of().any({ e => e == (67, 0.0) })
+    let first = sent(r)
+    assert first.kind == catalog.REVERB && first.name == "Reverb" && first.values.len() == 6
+    // Four beats at 120 beats per minute.
+    assert first.room == 2.0 && first.bpm == 120.0 && first.beat == 0.0
+    pick_effect(mut r, "Multiband compressor")
+    press_on(mut r, "Choose sound", 0)
+    press_on(mut r, "Drum glue", 0)
+    let sound = sent(r)
+    let .Some(p) = catalog.preset(catalog.MULTIBAND, 7) else { fail NotFound {} }
+    assert sound.kind == catalog.MULTIBAND && sound.values == p.values
+    press_on(mut r, "Band 4", 0)
+    press_on(mut r, "4 Solo", 0)
+    assert sent(r).values[catalog.MULTIBAND_GLOBALS + 3 * catalog.MULTIBAND_BAND_PARAMS + 7] == 1.0
+    pick_effect(mut r, "Room")
+    press_on(mut r, "Response", 0)
+    press_on(mut r, "Velvet Tail", 0)
+    assert sent(r).name == "Room" && sent(r).values[8] == 2.0
+    r.key(0, 27.0)
+    assert r.m.menu is .None && job_request(r.m) == ""
+    // The effect is still there next time.
+    on(mut r.m, .ClipEffect { msg: .Open }, ui.Cmds.new())
+    assert sent(r).values[8] == 2.0
+}
+
+test "every effect has a page for every setting, and each fits its slider and field" {
+    let r = effect_rig()
+    for kind in clip_effects() {
+        on_clip_effect(mut r.m, .Choose { kind })
+        let seen = 0u64
+        for page in 0..effect_pages(r.m.clip_effect).2 {
+            on_clip_effect(mut r.m, .Page { page })
+            r.redraw()
+            let (from, to) = shown_range(r.m.clip_effect)
+            for i in from..to {
+                let .Some(p) = clip_effect_param(kind, i.to_u32()) else { fail NotFound {} }
+                assert !r.controls(p.name).is_empty()
+                seen += 1
+            }
+        }
+        // The multiband compressor starts with three of its four bands.
+        assert seen + (if kind == catalog.MULTIBAND { catalog.MULTIBAND_BAND_PARAMS } else { 0 }) == r.m.clip_effect.values.len()
+    }
+}
+
+test "a slider starts the work once it is let go, a typed value at once, and a wrong one says so" {
+    let r = effect_rig()
+    let (x, y, w, h) = r.controls("Size")[0]
+    r.m.effects.clear()
+    r.press(0, x + w * 0.2, y + h / 2.0)
+    r.move_to(0, x + w * 0.9, y + h / 2.0)
+    assert r.m.clip_effect.values[0] > 175.0 && r.m.effects.is_empty() && sent(r).values[0] == 100.0
+    r.lift(0, x + w, y + h / 2.0)
+    assert sent(r).values[0] == r.m.clip_effect.values[0] && r.m.effects.view_of().any({ e => e == (67, 0.0) })
+
+    typed_effect(mut r.m, 1, "3,5 s")
+    assert sent(r).values[1] == 3.5
+    typed_effect(mut r.m, 1, "90")
+    assert sent(r).values[1] == 3.5 && r.m.clip_effect.problem.contains("0.1") && r.m.clip_effect.problem.contains("3.5")
+}
+
+test "applying a longer result is one undo step and leaves the next clip alone" {
+    let r = effect_rig()
+    let clip = r.m.picked[0]
+    let before = r.m.song.project().clips.clone()
+    job_progress(mut r.m, 1.0)
+    r.redraw()
+    r.m.effects.clear()
+    press_on(mut r, "Apply", 0)
+    assert r.m.effects == [(67, 1.0)]
+    let made = sample(mut r.m, "Reverb", 3.9995)
+    assert r.m.song.replace_audio(clip, made, 0.0, 3.9995)
+    let after = r.m.song.project().clips.view_of()
+    assert after.len() == before.len() && after.all({ c => c.id == clip || before.view_of().any({ b => b == c }) })
+    assert r.m.song.undo() && r.m.song.project().clips == before
+}
