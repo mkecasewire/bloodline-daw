@@ -31,7 +31,12 @@ project first, so that one folder is enough.
 | Looped clips | One clip for each time round |
 | Note clips | Note clips |
 | Drum Rack, Simpler, Sampler | Drum machine or sampler with your recordings |
+| Filter, loop, one voice, glide, one-shot and reverse of Simpler | The same in the sampler |
+| A Simpler that plays slices | Drum machine with a pad for each slice that is played |
+| A warped Simpler | Keeps the tempo of the set. With notes on several keys, the others also play faster or slower |
 | Other instruments of Live | The Synth, with a sound that fits the name of the track |
+| Racks | One chain: its devices, in place. Several chains: see below |
+| Macros | What they set and automate, on the devices themselves |
 | The MIDI effects Scale, Arpeggiator, Chord, Pitch, Random, Velocity and Note Length | The same, in front of the instrument |
 | Common effects, such as EQ Eight, Compressor, Glue Compressor, Multiband Dynamics, Reverb, Delay and Auto Pan | The closest effect, with its settings |
 | The sidechain of Compressor | The same, listening to the same track |
@@ -85,6 +90,22 @@ instead, with every beat within 5 ms of its place. The list after the import say
 - Bars here hold whole quarter notes. In place of 7/8 the signature before it goes on.
 - A part of a warped clip more than four times faster or slower than its recording is left out.
 
+## Racks
+
+A rack with one chain leaves its devices on the track. If several chains play side by side, the track becomes a group of the
+same name with a track for each chain. A key or velocity zone leaves each track its own notes. What stands behind the rack,
+the volume, the pan and the sends are on the group. What stands before the rack is on each of its tracks, so change it on
+all of them.
+
+If one chain only passes the sound on, as for a parallel compressor, the track stays one track where that sounds the same.
+Each other chain becomes a return, and the send of the track is its level.
+
+- Chains that are switched off, passed over by the chain selector, or that no note reaches stay out. The list after the
+  import names them.
+- Racks with several chains on groups, returns and Main stay as they are if sends cannot replace them. Our effects for
+  their chains stay out, and their plugins are kept, switched off.
+- Racks inside racks are taken apart four deep, and up to 256 tracks, groups and returns in all.
+
 ## Plugins
 
 Start the Bloodline Companion and connect it in **Preferences**, **Plugins**, before you import. Bloodline then puts
@@ -95,7 +116,7 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - An instrument that you do not have is played by our Synth.
 - A VST3 effect that you do not have keeps its place and settings. It plays as soon as it is installed: open **Preferences**,
   **Plugins** and click **Look for new plugins**.
-- Plugins in racks with several chains side by side are kept, but switched off.
+- Plugins in racks play too. In a rack that could not be taken apart, they are kept, but switched off.
 
 ## What stays behind
 
@@ -103,7 +124,9 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - Follow actions, and the tempo and time signature of scenes. Launch modes and quantisation of single clips become
   what you choose at the top of the launcher.
 - Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
+- The LFO, the envelopes of filter and pitch, and the drive of Simpler and Sampler.
 - Other envelopes inside clips: a pitch that moves, MIDI controllers, devices, envelopes with a loop of their own, and a
   moving gain on a track with effects.
+- Automation of the chain selector, and of macros that move settings of plugins.
 - Sends from one return to another.
 - Notes and clips that are switched off.

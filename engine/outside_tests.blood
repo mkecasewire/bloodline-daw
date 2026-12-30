@@ -1,0 +1,173 @@
+namespace engine
+
+priv const BLOCK: u64 = 128
+priv const LEAD: u64 = 3
+/// How late the made-up plugin is, on top of the way there and back.
+priv const OWN: u64 = 17
+priv const WAY: u64 = LEAD * BLOCK + OWN
+
+/// Plugins outside, each of which makes the sound twice as loud, with their answers under way.
+priv struct Far {
+    ids: Vec<u32>
+    sent: Vec<Vec<Vec<f32>>>
+    none: Vec<Vec<bool>>
+    places: Vec<f64> = []
+}
+
+priv fn far(ids: [u32]) -> Far { Far { ids: ids.to_vec(), sent: [[] for _ in ids], none: [[] for _ in ids] } }
+
+// What a plugin says to block `k` of all that left: twice what came in OWN frames earlier.
+priv fn answer(sent: Vec<Vec<f32>>, k: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..BLOCK {
+        let at = k * BLOCK + i
+        out.push(if at < OWN { 0.0 } else { 2.0 * sent[(at - OWN) / BLOCK][(at - OWN) % BLOCK] })
+    }
+    out
+}
+
+// Renders blocks as the audio thread does. Without `answers` nothing comes back.
+priv fn run(mut e: Engine, mut f: Far, blocks: u64, answers: bool) -> Vec<f32> {
+    let all: Vec<f32> = []
+    for _ in 0..blocks {
+        for k in 0..f.ids.len() {
+            let n = f.sent[k].len()
+            // Nothing answers what never left.
+            if n < LEAD || !answers || f.none[k][n - LEAD] { continue }
+            let x = answer(f.sent[k], n - LEAD)
+            assert e.give_outside(f.ids[k], x, x)
+        }
+        let left = Vec.filled<f32>(BLOCK, 9.0)
+        let right = left.clone()
+        assert e.render(mut left, mut right) == BLOCK
+        all.append_copy(left)
+        for k in 0..f.ids.len() {
+            let out = Vec.filled<f32>(BLOCK, 0.0)
+            let other = out.clone()
+            let at = e.take_outside(f.ids[k], mut out, mut other)
+            if k == 0 { f.places.push(at) }
+            if at < 0.0 { out = Vec.filled(BLOCK, 0.0) }
+            f.sent[k].push(move out)
+            f.none[k].push(at < 0.0)
+        }
+    }
+    all
+}
+
+priv fn smooth(i: u64) -> f32 { (i.to_f64() * 0.01).sin().to_f32() * 0.25 }
+
+// Track 1 plays a sine, which a sound twice as loud stands in for on the main track. Track 2 has a silent cell.
+priv fn covered(delay: u32) -> Engine {
+    let words = plan([1.0, 2.0], [clip(0.0, 1.0, 0.0, 0.0, 32000.0), clip(2.0, 2.0, 0.0, 0.0, 32000.0)])
+    let e = open()
+    assert e.begin_sample(1, 1, 32000) && e.begin_sample(2, 1, 32000)
+    assert e.write_sample(1, 0, 0, [smooth(i) for i in 0..32000u64]) && e.write_sample(2, 0, 0, [2.0 * smooth(i) for i in 0..32000u64])
+    add_constant(mut e, 3, 6000, 0.0)
+    assert delay == 0 || e.reach(50, delay, false)
+    assert e.set_plan(with_cells(with_devices(words, [(50.0, 2.0, OUTSIDE)]), [cell(1.0, 10.0, 20.0, 3.0, 6000.0)])) == PLAN_OK
+    e
+}
+
+test "sound that leaves on a group, a return and the main track comes back on the frame of all the rest" {
+    // A group with track 1 in it, track 2, and a return that both send to.
+    for row in [1u64, 2] {
+        let words = plan([1.0, 2.0, 3.0, 4.0], [clip(row.to_f64(), 1.0, 0.0, 0.0, 200.0)])
+        words[20 + 4] = 1.0
+        words[26 + 5] = 0.0
+        words[38 + 4] = 2.0
+        let all = words[0..44].to_vec()
+        all.append_copy([60.0, 1.0, 3.0, 0.5, 61.0, 2.0, 3.0, 0.5])
+        for x in words[44..] { all.push(x) }
+        all[12] = 2.0
+        let e = open()
+        add_impulse(mut e)
+        for id in [50u32, 51, 52] { assert e.reach(id, WAY.to_u32(), true) }
+        assert e.set_plan(with_devices(all, [(49.0, 0.0, catalog.LIMITER), (50.0, 0.0, OUTSIDE), (51.0, 3.0, OUTSIDE), (52.0, 4.0, OUTSIDE)])) == PLAN_OK
+        assert e.latency() == 2 * WAY + limiter_delay() && e.play(0.0)
+        let f = far([50, 51, 52])
+        let l = run(mut e, mut f, 14, true)
+        for i in 0..l.len() { assert (l[i] != 0.0) == (i == 100 + e.latency()) }
+        // Twice as loud at each place: the way through the group, and that through the return.
+        let direct: f32 = if row == 1 { 0.04 } else { 0.02 }
+        assert near(l[100 + e.latency()], direct + 0.02)
+    }
+}
+
+test "a cell takes over from the stand-in and gives back without a click or a jump in time" {
+    for early in [false, true] {
+        let e = covered(WAY.to_u32())
+        assert e.latency() == WAY && e.play(0.0)
+        let f = far([50])
+        let all = run(mut e, mut f, 10, true)
+        assert !e.mixes_live() && f.places.all({ x => x == -1.0 })
+        // Opened early, what leaves is there already when the cell starts.
+        if early {
+            assert e.reach(50, WAY.to_u32(), true)
+            all.append_copy(run(mut e, mut f, 6, true))
+            assert !e.mixes_live() && near(f.places[f.places.len() - 1].to_f32(), (15 * BLOCK).to_f32() / RATE.to_f32())
+        }
+        let _ = send(mut e, 1, GO, 20, 0)
+        all.append_copy(run(mut e, mut f, 20, true))
+        assert e.mixes_live()
+        let _ = send(mut e, 2, BACK, 2, 0)
+        all.append_copy(run(mut e, mut f, 20, true))
+        assert !e.mixes_live()
+        for i in WAY..all.len() {
+            let want = 2.0 * smooth(i - WAY)
+            // Without a head start the first answers fade in over the plain sound.
+            assert (all[i] - want).abs() < 0.0001 || (!early && (all[i] - want).abs() <= 0.251)
+            assert (all[i] - all[i - 1]).abs() < 0.03
+        }
+    }
+}
+
+test "sound that does not come back is heard as it was, and then again with the plugin, without a click" {
+    let e = covered(WAY.to_u32())
+    assert e.reach(50, WAY.to_u32(), true) && e.play(0.0)
+    let f = far([50])
+    let _ = send(mut e, 1, GO, 20, 0)
+    let all = run(mut e, mut f, 20, true)
+    let lost = all.len()
+    all.append_copy(run(mut e, mut f, 10, false))
+    for i in lost + BLOCK..all.len() { assert near(all[i], smooth(i - WAY)) }
+    let back = all.len()
+    all.append_copy(run(mut e, mut f, 10, true))
+    for i in back + BLOCK..all.len() { assert near(all[i], 2.0 * smooth(i - WAY)) }
+    for i in WAY + 1..all.len() { assert (all[i] - all[i - 1]).abs() < 0.03 }
+    // Damaged answers are silent and stay out of everything else.
+    let bad = Vec.filled(BLOCK, std.f32.NAN)
+    assert e.give_outside(50, bad, bad)
+    let (l, _) = render(mut e, BLOCK, BLOCK)
+    assert l.all({ x => std.f32.is_finite(x) })
+}
+
+test "without an answer to wait for a cell plays without delay, and only groups, returns and the main track send sound away" {
+    let e = covered(0)
+    assert e.latency() == 0 && e.play(0.0)
+    let _ = send(mut e, 1, GO, 20, 0)
+    let (l, _) = render(mut e, 1000, BLOCK)
+    for i in 100..1000u64 { assert near(l[i], smooth(i)) }
+    let x = Vec.filled<f32>(BLOCK, 0.5)
+    let y = x.clone()
+    assert !e.give_outside(50, x, x) && e.take_outside(50, mut x, mut y) == -1.0
+    assert !e.reach(0, 5, true) && !e.reach(50, 70000, true) && e.reach(50, 0, true)
+    assert e.set_plan(with_devices(plan([1.0], []), [(50.0, 0.0, OUTSIDE)])) == PLAN_DEVICE
+}
+
+test "sound that leaves rings out after a stop, then rests, and all of it allocates nothing" {
+    let e = covered(WAY.to_u32())
+    assert e.reach(50, WAY.to_u32(), true) && e.play(0.0)
+    let f = far([50])
+    let _ = run(mut e, mut f, 10, true)
+    let x = Vec.filled<f32>(BLOCK, 0.1)
+    let y = x.clone()
+    let before = std.perf.heap_allocs()
+    for i in 0..60u64 {
+        if i == 10 { let _ = send(mut e, 1, GO, 20, 0) }
+        if i == 40 { e.stop() }
+        assert e.give_outside(50, x, y) && render_without_heap(mut e, 1) == BLOCK && e.take_outside(50, mut x, mut y) >= 0.0
+    }
+    assert std.perf.heap_allocs() == before && e.is_ringing()
+    let _ = run(mut e, mut far([50]), 400, false)
+    assert !e.is_ringing() && !e.mixes_live() && e.take_outside(50, mut x, mut y) == -1.0
+}
