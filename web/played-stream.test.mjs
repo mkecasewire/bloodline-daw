@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createBridge } from './companion-worker.js'
-import { BEND, MODULATION, PlayedStream } from './played-stream.js'
+import { BEND, BusStream, MODULATION, PlayedStream } from './played-stream.js'
 
 const BLOCK = 128
 const RATE = 48000
@@ -157,4 +157,107 @@ test('the worker sends streamed sound through each plugin and leaves the page it
   assert.deepEqual([sent.at(-1), posts.at(-1).data], ['3 list', '{"re":3,"error":"no"}'])
   receive({ id: 1, close: true })
   assert.deepEqual(posts.at(-1), { id: 1, type: 'close' })
+})
+
+/** A place whose sound is the number of its block, plus one. `answer` sends back all that waits, twice as loud. */
+function busRig(more = {}) {
+  const asked = []
+  const log = { given: [], late: [], asked }
+  const port = { postMessage: (message) => asked.push(message), close: () => (port.closed = true) }
+  const stream = new BusStream({ device: 9, port, rate: RATE, lead: 3, bpm: 120, beatsPerBar: 4, moves: [[]], late: (times) => log.late.push(times), ...more })
+  let block = 0
+  const engine = {
+    leaves: true,
+    giveOutside: (device, left, right) => log.given.push([block, device, left.at(-1), right.at(-1)]),
+    takeOutside(device, frames) {
+      if (!this.leaves) return -1
+      this.outLeft = new Float32Array(frames).fill(block + 1)
+      this.outRight = new Float32Array(frames).fill(-block - 1)
+      return (block * frames) / RATE
+    },
+  }
+  return {
+    log, port, engine,
+    step(blocks = 1, change = (data) => data) {
+      for (let i = 0; i < blocks; i++, block++) {
+        stream.before(engine, BLOCK)
+        stream.after(engine, BLOCK)
+        if (!change) continue
+        for (const { serial, data } of asked.splice(0)) {
+          const sound = new Float32Array(data, 48)
+          for (const [k, x] of sound.entries()) sound[k] = x * 2
+          port.onmessage({ data: { serial, data: change(data) } })
+        }
+      }
+    },
+  }
+}
+
+test('what leaves a group comes back exactly the lead later, however early the answer is', () => {
+  const { log, engine, step } = busRig()
+  step(10)
+  assert.deepEqual(log.given, Array.from({ length: 7 }, (_, i) => [i + 3, 9, (i + 1) * 2, (i + 1) * -2]))
+  // Nothing is due for a time in which nothing left.
+  engine.leaves = false
+  step(10)
+  assert.equal(log.given.length, 10)
+  assert.deepEqual(log.late, [])
+})
+
+test('answers that are late, missing, refused or damaged are left out, said once, and tried again later', () => {
+  const again = RATE / BLOCK / 2
+  for (const change of [null, () => undefined, () => new ArrayBuffer(60)]) {
+    const { log, port, step } = busRig()
+    step(10)
+    step(10, change)
+    const before = log.given.length
+    // Three of them were under way, unless their answers had come already.
+    assert.ok(before === 9 || before === 10, `${before}`)
+    assert.deepEqual(log.late, [1])
+    // Only sound of now is heard, and only once it has been in time for a while.
+    step(Math.floor(again))
+    assert.equal(log.given.length, before)
+    step(20)
+    assert.ok(log.given.length > before)
+    for (const [block, , left] of log.given) assert.equal(left, (block - 2) * 2)
+    assert.equal(port.closed, undefined)
+  }
+})
+
+test('a plugin that never answers is not asked for too much, and is never heard', () => {
+  const { log, step } = busRig()
+  step(200, null)
+  assert.equal(log.asked.length, 24)
+  assert.deepEqual([log.given, log.late], [[], []])
+})
+
+test('each plugin of a group gets its own lanes at the place where the sound leaves', () => {
+  const points = (setting) => [{ setting, points: [0, 0, (10 * BLOCK) / RATE, 1] }]
+  const { log, step } = busRig({ moves: [points(5), points(6)] })
+  step(3, null)
+  const { serial, data, moves } = log.asked[2]
+  const sent = []
+  const post = () => assert.fail()
+  class Socket {
+    constructor() { sockets.push(this) }
+    readyState = 1
+    send(bytes) { sent.push(bytes) }
+  }
+  const sockets = []
+  const bridge = createBridge(post, Socket)
+  const heard = []
+  const port = { postMessage: (message) => heard.push(message) }
+  bridge({ id: 1, url: 'x' })
+  bridge({ id: 1, chain: [71, 72], port })
+  port.onmessage({ data: { serial, data, moves } })
+  sockets[0].onmessage({ data: sent[0].slice() })
+  const seen = sent.map((bytes) => {
+    const view = new DataView(bytes)
+    const place = 48 + BLOCK * 8
+    assert.equal(bytes.byteLength, place + 32)
+    return [view.getUint32(8, true), view.getUint32(40, true), view.getUint32(44, true), view.getUint32(place + 4, true), view.getFloat64(place + 8, true)]
+  })
+  assert.deepEqual(seen, [[71, 2, 0, 5, 0.2], [72, 2, 0, 6, 0.2]])
+  sockets[0].onmessage({ data: sent[1].slice() })
+  assert.equal(heard[0].serial, 2)
 })

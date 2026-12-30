@@ -29,6 +29,7 @@ test "a cell gets something to follow it, with a sign in the grid, in steps that
     assert r.m.launch.grid.cells[0].sign == "5 On?"
     r.click_on(0, "Never")
     assert r.m.launch.grid.cells[0].sign.is_empty()
+    r.key(0, 27.0)
     r.key(CTRL, 122.0)
     assert r.m.launch.grid.cells[0].sign == "5 On?"
 }

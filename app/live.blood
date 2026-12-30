@@ -30,6 +30,7 @@ pub fn Model.open_live(mut m: Model, name: str, xml: [u8]) -> bool {
         m.notice = "$name was not imported: $reason."
         return false
     } }
+    set.unpack_racks(session.MAX_TRACKS)
     add_live_recordings(mut set)
     let found = [false for _ in set.files]
     let pending = LiveImport { name: name.clone(), set, found }

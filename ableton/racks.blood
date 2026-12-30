@@ -1,0 +1,306 @@
+/// Racks whose chains run side by side, rebuilt from what a song has: groups, tracks, returns and sends.
+///
+/// A rack on a track becomes a group with a copy of the track for each chain. What stands before the rack is copied too, so the
+/// group hears the same sum as the rack. Where a chain passes the sound on as it is, sends to returns do that without copies.
+namespace ableton
+
+// Racks in racks that are taken apart, each inside a chain of the one before.
+priv const MAX_SPLITS: u32 = 4
+// Notes, clips and points that copies may add to a set, against files made to be huge.
+priv const MAX_COPIED: u64 = 400000
+priv const SHOWN: u64 = 3
+
+priv struct Rebuild {
+    // How many more tracks, groups and returns fit.
+    room: u64
+    copied: u64 = 0
+    // The settings of all plugins, in characters.
+    state: u64 = 0
+    groups: Vec<str> = []
+    sends: Vec<str> = []
+    silent: Vec<str> = []
+    unplayed: Vec<str> = []
+    full: Vec<str> = []
+}
+
+/// Takes the racks apart that have several chains at work, as long as the set has no more than `most` tracks, groups and
+/// returns, and leaves out chains that are silent. `changed` and `left_out` tell what became of them.
+pub fn Set.unpack_racks(mut s: Set, most: u64) {
+    let b = Rebuild { room: std.u64.saturating_sub(most, s.tracks.len() + s.groups.len() + s.returns.len()) }
+    for i in 0..s.tracks.len() { b.tidy_strip(mut s.tracks[i].strip) }
+    for i in 0..s.groups.len() { b.tidy_strip(mut s.groups[i]) }
+    for i in 0..s.returns.len() { b.tidy_strip(mut s.returns[i]) }
+    b.tidy_strip(mut s.main)
+    for i in 0..s.groups.len() {
+        if rack_at(s.groups[i].devices) is .Some(at) && is_light(s.groups[i], at) {
+            let x = std.mem.replace(mut s.groups[i], Strip {})
+            b.to_sends(mut s, mut x, at)
+            s.groups[i] = x
+        }
+    }
+    let splits = [0u32 for _ in s.tracks]
+    let i: u64 = 0
+    while i < s.tracks.len() {
+        if splits[i] < MAX_SPLITS && b.split(mut s, i) {
+            splits[i] += 1
+            while splits.len() < s.tracks.len() { splits.push(splits[i]) }
+        } else { i += 1 }
+    }
+    for (names, before, after) in [
+        (b.groups, "Racks with chains side by side became groups with a track for each chain: ", ".")
+        (b.sends, "Racks with chains beside the plain sound became sends to returns: ", ".")
+    ] { if !names.is_empty() { s.changed.push("$before${some(names)}$after") } }
+    for (names, before, after) in [
+        (b.silent, "Chains of racks that are switched off: ", ".")
+        (b.unplayed, "Chains of racks that no note reaches: ", ".")
+        (b.full, "Racks or chains of them, because the song is full: ", ".")
+    ] { if !names.is_empty() { s.left_out.push("$before${some(names)}$after") } }
+}
+
+// Up to three of the names, and how many more there are.
+priv fn some(names: [str]) -> str {
+    let n = std.num.min(names.len(), SHOWN)
+    let all = std.text.join([x.clone() for x in names[0..n]], ", ")
+    if names.len() > n { "$all and ${names.len() - n} more" } else { all }
+}
+
+priv fn rack_name(d: Device) -> str {
+    if d.name != d.kind { return "“${d.name}”" }
+    if d.kind == "InstrumentGroupDevice" { "an instrument rack" } else { "an effect rack" }
+}
+
+priv fn is_splittable(d: Device) -> bool { d.on && d.chains.len() > 1 && (d.kind == "InstrumentGroupDevice" || d.kind == "AudioEffectGroupDevice") }
+
+fn Rebuild.tidy_strip(mut b: Rebuild, mut s: Strip) {
+    b.tidy(mut s.devices, s.name, 0)
+    b.state += state_size(s.devices)
+    write_out(mut s.devices, !s.zones.is_empty())
+}
+
+// Leaves out the silent chains of racks. One that is silent as a whole stays as it is.
+fn Rebuild.tidy(mut b: Rebuild, mut devices: Vec<Device>, on: str, depth: u64) {
+    for i in 0..devices.len() {
+        for k in 0..devices[i].chains.len() { b.tidy(mut devices[i].chains[k].devices, on, depth + 1) }
+        let gone = [c.name.clone() for c in devices[i].chains if c.mute]
+        if gone.is_empty() || gone.len() == devices[i].chains.len() || devices[i].kind == "DrumGroupDevice" { continue }
+        for name in gone { b.silent.push("“$name” on $on") }
+        devices[i].chains.retain { c => !c.mute }
+    }
+}
+
+priv fn state_size(devices: [Device]) -> u64 {
+    let n: u64 = 0
+    for d in devices {
+        if d.plugin is .Some(p) { n += p.state.len() }
+        for c in d.chains { n += state_size(c.devices) }
+    }
+    n
+}
+
+// Whether there is a rack to take apart, here or in a rack with one chain. `kind` is empty for any.
+priv fn holds_rack(devices: [Device], kind: str) -> bool {
+    for d in devices {
+        if is_splittable(d) && (kind.is_empty() || d.kind == kind) { return true }
+        if d.on && d.chains.len() == 1 && d.kind != "DrumGroupDevice" && holds_rack(d.chains[0].devices, kind) { return true }
+    }
+    false
+}
+
+// Puts the devices of racks with a single chain in the place of the rack, where that chain holds a rack to take apart. The
+// level of the chain follows them, unless the zones of the strip have it already.
+priv fn write_out(mut devices: Vec<Device>, sampled: bool) {
+    if !devices.view_of().any({ d => !is_splittable(d) && d.on && d.chains.len() == 1 && d.kind != "DrumGroupDevice" && holds_rack(d.chains[0].devices, "") }) { return }
+    let made: Vec<Device> = []
+    let old = std.mem.replace(mut devices, [])
+    for d in move old {
+        if is_splittable(d) || !d.on || d.chains.len() != 1 || d.kind == "DrumGroupDevice" || !holds_rack(d.chains[0].devices, "") {
+            made.push(d)
+            continue
+        }
+        let c = d.chains[0].clone()
+        let counted = d.kind == "InstrumentGroupDevice" && sampled && !holds_rack(c.devices, "InstrumentGroupDevice")
+        write_out(mut c.devices, sampled)
+        made.append_move(std.mem.replace(mut c.devices, []))
+        if !counted && (c.gain != 1.0 || c.volume.len() > 1) {
+            made.push(Device { kind: "AudioEffectGroupDevice", name: d.name.clone(), on: true, params: [], chains: [move c] })
+        }
+    }
+    devices = made
+}
+
+// The last rack to take apart.
+priv fn rack_at(devices: [Device]) -> Option<u64> {
+    let i = devices.len()
+    while i > 0 {
+        i -= 1
+        if is_splittable(devices[i]) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn is_dry(c: Chain) -> bool { c.devices.is_empty() && c.gain > 0.0 && c.pan == 0.0 && c.volume.len() < 2 && c.position.len() < 2 }
+
+// Whether sends to returns give the same sum as the rack. Returns play to Main, and sends leave a track behind its fader but
+// know nothing of its pan and of its other sends.
+priv fn is_light(s: Strip, at: u64) -> bool {
+    let d: view Device = s.devices[at]
+    if d.kind != "AudioEffectGroupDevice" || at + 1 != s.devices.len() || s.group.is_some() { return false }
+    if s.pan != 0.0 || s.position.len() > 1 || s.volume.len() > 1 || s.sends.view_of().any({ x => x > 0.0 }) { return false }
+    if s.send_moves.view_of().any({ x => x.len() > 1 }) { return false }
+    let dry = d.chains.find_index({ c => is_dry(c) }) ?? return false
+    for i in 0..d.chains.len() {
+        let c: view Chain = d.chains[i]
+        if i != dry && (c.volume.len() > 1 || c.gain / d.chains[dry].gain > 2.0 || holds_rack(c.devices, "")) { return false }
+    }
+    s.gain * d.chains[dry].gain <= 2.0
+}
+
+fn Rebuild.to_sends(mut b: Rebuild, mut s: Set, mut x: Strip, at: u64) -> bool {
+    if b.room + 1 < x.devices[at].chains.len() { return false }
+    let rack = x.devices.remove(at) ?? return false
+    let dry = rack.chains.find_index({ c => is_dry(c) }) ?? 0
+    let level = rack.chains[dry].gain
+    x.gain *= level
+    b.sends.push("${rack_name(rack)} on ${x.name}")
+    for i in 0..rack.chains.len() {
+        if i == dry { continue }
+        let c = rack.chains[i].clone()
+        while x.sends.len() < s.returns.len() { x.sends.push(0.0) }
+        x.sends.push(c.gain / level)
+        s.returns.push(Strip { place: std.num.max(s.last_place(), x.place) + 1, name: "${x.name}: ${if c.name.is_empty() { "Chain" } else { c.name }}", colour: x.colour, pan: c.pan, position: c.position.clone(), devices: c.devices.clone() })
+        b.room -= 1
+    }
+    true
+}
+
+fn Set.last_place(s: Set) -> u64 {
+    let last = s.main.place
+    for t in s.tracks { last = std.num.max(last, t.strip.place) }
+    for x in s.groups { last = std.num.max(last, x.place) }
+    for x in s.returns { last = std.num.max(last, x.place) }
+    last
+}
+
+// Makes room for `count` strips behind a place.
+fn Set.move_down(mut s: Set, place: u64, count: u64) {
+    if s.main.place > place { s.main.place += count }
+    for t in mut s.tracks { if t.strip.place > place { t.strip.place += count } }
+    for x in mut s.groups { if x.place > place { x.place += count } }
+    for x in mut s.returns { if x.place > place { x.place += count } }
+}
+
+priv fn note_count(t: Track) -> u64 {
+    let n: u64 = 0
+    for c in t.note_clips { n += c.notes.len() }
+    for x in t.slots { if x.held is .Notes { clip, .. } { n += clip.notes.len() } }
+    n
+}
+
+priv fn point_count(devices: [Device]) -> u64 {
+    let n: u64 = 0
+    for d in devices {
+        for p in d.params { n += p.moves.len() + 1 }
+        for c in d.chains { n += point_count(c.devices) + c.volume.len() + c.position.len() + 1 }
+    }
+    n
+}
+
+// About how much a copy of a track takes.
+priv fn weight(t: Track) -> u64 {
+    let n = note_count(t) + t.clips.len() + t.slots.len() + t.strip.zones.len() + point_count(t.strip.devices) + 1
+    for m in t.clip_moves { for e in m.envelopes { n += e.points.len() } }
+    for c in t.note_clips { for e in c.envelopes { n += e.points.len() } }
+    n
+}
+
+// Leaves the notes that a chain takes.
+priv fn narrow_notes(mut t: Track, c: Chain) {
+    if c.low_key == 0 && c.high_key == 127 && c.soft <= 1 && c.loud == 127 { return }
+    let (low, high, soft, loud) = (c.low_key.to_f64(), c.high_key.to_f64(), c.soft.to_f64(), c.loud.to_f64())
+    for x in mut t.note_clips { x.notes.retain { n => n.key >= low && n.key <= high && n.velocity >= soft && n.velocity <= loud } }
+    for x in mut t.slots {
+        if x.held is .Notes { clip, once } {
+            let kept = clip.clone()
+            kept.notes.retain { n => n.key >= low && n.key <= high && n.velocity >= soft && n.velocity <= loud }
+            x.held = .Notes { clip: kept, once }
+        }
+    }
+}
+
+// Takes the last rack of a track apart, if it has one. The first chain takes the place of the track in the list.
+fn Rebuild.split(mut b: Rebuild, mut s: Set, i: u64) -> bool {
+    let .Some(at) = rack_at(s.tracks[i].strip.devices) else { return false }
+    if is_light(s.tracks[i].strip, at) {
+        let x = std.mem.replace(mut s.tracks[i].strip, Strip {})
+        let done = b.to_sends(mut s, mut x, at)
+        s.tracks[i].strip = x
+        if done { return true }
+    }
+    if b.room == 0 {
+        b.full.push("${rack_name(s.tracks[i].strip.devices[at])} on ${s.tracks[i].name}")
+        return false
+    }
+    let whole = s.tracks[i].clone()
+    let rack = whole.strip.devices[at].clone()
+    let layered = rack.kind == "InstrumentGroupDevice"
+    let place = whole.strip.place
+    whole.strip.devices[at].chains = []
+    let (heavy, state) = (weight(whole), state_size(whole.strip.devices[0..at]))
+    let played = note_count(whole) > 0
+    let members: Vec<Track> = []
+    for c in rack.chains {
+        let name = if c.name.is_empty() { "Chain" } else { c.name.clone() }
+        let gone = "“$name” on ${whole.name}"
+        if members.len() == b.room || b.copied + heavy > MAX_COPIED || b.state + state > MAX_PLUGIN_TEXT {
+            b.full.push(gone)
+            continue
+        }
+        let t = whole.clone()
+        if layered {
+            narrow_notes(mut t, c)
+            if played && note_count(t) == 0 {
+                b.unplayed.push(gone)
+                continue
+            }
+        }
+        if members.len() > 0 {
+            b.copied += heavy
+            b.state += state
+        }
+        let devices = whole.strip.devices.slice(0, at)
+        for d in c.devices { devices.push(d.clone()) }
+        let zones = if layered { c.zones.clone() } else { whole.strip.zones.clone() }
+        write_out(mut devices, !zones.is_empty())
+        t.name = name.clone()
+        t.gain *= c.gain
+        t.pan = c.pan
+        t.solo = false
+        t.strip = Strip {
+            name, colour: whole.strip.colour, group: .Some(s.groups.len()), gain: c.gain, pan: c.pan
+            devices, zones, volume: c.volume.clone(), position: c.position.clone()
+        }
+        // The curves of clips for the mixer mean that of the whole track, which only factors can follow.
+        for m in mut t.clip_moves { for e in mut m.envelopes { leave_mixer(mut e) } }
+        for x in mut t.note_clips { for e in mut x.envelopes { leave_mixer(mut e) } }
+        members.push(move t)
+    }
+    if members.is_empty() { return false }
+    s.move_down(place, members.len())
+    s.groups.push(Strip { devices: whole.strip.devices.slice(at + 1, whole.strip.devices.len()), zones: [], ..whole.strip.clone() })
+    b.groups.push("${rack_name(rack)} on ${whole.name} (${count(members.len(), "track")})")
+    b.room = std.u64.saturating_sub(b.room, members.len())
+    let first = true
+    let next = place
+    for t in move members {
+        let x = t
+        next += 1
+        x.strip.place = next
+        if first { s.tracks[i] = x } else { s.tracks.push(x) }
+        first = false
+    }
+    true
+}
+
+priv fn leave_mixer(mut e: Envelope) {
+    if e.target == "pan" || e.target.starts_with("send ") || (e.target == "volume" && !e.relative) { e.target = "" }
+}

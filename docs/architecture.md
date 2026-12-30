@@ -96,10 +96,15 @@ point  (2)   at_s, value                                                   × po
 motion (8+n) what, index, param, shape, beats, depth, seed, n, n values     until the notes of cells
 cell note (4)  start_beat, end_beat, pitch, velocity                       × notes of all cells
 cell   (12)  track_index, row_id, id, sample_id, offset_s, dur, gain, fade_in_s, fade_out_s, once, speed, in_beats   × cell_count
------------- whole - 1 words, only if the tempo or signature changes; never with cells ------------
+------------ whole - 1 words: without cells the changes of tempo and signature, if there are any ------------
 counts (2)   tempo_count, signature_count
 tempo  (3)   beat, bpm, ramp (0 or 1)                                      × tempo_count
 signature (2)  first beat, beats_per_bar                                   × signature_count
+------------ whole - 1 words: with cells what the launcher does by itself, if it does anything ------------
+counts (3)   row_count, then_count, variant_count
+row    (7)   id, bpm or 0, after or 0, rounds, first, second, chance       × row_count, all rows from top to bottom
+then   (6)   index of the cell, after, rounds, first, second, chance       × then_count
+variant (6)  index of the cell, bpm, sample_id, offset_s, speed, once 2    × variant_count, by cell
 ```
 
 The header holds the first tempo and signature, and the last tables those after them. `engine/tempo.blood` has a small copy of
@@ -150,12 +155,19 @@ then gets no fades at its cuts.
 A cell with an id and `sample_id` 0 holds notes: `offset_s` is their number, `dur` its length in beats, `gain` 1 and both
 fades 0. Its notes stand in the table before the cells, in the order of the cells, cut to the window and without muted ones,
 sorted by start. `note_count` leaves them out, but they count towards the most notes that a plan holds.
-An export leaves the cells and their notes out (`mixPlan`).
+An export leaves the cells, their notes and their rules out (`mixPlan`).
+
+After `after` beats, or rounds of the cell if `rounds` is 1, comes `first`, or `second` with `chance` from 0 to 1: 0 play on,
+1 stop, 2 next, 3 previous, 4 first, 5 last, 6 any other. A cell's block is the cells above and below it on the track without
+a gap or Stop, a row's the rows without an empty one. A variant is the audio of a cell that follows the tempo, stretched for
+the tempo of its row or for the one that plays; `Session.set_pace` asks for the latter. Until it is there, the nearest plays at another speed.
 
 Kinds are 0 track, 1 group and 2 return. `out` is the index of an earlier group, or `track_count` for the main track.
 Returns go straight to the main track. Only ordinary tracks have clips of the song. A clip on a group, a return or the
 main track (`track_index` = `track_count`) stands in for all that reaches it, before its devices; that is how sounds of
-plugins get there. While any cell plays, they give way to the live mix, which has no such plugins. Up to 1,024 post-fader sends connect tracks or
+plugins get there. While any cell plays, they give way to the live mix. For that, the devices whose place the clip takes are in
+the plan too, and a plugin among them has the kind 1000 without settings: sound leaves the engine there and comes back, see
+[Plugins while something plays live](#plugins-while-something-plays-live). Up to 1,024 post-fader sends connect tracks or
 groups to returns, one per pair. Send ids are positive and unique across tracks and sends.
 
 A motion moves one control along its slider by `depth` times its shape, around the stored value or that of the control's lane,
@@ -189,7 +201,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   of notes, `Takes.pass` apart, so `choose_take` only moves the clip's `offset`; after a split each part chooses for itself.
   A trimmed edge stops where one of the takes would leave the source. Joining needs the same take on both sides, and
   other audio in the clip ends its takes.
-- Saved files have version 25, and versions 1 to 24 still open. The number must rise with every new stored field, because
+- Saved files have version 26, and versions 1 to 25 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 - `Session` keeps the plain-text song `notepad` (up to 16,384 bytes) outside `Project` so text undo and song undo stay separate.
 
@@ -401,6 +413,7 @@ bl_playing(h) -> bool
 bl_count_in(h, at_s: f64, beats: u32) -> u32     frames until playback starts at at_s, 0 on failure
 bl_launch(h, seq: u32, action: u32, id: u32, expected: u32, grid: u32, at_s: f64, mut out: [f64]) -> u32    0 accepted, see below
 bl_launches(h, mut out: [f64]) -> u32            what each track plays and waits for, 0 while all follow the song
+bl_switches(h, mut out: [f64]) -> u32            tempo of a row or 0, then the switches that came by themselves; see below
 bl_played(h, track: u32, left: [f32], right: [f32]) -> bool     the next block of an instrument that the companion plays by hand
 bl_wheels(h, track: u32, bend: f64, modulation: f64) -> bool     live pitch bend from −1 to 1 and vibrato depth from 0 to 1
 bl_live(h, track: u32, key: u32, velocity: f64, on: bool) -> bool     starts or ends a note played by hand, see below
@@ -409,6 +422,10 @@ bl_note_key(h, key: u32, velocity: f64, on: bool) -> bool   a key for those effe
 bl_note_keys(h, frames: u32, mut out: [f64]) -> u32         what comes out in the next frames, as pairs of key and velocity, 0 for an end
 bl_hear(h, track: u32) -> bool                   sends the input through a track, 0 for nowhere, as at first
 bl_input(h, left: [f32], right: [f32]) -> bool   the input for the next render; false while no track hears it
+bl_outside(h, device: u32, frames: u32, on: bool) -> bool   how late sound comes back to a plugin of a group, a return or the main track
+bl_outside_give(h, device: u32, left: [f32], right: [f32]) -> bool   what came back, for the next render
+bl_outside_take(h, device: u32, mut left: [f32], mut right: [f32]) -> f64   what left in the last render, and its place in the song, or -1
+bl_mixes_live(h) -> bool                        whether cells or live notes have taken the place of the stand-ins
 bl_skip_late(h, on: bool) -> bool                whole plans from now on leave out the effects that look ahead
 bl_latency(h) -> u32                             frames from timeline to output, for the newest plan
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
@@ -500,12 +517,31 @@ A VST3 instrument plays through the companion instead, together with the plugins
 - `web/played-stream.js` asks for one block in each block and plays it a few blocks later. A late answer leaves a short
   gap and makes the delay one block longer; the next silence takes that back.
 - `bl_played` adds that sound to the track where the instrument would be, before the effects of the engine, level, pan and
-  sends. A plugin on a group, a return or Main is not heard with it: its stand-in would hide what is played, so all is mixed live until
-  playback starts again.
+  sends. A stand-in on a group, a return or Main would hide what is played, so all is mixed live until playback starts again, with
+  the plugins there as below.
 - After a second of silence, ten seconds after the last key at most, the stream ends and the plugin goes back to
   processing ahead of playback.
 - The wheels go along as moves of the settings `BEND` and `MODULATION` (`web/played-stream.js`), in a straight line through each block.
   They rest again when the stream ends.
+
+### Plugins while something plays live
+
+The sound of plugins on groups, returns and the main track is made ahead of playback, so it lacks what a cell or a hand plays.
+While one does (`bl_mixes_live`), these are mixed live, and what reaches such a plugin goes to the companion block by block.
+
+- `arrange` in `web/plugin-tracks.js` decides. Neighbouring plugins share one way there and back (`placesOf`). The way takes a fixed
+  number of blocks, what the browser asks for at once and 3 more, plus the delay of the plugins: 7 blocks or 19 ms in Chrome at 48 kHz.
+  A group and the main track one after the other take twice that.
+- `bl_outside` announces it, and the next whole plan holds back everything else as it does for an effect that looks ahead. A song with
+  cells is held back from the start, so nothing moves when one starts. One without cells is held back from the first live
+  note on, which leaves one short gap if the song plays. Songs without such plugins, or without the companion, are not held back.
+- A cell gives the plugin to the stream as soon as it waits for its beat. When the cell starts, the stand-in fades out at each bus on the
+  frame at which the sound of the cell gets there (`Bus.hold`), and back in the same way. Processing ahead of playback goes on
+  after that.
+- `BusStream` in `web/played-stream.js` gives the engine an answer only in the block it is meant for. Without one, the engine fades to the
+  sound without the plugin, equally late, in 3 ms. It tries again after half a second in time, then after 1, 2, 4 and 8. Every
+  third gap adds two blocks to the way, up to 24.
+- Lanes of the plugins go along, read where the sound left the timeline.
 
 ### Hearing the input
 
@@ -563,7 +599,16 @@ jump or a change of plan is under way, 3 bad argument, 4 unknown id, 5 a recordi
 7 only a cell or a row can start a song at rest. A refused launch changes nothing; a row is accepted or refused as a whole.
 
 `bl_launches` writes six numbers for each ordinary track: its id, what it plays (0 the song, −1 nothing, otherwise the id of a
-cell), how far that is from 0 to 1, the `seq` it waits for or 0, what comes then, and the beat it comes on.
+cell), how far that is from 0 to 1, the `seq` it waits for or 0, what comes then, and the beat it comes on. A `seq` of −1 is a
+switch that comes by itself.
+
+`bl_switches` writes the tempo of a row that plays, or 0 for that of the song, and four numbers for each switch that came by
+itself since it was last read: the track, what plays now as above, how many frames ago, and the beat. The worklet puts the
+frame on the audio clock in place of the frames ago and posts them as `switches` in its `state`; capture takes them from there.
+
+- While a row's tempo differs from the song's, no track plays the song, its loop does not go round, and the metronome,
+  arpeggios and effects in time follow the row. Any Back moves the song to the beat that was reached and returns to its tempo.
+- Whatever comes by itself is decided in `launch/follow.blood` on the audio thread, from the plan alone.
 
 - A cell starts at full level on its frame while the source before it fades out in 3 ms. A cut at either end of its
   window gets a 1 ms fade, as for a clip; a whole recording repeats without one. Back fades the song in in 3 ms, and Stop
@@ -673,6 +718,8 @@ app_run(h, name: [u8]) -> bool                   runs the command with this name
 app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, one name a line; state 0 fixed by the browser, 1 names hidden, 2 listed; chosen from 1, 0 the default
 app_appearance(h, wanted: u32, theme: u32, percent: u32) -> bool   the theme to draw in: 0 light, 1 dark, 2 high contrast; the user's choice (3 is the computer's) and size, for the preferences
 app_companion(h, state: u32, plugins: u32, text: [u8]) -> bool  the companion app: 0 looking, 1 not found, 2 not paired, 3 shows a code, 4 ready, 5 scanning; text has failed files, one a line, or in state 3 why a code was refused
+app_live_sets(h, json: [u8]) -> bool             news of the list of Live sets; false and no change if it is damaged
+app_live_summary(xml: [u8], plugins: [u8], mut out: [u8]) -> u32    JSON of what a Live set holds, without opening it; writes only if `out` holds it
 app_plugin_names(h, json: [u8]) -> bool          the companion's plugins, a list of { id, name, vendor, instrument }
 app_plugin_list(h, mut out: [u8]) -> u32         JSON of the plugins in use: { device, track (0 main), level, plugin, instrument, name, stamp, moves, end, sound }, moves with { setting, points } in seconds and values by turns, track by track in chain order; the sound of a track goes only into those of a higher level
 app_plugin_input(h, device: u32, mut out: [f64]) -> u32     the engine plan of what goes into a plugin
@@ -713,6 +760,7 @@ app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll, Ctr
 app_launch(h, mut out: [f64]) -> u32             takes the oldest launch: action, id, grid and expected of bl_launch, and at_s; 0 when there is none
 app_launched(h, code: u32)                       the engine's answer to it
 app_launches(h, values: [f64]) -> bool           layout of bl_launches, empty while all tracks follow the song
+app_switches(h, values: [f64]) -> bool           layout of bl_switches, with the frame on the audio clock in place of the frames ago
 app_capture(h, action: u32, id: u32, frame: f64, asked: f64, beat: f64) -> bool    a launch the engine accepted, for capturing
 app_touch(h, on: bool)                           larger targets in the launcher, for fingers
 app_cursor(h) -> u32                             the mouse cursor for where the pointer is or what it drags
@@ -758,7 +806,7 @@ choose a project file, `26` open the chosen project file, `40` the preferences w
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
 storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `90` open the tuner,
 `95` turn MIDI sync off, `96` turn MIDI sync on (asks the browser for MIDI devices), `97` apply the MIDI sync choices from `app_sync_config`,
-`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg into the song, `176` save the marked own sounds to a file (0), choose a file of them (1), store those just added from it (2), play the one to listen to (3), stop it (4) or let go of the file (5). `181` make the audio that `app_render_request` names. `10` is kept for the
+`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg into the song, `176` save the marked own sounds to a file (0), choose a file of them (1), store those just added from it (2), play the one to listen to (3), stop it (4) or let go of the file (5). `200` look for Live sets in a folder (arg 0) or on the computer (1), or connect to a known companion (2), `201` stop that (1) or go on (0), `202` open the set at place arg of the list, `203` read the backups too. `181` make the audio that `app_render_request` names. `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
 `92` manages MIDI controllers (`0` connect, `1` disconnect, `2` refresh, `3` cancel learn, `100 + index` remove assignment), `93` starts learn mode for the key returned by `app_controller_learn`, `94` pairs a Mackie Control desk (`0` clears, otherwise `input + 1024 * output` counted from 1).
@@ -869,7 +917,7 @@ arrangement, by its button or the G key, and closes the mixer.
   through `ask_fill`, which asks before it replaces one.
 - `app/capture.blood` writes down the launches that the engine accepted, with the frame and the beat of the switch. A launch
   drops what its tracks still waited for from the frame it was asked on, as in the engine. At the end the rest becomes
-  spans for `Session.capture`. A performance that would replace something waits in `Model.capture` for an answer.
+  spans for `Session.capture`. `app_switches` adds the switches that came by themselves, but no tempos of rows. A performance that would replace something waits in `Model.capture` for an answer.
 - Set the tempo with `change_bpm`, not `set_bpm`: it changes the tempo in force at the start marker and says why one is refused.
 - Cells need one tempo and one time signature for the whole song, so with cells there can be no changes, and the other way round.
 - `open_cell` shows a cell of notes in the note editor, below the grid. `NotesPanel.cell` tells it from a clip of the song: its
@@ -1399,6 +1447,19 @@ Host requests are `165` (start: `goal * 1000 + percent`), `166` (listen: `1` bef
    project, and a report. `Session.arrange` takes all of it as one edit or refuses it and changes nothing. Then
    `start_over` forgets the old song, and the app shows what came in, what changed and what was left out.
 
+### Looking through many sets
+
+`web/live-sets.js` walks a chosen folder, or takes the list of the [companion app](design/companion.md) (`sets`). Up to three
+`web/live-sets-worker.js` read one set after the other with `app_live_summary`, each in its own copy of `app.wasm`, which is
+thrown away after a trap or a very large set. A set that takes a minute is given up. The unpacked set never reaches the
+page: only names, sizes and handles of files stay there. News goes to `app_live_sets` a few times a second, as
+`{ rows: [{ at, row }], waiting, looking, stopped, places }`; `app/live_sets.blood` sorts, filters and draws, and only the rows
+that can be seen. All audio files of the folders are kept by name, which answers thousands of questions without reading a
+folder again. A file counts as found if its folder fits; every project has a `Samples/Imported`, so a match in such
+folders alone must be in the folder of the set or have the right size.
+
+### What comes in
+
 Groups, returns, sends, notes, and the automation of volume, pan and sends come in. Each group keeps its own level, so use
 `Strip.gain` and not `Track.gain`. A looped clip becomes one clip for each time round; those of notes share one list. Fade
 lengths are read as beats, and a send's level as linear; these are guesses, because the format is not documented. A curve of
@@ -1426,6 +1487,10 @@ note plays now, because pads of a drum rack outside our sixteen keys move to fre
   can narrow or turn round that range, so a setting whose unit is known does not ask it. A
   setting without a value in the set keeps our default, and the report says so.
 - A change of level that one of ours cannot make is an equaliser with a low and a high shelf at one place, which is flat.
+- `ableton.Zone` says how a Simpler plays: its filter, loop, voice and glide, and for a warped one the map of the stretched
+  recording, which `add_live_recordings` adds as a source of its own. If all its notes play one key, their pitch goes into that
+  recording, since another key of our sampler also changes the speed. Slices are zones on the keys from 36 up, and `kit_of`
+  gives them the drum machine.
 - An equaliser of Live takes as many of ours as its bands need. A cut of 48 dB per octave is four bands.
 - A line of automation that our units bend, such as a factor in decibels, is cut into eight.
 

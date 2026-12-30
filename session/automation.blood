@@ -615,6 +615,8 @@ priv fn lane_rows(p: Project, devices: [Device]) -> Vec<([f64; 3], [Point])> {
             let (what, index): (f64, u64) = if l.target == 0 {
                 (0.0, i)
             } else if device is .Some(k) {
+                // The companion moves the settings of a plugin.
+                if devices[k].kind == PLUGIN { continue }
                 (1.0, k)
             } else if send is .Some(k) {
                 (2.0, sends + k)

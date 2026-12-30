@@ -137,7 +137,7 @@ pub fn draw_following(mut v: ui.View<Msg>, m: Model) {
             v.decorative()
             v.col("settings", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
                 line(mut v, "name", if row { "What follows the row $name" } else { "What follows $name" }, 13.0, ui.FACE_SEMIBOLD, TEXT)
-                line(mut v, "why", if row { "The next row starts as a whole, with its Stops and its tempo. An empty row ends the block." } else { "Another cell of this track. An empty cell or a Stop ends the block." }, 11.0, 0, DIM_TEXT)
+                line(mut v, "why", if row { "The next row starts with its Stops and its tempo. An empty row ends the block." } else { "Another cell of this track. An empty cell or a Stop ends the block." }, 11.0, 0, DIM_TEXT)
                 steps_row(mut v, "first", "", t.first, false)
                 if then.is_some() {
                     v.row("when", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>

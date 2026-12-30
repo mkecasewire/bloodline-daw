@@ -236,7 +236,7 @@ pub fn Model.launcher_act(mut m: Model, act: LauncherAct) {
             let offset = x.offset
             let _ = m.song.set_cell_window(p.row, p.track, offset, (bars * m.bars().at(0.0)).to_f64())
         }
-        .Follow { act } => m.follow_act(act)
+        .Follow { act: step } => m.follow_act(step)
         .NewNotes => if m.cursor_place() is .Some(p) { m.ask_fill(.Notes, p) }
         .ToSong => {
             m.launch.focus = true

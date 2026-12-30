@@ -7,6 +7,16 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Let loops play a song by themselves.** In the launcher, right-click a cell and choose **What follows…**, or give a whole
+  row a next one and a tempo of its own. Read more in [Launching loops](launcher.md).
+- **See all your Ableton sets at once.** Choose a folder and read which sets have all their sounds and plugins before you open one.
+  [Look through Ableton sets…](app) Read more in [From Ableton Live](ableton.md).
+- **Shape a sample with a filter.** The sampler now has a filter, a pitch envelope, glide and reverse, on the page **Filter and more**,
+  and Simplers from Ableton use them. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Hear Ableton racks with several chains.** The import makes a group or sends of them, and macros move what they moved in Live.
+  Read more in [From Ableton Live](ableton.md).
+- **Hear plugins on groups and Main while you try loops.** They also sound while you play an instrument live.
+  Read more in [Launching loops](launcher.md).
 - **Put note effects before an instrument.** Arpeggiator, Chord, Pitch, Random, Velocity, Note length and Note echo change what
   you play and what your clips hold. [Effects of the track](app) Read more in [Play an instrument](playing.md).
 - **Bring in a whole folder of sounds.** Drop a folder on the page, or a video for its sound.
