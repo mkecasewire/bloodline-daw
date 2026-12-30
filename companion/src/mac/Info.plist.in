@@ -33,5 +33,14 @@
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<!-- macOS shows these when it asks whether the companion may read there. -->
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Bloodline looks for your Ableton Live sets and the sounds they use on the desktop.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Bloodline looks for your Ableton Live sets and the sounds they use in your documents.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Bloodline looks for your Ableton Live sets and the sounds they use in your downloads.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Bloodline looks for your Ableton Live sets and the sounds they use on this drive.</string>
 </dict>
 </plist>

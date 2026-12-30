@@ -33,7 +33,7 @@ every piece of audio, so these are collected and shown 30 times a second. A plug
 need it, such as another delay, not each time that one of its values or names has changed.
 
 It runs on Windows. Everything that belongs to one system is behind `companion/src/platform.h`, with a folder for each system beside it.
-That for macOS does everything but read files yet. That for Linux is still an empty shell.
+That for macOS does all that the one for Windows does. That for Linux is still an empty shell.
 
 ## Starting it
 
@@ -78,6 +78,19 @@ is more than plugins need, so it is kept narrow:
 - If the file is not there, on Windows the same path is tried on the other drives, because drives come back with other letters.
   On Linux, a Windows path such as `C:\...` or a macOS path such as `/Volumes/...` is tried under mounted drives in `/media`,
   `/run/media` and `/mnt`.
+
+**On a Mac** the same rules hold, with these differences:
+
+- Paths are taken as `/Users/…`, `/Volumes/…`, the old form `Macintosh HD:Users:…`, and `C:\…` from songs that were made on Windows. If the file is
+  not there, the same path is tried on the Mac's own drive and on those in `/Volumes`.
+- Links are followed first, then the file is opened in a way that refuses any link, so that none can be put there in between. Where
+  the open file really is decides, with the ending it has there. Nothing below `/dev` or `/.vol` is taken, and pipes and devices are never opened.
+- **macOS asks the user itself** before a program reads the desktop, documents, downloads, iCloud Drive or another drive. Until the user has
+  allowed Live sets in the companion, all these and the rest of `Library` are left alone, also for the audio files of a song, so
+  that no page can bring up such a question. A folder of sounds that the user chose may lie there. A no to macOS leaves out that folder only.
+- The search looks through the music folder, documents and desktop, the rest of the home folder, and then the other drives. It leaves
+  out `Library`, `System`, `Applications`, the insides of programs and bundles, links, and all that is hidden.
+- What is only in iCloud is not downloaded: it is neither listed nor read.
 
 **Folders of sounds.** A paired page can have the user choose a folder in the companion's own window. One question is open at a
 time, and closing it chooses nothing. The page then gets a number for that folder and its name, not where it is, and can:
