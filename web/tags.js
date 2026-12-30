@@ -277,6 +277,7 @@ async function items(read, at, end, out) {
       }
     }
     if (name === 'iTunSMPB' && text) gap(out, text)
+    if (name === 'initialkey' && text) put(out, 'TKEY', text)
   }
 }
 
@@ -377,6 +378,23 @@ async function flac(read, size, out) {
   }
 }
 
+// The ID3 tag that a WAV file can hold in a chunk of its own.
+async function riff(read, blob, out) {
+  for (let at = 12; at + 8 <= blob.size; ) {
+    const header = await read(at, 8)
+    const start = at + 8
+    const size = le32(header, 4)
+    if (/^id3 $/i.test(ascii(header, 0, 4))) {
+      const tag = blob.slice(start, start + size)
+      const inner = reader(tag)
+      const h = await inner(0, 10)
+      if (ascii(h, 0, 3) === 'ID3') await id3(inner, h, Math.min(10 + syncSize(h, 6), tag.size), out)
+      return
+    }
+    at = start + size + (size % 2)
+  }
+}
+
 // Ogg framing (RFC 3533), Vorbis I and Ogg Opus (RFC 7845). Map the
 // comment packet over laced pages so large embedded images stay on disk.
 async function ogg(read, size, out) {
@@ -464,6 +482,7 @@ export async function readTags(blob) {
     const read = reader(blob)
     const h = await read(0, 10)
     if (ascii(h, 0, 4) === 'fLaC') await flac(read, size, out)
+    else if (ascii(h, 0, 4) === 'RIFF') await riff(read, blob, out)
     else if (ascii(h, 0, 4) === 'OggS') await ogg(read, size, out)
     else if (['ftyp', 'moov', 'free', 'mdat'].includes(ascii(h, 4, 4))) await movie(read, size, out)
     else {

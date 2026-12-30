@@ -51,3 +51,26 @@ test "a sound that was cancelled or does not fit changes nothing" {
     on(mut m, .Escape, ui.Cmds.new())
     assert m.menu is .None && m.sampled_needs().is_empty() && m.song.save() == before
 }
+
+priv fn instrument_of(m: Model) -> session.Device {
+    m.song.project().tracks[0].instrument.clone() ?? session.Device { id: 0, kind: 0, on: true, params: [], samples: [] }
+}
+
+test "the panel has the styles and sliders of the file, and an old instrument offers them" {
+    let m = Model.new(1440.0, 900.0)
+    let file = "[{\"path\":\"b.sfz\",\"text\":\"<control> label_cc20=Bow <global> sample=low.wav lokey=36 cutoff_oncc20=100 cutoff=900\\n<region> sw_last=24 sw_label=Long\\n<region> sw_last=25 sw_label=Short\"}]"
+    assert m.open_sampled(1, "Keys", std.bytes.of_str(file), 0)
+    let a = add_tone(mut m, 4000)
+    assert m.add_sampled([a], [0.0, -1.0, -1.0]) && m.sampled.left_out.is_empty()
+    let track = m.song.project().tracks[0].id
+    assert style_keys(instrument_of(m)) == [(24i32, "Long"), (25, "Short")]
+    assert sampled_settings(instrument_of(m)) == [0, 1, 2, 3, 5] && slider_name(instrument_of(m), 5) == .Some("Bow")
+    assert m.song.set_device_param(instrument_of(m).id, catalog.SAMPLED_TUNE, 30.0)
+    // The song of somebody who loaded it before.
+    let zones = multisample.zone_words(multisample.Zone { loop_kind: .Always }, 8000.0, .None)
+    assert m.song.set_sampled(track, zones, [a]) is .Some(id) && m.song.set_device_param(id, catalog.SAMPLED_TUNE, 40.0)
+    assert !multisample.choices_of(instrument_of(m).zones()).whole && sampled_settings(instrument_of(m)).len() == 4
+    open_instrument(mut m, track)
+    assert m.open_sampled(1, "Keys", std.bytes.of_str(file.replace("b.sfz", "Keys.sfz")), 0) && m.add_sampled([a], [0.0, -1.0, -1.0])
+    assert multisample.choices_of(instrument_of(m).zones()).whole && instrument_of(m).params[0] == 40.0
+}

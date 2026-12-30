@@ -1,0 +1,104 @@
+/// Tests for "Key of the song…", driven through the search, the menus and the panel.
+namespace app;
+
+priv fn song_key(tonic: u32, scale: u32) -> session.SongKey { session.SongKey { tonic, scale } }
+
+// The keys of Ideas, "Correct pitch…", the loops and the note editor, in this order.
+priv fn keys_of_places(m: Model) -> str {
+    let loops = if m.builtin.tonic is .Some(t) { PITCH_NAMES[t.to_u64()] } else { "own" }
+    let editor = if m.notes is .Some(n) { "${n.roll.tonic}/${n.roll.scale}" } else { "closed" }
+    "${m.ideas.tonic}/${m.ideas.mode} ${m.tune.root}/${m.tune.scale} $loops $editor"
+}
+
+// A song with a tune in C major on a synth, and its clip open in the editor.
+priv fn tuned_rig() -> (Rig, u32) {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(track, catalog.SYNTH)
+    let xs = [notes.Note { start: i.to_f64(), length: 1.0, pitch: [60i32, 64, 67, 65, 71, 60][i], velocity: 0.8 } for i in 0..6u64]
+    let id = r.m.song.add_note_clip(track, "Tune", 32.0, 8.0, xs) ?? 0
+    r.m.open_notes(id)
+    r.redraw()
+    (r, id)
+}
+
+priv fn tune_heights(m: Model, id: u32) -> Vec<i32> { [n.pitch for n in m.song.clip_notes(id) ?? []] }
+
+priv fn ask_key(mut r: Rig, msg: SongKeyMsg) {
+    let _ = on(mut r.m, .SongKey { msg }, ui.Cmds.new())
+    r.redraw()
+}
+
+test "four places begin with the key of the song, and each may go on to another" {
+    let (r, _) = tuned_rig()
+    assert keys_of_places(r.m) == "0/1 0/0 own 0/0" && r.m.song_key_text() == ""
+    // From the menu of the note editor, with what the notes suggest already chosen but not set.
+    r.press_button("C major")
+    r.press_button("Key of the song…")
+    assert r.m.menu is .SongKey && r.m.song.song_key().is_none()
+    let before = r.m.song.save()
+    r.press_button("Suggested: C major")
+    r.press_button("F")
+    r.press_button("dorian")
+    assert r.m.song.save() == before && keys_of_places(r.m) == "0/1 0/0 own 0/0"
+    r.press_button("Use F dorian")
+    assert r.m.song.song_key() == .Some(song_key(5, 4)) && keys_of_places(r.m) == "5/2 5/5 F 5/4" && r.m.song_key_text() == "F dorian"
+    r.press_button("Close")
+    // Another key in one place changes only that one, and no other edit takes it back.
+    let _ = on(mut r.m, .Idea { action: .Toggle }, ui.Cmds.new())
+    let _ = on(mut r.m, .Idea { action: .Key { tonic: 9 } }, ui.Cmds.new())
+    let _ = on(mut r.m, .ToggleMetronome, ui.Cmds.new())
+    assert keys_of_places(r.m) == "9/2 5/5 F 5/4" && r.m.song.song_key() == .Some(song_key(5, 4))
+    let _ = on(mut r.m, .Builtin { msg: .Key { tonic: .Some(2) } }, ui.Cmds.new())
+    let _ = on(mut r.m, .Roll { msg: .Tonic { tonic: 7 } }, ui.Cmds.new())
+    assert keys_of_places(r.m) == "9/2 5/5 D 7/4"
+    // Undo of the key: what still has it goes back.
+    while r.m.song.song_key().is_some() { let _ = on(mut r.m, .Undo, ui.Cmds.new()) }
+    assert keys_of_places(r.m) == "9/2 0/0 D 7/4" && r.m.song.save() == before
+    let _ = on(mut r.m, .Redo, ui.Cmds.new())
+    assert keys_of_places(r.m) == "5/2 5/5 F 5/4"
+}
+
+test "a song that is opened brings its key, and a new song has none" {
+    let (r, id) = tuned_rig()
+    let plain = r.m.song.save()
+    assert r.m.song.set_song_key(.Some(song_key(9, 1)))
+    let minor = r.m.song.save()
+    assert r.m.load(plain) && keys_of_places(r.m) == "0/1 0/0 own closed"
+    assert r.m.load(minor) && keys_of_places(r.m) == "9/1 9/2 A closed"
+    r.m.open_notes(id)
+    assert keys_of_places(r.m) == "9/1 9/2 A 9/1"
+    r.m.ideas.tonic = 3
+    // Opened again, it begins again.
+    assert r.m.load(minor) && keys_of_places(r.m) == "9/1 9/2 A closed"
+    assert r.m.load(plain) && keys_of_places(r.m) == "0/1 0/0 own closed"
+}
+
+test "notes follow a new key only when asked, as a step of its own" {
+    let (r, id) = tuned_rig()
+    ask_key(mut r, .Open)
+    ask_key(mut r, .Pick { key: song_key(0, 0) })
+    r.press_button("Use C major")
+    // There was no key to come from.
+    assert r.controls("Move the notes too…").is_empty()
+    ask_key(mut r, .Tonic { tonic: 9 })
+    ask_key(mut r, .Scale { scale: 1 })
+    r.press_button("Use A minor")
+    assert tune_heights(r.m, id) == [60, 64, 67, 65, 71, 60]
+    r.press_button("Move the notes too…")
+    r.press_button("Back")
+    r.press_button("Move the notes too…")
+    assert tune_heights(r.m, id) == [60, 64, 67, 65, 71, 60]
+    r.press_button("Move notes")
+    assert tune_heights(r.m, id) == [57, 60, 64, 62, 67, 57] && r.m.menu is .None && r.m.notice == "6 notes moved to A minor. Recordings and drums stayed."
+    let _ = on(mut r.m, .Undo, ui.Cmds.new())
+    assert tune_heights(r.m, id) == [60, 64, 67, 65, 71, 60] && r.m.song_key_text() == "A minor"
+    ask_key(mut r, .Open)
+    r.press_button("No key")
+    assert r.m.song.song_key().is_none() && r.m.menu is .SongKey
+}
+
+test "the scales of the editor are those of a song" {
+    assert ROLL_SCALES.len() == session.SONG_SCALES.len()
+    for i in 0..ROLL_SCALES.len() { assert ROLL_SCALES[i].1 == session.SONG_SCALES[i] }
+}

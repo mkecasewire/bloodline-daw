@@ -1,4 +1,4 @@
-/// The strip under the notes of the note editor: their velocities, chances or ranges, or the curve of the bend or modulation wheel. The curves
+/// The strip under the notes of the note editor: their velocities, chances or ranges, or the curve of the bend wheel, the modulation wheel or the pressure of the keys. The curves
 /// are automation lanes on a copy of the clip's wheels.
 namespace app;
 
@@ -9,10 +9,10 @@ pub const NOTE_LANE: u32 = 0
 
 /// What the strip under the notes shows.
 @derive(Copy, Eq)
-pub enum RollLane { Velocity, Chance, Range, Bend, Modulation }
+pub enum RollLane { Velocity, Chance, Range, Bend, Modulation, Pressure }
 
 /// The strips to choose from, with the short name beside them.
-pub const ROLL_LANES: [(str, str, RollLane); 5] = [("Velocity", "Velocity", .Velocity), ("Chance", "Chance", .Chance), ("Velocity range", "Range", .Range), ("Pitch bend", "Bend", .Bend), ("Modulation", "Mod.", .Modulation)]
+pub const ROLL_LANES: [(str, str, RollLane); 6] = [("Velocity", "Velocity", .Velocity), ("Chance", "Chance", .Chance), ("Velocity range", "Range", .Range), ("Pitch bend", "Bend", .Bend), ("Modulation", "Mod.", .Modulation), ("Pressure", "Press.", .Pressure)]
 
 /// The curve of a new note editor in the element `home`.
 pub fn new_curve(home: ui.Id) -> AutoLane {
@@ -26,16 +26,18 @@ pub fn new_curve(home: ui.Id) -> AutoLane {
 /// Height of the strip under the notes.
 pub fn Roll.lane_h(r: Roll) -> f64 { if r.on_curve() { CURVE_H } else { VELOCITY_H } }
 
-pub fn Roll.on_curve(r: Roll) -> bool { r.lane is .Bend | .Modulation }
+pub fn Roll.on_curve(r: Roll) -> bool { r.lane is .Bend | .Modulation | .Pressure }
 
-priv fn Roll.turns(r: Roll) -> [session.Point] { if r.lane is .Bend { r.wheels.bend.view_of() } else { r.wheels.modulation.view_of() } }
+priv fn Roll.turns(r: Roll) -> [session.Point] {
+    match r.lane { .Bend => r.wheels.bend.view_of(), .Pressure => r.wheels.pressure.view_of(), _ => r.wheels.modulation.view_of() }
+}
 
 /// Chooses what the strip shows.
 pub fn Roll.show_lane(mut r: Roll, lane: RollLane) {
     if r.lane == lane { return }
     r.lane = lane
     r.curve.knob = if lane is .Bend { .Bend } else { .Modulation }
-    r.curve.name = if lane is .Bend { "Pitch bend" } else { "Modulation" }
+    r.curve.name = match lane { .Bend => "Pitch bend", .Pressure => "Pressure", _ => "Modulation" }
     let _ = r.curve.show([])
     r.curve.notice = ""
     r.fit_curve()
@@ -88,7 +90,7 @@ pub fn on_curve(mut r: Roll, move msg: LaneMsg, move cmds: ui.Cmds<Msg>) -> (ui.
     let made = r.curve.take() ?? return (out, .None)
     let xs = put_back(r.turns(), made, r.from - r.origin, r.to - r.origin, r.origin)
     let w = r.wheels.clone()
-    if r.lane is .Bend { w.bend = xs } else { w.modulation = xs }
+    match r.lane { .Bend => w.bend = xs, .Pressure => w.pressure = xs, _ => w.modulation = xs }
     (out, .Some(w))
 }
 
@@ -247,8 +249,9 @@ pub fn Model.on_note_lane(mut m: Model, move msg: LaneMsg, move cmds: ui.Cmds<Ms
     m.autos.kept = std.mem.replace(mut n.roll.curve.kept, .None)
     // A value typed for the notes ends with the press.
     if n.roll.take() is .Some(xs) { let _ = m.song.set_clip_notes(n.clip, xs) }
+    if wheels.is_some() { m.join_step() }
     if wheels is .Some(w) && !m.song.set_clip_wheels(n.clip, w) {
-        n.roll.notice = "A project holds up to ${session.MAX_TURNS} points of bends and modulation."
+        n.roll.notice = "A project holds up to ${session.MAX_TURNS} points of bends, modulation and pressure."
         // Shows the stored curve again.
         n.seen = 0
     }

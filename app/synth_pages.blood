@@ -1,0 +1,80 @@
+/// Which settings of the synths come first on the panel, and the words for their choices.
+namespace app;
+
+/// The ten that matter most, for panels that show the settings page by page. The others follow in their saved order.
+priv const SYNTH_FIRST: [u32; 10] = [
+    catalog.SYNTH_WAVE_1, catalog.SYNTH_WAVE_2, catalog.SYNTH_DETUNE, catalog.SYNTH_UNISON, catalog.SYNTH_CUTOFF
+    catalog.SYNTH_RESONANCE, catalog.SYNTH_FILTER_AMOUNT, catalog.SYNTH_ATTACK, catalog.SYNTH_RELEASE, catalog.SYNTH_LEVEL
+]
+priv const FM_FIRST: [u32; 10] = [
+    catalog.FM_ROUTE, catalog.FM_FEEDBACK, catalog.FM_OP, catalog.FM_OP + 6, catalog.FM_OP + 7
+    catalog.FM_UNISON, catalog.FM_FILTER, catalog.FM_CUTOFF, catalog.FM_RELEASE, catalog.FM_LEVEL
+]
+priv const WT_FIRST: [u32; 10] = [
+    catalog.WT_TABLE_A, catalog.WT_POSITION_A, catalog.WT_TABLE_B, catalog.WT_MIX, catalog.WT_UNISON
+    catalog.WT_DETUNE, catalog.WT_CUTOFF, catalog.WT_ATTACK, catalog.WT_RELEASE, catalog.WT_LEVEL
+]
+
+/// The settings of an instrument in the order of its pages.
+priv fn paged_settings(kind: u32) -> Vec<u32> {
+    let first: Vec<u32> = if kind == catalog.SYNTH { SYNTH_FIRST.to_vec() } else if kind == catalog.FM { FM_FIRST.to_vec() }
+        else if kind == catalog.WAVETABLE { WT_FIRST.to_vec() } else { [] }
+    let all = first.clone()
+    for i in 0..catalog.param_count(kind) { if !first.contains(i) { all.push(i) } }
+    all
+}
+
+/// The titles of the five columns of the Synth, on the page for its sound and that for its movement.
+priv fn synth_titles(page: u32) -> [str; 5] {
+    if page == 0 { ["Oscillators", "Filter", "Filter envelope", "Amplitude", "Voices and output"] }
+    else { ["Pitch envelope", "LFO 1", "LFO 2", "Width, sub and pan", ""] }
+}
+
+/// The settings below them, row by row. 99 is an empty cell, and the filter is drawn in the one at 21.
+priv fn synth_page(page: u32) -> [u32; 30] {
+    if page == 0 {
+        [0, 6, 9, 13, 23, 1, 7, 10, 14, 24, 2, 8, 11, 15, 26, 3, 28, 12, 16, 20, 4, 99, 99, 46, 21, 5, 99, 99, 99, 22]
+    } else {
+        [30, 17, 39, 25, 99, 31, 35, 40, 27, 99, 32, 18, 41, 29, 99, 33, 19, 42, 38, 99, 34, 36, 43, 45, 99, 99, 37, 44, 99, 99]
+    }
+}
+
+priv fn is_sync(kind: u32, index: u32) -> bool {
+    if kind == catalog.SYNTH { return index == catalog.SYNTH_LFO_SYNC || index == catalog.SYNTH_LFO_2_SYNC }
+    if kind == catalog.FM { return index == catalog.FM_LFO_SYNC || index == catalog.FM_LFO_2_SYNC }
+    kind == catalog.WAVETABLE && (index == catalog.WT_SYNC || index == catalog.WT_SYNC_2 || index == catalog.WT_SYNC_3)
+}
+
+/// The words for a choice of a synth, or none for one that shows its number.
+priv fn synth_choices(kind: u32, index: u32) -> Vec<str> {
+    if is_sync(kind, index) { return ["Free", "1/8 beat", "1/4 beat", "1/2 beat", "1 beat", "2 beats", "4 beats", "8 beats"] }
+    if (kind == catalog.SYNTH && index == catalog.SYNTH_FILTER) || (kind == catalog.WAVETABLE && index == catalog.WT_FILTER) {
+        return ["Low pass", "Band pass", "High pass", "Notch"]
+    }
+    if kind == catalog.FM && index == catalog.FM_FILTER { return ["Off", "Low pass", "Band pass", "High pass", "Notch"] }
+    if kind == catalog.FM && index == catalog.FM_ROUTE { return ["Two pairs", "Three mods", "Stack", "Additive"] }
+    if kind == catalog.SYNTH && index <= catalog.SYNTH_WAVE_2 { return ["Saw", "Pulse", "Triangle", "Sine"] }
+    []
+}
+
+/// Whether a setting of a synth changes nothing because another one is at rest.
+priv fn synth_idle(kind: u32, index: u32, p: [f64]) -> bool {
+    if kind == catalog.SYNTH { return p[catalog.SYNTH_UNISON.to_u64()] == 1.0 && (index == catalog.SYNTH_SPREAD || index == catalog.SYNTH_STEREO) }
+    if kind == catalog.FM {
+        return p[catalog.FM_UNISON.to_u64()] == 1.0 && (index == catalog.FM_SPREAD || index == catalog.FM_STEREO)
+            || p[catalog.FM_FILTER.to_u64()] == 0.0 && index > catalog.FM_FILTER && index <= catalog.FM_RESONANCE
+    }
+    false
+}
+
+/// How far the filter in the drawing is down, `delta` of the drawing's width above the cutoff.
+priv fn filter_fall(x: session.Device, delta: f64) -> f64 {
+    let slope = 1.5 * (1.0 + x.params[catalog.SYNTH_STEEP.to_u64()])
+    let way = match x.params[catalog.SYNTH_FILTER.to_u64()].to_u32() {
+        0 => delta
+        1 => delta.abs() / 2.0
+        2 => -delta
+        _ => 0.12 - delta.abs() * 1.5
+    }
+    std.f64.clamp(way * slope, 0.0, 0.64)
+}

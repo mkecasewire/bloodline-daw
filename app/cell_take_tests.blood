@@ -1,0 +1,133 @@
+/// Recording into cells: where recordings and notes go, and what one undo takes back.
+namespace app
+
+// The launcher with a synth track that is armed for notes, and a drum loop beside it.
+priv fn armed_grid() -> Rig {
+    let r = stage()
+    let synth = track_id(r, 0)
+    assert r.m.song.set_instrument(synth, catalog.SYNTH).is_some()
+    r.m.arm_keys(synth)
+    r.m.launch.length = 0
+    r.redraw()
+    r
+}
+
+priv fn cell_asks(mut r: Rig) -> Vec<f64> { [x.1 for x in std.mem.replace(mut r.m.effects, []) if x.0 == CELL_TAKE] }
+
+// Plays a key from one second of the recording to another.
+priv fn play_key(mut r: Rig, from: f64, to: f64, pitch: u32) {
+    assert r.m.take_note(from, pitch, 0.5, true) && r.m.take_note(to, pitch, 0.0, false)
+    r.redraw()
+}
+
+test "a round button records notes into an empty cell, which goes on as a loop, and one undo takes it back" {
+    let r = armed_grid()
+    let before = r.m.song.project().to_owned()
+    assert cell_asks(mut r) == []
+    let (x, y) = go(0.0, 0.0)
+    r.click(0, x, y)
+    assert cell_asks(mut r) == [0.0] && r.m.cell_mark(row_id(r, 0), track_id(r, 0), true) is .Waiting
+    // At rest the song starts at 0 with a bar of count-in; a bar of 4 beats at 120 lasts 2 seconds.
+    let w = r.m.cell_request()
+    let bar = 240.0 / r.m.bpm().start()
+    assert w[0] == 1.0 && w[2] == 4.0 && (w[3] - bar).abs() < 0.000001 && w[4] == 0.0 && w[5] == 2.0 && w[7] == track_id(r, 0).to_f64() && w[8] == 0.0
+    assert r.m.cell_began(false) && !r.m.cell_began(false)
+    r.m.transport(0.1, true)
+    let beat = bar / 4.0
+    // A little early for the first beat, one on the third, and one that is held over the end.
+    play_key(mut r, -0.05, beat * 0.5, 60)
+    play_key(mut r, beat * 2.0, beat * 3.0, 62)
+    assert r.m.take_note(beat * 3.0, 64, 1.0, true)
+    r.click(0, x, y)
+    assert cell_asks(mut r) == [1.0]
+    let made = r.m.cell_loop([], bar)
+    assert made == [r.m.clip_at(.Some(Place { row: row_id(r, 0), track: track_id(r, 0) })) ?? 0]
+    // What comes after the button but before the bar.
+    play_key(mut r, beat * 3.5, beat * 3.75, 65)
+    assert r.m.cell_done() && !r.m.cell_taking() && !r.m.cell_done()
+    let .Some(xs) = r.m.song.clip_notes(made[0]) else { assert false; return }
+    assert [n.pitch for n in xs] == [60, 62, 64, 65] && (xs[1].start - 2.0).abs() < 0.0001 && (xs[3].start - 3.5).abs() < 0.0001
+    assert xs[2].length > 0.99 && xs[2].length <= 1.0 && xs[0].start == 0.0
+    r.key(CTRL, 122.0)
+    assert r.m.song.project() == before
+}
+
+test "notes are added to a cell in each round, heard before they are stored, and undo takes them back" {
+    let r = armed_grid()
+    let at = Place { row: row_id(r, 0), track: track_id(r, 0) }
+    let id = r.m.song.set_cell_notes(at.row, at.track, "Riff", 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 40, velocity: 1.0 }]) ?? 0
+    r.m.transport(1.0, true)
+    let _ = cell_asks(mut r)
+    r.m.record_cell(0)
+    let w = r.m.cell_request()
+    assert w[0] == 0.0 && w[8] == id.to_f64() && w[9] == 0.0
+    // It plays already, half way through.
+    assert r.m.set_playing([at.track.to_f64(), id.to_f64(), 0.5, 0.0, 0.0, 0.0]) && r.m.cell_request()[9] == 1.0
+    assert r.m.cell_began(true)
+    let beat = 60.0 / r.m.bpm().start()
+    let stored = r.m.song.project().to_owned()
+    // Beat 3 of the third round: 2 beats to its first end, two rounds, and 3 more.
+    play_key(mut r, beat * 13.0, beat * 13.5, 50)
+    assert r.m.song.project() == stored
+    let .Some((clip, xs)) = r.m.added_notes() else { assert false; return }
+    assert clip == id && xs.len() == 2 && (xs[1].start - 3.0).abs() < 0.0001 && (xs[1].length - 0.5).abs() < 0.0001
+    r.m.record_cell(0)
+    assert cell_asks(mut r) == [0.0, 1.0] && r.m.cell_done()
+    assert r.m.song.clip_notes(id) is .Some(all) && all.len() == 2
+    r.key(CTRL, 122.0)
+    assert r.m.song.clip_notes(id) is .Some(all) && all.len() == 1
+    // Undo while notes are being added.
+    r.m.record_cell(0)
+    assert r.m.cell_began(true)
+    play_key(mut r, 0.0, 0.2, 52)
+    let _ = cell_asks(mut r)
+    r.key(CTRL, 122.0)
+    assert cell_asks(mut r) == [2.0] && r.m.cell_done() && r.m.song.clip_notes(id) is .Some(all) && all.len() == 1
+}
+
+test "recordings of two tracks go into one row, sound never replaces a cell, and a fixed length is told" {
+    let r = stage()
+    let sample = r.m.song.samples()[0].id
+    let (a, b) = (track_id(r, 0), track_id(r, 1))
+    assert r.m.song.set_cell_sample(row_id(r, 0), b, sample).is_some()
+    r.m.arm(a)
+    r.m.arm(b)
+    r.m.input_state(INPUT_OPEN, 2)
+    r.m.launcher_act(.Length { bars: 2 })
+    r.m.transport(1.0, true)
+    let before = r.m.song.project().to_owned()
+    r.m.record_cell(0)
+    let w = r.m.cell_request()
+    assert w[6] == 2.0 && w[4] == w[3] * 2.0
+    assert r.m.cell_mark(row_id(r, 0), a, true) is .Waiting && r.m.cell_mark(row_id(r, 0), b, false) is .None && r.m.cell_mark(row_id(r, 1), b, true) is .Waiting
+    assert r.m.cell_began(false)
+    // Meanwhile something else took the place of the second.
+    assert r.m.song.set_cell_stop(row_id(r, 1), b)
+    let rows = r.m.song.project().rows.len()
+    let made = r.m.cell_loop([sample, sample], 0.5)
+    assert made.len() == 2 && r.m.song.project().rows.len() == rows + 1 && r.m.cell_done()
+    assert r.m.song.cell(row_id(r, 0), a) is .Some(c) && c.clip is .Some(x) && x.id == made[0] && x.dur == 0.5
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    assert r.m.song.project() == before
+}
+
+test "while a cell is recorded, what would disturb it has to wait, and a wrong call changes nothing" {
+    let r = armed_grid()
+    r.m.record_cell(0)
+    r.m.launcher_act(.Record)
+    assert cell_asks(mut r) == [0.0, 2.0]
+    r.redraw()
+    for msg in [Msg.ToggleLoop, Msg.DeleteTrack { id: track_id(r, 0) }, Msg.NewProject] {
+        r.m.notice = ""
+        command(mut r.m, msg.clone())
+        assert r.m.notice.starts_with("Stop recording before you")
+    }
+    assert r.m.cell_loop([], 1.0) == [] && r.m.cell_began(false)
+    assert r.m.cell_loop([1], 1.0) == [] && r.m.cell_loop([], std.f64.NAN) == [] && r.m.cell_loop([], 0.0) == []
+    assert r.m.cell_done() && r.m.song.project().cells.is_empty()
+    // Nothing is armed.
+    r.m.drop_keys()
+    r.m.record_cell(0)
+    assert !r.m.cell_taking() && r.m.notice.starts_with("Arm a track") && r.m.rec.open
+}

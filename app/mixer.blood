@@ -89,7 +89,7 @@ priv fn Model.fader_h(m: Model) -> f64 {
 }
 
 // How many strips show at a time, and how wide they are. Whole strips only, so that none is cut off.
-priv fn Model.strips(m: Model) -> (u64, f64) {
+fn Model.strips(m: Model) -> (u64, f64) {
     let room = std.f64.max(STRIP_MIN_W, m.w - MAIN_W)
     let count = std.num.min(m.song.project().tracks.len(), std.f64.floor(room / STRIP_MIN_W).to_u64())
     (count, std.f64.min(STRIP_MAX_W, std.f64.floor(room / std.num.max(1, count).to_f64())))
@@ -530,7 +530,7 @@ pub fn send_menu(mut v: ui.View<Msg>, m: Model, track: u32, to: u32) {
     let w: f64 = 150.0
     let x = m.strip_x(row_of(m, track)) + 5.0
     let y = TITLE_END + ROUTE_H + EFFECTS_H + SEND_H * row + 18.0
-    panel(mut v, m, x, y, w, (if m.control_of(knob) is .Some(of) { 5.0 + motion_lines(m, of) } else { 4.0 }) * ITEM_H) { mut v =>
+    panel(mut v, m, x, y, w, (if m.control_of(knob) is .Some(of) { 5.0 + motion_lines(m, of) + macro_lines(m, of) } else { 4.0 }) * ITEM_H) { mut v =>
         item(mut v, "type", "Type its level", w, false, Msg.Edit { what: .Level { knob } })
         let before = m.song.track(track) is .Some(t) && t.sends.view_of().any({ x => x.to == to && x.before })
         item(mut v, "before", "Before the fader", w, before, Msg.Routes { msg: .Before { track, to, on: !before } })
@@ -539,6 +539,7 @@ pub fn send_menu(mut v: ui.View<Msg>, m: Model, track: u32, to: u32) {
         if m.control_of(knob) is .Some(of) {
             item(mut v, "lane", "Show automation", w, false, Msg.ShowLane { of })
             motion_items(mut v, m, of, x + w / 2.0, y, w)
+            macro_items(mut v, m, of, x + w / 2.0, y, w)
         }
     }
 }

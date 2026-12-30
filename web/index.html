@@ -8,6 +8,8 @@
 <link rel="stylesheet" href="style.css">
 <style>#error { max-height: 55vh; overflow-y: auto }</style>
 <link rel="stylesheet" href="help.css">
+<!-- The largest file. Without this the browser asks for it only after all scripts. -->
+<link rel="preload" href="app.wasm" as="fetch" crossorigin>
 <script type="module" src="main.js"></script>
 </head>
 <body>

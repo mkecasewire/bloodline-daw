@@ -11,14 +11,15 @@ import { serve } from '../tools/serve.mjs'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const here = join(root, 'e2e')
 
-/** Serves web/, the built .wasm files and page/ as one site, so a change in web/ needs no build. Returns its address. */
+/** Serves dist/, web/ and page/ as one site, so a change in web/ needs no build. Returns its address. */
 async function site() {
   const folder = join(here, 'out/site')
   rmSync(folder, { recursive: true, force: true })
+  // The build puts the guide into index.html, so only that file is not taken from web/.
+  cpSync(join(root, 'dist'), folder, { recursive: true })
   // Without the unit tests, which `node --test` would find there.
-  cpSync(join(root, 'web'), folder, { recursive: true, filter: (path) => !path.endsWith('.test.mjs') })
+  cpSync(join(root, 'web'), folder, { recursive: true, filter: (path) => !/\.test\.mjs$|[\\/]index\.html$/.test(path) })
   cpSync(join(here, 'page'), folder, { recursive: true })
-  for (const file of readdirSync(join(root, 'dist'))) if (file.endsWith('.wasm')) cpSync(join(root, 'dist', file), join(folder, file))
   const server = serve(folder).listen(0, '127.0.0.1')
   await once(server, 'listening')
   return `http://localhost:${server.address().port}`
@@ -65,7 +66,8 @@ if (!existsSync(join(root, 'dist/engine.wasm'))) {
 const files = ['web', 'tools'].flatMap((folder) =>
   readdirSync(join(root, folder)).filter((file) => file.endsWith('.test.mjs')).map((file) => join(folder, file)),
 )
-const units = spawnSync(process.execPath, ['--test', ...files], { cwd: root, stdio: 'inherit' })
+// CI has run them already.
+const units = process.env.CI ? { status: 0 } : spawnSync(process.execPath, ['--test', ...files], { cwd: root, stdio: 'inherit' })
 
 const sound = await silentOutput()
 const env = { ...process.env, SITE: await site(), ...(sound && { PULSE_SERVER: sound.server }) }

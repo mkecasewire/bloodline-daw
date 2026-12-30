@@ -37,7 +37,7 @@ test "a cell gets something to follow it, with a sign in the grid, in steps that
 test "a row gets a tempo that is typed, and one that no cell can play is refused" {
     let r = performer()
     cell_menu(mut r, 1.0, 0.0)
-    r.click_on(0, "Row: next and tempo…")
+    r.click_on(0, "Next and tempo…")
     r.click_on(0, "Tempo of the row")
     assert r.m.edit is .Some(_)
     r.m.type_row_tempo(row_id(r, 1), "90,5 bpm")

@@ -28,6 +28,8 @@ pub struct Strip {
     pub volume: Vec<Point> = []
     pub position: Vec<Point> = []
     pub send_moves: Vec<Vec<Point>> = []
+    /// The macros of its racks, outer racks first.
+    pub macros: Vec<RackMacro> = []
     /// How many seconds later than the others it is heard, or earlier below 0.
     pub delay: f64 = 0.0
     /// The automation that switches the whole track on, 1, and off, 0. Empty if it stays as `mute` says.
@@ -61,6 +63,8 @@ pub struct Param {
     pub low: f64 = 0.0
     pub high: f64 = 0.0
     pub moves: Vec<Point> = []
+    /// The macro of a rack that moves it.
+    pub by: Option<Turned> = .None
 }
 
 /// One chain of a rack. `key` is the one that plays a pad of a drum rack.
@@ -109,6 +113,7 @@ pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
     }
     r.strips += 1
     let list = r.doc.find(node, "DeviceChain/DeviceChain/Devices")
+    r.knobs.clear()
     r.follow_macros(list, 0)
     let zones: Vec<Zone> = []
     r.zones(list, EVERY_KEY, mut zones)
@@ -120,7 +125,7 @@ pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
         mute: r.doc.text(mixer, "Speaker/Manual") == "false", switches: r.switches(r.doc.child(mixer, "Speaker")), solo: r.doc.on(mixer, "SoloSink")
         devices: r.device_list(list, 0)
         volume: r.moves(r.doc.child(mixer, "Volume"), 0.0, 2.0), position: r.moves(r.doc.child(mixer, "Pan"), -1.0, 1.0)
-        send_moves, delay: r.track_delay(r.doc.child(node, "TrackDelay"))
+        send_moves, delay: r.track_delay(r.doc.child(node, "TrackDelay")), macros: r.knobs.clone()
     }
 }
 
@@ -248,7 +253,7 @@ pub fn Reader.params(mut r: Reader, node: u32, before: str, mut found: Vec<Param
             if name != "On" && setting(r.doc.text(c, "Manual")) is .Some(value) {
                 let range = r.doc.child(c, "MidiControllerRange")
                 let moves = r.course(c)
-                found.push(Param { name, value, low: r.doc.num(range, "Min") ?? 0.0, high: r.doc.num(range, "Max") ?? 0.0, moves })
+                found.push(Param { name, value, low: r.doc.num(range, "Min") ?? 0.0, high: r.doc.num(range, "Max") ?? 0.0, moves, by: r.turned.get_cloned(c) })
             }
         } else if std.text.split(name, ".").len() < 8 {
             let inner = "$name."

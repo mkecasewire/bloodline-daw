@@ -9,15 +9,15 @@ priv const STOP_ALL: u32 = 4
 priv const BACK_ALL: u32 = 5
 priv const CANCEL: u32 = 6
 
-/// A looping cell in frames: `[track index, row, id, sample, offset, duration, gain, fades, once, speed, in beats]`.
-priv fn cell(track: f64, row: f64, id: f64, sample: f64, frames: f64) -> [f64; 12] {
-    [track, row, id, sample, 0.0, frames, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+/// A looping cell in frames: `[track index, row, id, sample, offset, duration, gain, fades, once, speed, in beats, beginning]`.
+priv fn cell(track: f64, row: f64, id: f64, sample: f64, frames: f64) -> [f64; 13] {
+    [track, row, id, sample, 0.0, frames, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
 }
 
-priv fn with_cells(words: Vec<f64>, cells: [[f64; 12]]) -> Vec<f64> {
+priv fn with_cells(words: Vec<f64>, cells: [[f64; 13]]) -> Vec<f64> {
     let out = words.clone()
     out[19] = cells.len().to_f64()
-    for c in cells { for k in 0..12u64 { out.push(if k == 4 || (k == 5 && c[11] == 0.0) || k == 7 || k == 8 { c[k] / RATE } else { c[k] }) } }
+    for c in cells { for k in 0..13u64 { out.push(if k == 4 || (k == 5 && c[11] == 0.0) || k == 7 || k == 8 || k == 12 { c[k] / RATE } else { c[k] }) } }
     out
 }
 
@@ -188,7 +188,7 @@ test "seeks and stops return to the song, and a loop leaves the cells running" {
     assert !e.is_playing() && state(e, 0) == [0.0; 5]
 }
 
-test "an edit leaves a live cell alone, a new window starts it again and a deleted cell gives way to the song" {
+test "an edit leaves a live cell alone, a new window waits for its next round and a deleted cell gives way to the song" {
     let e = stage_engine(stage())
     assert e.play(0.0)
     let _ = send(mut e, 1, ROW, 10, 0)
@@ -197,23 +197,23 @@ test "an edit leaves a live cell alone, a new window starts it again and a delet
     // Quieter, and on another place in the list.
     let words = stage()
     words[13] = 2.0
-    let cells = words.len() - 36
+    let cells = words.len() - 39
     words[cells + 6] = 0.5
     let swapped = words.slice(0, cells)
-    for k in [12u64, 0, 24] { for i in 0..12u64 { swapped.push(words[cells + k + i]) } }
+    for k in [13u64, 0, 26] { for i in 0..13u64 { swapped.push(words[cells + k + i]) } }
     assert e.set_plan(swapped) == PLAN_OK
     let (l, _) = render(mut e, 500, 128)
     assert largest_step(l) < 0.02 && all_near(l[24..], -0.5)
     assert state(e, 0) == [20.0, 0.25, 2.0, 20.0, 4.0]
-    // Half as long: from the beginning.
+    // Half as long: from the next round on.
     words[13] = 3.0
     words[cells + 5] = 3000.0 / RATE
     assert e.set_plan(words) == PLAN_OK
     let _ = render(mut e, 300, 128)
-    assert state(e, 0) == [20.0, 0.1, 2.0, 20.0, 4.0] && near(state(e, 1)[1].to_f32(), 0.45)
+    assert state(e, 0) == [20.0, 0.3, 2.0, 20.0, 4.0] && near(state(e, 1)[1].to_f32(), 0.45)
     // Without the cell of track 1, also no longer waiting. Its song fades in.
     let gone = words.slice(0, cells)
-    for x in words[cells + 12..] { gone.push(x) }
+    for x in words[cells + 13..] { gone.push(x) }
     gone[13] = 4.0
     gone[19] = 2.0
     assert e.set_plan(gone) == PLAN_OK
@@ -284,10 +284,10 @@ test "launches that cannot happen change nothing" {
 
 test "bad cells are refused and the old plan stays" {
     let e = stage_engine(stage())
-    let at = stage().len() - 36
+    let at = stage().len() - 39
     for (k, value) in [
         (0u64, 2.0f64), (0, 0.5), (1, 0.0), (1, 1.0), (2, 1.0), (2, 21.0), (3, -1.0), (4, std.f64.NAN), (5, 0.001)
-        (5, 1.0e9), (6, 101.0), (7, -1.0), (9, 3.0), (25, 10.0)
+        (5, 1.0e9), (6, 101.0), (7, -1.0), (9, 3.0), (12, -1.0), (27, 10.0)
     ] {
         let words = stage()
         words[at + k] = value
@@ -343,7 +343,7 @@ priv fn with_note_cells(words: Vec<f64>, cells: [([f64; 5], Vec<[f64; 3]>)]) -> 
     let out = words.slice(0, at)
     for (_, xs) in cells { for n in xs { out.append_copy([n[0], n[1], n[2], 0.8]) } }
     for x in words[at..] { out.push(x) }
-    for (c, xs) in cells { out.append_copy([c[0], c[1], c[2], 0.0, xs.len().to_f64(), c[3], 1.0, 0.0, 0.0, c[4], 1.0, 1.0]) }
+    for (c, xs) in cells { out.append_copy([c[0], c[1], c[2], 0.0, xs.len().to_f64(), c[3], 1.0, 0.0, 0.0, c[4], 1.0, 1.0, 0.0]) }
     out[19] += cells.len().to_f64()
     out
 }
@@ -432,14 +432,14 @@ test "a cell of notes sounds as the same notes repeated in the song, for every b
     }
 }
 
-test "an edit or another tempo leaves a cell of notes running, and another length starts it again" {
+test "an edit or another tempo leaves a cell of notes running, and another length holds from its next round" {
     let e = open()
     let words = noted()
     assert e.set_plan(words) == PLAN_OK
     let _ = send(mut e, 1, GO, 20, 0)
     let _ = render(mut e, 2000, 128)
     // Its held note becomes a beat shorter, and one is added under the playhead, which waits for the next cycle.
-    let at = words.len() - 3 * 12 - 3 * 4
+    let at = words.len() - 3 * 13 - 3 * 4
     let other = words.clone()
     other[13] = 2.0
     other[at + 1] = 1.0
@@ -462,17 +462,106 @@ test "an edit or another tempo leaves a cell of notes running, and another lengt
     let _ = render(mut e, 2, 128)
     assert held(e) == [72] && state(e, 0)[1] == 1.0 / 4000.0
     other[13] = 5.0
-    other[words.len() - 36 + 5] = 4.0
+    other[words.len() - 39 + 5] = 4.0
     assert e.set_plan(other) == PLAN_OK
     let _ = render(mut e, 100, 128)
+    assert held(e) == [72] && state(e, 0)[1] == 101.0 / 4000.0
+    let _ = render(mut e, 3999, 128)
     assert held(e) == [72] && state(e, 0)[1] == 100.0 / 8000.0
+}
+
+test "loops from the middle of a recording sound as a clip that is cut the same way and repeated" {
+    for bars in [1u64, 3, 4] { for block in [128u64, 1000] {
+        let long = bars * 16000
+        let e = open()
+        add_steps(mut e, 3, 100000)
+        let c = cell(0.0, 10.0, 20.0, 3.0, long.to_f64())
+        c[4] = 20000.0
+        c[12] = 20000.0
+        assert e.set_plan(with_cells(plan([1.0], []), [c])) == PLAN_OK
+        let _ = send(mut e, 1, GO, 20, 0)
+        let (looped, _) = render(mut e, 3 * long, block)
+        let other = open()
+        add_steps(mut other, 3, 100000)
+        assert other.set_plan(plan([1.0], [clip(0.0, 3.0, (i * long).to_f64(), 20000.0, long.to_f64()) for i in 0..3u64])) == PLAN_OK && other.play(0.0)
+        let (placed, _) = render(mut other, 3 * long, block)
+        assert near(looped[5000], 25001.0 / 1024.0) && looped == placed
+    } }
+}
+
+/// Track 1 plays cell 20: `frames` of sample 3 from `from` on.
+priv fn windowed(from: f64, frames: f64, material: f64) -> Vec<f64> {
+    let c = cell(0.0, 10.0, 20.0, 3.0, frames)
+    c[4] = from
+    c[12] = from
+    let words = with_cells(plan([1.0], []), [c])
+    words[13] = material
+    words
+}
+
+test "a new window of a recording holds from the next round, also after several changes in one" {
+    let first: Option<Vec<f32>> = .None
+    for block in [7u64, 128, 4096] {
+        let e = open()
+        add_steps(mut e, 3, 30000)
+        assert e.set_plan(windowed(1000.0, 6000.0, 1.0)) == PLAN_OK
+        let _ = send(mut e, 1, GO, 20, 0)
+        let (all, _) = render(mut e, 7000, block)
+        assert e.set_plan(windowed(9000.0, 6000.0, 2.0)) == PLAN_OK
+        let (l, _) = render(mut e, 2000, block)
+        all.append_copy(l)
+        // Neither an edit in between nor another change ends the round.
+        assert e.set_plan(windowed(9000.0, 6000.0, 3.0)) == PLAN_OK && e.set_plan(windowed(20000.0, 3000.0, 4.0)) == PLAN_OK
+        let (l, _) = render(mut e, 10000, block)
+        all.append_copy(l)
+        for (at, want) in [(6500u64, 1501.0f32), (8000, 3001.0), (11900, 6901.0), (12100, 20101.0), (14900, 22901.0), (15100, 20101.0)] {
+            assert near(all[at], want / 1024.0)
+        }
+        assert state(e, 0)[1] == 1000.0 / 3000.0
+        if first is .Some(want) { assert all == want } else { first = .Some(move all) }
+    }
+}
+
+test "a new window of notes holds from the next round, also when the tempo changes before that" {
+    for faster in [false, true] {
+        let e = open()
+        let words = noted()
+        assert e.set_plan(words) == PLAN_OK
+        let _ = send(mut e, 1, GO, 21, 0)
+        let _ = render(mut e, 1000, 128)
+        assert held(e) == [64]
+        // Three beats become one, with the note at its end.
+        let other = words.clone()
+        let notes_at = words.len() - 3 * 13 - 3 * 4
+        other[13] = 2.0
+        other[notes_at + 4] = 0.5
+        other[notes_at + 5] = 1.0
+        other[words.len() - 26 + 5] = 1.0
+        other[words.len() - 26 + 12] = 1.5
+        assert e.set_plan(other) == PLAN_OK
+        let _ = render(mut e, 500, 128)
+        assert held(e) == [64]
+        let _ = render(mut e, 1000, 128)
+        assert held(e).is_empty() && state(e, 0)[1] == 2500.0 / 12000.0
+        other[13] = 3.0
+        if faster { other[1] = 240.0 }
+        assert e.set_plan(other) == PLAN_OK
+        // Half a beat into the next round.
+        let beat: u64 = if faster { 2000 } else { 4000 }
+        let _ = render(mut e, (if faster { 4750 } else { 9500 }) + beat / 2 - 1, 128)
+        assert held(e).is_empty()
+        let _ = render(mut e, 2, 128)
+        assert held(e) == [64]
+        let _ = render(mut e, beat, 128)
+        assert held(e) == [64] && state(e, 0)[0] == 21.0
+    }
 }
 
 test "bad notes in cells are refused, the most are accepted, and they switch without allocating" {
     let e = open()
     let words = noted()
     assert e.set_plan(words) == PLAN_OK
-    let cells = words.len() - 36
+    let cells = words.len() - 39
     for (k, value, want) in [
         (cells + 4, 0.0f64, PLAN_LENGTH), (cells + 4, 0.5, PLAN_CELL), (cells + 4, 1.0e9, PLAN_CELL), (cells + 4, std.f64.NAN, PLAN_CELL)
         (cells + 5, 0.01, PLAN_CELL), (cells - 12, -1.0, PLAN_CELL), (cells - 11, std.f64.INFINITY, PLAN_CELL)
@@ -505,7 +594,7 @@ test "the sound of plugins takes over from a recording without starting the cell
     let _ = render(mut e, 1000, 128)
     let words = stage()
     words[13] = 2.0
-    words[words.len() - 33] = 7.0
+    words[words.len() - 36] = 7.0
     assert e.set_plan(words) == PLAN_OK
     let (l, _) = render(mut e, 500, 128)
     assert largest_step(l) < 0.02 && all_near(l[24..], -1.0) && state(e, 0)[1] == 0.25
@@ -578,7 +667,7 @@ test "impossible speeds and units of a cell are refused" {
     let e = stage_engine(stage())
     for (k, value) in [(9u64, 3.0f64), (10, 0.0), (10, 17.0), (10, std.f64.NAN), (11, 2.0), (11, -1.0)] {
         let bad = following(120.0, 3.0, 1.0, 2.0)
-        bad[bad.len() - 12 + k] = value
+        bad[bad.len() - 13 + k] = value
         assert e.set_plan(bad) == PLAN_CELL
     }
 }

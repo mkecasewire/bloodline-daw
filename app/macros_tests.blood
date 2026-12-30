@@ -1,0 +1,94 @@
+/// Drives macros with real events.
+namespace app;
+
+test "a slider is moved with a new macro, whose way is turned round and which is renamed and deleted" {
+    let r = effects_rig()
+    add_named(mut r, "Delay")
+    let track = r.m.song.project().tracks[0].id
+    let mix = r.m.setting_control(edited(r), catalog.DELAY_MIX.to_u32())
+    let volume = session.Control { track, target: 0, param: session.VOLUME }
+    r.click_on(RIGHT_BUTTON, "Mix")
+    r.press_button("Move with a macro…")
+    r.press_button("New macro")
+    assert r.m.menu is .Macro { .. } && r.m.song.mover(mix) == .Some(macro_control(track, 0))
+    r.press_button("Move Delay / Mix the other way")
+    assert r.m.menu is .Macro { .. }
+    let of = macro_control(track, 0)
+    r.key(0, 27.0)
+    r.click_on(RIGHT_BUTTON, "${r.m.song.project().tracks[0].name} volume")
+    r.press_button("Move with a macro…")
+    r.press_button("Macro 1")
+    r.key(0, 27.0)
+    // With the pointer, as one undo step.
+    let before = r.m.song.save()
+    let (x, y, w, h) = r.control("Macro 1")
+    r.drag(0, (x + w * 0.2, y + h - 4.0), (x + w - 1.0, y + h - 4.0))
+    let place = if r.m.song.macro_at(of) is .Some(k) { k.value } else { 0.0 }
+    assert place > 0.9 && (r.m.song.control_value(mix) ?? 50.0) < 10.0 && (r.m.song.control_value(volume) ?? 0.0) > 1.2
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    // What it moves says so and stays.
+    r.m.set_setting_text(edited(r), catalog.DELAY_MIX.to_u32(), "70")
+    assert r.m.song.save() == before && r.m.notice.contains("Macro 1")
+    r.click_on(RIGHT_BUTTON, "Macro 1")
+    r.press_button("Rename")
+    let typed = ui.TextField {}
+    typed.set("Wet")
+    if r.m.edit is .Some(e) { r.m.edit = .Some(Edit { what: e.what, field: move typed, focused: true }) } else { assert false }
+    r.redraw()
+    r.key(0, 13.0)
+    assert r.m.song.macro_at(of) is .Some(k) && k.name == "Wet"
+    r.press_button("What Wet moves")
+    r.press_button("Stop moving Delay / Mix")
+    assert r.m.song.mover(mix).is_none() && r.m.song.mover(volume).is_some()
+    r.press_button("Delete this macro")
+    assert r.m.song.macros(track).is_empty() && r.m.macros_h() == 0.0
+}
+
+test "a macro with a lane leads what it moves" {
+    let r = effects_rig()
+    let track = r.m.song.project().tracks[0].id
+    let volume = session.Control { track, target: 0, param: session.VOLUME }
+    let of = r.m.song.move_by(volume, .None, .None) ?? volume
+    assert r.m.song.set_lane_points(of, [session.Point { beat: 0.0, value: 1.0 }, session.Point { beat: 4.0, value: 0.0 }])
+    r.m.place(0.0, false)
+    let first = r.m.led(volume) ?? -1.0
+    r.m.place(session.beats_to_seconds(4.0, r.m.bpm()), false)
+    assert first > 1.2 && r.m.led(of) == .Some(0.0) && r.m.led(volume) == .Some(0.0)
+}
+
+test "a controller turns a macro in one undo step" {
+    let r = effects_rig()
+    let track = r.m.song.project().tracks[0].id
+    let volume = session.Control { track, target: 0, param: session.VOLUME }
+    let of = r.m.song.move_by(volume, .None, .None) ?? volume
+    assert can_assign_controller(of) && controller_key(of) == .Some("track.id.$track.macro.0")
+    let before = r.m.song.save()
+    assert r.m.control_gesture(0, 3, track, 0.0) && r.m.control_gesture(1, 3, track, 0.5) && r.m.control_gesture(1, 3, track, 0.0) && r.m.control_gesture(2, 3, track, 0.0)
+    assert r.m.song.control_value(volume) == .Some(0.0) && r.m.control_snapshot().contains("\nK\t$track\t0\t0.0\tMacro 1")
+    assert !r.m.control_gesture(0, 4, track, 0.0) && !r.m.control_gesture(0, 99, track, 0.0)
+    assert r.m.song.undo() && r.m.song.save() == before
+}
+
+test "a saved chain has its macros on Main" {
+    let r = effects_rig()
+    add_named(mut r, "Delay")
+    let track = r.m.song.project().tracks[0].id
+    let mix = r.m.setting_control(edited(r), catalog.DELAY_MIX.to_u32())
+    let of = r.m.song.move_by(mix, .None, .None) ?? mix
+    assert r.m.song.move_by(session.Control { track, target: 0, param: session.VOLUME }, .Some(0), .None).is_some()
+    assert r.m.song.set_way(mix, 1.0, 0.0) && r.m.song.set_macro(of, 0.25) && r.m.song.name_macro(of, "Wet")
+    press_on(mut r, "Chains", 0)
+    press_on(mut r, "Save chain…", 0)
+    r.key(0, 13.0)
+    press_on(mut r, "Effects of Main", 0)
+    let before = r.m.song.save()
+    press_on(mut r, "Chains", 0)
+    press_on(mut r, "My chain", 0)
+    let made = r.m.song.macros(0)
+    // The volume of the track is not part of the chain.
+    assert made.len() == 1 && made[0].name == "Wet" && made[0].moves.len() == 1 && made[0].moves[0].target == r.m.chain(0)[0].id
+    assert r.m.song.control_value(session.Control { track: 0, target: made[0].moves[0].target, param: mix.param }) == .Some(75.0)
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}

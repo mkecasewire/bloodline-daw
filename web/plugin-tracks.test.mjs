@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { Engine } from './engine.js'
 import { BEND, MODULATION } from './played-stream.js'
+import { CLOCK } from './plugin-clock.js'
 import { STATUS, createPluginTracks, movesIn, toBase64 } from './plugin-tracks.js'
 
 const RATE = 8000
@@ -103,7 +104,7 @@ function rig({ rows, cells = [], most, kept = memory(), playhead = { position: 0
   const log = { cells: new Map(), order: [], sounds: new Map(), status: new Map(), patches: [], dropped: [], reports: [], kept: [], live: [], told: [], buses: [], turns: [], lanes: [], writing: false }
   const stamp = (device) => states.get(device) ?? ''
   const app = {
-    list: () => rows.map((row) => ({ track: 1, level: row.track === 0 ? 1002 : 0, plugin: 'A', name: 'Gain', end: 2, ...row, stamp: stamp(row.device), sound: log.sounds.get(row.device)?.[0] ?? 0 })),
+    list: () => rows.map((row) => ({ track: 1, level: row.track === 0 ? 1002 : 0, bus: row.track === 0, key: 0, plugin: 'A', name: 'Gain', end: 2, ...row, stamp: stamp(row.device), sound: log.sounds.get(row.device)?.[0] ?? 0 })),
     input: (device) => {
       const place = rows.findIndex((row) => row.device === device)
       // The main track plays what the track plays, dry until its plugins have a sound.
@@ -113,6 +114,8 @@ function rig({ rows, cells = [], most, kept = memory(), playhead = { position: 0
       words[21] = rows[place].gain ?? 1
       return words
     },
+    keyInput: (device) => rows.find((row) => row.device === device).heard((id) => log.sounds.get(id)?.[0]),
+    listens: (device, has) => log.told.push([device, 'listens', has]),
     state: (device) => states.get(device) ?? '',
     keep: (device, text) => (states.set(device, text), log.kept.push(device), true),
     sound: (device, id, seconds) => (seconds ? log.sounds.set(device, [id, seconds]) : log.sounds.delete(device), true),
@@ -726,7 +729,7 @@ test('an instrument gets the wheels of its track and its cells, and those the so
   tracks.use(old, list)
   tracks.sync()
   await tracks.settled()
-  assert.match(log.reports.at(-1), /without its bends and modulation/)
+  assert.match(log.reports.at(-1), /without its bends, modulation and pressure/)
 })
 
 test('a plugin that is no longer in the project is closed, also when another song uses the number of its device', async () => {
@@ -887,7 +890,7 @@ test('an instrument that is played by hand has its plugins to itself, and its tr
   await tracks.settled()
   assert.equal(calls, 1)
   // Key 60 was down in the plugin when the hand took over.
-  assert.deepEqual(log.live, [{ track: 1, port: { chain: [1, 2] }, bpm: 120, beatsPerBar: 4, held: [60], wheels: undefined, lanes: [[], []] }, [1, 64, 1, true]])
+  assert.deepEqual(log.live, [{ track: 1, port: { chain: [1, 2] }, bpm: 120, beatsPerBar: 4, clock: undefined, held: [60], wheels: undefined, lanes: [[], []] }, [1, 64, 1, true]])
   assert.equal(heard(6), undefined)
   tracks.play(1, 64, 1, false)
   tracks.onEvent({ event: 'edit', plugin: 1, count: 1 })
@@ -987,4 +990,112 @@ test('an export waits until the plugins of what plays live have caught up', asyn
   close(heard(9)[5000], noise[5000] * 4)
   await new Promise((resolve) => setTimeout(resolve, 5))
   assert.deepEqual(log.buses.map(([what]) => what), ['close', 'open'])
+})
+
+/** Plugin B plays what comes in at its second input, `late` frames later, and A is that of `fakeCompanion`. */
+function fakeListener(latency, late) {
+  const companion = fakeCompanion(latency)
+  const { process, open, reset } = companion
+  const listeners = new Map()
+  return Object.assign(companion, {
+    sides: true,
+    listeners,
+    async open(id) {
+      const opened = await open.call(companion, id)
+      if (id !== 'B') return opened
+      listeners.set(opened.plugin, { on: false, rest: new Float32Array(late) })
+      return { ...opened, latency: late, side: true }
+    },
+    async listen(n, on) { listeners.get(n).on = on },
+    async reset(n) { listeners.has(n) ? (listeners.get(n).rest = new Float32Array(late)) : await reset(n) },
+    async process(n, block) {
+      const listener = listeners.get(n)
+      if (!listener) return process(n, block)
+      const heard = block.side && listener.on ? block.side[0] : new Float32Array(block.left.length)
+      const all = Float32Array.from([...listener.rest, ...heard])
+      listener.rest = all.slice(heard.length)
+      return { left: all.slice(0, heard.length), right: all.slice(0, heard.length), count: 0 }
+    },
+  })
+}
+
+/** The first track with a limiter after its plugin, as another one hears it. */
+function limited(sample) {
+  const words = [...input(sample, 2)]
+  words.splice(26, 0, 9, 0, 0, 5, LIMITER.length, 0, ...LIMITER)
+  words[9] = 1
+  words[10] = LIMITER.length
+  return Float64Array.from(words)
+}
+
+test('a plugin hears the track that it listens to on the exact frame, and every change there', async () => {
+  for (const heardAs of [(sample) => input(sample, 2), limited]) {
+    const playhead = { position: 0, playing: false }
+    const rows = [{ device: 5 }, { device: 8, plugin: 'B', track: 2, level: 1, key: 1, words: input(9, 2), heard: (sound) => heardAs(sound(5) ?? 7) }]
+    const { tracks, log, states, heard } = rig({ rows, playhead })
+    const companion = fakeListener(700, 33)
+    states.set(5, toBase64(Uint8Array.of(3)))
+    tracks.sync()
+    tracks.use(companion, list)
+    await tracks.settled()
+    const quiet = heardAs === limited ? 0.1 : 3
+    if (heardAs === limited) {
+      companion.open_.get(1).gain = 0.1
+      tracks.onEvent({ event: 'edit', plugin: 1, count: 1 })
+      await tracks.settled()
+    }
+    // A change fades in over the first frames, from which the limiter has to recover.
+    for (let i = heardAs === limited ? 6000 : 0; i < 15900; i++) assert.ok(Math.abs(heard(8)[i] - noise[i] * quiet) < 1e-3, `frame ${i}: ${heard(8)[i]}, not ${noise[i] * quiet}, ${heardAs.name}`)
+    // A knob on the other track, while the song plays.
+    Object.assign(playhead, { position: 1, playing: true })
+    companion.open_.get(1).gain = 0.5
+    tracks.onEvent({ event: 'edit', plugin: 1, count: 2 })
+    await tracks.settled()
+    for (let i = 8200; i < 15900; i++) assert.ok(Math.abs(heard(8)[i] - noise[i] * 0.5) < 1e-3, `frame ${i} after the turn`)
+    assert.deepEqual(log.reports, [])
+    // It follows its own sound again, and the second input is off.
+    rows[1].key = 0
+    tracks.sync()
+    await tracks.settled()
+    assert.deepEqual([[...companion.listeners.values()][0].on, heard(8)[9000]], [false, 0])
+  }
+})
+
+test('without a second input, or with an older companion, a plugin plays alone and that is said once', async () => {
+  const rows = [{ device: 5, key: 2, heard: () => input(9, 2) }]
+  for (const [more, text] of [[{ sides: true }, /no second input/], [{}, /newer Bloodline Companion/]]) {
+    const kept = memory()
+    const { tracks, log, heard } = rig({ rows, kept })
+    const companion = { ...fakeCompanion(), ...more }
+    tracks.use(companion, list)
+    tracks.sync()
+    await tracks.settled()
+    close(heard(5)[5000], noise[5000])
+    companion.open_.get(1).gain = 2
+    tracks.onEvent({ event: 'edit', plugin: 1, count: 1 })
+    await tracks.settled()
+    close(heard(5)[5000], noise[5000] * 2)
+    assert.equal(log.reports.length, 1)
+    assert.match(log.reports[0], text)
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    assert.equal(kept.all.size, more.sides ? 1 : 0, 'an unfinished sound is not kept')
+  }
+})
+
+test('tempo changes go to a companion that knows them, and are said to be missing from another', async () => {
+  const words = [...input(7, 2)]
+  words[14] = 6
+  words.push(1, 0, 2, 90, 0)
+  for (const sides of [true, false]) {
+    const { tracks, log } = rig({ rows: [{ device: 5, words: Float64Array.from(words) }] })
+    const companion = fakeCompanion()
+    const { process } = companion
+    const seen = []
+    Object.assign(companion, { sides, process: (n, block) => (seen.push(...block.moves), process.call(companion, n, block)) })
+    tracks.use(companion, list)
+    tracks.sync()
+    await tracks.settled()
+    assert.equal(seen.some((move) => move.setting === CLOCK && move.value === 90), sides)
+    assert.equal(log.reports.length, sides ? 0 : 1)
+  }
 })

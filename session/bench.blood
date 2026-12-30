@@ -49,6 +49,18 @@ priv fn drag_clip(mut b: std.perf.Bencher, carries: bool) -> u64 {
     s.revision()
 }
 
+/// Names a hundred steps in a song of 1,000 clips.
+pub fn bench_name_steps(mut b: std.perf.Bencher) -> u64 {
+    let s = Session.new()
+    let t = s.add_track("T") ?? 0
+    for i in 0..1000u64 { s.add_note_clip(t, "N", 2.0 * i.to_f64(), 1.0, []) }
+    let id = s.project().clips[999].id
+    for i in 0..100u64 { s.move_clips([id], if i % 2 == 0 { 2.0 } else { -2.0 }, 0) }
+    let n: u64 = 0
+    while b.step() { n += s.steps().len() }
+    n
+}
+
 /// Drags a clip with its automation.
 pub fn bench_drag_clip_with_lane(mut b: std.perf.Bencher) -> u64 { drag_clip(mut b, true) }
 

@@ -49,12 +49,17 @@ test('unrelated recordings are refused', () => {
   const d = seededNoise(67890, 3 * rate)
   assert.deepEqual(lineUpPair(x, { rate, channels: [c] }, { rate, channels: [d] }), { ok: false })
 
-  // Pure tones have repeating structure and produce no reliable peak (either refused or near-zero confidence).
+  // Steady tones share nothing but being steady.
   const env = (i, n) => 0.5 - 0.5 * Math.cos((2 * Math.PI * Math.min(i, n - 1 - i)) / Math.min(n / 2, 0.25 * rate))
   const toneA = Float32Array.from({ length: 3 * rate }, (_, i) => (i < 0.25 * rate || i > 2.75 * rate ? env(i, 3 * rate) : 1) * 0.4 * Math.sin((2 * Math.PI * 220 * i) / rate))
   const toneB = Float32Array.from({ length: 4 * rate }, (_, i) => (i < 0.25 * rate || i > 3.75 * rate ? env(i, 4 * rate) : 1) * 0.4 * Math.sin((2 * Math.PI * 330 * i) / rate))
-  const toneMatch = lineUpPair(x, { rate, channels: [toneA] }, { rate, channels: [toneB] })
-  assert.ok(!toneMatch.ok || toneMatch.confidence < 0.01, `expected refusal or near-zero confidence, got ${JSON.stringify(toneMatch)}`)
+  assert.equal(lineUpPair(x, { rate, channels: [toneA] }, { rate, channels: [toneB] }).ok, false)
+})
+
+test('a loop that fits in several places says so', () => {
+  const round = seededNoise(5, rate)
+  const loop = Float32Array.from({ length: 5 * rate }, (_, i) => round[i % rate])
+  assert.deepEqual(lineUpPair(x, { rate, channels: [loop] }, { rate, channels: [loop.slice(rate / 2, 2.5 * rate)] }), { ok: false, several: true })
 })
 
 test('three clips align to the first on the exact frame', () => {

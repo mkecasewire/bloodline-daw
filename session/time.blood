@@ -6,12 +6,18 @@ priv const MIN_GRID_PX: f64 = 20.0
 
 /// `bar.beat.sixteenth`, each counted from 1, for beats 0 to `MAX_BEATS`; anything outside is clamped.
 pub fn position_text(beat: f64, meter: Meter) -> str {
+    let (bar, of_bar, sixteenth) = position_places(beat, meter)
+    "$bar.$of_bar.$sixteenth"
+}
+
+/// The bar, beat and sixteenth of a `position_text`.
+pub fn position_places(beat: f64, meter: Meter) -> (u64, u64, u64) {
     // The nudge keeps a beat that is a rounding error short from showing the sixteenth before it.
     let n = (std.f64.min(std.f64.max(0.0, beat), MAX_BEATS) * 4.0 + 0.00001).to_u64()
     let i = meter.index(n.to_f64() / 4.0)
     let bar = 4 * std.num.max(1, meter.list[i].beats.to_u64())
     n -= 4 * meter.starts[i].to_u64()
-    "${meter.list[i].bar.to_u64() + n / bar + 1}.${n % bar / 4 + 1}.${n % 4 + 1}"
+    (meter.list[i].bar.to_u64() + n / bar + 1, n % bar / 4 + 1, n % 4 + 1)
 }
 
 /// `bars.beats.sixteenths`, each counted from 0, for lengths up to `MAX_BEATS`; anything outside is clamped.

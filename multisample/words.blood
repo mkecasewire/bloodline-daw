@@ -6,6 +6,8 @@ namespace multisample
 pub const ZONE_WORDS: u64 = 38
 /// Most zones an instrument of a project may have.
 pub const MAX_STORED: u64 = 4096
+/// Most rows of numbers for those zones and what goes with them.
+pub const MAX_ROWS: u64 = 16_384
 /// Most recordings an instrument of a project may have.
 pub const MAX_RECORDINGS: u64 = 1000
 
@@ -24,7 +26,7 @@ pub struct Placed {
     pub loop_end: f64 = 0.0
 }
 
-/// Writes a zone. `rate` is the frames per second its places count in, and `own` the loop in the recording's own file,
+/// Writes the part of a zone that every instrument has. `rate` is the frames per second its places count in, and `own` the loop in the recording's own file,
 /// in seconds. Values beyond the limits are brought inside them, so `read_zone` always takes the result.
 pub fn zone_words(z: Zone, rate: f64, own: Option<(f64, f64)>) -> [f64; 38] {
     let from = own ?? (0.0, 0.0)
@@ -102,12 +104,15 @@ priv fn read_envelope(w: [f64]) -> Option<Envelope> {
 
 priv fn is_whole(x: f64, low: f64, high: f64) -> bool { x >= low && x <= high && std.f64.floor(x) == x }
 
+/// Writes all of an instrument's zone, `zone_words` and the rows that follow it.
+pub fn push_zone(mut out: Vec<f64>, z: Zone, rate: f64, own: Option<(f64, f64)>) {
+    for x in zone_words(z, rate, own) { out.push(x) }
+    push_more(mut out, z)
+}
+
 /// Whether these are the numbers of whole zones, not too many, that name recordings below `recordings`.
 pub fn valid_zones(words: [f64], recordings: u64) -> bool {
-    if words.len() % ZONE_WORDS != 0 || words.len() / ZONE_WORDS > MAX_STORED || recordings > MAX_RECORDINGS { return false }
-    for i in 0..words.len() / ZONE_WORDS {
-        let w = words[i * ZONE_WORDS..(i + 1) * ZONE_WORDS]
-        if read_zone(w).is_none() || w[0] >= recordings.to_f64() { return false }
-    }
-    true
+    if recordings > MAX_RECORDINGS { return false }
+    let .Some((zones, _)) = read_zones(words) else { return false }
+    zones.view_of().all({ z => z.zone.recording < recordings })
 }
