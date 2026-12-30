@@ -34,7 +34,7 @@ priv fn inside(place: ableton.Place, c: ableton.Clip) -> bool { c.start > place.
 
 // Of `count` places in the order of their starts, the first that can hold a piece which starts at `start`, and the first after
 // those. The others need no look, which counts where each of thousands of clips has an envelope.
-priv fn around(count: u64, longest: f64, start: f64, begin: u64 -> f64) -> (u64, u64) {
+priv fn envelopes_around(count: u64, longest: f64, start: f64, begin: u64 -> f64) -> (u64, u64) {
     let from: u64 = 0
     let to = count
     while from < to {

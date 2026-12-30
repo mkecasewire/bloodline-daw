@@ -417,7 +417,7 @@ fn Builder.contents(mut b: Builder, t: ableton.Track, devices: LiveDevices, draw
         if ids[c.source] == 0 { continue }
         if !b.fits(c.start) { continue }
         let (gain, pitch) = (c.gain, c.pitch)
-        let (first, end) = around(drawn.steady.len(), drawn.longest, c.start) { i => drawn.steady[i].place.start }
+        let (first, end) = envelopes_around(drawn.steady.len(), drawn.longest, c.start) { i => drawn.steady[i].place.start }
         for x in drawn.steady[first..end] {
             if !inside(x.place, c) { continue }
             gain *= x.gain
@@ -427,7 +427,7 @@ fn Builder.contents(mut b: Builder, t: ableton.Track, devices: LiveDevices, draw
             id: 0, track, sample: ids[c.source], name: c.name.clone(), start: c.start, offset: c.offset, dur: c.dur
             gain, fade_in: c.fade_in, fade_out: c.fade_out, tempo: c.tempo, pitch, colour: own_colour(t.strip, c.colour)
         }
-        let (first, end) = around(drawn.lines.len(), drawn.longest, c.start) { i => drawn.lines[i].0.start }
+        let (first, end) = envelopes_around(drawn.lines.len(), drawn.longest, c.start) { i => drawn.lines[i].0.start }
         if drawn.lines[first..end].find_index({ x => inside(x.0, c) }) is .Some(k) {
             let i = first + k
             let beats = if c.tempo != 0.0 { c.dur * c.tempo / 60.0 } else { c.dur * b.song.bpm / 60.0 }
