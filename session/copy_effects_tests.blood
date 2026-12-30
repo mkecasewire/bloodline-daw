@@ -1,0 +1,194 @@
+/// Tests for several effects at once, and for A and B.
+namespace session
+
+priv fn follow_motion(track: u32) -> Motion { Motion { param: 0, shape: catalog.FOLLOW, beats: 1.0, depth: 0.5, track } }
+
+priv fn effect_kinds(s: Session, track: u32) -> Vec<u32> {
+    if s.track(track) is .Some(t) { [d.kind for d in t.effects] } else { [d.kind for d in s.project().main_effects] }
+}
+
+test "every kind of effect is copied to another chain with its settings and motion" {
+    let kinds: Vec<u32> = catalog.EFFECTS.to_vec()
+    for kind in catalog.NOTE_EFFECTS { kinds.push(kind) }
+    for kind in kinds {
+        let s = fixture()
+        let id = s.add_effect(1, kind, 0) ?? 0
+        assert id != 0
+        // The room itself cannot move, only its levels.
+        let param = if kind == catalog.ROOM { catalog.ROOM_WET } else { 0 }
+        let of = Control { track: 1, target: id, param }
+        if catalog.param(kind, 0) is .Some(p) { assert s.set_device_param(id, 0, p.max) }
+        if s.can_swing(of) { assert s.set_motion(of, Motion { param, shape: 1, beats: 2.0, depth: 0.5 }) }
+        if catalog.takes_key(kind) { assert s.set_device_key(id, 2, true) }
+        let made = s.add_track("C") ?? 0
+        let placed = s.paste_effects(s.copy_effects([id]), made, 0)
+        assert placed.ids.len() == 1 && placed.cut_off == 0
+        let .Some(a) = s.device(id) else { assert false; return }
+        let .Some(b) = s.device(placed.ids[0]) else { assert false; return }
+        assert b == Device { id: placed.ids[0], ..a.to_owned() }
+        assert s.undo() && effect_kinds(s, made).is_empty() && s.redo() && effect_kinds(s, made) == [kind]
+    }
+}
+
+test "several effects are pasted in order, and none if they do not fit" {
+    let s = rack()
+    let arp = s.add_effect(1, catalog.NOTE_ARPEGGIATOR, 0) ?? 0
+    let all = s.copy_effects([8, 7, arp, 6, 99])
+    assert all.len() == 3 && s.copy_effects([6]).is_empty()
+    assert s.add_effect(2, catalog.LIMITER, 0).is_some()
+    let placed = s.paste_effects(all, 2, 1)
+    assert placed.ids.len() == 3
+    assert effect_kinds(s, 2) == [catalog.NOTE_ARPEGGIATOR, catalog.LIMITER, catalog.EQUALISER, catalog.DELAY]
+    assert s.undo() && effect_kinds(s, 2) == [catalog.LIMITER]
+    // Effects on notes belong on ordinary tracks, and nothing is left behind of the others.
+    let rev = s.revision()
+    for to in [0u32, 4, 5, 99] { assert s.paste_effects(all, to, 0).ids.is_empty() }
+    for _ in 0..MAX_EFFECTS - 2 { assert s.add_effect(2, catalog.LIMITER, 0).is_some() }
+    let full = s.project().to_owned()
+    assert s.paste_effects(all, 2, 0).ids.is_empty() && s.project() == full && s.revision() > rev
+    // They outlive the ones they were copied from.
+    assert s.remove_device(7) && s.remove_device(8) && s.paste_effects(all, 1, 0).ids.len() == 3
+}
+
+test "effects move within a chain and to another one in one step" {
+    let s = rack()
+    let last = s.add_effect(1, catalog.REVERB, 9) ?? 0
+    assert s.move_effects([7, 8], 1, 3).ids == [7, 8] && chain_ids(s, 1) == [last, 7, 8]
+    assert s.move_effects([last, 8], 1, 1).ids == [last, 8] && chain_ids(s, 1) == [last, 8, 7]
+    assert s.undo() && s.undo() && chain_ids(s, 1) == [7, 8, last]
+    assert s.move_effects([7, last], 0, 0).ids.len() == 2
+    assert effect_kinds(s, 1) == [catalog.DELAY] && effect_kinds(s, 0) == [catalog.EQUALISER, catalog.REVERB]
+    assert s.undo() && chain_ids(s, 1) == [7, 8, last] && effect_kinds(s, 0).is_empty()
+    let before = s.project().to_owned()
+    assert s.move_effects([7], 99, 0).ids.is_empty() && s.project() == before
+}
+
+test "automation goes along with an effect only when it is asked to" {
+    for on in [true, false] {
+        let s = rack()
+        s.set_carries(on)
+        let of = Control { track: 1, target: 8, param: 1 }
+        assert s.set_lane_points(of, [Point { beat: 0.0, value: 10.0 }, Point { beat: 4.0, value: 60.0 }])
+        let id = s.move_effects([8], 2, 0).ids[0]
+        let there = if s.track(2) is .Some(t) { t.lanes.clone() } else { [] }
+        assert there.len() == if on { 1 } else { 0 } && !(s.track(1) is .Some(t) && !t.lanes.is_empty())
+        if on { assert there[0].target == id && there[0].points.len() == 2 }
+        // Within the chain it always stays.
+        assert s.undo() && s.move_effects([8], 1, 0).ids == [8] && s.track(1) is .Some(t) && t.lanes.len() == 1
+    }
+}
+
+test "an effect that would hear itself through another track lets go of it" {
+    let s = fixture()
+    let comp = s.add_effect(1, catalog.COMPRESSOR, 0) ?? 0
+    assert s.set_device_key(comp, 2, true)
+    assert s.set_motion(Control { track: 1, target: comp, param: 0 }, follow_motion(2))
+    let own = s.add_effect(1, catalog.DELAY, 1) ?? 0
+    assert s.set_motion(Control { track: 1, target: own, param: 0 }, follow_motion(1))
+    // Track 2 cannot duck to itself. The delay followed its own track, and still does.
+    let placed = s.paste_effects(s.copy_effects([comp, own]), 2, 0)
+    assert placed.ids.len() == 2 && placed.cut_off == 1
+    assert s.device(placed.ids[0]) is .Some(a) && a.key == 0 && !a.key_before && a.motions.view_of().all({ x => x.track == 2 })
+    assert s.device(placed.ids[1]) is .Some(b) && b.motions.len() == 1 && b.motions[0].track == 2
+    // The main track gets sound from all, so both may go on.
+    let main = s.paste_effects(s.copy_effects([comp, own]), 0, 0)
+    assert main.cut_off == 0 && s.device(main.ids[0]) is .Some(c) && c.key == 2 && s.device(main.ids[1]) is .Some(d) && d.motions[0].track == 1
+    // A third track feeds track 2 through a key, so a key from 2 would go round.
+    let third = s.add_track("C") ?? 0
+    let duck = s.add_effect(2, catalog.COMPRESSOR, 0) ?? 0
+    assert s.set_device_key(duck, third, false)
+    let round = s.paste_effects(s.copy_effects([comp]), third, 0)
+    assert round.cut_off == 1 && s.device(round.ids[0]) is .Some(e) && e.key == 0
+}
+
+test "a plugin keeps its settings on another track, and a frozen track takes nothing" {
+    let s = fixture()
+    let id = s.add_plugin(1, ID, "Verb", "Maker", 0) ?? 0
+    assert s.set_plugin_state(id, "AAEC")
+    let made = s.move_effects([id], 2, 0).ids[0]
+    assert s.device(made) is .Some(d) && d.plugin is .Some(x) && x.state == "AAEC" && x.name == "Verb"
+}
+
+test "A and B switch without an undo step and are not saved" {
+    let s = rack()
+    let saved = s.save()
+    assert s.compared(8) == (false, false) && s.switch_settings(8) && s.compared(8) == (true, true)
+    assert s.save() == saved
+    assert s.set_device_param(8, 5, 80.0) && s.switch_settings(8)
+    assert s.compared(8) == (true, false) && s.save() == saved
+    assert s.switch_settings(8) && s.device(8) is .Some(d) && d.params[5] == 80.0
+    // What is saved is what is heard, and an opened song has no B.
+    let other = Session.new()
+    other.load(std.bytes.of_str(s.save()))?
+    assert other.device(8) is .Some(e) && e.params[5] == 80.0 && other.compared(8) == (false, false)
+    assert !s.switch_settings(99) && !s.match_settings(7)
+    s.begin()
+    assert !s.switch_settings(8)
+    s.commit()
+}
+
+priv fn feedback(s: Session) -> f64 { if s.device(8) is .Some(d) { d.params[1] } else { -1.0 } }
+
+test "undo keeps what is heard, and goes back to the settings that were changed" {
+    let s = rack()
+    assert s.set_device_param(8, 1, 20.0) && s.switch_settings(8) && s.set_device_param(8, 1, 70.0)
+    assert s.rename_track(1, "Other name") && s.switch_settings(8) && feedback(s) == 20.0
+    // The name comes back and A stays.
+    assert s.undo() && s.compared(8) == (true, false) && feedback(s) == 20.0
+    // The next step was made in B, so B shows, as it was before.
+    assert s.undo() && s.compared(8) == (true, true) && feedback(s) == 20.0
+    assert s.redo() && s.redo() && feedback(s) == 20.0 && s.compared(8) == (true, false)
+    assert s.switch_settings(8) && feedback(s) == 70.0
+    // B over A is a step of its own.
+    assert s.match_settings(8) && s.switch_settings(8) && feedback(s) == 70.0
+    assert s.remove_device(8) && s.compared(8) == (false, false) && s.undo() && s.compared(8).0
+}
+
+test "A and B hold recordings and the settings of plugins" {
+    let s = rack()
+    assert s.set_device_sample(6, 0, 1) && s.switch_settings(6) && s.set_device_sample(6, 0, 0)
+    // Undo holds it too, so what A needs shows only without that.
+    assert uses(Project { tracks: [], ..s.project().to_owned() }, 1)
+    assert s.set_device_param(6, 0, 1.0) && !s.drop_sample(1)
+    assert s.switch_settings(6) && s.device(6) is .Some(d) && d.samples == [1]
+    let id = s.add_plugin(2, ID, "Verb", "Maker", 0) ?? 0
+    assert s.set_plugin_state(id, "AAEC") && s.switch_settings(id) && s.set_plugin_state(id, "AAAA") && s.switch_settings(id)
+    assert s.device(id) is .Some(e) && e.plugin is .Some(x) && x.state == "AAEC"
+    // A copy brings both.
+    let copy = s.paste_effects(s.copy_effects([id]), 1, 0).ids[0]
+    assert s.switch_settings(copy) && s.device(copy) is .Some(f) && f.plugin is .Some(y) && y.state == "AAAA"
+}
+
+test "long settings of a plugin stay with A, B and a copy" {
+    let s = Session.new()
+    let track = s.add_track("T") ?? 0
+    let id = s.add_plugin(track, ID, "Verb", "Maker", 0) ?? 0
+    let (one, two) = ("QUJD".repeat(1000), "REVG".repeat(1000))
+    assert s.set_plugin_state(id, one) && s.switch_settings(id) && s.set_plugin_state(id, two)
+    let held = s.copy_effects([id])
+    assert s.remove_device(id)
+    // Nothing of the steps that had them is left.
+    s.undos.clear()
+    for i in 0..3 { s.set_name("Song $i") }
+    assert s.texts.is_empty()
+    let copy = s.paste_effects(held, track, 0).ids[0]
+    for i in 0..3 { s.set_name("Later $i") }
+    s.undos.clear()
+    s.set_name("Last")
+    assert s.texts.len() == 2 && !s.save().contains(one) && s.save().contains(two)
+    assert s.device(copy) is .Some(d) && d.plugin is .Some(x) && s.settings(x.state) == two
+    assert s.switch_settings(copy) && s.device(copy) is .Some(e) && e.plugin is .Some(y) && s.settings(y.state) == one
+    assert s.save().contains(one) && !s.save().contains(two)
+}
+
+test "a setting with automation follows its lane in A and in B" {
+    let s = rack()
+    let of = Control { track: 1, target: 8, param: 1 }
+    assert s.set_device_param(8, 1, 20.0) && s.set_lane_points(of, curve([(0.0, 10.0), (4.0, 60.0)]))
+    let lanes = s.project().tracks[0].lanes.clone()
+    assert !lanes.is_empty() && s.switch_settings(8) && s.set_device_param(8, 1, 70.0)
+    assert s.project().tracks[0].lanes == lanes
+    assert s.switch_settings(8) && feedback(s) == 20.0 && s.project().tracks[0].lanes == lanes
+    // Without the lane each has its own value again.
+    assert s.set_lane_points(of, []) && s.switch_settings(8) && feedback(s) == 70.0
+}

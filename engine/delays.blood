@@ -86,7 +86,7 @@ priv fn begin_chain(mut m: Mix, c: Chain, at: u64, begins: [u64], done: [u64]) -
     let start = at
     let before = 0u64
     for i in c.first..c.limit {
-        if m.key_of[i] != NO_UNIT { start = std.num.max(start, std.u64.saturating_sub(m.keys[m.key_of[i]].comes(begins, done), before)) }
+        if m.key_of[i] != NO_UNIT { start = std.num.max(start, std.num.max(0, m.keys[m.key_of[i]].comes(begins, done) - before.to_i64()).to_u64()) }
         before += m.lags[i]
     }
     start = std.num.min(start, at + MAX_DELAY)
@@ -96,7 +96,7 @@ priv fn begin_chain(mut m: Mix, c: Chain, at: u64, begins: [u64], done: [u64]) -
         if m.key_of[i] != NO_UNIT {
             let k = m.key_of[i]
             let comes = m.keys[k].comes(begins, done)
-            m.keys[k].delay = std.num.min(std.u64.saturating_sub(here, comes), MAX_DELAY)
+            m.keys[k].delay = std.num.clamp(here.to_i64() - comes, 0, MAX_DELAY.to_i64()).to_u64()
         }
         here += m.lags[i]
     }
@@ -129,8 +129,10 @@ priv fn prepare_delays(mut m: Mix, old: Mix) {
         let own = chain_latency(chain, m.lags)
         begins[i] = begin + first
         done[i] = begin + own
-        ready[s.out] = std.num.max(ready[s.out], done[i])
-        for k in s.send_start..s.send_end { ready[m.taps[k].bus] = std.num.max(ready[m.taps[k].bus], done[i]) }
+        // The others wait for a track that is to be heard earlier.
+        let due = done[i] + std.num.max(0, -m.plan.tracks[i].delay).to_u64()
+        ready[s.out] = std.num.max(ready[s.out], due)
+        for k in s.send_start..s.send_end { ready[m.taps[k].bus] = std.num.max(ready[m.taps[k].bus], due) }
         if !s.chain.same || s.start > 0 { m.strips[i].hold = s.start + own }
     }
     let main = m.main
@@ -140,8 +142,6 @@ priv fn prepare_delays(mut m: Mix, old: Mix) {
     let begin = begin_chain(mut m, main, ready[0], begins, done)
     ready[0] = begin + main_first
     m.latency = begin + main_delay
-    done.push(m.latency)
-    m.done = done.clone()
     for i in 0..ready.len() { m.buses[i].wait = ready[i] }
     // What goes there comes before those devices.
     ready[0] = begin
@@ -150,17 +150,18 @@ priv fn prepare_delays(mut m: Mix, old: Mix) {
     let clicks = std.num.min(m.latency, MAX_DELAY)
     m.click_delay = clicks
     m.clicks = new_line(clicks)
+    if m.plan.tracks.any({ t => t.delay != 0 }) { wait_first(mut m, ready, mut done) }
     for i in 0..n {
-        m.strips[i].done = done[i]
-        let delay = std.num.min(ready[m.strips[i].out] - done[i], MAX_DELAY)
+        let delay = way(m, i, ready[m.strips[i].out], done[i])
         let longest = delay
         m.strips[i].delay = delay
         for k in m.strips[i].send_start..m.strips[i].send_end {
-            let d = std.num.min(ready[m.taps[k].bus] - done[i], MAX_DELAY)
+            let d = way(m, i, ready[m.taps[k].bus], done[i])
             m.taps[k].delay = d
             longest = std.num.max(longest, d)
         }
         m.strips[i].line = new_line(longest)
+        if m.strips[i].is_split { m.strips[i].early = new_line(longest) }
         let start = m.strips[i].start
         m.strips[i].intake = new_line(start)
         let .Some(j) = m.strips[i].previous else { continue }
@@ -171,6 +172,8 @@ priv fn prepare_delays(mut m: Mix, old: Mix) {
         if moved && !m.dips.contains(j) { m.dips.push(j) }
         m.strips[i].goes_on = !m.dips.contains(j)
     }
+    done.push(m.latency)
+    m.done = done
     for k in mut m.keys {
         k.line = line_for(k.delay)
         k.previous = old.keys.find_index({ x => x.device == k.device && x.track == k.track && x.after == k.after && x.delay == k.delay })
@@ -182,11 +185,39 @@ priv fn prepare_delays(mut m: Mix, old: Mix) {
     }
 }
 
+// How long the sound of a strip waits on its way to a place that is ready at `ready`.
+priv fn way(m: Mix, i: u64, ready: u64, done: u64) -> u64 {
+    std.num.clamp(ready.to_i64() - done.to_i64() + m.plan.tracks[i].delay, 0, MAX_DELAY.to_i64()).to_u64()
+}
+
+/// Where a track is heard earlier or later than others, ordinary tracks do as much of their waiting as they can before
+/// their effects. What is played live joins after that wait, so nobody hears themselves late because of it.
+priv fn wait_first(mut m: Mix, ready: [u64], mut done: [u64]) {
+    for i in 0..m.strips.len() {
+        if m.strips[i].bus != 0 { continue }
+        let (first, limit, out, chain) = (m.strips[i].send_start, m.strips[i].send_end, m.strips[i].out, m.strips[i].chain)
+        let wait = way(m, i, ready[out], done[i])
+        for k in first..limit { wait = std.num.min(wait, way(m, i, ready[m.taps[k].bus], done[i])) }
+        for k in m.keys { if k.from == i { wait = std.num.min(wait, k.delay) } }
+        if wait == 0 { continue }
+        m.strips[i].start += wait
+        m.strips[i].hurries = true
+        done[i] += wait
+        for k in chain.first..chain.limit {
+            m.late[k] += wait
+            if m.key_of[k] != NO_UNIT { m.keys[m.key_of[k]].delay = std.num.min(m.keys[m.key_of[k]].delay + wait, MAX_DELAY) }
+        }
+        for k in mut m.keys { if k.from == i { k.delay -= wait } }
+        m.strips[i].hold = m.strips[i].start + chain_latency(chain, m.lags)
+    }
+}
+
 /// Exchanges the lines that go on from `old` to `m`. Doing it twice changes nothing.
 priv fn swap_lines(mut m: Mix, mut old: Mix) {
     for s in mut m.strips {
         if s.goes_on && s.previous is .Some(i) {
             std.mem.swap(mut s.line, mut old.strips[i].line)
+            std.mem.swap(mut s.early, mut old.strips[i].early)
             std.mem.swap(mut s.intake, mut old.strips[i].intake)
         }
     }
@@ -200,7 +231,7 @@ priv fn swap_lines(mut m: Mix, mut old: Mix) {
 /// Whether anything is still on its way through the lines.
 fn Engine.lines_sound(e: Engine) -> bool {
     // During a count the clicks are not part of what rings.
-    (e.count_left == 0 && e.current.clicks.sounding > 0) || e.current.strips.any({ s => s.line.sounding > 0 || s.intake.sounding > 0 })
+    (e.count_left == 0 && e.current.clicks.sounding > 0) || e.current.strips.any({ s => s.line.sounding > 0 || s.early.sounding > 0 || s.intake.sounding > 0 })
 }
 
 /// Empties the lines, once nothing is heard.
@@ -208,6 +239,7 @@ fn Engine.clear_lines(mut e: Engine) {
     if e.count_left == 0 { e.current.clicks.clear() }
     for s in mut e.current.strips {
         s.line.clear()
+        s.early.clear()
         s.intake.clear()
     }
     for k in mut e.current.keys { k.line.clear() }

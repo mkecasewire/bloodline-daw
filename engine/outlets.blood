@@ -112,11 +112,24 @@ fn Engine.pass_outlets(mut e: Engine, at: u64, n: u64) {
         let source = e.outlets[k].source
         // A strip is done before its sound has been through what follows.
         let wait = if source == 0 { 0u64 } else if e.current.strips.view_of().find_index({ s => s.id == source }) is .Some(i) {
-            std.num.min(std.u64.saturating_sub(e.current.latency, e.current.strips[i].done), MAX_DELAY)
+            heard_after(e.current, i)
         } else { 0u64 }
         let delay = wait + e.outlets[k].later
         e.outlets[k].pass(at, delay, n)
     }
+}
+
+// The frames from the end of a strip until its sound is heard, with its track delay and those of the groups around it.
+priv fn heard_after(m: Mix, strip: u64) -> u64 {
+    let wait = m.latency.to_i64() - m.done[strip].to_i64() + m.plan.tracks[strip].delay
+    let out = m.strips[strip].out
+    for _ in m.strips {
+        if out == 0 { break }
+        let .Some(i) = m.strips.view_of().find_index({ s => s.bus == out }) else { break }
+        wait += m.plan.tracks[i].delay
+        out = m.strips[i].out
+    }
+    std.num.clamp(wait, 0, MAX_DELAY.to_i64()).to_u64()
 }
 
 priv fn Outlet.pass(mut o: Outlet, at: u64, delay: u64, n: u64) {

@@ -51,6 +51,8 @@ priv struct Pair { l: f32 = 0.0, r: f32 = 0.0 }
 priv struct Voice {
     order: u64 = 0
     pitch: u32 = 0
+    // Where the key sounds, in semitones; 69 is 440 Hz.
+    place: f64 = 0.0
     velocity: f64 = 0.0
     env: Envelope = Envelope {}
     // Position of the scan head relative to the position knob, in sample frames.
@@ -188,11 +190,11 @@ priv fn Instrument.slot(i: Instrument, pitch: u32) -> u64 {
 
 /// Start a MIDI pitch with velocity in 0..1. A stolen voice fades over 2 ms.
 pub fn Instrument.note_on(mut i: Instrument, pitch: u32, velocity: f64) -> bool {
-    i.press(pitch, velocity, false)
+    i.press(pitch, pitch.to_f64(), velocity, false)
 }
 
-/// Start a key with its origin, so written notes keep apart from the hand's wheels.
-pub fn Instrument.press(mut i: Instrument, pitch: u32, velocity: f64, live: bool) -> bool {
+/// Start a key that sounds at `place`, in semitones with 440 Hz at 69. Its origin keeps written notes apart from the hand's wheels.
+pub fn Instrument.press(mut i: Instrument, pitch: u32, place: f64, velocity: f64, live: bool) -> bool {
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
     let slot = i.slot(pitch)
     i.order = i.order.wrapping_add(1)
@@ -201,7 +203,7 @@ pub fn Instrument.press(mut i: Instrument, pitch: u32, velocity: f64, live: bool
     let fade = if i.voices[slot].order == 0 { 0.0f32 } else { 1.0f32 }
     let grains = std.mem.take(mut i.voices[slot].grains)
     grains.clear()
-    i.voices[slot] = Voice { pitch, velocity, order: i.order, grains: move grains, carry, fade, live }
+    i.voices[slot] = Voice { pitch, place, velocity, order: i.order, grains: move grains, carry, fade, live }
     true
 }
 
@@ -233,7 +235,7 @@ priv fn wrap(pos: f64, frames: f64) -> f64 {
 
 priv fn Voice.launch(mut v: Voice, head: f64, size: f64, target: u64, rate: f64, p: Values, mut seed: u64) {
     let frames = std.f64.round(p.get(LENGTH) * rate / 1000.0)
-    let semitones = v.pitch.to_f64() - p.get(ROOT) + (p.get(TUNE) + draw(mut seed) * p.get(PITCH_SPREAD)) / 100.0
+    let semitones = v.place - p.get(ROOT) + (p.get(TUNE) + draw(mut seed) * p.get(PITCH_SPREAD)) / 100.0
     let speed = std.f64.exp2(semitones / 12.0)
     let band = std.f64.clamp(std.f64.ceil(semitones / 3.0), 0.0, BANDS.to_f64()).to_u64()
     let pos = wrap(head + draw(mut seed) * p.get(POSITION_SPREAD) * size, size)

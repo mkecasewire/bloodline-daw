@@ -544,9 +544,11 @@ export async function openStore(report, now = Date.now) {
 
     /**
      * Replaces the project and all its audio in one transaction: closing the page or running out of space leaves the old
-     * project. `progress(done, total)` counts audio files. In a page that cannot save, it all stays in memory.
+     * project. `progress(done, total)` counts audio files. `latest()` gives the old project as it is once
+     * the audio is stored, so that changes made meanwhile are kept as a version. In a page that cannot save, it all stays in
+     * memory.
      */
-    openProject: (json, samples, progress = () => {}) => swap(async () => {
+    openProject: (json, samples, progress = () => {}, latest = () => null) => swap(async () => {
       const before = writable
       writable = !!db && owner
       if (!writable) {
@@ -562,15 +564,25 @@ export async function openStore(report, now = Date.now) {
         const audio = [...samples]
         await write((next, versions, projects, stored) => {
           if (!unreadable) keep(next, versions, current, time, match)
+          const { links } = next
           next.staged.clear()
           next.snapshot = undefined
           // New keys, because the old project may use the same ids.
           next.links = new Map(audio.map(([id]) => [id, `audio:${next.revision}:${id}`]))
           projects.put(json, PROJECT_KEY)
+          // Large audio takes seconds, and people go on working meanwhile.
+          function keepLate() {
+            const late = !unreadable && latest()
+            if (!late || sameBytes(late, current)) return
+            const id = next.revision
+            next.versions = [{ id, time, name: '', ...summary(late), links }, ...next.versions.filter((v) => v.id !== id)]
+            versions.put(late, id)
+            projects.put(next, HISTORY_KEY)
+          }
           // One after another, so that the browser copies only one at a time.
           function put(done) {
             progress(done, audio.length)
-            if (done === audio.length) return
+            if (done === audio.length) return keepLate()
             const [id, sample] = audio[done]
             putSample(stored, next.links.get(id), sample, () => put(done + 1))
           }
