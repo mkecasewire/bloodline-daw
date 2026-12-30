@@ -1,0 +1,144 @@
+namespace play
+
+// 8 kHz puts one sixteenth at 1,000 frames with the arpeggiator's default tempo.
+priv fn listen(h: u64, frames: u64) -> Vec<f32> {
+    let left = Vec.filled(frames, 1.0f32)
+    let right = Vec.filled(frames, -1.0f32)
+    assert render(h, mut left, mut right)
+    assert left == right
+    left
+}
+
+priv fn audible(xs: [f32]) -> bool { xs.any({ x => x.abs() > 0.0001 }) }
+priv fn quiet(xs: [f32]) -> bool { xs.all({ x => x == 0.0 }) }
+
+test "the pedal keeps released notes and leaves re-pressed keys alone" {
+    let h = play_open(8000.0)
+    assert play_set(h, synth.SYNTH_RELEASE, 0.005)
+    assert play_sustain(h, true)
+    assert play_note(h, 60, 0.8)
+    assert play_release(h, 60)
+    assert audible(listen(h, 1000)[800..])
+    assert play_note(h, 60, 0.7)
+    assert play_sustain(h, false)
+    assert audible(listen(h, 1000)[800..])
+    assert play_note(h, 60, 0.0)
+    assert quiet(listen(h, 1000)[800..])
+    assert play_note(h, 63, 0.9)
+    assert play_sustain(h, true)
+    assert play_release(h, 63)
+    assert audible(listen(h, 1000)[800..])
+    assert play_sustain(h, false)
+    assert quiet(listen(h, 1000)[800..])
+    assert play_close(h)
+}
+
+test "switching the arp replays held keys and places attacks inside the block" {
+    let h = play_open(8000.0)
+    assert play_set(h, synth.SYNTH_RELEASE, 0.005)
+    assert play_note(h, 67, 0.7) && play_note(h, 60, 0.8)
+    assert play_arp(h, true)
+    let block = listen(h, 2000)
+    assert audible(block[0..500]) && quiet(block[800..1000])
+    assert audible(block[1000..1500]) && quiet(block[1800..])
+    assert play_arp(h, false)
+    assert audible(listen(h, 1000)[800..])
+    assert play_release(h, 60) && play_release(h, 67)
+    assert quiet(listen(h, 1000)[800..])
+    assert play_close(h)
+}
+
+test "emergency stop forgets the pedal and the arp queue, including a full keyboard" {
+    let h = play_open(8000.0)
+    assert play_set(h, synth.SYNTH_RELEASE, 0.005)
+    assert play_arp(h, true) && play_sustain(h, true)
+    assert play_note(h, 64, 1.0) && play_release(h, 64)
+    assert audible(listen(h, 300))
+    for pitch in 0..128u32 { assert play_note(h, pitch, 0.7) }
+    assert play_silence(h)
+    assert quiet(listen(h, 3000)[100..])
+    assert play_note(h, 60, 1.0)
+    assert audible(listen(h, 300))
+    assert play_release(h, 60)
+    assert quiet(listen(h, 3000)[200..])
+    assert play_close(h)
+}
+
+test "live presets sound like their catalog settings and the kit plays one-shots" {
+    let h = play_open(48000.0)
+    let other = play_open(48000.0)
+    for kind in [synth.SYNTH, synth.FM, synth.WAVETABLE] {
+        for i in 0..catalog.preset_count(kind) {
+            let .Some(patch) = catalog.preset(kind, i) else { assert false; return }
+            assert play_choose(h, kind, i)
+            assert play_choose(other, kind, std.u32.MAX)
+            for k in 0..patch.values.len() { assert play_set(other, k.to_u32(), patch.values[k]) }
+            assert play_note(h, 60, 0.8) && play_note(other, 60, 0.8)
+            let a = [0.0f32; 1024]
+            let b = [0.0f32; 1024]
+            let l = [1.0f32; 1024]
+            let r = [-1.0f32; 1024]
+            assert play_render(h, mut l, mut r) && play_render(other, mut a, mut b)
+            assert a == l && b == r && !quiet(l) && !quiet(r)
+        }
+    }
+    assert play_choose(h, synth.DRUMS, 0)
+    assert play_choose(other, synth.DRUMS, std.u32.MAX)
+    assert play_note(h, 36, 1.0) && play_note(other, 36, 1.0)
+    assert play_release(h, 36)
+    let hit = listen(h, 1024)
+    assert audible(hit) && hit == listen(other, 1024)
+    assert play_close(h) && play_close(other)
+}
+
+test "playing, sustaining and rendering allocate nothing" {
+    let h = play_open(8000.0)
+    let l = [0.0f32; 128]
+    let r = [0.0f32; 128]
+    for kind in [synth.SYNTH, synth.DRUMS, synth.FM, synth.WAVETABLE] {
+        assert play_choose(h, kind, 0)
+        let before = std.perf.heap_allocs()
+        for enabled in [false, true] {
+            assert play_arp(h, enabled)
+            assert play_sustain(h, true)
+            for pitch in 36..48u32 {
+                assert play_note(h, pitch, 0.9)
+                assert play_release(h, pitch)
+            }
+            for _ in 0..16 { assert play_render(h, mut l, mut r) }
+            assert play_sustain(h, false)
+            assert play_silence(h) && play_render(h, mut l, mut r)
+            // Let the analog synth's half-band filter finish after its fade.
+            assert play_render(h, mut l, mut r)
+            assert quiet(l) && quiet(r)
+        }
+        assert std.perf.heap_allocs() == before
+    }
+    assert play_close(h)
+}
+
+test "bad requests leave playback unchanged and stale handles fail" {
+    for rate in [std.f32.NAN, 7999.0, 192001.0] { assert play_open(rate) == 0 }
+    let h = play_open(8000.0)
+    let other = play_open(8000.0)
+    assert play_note(h, 60, 0.75) && play_note(other, 60, 0.75)
+    let a = Vec.filled(4097, 0.0f32)
+    let b = a.clone()
+    assert !play_render(h, mut a, mut b)
+    assert !play_render(h, mut a[0..2], mut b[0..1])
+    assert !play_render(h, mut a[0..0], mut b[0..0])
+    assert !play_choose(h, synth.SAMPLER, std.u32.MAX)
+    assert !play_choose(h, synth.FM, catalog.preset_count(synth.FM))
+    assert !play_choose(h, synth.DRUMS, 1)
+    assert !play_set(h, std.u32.MAX, 0.0) && !play_set(h, synth.SYNTH_LEVEL, std.f64.NAN)
+    assert !play_note(h, 128, 0.5) && !play_release(h, std.u32.MAX)
+    for bad in [-0.1f64, 1.1, std.f64.NAN] { assert !play_note(h, 60, bad) }
+    assert listen(h, 4096) == listen(other, 4096)
+    assert play_close(h) && play_close(other)
+    for dead in [0u64, h, std.u64.MAX] {
+        assert !play_close(dead) && !play_choose(dead, synth.FM, 0)
+        assert !play_set(dead, 0, 1.0) && !play_note(dead, 60, 0.8) && !play_release(dead, 60)
+        assert !play_sustain(dead, true) && !play_arp(dead, true) && !play_silence(dead)
+        assert !play_render(dead, mut a[0..128], mut b[0..128])
+    }
+}

@@ -252,3 +252,23 @@ test "50,000 notes stay editable within the limits" {
     let rev = s.revision()
     assert s.add_note_clip(1, "", 90000.0, 1.0, tune([(0.0, 1.0, 60)])).is_none() && s.revision() == rev
 }
+
+test "a take of notes keeps the loop, and lands in one undo step together with the audio" {
+    let s = fixture()
+    s.set_loop_on(true)
+    let before = s.project().to_owned()
+    for (audio, keys) in [(0u32, 0u32), (2, 2), (4, 1), (1, 4), (0, 99)] { assert !s.begin_takes(audio, keys, 0.0) }
+    assert s.begin_takes(0, 1, 4.0) && s.recording().is_none() && !s.undo() && !s.delete_track(1)
+    assert read_words(s, 0.0)[4] == 1.0
+    let played = PlayedNotes { start: 4.0, dur: 4.0, notes: tune([(0.5, 1.0, 60)]) }
+    let made = s.end_takes(0, 0.0, played)
+    assert made.len() == 1 && s.clip_notes(made[0]) is .Some(xs) && xs == played.notes[..]
+    assert s.undo() && s.project() == before
+    let sample = add_sample(mut s, 24000)
+    assert s.begin_takes(2, 1, 4.0) && s.recording() == .Some(2) && read_words(s, 0.0)[4] == 0.0
+    assert s.end_takes(sample, 0.5, played).len() == 2
+    assert s.undo() && s.project() == before
+    // Nothing was played and nothing recorded.
+    assert s.begin_takes(2, 1, 4.0) && s.end_takes(0, 0.0, PlayedNotes { start: 0.0, dur: 4.0, notes: [] }).is_empty()
+    assert s.project() == before && s.set_bpm(100.0)
+}

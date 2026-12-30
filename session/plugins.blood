@@ -144,7 +144,7 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
         instrument: t.instrument.clone(), effects: [d.clone() for d in t.effects[from..at]], lanes: [l.clone() for l in t.lanes if l.target != 0]
     }]
     prune_lanes(mut alone)
-    write_plan(alone, s.lists, s.stretches, renders, 1.0, true, 0, mut out)
+    write_plan(alone, s.lists, s.stretches, renders, 1.0, true, Take {}, mut out)
 }
 
 // The sound that stands in for the clips of a track and its devices up to a plugin, and the place of that plugin.
