@@ -20,7 +20,24 @@ Otherwise, click the **Use** button to set the project to the file’s tempo.
 
 **Set the tempo before arranging.** Clips keep their starting beats and play at
 their recorded speed. Slowing the tempo can leave gaps between copies of a loop.
-Speeding it up can make them overlap.
+Speeding it up can make them overlap. The later clip is then heard, and the earlier one
+comes back whole when you slow down again.
+
+## Change the tempo within a song
+
+Right-click the numbered ruler where the change should come and choose **Change the tempo
+at…**, then type the new tempo. It holds until the next change. For a gradual change, open
+the same menu and choose **Glide to…**: the tempo then moves there in a straight line from
+the change before.
+
+The same menu sets the **time signature** from that bar on.
+
+Each change has a flag at the bottom, beside **Main**. Click it to go there and open the
+menu, which also removes it. The tempo and **4/4** at the top always show and edit what
+holds at the start marker. With the keyboard, open **4/4** and choose **Change within the song…**.
+
+Two things need one tempo: a clip that follows the tempo, while it plays, and the clip
+launcher, for the whole song. Bloodline tells you when one of them is in the way.
 
 ## Start and repeat a passage
 

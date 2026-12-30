@@ -264,7 +264,8 @@ function readSong(plan, named) {
   for (const [i, track] of tracks.entries()) track.notes = rows(counts[i], 4)
   const lanes = rows(words[17], 4).map((row) => ({ row, target: [tracks, devices, sends][row[0]][row[1]] }))
   for (const lane of lanes) lane.points = take(2 * lane.row[3])
-  return { head: words.slice(0, HEADER_WORDS), tracks, lanes }
+  // Whatever follows are the changes of the tempo and signature.
+  return { head: words.slice(0, HEADER_WORDS), tracks, lanes, changes: words.slice(at) }
 }
 
 /**
@@ -272,7 +273,7 @@ function readSong(plan, named) {
  * silent, or with `open` all but that one, and then nothing else reaches the main track. Those in `away` play for the
  * effects that follow them, without being heard.
  */
-function writeSong({ head, tracks: listed, lanes }, playing, open = null, away = new Set()) {
+function writeSong({ head, tracks: listed, lanes, changes }, playing, open = null, away = new Set()) {
   // A silent group takes what would go straight to the main track, but not what goes to a return.
   const hush = { row: [0, 1, 0, 0, 1], group: null, devices: [], sends: [], clips: [], notes: [] }
   const tracks = open || away.size ? [hush, ...listed] : listed
@@ -304,6 +305,7 @@ function writeSong({ head, tracks: listed, lanes }, playing, open = null, away =
     ...notes.flat(),
     ...kept.map(({ row, target }) => [row[0], places[row[0]].get(target), row[2], row[3]]),
     ...kept.map(({ points }) => points),
+    changes,
   ]
   const sum = (list, count) => list.reduce((total, x) => total + count(x), 0)
   const header = head.slice()

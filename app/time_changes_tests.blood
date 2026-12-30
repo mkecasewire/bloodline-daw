@@ -39,7 +39,7 @@ test "a right click on the ruler changes the tempo and the signature there, and 
     r.press_button("3/4")
     assert signatures(r) == "0:4 2:3"
     r.redraw()
-    assert r.controls("to 90  3/4 from 3.1.1").len() == 1
+    assert r.controls("to 90  3/4 from 3.1.1").len() == 1 && r.control("to 90  3/4 from 3.1.1").0 == at(8.0)
     // Half way up, a new point keeps the line until something is typed.
     r.m.marker = 4.0
     on(mut r.m, .Time { msg: .Tempo }, ui.Cmds.new())

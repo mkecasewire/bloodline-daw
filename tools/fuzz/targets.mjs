@@ -597,5 +597,12 @@ function startingPoints(modules) {
   check(apps[0].call('app_demo', apps[0].handle, Uint32Array.from(ids)), 'app_demo refuses its samples')
   apps[1].call('app_import_end', apps[1].handle, apps[1].sample('One', 1), -1, 0)
   const projects = apps.map((app) => new TextDecoder().decode(app.save()))
+  const changing = JSON.parse(projects[1])
+  changing.project.bpm = [{ beat: 0, bpm: 120 }, { beat: 2, bpm: 60 }, { beat: 6, bpm: 150, ramp: true }]
+  changing.project.beats_per_bar = [{ bar: 0, beats: 4 }, { bar: 1, beats: 3 }]
+  projects.push(JSON.stringify(changing))
+  apps.push(new App(modules, () => {}))
+  apps[2].sample('One', 1)
+  check(apps[2].load(new TextEncoder().encode(projects[2])), 'a song with tempo changes is refused')
   return { projects, plans: apps.map((app) => app.plan()) }
 }

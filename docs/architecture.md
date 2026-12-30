@@ -50,7 +50,13 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 - **Time:** clip and loop positions are **beats** (`f64`). A clip's offset, duration and fades count in its source:
   **seconds** for audio and **beats** for notes. A clip whose `tempo` is not 0 keeps its length in beats, others in seconds. `Clip.beat_at` and
   `Clip.inside` convert between the two; use them for anything inside a clip. The plan is all seconds, so the engine
-  never converts beats, except for the metronome.
+  never converts beats, except for the metronome and effects that keep to the beat.
+- **Tempo:** `Project.bpm` is a `Tempo`, and `session/tempo.blood` is the one place that converts between beats of the song and
+  seconds. `beats_to_seconds` and `seconds_to_beats` take *places* in the song. For a *length*, say where it begins:
+  `Tempo.between` and `Tempo.after`. A point of the tempo holds until the next one. One with `ramp` is reached in a straight
+  line over the beats since the one before. The first point is on beat 0 and cannot be deleted.
+- **Time signatures:** `Project.beats_per_bar` is a `Meter`. Changes are stored by bar, so they stay on bar lines. Bars, their
+  numbers and the lines of a grid come from it: `bars`, `beat_of`, `lines` and `Lines`.
 - **The audio thread does not allocate while rendering.** `bl_render` allocates nothing. `bl_plan` and
   `bl_sample_begin` may.
 - **Every export checks its input.** Bad handles, lengths, NaN and out-of-range indices return a failure value. They never
@@ -78,7 +84,14 @@ note   (4)   start_s, end_s, pitch, velocity                               × no
 lane   (4)   what, index, param, point_count                               × lane_count
 point  (2)   at_s, value                                                   × point_count
 cell   (10)  track_index, row_id, id, sample_id, offset_s, dur_s, gain, fade_in_s, fade_out_s, once   × cell_count
+------------ only if the tempo or signature changes; never with cells ------------
+counts (2)   tempo_count, signature_count
+tempo  (3)   beat, bpm, ramp (0 or 1)                                      × tempo_count
+signature (2)  first beat, beats_per_bar                                   × signature_count
 ```
+
+The header holds the first tempo and signature, and the last tables those after them. `engine/tempo.blood` has a small copy of
+the conversion for the metronome and the effects; its tests use the same table of times as those of `session/tempo.blood`.
 
 `gain` is linear. `audible` combines mute and solo, also through groups. The length must match the counts exactly.
 `material` is a positive integer local to a session. The session compares tempo, clips, cells, automation, and the ids, order, kinds and
@@ -91,7 +104,8 @@ samples may differ.
 
 `speed` is how many seconds of the named sample one second of the song plays. `offset_s` counts in that sample; `dur_s` and
 the fades count in the song. A fade below 0 has the length of its absolute value and
-follows a sine instead of a straight line, for crossfades. Clips of one track may overlap; both sound.
+follows a sine instead of a straight line, for crossfades. Clips of one track may overlap; both sound. Where a faster tempo
+makes clips overlap in the project, `session` ends the earlier one in the plan (`heard_ends`) and leaves its stored length.
 A speed from 1/16 to 16 is accepted.
 Other speeds than 1 read between the frames of the sample, so the sound is higher or lower but in time.
 
@@ -136,7 +150,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   track. The plan then leaves out the loop and that track's clips.
 - `begin_takes(audio, keys, beat)` starts a take of sound, notes or both, and `end_takes(sample, offset, played)` places
   both as one undo step. A take of notes alone keeps the loop.
-- Saved files have version 11, and versions 1 to 10 still open. The number must rise with every new stored field, because
+- Saved files have version 16, and versions 1 to 15 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -222,7 +236,7 @@ session edit, so undo and save need no separate preset field.
 
 - An audio clip with a `tempo`, that of its audio, follows the song: it lasts `dur * tempo / 60` beats and plays at
   `Clip.speed`, the song's tempo divided by its own. `pitch` is in semitones. A tempo change that would take the speed of a
-  clip outside 0.25 to 4 is refused, and such a file too. `set_clip_tempo` and `set_clip_pitch` set them.
+  clip outside 0.25 to 4 is refused, and so is one while such a clip plays, and such a file too. `set_clip_tempo` and `set_clip_pitch` set them.
 - The host makes the stretched audio, always of the whole sample, and keeps it under an id from the sequence of the samples.
   Clips that need the same sample, speed and pitch share one. It is saved as `renders` and not undone. `stretches` lists what
   there is: the host keeps the audio of those ids and may throw away the rest.
@@ -636,7 +650,8 @@ arrangement, by its button or the G key, and closes the mixer.
 - `app/capture.blood` writes down the launches that the engine accepted, with the frame and the beat of the switch. A launch
   drops what its tracks still waited for from the frame it was asked on, as in the engine. At the end the rest becomes
   spans for `Session.capture`. A performance that would replace something waits in `Model.capture` for an answer.
-- Set the tempo with `change_bpm`, not `set_bpm`: it says why a tempo is refused when a cell would become too short.
+- Set the tempo with `change_bpm`, not `set_bpm`: it changes the tempo in force at the start marker and says why one is refused.
+- Cells need one tempo and one time signature for the whole song, so with cells there can be no changes, and the other way round.
 
 ## Earlier versions
 

@@ -161,7 +161,7 @@ pub fn draw_changes(mut v: ui.View<Msg>, m: Model) {
             let wide = std.f64.min(all[i].1.len().to_f64() * CHAR_W + 8.0, next - x - 1.0)
             if x < at || x >= w || wide < 5.0 { continue }
             let beat = all[i].0
-            v.row_ix(i, ui.Box { h: px(17.0) }) { mut v =>
+            v.row_ix(i, ui.Box { w: px(x - at + wide), h: px(17.0) }) { mut v =>
                 if x > at { v.stack("gap", ui.Box { w: px(x - at), h: px(17.0) }) { mut v => v.decorative() } }
                 let label = "${all[i].1} from ${session.position_text(beat, m.bars())}"
                 value_button(mut v, "flag", label, all[i].1, .Field, wide, 17.0, ui.Font.aligned(10.5, 0, .Center), Msg.Time { msg: .Go { beat } })
