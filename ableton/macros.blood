@@ -1,0 +1,192 @@
+/// The macros of racks: what they do to the settings that they move.
+///
+/// Seen in real sets: a moved setting has a `KeyMidi` with channel 16 and the number of the macro, and the ends of its way in
+/// `MidiControllerRange`, turned round if the first is higher; switches have `MidiCCOnOffThresholds`. The value stored in the
+/// setting is often just its default, so the macro's place counts. Guesses: how a setting runs between its two ends, and that
+/// thresholds turned round leave a gap in which the switch is off.
+namespace ableton
+
+priv const MACRO_CHANNEL: f64 = 16.0
+priv const MACRO_TOP: f64 = 127.0
+priv const MACROS: u64 = 16
+// How deep in a device a setting may lie.
+priv const MAX_LEVELS: u64 = 24
+// Pieces of a line that a setting bends.
+priv const PIECES: u64 = 4
+
+// Where a macro stands, and its automation.
+struct Macro { value: f64, moves: Vec<Point> }
+
+// Works out what the macros of the racks under a `Devices` element do, and which chains are silent. Outer racks come first,
+// because their macros can move those of the racks inside.
+fn Reader.follow_macros(mut r: Reader, list: u32, depth: u64) {
+    let d = if list == 0 || depth == MAX_RACKS { 0 } else { r.doc.first(list) }
+    while d != 0 {
+        let branches = r.branches(d)
+        if !branches.is_empty() {
+            let macros: Vec<Macro> = []
+            for i in 0..MACROS {
+                let node = r.doc.child(d, "MacroControls.$i")
+                if node == 0 { break }
+                let moves = r.course(node)
+                let value = if moves.len() == 1 { moves[0].value } else { std.f64.clamp(r.doc.num(node, "Manual") ?? 0.0, 0.0, MACRO_TOP) }
+                macros.push(Macro { value, moves })
+            }
+            r.obey(r.doc.child(d, "ChainSelector"), macros, false, 0)
+            for b in branches {
+                r.obey(r.doc.child(b, "MixerDevice"), macros, false, 0)
+                let inner = r.branch_devices(b)
+                let x = if inner == 0 { 0 } else { r.doc.first(inner) }
+                while x != 0 {
+                    r.obey(x, macros, r.doc.name(x).contains("PluginDevice") || r.doc.name(x).starts_with("MxDevice"), 0)
+                    x = r.doc.next(x)
+                }
+            }
+            r.silence(d, branches)
+            for b in branches { r.follow_macros(r.branch_devices(b), depth + 1) }
+        }
+        d = r.doc.next(d)
+    }
+}
+
+// Chains that the chain selector passes over, or that others outshout by their solo, count as switched off.
+fn Reader.silence(mut r: Reader, rack: u32, branches: [u32]) {
+    if r.doc.is(rack, "DrumGroupDevice") { return }
+    let solo = branches.any({ b => r.doc.on(b, "IsSoloed") })
+    let at = r.doc.num(rack, "ChainSelector/Manual")
+    for b in branches {
+        let passed = at is .Some(x) && (x < std.f64.floor(r.doc.num(b, "BranchSelectorRange/Min") ?? 0.0) || std.f64.floor(x) > (r.doc.num(b, "BranchSelectorRange/Max") ?? MACRO_TOP))
+        let speaker = r.doc.find(b, "MixerDevice/Speaker/Manual")
+        if speaker != 0 && (passed || (solo && !r.doc.on(b, "IsSoloed"))) { r.doc.forced.insert(speaker, "false") }
+    }
+}
+
+// Gives the settings in and under a node the values of the macros that move them. The insides of a rack obey its own macros.
+fn Reader.obey(mut r: Reader, node: u32, macros: [Macro], foreign: bool, depth: u64) {
+    if node == 0 || depth == MAX_LEVELS { return }
+    let key = r.doc.child(node, "KeyMidi")
+    if key != 0 && r.doc.num(key, "Channel") == .Some(MACRO_CHANNEL) {
+        let n = r.doc.num(key, "NoteOrController") ?? -1.0
+        for i in 0..macros.len() { if i.to_f64() == n { r.set_by(node, macros[i], foreign) } }
+        return
+    }
+    let c = r.doc.first(node)
+    while c != 0 {
+        if !r.doc.is(c, "Branches") { r.obey(c, macros, foreign, depth + 1) }
+        c = r.doc.next(c)
+    }
+}
+
+fn Reader.set_by(mut r: Reader, node: u32, by: Macro, foreign: bool) {
+    let manual = r.doc.child(node, "Manual")
+    if manual == 0 { return }
+    if foreign {
+        // A plugin keeps its values itself.
+        if by.moves.len() > 1 { r.foreign_moves += 1 }
+        return
+    }
+    let stored = r.doc.attr(manual, "Value")
+    let way = Way { name: "", low: 0.0, high: 0.0, switch: stored == "true" || stored == "false" }
+    let ends = r.doc.child(node, if way.switch { "MidiCCOnOffThresholds" } else { "MidiControllerRange" })
+    let (.Some(low), .Some(high)) = (r.doc.num(ends, "Min"), r.doc.num(ends, "Max")) else { return }
+    way.name = r.doc.name(node)
+    way.low = low
+    way.high = high
+    let value = way.at(by.value)
+    r.doc.forced.insert(manual, if way.switch { if value != 0.0 { "true" } else { "false" } } else { "$value" })
+    if by.moves.len() < 2 { return }
+    let made: Vec<Point> = []
+    let last = by.moves[0]
+    for m in by.moves {
+        if r.points_read + PIECES > MAX_POINTS {
+            r.set.cut_short = true
+            break
+        }
+        let before = made.len()
+        way.add(last, m, mut made)
+        r.points_read += made.len() - before
+        last = m
+    }
+    r.driven.insert(node, made)
+}
+
+// The way of a setting while its macro goes from 0 to 127.
+struct Way { name: str, low: f64, high: f64, switch: bool }
+
+fn Way.at(w: Way, place: f64) -> f64 {
+    if w.switch {
+        let on = if w.low <= w.high { place >= w.low && place <= w.high } else { place >= w.low || place <= w.high }
+        return if on { 1.0 } else { 0.0 }
+    }
+    let x = std.f64.clamp(place / MACRO_TOP, 0.0, 1.0)
+    if x == 0.0 { return w.low }
+    if x == 1.0 { return w.high }
+    let line = w.low + (w.high - w.low) * x
+    let (least, most) = (std.f64.min(w.low, w.high), std.f64.max(w.low, w.high))
+    if w.name == "Mode" || w.name == "Type" { return std.f64.round(line) }
+    if !(least > 0.0) { return line }
+    // The ratio of a compressor can be endless.
+    if w.name == "Ratio" { return 1.0 / (1.0 / w.low + (1.0 / w.high - 1.0 / w.low) * x) }
+    if w.name == "Volume" || least < SEND_OFF {
+        let from = fader_place(w.low)
+        return fader_level(from + (fader_place(w.high) - from) * x)
+    }
+    if most / least >= 10.0 || w.name.contains("Freq") || w.name == "Threshold" || w.name == "Gain" {
+        return w.low * std.f64.exp2(std.f64.log2(w.high / w.low) * x)
+    }
+    line
+}
+
+// Adds what the setting does while its macro goes from `a` to `b`.
+fn Way.add(w: Way, a: Point, b: Point, mut made: Vec<Point>) {
+    let to = w.at(b.value)
+    if b.time > a.time && a.value != b.value {
+        let from = w.at(a.value)
+        if w.switch {
+            // Where the macro passes an end, the switch jumps.
+            let state = from
+            let ends: [f64; 2] = if (w.low <= w.high) == (a.value < b.value) { [w.low, w.high] } else { [w.high, w.low] }
+            for end in ends {
+                let share = (end - a.value) / (b.value - a.value)
+                if !(share > 0.0 && share < 1.0) { continue }
+                let time = a.time + (b.time - a.time) * share
+                let next = w.at(end + (if b.value > a.value { 0.001 } else { -0.001 }))
+                if next != state { made.push(Point { time, value: state }); made.push(Point { time, value: next }) }
+                state = next
+            }
+            if state != to { made.push(Point { time: b.time, value: state }) }
+        } else if (w.at((a.value + b.value) / 2.0) - (from + to) / 2.0).abs() > (w.high - w.low).abs() * 0.002 {
+            for i in 1..PIECES {
+                let share = i.to_f64() / PIECES.to_f64()
+                made.push(Point { time: a.time + (b.time - a.time) * share, value: w.at(a.value + (b.value - a.value) * share) })
+            }
+        }
+    }
+    made.push(Point { time: b.time, value: to })
+}
+
+// Live's fader: the upper part has 40 dB, the lower one falls faster and faster to −70 dB. The macro of a volume at 0 dB stands
+// at 107.95 of 127 in real sets, as here; the lower part is a guess.
+priv fn fader_level(place: f64) -> f64 {
+    let u = 0.4 - place
+    let db = if place >= 0.4 { 40.0 * place - 34.0 } else { -18.0 - 40.0 * u - 225.0 * u * u }
+    if db <= -69.99 { 0.0 } else { std.f64.exp2(db / 6.020599913279624) }
+}
+
+priv fn fader_place(level: f64) -> f64 {
+    let db = std.f64.log2(level) * 6.020599913279624
+    if db >= -18.0 { return std.f64.min((db + 34.0) / 40.0, 1.0) }
+    std.f64.max(0.4 - (std.f64.sqrt(1600.0 - 900.0 * (db + 18.0)) - 40.0) / 450.0, 0.0)
+}
+
+// The automation of a setting, by its own envelope or by that of its macro.
+fn Reader.course(mut r: Reader, setting: u32) -> Vec<Point> {
+    if r.driven.get_cloned(setting) is .Some(points) { return points }
+    if r.curve(setting) is .Some(e) { r.points(e, 0.0) } else { [] }
+}
+
+// Whether automation changes a switch.
+fn Reader.shifts(r: Reader, setting: u32) -> bool {
+    if r.driven.contains(setting) { return true }
+    r.curve(setting) is .Some(e) && r.moving(e)
+}

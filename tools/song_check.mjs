@@ -13,6 +13,7 @@ const firefox = process.env.BLOODLINE_BROWSER === 'firefox'
 const { open } = await import(firefox ? './firefox.mjs' : './browser.mjs')
 
 const output = resolve(firefox ? 'out/song-check-firefox' : 'out/song-check')
+const ALT = 1
 const CTRL = 2
 const SHIFT = 8
 // A window of 1440 by 900 when the song starts: the lanes begin here, and a bar is 48 pixels wide.
@@ -281,6 +282,25 @@ async function reload() {
   assert.equal(await page.run(`JSON.parse(localStorage.getItem('bloodline-settings')).carryLanes`), true, 'Expected automation to go along with clips still')
 }
 
+/** What is done while the demo song is being made goes to the earlier versions with the rest. */
+async function keepLateWork() {
+  await startOver()
+  await click('Load the demo song')
+  await key('t', ALT | SHIFT)
+  await stored('the demo song', p => p.name === 'Demo song')
+  const tracks = await page.run(`new Promise((resolve, reject) => {
+    const request = indexedDB.open('bloodline')
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => {
+      const read = request.result.transaction('versions').objectStore('versions').getAll()
+      read.onsuccess = () => resolve(JSON.parse(new TextDecoder().decode(read.result.at(-1))).project.tracks.length)
+      read.onerror = () => reject(read.error)
+      request.result.close()
+    }
+  })`)
+  assert.equal(tracks, 1, 'Expected the track added meanwhile in the newest earlier version')
+}
+
 /** A song of an older version, opened before there was any sound. Its file lacks the stretched audio, which is made again. */
 async function openOldSong() {
   await startOver()
@@ -296,7 +316,7 @@ async function openOldSong() {
 let step
 try {
   await page.allowDownloads(page.profile)
-  for (step of [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, openOldSong]) {
+  for (step of [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, keepLateWork, openOldSong]) {
     await step()
     console.log('Passed:', step.name)
   }
