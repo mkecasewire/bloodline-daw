@@ -257,6 +257,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Finish { action } => m.on_finish(action)
         .NewProject => replace(mut m, false)
         .Demo => replace(mut m, true)
+        .Template { msg: asked } => m.on_template(asked)
         .ReplaceNow { demo } => replace_now(mut m, demo)
         .Reaper { msg: action } => reaper_command(mut m, action)
         .ImportMidi => m.ask(CHOOSE_MIDI, 0.0)
@@ -398,12 +399,18 @@ priv fn replace(mut m: Model, demo: bool) {
 }
 
 priv fn replace_now(mut m: Model, demo: bool) {
-    stop(mut m, 0.0)
     if demo {
+        stop(mut m, 0.0)
         // The project stays until the demo's loops are ready; see `app_demo`.
         m.ask(LOAD_DEMO, 0.0)
         return
     }
+    clear_project(mut m)
+}
+
+// The host drops the stored audio.
+priv fn clear_project(mut m: Model) {
+    stop(mut m, 0.0)
     m.song.reset([])
     m.reset_view()
     m.ask(NEW_PROJECT, 0.0)

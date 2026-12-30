@@ -5,6 +5,7 @@ on its own for a bar. You'll have a 12-second WAV to share.
 
 | I want to… | Read |
 | --- | --- |
+| Start with drums, bass or a voice track in place | [Start from a template](templates.md) |
 | Bring in a recording or use it again | [Files and formats](files.md) |
 | Move, trim or cut clips | [The arrangement](arrangement.md) |
 | Set the beat, snap to the grid or loop a section | [Time and tempo](time.md) |
