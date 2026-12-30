@@ -49,3 +49,19 @@ body { margin: 0; overflow: hidden; overscroll-behavior: none }
 #clip-spectrum, #spectrum-reading { position: absolute; pointer-events: none; background: var(--field) }
 #spectrum-reading { left: 10px; right: 175px; bottom: 2px; height: 18px; padding-left: 2px;
   background: var(--base); color: var(--dark-ink); font: 11px/18px system-ui, sans-serif; white-space: nowrap; overflow: hidden }
+
+#film { position: fixed; z-index: 1; box-sizing: border-box; background: var(--field); border: 1px solid var(--detail-rule); user-select: none }
+#film header { display: flex; background: var(--base); border-bottom: 1px solid var(--rule) }
+#film :is(button, input) { font: inherit; color: inherit; background: var(--button); border: 1px solid var(--button-edge); border-radius: 0; padding: 2px 7px }
+#film button { cursor: pointer }
+#film button:hover { background: var(--button-hover) }
+#film button:disabled { opacity: .5; cursor: default }
+#film :focus-visible { outline: 2px solid var(--on-ink); outline-offset: 1px }
+#film header button { background: none; border: 0; padding: 4px 8px }
+#film [data-move] { flex: 1; min-width: 0; text-align: left; font-weight: 600; cursor: move; touch-action: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#film video { display: block; width: 100%; max-height: calc(100dvh - 120px) }
+#film p { margin: 0; padding: 14px; overflow-wrap: anywhere }
+#film footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 18px 6px 8px }
+#film input { width: 64px; background: var(--white) }
+#film [data-size] { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; padding: 0; border: 0; cursor: ew-resize; touch-action: none;
+  background: linear-gradient(135deg, transparent 50%, var(--rule) 50%) }

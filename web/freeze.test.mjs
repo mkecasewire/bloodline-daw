@@ -209,7 +209,7 @@ test('a frozen group sounds as it did, and all of it comes back', async () => {
   assert.deepEqual(again.plan().subarray(14), app.plan().subarray(14))
 
   // The level stays live. A new tempo has the devices play, and the old one the render.
-  app.press('M') // the last one, of the return
+  app.press('Mute Return')
   assert(difference(live, await listen(app)) > -40)
   app.key(1, 122)
   const { project, ...rest } = app.json()

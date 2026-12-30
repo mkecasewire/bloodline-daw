@@ -76,6 +76,28 @@ cell and choose **Insert stop**.
 Moving the playhead or stopping returns every track to the song. An export contains the song
 without the launcher.
 
+## Let one follow the other
+
+Cells and rows can change by themselves, exactly on the beat.
+
+1. Right-click a cell and choose **What follows…**, or **Row: next and tempo…** for the whole row.
+2. Choose what comes: **Next** or **Previous** down or up the track, **First**, **Last**, **Other** for any other one by
+   chance, or **Stop**. From the last, **Next** goes round to the first. An empty cell or a Stop ends the block.
+3. With **−** and **+** choose after how many bars, or click **Rounds** to count how often the loop plays.
+4. With a chance of 10 to 90% something else happens instead, such as playing on.
+
+A small sign in the cell says what is set: "4 Next" is the next one after four bars, "2x Stop" a stop after two rounds, and
+a question mark stands for chance. While it plays, the cell that comes next shows the bar on which it starts. **Go** and
+**Stop** still work at any time and come first; the count then begins with the new cell. If the next cell is not ready, the
+old one plays on.
+
+A row brings its whole next row, with its Stops and its tempo, if you started it with the row's own **Go**.
+
+**Tempo of the row** changes the tempo when that row starts, on its beat, also when it comes by itself. A row without a tempo
+leaves it as it is. While it differs from the song's tempo, tracks that would play the song are silent, and the bottom line
+shows the tempo. Any **Back** returns to the song and its tempo. Loops that do not follow the tempo keep their speed.
+Cells that play through VST3 plugins are prepared at the song's tempo and sound higher or lower at another one.
+
 ## Capture a performance
 
 **Capture** turns what you launch into ordinary clips in the song.
@@ -90,6 +112,9 @@ If something in the song would be replaced, Bloodline asks first. Choose **Add t
 **Discard**, or **Not now** to decide later with the **Capture** button. A performance that waits
 is not saved with the project.
 
+What cells and rows did by themselves is written down too. The tempos of rows are not: the clips come at the tempo of the
+song, on the same beats. The bottom line says so when you start.
+
 Clips land where you heard them. A repeating loop becomes one clip for each time it played,
 and the last one is cut where it stopped. Only the time a track spent away from the song is
 replaced; the rest stays. **Undo** takes the whole performance out again.
@@ -98,7 +123,7 @@ replaced; the rest stays. **Undo** takes the whole performance out again.
 
 Double-click a recorded loop, or right-click a cell and choose **Details…**, to set its volume, tempo and pitch
 or to play it once instead of repeating it. Notes have a length there instead of a volume. Double-click a
-row or track name to rename it. Right-click for more.
+row or track name to rename it. Right-click for more, such as **Colour…** for a colour that differs from the track.
 
 A loop must last at least a sixteenth of a beat. If a slower tempo would make one shorter,
 the tempo stays as it is and the bottom line tells you which loop is in the way.

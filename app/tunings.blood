@@ -1,0 +1,146 @@
+/// Choosing the tuning of the song: a panel with the built-in ones, and Scala files.
+namespace app;
+
+// Asks the host for a Scala file; see docs/architecture.md.
+priv const CHOOSE_SCALA: u32 = 188
+
+priv const TUNING_W: f64 = 360.0
+priv const TUNING_ROOT_W: f64 = 50.0
+
+/// The built-in tunings. The first is equal temperament, and those from `FIRST_ROOTED` on begin on a note.
+pub const TUNINGS: [str; 11] = [
+    "Equal temperament", "Quarter tones (24 equal steps)", "19 equal steps", "31 equal steps", "53 equal steps"
+    "Just intonation", "Pythagorean", "Quarter-comma meantone", "Werckmeister III", "Kirnberger III", "Vallotti",
+]
+priv const FIRST_ROOTED: u64 = 5
+
+/// What the controls of the panel ask for.
+@derive(Copy, Eq)
+pub enum TuningMsg {
+    Open
+    Choose { index: u64 }
+    /// Begins the scale on a note, 0 for C.
+    Root { root: u32 }
+    /// Asks the host for a Scala file.
+    Browse
+}
+
+/// The table for the plan. A key without a pitch, or beyond what the instruments play, is silent.
+priv fn table_of(scale: tuning.Scale, map: tuning.KeyboardMap) -> Vec<f64> fails { tuning.Invalid } {
+    let pitches = tuning.frequencies(scale, map)?
+    [{
+        let place = if x is .Some(hz) { 69.0 + 12.0 * std.f64.log2(hz / 440.0) } else { session.SILENT_KEY }
+        if place >= 0.0 && place <= 128.0 { place } else { session.SILENT_KEY }
+    } for x in pitches]
+}
+
+/// A built-in tuning by its place in `TUNINGS`, with A at 440 Hz; none for equal temperament.
+pub fn builtin_tuning(index: u64, root: u32) -> Option<session.Tuning> {
+    if index == 0 || index >= TUNINGS.len() || root >= 12 { return .None }
+    let scale = match index {
+        1 => tuning.equal(24) ?? return .None
+        2 => tuning.equal(19) ?? return .None
+        3 => tuning.equal(31) ?? return .None
+        4 => tuning.equal(53) ?? return .None
+        5 => tuning.temperament(.Just)
+        6 => tuning.temperament(.Pythagorean)
+        7 => tuning.temperament(.QuarterComma)
+        8 => tuning.temperament(.WerckmeisterIII)
+        9 => tuning.temperament(.KirnbergerIII)
+        _ => tuning.temperament(.Vallotti)
+    }
+    let from = if index < FIRST_ROOTED { 0 } else { root }
+    let keys = table_of(scale, tuning.KeyboardMap { middle: 60 + from }) ?? return .None
+    .Some(session.Tuning { name: TUNINGS[index].clone(), root: from, keys })
+}
+
+/// The place in `TUNINGS` of the song's tuning; none for a Scala file.
+fn Model.tuning_index(m: Model) -> Option<u64> {
+    let .Some(t) = m.song.project().tuning else { return .Some(0) }
+    let index = TUNINGS.find_index({ x => x == t.name })?
+    if builtin_tuning(index, t.root) == .Some(t.clone()) { .Some(index) } else { .None }
+}
+
+/// Tunes the song to a Scala file, with its keyboard map if `kbm` is not empty. False, after a notice, if they cannot be read.
+pub fn Model.read_tuning(mut m: Model, name: str, scl: [u8], kbm: [u8]) -> bool {
+    if m.drag.is_some() { return false }
+    let read = try {
+        let scale = tuning.read_scl(scl)?
+        let map = if kbm.is_empty() { tuning.KeyboardMap {} } else { tuning.read_kbm(kbm)? }
+        table_of(scale, map)?
+    } catch { reason => {
+        m.notice = "“$name” was not read: ${match reason {
+            .TooLarge => "it is too large"
+            .BadScale => "it is not a Scala scale"
+            .BadMap => "its keyboard map is damaged"
+            .BadReference => "its keyboard map gives no pitch to start from"
+            .OutOfRange => "its pitches are out of range"
+        }}."
+        return false
+    } }
+    if read.view_of().all({ x => x == session.SILENT_KEY }) { m.notice = "“$name” was not read: no key would sound."; return false }
+    let short = name[..name.floor_char_boundary(std.num.min(name.len(), session.MAX_NAME))].clone()
+    let done = m.song.set_tuning(.Some(session.Tuning { name: if short.is_empty() { "Scala file" } else { short }, keys: read }))
+    if done { m.notice = "The song is tuned to “$name”." }
+    done
+}
+
+fn on_tuning(mut m: Model, msg: TuningMsg) {
+    if m.drag.is_some() { return }
+    // Every message closes the open menu first.
+    m.menu = .Tuning
+    m.with_notes() { mut n => n.roll.menu = .None }
+    let root = if m.song.project().tuning is .Some(t) { t.root } else { 0 }
+    match msg {
+        .Open => {}
+        .Choose { index } => { let _ = m.song.set_tuning(builtin_tuning(index, root)) }
+        .Root { root: to } => if m.tuning_index() is .Some(index) && index >= FIRST_ROOTED { let _ = m.song.set_tuning(builtin_tuning(index, to)) }
+        .Browse => m.ask(CHOOSE_SCALA, 0.0)
+    }
+}
+
+/// Draws the panel.
+pub fn draw_tuning(mut v: ui.View<Msg>, m: Model) {
+    let small = ui.Font.sized(11.0, 0)
+    let w = TUNING_W
+    let h = 92.0 + 12.0 * ITEM_H + 42.0
+    let index = m.tuning_index()
+    let root = if m.song.project().tuning is .Some(t) { t.root } else { 0 }
+    let rooted = index is .Some(i) && i >= FIRST_ROOTED
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.stack("head", ui.Box { w: .Fill, h: px(92.0) }) { mut v =>
+            write(mut v, "Tuning", 16.0, 12.0, w - 32.0, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
+            let now = if index.is_none() && m.song.project().tuning is .Some(t) { "Scala file: ${t.name}" } else { "For the whole song, with A at 440 Hz." }
+            write(mut v, now, 16.0, 34.0, w - 32.0, 15.0, TEXT, small)
+            write(mut v, "Drums and VST3 plugins do not follow it.", 16.0, 50.0, w - 32.0, 15.0, DIM_TEXT, small)
+            write(mut v, "Begins on", w - TUNING_ROOT_W - 10.0, 74.0, TUNING_ROOT_W + 8.0, 15.0, if rooted { TEXT } else { DIM_TEXT }, small)
+        }
+        v.row("choices", ui.Box { w: .Fill, h: px(12.0 * ITEM_H) }) { mut v =>
+            v.col("tunings", ui.Box { w: px(w - TUNING_ROOT_W - 10.0), h: .Fill }) { mut v =>
+                for i in 0..TUNINGS.len() { v.col_ix(i, ui.Box {}) { mut v =>
+                    item(mut v, "tuning", TUNINGS[i], w - TUNING_ROOT_W - 10.0, index == .Some(i), Msg.Tuning { msg: .Choose { index: i } })
+                } }
+                item(mut v, "file", "Scala file…", w - TUNING_ROOT_W - 10.0, index.is_none(), Msg.Tuning { msg: .Browse })
+            }
+            if rooted { v.col("roots", ui.Box { w: px(TUNING_ROOT_W), h: .Fill }) { mut v =>
+                for i in 0..12u32 { v.col_ix(i.to_u64(), ui.Box {}) { mut v =>
+                    item(mut v, "root", PITCH_NAMES[i.to_u64()], TUNING_ROOT_W, root == i, Msg.Tuning { msg: .Root { root: i } })
+                } }
+            } }
+        }
+        v.row("foot", ui.Box { w: .Fill, h: px(42.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+            v.space()
+            button(mut v, "close", "Close", .Plain, 62.0, 24.0, false, Msg.Escape)
+        }
+    }
+}
+
+/// Tunes the song to the Scala file that the user chose, by its name and bytes, with the keyboard map in `kbm` if it has one.
+/// False after a notice that says what is wrong.
+@export("app_tuning_file")
+pub fn app_tuning_file(handle: u64, name: [u8], scl: [u8], kbm: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.read_tuning(text, scl, kbm)
+}

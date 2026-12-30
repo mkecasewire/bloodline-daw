@@ -78,6 +78,8 @@ test('Tab must visit every enabled control and return to the start', () => {
   const tree = [control(1, 'button', 'Play'), control(2, 'switch', 'Loop')]
   assert.deepEqual(accessibilityFaults(tree, [1, 2, 1]), [])
   assert.deepEqual(accessibilityFaults(tree, [1, 1]), ['Tab missed switch: Loop'])
+  // Clips are reached with the arrow keys.
+  assert.deepEqual(accessibilityFaults([...tree, control(3, 'button', 'Bass', { roledescription: 'clip' })], [1, 2, 1]), [])
   assert.deepEqual(accessibilityFaults(tree, [1, 2, 2]), ['Tab did not return to start'])
   assert.throws(() => checkFaults(accessibilityFaults([], []), {}), /No controls/)
 })

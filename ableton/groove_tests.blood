@@ -1,0 +1,49 @@
+/// Grooves of a set, with shifts worked out by hand.
+namespace ableton
+
+priv fn g_note(time: str, velocity: str) -> str { "<MidiNoteEvent Time=\"$time\" Duration=\"0.1\" Velocity=\"$velocity\" IsEnabled=\"true\" />" }
+
+priv fn g_clip(from: str, to: str, notes: str, groove: str) -> str {
+    "<MidiClip>${v("CurrentStart", from)}${v("CurrentEnd", to)}<Loop>${v("LoopStart", "0")}${v("LoopEnd", "1")}${v("StartRelative", "0")}${v("LoopOn", "true")}</Loop><GrooveSettings>${v("GrooveId", groove)}</GrooveSettings><Notes><KeyTracks><KeyTrack><Notes>$notes</Notes>${v("MidiKey", "60")}</KeyTrack></KeyTracks></Notes></MidiClip>"
+}
+
+// A groove of half a beat: the second sixteenth comes 0.1 late and has strength 40, the first 100.
+priv fn pool(amounts: (str, str, str, str)) -> str {
+    let notes = "${g_note("0", "100")}${g_note("0.35", "40")}"
+    let clip = "<MidiClip><Loop>${v("LoopStart", "0")}${v("LoopEnd", "0.5")}</Loop><Notes><KeyTracks><KeyTrack><Notes>$notes</Notes></KeyTrack></KeyTracks></Notes></MidiClip>"
+    "<GroovePool><Grooves><Groove Id=\"3\"><Clip><Value>$clip</Value></Clip>${v("Grid", "3")}${v("QuantizationAmount", amounts.0)}${v("TimingAmount", amounts.1)}${v("RandomAmount", amounts.2)}${v("VelocityAmount", amounts.3)}</Groove></Grooves></GroovePool>"
+}
+
+priv fn grooved(notes: str, amounts: (str, str, str, str), groove: str) -> Set {
+    let track = "<MidiTrack Id=\"5\"><DeviceChain><MainSequencer><ClipTimeable><ArrangerAutomation><Events>${g_clip("0", "2", notes, groove)}</Events></ArrangerAutomation></ClipTimeable></MainSequencer></DeviceChain></MidiTrack>"
+    read(std.bytes.of_str(live(track, "", pool(amounts)))) catch { Refused { .. } => Set {} }
+}
+
+test "a clip gets the groove of the set, with its amounts" {
+    let notes = "${g_note("0.02", "100")}${g_note("0.25", "100")}${g_note("0.75", "80")}"
+    let s = grooved(notes, ("0", "50", "0", "50"), "3")
+    let got = s.tracks[0].note_clips[0].notes.view_of()
+    // Half of 0.1 later, also in the second round of the groove, and half of the way to strength 40.
+    assert near(got[0].start, 0.02) && near(got[1].start, 0.3) && near(got[2].start, 0.8)
+    assert got[0].velocity == 100.0 && got[1].velocity == 70.0 && got[2].velocity == 60.0
+    assert says(s, "The groove of 1 clip of notes: worked into the notes, with the amounts of the set.") && s.left_out.is_empty()
+    // First to the lines, then the groove. Its chance is left out and named.
+    let tight = grooved(notes, ("100", "100", "10", "0"), "3")
+    let near_lines = tight.tracks[0].note_clips[0].notes.view_of()
+    assert near(near_lines[0].start, 0.0) && near(near_lines[1].start, 0.35) && says(tight, "without its random part")
+    // No groove.
+    let plain = grooved(notes, ("100", "100", "0", "0"), "-1")
+    assert near(plain.tracks[0].note_clips[0].notes[1].start, 0.25) && !says(plain, "groove")
+}
+
+test "a groove moves no note out of its loop" {
+    let s = grooved("${g_note("0", "100")}${g_note("0.95", "100")}${g_note("0.76", "100")}", ("100", "100", "0", "0"), "3")
+    let got = s.tracks[0].note_clips[0].notes.view_of()
+    assert got.len() == 3 && got[0].start == 0.0 && near(got[1].start, 0.85) && got[2].start < 1.0 && got[2].start > 0.99
+}
+
+test "an audio clip leaves its groove behind, and says so" {
+    let c = clip(("0", "4"), ("0", "4", "0"), "false", "false", "<GrooveSettings>${v("GrooveId", "3")}</GrooveSettings>${sample("D:/A/clap.wav", "441000")}")
+    let s = read(std.bytes.of_str(live(audio_track(c, ""), "", pool(("0", "50", "0", "0"))))) catch { Refused { .. } => Set {} }
+    assert s.tracks[0].clips.len() == 1 && says(s, "The groove of 1 audio clip.")
+}
