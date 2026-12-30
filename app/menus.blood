@@ -113,6 +113,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Cleanup => cleanup_panel(mut v, m)
         .HearNotes => hear_panel(mut v, m)
         .Beats => beats_panel(mut v, m)
+        .Align => align_panel(mut v, m)
         .Idea { list } => draw_idea_list(mut v, m, list)
         .BuiltinKey => draw_builtin_keys(mut v, m)
         .EditSound { x, y } => sound_menu(mut v, m, x, y)
@@ -135,6 +136,8 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
                 } }
             }
         }
+        .PickInput { track } => draw_pick_menu(mut v, m, track)
+        .FewInputs => draw_few_inputs(mut v, m)
         .Preferences { page } => {
             let w = preferences_w()
             panel(mut v, m, (m.w - w) / 2.0, 80.0, w, preferences_h(m)) { mut v => draw_preferences(mut v, m, page) }
@@ -280,6 +283,8 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     count += stretch.to_f64()
     let touching = m.touch_picked()
     if touching { count += 1.0 }
+    let can_align = picked_audio_clips(m).len() >= 2
+    if can_align { count += 1.0 }
     if !m.picked.is_empty() { count += 3.0 }
     if one_recording(m) { count += 9.0 }
     if m.range.is_some() { count += 3.0 }
@@ -290,11 +295,19 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     if wheels { count += 1.0 }
     if noted || m.picked.is_empty() { count += 1.0 }
     if !m.song.project().clips.is_empty() { count += 1.0 }
-    let other = other_takes(m)
+    // With the lanes in sight there are quicker ways to another take.
+    let with_takes = m.takes_track()
+    let lanes = with_takes is .Some(id) && m.shows_takes(id)
+    let other = if lanes { [] } else { other_takes(m) }
     count += other.len().to_f64()
+    if with_takes.is_some() { count += if lanes { 2.0 } else { 1.0 } }
     let w: f64 = 200.0
     panel(mut v, m, x, y, w, count * ITEM_H) { mut v =>
         for (clip, take, name) in other { item(mut v, name, name, w, false, Msg.ChooseTake { clip, take }) }
+        if with_takes is .Some(track) {
+            item(mut v, "takes", if lanes { "Hide takes" } else { "Show takes" }, w, false, Msg.Takes { msg: .Show { track } })
+            if lanes { item(mut v, "keep", "Keep only what plays", w, false, Msg.Takes { msg: .Keep }) }
+        }
         if noted { shortcut_item(mut v, "Edit notes", "Enter", w, Msg.EditNotes { clip: 0 }) }
         if m.picked.is_empty() { item(mut v, "new-notes", "New note clip", w, false, Msg.NewNotes { track: 0 }) }
         if selected {
@@ -324,6 +337,7 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
             if !m.picked.is_empty() { item(mut v, "edit-sound", "Edit audio…", w, false, Msg.EditSound { edit: .Choose { x, y } }) }
             if m.picked.len() == 2 { shortcut_item(mut v, "Join", "Ctrl+J", w, Msg.Join) }
             if touching { item(mut v, "crossfade", if m.blends_picked() { "Remove crossfade" } else { "Crossfade" }, w, false, Msg.Crossfade) }
+            if can_align { item(mut v, "align", "Line up", w, false, Msg.Align { action: .Start }) }
             item(mut v, "bounce", "Bounce in place", w, false, Msg.Render { msg: .Bounce })
             if !m.picked.is_empty() { item(mut v, "colour", "Colour…", w, false, Msg.Open { menu: .ClipColour { x, y } }) }
             if !m.picked.is_empty() { item(mut v, "to-launcher", "Copy to launcher", w, false, Msg.Launcher { act: .CopyClips }) }
@@ -410,7 +424,8 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
     // How many tracks an entry acts on, where it is more than this one.
     let count = m.along(id).len()
     let all = if count > 1 { " $count tracks" } else { "" }
-    let rows: f64 = 6.0 + renders.len().to_f64() + if t.kind == session.TRACK { 2.0 } else if group { 1.0 } else { 0.0 } + if sends { 1.0 } else { 0.0 } + if noted { 2.0 } else { 0.0 }
+    let drums = t.instrument is .Some(d) && d.kind == catalog.DRUMS
+    let rows: f64 = 6.0 + if drums { 1.0 } else { 0.0 } + renders.len().to_f64() + if t.kind == session.TRACK { 2.0 } else if group { 1.0 } else { 0.0 } + if sends { 1.0 } else { 0.0 } + if noted { 2.0 } else { 0.0 }
     panel(mut v, m, x, y, w, rows * ITEM_H + 66.0) { mut v =>
         item(mut v, "instrument", "Instrument", w, false, Msg.Instrument { msg: .Open { track: id } })
         shortcut_item(mut v, "Rename", "F2", w, Msg.Edit { what: .Track { id } })
@@ -422,6 +437,7 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
             item(mut v, "new-notes", "New note clip", w, false, Msg.NewNotes { track: id })
             item(mut v, "group", "Group$all", w, false, Msg.Group { id })
         }
+        if drums { item(mut v, "drums", "Split all drums", w, false, Msg.SplitDrums { track: id, only: .None }) }
         if sends { item(mut v, "sends", "Send to…", w, false, Msg.Open { menu: .Sends { id } }) }
         if group { item(mut v, "ungroup", "Ungroup", w, false, Msg.Ungroup { id }) }
         if noted { item(mut v, "export-midi", "Export MIDI", w, false, Msg.ExportMidi { scope: .Track { id } }) }

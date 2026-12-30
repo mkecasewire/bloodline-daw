@@ -52,7 +52,7 @@ test "a file keeps its markers, older files have none and damaged ones are refus
     copy.load(std.bytes.of_str(text))?
     assert copy.project() == s.project()
     let empty = Session.new().save()
-    copy.load(std.bytes.of_str(empty.replace("\"version\":26", "\"version\":10").replace(",\"markers\":[]", "")))?
+    copy.load(std.bytes.of_str(empty.replace("\"version\":39", "\"version\":10").replace(",\"markers\":[]", "")))?
     assert copy.project().markers.is_empty()
     for (old, bad) in [
         ("\"beat\":16.0", "\"beat\":32.0"), ("\"beat\":16.0", "\"beat\":-1.0"), ("\"beat\":32.0", "\"beat\":100001.0"), ("\"beat\":0.0", "\"beat\":20.0"),

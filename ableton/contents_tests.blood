@@ -279,3 +279,12 @@ test "loops, filters and the Drum Sampler of Live 12" {
     assert c.zones.len() == 1 && c.zones[0].low_key == 36 && c.zones[0].semitones == 5.0 && near(c.zones[0].gain, 0.5)
     assert near(c.zones[0].from, 0.25) && near(c.zones[0].to, 0.75) && c.zones[0].playback == .OneShot && c.devices[0].chains[0].key == .Some(36)
 }
+
+test "a clip names its colour in the numbers of its track, or has none" {
+    let riff = note_clip("", "")
+    let own = riff.replace(v("Color", "12"), "")
+    assert own != riff
+    // Up to Live 10 the number has another name, and the first colour is 140.
+    let xs: Vec<str> = [riff, own.replace("</MidiClip>", "${v("ColorIndex", "152")}</MidiClip>"), own.replace("</MidiClip>", "${v("Color", "-1")}</MidiClip>"), own]
+    assert [c.colour for c in set_of(midi(std.text.join(xs, ""), "", "")).tracks[0].note_clips] == [.Some(12), .Some(12), .None, .None]
+}

@@ -139,7 +139,7 @@ priv fn listen_reply(mut m: Model, clip: u32, progress: f64, data: [f64]) -> boo
     if progress < 1.0 { m.listening.progress = progress; return true }
     if m.listening.action == .Harmony { return read_harmony(mut m.listening, data) }
     let count: u64 = if m.listening.action == .Hits { 3 } else { 2 }
-    if data.len() != count || m.drag.is_some() || m.song.in_gesture() || m.song.recording().is_some() { return false }
+    if data.len() != count || m.drag.is_some() || m.song.in_gesture() || !m.song.recording().is_empty() { return false }
     m.song.begin()
     if !place_parts(mut m.song, c, data) { m.song.cancel(); return false }
     m.song.commit()

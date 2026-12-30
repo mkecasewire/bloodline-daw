@@ -98,7 +98,7 @@ replaced; the rest stays. **Undo** takes the whole performance out again.
 
 Double-click a recorded loop, or right-click a cell and choose **Details…**, to set its volume, tempo and pitch
 or to play it once instead of repeating it. Notes have a length there instead of a volume. Double-click a
-row or track name to rename it. Right-click for more.
+row or track name to rename it. Right-click for more, such as **Colour…** for a colour that differs from the track.
 
 A loop must last at least a sixteenth of a beat. If a slower tempo would make one shorter,
 the tempo stays as it is and the bottom line tells you which loop is in the way.

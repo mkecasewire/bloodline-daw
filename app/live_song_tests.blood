@@ -199,3 +199,19 @@ test "an import names a folder for each place that holds missing files" {
     x.found[3] = true
     assert x.folders()[0] == ("D:\\Samples\\Drums", 2)
 }
+
+priv fn painted(start: str, end: str, tag: str, colour: str) -> str {
+    riff(start, end, "4", event("0", "")).replace("<Notes><KeyTracks>", "${val(tag, colour)}<Notes><KeyTracks>")
+}
+
+test "clips and cells of a Live set keep a colour that differs from their track" {
+    // The track has colour 15, which looks like 1. The last clip is written as in Live 10.
+    let clips = "${painted("8", "12", "Color", "15")}${painted("16", "20", "Color", "5")}${painted("24", "28", "Color", "-1")}${painted("32", "36", "ColorIndex", "148")}"
+    let track = live_strip("MidiTrack", 3, -1, "Keys", [], "", clips, "")
+    let (s, _) = imported(set_from(slots_of(track, [painted("0", "4", "Color", "8"), painted("0", "4", "Color", "15")])))?
+    let p = s.project()
+    // Each clip begins a beat into its loop, so it goes round in two pieces.
+    let (third, fourth) = (live_colour(5), live_colour(8))
+    assert [c.colour for c in p.clips] == [.None, .None, .Some(third), .Some(third), .None, .None, .Some(fourth), .Some(fourth)]
+    assert [if c.clip is .Some(x) { x.colour } else { Option<u32>.None } for c in p.cells] == [.Some(live_colour(8)), .None]
+}

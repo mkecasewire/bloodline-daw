@@ -119,6 +119,34 @@ pub fn Session.move_clips(mut s: Session, ids: [u32], beats: f64, tracks: i64) -
     finish(mut s, move before)
 }
 
+/// Moves each clip to its given start beat in one undo step without stretching.
+pub fn Session.set_clip_starts(mut s: Session, moves: [(u32, f64)]) -> bool {
+    if moves.is_empty() { return false }
+    let ids: Vec<u32> = []
+    let old: Vec<Clip> = []
+    let group: Vec<Clip> = []
+    let changed = false
+    for (id, beat) in moves {
+        if !beat.is_finite() || has(ids, id) { return false }
+        let .Some(i) = clip_index(s.p, id) else { return false }
+        let c = s.p.clips[i].clone()
+        let next = std.f64.clamp(beat, 0.0, MAX_BEATS)
+        if next != c.start { changed = true }
+        ids.push(id)
+        old.push(c.clone())
+        c.start = next
+        group.push(move c)
+    }
+    s.left_behind = false
+    if !changed { return true }
+    let pairs = [(old[i].clone(), group[i].clone()) for i in 0..group.len()]
+    let before = s.p.clone()
+    s.p.clips.retain { c => !has(ids, c.id) }
+    place(mut s.p, move group)
+    carry_along(mut s, before, pairs, true)
+    finish(mut s, move before)
+}
+
 /// Places copies of clips where `move_clips` would move them. Returns the new ids, or none if nothing was copied.
 pub fn Session.copy_clips(mut s: Session, ids: [u32], beats: f64, tracks: i64) -> Vec<u32> {
     let group = picked(s.p, ids)
@@ -144,10 +172,12 @@ pub fn Session.trim_start(mut s: Session, id: u32, beat: f64) -> bool {
     let at = std.f64.max(lo, std.f64.min(hi, beat))
     if at == c.start { return true }
     let skip = c.inside(at, bpm)
+    let off = c.clone()
+    if skip > 0.0 { keep_head(mut off, at, bpm) }
     c.start = at
     c.offset = std.f64.max(0.0, c.offset + skip)
     c.dur = std.f64.max(MIN_CLIP_S, c.dur - skip)
-    replace_clip(mut s, i, move c)
+    replace_trimmed(mut s, i, move c, if skip > 0.0 { .Some(move off) } else { .None })
 }
 
 /// Moves a clip's right edge to a beat, limited by the source audio, the last take in it and the minimum length. A note clip may be longer
@@ -161,17 +191,24 @@ pub fn Session.trim_end(mut s: Session, id: u32, beat: f64) -> bool {
     let dur = std.f64.max(MIN_CLIP_S, std.f64.min(most, c.inside(beat, s.p.bpm)))
     // Converting an unchanged edge to beats and back may be off by a rounding error.
     if std.f64.abs(dur - c.dur) < 0.000000001 { return true }
+    let off = c.clone()
+    let less = dur < c.dur
     c.dur = dur
-    replace_clip(mut s, i, move c)
+    if less { keep_tail(mut off, c.end(s.p.bpm), s.p.bpm) }
+    replace_trimmed(mut s, i, move c, if less { .Some(move off) } else { .None })
 }
 
-priv fn replace_clip(mut s: Session, i: u64, move c: Clip) -> bool {
+// `off` is what a trim takes away. Its automation goes with it, as that of a deleted clip does.
+priv fn replace_trimmed(mut s: Session, i: u64, move c: Clip, off: Option<Clip>) -> bool {
     let before = s.p.clone()
     fit_fades(mut c)
     s.p.clips.remove(i) catch { NotFound { .. } => return false }
     place(mut s.p, [move c])
+    if s.carries() && off is .Some(x) { cut_lanes(mut s.p, [x.clone()]) }
     finish(mut s, move before)
 }
+
+priv fn replace_clip(mut s: Session, i: u64, move c: Clip) -> bool { replace_trimmed(mut s, i, move c, .None) }
 
 /// Cuts a clip in two at a beat and returns the id of the right part; the left part keeps `id`.
 /// `.None` unless both parts reach the minimum length.

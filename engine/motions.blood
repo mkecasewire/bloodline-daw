@@ -115,8 +115,9 @@ priv fn read_motions(mut p: Plan, words: [f64]) -> u32 {
     PLAN_OK
 }
 
-/// Brings every control that a lane or a motion moves to its value at `at`. `clock` runs on while the song is stopped.
-priv fn read_controls(mut p: Plan, at: u64, clock: u64, rate: f64) {
+/// Brings every control that a lane or a motion moves to its value for the sound that reaches it now. `late` and `done` are
+/// those of the mix; before they are known, empty ones stand for no delay.
+priv fn read_controls(mut p: Plan, late: [u64], done: [u64], now: Moment) {
     for k in 0..p.motions.len() {
         let i = p.motions[k].index
         let base = p.motions[k].base
@@ -129,13 +130,20 @@ priv fn read_controls(mut p: Plan, at: u64, clock: u64, rate: f64) {
             }
         }
     }
-    read_lanes(mut p, at.to_f64() / rate)
-    let (beat, bpm) = beat_at(p.paces, clock.to_f64(), rate)
-    let glide = SLOPE_S * bpm / 60.0
+    read_lanes(mut p, late, done, now)
+    let behind: u64 = 0
+    let place = beat_at(p.paces, now.motions_at(0).to_f64(), now.rate)
     for k in 0..p.motions.len() {
         let m = p.motions[k].clone()
         let i = m.index
         let steps = p.steps[m.first..m.first + m.count]
+        let by_now = lateness(p, late, done, m.what, i)
+        if by_now != behind {
+            behind = by_now
+            place = beat_at(p.paces, now.motions_at(behind).to_f64(), now.rate)
+        }
+        let (beat, bpm) = place
+        let glide = SLOPE_S * bpm / 60.0
         let by = m.depth * if m.follower != NO_UNIT { catalog.loudness(p.followers[m.follower].level) }
             else { catalog.swing(m.shape, m.beats, m.seed, steps, beat, if m.what == 1 { 0.0 } else { glide }) }
         if m.what == 1 {
@@ -156,9 +164,6 @@ priv fn read_controls(mut p: Plan, at: u64, clock: u64, rate: f64) {
         }
     }
 }
-
-/// Where motions are: the playhead, and what has rung out since a stop.
-fn Engine.clock(e: Engine) -> u64 { e.pos + if e.tailing { e.tail } else { 0 } }
 
 /// Notes the highest sample of a track, before or after its effects.
 priv fn hear_track(mut all: [Follower], from: u64, after: bool, left: [f32], right: [f32]) {

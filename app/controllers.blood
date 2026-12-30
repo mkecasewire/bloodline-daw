@@ -318,7 +318,7 @@ pub fn Model.control_snapshot(m: Model) -> str {
         let t = p.tracks[i]
         let mute: u32 = if t.mute { 1 } else { 0 }
         let solo: u32 = if t.solo { 1 } else { 0 }
-        let armed: u32 = if m.rec.armed == .Some(t.id) || m.rec.keys == .Some(t.id) { 1 } else { 0 }
+        let armed: u32 = if m.is_armed(t.id) { 1 } else { 0 }
         let selected: u32 = if m.shows_chosen(t.id) { 1 } else { 0 }
         out.push("\nT\t${t.id}\t${norm_gain(t.gain)}\t${norm_pan(t.pan)}\t${mute}\t${solo}\t${armed}\t${selected}\t${meter_norm(m, 2 + 2 * i)}\t${clean_name(t.name)}")
     }
