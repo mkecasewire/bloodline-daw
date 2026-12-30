@@ -106,7 +106,7 @@ priv fn fill_grid(mut g: Grid, song: session.Session) {
         let .Some(row) = g.rows.find_index({ r => r.id == c.row }) else { continue }
         let .Some(col) = cols.get_cloned(c.track) else { continue }
         g.cells[row * g.tracks.len() + col] = if c.clip is .Some(x) {
-            GridCell { id: x.id, kind: .Audio, name: x.name.clone(), beats: short_number(x.beats(p.bpm), 1), notes: x.is_notes(), waits: song.cell_waits(x.id) }
+            GridCell { id: x.id, kind: .Audio, name: x.name.clone(), beats: short_number(x.beats(p.bpm), 1), notes: song.has_notes(x), waits: song.cell_waits(x.id) }
         } else { GridCell { kind: .Stop } }
     }
 }
@@ -686,6 +686,7 @@ pub fn Model.launcher_hint(m: Model) -> str {
         let sound = if m.song.clip_notes(id).is_some() { "its notes may be silent" } else { "it plays without them" }
         return "This cell is not ready: $sound until the companion app has run it through the plugins of its track."
     }
+    if m.clip_at(m.cursor_place()) is .Some(id) && m.song.cell_stretches(id) { return "Stretching this cell. Until then it stays on the beat, but higher or lower than it should be." }
     if m.launch.grid.rows.is_empty() { return "Drop a loop into the grid, or drag a clip of the song over the Launch button and into a cell." }
     let when = match m.launch.start { .Now => "at once", .Beat => "on the next beat", .Bar => "on the next bar" }
     "Go starts a cell or a row $when. Back returns a track to the song. G goes to the arrangement."
@@ -738,8 +739,9 @@ pub fn draw_cell_details(mut v: ui.View<Msg>, m: Model) {
     let .Some(p) = m.cursor_place() else { return }
     let .Some(c) = m.song.cell(p.row, p.track) else { return }
     let .Some(x) = c.clip else { return }
-    let w: f64 = 300.0
-    let h: f64 = 150.0
+    let w: f64 = 308.0
+    let notes = m.song.has_notes(x)
+    let h: f64 = if notes { 150.0 } else { 186.0 }
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.stack("cell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             // A click inside must not close the panel.
@@ -754,9 +756,18 @@ pub fn draw_cell_details(mut v: ui.View<Msg>, m: Model) {
                         button(mut v, "loop", "Repeat", if x.once { .Plain } else { .On }, 60.0, 22.0, true, Msg.Launcher { act: .Once { on: false } })
                         button(mut v, "once", "Play once", if x.once { .On } else { .Plain }, 66.0, 22.0, true, Msg.Launcher { act: .Once { on: true } })
                     }
-                    if !x.is_notes() { slider(mut v, m, "gain", "Cell volume", .Cell { row: p.row, track: p.track }, 120.0) }
+                    if !notes { slider(mut v, m, "gain", "Cell volume", .Cell { row: p.row, track: p.track }, 120.0) }
                 }
-                if x.is_notes() {
+                if !notes {
+                    v.row("tempo", ui.Box { h: px(40.0), gap: 8.0 }) { mut v =>
+                        draw_field(mut v, m, x.id, clip_sound_text(.Tempo, x.tempo, x.pitch), 0, "Clip tempo", .Tempo)
+                        draw_field(mut v, m, x.id, clip_sound_text(.Pitch, x.tempo, x.pitch), 1, "Pitch", .Pitch)
+                        v.col("follow", ui.Box { w: px(66.0), h: .Fill, justify: .End }) { mut v =>
+                            value_button(mut v, "press", "Follow tempo", "Follow", if x.tempo != 0.0 { .On } else { .Plain }, 66.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Follow { clip: x.id })
+                        }
+                    }
+                }
+                if notes {
                     group(mut v, "bars") { mut v =>
                         for bars in [1u32, 2, 4, 8] {
                             let on = x.dur == (bars * m.bars().at(0.0)).to_f64()

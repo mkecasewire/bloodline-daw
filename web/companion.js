@@ -4,6 +4,7 @@ import { CompanionSocket } from './companion-socket.js'
 export const COMPANION_URL = 'ws://127.0.0.1:47813/'
 
 const HEAD = 48
+// Of a note, and of a point of a setting's course.
 const NOTE = 16
 const [AUDIO, STATE, VST2_STATE] = [1, 2, 3]
 const GONE = 'The companion app has stopped.'
@@ -83,6 +84,8 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     paired: hello.paired,
     /** Whether it runs instruments. Its first version does not. */
     notes: !!hello.notes,
+    /** Whether it lists the settings of plugins and moves them. Earlier versions do not. */
+    settings: !!hello.settings,
     /** The companion shows a code for the user to type into the page. */
     async showCode() {
       await ask('pair')
@@ -116,6 +119,10 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     },
     /** The plugin's settings, to keep in the project. */
     state: async (plugin) => new Uint8Array(await ask(`state ${plugin}`, plugin), HEAD).slice(),
+    /** The settings that automation can move, as `{ id, name, value }` with values from 0 to 1. */
+    settingsOf: async (plugin) => (await ask(`settings ${plugin}`, plugin)).settings,
+    /** How a plugin writes values of a setting, at most 1,024 at once; empty where it does not say. */
+    texts: async (plugin, setting, values) => (await ask(`text ${plugin} ${setting} ${values.map((x) => x.toFixed(9)).join(' ')}`, plugin)).texts,
     /** `vst2` is the plugin's VST2 id, if its VST2 version saved these settings. */
     async setState(plugin, bytes, vst2) {
       await send((re) => {
@@ -128,16 +135,18 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     /**
      * Processes stereo audio, at most 65,536 frames at once. `at` is its place in the song in frames. `count` in the answer is
      * the number of the newest edit that the audio already includes. `notes` are the keys that an instrument presses and lets
-     * go, in order: `{ at, key, velocity }` with the frame in this audio, and velocity 0 to let go.
+     * go, in order: `{ at, key, velocity }` with the frame in this audio, and velocity 0 to let go. `moves` are points
+     * `{ at, setting, value }`, one setting after the other, with straight lines between them.
      */
-    async process(plugin, { left, right, at, bpm, beatsPerBar, notes = [] }) {
+    async process(plugin, { left, right, at, bpm, beatsPerBar, notes = [], moves = [] }) {
       const frames = left.length
       const data = await send((re) => {
-        const view = message(AUDIO, re, plugin, frames * 8 + notes.length * NOTE)
+        const view = message(AUDIO, re, plugin, frames * 8 + (notes.length + moves.length) * NOTE)
         view.setUint32(12, frames, true)
         view.setFloat64(16, at, true)
         view.setFloat64(24, bpm, true)
         view.setFloat64(32, beatsPerBar, true)
+        view.setUint32(40, moves.length, true)
         view.setUint32(44, notes.length, true)
         new Float32Array(view.buffer, HEAD, frames).set(left)
         new Float32Array(view.buffer, HEAD + frames * 4, frames).set(right)
@@ -146,6 +155,12 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
           view.setUint32(place, note.at, true)
           view.setUint32(place + 4, note.key, true)
           view.setFloat32(place + 8, note.velocity, true)
+        }
+        for (const [i, move] of moves.entries()) {
+          const place = HEAD + frames * 8 + (notes.length + i) * NOTE
+          view.setUint32(place, move.at, true)
+          view.setUint32(place + 4, move.setting, true)
+          view.setFloat64(place + 8, move.value, true)
         }
         return view.buffer
       }, plugin)

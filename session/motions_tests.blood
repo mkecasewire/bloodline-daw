@@ -3,70 +3,73 @@ namespace session
 
 priv fn swing_of(param: u32, depth: f64) -> Motion { Motion { param, shape: 1, beats: 4.0, depth } }
 
+// The control of a device in the rack. Its track has id 1.
+priv fn knob_of(target: u32, param: u32) -> Control { Control { track: 1, target, param } }
+
+priv fn moving(s: Session, id: Control) -> Option<Motion> { if s.motion(id) is .Some(x) { .Some(x.to_owned()) } else { .None } }
+
 test "a motion is set, changed, kept in range, removed and undone" {
     let s = rack()
     let before = s.project().to_owned()
-    assert s.set_motion(8, swing_of(5, 0.25)) && s.motion(8, 5) == .Some(swing_of(5, 0.25))
-    assert s.set_motion(8, swing_of(0, 0.5)) && s.set_motion(8, Motion { beats: 9999.0, ..swing_of(5, 7.0) })
-    assert s.motion(8, 5) == .Some(Motion { param: 5, shape: 1, beats: catalog.MAX_ROUND, depth: 1.0 })
+    assert s.set_motion(knob_of(8, 5), swing_of(5, 0.25)) && moving(s, knob_of(8, 5)) == .Some(swing_of(5, 0.25))
+    assert s.set_motion(knob_of(8, 0), swing_of(0, 0.5)) && s.set_motion(knob_of(8, 5), Motion { beats: 9999.0, ..swing_of(5, 7.0) })
+    assert moving(s, knob_of(8, 5)) == .Some(Motion { param: 5, shape: 1, beats: catalog.MAX_ROUND, depth: 1.0 })
     assert s.device(8) is .Some(d) && [x.param for x in d.motions] == [0, 5]
-    assert s.clear_motion(8, 0) && !s.clear_motion(8, 0) && s.motion(8, 0).is_none()
+    assert s.clear_motion(knob_of(8, 0)) && !s.clear_motion(knob_of(8, 0)) && s.motion(knob_of(8, 0)).is_none()
     // The sampler of the track moves too.
-    assert s.set_motion(6, swing_of(0, 0.1)) && s.undo()
+    assert s.set_motion(knob_of(6, 0), swing_of(0, 0.1)) && s.undo()
     let rev = s.revision()
-    for bad in [swing_of(6, 0.5), Motion { shape: 5, ..swing_of(5, 0.5) }, Motion { beats: std.f64.NAN, ..swing_of(5, 0.5) }, swing_of(5, std.f64.INFINITY)] {
-        assert !s.set_motion(8, bad)
+    assert !s.set_motion(knob_of(8, 6), swing_of(6, 0.5))
+    for bad in [Motion { shape: 7, ..swing_of(5, 0.5) }, Motion { shape: 5, ..swing_of(5, 0.5) }, Motion { beats: std.f64.NAN, ..swing_of(5, 0.5) }, swing_of(5, std.f64.INFINITY)] {
+        assert !s.set_motion(knob_of(8, 5), bad)
     }
-    assert !s.set_motion(99, swing_of(0, 0.5)) && s.revision() == rev
+    assert !s.set_motion(knob_of(99, 0), swing_of(0, 0.5)) && s.revision() == rev
     for _ in 0..4u64 { assert s.undo() }
     assert s.project() == before
 }
 
 test "a copy of a track or an effect moves too, and a removed one leaves nothing" {
     let s = rack()
-    assert s.set_motion(8, swing_of(5, 0.25))
+    assert s.set_motion(knob_of(8, 5), swing_of(5, 0.25))
     let effect = s.copy_effect(8, 0, 0) ?? 0
-    assert s.motion(effect, 5) == .Some(swing_of(5, 0.25))
+    assert moving(s, knob_of(effect, 5)) == .Some(swing_of(5, 0.25))
     let track = s.duplicate_track(1) ?? 0
     assert s.track(track) is .Some(t) && t.effects[1].motions.len() == 1 && t.effects[1].id != 8
-    assert s.remove_device(8) && s.motion(effect, 5).is_some()
+    assert s.remove_device(8) && s.motion(knob_of(effect, 5)).is_some()
 }
 
 test "the plan holds the motions of devices in use, and changing one sends no whole plan" {
     let s = rack()
     let still = read_words(s, 0.0)
-    assert s.set_motion(8, swing_of(5, 0.25))
+    assert s.set_motion(knob_of(8, 5), swing_of(5, 0.25))
     let words = read_words(s, 0.0)
-    assert words.len() == still.len() + 4 && words[10] == still[10] + 4.0 && words[13] == still[13]
-    let count = 20 + 6 * words[8].to_u64()
-    // The sampler, the equaliser and then the delay, whose settings come last.
-    assert words[count + 2 * 6 + 4] == 10.0
-    let end = count + 6 * words[9].to_u64() + words[10].to_u64()
-    assert words[end - 4..end] == [5.0, 1.0, 4.0, 0.25]
-    assert s.set_motion(8, swing_of(5, 0.5)) && read_words(s, words[13])[14] == 0.0
-    assert s.set_device_on(8, false) && read_words(s, 0.0)[10] == still[10] - 6.0
+    assert words.len() == still.len() + 8 && words[10] == still[10] && words[13] == still[13]
+    // The sampler, the equaliser and then the delay.
+    assert words[words.len() - 8..] == [1.0, 2.0, 5.0, 1.0, 4.0, 0.25, 0.0, 0.0]
+    assert s.set_motion(knob_of(8, 5), swing_of(5, 0.5)) && read_words(s, words[13])[14] == 0.0
+    assert s.set_device_on(8, false) && read_words(s, 0.0).len() == still.len() - 12
 }
 
 test "motions survive saving, and damaged ones are refused" {
     let s = rack()
-    assert s.set_motion(8, swing_of(0, 0.5)) && s.set_motion(8, swing_of(5, 0.25))
+    assert s.set_motion(knob_of(8, 0), swing_of(0, 0.5)) && s.set_motion(knob_of(8, 5), swing_of(5, 0.25))
     let good = s.save()
     let copy = Session.new()
     copy.load(std.bytes.of_str(good))?
     assert copy.save() == good && copy.project() == s.project()
-    let row = "{\"param\":5,\"shape\":1,\"beats\":4.0,\"depth\":0.25}"
+    let row = "{\"param\":5,\"shape\":1,\"beats\":4.0,\"depth\":0.25,\"seed\":0,\"steps\":[]}"
     for (to, reason) in [
-        ("{\"param\":6,\"shape\":1,\"beats\":4.0,\"depth\":0.25}", "invalid motion of a setting"),
-        ("{\"param\":5,\"shape\":9,\"beats\":4.0,\"depth\":0.25}", "invalid motion of a setting"),
-        ("{\"param\":5,\"shape\":1,\"beats\":0.0,\"depth\":0.25}", "invalid motion of a setting"),
-        ("{\"param\":5,\"shape\":1,\"beats\":4.0,\"depth\":9.0}", "invalid motion of a setting"),
-        ("{\"param\":0,\"shape\":1,\"beats\":4.0,\"depth\":0.25}", "two motions move one setting"),
+        ("{\"param\":6,\"shape\":1,\"beats\":4.0,\"depth\":0.25,\"seed\":0,\"steps\":[]}", "invalid motion of a setting"),
+        ("{\"param\":5,\"shape\":9,\"beats\":4.0,\"depth\":0.25,\"seed\":0,\"steps\":[]}", "invalid motion of a setting"),
+        ("{\"param\":5,\"shape\":1,\"beats\":0.0,\"depth\":0.25,\"seed\":0,\"steps\":[]}", "invalid motion of a setting"),
+        ("{\"param\":5,\"shape\":1,\"beats\":4.0,\"depth\":9.0,\"seed\":0,\"steps\":[]}", "invalid motion of a setting"),
+        ("{\"param\":0,\"shape\":1,\"beats\":4.0,\"depth\":0.25,\"seed\":0,\"steps\":[]}", "two motions move one setting"),
     ] {
         assert good.contains(row) && load_reason(mut copy, good.replace(row, to)) == reason && copy.save() == good
     }
     // Version 10 had none.
     let still = rack()
-    copy.load(std.bytes.of_str(still.save().replace(",\"motions\":[]", "").replace("\"version\":22", "\"version\":10")))?
+    copy.load(std.bytes.of_str(still.save().replace(",\"motions\":[]", "").replace(",\"main_motions\":[]", "").replace("\"version\":23", "\"version\":10")))?
     assert copy.project() == still.project()
 }
 
@@ -74,10 +77,10 @@ test "a frozen track keeps its motions as they were, and a project has room for 
     let s = short_song()
     s.add_clip(1, 1, 0.0)
     let id = effect_on(mut s, 1)
-    assert s.set_motion(id, swing_of(2, 0.5))
+    assert s.set_motion(knob_of(id, 2), swing_of(2, 0.5))
     let sound = tone(mut s, 6.0)
     assert s.freeze([(1, sound)])
-    assert !s.set_motion(id, swing_of(2, 0.25)) && s.take_refusal() && !s.clear_motion(id, 2) && s.motion(id, 2) == .Some(swing_of(2, 0.5))
+    assert !s.set_motion(knob_of(id, 2), swing_of(2, 0.25)) && s.take_refusal() && !s.clear_motion(knob_of(id, 2)) && moving(s, knob_of(id, 2)) == .Some(swing_of(2, 0.5))
 
     let full = Session.new()
     let made: u64 = 0
@@ -87,8 +90,47 @@ test "a frozen track keeps its motions as they were, and a project has room for 
         if made % 320 == 0 { assert full.add_track("T").is_some() }
         let track = full.project().tracks[(made / 320)].id
         if param == 0 { device = full.add_effect(track, catalog.EQUALISER, 99) ?? 0 }
-        assert full.set_motion(device, swing_of(param, 0.1))
+        assert full.set_motion(Control { track, target: device, param }, swing_of(param, 0.1))
         made += 1
     }
-    assert !full.set_motion(device, swing_of(19, 0.1))
+    assert !full.set_motion(at_level(0, 0), swing_of(0, 0.1))
+}
+
+priv fn at_level(track: u32, target: u32) -> Control { Control { track, target, param: VOLUME } }
+
+test "volume, pan, sends and the main volume move, and copies and removals take that along" {
+    let s = rack()
+    let back: u32 = 5
+    assert s.set_send(1, back, 0.5)
+    let send = if s.track(1) is .Some(t) { t.sends[0].id } else { 0 }
+    let before = s.project().to_owned()
+    let still = read_words(s, 0.0)
+    let steps = Motion { shape: catalog.STEPS, steps: [1.0, -3.0, 0.5], ..swing_of(0, 0.5) }
+    assert s.set_motion(at_level(1, 0), swing_of(0, 0.1)) && s.set_motion(knob_of(0, PAN), swing_of(0, 0.2))
+    assert s.set_motion(at_level(1, send), steps) && s.set_motion(at_level(0, 0), Motion { shape: catalog.RANDOM, seed: 9, ..swing_of(0, 0.3) })
+    assert s.set_motion(at_level(back, 0), swing_of(0, 0.4))
+    assert moving(s, knob_of(0, PAN)) == .Some(swing_of(PAN, 0.2))
+    assert moving(s, at_level(1, send)) == .Some(Motion { steps: [1.0, -1.0, 0.5], ..steps.clone() })
+    let words = read_words(s, 0.0)
+    let tracks = words[8]
+    assert words[13] == still[13] && read_words(s, words[13])[14] == 0.0
+    assert words[still.len()..] == [
+        0.0, 0.0, 0.0, 1.0, 4.0, 0.1, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 4.0, 0.2, 0.0, 0.0
+        2.0, 0.0, 0.0, 5.0, 4.0, 0.5, 0.0, 3.0, 1.0, -1.0, 0.5
+        0.0, tracks - 1.0, 0.0, 1.0, 4.0, 0.4, 0.0, 0.0, 0.0, tracks, 0.0, 6.0, 4.0, 0.3, 9.0, 0.0
+    ]
+    // The main track has no pan, and a level needs its send. Steps need at least one.
+    assert !s.set_motion(knob_of(0, 2), swing_of(0, 0.1)) && !s.set_motion(Control { track: 0, target: 0, param: PAN }, swing_of(0, 0.1))
+    assert !s.set_motion(at_level(back, send), swing_of(0, 0.1)) && !s.set_motion(at_level(1, 0), Motion { steps: [], ..steps.clone() })
+    assert !s.set_motion(at_level(1, 0), Motion { steps: [std.f64.NAN], ..steps.clone() })
+    // A turned knob keeps them, and a copied track has its own.
+    assert s.set_send(1, back, 0.7) && s.set_track_gain(1, 0.5) && s.motion(at_level(1, send)).is_some()
+    let twin = s.duplicate_track(1) ?? 0
+    assert s.track(twin) is .Some(t) && t.motions.len() == 2 && t.sends[0].motions.len() == 1 && t.sends[0].id != send
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert load_reason(mut copy, s.save().replace("\"main_motions\":[{\"param\":0", "\"main_motions\":[{\"param\":1")) == "invalid motion of a setting"
+    assert s.remove_send(1, back) && s.motion(at_level(1, send)).is_none() && s.motion(at_level(1, 0)).is_some()
+    while s.project() != before { assert s.undo() }
 }

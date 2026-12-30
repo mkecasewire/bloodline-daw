@@ -161,6 +161,56 @@ test "the export for played notes refuses damaged input" {
     assert !app_take_note(0, 0.0, 60, 0.5, true)
 }
 
+// The bend of the only clip on a track, as `beat=value` from the start of the clip.
+priv fn bends(r: Rig, track: u32) -> str {
+    for c in r.m.song.project().clips {
+        if c.track == track { return std.text.join([ "${short_number(x.beat - c.start, 2)}=${short_number(x.value, 2)}" for x in r.m.song.placed_wheels(c).bend], " ") }
+    }
+    ""
+}
+
+test "the wheels are kept with the notes, from where they stood before the take" {
+    let (r, id) = keyed(120.0)
+    run_from(mut r, 4.0)
+    assert r.m.take_wheels(-9.0, 0.5, 0.25)
+    begin_song(mut r)
+    // The pedal is down, so no end of the note arrives before the take stops.
+    assert r.m.take_note(0.0, 60, 0.5, true)
+    assert r.m.take_wheels(1.0, 1.0, 0.25) && r.m.take_wheels(1.5, 0.0, 0.25)
+    assert !r.m.take_wheels(std.f64.NAN, 0.0, 0.0) && !r.m.take_wheels(1.6, 1.1, 0.0) && !r.m.take_wheels(1.6, 0.0, -0.1) && !r.m.take_wheels(1.0e300, 0.0, 0.0)
+    pass(mut r, 1.9)
+    r.m.record()
+    assert sheet(r, id) == "4+4 0:3.8:60"
+    assert bends(r, id) == "0=0.5 2=0.5 2=1 3=1 3=0 4=0"
+    r.m.effects.clear()
+    assert !r.m.take_wheels(0.0, 0.0, 0.0) && !app_take_wheels(0, 0.0, 0.0, 0.0)
+    // The clip says so, and its menu takes them out in one step.
+    r.redraw()
+    let clip = r.m.song.project().clips[0].id
+    r.m.picked = [clip]
+    assert r.m.picks_wheels()
+    on(mut r.m, .DropWheels, ui.Cmds.new())
+    assert !r.m.song.has_wheels(clip) && sheet(r, id) == "4+4 0:3.8:60" && r.m.song.undo() && bends(r, id) != ""
+}
+
+test "round a loop, every take has its own wheels and what is held at the turn" {
+    let (r, id) = keyed(120.0)
+    assert r.m.song.set_loop(0.0, 4.0) && r.m.song.set_loop_on(true)
+    run_from(mut r, 0.0)
+    begin_song(mut r)
+    assert r.m.take_note(0.0, 60, 0.5, true) && r.m.take_wheels(0.5, -1.0, 0.0)
+    pass(mut r, 1.0)
+    // Two beats into the second round of two seconds.
+    assert r.m.take_note(1.5, 60, 0.5, false) && r.m.take_note(3.0, 62, 0.5, true) && r.m.take_wheels(3.5, 0.0, 0.0)
+    pass(mut r, 2.75)
+    r.m.transport(1.75, true)
+    r.m.record()
+    // The pedal still held the note at the end of the take, which cuts it at the loop's end.
+    assert bends(r, id) == "0=-1 3=-1 3=0 4=0"
+    let clip = r.m.song.project().clips[0].id
+    assert r.m.song.choose_take(clip, 0) && bends(r, id) == "0=0 1=0 1=-1 4=-1"
+}
+
 test "audio recorded over a loop becomes a clip with a take for each round" {
     let r = Rig.empty()
     let voice = r.m.song.add_track("Voice") ?? 0

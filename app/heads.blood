@@ -50,7 +50,7 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
     let p = m.song.project()
     let t = p.tracks[row.ix]
     let id = t.id
-    let chosen = m.track == .Some(id)
+    let chosen = m.shows_chosen(id)
     let bg = fill(mut v, if chosen { ROW_PICKED } else { BASE })
     let folded = m.is_folded(id)
     let tall = row.h - 1.0

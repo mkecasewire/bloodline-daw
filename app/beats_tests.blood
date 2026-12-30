@@ -1,0 +1,113 @@
+/// Tests of the Beats panel through its controls and the replies of the host.
+namespace app
+
+// Beats of the first clip of `Rig.new` (2 seconds from beat 1): one every 0.4 s from 0.2 s on, a bar from the second on.
+priv fn some_beats() -> Vec<f64> { [4.0, 5.0, 0.2, 0.6, 1.0, 1.4, 1.8, 3.0, 0.0, 1.0, 2.0, 3.0, 5.0, 0.9] }
+
+priv fn clip_with(r: Rig, id: u32) -> session.Clip { [c.clone() for c in r.m.song.project().clips if c.id == id][0].clone() }
+
+priv fn beats_rig() -> (Rig, u32) {
+    let r = Rig.new()
+    r.redraw()
+    r.click(RIGHT_BUTTON, at(2.0), strip(0.0))
+    r.press_button("Beats…")
+    let id = r.m.picked[0]
+    assert r.m.menu is .Beats && r.m.effects.contains((112, id.to_f64()))
+    (r, id)
+}
+
+test "Use this tempo sets the song to the beats and puts the clip on a bar in one undo step" {
+    let (r, id) = beats_rig()
+    let before = r.m.song.project().to_owned()
+    assert beats_reply(mut r.m, id, 0.4, []) && r.m.beating.found.is_none()
+    assert beats_reply(mut r.m, id, 1.0, some_beats()) && !beats_reply(mut r.m, id, 1.0, some_beats())
+    r.redraw()
+    r.press_button("Use this tempo")
+    assert r.m.bpm().start() == 150.0 && r.m.menu is .Beats
+    // The bar line at 0.6 seconds is 1.5 beats in.
+    let start = clip_with(r, id).start
+    assert (start - 2.5).abs() < 1e-9
+    assert r.m.song.undo() && r.m.song.project() == before
+}
+
+test "Half and Double change the beats and a press on a beat begins a bar there" {
+    let (r, id) = beats_rig()
+    assert beats_reply(mut r.m, id, 1.0, some_beats())
+    r.redraw()
+    r.press_button("Double")
+    r.press_button("Use this tempo")
+    assert r.m.bpm().start() == 300.0
+    r.press_button("Half")
+    r.press_button("Half")
+    let b = r.m.beating.found ?? beats.Beats { times: [], place: [], beats_per_bar: 4, stretches: [] }
+    assert (b.average() - 75.0).abs() < 1e-9
+    r.press_button("A bar begins at 1.4 seconds")
+    r.press_button("Use this tempo")
+    // 1.4 seconds are 1.75 beats at 75 bpm.
+    assert ((clip_with(r, id).start + 1.75) % 4.0).abs() < 1e-9
+}
+
+test "Straighten asks for even beats and puts the result on a bar in one undo step" {
+    let (r, id) = beats_rig()
+    let before = r.m.song.project().to_owned()
+    assert beats_reply(mut r.m, id, 1.0, some_beats())
+    r.redraw()
+    assert job_request(r.m).is_empty() && r.controls("Retry").is_empty()
+    r.press_button("Straighten")
+    assert r.m.effects.contains((67, 0.0)) && job_request(r.m).contains("\"tool\":\"Straighten\"") && job_request(r.m).contains("\"bpm\":120.0")
+    // Another choice makes the result out of date, and what the stopped worker says no longer counts.
+    r.press_button("Half")
+    assert r.m.effects.contains((68, 0.0)) && job_request(r.m).is_empty()
+    job_progress(mut r.m, -1.0)
+    r.press_button("Double")
+    r.press_button("Straighten")
+    job_progress(mut r.m, 1.0)
+    let made = sample(mut r.m, "Straighten", 2.5)
+    assert place_straight(mut r.m, id, made, 0.0, 2.5)
+    let c = clip_with(r, id)
+    // The bar line is 0.75 seconds in: 1.5 beats.
+    assert c.sample == made && c.dur == 2.5 && (c.start - 2.5).abs() < 1e-9
+    assert r.m.song.undo() && r.m.song.project() == before
+}
+
+test "a clip without a clear beat says so and offers nothing" {
+    let (r, id) = beats_rig()
+    let before = r.m.song.project().to_owned()
+    assert beats_reply(mut r.m, id, 1.0, [4.0, 0.0])
+    r.redraw()
+    assert beats_text(r.m) == "No clear beat was found in this clip."
+    r.press_button("Use this tempo")
+    r.press_button("Straighten")
+    r.press_button("Half")
+    assert r.m.song.project() == before && job_request(r.m).is_empty()
+    r.press_button("Cancel")
+    assert r.m.menu is .None && !beats_reply(mut r.m, id, 1.0, some_beats())
+}
+
+test "damaged or late beats are refused, and a failure closes the panel" {
+    let (r, id) = beats_rig()
+    let late = some_beats()
+    late[6] = 2.5
+    for bad in [late, [4.0], [], [4.0, 9.0, 1.0]] { assert !beats_reply(mut r.m, id, 1.0, bad) }
+    assert !beats_reply(mut r.m, id + 1, 0.5, []) && !beats_reply(mut r.m, id, std.f64.NAN, [])
+    assert beats_reply(mut r.m, id, -1.0, []) && r.m.menu is .None
+}
+
+test "a clip goes to the nearest bar that does not begin before the song" {
+    // At 60 bpm, where a second is a beat.
+    let (tempo, meter) = (session.Tempo.steady(60.0), session.Meter.steady(4))
+    assert bar_start(tempo, meter, 5.0, 1.0) == 7.0 && bar_start(tempo, meter, 3.0, 0.5) == 3.5
+    assert bar_start(tempo, meter, 0.0, 1.0) == 3.0 && bar_start(tempo, meter, 0.0, 9.0) == 3.0
+}
+
+test "other takes can be found by typing" {
+    let r = Rig.new()
+    let id = r.m.song.project().clips[0].id
+    let c = clip_with(r, id)
+    assert r.m.song.trim_end(id, c.start + 1.0)
+    let long = sample(mut r.m, "Rounds", 1.5)
+    let made = r.m.song.rescue_take(long, 20.0, 0.0, .Some(session.Takes { count: 3, take: 1, pass: 0.5 })) ?? 0
+    r.m.picked = [made]
+    let names = [x.name.clone() for x in commands(r.m)]
+    assert names.contains("Play take 3 of 3") && names.contains("Play take 1 of 3")
+}

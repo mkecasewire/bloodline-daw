@@ -37,13 +37,15 @@ pub fn Model.import_midi(mut m: Model, name: str, bytes: [u8], x: f64, y: f64) -
     let made: Vec<u32> = []
     let lost: u64 = 0
     let silent: u64 = 0
+    let still = false
     for i in 0..song.tracks.len() {
         let t = song.tracks[i]
         if t.notes.is_empty() { continue }
-        if place_part(mut m, t, part_name(song.tracks, i, name), at) is .Some((clip, far, unheard)) {
+        if place_part(mut m, t, part_name(song.tracks, i, name), at) is .Some((clip, far, unheard, unmoved)) {
             made.push(clip)
             lost += far
             silent += unheard
+            if unmoved { still = true }
         }
     }
     if made.is_empty() {
@@ -56,6 +58,7 @@ pub fn Model.import_midi(mut m: Model, name: str, bytes: [u8], x: f64, y: f64) -
     if made.len() < parts { left_out.push("${counted(parts - made.len(), "part")} without room") }
     if lost > 0 { left_out.push("${counted(lost, "note")} beyond the end of the timeline") }
     if silent > 0 { left_out.push("the sound of ${counted(silent, "drum note")} that no pad plays") }
+    if still { left_out.push("pitch bends and modulation without room") }
     list_expression(song, mut left_out)
     m.track = if m.song.clip(made[0]) is .Some(c) { .Some(c.track) } else { .None }
     m.notice = "Imported ${counted(made.len(), "part")} from $name at ${tempo_text(m.bpm().start())}."
@@ -111,8 +114,9 @@ priv fn part_name(parts: [midi.Track], i: u64, file: str) -> str {
 }
 
 // Adds a track for one part, with a clip from the bar of its first note to the end of the bar of its last. Returns the
-// clip, how many notes lie beyond the timeline and how many no drum pad plays. `.None`, adding nothing, without room.
-priv fn place_part(mut m: Model, t: midi.Track, name: str, at: f64) -> Option<(u32, u64, u64)> {
+// clip, how many notes lie beyond the timeline, how many no drum pad plays and whether there was no room for the wheels.
+// `.None`, adding nothing, without room.
+priv fn place_part(mut m: Model, t: midi.Track, name: str, at: f64) -> Option<(u32, u64, u64, bool)> {
     let bar = m.bars().at(at).to_f64()
     let drums = t.channel == DRUM_CHANNEL
     let first = std.f64.INFINITY
@@ -121,9 +125,11 @@ priv fn place_part(mut m: Model, t: midi.Track, name: str, at: f64) -> Option<(u
     let end: f64 = 0.0
     let silent: u64 = 0
     let xs = Vec.with_capacity<notes.Note>(t.notes.len())
-    for n in t.notes {
+    let held = if drums { [n.start + n.length for n in t.notes] } else { pedal_ends(t) }
+    for i in 0..t.notes.len() {
+        let n = t.notes[i]
         if at + n.start >= session.MAX_BEATS { continue }
-        let length = std.f64.clamp(n.length, notes.MIN_LENGTH, session.MAX_BEATS)
+        let length = std.f64.clamp(held[i] - n.start, notes.MIN_LENGTH, session.MAX_BEATS)
         let pitch = if drums { drum_key(n.pitch) } else { n.pitch.to_i32() }
         if drums && !has_pad(pitch) { silent += 1 }
         end = std.f64.max(end, n.start - shift + length)
@@ -139,7 +145,7 @@ priv fn place_part(mut m: Model, t: midi.Track, name: str, at: f64) -> Option<(u
     m.song.set_track_gain(track, 0.5)
     let kind = if drums { catalog.DRUMS } else { catalog.SYNTH }
     if m.song.set_instrument(track, kind).is_some() && m.song.add_note_clip(track, name, at + shift, dur, xs) is .Some(clip) {
-        return .Some((clip, lost, silent))
+        return .Some((clip, lost, silent, !m.song.set_clip_wheels(clip, read_wheels(t, shift))))
     }
     m.song.delete_track(track)
     .None
@@ -165,13 +171,13 @@ priv fn list_expression(song: midi.Song, mut left_out: Vec<str>) {
     let (sounds, controls, bends, pressures) = (false, false, false, false)
     for t in song.tracks {
         if t.program.is_some() { sounds = true }
-        if !t.controls.is_empty() { controls = true }
-        if !t.bends.is_empty() { bends = true }
+        if t.controls.any({ c => !is_kept(c.number) }) { controls = true }
+        if has_wide_bends(t) { bends = true }
         if !t.pressures.is_empty() { pressures = true }
     }
     if sounds { left_out.push("its choice of instruments") }
-    if controls { left_out.push("pedals and controllers") }
-    if bends { left_out.push("pitch bends") }
+    if controls { left_out.push("other controllers than the pedal and modulation") }
+    if bends { left_out.push("what bends go beyond two semitones") }
     if pressures { left_out.push("aftertouch") }
     if !song.markers.is_empty() { left_out.push("markers") }
     if !song.lyrics.is_empty() { left_out.push("lyrics") }
@@ -200,23 +206,33 @@ priv fn write_time(p: session.Project, from: f64, mut song: midi.Song) {
     }
 }
 
-/// Makes a MIDI file of notes as they are placed and heard, and asks the host to save it. Selected clips begin at beat 0,
-/// tracks and songs keep their place. The status bar says why there is none.
-pub fn Model.export_midi(mut m: Model, scope: MidiScope) {
+/// Turns the project's notes in `scope` into a `midi.Song`; with `whole_bars`, selected clips shift by whole bars.
+pub fn Model.midi_song(m: Model, scope: MidiScope, whole_bars: bool) -> midi.Song {
     let p = m.song.project()
     let song = midi.Song {
         tempos: []
         signatures: []
     }
     let from = if scope is .Clips { session.MAX_BEATS } else { 0.0 }
-    if scope is .Clips { for c in p.clips { if m.is_picked(c.id) { from = std.f64.min(from, c.start) } } }
+    if scope is .Clips {
+        for c in p.clips {
+            if m.is_picked(c.id) && (!whole_bars || m.song.clip_notes(c.id).is_some()) {
+                from = std.f64.min(from, c.start)
+            }
+        }
+        if whole_bars && from < session.MAX_BEATS {
+            from = p.beats_per_bar.beat_of(std.f64.floor(p.beats_per_bar.bars(from) + 0.000001))
+        }
+    }
     write_time(p, from, mut song)
     let voices: u8 = 0
     for t in p.tracks {
         if scope is .Track { id } && id != t.id { continue }
         let out: Vec<midi.Note> = []
+        let shown: Vec<session.Clip> = []
         for c in p.clips {
             if c.track != t.id || (scope is .Clips && !m.is_picked(c.id)) { continue }
+            shown.push(c.clone())
             for n in m.song.placed_notes(c) {
                 out.push(midi.Note {
                     start: std.f64.max(0.0, n.start - from), length: n.length, pitch: n.pitch.to_u8()
@@ -230,8 +246,17 @@ pub fn Model.export_midi(mut m: Model, scope: MidiScope) {
             channel = if voices < DRUM_CHANNEL { voices } else { voices + 1 }
             voices = (voices + 1) % 15
         }
-        song.tracks.push(midi.Track { name: t.name.clone(), channel, notes: move out })
+        let part = midi.Track { name: t.name.clone(), channel, notes: move out }
+        write_wheels(m.song, move shown, from, mut part)
+        song.tracks.push(move part)
     }
+    song
+}
+
+/// Makes a MIDI file of notes as they are placed and heard, and asks the host to save it. Selected clips begin at beat 0,
+/// tracks and songs keep their place. The status bar says why there is none.
+pub fn Model.export_midi(mut m: Model, scope: MidiScope) {
+    let song = m.midi_song(scope, false)
     if song.tracks.is_empty() { m.notice = "There are no notes to export."; return }
     match midi.write(song) {
         .Ok(file) => {

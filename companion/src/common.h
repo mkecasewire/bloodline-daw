@@ -14,6 +14,7 @@ constexpr int PORT = 47813;
 constexpr size_t MAX_STATE = 16u << 20;
 constexpr uint32_t MAX_FRAMES = 65536;
 constexpr uint32_t MAX_NOTES = 16384;
+constexpr uint32_t MAX_MOVES = 65536;
 constexpr size_t MAX_MESSAGE = MAX_STATE + 1024;
 
 /** The start of every binary message. */
@@ -30,6 +31,12 @@ struct Note {
 	uint32_t zero;
 };
 static_assert (sizeof (Note) == 16, "the page sends 16 bytes");
+/** `Head::count` of these follow the notes: points of straight lines, for one setting after the other and in order of `at`. */
+struct Move {
+	uint32_t at, setting;
+	double value;
+};
+static_assert (sizeof (Move) == 16, "the page sends 16 bytes");
 enum Kind : uint32_t { AUDIO = 1, STATE = 2, VST2_STATE = 3 };
 
 std::string narrow (const std::wstring& text);

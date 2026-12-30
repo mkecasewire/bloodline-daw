@@ -1,0 +1,218 @@
+/// "Clean up…" of one audio clip: noise, hum, clicks or the pauses, how strongly, and where to learn the noise from.
+/// The work is done by `web/repair-worker.js`.
+namespace app
+
+/// What to remove.
+@derive(Copy, Eq)
+pub enum Fault { Noise, Hum, Clicks, Pauses }
+
+/// What the panel holds. It belongs to the window: neither saved nor undone.
+pub struct Cleanup {
+    fault: Fault = .Noise
+    /// The strength for each fault, in the order of `Fault`, up to 1.
+    strengths: Vec<f64> = [1.0, 1.0, 1.0, 0.5]
+    /// The part of the clip, from 0 to 1, that holds only noise. Without one the worker looks for it.
+    place: Option<(f64, f64)> = .None
+    held: CleanHold = .Nothing
+}
+
+/// What the pointer holds.
+@derive(Copy, Eq)
+pub enum CleanHold { Nothing, Strength, Place { from: f64 } }
+
+/// What the panel and its menu entry ask for.
+@derive(Copy)
+pub enum CleanupMsg {
+    Open
+    Choose { fault: Fault }
+    Slide { at: f64 }
+    Nudge { up: bool }
+    Mark { at: f64, first: bool }
+    /// Moves the marked place, or only its end.
+    Move { later: bool, end: bool }
+    Find
+    LetGo
+}
+
+@derive(std.Json)
+priv struct CleanupSettings { name: str, kind: str, amount: f64, from: f64, to: f64 }
+
+priv const FAULTS: [(Fault, str); 4] = [(.Noise, "Noise"), (.Hum, "Hum"), (.Clicks, "Clicks"), (.Pauses, "Silence")]
+priv const CLEAN_W: f64 = 388.0
+priv const STRIP_H: f64 = 48.0
+// Seconds. A shorter place says too little about the noise.
+priv const LEAST_PLACE: f64 = 0.1
+
+priv fn fault_index(f: Fault) -> u64 { match f { .Noise => 0, .Hum => 1, .Clicks => 2, .Pauses => 3 } }
+
+priv fn strength(c: Cleanup) -> f64 { c.strengths[fault_index(c.fault)] }
+
+priv fn on_cleanup(mut m: Model, msg: CleanupMsg) {
+    if msg is .Open {
+        if m.drag.is_some() { return }
+        if !one_recording(m) { m.notice = "Select one audio clip first."; return }
+        m.cleanup.place = .None
+        run_cleanup(mut m)
+        return
+    }
+    if !(m.menu is .Cleanup) || m.tool.applying { return }
+    match msg {
+        .Open => ()
+        .Choose { fault } => if fault != m.cleanup.fault {
+            m.cleanup.fault = fault
+            run_cleanup(mut m)
+        }
+        .Slide { at } => {
+            m.cleanup.held = .Strength
+            set_strength(mut m, at)
+        }
+        .Nudge { up } => {
+            let old = strength(m.cleanup)
+            set_strength(mut m, old + if up { 0.05 } else { -0.05 })
+            if strength(m.cleanup) != old { run_cleanup(mut m) }
+        }
+        .Mark { at, first } => {
+            let here = std.f64.clamp(at, 0.0, 1.0)
+            if first { m.cleanup.held = .Place { from: here } }
+            if m.cleanup.held is .Place { from } { m.cleanup.place = .Some((std.f64.min(from, here), std.f64.max(from, here))) }
+        }
+        .Move { later, end } => move_place(mut m, later, end)
+        .Find => if m.cleanup.place.is_some() {
+            m.cleanup.place = .None
+            run_cleanup(mut m)
+        }
+        // The work starts again once the pointer lets go, not on the way.
+        .LetGo => if m.cleanup.held != .Nothing {
+            // A click, or hardly more, marks nothing.
+            if m.cleanup.place is .Some((from, to)) && (to - from) * m.tool.dur < LEAST_PLACE { m.cleanup.place = .None }
+            run_cleanup(mut m)
+        }
+    }
+    m.stale = true
+}
+
+priv fn set_strength(mut m: Model, value: f64) {
+    m.cleanup.strengths[fault_index(m.cleanup.fault)] = std.f64.clamp(std.f64.round(value * 100.0) / 100.0, 0.01, 1.0)
+}
+
+priv fn move_place(mut m: Model, later: bool, end: bool) {
+    let least = std.f64.min(1.0, LEAST_PLACE / m.tool.dur)
+    let by: f64 = if later { 0.02 } else { -0.02 }
+    let place: (f64, f64) = match m.cleanup.place {
+        .None => (0.0, std.f64.max(least, 0.1))
+        .Some((from, to)) => if end { (from, std.f64.clamp(to + by, std.f64.min(1.0, from + least), 1.0)) } else {
+            let start = std.f64.clamp(from + by, 0.0, 1.0 - (to - from))
+            (start, std.f64.min(1.0, start + to - from))
+        }
+    }
+    m.cleanup.place = .Some(place)
+    run_cleanup(mut m)
+}
+
+priv fn run_cleanup(mut m: Model) {
+    if m.picked.len() != 1 { return }
+    let .Some(c) = m.song.clip(m.picked[0]) else { return }
+    let dur = c.dur
+    m.cleanup.held = .Nothing
+    m.notice = ""
+    let (from, to) = m.cleanup.place ?? (0.0, 0.0)
+    let (name, kind) = match m.cleanup.fault {
+        .Noise => ("Noise removed", "noise")
+        .Hum => ("Hum removed", "hum")
+        .Clicks => ("Clicks removed", "clicks")
+        .Pauses => ("Pauses silenced", "pauses")
+    }
+    let settings = CleanupSettings { name, kind, amount: strength(m.cleanup), from: from * dur, to: to * dur }
+    start_tool(mut m, .Cleanup, "cleanup", std.json.encode(settings))
+}
+
+// Drawing
+
+priv fn cleanup_panel(mut v: ui.View<Msg>, m: Model) {
+    let c = m.cleanup
+    let noise = c.fault is .Noise
+    let ready = m.tool.progress == 1.0 && !m.tool.applying
+    tool_panel(mut v, m, "Clean up", if noise { 157.0 } else { 105.0 }) { mut v =>
+        v.row("faults", ui.Box { h: px(26.0) }) { mut v => group(mut v, "box") { mut v =>
+            for i in 0..FAULTS.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                let (fault, name) = FAULTS[i]
+                button(mut v, "fault", name, if fault == c.fault { .On } else { .Plain }, 97.0, 24.0, true, Msg.Cleanup { msg: .Choose { fault } })
+                v.describe(if fault == c.fault { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            } }
+        } }
+        strength_row(mut v, c)
+        let hint = match c.fault {
+            .Noise => if c.place.is_some() { "Learns the noise from the marked place." } else { "Finds a quiet place by itself. Or drag over one that holds only noise." }
+            .Hum => "Removes the hum of the mains, 50 or 60 Hz, and its overtones."
+            .Clicks => "Mends short clicks and crackle."
+            .Pauses => "Pauses below ${std.f64.round(-80.0 + 50.0 * strength(c)).to_i64()} dB become silent. Nothing moves."
+        }
+        line(mut v, "hint", hint, 11.0, 0, DIM_TEXT)
+        if noise { noise_strip(mut v, m, c) }
+        v.row("more", ui.Box { h: px(28.0), gap: 6.0, align: .End }) { mut v =>
+            button(mut v, "removed", "Hear what was removed", if ready { .Plain } else { .Off }, 150.0, 24.0, false, Msg.Tool { action: .Removed })
+            if !ready { v.describe(ui.DISABLED, "") }
+            if noise && c.place.is_some() { button(mut v, "find", "Find by itself", .Plain, 100.0, 24.0, false, Msg.Cleanup { msg: .Find }) }
+        }
+    }
+}
+
+priv fn strength_row(mut v: ui.View<Msg>, c: Cleanup) {
+    let value = strength(c)
+    let percent = "${std.f64.round(value * 100.0).to_u32()}%"
+    let w = 270.0f64
+    let held = c.held is .Strength
+    v.row("strength", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+        let caption = v.style(ui.Style { font: ui.Font.sized(12.0, 0), color: .Some(rgb(TEXT)) })
+        v.text_box("label", "Strength", px(60.0), px(16.0), caption)
+        v.stack("slider", ui.Box { w: px(w), h: px(22.0) }) { mut v =>
+            block(mut v, 0.0, 8.0, w, 6.0, rgb(TROUGH))
+            block(mut v, 0.0, 8.0, w * value, 6.0, rgb(FILL))
+            block(mut v, (w - 3.0) * value, 5.0, 3.0, 12.0, rgb(TEXT))
+            let clear = invisible(mut v)
+            v.button_box("press", "Strength", .Fill, .Fill, clear, Msg.Tool { action: .Ignore })
+            v.describe(0, percent)
+            for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
+                v.on_key(key, ui.Mods {}, Msg.Cleanup { msg: .Nudge { up } })
+            }
+            v.on_input(|move x| {
+                let slide = Msg.Cleanup { msg: .Slide { at: (x.x / std.f32.max(1.0, x.rect.w)).to_f64() } }
+                match x.kind {
+                    .Down { button: .Left, .. } => .Send(move slide)
+                    .Move if held => .Send(move slide)
+                    .Up { .. } | .Cancel if held => .Send(Msg.Cleanup { msg: .LetGo })
+                    _ => .Pass
+                }
+            })
+        }
+        v.text_box("percent", percent, px(40.0), px(16.0), caption)
+    }
+}
+
+// The whole clip, to drag over the place that holds only noise.
+priv fn noise_strip(mut v: ui.View<Msg>, m: Model, c: Cleanup) {
+    let .Some(clip) = m.song.clip(m.tool.clip) else { return }
+    let held = c.held is .Place { .. }
+    let w = CLEAN_W
+    v.stack("strip", ui.Box { w: px(w), h: px(STRIP_H) }) { mut v =>
+        block(mut v, 0.0, 0.0, w, STRIP_H, rgb(TROUGH))
+        if c.place is .Some((from, to)) { block(mut v, from * w, 0.0, std.f64.max(1.0, (to - from) * w), STRIP_H, ui.Color.mix_srgb(rgb(TROUGH), rgb(ON), 0.35)) }
+        let peaks: Vec<session.Peak> = []
+        paint_wave(mut v, m, clip, 0.0, w.to_u64(), 0.0, clip.dur / w, STRIP_H / 2.0, STRIP_H / 2.0 - 2.0, rgb(TEXT), mut peaks)
+        let clear = invisible(mut v)
+        v.button_box("place", "Place that holds only noise", .Fill, .Fill, clear, Msg.Tool { action: .Ignore })
+        v.describe(0, if c.place is .Some((from, to)) { "${short_number(from * clip.dur, 2)} to ${short_number(to * clip.dur, 2)} s" } else { "Found by itself" })
+        for end in [false, true] { for later in [false, true] {
+            v.on_key(if later { .Right } else { .Left }, ui.Mods { shift: end }, Msg.Cleanup { msg: .Move { later, end } })
+        } }
+        v.on_input(|move x| {
+            let at = (x.x / std.f32.max(1.0, x.rect.w)).to_f64()
+            match x.kind {
+                .Down { button: .Left, .. } => .Send(Msg.Cleanup { msg: .Mark { at, first: true } })
+                .Move if held => .Send(Msg.Cleanup { msg: .Mark { at, first: false } })
+                .Up { .. } | .Cancel if held => .Send(Msg.Cleanup { msg: .LetGo })
+                _ => .Pass
+            }
+        })
+    }
+}

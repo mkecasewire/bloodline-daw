@@ -1,0 +1,106 @@
+/// Drives "Clean up…" of a clip with real events. The test plays the host's part.
+namespace app;
+
+@derive(std.Json)
+priv struct CleanupRequest { tool: str, clip: u32, settings: CleanupSettings }
+
+priv fn cleaning(r: Rig) -> CleanupSettings {
+    let none = CleanupRequest { tool: "", clip: 0, settings: CleanupSettings { name: "", kind: "", amount: 0.0, from: 0.0, to: 0.0 } }
+    let q = try { std.json.decode_bytes<CleanupRequest>(std.bytes.of_str(job_request(r.m)))? } catch { std.json.Bad { .. } => none }
+    assert q.tool == "cleanup"
+    q.settings.clone()
+}
+
+// The first clip of the rig and its panel.
+priv fn cleanup_rig() -> Rig {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    r.m.menu = .Lane { x: at(1.0), y: strip(0.0) }
+    r.redraw()
+    press_on(mut r, "Clean up…", 0)
+    r
+}
+
+test "the panel asks for the chosen repair, its strength and the marked place" {
+    let r = cleanup_rig()
+    assert r.m.menu is .Cleanup && r.m.effects.view_of().any({ e => e == (67, 0.0) })
+    let first = cleaning(r)
+    assert first.kind == "noise" && first.amount == 1.0 && first.from == 0.0 && first.to == 0.0
+
+    // Dragging over the clip marks where the noise is, in its seconds. The work waits until the pointer lets go.
+    let dur = r.m.tool.dur
+    let (x, y, w, h) = r.controls("Place that holds only noise")[0]
+    r.m.effects.clear()
+    r.press(0, x + w * 0.75, y + h / 2.0)
+    r.move_to(0, x + w * 0.25, y + h / 2.0)
+    assert r.m.effects.is_empty()
+    r.lift(0, x + w * 0.25, y + h / 2.0)
+    let marked = cleaning(r)
+    assert std.f64.abs(marked.from - dur * 0.25) < 0.02 && std.f64.abs(marked.to - dur * 0.75) < 0.02
+    assert r.m.effects.view_of().any({ e => e == (67, 0.0) })
+    press_on(mut r, "Find by itself", 0)
+    assert cleaning(r).to == 0.0
+
+    press_on(mut r, "Silence", 0)
+    assert cleaning(r).kind == "pauses" && cleaning(r).amount == 0.5
+    let (sx, sy, sw, sh) = r.controls("Strength")[0]
+    r.press(0, sx + sw * 0.5, sy + sh / 2.0)
+    r.move_to(0, sx + sw * 0.8, sy + sh / 2.0)
+    assert cleaning(r).amount == 0.5
+    r.lift(0, sx + sw * 0.8, sy + sh / 2.0)
+    assert std.f64.abs(cleaning(r).amount - 0.8) < 0.011
+    press_on(mut r, "Hum", 0)
+    assert cleaning(r).kind == "hum" && cleaning(r).amount == 1.0
+}
+
+test "what was removed can be heard once there is a result" {
+    let r = cleanup_rig()
+    r.m.effects.clear()
+    tool_action(mut r.m, .Removed)
+    assert r.m.effects.is_empty()
+    job_progress(mut r.m, 1.0)
+    r.redraw()
+    press_on(mut r, "Hear what was removed", 0)
+    assert r.m.effects == [(69, 3.0)]
+}
+
+test "applying keeps the place, length and fades, leaves the other clip of the file alone and survives a reload" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    let clip = r.m.picked[0]
+    assert r.m.song.set_fade_in(clip, 0.1) && r.m.song.set_fade_out(clip, 0.2)
+    let before = r.m.song.project().clips.clone()
+    let .Some(found) = r.m.song.clip(clip) else { fail NotFound {} }
+    let (start, dur, gain, file) = (found.start, found.dur, found.gain, found.sample)
+    let twin = r.m.song.project().clips.view_of().any({ c => c.id != clip && c.sample == file })
+    assert twin
+    on(mut r.m, .Cleanup { msg: .Open }, ui.Cmds.new())
+    job_progress(mut r.m, 1.0)
+    r.redraw()
+    press_on(mut r, "Apply", 0)
+    let made = sample(mut r.m, "Noise removed", dur)
+    assert r.m.song.replace_audio(clip, made, 0.0, dur)
+    let after = r.m.song.project().clips.clone()
+    let .Some(new) = r.m.song.clip(clip) else { fail NotFound {} }
+    assert new.sample == made && new.start == start && new.dur == dur
+    assert new.fade_in == 0.1 && new.fade_out == 0.2 && new.gain == gain
+    assert after.view_of().all({ c => c.id == clip || before.view_of().any({ b => b == c }) })
+    assert r.m.song.undo() && r.m.song.project().clips == before
+    assert r.m.song.redo()
+    let saved = r.m.song.save()
+    assert r.m.load(saved) && r.m.song.project().clips == after
+}
+
+test "stopping or closing in the middle leaves nothing behind" {
+    let r = cleanup_rig()
+    let before = r.m.song.project().clips.clone()
+    job_progress(mut r.m, 0.4)
+    r.redraw()
+    r.m.effects.clear()
+    press_on(mut r, "Stop", 0)
+    assert r.m.effects == [(68, 0.0)] && r.m.menu is .Cleanup
+    tool_action(mut r.m, .Apply)
+    assert r.m.effects == [(68, 0.0)]
+    r.key(0, 27.0)
+    assert r.m.menu is .None && job_request(r.m) == "" && r.m.song.project().clips == before
+}

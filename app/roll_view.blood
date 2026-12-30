@@ -23,7 +23,7 @@ pub fn draw_roll(mut v: ui.View<Msg>, r: Roll, more: bool) {
     v.stack("roll", ui.Box { w: px(r.w), h: px(r.h), style: bg }) { mut v =>
         if r.zoom <= 0.0 { return }
         v.row("parts", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            draw_side(mut v, r, more)
+            if r.changing is .Some(c) { draw_changing(mut v, r, c) } else { draw_side(mut v, r, more) }
             v.col("work", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 draw_roll_tools(mut v, r)
                 draw_roll_ruler(mut v, r)
@@ -120,13 +120,14 @@ priv fn draw_roll_tools(mut v: ui.View<Msg>, r: Roll) {
             v.text("effect", "Moves ${q.changed} ${if q.changed == 1 { "note" } else { "notes" }}.$lost", style)
             return
         }
-        button(mut v, "key", "${PITCH_NAMES[r.tonic.to_u64()]} ${ROLL_SCALES[r.scale].0}", .Plain, 124.0, 23.0, false, ask(.Open { menu: .Scale }))
+        button(mut v, "key", "${PITCH_NAMES[r.tonic.to_u64()]} ${ROLL_SCALES[r.scale].0}", .Plain, 112.0, 23.0, false, ask(.Open { menu: .Scale }))
         button(mut v, "scale", "Scale", if r.lock { .On } else { .Plain }, 57.0, 23.0, false, ask(.ToggleLock))
-        button(mut v, "quantise", "Quantise", .Plain, 72.0, 23.0, false, ask(.Quantise))
-        value_button(mut v, "hear", "Hear notes while writing", "Hear", if r.hear { .On } else { .Plain }, 50.0, 23.0, ui.Font.aligned(11.0, 0, .Center), ask(.ToggleHear))
-        button(mut v, "out", "Zoom \u{2212}", .Plain, 62.0, 23.0, false, ask(.Zoom { closer: false }))
-        button(mut v, "in", "Zoom +", .Plain, 62.0, 23.0, false, ask(.Zoom { closer: true }))
+        button(mut v, "quantise", "Quantise", .Plain, 60.0, 23.0, false, ask(.Quantise))
+        value_button(mut v, "hear", "Hear notes while writing", "Hear", if r.hear { .On } else { .Plain }, 48.0, 23.0, ui.Font.aligned(11.0, 0, .Center), ask(.ToggleHear))
+        button(mut v, "out", "Zoom \u{2212}", .Plain, 46.0, 23.0, false, ask(.Zoom { closer: false }))
+        button(mut v, "in", "Zoom +", .Plain, 46.0, 23.0, false, ask(.Zoom { closer: true }))
         draw_parts_tools(mut v, r, r.parts_on)
+        draw_change_button(mut v, r)
     }
 }
 
@@ -211,6 +212,7 @@ priv fn roll_keys(mut v: ui.View<Msg>, r: Roll) {
     v.on_key(.Char { ch: 'x' }, ctrl, ask(.Copy { cut: true }))
     v.on_key(.Char { ch: 'v' }, ctrl, ask(.Paste))
     // Otherwise it is left to whatever the editor is in.
+    if r.changing.is_some() { v.on_key(.Enter, plain, ask(.Apply)) }
     if r.busy() { v.on_key(.Escape, plain, ask(.Escape)) }
 }
 
@@ -398,6 +400,7 @@ priv fn draw_roll_menu(mut v: ui.View<Msg>, r: Roll) {
     match r.menu {
         .None => ()
         .Parts => draw_parts_menu(mut v, r)
+        .Change => draw_change_menu(mut v, r)
         .Grid => roll_menu(mut v, 134.0, 124.0, ROLL_STEPS.len()) { mut v =>
             v.col("steps", ui.Box { w: px(124.0) }) { mut v =>
                 for i in 0..ROLL_STEPS.len() { roll_choice(mut v, i, ROLL_STEPS[i].0, 124.0, r.step == i, ask(.Step { ix: i })) }

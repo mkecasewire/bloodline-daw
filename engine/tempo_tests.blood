@@ -5,6 +5,7 @@ namespace engine
 priv fn changing(tracks: [f64]) -> Vec<f64> {
     let words = plan(tracks, [])
     for w in [3.0f64, 2.0, 8.0, 60.0, 0.0, 16.0, 120.0, 1.0, 24.0, 90.0, 0.0, 8.0, 3.0, 14.0, 5.0] { words.push(w) }
+    words[14] = 16.0
     words
 }
 
@@ -84,6 +85,7 @@ test "a table of changes that makes no sense is refused" {
     assert e.set_plan(good[..good.len() - 1]) == PLAN_LENGTH
     let bare = plan([1.0], [])
     for w in [0.0f64, 0.0] { bare.push(w) }
+    bare[14] = 3.0
     let e2 = open()
-    assert e2.set_plan(bare) == PLAN_LENGTH
+    assert e2.set_plan(bare) == PLAN_HEADER
 }
