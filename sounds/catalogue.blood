@@ -195,27 +195,27 @@ pub const SOUNDS: [Sound; 130] = [
     },
     Sound {
         id: "stairwell-drums", name: "Stairwell Drums", category: .DrumLoop, tags: "garage ukgarage twostep shuffle swing skippy snare", stereo: true
-        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 8, key: "Bb minor" }), recipe: .Loop(.Stairwell, .Drums)
+        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 8, key: "A# minor" }), recipe: .Loop(.Stairwell, .Drums)
     },
     Sound {
         id: "stairwell-drums-calm", name: "Stairwell Calm Drums", category: .DrumLoop, tags: "garage ukgarage twostep shuffle calm swing rim sparse soft", stereo: true
-        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 8, key: "Bb minor" }), recipe: .Loop(.Stairwell, .CalmDrums)
+        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 8, key: "A# minor" }), recipe: .Loop(.Stairwell, .CalmDrums)
     },
     Sound {
         id: "stairwell-bass", name: "Stairwell Bass", category: .BassLoop, tags: "garage ukgarage twostep shuffle organ bouncing syncopated", stereo: false, root: .Some(34)
-        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 16, key: "Bb minor" }), recipe: .Loop(.Stairwell, .Bass)
+        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 16, key: "A# minor" }), recipe: .Loop(.Stairwell, .Bass)
     },
     Sound {
         id: "stairwell-bass-calm", name: "Stairwell Calm Bass", category: .BassLoop, tags: "garage ukgarage twostep shuffle calm sub deep long", stereo: false, root: .Some(34)
-        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 16, key: "Bb minor" }), recipe: .Loop(.Stairwell, .CalmBass)
+        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 16, key: "A# minor" }), recipe: .Loop(.Stairwell, .CalmBass)
     },
     Sound {
         id: "stairwell-chords", name: "Stairwell Chords", category: .ChordLoop, tags: "garage ukgarage twostep shuffle organ skippy vocal chops", stereo: true, root: .Some(34)
-        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 16, key: "Bb minor" }), recipe: .Loop(.Stairwell, .Chords)
+        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 16, key: "A# minor" }), recipe: .Loop(.Stairwell, .Chords)
     },
     Sound {
         id: "stairwell-texture", name: "Stairwell Texture", category: .Texture, tags: "garage ukgarage twostep shuffle voices vocal crackle air", stereo: true, root: .Some(34)
-        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 16, key: "Bb minor" }), recipe: .Loop(.Stairwell, .Texture)
+        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 16, key: "A# minor" }), recipe: .Loop(.Stairwell, .Texture)
     },
     Sound {
         id: "lagoon-drums", name: "Lagoon Drums", category: .DrumLoop, tags: "afro dancehall afrobeats tropical dembow bell talking djembe", stereo: true
