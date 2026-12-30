@@ -46,7 +46,14 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .EditDone => m.finish_edit()
         .Escape => {
             m.notice = ""
-            if m.drag.is_some() { m.cancel_drag() } else { m.edit = .None; m.menu = .None }
+            if m.drag.is_some() { m.cancel_drag() } else if m.edit.is_some() || !(m.menu is .None) { m.edit = .None; m.menu = .None } else { m.dock = .None }
+        }
+        .Device { msg: asked } => if m.drag.is_none() {
+            m.finish_edit()
+            m.notice = ""
+            m.menu = .None
+            m.on_device(asked, mut cmds)
+            m.prune()
         }
         // Everything else waits for a drag to end.
         other => if m.drag.is_none() {
@@ -174,6 +181,12 @@ priv fn command(mut m: Model, move msg: Msg) {
         .DuplicateTrack { id } => duplicate_track(mut m, id)
         .DeleteTrack { id } => { let _ = m.song.delete_track(id) }
         .Colour { id, colour } => { let _ = m.song.set_track_colour(id, colour) }
+        .ShowEffects { track } => m.show_effects(track)
+        .CloseEffects => m.dock = .None
+        .ShowClip => {
+            m.dock = .None
+            if m.picked.is_empty() { m.notice = "Select a clip to see it here." }
+        }
         .ToggleMute { id } => if m.song.track(id) is .Some(t) { let _ = m.song.set_track_mute(id, !t.mute) }
         .ToggleSolo { id } => if m.song.track(id) is .Some(t) { let _ = m.song.set_track_solo(id, !t.solo) }
         .ClearSolo => {
@@ -332,6 +345,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .ClipName { id } => if m.song.clip(id) is .Some(c) { c.name.clone() } else { return }
         .Track { id } => if m.song.track(id) is .Some(t) { t.name.clone() } else { return }
         .Clip { id, field } => if m.song.clip(id) is .Some(c) { m.clip_text(c, field) } else { return }
+        .Setting { id, index } => if m.setting(id, index) is .Some((p, value)) { setting_text(p, value) } else { return }
     }
     let field = ui.TextField {}
     field.set(text)
@@ -348,6 +362,7 @@ pub fn Model.finish_edit(mut m: Model) {
         .Name => { let _ = m.song.set_name(text) }
         .Track { id } => if !m.song.rename_track(id, text) { m.notice = "Enter a track name." }
         .ClipName { id } => if !m.song.rename_clip(id, text) { m.notice = "Enter a clip name." }
+        .Setting { id, index } => m.set_setting_text(id, index, text)
         .Clip { id, field } => if !m.set_clip_text(id, field, text) { m.notice = field.help() }
         .Tempo => {
             let bpm = try { std.num.parse_f64(text.trim().replace(",", "."))? } catch { std.Malformed => {
