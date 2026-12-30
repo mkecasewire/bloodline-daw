@@ -129,11 +129,11 @@ pub fn Session.set_cell_sample(mut s: Session, row: u32, track: u32, sample: u32
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
 
-/// Puts a copy of a clip from the song into a cell as a loop, in place of what is there. `.None` for a note clip, a
-/// group, a return, an unknown row, track or clip, a clip that is too short, and in a full project.
+/// Puts a copy of a clip from the song into a cell as a loop, in place of what is there. `.None` for a note clip, one
+/// that follows the tempo or has another pitch, because a cell plays its sample as it is, a group, a return, an unknown row, track or clip, a clip that is too short, and in a full project.
 pub fn Session.set_cell_clip(mut s: Session, row: u32, track: u32, clip: u32) -> Option<u32> {
     let .Some(i) = clip_index(s.p, clip) else { return .None }
-    if !is_place(s.p, row, track) || is_notes(s, s.p.clips[i]) { return .None }
+    if !is_place(s.p, row, track) || s.p.clips[i].tempo != 0.0 || s.p.clips[i].pitch != 0.0 { return .None }
     let before = s.p.clone()
     let id = new_id(mut s.p)
     let c = s.p.clips[i].clone()

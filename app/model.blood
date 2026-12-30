@@ -33,7 +33,7 @@ pub enum Area {
 
 /// A value set by a slider.
 @derive(Copy, Eq)
-pub enum Knob { Master, Preview, Volume { id: u32 }, Pan { id: u32 }, Send { track: u32, to: u32 } }
+pub enum Knob { Master, Preview, Volume { id: u32 }, Pan { id: u32 }, Send { track: u32, to: u32 }, Cell { row: u32, track: u32 } }
 
 /// What a press took hold of, or what the pointer is over.
 @derive(Copy, Eq)
@@ -113,10 +113,10 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, MixCheck, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu } }
+pub enum Menu { None, MixCheck, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions }
 
 @derive(Copy, Eq)
-pub enum Editing { Name, Tempo, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
+pub enum Editing { Name, Tempo, Row { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
 
 /// A name or number being typed.
 pub struct Edit {
@@ -127,10 +127,12 @@ pub struct Edit {
 
 /// What a control or a key asks for.
 pub enum Msg {
+    Spectrum { on: bool }
     Touch { area: Area, t: Touch }
     Hover { grab: Grab }
     Typed { change: ui.FieldChange }
     Filter { change: ui.FieldChange }
+    Version { action: VersionAction }
     EditDone
     Edit { what: Editing }
     Escape
@@ -176,6 +178,8 @@ pub enum Msg {
     StepFile { down: bool }
     TogglePreview
     Tool { action: ToolAction }
+    OpenTempoPitch { fit: bool }
+    TempoPitch { index: u64, change: ui.FieldChange }
     EditSound { edit: SoundEdit }
     CheckMix { action: CheckAction }
     ToggleAuto
@@ -200,6 +204,7 @@ pub enum Msg {
     NewProject
     Demo
     OpenLiveSet
+    Reaper { msg: ReaperMsg }
     SaveFile
     OpenFile
     /// Opens the chosen project file without asking.
@@ -247,7 +252,12 @@ pub enum Msg {
     Tracks { msg: TracksMsg }
     /// For the note editor; see `on_roll`.
     Roll { msg: RollMsg }
+    /// For an automation lane; see `on_lane`.
+    Lane { id: u32, msg: LaneMsg }
     ToggleMixer
+    /// For the clip launcher; see `on_launcher` and `launcher_act`.
+    Grid { msg: GridMsg }
+    Launcher { act: LauncherAct }
     /// Opens an effect of a track, or of the main track for 0, in the panel.
     OpenEffect { track: u32, id: u32 }
     /// Opens the panel on a track to choose an effect for it.
@@ -287,6 +297,7 @@ pub struct Range { pub from: f64, pub to: f64, pub tracks: Vec<u32> }
 
 /// Everything the interface draws from.
 pub struct Model {
+    pub spectrum: bool = false
     pub song: session.Session
     pub w: f64
     pub h: f64
@@ -302,6 +313,7 @@ pub struct Model {
     /// The files the audio list shows, by name, and the revision that was made for.
     pub files: Vec<u32>
     pub preview: Preview = Preview {}
+    pub versions: Versions = Versions {}
     pub files_of: Option<u64>
     pub files_top: u64
     pub filter: ui.TextField
@@ -334,6 +346,8 @@ pub struct Model {
     /// The first strip and the first send the mixer shows.
     pub desk_first: u64
     pub sends_first: u64
+    /// The clip launcher, which covers the arrangement as the mixer does.
+    pub launch: Launcher = Launcher {}
     pub drag: Option<Drag>
     pub hover: Grab
     /// The effects panel, when it is open.
@@ -343,6 +357,7 @@ pub struct Model {
     pub menu: Menu
     pub check: MixCheck = MixCheck {}
     pub tool: ToolPanel = ToolPanel {}
+    pub tempo_pitch: TempoPitch = TempoPitch {}
     /// The targets last used to normalise a clip.
     pub normal: Normal = Normal {}
     pub repeat_count: ui.TextField = ui.TextField {}
@@ -356,6 +371,7 @@ pub struct Model {
     pub filed: Option<u64> = .None
     /// The Live set being imported, or imported last.
     pub live: Option<LiveImport>
+    pub reaper: Option<ReaperImport> = .None
     /// The MIDI file made last, for the host to save.
     pub midi_file: Vec<u8> = []
     pub swap: Swap = Swap {}
@@ -389,6 +405,7 @@ pub fn Model.is_picked(m: Model, clip: u32) -> bool { m.picked.view_of().any({ x
 
 /// Forgets the selection and view after the project was replaced.
 pub fn Model.reset_view(mut m: Model) {
+    if m.menu is .Versions { m.menu = .None; m.versions = Versions {} }
     m.disarm()
     cancel_tool(mut m)
     close_ideas(mut m)
@@ -396,6 +413,7 @@ pub fn Model.reset_view(mut m: Model) {
     clear_check(mut m)
     m.preview = Preview { gain: m.preview.gain, auto: m.preview.auto }
     m.clipboard = .None
+    m.launch = Launcher { open: m.launch.open, start: m.launch.start, grid: Grid { touch: m.launch.grid.touch }, playing: m.launch.playing.clone() }
     m.picked.clear()
     m.range = .None
     m.track = .None
@@ -432,4 +450,5 @@ pub fn Model.prune(mut m: Model) {
         m.on_track = false
     }
     if m.rec.armed is .Some(id) && m.song.track(id).is_none() { m.disarm() }
+    m.check_keys()
 }
