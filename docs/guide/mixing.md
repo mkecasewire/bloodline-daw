@@ -49,6 +49,20 @@ Double-click a slider to return to 0 dB or centre.
 - **S** solos a track. Turn on **S** for the bass and drums to hear just those two.
   **Clear solo** above the tracks brings back the rest, leaving muted tracks muted.
 
+## Freeze a track
+
+A long chain of effects makes the computer work hard. Open the track menu and choose
+**Freeze** to play finished audio instead. Volume, pan, **M**, **S** and sends still work.
+The clips, the instrument and the effects are locked until you choose **Unfreeze**, which
+brings all of them back. A group menu has **Freeze its tracks**.
+
+After a tempo change a frozen track plays its clips and effects again and stays locked.
+Choose **Freeze again**, or go back to the old tempo.
+
+**Flatten to audio** in the menu of a frozen track replaces its clips and effects with the
+audio for good. To do this with some clips only, select them, open the clip menu and choose
+**Bounce in place**. **Undo** takes back each of these.
+
 ## Fix one loud clip
 
 Click the clip’s name strip. In the bottom panel click **Gain**, type `-6` and press
@@ -78,6 +92,21 @@ Open the track’s **Effects** panel and click **+ Add**. Both effects start wit
   syllables lose some bass. A gain limit of `-6` caps the cut at 6 dB. A positive limit
   boosts the band instead, so leave room on the main meter. **Attack** sets how quickly
   the change arrives and **Release** sets how long it takes to fade away.
+
+## Let the kick duck the bass
+
+There are two ways to turn a part down whenever the kick hits, so that both stay clear.
+
+- **Follow the kick.** Open the **Effects** panel of the bass, add a **Compressor** and choose the kick’s track
+  under **Follows**. Lower **Threshold** until the bass dips with every kick, and set how fast it comes back with
+  **Release**. This works for a voice over music too: put the compressor on the music and follow the voice.
+  The kick still ducks the bass while it is muted. If the drums are one recording, lower **Key high cut** to about
+  120 Hz so that only the kick counts. **Listen to key** plays what the compressor follows. Turn it off afterwards.
+- **Duck to the beat.** Add this effect to turn a track down on every beat of the song, without a kick track. **Depth**
+  is how far down it goes. **Hold** and **Recover** shape the way back, and **Every** changes how often it ducks.
+
+A track that gets sound from the bass, such as a group the bass is in, is not in the list, because the sound would go
+round in a circle.
 
 ## Two keyboard sounds
 
