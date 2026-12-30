@@ -1,0 +1,161 @@
+/// The step pattern, an effect on notes. A step is one whole number, so that a pattern of 32 steps needs 32 settings.
+namespace catalog
+
+/// Plays the held keys in a rhythm or a line of steps.
+pub const NOTE_PATTERN: u32 = 209
+
+/// How many steps play, from the first on.
+pub const PATTERN_COUNT: u32 = 0
+/// How long a step is: 0 whole note, 1 half, 2 quarter, 3 eighth, 4 sixteenth, 5 thirty-second.
+pub const PATTERN_SIZE: u32 = 1
+/// 0 straight, 1 triplet, 2 dotted.
+pub const PATTERN_FEEL: u32 = 2
+/// How late every second step comes, as a part of the step.
+pub const PATTERN_SWING: u32 = 3
+/// 0 forwards, 1 backwards, 2 there and back, 3 random.
+pub const PATTERN_DIRECTION: u32 = 4
+/// 1 keeps the pattern going after the keys are released, until a new chord is pressed.
+pub const PATTERN_HOLD: u32 = 5
+/// Picks what chance does and the random direction.
+pub const PATTERN_SEED: u32 = 6
+/// First of `PATTERN_MOST` settings, each a step as `PatternStep.packed` writes it.
+pub const PATTERN_STEP: u32 = 7
+/// The most steps.
+pub const PATTERN_MOST: u32 = 32
+
+/// A step that is silent.
+pub const STEP_REST: u32 = 0
+/// The highest number of a key: from 1 to this, a step plays the lowest held key, the one above it and so on.
+pub const STEP_KEYS: u32 = 8
+/// A step that plays all held keys.
+pub const STEP_ALL: u32 = 9
+/// A step that plays the key above the last one, and after the highest the lowest.
+pub const STEP_NEXT: u32 = 10
+
+/// One step.
+@derive(Copy, Eq, Show)
+pub struct PatternStep {
+    /// `STEP_REST`, a key by its number from the lowest, `STEP_ALL` or `STEP_NEXT`.
+    pub note: u32 = 0
+    /// Octaves up, from -3 to 3.
+    pub octave: i32 = 0
+    /// In percent of how hard the key is played, 1 to 100.
+    pub velocity: u32 = 100
+    /// Twentieths of the step that the note lasts, 1 to 20.
+    pub length: u32 = 10
+    /// The note of the step before goes on through this one.
+    pub tie: bool = false
+    /// How often it plays, in percent, 1 to 100.
+    pub chance: u32 = 100
+    /// Hits in the step, 1 to 4.
+    pub roll: u32 = 1
+}
+
+// From the last digit up: roll, chance, tie, length, velocity, octave, note. The note comes first so that there is room for more choices.
+priv const PATTERN_DIGITS: [u64; 6] = [4, 100, 2, 20, 100, 7]
+priv const STEP_MAX: f64 = 123199999.0
+
+/// The step as the value of its setting.
+pub fn PatternStep.packed(s: PatternStep) -> f64 {
+    let x = s.note.to_u64()
+    x = x * PATTERN_DIGITS[5] + (s.octave + 3).to_u64()
+    x = x * PATTERN_DIGITS[4] + s.velocity.to_u64() - 1
+    x = x * PATTERN_DIGITS[3] + s.length.to_u64() - 1
+    x = x * PATTERN_DIGITS[2] + if s.tie { 1 } else { 0 }
+    x = x * PATTERN_DIGITS[1] + s.chance.to_u64() - 1
+    (x * PATTERN_DIGITS[0] + s.roll.to_u64() - 1).to_f64()
+}
+
+/// The step that a setting holds. Every value that the setting accepts is a step.
+pub fn pattern_step(value: f64) -> PatternStep {
+    let x = std.f64.clamp(value, 0.0, STEP_MAX).to_u64()
+    let parts = [0u64; 6]
+    for i in 0..6u64 {
+        parts[i] = x % PATTERN_DIGITS[i]
+        x /= PATTERN_DIGITS[i]
+    }
+    PatternStep {
+        note: x.to_u32(), octave: parts[5].to_i32() - 3, velocity: parts[4].to_u32() + 1, length: parts[3].to_u32() + 1
+        tie: parts[2] == 1, chance: parts[1].to_u32() + 1, roll: parts[0].to_u32() + 1
+    }
+}
+
+priv const PATTERN_PARAMS: [Param; 7] = [
+    Param { name: "Steps", unit: "", min: 1.0, max: 32.0, default: 16.0, whole: true }
+    Param { name: "Step", unit: "", min: 0.0, max: 5.0, default: 4.0, whole: true }
+    Param { name: "Feel", unit: "", min: 0.0, max: 2.0, default: 0.0, whole: true }
+    Param { name: "Swing", unit: "", min: 0.0, max: 0.5, default: 0.0 }
+    Param { name: "Direction", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true }
+    Param { name: "Hold", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
+    Param { name: "Seed", unit: "", min: 0.0, max: 9999.0, default: 0.0, whole: true }
+]
+
+priv fn pattern_param(index: u32) -> Option<Param> {
+    if index < PATTERN_STEP { return .Some(PATTERN_PARAMS[index.to_u64()].clone()) }
+    if index >= PATTERN_STEP + PATTERN_MOST { return .None }
+    .Some(choice("Step ${index - PATTERN_STEP + 1}", STEP_MAX, PatternStep { note: STEP_NEXT }.packed()))
+}
+
+// A pattern to start from. The steps stand in a row with spaces between them: `.` is a rest, `_` goes on with the note
+// before, a number is a key from the lowest, `a` is all of them and `n` the next one. Behind that, `^` and `v` are an octave
+// up and down, `'` is short, `-` is as long as the step, `s` is soft, `m` is less soft, `?` plays every second time
+// and `*2` to `*4` is a roll.
+priv struct PatternStart {
+    name: str
+    size: f64 = 4.0
+    swing: f64 = 0.0
+    direction: f64 = 0.0
+    steps: str
+}
+
+priv const PATTERN_STARTS: [PatternStart; 12] = [
+    PatternStart { name: "One after the other", steps: "n n n n n n n n n n n n n n n n" }
+    PatternStart { name: "Offbeat chords", size: 3.0, steps: ". a . a . a . a" }
+    PatternStart { name: "Chord stabs", steps: "a' . . a' . . a' . . . a' . as' . a' ." }
+    PatternStart { name: "Gallop", steps: "a . a's a's a . a's a's a . a's a's a . a's am'" }
+    PatternStart { name: "Rolling bass", steps: ". 1vm 1vs 1v . 1vm 1vs 1v . 1vm 1vs 1v . 1vm 1vs 1v" }
+    PatternStart { name: "Octave bass", size: 3.0, steps: "1v 1m 1v 1m 1v 1m 1v 1" }
+    PatternStart { name: "Broken chord", size: 3.0, steps: "1- 3m- 2m- 3m- 1- 3m- 2m- 3m-" }
+    PatternStart { name: "There and back", direction: 2.0, steps: "1 2 3 1^ 2^ 3^ 1^" }
+    PatternStart { name: "Acid line", swing: 0.12, steps: "1- 1^s 1m' _ 2s' . 1- 3 _ 1s' 1m' 1v . 2- _ 1^s'" }
+    PatternStart { name: "Breathing chords", steps: "a- _ _ _ _ _ . . am- _ _ _ . . as' as'" }
+    PatternStart { name: "Rolls", steps: "a . as' . a . a?*2 . a . as' . a . as?*3 am*4" }
+    PatternStart { name: "By chance", swing: 0.2, steps: "1 n?m 2m n?s 3 n?^s . 1?^ 2 n?m 1m n?s . n?^m 3 n?s" }
+]
+
+priv fn started_step(text: str) -> PatternStep {
+    let s = PatternStep {}
+    let rolls = false
+    for c in text.chars() {
+        if rolls { s.roll = c - '0' } else {
+            match c {
+                '_' => s = PatternStep { note: STEP_NEXT, tie: true, ..s }
+                'a' => s.note = STEP_ALL
+                'n' => s.note = STEP_NEXT
+                '^' => s.octave = 1
+                'v' => s.octave = -1
+                '\'' => s.length = 5
+                '-' => s.length = 20
+                's' => s.velocity = 55
+                'm' => s.velocity = 78
+                '?' => s.chance = 50
+                _ => if c >= '1' && c <= '8' { s.note = c - '0' }
+            }
+        }
+        rolls = c == '*'
+    }
+    s
+}
+
+priv fn pattern_preset(index: u32) -> Option<Preset> {
+    if index.to_u64() >= PATTERN_STARTS.len { return .None }
+    let p = PATTERN_STARTS[index.to_u64()]
+    let values = [x.default for x in params(NOTE_PATTERN)]
+    let steps = std.text.split(p.steps, " ")
+    values[PATTERN_COUNT.to_u64()] = steps.len().to_f64()
+    values[PATTERN_SIZE.to_u64()] = p.size
+    values[PATTERN_SWING.to_u64()] = p.swing
+    values[PATTERN_DIRECTION.to_u64()] = p.direction
+    for i in 0..steps.len() { values[PATTERN_STEP.to_u64() + i] = started_step(steps[i]).packed() }
+    .Some(Preset { name: p.name.clone(), values })
+}
