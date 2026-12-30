@@ -33,7 +33,7 @@ pub fn spoken_beat(beat: f64, meter: session.Meter) -> str {
 /// What a clip is called: its name, kind, track and place.
 pub fn Model.clip_label(m: Model, c: session.Clip) -> str {
     let track = if m.song.track(c.track) is .Some(t) { t.name.clone() } else { "" }
-    "${c.name}, ${if m.has_notes(c) { "note clip" } else { "audio clip" }} on $track, ${spoken_beat(c.start, m.bars())} to ${spoken_beat(c.end(m.bpm()), m.bars())}"
+    "${c.name}, ${if m.has_notes(c) { "note clip" } else { "audio clip" }}${if c.link.is_some() && m.has_link([c.id]) { " with linked copies" } else { "" }} on $track, ${spoken_beat(c.start, m.bars())} to ${spoken_beat(c.end(m.bpm()), m.bars())}"
 }
 
 /// Puts an element over each clip in view, for the keyboard and screen readers. The pointer does not reach them: `draw_ground` lies above.

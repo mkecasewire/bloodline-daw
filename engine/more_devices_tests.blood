@@ -147,3 +147,44 @@ test "time each new device in bl_render at 48 kHz with no allocations" {
         assert bl_close(h)
     }
 }
+
+priv fn grain_plan(settings: [(u64, f64)]) -> Vec<f64> {
+    let words = device_plan(catalog.GRAINS)
+    for s in settings { words[settings_at(1) + s.0] = s.1 }
+    words
+}
+
+priv fn grains_in_song(block: u64) -> Vec<f32> {
+    let e = open()
+    add_constant(mut e, 1, 8000, 0.5)
+    // At 100 bpm a sixteenth lasts 1200 frames. The loop from 600 to 4200 has them on 1200, 2400 and 3600.
+    let words = grain_plan([(catalog.GRAINS_IN_TIME, 4.0), (catalog.GRAINS_LENGTH, 20.0), (catalog.GRAINS_MIX, 100.0), (catalog.GRAINS_PAN, 0.0), (catalog.GRAINS_SPREAD, 0.0), (catalog.GRAINS_POSITION, 0.0)])
+    words[4] = 1.0
+    words[5] = 600.0 / RATE
+    words[6] = 4200.0 / RATE
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let (l, _) = render(mut e, 9000, block)
+    for start in [1200u64, 2400, 3600, 4800, 6000, 7200, 8400] {
+        assert silent(l[start - 900..start]) && loudest(l[start..start + 160]) > 0.4 && silent(l[start + 160..start + 260])
+    }
+    l
+}
+
+test "grains in time keep to the song around a loop, with every block size and in every export" {
+    let want = grains_in_song(128)
+    for block in [128u64, 7, 4096] { assert grains_in_song(block) == want }
+}
+
+test "a stop silences a frozen cloud, and the next start plays the same moment" {
+    let e = open()
+    add_constant(mut e, 1, 8000, 0.5)
+    let moving: [(u64, f64); 2] = [(catalog.GRAINS_MIX, 100.0), (catalog.GRAINS_DENSITY, 100.0)]
+    assert e.set_plan(grain_plan(moving)) == PLAN_OK && e.play(0.0)
+    let _ = render(mut e, 6000, 128)
+    assert e.set_plan(grain_plan([moving[0], moving[1], (catalog.GRAINS_FREEZE, 1.0)])) == PLAN_OK
+    // The clip ends at 8000.
+    assert loudest(render(mut e, 9000, 128).0[6000..]) > 0.3
+    e.stop()
+    assert silent(render(mut e, 4000, 128).0[1000..])
+    assert e.play(1.5) && loudest(render(mut e, 4000, 128).0[1000..]) > 0.3
+}
