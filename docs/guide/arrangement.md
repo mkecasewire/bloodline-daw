@@ -9,7 +9,7 @@ on that track. You can use the same file in several clips and trim each one diff
 
 | Grab here | What happens |
 | --- | --- |
-| Name strip across the top of a clip | Click to select the clip. Drag to move it along the track or to another row. Shift-click another strip to add or remove that clip. |
+| Name strip across the top of a clip | Click to select the clip. Drag to move it along the track or to another row. Shift-click or Ctrl-click another strip to add or remove that clip. |
 | Waveform (the picture of the sound) | Click to place the start marker and clear the selection. Drag across the sound to select a stretch of time. Drag across rows to include more tracks. |
 | Left or right edge, halfway down | Drag inward to trim. Drag back out to reveal more of the original recording, up to the end of the file. |
 | Small square just under the name strip | Pull the left one to the right to fade in, or the right one to the left to fade out. Zoom in if you can't see the handles. |

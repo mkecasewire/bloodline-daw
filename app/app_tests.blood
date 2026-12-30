@@ -141,6 +141,25 @@ test "a click on a name selects, Shift adds and takes away" {
     assert clips(r) == START && !r.m.song.in_gesture()
 }
 
+test "Ctrl+click picks clips in any order, and Ctrl+D copies them together" {
+    let r = Rig.new()
+    r.click(0, at(9.0), strip(0.0))
+    r.click(CTRL, at(5.0), strip(1.0))
+    r.click(CTRL, at(1.0), strip(0.0))
+    assert r.m.picked.len() == 3 && clips(r) == START
+    r.key(CTRL, 100.0)
+    assert r.m.picked.len() == 3 && clips(r) == "0:0+4 0:8+4 0:12+4 0:20+4 1:4+4 1:16+4"
+    r.key(CTRL, 122.0)
+    assert clips(r) == START
+    // A second click takes a clip away. A drag of a clip that was not selected copies only that one.
+    r.click(0, at(9.0), strip(0.0))
+    r.click(CTRL, at(5.0), strip(1.0))
+    r.click(CTRL, at(9.0), strip(0.0))
+    assert r.m.picked.len() == 1 && !r.m.is_picked(r.m.song.project().clips[1].id)
+    r.drag(CTRL, (at(1.0), strip(0.0)), (at(17.0), strip(0.0)))
+    assert r.m.picked.len() == 1 && clips(r) == "0:0+4 0:8+4 0:16+4 1:4+4"
+}
+
 test "dragging clips" {
     // Modifier, from and to as (beat, row), and the clips afterwards.
     for (mods, from, to, want) in [
@@ -560,7 +579,7 @@ test "pressing Tap counts once, and a series is one undo step" {
 }
 
 test "the bar fits down to 830 pixels, and its menus open under their buttons" {
-    let widths: [f64; 12] = [830.0, 959.0, 960.0, 1014.0, 1015.0, 1199.0, 1200.0, 1269.0, 1270.0, 1329.0, 1330.0, 1440.0]
+    let widths: [f64; 14] = [830.0, 864.0, 865.0, 994.0, 995.0, 1049.0, 1050.0, 1234.0, 1235.0, 1304.0, 1305.0, 1364.0, 1365.0, 1440.0]
     for w in widths {
         for name in ["A", "A long project name that is cut off"] {
             let r = Rig { m: Model.new(w, 900.0), s: ui.web.Surface.open<Msg>(w.to_f32(), 900.0, false), t: 0 }
@@ -585,7 +604,7 @@ test "the bar fits down to 830 pixels, and its menus open under their buttons" {
 
 test "menus open, act and close with Escape or a click elsewhere" {
     let r = Rig.new()
-    let grid = r.m.w - 381.0
+    let grid = r.m.w - 415.0
     r.click(0, grid, 19.0)
     assert r.m.menu is .Grid
     r.key(0, 27.0)
@@ -1550,6 +1569,18 @@ test "preferences open from the project menu, change pages and pass on what is c
     assert [e.0 for e in r.m.effects] == [40, 42, 42, 40, 43] && r.m.effects[1].1 == 2.0 && r.m.effects[2].1 == 0.0
     r.click_on(0, "Close")
     assert r.m.menu is .None
+}
+
+test "the button at the top right opens the preferences and leaves the song alone" {
+    let r = Rig.new()
+    let before = r.m.song.save()
+    let (x, y, w, _) = r.control("Open preferences")
+    assert x + w == r.m.w - 8.0 && y < BAR_H
+    r.click_on(0, "Open preferences")
+    assert r.m.menu == (Menu.Preferences { page: .Audio })
+    assert [e.0 for e in r.m.effects] == [40]
+    r.click_on(0, "Close")
+    assert r.m.menu is .None && r.m.song.save() == before
 }
 
 test "the plugins page pairs with the companion and shows what it found" {

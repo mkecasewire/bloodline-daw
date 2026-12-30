@@ -324,7 +324,7 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
         ("Ctrl+Z", "Undo"),
         ("Ctrl+Shift+Z", "Redo"),
         ("Esc", "Take back a drag, or close a menu"),
-        ("Shift+click", "Add a clip to the selection"),
+        ("Shift/Ctrl+click", "Add or remove a clip in the selection"),
         ("Ctrl+drag", "Copy clips"),
         ("Drag over waveforms", "Select time, on one track or several"),
         ("Alt while dragging", "Ignore the grid"),
