@@ -10,7 +10,7 @@ import { Engine } from './engine.js'
 import { chunks, drainEffects, instantiate, lend, planSamples, pull } from './wasm.js'
 
 const RATE = 48000
-const COPY = 240
+const COPY = 268
 const bytes = await readFile(new URL('../dist/engine.wasm', import.meta.url))
 const engineModule = new WebAssembly.Module(bytes)
 const appModule = new WebAssembly.Module(await readFile(new URL('../dist/app.wasm', import.meta.url)))
