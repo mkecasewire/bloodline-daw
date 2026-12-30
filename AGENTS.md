@@ -43,7 +43,7 @@ blood test engine/ session/     # name the packages you changed
 blood check && blood lint engine/ session/
 node tools/build.mjs            # dist/engine.wasm and dist/app.wasm; add "engine" or "app" to build one
 node tools/engine_smoke.mjs     # drives the built engine
-node --test web/ tools/         # needs dist/engine.wasm
+node --test                     # needs dist/engine.wasm
 ```
 
 Everything must pass before you hand work back. Say in the pull request what you ran and what you could not run.

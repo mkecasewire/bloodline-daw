@@ -76,7 +76,9 @@ the frames needed and writes only if both slices are long enough. It needs no ha
 0..100, times 0..1,000,000 s. There is no limiter, so output can pass ±1.0. Send at most one plan per animation frame.
 
 Samples are already at the engine's rate; the browser resamples when it decodes. Clips whose sample is missing are silent.
-Gain, pan, mute and seeks are smoothed so they do not click. A loop wraps sample-accurately inside a block.
+Gain, pan, mute and seeks are smoothed so they do not click. A loop wraps sample-accurately inside a block;
+a clip that crosses a loop edge gets a 1 ms fade there. A plan sent during the 3 ms crossfade of the one before it waits for
+that to end, and only the newest waits.
 Exporting a mix uses a second engine instance on the main thread and the same exports, so a bounce matches playback.
 
 ## `app.wasm`
