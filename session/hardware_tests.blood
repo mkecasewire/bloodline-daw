@@ -32,6 +32,12 @@ test "the host gets the notes of a hardware synth in seconds and the engine gets
     assert s.set_device_on(id, false) && s.hardware().is_empty()
 }
 
+test "the pressure of the keys is not taken for a controller" {
+    let (s, _) = outside_song()
+    assert s.set_clip_wheels(s.project().clips[0].id, Wheels { pressure: [Point { beat: 0.0, value: 0.5 }] })
+    assert [m.what for m in told(s).moves] == [10]
+}
+
 test "controllers follow their lanes, and other settings and motions are refused" {
     let (s, id) = outside_song()
     let of = Control { track: 1, target: id, param: catalog.HARDWARE_VALUES + 1 }

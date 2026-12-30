@@ -11,7 +11,7 @@ priv fn make(kind: u32, rate: f64) -> Instrument {
 /// Zones for `set_zones` whose places count 48000 frames a second.
 priv fn words_of(zones: [multisample.Zone]) -> Vec<f64> {
     let out: Vec<f64> = []
-    for z in zones { for x in multisample.zone_words(z, 48_000.0, .None) { out.push(x) } }
+    for z in zones { multisample.push_zone(mut out, z, 48_000.0, .None) }
     out
 }
 priv fn no_instrument() -> Instrument {

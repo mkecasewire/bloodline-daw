@@ -70,6 +70,8 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Track { id } => track_menu(mut v, m, id)
         .Control { of, x, y } => control_menu(mut v, m, of, x, y)
         .Motion { of, x, y } => motion_panel(mut v, m, of, x, y)
+        .Macro { of, x } => macro_panel(mut v, m, of, x)
+        .MoveWith { of, x, y } => macro_choice(mut v, m, of, x, y)
         .Followed { of, x, y } => followed_menu(mut v, m, of, x, y)
         .Instrument { menu } => instrument_menu(mut v, m, menu)
         .MySounds { view } => draw_my_sounds(mut v, m, view)
@@ -95,6 +97,9 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Key => key_menu(mut v, m)
         .Plugins => draw_plugins(mut v, m)
         .PluginSettings { device } => draw_settings(mut v, m, device)
+        .StandIns => draw_stand_ins(mut v, m)
+        .StandIn { device } => draw_stand_in(mut v, m, device)
+        .StandMemory => draw_stand_memory(mut v, m)
         .HardwareOutputs => draw_outputs(mut v, m)
         .HardwareNames => draw_controller_names(mut v, m)
         .Keys => keys_help(mut v, m)
@@ -112,6 +117,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Invert => invert_panel(mut v, m)
         .Cell => draw_cell_menu(mut v, m)
         .CellDetails => draw_cell_details(mut v, m)
+        .Assign => draw_assign(mut v, m)
         .Following => draw_following(mut v, m)
         .ReplaceCell => ask_replace_cell(mut v, m)
         .Capture => ask_capture(mut v, m)
@@ -133,6 +139,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Finish => draw_finish(mut v, m)
         .Match => draw_match(mut v, m)
         .Tuning => draw_tuning(mut v, m)
+        .SongKey => draw_song_key(mut v, m)
         .Find => draw_find(mut v, m)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .Tracks => draw_tracks(mut v, m)
@@ -503,7 +510,7 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
         ("Esc", "Take back a drag, or close a menu"),
     ]
     let rows: Vec<(str, str)> = []
-    for c in commands(m) { let keys = m.keys_of(c); if !keys.is_empty() { rows.push((keys, c.name.clone())) } }
+    for c in commands(m) { let keys = m.keys_of(c); if !keys.is_empty() && !(c.reach is .Line) { rows.push((keys, c.name.clone())) } }
     let split = (rows.len() + 1) / 2
     let wide = std.f64.min(350.0, (m.w - 60.0) / 3.0)
     let height = 18.0 * std.num.max(split, mouse.len()).to_f64() + 80.0

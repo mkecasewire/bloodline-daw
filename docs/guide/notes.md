@@ -60,6 +60,17 @@ reaches the clip boundary or another note of the same pitch.
 You hear a note while you draw, hold or drag it. Switch off **Hear** to write in silence. The
 piano keys on the left always play, and you can slide along them.
 
+## See only the keys you use
+
+**Fold** leaves out the keys that no open note clip uses, so a melody over four octaves fits in view. With
+**Scale** on, a second click on it shows all keys of the scale. The next click shows every key again.
+
+- A drum machine opens folded, with a row for each pad that has a sound. A sampled kit shows the names of its sounds.
+- Notes move up and down from row to row. To write on a key without a row, switch **Fold** off,
+  or type its name in **Pitch**.
+- A row whose last note is gone stays until you click on another row.
+- Bloodline remembers the choice for each track until you close the page or open another song.
+
 ## Enter exact values
 
 Click a selected note's value on the left. Press **Enter** to accept it or **Esc** to
@@ -91,6 +102,25 @@ the menu to change the other one. Either choice turns on **Scale**. Notes you
 draw or move up and down follow that scale. Existing notes keep their pitches
 until you move them. Click **Scale** again to turn it off.
 
+## Give the song a key
+
+[Key of the song…](app) sets one key for the whole song, so that you choose it only once. In the note editor, click the
+scale, such as **C major**, and then **Key of the song…**.
+
+1. If the song has notes already, up to three likely keys show at the top. Click one, or choose a root on the left and a
+   scale on the right. Drums do not count for the suggestion.
+2. Press the button **Use**, such as **Use F minor**.
+
+The note editor, [Ideas](ideas.md), **Correct pitch…** and the built-in loops then begin with this key. You can still choose
+another one in each of them. That changes only that place, until the song gets a new key.
+
+No note moves when you change the key. To take the notes along, press **Move the notes too…** before you close the window.
+It says how many notes will change, and moves them by the shortest way. From major to minor, the third, sixth and seventh
+become those of minor. Drums and recordings stay as they are. A track counts as drums if it has the drum machine, or if its
+name or that of its group says so, such as **Kick** or **Percussion**.
+
+**No key** takes the key away. Undo brings back the one before.
+
 With **Draw** on, dragging across the **Velocity** strip draws the columns by hand. If two or more notes are
 selected, only those change.
 
@@ -119,6 +149,12 @@ Notes that would lie outside the clip or the keyboard are left out, and the pane
 
 **1/8** and **1/16** choose how finely the groove divides a bar. Your notes keep their own small differences. Opening the panel
 again changes the last groove instead of adding to it, as long as you have not edited the clips since.
+
+To swing only some notes, select them in the note editor first and choose **Change notes…**, then **Groove…**. The panel says how
+many notes it changes. All others stay exactly as they are, and a moved note stops short of them.
+
+For the clips of a drum machine, the panel can also change one drum alone, for example the hi-hat over a straight kick. **+** and
+**−** go to the next pad that has notes, and **All pads** goes back.
 
 ## Let notes play by chance
 
@@ -152,14 +188,15 @@ that would start past the end stay out. Editing a copied clip leaves the origina
 
 ## Bend notes and add vibrato
 
-1. Click **Velocity** at the left of the strip under the notes. Choose **Pitch bend** or **Modulation**.
+1. Click **Velocity** at the left of the strip under the notes. Choose **Pitch bend**, **Modulation** or **Pressure**.
 2. Click to add points and drag them. The middle of **Pitch bend** is in tune, the top is two semitones
-   up and the bottom two down. More **Modulation** means more vibrato.
+   up and the bottom two down. More **Modulation** means more vibrato, and what
+   **Pressure** does is [up to the instrument](playing.md).
 3. To correct a bend that went too far, drag its point back, or select it and type a value at the lower left.
    **Delete** removes the selected points.
 
 Press **D** to draw freely and **V** to go back to points. **Shift+drag** selects time, and **Alt** ignores the
-grid. What you recorded with the wheels of a keyboard shows here too. The curves stay with the clip when you
+grid. What you recorded with the wheels or the pressure of a keyboard shows here too. The curves stay with the clip when you
 move, cut or copy it, and clips in the launcher play theirs as well.
 
 ## See the other parts

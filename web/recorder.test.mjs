@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { beforeEach, test } from 'node:test'
-import { createRecorder, explain, findDelay, findTakes, startTake, Take, testSound } from './recorder.js'
+import { SONG, createRecorder, explain, findDelay, findTakes, startTake, Take, testSound } from './recorder.js'
+import { chunks } from './wasm.js'
 
 const RATE = 48000
 const BLOCK = 128
@@ -300,12 +301,15 @@ beforeEach(() => {
   })
 })
 
-/** Runs the audio thread over the next frames. `input(at, frames)` gives the channels, none for a dead source. */
+/**
+ * Runs the audio thread over the next frames. `input(at, frames)` gives the channels, none for a dead source, and as `song` of
+ * them those of the song.
+ */
 function render(frames, input = (at, count) => [signal(at, count)]) {
   for (const end = context.frame + frames; context.frame < end; context.frame += BLOCK) {
     globalThis.currentFrame = context.frame
     const channels = input(context.frame, BLOCK)
-    context.processor.process([channels], [[new Float32Array(BLOCK)]])
+    context.processor.process([channels, channels.song ?? []], [[new Float32Array(BLOCK)]])
   }
 }
 
@@ -875,4 +879,176 @@ test('takes are counted by whole rounds and what is worth keeping after them', (
   assert.deepEqual(find(4), [0.5, 2, 2, 1, 5500])
   // Of more than a clip can have, the last ones stay.
   assert.deepEqual(find(2000), [2.5, 2, 999, 998, 2001500])
+})
+
+// --- The song itself as what is recorded, with the real engine
+
+// `LIMITER` in catalog/catalog.blood, and its settings as they are at first.
+const LIMITER = 5
+const LIMITS = [-0.3, 100]
+
+/** Noise of half a minute in stereo, quiet enough for a limiter to leave it alone. */
+const noise = [1, 2].map((seed) => {
+  const next = random(seed)
+  return Float32Array.from({ length: RATE * 10 }, () => (next() - 0.5) * 0.02)
+})
+
+/** A song with one clip of sample 1 from `offset` seconds in it, with a limiter on the main track or without. */
+const songOf = (offset, late) => Float64Array.from([
+  2, 137, 4, 0, 0, 0, 0, 1, 1, late ? 1 : 0, late ? LIMITS.length : 0, 0, 0, 1, 1, 1, 0, 0, 0, 0,
+  1, 1, 0, 1, 0, 1,
+  ...(late ? [100, 1, 0, LIMITER, LIMITS.length, 0, ...LIMITS] : []),
+  0, 1, FROM, offset, 8, 1, 0, 0, 1, 0,
+])
+
+/** The engine with the given sound as sample 1. `block()` renders and gives both outputs. */
+function player(words, sound) {
+  globalThis.sampleRate = RATE
+  let answer
+  globalThis.nextPort = { postMessage: (message) => message.type === 'count' && answer(message) }
+  const node = new Player({ processorOptions: { wasm } })
+  const send = (data) => node.port.onmessage({ data })
+  send({ type: 'plan', words })
+  const frames = sound[0].length
+  send({ type: 'begin', id: 1, channels: 2, frames })
+  for (const { at, parts } of chunks(sound)) send({ type: 'write', id: 1, at, parts: parts.map((part) => part.slice()) })
+  return {
+    send,
+    count: () => new Promise((resolve) => {
+      answer = resolve
+      send({ type: 'count', at: FROM, beats: 0, seq: 1 })
+    }),
+    block() {
+      const outputs = [2, 32].map((count) => Array.from({ length: count }, () => new Float32Array(BLOCK)))
+      node.process([], outputs)
+      return outputs
+    },
+  }
+}
+
+/** Has the recorder hear the engine, and an input that hears it `delay` frames later. Collects the output in `heard`. */
+function wire(song, delay = 0) {
+  const heard = [[], []]
+  const run = () => {
+    globalThis.currentFrame = context.frame
+    const [out, outlets] = song.block()
+    out.forEach((data, i) => heard[i].push(...data))
+    const device = delay ? [Float32Array.from({ length: BLOCK }, (_, i) => heard[0][context.frame + i - delay] ?? 0)] : []
+    return Object.assign(device, { song: outlets.slice(0, 2) })
+  }
+  return { heard, run }
+}
+
+test('Main is recorded without an input, sample for sample, and sounds the same when it is played back', async () => {
+  const song = player(songOf(0, true), noise)
+  const { heard, run } = wire(song)
+  await recorder.song(2)
+  assert.equal(recorder.opened(), false)
+  song.send({ type: 'outlets', sources: [{ track: 0, after: true }], later: 0 })
+  render(BLOCK * 7, run)
+  const take = startTake(recorder, RATE, song.count, () => 0, { use: [SONG, SONG + 1] })
+  // The song starts once the recording has begun.
+  render(BLOCK, run)
+  await new Promise(setImmediate)
+  render(RATE * 4, run)
+  await take.started
+  const { channels, offset } = await take.stop()
+  const first = Math.round(offset * RATE)
+  // That block, one frame until the song starts, and two milliseconds of the limiter.
+  assert.equal(first, BLOCK + 97)
+  channels.forEach((data, i) => assertSame(data, Float32Array.from(heard[i].slice(BLOCK * 7, BLOCK * 7 + data.length))))
+  assert.deepEqual(problems, [])
+  assert.deepEqual(levels.at(-1), [])
+
+  // The original from the same beat, and the recording in its place.
+  const original = player(songOf(0, false), noise)
+  const again = player(songOf(offset, false), channels)
+  for (const one of [original, again]) one.count()
+  let furthest = 0
+  let loudest = 0
+  for (let at = 0; at < RATE * 3; at += BLOCK) {
+    const [[a], [b]] = [original.block()[0], again.block()[0]]
+    // The first five milliseconds of a clip that begins inside its sound fade in.
+    if (at > RATE / 50) a.forEach((x, i) => ((furthest = Math.max(furthest, Math.abs(x - b[i]))), (loudest = Math.max(loudest, Math.abs(x)))))
+  }
+  assert.ok(loudest > 0.005 && furthest < 1e-6, `${20 * Math.log10(furthest)} dBFS apart`)
+})
+
+test('an input and Main in one take lie on the same frame', async () => {
+  const delay = 3001
+  const song = player(songOf(0, true), noise)
+  const { run } = wire(song, delay)
+  await recorder.open()
+  await recorder.song(2)
+  song.send({ type: 'outlets', sources: [{ track: 0, after: true }], later: delay })
+  render(BLOCK * 7, run)
+  const take = startTake(recorder, RATE, song.count, () => delay / RATE, { use: [0, SONG, SONG + 1] })
+  render(BLOCK, run)
+  await new Promise(setImmediate)
+  render(RATE * 2, run)
+  await take.started
+  const { channels, offset } = await take.stop()
+  const first = Math.round(offset * RATE)
+  assert.ok(first >= delay && channels[0].subarray(first).some(Boolean))
+  assertSame(channels[0].subarray(delay), channels[1].subarray(delay))
+})
+
+test('a take can wait for the first sound of a song at rest', async () => {
+  const song = player(songOf(0, false), noise)
+  const { heard, run } = wire(song)
+  await recorder.song(2)
+  song.send({ type: 'outlets', sources: [{ track: 0, after: true }], later: 0 })
+  const kept = []
+  const keep = { begin: (info) => kept.push(info), piece: (at) => kept.push(at) }
+  const take = startTake(recorder, RATE, () => assert.fail('the song is left alone'), () => 9, { use: [SONG, SONG + 1], sound: true, keep })
+  render(RATE * 3, run)
+  assert.deepEqual(kept, [])
+  song.send({ type: 'play', at: FROM, seq: 1 })
+  render(RATE * 2, run)
+  await take.started
+  const { channels, offset } = await take.stop()
+  const from = heard[0].findIndex((x, i) => x || heard[1][i])
+  assert.equal(offset, 0)
+  assertSame(channels[0], Float32Array.from(heard[0].slice(from)))
+  assert.deepEqual([kept[0].played, kept[1]], [from, from])
+  assert.deepEqual(problems, [])
+
+  // Nothing at all is no take.
+  const none = startTake(recorder, RATE, null, () => 0, { use: [SONG], sound: true })
+  render(BLOCK * 4, () => Object.assign([], { song: [new Float32Array(BLOCK)] }))
+  const left = await none.stop()
+  assert.ok(left.channels[0].length <= left.offset * RATE)
+})
+
+test('a page that is busy for three seconds loses nothing of the song, and one that keeps up sends every chunk back', async () => {
+  const song = player(songOf(0, false), noise)
+  const { heard, run } = wire(song)
+  await recorder.song(2)
+  song.send({ type: 'outlets', sources: [{ track: 0, after: true }], later: 0 })
+  song.send({ type: 'play', at: FROM, seq: 1 })
+  recorder.start(undefined, null, [SONG, SONG + 1])
+  const chunks = context.processor.spare.length
+  render(1024 * 50, run)
+  assert.equal(context.processor.spare.length, chunks)
+  context.frozen = []
+  render(RATE * 3, run)
+  thaw()
+  render(RATE, run)
+  const { channels } = await recorder.stop()
+  assertSame(channels[1], Float32Array.from(heard[1]))
+  assert.deepEqual(problems, [])
+})
+
+test('the song goes on being there when an input is closed, and can be let go', async () => {
+  await recorder.song(2)
+  const alone = context.processor
+  await recorder.open()
+  assert.notEqual(context.processor, alone)
+  recorder.close()
+  await new Promise(setImmediate)
+  recorder.start(undefined, null, [SONG])
+  render(BLOCK * 4, () => Object.assign([], { song: [signal(context.frame, BLOCK)] }))
+  assertSame((await recorder.stop()).channels[0], signal(0, BLOCK * 4))
+  await recorder.song(0)
+  assert.throws(() => recorder.start(undefined, null, [SONG]), /Choose an input/)
 })

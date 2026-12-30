@@ -59,3 +59,15 @@ test "demo loops resample to other rates as a cycle" {
     assert (a.rms - b.rms).abs() < 0.002
     assert (at_44[0] - at_44[at_44.len() - 1]).abs() <= largest_step(at_44)
 }
+
+test "slow demo loops play their bars more often" {
+    let (once, _) = demo(0, 160.0, 48_000.0)
+    let (twice, _) = demo(0, 80.0, 48_000.0)
+    let n = once.len()
+    assert twice.len() == n * 2
+    for i in 0..n { assert twice[i] == twice[i + n] && near(twice[i], once[i]) }
+    // At another rate and with a length that the passes do not divide evenly, it is still a cycle.
+    let (odd, _) = demo(1, 37.0, 11_025.0)
+    assert audio.measure_chunk(odd).level_db > -40.0
+    assert (odd[0] - odd[odd.len() - 1]).abs() <= largest_step(odd)
+}

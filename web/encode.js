@@ -1,30 +1,22 @@
 // WebCodecs supplies the compressed packets. We keep only these and a small window of stereo PCM.
+import { join, movieTags, opusTags } from './file-tags.js'
 import { breathe } from './wasm.js'
 
 const utf8 = (s) => new TextEncoder().encode(s)
 const bytes = (...values) => Uint8Array.of(...values)
-function join(...parts) {
-  const data = new Uint8Array(parts.reduce((n, part) => n + part.length, 0))
-  let at = 0
-  for (const part of parts) {
-    data.set(part, at)
-    at += part.length
-  }
-  return data
-}
-
 const crcTable = Uint32Array.from({ length: 256 }, (_, i) => {
   let word = i << 24
   for (let bit = 0; bit < 8; bit++) word = (word << 1) ^ (word < 0 ? 0x04c11db7 : 0)
   return word
 })
 
-function page(serial, index, flags, granule, packets) {
+// `open` leaves the last packet unfinished: it goes on in the next page.
+function page(serial, index, flags, granule, packets, open = false) {
   const lengths = []
   for (const packet of packets) {
     // A multiple of 255 still needs a terminating zero.
     for (let n = packet.length; n >= 255; n -= 255) lengths.push(255)
-    lengths.push(packet.length % 255)
+    if (!open) lengths.push(packet.length % 255)
   }
   if (lengths.length > 255) throw Error('An Ogg page is too large')
   const data = join(utf8('OggS'), bytes(0, flags), new Uint8Array(20), bytes(lengths.length), lengths, ...packets)
@@ -40,13 +32,28 @@ function page(serial, index, flags, granule, packets) {
 
 const little = (n) => bytes(n, n >> 8, n >> 16, n >> 24)
 
-/** RFC 7845. Each packet is 20 ms at 48 kHz. The last page trims only the last packet. */
-export async function ogg(packets, frames, delay, title, signal) {
+// The comments, over several pages if a picture makes them long.
+function commentPages(serial, packet) {
+  const most = 255 * 255
+  const pages = []
+  for (let at = 0; at <= packet.length; at += most) {
+    const open = packet.length - at >= most
+    // Minus one, when no packet ends on the page.
+    pages.push(page(serial, 1 + pages.length, at ? 1 : 0, open ? 0xffffffffffffffffn : 0, [packet.subarray(at, at + most)], open))
+  }
+  return pages
+}
+
+const described = (tags) => (typeof tags === 'object' ? tags : { title: tags })
+
+/**
+ * RFC 7845. Each packet is 20 ms at 48 kHz. The last page trims only the last packet. `tags` is as in `file-tags.js`, or
+ * only a title.
+ */
+export async function ogg(packets, frames, delay, tags, signal) {
   const serial = crypto.getRandomValues(new Uint32Array(1))[0]
   const head = join(utf8('OpusHead'), bytes(1, 2, delay, delay >> 8), little(48000), bytes(0, 0, 0))
-  const tag = utf8('TITLE=' + title)
-  const tags = join(utf8('OpusTags'), little(9), utf8('Bloodline'), little(1), little(tag.length), tag)
-  const parts = [page(serial, 0, 2, 0, [head]), page(serial, 1, 0, 0, [tags])]
+  const parts = [page(serial, 0, 2, 0, [head]), ...commentPages(serial, opusTags(described(tags)))]
   const end = frames + delay
   const count = Math.ceil(end / 960)
   if (packets.length < count) throw Error('The Opus encoder stopped early')
@@ -60,14 +67,14 @@ export async function ogg(packets, frames, delay, title, signal) {
 }
 
 // ISO base media files use big-endian sizes, including the box header itself.
-const word = (n) => bytes(n >> 8, n)
-const uint = (n) => bytes(n >>> 24, n >>> 16, n >>> 8, n)
-const zeros = (n) => new Uint8Array(n)
-function box(type, ...parts) {
+export const word = (n) => bytes(n >> 8, n)
+export const uint = (n) => bytes(n >>> 24, n >>> 16, n >>> 8, n)
+export const zeros = (n) => new Uint8Array(n)
+export function box(type, ...parts) {
   const size = 8 + parts.reduce((sum, p) => sum + p.length, 0)
   return join(uint(size), Uint8Array.from(type, (c) => c.charCodeAt(0)), ...parts)
 }
-const full = (type, ...parts) => box(type, uint(0), ...parts)
+export const full = (type, ...parts) => box(type, uint(0), ...parts)
 function descriptor(tag, ...parts) {
   const body = join(...parts)
   const size = [body.length & 127]
@@ -81,8 +88,12 @@ function sampleEntry(rate, bitrate, config) {
   return box('mp4a', zeros(6), word(1), zeros(8), word(2), word(16), zeros(4), word(rate), word(0), esds)
 }
 
+/** The box with title, artist, picture and the like for the header of an M4A or video file. */
+export const movieDetails = (tags) =>
+  box('udta', full('meta', full('hdlr', uint(0), utf8('mdirappl'), zeros(9)), box('ilst', ...movieTags(tags, box))))
+
 /** AAC-LC, one 1024-sample packet per sample. All time scales are the sample rate to avoid rounding edits. */
-export async function m4a(packets, frames, delay, rate, bitrate, config, title, signal) {
+export async function m4a(packets, frames, delay, rate, bitrate, config, tags, signal) {
   const count = Math.ceil((frames + delay) / 1024)
   if (packets.length < count) throw Error('The AAC encoder stopped early')
   const ftyp = box('ftyp', utf8('M4A '), uint(0), utf8('M4A isommp42'))
@@ -125,9 +136,7 @@ export async function m4a(packets, frames, delay, rate, bitrate, config, title, 
   const track = box('trak', tkhd, edits, box('mdia', mdhd, hdlr, minf))
   const mvhd = full('mvhd', zeros(8), uint(rate), uint(frames), uint(65536), word(256),
     zeros(10), matrix, zeros(24), uint(2))
-  const name = box('©nam', box('data', uint(1), uint(0), utf8(title)))
-  const metadata = full('meta', full('hdlr', uint(0), utf8('mdirappl'), zeros(9)), box('ilst', name))
-  return new Blob([ftyp, uint(size), utf8('mdat'), ...parts, box('moov', mvhd, track, box('udta', metadata))],
+  return new Blob([ftyp, uint(size), utf8('mdat'), ...parts, box('moov', mvhd, track, movieDetails(described(tags)))],
     { type: 'audio/mp4' })
 }
 
@@ -294,7 +303,7 @@ export async function available() {
 }
 
 /** Encode a stereo renderMix result. Bit rate is in bits per second, progress runs from 0 to 1. */
-export async function encode(mix, rate, { format, bitrate = 128000, title = '' }, onProgress = () => {}, signal) {
+export async function encode(mix, rate, { format, bitrate = 128000, title = '', tags = { title } }, onProgress = () => {}, signal) {
   signal?.throwIfAborted()
   if (format !== 'opus' && format !== 'aac') throw Error('Choose Opus or AAC')
   if (typeof AudioEncoder === 'undefined') throw Error('This browser cannot encode compressed audio')
@@ -323,8 +332,8 @@ export async function encode(mix, rate, { format, bitrate = 128000, title = '' }
     throw Error('The Opus encoder did not declare its delay')
   }
   const result = opus
-    ? await ogg(packets, frames, description[10] + 256 * description[11], title, signal)
-    : await m4a(packets, frames, delay, sampleRate, bitrate, description, title, signal)
+    ? await ogg(packets, frames, description[10] + 256 * description[11], tags, signal)
+    : await m4a(packets, frames, delay, sampleRate, bitrate, description, tags, signal)
   signal?.throwIfAborted()
   onProgress(1)
   signal?.throwIfAborted()
