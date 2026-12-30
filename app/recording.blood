@@ -466,10 +466,8 @@ priv fn draw_level(mut v: ui.View<Msg>, m: Model) {
         v.col("lines", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.stack("top", ui.Box { h: px(30.0) }) { mut v => draw_armed_pages(mut v, m, w, h) }
             v.stack("inputs", ui.Box { h: px(h + 4.0) }) { mut v => draw_armed(mut v, m, 0.0, w, h) }
-            v.stack("listen", ui.Box { h: .Fill }) { mut v =>
-                draw_song_choice(mut v, m, 0.0, w)
-                draw_hear(mut v, m, song_h(m), w)
-            }
+            if m.records_song() { v.stack("song", ui.Box { h: px(song_h(m)) }) { mut v => draw_song_choice(mut v, m, w) } }
+            v.stack("listen", ui.Box { h: .Fill }) { mut v => draw_hear(mut v, m, 0.0, w) }
         }
     }
 }

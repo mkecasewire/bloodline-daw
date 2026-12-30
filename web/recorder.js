@@ -519,7 +519,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     )
   }
 
-  function begin(from, onPiece, use = Array.from({ length: input.channels }, (_, i) => i), onBegin = null) {
+  function begin(from, onPiece, use = Array.from({ length: input.channels }, (_, i) => i), { sound = false, onBegin = null } = {}) {
     take = {
       onPiece,
       onBegin,
@@ -541,7 +541,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     mine.ended = new Promise((resolve) => (mine.resolve = resolve))
     // Handed over, so that the audio thread need not make them.
     const spare = Array.from({ length: use.length * Math.ceil((SPARE_SECONDS * rate) / CHUNK) }, () => new Float32Array(CHUNK))
-    mine.port.postMessage({ type: 'start', id: mine.id, at: from, use, sound: !!onBegin, spare }, spare.map((part) => part.buffer))
+    mine.port.postMessage({ type: 'start', id: mine.id, at: from, use, sound, spare }, spare.map((part) => part.buffer))
   }
 
   /** Ends the recording at a frame, or sooner if that was asked before. */
@@ -673,14 +673,14 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     /**
      * Records from exactly `at`, or at once if that has passed; the result's `startTime` tells which. Every few seconds
      * `onPiece(frame, channels)` gets a copy of what came since, from that frame of the context on. `use` lists the channels
-     * to record, from 0, or it is all of them. They are recorded together, frame by frame. With `onBegin`, it waits for the
-     * first sound of the song and calls `onBegin(frame)` then.
+     * to record, from 0, or it is all of them. They are recorded together, frame by frame. `onBegin(frame)` hears
+     * that it has begun; with `sound` it waits for the first sound of the song.
      */
-    start(at = context.currentTime, onPiece = null, use, onBegin = null) {
+    start(at = context.currentTime, onPiece = null, use, { sound = false, onBegin = null } = {}) {
       requireReady()
       const missing = use?.find((channel) => (channel < SONG ? !(channel < input.channels) : !(channel < SONG + songs)))
       if (missing !== undefined) throw Error(`The browser offers no input ${missing + 1} of this device, only ${input.channels}.`)
-      begin(frameOf(at), onPiece, use, onBegin)
+      begin(frameOf(at), onPiece, use, { sound, onBegin })
       if (input.track?.muted) onProblem(MUTED, false)
     },
 
@@ -773,13 +773,16 @@ export function findTakes({ from, end, played, loop, rate }) {
 export function startTake(recorder, rate, count, delay, { loop = null, keep = null, use, sound = false } = {}) {
   // Pieces that came before the song was counted in.
   let early = []
+  // The song is recorded in the frame in which it sounds, so it must not begin before the recording has.
+  const waits = sound || use?.some((channel) => channel >= SONG)
   let heard = null
-  const begun = sound && new Promise((resolve) => (heard = (frame) => resolve({ frame, latency: 0 })))
-  recorder.start(undefined, keep && ((...piece) => (early ? early.push(piece) : keep.piece(...piece))), use, heard)
+  const begun = waits && new Promise((resolve) => (heard = resolve))
+  recorder.start(undefined, keep && ((...piece) => (early ? early.push(piece) : keep.piece(...piece))), use, { sound, onBegin: heard })
   // When the song's first frame, as the player heard it, is in the recording.
   let played = Infinity
   let found = null
-  const started = (begun || count()).then(({ frame, latency }) => {
+  const first = sound ? begun.then((frame) => ({ frame, latency: 0 })) : begun ? begun.then(count) : count()
+  const started = first.then(({ frame, latency }) => {
     if (frame < 0) throw Error('The song could not start, so nothing was recorded.')
     played = frame + latency + (sound ? 0 : delay() * rate)
     if (!keep) return

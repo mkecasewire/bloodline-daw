@@ -947,12 +947,15 @@ test('Main is recorded without an input, sample for sample, and sounds the same 
   song.send({ type: 'outlets', sources: [{ track: 0, after: true }], later: 0 })
   render(BLOCK * 7, run)
   const take = startTake(recorder, RATE, song.count, () => 0, { use: [SONG, SONG + 1] })
+  // The song starts once the recording has begun.
+  render(BLOCK, run)
+  await new Promise(setImmediate)
   render(RATE * 4, run)
   await take.started
   const { channels, offset } = await take.stop()
   const first = Math.round(offset * RATE)
-  // One frame until the song starts, and two milliseconds of the limiter.
-  assert.equal(first, 97)
+  // That block, one frame until the song starts, and two milliseconds of the limiter.
+  assert.equal(first, BLOCK + 97)
   channels.forEach((data, i) => assertSame(data, Float32Array.from(heard[i].slice(BLOCK * 7, BLOCK * 7 + data.length))))
   assert.deepEqual(problems, [])
   assert.deepEqual(levels.at(-1), [])
@@ -980,6 +983,8 @@ test('an input and Main in one take lie on the same frame', async () => {
   song.send({ type: 'outlets', sources: [{ track: 0, after: true }], later: delay })
   render(BLOCK * 7, run)
   const take = startTake(recorder, RATE, song.count, () => delay / RATE, { use: [0, SONG, SONG + 1] })
+  render(BLOCK, run)
+  await new Promise(setImmediate)
   render(RATE * 2, run)
   await take.started
   const { channels, offset } = await take.stop()

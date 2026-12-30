@@ -68,15 +68,14 @@ fn Model.record_sound(mut m: Model) {
 /// How much room the choice takes, if there is any.
 fn song_h(m: Model) -> f64 { if m.records_song() { 28.0 } else { 0.0 } }
 
-/// Draws when the take starts, and why the armed track is silent.
-fn draw_song_choice(mut v: ui.View<Msg>, m: Model, top: f64, w: f64) {
-    if !m.records_song() { return }
+/// Draws when the take starts, and that the armed track is silent.
+fn draw_song_choice(mut v: ui.View<Msg>, m: Model, w: f64) {
     let keys = m.rec.keys.is_some()
     let x = if keys { 12.0 } else { 172.0 }
-    let what = if m.waits_for_sound() { "Play keys or launch clips. The take goes to the start marker." } else { "What is already on this track stays silent while it records, so nothing goes round." }
-    write(mut v, what, x, top + 4.0, w - x + 12.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+    let what = if m.waits_for_sound() { "Play keys or launch clips. The take goes to the start marker." } else { "A track that records the song is silent meanwhile, so nothing goes round." }
+    write(mut v, what, x, 4.0, w - x + 12.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
     if keys { return }
-    v.col("start", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 12.0, top: top.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+    v.col("start", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         button(mut v, "sound", "Start with the first sound", if m.rec.on_sound { .On } else { .Plain }, 150.0, 22.0, false, Msg.StartOnSound)
         v.describe(if m.rec.on_sound { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Records without starting the song, from the first note you play or the first clip you launch")
     }
