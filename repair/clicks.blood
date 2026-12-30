@@ -1,0 +1,65 @@
+namespace repair
+
+/// Look for a sudden step and a comparable return step within half a millisecond.
+/// Requiring quiet slopes on both sides rejects most drum attacks and sustained treble.
+priv fn click_end(x: [f32], i: u64, width: u64) -> u64 {
+    if x.is_empty() { return i }
+    let jump = clean(x[i]) - clean(x[i - 1])
+    let size = jump.abs()
+    if size < 0.002 || size < 5.0 * (clean(x[i - 1]) - clean(x[i - 2])).abs() { return i }
+    let first = i - std.num.min(i - 1, 2 * width)
+    for k in first..i {
+        if size < 5.0 * (clean(x[k]) - clean(x[k - 1])).abs() { return i }
+    }
+    let limit = std.num.min(i + width + 1, x.len() - 1)
+    for j in i + 1..limit {
+        let back = clean(x[j]) - clean(x[j - 1])
+        if (jump + back).abs() > 0.5 * size { continue }
+        let threshold = 0.2 * std.f32.min(size, back.abs())
+        let stop = std.num.min(j + 2 * width + 1, x.len())
+        let quiet = for k in j + 1..stop {
+            if (clean(x[k]) - clean(x[k - 1])).abs() > threshold { break false }
+        } else { true }
+        if quiet { return j }
+    }
+    i
+}
+
+/// Cubic Hermite interpolation matches both the waveform and its slope on each side.
+priv fn bridge(mut out: [f32], start: u64, end: u64, mix: f32) {
+    if out.is_empty() { return }
+    let a = out[start - 1]
+    let b = out[end]
+    let length = (end + 1 - start).to_f32()
+    // A new attack just outside the gap must not bend the bridge into a second click.
+    let limit = 3.0 * (b - a).abs()
+    let da = std.f32.clamp((a - out[start - 2]) * length, -limit, limit)
+    let db = std.f32.clamp((out[end + 1] - b) * length, -limit, limit)
+    for i in start..end {
+        let t = (i + 1 - start).to_f32() / length
+        let y = a + (b - a) * t * t * (3.0 - 2.0 * t) + t * (1.0 - t) * ((1.0 - t) * da - t * db)
+        out[i] = clean(out[i] + mix * (y - out[i]))
+    }
+}
+
+/// Rebuilds short clicks in both channels with up to half a millisecond of lookahead plus 1 ms of context.
+pub fn Sample.declick(s: Sample, edit: Edit) -> Sample {
+    if bypass(s, edit) { return s.clone() }
+    let out = copy_audio(s)
+    let width = s.rate / 2000
+    let mix = std.f32.min(edit.amount, 1.0)
+    let i: u64 = 2
+    while i < s.left.len() {
+        let stop = block_end(i, edit.chunk, s.left.len())
+        while i < stop {
+            let end = std.num.max(click_end(s.left, i, width), click_end(s.right, i, width))
+            if end > i {
+                bridge(mut out.left, i, end, mix)
+                bridge(mut out.right, i, end, mix)
+                i = end
+            }
+            i += 1
+        }
+    }
+    out
+}
