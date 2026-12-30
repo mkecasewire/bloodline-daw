@@ -2,6 +2,11 @@
 namespace app;
 
 priv const SYNTH_KNOB_W: f64 = 62.0
+// Wider ones, for "-1200 cents", "-0.125 octaves" and "-12.5 semitones".
+priv const SYNTH_DETUNE_W: f64 = 70.0
+priv const SYNTH_OCTAVES_W: f64 = 88.0
+priv const SYNTH_SEMITONES_W: f64 = 96.0
+priv const SYNTH_VOICE_W: f64 = 58.0
 priv const SYNTH_GAP: f64 = 8.0
 priv const SYNTH_ROW_GAP: f64 = 6.0
 // The most that a picture gets of what a line of sections leaves free, and the tallest it gets.
@@ -9,8 +14,8 @@ priv const SYNTH_GROWS_BY: f64 = 160.0
 priv const SYNTH_TALLEST: f64 = 240.0
 // The width of the pictures, and of what stands beside them, in a window without room to spare.
 priv const SYNTH_PICTURE_W: f64 = 190.0
-priv const SYNTH_MOVERS_W: f64 = 184.0
-priv const SYNTH_FOUR_KNOBS: f64 = 4.0 * SYNTH_KNOB_W
+priv const SYNTH_MOVERS_W: f64 = 172.0
+priv const SYNTH_LFO_W: f64 = 3.0 * SYNTH_KNOB_W + SYNTH_OCTAVES_W + 2.0
 
 // The heights of a line that says what moves, and of one that moves nothing.
 priv const SYNTH_MOVES_H: f64 = 45.0
@@ -32,12 +37,12 @@ priv const SYNTH_LFO_TARGETS: [str; 5] = ["Pitch", "Filter", "Level", "Pulse wid
 // The titles, the widths, and whether there is a picture that takes more.
 priv fn synth_sections() -> [(str, f64, bool); 6] {
     [
-        ("Oscillators", section_w(SYNTH_PICTURE_W + SYNTH_GAP + 3.0 * SYNTH_KNOB_W), true)
+        ("Oscillators", section_w(SYNTH_PICTURE_W + SYNTH_GAP + 3.0 * SYNTH_DETUNE_W), true)
         ("Filter", section_w(SYNTH_PICTURE_W + SYNTH_GAP + SYNTH_KNOB_W), true)
-        ("Filter envelope", section_w(SYNTH_KNOB_W + SYNTH_GAP + 200.0), true)
+        ("Filter envelope", section_w(SYNTH_OCTAVES_W + SYNTH_GAP + 200.0), true)
         ("Amplitude", section_w(200.0), true)
-        ("Movement", section_w(SYNTH_MOVERS_W + SYNTH_GAP + SYNTH_FOUR_KNOBS), true)
-        ("Voices and output", section_w(SYNTH_FOUR_KNOBS), false)
+        ("Movement", section_w(SYNTH_MOVERS_W + SYNTH_GAP + SYNTH_LFO_W), true)
+        ("Voices and output", section_w(4.0 * SYNTH_VOICE_W), false)
     ]
 }
 
@@ -92,7 +97,7 @@ priv fn synth_section(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device,
         0 => draw_synth_oscillators(mut v, m, x, room)
         1 => draw_synth_filter(mut v, m, x, room)
         2 => v.row("parts", ui.Box { gap: SYNTH_GAP.to_f32() }) { mut v =>
-            knob(mut v, m, x, catalog.SYNTH_FILTER_AMOUNT, "Amount", SYNTH_KNOB_W)
+            knob(mut v, m, x, catalog.SYNTH_FILTER_AMOUNT, "Amount", SYNTH_OCTAVES_W)
             // Without an amount the times are kept, but nothing is heard of them.
             let shown = x.clone()
             shown.on = x.on && m.synth_stirs(x, catalog.SYNTH_FILTER_AMOUNT)
@@ -107,15 +112,15 @@ priv fn synth_section(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device,
         }, 200.0 + room.more, std.f64.min(SYNTH_TALLEST, room.h))
         4 => draw_synth_movement(mut v, m, d, x, room)
         _ => {
-            knob_row(mut v, m, x, [(catalog.SYNTH_UNISON, "Unison"), (catalog.SYNTH_SPREAD, "Detune"), (catalog.SYNTH_STEREO, "Width"), (catalog.SYNTH_GLIDE, "Glide")], SYNTH_KNOB_W)
+            knob_row(mut v, m, x, [(catalog.SYNTH_UNISON, "Unison"), (catalog.SYNTH_SPREAD, "Detune"), (catalog.SYNTH_STEREO, "Width"), (catalog.SYNTH_GLIDE, "Glide")], SYNTH_VOICE_W)
             v.row("voices", ui.Box { h: px(KNOB_H) }) { mut v =>
-                v.stack("one voice", ui.Box { w: px(SYNTH_KNOB_W), h: px(KNOB_H) }) { mut v =>
-                    write(mut v, "One voice", 0.0, 0.0, SYNTH_KNOB_W, 14.0, synth_ink(m, x, catalog.SYNTH_ONE_VOICE), ui.Font.aligned(11.0, 0, .Center))
-                    v.col("switch", ui.Box { pad: ui.Insets { left: 9.0, top: 24.0, right: 0.0, bottom: 0.0 } }) { mut v => synth_switch(mut v, m, x, catalog.SYNTH_ONE_VOICE, .None, 44.0) }
+                v.stack("one voice", ui.Box { w: px(SYNTH_VOICE_W), h: px(KNOB_H) }) { mut v =>
+                    write(mut v, "One voice", 0.0, 0.0, SYNTH_VOICE_W, 14.0, synth_ink(m, x, catalog.SYNTH_ONE_VOICE), ui.Font.aligned(11.0, 0, .Center))
+                    v.col("switch", ui.Box { pad: ui.Insets { left: 7.0, top: 24.0, right: 0.0, bottom: 0.0 } }) { mut v => synth_switch(mut v, m, x, catalog.SYNTH_ONE_VOICE, .None, 44.0) }
                 }
-                knob(mut v, m, x, catalog.SYNTH_VELOCITY, "Velocity", SYNTH_KNOB_W)
-                synth_pick(mut v, m, x, catalog.SYNTH_PRESSURE, "Pressure", room.x + 2.0 * SYNTH_KNOB_W, room.y + KNOB_H + SYNTH_ROW_GAP)
-                knob(mut v, m, x, catalog.SYNTH_LEVEL, "Level", SYNTH_KNOB_W)
+                knob(mut v, m, x, catalog.SYNTH_VELOCITY, "Velocity", SYNTH_VOICE_W)
+                synth_pick(mut v, m, x, catalog.SYNTH_PRESSURE, "Pressure", SYNTH_VOICE_W, room.x + 2.0 * SYNTH_VOICE_W, room.y + KNOB_H + SYNTH_ROW_GAP)
+                knob(mut v, m, x, catalog.SYNTH_LEVEL, "Level", SYNTH_VOICE_W)
             }
         }
     }
@@ -129,36 +134,39 @@ priv fn synth_ink(m: Model, x: session.Device, index: u32) -> u32 {
     if m.song.lane(of).is_some() || m.song.mover(of).is_some() || m.song.motion(of).is_some() { LINK } else { TEXT }
 }
 
-// An on/off setting as one button with its own word, or On and Off.
-priv fn synth_switch(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, word: Option<str>, w: f64) {
+// A button that shows a word, named by its setting, with the menu of the setting on the right button. The container around it
+// takes no input, because a screen reader would name it as one more control.
+priv fn synth_button(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, word: str, look: Look, w: f64, move msg: Msg) {
     let .Some(p) = catalog.param(x.kind, index) else { return }
     let id = x.id
-    let on = x.params[index.to_u64()] != 0.0
-    v.stack_at("switch", index.to_u64(), ui.Box { w: px(w), h: px(CHOICE_H) }) { mut v =>
-        letter_button(mut v, "press", p.name, word ?? if on { "On" } else { "Off" }, if on { .On } else { .Plain }, w, CHOICE_H, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
-        synth_setting_menu(mut v, m, id, index)
+    v.stack_at("setting", index.to_u64(), ui.Box { w: px(w), h: px(CHOICE_H) }) { mut v =>
+        let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
+        v.button_box("press", p.name, .Fill, .Fill, style, move msg)
+        if look is .Field { v.describe(0, word) } else { v.describe(if look is .On { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "") }
+        v.on_input(|move e| {
+            if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
+        })
+        let ink = v.style(ui.Style { color: .Some(rgb(if look is .On { CHALK } else { TEXT })), font: ui.Font.aligned(11.0, if look is .On { ui.FACE_BOLD } else { 0 }, .Center), pad: ui.Insets.zero() })
+        v.text_box("text", word, .Fill, .Fill, ink)
+        v.decorative()
     }
+}
+
+// An on/off setting as one button with its own word, or On and Off.
+priv fn synth_switch(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, word: Option<str>, w: f64) {
+    let on = x.params[index.to_u64()] != 0.0
+    synth_button(mut v, m, x, index, word ?? if on { "On" } else { "Off" }, if on { .On } else { .Plain }, w, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
 }
 
 // A setting with many choices: its name, and a button with the choice, which opens the list below it. `left` and `top` are
 // the cell's place in the window.
-priv fn synth_pick(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, left: f64, top: f64) {
-    let .Some(p) = catalog.param(x.kind, index) else { return }
-    let id = x.id
-    v.stack_at("pick", index.to_u64(), ui.Box { w: px(SYNTH_KNOB_W), h: px(KNOB_H) }) { mut v =>
-        write(mut v, name, 0.0, 0.0, SYNTH_KNOB_W, 14.0, synth_ink(m, x, index), ui.Font.aligned(11.0, 0, .Center))
-        v.col("place", ui.Box { pad: ui.Insets { left: 2.0, top: 24.0, right: 0.0, bottom: 0.0 } }) { mut v => group(mut v, "box") { mut v =>
-            value_button(mut v, "value", p.name, choice_text(x.kind, index, x.params[index.to_u64()]), .Field, SYNTH_KNOB_W - 6.0, CHOICE_H - 2.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Choice { index, x: left + 2.0, y: top + 24.0 + CHOICE_H } })
-        } }
-        synth_setting_menu(mut v, m, id, index)
+priv fn synth_pick(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, w: f64, left: f64, top: f64) {
+    v.stack_at("pick", index.to_u64(), ui.Box { w: px(w), h: px(KNOB_H) }) { mut v =>
+        write(mut v, name, 0.0, 0.0, w, 14.0, synth_ink(m, x, index), ui.Font.aligned(11.0, 0, .Center))
+        v.col("place", ui.Box { pad: ui.Insets { left: 2.0, top: 24.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            synth_button(mut v, m, x, index, choice_text(x.kind, index, x.params[index.to_u64()]), .Field, w - 4.0, Msg.Open { menu: .Choice { index, x: left + 2.0, y: top + 24.0 + CHOICE_H } })
+        }
     }
-}
-
-// The menu of a setting on the right button, for the container just opened.
-priv fn synth_setting_menu(mut v: ui.View<Msg>, m: Model, id: u32, index: u32) {
-    v.on_input(|move e| {
-        if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
-    })
 }
 
 // Oscillators
@@ -217,8 +225,8 @@ priv fn draw_synth_oscillators(mut v: ui.View<Msg>, m: Model, x: session.Device,
             }
         }
         v.col("knobs", ui.Box { gap: SYNTH_ROW_GAP.to_f32() }) { mut v =>
-            knob_row(mut v, m, x, [(catalog.SYNTH_DETUNE, "Detune 2"), (catalog.SYNTH_MIX, "Mix"), (catalog.SYNTH_WIDTH, "Pulse width")], SYNTH_KNOB_W)
-            knob_row(mut v, m, x, [(catalog.SYNTH_SUB, "Sub"), (catalog.SYNTH_NOISE, "Noise")], SYNTH_KNOB_W)
+            knob_row(mut v, m, x, [(catalog.SYNTH_DETUNE, "Detune 2"), (catalog.SYNTH_MIX, "Mix"), (catalog.SYNTH_WIDTH, "Pulse width")], SYNTH_DETUNE_W)
+            knob_row(mut v, m, x, [(catalog.SYNTH_SUB, "Sub"), (catalog.SYNTH_NOISE, "Noise")], SYNTH_DETUNE_W)
         }
     }
 }
@@ -264,9 +272,9 @@ fn Model.synth_mover(m: Model, x: session.Device, k: u64) -> SynthMover {
     let what = if moved.len() == 1 { moved[0].clone() } else if moved.len() == 2 { "${moved[0]} and ${std.text.lower(moved[1])}" } else { "${moved[0]} and ${moved.len() - 1} more" }
     let sync = x.params[all[1].to_u64()]
     let rate = x.params[all[0].to_u64()]
-    // A faster one has more waves in its picture, by the root, so that slow and fast ones can be told apart.
+    // A faster one has more waves in its picture, but not in proportion, so that slow and fast ones can be told apart.
     let hz = if sync == 0.0 { rate } else { m.bpm().start() / 60.0 / synth_synced_beats(sync) }
-    let cycles = std.f64.clamp(3.0 * std.f64.sqrt(hz), 0.5, 8.0)
+    let cycles = std.f64.clamp(std.f64.exp2(1.0 + 0.4 * std.f64.log2(hz)), 0.5, 5.0)
     SynthMover {
         what, how: if sync == 0.0 { synth_rate_words(rate) } else { synth_beat_words(synth_synced_beats(sync), m.bars().at(m.marker).to_f64()) }
         line: [std.f64.sin(2.0 * std.f64.PI * cycles * i.to_f64() / 128.0) * 0.8 for i in 0..129]
@@ -323,21 +331,22 @@ priv fn draw_synth_movement(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.D
         }
         if open == 2 {
             v.row("envelope", ui.Box {}) { mut v =>
-                knob(mut v, m, x, catalog.SYNTH_PITCH_AMOUNT, "Amount", SYNTH_KNOB_W)
+                knob(mut v, m, x, catalog.SYNTH_PITCH_AMOUNT, "Amount", SYNTH_SEMITONES_W)
                 let shown = x.clone()
                 shown.on = x.on && !all[2].what.is_empty()
                 envelope_box(mut v, m, shown, Envelope {
                     attack: .Some(catalog.SYNTH_PITCH_ATTACK), decay: .Some(catalog.SYNTH_PITCH_DECAY)
                     sustain: .Some(catalog.SYNTH_PITCH_SUSTAIN), release: .Some(catalog.SYNTH_PITCH_RELEASE)
-                }, SYNTH_FOUR_KNOBS - SYNTH_KNOB_W, std.f64.min(SYNTH_TALLEST, room.h))
+                }, SYNTH_LFO_W - SYNTH_SEMITONES_W, std.f64.min(SYNTH_TALLEST, room.h))
             }
         } else {
             let of = SYNTH_LFOS[open]
             v.col("lfo", ui.Box { gap: SYNTH_ROW_GAP.to_f32() }) { mut v =>
                 v.row("speed", ui.Box { h: px(KNOB_H) }) { mut v =>
                     knob(mut v, m, x, of[0], "Rate", SYNTH_KNOB_W)
-                    synth_pick(mut v, m, x, of[1], "Sync", room.x + w + SYNTH_GAP + SYNTH_KNOB_W, room.y)
-                    for i in 2..4 { knob(mut v, m, x, of[i], SYNTH_LFO_TARGETS[i - 2], SYNTH_KNOB_W) }
+                    synth_pick(mut v, m, x, of[1], "Sync", SYNTH_KNOB_W, room.x + w + SYNTH_GAP + SYNTH_KNOB_W, room.y)
+                    knob(mut v, m, x, of[2], SYNTH_LFO_TARGETS[0], SYNTH_KNOB_W)
+                    knob(mut v, m, x, of[3], SYNTH_LFO_TARGETS[1], SYNTH_OCTAVES_W)
                 }
                 knob_row(mut v, m, x, [(of[i], SYNTH_LFO_TARGETS[i - 2].clone()) for i in 4..7], SYNTH_KNOB_W)
             }
@@ -358,11 +367,11 @@ priv fn draw_synth_mover(mut v: ui.View<Msg>, k: u64, name: str, a: SynthMover, 
             let ink = if rests { OFF_TEXT } else { TEXT }
             if rests {
                 write(mut v, name, 9.0, 5.0, 90.0, 14.0, ink, ui.Font.sized(11.0, 0))
-                write(mut v, "Moves nothing", 99.0, 5.0, w - 105.0, 14.0, ink, ui.Font.aligned(11.0, 0, .Right))
+                write(mut v, "At rest", 99.0, 5.0, w - 105.0, 14.0, ink, ui.Font.aligned(11.0, 0, .Right))
                 return
             }
             // A wide line gives a part of its room to the picture.
-            let picture = 46.0 + std.f64.min(74.0, w - SYNTH_MOVERS_W)
+            let picture = 30.0 + std.f64.min(90.0, w - SYNTH_MOVERS_W)
             let top = std.f64.round((h - 43.0) / 2.0)
             let words = w - picture - 17.0
             write(mut v, name, 9.0, top, words, 14.0, ink, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
