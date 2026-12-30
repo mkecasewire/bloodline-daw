@@ -336,6 +336,7 @@ const CALLS = {
     app_live_build: ['h', 'ids'],
     app_host_state: ['h', 'channel', 'channel', 'rate'],
     app_notice: ['h', 'text'],
+    app_companion: ['h', 'channel', 'frames', 'text'],
     app_cursor: ['h'],
     app_wheel: ['h', 'px', 'px', 'delta', 'delta', 'mods'],
     step_surface: ['h', 'kind', 'mods', 'corner', 'corner'],
