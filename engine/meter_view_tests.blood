@@ -1,0 +1,97 @@
+/// What the Meters panel gets from the engine, for sounds whose picture is known.
+namespace engine
+
+// A second of a sound for the left and right, on one track with the id 1.
+priv fn viewed_song(rate: u64, left: |u64| -> f64, right: |u64| -> f64) -> Engine {
+    let e = open()
+    assert e.begin_sample(1, 2, rate.to_u32())
+    assert e.write_sample(1, 0, 0, [left(i).to_f32() for i in 0..rate])
+    assert e.write_sample(1, 1, 0, [right(i).to_f32() for i in 0..rate])
+    assert e.set_plan(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, rate.to_f64())])) == PLAN_OK
+    e
+}
+
+priv fn viewed(e: Engine, number: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(VIEWED, 9.0)
+    assert e.read_view(number, mut out) == VIEWED
+    out
+}
+
+priv fn wave_at(i: u64) -> f64 { 0.5 * std.f64.sin(std.f64.TAU * 1000.0 * i.to_f64() / 8000.0) }
+priv fn noise_at(i: u64, salt: u64) -> f64 { ((i * 7919 + i * i % 104_729 * salt) % 2003).to_f64() / 2003.0 - 0.5 }
+
+// The view of the main track after most of a second.
+priv fn picture(left: |u64| -> f64, right: |u64| -> f64) -> Vec<f32> {
+    let e = viewed_song(8000, left, right)
+    assert e.set_views([0]) && e.play(0.0)
+    let _ = render(mut e, 7000, 128)
+    viewed(e, 0)
+}
+
+test "mono, opposite sides and noise look like what they are" {
+    let mono = picture(|i| wave_at(i), |i| wave_at(i))
+    assert mono[7] > 0.999 && (mono[10] - 1000.0).abs() < 2.0 && (mono[11] + 6.0).abs() < 1.5
+    let against = picture(|i| wave_at(i), |i| -wave_at(i))
+    assert against[7] < -0.999 && (against[10] - 1000.0).abs() < 2.0
+    let seen = false
+    for i in 0..VIEW_POINTS {
+        let (a, b) = (VIEW_STEREO + 2 * i, VIEW_STEREO + 2 * i + 1)
+        assert (mono[a] - mono[b]).abs() < 1.0e-6 && (against[a] + against[b]).abs() < 1.0e-6
+        if mono[a].abs() > 0.3 { seen = true }
+    }
+    assert seen
+    let noise = picture(|i| noise_at(i, 3), |i| noise_at(i, 11))
+    assert noise[7].abs() < 0.2 && noise[10] == 0.0
+}
+
+test "loudness is what the meter package says of the same sound, and looking changes nothing" {
+    let e = viewed_song(8000, |i| wave_at(i), |i| noise_at(i, 5))
+    let plain = viewed_song(8000, |i| wave_at(i), |i| noise_at(i, 5))
+    assert e.set_views([0, 1]) && e.play(0.0) && plain.play(0.0)
+    let (left, right) = render(mut e, 6400, 128)
+    let (want_l, want_r) = render(mut plain, 6400, 128)
+    assert left == want_l && right == want_r
+    let .Some(m) = move meter.Meter.new(8000.0) else { assert false; return }
+    for i in 0..50u64 { assert m.feed(left[128 * i..128 * (i + 1)], right[128 * i..128 * (i + 1)]) }
+    let r = m.read()
+    let got = viewed(e, 0)
+    assert got[1] == 0.8 && got[2] == r.momentary_lufs && got[4] == r.integrated_lufs && got[6] == r.true_peak_dbtp && got[2] > -30.0
+}
+
+test "a track is measured after its level, beside the main track, and one that stays goes on" {
+    let e = viewed_song(8000, |i| wave_at(i), |i| wave_at(i))
+    let words = plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0)])
+    // Half the level on the track, and half of that on Main.
+    words[7] = 0.5
+    words[21] = 0.5
+    assert e.set_plan(words) == PLAN_OK
+    let _ = render(mut e, 256, 128)
+    assert e.set_views([0, 1]) && e.play(0.0)
+    let _ = render(mut e, 4000, 100)
+    let (main, track) = (viewed(e, 0), viewed(e, 1))
+    assert track[0] == 1.0 && (track[8] - main[8] - 6.02).abs() < 0.05 && (track[8] + 15.05).abs() < 0.3
+    assert e.set_views([1]) && viewed(e, 0) == track
+    // A track that is not there is silent, and three are too many.
+    assert e.set_views([99]) && !e.set_views([1, 2, 3])
+    let _ = render(mut e, 1000, 128)
+    assert viewed(e, 0)[8] == meter.FLOOR_DB
+    let none: Vec<f32> = [9.0]
+    assert e.read_view(0, mut none) == VIEWED && none[0] == 9.0 && e.read_view(1, mut none) == 0
+    assert e.set_views([]) && e.read_view(0, mut none) == 0
+}
+
+test "playing from the beginning measures anew, and nothing is allocated while it renders" {
+    let e = viewed_song(8000, |i| wave_at(i), |i| wave_at(i))
+    assert e.set_views([0, 1]) && e.play(0.0)
+    assert render_without_heap(mut e, 40) == 5120
+    assert viewed(e, 0)[4] > -20.0
+    e.stop()
+    assert e.play(0.0)
+    let _ = render(mut e, 64, 64)
+    assert viewed(e, 0)[4] == meter.FLOOR_DB
+}
+
+test "the outlets of the recorder stay sixteen" {
+    let e = open()
+    assert !e.set_outlet(MAX_OUTLETS, 0, AFTER_LEVEL, 0) && e.set_outlet(MAX_OUTLETS - 1, 0, AFTER_LEVEL, 0)
+}

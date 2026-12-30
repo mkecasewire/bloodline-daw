@@ -110,10 +110,8 @@ pub fn Splitter.advance(mut s: Splitter, input: Track, mut held: Vec<Track>, mut
     for i in 0..s.overlaps.len() {
         let low = if i > 0 { s.cuts[i - 1] } else { 0 }
         let high = if i < s.cuts.len() { s.cuts[i] } else { bins }
-        Spectrum.clear(mut s.band, 0, bins)
-        Spectrum.turn_into(s.spectrum, mut s.band, low, high, 1.0, 0.0)
-        Fft.synthesise(mut s.fft, s.band)
-        Overlap.add(mut s.overlaps[i], from, s.fft.re, s.fft.im, s.window, s.weights)
+        Fft.synthesise_range_neg(mut s.fft, s.spectrum, low, high)
+        Overlap.add_neg(mut s.overlaps[i], from, s.fft.re, s.fft.im, s.window, s.weights)
         Overlap.take(mut s.overlaps[i], next, mut held[i])
     }
     s.take_struck(input, mut held, mut struck, done)

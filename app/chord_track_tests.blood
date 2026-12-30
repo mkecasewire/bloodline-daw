@@ -1,0 +1,192 @@
+/// Tests for the chord track, driven through the search, the pointer, the panels and the note editor.
+namespace app;
+
+priv const CHORD_Y: f64 = LANES_Y + 11.0
+
+priv fn chord_text(m: Model) -> str { std.text.join(["${c.text()}@${c.beat}+${c.length}" for c in m.song.chords()], " ") }
+
+priv fn Rig.chords(mut r: Rig, move msg: ChordMsg) {
+    let _ = on(mut r.m, .Chords { msg: move msg }, ui.Cmds.new())
+    r.redraw()
+}
+
+priv fn heard_keys(m: Model) -> Vec<u64> {
+    let last: f64 = -1.0
+    for (e, x) in m.effects { if e == 245 { last = x } }
+    let out: Vec<u64> = []
+    let rest = std.f64.max(0.0, last).to_u64()
+    while rest > 0 { out.push(rest % 128); rest /= 128 }
+    out
+}
+
+// A track with one chord a bar as notes, and a tune over them.
+priv fn chord_rig() -> (Rig, u32, u32) {
+    let r = Rig.new()
+    let p = r.m.song.project()
+    let (a, b) = (p.tracks[0].id, p.tracks[1].id)
+    r.m.song.set_instrument(a, catalog.SYNTH)
+    r.m.song.set_instrument(b, catalog.SYNTH)
+    let xs: Vec<notes.Note> = []
+    for (i, name) in [(0u64, "C"), (1, "Am"), (2, "F"), (3, "G")] {
+        for pitch in (session.parse_chord(name) ?? session.SongChord { beat: 0.0, length: 1.0, root: 0, kind: 0, bass: 0 }).pitches() { xs.push(notes.Note { start: i.to_f64() * 4.0, length: 4.0, pitch, velocity: 0.8 }) }
+    }
+    let pads = r.m.song.add_note_clip(a, "Pads", 16.0, 16.0, xs) ?? 0
+    let tune = [notes.Note { start: i.to_f64() * 4.0, length: 1.0, pitch: 61, velocity: 0.8 } for i in 0..4u64]
+    let lead = r.m.song.add_note_clip(b, "Lead", 16.0, 16.0, tune) ?? 0
+    r.redraw()
+    (r, pads, lead)
+}
+
+test "the line opens under the ruler, and the tracks move down with all that belongs to them" {
+    let r = Rig.new()
+    let before = r.m.song.save()
+    r.chords(.Toggle)
+    assert r.m.chords.shown && r.m.lanes_y() == LANES_Y + CHORDS_H
+    let clip = r.m.song.project().clips[0].id
+    r.click(0, at(2.0), strip(0.0) + CHORDS_H)
+    assert r.m.picked == [clip]
+    r.drag(0, (at(2.0), strip(0.0) + CHORDS_H), (at(2.0), strip(1.0) + CHORDS_H))
+    assert r.m.song.clip(clip) is .Some(c) && c.track == r.m.song.project().tracks[1].id
+    assert r.m.song.undo() && r.m.song.save() == before
+    r.redraw()
+    // The small view of a phone has no room for it.
+    let w = r.m.w
+    r.m.w = 400.0
+    assert r.m.lanes_y() == LANES_Y
+    r.m.w = w
+    r.press_button("Hide")
+    assert !r.m.chords.shown && r.m.lanes_y() == LANES_Y
+}
+
+test "a double click makes a chord to the end of the bar, and its panel changes and plays it" {
+    let r = Rig.new()
+    r.chords(.Toggle)
+    r.click(0, at(5.2), CHORD_Y)
+    assert r.m.marker == 5.0 && r.m.menu is .None
+    r.press(0, at(5.2), CHORD_Y)
+    r.send(5, 0, at(5.2), CHORD_Y)
+    r.click(0, at(5.2), CHORD_Y)
+    assert r.m.menu is .Chord && r.m.song.chords().is_empty()
+    r.redraw()
+    r.press_button("Suggested: G")
+    assert chord_text(r.m) == "G@5.0+3.0" && heard_keys(r.m) == [43, 55, 59, 62]
+    r.press_button("Kind 7")
+    r.press_button("Root A")
+    r.press_button("Bass C#")
+    assert chord_text(r.m) == "A7/C#@5.0+3.0"
+    // The name can be typed, and a wrong one changes nothing.
+    r.m.chords.field.set("H7")
+    r.chords(.Enter)
+    assert chord_text(r.m) == "A7/C#@5.0+3.0" && r.m.notice.contains("such as")
+    r.m.chords.field.set("Bbm7")
+    r.chords(.Enter)
+    assert chord_text(r.m) == "A#m7@5.0+3.0" && r.m.menu is .Chord
+    r.press_button("Delete chord")
+    assert r.m.song.chords().is_empty() && r.m.menu is .None
+    assert r.m.song.undo() && chord_text(r.m) == "A#m7@5.0+3.0"
+}
+
+test "chords are dragged, lengthened, copied, pasted and deleted, each as one undo step" {
+    let r = Rig.new()
+    for (name, beat) in [("C", 0.0f64), ("F", 4.0)] { if session.parse_chord(name) is .Some(c) { assert r.m.song.put_chord(session.SongChord { beat, length: 4.0, ..c }) } }
+    r.chords(.Toggle)
+    // A click plays it.
+    r.click(0, at(1.0), CHORD_Y)
+    assert heard_keys(r.m) == [36, 55, 60, 64] && r.m.chords.picked == [0.0]
+    r.drag(0, (at(5.0), CHORD_Y), (at(9.1), CHORD_Y))
+    assert chord_text(r.m) == "C@0.0+4.0 F@8.0+4.0" && r.m.chords.picked == [8.0]
+    r.drag(0, (at(4.0) - 2.0, CHORD_Y), (at(6.0), CHORD_Y))
+    assert chord_text(r.m) == "C@0.0+6.0 F@8.0+4.0"
+    r.drag(0, (at(8.0) + 2.0, CHORD_Y), (at(5.0) + 2.0, CHORD_Y))
+    assert chord_text(r.m) == "C@0.0+5.0 F@5.0+7.0"
+    r.key(CTRL, 122.0)
+    assert chord_text(r.m) == "C@0.0+6.0 F@8.0+4.0"
+    // Both, by Shift.
+    r.click(0, at(1.0), CHORD_Y)
+    r.click(SHIFT, at(9.0), CHORD_Y)
+    r.key(CTRL, 99.0)
+    r.m.marker = 20.0
+    r.key(CTRL, 118.0)
+    assert chord_text(r.m) == "C@0.0+6.0 F@8.0+4.0 C@20.0+6.0 F@28.0+4.0" && r.m.marker == 32.0
+    r.key(0, DELETE)
+    assert chord_text(r.m) == "C@0.0+6.0 F@8.0+4.0"
+    // Escape takes a drag back.
+    r.press(0, at(1.0), CHORD_Y)
+    r.move_to(0, at(3.0), CHORD_Y)
+    r.move_to(0, at(12.0), CHORD_Y)
+    r.key(0, 27.0)
+    r.lift(0, at(12.0), CHORD_Y)
+    assert chord_text(r.m) == "C@0.0+6.0 F@8.0+4.0" && r.m.chords.picked == [0.0]
+    // Clips that are chosen next are what Delete means.
+    let clips = r.m.song.project().clips.len()
+    r.click(0, at(2.0), strip(0.0) + CHORDS_H)
+    r.key(0, DELETE)
+    assert r.m.song.project().clips.len() == clips - 1 && r.m.song.chords().len() == 2
+}
+
+test "chords are found in the notes of the song or of the chosen clips" {
+    let (r, pads, lead) = chord_rig()
+    r.m.picked = [pads]
+    r.chords(.Find)
+    assert chord_text(r.m) == "C@16.0+4.0 Am@20.0+4.0 F@24.0+4.0 G@28.0+4.0" && r.m.chords.shown && r.m.notice.contains("4 chords")
+    r.m.song.undo()
+    r.m.picked = [lead]
+    let _ = r.m.song.set_clip_notes(lead, [])
+    r.chords(.Find)
+    assert r.m.song.chords().is_empty() && r.m.notice.contains("no notes")
+}
+
+test "the chords that were heard in a recording become chords of the song" {
+    let r = Rig.new()
+    let id = r.m.song.project().clips[1].id
+    assert r.m.song.clip(id) is .Some(c) && c.start == 8.0
+    r.m.picked = [id]
+    r.chords(.Find)
+    assert r.m.menu is .Listen && r.m.effects.contains((60, id.to_f64()))
+    // 120 beats a minute: C to 0.98 s, then A minor. The gap between them has none.
+    assert listen_reply(mut r.m, id, 1.0, [0.0, 0.0, 0.9, -1.0, 0.0, 0.0, 0.0, 0.4, 0.0, 0.0, 0.4, 0.98, 0.0, 0.0, 0.98, 1.02, -1.0, 0.0, 1.02, 2.0, 9.0, 1.0])
+    r.redraw()
+    r.press_button("Use as chords of the song")
+    assert chord_text(r.m) == "C@8.0+2.0 Am@10.0+2.0" && r.m.menu is .None
+}
+
+test "Draw chord writes the chords one after the other into the open notes" {
+    let (r, pads, lead) = chord_rig()
+    r.m.picked = [pads]
+    r.chords(.Find)
+    r.m.open_notes(lead)
+    assert r.m.song.set_clip_notes(lead, [])
+    r.m.marker = 0.0
+    r.redraw()
+    assert r.m.notes is .Some(n) && n.roll.chords.len() == 4
+    r.press_button("Draw chord")
+    r.press_button("Draw chord")
+    let made = [(n.start, n.length, n.pitch) for n in r.m.song.clip_notes(lead) ?? []]
+    assert made == [(0.0, 4.0, 36), (0.0, 4.0, 55), (0.0, 4.0, 60), (0.0, 4.0, 64), (4.0, 4.0, 45), (4.0, 4.0, 57), (4.0, 4.0, 60), (4.0, 4.0, 64)]
+    assert r.m.marker == 24.0
+    // The same chord again adds nothing.
+    r.m.marker = 16.0
+    r.chords(.Draw)
+    assert (r.m.song.clip_notes(lead) ?? []).len() == 8
+}
+
+test "notes move to the chords while they are tried, and in one step when they are kept" {
+    let (r, pads, lead) = chord_rig()
+    r.m.picked = [pads]
+    r.chords(.Find)
+    r.m.picked = [lead]
+    let before = r.m.song.save()
+    r.chords(.Move)
+    assert r.m.moving_notes() && tune_heights(r.m, lead) == [60, 60, 60, 62] && r.m.saved() == before
+    r.key(0, 27.0)
+    assert r.m.song.save() == before && r.m.menu is .None
+    r.chords(.Move)
+    r.press_button("Move notes")
+    assert tune_heights(r.m, lead) == [60, 60, 60, 62] && !r.m.song.in_gesture()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    // Anything else ends the trial.
+    r.chords(.Move)
+    let _ = on(mut r.m, .ToggleLoop, ui.Cmds.new())
+    assert tune_heights(r.m, lead) == [61, 61, 61, 61] && !r.m.moving_notes()
+}
