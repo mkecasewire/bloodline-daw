@@ -120,6 +120,7 @@ pub fn Reader.parts(mut r: Reader, device: u32, reach: Reach, mut found: Vec<Zon
     let mode = r.doc.num(device, "Globals/PlaybackMode") ?? 0.0
     let sound = r.doc.child(device, "VolumeAndPan")
     let shape = r.doc.child(sound, "Envelope")
+    let fades = r.doc.child(sound, "OneShotEnvelope")
     let (low_pass, lost) = r.colouring(device)
     for part in r.doc.all(r.doc.find(device, "Player/MultiSampleMap/SampleParts"), "MultiSamplePart") {
         if r.doc.text(part, "IsActive") == "false" { continue }
@@ -131,6 +132,12 @@ pub fn Reader.parts(mut r: Reader, device: u32, reach: Reach, mut found: Vec<Zon
         }
         r.zones_read += 1
         let (from, to) = r.span(part, file.seconds)
+        // Simpler plays a share of the part between its flags.
+        let share = r.doc.find(device, "Player/LoopModulators")
+        if share != 0 && r.doc.on(share, "IsModulated") {
+            from += (to - from) * std.f64.clamp(r.doc.num(share, "SampleStart/Manual") ?? 0.0, 0.0, 1.0)
+            to = from + (to - from) * std.f64.clamp(r.doc.num(share, "SampleLength/Manual") ?? 1.0, 0.0, 1.0)
+        }
         let (loop_start, loop_end) = r.repeat(device, part, from, to, file.seconds)
         let missed = lost.clone()
         if r.doc.on(part, "SampleWarpProperties/IsWarped") { missed.push("warping") }
@@ -147,8 +154,11 @@ pub fn Reader.parts(mut r: Reader, device: u32, reach: Reach, mut found: Vec<Zon
             playback: if mode == 1.0 { .OneShot } else if mode == 2.0 { .Sliced } else { .Held }
             reversed: r.doc.on(device, "Player/Reverse/Manual")
             velocity: std.f64.clamp(r.doc.num(sound, "VolumeVelScale/Manual") ?? 0.0, 0.0, 1.0)
-            attack: r.time(shape, "AttackTime"), decay: r.time(shape, "DecayTime"), release: r.time(shape, "ReleaseTime")
-            sustain: std.f64.clamp(r.doc.num(shape, "SustainLevel/Manual") ?? 1.0, 0.0, 1.0)
+            // In one-shot mode, two fades take the place of the envelope.
+            attack: if mode == 1.0 { r.time(fades, "FadeInTime") } else { r.time(shape, "AttackTime") }
+            decay: if mode == 1.0 { 0.0 } else { r.time(shape, "DecayTime") }
+            sustain: if mode == 1.0 { 1.0 } else { std.f64.clamp(r.doc.num(shape, "SustainLevel/Manual") ?? 1.0, 0.0, 1.0) }
+            release: if mode == 1.0 { r.time(fades, "FadeOutTime") } else { r.time(shape, "ReleaseTime") }
         })
     }
 }

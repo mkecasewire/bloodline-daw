@@ -21,12 +21,14 @@ project first, so that one folder is enough.
 | --- | --- |
 | Tracks, groups, returns | The same, with names, colours, volume, pan, mute, solo and sends |
 | Warped clips | Follow the tempo, also when you change it later |
+| Changes of tempo and time signature | The same, above the ruler. See below |
 | Clips that are not warped | Keep their speed |
 | Looped clips | One clip for each time round |
 | Note clips | Note clips |
 | Drum Rack, Simpler, Sampler | Drum machine or sampler with your recordings |
 | Other instruments of Live | The Synth, with a sound that fits the name of the track |
-| Common effects, such as EQ Eight, Compressor, Reverb and Delay | The closest effect, with its settings |
+| The MIDI effect Scale | The same, in front of the instrument |
+| Common effects, such as EQ Eight, Compressor, Glue Compressor, Multiband Dynamics, Reverb, Delay and Auto Pan | The closest effect, with its settings |
 | The sidechain of Compressor | The same, listening to the same track |
 | Automation of volume, pan, sends and those devices | The same; a curve becomes a few straight lines close to it |
 | Envelopes inside clips for volume, pan and sends | Part of the automation of the track |
@@ -43,6 +45,18 @@ closest to **Complex** in Live. Clips in **Beats**, **Tones** or **Texture** can
 different. After the import, clips with dashes under their name are still being stretched.
 Those that you can hear come first, then those on muted tracks.
 
+## Changes of tempo
+
+Jumps of the tempo come across as they are, and so do slow changes, as slides. A stretched clip can only play at one
+tempo, so a warped clip is cut where the tempo changes. Where the tempo slides under warped clips, it goes in small steps
+instead, with every beat within 5 ms of its place. The list after the import says so.
+
+- The launcher needs one tempo for the whole song. If the tempo changes and the set has an
+  arrangement, that comes in and the Session View stays behind. If only the time signature changes, or the arrangement is
+  empty, the Session View comes in without the changes.
+- Bars here hold whole quarter notes. In place of 7/8 the signature before it goes on.
+- A part of a warped clip more than four times faster or slower than its recording is left out.
+
 ## Plugins
 
 Start the Bloodline Companion and connect it in **Preferences**, **Plugins**, before you import. Bloodline then puts
@@ -57,10 +71,11 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 
 ## What stays behind
 
+- MIDI effects other than Scale, such as Arpeggiator and Chord.
 - Follow actions, and the tempo and time signature of scenes. Launch modes and quantisation of single clips become
   what you choose at the top of the launcher.
 - Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
 - Other envelopes inside clips: a pitch that moves, MIDI controllers, devices, envelopes with a loop of their own, and a
   moving gain on a track with effects.
-- Changes of tempo during the song, and sends from one return to another.
+- Sends from one return to another.
 - Notes and clips that are switched off.

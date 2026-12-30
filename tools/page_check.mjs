@@ -19,9 +19,14 @@ async function healthy(page) {
 async function until(page, expected, probe) {
   const end = Date.now() + 30000
   do {
-    await healthy(page)
-    const value = await probe()
-    if (value) return value
+    try {
+      await healthy(page)
+      const value = await probe()
+      if (value) return value
+    } catch (error) {
+      // A question that is on its way while the page reloads gets no answer.
+      if (!/navigated or closed/.test(error.message)) throw error
+    }
     await delay(50)
   } while (Date.now() < end)
   throw Error('Expected ' + expected + ' within 30 seconds')

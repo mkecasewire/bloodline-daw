@@ -11,7 +11,7 @@ priv fn looped(dur: f64, once: bool) -> Option<CellClip> {
 priv fn beats(s: Session, track: u32) -> str {
     let clips = [x.clone() for x in s.project().clips if x.track == track]
     clips.sort_by { x, y => x.start.cmp(y.start) }
-    std.text.join(["${x.start}-${x.end(60.0)}" for x in clips], " ")
+    std.text.join(["${x.start}-${x.end(Tempo.steady(60.0))}" for x in clips], " ")
 }
 
 test "a performance becomes clips where it was heard, and only there, in one step" {
@@ -62,7 +62,7 @@ test "repeats keep the length of the loop, however long it runs" {
     let .Some(made) = s.capture([played(1, 0.5, 2000.5, looped(1.7489, false))]) else { fail NotFound {} }
     assert made.len() == 500
     let .Some(last) = s.clip(made[499]) else { fail NotFound {} }
-    assert (beats_to_seconds(last.start - 0.5, 137.25) - 499.0 * 1.7489).abs() < 1.0e-9
+    assert (beats_to_seconds(last.start - 0.5, Tempo.steady(137.25)) - 499.0 * 1.7489).abs() < 1.0e-9
 }
 
 test "a performance that does not fit changes nothing" {

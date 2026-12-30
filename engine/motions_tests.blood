@@ -152,6 +152,19 @@ test "a volume swings along its slider, is there on the beat and does not click"
     assert largest_step(l) < (moved(0.5, 0.2) - moved(0.5, -0.2)) / 75.0
 }
 
+test "a drawn level runs through its points, holds before and after them, and jumps without a click" {
+    // Level until a quarter of the beat, up to its middle, level again, and back down on the next beat.
+    let words = levelled(0.5, [0.0, 0.0, 0.0, 8.0, 1.0, 0.2, 0.0, 4.0, 0.25, -1.0, 0.5, 1.0])
+    let e = play_automated(words)
+    let (l, _) = render(mut e, 8000, 128)
+    for (frame, by) in [(1u64, -0.2f64), (900, -0.2), (1535, 0.0144), (2100, 0.2), (3800, 0.2), (4031, -0.2), (4900, -0.2)] { assert near(l[frame], moved(0.5, by)) }
+    assert largest_step(l) < (moved(0.5, 0.2) - moved(0.5, -0.2)) / 75.0
+    for block in [7u64, 4096] { assert render(mut play_automated(words), 8000, block).0 == l }
+    let odd = words.clone()
+    odd[words.len() - 5] = 3.0
+    assert e.set_plan(odd[0..words.len() - 1]) == PLAN_AUTOMATION
+}
+
 test "a pan, a send and the main volume move, each around its own value or that of its lane" {
     let e = play_automated(levelled(1.0, [0.0, 0.0, 1.0, 4.0, 1.0, 0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 4.0, 2.0, 0.1, 0.0, 0.0]))
     let (l, r) = render(mut e, 8000, 128)

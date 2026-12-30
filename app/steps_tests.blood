@@ -34,7 +34,7 @@ test "adding drum steps twice uses two new tracks and undo removes one complete 
     assert m.notes.is_some()
     assert m.song.undo()
     assert m.song.project().tracks.len() == 2 && m.song.project().clips.len() == 1
-    assert m.song.undo() && m.bpm() == 120.0
+    assert m.song.undo() && m.bpm().start() == 120.0
     assert m.song.undo()
     assert m.song.project().tracks.len() == 1 && m.song.project().clips.is_empty()
 }

@@ -22,7 +22,8 @@ priv fn steps_track(mut m: Model) -> Option<u32> {
 }
 
 priv fn add_steps(mut m: Model, steps: u32, bars: u32, meter: u32, swing: f64, grid: [f64]) -> bool {
-    if m.drag.is_some() || m.taking() || meter != m.song.project().beats_per_bar { return false }
+    // The panel shows the signature the song begins with.
+    if m.drag.is_some() || m.taking() || meter != m.bars().at(0.0) { return false }
     let .Some(hits) = patterns.step_notes(steps, bars, meter, swing, grid) else { return false }
     if hits.is_empty() { return false }
     let xs: Vec<notes.Note> = []

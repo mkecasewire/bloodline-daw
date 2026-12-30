@@ -58,6 +58,7 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     let fades: Vec<(f64, f64, f64, f64, bool)> = []
     let levels: Vec<(f64, f64, f64, f64)> = []
     let blends = m.song.crossfades()
+    let ends = p.heard_ends()
     for row in rows {
         if !row_visible(row, h) { continue }
         let y = row.y
@@ -70,10 +71,11 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
         let inks = ClipInks.of(track_colour(t.colour), quiet)
         // Selected clips come last, over what they cover.
         for picked in [false, true] {
-            for c in p.clips {
-                if c.track != t.id || m.is_picked(c.id) != picked || c.start >= end || c.end(p.bpm) <= m.left { continue }
+            for i in 0..p.clips.len() {
+                let c: view session.Clip = p.clips[i]
+                if c.track != t.id || m.is_picked(c.id) != picked || c.start >= end || ends[i] <= m.left { continue }
                 let x0 = std.f64.floor(m.x_of(c.start))
-                let x1 = std.f64.max(x0 + 1.0, std.f64.floor(m.x_of(c.end(p.bpm))))
+                let x1 = std.f64.max(x0 + 1.0, std.f64.floor(m.x_of(ends[i])))
                 let held = picked && is_dragging(m)
                 if held { paint_covered(mut v, m, c, y, tall, mut peaks) }
                 paint_clip(mut v, m, c, inks, y, tall, (x0, x1), (x0, x1), if held { 0.5 } else { 1.0 }, mut peaks)
@@ -87,7 +89,7 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
                     if c.cross_out == 0.0 { break }
                     if x.left != c.id { continue }
                     let from = b
-                    let to = m.x_of(c.end(p.bpm) + session.seconds_to_beats(x.after, p.bpm))
+                    let to = m.x_of(p.bpm.after(c.end(p.bpm), x.after))
                     fades.push((from, y + CLIP_HEAD_H + 1.0, to, y + tall - 1.0, false))
                     fades.push((from, y + tall - 1.0, to, y + CLIP_HEAD_H + 1.0, false))
                 }
@@ -177,13 +179,7 @@ priv fn paint_grid(mut v: ui.View<Msg>, m: Model, w: f64, h: f64) {
         block(mut v, from, 0.0, std.f64.min(w, m.x_of(p.loop_end)) - from, h, rgb(LANE_LOOP))
     }
     // The lines are drawn even with the grid off, and never closer than 8 pixels.
-    let bar = p.beats_per_bar.to_f64()
-    let step = if m.step() * m.zoom >= 8.0 { m.step() } else { session.Grid.Adaptive.step(p.beats_per_bar, m.zoom) }
-    let major = if step < bar { bar } else { 4.0 * std.f64.max(bar, step / 2.0) }
-    let first = std.f64.floor(m.left / step)
-    for i in 0..std.f64.ceil(w / (step * m.zoom)).to_u64() + 1 {
-        let beat = (first + i.to_f64()) * step
-        let strong = std.f64.rem_euclid(beat, major) == 0.0
+    for (beat, strong) in grid_lines(m.lines(), m.left, m.left + w / m.zoom) {
         block(mut v, std.f64.floor(m.x_of(beat)), 0.0, 1.0, h, rgb(if strong { GRID_MAJOR } else { GRID_MINOR }))
     }
 }
@@ -221,11 +217,7 @@ priv fn paint_clip(mut v: ui.View<Msg>, m: Model, c: session.Clip, inks: ClipInk
     let body = tall - CLIP_HEAD_H
     block(mut v, from, y, to - from, CLIP_HEAD_H, inks.head)
     block(mut v, from, y + CLIP_HEAD_H, to - from, body, inks.body.with_alpha(alpha))
-    let bpm = m.bpm()
-    let n = (to - from).to_u64()
-    let into = c.inside(m.beat_at(from + TIMELINE_X), bpm)
-    let column = c.inside(c.start + 1.0 / m.zoom, bpm)
-    paint_wave(mut v, m, c, from, n, into, column, y + CLIP_HEAD_H + std.f64.floor(body / 2.0), body / 2.0 - 2.0, inks.wave, mut peaks)
+    paint_wave(mut v, m, c, from, (to - from).to_u64(), m.beat_at(from + TIMELINE_X), m.zoom, y + CLIP_HEAD_H + std.f64.floor(body / 2.0), body / 2.0 - 2.0, inks.wave, mut peaks)
     paint_notes(mut v, m, c, (from, to), m.left, m.zoom, y + CLIP_HEAD_H + 2.0, body - 5.0, inks.wave)
     paint_wheels(mut v, m, c, (from, to), y + CLIP_HEAD_H + 2.0, body - 5.0, inks.wave.with_alpha(0.5))
     block(mut v, from, y, to - from, 1.0, inks.edge)
@@ -271,10 +263,25 @@ pub fn paint_notes(mut v: ui.View<Msg>, m: Model, c: session.Clip, span: (f64, f
     }
 }
 
-/// Paints `n` columns of a clip's waveform from `x`, as loud as it plays. The first column is `into` seconds after the
-/// clip's start and each covers `column` seconds; full scale reaches `half` pixels from the line at `mid`.
-pub fn paint_wave(mut v: ui.View<Msg>, m: Model, c: session.Clip, x: f64, n: u64, into: f64, column: f64, mid: f64, half: f64, ink: ui.Color, mut peaks: Vec<session.Peak>) {
+/// Paints `n` columns of a clip's waveform from `x`, as loud as it plays. The first column begins at `beat` and there
+/// are `zoom` of them to a beat; full scale reaches `half` pixels from the line at `mid`.
+pub fn paint_wave(mut v: ui.View<Msg>, m: Model, c: session.Clip, x: f64, n: u64, beat: f64, zoom: f64, mid: f64, half: f64, ink: ui.Color, mut peaks: Vec<session.Peak>) {
     if peaks.len() < n { peaks = std.Vec.filled(n, session.Peak { min: 0.0, max: 0.0 }) }
+    let bpm = m.bpm()
+    // Where the tempo changes, columns are not equally long. A few at a time they nearly are.
+    let few: u64 = if c.tempo != 0.0 || bpm.holds(beat, beat + n.to_f64() / zoom) { std.num.max(1, n) } else { 16 }
+    let done: u64 = 0
+    while done < n {
+        let some = std.num.min(few, n - done)
+        let at = beat + done.to_f64() / zoom
+        let into = c.inside(at, bpm)
+        paint_wave_part(mut v, m, c, x + done.to_f64(), some, into, (c.inside(at + some.to_f64() / zoom, bpm) - into) / some.to_f64(), mid, half, ink, mut peaks)
+        done += some
+    }
+}
+
+// As `paint_wave`, with the first column `into` seconds after the clip's start and each covering `column` seconds.
+priv fn paint_wave_part(mut v: ui.View<Msg>, m: Model, c: session.Clip, x: f64, n: u64, into: f64, column: f64, mid: f64, half: f64, ink: ui.Color, mut peaks: Vec<session.Peak>) {
     let begin = c.offset + into
     if n == 0 || !m.song.peaks(c.sample, begin, begin + n.to_f64() * column, mut peaks[0..n]) { return }
     // Neighbouring columns of the same height become one rectangle.

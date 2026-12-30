@@ -82,7 +82,7 @@ test "a cell lasts at least 20 ms and a sixteenth of a beat, also after a change
     s.set_cell_sample(4, 1, 1)
     // At 60 bpm a sixteenth of a beat is 62.5 ms, at 300 it is 12.5 ms.
     assert !s.set_cell_window(4, 1, 0.0, 0.0624) && s.set_cell_window(4, 1, 0.0, 0.0625)
-    assert !s.set_bpm(59.0) && s.project().bpm == 60.0 && s.set_bpm(300.0)
+    assert !s.set_bpm(59.0) && s.project().bpm.start() == 60.0 && s.set_bpm(300.0)
     assert !s.set_cell_window(4, 1, 0.0, 0.019) && s.set_cell_window(4, 1, 0.0, 0.02)
     let short = add_sample(mut s, 100)
     assert s.set_cell_sample(4, 2, short).is_none()
@@ -170,7 +170,7 @@ test "a saved grid loads back the same, and older files have none" {
     assert s.save() == text && grid(s) == "4/1:6 5/2:stop"
     assert s.cell(4, 1) is .Some(c) && c.clip is .Some(x) && x.once
     // A file from before the clip launcher.
-    let old = saved_song().replace("\"rows\":[],\"cells\":[],", "").replace("\"version\":22", "\"version\":4")
+    let old = saved_song().replace("\"rows\":[],\"cells\":[],", "").replace("\"version\":25", "\"version\":4")
     assert !old.contains("cells")
     s.load(std.bytes.of_str(old))?
     assert s.save() == saved_song()
@@ -238,7 +238,7 @@ priv fn cell_text(s: Session, row: u32, track: u32) -> str {
 test "a cell holds notes, which are edited, copied, moved and taken back like those of the song" {
     let s = grid_fixture()
     let id = s.set_cell_notes(4, 1, " ", 4.0, []) ?? 0
-    assert s.cell_of(id) is .Some(c) && c.clip is .Some(x) && x.name == "Notes" && s.has_notes(x) && x.beats(60.0) == 4.0
+    assert s.cell_of(id) is .Some(c) && c.clip is .Some(x) && x.name == "Notes" && s.has_notes(x) && x.beats(s.project().bpm) == 4.0
     assert s.set_clip_notes(id, [beat_note(0.0, 1.0, 60), beat_note(3.0, 2.0, 64)])
     assert s.copy_cell(4, 1, 5, 2) && s.move_cell(4, 1, 5, 1)
     // The copy keeps its notes when the first cell changes.
@@ -281,7 +281,7 @@ test "notes in cells are saved, planned in beats and counted with those of the s
     }
     // A file from before cells could hold notes.
     let old = saved_grid()
-    other.load(std.bytes.of_str(old.replace(",\"tempo\":0.0,\"pitch\":0.0}}", "}}").replace("\"version\":22", "\"version\":10")))?
+    other.load(std.bytes.of_str(old.replace(",\"tempo\":0.0,\"pitch\":0.0}}", "}}").replace("\"version\":25", "\"version\":10")))?
     assert other.save() == old
     // The song and a cell share one budget.
     let many = [beat_note(i.to_f64() * 0.01, 0.005, 60) for i in 0..MAX_NOTES / 2]
