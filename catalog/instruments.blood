@@ -123,6 +123,12 @@ pub const SAMPLED_RELEASE: u32 = 1
 pub const SAMPLED_VELOCITY: u32 = 2
 /// Linear gain.
 pub const SAMPLED_LEVEL: u32 = 3
+/// The playing style until a key chooses another: its place in the list of the instrument.
+pub const SAMPLED_STYLE: u32 = 4
+/// The first of eight sliders for controllers that the file names. Those the instrument does not have do nothing.
+pub const SAMPLED_SLIDER: u32 = 5
+/// How many of them there are.
+pub const SAMPLED_SLIDERS: u32 = 8
 
 /// Attack is a straight line to full level. Decay and release are the time to fall by 60 dB.
 priv const SYNTH_PARAMS: [Param; 23] = [
@@ -186,11 +192,20 @@ priv const SAMPLER_PARAMS: [Param; 32] = [
     Param { name: "Reverse", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
 ]
 
-priv const SAMPLED_PARAMS: [Param; 4] = [
+priv const SAMPLED_PARAMS: [Param; 13] = [
     Param { name: "Tune", unit: "cents", min: -2400.0, max: 2400.0, default: 0.0 },
     Param { name: "Release length", unit: "x", min: 0.1, max: 10.0, default: 1.0 },
     Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 1.0 },
     Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+    Param { name: "Playing style", unit: "", min: 0.0, max: 127.0, default: 0.0, whole: true },
+    Param { name: "Slider 1", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 2", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 3", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 4", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 5", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 6", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 7", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 8", unit: "", min: 0.0, max: 1.0, default: 0.0 },
 ]
 
 /// How many controllers a hardware synth can have.

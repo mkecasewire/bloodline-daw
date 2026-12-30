@@ -158,6 +158,7 @@ pub fn Instrument.set(mut i: Instrument, param: u32, value: f64) -> bool {
     let .Some(p) = synth.param(i.kind, param) else { return false }
     if !p.accepts(value) { return false }
     i.values.move_to(param, smoothed(i.kind, param, value))
+    if i.kind == SAMPLED && param == SAMPLED_STYLE { for s in mut i.sampled { s.choose_style(value) } }
     for a in mut i.analogs { a.set_times(i.values) }
     for s in mut i.samplers { s.set_times(i.values) }
     for f in mut i.fm { f.amp = Rates.new(0.001, 0.1, i.values.target(FM_RELEASE), f.rate) }
@@ -259,7 +260,7 @@ pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
     for k in mut i.keys { k.note_off(pitch) }
     for s in mut i.strings_inst { s.note_off(pitch); return }
     for g in mut i.grains_inst { g.note_off(pitch); return }
-    for s in mut i.sampled { s.lift(pitch, i.values) }
+    for s in mut i.sampled { s.lift(pitch, mut i.values) }
     if i.kind == DRUMS {
         for n in mut i.notes.slots { if n.used && n.pitch == pitch { n.release() } }
     } else {
@@ -276,7 +277,7 @@ pub fn Instrument.release_all(mut i: Instrument) {
     for k in mut i.keys { k.release_all() }
     for s in mut i.strings_inst { s.release_all(); return }
     for g in mut i.grains_inst { g.release_all(); return }
-    for s in mut i.sampled { s.release_all(i.values) }
+    for s in mut i.sampled { s.release_all(mut i.values) }
     if i.kind == DRUMS || i.kind == SAMPLER {
         for n in mut i.notes.slots { if n.used { n.release() } }
     } else { i.notes.release_all() }
@@ -392,9 +393,22 @@ pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32], s
 /// Gives a sampled instrument its zones, as `multisample.zone_words` writes them, and allocates. False, and no change,
 /// for another kind or for zones that are not valid. Nothing may sound.
 pub fn Instrument.set_zones(mut i: Instrument, words: [f64]) -> bool {
-    for s in mut i.sampled { return s.set_zones(words) }
+    for s in mut i.sampled {
+        if !s.set_zones(words) { return false }
+        s.choose_style(i.values.target(SAMPLED_STYLE))
+        return true
+    }
     false
 }
+
+/// Whether keys choose playing styles.
+pub fn Instrument.has_styles(i: Instrument) -> bool { i.sampled.any({ s => s.style.is_some() }) }
+
+/// Whether a key chooses a playing style of a sampled instrument.
+pub fn Instrument.is_switch(i: Instrument, pitch: u32) -> bool { i.sampled.any({ s => s.is_switch(pitch) }) }
+
+/// Chooses the playing style of a key without playing it.
+pub fn Instrument.switch_to(mut i: Instrument, pitch: u32) { for s in mut i.sampled { s.switch_to(pitch) } }
 
 /// The recording that a voice of a sampled instrument reads, for `voice` below `SAMPLED_SLOTS`.
 pub fn Instrument.recording_of(i: Instrument, voice: u64) -> Option<u64> {

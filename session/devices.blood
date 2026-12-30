@@ -200,7 +200,7 @@ pub fn Session.set_instrument(mut s: Session, track: u32, kind: u32) -> Option<u
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
 
-/// Gives a track a sampled instrument with these zones, written by `multisample.zone_words`, in place of the instrument it
+/// Gives a track a sampled instrument with these zones, written by `multisample.push_zone`, in place of the instrument it
 /// has. `samples` are its recordings. `.None` as for `set_instrument`, and for zones or samples that are not valid.
 pub fn Session.set_sampled(mut s: Session, track: u32, zones: [f64], samples: [u32]) -> Option<u32> {
     let .Some(i) = track_index(s.p, track) else { return .None }
@@ -208,6 +208,9 @@ pub fn Session.set_sampled(mut s: Session, track: u32, zones: [f64], samples: [u
     for id in samples { if !(s.sample(id) is .Some(x) && x.complete()) { return .None } }
     let before = s.p.clone()
     let d = make_device(mut s.p, catalog.SAMPLED)
+    let choices = multisample.choices_of(zones)
+    d.params[catalog.SAMPLED_STYLE.to_u64()] = choices.style.to_f64()
+    for i in 0..choices.sliders.len() { d.params[catalog.SAMPLED_SLIDER.to_u64() + i] = choices.sliders[i].start }
     for x in zones { d.params.push(x) }
     d.samples = samples.to_vec()
     let id = d.id

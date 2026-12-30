@@ -21,7 +21,7 @@ test "a sampled instrument is saved, opened, copied and undone with its zones" {
     let zones = sampled_zones()
     let id = s.set_sampled(1, zones, [1, 2]) ?? 0
     assert s.device(id) is .Some(d) && d.kind == catalog.SAMPLED && d.zones() == zones.view_of() && d.samples == [1, 2]
-    assert s.set_device_param(id, catalog.SAMPLED_LEVEL, 0.25) && !s.set_device_param(id, 4, 1.0)
+    assert s.set_device_param(id, catalog.SAMPLED_LEVEL, 0.25) && !s.set_device_param(id, 13, 1.0)
     let good = s.save()
     let copy = Session.new()
     copy.load(std.bytes.of_str(good))?
@@ -35,14 +35,33 @@ test "a sampled instrument is saved, opened, copied and undone with its zones" {
     assert !s.drop_sample(2)
 }
 
+test "an older sampled instrument gets the settings that came later, at rest" {
+    let s = fixture()
+    let id = s.set_sampled(1, sampled_zones(), [1, 1]) ?? 0
+    let params = if s.device(id) is .Some(d) { d.params.clone() } else { [] }
+    let old = s.save().replace("[0.0,1.0,1.0,0.5,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,", "[0.0,1.0,1.0,0.5,").replace("\"version\":$VERSION", "\"version\":26")
+    let opened = Session.new()
+    opened.load(std.bytes.of_str(old))?
+    assert params.len() == 13 + 4 * 38 && opened.device(id) is .Some(d) && d.params == params
+}
+
+test "an instrument starts with the playing style and the sliders of its file" {
+    let s = fixture()
+    let choices = multisample.Choices { styles: [multisample.Style { key: 24 }, multisample.Style { key: 25 }], style: 1, sliders: [multisample.Slider { name: "Bow", start: 0.25 }] }
+    let words = multisample.choice_words(choices)
+    words.append_move(sampled_zones())
+    let id = s.set_sampled(1, words, [1, 1]) ?? 0
+    assert s.device(id) is .Some(d) && d.params[4..7] == [1.0, 0.25, 0.0] && d.zones() == words.view_of()
+}
+
 test "zones go to the engine with a whole plan and stay out of a short one" {
     let s = fixture()
     let id = s.set_sampled(1, sampled_zones(), [1, 1]) ?? 0
     let whole = read_words(s, 0.0)
-    assert whole[10] == 156.0 && whole[11] == 2.0
+    assert whole[10] == 165.0 && whole[11] == 2.0
     assert s.set_device_param(id, catalog.SAMPLED_TUNE, 50.0)
     let short = read_words(s, whole[13])
-    assert short[14] == 0.0 && short[10] == 4.0 && short[11] == 2.0
+    assert short[14] == 0.0 && short[10] == 13.0 && short[11] == 2.0
 }
 
 test "damaged sampled instruments are refused and change nothing" {
@@ -58,7 +77,7 @@ test "damaged sampled instruments are refused and change nothing" {
     assert good.contains(list)
     let copy = Session.new()
     for (from, to, reason) in [
-        (list.clone(), "\"params\":[1.0,0.5,", "a sampled instrument has invalid zones")
+        (list.clone(), "\"params\":[1.0,1.0,0.5,", "a sampled instrument has invalid zones")
         (list.clone(), "\"params\":[0.0,1.0,1.0,0.5,7.0,", "a sampled instrument has invalid zones")
         (list.clone(), "\"params\":[0.0,1.0,1.0,2.0,", "a device setting is out of range")
         ("\"samples\":[1,1]", "\"samples\":[1]", "a sampled instrument has invalid zones")

@@ -161,6 +161,8 @@ pub struct Roll {
     // The rows that go away after the press under way, and whether they are to be chosen anew.
     priv spare: Vec<i32> = []
     priv fresh: bool = false
+    /// The keys that choose a playing style, with its name.
+    pub styles: Vec<(i32, str)> = []
     // The keys that the tuning of the song leaves out, or empty.
     priv silent: Vec<bool> = []
     /// Whether pressed, drawn and dragged notes are heard.

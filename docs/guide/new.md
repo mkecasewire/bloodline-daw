@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Hear all of an SF2 or SFZ instrument.** Vibrato, sounds on letting go, playing styles you choose by name or key, and the sliders of the file.
+  Read more in [SF2 and SFZ instruments](soundfonts.md).
 - **Export your video with the finished music.** The picture stays as it is and gets your mix as its sound.
   [Export the video with the music…](app) Read more in [Export](export.md).
 - **Export each part of the song as its own file.** Get several formats at once, with artist, title and a cover picture in the files.

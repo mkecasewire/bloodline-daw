@@ -194,8 +194,14 @@ to take it before the effects of that track and `3 + 2k` after them. Only kinds 
 Devices are sorted by owner, the instrument first, then in chain order; one that is switched off is left out. Settings
 and sample ids follow in device order. Their number and ranges come from `catalog/`. Up to 512 devices, 16 effects in a
 chain, and one instrument on an ordinary track. In a whole plan the settings of an SF2 or SFZ instrument (110) are followed
-by its zones, 38 numbers each, and it has as many samples as it needs. Device ids are unique across tracks, sends and devices.
+by rows of 38 numbers, and it has as many samples as it needs. Device ids are unique across tracks, sends and devices.
 Groups, sends and keys together may not go round in a circle (code 8).
+
+The rows of an SF2 or SFZ instrument: a zone begins with the number of its recording. A row that begins with -1 adds up to
+18 settings to the zone before it, each as an id and a value: LFOs, the pitch envelope, playing styles, controllers. A row
+that begins with -2 belongs to the instrument: its first playing style, a slider or a style, with the name as character codes.
+Rows that a zone does not need are left out, so an instrument from before version 48 has only zones and sounds as it did.
+`multisample/more.blood` writes and reads them. In front of the rows, the settings from 4 on are the playing style and eight sliders.
 
 ## Groups, returns, sends and takes in `session`
 
@@ -220,7 +226,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   piece. `keep_takes` makes ordinary clips of the pieces. `hear_take` changes the plan only, for listening.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
-- Saved files have version 41, and versions 1 to 40 still open. The number must rise with every new stored field, because
+- Saved files have version 48, and versions 1 to 47 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Since version 35 `Project.tuning` holds the name, the root and the 128 places of the plan, not the Scala text. `set_tuning` is
   one undo step and checks the table. A song without it is saved as before.

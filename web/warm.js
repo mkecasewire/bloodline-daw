@@ -15,7 +15,7 @@ export function warmUp(module, rate) {
   // One looped zone with a filter for all keys, as `multisample.zone_words` writes it.
   const zone = new Float64Array(38)
   for (const [at, value] of [[2, 127], [4, 127], [5, 60], [7, 100], [10, 2], [11, 256 / rate], [13, 1], [16, 2], [21, 1], [25, 1], [28, 1], [29, 5000], [36, 1]]) zone[at] = value
-  const settings = [0, 1, 1, 0.5, ...zone]
+  const settings = [0, 1, 1, 0.5, ...Array(9).fill(0), ...zone]
   const header = [2, 120, 4, 0, 0, 0, 0, 1, 1, 1, settings.length, 1, 0, 1, 1, 0, 0, 0, 0, 0]
   const track = [1, 1, 0, 1, 0, 1]
   const refused = engine.plan(Float64Array.from([...header, ...track, 2, 0, 1, SAMPLED, settings.length, 1, ...settings, 1, 0]))

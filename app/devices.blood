@@ -820,7 +820,11 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         else { p.name.replace("Band $band ", "") }
     } else if x.kind == catalog.NOTE_SCALE && index >= catalog.SCALE_MAP {
         "${scale_note(x.params[catalog.SCALE_TONIC.to_u64()], (index - catalog.SCALE_MAP).to_u64())} plays"
+    } else if x.kind == catalog.SAMPLED && index >= catalog.SAMPLED_SLIDER {
+        slider_name(x, index) ?? p.name.clone()
     } else if x.kind == catalog.HARDWARE { hardware_name(x, index) } else { p.name.clone() }
+    // What a screen reader says.
+    let said = if x.kind == catalog.SAMPLED { name } else { p.name }
     // Cuts have no gain. A sampler uses the loop points only when looping.
     let idle = x.kind == catalog.SAMPLER && x.params[catalog.SAMPLER_LOOP.to_u64()] == 0.0
         && (index == catalog.SAMPLER_LOOP_START || index == catalog.SAMPLER_CROSSFADE)
@@ -874,7 +878,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         } else { block(mut v, std.f64.min(at, zero), 20.0, std.f64.abs(at - zero), 6.0, rgb(bar)) }
         block(mut v, std.f64.clamp(at - 1.0, 0.0, w - 3.0), 18.0, 3.0, 10.0, rgb(TEXT))
         let clear = invisible(mut v)
-        v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what })
+        v.button_box("press", said, .Fill, .Fill, clear, Msg.Edit { what })
         describe_slider(mut v, travel_of(p, value), setting_text(p, value))
         for fine in [false, true] {
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
@@ -888,7 +892,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
             pointer(m, e, .Setting { id, index, strip })
         })
         if typing && m.edit is .Some(e) {
-            v.row("typing", ui.Box { w: px(w), h: px(20.0), justify: .End }) { mut v => edit_field(mut v, e, p.name, std.f64.min(w, 100.0), 18.0) }
+            v.row("typing", ui.Box { w: px(w), h: px(20.0), justify: .End }) { mut v => edit_field(mut v, e, said, std.f64.min(w, 100.0), 18.0) }
         }
     }
 }

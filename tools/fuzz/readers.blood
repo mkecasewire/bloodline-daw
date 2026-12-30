@@ -98,3 +98,72 @@ pub fn read_reaper(data: [u8]) -> u32 {
     }
     0
 }
+
+/// Reads one sound of an SF2 file, or an SFZ text, and plays it with every kind of note and controller, in two sizes of blocks.
+/// 0 played, 2 refused, 3 no such sound, or `BAD_OUTPUT`: with 1 zones that the synth refuses, 2 output that is not finite,
+/// 3 other output in other blocks.
+@export("read_sampled")
+pub fn read_sampled(data: [u8], preset: u32) -> u32 {
+    let sf2 = data.len() >= 4 && data[0] == 0x52 && data[1] == 0x49 && data[2] == 0x46 && data[3] == 0x46
+    let loaded = if sf2 {
+        let .Ok(file) = multisample.open_sf2(data) else { return 2 }
+        if preset.to_u64() >= file.presets.len() { return 3 }
+        multisample.read_sf2(data, file, preset.to_u64()) catch { _ => return 2 }
+    } else { multisample.read_sfz(data, { _path => .None }) catch { _ => return 2 } }
+    let x: view multisample.Instrument = loaded.instrument
+    let words = multisample.choice_words(x.choices)
+    for z in x.zones { multisample.push_zone(mut words, z, 48_000.0, .None) }
+    if !multisample.valid_zones(words, x.recordings.len()) { return BAD_OUTPUT + 1 }
+    let sounds: Vec<Vec<f32>> = []
+    for r in x.recordings {
+        let sound: Vec<f32> = Vec.from_fn(4800) { i => (i % 97).to_f32() / 97.0 - 0.5 }
+        if r.source is .Inside { samples } {
+            sound = Vec.filled(std.num.min(samples.frames, 100_000), 0.0f32)
+            let _ = multisample.read_samples(data, samples, 0, mut sound)
+        }
+        sounds.push(sound)
+    }
+    let first = perform(words, sounds, 128)
+    if first.is_empty() { return BAD_OUTPUT + 1 }
+    if first.any({ v => !v.is_finite() }) { return BAD_OUTPUT + 2 }
+    if first != perform(words, sounds, 1000) { return BAD_OUTPUT + 3 }
+    0
+}
+
+priv fn perform(words: [f64], sounds: [Vec<f32>], block: u64) -> Vec<f32> {
+    let .Some(i) = synth.Instrument.new(synth.SAMPLED, 48_000.0) else { return [] }
+    if !i.set_zones(words) { return [] }
+    let out: Vec<f32> = []
+    let left: [f32; 1000] = [0.0; 1000]
+    let right: [f32; 1000] = [0.0; 1000]
+    for step in 0..8u32 {
+        for (key, velocity) in [(24 + step * 12, 0.9f64), (60, 0.3), (67, 1.0)] {
+            if i.is_switch(key) { i.switch_to(key) }
+            if step % 4 == 3 { i.note_off(key) } else { let _ = i.note_on(key, velocity) }
+        }
+        let _ = i.song_wheels(step.to_f64() / 4.0 - 1.0, step.to_f64() / 7.0)
+        let _ = i.set(catalog.SAMPLED_SLIDER + step, 1.0 - step.to_f64() / 9.0)
+        let _ = i.set(catalog.SAMPLED_STYLE, step.to_f64())
+        if step == 6 { i.release_all() }
+        let done: u64 = 0
+        while done < 2000 {
+            let n = std.num.min(block, 2000 - done)
+            for k in 0..n { left[k] = 0.0; right[k] = 0.0 }
+            if !play_block(mut i, sounds, mut left[0..n], mut right[0..n]) { return [] }
+            for k in 0..n { out.push(left[k]); out.push(right[k]) }
+            done += n
+        }
+    }
+    out
+}
+
+priv fn both(sounds: [Vec<f32>], k: u64) -> synth.DrumSample { synth.DrumSample { left: sounds[k], right: sounds[k] } }
+
+priv fn play_block(mut i: synth.Instrument, sounds: [Vec<f32>], mut left: [f32], mut right: [f32]) -> bool {
+    let bank = [synth.DrumSample { left: [], right: [] }; 128]
+    for v in 0..128u64 {
+        let .Some(r) = i.recording_of(v) else { continue }
+        if r < sounds.len() { bank[v] = both(sounds, r) }
+    }
+    i.render_voices(mut left, mut right, bank)
+}
