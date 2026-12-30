@@ -189,7 +189,7 @@ priv fn replace_project(mut s: Session, move p: Project) {
 /// The current project, for reading.
 pub fn Session.project(s: Session) -> view Project { s.p }
 
-/// Changes whenever the plan or anything saved changes.
+/// Changes whenever the plan or anything saved changes, and when stretched audio is to be made.
 pub fn Session.revision(s: Session) -> u64 { s.rev }
 
 /// The track with this id.
@@ -378,7 +378,7 @@ pub fn Session.commit(mut s: Session) {
     let base = std.mem.replace(mut s.base, .None)
     if move base is .Some(b) {
         if s.p != b { record(mut s, move b) } else { sweep(mut s) }
-        sweep_stretches(mut s)
+        resume_stretches(mut s)
     }
 }
 
@@ -386,7 +386,7 @@ pub fn Session.commit(mut s: Session) {
 pub fn Session.cancel(mut s: Session) {
     s.restart()
     s.base = .None
-    sweep_stretches(mut s)
+    resume_stretches(mut s)
 }
 
 /// Whether a gesture is open.

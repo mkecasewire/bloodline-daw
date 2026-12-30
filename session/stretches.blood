@@ -92,9 +92,8 @@ priv fn source_of(ready: Vec<Stretch>, c: Clip, bpm: f64) -> (u32, f64, f64) {
 }
 
 /// Whether a clip still waits for its stretched audio, or will never get it, and so sounds higher or lower than it should.
-pub fn Session.clip_waits(s: Session, id: u32) -> bool {
-    let .Some(i) = clip_index(s.p, id) else { return false }
-    let .Some(need) = need_of(s.lists, s.p.clips[i], s.p.bpm) else { return false }
+pub fn Session.clip_waits(s: Session, c: Clip) -> bool {
+    let .Some(need) = need_of(s.lists, c, s.p.bpm) else { return false }
     !s.stretches.view_of().any({ x => x.frames > 0 && same_sound(x, need) })
 }
 
@@ -159,6 +158,12 @@ pub fn Session.drop_stretch(mut s: Session, id: u32) -> bool {
     s.rev += 1
     new_material(mut s)
     true
+}
+
+// After a gesture. What it left missing was not asked for, so the host has to look again.
+priv fn resume_stretches(mut s: Session) {
+    sweep_stretches(mut s)
+    if !s.missing_stretches(0.0).is_empty() { s.rev += 1 }
 }
 
 // Forgets what no clip needs or plays instead of what it needs. Not during a gesture, which may be taken back.

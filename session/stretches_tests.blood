@@ -10,6 +10,8 @@ priv fn following() -> Session {
     s
 }
 
+priv fn waits(s: Session) -> bool { s.clip(4) is .Some(c) && s.clip_waits(c) }
+
 // The clip rows of the plan: sample, start, offset, length and speed.
 priv fn clip_rows_of(s: Session) -> Vec<str> {
     let w = read_words(s, 0.0)
@@ -31,18 +33,18 @@ test "a clip that follows keeps its beats, and plays in time before and after it
     let s = following()
     s.set_fade_in(4, 0.5)
     // At its own tempo it needs nothing.
-    assert s.missing_stretches(0.0).is_empty() && !s.clip_waits(4)
+    assert s.missing_stretches(0.0).is_empty() && !waits(s)
     s.set_bpm(120.0)
     assert layout(s, 1) == "4:2.0-6.0@1.0"
     // Two seconds of the song play four of the sample.
-    assert clip_rows_of(s) == ["1.0 1.0 1.0 2.0 2.0"] && s.clip_waits(4)
+    assert clip_rows_of(s) == ["1.0 1.0 1.0 2.0 2.0"] && waits(s)
     let w = read_words(s, 0.0)
     assert w[20 + 18 + 6] == 0.25
     let x = s.next_stretch(0.0) ?? Stretch { id: 0, sample: 0, speed: 0.0, pitch: 0.0, frames: 0 }
     assert x == Stretch { id: 3, sample: 1, speed: 2.0, pitch: 0.0, frames: 0 }
     let rev = s.revision()
     let material = w[13]
-    assert s.end_stretch(3, 32000) && !s.clip_waits(4) && s.revision() != rev
+    assert s.end_stretch(3, 32000) && !waits(s) && s.revision() != rev
     assert clip_rows_of(s) == ["3.0 1.0 0.5 2.0 1.0"] && read_words(s, material)[14] == 1.0
     // A split needs nothing new. At another tempo the nearest audio stands in for what is missing.
     assert s.split(4, 4.0) == .Some(5) && s.missing_stretches(0.0).is_empty()
@@ -52,13 +54,13 @@ test "a clip that follows keeps its beats, and plays in time before and after it
     assert s.missing_stretches(0.0).len() == 1
     // So does the sample itself, if that is nearer.
     s.set_bpm(66.0)
-    assert clip_rows_of(s)[0].starts_with("1.0 ") && s.clip_waits(4)
+    assert clip_rows_of(s)[0].starts_with("1.0 ") && waits(s)
 }
 
 test "a pitch changes the sound and not the time" {
     let s = fixture()
     put_clip(mut s, 1, 2.0, 6.0)
-    assert s.set_clip_pitch(4, 3.0) && s.clip_waits(4) && clip_rows_of(s) == ["1.0 2.0 1.0 4.0 1.0"]
+    assert s.set_clip_pitch(4, 3.0) && waits(s) && clip_rows_of(s) == ["1.0 2.0 1.0 4.0 1.0"]
     assert make_all(mut s) == 1 && clip_rows_of(s) == ["2.0 2.0 1.0 4.0 1.0"]
     // Audio of another pitch does not stand in.
     assert s.set_clip_pitch(4, 99.0) && s.clip(4) is .Some(c) && c.pitch == 24.0
@@ -85,11 +87,13 @@ test "50 clips through a tempo change and undo" {
         assert s.missing_stretches(0.0).is_empty() && s.next_stretch(0.0).is_none() && s.stretches() == old.view_of()
         assert [(c.start, c.end(bpm)) for c in s.project().clips] == at
     }
+    let rev = s.revision()
     s.commit()
+    assert s.revision() != rev
     // Nearest first after the playhead: clip 13 at beat 96 is over at 104.
     let missing = s.missing_stretches(104.0)
     assert ["${x.sample} ${x.speed} ${x.pitch}" for x in missing] == ["2 1.5 0.0", "1 1.5 5.0", "2 1.5 5.0", "1 1.5 0.0"]
-    assert make_all(mut s) == 4 && s.stretches().len == 4 && !s.project().clips.view_of().any({ c => s.clip_waits(c.id) })
+    assert make_all(mut s) == 4 && s.stretches().len == 4 && !s.project().clips.view_of().any({ c => s.clip_waits(c) })
     // Undo and redo ask for what is needed then.
     assert s.undo() && s.project().bpm == 60.0
     assert ["${x.speed} ${x.pitch}" for x in s.missing_stretches(0.0)] == ["1.0 5.0", "1.0 5.0"]
@@ -113,7 +117,7 @@ test "what is being made is replaced only when nobody needs it" {
     let second = s.next_stretch(0.0) ?? return assert false
     assert second.id != first.id && !s.end_stretch(first.id, 1000) && s.stretches().is_empty()
     // One that cannot be made is not asked for again, until the host drops it. It is not saved.
-    assert s.end_stretch(second.id, 0) && s.missing_stretches(0.0).len() == 0 && s.clip_waits(4)
+    assert s.end_stretch(second.id, 0) && s.missing_stretches(0.0).len() == 0 && waits(s)
     let copy = Session.new()
     copy.load(std.bytes.of_str(s.save())) catch { LoadError { .. } => assert false }
     assert copy.stretches().is_empty() && copy.missing_stretches(0.0).len() == 1
