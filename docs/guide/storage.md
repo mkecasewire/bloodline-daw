@@ -26,9 +26,23 @@ is used and to ask the browser not to clear it.
 
 ## Keep a copy outside the browser
 
-There's no download for the editable project yet. Keep the original recordings in a
-folder with your exported WAV. Take a screenshot of the arrangement and tempo. For
-more flexibility, export each track separately too. You can import those recordings
-again, but the individual cuts, fades and mixer settings can't be edited separately.
+Open the project menu and choose **Back up all songs…**, then **Back up**. You get one
+`.bloodbackup` file with all songs, their recordings, your own sounds, and your theme and size.
+Put it on another disk or online. Chrome and Edge ask where to save it. Firefox and Safari
+download it, and more than 1 GB comes as several files. Keep all of them.
+
+Earlier versions of songs are not in the backup. Neither is sound that VST3 plugins have
+processed, because the Bloodline Companion makes it again. On a computer without it, those
+tracks play without their plugins.
+
+To get songs back, choose **Bring songs back…** in the same window, or drop the file into
+Bloodline. Choose the songs you want. They are added to the ones you have. If a song of the
+same name is there, pick **Keep both** or **Replace the one here**. Replacing asks once more,
+because it deletes the old song with its earlier versions.
+
+An empty song and the **Songs…** list say when you last made a backup. After two weeks with
+changes, Bloodline reminds you when it starts. You can switch that off in the backup window.
+
+**Save a copy** in the project menu saves only the open song, as a `.bloodline` file.
 
 Renaming the project only changes its name.

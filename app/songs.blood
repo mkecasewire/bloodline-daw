@@ -6,6 +6,7 @@ priv const OPEN_SONG: u32 = 159
 priv const COPY_SONG: u32 = 160
 priv const RENAME_SONG: u32 = 161
 priv const DELETE_SONG: u32 = 162
+priv const BACK_UP: u32 = 197
 priv const SONGS_PER_PAGE: u64 = 6
 priv const MOST_SONG_NAME: u64 = 200
 
@@ -30,11 +31,16 @@ pub struct Songs {
 
 /// Controls of the songs panel.
 pub enum SongAction {
-    Show, Load { id: u64 }, Copy { id: u64 }, Rename { id: u64 }, Type { change: ui.FieldChange }, Save, Ask { id: u64 }, Delete, Cancel, Older, Newer
+    Show, Load { id: u64 }, Copy { id: u64 }, Rename { id: u64 }, Type { change: ui.FieldChange }, Save, Ask { id: u64 }, Delete, Cancel, Older, Newer, BackUp
 }
 
 /// Only sends one request at a time, and keeps the open song still until the host answers.
 pub fn Model.on_songs(mut m: Model, move action: SongAction, mut cmds: ui.Cmds<Msg>) {
+    if action is .BackUp {
+        m.menu = .None
+        m.ask(BACK_UP, 0.0)
+        return
+    }
     if action is .Show {
         m.menu = .Songs
         m.songs = Songs {}
@@ -69,7 +75,7 @@ pub fn Model.on_songs(mut m: Model, move action: SongAction, mut cmds: ui.Cmds<M
         .Ask { id } => if id != open { m.songs.asking = .Delete { id } }
         .Delete => if m.songs.asking is .Delete { id } { m.ask_song(DELETE_SONG, id) }
         .Cancel => m.songs.asking = .Nothing
-        .Show => ()
+        .Show | .BackUp => ()
     }
 }
 
@@ -107,6 +113,17 @@ pub fn app_songs(handle: u64, json: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.show_songs(json)
+}
+
+/// Says when all songs were last backed up, for the empty page and the list.
+@export("app_backup")
+pub fn app_backup(handle: u64, text: [u8]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let line = try { std.text.from_utf8_slice(text)? } catch { std.Malformed => return }
+    if line.len() > MOST_SONG_NAME { return }
+    s.model.backup = line.clone()
+    s.model.stale = true
 }
 
 /// Writes the new name of a song in UTF-8 if it fits. Returns the bytes needed.
@@ -175,6 +192,8 @@ pub fn draw_songs(mut v: ui.View<Msg>, m: Model) {
                     if state.list is .Some(list) && state.first + SONGS_PER_PAGE < list.rows.len() {
                         button(mut v, "older", "Older", .Plain, 76.0, 26.0, false, Msg.Song { action: .Older })
                     }
+                    button(mut v, "backup", "Back up all…", .Plain, 100.0, 26.0, false, Msg.Song { action: .BackUp })
+                    label(mut v, "last", if state.first > 0 { "" } else { m.backup.clone() }, false)
                     v.space()
                     button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.Escape)
                 }

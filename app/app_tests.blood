@@ -3534,3 +3534,19 @@ test "Turn into notes leaves the song alone for silence or a damaged reply" {
         if data.is_empty() { assert r.m.notice.contains("No notes") }
     }
 }
+
+test "all songs are backed up from the menu, the list of songs and an empty song" {
+    let r = Rig.new()
+    r.press_button("Project menu")
+    r.press_button("Back up all songs…")
+    assert asked(mut r) == "197:0" && r.m.menu is .None
+    r.songs()
+    let _ = asked(mut r)
+    r.press_button("Back up all…")
+    assert asked(mut r) == "197:0" && r.m.menu is .None
+    let empty = Rig.empty()
+    empty.m.backup = "No backup yet"
+    empty.redraw()
+    empty.press_button("Back up all songs…")
+    assert asked(mut empty) == "197:0"
+}

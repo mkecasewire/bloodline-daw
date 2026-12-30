@@ -400,6 +400,8 @@ pub struct Model {
     pub builtin: Builtin = Builtin {}
     pub versions: Versions = Versions {}
     pub songs: Songs = Songs {}
+    /// When all songs were last backed up, as the host says it.
+    pub backup: str = ""
     pub files_of: Option<u64>
     pub files_top: u64
     pub filter: ui.TextField

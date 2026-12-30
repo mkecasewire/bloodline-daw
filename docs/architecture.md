@@ -611,6 +611,7 @@ app_sheet_file(h, mut out: [u8]) -> u32          the MusicXML file made last; by
 app_host_state(h, save: u32, sound: u32, sample_rate: f32)       save 0 saved, 1 saving, 2 not saved; sound 0 off, 1 on
 app_versions(h, json: [u8]) -> bool              fills the open Earlier versions panel
 app_songs(h, json: [u8]) -> bool                 fills the open Songs panel
+app_backup(h, text: [u8])                        when all songs were last backed up, for the empty page
 app_song_name(h, out: [u8]) -> u32               the new name of a song, for effect 161
 app_version_name(h, mut out: [u8]) -> u32        UTF-8 name to keep; bytes needed, writes only if `out` is large enough
 app_notice(h, text: [u8])                        a message from the host for the status bar
@@ -821,6 +822,22 @@ its audio. Nothing in the app opens it: it is there for a repair.
   each with the number of the song. The host answers with `app_songs` and `{ open, rows: [{ id, name, changed, seconds,
   bytes }] }`, the last changed first; opening a song closes the panel instead.
 - The app asks before it leaves a project only when the host says it is not saved.
+
+## Backups
+
+`web/backup.js` writes and reads `.bloodbackup`, a tar archive: `bloodline-backup.json` with the format and time,
+`sounds.bloodsounds`, `settings.json`, for each song `songs/N.json` (name, date, length, size) and `songs/N.bloodline`, and
+`end.json` with the number of songs. A file without the end was cut off; the songs before that point can still be read.
+`web/backup-panel.js` is the panel, and `web/main.js` joins both to the store.
+
+- One song at a time is read (`store.wholeSong`) and written, so only the largest song needs memory. With a save dialog the
+  file goes straight to its place. Otherwise files of about 1 GB are built in the private storage of the page, or of 400 MB in
+  memory, and downloaded. A song is never split, and each file can be read without the others.
+- `personal` names the settings that may go in and out. Never add `companionKey` or a device: they belong to one computer.
+- A backup is untrusted. A song passes the same checks as a `.bloodline` file and is stored in one step under a new number.
+  To replace one, the new song is stored first and only then the old one deleted.
+- Effect `197` opens the panel. `app_backup` gives the app the line about the last backup. The setting `backup` holds
+  `{ last, since, remind }`.
 
 ## Earlier versions
 

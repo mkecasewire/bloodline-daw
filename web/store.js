@@ -666,6 +666,25 @@ export async function openStore(report, now = Date.now, wanted) {
       return songs.sort((a, b) => b.changed - a.changed || b.id - a.id)
     }),
 
+    /**
+     * Any song as it was last saved, `{ json, samples, missing }` with the number of recordings that are not there. Read at
+     * once, so that another tab cannot change it halfway. Undefined if there is no such song.
+     */
+    wholeSong: (id) => enqueue(async () => {
+      let json, history
+      const reads = new Map()
+      await transaction(db, 'readonly', (projects, samples) => {
+        projects.get(songKey(PROJECT_KEY, id)).onsuccess = ({ target }) => (json = target.result)
+        projects.get(songKey(HISTORY_KEY, id)).onsuccess = ({ target }) => {
+          if (!json) return
+          for (const sample of savedSampleIds(json) ?? []) reads.set(sample, getSample(samples, target.result?.links.get(sample) ?? sample))
+        }
+      })
+      if (!json) return
+      const samples = new Map([...reads].flatMap(([key, read]) => (read.result ? [[key, read.result]] : [])))
+      return { json, samples, missing: reads.size - samples.size }
+    }),
+
     /** The saved JSON of any song. */
     readSong: (id) => enqueue(() => transaction(db, 'readonly', (projects) => projects.get(songKey(PROJECT_KEY, id)))),
 

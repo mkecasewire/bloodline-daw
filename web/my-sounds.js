@@ -157,6 +157,17 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
     })
   }
 
+  async function packAll() {
+    const json = app.json()
+    const samples = new Map()
+    const { samples: listed } = parse(json)
+    for (const { id } of listed) {
+      const sample = await storage.audio(id)
+      if (sample) samples.set(id, sample)
+    }
+    return { file: await pack(SOUNDS_ENTRY, json, samples), missing: listed.length - samples.size }
+  }
+
   let picker
   return {
     /** Gives the app the stored sounds. */
@@ -209,18 +220,17 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
       }
     }),
 
+    /** All sounds for a backup, null without any. */
+    async file() {
+      await jobs
+      return parse(app.json()).sounds.length ? (await packAll()).file : null
+    },
+
     /** Saves all sounds to a file. */
     save: () => enqueue(async () => {
       await jobs
-      const json = app.json()
-      const samples = new Map()
-      const { samples: listed } = parse(json)
-      for (const { id } of listed) {
-        const sample = await storage.audio(id)
-        if (sample) samples.set(id, sample)
-      }
-      download(await pack(SOUNDS_ENTRY, json, samples), 'My sounds.bloodsounds')
-      const missing = listed.length - samples.size
+      const { file, missing } = await packAll()
+      download(file, 'My sounds.bloodsounds')
       if (missing) report(`${missing} recordings of your sounds are missing from storage and could not be put into the file.`)
     }),
 
