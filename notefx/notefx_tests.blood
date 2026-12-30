@@ -360,3 +360,53 @@ test "a scale of one's own plays its map, moves it and leaves keys outside its r
     // A key with no note is not heard.
     assert e.set(catalog.SCALE_MAP, 0.0) && e.process([on(0, 65)], Time {}, 64) && e.events().len() == 0
 }
+
+// The keys that start in two bars, with these held from the first frame.
+priv fn started(mut e: Effect, held: [u32]) -> Vec<u32> {
+    [x.pitch for x in play(mut e, [on(0, k) for k in held], 48_000, 512, true, 0, 0) if x.on]
+}
+
+test "the newer orders of the arpeggiator" {
+    let chord = [60u32, 64, 67, 72]
+    // Two beats hold eight sixteenths.
+    for (n, want) in [(5.0f64, "72 67 64 60 64 67 72 67"), (6.0, "60 72 64 67 60 72 64 67"), (7.0, "67 64 72 60 67 64 72 60")] {
+        let e = make(.Arpeggiator, [(ARP_ORDER, n)])
+        assert std.text.join(["$k" for k in started(mut e, chord)], " ") == want
+    }
+    // Whole chords, every second one a fifth down.
+    let e = make(.Arpeggiator, [(ARP_ORDER, 8.0), (ARP_OCTAVES, 2.0), (ARP_SIZE, -7.0)])
+    assert started(mut e, [60, 64])[0..6] == [60u32, 64, 53, 57, 60, 64]
+}
+
+test "random moves as many notes as asked, as far as asked" {
+    let moved = 0u64
+    let e = make(.Random, [(RANDOM_CHANCE, 25.0), (RANDOM_CHOICES, 2.0), (RANDOM_INTERVAL, 5.0), (RANDOM_MOVES, 2.0)])
+    let seen: Vec<u32> = []
+    for _ in 0..2000u64 {
+        assert e.process([on(0, 60), off(1, 60)], Time {}, 64)
+        let to = e.events()[0].pitch
+        if to != 60 { moved += 1 }
+        if !seen.contains(to) { seen.push(to) }
+    }
+    seen.sort()
+    assert moved > 430 && moved < 570 && seen == [50, 55, 60, 65, 70]
+    let turns = make(.Random, [(RANDOM_CHANCE, 100.0), (RANDOM_CHOICES, 2.0), (RANDOM_INTERVAL, 12.0), (RANDOM_MOVES, 2.0), (RANDOM_TURNS, 1.0)])
+    let took: Vec<u32> = []
+    for _ in 0..5u64 { assert turns.process([on(0, 60), off(1, 60)], Time {}, 64); took.push(turns.events()[0].pitch) }
+    assert took == [72, 84, 48, 36, 72]
+}
+
+test "strength keeps to its ranges, and added notes have their own" {
+    let e = make(.Strength, [(STRENGTH_IN_FROM, 0.25), (STRENGTH_IN_TO, 0.75), (STRENGTH_OUT_FROM, 1.0), (STRENGTH_OUT_TO, 0.5)])
+    for (v, want) in [(0.1f64, 1.0f64), (0.5, 0.75), (1.0, 0.5)] {
+        assert e.process([Event { frame: 0, pitch: 60, velocity: v, on: true }], Time {}, 64) && e.events()[e.events().len - 1].velocity == want
+    }
+    assert e.set(STRENGTH_DROP, 1.0) && e.process([off(0, 60), Event { frame: 1, pitch: 60, velocity: 1.0, on: true }], Time {}, 64) && e.events().len == 1
+    // At full contrast 0.75 is halfway to the top, and its distance from there becomes a sixteenth.
+    let s = make(.Strength, [(STRENGTH_CONTRAST, 1.0)])
+    for (v, want) in [(0.75f64, 0.96875f64), (0.25, 0.03125), (0.5, 0.5), (1.0, 1.0)] {
+        assert s.process([Event { frame: 0, pitch: 60, velocity: v, on: true }], Time {}, 64) && s.events()[s.events().len - 1].velocity == want
+    }
+    let c = make(.Chord, [(CHORD_STRENGTH, 50.0), (CHORD_STRENGTH + 1, 200.0)])
+    assert c.process([Event { frame: 0, pitch: 60, velocity: 0.6, on: true }], Time {}, 64) && [x.velocity for x in c.events()] == [0.6, 0.3, 1.0]
+}
