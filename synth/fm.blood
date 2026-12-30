@@ -1,0 +1,193 @@
+/// Four-operator FM. Settings use cycles of phase modulation, ratios and seconds.
+namespace synth
+
+/// Two pairs, three modulators, a stack, or four additive carriers.
+pub const FM_ROUTE: u32 = 0
+/// Operator four feedback.
+pub const FM_FEEDBACK: u32 = 1
+/// Velocity sensitivity.
+pub const FM_VELOCITY: u32 = 2
+/// Master volume.
+pub const FM_LEVEL: u32 = 3
+/// How much to reduce high-note modulation.
+pub const FM_KEY_SCALE: u32 = 4
+/// Master release in seconds to -60 dB.
+pub const FM_RELEASE: u32 = 5
+/// Four blocks of six settings follow the global controls, starting at this index.
+pub const FM_OP: u32 = 6
+
+priv const FM_VOICES: u64 = 16
+priv const FM_PARAMS: [Param; 30] = [
+    Param { name: "Routing", unit: "", min: 0.0, max: 3.0, default: 1.0, whole: true },
+    Param { name: "Feedback", unit: "", min: 0.0, max: 0.5, default: 0.05 },
+    Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 0.75 },
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.3 },
+    Param { name: "Key scaling", unit: "", min: 0.0, max: 1.0, default: 0.65 },
+    Param { name: "Release", unit: "s", min: 0.005, max: 20.0, default: 0.2 },
+    Param { name: "Op 1 ratio", unit: "", min: 0.125, max: 16.0, default: 1.0 },
+    Param { name: "Op 1 level", unit: "", min: 0.0, max: 1.0, default: 0.75 },
+    Param { name: "Op 1 attack", unit: "s", min: 0.001, max: 10.0, default: 0.002 },
+    Param { name: "Op 1 decay", unit: "s", min: 0.005, max: 20.0, default: 0.6 },
+    Param { name: "Op 1 sustain", unit: "", min: 0.0, max: 1.0, default: 0.75 },
+    Param { name: "Op 1 release", unit: "s", min: 0.005, max: 20.0, default: 20.0 },
+    Param { name: "Op 2 ratio", unit: "", min: 0.125, max: 16.0, default: 2.0 },
+    Param { name: "Op 2 level", unit: "", min: 0.0, max: 1.0, default: 0.12 },
+    Param { name: "Op 2 attack", unit: "s", min: 0.001, max: 10.0, default: 0.002 },
+    Param { name: "Op 2 decay", unit: "s", min: 0.005, max: 20.0, default: 0.6 },
+    Param { name: "Op 2 sustain", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Op 2 release", unit: "s", min: 0.005, max: 20.0, default: 0.2 },
+    Param { name: "Op 3 ratio", unit: "", min: 0.125, max: 16.0, default: 3.0 },
+    Param { name: "Op 3 level", unit: "", min: 0.0, max: 1.0, default: 0.05 },
+    Param { name: "Op 3 attack", unit: "s", min: 0.001, max: 10.0, default: 0.002 },
+    Param { name: "Op 3 decay", unit: "s", min: 0.005, max: 20.0, default: 0.6 },
+    Param { name: "Op 3 sustain", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Op 3 release", unit: "s", min: 0.005, max: 20.0, default: 0.2 },
+    Param { name: "Op 4 ratio", unit: "", min: 0.125, max: 16.0, default: 4.0 },
+    Param { name: "Op 4 level", unit: "", min: 0.0, max: 1.0, default: 0.01 },
+    Param { name: "Op 4 attack", unit: "s", min: 0.001, max: 10.0, default: 0.002 },
+    Param { name: "Op 4 decay", unit: "s", min: 0.005, max: 20.0, default: 0.6 },
+    Param { name: "Op 4 sustain", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Op 4 release", unit: "s", min: 0.005, max: 20.0, default: 0.2 },
+]
+
+/// One complete patch. Global settings precede ratio, level, attack, decay, sustain and release per operator.
+pub struct FmPreset {
+    pub name: str
+    pub values: [f64; 30]
+}
+
+priv const FM_PRESETS: [FmPreset; 6] = [
+    FmPreset { name: "Reed keys", values: [
+        1.0, 0.05, 0.8, 0.28, 0.6, 0.18,
+        1.0, 0.8, 0.002, 1.8, 0.3, 0.3, 2.0, 0.15, 0.002, 0.8, 0.1, 0.2,
+        3.0, 0.2, 0.002, 0.2, 0.0, 0.1, 5.0, 0.03, 0.002, 0.2, 0.0, 0.2,
+    ] },
+    FmPreset { name: "Felt piano", values: [
+        0.0, 0.02, 0.9, 0.36, 0.6, 0.3,
+        1.0, 0.85, 0.003, 3.0, 0.1, 0.4, 1.0, 0.12, 0.002, 0.5, 0.0, 0.2,
+        1.003, 0.8, 0.004, 3.0, 0.1, 0.4, 3.0, 0.06, 0.002, 0.4, 0.0, 0.2,
+    ] },
+    FmPreset { name: "Brass bell", values: [
+        1.0, 0.1, 0.8, 0.25, 0.4, 3.0,
+        1.0, 0.9, 0.002, 5.0, 0.0, 3.0, 2.71, 0.22, 0.002, 2.0, 0.0, 1.0,
+        4.15, 0.32, 0.001, 0.8, 0.0, 0.8, 6.92, 0.1, 0.001, 0.3, 0.0, 0.3,
+    ] },
+    FmPreset { name: "Glass drops", values: [
+        0.0, 0.04, 0.9, 0.32, 0.7, 1.5,
+        1.0, 0.8, 0.001, 1.7, 0.0, 1.0, 3.53, 0.12, 0.002, 0.6, 0.0, 0.3,
+        2.0, 0.6, 0.001, 1.8, 0.0, 1.0, 5.17, 0.08, 0.001, 0.8, 0.0, 0.2,
+    ] },
+    FmPreset { name: "Wire bass", values: [
+        2.0, 0.08, 0.6, 0.25, 0.9, 0.12,
+        1.0, 0.9, 0.002, 0.4, 0.65, 0.15, 1.0, 0.22, 0.001, 0.4, 0.3, 0.1,
+        2.0, 0.13, 0.001, 0.2, 0.1, 0.2, 3.0, 0.08, 0.001, 0.2, 0.0, 0.1,
+    ] },
+    FmPreset { name: "Round bass", values: [
+        3.0, 0.0, 0.5, 0.35, 0.6, 0.1,
+        0.5, 0.75, 0.004, 0.5, 0.8, 0.2, 1.0, 0.3, 0.003, 0.7, 0.4, 0.15,
+        1.5, 0.08, 0.002, 0.4, 0.0, 0.1, 2.0, 0.05, 0.001, 0.2, 0.0, 0.1,
+    ] },
+]
+
+/// Number of FM presets.
+pub fn fm_preset_count() -> u32 { FM_PRESETS.len().to_u32() }
+
+/// A patch in parameter order.
+pub fn fm_preset(index: u32) -> Option<FmPreset> {
+    if index >= fm_preset_count() { return .None }
+    .Some(FM_PRESETS[index.to_u64()].clone())
+}
+
+priv struct Fm {
+    voices: Vec<audio.FmVoice>
+    rate: f64
+    amp: Rates
+}
+
+priv fn new_fm(rate: f64, values: Values) -> Fm {
+    Fm {
+        voices: Vec.filled(FM_VOICES * 2, audio.FmVoice.new_with_rate(rate.to_f32()))
+        rate
+        amp: Rates.new(0.001, 0.1, values.target(FM_RELEASE), rate)
+    }
+}
+
+// Higher keys need less modulation for the same brightness. Also taper the index as the first
+// sidebands approach Nyquist. The underlying voice oversamples twice and rolls off high operators.
+priv fn fm_levels(n: Note, values: Values, rate: f64, route: audio.FmAlgo) -> [f32; 4] {
+    let hz = 440.0 * std.f64.exp2((n.pitch.to_f64() - 69.0) / 12.0)
+    let scale = std.f64.exp2(-values.now(FM_KEY_SCALE) * std.f64.max(0.0, n.pitch.to_f64() - 60.0) / 12.0)
+    let levels: [f32; 4] = [0.0; 4]
+    for k in 0..4u64 {
+        let base = FM_OP + k.to_u32() * 6
+        let carrier = k == 0 || route == .Additive4 || (route == .TwoTwo && k == 2)
+        let headroom = std.f64.clamp((0.34 - hz * (1.0 + values.now(base)) / rate) * 4.5, 0.0, 1.0)
+        let gain = if carrier { 1.0 } else { scale * headroom * (0.5 + 0.5 * n.velocity) }
+        levels[k] = (values.now(base + 1) * gain).to_f32()
+    }
+    levels
+}
+
+priv fn fm_ratios(values: Values) -> [f32; 4] {
+    let ratios: [f32; 4] = [0.0; 4]
+    for k in 0..4u64 { ratios[k] = values.now(FM_OP + k.to_u32() * 6).to_f32() }
+    ratios
+}
+
+// Route, feedback and operator envelopes are latched on attack. Resetting a running FM envelope clicks.
+priv fn fm_start(mut f: Fm, slot: u64, n: Note, values: Values) {
+    let route: audio.FmAlgo = match values.target(FM_ROUTE).to_u32() {
+        0 => .TwoTwo
+        1 => .ThreeToOne
+        2 => .Stack4
+        _ => .Additive4
+    }
+    let envs = [audio.FmOpEnv {}; 4]
+    for k in 0..4u64 {
+        let base = FM_OP + k.to_u32() * 6
+        envs[k] = audio.FmOpEnv {
+            attack_ms: (values.target(base + 2) * 1000.0).to_f32()
+            decay_ms: (values.target(base + 3) * 1000.0).to_f32()
+            sustain: values.target(base + 4).to_f32()
+            release_ms: (values.target(base + 5) * 1000.0).to_f32()
+        }
+    }
+    let patch = audio.FmPatch {
+        algo: route
+        ratios: fm_ratios(values)
+        levels: fm_levels(n, values, f.rate, route)
+        feedback: values.target(FM_FEEDBACK).to_f32()
+        envs
+    }
+    let hz = 440.0 * std.f64.exp2((n.pitch.to_f64() - 69.0) / 12.0)
+    f.voices[slot].trigger_custom(patch, hz.to_f32(), 1.0, 0.0)
+}
+
+priv fn fm_tick(mut f: Fm, notes: Notes, values: Values) {
+    let ratios = fm_ratios(values)
+    for k in 0..f.voices.len() {
+        if !notes.slots[k].used { continue }
+        let levels = fm_levels(notes.slots[k], values, f.rate, f.voices[k].algo)
+        f.voices[k].set_ratios(ratios)
+        f.voices[k].set_op_levels(levels)
+    }
+}
+
+priv fn fm_render(mut f: Fm, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
+    for k in 0..f.voices.len() {
+        let n = notes.slots[k]
+        if !n.used { continue }
+        let voice = f.voices[k]
+        if !n.held && voice.gate { voice.release() }
+        for j in 0..left.len() {
+            let (l, r) = voice.step()
+            let g = n.step(f.amp, 1.0, notes.fade_step) * (n.gain + n.gain_step * (at + j).to_f64())
+            left[j] += l * g.to_f32()
+            right[j] += r * g.to_f32()
+            if !voice.is_active() { n.used = false }
+            if !n.used { break }
+        }
+        f.voices[k] = voice
+        notes.slots[k] = n
+    }
+}

@@ -116,12 +116,16 @@ pub fn params(kind: u32) -> Vec<Param> {
 }
 
 priv fn param_count(kind: u32) -> u32 {
+    if kind == DRUMS { return 16 * PAD_PARAMS }
+    if kind == FM { return FM_PARAMS.len().to_u32() }
     if kind == SYNTH { SYNTH_PARAMS.len().to_u32() } else if kind == SAMPLER { SAMPLER_PARAMS.len().to_u32() } else { 0 }
 }
 
 /// Describes one parameter, or `.None` if the kind or the index is unknown.
 pub fn param(kind: u32, index: u32) -> Option<Param> {
     if index >= param_count(kind) { return .None }
+    if kind == DRUMS { return .Some(pad_param(index)) }
+    if kind == FM { return .Some(FM_PARAMS[index.to_u64()].clone()) }
     .Some(if kind == SYNTH { SYNTH_PARAMS[index.to_u64()].clone() } else { SAMPLER_PARAMS[index.to_u64()].clone() })
 }
 
@@ -146,12 +150,12 @@ priv fn Smooth.tick(mut s: Smooth) {
 
 /// Current values of all parameters.
 struct Values {
-    all: [Smooth; 23]
+    all: Vec<Smooth>
     ticks: u32
 }
 
 fn Values.new(kind: u32, tick_rate: f64) -> Values {
-    let v = Values { all: [Smooth {}; 23], ticks: std.f64.ceil(SMOOTH_S * tick_rate).to_u32() }
+    let v = Values { all: Vec.filled(param_count(kind).to_u64(), Smooth {}), ticks: std.f64.ceil(SMOOTH_S * tick_rate).to_u32() }
     for i in 0..param_count(kind) {
         if param(kind, i) is .Some(p) { v.all[i.to_u64()] = Smooth { now: p.default, target: p.default } }
     }
