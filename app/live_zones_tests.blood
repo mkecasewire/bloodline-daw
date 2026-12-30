@@ -94,3 +94,29 @@ test "a Sampler with one recording is still our sampler, and its volume moves a 
     assert close_to(d.params[catalog.SAMPLED_LEVEL.to_u64()] * zones_in(x).zones[0].gain, 0.5)
     assert close_to(x.lanes[0].points[0].value, 0.5) && close_to(x.lanes[0].points[x.lanes[0].points.len() - 1].value, 1.0)
 }
+
+test "Live sampler motion selects the player and names only what is still missing" {
+    let on = knob_xml("IsOn", "true", "")
+    let line = "${knob_xml("AttackTime", "20", "")}${knob_xml("DecayTime", "500", "")}${knob_xml("SustainLevel", "0.5", "")}"
+    let filter = "<Filter>$on<Slot><Value><SimplerFilter>${knob_xml("Freq", "1600", "")}<Envelope>$on${knob_xml("Amount", "24", "")}$line</Envelope></SimplerFilter></Value></Slot></Filter>"
+    let pitch = "<Pitch><Envelope>$on<Slot><Value><Bend>${knob_xml("Amount", "-12", "")}$line</Bend></Value></Slot></Envelope></Pitch>"
+    let one = simpler_xml(part_xml("a.wav", "1", "127", ""), "", "$filter$pitch")
+    let set = set_with("Keys", one, "", note_xml(60, 100))
+    add_live_recordings(mut set)
+    let plain = live_devices_of(set, [1])
+    let d = plain.instrument ?? new_device(catalog.LIMITER)
+    assert plain.left_out.is_empty() && d.kind == catalog.SAMPLER
+    assert d.params[catalog.SAMPLER_FILTER_AMOUNT.to_u64()] == 2.0 && d.params[catalog.SAMPLER_PITCH_AMOUNT.to_u64()] == -12.0
+    assert close_to(d.params[catalog.SAMPLER_FILTER_ATTACK.to_u64()], 0.02)
+    let more = one.replace("<SimplerFilter>", "<SimplerFilter>${knob_xml("Drive", "6", "")}${knob_xml("ModByVelocity", "0.5", "")}${knob_xml("ModByLfo", "0.25", "")}")
+    for (sync, held) in [("false", false), ("true", true)] {
+        let lfo = "<Lfo>${knob_xml("RateType", sync, "")}${knob_xml("Frequency", "2", "")}</Lfo>"
+        let layered = set_with("Keys", more.replace("<Pitch>", "$lfo<Pitch>"), "", note_xml(60, 100))
+        add_live_recordings(mut layered)
+        let x = live_devices_of(layered, [1])
+        let z = zones_in(x).zones[0].clone()
+        assert z.drive == 6.0 && z.filter is .Some(f) && f.velocity == 3600.0 && f.cutoff == 200.0
+        assert z.lfos.is_empty() == held && told(x.left_out, "the LFO") == held
+        if !held { assert x.left_out.is_empty() && z.lfos[0].cutoff == 1800.0 }
+    }
+}
