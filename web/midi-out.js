@@ -1,4 +1,5 @@
 // Plays tracks on synths and drum machines outside the computer. See "Hardware synths" in docs/architecture.md.
+import { outputDelay, outputTimestamp } from './output-time.js'
 
 /** What the app hears about MIDI outputs; the numbers of `app_midi_outputs`. */
 export const ACCESS = { unknown: 0, refused: 1, allowed: 2 }
@@ -96,9 +97,9 @@ export function createMidiOut({
   function heardAt(time) {
     const audio = context()
     if (!audio || !Number.isFinite(time)) return now()
-    const stamp = audio.getOutputTimestamp?.()
+    const stamp = audio.getOutputTimestamp && outputTimestamp(audio)
     if (stamp?.performanceTime > 0) return stamp.performanceTime + (time - stamp.contextTime) * 1000
-    return now() + (time - audio.currentTime + (audio.outputLatency || audio.baseLatency || 0)) * 1000
+    return now() + (time - audio.currentTime + (outputDelay(audio) || audio.baseLatency || 0)) * 1000
   }
 
   const outputs = () => (midi ? [...midi.outputs.values()].filter((port) => port.state !== 'disconnected') : [])
