@@ -46,7 +46,7 @@ pub fn Model.on_parts(mut m: Model, msg: PartsMsg, move cmds: ui.Cmds<Msg>) -> u
     let turned_on = msg is .Toggle && m.parts.on
     m.with_notes { mut n =>
         n.roll.notice = if turned_on { n.roll.missed() } else { "" }
-        if msg is .Go { .. } { n.roll.menu = .None }
+        if msg is .Go { .. } || (msg is .Toggle && n.roll.menu is .More) { n.roll.menu = .None }
         if n.roll.menu is .None { cmds.focus(n.roll.grid_id()) }
     }
     cmds

@@ -595,7 +595,7 @@ priv fn draw_sound_list(mut v: ui.View<Msg>, m: Model, chain: bool, first: u64) 
     let end = std.num.min(first + LIST_ROWS, sounds.len())
     let rows = std.u64.saturating_sub(end, first) + 2 + (if plain { 1 } else { 0 }) + (if first > 0 { 1 } else { 0 }) + (if end < sounds.len() { 1 } else { 0 })
     let x = if chain { 8.0 } else { m.w - LIST_W - 14.0 }
-    let y = m.h - STATUS_H - m.dock_h() + TABS_H + TITLE_H
+    let y = m.h - m.status_h() - m.dock_h() + TABS_H + TITLE_H
     panel(mut v, m, x, y, LIST_W, rows.to_f64() * ITEM_H) { mut v =>
         if first > 0 { item(mut v, "earlier", "Earlier sounds", LIST_W, false, Msg.Open { menu: .MySounds { view: .List { chain, first: std.u64.saturating_sub(first, LIST_ROWS) } } }) }
         for i in first..end { v.col_ix(i, ui.Box {}) { mut v =>
