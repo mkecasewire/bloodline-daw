@@ -1,15 +1,126 @@
-/// The time signatures of a song: which beats begin a bar, and where the lines of a grid lie.
+/// The time signatures of a song: which beats begin a bar, and where the lines of a grid lie. A beat is always a quarter
+/// note, so a signature changes only how long bars are and what is counted in them.
 namespace session
 
-/// Quarter notes in a bar, from a bar on. Bars count from 0. Kept by bar, so that it stays on a bar line when an earlier
-/// signature is edited.
-@derive(Copy, Eq, Show, std.Json)
+/// `beats` notes in a bar, from a bar on, each a whole note divided by `value`: 7 and 8 for 7/8. Bars count from 0. Kept by
+/// bar, so that it stays on a bar line when an earlier signature is edited.
+@derive(Copy, Eq, Show)
 pub struct Signature {
     pub bar: u32
     pub beats: u32
+    /// 2, 4, 8 or 16.
+    pub value: u32 = 4
+    /// Which notes of the bar the metronome accents: 1 for the first, 2 for the second, 4 for the third and so on, added up.
+    /// 0 for the usual ones.
+    pub accents: u32 = 0
 }
 
-/// All time signatures of a song, the first of them in bar 0. In a file it is just a number while there is only one.
+// In a file, only what is not usual.
+@derive(std.Json)
+priv struct SavedSignature {
+    bar: u32
+    beats: u32
+    @std.Json(omit_empty)
+    value: Option<u32> = .None
+    @std.Json(omit_empty)
+    accents: Option<u32> = .None
+}
+
+/// Beats in a bar.
+pub fn Signature.long(s: Signature) -> f64 { s.beats.to_f64() * s.note() }
+
+/// Beats in one of the notes that it counts.
+pub fn Signature.note(s: Signature) -> f64 { 4.0 / s.value.to_f64() }
+
+/// Such as 6/8.
+pub fn Signature.text(s: Signature) -> str { "${s.beats}/${s.value}" }
+
+/// Like `text`, but with the groups, such as 3+2+2/8, if they are not the usual ones.
+pub fn Signature.full_text(s: Signature) -> str {
+    if s.accents == 0 { s.text() } else { "${s.groups()}/${s.value}" }
+}
+
+/// The accents as the lengths of groups, such as 2+2+3.
+pub fn Signature.groups(s: Signature) -> str {
+    let strong = s.strong()
+    let groups: Vec<str> = []
+    let long: u32 = 0
+    for i in 0..s.beats {
+        if i > 0 && strong >> i & 1 == 1 { groups.push("$long"); long = 0 }
+        long += 1
+    }
+    groups.push("$long")
+    std.text.join(groups, "+")
+}
+
+/// Every note of the bar, in the form of `accents`.
+pub fn Signature.all(s: Signature) -> u32 { (1u32 << s.beats) - 1 }
+
+/// Whether both count the same bars in the same way, wherever they begin.
+pub fn Signature.same(a: Signature, b: Signature) -> bool { a.beats == b.beats && a.value == b.value && a.accents == b.accents }
+
+/// The notes that the metronome accents, as in `accents`. Of eighths and sixteenths, these are the first of every three if
+/// they divide the bar, and otherwise of every two, with one more in the last group if need be.
+pub fn Signature.strong(s: Signature) -> u32 {
+    if s.accents != 0 { return s.accents }
+    let each = if s.value < 8 { 1u32 } else { s.group() }
+    let out: u32 = 0
+    for i in 0..s.beats { if i % each == 0 && (i == 0 || i + each <= s.beats) { out |= 1u32 << i } }
+    out
+}
+
+priv fn Signature.group(s: Signature) -> u32 { if s.beats % 3 == 0 { 3 } else { 2 } }
+
+/// Reads 7/8, or 2+2+3/8 with the accents on the first note of each group. Quarter notes if there is nothing after the number.
+pub fn Signature.parse(text: str) -> Option<Signature> {
+    let parts = std.text.split(text.trim(), "/")
+    let value = if parts.len() == 1 { 4u32 } else if parts.len() == 2 { small(parts[1]) ?? return .None } else { return .None }
+    let groups = std.text.split(parts[0], "+")
+    let out = Signature { bar: 0, beats: 0, value }
+    for g in groups {
+        let n = small(g) ?? return .None
+        if n == 0 || out.beats + n > MAX_BEATS_PER_BAR { return .None }
+        if groups.len() > 1 { out.accents |= 1u32 << out.beats }
+        out.beats += n
+    }
+    if out.accents == (Signature { accents: 0, ..out }).strong() { out.accents = 0 }
+    if out.is_valid() { .Some(out) } else { .None }
+}
+
+priv fn small(text: str) -> Option<u32> {
+    let n = try { std.num.parse_f64(text.trim())? } catch { std.Malformed => return .None }
+    if n >= 0.0 && n <= 16.0 && std.f64.floor(n) == n { .Some(n.to_u32()) } else { .None }
+}
+
+/// The signature with bars of so many beats, in the longest notes from quarters on that fit. `.None` if there is none.
+pub fn Signature.of_length(beats: f64) -> Option<Signature> {
+    for value in [4u32, 8, 16, 2] {
+        let n = beats * value.to_f64() / 4.0
+        if n >= 1.0 && n <= MAX_BEATS_PER_BAR.to_f64() && std.f64.floor(n) == n { return .Some(Signature { bar: 0, beats: n.to_u32(), value }) }
+    }
+    .None
+}
+
+/// The signature with this many of these notes. One that Bloodline does not have becomes one with bars as long, such as 8/4 for
+/// 2/1. `.None` if there is none.
+pub fn Signature.new(count: u32, value: u32) -> Option<Signature> {
+    let sign = Signature { bar: 0, beats: count, value }
+    if value == 0 { .None } else if sign.is_valid() { .Some(sign) } else { Signature.of_length(count.to_f64() * 4.0 / value.to_f64()) }
+}
+
+fn Signature.is_valid(s: Signature) -> bool {
+    s.beats >= 1 && s.beats <= MAX_BEATS_PER_BAR && s.value is 2 | 4 | 8 | 16 && (s.accents == 0 || s.accents & 1 == 1 && s.accents >> s.beats == 0)
+}
+
+/// The signature as one word of a plan: just the number of quarter notes if there is nothing else to say, otherwise that plus
+/// 256 times the note value plus 8192 times the accents.
+fn Signature.word(s: Signature) -> f64 {
+    if s.value == 4 && s.accents == 0 { return s.beats.to_f64() }
+    (s.beats + 256 * s.value + 8192 * s.strong()).to_f64()
+}
+
+/// All time signatures of a song, the first of them in bar 0. In a file it is just a number while there is only one, of
+/// quarter notes with the usual accents.
 @derive(Eq)
 pub struct Meter {
     priv list: Vec<Signature>
@@ -19,18 +130,24 @@ pub struct Meter {
 
 impl std.Json for Meter {
     fn to_json(x: Meter, mut out: [u8], mut at: u64) {
-        if x.list.len() == 1 { std.Json.to_json(x.list[0].beats, mut out, mut at) } else { std.Json.to_json(x.list, mut out, mut at) }
+        let first = x.list[0]
+        if x.list.len() == 1 && first.value == 4 && first.accents == 0 { std.Json.to_json(first.beats, mut out, mut at); return }
+        let saved = [SavedSignature {
+            bar: s.bar, beats: s.beats, value: if s.value == 4 { .None } else { .Some(s.value) }, accents: if s.accents == 0 { .None } else { .Some(s.accents) }
+        } for s in x.list]
+        std.Json.to_json(saved, mut out, mut at)
     }
     fn absent() -> Meter fails { std.json.Bad } { Meter.steady(std.Json.absent<u32>()?) }
     fn from_json(bytes: [u8], mut at: u64) -> Meter fails { std.json.Bad } { Meter.from_json_at(bytes, mut at, 0)? }
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Meter fails { std.json.Bad } {
-        if is_list(bytes, at) { Meter.of(std.Json.from_json_at<Vec<Signature>>(bytes, mut at, depth)?) } else {
-            Meter.steady(std.Json.from_json_at<u32>(bytes, mut at, depth)?)
-        }
+        if is_list(bytes, at) {
+            let saved = std.Json.from_json_at<Vec<SavedSignature>>(bytes, mut at, depth)?
+            Meter.of([Signature { bar: s.bar, beats: s.beats, value: s.value ?? 4, accents: s.accents ?? 0 } for s in saved])
+        } else { Meter.steady(std.Json.from_json_at<u32>(bytes, mut at, depth)?) }
     }
 }
 
-/// One time signature all through.
+/// One time signature of quarter notes all through.
 pub fn Meter.steady(beats: u32) -> Meter { Meter { list: [Signature { bar: 0, beats }], starts: [0.0] } }
 
 // `list` may come from a file; `is_valid` tells whether the result can be used.
@@ -38,7 +155,7 @@ fn Meter.of(move list: Vec<Signature>) -> Meter {
     let starts: Vec<f64> = Vec.with_capacity(list.len())
     let now: f64 = 0.0
     for i in 0..list.len() {
-        if i > 0 { now += (list[i].bar.to_f64() - list[i - 1].bar.to_f64()) * list[i - 1].beats.to_f64() }
+        if i > 0 { now += (list[i].bar.to_f64() - list[i - 1].bar.to_f64()) * list[i - 1].long() }
         starts.push(now)
     }
     Meter { list, starts }
@@ -48,7 +165,7 @@ fn Meter.is_valid(m: Meter) -> bool {
     if m.list.is_empty() || m.list.len() > MAX_CHANGES || m.list[0].bar != 0 { return false }
     for i in 0..m.list.len() {
         let x = m.list[i]
-        if x.beats < 1 || x.beats > MAX_BEATS_PER_BAR || x.bar.to_f64() > MAX_BEATS { return false }
+        if !x.is_valid() || x.bar.to_f64() > MAX_BEATS { return false }
         if i > 0 && x.bar <= m.list[i - 1].bar { return false }
     }
     true
@@ -57,14 +174,17 @@ fn Meter.is_valid(m: Meter) -> bool {
 /// Every signature in order, the first in bar 0.
 pub fn Meter.signatures(m: Meter) -> [Signature] { m.list.view_of() }
 
+/// Whether every signature counts quarter notes, so that all bars begin on whole beats.
+pub fn Meter.in_quarters(m: Meter) -> bool { m.list.view_of().all({ x => x.value == 4 }) }
+
 /// Whether the song keeps its first signature.
 pub fn Meter.is_steady(m: Meter) -> bool { m.list.len() == 1 }
 
 // A beat that is a rounding error short of a signature counts as on it.
 fn Meter.index(m: Meter, beat: f64) -> u64 { reached(m.list.len(), beat + 0.0000025) { i => m.starts[i] } - 1 }
 
-/// Beats in the bar at a beat.
-pub fn Meter.at(m: Meter, beat: f64) -> u32 { m.list[m.index(beat)].beats }
+/// Beats in the bar at a beat, with a half or a quarter in bars such as 7/8 or 5/16.
+pub fn Meter.at(m: Meter, beat: f64) -> f64 { m.change(beat).long() }
 
 /// The signature in force at a beat.
 pub fn Meter.change(m: Meter, beat: f64) -> Signature { m.list[m.index(beat)] }
@@ -72,27 +192,45 @@ pub fn Meter.change(m: Meter, beat: f64) -> Signature { m.list[m.index(beat)] }
 /// How many bars come before a beat, with the part of the last one.
 pub fn Meter.bars(m: Meter, beat: f64) -> f64 {
     let i = m.index(beat)
-    m.list[i].bar.to_f64() + (beat - m.starts[i]) / m.list[i].beats.to_f64()
+    m.list[i].bar.to_f64() + (beat - m.starts[i]) / m.list[i].long()
 }
 
 /// The beat a bar begins on. Bars count from 0 and may have a part.
 pub fn Meter.beat_of(m: Meter, bar: f64) -> f64 {
     let i = reached(m.list.len(), bar) { i => m.list[i].bar.to_f64() } - 1
-    m.starts[i] + (bar - m.list[i].bar.to_f64()) * m.list[i].beats.to_f64()
+    m.starts[i] + (bar - m.list[i].bar.to_f64()) * m.list[i].long()
 }
 
-/// The lines between two beats. `steps` gives for a number of beats in a bar the distance between lines and that between
-/// strong ones, which every signature counts from its own first bar. Each comes with whether it is a strong one.
-pub fn Meter.lines(m: Meter, from: f64, to: f64, steps: |u32| -> (f64, f64)) -> Vec<(f64, bool)> {
+// Whether lines so far apart have to begin again with every bar, or they would drift away from the bars. Bars of quarter
+// notes keep the lines they always had.
+priv fn Signature.renews(s: Signature, step: f64) -> bool { s.value != 4 && step < s.long() && std.f64.rem_euclid(s.long(), step) != 0.0 }
+
+/// The lines between two beats. `steps` gives for a signature the distance between lines and that between strong ones, which
+/// every signature counts from its own first bar. Each comes with whether it is a strong one.
+pub fn Meter.lines(m: Meter, from: f64, to: f64, steps: |Signature| -> (f64, f64)) -> Vec<(f64, bool)> {
     let out: Vec<(f64, bool)> = []
     for i in m.index(from)..m.list.len() {
         let start = m.starts[i]
         if start > to { break }
         let end = if i + 1 < m.list.len() { m.starts[i + 1] } else { std.f64.INFINITY }
-        let (step, strong) = steps(m.list[i].beats)
+        let (step, strong) = steps(m.list[i])
         if !(step > 0.0) { continue }
-        let n = std.f64.max(0.0, std.f64.floor((from - start) / step))
-        // So far out that numbers have no room for single steps, counting on would never end.
+        let bar = m.list[i].long()
+        let each = m.list[i].renews(step) || m.list[i].renews(strong)
+        let n = std.f64.max(0.0, std.f64.floor((from - start) / if each { bar } else { step }))
+        if each {
+            // So far out that numbers have no room for single steps, counting on would never end.
+            while start + n * bar <= to && start + n * bar < end - TOUCH && start + n * bar + step > start + n * bar {
+                let k = 0.0f64
+                while k * step < bar - TOUCH {
+                    let beat = start + n * bar + k * step
+                    if beat >= from - step && beat <= to { out.push((beat, std.f64.rem_euclid(if strong < bar { k * step } else { n * bar + k * step }, strong) == 0.0)) }
+                    k += 1.0
+                }
+                n += 1.0
+            }
+            continue
+        }
         while start + n * step <= to && start + n * step < end - TOUCH && start + (n + 1.0) * step > start + n * step {
             out.push((start + n * step, std.f64.rem_euclid(n * step, strong) == 0.0))
             n += 1.0
@@ -112,9 +250,9 @@ pub struct Lines {
 }
 
 /// Beats between the lines at a beat; 0 when the grid is off.
-pub fn Lines.step(l: Lines, beat: f64) -> f64 { l.step_in(l.meter.at(beat)) }
+pub fn Lines.step(l: Lines, beat: f64) -> f64 { l.step_in(l.meter.change(beat)) }
 
-priv fn Lines.step_in(l: Lines, beats: u32) -> f64 { if l.every > 0.0 { l.every } else { l.grid.step(beats, l.px_per_beat) } }
+priv fn Lines.step_in(l: Lines, sign: Signature) -> f64 { if l.every > 0.0 { l.every } else { l.grid.step(sign, l.px_per_beat) } }
 
 /// The nearest line to a beat, never below 0; the beat itself when the grid is off.
 pub fn Lines.near(l: Lines, beat: f64) -> f64 {
@@ -135,11 +273,15 @@ pub fn Lines.after(l: Lines, beat: f64) -> f64 {
     if step > 0.0 { std.f64.min(end, start + std.f64.ceil((beat - start) / step - 0.000001) * step) } else { beat }
 }
 
-// Where the signature at a beat begins and ends, and its step.
+// Where the signature at a beat begins and ends, or the bar if lines begin again with each, and the step.
 priv fn Lines.part(l: Lines, beat: f64) -> (f64, f64, f64) {
     let i = l.meter.index(beat)
     let end = if i + 1 < l.meter.list.len() { l.meter.starts[i + 1] } else { std.f64.INFINITY }
-    (l.meter.starts[i], end, l.step_in(l.meter.list[i].beats))
+    let (start, sign) = (l.meter.starts[i], l.meter.list[i])
+    let step = l.step_in(sign)
+    if step <= 0.0 || !sign.renews(step) { return (start, end, step) }
+    let from = start + std.f64.max(0.0, std.f64.floor((beat - start) / sign.long() + 0.000001)) * sign.long()
+    (from, std.f64.min(end, from + sign.long()), step)
 }
 
 // The next signature begins with a line, which may cut the last step short.
@@ -166,22 +308,27 @@ fn Meter.rippled(m: Meter, edit: Ripple, from: f64, to: f64) -> Meter {
             if m.starts[i] >= b - TOUCH { break }
             let last = out[out.len() - 1]
             let at = std.f64.max(a, m.starts[i]) + by
-            let bars = std.f64.round((at - start) / last.beats.to_f64())
-            if bars <= 0.0 { out[out.len() - 1].beats = m.list[i].beats; continue }
-            if last.beats == m.list[i].beats || last.bar.to_f64() + bars > MAX_BEATS { continue }
-            start += bars * last.beats.to_f64()
-            out.push(Signature { bar: last.bar + bars.to_u32(), beats: m.list[i].beats })
+            let bars = std.f64.round((at - start) / last.long())
+            if bars <= 0.0 { out[out.len() - 1] = Signature { bar: last.bar, ..m.list[i] }; continue }
+            if last.same(m.list[i]) || last.bar.to_f64() + bars > MAX_BEATS { continue }
+            start += bars * last.long()
+            out.push(Signature { bar: last.bar + bars.to_u32(), ..m.list[i] })
         }
     }
     Meter.of(move out)
 }
 
-/// Changes the time signature from a bar on, until the next change. Bars count from 0; `beats` is clamped to 1 to 16. Later
-/// changes keep their bar, and everything else its beat. False beyond `MAX_CHANGES`, for a bar the song cannot have, and
-/// while there are cells in the clip launcher, unless it is the only signature.
+/// Changes the time signature from a bar on, until the next change, to quarter notes. Bars count from 0; `beats` is clamped to
+/// 1 to 16. As `put_signature` otherwise.
 pub fn Session.set_signature(mut s: Session, bar: u32, beats: u32) -> bool {
-    let list = [x for x in s.p.beats_per_bar.list if x.bar != bar]
-    list.push(Signature { bar, beats: std.num.clamp(beats, 1, MAX_BEATS_PER_BAR) })
+    s.put_signature(Signature { bar, beats: std.num.clamp(beats, 1, MAX_BEATS_PER_BAR) })
+}
+
+/// Changes the time signature from its bar on, until the next change. Later changes keep their bar, and everything else its
+/// beat. False beyond `MAX_CHANGES`, for a bar the song cannot have, and for a signature that there is not.
+pub fn Session.put_signature(mut s: Session, sign: Signature) -> bool {
+    let list = [x for x in s.p.beats_per_bar.list if x.bar != sign.bar]
+    list.push(sign)
     list.sort_by { a, b => a.bar.cmp(b.bar) }
     let meter = Meter.of(move list)
     if !meter.is_valid() { return false }

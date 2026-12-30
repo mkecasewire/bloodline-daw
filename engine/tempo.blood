@@ -18,9 +18,21 @@ priv struct Pace {
     rise: f64 = 0.0
 }
 
-/// Bars of `beats` from this beat on.
+/// Bars of `beats` quarter notes from this beat on. The metronome clicks every `note` of them, louder where `strong` has a bit,
+/// the lowest for the first click of a bar.
 @derive(Copy, Eq)
-priv struct Bars { beat: u64, beats: u64 }
+priv struct Bars { beat: f64, beats: f64 = 4.0, note: f64 = 1.0, strong: u64 = std.u64.MAX }
+
+/// Reads a signature: a number of quarter notes, or a number of notes, 256 times their value and 8192 times the accents.
+priv fn read_bars(beat: f64, word: f64) -> Option<Bars> {
+    let n = whole(word, 536870911) ?? return .None
+    let (count, value) = (n % 256, n / 256 % 32)
+    if count == 0 || count > 64 { return .None }
+    if n < 256 { return .Some(Bars { beat, beats: count.to_f64() }) }
+    if !(value is 2 | 4 | 8 | 16) || count > 16 { return .None }
+    let note = 4.0 / value.to_f64()
+    .Some(Bars { beat, beats: count.to_f64() * note, note, strong: n / 8192 })
+}
 
 priv fn Pace.seconds(p: Pace, beat: f64) -> f64 {
     let x = beat - p.beat
@@ -51,11 +63,11 @@ priv fn beat_at(paces: Vec<Pace>, frame: f64, rate: f64) -> (f64, f64) {
     (beat, p.bpm + p.rise * (beat - p.beat))
 }
 
-/// The tempo and the beats of the bar at a second of the song, for a count-in.
-priv fn pulse(p: Plan, second: f64) -> (f64, u64) {
+/// The tempo and the bars at a second of the song, for a count-in.
+priv fn pulse(p: Plan, second: f64) -> (f64, Bars) {
     let (beat, bpm) = beat_at(p.paces, second, 1.0)
     // A marker on a bar line may come out just before it.
-    (bpm, p.bars[bar_at(p.bars, (beat + 1.0e-6).to_u64())].beats)
+    (bpm, Bars { beat: 0.0, ..p.bars[bar_at(p.bars, beat + 1.0e-6)] })
 }
 
 /// The piece in force at a beat of the song.
@@ -81,9 +93,9 @@ priv fn song_beat_frame(paces: Vec<Pace>, b: f64, rate: f64) -> u64 {
 }
 
 /// The signature in force at a beat.
-priv fn bar_at(bars: Vec<Bars>, beat: u64) -> u64 {
+priv fn bar_at(bars: [Bars], beat: f64) -> u64 {
     let low: u64 = 1
-    let high = bars.len()
+    let high = bars.len
     while low < high {
         let mid = (low + high) / 2
         if bars[mid].beat <= beat { low = mid + 1 } else { high = mid }
@@ -91,17 +103,41 @@ priv fn bar_at(bars: Vec<Bars>, beat: u64) -> u64 {
     low - 1
 }
 
-/// Whether a bar starts on a beat.
-priv fn is_first(bars: Vec<Bars>, beat: u64) -> bool {
-    let b = bars[bar_at(bars, beat)]
-    (beat - b.beat) % b.beats == 0
+/// A click: which of the bars it is in, and how many come before it there, with `parts` to a note.
+@derive(Copy)
+struct ClickPlace { bars: u64, n: u64 }
+
+/// The last click that is not after a beat, or almost.
+priv fn click_before(bars: [Bars], beat: f64, parts: u64) -> ClickPlace {
+    let i = bar_at(bars, beat)
+    ClickPlace { bars: i, n: (std.f64.max(0.0, beat - bars[i].beat) * parts.to_f64() / bars[i].note).to_u64() }
+}
+
+/// The beat of a click.
+fn ClickPlace.beat(c: ClickPlace, bars: [Bars], parts: u64) -> f64 {
+    let b = bars[c.bars]
+    (b.beat * parts.to_f64() + c.n.to_f64() * b.note) / parts.to_f64()
+}
+
+/// The click after this one. The next signature begins with one.
+fn ClickPlace.next(c: ClickPlace, bars: [Bars], parts: u64) -> ClickPlace {
+    let next = ClickPlace { bars: c.bars, n: c.n + 1 }
+    if c.bars + 1 < bars.len && next.beat(bars, parts) >= bars[c.bars + 1].beat { ClickPlace { bars: c.bars + 1, n: 0 } } else { next }
+}
+
+/// Whether a click begins a bar, and whether it is a soft one: between the notes, or on one without an accent.
+fn ClickPlace.kind(c: ClickPlace, bars: [Bars], parts: u64) -> (bool, bool) {
+    let b = bars[c.bars]
+    let place = c.n / parts % (b.beats / b.note).to_u64()
+    let between = c.n % parts != 0
+    (place == 0 && !between, between || (b.strong >> place) & 1 == 0)
 }
 
 /// Reads what follows the last cell of a whole plan: the changes after the first tempo and signature, or
 /// nothing. Otherwise says which error code refuses it.
-priv fn read_changes(words: [f64], bpm: f64, beats: u64) -> Result<(Vec<Pace>, Vec<Bars>), u32> {
+priv fn read_changes(words: [f64], bpm: f64, signature: Bars) -> Result<(Vec<Pace>, Vec<Bars>), u32> {
     let paces: Vec<Pace> = [Pace { beat: 0.0, second: 0.0, bpm }]
-    let bars: Vec<Bars> = [Bars { beat: 0, beats }]
+    let bars: Vec<Bars> = [signature]
     if words.is_empty() { return .Ok((paces, bars)) }
     if words.len() < 2 { return .Err(PLAN_LENGTH) }
     let .Some(tempos) = whole(words[0], MAX_CHANGES) else { return .Err(PLAN_LENGTH) }
@@ -119,10 +155,9 @@ priv fn read_changes(words: [f64], bpm: f64, beats: u64) -> Result<(Vec<Pace>, V
     }
     for i in 0..signatures {
         let row = words[2 + tempos * TEMPO_WORDS + i * BAR_WORDS..]
-        let .Some(beat) = whole(row[0], MAX_BEATS.to_u64()) else { return .Err(PLAN_HEADER) }
-        let .Some(count) = whole(row[1], 64) else { return .Err(PLAN_HEADER) }
-        if beat <= bars[i].beat || count == 0 { return .Err(PLAN_HEADER) }
-        bars.push(Bars { beat, beats: count })
+        // No bar is shorter than a sixteenth.
+        if !in_range(row[0], bars[i].beat + 0.25, MAX_BEATS) { return .Err(PLAN_HEADER) }
+        bars.push(read_bars(row[0], row[1]) ?? return .Err(PLAN_HEADER))
     }
     .Ok((paces, bars))
 }

@@ -291,8 +291,8 @@ priv fn put_on_bar(mut m: Model, clip: u32, seconds: f64) -> bool {
 }
 
 // What "Use this tempo" can change.
-priv fn tempo_state(m: Model, clip: u32) -> (f64, u32, f64, f64) {
-    let .Some(c) = m.song.clip(clip) else { return (0.0, 0, 0.0, 0.0) }
+priv fn tempo_state(m: Model, clip: u32) -> (f64, f64, f64, f64) {
+    let .Some(c) = m.song.clip(clip) else { return (0.0, 0.0, 0.0, 0.0) }
     (m.bpm().change(c.start).bpm, m.bars().at(c.start), c.start, c.tempo)
 }
 
@@ -307,7 +307,7 @@ priv fn use_beat_tempo(mut m: Model, b: beats.Beats, bar: u32) {
     m.song.begin()
     let here = tempo_there(m)
     let done = here.bpm == bpm || m.song.set_tempo(here.beat, bpm, here.ramp)
-    if done && bar != 0 && bar != was.1 { done = m.song.set_signature(m.bars().change(was.2).bar, bar) }
+    if done && bar != 0 && bar.to_f64() != was.1 { done = m.song.set_signature(m.bars().change(was.2).bar, bar) }
     // The clip plays as it was recorded, or its beats would not have this tempo.
     if done && was.3 > 0.0 { done = m.song.set_clip_tempo(clip, 0.0) }
     if done && put_on_bar(mut m, clip, b.times[first_bar(b)]) && m.bpm().change(here.beat).bpm == bpm {
@@ -423,7 +423,7 @@ pub fn app_beats_hints(handle: u64, mut out: [f64]) -> u32 {
 
 priv fn beat_hints(m: Model) -> Vec<f64> {
     let bar = m.bars().at(if m.song.clip(m.tool.clip) is .Some(c) { c.start } else { 0.0 })
-    let words: Vec<f64> = [if bar is 3 | 4 | 6 { bar.to_f64() } else { 0.0 }, 0.0]
+    let words: Vec<f64> = [if bar == 3.0 || bar == 4.0 || bar == 6.0 { bar } else { 0.0 }, 0.0]
     if m.beating.found is .Some(d) && m.beating.adapting is .Some(time) {
         let hints = d.hints(d.nearest(time) ?? 0)
         words[1] = hints.step

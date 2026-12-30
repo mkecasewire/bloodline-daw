@@ -65,7 +65,7 @@ test "a song with cells takes changes, and a refused one says why" {
     on(mut r.m, .Time { msg: .Tempo }, ui.Cmds.new())
     enter(mut r, "90")
     assert tempos(r) == "0:120 8:90"
-    on(mut r.m, .Time { msg: .Signature { beats: 3 } }, ui.Cmds.new())
+    on(mut r.m, .Time { msg: .Signature { sign: session.Signature { bar: 0, beats: 3 } } }, ui.Cmds.new())
     assert signatures(r) == "0:4 2:3" && r.m.notice.is_empty()
     while r.m.song.can_undo() && !r.m.bpm().is_steady() { let _ = r.m.song.undo() }
     assert r.m.song.delete_row(row) && r.m.song.set_clip_tempo(c.id, 120.0)

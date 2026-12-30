@@ -42,7 +42,7 @@ priv fn says(s: Set, text: str) -> bool {
 
 test "the song and its tracks" {
     let s = set_of(audio_track("", ""))
-    assert s.bpm == 120.0 && s.beats_per_bar == 4 && s.master_gain == 0.5
+    assert s.bpm == 120.0 && s.numerator == 4 && s.denominator == 4 && s.master_gain == 0.5
     assert s.loop_on && s.loop_start == 16.0 && s.loop_end == 48.0
     assert s.tracks.len() == 1 && s.tracks[0].name == "Drums" && s.tracks[0].colour == 17
     assert s.tracks[0].gain == 0.25 && s.tracks[0].pan == -0.5 && s.tracks[0].mute && !s.tracks[0].solo
@@ -259,13 +259,13 @@ test "damaged numbers never stop the program" {
 }
 
 test "the changes of tempo and signature" {
-    // From 100 to 50 at beat 8, then up to 100 at beat 16. 4/4 is 201, 3/4 is 200, 7/8 is 303 and 6/8 is 302.
+    // From 100 to 50 at beat 8, then up to 100 at beat 16. 4/4 is 201, 3/4 is 200, 7/8 is 303, 17/8 is 313 and 6/8 is 302.
     let tempo = envelope("AutomationEnvelope", "8", "<FloatEvent Time=\"-63072000\" Value=\"100\" /><FloatEvent Time=\"8\" Value=\"100\" /><FloatEvent Time=\"8\" Value=\"50\" /><FloatEvent Time=\"16\" Value=\"100\" />")
-    let bars = envelope("AutomationEnvelope", "6", "<EnumEvent Time=\"-63072000\" Value=\"201\" /><EnumEvent Time=\"8\" Value=\"200\" /><EnumEvent Time=\"11\" Value=\"303\" /><EnumEvent Time=\"14\" Value=\"302\" /><EnumEvent Time=\"17\" Value=\"201\" />")
+    let bars = envelope("AutomationEnvelope", "6", "<EnumEvent Time=\"-63072000\" Value=\"201\" /><EnumEvent Time=\"8\" Value=\"200\" /><EnumEvent Time=\"11\" Value=\"303\" /><EnumEvent Time=\"14.5\" Value=\"313\" /><EnumEvent Time=\"14.5\" Value=\"302\" /><EnumEvent Time=\"17\" Value=\"201\" />")
     let xml = live("", "<AutomationEnvelopes><Envelopes>$tempo$bars</Envelopes></AutomationEnvelopes>", "").replace("</TimeSignature>", "<AutomationTarget Id=\"6\" /></TimeSignature>")
     let s = read(std.bytes.of_str(xml))?
     // The number in the box of Live, 120, is not what is heard.
     assert s.bpm == 100.0 && [(p.time, p.value) for p in s.tempos] == [(0.0, 100.0), (8.0, 100.0), (8.0, 50.0), (16.0, 100.0)]
-    assert s.beats_per_bar == 4 && s.signatures == [(8.0, 3u32), (17.0, 4u32)]
-    assert s.changed.len() == 1 && says(s, "7/8")
+    assert s.numerator == 4 && s.denominator == 4 && s.signatures == [(8.0, (3u32, 4u32)), (11.0, (7u32, 8u32)), (14.5, (6u32, 8u32)), (17.0, (4u32, 4u32))]
+    assert s.changed.len() == 1 && says(s, "17/8")
 }

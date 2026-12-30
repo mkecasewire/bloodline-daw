@@ -186,6 +186,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .Delay { .. } && other is .Routes { .. } | .Edit { what: .Delay { .. } }
                 || m.menu is .CellDetails && other is .Nudge { .. } | .Follow { .. } | .Edit { what: .Clip { .. } | .ClipName { .. } } | .ResetKnob { .. } | .Launcher { .. }
                 || m.menu is .Following && other is .Launcher { .. } | .Edit { what: .RowTempo { .. } }
+                || m.menu is .Signature | .Time { .. } && other is .Edit { what: .Signature { .. } }
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
                  || other is .ScrollReport { .. }
                 || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
@@ -291,7 +292,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .SetGrid { grid } => { m.grid = grid; m.snap_seconds = false }
         .SetRuler { mode } => m.ruler = mode
         .SetSnapSeconds => if m.ruler.shows_seconds() { m.snap_seconds = true }
-        .SetBeats { n } => m.change_signature(n)
+        .SetSignature { sign } => m.change_signature(sign)
         .Undo => if !m.undo_cell_take() { m.settle_moves(); let said = m.step_text("Undone", true); if m.song.undo() { m.say(said) } }
         .Redo => { let said = m.step_text("Redone", false); if m.song.redo() { m.say(said) } }
         .Split => split(mut m)
@@ -739,6 +740,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Row { id } => if m.song.project().rows.find_index({ r => r.id == id }) is .Some(i) { m.song.project().rows[i].name.clone() } else { return }
         .RowTempo { id } => if m.song.project().rows.find_index({ r => r.id == id }) is .Some(i) { let bpm = m.song.project().rows[i].tempo; if bpm == 0.0 { std.text.fmt_f64_fixed(m.bpm().start(), 2) } else { std.text.fmt_f64_fixed(bpm, 2) } } else { return }
         .Tempo => std.text.fmt_f64_fixed(m.tempo_here().bpm, 2)
+        .Signature { .. } => m.bars().change(m.marker).full_text()
         .Position => if m.ruler is .Time { clock_text(m.position(), 1) } else { session.position_text(m.marker, m.bars()) }
         .ClipName { id } => if m.song.clip(id) is .Some(c) { c.name.clone() } else if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { x.name.clone() } else { return }
         .Track { id } => if m.song.track(id) is .Some(t) { t.name.clone() } else { return }
@@ -800,6 +802,7 @@ pub fn Model.finish_edit(mut m: Model) {
             } }
             let _ = m.change_bpm(bpm)
         }
+        .Signature { new_bar } => m.type_signature(text, new_bar)
         .Position => {
             if parse_jump(text, m.bpm(), m.bars()) is .Some(beat) {
                 m.jump_to(beat)

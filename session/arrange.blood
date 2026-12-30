@@ -6,7 +6,7 @@ namespace session
 pub struct Arrangement {
     pub name: str = ""
     pub bpm: f64 = DEFAULT_BPM
-    pub beats_per_bar: u32 = 4
+    pub signature: Signature = Signature { bar: 0, beats: 4 }
     /// Every tempo and every time signature, the first on beat 0, if one of them changes. They take the place of the two above.
     pub tempos: Vec<TempoPoint> = []
     pub signatures: Vec<Signature> = []
@@ -48,7 +48,7 @@ pub fn Session.arrange(mut s: Session, move song: Arrangement) -> bool {
     let a = move song
     if s.take.is_some() || a.tracks.len() > MAX_TRACKS || a.clips.len() + a.note_clips.len() > MAX_CLIPS || a.rows.len() > MAX_ROWS { return false }
     let tempo = if a.tempos.is_empty() { Tempo.steady(finite(a.bpm, MIN_BPM, MAX_BPM)) } else { Tempo.new(a.tempos.clone()) ?? return false }
-    let meter = if a.signatures.is_empty() { Meter.steady(std.num.clamp(a.beats_per_bar, 1, MAX_BEATS_PER_BAR)) } else { Meter.of(a.signatures.clone()) }
+    let meter = if a.signatures.is_empty() { Meter.of([a.signature]) } else { Meter.of(a.signatures.clone()) }
     if !meter.is_valid() { return false }
     let before = s.p.clone()
     // First of all, since every step below copies devices. The settings are checked while they are there.

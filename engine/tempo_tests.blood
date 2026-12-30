@@ -53,7 +53,7 @@ test "a count-in keeps the tempo and the bar of the place it leads to" {
     let e = open()
     let rate = e.rate
     assert e.set_plan(changing([1.0])) == PLAN_OK
-    assert e.count_in(4.0, 3) == (3.0 * rate).to_u32()
+    assert e.count_in(4.0, 3.0) == (3.0 * rate).to_u32()
     let (l, _) = render(mut e, (3.0 * rate).to_u64(), 128)
     for beat in 0..3u64 {
         let at = beat * rate.to_u64()

@@ -15,12 +15,14 @@ priv const SEND_OFF: f64 = 0.00032
 /// What a set holds, as far as Bloodline can use it.
 pub struct Set {
     pub bpm: f64 = 120.0
-    pub beats_per_bar: u32 = 4
+    /// The first time signature.
+    pub numerator: u32 = 4
+    pub denominator: u32 = 4
     /// The tempo at each beat where it moves, from beat 0 on, if it changes. Between two of them it goes in a straight line; two on
     /// one beat are a jump.
     pub tempos: Vec<Point> = []
-    /// The beats of the later time signatures, each with its quarter notes in a bar.
-    pub signatures: Vec<(f64, u32)> = []
+    /// The beats of the later time signatures, each with both numbers.
+    pub signatures: Vec<(f64, (u32, u32))> = []
     pub loop_on: bool = false
     pub loop_start: f64 = 0.0
     pub loop_end: f64 = 16.0
@@ -218,17 +220,18 @@ fn Reader.signatures(mut r: Reader, main: u32, setting: u32) {
     let codes = r.jumps(main, setting)
     if codes.is_empty() { codes.push(Point { time: 0.0, value: r.doc.num(setting, "Manual") ?? 201.0 }) }
     let odd: Vec<str> = []
-    let last = r.set.beats_per_bar
+    let last = (r.set.numerator, r.set.denominator)
     for p in codes {
         let (upper, lower) = signature_of(std.f64.clamp(p.value, 0.0, 494.0).to_u64())
-        if upper * 4 % lower != 0 || upper * 4 / lower < 1 || upper * 4 / lower > 16 {
+        // Without a signature of its own, a bar still fits if another one is as long.
+        if (upper > 16 || lower < 2) && (upper * 4 % lower != 0 || upper * 4 / lower > 16) {
             let text = "$upper/$lower"
             if !odd.contains(text) { odd.push(text) }
             continue
         }
-        let beats = (upper * 4 / lower).to_u32()
-        if p.time <= 0.0 { r.set.beats_per_bar = beats } else if beats != last { r.set.signatures.push((p.time, beats)) }
-        last = beats
+        let sign = (upper.to_u32(), lower.to_u32())
+        if p.time <= 0.0 { r.set.numerator = sign.0; r.set.denominator = sign.1 } else if sign != last { r.set.signatures.push((p.time, sign)) }
+        last = sign
     }
     for text in odd { r.change("The time signature $text. Bars are counted in ${if codes.len() == 1 { "4/4 instead" } else { "the one before it, or in 4/4" }}.") }
 }

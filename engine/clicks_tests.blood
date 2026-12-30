@@ -66,7 +66,7 @@ test "without the song only a count-in clicks, and bad choices change nothing" {
     assert e.set_clicks(1.0, WOOD, 2, false)
     for (level, sound, parts) in [(-0.1f64, 0u32, 1u32), (4.1, 0, 1), (std.f64.NAN, 0, 1), (1.0, 3, 1), (1.0, 0, 0), (1.0, 0, 5)] { assert !e.set_clicks(level, sound, parts, true) }
     assert !bl_click(0, 1.0, 0, 1, true)
-    assert e.count_in(0.0, 2) == 8000
+    assert e.count_in(0.0, 2.0) == 8000
     let (l, _) = render(mut e, 20000, 128)
     assert onsets(l) == [0, 2000, 4000, 6000] && silent(l[8000..])
     // It holds at once, while the song plays.

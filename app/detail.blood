@@ -76,7 +76,7 @@ pub fn Model.clip_text(m: Model, c: session.Clip, field: ClipField) -> str {
     match field {
         .Start => session.position_text(c.start, bar)
         .End => session.position_text(end, bar)
-        .Length => session.length_text(end - c.start, bar.at(c.start))
+        .Length => session.length_text(end - c.start, bar.change(c.start))
         .Gain => gain_text(c.gain)
         // In seconds of the song.
         .FadeIn => "${std.text.fmt_f64_fixed(c.fade_in / c.speed(m.bpm()), 2)} s"
@@ -107,7 +107,7 @@ pub fn Model.set_clip_text(mut m: Model, id: u32, field: ClipField, text: str) -
     match field {
         .Start => if session.parse_position(text, bar) is .Some(at) { m.song.move_clips([id], at - start, 0) } else { false }
         .End => if session.parse_position(text, bar) is .Some(at) && at > start { m.song.trim_end(id, at) } else { false }
-        .Length => if session.parse_length(text, bar.at(start)) is .Some(by) && by > 0.0 { m.song.trim_end(id, start + by) } else { false }
+        .Length => if session.parse_length(text, bar.change(start)) is .Some(by) && by > 0.0 { m.song.trim_end(id, start + by) } else { false }
         .Gain => if parse_gain(text) is .Some(gain) { m.song.set_clip_gain(id, gain) } else { false }
         .FadeIn => if parse_number(text, "s") is .Some(s) && s >= 0.0 { m.song.set_fade_in(id, s * speed) } else { false }
         .FadeOut => if parse_number(text, "s") is .Some(s) && s >= 0.0 { m.song.set_fade_out(id, s * speed) } else { false }

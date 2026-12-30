@@ -418,7 +418,7 @@ priv fn draw_sound(mut v: ui.View<Msg>, m: Model, index: u64, part: Option<u64>)
 /// Draws what the player shows of the chosen sound, in the place of a waveform.
 pub fn draw_chosen_builtin(mut v: ui.View<Msg>, m: Model, index: u64) {
     let details = m.builtin_details(index, m.builtin.tonic)
-    let bar = m.bars().at(m.marker).to_f64()
+    let bar = m.bars().at(m.marker)
     let long = if m.sample_file(index).is_some() { details } else if index < sounds.SOUNDS.len() && sounds.SOUNDS[index].timing is .Some(t) { "${short_number(t.beats.to_f64() / bar, 1)} bars, $details" } else { "One-shot" }
     write(mut v, m.sound_title(index), 0.0, -1.0, 160.0, 13.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
     write(mut v, long, 0.0, 12.0, 160.0, 13.0, DIM_TEXT, ui.Font.sized(10.5, 0))

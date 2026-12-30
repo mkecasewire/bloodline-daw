@@ -17,7 +17,7 @@ pub const MIN_BPM: f64 = 20.0
 pub const DEFAULT_BPM: f64 = 120.0
 /// Fastest tempo.
 pub const MAX_BPM: f64 = 400.0
-/// Most beats in a bar.
+/// Most notes in a bar, of those that its signature counts.
 pub const MAX_BEATS_PER_BAR: u32 = 16
 /// Most tracks in a project.
 pub const MAX_TRACKS: u64 = 256
@@ -593,7 +593,7 @@ pub fn Session.follow_bpm(mut s: Session, bpm: f64) -> bool {
     true
 }
 
-/// Sets the beats in a bar that the song begins with, clamped to 1 to 16.
+/// Sets the quarter notes in a bar that the song begins with, clamped to 1 to 16.
 pub fn Session.set_beats_per_bar(mut s: Session, n: u32) -> bool { s.set_signature(0, n) }
 
 /// Sets the loop to the beats between `a` and `b`, in either order. False when shorter than `MIN_LOOP`,
@@ -730,7 +730,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     let need = tuned + changes.len() + 20 + 6 * tracks + 6 * devices.len() + params + slots + 4 * sends + 9 * clips + rows.len() + 4 * placed + 4 * (lanes.len() + lines.len()) + 2 * points + motions.len() + 4 * looped + 13 * cells
     if out.len() < need { return need }
     let head: [f64; 20] = [
-        if tuned > 0 { 3.0 } else { 2.0 }, p.bpm.start(), p.beats_per_bar.at(0.0).to_f64(), flag(p.metronome), flag(p.loop_on),
+        if tuned > 0 { 3.0 } else { 2.0 }, p.bpm.start(), p.beats_per_bar.list[0].word(), flag(p.metronome), flag(p.loop_on),
         beats_to_seconds(p.loop_start, p.bpm), beats_to_seconds(p.loop_end, p.bpm), p.master_gain,
         tracks.to_f64(), devices.len().to_f64(), params.to_f64(), slots.to_f64(), sends.to_f64(), material, if whole { 1.0 + changes.len().to_f64() } else { 0.0 },
         clips.to_f64(), placed.to_f64(), (lanes.len() + lines.len()).to_f64(), points.to_f64(), cells.to_f64(),
@@ -830,7 +830,7 @@ priv fn changes_of(p: Project) -> Vec<f64> {
     let bars = p.beats_per_bar.list[1..]
     let words = [tempos.len.to_f64(), bars.len.to_f64()]
     for x in tempos { for w in [x.beat, x.bpm, flag(x.ramp)] { words.push(w) } }
-    for x in bars { for w in [p.beats_per_bar.beat_of(x.bar.to_f64()), x.beats.to_f64()] { words.push(w) } }
+    for x in bars { for w in [p.beats_per_bar.beat_of(x.bar.to_f64()), x.word()] { words.push(w) } }
     words
 }
 

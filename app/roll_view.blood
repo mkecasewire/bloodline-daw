@@ -286,9 +286,12 @@ priv fn paint_playhead(mut v: ui.View<Msg>, r: Roll, h: f64) {
 priv fn paint_lines(mut v: ui.View<Msg>, r: Roll, h: f64) {
     for (step, ink) in [(ROLL_STEPS[r.step].1, LINE_STEP), (1.0, LINE_BEAT)] {
         if step * r.zoom < 8.0 { continue }
-        lines(r, step) { beat => block(mut v, std.f64.floor(r.x_of(beat)), 0.0, 1.0, h, rgb(ink)) }
+        if r.meter.in_quarters() { lines(r, step) { beat => block(mut v, std.f64.floor(r.x_of(beat)), 0.0, 1.0, h, rgb(ink)) }; continue }
+        for (beat, _) in r.meter.lines(r.left, r.left + r.grid_w() / r.zoom, { n => let each = if ink == LINE_BEAT { n.note() } else { step }; (each, each) }) {
+            block(mut v, std.f64.floor(r.x_of(beat)), 0.0, 1.0, h, rgb(ink))
+        }
     }
-    for (beat, _) in r.meter.lines(r.left, r.left + r.grid_w() / r.zoom, { n => let bar = std.f64.max(n.to_f64(), ruler_steps(n, r.zoom).0); (bar, bar) }) {
+    for (beat, _) in r.meter.lines(r.left, r.left + r.grid_w() / r.zoom, { n => let bar = std.f64.max(n.long(), ruler_steps(n, r.zoom).0); (bar, bar) }) {
         block(mut v, std.f64.floor(r.x_of(beat)), 0.0, 1.0, h, rgb(RULE))
     }
     // What lies outside the clips of the track is not heard. Those beside the edited one are a little darker than it.

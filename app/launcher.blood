@@ -109,7 +109,7 @@ pub fn Model.list_grid(mut m: Model) {
 
 priv fn fill_grid(mut g: Grid, song: session.Session) {
     let p = song.project()
-    let bar = p.beats_per_bar.at(0.0).to_f64()
+    let bar = p.beats_per_bar.at(0.0)
     g.rows = [GridRow { id: r.id, name: r.name.clone(), sign: row_sign(r, bar), follows: follow_text(r.then, bar) } for r in p.rows]
     g.tracks = [GridTrack {
         id: t.id, name: t.name.clone(), colour: t.colour, level: gain_text(t.gain), mute: t.mute, solo: t.solo
@@ -448,7 +448,7 @@ priv fn Model.new_cell_notes(mut m: Model, to: Place) {
     let name = t.name.clone()
     let silent = t.instrument.is_none()
     m.song.begin()
-    let bar = m.bars().at(0.0).to_f64()
+    let bar = m.bars().at(0.0)
     if (silent && m.song.set_instrument(to.track, catalog.SYNTH).is_none()) || m.song.set_cell_notes(to.row, to.track, name, bar, []).is_none() {
         m.song.cancel()
         m.notice = "The project is full."
