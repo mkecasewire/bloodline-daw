@@ -1,0 +1,340 @@
+/// Placed notes and the instruments that play them. An instrument is found by its device's id, so its sound survives
+/// every plan, and one end time per key keeps notes from getting stuck.
+namespace engine
+
+priv const MAX_NOTES: u64 = 200_000
+/// Notes at least this long start late when playback lands inside them. A late drum hit would only be off the beat.
+priv const LATE_S: f64 = 1.0
+priv const NEVER: u64 = std.u64.MAX
+
+/// One note in frames.
+@derive(Copy, Eq)
+priv struct Note {
+    start: u64
+    end: u64
+    /// The latest end of this note and all before it on the track, so a search backwards knows when to give up.
+    reach: u64
+    pitch: u32
+    velocity: f32
+}
+
+/// One instrument, its settings and the keys it holds.
+struct Player {
+    id: u64
+    kind: u32
+    values: Vec<f64>
+    /// The recordings in its slots, and where they are in the engine's pool.
+    samples: Vec<u32>
+    places: Vec<Option<u64>>
+    /// The frame at which each held key is released, 0 for the others.
+    ends: [u64; 128] = [0; 128]
+    /// The first of those ends.
+    soonest: u64 = NEVER
+    /// Must be emptied before it is heard again.
+    stale: bool = false
+    instrument: synth.Instrument
+}
+
+/// One instrument of each kind. Making a sampler takes longer than a block, copying one does not.
+priv fn new_kit(rate: f32) -> Vec<synth.Instrument> {
+    let kit: Vec<synth.Instrument> = []
+    for kind in synth.KINDS { if synth.Instrument.new(kind, rate) is .Some(i) { kit.push(move i) } }
+    kit
+}
+
+/// Reads the notes of every track and where each track's begin, with the total last. `.None` if anything is wrong.
+priv fn read_notes(counts: [f64], words: [f64], tracks: [TrackSpec], rate: f64) -> Option<(Vec<Note>, Vec<u64>)> {
+    let total = words.len() / NOTE_WORDS
+    let all: Vec<Note> = Vec.with_capacity(total)
+    let rows: Vec<u64> = Vec.with_capacity(counts.len() + 1)
+    rows.push(0)
+    for i in 0..counts.len() {
+        let .Some(count) = whole(counts[i], total - all.len()) else { return .None }
+        if count > 0 && tracks[i].kind != 0 { return .None }
+        let latest = 0.0f64
+        let reach = 0u64
+        for _ in 0..count {
+            let w = words[all.len() * NOTE_WORDS..]
+            let .Some(pitch) = whole(w[2], 127) else { return .None }
+            if !in_range(w[0], latest, MAX_SECONDS) || !in_range(w[1], w[0], MAX_SECONDS) { return .None }
+            if !in_range(w[3], 0.0, 1.0) { return .None }
+            latest = w[0]
+            let start = to_frame(w[0], rate)
+            let end = std.num.max(start + 1, to_frame(w[1], rate))
+            reach = std.num.max(reach, end)
+            all.push(Note { start, end, reach, pitch: pitch.to_u32(), velocity: w[3].to_f32() })
+        }
+        rows.push(all.len())
+    }
+    if all.len() != total { return .None }
+    .Some((move all, move rows))
+}
+
+/// Finds or makes the players of a new mix, and lets the tracks of `old` dip whose instrument or recording changes.
+priv fn prepare_players(mut m: Mix, old: Mix, mut players: Vec<Player>, kit: [synth.Instrument], pool: [Sample]) {
+    m.players = Vec.filled(m.strips.len(), NO_UNIT)
+    for d in m.plan.devices {
+        if !d.instrument { continue }
+        let known = players.find_index({ p => p.id == d.id && p.kind == d.kind })
+        // Only the instruments of `old` still sound. Any other must not come back with what it played last.
+        if known is .Some(slot) {
+            if old.players.contains(slot) {
+                m.players[d.owner] = slot
+                continue
+            }
+        }
+        let .Some(k) = synth.KINDS.find_index({ x => x == d.kind }) else { continue }
+        let instrument = kit[k].clone()
+        let values = m.plan.params[d.first..d.first + d.count].to_vec()
+        for i in 0..d.count { let _ = instrument.set(i.to_u32(), values[i]) }
+        let samples = slots_of(m.plan, d).to_vec()
+        let places: Vec<Option<u64>> = Vec.filled(samples.len(), .None)
+        let player = Player { id: d.id, kind: d.kind, values: move values, samples: move samples,
+                              places: move places, instrument: move instrument }
+        player.find_samples(pool)
+        if known is .Some(slot) {
+            m.players[d.owner] = slot
+            players[slot] = move player
+        } else {
+            m.players[d.owner] = players.len()
+            players.push(move player)
+        }
+    }
+    let kept = Vec.filled(old.strips.len(), false)
+    for i in 0..m.strips.len() {
+        let .Some(j) = m.strips[i].previous else { continue }
+        kept[j] = true
+        if old.players[j] != m.players[i] && !m.dips.contains(j) { m.dips.push(j) }
+    }
+    // The instrument of a removed track does not run once the new plan plays.
+    for j in 0..kept.len() {
+        if !kept[j] && old.players[j] != NO_UNIT && !m.dips.contains(j) { m.dips.push(j) }
+    }
+    dip_new_recordings(mut m, players)
+}
+
+/// Lets the tracks dip whose instrument gets another recording. A mix without strips stands for the one that plays.
+priv fn dip_new_recordings(mut m: Mix, players: [Player]) {
+    for d in m.plan.devices {
+        if !d.instrument { continue }
+        let row: Option<u64> = if m.strips.is_empty() { .Some(d.owner) } else { m.strips[d.owner].previous }
+        let .Some(j) = row else { continue }
+        let .Some(p) = players.find_index({ p => p.id == d.id && p.kind == d.kind }) else { continue }
+        if players[p].samples[..] != slots_of(m.plan, d) && !m.dips.contains(j) { m.dips.push(j) }
+    }
+}
+
+priv fn slots_of(plan: Plan, d: DeviceSpec) -> [u32] { plan.device_samples[d.first_slot..d.first_slot + d.slots] }
+
+/// Gives the players the settings and recordings of the plan.
+priv fn apply_players(m: Mix, mut players: Vec<Player>, pool: [Sample]) {
+    for d in m.plan.devices {
+        if !d.instrument || m.players[d.owner] == NO_UNIT { continue }
+        let slot = m.players[d.owner]
+        for i in 0..d.count {
+            let value = m.plan.params[d.first + i]
+            if players[slot].values[i] == value { continue }
+            players[slot].values[i] = value
+            let _ = players[slot].instrument.set(i.to_u32(), value)
+        }
+        let samples = slots_of(m.plan, d)
+        if players[slot].samples[..] == samples { continue }
+        for i in 0..d.slots { players[slot].samples[i] = samples[i] }
+        players[slot].find_samples(pool)
+        // A note may not go on in another recording. The track has dipped.
+        players[slot].silence()
+        players[slot].stale = true
+    }
+}
+
+fn Player.find_samples(mut p: Player, pool: [Sample]) {
+    for i in 0..p.samples.len() {
+        let id = p.samples[i]
+        p.places[i] = if id == 0 { .None } else { pool.find_index({ s => s.id == id }) }
+    }
+}
+
+priv fn Player.press(mut p: Player, n: Note) {
+    let key = n.pitch.to_u64()
+    let _ = p.instrument.note_on(n.pitch, n.velocity.to_f64())
+    p.ends[key] = n.end
+    p.find_soonest()
+}
+
+priv fn Player.find_soonest(mut p: Player) {
+    p.soonest = NEVER
+    for end in p.ends { if end > 0 && end < p.soonest { p.soonest = end } }
+}
+
+/// Releases the keys whose time has come.
+priv fn Player.release_due(mut p: Player, now: u64) {
+    if p.soonest > now { return }
+    for key in 0..128u64 {
+        if p.ends[key] == 0 || p.ends[key] > now { continue }
+        p.ends[key] = 0
+        p.instrument.note_off(key.to_u32())
+    }
+    p.find_soonest()
+}
+
+/// Releases every key; what rings on is the instrument's own release.
+fn Player.release_all(mut p: Player) {
+    if p.soonest == NEVER { return }
+    p.ends = [0; 128]
+    p.soonest = NEVER
+    p.instrument.release_all()
+}
+
+/// Fades everything out in 5 ms.
+priv fn Player.silence(mut p: Player) {
+    p.ends = [0; 128]
+    p.soonest = NEVER
+    p.instrument.silence()
+}
+
+/// Empties an instrument that nobody hears.
+priv fn Player.drain(mut p: Player) {
+    p.stale = false
+    p.silence()
+    let left = [0.0f32; 64]
+    let right = [0.0f32; 64]
+    // The fade takes 960 frames at 192 kHz.
+    for _ in 0..32 {
+        if !p.instrument.active() { return }
+        let _ = p.instrument.render(mut left, mut right, [], [])
+    }
+}
+
+/// Empties one waiting instrument, for the same reason as `tidy`.
+priv fn drain_one(mut players: Vec<Player>) {
+    for p in mut players {
+        if p.stale {
+            p.drain()
+            return
+        }
+    }
+}
+
+/// Compares the held keys with the notes under the playhead, after anything that moved either. A key with a note there
+/// takes its end, any other is released. `late` also starts notes there of at least `long` frames.
+/// A note that starts on this very frame is not under the playhead yet: it starts as usual.
+priv fn Player.compare(mut p: Player, notes: [Note], now: u64, late: bool, long: u64) {
+    if p.soonest == NEVER && !late { return }
+    if p.stale { p.drain() }
+    let seen = [false; 128]
+    let under: [Option<u64>; 128] = [.None; 128]
+    let i = first_note(notes, now)
+    while i > 0 && notes[i - 1].reach > now {
+        i -= 1
+        // The last note to start on a key is the one that holds it.
+        let key = notes[i].pitch.to_u64()
+        if seen[key] { continue }
+        seen[key] = true
+        if notes[i].end > now { under[key] = .Some(i) }
+    }
+    for key in 0..128u64 {
+        if under[key] is .Some(row) {
+            let n = notes[row]
+            if p.ends[key] > 0 { p.ends[key] = n.end }
+            else if late && n.end - n.start >= long { p.press(n) }
+        } else if p.ends[key] > 0 {
+            p.ends[key] = 0
+            p.instrument.note_off(key.to_u32())
+        }
+    }
+    p.find_soonest()
+}
+
+/// The first note that starts at `now` or later.
+priv fn first_note(notes: [Note], now: u64) -> u64 {
+    let lo = 0u64
+    let hi = notes.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if notes[mid].start < now { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// Adds the frames from `pos` on, with every note on its exact frame. A key's end comes before its next start.
+/// `leaving` starts no notes, because a stop or a seek is on its way.
+priv fn Player.play(
+    mut p: Player, notes: [Note], pos: u64, leaving: bool, pool: [Sample], mut left: [f32], mut right: [f32],
+) {
+    let end = pos + left.len()
+    let now = pos
+    let next = if leaving { notes.len() } else { first_note(notes, pos) }
+    while now < end {
+        while next < notes.len() && notes[next].start == now {
+            if p.stale { p.drain() }
+            p.press(notes[next])
+            next += 1
+        }
+        let to = std.num.min(end, p.soonest)
+        if next < notes.len() { to = std.num.min(to, notes[next].start) }
+        p.sound(pool, mut left[now - pos..to - pos], mut right[now - pos..to - pos])
+        now = to
+        p.release_due(now)
+    }
+}
+
+/// Adds what the instrument sounds like now.
+fn Player.sound(mut p: Player, pool: [Sample], mut left: [f32], mut right: [f32]) {
+    if p.stale { p.drain() }
+    if !p.instrument.active() { return }
+    if p.kind == synth.DRUMS && p.places.any({ x => x is .Some(_) }) {
+        let bank = [synth.DrumSample { left: [], right: [] }; 128]
+        for i in 0..p.places.len() { if recording(pool, p.places[i]) is .Some(r) { bank[i] = r } }
+        let _ = p.instrument.render_bank(mut left, mut right, bank)
+    } else if p.kind == synth.SAMPLER {
+        let r = recording(pool, p.places[0]) ?? synth.DrumSample { left: [], right: [] }
+        let _ = p.instrument.render(mut left, mut right, r.left, r.right)
+    } else {
+        let _ = p.instrument.render(mut left, mut right, [], [])
+    }
+}
+
+/// A recording without the extra value at its end. `.None` while it is missing or still being written.
+priv fn recording(pool: [Sample], place: Option<u64>) -> Option<synth.DrumSample> {
+    let .Some(i) = place else { return .None }
+    let n = pool[i].frames
+    let last = pool[i].channels.len() - 1
+    if pool[i].channels[0].len() <= n || pool[i].channels[last].len() <= n { return .None }
+    // A mono one has an empty right channel.
+    .Some(synth.DrumSample { left: pool[i].channels[0][0..n], right: pool[i].channels[last][0..n * last] })
+}
+
+/// Adds the instrument of a strip to the scratch buffers.
+fn Engine.play_strip(mut e: Engine, i: u64, n: u64) {
+    // Unmuting is a start: long notes under the playhead come in.
+    let woke = std.mem.replace(mut e.current.strips[i].resting, false)
+    let slot = e.current.players[i]
+    if slot == NO_UNIT { return }
+    if !e.playing {
+        e.players[slot].sound(e.samples, mut e.mix_l[0..n], mut e.mix_r[0..n])
+        return
+    }
+    let leaving = e.jump is .Some(_)
+    let notes = e.current.plan.notes[e.current.plan.note_rows[i]..e.current.plan.note_rows[i + 1]]
+    if e.moved || e.landed || woke {
+        let late = (e.landed || woke) && !leaving
+        e.players[slot].compare(notes, e.pos, late, to_frame(LATE_S, e.rate))
+    }
+    e.players[slot].play(notes, e.pos, leaving, e.samples, mut e.mix_l[0..n], mut e.mix_r[0..n])
+}
+
+/// Silences the instrument of a muted strip; its last 5 ms run unheard.
+fn Engine.rest_strip(mut e: Engine, i: u64, n: u64) {
+    let slot = e.current.players[i]
+    let resting = std.mem.replace(mut e.current.strips[i].resting, true)
+    if slot == NO_UNIT { return }
+    if !resting { e.players[slot].silence() }
+    if e.players[slot].instrument.active() {
+        e.players[slot].sound(e.samples, mut e.mix_l[0..n], mut e.mix_r[0..n])
+    }
+}
+
+fn Engine.instrument_sounds(e: Engine, i: u64) -> bool {
+    let slot = e.current.players[i]
+    slot != NO_UNIT && !e.players[slot].stale && e.players[slot].instrument.active()
+}
