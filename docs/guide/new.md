@@ -8,7 +8,7 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 ## 30 December 2026
 
 - **Make drums hit with one effect.** **Drum bus** drives, sharpens and squeezes a drum track or group, and adds a low note to
-  every kick that can follow the key of the song. [Add effect: Drum bus](app) Read more in [Mixing](mixing.md).
+  every kick that can follow the key of the song. Read more in [Mixing](mixing.md).
 - **Open songs with many plugins sooner.** Several plugins now open at the same time, and each track is heard with its plugins as soon as
   its own are ready. Windows of plugins also keep moving while the song plays, which needs the newest companion. Read more in
   [Plugins](plugins.md).
