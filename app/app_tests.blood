@@ -330,6 +330,32 @@ test "the loop bar moves and its ends resize it" {
     assert r.m.song.project().loop_start == 2.0 && r.m.song.project().loop_end == 10.0
 }
 
+test "with many tracks the song map paints each pixel once, and the lowest track on top" {
+    let r = Rig.empty()
+    let id = sample(mut r.m, "loop", 2.0)
+    // Eighty tracks share 25 lines of the map. Clips of 4 beats, each track half a clip later than the one above.
+    for i in 0..80u64 {
+        let track = r.m.song.add_track("T") ?? 0
+        r.m.song.set_track_colour(track, (i % 12).to_u32())
+        for k in 0..5u64 { assert r.m.song.add_clip(track, id, (i % 4).to_f64() * 2.0 + k.to_f64() * 8.0).is_some() }
+    }
+    r.redraw()
+    let rows: Vec<(f64, f64, f64)> = []
+    for q in r.s.shell.core.fb.quads {
+        let at = std.simd.f32x4.to_array(q.rect)
+        let y = at[1].to_f64()
+        if at[3] == 1.0 && y >= BAR_H + 2.0 && y < BAR_H + 27.0 { rows.push((at[0].to_f64(), y, at[2].to_f64())) }
+    }
+    assert rows.len() > 50
+    for i in 0..rows.len() {
+        for k in 0..i { assert rows[i].1 != rows[k].1 || rows[i].0 >= rows[k].0 + rows[k].2 || rows[k].0 >= rows[i].0 + rows[i].2 }
+    }
+    // The last track has its line to itself wherever it plays.
+    let scale = r.m.map_zoom()
+    let last = [x for x in rows if x.1 == BAR_H + 26.0]
+    assert last.any({ x => x.0 == std.f64.round(6.0 * scale) && x.2 == std.f64.round(10.0 * scale) - std.f64.round(6.0 * scale) - 1.0 })
+}
+
 test "the song map scrolls, resizes and fits the view" {
     let r = Rig.new()
     // 100 beats on the map, 41 of them in view.
