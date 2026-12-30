@@ -1,0 +1,53 @@
+/// Tests for the tuning of a song.
+namespace session
+
+priv fn stretched(name: str) -> Tuning { Tuning { name: name.clone(), root: 2, keys: [if k == 61 { SILENT_KEY } else { k.to_f64() * 0.5 + 30.0 } for k in 0..128u64] } }
+
+test "a tuning ends the whole plan, is saved, and is taken back by undo" {
+    let s = fixture()
+    let plain = planned(s)
+    let old = s.save()
+    assert plain[0] == 2.0 && !old.contains("tuning") && !s.project().key_is_silent(61)
+    assert s.set_tuning(.Some(stretched("Quarter tones")))
+    let words = planned(s)
+    assert words.len() == plain.len() + 128 && words[0] == 3.0 && words[13] != plain[13]
+    assert words[plain.len()..] == stretched("").keys && s.project().key_is_silent(61) && !s.project().key_is_silent(60)
+    // A plan for controls only leaves it out.
+    let none: [f64; 0] = []
+    let short = Vec.filled<f64>(s.plan(words[13], mut none[..]), 0.0)
+    let _ = s.plan(words[13], mut short)
+    assert short[0] == 2.0 && short[14] == 0.0
+    let copy = Session.new()
+    assert load_reason(mut copy, s.save()) == "" && copy.project().tuning == .Some(stretched("Quarter tones")) && copy.save() == s.save()
+    assert s.undo() && s.save() == old && s.redo() && planned(s)[0] == 3.0
+    assert s.set_tuning(.None) && planned(s).len() == plain.len()
+}
+
+test "a table that does not fit is refused, set or loaded" {
+    let s = fixture()
+    let before = s.save()
+    for (key, value) in [(5u64, -0.5f64), (0, -2.0), (127, 128.5), (60, std.f64.NAN), (60, std.f64.INFINITY)] {
+        let bad = stretched("Bad")
+        bad.keys[key] = value
+        assert !s.set_tuning(.Some(bad)) && s.save() == before
+    }
+    let short = stretched("Short")
+    short.keys.truncate(127)
+    assert !s.set_tuning(.Some(short)) && !s.set_tuning(.Some(Tuning { name: "Root", root: 12, keys: stretched("").keys }))
+    let other = fixture()
+    assert other.set_tuning(.Some(stretched("Good")))
+    let good = other.save()
+    for (from, to) in [("\"root\":2", "\"root\":12"), ("\"keys\":[30.0,", "\"keys\":["), ("\"keys\":[30.0,", "\"keys\":[-3.0,"), ("\"keys\":[30.0,", "\"keys\":[1e9,")] {
+        assert good.contains(from) && load_reason(mut s, good.replace(from, to)) == "invalid tuning" && s.save() == before
+    }
+}
+
+test "a frozen track plays live in another tuning" {
+    let s = short_song()
+    s.add_clip(1, 1, 0.0)
+    effect_on(mut s, 1)
+    let id = tone(mut s, 6.0)
+    assert s.freeze([(1, id)]) && s.outdated() == 0
+    assert s.set_tuning(.Some(stretched("Other"))) && s.outdated() == 1
+    assert s.set_tuning(.None) && s.outdated() == 0
+}

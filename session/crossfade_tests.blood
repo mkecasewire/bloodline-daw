@@ -164,7 +164,7 @@ test "a frozen track keeps its crossfade through another tempo" {
 test "older files open unchanged and a damaged crossfade is refused" {
     let s = pair()
     let saved = s.save()
-    let old = saved.replace(",\"cross_in\":0.0", "").replace(",\"cross_out\":0.0", "").replace("\"version\":26", "\"version\":8")
+    let old = saved.replace(",\"cross_in\":0.0", "").replace(",\"cross_out\":0.0", "").replace("\"version\":35", "\"version\":8")
     assert !old.contains("cross_")
     let other = Session.new()
     other.load(std.bytes.of_str(old))?

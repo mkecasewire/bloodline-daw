@@ -46,7 +46,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `advice/` | Blood package, builds `advice.wasm` | offline checks of individual tracks and the mix |
 | `play/` | Blood package, builds `play.wasm`, not connected yet | playing an instrument live from keys |
 | `process/` | Blood package, builds `process.wasm` | one effect on a whole recording, piece by piece |
-| `tuning/` | Blood package, empty for now | tunings |
+| `tuning/` | Blood package, used by the app | Scala files and built-in tunings, as the pitch of every key |
 | `launch/` | pure Blood package, in the engine | when the clips of the launcher start and end |
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
@@ -72,7 +72,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 - **Every export checks its input.** Bad handles, lengths, NaN and out-of-range indices return a failure value. They never
   trap: a trap in the worklet stops the sound, and the next play or click starts a new engine.
 
-## Plan format, version 2
+## Plan format, versions 2 and 3
 
 A flat `f64` array. Every integer is an exact `f64` and flags are 0 or 1.
 The current subset of [the design](design/devices-and-notes.md#2-plan-version-2) supports audio clips, groups,
@@ -100,10 +100,17 @@ cell   (12)  track_index, row_id, id, sample_id, offset_s, dur, gain, fade_in_s,
 counts (2)   tempo_count, signature_count
 tempo  (3)   beat, bpm, ramp (0 or 1)                                      × tempo_count
 signature (2)  first beat, beats_per_bar                                   × signature_count
+------------ only in version 3, which is always whole ------------
+tuning (128) where each key sounds, in semitones with 440 Hz at 69, or -1 for a silent key
 ```
 
 The header holds the first tempo and signature, and the last tables those after them. `engine/tempo.blood` has a small copy of
 the conversion for the metronome and the effects; its tests use the same table of times as those of `session/tempo.blood`.
+
+A song in equal temperament has a plan of version 2, one in another tuning version 3. The table ends the plan, after the cells
+or the changes; `web/wasm.js` leaves it out where it counts from the end. `synth.Instrument.tune_keys` takes it, and each note
+looks up its place when it starts, so a held note keeps its pitch. Places go from 0 to 128. Drums do not use it, and zones,
+key ranges and velocity still go by the key.
 
 `gain` is linear. `audible` combines mute and solo, also through groups. The length must match the counts exactly.
 `material` is a positive integer local to a session. The session compares tempo, clips, cells, automation, and the ids, order, kinds and
@@ -191,8 +198,10 @@ Groups, sends and keys together may not go round in a circle (code 8).
   of notes, `Takes.pass` apart, so `choose_take` only moves the clip's `offset`; after a split each part chooses for itself.
   A trimmed edge stops where one of the takes would leave the source. Joining needs the same take on both sides, and
   other audio in the clip ends its takes.
-- Saved files have version 26, and versions 1 to 25 still open. The number must rise with every new stored field, because
+- Saved files have version 35, and versions 1 to 34 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
+- Since version 35 `Project.tuning` holds the name, the root and the 128 places of the plan, not the Scala text. `set_tuning` is
+  one undo step and checks the table. A song without it is saved as before.
 - `Session` keeps the plain-text song `notepad` (up to 16,384 bytes) outside `Project` so text undo and song undo stay separate.
 
 ## Effects and instruments in `session`
@@ -744,6 +753,7 @@ app_capture(h, action: u32, id: u32, frame: f64, asked: f64, beat: f64) -> bool 
 app_touch(h, on: bool)                           larger targets in the launcher, for fingers
 app_cursor(h) -> u32                             the mouse cursor for where the pointer is or what it drags
 app_sampled_open(h, kind, name: [u8], file: [u8], frames) -> bool  sounds of an SF2 file without its recordings (0) or of SFZ texts as JSON (1)
+app_tuning_file(h, name: [u8], scl: [u8], kbm: [u8]) -> bool  tunes the song to a Scala file, with an empty `kbm` if it has no keyboard map
 app_sampled_needs(h, mut out: [u8]) -> u32       recordings of the sound being loaded as JSON; bytes needed, 0 once cancelled
 app_sampled_twin(h, id, after) -> u32            the next sample above `after` that looks like this one, or 0
 app_sampled_add(h, ids: [u32], about: [f64]) -> bool  makes the instrument; rate and loop of each recording's own file in `about`
@@ -793,6 +803,8 @@ storage, `44` find the companion app, `45` ask it to show a code, `46` pair with
 
 SF2 and SFZ instruments use `177` to choose a file (0) or a folder (1) and `178` to load the recordings of the chosen sound;
 `179` is kept for them. See the [design](design/sampled-instruments.md).
+
+`188` chooses the Scala file of a tuning, with its keyboard map; `189` is kept for tunings.
 
 Browsers prepare each part of `engine.wasm` when it first runs, which takes longer than a block for the first notes of a sampled
 instrument. So the worklet plays a few on a second engine before there is sound (`web/warm.js`).

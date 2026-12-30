@@ -94,9 +94,13 @@ test('a sampler and a late clip in a group are checked before the group fader', 
     } else if (id === 23) data[123] = 1.3
     return { rate, channels: [data] }
   }
-  const bytes = await checkMix({ plan, wasm, analyser, rate, sample, progress() {} })
-  const rows = JSON.parse(new TextDecoder().decode(bytes))
+  const check = async (plan) => JSON.parse(new TextDecoder().decode(await checkMix({ plan, wasm, analyser, rate, sample, progress() {} })))
+  const rows = await check(plan)
   assert.ok(rows.some((r) => r.id === 16 && r.title === 'Mains hum'))
+  // The tracks are checked in the tuning of the song: here its key sounds as before, or not at all.
+  const tuned = (place) => Float64Array.from([3, ...plan.slice(1), ...Array.from({ length: 128 }, (_, key) => (key === 60 ? place : key))])
+  assert.deepEqual(await check(tuned(60)), rows)
+  assert.ok(!(await check(tuned(-1))).some((r) => r.id === 16 && r.title === 'Mains hum'))
   assert.ok(rows.some((r) => r.id === 18 && r.title === 'Clipping' && r.at === 1 + 123 / rate))
   assert.ok(!rows.some((r) => r.id === 0 && r.title === 'Clipping'))
 })

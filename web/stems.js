@@ -56,7 +56,7 @@ export async function exportStems(
   signal?.throwIfAborted()
   if (![16, 24, 32].includes(bits)) throw Error('Choose 16, 24 or 32 bits')
   if (tracks !== 'heard' && tracks !== 'all') throw Error('Choose the tracks that are heard, or all of them')
-  if (plan[0] !== 2 || !wholePlan(plan)) throw Error('Stems need a whole plan, version 2')
+  if (!(plan[0] === 2 || plan[0] === 3) || !wholePlan(plan)) throw Error('Stems need a whole plan, version 2 or 3')
   const [from, to] = span(plan, range)
   const base = Math.round(to * rate) - Math.round(from * rate)
   if (!(base > 0)) throw Error('There is nothing to export yet')
@@ -267,7 +267,7 @@ function readSong(plan, named) {
   const lanes = rows(words[17], 4).map((row) => ({ row, target: [tracks, devices, sends][row[0]][row[1]] }))
   for (const lane of lanes) lane.points = take(2 * lane.row[3])
   const motions = []
-  // The changes of the tempo and signature come last.
+  // The changes of the tempo and signature come last, with the tuning.
   const changes = changesAt(words)
   while (at < changes) {
     const row = take(8)

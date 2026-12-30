@@ -291,6 +291,20 @@ test('effects, notes, groups, sends and automation add up to the mix before the 
   for (const [i, stem] of stems.entries()) assert.ok(peakOf(stem) > 0.02, names[i])
 })
 
+test('stems follow the tuning of the song', async () => {
+  const plain = band([])
+  const table = Array.from({ length: 128 }, (_, key) => (key - 60) / 2 + 60)
+  const plan = Float64Array.from([3, ...plain.slice(1), ...table])
+  const options = { saved: BAND, bits: 32, range: [0, 1], effects: false }
+  const [tuned, equal] = [await run({ ...options, plan }), await run({ ...options, plan: plain })]
+  assert.deepEqual(tuned.names, equal.names)
+  const keys = tuned.names.findIndex((name) => name.includes('Keys'))
+  for (const [i, stem] of tuned.stems.entries()) {
+    if (i === keys) assert.ok(difference([stem], equal.stems[i]) > 0.01)
+    else assert.deepEqual(stem, equal.stems[i])
+  }
+})
+
 /** Private storage that keeps nothing. `files` has the names, `written` counts the bytes. */
 function fakeStorage(t) {
   const state = { files: new Set(), written: 0 }

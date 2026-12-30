@@ -119,6 +119,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Tune => tune_panel(mut v, m)
         .Finish => draw_finish(mut v, m)
         .Match => draw_match(mut v, m)
+        .Tuning => draw_tuning(mut v, m)
         .Find => draw_find(mut v, m)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .Tracks => draw_tracks(mut v, m)

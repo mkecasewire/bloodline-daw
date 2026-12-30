@@ -273,11 +273,13 @@ pub fn Engine.new(rate: f32) -> Option<Engine> {
 }
 
 /// Replaces the arrangement. Returns `PLAN_OK`, or an error code and keeps the old one.
-pub fn Engine.set_plan(mut e: Engine, words: [f64]) -> u32 {
+pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
+    let (words, tuning) = match split_tuning(all) { .Ok(x) => x, .Err(code) => return code }
     let plan = match move read_plan(words, e.rate) {
         .Ok(p) => p
         .Err(code) => { return code }
     }
+    plan.tuning = tuning
     if !plan.whole {
         let latest = if e.pending { e.next.plan } else { e.current.plan }
         if !same_material(plan, latest) { return PLAN_MATERIAL }
@@ -367,7 +369,7 @@ priv fn Engine.begin_change(mut e: Engine) {
     if e.dip_left == 0 { e.activate() }
 }
 
-/// The clips, notes, automation and tempo changes, which a short plan leaves as they are.
+/// The clips, notes, automation, tempo changes and tuning, which a short plan leaves as they are.
 priv fn swap_material(mut a: Plan, mut b: Plan) {
     std.mem.swap(mut a.clips, mut b.clips)
     std.mem.swap(mut a.notes, mut b.notes)
@@ -376,6 +378,7 @@ priv fn swap_material(mut a: Plan, mut b: Plan) {
     std.mem.swap(mut a.points, mut b.points)
     std.mem.swap(mut a.paces, mut b.paces)
     std.mem.swap(mut a.bars, mut b.bars)
+    std.mem.swap(mut a.tuning, mut b.tuning)
     settle(mut a)
     settle(mut b)
 }

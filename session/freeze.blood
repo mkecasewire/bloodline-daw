@@ -9,9 +9,9 @@ pub struct Frozen {
     pub seconds: f64
     /// The tempo it was made at. At another one the track plays live.
     pub bpm: Tempo
-    // Stands for the sound of the tracks that its effects follow, 0 for none; see `key_mark`.
+    // Stands for the tuning and the sound of the tracks that its effects follow, 0 for none; see `key_mark`.
     priv key: u64 = 0
-    /// Those tracks sound different now, so the track plays live.
+    /// Those sound different now, so the track plays live.
     pub outdated: bool = false
 }
 
@@ -118,6 +118,7 @@ priv fn alone(p: Project, t: Track, move clips: Vec<Clip>, move effects: Vec<Dev
     let made = empty_project()
     made.bpm = p.bpm.clone()
     made.beats_per_bar = p.beats_per_bar.clone()
+    made.tuning = p.tuning.clone()
     made.clips = clips
     made.tracks = [Track {
         id: t.id, name: t.name.clone(), colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false
@@ -336,6 +337,7 @@ priv fn key_song(p: Project, track: u32) -> Project {
     let made = empty_project()
     made.bpm = p.bpm.clone()
     made.beats_per_bar = p.beats_per_bar.clone()
+    made.tuning = p.tuning.clone()
     let ids = followed(p, track)
     if ids.is_empty() { return made }
     let song = p.clone()
@@ -363,11 +365,11 @@ priv fn key_song(p: Project, track: u32) -> Project {
     made
 }
 
-// Stands for all that can be heard of the tracks that a track follows, 0 if there are none. Names, colours, ids and the order
+// Stands for the tuning and all that can be heard of the tracks that a track follows, 0 if there are none. Names, colours, ids and the order
 // of tracks do not count, and neither does it whether they are frozen.
 priv fn key_mark(p: Project, track: u32) -> u64 {
     let song = key_song(p, track)
-    if song.tracks.is_empty() { return 0 }
+    if song.tracks.is_empty() && song.tuning.is_none() { return 0 }
     song.bpm = Tempo.steady(DEFAULT_BPM)
     song.tracks.sort_by { a, b => a.id.cmp(b.id) }
     let rows = [(song.tracks[i].id, i.to_u32() + 1) for i in 0..song.tracks.len()]
