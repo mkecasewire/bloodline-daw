@@ -53,6 +53,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   Read more in [Launching loops](launcher.md).
 - **Put note effects before an instrument.** Arpeggiator, Chord, Pitch, Random, Velocity, Note length and Note echo change what
   you play and what your clips hold. [Effects of the track](app) Read more in [Play an instrument](playing.md).
+- **Automate your arpeggios.** Their speed, length and order can change within a held chord, and so can the settings of all
+  note effects. Arpeggiator also has an offset, repeats, a groove and a fade. Read more in [Automation](automation.md).
 - **Bring in a whole folder of sounds.** Drop a folder on the page.
   [Import a folder…](app) Read more in [Files and formats](files.md).
 - **Mix with knobs and faders.** Connect a MIDI controller or a Mackie Control desk, then right-click a volume or pan slider.

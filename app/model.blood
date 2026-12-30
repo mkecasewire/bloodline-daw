@@ -522,6 +522,8 @@ pub struct Model {
     pub own: OwnSounds = OwnSounds {}
     /// A motion to give to other controls.
     pub copied_motion: Option<session.Motion> = .None
+    /// Whether the last whole plan had as many notes as it may have.
+    pub notes_full: bool = false
     pub notice: str
     pub import_progress: str = ""
     /// What an update added, until it is read or closed.

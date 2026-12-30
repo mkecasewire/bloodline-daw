@@ -850,6 +850,7 @@ if (openingError) storageProblem(openingError)
 
 // The effects on notes that the audio engine knows, as text.
 let noteEffects = ''
+let notesSeen = ''
 
 /** Runs after every step of the interface. */
 function onFrame() {
@@ -885,8 +886,10 @@ function update() {
   const track = ui.exports.app_live_track(ui.handle)
   // The notes on the track before end first, through its own effects.
   livePlay.setTrack(track)
-  changeNotes(track)
   const now = ui.exports.app_revision(ui.handle)
+  // Their lanes can be long, so they are read only when they may have changed.
+  if (notesSeen !== `${track}:${now}`) changeNotes(track)
+  notesSeen = `${track}:${now}`
   if (now === revision) return
   problems.step('edit')
   revision = now

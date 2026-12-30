@@ -49,7 +49,7 @@ project first, so that one folder is enough.
 | Other instruments of Live | The Synth, with a sound that fits the name of the track |
 | Racks | One chain: its devices, in place. Several chains: see below |
 | Macros | What they set and automate, on the devices themselves |
-| The MIDI effects Scale, Arpeggiator, Chord, Pitch, Random, Velocity and Note Length | The same, in front of the instrument |
+| The MIDI effects Scale, Arpeggiator, Chord, Pitch, Random, Velocity and Note Length | The same, in front of the instrument, with their automation |
 | Common effects, such as EQ Eight, Compressor, Glue Compressor, Multiband Dynamics, Reverb, Delay, Echo, Drum Buss and Auto Pan | The closest effect, with its settings. The movement of Auto Filter and Auto Pan comes too |
 | The sidechain of Compressor | The same, listening to the same track, with its low, high or band pass |
 | Automation of volume, pan, sends and those devices | The same; a curve becomes a few straight lines close to it |
@@ -137,7 +137,7 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 
 ## What stays behind
 
-- Other MIDI effects, the groove, offset and repeats of Arpeggiator, and a Velocity or Note Length that reacts to keys you let go.
+- Other MIDI effects, and a Velocity or Note Length that reacts to keys you let go.
 - The groove of audio clips, and the random part of a groove. Clips of notes get the timing and strength of their groove,
   worked into the notes. It can differ a little from Live.
 - Follow actions, and the tempo and time signature of scenes. Launch modes and quantisation of single clips become
