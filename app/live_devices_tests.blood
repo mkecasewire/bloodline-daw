@@ -149,11 +149,76 @@ test "Ping Pong Delay and Auto Pan" {
     assert close_to(free.effects[0].params[catalog.DELAY_TIME], 0.25)
 
     // A quarter of a bar, by half; two rounds in a second are one a beat.
-    for (synced, phase, amount, want) in [("true", "180", "0.5", 1u64), ("false", "180", "0.5", 1), ("true", "0", "0.5", 0), ("true", "180", "0", 0)] {
+    for (synced, phase, amount, want) in [("true", "180", "0.5", 1u64), ("false", "180", "0.5", 1), ("true", "0", "0.75", 1), ("true", "180", "0", 0), ("true", "0.0", "1e-45", 0)] {
         let lfo = "${knob_xml("Type", "0", "")}${knob_xml("Frequency", "2", "0.05..90")}${knob_xml("RateType", synced, "")}${knob_xml("BeatRate", "9", "0..21")}${knob_xml("Phase", phase, "0..360")}${knob_xml("LfoAmount", amount, "0..1")}"
         let x = effects_of("<AutoPan><Lfo>$lfo</Lfo></AutoPan>", "")
-        assert x.effects.len() == want && told(x.left_out, "both sides louder") == (phase == "0")
-        if want == 1 { assert x.effects[0].kind == catalog.STEREO_TOOL && x.effects[0].motions == [session.Motion { param: catalog.ST_BALANCE.to_u32(), shape: 0, beats: 1.0, depth: 0.25 }] }
+        assert x.effects.len() == want && x.left_out.is_empty()
+        if phase == "0" {
+            // Down to a quarter, which is -12.04 dB: half of it in each of two pairs of shelves, so around -3.01.
+            let e = x.effects[0].clone()
+            assert e.kind == catalog.EQUALISER && e.motions.len() == catalog.BANDS
+            for b in 0..catalog.BANDS {
+                let m = e.motions[b].clone()
+                assert close_to(e.params[b * catalog.BAND_PARAMS + catalog.BAND_GAIN], -3.0103) && close_to(m.depth * 48.0, 3.0103)
+                assert m.shape == catalog.DRAWN && m.beats == 1.0 && m.points.len() == 32 && m.points[30] == 1.0
+                // Half way of the sine the level is 0.625, or -4.08 dB of -12.04.
+                assert close_to(m.points[1], 1.0 - 4.0824 / 6.0206) && close_to(m.points[31], m.points[1])
+            }
+        } else if want == 1 { assert x.effects[0].kind == catalog.STEREO_TOOL && x.effects[0].motions == [session.Motion { param: catalog.ST_BALANCE.to_u32(), shape: 0, beats: 1.0, depth: 0.25 }] }
+    }
+}
+
+test "Auto Filter sways with its LFO" {
+    // 11.96 of the 119.59 semitones of our slider, once in a bar, in a square.
+    for (kind, bands) in [("0", 1u64), ("2", 2)] {
+        let lfo = "<Lfo>${knob_xml("Type", "1", "")}${knob_xml("Frequency", "2", "0.01..10")}${knob_xml("RateType", "1", "")}${knob_xml("BeatRate", "15", "0..21")}${knob_xml("Phase", "0", "0..360")}</Lfo>"
+        let x = effects_of(device_xml("AutoFilter", [("FilterType", kind.clone(), ""), ("Slope", "false", ""), ("Cutoff", "69", "20..135"), ("Resonance", "0", "0..1.25"), ("LfoAmount", "11.9589", "0..30"), ("ModHub", "0", "-127..127")], lfo), "")
+        let e = x.effects[0].clone()
+        assert e.motions.len() == bands && x.left_out.is_empty() && close_to(e.params[catalog.BAND_FREQ], 440.0)
+        for b in 0..bands {
+            let m = e.motions[b].clone()
+            assert m.param.to_u64() == b * catalog.BAND_PARAMS + catalog.BAND_FREQ && m.shape == 4 && m.beats == 4.0 && close_to(m.depth, 0.1)
+        }
+    }
+}
+
+test "automation that switches an effect on and off" {
+    // An equaliser through its bands, a reverb through its mix; a limiter has neither.
+    let off = moves_xml("On", [("0", "true"), ("4", "false")])
+    let eq = effects_of(device_xml("AutoFilter", [("FilterType", "0", ""), ("Cutoff", "69", "20..135")], ""), off)
+    assert eq.lanes.len() == 1 && eq.lanes[0].param.to_u64() == catalog.BAND_ON && steps(eq.lanes[0].points) == "0.0:1.0 4.0:1.0 4.0:0.0" && eq.left_out.is_empty()
+    let room = effects_of(device_xml("Reverb", [("MixDirect", "0.4", "0..1")], ""), off)
+    assert room.lanes.len() == 1 && room.lanes[0].param.to_u64() == catalog.REVERB_MIX && steps(room.lanes[0].points) == "0.0:40.0 4.0:40.0 4.0:0.0" && room.effects[0].on
+    assert told(effects_of(device_xml("Limiter", [("Ceiling", "-1", "-24..0")], ""), off).left_out, "switches Limiter on and off")
+    // Mute of Utility is there while it is on: 48 dB less.
+    let quiet = effects_of(device_xml("StereoGain", [("Mute", "false", "")], ""), moves_xml("Mute", [("0", "false"), ("4", "true")]))
+    let last = quiet.effects[quiet.effects.len() - 1].clone()
+    assert last.kind == catalog.EQUALISER && holds(last, 3, [-24.0]) && quiet.lanes.len() == catalog.BANDS && steps(quiet.lanes[0].points) == "0.0:0.0 4.0:0.0 4.0:1.0"
+}
+
+test "Echo and Drum Buss" {
+    // A dotted eighth at 120 bpm. The filter leaves 50 to 5000 Hz.
+    let echo = [
+        ("Delay_SyncL", "true", ""), ("Delay_SyncedDivisionL", "-3", "-6..0"), ("Delay_SyncModeL", "2", ""), ("Delay_OffsetL", "0", "-0.33..0.33"), ("Delay_TimeLink", "true", ""), ("Feedback", "0.5", "0..1.5")
+        ("ChannelMode", "1", ""), ("Filter_On", "true", ""), ("Filter_HighPassFrequency", "50", "20..20000"), ("Filter_LowPassFrequency", "5000", "20..20000"), ("Reverb_Level", "0.2", "0..1"), ("OutputGain", "1", "0..4"), ("DryWet", "0.7", "0..1")
+    ]
+    let x = effects_of(device_xml("Echo", echo, ""), "")
+    assert x.effects.len() == 1 && holds(x.effects[0], 0, [0.375, 50.0, 50.0, 5000.0, 1.0, 70.0]) && x.timed == [(0, 0.75)] && x.left_out == ["Of Echo: reverb."]
+    let free = effects_of(device_xml("Echo", [("Delay_SyncL", "false", ""), ("Delay_TimeL", "0.2", "0.001..2.5"), ("Delay_TimeLink", "true", "")], ""), "")
+    assert holds(free.effects[0], 0, [0.2]) && free.timed.is_empty()
+
+    // Half of the drive, damping at 9200 Hz, more transients; the level at the end is half.
+    let drums = [("InputTrim", "1", "0.0003..1"), ("EnableCompression", "false", ""), ("DriveAmount", "0.5", "0..1"), ("DriveType", "2", ""), ("DampingFrequency", "9200", "500..20000"), ("TransientShaping", "0.25", "-1..1"), ("BoomAmount", "0.1", "0..1"), ("CrunchAmount", "0", "0..1"), ("OutputGain", "0.5", "0.01..1.41"), ("DryWet", "1", "0..1")]
+    let y = effects_of(device_xml("DrumBuss", drums, ""), "")
+    assert [e.kind for e in y.effects] == [catalog.SATURATOR, catalog.TRANSIENT_SHAPER, catalog.EQUALISER]
+    assert holds(y.effects[0], 0, [catalog.SAT_HARD.to_f64(), 18.0, 9200.0]) && holds(y.effects[1], 1, [25.0]) && holds(y.effects[2], 3, [-3.0103]) && y.left_out == ["Of Drum Buss: boom."]
+}
+
+test "the filter in the sidechain of a compressor" {
+    for (kind, low, high) in [("5", 200.0f64, catalog.HIGH_CUT_OFF), ("3", catalog.LOW_CUT_OFF, 200.0f64), ("1", catalog.LOW_CUT_OFF, catalog.HIGH_CUT_OFF)] {
+        let side = "<SideChainEq>${knob_xml("On", "true", "")}${knob_xml("Mode", kind, "")}${knob_xml("Freq", "200", "30..15000")}${knob_xml("Q", "0.7071", "0.1..12")}</SideChainEq>"
+        let x = effects_of(device_xml("GlueCompressor", [], side), "")
+        assert holds(x.effects[0], catalog.COMP_KEY_LOW_CUT, [low, high]) && told(x.left_out, "equaliser in the sidechain") == (kind == "1")
     }
 }
 
@@ -284,9 +349,61 @@ test "Simpler becomes the sampler" {
     let d = x.instrument ?? new_device(catalog.LIMITER)
     // 3.25 semitones up: key 57 plays the recording a quarter of a semitone sharp.
     assert d.kind == catalog.SAMPLER && d.samples == [7u32] && holds(d, 0, [57.0, 25.0, 0.1, 0.5, 0.0, 0.0, 0.01, 0.01, 0.3, 0.5, 0.05, 0.0, 1.0])
-    // Four times as loud is beyond the sampler: 12.04 dB follow it, 6.02 from each pair of shelves. Then its filter.
-    assert x.effects.len() == 2 && holds(x.effects[0], 3, [6.0206]) && holds(x.effects[1], 0, [1.0, 4.0, 800.0])
+    // A low pass of 12 dB at 800 Hz.
+    assert holds(d, 13, [1.0, 0.0, 800.0, 0.0, 0.0])
+    // Four times as loud is beyond the sampler: 12.04 dB follow it, 6.02 from each pair of shelves.
+    assert x.effects.len() == 1 && holds(x.effects[0], 3, [6.0206])
     assert x.lanes.len() == 1 && x.lanes[0].effect.is_none() && x.lanes[0].param == 7 && x.lanes[0].points[1].value == 1.0
+}
+
+test "Simpler keeps its filter, its one voice, its slide and its loop" {
+    let filter = "<Filter>${knob_xml("IsOn", "true", "")}<Slot><Value><SimplerFilter>${knob_xml("Type", "4", "")}${knob_xml("X", "0.5", "0..1")}${knob_xml("Slope", "true", "")}${knob_xml("Freq", "230", "")}${knob_xml("Res", "0.5", "")}${knob_xml("ModByPitch", "0.25", "")}</SimplerFilter></Value></Slot></Filter>"
+    let play = "<Globals>${el("NumVoices", "0")}${knob_xml("PortamentoMode", "2", "")}${knob_xml("PortamentoTime", "80", "")}${el("IsSimpler", "true")}</Globals>"
+    let looped = "<Player><LoopModulators>${el("IsModulated", "true")}${knob_xml("LoopOn", "true", "")}${knob_xml("LoopLength", "0.5", "")}${knob_xml("LoopFade", "0.25", "")}</LoopModulators>"
+    let whole = simpler_xml(part_xml("k.wav", "0", "127", ""), knob_xml("Panorama", "-0.5", ""), "$filter$play").replace("<Player>", looped)
+    let x = live_devices_of(set_with("Keys", whole, "", note_xml(60, 100)), [])
+    let d = x.instrument ?? new_device(catalog.LIMITER)
+    // It plays from 0.1 to 0.5 s and repeats the last 0.2 s of that, a quarter of which fades. Half way round is a high pass.
+    assert holds(d, 0, [60.0, 0.0, 0.1, 0.5, 1.0, 0.3, 0.05]) && holds(d, 13, [3.0, 1.0, 230.0, 0.4444, 0.25])
+    assert holds(d, 28, [0.08, 1.0, 0.0, 0.0]) && x.left_out.is_empty()
+    assert x.effects.len() == 1 && x.effects[0].kind == catalog.STEREO_TOOL && close_to(x.effects[0].params[catalog.ST_BALANCE], -50.0)
+    // One-shot, from the end to the start.
+    let shot = simpler_xml(part_xml("k.wav", "0", "127", ""), "<OneShotEnvelope>${knob_xml("FadeOutTime", "40", "")}</OneShotEnvelope>", "<Globals>${el("PlaybackMode", "1")}</Globals>").replace("<Player>", "<Player>${knob_xml("Reverse", "true", "")}")
+    let y = live_devices_of(set_with("Keys", shot, "", note_xml(60, 100)), []).instrument ?? new_device(catalog.LIMITER)
+    assert holds(y, 9, [1.0, 0.04]) && holds(y, 28, [0.0, 0.0, 1.0, 1.0])
+}
+
+test "slices of a Simpler become pads" {
+    let cuts = ""
+    for i in 1..20u32 { cuts.push("<SlicePoint TimeInSeconds=\"${0.1 + i.to_f64() * 0.02}\" />") }
+    let sliced = simpler_xml(part_xml("k.wav", "0", "127", "${el("SlicingStyle", "1")}<BeatSlicePoints>$cuts</BeatSlicePoints>"), "", "<Globals>${el("PlaybackMode", "2")}</Globals><Pitch>${knob_xml("TransposeKey", "5", "")}</Pitch>")
+    let set = set_with("Break", sliced, "", "${note_xml(36, 100)}${note_xml(38, 100)}${note_xml(55, 100)}")
+    add_live_recordings(mut set)
+    let x = live_devices_of(set, [9])
+    let d = x.instrument ?? new_device(catalog.LIMITER)
+    // Slice 2 lies on key 38 and lasts 0.02 s from 0.14. The last of the twenty is played too, so it takes a free pad.
+    assert d.kind == catalog.DRUMS && d.samples[0] == 9 && holds(d, 0, [6.0, 5.0, 0.1, 0.02]) && holds(d, 2 * 13, [6.0, 5.0, 0.14, 0.02])
+    assert x.key(38) == 38 && x.key(55) == 37 && holds(d, 13, [6.0, 5.0, 0.48, 0.02]) && holds(d, 13 + 9, [1.0])
+    // Sixteen pads hold what is played, so nothing is lost.
+    assert x.left_out.is_empty() && told(x.changed, "slices")
+}
+
+test "a warped Simpler keeps the tempo" {
+    // Two beats in the first half second are twice as fast as the 120 BPM of the set: one second as it is played.
+    let markers = "<WarpMarkers><WarpMarker SecTime=\"0\" BeatTime=\"0\" /><WarpMarker SecTime=\"0.5\" BeatTime=\"2\" /></WarpMarkers>"
+    let part = part_xml("k.wav", "0", "127", "<SampleWarpProperties>$markers${el("WarpMode", "4")}${el("IsWarped", "true")}</SampleWarpProperties>")
+    let set = set_with("Loop", simpler_xml(part, "", ""), "", "${note_xml(63, 100)}")
+    add_live_recordings(mut set)
+    // All notes play key 63, so its three semitones go into the stretched recording.
+    assert set.sources.len() == 1 && set.sources[0].semitones == 3.0 && set.sources[0].map == [0.0, 0.0, 1.0, 2.0]
+    let x = live_devices_of(set, [5])
+    let d = x.instrument ?? new_device(catalog.LIMITER)
+    assert d.samples == [5u32] && holds(d, 0, [63.0, 0.0, 0.1, 0.5]) && x.left_out.is_empty()
+    let several = set_with("Loop", simpler_xml(part, "", ""), "", "${note_xml(63, 100)}${note_xml(60, 100)}")
+    add_live_recordings(mut several)
+    assert several.sources[0].semitones == 0.0
+    let y = live_devices_of(several, [5])
+    assert y.instrument is .Some(d) && holds(d, 0, [60.0, 0.0]) && told(y.changed, "Other keys")
 }
 
 test "of several recordings the one that most notes play" {
@@ -386,4 +503,16 @@ test "what our effects on notes cannot do is named" {
     assert x.effects.len() == 3 && holds(x.effects[0], 0, [2.0, 1.0, 3.0, 0.0]) && holds(x.effects[1], 0, [0.5]) && holds(x.effects[2], 0, [0.0, 1.0, 0.25197, 0.0])
     assert told(x.changed, "style") && told(x.changed, "rate in milliseconds") && told(x.changed, "milliseconds became beats")
     assert told(x.left_out, "Groove, Offset of Arpeggiator") && told(x.left_out, "MIDI effect")
+}
+
+test "a pad with a reverb gets a track that plays the pad through it" {
+    let pads = "${pad_xml("Kick", 36, 0, "<DrumSynth />")}${pad_xml("Snare", 38, 0, "<DrumSynth />${device_xml("Reverb", [], "")}")}"
+    let set = set_with("Kit", rack_xml("DrumGroupDevice", pads), "", "${note_xml(36, 100)}${note_xml(38, 100)}")
+    set.unpack_racks(256)
+    assert set.tracks.len() == 2 && set.groups.len() == 1
+    let kit = live_devices(set, set.tracks[0].strip, set.tracks[0].note_clips, [])
+    let snare = live_devices(set, set.tracks[1].strip, set.tracks[1].note_clips, [])
+    assert kit.effects.is_empty() && [e.kind for e in snare.effects] == [catalog.REVERB]
+    let (a, b) = (kit.instrument ?? new_device(catalog.LIMITER), snare.instrument ?? new_device(catalog.LIMITER))
+    assert a.kind == catalog.DRUMS && b.kind == catalog.DRUMS && a.params[6] > 0.0 && a.params[32] == 0.0 && b.params[6] == 0.0 && b.params[32] > 0.0
 }

@@ -137,6 +137,11 @@ pub struct Project {
     pub cells: Vec<Cell> = []
     /// Where the named parts of the song begin, in order.
     pub markers: Vec<Marker> = []
+    /// How often `new_throw` was used. Notes that play by chance depend on it.
+    pub throws: u32 = 0
+    /// The video that the song is written for.
+    @std.Json(omit_empty)
+    pub video: Option<Video> = .None
     // Tracks, clips, sends, devices, rows, markers and the clips of cells share one id sequence.
     priv next_id: u32
 }
@@ -150,6 +155,8 @@ pub struct Session {
     priv lists: Vec<NoteList> = []
     priv undos: Vec<Project>
     priv redos: Vec<Project>
+    // The long plugin settings of the project and its history; see `settings.blood`.
+    priv texts: Vec<Text> = []
     // The project as it was when the open gesture began.
     priv base: Option<Project>
     priv rev: u64
@@ -161,10 +168,14 @@ pub struct Session {
     priv refused: bool = false
     // Saved, but not undone.
     priv stretches: Vec<Stretch> = []
+    // The tempo a row of the launcher has brought, or 0.
+    priv pace: f64 = 0.0
     // What the host is stretching at the moment.
     priv making: Option<Stretch> = .None
     // Notes that a clip plays for now; see `try_notes`. Neither saved nor undone.
     priv tried: Option<(u32, Vec<notes.Note>)> = .None
+    // See `hear_take`. Neither saved nor undone.
+    priv heard_take: Option<(u32, u32)> = .None
     // Controls held by hand while the song plays; see `hold`. Neither saved nor undone.
     priv held: Vec<(Control, f64)> = []
     // See `name_setting`.
@@ -213,12 +224,15 @@ priv fn replace_project(mut s: Session, move p: Project) {
     s.p = p
     s.undos.clear()
     s.redos.clear()
+    s.texts.clear()
+    store_texts(mut s)
     s.base = .None
     s.renders.clear()
     s.named.clear()
     s.stretches.clear()
     s.making = .None
     s.tried = .None
+    s.heard_take = .None
     s.held.clear()
     s.wrote = 0
     s.notepad = ""
@@ -354,7 +368,7 @@ priv fn changed(mut s: Session, other: Project) {
     } else { true } && same_chain(p.main_effects, other.main_effects) && p.main_lanes == other.main_lanes
     // One signature is in the head of every plan, several only in a whole one.
     let same_bars = p.beats_per_bar == other.beats_per_bar || (p.beats_per_bar.is_steady() && other.beats_per_bar.is_steady())
-    if !same_tracks || !same_bars || p.bpm != other.bpm || p.clips != other.clips || p.cells != other.cells { new_material(mut s) }
+    if !same_tracks || !same_bars || p.bpm != other.bpm || p.clips != other.clips || p.cells != other.cells || !same_rows(p.rows, other.rows) || p.throws != other.throws { new_material(mut s) }
 }
 
 priv fn new_material(mut s: Session) {
@@ -373,6 +387,7 @@ priv fn same_routes(a: Track, b: Track) -> bool {
 // Ends an edit that began from `before`: records the undo step unless a gesture is open.
 // An edit that outgrew the project limits or changed what is on a frozen track is taken back and answers false.
 priv fn finish(mut s: Session, move before: Project) -> bool {
+    store_texts(mut s)
     prune_lanes(mut s.p)
     fit_crossfades(s.samples, mut s.p)
     // Before the keys: one that is lost may be on a frozen track.
@@ -381,11 +396,12 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     prune_keys(mut s.p)
     check_keys(mut s.p)
     if locked || s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
-        || device_count(s.p) > MAX_DEVICES || motion_count(s.p) > MAX_MOTIONS || plugin_text(s.p) > MAX_PLUGIN_TEXT
+        || device_count(s.p) > MAX_DEVICES || motion_count(s.p) > MAX_MOTIONS || plugin_text(s.texts, s.p) > MAX_PLUGIN_TEXT
         || lane_count(s.p) > MAX_LANES || point_count(s.p) > MAX_POINTS || !notes_fit(s.lists, s.p) || !wheels_fit(s.lists, s.p) || !cells_fit(s.p) || !keys_fit(s.p)
         || s.p.markers.len() > MAX_MARKERS
         || !speeds_fit(s.lists, s.p) {
         s.p = before
+        trim_texts(mut s)
         sweep(mut s)
         return false
     }
@@ -408,6 +424,7 @@ priv fn record(mut s: Session, move before: Project) {
         clips -= weight(s.undos[0])
         s.undos.drop_front(1)
     }
+    trim_texts(mut s)
     trim_notes(mut s)
 }
 
@@ -419,7 +436,7 @@ priv fn weight(p: Project) -> u64 {
         for d in t.effects { settings += d.params.len() }
     }
     for d in p.main_effects { settings += d.params.len() }
-    p.clips.len() + p.cells.len() + p.markers.len() + (settings + point_count(p)) / 8 + plugin_text(p) / 128
+    p.clips.len() + p.cells.len() + p.markers.len() + (settings + point_count(p)) / 8
 }
 
 /// Opens a gesture: every edit until `commit` becomes one undo step. Commits a gesture that is still open.
@@ -569,12 +586,14 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 /// During a take it leaves out the clips and cells of the tracks being recorded.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
     let whole = posted != s.material.to_f64()
-    if s.held.is_empty() && s.tried.is_none() { return write_plan(s.p, s.samples, s.lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take ?? Take {}, mut out) }
-    let (p, lists) = with_tried(with_held(s.p, s.held), s.lists, s.tried)
-    write_plan(p, s.samples, lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take ?? Take {}, mut out)
+    if s.held.is_empty() && s.tried.is_none() && s.heard_take.is_none() { return write_plan(s.p, s.samples, s.lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out) }
+    let (p, lists) = with_tried(with_heard(s, with_held(s.p, s.held)), s.lists, s.tried)
+    write_plan(p, s.samples, lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out)
 }
 
-priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stretches: Vec<Stretch>, ready: Vec<Render>, material: f64, whole: bool, take: Take, mut out: [f64]) -> u64 {
+// With `outer` the plan also says what groups, returns and the main track do before the sound that stands in for them, for while
+// something is played live.
+priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stretches: Vec<Stretch>, ready: Vec<Render>, material: f64, whole: bool, take: Take, live: f64, outer: bool, mut out: [f64]) -> u64 {
     let tracks = p.tracks.len()
     let renders = [if take.covers(t.id) { Option<(Render, u64)>.None } else { stand_in(t, p.bpm, ready) } for t in p.tracks]
     let main = render_of(p.main_effects, ready)
@@ -608,8 +627,8 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     let looped: u64 = 0
     for r in grid { looped += r.len() }
     let sends = send_count(p)
-    let chains = [live_devices(track_devices(p.tracks[i]), trims[i]) for i in 0..tracks]
-    chains.push(live_devices(p.main_effects, main))
+    let chains = [chain_devices(track_devices(p.tracks[i]), trims[i], outer && p.tracks[i].kind != TRACK) for i in 0..tracks]
+    chains.push(chain_devices(p.main_effects, main, outer))
     let devices: Vec<Device> = []
     for chain in chains { for d in chain { devices.push(d.clone()) } }
     let params: u64 = 0
@@ -625,8 +644,8 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     for (place, param, xs) in turned { lanes.push(([4.0, place.to_f64(), param.to_f64()], xs.view_of())) }
     let points: u64 = 0
     for (_, xs) in lanes { points += xs.len() }
-    // Where the tempo and the time signature change; nothing at all if they do not.
-    let changes = if whole { changes_of(p) } else { [] }
+    // What the launcher does by itself, or where the tempo and the time signature change; nothing at all if neither is so.
+    let changes = if !whole { [] } else if cells > 0 { rule_words(p, lists, stretches, heard_cells, take, live) } else { changes_of(p) }
     let lined = whole && p.clips.view_of().any({ c => !c.line.is_empty() })
     let blended = if lined { heard_clips(samples, p) } else { [] }
     // The lines over clips, each with the clip's place in the table.
@@ -728,8 +747,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
         } else if c.clip is .Some(x) {
             let (sample, offset, speed) = source_of(stretches, clip_of(x, c.track, 0.0), p.bpm)
             let in_beats = x.tempo != 0.0
-            // Its sound was made to repeat, so nothing is to hide the place where it does.
-            let seamless = !x.once && stretches.view_of().any({ y => y.id == sample && y.from == x.offset && y.dur == x.dur })
+            let seamless = is_seamless(stretches, x, sample)
             let pace = if in_beats { p.bpm.start() / x.tempo } else { 1.0 }
             put(mut out, mut at, [
                 track, c.row.to_f64(), x.id.to_f64(), sample.to_f64(), offset, if in_beats { x.beats(p.bpm) } else { x.dur }, x.gain

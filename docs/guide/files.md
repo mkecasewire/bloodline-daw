@@ -26,6 +26,20 @@ to keep the clip. See [Time and tempo](time.md).
 The browser decodes the audio. WAV, MP3 and FLAC work in Chromium. If the browser cannot
 read a file, try saving a mono or stereo WAV in the program that made it.
 
+## Write music for a video
+
+Drop one video on the arrangement. It opens in a small window and keeps step with the song when you play, jump or
+loop. Drag its title to move the window and its corner to resize it.
+
+- **Starts at** says where the video begins. Type a bar such as `5.1.1`, or click **At the marker**.
+- **Sound on a track** puts the sound of the video on a new track. The window itself is silent.
+- The cross hides the window. Press Ctrl+K and choose **Video** to show it again.
+- **Remove** takes the video out of the song. **Undo** brings it back.
+
+The song remembers the name and start of the video, but a saved song file does not hold the pictures. This browser keeps
+the video if there is enough room. Otherwise the window asks for the file by name when you open the song. The video is not
+part of an export.
+
 ## Listen before placing a clip
 
 Click a name in **Project audio**. The triangle below the list plays the file from the
@@ -71,7 +85,7 @@ Check the status line for anything left out.
 
 ## Import from Ableton Live
 
-Choose **Import from Ableton…** for a Live set (`.als`). It brings in the arrangement, the
+Choose **Import from Ableton…**, then **Open one set…** for a Live set (`.als`). It brings in the arrangement, the
 Session View, note clips, automation, your VST3 plugins and the closest effects and instruments.
 [From Ableton Live](ableton.md) explains the steps and what stays behind.
 

@@ -83,11 +83,23 @@ function clipsAt(plan) {
   return deviceSamplesAt(plan) + plan[11] + plan[12] * SEND_WORDS
 }
 
-/** Where the changes of the tempo and signature begin, which only a song without cells can have. They end a plan. */
+/**
+ * Where the table begins that ends a plan: the changes of the tempo and signature, or in a song with cells what the
+ * launcher does by itself.
+ */
 export const changesAt = (plan) => plan.length - Math.max(0, plan[14] - 1)
 
-/** Where the cells of the clip launcher begin. They end a plan too. */
-const cellsAt = (plan) => plan.length - plan[19] * CELL_WORDS
+/** Where the cells of the clip launcher begin. */
+const cellsAt = (plan) => changesAt(plan) - plan[19] * CELL_WORDS
+
+/** The samples that cells play at the tempo of a row. The table has three counts, 7 numbers for a row, then 6 for what
+ * follows a cell and 6 for each of these, the third being the sample. */
+function pacedSamples(plan) {
+  const at = changesAt(plan)
+  if (!plan[19] || at === plan.length) return []
+  const from = at + 3 + plan[at] * 7 + plan[at + 1] * 6
+  return Array.from({ length: plan[at + 2] }, (_, i) => plan[from + 6 * i + 2])
+}
 
 /** The ids of the samples that devices, clips and cells use, each once. */
 export function planSamples(plan) {
@@ -95,7 +107,8 @@ export function planSamples(plan) {
   const ids = new Set(plan.subarray(at, at + plan[11]))
   ids.delete(0) // an empty slot
   for (let i = clipsAt(plan), endClip = i + plan[15] * CLIP_WORDS; i < endClip; i += CLIP_WORDS) ids.add(plan[i + 1])
-  for (let i = cellsAt(plan); i < plan.length; i += CELL_WORDS) if (plan[i + 2] && plan[i + 3]) ids.add(plan[i + 3]) // no Stop, no notes
+  for (let i = cellsAt(plan); i < changesAt(plan); i += CELL_WORDS) if (plan[i + 2] && plan[i + 3]) ids.add(plan[i + 3]) // no Stop, no notes
+  for (const id of pacedSamples(plan)) ids.add(id)
   return [...ids]
 }
 
@@ -137,10 +150,13 @@ export function planLanesEnd(plan) {
 
 /** The same arrangement without metronome, loop and clip launcher, for an export. */
 export function mixPlan(plan) {
-  let end = cellsAt(plan)
+  // Without cells, changes of the tempo stay.
+  let end = plan[19] ? cellsAt(plan) : plan.length
   // The notes of cells stand before them. A cell with an id but no sample holds as many as its fifth word says.
-  for (let i = end; i < plan.length; i += CELL_WORDS) if (plan[i + 2] && !plan[i + 3]) end -= plan[i + 4] * NOTE_WORDS
+  const last = changesAt(plan)
+  for (let i = end; i < last; i += CELL_WORDS) if (plan[i + 2] && !plan[i + 3]) end -= plan[i + 4] * NOTE_WORDS
   const words = plan.slice(0, end)
+  if (plan[19]) words[14] = 1
   words[19] = 0
   words[3] = 0
   words[4] = 0

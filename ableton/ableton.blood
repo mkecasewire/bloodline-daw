@@ -7,6 +7,8 @@ priv const MAX_TRACKS: u64 = 256
 priv const MAX_CLIPS: u64 = 10000
 priv const MAX_SOURCES: u64 = 1000
 priv const MIN_CLIP_S: f64 = 0.001
+// Warp markers closer than this, in beats and in seconds, are one.
+priv const SAME_PLACE: f64 = 0.0001
 // Live's lowest send level: nothing is sent.
 priv const SEND_OFF: f64 = 0.00032
 
@@ -34,7 +36,7 @@ pub struct Set {
     pub returns: Vec<Strip> = []
     pub main: Strip = Strip {}
     /// The rows of the Session View by name, which is empty for one without a name of its own.
-    pub scenes: Vec<str> = []
+    pub scenes: Vec<Scene> = []
     /// More notes, points, zones, devices or racks in racks than this reader keeps.
     pub cut_short: bool = false
 }
@@ -50,9 +52,12 @@ pub struct Source { pub file: u64, pub map: Vec<f64>, pub semitones: f64 }
 
 /// The number among `sources` of a file played as it is, which is added with its file if it is new. `.None` when there
 /// is no room.
-pub fn Set.recording(mut s: Set, file: File) -> Option<u64> {
+pub fn Set.recording(mut s: Set, file: File) -> Option<u64> { s.stretched(file, [], 0.0) }
+
+/// The same for a file that is stretched, with the map and semitones of its source.
+pub fn Set.stretched(mut s: Set, file: File, map: [f64], semitones: f64) -> Option<u64> {
     let n = s.files.find_index({ f => f.path == file.path }) ?? s.files.len()
-    let plain = Source { file: n, map: [], semitones: 0.0 }
+    let plain = Source { file: n, map: map.to_vec(), semitones }
     if s.sources.find_index({ x => x == plain }) is .Some(i) { return .Some(i) }
     if s.sources.len() >= MAX_SOURCES { return .None }
     if n == s.files.len() { s.files.push(file.clone()) }
@@ -101,14 +106,16 @@ struct Reader {
     clips: u64 = 0
     // Clips that could not be used, by reason.
     broken: u64 = 0
+    tiny: u64 = 0
     too_many: u64 = 0
     // Clips of the Session View that lose something, by what.
     launched: u64 = 0
     followed: u64 = 0
+    // Those that choose any clip, also the one that plays.
+    any: u64 = 0
     late: u64 = 0
     early: u64 = 0
     // Tracks that automation switches on and off.
-    switched: u64 = 0
     muted: u64 = 0
     rerouted: u64 = 0
     // Clips that sound different, by the kind of stretching in Live.
@@ -123,8 +130,17 @@ struct Reader {
     zones_read: u64 = 0
     devices_read: u64 = 0
     plugin_text: u64 = 0
+    // The grooves of the set, the clips of notes that got theirs, the audio clips that did not, and whether chance was left out.
+    pool: Vec<SetGroove> = []
+    swung: u64 = 0
+    stiff: u64 = 0
+    chancy: bool = false
     // The envelopes of the track being read, by the id of the setting that they control.
     curves: Map<str, u32> = Map.new<str, u32>()
+    // The automation that settings get from the macro of a rack, by setting.
+    driven: Map<u32, Vec<Point>> = Map.new<u32, Vec<Point>>()
+    // Settings of plugins that an automated macro moves.
+    foreign_moves: u64 = 0
 }
 
 // A group's own state together with that of the groups around it.
@@ -145,9 +161,11 @@ pub fn read(xml: [u8]) -> Set fails { Refused } {
     if live == 0 || doc.find(live, "Tracks") == 0 { fail refuse("it is not an Ableton Live set") }
     let r = Reader { doc: move doc, set: Set {} }
     r.song(live)
+    r.grooves(live)
     r.tracks(live)
     r.returns(live)
     r.scenes(live)
+    r.groove_report()
     r.report()
     move r.set
 }
@@ -161,11 +179,14 @@ pub fn Reader.song(mut r: Reader, live: u32) {
     let main = r.doc.child(live, "MasterTrack")
     if main == 0 { main = r.doc.child(live, "MainTrack") }
     let mixer = r.doc.find(main, "DeviceChain/Mixer")
-    r.set.bpm = std.f64.clamp(r.doc.num(mixer, "Tempo/Manual") ?? 120.0, MIN_BPM, MAX_BPM)
+    let own = r.doc.num(mixer, "Tempo/Manual") ?? 120.0
+    r.set.bpm = std.f64.clamp(own, MIN_BPM, MAX_BPM)
     // This finds the curves of the main track, the tempo's among them.
     r.set.main = r.strip(main, .None)
     let tempos = r.moves(r.doc.child(mixer, "Tempo"), MIN_BPM, MAX_BPM)
-    if !tempos.is_empty() { r.set.bpm = tempos[0].value }
+    if !tempos.is_empty() { r.set.bpm = tempos[0].value } else if r.set.bpm != own {
+        r.change("The tempo of ${std.f64.round(std.f64.clamp(own, 0.0, 1000000.0)).to_u64()} beats a minute. It is ${r.tempo()} here, which is as far as it goes.")
+    }
     if tempos.view_of().any({ p => p.value != r.set.bpm }) { r.set.tempos = tempos }
     r.set.master_gain = r.doc.num(mixer, "Volume/Manual") ?? 1.0
     r.signatures(main, r.doc.child(mixer, "TimeSignature"))
@@ -263,7 +284,7 @@ pub fn Reader.tracks(mut r: Reader, live: u32) {
         }
         let track = Track {
             name: name.clone()
-            colour: std.f64.clamp(r.doc.num(node, "Color") ?? 0.0, 0.0, 1000.0).to_u32()
+            colour: r.colour(node)
             gain, mute
             pan: std.f64.clamp(r.doc.num(mixer, "Pan/Manual") ?? 0.0, -1.0, 1.0)
             solo: r.doc.on(mixer, "SoloSink")
@@ -296,13 +317,15 @@ pub fn Reader.report(mut r: Reader) {
     if !warps.is_empty() { r.change("Stretched clips that sound different, because Live uses ${std.text.join(warps, ", ")}.") }
     if r.pitch_warp > 0 { r.change("${count(r.pitch_warp, "clip")} in Re-Pitch: a new tempo no longer changes the pitch.") }
     if r.rerouted > 0 { r.change("${count(r.rerouted, "track")} that Live plays through another track or output: now through the group or Main.") }
-    if r.switched > 0 { r.leave("Automation that switches ${count(r.switched, "track")} on and off.") }
+    if r.foreign_moves > 0 { r.leave("Automation of macros, for ${count(r.foreign_moves, "setting")} of plugins or Max devices.") }
     if r.muted > 0 { r.leave("${count(r.muted, "audio clip")} that ${if r.muted == 1 { "is" } else { "are" }} switched off.") }
     if r.launched > 0 { r.change("${count(r.launched, "clip")} with a launch mode, legato or quantisation of ${if r.launched == 1 { "its" } else { "their" }} own: now as chosen at the top of the launcher.") }
     if r.late > 0 { r.change("${count(r.late, "clip")} of the Session View that Live starts elsewhere than at the loop: now from the start of the loop.") }
     if r.early > 0 { r.change("${count(r.early, "clip")} of the Session View with silence before the recording: now without it.") }
-    if r.followed > 0 { r.leave("The follow actions of ${count(r.followed, "clip or scene").replace("clip or scenes", "clips or scenes")}.") }
+    if r.followed > 0 { r.leave("The follow actions of ${count(r.followed, "clip or scene").replace("clip or scenes", "clips or scenes")} that jump to a chosen one or play a clip without a loop again.") }
+    if r.any > 0 { r.change("${count(r.any, "follow action")} that ${if r.any == 1 { "chooses" } else { "choose" }} any clip or scene: now any other.") }
     if r.broken > 0 { r.leave("${count(r.broken, "clip")} whose audio or timing could not be read.") }
+    if r.tiny > 0 { r.leave("${count(r.tiny, "audio clip")} shorter than a thousandth of a second.") }
     if r.too_many > 0 { r.leave("${count(r.too_many, "clip")}, because the project is full.") }
     if r.set.cut_short { r.leave("What the set holds beyond 10,000 note clips or devices, or 200,000 notes or points of automation.") }
 }
@@ -449,6 +472,7 @@ pub fn Reader.audio_clip(mut r: Reader, mut track: Track, clip: u32) {
         r.muted += 1
         return
     }
+    r.audio_groove(clip)
     let .Some(file) = r.file(r.doc.child(clip, "SampleRef")) else {
         r.broken += 1
         return
@@ -466,6 +490,9 @@ pub fn Reader.audio_clip(mut r: Reader, mut track: Track, clip: u32) {
         r.too_many += 1
         return
     }
+    let playing = 0.0
+    for w in windows { playing += w.length * h.unit }
+    if playing < MIN_CLIP_S { r.tiny += 1 }
     let gain = r.doc.num(clip, "SampleVolume") ?? 1.0
     let last = windows.len() - 1
     for i in 0..windows.len() {
@@ -498,10 +525,22 @@ pub fn Reader.markers(r: Reader, clip: u32) -> Vec<(f64, f64)> {
 struct Warp { first: f64, map: Vec<f64> }
 
 // `.None` unless there are two markers or more, rising in both beats and seconds.
-priv fn warp_map(markers: Vec<(f64, f64)>, seconds: f64, beat: f64) -> Option<Warp> {
-    if markers.len() < 2 { return .None }
-    for i in 1..markers.len() {
-        if !(markers[i].0 - markers[i - 1].0 > 0.0000001) || !(markers[i].1 - markers[i - 1].1 > 0.0000001) { return .None }
+priv fn warp_map(all: Vec<(f64, f64)>, seconds: f64, beat: f64) -> Option<Warp> {
+    if all.len() < 2 { return .None }
+    // Live leaves markers in one place, a rounding error apart. Only the first of them counts.
+    let markers: Vec<(f64, f64)> = [all[0]]
+    for m in all {
+        let last = markers[markers.len() - 1]
+        let (beats, time) = (m.0 - last.0, m.1 - last.1)
+        if beats < SAME_PLACE && time.abs() < SAME_PLACE { continue }
+        if !(beats > 0.0000001) || !(time > 0.0000001) { return .None }
+        markers.push(m)
+    }
+    if markers.len() == 1 {
+        // Live reads the tempo from two such markers all the same. One that no song has must come from rounding.
+        let (a, b) = (all[0], all[all.len() - 1])
+        let bpm = 60.0 * (b.0 - a.0) / (b.1 - a.1)
+        markers.push((a.0 + 1.0, a.1 + (if bpm >= MIN_BPM && bpm <= MAX_BPM { 60.0 / bpm } else { beat })))
     }
     let first = beat_at(markers, 0.0)
     let points: Vec<(f64, f64)> = [(0.0, 0.0)]

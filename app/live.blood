@@ -6,6 +6,8 @@ pub struct LiveImport {
     pub name: str
     pub set: ableton.Set
     pub found: Vec<bool>
+    /// For each file the folder of another with the same name, which may not be the right one. Empty for none.
+    pub unsure: Vec<str> = []
     pub conversions: Vec<LiveConversion> = []
     pub room: u64 = 0
     pub report: LiveReport = LiveReport {}
@@ -13,6 +15,9 @@ pub struct LiveImport {
 
 @derive(std.Json)
 priv struct Needs { files: Vec<ableton.File>, sources: Vec<ableton.Source>, conversions: Vec<LiveConversion> }
+
+@derive(std.Json)
+priv struct Told { notice: str, came: Vec<str>, changed: Vec<str>, left_out: Vec<str> }
 
 priv const LIVE_W: f64 = 520.0
 priv const ROW: f64 = 18.0
@@ -30,6 +35,7 @@ pub fn Model.open_live(mut m: Model, name: str, xml: [u8]) -> bool {
         m.notice = "$name was not imported: $reason."
         return false
     } }
+    set.unpack_racks(session.MAX_TRACKS)
     add_live_recordings(mut set)
     let found = [false for _ in set.files]
     let pending = LiveImport { name: name.clone(), set, found }
@@ -46,6 +52,12 @@ pub fn Model.live_needs(m: Model) -> str {
     } else { "" }
 }
 
+/// What became of the set, or the notice that says why it was refused, as JSON. For tools/live_sets.mjs.
+pub fn Model.live_report(m: Model) -> str {
+    let r = if m.live is .Some(x) { x.report.clone() } else { LiveReport {} }
+    std.json.encode(Told { notice: m.notice.clone(), came: r.came.clone(), changed: r.changed.clone(), left_out: r.left_out.clone() })
+}
+
 /// Marks files as found. False for the wrong number of them.
 pub fn Model.live_found(mut m: Model, found: [u8]) -> bool {
     let held = std.mem.replace(mut m.live, .None)
@@ -56,6 +68,25 @@ pub fn Model.live_found(mut m: Model, found: [u8]) -> bool {
     m.stale = true
     ok
 }
+
+/// Says where files lie that only share the name of a missing one: a JSON list with a folder or nothing for each file of the set.
+/// False if it does not fit.
+pub fn Model.live_unsure(mut m: Model, json: [u8]) -> bool {
+    if json.len() > 16777216 { return false }
+    let places = std.json.decode_bytes<Vec<str>>(json) catch { std.json.Bad { .. } => return false }
+    let held = std.mem.replace(mut m.live, .None)
+    let .Some(x) = move held else { return false }
+    let ok = places.len() == x.found.len()
+    if ok { x.unsure = places }
+    m.live = .Some(x)
+    m.stale = true
+    ok
+}
+
+// Taken because the user said so, by nothing but the name.
+priv fn LiveImport.by_name(x: LiveImport, i: u64) -> bool { i < x.unsure.len() && x.found[i] && !x.unsure[i].is_empty() }
+
+priv fn LiveImport.unsure_at(x: LiveImport, i: u64) -> str { if i < x.unsure.len() && !x.found[i] { x.unsure[i].clone() } else { "" } }
 
 /// Replaces the project with the set and shows what became of it. `ids` are the samples of its sources, 0 for none.
 pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
@@ -71,9 +102,16 @@ pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
         }
         if !lost.is_empty() {
             let lines: Vec<str> = ["${ableton.count(lost.len(), "audio file")}, missing or not readable: ${some_names(lost)}."]
+            let same = [i for i in 0..x.set.files.len() if !x.unsure_at(i).is_empty()]
+            if !same.is_empty() {
+                let more = if same.len() == 1 { "" } else { " The same goes for ${same.len() - 1} more." }
+                lines.push("${file_name(x.set.files[same[0]].path)}: there is one in ${x.unsure[same[0]]}, but it may belong to another song.$more")
+            }
             lines.append_move(std.mem.replace(mut x.report.left_out, []))
             x.report.left_out = lines
         }
+        let named = [file_name(x.set.files[i].path) for i in 0..x.set.files.len() if x.by_name(i)]
+        if !named.is_empty() { x.report.changed.push("${ableton.count(named.len(), "audio file")}, taken by the name alone: ${some_names(named)}.") }
         m.menu = .LeftOut
     }
     m.live = .Some(x)
@@ -101,6 +139,11 @@ priv fn file_name(path: str) -> str {
     parts[parts.len() - 1].clone()
 }
 
+priv fn in_every_project(folder: str) -> bool {
+    let name = std.text.lower(folder)
+    ["samples", "imported", "recorded", "processed", "consolidate", "crop", "freeze", "reverse"].any({ x => name == x })
+}
+
 /// The folders that hold the files not found yet, one for each place on the computer, and how many files each holds. The
 /// one with the most comes first. They are written so that they can be pasted into the window of the browser.
 pub fn LiveImport.folders(x: LiveImport) -> Vec<(str, u64)> {
@@ -118,6 +161,12 @@ pub fn LiveImport.folders(x: LiveImport) -> Vec<(str, u64)> {
             places[k].1 += 1
         } else { places.push((parts, 1)) }
     }
+    // The folder of the project shows that the files are those of this song; every project has a `Samples/Imported`.
+    for k in 0..places.len() {
+        while places[k].0.len() > 2 && in_every_project(places[k].0[places[k].0.len() - 1]) {
+            places[k].0.truncate(places[k].0.len() - 1)
+        }
+    }
     places.sort_by { p, q => q.1.cmp(p.1) }
     [(std.text.join(p.0, if p.0.len() > 0 && p.0[0].len() == 2 && p.0[0].byte(1) == ':' { "\\" } else { "/" }), p.1) for p in places]
 }
@@ -132,7 +181,10 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
     folders.truncate(SHOWN_FOLDERS)
     // Where the list of files begins.
     let top = if missing > 0 { 96.0 + folders.len().to_f64() * ROW } else { 78.0 }
-    let h = top + 64.0 + rows.to_f64() * ROW
+    let unsure: u64 = 0
+    for i in 0..count { if !x.unsure_at(i).is_empty() { unsure += 1 } }
+    let files_end = top + rows.to_f64() * ROW
+    let h = files_end + if unsure > 0 { 102.0 } else { 64.0 }
     // What is missing comes first.
     let order = [i for i in 0..count if !x.found[i]]
     for i in 0..count { if x.found[i] { order.push(i) } }
@@ -167,11 +219,21 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
                     break
                 }
                 let i = order[k]
-                write(mut v, file_name(x.set.files[i].path), 16.0, y, LIVE_W - 110.0, 14.0, if x.found[i] { DIM_TEXT } else { TEXT }, small)
-                write(mut v, if x.found[i] { "found" } else { "missing" }, LIVE_W - 86.0, y, 70.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
+                let place = x.unsure_at(i)
+                let name = if place.is_empty() { file_name(x.set.files[i].path) } else { "${file_name(x.set.files[i].path)} (not sure: one is in $place)" }
+                write(mut v, name, 16.0, y, LIVE_W - 110.0, 14.0, if x.found[i] { DIM_TEXT } else { TEXT }, small)
+                write(mut v, if x.by_name(i) { "by name" } else if x.found[i] { "found" } else { "missing" }, LIVE_W - 86.0, y, 70.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
             }
             if !m.song.project().tracks.is_empty() {
                 write(mut v, "This replaces the open project. Saved versions stay in Earlier versions.", 16.0, h - 56.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
+            }
+            if unsure > 0 {
+                let what = if unsure == 1 { "1 has the right name, but may be from another song." } else { "$unsure have the right name, but may be from another song." }
+                write(mut v, what, 16.0, files_end + 14.0, LIVE_W - 180.0, 14.0, TEXT, small)
+                let pad = ui.Insets { left: (LIVE_W - 146.0).to_f32(), top: (files_end + 8.0).to_f32(), right: 16.0, bottom: 0.0 }
+                v.col("unsure", ui.Box { w: .Fill, h: .Hug, pad }) { mut v =>
+                    button(mut v, "take", if unsure == 1 { "Use it anyway" } else { "Use all $unsure" }, .Plain, 130.0, 26.0, false, Msg.TakeUnsure)
+                }
             }
             let pad = ui.Insets { left: 16.0, top: (h - 38.0).to_f32(), right: 16.0, bottom: 0.0 }
             v.row("buttons", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>

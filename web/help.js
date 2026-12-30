@@ -22,8 +22,20 @@ export function searchPages(pages, query) {
   return results
 }
 
-/** The build puts the pages and their pictures in the document. Opening the guide needs no network. */
-export function createGuide(guide, surface) {
+/** What the page What is new lists, by the bold words that begin each entry: the last day first, and each day the best first. */
+export function listNews(guide) {
+  return [...guide.querySelectorAll('#guide-new li > strong:first-child')].map((title) => title.textContent.replace(/\.$/, ''))
+}
+
+/** The line about the entries that are not in `seen`; empty if there are none. */
+export function newsLine(entries, seen) {
+  const fresh = entries.filter((entry) => !seen.includes(entry))
+  if (fresh.length < 2) return fresh.join('')
+  return `${fresh[0]}, and ${fresh.length - 1} more`
+}
+
+/** The build puts the pages and their pictures in the document. Opening the guide needs no network. `run` gets the name of a command in the app. */
+export function createGuide(guide, surface, run) {
   const search = guide.querySelector('#guide-search')
   const index = guide.querySelector('details')
   const nav = guide.querySelector('nav')
@@ -75,6 +87,10 @@ export function createGuide(guide, surface) {
   }
 
   guide.addEventListener('click', event => {
+    if (event.target.matches('button.command')) {
+      surface.focus({ preventScroll: true })
+      return run(event.target.textContent)
+    }
     const link = event.target.closest('a')
     if (!link || !link.getAttribute('href').startsWith('#guide-')) return
     event.preventDefault()
@@ -96,8 +112,10 @@ export function createGuide(guide, surface) {
     close()
   })
 
-  return function openGuide() {
+  /** Opens the guide where it was, or at the page with this name. */
+  return function openGuide(page) {
     guide.hidden = false
+    if (page) return read(articles.find(article => article.id === 'guide-' + page))
     current.hidden = false
     search.value = ''
     list()

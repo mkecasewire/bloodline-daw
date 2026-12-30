@@ -65,6 +65,12 @@ a long list. Choose a recording to assign it.
   repeats from the loop point. Move the loop handle to change what repeats.
   Loop edits take effect on the next note. With a handle selected, use the
   left and right arrows to move one frame, or **Shift** and an arrow for ten.
+- **Filter and more** has a filter with its own envelope, an envelope for the pitch, and four settings for how notes play.
+- **One voice** ends a note when the next one starts, as for a bass.
+- **Glide** slides from one note to the next. With **One voice** on, only notes that overlap slide, and the
+  recording runs on, as in an 808 bass.
+- **One-shot** plays to the end however short the note is, without the loop. **Release** then fades the end.
+- **Reverse** plays from the end to the start.
 - Try **Natural** for a quick attack or **Slow swell** for a gradual start.
 
 **Replace** lets you pick another recording. **Clear assignment** disconnects
@@ -88,6 +94,13 @@ Normally harder hits choose higher layers. Turn on **Round robin** to cycle
 through them instead. Give two pads the same nonzero **Choke group** to let
 one hit cut off the other, as with a closed and open hi-hat.
 **Cut previous** stops an earlier hit on the same pad.
+
+## Give a drum its own track
+
+To put an effect on one drum, choose its pad and press **Own track**. To do this for every
+drum that is played, open the menu of the track and choose **Split all drums**. The song sounds as before:
+the effects, volume and automation of the track are now on a group around the new tracks. Pads with the
+same **Choke group** stay together on one track. Remove effects on notes, such as Scale, first.
 
 ## Load an SF2 or SFZ instrument
 

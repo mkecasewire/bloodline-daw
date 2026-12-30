@@ -44,13 +44,13 @@ export class Engine {
     })
   }
 
-  /** Gives the next `render` the sound of the input. False while no track hears it. See `bl_input`. */
-  hear(left, right) {
+  /** Gives the next `render` the sound of input `number`. False while no track hears it. See `bl_input`. */
+  hear(number, left, right) {
     const { length } = left
     const view = new Float32Array(this.x.memory.buffer, this.inputPtr, 2 * length)
     view.set(left)
     view.set(right, length)
-    return !!this.x.bl_input(this.handle, this.inputPtr, length, this.inputPtr + 4 * length, length)
+    return !!this.x.bl_input(this.handle, number, this.inputPtr, length, this.inputPtr + 4 * length, length)
   }
 
   /** Gives the next `render` sound for a track that is played by hand outside the engine. See `bl_played`. */
@@ -60,6 +60,23 @@ export class Engine {
     view.set(left)
     view.set(right, length)
     this.x.bl_played(this.handle, track, this.inputPtr, length, this.inputPtr + 4 * length, length)
+  }
+
+  /** Gives the next `render` what came back to the place of a device. See `bl_outside_give`. */
+  giveOutside(device, left, right) {
+    const { length } = left
+    const view = new Float32Array(this.x.memory.buffer, this.inputPtr, 2 * length)
+    view.set(left)
+    view.set(right, length)
+    this.x.bl_outside_give(this.handle, device, this.inputPtr, length, this.inputPtr + 4 * length, length)
+  }
+
+  /** Puts what left there in the last `render` into `outLeft` and `outRight`. Returns its place in the song in seconds, or −1. */
+  takeOutside(device, frames) {
+    const at = this.x.bl_outside_take(this.handle, device, this.inputPtr, frames, this.inputPtr + 4 * frames, frames)
+    this.outLeft = new Float32Array(this.x.memory.buffer, this.inputPtr, frames)
+    this.outRight = new Float32Array(this.x.memory.buffer, this.inputPtr + 4 * frames, frames)
+    return at
   }
 
   /** Puts effects between keys played by hand and the instrument. Returns the keys that have to end. See `bl_note_effects`. */
@@ -77,7 +94,9 @@ export class Engine {
   }
 
   /** Renders the next `frames` (up to 4096) into `left` and `right`. */
-  render(frames) {
+  render(frames, realtime = false) {
+    // Exports need the room from the first frame. The worklet schedules its own steps.
+    if (!realtime) while (this.x.bl_room_step?.(this.handle)) {}
     this.x.bl_render(this.handle, this.leftPtr, frames, this.rightPtr, frames)
     const { buffer } = this.x.memory
     if (this.left.buffer !== buffer || this.left.length !== frames) {

@@ -221,9 +221,10 @@ function sameDevices(a, b) {
  * - `onRelease(deviceId)`: called when an input is disconnected or all its keys and controls are released together.
  * - `onDevices(devices)`: called when MIDI connects and whenever connected MIDI inputs change.
  * - `onProblem(text)`: called with a plain-English explanation when Web MIDI is unavailable or refused.
+ * - `taken(deviceId, data)`: whether a note-on is for something else, such as a pad that launches a clip.
  * - `onKeyboard({ enabled, octave, velocity })`: called when computer keyboard settings change.
  */
-export function createNoteInput({ context, onNote, onControl, onRelease, onDevices, onProblem, onKeyboard } = {}) {
+export function createNoteInput({ context, onNote, onControl, onRelease, onDevices, onProblem, onKeyboard, taken = () => false } = {}) {
   const win = typeof globalThis.window !== 'undefined' ? globalThis.window : null
   const doc = typeof globalThis.document !== 'undefined' ? globalThis.document : null
 
@@ -320,6 +321,7 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
     if (selectedId !== null && selectedId !== deviceId) return
     const parsed = parseMidiMessage(event?.data)
     if (!parsed) return
+    if (parsed.kind === 'noteOn' && taken(deviceId, event.data)) return
     const time = audioTime(midiEventMs(event))
     const { channel } = parsed
 

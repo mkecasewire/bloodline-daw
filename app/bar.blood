@@ -93,10 +93,10 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
         }
         group(mut v, "play") { mut v =>
             let playing = m.clock.playing
-            icon_button(mut v, "play", if playing { "Pause (Space)" } else { "Play (Space)" }, if playing { .Pause } else { .Play }, if playing { .Record } else { .Plain }, 34.0, 24.0, true, Msg.PlayStop)
-            icon_button(mut v, "stop", "Stop and return to the start marker", .Stop, .Plain, 29.0, 24.0, true, Msg.Stop)
-            icon_button(mut v, "loop", "Loop (Ctrl+L)", .Loop, if p.loop_on { .On } else { .Plain }, 29.0, 24.0, true, Msg.ToggleLoop)
-            icon_button(mut v, "record", if m.taking() { "Stop recording" } else { "Record" }, .Record, if m.taking() { .Record } else { .Plain }, 29.0, 24.0, true, Msg.Record)
+            transport_button(mut v, "play", if playing { "Pause (Space)" } else { "Play (Space)" }, if playing { .Pause } else { .Play }, if playing { .Record } else { .Plain }, 34.0, 24.0, Msg.PlayStop)
+            transport_button(mut v, "stop", "Stop and return to the start marker", .Stop, .Plain, 29.0, 24.0, Msg.Stop)
+            transport_button(mut v, "loop", "Loop (Ctrl+L)", .Loop, if p.loop_on { .On } else { .Plain }, 29.0, 24.0, Msg.ToggleLoop)
+            transport_button(mut v, "record", if m.taking() { "Stop recording" } else { "Record" }, .Record, if m.taking() { .Record } else { .Plain }, 29.0, 24.0, Msg.Record)
         }
         let edge = fill(mut v, BUTTON_EDGE)
         v.stack("position", ui.Box { w: px(155.0), h: px(26.0), style: edge }) { mut v =>

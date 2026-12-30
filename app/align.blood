@@ -1,0 +1,189 @@
+/// Line up: moves selected audio clips to match the timing of the first one without stretching.
+namespace app
+
+// Requests to the host; see docs/architecture.md.
+priv const ALIGN_START: u32 = 109
+priv const ALIGN_CANCEL: u32 = 110
+priv const ALIGN_DONE: u32 = 111
+
+priv const ALIGN_W: f64 = 420.0
+priv const ALIGN_H: f64 = 128.0
+
+/// Commands of the Line up panel.
+@derive(Copy, Eq)
+pub enum AlignAction { Start, Cancel }
+
+/// What the Line up panel knows about aligning selected clips to the first one.
+pub struct AlignState {
+    pub running: bool = false
+    pub progress: f64 = 0.0
+    pub note: str = ""
+    pub ref_id: u32 = 0
+    pub target_ids: Vec<u32> = []
+}
+
+priv fn picked_audio_clips(m: Model) -> Vec<u32> {
+    [id for id in m.picked if m.song.clip(id) is .Some(c) && m.song.sample(c.sample).is_some()]
+}
+
+priv fn on_align(mut m: Model, action: AlignAction) {
+    match action {
+        .Start => start_align(mut m)
+        .Cancel => cancel_align(mut m)
+    }
+}
+
+priv fn start_align(mut m: Model) {
+    m.finish_edit()
+    m.notice = ""
+    if m.taking() { m.notice = stop_first("line up clips"); return }
+    let audio = picked_audio_clips(m)
+    if audio.len() < 2 {
+        m.notice = "Select at least two audio clips to line up."
+        return
+    }
+    let ref_id = audio[0]
+    let target_ids = [audio[i] for i in 1..audio.len()]
+    m.aligning = AlignState { running: true, progress: 0.0, note: "Lining up clips…", ref_id, target_ids }
+    m.menu = .Align
+    m.ask(ALIGN_START, ref_id.to_f64())
+    m.stale = true
+}
+
+/// Cancels any running Line up worker and clears its state.
+pub fn cancel_align(mut m: Model) {
+    let was_running = m.aligning.running
+    m.aligning = AlignState {}
+    if m.menu is .Align { m.menu = .None }
+    if was_running { m.ask(ALIGN_CANCEL, 0.0) }
+    m.stale = true
+}
+
+priv fn align_targets(m: Model) -> Vec<f64> {
+    if !m.aligning.running || m.aligning.ref_id == 0 || m.aligning.target_ids.is_empty() { return [] }
+    let out: Vec<f64> = [m.aligning.ref_id.to_f64()]
+    for id in m.aligning.target_ids { out.push(id.to_f64()) }
+    out
+}
+
+priv fn align_progress(mut m: Model, progress: f64) {
+    if !progress.is_finite() || !m.aligning.running { return }
+    m.aligning.progress = std.f64.clamp(progress, 0.0, 1.0)
+    m.stale = true
+}
+
+priv fn unsure_note(m: Model, id: u32) -> str {
+    if m.song.clip(id) is .Some(c) && !c.name.is_empty() {
+        return "Not sure where \"${c.name}\" lines up with the first clip. Nothing was moved."
+    }
+    "Not sure where the clips line up. Nothing was moved."
+}
+
+priv fn align_apply(mut m: Model, ids: [u32], ok: [u32], offsets_s: [f64], confidences: [f64], flipped: [u32]) -> bool {
+    if !m.aligning.running || ids.is_empty() { return false }
+    if ok.len() != ids.len() || offsets_s.len() != ids.len() || confidences.len() != ids.len() || flipped.len() != ids.len() {
+        return false
+    }
+    if ids.len() != m.aligning.target_ids.len() {
+        m.aligning.running = false
+        m.aligning.progress = 0.0
+        m.aligning.note = "Not sure where the clips line up. Nothing was moved."
+        m.notice = m.aligning.note.clone()
+        m.menu = .Align
+        m.stale = true
+        return false
+    }
+    let ref_id = m.aligning.ref_id
+    let .Some(ref_clip) = m.song.clip(ref_id) else {
+        m.aligning = AlignState { note: "The first clip is no longer in the project. Nothing was moved." }
+        m.notice = m.aligning.note.clone()
+        m.menu = .Align
+        m.stale = true
+        return false
+    }
+    let bpm = m.bpm().to_owned()
+    let ref_s = session.beats_to_seconds(ref_clip.start, bpm)
+    let moves: Vec<(u32, f64)> = []
+    let any_flipped = false
+    for i in 0..ids.len() {
+        let id = ids[i]
+        if id != m.aligning.target_ids[i] || ok[i] == 0 || !offsets_s[i].is_finite() || !confidences[i].is_finite() {
+            m.aligning.running = false
+            m.aligning.progress = 0.0
+            m.aligning.note = unsure_note(m, id)
+            m.notice = m.aligning.note.clone()
+            m.menu = .Align
+            m.stale = true
+            return false
+        }
+        let target_s = std.f64.max(0.0, ref_s + offsets_s[i])
+        let target_beat = session.seconds_to_beats(target_s, bpm)
+        if !target_beat.is_finite() {
+            m.aligning.running = false
+            m.aligning.progress = 0.0
+            m.aligning.note = unsure_note(m, id)
+            m.notice = m.aligning.note.clone()
+            m.menu = .Align
+            m.stale = true
+            return false
+        }
+        moves.push((id, target_beat))
+        if flipped[i] != 0 { any_flipped = true }
+    }
+    if !m.song.set_clip_starts(moves) {
+        m.aligning.running = false
+        m.aligning.progress = 0.0
+        m.aligning.note = "Could not move the clips. Nothing was moved."
+        m.notice = m.aligning.note.clone()
+        m.menu = .Align
+        m.stale = true
+        return false
+    }
+    m.aligning.running = false
+    m.aligning.progress = 1.0
+    if any_flipped {
+        m.aligning.note = "Clips lined up. One is upside down compared to the first, so turning it upside down (inverting polarity) may help."
+        m.notice = m.aligning.note.clone()
+        m.menu = .Align
+    } else {
+        m.aligning.note = "Lined up ${ids.len()} clip${if ids.len() == 1 { "" } else { "s" }} to the first."
+        m.notice = m.aligning.note.clone()
+        m.menu = .None
+    }
+    m.ask(ALIGN_DONE, 1.0)
+    m.stale = true
+    true
+}
+
+priv fn align_panel(mut v: ui.View<Msg>, m: Model) {
+    let x = m.aligning
+    let text = if x.running {
+        "Lining up clips… ${(x.progress * 100.0).to_u32()}%"
+    } else if !x.note.is_empty() {
+        x.note.clone()
+    } else {
+        "Lining up clips…"
+    }
+    panel(mut v, m, (m.w - ALIGN_W) / 2.0, m.h / 3.0, ALIGN_W, ALIGN_H) { mut v =>
+        v.col("align", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 10.0 }) { mut v =>
+            line(mut v, "title", "Line up", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            line(mut v, "note", text, 11.0, 0, if x.running { DIM_TEXT } else { TEXT })
+            if x.running {
+                let bar_w = ALIGN_W - 28.0
+                v.stack("progress", ui.Box { w: px(bar_w), h: px(6.0) }) { mut v =>
+                    block(mut v, 0.0, 0.0, bar_w, 6.0, rgb(SOFT_RULE))
+                    block(mut v, 0.0, 0.0, bar_w * std.f64.clamp(x.progress, 0.0, 1.0), 6.0, rgb(ON))
+                }
+            }
+            v.space()
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                if x.running {
+                    button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Align { action: .Cancel })
+                } else {
+                    button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.Escape)
+                }
+            }
+        }
+    }
+}

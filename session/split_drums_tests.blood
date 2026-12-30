@@ -1,0 +1,92 @@
+/// Tests for taking a drum machine apart. That it sounds the same is checked with the engine in `web/split-drums.test.mjs`.
+namespace session
+
+priv fn hits_on(keys: [i32]) -> Vec<notes.Note> { [notes.Note { start: i.to_f64(), length: 0.5, pitch: keys[i] } for i in 0..keys.len()] }
+
+priv fn pads_named() -> Vec<str> { ["P$k" for k in 0..16u32] }
+
+priv fn drum_song() -> (Session, u32) {
+    let s = Session.new()
+    let t = s.add_track("Kit") ?? 0
+    assert s.set_instrument(t, catalog.DRUMS).is_some()
+    (s, t)
+}
+
+priv fn keys_on(s: Session, track: u32) -> Vec<i32> {
+    let all: Vec<i32> = []
+    for c in s.project().clips { if c.track == track { for n in s.clip_notes(c.id) ?? [] { all.push(n.pitch) } } }
+    all
+}
+
+test "the drums that are played get tracks in a group that keeps the mixer, and one undo brings the kit back" {
+    let (s, t) = drum_song()
+    let reverb = s.add_effect(t, catalog.REVERB, 0) ?? 0
+    let kit = if s.track(t) is .Some(x) && x.instrument is .Some(d) { d.id } else { 0 }
+    assert s.set_track_gain(t, 0.5) && s.set_track_pan(t, 0.25) && s.set_track_colour(t, 7)
+    // The snare's level, the kick's pitch and the volume of the track.
+    assert s.set_lane_points(Control { track: t, target: kit, param: 2 * 13 + 6 }, [Point { beat: 0.0, value: 0.5 }])
+    assert s.set_lane_points(Control { track: t, target: kit, param: 1 }, [Point { beat: 0.0, value: 3.0 }])
+    assert s.set_lane_points(Control { track: t, target: 0, param: VOLUME }, [Point { beat: 0.0, value: 0.3 }])
+    // Hats 6, 8 and 10 cut each other off; 6 and 10 are played. Key 90 has no pad.
+    let a = s.add_note_clip(t, "Beat", 0.0, 8.0, hits_on([36, 38, 42, 46, 36, 90])) ?? 0
+    let _ = s.add_note_clip(t, "Snare", 8.0, 4.0, hits_on([38]))
+    let (row, stop) = (s.add_row("One") ?? 0, s.add_row("Two") ?? 0)
+    assert s.set_cell_clip(row, t, a).is_some() && s.set_cell_stop(stop, t)
+    let one = s.add_row("Three") ?? 0
+    assert s.set_cell_notes(one, t, "Kick", 4.0, hits_on([36])).is_some()
+    let before = s.save()
+    let .Ok(made) = s.split_drums(t, .None, pads_named()) else { assert false; return }
+    assert made.tracks.len() == 3 && made.unplayed.len() == 12 && !has(made.unplayed, 10)
+    let p = s.project()
+    assert p.tracks[0].id == t && p.tracks[0].kind == GROUP && p.tracks[0].instrument.is_none() && p.tracks[0].gain == 0.5 && p.tracks[0].pan == 0.25
+    assert p.tracks[0].effects[0].id == reverb && p.tracks[0].lanes.len() == 1
+    assert [x.name.clone() for x in p.tracks] == ["Kit", "P0", "P2", "P6, P10"]
+    for x in p.tracks[1..] { assert x.group == t && x.colour == 7 && x.gain == 1.0 && x.effects.is_empty() }
+    assert keys_on(s, made.tracks[0]) == [36, 36, 90] && keys_on(s, made.tracks[1]) == [38, 38] && keys_on(s, made.tracks[2]) == [42, 46]
+    assert p.tracks[1].lanes.len() == 1 && p.tracks[1].lanes[0].param == 1 && p.tracks[2].lanes[0].param == 32 && p.tracks[3].lanes.is_empty()
+    let .Some(snare) = p.tracks[2].instrument.clone() else { assert false; return }
+    assert snare.params[2 * 13 + 6] == 0.36 && snare.params[6] == 0.0 && p.tracks[2].lanes[0].target == snare.id
+    // Every track answers each row: with its notes, or with silence.
+    assert p.cells.len() == 9
+    assert s.cell(one, made.tracks[0]) is .Some(c) && c.clip.is_some()
+    assert s.cell(one, made.tracks[1]) is .Some(c) && c.clip.is_none()
+    assert s.cell(stop, made.tracks[2]) is .Some(c) && c.clip.is_none()
+    // It is a valid song, and one step back.
+    let saved = s.save()
+    let other = Session.new()
+    other.load(std.bytes.of_str(saved)) catch { _ => { assert false; return } }
+    assert other.project().tracks == s.project().tracks
+    assert s.undo() && s.save() == before
+}
+
+test "one drum leaves the kit, beside it if nothing else shapes the sound" {
+    let (s, t) = drum_song()
+    let _ = s.add_note_clip(t, "Beat", 0.0, 8.0, hits_on([36, 38, 42]))
+    let .Ok(made) = s.split_drums(t, .Some(2), pads_named()) else { assert false; return }
+    assert made.tracks.len() == 2 && made.tracks[0] == t && [x.name.clone() for x in s.project().tracks] == ["Kit", "P2"]
+    assert s.project().tracks[0].kind == TRACK && keys_on(s, t) == [36, 42] && keys_on(s, made.tracks[1]) == [38]
+    // Now with an effect: a group goes around the two.
+    let _ = s.add_effect(t, catalog.REVERB, 0)
+    let .Ok(more) = s.split_drums(t, .Some(0), pads_named()) else { assert false; return }
+    assert s.project().tracks[0].kind == GROUP && [x.group for x in s.project().tracks] == [0, t, t, 0]
+    assert keys_on(s, more.tracks[0]) == [42] && keys_on(s, more.tracks[1]) == [36]
+}
+
+test "a split keeps takes and copies, and is refused where the sound could not stay" {
+    let (s, t) = drum_song()
+    let clip = s.add_note_clip(t, "Beat", 0.0, 4.0, hits_on([36, 38])) ?? 0
+    let _ = s.duplicate_clips([clip])
+    let .Ok(_) = s.split_drums(t, .None, pads_named()) else { assert false; return }
+    let samples = [c.sample for c in s.project().clips]
+    samples.sort()
+    samples.dedup()
+    assert s.project().clips.len() == 4 && samples.len() == 2
+    assert s.split_drums(t, .None, pads_named()) is .Err(.NoDrums) && s.split_drums(9999, .None, pads_named()) is .Err(.NoDrums)
+
+    let (o, k) = drum_song()
+    let _ = o.add_note_clip(k, "Beat", 0.0, 4.0, hits_on([42, 46]))
+    assert o.split_drums(k, .None, pads_named()) is .Err(.Alone)
+    let _ = o.add_note_clip(k, "Beat", 4.0, 4.0, hits_on([36]))
+    let _ = o.add_effect(k, catalog.NOTE_SCALE, 0)
+    assert o.split_drums(k, .None, pads_named()) is .Err(.NoteEffects) && o.split_drums(k, .Some(99), pads_named()) is .Err(_)
+}

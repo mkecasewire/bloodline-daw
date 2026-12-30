@@ -134,16 +134,18 @@ priv fn lane_value(points: [Point], time: f64) -> f64 {
                   std.num.min(a.value, b.value), std.num.max(a.value, b.value))
 }
 
-// Replace only the controls owned by lanes. Every new plan supplies all
+// Each control moves with the sound that reaches it then, which left the timeline a while ago. Replace only the controls
+// owned by lanes. Every new plan supplies all
 // stored settings, so deleting a lane automatically restores its knob.
-priv fn read_lanes(mut p: Plan, time: f64) {
+priv fn read_lanes(mut p: Plan, late: [u64], done: [u64], now: Moment) {
     let k = 0u64
     while k < p.lanes.len() {
         let row = p.lanes[k]
         let i = row.index
-        let x = lane_value(p.points[row.first..row.first + row.count], time)
         k += 1
         if row.what >= WHEELS { break }
+        let time = now.frame(lateness(p, late, done, row.what, i)).to_f64() / now.rate
+        let x = lane_value(p.points[row.first..row.first + row.count], time)
         if row.what == 1 {
             p.params[p.devices[i].first + row.param] = if row.whole { std.f64.round(x) } else { x }
         } else if row.what == 2 {
@@ -219,7 +221,7 @@ priv fn turn_wheels(mut e: Engine, end: u64, frames: u32) {
         let (what, index, at) = if k == NO_UNIT { (WHEELS, i, end) } else {
             match e.grid.decks[k].now {
                 .Song => (WHEELS, i, end)
-                .Notes(c) => (CELL_WHEELS, c, e.grid.decks[k].at + frames.to_u64())
+                .Notes(c) => (CELL_WHEELS, c, at_home(e.grid, e.grid.decks[k].at + frames.to_u64()))
                 _ => continue
             }
         }
@@ -239,11 +241,10 @@ priv fn is_moving(p: Plan) -> bool { !p.lanes.is_empty() || !p.motions.is_empty(
 // landed even as the tail clock advances.
 priv fn automate(mut e: Engine, frames: u32) {
     if !is_moving(e.current.plan) { return }
-    let end = if e.playing { e.pos + frames.to_u64() } else { e.pos }
-    let clock = e.clock() + frames.to_u64()
+    let now = e.moment(frames.to_u64())
     if e.listened > 0 { move_levels(mut e.current.plan.followers, e.listened.to_f64() / e.rate) }
     e.listened = 0
-    read_controls(mut e.current.plan, end, clock, e.rate)
+    read_controls(mut e.current.plan, e.current.late, e.current.done, now)
     let last_track = NO_UNIT
     for k in 0..e.current.plan.lanes.len() {
         let row = e.current.plan.lanes[k]
@@ -256,7 +257,8 @@ priv fn automate(mut e: Engine, frames: u32) {
         let (what, index, param) = (e.current.plan.motions[k].what, e.current.plan.motions[k].index, e.current.plan.motions[k].param)
         aim_control(mut e, what, index, param, frames)
     }
-    turn_wheels(mut e, end, frames)
+    // An instrument plays on time; what holds a track back comes after it.
+    turn_wheels(mut e, now.pos, frames)
 }
 
 // Sends a control to the value the plan has for it now.

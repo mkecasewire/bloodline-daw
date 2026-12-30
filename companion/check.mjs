@@ -5,11 +5,17 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
-import { join } from 'node:path'
+import { userInfo } from 'node:os'
+import { dirname, join } from 'node:path'
 import { connectCompanion } from '../web/companion.js'
 
 const [exe, wanted = 'Rude'] = process.argv.slice(2)
-const app = spawn(...(process.env.WINE ? [process.env.WINE, [exe, '--log']] : [exe, ['--log']]), { stdio: ['ignore', 'pipe', 'ignore'] })
+const { WINE } = process.env
+const drive = join(process.env.WINEPREFIX ?? join(process.env.HOME ?? '', '.wine'), 'drive_c')
+const run = (program, ...words) => (WINE ? [WINE, [program, ...words]] : [program, words])
+// As on a computer where no page has asked for Live sets yet.
+rmSync(join(WINE ? join(drive, 'users', userInfo().username, 'AppData/Local') : process.env.LOCALAPPDATA, 'Bloodline Companion/sets.txt'), { force: true })
+const app = spawn(...run(exe, '--log'), { stdio: ['ignore', 'pipe', 'ignore'] })
 process.on('exit', () => app.kill())
 let codes = []
 app.stdout.on('data', (text) => codes.push(...String(text).matchAll(/code (\d{6})/g)))
@@ -98,6 +104,49 @@ await assert.rejects(stranger.file(audioPath), /not paired/)
 stranger.end()
 rmSync(folder, { recursive: true })
 step('audio files are read by their path, and nothing else is')
+
+// ---- Live sets. The search leaves out the folder for passing files, so these lie at the root of a drive.
+const [setsFolder, setsShown] = process.env.WINE ? [`${folder}-sets`, 'C:/bloodline-check-sets'] : ['C:/bloodline-check-sets', 'C:/bloodline-check-sets']
+const setPath = `${setsShown}/Söng Project/Söng {1}.als`
+const set = Buffer.concat([Buffer.from([0x1f, 0x8b]), Buffer.alloc(300_000, 'x')])
+rmSync(setsFolder, { recursive: true, force: true })
+for (const inside of ['Söng Project', 'AppData']) mkdirSync(join(setsFolder, inside), { recursive: true })
+for (const name of ['Söng Project/Söng {1}.als', 'Söng Project/notes.txt', 'AppData/Hidden.als']) writeFileSync(join(setsFolder, name), set)
+writeFileSync(join(setsFolder, 'fake.als'), 'a password, not a set')
+assert.ok(companion.sets)
+const press = (what) => new Promise((resolve) => spawn(...run(join(dirname(exe), 'Answer.exe'), what)).on('exit', (code) => resolve(assert.equal(code, 0, `nothing to press: ${what}`))))
+const refused = /may not look for sets/
+const nobody = () => assert.fail('nothing may be listed')
+let asked = 0
+await assert.rejects(companion.file(setPath), /no such audio file/, 'before the user was asked')
+const stranger2 = await connectCompanion({ Socket: page })
+await assert.rejects(stranger2.findSets(nobody), /not paired/)
+stranger2.end()
+const [answer] = await Promise.allSettled([companion.findSets(nobody, () => asked++), press('no')])
+assert.match(answer.reason?.message, refused)
+assert.equal(asked, 1)
+await assert.rejects(companion.findSets(nobody, () => asked++), refused)
+assert.equal(asked, 1, 'a page cannot go on asking')
+await assert.rejects(companion.file(setPath), /no such audio file/, 'after a no')
+step('Live sets are neither listed nor read until the user allows it')
+await press('tick')
+const sets = []
+const search = companion.findSets((files) => sets.push(...files))
+await until(() => sets.some((one) => one.path === setPath) && sets.some((one) => one.path.endsWith('/fake.als')), 240_000)
+await companion.stopSets()
+await search
+const mine = sets.filter((one) => one.path.startsWith(setsShown))
+assert.deepEqual(mine.map((one) => one.path).sort(), [setPath, `${setsShown}/fake.als`].sort())
+const first = mine.find((one) => one.path === setPath)
+assert.equal(first.size, set.length)
+assert.ok(Math.abs(first.time - Date.now()) < 600_000)
+assert.ok(set.equals(Buffer.from(await (await companion.file(setPath)).arrayBuffer())))
+await assert.rejects(companion.file(`${setsShown}/fake.als`), /no such audio file/)
+await press('tick')
+await assert.rejects(companion.file(setPath), /no such audio file/, 'switched off again')
+await assert.rejects(companion.findSets(nobody), refused)
+rmSync(setsFolder, { recursive: true })
+step('Live sets are found, nothing else is listed, and it can be switched off again')
 
 // ---- Plugins
 const list = await until(async () => {
@@ -210,6 +259,37 @@ if (rude && companion.settings) {
   for (const wrong of [[[3000, 1]], [[0, 1.5]], [[0, NaN]], [[5, 1], [5, 0]]]) await assert.rejects(lead(wrong), /not right/)
   await companion.close(number)
   step('settings are listed by name and follow lines exactly')
+
+  // A hand on the knob in the window, which `follow` leaves alone until it lets go.
+  assert.ok(companion.hands)
+  const { plugin: hand } = await companion.open(rude.id, 48000)
+  const say = (word) => companion.setState(hand, new TextEncoder().encode(word))
+  const told = (event) => events.filter((e) => e.plugin === hand && e.event === event)
+  const knobs = async () => (await companion.settingsOf(hand)).slice(0, 2).map((x) => x.value)
+  await companion.follow(hand, [{ setting: 1, value: 0.25 }, { setting: 2, value: 0.75 }, { setting: 77777, value: 1 }])
+  await until(async () => (await knobs()).join() === '0.25,0.75')
+  // Showing a lane does not change the sound.
+  near((await companion.process(hand, { left: ones, right: ones, at: 0, ...place })).left, () => 0.5)
+  await say('touch')
+  const [edit] = await until(() => told('edit').length && told('edit'))
+  assert.deepEqual(told('touch'), [{ event: 'touch', plugin: hand, setting: 1, value: 0.25 }])
+  assert.deepEqual([edit.setting, edit.value], [1, 0.9])
+  await companion.follow(hand, [{ setting: 1, value: 0.1 }, { setting: 2, value: 0.3 }])
+  await until(async () => (await knobs()).join() === '0.9,0.3')
+  await say('polite')
+  await until(() => told('release').length === 1)
+  await companion.follow(hand, [{ setting: 1, value: 0.1 }])
+  await until(async () => (await knobs()).join() === '0.1,0.3')
+  assert.equal(told('edit').length, 1)
+  // A plugin whose sound hears its window gets its lane again after that.
+  await say('shared')
+  const level = () => companion.process(hand, { left: ones, right: ones, at: 0, ...place, moves: [{ at: 0, setting: 1, value: 0.75 }] })
+  near((await level()).left, () => 0.75)
+  await companion.follow(hand, [{ setting: 1, value: 0.2 }])
+  await until(async () => (await knobs())[0] === 0.2)
+  near((await level()).left, () => 0.75)
+  await companion.close(hand)
+  step('it tells what a hand does in a window, and moves the other knobs there')
 }
 
 // The instrument next to it says exactly when its keys are down.
