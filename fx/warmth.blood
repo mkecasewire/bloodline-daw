@@ -62,7 +62,6 @@ priv const WARM_H63_HALF: [f64; 16] = [
 ]
 
 /// The bass of one channel.
-@derive(Copy)
 priv struct WarmBass {
     low1: Svf64
     low2: Svf64
@@ -76,7 +75,6 @@ priv struct WarmBass {
 }
 
 /// The band of one channel that the air is made from, and what is kept of the result.
-@derive(Copy)
 priv struct WarmAir {
     from: Svf64
     to1: Svf64
@@ -87,7 +85,6 @@ priv struct WarmAir {
 }
 
 /// A rough ear: less bass, more treble.
-@derive(Copy)
 priv struct WarmEar { deep: Svf64, high: Svf64 }
 
 priv struct Warmth {
@@ -135,12 +132,20 @@ priv fn warm_svf(rate: f64, hz: f64, q: f64) -> Svf64 {
     f
 }
 
+priv fn warm_low(rate: f64) -> WarmBass {
+    WarmBass { low1: svf64_new(), low2: svf64_new(), quarters: [[0.0; 3]; 2], sub1: svf64_new(), sub2: svf64_new(), still: warm_svf(rate, 20.0, WARM_Q) }
+}
+
+priv fn warm_high(rate: f64) -> WarmAir {
+    WarmAir { from: svf64_new(), to1: svf64_new(), to2: svf64_new(), level: warm_svf(rate, WARM_LEVEL_HZ, WARM_Q), keep1: svf64_new(), keep2: svf64_new() }
+}
+
+priv fn warm_ear(rate: f64) -> WarmEar {
+    WarmEar { deep: warm_svf(rate, 38.0, 0.5), high: warm_svf(rate, 1500.0, WARM_Q) }
+}
+
 priv fn new_warmth(rate: f64) -> Warmth {
     let zero = std.simd.f64x2.splat(0.0)
-    let blank = svf64_new()
-    let low = WarmBass { low1: blank, low2: blank, quarters: [[0.0; 3]; 2], sub1: blank, sub2: blank, still: warm_svf(rate, 20.0, WARM_Q) }
-    let high = WarmAir { from: blank, to1: blank, to2: blank, level: warm_svf(rate, WARM_LEVEL_HZ, WARM_Q), keep1: blank, keep2: blank }
-    let ear = WarmEar { deep: warm_svf(rate, 38.0, 0.5), high: warm_svf(rate, 1500.0, WARM_Q) }
     let quarter_steps: [[f64; 3]; 2] = [[0.0; 3]; 2]
     for k in 0..2u64 { for i in 0..3u64 {
         let g = std.f64.tan(PI_F64 * WARM_QUARTERS[k][i] / rate)
@@ -154,14 +159,14 @@ priv fn new_warmth(rate: f64) -> Warmth {
         quarter_steps
         match_step: 1.0 - std.f64.exp(-1.0 / (WARM_MATCH_S * rate))
         s_step: 1.0 - std.f64.exp(-1.0 / (0.005 * rate))
-        lows: [low; 2]
-        highs: [high; 2]
+        lows: [warm_low(rate), warm_low(rate)]
+        highs: [warm_high(rate), warm_high(rate)]
         hiss: [warm_svf(rate, WARM_S_HZ, WARM_Q); 2]
         up1: [zero; 32], up2: [zero; 8]
         down2_even: [zero; 8], down2_odd: [zero; 4]
         down1_even: [zero; 32], down1_odd: [zero; 16]
-        before: [ear; 2]
-        after: [ear; 2]
+        before: [warm_ear(rate), warm_ear(rate)]
+        after: [warm_ear(rate), warm_ear(rate)]
     }
     warm_tune_bass(mut u)
     warm_tune_air(mut u)
