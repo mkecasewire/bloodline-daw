@@ -21,8 +21,22 @@ shortcuts back. Many computer keyboards can't tell more than a few keys held tog
 1. Connect the keyboard, click the piano button and choose **Use a MIDI keyboard**.
 2. Allow MIDI when the browser asks. The panel then shows the name of the keyboard.
 
-From then on it plays the selected track, also with the panel closed. The sustain pedal works;
-the pitch wheel does nothing yet. Safari has no MIDI: use Chrome, Edge or Firefox.
+From then on it plays the selected track, also with the panel closed. The sustain pedal works.
+Use Chrome, Edge or Firefox for MIDI. Safari does not support it.
+
+## Bend a note or add vibrato
+
+Hold a note or a chord. Move the pitch wheel up or down to bend the live notes by up to two
+semitones. Return it to the centre to play in tune. Raise the modulation wheel for vibrato.
+At the top it moves the pitch half a semitone either way, five times a second.
+
+Both wheels affect the notes you play on the selected track, including the computer keys.
+Written notes keep their pitch. If you play the same key as a written note, the most recent
+attack takes over until one lets go. On drums, the wheel changes the sound of the hit on
+that pad. It does not select another pad.
+
+Switching tracks or leaving the window resets both wheels. Unplugging a keyboard resets
+the wheels it controls. Bloodline does not save wheel movements in a note clip.
 
 ## If you hear nothing
 
@@ -30,5 +44,6 @@ the pitch wheel does nothing yet. Safari has no MIDI: use Chrome, Edge or Firefo
 - If another track has **S** on, only that one is heard.
 
 If the sound comes late, use speakers or headphones with a cable: Bluetooth adds a delay
-that Bloodline can't remove. What you play isn't written down yet. To keep a part, see
-[Writing notes](notes.md).
+that Bloodline can't remove.
+
+To keep what you play, see [Record notes and sound](recording.md).

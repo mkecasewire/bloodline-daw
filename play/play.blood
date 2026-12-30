@@ -1,2 +1,173 @@
-/// Plays instruments live from keys, on the audio thread. Builds `play.wasm`.
+/// Plays one instrument from a keyboard, independent of the song transport.
 namespace play
+
+// A released key can still have a velocity while the pedal is down.
+@derive(Copy)
+priv struct Key {
+    down: bool = false
+    velocity: f64 = 0.0
+}
+
+priv struct Player {
+    rate: f32
+    kind: u32
+    sound: synth.Instrument
+    keys: Vec<Key>
+    pedal: bool = false
+    enabled: bool = false
+    arp: notefx.Effect
+    pending: Vec<notefx.Event>
+}
+
+/// Opens the default synth. Returns zero outside 8000–192000 Hz.
+@export("play_open")
+pub fn play_open(rate: f32) -> u64 {
+    let .Some(sound) = synth.Instrument.new(synth.SYNTH, rate) else { return 0 }
+    let .Some(arp) = notefx.Effect.new(.Arpeggiator, rate.to_f64()) else { return 0 }
+    std.hot.box_new<Player>(Player {
+        rate, kind: synth.SYNTH, sound: move sound, arp: move arp
+        keys: Vec.filled(128, Key {}), pending: Vec.with_capacity<notefx.Event>(128)
+    })
+}
+
+/// Frees the instrument and the arpeggiator.
+@export("play_close")
+pub fn play_close(h: u64) -> bool { std.hot.try_box_drop<Player>(h) }
+
+priv fn Player.forget(mut p: Player) {
+    std.slice.fill(mut p.keys, Key {})
+    p.pedal = false
+    p.arp.reset()
+    p.pending.clear()
+}
+
+/// Chooses a fresh instrument and a zero-based preset. The default kit is preset 0.
+/// Pass u32.MAX for the default sound of any kind. A failed change leaves the previous sound playing.
+@export("play_choose")
+pub fn play_choose(h: u64, kind: u32, preset: u32) -> bool {
+    if !(kind is catalog.SYNTH | catalog.DRUMS | catalog.FM | catalog.WAVETABLE) { return false }
+    let .Some(p) = std.hot.try_box_take<Player>(h) else { return false }
+    defer { std.hot.box_put<Player>(h, move p) }
+    let .Some(sound) = synth.Instrument.new(kind, p.rate) else { return false }
+    if preset != std.u32.MAX && !(kind == synth.DRUMS && preset == 0) {
+        let .Some(patch) = catalog.preset(kind, preset) else { return false }
+        for k in 0..patch.values.len() {
+            if !sound.set(k.to_u32(), patch.values[k]) { return false }
+        }
+    }
+    p.forget()
+    p.kind = kind
+    p.sound = move sound
+    true
+}
+
+/// Sets a control by its catalog index.
+@export("play_set")
+pub fn play_set(h: u64, param: u32, value: f64) -> bool {
+    let .Some(p) = std.hot.try_box_take<Player>(h) else { return false }
+    defer { std.hot.box_put<Player>(h, move p) }
+    p.sound.set(param, value)
+}
+
+// Like the arrangement, let one-shot pads finish even when tapped briefly.
+priv fn strike(mut sound: synth.Instrument, kind: u32, pitch: u32, velocity: f64) {
+    if velocity > 0.0 { let _ = sound.note_on(pitch, velocity) }
+    else if kind != synth.DRUMS { sound.note_off(pitch) }
+}
+
+priv fn Player.send(mut p: Player, pitch: u32, velocity: f64) {
+    p.keys[pitch.to_u64()].velocity = velocity
+    if !p.enabled {
+        strike(mut p.sound, p.kind, pitch, velocity)
+        return
+    }
+    // All inputs since the last render land at frame zero. Keep only the last
+    // state of each pitch, so a flood of events can never crowd out a release.
+    let event = notefx.Event { frame: 0, pitch, velocity, on: velocity > 0.0 }
+    for seen in mut p.pending {
+        if seen.pitch == pitch { seen = event; return }
+    }
+    p.pending.push(event)
+}
+
+/// Presses a MIDI key at strength 0–1. Zero releases the key.
+@export("play_note")
+pub fn play_note(h: u64, pitch: u32, velocity: f64) -> bool { key_event(h, pitch, velocity) }
+
+priv fn key_event(h: u64, pitch: u32, velocity: f64) -> bool {
+    if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
+    let .Some(p) = std.hot.try_box_take<Player>(h) else { return false }
+    defer { std.hot.box_put<Player>(h, move p) }
+    p.keys[pitch.to_u64()].down = velocity > 0.0
+    if velocity > 0.0 || !p.pedal { p.send(pitch, velocity) }
+    true
+}
+
+/// Releases one key, leaving it sounding if the sustain pedal is down.
+@export("play_release")
+pub fn play_release(h: u64, pitch: u32) -> bool { key_event(h, pitch, 0.0) }
+
+/// Lifting the pedal ends only notes whose keys are up.
+@export("play_sustain")
+pub fn play_sustain(h: u64, down: bool) -> bool {
+    let .Some(p) = std.hot.try_box_take<Player>(h) else { return false }
+    defer { std.hot.box_put<Player>(h, move p) }
+    if p.pedal && !down {
+        for k in 0..p.keys.len() {
+            if !p.keys[k].down && p.keys[k].velocity > 0.0 { p.send(k.to_u32(), 0.0) }
+        }
+    }
+    p.pedal = down
+    true
+}
+
+/// Switches the free-running arpeggiator on or off, replaying held notes in the new mode.
+@export("play_arp")
+pub fn play_arp(h: u64, enabled: bool) -> bool {
+    let .Some(p) = std.hot.try_box_take<Player>(h) else { return false }
+    defer { std.hot.box_put<Player>(h, move p) }
+    if p.enabled == enabled { return true }
+    p.sound.silence()
+    p.arp.reset()
+    p.pending.clear()
+    p.enabled = enabled
+    for k in 0..p.keys.len() {
+        let velocity = p.keys[k].velocity
+        if velocity > 0.0 { p.send(k.to_u32(), velocity) }
+    }
+    true
+}
+
+/// Emergency stop. Fade even sustained notes and drum tails, and forget the pedal and all keys.
+@export("play_silence")
+pub fn play_silence(h: u64) -> bool {
+    let .Some(p) = std.hot.try_box_take<Player>(h) else { return false }
+    defer { std.hot.box_put<Player>(h, move p) }
+    p.forget()
+    p.sound.silence()
+    true
+}
+
+/// Overwrites equal stereo slices of 1–4096 frames. All storage is prepared before rendering.
+@export("play_render")
+pub fn play_render(h: u64, mut left: [f32], mut right: [f32]) -> bool { render(h, mut left, mut right) }
+
+priv fn render(h: u64, mut left: [f32], mut right: [f32]) -> bool {
+    if left.len == 0 || left.len > synth.MAX_BLOCK || left.len != right.len { return false }
+    let .Some(p) = std.hot.try_box_take<Player>(h) else { return false }
+    defer { std.hot.box_put<Player>(h, move p) }
+    left.fill(0.0)
+    right.fill(0.0)
+    let at = 0u64
+    if p.enabled {
+        if !p.arp.process(p.pending, notefx.Time {}, left.len) { return false }
+        p.pending.clear()
+        for event in p.arp.events() {
+            let end = event.frame
+            if end > at { let _ = p.sound.render(mut left[at..end], mut right[at..end], [], []) }
+            strike(mut p.sound, p.kind, event.pitch, if event.on { event.velocity } else { 0.0 })
+            at = end
+        }
+    }
+    p.sound.render(mut left[at..], mut right[at..], [], [])
+}

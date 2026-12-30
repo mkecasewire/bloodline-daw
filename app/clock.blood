@@ -34,6 +34,7 @@ pub fn Model.playhead(m: Model) -> f64 { session.seconds_to_beats(m.position(), 
 
 /// Puts the playhead at a position now.
 pub fn Model.place(mut m: Model, at: f64, playing: bool) {
+    if m.clock.playing && !playing { m.end_capture() }
     m.clock = Clock { playing, at, since: m.clock.now, now: m.clock.now }
 }
 
@@ -60,7 +61,9 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.scroll_drag(passed)
     m.scroll_notes(passed)
     m.list_files()
+    m.list_grid()
     m.sync_notes()
+    m.sync_autos()
     m.check_tracks()
     if !m.clock.playing { return }
     m.stale = true

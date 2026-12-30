@@ -9,6 +9,7 @@ Click **?** at the top right for a quick reminder. On a Mac, use **Command** for
 
 | Keys | What happens |
 | --- | --- |
+| Ctrl+K | Find any command, track, clip or audio file by typing parts of its name. Also works while you type elsewhere. |
 | Space | Play from the start marker. Press again to pause. |
 | Shift+Space | Resume where you paused, or pause if playing. |
 | Home | Move the start marker to the beginning. During playback, jump there too. |
@@ -76,6 +77,21 @@ Open **Follow the playhead** to turn pages, keep the playhead in the centre or t
 off. Zooming or scrolling sideways pauses following until you start playback again.
 This browser remembers the zoom and scroll position when you reload the page. They stay out
 of the saved project.
+
+## Launch loops
+
+These work in the [clip launcher](launcher.md).
+
+| Keys | What happens |
+| --- | --- |
+| G | Open the launcher, or go back to the arrangement. |
+| Arrows, Home, End | Choose a cell. |
+| L, Shift+L | Launch the cell, or its whole row. |
+| Esc | Cancel the cell that is waiting to start. |
+| X | Stop the track. |
+| B, Shift+B | Return the track, or all tracks, to the song. |
+| Enter | Open the details of the cell. |
+| Ctrl+C, Ctrl+V, Delete | Copy, paste or clear the cell. |
 
 ## Work with controls
 

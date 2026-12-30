@@ -13,7 +13,7 @@ pub const DETAIL_MIN_H: f64 = 760.0
 // Columns. The timeline takes what is left.
 pub const FILES_W: f64 = 208.0
 pub const HEADS_W: f64 = 248.0
-pub const DETAIL_FIELDS_W: f64 = 232.0
+pub const DETAIL_FIELDS_W: f64 = 341.0
 
 /// A track's row, unless its height was changed. The last pixel is the line under it.
 pub const ROW_H: f64 = 66.0
