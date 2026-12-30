@@ -183,6 +183,7 @@ In a narrow window some of the numbers are left out.
 | **Multiband compressor** | Control the bass, middle and treble separately. |
 | **Duck to the beat** | Turn a track down on every beat. |
 | **Vocoder** | Make a synth speak with the voice from another track. |
+| **Grain cloud** | Dissolve a voice, a guitar or anything else into short pieces of its last four seconds. |
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.
@@ -214,6 +215,22 @@ it takes to recover.
 - **Low-pass sweep** changes how much treble passes through. **High-pass sweep**
   changes how much bass passes through. Both move between the two cutoff
   frequencies and back over the sweep period.
+
+## Dissolve a track into grains
+
+**Grain cloud** remembers the last four seconds and plays many short pieces of them at once. Start with one of its
+sounds, such as **Guitar into a pad**.
+
+- **Length** and **Density** make single drops or a dense haze. Up to 64 grains sound at once.
+- **Position** is how far back the grains begin. **Position spread** scatters them from there.
+- **Pitch** moves all grains and **Pitch spread** scatters them. Choose a **Scale** to allow only its steps, counted
+  from the pitch of the sound: **Octaves** and **Fifths** fit almost any chord.
+- **Reverse** is the share of grains that play backwards, and **Feedback** sends the cloud into itself.
+- **In time** starts one grain on every step of the song instead. Density and **Timing spread** then rest.
+- **Freeze** stops recording. The cloud stays in the moment it caught, and **Position** moves about in it. Automate it
+  to catch a word. If it is on from the start, the cloud catches the first four seconds that it hears.
+
+The same song always gives the same cloud, also in an export. Raise **Mix** to 100 on a return.
 
 ## Make a synth speak
 

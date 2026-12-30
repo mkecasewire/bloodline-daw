@@ -197,6 +197,17 @@ test "amp and multiband settings round trip alongside older devices" {
     assert copy.device(10) is .Some(b) && b.kind == 18 && b.params.len() == 45 && b.params[26] == 3.5
 }
 
+test "a grain cloud keeps its settings and its automation in a saved file" {
+    let s = rack()
+    let id = s.add_effect(1, catalog.GRAINS, 99) ?? 0
+    assert s.set_device_param(id, catalog.GRAINS_SCALE.to_u32(), 5.0) && !s.set_device_param(id, catalog.GRAINS_PARAMS.to_u32(), 0.0)
+    let freeze = Control { track: 1, target: id, param: catalog.GRAINS_FREEZE.to_u32() }
+    assert s.set_lane_points(freeze, [Point { beat: 4.0, value: 1.0 }, Point { beat: 8.0, value: 0.0 }])
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.lane(freeze).is_some()
+}
+
 test "a vocoder keeps its settings and its voice in a saved file, and loses a deleted voice" {
     let s = rack()
     let id = s.add_effect(1, catalog.VOCODER, 99) ?? 0
