@@ -562,8 +562,8 @@ and moved notes land on the scale; notes already there keep their pitch until th
 ## Automation lanes
 
 `app/automation.blood` holds the lane of one parameter: the curve (`draw_lane`), the controls beside it (`draw_lane_head`)
-and their menus (`draw_lane_menu`, drawn last, over everything). It is not in the arrangement yet, because the project has no
-lanes. `AutoLane` keeps the selection, its height and a copy of one list of `LanePoint`, but no project state:
+and their menus (`draw_lane_menu`, drawn last, over everything). `AutoLane` keeps the selection, its height and a copy of one
+list of `session.Point`, but no project state:
 
 - `AutoLane.show(points)` shows a list. False, changing nothing, for points out of order, outside the range of the
   parameter (`LaneKnob`) or more than two on a beat. `AutoLane.place` gives it the view of the song, the grid and the
@@ -578,6 +578,14 @@ lanes. `AutoLane` keeps the selection, its height and a copy of one list of `Lan
 
 Values run straight between points, as the engine will play them, so on a scale in decibels or octaves the line bends.
 Curves with more than 192 corners in view are painted by pixel columns, because a canvas draws at most 256 strokes.
+
+`app/song_lanes.blood` joins the lanes to the project. `Model.autos` holds the open ones: view state, neither saved nor
+undone. `Model.sync_autos` runs before each frame and after each message. It shows the points of the project when its revision
+changed, hides the lanes of controls that are gone and adds up the heights, which `Row.lanes` hands to everything that finds
+a track by its place. The lanes of the main track lie above its row and take room from the others.
+
+`Model.led` is the value a lane gives a control at the playhead. `Model.knob` and `Model.heard` use it, so every slider,
+fader and setting follows. `Model.refuse_led` keeps them from being set by hand: `set_knob` and `write_setting` ask it first.
 
 ## Project files
 

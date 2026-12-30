@@ -314,11 +314,11 @@ pub fn Model.drag_band(mut m: Model, id: u32, band: u64, d: Drag, t: Touch) {
     let gain = first + catalog.BAND_GAIN.to_u32()
     if m.setting(id, freq) is .Some((p, old)) {
         let to = std.f64.clamp(old * std.f64.pow(10.0, (t.x - d.x) * slow * 3.0 / c.w), p.min, p.max)
-        let _ = m.song.set_device_param(id, freq, if t.x == d.x { old } else { three_digits(to) })
+        let _ = write_setting(mut m, id, freq, if t.x == d.x { old } else { three_digits(to) })
     }
     if m.setting(id, gain) is .Some((_, old)) {
         let to = old + (d.y - t.y) * slow * CURVE_DB / (c.h / 2.0)
-        let _ = m.song.set_device_param(id, gain, if t.y == d.y { old } else { std.f64.round(to * 10.0) / 10.0 })
+        let _ = write_setting(mut m, id, gain, if t.y == d.y { old } else { std.f64.round(to * 10.0) / 10.0 })
     }
 }
 
@@ -539,7 +539,8 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
     draw_fields(mut v, m, d, x)
 }
 
-priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
+priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Device) {
+    let x = m.heard(stored)
     v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         if x.kind == catalog.EQUALISER { draw_curve(mut v, m, d, x) }
         v.col("fields", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
@@ -602,11 +603,12 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         && (index == catalog.SAMPLER_LOOP_START || index == catalog.SAMPLER_CROSSFADE)
         || x.kind == catalog.EQUALISER && index.to_u64() % catalog.BAND_PARAMS == catalog.BAND_GAIN
         && x.params[index.to_u64() - 2].to_u32() >= catalog.LOW_CUT
+    let led = m.song.lane(m.setting_control(id, index)).is_some()
     let height = if voice_grid(m, x.kind) { voice_row(m) } else { CELL_H }
     v.stack_at("cell", place, ui.Box { w: px(w), h: px(height) }) { mut v =>
         if p.whole && p.max <= 20.0 {
             let choice_w = std.f64.min(w, if p.max == 1.0 { 44.0 } else { 102.0 })
-            write(mut v, name, 0.0, 8.0, w - choice_w - 8.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+            write(mut v, name, 0.0, 8.0, w - choice_w - 8.0, 14.0, if led { LINK } else { TEXT }, ui.Font.sized(11.0, 0))
             v.row("choice", ui.Box { w: px(w), h: px(30.0), align: .Center, justify: .End }) { mut v =>
                 if p.max == 1.0 {
                     let on = value != 0.0
@@ -622,9 +624,12 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
                     }
                 }
             }
+            v.on_input(|move e| {
+                if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Setting { id, index, strip: false }) } else { .Pass }
+            })
             return
         }
-        let ink = if idle { BUTTON_EDGE } else { TEXT }
+        let ink = if idle { BUTTON_EDGE } else if led { LINK } else { TEXT }
         write(mut v, name, 0.0, 1.0, w * 0.55, 14.0, ink, ui.Font.sized(11.0, 0))
         let what = Editing.Setting { id, index }
         let typing = m.edit is .Some(e) && e.what == what
@@ -635,7 +640,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         block(mut v, 0.0, 20.0, w, 6.0, rgb(RULE))
         block(mut v, 1.0, 21.0, w - 2.0, 4.0, rgb(TROUGH))
         if idle { return }
-        block(mut v, std.f64.min(at, zero), 20.0, std.f64.abs(at - zero), 6.0, rgb(FILL))
+        block(mut v, std.f64.min(at, zero), 20.0, std.f64.abs(at - zero), 6.0, rgb(if led { ON } else { FILL }))
         block(mut v, std.f64.clamp(at - 1.0, 0.0, w - 3.0), 18.0, 3.0, 10.0, rgb(TEXT))
         let clear = invisible(mut v)
         v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what })
