@@ -358,3 +358,25 @@ test('the input is heard through its track only when asked, and silence follows 
   p.render(400, voice)
   assert.deepEqual(posted, [])
 })
+
+test('an instrument in the companion is heard through its track until it falls silent', () => {
+  const p = loaded()
+  const port = {
+    postMessage({ serial, data }) {
+      new Float32Array(data, 48, BLOCK * 2).fill(port.level)
+      this.onmessage({ data: { serial, data } })
+    },
+    close() {},
+    level: 0.25,
+  }
+  p.render(1)
+  p.send({ type: 'played', id: 3, track: 1, port, lead: 2, bpm: 120, beatsPerBar: 4, held: [] })
+  p.send({ type: 'live', track: 1, pitch: 60, velocity: 1, on: true })
+  const [left] = p.render(12)
+  assert.ok(Math.abs(left[100] - 0.25) < 1e-6)
+  p.send({ type: 'live', track: 1, pitch: 60, velocity: 0, on: false })
+  port.level = 0
+  p.render(RATE / BLOCK + 10)
+  assert.deepEqual(posted.filter(({ type }) => type === 'played'), [{ type: 'played', id: 3, lead: 2 }])
+  assert.equal(p.render(1)[0][0], 0)
+})

@@ -242,6 +242,7 @@ const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
 const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({
   store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => stretches.sample(id) ?? pluginTracks.sample(id),
+  onPlayed: (track) => pluginTracks.played(track),
   onSound() {
     if (!audio.running()) problems.playing(false)
     sendHostState()
@@ -344,7 +345,7 @@ const liveTake = createLiveTake({
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const livePlay = createLivePlay({
   context: audio.context,
-  play: audio.live,
+  play: (...note) => pluginTracks.play(...note) || audio.live(...note),
   onNote(note) {
     ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
     liveTake.note(note)

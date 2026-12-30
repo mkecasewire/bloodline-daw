@@ -130,6 +130,14 @@ pub fn bl_input(handle: u64, left: [f32], right: [f32]) -> bool {
     e.give_input(left, right)
 }
 
+/// Gives the next render the sound of an instrument outside the engine that is played by hand; see `Engine.give_played`.
+@export("bl_played")
+pub fn bl_played(handle: u64, track: u32, left: [f32], right: [f32]) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.give_played(track, left, right)
+}
+
 /// Whether the plans from the next whole one on leave out the effects that look ahead.
 @export("bl_skip_late")
 pub fn bl_skip_late(handle: u64, on: bool) -> bool {

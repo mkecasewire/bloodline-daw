@@ -1,5 +1,6 @@
 // The audio thread: runs engine.wasm and reports position and meters.
 import { Engine } from './engine.js'
+import { PlayedStream } from './played-stream.js'
 import { alloc, pull } from './wasm.js'
 
 const REPORTS_PER_SECOND = 30
@@ -23,6 +24,8 @@ class Player extends AudioWorkletProcessor {
     // Whether the engine takes the input, and whether the page asked for that.
     this.taking = false
     this.hearing = false
+    // The instrument in the companion that is played by hand.
+    this.played = null
     this.port.onmessage = ({ data }) => {
       if (this.failed) return
       try {
@@ -76,8 +79,17 @@ class Player extends AudioWorkletProcessor {
         x.bl_skip_late(handle, message.on)
         return
       case 'live':
+        if (this.played?.track === message.track) {
+          this.played.stream.note(message.pitch, message.velocity, message.on)
+          return
+        }
         // Heard in the block that comes next.
         if (x.bl_live(handle, message.track, message.pitch, message.velocity, message.on)) this.quiet = false
+        return
+      case 'played':
+        this.endPlayed()
+        this.played = { id: message.id, track: message.track, stream: new PlayedStream({ ...message, rate: sampleRate }) }
+        this.quiet = false
         return
       case 'launch':
         this.launches.push(message)
@@ -91,6 +103,8 @@ class Player extends AudioWorkletProcessor {
         x.bl_play(handle, message.at)
         break
       case 'stop':
+        // A second stop silences what still sounds.
+        if (!x.bl_playing(handle)) this.endPlayed()
         x.bl_stop(handle)
         break
       case 'seek':
@@ -149,6 +163,14 @@ class Player extends AudioWorkletProcessor {
     if (changed) this.report()
   }
 
+  endPlayed() {
+    if (!this.played) return
+    const { id, stream } = this.played
+    this.port.postMessage({ type: 'played', id, lead: stream.lead })
+    stream.end()
+    this.played = null
+  }
+
   /** Where the engine makes sound, in seconds, which is ahead of what is heard by the delay of the effects. */
   made() {
     const { x, handle } = this.engine
@@ -187,6 +209,12 @@ class Player extends AudioWorkletProcessor {
       if (this.launches.length) this.launch()
       // Without channels, nothing is connected or the input has gone, and silence follows.
       if (this.taking && input?.length) this.taking = this.engine.hear(input[0], input[1] ?? input[0]) || this.hearing
+      if (this.played) {
+        const { x, handle } = this.engine
+        const on = this.played.stream.pull(left, right, x.bl_playing(handle) ? Math.round(this.made() * sampleRate) : undefined)
+        this.engine.played(this.played.track, left, right)
+        if (!on) this.endPlayed()
+      }
       this.engine.render(left.length)
       left.set(this.engine.left)
       right.set(this.engine.right)

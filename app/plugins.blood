@@ -34,6 +34,12 @@ pub enum PluginMsg {
     Window { device: u32 }
 }
 
+/// Whether a plugin is open in the companion.
+pub fn Model.plugin_runs(m: Model, device: u32) -> bool {
+    let status = m.vst.status.get(device) ?? 0
+    status == 1 || status == 2
+}
+
 /// The name of an effect or an instrument.
 pub fn device_name(d: session.Device) -> str {
     if d.plugin is .Some(x) { x.name.clone() } else { catalog.kind_name(d.kind) ?? "Effect" }
