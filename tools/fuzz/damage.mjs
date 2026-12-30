@@ -64,7 +64,7 @@ export function damageBytes(r, bytes, other = bytes) {
       () => (data = data.slice(0, from)),
       () => (data = join(head, other.subarray(...range(r, other.length)), tail)),
     ]
-    if (r.chance(0.02) && piece.length) data = join(head, ...Array(Math.floor(MOST_BYTES / piece.length)).fill(piece), tail)
+    if (r.chance(0.02) && piece.length) data = join(head, Buffer.alloc(MOST_BYTES, piece), tail)
     else r.pick(damage)()
     data = data.slice(0, 2 * MOST_BYTES)
   }
@@ -135,6 +135,52 @@ export function randomMidi(r) {
   const division = r.pick([1, 96, 480, 960, 0x7fff])
   const head = [0, r.below(2), 0, r.pick([tracks.length, 0, 255]), division >> 8, division & 255]
   return Uint8Array.from([...chunk('MThd', head), ...tracks.flat()])
+}
+
+/** A WAV, RF64 or AIFF file with correct chunk lengths, and tags with hostile numbers. */
+export function randomWave(r) {
+  const aiff = r.chance(0.4)
+  const large = !aiff && r.chance(0.2)
+  const bytes = (size, value) => {
+    const list = Array.from({ length: size }, (_, i) => Math.floor(value / 256 ** i) % 256)
+    return aiff ? list.reverse() : list
+  }
+  const [two, four] = [(n) => bytes(2, n), (n) => bytes(4, n)]
+  const text = (string) => [...Buffer.from(string)]
+  const chunk = (id, body) => [...text(id), ...four(body.length), ...body, ...(body.length % 2 ? [0] : [])]
+  const channels = r.pick([1, 2, 2, 8])
+  const float = r.chance(0.3)
+  const bits = float ? r.pick([32, 64]) : r.pick([8, 16, 24, 32])
+  const stride = (channels * bits) / 8
+  const frames = r.pick([0, 1, 16, 999, 1001])
+  const point = () => r.pick([0, 1, frames, frames - 1, frames + 1, 2 ** 32 - 1].filter((n) => n >= 0))
+  const count = (real) => (r.chance(0.8) ? real : r.pick([0, 2 ** 15, 2 ** 16 - 1]))
+  const audio = Array.from({ length: frames * stride }, () => r.pick([0, 0x7f, 0x80, 0xff, r.below(256)]))
+  const points = r.below(4)
+  const each = (n, make) => Array.from({ length: n }, (_, i) => make(i)).flat()
+  const chunks = aiff
+    ? [
+        chunk('COMM', [...two(channels), ...four(frames), ...two(bits), 0x40, 14, 0xbb, 0x80, 0, 0, 0, 0, 0, 0, ...text(float ? (bits === 32 ? 'fl32' : 'fl64') : 'NONE'), 0, 0]),
+        chunk('SSND', [...four(0), ...four(0), ...audio]),
+        chunk('MARK', [...two(count(points)), ...each(points, (i) => [...two(i), ...four(point()), 3, 65, 66, 67])]),
+        chunk('INST', [r.below(256), ...Array(7).fill(0), ...each(2, () => [...two(r.below(4)), ...two(r.below(4)), ...two(r.below(4))])]),
+      ]
+    : [
+        chunk('fmt ', [...two(float ? 3 : 1), ...two(channels), ...four(48000), ...four(48000 * stride), ...two(stride), ...two(bits)]),
+        chunk('data', audio),
+        chunk('cue ', [...four(count(points)), ...each(points, (i) => [...four(i), ...four(0), ...text('data'), ...four(0), ...four(0), ...four(point())])]),
+        chunk('smpl', [...Array(12).fill(0), ...four(r.pick([60, 127, 128])), ...Array(12).fill(0), ...four(count(points)), ...four(0),
+          ...each(points, () => [...four(0), ...four(r.below(4)), ...four(point()), ...four(point()), ...four(0), ...four(0)])]),
+        chunk('LIST', [...text('adtl'), ...each(points, (i) => chunk('labl', [...four(i), 65, 0]))]),
+        chunk('acid', [...four(2), ...two(r.pick([60, 128])), ...Array(6).fill(0), ...four(4), ...four(0), ...four(r.pick([0x42f00000, 0, 0x7fc00000, 0x7f800000]))]),
+      ]
+  // The format and the audio stay in front most of the time; the tags come in any order or not at all.
+  const [format, sound, ...tags] = chunks
+  const order = [format, sound]
+  for (const tag of tags) if (r.chance(0.7)) order.splice(r.chance(0.7) ? order.length : r.below(order.length + 1), 0, tag)
+  const sizes = large ? chunk('ds64', [...bytes(8, r.pick([0, 2 ** 40])), ...bytes(8, audio.length), ...bytes(8, frames), ...four(0)]) : []
+  const body = [...text(aiff ? 'AIFC' : 'WAVE'), ...sizes, ...order.flat()]
+  return Uint8Array.from([...text(aiff ? 'FORM' : large ? 'RF64' : 'RIFF'), ...four(body.length), ...body])
 }
 
 /** Writes bit fields, most significant bit first. */

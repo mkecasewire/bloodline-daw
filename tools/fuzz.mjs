@@ -11,10 +11,12 @@ import { Failure, open, OUT, TARGETS, uncovered } from './fuzz/targets.mjs'
 
 const HANG_MS = 2000
 const BATCH_MS = 200
-const SMALLER_MS = 20_000
+// While a hang is made smaller, a shorter wait will do: the result is checked with the full one.
+const SMALLER_HANG_MS = 250
+const SMALLER_MS = 10_000
 
 /** Failures that have an issue. They are counted, but do not stop a run. Remove a line when its issue is closed. */
-export const KNOWN = []
+export const KNOWN = [{ target: 'engine', failure: 'bl_demo_sample: takes more than', issue: 104 }]
 
 /** Case `index` of a run. */
 function make(target, name, seed, index) {
@@ -75,10 +77,11 @@ class Runner {
   /** The worker's next answer, or `failure` when it makes no progress in a call for too long. */
   answer(limit = HANG_MS) {
     return new Promise((resolve, reject) => {
+      const { worker } = this
       let [seen, since] = [-1, performance.now()]
       const done = (use) => (value) => {
         clearInterval(timer)
-        this.worker.removeAllListeners()
+        worker.off('error', failed).off('message', heard)
         use(value)
       }
       const timer = setInterval(() => {
@@ -91,18 +94,19 @@ class Runner {
           since = Infinity
         }
       }, 50)
-      this.worker.on('error', done(reject))
-      this.worker.on('message', (message) => {
+      const failed = done(reject)
+      const heard = (message) => {
         if (message.call) this.calls[message.number] = message.call
         else done(resolve)(message)
-      })
+      }
+      worker.on('error', failed).on('message', heard)
     })
   }
 
-  async ask(message) {
+  async ask(message, limit) {
     if (!this.worker) await this.start()
     this.worker.postMessage(message)
-    return this.answer()
+    return this.answer(limit)
   }
 
   async stop() {
@@ -112,28 +116,30 @@ class Runner {
   }
 }
 
-/** Leaves out as much of a case as possible while it still fails in the same way. */
+/** Leaves out as much of a case as possible while it still fails in the same way. Undefined if it does not fail again. */
 async function smaller(runner, target, bytes, failure) {
   const end = performance.now() + SMALLER_MS
   let units = target.units(bytes)
   const build = (list) => Uint8Array.from(Buffer.from(list.join(''), 'latin1'))
-  const fails = async (list) => (await runner.ask({ bytes: build(list) })).failure === failure
-  if (!(await fails(units))) return bytes
+  const fails = async (data, limit) => (await runner.ask({ bytes: data }, limit)).failure === failure
+  if (!(await fails(bytes))) return undefined
   for (let size = Math.ceil(units.length / 2); ; size = Math.ceil(size / 2)) {
     for (let at = 0; at < units.length && performance.now() < end; ) {
       const rest = units.toSpliced(at, size)
-      if (await fails(rest)) units = rest
+      if (await fails(build(rest), SMALLER_HANG_MS)) units = rest
       else at += Math.ceil(size / 2)
     }
-    if (size <= 1 || performance.now() > end) return build(units)
+    if (size <= 1 || performance.now() > end) break
   }
+  const small = build(units)
+  return (await fails(small)) ? small : bytes
 }
 
 /**
  * Attacks one target for a time or a number of cases. Returns how many cases ran and were accepted, the known failures
- * by issue, and the new failures, each once, with the file that repeats it.
+ * by issue, and the new failures, each once, with the file that repeats it. `stop` ends the run at the first one.
  */
-export async function fuzz(name, { seed = 1, seconds = Infinity, cases = Infinity, files, known = KNOWN } = {}) {
+export async function fuzz(name, { seed = 1, seconds = Infinity, cases = Infinity, files, known = KNOWN, stop = false } = {}) {
   const target = open(name, files)
   const runner = new Runner(name, files)
   const found = { cases: 0, accepted: 0, known: {}, failures: [] }
@@ -151,12 +157,13 @@ export async function fuzz(name, { seed = 1, seconds = Infinity, cases = Infinit
       }
       const whole = make(target, name, seed, next - 1)
       // A busy computer can look like a hang, so a failure counts only if it happens again.
-      if ((await runner.ask({ bytes: whole })).failure !== failure) continue
       const bytes = await smaller(runner, target, whole, failure)
+      if (!bytes) continue
       const file = join(OUT, `${name}-${createHash('sha256').update(bytes).digest('hex').slice(0, 8)}.${target.extension}`)
       mkdirSync(OUT, { recursive: true })
       writeFileSync(file, bytes)
       found.failures.push({ failure, file, bytes })
+      if (stop) break
     }
   } finally {
     await runner.stop()

@@ -8,15 +8,17 @@ import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { alloc, instantiate, lend, pull } from '../../web/wasm.js'
+import { alloc, instantiate } from '../../web/wasm.js'
 import { decodeTrap } from '../../web/blood-ui/trap.js'
-import { damageBytes, damageJson, HOSTILE_FLOATS, HOSTILE_INTS, randomFlac, randomMidi } from './damage.mjs'
+import { damageBytes, damageJson, HOSTILE_FLOATS, HOSTILE_INTS, randomFlac, randomMidi, randomWave } from './damage.mjs'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 export const OUT = join(root, 'out/fuzz')
-export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi']
-const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'] }
+export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave']
+const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'] }
 
+// The packages behind tools/fuzz/readers.blood.
+const READERS = ['flac', 'midi', 'wave']
 const MB = 2 ** 20
 const RATE = 48000
 
@@ -36,7 +38,7 @@ export function buildCopy(name, out, edits = []) {
     writeFileSync(join(folder, 'workspace.blood'), workspace.replace('members: [', 'members: ["readers", '))
     mkdirSync(join(folder, 'readers'))
     cpSync(join(root, 'tools/fuzz/readers.blood'), join(folder, 'readers/readers.blood'))
-    const deps = ['flac', 'midi'].map((dep) => `Dep { name: "${dep}", caps: [] }`)
+    const deps = READERS.map((dep) => `Dep { name: "${dep}", caps: [] }`)
     writeFileSync(join(folder, 'readers/package.blood'), `Package { name: "readers", caps: [], deps: [${deps}], ffi: Ffi { symbols: ["read_*"] } }`)
     for (const [file, from, to] of edits) {
       const text = readFileSync(join(folder, file), 'utf8')
@@ -58,7 +60,7 @@ export function buildCopy(name, out, edits = []) {
 function moduleFile(name) {
   if (name !== 'readers') return join(root, `dist/${name}.wasm`)
   const hash = createHash('sha256')
-  for (const file of ['flac', 'midi'].flatMap((folder) => sources(folder)).concat('tools/fuzz/readers.blood')) hash.update(readFileSync(join(root, file)))
+  for (const file of READERS.flatMap((folder) => sources(folder)).concat('tools/fuzz/readers.blood')) hash.update(readFileSync(join(root, file)))
   const file = join(OUT, `readers-${hash.digest('hex').slice(0, 12)}.wasm`)
   mkdirSync(OUT, { recursive: true })
   if (!existsSync(file)) buildCopy('readers', file)
@@ -319,8 +321,7 @@ const SANE = {
 const TEXT = ['a', '', ' ', '120', '-1', '1e999', 'nan', '0.0001', '99999999999999999999', '3/4', '\0', '\ud83d\ude00', '\u202e', 'é'.repeat(300)]
 const WHOLE = ['id', 'channels', 'channel', 'frames', 'at', 'mods', 'kind', 'command', 'corner']
 
-function argument(r, kind, last) {
-  if (kind === 'same') return r.chance(0.9) ? last : argument(r, last.includes('*') ? 'f32' : 'out')
+function argument(r, kind) {
   if (kind === 'text') return r.chance(0.1) ? '[255,192,128]' : JSON.stringify(r.pick(TEXT)).replaceAll(' ', '\\u0020')
   if (kind === 'json') return r.pick(['project', 'project', '"{}"', '"\\u0000"', '[255]'])
   if (kind === 'plan') return r.pick(['plan', 'plan', 'plan', '[1]', '[]', '12*0', '4096*nan'])
@@ -337,7 +338,8 @@ function argument(r, kind, last) {
 function slice(kind, token, seeds) {
   const Type = { text: Uint8Array, json: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
   if (token === 'project') return new TextEncoder().encode(seeds.projects[0])
-  if (token === 'plan') return seeds.plans[0].slice()
+  // One clip of sample 1 from the start, so that the calls in `useful` are heard.
+  if (token === 'plan') return seeds.plans[1].slice()
   if (token[0] === '"') return new TextEncoder().encode(JSON.parse(token))
   if (token[0] === '[') return Type.from(token.slice(1, -1).split(',').filter(Boolean).map(Number))
   const [length, value] = token.split('*')
@@ -350,7 +352,12 @@ function calls(name, modules, seeds) {
   const names = Object.keys(table)
   const line = (r, call) => {
     const tokens = []
-    for (const kind of table[call]) tokens.push(argument(r, kind, tokens.at(-1)))
+    let before
+    for (const kind of table[call]) {
+      // The right side is usually as long as the left.
+      if (kind === 'same' && r.chance(0.9)) tokens.push(tokens.at(-1))
+      else tokens.push(argument(r, kind === 'same' ? before : (before = kind)))
+    }
     return [call, ...tokens].join(' ')
   }
   // What a page does in order, so that random calls meet samples and plans that are really there.
@@ -363,6 +370,8 @@ function calls(name, modules, seeds) {
     units: (bytes) => Buffer.from(bytes).toString('latin1').match(/.*\n/g) ?? [],
     make(r) {
       const lines = r.chance(0.8) ? [...useful] : []
+      // Audio that cannot be played, in samples that are.
+      if (r.chance(0.3)) for (const i in lines) lines[i] = lines[i].replaceAll('*noise', () => `*${r.pick(HOSTILE_FLOATS)}`)
       for (let left = 5 + r.below(40); left > 0; left--) {
         if (name === 'app' && r.chance(0.3)) {
           // A click or a drag somewhere, often twice for a double click.
@@ -414,12 +423,26 @@ function calls(name, modules, seeds) {
   }
 }
 
-function reader(name, modules, extension, random) {
+const letters = (data) => Buffer.from(data).toString('latin1').split('')
+
+/** The chunks of a WAV or AIFF file. Leaving out single bytes would only make its lengths wrong. */
+function chunksOf(data) {
+  const text = Buffer.from(data)
+  const units = [text.toString('latin1', 0, 12)]
+  for (let at = 12, next; at < text.length; at = next) {
+    const size = at + 8 > text.length ? 0 : text[0] === 0x46 ? text.readUInt32BE(at + 4) : text.readUInt32LE(at + 4)
+    next = at + 8 + size + (size % 2)
+    units.push(text.toString('latin1', at, next))
+  }
+  return units
+}
+
+function reader(name, modules, extension, random, units = letters) {
   const sample = readFileSync(join(root, `tools/fuzz/sample.${extension}`))
   const bytes = new Uint8Array(sample)
   return {
     extension,
-    units: (data) => Buffer.from(data).toString('latin1').split(''),
+    units,
     make(r) {
       const file = r.chance(0.7) ? random(r) : bytes
       return r.chance(file === bytes ? 0.98 : 0.3) ? damageBytes(r, file, bytes) : file
@@ -440,6 +463,7 @@ export function open(target, files = {}) {
   const modules = Object.fromEntries(MODULES[target].map((name) => [name, new WebAssembly.Module(readFileSync(files[name] ?? moduleFile(name)))]))
   if (target === 'flac') return { ...reader('flac', modules, 'flac', randomFlac), modules }
   if (target === 'midi') return { ...reader('midi', modules, 'mid', randomMidi), modules }
+  if (target === 'wave') return { ...reader('wave', modules, 'wav', randomWave, chunksOf), modules }
   return { ...{ project, plan, app: calls.bind(null, 'app'), engine: calls.bind(null, 'engine') }[target](modules, startingPoints(modules)), modules }
 }
 
