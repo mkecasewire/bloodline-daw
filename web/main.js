@@ -783,7 +783,7 @@ const freezer = createFreezer({
   status,
   report: show,
 })
-const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
+const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: onPluginEvent, onReady: useCompanion })
 const controls = createControls({
   settings,
   readSnapshot: () => {
@@ -1675,6 +1675,12 @@ function stretchCalls() {
     done: (id, frames) => woken(ui.exports.app_stretch_done(ui.handle, id, frames)),
     drop: (id) => woken(ui.exports.app_stretch_drop(ui.handle, id)),
   }
+}
+
+function onPluginEvent(message) {
+  // The space bar in the window of a plugin plays the song as it does here.
+  if (message.event === 'space') return runCommand(message.shift ? 'Continue from where playback stopped' : 'Play or stop')
+  pluginTracks.onEvent(message)
 }
 
 function useCompanion(companion, list = []) {
@@ -3653,6 +3659,7 @@ async function switchSong(enter) {
     restoring = false
     forceWhole = true
     stretches.sync()
+    pluginTracks.leave()
     syncPlugins()
     audio.planChanged()
     midiOut.changed()
