@@ -33,7 +33,6 @@ pub fn new_device(id: u32, kind: u32) -> Device {
 /// invalid device, note, tempo or pitch of a clip, and during a take.
 pub fn Session.arrange(mut s: Session, move a: Arrangement) -> bool {
     if s.take.is_some() || a.tracks.len() > MAX_TRACKS || a.clips.len() + a.note_clips.len() > MAX_CLIPS { return false }
-    s.commit()
     let before = s.p.clone()
     let start = finite(a.loop_start, 0.0, MAX_BEATS - MIN_LOOP)
     s.p = Project {

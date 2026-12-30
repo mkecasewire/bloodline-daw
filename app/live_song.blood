@@ -140,10 +140,22 @@ fn Builder.course(mut b: Builder, xs: [ableton.Point], value: f64, target: u32, 
 fn Builder.list_devices(mut b: Builder, s: ableton.Strip, on: str) {
     for d in s.devices {
         if !d.on { continue }
-        if b.devices.find_index({ x => x.0 == d.name }) is .Some(i) {
+        let name = if d.name == d.kind { device_title(d.kind) } else { d.name.clone() }
+        if b.devices.find_index({ x => x.0 == name }) is .Some(i) {
             if b.devices[i].1[b.devices[i].1.len() - 1] != on { b.devices[i].1.push(on.clone()) }
-        } else { b.devices.push((d.name.clone(), [on.clone()])) }
+        } else { b.devices.push((name, [on.clone()])) }
     }
+}
+
+// What Live calls a device on screen, where its name in the file is another one.
+priv fn device_title(kind: str) -> str {
+    for (inside, title) in [
+        ("OriginalSimpler", "Simpler"), ("MultiSampler", "Sampler"), ("UltraAnalog", "Analog"), ("InstrumentVector", "Wavetable")
+        ("DrumGroupDevice", "Drum Rack"), ("InstrumentGroupDevice", "Instrument Rack"), ("AudioEffectGroupDevice", "Audio Effect Rack")
+        ("MidiEffectGroupDevice", "MIDI Effect Rack"), ("Eq8", "EQ Eight"), ("Compressor2", "Compressor"), ("StereoGain", "Utility")
+        ("AutoFilter", "Auto Filter"), ("GlueCompressor", "Glue Compressor")
+    ] { if kind == inside { return title.clone() } }
+    kind.clone()
 }
 
 // The clips of a track, which is the last one of the song.
@@ -163,6 +175,11 @@ fn Builder.contents(mut b: Builder, t: ableton.Track, ids: [u32]) {
     // The notes are among the clips above, with the sound they have in Live.
     if heard {
         b.hits.push(t.name.clone())
+        // Its instrument, which comes first, is in use after all.
+        if t.strip.devices.is_empty() || !t.strip.devices[0].on { return }
+        let title = device_title(t.strip.devices[0].kind)
+        if b.devices.find_index({ x => x.0 == title }) is .Some(i) { b.devices[i].1.retain { x => x != t.name } }
+        b.devices.retain { x => !x.1.is_empty() }
         return
     }
     let before = b.song.note_clips.len()
