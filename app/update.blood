@@ -59,6 +59,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.drag.is_some() { m.cancel_drag() }
             else if m.edit.is_some() || !(m.menu is .None) { m.edit = .None; m.menu = .None }
             else if m.rec.stage is .CountIn { m.finish_take() }
+            else if m.notes_h() > 0.0 { m.notes = .None }
             else if m.dock.is_some() { m.dock = .None }
             else if m.rec.open { m.rec.open = false }
             else { m.mixer = false }
@@ -70,6 +71,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.on_device(asked, mut cmds)
             m.prune()
         }
+        .Roll { msg: asked } => cmds = m.on_notes(asked, move cmds)
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
         // Everything else waits for a drag to end.
         other => if m.drag.is_none() {
@@ -87,6 +89,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     }
     check_tool(mut m)
     m.list_files()
+    m.sync_notes()
+    m.focus_notes(mut cmds)
     if !m.mixer && m.detail_h() > detail { m.reveal_picked() }
     if m.edit is .Some(e) && !e.focused {
         cmds.focus(edit_id(m, e.what))
@@ -209,8 +213,12 @@ priv fn command(mut m: Model, move msg: Msg) {
         .DeleteTrack { id } => delete_track(mut m, id)
         .Colour { id, colour } => { let _ = m.song.set_track_colour(id, colour) }
         .ShowEffects { track } => m.show_effects(track)
+        .NewNotes { track } => m.new_notes(track)
+        .EditNotes { clip } => m.open_notes(clip)
+        .CloseNotes => m.notes = .None
         .CloseEffects => m.dock = .None
         .ShowClip => {
+            m.notes = .None
             m.dock = .None
             m.mixer = false
             if m.picked.is_empty() { m.notice = "Select a clip to see it here." }

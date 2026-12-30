@@ -111,6 +111,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if grab is .Setting { id, index, strip: _ } { m.start_edit(.Setting { id, index }); return }
         if grab is .Band { id, band } { m.start_edit(.Setting { id, index: (band * catalog.BAND_PARAMS + catalog.BAND_FREQ).to_u32() }); return }
         if area is .Map { m.fit(); return }
+        if area is .Lanes | .Detail && m.clip_under(grab) is .Some(id) { m.open_notes(id); return }
         if grab is .File { sample } { m.add_file(sample); return }
         if grab is .Knob { knob } | .Fader { knob } { m.set_knob(knob, reset_value(knob)); return }
     }

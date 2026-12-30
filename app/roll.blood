@@ -69,6 +69,8 @@ pub enum RollMsg {
     Delete
     Duplicate
     SelectAll
+    /// Notes cannot be copied, cut or pasted yet.
+    NoCopy
     Edit { field: NoteField }
     Typed { change: ui.FieldChange }
     EditDone
@@ -175,6 +177,14 @@ pub fn Roll.show(mut r: Roll, xs: [notes.Note], start: f64, offset: f64, dur: f6
     r.clamp()
     r.revision += 1
     true
+}
+
+/// Whether it shows this list and window already, apart from a gesture or quantising under way.
+pub fn Roll.shows(r: Roll, xs: [notes.Note], start: f64, offset: f64, dur: f64) -> bool {
+    if r.zoom <= 0.0 || r.from != start || r.to != start + dur || r.origin != start - offset { return false }
+    if r.drag is .Some(d) { return d.list.view_of() == xs }
+    if r.quantising is .Some(q) { return q.list.view_of() == xs }
+    r.list.view_of() == xs
 }
 
 /// The new list after a finished gesture, once.
@@ -796,6 +806,7 @@ priv fn command_roll(mut r: Roll, move msg: RollMsg) {
         .Delete => r.change([], false)
         .Duplicate => duplicate_notes(mut r, mine)
         .SelectAll => for x in mut r.picked { x = true }
+        .NoCopy => r.notice = "Notes cannot be cut or pasted yet. Ctrl+D copies the selected ones."
         .Edit { field } => start_typing(mut r, field)
         _ => ()
     }

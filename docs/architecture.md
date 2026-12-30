@@ -296,7 +296,7 @@ On load, samples keep the ids in the saved project, so the host can feed the eng
 
 ## The note editor
 
-`app/roll.blood` and `app/roll_view.blood` hold the piano grid. It is **not connected to clips yet**, so nothing opens it.
+`app/roll.blood` and `app/roll_view.blood` hold the piano grid, and `app/notes_panel.blood` joins it to one note clip.
 `Roll` keeps the view, the selection and a copy of one list of `notes.Note`, but no project state:
 
 - `Roll.show(list, start, offset, dur)` shows the list of a clip at beat `start` that is a window of `dur` beats on it from
@@ -305,6 +305,12 @@ On load, samples keep the ids in the saved project, so the host can feed the eng
 - `Roll.take()` gives the new list once after each gesture, key or typed value that changed it: one undo step. A drag
   shows its result before that. To take it back, the caller shows the older list.
 - `Roll.wheel`, `Roll.hint` and `Roll.cursor` answer `app_wheel`, the status bar and `app_cursor`.
+
+`Model.notes` is the open panel; it takes the place of the detail, the effects and the recording panel, and the mixer hides
+it. `on_notes` hands what `take` returns to `Session.set_clip_notes`. `sync_notes` runs after every message and before
+every frame: it shows the clip again when the project changed in any other way, follows the selection to another note clip,
+and closes the panel when its clip is gone or another panel has opened. `new_notes` makes a clip, and a synth if the track
+has no instrument, as one undo step.
 
 Its keys work only while the grid or the velocity lane has the focus, so the arrows and Delete still act on clips
 elsewhere. Quantising, scales, transposing, chord names and cutting overlaps come from `notes/`. With **Scale** on, drawn

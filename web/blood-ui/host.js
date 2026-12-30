@@ -319,6 +319,8 @@ export function shortcutCode(e) {
   const mods = modBits(e)
   const letter = /^Key[A-Z]$/.test(e.code ?? '') && !/^[a-z]$/i.test(e.key) ? e.code[3].toLowerCase() : e.key.toLowerCase()
   if (mods === 0 && e.key === 'F2') return 63237
+  // On a button, Enter presses it.
+  if (mods === 0 && e.key === 'Enter') return e.target?.tagName === 'BUTTON' ? 0 : 13
   if (mods === 2 && e.key === 'F10') return 63245
   if (mods === 0 && e.key === 'ContextMenu') return 63285
   if (mods === 0 && PLAIN_LETTERS.has(letter)) return letter.codePointAt(0)

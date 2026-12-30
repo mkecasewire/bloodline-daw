@@ -413,6 +413,7 @@ pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
                         button(mut v, "clip", "Clip", .Plain, 90.0, 21.0, true, Msg.ShowClip)
                         button(mut v, "effects", "Effects", .On, 90.0, 21.0, true, Msg.Hover { grab: .None })
                         v.describe(ui.SELECTABLE | ui.SELECTED, "")
+                        button(mut v, "notes", "Notes", .Plain, 90.0, 21.0, true, Msg.EditNotes { clip: 0 })
                     }
                     button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseEffects)
                 }

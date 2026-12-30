@@ -230,6 +230,11 @@ pub enum Msg {
     ScanPlugins
     /// Replaces the project without asking.
     ReplaceNow { demo: bool }
+    /// Adds a note clip to a track, or with 0 where the selection or the start marker is.
+    NewNotes { track: u32 }
+    /// Opens the notes of a clip, or with 0 those of the selected one.
+    EditNotes { clip: u32 }
+    CloseNotes
     /// For the note editor; see `on_roll`.
     Roll { msg: RollMsg }
     ToggleMixer
@@ -314,6 +319,8 @@ pub struct Model {
     pub hover: Grab
     /// The effects panel, when it is open.
     pub dock: Option<Dock> = .None
+    /// The note editor, when it is open. It takes the place of the other panels.
+    pub notes: Option<NotesPanel> = .None
     pub menu: Menu
     pub tool: ToolPanel = ToolPanel {}
     pub repeat_count: ui.TextField = ui.TextField {}
@@ -365,6 +372,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.on_track = false
     m.drag = .None
     m.dock = .None
+    m.notes = .None
     m.edit = .None
     m.dropped = .None
     m.marker = 0.0
