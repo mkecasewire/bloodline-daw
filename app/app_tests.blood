@@ -3187,7 +3187,7 @@ test "the last wavetable setting is editable and paging the instrument adds no u
     let (x, y, w, h) = r.control("Mod 6 amount")
     assert x + w <= 1280.0 && y + h <= 720.0 - STATUS_H
     r.drag(0, (x + w / 2.0, y + 23.0), (x - 50.0, y + 23.0))
-    assert r.m.song.device(id) is .Some(d) && d.params[catalog.WT_COUNT.to_u64() - 1] == -1.0
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.WT_AMOUNT.to_u64() + 15] == -1.0
     r.press_button("Earlier")
     r.press_button("Earlier")
     assert r.controls("Osc A position").len() == 1

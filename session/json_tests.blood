@@ -228,16 +228,18 @@ priv fn load_reason(mut s: Session, text: str) -> str {
     ""
 }
 
-test "an older sampler gets the settings that came later, at rest" {
-    let s = Session.new()
-    let track = s.add_track("Keys") ?? 0
-    let id = s.set_instrument(track, catalog.SAMPLER) ?? 0
-    let all = [x.default for x in catalog.params(catalog.SAMPLER)]
-    let rest = std.text.join(["${std.json.encode(x)}" for x in all[13..]], ",")
-    let saved = s.save()
-    assert saved.contains(rest)
-    let old = saved.replace(",$rest", "").replace("\"version\":$VERSION", "\"version\":25")
-    let opened = Session.new()
-    opened.load(std.bytes.of_str(old))?
-    assert opened.device(id) is .Some(d) && d.params == all
+test "an older instrument gets the settings that came later, at rest" {
+    for (kind, had, version) in [(catalog.SAMPLER, 13u64, 25u64), (catalog.SYNTH, 23, 36), (catalog.FM, 30, 36), (catalog.WAVETABLE, 55, 36)] {
+        let s = Session.new()
+        let track = s.add_track("Keys") ?? 0
+        let id = s.set_instrument(track, kind) ?? 0
+        let all = [x.default for x in catalog.params(kind)]
+        let rest = std.text.join(["${std.json.encode(x)}" for x in all[had..]], ",")
+        let saved = s.save()
+        assert saved.contains(rest)
+        let old = saved.replace(",$rest", "").replace("\"version\":$VERSION", "\"version\":$version")
+        let opened = Session.new()
+        opened.load(std.bytes.of_str(old))?
+        assert opened.device(id) is .Some(d) && d.params == all
+    }
 }
