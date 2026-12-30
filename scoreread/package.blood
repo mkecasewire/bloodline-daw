@@ -1,0 +1,6 @@
+/// Reads sheet music from MusicXML into notes. No UI, no host access.
+Package {
+    name: "scoreread"
+    caps: []
+    deps: [Dep { name: "midi" }]
+}
