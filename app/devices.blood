@@ -338,6 +338,10 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         if index.to_u64() == catalog.SPACE_SHAPE { return catalog.SPACE_SHAPES[value.to_u64()].clone() }
         if index.to_u64() == catalog.SPACE_START_IN { return catalog.SPACE_STARTS[value.to_u64()].clone() }
     }
+    if kind == catalog.GRAINS {
+        if index.to_u64() == catalog.GRAINS_IN_TIME { return catalog.GRAINS_STEP_NAMES[value.to_u64()].clone() }
+        if index.to_u64() == catalog.GRAINS_SCALE { return catalog.GRAINS_SCALES[value.to_u64()].clone() }
+    }
     if catalog.pressure_setting(kind) == .Some(index) {
         let names = ["Vibrato", if kind == catalog.FM { "Brightness" } else { "Filter" }, "Level", "Nothing"]
         return names[value.to_u64()].clone()

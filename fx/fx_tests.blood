@@ -121,6 +121,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.SHIFTER => [(catalog.SHIFT_BY, 150.0), (catalog.SHIFT_WIDTH, 40.0), (catalog.SHIFT_FEEDBACK, 60.0), (catalog.SHIFT_DELAY, 10.0), (catalog.SHIFT_MOVE, 1.0), (catalog.SHIFT_MIX, 80.0)]
         catalog.TREMOLO => [(catalog.TRM_DEPTH.to_u64(), 80.0), (catalog.TRM_RATE.to_u64(), 5.0), (catalog.TRM_OFFSET.to_u64(), 90.0), (catalog.TRM_HARMONIC.to_u64(), 40.0)]
         catalog.ROTARY => [(ROTARY_SPEED, 1.0), (ROTARY_MIX, 80.0), (ROTARY_DRIVE, 40.0), (ROTARY_MIC_ANGLE, 140.0), (ROTARY_MIC_DIST, 50.0)]
+        catalog.GRAINS => [(catalog.GRAINS_LENGTH, 60.0), (catalog.GRAINS_DENSITY, 90.0), (catalog.GRAINS_POSITION, 0.01), (catalog.GRAINS_SPREAD, 0.05), (catalog.GRAINS_PITCH_SPREAD, 7.0), (catalog.GRAINS_REVERSE, 40.0), (catalog.GRAINS_FEEDBACK, 60.0), (catalog.GRAINS_MIX, 60.0)]
         _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
     }
 }
@@ -165,6 +166,7 @@ test "the kinds and their parameters keep their numbers" {
         "26 Shifter: Ring, Shift Hz, Fine Hz, Ring at Hz, Ring wave, Direction, Width %, Feedback %, Delay ms, Mix %, Follow, Amount %, LFO rate Hz, Sync, Rhythm",
         "28 Tremolo and pan: Mode, Depth %, Sync, Rate Hz, Division, Shape, Hardness %, Offset °, Harmonic %, Dynamics %, Mix %",
         "32 Drum bus: Character, Drive %, Crunch %, Hit %, Boom %, Boom note key, Boom decay s, Damp Hz, Squeeze %, Mix %, Output dB",
+        "33 Grain cloud: Length ms, Density per s, In time, Position s, Position spread s, Pitch semitones, Pitch spread semitones, Scale, Reverse %, Pan spread %, Feedback %, Freeze, Timing spread %, Mix %",
         "36 Rotating speaker: Speed, Mix %, Drive %, Balance %, Mic angle °, Mic distance %, Horn slow Hz, Horn fast Hz, Drum slow Hz, Drum fast Hz, Horn time s, Drum time s",
     ]
     assert KINDS.len() == want.len()
@@ -352,7 +354,7 @@ test "neutral settings return the input unchanged" {
     let cases: Vec<(u32, u32)> = [
         (COMPRESSOR, COMP_MIX.to_u32()), (DELAY, DELAY_MIX.to_u32()), (REVERB, REVERB_MIX.to_u32()),
         (CHORUS, CHORUS_MIX.to_u32()), (FLANGER, FLANGER_MIX.to_u32()), (PHASER, PHASER_MIX.to_u32()),
-        (BITCRUSHER, CRUSH_MIX.to_u32()), (SPACE, SPACE_MIX.to_u32()), (SHIFTER, catalog.SHIFT_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX), (DRUM_BUS, catalog.DB_MIX),
+        (BITCRUSHER, CRUSH_MIX.to_u32()), (SPACE, SPACE_MIX.to_u32()), (SHIFTER, catalog.SHIFT_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX), (DRUM_BUS, catalog.DB_MIX), (GRAINS, catalog.GRAINS_MIX.to_u32()),
     ]
     for c in cases {
         let d = device(c.0, RATE, lively(c.0))
@@ -414,7 +416,7 @@ test "neutral settings return the input unchanged" {
 
 test "a mix turned to 0 while playing ends up exactly dry" {
     let input = noise(4000, 0.5, 4)
-    for kind in [COMPRESSOR, DELAY, REVERB, CHORUS, FLANGER, PHASER, BITCRUSHER, SHIFTER, TREMOLO] {
+    for kind in [COMPRESSOR, DELAY, REVERB, CHORUS, FLANGER, PHASER, BITCRUSHER, SHIFTER, TREMOLO, GRAINS] {
         let d = device(kind, RATE, lively(kind))
         let _ = both(mut d, input)
         let mix = if kind == COMPRESSOR { COMP_MIX.to_u32() } else if kind == SHIFTER { catalog.SHIFT_MIX.to_u32() } else { params(kind).len().to_u32() - 1 }
@@ -508,6 +510,8 @@ priv fn bound(kind: u32) -> f32 {
         catalog.TREMOLO => 4.0
         // +12 dB output on top of hit, squeeze and boom.
         catalog.DRUM_BUS => 30.0
+        // Feedback of 90 % adds up to ten times the level, and scattered grains are made louder.
+        catalog.GRAINS => 40.0
         // +18 dB maximum attack/sustain boost.
         _ => 8.0
     }
@@ -532,6 +536,7 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         catalog.TREMOLO => 0.1
         // The ring falls by 60 dB in its decay.
         catalog.DRUM_BUS => 0.5 + 2.0 * values[catalog.DB_DECAY.to_u64()]
+        catalog.GRAINS => 0.6 + 4.0 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[catalog.GRAINS_FEEDBACK] / 100.0)))
         _ => 0.01
     }
 }
@@ -567,6 +572,8 @@ priv fn wander_at(kind: u32, rate: f32, seed: u64) {
         assert most <= bound(kind)
     }
     assert most > 0.5
+    // A frozen cloud never ends.
+    if kind == GRAINS { assert d.set(catalog.GRAINS_FREEZE.to_u32(), 0.0) }
     // Wherever the settings ended up, the sound dies away as fast as they promise, with 20 dB to spare.
     let quiet = std.num.min(8.0, rest_seconds(kind, now))
     let _ = both(mut d, silence((quiet * rate.to_f64()).to_u64()))
@@ -605,6 +612,7 @@ test "long random movement stays bounded: ducker" (seed: u64) { wander(DUCKER, s
 test "long random movement stays bounded: shifter" (seed: u64) { wander(SHIFTER, seed) }
 test "long random movement stays bounded: tremolo" (seed: u64) { wander(TREMOLO, seed) }
 test "long random movement stays bounded: drum bus" (seed: u64) { wander(DRUM_BUS, seed) }
+test "long random movement stays bounded: grain cloud" (seed: u64) { wander(GRAINS, seed) }
 
 /// The sharpest corner: the largest second difference. A smooth low tone has almost none; a jump has its own height.
 priv fn sharpest(xs: [f32]) -> f32 {

@@ -61,8 +61,10 @@ pub const TREMOLO: u32 = catalog.TREMOLO
 pub const ROTARY: u32 = catalog.ROTARY
 /// Compressor, drive, sharper beginnings and a tuned low ring for drums.
 pub const DRUM_BUS: u32 = catalog.DRUM_BUS
+/// A cloud of short grains from the last seconds.
+pub const GRAINS: u32 = catalog.GRAINS
 /// Every kind, in menu order.
-pub const KINDS: [u32; 27] = catalog.EFFECTS
+pub const KINDS: [u32; 28] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -107,6 +109,7 @@ priv enum Unit {
     Tremolo(Tremolo)
     Rotary(Rotary)
     DrumBus(DrumBus)
+    GrainCloud(GrainCloud)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -157,6 +160,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
             .Multiband(move u)
         }
         catalog.DUCKER => .Ducker(new_ducker(hz))
+        catalog.GRAINS => .GrainCloud(new_grain_cloud(hz))
         catalog.VOCODER => {
             let .Some(u) = move vocoder.Device.new(rate) else { return .None }
             .Vocoder(move u)
@@ -277,6 +281,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             d.unit = .Multiband(move u)
             return accepted
         }
+        .GrainCloud(u) => {
+            grain_cloud_set(mut u, i, value, snap)
+            d.unit = .GrainCloud(move u)
+        }
         .Ducker(u) => {
             ducker_set(mut u, i, value)
             d.unit = .Ducker(move u)
@@ -332,6 +340,10 @@ pub fn Device.set_tempo(mut d: Device, bpm: f64) -> bool {
             d.unit = .Phaser(move u)
         }
         .Glitch(u, _) => d.unit = .Glitch(move u, bpm)
+        .GrainCloud(u) => {
+            u.bpm = bpm
+            d.unit = .GrainCloud(move u)
+        }
         .Ducker(u) => {
             ducker_set_tempo(mut u, bpm)
             d.unit = .Ducker(move u)
@@ -369,12 +381,13 @@ pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32]) {
         .Space(u) => (0.0f64, u.bpm)
         .Shifter(u) => shifter_place(u)
         .Tremolo(u) => tremolo_place(u)
+        .GrainCloud(u) => grain_cloud_place(u)
         _ => (0.0f64, DEFAULT_BPM)
     }
     d.process_at(mut left, mut right, beat, bpm)
 }
 
-/// Like `process`, with the first frame's beat and tempo for Glitch, what keeps to the beat and Space, including on seeks and loop wraps.
+/// Like `process`, with the first frame's beat and tempo for Glitch, what keeps to the beat, the ducker and Space, including on seeks and loop wraps.
 pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat: f64, bpm: f64) {
     let n = left.len()
     if right.len() != n || n > MAX_BLOCK || n == 0 { return }
@@ -460,6 +473,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
         .Multiband(u) => {
             u.process(mut left, mut right)
             d.unit = .Multiband(move u)
+        }
+        .GrainCloud(u) => {
+            grain_cloud_process(mut u, mut left, mut right, beat, bpm, fresh)
+            d.unit = .GrainCloud(move u)
         }
         .Ducker(u) => {
             ducker_process(mut u, mut left, mut right, beat, bpm, fresh)
@@ -600,6 +617,10 @@ pub fn Device.reset(mut d: Device) {
         .Multiband(u) => {
             u.reset()
             d.unit = .Multiband(move u)
+        }
+        .GrainCloud(u) => {
+            grain_cloud_reset(mut u)
+            d.unit = .GrainCloud(move u)
         }
         .Ducker(u) => {
             u.next = 0.0
