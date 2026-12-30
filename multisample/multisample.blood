@@ -136,7 +136,7 @@ pub struct Instrument { pub zones: Vec<Zone> = [], pub recordings: Vec<Recording
 pub struct LeftOut { pub name: str, pub uses: u64 }
 
 /// An instrument and what is missing from it, the most frequent first.
-pub struct Loaded { pub instrument: Instrument, pub left_out: Vec<LeftOut> }
+pub struct Loaded { pub instrument: Instrument, pub left_out: Vec<LeftOut>, pub decent: DecentSettings = DecentSettings {} }
 
 /// Why a file cannot be read.
 @derive(Copy, Eq, Show)

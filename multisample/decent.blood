@@ -1,0 +1,236 @@
+/// Decent Sampler instruments. Read just elements and attributes, without loading any audio.
+namespace multisample
+
+/// Options applied when the host brings the recordings into a song.
+pub struct DecentSettings {
+    /// For each recording with a blend, the loop start, end and blend length in source frames.
+    pub blends: Map<u64, Vec<u64>> = Map.new<u64, Vec<u64>>()
+    pub reverb: Option<f64> = .None
+    pub level: Option<f64> = .None
+}
+
+priv struct DsTag {
+    name: str
+    attrs: Map<str, str> = Map.new<str, str>()
+    close: bool = false
+    empty: bool = false
+}
+
+priv fn ds_space(s: str, mut at: u64) {
+    while at < s.len() && (is_space(s.byte(at)) || s.byte(at) == 10 || s.byte(at) == 13) { at += 1 }
+}
+
+priv fn ds_name(s: str, mut at: u64) -> str fails { Error } {
+    let from = at
+    while at < s.len() && (is_name(s.byte(at)) || s.byte(at) == 45 || s.byte(at) == 58 || s.byte(at) == 46) { at += 1 }
+    if at == from || at - from > 128 { fail .Damaged }
+    s[from..at].clone()
+}
+
+priv fn ds_tag(s: str, mut at: u64) -> DsTag fails { Error } {
+    let close = s.matches_at(at, "/")
+    if close { at += 1 }
+    let tag = DsTag { name: ds_name(s, mut at)?, close }
+    while at < s.len() {
+        ds_space(s, mut at)
+        if s.matches_at(at, ">") { at += 1; return tag }
+        if close { fail .Damaged }
+        if s.matches_at(at, "/>") { tag.empty = true; at += 2; return tag }
+        let key = ds_name(s, mut at)?
+        ds_space(s, mut at)
+        if !s.matches_at(at, "=") { fail .Damaged }
+        at += 1
+        ds_space(s, mut at)
+        if at >= s.len() || !(s.byte(at) == 34 || s.byte(at) == 39) { fail .Damaged }
+        let quote = s.byte(at)
+        at += 1
+        let from = at
+        while at < s.len() && s.byte(at) != quote && s.byte(at) != 60 { at += 1 }
+        if at == s.len() || s.byte(at) != quote || tag.attrs.contains(key) { fail .Damaged }
+        if at - from > 65536 || tag.attrs.len() >= 128 { fail .Limit }
+        let value = s[from..at].clone().replace("&quot;", "\"").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+        tag.attrs.insert(move key, move value)
+        at += 1
+    }
+    fail .Truncated
+}
+
+priv fn ds_value(text: str, low: f64, high: f64) -> f64 fails { Error } {
+    let .Some(x) = number(text.trim()) else { fail .Damaged }
+    if x < low || x > high { fail .Damaged }
+    x
+}
+
+priv fn ds_key(text: str) -> u8 fails { Error } {
+    let n = ds_value(text, 0.0, 127.0)?
+    if std.f64.floor(n) != n { fail .Damaged }
+    n.to_u8()
+}
+
+priv fn ds_volume(text: str) -> f64 fails { Error } {
+    let value = std.text.lower(text.trim())
+    if value.ends_with("db") { return from_db(ds_value(value[0..value.len() - 2], -144.0, 48.0)?) }
+    ds_value(value, 0.0, 1000.0)?
+}
+
+@derive(Copy)
+priv struct DsGroup {
+    low: u8 = 0, high: u8 = 127, soft: u8 = 0, loud: u8 = 127, root: u8 = 60
+    gain: f64 = 1.0, pan: f64 = 0.0, tune: f64 = 0.0
+    start: u64 = 0, end: Option<u64> = .None
+    looping: bool = false, first: u64 = 0, stop: u64 = 0, fade: u64 = 0
+    amp: Envelope = Envelope {}
+    turn: u64 = 0, rounds: u64 = 0, release: bool = false
+}
+
+priv fn ds_group(parent: DsGroup, tag: DsTag, mut lost: Tally) -> DsGroup fails { Error } {
+    let g = parent
+    let keys: Vec<str> = []
+    tag.attrs.for_each { key, _ => keys.push(key.clone()) }
+    for key in keys {
+        let text = tag.attrs.lookup(key) ?? ""
+        match key {
+            "loNote" => g.low = ds_key(text)?
+            "hiNote" => g.high = ds_key(text)?
+            "loVel" => g.soft = ds_key(text)?
+            "hiVel" => g.loud = ds_key(text)?
+            "rootNote" => g.root = ds_key(text)?
+            "volume" => g.gain *= ds_volume(text)?
+            "pan" => g.pan = ds_value(text, -1.0, 1.0)?
+            "tuning" => g.tune += 100.0 * ds_value(text, -96.0, 96.0)?
+            "start" => g.start = ds_value(text, 0.0, 4294967295.0)?.to_u64()
+            "end" => if text != "-1" { g.end = .Some(ds_value(text, 0.0, 4294967295.0)?.to_u64()) }
+            "loopEnabled" => g.looping = text == "true" || text == "1"
+            "loopStart" => g.first = ds_value(text, 0.0, 4294967295.0)?.to_u64()
+            "loopEnd" => g.stop = ds_value(text, 0.0, 4294967295.0)?.to_u64()
+            "loopCrossfade" => g.fade = ds_value(text, 0.0, 4294967295.0)?.to_u64()
+            "attack" => g.amp.attack = ds_value(text, 0.0, 1000.0)?
+            "decay" => g.amp.decay = ds_value(text, 0.0, 1000.0)?
+            "sustain" => g.amp.sustain = ds_value(text, 0.0, 1.0)?
+            "release" => g.amp.release = ds_value(text, 0.0, 1000.0)?
+            "seqPosition" => g.turn = ds_value(text, 1.0, 1000.0)?.to_u64()
+            "seqLength" => g.rounds = ds_value(text, 1.0, 1000.0)?.to_u64()
+            "seqMode" => if text != "round_robin" && text != "always" { lost.add(text) }
+            "trigger" => g.release = text == "release"
+            "path" | "name" | "groupName" | "tags" | "id" => ()
+            _ => lost.add(key)
+        }
+    }
+    g
+}
+
+priv struct DsReader {
+    instrument: Instrument = Instrument { choices: Choices { whole: true } }
+    settings: DecentSettings = DecentSettings {}
+    files: Map<str, u64> = Map.new<str, u64>()
+    lost: Tally = Tally {}
+    rounds: u64 = 1
+    tone: Option<f64> = .None
+}
+
+priv fn ds_sample(mut r: DsReader, home: str, g: DsGroup, tag: DsTag) fails { Error } {
+    let .Some(path) = safe_path(home, tag.attrs.lookup("path") ?? "") else { fail .Damaged }
+    if g.low > g.high || g.soft > g.loud || (g.end is .Some(end) && end <= g.start) { fail .Damaged }
+    let looped = g.looping && !g.release
+    if looped && (g.stop <= g.first || g.first < g.start || (g.end is .Some(end) && g.stop > end)) { fail .Damaged }
+    if r.instrument.zones.len() >= MAX_ZONES { fail .Limit }
+    let blend = looped && g.fade > 0
+    let key = if blend { "$path\n${g.first}:${g.stop}:${g.fade}" } else { path.clone() }
+    let index = r.files.lookup(key) ?? r.instrument.recordings.len()
+    if index == r.instrument.recordings.len() {
+        if blend { r.settings.blends.insert(index, [g.first, g.stop, g.fade]) }
+        r.files.insert(move key, index)
+        r.instrument.recordings.push(Recording { name: file_name(path), source: .File { path } })
+    }
+    if g.rounds != 0 && g.turn > g.rounds { fail .Damaged }
+    r.rounds = std.num.max(r.rounds, g.turn)
+    r.instrument.zones.push(Zone {
+        recording: index, key_low: g.low, key_high: g.high, velocity_low: g.soft, velocity_high: g.loud
+        root: g.root.to_f64(), gain: limit(g.gain, 0.0, 1000.0), pan: g.pan, tune: g.tune, amp: g.amp
+        start: g.start, end: g.end, loop_start: if looped { .Some(g.first) } else { .None }, loop_end: if looped { .Some(g.stop) } else { .None }
+        loop_kind: if g.release { .OneShot } else if looped { .Always } else { .Off }
+        trigger: if g.release { .Release } else { .Attack }
+        round_length: if g.turn == 0 { 1 } else { g.rounds }, round_place: if g.turn == 0 { 0 } else { g.turn - 1 }
+    })
+}
+
+// Recognise direct controls only. A scripted or labelled control with no matching setting is listed once.
+priv fn ds_control(mut r: DsReader, tag: DsTag) {
+    let label = tag.attrs.lookup("label") ?? tag.attrs.lookup("type") ?? tag.name.clone()
+    let value = number(tag.attrs.lookup("value") ?? "") ?? -1.0
+    let name = std.text.lower(label)
+    if name == "volume" && value >= 0.0 && value <= 1.0 { r.settings.level = .Some(value); return }
+    if name == "tone" && value >= 20.0 && value <= 22000.0 { r.tone = .Some(value); return }
+    if name == "reverb" {
+        let mix = number(tag.attrs.lookup("mix") ?? "") ?? value
+        if mix >= 0.0 && mix <= 1.0 { r.settings.reverb = .Some(mix); return }
+    }
+    if name == "lowpass" || name == "lowpass_4pl" || name == "lowpass_2pl" {
+        let hz = number(tag.attrs.lookup("frequency") ?? "") ?? -1.0
+        if hz >= 20.0 && hz <= 22000.0 { r.tone = .Some(hz); return }
+    }
+    r.lost.add(label)
+}
+
+/// Reads an uncompressed Decent Sampler preset relative to its folder in the selection.
+pub fn read_decent(home: str, text: str) -> Result<Loaded, Error> { try ds_read(home, text) }
+
+priv fn ds_read(home: str, s: str) -> Loaded fails { Error } {
+    if s.len() > MAX_TEXT || home.len() > MAX_PATH { fail .Limit }
+    let r = DsReader {}
+    let stack: Vec<str> = []
+    let seen = false
+    let groups = DsGroup {}
+    let group = DsGroup {}
+    let at: u64 = if s.starts_with("\u{FEFF}") { 3 } else { 0 }
+    while at < s.len() {
+        if s.byte(at) != 60 {
+            if stack.is_empty() { ds_space(s, mut at); if at < s.len() && s.byte(at) != 60 { fail .Damaged } }
+            else { at += 1 }
+            continue
+        }
+        if s.matches_at(at, "<!--") || s.matches_at(at, "<?") {
+            let stop = if s.matches_at(at, "<?") { "?>" } else { "-->" }
+            at += 2
+            while at < s.len() && !s.matches_at(at, stop) { at += 1 }
+            if at >= s.len() { fail .Truncated }
+            at += stop.len()
+            continue
+        }
+        at += 1
+        let tag = ds_tag(s, mut at)?
+        if tag.close {
+            if stack.try_pop() != .Some(tag.name) { fail .Damaged }
+            continue
+        }
+        if stack.len() >= 64 { fail .Limit }
+        let parent = if stack.is_empty() { "" } else { stack[stack.len() - 1].clone() }
+        if stack.is_empty() {
+            if seen || tag.name != "DecentSampler" { fail .Damaged }
+            seen = true
+        } else if tag.name == "groups" && parent == "DecentSampler" {
+            groups = ds_group(DsGroup {}, tag, mut r.lost)?
+        } else if tag.name == "group" && parent == "groups" {
+            group = ds_group(groups, tag, mut r.lost)?
+        } else if tag.name == "sample" && parent == "group" {
+            let zone = ds_group(group, tag, mut r.lost)?
+            ds_sample(mut r, home, zone, tag)?
+        } else if tag.name == "labeled-knob" || tag.name == "knob" || tag.name == "effect" || tag.name == "control" {
+            ds_control(mut r, tag)
+        } else if tag.name == "modulator" || tag.name == "script" || tag.name == "midi" { r.lost.add(tag.name) }
+        if !tag.empty { stack.push(tag.name.clone()) }
+    }
+    if !stack.is_empty() || !seen { fail .Damaged }
+    if r.instrument.zones.is_empty() { fail .Empty }
+    if r.tone is .Some(hz) {
+        let amount = 1200.0 * std.f64.ln(1100.0) / std.f64.ln(2.0)
+        let start = std.f64.ln(hz / 20.0) / std.f64.ln(1100.0)
+        r.instrument.choices.sliders.push(Slider { name: "Tone", start })
+        for z in mut r.instrument.zones {
+            z.filter = .Some(Filter { cutoff: 20.0 })
+            z.routes.push(Route { source: 1, target: .Cutoff, amount })
+        }
+    }
+    for z in mut r.instrument.zones { if z.round_length == 0 { z.round_length = r.rounds } }
+    Loaded { instrument: move r.instrument, left_out: r.lost.list(), decent: move r.settings }
+}
