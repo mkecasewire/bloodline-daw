@@ -208,6 +208,7 @@ pub fn preset_count(kind: u32) -> u32 {
         ORGAN | PIANO => keys_count(kind)
         STRINGS => STRINGS_PRESETS.len().to_u32()
         GRANULAR => GRANULAR_PRESETS.len().to_u32()
+        NOTE_PATTERN => PATTERN_STARTS.len.to_u32()
         _ => 0
     }
 }
@@ -217,6 +218,7 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
     if index >= preset_count(kind) { return .None }
     if kind is ORGAN | PIANO { return keys_preset(kind, index) }
     if kind == WAVETABLE { return wavetable_preset(index) }
+    if kind == NOTE_PATTERN { return pattern_preset(index) }
     let i = index.to_u64()
     if kind == AMP {
         let p = AMP_SOUNDS[i]

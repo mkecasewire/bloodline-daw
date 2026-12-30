@@ -111,3 +111,23 @@ test "an arpeggio stays on the beat and in its order when the tempo changes" {
     }
     assert starts == want
 }
+
+test "a step pattern played by hand follows the song and ends with the keys" {
+    let e = open()
+    let out = Vec.filled<f64>(HAND_WORDS, 0.0)
+    assert e.set_plan(organ([])) == PLAN_OK
+    let words: Vec<f64> = [catalog.NOTE_PATTERN.to_f64(), catalog.param_count(catalog.NOTE_PATTERN).to_f64()]
+    for p in catalog.params(catalog.NOTE_PATTERN) { words.push(p.default) }
+    words.push(0.0)
+    words[2 + catalog.PATTERN_COUNT.to_u64()] = 2.0
+    words[2 + catalog.PATTERN_STEP.to_u64()] = catalog.PatternStep { note: 2 }.packed()
+    words[3 + catalog.PATTERN_STEP.to_u64()] = catalog.PatternStep { note: catalog.STEP_NEXT, tie: true }.packed()
+    assert e.set_note_effects(words, mut out) == .Some(0)
+    e.play(0.0)
+    // A key that is let go keeps its note until the next step, the last one does not.
+    assert e.give_key(60, 0.5, true) && e.give_key(64, 1.0, true) && taken(mut e) == [64.0, 1.0]
+    let _ = render(mut e, 128, 128)
+    assert e.give_key(64, 0.0, false) && taken(mut e).is_empty()
+    let _ = render(mut e, 128, 128)
+    assert e.give_key(60, 0.0, false) && taken(mut e) == [64.0, 0.0] && taken(mut e).is_empty()
+}

@@ -272,6 +272,7 @@ priv fn busy(kind: Kind) -> Effect {
         .Arpeggiator => make(kind, [(ARP_ORDER, 4.0), (ARP_OCTAVES, 3.0), (ARP_STEP, 5.0), (ARP_FEEL, 1.0), (ARP_SWING, 0.21)])
         .Strength => make(kind, [(STRENGTH_RANDOM, 0.5)])
         .Range => make(kind, [(RANGE_TRANSPOSE, 7.0), (RANGE_LOW, 30.0)])
+        .Pattern => busy_pattern()
         _ => make(kind, [])
     }
 }

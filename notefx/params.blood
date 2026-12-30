@@ -4,7 +4,7 @@ namespace notefx
 
 /// The effects. Whoever saves them in a project gives them numbers.
 @derive(Copy, Eq, Show)
-pub enum Kind { Arpeggiator, Chord, Scale, Echo, Strength, Length, Range, Random }
+pub enum Kind { Arpeggiator, Chord, Scale, Echo, Strength, Length, Range, Random, Pattern }
 
 /// The effect with a number of `catalog`.
 pub fn kind_of(code: u32) -> Option<Kind> { if KINDS.find_index({ k => k.code() == code }) is .Some(i) { .Some(KINDS[i]) } else { .None } }
@@ -20,11 +20,12 @@ pub fn Kind.code(kind: Kind) -> u32 {
         .Length => catalog.NOTE_LENGTH
         .Range => catalog.NOTE_PITCH
         .Random => catalog.NOTE_RANDOM
+        .Pattern => catalog.NOTE_PATTERN
     }
 }
 
 /// Every kind, in menu order.
-pub const KINDS: [Kind; 8] = [.Arpeggiator, .Chord, .Scale, .Echo, .Strength, .Length, .Range, .Random]
+pub const KINDS: [Kind; 9] = [.Arpeggiator, .Chord, .Scale, .Echo, .Strength, .Length, .Range, .Random, .Pattern]
 
 /// 0 up, 1 down, 2 up and down, 3 as played, 4 random, 5 down and up, 6 from the outside in, 7 from the inside out, 8 all at once.
 pub const ARP_ORDER: u32 = 0
@@ -157,6 +158,7 @@ pub fn Kind.name(kind: Kind) -> str {
         .Length => "Note length"
         .Range => "Range and transpose"
         .Random => "Random pitch"
+        .Pattern => "Step pattern"
     }
 }
 
