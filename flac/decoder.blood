@@ -1,0 +1,290 @@
+/// The decoder: finds the blocks in a file that arrives in pieces, has `flac` decode them, and checks that they add up
+/// to the whole file.
+///
+/// A "block" here is what the specification (RFC 9639) calls a frame. A "frame" is one sample of every channel, as
+/// elsewhere in Bloodline.
+namespace flac_stream
+
+// The header of a file can only describe blocks up to this many bytes.
+priv const MAX_BLOCK_BYTES: u64 = 16777215
+
+/// What a file holds.
+@derive(Copy, Eq, Show)
+pub struct Info {
+    pub rate: u32
+    pub channels: u32
+    pub bits: u32
+    /// Length in frames, if the file says. It is only a claim until decoding ends.
+    pub frames: Option<u64>
+}
+
+/// What `Decoder.next` found.
+@derive(Copy, Eq, Show)
+pub enum Step {
+    /// The next audio.
+    Audio,
+    /// Nothing until more input is pushed or the input is finished.
+    More,
+    /// All audio has been handed out and matches the checksum, if the file has one.
+    End,
+}
+
+/// The start of a file.
+@derive(Copy)
+priv struct Head {
+    info: Info
+    min_block: u64
+    // In bytes.
+    largest: u64
+    md5: [u8; 16]
+}
+
+// What comes next in the input.
+@derive(Copy, Eq)
+priv enum Stage { Mark, Metadata, Audio }
+
+/// Decodes one file:
+///
+/// ```
+/// let d = Decoder.new()
+/// loop {
+///     match d.next(mut audio)? {
+///         .Audio => use(audio)
+///         .More => if at the end of the file { d.finish() } else { d.push(more bytes) }
+///         .End => break
+///     }
+/// }
+/// ```
+///
+/// Reads 4 to 32 bits per sample, 1 to 8 channels and blocks of any size. It holds the input that is not decoded yet
+/// and one block of audio. A few bytes can stand for a large block of silence, so stop when the audio gets longer than
+/// you can keep.
+///
+/// Errors are those of `flac`: `.Truncated` if the input ends too early, `.ChecksumMismatch` or `.Malformed` for
+/// damage and for files that are not FLAC, and `.Unsupported` if the rate, channels or bits change on the way.
+pub struct Decoder {
+    priv input: std.bytes.Bytes
+    // Everything before this has been used.
+    priv at: u64 = 0
+    priv finished: bool = false
+    priv error: Option<flac.Error> = .None
+    priv stage: Stage = .Mark
+    priv head: Option<Head> = .None
+    // There as soon as `head` is.
+    priv blocks: Option<flac.Decoder> = .None
+    // The metadata block just read is the last one.
+    priv last_metadata: bool = false
+    // Bytes of metadata still to pass over.
+    priv skip: u64 = 0
+    // The search for the end of the next block: bytes looked at, their checksum, and ends that turned out wrong.
+    priv seen: u64 = 0
+    priv crc: u16 = 0
+    priv misses: u64 = 0
+    priv count: u64 = 0
+    priv frames: u64 = 0
+    // A block too short to be followed by another has been read.
+    priv last: bool = false
+    // The data after the declared end has been looked at.
+    priv past_end: bool = false
+    priv pcm: Vec<u8>
+    priv sum: Md5
+}
+
+/// A decoder for a new file.
+pub fn Decoder.new() -> Decoder { Decoder { input: std.bytes.Bytes.new(), pcm: [], sum: md5_new() } }
+
+/// Adds the next bytes of the file, as many as there are. Call `next` until it returns `.More` before adding others.
+pub fn Decoder.push(mut d: Decoder, data: [u8]) {
+    if d.error.is_some() { return }
+    // Moving the rest down only when it is the smaller part keeps the cost in step with the input.
+    if d.at >= d.input.len() - d.at {
+        d.input.consume(d.at)
+        d.at = 0
+    }
+    d.input.push_bytes(data)
+}
+
+/// Says that the file has no more bytes.
+pub fn Decoder.finish(mut d: Decoder) { d.finished = true }
+
+/// The format, once `next` has read the start of the file.
+pub fn Decoder.info(d: Decoder) -> Option<Info> { if d.head is .Some(h) { .Some(h.info) } else { .None } }
+
+/// Replaces `out` with the next block of audio, interleaved whole numbers in the range of the file's bits per sample.
+/// `out` is empty unless this returns `.Audio`. After an error it only repeats that error.
+pub fn Decoder.next(mut d: Decoder, mut out: Vec<i32>) -> Step fails { flac.Error } {
+    out.clear()
+    if d.error is .Some(e) { fail e }
+    match try step(mut d, mut out) {
+        .Ok(s) => s
+        .Err(e) => {
+            d.error = .Some(e)
+            out.clear()
+            fail e
+        }
+    }
+}
+
+/// One sample as a float: divided by the full scale of its bits, so the lowest value is -1.0. Exact up to 24 bits.
+pub fn to_float(sample: i32, bits: u32) -> f32 { sample.to_f32() / (1u32 << (bits - 1)).to_f32() }
+
+priv fn step(mut d: Decoder, mut out: Vec<i32>) -> Step fails { flac.Error } {
+    while d.stage != .Audio {
+        if !read_metadata(mut d)? {
+            if d.finished { fail .Truncated }
+            return .More
+        }
+    }
+    let .Some(info) = d.info() else { fail .Malformed }
+    let have = d.input.len() - d.at
+    if info.frames is .Some(total) && d.frames == total {
+        // Tags are sometimes added after the audio, but another block means that the length is wrong.
+        if have >= 2 && !d.past_end {
+            if d.input.view_of()[d.at] == 0xff && d.input.view_of()[d.at + 1] >> 1 == 0x7c { fail .Malformed }
+            d.past_end = true
+        }
+        if d.past_end { d.at = d.input.len() }
+        return ending(d)?
+    }
+    if have == 0 && d.finished {
+        if info.frames.is_some() { fail .Truncated }
+        return ending(d)?
+    }
+    if !read_block(mut d)? { return .More }
+    let width = ((info.bits + 7) / 8).to_u64()
+    out.reserve(d.pcm.len() / width)
+    for i in 0..d.pcm.len() / width { out.push(load(d.pcm, i * width, width)) }
+    md5_add(mut d.sum, d.pcm)
+    .Audio
+}
+
+@inline
+priv fn load(pcm: [u8], at: u64, width: u64) -> i32 {
+    if width == 2 { std.bytes.load_i16_le(pcm, at).to_i32() }
+    else if width == 3 { std.bytes.load_i24_le(pcm, at) }
+    else if width == 1 { pcm[at].to_i8().to_i32() }
+    else { std.bytes.load_i32_le(pcm, at) }
+}
+
+/// The end of the audio: checks the MD5 once there is no more input. All zeros mean that the file has none.
+priv fn ending(d: Decoder) -> Step fails { flac.Error } {
+    if !d.finished { return .More }
+    let none: [u8; 16] = [0; 16]
+    if d.head is .Some(h) && h.md5 != none && h.md5 != md5_digest(d.sum) { fail .ChecksumMismatch }
+    .End
+}
+
+/// Reads or skips one piece of the metadata. False if it needs more input.
+priv fn read_metadata(mut d: Decoder) -> bool fails { flac.Error } {
+    let pass = std.num.min(d.skip, d.input.len() - d.at)
+    d.skip -= pass
+    d.at += pass
+    if d.skip > 0 { return false }
+    if d.last_metadata {
+        d.stage = .Audio
+        return true
+    }
+    let data = d.input.view_of()[d.at..]
+    if d.stage == .Mark {
+        let n = std.num.min(data.len(), 4)
+        if data[..n] != b"fLaC"[..n] { fail .Malformed }
+        if n < 4 { return false }
+        d.stage = .Metadata
+        d.at += 4
+        return true
+    }
+    if data.len() < 4 { return false }
+    let kind = data[0] & 0x7f
+    let size = std.bytes.load_u24_be(data, 1).to_u64()
+    // STREAMINFO comes first and only once, and 127 is forbidden.
+    if kind == 127 || (kind == 0) != d.head.is_none() || (kind == 0 && size != 34) { fail .Malformed }
+    if kind == 0 {
+        if data.len() < 38 { return false }
+        let blocks = flac.Decoder.from_streaminfo(data[4..38])?
+        d.head = .Some(read_head(data[4..38], blocks.info()))
+        d.blocks = .Some(move blocks)
+    } else { d.skip = size }
+    d.last_metadata = data[0] >= 0x80
+    d.at += if kind == 0 { 38 } else { 4 }
+    true
+}
+
+priv fn read_head(data: [u8], found: flac.Info) -> Head {
+    let length = found.samples_per_channel
+    let info = Info {
+        rate: found.format.sample_rate
+        channels: found.format.channels.to_u32()
+        bits: found.format.bits_per_sample.to_u32()
+        frames: if length == 0 { .None } else { .Some(length) }
+    }
+    let md5: [u8; 16] = [0; 16]
+    for i in 0u64..16 { md5[i] = data[18 + i] }
+    // The size of the largest block is optional.
+    let size = std.bytes.load_u24_be(data, 7).to_u64()
+    let largest = if size == 0 { MAX_BLOCK_BYTES } else { size }
+    Head { info, min_block: std.bytes.load_u16_be(data, 0).to_u64(), largest, md5 }
+}
+
+/// Decodes the next block into `pcm` and counts it. False if it needs more input.
+///
+/// Nothing says where a block ends. But its last two bytes bring its checksum to 0, which happens by chance only once
+/// in 65536 bytes, so each such place is tried.
+priv fn read_block(mut d: Decoder) -> bool fails { flac.Error } {
+    loop {
+        let size = d.input.len() - d.at
+        // The byte after an end is needed to pass over zeros, which leave a checksum of 0 as it is.
+        let to = if d.finished { size } else { size - std.num.min(size, 1) }
+        let data = d.input.view_of()[d.at..]
+        let crc = d.crc
+        let seen = d.seen
+        let hit = false
+        while !hit && seen < to {
+            crc = crc16_add(crc, data[seen])
+            seen += 1
+            hit = crc == 0 && (seen == size || data[seen] != 0)
+        }
+        d.crc = crc
+        d.seen = seen
+        let .Some(head) = d.head else { fail .Malformed }
+        if seen > head.largest || (size >= 2 && (data[0] != 0xff || data[1] >> 1 != 0x7c)) { fail .Malformed }
+        // At the end of the input the rest has to be a block; if not, the attempt says what is wrong with it.
+        let end = d.finished && seen == size
+        if !hit && !end { return false }
+        match try decode(mut d, seen) {
+            .Ok(found) => {
+                accept(mut d, found)?
+                d.at += seen
+                d.seen = 0
+                d.crc = 0
+                d.misses = 0
+                return true
+            }
+            .Err(e) => {
+                // The format is wrong wherever the block ends. The limit is far above what chance can bring about, and
+                // keeps a crafted file from asking for a try at every few bytes.
+                d.misses += 1
+                if end || e == .Unsupported || d.misses > 8 + seen / 1024 { fail e }
+            }
+        }
+    }
+}
+
+priv fn decode(mut d: Decoder, size: u64) -> flac.FrameInfo fails { flac.Error } {
+    let .Some(blocks) = std.mem.take(mut d.blocks) else { fail .Malformed }
+    let found = try blocks.decode_frame_into(d.input.view_of()[d.at..d.at + size], mut d.pcm)
+    d.blocks = .Some(move blocks)
+    match found { .Ok(x) => x, .Err(e) => { fail e } }
+}
+
+/// Checks that a block belongs where it is, and counts it.
+priv fn accept(mut d: Decoder, found: flac.FrameInfo) fails { flac.Error } {
+    let expected: flac.FramePosition = match found.position {
+        .Frame(_) => .Frame(d.count)
+        .Sample(_) => .Sample(d.frames)
+    }
+    if d.last || found.position != expected { fail .Malformed }
+    let .Some(head) = d.head else { fail .Malformed }
+    d.last = found.samples_per_channel < head.min_block
+    d.count += 1
+    d.frames += found.samples_per_channel
+}

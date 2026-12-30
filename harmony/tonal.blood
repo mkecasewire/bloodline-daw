@@ -1,0 +1,700 @@
+/// Key estimation (Krumhansl 1990; Temperley 2007) and Viterbi HMM chord decoding (Fujishima 1999; Sheh & Ellis 2003; Oudre et al. 2009).
+namespace harmony
+
+// Krumhansl & Kessler (1982) / Krumhansl (1990) probe-tone key profiles.
+priv const KK_MAJOR: [f64; 12] = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
+priv const KK_MINOR: [f64; 12] = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
+
+// 12 roots x 7 chord kinds = 84 chord states, plus state 84 = NoChord.
+priv const NUM_KINDS: u64 = 7
+priv const NUM_CHORDS: u64 = 84
+priv const STATE_NO_CHORD: u64 = 84
+priv const NUM_STATES: u64 = 85
+
+// Score floor below which a frame emits NoChord instead of guessing a chord.
+priv const NO_CHORD_SCORE: f64 = 0.68
+// Small bass-root tie-breaker (distinguishes sus2/sus4 enharmonic pairs without overriding inversions).
+priv const BASS_BONUS: f64 = 0.07
+
+priv fn kind_from_idx(idx: u64) -> ChordKind {
+    match idx {
+        0 => .Major
+        1 => .Minor
+        2 => .Dominant7
+        3 => .Minor7
+        4 => .Sus2
+        5 => .Sus4
+        _ => .Power
+    }
+}
+
+priv fn state_to_chord(state: u64) -> Option<Chord> {
+    if state >= NUM_CHORDS { return .None }
+    let root = (state / NUM_KINDS).to_u8()
+    let kind = kind_from_idx(state % NUM_KINDS)
+    .Some(Chord { root, kind })
+}
+
+// Scores one chord state (0..83) against an L2-normalized chroma vector (and peak-normalized copy).
+priv fn score_chord_state(
+    state: u64,
+    c_l2: [f64; 12],
+    c_rel: [f64; 12],
+    bass_pc: Option<u8>,
+) -> f64 {
+    let root = state / NUM_KINDS
+    let k = state % NUM_KINDS
+
+    let dot = 0.0f64
+    let miss = 0.0f64
+    let miss_w = 0.65f64
+    let inv_norm = 0.0f64
+    let min_req = 0.22f64
+
+    if k == 0 {
+        // Major: {0, 4, 7}
+        let p0 = root
+        let p1 = (root + 4) % 12
+        let p2 = (root + 7) % 12
+        dot = c_l2[p0] + c_l2[p1] + c_l2[p2]
+        inv_norm = 0.5773502691896258
+        miss = std.f64.max(0.0, min_req - c_rel[p0])
+            + std.f64.max(0.0, min_req - c_rel[p1])
+            + std.f64.max(0.0, min_req - c_rel[p2])
+    } else if k == 1 {
+        // Minor: {0, 3, 7}
+        let p0 = root
+        let p1 = (root + 3) % 12
+        let p2 = (root + 7) % 12
+        dot = c_l2[p0] + c_l2[p1] + c_l2[p2]
+        inv_norm = 0.5773502691896258
+        miss = std.f64.max(0.0, min_req - c_rel[p0])
+            + std.f64.max(0.0, min_req - c_rel[p1])
+            + std.f64.max(0.0, min_req - c_rel[p2])
+    } else if k == 2 {
+        // Dominant7: {0, 4, 7, 10}
+        let p0 = root
+        let p1 = (root + 4) % 12
+        let p2 = (root + 7) % 12
+        let p3 = (root + 10) % 12
+        dot = c_l2[p0] + c_l2[p1] + c_l2[p2] + c_l2[p3]
+        inv_norm = 0.5
+        miss = std.f64.max(0.0, min_req - c_rel[p0])
+            + std.f64.max(0.0, min_req - c_rel[p1])
+            + std.f64.max(0.0, min_req - c_rel[p2])
+            + std.f64.max(0.0, min_req - c_rel[p3])
+    } else if k == 3 {
+        // Minor7: {0, 3, 7, 10}
+        let p0 = root
+        let p1 = (root + 3) % 12
+        let p2 = (root + 7) % 12
+        let p3 = (root + 10) % 12
+        dot = c_l2[p0] + c_l2[p1] + c_l2[p2] + c_l2[p3]
+        inv_norm = 0.5
+        miss = std.f64.max(0.0, min_req - c_rel[p0])
+            + std.f64.max(0.0, min_req - c_rel[p1])
+            + std.f64.max(0.0, min_req - c_rel[p2])
+            + std.f64.max(0.0, min_req - c_rel[p3])
+    } else if k == 4 {
+        // Sus2: {0, 2, 7}
+        let p0 = root
+        let p1 = (root + 2) % 12
+        let p2 = (root + 7) % 12
+        dot = c_l2[p0] + c_l2[p1] + c_l2[p2]
+        inv_norm = 0.5773502691896258
+        miss = std.f64.max(0.0, min_req - c_rel[p0])
+            + std.f64.max(0.0, min_req - c_rel[p1])
+            + std.f64.max(0.0, min_req - c_rel[p2])
+    } else if k == 5 {
+        // Sus4: {0, 5, 7}
+        let p0 = root
+        let p1 = (root + 5) % 12
+        let p2 = (root + 7) % 12
+        dot = c_l2[p0] + c_l2[p1] + c_l2[p2]
+        inv_norm = 0.5773502691896258
+        miss = std.f64.max(0.0, min_req - c_rel[p0])
+            + std.f64.max(0.0, min_req - c_rel[p1])
+            + std.f64.max(0.0, min_req - c_rel[p2])
+    } else {
+        // Power: {0, 7}; root-doubled voicings have ~0.36..0.65 fifth ratio, well above single-note residue <= 0.12.
+        let p0 = root
+        let p1 = (root + 7) % 12
+        dot = c_l2[p0] + c_l2[p1]
+        inv_norm = 0.7071067811865476
+        let p_req = 0.26f64
+        miss_w = 1.0
+        miss = std.f64.max(0.0, p_req - c_rel[p0]) + std.f64.max(0.0, p_req - c_rel[p1])
+    }
+
+    let score = dot * inv_norm - miss_w * miss
+    if bass_pc is .Some(b) {
+        if b.to_u64() == root { score += BASS_BONUS }
+    }
+    score
+}
+
+// Computes emission scores for all 85 states on one chroma observation.
+priv fn frame_emissions(
+    tonal: bool,
+    chroma: [f64; 12],
+    bass_pc: Option<u8>,
+    mut emit: Vec<f64>,
+) {
+    if !tonal {
+        for s in 0..NUM_CHORDS { emit[s] = 0.0 }
+        emit[STATE_NO_CHORD] = NO_CHORD_SCORE
+        return
+    }
+
+    let peak1 = 0.0f64
+    let peak2 = 0.0f64
+    let norm2 = 0.0f64
+    for p in 0..12u64 {
+        let v = chroma[p]
+        norm2 += v * v
+        if v >= peak1 {
+            peak2 = peak1
+            peak1 = v
+        } else if v > peak2 {
+            peak2 = v
+        }
+    }
+
+    // Require at least two distinct active pitch classes (isolated single notes emit NoChord).
+    if peak1 <= 1e-12 || norm2 <= 1e-18 || peak2 < peak1 * 0.22 {
+        for s in 0..NUM_CHORDS { emit[s] = 0.0 }
+        emit[STATE_NO_CHORD] = NO_CHORD_SCORE
+        return
+    }
+
+    let inv_norm = 1.0 / std.f64.sqrt(norm2)
+    let inv_peak = 1.0 / peak1
+    let c_l2: [f64; 12] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let c_rel: [f64; 12] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    for p in 0..12u64 {
+        c_l2[p] = chroma[p] * inv_norm
+        c_rel[p] = chroma[p] * inv_peak
+    }
+
+    for s in 0..NUM_CHORDS {
+        emit[s] = score_chord_state(s, c_l2, c_rel, bass_pc)
+    }
+    emit[STATE_NO_CHORD] = NO_CHORD_SCORE
+}
+
+/// One time-slot observation fed into the Viterbi chord decoder.
+priv struct ChordSlot {
+    start: f64
+    end: f64
+    tonal: bool
+    chroma: [f64; 12]
+    bass_pc: Option<u8>
+}
+
+// Runs exact O(T * S) Viterbi HMM decoding (stay cost 0, switch cost switch_penalty) and merges adjacent runs.
+priv fn decode_chords_viterbi(slots: Vec<ChordSlot>, switch_penalty: f64) -> Vec<ChordSpan> {
+    let n = slots.len()
+    if n == 0 { return [] }
+
+    let dp_prev = Vec.filled(NUM_STATES, 0.0f64)
+    let dp_curr = Vec.filled(NUM_STATES, 0.0f64)
+    let emit = Vec.filled(NUM_STATES, 0.0f64)
+    // Backpointer table stored flat: n * NUM_STATES bytes.
+    let back = Vec.filled(n * NUM_STATES, 0u8)
+
+    // Frame 0 initialization.
+    frame_emissions(slots[0].tonal, slots[0].chroma, slots[0].bass_pc, mut emit)
+    for s in 0..NUM_STATES {
+        dp_prev[s] = emit[s]
+        back[s] = s.to_u8()
+    }
+
+    for t in 1..n {
+        // Find top-2 states at t - 1 for O(S) exact max-transition lookup.
+        let best1_s: u64 = 0
+        let best1_v = dp_prev[0]
+        let best2_s: u64 = 1
+        let best2_v = dp_prev[1]
+        if best2_v > best1_v {
+            let ts = best1_s; best1_s = best2_s; best2_s = ts
+            let tv = best1_v; best1_v = best2_v; best2_v = tv
+        }
+        for s in 2..NUM_STATES {
+            let v = dp_prev[s]
+            if v > best1_v {
+                best2_s = best1_s; best2_v = best1_v
+                best1_s = s; best1_v = v
+            } else if v > best2_v {
+                best2_s = s; best2_v = v
+            }
+        }
+
+        frame_emissions(slots[t].tonal, slots[t].chroma, slots[t].bass_pc, mut emit)
+        let row = t * NUM_STATES
+        for s in 0..NUM_STATES {
+            let stay_v = dp_prev[s]
+            let alt_s = if s == best1_s { best2_s } else { best1_s }
+            let alt_v = (if s == best1_s { best2_v } else { best1_v }) - switch_penalty
+            if stay_v >= alt_v {
+                dp_curr[s] = stay_v + emit[s]
+                back[row + s] = s.to_u8()
+            } else {
+                dp_curr[s] = alt_v + emit[s]
+                back[row + s] = alt_s.to_u8()
+            }
+        }
+        for s in 0..NUM_STATES { dp_prev[s] = dp_curr[s] }
+    }
+
+    // Backtrack optimal state sequence.
+    let best_end: u64 = 0
+    let best_val = dp_prev[0]
+    for s in 1..NUM_STATES {
+        if dp_prev[s] > best_val {
+            best_val = dp_prev[s]
+            best_end = s
+        }
+    }
+
+    let path = Vec.filled(n, STATE_NO_CHORD)
+    let cur = best_end
+    let step = n
+    while step > 0 {
+        let idx = step - 1
+        path[idx] = cur
+        cur = back[idx * NUM_STATES + cur].to_u64()
+        step -= 1
+    }
+
+    // Merge consecutive slots carrying the same chord state into contiguous spans.
+    let spans: Vec<ChordSpan> = []
+    let run_state = path[0]
+    let run_start = slots[0].start
+    let run_end = slots[0].end
+
+    for i in 1..n {
+        if path[i] == run_state {
+            run_end = slots[i].end
+        } else {
+            if run_end > run_start {
+                spans.push(ChordSpan { start: run_start, end: run_end, chord: state_to_chord(run_state) })
+            }
+            run_state = path[i]
+            run_start = slots[i].start
+            run_end = slots[i].end
+        }
+    }
+    if run_end > run_start {
+        spans.push(ChordSpan { start: run_start, end: run_end, chord: state_to_chord(run_state) })
+    }
+    spans
+}
+
+// Builds frame-level chord slots covering [0.0, duration] for change-segmented decoding.
+priv fn build_free_slots(frames: Vec<ChromaFrame>, duration: f64) -> Vec<ChordSlot> {
+    let n = frames.len()
+    if n == 0 || duration <= 0.0 { return [] }
+    let slots = Vec.with_capacity<ChordSlot>(n)
+    for i in 0..n {
+        let start = if i == 0 {
+            0.0
+        } else {
+            std.f64.clamp(0.5 * (frames[i - 1].time_s + frames[i].time_s), 0.0, duration)
+        }
+        let end = if i + 1 == n {
+            duration
+        } else {
+            std.f64.clamp(0.5 * (frames[i].time_s + frames[i + 1].time_s), start, duration)
+        }
+        if end <= start && n > 1 { continue }
+        slots.push(ChordSlot {
+            start
+            end
+            tonal: frames[i].tonal
+            chroma: frames[i].chroma
+            bass_pc: frames[i].bass_pc
+        })
+    }
+    if slots.len() > 0 {
+        slots[0].start = 0.0
+        let last = slots.len() - 1
+        slots[last].end = duration
+    }
+    slots
+}
+
+// Validates a caller-supplied beat grid (strictly increasing finite non-negative times in seconds).
+priv fn valid_beats(beats: [f64]) -> bool {
+    if beats.len == 0 || beats.len > 200_000 { return false }
+    let prev = -1.0f64
+    for b in beats {
+        if !b.is_finite() || b < 0.0 || b <= prev { return false }
+        prev = b
+    }
+    true
+}
+
+// Aggregates chroma frames onto caller-supplied beat intervals covering [0.0, duration].
+priv fn build_beat_slots(frames: Vec<ChromaFrame>, beats: [f64], duration: f64) -> Vec<ChordSlot> {
+    if duration <= 0.0 || beats.len == 0 { return [] }
+
+    // Construct clean boundary list spanning [0.0, duration].
+    let edges: Vec<f64> = []
+    if beats[0] > 0.0 { edges.push(0.0) }
+    for b in beats {
+        if b < duration {
+            if edges.len() == 0 || b > edges[edges.len() - 1] {
+                edges.push(b)
+            }
+        }
+    }
+    if edges.len() == 0 { edges.push(0.0) }
+    if edges[edges.len() - 1] < duration { edges.push(duration) }
+
+    let num_slots = if edges.len() >= 2 { edges.len() - 1 } else { 0 }
+    let slots = Vec.with_capacity<ChordSlot>(num_slots)
+
+    let fi: u64 = 0
+    for s in 0..num_slots {
+        let t0 = edges[s]
+        let t1 = edges[s + 1]
+        let mid = 0.5 * (t0 + t1)
+        let half = std.f64.max(1e-6, 0.5 * (t1 - t0))
+
+        // Advance cursor to first frame at or after t0 (keep one neighbor for sparse frames).
+        while fi < frames.len() && frames[fi].time_s < t0 { fi += 1 }
+        let start_f = if fi > 0 { fi - 1 } else { 0 }
+
+        let acc: [f64; 12] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        let bass_votes: [f64; 12] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        let tonal_w = 0.0f64
+        let total_w = 0.0f64
+
+        let j = start_f
+        while j < frames.len() {
+            let ft = frames[j].time_s
+            if ft > t1 && j > fi { break }
+            if ft >= t0 && ft <= t1 {
+                // Favor frames near the center of the beat to minimize cross-beat Hann window bleed.
+                let dist = std.f64.abs(ft - mid) / half
+                let w = 1.0 - 0.5 * std.f64.min(1.0, dist)
+                total_w += w
+                if frames[j].tonal {
+                    let fw = w * std.f64.max(0.2, frames[j].harm_ratio.to_f64())
+                    tonal_w += w
+                    // Normalize each frame's chroma before averaging so quiet and loud beats balance.
+                    let f_sum = 0.0f64
+                    for p in 0..12u64 { f_sum += frames[j].chroma[p] }
+                    if f_sum > 1e-12 {
+                        let inv = fw / f_sum
+                        for p in 0..12u64 { acc[p] += frames[j].chroma[p] * inv }
+                    }
+                    if frames[j].bass_pc is .Some(bp) {
+                        bass_votes[bp.to_u64()] += fw
+                    }
+                }
+            }
+            j += 1
+        }
+
+        // If no frame center fell inside a very short beat, sample the single nearest frame.
+        if total_w <= 1e-12 && frames.len() > 0 {
+            let near = if fi < frames.len() { fi } else { frames.len() - 1 }
+            if near > 0 && std.f64.abs(frames[near - 1].time_s - mid) < std.f64.abs(frames[near].time_s - mid) {
+                near -= 1
+            }
+            total_w = 1.0
+            if frames[near].tonal {
+                tonal_w = 1.0
+                acc = frames[near].chroma
+                if frames[near].bass_pc is .Some(bp) { bass_votes[bp.to_u64()] = 1.0 }
+            }
+        }
+
+        let best_bass: Option<u8> = .None
+        let best_bv = 0.0f64
+        for p in 0..12u64 {
+            if bass_votes[p] > best_bv {
+                best_bv = bass_votes[p]
+                best_bass = .Some(p.to_u8())
+            }
+        }
+
+        let is_tonal = total_w > 0.0 && tonal_w >= 0.45 * total_w
+        slots.push(ChordSlot {
+            start: t0
+            end: t1
+            tonal: is_tonal
+            chroma: acc
+            bass_pc: best_bass
+        })
+    }
+    slots
+}
+
+// Pearson correlation between a 12-bin chroma vector and a rotated 12-element profile.
+priv fn pearson_corr(chroma: [f64; 12], profile: [f64; 12], shift: u64) -> f64 {
+    let mx = 0.0f64
+    let my = 0.0f64
+    for i in 0..12u64 {
+        mx += chroma[i]
+        my += profile[i]
+    }
+    mx /= 12.0
+    my /= 12.0
+
+    let num = 0.0f64
+    let dx2 = 0.0f64
+    let dy2 = 0.0f64
+    for i in 0..12u64 {
+        let x = chroma[(i + shift) % 12] - mx
+        let y = profile[i] - my
+        num += x * y
+        dx2 += x * x
+        dy2 += y * y
+    }
+    let denom = std.f64.sqrt(dx2 * dy2)
+    if denom <= 1e-18 { 0.0 } else { num / denom }
+}
+
+// Scores how well a detected chord fits a candidate key (tonic, mode).
+priv fn chord_key_fit(chord: Chord, tonic: u64, is_minor: bool) -> f64 {
+    let rel = (chord.root.to_u64() + 12 - tonic) % 12
+    if !is_minor {
+        // Major diatonic chords: I (0, Maj), ii (2, Min/m7), iii (4, Min/m7), IV (5, Maj), V (7, Maj/7), vi (9, Min/m7).
+        if rel == 0 {
+            match chord.kind { .Major => 1.0, .Sus2 | .Sus4 | .Power => 0.5, _ => -0.45 }
+        } else if rel == 7 {
+            match chord.kind { .Major | .Dominant7 => 0.85, .Sus4 | .Power => 0.45, _ => -0.35 }
+        } else if rel == 5 {
+            match chord.kind { .Major => 0.80, .Sus2 | .Power => 0.4, _ => -0.35 }
+        } else if rel == 2 || rel == 9 {
+            match chord.kind { .Minor | .Minor7 => 0.65, .Power => 0.3, _ => -0.45 }
+        } else if rel == 4 {
+            match chord.kind { .Minor | .Minor7 => 0.55, .Power => 0.25, _ => -0.45 }
+        } else {
+            -0.65
+        }
+    } else {
+        // Minor diatonic chords (natural + harmonic): i (0, Min/m7), III (3, Maj), iv (5, Min/m7),
+        // v/V (7, Min/Maj/7), VI (8, Maj), VII (10, Maj/7).
+        if rel == 0 {
+            match chord.kind { .Minor | .Minor7 => 1.0, .Sus2 | .Sus4 | .Power => 0.5, _ => -0.45 }
+        } else if rel == 7 {
+            match chord.kind { .Minor | .Minor7 | .Major | .Dominant7 => 0.85, .Sus4 | .Power => 0.45, _ => -0.35 }
+        } else if rel == 5 {
+            match chord.kind { .Minor | .Minor7 => 0.80, .Power => 0.4, _ => -0.35 }
+        } else if rel == 8 || rel == 10 {
+            match chord.kind { .Major => 0.70, .Dominant7 | .Power => 0.35, _ => -0.45 }
+        } else if rel == 3 {
+            match chord.kind { .Major => 0.55, .Power => 0.25, _ => -0.45 }
+        } else {
+            -0.65
+        }
+    }
+}
+
+priv fn is_tonic_chord(chord: Chord, tonic: u64, is_minor: bool) -> bool {
+    if chord.root.to_u64() != tonic { return false }
+    if !is_minor {
+        chord.kind is .Major | .Sus2 | .Sus4 | .Power
+    } else {
+        chord.kind is .Minor | .Minor7 | .Sus2 | .Sus4 | .Power
+    }
+}
+
+priv fn is_dominant_chord(chord: Chord, tonic: u64) -> bool {
+    let rel = (chord.root.to_u64() + 12 - tonic) % 12
+    rel == 7 && (chord.kind is .Major | .Dominant7 | .Minor | .Minor7 | .Power)
+}
+
+/// Estimates primary and runner-up key (or `.None` for non-tonal / under-determined audio).
+priv fn estimate_key(
+    frames: Vec<ChromaFrame>,
+    chords: Vec<ChordSpan>,
+    tuning: TuningResult,
+) -> Option<KeyEstimate> {
+    if !tuning.valid || frames.len() == 0 { return .None }
+
+    // Accumulate global pitch-class distribution over tonal frames and count non-silent frames.
+    let global: [f64; 12] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let tonal_indices: Vec<u64> = []
+    let active_frames: u64 = 0
+
+    for i in 0..frames.len() {
+        if frames[i].rms >= SILENCE_RMS { active_frames += 1 }
+        if !frames[i].tonal { continue }
+        let f_sum = 0.0f64
+        for p in 0..12u64 { f_sum += frames[i].chroma[p] }
+        if f_sum <= 1e-12 { continue }
+        tonal_indices.push(i)
+        let w = std.f64.max(0.2, frames[i].harm_ratio.to_f64())
+        let inv = w / f_sum
+        for p in 0..12u64 {
+            global[p] += frames[i].chroma[p] * inv
+        }
+    }
+
+    let n_tonal = tonal_indices.len()
+    if n_tonal == 0 || active_frames == 0 { return .None }
+    // Require a meaningful tonal share so mostly-percussive/noise/speech recordings return no answer.
+    let tonal_share = n_tonal.to_f64() / active_frames.to_f64()
+    if tonal_share < 0.20 { return .None }
+
+    // Require at least 3 substantial pitch classes (not 1 note plus faint 3rd/5th harmonic residue).
+    let max_pc = 0.0f64
+    let g_total = 0.0f64
+    for p in 0..12u64 {
+        g_total += global[p]
+        if global[p] > max_pc { max_pc = global[p] }
+    }
+    if max_pc <= 1e-12 || g_total <= 1e-12 { return .None }
+    if max_pc / g_total > 0.65 { return .None }
+    let active_pcs: u64 = 0
+    for p in 0..12u64 {
+        if global[p] >= max_pc * 0.18 { active_pcs += 1 }
+    }
+    if active_pcs < 3 { return .None }
+
+    // Build opening and closing tonal anchors (first and last ~15% of tonal frames, 1..16 frames).
+    let edge_count = std.num.max(1u64, std.num.min(16u64, (n_tonal * 15) / 100))
+    let first_c: [f64; 12] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let last_c: [f64; 12] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    for k in 0..edge_count {
+        let fi = tonal_indices[k]
+        let li = tonal_indices[n_tonal - 1 - k]
+        let fs = 0.0f64
+        let ls = 0.0f64
+        for p in 0..12u64 { fs += frames[fi].chroma[p]; ls += frames[li].chroma[p] }
+        if fs > 1e-12 { for p in 0..12u64 { first_c[p] += frames[fi].chroma[p] / fs } }
+        if ls > 1e-12 { for p in 0..12u64 { last_c[p] += frames[li].chroma[p] / ls } }
+    }
+    for p in 0..12u64 {
+        first_c[p] /= edge_count.to_f64()
+        last_c[p] /= edge_count.to_f64()
+    }
+
+    // Extract non-empty detected chords for optional diatonic and cadential reinforcement.
+    let chord_dur = 0.0f64
+    let first_chord: Option<Chord> = .None
+    let last_chord: Option<Chord> = .None
+    for s in chords {
+        if s.chord is .Some(c) {
+            let d = std.f64.max(0.0, s.end - s.start)
+            chord_dur += d
+            if first_chord is .None { first_chord = .Some(c) }
+            last_chord = .Some(c)
+        }
+    }
+    let has_chords = chord_dur > 0.05
+
+    // Evaluate all 24 keys (0..11 = Major, 12..23 = Minor).
+    let scores = Vec.filled(24, -10.0f64)
+    let kk_corrs = Vec.filled(24, -1.0f64)
+
+    // Total global chroma energy for diatonic in-scale ratio (Temperley 2007 out-of-scale penalty).
+    let global_sum = 0.0f64
+    for p in 0..12u64 { global_sum += global[p] }
+    let inv_gsum = if global_sum > 1e-12 { 1.0 / global_sum } else { 0.0 }
+
+    for idx in 0..24u64 {
+        let tonic = idx % 12
+        let is_minor = idx >= 12
+        let r_kk = if !is_minor {
+            pearson_corr(global, KK_MAJOR, tonic)
+        } else {
+            pearson_corr(global, KK_MINOR, tonic)
+        }
+        kk_corrs[idx] = r_kk
+
+        // Fraction of pitch-class energy lying inside the candidate key's scale
+        // (major: {0,2,4,5,7,9,11}; minor: natural + harmonic {0,2,3,5,7,8,10,11}).
+        let in_scale = global[tonic]
+            + global[(tonic + 2) % 12]
+            + global[(tonic + (if is_minor { 3 } else { 4 })) % 12]
+            + global[(tonic + 5) % 12]
+            + global[(tonic + 7) % 12]
+            + global[(tonic + (if is_minor { 8 } else { 9 })) % 12]
+            + global[(tonic + (if is_minor { 10 } else { 11 })) % 12]
+        if is_minor { in_scale += global[(tonic + 11) % 12] * 0.85 }
+        let scale_fit = std.f64.clamp(in_scale * inv_gsum, 0.0, 1.0)
+
+        // Opening and closing anchor: tonic + third + fifth emphasis at phrase boundaries.
+        let third = (tonic + (if is_minor { 3 } else { 4 })) % 12
+        let fifth = (tonic + 7) % 12
+        let open_anchor = 0.55 * first_c[tonic] + 0.25 * first_c[third] + 0.20 * first_c[fifth]
+        let close_anchor = 0.55 * last_c[tonic] + 0.25 * last_c[third] + 0.20 * last_c[fifth]
+        let anchor_score = 0.60 * open_anchor + 0.40 * close_anchor
+
+        let chord_score = 0.0f64
+        if has_chords {
+            let fit_sum = 0.0f64
+            let cadences: u64 = 0
+            let prev_c: Option<Chord> = .None
+            for s in chords {
+                if s.chord is .Some(c) {
+                    let d = std.f64.max(0.0, s.end - s.start)
+                    fit_sum += d * chord_key_fit(c, tonic, is_minor)
+                    if prev_c is .Some(pc) {
+                        if is_dominant_chord(pc, tonic) && is_tonic_chord(c, tonic, is_minor) {
+                            cadences += 1
+                        }
+                    }
+                    prev_c = .Some(c)
+                }
+            }
+            chord_score = fit_sum / chord_dur
+            if first_chord is .Some(fc) {
+                if is_tonic_chord(fc, tonic, is_minor) { chord_score += 0.35 }
+            }
+            if last_chord is .Some(lc) {
+                if is_tonic_chord(lc, tonic, is_minor) { chord_score += 0.15 }
+            }
+            if cadences > 0 { chord_score += 0.22 }
+            chord_score = std.f64.clamp(chord_score, -1.0, 1.0)
+        }
+
+        scores[idx] = if has_chords {
+            0.52 * r_kk + 0.26 * chord_score + 0.14 * scale_fit + 0.08 * anchor_score
+        } else {
+            0.70 * r_kk + 0.16 * scale_fit + 0.14 * anchor_score
+        }
+    }
+
+    // Pick #1 and #2 keys.
+    let best1: u64 = 0
+    let best2: u64 = 1
+    if scores[best2] > scores[best1] { best1 = 1; best2 = 0 }
+    for idx in 2..24u64 {
+        if scores[idx] > scores[best1] {
+            best2 = best1
+            best1 = idx
+        } else if scores[idx] > scores[best2] {
+            best2 = idx
+        }
+    }
+
+    // Reject weak/atonal matches instead of guessing.
+    if kk_corrs[best1] < 0.40 { return .None }
+
+    let fit1 = std.f64.clamp((kk_corrs[best1] - 0.15) / 0.75, 0.0, 1.0)
+    let margin = std.f64.clamp((scores[best1] - scores[best2]) / 0.25, 0.0, 1.0)
+    let conf1 = std.f64.clamp(fit1 * (0.55 + 0.45 * margin) * std.f64.min(1.0, tonal_share * 1.5), 0.0, 1.0)
+
+    let fit2 = std.f64.clamp((kk_corrs[best2] - 0.15) / 0.75, 0.0, 1.0)
+    let rel2 = if scores[best1] > 1e-6 { std.f64.clamp(scores[best2] / scores[best1], 0.0, 1.0) } else { 0.0 }
+    let conf2 = std.f64.clamp(std.f64.min(conf1, fit2 * rel2), 0.0, 1.0)
+
+    let primary = Key {
+        tonic: (best1 % 12).to_u8()
+        mode: if best1 >= 12 { .Minor } else { .Major }
+        confidence: conf1
+    }
+    let runner_up = Key {
+        tonic: (best2 % 12).to_u8()
+        mode: if best2 >= 12 { .Minor } else { .Major }
+        confidence: conf2
+    }
+
+    .Some(KeyEstimate { primary, runner_up })
+}

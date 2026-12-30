@@ -15,6 +15,7 @@ changes between releases, and its `main` branch is ahead of 0.0.24.
    `std-store` folder together, and put that folder on `PATH`. Linux x86-64 needs an x86-64-v3 processor.
 2. Install `clang` and `lld`. `tools/build.mjs` looks for `clang` and `wasm-ld` on `PATH`, or in `BLOOD_CC` and
    `BLOOD_WASM_LD` (full paths).
+   On Ubuntu 24.04, install `clang-18 lld-18` and prepend `/usr/lib/llvm-18/bin` to `PATH`.
 3. Run `blood pkg fetch`.
 
 ## Pick up work
@@ -48,6 +49,15 @@ node --test                     # needs dist/engine.wasm
 
 Everything must pass before you hand work back. Say in the pull request what you ran and what you could not run.
 
+## Measure performance
+
+After building, run `node tools/bench.mjs` on a quiet machine. Audio times are percentages of a 128-frame block.
+A worst block over 100% missed its deadline. To compare with another build, run `node tools/bench.mjs --compare other/dist`.
+CI compares with main in five alternating pairs. It reports a median change above both 5% and four times the measured
+noise, with each pair moving at least 3% in the same direction. Noise is the largest median absolute deviation among
+the paired changes and the relative costs within each build. To keep a single pause from failing a pull request,
+CI fails only for a reported increase of at least 25% at the median and at least 15% in every pair.
+
 ## Blood in brief
 
 - Learn it from the compiler: `blood guide language`, `blood guide ownership`, `blood guide testing`, `blood guide ffi`,
@@ -56,6 +66,16 @@ Everything must pass before you hand work back. Say in the pull request what you
 - One package that does not compile stops every command in the workspace.
 - Arithmetic traps on overflow, and so does converting an out-of-range float to an integer.
 - `pub` on exported items, `priv` on hidden ones, a one-line `///` comment on public items. No `unsafe`.
+
+## Check the sound
+
+After building, run `node tools/sound_check.mjs` for finite samples, repeatability and agreement
+within −120 dBFS across 64, 128 and 4096 frames. Run `node tools/sound_check.mjs --compare ../other`
+with a second built checkout to compare songs. Add `--save folder` for 24-bit WAVs of both mixes and
+their difference. The report gives the first changed frame, peak and average errors in dBFS, and
+the frame count change (current minus other). CI compares with main. Explain intentional changes
+in the pull request. Non-finite values and length changes fail the comparison. Add new cases to
+`songs` in the script using saved project fields.
 
 ## Rules
 

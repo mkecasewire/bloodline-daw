@@ -1,0 +1,138 @@
+namespace fx
+
+/// Seconds the energy in `xs` takes to fall by 60 dB, from the slope between -5 and -35 dB of what is still to
+/// come (Schroeder's method, ISO 3382).
+priv fn decay_time(xs: [f32], rate: f64) -> f64 {
+    let total = power(xs)
+    let rest = total
+    let start: u64 = 0
+    for i in 0..xs.len() {
+        rest -= xs[i].to_f64() * xs[i].to_f64()
+        if start == 0 && rest < total * 0.31622776601 { start = i }
+        if rest < total * 0.00031622776601 { return 2.0 * (i - start).to_f64() / rate }
+    }
+    0.0
+}
+
+priv fn wet(rate: f64, settings: [(u64, f64)]) -> Device {
+    let d = device(REVERB, rate.to_f32(), [(REVERB_MIX, 100.0), (REVERB_DAMPING, 0.0), (REVERB_PRE_DELAY, 0.0)])
+    for s in settings { assert d.set(s.0.to_u32(), s.1) }
+    d
+}
+
+test "the tail takes the set time to fall by 60 dB, within 5%" {
+    for c in [(44_100.0f64, 0.5f64, 100.0f64), (48_000.0, 2.0, 100.0), (48_000.0, 1.0, 25.0), (96_000.0, 1.0, 200.0), (8000.0, 10.0, 50.0)] {
+        let (rate, decay, size) = c
+        let d = wet(rate, [(REVERB_DECAY, decay), (REVERB_SIZE, size)])
+        let (l, r) = both(mut d, impulse((1.5 * decay * rate).to_u64()))
+        assert (decay_time(l, rate) / decay - 1.0).abs() < 0.05
+        assert (decay_time(r, rate) / decay - 1.0).abs() < 0.05
+    }
+}
+
+/// `xs` through a narrow band-pass.
+priv fn band(xs: [f32], hz: f32, rate: f32) -> Vec<f32> {
+    let f = audio.CytomicSvf.new_at_sr(hz, 8.0, rate)
+    let out: Vec<f32> = Vec.with_capacity(xs.len())
+    for x in xs { out.push(f.step(.BandPass, x)) }
+    out
+}
+
+/// What `xs` holds below 100 Hz.
+priv fn lows(xs: [f32], rate: f32) -> Vec<f32> {
+    let f = audio.CytomicSvf.new_at_sr(100.0, 0.7071, rate)
+    let out: Vec<f32> = Vec.with_capacity(xs.len())
+    for x in xs { out.push(f.step(.LowPass, x)) }
+    out
+}
+
+test "damping shortens the highs and leaves the lows" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let d = wet(rate, [(REVERB_DECAY, 2.0), (REVERB_DAMPING, 60.0)])
+        let (l, _) = both(mut d, impulse((3.0 * rate).to_u64()))
+        assert (decay_time(band(l, 200.0, rate.to_f32()), rate) / 2.0 - 1.0).abs() < 0.12
+        // 60% damping leaves 46% of the decay time at 8 kHz.
+        assert (decay_time(band(l, 8000.0, rate.to_f32()), rate) / 0.92 - 1.0).abs() < 0.12
+    }
+}
+
+/// How alike two signals are, -1 to 1.
+priv fn correlation(a: [f32], b: [f32]) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..a.len() { sum += a[i].to_f64() * b[i].to_f64() }
+    sum / std.f64.sqrt(power(a) * power(b))
+}
+
+test "a mono sound comes back wide and equally loud on both sides" {
+    for size in [25.0f64, 100.0, 200.0] {
+        let d = wet(48_000.0, [(REVERB_DECAY, 2.0), (REVERB_SIZE, size)])
+        let (l, r) = both(mut d, noise(96_000, 0.5, 77))
+        assert correlation(l[24_000..], r[24_000..]).abs() < 0.1
+        assert db(std.f64.sqrt(power(l) / power(r))).abs() < 0.5
+        let e = wet(48_000.0, [(REVERB_DECAY, 2.0), (REVERB_SIZE, size)])
+        let (x, y) = both(mut e, impulse(48_000))
+        assert correlation(x, y).abs() < 0.1
+    }
+}
+
+test "steady noise keeps its level whatever the decay" {
+    for decay in [0.3f64, 1.5, 6.0] {
+        let d = wet(48_000.0, [(REVERB_DECAY, decay), (REVERB_LOW_CUT, 20.0)])
+        let input = noise(288_000, 0.5, 5)
+        let (l, _) = both(mut d, input)
+        assert db(std.f64.sqrt(power(l[192_000..]) / power(input[192_000..]))).abs() < 2.0
+    }
+}
+
+priv fn onset(xs: [f32]) -> u64 { xs.find_index({ x => x != 0.0 }) ?? xs.len() }
+
+test "sound returns after the pre-delay plus the shortest line" {
+    for c in [(100.0f64, 100.0f64), (0.0, 100.0), (250.0, 200.0), (20.0, 25.0)] {
+        let (ms, size) = c
+        let d = wet(48_000.0, [(REVERB_PRE_DELAY, ms), (REVERB_SIZE, size)])
+        let (l, r) = both(mut d, impulse(20_000))
+        // A pre-delay of 0 still takes one frame. The shortest line is 19.31 ms at 100%.
+        let want = std.num.max(1, (ms * 48.0).to_u64()) + std.f64.round(19.31 * 0.48 * size).to_u64()
+        assert onset(l) == want
+        assert onset(r) == want
+    }
+}
+
+test "the low cut keeps the lows out of the tail" {
+    let d = wet(48_000.0, [(REVERB_LOW_CUT, 1000.0), (REVERB_DECAY, 1.0)])
+    let e = wet(48_000.0, [(REVERB_LOW_CUT, 20.0), (REVERB_DECAY, 1.0)])
+    let tone = sine(48_000, 100.0, 0.5, 48_000.0)
+    let (a, _) = both(mut d, tone)
+    let (b, _) = both(mut e, tone)
+    // A second-order cut takes 40 dB off a decade below it.
+    let less = db(std.f64.sqrt(power(a[24_000..]) / power(b[24_000..])))
+    assert (less + 40.0).abs() < 1.0
+}
+
+test "full damping with a short decay ends in silence, not on a constant offset" {
+    // Shortening the decay, then turning up the damping, while a low tone plays.
+    let short = device(REVERB, RATE, [(REVERB_DECAY, 1.8), (REVERB_DAMPING, 100.0)])
+    let dark = device(REVERB, RATE, [(REVERB_DECAY, 0.1), (REVERB_DAMPING, 0.0), (REVERB_LOW_CUT, 20.0), (REVERB_MIX, 100.0)])
+    let tone = sine(48_000, 150.0, 0.9, 48_000.0)
+    let _ = both(mut short, tone)
+    let _ = both(mut dark, tone)
+    assert short.set(REVERB_DECAY.to_u32(), 0.1)
+    assert dark.set(REVERB_DAMPING.to_u32(), 100.0)
+    let _ = both(mut dark, tone)
+    let _ = both(mut short, silence(96_000))
+    let _ = both(mut dark, silence(96_000))
+    let (a, b) = both(mut short, silence(1000))
+    let (c, e) = both(mut dark, silence(1000))
+    for xs in [a, b, c, e] { assert peak(xs) == 0.0 }
+}
+
+test "damping takes the highs, not the lows, even at its most extreme" {
+    for size in [25.0f64, 100.0, 200.0] {
+        for decay in [0.3f64, 1.0, 3.0] {
+            let d = wet(48_000.0, [(REVERB_DECAY, decay), (REVERB_SIZE, size), (REVERB_DAMPING, 100.0), (REVERB_LOW_CUT, 20.0)])
+            let (l, _) = both(mut d, impulse((2.5 * decay * 48_000.0).to_u64()))
+            assert (decay_time(lows(l, RATE), 48_000.0) / decay - 1.0).abs() < 0.1
+            assert decay_time(band(l, 8000.0, RATE), 48_000.0) / decay < 0.55
+        }
+    }
+}
