@@ -109,6 +109,23 @@ test.describe('beside what holds a clip', () => {
   })
 })
 
+test.describe('after the mouse', () => {
+  test.use({ viewport: { width: 1200, height: 800 } })
+
+  test('the first touch presses what is under it', async ({ page }) => {
+    // Nobody has used a finger since the page was opened.
+    await page.reload()
+    const click = async (control) => { const box = await control.boundingBox(); await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2) }
+    await expect(named(page, 'Effects of Bass')).toBeAttached({ timeout: 30_000 })
+    await click(named(page, 'Effects of Bass'))
+    const close = named(page, 'Close')
+    const box = await close.boundingBox()
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height - 3)
+    await expect(close).toHaveCount(0)
+    await expect(named(page, 'Shift')).toBeAttached()
+  })
+})
+
 test.describe('piano keys', () => {
   test.use({ viewport: { width: 1200, height: 900 } })
 

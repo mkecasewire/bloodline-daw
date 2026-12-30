@@ -1281,8 +1281,8 @@ export async function start(opts = {}) {
       return pt && { x: pt[0] / 16, y: pt[1] / 16 }
     }
     const tell = (type, x, y) => {
-      using = type
-      return ui.exports.app_pointer(ui.handle, type === 'touch' ? 1 : type === 'pen' ? 2 : 0, x, y)
+      using = type === 'lifted' ? 'touch' : type
+      return ui.exports.app_pointer(ui.handle, ['mouse', 'touch', 'pen', 'lifted'].indexOf(type), x, y)
     }
     const zoneAt = (x, y) => {
       const zone = tell('touch', x, y)
@@ -1354,7 +1354,10 @@ export async function start(opts = {}) {
       }
       act(gesture(event), e)
       // Nothing stays lit where the finger was.
-      if (e.pointerType === 'touch' && (type === 'up' || type === 'cancel') && !held && pointer === null && !tornDown) send(ev.move, 0, -16, -16)
+      if (e.pointerType === 'touch' && (type === 'up' || type === 'cancel') && !held && pointer === null && !tornDown && !ui.dead) {
+        tell('lifted', pt.x, pt.y)
+        send(ev.move, 0, -16, -16)
+      }
       return true
     }
     // Safari zooms the page although the surface forbids it.
