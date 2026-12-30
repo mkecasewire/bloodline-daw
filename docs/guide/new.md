@@ -7,6 +7,12 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Record a whole band at once.** Arm up to eight tracks, each with its own input of your audio interface, if the browser offers them.
+  [Choose track to record](app) Read more in [Recording](recording.md).
+- **Put a sound in a real room.** The effect **Room** has three rooms, and takes a recording of any other.
+  [Effects of the track](app) Read more in [Mixing](mixing.md).
+- **Shape automation faster.** Drag with Shift over a lane, then copy, turn, stretch or replace that part with a wave or a ramp.
+  Read more in [Automation](automation.md).
 - **See all your Ableton sets at once.** Choose a folder and read which sets have all their sounds and plugins before you open one.
   [Look through Ableton sets…](app) Read more in [From Ableton Live](ableton.md).
 - **Shape a sample with a filter.** The sampler now has a filter, a pitch envelope, glide and reverse, on the page **Filter and more**,

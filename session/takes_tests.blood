@@ -9,7 +9,7 @@ priv fn loop_take() -> (Session, u32) {
     let sample = add_sample(mut s, 72000)
     assert s.begin_take(track, 2.0)
     let none = PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
-    let made = s.end_takes(sample, 0.5, none, .Some(Takes { count: 4, take: 2, pass: 2.0 }))
+    let made = s.end_takes([sample], 0.5, none, .Some(Takes { count: 4, take: 2, pass: 2.0 }))
     assert made.len() == 1 && layout(s, track) == "${made[0]}:2.0-6.0@4.5"
     (s, made[0])
 }
@@ -47,7 +47,7 @@ test "twenty rounds of an odd length lie on their frames" {
     let sample = add_sample(mut s, 123 + 20 * pass)
     assert s.begin_take(track, 0.0)
     let none = PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
-    let id = s.end_takes(sample, 123.0 / 8000.0, none, .Some(Takes { count: 20, take: 19, pass: pass.to_f64() / 8000.0 }))[0]
+    let id = s.end_takes([sample], 123.0 / 8000.0, none, .Some(Takes { count: 20, take: 19, pass: pass.to_f64() / 8000.0 }))[0]
     for take in 0..20u32 {
         assert s.choose_take(id, take)
         let .Some(c) = s.clip(id) else { return }
@@ -62,8 +62,8 @@ test "takes of notes are rounds of one list" {
     let s = Session.new()
     let track = s.add_track("Keys") ?? 0
     let xs: Vec<notes.Note> = [notes.Note { start: 1.0, length: 1.0, pitch: 60, velocity: 0.5 }, notes.Note { start: 5.0, length: 1.0, pitch: 62, velocity: 0.5 }]
-    assert s.begin_takes(0, track, 8.0)
-    let id = s.end_takes(0, 0.0, PlayedNotes { start: 8.0, dur: 4.0, notes: xs, takes: .Some(Takes { count: 2, take: 1, pass: 4.0 }) })[0]
+    assert s.begin_takes([], track, 8.0)
+    let id = s.end_takes([], 0.0, PlayedNotes { start: 8.0, dur: 4.0, notes: xs, takes: .Some(Takes { count: 2, take: 1, pass: 4.0 }) })[0]
     assert first_key(s, id) == 62 && s.choose_take(id, 0) && first_key(s, id) == 60
     assert s.trim_end(id, 20.0) && s.trim_start(id, 0.0) && layout(s, 1) == "$id:8.0-12.0@0.0"
 }
@@ -80,7 +80,7 @@ test "damaged takes are refused, and a recording without all of its takes become
     let sample = add_sample(mut t, 24000)
     let none = PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
     assert t.begin_take(track, 0.0)
-    let id = t.end_takes(sample, 0.5, none, .Some(Takes { count: 4, take: 2, pass: 2.0 }))[0]
+    let id = t.end_takes([sample], 0.5, none, .Some(Takes { count: 4, take: 2, pass: 2.0 }))[0]
     assert layout(t, track) == "$id:0.0-5.0@0.5"
 }
 
@@ -88,11 +88,11 @@ test "a rescued recording lands on a track of its own in one undo step" {
     let (s, _) = loop_take()
     let before = s.project().to_owned()
     let sample = add_sample(mut s, 40000)
-    let id = s.rescue_take(sample, 4.0, 0.5, .Some(Takes { count: 2, take: 0, pass: 2.0 })) ?? 0
+    let id = s.rescue_takes([sample], 4.0, 0.5, .Some(Takes { count: 2, take: 0, pass: 2.0 }))[0]
     let .Some(c) = s.clip(id) else { assert false; return }
     let track = c.track
     assert layout(s, track) == "$id:4.0-8.0@0.5" && s.project().tracks.len() == 2
     assert s.undo() && s.project() == before
-    assert s.rescue_take(99, 0.0, 0.0, .None).is_none() && s.rescue_take(sample, 0.0, 90.0, .None).is_none()
-    assert s.rescue_take(sample, std.f64.NAN, 0.0, .None).is_none() && s.project() == before
+    assert s.rescue_takes([99], 0.0, 0.0, .None).is_empty() && s.rescue_takes([sample], 0.0, 90.0, .None).is_empty()
+    assert s.rescue_takes([sample], std.f64.NAN, 0.0, .None).is_empty() && s.project() == before
 }

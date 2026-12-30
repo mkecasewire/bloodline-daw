@@ -1,5 +1,6 @@
 // The audio thread: runs engine.wasm and reports position and meters.
 import { Engine } from './engine.js'
+import { HeardInputs } from './heard-inputs.js'
 import { createLoad } from './load.js'
 import { BusStream, PlayedStream } from './played-stream.js'
 import { warmUp } from './warm.js'
@@ -28,9 +29,6 @@ class Player extends AudioWorkletProcessor {
     this.load = createLoad(sampleRate)
     // How much gives way because the computer is too slow. It goes back to 0 only at rest, so it cannot flutter.
     this.level = 0
-    // Whether the engine takes the input, and whether the page asked for that.
-    this.taking = false
-    this.hearing = false
     // The instrument in the companion that is played by hand.
     this.played = null
     // Device id to how late sound comes back to its place, and to the stream that brings it.
@@ -51,6 +49,7 @@ class Player extends AudioWorkletProcessor {
     try {
       const module = new WebAssembly.Module(processorOptions.wasm)
       this.engine = new Engine(module, sampleRate)
+      this.heard = new HeardInputs(this.engine)
       try {
         warmUp(module, sampleRate)
       } catch {
@@ -93,10 +92,7 @@ class Player extends AudioWorkletProcessor {
         this.report()
         return
       case 'hear':
-        this.hearing = message.track > 0
-        // Turned off, the engine takes the input until that has faded out.
-        this.taking = true
-        x.bl_hear(handle, message.track)
+        this.heard.set(message.inputs)
         this.quiet = false
         return
       case 'skipLate':
@@ -291,7 +287,7 @@ class Player extends AudioWorkletProcessor {
     if (this.quiet) this.rest()
     const state = { type: 'state', seq: this.seq, position: x.bl_position(handle), made: this.made(), playing, mixing: !!x.bl_mixes_live(handle), peaks }
     const launches = pull(x, Float64Array, (ptr, length) => x.bl_launches(handle, ptr, length))
-    if (this.hearing) state.latency = x.bl_latency(handle)
+    if (this.heard.on) state.latency = x.bl_latency(handle)
     if (launches.length) state.launches = launches
     if (this.measuring) state.measured = pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
     this.port.postMessage(state, [peaks.buffer])
@@ -305,15 +301,14 @@ class Player extends AudioWorkletProcessor {
       if (this.count) {
         const { x, handle } = this.engine
         const { at, beats, seq } = this.count
-        const valid = Number.isFinite(at) && Number.isInteger(beats) && beats > 0 && beats <= 0xffffffff
+        const valid = Number.isFinite(at) && Number.isInteger(beats) && beats >= 0 && beats <= 0xffffffff
         const wait = valid ? x.bl_count_in(handle, at, beats) >>> 0 : 0
         this.answerCount(wait ? currentFrame + wait : -1)
         this.seq = seq
         this.report()
       }
       if (this.launches.length) this.launch()
-      // Without channels, nothing is connected or the input has gone, and silence follows.
-      if (this.taking && input?.length) this.taking = this.engine.hear(input[0], input[1] ?? input[0]) || this.hearing
+      this.heard.give(input)
       this.turn(left.length)
       if (this.played) {
         const { x, handle } = this.engine

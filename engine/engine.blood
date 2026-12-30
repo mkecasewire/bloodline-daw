@@ -241,7 +241,7 @@ pub struct Engine {
     priv mix_r: Vec<f32>
     /// One while the loudness panel is open, otherwise none.
     priv measured: Vec<meter.Meter> = []
-    priv input: Input
+    priv inputs: Vec<Input>
     /// The sound of an instrument outside the engine that is played by hand.
     priv played: Input
     /// Effects between keys played by hand and the instrument.
@@ -267,7 +267,7 @@ pub fn Engine.new(rate: f32) -> Option<Engine> {
         grid: move grid
         mix_l: Vec.filled(STEP, 0.0)
         mix_r: Vec.filled(STEP, 0.0)
-        input: new_input()
+        inputs: []
         played: new_input()
         hand: new_hand()
     })
@@ -612,13 +612,14 @@ pub fn Engine.play(mut e: Engine, at: f64) -> bool {
     true
 }
 
-/// Click for the requested beats, then play from `at`. Returns frames to wait or zero on failure.
+/// Click for the requested beats, then play from `at`. Returns frames to wait or zero on failure. With 0 beats there is no
+/// click and one frame to wait.
 pub fn Engine.count_in(mut e: Engine, at: f64, beats: u32) -> u32 {
-    if beats == 0 || !in_range(at, 0.0, MAX_SECONDS) { return 0 }
+    if !in_range(at, 0.0, MAX_SECONDS) { return 0 }
     // Use the newest accepted plan. Edits during the count cannot move the promised start.
     let (bpm, bar) = if e.pending { pulse(e.next.plan, at) } else { pulse(e.current.plan, at) }
     let period = 60.0 * e.rate / bpm
-    let frames = beat_frame(beats.to_u64(), period)
+    let frames = if beats == 0 { 1 } else { beat_frame(beats.to_u64(), period) }
     if frames > std.u32.MAX.to_u64() { return 0 }
     e.land(Jump { frame: to_frame(at, e.rate), play: false })
     e.count_left = frames
@@ -827,7 +828,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
         }
         take = std.num.min(take, n - done)
         if e.live() {
-            e.input.at = done
+            for x in mut e.inputs { x.at = done }
             e.played.at = done
             e.render_run(mut left[done..done + take], mut right[done..done + take])
             // Before the metronome, which is not part of the song.
@@ -879,7 +880,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
             if dipping { e.activate() } else { e.begin_change() }
         }
     }
-    e.input.frames = 0
+    for x in mut e.inputs { x.frames = 0 }
     e.played.frames = 0
     for o in mut e.current.outsides { o.frames = 0 }
     n

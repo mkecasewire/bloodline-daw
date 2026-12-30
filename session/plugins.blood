@@ -432,7 +432,7 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
         alone.tracks.push(Track { lanes: move lanes, ..plain_track(track, RETURN, move effects) })
     }
     prune_lanes(mut alone)
-    write_plan(alone, s.samples, s.lists, s.stretches, renders, 1.0, true, s.take ?? Take {}, false, mut out)
+    write_plan(alone, s.samples, s.lists, s.stretches, renders, 1.0, true, s.take.clone() ?? Take {}, false, mut out)
 }
 
 priv fn plain_track(id: u32, kind: u32, move effects: Vec<Device>) -> Track {

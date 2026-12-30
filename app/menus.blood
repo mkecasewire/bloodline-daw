@@ -134,6 +134,8 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
                 } }
             }
         }
+        .PickInput { track } => draw_pick_menu(mut v, m, track)
+        .FewInputs => draw_few_inputs(mut v, m)
         .Preferences { page } => {
             let w = preferences_w()
             panel(mut v, m, (m.w - w) / 2.0, 80.0, w, preferences_h(m)) { mut v => draw_preferences(mut v, m, page) }
