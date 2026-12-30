@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
 import { open } from './browser.mjs'
 import { serve } from './serve.mjs'
 
@@ -228,15 +229,23 @@ async function download(work, name) {
   return path
 }
 
-async function saveAndOpen() {
-  const before = await stored('the finished song', () => true)
-  const path = await download(() => key('s', CTRL), 'Song.bloodline')
+async function startOver() {
   await click('Project menu')
   await click('New project')
   await click('New project')
   await stored('an empty song', p => p.tracks.length === 0)
+}
+
+async function drop(path) {
   const data = { items: [], files: [path], dragOperationsMask: 1 }
   for (const type of ['dragEnter', 'dragOver', 'drop']) await page.send('Input.dispatchDragEvent', { type, x: 700, y: 300, data })
+}
+
+async function saveAndOpen() {
+  const before = await stored('the finished song', () => true)
+  const path = await download(() => key('s', CTRL), 'Song.bloodline')
+  await startOver()
+  await drop(path)
   const after = await stored('the opened song', p => p.tracks.length === before.tracks.length)
   const outline = p => [p.tracks.map(t => [t.name, t.kind, t.gain, t.effects.length]), p.clips.map(c => [c.name, c.start, c.dur])]
   assert.deepEqual(outline(after), outline(before), 'Expected the same song after opening it')
@@ -256,19 +265,35 @@ async function exportMix() {
   }
 }
 
-/** A reload keeps the song and the settings that nobody has changed. */
-async function reload() {
+async function loadAgain() {
   await page.run('window.beforeReload = true')
   await page.send('Page.reload')
   await until('the page after a reload', () => page.run('!window.beforeReload'))
+}
+
+/** A reload keeps the song and the settings that nobody has changed. */
+async function reload() {
+  await loadAgain()
   await box('Drum machine menu')
   assert.equal(await page.run(`JSON.parse(localStorage.getItem('bloodline-settings')).carryLanes`), true, 'Expected automation to go along with clips still')
+}
+
+/** A song of an older version, opened before there was any sound. Its file lacks the stretched audio, which is made again. */
+async function openOldSong() {
+  await startOver()
+  await loadAgain()
+  await box('Project menu')
+  await drop(fileURLToPath(new URL('old_songs/17.bloodline', import.meta.url)))
+  await stored('the old song', p => p.tracks.some(t => t.name === 'Stretched'))
+  await until('sound', () => page.run('document.body.textContent.includes("Sound on")'))
+  // The file comes after the audio has been read from storage, and by then a complaint about that shows.
+  await download(() => key('s', CTRL), 'Old.bloodline')
 }
 
 let step
 try {
   await page.allowDownloads(page.profile)
-  for (step of [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload]) {
+  for (step of [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, openOldSong]) {
     await step()
     console.log('Passed:', step.name)
   }

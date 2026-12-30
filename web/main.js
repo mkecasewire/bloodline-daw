@@ -38,7 +38,7 @@ import { createAppearance } from './appearance.js'
 import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled.js'
 import { openSettings } from './settings.js'
 import { SOUNDS_FILE } from './sound-file.js'
-import { openStore, savedSampleIds } from './store.js'
+import { openStore, savedSampleIds, whyRefused } from './store.js'
 import { createSteps } from './steps.js'
 import { createStretches } from './stretches.js'
 import { createSyncPanel } from './sync-panel.js'
@@ -607,7 +607,7 @@ try {
   ui = opened
   if (saved && !lend(opened.exports, [saved], (ptr, length) => opened.exports.app_load(opened.handle, ptr, length))) {
     store.protect()
-    show('The saved project could not be opened. It is kept, but changes are not saved until you start a new project.')
+    show(`The saved project could not be opened. ${whyRefused(saved, projectJson(opened.handle))} It is kept, but changes are not saved until you start a new project.`)
   } else if (saved) {
     // Only resume the view of the autosave. Opening a file starts with its own fit.
     const view = settings.get('arrangement')
@@ -2064,7 +2064,7 @@ async function openProjectFile(file) {
       throw Error(`${file.name} was not opened. ${error.message}`)
     })
     const json = withHiddenApp((app) => loadInto(app, unpacked.json) && projectJson(app))
-    if (!json) throw Error(`${file.name} was not opened. It is damaged, or made by a different version of Bloodline.`)
+    if (!json) throw Error(`${file.name} was not opened. ${whyRefused(unpacked.json, withHiddenApp(projectJson))}`)
     const ids = [...savedSampleIds(json)]
     const samples = new Map(ids.filter((id) => unpacked.samples.has(id)).map((id) => [id, unpacked.samples.get(id)]))
     saveNow()
@@ -2084,6 +2084,8 @@ async function openProjectFile(file) {
     // engine would not get its audio back.
     loadInto(ui.handle, withHiddenApp(projectJson))
     loadInto(ui.handle, json)
+    // Before the engine asks for the stretched audio that the song names, which no file holds.
+    stretches.sync()
     ui.exports.app_file_saved(ui.handle, ui.exports.app_revision(ui.handle))
     const missing = ids.length - samples.size
     if (missing) show(`${file.name} lacks ${files(missing)}, so the clips that use them are silent.`)
@@ -2511,6 +2513,7 @@ async function restore(id) {
   } finally {
     restoring = false
     forceWhole = true
+    stretches.sync()
     syncPlugins()
     audio.planChanged()
     ui.wake()
