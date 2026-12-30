@@ -242,8 +242,8 @@ priv fn paint_detail(mut v: ui.View<Msg>, m: Model, c: session.Clip, hue: ui.Col
     let mid = top + body / 2.0
     let zoom = m.detail_zoom(c)
     let p = m.song.project()
-    let bar_ink = ui.Color.mix_srgb(hue, rgb(LANE), 0.2)
-    let beat_ink = ui.Color.mix_srgb(hue, rgb(WHITE), 0.42)
+    let bar_ink = TrackInks.of(hue).bar
+    let beat_ink = TrackInks.of(hue).beat
     block(mut v, 0.0, 0.0, w, DETAIL_RULER_H, rgb(BASE))
     let (label, tick) = ruler_steps(p.beats_per_bar, zoom)
     let first = std.f64.ceil(c.start / tick)

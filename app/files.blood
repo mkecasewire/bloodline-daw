@@ -159,13 +159,13 @@ priv fn draw_tab(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, mo
 priv fn draw_file(mut v: ui.View<Msg>, m: Model, s: session.Sample, chosen: bool) {
     let sample = s.id
     let ink = if chosen { WHITE } else { TEXT }
-    let bg = fill(mut v, if chosen { DIM_TEXT } else { PANEL })
+    let bg = fill(mut v, if chosen { CHOSEN } else { PANEL })
     v.stack_at("file", sample.to_u64(), ui.Box { h: px(FILE_H), style: bg }) { mut v =>
         let used = in_song(m, sample)
-        if used { block(mut v, 2.0, 5.0, 3.0, 14.0, rgb(if chosen { WHITE } else { ON })) }
+        if used { block(mut v, 2.0, 5.0, 3.0, 14.0, rgb(if chosen { CHALK } else { ON })) }
         // Half-heights of the icon's five bars.
         let bars: [f64; 5] = [1.0, 3.0, 5.0, 2.0, 1.0]
-        for i in 0..5 { block(mut v, 10.0 + i.to_f64() * 2.5, 12.0 - bars[i], 1.0, bars[i] * 2.0, rgb(ink)) }
+        for i in 0..5 { block(mut v, 10.0 + i.to_f64() * 2.5, 12.0 - bars[i], 1.0, bars[i] * 2.0, rgb(if chosen { CHALK } else { TEXT })) }
         write(mut v, s.name, 30.0, 5.0, FILES_W - 88.0, 14.0, ink, ui.Font.sized(11.0, 0))
         write(mut v, clock_text(s.seconds(), 1), FILES_W - 61.0, 5.0, 50.0, 14.0, ink, ui.Font.aligned(10.5, ui.FACE_MONO, .Right))
         let clear = invisible(mut v)
@@ -217,7 +217,7 @@ priv fn draw_player(mut v: ui.View<Msg>, m: Model) {
                         }
                     }
                     let x = std.f64.min(159.0, p.position / s.seconds() * 160.0)
-                    block(mut v, x, 1.0, 1.0, 22.0, rgb(RED))
+                    block(mut v, x, 1.0, 1.0, 22.0, rgb(SIGNAL))
                 } else if p.sound is .Some(index) {
                     draw_chosen_builtin(mut v, m, index)
                 } else {

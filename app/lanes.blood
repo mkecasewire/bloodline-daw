@@ -202,7 +202,7 @@ priv fn handle(mut v: ui.View<Msg>, x: f64, y: f64) {
 /// Paints a fade handle, `size` pixels wide.
 pub fn grip(mut v: ui.View<Msg>, x: f64, y: f64, size: f64) {
     block(mut v, x, y, size, size, rgb(OUTLINE))
-    block(mut v, x + 1.0, y + 1.0, size - 2.0, size - 2.0, rgb(WHITE))
+    block(mut v, x + 1.0, y + 1.0, size - 2.0, size - 2.0, rgb(CHALK))
 }
 
 /// Paints the start marker's dashed line, unless it lies outside `0..w`.

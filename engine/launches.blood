@@ -19,6 +19,8 @@ pub const LAUNCH_GONE: u32 = 6
 /// Only a cell or a row can start a song that is stopped.
 pub const LAUNCH_AT_REST: u32 = 7
 
+/// Samples from here on are made by the host from plugins; `session.FIRST_RENDER`.
+priv const FIRST_RENDER: u32 = 1073741824
 /// Values per track in `Engine.read_launches`.
 priv const LAUNCH_VALUES: u64 = 6
 
@@ -146,7 +148,8 @@ fn Engine.prepare_grid(mut e: Engine, move grid: Grid) {
             let b = grid.clips[i]
             // An edit of its notes leaves a cell running, and so does another tempo.
             if e.grid.beats[j] > 0.0 || grid.beats[i] > 0.0 { e.grid.beats[j] == grid.beats[i] }
-            else { a.sample == b.sample && a.offset == b.offset && a.end == b.end }
+            // Sound that has gone through plugins stands in for its recording at the same place.
+            else { a.end == b.end && ((a.sample == b.sample && a.offset == b.offset) || std.num.max(a.sample, b.sample) >= FIRST_RENDER) }
         } else { false })
     }
     // The mix that plays can be an older one again, if a newer was replaced before it was heard.
@@ -228,7 +231,7 @@ fn Engine.install_grid(mut e: Engine) {
                 let new = e.grid.clips[place]
                 goes_on = true
                 start = c.start
-                changed = c.gain != new.gain || c.fade_in != new.fade_in || c.fade_out != new.fade_out
+                changed = c.sample != new.sample || c.offset != new.offset || c.gain != new.gain || c.fade_in != new.fade_in || c.fade_out != new.fade_out
             }
             if changed { turn(mut d, e.grid.cell_turn(id, cell, start, e.samples, declick), swap, goes_on) }
         } else if old.launcher.source(id) != .Some(source) {
