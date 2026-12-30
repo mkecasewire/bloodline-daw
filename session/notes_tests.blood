@@ -225,7 +225,7 @@ test "damaged notes are refused, and older files have none" {
         assert load_reason(mut s, good.replace(from, to)) == why
         assert s.save() == good
     }
-    let old = saved_song().replace("\"version\":10", "\"version\":3").replace(",\"tempo\":0.0", "").replace("\"notes\":[],", "")
+    let old = saved_song().replace("\"version\":11", "\"version\":3").replace(",\"tempo\":0.0", "").replace("\"notes\":[],", "")
     assert !old.contains("tempo") && !old.contains("notes")
     s.load(std.bytes.of_str(old))?
     assert s.save() == saved_song()

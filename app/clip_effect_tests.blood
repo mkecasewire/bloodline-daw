@@ -6,7 +6,7 @@ priv struct EffectRequest { tool: str, clip: u32, settings: ClipEffectSettings }
 
 priv fn sent(r: Rig) -> ClipEffectSettings {
     let none = EffectRequest { tool: "", clip: 0, settings: ClipEffectSettings { name: "", kind: 0, values: [], bpm: 0.0, beat: 0.0, room: 0.0, fade: 0.0 } }
-    let q = try { std.json.decode_bytes<EffectRequest>(std.bytes.of_str(job_request(r.m)))? } catch { Oops => none }
+    let q = try { std.json.decode_bytes<EffectRequest>(std.bytes.of_str(job_request(r.m)))? } catch { std.json.Bad { .. } => none }
     assert q.tool == "effect"
     q.settings.clone()
 }

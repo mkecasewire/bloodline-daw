@@ -116,7 +116,7 @@ priv fn drum_read(data: [f32], pos: f64) -> f64 {
 priv fn drum_hit(mut hit: Hit, mut n: Note, v: Values, rate: f64, fade: f64, mut left: [f32], mut right: [f32],
                  a: [f32], b: [f32]) {
     let base = (n.pitch - DRUM_FIRST) * PAD_PARAMS
-    let speed = std.f64.exp2(v.now(base + 1) / 12.0)
+    let speed = std.f64.exp2((v.now(base + 1) + n.bend(v)) / 12.0)
     let pan = v.now(base + 5)
     let gain = n.target_gain(v.now(base + 8), v.now(base + 6))
     let alpha = 1.0 - std.f64.exp(-std.f64.TAU * v.now(base + 7) / rate)

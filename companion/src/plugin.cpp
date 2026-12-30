@@ -152,9 +152,13 @@ std::string Plugin::open (const std::wstring& path, const std::string& id, doubl
 	controller->setComponentHandler (this);
 
 	SpeakerArrangement stereo = SpeakerArr::kStereo;
-	if (!component->getBusCount (kAudio, kInput) || !component->getBusCount (kAudio, kOutput)) return "This plugin is not an audio effect";
-	processor->setBusArrangements (&stereo, 1, &stereo, 1);
+	int32 inputs = component->getBusCount (kAudio, kInput) ? 1 : 0;
+	bool keys = component->getBusCount (kEvent, kInput) > 0;
+	if ((!inputs && !keys) || !component->getBusCount (kAudio, kOutput)) return "This plugin is neither an audio effect nor an instrument";
+	processor->setBusArrangements (&stereo, inputs, &stereo, 1);
+	if (keys) component->activateBus (kEvent, kInput, 0, true);
 	for (BusDirection way : {kInput, kOutput}) {
+		if (way == kInput && !inputs) continue;
 		BusInfo bus {};
 		if (component->getBusInfo (kAudio, way, 0, bus) != kResultOk || bus.channelCount != 2) return "This plugin does not work in stereo";
 		component->activateBus (kAudio, way, 0, true);
@@ -239,13 +243,25 @@ void Plugin::process (Bytes& message) {
 	memcpy (&head, message.data (), sizeof head);
 	auto refuse = [&] (const char* why) { pipe.send (failure (std::to_string (head.re), why)); };
 	bool sound = std::isfinite (head.at) && std::fabs (head.at) < 1e12 && head.bpm >= 1 && head.bpm <= 1000 && head.beats_per_bar >= 1 && head.beats_per_bar <= 64;
-	if (!sound || !head.frames || head.frames > MAX_FRAMES || message.size () != sizeof head + head.frames * 2 * sizeof (float)) return refuse ("The audio message is not right");
+	if (!sound || !head.frames || head.frames > MAX_FRAMES || head.extra > MAX_NOTES || message.size () != sizeof head + head.frames * 2 * sizeof (float) + head.extra * sizeof (Note)) return refuse ("The audio message is not right");
 
 	auto* samples = reinterpret_cast<float*> (message.data () + sizeof head);
 	float* channels[2] {samples, samples + head.frames};
+	std::vector<Note> notes (head.extra);
+	if (head.extra) memcpy (notes.data (), samples + head.frames * 2, head.extra * sizeof (Note));
+	uint32_t latest = 0;
+	for (auto& n : notes) {
+		if (n.at < latest || n.at >= head.frames || n.key > 127 || !(n.velocity >= 0 && n.velocity <= 1)) return refuse ("The notes are not right");
+		latest = n.at;
+	}
+	// The answer holds only the audio.
+	message.resize (sizeof head + head.frames * 2 * sizeof (float));
+	head.extra = 0;
+	auto next = notes.begin ();
 	std::map<ParamID, ParamValue> moved;
 	{
 		std::lock_guard<std::mutex> guard (audio);
+		events_in.setMaxSize (std::max<int32> (1, static_cast<int32> (notes.size ())));
 		for (uint32_t from = 0; from < head.frames; from += BLOCK) {
 			auto count = static_cast<int32> (std::min<uint32_t> (BLOCK, head.frames - from));
 			in.clearQueue ();
@@ -267,11 +283,25 @@ void Plugin::process (Bytes& message) {
 			context.tempo = head.bpm;
 			context.timeSigNumerator = static_cast<int32> (head.beats_per_bar);
 			context.timeSigDenominator = 4;
-			for (int c = 0; c < 2; c++) memcpy (data.inputs[0].channelBuffers32[c], channels[c] + from, count * sizeof (float));
-			data.inputs[0].silenceFlags = 0;
+			if (data.numInputs) {
+				for (int c = 0; c < 2; c++) memcpy (data.inputs[0].channelBuffers32[c], channels[c] + from, count * sizeof (float));
+				data.inputs[0].silenceFlags = 0;
+			}
+			for (; next != notes.end () && next->at < from + count; next++) {
+				Event e {};
+				e.sampleOffset = static_cast<int32> (next->at - from);
+				e.ppqPosition = beat + e.sampleOffset / context.sampleRate * head.bpm / 60;
+				e.type = next->velocity > 0 ? Event::kNoteOnEvent : Event::kNoteOffEvent;
+				auto key = static_cast<int16> (next->key);
+				if (next->velocity > 0) e.noteOn = {0, key, 0, next->velocity, 0, -1};
+				else e.noteOff = {0, key, 0, -1, 0};
+				events_in.addEvent (e);
+			}
 			data.outputs[0].silenceFlags = 0;
 			data.numSamples = count;
-			if (processor->process (data) != kResultOk) return refuse ("The plugin did not process the audio");
+			bool done = processor->process (data) == kResultOk;
+			events_in.clear ();
+			if (!done) return refuse ("The plugin did not process the audio");
 			for (int c = 0; c < 2; c++) memcpy (channels[c] + from, data.outputs[0].channelBuffers32[c], count * sizeof (float));
 			for (int32 i = 0; i < out.getParameterCount (); i++) {
 				auto* queue = out.getParameterData (i);

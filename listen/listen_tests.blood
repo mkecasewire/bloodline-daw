@@ -24,7 +24,7 @@ test "invalid blocks leave the stereo recording ready for another try" {
     for kind in 0u32..3 {
         let h = listen_open(kind, 48000, 2, 1)
         assert h != 0
-        let out: [f64; 8] = [99.0; 8]
+        let out: [f64; 11] = [99.0; 11]
         assert !listen_feed(h, [], [])
         assert !listen_feed(h, [0.0], [])
         assert !listen_feed(h, [0.0, 0.0], [0.0, 0.0])
@@ -36,7 +36,7 @@ test "invalid blocks leave the stereo recording ready for another try" {
         assert listen_feed(h, [0.0], [0.0])
         let n = listen_finish(h, mut out)
         assert n > 0 && out[0] == kind.to_f64()
-        if kind == 0 { assert out[1] == -1.0 } else { assert n == 1 }
+        if kind == 0 { assert out[1] == -1.0 && out[4] == -1.0 } else { assert n == 1 }
         assert !listen_feed(h, [0.0], [0.0])
         assert listen_close(h)
     }
@@ -82,9 +82,11 @@ test "the timed chord for a major triad includes its root and quality" {
         (0.25 * (std.f64.sin(220.0 * t) + std.f64.sin(277.18 * t) + std.f64.sin(329.63 * t))).to_f32()
     }
     assert listen_feed(h, wave, [])
-    let out: [f64; 8] = [0.0; 8]
-    assert listen_finish(h, mut out) == 8
+    let out: [f64; 11] = [0.0; 11]
+    assert listen_finish(h, mut out) == 11
     assert out[0] == 0.0 && out[1] == 9.0 && out[2] == 0.0 && out[3] > 0.0
-    assert out[4] == 0.0 && out[5] == 1.0 && out[6] == 9.0 && out[7] == 0.0
+    assert out[4] >= 0.0 && out[4] < 12.0 && (out[4], out[5]) != (out[1], out[2])
+    assert out[6] >= 0.0 && out[6] <= out[3]
+    assert out[7] == 0.0 && out[8] == 1.0 && out[9] == 9.0 && out[10] == 0.0
     assert listen_close(h)
 }
