@@ -43,8 +43,12 @@ fn AutoLane.part(l: AutoLane) -> Option<(f64, f64)> {
 /// The curve between two beats, with a point at both.
 pub fn AutoLane.stretch(l: AutoLane, xs: [session.Point], from: f64, to: f64) -> Vec<session.Point> {
     let (a, b) = if xs.len == 0 { (l.base, l.base) } else { (l.knob.settle(curve_at(xs, from, true)), l.knob.settle(curve_at(xs, to, false))) }
-    let out: Vec<session.Point> = [session.Point { beat: from, value: a }]
+    let out: Vec<session.Point> = [session.Point { beat: from, value: a, bend: session.cut_bends(xs, from).1 }]
     for p in xs { if p.beat > from + SAME && p.beat < to - SAME { out.push(p) } }
+    // The last line may go on after the end.
+    let next = std.slice.partition_point(xs) { p => p.beat < to - SAME }
+    let last = out[out.len() - 1]
+    if next < xs.len { out[out.len() - 1].bend = std.f64.clamp(last.bend * (to - last.beat) / (xs[next].beat - last.beat), -1.0, 1.0) }
     out.push(session.Point { beat: to, value: b })
     out
 }
@@ -61,7 +65,7 @@ priv fn AutoLane.put(mut l: AutoLane, xs: [session.Point]) {
 priv fn AutoLane.put_at(mut l: AutoLane, xs: [session.Point], at: f64) {
     let by = at - xs[0].beat
     if session.MAX_BEATS - at < SAME { l.notice = "There is no room at the end of the timeline."; return }
-    let part = [session.Point { beat: p.beat + by, value: p.value } for p in xs]
+    let part = [session.Point { beat: p.beat + by, ..p } for p in xs]
     if part[part.len() - 1].beat > session.MAX_BEATS { part = l.stretch(part, at, session.MAX_BEATS) }
     l.put(part)
 }
@@ -73,13 +77,16 @@ pub fn AutoLane.clear_part(mut l: AutoLane, from: f64, to: f64) {
     if !xs.view_of().any({ p => p.beat >= from - SAME && p.beat <= to + SAME }) { return }
     let out = [p for p in xs if p.beat < from - SAME]
     let after = [p for p in xs if p.beat > to + SAME]
+    let (left, right) = (session.cut_bends(xs, from).0, session.cut_bends(xs, to).1)
     if !out.is_empty() || !after.is_empty() {
         let ends: Vec<session.Point> = []
+        if !out.is_empty() { out[out.len() - 1].bend = left }
         if from > 0.0 { ends.push(session.Point { beat: from, value: l.knob.settle(curve_at(xs, from, false)) }) }
-        if to < session.MAX_BEATS { ends.push(session.Point { beat: to, value: l.knob.settle(curve_at(xs, to, true)) }) }
+        if to < session.MAX_BEATS { ends.push(session.Point { beat: to, value: l.knob.settle(curve_at(xs, to, true)), bend: right }) }
         for i in 0..ends.len() {
             let next: Option<session.Point> = if i + 1 < ends.len() { .Some(ends[i + 1]) } else if after.is_empty() { .None } else { .Some(after[0]) }
-            if xs.contains(ends[i]) || !is_idle(out, ends[i], next) { out.push(ends[i]) }
+            let idle = if xs.view_of().any({ p => p.beat == ends[i].beat && p.value == ends[i].value }) { Option<f64>.None } else { is_idle(out, ends[i], next) }
+            if idle is .Some(bend) { if !out.is_empty() { out[out.len() - 1].bend = bend } } else { out.push(ends[i]) }
         }
         for p in after { out.push(p) }
     }
@@ -87,12 +94,12 @@ pub fn AutoLane.clear_part(mut l: AutoLane, from: f64, to: f64) {
     l.picked = Vec.filled(l.list.len(), false)
 }
 
-// Whether the curve is the same without a point after `before`.
-priv fn is_idle(before: [session.Point], x: session.Point, next: Option<session.Point>) -> bool {
-    if before.len == 0 { return next is .Some(b) && b.value == x.value }
+// The bend of the line without a point after `before`, if the curve is the same then.
+priv fn is_idle(before: [session.Point], x: session.Point, next: Option<session.Point>) -> Option<f64> {
+    if before.len == 0 { return if next is .Some(b) && b.value == x.value { .Some(0.0) } else { .None } }
     let a = before[before.len - 1]
-    let .Some(b) = next else { return a.value == x.value }
-    std.f64.abs(a.value + (b.value - a.value) * (x.beat - a.beat) / (b.beat - a.beat) - x.value) < SAME
+    let .Some(b) = next else { return if a.value == x.value { .Some(0.0) } else { .None } }
+    session.bend_without(a, x, b, SAME)
 }
 
 /// Does something with the selected range. The caller stores the new points.
@@ -102,7 +109,7 @@ pub fn AutoLane.act(mut l: AutoLane, act: RangeAct) {
         let .Some(kept) = l.kept.clone() else { l.notice = "Copy a range of an automation lane first."; return }
         let (from, to) = (kept.knob.param(), l.knob.param())
         let xs = if kept.knob == l.knob { kept.points.clone() }
-            else { [session.Point { beat: p.beat, value: l.knob.value(to, kept.knob.up(from, p.value)) } for p in kept.points] }
+            else { [session.Point { value: l.knob.value(to, kept.knob.up(from, p.value)), ..p } for p in if l.knob.bends() { kept.points.clone() } else { session.straightened(kept.points) }] }
         l.put_at(xs, if part is .Some(s) { s.0 } else { std.f64.clamp(l.playhead, 0.0, session.MAX_BEATS) })
         return
     }
@@ -110,7 +117,7 @@ pub fn AutoLane.act(mut l: AutoLane, act: RangeAct) {
     let xs = l.stretch(l.list, s.0, s.1)
     match act {
         .Copy | .Cut => {
-            l.kept = .Some(LaneCopy { knob: l.knob, points: [session.Point { beat: p.beat - s.0, value: p.value } for p in xs] })
+            l.kept = .Some(LaneCopy { knob: l.knob, points: [session.Point { beat: p.beat - s.0, ..p } for p in xs] })
             if act is .Cut { l.clear_part(s.0, s.1) } else { l.notice = "Copied. Ctrl+V pastes it at the selection or the playhead, in any lane." }
         }
         .Duplicate => l.put_at(xs, s.1)
@@ -118,9 +125,13 @@ pub fn AutoLane.act(mut l: AutoLane, act: RangeAct) {
         .Flip => {
             let p = l.knob.param()
             let (low, high) = l.reach(xs)
-            l.put([session.Point { beat: x.beat, value: l.knob.value(p, low + high - l.knob.up(p, x.value)) } for x in xs])
+            l.put([session.Point { value: l.knob.value(p, low + high - l.knob.up(p, x.value)), ..x } for x in xs])
         }
-        .Reverse => l.put([session.Point { beat: if i == 0 { s.0 } else if i + 1 == xs.len() { s.1 } else { s.0 + s.1 - xs[xs.len() - 1 - i].beat }, value: xs[xs.len() - 1 - i].value } for i in 0..xs.len()])
+        // Backwards, a line that started slowly ends slowly.
+        .Reverse => l.put([session.Point {
+            beat: if i == 0 { s.0 } else if i + 1 == xs.len() { s.1 } else { s.0 + s.1 - xs[xs.len() - 1 - i].beat }
+            value: xs[xs.len() - 1 - i].value, bend: if i + 1 == xs.len() { 0.0 } else { -xs[xs.len() - 2 - i].bend }
+        } for i in 0..xs.len()])
         .Shape { shape } => l.shaped(shape, xs)
         .Paste => ()
     }
@@ -149,7 +160,7 @@ priv fn AutoLane.scaled(mut l: AutoLane, xs: [session.Point], larger: bool) {
     let by = if larger { std.f64.min(std.f64.max(GROW, (half + step) / half), std.f64.min(middle, 1.0 - middle) / half) }
         else { std.f64.max(0.0, std.f64.min(1.0 / GROW, (half - step) / half)) }
     if larger && by < 1.0 + SAME { l.notice = "This part reaches the edge of the lane already."; return }
-    l.put([session.Point { beat: x.beat, value: l.knob.value(p, middle + (l.knob.up(p, x.value) - middle) * by) } for x in xs])
+    l.put([session.Point { value: l.knob.value(p, middle + (l.knob.up(p, x.value) - middle) * by), ..x } for x in xs])
 }
 
 // Shapes

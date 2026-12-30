@@ -83,7 +83,7 @@ the recording with the **Sampler**, and the computer keyboard plays it at once. 
 keys back. If the clip holds one clear pitch, the keys are in tune with your song. If not, C4
 plays the clip as recorded and the panel says so. Turn **Root** and **Tune** to correct it by ear.
 
-**Put on a drum pad…** puts the clip on the next free pad of a drum machine. You can also drag
+**Sound › Put on a drum pad…** puts the clip on the next free pad of a drum machine. You can also drag
 a clip by its name onto an open sampler or onto a pad.
 
 ## Turn a loop into a new beat

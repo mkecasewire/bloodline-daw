@@ -1,0 +1,114 @@
+/// Tests for translations, fallback, plurals, word order, locale formatting/parsing, layout fit, and live switching.
+namespace app;
+
+test "every key in English has an entry in German and Spanish" {
+    let keys = all_text_keys()
+    assert !keys.is_empty()
+    let missing: Vec<str> = []
+    for key in keys {
+        if !tr_has(.En, key) { missing.push("en:$key") }
+        if !tr_has(.De, key) { missing.push("de:$key") }
+        if !tr_has(.Es, key) { missing.push("es:$key") }
+    }
+    for m in missing { dbg(m.clone()) }
+    assert missing.is_empty()
+}
+
+test "German and Spanish are marked as unreviewed until a native speaker checks them" {
+    assert language_reviewed(.En)
+    assert !language_reviewed(.De)
+    assert !language_reviewed(.Es)
+    assert language_label(.En) == "English"
+    assert language_label(.De).contains("ungeprüft")
+    assert language_label(.Es).contains("sin revisar")
+}
+
+test "missing keys fall back to English, and unknown keys return the key" {
+    assert tr(.De, "bar.play") == "Abspielen"
+    assert tr(.Es, "bar.play") == "Reproducir"
+    assert tr(.De, "no.such.key") == "no.such.key"
+    assert tr(.En, "no.such.key") == "no.such.key"
+    assert tr1(.De, "menu.not_now", "Reason") == "Jetzt nicht. Reason"
+    assert tr1(.Es, "menu.not_now", "Razón") == "Ahora no. Razón"
+}
+
+test "plural rules and reordered placeholders follow the active language" {
+    assert tr_count(.En, 1, "menu.track_count_one", "menu.track_count_other") == "1 track"
+    assert tr_count(.En, 3, "menu.track_count_one", "menu.track_count_other") == "3 tracks"
+    assert tr_count(.De, 1, "menu.track_count_one", "menu.track_count_other") == "1 Spur"
+    assert tr_count(.De, 0, "menu.track_count_one", "menu.track_count_other") == "0 Spuren"
+    assert tr_count(.Es, 1, "menu.track_count_one", "menu.track_count_other") == "1 pista"
+    assert tr_count(.Es, 5, "menu.track_count_one", "menu.track_count_other") == "5 pistas"
+
+    // Placeholder order differs between English ({0} of {1}) and German/Spanish ({1}: {0}).
+    assert tr2(.En, "fmt.order_pair", "3", "8") == "3 of 8"
+    assert tr2(.De, "fmt.order_pair", "3", "8") == "8: 3"
+    assert tr2(.Es, "fmt.order_pair", "3", "8") == "8: 3"
+    assert tr2(.De, "prefs.files.used_of", "2,5 MB", "10 MB") == "Von etwa 10 MB erlaubtem Speicher sind 2,5 MB belegt."
+}
+
+test "numbers and dates format per language, and typed values accept both dot and comma" {
+    assert decimal_sep(.En) == "."
+    assert decimal_sep(.De) == ","
+    assert decimal_sep(.Es) == ","
+    assert fmt_decimal(.En, 120.5, 2) == "120.50"
+    assert fmt_decimal(.De, 120.5, 2) == "120,50"
+    assert fmt_decimal(.Es, 120.5, 2) == "120,50"
+    assert fmt_decimal_trimmed(.De, 2.5, 1) == "2,5"
+    assert size_text_in(.En, 2500000.0) == "2.5 MB"
+    assert size_text_in(.De, 2500000.0) == "2,5 MB"
+    assert size_text_in(.Es, 2500000.0) == "2,5 MB"
+
+    assert fmt_date(.En, 2026, 4, 9) == "2026-04-09"
+    assert fmt_date(.De, 2026, 4, 9) == "09.04.2026"
+    assert fmt_date(.Es, 2026, 4, 9) == "09/04/2026"
+
+    assert parse_locale_f64("120.5") == .Some(120.5)
+    assert parse_locale_f64("120,5") == .Some(120.5)
+    assert parse_locale_f64("  -3,25 ") == .Some(-3.25)
+    assert parse_locale_f64("1.234,5") == .Some(1234.5)
+    assert parse_locale_f64("1,234.5") == .Some(1234.5)
+    assert parse_locale_f64("100") == .Some(100.0)
+    assert parse_locale_f64("").is_none()
+    assert parse_locale_f64("abc").is_none()
+    assert parse_locale_f64("1.2.3").is_none()
+    assert parse_locale_f64("1,2,3").is_none()
+    assert parse_locale_f64("-").is_none()
+    assert parse_locale_f64(".,").is_none()
+}
+
+test "switching language in Preferences happens live without changing the song" {
+    let r = Rig.new()
+    let (before, revision) = (r.m.song.save(), r.m.song.revision())
+    r.click_on(0, "Open preferences")
+    r.click_on(0, "Appearance")
+    r.click_on(0, language_label(.De))
+    assert r.m.prefs.lang == .De
+    assert r.m.menu == (Menu.Preferences { page: .Appearance })
+    assert [e for e in r.m.effects if e.0 == 231] == [(231, 1.0)]
+    assert !r.m.set_language(99)
+    assert r.m.prefs.lang == .De
+    assert r.m.set_language(2) && r.m.prefs.lang == .Es
+    assert r.m.song.save() == before && r.m.song.revision() == revision
+}
+
+test "Preferences and bar fit at 1280 by 720 even when labels are 40 percent longer" {
+    let r = Rig.new()
+    r.m.w = 1280.0
+    r.m.h = 720.0
+    let langs = all_languages()
+    for lang in langs {
+        r.m.prefs.lang = lang
+        r.m.menu = .Preferences { page: .Appearance }
+        assert preferences_w(r.m) <= 1280.0
+        assert preferences_h(r.m) <= 720.0
+        // Bar tools + project name leave room for the transport at 1280px.
+        assert tools_w(r.m) < 620.0
+        // Check that translated button labels stay well within their widened panel budget at 1.4x length.
+        let button_keys = ["prefs.close", "prefs.audio.show_devices", "prefs.files.keep_button", "prefs.plugins.launch", "prefs.plugins.download", "prefs.plugins.look_again", "prefs.plugins.show_code", "prefs.plugins.pair", "prefs.plugins.new_code", "prefs.plugins.scan", "prefs.plugins.missing_plugins", "prefs.plugins.earlier_choices"]
+        for key in button_keys {
+            let expanded_len = (tr(lang, key).len().to_f64() * 1.4)
+            assert expanded_len * 5.6 < 370.0
+        }
+    }
+}

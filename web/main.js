@@ -24,6 +24,7 @@ import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
 import { createSlicing } from './slice-worker.js'
 import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
+import { encodeSampleWavFloat32, findDawproject, isDawprojectFile, matchDawprojectPaths, openDawprojectPreview, packDawprojectStream, streamDawprojectAudio } from './dawproject-import.js'
 import { createIdeas } from './ideas.js'
 import { createLivePlay } from './live-play.js'
 import { convertPluginSettings, findOnComputer, unpackSet } from './live-set.js'
@@ -43,13 +44,14 @@ import { createAdvice } from './no-sound.js'
 import { openVideos } from './video-store.js'
 import { createOutput } from './output.js'
 import { outputDelay } from './output-time.js'
-import { COMPANION_PAGE, createPlugins, startCompanion } from './plugins.js'
+import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
 import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
 import { createAppearance } from './appearance.js'
 import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled.js'
 import { openSettings } from './settings.js'
+import { openLanguage } from './i18n.js'
 import { SOUNDS_FILE } from './sound-file.js'
 import { openStore, savedSampleIds, whyRefused } from './store.js'
 import { createSteps } from './steps.js'
@@ -83,6 +85,9 @@ const EFFECT = {
   chooseReaper: 151,
   addReaperAudio: 152,
   buildReaper: 153,
+  chooseDawproject: 222,
+  buildDawproject: 223,
+  exportDawproject: 224,
   chooseSampled: 177,
   chooseScala: 188,
   loadSampled: 178,
@@ -100,6 +105,7 @@ const EFFECT = {
   preferences: 40,
   useTheme: 88,
   useSize: 89,
+  useLanguage: 231,
   allowOutputs: 41,
   useOutput: 42,
   keepStorage: 43,
@@ -210,6 +216,8 @@ const SHEET_NAMES = ['Bloodline song', 'Bloodline track', 'Bloodline clips']
 const surface = document.getElementById('surface')
 const settings = openSettings()
 const appearance = createAppearance({ settings, root: document.documentElement, media: (query) => matchMedia(query), onChange: sendAppearance })
+const language = openLanguage(settings)
+document.documentElement.lang = language.tag()
 const guide = document.getElementById('guide')
 const openGuide = createGuide(guide, surface, runCommand)
 const overlay = document.getElementById('drop')
@@ -233,6 +241,8 @@ let working = 0
 let projectFile = null
 let opening = null
 let jobs = Promise.resolve()
+// How much audio the tracks that are exported at once may hold. Only Chrome tells how much memory there is.
+const STEMS_BYTES = Math.min(2, (navigator.deviceMemory ?? 4) / 4) * 2 ** 30
 let activeExport = null
 // Then an export takes time from the sound of a song that plays. With more there is room for both.
 const fewCores = navigator.hardwareConcurrency <= 4
@@ -751,6 +761,7 @@ const livePlay = createLivePlay({
   wheels: (...turn) => midiOut.wheels(...turn) || audio.wheels(...turn),
   onNote(note) {
     ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
+    ui.exports.app_step_note?.(ui.handle, note.pitch, note.velocity ?? 0, note.type === 'on')
     liveTake.note(note)
     lastPlayed.note(note, liveTake.active())
     ui.wake()
@@ -945,12 +956,15 @@ try {
   if (clicks) opened.exports.app_use_clicks(opened.handle, clicks.level, clicks.sound, clicks.parts, clicks.time)
   const notesHeight = settings.get('notesHeight')
   if (Number.isFinite(notesHeight)) opened.exports.app_notes_height(opened.handle, notesHeight)
+  const ruler = settings.get('ruler')
+  if (ruler === 0 || ruler === 1 || ruler === 2) opened.exports.app_ruler_mode(opened.handle, ruler)
   const keys = settings.get('shortcuts')
   if (typeof keys === 'string') lend(opened.exports, [new TextEncoder().encode(keys)], (ptr, length) => opened.exports.app_set_key_changes(opened.handle, ptr, length))
   listenForKeys()
   // The host gives a control the keyboard only while the page's focus is inside the surface.
   if (document.activeElement === document.body) surface.focus({ preventScroll: true })
   if (matchMedia('(pointer: coarse)').matches) ui.exports.app_touch(ui.handle, 1)
+  ui.exports.app_system(ui.handle, detectSystem())
   sendAppearance()
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
   settle(output.refresh())
@@ -1168,6 +1182,19 @@ function perform(effect, argument) {
       const pending = reaperSet
       return enqueue(() => buildReaper(pending))
     }
+    case EFFECT.chooseDawproject:
+      if (argument < 0) {
+        dawprojectSet?.abort?.abort()
+        dawprojectSet = null
+        return
+      }
+      return chooseDawprojectFile()
+    case EFFECT.buildDawproject: {
+      const pending = dawprojectSet
+      return enqueue(() => buildDawproject(pending))
+    }
+    case EFFECT.exportDawproject:
+      return exportDawproject(!!argument)
     case EFFECT.chooseSampled:
       return chooseInstrument(!!argument)
     case EFFECT.chooseScala:
@@ -1320,6 +1347,13 @@ function perform(effect, argument) {
       return appearance.useTheme(argument)
     case EFFECT.useSize:
       return appearance.useSize(argument)
+    case EFFECT.useLanguage:
+      if (language.set(argument)) {
+        document.documentElement.lang = language.tag()
+        ui.exports.app_language(ui.handle, language.code())
+        ui.wake()
+      }
+      return
     case EFFECT.allowOutputs:
       return settle(output.allow())
     case EFFECT.useOutput:
@@ -1655,6 +1689,7 @@ function saveBeforeLeaving() {
   // Under the name `carry`, earlier versions could store false without being asked.
   settings.set('carryLanes', !!exports.app_carry(handle, 2))
   settings.set('notesHeight', exports.app_notes_height(handle, -1))
+  settings.set('ruler', exports.app_ruler_mode(handle, 3))
   const view = { zoom: exports.app_view(handle, 0), left: exports.app_view(handle, 1), top: exports.app_view(handle, 2) }
   if (validView(view)) settings.set('arrangement', view)
 }
@@ -2416,6 +2451,126 @@ async function buildReaper(pending) {
   }
 }
 
+// DAWproject import/export state. Audio entries are streamed one at a time to keep memory bounded.
+let dawprojectSet = null
+
+function chooseDawprojectFile() {
+  const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.dawproject,application/zip' })
+  input.onchange = () => {
+    const file = input.files?.[0]
+    if (file) enqueue(() => openDawproject(file))
+  }
+  input.click()
+}
+
+async function openDawproject(blob) {
+  if (!isDawprojectFile(blob)) return
+  dawprojectSet?.abort?.abort()
+  const abort = new AbortController()
+  status('Reading DAWproject…')
+  const { exports, handle } = ui
+  try {
+    const { name, projectBytes, entries } = await openDawprojectPreview(blob, abort.signal)
+    status('')
+    if (!lend(exports, [new TextEncoder().encode(name), projectBytes], (...slices) => exports.app_dawproject_open(handle, ...slices))) {
+      ui.wake()
+      return
+    }
+    const json = pull(exports, Uint8Array, (ptr, size) => exports.app_dawproject_needs(handle, ptr, size))
+    const paths = json.length ? JSON.parse(new TextDecoder().decode(json)) : []
+    dawprojectSet = { blob, entries, paths, abort }
+    const flags = matchDawprojectPaths(entries, paths)
+    lend(exports, [flags], (p, n) => exports.app_dawproject_found(handle, p, n))
+    ui.wake()
+  } catch (error) {
+    status('')
+    if (error?.name !== 'AbortError') inform(error.message || 'Cannot open DAWproject file.')
+    ui.wake()
+  }
+}
+
+async function buildDawproject(pending) {
+  if (!pending || pending !== dawprojectSet) return
+  const { exports, handle } = ui
+  const { blob, entries, paths, abort } = pending
+  const ids = new Uint32Array(paths.length)
+  try {
+    await streamDawprojectAudio(blob, entries, paths, async (index, bytes, path) => {
+      if (!bytes) return
+      const file = new File([bytes], path.split('/').at(-1) || 'audio.wav', { type: 'audio/wav' })
+      const decoded = await decode(file)
+      const id = await stageSample(decoded, path)
+      ids[index] = id
+    }, {
+      signal: abort.signal,
+      progress: ({ index, total }) => {
+        status(total ? `Reading DAWproject audio ${index + 1} of ${total}…` : '')
+      },
+    })
+    if (pending !== dawprojectSet || abort.signal.aborted) return
+    status('')
+    const ok = lend(exports, [new Uint8Array(ids.buffer)], (p, n) => exports.app_dawproject_build(handle, p, n >> 2))
+    if (!ok) inform('The DAWproject did not fit.')
+    dawprojectSet = null
+    ui.wake()
+  } catch (error) {
+    status('')
+    if (pending === dawprojectSet && error?.name !== 'AbortError') {
+      const flags = matchDawprojectPaths(entries, paths)
+      lend(exports, [flags], (p, n) => exports.app_dawproject_found(handle, p, n))
+      inform(error.message || 'Could not import DAWproject.')
+    }
+    ui.wake()
+  }
+}
+
+async function exportDawproject(includeInstruments) {
+  const { exports, handle } = ui
+  try {
+    const xmlBytes = pull(exports, Uint8Array, (ptr, size) => exports.app_dawproject_export(handle, ptr, size))
+    const planBytes = pull(exports, Uint8Array, (ptr, size) => exports.app_dawproject_export_plan(handle, ptr, size))
+    const plan = planBytes.length ? JSON.parse(new TextDecoder().decode(planBytes)) : { name: 'Untitled', audio: [], renders: [] }
+    let missing = 0
+    const audioEntries = []
+    for (const item of plan.audio ?? []) {
+      audioEntries.push({
+        path: item.path,
+        load: async () => {
+          const sample = await store.sample(item.sample)
+          if (!sample) {
+            missing++
+            return null
+          }
+          return encodeSampleWavFloat32(sample)
+        },
+      })
+    }
+    const blob = await packDawprojectStream({
+      title: plan.name || 'Untitled',
+      projectXml: xmlBytes,
+      audioEntries,
+      progress: ({ index, total }) => {
+        const p = total ? index / total : 1
+        setExportState(1, p, -200, -200, 0, 'Packing DAWproject…')
+      },
+    })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${(plan.name || 'song').replace(/[\\/:*?"<>|]/g, '_')}.dawproject`
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 10000)
+    const skipped = []
+    if (missing) skipped.push(`${missing} missing audio file(s) skipped`)
+    if (includeInstruments && (plan.renders ?? []).length) skipped.push('instrument/frozen track audio rendering not yet wired')
+    const note = skipped.length ? `Saved DAWproject (${skipped.join('; ')}).` : 'Saved DAWproject archive.'
+    setExportState(2, 1, -200, -200, blob.size, note)
+  } catch (error) {
+    setExportState(3, 0, -200, -200, 0, error?.message || 'DAWproject export failed.')
+  }
+  ui.wake()
+}
+
 // The Live set being imported: `needs` is what `app_live_needs` says, `found` maps the number of a file to the file.
 let liveSet = null
 // The files of each folder chosen since the page opened, newest first. The next set looks there by itself.
@@ -3018,12 +3173,14 @@ async function startExport(settings) {
     }
     controller.signal.addEventListener('abort', onAbort, { once: true })
 
+    let room = workersFor(songPlaying)
     const answer = await new Promise((resolve, reject) => {
       const stop = () => reject(new DOMException('Export stopped.', 'AbortError'))
       controller.signal.addEventListener('abort', stop, { once: true })
       worker.onmessage = ({ data }) => {
         if (data.type === 'progress') {
           sendExportState(1, data.value * 0.95, -200, -200, 0, data.stage || 'Exporting…')
+          if (stems && room !== workersFor(songPlaying)) worker.postMessage({ type: 'room', room: (room = workersFor(songPlaying)) })
         } else if (data.type === 'need') {
           copy(data.id).then((sample) => worker.postMessage({ type: 'sample', id: data.id, sample }, buffers(sample)), reject)
         } else if (data.type === 'done' || data.type === 'stems') {
@@ -3038,7 +3195,7 @@ async function startExport(settings) {
         if (controller.signal.aborted) stop()
         else reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'Export failed'))
       }
-      worker.postMessage({ wasm, plan, samples, saved, projectRate, settings, picture: exportPicture }, samples.flatMap(buffers))
+      worker.postMessage({ wasm, plan, samples, saved, projectRate, settings, picture: exportPicture, room, budget: STEMS_BYTES }, samples.flatMap(buffers))
     })
 
     worker.terminate()
@@ -3184,6 +3341,7 @@ folderPicker.addEventListener('change', () => {
 function sendAppearance() {
   if (!ui || appFailed) return
   ui.exports.app_appearance(ui.handle, ...appearance.now())
+  ui.exports.app_language(ui.handle, language.code())
   ui.wake()
 }
 
@@ -3200,6 +3358,7 @@ async function openWhole(entries, files) {
   // The import of single files says which of them cannot be read, and takes only the first of very many.
   const selection = await openZip(folders ? await reaperDrop(entries).catch(() => []) : files)
   if (holdsInstrument(selection)) await openInstrument(selection)
+  else if (findDawproject(selection)) await openDawproject(findDawproject(selection))
   else if (selection.some((file) => /\.rpp$/i.test(file.name)) || (!folders && files.some((file) => /\.zip$/i.test(file.name)))) await openReaper(selection)
   else return false
   return true

@@ -11,7 +11,7 @@ Wait for your download before choosing **New project**.
 
 ## 2. Open Ideas
 
-Click **Untitled** at the top left and choose **Ideas**.
+Click **Untitled** at the top left and choose **Play and write › Ideas**.
 Leave the tempo at 120 beats per minute and the time signature at 4/4.
 That gives you four beats in each bar.
 
@@ -78,7 +78,7 @@ that as **Time › Groove…**. Up and Down go through a menu and **Left** goes 
 and the line at the bottom left says what it needs.
 
 If the window is too bright or too small, click the gear at the top right and open **Appearance**.
-It has a light, a dark and a high contrast theme, and sizes from 80% to 150%.
+It has **Light**, **Dark**, **High contrast** and **The same as this computer**, and sizes from 80% to 150%.
 
 | I want to… | Read |
 | --- | --- |
@@ -86,6 +86,7 @@ It has a light, a dark and a high contrast theme, and sizes from 80% to 150%.
 | Start with drums, bass or a voice track in place | [Start from a template](templates.md) |
 | Try a pattern or build a beat | [Ideas and drum steps](ideas.md) |
 | Import audio, MIDI or a REAPER project, or use the built-in sounds | [Files and formats](files.md) |
+| Learn the words, keys and differences from Ableton Live | [Coming from Ableton Live](from-ableton.md) |
 | Open a song from Ableton Live | [From Ableton Live](ableton.md) |
 | Tune up and record what I play or sing | [Recording](recording.md) |
 | Move, cut, blend or change clips | [The arrangement](arrangement.md) |
@@ -109,5 +110,15 @@ It has a light, a dark and a high contrast theme, and sizes from 80% to 150%.
 ## What does not work yet
 
 - The browser keeps one current song. Save a copy before you start another.
-- VST3 plugins need the companion app on a Windows computer. How far a bend goes
-  is set in the plugin itself.
+- VST3 plugins need the companion app on a Windows computer. VST2 plugins and plugins on macOS or Linux are not supported. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
+- How far a pitch bend goes on a VST3 plugin is set in the plugin itself.
+- While you play by hand or a launcher cell plays, a VST3 plugin does not hear its sidechain track. A plugin can listen to one track only.
+- Automation uses straight lines between points. Curves from Ableton Live become straight lines close to the curve.
+- Audio clips that follow the tempo cannot play while the tempo slides, and are cut at tempo jumps. Loops in the launcher do follow slides.
+- Time signatures only cover **2/4** to **7/4** (whole quarter notes in each bar).
+- Hardware MIDI synths cannot be exported, frozen or bounced directly. Record their audio return first.
+- Compressed SoundFonts (SF3), encrypted instruments, comb or shelf filters, and editing zones in SF2/SFZ files are not supported.
+- Safari does not support Web MIDI. Firefox cannot keep added sample folders across restarts without the companion app.
+- Screen reader announcements have not been tested with a real screen reader yet.
+- Ableton Live imports leave out some devices, groove randomisation, and some clip envelopes. See [From Ableton Live](ableton.md).
+- REAPER imports leave out playback rate, pitch changes, effects, MIDI and automation. See [Files and formats](files.md).
