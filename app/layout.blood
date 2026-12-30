@@ -159,6 +159,14 @@ pub fn Model.zoom_at(mut m: Model, x: f64, factor: f64) {
 /// The browser's wheel over the surface; true when the timeline used it. See `app_wheel`.
 pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) -> bool {
     if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() { return false }
+    if m.dock.is_some() && y >= m.h - STATUS_H - m.dock_h() && y < m.h - STATUS_H {
+        if x < FILES_W && mods & 9 == 0 {
+            let rows = m.wheel_rows(dy, 27.0)
+            m.scroll_chain(rows)
+            m.stale = true
+        }
+        return true
+    }
     if y < RULER_Y || y >= m.h - STATUS_H - m.detail_h() { return false }
     let over_heads = x >= m.w - HEADS_W
     m.stale = true

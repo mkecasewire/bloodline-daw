@@ -2,25 +2,25 @@
 namespace app;
 
 // Modifier bits of the host.
-priv const CTRL: u32 = 1
+pub const CTRL: u32 = 1
 priv const SHIFT: u32 = 2
 priv const ALT: u32 = 4
 
 // Key codes of the host for keys without a character.
 priv const HOME: f64 = 63273.0
-priv const DELETE: f64 = 63272.0
+pub const DELETE: f64 = 63272.0
 priv const LEFT: f64 = 63234.0
 
-priv struct Rig { m: Model, s: ui.web.Surface<Msg>, t: u64 }
+pub struct Rig { pub m: Model, pub s: ui.web.Surface<Msg>, pub t: u64 }
 
-priv fn Rig.empty() -> Rig {
+pub fn Rig.empty() -> Rig {
     let r = Rig { m: Model.new(1440.0, 900.0), s: ui.web.Surface.open<Msg>(1440.0, 900.0, false), t: 0 }
     r.send(0, 0, 0.0, 0.0)
     r
 }
 
 // Clips of 4 beats: one at beat 0 and one at 8 on the first track, one at 4 on the second. A beat is 24 pixels.
-priv fn Rig.new() -> Rig {
+pub fn Rig.new() -> Rig {
     let r = Rig.empty()
     let id = sample(mut r.m, "loop", 2.0)
     let a = r.m.song.add_track("A") ?? 0
@@ -40,38 +40,38 @@ priv fn sample(mut m: Model, name: str, seconds: f64) -> u32 {
     id
 }
 
-priv fn Rig.send(mut r: Rig, kind: u32, mods: u32, a: f64, b: f64) {
+pub fn Rig.send(mut r: Rig, kind: u32, mods: u32, a: f64, b: f64) {
     r.t += 16000000
     let k = if kind == 7 { 1.0 } else { 16.0 }
     r.m.tick(r.t)
     let _ = r.s.step_with(mut r.m, r.t, kind, mods, (a * k).to_i32(), (b * k).to_i32(), draw, on)
 }
 
-priv fn Rig.redraw(mut r: Rig) {
+pub fn Rig.redraw(mut r: Rig) {
     r.s.win.invalidate()
     r.send(0, 0, 0.0, 0.0)
 }
 
-priv fn Rig.press(mut r: Rig, mods: u32, x: f64, y: f64) {
+pub fn Rig.press(mut r: Rig, mods: u32, x: f64, y: f64) {
     r.send(3, mods, x, y)
     r.send(4, mods, x, y)
 }
 
-priv fn Rig.move_to(mut r: Rig, mods: u32, x: f64, y: f64) { r.send(3, mods, x, y) }
+pub fn Rig.move_to(mut r: Rig, mods: u32, x: f64, y: f64) { r.send(3, mods, x, y) }
 
-priv fn Rig.lift(mut r: Rig, mods: u32, x: f64, y: f64) {
+pub fn Rig.lift(mut r: Rig, mods: u32, x: f64, y: f64) {
     r.send(5, mods, x, y)
     // Long enough for the next press not to be a double click.
     r.t += 1000000000
     r.redraw()
 }
 
-priv fn Rig.click(mut r: Rig, mods: u32, x: f64, y: f64) {
+pub fn Rig.click(mut r: Rig, mods: u32, x: f64, y: f64) {
     r.press(mods, x, y)
     r.lift(mods, x, y)
 }
 
-priv fn Rig.drag(mut r: Rig, mods: u32, from: (f64, f64), to: (f64, f64)) {
+pub fn Rig.drag(mut r: Rig, mods: u32, from: (f64, f64), to: (f64, f64)) {
     r.press(mods, from.0, from.1)
     // Through a point on the way, as a hand does.
     r.move_to(mods, (from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0)
@@ -80,7 +80,7 @@ priv fn Rig.drag(mut r: Rig, mods: u32, from: (f64, f64), to: (f64, f64)) {
 }
 
 // Every control with this name, or all, as left, top, width and height.
-priv fn Rig.controls(r: Rig, name: str) -> Vec<(f64, f64, f64, f64)> {
+pub fn Rig.controls(r: Rig, name: str) -> Vec<(f64, f64, f64, f64)> {
     let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
     let names = Vec.filled<u8>(20000, 0)
     let count = r.s.copy_controls(mut nodes).to_u64()
@@ -95,9 +95,9 @@ priv fn Rig.controls(r: Rig, name: str) -> Vec<(f64, f64, f64, f64)> {
     out
 }
 
-priv fn Rig.control(r: Rig, name: str) -> (f64, f64, f64, f64) { r.controls(name)[0] }
+pub fn Rig.control(r: Rig, name: str) -> (f64, f64, f64, f64) { r.controls(name)[0] }
 
-priv fn Rig.key(mut r: Rig, mods: u32, code: f64) {
+pub fn Rig.key(mut r: Rig, mods: u32, code: f64) {
     r.send(7, mods, code, 0.0)
     r.redraw()
 }
@@ -106,7 +106,7 @@ priv fn Rig.key(mut r: Rig, mods: u32, code: f64) {
 priv fn at(beat: f64) -> f64 { TIMELINE_X + beat * 24.0 }
 priv fn strip(row: f64) -> f64 { LANES_Y + row * ROW_H + 7.0 }
 priv fn wave(row: f64) -> f64 { LANES_Y + row * ROW_H + 45.0 }
-priv fn head(row: f64) -> f64 { LANES_Y + row * ROW_H + 18.0 }
+pub fn head(row: f64) -> f64 { LANES_Y + row * ROW_H + 18.0 }
 
 // Every clip as row:start+beats, in order of row and time.
 priv fn clips(r: Rig) -> str {
@@ -383,7 +383,7 @@ test "sliders drag, step and reset" {
     assert low > 0.0 && low < 0.2
     r.drag(0, (left + 60.0, y), (left - 500.0, y))
     assert r.m.song.project().tracks[0].gain == 0.0
-    r.drag(0, (left + 60.0, y), (left + 130.0 * UNITY, y))
+    r.drag(0, (left + 60.0, y), (left + 10.0 + 119.0 * UNITY, y))
     assert r.m.song.project().tracks[0].gain == 1.0
     r.drag(0, (left + 150.0, y), (left + 600.0, y))
     assert r.m.song.project().tracks[0].pan == 1.0
@@ -1180,7 +1180,7 @@ priv fn heights(r: Rig) -> str {
     out
 }
 
-priv fn Rig.click_on(mut r: Rig, mods: u32, name: str) {
+pub fn Rig.click_on(mut r: Rig, mods: u32, name: str) {
     let (x, y, w, h) = r.control(name)
     r.click(mods, x + w / 2.0, y + h / 2.0)
 }
@@ -1422,7 +1422,7 @@ test "device lists and storage that make no sense are refused" {
     assert size_text(2400000.0) == "2.4 MB" && size_text(1250000000.0) == "1.3 GB"
 }
 
-priv fn Rig.press_button(mut r: Rig, name: str) {
+pub fn Rig.press_button(mut r: Rig, name: str) {
     let (x, y, w, h) = r.control(name)
     r.click(0, x + w / 2.0, y + h / 2.0)
 }
