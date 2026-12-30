@@ -1,0 +1,135 @@
+namespace engine
+
+priv const MAKEUP: u64 = 5
+priv const SQUARE: f64 = 4.0
+
+// A quiet constant through a compressor that never acts, so that its makeup can be read from the output. At 120 bpm a
+// beat has 4000 frames. Makeup goes from 0 to 24 dB.
+priv fn made_up(base: f64, motions: [[f64; 4]]) -> Vec<f64> {
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 60000.0)]), [(2.0, 0.0, catalog.COMPRESSOR)])
+    let at = settings_at(1)
+    words[at + catalog.COMP_THRESHOLD] = 0.0
+    words[at + MAKEUP] = base
+    add_motions(words, motions)
+}
+
+// Puts motions behind the settings of the only device.
+priv fn add_motions(words: [f64], motions: [[f64; 4]]) -> Vec<f64> {
+    let after = settings_at(1) + words[10].to_u64()
+    let out = words[0..after].to_vec()
+    for row in motions { for x in row { out.push(x) } }
+    out[10] += 4.0 * motions.len().to_f64()
+    out[30] = out[10]
+    for x in words[after..] { out.push(x) }
+    out
+}
+
+priv fn quiet(words: [f64]) -> Engine {
+    let e = open()
+    add_constant(mut e, 1, 60000, 0.01)
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    e
+}
+
+// The makeup heard at the end of the next frames, to a tenth of a decibel.
+priv fn makeup_after(mut e: Engine, frames: u64) -> f64 {
+    let (l, _) = render(mut e, frames, 128)
+    std.f64.round(200.0 * std.f64.log10(l[frames - 1].to_f64() / 0.01)) / 10.0
+}
+
+test "a setting swings around its value in time with the song and stops at the end of its slider" {
+    let e = quiet(made_up(12.0, [[5.0, SQUARE, 1.0, 0.25]]))
+    // The first and the second half of a beat, twice.
+    let _ = render(mut e, 1900, 128)
+    for want in [6.0f64, 18.0, 6.0, 18.0] { assert makeup_after(mut e, 2000) == want }
+    let high = quiet(made_up(20.0, [[5.0, SQUARE, 1.0, 0.5]]))
+    let _ = render(mut high, 1900, 128)
+    for want in [8.0f64, 24.0] { assert makeup_after(mut high, 2000) == want }
+}
+
+test "motions sound the same at every block size" {
+    let words = made_up(12.0, [[1.0, 0.0, 2.0, 0.3], [5.0, 0.0, 0.25, 0.5]])
+    let (want, _) = { let e = quiet(words); render(mut e, 9000, 128) }
+    for block in [7u64, 64, 4096] {
+        let e = quiet(words)
+        let (l, _) = render(mut e, 9000, block)
+        assert l == want
+    }
+}
+
+test "after a seek and after the loop goes round, a motion is where the song is" {
+    let words = made_up(12.0, [[5.0, SQUARE, 1.0, 0.25]])
+    let e = quiet(words)
+    assert makeup_after(mut e, 1000) == 18.0
+    assert e.seek(6500.0 / RATE) && makeup_after(mut e, 1000) == 6.0
+    // One and a half halves of a beat: the wrap cuts the low half short.
+    words[4] = 1.0
+    words[6] = 3000.0 / RATE
+    let looped = quiet(words)
+    let _ = render(mut looped, 1300, 128)
+    for want in [6.0f64, 18.0, 6.0, 18.0] { assert makeup_after(mut looped, 1500) == want }
+}
+
+test "a turned knob moves the middle, a lane takes it over and without the motion the value rests" {
+    let words = made_up(12.0, [[5.0, SQUARE, 1.0, 0.25]])
+    let e = quiet(words)
+    assert makeup_after(mut e, 1000) == 18.0
+    // Only settings, as while a knob is dragged.
+    let turned = words[0..settings_at(1) + words[10].to_u64()].to_vec()
+    turned[14] = 0.0
+    turned[15] = 0.0
+    turned[settings_at(1) + MAKEUP] = 6.0
+    turned[settings_at(1) + words[10].to_u64() - 1] = 0.125
+    assert e.set_plan(turned) == PLAN_OK
+    assert makeup_after(mut e, 900) == 9.0 && makeup_after(mut e, 2000) == 3.0
+    // One motion fewer needs no whole plan either.
+    let fewer = turned[0..turned.len() - 4].to_vec()
+    fewer[10] -= 4.0
+    fewer[30] -= 4.0
+    assert e.set_plan(fewer) == PLAN_OK && makeup_after(mut e, 500) == 6.0 && makeup_after(mut e, 2000) == 6.0
+    let led = words.clone()
+    led[13] = 2.0
+    led[17] = 1.0
+    led[18] = 1.0
+    led.append_copy([1.0, 0.0, 5.0, 1.0, 0.0, 6.0])
+    assert e.set_plan(led) == PLAN_OK && e.seek(0.0)
+    assert makeup_after(mut e, 1800) == 12.0 && makeup_after(mut e, 2000) == 0.0
+    let rest = made_up(12.0, [])
+    rest[13] = 3.0
+    assert e.set_plan(rest) == PLAN_OK
+    assert makeup_after(mut e, 1000) == 12.0 && makeup_after(mut e, 2000) == 12.0
+}
+
+test "the setting of an instrument moves on under a key held in a stopped song" {
+    let words = organ([])
+    let level = catalog.param_count(catalog.ORGAN).to_f64() - 1.0
+    let still = open()
+    assert still.set_plan(words) == PLAN_OK
+    let e = open()
+    assert e.set_plan(add_motions(words, [[level, SQUARE, 2.0, 1.0]])) == PLAN_OK
+    press(mut still, 60)
+    press(mut e, 60)
+    let (a, _) = render(mut still, 8000, 128)
+    let (b, _) = render(mut e, 8000, 128)
+    assert loudest(b[2000..4000]) >= loudest(a[2000..4000]) && loudest(b[6000..]) < 0.5 * loudest(a[6000..])
+    assert e.position() == 0.0
+}
+
+test "motions that make no sense refuse the plan" {
+    let nan = std.f64.NAN
+    for bad in [[7.5f64, 0.0, 1.0, 0.5], [99.0, 0.0, 1.0, 0.5], [5.0, 5.0, 1.0, 0.5], [5.0, 0.0, 0.1, 0.5], [5.0, 0.0, nan, 0.5], [5.0, 0.0, 1.0, 1.5], [nan, 0.0, 1.0, 0.5], [-1.0, 0.0, 1.0, 0.5]] {
+        let e = open()
+        assert e.set_plan(made_up(12.0, [bad])) == PLAN_DEVICE
+    }
+    let row = [5.0f64, 0.0, 1.0, 0.5]
+    let e = open()
+    assert e.set_plan(made_up(12.0, [row, row])) == PLAN_DEVICE
+    // A choice stays a whole number: any other would be refused by the effect.
+    let words = add_motions(with_devices(plan([1.0], []), [(2.0, 0.0, catalog.SATURATOR)]), [[0.0, 0.0, 1.0, 1.0]])
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    for _ in 0..60u64 {
+        let _ = render(mut e, 64, 64)
+        let x = e.units[0].values[0]
+        assert x == std.f64.floor(x) && x >= 0.0 && x <= 3.0
+    }
+}

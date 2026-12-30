@@ -6,12 +6,13 @@ in two read-only channels. For a mono voice pass the same view twice.
 
 ```blood
 let .Some(d) = move vocoder.Device.new(48000.0) else { return }
-for i in 0..11u64 { assert d.set(i.to_u32(), vocoder.PRESETS[3][i]) }
+for i in 0..11u64 { assert d.set(i.to_u32(), catalog.VOCODER_SOUNDS[3].values[i]) }
 d.process(mut left, mut right, voice_l, voice_r)
 ```
 
 The routing layer must provide the second stereo pair at the same sample
-rate and in time with the carrier. No kind number is assigned. With no
+rate and in time with the carrier. In the app this is effect 21, and the voice is
+the track that it follows. With no
 carrier, supply writable silence and select the built-in source. In that
 case use 100% wet for full level. To monitor the unprocessed carrier, set
 mix to zero and output to 0 dB.
@@ -26,8 +27,8 @@ retains settings and finishes glides. The device reserves all storage in
 
 ## Controls
 
-Use `set(index, value)` or apply one of the six rows in `PRESETS`, labelled
-by `NAMES`. Invalid settings return false without changing the sound.
+`catalog` holds the controls and the six sounds in `VOCODER_SOUNDS`. Use
+`set(index, value)` or apply one of those rows. Invalid settings return false without changing the sound.
 
 | Index | Control | Use |
 |---|---|---|
@@ -35,7 +36,7 @@ by `NAMES`. Invalid settings return false without changing the sound.
 | 1, 2 | Attack, release | Milliseconds for the envelope to cover 63% of a step. |
 | 3 | Shift | −12 to +12 semitones. Positive moves the voice shape higher. |
 | 4 | Sibilance | Amount of centred noise available to the high bands, in percent. |
-| 5 | Built-in carrier | 0 for external stereo, 1 for three band-limited saws. |
+| 5 | Built-in synth | 0 for external stereo, 1 for three band-limited saws. |
 | 6 | Root | MIDI pitch 24–72, A4 = 69. |
 | 7 | Chord | 0 major, 1 minor, 2 suspended fourth, 3 fifth and octave. |
 | 8 | Hold | 1 freezes the current envelopes and sibilance detector, 0 follows again. |

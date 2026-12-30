@@ -335,3 +335,164 @@ test "a stand-in for the main track gives way while a cell plays, which it does 
     let (l, _) = render(mut e, 500, 128)
     assert near(l[499], -0.25)
 }
+
+/// Puts cells of notes before those of a plan. `[track index, row, id, beats, once]` and the notes, as
+/// `[start, end, pitch]` in beats.
+priv fn with_note_cells(words: Vec<f64>, cells: [([f64; 5], Vec<[f64; 3]>)]) -> Vec<f64> {
+    let at = words.len() - words[19].to_u64() * CELL_WORDS
+    let out = words.slice(0, at)
+    for (_, xs) in cells { for n in xs { out.append_copy([n[0], n[1], n[2], 0.8]) } }
+    for x in words[at..] { out.push(x) }
+    for (c, xs) in cells { out.append_copy([c[0], c[1], c[2], 0.0, xs.len().to_f64(), c[3], 1.0, 0.0, 0.0, c[4]]) }
+    out[19] += cells.len().to_f64()
+    out
+}
+
+/// Track 1 has an organ and plays pitch 60 all the time in the song. Cell 20 holds pitch 72 for its two beats, cell 21
+/// plays 64 for half a beat of three, and cell 22 is 76 for a beat, once.
+priv fn noted() -> Vec<f64> {
+    let words = with_note_cells(with_notes(plan([1.0], []), [note(0, 90000, 60)]), [
+        ([0.0, 10.0, 20.0, 2.0, 0.0], [[0.0, 2.0, 72.0]]), ([0.0, 11.0, 21.0, 3.0, 0.0], [[0.0, 0.5, 64.0]])
+        ([0.0, 12.0, 22.0, 1.0, 1.0], [[0.0, 1.0, 76.0]])
+    ])
+    let full = with_devices(words, [(9.0, 0.0, catalog.SYNTH)])
+    set_organ(mut full, settings_at(1))
+    full
+}
+
+/// The keys the instrument of track 1 holds, by the ends it knows.
+priv fn held(e: Engine) -> Vec<u64> { [k for k in 0..128u64 if e.players[0].ends[k] > 0] }
+
+test "cells of notes take turns on the bar and leave no note hanging" {
+    let e = open()
+    assert e.set_plan(noted()) == PLAN_OK && e.play(0.0)
+    let _ = render(mut e, 100, 128)
+    assert held(e) == [60]
+    // On the bar, and not a frame before it.
+    assert send(mut e, 1, GO, 20, 2) == [15900.0, 4.0]
+    let _ = render(mut e, 15900, 128)
+    assert held(e) == [60] && state(e, 0)[3] == 20.0
+    let _ = render(mut e, 1, 128)
+    assert held(e) == [72] && state(e, 0) == [20.0, 1.0 / 8000.0, 0.0, 0.0, 0.0]
+    // It goes round after two beats and sounds again at once.
+    let _ = render(mut e, 7999, 128)
+    assert sounds_for(mut e, 1000) && held(e) == [72]
+    // Again from the beginning, another cell, a stop and the song, all in the middle of a note.
+    let _ = send(mut e, 2, GO, 20, 0)
+    let _ = render(mut e, 500, 128)
+    assert held(e) == [72] && state(e, 0)[1] == 500.0 / 8000.0
+    let _ = send(mut e, 3, GO, 21, 0)
+    let _ = render(mut e, 500, 128)
+    assert held(e) == [64]
+    let _ = render(mut e, 1600, 128)
+    assert held(e).is_empty() && !sounds_after(mut e, 5000)
+    let _ = render(mut e, 5000, 128)
+    assert held(e) == [64]
+    let _ = send(mut e, 4, STOP, 1, 0)
+    assert !sounds_after(mut e, 13000) && held(e).is_empty()
+    let _ = send(mut e, 5, GO, 22, 0)
+    assert sounds_for(mut e, 1000) && held(e) == [76]
+    let _ = render(mut e, 3000, 128)
+    assert !sounds_after(mut e, 8000) && state(e, 0)[0] == -1.0
+    let _ = send(mut e, 6, GO, 20, 0)
+    let _ = render(mut e, 100, 128)
+    let _ = send(mut e, 7, BACK, 1, 0)
+    let _ = render(mut e, 100, 128)
+    assert held(e) == [60]
+    // A stop and a seek end a cell's notes too.
+    let _ = send(mut e, 8, GO, 20, 0)
+    let _ = render(mut e, 100, 128)
+    assert e.seek(7.0)
+    let _ = render(mut e, 100, 128)
+    assert held(e) == [60]
+    let _ = send(mut e, 9, GO, 20, 0)
+    let _ = render(mut e, 100, 128)
+    e.stop()
+    let _ = render(mut e, 1000, 128)
+    assert held(e).is_empty() && !e.is_ringing()
+}
+
+test "a cell of notes sounds as the same notes repeated in the song, for every block size" {
+    // Two beats, with a note up to the end and one that begins there again.
+    let bar = [[0.0f64, 0.25, 60.0], [0.5, 2.0, 67.0], [1.75, 2.0, 60.0]]
+    let first: Option<Vec<f32>> = .None
+    for (cell, block) in [(false, 128u64), (true, 4096), (true, 128), (true, 64), (true, 7)] {
+        let placed: Vec<Placed> = []
+        for k in 0..6u64 { for n in bar { placed.push(note(k * 8000 + (n[0] * 4000.0).to_u64(), k * 8000 + (n[1] * 4000.0).to_u64(), n[2].to_u32())) } }
+        let words = if cell { with_note_cells(plan([1.0], []), [([0.0, 10.0, 20.0, 2.0, 0.0], bar.to_vec())]) } else { with_notes(plan([1.0], []), placed) }
+        words = with_devices(words, [(9.0, 0.0, catalog.SYNTH)])
+        // The song goes round under the cell.
+        if cell { words[4] = 1.0; words[6] = 3000.0 / RATE }
+        let e = open()
+        assert e.set_plan(words) == PLAN_OK
+        if cell { let _ = send(mut e, 1, GO, 20, 2) } else { assert e.play(0.0) }
+        let (l, _) = render(mut e, 40000, block)
+        assert loudest(l) > 0.01
+        if first is .Some(want) { assert l == want } else { first = .Some(move l) }
+    }
+}
+
+test "an edit or another tempo leaves a cell of notes running, and another length starts it again" {
+    let e = open()
+    let words = noted()
+    assert e.set_plan(words) == PLAN_OK
+    let _ = send(mut e, 1, GO, 20, 0)
+    let _ = render(mut e, 2000, 128)
+    // Its held note becomes a beat shorter, and one is added under the playhead, which waits for the next cycle.
+    let at = words.len() - 3 * 10 - 3 * 4
+    let other = words.clone()
+    other[13] = 2.0
+    other[at + 1] = 1.0
+    assert e.set_plan(other) == PLAN_OK
+    let _ = render(mut e, 1000, 128)
+    assert held(e) == [72] && state(e, 0)[1] == 3000.0 / 8000.0
+    let _ = render(mut e, 1001, 128)
+    assert held(e).is_empty()
+    other[13] = 3.0
+    other[at + 1] = 2.0
+    assert e.set_plan(other) == PLAN_OK
+    let _ = render(mut e, 999, 128)
+    assert held(e).is_empty() && state(e, 0)[1] == 5000.0 / 8000.0
+    // Twice as fast: the last three quarters of a beat take 1,500 frames.
+    other[13] = 4.0
+    other[1] = 240.0
+    assert e.set_plan(other) == PLAN_OK
+    let _ = render(mut e, 1499, 128)
+    assert held(e).is_empty()
+    let _ = render(mut e, 2, 128)
+    assert held(e) == [72] && state(e, 0)[1] == 1.0 / 4000.0
+    other[13] = 5.0
+    other[words.len() - 30 + 5] = 4.0
+    assert e.set_plan(other) == PLAN_OK
+    let _ = render(mut e, 100, 128)
+    assert held(e) == [72] && state(e, 0)[1] == 100.0 / 8000.0
+}
+
+test "bad notes in cells are refused, the most are accepted, and they switch without allocating" {
+    let e = open()
+    let words = noted()
+    assert e.set_plan(words) == PLAN_OK
+    let cells = words.len() - 30
+    for (k, value, want) in [
+        (cells + 4, 0.0f64, PLAN_LENGTH), (cells + 4, 0.5, PLAN_CELL), (cells + 4, 1.0e9, PLAN_CELL), (cells + 4, std.f64.NAN, PLAN_CELL)
+        (cells + 5, 0.01, PLAN_CELL), (cells - 12, -1.0, PLAN_CELL), (cells - 11, std.f64.INFINITY, PLAN_CELL)
+        (cells - 10, 128.0, PLAN_CELL), (cells - 9, 2.0, PLAN_CELL)
+    ] {
+        let bad = words.clone()
+        bad[k] = value
+        assert e.set_plan(bad) == want
+    }
+    let many = [[i.to_f64() * 0.01, i.to_f64() * 0.01 + 0.005, 60.0f64] for i in 0..MAX_NOTES - 1]
+    let full = with_note_cells(plan([1.0], []), [([0.0, 10.0, 20.0, 2000.0, 0.0], many), ([0.0, 11.0, 21.0, 0.1, 0.0], [[0.0, 0.1, 62.0]])])
+    assert e.set_plan(with_devices(full, [(9.0, 0.0, catalog.SYNTH)])) == PLAN_OK
+    let left = [0.0f32; 128]
+    let right = [0.0f32; 128]
+    let out = [0.0f64; 2]
+    assert e.launch(1, GO, 20, 0, 0, 0.0, mut out) == LAUNCH_OK
+    let before = std.perf.heap_allocs()
+    for k in 0..200u32 {
+        assert e.launch(k + 2, GO, 20 + k % 2, 0, 0, 0.0, mut out) == LAUNCH_OK
+        for _ in 0..k % 5 { assert e.render(mut left, mut right) == 128 }
+    }
+    assert std.perf.heap_allocs() == before && held(e).len() == 1
+}

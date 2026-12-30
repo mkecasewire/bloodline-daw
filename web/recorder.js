@@ -472,7 +472,7 @@ export function createRecorder({ context, onLevel, onProblem, listen = (node) =>
     const length = `about ${seconds(frames / rate)}`
     onProblem(
       silent
-        ? `The input went completely silent for ${length} ${place}. If that was not you, the computer was too busy.`
+        ? `The input went completely silent for ${length}, ${place}. If that was not you, the computer was too busy.`
         : `The computer was too busy and lost ${length} of sound ${place}. What follows is in time.`,
       false,
     )

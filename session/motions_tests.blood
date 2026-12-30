@@ -1,0 +1,94 @@
+/// Tests for settings that move by themselves.
+namespace session
+
+priv fn swing_of(param: u32, depth: f64) -> Motion { Motion { param, shape: 1, beats: 4.0, depth } }
+
+test "a motion is set, changed, kept in range, removed and undone" {
+    let s = rack()
+    let before = s.project().to_owned()
+    assert s.set_motion(8, swing_of(5, 0.25)) && s.motion(8, 5) == .Some(swing_of(5, 0.25))
+    assert s.set_motion(8, swing_of(0, 0.5)) && s.set_motion(8, Motion { beats: 9999.0, ..swing_of(5, 7.0) })
+    assert s.motion(8, 5) == .Some(Motion { param: 5, shape: 1, beats: catalog.MAX_ROUND, depth: 1.0 })
+    assert s.device(8) is .Some(d) && [x.param for x in d.motions] == [0, 5]
+    assert s.clear_motion(8, 0) && !s.clear_motion(8, 0) && s.motion(8, 0).is_none()
+    // The sampler of the track moves too.
+    assert s.set_motion(6, swing_of(0, 0.1)) && s.undo()
+    let rev = s.revision()
+    for bad in [swing_of(6, 0.5), Motion { shape: 5, ..swing_of(5, 0.5) }, Motion { beats: std.f64.NAN, ..swing_of(5, 0.5) }, swing_of(5, std.f64.INFINITY)] {
+        assert !s.set_motion(8, bad)
+    }
+    assert !s.set_motion(99, swing_of(0, 0.5)) && s.revision() == rev
+    for _ in 0..4u64 { assert s.undo() }
+    assert s.project() == before
+}
+
+test "a copy of a track or an effect moves too, and a removed one leaves nothing" {
+    let s = rack()
+    assert s.set_motion(8, swing_of(5, 0.25))
+    let effect = s.copy_effect(8, 0, 0) ?? 0
+    assert s.motion(effect, 5) == .Some(swing_of(5, 0.25))
+    let track = s.duplicate_track(1) ?? 0
+    assert s.track(track) is .Some(t) && t.effects[1].motions.len() == 1 && t.effects[1].id != 8
+    assert s.remove_device(8) && s.motion(effect, 5).is_some()
+}
+
+test "the plan holds the motions of devices in use, and changing one sends no whole plan" {
+    let s = rack()
+    let still = read_words(s, 0.0)
+    assert s.set_motion(8, swing_of(5, 0.25))
+    let words = read_words(s, 0.0)
+    assert words.len() == still.len() + 4 && words[10] == still[10] + 4.0 && words[13] == still[13]
+    let count = 20 + 6 * words[8].to_u64()
+    // The sampler, the equaliser and then the delay, whose settings come last.
+    assert words[count + 2 * 6 + 4] == 10.0
+    let end = count + 6 * words[9].to_u64() + words[10].to_u64()
+    assert words[end - 4..end] == [5.0, 1.0, 4.0, 0.25]
+    assert s.set_motion(8, swing_of(5, 0.5)) && read_words(s, words[13])[14] == 0.0
+    assert s.set_device_on(8, false) && read_words(s, 0.0)[10] == still[10] - 6.0
+}
+
+test "motions survive saving, and damaged ones are refused" {
+    let s = rack()
+    assert s.set_motion(8, swing_of(0, 0.5)) && s.set_motion(8, swing_of(5, 0.25))
+    let good = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(good))?
+    assert copy.save() == good && copy.project() == s.project()
+    let row = "{\"param\":5,\"shape\":1,\"beats\":4.0,\"depth\":0.25}"
+    for (to, reason) in [
+        ("{\"param\":6,\"shape\":1,\"beats\":4.0,\"depth\":0.25}", "invalid motion of a setting"),
+        ("{\"param\":5,\"shape\":9,\"beats\":4.0,\"depth\":0.25}", "invalid motion of a setting"),
+        ("{\"param\":5,\"shape\":1,\"beats\":0.0,\"depth\":0.25}", "invalid motion of a setting"),
+        ("{\"param\":5,\"shape\":1,\"beats\":4.0,\"depth\":9.0}", "invalid motion of a setting"),
+        ("{\"param\":0,\"shape\":1,\"beats\":4.0,\"depth\":0.25}", "two motions move one setting"),
+    ] {
+        assert good.contains(row) && load_reason(mut copy, good.replace(row, to)) == reason && copy.save() == good
+    }
+    // Version 10 had none.
+    let still = rack()
+    copy.load(std.bytes.of_str(still.save().replace(",\"motions\":[]", "").replace("\"version\":15", "\"version\":10")))?
+    assert copy.project() == still.project()
+}
+
+test "a frozen track keeps its motions as they were, and a project has room for 512" {
+    let s = short_song()
+    s.add_clip(1, 1, 0.0)
+    let id = effect_on(mut s, 1)
+    assert s.set_motion(id, swing_of(2, 0.5))
+    let sound = tone(mut s, 6.0)
+    assert s.freeze([(1, sound)])
+    assert !s.set_motion(id, swing_of(2, 0.25)) && s.take_refusal() && !s.clear_motion(id, 2) && s.motion(id, 2) == .Some(swing_of(2, 0.5))
+
+    let full = Session.new()
+    let made: u64 = 0
+    let device: u32 = 0
+    while made < MAX_MOTIONS {
+        let param = (made % 20).to_u32()
+        if made % 320 == 0 { assert full.add_track("T").is_some() }
+        let track = full.project().tracks[(made / 320)].id
+        if param == 0 { device = full.add_effect(track, catalog.EQUALISER, 99) ?? 0 }
+        assert full.set_motion(device, swing_of(param, 0.1))
+        made += 1
+    }
+    assert !full.set_motion(device, swing_of(19, 0.1))
+}

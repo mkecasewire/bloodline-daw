@@ -67,6 +67,9 @@ These work after you click in the note grid. See [Writing notes](notes.md).
 | Shift+Z | Return to the zoom and position you had before pressing Z. |
 | `+` or `-` | Zoom in or out around the start marker, or around the playhead during playback. |
 | Page Up or Page Down | Move one screen earlier or later in the song. |
+| Shift+M | Name the part of the song that begins at the start marker. |
+| Shift+Page Up or Shift+Page Down | Go to the previous or next part. During playback, jump there. |
+| Double-click the numbered ruler | Loop the part of the song there. |
 | Wheel over the tracks | Scroll up or down through the tracks. |
 | Alt+wheel over the track headers | Make all tracks taller or shorter. |
 | Shift+wheel over the timeline | Scroll sideways. |
