@@ -68,7 +68,7 @@ pub fn preferences_h(m: Model) -> f64 { std.f64.max(H, 130.0 + ITEM_H * (m.prefs
 pub fn preferences_w() -> f64 { W }
 
 // One control at a place of its own.
-priv fn placed(mut v: ui.View<Msg>, key: str, x: f64, y: f64, body: |mut ui.View<Msg>| -> ()) {
+pub fn placed(mut v: ui.View<Msg>, key: str, x: f64, y: f64, body: |mut ui.View<Msg>| -> ()) {
     let pad = ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
     v.col(key, ui.Box { w: .Fill, h: .Fill, pad }, body)
 }
