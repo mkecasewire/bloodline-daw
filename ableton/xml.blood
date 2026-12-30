@@ -3,6 +3,8 @@ namespace ableton
 
 priv const MAX_NODES: u64 = 8000000
 priv const MAX_DEPTH: u64 = 512
+// The longest path Windows allows, in bytes.
+priv const MAX_WIDE: u64 = 65534
 
 /// Why a set could not be read, in words for the user.
 @derive(Eq, Show)
@@ -164,6 +166,49 @@ pub fn Doc.attr(d: Doc, n: u32, name: str) -> str {
         at += 1
     }
     ""
+}
+
+// The words inside an element that holds them as hexadecimal UTF-16, up to the first zero. Empty for anything else.
+pub fn Doc.wide_text(d: Doc, n: u32) -> str {
+    let end = d.nodes[n.to_u64()].end.to_u64()
+    if n == 0 || d.data[end - 1] == '/' { return "" }
+    from_utf16(unhex(d.data, end + 1))
+}
+
+// The bytes written as hexadecimal digits from `at` to the next element. None if there is anything else but white space.
+priv fn unhex(data: [u8], at: u64) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    let high: Option<u8> = .None
+    let i = at
+    while i < data.len() && data[i] != '<' && bytes.len() < MAX_WIDE {
+        if !is_space(data[i]) {
+            let .Some(low) = std.enc.hex_nibble(data[i]) else { return [] }
+            if high is .Some(h) {
+                bytes.push(h * 16 + low)
+                high = .None
+            } else { high = .Some(low) }
+        }
+        i += 1
+    }
+    bytes
+}
+
+priv fn from_utf16(bytes: [u8]) -> str {
+    let text = ""
+    let high: u32 = 0
+    for k in 0..bytes.len() / 2 {
+        let unit = bytes[2 * k].to_u32() + bytes[2 * k + 1].to_u32() * 256
+        if unit == 0 { break }
+        if unit >= 0xD800 && unit < 0xDC00 && high == 0 {
+            high = unit
+            continue
+        }
+        let low = unit >= 0xDC00 && unit < 0xE000
+        if unit < 32 || low != (high != 0) { return "" }
+        text.push(std.text.from_scalar(if low { 0x10000 + (high - 0xD800) * 1024 + (unit - 0xDC00) } else { unit }))
+        high = 0
+    }
+    text
 }
 
 priv fn unescape(text: str) -> str {
