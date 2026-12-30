@@ -14,7 +14,7 @@ pub fn Ripple.map_beat(edit: Ripple, beat: f64, from: f64, to: f64) -> f64 {
     }
 }
 
-/// Edits [from, to) on every track, with all automation, in one undo step. Frozen tracks it changes are unfrozen. Refuses a take, an invalid range or a project over its limits.
+/// Edits [from, to) on every track, with all automation and markers, in one undo step. Frozen tracks it changes are unfrozen. Refuses a take, an invalid range or a project over its limits.
 pub fn Session.ripple(mut s: Session, edit: Ripple, from: f64, to: f64) -> bool {
     if s.take.is_some() || !is_range(from, to) { return false }
     let start = edit.map_beat(s.p.loop_start, from, to)
@@ -31,7 +31,7 @@ pub fn Session.ripple(mut s: Session, edit: Ripple, from: f64, to: f64) -> bool 
         s.p.loop_end = s.p.loop_start + MIN_LOOP
     }
 
-    if !ripple_lanes(mut s.p, before, edit, from, to) {
+    if !ripple_lanes(mut s.p, before, edit, from, to) || !ripple_markers(mut s.p, before, edit, from, to) {
         s.p = move before
         return false
     }
