@@ -520,11 +520,12 @@ test "a plugin listens to another track, which is worked out alone, at full leve
     assert before[8] == 1.0 && before[21] == 1.0 && plan_kinds(before).is_empty()
     assert plan_clips(before) == [(0.0, c.sample.to_f64()) for c in s.project().clips if c.track == 1]
     // After its effects, the last plugin there stands for all that comes before.
+    assert s.set_render(b, FIRST_RENDER + 6, 9.0)
     assert s.set_device_key(ducked, 1, false)
     let after = key_input_of(s, ducked)
-    assert plan_kinds(after) == [catalog.REVERB.to_f64()] && plan_clips(after) == [(0.0, FIRST_RENDER.to_f64())]
+    assert plan_kinds(after) == [catalog.REVERB.to_f64()] && plan_clips(after) == [(0.0, FIRST_RENDER.to_f64() + 6.0)]
     let rows = rows_of(s)
-    assert [r.device for r in rows] == [a, b, ducked] && [r.key for r in rows] == [0, 0, 1] && [r.key_after for r in rows] == [0, 0, b]
+    assert [r.device for r in rows] == [a, b, ducked] && [r.key for r in rows] == [0, 0, 1]
     // The other track comes first.
     assert rows[2].level > rows[0].level && rows[0].level == rows[1].level && !rows[2].bus
     // The sound that goes through the plugin itself does not change.
