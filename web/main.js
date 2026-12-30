@@ -20,6 +20,7 @@ import { available, encode } from './encode.js'
 import { connectFolders } from './folders.js'
 import { createFreezer } from './freeze.js'
 import { createGuide, listNews, newsLine } from './help.js'
+import { createHarmonies } from './harmonies.js'
 import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
 import { createSlicing } from './slice-worker.js'
@@ -137,6 +138,8 @@ const EFFECT = {
   copyImport: 228,
   findHits: 133,
   stopHits: 134,
+  makeVoices: 241,
+  stopVoices: 242,
   hearIdea: 55,
   stopIdea: 56,
   addIdea: 57,
@@ -463,6 +466,10 @@ const audio = createAudio({
   },
   onEngineError: error => problems.notice('engine', error),
   onRenew: renewed,
+})
+const harmonies = createHarmonies({
+  ui: () => ui, store, importSample, engine: loadEngine, readPlan: finishedPlan, report: show,
+  load: (id) => audio.load(id), rate: () => audio.sampleRate(),
 })
 let stretchModule
 const stretches = createStretches({
@@ -1289,6 +1296,8 @@ function perform(effect, argument) {
     case EFFECT.clipPitch: return findPitch(argument)
     case EFFECT.findHits: return slicing.start(argument)
     case EFFECT.stopHits: return slicing.stop()
+    case EFFECT.makeVoices: return harmonies.start()
+    case EFFECT.stopVoices: return harmonies.stop()
     case EFFECT.hearIdea: return ideas.hear()
     case EFFECT.stopIdea: return ideas.stop()
     case EFFECT.hearBuiltin: return builtin.hear()

@@ -38,7 +38,7 @@ priv const EXPORT_PICTURE: u32 = 226
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if msg is .Shortcut { at } { return if m.shortcut(at) is .Some(found) { on(mut m, move found, move cmds) } else { cmds } }
     if m.menu is .Versions && m.versions.busy { return cmds }
-    if m.end_trial(msg) || m.end_groove(msg) { return cmds }
+    if m.end_trial(msg) || m.end_voices(msg) || m.end_groove(msg) { return cmds }
     let detail = m.detail_h()
     let outdated = m.song.outdated()
     let _ = m.song.take_refusal()
@@ -205,6 +205,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     check_hearing(mut m)
     place_clip_sound(mut m)
     check_beat(mut m)
+    m.check_harmony()
     m.check_groove()
     m.follow_song_key()
     check_slices(mut m)
@@ -398,6 +399,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ClipSound { msg: asked } => m.on_clip_sound(asked)
         .Slices { msg: asked } => m.on_slices(asked)
         .Beat { msg: asked } => m.on_beat(asked)
+        .Harmony { msg: asked } => m.on_harmony(asked)
         .Instrument { msg: choice } => instrument_command(mut m, choice)
         .ShowEffects { track } => m.show_effects(track)
         .NewNotes { track } => m.new_notes(track)
