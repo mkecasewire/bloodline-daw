@@ -26,12 +26,19 @@ const EFFECT = {
   allowOutputs: 41,
   useOutput: 42,
   keepStorage: 43,
+  chooseMidi: 138,
+  saveMidi: 139,
 }
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
 const DEMO_BPM = 112
 const SAVE_DELAY_MS = 500
 const LINE_PIXELS = 24
+// The limit of `midi.read`.
+const MAX_MIDI_BYTES = 32_000_000
+const isMidi = (file) => /\.midi?$/i.test(file.name)
+// What `saveMidi` is asked for: everything, one track or the selected clips.
+const MIDI_NAMES = ['Bloodline song.mid', 'Bloodline track.mid', 'Bloodline clips.mid']
 
 const surface = document.getElementById('surface')
 const overlay = document.getElementById('drop')
@@ -39,6 +46,7 @@ const notice = document.getElementById('error')
 const picker = document.getElementById('files')
 const setPicker = document.getElementById('live-set')
 const folderPicker = document.getElementById('audio-folder')
+const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
 
 let ui = null
 let revision = 0n
@@ -172,6 +180,10 @@ function perform(effect, argument) {
       return chooseAudioFolder()
     case EFFECT.buildLiveSet:
       return enqueue(buildLiveSet)
+    case EFFECT.chooseMidi:
+      return midiPicker.click()
+    case EFFECT.saveMidi:
+      return saveMidi(MIDI_NAMES[argument])
     case EFFECT.newProject:
       audio.dropSamples()
       return store.clear()
@@ -275,6 +287,10 @@ async function importFiles(files, x, y) {
     const progress = `Importing ${file.name}…`
     status(progress)
     try {
+      if (isMidi(file)) {
+        await importMidi(file, x, y)
+        continue
+      }
       const sample = await audio.decode(file).catch(() => {
         throw Error('the browser cannot read this kind of file')
       })
@@ -294,6 +310,31 @@ async function importFiles(files, x, y) {
       show(`${file.name} was not imported: ${error.message}.`)
     }
   }
+}
+
+/** Hands a MIDI file to the app, which says in the status bar what came of it. */
+async function importMidi(file, x, y) {
+  if (file.size > MAX_MIDI_BYTES) throw Error('it is too large')
+  const { exports, handle } = ui
+  const name = new TextEncoder().encode(file.name.replace(/\.[^.]+$/, '') || file.name)
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  status('')
+  lend(exports, [name, bytes], (...slices) => exports.app_midi_import(handle, ...slices, x, y))
+  ui.wake()
+}
+
+function saveMidi(name) {
+  const { exports, handle } = ui
+  const bytes = pull(exports, Uint8Array, (ptr, length) => exports.app_midi_file(handle, ptr, length))
+  download(new Blob([bytes], { type: 'audio/midi' }), name)
+}
+
+function download(blob, name) {
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(blob)
+  link.download = name
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
 }
 
 async function loadDemo() {
@@ -457,11 +498,7 @@ async function exportWav(plan) {
   status(progress)
   try {
     const { wav, peak, missing } = await audio.bounce(plan)
-    const link = document.createElement('a')
-    link.href = URL.createObjectURL(wav)
-    link.download = 'Bloodline mix.wav'
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
+    download(wav, 'Bloodline mix.wav')
     if (peak > 1) {
       const over = (20 * Math.log10(peak)).toFixed(1)
       show(`The mix was ${over} dB too loud, so the exported file was turned down by that much to avoid distortion.`)
@@ -472,11 +509,13 @@ async function exportWav(plan) {
   }
 }
 
-picker.addEventListener('change', () => {
-  const files = [...picker.files]
-  picker.value = ''
-  enqueue(() => importFiles(files, -1, -1))
-})
+for (const input of [picker, midiPicker]) {
+  input.addEventListener('change', () => {
+    const files = [...input.files]
+    input.value = ''
+    enqueue(() => importFiles(files, -1, -1))
+  })
+}
 
 setPicker.addEventListener('change', () => {
   const [file] = setPicker.files

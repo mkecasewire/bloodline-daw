@@ -167,6 +167,8 @@ pub enum Msg {
     NewProject
     Demo
     OpenLiveSet
+    ImportMidi
+    ExportMidi { scope: MidiScope }
     FindAudio
     BuildLiveSet
     /// Opens the preferences at a page.
@@ -241,6 +243,8 @@ pub struct Model {
     pub notice: str
     /// The Live set being imported, or imported last.
     pub live: Option<LiveImport>
+    /// The MIDI file made last, for the host to save.
+    pub midi_file: Vec<u8> = []
     pub dropped: Option<Dropped>
     /// Something outside a UI message changed the picture.
     pub stale: bool

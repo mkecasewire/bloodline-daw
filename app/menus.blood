@@ -7,11 +7,13 @@ priv const ITEM_H: f64 = 24.0
 pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
     match m.menu {
         .None => ()
-        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 7.0 * ITEM_H) { mut v =>
+        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 9.0 * ITEM_H) { mut v =>
             item(mut v, "rename", "Rename", 170.0, false, Msg.Edit { what: .Name })
             item(mut v, "new", "New project", 170.0, false, Msg.NewProject)
             item(mut v, "import", "Import audio", 170.0, false, Msg.Import)
+            item(mut v, "import-midi", "Import MIDI", 170.0, false, Msg.ImportMidi)
             item(mut v, "export", "Export WAV", 170.0, false, Msg.Export)
+            item(mut v, "export-midi", "Export MIDI", 170.0, false, Msg.ExportMidi { scope: .Song })
             item(mut v, "demo", "Load the demo song", 170.0, false, Msg.Demo)
             item(mut v, "live", "Import from Ableton…", 170.0, false, Msg.OpenLiveSet)
             item(mut v, "preferences", "Preferences", 170.0, false, Msg.Preferences { page: .Audio })
@@ -122,6 +124,8 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     let count: f64 = if selected { 6.0 } else { 1.0 }
     if m.picked.len() == 1 || m.picked.len() == 2 { count += 1.0 }
     if m.clipboard.is_some() { count += 1.0 }
+    let noted = m.picked.view_of().any({ id => m.song.clip_notes(id).is_some() })
+    if noted { count += 1.0 }
     if !m.song.project().clips.is_empty() { count += 1.0 }
     let w: f64 = 180.0
     panel(mut v, m, x, y, w, count * ITEM_H) { mut v =>
@@ -137,6 +141,7 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
             if m.picked.len() == 1 { shortcut_item(mut v, "Rename", "F2", w, Msg.Rename) }
             if m.picked.len() == 2 { shortcut_item(mut v, "Join", "Ctrl+J", w, Msg.Join) }
             shortcut_item(mut v, "Loop selection", "Ctrl+L", w, Msg.LoopSelection)
+            if noted { item(mut v, "export-midi", "Export MIDI", w, false, Msg.ExportMidi { scope: .Clips }) }
         } else { shortcut_item(mut v, "Add track", "Alt+T", w, Msg.AddTrack) }
         if !m.song.project().clips.is_empty() { shortcut_item(mut v, "Select all clips", "Ctrl+A", w, Msg.SelectAll) }
     }
@@ -146,11 +151,13 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
     let .Some(t) = m.song.track(id) else { return }
     let row = m.song.project().tracks.find_index({ x => x.id == id }) ?? 0
     let w = 6.0 * 26.0 + 14.0
+    let noted = m.song.project().clips.view_of().any({ c => c.track == id && m.song.clip_notes(c.id).is_some() })
     let under = if m.is_folded(id) { FOLD_H - 1.0 } else { 32.0 }
-    panel(mut v, m, m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under, w, 3.0 * ITEM_H + 66.0) { mut v =>
+    panel(mut v, m, m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under, w, if noted { 4.0 } else { 3.0 } * ITEM_H + 66.0) { mut v =>
         shortcut_item(mut v, "Rename", "F2", w, Msg.Edit { what: .Track { id } })
         shortcut_item(mut v, "Duplicate", "Ctrl+D", w, Msg.DuplicateTrack { id })
         shortcut_item(mut v, "Delete", "Delete", w, Msg.DeleteTrack { id })
+        if noted { item(mut v, "export-midi", "Export MIDI", w, false, Msg.ExportMidi { scope: .Track { id } }) }
         for half in 0..2 { v.row_ix(half, ui.Box { h: px(if half == 0 { 34.0 } else { 26.0 }), gap: 2.0, pad: ui.Insets { left: 8.0, top: if half == 0 { 8.0 } else { 0.0 }, right: 0.0, bottom: 0.0 } }) { mut v =>
             for i in 0..6 {
                 let colour = (half * 6 + i).to_u32()

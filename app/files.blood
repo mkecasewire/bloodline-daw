@@ -74,7 +74,7 @@ pub fn Model.list_files(mut m: Model) {
     let clip = if m.picked.is_empty() { 0u32 } else { m.picked[m.picked.len() - 1] }
     if m.preview.clip != clip {
         m.preview.clip = clip
-        if m.song.clip(clip) is .Some(c) { m.select_file(c.sample, false) }
+        if m.song.clip(clip) is .Some(c) { m.select_file(if m.song.sample(c.sample).is_some() { c.sample } else { 0 }, false) }
     }
     let stamp = m.song.revision()
     if m.files_of == .Some(stamp) { return }
