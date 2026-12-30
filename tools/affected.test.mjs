@@ -70,6 +70,7 @@ const cases = [
   ['a package named unlike its folder', { 'flac/flac.blood': 'x' }, ['flac'], false],
   ['a package without tests', { 'lab/lab.blood': 'x' }, [], false],
   ['documents', { 'README.md': 'x', 'docs/plan.md': 'x', 'multiband/README.md': 'x' }, [], false],
+  ['the companion app, which has its own workflow', { 'companion/src/main.cpp': 'x' }, [], false],
   ['JavaScript the comparisons do not load', { 'web/main.js': 'x' }, [], false],
   ['JavaScript the comparisons load through an import', { 'web/wasm.js': 'x' }, [], true],
   ['a new package', {

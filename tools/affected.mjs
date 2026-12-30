@@ -11,7 +11,7 @@ const COMPARISONS = ['tools/bench.mjs', 'tools/sound_check.mjs']
 // These decide how everything is built or tested.
 const SHARED = ['.github/workflows/ci.yml', 'package.lock', 'tools/affected.mjs', 'tools/build.mjs']
 // Outside the packages, only these places are known to have no part in the package tests.
-const NO_TESTS = /^(\.github|docs|site|tools|web)\/|^[^/]+\.md$|^(LICENSE|\.gitignore|\.gitattributes)$/
+const NO_TESTS = /^(\.github|companion|docs|site|tools|web)\/|^[^/]+\.md$|^(LICENSE|\.gitignore|\.gitattributes)$/
 
 const git = (root, ...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' })
 const read = (root, file) => readFileSync(join(root, file), 'utf8')
