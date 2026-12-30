@@ -27,18 +27,23 @@ on either side directly from the input. Analysis windows stay on a fixed grid
 regardless of chunk boundaries. Scratch space is independent of take length.
 These are offline operations, with no net delay in the result.
 
-- **Noise.** Supply a noise-only interval or pass `.None` to learn from the
-  quietest block of roughly a quarter second. Windows holding digital silence
-  are left out. The analysis pass measures mean spectral power. The filter uses
+- **Noise.** Supply a noise-only interval, or pass `.None` to search for one.
+  The search accepts only an unbroken quarter second, with no digital silence
+  in it, whose level is steady to within 3 dB (measured with treble weighted up)
+  and which is not tonal. It learns from the quietest of those. If there is
+  none, the take comes back unchanged: ask for a selection. That happens with
+  clean gated loops, takes whose pauses are too short, and hum
+  clearly louder than the hiss (run `dehum` first). A steady noise that belongs to the music,
+  such as a long shaker or cymbal wash, can still be mistaken for hiss.
+  Windows holding digital silence inside a selection are left out.
+  The analysis pass measures mean spectral power. The filter uses
   Ephraim and Malah's 1984
   [decision-directed SNR estimate](https://webee.technion.ac.il/Sites/People/IsraelCohen/Publications/icassp04.pdf)
   with Wiener gain, a 0.16 gain floor and mild smoothing across bins. Where a
   group of bins jumps above its own recent level, the current frame counts for
   more, so onsets pass. Both channels share a gain computed from their combined power.
   Lookahead is one FFT window, the smallest power of two covering 20 ms, at
-  least 256 frames. A profile containing music can dull it. With `.None`, a take
-  whose quietest block is tonal and less than 10 dB below the whole take is
-  returned as it was: ask for a selection. Noise louder than the learned stretch
+  least 256 frames. A profile containing music can dull it. Noise louder than the learned stretch
   is reduced less: steady hiss falls by about 15 dB, but by about 12 dB when it
   is 3 dB louder and 6 dB when it is 6 dB louder. Noise bursts may remain
   audible. Quiet broadband bursts, such as consonants and hats, lose up to about
@@ -51,6 +56,7 @@ These are offline operations, with no net delay in the result.
   Each cut needs a peak above the two neighbouring guard frequencies, and stops
   where the audio holds less energy than the hum. Up to about a second next to a
   point where hum starts or stops may keep part of it.
+  Quiet audio up to about 60 ms before hum starts or after it stops can gain a little hum.
   Digital silence longer than a millisecond stays silent.
   Fits overlap by at least half a window, with at most one second of lookahead.
   Takes under half a second pass through. A missing fundamental, rapid drift,

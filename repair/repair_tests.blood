@@ -408,3 +408,86 @@ test "digital silence beside hum with overtones stays silent" {
         }
     }
 }
+
+test "a clean kick and hat loop with digital silence between hits is unchanged" {
+    // Hats of 60 ms every eighth of a second, flat or decaying, then a rest.
+    for decay in [0.0f64, 50.0] {
+        let s = blank(48000, 384000)
+        for bar in 0..4u64 {
+            for beat in 0..2u64 {
+                let at = bar * 96000 + beat * 24000
+                for i in 0..9600u64 {
+                    let t = i.to_f64() / 48000.0
+                    s.left[at + i] += (0.6 * std.f64.exp(-20.0 * t) * std.f64.sin(std.f64.TAU * 60.0 * t)).to_f32()
+                }
+            }
+            for k in 0..10u64 {
+                let hat = Vec.filled<f32>(2880, 0.0)
+                hiss(mut hat, bar * 16 + k + 3, 0.05)
+                for i in 0..2880u64 {
+                    s.left[bar * 96000 + k * 6000 + i] += hat[i] * std.f64.exp(-decay * i.to_f64() / 48000.0).to_f32()
+                }
+            }
+        }
+        std.test.assert_eq("decay ${decay}", s.denoise(.None, .{}).left == s.left, true)
+    }
+}
+
+test "white pink and brown noise are learned without a selection" {
+    for rate in [8000u64, 12800, 44100, 48000, 96000, 192000] {
+        for colour in 0..3u64 {
+            let s = blank(rate, rate)
+            hiss(mut s.left, 5 + colour, 0.02)
+            let state: Vec<f64> = [0.0, 0.0, 0.0]
+            for x in mut s.left {
+                let white = x.to_f64()
+                if colour == 1 {
+                    // Kellet's three-pole pink filter.
+                    state[0] = 0.99765 * state[0] + 0.0990460 * white
+                    state[1] = 0.96300 * state[1] + 0.2965164 * white
+                    state[2] = 0.57000 * state[2] + 1.0526913 * white
+                    x = (state[0] + state[1] + state[2] + 0.1848 * white).to_f32()
+                }
+                if colour == 2 {
+                    state[0] = 0.999 * state[0] + 0.1 * white
+                    x = state[0].to_f32()
+                }
+            }
+            // Steps between frames, as the level of brown noise is only that of its lowest few Hz.
+            let out = s.denoise(.None, .{})
+            let before = Vec.filled<f32>(rate - 1, 0.0)
+            let after = before.clone()
+            for i in 0..rate - 1 {
+                before[i] = s.left[i + 1] - s.left[i]
+                after[i] = out.left[i + 1] - out.left[i]
+            }
+            let fall = 20.0 * std.f64.log10(rms(before) / rms(after))
+            dbg(fall)
+            std.test.assert_eq("rate ${rate}, colour ${colour}: ${fall} dB", fall > 8.0, true)
+        }
+    }
+}
+
+test "a sustained chord over faint hiss is not learned as noise" {
+    for rate in [8000u64, 48000, 192000] {
+        let s = blank(rate, 2 * rate)
+        for hz in [110.0f64, 220.0, 277.0, 330.0] { tone(mut s.left, rate, hz, 0.1) }
+        hiss(mut s.left, 5, 0.003)
+        std.test.assert_eq("rate ${rate}", s.denoise(.None, .{}).left == s.left, true)
+    }
+}
+
+test "kicks over hiss keep their level without a selection" {
+    let kick = blank(48000, 192000)
+    for i in 0..kick.left.len() {
+        let t = (i % 24000).to_f64() / 48000.0
+        kick.left[i] = (0.6 * std.f64.exp(-20.0 * t) * std.f64.sin(std.f64.TAU * 60.0 * t)).to_f32()
+    }
+    let s = kick.clone()
+    hiss(mut s.left, 9, 0.01)
+    let out = s.denoise(.None, .{})
+    let change = level_db(kick.left, out.left)
+    std.test.assert_eq("kick ${change} dB", change.abs() < 0.1, true)
+    let fall = 20.0 * std.f64.log10(rms(s.left[14400..23000]) / rms(out.left[14400..23000]))
+    std.test.assert_eq("hiss ${fall} dB", fall > 10.0, true)
+}

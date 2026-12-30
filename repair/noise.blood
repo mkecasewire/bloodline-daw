@@ -36,72 +36,126 @@ priv fn muted(s: Sample, start: u64, end: u64, limit: u64) -> bool {
     false
 }
 
-/// A few strong tones rather than broadband noise: the geometric mean is far below the mean.
-priv fn tonal(bins: [f64]) -> bool {
-    let sum: f64 = 0.0
-    let logs: f64 = 0.0
-    for x in bins {
-        sum += x
-        logs += std.f64.ln(std.f64.max(x, 1.0e-30))
+priv fn sine(n: u64) -> Vec<f32> {
+    let window = Vec.filled<f32>(n, 0.0)
+    for i in 0..n {
+        window[i] = std.f64.sin(std.f64.PI * (i.to_f64() + 0.5) / n.to_f64()).to_f32()
     }
-    let count = bins.len().to_f64()
-    std.f64.exp(logs / count) < 0.01 * sum / count
+    window
 }
 
-/// Learn a mean power spectrum in one pass, leaving out windows with digital silence.
-/// In automatic mode keep the quietest quarter second. If that is tonal and less than
-/// 10 dB below the whole take it is music, and the profile stays empty.
-priv fn profile(s: Sample, selected: Option<Span>, window: [f32]) -> Vec<f64> {
+/// Add the power of every channel in one window's worth of frames.
+priv fn add_power(mut bins: Spectrum, mut sum: [f64], s: Sample, start: u64, end: u64, window: [f32], skip: u64) {
+    analyse(mut bins, s.left[start..end], window, skip)
+    for k in 0..sum.len() { sum[k] += power(bins, k) }
+    if s.right.is_empty() { return }
+    analyse(mut bins, s.right[start..end], window, skip)
+    for k in 0..sum.len() { sum[k] += power(bins, k) }
+}
+
+/// Whether narrow peaks hold most of the energy. Each band of 64 bins, about 300 Hz, compares
+/// its geometric mean with its mean, tilted so that rumble counts as smooth, and has a say
+/// in proportion to its energy. Measured: white, pink and brown noise 0.39 or more, chords 0.08 or less.
+priv fn tonal(s: Sample, start: u64, window: [f32]) -> bool {
     let n = window.len()
     let bins = spectrum(n)
-    let best = Vec.filled<f64>(n / 2 + 1, 0.0)
-    let sum = best.clone()
-    let energy = std.f64.INFINITY
-    let whole: f64 = 0.0
-    let heard: f64 = 0.0
-    let span = selected ?? Span { start: 0, end: s.left.len() }
+    let powers = Vec.filled<f64>(n / 2 + 1, 0.0)
+    add_power(mut bins, mut powers, s, start, start + n, window, 0)
+    let energy: f64 = 0.0
+    let smooth: f64 = 0.0
+    for band in 0..n / 128 {
+        let raw: f64 = 0.0
+        let sum: f64 = 0.0
+        let logs: f64 = 0.0
+        for k in band * 64 + 1..=band * 64 + 64 {
+            let x = std.f64.max(powers[k] * k.to_f64() * k.to_f64(), 1.0e-30)
+            raw += powers[k]
+            sum += x
+            logs += std.f64.ln(x)
+        }
+        energy += raw
+        smooth += raw * std.f64.exp(logs / 64.0) * 64.0 / sum
+    }
+    smooth < 0.25 * energy
+}
+
+/// Most that the energy of the windows in a stretch of noise may differ, as a ratio (3 dB).
+/// Measured with the tilt below: white, pink and brown noise at 8000 to 192000 Hz typically
+/// spread by 0.3 to 1.7 dB, and by 4 dB at the very most.
+priv const STEADY: f64 = 2.0
+
+/// The quietest quarter second that is unbroken by digital silence, steady and not tonal.
+priv fn quietest(s: Sample, window: [f32]) -> Option<Span> {
+    let n = window.len()
+    let size = (s.rate / 4 + n - 1) / n
+    let long = n
+    while long * 2 <= size * n { long *= 2 }
+    let fine = sine(long)
+    let bins = spectrum(n)
+    let powers = Vec.filled<f64>(n / 2 + 1, 0.0)
+    let best: Option<Span> = .None
+    let least = std.f64.INFINITY
+    // Of the last quarter second, by window: energy, and energy tilted up by 6 dB an octave.
+    // The few lowest bins of rumble swing too much to judge steadiness by.
+    let raw = Vec.filled<f64>(size, 0.0)
+    let level = raw.clone()
+    let count: u64 = 0
+    for w in 0..s.left.len() / n {
+        let end = (w + 1) * n
+        if muted(s, end - n, end, n / 8) {
+            count = 0
+            continue
+        }
+        for x in mut powers { x = 0.0 }
+        add_power(mut bins, mut powers, s, end - n, end, window, 0)
+        raw[w % size] = 0.0
+        level[w % size] = 0.0
+        for k in 0..powers.len() {
+            raw[w % size] += powers[k]
+            level[w % size] += powers[k] * k.to_f64() * k.to_f64()
+        }
+        count += 1
+        if count < size { continue }
+        let energy: f64 = 0.0
+        let low = std.f64.INFINITY
+        let high: f64 = 0.0
+        for i in 0..size {
+            energy += raw[i]
+            low = std.f64.min(low, level[i])
+            high = std.f64.max(high, level[i])
+        }
+        let start = end - size * n
+        if energy < least && high <= STEADY * low && !tonal(s, start, fine) {
+            least = energy
+            best = .Some(Span { start, end })
+        }
+    }
+    best
+}
+
+/// Learn the mean power spectrum of a span in one pass, leaving out windows with digital silence.
+priv fn profile(s: Sample, span: Span, window: [f32]) -> Vec<f64> {
+    let n = window.len()
+    let bins = spectrum(n)
+    let sum = Vec.filled<f64>(n / 2 + 1, 0.0)
+    let weight: f64 = 0.0
     let end = std.num.min(span.end, s.left.len())
     let at = span.start
-    let group = if selected is .None { std.num.max(1, s.rate / (4 * n)) } else { s.left.len() }
     while at < end {
-        for v in mut sum { v = 0.0 }
-        let weight: f64 = 0.0
-        let count: u64 = 0
-        while count < group && at < end {
-            let stop = std.num.min(at + n, end)
-            if muted(s, at, stop, n / 8) {
-                at = stop
-                continue
-            }
-            count += 1
+        let stop = std.num.min(at + n, end)
+        if !muted(s, at, stop, n / 8) {
             let skip = (n - (stop - at)) / 2
             for i in skip..skip + (stop - at) {
                 weight += window[i].to_f64() * window[i].to_f64()
             }
-            analyse(mut bins, s.left[at..stop], window, skip)
-            for k in 0..sum.len() { sum[k] += power(bins, k) }
-            if !s.right.is_empty() {
-                analyse(mut bins, s.right[at..stop], window, skip)
-                for k in 0..sum.len() { sum[k] += power(bins, k) }
-            }
-            at = stop
+            add_power(mut bins, mut sum, s, at, stop, window, skip)
         }
-        let total: f64 = 0.0
-        for x in sum { total += x }
-        if total == 0.0 { continue }
-        whole += total
-        heard += weight
-        let mean = total / weight
-        // A short last block is too rough an estimate, unless there is nothing else.
-        if mean < energy && (count == group || energy == std.f64.INFINITY) {
-            energy = mean
-            for k in 0..sum.len() { best[k] = sum[k] * (n / 2).to_f64() / weight }
-        }
+        at = stop
     }
-    if selected is .None && heard > 0.0 && energy > 0.1 * whole / heard && tonal(best) {
-        for x in mut best { x = 0.0 }
+    if weight > 0.0 {
+        for x in mut sum { x *= (n / 2).to_f64() / weight }
     }
-    best
+    sum
 }
 
 /// Bins on either side that decide whether a frame holds a broadband onset.
@@ -157,17 +211,16 @@ priv fn synthesise(mut bins: Spectrum, mut out: [f32], window: [f32], gain: [f32
     }
 }
 
-/// Learns a selected noise-only span or finds a quiet stretch, then filters with one FFT of lookahead.
+/// Learns a selected noise-only span, or the quietest steady quarter second, then filters with one
+/// FFT of lookahead. Without a selection or such a stretch the take comes back unchanged.
 pub fn Sample.denoise(s: Sample, selected: Option<Span>, edit: Edit) -> Sample {
     if bypass(s, edit) { return s.clone() }
     let n: u64 = 256
     while n * 50 < s.rate { n *= 2 }
     let hop = n / 2
-    let window = Vec.filled<f32>(n, 0.0)
-    for i in 0..n {
-        window[i] = std.f64.sin(std.f64.PI * (i.to_f64() + 0.5) / n.to_f64()).to_f32()
-    }
-    let noise = profile(s, selected, window)
+    let window = sine(n)
+    let span = if selected is .Some(chosen) { chosen } else if quietest(s, window) is .Some(found) { found } else { return copy_audio(s) }
+    let noise = profile(s, span, window)
     if !noise.any({ x => x > 0.0 }) { return copy_audio(s) }
     let stereo = !s.right.is_empty()
     let left = spectrum(n)
