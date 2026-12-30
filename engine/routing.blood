@@ -111,10 +111,24 @@ priv fn update_sends(mut m: Mix, old: Mix, playing: bool, smooth: u32) {
 priv fn finite_level(x: f32) -> f32 { if std.f32.is_finite(x) { x } else { 0.0 } }
 
 priv fn add_fixed(source: [f32], gain: f32, mut dest: [f32]) -> f32 {
+    let i = 0u64
+    let zero = std.simd.f32x4.splat(0.0)
+    let scale = std.simd.f32x4.splat(gain)
+    let max = std.simd.f32x4.splat(std.f32.MAX)
+    let peaks = zero
+    while i + 4 <= source.len() {
+        let scaled = std.simd.f32x4.load_slice(source, i) * scale
+        let x = std.simd.f32x4.select(std.simd.f32x4.abs(scaled) <= max, scaled, zero)
+        let sum = std.simd.f32x4.load_slice(dest, i) + x
+        std.simd.f32x4.store_slice(sum, mut dest, i)
+        peaks = std.simd.f32x4.max(peaks, std.simd.f32x4.abs(x))
+        i += 4
+    }
     let peak = 0.0f32
-    for i in 0..source.len() {
-        let x = finite_level(source[i] * gain)
-        dest[i] += x
+    for p in std.simd.f32x4.to_array(peaks) { peak = std.num.max(peak, p) }
+    for j in i..source.len() {
+        let x = finite_level(source[j] * gain)
+        dest[j] += x
         peak = std.num.max(peak, x.abs())
     }
     peak
