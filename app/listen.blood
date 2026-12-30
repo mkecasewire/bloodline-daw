@@ -23,11 +23,6 @@ priv fn listenable(m: Model) -> bool {
     m.song.sample(c.sample).is_some()
 }
 
-priv fn listen_items(mut v: ui.View<Msg>, w: f64) {
-    item(mut v, "harmony", "Find key and chords", w, false, Msg.Listen { action: .Harmony })
-    item(mut v, "parts", "Split into parts…", w, false, Msg.Listen { action: .Choose })
-}
-
 priv fn listen_valid(m: Model) -> bool {
     let .Some(original) = m.listening.source else { return false }
     let .Some(c) = m.song.clip(original.id) else { return false }

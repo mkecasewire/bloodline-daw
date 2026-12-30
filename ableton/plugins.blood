@@ -22,9 +22,10 @@ pub struct Plugin {
     pub large: bool = false
 }
 
-/// A setting of a plug-in with its automation, whose values go from 0 to 1. `id` is the plug-in's own number for it.
+/// A setting of a plug-in with its automation, whose values go from 0 to 1. `id` is the plug-in's own number for it, and `value`
+/// where it stood when the set was saved, or -1 if the set does not say.
 @derive(Eq)
-pub struct PluginSetting { pub id: u32, pub name: str, pub points: Vec<Point> }
+pub struct PluginSetting { pub id: u32, pub name: str, pub value: f64 = -1.0, pub points: Vec<Point> }
 
 // The session limit counts the base64 text, including its padding, across the whole project.
 priv const MAX_PLUGIN_TEXT: u64 = 41_943_040
@@ -180,7 +181,7 @@ priv fn moved_settings(mut r: Reader, device: u32) -> Vec<PluginSetting> {
         if made.view_of().any({ m => m.id == id }) { continue }
         let points = r.points(e, 0.0)
         for p in mut points { p.value = std.f64.clamp(p.value, 0.0, 1.0) }
-        made.push(PluginSetting { id, name: plugin_name(r.doc.text(node, "ParameterName")), points })
+        made.push(PluginSetting { id, name: plugin_name(r.doc.text(node, "ParameterName")), value: r.doc.num(node, "ParameterValue/Manual") ?? -1.0, points })
     }
     made
 }

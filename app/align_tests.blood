@@ -69,6 +69,17 @@ test "Line up leaves clips unchanged when a match is unsure" {
     assert r.m.song.project() == before
 }
 
+test "Line up says when a clip fits in several places, and moves nothing" {
+    let r = Rig.new()
+    let clips = [c.id for c in r.m.song.project().clips]
+    let before = r.m.song.project().to_owned()
+    r.m.picked = [clips[0], clips[1]]
+    on_align(mut r.m, .Start)
+    assert !align_apply(mut r.m, [clips[1]], [2], [0.0], [0.0], [0])
+    assert r.m.aligning.note.contains("several places") && r.m.menu is .Align
+    assert r.m.song.project() == before
+}
+
 test "Line up hints to turn a clip upside down when polarity is flipped" {
     let r = Rig.new()
     let clips = [c.id for c in r.m.song.project().clips]

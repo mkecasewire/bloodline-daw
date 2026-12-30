@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { CLOCK, clockIn, clockOf } from './plugin-clock.js'
+
+const RATE = 48000
+
+/** The end of a plan: 120 in 4, 90 from beat 2, up to 180 between beats 4 and 8, and in 3 from beat 4 on. */
+const plan = () => {
+  const changes = [3, 1, 2, 90, 0, 4, 90, 0, 8, 180, 1, 4, 3]
+  const head = Object.assign(Array(20).fill(0), { 1: 120, 2: 4, 14: 1 + changes.length })
+  return Float64Array.from([...head, ...changes])
+}
+
+/** Tempo, beat and beat of the bar on every frame, as a companion works them out. */
+function follow(rows, frames) {
+  const [tempo, beat, bar, beats] = [0, 1, 2, 3].map((i) => rows.filter((row) => row.setting === CLOCK + i))
+  assert.equal(tempo[0].at, 0)
+  let k = 0
+  return Array.from({ length: frames }, (_, i) => {
+    while (tempo[k + 1]?.at <= i) k++
+    const now = beat[k].value + ((i - tempo[k].at) * tempo[k].value) / 60 / RATE
+    return [tempo[k].value, now, (now - bar[k].value) % beats[k].value]
+  })
+}
+
+test('a plugin knows the tempo, the beat and the bar at every change and within a glide', () => {
+  const clock = clockOf(plan())
+  const glide = 1 + (2 * 60) / 90
+  const top = glide + (60 / 22.5) * Math.log(2)
+  // One piece for all, and pieces that begin anywhere.
+  for (const size of [5 * RATE, 7001]) {
+    for (let at = 0; at < 5 * RATE; at += size) {
+      for (const [i, [tempo, beat, inBar]] of follow(clockIn(clock, at, size, RATE), size).entries()) {
+        const now = (at + i) / RATE
+        const rise = Math.exp((22.5 * (now - glide)) / 60)
+        const [right, place] = now < 1 ? [120, now * 2] : now < glide ? [90, 2 + (now - 1) * 1.5] : now < top ? [90 * rise, 4 * rise] : [180, 8 + (now - top) * 3]
+        assert.ok(Math.abs(beat - place) < 1e-4, `beat ${beat}, not ${place}, at ${now} s`)
+        assert.ok(Math.abs(tempo - right) < 0.8, `tempo ${tempo}, not ${right}, at ${now} s`)
+        const want = place < 4 ? place : (place - 4) % 3
+        assert.ok(Math.min(Math.abs(inBar - want), 3 - Math.abs(inBar - want)) < 1e-4, `${inBar}, not ${want}, at ${now} s`)
+      }
+    }
+  }
+})
+
+test('a song in one tempo needs no clock', () => {
+  assert.equal(clockOf(Float64Array.from(Object.assign(Array(20).fill(0), { 1: 120, 2: 4, 14: 1 }))), undefined)
+  assert.deepEqual(clockIn(undefined, 0, 100, RATE), [])
+})

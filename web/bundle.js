@@ -193,7 +193,7 @@ export async function writeArchive(entries, totalSize, put) {
     const start = offset
     offset += header.length
     let crc = 0xffffffff
-    for (const chunk of chunks()) {
+    for await (const chunk of chunks()) {
       crc = crcUpdate(crc, chunk)
       await put(chunk, offset)
       offset += chunk.length

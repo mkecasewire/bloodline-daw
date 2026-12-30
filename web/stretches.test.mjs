@@ -4,12 +4,14 @@ import test from 'node:test'
 import { createAudio } from './audio.js'
 import { Engine } from './engine.js'
 import { savedAudioIds } from './store.js'
-import { createStretches } from './stretches.js'
+import { openStretch } from './stretch-loop.js'
+import { createStretches, stretchRows, workersFor } from './stretches.js'
 import { chunks, instantiate, lend, planSamples, planSeconds, pull, stretch } from './wasm.js'
 
 const RATE = 8000
 const bytes = await readFile(new URL('../dist/engine.wasm', import.meta.url))
 const module = new WebAssembly.Module(bytes)
+const stretchModule = new WebAssembly.Module(await readFile(new URL('../dist/stretch.wasm', import.meta.url)))
 const x = instantiate(new WebAssembly.Module(await readFile(new URL('../dist/app.wasm', import.meta.url))))
 const encode = (value) => new TextEncoder().encode(value)
 
@@ -44,10 +46,8 @@ function song(bpm) {
   load(json)
   const app = {
     ready: () => read('app_stretches', Uint32Array),
-    next() {
-      const [id, sample, speed, semitones, from, dur] = read('app_stretch_next', Float64Array)
-      return id && { id, sample, speed, semitones, from, dur }
-    },
+    next: () => stretchRows(read('app_stretch_next', Float64Array)),
+    started: (id, frames) => !!x.app_stretch_started(h, id, frames),
     done: (id, frames) => !!x.app_stretch_done(h, id, frames),
     drop: (id) => !!x.app_stretch_drop(h, id),
   }
@@ -93,12 +93,12 @@ function rig(parts, { work } = {}) {
     putSample: async (id, sample) => void parts.samples.set(id, sample),
   }
   const audio = { provide: async (id) => void log.provided.push(id), dropSample: (id) => log.dropped.push(id) }
-  const one = instantiate(module)
   const stretches = createStretches({
-    app: parts.app, store, audio, wasm: async () => bytes, report: (text) => log.reports.push(text), later: (run) => run(),
+    app: parts.app, store, audio, wasm: async () => stretchModule, report: (text) => log.reports.push(text), later: (run) => run(),
     work(question) {
       log.asked.push(question.change)
-      return work?.(question) ?? { answer: Promise.resolve(stretch(one, question.change, question.sample)), stop: () => log.stopped++ }
+      const step = openStretch(question)
+      return work?.(question) ?? { step: async (channels) => step(channels), stop: () => log.stopped++ }
     },
   })
   return { stretches, log }
@@ -110,7 +110,7 @@ test('50 clips are in time while their audio is made and after, also when the te
   assert.ok(lateness(parts.plan(), 90, find) < 0.001)
   let hold = false
   let halted = 0
-  const { stretches, log } = rig(parts, { work: () => (hold ? { answer: new Promise(() => {}), stop: () => halted++ } : undefined) })
+  const { stretches, log } = rig(parts, { work: () => (hold ? { step: () => new Promise(() => {}), stop: () => halted++ } : undefined) })
   await stretches.settled()
   // Two recordings at two pitches: 50 clips need four.
   assert.equal(log.asked.length, 4)
@@ -141,6 +141,16 @@ test('50 clips are in time while their audio is made and after, also when the te
   assert.deepEqual(log.reports, [])
 })
 
+test('it is busy until nothing is missing, also between two pieces and right after a song opened', async () => {
+  const parts = song(90)
+  const { stretches, log } = rig(parts)
+  // An export asks this, and leaves out nothing only if it waits for all four.
+  let asked = 0
+  while (stretches.busy() && asked++ < 1000) await new Promise((resolve) => setTimeout(resolve))
+  assert.equal(log.asked.length, 4)
+  assert.equal(planSamples(parts.plan()).length, 4)
+})
+
 test('after a reload only what is missing from storage is made again', async () => {
   const parts = song(90)
   await rig(parts).stretches.settled()
@@ -152,13 +162,13 @@ test('after a reload only what is missing from storage is made again', async () 
   parts.load(saved)
   const { stretches, log } = rig(parts)
   await stretches.settled()
-  assert.deepEqual(log.asked, [{ speed: lost.speed, semitones: lost.pitch, from: 0, dur: 0 }])
+  assert.deepEqual(log.asked, [{ speed: lost.speed, semitones: lost.pitch, from: 0, dur: 0, loop: false }])
   assert.ok(planSamples(parts.plan()).every((id) => parts.samples.has(id)))
 })
 
 test('audio that cannot be made is reported and not asked for again', async () => {
   const parts = song(90)
-  const { stretches, log } = rig(parts, { work: () => ({ answer: Promise.reject(Error('out of memory')), stop() {} }) })
+  const { stretches, log } = rig(parts, { work: () => ({ step: () => Promise.reject(Error('out of memory')), stop() {} }) })
   await stretches.settled()
   await stretches.settled()
   assert.equal(log.asked.length, 4)
@@ -210,4 +220,146 @@ test('the engine makes room for a sample by forgetting those that nothing plays'
   assert.deepEqual([...held], [2])
   assert.deepEqual(posted.filter(([type]) => type === 'begin' || type === 'drop'), [['begin', 1], ['begin', 2], ['drop', 1], ['begin', 2]])
   assert.deepEqual(reports, [])
+})
+
+/** The host's part alone. The app is `rows`, and steps are done only when they are let `go`, a number of them at a time. */
+function bench(rows, { seconds = 100, places = 1 } = {}) {
+  const sample = { rate: RATE, channels: [Float32Array.from({ length: seconds * RATE }, (_, i) => 0.4 * Math.sin((2 * Math.PI * 220 * i) / RATE))] }
+  const log = { order: [], started: [], done: [], patched: [], provided: [], dropped: [], kept: new Map(), stopped: 0, most: 0 }
+  const rest = { heard: 1, silent: 0 }
+  const ready = []
+  const waiting = []
+  const stretches = createStretches({
+    app: {
+      ready: () => ready,
+      next: () => rows.map((row) => ({ sample: 1, speed: 1.25, semitones: row.id, from: 0, dur: 0, part: false, at: 0, wait: 0, covered: false, ...rest, ...row })),
+      started: (id, frames) => void log.started.push([id, frames]),
+      done(id) {
+        log.done.push(id)
+        rows.splice(rows.findIndex((row) => row.id === id), 1)
+        ready.push(id)
+        return true
+      },
+      drop() {},
+    },
+    store: { has: () => true, sample: async () => sample, putSample: async (id, made) => void log.kept.set(id, made) },
+    audio: {
+      sampleRate: () => RATE, provide: async (id) => void log.provided.push(id), dropSample: (id) => log.dropped.push(id),
+      patch: (id, at, [data]) => log.patched.push([id, at, data.length]),
+    },
+    wasm: async () => stretchModule, report: assert.fail, later: (run) => run(), room: () => places,
+    work(question) {
+      const step = openStretch(question)
+      return {
+        async step(channels) {
+          await new Promise((resolve) => {
+            waiting.push(resolve)
+            log.most = Math.max(log.most, waiting.length)
+          })
+          log.order.push(question.change.semitones)
+          return step(channels)
+        },
+        stop: () => log.stopped++,
+      }
+    },
+  })
+  const soon = () => new Promise((resolve) => setTimeout(resolve, 1))
+  async function until(done) {
+    for (let i = 0; i < 3000 && !done(); i++) await soon()
+    assert.ok(done())
+  }
+  async function go(count = Infinity) {
+    for (; count && rows.length; count--) {
+      await until(() => waiting.length || !rows.length)
+      waiting.shift()?.()
+      await soon()
+    }
+  }
+  return { stretches, sample, log, rest, until, go }
+}
+
+test('a long recording can be heard before all of it is done, and ends up as if made at once', async () => {
+  const { stretches, sample, log, until, go } = bench([{ id: 7, semitones: 0 }])
+  stretches.sync()
+  await go(3)
+  await until(() => log.started.length)
+  const { channels: [data] } = stretches.sample(7)
+  assert.deepEqual(log.started, [[7, 80 * RATE]])
+  assert.deepEqual(log.provided, [7])
+  const whole = stretch(instantiate(module), { speed: 1.25, semitones: 0 }, sample)[0]
+  assert.deepEqual(data.slice(0, 1 << 16), whole.slice(0, 1 << 16))
+  // What is still missing is the recording at another speed, in time.
+  for (const at of [40, 60, 79]) assert.ok(Math.abs(data[at * RATE] - sample.channels[0][at * 1.25 * RATE]) < 1e-6)
+  await go()
+  assert.deepEqual(log.done, [7])
+  assert.ok(log.patched.length > 0)
+  assert.deepEqual(log.kept.get(7).channels[0], whole)
+  assert.deepEqual(log.dropped, [])
+  assert.equal(log.stopped, 1)
+})
+
+test('a jump goes on from there, and the pieces meet without a hole or a bump', async () => {
+  const rows = [{ id: 7, semitones: 0 }]
+  const { stretches, log, until, go } = bench(rows, { seconds: 200 })
+  stretches.sync()
+  await go(3)
+  await until(() => log.started.length)
+  rows[0].at = 120
+  const before = log.patched.length
+  stretches.sync()
+  await go(4)
+  assert.ok(log.patched.slice(before).some(([, at]) => at === 96 * RATE))
+  await go()
+  const [data] = log.kept.get(7).channels
+  assert.equal(data.length, 160 * RATE)
+  const level = (from) => Math.sqrt(data.subarray(from, from + 400).reduce((sum, v) => sum + v * v, 0) / 400)
+  for (let at = 4000; at < data.length - 4000; at += 200) {
+    const now = level(at)
+    assert.ok(now > 0.18 && now < 0.36, `level ${now} at ${at / RATE} s`)
+  }
+  // No clicks: a sine of 220 Hz moves by at most 0.07 from frame to frame.
+  for (let i = 4001; i < data.length - 4000; i++) assert.ok(Math.abs(data[i] - data[i - 1]) < 0.12, `a jump at ${i / RATE} s`)
+})
+
+test('what sounds together gets on together, what sounds later comes after it', async () => {
+  const { stretches, log, go } = bench([{ id: 1 }, { id: 2 }, { id: 3, wait: 30 }], { seconds: 60 })
+  stretches.sync()
+  await go(6)
+  assert.deepEqual(log.order.toSorted(), [1, 1, 1, 2, 2, 2])
+  await go()
+  assert.equal(log.order.indexOf(3) > 6, true)
+  assert.equal(log.kept.size, 3)
+})
+
+test('several steps run at once, and what nobody needs any more ends', async () => {
+  const rows = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }]
+  const { stretches, log, until, go } = bench(rows, { seconds: 30, places: 2 })
+  stretches.sync()
+  await until(() => log.most === 2)
+  rows.splice(0, 1)
+  stretches.sync()
+  assert.equal(log.stopped, 1)
+  await go()
+  await until(() => !rows.length)
+  assert.deepEqual(log.done.toSorted(), [2, 3, 4])
+  assert.equal(log.stopped, 4)
+})
+
+test('an export waits for what is heard, and other work may go on', async () => {
+  const { stretches, log, rest, go } = bench([{ id: 1 }, { id: 2, wait: 1e8 }, { id: 3, wait: 1e8 }], { seconds: 4 })
+  const wait = stretches.settled('heard')
+  await go(1)
+  assert.ok(stretches.busy('heard'))
+  Object.assign(rest, { heard: 0, silent: 1 })
+  await go(1)
+  await wait
+  assert.ok(!stretches.busy('heard') && stretches.busy('clips') && stretches.busy())
+  // Short ones are not played before they are complete.
+  assert.deepEqual(log.started, [])
+  stretches.forget()
+})
+
+test('one core stays free, and half of them while the song plays', () => {
+  assert.deepEqual([1, 2, 4, 8, 32].map((cores) => workersFor(false, cores)), [1, 1, 3, 6, 6])
+  assert.deepEqual([1, 2, 4, 8, 32].map((cores) => workersFor(true, cores)), [1, 1, 2, 4, 6])
 })

@@ -35,9 +35,10 @@ pub struct Envelope {
     pub release: f64 = 0.0
 }
 
-/// A low-pass filter.
+/// A filter.
 @derive(Eq, Show)
 pub struct Filter {
+    pub kind: FilterKind = .Low2
     /// In Hz.
     pub cutoff: f64
     /// Height of the peak at the cutoff, in dB.
@@ -45,6 +46,11 @@ pub struct Filter {
     /// How far the envelope moves the cutoff at its peak, in cents.
     pub depth: f64 = 0.0
     pub envelope: Envelope = Envelope {}
+    /// Cents per key, counted from `key_center`.
+    pub key_track: f64 = 0.0
+    pub key_center: f64 = 60.0
+    /// Cents that the loudest note adds.
+    pub velocity: f64 = 0.0
 }
 
 /// One recording and the notes that play it. Places in the recording are frames from its beginning, and
@@ -90,6 +96,22 @@ pub struct Zone {
     /// The zone plays when the random number is at least the first and below the second.
     pub random_low: f64 = 0.0
     pub random_high: f64 = 1.0
+    pub trigger: Trigger = .Attack
+    /// For a sound on release: dB that it loses for each second the key was down.
+    pub release_loss: f64 = 0.0
+    /// It only plays after one of these keys was pressed, from the first to the last.
+    pub style: Option<(u8, u8)> = .None
+    /// It only plays while this key is down.
+    pub held_key: Option<u8> = .None
+    /// Where the pitch wheel goes, in cents.
+    pub bend_up: f64 = 200.0
+    pub bend_down: f64 = -200.0
+    /// How far the envelope moves the pitch at its peak, in cents.
+    pub pitch_depth: f64 = 0.0
+    pub pitch_envelope: Envelope = Envelope {}
+    pub lfos: Vec<Lfo> = []
+    pub routes: Vec<Route> = []
+    pub gates: Vec<Gate> = []
 }
 
 /// Where a recording is.
@@ -107,7 +129,7 @@ pub struct Recording { pub name: str, pub source: Source }
 
 /// A readable instrument.
 @derive(Eq)
-pub struct Instrument { pub zones: Vec<Zone> = [], pub recordings: Vec<Recording> = [] }
+pub struct Instrument { pub zones: Vec<Zone> = [], pub recordings: Vec<Recording> = [], pub choices: Choices = Choices {} }
 
 /// A setting that was not used, and how often it appears. Digits in a name are written as `N`.
 @derive(Eq, Show)
@@ -156,15 +178,21 @@ pub struct Chosen {
 /// `turn` is how often this key was pressed before; the caller counts, so that a song always sounds the same.
 /// `random` is from 0 up to 1.
 pub fn choose(instrument: Instrument, key: u8, velocity: u8, turn: u64, random: f64) -> Chosen {
+    choose_now(instrument, key, velocity, turn, random, Moment {})
+}
+
+/// The same for a certain moment: a key that goes up, or one pressed while others are down.
+pub fn choose_now(instrument: Instrument, key: u8, velocity: u8, turn: u64, random: f64, moment: Moment) -> Chosen {
     let chosen = Chosen {}
     if key > 127 || velocity == 0 || velocity > 127 { return chosen }
     // Written so that NaN becomes 0.
     let chance = if random >= 1.0 { 1.0 - std.f64.EPSILON } else if random > 0.0 { random } else { 0.0 }
     for i in 0..instrument.zones.len() {
-        let z = instrument.zones[i]
+        let z: view Zone = instrument.zones[i]
         if key < z.key_low || key > z.key_high || velocity < z.velocity_low || velocity > z.velocity_high { continue }
         if turn % std.num.max(1, z.round_length) != z.round_place { continue }
         if chance < z.random_low || chance >= z.random_high { continue }
+        if !fits(z, moment) { continue }
         if chosen.count == MAX_HITS {
             chosen.missed += 1
             continue

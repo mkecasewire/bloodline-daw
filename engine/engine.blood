@@ -249,12 +249,18 @@ pub struct Engine {
     /// Beats in a bar of the count-in.
     priv count_bar: u64 = 4
     priv click_left: u64 = 0
-    priv click_hz: f32 = 0.0
+    /// The click that sounds, and how the next ones do.
+    priv tick: Tick = Tick {}
+    priv ticking: Clicks = Clicks {}
     priv mix_l: Vec<f32>
     priv mix_r: Vec<f32>
     /// One while the loudness panel is open, otherwise none.
     priv measured: Vec<meter.Meter> = []
+    /// The effect someone looks at, otherwise none.
+    priv watch: Vec<Watch> = []
     priv inputs: Vec<Input>
+    /// Sound that is handed out beside the mix.
+    priv outlets: Vec<Outlet> = []
     /// The sound of an instrument outside the engine that is played by hand.
     priv played: Input
     /// Effects between keys played by hand and the instrument.
@@ -824,6 +830,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
     tidy(mut e.units)
     for o in mut e.current.outsides { o.left_at = .None }
     drain_one(mut e.players)
+    e.begin_outlets(n)
     let done = 0u64
     while done < n && (e.live() || e.count_left > 0) {
         let take = if e.live() { STEP } else { n - done }
@@ -861,6 +868,8 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
             for x in mut e.inputs { x.at = done }
             e.played.at = done
             e.render_run(mut left[done..done + take], mut right[done..done + take])
+            if !e.watch.is_empty() { settle_watch(mut e.watch[0], take) }
+            e.pass_outlets(done, take)
             // Before the metronome, which is not part of the song.
             if !e.measured.is_empty() { let _ = e.measured[0].feed(left[done..done + take], right[done..done + take]) }
         }
@@ -911,8 +920,10 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
             if dipping { e.activate() } else { e.begin_change() }
         }
     }
+    if !e.watch.is_empty() && !e.live() { rest_watch(mut e.watch[0]) }
     for x in mut e.inputs { x.frames = 0 }
     e.played.frames = 0
+    if !e.live() { e.rest_outlets() }
     for o in mut e.current.outsides { o.frames = 0 }
     n
 }
@@ -950,6 +961,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
         std.slice.fill(mut bus.right[0..n], 0.0)
     }
     e.turn_stand_ins()
+    e.begin_outlet_run()
     for i in e.current.order {
         if e.skip(i) {
             e.rest_strip(i, n)
@@ -996,11 +1008,12 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
         feed_keys(mut e.current.keys, i, false, e.mix_l[0..n], e.mix_r[0..n])
         hear_track(mut e.current.plan.followers, i, false, e.mix_l[0..n], e.mix_r[0..n])
         read_keys(mut e.current.keys, e.current.key_of, e.current.strips[i].chain, n)
-        let heard = run_chain(mut e.current.strips[i].chain, e.current.slots, mut e.units, rest, clock, e.current.plan.paces,
+        let heard = run_chain(mut e.current.strips[i].chain, e.current.slots, mut e.units, mut e.watch, rest, clock, e.current.plan.paces,
                               e.current.keys, e.current.key_of, e.current.late, mut e.mix_l[0..n], mut e.mix_r[0..n])
         feed_keys(mut e.current.keys, i, true, e.mix_l[0..n], e.mix_r[0..n])
         hear_track(mut e.current.plan.followers, i, true, e.mix_l[0..n], e.mix_r[0..n])
         if !heard && e.current.strips[i].is_steady() { continue }
+        e.fill_outlets(i, n)
         route(mut e.current.strips[i], mut e.current.taps, mut e.current.buses,
               mut e.mix_l[0..n], mut e.mix_r[0..n])
         // Once a mute has arrived, the next run or the next plan finds the strip switched off.
@@ -1030,15 +1043,20 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
         if b.stand.left > 0 { for _ in 0..n { let _ = held_ramp(mut b.hold, mut b.stand) } }
     }
     read_keys(mut e.current.keys, e.current.key_of, e.current.main, n)
-    let _ = run_chain(mut e.current.main, e.current.slots, mut e.units, rest, clock, e.current.plan.paces,
+    let _ = run_chain(mut e.current.main, e.current.slots, mut e.units, mut e.watch, rest, clock, e.current.plan.paces,
                       e.current.keys, e.current.key_of, e.current.late,
                       mut e.current.buses[0].left[0..n], mut e.current.buses[0].right[0..n])
+    if !e.outlets.is_empty() {
+        let bus = e.current.buses[0]
+        e.fill_main_outlets(BEFORE_LEVEL, bus.left[0..n], bus.right[0..n])
+    }
     for i in 0..n {
         let dip = held_ramp(mut e.current.main_hold, mut e.current.main_dip)
         let g = ramp_next(mut e.gain) * dip * ramp_next(mut e.fade)
         left[i] = finite_level(e.current.buses[0].left[i] * g)
         right[i] = finite_level(e.current.buses[0].right[i] * g)
     }
+    e.fill_main_outlets(AFTER_LEVEL, left, right)
 }
 
 /// Whether a strip is muted and has faded out. Its effects are then reset and its ramps arrive unheard.
@@ -1310,28 +1328,32 @@ priv fn Engine.delay_clicks(mut e: Engine, clicking: bool, mut left: [f32], mut 
     }
 }
 
-/// Starts a click on each beat of this run and adds whatever is still ringing.
+/// Starts a click on each beat of this run, and between them if asked, and adds whatever is still ringing.
 priv fn Engine.render_clicks(mut e: Engine, mut left: [f32], mut right: [f32]) {
     let counting = e.count_left > 0
     let pos = if counting { e.count_pos } else { e.pos }
     let length = to_frame(CLICK_S, e.rate)
     // Rounding can put the beat before this one on or after `pos`, never two.
-    let beat = if counting { pos.to_f64() / e.count_period } else { beat_at(e.current.plan.paces, pos.to_f64(), e.rate).0 }.to_u64()
-    if e.click_frame(beat) < pos { beat += 1 }
-    let next = e.click_frame(beat)
+    let beats = if counting { pos.to_f64() / e.count_period } else { beat_at(e.current.plan.paces, pos.to_f64(), e.rate).0 }
+    let parts = e.ticking.parts
+    let part = (beats * parts.to_f64()).to_u64()
+    if e.click_frame(part) < pos { part += 1 }
+    let next = e.click_frame(part)
     for i in 0..left.len() {
-        if (counting || e.current.plan.metronome) && pos + i == next {
-            let first = if counting { beat % e.count_bar == 0 } else { is_first(e.current.plan.bars, beat) }
-            e.click_hz = if first { 1600.0 } else { 1000.0 }
+        if (counting || (e.current.plan.metronome && e.ticking.song)) && pos + i == next {
+            let beat = part / parts
+            let between = part % parts != 0
+            let first = !between && if counting { beat % e.count_bar == 0 } else { is_first(e.current.plan.bars, beat) }
+            e.tick = tick_of(e.ticking, first, between)
             e.click_left = length
-            beat += 1
-            next = e.click_frame(beat)
+            part += 1
+            next = e.click_frame(part)
         }
         if e.click_left > 0 {
             let t = (length - e.click_left).to_f32() / e.rate.to_f32()
             let tail = e.click_left.to_f32() / length.to_f32()
             let fade: f32 = if e.jump is .Some(_) { (e.jump_left - i).to_f32() / e.jump_frames().to_f32() } else { 1.0 }
-            let x = fade * CLICK_LEVEL * audio.fast_sin01(audio.wrap01(e.click_hz * t)) * std.f32.exp(-90.0 * t) * tail
+            let x = e.tick.at(fade, t, tail)
             left[i] += x
             right[i] += x
             e.click_left -= 1
@@ -1339,9 +1361,10 @@ priv fn Engine.render_clicks(mut e: Engine, mut left: [f32], mut right: [f32]) {
     }
 }
 
-/// The frame of a beat, of the count-in or of the song.
-priv fn Engine.click_frame(e: Engine, beat: u64) -> u64 {
-    if e.count_left > 0 { beat_frame(beat, e.count_period) } else { song_beat_frame(e.current.plan.paces, beat, e.rate) }
+/// The frame of a click of the count-in or of the song, counted in parts of a beat.
+priv fn Engine.click_frame(e: Engine, part: u64) -> u64 {
+    let beat = part.to_f64() / e.ticking.parts.to_f64()
+    if e.count_left > 0 { (beat * e.count_period + 0.5).to_u64() } else { song_beat_frame(e.current.plan.paces, beat, e.rate) }
 }
 
 priv fn beat_frame(beat: u64, per_beat: f64) -> u64 { (beat.to_f64() * per_beat + 0.5).to_u64() }

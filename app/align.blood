@@ -72,7 +72,9 @@ priv fn align_progress(mut m: Model, progress: f64) {
     m.stale = true
 }
 
-priv fn unsure_note(m: Model, id: u32) -> str {
+priv fn unsure_note(m: Model, id: u32, several: bool) -> str {
+    let name = if m.song.clip(id) is .Some(c) && !c.name.is_empty() { "\"${c.name}\"" } else { "One clip" }
+    if several { return "${name} fits in several places, like a loop. Nothing was moved." }
     if m.song.clip(id) is .Some(c) && !c.name.is_empty() {
         return "Not sure where \"${c.name}\" lines up with the first clip. Nothing was moved."
     }
@@ -107,10 +109,10 @@ priv fn align_apply(mut m: Model, ids: [u32], ok: [u32], offsets_s: [f64], confi
     let any_flipped = false
     for i in 0..ids.len() {
         let id = ids[i]
-        if id != m.aligning.target_ids[i] || ok[i] == 0 || !offsets_s[i].is_finite() || !confidences[i].is_finite() {
+        if id != m.aligning.target_ids[i] || ok[i] != 1 || !offsets_s[i].is_finite() || !confidences[i].is_finite() {
             m.aligning.running = false
             m.aligning.progress = 0.0
-            m.aligning.note = unsure_note(m, id)
+            m.aligning.note = unsure_note(m, id, ok[i] == 2)
             m.notice = m.aligning.note.clone()
             m.menu = .Align
             m.stale = true
@@ -121,7 +123,7 @@ priv fn align_apply(mut m: Model, ids: [u32], ok: [u32], offsets_s: [f64], confi
         if !target_beat.is_finite() {
             m.aligning.running = false
             m.aligning.progress = 0.0
-            m.aligning.note = unsure_note(m, id)
+            m.aligning.note = unsure_note(m, id, false)
             m.notice = m.aligning.note.clone()
             m.menu = .Align
             m.stale = true

@@ -1,6 +1,6 @@
 // Renders and encodes audio exports off the main thread so the interface stays responsive and can cancel cleanly.
 import { exportStems } from './stems.js'
-import { exportMix, resampleChannels } from './wav.js'
+import { exportFiles, resampleChannels } from './wav.js'
 
 let active = null
 // What waits for a recording, by its id. Stems ask for one at a time, because all of them may not fit in memory.
@@ -60,39 +60,24 @@ globalThis.onmessage = async ({ data }) => {
       globalThis.postMessage({ type: 'stems', ...result })
       return
     }
-    const { wasm, plan, samples, projectRate, settings } = data
+    const { wasm, plan, samples, projectRate, settings, picture } = data
     const sampleMap = new Map(samples.map((s) => [s.id, { rate: s.rate, channels: s.channels }]))
     const module = new WebAssembly.Module(wasm)
-    const result = await exportMix({
+    const { files, ...result } = await exportFiles({
       module,
       plan,
       samples: sampleMap,
       projectRate,
       settings,
+      picture,
       deferCompressed: true,
       signal: controller.signal,
       onProgress: report,
     })
-    if (result.deferred) {
-      const transfer = result.mix.blocks.flat().map((c) => c.buffer)
-      globalThis.postMessage({ type: 'encode-main', result }, transfer)
-    } else {
-      const buffers = result.parts.map((part) => (part.byteOffset === 0 && part.byteLength === part.buffer.byteLength ? part.buffer : part.slice().buffer))
-      globalThis.postMessage(
-        {
-          type: 'done',
-          buffers,
-          mime: result.mime,
-          format: result.format,
-          bytes: result.bytes,
-          peakDb: result.peakDb,
-          lufs: result.lufs,
-          clippedDb: result.clippedDb,
-          missing: result.missing,
-        },
-        buffers,
-      )
-    }
+    // Pieces of one mix share its memory, which can be handed over only once.
+    const transfer = new Set(files.flatMap(({ mix }) => mix?.blocks.flat().map(({ buffer }) => buffer) ?? []))
+    const made = files.map(({ parts, mime, ...file }) => (parts ? { ...file, blob: new Blob(parts, { type: mime }) } : file))
+    globalThis.postMessage({ type: 'done', files: made, ...result }, [...transfer])
   } catch (error) {
     if (error?.name === 'AbortError' || controller.signal.aborted) {
       globalThis.postMessage({ type: 'cancelled' })

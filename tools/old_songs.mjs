@@ -58,10 +58,10 @@ async function openBuild(root) {
     for (const { id } of parse(save()).renders ?? []) if (!samples.has(id)) x.app_stretch_drop(handle, id)
     const worker = wasm.instantiate(engine)
     for (;;) {
-      const [id, source, speed, semitones, from, dur] = read('app_stretch_next', Float64Array)
+      const [id, source, speed, semitones, from, dur, part] = read('app_stretch_next', Float64Array)
       if (!id) return
       const { rate, channels } = samples.get(source)
-      const made = stretch(worker, { speed, semitones, from, dur }, { rate, channels })
+      const made = stretch(worker, { speed, semitones, from, dur, part }, { rate, channels })
       samples.set(id, { rate, channels: made })
       x.app_stretch_done(handle, id, made[0].length)
     }
@@ -131,6 +131,15 @@ function lost(before, after, at = '') {
   return isDeepStrictEqual(before, after) ? [] : [`${at} is ${JSON.stringify(after)} instead of ${JSON.stringify(before)}`]
 }
 
+// Instruments of recordings have 9 more settings since version 48. They stand in front of the zones, so `lost` cannot see them as new.
+const SAMPLED = 110
+const withSampled = (song) => song.version >= 48 ? song : {
+  ...song,
+  project: { ...song.project, tracks: song.project.tracks.map((track) => track.instrument?.kind !== SAMPLED ? track : {
+    ...track, instrument: { ...track.instrument, params: track.instrument.params.toSpliced(4, 0, ...Array(9).fill(0)) },
+  }) },
+}
+
 /** Repeatable numbers from 0 to 1. */
 function random(seed) {
   let x = seed + 1
@@ -191,7 +200,7 @@ async function check(build, file, about, own) {
   if (!app.load(json)) throw Error('it does not open')
 
   const saved = app.save()
-  const gone = lost({ ...parse(json), version: own }, parse(saved))
+  const gone = lost({ ...withSampled(parse(json)), version: own }, parse(saved))
   if (gone.length) throw Error(`it opens with ${gone.length} differences: ${gone.slice(0, 5).join('; ')}`)
   const again = build.openApp()
   if (!again.load(saved) || !same(again.save(), saved)) throw Error('saved and opened again, it is not the same song')

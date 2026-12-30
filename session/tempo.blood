@@ -244,7 +244,7 @@ fn Tempo.rippled(t: Tempo, edit: Ripple, from: f64, to: f64) -> Tempo {
 /// Changes the tempo from a beat on, until the next change; one that is there already on that beat is replaced. `bpm` is
 /// clamped to 20 to 400. With `ramp` the tempo moves there in a straight line from the change before; that on beat 0 never
 /// does. False beyond `MAX_CHANGES`, during a take, for a beat outside 0 to `MAX_BEATS`, and if something cannot follow: a
-/// cell of the clip launcher, or a clip that follows the tempo, which needs one tempo from its start to its end.
+/// cell of the clip launcher, or a clip that follows the tempo while it slides. Where the tempo changes at once, such a clip is cut.
 pub fn Session.set_tempo(mut s: Session, beat: f64, bpm: f64, ramp: bool) -> bool {
     if !bpm.is_finite() || !within(beat, 0.0, MAX_BEATS) || s.take.is_some() { return false }
     // Close to a change means that change.
