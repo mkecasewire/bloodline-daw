@@ -164,9 +164,9 @@ priv fn synth_said(mut r: Rig, all: [(u32, f64)], k: u64) -> str {
 
 test "the LFOs and the pitch envelope say what they move and how fast" {
     let r = synth_panel_rig(1600.0, 900.0, true)
-    for name in ["LFO 1", "LFO 2", "Pitch envelope"] { assert r.has_control_value(name, "Moves nothing") }
+    for name in ["Show LFO 1", "Show LFO 2", "Show pitch envelope"] { assert r.has_control_value(name, "Moves nothing") }
     assert synth_said(mut r, [(catalog.SYNTH_LFO_FILTER, 1.0)], 0) == "Filter, 5 times a second"
-    assert r.has_control_value("LFO 1", "Filter, 5 times a second") && r.has_control_value("LFO 2", "Moves nothing")
+    assert r.has_control_value("Show LFO 1", "Filter, 5 times a second") && r.has_control_value("Show LFO 2", "Moves nothing")
     assert synth_said(mut r, [(catalog.SYNTH_LFO_SYNC, 6.0)], 0) == "Filter, once per bar"
     assert synth_said(mut r, [(catalog.SYNTH_LFO_SYNC, 7.0)], 0) == "Filter, every 2 bars"
     assert synth_said(mut r, [(catalog.SYNTH_LFO_SYNC, 5.0)], 0) == "Filter, every 2 beats"

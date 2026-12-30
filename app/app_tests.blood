@@ -3781,7 +3781,7 @@ test "the first page of a synth has the ten settings that matter most, and the S
     let r = instrument_rig(catalog.SYNTH)
     assert r.controls("Cutoff").len() == 1 && r.controls("LFO 2 to pitch").is_empty()
     r.press_button("More")
-    r.press_button("LFO 2")
+    r.press_button("Show LFO 2")
     assert r.controls("Cutoff").is_empty() && r.controls("LFO 2 to pitch").len() == 1
     let id = edited(r)
     r.press_button("Earlier")

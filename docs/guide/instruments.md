@@ -32,10 +32,12 @@ silent until you choose an instrument again.
 
 ## Synths and keyboards
 
-- **Synth** mixes two oscillators and noise. Choose **Saw**, **Pulse**, **Triangle**
-  or **Sine** for each oscillator. Pulse width only affects a pulse wave.
-  Lower **Cutoff** for a darker sound. The filter envelope changes the tone
-  over time. The amplitude envelope changes the loudness.
+- **Synth** mixes two oscillators and noise. The first picture shows the wave that they make together with the sub, and it
+  changes while you turn **Mix**, **Detune 2**, **Pulse width** or **Sub**. Choose saw, pulse, triangle or sine for each below it.
+  Pulse width is off until one of them is a pulse. Lower **Cutoff** for a darker sound, or drag the square in the curve of the filter.
+  The filter envelope changes the tone over time, and the amplitude envelope changes the loudness: drag the squares in their pictures.
+  **Movement** says what the two LFOs and the pitch envelope do, such as "Filter, once per bar". Click one to change it. **More**
+  has what does not fit beside it. Double-click the strip above the panel to see more at once.
 - **FM synth** uses four oscillators called operators. **Two pairs**, **Three mods**
   and **Stack** change which operators alter the pitch of others. **Additive**
   mixes the four directly. Try changing one operator’s ratio for a different tone.
@@ -56,8 +58,8 @@ silent until you choose an instrument again.
 
 ## Make a synth wide or let it move
 
-The Synth, FM synth and Wavetable share some settings. In the Synth the first are on the page **Sound** and the rest on **Pitch and LFOs**.
-The others show the ten most useful first, and **More** has the rest.
+The Synth, FM synth and Wavetable share some settings. In the Synth they are under **Movement** and
+**Voices and output**, where **Unison detune** and **Unison width** are called **Detune** and **Width**. The others show the ten most useful first, and **More** has the rest.
 
 - **Unison** plays up to seven copies of each note, a little out of tune with **Unison detune** (**Detune** in Wavetable) and
   from side to side with **Unison width**. With seven copies a note takes several times the work, so a slow computer plays

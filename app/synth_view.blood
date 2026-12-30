@@ -264,16 +264,17 @@ fn Model.synth_mover(m: Model, x: session.Device, k: u64) -> SynthMover {
     let what = if moved.len() == 1 { moved[0].clone() } else if moved.len() == 2 { "${moved[0]} and ${std.text.lower(moved[1])}" } else { "${moved[0]} and ${moved.len() - 1} more" }
     let sync = x.params[all[1].to_u64()]
     let rate = x.params[all[0].to_u64()]
-    // Cycles in four beats or in a second. More than eight would be a blot.
-    let cycles = std.f64.clamp(if sync == 0.0 { rate } else { 4.0 / synced_beats(sync) }, 0.5, 8.0)
+    // A faster one has more waves in its picture, by the root, so that slow and fast ones can be told apart.
+    let hz = if sync == 0.0 { rate } else { m.bpm().start() / 60.0 / synth_synced_beats(sync) }
+    let cycles = std.f64.clamp(3.0 * std.f64.sqrt(hz), 0.5, 8.0)
     SynthMover {
-        what, how: if sync == 0.0 { synth_rate_words(rate) } else { synth_beat_words(synced_beats(sync), m.bars().at(m.marker).to_f64()) }
+        what, how: if sync == 0.0 { synth_rate_words(rate) } else { synth_beat_words(synth_synced_beats(sync), m.bars().at(m.marker).to_f64()) }
         line: [std.f64.sin(2.0 * std.f64.PI * cycles * i.to_f64() / 128.0) * 0.8 for i in 0..129]
     }
 }
 
 // The length of a cycle, as `Movers.read` in `synth/voicing.blood` has it.
-priv fn synced_beats(sync: f64) -> f64 { std.f64.exp2(sync - 4.0) }
+priv fn synth_synced_beats(sync: f64) -> f64 { std.f64.exp2(sync - 4.0) }
 
 priv fn synth_rate_words(hz: f64) -> str {
     if hz < 1.0 { return "every ${short_number(1.0 / hz, 1)} s" }
@@ -348,7 +349,8 @@ priv fn draw_synth_mover(mut v: ui.View<Msg>, k: u64, name: str, a: SynthMover, 
     let rests = a.what.is_empty()
     v.stack_at("mover", k, ui.Box { w: px(w), h: px(h) }) { mut v =>
         let style = button_style(mut v, if open { .Field } else { .Plain }, false, ui.Font.sized(0.0, 0))
-        v.button_box("press", name, .Fill, .Fill, style, Msg.Instrument { msg: .Layer { layer: k.to_u32() } })
+        // The knob for how far it goes is called "Pitch envelope" already.
+        v.button_box("press", ["Show LFO 1", "Show LFO 2", "Show pitch envelope"][k], .Fill, .Fill, style, Msg.Instrument { msg: .Layer { layer: k.to_u32() } })
         v.describe(if open { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if rests { "Moves nothing" } else { "${a.what}, ${a.how}" })
         v.stack("words", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.decorative()
