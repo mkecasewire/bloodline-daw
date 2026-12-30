@@ -229,6 +229,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.notes = .None
             m.dock = .None
             m.mixer = false
+            if m.picked.is_empty() { m.pick_track_clip() }
             if m.picked.is_empty() { m.notice = "Select a clip to see it here." }
         }
         .ToggleMute { id } => if m.song.track(id) is .Some(t) { let _ = m.song.set_track_mute(id, !t.mute) }
