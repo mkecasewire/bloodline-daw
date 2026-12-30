@@ -82,9 +82,9 @@ pub fn Session.set_outlet(mut s: Session, id: u32, outlet: Outlet) -> bool {
 // The place of a curve of `Wheels` among the moves: the pressure stands behind the controllers.
 priv fn wheel_move(param: u32) -> u32 { if param == 2 { 2 + catalog.HARDWARE_CONTROLLERS } else { param } }
 
-priv fn flat(rows: [[f64; 4]]) -> Vec<f64> {
+priv fn flat(rows: [[f64; 6]]) -> Vec<f64> {
     let all = Vec.with_capacity<f64>(rows.len * 4)
-    for r in rows { for x in r { all.push(x) } }
+    for r in rows { for x in r[0..4] { all.push(x) } }
     all
 }
 
