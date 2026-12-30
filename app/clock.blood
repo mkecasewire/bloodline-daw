@@ -58,6 +58,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     // No further than a tenth of a second at once, should a frame take longer.
     m.scroll_drag(std.f64.min(0.1, (m.clock.now - before).to_f64() / 1000000000.0))
     m.list_files()
+    m.list_grid()
     m.sync_notes()
     m.check_tracks()
     if !m.clock.playing { return }
