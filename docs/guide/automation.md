@@ -144,6 +144,14 @@ The blue band on the slider shows how far it swings, and the red mark where it i
 slider to move the middle. If the setting has a lane too, it swings around the lane. Right-click
 and choose **Stop moving** to end it.
 
+## Automate arpeggios and other effects on notes
+
+The settings of the effects in front of an instrument, such as **Arpeggiator**, **Chord** and **Scale**, have lanes too, and
+**Write** records them. A note takes the settings that hold when it starts and keeps them to its end. An arpeggio
+changes with its next step, so a lane for **Step** can go from eighths to sixteenths within one held chord. Keys that you
+play while the song runs follow the lanes in the same way. Clips in the launcher do not: they use the values you
+set by hand. These settings cannot **Move by itself**.
+
 ## Good to know
 
 - Deleting an effect removes its lanes too. **Undo** brings both back.

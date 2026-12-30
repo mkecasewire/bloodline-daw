@@ -229,7 +229,7 @@ priv fn load_reason(mut s: Session, text: str) -> str {
 }
 
 test "an older instrument gets the settings that came later, at rest" {
-    for (kind, had, version) in [(catalog.SAMPLER, 13u64, 25u64), (catalog.SYNTH, 23, 36), (catalog.FM, 30, 36), (catalog.WAVETABLE, 55, 36)] {
+    for (kind, had, version) in [(catalog.SAMPLER, 13u64, 25u64), (catalog.SYNTH, 23, 49), (catalog.FM, 30, 49), (catalog.WAVETABLE, 55, 49)] {
         let s = Session.new()
         let track = s.add_track("Keys") ?? 0
         let id = s.set_instrument(track, kind) ?? 0

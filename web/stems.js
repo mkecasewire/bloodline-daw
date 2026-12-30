@@ -258,7 +258,8 @@ function readSong(plan, named) {
     device.key = role > 1 ? tracks[Math.floor((role - 2) / 2)] : null
     tracks[device.row[1]]?.devices.push(device)
   }
-  const sends = rows(words[12], 4).map((row) => ({ row, to: tracks[row[2]] }))
+  // Those before the fader count from the number of tracks.
+  const sends = rows(words[12], 4).map((row) => ({ row, to: tracks[row[2] % tracks.length], before: row[2] >= tracks.length }))
   for (const send of sends) tracks[send.row[1]].sends.push(send)
   // On a group or return, a clip stands in for what reaches it, with a plugin applied.
   for (const clip of rows(words[15], 9)) tracks[clip[0]]?.clips.push(clip)
@@ -292,6 +293,8 @@ function writeSong({ head, tracks: listed, lanes, motions, changes }, playing, o
   // A silent group takes what would go straight to the main track, but not what goes to a return.
   const hush = { row: [0, 1, 0, 0, 1], group: null, devices: [], sends: [], clips: [], notes: [] }
   const tracks = open || away.size ? [hush, ...listed] : listed
+  // Other returns on the way to that one, or to what is followed. They are heard only there.
+  const relays = new Set(listed.filter((track) => track.row[4] === RETURN && track !== open && (away.has(track) || (open && pathTo(track, open).length))))
   // Everything else stays in place without a sound, so that delays and automation are the same in every stem.
   const devices = tracks.flatMap((track) => track.devices)
   const sends = tracks.flatMap((track) => track.sends)
@@ -299,11 +302,11 @@ function writeSong({ head, tracks: listed, lanes, motions, changes }, playing, o
   const [place] = places
   const outOf = (track) => {
     const { row, group } = track
-    if (away.has(track) || (open && !group && track !== hush && row[4] !== RETURN)) return 0
+    if (relays.has(track) || away.has(track) || (open && !group && track !== hush && row[4] !== RETURN)) return 0
     return group ? place.get(group) : tracks.length
   }
   const roleOf = ({ row, key }) => (key ? 2 + 2 * place.get(key) + (row[2] % 2) : row[2])
-  const sounds = (track) => (track.row[4] === RETURN && track !== open ? 0 : track.row[3])
+  const sounds = (track) => (track.row[4] === RETURN && track !== open && !relays.has(track) ? 0 : track.row[3])
   const having = tracks.map((track) => (playing.includes(track) ? track : hush))
   const known = ({ row, target }) => places[row[0]].has(target)
   const kept = lanes.filter(known)
@@ -315,7 +318,7 @@ function writeSong({ head, tracks: listed, lanes, motions, changes }, playing, o
     ...tracks.flatMap((track, i) => track.devices.map((device) => [device.row[0], i, roleOf(device), ...device.row.subarray(3)])),
     ...devices.map(({ params }) => params),
     ...tracks.flatMap((track, i) => track.devices.map(({ samples }) => (having[i] === track ? samples : samples.map(() => 0)))),
-    ...tracks.flatMap((track, i) => track.sends.map(({ row, to }) => [row[0], i, place.get(to), row[3]])),
+    ...tracks.flatMap((track, i) => track.sends.map(({ row, to, before }) => [row[0], i, place.get(to) + (before ? tracks.length : 0), row[3]])),
     ...clips,
     notes.map((list) => list.length),
     ...notes.flat(),
@@ -353,10 +356,27 @@ function* upwards(track) {
   for (; track; track = track.group) yield track
 }
 
-/** The steps from a track to a group around it, or to the last that sends to a return. Empty if it does not get there. */
-function pathTo(track, bus) {
-  const steps = [...upwards(track)]
-  return steps.slice(0, steps.findLastIndex((step) => step === bus || step.sends.some(({ to }) => to === bus)) + 1)
+/**
+ * All that the sound of a track goes through on its way to a group around it or to a return, by whatever sends. The group
+ * is part of it, the return is not. Empty if it does not get there. `blocked` tells where a sound that is made ahead of
+ * playback takes the place of all that comes in.
+ */
+function pathTo(track, bus, blocked = () => false) {
+  const leads = new Map()
+  const walk = (step) => {
+    if (step === bus) return true
+    if (!leads.has(step)) {
+      leads.set(step, false)
+      if (step === track || !blocked(step)) {
+        const next = [...(step.group ? [step.group] : []), ...step.sends.map(({ to }) => to)]
+        leads.set(step, next.map(walk).includes(true))
+      }
+    }
+    return leads.get(step)
+  }
+  if (!walk(track)) return []
+  const steps = [...leads.keys()].filter((step) => leads.get(step))
+  return bus.row[4] === RETURN ? steps : [...steps, bus]
 }
 
 const hasSound = ({ clips, notes }) => clips.length > 0 || notes.length > 0
@@ -367,8 +387,7 @@ function sources({ tracks }, bus) {
   if (hasSound(bus)) return [bus]
   return tracks.filter((track) => {
     if (!track.row[3] || !hasSound(track)) return false
-    const [first, ...above] = pathTo(track, bus)
-    return first && !above.some(hasSound)
+    return pathTo(track, bus, hasSound).length > 0
   })
 }
 
@@ -406,7 +425,7 @@ function followed(song, playing, bus) {
       }
     }
   }
-  const away = new Set([...extra].filter(({ row, group }) => row[4] !== RETURN && !extra.has(group)))
+  const away = new Set([...extra].filter(({ row, group, sends }) => (row[4] === RETURN ? sends.length > 0 : !extra.has(group))))
   return { plays: [...plays], away, uneven }
 }
 

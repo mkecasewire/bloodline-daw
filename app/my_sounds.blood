@@ -717,6 +717,7 @@ priv fn read_book(json: [u8]) -> Option<SoundBook> {
         for d in mut s.devices {
             d = session.fill_instrument(d.clone())
             d.id = 0
+            session.extend_arpeggiator(mut d)
             if !valid_saved(mut scratch, track, d, s.chain, known) { return .None }
         }
     }
