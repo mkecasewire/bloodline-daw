@@ -1,0 +1,63 @@
+/// Motions: settings of devices that move by themselves, in time with the song.
+namespace session
+
+/// Most motions in a project.
+pub const MAX_MOTIONS: u64 = 512
+
+/// Swings one setting around its own value, or around that of its lane.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Motion {
+    /// The place of the setting in `catalog`.
+    pub param: u32
+    /// 0 sine, 1 triangle, 2 rising, 3 falling, 4 square.
+    pub shape: u32
+    /// The length of one round, counted from the start of the song.
+    pub beats: f64
+    /// The most it moves the slider either way, as a share of its length.
+    pub depth: f64
+}
+
+/// The motion of a setting of a device. `.None` if it has none.
+pub fn Session.motion(s: Session, id: u32, param: u32) -> Option<Motion> {
+    if s.device(id) is .Some(d) { for x in d.motions { if x.param == param { return .Some(x) } } }
+    .None
+}
+
+/// Has a setting move by itself, or changes how. Beats and depth are clamped. False for an unknown device, setting or shape,
+/// a number that is not finite, beyond `MAX_MOTIONS`, and on a frozen track.
+pub fn Session.set_motion(mut s: Session, id: u32, motion: Motion) -> bool {
+    let kind = if s.device(id) is .Some(d) { d.kind } else { return false }
+    if catalog.param(kind, motion.param).is_none() || !motion.beats.is_finite() || !motion.depth.is_finite() { return false }
+    let x = Motion {
+        beats: std.f64.clamp(motion.beats, catalog.MIN_ROUND, catalog.MAX_ROUND), depth: std.f64.clamp(motion.depth, 0.0, 1.0), ..motion
+    }
+    if !catalog.is_motion(x.shape, x.beats, x.depth) { return false }
+    edit_device(mut s, id) { mut d =>
+        d.motions.retain { y => y.param != x.param }
+        d.motions.push(x)
+        d.motions.sort_by { a, b => a.param.cmp(b.param) }
+    }
+}
+
+/// Lets a setting rest at its own value again. False if it has no motion, and on a frozen track.
+pub fn Session.clear_motion(mut s: Session, id: u32, param: u32) -> bool {
+    s.motion(id, param).is_some() && edit_device(mut s, id, { mut d => d.motions.retain { x => x.param != param } })
+}
+
+priv fn motion_count(p: Project) -> u64 {
+    let n: u64 = 0
+    for d in p.main_effects { n += d.motions.len() }
+    for t in p.tracks {
+        if t.instrument is .Some(d) { n += d.motions.len() }
+        for d in t.effects { n += d.motions.len() }
+    }
+    n
+}
+
+priv fn check_motions(d: Device) fails { LoadError } {
+    for i in 0..d.motions.len() {
+        let x = d.motions[i]
+        check(catalog.param(d.kind, x.param).is_some() && catalog.is_motion(x.shape, x.beats, x.depth), "invalid motion of a setting")?
+        check(i == 0 || x.param > d.motions[i - 1].param, "two motions move one setting")?
+    }
+}

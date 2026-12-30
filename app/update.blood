@@ -107,6 +107,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             // The list of sends stays open while they change.
             let stays = m.menu is .Sends { .. } && other is .Nudge { .. } | .ResetKnob { .. } | .RemoveSend { .. }
                 || m.menu is .CellDetails && other is .Nudge { .. } | .ResetKnob { .. } | .Launcher { .. }
+                || m.menu is .Motion { .. } && other is .SetMotion { .. }
             if !stays { m.menu = .None }
             let track = m.track
             command(mut m, move other)
@@ -202,6 +203,9 @@ priv fn command(mut m: Model, move msg: Msg) {
         .MenuKey => menu_key(mut m)
         .ToggleAutos => m.toggle_autos()
         .ToggleTrackAutos { id } => m.toggle_track_autos(id)
+        .OpenMotion { of, x } => m.open_motion(of, x)
+        .SetMotion { of, to } => { let _ = m.set_motion(of, to) }
+        .StopMotion { of } => { let _ = m.song.clear_motion(of.target, of.param) }
         .ClearLane { of } => { let _ = m.song.set_lane_points(of, []) }
         .UseTempo { bpm } => m.use_tempo(bpm)
         .Follow { clip } => m.toggle_follow(clip)

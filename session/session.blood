@@ -323,7 +323,7 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     if locked { s.refused = true }
     prune_keys(mut s.p)
     if locked || s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
-        || device_count(s.p) > MAX_DEVICES || plugin_text(s.p) > MAX_PLUGIN_TEXT
+        || device_count(s.p) > MAX_DEVICES || motion_count(s.p) > MAX_MOTIONS || plugin_text(s.p) > MAX_PLUGIN_TEXT
         || lane_count(s.p) > MAX_LANES || point_count(s.p) > MAX_POINTS || !notes_fit(s.lists, s.p) || !cells_fit(s.p) || !keys_fit(s.p)
         || !speeds_fit(s.lists, s.p) {
         s.p = before
@@ -526,7 +526,7 @@ priv fn write_plan(p: Project, lists: Vec<NoteList>, stretches: Vec<Stretch>, re
     let params: u64 = 0
     let slots: u64 = 0
     for d in devices {
-        params += d.params.len()
+        params += d.params.len() + 4 * d.motions.len()
         slots += d.samples.len()
     }
     let lanes = if whole { lane_rows(p, devices) } else { [] }
@@ -551,7 +551,10 @@ priv fn write_plan(p: Project, lists: Vec<NoteList>, stretches: Vec<Stretch>, re
     for i in 0..tracks + 1 {
         for d in chains[i] { put_device(mut out, mut at, d, i, role_of(p, d)) }
     }
-    for d in devices { put(mut out, mut at, d.params) }
+    for d in devices {
+        put(mut out, mut at, d.params)
+        for x in d.motions { put(mut out, mut at, [x.param.to_f64(), x.shape.to_f64(), x.beats, x.depth]) }
+    }
     for d in devices { for x in d.samples { put(mut out, mut at, [x.to_f64()]) } }
     for i in 0..tracks {
         for x in p.tracks[i].sends {
@@ -598,7 +601,7 @@ priv fn flag(on: bool) -> f64 { if on { 1.0 } else { 0.0 } }
 
 priv fn put_device(mut out: [f64], mut at: u64, d: Device, owner: u64, role: f64) {
     put(mut out, mut at, [
-        d.id.to_f64(), owner.to_f64(), role, d.kind.to_f64(), d.params.len().to_f64(), d.samples.len().to_f64(),
+        d.id.to_f64(), owner.to_f64(), role, d.kind.to_f64(), (d.params.len() + 4 * d.motions.len()).to_f64(), d.samples.len().to_f64(),
     ])
 }
 

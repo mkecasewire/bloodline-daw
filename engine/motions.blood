@@ -1,0 +1,51 @@
+/// Motions: settings of devices that move by themselves, in time with the song.
+namespace engine
+
+priv const MOTION_WORDS: u64 = 4
+
+/// One setting that swings around its own value, or around that of its lane.
+@derive(Copy, Eq)
+priv struct Motion {
+    /// The row of the device, the setting and its place in `Plan.params`.
+    device: u32
+    param: u32
+    at: u64
+    slider: catalog.Slider
+    /// The stored value.
+    base: f64
+    shape: u32
+    beats: f64
+    depth: f64
+}
+
+// Reads the motions behind the settings of a device, which start at `first`. False if one is invalid.
+priv fn read_motions(rows: [f64], device: u64, kind: u32, first: u64, mut out: Vec<Motion>, params: [f64]) -> bool {
+    if rows.len() % MOTION_WORDS != 0 { return false }
+    let next: u64 = 0
+    for i in 0..rows.len() / MOTION_WORDS {
+        let row = rows[i * MOTION_WORDS..]
+        let .Some(param) = whole(row[0], 4_294_967_294) else { return false }
+        let .Some(shape) = whole(row[1], 4_294_967_295) else { return false }
+        // In the order of the settings, so none has two.
+        if param < next { return false }
+        let .Some(x) = catalog.param(kind, param.to_u32()) else { return false }
+        if !catalog.is_motion(shape.to_u32(), row[2], row[3]) { return false }
+        next = param + 1
+        let at = first + param
+        out.push(Motion { device: device.to_u32(), param: param.to_u32(), at, slider: x.slider(), base: params[at], shape: shape.to_u32(), beats: row[2], depth: row[3] })
+    }
+    true
+}
+
+/// Brings every control that a lane or a motion moves to its value at `at`. `clock` runs on while the song is stopped.
+priv fn read_controls(mut p: Plan, at: u64, clock: u64, rate: f64) {
+    for m in p.motions { p.params[m.at] = m.base }
+    read_lanes(mut p, at.to_f64() / rate)
+    let beat = clock.to_f64() / rate * p.bpm / 60.0
+    for m in p.motions {
+        p.params[m.at] = m.slider.moved(p.params[m.at], m.depth * catalog.swing(m.shape, m.beats, beat))
+    }
+}
+
+/// Where motions are: the playhead, and what has rung out since a stop.
+fn Engine.clock(e: Engine) -> u64 { e.pos + if e.tailing { e.tail } else { 0 } }

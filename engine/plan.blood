@@ -128,7 +128,9 @@ priv struct Plan {
     tracks: Vec<TrackSpec>
     /// Sorted by owner, then chain order.
     devices: Vec<DeviceSpec> = []
+    /// The settings as they are now. Those of a device are followed by the words of its motions.
     params: Vec<f64> = []
+    motions: Vec<Motion> = []
     device_samples: Vec<u32> = []
     sends: Vec<Send> = []
     /// Every track after those it gets sound or a key from.
@@ -235,6 +237,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
 
     let params = words[params_at..device_samples_at]
     let devices: Vec<DeviceSpec> = Vec.with_capacity(device_count)
+    let motions: Vec<Motion> = []
     let device_samples: Vec<u32> = Vec.with_capacity(device_sample_count)
     let param_at = 0u64
     let sample_at = 0u64
@@ -263,18 +266,20 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         }
         let count = catalog.param_count(kind).to_u64()
         let slots = catalog.sample_count(kind).to_u64()
-        if d[4] != count.to_f64() || d[5] != slots.to_f64() { return .Err(PLAN_DEVICE) }
-        if count > param_count - param_at || slots > device_sample_count - sample_at { return .Err(PLAN_DEVICE) }
+        let .Some(stored) = whole(d[4], param_count - param_at) else { return .Err(PLAN_DEVICE) }
+        if stored < count || d[5] != slots.to_f64() { return .Err(PLAN_DEVICE) }
+        if slots > device_sample_count - sample_at { return .Err(PLAN_DEVICE) }
         for k in 0..count {
             let .Some(p) = catalog.param(kind, k.to_u32()) else { return .Err(PLAN_DEVICE) }
             if !p.accepts(params[param_at + k]) { return .Err(PLAN_DEVICE) }
         }
+        if !read_motions(params[param_at + count..param_at + stored], i, kind, param_at, mut motions, params) { return .Err(PLAN_DEVICE) }
         for k in 0..slots {
             let .Some(s) = whole(words[device_samples_at + sample_at + k], 4_294_967_295) else { return .Err(PLAN_DEVICE) }
             device_samples.push(s.to_u32())
         }
         devices.push(DeviceSpec { id, owner, instrument, kind, first: param_at, count, first_slot: sample_at, slots, key, key_after: role > 1 && role % 2 == 1 })
-        param_at += count
+        param_at += stored
         sample_at += slots
     }
     if param_at != param_count || sample_at != device_sample_count { return .Err(PLAN_DEVICE) }
@@ -342,6 +347,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         tracks: move tracks
         devices: move devices
         params: params.to_vec()
+        motions: move motions
         device_samples: move device_samples
         sends: move sends
         order: move order
