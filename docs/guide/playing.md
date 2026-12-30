@@ -59,7 +59,8 @@ If your keyboard or controller has knobs, they can move whatever is open, withou
    **That is all**.
 
 Now open an instrument or an effect. Small blue numbers beside the settings show which knob moves which one, and the line at
-the bottom shows the name and value while you turn. With no panel open, the knobs move the instrument of the selected track.
+the bottom shows the name and value while you turn. With no panel open, or on a track without
+effects, the knobs move the instrument of the selected track.
 
 - The first knobs get the settings that matter most. For the others, choose **Knobs: next settings** in the search, or go to
   **Preferences**, **Controllers** and give two buttons of your controller this job with **Button for next…** and

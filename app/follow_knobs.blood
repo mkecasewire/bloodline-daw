@@ -85,11 +85,11 @@ pub fn Model.set_follow_knobs(mut m: Model, line: str) -> bool {
 
 // What they move
 
-// The track and the device in front of the person: those of the open panel, or else the instrument of the chosen track, which
-// the keys play too.
+// The track and the device in front of the person: those of the open panel, or else the instrument of the track, which the keys
+// play too. So it is with a panel that has no effects yet, as after a click on another track.
 priv fn Model.in_front(m: Model) -> Option<(u32, u32)> {
-    if m.dock is .Some(d) { return .Some((d.track, d.device)) }
-    let track = chosen_track(m) ?? return .None
+    if m.dock is .Some(d) && d.device != 0 { return .Some((d.track, d.device)) }
+    let track = if m.dock is .Some(d) { d.track } else { chosen_track(m) ?? return .None }
     let device: u32 = if m.song.track(track) is .Some(t) && t.instrument is .Some(x) { x.id } else { 0 }
     .Some((track, device))
 }

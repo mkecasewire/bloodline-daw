@@ -218,6 +218,24 @@ test('learn binds on first move without changing value, and sweep is one undo st
   controls.close()
 })
 
+test('a sweep is one undo step although time goes on while the app takes each turn', async () => {
+  const midi = fakeMidi()
+  const knob = midi.addInput('k1', 'Knobs')
+  const app = fakeApp()
+  const clock = fakeClock()
+  const gesture = (...args) => {
+    clock.advance(0.3)
+    return app.gesture(...args)
+  }
+  const controls = createControls({ settings: openSettings(memoryStorage), readSnapshot: app.snapshot, gesture, navigator: midi.navigator, clock })
+  await controls.learn('track.id.1.gain')
+  for (let value = 60; value < 100; value++) knob.send([0xb0, 7, value])
+  clock.advance(500)
+  assert.equal(app.undoStack.length, 1)
+  assert.equal(app.undoStack[0].tracks[0].gain, 0.5)
+  controls.close()
+})
+
 test('deleted track is handled safely without throwing or changing other tracks', async () => {
   const midi = fakeMidi()
   const knob = midi.addInput('k1', 'Knobs')
