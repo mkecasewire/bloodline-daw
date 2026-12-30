@@ -14,6 +14,11 @@ priv const SEND_OFF: f64 = 0.00032
 pub struct Set {
     pub bpm: f64 = 120.0
     pub beats_per_bar: u32 = 4
+    /// The tempo at each beat where it moves, from beat 0 on, if it changes. Between two of them it goes in a straight line; two on
+    /// one beat are a jump.
+    pub tempos: Vec<Point> = []
+    /// The beats of the later time signatures, each with its quarter notes in a bar.
+    pub signatures: Vec<(f64, u32)> = []
     pub loop_on: bool = false
     pub loop_start: f64 = 0.0
     pub loop_end: f64 = 16.0
@@ -85,6 +90,9 @@ pub struct Clip {
     pub fade_out: f64
     pub tempo: f64 = 0.0
     pub pitch: f64 = 0.0
+    /// Where on the timeline Live begins and stops a clip that keeps its speed in a song whose tempo changes. `start` and `dur`
+    /// are then right only for the first tempo.
+    pub window: Option<(f64, f64)> = .None
 }
 
 struct Reader {
@@ -154,21 +162,11 @@ pub fn Reader.song(mut r: Reader, live: u32) {
     if main == 0 { main = r.doc.child(live, "MainTrack") }
     let mixer = r.doc.find(main, "DeviceChain/Mixer")
     r.set.bpm = std.f64.clamp(r.doc.num(mixer, "Tempo/Manual") ?? 120.0, MIN_BPM, MAX_BPM)
+    let tempos = r.moves(main, r.doc.child(mixer, "Tempo"), MIN_BPM, MAX_BPM)
+    if !tempos.is_empty() { r.set.bpm = tempos[0].value }
+    if tempos.view_of().any({ p => p.value != r.set.bpm }) { r.set.tempos = tempos }
     r.set.master_gain = r.doc.num(mixer, "Volume/Manual") ?? 1.0
-    if r.changes(main, r.doc.find(mixer, "Tempo/AutomationTarget")) {
-        r.change("The tempo changes during the song. It now stays at ${r.tempo()}.")
-    }
-    // One number for both parts of the signature: 99 per power of two of the lower one, plus the upper one less 1.
-    let code = std.f64.clamp(r.doc.num(mixer, "TimeSignature/Manual") ?? 201.0, 0.0, 494.0).to_u64()
-    let upper = code % 99 + 1
-    let lower: u64 = 1
-    for _ in 0..code / 99 { lower *= 2 }
-    if upper * 4 % lower == 0 && upper * 4 / lower >= 1 && upper * 4 / lower <= 16 {
-        r.set.beats_per_bar = (upper * 4 / lower).to_u32()
-    } else {
-        r.change("The time signature $upper/$lower. Bars are counted in 4/4 instead.")
-    }
-    if r.changes(main, r.doc.find(mixer, "TimeSignature/AutomationTarget")) { r.leave("Changes of the time signature.") }
+    r.signatures(main, r.doc.child(mixer, "TimeSignature"))
     r.set.main = r.strip(main, .None)
 
     let transport = r.doc.child(live, "Transport")
@@ -181,6 +179,32 @@ pub fn Reader.song(mut r: Reader, live: u32) {
     }
     let markers = r.doc.all(r.doc.find(live, "Locators/Locators"), "Locator").len()
     if markers > 0 { r.leave("$markers ${if markers == 1 { "marker" } else { "markers" }} on the timeline.") }
+}
+
+fn Reader.signatures(mut r: Reader, main: u32, setting: u32) {
+    let codes = r.jumps(main, setting)
+    if codes.is_empty() { codes.push(Point { time: 0.0, value: r.doc.num(setting, "Manual") ?? 201.0 }) }
+    let odd: Vec<str> = []
+    let last = r.set.beats_per_bar
+    for p in codes {
+        let (upper, lower) = signature_of(std.f64.clamp(p.value, 0.0, 494.0).to_u64())
+        if upper * 4 % lower != 0 || upper * 4 / lower < 1 || upper * 4 / lower > 16 {
+            let text = "$upper/$lower"
+            if !odd.contains(text) { odd.push(text) }
+            continue
+        }
+        let beats = (upper * 4 / lower).to_u32()
+        if p.time <= 0.0 { r.set.beats_per_bar = beats } else if beats != last { r.set.signatures.push((p.time, beats)) }
+        last = beats
+    }
+    for text in odd { r.change("The time signature $text. Bars are counted in ${if codes.len() == 1 { "4/4 instead" } else { "the one before it, or in 4/4" }}.") }
+}
+
+// One number stands for both parts of a signature: 99 per power of two of the lower one, plus the upper one less 1.
+priv fn signature_of(code: u64) -> (u64, u64) {
+    let lower: u64 = 1
+    for _ in 0..code / 99 { lower *= 2 }
+    (code % 99 + 1, lower)
 }
 
 // Whether an automation target of a track has more than its one starting value.
@@ -446,7 +470,7 @@ pub fn Reader.audio_clip(mut r: Reader, mut track: Track, clip: u32) {
             source, gain, name: r.doc.text(clip, "Name"), start: w.start, offset: w.from * h.scale + h.shift, dur: w.length * h.unit
             fade_in: if i == 0 { (r.doc.num(clip, "Fades/FadeInLength") ?? 0.0) * h.unit } else { 0.0 }
             fade_out: if i == last { (r.doc.num(clip, "Fades/FadeOutLength") ?? 0.0) * h.unit } else { 0.0 }
-            tempo: h.tempo, pitch: h.pitch
+            tempo: h.tempo, pitch: h.pitch, window: if h.tempo == 0.0 && !r.set.tempos.is_empty() { .Some((w.start, w.start + w.length)) } else { .None }
         }, h.length)
     }
 }

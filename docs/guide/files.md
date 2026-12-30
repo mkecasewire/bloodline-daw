@@ -4,8 +4,8 @@
 
 Start with a mono or stereo WAV. Bloodline asks your browser to read each file.
 We tested WAV, MP3 and FLAC in Chromium. If you see **the browser cannot read this kind of file**,
-try exporting a fresh WAV from the program that made it. For a MIDI part, export the sound
-of the instrument as audio first.
+try exporting a fresh WAV from the program that made it. MIDI files
+work too, see **Import and export MIDI** below.
 
 ## Place a recording
 
@@ -28,6 +28,14 @@ Drag a name from the list into the arrangement to place another clip.
 Double-click a name to place it at the start marker.
 A clip tells Bloodline when to play a file and which part to use. Even if you trimmed the
 first clip, dragging from the list gives you the whole file again.
+
+## Import and export MIDI
+
+Drop a `.mid` file on the arrangement, or choose **Import MIDI** in the project menu. Every part becomes a track.
+A song without clips takes over the tempo and the time signature of the file, with all their changes. If the song has
+clips already, it keeps its own, and the notes follow them. The line at the bottom says what was left out.
+
+An exported MIDI file holds the changes of the tempo and the time signature too. Slides of the tempo become a step on each beat.
 
 ## Import an Ableton Live set
 
