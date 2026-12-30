@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Let notes play by chance.** Give a note a chance, a range for its velocity, or let several notes take turns. Open the
+  notes of a clip first. [Show how often notes play under the notes](app) Read more in [Writing notes](notes.md).
 - **Put note effects before an instrument.** Arpeggiator, Chord, Pitch, Random, Velocity, Note length and Note echo change what
   you play and what your clips hold. [Effects of the track](app) Read more in [Play an instrument](playing.md).
 - **Bring in a whole folder of sounds.** Drop a folder on the page, or a video for its sound.
