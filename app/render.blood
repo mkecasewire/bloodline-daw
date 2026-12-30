@@ -31,6 +31,8 @@ pub fn Model.on_render(mut m: Model, msg: RenderMsg) {
         .Freeze { id } => {
             let ids = m.song.can_freeze(id)
             if ids.is_empty() {
+                m.notice = m.refuse_outside(id)
+                if !m.notice.is_empty() { return }
                 m.notice = "Nothing to freeze. A track needs clips and an instrument or effect that is on, and no clips in the launcher."
                 return
             }
@@ -56,6 +58,7 @@ pub fn Model.on_render(mut m: Model, msg: RenderMsg) {
                     m.notice = "${t.name} is frozen. Unfreeze it first, or use Flatten in its menu."
                     return
                 }
+                if t.plays_outside() { m.notice = m.refuse_outside(t.id); return }
                 if plugged(t.to_owned()) && !m.song.is_whole(part) {
                     m.notice = "${t.name} has a VST3 plugin, so only all of its clips together can be bounced."
                     return

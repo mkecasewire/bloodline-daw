@@ -1,8 +1,8 @@
-// Hands a page the audio files that a song names, and the Live sets that it finds. It lists nothing else and never writes.
+// Hands a page the audio files that a song names, the Live sets that it finds, and the audio files in the folders that the user
+// chose. It lists nothing else and never writes.
 #include "files.h"
 #include <algorithm>
 #include <atomic>
-#include <iterator>
 
 static std::atomic<bool> sets_allowed {false};
 void allow_sets (bool on) { sets_allowed = on; }
@@ -42,23 +42,31 @@ static bool is_local (wchar_t letter) {
 	return kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE || kind == DRIVE_CDROM || kind == DRIVE_RAMDISK;
 }
 
-static HANDLE open_at (const std::wstring& path, uint64_t& size) {
+/** Where an open file or folder really is, without the last `\`; empty if Windows does not say. */
+static std::wstring real_path (HANDLE file) {
+	std::vector<wchar_t> whole (33000);
+	auto count = GetFinalPathNameByHandleW (file, whole.data (), static_cast<DWORD> (whole.size ()), 0);
+	if (!count || count >= whole.size ()) return L"";
+	if (whole[count - 1] == L'\\') count--;
+	return std::wstring (whole.data (), count);
+}
+
+/** With `inside`, a file that is not below that real path is refused. */
+static HANDLE open_at (const std::wstring& path, uint64_t& size, const std::wstring& inside = L"") {
 	if (!is_local (path[0])) return INVALID_HANDLE_VALUE;
 	// After \\?\ Windows gives no name such as CON a meaning of its own.
 	HANDLE file = CreateFileW ((L"\\\\?\\" + path).c_str (), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
 	if (file == INVALID_HANDLE_VALUE) return file;
-	wchar_t real[8];
-	std::vector<wchar_t> whole (33000);
 	unsigned char start[12];
 	DWORD done = 0;
 	LARGE_INTEGER length;
 	auto dot = path.rfind (L'.');
 	auto ending = dot == std::wstring::npos ? "?" : narrow (path.substr (dot)) + ".";
 	std::transform (ending.begin (), ending.end (), ending.begin (), [] (unsigned char c) { return static_cast<char> (tolower (c)); });
-	auto count = GetFileType (file) == FILE_TYPE_DISK ? GetFinalPathNameByHandleW (file, whole.data (), static_cast<DWORD> (whole.size ()), 0) : 0;
-	std::copy_n (whole.begin (), std::size (real), real);
+	auto real = GetFileType (file) == FILE_TYPE_DISK ? real_path (file) : L"";
 	// A link may have led to another place, such as a share.
-	bool right = count > 7 && count < whole.size () && !wcsncmp (real, L"\\\\?\\", 4) && real[5] == L':' && is_local (real[4]) &&
+	bool right = real.size () > 7 && !real.compare (0, 4, L"\\\\?\\") && real[5] == L':' && is_local (real[4]) &&
+		!real.compare (0, inside.size (), inside) && (inside.empty () || real[inside.size ()] == L'\\') &&
 		GetFileSizeEx (file, &length) && ReadFile (file, start, sizeof start, &done, nullptr) && done == sizeof start &&
 		endings (start).find (ending) != std::string::npos;
 	if (!right) { CloseHandle (file); return INVALID_HANDLE_VALUE; }
@@ -89,9 +97,8 @@ bool audio_size (const std::string& path, uint64_t& size) {
 	return true;
 }
 
-bool audio_part (const std::string& path, uint64_t at, Bytes& part) {
-	uint64_t size;
-	HANDLE file = open_audio (path, size);
+/** Reads a part and closes the file. */
+static bool read_part (HANDLE file, uint64_t size, uint64_t at, Bytes& part) {
 	if (file == INVALID_HANDLE_VALUE) return false;
 	LARGE_INTEGER to;
 	to.QuadPart = static_cast<LONGLONG> (std::min (at, size));
@@ -100,6 +107,12 @@ bool audio_part (const std::string& path, uint64_t at, Bytes& part) {
 	bool read = SetFilePointerEx (file, to, nullptr, FILE_BEGIN) && ReadFile (file, part.data (), static_cast<DWORD> (part.size ()), &done, nullptr) && done == part.size ();
 	CloseHandle (file);
 	return read;
+}
+
+bool audio_part (const std::string& path, uint64_t at, Bytes& part) {
+	uint64_t size = 0;
+	HANDLE file = open_audio (path, size);
+	return read_part (file, size, at, part);
 }
 
 /** Folders that belong to Windows or to programs. Songs are never there, and looking through them takes minutes. */
@@ -152,4 +165,80 @@ void find_sets (const std::function<bool (const std::string&)>& give) {
 		if (now) { found.clear (); last = GetTickCount64 (); }
 	}
 	give (found);
+}
+
+// ---- Folders of sounds that the user chose
+
+bool is_folder (const std::wstring& folder) {
+	bool drive = folder.size () == 2 && folder[1] == L':';
+	if (!drive && plain (narrow (folder)).empty ()) return false;
+	auto kind = is_local (folder[0]) ? GetFileAttributesW ((L"\\\\?\\" + folder + L"\\").c_str ()) : INVALID_FILE_ATTRIBUTES;
+	return kind != INVALID_FILE_ATTRIBUTES && kind & FILE_ATTRIBUTE_DIRECTORY;
+}
+
+static bool is_audio_name (const std::wstring& name) {
+	auto dot = name.rfind (L'.');
+	if (dot == std::wstring::npos) return false;
+	for (auto ending : {L".wav", L".wave", L".bwf", L".aif", L".aiff", L".aifc", L".flac", L".ogg", L".oga", L".opus", L".m4a", L".m4b", L".mp3"})
+		if (!_wcsicmp (name.c_str () + dot, ending)) return true;
+	return false;
+}
+
+bool list_samples (const std::wstring& folder, const std::function<bool (const std::string&)>& give) {
+	SetThreadErrorMode (SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX, nullptr);
+	if (!is_folder (folder)) return false;
+	// Paths from the folder on, each with its last `\\`.
+	std::vector<std::wstring> open {L""};
+	std::string found;
+	while (!open.empty ()) {
+		auto inside = open.back ();
+		open.pop_back ();
+		WIN32_FIND_DATAW entry;
+		HANDLE list = FindFirstFileExW ((L"\\\\?\\" + folder + L"\\" + inside + L"*").c_str (), FindExInfoBasic, &entry, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+		if (list == INVALID_HANDLE_VALUE) continue;
+		do {
+			std::wstring name = entry.cFileName;
+			if (name == L"." || name == L"..") continue;
+			auto path = inside + name;
+			if (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+				if (path.size () < 4000 && !is_foreign (inside.empty () ? folder : inside, entry)) open.push_back (path + L"\\");
+				continue;
+			}
+			if (!is_audio_name (name)) continue;
+			std::replace (path.begin (), path.end (), L'\\', L'/');
+			found += (found.empty () ? "" : ",") + quoted (narrow (path));
+			if (found.size () > 65536) {
+				if (!give (found)) { FindClose (list); return true; }
+				found.clear ();
+			}
+		} while (FindNextFileW (list, &entry));
+		FindClose (list);
+		if (!give ("")) return true;
+	}
+	give (found);
+	return true;
+}
+
+static HANDLE open_sample (const std::wstring& folder, const std::string& path, uint64_t& size) {
+	auto at = plain (narrow (folder) + "/" + path);
+	if (at.empty () || !is_local (at[0])) return INVALID_HANDLE_VALUE;
+	SetThreadErrorMode (SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX, nullptr);
+	HANDLE top = CreateFileW ((L"\\\\?\\" + folder + L"\\").c_str (), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+	if (top == INVALID_HANDLE_VALUE) return top;
+	auto inside = real_path (top);
+	CloseHandle (top);
+	return inside.empty () ? INVALID_HANDLE_VALUE : open_at (at, size, inside);
+}
+
+bool sample_size (const std::wstring& folder, const std::string& path, uint64_t& size) {
+	HANDLE file = open_sample (folder, path, size);
+	if (file == INVALID_HANDLE_VALUE) return false;
+	CloseHandle (file);
+	return true;
+}
+
+bool sample_part (const std::wstring& folder, const std::string& path, uint64_t at, Bytes& part) {
+	uint64_t size = 0;
+	HANDLE file = open_sample (folder, path, size);
+	return read_part (file, size, at, part);
 }

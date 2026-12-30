@@ -61,6 +61,25 @@ busy tabs or apps and record another take if sound is missing.
 If the browser crashes or the page is reloaded while you record sound, the recording comes
 back when you open Bloodline again, each input on a new track. The last few seconds can be missing.
 
+## Record the song itself
+
+A track can record what the song plays, for example to keep a wild turn at the knobs or to make a new sample from it.
+
+1. Press **R** on an audio track. In the Recording panel click its input, for example **Input 1**.
+2. Under **From the song** choose **Main**, a group, a return or another track. No microphone is needed for it. If your browser asked for
+   one, you can refuse.
+3. Record as usual. Everything you hear of that source is in it: instruments you play, clips you launch and knobs you turn.
+
+- The recording lies exactly where you heard it, and sounds the same as the original.
+- Click the input again to choose **Before volume** or **After volume**. After volume, a muted track is silent.
+- The track that records is silent meanwhile, so nothing goes round. The metronome is not recorded.
+- To hear the recording alone afterwards, mute what it was made from. Otherwise you hear both.
+
+Turn on **Start with the first sound** to record without starting the song. Click **Start recording**, then play a key or launch a clip:
+the take begins with the first sound and goes to the start marker. This is off while you also record notes.
+
+Microphones and the song can be recorded in the same take, on different tracks.
+
 ## Record several takes
 
 1. Set the **loop** around the part and turn it on.
@@ -80,7 +99,7 @@ Pick the best part of each take and let them play as one.
 2. Drag over a part of a lane. This take now plays there. Bloodline cuts the clip and adds a short crossfade, so
    that you hear no click.
 3. Drag the edge between two parts to move it. Hold **Alt** to ignore the grid.
-4. Click a part to select it and press **Up** or **Down** to go through its takes. Double-click a lane to play its
+4. Click a part to select it and press **Ctrl+Up** or **Ctrl+Down** to go through its takes. Double-click a lane to play its
    take in the whole part.
 
 **Listen** beside a lane plays that take from start to end, in time with the song. Click it again, or stop the song, to
@@ -121,6 +140,19 @@ It replaces what the track had there. One undo takes the whole recording back.
 
 The sustain pedal and the pitch and modulation wheels are recorded too. While the computer keys play notes, use the buttons
 instead of shortcuts; **Esc** gives the shortcuts back.
+
+## Keep what you just played
+
+You played something good, but nothing was recording? Press **Shift+R**, or click **Keep what I just played** in the
+Recording panel or beside the piano keys. The command search has it too. Bloodline remembers the notes of the last five minutes for each track,
+until you close or reload the page. It remembers notes only, not sound from a microphone.
+
+- If the song was playing, the notes land where you heard them. If it went round a loop, the clip plays the last round,
+  and the rounds before it are takes to choose from.
+- If the song was stopped, the clip begins at the start marker. A pause of more than ten seconds begins a new clip.
+- In a song without any clips Bloodline can offer the tempo you played at, if it hears a clear beat. Nothing changes until you choose it.
+- If a clip is in the way, Bloodline asks before it replaces that part. One undo takes the notes back out.
+- Press it again for what you played before that. Notes that are in a recording are not kept twice.
 
 ## Both at once
 

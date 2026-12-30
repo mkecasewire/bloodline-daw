@@ -1,0 +1,75 @@
+/// The choices for the metronome: level, sounds, and clicks between the beats.
+namespace engine
+
+// 120 bpm in 4/4, and from beat 4 on 60 bpm in 3/4. A beat lasts 4000 frames, and later 8000.
+priv fn clicking() -> Engine {
+    let e = open()
+    let words = plan([], [])
+    words[3] = 1.0
+    words[14] = 8.0
+    for w in [1.0f64, 1.0, 4.0, 60.0, 0.0, 4.0, 3.0] { words.push(w) }
+    assert e.set_plan(words) == PLAN_OK
+    e
+}
+
+// Where clicks begin: the first frame of each is 0, after silence.
+priv fn onsets(x: Vec<f32>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..x.len() - 1 { if x[i] == 0.0 && x[i + 1] != 0.0 && silent(x[std.u64.saturating_sub(i, 20)..i]) { out.push(i) } }
+    out
+}
+
+test "clicks between the beats keep their place through a change of tempo and signature, whatever the block" {
+    for parts in 1u32..5 {
+        let n = parts.to_u64()
+        let want: Vec<u64> = []
+        for k in 0..7 * n { let beat = k.to_f64() / n.to_f64(); want.push(((if beat < 4.0 { beat * 4000.0 } else { 16000.0 + (beat - 4.0) * 8000.0 }) + 0.5).to_u64()) }
+        let e = clicking()
+        assert e.set_clicks(1.0, CLICK, parts, true) && e.play(0.0)
+        let (l, r) = render(mut e, 39900, 128)
+        assert onsets(l) == want && l == r
+        for block in [64u64, 4096] {
+            let other = clicking()
+            assert other.set_clicks(1.0, CLICK, parts, true) && other.play(0.0)
+            assert render(mut other, 39900, block).0 == l
+        }
+        // The first of a bar is higher, before and after the change; those between are softer than the beats.
+        let high = l[0..400].to_vec()
+        assert l[16000..16400] == high && l[4000..4400] != high && l[24000..24400] == l[4000..4400]
+        for k in 0..want.len() { if k % n != 0 { assert loudest(l[want[k]..want[k] + 400]) < 0.5 * loudest(l[4000..4400]) } }
+    }
+}
+
+test "each sound differs on the first beat and stays below its level, and the level scales it" {
+    let seen: Vec<Vec<f32>> = []
+    for sound in [CLICK, WOOD, BEEP] {
+        let e = clicking()
+        assert e.set_clicks(1.0, sound, 1, true) && e.play(0.0)
+        let (l, r) = (Vec.filled(8000, 0.0f32), Vec.filled(8000, 0.0f32))
+        let before = std.perf.heap_allocs()
+        for at in 0..20u64 { assert e.render(mut l[at * 400..at * 400 + 400], mut r[at * 400..at * 400 + 400]) == 400 }
+        assert std.perf.heap_allocs() == before
+        assert loudest(l) > 0.1 && loudest(l) < 0.6 && l[0..400] != l[4000..4400] && silent(l[500..4000])
+        let soft = clicking()
+        assert soft.set_clicks(0.5, sound, 1, true) && soft.play(0.0)
+        let (half, _) = render(mut soft, 8000, 128)
+        for i in 0..l.len() { assert near(half[i] * 2.0, l[i]) }
+        assert !seen.contains(l)
+        seen.push(l)
+    }
+    let plain = clicking()
+    assert plain.play(0.0) && render(mut plain, 8000, 128).0 == seen[0]
+}
+
+test "without the song only a count-in clicks, and bad choices change nothing" {
+    let e = clicking()
+    assert e.set_clicks(1.0, WOOD, 2, false)
+    for (level, sound, parts) in [(-0.1f64, 0u32, 1u32), (4.1, 0, 1), (std.f64.NAN, 0, 1), (1.0, 3, 1), (1.0, 0, 0), (1.0, 0, 5)] { assert !e.set_clicks(level, sound, parts, true) }
+    assert !bl_click(0, 1.0, 0, 1, true)
+    assert e.count_in(0.0, 2) == 8000
+    let (l, _) = render(mut e, 20000, 128)
+    assert onsets(l) == [0, 2000, 4000, 6000] && silent(l[8000..])
+    // It holds at once, while the song plays.
+    assert e.set_clicks(1.0, CLICK, 1, true)
+    assert onsets(render(mut e, 14000, 128).0) == [0, 4000, 12000]
+}

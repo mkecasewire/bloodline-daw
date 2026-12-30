@@ -19,6 +19,8 @@ const SHED = {
 }
 // Seconds the playhead runs on without a report of the engine, which come 30 times a second.
 const LONGEST_GUESS = 0.25
+// Two for each of `MAX_OUTLETS` in engine/outlets.blood.
+const SONG_CHANNELS = 32
 const NO_ENGINE = { code: 1, frame: -1, beat: 0 }
 
 let engineBytes
@@ -137,6 +139,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let input = null
   let hearing = []
   let skipping = false
+  // The recorder's node, and what of the song it gets.
+  let songTo = null
+  let outlets = null
+  // How the metronome sounds, once that was said.
+  let clicks = null
   // The list of `reach`.
   let reach = []
   let cells = false
@@ -189,6 +196,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     preview.stop()
     letGo()
     input = null
+    songTo = null
     lead = 0
     context = null
     if (old.state !== 'closed') old.close().catch(() => {})
@@ -235,7 +243,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       channelCount: 32,
       channelCountMode: 'clamped-max',
       channelInterpretation: 'discrete',
-      outputChannelCount: [2],
+      // The second output has what is recorded of the song, a pair of channels for each source.
+      numberOfOutputs: 2,
+      outputChannelCount: [2, SONG_CHANNELS],
       processorOptions: { wasm },
     })
     node.onprocessorerror = (event) => fail(node, event?.error ?? Error('The audio processor stopped'))
@@ -246,7 +256,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     port = node.port
     engineNode = node
     input?.connect(node)
+    if (songTo) node.connect(songTo, 1, 1)
+    if (outlets) port.postMessage(outlets)
     if (skipping) port.postMessage({ type: 'skipLate', on: true })
+    if (clicks) port.postMessage(clicks)
     if (hearing.length) port.postMessage({ type: 'hear', inputs: hearing })
     if (reach.length) port.postMessage({ type: 'reach', list: reach })
     if (turning) port.postMessage(turning)
@@ -495,8 +508,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     },
 
     /**
-     * Until `onPlayed`, `live` plays this track through a stream of the companion: `{ track, port, bpm, beatsPerBar, held }`, as in
-     * `PlayedStream`. There is one at a time.
+     * Until `onPlayed`, `live` plays this track through a stream of the companion: `{ track, port, bpm, beatsPerBar, held, wheels, lanes }`,
+     * as in `PlayedStream`. There is one at a time.
      */
     playStream(stream) {
       endPlayed()
@@ -524,6 +537,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage({ type: 'openBus', ...stream }, [stream.port])
     },
 
+    /** Gives a stream other lanes, of an instrument played by hand by its `track` or of `openBus` by its `device`. */
+    streamLanes(change) {
+      port?.postMessage({ type: 'streamLanes', ...change })
+    },
+
     closeBus(device) {
       port?.postMessage({ type: 'closeBus', device })
     },
@@ -539,6 +557,29 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       hearing = inputs
       if (port) return port.postMessage({ type: 'hear', inputs })
       open().catch((error) => report(error.message))
+    },
+
+    /** Gives a node of the recorder the sound of `outlets` at its second input, and no other node any more. */
+    connectSong(node) {
+      if (engineNode && songTo) engineNode.disconnect(songTo, 1, 1)
+      songTo = node
+      if (engineNode && node) engineNode.connect(node, 1, 1)
+    },
+
+    /**
+     * What is recorded of the song: `{ track, after }` for each source, with track 0 for the main track and `after` for the
+     * sound after its volume. Each gets two channels, in this order. They come `later` frames after they are heard.
+     */
+    outlets(sources, later = 0) {
+      outlets = { type: 'outlets', sources, later }
+      if (port) return port.postMessage(outlets)
+      open().catch((error) => report(error.message))
+    },
+
+    /** Sets how the metronome sounds: `level` in dB, `sound`, clicks in a beat, and whether the song has them too. */
+    clicks({ level, sound, parts, song }) {
+      clicks = { type: 'clicks', level: 10 ** (level / 20), sound, parts, song }
+      port?.postMessage(clicks)
     },
 
     /** Leaves out the effects that look ahead, from the next whole plan on. */
