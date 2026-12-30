@@ -101,7 +101,7 @@ gets `audible`.
 | Automation | 2,048 lanes, 100,000 points | unknown target or parameter; two lanes for one parameter; out of order; three points on a beat |
 | Takes | 999 | any take that does not fit in its sample |
 | Stretch | speed 0.25 to 4, pitch -24 to 24 | tempo not 0 and not 20 to 400; a note clip with a tempo other than 60 or a pitch |
-| File | 64 MB, the waveforms of 35 hours | checked before decoding, which allocates everything. An import that would pass it is refused |
+| File | 112 MiB, the waveforms of 35 hours | checked before decoding, which allocates everything. An import that would pass it is refused |
 
 **Where ranges come from.** `session` must know each device's ranges but may not depend on `fx` or `synth`: they need
 the `.Fs` capability, and the compiler then demands it of `session` and `app` as well (tested). So the kinds, names,

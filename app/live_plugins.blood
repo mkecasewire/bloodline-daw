@@ -11,22 +11,37 @@ pub struct LiveConversion {
     pub converted: str = ""
 }
 
-/// The VST3 version of a VST2 plugin: the only one with exactly this maker and name. VST2 names often begin with the maker, which
-/// then need not be known, as in “FabFilter Pro-Q 3”.
-pub fn Vst.replacement(v: Vst, name: str, vendor: str, instrument: bool) -> str {
-    let maker = std.text.lower(vendor.trim())
-    let title = std.text.lower(name.trim())
-    if title.is_empty() { return "" }
-    let found = ""
-    for k in v.known {
-        let (by, called) = (std.text.lower(k.vendor.trim()), std.text.lower(k.name.trim()))
-        if k.id.len() != 32 || k.instrument != instrument || by.is_empty() { continue }
-        if (called == title && by == maker) || "$by $called" == title {
-            if !found.is_empty() && found != k.id { return "" }
-            found = k.id.clone()
-        }
+// A name without case, spaces, punctuation and the file endings of old plugins, so “FabFilter Pro-Q 3 (x64)” is “fabfilterproq3”.
+priv fn plain(name: str) -> str {
+    let out = ""
+    let word = ""
+    for c in "${std.text.lower(name)} ".chars() {
+        if std.text.is_alphanumeric(c) { word.push_char(c); continue }
+        match word { "64" | "x64" | "x86" | "win64" | "64bit" | "vst" | "vst2" | "vst3" => {}, _ => out.push(word) }
+        word = ""
     }
-    found
+    out
+}
+
+/// The VST3 version of a VST2 plugin, by its id or else by its name. Empty if there is none or more than one. A plugin that
+/// replaces its own VST2 version may have the old id inside the new one. A VST2 name often begins with the maker.
+pub fn Vst.replacement(v: Vst, id: str, name: str, vendor: str, instrument: bool) -> str {
+    let maker = plain(vendor)
+    let title = plain(name)
+    let by_id = ""
+    let by_name = ""
+    let (ids, names) = (0u64, 0u64)
+    for k in v.known {
+        if k.id.len() != 32 || k.instrument != instrument { continue }
+        if id.len() == 8 && std.text.lower(k.id).starts_with(std.text.lower("565354$id")) {
+            if by_id != k.id { by_id = k.id.clone(); ids += 1 }
+        }
+        let (by, called) = (plain(k.vendor), plain(k.name))
+        if title.is_empty() || called.is_empty() { continue }
+        let same = called == title && (maker.is_empty() || (!by.is_empty() && (by.starts_with(maker) || maker.starts_with(by))))
+        if (same || (!by.is_empty() && "$by$called" == title)) && by_name != k.id { by_name = k.id.clone(); names += 1 }
+    }
+    if ids == 1 { by_id } else if names == 1 { by_name } else { "" }
 }
 
 // The reader normalises class IDs to upper case. Prefer the companion's own spelling when opening one.
@@ -66,7 +81,7 @@ priv fn prepare_chain(vst: Vst, devices: [ableton.Device], mut requests: Vec<Liv
         if d.chains.len() == 1 { prepare_chain(vst, d.chains[0].devices, mut requests) }
         let .Some(p) = d.plugin else { continue }
         if !p.vst2 || p.damaged || p.id.is_empty() || p.state.is_empty() { continue }
-        let id = vst.replacement(p.name, p.vendor, p.instrument)
+        let id = vst.replacement(p.id, p.name, p.vendor, p.instrument)
         if !id.is_empty() {
             requests.push(LiveConversion { source: p.source, original: p.id.clone(), replacement: id, state: p.state.clone() })
         }
@@ -118,7 +133,7 @@ pub fn Vst.match_live(v: Vst, p: ableton.Plugin, conversions: [LiveConversion]) 
         state: p.state.clone(), vst2: p.vst2
     }
     if p.vst2 {
-        plugin.replacement = v.replacement(p.name, p.vendor, p.instrument)
+        plugin.replacement = v.replacement(p.id, p.name, p.vendor, p.instrument)
         if plugin.replacement.is_empty() { return (move plugin, .NoVersion) }
         plugin.replacement_state = accepted_state(conversions, p.source, plugin.replacement)
         let kept = !plugin.replacement_state.is_empty()

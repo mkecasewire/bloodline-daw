@@ -1,0 +1,153 @@
+/// Automation and motions behind effects that add delay. The song is a row of single frames of sound, so what a gate lets
+/// through can be read off one by one. A step has 64 frames, and a limiter is 16 frames late at 8 kHz, so ten are later than a step.
+namespace engine
+
+priv const LATE: u64 = 160
+
+// Quiet enough that no limiter acts.
+priv fn add_dots(mut e: Engine, places: [u64]) {
+    let data: Vec<f32> = Vec.filled(4000, 0.0)
+    for at in places { data[at] = 0.01 }
+    assert e.begin_sample(1, 1, 4000) && e.write_sample(1, 0, 0, data)
+}
+
+// A track (row 1) in a group (0), with a send to a return (2). Either the group is heard or the return. There are five
+// limiters for each row in `limiters`.
+priv fn gated(by_return: bool, limiters: [f64], what: f64, index: f64, points: [(f64, f64)]) -> Vec<f64> {
+    let w = plan([1.0, 2.0, 3.0], [clip(1.0, 1.0, 0.0, 0.0, 4000.0)])
+    w[21] = if by_return { 0.0 } else { 1.0 }
+    w[24] = 1.0
+    w[31] = 0.0
+    w[36] = 2.0
+    w[12] = 1.0
+    let clip_words = w[38..].to_vec()
+    w.truncate(38)
+    w.append_copy([9.0, 1.0, 2.0, if by_return { 1.0 } else { 0.0 }])
+    w.append_copy(clip_words)
+    let owners: Vec<f64> = []
+    for x in limiters { for _ in 0..5u64 { owners.push(x) } }
+    owners.sort()
+    let all = with_devices(w, [(10.0 + i.to_f64(), owners[i], catalog.LIMITER) for i in 0..owners.len()])
+    all[17] = 1.0
+    all[18] = points.len().to_f64()
+    all.append_copy([what, index, 0.0, points.len().to_f64()])
+    for (frame, value) in points { all.append_copy([frame / RATE, value]) }
+    all
+}
+
+// Open to 640 and from 1280.
+priv const GATE: [(f64, f64); 6] = [(0.0, 1.0), (640.0, 1.0), (640.0, 0.0), (1280.0, 0.0), (1280.0, 1.0), (4000.0, 1.0)]
+
+test "a gate drawn as automation opens and closes on its beat wherever the limiters are" {
+    // Whether the return is heard, whose limiters there are, and what the gate is: volume (0) of a row, 3 being main, or the send (2).
+    let cases: Vec<(bool, Vec<f64>, f64, f64)> = [
+        // Behind both: on the track, a group, a return, a send and the main track.
+        (false, [1.0, 1.0], 0.0, 1.0), (false, [0.0, 1.0], 0.0, 0.0), (true, [1.0, 2.0], 0.0, 2.0)
+        (true, [1.0, 1.0], 2.0, 0.0), (false, [1.0, 3.0], 0.0, 3.0)
+        // Between them, and before both.
+        (false, [0.0, 1.0], 0.0, 1.0), (true, [1.0, 2.0], 2.0, 0.0), (false, [3.0, 3.0], 0.0, 1.0)
+    ]
+    for k in 0..cases.len() {
+        let (by_return, limiters, what, index) = cases[k].clone()
+        for block in [64u64, 100, 4096] {
+            let e = open()
+            add_dots(mut e, [560, 600, 700, 1200, 1330])
+            assert e.set_plan(gated(by_return, limiters, what, index, GATE)) == PLAN_OK && e.play(0.0)
+            assert e.latency() == LATE
+            let (l, _) = render(mut e, 1500, block)
+            assert near(l[560 + LATE], 0.01) && near(l[1330 + LATE], 0.01)
+            assert near(l[700 + LATE], 0.0) && near(l[1200 + LATE], 0.0)
+            // Behind both, the step that ends with the cut begins at 768, and this comes at 760.
+            if k < 5 { assert near(l[600 + LATE], 0.01) }
+        }
+    }
+}
+
+test "after a seek and around a loop the gate stays with its beat" {
+    let e = open()
+    add_dots(mut e, [100, 600, 700, 1200])
+    let words = gated(false, [1.0, 1.0], 0.0, 1.0, [(0.0, 1.0), (640.0, 1.0), (640.0, 0.0), (1280.0, 0.0)])
+    words[4] = 1.0
+    words[6] = 1280.0 / RATE
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let (l, _) = render(mut e, 4000, 128)
+    for round in 0..3u64 {
+        let from = 1280 * round + LATE
+        assert near(l[from + 100], 0.01) && near(l[from + 600], 0.01)
+        // The second comes when the playhead is back at the beginning, where the gate is open.
+        assert near(l[from + 700], 0.0) && near(l[from + 1200], 0.0)
+    }
+    // Lands after the 40 frames of the fade.
+    assert e.seek(550.0 / RATE)
+    let (s, _) = render(mut e, 400, 128)
+    assert near(s[40 + 50 + LATE], 0.01) && near(s[40 + 150 + LATE], 0.0)
+}
+
+test "a stop leaves the gate open for what is still on its way" {
+    let e = open()
+    add_constant(mut e, 1, 4000, 0.01)
+    assert e.set_plan(gated(false, [1.0, 1.0], 0.0, 1.0, GATE)) == PLAN_OK && e.play(0.0)
+    let _ = render(mut e, 660, 128)
+    // What is heard then is from 500, where the gate is open, and it stays so. The clip faded from 660 to 700.
+    let _ = e.stop()
+    let (l, _) = render(mut e, 300, 128)
+    for i in 0..160u64 { assert near(l[i], 0.01) }
+    assert l[180] > 0.0 && silent(l[201..])
+}
+
+test "a setting behind limiters moves with the sound that reaches it" {
+    // Makeup from 0 to 24 dB at 640, before both limiters and after them.
+    for first in [0u64, 10] {
+        let e = open()
+        add_dots(mut e, [560, 1200])
+        let kinds = Vec.filled(11, catalog.LIMITER)
+        kinds[first] = catalog.COMPRESSOR
+        let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 4000.0)]), [(10.0 + i.to_f64(), 0.0, kinds[i]) for i in 0..11])
+        words[17] = 1.0
+        words[18] = 4.0
+        words.append_copy([1.0, first.to_f64(), MAKEUP.to_f64(), 4.0])
+        for (frame, value) in [(0.0f64, 0.0f64), (640.0, 0.0), (640.0, 24.0), (4000.0, 24.0)] { words.append_copy([frame / RATE, value]) }
+        assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+        let (l, _) = render(mut e, 1500, 128)
+        assert near(l[560 + LATE], 0.01) && l[1200 + LATE] > 0.15
+    }
+}
+
+test "a motion of the volume behind limiters jumps with the sound" {
+    let e = open()
+    add_dots(mut e, [500, 800, 1500])
+    let words = gated(false, [1.0, 1.0], 0.0, 0.0, [(0.0, 1.0)])
+    // High for 1000 frames and low for as many. It leaves for the other level 80 frames before.
+    words.append_copy([0.0, 1.0, 0.0, SQUARE, 0.5, 0.25, 0.0, 0.0])
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let (l, _) = render(mut e, 1700, 128)
+    assert near(l[800 + LATE], l[500 + LATE]) && l[500 + LATE] > 1.2 * l[1500 + LATE]
+}
+
+test "the line over a clip comes before the limiters and needs no correction" {
+    let e = open()
+    add_dots(mut e, [600, 639, 641])
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 4000.0)]), [(10.0 + i.to_f64(), 0.0, catalog.LIMITER) for i in 0..10u64])
+    assert e.set_plan(with_lines(words, [(0.0, [(0.0, 1.0), (640.0, 1.0), (640.0, 0.0), (4000.0, 0.0)])])) == PLAN_OK && e.play(0.0)
+    let (l, _) = render(mut e, 1000, 128)
+    assert near(l[600 + LATE], 0.01) && near(l[639 + LATE], 0.01) && l[641 + LATE] == 0.0
+}
+
+test "what is played live comes no later than through the same effects without a lane" {
+    for lanes in [0.0f64, 1.0] {
+        let e = open()
+        let words = gated(false, [1.0, 1.0], 0.0, 1.0, GATE)
+        if lanes == 0.0 { words[17] = 0.0; words[18] = 0.0; words.truncate(words.len() - 16) }
+        assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+        assert e.hear_on(0, 2)
+        let heard: Vec<f32> = []
+        for k in 0..6u64 {
+            let given: Vec<f32> = Vec.filled(128, 0.0)
+            if k == 2 { given[5] = 0.01 }
+            assert e.give_input(0, given, given)
+            let (l, _) = render(mut e, 128, 128)
+            heard.append_copy(l)
+        }
+        for i in 0..heard.len() { assert (heard[i] > 0.001) == (i == 256 + 5 + LATE) }
+    }
+}

@@ -1,0 +1,39 @@
+/// Prepare impulse responses between render calls, using only complete recordings.
+namespace engine
+
+priv fn prepare_room(mut u: Unit, rate: f32, id: u32, samples: [Sample]) -> bool {
+    if u.room.is_empty() { u.room.push(fx.RoomJob.new()) }
+    if id != 0 && samples.find_index({ s => s.id == id }) is .Some(i) {
+        return u.room[0].step(mut u.device, rate, id, samples[i].frames, samples[i].channels)
+    }
+    u.room[0].step(mut u.device, rate, id, 0, [])
+}
+
+fn Engine.room_changed(mut e: Engine, id: u32) {
+    for unit in mut e.units {
+        for job in mut unit.room {
+            if job.changed(id) { e.room_work = true }
+        }
+    }
+}
+
+/// Advance at most one response. Offline callers finish all work before starting playback.
+pub fn Engine.room_step(mut e: Engine) -> bool {
+    if !e.room_work { return false }
+    for i in 0..e.current.slots.len() {
+        let d = e.current.plan.devices[i]
+        if d.kind != catalog.ROOM { continue }
+        let id = e.current.plan.device_samples[d.first_slot]
+        if prepare_room(mut e.units[e.current.slots[i]], e.rate.to_f32(), id, e.samples) { return true }
+    }
+    e.room_work = false
+    false
+}
+
+/// Prepare a room between blocks. True if another step is needed.
+@export("bl_room_step")
+pub fn bl_room_step(handle: u64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.room_step()
+}
