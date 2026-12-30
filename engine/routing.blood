@@ -16,6 +16,8 @@ priv struct Tap {
     bus: u64
     gain: Ramp
     previous: Option<u64>
+    /// Takes the sound before the fader.
+    before: bool
     delay: u64 = 0
 }
 
@@ -31,13 +33,13 @@ priv fn same_material(a: Plan, b: Plan) -> bool {
     for i in 0..a.sends.len() {
         let x = a.sends[i]
         let y = b.sends[i]
-        if x.id != y.id || x.from != y.from || x.to != y.to || x.row != y.row { return false }
+        if x.id != y.id || x.from != y.from || x.to != y.to || x.row != y.row || x.before != y.before { return false }
     }
     true
 }
 
 /// Tracks and groups from last to first, then returns, except that a track waits for those its keys come from.
-/// `.None` if that goes round in a circle.
+/// and a return for those that send to it. `.None` if that goes round in a circle.
 priv fn run_order(tracks: [TrackSpec], sends: [Send], devices: [DeviceSpec]) -> Option<Vec<u64>> {
     let n = tracks.len()
     let usual: Vec<u64> = Vec.with_capacity(n)
@@ -45,7 +47,8 @@ priv fn run_order(tracks: [TrackSpec], sends: [Send], devices: [DeviceSpec]) -> 
     for i in 0..n { if tracks[i].kind == 2 { usual.push(i) } }
     // The main track comes after everything, so its keys change nothing.
     let keys = [d for d in devices if d.key != NO_UNIT && d.owner < n]
-    if keys.is_empty() { return .Some(move usual) }
+    let straight = !tracks.any({ t => t.kind == 2 && t.out < n }) && !sends.any({ s => tracks[s.from].kind == 2 })
+    if keys.is_empty() && straight { return .Some(move usual) }
     // How many each track still waits for.
     let waits = Vec.filled(n, 0u64)
     for t in tracks { if t.out < n { waits[t.out] += 1 } }
@@ -103,9 +106,10 @@ priv fn prepare_routes(mut m: Mix, old: Mix) {
             if previous is .Some(j) {
                 let was = old.plan.sends[j]
                 if old.plan.tracks[was.to].id != m.plan.tracks[send.to].id ||
-                    old.plan.tracks[was.from].id != m.strips[i].id { changed = true }
+                    old.plan.tracks[was.from].id != m.strips[i].id || was.before != send.before { changed = true }
             } else { changed = true }
-            m.taps.push(Tap { bus: m.strips[send.to].bus, gain: ramp_at(send.gain), previous })
+            m.taps.push(Tap { bus: m.strips[send.to].bus, gain: ramp_at(send.gain), previous, before: send.before })
+            if send.before { m.strips[i].is_split = true }
         }
         m.strips[i].send_end = m.taps.len()
         if m.strips[i].previous is .Some(j) {
@@ -166,6 +170,38 @@ priv fn add_fixed(source: [f32], gain: f32, mut dest: [f32]) -> f32 {
     peak
 }
 
+// The sends before the fader. Only a mute and a change of route or effects turn them down, so `route` can go on from here.
+priv fn route_early(mut s: Strip, mut taps: [Tap], mut buses: [Bus], left: [f32], right: [f32]) {
+    let n = left.len()
+    let late = s.line.is_used()
+    let gate = s.gate
+    let ramp = s.gate
+    let dip = s.dip
+    let hold = s.hold
+    let early = Bus {}
+    for i in 0..n {
+        let level = ramp_next(mut s.open) * held_ramp(mut hold, mut dip)
+        let open = ramp_next(mut ramp)
+        if !late { level *= open }
+        early.left[i] = finite_level(left[i] * level)
+        early.right[i] = finite_level(right[i] * level)
+    }
+    if late { s.early.write(early.left[0..n], early.right[0..n]) }
+    for j in s.send_start..s.send_end {
+        if !taps[j].before { continue }
+        let bus = taps[j].bus
+        if late {
+            s.early.add(taps[j].delay, n, gate, mut taps[j].gain, mut buses[bus])
+            continue
+        }
+        for i in 0..n {
+            let level = ramp_next(mut taps[j].gain)
+            buses[bus].left[i] += early.left[i] * level
+            buses[bus].right[i] += early.right[i] * level
+        }
+    }
+}
+
 priv fn route(mut s: Strip, mut taps: [Tap], mut buses: [Bus], mut left: [f32], mut right: [f32]) {
     let n = left.len()
     let dest = s.out
@@ -178,6 +214,7 @@ priv fn route(mut s: Strip, mut taps: [Tap], mut buses: [Bus], mut left: [f32], 
         s.peak_r = std.num.max(s.peak_r, r)
         return
     }
+    if s.is_split { route_early(mut s, mut taps, mut buses, left, right) }
     let peak_l = s.peak_l
     let peak_r = s.peak_r
     // With a line, the gate comes after it.
@@ -203,11 +240,13 @@ priv fn route(mut s: Strip, mut taps: [Tap], mut buses: [Bus], mut left: [f32], 
         s.line.write(left, right)
         s.line.add(s.delay, n, gate, mut ramp_at(1.0), mut buses[dest])
         for j in s.send_start..s.send_end {
+            if taps[j].before { continue }
             s.line.add(taps[j].delay, n, gate, mut taps[j].gain, mut buses[taps[j].bus])
         }
         return
     }
     for j in s.send_start..s.send_end {
+        if taps[j].before { continue }
         let bus = taps[j].bus
         for i in 0..n {
             let level = ramp_next(mut taps[j].gain)

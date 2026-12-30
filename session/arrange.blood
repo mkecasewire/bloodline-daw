@@ -122,14 +122,15 @@ priv fn place_tracks(mut p: Project, tracks: Vec<Track>) {
         let inside = kind != RETURN && tracks[0..i].any({ g => g.kind == GROUP && g.id == t.group })
         let sends: Vec<Send> = []
         for x in t.sends {
-            if kind == RETURN || !has(returns, x.to) { continue }
+            if !has(returns, x.to) || x.to == t.id { continue }
             let to = renamed(rows, x.to)
-            if !sends.view_of().any({ y => y.to == to }) { sends.push(Send { id: x.id, to, gain: finite(x.gain, 0.0, MAX_GAIN) }) }
+            if !sends.view_of().any({ y => y.to == to }) { sends.push(Send { id: x.id, to, gain: finite(x.gain, 0.0, MAX_GAIN), before: x.before }) }
         }
         let made = Track {
             id: rows[i].1, name: clean_name(t.name) ?? "Track", colour: t.colour % PALETTE_SIZE
             gain: finite(t.gain, 0.0, MAX_GAIN), pan: finite(t.pan, -1.0, 1.0), kind
-            group: if inside { renamed(rows, t.group) } else { 0 }, solo: t.solo && kind != RETURN, sends, ..t
+            group: if inside { renamed(rows, t.group) } else { 0 }, solo: t.solo && kind != RETURN, sends
+            delay: finite(t.delay, -MAX_TRACK_DELAY, MAX_TRACK_DELAY), ..t
         }
         made.frozen = .None
         keep_known(mut made)
@@ -137,6 +138,7 @@ priv fn place_tracks(mut p: Project, tracks: Vec<Track>) {
         p.tracks.push(move made)
         p.tracks[i].lanes = fitted_lanes(p, p.tracks[i].id, p.tracks[i].lanes)
     }
+    if !returns_fit(p) { for t in mut p.tracks { if t.kind == RETURN { t.sends = [] } } }
 }
 
 // The last cell of a place counts. Left out are cells without a row, a track, or complete audio or notes.

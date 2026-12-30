@@ -83,9 +83,15 @@ priv struct Strip {
     /// Delay of the way to `out`; those of the sends are in their taps.
     delay: u64 = 0
     line: Line = Line {}
+    /// Whether it has sends before the fader, which only a mute closes, and their way to the returns.
+    is_split: bool = false
+    open: Ramp = Ramp { now: 1.0, target: 1.0 }
+    early: Line = Line {}
     /// How long a track holds back its clips and instrument, so that the keys of its effects come in time, and where.
     start: u64 = 0
     intake: Line = Line {}
+    /// What is played live does not wait there, because tracks are heard at different times on purpose.
+    hurries: bool = false
     /// Another track follows it, so it runs on while it is muted.
     is_key: bool = false
     /// The same for a motion.
@@ -308,7 +314,7 @@ pub fn Engine.set_plan(mut e: Engine, words: [f64]) -> u32 {
     for t in plan.tracks {
         let index = previous.find_index({ s => s.id == t.id })
         if index != .Some(strips.len()) { changed = true }
-        strips.push(Strip { id: t.id, left: ramp_at(t.left), right: ramp_at(t.right), previous: index })
+        strips.push(Strip { id: t.id, left: ramp_at(t.left), right: ramp_at(t.right), open: ramp_at(opening(t)), previous: index })
     }
     e.crossfade = replace || changed || plan.clips != e.current.plan.clips
     e.next = Mix { plan: move plan, strips: move strips, voices: [] }
@@ -395,10 +401,12 @@ priv fn Engine.activate(mut e: Engine) {
             if live {
                 ramp_to(mut e.current.strips[i].left, t.left, smooth)
                 ramp_to(mut e.current.strips[i].right, t.right, smooth)
+                ramp_to(mut e.current.strips[i].open, opening(t), smooth)
                 ramp_to(mut e.current.strips[i].gate, 1.0, rise)
             } else {
                 e.current.strips[i].left = ramp_at(t.left)
                 e.current.strips[i].right = ramp_at(t.right)
+                e.current.strips[i].open = ramp_at(opening(t))
             }
         }
         for i in 0..e.current.taps.len() {
@@ -461,6 +469,9 @@ priv fn Engine.activate(mut e: Engine) {
                 s.right = was.right
                 ramp_to(mut s.left, left, smooth)
                 ramp_to(mut s.right, right, smooth)
+                let open = s.open.target
+                s.open = was.open
+                ramp_to(mut s.open, open, smooth)
             }
         }
     }
@@ -689,6 +700,7 @@ priv fn Engine.settle(mut e: Engine) {
         s.gate = ramp_at(1.0)
         s.left = ramp_at(s.left.target)
         s.right = ramp_at(s.right.target)
+        s.open = ramp_at(s.open.target)
     }
     for p in mut e.players { if p.instrument.active() { p.stale = true } }
     for u in mut e.units { settle_unit(mut u) }
@@ -914,9 +926,10 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
                 e.fade_sources(n)
             }
             e.play_strip(i, n)
-            e.mix_input(i, n)
             let start = e.current.strips[i].start
+            if start == 0 || !e.current.strips[i].hurries { e.mix_input(i, n) }
             if start > 0 { e.current.strips[i].intake.pass(start, mut e.mix_l[0..n], mut e.mix_r[0..n]) }
+            if start > 0 && e.current.strips[i].hurries { e.mix_input(i, n) }
         } else {
             let bus = e.current.buses[slot]
             for k in 0..n {
@@ -979,7 +992,8 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
 /// Whether a strip is muted and has faded out. Its effects are then reset and its ramps arrive unheard.
 priv fn Engine.skip(mut e: Engine, i: u64) -> bool {
     let s = e.current.strips[i]
-    let gone = s.line.sounding == 0 && s.left.now == 0.0 && s.left.left == 0 && s.right.now == 0.0 && s.right.left == 0
+    let shut = !s.is_split || (s.early.sounding == 0 && s.open.now == 0.0 && s.open.left == 0)
+    let gone = shut && s.line.sounding == 0 && s.left.now == 0.0 && s.left.left == 0 && s.right.now == 0.0 && s.right.left == 0
     // What a mute leaves in the intake would sound when it ends, so such a strip runs on too.
     if e.current.plan.tracks[i].audible || !gone || s.is_key || s.is_followed || s.start > 0 {
         e.current.strips[i].off = false
@@ -1055,6 +1069,9 @@ priv struct Edge {
 priv fn mix_strip(m: Mix, index: u64, samples: [Sample], edge: Edge, mut left: [f32], mut right: [f32]) {
     mix_voices(m.voices[m.strips[index].first..m.strips[index].limit], m.plan.points, samples, edge, mut left, mut right)
 }
+
+// What a mute leaves of the sends before the fader.
+priv fn opening(t: TrackSpec) -> f32 { if t.audible { 1.0 } else { 0.0 } }
 
 /// Neither a cell nor a key played by hand is in the sounds made ahead of playback, so with one, everything is mixed live.
 priv fn Engine.turn_stand_ins(mut e: Engine) {
