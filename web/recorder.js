@@ -1,4 +1,5 @@
 // Recording from a microphone or line input. Uses the app's AudioContext, whose clock numbers every recorded frame.
+import { outputDelay } from './output-time.js'
 import { breathe } from './wasm.js'
 
 // Frames per block of a recording in progress: 2 MB a channel, about 11 seconds.
@@ -659,7 +660,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
      * when the browser does not say, and `total` is then too small.
      */
     latency() {
-      const output = (context.baseLatency || 0) + (context.outputLatency || 0)
+      const output = (context.baseLatency || 0) + outputDelay(context)
       const from = input?.track.getSettings().latency ?? null
       return { total: output + (from ?? 0), output, input: from }
     },

@@ -7,6 +7,23 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Give clips colours of their own.** Select some clips, or right-click a cell of the launcher, and choose **Colour…**.
+  Ableton sets bring theirs. [Colour of the clips…](app) Read more in [The arrangement](arrangement.md).
+- **Use everything from the keyboard, and with a screen reader.** The arrow keys now go from clip to clip. Hold Ctrl to move
+  clips, Alt to trim and fade them, and press N in the note editor to write notes. You can also change every shortcut.
+  [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
+- **Play the synths on your desk.** A track can send its notes, bends and knob moves to a synthesizer or drum machine over MIDI.
+  Select an instrument track first. [Use instrument: Hardware synth](app) Read more in [Choose an instrument](instruments.md).
+- **Let loops play a song by themselves.** In the launcher, right-click a cell and choose **What follows…**, or give a whole
+  row a next one and a tempo of its own. Read more in [Launching loops](launcher.md).
+- **Move a track a few milliseconds.** Track delay makes one track earlier or later than the others. Sends can come before the
+  fader, and a return can feed another return. [Track delay…](app) Read more in [Mixing](mixing.md).
+- **Keep what you just played, though nothing was recording.** Press Shift+R after a good idea, and the notes become a clip.
+  [Keep what I just played](app) Read more in [Record notes and sound](recording.md).
+- **Use your own sample folders.** Add a folder under **Sounds**, search it together with the built-in sounds, hear loops at the
+  tempo of the song and give the best ones a star. [Add a folder of sounds…](app) Read more in [Files and formats](files.md).
+- **Hear MIDI files with fitting instruments.** Each part gets the nearest of our sounds, with its volume, pan and name, and a
+  SoundFont of yours can play them all. [Import MIDI](app) Read more in [Files and formats](files.md).
 - **Write music for a video.** Drop a video on the page. It plays in a small window, in step with the song. [Video](app)
   Read more in [Files and formats](files.md).
 - **Let notes play by chance.** Give a note a chance, a range for its velocity, or let several notes take turns. Open the
@@ -31,6 +48,10 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   [Look through Ableton sets…](app) Read more in [From Ableton Live](ableton.md).
 - **Shape a sample with a filter.** The sampler now has a filter, a pitch envelope, glide and reverse, on the page **Filter and more**,
   and Simplers from Ableton use them. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Play a song in another tuning.** Choose quarter tones, just intonation, an old temperament or a Scala file, and every instrument
+  but the drums follows it. [Tuning of the song…](app) Read more in [Other tunings](tunings.md).
+- **Find the audio of old Ableton sets more often.** Choose a large sample folder, a renamed project or only its `Samples` folder.
+  [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Keep the synths of an Ableton set.** Operator, Analog and Wavetable keep their settings, and old VST2 plugins find their VST3 versions.
   Read more in [From Ableton Live](ableton.md).
 - **Keep the movement of an Ableton set.** Bend and modulation, the pedal, level lines, switches and the automation of VST3 plugins
@@ -41,6 +62,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   Read more in [Launching loops](launcher.md).
 - **Put note effects before an instrument.** Arpeggiator, Chord, Pitch, Random, Velocity, Note length and Note echo change what
   you play and what your clips hold. [Effects of the track](app) Read more in [Play an instrument](playing.md).
+- **Automate your arpeggios.** Their speed, length and order can change within a held chord, and so can the settings of all
+  note effects. Arpeggiator also has an offset, repeats, a groove and a fade. Read more in [Automation](automation.md).
 - **Bring in a whole folder of sounds.** Drop a folder on the page.
   [Import a folder…](app) Read more in [Files and formats](files.md).
 - **Mix with knobs and faders.** Connect a MIDI controller or a Mackie Control desk, then right-click a volume or pan slider.

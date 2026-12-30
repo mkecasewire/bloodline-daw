@@ -1,0 +1,39 @@
+/// Drives the panel of clip colours in the whole interface.
+namespace app
+
+// The clips and their own colours in order of time, as `beat:colour`.
+priv fn own_colours(r: Rig) -> str {
+    let clips = [c.clone() for c in r.m.song.project().clips]
+    clips.sort_by { a, b => a.start.cmp(b.start) }
+    std.text.join(["${c.start.to_u32()}:${if c.colour is .Some(k) { "$k" } else { "-" }}" for c in clips], " ")
+}
+
+test "selected clips get a colour from the menu, and look like their track again" {
+    let r = Rig.new()
+    r.m.picked = [c.id for c in r.m.song.project().clips if c.start != 4.0]
+    r.m.menu = .Lane { x: 400.0, y: 60.0 }
+    r.redraw()
+    r.press_button("Colour…")
+    assert r.m.menu is .ClipColour
+    r.press_button("Colour 5")
+    assert own_colours(r) == "0:4 4:- 8:4"
+    r.key(CTRL, 122.0)
+    assert own_colours(r) == "0:- 4:- 8:-"
+    r.m.song.set_clip_colour(r.m.picked, .Some(2))
+    // The search opens the same panel.
+    r.run("Colour of the clips")
+    assert r.m.menu is .ClipColour
+    r.press_button("Like the track")
+    assert own_colours(r) == "0:- 4:- 8:-"
+}
+
+test "a cell of the launcher gets a colour from its menu" {
+    let r = stage()
+    let cell = r.m.song.set_cell_sample(row_id(r, 0), track_id(r, 0), 1) ?? 0
+    r.redraw()
+    r.key(SHIFT_KEY, 63245.0)
+    r.press_button("Colour…")
+    r.press_button("Colour 3")
+    assert r.m.song.cell_of(cell) is .Some(c) && c.clip is .Some(x) && x.colour == .Some(2)
+    assert r.m.launch.open
+}
