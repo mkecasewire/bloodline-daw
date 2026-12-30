@@ -156,7 +156,7 @@ pub fn Session.set_cell_notes(mut s: Session, row: u32, track: u32, name: str, d
     let .Some(clean) = tidy(xs) else { return .None }
     let before = s.p.clone()
     let id = new_id(mut s.p)
-    let sample = add_list(mut s, move clean)
+    let sample = add_list(mut s, move clean, Wheels {})
     put_cell(mut s.p, Cell { row, track, clip: .Some(CellClip {
         id, sample, name: clean_name(name) ?? "Notes", offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0
         once: false, tempo: NOTE_TEMPO

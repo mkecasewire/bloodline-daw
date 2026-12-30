@@ -49,7 +49,7 @@ One WebSocket. Requests are text: a number chosen by the page, a word, then argu
 answer is JSON with the same number as `re`, and `error` in words if it failed. Events are JSON without `re`.
 
 ```
-1 hello <key or ->            {"re":1,"version":1,"notes":true,"paired":true}
+1 hello <key or ->            {"re":1,"version":1,"notes":true,"settings":true,"paired":true}
 2 pair                        {"re":2}                       shows a code in the companion's window
 3 code 123456                 {"re":3,"key":"<64 hex digits>"}
 4 list                        {"re":4,"scanning":false,"plugins":[{"id","name","vendor","version","instrument"}],"failed":[{"file","why"}]}
@@ -59,8 +59,10 @@ answer is JSON with the same number as `re`, and `error` in words if it failed. 
 8 state 1                     a binary frame of kind 2
 9 reset 1                     {"re":9}                       forgets tails, before a jump to another place
 10 close 1                    {"re":10}
+11 settings 1                 {"re":11,"settings":[{"id","name","value"}]}    those that automation may move, values from 0 to 1
+12 text 1 <setting> <values>  {"re":12,"texts":["2.4 kHz"]}                   how the plugin writes up to 1,024 values, empty if it does not say
 
-{"event":"edit","plugin":1,"count":17}                       the user turned something; count grows by one each time
+{"event":"edit","plugin":1,"count":17,"setting":5}           the user turned something; count grows by one each time. Without setting if it is not one knob
 {"event":"changed","plugin":1,"latency":128}                 the plugin's delay changed
 {"event":"hidden","plugin":1}                                the user closed its window
 {"event":"gone","plugin":1}                                  its process ended without being asked to
@@ -77,15 +79,21 @@ u32 frames    audio: 1 to 65,536 per channel, always stereo. Otherwise 0
 f64 at        audio: position in frames from the start of the song. Otherwise 0
 f64 bpm
 f64 beats_per_bar
-u32 count     in an audio answer: the newest edit that this audio already includes
+u32 count     in an audio answer: the newest edit that this audio already includes. In an audio request: the number of moves, up to 65,536
 u32 extra     state 3: the VST2 id of the plugin. audio: the number of notes, up to 16,384. Otherwise 0
-then          audio: left, then right, f32 each, then the notes. state: the bytes, up to 16 MB
+then          audio: left, then right, f32 each, then the notes, then the moves. state: the bytes, up to 16 MB
 ```
 
 A note is 16 bytes: `u32` the frame in this audio, `u32` the key, `f32` the velocity and `u32` 0. Velocity 0 lets the key go.
 Notes are in order of frame, and the answer has none. Instruments get silence as audio, and those without an audio input
 ignore it. The companion's first version answers `hello` without `notes` and refuses instruments; the page then asks for a
 newer one.
+
+A move is 16 bytes: `u32` the frame in this audio, `u32` the setting, `f64` the value from 0 to 1. Moves stand together by setting, in
+order of frame, at most one on a frame. The setting runs straight from one to the next, and is steady before the first and
+after the last. The companion passes this on in pieces of 512 frames. A setting with moves does not follow its knob, and one
+that the plugin does not have does nothing. A companion that answers `hello` without `settings` knows neither moves nor the two requests
+about settings.
 
 Audio frames are answered with audio frames; sending a state is answered with `{"re":…}`. The state saved in a project is
 the VST3 component state exactly as the plugin gave it, which is also what an Ableton set holds. Settings from the VST2 version
@@ -96,5 +104,5 @@ connection.
 
 ## Left out of the first version
 
-Automation, mono and surround, 64-bit samples, sidechains, preset browsing, Mac, an installer, signing,
+Mono and surround, 64-bit samples, sidechains, preset browsing, Mac, an installer, signing,
 and starting by itself.

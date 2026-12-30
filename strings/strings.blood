@@ -19,6 +19,10 @@ priv struct Voice {
     attack: f64 = 0.0
     attack_step: f64 = 0.0
     fade: f64 = 0.0
+    live: bool = false
+    pos: f64 = 0.0
+    prev: f64 = 0.0
+    curr: f64 = 0.0
 }
 
 priv fn release(mut v: Voice) {
@@ -61,6 +65,8 @@ pub struct Instrument {
     priv fade_step: f64
     priv sounding: u64 = 0
     priv next: u64 = 0
+    priv live_ratio: f64 = 1.0
+    priv written_ratio: f64 = 1.0
 }
 
 /// Create an instrument at 8000 to 192000 Hz.
@@ -108,6 +114,34 @@ pub fn Instrument.silence(mut i: Instrument) {
     }
 }
 
+/// How many voices sound and are not on their way out.
+pub fn Instrument.voices(i: Instrument) -> u64 {
+    let count = 0u64
+    for v in i.voices { if v.gain > 0.0 && v.fade == 0.0 { count += 1 } }
+    count
+}
+
+/// The quietest of those voices and how loud it is. Of equal ones it is the oldest.
+pub fn Instrument.quietest(i: Instrument) -> Option<(u64, f64)> {
+    let best: Option<(u64, f64)> = .None
+    for k in 0..i.voices.len() {
+        let v = i.voices[k]
+        if v.gain == 0.0 || v.fade > 0.0 { continue }
+        if best is .Some((other, least)) {
+            if v.gain > least || (v.gain == least && v.order > i.voices[other].order) { continue }
+        }
+        best = .Some((k, v.gain))
+    }
+    best
+}
+
+/// Fades one voice out in at most five milliseconds.
+pub fn Instrument.fade_voice(mut i: Instrument, voice: u64) {
+    if voice >= i.voices.len() || i.voices[voice].gain == 0.0 || i.voices[voice].fade > 0.0 { return }
+    i.voices[voice].held = false
+    i.voices[voice].fade = 1.0
+}
+
 /// Whether another block needs rendering.
 pub fn Instrument.active(i: Instrument) -> bool { i.sounding > 0 }
 
@@ -138,6 +172,11 @@ priv fn slot(mut i: Instrument) -> Option<u64> {
 
 /// Start a key (0–127) with velocity 0–1. Zero releases the key. Notes above 42% of the rate are silent.
 pub fn Instrument.note_on(mut i: Instrument, pitch: u32, velocity: f64) -> bool {
+    i.press(pitch, velocity, false)
+}
+
+/// Start a key with its origin, so written notes keep apart from the hand's wheels.
+pub fn Instrument.press(mut i: Instrument, pitch: u32, velocity: f64, live: bool) -> bool {
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
     i.note_off(pitch)
     let hz = 440.0 * std.f64.exp2((pitch.to_f64() - 69.0) / 12.0)
@@ -152,8 +191,28 @@ pub fn Instrument.note_on(mut i: Instrument, pitch: u32, velocity: f64) -> bool 
     i.silencing = false
     i.next += 1
     i.voices[n].order = i.next
+    i.voices[n].live = live
     i.voices[n].start(i.rate, hz, pitch, velocity, values)
     true
+}
+
+/// Retune sounding hand-played voices by `semitones`.
+pub fn Instrument.tune_live(mut i: Instrument, semitones: f64) {
+    if !(semitones >= -2.5 && semitones <= 2.5) { return }
+    i.live_ratio = std.f64.exp2(semitones / 12.0)
+}
+
+/// The same for written voices.
+pub fn Instrument.tune_written(mut i: Instrument, semitones: f64) {
+    if !(semitones >= -2.5 && semitones <= 2.5) { return }
+    i.written_ratio = std.f64.exp2(semitones / 12.0)
+}
+
+/// Transfer a shared key to its remaining holder without starting another attack.
+pub fn Instrument.hold_as(mut i: Instrument, pitch: u32, live: bool) {
+    for v in mut i.voices {
+        if v.gain > 0.0 && v.held && v.key == pitch { v.live = live }
+    }
 }
 
 priv fn Voice.start(mut v: Voice, rate: f64, hz: f64, pitch: u32, velocity: f64, values: [f64]) {
@@ -168,11 +227,26 @@ priv fn Voice.start(mut v: Voice, rate: f64, hz: f64, pitch: u32, velocity: f64,
     v.decay = std.f64.exp(std.f64.ln(0.001) / (rate * values[5]))
     v.release = std.f64.exp(std.f64.ln(0.001) / (rate * values[6]))
     v.fade = 0.0
+    v.pos = 0.0
+    v.prev = 0.0
+    v.curr = 0.0
 }
 
 @inline
-priv fn Voice.next(mut v: Voice, fade_step: f64) -> f64 {
-    let sample = if v.plucked { next_pluck(mut v.string) } else { next_struck(mut v.struck) }
+priv fn Voice.next(mut v: Voice, fade_step: f64, ratio: f64) -> f64 {
+    let sample = if ratio == 1.0 && v.pos == 0.0 {
+        v.prev = v.curr
+        v.curr = if v.plucked { next_pluck(mut v.string) } else { next_struck(mut v.struck) }
+        v.curr
+    } else {
+        v.pos += ratio
+        while v.pos >= 1.0 {
+            v.pos -= 1.0
+            v.prev = v.curr
+            v.curr = if v.plucked { next_pluck(mut v.string) } else { next_struck(mut v.struck) }
+        }
+        v.prev + v.pos * (v.curr - v.prev)
+    }
     v.attack = std.num.min(1.0, v.attack + v.attack_step)
     let level = v.gain * v.attack
     if v.fade > 0.0 {
@@ -196,7 +270,8 @@ pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32]) -
         let x = 0.0f64
         for v in mut i.voices {
             if v.gain == 0.0 { continue }
-            x += v.next(i.fade_step)
+            let ratio = if v.live { i.live_ratio } else { i.written_ratio }
+            x += v.next(i.fade_step, ratio)
             if v.gain == 0.0 { i.sounding -= 1 }
         }
         let diff = x - i.x2

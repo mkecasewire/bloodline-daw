@@ -75,10 +75,20 @@ priv struct PluginRow {
     name: str
     // Changes with the settings.
     stamp: str
+    // Its automated settings.
+    moves: Vec<MoveRow>
     // Where the last clip that reaches it ends, in seconds.
     end: f64
     // The sample that holds its sound, 0 for none.
     sound: u32
+}
+
+@derive(std.Json)
+priv struct MoveRow {
+    // The plugin's number for the setting.
+    setting: u32
+    // Seconds and value from 0 to 1, by turns.
+    points: Vec<f64>
 }
 
 priv fn hex_id(id: str) -> bool {
@@ -288,6 +298,7 @@ pub fn Session.plugin_list(s: Session) -> str {
 priv fn list_plugins(s: Session, track: u32, chain: Vec<Device>, mut rows: Vec<PluginRow>) {
     if !chain.view_of().any({ d => runs(d) }) { return }
     let end = chain_end(s.p, track)
+    let lanes: view Vec<Lane> = if track_index(s.p, track) is .Some(i) { s.p.tracks[i].lanes } else { s.p.main_lanes }
     // Members stand below their group.
     let level: u32 = match kind_of(s.p, track) { .Some(TRACK) => 0, .Some(GROUP) => 1000 - (track_index(s.p, track) ?? 0).to_u32(), .Some(_) => 1001, .None => 1002 }
     for d in chain {
@@ -296,7 +307,14 @@ priv fn list_plugins(s: Session, track: u32, chain: Vec<Device>, mut rows: Vec<P
             let stamp = "${std.hash.xxh64(std.bytes.of_str(x.active_state()), 0)}"
             let sound: u32 = 0
             for r in s.renders { if r.device == d.id && r.cell == 0 { sound = r.sample } }
-            rows.push(PluginRow { device: d.id, track, level, plugin: x.active_id(), instrument, name: x.name.clone(), stamp, end, sound })
+            let moves: Vec<MoveRow> = []
+            for l in lanes {
+                if l.target != d.id { continue }
+                let points: Vec<f64> = []
+                for q in l.points { points.push(beats_to_seconds(q.beat, s.p.bpm)); points.push(q.value) }
+                moves.push(MoveRow { setting: l.param, points })
+            }
+            rows.push(PluginRow { device: d.id, track, level, plugin: x.active_id(), instrument, name: x.name.clone(), stamp, moves, end, sound })
         }
     }
 }
@@ -379,7 +397,7 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
             let t = s.p.tracks[i].clone()
             if !has(from_here, t.id) { continue }
             let group = if has(from_here, t.group) { t.group } else { FIRST_RENDER }
-            let sends = [x for x in t.sends if x.to == track]
+            let sends = [x.clone() for x in t.sends if x.to == track]
             alone.tracks.push(Track { group, mute: !audible[i], solo: false, sends: move sends, ..t })
         }
         alone.tracks.push(Track { lanes: move lanes, ..plain_track(track, RETURN, move effects) })

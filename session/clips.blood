@@ -324,7 +324,7 @@ priv fn snapshot(s: Session, move clips: Vec<Clip>, top: u64, from: f64, length:
     let curves = if s.carries() { copied_curves(s.p, clips, rows, top, from) } else { [] }
     for c in move clips {
         if list_index(s.lists, c.sample) is .Some(k) && !lists.view_of().any({ x => x.id == c.sample }) {
-            lists.push(NoteList { id: c.sample, notes: s.lists[k].notes.clone() })
+            lists.push(NoteList { id: c.sample, notes: s.lists[k].notes.clone(), wheels: s.lists[k].wheels.clone() })
         }
         let row = rows.find_index({ x => x == c.track }) ?? top
         c.start -= from
@@ -409,7 +409,7 @@ pub fn Session.join_clips(mut s: Session, a: u32, b: u32) -> Option<u32> {
     let left = s.p.clips[first]
     let right = s.p.clips[last]
     if left.track != right.track || left.sample != right.sample || left.gain != right.gain
-        || left.takes != right.takes || left.tempo != right.tempo || left.pitch != right.pitch
+        || left.takes != right.takes || left.line != right.line || left.tempo != right.tempo || left.pitch != right.pitch
         || left.cross_out != 0.0 || left.fade_out != 0.0 || right.fade_in != 0.0
         || (left.end(s.p.bpm) - right.start).abs() > TOUCH
         || (left.offset + left.dur - right.offset).abs() > TOUCH { return .None }

@@ -302,8 +302,8 @@ export function findDelay(channels, rate) {
 
 /**
  * `context` is the running AudioContext; all times are in its `currentTime`. `onLevel(peaks)` hears the peak of each
- * channel about 30 times a second while an input is open. `onProblem(text, ended)` tells the user about problems; when
- * `ended` is true, the recording is over and `stop()` returns what there is. Methods that fail throw an Error to show.
+ * channel about 30 times a second while an input is open. `onProblem(text, ended, passing)` tells the user about problems;
+ * when `ended` is true, the recording is over and `stop()` returns what there is. A `passing` one need not stay. Methods that fail throw an Error to show.
  * `listen(node)` connects the sound of an input that was opened to where `monitor` plays it. The recording never has
  * anything done to it on the way there.
  */
@@ -323,7 +323,7 @@ export function createRecorder({ context, onLevel, onProblem, listen = (node) =>
   })
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden || !recording() || measuring) return
-    onProblem('Recording goes on in the background, but some browsers pause it there. Keep this page in view.', false)
+    onProblem('Recording goes on in the background, but some browsers pause it there. Keep this page in view.', false, true)
   })
 
   function frameOf(time) {
@@ -375,7 +375,7 @@ export function createRecorder({ context, onLevel, onProblem, listen = (node) =>
     const { label } = input.track
     const { echoCancellation, noiseSuppression, autoGainControl } = input.track.getSettings()
     if (echoCancellation || noiseSuppression || autoGainControl) {
-      onProblem('The browser still changes the sound of this input, so recordings may sound thin or uneven.', false)
+      onProblem('The browser still changes the sound of this input, so recordings may sound thin or uneven.', false, true)
     }
     return { label, channels: input.channels }
   }

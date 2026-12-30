@@ -108,7 +108,7 @@ test "a file from before plugins still opens" {
     let s = fixture()
     s.add_effect(1, catalog.DELAY, 0)
     let good = s.save()
-    let old = good.replace("\"version\":17", "\"version\":5").replace(",\"plugin\":null", "")
+    let old = good.replace("\"version\":21", "\"version\":5").replace(",\"plugin\":null", "")
     assert old.len() < good.len() - 10
     s.load(std.bytes.of_str(old))?
     assert s.save() == good
@@ -316,7 +316,7 @@ test "malformed imports and damaged replacement data cannot change the project" 
 test "version 10 VST3 tracks still play with their original id and state" {
     let (s, a, _) = plugged()
     assert s.set_plugin_state(a, "QUJD")
-    let old = s.save().replace("\"version\":17", "\"version\":10")
+    let old = s.save().replace("\"version\":21", "\"version\":10")
         .replace(",\"vst2\":false,\"instrument\":false,\"replacement\":\"\",\"replacement_state\":\"\"", "")
     assert !old.contains("vst2")
     let copy = Session.new()
@@ -429,4 +429,45 @@ test "a cell of notes for a VST3 instrument becomes audio of the same length" {
     // At another tempo it no longer fits, and one that plays once is not repeated.
     assert s.set_bpm(90.0) && planned(s).len() == dry.len() && s.cell_waits(cell)
     assert s.set_cell_once(row, 1, true) && cell_words(s, cell, id)[16] == 1.0
+}
+
+test "automation of a plugin's setting goes to the host in seconds, with the plugin, and into the saved file" {
+    let (s, _, _) = plugged()
+    let track: u32 = 1
+    let id = s.add_plugin(track, "AB13", "Rude", "", 99) ?? 0
+    let knob = Control { track, target: id, param: 4000000000 }
+    assert s.control_range(knob) == .Some(ControlRange { min: 0.0, max: 1.0, whole: false })
+    // Only the plugin knows where its knob is.
+    assert s.control_value(knob) is .None && s.hold(knob, 0.5) is .None && !s.write_moves(knob, [[Point { beat: 0.0, value: 1.0 }]], 0.0, false, 0)
+    let before = planned(s)
+    s.name_setting(knob, "Cutoff")
+    assert s.set_lane_points(knob, [Point { beat: 0.0, value: 0.25 }, Point { beat: 4.0, value: 7.0 }])
+    let l = s.lane(knob) ?? return
+    assert l.name == "Cutoff" && l.points[1].value == 1.0
+    let seconds = 4.0 * 60.0 / s.project().bpm
+    assert s.plugin_list().contains("\"moves\":[{\"setting\":4000000000,\"points\":[0.0,0.25,$seconds,1.0]}]")
+    // The engine has no such control.
+    assert planned(s)[17] == before[17]
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    let _ = s.undo()
+    assert s.lane(knob).is_none()
+    let _ = s.redo()
+    assert s.remove_device(id) && s.lane(knob).is_none()
+}
+
+test "a clip takes a plugin's automation only to a track with the same plugin" {
+    let (s, _, _) = plugged()
+    let track: u32 = 1
+    let clip = s.project().clips[0].id
+    let from = s.add_plugin(track, "AB13", "Rude", "", 99) ?? 0
+    let to: u32 = 2
+    let wrong = s.add_plugin(to, "AB12", "Other", "", 99) ?? 0
+    let right = s.add_plugin(to, "AB13", "Rude", "", 99) ?? 0
+    assert s.set_lane_points(Control { track, target: from, param: 7 }, [Point { beat: 0.0, value: 0.25 }, Point { beat: 0.5, value: 0.75 }])
+    assert s.move_clips([clip], 0.0, 1)
+    assert s.lane(Control { track: to, target: wrong, param: 7 }).is_none()
+    let l = s.lane(Control { track: to, target: right, param: 7 }) ?? return
+    assert l.value_at(0.25) == 0.5
 }
