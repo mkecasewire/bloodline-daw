@@ -155,7 +155,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   of notes, `Takes.pass` apart, so `choose_take` only moves the clip's `offset`; after a split each part chooses for itself.
   A trimmed edge stops where one of the takes would leave the source. Joining needs the same take on both sides, and
   other audio in the clip ends its takes.
-- Saved files have version 15, and versions 1 to 14 still open. The number must rise with every new stored field, because
+- Saved files have version 16, and versions 1 to 15 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -585,7 +585,8 @@ app_reaper_needs(h, mut out: [u8]) -> u32        requested path strings as JSON,
 app_reaper_found(h, found: [u8]) -> bool         one flag per requested recording
 app_reaper_build(h, ids: [u32]) -> bool          after Import only, one sample id per path, 0 to skip a recording
 app_live_open(h, name: [u8], xml: [u8]) -> bool  reads an unpacked Live set and asks for its audio; false after a notice that says why not
-app_live_needs(h, mut out: [u8]) -> u32          JSON of its files and sources; bytes needed, writes only if `out` is large enough
+app_live_needs(h, mut out: [u8]) -> u32          JSON of its files, sources and conversions; bytes needed, writes only if `out` is large enough
+app_live_converted(h, source: u32, data: [u8]) -> bool    supplies base64 VST3 state once for a requested VST2 instance
 app_live_found(h, found: [u8]) -> bool           one number per file, 0 while it is missing
 app_live_build(h, ids: [u32]) -> bool            replaces the project; one sample per source, 0 where there is none
 app_finish(h, state: u32, values: [f64], text: [u8]) -> bool    finishing the mix: 0 no result, text says why; 1 mixing and 2 working, with the part done; 3 done, with the numbers of `master_report`; false if the app did not ask
@@ -1060,7 +1061,7 @@ opened or the page closes. For comparing, it turns down the louder one and plays
 
 1. The host unpacks the `.als` file (gzip) and hands the XML to `app_live_open`. `ableton.read` turns the arrangement,
    the Session View and the mixer into plain data, and says in words what it changes and leaves out.
-2. `app_live_needs` answers `{ files: [{ path, size, seconds }], sources: [{ file, map, semitones }] }`. A page cannot open
+2. `app_live_needs` answers `{ files: [{ path, size, seconds }], sources: [{ file, map, semitones }], conversions }`. A page cannot open
    those paths, so the user picks a folder and `web/live-set.js` matches files by the end of their path.
 3. A *source* is one file at one map of time and pitch; each becomes a sample. A warped clip of one steady tempo uses the
    file itself, with `Clip.tempo` and `Clip.pitch`. Uneven markers, and speeds and pitches beyond those of a clip, are
@@ -1095,6 +1096,27 @@ note plays now, because pads of a drum rack outside our sixteen keys move to fre
 - A change of level that one of ours cannot make is an equaliser with a low and a high shelf at one place, which is flat.
 - An equaliser of Live takes as many of ours as its bands need. A cut of 48 dB per octave is four bands.
 - A line of automation that our units bend, such as a factor in decibels, is cut into eight.
+
+### Plugins of a set
+
+`ableton.Device.plugin` keeps the type, id, name, maker and settings of a VST2 or VST3 plugin, and whether it is an instrument.
+Live writes settings as hexadecimal text and a class id as four signed numbers. All settings together may be 4 MiB of base64; what is
+damaged or beyond that is left out and reported.
+
+`live_devices` lists the plugins of a strip with their place, and `Builder.plugins_of` (`app/live_song.blood`) puts them there:
+
+- A VST3 effect has its class id. It stays switched on when this computer does not have it, and plays once it does.
+- A VST2 plugin becomes the one VST3 plugin of the same name and maker, or stays as a switched-off place.
+- The first plugin instrument that is on becomes the instrument of its track. If the companion runs and does not have it, our Synth
+  plays the notes instead. Other instruments, and plugins in racks whose chains run side by side, are kept switched off among the effects
+  (`Plugin.instrument`).
+
+`app_plugin_names` says what this computer has. `conversions` of `app_live_needs` asks for the settings of VST2 plugins: once the
+user has pressed Import, `convertPluginSettings` opens the VST3 version, gives it the VST2 settings with their id, reads
+the VST3 settings back and hands them to `app_live_converted`. If that fails, the plugin starts at its usual settings, and the report says so.
+
+Since version 13 of the saved file, `session.Plugin` has `vst2`, `instrument`, `replacement` and `replacement_state`. For a VST2
+plugin `id` and `state` stay the original ones; the companion gets the other two (`active_id`, `active_state`).
 
 ## Plugins on tracks
 

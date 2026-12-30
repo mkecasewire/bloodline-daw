@@ -37,10 +37,22 @@ Colours are the nearest that Bloodline has. All clips are stretched in one way, 
 closest to **Complex** in Live. Clips in **Beats**, **Tones** or **Texture** can sound
 different. After the import, clips with dashes under their name are still being stretched.
 
+## Plugins
+
+Start the Bloodline Companion and connect it in **Preferences**, **Plugins**, before you import. Bloodline then puts
+your VST3 plugins back on their tracks, groups, returns and Main, with the settings that Live saved.
+
+- A **VST2** plugin becomes its VST3 version, if you have that. Its settings come along if the VST3 version accepts them;
+  the list after the import says whether it did.
+- An instrument that you do not have is played by our Synth.
+- A VST3 effect that you do not have keeps its place and settings. It plays as soon as it is installed: open **Preferences**,
+  **Plugins** and click **Look for new plugins**.
+- Plugins in racks with several chains side by side are kept, but switched off.
+
 ## What stays behind
 
 - Follow actions, and the tempo and time signature of scenes. Launch modes and quantisation of single clips become
   what you choose at the top of the launcher.
-- Plugins, and devices that have no counterpart here. The list after the import names them.
+- Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
 - Envelopes inside clips, and changes of tempo during the song.
 - Notes and clips that are switched off.

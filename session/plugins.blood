@@ -1,14 +1,15 @@
-/// VST3 plugins of the user's computer, effects and instruments. The host has them processed ahead of playback and says which sound to play.
+/// VST3 plugins of the user's computer, effects and instruments, and those of imported songs. The host has them processed ahead of
+/// playback and says which sound to play.
 namespace session
 
-/// `Device.kind` of a VST3 plugin. It is not in `catalog`, because the engine never runs one.
+/// `Device.kind` of a plugin. It is not in `catalog`, because the engine never runs one.
 pub const PLUGIN: u32 = 1000
 /// The samples the host makes from plugins have ids from here, above those of any recording.
 pub const FIRST_RENDER: u32 = ID_CAP
 /// How long a track may ring on after its last clip, in seconds.
 pub const RENDER_TAIL_S: f64 = 10.0
-// All settings of plugins in a project, as text.
-priv const MAX_PLUGIN_TEXT: u64 = 4194304
+/// Maximum bytes of base64 plugin settings in a project, including VST2 originals and VST3 replacements.
+pub const MAX_PLUGIN_TEXT: u64 = 4194304
 priv const MAX_PLUGIN_ID: u64 = 64
 
 /// Which plugin a device of kind `PLUGIN` is. `state` holds its settings in base64, empty while they are untouched.
@@ -18,6 +19,24 @@ pub struct Plugin {
     pub name: str
     pub vendor: str = ""
     pub state: str = ""
+    /// For VST2, id and state always describe the original, even after a replacement is found.
+    pub vst2: bool = false
+    /// An imported instrument that is kept among the effects, where it cannot run.
+    pub instrument: bool = false
+    /// Class id and settings of the VST3 version used in place of the VST2 plugin.
+    pub replacement: str = ""
+    pub replacement_state: str = ""
+}
+
+/// The effect the companion can run, or an empty string for an unresolved plugin or instrument.
+pub fn Plugin.active_id(x: Plugin) -> str {
+    if x.instrument { "" } else if x.vst2 { x.replacement.clone() } else { x.id.clone() }
+}
+
+/// Settings for the companion. A VST2 chunk must never be passed as VST3 settings.
+pub fn Plugin.active_state(x: Plugin) -> str {
+    if x.active_id().is_empty() { return "" }
+    if x.vst2 { x.replacement_state.clone() } else { x.state.clone() }
 }
 
 // The sound of a chain up to and including a plugin, as a sample of the engine.
@@ -47,9 +66,21 @@ priv struct PluginRow {
     sound: u32
 }
 
-priv fn valid_plugin(x: Plugin) -> bool {
-    !x.id.is_empty() && x.id.len() <= MAX_PLUGIN_ID && std.bytes.of_str(x.id).all({ b => (b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102) })
-        && valid_name(x.name) && x.vendor.len() <= MAX_NAME && valid_state(x.state)
+priv fn hex_id(id: str) -> bool {
+    std.bytes.of_str(id).all({ b => (b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102) })
+}
+
+priv fn class_id(id: str) -> bool { id.len() == 32 && hex_id(id) }
+
+/// Whether a project can hold this plugin.
+pub fn valid_plugin(x: Plugin) -> bool {
+    // Older project files also accept short hexadecimal companion ids.
+    if x.id.len() > MAX_PLUGIN_ID || !hex_id(x.id) || !valid_name(x.name) || x.vendor.len() > MAX_NAME { return false }
+    if x.vst2 && !x.id.is_empty() && x.id.len() != 8 { return false }
+    if x.replacement.is_empty() {
+        if !x.replacement_state.is_empty() { return false }
+    } else if !x.vst2 || x.instrument || !class_id(x.replacement) { return false }
+    valid_state(x.state) && valid_state(x.replacement_state)
 }
 
 priv fn valid_state(text: str) -> bool {
@@ -58,10 +89,16 @@ priv fn valid_state(text: str) -> bool {
     true
 }
 
-// Bytes that the settings of all plugins take.
-priv fn plugin_text(p: Project) -> u64 {
+// Count both the archived settings and the settings of any replacement.
+priv fn chain_text(chain: [Device]) -> u64 {
     let size: u64 = 0
-    for d in all_devices(p) { if d.plugin is .Some(x) { size += x.state.len() } }
+    for d in chain { if d.plugin is .Some(x) { size += x.state.len() + x.replacement_state.len() } }
+    size
+}
+
+priv fn plugin_text(p: Project) -> u64 {
+    let size = chain_text(p.main_effects)
+    for t in p.tracks { size += chain_text(track_devices(t)) }
     size
 }
 
@@ -69,10 +106,30 @@ priv fn plugin_text(p: Project) -> u64 {
 /// unknown track, an id that is not hexadecimal, or no room.
 pub fn Session.add_plugin(mut s: Session, track: u32, id: str, name: str, vendor: str, at: u64) -> Option<u32> {
     let plugin = Plugin { id: id.clone(), name: clean_name(name) ?? "Plugin", vendor: clean_name(vendor) ?? "" }
+    if id.is_empty() { return .None }
+    add_slot(mut s, track, plugin, at, true)
+}
+
+priv fn add_slot(mut s: Session, track: u32, plugin: Plugin, at: u64, on: bool) -> Option<u32> {
     if !valid_plugin(plugin) { return .None }
     let before = s.p.clone()
-    let d = Device { id: new_id(mut s.p), kind: PLUGIN, on: true, params: [], plugin: .Some(plugin) }
+    let d = Device { id: new_id(mut s.p), kind: PLUGIN, on, params: [], plugin: .Some(plugin.clone()) }
     insert_effect(mut s, track, at, move d, move before)
+}
+
+/// Resolves a missing VST2 effect without turning it on or overwriting its original settings.
+pub fn Session.replace_plugin(mut s: Session, device: u32, replacement: str) -> bool {
+    if !class_id(replacement) { return false }
+    if !(s.device(device) is .Some(d) && d.plugin is .Some(x) && x.vst2 && !x.instrument && x.replacement.is_empty()) {
+        return false
+    }
+    edit_device(mut s, device) { mut d =>
+        if d.plugin is .Some(x) { d.plugin = .Some(Plugin { replacement: replacement.clone(), ..x.clone() }) }
+    }
+}
+
+priv fn can_process(s: Session, id: u32) -> bool {
+    s.device(id) is .Some(d) && d.plugin is .Some(x) && !x.active_id().is_empty()
 }
 
 /// Gives a track a VST3 instrument in place of the one it has. `.None` for a group, a return, an unknown track, an id that
@@ -90,16 +147,20 @@ pub fn Session.set_plugin_instrument(mut s: Session, track: u32, id: str, name: 
 /// Keeps the settings of a plugin, in base64, as one undo step. False for another device, or for settings that are damaged
 /// or too large.
 pub fn Session.set_plugin_state(mut s: Session, id: u32, state: str) -> bool {
-    if !(s.device(id) is .Some(d) && d.plugin.is_some()) || !valid_state(state) { return false }
+    if !can_process(s, id) || !valid_state(state) { return false }
     edit_device(mut s, id) { mut d =>
-        if d.plugin is .Some(x) { d.plugin = .Some(Plugin { state: state.clone(), ..x.clone() }) }
+        if d.plugin is .Some(x) {
+            let updated = x.clone()
+            if x.vst2 { updated.replacement_state = state.clone() } else { updated.state = state.clone() }
+            d.plugin = .Some(move updated)
+        }
     }
 }
 
 /// Says that `sample` holds the first `seconds` of its track, group, return or main track up to and including this
 /// plugin. With 0 seconds there is no such sound any more, and it plays without the plugin. False for another device or a number out of range.
 pub fn Session.set_render(mut s: Session, device: u32, sample: u32, seconds: f64) -> bool {
-    if !(s.device(device) is .Some(d) && d.plugin.is_some()) { return false }
+    if !can_process(s, device) { return false }
     if !within(seconds, 0.0, 1000000.0) || (seconds > 0.0 && sample < FIRST_RENDER) { return false }
     let next = [r for r in s.renders if r.device != device]
     if seconds > 0.0 { next.push(Render { device, sample, seconds }) }
@@ -126,15 +187,15 @@ priv fn list_plugins(s: Session, track: u32, chain: Vec<Device>, mut rows: Vec<P
     for d in chain {
         let instrument = s.track(track) is .Some(t) && t.instrument is .Some(x) && x.id == d.id
         if runs(d) && d.plugin is .Some(x) {
-            let stamp = "${std.hash.xxh64(std.bytes.of_str(x.state), 0)}"
+            let stamp = "${std.hash.xxh64(std.bytes.of_str(x.active_state()), 0)}"
             let sound: u32 = 0
             for r in s.renders { if r.device == d.id { sound = r.sample } }
-            rows.push(PluginRow { device: d.id, track, level, plugin: x.id.clone(), instrument, name: x.name.clone(), stamp, end, sound })
+            rows.push(PluginRow { device: d.id, track, level, plugin: x.active_id(), instrument, name: x.name.clone(), stamp, end, sound })
         }
     }
 }
 
-priv fn runs(d: Device) -> bool { d.on && d.kind == PLUGIN }
+priv fn runs(d: Device) -> bool { d.on && d.plugin is .Some(x) && !x.active_id().is_empty() }
 
 // The tracks, groups and returns whose sound reaches the chain of `track`, or of the main track for 0.
 priv fn sources(p: Project, track: u32) -> Vec<u32> {
