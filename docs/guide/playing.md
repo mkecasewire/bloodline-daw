@@ -41,7 +41,7 @@ the wheels it controls. Bloodline does not save wheel movements in a note clip.
 ## Play a VST3 instrument
 
 Select a track with a VST3 instrument and play. The Bloodline Companion app must be running and connected. The
-sound comes about 15 ms later than that of a built-in instrument, and the first note a little later still. Each VST3
+sound comes about 15 to 20 ms later than that of a built-in instrument, and the first note a little later still. Each VST3
 effect on the track adds a little more.
 
 - Effects on the track work as usual, VST3 effects too. VST3 effects on a group, a return or the main track are
