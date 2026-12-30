@@ -812,7 +812,7 @@ function pieceOf({ blocks, peak }, from, to) {
 }
 
 /** The details of one file: those of the song, and for a part its name, its place in the row and its own tempo. */
-function tagsOf(settings, picture, piece, track, tracks) {
+export function tagsOf(settings, picture, piece, track, tracks) {
   const song = settings.title?.trim() || (settings.name === 'Untitled' ? '' : settings.name)
   return {
     title: piece ? (song ? `${song} - ${piece.name}` : piece.name) : song,

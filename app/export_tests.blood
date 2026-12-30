@@ -111,3 +111,46 @@ test "details go into the files, and only artist and album are remembered" {
     app_export_picture(0, [0xff])
     app_export_picture(0, [])
 }
+
+test "a song with a video can be exported with its picture" {
+    let r = dialog()
+    r.click_on(0, "Export\u{2026}")
+    assert r.controls("With the video").is_empty()
+    r.click_on(0, "Close")
+    r.m.on_export(.WithFilm)
+    assert r.m.menu is .None && r.m.notice.contains("no video")
+    assert r.m.song.set_video("Film.mp4", 9.0e6, 0.0)
+    r.m.effects.clear()
+    r.redraw()
+    r.click_on(0, "Export\u{2026}")
+    assert r.m.effects == [(CHECK_FILM, 0.0)]
+    // Nothing happens before the page has looked at the file, or if it cannot be used.
+    r.m.set_export_film(0.0, "WebM videos cannot be exported with the music yet.")
+    r.m.on_export(.Film { on: true })
+    assert !r.m.export_is_film()
+    r.m.set_export_film(12.0, "")
+    r.m.on_export(.Range { range: .Loop })
+    r.redraw()
+    r.click_on(0, "With the video")
+    let json = r.m.export_settings_json()
+    assert json.contains("\"film\":\"aac\"") && json.contains("\"format\":\"wav\"") && r.controls("Also FLAC").is_empty()
+    // Of a loop only a share of the picture counts.
+    let (bytes, exact) = r.m.export_expected_bytes()
+    assert bytes < 9_000_000 && !exact
+    r.click_on(0, "Uncompressed")
+    assert r.m.export_settings_json().contains("\"film\":\"wav\"")
+    r.click_on(0, "AAC")
+    r.m.set_export_formats(FORMAT_OPUS)
+    assert r.m.export_settings_json().contains("\"film\":\"wav\"")
+
+    let other = dialog()
+    assert other.m.load_export_prefs(std.bytes.of_str(json)) && other.m.export_ui.with_film && !other.m.export_is_film()
+    // Tracks on their own have no picture.
+    r.click_on(0, "Every track on its own")
+    assert r.m.export_settings_json().contains("\"film\":\"\"") && r.controls("With the video").is_empty()
+    r.click_on(0, "Close")
+    r.m.on_export(.WithFilm)
+    r.m.set_export_film(12.0, "")
+    assert r.m.menu is .Export && r.m.export_is_film()
+    app_export_film(0, 1.0, [])
+}

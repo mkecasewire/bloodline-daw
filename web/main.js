@@ -52,7 +52,8 @@ import { createSyncPanel } from './sync-panel.js'
 import { openTuner } from './tuner-panel.js'
 import { breathe, chunks, drainEffects, lend, planBpm, planSamples, pull } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
-import { exportFilename, loadExportPrefs, saveExportPrefs } from './wav.js'
+import { filmFile, readFilm } from './film-export.js'
+import { exportFilename, loadExportPrefs, saveExportPrefs, tagsOf } from './wav.js'
 
 const EFFECT = {
   play: 1,
@@ -136,6 +137,7 @@ const EFFECT = {
   stopCheck: 131,
   guide: 136,
   news: 206,
+  exportFilm: 225,
   exportPicture: 226,
   launch: 154,
   chooseMidi: 138,
@@ -940,6 +942,8 @@ function perform(effect, argument) {
       const settings = JSON.parse(new TextDecoder().decode(raw))
       return startExport(settings)
     }
+    case EFFECT.exportFilm:
+      return checkFilm()
     case EFFECT.exportPicture:
       return argument ? setExportPicture(null) : picturePicker.click()
     case EFFECT.cancelExport:
@@ -2334,6 +2338,29 @@ function setExportPicture(picture, name = '') {
   ui.wake()
 }
 
+// What the export knows of a video, by its file.
+const filmsRead = new WeakMap()
+function readFilmOnce(file) {
+  if (!filmsRead.has(file)) filmsRead.set(file, readFilm(file))
+  return filmsRead.get(file)
+}
+
+/** Tells the app whether the video of the song can be exported with the music. */
+async function checkFilm() {
+  const file = film.file()
+  let seconds = 0
+  let note = 'The file of the video is not in this browser. The command Video asks for it.'
+  try {
+    if (file) ({ seconds } = await readFilmOnce(file))
+    if (file) note = ''
+  } catch (error) {
+    note = error.message
+  }
+  if (file !== film.file()) return
+  lend(ui.exports, [new TextEncoder().encode(note)], (ptr, length) => ui.exports.app_export_film(ui.handle, seconds, ptr, length))
+  ui.wake()
+}
+
 function cancelExport() {
   if (!activeExport) {
     sendExportState(0, 0, -200, -200, 0, 'Export stopped.')
@@ -2583,6 +2610,9 @@ async function startExport(settings) {
   problems.playing(false)
   try {
     sendExportState(1, 0.02, -200, -200, 0, 'Preparing…')
+    // The place of the video and its file, as they are now.
+    const shot = settings.film ? { file: film.file(), start: settings.start_s - film.at() } : null
+    if (shot) Object.assign(settings, { format: settings.film, also: [] })
     const plan = await finishedPlan()
     controller.signal.throwIfAborted()
     const projectRate = audio.sampleRate()
@@ -2674,6 +2704,15 @@ async function startExport(settings) {
       name = `${song}.zip`
     } else if (files[0].part !== undefined) {
       name = pieceName(files[0], song, name.split('.').pop())
+    }
+
+    if (shot) {
+      sendExportState(1, 0.96, -200, -200, 0, 'Adding the picture…')
+      if (!shot.file) throw Error('The file of the video is not in this browser.')
+      const read = await readFilmOnce(shot.file)
+      const tags = tagsOf(settings, exportPicture)
+      blob = await filmFile({ file: shot.file, film: read, sound: blob, start: shot.start, whole: settings.range === 'song', tags })
+      name = `${song}.${settings.film === 'aac' ? 'mp4' : 'mov'}`
     }
 
     controller.signal.throwIfAborted()

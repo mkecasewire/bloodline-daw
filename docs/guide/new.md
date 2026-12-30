@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Export your video with the finished music.** The picture stays as it is and gets your mix as its sound.
+  [Export the video with the music…](app) Read more in [Export](export.md).
 - **Export each part of the song as its own file.** Get several formats at once, with artist, title and a cover picture in the files.
   [Export each part of the song…](app) Read more in [Export](export.md).
 - **Write music for a video.** Drop a video on the page. It plays in a small window, in step with the song. [Video](app)

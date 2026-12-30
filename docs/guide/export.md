@@ -39,6 +39,18 @@ If a part would be too loud, all are turned down by the same amount.
 Choose the main format, then add others beside **Also as**. All come from one mix and arrive in one ZIP.
 If you need only one format, leave **Also as** off and you get a plain file.
 
+## A video with your music
+
+If the song [has a video](files.md), turn on **With the video**. You get one file with the finished music under the picture.
+
+- The picture is copied as it is, so it loses nothing and the export is quick. The old sound of the video is left out. To keep it,
+  use **Sound on a track** in the window of the video and mix it with the rest.
+- **AAC** gives an MP4, which plays almost everywhere. **Uncompressed** gives a MOV for further editing. Some browsers, such as
+  Firefox on some systems, cannot make AAC and offer only the second.
+- **Whole song** keeps the picture to its end, even if the music stops earlier. **Loop** and **Selection** start and end the
+  picture with the sound. If the music is longer, most players keep showing the last picture.
+- MP4 and MOV videos in H.264, H.265, AV1 or VP9 work. Convert a WebM video to MP4 first.
+
 ## Artist, title and picture
 
 Click **Title, artist, picture…** to say whose song it is. Music players and most DAWs show this. You can fill in the title,
