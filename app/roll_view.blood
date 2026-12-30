@@ -299,16 +299,16 @@ priv fn draw_roll_menu(mut v: ui.View<Msg>, r: Roll) {
         .None => ()
         .Grid => roll_menu(mut v, 134.0, 124.0, ROLL_STEPS.len()) { mut v =>
             v.col("steps", ui.Box { w: px(124.0) }) { mut v =>
-                for i in 0..ROLL_STEPS.len() { choice(mut v, i, ROLL_STEPS[i].0, 124.0, r.step == i, ask(.Step { ix: i })) }
+                for i in 0..ROLL_STEPS.len() { roll_choice(mut v, i, ROLL_STEPS[i].0, 124.0, r.step == i, ask(.Step { ix: i })) }
             }
         }
         .Scale => roll_menu(mut v, 216.0, 190.0, 12) { mut v =>
             v.row("both", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("tonics", ui.Box { w: px(50.0) }) { mut v =>
-                    for i in 0..12u64 { choice(mut v, i, PITCH_NAMES[i], 50.0, r.tonic.to_u64() == i, ask(.Tonic { tonic: i.to_i32() })) }
+                    for i in 0..12u64 { roll_choice(mut v, i, PITCH_NAMES[i], 50.0, r.tonic.to_u64() == i, ask(.Tonic { tonic: i.to_i32() })) }
                 }
                 v.col("scales", ui.Box { w: px(140.0) }) { mut v =>
-                    for i in 0..ROLL_SCALES.len() { choice(mut v, i, ROLL_SCALES[i].0, 140.0, r.scale == i, ask(.Scale { ix: i })) }
+                    for i in 0..ROLL_SCALES.len() { roll_choice(mut v, i, ROLL_SCALES[i].0, 140.0, r.scale == i, ask(.Scale { ix: i })) }
                 }
             }
         }
@@ -332,7 +332,7 @@ priv fn roll_menu(mut v: ui.View<Msg>, x: f64, w: f64, rows: u64, body: |mut ui.
     }
 }
 
-priv fn choice(mut v: ui.View<Msg>, i: u64, label: str, w: f64, on: bool, move msg: Msg) {
+priv fn roll_choice(mut v: ui.View<Msg>, i: u64, label: str, w: f64, on: bool, move msg: Msg) {
     v.col_ix(i, ui.Box { w: px(w), h: px(MENU_ITEM_H) }) { mut v => item(mut v, "item", label, w, on, move msg) }
 }
 
