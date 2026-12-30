@@ -1,0 +1,70 @@
+/// Fourth-order Linkwitz-Riley crossovers with phase correction.
+namespace multiband
+
+priv const ROOT_TWO: f64 = 1.4142135623730951
+
+@inline(always)
+priv fn pair(x: f64) -> simd<f64, 2> { std.simd.f64x2.splat(x) }
+
+// A second-order Butterworth section, using trapezoidal integrators so a
+// coefficient change preserves the two running states (Simper, 2013).
+@derive(Copy)
+priv struct Section { s1: simd<f64, 2>, s2: simd<f64, 2> }
+
+@inline(always)
+priv fn step(mut s: Section, input: simd<f64, 2>, a: simd<f64, 2>, b: simd<f64, 2>, c: simd<f64, 2>) -> (simd<f64, 2>, simd<f64, 2>) {
+    let difference = input - s.s2
+    let bp = a * s.s1 + b * difference
+    let lp = s.s2 + b * s.s1 + c * difference
+    s.s1 = bp + bp - s.s1
+    s.s2 = lp + lp - s.s2
+    (lp, bp)
+}
+
+priv struct Border {
+    first: Section
+    second: Section
+    phase: [Section; 2]
+    g: f64 = 0.0
+    target: f64 = 0.0
+    factor: f64 = 1.0
+    left: u64 = 0
+}
+
+priv fn border() -> Border {
+    let rest = Section { s1: pair(0.0), s2: pair(0.0) }
+    Border { first: rest, second: rest, phase: [rest; 2] }
+}
+
+priv fn tune(mut b: Border, frames: u64) {
+    b.left = frames
+    if frames == 0 { b.g = b.target } else {
+        b.factor = std.f64.pow(b.target / b.g, 1.0 / frames.to_f64())
+    }
+}
+
+// With D = s² + sqrt(2)s + 1 the two LR4 paths sum to (1 + s⁴)/D²,
+// the all-pass 1 - 2 sqrt(2)s/D. Therefore high = all-pass - low.
+// Every previously split band needs this same all-pass, once per later border.
+@inline(always)
+priv fn split(mut b: Border, mut bands: [simd<f64, 2>; 4], index: u64) {
+    if b.left > 0 {
+        b.left -= 1
+        b.g = if b.left == 0 { b.target } else { b.g * b.factor }
+    }
+    let g = b.g
+    let norm = 1.0 / (1.0 + g * (g + ROOT_TWO))
+    let a = pair(norm)
+    let k = pair(g * norm)
+    let c = pair(g * g * norm)
+    let turn = pair(2.0 * ROOT_TWO)
+    for j in 0..index {
+        let (_, bp) = step(mut b.phase[j], bands[j], a, k, c)
+        bands[j] -= turn * bp
+    }
+    let x = bands[index]
+    let (lp, bp) = step(mut b.first, x, a, k, c)
+    let (low, _) = step(mut b.second, lp, a, k, c)
+    bands[index] = low
+    bands[index + 1] = x - turn * bp - low
+}

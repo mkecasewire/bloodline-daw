@@ -302,24 +302,38 @@ const isNavKey = key => typeof key === 'string' && (
   key === 'Tab' || key === 'Enter' || key === ' ' ||
   key.startsWith('Arrow') || key === 'Home' || key === 'End' || key === 'PageUp' || key === 'PageDown'
 )
+// Bloodline: the cursors of `app_cursor`, by number, and those shown while the button is down.
+const CURSORS = ['', 'grab', 'ew-resize', 'col-resize', 'row-resize', 'text', 'grab', 'ns-resize']
+const HELD_CURSORS = { grab: 'grabbing' }
+
 // Bloodline: the keys the app uses that the stock host drops. Everything else stays with the browser.
 // Ctrl also matches Cmd on a Mac.
 const NAMED_KEYS = { ' ': 32, Home: 63273, Delete: 63272, Backspace: 127, ArrowUp: 63232, ArrowDown: 63233, ArrowLeft: 63234, ArrowRight: 63235 }
-const PLAIN_KEYS = new Set([' ', 'Home', 'Delete', 'Backspace'])
-const PLAIN_LETTERS = new Set(['w'])
-const COMMAND_KEYS = new Set(['l', 'e', 'd', 'z', 'y'])
+const PLAIN_KEYS = new Set(Object.keys(NAMED_KEYS))
+const PLAIN_LETTERS = new Set(['w', 'd', 'v'])
+const COMMAND_KEYS = new Set(['l', 'e', 'd', 'z', 'y', 'a', 'c', 'x', 'v', 'j'])
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 export const modBits = e => (e.metaKey ? (isMac ? 1 : 8) : 0) | (e.ctrlKey ? (isMac ? 8 : 1) : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0)
-// The wire key code of an app shortcut, or 0. Arrows only count while a control has focus.
-export function shortcutCode(e, onControl) {
+// Bloodline: use the host function-key codes. Blood gives focused controls first choice of arrows.
+export function shortcutCode(e) {
   const mods = modBits(e)
   const letter = /^Key[A-Z]$/.test(e.code ?? '') && !/^[a-z]$/i.test(e.key) ? e.code[3].toLowerCase() : e.key.toLowerCase()
+  if (mods === 0 && e.key === 'F2') return 63237
+  // On a button, Enter presses it.
+  if (mods === 0 && e.key === 'Enter') return e.target?.tagName === 'BUTTON' ? 0 : 13
+  if (mods === 2 && e.key === 'F10') return 63245
+  if (mods === 0 && e.key === 'ContextMenu') return 63285
+  if (mods === 0 && e.key === 'PageUp') return 63276
+  if (mods === 0 && e.key === 'PageDown') return 63277
+  if (mods === 0 && (e.key === '-' || e.key === '−')) return 45
   if (mods === 0 && PLAIN_LETTERS.has(letter)) return letter.codePointAt(0)
   if ((mods & ~2) === 0) {
-    return PLAIN_KEYS.has(e.key) || (onControl && e.key.startsWith('Arrow')) ? NAMED_KEYS[e.key] : 0
+    if (e.key === '+') return 43
+    if (letter === 'z') return 122
+    return PLAIN_KEYS.has(e.key) ? NAMED_KEYS[e.key] : 0
   }
   if ((mods === 1 && COMMAND_KEYS.has(letter)) || (mods === 3 && letter === 'z')) return letter.codePointAt(0)
-  return mods === 4 && letter === 't' ? 116 : 0
+  return (mods & ~2) === 4 && letter === 't' ? 116 : 0
 }
 const keyCode = key => key === 'Enter' ? 13
   : key === 'Escape' ? 27
@@ -1025,6 +1039,9 @@ export async function start(opts = {}) {
       const waitMs = clampTimeoutMs(frame.wakeup.deadline - performance.now())
       timer = setTimeout(() => { timer = 0; send() }, waitMs)
     }
+    // Bloodline: the app says which mouse cursor fits.
+    const cursor = CURSORS[ui.exports.app_cursor(ui.handle)] ?? ''
+    surface.style.cursor = (pointer !== null && HELD_CURSORS[cursor]) || cursor
     // Bloodline: the page drains effects after every step. It comes after scheduling so that `wake` works in it.
     try {
       opts.onFrame?.()
@@ -1082,10 +1099,12 @@ export async function start(opts = {}) {
     return Number.isFinite(x) && Number.isFinite(y) ? [x, y] : null
   }
 
+  // Bloodline: the UI wire uses button 1 for the right button, in bits 16 and 17.
+  const pointerMods = e => modBits(e) | (e.button === 2 ? 1 << 16 : 0)
   function point(type, e) {
     const pt = readPoint(e)
     if (!pt) return false
-    send(type, modBits(e), pt[0], pt[1]) // Bloodline: Shift, Ctrl and Alt change what a drag does
+    send(type, pointerMods(e), pt[0], pt[1]) // Bloodline: Shift, Ctrl and Alt change what a drag does
     return true
   }
 
@@ -1138,12 +1157,17 @@ export async function start(opts = {}) {
       releasePointer()
       send(ev.cancel)
     }
+    // Bloodline: keep the native menu and clipboard in editable fields.
+    listen(surface, 'contextmenu', e => {
+      if (!isTextTarget(e.target)) e.preventDefault()
+    })
     listen(surface, 'pointerdown', e => {
       if (tornDown) return
       lastInputWasPointer = true
       access.classList.add('pointer-focus')
       accessOverlay.classList.add('pointer-focus')
-      if (pointer !== null || e.button !== 0 || !e.isPrimary) return
+      if (pointer !== null || (e.button !== 0 && e.button !== 2) || !e.isPrimary) return // Bloodline
+      if (e.button === 2 && isTextTarget(e.target)) return
       if (isInputElement(e.target)) {
         if (point(ev.down, e)) send(ev.cancel)
         return
@@ -1169,7 +1193,7 @@ export async function start(opts = {}) {
           window.removeEventListener('pointercancel', onPointerCancel, capture)
         }
       }
-      const frame = send(ev.down, modBits(e), pt[0], pt[1]) // Bloodline
+      const frame = send(ev.down, pointerMods(e), pt[0], pt[1]) // Bloodline
       if (frame && !tornDown && !access.contains(e.target) && !accessOverlay.contains(e.target)
           && (!frame.focus || (!access.contains(document.activeElement) && !accessOverlay.contains(document.activeElement)))
           && document.activeElement !== surface) {
@@ -1206,7 +1230,7 @@ export async function start(opts = {}) {
       if (tornDown || ui.dead || e.defaultPrevented || e.isComposing || isTextTarget(e.target)) return
       const inside = inSurface(e.target)
       if (!inside && !isRootTarget(e.target)) return
-      const code = shortcutCode(e, inside && e.target !== surface)
+      const code = shortcutCode(e)
       if (!code) return
       e.preventDefault()
       e.stopPropagation()

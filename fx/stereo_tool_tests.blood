@@ -1,0 +1,192 @@
+namespace fx
+
+priv fn st_test_rms(xs: [f32]) -> f64 {
+    std.f64.sqrt(power(xs) / xs.len().to_f64())
+}
+
+priv fn st_test_side(left: [f32], right: [f32]) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(left.len())
+    for i in 0..left.len() { out.push(0.5 * (left[i] - right[i])) }
+    out
+}
+
+priv fn st_test_mid(left: [f32], right: [f32]) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(left.len())
+    for i in 0..left.len() { out.push(0.5 * (left[i] + right[i])) }
+    out
+}
+
+test "stereo tool neutral defaults pass input bit-exact" {
+    let orig_l = noise(4000, 0.8, 101)
+    let orig_r = noise(4000, 0.7, 102)
+    orig_l[100] = std.f32.MAX
+    orig_r[100] = -std.f32.MAX
+    orig_l[200] = 1.0e-30
+    orig_r[200] = -1.0e-30
+    let left = orig_l.clone()
+    let right = orig_r.clone()
+    let d = device(STEREO_TOOL, RATE, [])
+    play(mut d, mut left, mut right, 256)
+    assert left == orig_l
+    assert right == orig_r
+}
+
+test "stereo tool width 0 sums stereo to mono and cancels opposite channels" {
+    let orig_l = noise(4000, 0.6, 103)
+    let orig_r = noise(4000, 0.5, 104)
+    let left = orig_l.clone()
+    let right = orig_r.clone()
+    let d = device(STEREO_TOOL, RATE, [(ST_WIDTH, 0.0)])
+    play(mut d, mut left, mut right, 256)
+    assert left == right
+    for i in 0..left.len() {
+        let want = 0.5 * (orig_l[i].to_f64() + orig_r[i].to_f64())
+        assert (left[i].to_f64() - want).abs() < 1.0e-6
+    }
+
+    let opp_l = noise(4000, 0.7, 105)
+    let opp_r: Vec<f32> = Vec.with_capacity(opp_l.len())
+    for x in opp_l { opp_r.push(-x) }
+    let cancel = device(STEREO_TOOL, RATE, [(ST_WIDTH, 0.0)])
+    play(mut cancel, mut opp_l, mut opp_r, 256)
+    assert peak(opp_l) == 0.0
+    assert peak(opp_r) == 0.0
+}
+
+test "stereo tool width 200 doubles side while leaving mono unchanged" {
+    let mono_in = noise(4000, 0.6, 106)
+    let d_mono = device(STEREO_TOOL, RATE, [(ST_WIDTH, 200.0)])
+    let (ml, mr) = both(mut d_mono, mono_in)
+    assert ml == mono_in
+    assert mr == mono_in
+
+    let orig_l = noise(4000, 0.5, 107)
+    let orig_r = noise(4000, 0.5, 108)
+    let left = orig_l.clone()
+    let right = orig_r.clone()
+    let d_wide = device(STEREO_TOOL, RATE, [(ST_WIDTH, 200.0)])
+    play(mut d_wide, mut left, mut right, 256)
+    let side_in = st_test_side(orig_l, orig_r)
+    let side_out = st_test_side(left, right)
+    let mid_in = st_test_mid(orig_l, orig_r)
+    let mid_out = st_test_mid(left, right)
+    assert (db(st_test_rms(side_out) / st_test_rms(side_in)) - 6.0206).abs() < 0.01
+    assert db(st_test_rms(mid_out) / st_test_rms(mid_in)).abs() < 0.001
+}
+
+test "stereo tool balance attenuates the opposite channel linearly" {
+    let orig_l = noise(4000, 0.6, 109)
+    let orig_r = noise(4000, 0.5, 110)
+
+    let l_left = orig_l.clone()
+    let r_left = orig_r.clone()
+    let d_left = device(STEREO_TOOL, RATE, [(ST_BALANCE, -100.0)])
+    play(mut d_left, mut l_left, mut r_left, 256)
+    assert l_left == orig_l
+    assert peak(r_left) == 0.0
+
+    let l_right = orig_l.clone()
+    let r_right = orig_r.clone()
+    let d_right = device(STEREO_TOOL, RATE, [(ST_BALANCE, 100.0)])
+    play(mut d_right, mut l_right, mut r_right, 256)
+    assert peak(l_right) == 0.0
+    assert r_right == orig_r
+
+    let l_mid = orig_l.clone()
+    let r_mid = orig_r.clone()
+    let d_mid = device(STEREO_TOOL, RATE, [(ST_BALANCE, -50.0)])
+    play(mut d_mid, mut l_mid, mut r_mid, 256)
+    assert l_mid == orig_l
+    assert (db(st_test_rms(r_mid) / st_test_rms(orig_r)) + 6.0206).abs() < 0.01
+}
+
+test "stereo tool polarity inversion acts per channel and cancels when summed" {
+    let orig_l = noise(4000, 0.6, 111)
+    let orig_r = noise(4000, 0.5, 112)
+
+    let l1 = orig_l.clone()
+    let r1 = orig_r.clone()
+    let inv_l = device(STEREO_TOOL, RATE, [(ST_INVERT_L, 1.0)])
+    play(mut inv_l, mut l1, mut r1, 256)
+    for i in 0..l1.len() { assert l1[i] == -orig_l[i] }
+    assert r1 == orig_r
+
+    let l2 = orig_l.clone()
+    let r2 = orig_r.clone()
+    let inv_r = device(STEREO_TOOL, RATE, [(ST_INVERT_R, 1.0)])
+    play(mut inv_r, mut l2, mut r2, 256)
+    assert l2 == orig_l
+    for i in 0..r2.len() { assert r2[i] == -orig_r[i] }
+
+    // Polarity comes before width: inverting one channel of a mono signal cancels at Width = 0%.
+    let mono = noise(4000, 0.7, 113)
+    for which in [ST_INVERT_L, ST_INVERT_R] {
+        let d = device(STEREO_TOOL, RATE, [(which, 1.0), (ST_WIDTH, 0.0)])
+        let (cl, cr) = both(mut d, mono)
+        assert peak(cl) == 0.0
+        assert peak(cr) == 0.0
+    }
+}
+
+test "stereo tool mono below suppresses low side, preserves high side, and keeps mono sum flat" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let total = frames_in(0.5, rate)
+        let settle_at = total / 2
+        let low = sine(total, 60.0, 0.4, rate)
+        let high = sine(total, 2000.0, 0.4, rate)
+        let orig_l: Vec<f32> = Vec.with_capacity(total)
+        let orig_r: Vec<f32> = Vec.with_capacity(total)
+        for i in 0..total {
+            let s = low[i] + high[i]
+            orig_l.push(s)
+            orig_r.push(-s)
+        }
+        let left = orig_l.clone()
+        let right = orig_r.clone()
+        let d = device(STEREO_TOOL, rate.to_f32(), [(ST_MONO_BELOW, 250.0)])
+        play(mut d, mut left, mut right, 512)
+
+        let side_in = st_test_side(orig_l[settle_at..], orig_r[settle_at..])
+        let side_out = st_test_side(left[settle_at..], right[settle_at..])
+        let low_db = db(spectrum_at(side_out, 60.0, rate) / spectrum_at(side_in, 60.0, rate))
+        let high_db = db(spectrum_at(side_out, 2000.0, rate) / spectrum_at(side_in, 2000.0, rate))
+        assert low_db < -20.0
+        assert high_db.abs() < 0.5
+
+        // Phase alignment above fc: left-only 2000 Hz signal stays on left with minimal right bleed.
+        let p_l = high.clone()
+        let p_r = silence(total)
+        let d_phase = device(STEREO_TOOL, rate.to_f32(), [(ST_MONO_BELOW, 250.0)])
+        play(mut d_phase, mut p_l, mut p_r, 512)
+        let ref_2k = spectrum_at(high[settle_at..], 2000.0, rate)
+        assert db(spectrum_at(p_l[settle_at..], 2000.0, rate) / ref_2k).abs() < 0.1
+        assert db(spectrum_at(p_r[settle_at..], 2000.0, rate) / ref_2k) < -40.0
+    }
+
+    // Mono sum magnitude stays flat across the crossover frequency.
+    let n = frames_in(0.5, 48_000.0)
+    let from = n / 2
+    for hz in [60.0f64, 125.0, 250.0, 500.0, 1000.0, 4000.0] {
+        let tone = sine(n, hz, 0.5, 48_000.0)
+        let d = device(STEREO_TOOL, RATE, [(ST_MONO_BELOW, 250.0)])
+        let (l, r) = both(mut d, tone)
+        let mid_out = st_test_mid(l[from..], r[from..])
+        let delta_db = db(spectrum_at(mid_out, hz, 48_000.0) / spectrum_at(tone[from..], hz, 48_000.0))
+        assert delta_db.abs() < 0.2
+    }
+}
+
+test "stereo tool returning mono below to 0 Hz glides smoothly back to bit-exact dry" {
+    let orig_l = sine(16_000, 110.0, 0.5, 48_000.0)
+    let orig_r = sine(16_000, 110.0, -0.5, 48_000.0)
+    let left = orig_l.clone()
+    let right = orig_r.clone()
+    let d = device(STEREO_TOOL, RATE, [(ST_MONO_BELOW, 250.0)])
+    play(mut d, mut left[0..8000], mut right[0..8000], 256)
+    assert d.set(ST_MONO_BELOW.to_u32(), 0.0)
+    play(mut d, mut left[8000..], mut right[8000..], 256)
+    assert sharpest(left[7500..11_000]) / 0.5 < 0.006
+    assert sharpest(right[7500..11_000]) / 0.5 < 0.006
+    assert left[10_000..] == orig_l[10_000..]
+    assert right[10_000..] == orig_r[10_000..]
+}

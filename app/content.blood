@@ -31,7 +31,7 @@ priv fn Model.heed_tempo(mut m: Model, sample: u32, first: bool) {
     let bpm = if m.song.sample(sample) is .Some(s) { s.bpm } else { 0.0 }
     if bpm == 0.0 { return }
     let name = tempo_text(bpm)
-    if first && m.bpm() == session.DEFAULT_BPM && bpm != m.bpm() {
+    if first && !m.taking() && m.bpm() == session.DEFAULT_BPM && bpm != m.bpm() {
         m.use_tempo(bpm)
         m.notice = "Recognised $name and set the project to it. Undo goes back to ${short_number(session.DEFAULT_BPM, 2)}."
     } else {
@@ -83,7 +83,9 @@ priv fn Model.add_clip(mut m: Model, sample: u32, target: Option<u32>, beat: f64
 /// unknown or incomplete, or the project is full; the new track may then remain, so call it within a gesture.
 pub fn Model.place_clip(mut m: Model, sample: u32, target: Option<u32>, beat: f64) -> bool {
     let name = if m.song.sample(sample) is .Some(s) && s.complete() { s.name.clone() } else { return false }
-    let track = target ?? m.song.add_track(name) ?? 0
+    // Groups and returns hold no clips.
+    let lane: Option<u32> = if target is .Some(t) && m.song.track(t) is .Some(x) && x.kind != session.TRACK { .None } else { target }
+    let track = lane ?? m.song.add_track(name) ?? 0
     let .Some(id) = m.song.add_clip(track, sample, std.f64.clamp(beat, 0.0, session.MAX_BEATS)) else { return false }
     m.picked = [id]
     m.range = .None
@@ -108,7 +110,7 @@ pub fn Model.load(mut m: Model, json: str) -> bool {
 
 /// Replaces the project with the demo song. `ids` are its loops: drums, bass, chords and lead.
 pub fn Model.demo(mut m: Model, ids: [u32]) -> bool {
-    if ids.len() != 4 { return false }
+    if ids.len() != 4 || m.taking() { return false }
     for id in ids { if !(m.song.sample(id) is .Some(s) && s.complete()) { return false } }
     m.song.reset(ids)
     m.reset_view()

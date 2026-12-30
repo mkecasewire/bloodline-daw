@@ -1,0 +1,79 @@
+/// Find edit points without copying or modifying the recording.
+namespace edits
+
+/// Threshold in dBFS. The minimum gap and room left around audio are frame counts.
+@derive(Copy)
+pub struct Silence {
+    pub dbfs: f64
+    pub minimum: u64
+    pub room: u64 = 0
+}
+
+/// Outer range to keep, or none on an entirely quiet recording. Interior gaps exclude the room kept on both sides.
+@derive(Eq)
+pub struct Cuts {
+    pub keep: Option<Span>
+    pub gaps: Vec<Span>
+}
+
+priv fn threshold(dbfs: f64) -> f64 fails { Invalid } {
+    if !(dbfs >= -120.0 && dbfs <= 0.0) { fail .Level }
+    ratio(dbfs)
+}
+
+/// Find runs quiet on both channels. Apply the minimum length before reserving room.
+pub fn silence(a: Recording, settings: Silence) -> Cuts fails { Invalid } {
+    validate(a)?
+    let floor = threshold(settings.dbfs)?
+    if settings.minimum == 0 { fail .Range }
+    let start: Option<u64> = .None
+    let end: u64 = 0
+    let gaps: Vec<Span> = []
+    for i in 0..a.left.len() {
+        if a.left[i].abs().to_f64() <= floor && (a.right.is_empty() || a.right[i].abs().to_f64() <= floor) { continue }
+        let quiet = i - end
+        if start.is_none() {
+            start = .Some(if quiet >= settings.minimum { std.u64.saturating_sub(i, settings.room) } else { 0 })
+        } else if quiet >= settings.minimum && settings.room <= (quiet - 1) / 2 {
+            gaps.push(Span { start: end + settings.room, end: i - settings.room })
+        }
+        end = i + 1
+    }
+    let .Some(first) = start else { return Cuts { keep: .None, gaps: [] } }
+    let tail = a.left.len() - end
+    end += if tail >= settings.minimum { std.num.min(settings.room, tail) } else { tail }
+    Cuts { keep: .Some(Span { start: first, end }), gaps: move gaps }
+}
+
+priv fn crossing_level(samples: [f32], i: u64) -> f64 {
+    let x = samples[i - 1]
+    let y = samples[i]
+    if (x < 0.0 && y < 0.0) || (x > 0.0 && y > 0.0) { return std.f64.INFINITY }
+    std.f32.max(x.abs(), y.abs()).to_f64()
+}
+
+/// Find a cut before frame i where both channels cross or touch zero below the
+/// given ceiling. Break distance ties by quieter first, then earlier.
+pub fn crossing(a: Recording, at: u64, radius: u64, dbfs: f64) -> Option<u64> fails { Invalid } {
+    validate(a)?
+    let ceiling = threshold(dbfs)?
+    let n = a.left.len()
+    if at > n { fail .Range }
+    let first = std.num.max(1, std.u64.saturating_sub(at, radius))
+    let last = at + std.num.min(n - at, radius)
+    let best: Option<u64> = .None
+    let distance = radius
+    let quietest = std.f64.INFINITY
+    for i in first..std.num.min(last + 1, n) {
+        let level = crossing_level(a.left, i)
+        if !a.right.is_empty() { level = std.f64.max(level, crossing_level(a.right, i)) }
+        if level > ceiling { continue }
+        let gap = if i > at { i - at } else { at - i }
+        if gap < distance || (gap == distance && level < quietest) {
+            best = .Some(i)
+            distance = gap
+            quietest = level
+        }
+    }
+    best
+}

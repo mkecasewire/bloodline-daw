@@ -1,5 +1,6 @@
-/// Lossless audio compression.
+/// FLAC files that arrive or leave in pieces, on top of the `flac` package that comes with Blood.
 Package {
-    name: "flac"
+    name: "flac_stream"
     caps: []
+    deps: [Dep { name: "flac", source: .Blood, caps: [] }]
 }
