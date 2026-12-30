@@ -91,16 +91,6 @@ pub fn vowel_param(index: u32) -> Option<Param> {
     }
 }
 
-/// Whether a slider does nothing with the movement in `values`.
-pub fn vowel_idle(index: u32, values: [f64]) -> bool {
-    let movement = values[VOW_MOVEMENT.to_u64()]
-    match index {
-        VOW_VOWEL => movement != 0.0
-        VOW_LOUD | VOW_ATTACK | VOW_RELEASE => movement != 2.0
-        _ => false
-    }
-}
-
 /// The names of a choice of the vowel effect, empty for any other setting.
 pub fn vowel_choices(index: u32) -> Vec<str> {
     match index {
