@@ -28,11 +28,14 @@ export function compare(base, current) {
     const ratios = after.map((value, i) => value / before[i] - 1)
     assert.ok(ratios.every(Number.isFinite), name)
     const change = median(ratios)
-    const noise = 4 * mad(ratios, change)
+    // A wildly varying baseline can make even five improvements look consistent. Include the
+    // scatter of each build as well as that of the ratios, all relative to the typical cost.
+    const a = median(before), b = median(after)
+    const noise = 4 * Math.max(mad(ratios, change), mad(before, a) / a, mad(after, b) / b)
     if (Math.abs(change) <= Math.max(0.05, noise)) continue
     if (!ratios.every((r) => r * Math.sign(change) > 0.03)) continue
     const failed = change >= 0.25 && ratios.every((r) => r >= 0.15)
-    changes.push({ name, before: median(before), after: median(after), change, noise, failed })
+    changes.push({ name, before: a, after: b, change, noise, failed })
   }
   return changes
 }

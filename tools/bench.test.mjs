@@ -10,6 +10,8 @@ test('the comparison ignores identical values, random jitter and a single stall'
   assert.deepEqual(compare(reference, run(1.04, 0.98, 0.96, 1.02, 1)), [])
   assert.deepEqual(compare(reference, run(1.05, 1.04, 7, 1.03, 1.02)), [])
   assert.deepEqual(compare(reference, run(1.04, 1.62, 1.2, 1.08, 1.9)), [])
+  // A noisy tail must not appear to improve just because the fast build has less room to vary.
+  assert.deepEqual(compare(run(1437, 9, 51, 97, 8), run(8.9, 7.3, 7.2, 2.4, 4.1)), [])
 })
 
 test('a repeated 15% slowdown is reported without failing the job', () => {

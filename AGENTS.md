@@ -53,9 +53,10 @@ Everything must pass before you hand work back. Say in the pull request what you
 
 After building, run `node tools/bench.mjs` on a quiet machine. Audio times are percentages of a 128-frame block.
 A worst block over 100% missed its deadline. To compare with another build, run `node tools/bench.mjs --compare other/dist`.
-CI compares with main in five alternating pairs. It reports a median change above 5% and four times the median absolute
-deviation of the paired changes, with every pair moving at least 3% in the same direction. It fails only for a median
-increase of at least 25% and at least 15% in every pair, to keep a single scheduling delay from failing a pull request.
+CI compares with main in five alternating pairs. It reports a median change above both 5% and four times the measured
+noise, with each pair moving at least 3% in the same direction. Noise is the largest median absolute deviation among
+the paired changes and the relative costs within each build. To keep a single pause from failing a pull request,
+CI fails only for a reported increase of at least 25% at the median and at least 15% in every pair.
 
 ## Blood in brief
 
