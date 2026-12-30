@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Keep what you just played, though nothing was recording.** Press Shift+R after a good idea, and the notes become a clip.
+  [Keep what I just played](app) Read more in [Record notes and sound](recording.md).
 - **Use your own sample folders.** Add a folder under **Sounds**, search it together with the built-in sounds, hear loops at the
   tempo of the song and give the best ones a star. [Add a folder of sounds…](app) Read more in [Files and formats](files.md).
 - **Hear MIDI files with fitting instruments.** Each part gets the nearest of our sounds, with its volume, pan and name, and a

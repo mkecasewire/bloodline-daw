@@ -27,6 +27,7 @@ import { createLivePlay } from './live-play.js'
 import { convertPluginSettings, findInFolder, findInList, findOnComputer, unpackSet } from './live-set.js'
 import { createLiveSets, listed, walk } from './live-sets.js'
 import { createMySounds } from './my-sounds.js'
+import { createLastPlayed } from './last-played.js'
 import { createLiveTake } from './live-take.js'
 import { createFilm } from './film.js'
 import { createFinish } from './master.js'
@@ -154,6 +155,7 @@ const EFFECT = {
   render: 181,
   reload: 147,
   takeNotes: 171,
+  lastPlayed: 215,
   takeLoop: 172,
   useKeys: 169,
   useMidi: 170,
@@ -679,6 +681,14 @@ const liveTake = createLiveTake({
   now: () => audio.context().currentTime,
   keep: (events, seconds) => store.rescue.notes(++notesKept, { events, seconds }),
 })
+const lastPlayed = createLastPlayed({
+  now: () => audio.context().currentTime,
+  place(second) {
+    const [beat, bpm, from, to, start, end] = pull(ui.exports, Float64Array, (...out) => ui.exports.app_song_place(ui.handle, second, ...out))
+    return { beat, bpm, loop: from === undefined ? null : { from, to, start, end } }
+  },
+  changed: (some) => ui.exports.app_last_played(ui.handle, some),
+})
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const livePlay = createLivePlay({
   context: audio.context,
@@ -687,9 +697,13 @@ const livePlay = createLivePlay({
   onNote(note) {
     ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
     liveTake.note(note)
+    lastPlayed.note(note, liveTake.active())
     ui.wake()
   },
-  onWheels: liveTake.wheels,
+  onWheels(turned) {
+    liveTake.wheels(turned)
+    lastPlayed.wheels(turned)
+  },
   onKeys({ octave, velocity }) {
     ui.exports.app_live_keys(ui.handle, octave, velocity)
     ui.wake()
@@ -939,6 +953,8 @@ function perform(effect, argument) {
       return rememberInput({ id: inputs[argument]?.id })
     case EFFECT.countIn:
       return void (countIn = argument)
+    case EFFECT.lastPlayed:
+      return keepPlayed(argument)
     case EFFECT.takeNotes:
       return void (takeNotes = argument)
     case EFFECT.takeLoop:
@@ -1474,13 +1490,14 @@ async function saveNow(force = false) {
   return ok
 }
 
-function onState({ position, playing, mixing = false, peaks, measured, latency, launches = new Float64Array(0) }) {
+function onState({ position, time, playing, mixing = false, peaks, measured, latency, launches = new Float64Array(0) }) {
   if (!ui || appFailed) return
   songPlaying = playing
   refreshReload()
   songPosition = position
   // The sound is heard a little after it is made.
   film.follow({ position, playing, at: performance.now() + (audio.opened()?.outputLatency || 0) * 1000 })
+  lastPlayed.song({ time, position, playing })
   const { exports, handle } = ui
   // Wait for real playback. Starting the worklet and loading samples can take seconds.
   problems.playing(playing && audio.running() && !document.hidden && !activeExport)
@@ -1693,6 +1710,16 @@ async function measureDelay() {
     status('')
     show(error.message)
   }
+}
+
+/** Hands over the notes that were played last (0), or forgets those (1) or all (2). */
+function keepPlayed(what) {
+  if (what) return what === 1 ? lastPlayed.forget() : lastPlayed.clear()
+  const { track, run, events } = lastPlayed.offer() ?? {}
+  if (!track) return
+  const { beat, end, bpm } = run ?? { beat: 0, end: 0, bpm: 0 }
+  lend(ui.exports, [Float64Array.from(events.flat())], (...slice) => ui.exports.app_keep_played(ui.handle, track, run !== null, beat, end, bpm, ...slice))
+  ui.wake()
 }
 
 function record(at) {

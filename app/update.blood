@@ -427,6 +427,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Group { id } => if m.along(id).len() > 1 { m.add_group() } else { group_track(mut m, id) }
         .Launcher { act } => m.launcher_act(act)
         .Capture { act } => m.on_capture(act)
+        .KeepPlayed { act } => m.on_keep(act)
         .AddGroup => m.add_group()
         .AddReturn => {
             let n = [t.id for t in m.song.project().tracks if t.kind == session.RETURN].len() + 1

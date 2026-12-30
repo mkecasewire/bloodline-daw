@@ -105,6 +105,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .CellDetails => draw_cell_details(mut v, m)
         .ReplaceCell => ask_replace_cell(mut v, m)
         .Capture => ask_capture(mut v, m)
+        .KeepPlayed => ask_keep(mut v, m)
         .Sampled => draw_sampled_menu(mut v, m)
         .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }
         .TempoPitch => tempo_pitch_panel(mut v, m)
@@ -466,7 +467,7 @@ pub fn swatches(mut v: ui.View<Msg>, chosen: u32, make: |u32| -> Msg) {
 }
 
 priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
-    let rows: [(str, str); 42] = [
+    let rows: [(str, str); 43] = [
         ("Ctrl+K", "Find any command, track, clip or audio file"),
         ("Space", "Play from the start marker, or stop"),
         ("Shift+Space", "Continue from where playback stopped"),
@@ -474,6 +475,7 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
         ("Ctrl+L", "Loop the selection"),
         ("Alt+T / Alt+Shift+T", "Add an audio track / an instrument track"),
         ("R", "Record or stop, while the Recording panel is open"),
+        ("Shift+R", "Keep what I just played, though nothing was recording"),
         ("Ctrl+E", "Split clips at the start marker, or around selected time"),
         ("Ctrl+D", "Duplicate the selection"),
         ("Ctrl+C / X / V", "Copy, cut or paste clips, selected time or notes"),
