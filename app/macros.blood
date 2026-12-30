@@ -146,7 +146,7 @@ pub fn draw_macros(mut v: ui.View<Msg>, m: Model, track: u32) {
 pub fn macro_panel(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64) {
     let .Some(k) = m.song.macro_at(of) else { return }
     let h = ITEM_H * 3.0 + WAY_H * k.moves.len().to_f64() + 4.0
-    panel(mut v, m, x, m.h - STATUS_H - MACROS_H - h - 6.0, WAYS_W, h) { mut v =>
+    panel(mut v, m, x, m.h - m.status_h() - MACROS_H - h - 6.0, WAYS_W, h) { mut v =>
         v.stack("titles", ui.Box { h: px(ITEM_H) }) { mut v =>
             for (text, left) in [("${k.name} moves", 10.0f64), ("At 0 %", 196.0), ("At 100 %", 282.0)] { write(mut v, text, left, 5.0, 180.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
         }

@@ -20,6 +20,7 @@ priv const SAMPLER_KNOBS: [u32; 12] = [
 ]
 
 /// The knobs that follow. The host keeps the choices, and none of it is in the project.
+@derive(Copy)
 pub struct FollowKnobs {
     /// How many there are, 0 before they were turned for the first time.
     pub count: u64 = 0

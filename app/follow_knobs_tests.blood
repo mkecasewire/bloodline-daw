@@ -37,11 +37,11 @@ test "eight knobs are the main settings of what is open, and two buttons go on t
         let _ = r.m.follow_gesture(8, 1, 0.0)
     }
     assert seen.len() == catalog.param_count(catalog.SYNTH).to_u64()
-    // Another device begins with its first page.
     r.m.target_effects(track)
     r.redraw()
-    // Without any effect it is still the instrument.
-    assert r.knob_names().starts_with("Detune, Cutoff")
+    // Without any effect it is still the instrument, where it was.
+    assert r.m.followed().len() == 7
+    // Another device begins with its first page.
     add_named(mut r, "Compressor")
     assert r.knob_names() == "Threshold, Ratio, Attack, Release, Knee, Makeup, Mix, Key low cut"
     // With four knobs, four at a time.
