@@ -63,7 +63,11 @@ priv struct BuiltinRequest { id: str, name: str, bpm: f64, semitones: i32, stere
 /// Handles one message.
 pub fn Model.on_builtin(mut m: Model, msg: BuiltinMsg, mut cmds: ui.Cmds<Msg>) {
     match msg {
-        .Show { on } => m.show_builtin(on)
+        .Show { on } => {
+            // The search asks for this from the mixer too, which hides the column.
+            m.mixer = false
+            m.show_builtin(on)
+        }
         .Group { index } => {
             m.builtin.at = .Some(.Group { index })
             m.builtin.opened[index] = !m.builtin.opened[index]

@@ -47,7 +47,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         draw_lines(mut v, m)
         if !m.mixer && !m.launch.open { draw_loudness(mut v, m); draw_ideas(mut v, m) }
         draw_live(mut v, m)
-        if !m.mixer { draw_autos_menu(mut v, m) }
+        if !m.mixer && !m.launch.open { draw_autos_menu(mut v, m) }
         draw_menu(mut v, m)
     }
 }
@@ -71,6 +71,7 @@ priv fn shortcuts(mut v: ui.View<Msg>, m: Model) {
     v.key(.Home, ui.Mods {}, Msg.MarkerHome)
     v.key(.Escape, ui.Mods {}, Msg.Escape)
     v.key(.Char { ch: 'm' }, ui.Mods {}, Msg.ToggleMixer)
+    v.key(.Char { ch: 'k' }, ctrl, Msg.Find { msg: .Toggle })
     v.key(.Char { ch: 'g' }, ui.Mods {}, Msg.Launcher { act: .Toggle })
     v.key(.Char { ch: 'z' }, ctrl, Msg.Undo)
     v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, Msg.Redo)
@@ -215,7 +216,7 @@ pub fn status_text(m: Model) -> str {
         .Device { .. } => "Drag a name to reorder. Delete removes the effect."
         .Setting { .. } => "Drag to change; hold Shift first for fine changes. Double-click a value to type it."
         .Band { .. } => "Drag sideways for the frequency, up or down for the gain. Hold Shift first for fine changes."
-        .None => if m.launch.open { m.launcher_hint() } else if m.launched() { "The launcher plays instead of the song on some tracks. Press G, then All back, to return." } else if m.mixer { "Click a strip to select its track. M goes back to the arrangement." } else { "Space plays from the start marker. Press ? for all shortcuts." }
+        .None => if m.launch.open { m.launcher_hint() } else if m.launched() { "The launcher plays instead of the song on some tracks. Press G, then All back, to return." } else if m.mixer { "Click a strip to select its track. M goes back to the arrangement." } else { "Space plays from the start marker. Ctrl+K finds any command. Press ? for all shortcuts." }
     }
 }
 

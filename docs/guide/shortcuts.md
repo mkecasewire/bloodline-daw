@@ -9,6 +9,7 @@ Click **?** at the top right for a quick reminder. On a Mac, use **Command** for
 
 | Keys | What happens |
 | --- | --- |
+| Ctrl+K | Find any command, track, clip or audio file by typing parts of its name. Also works while you type elsewhere. |
 | Space | Play from the start marker. Press again to pause. |
 | Shift+Space | Resume where you paused, or pause if playing. |
 | Home | Move the start marker to the beginning. During playback, jump there too. |
