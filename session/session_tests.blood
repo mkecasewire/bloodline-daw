@@ -90,8 +90,8 @@ test "cut edges lose their fades and the others keep theirs" {
     s.set_fade_in(a, 1.5)
     s.set_fade_out(a, 1.0)
     let right = s.split(a, 3.0) ?? 0
-    let .Some(l) = s.clip(a) else { return }
-    let .Some(r) = s.clip(right) else { return }
+    let .Some(l) = s.clip(a) else { fail NotFound {} }
+    let .Some(r) = s.clip(right) else { fail NotFound {} }
     assert (l.fade_in, l.fade_out) == (1.0, 0.0)
     assert (r.fade_in, r.fade_out) == (0.0, 1.0)
 }
@@ -189,11 +189,11 @@ test "trims stop at the source audio, beat 0 and the minimum length" {
     s.trim_start(id, -3.0)
     assert layout(s, 1) == "$id:0.0-5.0@1.0"
     s.trim_end(id, -7.0)
-    let .Some(c) = s.clip(id) else { return }
+    let .Some(c) = s.clip(id) else { fail NotFound {} }
     assert c.dur == MIN_CLIP_S
     s.trim_end(id, 5.0)
     s.trim_start(id, 50.0)
-    let .Some(d) = s.clip(id) else { return }
+    let .Some(d) = s.clip(id) else { fail NotFound {} }
     assert std.f64.abs(d.dur - MIN_CLIP_S) < 0.000001 && d.offset < 8.0
 }
 
@@ -229,7 +229,7 @@ test "fades meet but never overlap" {
         s.set_fade_in(id, c.0)
         s.set_fade_out(id, c.1)
         s.trim_end(id, c.2)
-        let .Some(x) = s.clip(id) else { return }
+        let .Some(x) = s.clip(id) else { fail NotFound {} }
         assert (x.fade_in, x.fade_out) == (c.3, c.4)
     }
 }
@@ -304,7 +304,7 @@ test "settings are clamped and bad input changes nothing" {
     assert s.set_bpm(5000.0) && s.project().bpm == MAX_BPM
     assert s.set_loop(9.0, -4.0) && (s.project().loop_start, s.project().loop_end) == (0.0, 9.0)
     assert s.set_beats_per_bar(0) && s.project().beats_per_bar == 1
-    assert s.set_name("é".clone()) && s.project().name == "é"
+    assert s.set_name("é") && s.project().name == "é"
     let long = ""
     for _ in 0..150 { long.push("é") }
     assert s.set_name("a$long") && s.project().name.len() == 199
