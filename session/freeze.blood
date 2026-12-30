@@ -464,6 +464,9 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     song.video = .None
     // Chords change no sound.
     song.chords.clear()
+    song.mixes = []
+    song.mix_devices = []
+    song.last_mix = .None
     let text = std.json.encode(song)
     // Songs were frozen before there were these, so where they are not used they must not count.
     for unused in [",\"original\":null", ",\"was_off\":true", ",\"was_off\":false", ",\"delay\":0.0", ",\"before\":false", ",\"throws\":0", ",\"macros\":[]", ",\"main_macros\":[]"] { text = std.text.replace(text, unused, "") }

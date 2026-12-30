@@ -65,6 +65,7 @@ import { openTuner } from './tuner-panel.js'
 import { createMidiOut } from './midi-out.js'
 import { breathe, chunks, drainEffects, lend, planBpm, planSamples, pull } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
+import { runMixJob } from './mixes.js'
 import { filmFile, readFilm } from './film-export.js'
 import { exportFilename, loadExportPrefs, saveExportPrefs, tagsOf } from './wav.js'
 
@@ -97,6 +98,7 @@ const EFFECT = {
   loadSampled: 178,
   measure: 14,
   measureFile: 15,
+  mixJob: 250,
   watch: 227,
   cancelExport: 16,
   preview: 20,
@@ -1258,6 +1260,8 @@ function perform(effect, argument) {
       return audio.watch(argument)
     case EFFECT.measureFile:
       return enqueue(async () => measureFile(await finishedPlan()))
+    case EFFECT.mixJob:
+      return enqueue(() => runMixJob(mixHost))
     case EFFECT.keepKeys:
       settings.set('shortcuts', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_key_changes(ui.handle, ptr, length))))
       return listenForKeys()
@@ -3283,37 +3287,63 @@ async function startExport(settings) {
   }
 }
 
+/** What `runMixJob` needs of the page. */
+const mixHost = {
+  job: () => new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_mix_job(ui.handle, ptr, length))),
+  show(place) {
+    const shown = ui.exports.app_mix_show(ui.handle, place)
+    ui.wake()
+    return !!shown
+  },
+  done(loud) {
+    lend(ui.exports, [Float32Array.from(loud)], (ptr, length) => ui.exports.app_mix_done(ui.handle, ptr, length))
+    ui.wake()
+  },
+  plan: finishedPlan,
+  bounce: (plan, span) => audio.bounce(plan, span),
+  loudness: async (wav) => (await measureWav(wav))[4],
+  zip: zipFiles,
+  download,
+  status,
+  note: show,
+}
+
 /** Measures the very bytes an export would write. */
 async function measureFile(plan) {
   let measured = new Float32Array(0)
   status('Measuring the song…')
   try {
     const { wav, missing } = await audio.bounce(plan)
-    const rate = new DataView(await wav.slice(0, WAV_HEADER).arrayBuffer()).getUint32(24, true)
-    const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
-    const { x, handle } = engine
-    x.bl_measure(handle, 1)
-    for (let at = WAV_HEADER; at < wav.size; at += READ_BYTES) {
-      const bytes = new DataView(await wav.slice(at, at + READ_BYTES).arrayBuffer())
-      const frames = bytes.byteLength / WAV_FRAME
-      const sides = [new Float32Array(frames), new Float32Array(frames)]
-      for (let i = 0; i < frames; i++) {
-        for (const [side, data] of sides.entries()) {
-          const from = i * WAV_FRAME + side * 3
-          data[i] = (bytes.getUint16(from, true) | (bytes.getInt8(from + 2) << 16)) / 0x800000
-        }
-      }
-      for (let from = 0; from < frames; from += MEASURE_FRAMES) {
-        const parts = sides.map((data) => data.subarray(from, from + MEASURE_FRAMES))
-        if (!lend(x, parts, (...slices) => x.bl_measure_audio(handle, ...slices))) throw Error('The song could not be measured.')
-      }
-    }
-    measured = pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
+    measured = await measureWav(wav)
     if (missing) show(`${missing} audio files are missing from storage and are silent in the measurement.`)
   } finally {
     status('')
     showMeasured(1, measured)
   }
+}
+
+/** What the engine measures of a WAV file of 24 bits, as in `bl_measured`. */
+async function measureWav(wav) {
+  const rate = new DataView(await wav.slice(0, WAV_HEADER).arrayBuffer()).getUint32(24, true)
+  const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
+  const { x, handle } = engine
+  x.bl_measure(handle, 1)
+  for (let at = WAV_HEADER; at < wav.size; at += READ_BYTES) {
+    const bytes = new DataView(await wav.slice(at, at + READ_BYTES).arrayBuffer())
+    const frames = bytes.byteLength / WAV_FRAME
+    const sides = [new Float32Array(frames), new Float32Array(frames)]
+    for (let i = 0; i < frames; i++) {
+      for (const [side, data] of sides.entries()) {
+        const from = i * WAV_FRAME + side * 3
+        data[i] = (bytes.getUint16(from, true) | (bytes.getInt8(from + 2) << 16)) / 0x800000
+      }
+    }
+    for (let from = 0; from < frames; from += MEASURE_FRAMES) {
+      const parts = sides.map((data) => data.subarray(from, from + MEASURE_FRAMES))
+      if (!lend(x, parts, (...slices) => x.bl_measure_audio(handle, ...slices))) throw Error('The song could not be measured.')
+    }
+  }
+  return pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
 }
 
 for (const input of [picker, midiPicker]) {

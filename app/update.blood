@@ -38,7 +38,7 @@ priv const EXPORT_PICTURE: u32 = 226
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if msg is .Shortcut { at } { return if m.shortcut(at) is .Some(found) { on(mut m, move found, move cmds) } else { cmds } }
     if m.menu is .Versions && m.versions.busy || m.menu is .Songs && m.songs.busy { return cmds }
-    if m.end_trial(msg) || m.end_groove(msg) || m.end_chord_trial(msg) { return cmds }
+    if m.end_trial(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) { return cmds }
     let detail = m.detail_h()
     let outdated = m.song.outdated()
     let _ = m.song.take_refusal()
@@ -116,6 +116,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if m.notes_h() > 0.0 { m.notes = .None }
             else if m.dock.is_some() { m.dock = .None }
             else if m.rec.open { m.rec.open = false }
+            else if m.mixing.open { m.mixing.open = false }
             else if m.ideas.open { close_ideas(mut m) }
             else if m.notepad.open { close_notepad(mut m) }
             else { m.mixer = false }
@@ -179,6 +180,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Find { msg: asked } => if m.drag.is_none() { cmds = on_find(mut m, move asked, move cmds) }
         .Grouped { msg: asked } => m.on_grouped(asked)
         .Shortcuts { msg: asked } => if m.drag.is_none() { m.on_shortcuts(asked) }
+        .Mixes { msg: asked } => if m.drag.is_none() { m.on_mixes(asked) }
         .UndoSteps { msg: asked } => if m.drag.is_none() { m.on_steps(asked) }
         .Notepad { msg: asked } => cmds = on_notepad(mut m, move asked, move cmds)
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
@@ -214,6 +216,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     check_beat(mut m)
     m.check_groove()
     m.check_chords()
+    m.check_mix()
     m.follow_song_key()
     check_slices(mut m)
     check_idea(mut m)
@@ -750,6 +753,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Level { knob } => gain_text(m.knob(knob))
         .Macro { of } => if m.song.macro_at(of) is .Some(x) { x.name.clone() } else { return }
         .Delay { id } => shift_text(m.delay_of(id))
+        .Mix { id } => m.mix_name(id)
         .Setting { id, index } => if m.setting(id, index) is .Some((p, value)) { setting_text(p, value) } else { return }
     }
     let field = ui.TextField {}
@@ -794,6 +798,7 @@ pub fn Model.finish_edit(mut m: Model) {
         .Level { knob } => if text.trim() != gain_text(m.knob(knob)) {
             if parse_gain(text) is .Some(gain) { m.set_knob(knob, gain) } else { m.notice = "Type a level in decibels, such as -6, or off." }
         }
+        .Mix { id } => if !m.song.rename_mix(id, text) { m.notice = "Enter a name for this mix." }
         .Delay { id } => if text.trim() != shift_text(m.delay_of(id)) { m.type_delay(id, text) }
         .Tempo => {
             let bpm = try { std.num.parse_f64(text.trim().replace(",", "."))? } catch { std.Malformed => {

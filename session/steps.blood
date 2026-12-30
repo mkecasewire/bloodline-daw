@@ -71,6 +71,7 @@ priv fn some(n: u64, one: str, many: str) -> str { if n == 1 { one.clone() } els
 // The first kind of difference that is found names the step: what is above often brings what is below with it.
 priv fn compare_songs(lists: Vec<NoteList>, a: Project, b: Project) -> Step {
     if compare_track_list(a, b) is .Some(x) { return move x }
+    if a.last_mix != b.last_mix && b.last_mix is .Some(x) && b.mixes.find_index({ y => y.id == x.id }) is .Some(i) { return step("Use mix “${b.mixes[i].name}”") }
     if compare_clips(lists, a, b) is .Some(x) { return move x }
     if compare_cells(lists, a, b) is .Some(x) { return move x }
     for i in 0..b.tracks.len() { if a.tracks[i] != b.tracks[i] { return compare_track(a, a.tracks[i], b.tracks[i]) } }
@@ -109,8 +110,18 @@ priv fn compare_settings(a: Project, b: Project) -> Step {
     if a.video != b.video {
         return step(if a.video.is_none() { "Add a video" } else if b.video.is_none() { "Remove the video" } else { "Move the video" })
     }
+    if a.mixes != b.mixes { return step(compare_mixes(a.mixes, b.mixes)) }
     if a.others != b.others { return step("Match A and B") }
     step("Change the song")
+}
+
+priv fn compare_mixes(a: [Mix], b: [Mix]) -> str {
+    for x in b {
+        let .Some(i) = a.find_index({ y => y.id == x.id }) else { return "Keep mix “${x.name}”" }
+        if a[i].name != x.name { return "Rename mix “${a[i].name}” to “${x.name}”" }
+    }
+    for x in a { if !b.any({ y => y.id == x.id }) { return "Delete mix “${x.name}”" } }
+    "Change a mix"
 }
 
 priv fn short(x: f64) -> str {

@@ -236,7 +236,7 @@ Rows that a zone does not need are left out, so an instrument from before versio
   name such as "Change the song" until a line is added there. `go_to_step(done)` goes over many steps as one change.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
-- Saved files have version 62, and versions 1 to 55 still open. The number must rise with every new stored field, because
+- Saved files have version 63, and versions 1 to 62 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 35 `Project.tuning` holds the name, the root and the 128 places of the plan, not the Scala text. `set_tuning` is
@@ -927,6 +927,9 @@ app_transport(h, position_s: f64, playing: bool)
 app_meters(h, peaks: [f32])                      layout of bl_meters
 app_effect_meters(h, device: u32, values: [f32]) -> bool    layout of bl_watched; empty for device 0 when none is watched
 app_measured(h, kind: u32, values: [f32]) -> bool    layout of bl_measured; 0 what plays, 1 the exported file, empty if that failed
+app_mix_job(h, mut out: [u8]) -> u32             what to do with the kept mixes as JSON, after request 250; 0 for nothing
+app_mix_show(h, place: u32) -> bool              has the song play a mix for that, from 1, or its own for 0; false once it was stopped
+app_mix_done(h, loud: [f32]) -> bool             ends it, with the loudness of both mixes in LUFS, or nothing
 app_preview_sample(h) -> u32                     selected audio file, 0 for none
 app_preview_state(h, id: u32, position_s: f64, playing: bool)     file player status
 app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) -> u32     sample id, 0 on failure
@@ -1475,6 +1478,18 @@ A slice that is too short for its slot goes on with its own end, so a beat has n
 
 Before and After change the song itself, in a gesture that is always taken back: `end_trial` does so before any other message
 is handled. `app_save` gives the project from before the gesture meanwhile.
+
+## Mixes
+
+`session/mixes.blood` keeps up to 16 mixes in `Project.mixes`: the mixer, sends, macros and effects of every track and of Main, by track
+id. Each distinct device is once in `Project.mix_devices` and a mix holds its places there, so mixes that share an effect add little,
+and a plugin's text is kept as in the rest of the file. `use_mix` is one undo step. An effect that is still in the chain keeps its
+id, so its sound goes on; one that was moved or deleted comes back as a copy. One that is not in the mix goes, unless automation belongs to
+it: then it is switched off. A frozen track keeps its effects. `MixGaps` names what could not follow.
+
+`app/mixes.blood` holds the panel. Comparing is an open gesture that is always taken back: `end_mix` runs before every message, and `saved`
+gives the song from before. Effect `250` has `web/mixes.js` do the job of `app_mix_job`: it puts each mix into the song with
+`app_mix_show`, renders it as an export does, and answers with `app_mix_done`. `Session.turn_down` lowers the louder one in the plan only.
 
 ## Groove
 
