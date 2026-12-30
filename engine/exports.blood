@@ -81,6 +81,26 @@ pub fn bl_seek(handle: u64, at_s: f64) -> bool {
     e.seek(at_s)
 }
 
+/// Launches, stops or returns a track; 0 or a `LAUNCH_*` code. On 0 it writes the frames until the switch and the beat of
+/// the song on which it comes.
+@export("bl_launch")
+pub fn bl_launch(
+    handle: u64, seq: u32, action: u32, id: u32, expected: u32, grid: u32, at_s: f64, mut out: [f64],
+) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return LAUNCH_NO_ENGINE }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.launch(seq, action, id, expected, grid, at_s, mut out)
+}
+
+/// What each track plays and waits for, six values each. Returns the values needed, 0 while all of them follow the song,
+/// and writes only if `out` holds them.
+@export("bl_launches")
+pub fn bl_launches(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.read_launches(mut out).to_u32()
+}
+
 /// Renders the next block; returns the frames written.
 @export("bl_render")
 pub fn bl_render(handle: u64, mut left: [f32], mut right: [f32]) -> u32 {

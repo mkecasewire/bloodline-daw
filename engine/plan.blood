@@ -26,6 +26,8 @@ pub const PLAN_NOTE: u32 = 9
 pub const PLAN_AUTOMATION: u32 = 10
 /// The engine needs a whole plan.
 pub const PLAN_MATERIAL: u32 = 11
+/// A cell of the clip launcher is invalid.
+pub const PLAN_CELL: u32 = 12
 
 priv const HEADER_WORDS: u64 = 20
 priv const TRACK_WORDS: u64 = 6
@@ -37,7 +39,10 @@ priv const LANE_WORDS: u64 = 4
 priv const POINT_WORDS: u64 = 2
 priv const MAX_LANES: u64 = 2048
 priv const MAX_POINTS: u64 = 100_000
+priv const CELL_WORDS: u64 = 10
 priv const MAX_TRACKS: u64 = 256
+/// 64 rows of them.
+priv const MAX_CELLS: u64 = 16_384
 priv const MAX_SENDS: u64 = 1024
 priv const MAX_CLIPS: u64 = 10_000
 priv const MAX_DEVICES: u64 = 512
@@ -183,8 +188,9 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let .Some(lane_count) = whole(words[17], MAX_LANES) else { return .Err(PLAN_AUTOMATION) }
     let .Some(point_count) = whole(words[18], MAX_POINTS) else { return .Err(PLAN_AUTOMATION) }
     if point_count < lane_count || (lane_count == 0 && point_count != 0) { return .Err(PLAN_AUTOMATION) }
-    let material_rows = clip_count + note_count + lane_count + point_count
-    if material == 0 || words[19] != 0.0 || (!full && material_rows != 0) { return .Err(PLAN_HEADER) }
+    let .Some(cell_count) = whole(words[19], MAX_CELLS) else { return .Err(PLAN_CELL) }
+    let material_rows = clip_count + note_count + lane_count + point_count + cell_count
+    if material == 0 || (!full && material_rows != 0) { return .Err(PLAN_HEADER) }
     let devices_at = HEADER_WORDS + track_count * TRACK_WORDS
     let params_at = devices_at + device_count * DEVICE_WORDS
     let device_samples_at = params_at + param_count
@@ -194,7 +200,8 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let notes_at = counts_at + if full { track_count } else { 0 }
     let lanes_at = notes_at + note_count * NOTE_WORDS
     let points_at = lanes_at + lane_count * LANE_WORDS
-    if words.len() != points_at + point_count * POINT_WORDS {
+    let cells_at = points_at + point_count * POINT_WORDS
+    if words.len() != cells_at + cell_count * CELL_WORDS {
         return .Err(PLAN_LENGTH)
     }
     let .Some(beats_per_bar) = whole(words[2], 64) else { return .Err(PLAN_HEADER) }
@@ -317,7 +324,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         return .Err(PLAN_NOTE)
     }
 
-    let .Some((lanes, points)) = read_automation(words[lanes_at..points_at], words[points_at..], track_count, devices, sends)
+    let .Some((lanes, points)) = read_automation(words[lanes_at..points_at], words[points_at..cells_at], track_count, devices, sends)
         else { return .Err(PLAN_AUTOMATION) }
 
     let loop_start = to_frame(words[5], rate)
