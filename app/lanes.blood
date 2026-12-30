@@ -100,6 +100,7 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     for (name, x, y, room, bold, quiet) in names {
         write(mut v, name, x, y, room, 13.0, if quiet { DARK } else { TEXT }, ui.Font.sized(10.5, if bold { ui.FACE_BOLD } else { 0 }))
     }
+    paint_hints(mut v, m, rows)
     let bottom = bottom_y(m, rows)
     if p.tracks.len() > 0 && bottom < h {
         write(mut v, "Drop audio or MIDI here to make a new track", 12.0, bottom + 19.0, w - 24.0, 14.0, DARK, ui.Font.sized(11.0, 0))
