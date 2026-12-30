@@ -60,6 +60,8 @@ pub struct GridCell {
     pub colour: Option<u32> = .None
     /// It holds notes and not audio.
     pub notes: bool = false
+    /// It changes together with other clips.
+    pub linked: bool = false
     /// The plugins of its track are not in its sound yet.
     pub waits: bool = false
     /// What follows it, briefly and in full.
@@ -353,6 +355,9 @@ priv fn grid_input(e: ui.InputEvent) -> ui.Reply<GridMsg> {
     .Send(.Pointer { t, time: e.time_ns, right })
 }
 
+/// Whether a finger that sets off here carries a clip away. Elsewhere it scrolls.
+pub fn Grid.holds(g: Grid, x: f64, y: f64) -> bool { g.hit(x, y) is .Some(h) && h.part == .Handle }
+
 /// The caller consumes and clears action after dispatch. A progress update never posts a request.
 pub fn on_grid(mut g: Grid, move msg: GridMsg, move cmds: ui.Cmds<GridMsg>) -> ui.Cmds<GridMsg> {
     match move msg {
@@ -591,7 +596,7 @@ priv fn grid_content(mut v: ui.View<GridMsg>, cell: GridCell, x: f64, y: f64, h:
         grid_face(mut v, x + 3.0, y, 41.0, h, "Go", .Plain)
     }
     if handle { grid_face(mut v, x + GRID_TRACK - 44.0, y, 44.0, h, "Move", .Plain) }
-    let width = GRID_TRACK - 54.0 - if handle { 44.0 } else if cell.notes { 16.0 } else { 0.0 }
+    let width = GRID_TRACK - 54.0 - if handle { 44.0 } else if cell.notes { 16.0 } else { 0.0 } - if cell.linked { MARK_W } else { 0.0 }
     let label = if stop { "Stop" } else { cell.name.clone() }
     let state = if next && !cell.target.is_empty() { cell.target.clone() } else if !cell.coming.is_empty() { cell.coming.clone() } else if cell.state is .Song { if cell.waits { "Not ready" } else { cell.sign.clone() } } else { grid_source_text(cell.state) }
     grid_write(mut v, label, x + 48.0, mid - 16.0, width, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
@@ -599,6 +604,7 @@ priv fn grid_content(mut v: ui.View<GridMsg>, cell: GridCell, x: f64, y: f64, h:
     if !handle && !stop {
         grid_write(mut v, cell.beats, x + GRID_TRACK - 34.0, mid - 1.0, 28.0, DIM_TEXT, ui.Font.aligned(10.5, ui.FACE_MONO, .Right))
     }
+    if cell.linked { link_mark(mut v, x + 48.0 + width + 2.0, mid - 14.0, rgb(TEXT)) }
     if !handle && cell.notes {
         // Three notes, to tell it from a recording.
         for i in 0..3u64 { grid_block(mut v, x + GRID_TRACK - 19.0 + i.to_f64() * 4.0, mid - 6.0 - i.to_f64() * 3.0, 4.0, 2.0, hue) }
