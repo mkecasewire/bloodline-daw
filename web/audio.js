@@ -163,6 +163,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let clicks = null
   // The effect that is open in the page, or 0.
   let watching = 0
+  // What the Meters panel shows, and how the person listens.
+  let views = []
+  let ears = 0
   // The recorder's node, and what of the song it gets.
   let songTo = null
   let outlets = null
@@ -173,6 +176,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let played = null
   // The last message about effects on notes, for the next engine.
   let turning = null
+  let layering = null
   let streams = 0
   let lead = 0
   let failed = false
@@ -286,9 +290,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (skipping) port.postMessage({ type: 'skipLate', on: true })
     if (clicks) port.postMessage(clicks)
     if (watching) port.postMessage({ type: 'watch', device: watching })
+    if (views.length) port.postMessage({ type: 'view', sources: views })
+    if (ears) port.postMessage({ type: 'ears', way: ears })
     if (hearing.length) port.postMessage({ type: 'hear', inputs: hearing })
     if (reach.length) port.postMessage({ type: 'reach', list: reach })
     if (turning) port.postMessage(turning)
+    if (layering) port.postMessage(layering)
     // One that takes the place of another goes on at the same place in the song.
     if (position) port.postMessage({ type: 'seek', at: position, seq })
     if (failed) {
@@ -565,6 +572,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage(turning)
     },
 
+    /** Has other tracks sound with the keys for a track, as `app_layers` writes them. */
+    layers(track, words) {
+      layering = { type: 'layers', track, words }
+      port?.postMessage(layering)
+    },
+
     wheels(track, bend, modulation, pressure) {
       sendLive({ type: 'wheels', track, bend, modulation, pressure })
     },
@@ -671,6 +684,18 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage({ type: 'watch', device })
     },
 
+    /** Measures these tracks, 0 for the main track, `anew` from nothing. The reports then have `views`. See `bl_view`. */
+    view(sources, anew) {
+      views = sources
+      port?.postMessage({ type: 'view', sources, anew })
+    },
+
+    /** What the ears get, by its place in web/ears.js. Exports and recordings stay as they are. */
+    listenAs(way) {
+      ears = way
+      port?.postMessage({ type: 'ears', way })
+    },
+
     /** Replaces the arrangement and loads the samples it is the first to use. */
     planChanged() {
       changed = true
@@ -743,7 +768,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     },
 
     /** Renders the arrangement as fast as it can. `missing` counts samples that could not be found. */
-    async bounce(words) {
+    async bounce(words, span) {
       try {
         const rate = ensureContext().sampleRate
         const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
@@ -762,7 +787,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
             await breathe()
           }
         }
-        const mix = await renderMix(engine, words, rate)
+        const mix = await renderMix(engine, words, rate, span)
         return { wav: new Blob(await encodeWav(mix, rate), { type: 'audio/wav' }), peak: mix.peak, missing }
       } catch (error) {
         // This engine is separate from playback. Keep the live worklet running.

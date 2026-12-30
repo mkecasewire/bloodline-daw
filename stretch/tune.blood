@@ -56,6 +56,8 @@ pub fn Scale.targets(s: Scale, notes: [Note]) -> Vec<f64> {
 
 /// Farthest a note can be moved, in semitones.
 pub const FARTHEST_TARGET: f64 = 12.0
+/// Farthest `Tuner.with_changes` goes at any moment, in semitones. It leaves room for what a note moves by itself.
+pub const FARTHEST_CHANGE: f64 = 48.0
 /// A target that keeps a note exactly as it was sung, with all its movement.
 pub const AS_SUNG: f64 = std.f64.INFINITY
 
@@ -88,11 +90,19 @@ pub fn Tuner.new(voice: Voice, targets: [f64], tuning: Tuning) -> Option<Tuner> 
     for i in 0..targets.len() {
         if targets[i] != AS_SUNG && !((targets[i] - voice.notes[i].pitch).abs() <= FARTHEST_TARGET) { return .None }
     }
-    let shift = shifts(voice, targets, tuning)
+    Tuner.with_changes(voice, changes(voice, targets, tuning), tuning.formant)
+}
+
+/// Prepares to change the sample `voice` was made from by a pitch of your own at every reading, in semitones; `changes`
+/// gives a start. None if there is not one for each reading, if one is more than `FARTHEST_CHANGE`, or if `formant` is out
+/// of the range of `Tuning`.
+pub fn Tuner.with_changes(voice: Voice, move shift: Vec<f64>, formant: f64) -> Option<Tuner> {
+    if !in_range(formant, -12.0, 12.0) || shift.len() != voice.readings.len() { return .None }
+    for s in shift { if !in_range(s, -FARTHEST_CHANGE, FARTHEST_CHANGE) { return .None } }
     let hop = voice.step * voice.rate
     let spans: Vec<(i64, i64)> = []
     for run in voiced_runs(voice.readings) {
-        if tuning.formant == 0.0 && !shift[run.0..run.1].any({ s => s.abs() > 1.0e-6 }) { continue }
+        if formant == 0.0 && !shift[run.0..run.1].any({ s => s.abs() > 1.0e-6 }) { continue }
         let from = std.f64.round(run.0.to_f64() * hop).to_i64()
         let to = std.f64.round(run.1.to_f64() * hop).to_i64()
         spans.push((from, std.num.min(to, voice.frames.to_i64())))
@@ -100,7 +110,7 @@ pub fn Tuner.new(voice: Voice, targets: [f64], tuning: Tuning) -> Option<Tuner> 
     .Some(Tuner {
         rate: voice.rate
         frames: voice.frames.to_i64()
-        formant: std.f64.exp2(tuning.formant / 12.0)
+        formant: std.f64.exp2(formant / 12.0)
         hop
         hz: voice.readings.map({ r => r.hz })
         shift: move shift
@@ -113,8 +123,8 @@ pub fn Tuner.new(voice: Voice, targets: [f64], tuning: Tuning) -> Option<Tuner> 
     })
 }
 
-/// The change at every reading, in semitones.
-priv fn shifts(voice: Voice, targets: [f64], tuning: Tuning) -> Vec<f64> {
+/// The change at every reading that brings the notes to `targets`, in semitones. There is a target for each note.
+pub fn changes(voice: Voice, targets: [f64], tuning: Tuning) -> Vec<f64> {
     let out: Vec<f64> = Vec.filled(voice.readings.len(), 0.0)
     let keep = if tuning.glide > 0.0 { std.f64.exp(-voice.step / tuning.glide) } else { 0.0 }
     // Longer than a cycle of vibrato, so that only slower movement is left.
