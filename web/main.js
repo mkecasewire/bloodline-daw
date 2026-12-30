@@ -72,6 +72,7 @@ import { createMidiOut } from './midi-out.js'
 import { breathe, chunks, drainEffects, lend, planBpm, planSamples, pull } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
 import { runMixJob } from './mixes.js'
+import { runTidyJob } from './tidy.js'
 import { melody } from './listen.js'
 import { createZones } from './zones.js'
 import { filmFile, readFilm } from './film-export.js'
@@ -107,6 +108,7 @@ const EFFECT = {
   measure: 14,
   measureFile: 15,
   mixJob: 250,
+  tidyJob: 275,
   watch: 227,
   viewMix: 232,
   listenAs: 233,
@@ -1347,6 +1349,8 @@ function perform(effect, argument) {
       return enqueue(async () => measureFile(await finishedPlan()))
     case EFFECT.mixJob:
       return enqueue(() => runMixJob(mixHost))
+    case EFFECT.tidyJob:
+      return enqueue(() => runTidyJob(tidyHost))
     case EFFECT.keepKeys:
       settings.set('shortcuts', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_key_changes(ui.handle, ptr, length))))
       return listenForKeys()
@@ -3430,6 +3434,20 @@ const mixHost = {
   download,
   status,
   note: show,
+}
+
+/** What `runTidyJob` needs of the page. */
+const tidyHost = {
+  job: () => new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_tidy_job(ui.handle, ptr, length))),
+  read: (id) => store.sample(id),
+  add: (name, sample) => importSample(name, sample),
+  drop: (id) => ui.exports.app_import_cancel(ui.handle, id),
+  keep: (id, sample) => store.putSample(id, sample),
+  done(ids) {
+    const taken = lend(ui.exports, [Uint32Array.from(ids)], (ptr, length) => ui.exports.app_tidy_done(ui.handle, ptr, length))
+    ui.wake()
+    return !!taken
+  },
 }
 
 /** Measures the very bytes an export would write. */

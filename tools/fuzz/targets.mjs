@@ -480,6 +480,8 @@ const CALLS = {
     app_notice: ['h', 'text'],
     app_news: ['h', 'text'],
     app_run: ['h', 'text'],
+    app_tidy_job: ['h', 'out8'],
+    app_tidy_done: ['h', 'ids'],
     app_mix_job: ['h', 'out8'],
     app_mix_show: ['h', 'channel'],
     app_mix_done: ['h', 'f32'],

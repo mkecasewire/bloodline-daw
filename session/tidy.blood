@@ -1,0 +1,267 @@
+/// What a messy song has too much of, and taking it away in one step: `messes` finds it, `tidy` cleans up what was chosen of it.
+/// Nothing that has automation, or that another track follows, is ever found, nor anything on a frozen track.
+namespace session
+
+/// Gaps and overlaps shorter than this many seconds were not meant.
+pub const SMALL_GAP: f64 = 0.005
+
+/// What can be wrong.
+@derive(Copy, Eq, Show)
+pub enum MessKind {
+    /// Clips that begin together with one that is heard in their place.
+    Hidden
+    /// An effect that is switched off.
+    Off
+    /// An effect whose settings leave the sound as it is.
+    Idle
+    /// Clips that go on for a moment after the next one has begun.
+    Overlaps
+    /// Clips that end a moment before the next one begins.
+    Gaps
+    /// A return that gets no sound.
+    Spare
+    /// A track or group without clips.
+    Empty
+    /// A stereo recording with the same on both sides, which `messes` cannot know.
+    Mono
+}
+
+/// One thing to clean up. `ids` are clips, an effect, a track or, for `Mono`, a sample. `track` is where they are, 0 for the
+/// main track and for a sample.
+@derive(Eq, Show)
+pub struct Mess {
+    pub kind: MessKind
+    pub track: u32
+    pub ids: Vec<u32>
+}
+
+/// Tracks to put below each other, in a new group with a name and a colour if there is one.
+pub struct TidyPlace {
+    pub ids: Vec<u32>
+    pub group: Option<(str, u32)> = .None
+}
+
+/// Everything that `tidy` does.
+pub struct Tidying {
+    pub messes: Vec<Mess> = []
+    /// Stereo samples and what replaces them: the same sound in mono.
+    pub monos: Vec<(u32, u32)> = []
+    /// Tracks with the names and colours they get.
+    pub names: Vec<(u32, str, u32)> = []
+    /// The new order of the tracks that are in no group. Tracks that are not named here come last.
+    pub places: Vec<TidyPlace> = []
+}
+
+/// Whether an effect with these settings leaves every sound as it is.
+priv fn leaves_sound(d: Device) -> bool {
+    if d.kind == catalog.EQUALISER {
+        for b in 0..catalog.BANDS {
+            let x = d.params[b * catalog.BAND_PARAMS..]
+            let shape = x[catalog.BAND_SHAPE]
+            if x[catalog.BAND_ON] != 0.0 && (x[catalog.BAND_GAIN] != 0.0 || shape == catalog.LOW_CUT.to_f64() || shape == catalog.HIGH_CUT.to_f64()) { return false }
+        }
+        return true
+    }
+    let all = catalog.params(d.kind)
+    if d.kind == catalog.STEREO_TOOL || d.kind == catalog.TRANSIENT_SHAPER { return d.params == [p.default for p in all] }
+    // These let something through besides their mix.
+    if !catalog.is_effect(d.kind) || d.kind == catalog.MULTIBAND || d.kind == catalog.COMPRESSOR || d.kind == catalog.CLIPPER { return false }
+    all.find_index({ p => p.name == "Mix" }) is .Some(i) && d.params[i] == 0.0
+}
+
+// Whether an effect can be heard on a track where nothing plays.
+priv fn makes_sound(d: Device) -> bool { d.on && (d.kind == catalog.WORN || d.kind == PLUGIN) }
+
+// Tracks that an effect or a motion anywhere follows, and those whose notes another track plays.
+priv fn all_followed(p: Project) -> Vec<u32> {
+    let found: Vec<u32> = [d.key for d in all_devices(p) if d.key != 0]
+    for t in p.tracks {
+        found.append_move(heard_by(t))
+        if t.layer is .Some(l) { found.push(l.of) }
+    }
+    add_followed(mut found, p.main_motions)
+    for d in p.main_effects { add_followed(mut found, d.motions) }
+    found
+}
+
+// Whether nothing is lost with a track on which nothing plays. A solo counts for all others.
+priv fn is_bare(t: Track, followed: [u32]) -> bool {
+    t.lanes.is_empty() && t.macros.is_empty() && t.motions.is_empty() && t.frozen.is_none() && t.layer.is_none() && !t.solo && !has(followed, t.id)
+        && !track_devices(t).any({ d => makes_sound(d) || !d.motions.is_empty() || d.original.is_some() })
+}
+
+priv fn find_empty(p: Project, mut out: Vec<Mess>) {
+    let followed = all_followed(p)
+    let used: Set<u32> = Set.new<u32>()
+    for c in p.clips { used.insert(c.track) }
+    for c in p.cells { used.insert(c.track) }
+    for t in p.tracks { for x in t.sends { used.insert(x.to) } }
+    // From below, because a group stands above its members and is empty once they all go.
+    for k in 0..p.tracks.len() {
+        let t: view Track = p.tracks[p.tracks.len() - 1 - k]
+        if !used.contains(t.id) && is_bare(t, followed) {
+            out.push(Mess { kind: if t.kind == RETURN { .Spare } else { .Empty }, track: t.id, ids: [t.id] })
+        } else if t.group != 0 { used.insert(t.group) }
+    }
+}
+
+priv fn find_effects(p: Project, track: u32, chain: [Device], lanes: [Lane], macros: [Macro], mut out: Vec<Mess>) {
+    for d in chain {
+        let id = d.id
+        if d.plugin.is_some() || d.original.is_some() || !d.motions.is_empty() || p.others.view_of().any({ x => x.device == id }) { continue }
+        if lanes.any({ l => l.target == id }) || macros.any({ m => m.moves.view_of().any({ x => x.target == id }) }) { continue }
+        if !d.on { out.push(Mess { kind: .Off, track, ids: [id] }) } else if leaves_sound(d) { out.push(Mess { kind: .Idle, track, ids: [id] }) }
+    }
+}
+
+// Whether the end of a clip can move by itself.
+priv fn has_free_end(s: Session, c: Clip) -> bool { !is_notes(s, c) && c.fade_out == 0.0 && c.cross_out == 0.0 && c.takes.is_none() && c.link.is_none() }
+
+priv fn find_clips(s: Session, t: Track, mut out: Vec<Mess>) {
+    let p: view Project = s.p
+    let clips: Vec<(u64, f64)> = p.heard_on(t.id, std.f64.INFINITY)
+    let hidden = [p.clips[i].id for (i, end) in clips if end <= p.clips[i].start + TOUCH]
+    clips.retain { x => x.1 > p.clips[x.0].start + TOUCH }
+    clips.sort_by { a, b => p.clips[a.0].start.cmp(p.clips[b.0].start) }
+    let overlaps: Vec<u32> = []
+    let gaps: Vec<u32> = []
+    for k in 1..clips.len() {
+        let a: view Clip = p.clips[clips[k - 1].0]
+        let b: view Clip = p.clips[clips[k].0]
+        if !has_free_end(s, a) || is_notes(s, b) || b.fade_in != 0.0 { continue }
+        let end = a.end(p.bpm)
+        if (b.start - end).abs() <= TOUCH || p.bpm.between(end, b.start).abs() >= SMALL_GAP { continue }
+        if b.start < end { overlaps.push(a.id); continue }
+        // The recording has to go on for that long.
+        let .Some(x) = s.sample(a.sample) else { continue }
+        if a.offset + a.inside(b.start, p.bpm) <= x.seconds() { gaps.push(a.id) }
+    }
+    for (kind, ids) in [(MessKind.Hidden, hidden), (.Overlaps, overlaps), (.Gaps, gaps)] {
+        if !ids.is_empty() { out.push(Mess { kind, track: t.id, ids: ids.clone() }) }
+    }
+}
+
+/// Everything that can be cleaned up, track by track. What is wrong inside a track that can go as a whole is left out.
+pub fn Session.messes(s: Session) -> Vec<Mess> {
+    let empty: Vec<Mess> = []
+    find_empty(s.p, mut empty)
+    let out: Vec<Mess> = []
+    for t in s.p.tracks {
+        let id = t.id
+        if empty.find_index({ x => x.track == id }) is .Some(i) { out.push(empty[i].clone()); continue }
+        if t.frozen.is_some() { continue }
+        find_clips(s, t, mut out)
+        find_effects(s.p, id, t.effects, t.lanes, t.macros, mut out)
+    }
+    find_effects(s.p, 0, s.p.main_effects, s.p.main_lanes, s.p.main_macros, mut out)
+    out
+}
+
+/// The stereo samples that clips play as they are, and nothing else plays. In mono they would sound the same if both sides are.
+pub fn Session.stereo_files(s: Session) -> Vec<u32> {
+    let p: view Project = s.p
+    let found: Vec<u32> = []
+    for x in s.samples {
+        let id = x.id
+        if x.channels != 2 || !x.complete() || cells_use(p, id) || all_devices(p).any({ d => has(d.samples, id) }) { continue }
+        let any = false
+        let plain = true
+        for c in p.clips {
+            if c.sample != id { continue }
+            any = true
+            plain = plain && c.tempo == 0.0 && c.pitch == 0.0 && c.takes.is_none() && !(s.track(c.track) is .Some(t) && t.frozen.is_some())
+        }
+        if any && plain { found.push(id) }
+    }
+    found
+}
+
+/// Cleans up what was chosen, as one step. What is no longer as it was found stays. False, changing nothing, during a take and
+/// when the song would outgrow its limits.
+pub fn Session.tidy(mut s: Session, t: Tidying) -> bool {
+    if s.take.is_some() { return false }
+    let before = s.p.clone()
+    let bpm = s.p.bpm.clone()
+    let found = s.messes()
+    let gone: Vec<u32> = []
+    let clips: Vec<u32> = []
+    let effects: Vec<u32> = []
+    let ends: Vec<u32> = []
+    for x in t.messes {
+        for y in found {
+            if x.kind != y.kind || x.track != y.track { continue }
+            let ids = [id for id in x.ids if has(y.ids, id)]
+            match x.kind {
+                .Hidden => clips.append_move(ids)
+                .Off | .Idle => effects.append_move(ids)
+                .Overlaps | .Gaps => ends.append_move(ids)
+                .Spare | .Empty => gone.append_move(ids)
+                .Mono => ()
+            }
+        }
+    }
+    for id in ends {
+        let .Some(i) = clip_index(s.p, id) else { continue }
+        let c = s.p.clips[i].clone()
+        // The nearest clip that begins about where this one ends.
+        let next = std.f64.INFINITY
+        for y in s.p.clips { if y.track == c.track && y.start > c.start + TOUCH { next = std.f64.min(next, y.start) } }
+        if next.is_finite() { s.p.clips[i].dur = c.inside(next, bpm) }
+    }
+    s.p.clips.retain { c => !has(clips, c.id) }
+    for x in mut s.p.tracks { x.effects.retain { d => !has(effects, d.id) } }
+    s.p.main_effects.retain { d => !has(effects, d.id) }
+    let kept = s.stereo_files()
+    for (old, new) in t.monos {
+        let .Some(k) = sample_index(s.samples, old) else { continue }
+        let .Some(n) = sample_index(s.samples, new) else { continue }
+        if !has(kept, old) || !s.samples[n].complete() || s.samples[n].frames != s.samples[k].frames || s.samples[n].rate != s.samples[k].rate { continue }
+        s.samples[n].bpm = s.samples[k].bpm
+        for c in mut s.p.clips { if c.sample == old { c.sample = new } }
+    }
+    // A group goes only with all its members.
+    while true {
+        let still = [x.group for x in s.p.tracks if !has(gone, x.id) && has(gone, x.group)]
+        if still.is_empty() { break }
+        gone.retain { id => !has(still, id) }
+    }
+    s.p.tracks.retain { x => !has(gone, x.id) }
+    for (id, name, colour) in t.names {
+        let .Some(i) = track_index(s.p, id) else { continue }
+        let .Some(new) = clean_name(name) else { continue }
+        let old = s.p.tracks[i].name.clone()
+        if colour < PALETTE_SIZE { s.p.tracks[i].colour = colour }
+        s.p.tracks[i].name = new.clone()
+        if s.p.tracks[i].frozen.is_some() { continue }
+        for c in mut s.p.clips { if c.track == id && c.name == old { c.name = new.clone() } }
+    }
+    tidy_places(mut s.p, t.places)
+    finish(mut s, move before)
+}
+
+priv fn tidy_places(mut p: Project, places: [TidyPlace]) {
+    if places.is_empty() { return }
+    let rows: Vec<Track> = []
+    let placed: Vec<u32> = []
+    for x in places {
+        let ids = [id for id in x.ids if kind_of(p, id) is .Some(k) && k != RETURN && !has(placed, id) && p.tracks.view_of().any({ t => t.id == id && t.group == 0 })]
+        if ids.is_empty() { continue }
+        let group: u32 = 0
+        if x.group is .Some((name, colour)) {
+            group = new_id(mut p)
+            rows.push(Track { name: clean_name(name) ?? "Group", colour, ..plain_track(group, GROUP, []) })
+        }
+        for id in ids {
+            let all = family(p, id)
+            for t in p.tracks {
+                if !has(all, t.id) { continue }
+                let moved = t.clone()
+                if t.id == id { moved.group = group }
+                rows.push(move moved)
+            }
+            placed.append_move(all)
+        }
+    }
+    for t in p.tracks { if !has(placed, t.id) { rows.push(t.clone()) } }
+    p.tracks = move rows
+}

@@ -238,6 +238,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Best fitting files first, on or off", msg: .Builtin { msg: .Fit { msg: .Sort } } },
         Command { name: "Play or stop the selected audio file", msg: .TogglePreview },
         Command { name: "Play audio files when selected, on or off", msg: .ToggleAuto },
+        Command { name: "Tidy up…", msg: .Tidy { msg: .Open } },
         Command { name: "Remove unused audio files…", msg: .Open { menu: .RemoveUnused } },
         Command { name: "Draw notes", msg: .Roll { msg: .Tool { drawing: true } }, needs: .Notes, lanes: true },
         Command { name: "Select notes", msg: .Roll { msg: .Tool { drawing: false } }, needs: .Notes, lanes: true },
