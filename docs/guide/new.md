@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **See what each effect does.** A picture beside the settings shows the echoes of a delay, the tail of a reverb, the wave after a
+  saturator and more, and changes while you drag. Compressor, gate, limiter and de-esser have handles to drag. Read more in
+  [Mixing](mixing.md).
 - **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
   same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
 - **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the
