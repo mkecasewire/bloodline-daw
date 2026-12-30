@@ -25,6 +25,8 @@ jobs:
         with:
           node-version: '22'
           package-manager-cache: false
+      - name: Install GTK, and a screen for the window
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev xvfb openbox xdotool xdg-utils
       - name: Build
         run: |
           cmake -S companion -B out/companion -DTEST_PLUGIN=ON
@@ -64,10 +66,10 @@ jobs:
       - name: Test the files of the companion
         run: node -e "import('./companion/test/linux.mjs').then((test) => test.runFilesTest())"
       - name: Check
-        run: node companion/check.mjs out/companion/BloodlineCompanion
+        run: xvfb-run -a sh -c 'openbox & node companion/check.mjs out/companion/BloodlineCompanion'
       - name: Check companion core and kill -9 orphan safety
         run: |
-          node --input-type=module - <<'EOF'
+          xvfb-run -a node --input-type=module - <<'EOF'
           import assert from 'node:assert/strict'
           import { execSync, spawn } from 'node:child_process'
           import { readdirSync, readFileSync, readlinkSync, statSync, utimesSync } from 'node:fs'

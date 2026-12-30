@@ -1,6 +1,6 @@
 # Companion app
 
-A small program for Windows and, in part, macOS that runs VST3 effects and instruments for Bloodline. How it works, and why it is safe to run next to a browser, is
+A small program for Windows, macOS and, but for the windows of plugins, Linux that runs VST3 effects and instruments for Bloodline. How it works, and why it is safe to run next to a browser, is
 in [docs/design/companion.md](../docs/design/companion.md).
 
 ## Build
@@ -15,7 +15,7 @@ cmake --build out/companion --config Release
 On a Mac this makes `Bloodline Companion.app`. It is for the kind of processor it is built on. Plugins for Intel only are listed as failed.
 
 To build the Windows program on Linux, install `mingw-w64` and add `-DCMAKE_TOOLCHAIN_FILE=mingw.cmake` to the first command. Without
-that, Linux builds its native companion (`BloodlineCompanion`, printing pairing codes with `--log` until PR #374 adds its window).
+that, Linux builds its own companion. For its window it needs the headers of GTK 3 and `pkg-config`; on Ubuntu, install `libgtk-3-dev` and `pkg-config`.
 
 ## Where things are
 
@@ -26,7 +26,7 @@ and `test/mac.mjs`.
 
 ## Try it
 
-Start `BloodlineCompanion.exe` (or `out/companion/BloodlineCompanion --log` on Linux). Serve the repository's folder, for example with `python -m http.server 4173 --bind 127.0.0.1`,
+Start `BloodlineCompanion.exe` (or `out/companion/BloodlineCompanion` on Linux, where `--log` prints the code for pairing too). Serve the repository's folder, for example with `python -m http.server 4173 --bind 127.0.0.1`,
 and open <http://localhost:4173/tools/pages/plugins.html>.
 
 On a Mac, start `Bloodline Companion.app`. With `--log` behind the program inside it, the code for pairing is printed too.
@@ -50,7 +50,11 @@ cmake -S companion -B out/companion -DTEST_PLUGIN=ON
 cmake --build out/companion --parallel
 mkdir -p ~/.vst3/Rude.vst3/Contents/x86_64-linux
 cp out/companion/Rude.vst3 ~/.vst3/Rude.vst3/Contents/x86_64-linux/Rude.so
+xvfb-run -a sh -c 'openbox & node companion/check.mjs out/companion/BloodlineCompanion'
 ```
+
+It needs `xvfb`, `openbox`, `xdotool` and `xdg-utils`. The companion gets a made-up home folder with the plugins of `~/.vst3`, and the check
+does not start while a companion is running. The keyboard is pressed for real, so on a desktop of your own leave it alone meanwhile.
 
 ## The search for Live sets
 
@@ -65,6 +69,12 @@ for this user alone, that the address `bloodline-companion:` opens this program 
 so that Bloodline can start it. On a Mac the address stands in the program's `Info.plist`, and each start tells macOS where the program is. To take that back,
 delete the program, or run
 `/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u <path to the .app>`.
-On Linux, those files are in `$XDG_DATA_HOME/bloodline-companion` (or `~/.local/share/bloodline-companion`), which only you can read.
+On Linux, those files are in `$XDG_DATA_HOME/bloodline-companion` (or `~/.local/share/bloodline-companion`), which only you can read, with an empty
+file `running` that shows a second start where the first is. Each start
+also puts `bloodline-companion.desktop` right in the folder `applications` beside it, and names it in `~/.config/mimeapps.list`, so that the address
+opens this program. To take that back, delete the first and the lines with `bloodline-companion` in the second.
 Nothing else is written, and nothing is installed. The VST3 kit's licence is in [LICENSE-vst3sdk.txt](LICENSE-vst3sdk.txt). VST is a registered trademark of Steinberg
 Media Technologies GmbH.
+
+On Linux the window is made with GTK 3 (LGPL 2.1 or later), which most desktops have already. It is not part of the program, which opens
+the one of the system (`libgtk-3.so.0`) when it starts, and only for its own window: `src/linux/window.cpp` says why.
