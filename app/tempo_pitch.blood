@@ -152,6 +152,7 @@ priv fn tempo_pitch_panel(mut v: ui.View<Msg>, m: Model) {
     let t = m.tempo_pitch
     tool_panel(mut v, m, "Tempo and pitch", 148.0) { mut v =>
         let names: [str; 5] = ["Length (bars)", "Length (%)", "Original BPM", "New BPM", "Semitones"]
+        let label = v.style(ui.Style { font: ui.Font.sized(12.0, 0), color: .Some(rgb(TEXT)) })
         let style = v.style(ui.Style {
             bg: .Some(rgb(WHITE)), color: .Some(rgb(TEXT)), corners: .Sharp
             border: .Some(rgb(BUTTON_EDGE)), border_w: 1.0, pad: ui.Insets.xy(6.0, 0.0)
@@ -161,8 +162,7 @@ priv fn tempo_pitch_panel(mut v: ui.View<Msg>, m: Model) {
             v.row_at("pair", row, ui.Box { w: .Fill, h: px(27.0), align: .Center, gap: 16.0 }) { mut v =>
                 for index in 2 * row..std.num.min(2 * row + 2, names.len()) {
                     v.row_at("field", index, ui.Box { w: px(186.0), align: .Center }) { mut v =>
-                        line(mut v, "label", names[index], 12.0, 0, TEXT)
-                        v.space()
+                        v.text_box("label", names[index], px(92.0), px(16.0), label)
                         v.text_field("value", names[index], t.fields[index], spec, |move change| Msg.TempoPitch { index, change })
                         v.on_key(.Escape, ui.Mods {}, Msg.Escape)
                     }
