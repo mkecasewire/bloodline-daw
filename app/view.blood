@@ -117,15 +117,15 @@ pub fn status_text(m: Model) -> str {
         .Edge { .. } => "Drag to trim. Alt ignores the grid."
         .Detail { .. } => "Click to set the start marker."
         .Fade { .. } | .DetailFade { .. } => "Drag to set the length of the fade."
-        .Body { .. } => "Click to set the start marker. Drag a clip by its name strip to move it."
-        .Lane => "Click to set the start marker."
+        .Body { .. } => "Drag a clip by its name strip to move it. Drag across the waveform to select time."
+        .Lane => "Click to set the start marker. Drag to select time."
         .Ruler => "Click to set the start marker. Drag sideways to scroll, up or down to zoom."
         .LoopBar => "Drag to move the loop."
         .LoopEnd { .. } => "Drag to change the length of the loop."
         .File { .. } => "Drag it to a track or below the tracks. Double-click to add it at the start marker."
         .Head { .. } => "Drag to reorder tracks. Double-click to rename."
         .Knob { .. } => "Drag to change. Double-click to reset."
-        .Tempo => "Drag up or down to change the tempo, or click to type it."
+        .Tempo => "Drag up or down to change the tempo, or click to type it. Tap sets it to the speed you click at."
         .None => "Space plays from the start marker. Press ? for all shortcuts."
     }
 }

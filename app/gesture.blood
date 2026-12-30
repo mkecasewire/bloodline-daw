@@ -114,6 +114,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Fade { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
         .Head { id } => {
             m.picked.clear()
+            m.range = .None
             m.track = .Some(id)
             m.on_track = true
         }
@@ -128,6 +129,7 @@ priv fn pick_clip(mut m: Model, clip: u32, add: bool, was_picked: bool) {
         m.picked.push(clip)
     }
     m.on_track = false
+    m.range = .None
     if m.song.clip(clip) is .Some(c) { m.track = Option.Some(c.track) }
 }
 
@@ -214,8 +216,25 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
                 _ => if std.f64.abs(at - UNITY) < 0.02 { 1.0 } else { at / UNITY * (at / UNITY) }
             })
         }
+        .Lane => select_range(mut m, d, t)
+        .Body { clip: _ } => select_range(mut m, d, t)
         .Tempo => { let _ = m.song.set_bpm(d.bpm + std.f64.round((d.y - t.y) / 2.0)) }
         _ => ()
+    }
+}
+
+// From the press to the pointer, over every row between them.
+priv fn select_range(mut m: Model, d: Drag, t: Touch) {
+    let a = m.snapped(d.beat, t.alt)
+    let b = std.f64.min(session.MAX_BEATS, m.snapped(m.beat_at(t.x), t.alt))
+    let row = m.row_at(t.y)
+    let tracks = m.song.project().tracks.view_of()
+    let from = std.num.max(0, std.num.min(d.row, row)).to_u64()
+    let to = std.num.clamp(std.num.max(d.row, row) + 1, 0, tracks.len().to_i64()).to_u64()
+    m.picked.clear()
+    m.on_track = false
+    m.range = if a == b || from >= to { .None } else {
+        .Some(Range { from: std.f64.min(a, b), to: std.f64.max(a, b), tracks: [x.id for x in tracks[from..to]] })
     }
 }
 
@@ -284,6 +303,7 @@ priv fn release(mut m: Model, t: Touch) {
         m.song.commit()
         m.prune()
         m.clamp_view()
+        if d.grab is .File { .. } { m.reveal_picked() }
         return
     }
     m.song.cancel()
@@ -312,6 +332,7 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
 priv fn place_marker(mut m: Model, d: Drag, t: Touch) {
     m.marker = std.f64.min(session.MAX_BEATS, m.snapped(d.beat, t.alt))
     m.picked.clear()
+    m.range = .None
     m.on_track = false
     if m.track_at(d.y) is .Some(id) { m.track = .Some(id) }
 }
@@ -331,6 +352,7 @@ pub fn Model.cancel_drag(mut m: Model) {
     let .Some(d) = move held else { return }
     m.song.cancel()
     m.picked = d.picked
+    if d.grab is .Lane | .Body { .. } { m.range = .None }
     m.prune()
 }
 

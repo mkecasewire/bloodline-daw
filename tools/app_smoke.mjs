@@ -103,6 +103,8 @@ function frames(count, change) {
   times.sort((a, b) => a - b)
   return `median ${times[count >> 1].toFixed(2)} ms, 95th percentile ${times[Math.floor(count * 0.95)].toFixed(2)} ms`
 }
+// Selects the first drum loop, so the clip detail is drawn too. Pointer positions are in sixteenths of a pixel.
+for (const kind of [3, 4, 5]) step(kind, 0, 376 * 16, 105 * 16)
 frames(60)
 console.log(`playing, 8 tracks, ${plan().clips} clips: ${frames(300)}`)
 console.log(`playing and scrolling:          ${frames(300, (i) => x.app_wheel(app, 600, 300, i % 2 ? 40 : -39, 0, 0))}`)
