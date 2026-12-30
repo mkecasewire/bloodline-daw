@@ -1257,3 +1257,43 @@ test('tempo changes go to a companion that knows them, and are said to be missin
     assert.equal(log.reports.length, sides ? 0 : 1)
   }
 })
+
+test('moving a late clip keeps the earlier sound, even with a slow answer, and matches a full mix', async () => {
+  const row = { device: 5, words: input(7, 2), end: 24 }
+  row.words[28] = 20
+  const { tracks, log, heard } = rig({ rows: [row] })
+  const companion = fakeCompanion()
+  let first = Infinity
+  let late = false
+  companion.process = async (_, { left, right, at }) => {
+    first = Math.min(first, at)
+    if (late) {
+      late = false
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    return { left, right }
+  }
+  tracks.sync()
+  tracks.use(companion, list)
+  await tracks.settled()
+  const full = heard(5).slice()
+  const clip = full.slice(20 * RATE, 22 * RATE)
+  first = Infinity
+  late = true
+  let seed = 10
+  for (let i = 0; i < 200; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    const start = 20 * RATE + (seed % (2 * RATE))
+    row.words = input(7, 2)
+    row.words[28] = start / RATE
+    tracks.sync()
+    await tracks.settled()
+    full.fill(0)
+    full.set(clip, start)
+    assert.ok(Buffer.from(heard(5).buffer).equals(Buffer.from(full.buffer)), 'move ' + i)
+  }
+  assert.deepEqual(log.reports, [])
+  assert.ok(first > 9 * RATE)
+  assert.ok(log.patches.every(([, at]) => at >= 20 * RATE - 65))
+  tracks.leave()
+})
