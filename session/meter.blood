@@ -1,0 +1,194 @@
+/// The time signatures of a song: which beats begin a bar, and where the lines of a grid lie.
+namespace session
+
+/// Quarter notes in a bar, from a bar on. Bars count from 0. Kept by bar, so that it stays on a bar line when an earlier
+/// signature is edited.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Signature {
+    pub bar: u32
+    pub beats: u32
+}
+
+/// All time signatures of a song, the first of them in bar 0. In a file it is just a number while there is only one.
+@derive(Eq)
+pub struct Meter {
+    priv list: Vec<Signature>
+    // The beat each of them comes on.
+    priv starts: Vec<f64>
+}
+
+impl std.Json for Meter {
+    fn to_json(x: Meter, mut out: [u8], mut at: u64) {
+        if x.list.len() == 1 { std.Json.to_json(x.list[0].beats, mut out, mut at) } else { std.Json.to_json(x.list, mut out, mut at) }
+    }
+    fn absent() -> Meter fails { std.json.Bad } { Meter.steady(std.Json.absent<u32>()?) }
+    fn from_json(bytes: [u8], mut at: u64) -> Meter fails { std.json.Bad } { Meter.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Meter fails { std.json.Bad } {
+        if is_list(bytes, at) { Meter.of(std.Json.from_json_at<Vec<Signature>>(bytes, mut at, depth)?) } else {
+            Meter.steady(std.Json.from_json_at<u32>(bytes, mut at, depth)?)
+        }
+    }
+}
+
+/// One time signature all through.
+pub fn Meter.steady(beats: u32) -> Meter { Meter { list: [Signature { bar: 0, beats }], starts: [0.0] } }
+
+// `list` may come from a file; `is_valid` tells whether the result can be used.
+fn Meter.of(move list: Vec<Signature>) -> Meter {
+    let starts: Vec<f64> = Vec.with_capacity(list.len())
+    let now: f64 = 0.0
+    for i in 0..list.len() {
+        if i > 0 { now += (list[i].bar.to_f64() - list[i - 1].bar.to_f64()) * list[i - 1].beats.to_f64() }
+        starts.push(now)
+    }
+    Meter { list, starts }
+}
+
+fn Meter.is_valid(m: Meter) -> bool {
+    if m.list.is_empty() || m.list.len() > MAX_CHANGES || m.list[0].bar != 0 { return false }
+    for i in 0..m.list.len() {
+        let x = m.list[i]
+        if x.beats < 1 || x.beats > MAX_BEATS_PER_BAR || x.bar.to_f64() > MAX_BEATS { return false }
+        if i > 0 && x.bar <= m.list[i - 1].bar { return false }
+    }
+    true
+}
+
+/// Every signature in order, the first in bar 0.
+pub fn Meter.signatures(m: Meter) -> [Signature] { m.list.view_of() }
+
+/// Whether the song keeps its first signature.
+pub fn Meter.is_steady(m: Meter) -> bool { m.list.len() == 1 }
+
+// A beat that is a rounding error short of a signature counts as on it.
+fn Meter.index(m: Meter, beat: f64) -> u64 { reached(m.list.len(), beat + 0.0000025) { i => m.starts[i] } - 1 }
+
+/// Beats in the bar at a beat.
+pub fn Meter.at(m: Meter, beat: f64) -> u32 { m.list[m.index(beat)].beats }
+
+/// The signature in force at a beat.
+pub fn Meter.change(m: Meter, beat: f64) -> Signature { m.list[m.index(beat)] }
+
+/// How many bars come before a beat, with the part of the last one.
+pub fn Meter.bars(m: Meter, beat: f64) -> f64 {
+    let i = m.index(beat)
+    m.list[i].bar.to_f64() + (beat - m.starts[i]) / m.list[i].beats.to_f64()
+}
+
+/// The beat a bar begins on. Bars count from 0 and may have a part.
+pub fn Meter.beat_of(m: Meter, bar: f64) -> f64 {
+    let i = reached(m.list.len(), bar) { i => m.list[i].bar.to_f64() } - 1
+    m.starts[i] + (bar - m.list[i].bar.to_f64()) * m.list[i].beats.to_f64()
+}
+
+/// The lines between two beats. `steps` gives for a number of beats in a bar the distance between lines and that between
+/// strong ones, which every signature counts from its own first bar. Each comes with whether it is a strong one.
+pub fn Meter.lines(m: Meter, from: f64, to: f64, steps: |u32| -> (f64, f64)) -> Vec<(f64, bool)> {
+    let out: Vec<(f64, bool)> = []
+    for i in m.index(from)..m.list.len() {
+        let start = m.starts[i]
+        if start > to { break }
+        let end = if i + 1 < m.list.len() { m.starts[i + 1] } else { std.f64.INFINITY }
+        let (step, strong) = steps(m.list[i].beats)
+        if !(step > 0.0) { continue }
+        let n = std.f64.max(0.0, std.f64.floor((from - start) / step))
+        while start + n * step <= to && start + n * step < end - TOUCH {
+            out.push((start + n * step, std.f64.rem_euclid(n * step, strong) == 0.0))
+            n += 1.0
+        }
+    }
+    out
+}
+
+/// A grid laid over the bars of a song.
+pub struct Lines {
+    pub grid: Grid = .Off
+    pub meter: Meter
+    /// For `Grid.Adaptive`.
+    pub px_per_beat: f64 = 1.0
+}
+
+/// Beats between the lines at a beat; 0 when the grid is off.
+pub fn Lines.step(l: Lines, beat: f64) -> f64 { l.grid.step(l.meter.at(beat), l.px_per_beat) }
+
+/// The nearest line to a beat, never below 0; the beat itself when the grid is off.
+pub fn Lines.near(l: Lines, beat: f64) -> f64 {
+    let (start, end, step) = l.part(beat)
+    if step <= 0.0 { return std.f64.max(0.0, beat) }
+    std.f64.max(0.0, nearest(start, end, start + std.f64.round((beat - start) / step) * step, beat))
+}
+
+/// The line at or before a beat; the beat itself when the grid is off.
+pub fn Lines.before(l: Lines, beat: f64) -> f64 {
+    let (start, _, step) = l.part(beat)
+    if step > 0.0 { start + std.f64.floor((beat - start) / step + 0.000001) * step } else { beat }
+}
+
+/// The line at or after a beat; the beat itself when the grid is off.
+pub fn Lines.after(l: Lines, beat: f64) -> f64 {
+    let (start, end, step) = l.part(beat)
+    if step > 0.0 { std.f64.min(end, start + std.f64.ceil((beat - start) / step - 0.000001) * step) } else { beat }
+}
+
+// Where the signature at a beat begins and ends, and its step.
+priv fn Lines.part(l: Lines, beat: f64) -> (f64, f64, f64) {
+    let i = l.meter.index(beat)
+    let end = if i + 1 < l.meter.list.len() { l.meter.starts[i + 1] } else { std.f64.INFINITY }
+    (l.meter.starts[i], end, l.grid.step(l.meter.list[i].beats, l.px_per_beat))
+}
+
+// The next signature begins with a line, which may cut the last step short.
+priv fn nearest(start: f64, end: f64, line: f64, beat: f64) -> f64 {
+    if end - beat < (line - beat).abs() || line > end { end } else { std.f64.max(start, line) }
+}
+
+// Follows an edit of the whole song. Changes that no longer lie on a bar line go to the nearest one.
+fn Meter.rippled(m: Meter, edit: Ripple, from: f64, to: f64) -> Meter {
+    if m.is_steady() { return m.clone() }
+    let long = to - from
+    let end = std.f64.INFINITY
+    // The pieces of the song in their new order, and how far each has moved.
+    let pieces: Vec<(f64, f64, f64)> = match edit {
+        .Insert => [(0.0, from, 0.0), (from, end, long)]
+        .Remove => [(0.0, from, 0.0), (to, end, -long)]
+        .Repeat => [(0.0, to, 0.0), (from, to, long), (to, end, long)]
+    }
+    let out: Vec<Signature> = [m.list[0]]
+    let start: f64 = 0.0
+    for (a, b, by) in pieces {
+        if b <= a { continue }
+        for i in m.index(a)..m.list.len() {
+            if m.starts[i] >= b - TOUCH { break }
+            let last = out[out.len() - 1]
+            let at = std.f64.max(a, m.starts[i]) + by
+            let bars = std.f64.round((at - start) / last.beats.to_f64())
+            if bars <= 0.0 { out[out.len() - 1].beats = m.list[i].beats; continue }
+            if last.beats == m.list[i].beats || last.bar.to_f64() + bars > MAX_BEATS { continue }
+            start += bars * last.beats.to_f64()
+            out.push(Signature { bar: last.bar + bars.to_u32(), beats: m.list[i].beats })
+        }
+    }
+    Meter.of(move out)
+}
+
+/// Changes the time signature from a bar on, until the next change. Bars count from 0; `beats` is clamped to 1 to 16. Later
+/// changes keep their bar, and everything else its beat. False beyond `MAX_CHANGES`, for a bar the song cannot have, and
+/// while there are cells in the clip launcher, unless it is the only signature.
+pub fn Session.set_signature(mut s: Session, bar: u32, beats: u32) -> bool {
+    let list = [x for x in s.p.beats_per_bar.list if x.bar != bar]
+    list.push(Signature { bar, beats: std.num.clamp(beats, 1, MAX_BEATS_PER_BAR) })
+    list.sort_by { a, b => a.bar.cmp(b.bar) }
+    let meter = Meter.of(move list)
+    if !meter.is_valid() { return false }
+    let before = s.p.clone()
+    s.p.beats_per_bar = move meter
+    finish(mut s, move before)
+}
+
+/// Takes away the signature that begins with a bar, so that the one before goes on. False if there is none, and for bar 0.
+pub fn Session.delete_signature(mut s: Session, bar: u32) -> bool {
+    if bar == 0 || !s.p.beats_per_bar.list.view_of().any({ x => x.bar == bar }) { return false }
+    let before = s.p.clone()
+    s.p.beats_per_bar = Meter.of([x for x in s.p.beats_per_bar.list if x.bar != bar])
+    finish(mut s, move before)
+}
