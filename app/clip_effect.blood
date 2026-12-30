@@ -218,7 +218,7 @@ priv fn run_effect(mut m: Model) {
     let e = m.clip_effect
     let settings = ClipEffectSettings {
         name: clip_effect_name(e.kind), kind: e.kind, values: e.values.clone()
-        bpm: std.f64.clamp(own_bpm(c, m.bpm()), 20.0, 400.0), beat: c.start, room: room_after(m, c), fade: c.fade_out
+        bpm: std.f64.clamp(if c.tempo != 0.0 { c.tempo } else { m.bpm().at(c.start) }, 20.0, 400.0), beat: c.start, room: room_after(m, c), fade: c.fade_out
     }
     start_tool(mut m, .ClipEffect, "effect", std.json.encode(settings))
 }

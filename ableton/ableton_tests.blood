@@ -181,7 +181,7 @@ test "what cannot come across is listed" {
     let track = audio_track("<AudioClip />", moves("1")).replace("<MainSequencer>", "<DeviceChain><Devices>$plugin</Devices></DeviceChain><MainSequencer>$slot")
     let xml = live("$track${note_track("<DrumGroupDevice />")}", moves("8"), "<Locators><Locators><Locator /></Locators></Locators>")
     let s = read(std.bytes.of_str(xml))?
-    for text in ["The tempo changes", "1 marker ", "2 clips whose"] {
+    for text in ["1 marker ", "2 clips whose"] {
         assert says(s, text)
     }
     assert s.tracks.len() == 2 && s.tracks[1].clips.is_empty() && s.tracks[1].note_clips[0].notes.len() == 3
@@ -213,4 +213,16 @@ test "damaged numbers never stop the program" {
             }
         }
     }
+}
+
+test "the changes of tempo and signature" {
+    // From 100 to 50 at beat 8, then up to 100 at beat 16. 4/4 is 201, 3/4 is 200, 7/8 is 303 and 6/8 is 302.
+    let tempo = envelope("AutomationEnvelope", "8", "<FloatEvent Time=\"-63072000\" Value=\"100\" /><FloatEvent Time=\"8\" Value=\"100\" /><FloatEvent Time=\"8\" Value=\"50\" /><FloatEvent Time=\"16\" Value=\"100\" />")
+    let bars = envelope("AutomationEnvelope", "6", "<EnumEvent Time=\"-63072000\" Value=\"201\" /><EnumEvent Time=\"8\" Value=\"200\" /><EnumEvent Time=\"11\" Value=\"303\" /><EnumEvent Time=\"14\" Value=\"302\" /><EnumEvent Time=\"17\" Value=\"201\" />")
+    let xml = live("", "<AutomationEnvelopes><Envelopes>$tempo$bars</Envelopes></AutomationEnvelopes>", "").replace("</TimeSignature>", "<AutomationTarget Id=\"6\" /></TimeSignature>")
+    let s = read(std.bytes.of_str(xml))?
+    // The number in the box of Live, 120, is not what is heard.
+    assert s.bpm == 100.0 && [(p.time, p.value) for p in s.tempos] == [(0.0, 100.0), (8.0, 100.0), (8.0, 50.0), (16.0, 100.0)]
+    assert s.beats_per_bar == 4 && s.signatures == [(8.0, 3u32), (17.0, 4u32)]
+    assert s.changed.len() == 1 && says(s, "7/8")
 }

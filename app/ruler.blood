@@ -11,9 +11,32 @@ pub fn ruler_steps(beats_per_bar: u32, zoom: f64) -> (f64, f64) {
     (label, if label > bar { label / 2.0 } else if zoom >= 8.0 { 1.0 } else { bar })
 }
 
+/// The lines of a grid between two beats, none closer than 8 pixels, each with whether it is a strong one.
+pub fn grid_lines(l: session.Lines, from: f64, to: f64) -> Vec<(f64, bool)> {
+    l.meter.lines(from, to) { beats =>
+        let bar = beats.to_f64()
+        let step = l.grid.step(beats, l.px_per_beat)
+        if step * l.px_per_beat < 8.0 { step = session.Grid.Adaptive.step(beats, l.px_per_beat) }
+        (step, if step < bar { bar } else { 4.0 * std.f64.max(bar, step / 2.0) })
+    }
+}
+
+/// The ticks of a ruler between two beats, each with whether it has a label. A label just before a new signature is left
+/// out, because the first bar of that has one.
+pub fn ruler_lines(meter: session.Meter, zoom: f64, from: f64, to: f64) -> Vec<(f64, bool)> {
+    let out = meter.lines(from, to) { beats => let (label, tick) = ruler_steps(beats, zoom); (tick, label) }
+    let next = std.f64.INFINITY
+    for i in 0..out.len() {
+        let k = out.len() - 1 - i
+        if !out[k].1 { continue }
+        if (next - out[k].0) * zoom < 36.0 && meter.change(next) != meter.change(out[k].0) { out[k].1 = false } else { next = out[k].0 }
+    }
+    out
+}
+
 /// A beat as a bar, or as bar.beat or bar.beat.sixteenth where it lies inside one.
-pub fn ruler_label(beat: f64, beats_per_bar: u32) -> str {
-    let text = session.position_text(beat, beats_per_bar)
+pub fn ruler_label(beat: f64, meter: session.Meter) -> str {
+    let text = session.position_text(beat, meter)
     for _ in 0..2 { text = try { std.text.strip_suffix(text, ".1")? } catch { NotFound { .. } => break } }
     text
 }
@@ -24,14 +47,9 @@ pub fn draw_ruler(mut v: ui.View<Msg>, m: Model) {
     let w = m.timeline_w()
     v.stack("ruler", ui.Box { h: px(RULER_H), style: bg }) { mut v =>
         let p = m.song.project()
-        let bar = p.beats_per_bar.to_f64()
-        let (label, tick) = ruler_steps(p.beats_per_bar, m.zoom)
+        let ticks = ruler_lines(p.beats_per_bar, m.zoom, m.left, m.left + w / m.zoom)
         block(mut v, 0.0, 13.0, w, 1.0, rgb(SOFT_RULE))
-        let first = std.f64.floor(m.left / tick)
-        let count = std.f64.ceil(w / (tick * m.zoom)).to_u64() + 1
-        for i in 0..count {
-            let beat = (first + i.to_f64()) * tick
-            let named = std.f64.rem_euclid(beat, label) == 0.0
+        for (beat, named) in ticks {
             let y = if named { 14.0 } else { 24.0 }
             block(mut v, std.f64.floor(m.x_of(beat)), y, 1.0, 29.0 - y, rgb(RULE))
         }
@@ -50,13 +68,12 @@ pub fn draw_ruler(mut v: ui.View<Msg>, m: Model) {
             let half = 5.5 * (1.0 - i.to_f64() / 9.0)
             block(mut v, at + i.to_f64(), 6.5 - half, 1.0, half * 2.0, rgb(TEXT))
         }
-        for i in 0..count {
-            let beat = (first + i.to_f64()) * tick
+        for (beat, named) in ticks {
             // A name takes the place of the numbers under it.
-            if std.f64.rem_euclid(beat, label) != 0.0 || names.view_of().any({ n => n.1 < m.x_of(beat) + 26.0 && n.2 > m.x_of(beat) }) { continue }
+            if !named || names.view_of().any({ n => n.1 < m.x_of(beat) + 26.0 && n.2 > m.x_of(beat) }) { continue }
             write(mut v, ruler_label(beat, p.beats_per_bar), std.f64.floor(m.x_of(beat)) + 3.0, 15.0, 60.0, 13.0, DARK, ui.Font.sized(10.5, ui.FACE_MONO))
         }
-        let bars = (p.loop_end - p.loop_start) / bar
+        let bars = p.beats_per_bar.bars(p.loop_end) - p.beats_per_bar.bars(p.loop_start)
         let text = "Loop ${short_number(bars, 2)} ${if bars == 1.0 { "bar" } else { "bars" }}"
         if to - from > 70.0 { write(mut v, text, from + 5.0, 0.0, to - from - 10.0, 13.0, WHITE, ui.Font.aligned(10.5, 0, .Center)) }
         draw_parts(mut v, m, names)
@@ -71,7 +88,9 @@ pub fn draw_seconds(mut v: ui.View<Msg>, m: Model) {
     v.stack("seconds", ui.Box { h: px(MAIN_H), style: bg }) { mut v =>
         block(mut v, 0.0, 0.0, w, 1.0, rgb(RULE))
         let bpm = m.bpm()
-        let wide = session.seconds_to_beats(1.0, bpm) * m.zoom
+        let end = session.beats_to_seconds(m.left + w / m.zoom, bpm)
+        // As if the seconds in view were equally long. Where the tempo changes, some labels may be left out below.
+        let wide = w / std.f64.max(0.001, end - session.beats_to_seconds(m.left, bpm))
         let each: f64 = 3600.0
         for s in [1.0f64, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0] {
             if s * wide >= 70.0 {
@@ -82,10 +101,15 @@ pub fn draw_seconds(mut v: ui.View<Msg>, m: Model) {
         let first = std.f64.floor(session.beats_to_seconds(m.left, bpm) / each)
         let count = std.f64.ceil(w / (each * wide)).to_u64() + 1
         for i in 0..count { block(mut v, second_x(m, (first + i.to_f64()) * each), 28.0, 1.0, 15.0, rgb(RULE)) }
+        let last = -std.f64.INFINITY
         for i in 0..count {
             let s = (first + i.to_f64()) * each
-            write(mut v, clock_text(s, 0), second_x(m, s) + 4.0, 26.0, 56.0, 14.0, DARK, ui.Font.sized(10.5, ui.FACE_MONO))
+            if second_x(m, s) >= w { break }
+            if second_x(m, s) < last + 56.0 { continue }
+            last = second_x(m, s)
+            write(mut v, clock_text(s, 0), last + 4.0, 26.0, 56.0, 14.0, DARK, ui.Font.sized(10.5, ui.FACE_MONO))
         }
+        draw_changes(mut v, m)
     }
 }
 

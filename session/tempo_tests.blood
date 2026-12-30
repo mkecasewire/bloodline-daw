@@ -1,0 +1,232 @@
+/// Tests for tempo and time signature changes.
+namespace session
+
+priv fn point(beat: f64, bpm: f64, ramp: bool) -> TempoPoint { TempoPoint { beat, bpm, ramp } }
+
+// 120, from beat 8 on 60, up to 120 on beat 16 in a straight line, and from beat 24 on 90.
+priv fn journey() -> Tempo { Tempo.of([point(0.0, 120.0, false), point(8.0, 60.0, false), point(16.0, 120.0, true), point(24.0, 90.0, false)]) }
+
+// The same table as in engine/tempo_tests.blood, worked out by hand: a ramp from 60 to 120 over 8 beats takes 8 ln 2 seconds.
+priv const TIMES: [(f64, f64); 8] = [
+    (0.0, 0.0), (3.0, 1.5), (8.0, 4.0), (12.0, 7.243720864865315), (16.0, 9.545177444479562), (20.0, 11.545177444479562),
+    (24.0, 13.545177444479562), (27.0, 15.545177444479562),
+]
+
+test "beats and seconds follow steps and ramps" {
+    let t = journey()
+    for (beat, second) in TIMES {
+        assert (beats_to_seconds(beat, t) - second).abs() < 1e-12 && (seconds_to_beats(second, t) - beat).abs() < 1e-12
+        assert (t.after(3.0, second - 1.5) - beat).abs() < 1e-12 && (t.between(3.0, beat) - second + 1.5).abs() < 1e-12
+    }
+    assert [t.at(b) for b in [0.0f64, 7.9, 8.0, 12.0, 16.0, 23.0, 24.0, 90.0]] == [120.0, 120.0, 60.0, 90.0, 120.0, 120.0, 90.0, 90.0]
+    assert t.change(15.0).beat == 8.0 && t.change(16.0).beat == 16.0
+    assert t.holds(1.0, 8.0) && !t.holds(1.0, 8.5) && !t.holds(8.0, 9.0) && t.holds(16.0, 24.0) && t.holds(24.0, 900.0)
+    // Before the song it is the first tempo that goes on.
+    assert seconds_to_beats(-1.0, t) == -2.0 && beats_to_seconds(-2.0, t) == -1.0
+}
+
+test "converting there and back stays within a hundredth of a frame on random maps" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let points: Vec<TempoPoint> = [point(0.0, 20.0 + t.pick(3800).to_f64() / 10.0, false)]
+    let beat: f64 = 0.0
+    for _ in 0..500 {
+        beat += 0.05 + t.pick(39000).to_f64() / 200.0
+        points.push(point(beat, 20.0 + t.pick(3800).to_f64() / 10.0, t.bool()))
+    }
+    let tempo = Tempo.of(move points)
+    let last: f64 = -1.0
+    for i in 0..2000 {
+        let b = i.to_f64() * 50.0 + t.pick(1000).to_f64() / 21.0
+        let s = beats_to_seconds(b, tempo)
+        assert s > last
+        last = s
+        let back = seconds_to_beats(s, tempo)
+        assert (beats_to_seconds(back, tempo) - s).abs() * 192000.0 < 0.01 && (back - b).abs() < 1e-7
+    }
+}
+
+test "one tempo converts exactly as before" {
+    for bpm in [20.0f64, 97.3, 120.0, 133.33, 400.0] {
+        let t = Tempo.steady(bpm)
+        for x in [0.0f64, 1.0 / 3.0, 17.25, 4096.0, 99999.9] {
+            assert beats_to_seconds(x, t) == x * 60.0 / bpm && seconds_to_beats(x, t) == x * bpm / 60.0
+            assert t.after(x, 3.3) == x + 3.3 * bpm / 60.0 && t.between(x, x + 7.7) == (x + 7.7 - x) * 60.0 / bpm
+        }
+    }
+}
+
+test "tempos are set, replaced and taken away, each as one undo step" {
+    let s = fixture()
+    assert s.set_tempo(8.0, 90.0, false) && s.set_tempo(16.0, 500.0, true)
+    assert s.project().bpm.points() == [point(0.0, 60.0, false), point(8.0, 90.0, false), point(16.0, 400.0, true)]
+    assert s.set_tempo(8.0, 100.0, true) && s.project().bpm.points()[1] == point(8.0, 100.0, true)
+    let full = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(full))?
+    assert copy.project() == s.project() && copy.save() == full
+    assert s.undo() && s.project().bpm.points()[1] == point(8.0, 90.0, false) && s.redo()
+    // The first one stays, and never comes in a ramp.
+    assert !s.delete_tempo(0.0) && !s.delete_tempo(9.0) && s.set_tempo(0.0, 70.0, true) && !s.project().bpm.points()[0].ramp
+    let rev = s.revision()
+    for beat in [-1.0f64, MAX_BEATS + 1.0, std.f64.NAN] { assert !s.set_tempo(beat, 100.0, false) }
+    assert !s.set_tempo(4.0, std.f64.NAN, false) && s.revision() == rev
+    assert s.delete_tempo(8.0) && s.delete_tempo(16.0) && s.project().bpm == Tempo.steady(70.0)
+    assert s.save().contains("\"bpm\":70.0,\"beats_per_bar\":4,")
+    assert s.begin_take(1, 0.0) && !s.set_tempo(4.0, 100.0, false) && !s.delete_tempo(8.0)
+}
+
+test "clips keep their seconds and loop and take their beats through tempo changes" {
+    let s = fixture()
+    assert s.set_tempo(4.0, 120.0, false) && s.set_loop(2.0, 6.0)
+    let a = s.add_clip(1, 1, 2.0) ?? 0
+    // Two seconds to beat 4, then six at twice the speed.
+    assert layout(s, 1) == "$a:2.0-16.0@0.0"
+    let b = s.split(a, 6.0) ?? 0
+    assert layout(s, 1) == "$a:2.0-6.0@0.0 $b:6.0-16.0@3.0"
+    let w = read_words(s, 0.0)
+    assert w[5] == 2.0 && w[6] == 5.0
+    assert w[w.len() - 5..] == [1.0, 0.0, 4.0, 120.0, 0.0]
+    assert s.set_tempo(4.0, 60.0, false) && layout(s, 1) == "$a:2.0-5.0@0.0 $b:6.0-11.0@3.0"
+}
+
+// The start, offset, length, gain and fades of a clip in a plan of three tracks.
+priv fn clip_row(w: Vec<f64>, i: u64) -> Vec<f64> { w[38 + 9 * i + 2..38 + 9 * i + 8].to_vec() }
+
+test "a later clip cuts off an earlier one in the plan, and a slower tempo brings it back" {
+    let s = fixture()
+    let a = put_clip(mut s, 1, 0.0, 2.0)
+    put_clip(mut s, 1, 2.0, 4.0)
+    assert s.set_fade_out(a, 0.5)
+    let plan = read_words(s, 0.0)
+    assert clip_row(plan, 0) == [0.0, 0.0, 2.0, 1.0, 0.0, 0.5]
+    assert s.set_bpm(120.0) && clip_row(read_words(s, 0.0), 0) == [0.0, 0.0, 1.0, 1.0, 0.0, 0.0]
+    assert s.project().heard_ends() == [2.0, 6.0] && s.set_bpm(60.0)
+    let again = read_words(s, 0.0)
+    assert clip_row(again, 0) == clip_row(plan, 0) && clip_row(again, 1) == clip_row(plan, 1)
+}
+
+test "what needs a steady tempo refuses a change, and a change refuses it" {
+    let s = fixture()
+    let c = put_clip(mut s, 1, 2.0, 6.0)
+    assert s.set_clip_tempo(c, 60.0)
+    // Anywhere but inside the clip is fine. It then plays at the tempo it lies in.
+    for (beat, ok) in [(1.0f64, true), (2.0, true), (4.0, false), (6.0, true)] {
+        assert s.set_tempo(beat, 120.0, false) == ok
+        if ok { assert s.undo() }
+    }
+    assert !s.set_tempo(8.0, 120.0, true) && s.set_tempo(8.0, 120.0, false) && !s.move_clips([c], 4.0, 0) && s.move_clips([c], 6.0, 0)
+    assert s.clip(c) is .Some(x) && x.start == 8.0 && x.speed(s.project().bpm) == 2.0
+    let row = s.add_row("R") ?? 0
+    assert s.set_cell_sample(row, 1, 1).is_none() && s.delete_tempo(8.0) && s.set_cell_sample(row, 1, 1).is_some()
+    assert !s.set_tempo(8.0, 120.0, false) && !s.set_signature(2, 3) && s.set_signature(0, 3) && s.set_bpm(90.0)
+}
+
+test "a frozen track plays its render only at the tempos it was made at" {
+    let s = fixture()
+    put_clip(mut s, 1, 0.0, 4.0)
+    s.add_effect(1, catalog.EQUALISER, 0)
+    assert s.freeze([(1, 1)]) && s.outdated() == 0
+    assert s.set_tempo(2.0, 90.0, false) && s.outdated() == 1 && s.set_signature(1, 3) && s.outdated() == 1
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert s.delete_tempo(2.0) && s.outdated() == 0
+}
+
+priv fn bars() -> Meter { Meter.of([Signature { bar: 0, beats: 4 }, Signature { bar: 2, beats: 3 }, Signature { bar: 5, beats: 7 }]) }
+
+test "positions count bars across signature changes" {
+    let m = bars()
+    for (beat, text) in [(0.0f64, "1.1.1"), (7.75, "2.4.4"), (8.0, "3.1.1"), (11.0, "4.1.1"), (16.5, "5.3.3"), (17.0, "6.1.1"), (23.0, "6.7.1"), (24.0, "7.1.1")] {
+        assert position_text(beat, m) == text && parse_position(text, m) == .Some(beat)
+        // A rounding error short of a line still reads as the line.
+        assert position_text(beat - 1e-9, m) == text || beat == 0.0
+    }
+    for text in ["3.4", "2.5", "6.8", "0", "1.1.5"] { assert parse_position(text, m).is_none() }
+    assert m.bars(17.0) == 5.0 && m.bars(9.5) == 2.5 && m.beat_of(5.5) == 20.5
+    assert [m.at(b) for b in [0.0f64, 7.9, 8.0, 17.0]] == [4, 4, 3, 7]
+}
+
+test "lines and snapping begin again with every signature" {
+    let m = bars()
+    let every_bar = m.lines(6.0, 26.0, |beats| (beats.to_f64(), 2.0 * beats.to_f64()))
+    assert every_bar == [(4.0, false), (8.0, true), (11.0, false), (14.0, true), (17.0, true), (24.0, false)]
+    // A song that was told to play from far beyond its end still draws.
+    assert m.lines(1e19, 1e19 + 4096.0, |beats| (0.25, beats.to_f64())).is_empty()
+    let l = Lines { grid: .Bar, meter: m }
+    assert [l.near(b) for b in [5.9f64, 6.1, 9.4, 15.9, 20.6]] == [4.0, 8.0, 8.0, 17.0, 24.0]
+    assert l.before(16.0) == 14.0 && l.after(14.5) == 17.0 && l.before(8.0) == 8.0 && l.after(8.0) == 8.0 && l.step(20.0) == 7.0
+    // The last step of three beats is cut short.
+    let half = Lines { grid: .Half, meter: bars() }
+    assert half.near(16.4) == 16.0 && half.near(16.6) == 17.0 && half.after(16.1) == 17.0
+    assert Lines { meter: bars() }.near(3.3) == 3.3
+}
+
+test "a signature stays in its bar when an earlier one changes" {
+    let s = fixture()
+    assert s.set_signature(2, 3) && s.set_signature(5, 7) && s.set_signature(0, 5)
+    assert s.project().beats_per_bar.beat_of(2.0) == 10.0 && s.project().beats_per_bar.beat_of(5.0) == 19.0
+    let w = read_words(s, 0.0)
+    assert w[2] == 5.0 && w[w.len() - 6..] == [0.0, 2.0, 10.0, 3.0, 19.0, 7.0]
+    assert !s.delete_signature(0) && !s.delete_signature(3) && s.delete_signature(2) && s.set_signature(5, 40)
+    assert s.project().beats_per_bar.signatures() == [Signature { bar: 0, beats: 5 }, Signature { bar: 5, beats: 16 }]
+}
+
+test "damaged tempos and signatures are refused" {
+    let s = fixture()
+    assert s.set_tempo(8.0, 90.0, false) && s.set_signature(2, 3)
+    let good = s.save()
+    let copy = Session.new()
+    let tempos = "[{\"beat\":0.0,\"bpm\":60.0,\"ramp\":false},{\"beat\":8.0,\"bpm\":90.0,\"ramp\":false}]"
+    let bars = "[{\"bar\":0,\"beats\":4},{\"bar\":2,\"beats\":3}]"
+    assert good.contains(tempos) && good.contains(bars)
+    for (from, to) in [
+        ("\"beat\":0.0", "\"beat\":1.0"), ("\"beat\":8.0", "\"beat\":0.0"), ("\"beat\":8.0", "\"beat\":-8.0"), ("\"beat\":8.0", "\"beat\":1e9"),
+        ("\"bpm\":90.0", "\"bpm\":0.0"), ("\"bpm\":60.0,\"ramp\":false", "\"bpm\":60.0,\"ramp\":true"), (tempos.clone(), "[]"),
+    ] { assert load_reason(mut copy, good.replace(from, to)) == "invalid tempo" }
+    for (from, to) in [("\"bar\":2", "\"bar\":0"), ("\"bar\":0", "\"bar\":1"), ("\"beats\":3", "\"beats\":17"), ("\"bar\":2", "\"bar\":4294967295"), (bars.clone(), "[]")] {
+        assert load_reason(mut copy, good.replace(from, to)) == "invalid beats per bar"
+    }
+    assert load_reason(mut copy, good.replace(tempos, "null")).starts_with("damaged") && load_reason(mut copy, good) == ""
+}
+
+priv fn show(m: Meter) -> str { std.text.join(["${x.bar}:${x.beats}" for x in m.signatures()], " ") }
+
+test "inserting, removing and repeating time takes the tempo along" {
+    // Beats before and after the edit that have to sound the same.
+    let cases: Vec<(Ripple, f64, f64, Vec<(f64, f64)>)> = [
+        (.Insert, 4.0, 8.0, [(2.0, 2.0), (4.0, 8.0), (13.0, 17.0), (30.0, 34.0)]),
+        (.Insert, 12.0, 14.0, [(10.0, 10.0), (12.0, 12.0), (12.0, 13.9), (12.0, 14.0), (14.0, 16.0), (30.0, 32.0)]),
+        (.Insert, 8.0, 9.0, [(7.9, 7.9), (7.9, 8.5), (8.0, 9.0), (12.0, 13.0)]),
+        (.Insert, 16.0, 20.0, [(14.0, 14.0), (16.0, 18.0), (16.0, 20.0), (25.0, 29.0)]),
+        (.Insert, 0.0, 4.0, [(0.0, 0.0), (0.0, 4.0), (9.0, 13.0)]),
+        (.Remove, 4.0, 12.0, [(3.0, 3.0), (12.0, 4.0), (14.0, 6.0), (30.0, 22.0)]),
+        (.Remove, 0.0, 8.0, [(8.0, 0.0), (12.0, 4.0), (30.0, 22.0)]),
+        (.Remove, 20.0, 40.0, [(12.0, 12.0), (18.0, 18.0), (40.0, 20.0)]),
+        (.Repeat, 8.0, 16.0, [(4.0, 4.0), (12.0, 12.0), (8.0, 16.0), (12.0, 20.0), (16.0, 24.0), (24.0, 32.0)]),
+        (.Repeat, 20.0, 28.0, [(12.0, 12.0), (24.0, 24.0), (20.0, 28.0), (24.0, 32.0), (30.0, 38.0)]),
+    ]
+    for (edit, from, to, same) in cases {
+        let t = journey()
+        let after = t.rippled(edit, from, to)
+        assert after.is_valid()
+        for (was, is) in same { assert (t.at(was) - after.at(is)).abs() < 1e-9 }
+    }
+    let m = bars()
+    assert show(m.rippled(.Insert, 4.0, 12.0)) == "0:4 4:3 7:7" && show(m.rippled(.Insert, 8.0, 12.0)) == "0:4 3:3 6:7"
+    assert show(m.rippled(.Remove, 4.0, 8.0)) == "0:4 1:3 4:7" && show(m.rippled(.Remove, 4.0, 17.0)) == "0:4 1:7"
+    assert show(m.rippled(.Remove, 0.0, 17.0)) == "0:7" && show(m.rippled(.Repeat, 4.0, 11.0)) == "0:4 2:3 3:4 4:3 7:7"
+}
+
+test "all tempos and signatures at once, as one step, or none of them" {
+    let s = Session.new()
+    let tempos: Vec<TempoPoint> = [TempoPoint { beat: 0.0, bpm: 90.0 }, TempoPoint { beat: 8.0, bpm: 120.0, ramp: true }]
+    let bars: Vec<Signature> = [Signature { bar: 0, beats: 3 }, Signature { bar: 2, beats: 4 }]
+    assert s.set_time(tempos.clone(), bars.clone())
+    assert s.project().bpm.points() == tempos.view_of() && s.project().beats_per_bar.signatures() == bars.view_of()
+    assert !s.set_time([], bars.clone()) && !s.set_time([TempoPoint { beat: 1.0, bpm: 90.0 }], bars.clone())
+    assert !s.set_time([TempoPoint { beat: 0.0, bpm: std.f64.NAN }], bars.clone()) && !s.set_time(tempos.clone(), [])
+    let a = Arrangement { name: "Odd", tempos: [TempoPoint { beat: 0.0, bpm: 5.0 }] }
+    assert !s.arrange(move a)
+    assert s.undo() && s.project().bpm.is_steady() && !s.can_undo()
+}

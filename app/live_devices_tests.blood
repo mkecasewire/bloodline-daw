@@ -103,9 +103,58 @@ test "Compressor with a sidechain" {
     assert x.effects[1].kind == catalog.COMPRESSOR && holds(x.effects[1], 0, [-20.0, 4.0, 2.0, 80.0, 3.0, 0.0, 50.0])
     assert x.effects[2].kind == catalog.EQUALISER && holds(x.effects[2], 3, [-3.0])
     assert x.sides == [LiveSide { effect: 1, track: "36", before: true }] && told(x.changed, "make-up")
-    // Without a range, and below zero, a level is in decibels. Ratios without end stop at ours.
-    let y = effects_of(device_xml("Compressor2", [("Threshold", "-12", "-60..6"), ("Ratio", "340282326", "")], ""), "")
+    // Ratios without end stop at ours.
+    let y = effects_of(device_xml("Compressor2", [("Threshold", "0.251188643", "0.1..0.5"), ("Ratio", "340282326", "")], ""), "")
     assert holds(y.effects[0], 0, [-12.0, 20.0]) && told(y.changed, "Compressor: Ratio went to the end") && told(y.changed, "no value for Attack")
+}
+
+test "Glue Compressor counts the places of its switches" {
+    // Macros narrow the ranges in the file and can turn them round.
+    let settings = [
+        ("Threshold", "-12", "0..-30"), ("Range", "70", "0..70"), ("Makeup", "3", "0..15"), ("Attack", "4", "0..6"), ("Ratio", "1", "0..2")
+        ("Release", "2", "0..6"), ("DryWet", "0.5", "0..1")
+    ]
+    let side = "<SideChain><OnOff>${el("Manual", "true")}</OnOff><RoutedInput><Routable>${el("Target", "AudioIn/Track.36/PostFxOut")}</Routable></RoutedInput></SideChain>"
+    let x = effects_of(device_xml("GlueCompressor", settings, side), "")
+    // 3 ms, 400 ms and 4 to 1.
+    assert x.effects.len() == 1 && holds(x.effects[0], 0, [-12.0, 4.0, 3.0, 400.0, 6.0, 3.0, 50.0]) && x.left_out.is_empty()
+    assert x.sides == [LiveSide { effect: 0, track: "36", before: false }]
+    let y = effects_of("${device_xml("GlueCompressor", [("Release", "6", "0..6"), ("Range", "10", "0..70")], "")}${device_xml("Gate", [("Threshold", "0", "0..-30")], "")}", "")
+    assert told(y.changed, "automatic release") && told(y.left_out, "limit on how far") && holds(y.effects[1], 0, [0.0])
+}
+
+test "Multiband Dynamics turns down above and up below, in two of ours" {
+    // Ratios of 4 to 1 above and 2 to 1 below. The low band is 6 dB louder before and 2 dB softer after.
+    let settings = [("SplitLowMid", "100", "30..3000"), ("SplitMidHigh", "2500", "300..15000"), ("SoftKnee", "true", ""), ("GlobalAmount", "1", "0..1"), ("GlobalTime", "2", "0.1..10")
+        ("OutputGain", "0", "-24..24"), ("InputGainLow", "6", "-24..24"), ("GainLow", "-2", "-24..24"), ("GainMid", "0", "-24..24"), ("GainHigh", "0", "-24..24")
+        ("AboveThresholdLow", "-20", "-80..0"), ("AboveThresholdMid", "-30", "-80..0"), ("AboveThresholdHigh", "-30", "-80..0"), ("AboveRatioLow", "-0.75", "-1..1"), ("AboveRatioMid", "0", "-1..1")
+        ("AboveRatioHigh", "0.5", "-1..1"), ("BelowThresholdLow", "-50", "-80..0"), ("BelowThresholdMid", "-50", "-80..0"), ("BelowThresholdHigh", "-50", "-80..0"), ("BelowRatioLow", "0.5", "-3..1")
+        ("BelowRatioMid", "0", "-3..1"), ("BelowRatioHigh", "0", "-3..1"), ("AttackLow", "10", ""), ("AttackMid", "10", ""), ("AttackHigh", "10", ""), ("ReleaseLow", "100", ""), ("ReleaseMid", "100", ""), ("ReleaseHigh", "100", "")]
+    let x = effects_of(device_xml("MultibandDynamics", settings, ""), "")
+    assert x.effects.len() == 2 && x.effects[0].kind == catalog.MULTIBAND && holds(x.effects[0], 0, [3.0, 100.0, 2500.0])
+    // Threshold, ratio, attack, release, knee, gain, on, solo, upwards.
+    assert holds(x.effects[0], 5, [-26.0, 4.0, 20.0, 200.0, 6.0, 0.0, 1.0, 0.0, 0.0]) && holds(x.effects[0], 15, [-30.0, 1.0])
+    assert holds(x.effects[1], 5, [-56.0, 2.0, 20.0, 200.0, 6.0, 4.0, 1.0, 0.0, 1.0]) && holds(x.effects[1], 16, [1.0])
+    assert told(x.left_out, "expansion") && x.left_out.len() == 1
+}
+
+test "Ping Pong Delay and Auto Pan" {
+    // Three sixteenths at 120 bpm; four octaves around 1000 Hz.
+    let delay = [("MidFreq", "1000", "50..18000"), ("BandWidth", "4", "0.5..9"), ("DelayModeSwitch", "true", ""), ("BeatDelayTime", "2", ""), ("BeatDelayOffset", "0", ""), ("MsDelayTime", "1", "1..999"), ("Feedback", "0.5", "0..0.95"), ("DryWet", "0.25", "0..1")]
+    let y = effects_of(device_xml("PingPongDelay", delay, ""), "")
+    let d = y.effects[0].clone()
+    assert d.kind == catalog.DELAY && close_to(d.params[catalog.DELAY_TIME], 0.375) && d.params[catalog.DELAY_PING_PONG] == 1.0 && close_to(d.params[catalog.DELAY_FEEDBACK], 50.0)
+    assert close_to(d.params[catalog.DELAY_LOW_CUT], 250.0) && close_to(d.params[catalog.DELAY_HIGH_CUT], 4000.0) && close_to(d.params[catalog.DELAY_MIX], 25.0) && y.left_out.is_empty()
+    let free = effects_of(device_xml("PingPongDelay", [("DelayModeSwitch", "false", ""), ("MsDelayTime", "250", "1..999")], ""), "")
+    assert close_to(free.effects[0].params[catalog.DELAY_TIME], 0.25)
+
+    // A quarter of a bar, by half; two rounds in a second are one a beat.
+    for (synced, phase, amount, want) in [("true", "180", "0.5", 1u64), ("false", "180", "0.5", 1), ("true", "0", "0.5", 0), ("true", "180", "0", 0)] {
+        let lfo = "${knob_xml("Type", "0", "")}${knob_xml("Frequency", "2", "0.05..90")}${knob_xml("RateType", synced, "")}${knob_xml("BeatRate", "9", "0..21")}${knob_xml("Phase", phase, "0..360")}${knob_xml("LfoAmount", amount, "0..1")}"
+        let x = effects_of("<AutoPan><Lfo>$lfo</Lfo></AutoPan>", "")
+        assert x.effects.len() == want && told(x.left_out, "both sides louder") == (phase == "0")
+        if want == 1 { assert x.effects[0].kind == catalog.STEREO_TOOL && x.effects[0].motions == [session.Motion { param: catalog.ST_BALANCE.to_u32(), shape: 0, beats: 1.0, depth: 0.25 }] }
+    }
 }
 
 test "Delay and Reverb" {
@@ -264,7 +313,7 @@ test "synths get a sound by the name of the track" {
 test "damaged values stay inside our ranges" {
     let kinds = [
         ("Compressor2", "Threshold"), ("Limiter", "Release"), ("Saturator", "Type"), ("AutoFilter", "Cutoff"), ("Gate", "Return"), ("Delay", "Filter_Bandwidth"), ("Reverb", "BandWidth")
-        ("StereoGain", "Gain"), ("Redux", "SampleHard"), ("Chorus2", "Mode"), ("PhaserNew", "Mode"), ("Eq8", "GlobalGain")
+        ("StereoGain", "Gain"), ("Redux", "SampleHard"), ("Chorus2", "Mode"), ("PhaserNew", "Mode"), ("Eq8", "GlobalGain"), ("GlueCompressor", "Attack"), ("PingPongDelay", "BandWidth"), ("MultibandDynamics", "AboveRatioLow"), ("MultibandDynamics", "GlobalTime")
     ]
     for value in ["", "nan", "inf", "-1", "1e300", "-1e300", "0", "1e-300", "true", "x"] {
         let all = simpler_xml(part_xml("a.wav", value, "127", el("TuneScale", value)), knob_xml("Volume", value, "$value..$value"), "<Pitch>${knob_xml("TransposeKey", value, "")}</Pitch>")
@@ -283,4 +332,28 @@ test "damaged values stay inside our ranges" {
             for q in l.points { assert p.accepts(q.value) || p.whole }
         }
     }
+}
+
+// Live's Scale from `base` up, with the key that each of the twelve plays.
+priv fn scale_xml(base: str, map: [str], more: [(str, str, str)]) -> str {
+    let settings: Vec<(str, str, str)> = [("Base", base.clone(), "")]
+    for i in 0..map.len { settings.push(("Mapping.$i", map[i].clone(), "")) }
+    for x in more { settings.push(x.clone()) }
+    device_xml("MidiScale", settings, "")
+}
+
+test "Live's Scale becomes ours, in front of the other effects" {
+    let minor = ["0", "0", "2", "3", "3", "5", "5", "7", "8", "8", "10", "10"]
+    let whole = [("Transpose", "0", ""), ("Fold", "false", ""), ("Lowest", "0", ""), ("Range", "128", "")]
+    let x = effects_of("${device_xml("Reverb", [], "")}${rack_xml("MidiEffectGroupDevice", chain_xml("1", scale_xml("5", minor, whole)))}", "")
+    assert x.effects.len() == 2 && x.effects[0].kind == catalog.NOTE_SCALE && x.effects[0].on && x.left_out.is_empty()
+    // F natural minor by its name.
+    assert holds(x.effects[0], 0, [5.0, 1.0, 0.0, 0.0, 0.0, 127.0])
+    // One that drops its second key and plays from 36 up to 59, two octaves down.
+    let own = ["0", "-1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "12"]
+    let y = effects_of(scale_xml("0", own, [("Transpose", "-24", ""), ("Fold", "true", ""), ("Lowest", "36", ""), ("Range", "24", "")]), "")
+    assert holds(y.effects[0], 0, [0.0, 13.0, 0.0, -24.0, 36.0, 59.0, 1.0, 0.0, 3.0, 4.0]) && holds(y.effects[0], 17, [13.0])
+    assert y.changed.is_empty()
+    let up = ["7", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"]
+    assert told(effects_of(scale_xml("0", up, [("Fold", "true", "")]), "").changed, "Fold")
 }

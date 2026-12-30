@@ -69,6 +69,12 @@ pub struct Chain {
 
 pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
     let mixer = r.doc.find(node, "DeviceChain/Mixer")
+    r.curves.clear()
+    for e in r.doc.all(r.doc.find(node, "AutomationEnvelopes/Envelopes"), "AutomationEnvelope") {
+        let id = r.doc.text(e, "EnvelopeTarget/PointeeId")
+        if !id.is_empty() && !r.curves.contains(id) { r.curves.insert(id, e) }
+    }
+    if r.curve(r.doc.child(mixer, "Speaker")) is .Some(e) && r.moving(e) { r.switched += 1 }
     let sends: Vec<f64> = []
     let send_moves: Vec<Vec<Point>> = []
     for s in r.doc.all(r.doc.child(mixer, "Sends"), "TrackSendHolder") {
@@ -76,18 +82,12 @@ pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
         let level = std.f64.clamp(r.doc.num(s, "Send/Manual") ?? 0.0, 0.0, 1.0)
         sends.push(if level > SEND_OFF { level } else { 0.0 })
         if sends.len() > MAX_SEND_MOVES { continue }
-        let moves = r.moves(node, r.doc.child(s, "Send"), 0.0, 1.0)
+        let moves = r.moves(r.doc.child(s, "Send"), 0.0, 1.0)
         for p in mut moves { if p.value <= SEND_OFF { p.value = 0.0 } }
         send_moves.push(move moves)
     }
-    if r.changes(node, r.doc.find(mixer, "Speaker/AutomationTarget")) { r.switched += 1 }
     r.strips += 1
     let list = r.doc.find(node, "DeviceChain/DeviceChain/Devices")
-    r.curves.clear()
-    for e in r.doc.all(r.doc.find(node, "AutomationEnvelopes/Envelopes"), "AutomationEnvelope") {
-        let id = r.doc.text(e, "EnvelopeTarget/PointeeId")
-        if !id.is_empty() && !r.curves.contains(id) { r.curves.insert(id, e) }
-    }
     let zones: Vec<Zone> = []
     r.zones(list, EVERY_KEY, mut zones)
     Strip {
@@ -97,7 +97,7 @@ pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
         pan: std.f64.clamp(r.doc.num(mixer, "Pan/Manual") ?? 0.0, -1.0, 1.0)
         mute: r.doc.text(mixer, "Speaker/Manual") == "false", solo: r.doc.on(mixer, "SoloSink")
         devices: r.device_list(list, 0)
-        volume: r.moves(node, r.doc.child(mixer, "Volume"), 0.0, 2.0), position: r.moves(node, r.doc.child(mixer, "Pan"), -1.0, 1.0)
+        volume: r.moves(r.doc.child(mixer, "Volume"), 0.0, 2.0), position: r.moves(r.doc.child(mixer, "Pan"), -1.0, 1.0)
         send_moves
     }
 }
@@ -154,12 +154,21 @@ pub fn Reader.device_list(mut r: Reader, list: u32, depth: u64) -> Vec<Device> {
 // The envelope that automates a setting.
 pub fn Reader.curve(r: Reader, setting: u32) -> Option<u32> {
     let id = r.doc.attr(r.doc.child(setting, "AutomationTarget"), "Id")
-    if id.is_empty() { .None } else { r.curves.get_cloned(id) }
+    if !id.is_empty() && r.curves.get_cloned(id) is .Some(e) { return .Some(e) }
+    // Up to Live 9 the automation lies inside the setting.
+    let own = r.doc.child(setting, "ArrangerAutomation")
+    if own == 0 { .None } else { .Some(own) }
+}
+
+// The points of an envelope, which up to Live 9 is the setting's own.
+pub fn Reader.events(r: Reader, envelope: u32) -> u32 {
+    let events = r.doc.find(envelope, "Automation/Events")
+    if events != 0 { events } else { r.doc.child(envelope, "Events") }
 }
 
 // Whether an envelope has more than its one starting value.
 pub fn Reader.moving(r: Reader, envelope: u32) -> bool {
-    let events = r.doc.find(envelope, "Automation/Events")
+    let events = r.events(envelope)
     events != 0 && r.doc.first(events) != 0 && r.doc.next(r.doc.first(events)) != 0
 }
 

@@ -30,10 +30,10 @@ test "a clip that follows the tempo slides by beats of the song" {
     let s = fixture()
     let id = put_clip(mut s, 1, 2.0, 4.0)
     assert s.set_clip_tempo(id, 120.0)
-    let end = if s.clip(id) is .Some(c) { c.end(60.0) } else { 0.0 }
+    let end = if s.clip(id) is .Some(c) { c.end(s.project().bpm) } else { 0.0 }
     // At half its speed, a beat of the song is half a second of the recording.
     assert s.slip_clips([id], 1.0)
-    assert s.clip(id) is .Some(c) && c.offset == 0.5 && c.start == 2.0 && c.end(60.0) == end
+    assert s.clip(id) is .Some(c) && c.offset == 0.5 && c.start == 2.0 && c.end(s.project().bpm) == end
 }
 
 test "several clips slide by the same time, each as far as it can" {
