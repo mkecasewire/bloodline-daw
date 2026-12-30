@@ -7,11 +7,11 @@ test "beats follow jumps and slides of the tempo, which moves evenly in time" {
     let env = "<TEMPOENVEX\nACT 1 -1\nPT 0 60 1\nPT 4 120 0\nPT 8 60 1 262147 0 1\nPT 10 60 1 262144 0 0\n>"
     let text = "<REAPER_PROJECT\nTEMPO 200 4 4\n$env\nMARKER 1 2 A\nMARKER 2 4 B\nMARKER 3 6 C\nMARKER 4 8 D\nMARKER 5 10 E\n>"
     let s = read(std.bytes.of_str(text))?
-    assert s.bpm == 60.0 && s.beats_per_bar == 4
+    assert s.bpm == 60.0 && s.numerator == 4
     // Four beats, then four seconds at 90 on average, the first two of them at 105.
     let beats = [2.0f64, 4.0, 7.5, 10.0, 12.0]
     for i in 0..5 { assert near(s.markers[i].start, beats[i]) }
-    assert s.meters == [(10.0, 3)] && s.left_out.is_empty()
+    assert s.meters == [(10.0, (3u32, 4u32))] && s.left_out.is_empty()
     assert s.tempos[0] == Point { time: 0.0, value: 60.0 } && s.tempos[1] == Point { time: 4.0, value: 60.0 } && s.tempos[2] == Point { time: 4.0, value: 120.0 }
     // Straight lines over beats take as long as the slide, within a millisecond.
     let seconds = 0.0
@@ -26,9 +26,9 @@ test "beats follow jumps and slides of the tempo, which moves evenly in time" {
 test "a tempo envelope that is off, one tempo, and a meter that does not fit" {
     let off = read(std.bytes.of_str("<REAPER_PROJECT\nTEMPO 100 4 4\n<TEMPOENVEX\nACT 0 -1\nPT 0 60 1\nPT 4 120 1\n>\n>"))?
     assert off.bpm == 100.0 && off.tempos.is_empty()
-    let one = read(std.bytes.of_str("<REAPER_PROJECT\nTEMPO 100 4 4\n<TEMPOENVEX\nPT 0 90 1 524295 0 1\nPT 4 90 1\n>\n>"))?
-    assert one.bpm == 90.0 && one.tempos.is_empty() && one.numerator == 7 && one.beats_per_bar == 4
-    assert one.left_out.len() == 1 && one.left_out[0].contains("beats per bar")
+    let one = read(std.bytes.of_str("<REAPER_PROJECT\nTEMPO 100 4 4\n<TEMPOENVEX\nPT 0 90 1 524305 0 1\nPT 2 90 1 524295 0 1\nPT 4 90 1\n>\n>"))?
+    assert one.bpm == 90.0 && one.tempos.is_empty() && one.numerator == 17 && one.meters == [(3.0, (7u32, 8u32))]
+    assert one.left_out.len() == 1 && one.left_out[0].contains("more than 16")
 }
 
 test "volume, pan and mute envelopes with their shapes, and what the fader does beside them" {

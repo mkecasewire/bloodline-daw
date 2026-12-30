@@ -14,11 +14,10 @@ pub struct Set {
     pub bpm: f64 = 120.0
     /// The tempo at each beat where it moves, if it does.
     pub tempos: Vec<Point> = []
-    /// The beats of the later meters, each with its quarter notes in a bar.
-    pub meters: Vec<(f64, u32)> = []
+    /// The beats of the later meters, each with both numbers.
+    pub meters: Vec<(f64, (u32, u32))> = []
     pub numerator: u32 = 4
     pub denominator: u32 = 4
-    pub beats_per_bar: u32 = 4
     pub loop_on: bool = false
     pub loop_start: f64 = 0.0
     pub loop_end: f64 = 0.0

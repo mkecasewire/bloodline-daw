@@ -141,14 +141,14 @@ What comes along:
   only a part of a file. Where two items overlap at their ends, they cross over.
 - MIDI items with their notes, bend, modulation, pressure and pedal. They play on the plugin of the track. Without
   one, a track with drums gets the drum machine and any other the Synth.
-- The tempo and its changes, bars of 1 to 16 quarter notes, markers and regions.
+- The tempo and its changes, time signatures such as 3/4 or 7/8, markers and regions.
 - Folders as groups, colours, volume, pan and mute with their automation, sends, and tracks that receive them.
 - VST3 plugins with their settings and automation, if you have the plugins. ReaEQ, ReaComp and the JS effect
   **delay/delay** become our closest effects.
 
 What stays behind is in the list before you import, and later under **What the import changed…** in the project menu.
 The main things are effects and envelopes of single items, stretch markers, automation items, the settings of VST2
-plugins, REAPER’s other effects such as ReaDelay, and time signatures such as 7/8. Only the chosen take and the lanes that
+plugins, and REAPER’s other effects such as ReaDelay. Only the chosen take and the lanes that
 play come in. Render those parts to audio in REAPER first if you need their exact sound.
 
 Projects can be up to 32 MiB. Use a regular, unencrypted ZIP with stored or

@@ -12,7 +12,7 @@ songs from.
 - Every place on the timeline is in quarter notes, with the tempo changes already counted in: the loop, markers, clips, parts,
   envelopes and meters. `Clip.dur`, `offset` and the fades are seconds.
 - `tempos` holds straight lines over beats. REAPER's tempo moves evenly over time, so a slide becomes several lines that keep
-  within a millisecond. A bar outside 1 to 16 whole quarter notes is left out with a line in `left_out`.
+  within a millisecond. A bar that Bloodline does not have is named in `left_out`.
 - Track order is file order. `parent` is a zero-based track index. `PEAKCOL` and other colours keep their native integer value.
   Gain is linear. Both solo modes set `solo`.
 - Each clip indexes `set.files`. A file that is also played `backwards` is there twice: make a turned copy of the sound for

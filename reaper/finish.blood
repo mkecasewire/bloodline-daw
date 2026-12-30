@@ -16,21 +16,18 @@ priv fn finish(move r: Reader) -> Set fails { Refused } {
     set.loop_start = t.beat(set.loop_start)
     set.loop_end = t.beat(set.loop_end)
     if tempo.view_of().any({ p => p.shape > 1 }) { omit(mut set, "The exact way of curved tempo changes. The tempo follows them closely.") }
-    let first = bar_of(set.numerator, set.denominator)
-    if first is .Some(beats) { set.beats_per_bar = beats }
-    let odd = first.is_none()
+    let odd = !fits(set.numerator, set.denominator)
     for p in tempo {
         if p.meter == 0 { continue }
         let (above, below) = (p.meter % 65536, p.meter / 65536)
-        let beats = bar_of(above, below)
-        if beats.is_none() { odd = true }
+        if above == 0 || below == 0 { odd = true; continue }
         if p.at == 0.0 {
             set.numerator = above
             set.denominator = below
-            set.beats_per_bar = beats ?? 4
-        } else if beats is .Some(n) { set.meters.push((t.beat(p.at), n)) }
+            odd = !fits(above, below)
+        } else if fits(above, below) { set.meters.push((t.beat(p.at), (above, below))) } else { odd = true }
     }
-    if odd { omit(mut set, "Meter outside Bloodline's whole beats per bar.") }
+    if odd { omit(mut set, "Meter with more than 16 notes in a bar.") }
     for m in mut set.markers { m.start = t.beat(m.start) }
 
     // The sends of each track, which the receiving tracks listed.
@@ -88,9 +85,9 @@ priv fn finish(move r: Reader) -> Set fails { Refused } {
 }
 
 // The whole quarter notes in a bar.
-priv fn bar_of(numerator: u32, denominator: u32) -> Option<u32> {
+priv fn fits(numerator: u32, denominator: u32) -> bool {
     let ticks = numerator * 4
-    if denominator != 0 && numerator != 0 && ticks % denominator == 0 && ticks / denominator <= 16 { .Some(ticks / denominator) } else { .None }
+    (numerator <= 16 && denominator is 2 | 4 | 8 | 16) || (ticks % denominator == 0 && ticks / denominator <= 16)
 }
 
 // The envelopes and effects of a track or the master.

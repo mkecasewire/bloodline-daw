@@ -68,7 +68,7 @@ test "tempo changes, meters, markers and regions of REAPER, and a stretched item
     let (s, report) = from_reaper("TEMPO 60 4 4\n$env\n$marks<TRACK\n$items>", Vst {})?
     let p = s.project()
     let tempo = p.bpm.clone()
-    assert tempo.start() == 60.0 && tempo.change(4.0).bpm == 120.0 && p.beats_per_bar.at(4.0) == 3
+    assert tempo.start() == 60.0 && tempo.change(4.0).bpm == 120.0 && p.beats_per_bar.at(4.0) == 3.0
     // A slide over four seconds makes six beats, and those of ours last as long.
     assert (tempo.between(10.0, 16.0) - 4.0).abs() < 0.0015
     assert [(m.beat, m.name.clone()) for m in p.markers] == [(1.0, "Start"), (4.0, "Verse"), (10.0, "Region 3")]

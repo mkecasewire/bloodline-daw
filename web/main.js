@@ -29,6 +29,8 @@ import { createSlicing } from './slice-worker.js'
 import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
 import { encodeSampleWavFloat32, findDawproject, isDawprojectFile, matchDawprojectPaths, openDawprojectPreview, packDawprojectStream, streamDawprojectAudio } from './dawproject-import.js'
 import { createIdeas } from './ideas.js'
+import { createChordSound } from './chord-sound.js'
+import { createLayerKeys } from './layers.js'
 import { createLivePlay } from './live-play.js'
 import { convertPluginSettings, findOnComputer, unpackSet } from './live-set.js'
 import { BACKUP_FILE, chooseFile, downloads, isDue, readBackup, readSong, writeBackup } from './backup.js'
@@ -66,6 +68,9 @@ import { openTuner } from './tuner-panel.js'
 import { createMidiOut } from './midi-out.js'
 import { breathe, chunks, drainEffects, lend, planBpm, planSamples, pull } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
+import { runMixJob } from './mixes.js'
+import { melody } from './listen.js'
+import { createZones } from './zones.js'
 import { filmFile, readFilm } from './film-export.js'
 import { exportFilename, loadExportPrefs, saveExportPrefs, tagsOf } from './wav.js'
 
@@ -98,6 +103,7 @@ const EFFECT = {
   loadSampled: 178,
   measure: 14,
   measureFile: 15,
+  mixJob: 250,
   watch: 227,
   viewMix: 232,
   listenAs: 233,
@@ -165,6 +171,10 @@ const EFFECT = {
   leaveLate: 191,
   clicks: 194,
   soundNote: 193,
+  hearChord: 245,
+  chooseRecordings: 240,
+  zoneJob: 243,
+  saveZones: 244,
   tuner: 90,
   video: 80,
   drumSteps: 121,
@@ -433,6 +443,18 @@ const ideas = createIdeas({
   keep: store.putSample,
   report: show,
 })
+const zones = createZones({
+  ui: () => ui,
+  read: (id) => store.sample(id),
+  add: importSample,
+  cancel: (id) => ui.exports.app_import_cancel(ui.handle, id),
+  keep: store.putSample,
+  decode: (file) => audio.decode(file),
+  melody,
+  zip: zipFiles,
+  download,
+  status,
+})
 const makeBuiltin = createMaker(loadEngine)
 const builtin = createBuiltin({
   ui: () => ui,
@@ -476,6 +498,7 @@ const sampleFolders = createSampleFolders({
   playhead: () => audio.playhead(),
   report: show,
   inform,
+  takeBack,
 })
 // A friend's tracks while the app shows them, as `unpackTracks` gives them, and their audio by its id in the plan.
 let friend = null
@@ -790,11 +813,22 @@ const midiOut = createMidiOut({
   },
   missing: (text) => trouble('hardware', text),
 })
+const layerKeys = createLayerKeys()
 // Before the UI host, whose shortcuts must not see the keys that are notes.
+const playChord = createChordSound(audio.context)
 const livePlay = createLivePlay({
   context: audio.context,
-  play: (...note) => midiOut.play(...note) || pluginTracks.play(...note) || audio.live(...note),
-  wheels: (...turn) => midiOut.wheels(...turn) || audio.wheels(...turn),
+  play(track, pitch, velocity, on) {
+    const outside = midiOut.play(track, pitch, velocity, on)
+    // The engine plays the layers of what it plays. Hardware synths are not in it.
+    for (const note of layerKeys.key(pitch, velocity, on)) midiOut.play(...note) || (outside && audio.live(...note))
+    outside || pluginTracks.play(track, pitch, velocity, on) || audio.live(track, pitch, velocity, on)
+  },
+  wheels(track, ...turn) {
+    const outside = midiOut.wheels(track, ...turn)
+    for (const layer of layerKeys.tracks()) midiOut.wheels(layer, ...turn) || (outside && audio.wheels(layer, ...turn))
+    outside || audio.wheels(track, ...turn)
+  },
   onNote(note) {
     ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
     ui.exports.app_step_note?.(ui.handle, note.pitch, note.velocity ?? 0, note.type === 'on')
@@ -1032,6 +1066,7 @@ if (openingError) storageProblem(openingError)
 
 // The effects on notes that the audio engine knows, as text.
 let noteEffects = ''
+let layers = ''
 let notesSeen = ''
 
 /** Runs after every step of the interface. */
@@ -1105,8 +1140,15 @@ function announce() {
   if (text.length) ui.announce(new TextDecoder().decode(text))
 }
 
-/** Tells the audio engine which effects change the notes that are played by hand, if that is new. */
+/** Tells the audio engine which effects change the notes that are played by hand, and which tracks play them too, if that is new. */
 function changeNotes(track) {
+  const others = pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_layers(ui.handle, ptr, length))
+  const list = others.length ? `${track}:${others}` : ''
+  if (list !== layers) {
+    layers = list
+    layerKeys.set(others)
+    audio.layers(track, others)
+  }
   const words = pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_note_effects(ui.handle, ptr, length))
   const key = words.length ? `${track}:${words}` : ''
   if (key === noteEffects) return
@@ -1238,6 +1280,12 @@ function perform(effect, argument) {
       return exportDawproject(!!argument)
     case EFFECT.chooseSampled:
       return chooseInstrument(!!argument)
+    case EFFECT.chooseRecordings:
+      return chooseRecordings()
+    case EFFECT.zoneJob:
+      return enqueue(() => zones.work(argument))
+    case EFFECT.saveZones:
+      return enqueue(zones.save)
     case EFFECT.chooseScala:
       return chooseScala()
     case EFFECT.loadSampled:
@@ -1272,6 +1320,8 @@ function perform(effect, argument) {
       return audio.listenAs(argument)
     case EFFECT.measureFile:
       return enqueue(async () => measureFile(await finishedPlan()))
+    case EFFECT.mixJob:
+      return enqueue(() => runMixJob(mixHost))
     case EFFECT.keepKeys:
       settings.set('shortcuts', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_key_changes(ui.handle, ptr, length))))
       return listenForKeys()
@@ -1307,6 +1357,9 @@ function perform(effect, argument) {
     case EFFECT.checkMix: return startCheck()
     case EFFECT.stopCheck: return stopCheck()
     case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
+    case EFFECT.hearChord:
+      audio.resume()
+      return playChord(argument)
     case EFFECT.useKeys: return livePlay.useKeys(!!argument)
     case EFFECT.useMidi: return settle(useMidi())
     case EFFECT.guide: return openGuide()
@@ -1781,7 +1834,7 @@ async function saveNow(force = false) {
 let heardPlaying = false
 
 function onState(state) {
-  const { position, time, playing, mixing = false, peaks, measured, effect, views = [], latency, launches = new Float64Array(0), switches } = state
+  const { position, time, playing, mixing = false, peaks, measured, effect, views = [], cuts = new Float64Array(0), latency, launches = new Float64Array(0), switches } = state
   if (!ui || appFailed) return
   if (playing !== songPlaying) activeExport?.worker?.postMessage({ type: 'playing', playing: playing && fewCores })
   songPlaying = playing
@@ -1811,6 +1864,7 @@ function onState(state) {
   if (measured) showMeasured(0, measured)
   lend(exports, [effect?.values ?? new Float32Array(0)], (ptr, length) => exports.app_effect_meters(handle, length ? effect.device : 0, ptr, length))
   views.forEach((values, i) => lend(exports, [values], (ptr, length) => exports.app_viewed(handle, i, ptr, length)))
+  lend(exports, [cuts], (ptr, length) => exports.app_effect_cuts(handle, ptr, length))
   if (latency !== undefined) sendDelay(latency)
   ui.wake()
 }
@@ -2362,6 +2416,18 @@ function chooseInstrument(folder) {
     if (files.length) enqueue(async () => openInstrument(await openZip(files)))
   }
   input.click()
+}
+
+function chooseRecordings() {
+  const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: 'audio/*' })
+  input.onchange = () => enqueue(() => openRecordings(zones.wanted([...input.files])))
+  input.click()
+}
+
+// The app then asks for the loading, as for a sound of a file.
+async function openRecordings(files) {
+  const source = files.length && await zones.open(files)
+  if (source) instrument = source
 }
 
 // A tuning is a Scala scale, and may have a keyboard map in a file of its own.
@@ -3300,37 +3366,63 @@ async function startExport(settings) {
   }
 }
 
+/** What `runMixJob` needs of the page. */
+const mixHost = {
+  job: () => new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_mix_job(ui.handle, ptr, length))),
+  show(place) {
+    const shown = ui.exports.app_mix_show(ui.handle, place)
+    ui.wake()
+    return !!shown
+  },
+  done(loud) {
+    lend(ui.exports, [Float32Array.from(loud)], (ptr, length) => ui.exports.app_mix_done(ui.handle, ptr, length))
+    ui.wake()
+  },
+  plan: finishedPlan,
+  bounce: (plan, span) => audio.bounce(plan, span),
+  loudness: async (wav) => (await measureWav(wav))[4],
+  zip: zipFiles,
+  download,
+  status,
+  note: show,
+}
+
 /** Measures the very bytes an export would write. */
 async function measureFile(plan) {
   let measured = new Float32Array(0)
   status('Measuring the song…')
   try {
     const { wav, missing } = await audio.bounce(plan)
-    const rate = new DataView(await wav.slice(0, WAV_HEADER).arrayBuffer()).getUint32(24, true)
-    const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
-    const { x, handle } = engine
-    x.bl_measure(handle, 1)
-    for (let at = WAV_HEADER; at < wav.size; at += READ_BYTES) {
-      const bytes = new DataView(await wav.slice(at, at + READ_BYTES).arrayBuffer())
-      const frames = bytes.byteLength / WAV_FRAME
-      const sides = [new Float32Array(frames), new Float32Array(frames)]
-      for (let i = 0; i < frames; i++) {
-        for (const [side, data] of sides.entries()) {
-          const from = i * WAV_FRAME + side * 3
-          data[i] = (bytes.getUint16(from, true) | (bytes.getInt8(from + 2) << 16)) / 0x800000
-        }
-      }
-      for (let from = 0; from < frames; from += MEASURE_FRAMES) {
-        const parts = sides.map((data) => data.subarray(from, from + MEASURE_FRAMES))
-        if (!lend(x, parts, (...slices) => x.bl_measure_audio(handle, ...slices))) throw Error('The song could not be measured.')
-      }
-    }
-    measured = pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
+    measured = await measureWav(wav)
     if (missing) show(`${missing} audio files are missing from storage and are silent in the measurement.`)
   } finally {
     status('')
     showMeasured(1, measured)
   }
+}
+
+/** What the engine measures of a WAV file of 24 bits, as in `bl_measured`. */
+async function measureWav(wav) {
+  const rate = new DataView(await wav.slice(0, WAV_HEADER).arrayBuffer()).getUint32(24, true)
+  const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
+  const { x, handle } = engine
+  x.bl_measure(handle, 1)
+  for (let at = WAV_HEADER; at < wav.size; at += READ_BYTES) {
+    const bytes = new DataView(await wav.slice(at, at + READ_BYTES).arrayBuffer())
+    const frames = bytes.byteLength / WAV_FRAME
+    const sides = [new Float32Array(frames), new Float32Array(frames)]
+    for (let i = 0; i < frames; i++) {
+      for (const [side, data] of sides.entries()) {
+        const from = i * WAV_FRAME + side * 3
+        data[i] = (bytes.getUint16(from, true) | (bytes.getInt8(from + 2) << 16)) / 0x800000
+      }
+    }
+    for (let from = 0; from < frames; from += MEASURE_FRAMES) {
+      const parts = sides.map((data) => data.subarray(from, from + MEASURE_FRAMES))
+      if (!lend(x, parts, (...slices) => x.bl_measure_audio(handle, ...slices))) throw Error('The song could not be measured.')
+    }
+  }
+  return pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
 }
 
 for (const input of [picker, midiPicker]) {
@@ -3396,7 +3488,9 @@ async function openWhole(entries, files) {
   const folders = entries.some((entry) => entry.isDirectory)
   // The import of single files says which of them cannot be read, and takes only the first of very many.
   const selection = await openZip(folders ? await reaperDrop(entries).catch(() => []) : files)
-  if (holdsInstrument(selection)) await openInstrument(selection)
+  const recordings = holdsInstrument(selection) ? [] : zones.wanted(selection)
+  if (recordings.length) await openRecordings(recordings)
+  else if (holdsInstrument(selection)) await openInstrument(selection)
   else if (findDawproject(selection)) await openDawproject(findDawproject(selection))
   else if (selection.some((file) => /\.rpp$/i.test(file.name)) || (!folders && files.some((file) => /\.zip$/i.test(file.name)))) await openReaper(selection)
   else return false

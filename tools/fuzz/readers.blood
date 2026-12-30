@@ -96,9 +96,9 @@ priv fn moves_well(m: reaper.Moves) -> bool { in_order(m.volume) && in_order(m.p
 @export("read_reaper")
 pub fn read_reaper(data: [u8]) -> u32 {
     let set = reaper.read(data) catch { reaper.Refused { .. } => return 2 }
-    if !time(set.bpm) || set.bpm == 0.0 || set.beats_per_bar == 0 || set.beats_per_bar > 16 { return BAD_OUTPUT }
+    if !time(set.bpm) || set.bpm == 0.0 || set.numerator == 0 || set.denominator == 0 { return BAD_OUTPUT }
     if !in_order(set.tempos) || set.tempos.any({ p => p.value <= 0.0 }) || !moves_well(set.master.moves) { return BAD_OUTPUT + 1 }
-    for (at, beats) in set.meters { if !time(at) || beats == 0 || beats > 16 { return BAD_OUTPUT + 1 } }
+    for (at, (above, below)) in set.meters { if !time(at) || above == 0 || below == 0 { return BAD_OUTPUT + 1 } }
     for s in set.scores {
         if !time(s.length) || s.bpm is .Some(x) && (!time(x) || x == 0.0) { return BAD_OUTPUT + 2 }
         for n in s.notes { if !time(n.start) || !time(n.length) || n.key > 127 || n.velocity > 127 || n.channel > 15 { return BAD_OUTPUT + 2 } }
