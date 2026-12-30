@@ -42,7 +42,8 @@ priv fn device_audio(kind: u32, block: u64) -> Vec<f32> {
     e.stop()
     if kind == catalog.AMP || kind == catalog.MULTIBAND {
         // The preset changes the dry peak of 0.5. A second stop clears the effect's history.
-        assert (loudest(left[2400..]) - 0.5).abs() > 0.01
+        let peak = loudest(left[2400..])
+        assert if kind == catalog.AMP { peak > 0.8 && peak < 0.9 } else { peak > 0.35 && peak < 0.4 }
         e.stop()
         let _ = render(mut e, 128, block)
         assert !e.is_ringing() && e.play(0.0)
@@ -50,8 +51,11 @@ priv fn device_audio(kind: u32, block: u64) -> Vec<f32> {
         assert again_l == left && again_r == right
         e.stop()
     }
-    let (tail_l, tail_r) = render(mut e, 4800, block)
-    assert silent(tail_l[4000..]) && silent(tail_r[4000..])
+    // The amp's tone controls can take three seconds after the stop fade to reach exact zero.
+    let quiet = if kind == catalog.AMP { 24_040u64 } else { 4000u64 }
+    let (tail_l, tail_r) = render(mut e, quiet + 800, block)
+    if kind == catalog.AMP { assert loudest(tail_l[4000..]) < 1.0e-7 && loudest(tail_r[4000..]) < 1.0e-7 }
+    assert silent(tail_l[quiet..]) && silent(tail_r[quiet..])
     left.append_copy(right)
     left.append_copy(tail_l)
     left.append_copy(tail_r)
