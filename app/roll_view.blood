@@ -53,7 +53,7 @@ priv fn draw_side(mut v: ui.View<Msg>, r: Roll, more: bool) {
         v.space()
         draw_curve_values(mut v, r)
         if r.chords_fit(down) {
-            v.stack("chords", ui.Box { h: px(27.0) }) { mut v => value_button(mut v, "keep", "Keep these chords as a line of text", "Keep chords as text", .Plain, FILES_W - 21.0, 23.0, ui.Font.aligned(11.0, 0, .Center), Msg.KeepChords) }
+            v.stack("chords", ui.Box { h: px(27.0) }) { mut v => button(mut v, "keep", "Keep chords as text", .Plain, FILES_W - 21.0, 23.0, false, Msg.KeepChords) }
         }
         if more { button(mut v, "new", "+ New note clip", .Plain, FILES_W - 21.0, 23.0, false, Msg.NewNotes { track: 0 }) }
     }
