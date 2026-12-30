@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 68
+priv const VERSION: u64 = 82
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Slack for rounding when checking clip lengths, sample bounds and fades.
@@ -89,7 +89,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     // Sampled instruments got more sliders without a new version.
     for t in mut f.project.tracks { if version < 53 || t.instrument is .Some(d) && d.kind == catalog.SAMPLED { if t.instrument is .Some(d) { t.instrument = .Some(fill_instrument(d.clone())) } } }
     if version < 40 { for t in mut f.project.tracks { for d in mut t.effects { extend_arpeggiator(mut d) } } }
-    if version < 68 { stretch_table_macros(mut f.project) }
+    if version < 82 { stretch_table_macros(mut f.project) }
     let samples = load_samples(f.samples)?
     let curves: Vec<KeptCurves> = []
     let lists = load_lists(read_notes(json) catch {
@@ -182,14 +182,17 @@ pub fn extend_arpeggiator(mut d: Device) {
 }
 
 // A macro keeps where it moves a slider as shares of its length. The tables of the wavetable synth ended at 20 before
-// version 68, so the same tables lie on a shorter part of the slider now.
+// version 82, so the same tables lie on a shorter part of the slider now.
 priv fn stretch_table_macros(mut p: Project) {
-    for t in mut p.tracks {
-        let id = if t.instrument is .Some(d) && d.kind == catalog.WAVETABLE { d.id } else { continue }
-        for m in mut t.macros { for x in mut m.moves {
-            if x.target == id && (x.param == catalog.WT_TABLE_A || x.param == catalog.WT_TABLE_B) { x = stretched_move(x, m.value) }
-        } }
-    }
+    let tables = [d.id for t in p.tracks if t.instrument is .Some(d) && d.kind == catalog.WAVETABLE]
+    for t in mut p.tracks { stretch_moves(mut t.macros, tables) }
+    for x in mut p.mixes { for t in mut x.tracks { stretch_moves(mut t.macros, tables) } }
+}
+
+priv fn stretch_moves(mut macros: Vec<Macro>, tables: [u32]) {
+    for m in mut macros { for x in mut m.moves {
+        if (x.param == catalog.WT_TABLE_A || x.param == catalog.WT_TABLE_B) && has(tables, x.target) { x = stretched_move(x, m.value) }
+    } }
 }
 
 priv fn stretched_move(x: Moved, value: f64) -> Moved {
