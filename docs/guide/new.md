@@ -7,14 +7,18 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Export your video with the finished music.** The picture stays as it is and gets your mix as its sound.
+  [Export the video with the music…](app) Read more in [Export](export.md).
+- **Export each part of the song as its own file.** Get several formats at once, with artist, title and a cover picture in the files.
+  [Export each part of the song…](app) Read more in [Export](export.md).
+- **Write music for a video.** Drop a video on the page. It plays in a small window, in step with the song. [Video](app)
+  Read more in [Files and formats](files.md).
 - **Record your own mix.** A track can record Main, a group, a return or another track, with every knob you turn and every clip you launch.
   [Choose track to record](app) Read more in [Recording](recording.md).
 - **See what an effect does to the sound.** Read how much a compressor turns down, watch the sound behind the equaliser's curve,
   and press **Match level** to compare fairly. [Effects of the track](app) Read more in [Mixing](mixing.md).
 - **See only the keys you use while writing notes.** Fold hides the other rows, and shows a drum machine as its pads by name.
   Open the notes of a clip first. [Fold: only the keys that are used, on or off](app) Read more in [Writing notes](notes.md).
-- **Export each part of the song as its own file.** Get several formats at once, with artist, title and a cover picture in the files.
-  [Export each part of the song…](app) Read more in [Export](export.md).
 - **Hear the metronome over loud drums.** Right-click it for its level, three sounds, clicks between the beats, and clicks only
   while you record. [Metronome sound and level…](app) Read more in [Time and tempo](time.md).
 - **Record the knobs of a VST3 plugin.** Turn on **Write** and turn a knob in the plugin's own window while the song plays. The
@@ -36,8 +40,6 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   tempo of the song and give the best ones a star. [Add a folder of sounds…](app) Read more in [Files and formats](files.md).
 - **Hear MIDI files with fitting instruments.** Each part gets the nearest of our sounds, with its volume, pan and name, and a
   SoundFont of yours can play them all. [Import MIDI](app) Read more in [Files and formats](files.md).
-- **Write music for a video.** Drop a video on the page. It plays in a small window, in step with the song. [Video](app)
-  Read more in [Files and formats](files.md).
 - **Let notes play by chance.** Give a note a chance, a range for its velocity, or let several notes take turns. Open the
   notes of a clip first. [Show how often notes play under the notes](app) Read more in [Writing notes](notes.md).
 - **Make a part swing.** Give notes or the pieces of a loop a ready groove, or click another clip to take its feel.

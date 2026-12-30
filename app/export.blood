@@ -6,6 +6,9 @@ pub const FORMAT_OPUS: u32 = 1
 /// Bit in `app_export_formats` for AAC support.
 pub const FORMAT_AAC: u32 = 2
 
+/// Asks the page whether the song's video can be exported; it answers with `app_export_film`.
+pub const CHECK_FILM: u32 = 225
+
 priv const EXPORT_W: f64 = 472.0
 priv const LABEL_W: f64 = 96.0
 // WAV is limited to 4 GiB by its 32-bit chunk sizes.
@@ -39,6 +42,12 @@ pub enum ExportAct {
     Details { on: bool }
     ChoosePicture
     RemovePicture
+    /// Opens the dialog for the song's video.
+    WithFilm
+    /// Puts the sound under the picture of the song's video.
+    Film { on: bool }
+    /// Sound without compression beside the picture, or AAC.
+    FilmSound { plain: bool }
     Bits { bits: u32 }
     Bitrate { bitrate: u32 }
     Rate { rate: u32 }
@@ -89,6 +98,14 @@ pub struct ExportState {
     pub key: ui.TextField = ui.TextField {}
     /// The name of the picture, which the host keeps.
     pub picture: str = ""
+    /// The export is a video with the picture of the song's video.
+    pub with_film: bool = false
+    /// Its sound is not compressed, even where the browser can make AAC.
+    pub film_plain: bool = false
+    /// The length of the video in seconds, or 0 if it cannot be exported.
+    pub film_s: f64 = 0.0
+    /// Why it cannot.
+    pub film_note: str = ""
     // The song that the title, year and key belong to.
     priv titled: str = ""
     /// Bit mask of optional compressed formats the browser can write (`FORMAT_OPUS`, `FORMAT_AAC`).
@@ -124,6 +141,8 @@ priv struct SavedExportPrefs {
     groups: bool = false
     also: Vec<str> = []
     rings: bool = false
+    with_film: bool = false
+    film_plain: bool = false
     artist: str = ""
     album: str = ""
 }
@@ -152,6 +171,10 @@ priv struct ExportRequest {
     also: Vec<str>
     parts: Vec<ExportPart>
     rings: bool
+    // "aac" or "wav", the sound of a video, or empty for a file without a picture.
+    film: str
+    with_film: bool
+    film_plain: bool
     title: str
     artist: str
     album: str
@@ -182,6 +205,9 @@ pub fn Model.open_export(mut m: Model) {
         m.export_ui.titled = name.clone()
     }
     m.export_ui.details = false
+    m.export_ui.film_s = 0.0
+    m.export_ui.film_note = ""
+    if m.song.project().video.is_some() { m.ask(CHECK_FILM, 0.0) }
     m.menu = .Export
     m.stale = true
 }
@@ -248,6 +274,8 @@ pub fn Model.load_export_prefs(mut m: Model, json: [u8]) -> bool {
     m.export_ui.also = 0
     for f in EXPORT_FORMATS { if saved.also.view_of().any({ x => x == format_name(f) }) { m.export_ui.also |= format_bit(f) } }
     m.export_ui.rings = saved.rings
+    m.export_ui.with_film = saved.with_film
+    m.export_ui.film_plain = saved.film_plain
     m.export_ui.artist.set(saved.artist)
     m.export_ui.album.set(saved.album)
     m.stale = true
@@ -283,9 +311,18 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
             let parts = !m.export_parts().is_empty()
             m.open_export()
             if m.menu is .Export {
-                if parts { m.export_ui.range = .Parts; m.export_ui.stems = false }
+                if parts { m.export_ui.range = .Parts; m.export_ui.stems = false; m.export_ui.with_film = false }
                 else { m.menu = .None; m.notice = "Name the parts of the song first, with Shift+M at the start marker." }
             }
+        }
+        .WithFilm => {
+            if m.song.project().video.is_none() {
+                m.notice = "The song has no video yet. Drop one on the page."
+                return
+            }
+            m.open_export()
+            m.export_ui.with_film = true
+            m.export_ui.stems = false
         }
         .Details { on } => { m.menu = .Export; m.export_ui.details = on }
         .ChoosePicture => { m.menu = .Export; m.ask(EXPORT_PICTURE, 0.0) }
@@ -327,6 +364,8 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
                     m.export_ui.also ^= format_bit(format)
                     if !m.export_writes(.Wav) && m.export_ui.bits == 32 { m.export_ui.bits = 24 }
                 }
+                .Film { on } => if m.export_ui.film_s > 0.0 { m.export_ui.with_film = on }
+                .FilmSound { plain } => { m.export_ui.film_plain = plain }
                 .Rings { on } => { m.export_ui.rings = on }
                 .Bits { bits } => {
                     let ok = bits == 16 || bits == 24 || (bits == 32 && m.export_writes(.Wav))
@@ -387,10 +426,23 @@ priv fn format_name(format: ExportFormat) -> str { match format { .Wav => "wav",
 
 priv fn format_label(format: ExportFormat) -> str { match format { .Wav => "WAV", .Flac => "FLAC", .Opus => "Opus", .Aac => "AAC" } }
 
+/// The host has looked at the song's video: its length in seconds, or 0 and why it cannot be exported.
+pub fn Model.set_export_film(mut m: Model, seconds: f64, note: str) {
+    m.export_ui.film_s = if seconds > 0.0 && seconds.is_finite() { seconds } else { 0.0 }
+    m.export_ui.film_note = note.clone()
+    m.stale = true
+}
+
+/// Whether the export is a video.
+pub fn Model.export_is_film(m: Model) -> bool {
+    let e = m.export_ui
+    e.with_film && !e.stems && e.film_s > 0.0 && m.song.project().video.is_some()
+}
+
 /// Whether the export writes this format, as its first or besides.
 pub fn Model.export_writes(m: Model, format: ExportFormat) -> bool {
     let first = m.export_effective_format()
-    if m.export_ui.stems { return format == first }
+    if m.export_ui.stems || m.export_is_film() { return format == first }
     format == first || ((m.export_ui.also & format_bit(format)) != 0 && format_supported(format, m.export_ui.formats_mask))
 }
 
@@ -466,7 +518,7 @@ pub fn Model.export_selection(m: Model) -> Option<(f64, f64)> {
 pub fn Model.export_effective_range(m: Model) -> ExportRange {
     match m.export_ui.range {
         .Selection if m.export_selection().is_none() => .Song
-        .Parts if m.export_ui.stems || m.export_parts().is_empty() => .Song
+        .Parts if m.export_ui.stems || m.export_is_film() || m.export_parts().is_empty() => .Song
         range => range
     }
 }
@@ -474,6 +526,7 @@ pub fn Model.export_effective_range(m: Model) -> ExportRange {
 /// Effective format: WAV for tracks on their own, or if the remembered compressed format is unavailable.
 pub fn Model.export_effective_format(m: Model) -> ExportFormat {
     if m.export_ui.stems { return .Wav }
+    if m.export_is_film() { return if m.export_ui.film_plain || !format_supported(.Aac, m.export_ui.formats_mask) { .Wav } else { .Aac } }
     if format_supported(m.export_ui.format, m.export_ui.formats_mask) { m.export_ui.format } else { .Wav }
 }
 
@@ -536,6 +589,11 @@ pub fn Model.export_expected_bytes(m: Model) -> (u64, bool) {
     let formats = [f for f in EXPORT_FORMATS if m.export_writes(f)]
     let total: u64 = 0
     for f in formats { total += m.export_bytes_of(f) }
+    if m.export_is_film() && m.song.project().video is .Some(film) {
+        let (start_s, end_s) = m.export_bounds_s()
+        let share = if m.export_effective_range() is .Song { 1.0 } else { std.f64.min(1.0, (end_s - start_s) / m.export_ui.film_s) }
+        return (total + clamp_u64(film.size * share), false)
+    }
     (total, !m.export_ui.stems && m.export_ui.picture.is_empty() && formats.len() == 1 && formats[0] is .Wav)
 }
 
@@ -575,7 +633,7 @@ pub fn Model.export_settings_json(m: Model) -> str {
         .Parts => "parts"
     }
     // The choice for a mix is remembered while tracks are exported.
-    let format = format_name(if m.export_ui.stems { m.export_ui.format } else { m.export_effective_format() })
+    let format = format_name(if m.export_ui.stems || m.export_is_film() { m.export_ui.format } else { m.export_effective_format() })
     let parts = [
         ExportPart { name: x.0.clone(), start_s: session.beats_to_seconds(x.1, m.bpm()), end_s: session.beats_to_seconds(x.2, m.bpm()), bpm: steady_bpm(m, x.1, x.2) }
         for x in m.export_parts() if range == "parts"
@@ -600,6 +658,9 @@ pub fn Model.export_settings_json(m: Model) -> str {
         also: [format_name(f) for f in EXPORT_FORMATS if (m.export_ui.also & format_bit(f)) != 0 && format_supported(f, m.export_ui.formats_mask)]
         parts
         rings: m.export_ui.rings
+        film: if m.export_is_film() { format_name(m.export_effective_format()) } else { "" }
+        with_film: m.export_ui.with_film
+        film_plain: m.export_ui.film_plain
         title: m.export_ui.title.value.clone()
         artist: m.export_ui.artist.value.clone()
         album: m.export_ui.album.value.clone()
@@ -646,7 +707,11 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
     let lossy = m.export_writes(.Opus) || m.export_writes(.Aac)
     let files = m.export_files()
     let silent = m.silence_note()
-    let h = 330.0 + 34.0 + if silent.is_empty() { 0.0 } else { 24.0 } + if is_loop { 32.0 } else { 0.0 } + if is_parts { 34.0 } else { 0.0 } + if e.stems { -34.0 } else { 68.0 } + if lossless && lossy { 34.0 } else { 0.0 }
+    let is_film = m.export_is_film()
+    // Only a song with a video has this row, and a second one if the video cannot be exported.
+    let film_row = !e.stems && m.song.project().video.is_some()
+    let film_h = if !film_row { 0.0 } else if e.film_note.is_empty() { 34.0 } else { 58.0 }
+    let h = film_h + if is_film { -34.0 } else { 0.0 } + 330.0 + 34.0 + if silent.is_empty() { 0.0 } else { 24.0 } + if is_loop { 32.0 } else { 0.0 } + if is_parts { 34.0 } else { 0.0 } + if e.stems { -34.0 } else { 68.0 } + if lossless && lossy { 34.0 } else { 0.0 }
 
     panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
         let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
@@ -660,7 +725,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
 
             // Header
             v.row("head", ui.Box { h: px(20.0), align: .Center, justify: .SpaceBetween }) { mut v =>
-                v.text("title", "Export audio", title_style)
+                v.text("title", if is_film { "Export video" } else { "Export audio" }, title_style)
                 v.text_box("span", "${clock_text(start_s, 1)} \u{2013} ${clock_text(end_s, 1)} (${clock_text(dur, 1)})", px(220.0), px(16.0), mono_right)
             }
 
@@ -682,6 +747,16 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                 }
             }
 
+            if film_row {
+                v.row("film", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+                    v.text_box("label", "Video", px(LABEL_W), px(16.0), label_style)
+                    export_toggle(mut v, "with", "With the video", is_film, running || e.film_s <= 0.0, 104.0, Msg.ExportAct { act: .Film { on: !is_film } })
+                    let about = if !is_film { "" } else if eff_fmt is .Aac { "One MP4 file, the picture as it is" } else { "One MOV file, the picture as it is" }
+                    v.text_box("about", about, .Fill, px(16.0), note_style)
+                }
+                if !e.film_note.is_empty() { v.text_box("why", e.film_note, .Fill, px(16.0), note_style) }
+            }
+
             // Range row
             v.row("range", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
                 v.text_box("label", "Range", px(LABEL_W), px(16.0), label_style)
@@ -689,7 +764,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                     export_choice(mut v, "song", "Whole song", eff_range is .Song, running, 88.0, Msg.ExportAct { act: .Range { range: .Song } })
                     export_choice(mut v, "loop", "Loop", eff_range is .Loop, running, 62.0, Msg.ExportAct { act: .Range { range: .Loop } })
                     export_choice(mut v, "sel", "Selection", eff_range is .Selection, running || !has_sel, 78.0, Msg.ExportAct { act: .Range { range: .Selection } })
-                    if !e.stems { export_choice(mut v, "parts", "Each part", is_parts, running || m.export_parts().is_empty(), 78.0, Msg.ExportAct { act: .Range { range: .Parts } }) }
+                    if !e.stems { export_choice(mut v, "parts", "Each part", is_parts, running || is_film || m.export_parts().is_empty(), 78.0, Msg.ExportAct { act: .Range { range: .Parts } }) }
                 }
             }
             if is_parts {
@@ -717,8 +792,15 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
             // Format row (only formats this browser can write)
             if !e.stems {
                 v.row("format", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
-                    v.text_box("label", "Format", px(LABEL_W), px(16.0), label_style)
-                    group(mut v, "choices") { mut v =>
+                    v.text_box("label", if is_film { "Sound" } else { "Format" }, px(LABEL_W), px(16.0), label_style)
+                    if is_film {
+                        let aac = format_supported(.Aac, e.formats_mask)
+                        group(mut v, "choices") { mut v =>
+                            if aac { export_choice(mut v, "aac", "AAC", eff_fmt is .Aac, running, 58.0, Msg.ExportAct { act: .FilmSound { plain: false } }) }
+                            export_choice(mut v, "plain", "Uncompressed", eff_fmt is .Wav, running, 98.0, Msg.ExportAct { act: .FilmSound { plain: true } })
+                        }
+                        if !aac { v.text("no_aac", "This browser cannot make AAC", note_style) }
+                    } else { group(mut v, "choices") { mut v =>
                         export_choice(mut v, "wav", "WAV", eff_fmt is .Wav, running, 58.0, Msg.ExportAct { act: .Format { format: .Wav } })
                         export_choice(mut v, "flac", "FLAC", eff_fmt is .Flac, running, 58.0, Msg.ExportAct { act: .Format { format: .Flac } })
                         if (e.formats_mask & FORMAT_OPUS) != 0 {
@@ -727,11 +809,11 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                         if (e.formats_mask & FORMAT_AAC) != 0 {
                             export_choice(mut v, "aac", "AAC", eff_fmt is .Aac, running, 58.0, Msg.ExportAct { act: .Format { format: .Aac } })
                         }
-                    }
+                    } }
                 }
             }
 
-            if !e.stems {
+            if !e.stems && !is_film {
                 v.row("also", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
                     v.text_box("label", "Also as", px(LABEL_W), px(16.0), label_style)
                     for f in EXPORT_FORMATS {

@@ -67,14 +67,14 @@ export async function ogg(packets, frames, delay, tags, signal) {
 }
 
 // ISO base media files use big-endian sizes, including the box header itself.
-const word = (n) => bytes(n >> 8, n)
-const uint = (n) => bytes(n >>> 24, n >>> 16, n >>> 8, n)
-const zeros = (n) => new Uint8Array(n)
-function box(type, ...parts) {
+export const word = (n) => bytes(n >> 8, n)
+export const uint = (n) => bytes(n >>> 24, n >>> 16, n >>> 8, n)
+export const zeros = (n) => new Uint8Array(n)
+export function box(type, ...parts) {
   const size = 8 + parts.reduce((sum, p) => sum + p.length, 0)
   return join(uint(size), Uint8Array.from(type, (c) => c.charCodeAt(0)), ...parts)
 }
-const full = (type, ...parts) => box(type, uint(0), ...parts)
+export const full = (type, ...parts) => box(type, uint(0), ...parts)
 function descriptor(tag, ...parts) {
   const body = join(...parts)
   const size = [body.length & 127]
@@ -87,6 +87,10 @@ function sampleEntry(rate, bitrate, config) {
   const esds = full('esds', descriptor(3, word(1), bytes(0), decoder, descriptor(6, bytes(2))))
   return box('mp4a', zeros(6), word(1), zeros(8), word(2), word(16), zeros(4), word(rate), word(0), esds)
 }
+
+/** The box with title, artist, picture and the like for the header of an M4A or video file. */
+export const movieDetails = (tags) =>
+  box('udta', full('meta', full('hdlr', uint(0), utf8('mdirappl'), zeros(9)), box('ilst', ...movieTags(tags, box))))
 
 /** AAC-LC, one 1024-sample packet per sample. All time scales are the sample rate to avoid rounding edits. */
 export async function m4a(packets, frames, delay, rate, bitrate, config, tags, signal) {
@@ -132,8 +136,7 @@ export async function m4a(packets, frames, delay, rate, bitrate, config, tags, s
   const track = box('trak', tkhd, edits, box('mdia', mdhd, hdlr, minf))
   const mvhd = full('mvhd', zeros(8), uint(rate), uint(frames), uint(65536), word(256),
     zeros(10), matrix, zeros(24), uint(2))
-  const metadata = full('meta', full('hdlr', uint(0), utf8('mdirappl'), zeros(9)), box('ilst', ...movieTags(described(tags), box)))
-  return new Blob([ftyp, uint(size), utf8('mdat'), ...parts, box('moov', mvhd, track, box('udta', metadata))],
+  return new Blob([ftyp, uint(size), utf8('mdat'), ...parts, box('moov', mvhd, track, movieDetails(described(tags)))],
     { type: 'audio/mp4' })
 }
 

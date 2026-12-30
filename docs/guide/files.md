@@ -37,8 +37,8 @@ loop. Drag its title to move the window and its corner to resize it.
 - **Remove** takes the video out of the song. **Undo** brings it back.
 
 The song remembers the name and start of the video, but a saved song file does not hold the pictures. This browser keeps
-the video if there is enough room. Otherwise the window asks for the file by name when you open the song. The video is not
-part of an export.
+the video if there is enough room. Otherwise the window asks for the file by name when you open the song. To put the finished music
+under the picture, turn on **With the video** when you [export](export.md).
 
 ## Listen before placing a clip
 
