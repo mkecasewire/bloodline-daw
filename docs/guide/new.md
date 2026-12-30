@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Record the knobs of a VST3 plugin.** Turn on **Write** and turn a knob in the plugin's own window while the song plays. The
+  window then follows its lanes. Read more in [Automation](automation.md).
 - **Give clips colours of their own.** Select some clips, or right-click a cell of the launcher, and choose **Colour…**.
   Ableton sets bring theirs. [Colour of the clips…](app) Read more in [The arrangement](arrangement.md).
 - **Use everything from the keyboard, and with a screen reader.** The arrow keys now go from clip to clip. Hold Ctrl to move
@@ -28,8 +30,6 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   Read more in [Files and formats](files.md).
 - **Let notes play by chance.** Give a note a chance, a range for its velocity, or let several notes take turns. Open the
   notes of a clip first. [Show how often notes play under the notes](app) Read more in [Writing notes](notes.md).
-- **Record the knobs of a VST3 plugin.** Turn on **Write** and turn a knob in the plugin's own window while the song plays. The
-  window then follows its lanes. Read more in [Automation](automation.md).
 - **Make a part swing.** Give notes or the pieces of a loop a ready groove, or click another clip to take its feel.
   [Groove…](app) Read more in [Writing notes](notes.md).
 - **Line up recordings of the same moment.** Select two or more, for example a microphone and a pickup, and they move to where they fit
