@@ -56,6 +56,18 @@ pub fn Model.held_value(m: Model, of: session.Control) -> Option<f64> {
     .None
 }
 
+/// The courses of a control since it was touched, one for each round of a loop. They are not in the project yet.
+pub fn Model.written(m: Model, of: session.Control) -> Vec<Vec<session.Point>> {
+    let .Some(i) = m.moves.held.find_index({ h => h.of == of }) else { return [] }
+    let h: view Held = m.moves.held[i]
+    if !h.moved && m.song.lane(of).is_none() { return [] }
+    let out = h.runs.clone()
+    let now = h.thin.clone()
+    for x in h.raw { now.push(x) }
+    out.push(move now)
+    out
+}
+
 /// Where a control was when the hand took it. A drag counts from there. `.None` if it is not being written.
 pub fn Model.held_from(m: Model, of: session.Control) -> Option<f64> {
     for h in m.moves.held { if h.of == of { return .Some(h.from) } }

@@ -18,6 +18,55 @@ const STALL_S = 1
 // The companion refuses more than 32 messages in waiting for one plugin.
 const MOST_WAITING = 24
 
+// Plugins on a group are tried again after answers were there in time for this long, and twice as long after each new gap.
+const AGAIN_S = 0.5
+const MOST_AGAIN_S = 8
+
+/**
+ * The points of a plugin's lanes in `frames` from frame `at` on: `{ at, setting, value }`, with one on the first and the last
+ * frame. `moves` has rows of `{ setting, points }`, seconds and value by turns, and lines are straight between them.
+ */
+export function movesIn(moves, at, frames, rate) {
+  const made = []
+  for (const { setting, points } of moves) {
+    const count = points.length / 2
+    const frame = (i) => Math.round(points[i * 2] * rate)
+    // The first point after a frame.
+    const after = (place) => {
+      let [low, high] = [0, count]
+      while (low < high) {
+        const middle = (low + high) >> 1
+        if (frame(middle) <= place) low = middle + 1
+        else high = middle
+      }
+      return low
+    }
+    const value = (place) => {
+      const next = after(place)
+      if (!next) return points[1]
+      const old = points[next * 2 - 1]
+      if (next === count) return old
+      return old + ((points[next * 2 + 1] - old) * (place - frame(next - 1))) / (frame(next) - frame(next - 1))
+    }
+    const last = at + frames - 1
+    const put = (place, x) => {
+      if (made.at(-1)?.setting === setting && made.at(-1).at === place - at) made.pop()
+      made.push({ at: place - at, setting, value: Math.min(1, Math.max(0, x)) })
+    }
+    put(at, value(at))
+    for (let i = after(at); i < count && frame(i) <= last; i++) {
+      // Before a jump the line ends one frame earlier.
+      if (i + 1 < count && frame(i + 1) === frame(i)) {
+        if (frame(i) - 1 > at) put(frame(i) - 1, points[i * 2 + 1])
+        continue
+      }
+      put(frame(i), points[i * 2 + 1])
+    }
+    if (last > at) put(last, value(last))
+  }
+  return made
+}
+
 const silent = (data, frames) => !data || new Float32Array(data, HEAD, frames * 2).every((x) => Math.abs(x) <= SILENCE)
 
 /**
@@ -165,6 +214,83 @@ export class PlayedStream {
     this.notes = [...this.held].map((key) => ({ key, velocity: 0 }))
     this.turn(0, 0)
     if (this.notes.length || [...(this.wheels ?? [])].some(([setting, value]) => this.known.get(setting) !== value)) this.ask(1)
+    this.port.close()
+  }
+}
+
+/** The moves of a block as a companion takes them. */
+function packMoves(moves) {
+  const view = new DataView(new ArrayBuffer(moves.length * MOVE))
+  for (const [i, { at, setting, value }] of moves.entries()) {
+    view.setUint32(i * MOVE, at, true)
+    view.setUint32(i * MOVE + 4, setting, true)
+    view.setFloat64(i * MOVE + 8, value, true)
+  }
+  return view.buffer
+}
+
+/**
+ * The audio thread's side of plugins on a group, a return or the main track that is mixed live. What leaves the engine at the place of
+ * `device` goes to the companion and comes back exactly `lead` blocks later. Where nothing is there in time the engine plays on without
+ * the plugins, and `late(times)` hears of it. `moves` has the lanes of each plugin, as `movesIn` takes them.
+ */
+export class BusStream {
+  constructor({ device, port, rate, lead, bpm, beatsPerBar, moves, late }) {
+    Object.assign(this, { device, port, rate, lead, bpm, beatsPerBar, moves, late })
+    this.block = this.unanswered = this.misses = this.streak = 0
+    this.wanted = 1
+    this.heard = false
+    // The blocks that left and are not due yet, and their answers.
+    this.sent = new Set()
+    this.answers = new Map()
+    port.onmessage = ({ data: { serial, data } }) => {
+      this.unanswered--
+      if (this.sent.has(serial)) this.answers.set(serial, data)
+    }
+  }
+
+  /** Before a block is rendered: gives the engine what is due. */
+  before(engine, frames) {
+    const due = this.block - this.lead
+    const data = this.answers.get(due)
+    this.answers.delete(due)
+    if (!this.sent.delete(due)) return
+    if (!data || data.byteLength < HEAD + frames * 8) {
+      this.streak = 0
+      if (!this.heard) return
+      this.heard = false
+      this.wanted = Math.min(MOST_AGAIN_S, AGAIN_S * 2 ** this.misses++) * (this.rate / frames)
+      return this.late(this.misses)
+    }
+    if (++this.streak < this.wanted) return
+    this.heard = true
+    engine.giveOutside(this.device, new Float32Array(data, HEAD, frames), new Float32Array(data, HEAD + frames * 4, frames))
+  }
+
+  /** After it was rendered: sends what left. */
+  after(engine, frames) {
+    const serial = this.block++
+    if (this.unanswered >= MOST_WAITING) return
+    const seconds = engine.takeOutside(this.device, frames)
+    if (seconds < 0) return
+    const at = Math.round(seconds * this.rate)
+    const [first, ...others] = this.moves.map((moves) => packMoves(movesIn(moves, at, frames, this.rate)))
+    const data = new ArrayBuffer(HEAD + frames * 8 + first.byteLength)
+    const view = new DataView(data)
+    view.setUint32(12, frames, true)
+    view.setFloat64(16, at, true)
+    view.setFloat64(24, this.bpm, true)
+    view.setFloat64(32, this.beatsPerBar, true)
+    view.setUint32(40, first.byteLength / MOVE, true)
+    new Float32Array(data, HEAD, frames).set(engine.outLeft)
+    new Float32Array(data, HEAD + frames * 4, frames).set(engine.outRight)
+    new Uint8Array(data).set(new Uint8Array(first), HEAD + frames * 8)
+    this.unanswered++
+    this.sent.add(serial)
+    this.port.postMessage({ serial, data, moves: others }, [data, ...others])
+  }
+
+  end() {
     this.port.close()
   }
 }

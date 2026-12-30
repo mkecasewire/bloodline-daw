@@ -87,7 +87,10 @@ try {
     await delay(300)
   }
   const ready = async () => {
-    await until('the app', () => page.run(`!!document.querySelector('button[aria-label="Project menu"]')`))
+    // A question that is on its way while the page reloads gets no answer.
+    await until('the app', () => page.run(`!!document.querySelector('button[aria-label="Project menu"]')`).catch((error) => {
+      if (!/navigated or closed|context was destroyed/.test(error.message)) throw error
+    }))
     await delay(500)
   }
 

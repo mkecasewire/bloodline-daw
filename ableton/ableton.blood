@@ -52,9 +52,12 @@ pub struct Source { pub file: u64, pub map: Vec<f64>, pub semitones: f64 }
 
 /// The number among `sources` of a file played as it is, which is added with its file if it is new. `.None` when there
 /// is no room.
-pub fn Set.recording(mut s: Set, file: File) -> Option<u64> {
+pub fn Set.recording(mut s: Set, file: File) -> Option<u64> { s.stretched(file, [], 0.0) }
+
+/// The same for a file that is stretched, with the map and semitones of its source.
+pub fn Set.stretched(mut s: Set, file: File, map: [f64], semitones: f64) -> Option<u64> {
     let n = s.files.find_index({ f => f.path == file.path }) ?? s.files.len()
-    let plain = Source { file: n, map: [], semitones: 0.0 }
+    let plain = Source { file: n, map: map.to_vec(), semitones }
     if s.sources.find_index({ x => x == plain }) is .Some(i) { return .Some(i) }
     if s.sources.len() >= MAX_SOURCES { return .None }
     if n == s.files.len() { s.files.push(file.clone()) }
@@ -128,6 +131,10 @@ struct Reader {
     plugin_text: u64 = 0
     // The envelopes of the track being read, by the id of the setting that they control.
     curves: Map<str, u32> = Map.new<str, u32>()
+    // The automation that settings get from the macro of a rack, by setting.
+    driven: Map<u32, Vec<Point>> = Map.new<u32, Vec<Point>>()
+    // Settings of plugins that an automated macro moves.
+    foreign_moves: u64 = 0
 }
 
 // A group's own state together with that of the groups around it.
@@ -300,6 +307,7 @@ pub fn Reader.report(mut r: Reader) {
     if r.pitch_warp > 0 { r.change("${count(r.pitch_warp, "clip")} in Re-Pitch: a new tempo no longer changes the pitch.") }
     if r.rerouted > 0 { r.change("${count(r.rerouted, "track")} that Live plays through another track or output: now through the group or Main.") }
     if r.switched > 0 { r.leave("Automation that switches ${count(r.switched, "track")} on and off.") }
+    if r.foreign_moves > 0 { r.leave("Automation of macros, for ${count(r.foreign_moves, "setting")} of plugins or Max devices.") }
     if r.muted > 0 { r.leave("${count(r.muted, "audio clip")} that ${if r.muted == 1 { "is" } else { "are" }} switched off.") }
     if r.launched > 0 { r.change("${count(r.launched, "clip")} with a launch mode, legato or quantisation of ${if r.launched == 1 { "its" } else { "their" }} own: now as chosen at the top of the launcher.") }
     if r.late > 0 { r.change("${count(r.late, "clip")} of the Session View that Live starts elsewhere than at the loop: now from the start of the loop.") }

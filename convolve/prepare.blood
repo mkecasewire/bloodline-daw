@@ -1,0 +1,97 @@
+/// Prepare one response in bounded steps between audio blocks.
+namespace convolve
+
+/// An in-progress response. The source stays with the caller.
+pub struct Preparation {
+    priv rate: f32
+    priv settings: Settings
+    priv index: u32
+    priv frames: u64
+    priv channels: u64
+    priv delay: u64
+    priv keep: u64
+    priv fade: u64
+    priv generator: Generator = Generator {}
+    priv energy: f64 = 0.0
+    priv paths: Vec<Vec<f32>> = []
+    priv channel: u64 = 0
+    priv at: u64 = 0
+    priv builder: Builder = Builder {}
+    priv result: Option<Prepared> = .None
+    priv finished: bool = false
+}
+
+/// Start a preset, or use PRESET_COUNT for a recording of up to ten seconds.
+pub fn Preparation.new(rate: f32, index: u32, settings: Settings, frames: u64, channels: u32) -> Option<Preparation> {
+    if !valid_rate(rate) || index > PRESET_COUNT { return .None }
+    if !accepts(0, settings.pre_delay) || !accepts(1, settings.length) || !accepts(2, settings.fade)
+        || !accepts(3, settings.low_cut) || !accepts(4, settings.high_cut) { return .None }
+    let n = if index == PRESET_COUNT { frames } else { preset_frames(index, rate) }
+    let paths = if index == PRESET_COUNT { channels.to_u64() } else { 1u64 << index }
+    if n == 0 || n.to_f64() > 10.0 * rate.to_f64() || (paths != 1 && paths != 2 && paths != 4) { return .None }
+    let delay = std.f64.round(settings.pre_delay * rate.to_f64() / 1000.0).to_u64()
+    let keep = std.num.max(1, std.f64.round(settings.length * n.to_f64() / 100.0).to_u64())
+    let fade = std.f64.round(settings.fade * keep.to_f64() / 100.0).to_u64()
+    .Some(Preparation { rate, index, settings, frames: n, channels: paths, delay, keep, fade })
+}
+
+/// Pass the same source on every call, or [] for a preset. Returns 0 on failure, 1 while busy, 2 when ready.
+pub fn Preparation.step(mut p: Preparation, ir: [Vec<f32>]) -> u32 {
+    if p.finished { return if p.result.is_some() { 2 } else { 0 } }
+    if p.index == PRESET_COUNT {
+        if ir.len() != p.channels { return 0 }
+        for path in ir { if path.len() < p.frames { return 0 } }
+    }
+    if p.channel < p.channels {
+        if !p.shape(ir) { p.finished = true; return 0 }
+        return 1
+    }
+    // A single scale preserves stereo balance. A mono response is used twice.
+    if p.settings.match_level && p.energy > 0.0 && p.channel < 2 * p.channels {
+        let scale = std.f64.sqrt((if p.channels == 1 { 1.0 } else { 2.0 }) / p.energy)
+        let k = p.channel - p.channels
+        let end = std.num.min(p.at + 16384, p.delay + p.keep)
+        for i in p.at..end { p.paths[k][i] = (p.paths[k][i].to_f64() * scale).to_f32() }
+        p.at = end
+        if end == p.delay + p.keep { p.channel += 1; p.at = 0 }
+        return 1
+    }
+    if !build_step(mut p.builder, p.paths) { return 1 }
+    let response = slot(p.rate, p.settings)
+    let built = std.mem.replace(mut p.builder, Builder {})
+    response.core = .Some(move built.core)
+    response.ready = true
+    p.result = .Some(move response)
+    p.finished = true
+    2
+}
+
+/// Transfer a completed response once. Calling early leaves preparation in progress.
+pub fn Preparation.take(mut p: Preparation) -> Option<Prepared> {
+    std.mem.replace(mut p.result, .None)
+}
+
+priv fn Preparation.shape(mut p: Preparation, ir: [Vec<f32>]) -> bool {
+    let k = p.channel
+    if p.at == 0 && p.index != PRESET_COUNT { p.generator = generator(p.index, p.rate, k) }
+    if p.at == 0 { p.paths.push(Vec.with_capacity(p.delay + p.keep)) }
+    let end = std.num.min(p.delay + p.frames, p.at + 8192)
+    for at in p.at..end {
+        if at < p.delay { p.paths[k].push(0.0); continue }
+        let i = at - p.delay
+        let x = if p.index == PRESET_COUNT { ir[k][i] } else { generated(mut p.generator, i) }
+        if !(x.abs() <= LIMIT) { return false }
+        if i >= p.keep { continue }
+        if p.keep > 1 && p.keep - i <= p.fade {
+            x *= (p.keep - 1 - i).to_f32() / std.num.max(1, p.fade - 1).to_f32()
+        }
+        p.paths[k].push(x)
+        p.energy += x.to_f64() * x.to_f64()
+    }
+    p.at = end
+    if end == p.delay + p.frames {
+        p.at = 0
+        p.channel += 1
+    }
+    true
+}
