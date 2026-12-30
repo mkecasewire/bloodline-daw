@@ -11,7 +11,7 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   its own are ready. Windows of plugins also keep moving while the song plays, which needs the newest companion. Read more in
   [Plugins](plugins.md).
 - **Bloodline in German or Spanish.** In **Preferences**, **Appearance**, choose a language. For now it covers the bar at the top, the
-  preferences and parts of the menus, and nobody has checked the translations yet. [Preferences: Appearance](app)
+  preferences and parts of the menus, and nobody has checked the translations yet.
 - **Launch Bloodline Companion App.** On Windows, this button at the top starts the companion that runs your VST3 plugins. If you don't
   have it yet, click **Download…** on the page that opens and open the file once yourself. Read more in [Plugins](plugins.md).
 - **Bend automation lines.** Drag the round handle in the middle of a line for filter sweeps and fades that start slowly or end
