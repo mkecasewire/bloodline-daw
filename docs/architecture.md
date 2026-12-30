@@ -1990,7 +1990,8 @@ app](design/companion.md) and gives the engine the result as a sample.
 3. After a change it starts again 10 ms after the playhead and writes over the same sample. Then it does the part before
    the playhead, and 10 s more in case an earlier sound rings on.
 4. A change on one track goes on into the group, return and main track with plugins that it ends in. They are processed
-   together, step by step, each after those that go into it. In the first pass each level waits for the one before.
+   together, step by step, each after those that go into it. In the first pass each level waits for the one before, but the
+   tracks of one level do not wait for each other. Up to four plugins open at a time.
 5. While the user turns a knob, or moves a fader in front of a plugin, and the song plays, processing goes on without a
    new start, 30 ms ahead of the playhead, or up to 100 ms if sound arrives too late. So every step of the turn is
    heard. A second after the last step it runs ahead again. Half a second after the last turn of a knob the plugin's

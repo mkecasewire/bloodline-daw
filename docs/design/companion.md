@@ -28,6 +28,10 @@ The companion itself never loads a plugin. A plugin that crashes or hangs takes 
 is told. A file that crashes or takes over 30 s while scanning is remembered as failed, and is tried again only when
 the file changes or the user asks.
 
+Windows gives a window time to draw and to run its timers only once no other message is left. A plugin may report new values with
+every piece of audio, so these are collected and shown 30 times a second. A plugin is switched off and on again only for changes that
+need it, such as another delay, not each time that one of its values or names has changed.
+
 ## Starting it
 
 At every start the companion registers the address `bloodline-companion:` with Windows for this user, so **Launch Bloodline
