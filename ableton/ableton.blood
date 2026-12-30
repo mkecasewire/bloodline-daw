@@ -102,7 +102,6 @@ struct Reader {
     fixed: u64 = 0
     // Tracks that automation switches on and off.
     switched: u64 = 0
-    curved: u64 = 0
     muted: u64 = 0
     rerouted: u64 = 0
     // Clips that sound different, by the kind of stretching in Live.
@@ -272,7 +271,6 @@ pub fn Reader.report(mut r: Reader) {
     for (n, name) in [(r.beats_warp, "Beats"), (r.tones_warp, "Tones"), (r.texture_warp, "Texture")] { if n > 0 { warps.push("$name ($n)") } }
     if !warps.is_empty() { r.change("Stretched clips that sound different, because Live uses ${std.text.join(warps, ", ")}.") }
     if r.pitch_warp > 0 { r.change("${count(r.pitch_warp, "clip")} in Re-Pitch: a new tempo no longer changes the pitch.") }
-    if r.curved > 0 { r.change("${count(r.curved, "curve")} in the automation: now straight lines.") }
     if r.rerouted > 0 { r.change("${count(r.rerouted, "track")} that Live plays through another track or output: now through the group or Main.") }
     if r.switched > 0 { r.leave("Automation that switches ${count(r.switched, "track")} on and off.") }
     if r.muted > 0 { r.leave("${count(r.muted, "audio clip")} that ${if r.muted == 1 { "is" } else { "are" }} switched off.") }

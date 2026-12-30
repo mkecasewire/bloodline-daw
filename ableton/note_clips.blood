@@ -39,6 +39,12 @@ pub fn Reader.contents(mut r: Reader, mut track: Track, node: u32) {
         if r.doc.on(clip, "Disabled") { continue }
         let .Some(place) = r.place(clip) else { continue }
         let envelopes = r.envelopes(clip, place, targets)
+        let warped = r.doc.on(clip, "IsWarped")
+        for e in mut envelopes {
+            // Without warping, the content is counted in seconds. There and in Re-Pitch, the pitch also sets the speed.
+            let pitch = e.target == "clip transposition"
+            if (!warped && e.moves()) || (pitch && (!warped || r.doc.num(clip, "WarpMode") == .Some(3.0))) { e.target = "" }
+        }
         if !envelopes.is_empty() { track.clip_moves.push(ClipMoves { name: r.doc.text(clip, "Name"), place, envelopes }) }
     }
 }

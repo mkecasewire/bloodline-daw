@@ -25,7 +25,10 @@ project first, so that one folder is enough.
 | Other instruments of Live | The Synth, with a sound that fits the name of the track |
 | Common effects, such as EQ Eight, Compressor, Reverb and Delay | The closest effect, with its settings |
 | The sidechain of Compressor | The same, listening to the same track |
-| Automation of volume, pan, sends and those devices | The same, with straight lines instead of curves |
+| Automation of volume, pan, sends and those devices | The same; a curve becomes a few straight lines close to it |
+| Envelopes inside clips for volume, pan and sends | Part of the automation of the track |
+| Envelopes inside audio clips for gain, and for a pitch that stays the same | Part of the clip, or of the automation of the track |
+| The pan of Main | A Stereo tool after the effects of Main |
 | Scenes and clips of the Session View | Rows and cells of the [launcher](launcher.md) |
 
 Press **G** to see the launcher. If the arrangement of the set is empty, it opens by itself. As in Live, starting a
@@ -36,6 +39,7 @@ Clips with notes follow a new tempo.
 Colours are the nearest that Bloodline has. All clips are stretched in one way, which is
 closest to **Complex** in Live. Clips in **Beats**, **Tones** or **Texture** can sound
 different. After the import, clips with dashes under their name are still being stretched.
+Those that you can hear come first, then those on muted tracks.
 
 ## Plugins
 
@@ -54,5 +58,7 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - Follow actions, and the tempo and time signature of scenes. Launch modes and quantisation of single clips become
   what you choose at the top of the launcher.
 - Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
-- Envelopes inside clips, and changes of tempo during the song.
+- Other envelopes inside clips: a pitch that moves, MIDI controllers, devices, envelopes with a loop of their own, and a
+  moving gain on a track with effects.
+- Changes of tempo during the song, and sends from one return to another.
 - Notes and clips that are switched off.

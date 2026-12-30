@@ -124,6 +124,22 @@ test "what is being made is replaced only when nobody needs it" {
     assert s.drop_stretch(second.id) && !s.drop_stretch(second.id) && s.missing_stretches(0.0).len() == 1
 }
 
+test "clips that are heard come first, then those on silent tracks" {
+    let s = fixture()
+    // Pitch 1 on A at 8, 2 on A at 4, 3 on B at 0, 4 on C at 2.
+    for (track, from, pitch) in [(1u32, 8.0f64, 1.0f64), (1, 4.0, 2.0), (2, 0.0, 3.0), (3, 2.0, 4.0)] {
+        let id = put_clip(mut s, track, from, from + 1.0)
+        assert s.set_clip_pitch(id, pitch)
+    }
+    assert [x.pitch for x in s.missing_stretches(0.0)] == [3.0, 4.0, 2.0, 1.0]
+    s.set_track_mute(2, true)
+    assert [x.pitch for x in s.missing_stretches(0.0)] == [4.0, 2.0, 1.0, 3.0]
+    s.set_track_solo(1, true)
+    assert [x.pitch for x in s.missing_stretches(0.0)] == [2.0, 1.0, 3.0, 4.0]
+    // What is over comes after what is still to come, but before what is silent.
+    assert [x.pitch for x in s.missing_stretches(6.0)] == [1.0, 2.0, 3.0, 4.0]
+}
+
 test "a clip follows only where it can, and gets the room it needs" {
     let s = fixture()
     put_clip(mut s, 1, 2.0, 6.0)
