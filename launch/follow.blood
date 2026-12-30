@@ -1,0 +1,369 @@
+/// What comes next by itself: a cell starts another cell of its track, and a row another row. A row can bring a tempo.
+///
+/// While that tempo holds, no track follows the song, whose clips have their places at the song's own tempo. A track that
+/// goes back to the song takes the song's tempo back with it, and the song goes on at the beat that was reached.
+namespace launch
+
+/// What a cell or a row does when its time has come. Cells one below the other, or rows that are not empty, make a block.
+/// `Next` goes round in it, and `Other` picks any of it but the one that plays.
+@derive(Copy, Eq, Show)
+pub enum Step { Stay, Stop, Next, Previous, First, Last, Other }
+
+/// A step after some beats or rounds, counted from the start of the cell or row, and again after as many if it stays.
+@derive(Copy, Eq, Show)
+pub struct Then {
+    /// Beats, or whole rounds of the cell. Rounds of a row are those of its longest cell.
+    pub after: f64
+    pub rounds: bool = false
+    pub first: Step
+    pub second: Step = .Stay
+    /// How often the second is taken, from 0 to 1.
+    pub chance: f64 = 0.0
+}
+
+/// What a row does besides launching its cells. Tempo 0 leaves the tempo as it is.
+@derive(Copy, Eq, Show)
+pub struct Rule {
+    pub tempo: f64 = 0.0
+    pub then: Option<Then> = .None
+}
+
+// Counts from the start of `owner`, a cell or a row, unrounded.
+@derive(Copy)
+priv struct Timer {
+    owner: u32
+    then: Then
+    base: f64
+    step: f64
+    nth: u32 = 1
+    at: u64 = 0
+    // Drawn when the count begins, so that what comes next can be shown.
+    odds: u32 = 0
+    pick: u32 = 0
+}
+
+// A row on its way. Without one, Stop all or Back all is, which ends the row that plays.
+@derive(Copy)
+priv struct Coming {
+    row: Option<u32>
+    grid: Grid
+    seq: u64
+    target: u64
+}
+
+// A switch that a row makes on a track by itself.
+@derive(Copy)
+priv struct Forced { choice: Choice, anchor: f64 }
+
+// The tempo of a row, from the frame `at` and beat `beat` on. `looped` says that the song was before the end of its loop.
+@derive(Copy)
+priv struct Pace { bpm: f64, at: f64, beat: f64, looped: bool }
+
+priv const MOST_ROUNDS: f64 = 10000.0
+
+priv fn valid_then(t: Then, bpm: f64) -> bool {
+    t.chance >= 0.0 && t.chance <= 1.0 && if t.rounds {
+        t.after >= 1.0 && t.after <= MOST_ROUNDS && std.f64.floor(t.after) == t.after
+    } else { valid(.Beats(t.after), bpm) }
+}
+
+/// Says what follows each cell and row, by their places in the lists this was made with. False changes nothing: for lists
+/// of another length, invalid times and chances, and a tempo at which a cell would be too short.
+pub fn Launcher.set_rules(mut l: Launcher, cells: [Option<Then>], rows: [Rule]) -> bool {
+    if cells.len() != l.cells.len() || rows.len() != l.rules.len() { return false }
+    let tempos: Vec<f64> = [l.home.bpm]
+    for r in rows {
+        if r.tempo == 0.0 { continue }
+        if !(r.tempo >= 20.0 && r.tempo <= 400.0) { return false }
+        for c in l.cells { if !valid(c.duration, r.tempo) { return false } }
+        tempos.push(r.tempo)
+    }
+    for bpm in tempos {
+        for t in cells { if t is .Some(x) && !valid_then(x, bpm) { return false } }
+        for r in rows { if r.then is .Some(x) && !valid_then(x, bpm) { return false } }
+    }
+    l.thens = cells.to_vec()
+    l.rules = rows.to_vec()
+    true
+}
+
+/// Where the random numbers begin. They go on through stops and starts.
+pub fn Launcher.set_seed(mut l: Launcher, seed: u64) { l.seed = std.num.max(1, seed) }
+
+/// The tempo of the row that brought one, or 0 at the song's own.
+pub fn Launcher.tempo(l: Launcher) -> f64 { if l.pace is .Some(p) { p.bpm } else { 0.0 } }
+
+/// The tempo now.
+pub fn Launcher.bpm(l: Launcher) -> f64 { l.clock.bpm }
+
+/// The beat at a frame that is not before the next one. The song's own beat, until a row brings a tempo.
+pub fn Launcher.beat_at(l: Launcher, frame: u64) -> f64 {
+    if l.pace is .Some(p) { return p.beat + (frame.to_f64() - p.at) * p.bpm / (60.0 * l.rate.to_f64()) }
+    (l.song_at(frame).to_f64() - l.home.origin.to_f64()) * l.home.bpm / (60.0 * l.rate.to_f64())
+}
+
+/// What a track switches to by itself, and on which frame. `.None` if nothing is to come, or something else sooner.
+pub fn Launcher.follows(l: Launcher, track: u32) -> Option<(Source, u64)> {
+    let col = l.columns.lookup(track) ?? return .None
+    let found: Option<(Source, u64)> = .None
+    if l.tracks[col].timer is .Some(t) {
+        match l.goal(t, false) {
+            .Stay => ()
+            .Stop => found = .Some((.Stopped, t.at))
+            .To(row) => if l.slots[row * l.tracks.len() + col] is .Some(k) { found = .Some((.Cell(l.cells[k].id), t.at)) }
+        }
+    }
+    if l.lead is .Some(t) && !(found is .Some(x) && x.1 < t.at) {
+        match l.goal(t, true) {
+            .Stay => ()
+            .Stop => if l.plays_row(col, t.owner) { found = .Some((.Stopped, t.at)) }
+            .To(row) => if l.slots[row * l.tracks.len() + col] is .Some(k) {
+                let c = l.cells[k]
+                found = .Some((if c.duration is .Stop { .Stopped } else { .Cell(c.id) }, t.at))
+            }
+        }
+    }
+    if l.tracks[col].waiting is .Some(w) && found is .Some(x) && w.target <= x.1 { return .None }
+    found
+}
+
+// Marsaglia's xorshift: plain arithmetic on the audio thread.
+priv fn Launcher.draw(mut l: Launcher) -> u32 {
+    let x = l.seed
+    x ^= x << 13
+    x ^= x >> 7
+    x ^= x << 17
+    l.seed = x
+    (x >> 32).to_u32()
+}
+
+fn Launcher.timer(mut l: Launcher, owner: u32, then: Then, base: f64, round: f64) -> Timer {
+    let step = then.after * if then.rounds { round } else { 60.0 * l.rate.to_f64() / l.clock.bpm }
+    let t = Timer { owner, then, base, step, odds: l.draw(), pick: l.draw() }
+    t.at = t.when()
+    t
+}
+
+priv fn Timer.when(t: Timer) -> u64 { (t.base + t.nth.to_f64() * t.step + 0.5001).to_u64() }
+
+// It stays, so the count begins again with another draw.
+fn Launcher.again(mut l: Launcher, t: Timer) -> Timer {
+    let next = Timer { nth: t.nth + 1, odds: l.draw(), pick: l.draw(), ..t }
+    next.at = next.when()
+    next
+}
+
+@derive(Copy)
+priv enum Goal { Stay, Stop, To(u64) }
+
+// Whether a row of the grid belongs to a block: with a clip of this track, or for rows with anything at all.
+priv fn Launcher.fills(l: Launcher, row: u64, col: u64, whole: bool) -> bool {
+    let n = l.tracks.len()
+    if !whole { return l.slots[row * n + col] is .Some(k) && l.cells[k].id != 0 }
+    l.rules[row].tempo != 0.0 || l.slots[row * n..(row + 1) * n].any({ x => x.is_some() })
+}
+
+// Where a cell or row goes when its time has come, by row. It stays if the sound that comes next is not there.
+fn Launcher.goal(l: Launcher, t: Timer, whole: bool) -> Goal {
+    let row: u64 = 0
+    let col: u64 = 0
+    if whole { row = l.rows.lookup(t.owner) ?? return .Stay } else {
+        let c = l.cells[l.by_id.lookup(t.owner) ?? return .Stay]
+        row = l.rows.lookup(c.row) ?? return .Stay
+        col = l.columns.lookup(c.track) ?? return .Stay
+    }
+    let step = if t.odds.to_f64() / 4294967296.0 < t.then.chance { t.then.second } else { t.then.first }
+    if step is .Stay { return .Stay }
+    if step is .Stop { return .Stop }
+    let low = row
+    while low > 0 && l.fills(low - 1, col, whole) { low -= 1 }
+    let high = row
+    while high + 1 < l.rules.len() && l.fills(high + 1, col, whole) { high += 1 }
+    let to = match step {
+        .Next => if row == high { low } else { row + 1 }
+        .Previous => if row == low { high } else { row - 1 }
+        .First => low
+        .Last => high
+        _ => {
+            if low == high { return .Stay }
+            let x = low + t.pick.to_u64() % (high - low)
+            if x >= row { x + 1 } else { x }
+        }
+    }
+    let n = l.tracks.len()
+    for k in to * n..(to + 1) * n {
+        if (whole || k == to * n + col) && l.slots[k] is .Some(i) && l.cells[i].id != 0 && !l.cells[i].ready { return .Stay }
+    }
+    .To(to)
+}
+
+// Whether a track plays the cell of a row, or has just played it once.
+priv fn Launcher.plays_row(l: Launcher, col: u64, row: u32) -> bool {
+    let id = match l.tracks[col].current.source { .Cell(x) => x, _ => return false }
+    l.by_id.lookup(id) is .Some(k) && l.cells[k].row == row
+}
+
+// The row on its way is here. Its cells switch as launches of their own.
+fn Launcher.arrive(mut l: Launcher, c: Coming) {
+    l.lead = .None
+    if c.row is .Some(row) { l.lead_from(row, l.frame.to_f64()) }
+}
+
+// A row begins at `at`, unrounded: with its tempo, and the count to the next row.
+priv fn Launcher.lead_from(mut l: Launcher, id: u32, at: f64) {
+    let row = l.rows.lookup(id) ?? return
+    if l.rules[row].tempo != 0.0 { l.set_tempo(l.rules[row].tempo, at) }
+    let round = 0.0f64
+    for x in l.slots[row * l.tracks.len()..(row + 1) * l.tracks.len()] {
+        if x is .Some(k) { round = std.f64.max(round, period_of(l.cells[k].duration, l.rate.to_f64(), l.clock.bpm)) }
+    }
+    l.lead = .None
+    if l.rules[row].then is .Some(then) && !(then.rounds && round == 0.0) { l.lead = .Some(l.timer(id, then, at, round)) }
+}
+
+// The time of a row has come.
+fn Launcher.follow_row(mut l: Launcher, t: Timer) {
+    let at = t.base + t.nth.to_f64() * t.step
+    match l.goal(t, true) {
+        .Stay => l.lead = .Some(l.again(t))
+        .Stop => {
+            l.lead = .None
+            for col in 0..l.tracks.len() {
+                if l.plays_row(col, t.owner) { l.tracks[col].forced = .Some(Forced { choice: Choice { source: .Stopped }, anchor: at }) }
+            }
+        }
+        .To(row) => {
+            l.lead_from(l.order[row], at)
+            for col in 0..l.tracks.len() {
+                if l.slots[row * l.tracks.len() + col] is .Some(k) {
+                    l.tracks[col].forced = .Some(Forced { choice: choice(l.cells[k]), anchor: at })
+                }
+            }
+        }
+    }
+}
+
+// Changes the tempo at a frame, unrounded; 0 is the song's own. What lasts beats goes on from the beat it has reached.
+fn Launcher.set_tempo(mut l: Launcher, bpm: f64, at: f64) {
+    let old = l.clock.bpm
+    let per_beat = 60.0 * l.rate.to_f64()
+    if bpm == 0.0 || bpm == l.home.bpm {
+        let .Some(p) = l.pace else { return }
+        let beat = std.f64.max(0.0, whole_beat(p.beat + (at - p.at) * p.bpm / per_beat, per_beat / p.bpm))
+        l.pace = .None
+        l.clock = l.home
+        l.song = (l.home.origin.to_f64() + beat * per_beat / l.home.bpm + 0.5001).to_u64()
+        if p.looped && l.song >= l.home.loop_end && l.home.loop_end > 0 {
+            l.song = l.home.loop_start + (l.song - l.home.loop_start) % (l.home.loop_end - l.home.loop_start)
+        }
+    } else {
+        let looped = if l.pace is .Some(p) { p.looped } else { l.song < l.home.loop_end }
+        let now = if l.pace is .Some(p) { p.beat + (at - p.at) * p.bpm / per_beat }
+            else { (l.song.to_f64() + (at - l.frame.to_f64()) - l.home.origin.to_f64()) * l.home.bpm / per_beat }
+        l.pace = .Some(Pace { bpm, at, beat: std.f64.max(0.0, whole_beat(now, per_beat / old)), looped })
+        l.clock = Clock { bpm, beats_per_bar: l.home.beats_per_bar }
+        for t in mut l.tracks {
+            if t.current.source == .Song && !(t.waiting is .Some(w) && w.target == l.frame) {
+                t.forced = .Some(Forced { choice: Choice { source: .Stopped }, anchor: at })
+            }
+        }
+    }
+    l.wrapped = false
+    l.keep_beats(old, at)
+    l.aim()
+}
+
+// A switch falls on the frame closest to a beat, and means that beat.
+priv fn whole_beat(beat: f64, frames: f64) -> f64 {
+    let near = std.f64.round(beat)
+    if (beat - near).abs() * frames <= 1.0 { near } else { beat }
+}
+
+// After a change of tempo at `now`: cells and counts that last beats keep how far they are.
+fn Launcher.keep_beats(mut l: Launcher, old: f64, now: f64) {
+    if old == l.clock.bpm { return }
+    let by = old / l.clock.bpm
+    for t in mut l.tracks {
+        if t.current.duration is .Beats(n) {
+            let start = t.anchor + t.cycle.to_f64() * t.period
+            t.anchor = now - (now - start) * by
+            t.cycle = 0
+            t.period = n * 60.0 * l.rate.to_f64() / l.clock.bpm
+            t.end = cycle_end(t)
+        }
+        if t.timer is .Some(x) && l.by_id.lookup(x.owner) is .Some(k) && !(x.then.rounds && l.cells[k].duration is .Seconds(_)) {
+            t.timer = .Some(x.stretched(now, by))
+        }
+    }
+    // The rounds of a row are in beats as soon as one of its cells is, near enough.
+    if l.lead is .Some(x) { l.lead = .Some(x.stretched(now, by)) }
+}
+
+priv fn Timer.stretched(t: Timer, now: f64, by: f64) -> Timer {
+    let start = t.base + (t.nth - 1).to_f64() * t.step
+    let next = Timer { base: now - (now - start) * by, nth: 1, step: t.step * by, ..t }
+    next.at = next.when()
+    next
+}
+
+// Aims what waits for a beat or bar again.
+priv fn Launcher.aim(mut l: Launcher) {
+    let beat = l.target(.Beat)
+    let bar = l.target(.Bar)
+    let now = l.frame
+    for t in mut l.tracks {
+        if t.waiting is .Some(w) && w.target > now {
+            t.waiting = .Some(Waiting { target: match w.grid { .Now => now, .Beat => beat, .Bar => bar }, ..w })
+        }
+    }
+    if l.coming is .Some(c) && c.target > now {
+        l.coming = .Some(Coming { target: match c.grid { .Now => now, .Beat => beat, .Bar => bar }, ..c })
+    }
+}
+
+// The next beat or bar at the tempo of a row.
+fn Launcher.paced_target(l: Launcher, p: Pace, beats: f64) -> u64 {
+    let step = 60.0 * l.rate.to_f64() / p.bpm
+    let frame = l.frame.to_f64()
+    let place = (p.beat + (frame - p.at) / step) / beats
+    let at = p.at + (std.f64.floor(place) * beats - p.beat) * step
+    if at + 0.5001 < frame { at += beats * step }
+    std.num.max(l.frame, (at + 0.5001).to_u64())
+}
+
+// Takes over what `old` counts, for a changed grid. A cell or row with other settings counts anew from its start.
+fn Launcher.adopt_timers(mut l: Launcher, old: Launcher) {
+    for col in 0..l.tracks.len() {
+        let .Some(t) = l.tracks[col].timer else {
+            // It got something to do while it plays.
+            let source = l.tracks[col].current.source
+            if source is .Cell(id) { l.tracks[col].timer = l.late_timer(id, col) }
+            continue
+        }
+        let then: Option<Then> = if l.by_id.lookup(t.owner) is .Some(k) && l.columns.lookup(l.cells[k].track) == .Some(col) { l.thens[k] } else { .None }
+        if then == .Some(t.then) { continue }
+        l.tracks[col].timer = if then.is_some() { l.late_timer(t.owner, col) } else { .None }
+    }
+    if old.lead is .Some(t) {
+        let then: Option<Then> = if l.rows.lookup(t.owner) is .Some(row) { l.rules[row].then } else { .None }
+        l.lead = if then == .Some(t.then) { .Some(t) } else if then is .Some(x) && !x.rounds { .Some(l.past(l.timer(t.owner, x, t.base, 0.0))) } else { .None }
+    }
+    if old.coming is .Some(c) && !(c.row is .Some(id) && !l.rows.contains(id)) { l.coming = .Some(c) }
+}
+
+// The count of a cell that plays already.
+priv fn Launcher.late_timer(mut l: Launcher, id: u32, col: u64) -> Option<Timer> {
+    let k = l.by_id.lookup(id) ?? return .None
+    let then = l.thens[k] ?? return .None
+    let t = l.tracks[col].clone()
+    if t.end == std.u64.MAX { return .None }
+    .Some(l.past(l.timer(id, then, t.anchor, t.period)))
+}
+
+// Leaves out what would have come before now.
+priv fn Launcher.past(l: Launcher, t: Timer) -> Timer {
+    let next = t
+    if t.at < l.frame { next.nth = std.f64.ceil((l.frame.to_f64() - t.base) / t.step).to_u32() }
+    next.at = next.when()
+    next
+}

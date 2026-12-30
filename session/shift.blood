@@ -1,0 +1,63 @@
+/// Small moves of clips that keep their order, such as those of a groove.
+namespace session
+
+/// Closest two clips of a track start after a shift, in seconds of the song.
+priv const SHIFT_GAP_S: f64 = 0.004
+
+/// Where a clip goes and how loud it becomes.
+@derive(Copy)
+pub struct Shift { pub id: u32, pub start: f64, pub gain: f64 }
+
+/// Moves audio clips along their tracks and sets their gains, as one undo step. Unlike `move_clips` it keeps the order of the
+/// clips of a track: one that would pass its neighbour stops beside it. A clip that the next one now reaches ends there. Where
+/// two clips touched and no longer do, short fades keep the edges from clicking. Automation stays. False, changing nothing,
+/// for an unknown or a note clip, a number out of range and a frozen track.
+pub fn Session.shift_clips(mut s: Session, shifts: [Shift]) -> bool {
+    let tracks: Vec<u32> = []
+    for x in shifts {
+        let .Some(i) = clip_index(s.p, x.id) else { return false }
+        if is_notes(s, s.p.clips[i]) || !within(x.start, 0.0, MAX_BEATS) || !within(x.gain, 0.0, MAX_GAIN) { return false }
+        if !tracks.contains(s.p.clips[i].track) { tracks.push(s.p.clips[i].track) }
+    }
+    let before = s.p.clone()
+    let bpm = s.p.bpm.clone()
+    let to: Map<u32, Shift> = Map.new<u32, Shift>()
+    for x in shifts { to.insert(x.id, x) }
+    for track in tracks {
+        let rows = [i for i in 0..s.p.clips.len() if s.p.clips[i].track == track]
+        rows.sort_by { a, b => before.clips[a].start.cmp(before.clips[b].start) }
+        let starts = [before.clips[i].start for i in rows]
+        for k in 0..rows.len() {
+            let x = to.get(before.clips[rows[k]].id) catch { NotFound { .. } => continue }
+            let was = starts[k]
+            let gap = seconds_to_beats(beats_to_seconds(was, bpm) + SHIFT_GAP_S, bpm) - was
+            // It stays between where its neighbours are and where they were.
+            let low = if k == 0 { 0.0 } else { std.f64.min(was, before.clips[rows[k - 1]].start + gap) }
+            if k > 0 { low = std.f64.max(low, std.f64.min(was, starts[k - 1] + gap)) }
+            let high = if k + 1 == rows.len() { MAX_BEATS } else { std.f64.max(was, before.clips[rows[k + 1]].start - gap) }
+            starts[k] = std.f64.clamp(x.start, low, high)
+            s.p.clips[rows[k]].gain = x.gain
+        }
+        for k in 0..rows.len() { s.p.clips[rows[k]].start = starts[k] }
+        for k in 1..rows.len() {
+            let (a, b) = (rows[k - 1], rows[k])
+            let touched = touch(before, before.clips[a], before.clips[b])
+            let next = starts[k]
+            let end = s.p.clips[a].end(bpm)
+            if (end - next).abs() <= TOUCH || (!touched && end < next) { continue }
+            let speed = s.p.clips[a].speed(bpm)
+            if end > next {
+                let dur = s.p.clips[a].inside(next, bpm)
+                if dur < MIN_CLIP_S { s.p = before; return false }
+                s.p.clips[a].dur = dur
+            }
+            s.p.clips[a].cross_out = 0.0
+            s.p.clips[a].fade_out = std.f64.max(s.p.clips[a].fade_out, SLICE_FADE_OUT_S * speed)
+            fit_fades(mut s.p.clips[a])
+            s.p.clips[b].cross_in = 0.0
+            s.p.clips[b].fade_in = std.f64.max(s.p.clips[b].fade_in, SLICE_FADE_IN_S * speed)
+            fit_fades(mut s.p.clips[b])
+        }
+    }
+    finish(mut s, move before)
+}

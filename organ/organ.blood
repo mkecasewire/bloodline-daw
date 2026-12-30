@@ -45,6 +45,8 @@ priv struct Voice {
     stolen: bool = false
     age: u64 = 0
     key: u32 = 0
+    /// Where the key sounds, in semitones; 69 is 440 Hz.
+    place: f64 = 0.0
     velocity: f64 = 0.0
     /// Phase runs at half the key frequency, so even the 16-foot stop wraps continuously.
     phase: f64 = 0.0
@@ -119,11 +121,11 @@ priv fn band(cycles: f64) -> f64 { std.f64.clamp((0.46 - cycles) / 0.05, 0.0, 1.
 
 /// Starts a key, releasing any previous note on it. Velocity zero acts as note off.
 pub fn Instrument.note_on(mut i: Instrument, pitch: u32, velocity: f64) -> bool {
-    i.press(pitch, velocity, false)
+    i.press(pitch, pitch.to_f64(), velocity, false)
 }
 
-/// Starts a key with its origin, so written notes keep apart from the hand's wheels.
-pub fn Instrument.press(mut i: Instrument, pitch: u32, velocity: f64, live: bool) -> bool {
+/// Starts a key that sounds at `place`, in semitones with 440 Hz at 69. Its origin keeps written notes apart from the hand's wheels.
+pub fn Instrument.press(mut i: Instrument, pitch: u32, place: f64, velocity: f64, live: bool) -> bool {
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
     i.note_off(pitch)
     if velocity == 0.0 { return true }
@@ -144,8 +146,8 @@ pub fn Instrument.press(mut i: Instrument, pitch: u32, velocity: f64, live: bool
     }
     // If a second full chord arrives within the fade, keep the fades intact.
     if free == i.voices.len() { return true }
-    let step = 440.0 * std.f64.exp2((pitch.to_f64() - 69.0) / 12.0) / i.rate
-    let v = Voice { used: true, held: true, age: i.next, key: pitch, velocity, live }
+    let step = 440.0 * std.f64.exp2((place - 69.0) / 12.0) / i.rate
+    let v = Voice { used: true, held: true, age: i.next, key: pitch, place, velocity, live }
     v.tune(step * if live { i.live_ratio } else { i.written_ratio })
     i.next = i.next.wrapping_add(1)
     i.voices[free] = move v
@@ -172,7 +174,7 @@ pub fn Instrument.tune_written(mut i: Instrument, semitones: f64) {
 
 priv fn Instrument.retune(mut i: Instrument, live: bool, ratio: f64) {
     for v in mut i.voices {
-        if v.used && v.live == live { v.tune(440.0 * std.f64.exp2((v.key.to_f64() - 69.0) / 12.0) / i.rate * ratio) }
+        if v.used && v.live == live { v.tune(440.0 * std.f64.exp2((v.place - 69.0) / 12.0) / i.rate * ratio) }
     }
 }
 
@@ -190,7 +192,7 @@ pub fn Instrument.hold_as(mut i: Instrument, pitch: u32, live: bool) {
     for v in mut i.voices {
         if v.used && v.held && v.live != live && v.key == pitch {
             v.live = live
-            let step = 440.0 * std.f64.exp2((pitch.to_f64() - 69.0) / 12.0) / i.rate
+            let step = 440.0 * std.f64.exp2((v.place - 69.0) / 12.0) / i.rate
             v.tune(step * if live { i.live_ratio } else { i.written_ratio })
         }
     }

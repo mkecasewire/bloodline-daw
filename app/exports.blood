@@ -15,7 +15,9 @@ pub fn app_plan(handle: u64, material: f64, mut out: [f64]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
-    s.model.plan(material, mut out[0..len]).to_u32()
+    let need = s.model.plan(material, mut out[0..len])
+    if need <= len { s.model.tell_full(out[0..need]) }
+    need.to_u32()
 }
 
 /// Takes the oldest request to the host; 0 when there is none.
@@ -210,6 +212,14 @@ pub fn app_live_found(handle: u64, found: [u8]) -> bool {
     s.model.live_found(found)
 }
 
+/// Tells how many files of a folder were looked through for the Live set. False if the host shall stop.
+@export("app_live_looking")
+pub fn app_live_looking(handle: u64, files: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.live_looking(files)
+}
+
 /// Says where files lie that only share the name of a missing one; see `Model.live_unsure`.
 @export("app_live_unsure")
 pub fn app_live_unsure(handle: u64, json: [u8]) -> bool {
@@ -224,6 +234,19 @@ pub fn app_live_build(handle: u64, ids: [u32]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.build_live(ids)
+}
+
+/// Writes what became of the last Live set as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_live_report")
+pub fn app_live_report(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.live_report()
+    let need = json.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = json.byte(i) }
+    }
+    need.to_u32()
 }
 
 /// Reports the state of the recording input: 0 closed, 1 open, 2 refused; `channels` is how many inputs an open one has.

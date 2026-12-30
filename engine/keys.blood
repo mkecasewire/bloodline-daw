@@ -12,6 +12,8 @@ struct Key {
     previous: Option<u64> = .None
     /// Brings the key in time with the sound it controls.
     delay: u64 = 0
+    /// How many frames later than the owner of the effect the track is heard, or sooner below 0, and the key with it.
+    shift: i64 = 0
     line: Line = Line {}
     /// What the effect follows in this run.
     now: Bus = Bus {}
@@ -19,17 +21,21 @@ struct Key {
 
 /// Collects the keys of a new mix. A strip that is one is never switched off by a mute.
 priv fn prepare_keys(mut m: Mix) {
+    let paths = Vec.filled(m.plan.tracks.len() + 1, 0i64)
+    // Groups stand above their members.
+    for i in 0..m.plan.tracks.len() { paths[i] = m.plan.tracks[i].delay + if m.plan.tracks[i].out < i { paths[m.plan.tracks[i].out] } else { 0 } }
     for d in m.plan.devices {
         let from = d.key
         if from == NO_UNIT { m.key_of.push(NO_UNIT); continue }
         m.key_of.push(m.keys.len())
-        m.keys.push(Key { device: d.id, track: m.plan.tracks[from].id, from, after: d.key_after })
+        m.keys.push(Key { device: d.id, track: m.plan.tracks[from].id, from, after: d.key_after, shift: paths[from] - paths[d.owner] })
         m.strips[from].is_key = true
     }
 }
 
-/// When it comes, given when each strip begins and ends its effects.
-fn Key.comes(k: Key, begins: [u64], done: [u64]) -> u64 { if k.after { done[k.from] } else { begins[k.from] } }
+/// When it comes, given when each strip begins and ends its effects, counted as the owner of the effect hears it: sooner for a
+/// track that is to be heard later. Below 0 if by more than there is.
+fn Key.comes(k: Key, begins: [u64], done: [u64]) -> i64 { (if k.after { done[k.from] } else { begins[k.from] }).to_i64() - k.shift }
 
 /// Takes the keys that come from a strip, before or after its effects.
 priv fn feed_keys(mut keys: [Key], from: u64, after: bool, left: [f32], right: [f32]) {

@@ -50,6 +50,8 @@ Right-click a clip or inside your selection. The menu changes with the selection
   touch on one track, have matching gain and have no fades where they meet.
 - **Rename** changes the selected clip's name. **Select all clips** selects the
   whole arrangement. **Loop selection** [repeats a passage](time.md) during playback.
+- **Colour…** gives all selected clips a colour of their own, for example for the choruses. It
+  stays with copies and pieces, and on another track. **Like the track** takes it away again.
 - **Edit notes** opens a [note clip](notes.md). **Export MIDI** saves the notes
   from the selected note clips.
 
@@ -73,6 +75,9 @@ Right-click one audio clip and choose **Cut at hits…**. The lines over the wav
   loop sounding as it was.
 
 Press **Cut** for one clip per slice. Mute, move or repeat them like any other clip. One **Undo** brings the loop back.
+
+To make the loop swing, select its clips and choose **Groove…**: see
+**Swing, or the feel of another clip** in [Writing notes](notes.md).
 
 ## Blend two clips
 
