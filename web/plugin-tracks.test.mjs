@@ -630,6 +630,34 @@ test('an instrument gets the wheels of its track and its cells, and those the so
   assert.match(log.reports.at(-1), /without its bends and modulation/)
 })
 
+test('a plugin that is no longer in the project is closed, also when another song uses the number of its device', async () => {
+  const rows = [{ device: 5 }, { device: 6 }]
+  const { tracks, log } = rig({ rows })
+  const open = new Map()
+  let last = 0
+  const companion = { ...fakeCompanion(), process: async (n, block) => ({ ...block, count: 0 }), setState: async () => {} }
+  companion.open = async (id) => (open.set(++last, id), { plugin: last, latency: 0, window: true })
+  companion.close = async (n) => void open.delete(n)
+  companion.state = async (n) => {
+    if (open.get(n) === 'B') throw Error('The plugin did not give its settings')
+    return Uint8Array.of(1)
+  }
+  tracks.use(companion, [...list, { id: 'C' }])
+  tracks.sync()
+  await tracks.settled()
+  assert.deepEqual([...open.values()], ['A', 'A'])
+  // Another song.
+  rows.splice(0, 2, { device: 5, plugin: 'C' })
+  tracks.sync()
+  await tracks.settled()
+  assert.deepEqual([...open.values()], ['C'])
+  // One that opens but does not answer is not left running.
+  rows.push({ device: 6, plugin: 'B' })
+  tracks.sync()
+  await tracks.settled()
+  assert.deepEqual([[...open.values()], log.status.get(6)], [['C'], STATUS.refused])
+})
+
 test('a prepared cell is stored, for its copies too, and plays without the companion', async () => {
   const kept = memory()
   const first = rig({ rows: [{ device: 5, end: 0 }], cells: [{ cell: 20 }], kept })

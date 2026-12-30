@@ -532,13 +532,15 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
         return report(`${stage.name} is an instrument, which needs a newer Bloodline Companion.`)
       }
       setStatus(stage, STATUS.working)
+      let opened
       try {
-        const opened = await companion.open(stage.plugin, audio.sampleRate())
+        opened = await companion.open(stage.plugin, audio.sampleRate())
         stage.untouched = await companion.state(opened.plugin)
         stage.wheeled = new Set()
         Object.assign(stage, { number: opened.plugin, latency: opened.latency, window: opened.window, stale: !!app.state(stage.device) })
         if (stage.closed) return void companion.close(stage.number).catch(() => {})
       } catch (error) {
+        if (opened) companion?.close(opened.plugin).catch(() => {})
         if (!companion || stage.crashed) throw error
         stage.refused = true
         setStatus(stage, STATUS.refused)
@@ -912,8 +914,9 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     const rows = app.list()
     const wanted = new Map()
     for (const row of rows) wanted.set(row.track, [...(wanted.get(row.track) ?? []), row])
-    const devices = new Set(rows.map((row) => row.device))
-    for (const stage of [...stages.values()]) if (!devices.has(stage.device)) closeStage(stage)
+    // Another song may use the same number for another plugin.
+    const plugins = new Map(rows.map((row) => [row.device, row.plugin]))
+    for (const stage of [...stages.values()]) if (plugins.get(stage.device) !== stage.plugin) closeStage(stage)
     for (const [id, track] of tracks) {
       if (wanted.has(id)) continue
       track.gone = true
