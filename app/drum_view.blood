@@ -35,6 +35,8 @@ priv const PAGE_MIXER: u32 = 2
 priv const PADS_TOP: f64 = 5.0
 priv const PAD_GAP: f64 = 3.0
 priv const PADS_FOOT_H: f64 = 21.0
+// In a window without room for everything, the pads take no more than the usual column.
+priv const PAD_NARROW_W: f64 = 49.0
 priv const PAD_LOW_W: f64 = 70.0
 priv const PAD_HIGH_W: f64 = 112.0
 priv const PITCH_W: f64 = 86.0
@@ -78,7 +80,7 @@ pub fn Model.strip_w(m: Model) -> f64 {
     if drums { 16.0 + 4.0 * pad_step(m) - PAD_GAP } else { FILES_W }
 }
 
-priv fn pad_step(m: Model) -> f64 { std.f64.clamp(std.f64.floor(m.w * 0.07), PAD_LOW_W, PAD_HIGH_W) }
+priv fn pad_step(m: Model) -> f64 { if m.w < WIDE_W { PAD_NARROW_W } else { std.f64.clamp(std.f64.floor(m.w * 0.07), PAD_LOW_W, PAD_HIGH_W) } }
 
 priv fn pad_height(m: Model) -> f64 {
     std.f64.floor((m.editor_h() - 1.0 - TABS_H - PADS_TOP - 3.0 * PAD_GAP - PADS_FOOT_H - 11.0) / 4.0)
@@ -126,6 +128,7 @@ priv fn layers_used(x: session.Device, pad: u32) -> u32 { x.params[(pad * catalo
 // What a file is let go on, `y` pixels below the tabs: a pad, and a layer if that is under the pointer.
 priv fn drum_spot(m: Model, x: f64, y: f64) -> Option<(u32, Option<u32>)> {
     let .Some((d, dev)) = m.open_drums() else { return .None }
+    if !x.is_finite() || !y.is_finite() { return .None }
     let (step, high) = (pad_step(m), pad_height(m) + PAD_GAP)
     if x < m.strip_w() {
         if x < 8.0 || y < PADS_TOP || x >= 8.0 + 4.0 * step || y >= PADS_TOP + 4.0 * high { return .None }
@@ -144,6 +147,9 @@ priv fn drum_spot(m: Model, x: f64, y: f64) -> Option<(u32, Option<u32>)> {
     if page == 0 && below >= -SECTION_TITLE_H && x >= picture && x < picture + section_w(picture_w(m)) { return .Some((d.pad, .Some(d.layer))) }
     .None
 }
+
+/// Whether a point of the window is on a pad, which a finger plays at once.
+pub fn Model.on_pad(m: Model, x: f64, y: f64) -> bool { x < m.strip_w() && drum_spot(m, x, y - m.dock_top() - 1.0 - TABS_H).is_some() }
 
 // Chooses the pad and layer under a point. False if there are none.
 fn Model.aim_drums(mut m: Model, x: f64, y: f64) -> bool {
@@ -276,8 +282,11 @@ priv fn drum_strip(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devic
                         v.describe(if page == to { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, match to { 0 => "The chosen pad", PAGE_LAYERS => "Layers and choke group of the chosen pad", _ => "Level and pan of all pads" })
                     }
                 }
-                button(mut v, "own", "Own track", .Plain, 62.0, 21.0, false, Msg.SplitDrums { track: d.track, only: .Some(d.pad) })
-                v.describe(0, "Give this drum its own track")
+                // It is in the menu too.
+                if m.w >= WIDE_W {
+                    button(mut v, "own", "Own track", .Plain, 62.0, 21.0, false, Msg.SplitDrums { track: d.track, only: .Some(d.pad) })
+                    v.describe(0, "Give this drum its own track")
+                }
                 button(mut v, "edit", "Edit…", .Plain, 44.0, 21.0, false, Msg.Open { menu: .Drum { menu: pad_menu_at(m, d.pad) } })
                 v.describe(0, "Rename, copy, swap or clear this pad")
             }
@@ -319,7 +328,7 @@ priv fn draw_pad(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, pad:
             if group > 0 { block(mut v, w - 22.0, 4.0, 18.0, 14.0, track_colour(group - 1)) }
             if group > 0 { write(mut v, "$group", w - 22.0, 4.0, 18.0, 14.0, TEXT, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center)) }
             write(mut v, "$key", 6.0, 4.0, 24.0, 14.0, ink, ui.Font.sized(11.0, 0))
-            write(mut v, name, 5.0, std.f64.max(17.0, std.f64.round(h / 2.0) - 6.0), w - 10.0, 14.0, ink, name_font(name, w - 10.0, ui.FACE_SEMIBOLD))
+            write(mut v, name, 3.0, std.f64.max(17.0, std.f64.round(h / 2.0) - 6.0), w - 6.0, 14.0, ink, name_font(name, w - 6.0, ui.FACE_SEMIBOLD))
         }
         if m.edit is .Some(e) && e.what is .Pad { pad: k, .. } && k == pad {
             v.row("name", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => edit_field(mut v, e, "Name of pad ${pad + 1}", w - 4.0, 20.0) }

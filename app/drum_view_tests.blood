@@ -40,6 +40,8 @@ test "a click on a pad plays and chooses it, louder towards the top, and changes
         loud.push(notes[0] - 42.0 * 128.0)
     }
     assert loud[0] > 110.0 && loud[1] < 40.0 && loud[1] >= 1.0
+    // A finger plays at once, instead of waiting for a scroll.
+    assert r.m.zone(x + 5.0, y + 5.0) == ZONE_PRESS && r.m.zone(r.m.strip_w() + 50.0, y + 5.0) == ZONE_HOLD
     r.tab_to("Pad 9")
     r.key(0, 13.0)
     assert r.m.dock is .Some(d) && d.pad == 8 && struck(mut r) == [44.0 * 128.0 + 102.0, -1.0]
@@ -85,7 +87,7 @@ test "each knob of the chosen pad turns by pointer and key, one undo step each" 
 }
 
 test "every setting of every pad can be reached and stays in the window" {
-    for (w, h) in [(1600.0f64, 900.0f64), (1280.0, 720.0), (1024.0, 640.0), (960.0, 600.0)] {
+    for (w, h) in [(1600.0f64, 900.0f64), (1280.0, 720.0), (1024.0, 640.0), (960.0, 600.0), (768.0, 1024.0)] {
         let r = pads_rig(w, h)
         for pad in [0u32, 15] {
             r.press_button("Pad ${pad + 1}")
@@ -144,7 +146,7 @@ test "the handles of the picture move the start and the length under the pointer
 }
 
 test "level and pan of all pads are in one view, each with a name of its own" {
-    for (w, h) in [(1600.0f64, 900.0f64), (960.0, 600.0)] {
+    for (w, h) in [(1600.0f64, 900.0f64), (960.0, 600.0), (768.0, 1024.0)] {
         let r = pads_rig(w, h)
         r.press_button("All pads")
         let before = r.m.song.save()

@@ -165,7 +165,7 @@ priv fn apply_sound(mut m: Model, d: Dock, kind: u32, index: u32) {
 priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
     let .Some(d) = m.dock else { return }
     let left = m.strip_w() + 12.0
-    let y = m.h - STATUS_H - m.dock_h() + TABS_H + TITLE_H
+    let y = m.h - m.status_h() - m.dock_h() + TABS_H + TITLE_H
     let kind = if m.song.device(d.device) is .Some(x) { x.kind } else { 0 }
     if voice_grid(m, kind) { left = 8.0 }
     match menu {
@@ -298,7 +298,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
         button(mut v, "on", if x.on { "On" } else { "Off" }, if x.on { .On } else { .Plain }, 44.0, 23.0, false, Msg.Device { msg: .Switch { id: x.id } })
         let (_, prev) = m.sound_at(x, (here + count - 1) % count)
         button(mut v, "prev", "Previous", .Plain, 70.0, 23.0, false, move prev)
-        button(mut v, "sound", name, .Field, if m.w < 1010.0 { 100.0 } else { 154.0 }, 23.0, false, Msg.Open { menu: .Instrument { menu: .Sounds { first: here / 10 * 10 } } })
+        button(mut v, "sound", name, .Field, if m.w < WIDE_W { 92.0 } else if m.w < 1010.0 { 100.0 } else { 154.0 }, 23.0, false, Msg.Open { menu: .Instrument { menu: .Sounds { first: here / 10 * 10 } } })
         let (_, next) = m.sound_at(x, (here + 1) % count)
         button(mut v, "next", "Next", .Plain, 48.0, 23.0, false, move next)
         original_button(mut v, x)
@@ -511,15 +511,15 @@ priv fn sample_touch(mut m: Model, t: Touch) -> bool {
     let .Some(drag) = m.drag else { return false }
     let dropped = if drag.moved && clip_to_sampler(m, drag, t) { drag.grab.clip() } else { Option<u32>.None }
     if !d.instrument || t.x < 0.0 { return false }
-    let y = t.y - (m.h - STATUS_H - m.dock_h() + 1.0 + TABS_H)
-    if t.y >= m.h - STATUS_H || (y < 0.0 && dropped.is_none()) { return false }
+    let y = t.y - (m.h - m.status_h() - m.dock_h() + 1.0 + TABS_H)
+    if t.y >= m.h - m.status_h() || (y < 0.0 && dropped.is_none()) { return false }
     let grab = drag.grab
     if !(grab is .File { .. } | .Builtin { .. }) && dropped.is_none() { return false }
     let kind = if m.song.device(d.device) is .Some(dev) { dev.kind } else { return false }
     if kind != catalog.SAMPLER && kind != catalog.DRUMS && kind != catalog.GRANULAR { return false }
     m.cancel_drag()
     let left = t.x >= 8.0 && t.x < FILES_W - 8.0
-    let file = left && t.y >= m.h - STATUS_H - 58.0
+    let file = left && t.y >= m.h - m.status_h() - 58.0
     if kind == catalog.DRUMS {
         if !m.aim_drums(t.x, y) { return true }
     } else {
@@ -545,7 +545,7 @@ priv fn sample_menu(mut v: ui.View<Msg>, m: Model, page: u64) {
     let w = 260.0
     let h = rows.to_f64() * ITEM_H
     // An instrument has its files at the left edge, the room effect a button above its settings.
-    let (left, top): (f64, f64) = if d.instrument { (8.0, m.h - STATUS_H - 34.0 - h) } else { (m.w - 150.0 - w, std.f64.max(8.0, m.dock_top() + TABS_H - h)) }
+    let (left, top): (f64, f64) = if d.instrument { (8.0, m.h - m.status_h() - 34.0 - h) } else { (m.w - 150.0 - w, std.f64.max(8.0, m.dock_top() + TABS_H - h)) }
     panel(mut v, m, left, top, w, h) { mut v =>
         if first > 0 { item(mut v, "prev", "Previous files", w, false, Msg.Open { menu: .Instrument { menu: .Samples { page: page - 1 } } }) }
         for i in first..end {
