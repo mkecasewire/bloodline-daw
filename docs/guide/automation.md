@@ -60,6 +60,15 @@ for its effects. To open the lanes of another track, right-click its name and ch
 **Hide** closes a lane, and its automation still plays. **Delete** beside a lane removes its automation.
 The **Automation** button hides all lanes and shows them again.
 
+## Move clips with their automation
+
+What the lanes of a track do below a clip goes along when you move, copy, paste, repeat or delete the clip.
+The rest of the lane stays as it was. To leave automation in place, click the button with a clip and a
+curve, beside **Automation**, so that it is no longer blue. This browser remembers your choice.
+
+On another track, volume, pan and sends go along. So do the settings of an effect or instrument if that track has one
+of the same kind. What finds no match stays behind, and the status bar says so.
+
 ## Why won't this slider move?
 
 A blue control follows its lane. Change the lane, or right-click the control and choose
@@ -67,7 +76,6 @@ A blue control follows its lane. Change the lane, or right-click the control and
 
 ## Good to know
 
-- Moving a clip does not move the automation below it.
 - Deleting an effect removes its lanes too. **Undo** brings both back.
 - Plugins on your computer have no lanes yet.
 - A switch, such as the ping-pong of a delay, changes halfway between two points.

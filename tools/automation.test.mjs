@@ -5,7 +5,7 @@ import test from 'node:test'
 
 const RATE = 48000, BLOCK = 128, CTRL = 1, Z = 122
 // Where the buttons above the tracks and the first track's volume are.
-const AUTOMATION = [1310, 82], WRITE = [1408, 82], SLIDER = [1319, 152]
+const AUTOMATION = [1280, 82], WRITE = [1408, 82], SLIDER = [1319, 152]
 
 async function open(name) {
   const { instance } = await WebAssembly.instantiate(await readFile(new URL(`../dist/${name}.wasm`, import.meta.url)), {})

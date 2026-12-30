@@ -192,7 +192,12 @@ A seek, a wrap or a stop clears its captured audio. Other devices keep their nor
   moved point removes those it passes, so a drag uses `restart` as clips do. `draw_points` thins a stroke drawn by hand to a
   share of the range. `clear_lane_range` and `move_lane_range` work on a range of time and leave the curve outside it alone.
 - A copied track or effect brings its lanes, which name the new ids. Lanes go with their device or send. `ripple` moves
-  automation with the bars; moving clips does not.
+  automation with the bars.
+- `session/carry.blood` takes automation along when clips are moved, copied, pasted, repeated or deleted. It takes the curve
+  under them from the project before the edit, lays it over the lanes at the new place, and adds points at the edges only
+  where they change something. On another track a lane goes to the control with the same role: volume, pan, the send to the
+  same return, or the device of the same kind and number. `take_left_behind` says once that some found none.
+  `set_carries(false)` leaves lanes in place. That is a setting of the person, which loading, resetting and undo keep.
 - `hold(control, value)` makes the plan leave out a lane and send this value instead, until `let_go`. Only the first call and
   `let_go` need a whole plan. Neither is saved or undone. `write_moves` writes what a hand did over a lane, after
   `thin_moves` has left out what nobody would hear. Writes of one `pass` in a row share one undo step.
@@ -408,6 +413,7 @@ app_plugin_state(h, device: u32, mut out: [u8]) -> u32      its settings in base
 app_plugin_keep(h, device: u32, state: [u8]) -> bool        new settings, one undo step; false during a drag
 app_plugin_sound(h, device: u32, sample: u32, seconds: f64) -> bool     the engine sample with its result; 0 seconds takes it back
 app_plugin_status(h, device: u32, status: u32) -> bool      0 no companion, 1 processing, 2 ready, 3 not on this computer, 4 stopped by itself, 5 cannot be used, 6 no companion but a stored result
+app_carry(h, set: u32) -> bool                   whether automation goes along with clips; 1 and 0 set it, others only ask
 app_live_track(h) -> u32                         the track that notes played by hand go to, 0 for none
 app_live_keys(h, octave: i32, velocity: f64) -> bool     the octave (-1 to 9) and loudness (0 to 1) of the computer keys
 app_live_note(h, pitch: u32, on: bool) -> bool   a key went down or up on any keyboard, for the picture

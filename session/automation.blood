@@ -236,11 +236,14 @@ priv fn thin_by(xs: [Point], slack: (Point) -> f64) -> Vec<Point> {
 // Moves made while the song plays
 
 /// The value that counts for a control without a lane. `.None` for an unknown one.
-pub fn Session.control_value(s: Session, id: Control) -> Option<f64> {
-    if limits_of(s.p, id).is_none() { return .None }
-    if id.track == 0 && id.target == 0 { return .Some(s.p.master_gain) }
-    if s.device(id.target) is .Some(d) { return .Some(d.params[id.param.to_u64()]) }
-    let t: view Track = s.p.tracks[track_index(s.p, id.track) ?? return .None]
+pub fn Session.control_value(s: Session, id: Control) -> Option<f64> { stored_value(s.p, id) }
+
+priv fn stored_value(p: Project, id: Control) -> Option<f64> {
+    if limits_of(p, id).is_none() { return .None }
+    if id.track == 0 && id.target == 0 { return .Some(p.master_gain) }
+    for d in p.main_effects { if d.id == id.target { return .Some(d.params[id.param.to_u64()]) } }
+    let t: view Track = p.tracks[track_index(p, id.track) ?? return .None]
+    for d in track_devices(t) { if d.id == id.target { return .Some(d.params[id.param.to_u64()]) } }
     if id.target == 0 { return .Some(if id.param == PAN { t.pan } else { t.gain }) }
     .Some(t.sends[t.sends.find_index({ x => x.id == id.target }) ?? return .None].gain)
 }
