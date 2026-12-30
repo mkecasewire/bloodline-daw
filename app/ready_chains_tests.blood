@@ -35,8 +35,8 @@ test "a ready chain goes on an empty track in one undo step and is marked in the
 // Whether a saved song opens as the same song.
 priv fn opens_same(json: str) -> bool {
     let s = session.Session.new()
-    let ok = try { s.load(std.bytes.of_str(json))?; true } catch { _ => false }
-    ok && s.save() == json
+    s.load(std.bytes.of_str(json)) catch { _ => assert false }
+    s.save() == json
 }
 
 priv fn no_chain() -> catalog.Chain { catalog.Chain { name: "", group: "", about: "", effects: [] } }
