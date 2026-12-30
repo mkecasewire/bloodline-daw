@@ -92,3 +92,58 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 7
+
+  browser:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '20'
+          package-manager-cache: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bloodline
+          path: dist
+      - name: Check out the base for pictures
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - name: Build the base in the same environment
+        if: github.event_name == 'pull_request'
+        working-directory: base
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 lld-18
+          archive=blood-0.0.24-linux-x86_64.tar.gz
+          url=https://github.com/anomalyco/blood/releases/download/v0.0.24
+          curl -fsSL --retry 3 "$url/$archive" -o "$RUNNER_TEMP/$archive"
+          curl -fsSL --retry 3 "$url/SHA256SUMS.txt" -o "$RUNNER_TEMP/SHA256SUMS.txt"
+          (cd "$RUNNER_TEMP" && awk -v name="$archive" '$2 == name' SHA256SUMS.txt | sha256sum -c -)
+          mkdir "$RUNNER_TEMP/blood"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/blood"
+          export PATH="$RUNNER_TEMP/blood:/usr/lib/llvm-18/bin:$PATH"
+          blood pkg fetch
+          node tools/build.mjs
+      - name: Check the built page in Chrome
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            node tools/page_check.mjs --compare base/dist
+          else
+            node tools/page_check.mjs
+          fi
+      - name: Save pictures and diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: page-check
+          path: out/page-check/
+          if-no-files-found: ignore
+          retention-days: 7
