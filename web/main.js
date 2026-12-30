@@ -9,6 +9,7 @@ import { addTracks, packTracks, unpackTracks } from './exchange.js'
 import { createGuide } from './help.js'
 import { createIdeas } from './ideas.js'
 import { createLivePlay } from './live-play.js'
+import { createLiveTake } from './live-take.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { createFinish } from './master.js'
 import { createOutput } from './output.js'
@@ -69,6 +70,7 @@ const EFFECT = {
   trackFile: 144,
   tryTracks: 145,
   addTracks: 146,
+  takeNotes: 171,
   useKeys: 169,
   useMidi: 170,
 }
@@ -177,12 +179,17 @@ const settings = openSettings()
 const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: openRenders() })
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
 let companionTried = false
+const liveTake = createLiveTake({
+  rate: audio.sampleRate,
+  send: (...note) => ui.exports.app_take_note(ui.handle, ...note),
+})
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const livePlay = createLivePlay({
   context: audio.context,
   play: audio.live,
-  onNote({ type, pitch }) {
-    ui.exports.app_live_note(ui.handle, pitch, type === 'on')
+  onNote(note) {
+    ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
+    liveTake.note(note)
     ui.wake()
   },
   onKeys({ octave, velocity }) {
@@ -290,6 +297,7 @@ function perform(effect, argument) {
       return audio.play(argument)
     case EFFECT.stop:
       audio.stop()
+      liveTake.end()
       return keepTake()
     case EFFECT.input:
       return openInput(argument)
@@ -297,6 +305,8 @@ function perform(effect, argument) {
       return rememberInput({ id: inputs[argument]?.id })
     case EFFECT.countIn:
       return void (countIn = argument)
+    case EFFECT.takeNotes:
+      return void (takeNotes = argument)
     case EFFECT.record:
       return record(argument)
     case EFFECT.measureDelay:
@@ -603,6 +613,8 @@ let inputName = ''
 let inputRequest = 0
 let countIn = 4
 let take = null
+// What the next take has of played notes: 0 none, 1 beside audio, 2 nothing else.
+let takeNotes = 0
 
 /** The input used last and the measured delays by name. They belong to this computer, not to the project. */
 function inputSettings() {
@@ -681,8 +693,26 @@ async function measureDelay() {
 }
 
 function record(at) {
+  const notes = takeNotes
+  takeNotes = 0
+  const count = () => audio.count(at, countIn)
+  if (notes === 2) {
+    liveTake.begin(count()).catch((error) => {
+      show(error.message)
+      audio.stop()
+      liveTake.end()
+      endTake(0, 0)
+    })
+    return
+  }
+  const both = () => {
+    const counted = count()
+    // A song that does not start is reported once, by the recording.
+    if (notes) liveTake.begin(counted).catch(() => {})
+    return counted
+  }
   try {
-    take = startTake(recorder, audio.sampleRate(), () => audio.count(at, countIn), recordingDelay)
+    take = startTake(recorder, audio.sampleRate(), both, recordingDelay)
   } catch (error) {
     show(error.message)
     return endTake(0, 0)

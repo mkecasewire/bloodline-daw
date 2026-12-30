@@ -127,8 +127,7 @@ pub struct Session {
     priv base: Option<Project>
     priv rev: u64
     priv material: u64 = 1
-    // The track being recorded and the beat it began on.
-    priv take: Option<(u32, f64)> = .None
+    priv take: Option<Take> = .None
     // What the host has made from plugins. Neither saved nor undone.
     priv renders: Vec<Render> = []
 }
@@ -464,28 +463,27 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 }
 
 /// Writes a v2 plan if the buffer fits, omitting material already posted. Returns the length it needs.
-/// During a take it leaves out the loop, and the clips and cells of the track being recorded.
+/// During a take it leaves out the clips and cells of the tracks being recorded, and the loop if one of them records audio.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
-    write_plan(s.p, s.lists, s.renders, s.material.to_f64(), posted != s.material.to_f64(), s.recording() ?? 0, mut out)
+    write_plan(s.p, s.lists, s.renders, s.material.to_f64(), posted != s.material.to_f64(), s.take ?? Take {}, mut out)
 }
 
-// `armed` is the track being recorded, or 0.
-priv fn write_plan(p: Project, lists: Vec<NoteList>, ready: Vec<Render>, material: f64, whole: bool, armed: u32, mut out: [f64]) -> u64 {
+priv fn write_plan(p: Project, lists: Vec<NoteList>, ready: Vec<Render>, material: f64, whole: bool, take: Take, mut out: [f64]) -> u64 {
     let tracks = p.tracks.len()
-    let renders = [if t.id == armed { Option<(Render, u64)>.None } else { render_of(t, ready) } for t in p.tracks]
+    let renders = [if take.covers(t.id) { Option<(Render, u64)>.None } else { render_of(t, ready) } for t in p.tracks]
     let clips: u64 = 0
     if whole {
         for c in p.clips {
-            if c.track != armed && list_index(lists, c.sample).is_none() && renders[track_index(p, c.track) ?? 0].is_none() { clips += 1 }
+            if !take.covers(c.track) && list_index(lists, c.sample).is_none() && renders[track_index(p, c.track) ?? 0].is_none() { clips += 1 }
         }
         for r in renders { if r.is_some() { clips += 1 } }
     }
-    let rows = if whole { note_rows(lists, p, armed) } else { [] }
+    let rows = if whole { note_rows(lists, p, take) } else { [] }
     for i in 0..rows.len() { if renders[i].is_some() { rows[i].clear() } }
     let placed: u64 = 0
     for r in rows { placed += r.len() }
     let cells: u64 = 0
-    if whole { for c in p.cells { if c.track != armed { cells += 1 } } }
+    if whole { for c in p.cells { if !take.covers(c.track) { cells += 1 } } }
     let sends = send_count(p)
     let chains = [live_devices(p.tracks[i], renders[i]) for i in 0..tracks]
     chains.push([d.clone() for d in p.main_effects if d.on])
@@ -500,7 +498,7 @@ priv fn write_plan(p: Project, lists: Vec<NoteList>, ready: Vec<Render>, materia
     let need = 20 + 6 * tracks + 6 * devices.len() + params + slots + 4 * sends + 9 * clips + rows.len() + 4 * placed + 10 * cells
     if out.len() < need { return need }
     let head: [f64; 20] = [
-        2.0, p.bpm, p.beats_per_bar.to_f64(), flag(p.metronome), flag(p.loop_on && armed == 0),
+        2.0, p.bpm, p.beats_per_bar.to_f64(), flag(p.metronome), flag(p.loop_on && take.audio == 0),
         beats_to_seconds(p.loop_start, p.bpm), beats_to_seconds(p.loop_end, p.bpm), p.master_gain,
         tracks.to_f64(), devices.len().to_f64(), params.to_f64(), slots.to_f64(), sends.to_f64(), material, flag(whole),
         clips.to_f64(), placed.to_f64(), 0.0, 0.0, cells.to_f64(),
@@ -525,7 +523,7 @@ priv fn write_plan(p: Project, lists: Vec<NoteList>, ready: Vec<Render>, materia
     }
     if !whole { return need }
     for c in p.clips {
-        if c.track == armed || list_index(lists, c.sample).is_some() { continue }
+        if take.covers(c.track) || list_index(lists, c.sample).is_some() { continue }
         let track = track_index(p, c.track) ?? 0
         if renders[track].is_some() { continue }
         put(mut out, mut at, [
@@ -539,7 +537,7 @@ priv fn write_plan(p: Project, lists: Vec<NoteList>, ready: Vec<Render>, materia
     for r in rows { put(mut out, mut at, [r.len().to_f64()]) }
     for r in rows { for n in r { put(mut out, mut at, n) } }
     for c in p.cells {
-        if c.track == armed { continue }
+        if take.covers(c.track) { continue }
         let track = (track_index(p, c.track) ?? 0).to_f64()
         if c.clip is .Some(x) {
             put(mut out, mut at, [

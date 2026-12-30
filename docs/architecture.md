@@ -106,6 +106,8 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
 - `begin_take(track, beat)` starts a take and `end_take(sample, offset)` places the recording as one undo step.
   In between, `session` refuses undo, redo, tempo and loop changes, loading, replacing the project and deleting the
   track. The plan then leaves out the loop and that track's clips.
+- `begin_takes(audio, keys, beat)` starts a take of sound, notes or both, and `end_takes(sample, offset, played)` places
+  both as one undo step. A take of notes alone keeps the loop.
 - Saved files have version 6, and versions 1 to 5 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
@@ -226,6 +228,13 @@ shortcut. The app names the track after each step (`app_live_track`), and a chan
 passes `onNote` once, with its track and its time on the audio clock. The sustain pedal holds notes there; the instruments
 have no pitch bend yet. The worklet gets `{ type: 'live', track, pitch, velocity, on }` and hands it on at once.
 
+### Recording notes
+
+`web/live-take.js` takes each note of `onNote` during a take, subtracts when the player heard the song's first beat (`frame`
+and `latency` of `count`) and calls `app_take_note`. Notes of the count-in have negative times. `app/live_keys.blood` keeps
+the keys and decides where they land: which round of the loop, the grid, and the length of the clip. Request `171` says
+before `9` that the take has notes. A take of notes alone ends at once in the app; the answer to `2` is only for audio.
+
 ### Launching cells
 
 `launch/` decides what each track plays and when, and `engine/launches.blood` mixes it: the song, one cell or nothing for
@@ -323,6 +332,7 @@ app_input(h, state: u32)                         the recording input: 0 closed, 
 app_inputs(h, names: [u8], device: u32)          names of the inputs, one per line, and the place of the one in use
 app_input_level(h, peak: f32)                    the input's peak since the last call
 app_take(h, id: u32, offset_s: f64, pass_s: f64, takes: u32) -> bool    ends a take; id 0 when nothing was recorded; takes must be 1
+app_take_note(h, at_s: f64, pitch: u32, velocity: f64, on: bool) -> bool     a key played during a take, from its first beat; negative in the count-in
 app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll, Ctrl+wheel zoom, Alt+wheel over the track headers for their height; true if handled
 app_cursor(h) -> u32                             the mouse cursor for where the pointer is or what it drags
 app_live_open(h, name: [u8], xml: [u8]) -> bool  reads an unpacked Live set and asks for its audio; false after a notice that says why not
@@ -348,7 +358,7 @@ choose the folder with its audio, `13` convert that audio and build the project,
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
 storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `90` open the tuner,
-`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards. `10` is kept for the
+`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2). `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
 Recording effects: `8` close the input (0) or open it with channel 1, channel 2 or both in stereo (3), `9` record from arg

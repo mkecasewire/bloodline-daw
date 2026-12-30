@@ -426,4 +426,5 @@ pub fn Model.prune(mut m: Model) {
         m.on_track = false
     }
     if m.rec.armed is .Some(id) && m.song.track(id).is_none() { m.disarm() }
+    m.check_keys()
 }

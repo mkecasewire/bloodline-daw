@@ -51,7 +51,7 @@ pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
 pub fn Session.delete_track(mut s: Session, id: u32) -> bool {
     if track_index(s.p, id).is_none() { return false }
     let gone = family(s.p, id)
-    if s.recording() is .Some(armed) && has(gone, armed) { return false }
+    if s.take is .Some(t) && gone.view_of().any({ x => t.covers(x) }) { return false }
     let before = s.p.clone()
     s.p.tracks.retain { t => !has(gone, t.id) }
     s.p.clips.retain { c => !has(gone, c.track) }
