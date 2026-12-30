@@ -139,7 +139,7 @@ pub fn Model.finish_render(mut m: Model, samples: [u32]) -> u32 {
         m.notice = if made.len() == 1 { "Bounced to audio." } else { "Bounced to ${made.len()} pieces of audio." }
         m.picked = made
     } else {
-        if r.parts.view_of().any({ part => m.rec.armed == Option.Some(part.track()) || m.rec.keys == Option.Some(part.track()) }) { m.disarm() }
+        if r.parts.view_of().any({ part => m.is_armed(part.track()) }) { m.disarm() }
         if !m.song.freeze([(r.parts[i].track(), samples[i]) for i in 0..samples.len()]) {
             m.notice = "The track could not be frozen."
             return 0

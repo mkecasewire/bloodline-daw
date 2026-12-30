@@ -9,6 +9,28 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 - **Let notes play by chance.** Give a note a chance, a range for its velocity, or let several notes take turns. Open the
   notes of a clip first. [Show how often notes play under the notes](app) Read more in [Writing notes](notes.md).
+- **Line up recordings of the same moment.** Select two or more, for example a microphone and a pickup, and they move to where they fit
+  the first. [Line up](app)
+- **Give each drum its own track.** Put a reverb on the snare alone, for example, and the song sounds as before until you do.
+  Select a drum machine track first. [Split all drums](app) Read more in [Choose an instrument](instruments.md).
+- **Build one good take from several.** Record with the loop on, then drag over the best part of each take. Select the clip
+  first. [Show or hide takes](app) Read more in [Record notes and sound](recording.md).
+- **Record a whole band at once.** Arm up to eight tracks, each with its own input of your audio interface, if the browser offers them.
+  [Choose track to record](app) Read more in [Recording](recording.md).
+- **Put a sound in a real room.** The effect **Room** has three rooms, and takes a recording of any other.
+  [Effects of the track](app) Read more in [Mixing](mixing.md).
+- **Shape automation faster.** Drag with Shift over a lane, then copy, turn, stretch or replace that part with a wave or a ramp.
+  Read more in [Automation](automation.md).
+- **See all your Ableton sets at once.** Choose a folder and read which sets have all their sounds and plugins before you open one.
+  [Look through Ableton sets…](app) Read more in [From Ableton Live](ableton.md).
+- **Shape a sample with a filter.** The sampler now has a filter, a pitch envelope, glide and reverse, on the page **Filter and more**,
+  and Simplers from Ableton use them. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Keep the synths of an Ableton set.** Operator, Analog and Wavetable keep their settings, and old VST2 plugins find their VST3 versions.
+  Read more in [From Ableton Live](ableton.md).
+- **Hear Ableton racks with several chains.** The import makes a group or sends of them, and macros move what they moved in Live.
+  Read more in [From Ableton Live](ableton.md).
+- **Hear plugins on groups and Main while you try loops.** They also sound while you play an instrument live.
+  Read more in [Launching loops](launcher.md).
 - **Put note effects before an instrument.** Arpeggiator, Chord, Pitch, Random, Velocity, Note length and Note echo change what
   you play and what your clips hold. [Effects of the track](app) Read more in [Play an instrument](playing.md).
 - **Bring in a whole folder of sounds.** Drop a folder on the page, or a video for its sound.
