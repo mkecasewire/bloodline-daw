@@ -182,7 +182,7 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
         if m.song.sample(c.sample) is .Some(s) { write(mut v, s.name, 10.0, 54.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
         let about = if m.song.clip_notes(c.id) is .Some(xs) { counted(xs.len(), "note") } else if m.song.clip_waits(c) { "Stretching its sound…" } else { "Starts ${clock_text(c.offset, 1)} into the file" }
         write(mut v, about, 10.0, 73.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-        if m.song.sample(c.sample) is .Some(s) && s.bpm > 0.0 {
+        if m.song.sample(c.sample) is .Some(s) && s.bpm > 0.0 && c.takes.is_none() {
             let bpm = s.bpm
             let sample = s.id
             v.row("tempo", ui.Box { h: px(22.0), gap: 6.0 }) { mut v =>
@@ -196,12 +196,26 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
                 button(mut v, "double", "\u{00d7}2", .Plain, 28.0, 22.0, false, Msg.ScaleTempo { sample, by: 2.0 })
             }
         }
-        if m.has_notes(c) { button(mut v, "notes", "Edit notes", .Plain, 119.0, 22.0, false, Msg.EditNotes { clip: 0 }) }
+        if c.takes is .Some(x) { draw_takes(mut v, c.id, x, m.has_notes(c)) }
+        else if m.has_notes(c) { button(mut v, "notes", "Edit notes", .Plain, 119.0, 22.0, false, Msg.EditNotes { clip: 0 }) }
         v.row("buttons", ui.Box { h: px(26.0), gap: 6.0 }) { mut v =>
             button(mut v, "split", "Split", .Plain, 58.0, 26.0, false, Msg.Split)
             button(mut v, "duplicate", "Duplicate", .Plain, 59.0, 26.0, false, Msg.Duplicate)
             button(mut v, "delete", "Delete", .Plain, 58.0, 26.0, false, Msg.Delete)
         }
+    }
+}
+
+// Goes through the takes of a clip. After a split each part has its own.
+priv fn draw_takes(mut v: ui.View<Msg>, clip: u32, x: session.Takes, notes: bool) {
+    let w = if notes { 60.0 } else { 119.0 }
+    v.row("takes", ui.Box { h: px(22.0), gap: 6.0 }) { mut v =>
+        value_button(mut v, "earlier", "Earlier take", "\u{2212}", .Plain, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.ChooseTake { clip, take: if x.take == 0 { 0 } else { x.take - 1 } })
+        v.stack("which", ui.Box { w: px(w), h: .Fill }) { mut v =>
+            write(mut v, if notes { "${x.take + 1} of ${x.count}" } else { "Take ${x.take + 1} of ${x.count}" }, 0.0, 4.0, w, 14.0, TEXT, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+        }
+        value_button(mut v, "later", "Later take", "+", .Plain, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.ChooseTake { clip, take: std.num.min(x.take + 1, x.count - 1) })
+        if notes { button(mut v, "notes", "Edit", .Plain, 53.0, 22.0, false, Msg.EditNotes { clip: 0 }) }
     }
 }
 

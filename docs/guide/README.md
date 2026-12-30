@@ -13,6 +13,7 @@ on its own for a bar. You'll have a 12-second WAV to share.
 | Try loops against the song | [Launching loops](launcher.md) |
 | Write a melody or a beat | [Writing notes](notes.md) |
 | Play an instrument by hand | [Play an instrument](playing.md) |
+| Play an SF2 or SFZ instrument | [SF2 and SFZ instruments](instruments.md) |
 | Record what you play or sing | [Record notes and sound](recording.md) |
 | Balance the tracks | [Mixing](mixing.md) |
 | Fade a track, or make an effect change over time | [Automation](automation.md) |
