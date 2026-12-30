@@ -47,13 +47,13 @@ selection are grey.
 - **Split** cuts selected clips at the start marker. Click the ruler to set the
   marker inside a clip first. Both pieces stay selected. With a time selection,
   Split cuts at both ends of the range.
-- **Join** puts two continuous pieces of the same file back together. They must
+- **Edit › Join** puts two continuous pieces of the same file back together. They must
   touch on one track, have matching gain and have no fades where they meet.
-- **Rename** changes the selected clip's name. **Select all clips** selects the
-  whole arrangement. **Loop selection** [repeats a passage](time.md) during playback.
-- **Colour…** gives all selected clips a colour of their own, for example for the choruses. It
+- **Edit › Rename** changes the selected clip's name. **Edit › Select all clips** selects the
+  whole arrangement. **Edit › Loop selection** [repeats a passage](time.md) during playback.
+- **Edit › Colour…** gives all selected clips a colour of their own, for example for the choruses. It
   stays with copies and pieces, and on another track. **Like the track** takes it away again.
-- **Edit notes** opens a [note clip](notes.md). **Export MIDI** saves the notes
+- **Notes › Edit notes** opens a [note clip](notes.md). **Notes › Export MIDI** saves the notes
   from the selected note clips.
 
 ## Slide the sound inside a clip
@@ -77,7 +77,7 @@ Right-click one audio clip and choose **Sound › Cut at hits…**. The lines ov
 
 Press **Cut** for one clip per slice. Mute, move or repeat them like any other clip. One **Undo** brings the loop back.
 
-To make the loop swing, select its clips and choose **Groove…**: see
+To make the loop swing, select its clips and choose **Time › Groove…**: see
 **Swing, or the feel of another clip** in [Writing notes](notes.md).
 
 ## Blend two clips
@@ -123,7 +123,7 @@ or reverse the clip. It stays when you switch **Level line** off, which only hid
 ## Make copies
 
 **Duplicate** puts one copy straight after your selection. For more, choose
-**Repeat…**. Type the number of **Extra copies** and press **Enter**. Or choose
+**Edit › Repeat…**. Type the number of **Extra copies** and press **Enter**. Or choose
 **To the end of the song** or **To the end of the loop**. The last copy stops
 at that point. The end of the song is the end of the last clip.
 
@@ -142,11 +142,11 @@ Drag across a waveform, then right-click inside the range. These three commands
 affect **every track**, even if you only dragged across one. They also move loop
 boundaries with the music.
 
-- **Insert silence here** opens a gap at the start of the selection, as long as
+- **Time › Insert silence here** opens a gap at the start of the selection, as long as
   the selection.
-- **Remove this time** cuts out the section and pulls later music back to close
+- **Time › Remove this time** cuts out the section and pulls later music back to close
   the gap.
-- **Repeat this time** inserts a copy after the section and moves later music
+- **Time › Repeat this time** inserts a copy after the section and moves later music
   along to make room.
 
 ## Edit one audio clip
@@ -209,11 +209,11 @@ Right-click a track name or open its small menu.
   affects the track and its clips. **Instrument** opens the sound controls
   for an ordinary track. **New note clip** opens an empty clip for writing notes.
 - **Group** puts the track in a new group. **Ungroup** keeps the members.
-  With a return track present, **Send to…** routes a copy of the sound to it.
+  With a return track present, **Send and delay › Send to…** routes a copy of the sound to it.
   See [Mixing](mixing.md).
-- **Show automation** opens [lanes](automation.md) for volume and other controls. **Freeze**
+- **Show automation** opens [lanes](automation.md) for volume and other controls. **Freeze and flatten › Freeze**
   replaces a heavy chain of effects with [finished audio](mixing.md).
-- **Send as a file…** prepares [tracks to share](sharing.md). **Export MIDI**
+- **Export › Send as a file…** prepares [tracks to share](sharing.md). **Export › Export MIDI**
   saves the track's notes when it has note clips.
 
 ## Keep notes with the song

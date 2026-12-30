@@ -4,7 +4,7 @@
 
 ## Try a musical idea
 
-Click the project name and choose **Ideas**. You can try a part while the panel
+Click the project name and choose **Play and write › Ideas**. You can try a part while the panel
 is open without putting anything in your song.
 
 1. Choose a **Style**. Watch for a time signature in the list. Choose a key and a scale, such as C and Minor.
