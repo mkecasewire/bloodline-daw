@@ -474,7 +474,7 @@ priv fn wave_stack(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32,
                     for i in 0..WAVE_LINES {
                         let at = 1.0 - i.to_f64() / (WAVE_LINES - 1).to_f64()
                         let reached = down != up && at >= position + down - 0.001 && at <= position + up + 0.001
-                        stack_line(mut v, i, table, at, warp, height, w, h, 1.0, if reached { TEXT } else { SOFT_RULE })
+                        stack_line(mut v, i, table, at, warp, height, w, h, 1.0, if reached { FILL } else { SOFT_RULE })
                     }
                     stack_line(mut v, WAVE_LINES, table, position, warp, height, w, h, 2.5, if x.on { ON } else { RULE })
                 }

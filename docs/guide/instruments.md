@@ -41,7 +41,7 @@ silent until you choose an instrument again.
   mixes the four directly. Try changing one operator’s ratio for a different tone.
 - **Wavetable** moves through a set of wave shapes. Each oscillator shows its table as a stack of lines, from the first
   wave in front to the last at the back, and the present one is bold. Drag up or down on the picture to move
-  through it, or click the name above to choose another table by its picture. [Let one thing move another](#let-the-wavetable-move).
+  through it, or click the name above to choose another table by its picture. See **Let the Wavetable move** below.
 - **Organ** mixes nine drawbars. Raise the shorter stops for brightness.
   **Rotor depth** adds a rotating speaker. Under **Rotor speed**, **Off**
   means slow and **On** means fast. **Spin time** sets how long the change
