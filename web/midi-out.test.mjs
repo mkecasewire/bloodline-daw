@@ -310,3 +310,11 @@ test('damaged values send nothing wrong and never hang', async () => {
   assertOns(s.notes(), [[60, 1100], [61, 1200]])
   assert.deepEqual(s.hanging(), [])
 })
+
+test('without a hardware synth the timing of the sound is never asked for, as Firefox can hang on it', () => {
+  let asked = 0
+  const context = { currentTime: 0, getOutputTimestamp: () => (asked++, {}), get outputLatency() { return asked++ } }
+  const out = createMidiOut({ read: () => '', context: () => context, tempo: () => ({ bpm: 120, from: 0 }), permissions: undefined, requestMidi: undefined })
+  out.update({ position: 1, time: 1, playing: true })
+  assert.equal(asked, 0)
+})

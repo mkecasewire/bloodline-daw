@@ -511,7 +511,8 @@ export function createMidiOut({
     /** The engine reports `position` in seconds, which leaves it at `time` on the audio clock, and `launches` as `bl_launches` does. */
     update({ position, time, playing, launches = [] }) {
       const before = last.playing
-      last = { at: heardAt(time), position, playing, launches }
+      // Asked only for a hardware synth, as Firefox can hang on it.
+      last = { at: tracks.size ? heardAt(time) : now(), position, playing, launches }
       reported = now()
       if (!tracks.size) return
       if (dirty && playing && !before) load()
