@@ -31,6 +31,7 @@ export const PANELS = [
   { name: 'launcher cell colour', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Colour of the cell…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher controller', open: ['Clip launcher or arrangement', 'Launcher: Assign to a controller…'], after: ['Clip launcher or arrangement'] },
   toggled('loudness', 'Loudness'),
+  toggled('meters', 'Meters'),
   toggled('ideas', 'Ideas'),
   toggled('notepad', 'Notes'),
   toggled('play an instrument', 'Play an instrument'),

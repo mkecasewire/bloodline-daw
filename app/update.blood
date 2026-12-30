@@ -119,6 +119,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if m.rec.open { m.rec.open = false }
             else if m.ideas.open { close_ideas(mut m) }
             else if m.notepad.open { close_notepad(mut m) }
+            else if m.mix_view.open { m.mix_view.open = false }
             else { m.mixer = false }
         }
         .Device { msg: asked } => if m.drag.is_none() {
@@ -217,6 +218,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_capture()
     check_builtin(mut m)
     m.check_watch()
+    m.check_mix_view()
     m.hush_finish()
     m.hush_match()
     m.check_tracks()
@@ -438,6 +440,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Export => m.open_export()
         .ExportAct { act } => m.on_export(act)
         .ToggleLoudness => m.toggle_loudness()
+        .MixView { msg: asked } => m.on_mix_view(asked)
         .RestartLoudness => m.restart_loudness()
         .MeasureFile => m.measure_file()
         .MatchLevel => m.match_level()
