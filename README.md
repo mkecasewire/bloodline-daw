@@ -292,7 +292,7 @@ Press **M** or click **Mixer** to see the tracks side by side.
 - **Groups:** **+ Group** puts the selected tracks under one fader with effects of its own.
 - **Returns:** **+ Return** makes a track for one effect that others share, such as a reverb. Set its **Mix** to 100%, then turn up the
   send on each track.
-- **Make room for the kick:** put a **Compressor** on the bass and choose the kick's track under **Follows**. Or add **Duck to the beat**, which needs no kick track.
+- **Make room for the kick:** put a **Compressor** on the bass and choose the kick's track under **Sidechain**. Or add **Duck to the beat**, which needs no kick track.
 - **Heavy tracks:** choose **Freeze and flatten › Freeze** in the track menu to play finished audio instead. **Unfreeze** brings everything back.
 - **Loudness:** click **LUFS** beside **Main** in the arrangement.
 - **A second opinion:** **Finish and share › Check the mix** lists likely problems, such as clipping or hum. **Match a song…** suggests settings that bring your

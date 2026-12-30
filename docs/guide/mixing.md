@@ -110,15 +110,17 @@ While you play, the old room continues until the next one is ready. Longer recor
 more time. If you see a warning about several rooms, try putting one on a return and sending
 the tracks to it.
 
-## Let the kick duck the bass
+## Let the kick duck the bass (sidechain)
 
 There are two ways to turn a part down whenever the kick hits, so that both stay clear.
 
 - **Follow the kick.** Open the **Effects** panel of the bass, add a **Compressor** and choose the kick’s track
-  under **Follows**. Lower **Threshold** until the bass dips with every kick, and set how fast it comes back with
+  under **Sidechain**, at the top right of the panel. Lower **Threshold** until the bass dips with every kick, and set how fast it comes back with
   **Release**. This works for a voice over music too: put the compressor on the music and follow the voice.
-  The kick still ducks the bass while it is muted. If the drums are one recording, lower **Key high cut** to about
-  120 Hz so that only the kick counts. **Listen to key** plays what the compressor follows. Turn it off afterwards.
+  The kick still ducks the bass while it is muted. If the drums are one recording, lower **Sidechain high cut** to about
+  120 Hz so that only the kick counts. **Listen to sidechain** plays what the compressor follows. Turn it off afterwards.
+  With **No track** the compressor goes by the sound of its own track. A plugin with a second input has the
+  [same field](plugins.md).
 - **Duck to the beat.** Add this effect to turn a track down on every beat of the song, without a kick track. **Depth**
   is how far down it goes. **Hold** and **Recover** shape the way back, and **Every** changes how often it ducks.
 
@@ -366,7 +368,7 @@ stays in time, but you hear changes and what you play by hand that much later. W
 A **Vocoder** gives a synth or any other sound the shape of a voice, so that the synth seems to talk or sing.
 
 1. Put the voice on one track and a synth that holds long chords on another. Bright sounds with many notes work best.
-2. Open the **Effects** panel of the synth, add **Vocoder** and choose the voice’s track under **Voice**.
+2. Open the **Effects** panel of the synth, add **Vocoder** and choose the voice’s track under **Sidechain**.
    Until you do, the synth plays unchanged.
 3. Mute the voice’s track if you want to hear only the synth. A muted voice still shapes it, and so does one with its
    fader down.
