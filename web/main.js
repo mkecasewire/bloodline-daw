@@ -24,6 +24,7 @@ import { createRecorder, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
 import { openSettings } from './settings.js'
 import { openStore, savedSampleIds } from './store.js'
+import { createStretches } from './stretches.js'
 import { openTuner } from './tuner-panel.js'
 import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
 
@@ -257,13 +258,14 @@ const trying = new Map()
 const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
 const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({
-  store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => pluginTracks.sample(id),
+  store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => stretches.sample(id) ?? pluginTracks.sample(id),
   onSound() {
     if (!audio.running()) problems.playing(false)
     sendHostState()
   },
   onEngineError: error => problems.notice('engine', error),
 })
+const stretches = createStretches({ app: stretchCalls(), store, audio, wasm: loadEngine, report: show })
 
 // A trap outside the frame callback (wheel, transport, etc.) can also reach the window.
 function markTrap(event) {
@@ -458,6 +460,7 @@ function update() {
   // The engine crossfades from plan to plan, so it gets at most one per frame.
   planFrame ||= requestAnimationFrame(() => {
     planFrame = 0
+    stretches.sync()
     syncPlugins()
     audio.planChanged()
   })
@@ -679,6 +682,24 @@ function pluginCalls() {
   }
 }
 
+/** The functions of the app for clips that follow the tempo. */
+function stretchCalls() {
+  const read = (name, Type) => pull(ui.exports, Type, (ptr, length) => ui.exports[name](ui.handle, ptr, length))
+  const woken = (answer) => {
+    ui.wake()
+    return !!answer
+  }
+  return {
+    ready: () => read('app_stretches', Uint32Array),
+    next() {
+      const [id, sample, speed, semitones] = read('app_stretch_next', Float64Array)
+      return id && { id, sample, speed, semitones }
+    },
+    done: (id, frames) => woken(ui.exports.app_stretch_done(ui.handle, id, frames)),
+    drop: (id) => woken(ui.exports.app_stretch_drop(ui.handle, id)),
+  }
+}
+
 function useCompanion(companion, list = []) {
   pluginTracks.use(companion, list)
   if (!companion || !ui) return
@@ -695,8 +716,13 @@ function syncPlugins() {
   settle(plugins.find())
 }
 
-/** The plan once every track with plugins is processed. */
+/** The plan once all audio is stretched and every track with plugins is processed. */
 async function finishedPlan() {
+  if (stretches.busy()) {
+    status('Stretching clips to the tempo…')
+    await stretches.settled()
+    status('')
+  }
   syncPlugins()
   await pluginTracks.settled()
   const unheard = pluginTracks.unheard()
@@ -1667,6 +1693,7 @@ async function switchSong(enter) {
     audio.seek(0)
     clipJobs.perform(68, 0, audio.preview) // Cancel prepared audio before sample IDs change.
     audio.preview.select(0)
+    stretches.forget()
     audio.dropSamples()
     // What was wrong with the song before does not matter for the next one.
     lines.clear()

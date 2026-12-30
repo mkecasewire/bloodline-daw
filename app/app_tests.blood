@@ -849,7 +849,7 @@ test "exports: import, demo, plan, effects in order, save and load" {
     assert close_surface(h) && close_surface(other) && !close_surface(h)
 }
 
-// A field of the clip detail, and a point of its waveform. The first clip of `Rig.new` is 250 pixels per beat there.
+// A field of the clip detail, and a point of its waveform. The first clip of `Rig.new` fills it with four beats.
 priv const DETAIL_Y: f64 = 900.0 - STATUS_H - DETAIL_H
 
 priv fn Rig.type_in(mut r: Rig, x: f64, y: f64, text: str) {
@@ -945,11 +945,12 @@ test "the detail's handles fade, a click in it places the marker, and its button
     let r = Rig.new()
     r.click(0, at(1.0), strip(0.0))
     let y = DETAIL_Y + 25.0
-    r.drag(0, (DETAIL_X + 3.0, y), (DETAIL_X + 253.0, y))
-    r.drag(0, (DETAIL_X + 997.0, y), (DETAIL_X + 747.0, y))
+    let w = 1440.0 - DETAIL_X
+    r.drag(0, (DETAIL_X + 3.0, y), (DETAIL_X + 3.0 + w / 4.0, y))
+    r.drag(0, (1437.0, y), (1437.0 - w / 4.0, y))
     let .Some(c) = r.m.song.clip(r.m.picked[0]) else { assert false; return }
     assert short_number(c.fade_in, 2) == "0.5" && short_number(c.fade_out, 2) == "0.5"
-    r.click(0, DETAIL_X + 510.0, DETAIL_Y + 100.0)
+    r.click(0, DETAIL_X + w * 0.51, DETAIL_Y + 100.0)
     assert r.m.marker == 2.0 && r.m.picked.len() == 1
     r.click(0, 40.0, DETAIL_Y + 135.0)
     assert clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4" && r.m.picked.len() == 2
@@ -958,6 +959,39 @@ test "the detail's handles fade, a click in it places the marker, and its button
     r.click(0, at(9.0), strip(0.0))
     r.click(0, 100.0, DETAIL_Y + 135.0)
     assert clips(r) == "0:8+4 0:12+4 1:4+4"
+}
+
+test "a clip follows the tempo from the detail, keeps its picture and shows that it waits" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    let id = r.m.picked[0]
+    let third = FILES_W + 280.0
+    // At its own tempo it needs nothing. The song's stands in, because none was recognised in the file.
+    r.click(0, third, DETAIL_Y + 36.0)
+    assert r.m.song.clip(id) is .Some(c) && c.tempo == 120.0 && !r.m.song.clip_waits(c)
+    r.m.song.set_bpm(60.0)
+    r.redraw()
+    assert clips(r) == "0:0+4 0:8+2 1:4+2"
+    assert r.m.song.clip(id) is .Some(c) && r.m.song.clip_waits(c)
+    // A fade is typed and dragged in seconds of the song, twice those of the file.
+    r.type_in(FILES_W + 60.0, DETAIL_Y + 126.0, "1")
+    assert r.m.song.clip(id) is .Some(c) && short_number(c.fade_in, 2) == "0.5" && r.m.clip_text(c, .FadeIn) == "1.00 s"
+    for (row, text, tempo, pitch, ok) in [
+        (1.0f64, "90", 90.0f64, 0.0f64, true), (1.0, "off", 0.0, 0.0, true), (1.0, "fast", 120.0, 0.0, false), (1.0, "10", 120.0, 0.0, false)
+        (1.0, "300", 120.0, 0.0, false), (2.0, "-0.5 st", 120.0, -0.5, true), (2.0, "+3", 120.0, 3.0, true), (2.0, "high", 120.0, 0.0, false),
+    ] {
+        r.m.song.begin()
+        r.type_in(third, DETAIL_Y + 36.0 + 45.0 * row, text)
+        let .Some(c) = r.m.song.clip(id) else { assert false; return }
+        assert "$text ${c.tempo} ${c.pitch} ${r.m.notice.is_empty()}" == "$text $tempo $pitch $ok"
+        r.m.song.cancel()
+        r.m.notice = ""
+        r.redraw()
+    }
+    // The song's tempo stops where the clip cannot follow.
+    assert !r.m.song.set_bpm(20.0)
+    r.click(0, third, DETAIL_Y + 36.0)
+    assert r.m.song.clip(id) is .Some(c) && c.tempo == 0.0
 }
 
 test "ruler labels get finer with the zoom" {
