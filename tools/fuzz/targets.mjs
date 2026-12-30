@@ -373,6 +373,7 @@ const CALLS = {
     app_live_open: ['h', 'text', 'xml'],
     app_live_needs: ['h', 'out8'],
     app_live_found: ['h', 'out8'],
+    app_live_converted: ['h', 'id', 'text'],
     app_live_build: ['h', 'ids'],
     app_file_ready: ['h'],
     app_file_saved: ['h', 'revision'],

@@ -17,9 +17,9 @@ import { createHearNotes } from './hear-notes.js'
 import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
 import { createIdeas } from './ideas.js'
 import { createLivePlay } from './live-play.js'
+import { convertPluginSettings, findInFolder, findInList, unpackSet } from './live-set.js'
 import { createMySounds, SOUNDS_FILE } from './my-sounds.js'
 import { createLiveTake } from './live-take.js'
-import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { createFinish } from './master.js'
 import { startOffline } from './offline.js'
 import { load } from './blood-ui/render.js'
@@ -396,6 +396,7 @@ const freezer = createFreezer({
 })
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
 let companionTried = false
+let liveCompanion
 const liveTake = createLiveTake({
   rate: audio.sampleRate,
   send: (...note) => ui.exports.app_take_note(ui.handle, ...note),
@@ -828,8 +829,9 @@ function stretchCalls() {
 }
 
 function useCompanion(companion, list = []) {
+  liveCompanion = companion
   pluginTracks.use(companion, list)
-  if (!companion || !ui) return
+  if (!ui) return
   const names = list.map(({ id, name, vendor, instrument }) => ({ id, name, vendor, instrument }))
   const json = new TextEncoder().encode(JSON.stringify(names))
   lend(ui.exports, [json], (ptr, length) => ui.exports.app_plugin_names(ui.handle, ptr, length))
@@ -1449,6 +1451,9 @@ async function openLiveSet(file) {
   let opened = false
   try {
     const xml = await unpackSet(file)
+    // Only reconnect to a companion the user has paired. An offline import keeps disabled slots.
+    if (plugins.known()) await plugins.find().catch(() => useCompanion(null))
+    if (handle !== ui.handle) return
     const name = new TextEncoder().encode(file.name.replace(/\.als$/i, ''))
     status('')
     opened = !!lend(exports, [name, xml], (...slices) => exports.app_live_open(handle, ...slices))
@@ -1495,8 +1500,23 @@ async function findAudio(search) {
 }
 
 /** Decodes and converts the audio that was found, then replaces the project with the set. */
-function buildLiveSet() {
-  return buildSet(liveSet, ui.exports.app_live_build, 'The Live set was not imported: it does not fit in a project.')
+async function buildLiveSet() {
+  const { exports, handle } = ui
+  const set = liveSet
+  // No plugin is opened while the user is still deciding whether to import the set.
+  if (liveCompanion && set.needs.conversions.length) {
+    status('Checking VST2 settings…')
+    try {
+      await convertPluginSettings(liveCompanion, set.needs.conversions, audio.sampleRate(), (source, state) => {
+        if (handle !== ui.handle || set !== liveSet) return
+        lend(exports, [new TextEncoder().encode(state)], (ptr, n) => exports.app_live_converted(handle, source, ptr, n))
+      })
+    } finally {
+      status('')
+    }
+  }
+  if (handle !== ui.handle || set !== liveSet) return
+  return buildSet(set, ui.exports.app_live_build, 'The Live set was not imported: it does not fit in a project.')
 }
 
 async function buildSet({ needs, found }, build, problem, { cancelled = () => false, requireFound = false } = {}) {

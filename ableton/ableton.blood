@@ -107,6 +107,7 @@ struct Reader {
     points_read: u64 = 0
     zones_read: u64 = 0
     devices_read: u64 = 0
+    plugin_text: u64 = 0
     // The envelopes of the track being read, by the id of the setting that they control.
     curves: Map<str, u32> = Map.new<str, u32>()
 }

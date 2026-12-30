@@ -175,8 +175,9 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       await blame(track, async () => {
         for (const stage of track.stages) await prepare(stage)
         // A stored result that still fits saves the work.
-        if (track.fits || (!track.sound && (await recall(track)))) for (const stage of track.stages) setStatus(stage, usable(stage) ? STATUS.ready : STATUS.stored)
-        else if (!track.stages.some(usable) || !track.end) {
+        if (track.fits || (!track.sound && (await recall(track)))) {
+          for (const stage of track.stages) if (stage.status !== STATUS.missing) setStatus(stage, usable(stage) ? STATUS.ready : STATUS.stored)
+        } else if (!track.stages.some(usable) || !track.end) {
           if (track.sound) forget(track)
           for (const stage of track.stages) if (usable(stage)) setStatus(stage, STATUS.ready)
         } else open.push(track)
@@ -226,6 +227,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     const key = await keyOf(track)
     const found = key && (await kept.get(key))
     if (!found || track.gone || again) return false
+    // It was made without a plugin that is there now.
+    if (found.missing?.some((plugin) => installed.has(plugin))) return false
     const sound = { ...found, id: ++lastSound, device: track.stages.at(-1).device }
     track.sound = sound
     track.key = key
@@ -236,14 +239,14 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     return true
   }
 
-  /** Stores the result of a track, unless it changes again or lacks a plugin. */
+  /** Stores the result of a track, unless it changes again or a plugin failed. */
   async function store(track) {
-    if (track.gone || track.dirty || batch.includes(track) || !track.sound || !track.stages.every((stage) => stage.status === STATUS.ready)) return
+    if (track.gone || track.dirty || batch.includes(track) || !track.sound || !track.stages.every((stage) => stage.status === STATUS.ready || stage.status === STATUS.missing)) return
     const { sound } = track
     const key = await keyOf(track)
     if (!key || key === track.key || track.gone || track.dirty || batch.includes(track)) return
     const frames = Math.ceil(sound.seconds * sound.rate)
-    await kept.put(key, { rate: sound.rate, seconds: sound.seconds, channels: sound.channels.map((data) => data.slice(0, frames)) })
+    await kept.put(key, { rate: sound.rate, seconds: sound.seconds, channels: sound.channels.map((data) => data.slice(0, frames)), missing: track.stages.filter((stage) => !usable(stage)).map((stage) => stage.plugin) })
     if (track.key) await kept.drop(track.key)
     track.key = key
   }

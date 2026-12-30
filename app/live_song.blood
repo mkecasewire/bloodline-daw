@@ -41,10 +41,16 @@ priv struct Builder {
     device_changes: Vec<(str, Vec<str>)> = []
     device_losses: Vec<(str, Vec<str>)> = []
     plugins: Vec<(str, Vec<str>)> = []
+    plugins_came: Vec<(str, Vec<str>)> = []
+    plugins_changed: Vec<(str, Vec<str>)> = []
+    kept_plugins: u64 = 0
+    vst: Vst
+    conversions: Vec<LiveConversion>
 }
 
-/// The song for `Session.arrange`, within the limits of a project. `ids` holds the sample of each source, 0 for none.
-pub fn live_song(name: str, set: ableton.Set, ids: [u32]) -> (session.Arrangement, LiveReport) {
+/// The song for `Session.arrange`, within the limits of a project. `ids` holds the sample of each source, 0 for none. `vst` has
+/// the plugins of this computer, and `conversions` the settings of old ones that it took over.
+pub fn live_song(name: str, set: ableton.Set, ids: [u32], vst: Vst, conversions: [LiveConversion]) -> (session.Arrangement, LiveReport) {
     let strips: u64 = set.groups.len() + set.tracks.len() + set.returns.len() + 1
     let b = Builder {
         song: session.Arrangement {
@@ -52,6 +58,7 @@ pub fn live_song(name: str, set: ableton.Set, ids: [u32]) -> (session.Arrangemen
             loop_on: set.loop_on, loop_start: set.loop_start, loop_end: set.loop_end, master_gain: set.master_gain
         }
         report: LiveReport { changed: set.changed.clone(), left_out: set.left_out.clone() }, next: strips.to_u32() + 2
+        vst: Vst { known: vst.known.clone() }, conversions: conversions.to_vec()
     }
     let returns = std.num.min(set.returns.len(), session.MAX_TRACKS)
     // Groups and tracks in the order of the set, a group above its members.
@@ -142,7 +149,10 @@ fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, 
     let effects: Vec<session.Device> = []
     // The id of each effect, 0 for one that does not fit.
     let named: Vec<u32> = []
+    let kind = if s.place == set.main.place { session.RETURN } else { b.song.tracks[b.song.tracks.len() - 1].kind }
+    let (plugins, player_plugin) = b.plugins_of(made, on, kind == session.TRACK)
     for d in made.effects {
+        for (at, x) in plugins { if at == named.len() { effects.push(x.clone()) } }
         named.push(b.place_device())
         if named[named.len() - 1] == 0 { continue }
         let placed = session.Device { id: named[named.len() - 1], ..d.clone() }
@@ -153,7 +163,8 @@ fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, 
         }
         effects.push(move placed)
     }
-    let player: u32 = if made.instrument.is_some() { b.place_device() } else { 0 }
+    for (at, x) in plugins { if at >= named.len() { effects.push(x.clone()) } }
+    let player: u32 = if made.instrument.is_some() && player_plugin.is_none() { b.place_device() } else { 0 }
     for l in made.lanes {
         let target = if l.effect is .Some(k) { named[k] } else { player }
         if target != 0 && b.has_room(l.points.len()) { lanes.push(session.Lane { target, param: l.param, points: l.points.clone() }) }
@@ -165,12 +176,58 @@ fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, 
         let t = b.song.tracks.len() - 1
         b.song.tracks[t].effects = effects
         b.song.tracks[t].lanes.append_move(move lanes)
+        if player_plugin is .Some(d) { b.song.tracks[t].instrument = .Some(d.clone()) }
         if player != 0 && made.instrument is .Some(d) { b.song.tracks[t].instrument = .Some(session.Device { id: player, ..d.clone() }) }
     }
-    for text in made.changed { tell_of(mut b.device_changes, text, on) }
+    for text in made.changed { if player_plugin.is_none() || made.guess != .Some(text.clone()) { tell_of(mut b.device_changes, text, on) } }
     for text in made.left_out { tell_of(mut b.device_losses, text, on) }
-    for x in made.plugins { if x.on { tell_of(mut b.plugins, x.name, on) } }
     made
+}
+
+// The plugins of a strip as devices: those among its effects, each with the number of effects before it, and its instrument.
+// Those in racks come last, so that they take no room from the ones that run.
+fn Builder.plugins_of(mut b: Builder, made: LiveDevices, on: str, plays: bool) -> (Vec<(u64, session.Device)>, Option<session.Device>) {
+    let effects: Vec<(u64, session.Device)> = []
+    let player: Option<session.Device> = .None
+    let free = plays && (made.instrument.is_none() || made.guess.is_some())
+    for rack in [false, true] {
+        for x in made.plugins {
+            if x.rack != rack { continue }
+            // Without its number a VST3 plugin can never be found again.
+            let known: Option<ableton.Plugin> = if x.plugin is .Some(p) && (p.vst2 || !p.id.is_empty()) { .Some(p.clone()) } else { .None }
+            let .Some(p) = move known else {
+                if x.on { tell_of(mut b.plugins, "The plugin ${short_name(x.name)}", on) }
+                continue
+            }
+            let (plugin, how) = b.vst.match_live(p, b.conversions)
+            let name = "${short_name(plugin.name)}${if p.vst2 { " (VST2)" } else { "" }}"
+            // A synth of ours is better than silence, so a missing instrument only waits for a companion that was not there.
+            let sits = free && !rack && p.instrument && x.on && player.is_none() && !(how is .Missing | .NoVersion)
+            plugin.instrument = p.instrument && !sits
+            if !session.valid_plugin(plugin) || (!sits && made.effects.len() + effects.len() >= session.MAX_EFFECTS) {
+                tell_of(mut b.plugins, "The plugin $name, which did not fit", on)
+                continue
+            }
+            let id = b.place_device()
+            if id == 0 { continue }
+            b.kept_plugins += 1
+            let runs = sits || (!rack && x.on && !plugin.active_id().is_empty())
+            let device = session.Device { id, kind: session.PLUGIN, on: runs, params: [], plugin: .Some(move plugin) }
+            if sits { player = .Some(move device) } else { effects.push((x.at, move device)) }
+            if p.damaged { tell_of(mut b.plugins, "The settings of $name, which are damaged or too large", on) }
+            if rack { tell_of(mut b.plugins, "$name, in a rack. It is kept, switched off", on); continue }
+            if p.instrument && !sits && !(how is .Missing | .NoVersion) { tell_of(mut b.plugins, "$name, a second instrument. It is kept, switched off", on); continue }
+            match how {
+                .Ready => tell_of(mut b.plugins_came, "$name${if x.on { "" } else { ", switched off" }}", on)
+                .Waits => tell_of(mut b.plugins_changed, "$name plays once the companion is connected and has it", on)
+                .Missing => tell_of(mut b.plugins, "$name is not on this computer. Its place and settings are kept", on)
+                .NoVersion => tell_of(mut b.plugins, "$name has no VST3 version on this computer. Its place and settings are kept", on)
+                .Replaced => tell_of(mut b.plugins_changed, "$name became its VST3 version, with its settings", on)
+                .Reset => tell_of(mut b.plugins_changed, "$name became its VST3 version, with the usual settings of that. Compare it with Live", on)
+            }
+        }
+    }
+    (move effects, move player)
 }
 
 // The id of the track, group or return with this number in the file, or 0.
@@ -334,7 +391,10 @@ fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
     if b.sends > 0 { b.report.came.push("${ableton.count(b.sends, "send")} to returns.") }
     if b.lanes > 0 { b.report.came.push("${ableton.count(b.lanes, "lane")} of automation.") }
 
-    if b.devices > 0 { b.report.came.push("Instruments and effects as the closest ones here: ${b.devices}.") }
+    let ours = b.devices - b.kept_plugins
+    if ours > 0 { b.report.came.push("Instruments and effects as the closest ones here: $ours.") }
+    for (name, on) in b.plugins_came { b.report.came.push("The plugin $name, on ${some_names(on)}.") }
+    for (text, on) in b.plugins_changed { b.report.changed.push("${some_names(on)}: $text.") }
     for (text, on) in b.device_changes { b.report.changed.push("${some_names(on)}: $text") }
     if b.chances > 0 { b.report.changed.push("${ableton.count(b.chances, "note")} that Live plays only sometimes: now always.") }
 
@@ -348,6 +408,6 @@ fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
     if b.full_lanes > 0 { b.report.left_out.push("${ableton.count(b.full_lanes, "automation lane")}, because the project is full.") }
     if b.full_devices > 0 { b.report.left_out.push("${ableton.count(b.full_devices, "device")}, because the project is full.") }
     if b.sides > 0 { b.report.left_out.push("The track that ${ableton.count(b.sides, "compressor")} should listen to.") }
-    for (name, on) in b.plugins { b.report.left_out.push("The plugin ${short_name(name)}, on ${some_names(on)}.") }
+    for (name, on) in b.plugins { b.report.left_out.push("${some_names(on)}: $name.") }
     for (text, on) in b.device_losses { b.report.left_out.push("${some_names(on)}: $text") }
 }
