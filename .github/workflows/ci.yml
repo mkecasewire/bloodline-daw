@@ -66,6 +66,9 @@ jobs:
           key: blood-pkgs-0.0.24-linux-x86_64-${{ hashFiles('package.lock') }}
 
       - name: Check and test Blood packages
+        env:
+          # The slowest test takes 18 s on its own and shares the machine with all the others. The default is 30 s.
+          BLOOD_TEST_TIMEOUT_MS: 120000
         run: |
           blood --version
           blood pkg fetch
