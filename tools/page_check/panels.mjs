@@ -33,7 +33,7 @@ export const PANELS = [
   { name: 'launcher controller', open: ['Clip launcher or arrangement', 'Launcher: Assign to a controller…'], after: ['Clip launcher or arrangement'] },
   toggled('loudness', 'Loudness'),
   toggled('mixes', 'Mixes of the song'),
-  toggled('takes', 'Names, order and cuts of takes'),
+  panel('takes', 'Names, order and cuts of takes'),
   toggled('meters', 'Meters'),
   toggled('ideas', 'Ideas'),
   toggled('notepad', 'Notes'),
