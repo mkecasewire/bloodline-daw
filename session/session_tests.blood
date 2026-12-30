@@ -505,7 +505,7 @@ priv fn random_edit(mut s: Session, mut t: std.Tape, tempo: bool) {
     let by = beat - 20.0
     let device = pick_id([d.id for d in all_devices(s.project())], mut t)
     let chain = if t.pick(4) == 0 { 0 } else { track }
-    match t.pick(if tempo { 31 } else { 30 }) {
+    match t.pick(if tempo { 33 } else { 32 }) {
         0 => { let _ = s.add_track("T") }
         1 => { let _ = s.duplicate_track(track) }
         2 => { if t.pick(4) == 0 { let _ = s.delete_track(track) } }
@@ -532,6 +532,8 @@ priv fn random_edit(mut s: Session, mut t: std.Tape, tempo: bool) {
         27 => { let _ = if t.bool() { s.reorder_effect(device, t.pick(4)) } else { s.remove_device(device) } }
         28 => { let _ = s.set_device_param(device, t.pick(8).to_u32(), by) }
         29 => { let _ = if t.bool() { s.set_device_on(device, t.bool()) } else { s.set_device_sample(device, 0, t.pick(2).to_u32()) } }
+        30 => { let _ = s.add_note_clip(track, "N", beat, 0.5 + t.pick(24).to_f64() / 4.0, random_notes(mut t)) }
+        31 => { let _ = s.set_clip_notes(clip, random_notes(mut t)) }
         _ => { let _ = s.set_bpm(20.0 + beat * 9.0) }
     }
 }
@@ -749,7 +751,7 @@ test "equal material means identical omitted tables over 60 runs of 60 edits" {
                 for i in 0..full[12].to_u64() { assert full[sends + 4 * i..sends + 4 * i + 3] == before[sends + 4 * i..sends + 4 * i + 3] }
                 assert full[end..] == before[end..]
                 assert posted.len() == end && posted[14] == 0.0 && posted[15] == 0.0
-                assert posted[0..14] == full[0..14] && posted[16..] == full[16..end]
+                assert posted[0..14] == full[0..14] && posted[16] == 0.0 && posted[17..] == full[17..end]
             } else { assert posted == full }
             before = full
         }
