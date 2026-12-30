@@ -5,7 +5,7 @@ import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { openStore } from './store.js'
 import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
 
-const EFFECT = { play: 1, stop: 2, seek: 3, chooseFiles: 4, exportWav: 5, demo: 6, newProject: 7, chooseLiveSet: 11, chooseAudioFolder: 12, buildLiveSet: 13, preview: 20, stopPreview: 21, previewVolume: 22, dropFile: 23 }
+const EFFECT = { play: 1, stop: 2, seek: 3, chooseFiles: 4, exportWav: 5, demo: 6, newProject: 7, chooseLiveSet: 11, chooseAudioFolder: 12, buildLiveSet: 13, preview: 20, stopPreview: 21, previewVolume: 22, dropFile: 23, importFolder: 65, stopImport: 66 }
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
 const DEMO_BPM = 112
@@ -129,6 +129,8 @@ function perform(effect, argument) {
       return audio.stop()
     case EFFECT.seek:
       return audio.seek(argument)
+    case EFFECT.importFolder: return document.getElementById('import-folder').click()
+    case EFFECT.stopImport: return media.stop()
     case EFFECT.chooseFiles:
       return picker.click()
     case EFFECT.exportWav: {
@@ -144,6 +146,7 @@ function perform(effect, argument) {
     case EFFECT.buildLiveSet:
       return enqueue(buildLiveSet)
     case EFFECT.newProject:
+      media.stop(true)
       audio.dropSamples()
       return store.clear()
   }
@@ -204,31 +207,27 @@ async function importSample(name, { rate, channels }) {
   return id
 }
 
-/** Imports files and places them at a point of the surface; a negative x means at the playhead. */
-async function importFiles(files, x, y) {
-  for (const file of files) {
-    const progress = `Importing ${file.name}…`
-    status(progress)
-    try {
-      const sample = await audio.decode(file).catch(() => {
-        throw Error('the browser cannot read this kind of file')
-      })
-      const name = file.name.replace(/\.[^.]+$/, '') || file.name
-      const [id, bpm] = await Promise.all([importSample(name, sample), findTempo(sample)])
-      if (bpm) ui.exports.app_import_tempo(ui.handle, id, bpm)
-      // Before the app adds its own message about the tempo.
-      status('')
-      if (!ui.exports.app_import_end(ui.handle, id, x, y)) {
-        ui.exports.app_import_cancel(ui.handle, id)
-        throw Error('there is no room for it in the project')
-      }
-      store.putSample(id, sample)
-      ui.wake()
-    } catch (error) {
-      status('')
-      show(`${file.name} was not imported: ${error.message}.`)
-    }
+// The folder picker in index.html binds a batch of files to this page's import queue.
+export const media = { enqueue, show, status, decode: audio.decode, openLiveSet, importFile }
+
+/** Feeding the last frame already fills Project audio. A point also places the sample on the lanes. */
+async function importFile({ file, tags, sample }, point, previous, signal) {
+  const { exports, handle } = ui
+  let id = previous
+  if (!id) {
+    const name = tags.title || file.name.replace(/\.[^.]+$/, '') || file.name
+    const bpm = tags.bpm || await findTempo(sample)
+    if (signal.aborted) return
+    id = await importSample(name, sample)
+    if (bpm) exports.app_import_tempo(handle, id, bpm)
   }
+  if (point && !exports.app_import_end(handle, id, ...point)) {
+    if (!previous) exports.app_import_cancel(handle, id)
+    throw Error('there is no room for it in the project')
+  }
+  if (!previous) await store.putSample(id, sample)
+  ui.wake()
+  return id
 }
 
 async function loadDemo() {
@@ -410,7 +409,7 @@ async function exportWav(plan) {
 picker.addEventListener('change', () => {
   const files = [...picker.files]
   picker.value = ''
-  enqueue(() => importFiles(files, -1, -1))
+  media.start(files, [-1, -1])
 })
 
 setPicker.addEventListener('change', () => {
@@ -446,11 +445,7 @@ addEventListener('drop', (event) => {
   if (!bringsFiles(event)) return
   event.preventDefault()
   overlay.hidden = true
-  const files = [...event.dataTransfer.files]
-  const point = surfacePoint(event)
-  if (!ui) return
-  const set = files.find((file) => /\.als$/i.test(file.name))
-  enqueue(() => (set ? openLiveSet(set) : importFiles(files, ...point)))
+  if (ui) media.start(event.dataTransfer, surfacePoint(event))
 })
 
 // Captured on the window, so the app decides before the UI host scrolls or the browser zooms.

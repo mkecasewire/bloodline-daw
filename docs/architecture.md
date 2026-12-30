@@ -109,7 +109,7 @@ bl_tempo(left: [f32], right: [f32], sample_rate: f32) -> f64       beats per min
 
 `bl_demo_sample` synthesises the demo song's loops (0 drums, 1 bass, 2 chords, 3 lead) with the `audio` package. It returns
 the frames needed and writes only if both slices are long enough. It needs no handle and runs in a
-worker, like `bl_tempo`, which the page asks about every imported file.
+worker, like `bl_tempo`, which the page asks about imported audio without a tempo tag or filename hint.
 
 `bl_warp` plays a recording along a map of time, at another pitch if asked. `map` holds pairs of seconds, in the recording
 and in the result, from 0 and rising. It returns the frames needed, 0 if it refuses the map, and writes only if both outputs
@@ -191,6 +191,19 @@ successful autosave removes unreferenced files from IndexedDB.
 
 On load, samples keep the ids in the saved project, so the host can feed the engine from storage. The host calls
 `app_import_begin` only for new audio; peaks are saved inside the project.
+
+## Importing audio, folders and video
+
+Effect `65` opens the media folder input, separate from the Live set audio search. Effect `66` stops the current
+batch. `app_notice` with a leading U+001F updates the progress line and Stop button. Sending just U+001F clears
+them. Ordinary notices still use the status bar. A batch with skipped files or errors gets one scrollable report.
+
+The page calls `gather` during the drop or picker event. It queues `decodeAll` with the other host jobs. The browser
+decodes audio or a video's soundtrack. Each different sound goes into Project audio once per batch. The host uses
+the title and tempo when present and stores the audio before accepting the next file. Dropping up to four loose
+files also calls `app_import_end` at the drop point for each, reusing ids for identical sound. Choosing up to four
+loose files places them at the marker or playhead. A folder or larger selection adds no clips. Stopping keeps
+completed files and lets work already in progress finish. Only a Live set dropped on its own opens the Live importer.
 
 ## Importing an Ableton Live set
 

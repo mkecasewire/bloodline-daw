@@ -178,7 +178,7 @@ pub fn app_host_state(handle: u64, save: u32, sound: u32, sample_rate: f32) {
 pub fn app_notice(handle: u64, text: [u8]) {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.notice = try { std.text.from_utf8_slice(text)? } catch { std.Malformed => return }
+    s.model.host_notice(try { std.text.from_utf8_slice(text)? } catch { std.Malformed => return })
     s.model.stale = true
 }
 

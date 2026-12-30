@@ -1415,3 +1415,23 @@ test "removing unused files asks first and protects the song and its history" {
     assert r.m.notice.contains("Kept 1")
     assert r.m.song.undo() && r.m.song.clip(clip).is_some()
 }
+
+test "the project menu can import a folder and stop it from the status bar" {
+    let r = Rig.empty()
+    r.press_button("Project menu")
+    assert r.controls("Import a folder…").len() == 1
+    r.press_button("Import a folder…")
+    assert r.m.effects == [(65u32, 0.0f64)]
+    r.m.host_notice("\u{1f}Importing 1 of 4")
+    let id = sample(mut r.m, "From a folder", 1.0)
+    r.redraw()
+    assert r.m.files == [id] && r.m.song.project().tracks.is_empty()
+    assert r.controls("Stop import").len() == 1
+    r.press_button("Stop import")
+    assert r.m.effects[1] == (66, 0.0)
+    r.m.host_notice("\u{1f}")
+    r.redraw()
+    assert r.controls("Stop import").is_empty()
+    r.m.host_notice("Exporting the mix…")
+    assert r.m.notice == "Exporting the mix…"
+}

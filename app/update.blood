@@ -173,6 +173,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Nudge { knob, up } => m.nudge(knob, up)
         .ResetKnob { knob } => m.set_knob(knob, if knob is .Pan { .. } { 0.0 } else { 1.0 })
         .Import => m.ask(CHOOSE_FILES, 0.0)
+        .ImportFolder => m.ask(65, 0.0)
+        .StopImport => m.ask(66, 0.0)
         .Export => if m.song.project().clips.is_empty() { m.notice = "There is nothing to export yet." } else { m.ask(EXPORT_WAV, 0.0) }
         .NewProject => replace(mut m, false)
         .Demo => replace(mut m, true)

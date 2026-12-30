@@ -163,6 +163,8 @@ pub enum Msg {
     Nudge { knob: Knob, up: bool }
     ResetKnob { knob: Knob }
     Import
+    ImportFolder
+    StopImport
     Export
     NewProject
     Demo
@@ -232,6 +234,7 @@ pub struct Model {
     pub edit: Option<Edit>
     pub host: Host
     pub notice: str
+    pub import_progress: str = ""
     /// The Live set being imported, or imported last.
     pub live: Option<LiveImport>
     pub dropped: Option<Dropped>
