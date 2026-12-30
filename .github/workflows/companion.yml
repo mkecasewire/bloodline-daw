@@ -12,7 +12,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # In the private repository only for a joined round. A session can build and check the Linux program itself.
   windows:
+    if: github.event.repository.private == false || contains(github.event.pull_request.labels.*.name, 'round')
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
@@ -44,6 +46,7 @@ jobs:
 
   # The folder for Linux is an empty shell, which must go on compiling as the shared code changes.
   linux:
+    if: github.event.repository.private == false
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
