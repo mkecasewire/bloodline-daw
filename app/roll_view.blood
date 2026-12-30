@@ -1,11 +1,6 @@
 /// Draws the note editor.
 namespace app;
 
-priv const PAPER: u32 = 0xE9EAEB
-priv const PAPER_DARK: u32 = 0xC6C7C8
-priv const PAPER_SCALE: u32 = 0xE3E7EF
-priv const LINE_STEP: u32 = 0xD0D2D5
-priv const LINE_BEAT: u32 = 0xAFB1B4
 priv const MENU_ITEM_H: f64 = 20.0
 
 priv fn ask(move msg: RollMsg) -> Msg { Msg.Roll { msg } }
@@ -22,13 +17,13 @@ pub fn Roll.field_id(r: Roll, field: NoteField) -> ui.Id {
 
 priv fn field_ix(f: NoteField) -> u64 { match f { .Pitch => 0, .Start => 1, .Length => 2, .Velocity => 3 } }
 
-/// Draws the note editor in the element with the id `home`, `w` by `h` pixels.
-pub fn draw_roll(mut v: ui.View<Msg>, r: Roll) {
+/// Draws the note editor in the element with the id `home`, `w` by `h` pixels. `more` offers another clip in the song.
+pub fn draw_roll(mut v: ui.View<Msg>, r: Roll, more: bool) {
     let bg = v.style(ui.Style { bg: .Some(rgb(PANEL)), clip_children: true })
     v.stack("roll", ui.Box { w: px(r.w), h: px(r.h), style: bg }) { mut v =>
         if r.zoom <= 0.0 { return }
         v.row("parts", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            if r.changing is .Some(c) { draw_changing(mut v, r, c) } else { draw_side(mut v, r) }
+            if r.changing is .Some(c) { draw_changing(mut v, r, c) } else { draw_side(mut v, r, more) }
             v.col("work", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 draw_roll_tools(mut v, r)
                 draw_roll_ruler(mut v, r)
@@ -44,7 +39,7 @@ pub fn draw_roll(mut v: ui.View<Msg>, r: Roll) {
 }
 
 // The clips in view, the values of the selected notes, and the button for another clip.
-priv fn draw_side(mut v: ui.View<Msg>, r: Roll) {
+priv fn draw_side(mut v: ui.View<Msg>, r: Roll, more: bool) {
     let bg = fill(mut v, FIELD)
     v.col("side", ui.Box { w: px(FILES_W), h: .Fill, style: bg, pad: ui.Insets { left: 10.0, top: 30.0, right: 10.0, bottom: 8.0 } }) { mut v =>
         block(mut v, FILES_W - 1.0, 0.0, 1.0, r.h, rgb(RULE))
@@ -55,7 +50,7 @@ priv fn draw_side(mut v: ui.View<Msg>, r: Roll) {
         v.col("clips", ui.Box { h: px(36.0 + down), gap: 2.0 }) { mut v => if shared { draw_clip_rows(mut v, r) } }
         draw_values(mut v, r)
         v.space()
-        button(mut v, "new", "+ New note clip", .Plain, FILES_W - 21.0, 23.0, false, Msg.NewNotes { track: 0 })
+        if more { button(mut v, "new", "+ New note clip", .Plain, FILES_W - 21.0, 23.0, false, Msg.NewNotes { track: 0 }) }
     }
 }
 
@@ -125,11 +120,12 @@ priv fn draw_roll_tools(mut v: ui.View<Msg>, r: Roll) {
             v.text("effect", "Moves ${q.changed} ${if q.changed == 1 { "note" } else { "notes" }}.$lost", style)
             return
         }
-        button(mut v, "key", "${PITCH_NAMES[r.tonic.to_u64()]} ${ROLL_SCALES[r.scale].0}", .Plain, 124.0, 23.0, false, ask(.Open { menu: .Scale }))
+        button(mut v, "key", "${PITCH_NAMES[r.tonic.to_u64()]} ${ROLL_SCALES[r.scale].0}", .Plain, 118.0, 23.0, false, ask(.Open { menu: .Scale }))
         button(mut v, "scale", "Scale", if r.lock { .On } else { .Plain }, 57.0, 23.0, false, ask(.ToggleLock))
-        button(mut v, "quantise", "Quantise", .Plain, 72.0, 23.0, false, ask(.Quantise))
-        button(mut v, "out", "Zoom \u{2212}", .Plain, 62.0, 23.0, false, ask(.Zoom { closer: false }))
-        button(mut v, "in", "Zoom +", .Plain, 62.0, 23.0, false, ask(.Zoom { closer: true }))
+        button(mut v, "quantise", "Quantise", .Plain, 60.0, 23.0, false, ask(.Quantise))
+        value_button(mut v, "hear", "Hear notes while writing", "Hear", if r.hear { .On } else { .Plain }, 48.0, 23.0, ui.Font.aligned(11.0, 0, .Center), ask(.ToggleHear))
+        button(mut v, "out", "Zoom \u{2212}", .Plain, 46.0, 23.0, false, ask(.Zoom { closer: false }))
+        button(mut v, "in", "Zoom +", .Plain, 46.0, 23.0, false, ask(.Zoom { closer: true }))
         draw_parts_tools(mut v, r, r.parts_on)
         draw_change_button(mut v, r)
     }
@@ -169,15 +165,32 @@ priv fn draw_keys(mut v: ui.View<Msg>, r: Roll) {
         let (low, high) = (r.pitch_at(r.grid_h()), r.pitch_at(0.0))
         for p in low..high + 1 {
             let y = r.y_of(p)
-            if is_black(p) { block(mut v, 0.0, y, KEYS_W - 1.0, PITCH_H - 1.0, rgb(DARK)) }
+            let pressed = r.key == .Some(p)
+            if pressed || (r.drums.is_empty() && is_black(p)) { block(mut v, 0.0, y, KEYS_W - 1.0, PITCH_H - 1.0, rgb(if pressed { ON } else { EBONY })) }
             block(mut v, 0.0, y + PITCH_H - 1.0, KEYS_W, 1.0, rgb(SOFT_RULE))
         }
         block(mut v, KEYS_W - 1.0, 0.0, 1.0, r.grid_h(), rgb(RULE))
         for p in low..high + 1 {
+            if !r.drums.is_empty() {
+                let key = p - catalog.DRUM_FIRST.to_i32()
+                if key >= 0 && key.to_u64() < r.drums.len() { write(mut v, r.drums[key.to_u64()], 6.0, r.y_of(p) + 1.0, KEYS_W - 8.0, 13.0, TEXT, ui.Font.sized(10.5, 0)) }
+                continue
+            }
             if is_black(p) { continue }
             let font = ui.Font.aligned(10.5, if p % 12 == 0 { ui.FACE_BOLD } else { 0 }, .Right)
-            write(mut v, pitch_text(p), 4.0, r.y_of(p) + 1.0, KEYS_W - 20.0, 13.0, TEXT, font)
+            write(mut v, pitch_text(p), 4.0, r.y_of(p) + 1.0, KEYS_W - 20.0, 13.0, if r.key == .Some(p) { WHITE } else { TEXT }, font)
         }
+        let clear = invisible(mut v)
+        v.button_box("press", "Piano keys", .Fill, .Fill, clear, ask(.Key { pitch: .None }))
+        v.on_input(|move e| {
+            let pitch = r.pitch_at(std.f64.clamp(e.y.to_f64(), 0.0, r.grid_h() - 1.0))
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(ask(.Key { pitch: .Some(pitch) }))
+                .Move => if r.key.is_some() && r.key != .Some(pitch) { .Send(ask(.Key { pitch: .Some(pitch) })) } else { .Pass }
+                .Up { .. } | .Cancel => .Send(ask(.Key { pitch: .None }))
+                _ => .Pass
+            }
+        })
     }
 }
 
@@ -250,7 +263,7 @@ priv fn spoken(r: Roll) -> str {
 priv fn paint_playhead(mut v: ui.View<Msg>, r: Roll, h: f64) {
     let (from, to) = r.span()
     paint_dashes(mut v, r.x_of(r.marker), r.grid_w(), 0.0, h)
-    if r.playhead is .Some(at) && at >= from && at < to { block(mut v, std.f64.round(r.x_of(at)) - 1.0, 0.0, 2.0, h, rgb(RED)) }
+    if r.playhead is .Some(at) && at >= from && at < to { block(mut v, std.f64.round(r.x_of(at)) - 1.0, 0.0, 2.0, h, rgb(SIGNAL)) }
 }
 
 // The lines of the grid's steps, beats and bars, none closer than 8 pixels.
@@ -291,7 +304,7 @@ priv fn paint_paper(mut v: ui.View<Msg>, r: Roll) {
         block(mut v, 0.0, r.y_of(p) + PITCH_H - 1.0, w, 1.0, rgb(LINE_STEP))
     }
     paint_lines(mut v, r, h)
-    paint_parts(mut v, r)
+    paint_other_parts(mut v, r)
 }
 
 priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
@@ -300,7 +313,7 @@ priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
     for c in r.clips { if c.id != r.clip { paint_behind(mut v, r, c, 0.4, 1.0) } }
     let hue = track_colour(r.colour)
     let edge = ClipInks.of(hue, false).edge
-    let pale = ui.Color.mix_srgb(hue, rgb(PAPER), 0.7)
+    let pale = TrackInks.of(hue).pale
     // Selected notes come last, over their neighbours.
     for front in [false, true] {
         for i in 0..r.list.len() {
@@ -368,7 +381,7 @@ priv fn draw_velocity(mut v: ui.View<Msg>, r: Roll) {
 priv fn paint_columns(mut v: ui.View<Msg>, r: Roll) {
     paint_lines(mut v, r, VELOCITY_H)
     block(mut v, 0.0, 0.0, r.grid_w(), 1.0, rgb(RULE))
-    let ink = ui.Color.mix_srgb(track_colour(r.colour), rgb(0), 0.3)
+    let ink = TrackInks.of(track_colour(r.colour)).column
     let n = r.grid_w().to_u64() + 1
     for front in [false, true] {
         // Of the columns on one pixel only the tallest shows.

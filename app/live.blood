@@ -6,11 +6,13 @@ pub struct LiveImport {
     pub name: str
     pub set: ableton.Set
     pub found: Vec<bool>
+    pub conversions: Vec<LiveConversion> = []
+    pub room: u64 = 0
     pub report: LiveReport = LiveReport {}
 }
 
 @derive(std.Json)
-priv struct Needs { files: Vec<ableton.File>, sources: Vec<ableton.Source> }
+priv struct Needs { files: Vec<ableton.File>, sources: Vec<ableton.Source>, conversions: Vec<LiveConversion> }
 
 priv const LIVE_W: f64 = 520.0
 priv const ROW: f64 = 18.0
@@ -29,7 +31,9 @@ pub fn Model.open_live(mut m: Model, name: str, xml: [u8]) -> bool {
     } }
     add_live_recordings(mut set)
     let found = [false for _ in set.files]
-    m.live = .Some(LiveImport { name: name.clone(), set, found })
+    let pending = LiveImport { name: name.clone(), set, found }
+    pending.prepare_plugins(m.vst)
+    m.live = .Some(move pending)
     m.menu = .LiveSet
     true
 }
@@ -37,7 +41,7 @@ pub fn Model.open_live(mut m: Model, name: str, xml: [u8]) -> bool {
 /// The files and sources of the set as JSON.
 pub fn Model.live_needs(m: Model) -> str {
     if m.live is .Some(x) {
-        std.json.encode(Needs { files: x.set.files.clone(), sources: x.set.sources.clone() })
+        std.json.encode(Needs { files: x.set.files.clone(), sources: x.set.sources.clone(), conversions: x.conversions.clone() })
     } else { "" }
 }
 
@@ -79,12 +83,15 @@ pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
 priv fn place_live(mut m: Model, mut x: LiveImport, ids: [u32]) -> bool {
     if ids.len() != x.set.sources.len() || m.taking() { return false }
     for id in ids { if id != 0 && !(m.song.sample(id) is .Some(s) && s.complete()) { return false } }
-    let (song, report) = live_song(x.name, x.set, ids)
+    let (song, report) = live_song(x.name, x.set, ids, m.vst, x.conversions)
     if !m.song.arrange(move song) { return false }
     x.report = report
     m.song.start_over(ids)
     m.reset_view()
     m.fit()
+    // An empty song would hide what came.
+    let p = m.song.project()
+    if p.clips.is_empty() && !p.cells.is_empty() { m.show_launcher(true) }
     true
 }
 
@@ -122,7 +129,10 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
         v.stack("live", ui.Box { h: .Fill }) { mut v =>
             let small = ui.Font.sized(11.0, 0)
             let clips: u64 = 0
-            for t in x.set.tracks { clips += t.clips.len() + t.note_clips.len() }
+            for t in x.set.tracks { 
+                clips += t.clips.len() + t.note_clips.len()
+                for s in t.slots { if !(s.held is .Nothing) { clips += 1 } }
+            }
             write(mut v, "Import “${x.name}”", 16.0, 12.0, LIVE_W - 32.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
             write(mut v, "${x.set.tracks.len()} tracks, $clips clips, ${short_number(x.set.bpm, 2)} bpm", 16.0, 32.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
             let ask = if count == 0 { "It uses no audio files." } else if missing == 0 { "All its audio files are found." } else {

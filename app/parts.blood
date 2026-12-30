@@ -1,145 +1,210 @@
-/// The other parts: the notes of other tracks, drawn faintly behind those of the clip in the note editor.
-namespace app;
+/// The named parts of the song: their names on the ruler, their menus, and going from one to another.
+namespace app
 
-priv const PART_W: f64 = 176.0
-/// How far the button is into the tools of the note editor.
-priv const PARTS_X: f64 = 613.0
-
-/// Which other parts show behind the notes. Kept while the app is open.
-pub struct Parts { pub on: bool = false, pub hidden: Vec<u32> = [] }
-
-/// A track with notes at the time in the editor. `clip` is its first one there.
-pub struct Part { pub track: u32, pub name: str, pub colour: u32, pub clip: u32, pub on: bool }
-
+/// Commands for the parts.
 @derive(Copy)
-pub enum PartsMsg {
-    Toggle
-    /// Shows a track or no longer.
-    Choose { track: u32 }
-    All { on: bool }
-    /// Goes over to a clip of another part.
-    Go { clip: u32 }
+pub enum PartMsg {
+    /// Names the part that begins at the start marker.
+    Add
+    /// Goes to the part before or after.
+    Step { next: bool }
+    /// Loops the part at a beat, or without one at the start marker.
+    Loop { beat: Option<f64> }
+    Delete { id: u32 }
+    Colour { id: u32, colour: u32 }
 }
 
-/// Handles a message about the other parts.
-pub fn Model.on_parts(mut m: Model, msg: PartsMsg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    if m.drag.is_some() || m.notes.is_none() { return cmds }
-    m.finish_edit()
-    m.notice = ""
-    match msg {
-        .Toggle => m.parts.on = !m.parts.on
-        .Choose { track } => {
-            // The first choice made with the switch off means: show this one.
-            if !m.parts.on { m.parts.hidden = [t.id for t in m.song.project().tracks if t.id != track] } else if m.parts.hidden.contains(track) {
-                m.parts.hidden = [t for t in m.parts.hidden if t != track]
-            } else { m.parts.hidden.push(track) }
-            m.parts.on = true
-        }
-        .All { on } => {
-            m.parts.hidden = if on { [] } else { [t.id for t in m.song.project().tracks] }
-            m.parts.on = true
-        }
-        .Go { clip } => m.open_notes(clip)
+// Names lie below the loop bar.
+priv const NAME_Y: f64 = 14.0
+priv const NAME_H: f64 = 15.0
+priv const NAME_MAX_W: f64 = 160.0
+priv const EDIT_W: f64 = 130.0
+// During playback, going back this soon after a part began goes to the one before it.
+priv const PART_BACK_S: f64 = 1.0
+
+/// The beat the last part begins on; 0 without parts.
+pub fn Model.last_part(m: Model) -> f64 {
+    let xs = m.song.project().markers.view_of()
+    if xs.is_empty() { 0.0 } else { xs[xs.len() - 1].beat }
+}
+
+/// The names in view, as places in the list with their left and right sides from the timeline's left edge. A name ends where
+/// the next one begins.
+pub fn part_names(m: Model) -> Vec<(u64, f64, f64)> {
+    let xs = m.song.project().markers.view_of()
+    let out: Vec<(u64, f64, f64)> = []
+    for i in 0..xs.len() {
+        let from = std.f64.floor(m.x_of(xs[i].beat))
+        if from >= m.timeline_w() { break }
+        // No measuring here: this is a little more than most names need.
+        let to = from + std.f64.min(NAME_MAX_W, 11.0 + 6.4 * xs[i].name.len().to_f64())
+        if i + 1 < xs.len() { to = std.f64.min(to, std.f64.max(from + 3.0, std.f64.floor(m.x_of(xs[i + 1].beat)) - 1.0)) }
+        if to > 0.0 { out.push((i, from, to)) }
     }
-    m.with_notes { mut n => n.seen = 0 }
-    m.sync_notes()
-    let turned_on = msg is .Toggle && m.parts.on
-    m.with_notes { mut n =>
-        n.roll.notice = if turned_on { n.roll.missed() } else { "" }
-        if msg is .Go { .. } { n.roll.menu = .None }
-        if n.roll.menu is .None { cmds.focus(n.roll.grid_id()) }
+    out
+}
+
+/// The part whose name is at a surface x.
+pub fn Model.part_under(m: Model, x: f64) -> Option<u32> {
+    let at = x - TIMELINE_X
+    let found: Option<u32> = .None
+    for (i, from, to) in part_names(m) { if at >= from && at < to { found = .Some(m.song.project().markers[i].id) } }
+    found
+}
+
+/// Paints the names. They go on the ruler before its text.
+pub fn paint_parts(mut v: ui.View<Msg>, m: Model, names: [(u64, f64, f64)]) {
+    let xs = m.song.project().markers.view_of()
+    for (i, from, to) in names {
+        let hue = track_colour(xs[i].colour)
+        block(mut v, from, NAME_Y, to - from, NAME_H, hue)
+        block(mut v, from, NAME_Y, 2.0, NAME_H, ui.Color.mix_srgb(hue, rgb(0), 0.6))
     }
-    cmds
 }
 
-// Why switching the parts on shows nothing, if so.
-priv fn Roll.missed(r: Roll) -> str {
-    if r.parts.is_empty() { return "No other track has notes at this time." }
-    let (low, high) = (r.pitch_at(r.grid_h()), r.pitch_at(0.0))
-    let (above, below) = (false, false)
-    for c in r.behind { for n in c.list {
-        if n.pitch >= low && n.pitch <= high { return "" }
-        if n.pitch > high { above = true } else { below = true }
-    } }
-    if above && below { "The other parts are higher and lower. Scroll to see them." } else if above { "The other parts are higher. Scroll up to see them." } else if below { "The other parts are lower. Scroll down to see them." } else { "" }
-}
-
-/// Gives the editor the notes of the tracks other than `home` during the time it shows. The clips in `shown` are there already.
-pub fn Model.lay_parts(m: Model, mut r: Roll, home: u32, shown: Vec<u32>) {
-    let (from, to) = r.span()
+/// Writes the names, with a button over each for the keyboard and screen readers, and the field that renames one.
+pub fn draw_parts(mut v: ui.View<Msg>, m: Model, names: [(u64, f64, f64)]) {
     let p = m.song.project()
-    let rows = Map.new<u32, u64>()
-    r.parts = [Part { track: t.id, name: t.name.clone(), colour: t.colour, clip: 0, on: m.parts.on && !m.parts.hidden.contains(t.id) } for t in p.tracks]
-    for i in 0..r.parts.len() { rows.insert(r.parts[i].track, i) }
-    r.behind = []
-    let first = Vec.filled(r.parts.len(), std.f64.INFINITY)
-    for c in p.clips {
-        if c.track == home || c.start >= to || c.start + c.dur <= from || !m.has_notes(c) { continue }
-        let i = rows.get(c.track) ?? continue
-        if c.start < first[i] {
-            first[i] = c.start
-            r.parts[i].clip = c.id
-        }
-        if !r.parts[i].on || shown.contains(c.id) { continue }
-        let origin = c.start - c.offset
-        // As far as they are heard here.
-        let (a, b) = (std.f64.max(from, c.start), std.f64.min(to, c.start + c.dur))
-        let list = [n for n in m.song.clip_notes(c.id) ?? [] if !n.mute && n.start + origin >= c.start && n.start + origin < b && n.start + n.length + origin > a]
-        r.behind.push(RollClip { id: c.id, name: "", colour: r.parts[i].colour, from: c.start, to: c.start + c.dur, origin, list, track: c.track })
+    for (i, from, to) in names {
+        write(mut v, p.markers[i].name, from + 6.0, NAME_Y + 1.0, to - from - 7.0, 13.0, TEXT, ui.Font.sized(10.5, ui.FACE_SEMIBOLD))
     }
-    r.parts = [Part { track: x.track, name: x.name.clone(), colour: x.colour, clip: x.clip, on: x.on } for x in r.parts if x.clip != 0]
-}
-
-/// Draws the notes of the other parts.
-pub fn paint_parts(mut v: ui.View<Msg>, r: Roll) { for c in r.behind { paint_behind(mut v, r, c, 0.4, 0.0) } }
-
-/// The switch and the button of its menu.
-pub fn draw_parts_tools(mut v: ui.View<Msg>, r: Roll, on: bool) {
-    group(mut v, "parts") { mut v =>
-        button(mut v, "others", "Other parts", if on { .On } else { .Plain }, 78.0, 21.0, true, Msg.Parts { msg: .Toggle })
-        icon_button(mut v, "choose", "Choose other parts", .Caret, .Plain, 20.0, 21.0, true, Msg.Roll { msg: .Open { menu: .Parts } })
-    }
-}
-
-/// The menu of the parts: a box that shows or hides each, and its name, which goes over to its clip.
-pub fn draw_parts_menu(mut v: ui.View<Msg>, r: Roll) {
-    let count = r.parts.len()
-    let tall = std.f64.max(1.0, std.f64.floor((r.h - ROLL_TOOLS_H - 6.0) / MENU_ITEM_H) - 1.0).to_u64()
-    let wide = std.f64.max(1.0, std.f64.floor((r.w - FILES_W - 16.0) / PART_W)).to_u64()
-    let listed = std.num.min(count, tall * wide)
-    let rows = std.num.clamp(listed, 1, tall)
-    let w = std.num.max(1, (listed + tall - 1) / tall).to_f64() * PART_W
-    let x = std.f64.max(4.0, std.f64.min(PARTS_X, r.w - FILES_W - w - 8.0))
-    roll_menu(mut v, x, w, rows + 1) { mut v =>
-        v.row("lists", ui.Box { w: .Fill, h: px(rows.to_f64() * MENU_ITEM_H) }) { mut v =>
-            if count == 0 { write(mut v, "No other notes at this time", 8.0, 3.0, w - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
-            for col in 0..(listed + tall - 1) / tall { v.col_ix(col, ui.Box { w: px(PART_W) }) { mut v =>
-                for i in col * tall..std.num.min(listed, (col + 1) * tall) { draw_part(mut v, i, r.parts[i]) }
-            } }
-        }
-        v.row("all", ui.Box { w: .Fill, h: px(MENU_ITEM_H) }) { mut v =>
-            if count > 0 {
-                v.col("show", ui.Box { w: px(72.0), h: .Fill }) { mut v => item(mut v, "item", "Show all", 72.0, false, Msg.Parts { msg: .All { on: true } }) }
-                v.col("hide", ui.Box { w: px(72.0), h: .Fill }) { mut v => item(mut v, "item", "Hide all", 72.0, false, Msg.Parts { msg: .All { on: false } }) }
-            }
-            if count > listed { write(mut v, "+${count - listed}", 146.0, 3.0, 30.0, 14.0, DIM_TEXT, ui.Font.sized(10.5, 0)) }
-        }
-    }
-}
-
-priv fn draw_part(mut v: ui.View<Msg>, i: u64, p: Part) {
-    v.row_ix(i, ui.Box { w: px(PART_W), h: px(MENU_ITEM_H) }) { mut v =>
-        v.stack("show", ui.Box { w: px(24.0), h: px(MENU_ITEM_H) }) { mut v =>
+    for (i, from, to) in names {
+        let x = p.markers[i]
+        let id = x.id
+        let typing = m.edit is .Some(e) && e.what == (Editing.Part { id })
+        let left = std.f64.max(0.0, if typing { std.f64.min(from, m.timeline_w() - EDIT_W) } else { from })
+        let pad = ui.Insets { left: left.to_f32(), top: (if typing { 8.0 } else { NAME_Y }).to_f32(), right: 0.0, bottom: 0.0 }
+        v.col_at("part", id.to_u64(), ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+            if typing && m.edit is .Some(e) { edit_field(mut v, e, "Name of the part", EDIT_W, 21.0); return }
             let clear = invisible(mut v)
-            v.button_box("press", "Show ${p.name}", .Fill, .Fill, clear, Msg.Parts { msg: .Choose { track: p.track } })
-            v.describe(if p.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-            v.stack("box", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                v.decorative()
-                let hue = track_colour(p.colour)
-                block(mut v, 7.0, 4.0, 12.0, 12.0, ClipInks.of(hue, false).edge)
-                block(mut v, 8.0, 5.0, 10.0, 10.0, if p.on { hue } else { rgb(FIELD) })
-            }
+            v.button_box("name", x.name, px(to - left), px(NAME_H), clear, Msg.Edit { what: .Part { id } })
+            v.describe(0, "Part of the song at ${ruler_label(x.beat, p.beats_per_bar)}. Enter renames it, Delete removes it.")
+            v.on_key(.Delete, ui.Mods {}, Msg.Part { msg: .Delete { id } })
+            v.on_input(|move e| { pointer(m, e, .Ruler) })
         }
-        v.col("go", ui.Box { w: px(PART_W - 24.0), h: .Fill }) { mut v => item(mut v, "item", p.name, PART_W - 24.0, false, Msg.Parts { msg: .Go { clip: p.clip } }) }
+    }
+}
+
+/// What the status bar says about a name on the ruler.
+pub fn Model.part_hint(m: Model, id: u32) -> str {
+    let .Some(x) = m.song.marker(id) else { return "" }
+    "${x.name}, at ${ruler_label(x.beat, m.song.project().beats_per_bar)}. Click to go there, drag to move it, double-click to rename. Double-click beside it to loop the part."
+}
+
+/// Does what a key or a menu asks for.
+pub fn Model.on_part(mut m: Model, msg: PartMsg) {
+    match msg {
+        .Add => name_part(mut m)
+        .Step { next } => step_part(mut m, next)
+        .Loop { beat } => { let at = beat ?? m.marker; if !m.loop_part(at) { m.notice = "There is no named part at the start marker." } }
+        .Delete { id } => { let _ = m.song.delete_marker(id) }
+        .Colour { id, colour } => { let _ = m.song.set_marker_colour(id, colour) }
+    }
+}
+
+// The field opens at once, to type the name. Where a part begins already, it opens for that one.
+priv fn name_part(mut m: Model) {
+    let beat = m.marker
+    let found = m.song.project().markers.find_index({ x => std.f64.abs(x.beat - beat) < 0.001 })
+    let id: Option<u32> = if found is .Some(i) { .Some(m.song.project().markers[i].id) } else {
+        m.song.add_marker(beat, "Part ${m.song.project().markers.len() + 1}")
+    }
+    let .Some(made) = id else { m.notice = "A song has at most ${session.MAX_MARKERS} parts."; return }
+    show_beat(mut m, beat)
+    m.start_edit(.Part { id: made })
+}
+
+/// Puts the start marker, and during playback the playhead, at the beginning of a part.
+pub fn Model.go_to_part(mut m: Model, id: u32) {
+    let beat = if m.song.marker(id) is .Some(x) { x.beat } else { return }
+    m.mark(beat)
+}
+
+priv fn step_part(mut m: Model, next: bool) {
+    let at = if m.clock.playing { m.playhead() } else { m.marker }
+    let slack = if m.clock.playing && !next { std.f64.max(0.001, session.seconds_to_beats(PART_BACK_S, m.bpm())) } else { 0.001 }
+    let to: Option<f64> = .None
+    for x in m.song.project().markers {
+        if next && x.beat > at + slack { to = .Some(x.beat); break }
+        if !next && x.beat < at - slack { to = .Some(x.beat) }
+    }
+    let .Some(beat) = to else {
+        m.notice = if m.song.project().markers.is_empty() { "This song has no named parts yet. Shift+M names one at the start marker." }
+            else if next { "There is no part after this one." } else { "There is no part before this one." }
+        return
+    }
+    m.mark(beat)
+    show_beat(mut m, beat)
+}
+
+// Scrolls only if the beat is out of sight.
+priv fn show_beat(mut m: Model, beat: f64) {
+    let x = m.x_of(beat)
+    if x >= 0.0 && x < m.timeline_w() - 20.0 { return }
+    m.left = std.f64.max(0.0, beat - 0.1 * m.timeline_w() / m.zoom)
+    m.clamp_view()
+}
+
+// The beats between the names around a beat. The first and the last part reach to the ends of the song.
+priv fn part_around(m: Model, beat: f64) -> Option<(f64, f64)> {
+    let p = m.song.project()
+    if p.markers.is_empty() { return .None }
+    let from: f64 = 0.0
+    let to = p.length()
+    for x in p.markers {
+        if x.beat > beat { to = x.beat; break }
+        from = x.beat
+    }
+    if to - from >= session.MIN_LOOP && beat < to { .Some((from, to)) } else { .None }
+}
+
+/// Loops the part at a beat and puts the start marker at its beginning. False if there is none.
+pub fn Model.loop_part(mut m: Model, beat: f64) -> bool {
+    let .Some((from, to)) = part_around(m, beat) else { return false }
+    if m.taking() { m.notice = stop_first("change the loop"); return true }
+    loop_over(mut m, from, to)
+    m.mark(from)
+    true
+}
+
+/// A beat on the grid like `snapped`, or where a part begins if that is closer.
+pub fn Model.snapped_to_part(m: Model, beat: f64, free: bool) -> f64 {
+    let best = m.snapped(beat, free)
+    if free || !m.snapping { return best }
+    let gap = if m.step() > 0.0 { std.f64.abs(best - beat) } else { std.f64.INFINITY }
+    for x in m.song.project().markers {
+        let off = std.f64.abs(x.beat - beat)
+        if off < gap && off * m.zoom <= MAGNET_PX {
+            gap = off
+            best = x.beat
+        }
+    }
+    best
+}
+
+/// Opens the menu for a right click on the ruler. Away from a name it also puts the start marker there.
+pub fn Model.part_context(mut m: Model, x: f64, y: f64) {
+    if m.grab_ruler(x, y) is .Part { id } { m.menu = .Part { id, x }; return }
+    if !m.taking() { m.marker = std.f64.clamp(m.snapped(m.beat_at(x), false), 0.0, session.MAX_BEATS) }
+    m.menu = .Ruler { x }
+}
+
+pub fn ruler_menu(mut v: ui.View<Msg>, m: Model, x: f64) {
+    let w = 200.0
+    let part = part_around(m, m.marker)
+    panel(mut v, m, x, LANES_Y, w, (if part.is_some() { 2.0 } else { 1.0 }) * ITEM_H) { mut v =>
+        shortcut_item(mut v, "Name this part", "Shift+M", w, Msg.Part { msg: .Add })
+        if part.is_some() { item(mut v, "loop", "Loop this part", w, false, Msg.Part { msg: .Loop { beat: .None } }) }
+    }
+}
+
+pub fn part_menu(mut v: ui.View<Msg>, m: Model, id: u32, x: f64) {
+    let .Some(part) = m.song.marker(id) else { return }
+    let w = 6.0 * 26.0 + 14.0
+    panel(mut v, m, x, LANES_Y, w, 3.0 * ITEM_H + 66.0) { mut v =>
+        item(mut v, "rename", "Rename", w, false, Msg.Edit { what: .Part { id } })
+        item(mut v, "loop", "Loop this part", w, false, Msg.Part { msg: .Loop { beat: .Some(part.beat) } })
+        item(mut v, "delete", "Delete", w, false, Msg.Part { msg: .Delete { id } })
+        swatches(mut v, part.colour, |colour| Msg.Part { msg: .Colour { id, colour } })
     }
 }

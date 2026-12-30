@@ -53,6 +53,9 @@ pub enum NoteField { Pitch, Start, Length, Velocity }
 /// What the note editor's controls and keys ask for.
 pub enum RollMsg {
     Touch { part: RollPart, t: Touch }
+    /// Presses a key of the piano, or lets go.
+    Key { pitch: Option<i32> }
+    ToggleHear
     Hover { grab: RollGrab }
     Tool { drawing: bool }
     Open { menu: RollMenu }
@@ -135,6 +138,10 @@ pub struct Roll {
     pub scale: u64 = 0
     /// Marks the pitches of the scale and keeps drawn and moved notes on them.
     pub lock: bool = false
+    /// What each key of a drum machine plays, from `catalog.DRUM_FIRST` up; empty for other instruments.
+    pub drums: Vec<str> = []
+    /// Whether pressed, drawn and dragged notes are heard.
+    pub hear: bool = true
     /// The clips shown together, with the one being edited; one or none if it is alone.
     pub clips: Vec<RollClip> = []
     /// The clip being edited, by its id in `clips`.
@@ -161,6 +168,9 @@ pub struct Roll {
     // Pixels between the top of the highest pitch and that of the grid.
     priv top: f64 = 0.0
     priv drag: Option<RollDrag> = .None
+    // The pitch and velocity of the note that the drag holds, and the pitch of a pressed piano key.
+    priv held: Option<(i32, f64)> = .None
+    priv key: Option<i32> = .None
     // The last press drew a note, so a double click does not open it.
     priv drew: bool = false
     priv hover: RollGrab = .None
@@ -241,7 +251,7 @@ pub fn Roll.turn_to(mut r: Roll, id: u32) {
 
 // Puts the notes in the middle between the top and the bottom.
 priv fn Roll.centre(mut r: Roll) {
-    let (low, high) = if r.list.is_empty() { (66i32, 66i32) } else { reach(r.list) }
+    let (low, high) = if r.list.is_empty() && !r.drums.is_empty() { (36i32, 45i32) } else if r.list.is_empty() { (66i32, 66i32) } else { reach(r.list) }
     r.top = (PITCHES - 1).to_f64() * PITCH_H - (low + high).to_f64() / 2.0 * PITCH_H - (r.grid_h() - PITCH_H) / 2.0
 }
 
@@ -266,6 +276,12 @@ pub fn Roll.shows(r: Roll, xs: [notes.Note], start: f64, offset: f64, dur: f64) 
 
 /// The new list after a finished gesture, once.
 pub fn Roll.take(mut r: Roll) -> Option<Vec<notes.Note>> { std.mem.replace(mut r.made, .None) }
+
+/// The pitch and velocity that should sound now, while something is held.
+pub fn Roll.sounding(r: Roll) -> Option<(i32, f64)> {
+    if r.key is .Some(p) { return .Some((p, NEW_VELOCITY)) }
+    if r.hear && r.drag.is_some() { r.held } else { .None }
+}
 
 /// Whether Escape has something to close or take back here.
 pub fn Roll.busy(r: Roll) -> bool {
@@ -629,6 +645,7 @@ priv fn press_roll(mut r: Roll, part: RollPart, t: Touch) {
         grab, from: t, at: t, beat, pitch: r.pitch_at(t.y), list: r.list.clone(), picked: r.picked.clone()
         was_picked, drawing, moved: drawing, clash: false
     })
+    r.held = if part is .Grid && held is .Some(ix) { .Some((r.list[ix].pitch, r.list[ix].velocity)) } else { .None }
     if held is .Some(ix) {
         if !was_picked {
             if !t.shift { r.pick_none() }
@@ -671,9 +688,10 @@ priv fn follow(mut r: Roll, d: RollDrag, t: Touch) -> bool {
             let start = std.f64.max(r.from, line_before(d.beat, r.unit(d.from.alt)))
             let end = std.f64.max(line_before(start, r.some_unit()) + r.some_unit(), line_after(r.beat_at(t.x), unit))
             let xs = [(n, false) for n in d.list]
+            let pitch = if r.lock { r.locked(d.pitch) } else { d.pitch }
+            r.held = .Some((pitch, NEW_VELOCITY))
             xs.push((notes.Note {
-                start: start - r.origin, length: std.f64.max(notes.MIN_LENGTH, std.f64.min(r.to, end) - start)
-                pitch: if r.lock { r.locked(d.pitch) } else { d.pitch }, velocity: NEW_VELOCITY
+                start: start - r.origin, length: std.f64.max(notes.MIN_LENGTH, std.f64.min(r.to, end) - start), pitch, velocity: NEW_VELOCITY
             }, true))
             r.preview(move xs)
         }
@@ -685,6 +703,9 @@ priv fn follow(mut r: Roll, d: RollDrag, t: Touch) -> bool {
             let sideways = std.f64.abs(t.x - d.from.x) >= CLICK_PX
             let shift = if sideways { r.within(mine, session.snap(at + by, unit) - at) } else { 0.0 }
             let moved = shifted(r.moved(mine, r.climb(n.pitch, r.pitch_at(t.y))), shift)
+            // `moved` has the notes of the drag in their order.
+            let own = [i for i in 0..ix if owns(d, i, ix)].len()
+            r.held = .Some((moved[own].pitch, n.velocity))
             let copy = d.from.cmd
             let xs = [(d.list[i], false) for i in 0..d.list.len() if copy || !owns(d, i, ix)]
             for m in moved { xs.push((m, true)) }
@@ -917,6 +938,8 @@ pub fn on_roll(mut r: Roll, move msg: RollMsg, move cmds: ui.Cmds<Msg>) -> ui.Cm
             change_notes(mut r, asked)
             if asked is .Pick { .. } { cmds.focus(r.grid_id()) }
         }
+        .Key { pitch } => r.key = pitch
+        .ToggleHear => r.hear = !r.hear
         // Everything else waits for a drag to end.
         other => if r.drag.is_none() {
             r.notice = ""

@@ -1,0 +1,210 @@
+namespace engine
+
+/// Two seconds of a quiet tone on every track.
+priv fn tone_plan(tracks: u64) -> (Engine, Vec<f64>) {
+    let e = open()
+    let tone = Vec.from_fn(16000) { i => 0.4 * std.f32.sin(0.1 * i.to_f32()) }
+    assert e.begin_sample(1, 1, 16000) && e.write_sample(1, 0, 0, tone)
+    let ids = Vec.from_fn(tracks) { i => (i + 1).to_f64() }
+    let clips = Vec.from_fn(tracks) { i => clip(i.to_f64(), 1.0, 0.0, 0.0, 16000.0) }
+    (move e, plan(ids, clips))
+}
+
+/// Three held synth notes and three effects, with a gap in time after each.
+priv fn busy() -> (Engine, Vec<f64>) {
+    let e = open()
+    let notes = with_notes(plan([1.0], []), [note(0, 9000, 50), note(100, 9000, 57), note(200, 9000, 62)])
+    let words = with_devices(notes, [(9.0, 0.0, catalog.SYNTH), (10.0, 0.0, catalog.SATURATOR), (11.0, 0.0, catalog.DELAY),
+                                     (12.0, 0.0, catalog.REVERB)])
+    assert e.set_plan(words) == PLAN_OK
+    (move e, move words)
+}
+
+test "an effect gives way without a click, a gap or a shift in time, and comes back the same way" {
+    for kind in [catalog.SATURATOR, catalog.LIMITER, catalog.CHORUS] {
+        let (e, dry) = tone_plan(1)
+        assert e.set_plan(with_devices(dry, [(9.0, 0.0, kind)])) == PLAN_OK
+        assert e.play(0.0)
+        let (before, _) = render(mut e, 1000, 128)
+        assert e.shed(3) == SHED_EFFECTS
+        // There is only one, so no later level takes more.
+        for level in 0..=10u32 { if level > 0 { assert e.shed(level) == SHED_NOTHING } }
+        let (off, _) = render(mut e, 3000, 128)
+        // The sound itself, exactly as late as the effect made it.
+        let late = e.latency()
+        for i in 1000..3000u64 { assert near(off[i], 0.4 * std.f32.sin(0.1 * (1000 + i - late).to_f32())) }
+        assert e.shed(0) == SHED_NOTHING
+        let (on, _) = render(mut e, 3000, 128)
+        let all = before.clone()
+        all.append_copy(off)
+        all.append_copy(on)
+        let usual = std.num.max(largest_step(before[500..]), std.num.max(largest_step(off[1000..]), largest_step(on[2000..])))
+        assert largest_step(all) <= 1.1 * usual
+        if kind == catalog.SATURATOR { assert loudest(on[2000..]) > 1.2 * loudest(off[1000..]) }
+    }
+}
+
+test "the costliest effects of ordinary tracks go first, an eighth at each level, and groups and the main track keep theirs" {
+    let e = open()
+    let dry = plan([1.0, 2.0, 3.0], [])
+    dry[36] = 1.0
+    let devices: Vec<(f64, f64, u32)> = []
+    for i in 0..4u64 { devices.push(((10 + i).to_f64(), 0.0, [catalog.LIMITER, catalog.REVERB, catalog.DELAY, catalog.PHASER][i])) }
+    for i in 0..4u64 { devices.push(((20 + i).to_f64(), 1.0, [catalog.SATURATOR, catalog.DELAY, catalog.CHORUS, catalog.REVERB][i])) }
+    devices.push((30.0, 2.0, catalog.SATURATOR))
+    devices.push((31.0, 3.0, catalog.SATURATOR))
+    assert e.set_plan(with_devices(dry, devices)) == PLAN_OK
+    let gone: [u64; 6] = [20, 13, 11, 23, 22, 12]
+    for i in 0..6u64 {
+        assert e.shed(3 + i.to_u32()) == SHED_EFFECTS
+        for u in e.units { assert (u.away.target == 1.0) == gone[..i + 1].any({ g => g == u.id }) }
+    }
+    assert e.shed(9) == SHED_NOTHING
+    // An effect added now counts too: six eighths of nine are seven.
+    devices.push((32.0, 1.0, catalog.SATURATOR))
+    devices.sort_by_key { d => (d.1 * 100.0 + d.0).to_u64() }
+    assert e.set_plan(with_devices(dry, devices)) == PLAN_OK
+    let off = 0u64
+    for u in e.units {
+        if u.away.target == 1.0 { off += 1 }
+        if u.id == 32 { assert u.away.target == 1.0 }
+    }
+    assert off == 7
+}
+
+test "at most 32 and then 16 voices play, and the quietest go first on every instrument" {
+    for kind in synth.KINDS {
+        let e = open()
+        let count = if kind == catalog.DRUMS { 16u64 } else { 14 }
+        let notes: Vec<Placed> = []
+        for t in 0..3u64 {
+            for k in 0..count {
+                let velocity = if t == 1 { 0.3 } else { 0.9 }
+                notes.push(Placed { track: t, start: k, end: 8000, pitch: (36 + k).to_u32(), velocity })
+            }
+        }
+        let words = with_devices(with_notes(plan([1.0, 2.0, 3.0], []), notes),
+                                 [(9.0, 0.0, kind), (10.0, 1.0, kind), (11.0, 2.0, kind)])
+        // The fader counts like the touch, for instruments that do not hear it.
+        words[27] = 0.2
+        // The sampler gets a recording that lasts.
+        let slots = slots_for(kind)
+        let first = 20 + 18 + 18 + words[10].to_u64()
+        for i in 0..3 * slots { words[first + i] = 1.0 }
+        add_constant(mut e, 1, 60000, 0.1)
+        assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+        let _ = render(mut e, 128, 128)
+        let all = e.voices()
+        // Some drums share a choke group.
+        assert if kind == catalog.DRUMS { all > 36 } else { all == 3 * count }
+        assert e.shed(1) == SHED_VOICES
+        let _ = render(mut e, 256, 128)
+        assert e.voices() == 32
+        let slot = e.current.players[1]
+        let quiet = e.players[slot].instrument.voices()
+        if kind != catalog.DRUMS { assert quiet == 32 - 2 * count }
+        // Enough voices are gone, so another call finds nothing to do at this level.
+        assert e.shed(1) == SHED_NOTHING
+        assert e.shed(2) == SHED_VOICES
+        let _ = render(mut e, 384, 128)
+        assert e.voices() == 16
+        assert e.players[slot].instrument.voices() < quiet
+        if kind != catalog.DRUMS { assert e.players[slot].instrument.voices() == 0 }
+    }
+}
+
+test "a voice fades out instead of being cut" {
+    let e = open()
+    let notes = Vec.from_fn(17) { i => Placed { track: i / 9, start: 0, end: 8000, pitch: (40 + i).to_u32(), velocity: 1.0 } }
+    let words = with_devices(with_notes(plan([1.0, 2.0], []), notes), [(9.0, 0.0, catalog.SYNTH), (10.0, 1.0, catalog.SYNTH)])
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let (before, _) = render(mut e, 1024, 128)
+    assert e.shed(1) == SHED_NOTHING && e.shed(2) == SHED_VOICES
+    let (after, _) = render(mut e, 1024, 128)
+    assert largest_step(after) < 1.3 * largest_step(before)
+}
+
+test "every level sounds the same each time and for any size of block" {
+    for level in [0u32, 2, 3, 5, 8] {
+        let runs: Vec<Vec<f32>> = []
+        for block in [128u64, 128, 50, 4096] {
+            let (e, _) = busy()
+            assert e.play(0.0)
+            let all: Vec<f32> = []
+            let (a, _) = render(mut e, 1280, block)
+            let _ = e.shed(level)
+            let (b, _) = render(mut e, 4000, block)
+            all.append_copy(a)
+            all.append_copy(b)
+            runs.push(move all)
+        }
+        // The same blocks give the same bits; others may round differently.
+        assert runs[1] == runs[0]
+        for r in 2..4u64 { for i in 0..5280u64 { assert near(runs[r][i], runs[0][i]) } }
+        assert loudest(runs[0]) > 0.01
+    }
+}
+
+test "once at rest and back at level 0, a song sounds as if nothing had given way" {
+    let (e, _) = busy()
+    let (fresh, _) = busy()
+    assert e.play(0.0)
+    let _ = render(mut e, 1000, 128)
+    assert e.shed(8) == SHED_EFFECTS
+    let _ = render(mut e, 1000, 128)
+    e.stop()
+    let _ = render(mut e, 40 * 8000, 4096)
+    assert !e.is_ringing()
+    let _ = e.shed(0)
+    let _ = render(mut e, 1024, 128)
+    assert e.play(0.0) && fresh.play(0.0)
+    let (a, _) = render(mut e, 4000, 128)
+    let (b, _) = render(mut fresh, 4000, 128)
+    for i in 0..4000u64 { assert near(a[i], b[i]) }
+}
+
+test "a track that another one follows stays in time when its effects are off" {
+    let words = duck_plan(true, false, true)
+    // A saturator takes the place of the limiter on the kick. It is late too, and gives way first.
+    let clips = plan([1.0, 2.0], [clip(1.0, 1.0, 0.0, 0.0, 8000.0), clip(0.0, 1.0, 1000.0, 0.0, 3000.0)])
+    clips[23] = 0.0
+    let keyed = with_devices(clips, [(11.0, 0.0, catalog.SATURATOR), (13.0, 1.0, catalog.COMPRESSOR)])
+    keyed[40] = words[40]
+    let e = duck_engine(keyed)
+    let _ = render(mut e, 512, 128)
+    assert e.shed(3) == SHED_EFFECTS
+    let (l, _) = render(mut e, 4000, 128)
+    for u in e.units { assert (u.away.now == 1.0) == (u.kind == catalog.SATURATOR) }
+    let at = 1000 - 512 + e.latency()
+    assert e.latency() > 0
+    for i in 100..at { assert near(l[i], 0.5) }
+    assert l[at] < l[at - 1] && l[at + 1500] < 0.2
+}
+
+test "an effect that follows another track or the beat gives way and comes back too" {
+    let beat = with_devices(plan([1.0, 2.0], [clip(1.0, 1.0, 0.0, 0.0, 8000.0)]), [(13.0, 1.0, catalog.DUCKER)])
+    for words in [duck_plan(true, false, false), move beat] {
+        let e = duck_engine(words)
+        let heard: Vec<f32> = []
+        hear(mut e, mut heard, 1600)
+        assert e.shed(8) == SHED_EFFECTS
+        hear(mut e, mut heard, 1600)
+        for i in 1800..3200u64 { assert near(heard[i], 0.5) }
+        assert e.shed(0) == SHED_NOTHING
+        // Back at 4000 at the latest, when the next beat comes.
+        hear(mut e, mut heard, 3000)
+        assert heard[3400..].any({ x => x < 0.4 })
+        assert largest_step(heard[100..]) < 0.05
+    }
+}
+
+test "effects left out while an input is heard are not counted" {
+    let (e, dry) = tone_plan(1)
+    e.skip_late(true)
+    assert e.set_plan(with_devices(dry, [(9.0, 0.0, catalog.LIMITER), (10.0, 0.0, catalog.DELAY)])) == PLAN_OK
+    e.hear_on(1)
+    assert e.play(0.0)
+    let _ = render(mut e, 256, 128)
+    assert e.shed(3) == SHED_EFFECTS && e.shed(4) == SHED_NOTHING
+    let _ = render(mut e, 256, 128)
+}

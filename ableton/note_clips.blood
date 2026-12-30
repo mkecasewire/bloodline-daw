@@ -32,37 +32,56 @@ pub fn Reader.contents(mut r: Reader, mut track: Track, node: u32) {
     let targets = r.targets(node)
     for clip in r.doc.all(r.doc.find(node, "DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events"), "MidiClip") {
         let .Some(place) = r.place(clip) else { continue }
-        if r.note_clips == MAX_CLIPS {
-            r.set.cut_short = true
-            return
-        }
-        r.note_clips += 1
-        let notes: Vec<NoteEvent> = []
-        for n in r.note_events(clip) {
-            if !(n.length > 0.0) || n.length > FAR || n.start.abs() > FAR { continue }
-            if r.notes_read == MAX_NOTES {
-                r.set.cut_short = true
-                break
-            }
-            r.notes_read += 1
-            notes.push(n)
-        }
-        notes.sort_by { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } }
-        track.note_clips.push(NoteClip {
-            name: r.doc.text(clip, "Name"), colour: r.colour(clip), off: r.doc.on(clip, "Disabled"), place, notes
-            envelopes: r.envelopes(clip, place, targets)
-        })
+        let .Some(made) = r.note_clip(clip, place, targets) else { return }
+        track.note_clips.push(move made)
     }
     for clip in r.doc.all(r.doc.find(node, "DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events"), "AudioClip") {
         if r.doc.on(clip, "Disabled") { continue }
         let .Some(place) = r.place(clip) else { continue }
         let envelopes = r.envelopes(clip, place, targets)
+        let warped = r.doc.on(clip, "IsWarped")
+        for e in mut envelopes {
+            // Without warping, the content is counted in seconds. There and in Re-Pitch, the pitch also sets the speed.
+            let pitch = e.target == "clip transposition"
+            if (!warped && e.moves()) || (pitch && (!warped || r.doc.num(clip, "WarpMode") == .Some(3.0))) { e.target = "" }
+        }
         if !envelopes.is_empty() { track.clip_moves.push(ClipMoves { name: r.doc.text(clip, "Name"), place, envelopes }) }
     }
 }
 
+// `.None` once there are too many.
+pub fn Reader.note_clip(mut r: Reader, clip: u32, place: Place, targets: Vec<Target>) -> Option<NoteClip> {
+    if r.note_clips == MAX_CLIPS {
+        r.set.cut_short = true
+        return .None
+    }
+    r.note_clips += 1
+    let notes: Vec<NoteEvent> = []
+    for n in r.note_events(clip) {
+        if !(n.length > 0.0) || n.length > FAR || n.start.abs() > FAR { continue }
+        if r.notes_read == MAX_NOTES {
+            r.set.cut_short = true
+            break
+        }
+        r.notes_read += 1
+        notes.push(n)
+    }
+    notes.sort_by { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } }
+    .Some(NoteClip {
+        name: r.doc.text(clip, "Name"), colour: r.colour(clip), off: r.doc.on(clip, "Disabled"), place, notes
+        envelopes: r.envelopes(clip, place, targets)
+    })
+}
+
 pub fn Reader.colour(r: Reader, node: u32) -> u32 {
     std.f64.clamp(r.doc.num(node, "Color") ?? 0.0, 0.0, 1000.0).to_u32()
+}
+
+/// The note clips of the arrangement and of the Session View.
+pub fn Track.all_notes(t: Track) -> Vec<NoteClip> {
+    let all = t.note_clips.clone()
+    for s in t.slots { if s.held is .Notes { clip } { all.push(clip.clone()) } }
+    all
 }
 
 // Every note of a clip as the set holds it, key by key.

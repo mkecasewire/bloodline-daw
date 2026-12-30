@@ -48,6 +48,15 @@ export class Engine {
     return !!this.x.bl_input(this.handle, this.inputPtr, length, this.inputPtr + 4 * length, length)
   }
 
+  /** Gives the next `render` sound for a track that is played by hand outside the engine. See `bl_played`. */
+  played(track, left, right) {
+    const { length } = left
+    const view = new Float32Array(this.x.memory.buffer, this.inputPtr, 2 * length)
+    view.set(left)
+    view.set(right, length)
+    this.x.bl_played(this.handle, track, this.inputPtr, length, this.inputPtr + 4 * length, length)
+  }
+
   /** Renders the next `frames` (up to 4096) into `left` and `right`. */
   render(frames) {
     this.x.bl_render(this.handle, this.leftPtr, frames, this.rightPtr, frames)

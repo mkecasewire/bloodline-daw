@@ -46,14 +46,20 @@ pub enum Grab {
     Edge { clip: u32, right: bool }
     Fade { clip: u32, right: bool }
     Body { clip: u32 }
+    /// The body of a clip, held with Ctrl and Alt.
+    Slip { clip: u32 }
     Detail { clip: u32 }
     DetailFade { clip: u32, right: bool }
     File { sample: u32 }
     Builtin { index: u64 }
+    /// A cell of the launcher on its way into the song.
+    Cell { row: u32, track: u32 }
     Lane
     Ruler
     LoopBar
     LoopEnd { right: bool }
+    /// The name of a part of the song.
+    Part { id: u32 }
     Head { id: u32 }
     /// The lower edge of a track's header.
     HeadEdge { id: u32 }
@@ -115,10 +121,10 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect, BuiltinKey }
+pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, Motion { of: session.Control, x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices }
 
 @derive(Copy, Eq)
-pub enum Editing { Name, Tempo, Row { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
+pub enum Editing { Name, Tempo, Part { id: u32 }, Row { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
 
 /// A name or number being typed.
 pub struct Edit {
@@ -159,6 +165,7 @@ pub enum Msg {
     Paste
     SelectAll
     MoveSelection { direction: ui.KeyIn, fine: bool }
+    SlipSelection { later: bool }
     Join
     /// Blends the two selected clips, or takes their crossfade away.
     Crossfade
@@ -194,7 +201,12 @@ pub enum Msg {
     TempoPitch { index: u64, change: ui.FieldChange }
     Hear { action: HearAction }
     EditSound { edit: SoundEdit }
+    /// For the panel that cuts a clip at its hits; see `on_slices`.
+    Slices { msg: SliceMsg }
     CheckMix { action: CheckAction }
+    ClipEffect { msg: ClipEffectMsg }
+    /// Plays a clip as an instrument; see `on_clip_sound`.
+    ClipSound { msg: ClipSoundMsg }
     ToggleAuto
     RemoveUnused
     DuplicateTrack { id: u32 }
@@ -255,6 +267,9 @@ pub enum Msg {
     Guide
     /// Opens the preferences at a page.
     Preferences { page: Page }
+    /// The theme by its number in `app_appearance`, and the size of the interface in percent.
+    UseTheme { theme: u32 }
+    UseSize { percent: u32 }
     /// Sends the sound to a device of the list, counted from 1; 0 is the computer's own choice.
     UseOutput { place: u32 }
     AllowOutputs
@@ -288,6 +303,9 @@ pub enum Msg {
     ToggleTrackAutos { id: u32 }
     ShowLane { of: session.Control }
     ClearLane { of: session.Control }
+    OpenMotion { of: session.Control, x: f64 }
+    SetMotion { of: session.Control, to: session.Motion }
+    StopMotion { of: session.Control }
     ToggleMixer
     /// For the clip launcher; see `on_launcher` and `launcher_act`.
     Grid { msg: GridMsg }
@@ -315,6 +333,8 @@ pub enum Msg {
     Idea { action: IdeaAction }
     /// For playing by hand; see `on_live`.
     Live { msg: LiveMsg }
+    /// For the named parts of the song; see `on_part`.
+    Part { msg: PartMsg }
     /// For the search; see `on_find`.
     Find { msg: FindMsg }
 }
@@ -367,6 +387,9 @@ pub struct Model {
     pub clipboard: Option<session.Clipboard> = .None
     /// The notes copied in the note editor.
     pub copied_notes: Vec<notes.Note> = []
+    /// Whether the note editor lets written notes be heard, and the one that sounds, as `sound_written` asked for it.
+    pub hear_written: bool = true
+    pub written: f64 = -1.0
     pub parts: Parts = Parts {}
     pub picked: Vec<u32>
     /// Never together with selected clips.
@@ -405,6 +428,9 @@ pub struct Model {
     pub tool: ToolPanel = ToolPanel {}
     pub tempo_pitch: TempoPitch = TempoPitch {}
     pub hearing: HearPanel = HearPanel {}
+    pub clip_effect: ClipEffect = ClipEffect {}
+    pub clip_sound: ClipSound = ClipSound {}
+    pub slicing: Slicing = Slicing {}
     /// The targets last used to normalise a clip.
     pub normal: Normal = Normal {}
     pub repeat_count: ui.TextField = ui.TextField {}
@@ -466,6 +492,7 @@ pub fn Model.reset_view(mut m: Model) {
     close_listen(mut m)
     cancel_tool(mut m)
     close_ideas(mut m)
+    m.clip_sound = ClipSound {}
     m.drop_finish()
     m.own.goal = .None
     if m.preview.playing && m.preview.sound.is_some() { m.hear_builtin(false) }

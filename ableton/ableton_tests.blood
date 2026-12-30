@@ -165,7 +165,7 @@ test "what cannot come across is listed" {
     let track = audio_track("<AudioClip />", moves("1")).replace("<MainSequencer>", "<DeviceChain><Devices>$plugin</Devices></DeviceChain><MainSequencer>$slot")
     let xml = live("$track${note_track("<DrumGroupDevice />")}", moves("8"), "<Locators><Locators><Locator /></Locators></Locators>")
     let s = read(std.bytes.of_str(xml))?
-    for text in ["The tempo changes", "1 marker ", "1 clip in the Session", "1 clip whose"] {
+    for text in ["The tempo changes", "1 marker ", "2 clips whose"] {
         assert says(s, text)
     }
     assert s.tracks.len() == 2 && s.tracks[1].clips.is_empty() && s.tracks[1].note_clips[0].notes.len() == 3

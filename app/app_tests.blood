@@ -3,8 +3,8 @@ namespace app;
 
 // Modifier bits of the host.
 pub const CTRL: u32 = 1
-priv const SHIFT: u32 = 2
-priv const ALT: u32 = 4
+pub const SHIFT: u32 = 2
+pub const ALT: u32 = 4
 
 // Key codes of the host for keys without a character.
 priv const HOME: f64 = 63273.0
@@ -890,6 +890,8 @@ test "the clip detail shows for a selected clip when there is room" {
     r.lift(0, at(1.0), strip(0.0))
     assert r.m.detail_h() == DETAIL_H && r.m.lanes_h() == tall - DETAIL_H
     r.m.h = 720.0
+    assert r.m.detail_h() == DETAIL_H
+    r.m.h = 590.0
     assert r.m.detail_h() == 0.0
 }
 
@@ -1431,7 +1433,7 @@ test "a scrolling drag stops one screen after the song's old end" {
 
 // Two tracks with a clip and 20 without, on a window too low for the clip detail.
 priv fn Rig.many() -> Rig {
-    let r = Rig { m: Model.new(1440.0, 700.0), s: ui.web.Surface.open<Msg>(1440.0, 700.0, false), t: 0 }
+    let r = Rig { m: Model.new(1440.0, 590.0), s: ui.web.Surface.open<Msg>(1440.0, 590.0, false), t: 0 }
     let id = sample(mut r.m, "loop", 2.0)
     for i in 0..22 {
         let track = r.m.song.add_track("T${i}") ?? 0
@@ -1444,7 +1446,7 @@ priv fn Rig.many() -> Rig {
 }
 
 test "clips, selected time and tracks take the view down with them" {
-    let low = 700.0 - STATUS_H - 10.0
+    let low = 590.0 - STATUS_H - 10.0
     let r = Rig.many()
     r.press(0, at(1.0), strip(0.0))
     r.move_to(0, at(1.0), low)
@@ -1466,7 +1468,7 @@ test "clips, selected time and tracks take the view down with them" {
     let x = r.m.w - HEADS_W + 60.0
     r.press(0, x, head(0.0))
     r.move_to(0, x, low)
-    r.wait(20)
+    r.wait(30)
     let row = r.m.row_at(low)
     assert r.m.left == 0.0 && row > 9
     r.send(5, 0, x, low)
@@ -3156,6 +3158,8 @@ test "a file dropped onto an instrument pad changes the source and recording tog
     let .Some(d) = r.m.song.device(id) else { assert false; return }
     assert d.samples[(2 * catalog.PAD_LAYERS).to_u64()] == 1
     assert d.params[(2 * catalog.PAD_PARAMS).to_u64()] == catalog.PAD_SAMPLE.to_f64()
+    // It plays to its end, although the drum before it was short.
+    assert d.params[(2 * catalog.PAD_PARAMS + 4).to_u64()] == 8.0
     assert clips(r) == START && names(r) == "A B"
     r.key(CTRL, 122.0)
     assert r.m.song.save() == before
@@ -3168,6 +3172,18 @@ test "a file dropped onto an instrument pad changes the source and recording tog
     assert layered.params[(2 * catalog.PAD_PARAMS + 11).to_u64()] == 2.0
     r.key(CTRL, 122.0)
     assert r.m.song.save() == before
+}
+
+test "a recording on the pad of a tuned drum keeps its own pitch, and what was set by hand stays" {
+    let r = instrument_rig(catalog.DRUMS)
+    let id = edited(r)
+    // The lowest tom.
+    let at = (5 * catalog.PAD_PARAMS).to_u64()
+    assert r.m.song.device(id) is .Some(d) && d.params[at + 1] < 0.0 && d.params[at + 5] > 0.0
+    r.m.song.set_device_param(id, (at + 5).to_u32(), -0.5)
+    let (x, y, w, h) = r.control("Pad 6")
+    r.drag(0, (60.0, file(0.0)), (x + w / 2.0, y + h / 2.0))
+    assert r.m.song.device(id) is .Some(d) && d.params[at] == catalog.PAD_SAMPLE.to_f64() && d.params[at + 1] == 0.0 && d.params[at + 5] == -0.5
 }
 
 test "dropping on the same instrument pad keeps its selected layer and dropping on a layer targets it" {

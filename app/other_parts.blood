@@ -1,0 +1,145 @@
+/// The other parts: the notes of other tracks, drawn faintly behind those of the clip in the note editor.
+namespace app;
+
+priv const PART_W: f64 = 176.0
+/// How far the button is into the tools of the note editor.
+priv const PARTS_X: f64 = 615.0
+
+/// Which other parts show behind the notes. Kept while the app is open.
+pub struct Parts { pub on: bool = false, pub hidden: Vec<u32> = [] }
+
+/// A track with notes at the time in the editor. `clip` is its first one there.
+pub struct Part { pub track: u32, pub name: str, pub colour: u32, pub clip: u32, pub on: bool }
+
+@derive(Copy)
+pub enum PartsMsg {
+    Toggle
+    /// Shows a track or no longer.
+    Choose { track: u32 }
+    All { on: bool }
+    /// Goes over to a clip of another part.
+    Go { clip: u32 }
+}
+
+/// Handles a message about the other parts.
+pub fn Model.on_parts(mut m: Model, msg: PartsMsg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if m.drag.is_some() || m.notes.is_none() { return cmds }
+    m.finish_edit()
+    m.notice = ""
+    match msg {
+        .Toggle => m.parts.on = !m.parts.on
+        .Choose { track } => {
+            // The first choice made with the switch off means: show this one.
+            if !m.parts.on { m.parts.hidden = [t.id for t in m.song.project().tracks if t.id != track] } else if m.parts.hidden.contains(track) {
+                m.parts.hidden = [t for t in m.parts.hidden if t != track]
+            } else { m.parts.hidden.push(track) }
+            m.parts.on = true
+        }
+        .All { on } => {
+            m.parts.hidden = if on { [] } else { [t.id for t in m.song.project().tracks] }
+            m.parts.on = true
+        }
+        .Go { clip } => m.open_notes(clip)
+    }
+    m.with_notes { mut n => n.seen = 0 }
+    m.sync_notes()
+    let turned_on = msg is .Toggle && m.parts.on
+    m.with_notes { mut n =>
+        n.roll.notice = if turned_on { n.roll.missed() } else { "" }
+        if msg is .Go { .. } { n.roll.menu = .None }
+        if n.roll.menu is .None { cmds.focus(n.roll.grid_id()) }
+    }
+    cmds
+}
+
+// Why switching the parts on shows nothing, if so.
+priv fn Roll.missed(r: Roll) -> str {
+    if r.parts.is_empty() { return "No other track has notes at this time." }
+    let (low, high) = (r.pitch_at(r.grid_h()), r.pitch_at(0.0))
+    let (above, below) = (false, false)
+    for c in r.behind { for n in c.list {
+        if n.pitch >= low && n.pitch <= high { return "" }
+        if n.pitch > high { above = true } else { below = true }
+    } }
+    if above && below { "The other parts are higher and lower. Scroll to see them." } else if above { "The other parts are higher. Scroll up to see them." } else if below { "The other parts are lower. Scroll down to see them." } else { "" }
+}
+
+/// Gives the editor the notes of the tracks other than `home` during the time it shows. The clips in `shown` are there already.
+pub fn Model.lay_parts(m: Model, mut r: Roll, home: u32, shown: Vec<u32>) {
+    let (from, to) = r.span()
+    let p = m.song.project()
+    let rows = Map.new<u32, u64>()
+    r.parts = [Part { track: t.id, name: t.name.clone(), colour: t.colour, clip: 0, on: m.parts.on && !m.parts.hidden.contains(t.id) } for t in p.tracks]
+    for i in 0..r.parts.len() { rows.insert(r.parts[i].track, i) }
+    r.behind = []
+    let first = Vec.filled(r.parts.len(), std.f64.INFINITY)
+    for c in p.clips {
+        if c.track == home || c.start >= to || c.start + c.dur <= from || !m.has_notes(c) { continue }
+        let i = rows.get(c.track) ?? continue
+        if c.start < first[i] {
+            first[i] = c.start
+            r.parts[i].clip = c.id
+        }
+        if !r.parts[i].on || shown.contains(c.id) { continue }
+        let origin = c.start - c.offset
+        // As far as they are heard here.
+        let (a, b) = (std.f64.max(from, c.start), std.f64.min(to, c.start + c.dur))
+        let list = [n for n in m.song.clip_notes(c.id) ?? [] if !n.mute && n.start + origin >= c.start && n.start + origin < b && n.start + n.length + origin > a]
+        r.behind.push(RollClip { id: c.id, name: "", colour: r.parts[i].colour, from: c.start, to: c.start + c.dur, origin, list, track: c.track })
+    }
+    r.parts = [Part { track: x.track, name: x.name.clone(), colour: x.colour, clip: x.clip, on: x.on } for x in r.parts if x.clip != 0]
+}
+
+/// Draws the notes of the other parts.
+pub fn paint_other_parts(mut v: ui.View<Msg>, r: Roll) { for c in r.behind { paint_behind(mut v, r, c, 0.4, 0.0) } }
+
+/// The switch and the button of its menu.
+pub fn draw_parts_tools(mut v: ui.View<Msg>, r: Roll, on: bool) {
+    group(mut v, "parts") { mut v =>
+        button(mut v, "others", "Other parts", if on { .On } else { .Plain }, 78.0, 21.0, true, Msg.Parts { msg: .Toggle })
+        icon_button(mut v, "choose", "Choose other parts", .Caret, .Plain, 20.0, 21.0, true, Msg.Roll { msg: .Open { menu: .Parts } })
+    }
+}
+
+/// The menu of the parts: a box that shows or hides each, and its name, which goes over to its clip.
+pub fn draw_parts_menu(mut v: ui.View<Msg>, r: Roll) {
+    let count = r.parts.len()
+    let tall = std.f64.max(1.0, std.f64.floor((r.h - ROLL_TOOLS_H - 6.0) / MENU_ITEM_H) - 1.0).to_u64()
+    let wide = std.f64.max(1.0, std.f64.floor((r.w - FILES_W - 16.0) / PART_W)).to_u64()
+    let listed = std.num.min(count, tall * wide)
+    let rows = std.num.clamp(listed, 1, tall)
+    let w = std.num.max(1, (listed + tall - 1) / tall).to_f64() * PART_W
+    let x = std.f64.max(4.0, std.f64.min(PARTS_X, r.w - FILES_W - w - 8.0))
+    roll_menu(mut v, x, w, rows + 1) { mut v =>
+        v.row("lists", ui.Box { w: .Fill, h: px(rows.to_f64() * MENU_ITEM_H) }) { mut v =>
+            if count == 0 { write(mut v, "No other notes at this time", 8.0, 3.0, w - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+            for col in 0..(listed + tall - 1) / tall { v.col_ix(col, ui.Box { w: px(PART_W) }) { mut v =>
+                for i in col * tall..std.num.min(listed, (col + 1) * tall) { draw_part(mut v, i, r.parts[i]) }
+            } }
+        }
+        v.row("all", ui.Box { w: .Fill, h: px(MENU_ITEM_H) }) { mut v =>
+            if count > 0 {
+                v.col("show", ui.Box { w: px(72.0), h: .Fill }) { mut v => item(mut v, "item", "Show all", 72.0, false, Msg.Parts { msg: .All { on: true } }) }
+                v.col("hide", ui.Box { w: px(72.0), h: .Fill }) { mut v => item(mut v, "item", "Hide all", 72.0, false, Msg.Parts { msg: .All { on: false } }) }
+            }
+            if count > listed { write(mut v, "+${count - listed}", 146.0, 3.0, 30.0, 14.0, DIM_TEXT, ui.Font.sized(10.5, 0)) }
+        }
+    }
+}
+
+priv fn draw_part(mut v: ui.View<Msg>, i: u64, p: Part) {
+    v.row_ix(i, ui.Box { w: px(PART_W), h: px(MENU_ITEM_H) }) { mut v =>
+        v.stack("show", ui.Box { w: px(24.0), h: px(MENU_ITEM_H) }) { mut v =>
+            let clear = invisible(mut v)
+            v.button_box("press", "Show ${p.name}", .Fill, .Fill, clear, Msg.Parts { msg: .Choose { track: p.track } })
+            v.describe(if p.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            v.stack("box", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                let hue = track_colour(p.colour)
+                block(mut v, 7.0, 4.0, 12.0, 12.0, ClipInks.of(hue, false).edge)
+                block(mut v, 8.0, 5.0, 10.0, 10.0, if p.on { hue } else { rgb(FIELD) })
+            }
+        }
+        v.col("go", ui.Box { w: px(PART_W - 24.0), h: .Fill }) { mut v => item(mut v, "item", p.name, PART_W - 24.0, false, Msg.Parts { msg: .Go { clip: p.clip } }) }
+    }
+}

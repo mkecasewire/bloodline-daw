@@ -123,7 +123,7 @@ test "devices survive saving, and damaged ones are refused" {
     let copy = Session.new()
     copy.load(std.bytes.of_str(good))?
     assert copy.save() == good && copy.project() == s.project()
-    let limiter = "{\"id\":9,\"kind\":5,\"on\":true,\"params\":[-0.3,100.0],\"samples\":[],\"plugin\":null,\"key\":0,\"key_before\":false}"
+    let limiter = "{\"id\":9,\"kind\":5,\"on\":true,\"params\":[-0.3,100.0],\"samples\":[],\"plugin\":null,\"key\":0,\"key_before\":false,\"motions\":[]}"
     let many = limiter.clone()
     for id in 10..26u64 { many = "$many,${limiter.replace("\"id\":9", "\"id\":$id")}" }
     let synth = std.json.encode(make_device(mut s.p, catalog.SYNTH))
@@ -156,7 +156,7 @@ test "devices survive saving, and damaged ones are refused" {
 test "amp and multiband settings round trip alongside older devices" {
     let old = rack()
     let s = Session.new()
-    let v6 = old.save().replace("\"version\":12", "\"version\":6").replace(",\"lanes\":[]", "").replace(",\"main_lanes\":[]", "")
+    let v6 = old.save().replace("\"version\":17", "\"version\":6").replace(",\"lanes\":[]", "").replace(",\"main_lanes\":[]", "")
     let v5 = v6.replace("\"version\":6", "\"version\":5").replace(",\"plugin\":null", "")
     assert v6.contains("\"version\":6") && !v6.contains("lanes")
     assert v5.contains("\"version\":5") && !v5.contains("plugin")
@@ -172,4 +172,15 @@ test "amp and multiband settings round trip alongside older devices" {
     assert copy.project() == s.project()
     assert copy.device(9) is .Some(a) && a.kind == 17 && a.params.len() == 12 && a.params[0] == 4.0
     assert copy.device(10) is .Some(b) && b.kind == 18 && b.params.len() == 45 && b.params[26] == 3.5
+}
+
+test "a vocoder keeps its settings and its voice in a saved file, and loses a deleted voice" {
+    let s = rack()
+    let id = s.add_effect(1, catalog.VOCODER, 99) ?? 0
+    assert s.set_device_param(id, catalog.VOC_ROOT, 50.0) && s.set_device_key(id, 2, true)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert copy.device(id) is .Some(d) && d.kind == 21 && d.params.len() == 11 && d.params[6] == 50.0 && d.key == 2 && d.key_before
+    assert copy.delete_track(2) && copy.device(id) is .Some(d) && d.key == 0
 }
