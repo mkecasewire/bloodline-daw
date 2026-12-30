@@ -1,0 +1,107 @@
+/// Ideas over the chords of the song: what `patterns` made, moved to the chords that lie where the idea will.
+namespace app;
+
+priv const BARELY: f64 = 0.001
+// Notes begin a little early or late when a style is humanised. Such a note belongs to the chord it was meant for.
+priv const MEANT: f64 = 0.0625
+
+/// Whether the idea follows the chords of the song: some lie where it will, and the panel is set to them.
+pub fn Model.idea_follows(m: Model) -> bool { m.ideas.follow && !chords_under(m, m.marker, idea_beats(m.ideas)).is_empty() }
+
+/// How long the idea is, in quarter notes.
+pub fn idea_beats(x: Ideas) -> f64 {
+    let .Some(style) = patterns.style(x.style) else { return 0.0 }
+    x.bars.to_f64() * style.numerator.to_f64() * 4.0 / style.denominator.to_f64()
+}
+
+// The chords from a beat on, counted from there.
+priv fn chords_under(m: Model, from: f64, beats: f64) -> Vec<session.SongChord> {
+    [session.SongChord { beat: c.beat - from, ..c } for c in m.song.chords() if c.end() > from + BARELY && c.beat < from + beats - BARELY]
+}
+
+/// The notes of one part of the idea as the song gets them: 0 drums, 1 chords, 2 bass and 3 melody.
+pub fn Model.idea_notes(m: Model, part: u64) -> Option<Vec<notes.Note>> {
+    let x = m.ideas
+    let modes: [patterns.Mode; 4] = [.Major, .Minor, .Dorian, .Mixolydian]
+    let (density, complexity) = BUSY[x.feel.to_u64()]
+    let settings = patterns.Settings { style: x.style, mode: modes[x.mode.to_u64()], tonic: x.tonic.to_i32(), bars: x.bars, density, complexity }
+    let .Some(p) = patterns.generate(settings, x.seed.to_u64()) else { return .None }
+    let kinds: [patterns.Part; 4] = [.Drums, .Chords, .Bass, .Melody]
+    // 0 is the first version, as in `lab_part`.
+    if x.seeds[part] != 0 { p = p.another(kinds[part], x.seeds[part].to_u64()) }
+    let list = match kinds[part] { .Drums => p.drums.view_of(), .Chords => p.chords.view_of(), .Bass => p.bass.view_of(), .Melody => p.melody.view_of() }
+    let made = [notes.Note { start: n.start, length: n.length, pitch: n.pitch, velocity: n.velocity } for n in list]
+    if part == 0 || !m.idea_follows() { return .Some(made) }
+    let chords = chords_under(m, m.marker, idea_beats(x))
+    .Some(match part { 1 => chords_over(made, chords), 2 => bass_over(made, chords), _ => melody_over(made, chords) })
+}
+
+// The stretches of a note with one chord or none. A new one begins with each chord.
+priv fn pieces(n: notes.Note, chords: [session.SongChord]) -> Vec<(f64, f64, Option<session.SongChord>)> {
+    let out: Vec<(f64, f64, Option<session.SongChord>)> = []
+    let (at, end) = (n.start, n.start + n.length)
+    for c in chords {
+        if c.end() <= at + MEANT || c.beat >= end - MEANT { continue }
+        if c.beat > at + MEANT { out.push((at, c.beat, .None)); at = c.beat }
+        let to = if c.end() > end - MEANT { end } else { c.end() }
+        out.push((at, to, .Some(c)))
+        at = to
+        if at >= end - MEANT { return out }
+    }
+    out.push((at, end, .None))
+    out
+}
+
+priv fn piece_of(n: notes.Note, from: f64, to: f64, pitch: i32) -> notes.Note { notes.Note { start: from, length: to - from, pitch, velocity: n.velocity } }
+
+// The nearest pitch that is one of these pitch classes, the lower of two.
+priv fn nearest_suiting(pitch: i32, suits: |i32| -> bool) -> i32 {
+    for by in 0..7i32 {
+        if suits(pitch - by) { return pitch - by }
+        if suits(pitch + by) { return pitch + by }
+    }
+    pitch
+}
+
+// Each chord of the part keeps its time and becomes the song's, in the same place of the keyboard.
+priv fn chords_over(xs: [notes.Note], chords: [session.SongChord]) -> Vec<notes.Note> {
+    let out: Vec<notes.Note> = []
+    for i in 0..xs.len() {
+        // `patterns` writes the three notes of a chord one after the other, the lowest first.
+        for (from, to, chord) in pieces(xs[i], chords) {
+            let .Some(c) = chord else { out.push(piece_of(xs[i], from, to, xs[i].pitch)); continue }
+            if i % 3 != 0 { continue }
+            // Without the bass, which has its own part.
+            let voices = c.pitches()
+            for k in 1..voices.len() { out.push(piece_of(xs[i], from, to, voices[k])) }
+        }
+    }
+    out
+}
+
+// The bass plays the bass note of each chord, and between the first and the next chord its other notes.
+priv fn bass_over(xs: [notes.Note], chords: [session.SongChord]) -> Vec<notes.Note> {
+    let out: Vec<notes.Note> = []
+    let last = -1.0f64
+    for n in xs { for (from, to, chord) in pieces(n, chords) {
+        let .Some(c) = chord else { out.push(piece_of(n, from, to, n.pitch)); continue }
+        let first = c.beat != last
+        last = c.beat
+        out.push(piece_of(n, from, to, nearest_suiting(n.pitch, { p => if first { (p + 1200 - c.bass.to_i32()) % 12 == 0 } else { c.has(p) } })))
+    } }
+    out
+}
+
+// Notes on a beat and long ones belong to the chord, and those between them may pass by.
+priv fn melody_over(xs: [notes.Note], chords: [session.SongChord]) -> Vec<notes.Note> {
+    [over_chord(n, chords) for n in xs]
+}
+
+priv fn over_chord(n: notes.Note, chords: [session.SongChord]) -> notes.Note {
+    for c in chords {
+        if n.start < c.beat - MEANT || n.start >= c.end() - MEANT { continue }
+        let rests = std.f64.abs(n.start - std.f64.round(n.start)) < MEANT || n.length >= 1.0 || n.start + n.length > c.end() + MEANT
+        return if rests { notes.Note { pitch: nearest_suiting(n.pitch, { p => c.has(p) }), ..n } } else { n }
+    }
+    n
+}

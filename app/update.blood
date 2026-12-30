@@ -38,7 +38,7 @@ priv const EXPORT_PICTURE: u32 = 226
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if msg is .Shortcut { at } { return if m.shortcut(at) is .Some(found) { on(mut m, move found, move cmds) } else { cmds } }
     if m.menu is .Versions && m.versions.busy { return cmds }
-    if m.end_trial(msg) || m.end_groove(msg) { return cmds }
+    if m.end_trial(msg) || m.end_groove(msg) || m.end_chord_trial(msg) { return cmds }
     let detail = m.detail_h()
     let outdated = m.song.outdated()
     let _ = m.song.take_refusal()
@@ -88,6 +88,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Align { action } => if m.drag.is_none() { on_align(mut m, action) }
         .Hear { action } => if m.drag.is_none() { hear_action(mut m, action) }
         .Groove { msg: asked } => if m.drag.is_none() { m.on_groove(asked) }
+        .Chords { msg: asked } => if m.drag.is_none() { m.on_chords(move asked) }
         .SongKey { msg: asked } => if m.drag.is_none() { on_song_key(mut m, asked) }
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
         .Cleanup { msg: act } => on_cleanup(mut m, act)
@@ -189,7 +190,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
                  || other is .ScrollReport { .. }
                 || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
-                || m.trying_groove()
+                || m.trying_groove() || m.moving_notes()
             if !stays { m.menu = .None }
             let track = m.track
             command(mut m, move other)
@@ -206,6 +207,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     place_clip_sound(mut m)
     check_beat(mut m)
     m.check_groove()
+    m.check_chords()
     m.follow_song_key()
     check_slices(mut m)
     check_idea(mut m)
@@ -237,6 +239,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
 }
 
 priv fn command(mut m: Model, move msg: Msg) {
+    if m.chord_command(msg) { return }
     if m.taking() {
         if msg is .PlayStop | .Continue | .Stop {
             // The song has stopped already while a take is being saved, and the button says Play.
@@ -824,6 +827,7 @@ priv fn copy_selection(mut m: Model, cut: bool) {
         if rev == m.song.revision() { m.notice = "There is no room to cut this range."; return }
     }
     m.clipboard = move copy
+    m.forget_chords()
     m.desk.held.clear()
 }
 
@@ -918,5 +922,5 @@ priv fn menu_key(mut m: Model) {
         track = .Some(r.tracks[0])
     }
     let row = m.song.project().tracks.find_index({ t => track == .Some(t.id) }) ?? 0
-    m.menu = .Lane { x: TIMELINE_X + std.f64.max(0.0, m.x_of(beat)), y: LANES_Y + std.f64.max(0.0, m.row_y(row)) }
+    m.menu = .Lane { x: TIMELINE_X + std.f64.max(0.0, m.x_of(beat)), y: m.lanes_y() + std.f64.max(0.0, m.row_y(row)) }
 }

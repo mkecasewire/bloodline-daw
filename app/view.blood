@@ -30,6 +30,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
                 hold_pointer(mut v, m)
                 v.col("timeline", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     draw_ruler(mut v, m)
+                    draw_chords(mut v, m)
                     v.stack("lanes-box", ui.Box { h: .Fill }) { mut v =>
                         draw_lanes(mut v, m)
                         draw_take(mut v, m)
@@ -88,7 +89,7 @@ priv fn draw_lines(mut v: ui.View<Msg>, m: Model) {
         if x < 0.0 || x > m.timeline_w() { return }
         let at = TIMELINE_X + std.f64.round(x)
         arrow(mut v, at, RULER_Y + 19.0)
-        block(mut v, at - 1.0, LANES_Y, 2.0, end - LANES_Y, rgb(SIGNAL))
+        block(mut v, at - 1.0, m.lanes_y(), 2.0, end - m.lanes_y(), rgb(SIGNAL))
     }
 }
 
@@ -161,6 +162,7 @@ pub fn status_text(m: Model) -> str {
         .Lane => "Click to set the start marker. Drag to select time."
         .Ruler => "Click to set the start marker. Drag sideways to scroll, up or down to zoom. Right-click to name a part."
         .Part { id } => m.part_hint(id)
+        .Chord { .. } | .ChordEdge { .. } | .ChordLane => m.chord_hint(if m.drag is .Some(d) { d.grab } else { m.hover })
         .LoopBar => "Drag to move the loop."
         .LoopEnd { .. } => "Drag to change the length of the loop."
         .File { .. } | .Builtin { .. } if m.launch.open => "Drag it to a cell. Double-click to put it into the selected cell."
@@ -186,8 +188,8 @@ pub fn Model.cursor(m: Model) -> u32 {
     if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) { return n.roll.cursor() }
     if m.auto_touched() is .Some(i) { return m.autos.open[i].auto.cursor() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
-        .Header { .. } | .LoopBar | .Part { .. } | .File { .. } | .Builtin { .. } | .Cell { .. } | .Head { .. } | .Device { .. } | .Band { .. } => 1
-        .Slip { .. } | .Edge { .. } | .Seam { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
+        .Header { .. } | .Chord { .. } | .LoopBar | .Part { .. } | .File { .. } | .Builtin { .. } | .Cell { .. } | .Head { .. } | .Device { .. } | .Band { .. } => 1
+        .Slip { .. } | .ChordEdge { .. } | .Edge { .. } | .Seam { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
         .Fade { .. } | .DetailFade { .. } => 3
         .Level { .. } | .AddLevel { .. } => 1
         .HeadEdge { .. } | .NotesEdge => 4

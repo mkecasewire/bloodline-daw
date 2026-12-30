@@ -39,7 +39,7 @@ priv const BEAT_WAVE_H: f64 = 84.0
 pub fn Model.trying_beat(m: Model) -> bool { m.beat.trial != .None && m.menu is .NewBeat && m.song.in_gesture() }
 
 /// The project to store: a beat or a groove that is only being tried is not part of it.
-pub fn Model.saved(m: Model) -> str { if m.trying_beat() || m.trying_groove() { m.song.save_base() } else { m.song.save() } }
+pub fn Model.saved(m: Model) -> str { if m.trying_beat() || m.trying_groove() || m.moving_notes() { m.song.save_base() } else { m.song.save() } }
 
 /// Takes a beat that is being tried out of the song before anything else happens. True if the message only had to stop it.
 pub fn Model.end_trial(mut m: Model, msg: Msg) -> bool {

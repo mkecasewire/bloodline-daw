@@ -119,6 +119,8 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Slices => slices_panel(mut v, m)
         .NewBeat => beat_panel(mut v, m)
         .Groove => groove_panel(mut v, m)
+        .Chord => draw_chord_panel(mut v, m)
+        .ChordNotes => draw_chord_notes(mut v, m)
         .RemoveUnused => {
             panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
                 v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
@@ -310,7 +312,7 @@ priv fn apply_repeat(mut m: Model, how: session.Repeat) {
 pub fn track_menu_at(m: Model, id: u32) -> (f64, f64) {
     let row = m.song.project().tracks.find_index({ x => x.id == id }) ?? 0
     let under = if m.is_folded(id) { FOLD_H - 1.0 } else { 32.0 }
-    if m.mixer { (m.strip_x(row), TITLE_END) } else { (m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under) }
+    if m.mixer { (m.strip_x(row), TITLE_END) } else { (m.w - HEADS_W + 32.0, m.lanes_y() + m.row_y(row) + under) }
 }
 
 /// The track colours to choose from, 66 pixels high.

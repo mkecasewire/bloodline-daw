@@ -8,6 +8,8 @@ priv const ADD_IDEA: u32 = 57
 
 priv const IDEAS_W: f64 = 340.0
 priv const IDEAS_H: f64 = 360.0
+// The line about the chords of the song, where it has some.
+priv const CHORDS_LINE: f64 = 30.0
 priv const FIELD_X: f64 = 76.0
 priv const PARTS: [str; 4] = ["Drums", "Chords", "Bass", "Melody"]
 priv const PART_COLOURS: [u32; 4] = [1, 6, 4, 7]
@@ -47,6 +49,8 @@ pub enum IdeaAction {
     Part { index: u64 }
     /// Whether the parts are added as notes on instruments or as audio.
     Notes { on: bool }
+    /// Whether the parts follow the chords of the song or ones of their own.
+    Follow { on: bool }
     /// Another version of one part, over the same chords.
     Vary { index: u64 }
     Another
@@ -65,6 +69,7 @@ pub struct Ideas {
     pub feel: u32 = 1
     pub parts: [bool; 4] = [true, true, true, true]
     pub notes: bool = true
+    pub follow: bool = true
     /// Chooses the chords and the kick, which all parts share. `seeds` chooses the rest of each part.
     pub seed: u32 = 0
     pub seeds: [u32; 4] = [0, 0, 0, 0]
@@ -77,21 +82,48 @@ pub struct Ideas {
 }
 
 @derive(std.Json)
-priv struct IdeaPart { part: str, variation: u32 }
+priv struct IdeaNote { start: f64, length: f64, pitch: i32, velocity: f64 }
+
+// Over the chords of the song a part comes as its notes, with a name and the values of its sound.
+@derive(std.Json)
+priv struct IdeaPart {
+    part: str
+    variation: u32
+    @std.Json(omit_empty)
+    notes: Vec<IdeaNote> = []
+    @std.Json(omit_empty)
+    sound: Vec<f64> = []
+    @std.Json(omit_empty)
+    name: str = ""
+}
 
 @derive(std.Json)
-priv struct IdeaRequest { style: u32, mode: str, tonic: u32, bars: u32, density: u32, complexity: u32, seed: u32, bpm: f64, gain: f64, parts: Vec<IdeaPart> }
+priv struct IdeaRequest { style: u32, mode: str, tonic: u32, bars: u32, density: u32, complexity: u32, seed: u32, bpm: f64, gain: f64, beats: f64, parts: Vec<IdeaPart> }
 
 /// The chosen settings and the song's tempo as JSON, empty while the panel is closed.
 pub fn Model.idea_request(m: Model) -> str {
     let x = m.ideas
     if !x.open { return "" }
     let (density, complexity) = BUSY[x.feel.to_u64()]
-    let parts = [IdeaPart { part: std.text.lower(PARTS[i]), variation: x.seeds[i] } for i in 0..4 if x.parts[i]]
+    let parts = [idea_part(m, i) for i in 0..4u64 if x.parts[i]]
     std.json.encode(IdeaRequest {
         style: x.style, mode: std.text.lower(MODES[x.mode.to_u64()]), tonic: x.tonic, bars: x.bars, density, complexity
-        seed: x.seed, bpm: m.tempo_here().bpm, gain: PART_GAIN, parts
+        seed: x.seed, bpm: m.tempo_here().bpm, gain: PART_GAIN, beats: idea_beats(x), parts
     })
+}
+
+priv fn idea_part(m: Model, i: u64) -> IdeaPart {
+    let plain = IdeaPart { part: std.text.lower(PARTS[i]), variation: m.ideas.seeds[i] }
+    if i == 0 || !m.idea_follows() { return plain }
+    let (.Some(xs), .Some(p)) = (m.idea_notes(i), sound(PART_SOUNDS[i].0, PART_SOUNDS[i].1)) else { return plain }
+    let values = [v for v in p.values]
+    if i == 3 { values[catalog.SYNTH_LEVEL.to_u64()] = LEAD_LEVEL }
+    IdeaPart { notes: [IdeaNote { start: n.start, length: n.length, pitch: n.pitch, velocity: n.velocity } for n in xs], sound: values, name: idea_name(m, i), ..plain }
+}
+
+priv fn idea_name(m: Model, part: u64) -> str {
+    let .Some(style) = patterns.style(m.ideas.style) else { return "" }
+    "${style.name} ${std.text.lower(PARTS[part])}"
 }
 
 priv fn next_seed(mut x: Ideas) -> u32 {
@@ -163,6 +195,7 @@ pub fn on_idea(mut m: Model, action: IdeaAction) {
             if !m.ideas.parts.any({ on => on }) { quiet_idea(mut m) }
         }
         .Notes { on } => m.ideas.notes = on
+        .Follow { on } => m.ideas.follow = on
         .Vary { index } => m.ideas.seeds[index] = next_seed(mut m.ideas)
         .Another => renew_idea(mut m.ideas)
         .Listen | .Add => {
@@ -208,7 +241,8 @@ priv fn put_idea(mut m: Model, samples: [u32]) -> bool {
     let parts = [i for i in 0..4u64 if m.ideas.parts[i]]
     m.finish_edit()
     m.cancel_drag()
-    let beat = if m.clock.playing { m.snapped(m.playhead(), false) } else { m.marker }
+    // What follows the chords was made for the place of the start marker.
+    let beat = if m.clock.playing && !m.idea_follows() { m.snapped(m.playhead(), false) } else { m.marker }
     let first = m.song.project().clips.is_empty()
     let made: Vec<u32> = []
     m.song.begin()
@@ -246,27 +280,17 @@ priv fn put_idea(mut m: Model, samples: [u32]) -> bool {
 
 // One part as notes on a new track with a fitting instrument.
 priv fn add_idea_notes(mut m: Model, part: u64, beat: f64) -> Option<u32> {
-    let x = m.ideas
-    let .Some(style) = patterns.style(x.style) else { return .None }
-    let modes: [patterns.Mode; 4] = [.Major, .Minor, .Dorian, .Mixolydian]
-    let (density, complexity) = BUSY[x.feel.to_u64()]
-    let settings = patterns.Settings { style: x.style, mode: modes[x.mode.to_u64()], tonic: x.tonic.to_i32(), bars: x.bars, density, complexity }
-    let .Some(p) = patterns.generate(settings, x.seed.to_u64()) else { return .None }
-    let kinds: [patterns.Part; 4] = [.Drums, .Chords, .Bass, .Melody]
-    // 0 is the first version, as in `lab_part`.
-    if x.seeds[part] != 0 { p = p.another(kinds[part], x.seeds[part].to_u64()) }
-    let list = match kinds[part] { .Drums => p.drums.view_of(), .Chords => p.chords.view_of(), .Bass => p.bass.view_of(), .Melody => p.melody.view_of() }
+    let .Some(xs) = m.idea_notes(part) else { return .None }
     let (kind, sound) = PART_SOUNDS[part]
     let track = add_part(mut m, PARTS[part], PART_COLOURS[part], PART_GAIN, kind, sound)
     let device = if m.song.track(track) is .Some(t) && t.instrument is .Some(d) { d.id } else { return .None }
     if part == 3 { m.song.set_device_param(device, catalog.SYNTH_LEVEL, LEAD_LEVEL) }
-    let beats = x.bars.to_f64() * style.numerator.to_f64() * 4.0 / style.denominator.to_f64()
-    m.song.add_note_clip(track, "${style.name} ${std.text.lower(PARTS[part])}", beat, beats,
-        [notes.Note { start: n.start, length: n.length, pitch: n.pitch, velocity: n.velocity } for n in list])
+    m.song.add_note_clip(track, idea_name(m, part), beat, idea_beats(m.ideas), xs)
 }
 
+priv fn ideas_h(m: Model) -> f64 { if m.song.chords().is_empty() { IDEAS_H } else { IDEAS_H + CHORDS_LINE } }
 priv fn ideas_x() -> f64 { FILES_W + 10.0 }
-priv fn ideas_y(m: Model) -> f64 { std.f64.max(BAR_H, LANES_Y + m.lanes_h() - IDEAS_H - 8.0) }
+priv fn ideas_y(m: Model) -> f64 { std.f64.max(BAR_H, m.lanes_y() + m.lanes_h() - ideas_h(m) - 8.0) }
 
 /// Draws the open list of styles, keys or scales.
 pub fn draw_idea_list(mut v: ui.View<Msg>, m: Model, list: IdeaList) {
@@ -313,7 +337,7 @@ pub fn draw_ideas(mut v: ui.View<Msg>, m: Model) {
     let pad = ui.Insets { left: ideas_x().to_f32(), top: ideas_y(m).to_f32(), right: 0.0, bottom: 0.0 }
     v.stack("ideas", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
         let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, overlay: true, blocks_input: true })
-        v.stack("box", ui.Box { w: px(IDEAS_W), h: px(IDEAS_H), style: frame }) { mut v => draw_idea(mut v, m, m.ideas) }
+        v.stack("box", ui.Box { w: px(IDEAS_W), h: px(ideas_h(m)), style: frame }) { mut v => draw_idea(mut v, m, m.ideas) }
     }
 }
 
@@ -323,14 +347,23 @@ priv fn draw_idea(mut v: ui.View<Msg>, m: Model, x: Ideas) {
     write(mut v, "at ${tempo_text(m.tempo_here().bpm)}, the tempo of the song", FIELD_X, 12.0, IDEAS_W - FIELD_X - 16.0, 14.0, DIM_TEXT, small)
     let labels: [(str, f64); 6] = [("Style", 41.0), ("Key", 71.0), ("Bars", 101.0), ("Feel", 131.0), ("Parts", 161.0), ("Add as", 279.0)]
     for (label, y) in labels { write(mut v, label, 16.0, y, 56.0, 14.0, TEXT, small) }
+    if !m.song.chords().is_empty() {
+        write(mut v, "Chords", 16.0, 309.0, 56.0, 14.0, TEXT, small)
+        placed(mut v, "follow", FIELD_X, 304.0) { mut v =>
+            v.row("row", ui.Box { h: px(24.0), gap: 4.0 }) { mut v =>
+                option(mut v, 0, "Follow the chords of the song", "Of the song", x.follow, 84.0, .Follow { on: true })
+                option(mut v, 1, "Make new chords", "New ones", !x.follow, 84.0, .Follow { on: false })
+            }
+        }
+    }
     let percent = (x.progress * 100.0).to_u32()
     let status = match x.stage {
-        .Idle => "Listen loops the idea. Nothing changes in the song."
+        .Idle => if x.follow && !m.idea_follows() && !m.song.chords().is_empty() { "The song has no chords at the start marker." } else { "Listen loops the idea. Nothing changes in the song." }
         .Making => "Making it… $percent%"
         .Playing => "Playing in a loop."
         .Adding => "Adding it to the song… $percent%"
     }
-    write(mut v, status, 16.0, IDEAS_H - 56.0, IDEAS_W - 32.0, 14.0, DIM_TEXT, small)
+    write(mut v, status, 16.0, ideas_h(m) - 56.0, IDEAS_W - 32.0, 14.0, DIM_TEXT, small)
     placed(mut v, "style", FIELD_X, 36.0) { mut v => pick(mut v, "pick", "Style of the idea", style_text(x.style), 180.0, .Style) }
     placed(mut v, "key", FIELD_X, 66.0) { mut v =>
         v.row("row", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
@@ -365,7 +398,7 @@ priv fn draw_idea(mut v: ui.View<Msg>, m: Model, x: Ideas) {
             option(mut v, 1, "Add as audio", "Audio", !x.notes, 62.0, .Notes { on: false })
         }
     }
-    let pad = ui.Insets { left: 16.0, top: (IDEAS_H - 36.0).to_f32(), right: 16.0, bottom: 0.0 }
+    let pad = ui.Insets { left: 16.0, top: (ideas_h(m) - 36.0).to_f32(), right: 16.0, bottom: 0.0 }
     v.row("buttons", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad }) { mut v =>
         if x.stage is .Idle { button(mut v, "listen", "Listen", .On, 62.0, 24.0, false, Msg.Idea { action: .Listen }) }
         else { button(mut v, "stop", "Stop", .On, 62.0, 24.0, false, Msg.Idea { action: .Stop }) }

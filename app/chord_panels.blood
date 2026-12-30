@@ -1,0 +1,105 @@
+/// The panel that names a chord, and the one that moves notes to the chords.
+namespace app;
+
+priv const CHORD_W: f64 = 380.0
+priv const CHORD_H: f64 = 318.0
+priv const CHORD_NOTES_W: f64 = 292.0
+priv const CHORD_NOTES_H: f64 = 150.0
+
+/// The field that takes the name of a chord.
+priv fn chord_field_id() -> ui.Id { ui.Id.root().child("root").child("menu").child("place").child("box").child("chord").child("head").child("text") }
+
+priv fn small_title(mut v: ui.View<Msg>, key: str, text: str) { line(mut v, key, text, 11.0, 0, DIM_TEXT) }
+
+// One of several choices in a row.
+priv fn chord_choice(mut v: ui.View<Msg>, label: str, text: str, on: bool, w: f64, move msg: ChordMsg) {
+    value_button(mut v, "choice", label, text, if on { .On } else { .Plain }, w, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Chords { msg })
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+/// Draws the panel for one chord, below the line.
+pub fn draw_chord_panel(mut v: ui.View<Msg>, m: Model) {
+    let d = m.chords.draft
+    let now = m.song.chord_at(d.beat)
+    let c = now ?? d
+    let row = ui.Box { h: px(21.0), gap: 2.0 }
+    panel(mut v, m, TIMELINE_X + std.f64.max(0.0, m.x_of(d.beat)), LANES_Y + CHORDS_H, CHORD_W, CHORD_H) { mut v =>
+        v.col("chord", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0), gap: 6.0 }) { mut v =>
+            v.row("head", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
+                line(mut v, "title", "Chord at ${ruler_label(d.beat, m.bars())}", 13.0, ui.FACE_SEMIBOLD, TEXT)
+                v.space()
+                let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+                let spec = ui.FieldSpec { w: px(110.0), h: px(24.0), style, font: .Some(ui.Font.sized(12.0, 0)) }
+                v.text_field("text", "Name of the chord", m.chords.field, spec, |move change| Msg.Chords { msg: .Type { change } })
+                v.on_key(.Enter, ui.Mods {}, Msg.Chords { msg: .Enter })
+                v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+            }
+            small_title(mut v, "suits", "Suits ${key_words(m.song.chord_key())}, what often comes next first")
+            v.row("suggested", row) { mut v =>
+                let all = m.song.suggest_chords(d.beat)
+                for i in 0..all.len() { v.col_ix(i, ui.Box { w: .Hug }) { mut v =>
+                    let x = all[i]
+                    chord_choice(mut v, "Suggested: ${x.text()}", x.text(), now is .Some(y) && y.text() == x.text(), 42.0, .Name { root: x.root, kind: x.kind, bass: x.bass })
+                } }
+            }
+            small_title(mut v, "root", "Root")
+            v.row("roots", row) { mut v => for i in 0..12u32 { v.col_ix(i.to_u64(), ui.Box { w: .Hug }) { mut v =>
+                let name = PITCH_NAMES[i.to_u64()]
+                chord_choice(mut v, "Root $name", name, now is .Some(y) && y.root == i, 27.0, .Name { root: i, kind: c.kind, bass: if c.bass == c.root { i } else { c.bass } })
+            } } }
+            small_title(mut v, "kind", "Kind")
+            v.col("kinds", ui.Box { h: px(2.0 * 21.0 + 2.0), gap: 2.0 }) { mut v => for half in 0..2u64 { v.row_ix(half, row) { mut v =>
+                for i in half * 10..half * 10 + 10 { v.col_ix(i, ui.Box { w: .Hug }) { mut v =>
+                    let text = if i == 0 { "major" } else { session.CHORD_KINDS[i] }
+                    // The long names have the room that short ones leave.
+                    let w = match i { 0 | 6 | 11 => 41.0, 1 | 8 | 12 | 13 | 14 | 15 => 27.0, 17 | 18 | 19 => 41.0, 10 => 41.0, _ => 35.0 }
+                    chord_choice(mut v, "Kind $text", text, now is .Some(y) && y.kind.to_u64() == i, w, .Name { root: c.root, kind: i.to_u32(), bass: c.bass })
+                } }
+            } } }
+            small_title(mut v, "bass", "Bass note")
+            v.row("basses", row) { mut v => for i in 0..12u32 { v.col_ix(i.to_u64(), ui.Box { w: .Hug }) { mut v =>
+                let name = PITCH_NAMES[i.to_u64()]
+                chord_choice(mut v, "Bass $name", name, now is .Some(y) && y.bass == i, 27.0, .Name { root: c.root, kind: c.kind, bass: i })
+            } } }
+            v.space()
+            v.row("foot", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                if now.is_some() {
+                    button(mut v, "delete", "Delete chord", .Plain, 96.0, 26.0, false, Msg.Chords { msg: .Delete { beat: c.beat } })
+                    button(mut v, "hear", "Play chord", .Plain, 84.0, 26.0, false, Msg.Chords { msg: .Hear })
+                }
+                v.space()
+                button(mut v, "close", "Close", .Plain, 70.0, 26.0, false, Msg.Escape)
+            }
+        }
+    }
+}
+
+/// Draws the panel for moving notes, with nothing over the clips, so that the song can be played.
+pub fn draw_chord_notes(mut v: ui.View<Msg>, m: Model) {
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let pad = ui.Insets { left: std.f64.max(0.0, m.w - CHORD_NOTES_W - 14.0).to_f32(), top: (LANES_Y + CHORDS_H + 6.0).to_f32(), right: 0.0, bottom: 0.0 }
+    v.col("menu", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
+        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, pad: ui.Insets.all(1.0), overlay: true, blocks_input: true })
+        v.stack("box", ui.Box { w: px(CHORD_NOTES_W), h: px(CHORD_NOTES_H), style: frame }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(Msg.Chords { msg: .Ignore })
+            v.decorative()
+            v.col("moving", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0), gap: 7.0 }) { mut v =>
+                line(mut v, "title", "Move notes to the chords", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                line(mut v, "count", if m.chords.moved == 0 { "Every note suits its chord already." } else { "${counted(m.chords.moved, "note")} will move. Play to hear it." }, 11.0, 0, TEXT)
+                v.row("ways", ui.Box { h: px(22.0) }) { mut v => group(mut v, "keep") { mut v =>
+                    for (label, on) in [("Only chord notes", false), ("Keep notes of the key", true)] {
+                        button(mut v, label, label, if m.chords.keep_key == on { .On } else { .Plain }, 130.0, 22.0, true, Msg.Chords { msg: .KeepKey { on } })
+                        v.describe(if m.chords.keep_key == on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    }
+                } }
+                v.space()
+                v.row("bottom", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                    v.space()
+                    button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                    button(mut v, "apply", "Move notes", .On, 90.0, 26.0, false, Msg.Chords { msg: .MoveNow })
+                }
+            }
+        }
+    }
+}

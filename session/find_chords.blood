@@ -278,10 +278,11 @@ priv fn best_chord(b: Sounding) -> Option<SongChord> {
 }
 
 /// The notes of a clip with those that do not suit the chord they sound with on the nearest note that does. With `keep_key`
-/// notes of the key stay as well. Notes without a chord stay. `.None` for a clip without notes.
+/// notes of the key stay as well. Notes without a chord stay. `.None` for a clip without notes and for drums.
 pub fn Session.notes_to_chords(s: Session, id: u32, keep_key: bool) -> Option<Vec<notes.Note>> {
     let .Some(i) = clip_index(s.p, id) else { return .None }
     let c: view Clip = s.p.clips[i]
+    if has(drum_tracks(s.p), c.track) { return .None }
     let .Some(k) = list_index(s.lists, c.sample) else { return .None }
     let xs: view Vec<notes.Note> = s.lists[k].notes
     let (from, to) = window(xs, c)

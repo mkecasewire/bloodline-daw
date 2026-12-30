@@ -26,6 +26,7 @@ import { createSlicing } from './slice-worker.js'
 import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
 import { encodeSampleWavFloat32, findDawproject, isDawprojectFile, matchDawprojectPaths, openDawprojectPreview, packDawprojectStream, streamDawprojectAudio } from './dawproject-import.js'
 import { createIdeas } from './ideas.js'
+import { createChordSound } from './chord-sound.js'
 import { createLivePlay } from './live-play.js'
 import { convertPluginSettings, findOnComputer, unpackSet } from './live-set.js'
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
@@ -155,6 +156,7 @@ const EFFECT = {
   leaveLate: 191,
   clicks: 194,
   soundNote: 193,
+  hearChord: 232,
   tuner: 90,
   video: 80,
   drumSteps: 121,
@@ -755,6 +757,7 @@ const midiOut = createMidiOut({
   missing: (text) => trouble('hardware', text),
 })
 // Before the UI host, whose shortcuts must not see the keys that are notes.
+const playChord = createChordSound(audio.context)
 const livePlay = createLivePlay({
   context: audio.context,
   play: (...note) => midiOut.play(...note) || pluginTracks.play(...note) || audio.live(...note),
@@ -1266,6 +1269,9 @@ function perform(effect, argument) {
     case EFFECT.checkMix: return startCheck()
     case EFFECT.stopCheck: return stopCheck()
     case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
+    case EFFECT.hearChord:
+      audio.resume()
+      return playChord(argument)
     case EFFECT.useKeys: return livePlay.useKeys(!!argument)
     case EFFECT.useMidi: return settle(useMidi())
     case EFFECT.guide: return openGuide()
