@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Worker as Thread } from 'node:worker_threads'
 import { createClipJobs } from './clip-job.js'
+import { instantiate, lend, pull } from './wasm.js'
 
 // Run the same module the browser loads. Only the message ports need a shim.
 class WebWorker {
@@ -183,4 +185,32 @@ test('a failed job stops and reports a problem without importing its output', as
   }
   assert.deepEqual(imported, [])
   assert.equal(errors.length, replies.length)
+})
+
+test('the wasm host can read a clip and replace it without placing a second clip', async (t) => {
+  const x = instantiate(new WebAssembly.Module(await readFile(new URL('../dist/app.wasm', import.meta.url))))
+  const h = x.open_surface(1440, 900, 0)
+  t.after(() => x.close_surface(h))
+  const save = () => JSON.parse(new TextDecoder().decode(pull(x, Uint8Array, (p, n) => x.app_save(h, p, n))))
+  function sample(level) {
+    const id = lend(x, [new TextEncoder().encode('loop')], (p, n) => x.app_import_begin(h, p, n, 8000, 1, 8000))
+    assert.ok(id)
+    assert.ok(lend(x, [new Float32Array(8000).fill(level)], (p, n) => x.app_import_feed(h, id, p, n, p, n)))
+    return id
+  }
+
+  const old = sample(0.5)
+  assert.ok(x.app_import_end(h, old, -1, -1))
+  const [clip] = save().project.clips
+  const read = () => [...pull(x, Float64Array, (p, n) => x.app_clip_source(h, clip.id, p, n))]
+  assert.deepEqual(read(), [old, 0, 1, 0, 0, 1])
+  assert.equal(x.app_clip_source(h, 0, 0, 0), 0)
+  assert.equal(x.app_job_request(h, 0, 0), 0)
+  const fresh = sample(-0.5)
+  const before = x.app_revision(h)
+  assert.equal(x.app_clip_replace(h, clip.id, fresh, NaN, 0.5), 0)
+  assert.equal(x.app_revision(h), before)
+  assert.ok(x.app_clip_replace(h, clip.id, fresh, 0.25, 0.5))
+  assert.deepEqual(read(), [fresh, 0.25, 0.5, 0, 0, 1])
+  assert.deepEqual(save().project.clips, [{ ...clip, sample: fresh, offset: 0.25, dur: 0.5 }])
 })

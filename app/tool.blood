@@ -40,7 +40,7 @@ priv fn job_request(m: Model) -> str {
 }
 
 priv fn job_progress(mut m: Model, progress: f64) {
-    if !progress.is_finite() || progress > 1.0 || m.tool.clip == 0 { return }
+    if m.tool.clip == 0 { return }
     if !tool_valid(m) { cancel_tool(mut m); return }
     m.tool.progress = progress
     if progress < 0.0 || progress == 1.0 { m.tool.applying = false }
@@ -120,7 +120,8 @@ priv fn tool_panel(mut v: ui.View<Msg>, m: Model, title: str, body_h: f64, body:
             v.decorative()
             v.col("tool", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 6.0 }) { mut v =>
                 line(mut v, "title", title, 14.0, ui.FACE_SEMIBOLD, TEXT)
-                line(mut v, "clip", c.name, 12.0, 0, DIM_TEXT)
+                let name = v.style(ui.Style { font: ui.Font.sized(12.0, 0), color: .Some(rgb(DIM_TEXT)) })
+                v.text_box("clip", c.name, .Fill, px(16.0), name)
                 v.col("body", ui.Box { h: px(body_h), gap: 3.0 }, body)
                 let status = if m.tool.applying { "Applying…" } else if ready { "Ready to compare" }
                     else if p < 0.0 { "No result" } else { "Processing ${(p * 100.0).to_u32()}%" }

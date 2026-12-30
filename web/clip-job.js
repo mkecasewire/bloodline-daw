@@ -188,7 +188,7 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
       listening = 0
       if (effect === 68) return jobs.stop()
       if (effect === 69) {
-        if (argument === 1 && jobs.before || argument === 2 && jobs.after) {
+        if ((argument === 1 && jobs.before) || (argument === 2 && jobs.after)) {
           listening = -argument
           preview.select(listening)
           preview.play()

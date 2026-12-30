@@ -259,7 +259,6 @@ pub fn app_job(handle: u64, progress: f64) {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
     defer { std.hot.box_put<State>(handle, move s) }
     job_progress(mut s.model, progress)
-    s.model.stale = true
 }
 
 /// Writes the open panel's request as UTF-8 JSON and returns the number of bytes needed.
