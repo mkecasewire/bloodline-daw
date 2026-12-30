@@ -1063,6 +1063,8 @@ app_hear_mode(h) -> u32                           1 melody, 2 drums, 0 if inacti
 app_hear_progress(h, value: f64)                 fraction complete, −1 on failure
 app_hear_place(h, data: [f64]) -> bool           rows of start seconds, duration seconds, MIDI pitch and velocity
 app_clip_pitch(h, clip: u32, rows: [f64]) -> bool rows of seconds, MIDI pitch and cents; false if nothing waits for this clip
+app_groove(h, hats: u32, mut out: [u8]) -> u32  JSON for a groove file (0) or hi-hat hits in seconds (1), bytes needed
+app_groove_open(h, json: [u8]) -> bool           try a saved groove in the open panel
 app_hits(h, clip: u32, rows: [f64]) -> bool      rows of seconds in the clip, least sensitivity and fade seconds; see “Cutting at hits”
 app_harmony_request(h, mut out: [u8]) -> u32      JSON bytes needed, 0 while the panel for backing voices is closed
 app_harmony(h, clip: u32, progress: f64, samples: [u32]) -> bool   progress of the voices; see “Backing voices”
@@ -1636,6 +1638,8 @@ written, so that the song stays one undo step.
 clip, and anything else takes it back. `Grooving.kept_lists` and `kept_pieces` remember what was there before the last groove
 that was kept, note by note (`Grain`), so that a second one replaces it. Notes that are not meant (`Grooving.takes`) keep every bit, and
 `between_still` holds the others clear of them. Messages of the launcher's grid go through `groove_in_grid`, so launching works meanwhile. Notes near the middle between two steps move with the steps beside them.
+Effect `251` stops the hi-hat (0), previews a bar (1) or opens the groove library (2). A saved groove holds
+one bar of hits in beats and their strengths. The library lives in the browser, outside the project.
 The hits of a recording come from effect `133`; `take_hits` passes the answer on while this panel is open.
 
 `Session.shift_clips` moves pieces and sets their gain. They keep their order: a clip that the next one reaches ends there, and

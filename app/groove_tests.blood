@@ -310,3 +310,25 @@ test "a cell of notes takes a groove while it plays, and the feel of another cel
     let _ = on(mut r.m, .Groove { msg: .Open }, ui.Cmds.new())
     assert !r.m.trying_groove() && r.m.notice.contains("cell with notes")
 }
+
+test "a groove kept from a clip works in a new song and the old one stays the same" {
+    let r = Rig.new()
+    let id = put_notes(mut r, 8.0, 4.0, [0.0, 0.5, 1.0])
+    let clip = put_notes(mut r, 12.0, 4.0, [0.0, 0.53, 1.0])
+    let before = r.m.song.save()
+    open_on(mut r, [id])
+    r.press_button("Swings")
+    r.press_button("8ths 3")
+    assert starts_of(r.m, id) == "0 0.595 1"
+    assert !groove_text(r.m, true).is_empty()
+    r.m.learn_groove(clip)
+    let saved = groove_text(r.m, false)
+    r.press_button("Cancel")
+    assert r.m.song.save() == before
+    let other = Rig.new()
+    let next = put_notes(mut other, 8.0, 4.0, [0.0, 0.5, 1.0])
+    open_on(mut other, [next])
+    assert read_groove(mut other.m, std.bytes.of_str(saved))
+    assert !read_groove(mut other.m, std.bytes.of_str("{}"))
+    assert starts_of(other.m, next) == "0 0.53 1" && other.m.groove.steps == 2
+}
