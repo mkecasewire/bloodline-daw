@@ -70,6 +70,10 @@ priv fn plugged(t: session.Track) -> bool { t.effects.view_of().any({ d => d.on 
 
 priv fn Model.start_render(mut m: Model, bounce: bool, move parts: Vec<session.Part>) {
     if m.render.is_some() { m.notice = "Bloodline is still making the audio you asked for before."; return }
+    if parts.view_of().any({ part => m.song.stretches_first(part) }) {
+        m.notice = "Bloodline is still stretching audio on this track. Try again in a moment."
+        return
+    }
     m.render = .Some(Rendering { bounce, parts, from: m.song.project().to_owned() })
     m.notice = "Making the audio…"
     m.ask(RENDER, 0.0)
@@ -126,7 +130,7 @@ pub fn Model.finish_render(mut m: Model, samples: [u32]) -> u32 {
         m.notice = if made.len() == 1 { "Bounced to audio." } else { "Bounced to ${made.len()} pieces of audio." }
         m.picked = made
     } else {
-        if m.rec.armed is .Some(id) && r.parts.view_of().any({ part => part.track() == id }) { m.disarm() }
+        if r.parts.view_of().any({ part => m.rec.armed == Option.Some(part.track()) || m.rec.keys == Option.Some(part.track()) }) { m.disarm() }
         if !m.song.freeze([(r.parts[i].track(), samples[i]) for i in 0..samples.len()]) {
             m.notice = "The track could not be frozen."
             return 0

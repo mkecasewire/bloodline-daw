@@ -136,7 +136,7 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
         }
     }
     let own = alone(s.p, t, [c.clone() for c in s.p.clips if c.track == track], [d.clone() for d in t.effects[from..at]])
-    write_plan(own, s.lists, renders, 1.0, true, 0, mut out)
+    write_plan(own, s.lists, s.stretches, renders, 1.0, true, Take {}, mut out)
 }
 
 // The sound that stands in for the clips of a track and its devices up to a plugin, and the place of the next effect.

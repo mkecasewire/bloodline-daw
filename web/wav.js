@@ -1,9 +1,11 @@
-// Rendering a mix to a WAV file.
+// Rendering a mix to a WAV file, and taking WAV files with many channels apart.
 import { breathe, mixPlan, planLanesEnd, planSeconds } from './wasm.js'
 
 const BLOCK = 4096
 // About 12 ms of work between pauses on a typical machine.
 const BLOCKS_PER_SLICE = 16
+// As much for copying a file.
+const FRAMES_PER_SLICE = 1 << 20
 const HEADER_BYTES = 44
 // -100 dB. What rings on below this is cut from the end of an export.
 const SILENCE = 1e-5
@@ -63,7 +65,7 @@ export async function renderMix(engine, plan, rate) {
 /** The parts of a 24-bit stereo WAV file, scaled down only if the mix would clip. */
 export async function encodeWav({ blocks, frames, peak }, rate) {
   const scale = 0x7fffff / Math.max(1, peak)
-  const parts = [header(frames, rate)]
+  const parts = [header({ rate, size: frames * FRAME_BYTES, channels: 2, bits: 24, code: 1 })]
   for (const [left, right] of blocks) {
     const bytes = new Uint8Array(left.length * FRAME_BYTES)
     let to = 0
@@ -81,21 +83,69 @@ export async function encodeWav({ blocks, frames, peak }, rate) {
   return parts
 }
 
-function header(frames, rate) {
+function header({ rate, size, channels, bits, code }) {
   const view = new DataView(new ArrayBuffer(HEADER_BYTES))
   const text = (at, word) => [...word].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)))
-  const size = frames * FRAME_BYTES
+  const frameBytes = (channels * bits) / 8
   text(0, 'RIFF')
   view.setUint32(4, HEADER_BYTES - 8 + size, true)
   text(8, 'WAVEfmt ')
   view.setUint32(16, 16, true)
-  view.setUint16(20, 1, true) // integer PCM
-  view.setUint16(22, 2, true)
+  view.setUint16(20, code, true)
+  view.setUint16(22, channels, true)
   view.setUint32(24, rate, true)
-  view.setUint32(28, rate * FRAME_BYTES, true)
-  view.setUint16(32, FRAME_BYTES, true)
-  view.setUint16(34, 24, true)
+  view.setUint32(28, rate * frameBytes, true)
+  view.setUint16(32, frameBytes, true)
+  view.setUint16(34, bits, true)
   text(36, 'data')
   view.setUint32(40, size, true)
   return new Uint8Array(view.buffer)
+}
+
+/** Where the audio of an uncompressed WAV file is and what it looks like, or null for any other file. */
+function wavFormat(bytes) {
+  const view = new DataView(bytes)
+  const text = (at) => (at + 4 <= bytes.byteLength ? view.getUint32(at) : 0)
+  if (text(0) !== 0x52494646 || text(8) !== 0x57415645) return null // 'RIFF', 'WAVE'
+  let format = null
+  for (let at = 12; at + 8 <= bytes.byteLength; ) {
+    const from = at + 8
+    const size = Math.min(view.getUint32(at + 4, true), bytes.byteLength - from)
+    if (text(at) === 0x666d7420 && size >= 16) { // 'fmt '
+      const channels = view.getUint16(from + 2, true)
+      const code = view.getUint16(from, true)
+      format = {
+        channels,
+        rate: view.getUint32(from + 4, true),
+        width: view.getUint16(from + 12, true) / channels,
+        // The long header keeps the real code further on.
+        code: code === 0xfffe && size >= 26 ? view.getUint16(from + 24, true) : code,
+      }
+    }
+    if (text(at) === 0x64617461) return format && { ...format, from, size } // 'data'
+    at = from + size + (size % 2)
+  }
+  return null
+}
+
+/**
+ * Takes a WAV file with more than two channels apart into mono files, and passes any other file on as it is. Browsers
+ * cannot be trusted with the former: Firefox makes noise of 24-bit 5.1, and WebKit can crash.
+ */
+export async function* monoFiles(bytes) {
+  const { channels, rate, width, code, from, size } = wavFormat(bytes) ?? {}
+  if (!(channels > 2) || ![1, 2, 3, 4, 8].includes(width) || (code !== 1 && code !== 3)) return yield bytes
+  const source = new Uint8Array(bytes)
+  const frames = Math.floor(size / (channels * width))
+  for (let channel = 0; channel < channels; channel++) {
+    const file = new Uint8Array(HEADER_BYTES + frames * width)
+    file.set(header({ rate, size: frames * width, channels: 1, bits: width * 8, code }))
+    let to = HEADER_BYTES
+    for (let frame = 0; frame < frames; frame++) {
+      const at = from + (frame * channels + channel) * width
+      for (let i = 0; i < width; i++) file[to++] = source[at + i]
+      if (frame % FRAMES_PER_SLICE === FRAMES_PER_SLICE - 1) await breathe()
+    }
+    yield file.buffer
+  }
 }

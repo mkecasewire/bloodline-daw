@@ -86,6 +86,14 @@ pub fn Session.is_whole(s: Session, part: Part) -> bool {
     part_clips(s.p, part) == part_clips(s.p, Part.Track { id: part.track() })
 }
 
+/// Whether audio of a part is still being stretched. A render made now would keep the wrong sound.
+pub fn Session.stretches_first(s: Session, part: Part) -> bool {
+    let missing = s.missing_stretches(0.0)
+    part_clips(s.p, part).view_of().any({ c =>
+        need_of(s.lists, c, s.p.bpm) is .Some(need) && missing.view_of().any({ x => same_sound(x, need) })
+    })
+}
+
 // A project with some clips on one track of its own at full level, for the engine to play.
 priv fn alone(p: Project, t: Track, move clips: Vec<Clip>, move effects: Vec<Device>) -> Project {
     let made = empty_project()
@@ -108,7 +116,7 @@ pub fn Session.render_input(s: Session, part: Part, mut out: [f64]) -> u64 {
     let clips = part_clips(s.p, part)
     if t.kind != TRACK || clips.is_empty() || t.plays_frozen(s.p.bpm) { return 0 }
     let renders = if s.is_whole(part) { s.renders.clone() } else { [] }
-    write_plan(alone(s.p, t, move clips, t.effects.clone()), s.lists, renders, 1.0, true, 0, mut out)
+    write_plan(alone(s.p, t, move clips, t.effects.clone()), s.lists, s.stretches, renders, 1.0, true, Take {}, mut out)
 }
 
 // Automation of volume, pan and sends is not among them. It stays live.

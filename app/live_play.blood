@@ -20,6 +20,8 @@ pub enum LiveMsg {
     Toggle
     UseMidi
     AddSynth
+    /// New recordings start their notes on the grid.
+    ToggleGrid
 }
 
 /// What is played by hand. None of it is in the project.
@@ -44,6 +46,7 @@ priv fn chosen_track(m: Model) -> Option<u32> {
 
 /// The track whose instrument is played by hand, 0 for none.
 pub fn Model.live_track(m: Model) -> u32 {
+    if m.taking() && m.rec.keys is .Some(id) { return id }
     if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.instrument.is_some() && t.frozen.is_none() { id } else { 0 }
 }
 
@@ -51,6 +54,7 @@ pub fn Model.live_track(m: Model) -> u32 {
 pub fn Model.on_live(mut m: Model, msg: LiveMsg) {
     match msg {
         .Toggle => m.use_keys(!m.live_play.on)
+        .ToggleGrid => m.rec.on_grid = !m.rec.on_grid
         .UseMidi => m.ask(USE_MIDI, 0.0)
         .AddSynth => {
             m.song.begin()
