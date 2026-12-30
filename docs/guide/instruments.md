@@ -36,6 +36,8 @@ silent until you choose an instrument again.
   or **Sine** for each oscillator. Pulse width only affects a pulse wave.
   Lower **Cutoff** for a darker sound. The filter envelope changes the tone
   over time. The amplitude envelope changes the loudness.
+  Its 78 sounds begin with a mixed set of 18. After those come basses, leads, pads, plucks, keys, strings and brass,
+  then four that move in time with the song and four effects, such as **Noise riser** and **Long fall**.
 - **FM synth** uses four oscillators called operators. **Two pairs**, **Three mods**
   and **Stack** change which operators alter the pitch of others. **Additive**
   mixes the four directly. Try changing one operator’s ratio for a different tone.
