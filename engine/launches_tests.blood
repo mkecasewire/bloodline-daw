@@ -213,7 +213,7 @@ test "an edit leaves a live cell alone, a new window starts it again and a delet
     assert state(e, 0) == [20.0, 0.1, 2.0, 20.0, 4.0] && near(state(e, 1)[1].to_f32(), 0.45)
     // Without the cell of track 1, also no longer waiting. Its song fades in.
     let gone = words.slice(0, cells)
-    for x in words[cells + 10..] { gone.push(x) }
+    for x in words[cells + 12..] { gone.push(x) }
     gone[13] = 4.0
     gone[19] = 2.0
     assert e.set_plan(gone) == PLAN_OK

@@ -87,20 +87,23 @@ pub fn app_import_tempo(handle: u64, id: u32, bpm: f64) -> bool {
     s.model.song.set_sample_bpm(id, bpm)
 }
 
-/// Writes the stretched audio to make now: its id, the sample, the speed and the semitones. 0 when there is none, 4 otherwise.
+/// Writes the stretched audio to make now: its id, the sample, the speed, the semitones, and the beginning and the length of a
+/// window that is to repeat, in seconds; length 0 means the whole sample. 0 when there is none, 6 otherwise.
 @export("app_stretch_next")
 pub fn app_stretch_next(handle: u64, mut out: [f64]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     let beat = s.model.playhead()
     let .Some(x) = s.model.song.next_stretch(beat) else { return 0 }
-    if out.len() >= 4 {
+    if out.len() >= 6 {
         out[0] = x.id.to_f64()
         out[1] = x.sample.to_f64()
         out[2] = x.speed
         out[3] = x.pitch
+        out[4] = x.from
+        out[5] = x.dur
     }
-    4
+    6
 }
 
 /// Says that stretched audio of this many frames is ready to play, or with 0 that it cannot be made. False if nobody wants it now.
