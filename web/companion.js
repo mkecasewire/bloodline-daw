@@ -54,6 +54,8 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
         // A search that was stopped may still say so after the next one began.
         if (message.search !== setsFound?.search) return
         if (message.files.length) setsFound.onFiles(message.files)
+        if (message.asks) setsFound.onAsk()
+        if (message.refused) setsFound.reject(new Error('The Bloodline Companion may not look for sets. You can allow it in its own window.'))
         if (message.done) setsFound.resolve()
         return
       }
@@ -217,12 +219,14 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     },
     /**
      * Looks for Ableton Live sets on all drives of this computer. `onFiles` gets them as `{ path, size, time }` while it looks,
-     * with the time of the last change in milliseconds. Resolves at the end, or after `stopSets`.
+     * with the time of the last change in milliseconds. `onAsk` is called if the companion first asks the user, who has to allow
+     * this there. Resolves at the end, or after `stopSets`; rejects if it is not allowed.
      */
-    findSets: (onFiles) =>
+    findSets: (onFiles, onAsk = () => {}) =>
       new Promise((resolve, reject) => {
-        const mine = (setsFound = { onFiles, resolve, reject })
-        ask('sets').then(({ re }) => (mine.search = re), reject)
+        ask('sets').catch(reject)
+        // Known before the answer, because the first event may come together with it.
+        setsFound = { search: last, onFiles, onAsk, resolve, reject }
       }),
     stopSets: () => ask('sets stop'),
     /** A port for the sound of an instrument that is played by hand, through the plugins with these numbers. */

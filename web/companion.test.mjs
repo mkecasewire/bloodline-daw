@@ -164,4 +164,11 @@ test('Live sets come while the companion looks, and a stopped search does not en
   event(3, [], true)
   await second
   assert.ok(first)
+  let asked = 0
+  const third = companion.findSets(() => {}, () => asked++)
+  await new Promise(setImmediate)
+  say(JSON.stringify({ event: 'sets', search: 4, files: [], asks: true, done: false }))
+  say(JSON.stringify({ event: 'sets', search: 4, files: [], refused: true, done: true }))
+  await assert.rejects(third, /may not look for sets/)
+  assert.equal(asked, 1)
 })

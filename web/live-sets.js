@@ -127,9 +127,9 @@ function movedWith(path, folder) {
 
 /**
  * `send` gets news for `app_live_sets`. `companion()` is the companion app, if it is there, and `plugins()` its plugins as
- * JSON in bytes. `start` makes a worker that reads sets, `parallel` says how many at once.
+ * JSON in bytes. `onAsk` is called while the companion asks the user. `start` makes a worker that reads sets, `parallel` says how many at once.
  */
-export function createLiveSets({ send, companion = () => undefined, plugins = () => new Uint8Array(0), start = () => new Worker(new URL('./live-sets-worker.js', import.meta.url), { type: 'module' }), parallel = Math.min(3, Math.max(1, (globalThis.navigator?.hardwareConcurrency ?? 2) >> 1)), patience = PATIENCE_MS }) {
+export function createLiveSets({ send, onAsk, companion = () => undefined, plugins = () => new Uint8Array(0), start = () => new Worker(new URL('./live-sets-worker.js', import.meta.url), { type: 'module' }), parallel = Math.min(3, Math.max(1, (globalThis.navigator?.hardwareConcurrency ?? 2) >> 1)), patience = PATIENCE_MS }) {
   const index = new FileIndex()
   const rows = []
   const queue = []
@@ -259,11 +259,11 @@ export function createLiveSets({ send, companion = () => undefined, plugins = ()
           const at = path.lastIndexOf('/')
           addSet({ folder: path.slice(0, at), name: path.slice(at + 1, -4), size, time, source: onDisk(path, size) }, mine)
         }
-      })
+      }, onAsk)
+      places++
     } finally {
       onComputer = false
       looking--
-      places++
       promoteCopies()
       rest()
       news()
