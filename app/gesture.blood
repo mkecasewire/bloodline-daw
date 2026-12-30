@@ -108,6 +108,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if grab is .Knob { knob } { m.set_knob(knob, reset_value(knob)); return }
     }
     if grab is .MapBox { m.jump_map(t.x) }
+    if grab.clip().is_some() { m.preview.clip = 0 }
     let was_picked = if grab.clip() is .Some(id) { m.is_picked(id) } else { false }
     m.drag = .Some(Drag {
         grab, x: t.x, y: t.y, beat: if area is .Detail { m.detail_beat(t.x) } else { m.beat_at(t.x) }, row: m.row_at(t.y), left: m.left, zoom: m.zoom, bpm: m.bpm()
@@ -392,6 +393,7 @@ priv fn release(mut m: Model, t: Touch) {
 
 priv fn click(mut m: Model, d: Drag, t: Touch) {
     match d.grab {
+        .File { sample } => m.select_file(sample, true)
         .Header { clip } => {
             if d.was_picked && d.shift {
                 m.picked.retain { x => x != clip }
@@ -442,6 +444,11 @@ pub fn Model.cancel_drag(mut m: Model) {
 /// Sets a slider's value: a gain, or a pan from -1 to 1.
 pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
     let _ = match knob {
+        .Preview => {
+            m.preview.gain = value
+            m.ask(22, value)
+            true
+        }
         .Master => m.song.set_master_gain(value)
         .Volume { id } => m.song.set_track_gain(id, value)
         .Pan { id } => m.song.set_track_pan(id, value)
@@ -453,6 +460,7 @@ priv fn reset_value(knob: Knob) -> f64 { if knob is .Pan { .. } { 0.0 } else { 1
 /// A slider's value.
 pub fn Model.knob(m: Model, knob: Knob) -> f64 {
     match knob {
+        .Preview => m.preview.gain
         .Master => m.song.project().master_gain
         .Volume { id } => if m.song.track(id) is .Some(t) { t.gain } else { 1.0 }
         .Pan { id } => if m.song.track(id) is .Some(t) { t.pan } else { 0.0 }

@@ -1,0 +1,162 @@
+/// Which key plays which recording: Simpler and Sampler, alone or in drum racks and instrument racks.
+namespace ableton
+
+priv const MAX_ZONES: u64 = 10000
+
+/// How a recording is played.
+@derive(Copy, Eq, Show)
+pub enum Playback { Held, OneShot, Sliced }
+
+/// A recording and the notes that play it, seen from the track: racks around it are already taken into account.
+/// Keys go from `low_key` to `high_key` and velocities from `soft` to `loud`, ends included. `semitones` is the change of
+/// pitch at `low_key`, and `per_key` what each further key adds. The part `from`..`to` is in seconds of the file.
+/// A new note silences the others of its `choke` group, counted from 1 within a rack; 0 is none.
+@derive(Eq)
+pub struct Zone {
+    pub file: File
+    pub low_key: u32
+    pub high_key: u32
+    pub soft: u32
+    pub loud: u32
+    pub semitones: f64
+    pub per_key: f64
+    pub from: f64
+    pub to: f64
+    pub gain: f64
+    pub pan: f64
+    pub mute: bool
+    pub choke: u32
+    pub playback: Playback
+    pub reversed: bool
+    /// How much a soft note is turned down, 0 to 1.
+    pub velocity: f64
+    /// Seconds, except for `sustain`, which is a level.
+    pub attack: f64
+    pub decay: f64
+    pub sustain: f64
+    pub release: f64
+}
+
+// The notes that reach a device, and what the racks around it do to them. The device hears a key `shift` higher.
+struct Reach {
+    low: f64, high: f64, shift: f64, soft: f64, loud: f64, gain: f64, pan: f64, mute: bool, choke: u32, depth: u64
+}
+
+priv const EVERY_KEY: Reach = Reach {
+    low: 0.0, high: 127.0, shift: 0.0, soft: 0.0, loud: 127.0, gain: 1.0, pan: 0.0, mute: false, choke: 0, depth: 0
+}
+
+// Adds the recordings of the devices under a `Devices` element. A device that is off plays nothing.
+pub fn Reader.zones(mut r: Reader, list: u32, reach: Reach, mut found: Vec<Zone>) {
+    if list == 0 { return }
+    if reach.depth == MAX_RACKS {
+        r.set.cut_short = true
+        return
+    }
+    let d = r.doc.first(list)
+    while d != 0 {
+        let device = d
+        d = r.doc.next(d)
+        if r.doc.text(device, "On/Manual") == "false" { continue }
+        if r.doc.is(device, "OriginalSimpler") || r.doc.is(device, "MultiSampler") {
+            r.parts(device, reach, mut found)
+            continue
+        }
+        for b in r.branches(device) {
+            if r.reach(b, reach) is .Some(inner) { r.zones(r.branch_devices(b), inner, mut found) }
+        }
+    }
+}
+
+// The notes that reach the devices of a chain, `.None` if there are none.
+pub fn Reader.reach(r: Reader, branch: u32, reach: Reach) -> Option<Reach> {
+    let (gain, pan, mute) = r.branch_mixer(branch)
+    let inner = reach.clone()
+    inner.gain = std.f64.min(reach.gain * gain, 1000.0)
+    inner.pan = std.f64.clamp(reach.pan + pan, -1.0, 1.0)
+    inner.mute = reach.mute || mute
+    inner.depth += 1
+    if r.doc.is(branch, "DrumBranch") {
+        // The pad's key is stored counted down from 128.
+        let key = 128.0 - std.f64.floor(r.doc.num(branch, "BranchInfo/ReceivingNote")?) - reach.shift
+        if !(key >= reach.low && key <= reach.high) { return .None }
+        inner.low = key
+        inner.high = key
+        inner.shift = r.whole(branch, "BranchInfo/SendingNote", 60.0) - key
+        let choke = r.whole(branch, "BranchInfo/ChokeGroup", 0.0).to_u32()
+        if choke != 0 { inner.choke = choke }
+        return .Some(inner)
+    }
+    r.narrow(r.doc.child(branch, "ZoneSettings"), inner)
+}
+
+// Leaves the keys and velocities that lie in the ranges under `node`, `.None` if there are none.
+pub fn Reader.narrow(r: Reader, node: u32, reach: Reach) -> Option<Reach> {
+    let x = reach.clone()
+    x.low = std.f64.max(x.low, r.whole(node, "KeyRange/Min", 0.0) - x.shift)
+    x.high = std.f64.min(x.high, r.whole(node, "KeyRange/Max", 127.0) - x.shift)
+    x.soft = std.f64.max(x.soft, r.whole(node, "VelocityRange/Min", 0.0))
+    x.loud = std.f64.min(x.loud, r.whole(node, "VelocityRange/Max", 127.0))
+    if x.low <= x.high && x.soft <= x.loud { .Some(x) } else { .None }
+}
+
+// A whole number from 0 to 127.
+pub fn Reader.whole(r: Reader, node: u32, path: str, other: f64) -> f64 {
+    std.f64.floor(std.f64.clamp(r.doc.num(node, path) ?? other, 0.0, 127.0))
+}
+
+pub fn Reader.parts(mut r: Reader, device: u32, reach: Reach, mut found: Vec<Zone>) {
+    let mode = r.doc.num(device, "Globals/PlaybackMode") ?? 0.0
+    let sound = r.doc.child(device, "VolumeAndPan")
+    let shape = r.doc.child(sound, "Envelope")
+    for part in r.doc.all(r.doc.find(device, "Player/MultiSampleMap/SampleParts"), "MultiSamplePart") {
+        if r.doc.text(part, "IsActive") == "false" { continue }
+        let .Some(x) = r.narrow(part, reach) else { continue }
+        let .Some(file) = r.file_of(r.doc.child(part, "SampleRef")) else { continue }
+        if r.zones_read == MAX_ZONES {
+            r.set.cut_short = true
+            return
+        }
+        r.zones_read += 1
+        let (from, to) = r.span(part, file.seconds)
+        let per_key = std.f64.clamp(r.doc.num(part, "TuneScale") ?? 100.0, 0.0, 200.0) / 100.0
+        let root = r.whole(part, "RootKey", 60.0)
+        let volume = std.f64.clamp(r.doc.num(part, "Volume") ?? 1.0, 0.0, 100.0)
+        found.push(Zone {
+            file, from, to, per_key
+            low_key: x.low.to_u32(), high_key: x.high.to_u32(), soft: x.soft.to_u32(), loud: x.loud.to_u32()
+            semitones: std.f64.clamp(r.transpose(device, part) + (x.low + x.shift - root) * per_key, -200.0, 200.0)
+            gain: x.gain * volume * r.level(device)
+            pan: std.f64.clamp(x.pan + (r.doc.num(part, "Panorama") ?? 0.0) + (r.doc.num(sound, "Panorama/Manual") ?? 0.0), -1.0, 1.0)
+            mute: x.mute, choke: x.choke
+            playback: if mode == 1.0 { .OneShot } else if mode == 2.0 { .Sliced } else { .Held }
+            reversed: r.doc.on(device, "Player/Reverse/Manual")
+            velocity: std.f64.clamp(r.doc.num(sound, "VolumeVelScale/Manual") ?? 0.0, 0.0, 1.0)
+            attack: r.time(shape, "AttackTime"), decay: r.time(shape, "DecayTime"), release: r.time(shape, "ReleaseTime")
+            sustain: std.f64.clamp(r.doc.num(shape, "SustainLevel/Manual") ?? 1.0, 0.0, 1.0)
+        })
+    }
+}
+
+// The part of a file that plays, in seconds.
+pub fn Reader.span(r: Reader, part: u32, seconds: f64) -> (f64, f64) {
+    let rate = r.doc.num(part, "SampleRef/DefaultSampleRate") ?? 48000.0
+    let from = std.f64.clamp((r.doc.num(part, "SampleStart") ?? 0.0) / rate, 0.0, seconds)
+    (from, std.f64.clamp((r.doc.num(part, "SampleEnd") ?? 0.0) / rate, from, seconds))
+}
+
+// Semitones that a Simpler or Sampler and one of its parts add to every key.
+pub fn Reader.transpose(r: Reader, device: u32, part: u32) -> f64 {
+    let cents = (r.doc.num(device, "Pitch/TransposeFine/Manual") ?? 0.0) + (r.doc.num(part, "Detune") ?? 0.0)
+    (r.doc.num(device, "Pitch/TransposeKey/Manual") ?? 0.0) + cents / 100.0
+}
+
+// The volume of a Simpler or Sampler is in decibels, unlike those of tracks and clips.
+pub fn Reader.level(r: Reader, device: u32) -> f64 {
+    std.f64.exp2(std.f64.clamp(r.doc.num(device, "VolumeAndPan/Volume/Manual") ?? 0.0, -60.0, 36.0) / 6.020599913279624)
+}
+
+// Milliseconds in the file, seconds here.
+pub fn Reader.time(r: Reader, envelope: u32, name: str) -> f64 {
+    std.f64.clamp(r.doc.num(envelope, "$name/Manual") ?? 0.0, 0.0, 60000.0) / 1000.0
+}

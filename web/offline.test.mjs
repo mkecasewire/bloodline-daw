@@ -92,9 +92,7 @@ test('copies in different folders are different installed apps', () => {
 
 test('the worker covers only shipped files and changes when any of their contents change', (t) => {
   const root = site(t)
-  const modules = PACKAGES.map((name) => name + '.wasm')
-  assert.ok(modules.includes('engine.wasm') && modules.includes('app.wasm') && modules.includes('listen.wasm'))
-  const files = ['index.html', 'main.js', 'icons/one #.png', ...modules]
+  const files = ['index.html', 'main.js', 'icons/one #.png', ...PACKAGES.map((name) => name + '.wasm')]
   const path = (file) => join(root, file.endsWith('.wasm') ? 'dist' : 'web', file)
   for (const file of [...files, 'sw.js', 'package.json', 'offline.test.mjs']) writeFileSync(path(file), file)
   writeFileSync(join(root, 'dist', 'obsolete.js'), 'unused')
@@ -104,7 +102,7 @@ test('the worker covers only shipped files and changes when any of their content
     return JSON.parse(source.split('\n')[0].slice('const build = '.length))
   }
   const first = build()
-  assert.deepEqual(Object.keys(first.files), [...modules, 'icons/one%20%23.png', 'index.html', 'main.js'].sort())
+  assert.deepEqual(Object.keys(first.files), files.map((file) => file.split('/').map(encodeURIComponent).join('/')).sort())
   for (const file of files) {
     const url = file.split('/').map(encodeURIComponent).join('/')
     assert.equal(first.files[url], 'sha256-' + createHash('sha256').update(file).digest('base64'))

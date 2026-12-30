@@ -7,6 +7,8 @@ pub const MAX_SAMPLES: u64 = 1000
 pub const MAX_FRAMES: u64 = 2147483648
 /// Frames per peak at the finest level.
 pub const PEAK_FRAMES: u64 = 256
+// Most bytes all waveforms may take in a saved file, 32 hours at 48 kHz. The rest of `MAX_FILE` is for everything else.
+priv const MAX_PEAK_TEXT: u64 = 58720256
 // Each coarser level covers this many peaks of the one below.
 priv const LEVEL_STEP: u64 = 4
 
@@ -50,15 +52,23 @@ pub fn Session.sample(s: Session, id: u32) -> Option<view Sample> {
     s.samples.get_view(sample_index(s.samples, id) ?? std.u64.MAX)
 }
 
+// Bytes of a sample's waveform in a saved file.
+priv fn peak_text(frames: u64) -> u64 {
+    std.enc.base64_encoded_len((frames + PEAK_FRAMES - 1) / PEAK_FRAMES * 2, .Standard)
+}
+
 priv fn valid_format(channels: u32, frames: u64, rate: f64) -> bool {
     (channels == 1 || channels == 2) && within(rate, 8000.0, 192000.0) && frames <= MAX_FRAMES
         && frames.to_f64() / rate >= MIN_CLIP_S
 }
 
 /// Registers new audio and returns its id. Then call `feed_sample` until all `frames` have arrived.
-/// `.None` unless it has 1 or 2 channels, a rate of 8000 to 192000 and `MIN_CLIP_S` to `MAX_FRAMES` of audio.
+/// `.None` when the project is full, or unless it has 1 or 2 channels, a rate of 8000 to 192000 and `MIN_CLIP_S` to `MAX_FRAMES` of audio.
 pub fn Session.begin_sample(mut s: Session, name: str, rate: f64, channels: u32, frames: u64) -> Option<u32> {
     if !valid_format(channels, frames, rate) || s.samples.len() >= MAX_SAMPLES { return .None }
+    let peaks = peak_text(frames)
+    for x in s.samples { peaks += peak_text(x.frames) }
+    if peaks > MAX_PEAK_TEXT { return .None }
     let id = s.next_sample
     s.next_sample += 1
     s.samples.push(Sample {
