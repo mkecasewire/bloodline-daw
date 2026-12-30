@@ -47,7 +47,7 @@ priv fn chosen_track(m: Model) -> Option<u32> {
 /// The track whose instrument is played by hand, 0 for none. One in the companion would answer too late for that.
 pub fn Model.live_track(m: Model) -> u32 {
     if m.taking() && m.rec.keys is .Some(id) { return id }
-    if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.instrument is .Some(d) && d.kind != session.PLUGIN { id } else { 0 }
+    if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.instrument is .Some(d) && d.kind != session.PLUGIN && t.frozen.is_none() { id } else { 0 }
 }
 
 /// Handles a message of the panel.
@@ -94,7 +94,8 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay) {
     let chosen: Option<u32> = if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.kind == session.TRACK { .Some(id) } else { .None }
     let sounds = m.live_track()
     let text = if chosen is .Some(id) && m.song.track(id) is .Some(t) {
-        if sounds == 0 { if t.instrument.is_some() { "VST3 instruments play notes only." } else { "“${t.name}” has no instrument." } }
+        if t.frozen.is_some() { "“${t.name}” is frozen." }
+        else if sounds == 0 { if t.instrument.is_some() { "VST3 instruments play notes only." } else { "“${t.name}” has no instrument." } }
         else if t.mute { "“${t.name}” is muted." }
         else { "Playing “${t.name}”" }
     } else { "Select a track to play its instrument." }
@@ -110,7 +111,8 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay) {
     if sounds == 0 {
         let pad = ui.Insets { left: PLAY_W.to_f32() - 96.0, top: 9.0, right: 0.0, bottom: 0.0 }
         v.stack("sound", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
-            if chosen is .Some(id) { button(mut v, "choose", "Choose one", .On, 80.0, 22.0, false, Msg.Instrument { msg: .Open { track: id } }) }
+            if chosen is .Some(id) && !m.song.frozen_tracks(id).is_empty() { button(mut v, "unfreeze", "Unfreeze", .On, 80.0, 22.0, false, Msg.Render { msg: .Unfreeze { id } }) }
+            else if chosen is .Some(id) { button(mut v, "choose", "Choose one", .On, 80.0, 22.0, false, Msg.Instrument { msg: .Open { track: id } }) }
             else { button(mut v, "add", "Add a synth", .On, 80.0, 22.0, false, Msg.Live { msg: .AddSynth }) }
         }
     }

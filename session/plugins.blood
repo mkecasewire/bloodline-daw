@@ -110,10 +110,10 @@ pub fn Session.set_render(mut s: Session, device: u32, sample: u32, seconds: f64
     true
 }
 
-/// The plugins in use as JSON, track by track and then the main track, in chain order.
+/// The plugins in use as JSON, track by track and then the main track, in chain order. A track that plays its render needs none.
 pub fn Session.plugin_list(s: Session) -> str {
     let rows: Vec<PluginRow> = []
-    for t in s.p.tracks { list_plugins(s, t.id, track_devices(t), mut rows) }
+    for t in s.p.tracks { if !t.plays_frozen(s.p.bpm) { list_plugins(s, t.id, track_devices(t), mut rows) } }
     list_plugins(s, 0, s.p.main_effects, mut rows)
     std.json.encode(rows)
 }
@@ -227,18 +227,18 @@ priv fn plain_track(id: u32, kind: u32, move effects: Vec<Device>) -> Track {
     Track { id, name: "", colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false, kind, effects: move effects }
 }
 
-// The sound that stands in for what reaches a chain and its devices up to a plugin, and the place of that plugin.
+// The sound that stands in for what reaches a chain and its devices up to a plugin, and the place of the next effect.
 priv fn render_of(chain: Vec<Device>, renders: Vec<Render>) -> Option<(Render, u64)> {
     let found: Option<(Render, u64)> = .None
     for k in 0..chain.len() {
         if !runs(chain[k]) { continue }
-        for r in renders { if r.device == chain[k].id { found = .Some((r, k)) } }
+        for r in renders { if r.device == chain[k].id { found = .Some((r, k + 1)) } }
     }
     found
 }
 
 // The devices that the engine runs: those after the last plugin with a sound.
 priv fn live_devices(chain: Vec<Device>, render: Option<(Render, u64)>) -> Vec<Device> {
-    let first = if render is .Some((_, k)) { k + 1 } else { 0u64 }
+    let first = if render is .Some((_, k)) { k } else { 0u64 }
     [d.clone() for d in chain[first..] if d.on && d.kind != PLUGIN]
 }

@@ -280,6 +280,8 @@ pub enum Msg {
     DeleteGroup { id: u32 }
     /// Clears the overload mark of a track, or with 0 that of the main track.
     ClearOver { id: u32 }
+    /// Freezing and bouncing; see `on_render`.
+    Render { msg: RenderMsg }
     /// For the Ideas panel; see `on_idea`.
     Idea { action: IdeaAction }
     /// For playing by hand; see `on_live`.
@@ -386,6 +388,8 @@ pub struct Model {
     pub loudness: Option<Loudness> = .None
     pub ideas: Ideas = Ideas {}
     pub finish: Finish = Finish {}
+    /// Audio being made to freeze or bounce.
+    pub render: Option<Rendering> = .None
     pub live_play: LivePlay = LivePlay {}
     /// Something outside a UI message changed the picture.
     pub stale: bool
@@ -417,6 +421,7 @@ pub fn Model.reset_view(mut m: Model) {
     cancel_tool(mut m)
     close_ideas(mut m)
     m.drop_finish()
+    m.render = .None
     m.preview = Preview { gain: m.preview.gain, auto: m.preview.auto }
     m.clipboard = .None
     m.launch = Launcher { open: m.launch.open, start: m.launch.start, grid: Grid { touch: m.launch.grid.touch }, playing: m.launch.playing.clone() }
