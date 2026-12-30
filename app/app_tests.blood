@@ -3281,6 +3281,19 @@ test "a recording on the pad of a tuned drum keeps its own pitch, and what was s
     assert r.m.song.device(id) is .Some(d) && d.params[at] == catalog.PAD_SAMPLE.to_f64() && d.params[at + 1] == 0.0 && d.params[at + 5] == -0.5
 }
 
+test "a silent pad says so, and is heard once it has a recording" {
+    let r = Rig.new()
+    let id = r.m.song.set_instrument(1, catalog.DRUMS) ?? 0
+    // Pad 2 is silent, as those that a rack of Ableton does not have.
+    let level = catalog.PAD_PARAMS + 6
+    assert r.m.song.set_device_param(id, level, 0.0)
+    assert r.m.song.device(id) is .Some(d) && r.m.pad_names(d)[1] == "Silent"
+    on(mut r.m, .Instrument { msg: .Open { track: 1 } }, ui.Cmds.new())
+    on(mut r.m, .Instrument { msg: .Pad { pad: 1 } }, ui.Cmds.new())
+    on(mut r.m, .Instrument { msg: .Assign { sample: 1 } }, ui.Cmds.new())
+    assert r.m.song.device(id) is .Some(d) && d.params[level.to_u64()] == 0.7 && r.m.pad_names(d)[1] == "loop"
+}
+
 test "dropping on the same instrument pad keeps its selected layer and dropping on a layer targets it" {
     let r = instrument_rig(catalog.DRUMS)
     let id = edited(r)
