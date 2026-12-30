@@ -1,0 +1,127 @@
+/// The song map: the whole song in a thin strip, with a box around the part the timeline shows.
+namespace app;
+
+// The box stays wide enough to take hold of.
+priv const MIN_BOX: f64 = 10.0
+priv const PITCH: f64 = 3.0
+
+/// Beats across the whole map.
+pub fn Model.map_beats(m: Model) -> f64 {
+    let p = m.song.project()
+    std.f64.max(std.f64.max(p.length(), p.loop_end), m.last_part())
+}
+
+/// Pixels per beat on the map.
+pub fn Model.map_zoom(m: Model) -> f64 { m.w / m.map_beats() }
+
+/// The left and right side of the box, in pixels.
+pub fn Model.map_box(m: Model) -> (f64, f64) {
+    let scale = m.map_zoom()
+    let wide = std.f64.max(MIN_BOX, m.timeline_w() / m.zoom * scale)
+    let from = std.f64.clamp(m.left * scale, 0.0, std.f64.max(0.0, m.w - MIN_BOX))
+    (from, std.f64.min(m.w, from + wide))
+}
+
+/// What is under a point of the map.
+pub fn Model.grab_map(m: Model, x: f64) -> Grab {
+    let (from, to) = m.map_box()
+    let edge = std.f64.min(EDGE_PX, (to - from) / 4.0)
+    if x >= from - EDGE_PX && x < from + edge { return .MapEnd { right: false } }
+    if x > to - edge && x <= to + EDGE_PX { return .MapEnd { right: true } }
+    .MapBox
+}
+
+/// Puts the middle of the view at an x of the map, unless the box is already there.
+pub fn Model.jump_map(mut m: Model, x: f64) {
+    let (from, to) = m.map_box()
+    if x >= from && x <= to { return }
+    m.scroll_map(x / m.map_zoom() - m.timeline_w() / m.zoom / 2.0)
+}
+
+// Keeps the box on the map.
+priv fn Model.scroll_map(mut m: Model, left: f64) {
+    m.left = std.f64.max(0.0, std.f64.min(left, m.map_beats() - m.timeline_w() / m.zoom))
+    m.follow_paused = true
+    m.clamp_view()
+}
+
+/// Moves the box by `by` pixels from where the drag found it.
+pub fn Model.drag_map(mut m: Model, d: Drag, by: f64) { m.scroll_map(d.left + by / m.map_zoom()) }
+
+/// Moves one side of the box by `by` pixels; the other stays.
+pub fn Model.drag_map_end(mut m: Model, d: Drag, right: bool, by: f64) {
+    let beats = by / m.map_zoom()
+    let end = std.f64.min(m.map_beats(), d.left + m.timeline_w() / d.zoom)
+    let from = if right { d.left } else { std.f64.max(0.0, d.left + beats) }
+    let to = if right { std.f64.min(m.map_beats(), end + beats) } else { end }
+    m.zoom = std.f64.clamp(m.timeline_w() / std.f64.max(0.001, to - from), MIN_ZOOM, MAX_ZOOM)
+    m.left = if right { from } else { std.f64.max(0.0, to - m.timeline_w() / m.zoom) }
+    m.follow_paused = true
+    m.clamp_view()
+}
+
+/// Draws the map.
+pub fn draw_map(mut v: ui.View<Msg>, m: Model) {
+    v.stack("map", ui.Box { h: px(MAP_H) }) { mut v =>
+        let h = mix(mix(1, m.song.revision()), m.w.to_bits())
+        if v.begin_memo("song", mix(mix(h, m.left.to_bits()), m.zoom.to_bits())) is .Some(memo) {
+            let bg = fill(mut v, MAP)
+            v.stack("strip", ui.Box { w: .Fill, h: .Fill, style: bg }) { mut v => paint_map(mut v, m) }
+            v.end_memo(move memo)
+        }
+        if !m.song.project().clips.is_empty() {
+            let clear = invisible(mut v)
+            v.button_box("press", "Song map. Enter fits the whole song.", .Fill, .Fill, clear, Msg.FitSong)
+            v.on_input(|move e| { pointer(m, e, .Map) })
+        }
+    }
+}
+
+priv fn paint_map(mut v: ui.View<Msg>, m: Model) {
+    let p = m.song.project()
+    if p.clips.is_empty() { return }
+    let tall = MAP_H - 1.0
+    let (from, to) = m.map_box()
+    block(mut v, from, 0.0, to - from, tall, rgb(DARK))
+    block(mut v, from + 1.0, 1.0, to - from - 2.0, tall - 2.0, rgb(MAP_VIEW))
+    let pitch = std.f64.min(PITCH, (tall - 2.0) / p.tracks.len().to_f64())
+    let scale = m.map_zoom()
+    // The clips of each row, found in one pass: a drag draws the map again on every move.
+    let ids: Map<u32, u64> = Map.new()
+    for row in 0..p.tracks.len() { ids.insert(p.tracks[row].id, row) }
+    let rows: Vec<Vec<u64>> = [[] for _ in p.tracks]
+    for i in 0..p.clips.len() { if ids.get_cloned(p.clips[i].track) is .Some(row) { rows[row].push(i) } }
+    // With many tracks several rows share a line of pixels, where the lowest row lies on top. So paint from the bottom
+    // up, and only what is still free: `taken` tells that for each pixel of the line at `line`.
+    let taken = Vec.filled(std.f64.ceil(m.w).to_u64(), false)
+    let line: f64 = -1.0
+    for k in 0..rows.len() {
+        let row = rows.len() - 1 - k
+        let y = 2.0 + std.f64.floor(row.to_f64() * pitch)
+        if y != line {
+            line = y
+            for x in mut taken { x = false }
+        }
+        let hue = TrackInks.of(track_colour(p.tracks[row].colour)).map
+        for i in rows[row] {
+            let c: view session.Clip = p.clips[i]
+            let ink = if c.colour is .Some(k) { TrackInks.of(track_colour(k)).map } else { hue }
+            let from = std.f64.round(c.start * scale)
+            let to = std.f64.max(from + 1.0, std.f64.round(c.end(p.bpm) * scale) - 1.0)
+            let x = std.num.min(from.to_u64(), taken.len())
+            let end = std.num.min(to.to_u64(), taken.len())
+            while x < end {
+                if taken[x] { x += 1; continue }
+                let start = x
+                while x < end && !taken[x] { taken[x] = true; x += 1 }
+                block(mut v, start.to_f64(), y, (x - start).to_f64(), if pitch < 2.0 { 1.0 } else { 2.0 }, ink)
+            }
+        }
+    }
+    // The parts lie over the clips, with their flags at the bottom, where most songs leave room.
+    for x in p.markers {
+        let at = std.f64.min(std.f64.floor(x.beat * m.map_zoom()), m.w - 6.0)
+        block(mut v, at, 1.0, 1.0, tall - 2.0, rgb(DARK))
+        block(mut v, at + 1.0, tall - 7.0, 5.0, 6.0, track_colour(x.colour))
+    }
+}

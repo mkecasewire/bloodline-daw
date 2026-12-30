@@ -1,0 +1,86 @@
+/// Sets what follows cells and rows with the pointer, and takes the engine's reports of it.
+namespace app
+
+// Opens the menu of a cell with the keyboard.
+priv fn cell_menu(mut r: Rig, row: f64, col: f64) {
+    let (x, y) = body(row, col)
+    r.click(0, x, y)
+    r.key(SHIFT_KEY, 63245.0)
+}
+
+test "a cell gets something to follow it, with a sign in the grid, in steps that can be undone" {
+    let r = performer()
+    let _ = r.m.song.set_bpm(120.0)
+    cell_menu(mut r, 0.0, 0.0)
+    r.click_on(0, "What follows…")
+    assert r.m.menu is .Following
+    r.click_on(0, "Play the next one, from the last the first")
+    let id = cell_id(r, 0, 0)
+    let then = r.m.song.project().cells[0].clip is .Some(x) && x.id == id && x.then == .Some(session.Then { after: 1.0, rounds: true })
+    assert then && r.m.launch.grid.cells[0].sign == "1x Next"
+    r.click_on(0, "Bars")
+    r.click_on(0, "Later")
+    r.click_on(0, "25%")
+    r.click_on(0, "Instead: Stop")
+    assert r.m.launch.grid.cells[0].sign == "5 Next?"
+    assert r.m.launch.grid.cells[0].follows == "After 5 bars: Next, or with 25% Stop"
+    // With a chance of a Stop, playing on is a rule too.
+    r.click_on(0, "Play on")
+    assert r.m.launch.grid.cells[0].sign == "5 On?"
+    r.click_on(0, "Never")
+    assert r.m.launch.grid.cells[0].sign.is_empty()
+    r.key(0, 27.0)
+    r.key(CTRL, 122.0)
+    assert r.m.launch.grid.cells[0].sign == "5 On?"
+}
+
+test "a row gets a tempo that is typed, and one that no cell can play is refused" {
+    let r = performer()
+    cell_menu(mut r, 1.0, 0.0)
+    r.click_on(0, "Next and tempo…")
+    r.click_on(0, "Tempo of the row")
+    assert r.m.edit is .Some(_)
+    r.m.type_row_tempo(row_id(r, 1), "90,5 bpm")
+    r.key(0, 27.0)
+    assert r.m.song.project().rows[1].tempo == 90.5
+    r.m.type_row_tempo(row_id(r, 1), "fast")
+    assert r.m.notice.starts_with("The tempo is a number") && r.m.song.project().rows[1].tempo == 90.5
+    r.redraw()
+    assert r.m.launch.grid.rows[1].sign == "90.5 BPM"
+}
+
+test "the grid shows what comes by itself and when, and Go still works on it" {
+    let r = performer()
+    let (a, b) = (track_id(r, 0).to_f64(), track_id(r, 1).to_f64())
+    let (one, two) = (cell_id(r, 0, 0).to_f64(), cell_id(r, 1, 0).to_f64())
+    r.m.transport(1.0, true)
+    assert r.m.set_playing([a, one, 0.5, -1.0, two, 8.0, b, one, 0.0, -1.0, -1.0, 8.0]) && r.m.set_switches([90.0])
+    r.redraw()
+    assert r.m.launch.grid.cells[2].coming == "3.1.1" && r.m.launch.grid.cells[2].state is .Song
+    assert r.m.launch.grid.tracks[0].state is .Live && r.m.launch.grid.tracks[1].coming == "3.1.1"
+    assert status_text(r.m).starts_with("A row plays at 90 BPM")
+    let (x, y) = go(1.0, 0.0)
+    r.click(0, x, y)
+    assert launches(mut r).starts_with("0 ${two.to_u32()} ")
+    assert r.m.set_switches([0.0]) && !status_text(r.m).contains("90 BPM")
+    for bad in [[10.0f64], [std.f64.NAN]] { assert !r.m.set_switches(bad) }
+    assert !r.m.set_switches([]) && !r.m.set_switches([0.0, 1.0])
+}
+
+test "a captured performance has the switches that came by themselves, also those before a launch that waited" {
+    let r = performer()
+    assert r.m.song.set_row_tempo(row_id(r, 1), 150.0)
+    r.redraw()
+    r.click_on(0, "Capture")
+    // Said before anything is played.
+    assert r.m.notice.contains("tempos of rows are not written down")
+    r.m.transport(0.0, true)
+    let (a, one, two) = (track_id(r, 0).to_f64(), cell_id(r, 0, 0).to_f64(), cell_id(r, 1, 0).to_f64())
+    accept(mut r, 0, one.to_u32(), 0.0, 1.0)
+    // Somebody asks at beat 6 for a stop on beat 12. The other cell takes over at 5 and gives way at 9.
+    accept(mut r, 2, a.to_u32(), 6.0, 12.0)
+    assert r.m.set_switches([0.0, a, two, 777.0 + 5.0 * 4000.0, 5.0, a, one, 777.0 + 9.0 * 4000.0, 9.0])
+    stop_at(mut r, 14.0)
+    if r.m.menu is .Capture { r.click_on(0, "Add to song") }
+    assert track_beats(r, 0) == "0-1 1-5 5-9 9-12 16-20"
+}

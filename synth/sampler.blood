@@ -1,0 +1,453 @@
+/// The sampler's voices: one recording, read at the speed that gives each note its pitch.
+namespace synth;
+
+priv const SAMPLER_VOICES: u64 = 32
+/// Fade over a start or end that cuts into the recording, in seconds.
+priv const CUT_S: f64 = 0.001
+/// A voice cannot be louder than this, whatever the recording holds.
+priv const MAX_SAMPLE: f32 = 8.0
+
+/// The part of the recording a note plays, in fractions until the recording is at hand.
+@derive(Copy)
+priv struct Region {
+    start: f64 = 0.0
+    end: f64 = 0.0
+    loop_on: bool = false
+    loop_start: f64 = 0.0
+    /// In frames.
+    crossfade: f64 = 0.0
+    backwards: bool = false
+}
+
+/// A region of a recording of known length, in frames.
+@derive(Copy)
+priv struct Span {
+    start: i64
+    end: i64
+    /// Loop length, 0 to play once.
+    cycle: i64
+    /// Where the crossfade into the next round starts.
+    seam: i64
+    /// The recording is read from its last frame. The places here count from there too.
+    backwards: bool
+}
+
+priv fn Region.span(r: Region, frames: u64) -> Span {
+    let start = frame_at(r.start, frames)
+    let end = frame_at(r.end, frames)
+    let cycle = if r.loop_on { std.num.max(0, end - frame_at(r.loop_start, frames)) } else { 0 }
+    if r.backwards {
+        let from = frames.to_i64() - end
+        end = frames.to_i64() - start
+        start = from
+        cycle = std.num.min(cycle, end)
+    }
+    let fade = std.num.min(r.crossfade.to_i64(), cycle)
+    Span { start, end, cycle, seam: end - fade, backwards: r.backwards }
+}
+
+priv fn frame_at(fraction: f64, frames: u64) -> i64 { (fraction * frames.to_f64() + 0.5).to_i64() }
+
+/// The state of one voice besides its `Note`.
+priv struct Reader {
+    part: Region = Region {}
+    root: f64 = 0.0
+    /// Where the voice is in the recording, in frames. `None` before its first frame.
+    at: Option<f64> = .None
+    /// Fade over a start that cuts into the recording, up to 1. It follows the note's age, not its place
+    /// in the recording, which a loop or a recording of another length moves.
+    opening: f64 = 0.0
+    /// The loop has come round at least once.
+    looped: bool = false
+    /// Frames of the recording per frame of output.
+    speed: f64 = 1.0
+    filter: u64 = 0
+    /// It plays to the end, whatever its key does.
+    whole: bool = false
+    /// The envelopes of the filter and the pitch.
+    sweep: Envelope = Envelope {}
+    bend: Envelope = Envelope {}
+    /// Semitones left to slide, and how many per tick.
+    slide: f64 = 0.0
+    slide_step: f64 = 0.0
+    /// Two filters in a row for the left side, then the same for the right.
+    tone: [audio.CytomicSvf; 4] = [audio.CytomicSvf {}; 4]
+}
+
+struct Sampler {
+    readers: Vec<Reader>
+    rate: f64
+    amp: Rates
+    sweep: Rates
+    bend: Rates
+    /// The filter that is heard, as `tone_of` says, and how much of it: another one waits until this has faded.
+    tone: u32 = 0
+    wet: f32 = 0.0
+    wet_step: f32 = 0.0
+    kernel: Kernel
+    /// Weights and frames of one output frame.
+    weights: Vec<f32>
+    window: Vec<f32>
+}
+
+fn Sampler.new(rate: f64, v: Values) -> Sampler {
+    let s = Sampler {
+        readers: Vec.filled(SAMPLER_VOICES * 2, Reader {})
+        rate
+        amp: Rates { attack: 1.0, decay: 0.0, release: 0.0 }
+        sweep: Rates { attack: 1.0, decay: 0.0, release: 0.0 }
+        bend: Rates { attack: 1.0, decay: 0.0, release: 0.0 }
+        kernel: Kernel.new()
+        weights: Vec.filled(MAX_TAPS, 0.0)
+        window: Vec.filled(MAX_TAPS, 0.0)
+    }
+    s.set_times(v)
+    s
+}
+
+fn Sampler.set_times(mut s: Sampler, v: Values) {
+    s.amp = Rates.new(v.target(SAMPLER_ATTACK), v.target(SAMPLER_DECAY), v.target(SAMPLER_RELEASE), s.rate)
+    let ticks = s.rate / TICK.to_f64()
+    s.sweep = Rates.new(v.target(catalog.SAMPLER_FILTER_ATTACK), v.target(catalog.SAMPLER_FILTER_DECAY), v.target(catalog.SAMPLER_FILTER_RELEASE), ticks)
+    s.bend = Rates.new(v.target(catalog.SAMPLER_PITCH_ATTACK), v.target(catalog.SAMPLER_PITCH_DECAY), v.target(catalog.SAMPLER_PITCH_RELEASE), ticks)
+}
+
+// The kind of filter, and 8 more for a steep one. 0 is none.
+priv fn tone_of(v: Values) -> u32 {
+    let kind = v.target(catalog.SAMPLER_FILTER).to_u32()
+    if kind == 0 { 0 } else { kind + 8 * v.target(catalog.SAMPLER_STEEP).to_u32() }
+}
+
+/// Takes the chosen filter at once, for when nothing sounds.
+fn Sampler.settle(mut s: Sampler, v: Values) {
+    s.tone = tone_of(v)
+    s.wet = if s.tone == 0 { 0.0 } else { 1.0 }
+    s.wet_step = 0.0
+}
+
+// Moves on to the tick that begins now.
+priv fn Sampler.fade_tone(mut s: Sampler, v: Values) {
+    s.wet += s.wet_step * TICK.to_f32()
+    let want = tone_of(v)
+    if s.tone != want && s.wet < 0.001 {
+        s.wet = 0.0
+        s.tone = want
+        for r in mut s.readers { r.tone = [audio.CytomicSvf {}; 4] }
+    }
+    let to: f32 = if s.tone != want || want == 0 { 0.0 } else { 1.0 }
+    let step = 1.0 / (v.ticks * TICK.to_u32()).to_f32()
+    s.wet_step = std.num.clamp((to - s.wet) / TICK.to_f32(), -step, step)
+}
+
+fn Sampler.start(mut s: Sampler, slot: u64, n: Note, v: Values, slide: f64) {
+    let whole = v.target(catalog.SAMPLER_ONE_SHOT) == 1.0
+    let r = Reader {
+        whole
+        slide
+        slide_step: slide / s.slide_ticks(v)
+        part: Region {
+            start: v.target(SAMPLER_START)
+            end: v.target(SAMPLER_END)
+            loop_on: v.target(SAMPLER_LOOP) == 1.0 && !whole
+            loop_start: v.target(SAMPLER_LOOP_START)
+            crossfade: std.f64.round(v.target(SAMPLER_CROSSFADE) * s.rate)
+            backwards: v.target(catalog.SAMPLER_REVERSE) == 1.0
+        }
+        root: v.target(SAMPLER_ROOT)
+    }
+    // An attack of no time is over at the first frame.
+    let _ = r.sweep.step(s.sweep, v.now(catalog.SAMPLER_FILTER_SUSTAIN))
+    let _ = r.bend.step(s.bend, v.now(catalog.SAMPLER_PITCH_SUSTAIN))
+    r.aim(n, v, s.rate, s.tone)
+    s.readers[slot] = move r
+}
+
+fn Sampler.slide_ticks(s: Sampler, v: Values) -> f64 { std.num.max(1.0, v.target(catalog.SAMPLER_GLIDE) * s.rate / TICK.to_f64()) }
+
+fn Sampler.slide_by(mut s: Sampler, slot: u64, semitones: f64, v: Values) {
+    s.readers[slot].slide += semitones
+    s.readers[slot].slide_step = s.readers[slot].slide / s.slide_ticks(v)
+}
+
+/// The notes of a key that play to the end go on without it.
+fn Sampler.let_ring(s: Sampler, mut notes: Notes, pitch: u32) {
+    for i in 0..s.readers.len() { if s.readers[i].whole && notes.slots[i].pitch == pitch { notes.slots[i].held = false } }
+}
+
+priv fn Reader.aim(mut r: Reader, n: Note, v: Values, rate: f64, tone: u32) {
+    let moved = n.bend(v) + r.slide
+    let lift = r.bend.level * v.now(catalog.SAMPLER_PITCH_AMOUNT)
+    r.speed = std.f64.exp2((n.place + moved - r.root + v.now(SAMPLER_TUNE) / 100.0 + lift) / 12.0)
+    r.filter = filter_for(r.speed)
+    if tone == 0 { return }
+    let octaves = v.now(catalog.SAMPLER_CUTOFF) + r.sweep.level * v.now(catalog.SAMPLER_FILTER_AMOUNT)
+        + (n.place + moved - 60.0) / 12.0 * v.now(catalog.SAMPLER_FILTER_KEY)
+    let hz = audio.fast_exp2(octaves.to_f32())
+    // Q from 0.71, which has no peak, to 16. Two filters share it as in a Butterworth filter of fourth order.
+    let q = audio.fast_exp2((4.5 * v.now(catalog.SAMPLER_RESONANCE) - 0.5).to_f32())
+    let steep = tone > 8
+    r.tone[0].set_params_at_sr(hz, if steep { q * 0.7654 } else { q }, rate.to_f32())
+    r.tone[1].set_params_at_sr(hz, 1.3066, rate.to_f32())
+    for i in 0..2 {
+        let t = r.tone[i]
+        r.tone[i + 2] = audio.CytomicSvf { ic1eq: r.tone[i + 2].ic1eq, ic2eq: r.tone[i + 2].ic2eq, ..t }
+    }
+}
+
+/// One value through the filter of one side.
+@inline
+priv fn Reader.colour(mut r: Reader, side: u64, mode: audio.SvfMode, steep: bool, x: f32) -> f32 {
+    let y = r.tone[side * 2].step(mode, x)
+    if steep { y = r.tone[side * 2 + 1].step(mode, y) }
+    clamp_sample(y)
+}
+
+fn Sampler.tick(mut s: Sampler, notes: Notes, mut v: Values) {
+    s.fade_tone(v)
+    for i in 0..s.readers.len() {
+        if !notes.slots[i].used { continue }
+        v.enter(SAMPLER, notes.slots[i].pitch, notes.ages[i])
+        let r = s.readers[i]
+        if !notes.slots[i].held && !r.whole {
+            r.sweep.release()
+            r.bend.release()
+        }
+        let _ = r.sweep.step(s.sweep, v.now(catalog.SAMPLER_FILTER_SUSTAIN))
+        let _ = r.bend.step(s.bend, v.now(catalog.SAMPLER_PITCH_SUSTAIN))
+        r.slide = if r.slide.abs() <= r.slide_step.abs() { 0.0 } else { r.slide - r.slide_step }
+        r.aim(notes.slots[i], v, s.rate, s.tone)
+        s.readers[i] = move r
+        v.leave()
+    }
+}
+
+/// Adds `left.len()` frames, which begin `at` frames into the current tick.
+fn Sampler.render(
+    mut s: Sampler,
+    mut notes: Notes,
+    v: Values,
+    at: u64,
+    mut left: [f32],
+    mut right: [f32],
+    sample_l: [f32],
+    sample_r: [f32],
+) {
+    let sustain = v.now(SAMPLER_SUSTAIN)
+    let cut = std.num.max(1.0, CUT_S * s.rate)
+    let tone: Option<audio.SvfMode> = match s.tone % 8 {
+        1 => .Some(.LowPass), 2 => .Some(.BandPass), 3 => .Some(.HighPass), 4 => .Some(.Notch), _ => .None
+    }
+    let steep = s.tone > 8
+    for i in 0..s.readers.len() {
+        if !notes.slots[i].used { continue }
+        let n = notes.slots[i]
+        let span = s.readers[i].part.span(sample_l.len())
+        let speed = s.readers[i].speed
+        let looped = s.readers[i].looped
+        let opening = s.readers[i].opening
+        let last_fade = if s.readers[i].whole { std.num.max(cut, v.target(SAMPLER_RELEASE) * s.rate) } else { cut }
+        let pos = span.start.to_f64()
+        if s.readers[i].at is .Some(p) { pos = p } else if span.start == 0 { opening = 1.0 }
+        for k in 0..left.len() {
+            if span.cycle > 0 && pos >= span.end.to_f64() && span.start < span.end {
+                let cycle = span.cycle.to_f64()
+                pos -= cycle * std.f64.floor((pos - span.end.to_f64()) / cycle + 1.0)
+                looped = true
+            }
+            if pos >= span.end.to_f64() {
+                n.used = false
+                break
+            }
+            let g = n.step(s.amp, sustain, notes.fade_step) * (n.gain + n.gain_step * (at + k).to_f64()) * opening
+            opening = std.num.min(1.0, opening + 1.0 / cut)
+            if span.cycle == 0 { g *= std.num.min(1.0, (span.end.to_f64() - pos) / speed / last_fade) }
+            if g != 0.0 || tone.is_some() {
+                let taps = s.kernel.weigh(s.readers[i].filter, speed, pos, mut s.weights)
+                let x = read(sample_l, span, looped, taps, s.weights, mut s.window)
+                let y = if sample_r.len() == 0 { x } else { read(sample_r, span, looped, taps, s.weights, mut s.window) }
+                if tone is .Some(mode) {
+                    let wet = s.wet + s.wet_step * (at + k).to_f32()
+                    x += (s.readers[i].colour(0, mode, steep, x) - x) * wet
+                    y = if sample_r.len() == 0 { x } else { y + (s.readers[i].colour(1, mode, steep, y) - y) * wet }
+                }
+                left[k] += x * g.to_f32()
+                right[k] += y * g.to_f32()
+            }
+            pos += speed
+            if !n.used { break }
+        }
+        s.readers[i].at = .Some(pos)
+        s.readers[i].opening = opening
+        s.readers[i].looped = looped
+        notes.slots[i] = n
+    }
+}
+
+/// The frames of the recording that one output frame is made of.
+@derive(Copy)
+priv struct Taps {
+    first: i64
+    count: u64
+}
+
+/// One output value.
+@inline
+priv fn read(sample: [f32], span: Span, looped: bool, taps: Taps, weights: [f32], mut window: [f32]) -> f32 {
+    let last = taps.first + taps.count.to_i64()
+    let clear_from: i64 = if looped { span.end - span.cycle } else { 0 }
+    let clear_to = if span.cycle > 0 { span.seam } else { sample.len().to_i64() }
+    let x = if taps.first >= clear_from && last <= clear_to && !span.backwards {
+        dot(sample[taps.first.to_u64()..][0..taps.count], weights)
+    } else {
+        gather(sample, span, looped, taps.first, mut window[0..taps.count])
+        dot(window[0..taps.count], weights)
+    }
+    clamp_sample(x)
+}
+
+/// Also catches a recording that holds NaN.
+@inline
+priv fn clamp_sample(x: f32) -> f32 {
+    if x.abs() <= MAX_SAMPLE { x } else if x > 0.0 { MAX_SAMPLE } else if x < 0.0 { -MAX_SAMPLE } else { 0.0 }
+}
+
+/// Copies what the voice hears around frame `first`, as if the loop had been written out with its
+/// crossfades. Outside the recording there is silence.
+priv fn gather(sample: [f32], span: Span, looped: bool, first: i64, mut out: [f32]) {
+    let i = first
+    let loop_start = span.end - span.cycle
+    if span.cycle > 0 {
+        if looped && i < loop_start { i = span.end - 1 - (loop_start - 1 - i) % span.cycle }
+        if i >= span.end { i = loop_start + (i - loop_start) % span.cycle }
+    }
+    for k in 0..out.len() {
+        let x = frame_or_zero(sample, i, span.backwards)
+        if span.cycle > 0 && i >= span.seam {
+            let part = (i - span.seam).to_f32() / (span.end - span.seam).to_f32()
+            x += (frame_or_zero(sample, i - span.cycle, span.backwards) - x) * part
+        }
+        out[k] = x
+        i += 1
+        if span.cycle > 0 && i == span.end { i = loop_start }
+    }
+}
+
+@inline
+priv fn frame_or_zero(sample: [f32], place: i64, backwards: bool) -> f32 {
+    let i = if backwards { sample.len().to_i64() - 1 - place } else { place }
+    if i >= 0 && i < sample.len().to_i64() { sample[i.to_u64()] } else { 0.0 }
+}
+
+/// The sum of products. `a` holds one value or a multiple of eight.
+@inline
+priv fn dot(a: [f32], b: [f32]) -> f32 {
+    if a.len() == 1 { return a[0] * b[0] }
+    let even = std.simd.f32x4.splat(0.0)
+    let odd = even
+    let i: u64 = 0
+    while i + 8 <= a.len() {
+        even = even + std.simd.f32x4.load_slice(a, i) * std.simd.f32x4.load_slice(b, i)
+        odd = odd + std.simd.f32x4.load_slice(a, i + 4) * std.simd.f32x4.load_slice(b, i + 4)
+        i += 8
+    }
+    std.simd.f32x4.reduce_add(even + odd)
+}
+
+/// Half the length of the interpolation filter, in cycles of the rate it lets through.
+priv const REACH: u64 = 16
+/// Filters per octave of transposition, and how many there are: up to three octaves. Above that the
+/// last one is used, which bounds the cost of a voice, and aliases come through.
+priv const PER_OCTAVE: f64 = 4.0
+priv const FILTERS: u64 = 13
+priv const MAX_TAPS: u64 = 256
+/// Positions between two frames of the recording at the lowest filter; the rest is interpolated.
+priv const PHASES: f64 = 128.0
+/// Cutoff, as a part of the sample rate: flat to 0.40, 70 dB down from 0.535.
+priv const CUTOFF: f64 = 0.4675
+priv const KAISER: f64 = 6.76
+
+/// Windowed-sinc low-pass filters for reading between frames. A recording read faster than it was made
+/// needs a lower cutoff, or its top octaves fold back down.
+priv struct Kernel {
+    table: Vec<f32>
+    /// Per filter: where its table starts, its taps, and its positions between frames.
+    start: [u64; 13]
+    taps: [u64; 13]
+    phases: [u64; 13]
+}
+
+/// The filter for a speed. The quarter step of tolerance keeps small upward tunings from losing treble.
+priv fn filter_for(speed: f64) -> u64 {
+    std.f64.clamp(std.f64.ceil(PER_OCTAVE * std.f64.log2(speed) - 0.25), 0.0, (FILTERS - 1).to_f64()).to_u64()
+}
+
+fn Kernel.new() -> Kernel {
+    let k = Kernel { table: [], start: [0; 13], taps: [0; 13], phases: [0; 13] }
+    let total: u64 = 0
+    for f in 0..FILTERS {
+        let stretch = std.f64.exp2(f.to_f64() / PER_OCTAVE)
+        k.start[f] = total
+        k.taps[f] = std.f64.ceil(REACH.to_f64() * stretch / 4.0 - 0.001).to_u64() * 8
+        k.phases[f] = std.f64.ceil(PHASES / stretch).to_u64()
+        total += k.taps[f] * (k.phases[f] + 1)
+    }
+    k.table.reserve(total)
+    for f in 0..FILTERS {
+        let cutoff = CUTOFF / std.f64.exp2(f.to_f64() / PER_OCTAVE)
+        let half = (k.taps[f] / 2).to_f64()
+        for p in 0..=k.phases[f] {
+            let from = k.table.len()
+            let sum: f64 = 0.0
+            for j in 0..k.taps[f] {
+                let x = j.to_f64() + 1.0 - half - p.to_f64() / k.phases[f].to_f64()
+                let w = sinc(2.0 * cutoff * x) * bessel(KAISER * std.f64.sqrt(std.num.max(0.0, 1.0 - x * x / (half * half))))
+                k.table.push(w.to_f32())
+                sum += w
+            }
+            // Every position passes a constant unchanged.
+            for j in from..k.table.len() { k.table[j] /= sum.to_f32() }
+        }
+    }
+    k
+}
+
+priv fn sinc(x: f64) -> f64 {
+    if x.abs() < 1.0e-9 { 1.0 } else { std.f64.sin(std.f64.PI * x) / (std.f64.PI * x) }
+}
+
+/// The modified Bessel function I0, for the Kaiser window.
+priv fn bessel(x: f64) -> f64 {
+    let sum: f64 = 1.0
+    let term: f64 = 1.0
+    let k: f64 = 1.0
+    while term > sum * 1.0e-9 {
+        term *= x * x / (4.0 * k * k)
+        sum += term
+        k += 1.0
+    }
+    sum
+}
+
+/// Writes the weights for reading at `pos`. At the recording's own speed and on a frame, that frame is
+/// taken as it is.
+fn Kernel.weigh(k: Kernel, filter: u64, speed: f64, pos: f64, mut weights: [f32]) -> Taps {
+    let whole = std.f64.floor(pos)
+    let between = pos - whole
+    if speed == 1.0 && between == 0.0 {
+        weights[0] = 1.0
+        return Taps { first: whole.to_i64(), count: 1 }
+    }
+    let count = k.taps[filter]
+    let place = between * k.phases[filter].to_f64()
+    let row = place.to_u64()
+    let a = k.table[k.start[filter] + row * count..][0..count]
+    let b = k.table[k.start[filter] + (row + 1) * count..][0..count]
+    let part = std.simd.f32x4.splat((place - row.to_f64()).to_f32())
+    let i: u64 = 0
+    while i + 4 <= count {
+        let w = std.simd.f32x4.load_slice(a, i)
+        std.simd.f32x4.store_slice(w + (std.simd.f32x4.load_slice(b, i) - w) * part, mut weights, i)
+        i += 4
+    }
+    Taps { first: whole.to_i64() + 1 - (count / 2).to_i64(), count }
+}

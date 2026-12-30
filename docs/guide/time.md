@@ -1,0 +1,138 @@
+# Time and tempo
+
+[First song and guide index](README.md) · [The arrangement](arrangement.md) · [Shortcuts](shortcuts.md)
+
+## Match the beat
+
+Click the number beside **Tap**, type a tempo from 20 to 400 beats per minute
+(BPM) and press **Enter**. Or click **Tap** on each beat. Bloodline starts
+averaging the gaps on the second tap. One **Undo** takes back a series of taps.
+
+Click **4/4** to choose how many quarter notes make a bar, from **2/4** to **7/4**.
+Click the metronome beside it for a steady click during playback.
+
+Right-click the metronome to change how it sounds, also while the song plays:
+
+- Drag its **level**, from 24 dB softer to 12 dB louder. Double-click it for the usual level.
+- Choose **Click**, **Wood** or **Beep**. The first beat of a bar is always higher.
+- Add softer clicks between the beats: **Eighths**, **Triplets** or **Sixteenths**.
+- **Recording** has it click only while you record, and **Count-in only** just before.
+
+These choices stay on this computer and hold for every song. The metronome is never in
+an export.
+
+If the song has no clips and the tempo is 120 BPM, importing audio can set
+the tempo to the one Bloodline hears. Check the message at the bottom.
+If the guess is wrong, **Undo** once to restore 120 and keep the clip.
+
+Select the clip's name strip. If Bloodline found a tempo, look at the bottom left.
+Click **÷2** if the estimate is twice as fast as the music, or **×2** if it's half
+as fast. When the project and file tempos match, both change together.
+Otherwise, click **Use** beside the file tempo to set the project to it.
+
+Note clips follow the beat. Audio clips keep their starting beats and play at their
+recorded speed, unless you turn on **Follow tempo**. So slowing the tempo can leave gaps
+between copies, and speeding it up can make them overlap.
+
+## Make a recording follow the tempo
+
+Select an audio clip and click **Follow tempo** at the bottom. The clip now keeps its length in
+bars when you change the tempo of the song, and its pitch stays the same.
+
+- **Clip tempo** is the tempo of the recording. Correct it if the clip drifts.
+- **Pitch** moves the clip up or down in semitones.
+- Dashes under the name of a clip mean that Bloodline is still stretching it. Until then you
+  hear it in time, but higher or lower than it should be. The bottom line counts the clips that are left.
+- Bloodline stretches what plays next from the playhead first, and a long recording sounds right there
+  before the rest of it is done. Of a long recording it stretches only the parts that your clips play.
+- An export waits for the clips you can hear. Stretched sound is kept with the song in this browser.
+- A clip can play from a quarter of its speed to four times as fast. Bloodline refuses a
+  song tempo beyond that.
+
+To change a clip just once, right-click it. **Time › Tempo and pitch…** makes a new recording with
+the tempo, length or pitch you type. **Fit to the song** does this in one step if Bloodline
+knows the tempo of the recording. Neither follows later changes.
+
+## Change the tempo within a song
+
+Right-click the numbered ruler where the change should come and choose **Tempo and time
+signature…**, then **Change the tempo at…**, and type the new tempo. It holds until the next change. For a gradual change, open
+the same menu and choose **Glide to…**: the tempo then moves there in a straight line from
+the change before.
+
+The same menu sets the **time signature** from that bar on.
+
+Each change has a flag at the bottom, beside **Main**. Click it to go there and open the
+menu, which also removes it. The tempo and **4/4** at the top always show and edit what
+holds at the start marker. With the keyboard, open **4/4** and choose **Change within the song…**.
+
+A clip that follows the tempo is cut where the tempo changes, so that each piece plays at its own
+speed. It cannot play while the tempo slides, and Bloodline tells you when one is in the way. Loops in the
+[clip launcher](launcher.md) follow every change, also a slide.
+
+## Make a live recording keep time
+
+A recording played without a click speeds up and slows down. Right-click its clip and choose
+**Time › Beats…**. After a moment the beats show as lines over the waveform. Red lines begin a bar.
+
+- If the lines are twice too close or too far apart, click **Half as fast** or **Twice as fast**.
+- Drag a line that is off the beat to its place. The lines beside it follow, up to the next one
+  you have set yourself. Click an empty place to add a beat, and double-click a line to remove it.
+  Click **+** to see closer.
+- If a bar begins on another line, click that line and then **A bar begins here**.
+- **Beats in a bar** takes 2 to 7. Click a line first to change it only from that bar on.
+- **Hear clicks** plays the recording with a click on every beat, a higher one where a bar begins.
+- **Undo** and **Redo** in the panel take back your corrections. The song stays as it is until
+  **Use this tempo** or **Apply**.
+- **Use this tempo** sets the song to the average tempo and moves the clip onto a bar.
+- **Straighten** makes a new recording whose beats keep the song’s tempo. The pitch stays.
+  Compare **Before** and **After**, then click **Apply**. **Undo** in the bar at the top brings the old one back.
+
+For a live take, click **Use this tempo** first and then **Straighten**: that changes the sound least.
+
+## Start and stop
+
+The top display shows bar, beat and sixteenth, then minutes and seconds, with the
+length of the song (and the selected range, when there is one) underneath.
+`2.1.1` is the start of bar 2. Click the numbered ruler to set the start marker,
+or click the display itself and type `2:14`, `134 s`, `bar 33` or `33.2` to jump
+there. The same works in the command search (**Ctrl+K**, e.g. `go to 2:14`).
+During playback, the jump moves there straight away.
+
+- **Play** or **Space** starts at the marker. Press **Space** again to pause.
+- **Shift+Space** continues from where you paused.
+- **Stop** is the square. It returns to the marker. **Home** moves the marker
+  to the beginning.
+
+## Choose a grid
+
+Click **Grid**. **Adaptive** changes the spacing as you zoom. Choose **1 bar**
+for downbeats. **1/2**, **1/4**, **1/8** and **1/16** give two beats, one beat,
+half a beat and a quarter of a beat. While the ruler shows minutes and seconds
+(**Time** or **Both**), **1 second** is also available to snap to whole seconds.
+**Off** removes the grid.
+
+With **Snap** on, the marker and selection follow the grid. A clip can also
+snap to another clip's edge or the marker. Turn **Snap** off to move freely,
+or hold **Alt** while moving or trimming a clip.
+
+## Repeat a passage
+
+Drag across a waveform, right-click the selection and choose **Edit › Loop selection**.
+For whole clips, select their name strips first. The loop spans the selection
+and switches on. This plays the passage again without making copies.
+
+Drag either end of the loop strip above the ruler to resize it. Drag the middle
+to move it. The curved arrows beside **Stop** turn looping on or off. Start
+before the loop ends to hear it repeat. Starting beyond the end plays straight on.
+
+## Follow playback
+
+Widen the window if needed. Click the right arrow just after the time display.
+
+- **Follow by pages** moves on when the red line leaves the view.
+- **Centre the playhead** scrolls the music past the middle of the screen.
+- **Turn follow off** keeps the view still.
+
+Scrolling or zooming by hand can pause following. Choose a follow mode again
+to bring it back.

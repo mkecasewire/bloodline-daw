@@ -1,0 +1,66 @@
+/// Scala scale files. See https://www.huygens-fokker.org/scala/scl_format.html
+namespace tuning
+
+priv fn digits_end(s: str, start: u64) -> u64 {
+    let i = start
+    while i < s.len() && s.byte(i) >= '0' && s.byte(i) <= '9' { i += 1 }
+    i
+}
+
+priv fn skip_blank(s: str, start: u64) -> u64 {
+    let i = start
+    while i < s.len() && (s.byte(i) == ' ' || s.byte(i) == '\t') { i += 1 }
+    i
+}
+
+priv fn ratio_part(s: str) -> u64 fails { Invalid } {
+    let n = std.num.parse_u64(s) ?? 0
+    if n == 0 { fail .BadScale }
+    n
+}
+
+// A label can immediately follow a pitch. A second slash or decimal point is a damaged number.
+priv fn pitch_cents(s: str) -> f64 fails { Invalid } {
+    let sign = if s.starts_with("-") || s.starts_with("+") { 1u64 } else { 0u64 }
+    let end = digits_end(s, sign)
+    let value = 0.0f64
+    if end < s.len() && s.byte(end) == '.' {
+        end = digits_end(s, end + 1)
+        value = std.num.parse_f64(s[..end]) catch { std.Malformed => fail .BadScale }
+        if !value.is_finite() { fail .BadScale }
+    } else {
+        let next = skip_blank(s, end)
+        let num = ratio_part(s[..end])?
+        let den = 1u64
+        if next < s.len() && s.byte(next) == '/' {
+            let from = skip_blank(s, next + 1)
+            end = digits_end(s, from)
+            den = ratio_part(s[from..end])?
+        }
+        value = 1200.0 * std.f64.log2(num.to_f64() / den.to_f64())
+    }
+    let rest = skip_blank(s, end)
+    if rest < s.len() && (s.byte(rest) == '/' || s.byte(rest) == '.') { fail .BadScale }
+    if end < s.len() && s.byte(end) is '+' | '-' | ',' | '_' { fail .BadScale }
+    if end + 1 < s.len() && (s.byte(end) == 'e' || s.byte(end) == 'E') {
+        let c = s.byte(end + 1)
+        if c == '+' || c == '-' || (c >= '0' && c <= '9') { fail .BadScale }
+    }
+    value
+}
+
+/// Read the description and pitches in file order, leaving out the implicit 1/1.
+pub fn read_scl(data: [u8]) -> Scale fails { Invalid } {
+    let rows = lines(data)?
+    if rows.len() < 2 { fail .BadScale }
+    let count = std.num.parse_u64(token(rows[1])) catch { std.Malformed => fail .BadScale, std.Overflow => fail .TooLarge }
+    if count > MAX_DEGREES { fail .TooLarge }
+    let cents = Vec.with_capacity<f64>(count)
+    for row in rows[2..] {
+        if row.is_empty() { continue }
+        if cents.len() == count { fail .BadScale }
+        cents.push(pitch_cents(row)?)
+    }
+    if cents.len() != count { fail .BadScale }
+    Scale { description: rows[0].clone(), cents: move cents }
+}

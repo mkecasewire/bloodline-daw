@@ -1,0 +1,83 @@
+/// Impulse responses made entirely from filters, delays and generated noise.
+namespace convolve
+
+/// Number of calculated responses available through preset.
+pub const PRESET_COUNT: u32 = catalog.ROOM_RECORDING
+
+/// Display name of a calculated response, indexed from zero.
+pub fn preset_name(index: u32) -> Option<str> {
+    if index < PRESET_COUNT { catalog.room_name(index) } else { .None }
+}
+
+/// Calculate mono, stereo or true stereo channels in the order accepted by prepare.
+pub fn preset(index: u32, rate: f32) -> Option<Vec<Vec<f32>>> {
+    if !valid_rate(rate) || index >= PRESET_COUNT { return .None }
+    let frames = preset_frames(index, rate)
+    let channels: Vec<Vec<f32>> = []
+    for k in 0..(1u64 << index) {
+        let gen = generator(index, rate, k)
+        channels.push([generated(mut gen, i) for i in 0..frames])
+    }
+    .Some(move channels)
+}
+
+priv fn preset_frames(index: u32, rate: f32) -> u64 {
+    let seconds = match index { 0 => 0.025f64, 1 => 0.45, _ => 1.8 }
+    (seconds * rate.to_f64()).to_u64()
+}
+
+// Each channel can pause between any two taps. Generation uses no temporary recording.
+priv struct Generator {
+    index: u32 = 0
+    hz: f64 = 0.0
+    pole: f64 = 0.0
+    low: f64 = 0.0
+    decay: f64 = 0.0
+    gain: f64 = 0.0
+    delay: u64 = 0
+    state: u64 = 0
+    spacing: f64 = 0.0
+    echo: u64 = 1
+    level: f32 = 0.8
+}
+
+priv fn generator(index: u32, rate: f32, channel: u64) -> Generator {
+    let hz = rate.to_f64()
+    let pole = std.f64.exp(-std.f64.TAU * 3200.0 / hz)
+    if index == 0 {
+        let decay = std.f64.exp(-std.f64.TAU * 90.0 / hz)
+        return Generator { index, pole, decay, low: 1.0 - pole, gain: 1.0 - decay }
+    }
+    if index == 1 { return Generator { index, hz, spacing: if channel == 0 { 0.037 } else { 0.053 } } }
+    let across = channel == 1 || channel == 2
+    let delay = if across { 0.023f64 } else { 0.009 }
+    Generator {
+        index, pole, delay: (delay * hz).to_u64(), state: channel + 1
+        gain: std.f64.sqrt((if across { 6.0 } else { 24.0 }) / hz)
+        decay: std.f64.exp(-std.f64.ln(1000.0) / preset_frames(index, rate).to_f64())
+    }
+}
+
+priv fn generated(mut g: Generator, i: u64) -> f32 {
+    if g.index == 0 {
+        // The difference of two low-pass responses rolls off both bass and treble.
+        let x = g.low - g.gain
+        g.low *= g.pole
+        g.gain *= g.decay
+        return x.to_f32()
+    }
+    if g.index == 1 {
+        if g.echo > 8 || i != (g.echo.to_f64() * g.spacing * g.hz).to_u64() { return 0.0 }
+        let x = g.level
+        g.echo += 1
+        g.level *= -0.45
+        return x
+    }
+    if i < g.delay { return 0.0 }
+    g.state = g.state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407)
+    let white = (g.state >> 40).to_f64() / 8_388_608.0 - 1.0
+    g.low = g.pole * g.low + (1.0 - g.pole) * white
+    let x = g.gain * g.low
+    g.gain *= g.decay
+    x.to_f32()
+}

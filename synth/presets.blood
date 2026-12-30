@@ -1,0 +1,14 @@
+/// Synth preset access for callers of the instrument package.
+namespace synth
+
+/// Number of synth presets.
+pub fn preset_count() -> u32 { catalog.preset_count(SYNTH) }
+
+/// One synth preset, or .None past the last.
+pub fn preset(index: u32) -> Option<catalog.Preset> { catalog.preset(SYNTH, index) }
+
+/// Number of FM presets.
+pub fn fm_preset_count() -> u32 { catalog.preset_count(FM) }
+
+/// One FM preset in parameter order.
+pub fn fm_preset(index: u32) -> Option<catalog.Preset> { catalog.preset(FM, index) }

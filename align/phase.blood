@@ -1,0 +1,72 @@
+/// Two microphones close to the same source: the shift and polarity with which they add up best.
+namespace align
+
+/// How to play the second microphone with the first.
+@derive(Copy, Show)
+pub struct Phase {
+    /// Frames to delay the second by, negative to play it earlier.
+    pub shift: f64
+    /// Whether to turn its polarity over.
+    pub flip: bool
+    /// How alike the two then are, 0 to 1. Near 0 the shift hardly changes the sum.
+    pub likeness: f64
+}
+
+/// Peaks that differ by less than this say nothing about which is right.
+priv const AS_GOOD: f64 = 0.95
+
+/// The shift within `reach_ms` (up to 20) either way, and the polarity, that make the sum of two microphones fullest: the
+/// one with the most energy, or the nearest of several that are as good. Both recordings start together; one may be longer.
+pub fn phase(
+    left: [f32], right: [f32], second_left: [f32], second_right: [f32], rate: f64, reach_ms: f64
+) -> Option<Phase> {
+    if !(reach_ms > 0.0 && reach_ms <= 20.0) { return .None }
+    let .Some(a) = mono(left, right, rate, LONGEST_S) else { return .None }
+    let .Some(b) = mono(second_left, second_right, rate, LONGEST_S) else { return .None }
+    let reach = std.f64.ceil(reach_ms * 0.001 * rate).to_u64()
+    let n = power_of_two(8 * reach)
+    let hop = n - 2 * reach
+    let re: Vec<f64> = Vec.filled(n / 2 + 1, 0.0)
+    let im: Vec<f64> = Vec.filled(n / 2 + 1, 0.0)
+    let at: u64 = 0
+    while at < std.num.min(a.len(), b.len()) {
+        // `x` begins `reach` early, so shifts of 0 to 2 * reach stay inside it.
+        let x = spectrum(a, at.to_i64() - reach.to_i64(), n, n, false)
+        let y = spectrum(b, at.to_i64(), hop, n, false)
+        for k in 0..=n / 2 {
+            let twice = if k == 0 || k == n / 2 { 1.0 } else { 2.0 }
+            re[k] += twice * (x.re[k] * y.re[k] + x.im[k] * y.im[k]).to_f64()
+            im[k] += twice * (x.im[k] * y.re[k] - x.re[k] * y.im[k]).to_f64()
+        }
+        at += hop
+    }
+    let (ea, eb, largest) = (0.0f64, 0.0f64, 0.0f64)
+    for x in a { ea += (x * x).to_f64() }
+    for x in b { eb += (x * x).to_f64() }
+    for k in 0..re.len() { largest = std.f64.max(largest, std.f64.max(re[k].abs(), im[k].abs())) }
+    if !(largest > 0.0) { return .None }
+    let r = [(x / largest).to_f32() for x in re]
+    let i = [(x / largest).to_f32() for x in im]
+    let fits: Vec<f64> = [fit_at(r, i, s.to_f64()) for s in 0..=2 * reach]
+    let fullest = 0.0f64
+    for f in fits { fullest = std.f64.max(fullest, f.abs()) }
+    if fullest == 0.0 { return .None }
+    // A steady tone fits as well one round later: of peaks that are about as high, the one with the least shift counts.
+    let (best, top) = (0u64, 0.0f64)
+    for s in 0..=2 * reach {
+        let f = fits[s].abs()
+        if f < AS_GOOD * fullest || (s > 0 && fits[s - 1].abs() > f) || (s < 2 * reach && fits[s + 1].abs() > f) { continue }
+        if top == 0.0 || std.num.max(s, reach) - std.num.min(s, reach) < std.num.max(best, reach) - std.num.min(best, reach) {
+            best = s
+            top = fits[s]
+        }
+    }
+    let flip = top < 0.0
+    let sign: f32 = if flip { -1.0 } else { 1.0 }
+    let (r, i) = ([x * sign for x in r], [x * sign for x in i])
+    let middle = reach.to_f64()
+    let far = reach_ms * 0.001 * rate
+    let shift = summit(r, i, best.to_f64(), middle - far, middle + far)
+    let likeness = fit_at(r, i, shift) * largest / n.to_f64() / std.f64.sqrt(ea * eb)
+    .Some(Phase { shift: shift - middle, flip, likeness: std.f64.clamp(likeness, 0.0, 1.0) })
+}

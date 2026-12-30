@@ -1,0 +1,76 @@
+namespace app
+
+test "hearing yourself is off until it is switched on, and off again with every input that is opened or lost" {
+    let r = ready()
+    let track = r.m.song.project().tracks[0].id
+    assert !r.m.rec.hear.on && r.controls("Leave out").is_empty()
+    r.press_button("Hear yourself")
+    assert asked(mut r) == "190:1" && r.m.rec.hear.on
+    assert r.m.input_delay(0.02, 0.0, true)
+    r.press_button("Hear yourself")
+    assert asked(mut r) == "190:0" && !r.m.rec.hear.on
+    r.press_button("Hear yourself")
+    let _ = asked(mut r)
+    r.m.input_state(INPUT_CLOSED, 0)
+    assert asked(mut r) == "190:0" && !r.m.rec.hear.on
+    r.m.input_state(INPUT_OPEN, 2)
+    r.redraw()
+    assert asked(mut r) == "" && !r.m.rec.hear.on
+    r.press_button("Hear yourself")
+    // Another input of the same device needs no question from the browser, and is heard at once.
+    r.m.pick_input(track, Pick { first: 2 })
+    assert asked(mut r) == "190:1 190:1" && r.m.rec.hear.on && r.m.input_routes()[..] == [track, 2, 1, 0]
+    r.m.open_input()
+    assert asked(mut r) == "190:0 8:1" && !r.m.rec.hear.on
+    // Without an input there is nothing to hear.
+    r.m.hear(true)
+    assert !r.m.rec.hear.on && r.m.notice == "Open an input first." && asked(mut r) == ""
+}
+
+test "hearing follows the armed tracks and ends when the last is let go" {
+    let r = ready()
+    let b = r.m.song.project().tracks[1].id
+    r.press_button("Hear yourself")
+    r.m.arm(b)
+    assert asked(mut r) == "190:1 190:1" && r.m.input_routes()[4..] == [b, 2, 1, 0]
+    r.m.drop_track(b)
+    assert asked(mut r) == "190:1" && r.m.rec.hear.on
+    r.m.disarm()
+    assert asked(mut r) == "190:0 8:0"
+}
+
+test "effects that look ahead are named and can be left out, but not in the middle of a take" {
+    let r = ready()
+    let track = r.m.song.project().tracks[0].id
+    assert r.m.song.add_effect(track, catalog.REVERB, 0).is_some() && late_effects(r.m).is_empty()
+    assert r.m.song.add_effect(track, catalog.SATURATOR, 0).is_some() && r.m.song.add_effect(0, catalog.LIMITER, 0) is .Some(limiter)
+    assert effect_list(late_effects(r.m)) == "Saturator on A and Limiter on Main"
+    r.redraw()
+    r.press_button("Leave out")
+    assert asked(mut r) == ""
+    r.press_button("Hear yourself")
+    assert asked(mut r) == "190:1 191:1"
+    r.press_button("Record")
+    let _ = asked(mut r)
+    assert refusal(.LeaveLate) == .Some(stop_first("change which effects are left out"))
+    // It can be silenced at once, but the song keeps its timing until the take is over.
+    r.m.notice = ""
+    r.redraw()
+    r.press_button("Hear yourself")
+    assert asked(mut r) == "190:0"
+    r.m.finish_take()
+    let _ = asked(mut r)
+    assert !r.m.take([], 0.0, 0.0, 1, 0) && asked(mut r) == "191:0"
+}
+
+test "the delay says whether it was measured and what effects add, and bad values are refused" {
+    let h = Hearing { on: true }
+    assert delay_text(h) == "You hear yourself"
+    h.trip = 0.0213
+    assert delay_text(h) == "Delay about 21 ms, not measured"
+    h.measured = true
+    h.late = 0.002
+    assert delay_text(h) == "Delay 23.3 ms, measured, 2 ms of it from effects"
+    let r = ready()
+    for bad in [-1.0f64, 11.0, std.f64.NAN, std.f64.INFINITY] { assert !r.m.input_delay(bad, 0.0, true) && !r.m.input_delay(0.0, bad, true) }
+}

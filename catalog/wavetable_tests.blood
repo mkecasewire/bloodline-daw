@@ -1,0 +1,23 @@
+namespace catalog
+
+test "wavetable sounds have distinct names and cover all factory tables" {
+    assert WAVETABLE == 105 && kind_name(WAVETABLE) == .Some("Wavetable")
+    assert is_instrument(WAVETABLE) && !is_effect(WAVETABLE)
+    assert WT_COUNT == param_count(WAVETABLE)
+    let names: Vec<str> = []
+    let heard: [bool; 20] = [false; 20]
+    for i in 0..preset_count(WAVETABLE) {
+        let .Some(p) = preset(WAVETABLE, i) else { assert false; return }
+        assert p.name.len() > 0 && !names.contains(p.name)
+        names.push(p.name.clone())
+        for table in [WT_TABLE_A, WT_TABLE_B] {
+            let id = p.values[table.to_u64()].to_u64()
+            assert id < heard.len()
+            heard[id] = true
+        }
+    }
+    for used in heard { assert used }
+    assert names.len() >= 30
+    assert preset(WAVETABLE, preset_count(WAVETABLE)) is .None
+    assert preset(WAVETABLE, std.u32.MAX) is .None
+}

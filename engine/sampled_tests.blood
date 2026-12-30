@@ -1,0 +1,72 @@
+namespace engine
+
+priv const SETTINGS: u64 = 13
+
+/// One track with two zones, split at key 60, that play samples 7 and 8 at half level.
+priv fn split(notes: [Placed]) -> Vec<f64> {
+    let words = with_devices(with_notes(plan([1.0], []), notes), [(9.0, 0.0, catalog.SAMPLED)])
+    let first = settings_at(1)
+    let low = multisample.zone_words(multisample.Zone { key_high: 59, key_track: 0.0, loop_kind: .Always, velocity_depth: 0.0 }, RATE, .None)
+    let high = multisample.zone_words(multisample.Zone { recording: 1, key_low: 60, key_track: 0.0, loop_kind: .Always, velocity_depth: 0.0 }, RATE, .None)
+    let out = words[0..first + SETTINGS].to_vec()
+    for x in low { out.push(x) }
+    for x in high { out.push(x) }
+    out.append_copy([7.0, 8.0])
+    for x in words[first + SETTINGS + 38 + 1..] { out.push(x) }
+    out[10] = 89.0
+    out[11] = 2.0
+    out[30] = 89.0
+    out[31] = 2.0
+    out
+}
+
+priv fn loaded() -> Engine {
+    let e = open()
+    for (id, value) in [(7u32, 0.2f32), (8, 0.8)] {
+        assert e.begin_sample(id, 2, 8000)
+        for side in 0..2u32 { assert e.write_sample(id, side, 0, Vec.filled<f32>(8000, value)) }
+    }
+    e
+}
+
+test "zones reach the engine, play their own recordings and stay through changes of the settings" {
+    let e = loaded()
+    let words = split([note(0, 2000, 48), note(2000, 40_000, 72)])
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let (l, r) = render(mut e, 4000, 128)
+    assert l == r
+    assert (l[1500] - 0.1).abs() < 0.001 && (l[3500] - 0.4).abs() < 0.001
+    // A short plan has the settings without the zones.
+    let short = words[0..32 + SETTINGS].to_vec()
+    for (at, value) in [(10u64, 13.0f64), (14, 0.0), (15, 0.0), (16, 0.0), (30, 13.0), (35, 1.0)] { short[at] = value }
+    short.append_copy([7.0, 8.0])
+    assert e.set_plan(short) == PLAN_OK
+    let (louder, _) = render(mut e, 1000, 128)
+    assert (louder[900] - 0.8).abs() < 0.001
+    // Other zones under the same id are another instrument.
+    let moved = words.clone()
+    moved[settings_at(1) + SETTINGS + 38 + 13] = 0.5
+    assert e.set_plan(moved) == PLAN_OK && e.seek(0.25)
+    let (again, _) = render(mut e, 2000, 128)
+    assert (again[1500] - 0.2).abs() < 0.001
+}
+
+test "a sampled instrument with damaged zones is refused" {
+    let good = split([note(0, 2000, 48)])
+    let zones = settings_at(1) + SETTINGS
+    for (at, value) in [(zones, 2.0f64), (zones, -1.0), (zones + 1, 128.0), (zones + 8, std.f64.NAN), (zones + 20, 1.0e9), (30, 88.0), (30, 12.0), (30, 1.0e12), (31, 1.0), (31, 1001.0)] {
+        let e = loaded()
+        let bad = good.clone()
+        bad[at] = value
+        assert e.set_plan(bad) != PLAN_OK
+        assert e.set_plan(good) == PLAN_OK
+    }
+}
+
+test "sixty-four sampled voices play without allocating" {
+    let e = loaded()
+    let notes: Vec<Placed> = []
+    for k in 0..80u32 { notes.push(Placed { track: 0, start: k.to_u64() * 10, end: 6000 + k.to_u64() * 10, pitch: 20 + k }) }
+    assert e.set_plan(split(notes)) == PLAN_OK && e.play(0.0)
+    assert render_without_heap(mut e, 80) == 10_240
+}

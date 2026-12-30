@@ -1,0 +1,344 @@
+/// A drawbar organ and a struck electric piano. See README.md for the models and controls.
+namespace organ
+
+/// Local instrument choice. No project kind numbers are assigned here.
+@derive(Copy, Eq)
+pub enum Kind { Organ, Piano }
+
+/// Maximum number of held voices. Extra slots let stolen notes fade for three milliseconds.
+pub const VOICES: u64 = 16
+/// Index of the first of nine drawbars, in traditional stop order.
+pub const DRAWBAR: u32 = 0
+/// Level of the decaying third harmonic.
+pub const PERCUSSION: u32 = 9
+/// Contact transient level.
+pub const CLICK: u32 = 10
+/// Tonewheel overdrive.
+pub const DRIVE: u32 = 11
+/// Rotating speaker depth.
+pub const ROTOR: u32 = 12
+/// Slow (0) or fast (1).
+pub const FAST: u32 = catalog.ORGAN_SPEED
+/// Seconds from one speed to the other.
+pub const SPIN_TIME: u32 = 14
+/// Strength of the tine's second bending mode.
+pub const HARDNESS: u32 = 15
+/// How strongly tine displacement colours the pickup voltage.
+pub const PICKUP: u32 = 16
+/// Piano tremolo depth.
+pub const TREMOLO: u32 = 17
+/// Tremolo frequency in Hz.
+pub const TREMOLO_HZ: u32 = 18
+/// Linear gain for either instrument.
+pub const LEVEL: u32 = 19
+
+priv const SLOW_HZ: f64 = 0.8
+priv const FAST_HZ: f64 = 6.4
+priv const TABLE: u64 = 4096
+priv const RATIOS: [f64; 9] = [0.5, 1.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0]
+priv const BEND: f64 = 6.266893
+
+priv struct Voice {
+    used: bool = false
+    live: bool = false
+    held: bool = false
+    stolen: bool = false
+    age: u64 = 0
+    key: u32 = 0
+    /// Where the key sounds, in semitones; 69 is 440 Hz.
+    place: f64 = 0.0
+    velocity: f64 = 0.0
+    /// Phase runs at half the key frequency, so even the 16-foot stop wraps continuously.
+    phase: f64 = 0.0
+    step: f64 = 0.0
+    mode: f64 = 0.0
+    gain: f64 = 0.0
+    tail: f64 = 1.0
+    transient: f64 = 1.0
+    contact: f64 = 1.0
+    wheels: [f64; 9] = [0.0; 9]
+    thirds: [f64; 9] = [0.0; 9]
+    bending: f64 = 0.0
+}
+
+/// Prepared voice slots, lookup table and shared modulation. Rendering borrows all storage.
+pub struct Instrument {
+    priv kind: Kind
+    priv live_ratio: f64 = 1.0
+    priv written_ratio: f64 = 1.0
+    priv rate: f64
+    priv voices: Vec<Voice>
+    priv table: Vec<f64>
+    priv settings: [f64; 20]
+    priv target: [f64; 20]
+    priv glide: u64 = 0
+    priv next: u64 = 0
+    priv modulation: f64 = 0.0
+    priv speed: f64 = SLOW_HZ
+    priv attack: f64
+    priv fade: f64
+    priv release: f64
+    priv decay: f64
+    priv transient: f64
+    priv contact: f64
+}
+
+/// Creates a keyboard for 8–192 kHz. The initial organ registration is the 8-foot stop alone.
+pub fn Instrument.new(kind: Kind, rate: f32) -> Option<Instrument> {
+    if !(rate >= 8000.0 && rate <= 192000.0) { return .None }
+    let sr = rate.to_f64()
+    let defaults = [0.0f64; 20]
+    for j in 0..defaults.len() { defaults[j] = catalog.KEY_PARAMS[j].default }
+    let table = Vec.from_fn(TABLE + 1) { j => std.f64.sin(std.f64.TAU * j.to_f64() / TABLE.to_f64()) }
+    .Some(Instrument {
+        kind, rate: sr, table, voices: Vec.filled(2 * VOICES, Voice {})
+        settings: defaults, target: defaults
+        attack: 1.0 / (0.002 * sr)
+        fade: 1.0 / (0.003 * sr)
+        release: std.f64.exp(-1.0 / (sr * if kind == .Organ { 0.003 } else { 0.018 }))
+        decay: std.f64.exp(-1.0 / (sr * 1.8))
+        transient: std.f64.exp(-1.0 / (sr * if kind == .Organ { 0.095 } else { 0.035 }))
+        contact: std.f64.exp(-1.0 / (sr * 0.002))
+    })
+}
+
+/// True while a held or releasing voice is sounding.
+pub fn Instrument.active(i: Instrument) -> bool { i.voices.any({ v => v.used }) }
+
+/// Changes one control. Wrong instrument, unknown number, non-finite or out-of-range values are refused.
+pub fn Instrument.set(mut i: Instrument, index: u32, value: f64) -> bool {
+    if index > LEVEL || !value.is_finite() { return false }
+    if index != LEVEL && (index < HARDNESS) != (i.kind == .Organ) { return false }
+    if !catalog.KEY_PARAMS[index.to_u64()].accepts(value) { return false }
+    i.target[index.to_u64()] = value
+    if !i.active() { i.settings = i.target; i.glide = 0 }
+    else { i.glide = (0.01 * i.rate).to_u64() }
+    true
+}
+
+// Fade high partials before Nyquist. This also leaves room for the rotor's Doppler shift.
+priv fn band(cycles: f64) -> f64 { std.f64.clamp((0.46 - cycles) / 0.05, 0.0, 1.0) }
+
+/// Starts a key, releasing any previous note on it. Velocity zero acts as note off.
+pub fn Instrument.note_on(mut i: Instrument, pitch: u32, velocity: f64) -> bool {
+    i.press(pitch, pitch.to_f64(), velocity, false)
+}
+
+/// Starts a key that sounds at `place`, in semitones with 440 Hz at 69. Its origin keeps written notes apart from the hand's wheels.
+pub fn Instrument.press(mut i: Instrument, pitch: u32, place: f64, velocity: f64, live: bool) -> bool {
+    if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
+    i.note_off(pitch)
+    if velocity == 0.0 { return true }
+    let free = i.voices.len()
+    let oldest = 0u64
+    let count = 0u64
+    for k in 0..i.voices.len() {
+        let v = i.voices[k]
+        if !v.used { free = k; continue }
+        if v.stolen { continue }
+        let was = i.voices[oldest]
+        if count == 0 || (!v.held && was.held) || (v.held == was.held && v.age < was.age) { oldest = k }
+        count += 1
+    }
+    if count >= VOICES {
+        if i.voices[oldest].gain == 0.0 { free = oldest }
+        else if free < i.voices.len() { i.voices[oldest].stolen = true; i.voices[oldest].held = false }
+    }
+    // If a second full chord arrives within the fade, keep the fades intact.
+    if free == i.voices.len() { return true }
+    let step = 440.0 * std.f64.exp2((place - 69.0) / 12.0) / i.rate
+    let v = Voice { used: true, held: true, age: i.next, key: pitch, place, velocity, live }
+    v.tune(step * if live { i.live_ratio } else { i.written_ratio })
+    i.next = i.next.wrapping_add(1)
+    i.voices[free] = move v
+    true
+}
+
+/// Retunes sounding hand-played voices, keeping their phases and band limits.
+pub fn Instrument.tune_live(mut i: Instrument, semitones: f64) {
+    if !(semitones >= -2.5 && semitones <= 2.5) { return }
+    let ratio = std.f64.exp2(semitones / 12.0)
+    if i.live_ratio == ratio { return }
+    i.live_ratio = ratio
+    i.retune(true, ratio)
+}
+
+/// The same for written voices.
+pub fn Instrument.tune_written(mut i: Instrument, semitones: f64) {
+    if !(semitones >= -2.5 && semitones <= 2.5) { return }
+    let ratio = std.f64.exp2(semitones / 12.0)
+    if i.written_ratio == ratio { return }
+    i.written_ratio = ratio
+    i.retune(false, ratio)
+}
+
+priv fn Instrument.retune(mut i: Instrument, live: bool, ratio: f64) {
+    for v in mut i.voices {
+        if v.used && v.live == live { v.tune(440.0 * std.f64.exp2((v.place - 69.0) / 12.0) / i.rate * ratio) }
+    }
+}
+
+priv fn Voice.tune(mut v: Voice, step: f64) {
+    v.step = step
+    v.bending = band(BEND * step)
+    for k in 0..9u64 {
+        v.wheels[k] = band(step * RATIOS[k])
+        v.thirds[k] = band(step * RATIOS[k] * 3.0)
+    }
+}
+
+/// Transfers a shared key to its remaining holder without starting another attack.
+pub fn Instrument.hold_as(mut i: Instrument, pitch: u32, live: bool) {
+    for v in mut i.voices {
+        if v.used && v.held && v.live != live && v.key == pitch {
+            v.live = live
+            let step = 440.0 * std.f64.exp2((v.place - 69.0) / 12.0) / i.rate
+            v.tune(step * if live { i.live_ratio } else { i.written_ratio })
+        }
+    }
+}
+
+/// Releases the held note on this MIDI key.
+pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
+    for v in mut i.voices { if v.key == pitch { v.held = false } }
+}
+
+/// Releases every held key and lets the dampers finish.
+pub fn Instrument.release_all(mut i: Instrument) {
+    for v in mut i.voices { v.held = false }
+}
+
+/// How many voices sound and are not on their way out.
+pub fn Instrument.voices(i: Instrument) -> u64 {
+    let count = 0u64
+    for v in i.voices { if v.used && !v.stolen { count += 1 } }
+    count
+}
+
+/// The quietest of those voices and how loud it is. A held one counts as loud as it will be. Of equal ones it is the oldest.
+pub fn Instrument.quietest(i: Instrument) -> Option<(u64, f64)> {
+    let best: Option<(u64, f64)> = .None
+    for k in 0..i.voices.len() {
+        let v = i.voices[k]
+        if !v.used || v.stolen { continue }
+        let strength = if i.kind == .Organ { 1.0 } else { v.tail * v.velocity }
+        let level = (if v.held { 1.0 } else { v.gain }) * strength * i.settings[LEVEL.to_u64()]
+        if best is .Some((other, least)) {
+            if level > least || (level == least && v.age > i.voices[other].age) { continue }
+        }
+        best = .Some((k, level))
+    }
+    best
+}
+
+/// Fades one voice out in 3 ms.
+pub fn Instrument.fade_voice(mut i: Instrument, voice: u64) {
+    if voice >= i.voices.len() || !i.voices[voice].used { return }
+    i.voices[voice].held = false
+    i.voices[voice].stolen = true
+}
+
+/// Fade all sounding notes, including releases, as quickly as stolen notes.
+pub fn Instrument.silence(mut i: Instrument) {
+    for v in mut i.voices {
+        if v.used { v.held = false; v.stolen = true }
+    }
+}
+
+@inline
+priv fn sine(table: [f64], phase: f64) -> f64 {
+    let pos = (phase - std.f64.floor(phase)) * TABLE.to_f64()
+    let j = std.num.min(TABLE - 1, pos.to_u64())
+    table[j] + (table[j + 1] - table[j]) * (pos - j.to_f64())
+}
+
+@inline
+priv fn triple(x: f64) -> f64 { x * (3.0 - 4.0 * x * x) }
+
+// Derive all nine sines from one sine and cosine. The cubic overdrive term is
+// a third harmonic, which has its own band limit even when its wheel is audible.
+priv fn wheels(v: Voice, s: [f64], table: [f64], phase: f64) -> f64 {
+    let sub = sine(table, phase)
+    let root = 2.0 * sub * sine(table, phase + 0.25)
+    let cosine = 1.0 - 2.0 * sub * sub
+    let two = 2.0 * root * cosine
+    let three = triple(root)
+    let four = 2.0 * two * (1.0 - 2.0 * root * root)
+    let five = 2.0 * cosine * four - three
+    let six = triple(two)
+    let eight = 2.0 * four * (1.0 - 2.0 * two * two)
+    let tones = [sub, triple(sub), root, two, three, four, five, six, eight]
+    let sum = 0.0f64
+    for k in 0..9u64 {
+        let x = tones[k]
+        sum += (s[k] / 8.0) * (v.wheels[k] * x + 0.32 * s[11] * v.thirds[k] * triple(x))
+    }
+    sum + s[9] * v.wheels[4] * v.transient * three + 0.55 * s[10] * v.wheels[7] * v.contact * six
+}
+
+// Differentiate a cubic approximation to pickup flux at the moving tine.
+// The second bending mode is a brief, inharmonic component of the hammer strike.
+priv fn tine(v: Voice, s: [f64], table: [f64]) -> f64 {
+    let a = v.tail * v.velocity
+    let g = a * s[16]
+    let third = 0.1875 * g * g
+    let tone = v.wheels[2] * (1.0 - third) * sine(table, 2.0 * v.phase)
+        + v.wheels[3] * 0.38 * g * sine(table, 4.0 * v.phase)
+        - v.wheels[4] * third * sine(table, 6.0 * v.phase)
+    let strike = 0.45 * s[15] * v.velocity * v.transient * v.bending * sine(table, v.mode)
+    a * (tone + strike)
+}
+
+/// Adds stereo frames to the output. The two unused recording slices match synth.Instrument.render.
+pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32], sample_l: [f32], sample_r: [f32]) -> bool {
+    if left.len != right.len || left.len > 4096 || (sample_r.len != 0 && sample_r.len != sample_l.len) { return false }
+    if !i.active() { return true }
+    for j in 0..left.len {
+        if i.glide > 0 {
+            for k in 0..20u64 { i.settings[k] += (i.target[k] - i.settings[k]) / i.glide.to_f64() }
+            i.glide -= 1
+        }
+        let organ = i.kind == .Organ
+        let depth = if organ { i.settings[12] } else { i.settings[17] }
+        let wave = if depth == 0.0 { 0.0 } else { sine(i.table, i.modulation) * depth }
+        if organ {
+            let goal = if i.target[13] == 1.0 { FAST_HZ } else { SLOW_HZ }
+            let speed_step = (FAST_HZ - SLOW_HZ) / (i.rate * i.settings[14])
+            i.speed += std.f64.clamp(goal - i.speed, -speed_step, speed_step)
+        }
+        i.modulation += (if organ { i.speed } else { i.settings[18] }) / i.rate
+        i.modulation -= std.f64.floor(i.modulation)
+        let l = 0.0f64
+        let r = 0.0f64
+        let sounding = false
+        for v in mut i.voices {
+            if !v.used { continue }
+            if v.stolen { v.gain = std.f64.max(0.0, v.gain - i.fade) }
+            else if !v.held { v.gain *= i.release }
+            else { v.gain = std.f64.min(1.0, v.gain + i.attack) }
+            if organ {
+                let offset = 0.5 * v.step * i.rate * (0.105 / 343.0) * wave
+                let a = wheels(v, i.settings, i.table, v.phase + offset)
+                let b = if depth == 0.0 { a } else { wheels(v, i.settings, i.table, v.phase - offset) }
+                l += v.gain * a * (1.0 + 0.3 * wave)
+                r += v.gain * b * (1.0 - 0.3 * wave)
+            } else {
+                let x = v.gain * tine(v, i.settings, i.table) * (1.0 - 0.5 * (depth + wave))
+                l += x
+                r += x
+                v.tail *= i.decay
+                v.mode += v.step * BEND
+                v.mode -= std.f64.floor(v.mode)
+            }
+            v.phase += 0.5 * v.step
+            v.phase -= std.f64.floor(v.phase)
+            if v.transient > 1.0e-12 { v.transient *= i.transient }
+            if v.contact > 1.0e-12 { v.contact *= i.contact }
+            if v.gain < 0.000001 || v.tail < 0.000001 { v.used = false } else { sounding = true }
+        }
+        left[j] += (l * i.settings[19]).to_f32()
+        right[j] += (r * i.settings[19]).to_f32()
+        if !sounding { break }
+    }
+    true
+}

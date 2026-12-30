@@ -1,0 +1,44 @@
+/// Parameter numbers are local to this instrument.
+namespace strings
+
+/// String (0), struck bar or bell (1), electric piano (2).
+pub const MODEL: u32 = 0
+/// Force of the excitation.
+pub const HARDNESS: u32 = 1
+/// Sharpness of the attack.
+pub const SHARPNESS: u32 = 2
+/// Pluck point along the string.
+pub const POSITION: u32 = 3
+/// Energy in the upper partials.
+pub const BRIGHTNESS: u32 = 4
+/// Time in seconds for a held fundamental to fall by 60 dB.
+pub const RING: u32 = 5
+/// Time in seconds for 60 dB of damping on key release.
+pub const RELEASE: u32 = 6
+/// Position of the pickup along the string.
+pub const PICKUP: u32 = 7
+/// From wood through metal to glass.
+pub const MATERIAL: u32 = 8
+/// Body size, zero for no body.
+pub const BODY: u32 = 9
+/// Linear output gain.
+pub const LEVEL: u32 = 10
+
+/// Description by parameter number.
+pub fn param(index: u32) -> Option<catalog.Param> { catalog.param(catalog.STRINGS, index) }
+
+/// All parameters in index order.
+pub fn params() -> Vec<catalog.Param> { catalog.params(catalog.STRINGS) }
+
+/// A starting sound, with one value per parameter.
+pub struct Preset { pub name: str, pub values: [f64; 11] }
+
+/// Number of starting sounds.
+pub fn preset_count() -> u32 { catalog.STRINGS_PRESETS.len().to_u32() }
+
+/// A full setting in parameter order, or None past the end.
+pub fn preset(index: u32) -> Option<Preset> {
+    if index >= preset_count() { return .None }
+    let p = catalog.STRINGS_PRESETS[index.to_u64()]
+    .Some(Preset { name: p.name.clone(), values: p.values })
+}

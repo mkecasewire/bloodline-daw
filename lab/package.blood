@@ -1,0 +1,8 @@
+/// Turns notes into audio away from the audio thread. Builds `lab.wasm`.
+Package {
+    name: "lab"
+    // `synth` declares `.Fs` because of `audio` 0.0.24; nothing here touches files.
+    caps: [.Fs]
+    deps: [Dep { name: "synth", caps: [.Fs] }, Dep { name: "patterns" }]
+    ffi: Ffi { symbols: ["lab_*"] }
+}

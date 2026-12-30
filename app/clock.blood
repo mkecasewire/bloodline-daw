@@ -1,0 +1,107 @@
+/// The playhead, moved smoothly between the engine's reports.
+namespace app;
+
+/// Seconds a report may be off before the playhead jumps to it.
+priv const JUMP_S: f64 = 0.05
+
+/// Where playback is. While playing, `at` was the position at `since` on the UI clock.
+@derive(Copy)
+pub struct Clock {
+    pub playing: bool = false
+    pub at: f64 = 0.0
+    pub since: u64 = 0
+    pub now: u64 = 0
+    /// The latest report, used at the next frame.
+    pub report: Option<f64> = .None
+}
+
+/// The playhead in seconds.
+pub fn Model.position(m: Model) -> f64 {
+    if !m.clock.playing { return m.clock.at }
+    let p = m.song.project()
+    let here = m.clock.at + (m.clock.now - m.clock.since).to_f64() / 1000000000.0
+    let from = session.beats_to_seconds(p.loop_start, p.bpm)
+    let to = session.beats_to_seconds(p.loop_end, p.bpm)
+    if p.loop_on && m.clock.at < to && here >= to {
+        from + std.f64.rem_euclid(here - to, to - from)
+    } else {
+        here
+    }
+}
+
+/// The playhead in beats.
+pub fn Model.playhead(m: Model) -> f64 { session.seconds_to_beats(m.position(), m.bpm()) }
+
+/// Puts the playhead at a position now.
+pub fn Model.place(mut m: Model, at: f64, playing: bool) {
+    if m.clock.playing && !playing { m.end_capture() }
+    m.clock = Clock { playing, at, since: m.clock.now, now: m.clock.now }
+}
+
+/// A report from the engine; see `app_transport`.
+pub fn Model.transport(mut m: Model, at: f64, playing: bool) {
+    if !at.is_finite() || at < 0.0 { return }
+    m.stale = true
+    if m.follow_take(at, playing) { return }
+    if playing && m.clock.playing {
+        m.clock.report = .Some(at)
+    } else {
+        m.place(at, playing)
+        if playing { m.follow_paused = false }
+    }
+}
+
+/// Moves time on before a frame is drawn.
+pub fn Model.tick(mut m: Model, now: u64) {
+    // The UI clock never runs backwards.
+    let before = m.clock.now
+    m.clock.now = std.num.max(now, before)
+    // No further than a tenth of a second at once, should a frame take longer.
+    let passed = std.f64.min(0.1, (m.clock.now - before).to_f64() / 1000000000.0)
+    m.scroll_drag(passed)
+    m.scroll_notes(passed)
+    m.list_files()
+    m.place_builtins()
+    m.list_grid()
+    m.sync_notes()
+    m.tick_moves()
+    m.sound_written()
+    m.sync_autos()
+    m.check_takes()
+    m.check_tracks()
+    m.check_hint()
+    if !m.clock.playing { return }
+    m.stale = true
+    let reached = m.position()
+    if m.clock.report is .Some(at) {
+        let error = at - reached
+        // Reports arrive a little late and uneven, so small errors are only taken up slowly.
+        m.place(if std.f64.abs(error) > JUMP_S { at } else { reached + error * 0.1 }, true)
+    }
+    if m.follow && !m.follow_paused && m.drag.is_none() {
+        let beat = m.playhead()
+        let x = m.x_of(beat)
+        if m.centre_playhead {
+            m.left = std.f64.max(0.0, beat - m.timeline_w() * 0.5 / m.zoom)
+        } else if x < 0.0 || x > m.timeline_w() {
+            m.left = beat
+            m.clamp_view()
+        }
+    }
+}
+
+/// Peaks from the engine; see `app_meters`.
+pub fn Model.meters(mut m: Model, peaks: [f32]) {
+    let old = std.mem.replace(mut m.levels, [])
+    for i in 0..std.num.min(peaks.len(), 2 + 2 * session.MAX_TRACKS) {
+        let was = if i < old.len() && m.clock.playing { old[i] } else { Level {} }
+        let x = if peaks[i].is_finite() { std.f64.max(0.0, peaks[i].to_f64()) } else { 0.0 }
+        let tracks = m.song.project().tracks.view_of()
+        if x > 1.0 && i / 2 <= tracks.len() {
+            let id = if i < 2 { 0 } else { tracks[i / 2 - 1].id }
+            if !m.overs.contains(id) { m.overs.push(id) }
+        }
+        m.levels.push(Level { now: std.f64.max(x, was.now * 0.8), peak: std.f64.max(x, was.peak * 0.97) })
+    }
+    m.stale = true
+}

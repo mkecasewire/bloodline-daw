@@ -1,0 +1,201 @@
+/// The plugins of a Live set: which of them the companion has, and the settings of old VST2 versions.
+namespace app
+
+/// A proposed conversion of one device, not of every instance of the same plugin.
+@derive(std.Json)
+pub struct LiveConversion {
+    pub source: u32
+    pub original: str
+    pub replacement: str
+    pub state: str
+    pub converted: str = ""
+    /// Whether the set automates it, so that the settings of the replacement are worth knowing.
+    pub automated: bool = false
+    /// The settings of the replacement after the conversion.
+    pub settings: Vec<PluginSetting> = []
+}
+
+// A name without case, spaces, punctuation and the file endings of old plugins, so “FabFilter Pro-Q 3 (x64)” is “fabfilterproq3”.
+priv fn plain(name: str) -> str {
+    let out = ""
+    let word = ""
+    for c in "${std.text.lower(name)} ".chars() {
+        if std.text.is_alphanumeric(c) { word.push_char(c); continue }
+        match word { "64" | "x64" | "x86" | "win64" | "64bit" | "vst" | "vst2" | "vst3" => {}, _ => out.push(word) }
+        word = ""
+    }
+    out
+}
+
+/// The VST3 version of a VST2 plugin, by its id or else by its name. Empty if there is none or more than one. A plugin that
+/// replaces its own VST2 version may have the old id inside the new one. A VST2 name often begins with the maker.
+pub fn Vst.replacement(v: Vst, id: str, name: str, vendor: str, instrument: bool) -> str {
+    let maker = plain(vendor)
+    let title = plain(name)
+    let by_id = ""
+    let by_name = ""
+    let (ids, names) = (0u64, 0u64)
+    for k in v.known {
+        if k.id.len() != 32 || k.instrument != instrument { continue }
+        if id.len() == 8 && std.text.lower(k.id).starts_with(std.text.lower("565354$id")) {
+            if by_id != k.id { by_id = k.id.clone(); ids += 1 }
+        }
+        let (by, called) = (plain(k.vendor), plain(k.name))
+        if title.is_empty() || called.is_empty() { continue }
+        let same = called == title && (maker.is_empty() || (!by.is_empty() && (by.starts_with(maker) || maker.starts_with(by))))
+        if (same || (!by.is_empty() && "$by$called" == title)) && by_name != k.id { by_name = k.id.clone(); names += 1 }
+    }
+    if ids == 1 { by_id } else if names == 1 { by_name } else { "" }
+}
+
+// The reader normalises class IDs to upper case. Prefer the companion's own spelling when opening one.
+priv fn installed(v: Vst, id: str) -> str {
+    if id.len() != 32 { return "" }
+    let key = std.text.lower(id)
+    for k in v.known { if std.text.lower(k.id) == key { return k.id.clone() } }
+    ""
+}
+
+priv fn state_bytes(devices: [ableton.Device]) -> u64 {
+    let total: u64 = 0
+    for d in devices {
+        if d.plugin is .Some(p) { total += p.state.len() }
+        for chain in d.chains { total += state_bytes(chain.devices) }
+    }
+    total
+}
+
+/// Reserve space for all original settings before asking the host for any replacements.
+pub fn LiveImport.prepare_plugins(mut x: LiveImport, vst: Vst) {
+    x.room = session.MAX_PLUGIN_TEXT
+    for t in x.set.tracks { prepare_strip(vst, t.strip, mut x.conversions, mut x.room) }
+    for s in x.set.groups { prepare_strip(vst, s, mut x.conversions, mut x.room) }
+    for s in x.set.returns { prepare_strip(vst, s, mut x.conversions, mut x.room) }
+    prepare_strip(vst, x.set.main, mut x.conversions, mut x.room)
+}
+
+priv fn prepare_strip(vst: Vst, strip: ableton.Strip, mut requests: Vec<LiveConversion>, mut room: u64) {
+    room = std.u64.saturating_sub(room, state_bytes(strip.devices))
+    prepare_chain(vst, strip.devices, mut requests)
+}
+
+priv fn prepare_chain(vst: Vst, devices: [ableton.Device], mut requests: Vec<LiveConversion>) {
+    for d in devices {
+        if requests.len() >= session.MAX_DEVICES { return }
+        if d.chains.len() == 1 { prepare_chain(vst, d.chains[0].devices, mut requests) }
+        let .Some(p) = d.plugin else { continue }
+        if !p.vst2 || p.damaged || p.id.is_empty() || p.state.is_empty() { continue }
+        let id = vst.replacement(p.id, p.name, p.vendor, p.instrument)
+        if !id.is_empty() {
+            requests.push(LiveConversion { source: p.source, original: p.id.clone(), replacement: id, state: p.state.clone(), automated: !p.moved.is_empty() })
+        }
+    }
+}
+
+/// Keeps a VST3 state returned by the companion only once, for a requested source in the pending import.
+pub fn LiveImport.converted(mut x: LiveImport, source: u32, text: str) -> bool {
+    if text.is_empty() || text.len() > x.room { return false }
+    for c in mut x.conversions {
+        if c.source == source && c.converted.is_empty() {
+            let _ = std.enc.base64_decode_vec(text, .Standard) catch { std.Malformed { .. } => return false }
+            c.converted = text.clone()
+            x.room -= text.len()
+            return true
+        }
+    }
+    false
+}
+
+/// Supplies base64 VST3 settings for one VST2 device, after the replacement accepted the original chunk.
+@export("app_live_converted")
+pub fn app_live_converted(handle: u64, source: u32, data: [u8]) -> bool {
+    if data.len() > session.MAX_PLUGIN_TEXT { return false }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(data)? } catch { std.Malformed => return false }
+    let .Some(x) = std.mem.replace(mut s.model.live, .None) else { return false }
+    let kept = x.converted(source, text)
+    s.model.live = .Some(move x)
+    kept
+}
+
+/// Keeps what the replacement calls its settings and where they stand, for a request whose settings it took over.
+pub fn LiveImport.told_settings(mut x: LiveImport, source: u32, move settings: Vec<PluginSetting>) -> bool {
+    for c in mut x.conversions {
+        if c.source == source && c.automated && !c.converted.is_empty() && c.settings.is_empty() {
+            c.settings = move settings
+            return true
+        }
+    }
+    false
+}
+
+/// Supplies the settings of a converted plugin as a JSON list of `{ id, name, value }`, for its automation.
+@export("app_live_settings")
+pub fn app_live_settings(handle: u64, source: u32, json: [u8]) -> bool {
+    if json.len() > 4000000 { return false }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let all = std.json.decode_bytes<Vec<PluginSetting>>(json) catch { std.json.Bad { .. } => return false }
+    if !all.view_of().all({ x => x.value >= 0.0 && x.value <= 1.0 && x.name.len() <= session.MAX_NAME }) { return false }
+    let .Some(x) = std.mem.replace(mut s.model.live, .None) else { return false }
+    let kept = x.told_settings(source, move all)
+    s.model.live = .Some(move x)
+    kept
+}
+
+// How far the same setting may differ between two versions of a plugin.
+priv const SAME_VALUE: f64 = 0.005
+
+priv fn letters(name: str) -> str {
+    let out = ""
+    for c in std.text.lower(name).chars() { if std.text.is_alphanumeric(c) { out.push_char(c) } }
+    out
+}
+
+/// The setting of the VST3 version that is `x` of the VST2 version. Their numbers have nothing to do with each other, so it needs the
+/// same name and, now that it has the settings of the set, the same value. `.None` if none or several fit.
+pub fn same_setting(conversions: [LiveConversion], source: u32, id: str, x: ableton.PluginSetting) -> Option<(u32, str)> {
+    let name = letters(x.name)
+    if name.is_empty() || x.value < 0.0 { return .None }
+    let found: Option<(u32, str)> = .None
+    for c in conversions {
+        if c.source != source || c.replacement != id { continue }
+        for s in c.settings {
+            if (s.value - x.value).abs() > SAME_VALUE || letters(s.name) != name { continue }
+            if found.is_some() { return .None }
+            found = .Some((s.id, s.name.clone()))
+        }
+    }
+    found
+}
+
+priv fn accepted_state(conversions: [LiveConversion], source: u32, id: str) -> str {
+    for c in conversions {
+        if c.source == source && c.replacement == id { return c.converted.clone() }
+    }
+    ""
+}
+
+/// How a plugin of a set comes into the song.
+@derive(Copy)
+pub enum LiveMatch { Ready, Waits, Missing, Replaced, Reset, NoVersion }
+
+/// The plugin for the song. `Waits` is one that nobody looked for yet, because there was no companion.
+pub fn Vst.match_live(v: Vst, p: ableton.Plugin, conversions: [LiveConversion]) -> (session.Plugin, LiveMatch) {
+    let plugin = session.Plugin {
+        id: p.id.clone(), vendor: p.vendor.clone(), name: if p.name.is_empty() { "Unknown plugin" } else { p.name.clone() }
+        state: p.state.clone(), vst2: p.vst2
+    }
+    if p.vst2 {
+        plugin.replacement = v.replacement(p.id, p.name, p.vendor, p.instrument)
+        if plugin.replacement.is_empty() { return (move plugin, .NoVersion) }
+        plugin.replacement_state = accepted_state(conversions, p.source, plugin.replacement)
+        let kept = !plugin.replacement_state.is_empty()
+        return (move plugin, if kept { .Replaced } else { .Reset })
+    }
+    let found = installed(v, p.id)
+    if found.is_empty() { return (move plugin, if v.known.is_empty() && !p.id.is_empty() { .Waits } else { .Missing }) }
+    plugin.id = found
+    (move plugin, .Ready)
+}

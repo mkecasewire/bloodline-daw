@@ -1,0 +1,204 @@
+/// Automation of a plugin's settings: choosing one from what the companion lists, and what lanes know about them.
+namespace app;
+
+priv const SETTINGS_W: f64 = 380.0
+priv const SETTINGS_H: f64 = 344.0
+priv const SETTINGS_ROWS: u64 = 10
+/// The host says how the plugin writes this many values of a setting, evenly from 0 to 1. Points are on one of them.
+pub const TEXTS: u64 = 1001
+priv const PLUGIN_SETTINGS: u32 = 195
+priv const PLUGIN_TEXTS: u32 = 196
+// Tells the device from the place of a setting in the list, in the one number that a request has.
+priv const PLACES: f64 = 2147483648.0
+
+/// A setting that automation can move, with its value when the host asked.
+@derive(std.Json)
+pub struct PluginSetting {
+    pub id: u32
+    pub name: str
+    pub value: f64
+}
+
+/// How a plugin writes the values of a setting.
+pub struct SettingTexts {
+    device: u32
+    setting: u32
+    texts: Vec<str>
+}
+
+/// What the host said about the settings of plugins. None of it is in the project.
+pub struct PluginLanes {
+    // By device.
+    listed: Map<u32, Vec<PluginSetting>> = Map.new()
+    texts: Vec<SettingTexts> = []
+    // The device and the setting whose knob moved last in a plugin's own window.
+    moved: Option<(u32, u32)> = .None
+}
+
+priv fn Model.listed(m: Model, device: u32) -> Vec<PluginSetting> { m.vst.lanes.listed.get_cloned(device) ?? [] }
+
+/// The device's track, 0 for the main track.
+priv fn Model.track_of(m: Model, device: u32) -> u32 {
+    for t in m.song.project().tracks {
+        if t.effects.view_of().any({ d => d.id == device }) || (t.instrument is .Some(d) && d.id == device) { return t.id }
+    }
+    0
+}
+
+/// What to call a plugin's setting. One that the plugin does not have any more keeps its name.
+pub fn Model.setting_name(m: Model, of: session.Control) -> str {
+    let all = m.listed(of.target)
+    for x in all { if x.id == of.param { return x.name.clone() } }
+    let kept = if m.song.lane(of) is .Some(l) && !l.name.is_empty() { l.name.clone() } else if m.moved_name(of) is .Some(name) { name } else { "Setting ${of.param}" }
+    if all.is_empty() { kept } else { "$kept (missing)" }
+}
+
+/// Where a plugin's knob stood when the host last asked.
+pub fn Model.plugin_value(m: Model, of: session.Control) -> Option<f64> {
+    for x in m.listed(of.target) { if x.id == of.param { return .Some(x.value) } }
+    .None
+}
+
+/// How a plugin writes the values of a setting, empty while that is unknown.
+pub fn Model.setting_texts(m: Model, of: session.Control) -> Vec<str> {
+    for x in m.vst.lanes.texts { if x.device == of.target && x.setting == of.param { return x.texts.clone() } }
+    []
+}
+
+/// The settings of a plugin that have a lane, open or with points, for the menu of a lane.
+pub fn Model.led_settings(m: Model, track: u32, device: u32) -> Vec<session.Control> {
+    let out: Vec<session.Control> = []
+    let lanes: view Vec<session.Lane> = if m.song.track(track) is .Some(t) { t.lanes } else { m.song.project().main_lanes }
+    for l in lanes { if l.target == device { out.push(session.Control { track, target: device, param: l.param }) } }
+    for o in m.autos.open { if o.of.target == device && !out.view_of().any({ x => x == o.of }) { out.push(o.of) } }
+    out
+}
+
+/// Opens the list of a plugin's settings.
+pub fn Model.choose_setting(mut m: Model, device: u32, mut cmds: ui.Cmds<Msg>) {
+    m.menu = .PluginSettings { device }
+    m.vst.filter = ui.TextField {}
+    m.vst.page = 0
+    m.ask(PLUGIN_SETTINGS, device.to_f64())
+    cmds.focus(filter_id())
+}
+
+/// Shows the lane of a setting.
+pub fn Model.lead_setting(mut m: Model, device: u32, setting: u32, mut cmds: ui.Cmds<Msg>) {
+    m.menu = .None
+    let of = session.Control { track: m.track_of(device), target: device, param: setting }
+    if m.listed(device).find_index({ x => x.id == setting }) is .Some(i) {
+        m.song.name_setting(of, m.setting_name(of))
+        m.ask(PLUGIN_TEXTS, i.to_f64() * PLACES + device.to_f64())
+    }
+    m.show_lane(of, mut cmds)
+}
+
+// The settings that have every typed word in their name.
+priv fn Model.fitting(m: Model, all: Vec<PluginSetting>) -> Vec<u64> {
+    let words = [w.clone() for w in std.text.lower(m.vst.filter.value).split(" ") if !w.is_empty()]
+    [i for i in 0..all.len() if {
+        let name = std.text.lower(all[i].name)
+        words.view_of().all({ w => name.contains(w) })
+    }]
+}
+
+/// Draws the list to choose a setting from.
+pub fn draw_settings(mut v: ui.View<Msg>, m: Model, device: u32) {
+    let all = m.listed(device)
+    let found = m.fitting(all)
+    let pages = std.num.max(1, (found.len() + SETTINGS_ROWS - 1) / SETTINGS_ROWS)
+    let page = std.num.min(m.vst.page, pages - 1)
+    panel(mut v, m, (m.w - SETTINGS_W) / 2.0, std.f64.max(40.0, (m.h - SETTINGS_H) / 2.0), SETTINGS_W, SETTINGS_H) { mut v =>
+        v.col("list", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            v.stack("title", ui.Box { h: px(16.0) }) { mut v =>
+                write(mut v, "Automate a setting of ${if m.song.device(device) is .Some(d) { device_name(d) } else { "this plugin" }}", 0.0, 0.0, SETTINGS_W - 24.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            }
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+            let spec = ui.FieldSpec { h: px(24.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
+            v.text_field("filter", "Find a setting by name", m.vst.filter, spec, |move change| Msg.Plugin { msg: .Filter { change } })
+            v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+            v.col("rows", ui.Box { h: px(ITEM_H * SETTINGS_ROWS.to_f64()) }) { mut v =>
+                if found.is_empty() {
+                    let note = if all.is_empty() { "The plugin has not listed any settings yet." } else { "No setting has this in its name." }
+                    write(mut v, note, 2.0, 5.0, SETTINGS_W - 28.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+                }
+                for i in page * SETTINGS_ROWS..std.num.min(found.len(), (page + 1) * SETTINGS_ROWS) { v.row_at("row", i, ui.Box { align: .Center }) { mut v =>
+                    let x: view PluginSetting = all[found[i]]
+                    item(mut v, "setting", x.name, SETTINGS_W - 84.0, false, Msg.Plugin { msg: .Lead { device, setting: x.id } })
+                    let of = session.Control { track: m.track_of(device), target: device, param: x.id }
+                    value_button(mut v, "macro", "Move ${x.name} with a macro", "Macro", .Plain, 60.0, 21.0, ui.Font.sized(12.0, 0), Msg.Macro { msg: .Choose { of, x: m.w / 2.0, y: m.h / 3.0 } })
+                } }
+            }
+            v.row("foot", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+                button(mut v, "back", "Back", if page > 0 { .Plain } else { .Off }, 54.0, 24.0, false, Msg.Plugin { msg: .Turn { forward: false } })
+                button(mut v, "more", "More", if page + 1 < pages { .Plain } else { .Off }, 54.0, 24.0, false, Msg.Plugin { msg: .Turn { forward: true } })
+                v.space()
+                if m.vst.lanes.moved is .Some((of, setting)) && of == device && all.view_of().any({ x => x.id == setting }) {
+                    button(mut v, "moved", "Last knob moved", .On, 124.0, 24.0, false, Msg.Plugin { msg: .Lead { device, setting } })
+                }
+                button(mut v, "close", "Cancel", .Plain, 64.0, 24.0, false, Msg.Escape)
+            }
+        }
+    }
+}
+
+/// Takes the settings of a plugin that automation can move, as a JSON list of `{ id, name, value }`. False changes nothing.
+@export("app_plugin_settings")
+pub fn app_plugin_settings(handle: u64, device: u32, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if json.len() > 4000000 || !(s.model.song.device(device) is .Some(d) && d.plugin.is_some()) { return false }
+    let all = std.json.decode_bytes<Vec<PluginSetting>>(json) catch { std.json.Bad { .. } => return false }
+    if !all.view_of().all({ x => x.value >= 0.0 && x.value <= 1.0 && x.name.len() <= session.MAX_NAME }) { return false }
+    s.model.vst.lanes.listed.insert(device, move all)
+    s.model.relabel_lanes()
+    true
+}
+
+/// Takes how a plugin writes 1,001 values of a setting, evenly from 0 to 1, as a JSON list of texts. False changes nothing.
+@export("app_plugin_texts")
+pub fn app_plugin_texts(handle: u64, device: u32, setting: u32, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if json.len() > 1000000 || s.model.song.device(device).is_none() { return false }
+    let texts = std.json.decode_bytes<Vec<str>>(json) catch { std.json.Bad { .. } => return false }
+    if texts.len() != TEXTS { return false }
+    s.model.vst.lanes.texts.retain { x => x.device != device || x.setting != setting }
+    s.model.vst.lanes.texts.push(SettingTexts { device, setting, texts: move texts })
+    s.model.relabel_lanes()
+    true
+}
+
+/// The user turned a knob in the window of a plugin.
+@export("app_plugin_moved")
+pub fn app_plugin_moved(handle: u64, device: u32, setting: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !(s.model.song.device(device) is .Some(d) && d.plugin.is_some()) { return false }
+    s.model.vst.lanes.moved = .Some((device, setting))
+    if s.model.menu is .PluginSettings { .. } { s.model.stale = true }
+    true
+}
+
+/// Whether a knob that is turned in the window of a plugin writes its lane now.
+@export("app_plugin_writes")
+pub fn app_plugin_writes(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.writes()
+}
+
+/// A hand touches a knob in the window of a plugin (`phase` 0), moves it (1) or lets go (2). True while that writes its lane,
+/// and for 2 if it has a lane now.
+@export("app_plugin_turned")
+pub fn app_plugin_turned(handle: u64, device: u32, setting: u32, phase: u32, value: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !(value >= 0.0 && value <= 1.0) || !s.model.listed(device).view_of().any({ x => x.id == setting }) { return false }
+    if !(s.model.song.device(device) is .Some(d) && d.plugin.is_some()) { return false }
+    let turn = match phase { 0 => HandTurn.Touch, 1 => HandTurn.Move, 2 => HandTurn.Release, _ => return false }
+    let of = session.Control { track: s.model.track_of(device), target: device, param: setting }
+    s.model.stale = true
+    s.model.turn_knob(of, turn, value)
+}

@@ -1,0 +1,183 @@
+/// Tests for the envelopes inside clips. The sets are written by hand after what Live saves: a level goes from -1 to 1.
+namespace app
+
+priv fn drawn_in(id: str, points: [(str, str)]) -> str { curve(id, points).replace("AutomationEnvelope", "ClipEnvelope") }
+
+// A clip of notes, or of a recording of a second, with envelopes. Loop from 0 to `loop_end` with a start at `from`, if any.
+priv fn drawn_clip(tag: str, start: str, end: str, from: str, loop_end: str, inside: str) -> str {
+    let audio = "${val("IsWarped", "true")}<WarpMarkers><WarpMarker SecTime=\"0\" BeatTime=\"0\" /><WarpMarker SecTime=\"8\" BeatTime=\"16\" /></WarpMarkers>${val("SampleVolume", "0.8")}<SampleRef><FileRef>${val("Path", "D:/a.wav")}</FileRef>${val("DefaultDuration", "64000")}${val("DefaultSampleRate", "8000")}</SampleRef>"
+    "<$tag>${val("CurrentStart", start)}${val("CurrentEnd", end)}<Loop>${val("LoopStart", "0")}${val("LoopEnd", loop_end)}${val("StartRelative", from)}${val("LoopOn", if loop_end == "0" { "false" } else { "true" })}</Loop><Envelopes><Envelopes>$inside</Envelopes></Envelopes>${if tag == "AudioClip" { audio } else { "" }}</$tag>"
+}
+
+// The clips can change volume `19`, pan `18` and send `17` of the track, and level `31` and pitch `32` of the clip.
+priv fn drawn_set(tag: str, curves: str, clips: str, devices: str) -> ableton.Set {
+    let t = live_strip(tag, 3, -1, "Keys", ["0.5"], curves, clips, devices)
+    for id in ["9", "8", "7"] { t = t.replace("<AutomationTarget Id=\"$id\" />", "<AutomationTarget Id=\"$id\" /><ModulationTarget Id=\"1$id\" />") }
+    if tag == "AudioTrack" { t = t.replace("ClipTimeable>", "Sample>").replace("<MainSequencer>", "<MainSequencer><VolumeModulationTarget Id=\"31\" /><TranspositionModulationTarget Id=\"32\" />") }
+    set_from("$t${live_strip("ReturnTrack", 5, -1, "Echo", [], "", "", "")}")
+}
+
+priv fn steps(xs: Vec<session.Point>) -> str { std.text.join(["${std.f64.round(p.beat * 1000.0) / 1000.0}:${std.f64.round(p.value * 1000.0) / 1000.0}" for p in xs], " ") }
+
+test "envelopes of the mixer inside clips become automation of the track" {
+    // From all to nothing over a loop of four beats, which begins a beat in and starts again at 11. The fader is at 0.5.
+    let volume = drawn_in("19", [("-63072000", "1"), ("0", "1"), ("4", "-1")])
+    let (s, report) = imported(drawn_set("MidiTrack", "", drawn_clip("MidiClip", "8", "14", "1", "4", volume), ""))?
+    let t = s.project().tracks[0].clone()
+    assert t.lanes.len() == 1 && steps(t.lanes[0].points) == "0.0:0.5 8.0:0.5 8.0:0.375 11.0:0.0 11.0:0.5 14.0:0.125 14.0:0.5"
+    assert says(report.came, "The envelopes inside 1 clip,") && report.left_out.is_empty()
+
+    // With automation that rises from 0 to 1 while the clip falls: t (1 - t), in five pieces.
+    let rise = curve("9", [("0", "0"), ("8", "1")])
+    let fall = drawn_clip("MidiClip", "0", "8", "0", "0", drawn_in("19", [("0", "1"), ("8", "-1")]))
+    let (s, _) = imported(drawn_set("MidiTrack", rise, fall, ""))?
+    assert steps(s.project().tracks[0].lanes[0].points) == "0.0:0.0 1.6:0.16 3.2:0.24 4.8:0.24 6.4:0.16 8.0:0.0 8.0:1.0"
+
+    // The pan is at 0.25: all the way right adds the 0.75 that are left, and left takes away as much. Half of a send of 0.5.
+    let first = drawn_clip("MidiClip", "4", "8", "0", "0", "${drawn_in("18", [("0", "1")])}${drawn_in("17", [("0", "0")])}")
+    let second = drawn_clip("MidiClip", "8", "12", "0", "0", drawn_in("18", [("0", "-1")]))
+    let (s, report) = imported(drawn_set("MidiTrack", "", "$first$second", ""))?
+    let t = s.project().tracks[0].clone()
+    assert t.lanes.len() == 2 && t.lanes[0].param == session.PAN && t.lanes[1].target == t.sends[0].id
+    assert steps(t.lanes[0].points) == "0.0:0.25 4.0:0.25 4.0:1.0 8.0:1.0 8.0:-0.5 12.0:-0.5 12.0:0.25"
+    assert steps(t.lanes[1].points) == "0.0:0.5 4.0:0.5 4.0:0.25 8.0:0.25 8.0:0.5" && says(report.came, "inside 2 clips")
+}
+
+test "level and pitch inside audio clips go to the clip" {
+    let still = drawn_clip("AudioClip", "0", "4", "0", "0", "${drawn_in("31", [("0", "0")])}${drawn_in("32", [("0", "-3")])}")
+    // From all of the level to nothing in four beats of a recording at 120 bpm. The clip starts a beat in, plays three, then
+    // two of the next round of its loop.
+    let moving = drawn_clip("AudioClip", "4", "9", "1", "4", drawn_in("31", [("0", "1"), ("4", "-1")]))
+    let glide = drawn_clip("AudioClip", "9", "12", "0", "0", drawn_in("32", [("0", "0"), ("4", "12")]))
+    // On at beat 10, off half a beat later, with a jump each: a level line needs a moment for those.
+    let gated = drawn_clip("AudioClip", "12", "14", "0", "0", drawn_in("31", [("0", "-1"), ("1", "-1"), ("1", "1"), ("1.5", "1"), ("1.5", "-1")]))
+    for devices in ["", "<Reverb />"] {
+        let set = drawn_set("AudioTrack", "", "$still$moving$glide$gated", devices)
+        let s = session.Session.new()
+        let id = s.begin_sample("a", 8000.0, 1, 64000) ?? 0
+        s.feed_sample(id, Vec.filled<f32>(64000, 0.5), [])
+        let (song, report) = live_song("Song", set, [id], Vst {}, [])
+        assert s.arrange(move song)
+        let p = s.project()
+        assert [(c.gain, c.pitch) for c in p.clips] == [(0.4, -3.0), (0.8, 0.0), (0.8, 0.0), (0.8, 0.0), (0.8, 0.0)]
+        assert [line_text(c.line) for c in p.clips] == ["", "0.5:0.75 2.0:0.0", "0.0:1.0 1.0:0.5", "", "0.0:0.0 0.5:0.0 0.501:1.0 0.75:1.0 0.751:0.0 1.0:0.0"]
+        assert p.tracks[0].lanes.is_empty() && says(report.left_out, "inside 1 clip") && says(report.came, "inside 3 clips")
+    }
+}
+
+priv fn line_text(xs: Vec<session.LevelPoint>) -> str { steps([session.Point { beat: p.at, value: p.level } for p in xs]) }
+
+test "a level with more corners than a line can hold keeps its shape" {
+    let course = [ableton.Point { time: i.to_f64() / 10.0, value: if i % 2 == 0 { 0.4 + 0.006 * i.to_f64() } else { 0.41 + 0.006 * i.to_f64() } } for i in 0..100u64]
+    let c = session.Clip { id: 0, track: 0, sample: 0, name: "", start: 0.0, offset: 2.0, dur: 9.9, gain: 1.0, fade_in: 0.0, fade_out: 0.0 }
+    let line = level_line(course, 0.0, 9.9, c)
+    assert line.len() > 1 && line.len() <= session.MAX_LEVEL_POINTS && line[0].at == 2.0 && (line[line.len() - 1].at - 11.9).abs() < 0.0001
+    for x in line { assert (x.level - (0.4 + 0.06 * (x.at - 2.0))).abs() < 0.05 }
+}
+
+// A clip with a note of half a beat on each of these beats, on a track whose controllers have the ids 100 and up.
+priv fn played_set(start: str, end: str, from: str, loop_end: str, at: [str], inside: str, devices: str) -> ableton.Set {
+    let events = ""
+    for x in at { events.push(event(x, "")) }
+    let keys = "<Notes><KeyTracks><KeyTrack><Notes>$events</Notes>${val("MidiKey", "64")}</KeyTrack></KeyTracks></Notes>"
+    let ids = std.text.join(["<ControllerTargets.$i Id=\"${100 + i}\" />" for i in 0..70u32], "")
+    let clip = drawn_clip("MidiClip", start, end, from, loop_end, inside).replace("</MidiClip>", "$keys</MidiClip>")
+    set_from(live_strip("MidiTrack", 3, -1, "Keys", [], "", clip, devices).replace("<MainSequencer>", "<MainSequencer><MidiControllers>$ids</MidiControllers>"))
+}
+
+test "wheels and the pedal inside a note clip stay with its notes" {
+    // All the way up, held, down to half: two semitones, unless the set says otherwise. The clip starts at beat 8.
+    let bend = drawn_in("100", [("-63072000", "0"), ("1", "0"), ("1", "8191"), ("2", "8191"), ("3", "-4096")])
+    let modulation = drawn_in("103", [("0", "127")])
+    let pressure = drawn_in("101", [("0", "0"), ("1", "127"), ("2", "0")])
+    let (s, report) = imported(played_set("8", "12", "0", "0", ["0"], "$bend$modulation$pressure", ""))?
+    let c = s.project().clips[0].clone()
+    let w = s.placed_wheels(c)
+    assert steps(w.bend) == "8.0:0.0 9.0:0.0 9.0:1.0 10.0:1.0 11.0:-0.5 12.0:-0.5" && steps(w.modulation) == "8.0:1.0 12.0:1.0"
+    assert steps(w.pressure) == "8.0:0.0 9.0:1.0 10.0:0.0 12.0:0.0"
+    assert report.left_out.is_empty() && says(report.came, "The envelopes inside 1 clip")
+
+    // A loop of two beats that starts one beat in: the second round begins at 1, with the curve from its start.
+    let slope = drawn_in("100", [("0", "0"), ("2", "8191")])
+    let (s, _) = imported(played_set("0", "3", "1", "2", ["0"], slope, ""))?
+    assert [steps(s.placed_wheels(c).bend) for c in s.project().clips] == ["0.0:0.5 1.0:1.0", "1.0:0.0 3.0:1.0"]
+
+    // A Simpler that bends by 4 semitones: half way is all that ours can do.
+    let simpler = "<OriginalSimpler><Globals><PitchBendRange Value=\"4\" /></Globals></OriginalSimpler>"
+    let half = drawn_in("100", [("0", "0"), ("4", "8191")])
+    let (s, report) = imported(played_set("0", "2", "0", "0", ["0"], half, simpler))?
+    assert steps(s.placed_wheels(s.project().clips[0]).bend) == "0.0:0.0 2.0:1.0" && says(report.left_out, "Bends of more than two semitones, inside 1 clip")
+
+    // The pedal goes down at 0.25 and up at 2: the first note ends there. The one at 3 is held to the end of the clip.
+    let pedal = drawn_in("166", [("0", "0"), ("0.25", "0"), ("0.25", "127"), ("2", "127"), ("2", "0"), ("3.25", "0"), ("3.25", "127")])
+    let (s, _) = imported(played_set("0", "4", "0", "0", ["0", "2", "3"], pedal, ""))?
+    let .Some(list) = s.clip_notes(s.project().clips[0].id) else { assert false; return }
+    assert [n.length for n in list] == [2.0, 0.5, 1.0]
+
+    // Points of the pedal beyond the end of the clip, and beyond its loop, change nothing: the notes are held to that end.
+    let late = drawn_in("166", [("0", "127"), ("5", "127"), ("6", "0")])
+    for (end, loop_end, beats) in [("4", "0", 4.0f64), ("2", "2", 2.0)] {
+        let (s, _) = imported(played_set("0", end, "0", loop_end, ["0"], late, ""))?
+        let .Some(list) = s.clip_notes(s.project().clips[0].id) else { assert false; return }
+        assert [n.length for n in list] == [beats]
+    }
+
+    // Out of range, and a controller that nothing here follows.
+    for (id, value) in [("100", "9000"), ("103", "-1"), ("101", "128"), ("109", "64")] {
+        let (s, report) = imported(played_set("0", "4", "0", "0", ["0"], drawn_in(id, [("0", "0"), ("1", value.clone())]), ""))?
+        assert says(report.left_out, "Envelopes inside 1 clip") && !s.has_wheels(s.project().clips[0].id)
+    }
+}
+
+test "envelopes with a loop of their own go round on their own" {
+    // Two beats of the envelope, again and again, in a clip of five beats without a loop: from all to nothing.
+    let own = "<LoopSlot><Value><Loop Id=\"0\">${val("LoopStart", "0")}${val("LoopEnd", "2")}${val("StartRelative", "1")}${val("LoopOn", "true")}</Loop></Value></LoopSlot></ClipEnvelope>"
+    let fall = drawn_in("19", [("0", "1"), ("2", "-1")]).replace("</ClipEnvelope>", own)
+    let (s, report) = imported(drawn_set("MidiTrack", "", drawn_clip("MidiClip", "0", "4", "0", "0", fall), ""))?
+    assert steps(s.project().tracks[0].lanes[0].points) == "0.0:0.25 1.0:0.0 1.0:0.5 3.0:0.0 3.0:0.5 4.0:0.25 4.0:0.5" && report.left_out.is_empty()
+
+    // The same for a wheel, but not in a clip that goes round itself, whose rounds share one list of notes.
+    let bend = drawn_in("100", [("0", "0"), ("2", "8191")]).replace("</ClipEnvelope>", own)
+    let (s, report) = imported(played_set("0", "2", "0", "0", ["0"], bend, ""))?
+    assert steps(s.placed_wheels(s.project().clips[0]).bend) == "0.0:0.5 1.0:1.0 1.0:0.0 2.0:0.5" && report.left_out.is_empty()
+    let (_, report) = imported(played_set("0", "9", "0", "3", ["0"], bend, ""))?
+    assert says(report.left_out, "Envelopes inside 1 clip")
+}
+
+test "automation that switches a track on and off is silence in its volume" {
+    let set = set_from(live_strip("MidiTrack", 3, -1, "Keys", [], curve("6", [("0", "true"), ("4", "false"), ("8", "true")]), "", "").replace("<Mixer>", "<Mixer><Speaker>${val("Manual", "false")}<AutomationTarget Id=\"6\" /></Speaker>"))
+    let (s, report) = imported(set)?
+    let t = s.project().tracks[0].clone()
+    assert !t.mute && steps(t.lanes[0].points) == "0.0:0.5 4.0:0.5 4.0:0.0 8.0:0.0 8.0:0.5" && report.left_out.is_empty()
+}
+
+test "envelopes that make no sense are named and change nothing" {
+    // Values beyond the range, a target that is not known, clips on top of each other, and more rounds than fit.
+    let bad = drawn_clip("MidiClip", "0", "4", "0", "0", drawn_in("19", [("0", "1"), ("4", "127")]))
+    let strange = drawn_clip("MidiClip", "4", "8", "0", "0", drawn_in("999", [("0", "0"), ("4", "1")]))
+    let early = drawn_clip("MidiClip", "-4", "4", "0", "0", drawn_in("19", [("0", "0")]))
+    let endless = drawn_clip("MidiClip", "8", "900000", "0", "0.001", drawn_in("19", [("0", "0"), ("4", "1")]))
+    let (s, report) = imported(drawn_set("MidiTrack", "", "$bad$strange$early$endless", ""))?
+    assert s.project().tracks[0].lanes.is_empty() && s.project().tracks[0].gain == 0.5 && says(report.left_out, "Envelopes inside 4 clips")
+    let half = drawn_in("19", [("0", "0")])
+    let twice = "${drawn_clip("MidiClip", "0", "8", "0", "0", half)}${drawn_clip("MidiClip", "4", "9", "0", "0", half)}"
+    let (s, report) = imported(drawn_set("MidiTrack", "", twice, ""))?
+    assert steps(s.project().tracks[0].lanes[0].points) == "0.0:0.25 8.0:0.25 8.0:0.5" && says(report.left_out, "Envelopes inside 1 clip")
+}
+
+test "the pan of Main becomes an effect at its end" {
+    let back = live_strip("MasterTrack", 9, -1, "Main", [], "", "", "<Reverb />")
+    for (curves, value, lanes) in [("", 25.0f64, 0u64), (curve("8", [("0", "-0.5"), ("4", "0.5")]), 25.0, 1), (curve("8", [("0", "0")]), 0.0, 0)] {
+        let xml = "<Ableton><LiveSet><Tracks>${live_strip("MidiTrack", 3, -1, "Keys", [], "", "", "")}</Tracks>${back.replace("<Envelopes></Envelopes>", "<Envelopes>$curves</Envelopes>")}</LiveSet></Ableton>"
+        let set = ableton.read(std.bytes.of_str(xml)) catch { ableton.Refused { .. } => ableton.Set {} }
+        let (s, report) = imported(set)?
+        let p = s.project()
+        assert report.left_out.is_empty() && p.main_lanes.len() == lanes
+        if value == 0.0 {
+            assert p.main_effects.len() == 1
+            continue
+        }
+        assert p.main_effects.len() == 2 && p.main_effects[1].kind == catalog.STEREO_TOOL && says(report.changed, "The pan of Main")
+        if lanes == 0 { assert p.main_effects[1].params[catalog.ST_BALANCE] == value } else { assert steps(p.main_lanes[0].points) == "0.0:-50.0 4.0:50.0" && p.main_lanes[0].target == p.main_effects[1].id }
+    }
+}

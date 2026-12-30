@@ -1,0 +1,231 @@
+/// Which notes sound, how loud each one is, and which one gives way when there are too many.
+namespace synth;
+
+/// Fade of a stolen or silenced note, in seconds.
+priv const FADE_S: f64 = 0.005
+/// An envelope that has fallen this far (-100 dB) is over.
+priv const FLOOR: f64 = 0.00001
+
+@derive(Copy, Eq)
+priv enum Stage { Attack, Decay, Release, Off }
+
+/// Envelope speeds: what to add per step while rising, what to multiply by while falling.
+@derive(Copy)
+struct Rates {
+    attack: f64
+    decay: f64
+    release: f64
+}
+
+fn Rates.new(attack_s: f64, decay_s: f64, release_s: f64, rate: f64) -> Rates {
+    Rates {
+        attack: 1.0 / std.num.max(1.0, attack_s * rate)
+        decay: fall(decay_s * rate)
+        release: fall(release_s * rate)
+    }
+}
+
+/// The factor that reaches -60 dB after `steps` steps.
+priv fn fall(steps: f64) -> f64 { std.f64.exp(std.f64.ln(0.001) / steps) }
+
+/// An attack, decay, sustain, release envelope.
+@derive(Copy)
+struct Envelope {
+    stage: Stage = .Attack
+    level: f64 = 0.0
+}
+
+@inline
+fn Envelope.step(mut e: Envelope, r: Rates, sustain: f64) -> f64 {
+    match e.stage {
+        .Attack => {
+            e.level += r.attack
+            if e.level >= 1.0 {
+                e.level = 1.0
+                e.stage = .Decay
+            }
+        }
+        .Decay => {
+            e.level = sustain + (e.level - sustain) * r.decay
+            if e.level < FLOOR && sustain < FLOOR { e.end() }
+        }
+        .Release => {
+            e.level *= r.release
+            if e.level < FLOOR { e.end() }
+        }
+        .Off => {}
+    }
+    e.level
+}
+
+priv fn Envelope.end(mut e: Envelope) {
+    e.level = 0.0
+    e.stage = .Off
+}
+
+fn Envelope.release(mut e: Envelope) {
+    if e.stage != .Off { e.stage = .Release }
+}
+
+/// One sounding note. Its slot in `Notes.slots` is also the index of the instrument's own voice state.
+@derive(Copy)
+struct Note {
+    used: bool = false
+    held: bool = false
+    /// Stolen or silenced: on the way out in a straight line.
+    fading: bool = false
+    live: bool = false
+    pitch: u32 = 0
+    /// Where the key sounds, in semitones; 69 is 440 Hz.
+    place: f64 = 0.0
+    velocity: f64 = 0.0
+    order: u64 = 0
+    fade: f64 = 1.0
+    envelope: Envelope = Envelope {}
+    /// Velocity and level combined: a straight line through the current tick.
+    gain: f64 = 0.0
+    gain_step: f64 = 0.0
+}
+
+// A key can have a written and a live holder. The latest attack decides whose wheels it follows.
+fn Note.bend(n: Note, values: Values) -> f64 { if n.live { values.wheels.offset } else { values.written.offset } }
+
+/// What the pressure of the same holder adds: octaves of the filter, and a gain.
+fn Note.brighter(n: Note, values: Values) -> f64 { if n.live { values.wheels.brighter() } else { values.written.brighter() } }
+
+fn Note.louder(n: Note, values: Values) -> f64 { if n.live { values.wheels.louder() } else { values.written.louder() } }
+
+/// The next value of everything that shapes the note's level, except `gain`. Frees the note at its end.
+@inline
+fn Note.step(mut n: Note, r: Rates, sustain: f64, fade_step: f64) -> f64 {
+    let x = n.envelope.step(r, sustain)
+    if n.envelope.stage == .Off { n.used = false }
+    if n.fading {
+        n.fade -= fade_step
+        if n.fade <= 0.0 {
+            n.fade = 0.0
+            n.used = false
+        }
+        x *= n.fade
+    }
+    x
+}
+
+/// Notes and their slots. There are twice as many slots as voices, so that a stolen note can fade out
+/// while the new one already plays.
+struct Notes {
+    slots: Vec<Note>
+    /// Ticks since the note of each slot started.
+    ages: Vec<u64>
+    voices: u64
+    fade_step: f64
+    next: u64 = 0
+}
+
+fn Notes.new(voices: u64, rate: f64) -> Notes {
+    Notes { slots: Vec.filled(voices * 2, Note {}), ages: Vec.filled(voices * 2, 0), voices, fade_step: 1.0 / (FADE_S * rate) }
+}
+
+fn Notes.active(n: Notes) -> bool { n.slots.any({ s => s.used }) }
+
+/// Starts a note and returns its slot.
+///
+/// A key holds one note: pressing it again releases the note it held. When every voice is busy, the
+/// quietest released note fades out, or the oldest held one if none is released. When fading notes
+/// fill all spare slots too (a whole set of voices stolen twice within `FADE_S`), the new note is dropped,
+/// because cutting a note off would click.
+fn Notes.start(mut n: Notes, pitch: u32, place: f64, velocity: f64) -> Option<u64> {
+    n.release(pitch)
+    let sounding: u64 = 0
+    let free: Option<u64> = .None
+    for i in 0..n.slots.len() {
+        if !n.slots[i].used { free = .Some(i) } else if !n.slots[i].fading { sounding += 1 }
+    }
+    if sounding >= n.voices {
+        let i = n.weakest()
+        if n.slots[i].envelope.level == 0.0 {
+            // Not heard yet, so it can go at once.
+            free = .Some(i)
+        } else if free is .Some(_) {
+            n.slots[i].fade_out()
+        }
+    }
+    let .Some(slot) = free else { return .None }
+    n.next += 1
+    n.ages[slot] = 0
+    n.slots[slot] = Note { used: true, held: true, pitch, place, velocity, order: n.next }
+    .Some(slot)
+}
+
+/// Fades out every note but one. A note that was not heard yet goes at once.
+fn Notes.leave_alone(mut n: Notes, slot: u64) {
+    for i in 0..n.slots.len() {
+        if i == slot || !n.slots[i].used || n.slots[i].fading { continue }
+        if n.slots[i].envelope.level == 0.0 { n.slots[i].used = false } else { n.slots[i].fade_out() }
+    }
+}
+
+/// The note to steal.
+priv fn Notes.weakest(n: Notes) -> u64 {
+    let best: u64 = 0
+    let found = false
+    for i in 0..n.slots.len() {
+        let a = n.slots[i]
+        if !a.used || a.fading { continue }
+        let b = n.slots[best]
+        let weaker = if a.held != b.held {
+            !a.held
+        } else if a.held {
+            a.order < b.order
+        } else {
+            a.envelope.level < b.envelope.level
+        }
+        if !found || weaker { best = i }
+        found = true
+    }
+    best
+}
+
+fn Note.fade_out(mut n: Note) {
+    n.held = false
+    n.fading = true
+}
+
+fn Note.release(mut n: Note) {
+    n.held = false
+    n.envelope.release()
+}
+
+fn Notes.release(mut n: Notes, pitch: u32) {
+    for s in mut n.slots { if s.held && s.pitch == pitch { s.release() } }
+}
+
+fn Notes.release_all(mut n: Notes) {
+    for s in mut n.slots { if s.held { s.release() } }
+}
+
+fn Notes.silence(mut n: Notes) {
+    for s in mut n.slots { if s.used { s.fade_out() } }
+}
+
+fn Note.target_gain(n: Note, sensitivity: f64, level: f64) -> f64 {
+    (1.0 - sensitivity + sensitivity * n.velocity) * level
+}
+
+/// Aims every note's gain at the end of the tick that begins now.
+priv fn aim_gains(mut n: Notes, mut values: Values, kind: u32, steps: f64) {
+    let now = loudness_of(kind, values)
+    let alone = !values.moves.is_empty()
+    for k in 0..n.slots.len() {
+        let s = n.slots[k]
+        if !s.used { continue }
+        if alone {
+            values.enter(kind, s.pitch, n.ages[k])
+            now = loudness_of(kind, values)
+            values.leave()
+        }
+        s.gain += s.gain_step * steps
+        s.gain_step = (s.target_gain(now.0, now.1) * s.louder(values) - s.gain) / steps
+        n.slots[k] = s
+    }
+}

@@ -1,0 +1,95 @@
+/// Tests for clips and cells with a colour of their own.
+namespace session
+
+// The colours of a track's clips from left to right; `-` follows the track.
+priv fn colours(s: Session, track: u32) -> str {
+    let clips = [c.clone() for c in s.project().clips if c.track == track]
+    clips.sort_by { a, b => a.start.cmp(b.start) }
+    std.text.join([if c.colour is .Some(k) { "$k" } else { "-" } for c in clips], " ")
+}
+
+// One clip over beats 2 to 6 on the first track, in colour 5.
+priv fn coloured() -> (Session, u32) {
+    let s = fixture()
+    let id = put_clip(mut s, 1, 2.0, 6.0)
+    assert s.set_clip_colour([id], .Some(5))
+    (move s, id)
+}
+
+test "several clips get a colour in one undo step, and follow their track again" {
+    let s = fixture()
+    let ids = [put_clip(mut s, 1, 0.0, 1.0), put_clip(mut s, 1, 2.0, 3.0), put_clip(mut s, 2, 0.0, 1.0)]
+    assert colours(s, 1) == "- -" && !s.save().contains("\"colour\":null")
+    let before = s.project().to_owned()
+    assert s.set_clip_colour([ids[0], ids[2], 999], .Some(7)) && colours(s, 1) == "7 -" && colours(s, 2) == "7"
+    // A colour that does not exist, or no clip, changes nothing.
+    assert !s.set_clip_colour(ids, .Some(PALETTE_SIZE)) && !s.set_clip_colour([999], .Some(1)) && colours(s, 1) == "7 -"
+    assert s.undo() && s.project() == before
+    assert s.redo() && s.set_clip_colour(ids, .None) && colours(s, 1) == "- -" && colours(s, 2) == "-"
+}
+
+test "copies and pieces keep the colour of a clip" {
+    let (s, id) = coloured()
+    assert s.split(id, 4.0).is_some() && colours(s, 1) == "5 5"
+    assert s.undo() && s.trim_start(id, 3.0) && s.trim_end(id, 5.0) && colours(s, 1) == "5"
+    assert s.copy_clips([id], 10.0, 0).len() == 1 && s.duplicate_clips([id]).len() == 1 && colours(s, 1) == "5 5 5"
+    assert s.repeat_clips([id], .Copies { count: 2 }).len() == 2 && s.duplicate_range([1], 3.0, 4.0).len() == 1
+    assert !colours(s, 1).contains("-")
+    if s.copy_selection([id]) is .Some(copy) { assert s.paste(copy, .Some(2), 20.0).0.len() == 1 } else { assert false }
+    if s.copy_range([1], 3.5, 4.5) is .Some(copy) { assert s.paste(copy, .Some(2), 40.0).0.len() >= 1 } else { assert false }
+    assert !colours(s, 2).contains("-") && colours(s, 2).starts_with("5 5")
+    let (s, id) = coloured()
+    assert s.split_range([1], 3.0, 4.0).len() > 0 && colours(s, 1) == "5 5 5"
+    assert s.duplicate_track(1).is_some() && !s.project().clips.view_of().any({ c => c.colour != .Some(5) })
+    let (s, id) = coloured()
+    assert s.slice_clip(id, [Slice { inside: 0.0, start: 2.0 }, Slice { inside: 1.0, start: 3.0, hit: true }]).len() == 2 && colours(s, 1) == "5 5"
+    assert s.ripple(.Insert, 2.5, 3.5) && !colours(s, 1).contains("-")
+}
+
+test "a joined clip keeps the colour of the first, and a moved clip its own" {
+    let (s, id) = coloured()
+    let right = s.split(id, 4.0) ?? 0
+    assert s.set_clip_colour([right], .Some(2)) && s.join_clips(id, right).is_some() && colours(s, 1) == "5"
+    let moved = [c.id for c in s.project().clips]
+    assert s.move_clips(moved, 0.0, 1) && colours(s, 1) == "" && colours(s, 2) == "5"
+}
+
+test "a take keeps the colour of its clip" {
+    let s = fixture()
+    let id = put_clip(mut s, 1, 0.0, 2.0)
+    assert s.set_clip_colour([id], .Some(3))
+    s.p.clips[0].offset = 0.0
+    s.p.clips[0].takes = .Some(Takes { count: 3, take: 0, pass: 2.0 })
+    assert s.choose_take(id, 1) && colours(s, 1) == "3"
+}
+
+test "a cell and its clip share a colour of their own" {
+    let (s, id) = coloured()
+    let row = s.add_row("Intro") ?? 0
+    let cell = s.set_cell_clip(row, 1, id) ?? 0
+    assert s.copy_cell(row, 1, row, 2) && s.add_cell_clip(row, 2, 3, 0.0).is_some() && colours(s, 3) == "5"
+    assert s.set_clip_colour([cell, id], .Some(9)) && colours(s, 1) == "9"
+    assert s.cell_of(cell) is .Some(c) && c.clip is .Some(x) && x.colour == .Some(9)
+    assert s.cell(row, 2) is .Some(c) && c.clip is .Some(x) && x.colour == .Some(5)
+    assert s.undo() && s.cell_of(cell) is .Some(c) && c.clip is .Some(x) && x.colour == .Some(5)
+}
+
+test "a file with colours opens again, and one with an unknown colour is refused" {
+    let (s, id) = coloured()
+    let row = s.add_row("Intro") ?? 0
+    s.set_cell_clip(row, 1, id)
+    let text = s.save()
+    let other = Session.new()
+    other.load(std.bytes.of_str(text))?
+    assert other.project() == s.project()
+    // The clips stand before the cells.
+    let at = text.find("\"colour\":5") ?? 0
+    let (from, to) = ("\"colour\":5", "\"colour\":99")
+    let last = text.rfind(from) ?? 0
+    assert last != at
+    for place in [at, last] {
+        let broken = "${text[0..place]}$to${text[place + from.len()..]}"
+        let why = try { other.load(std.bytes.of_str(broken))?; "" } catch { LoadError { reason } => reason.clone() }
+        assert why.contains("colour") && other.project() == s.project()
+    }
+}

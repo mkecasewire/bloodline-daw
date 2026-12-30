@@ -1,0 +1,718 @@
+/// The SFZ reader. SFZ is text: headers such as `<region>`, each followed by settings written `name=value`.
+namespace multisample
+
+/// Bytes of text in all, counting each included file and each inserted variable every time.
+priv const MAX_TEXT: u64 = 16_000_000
+priv const MAX_DEPTH: u64 = 16
+priv const MAX_DEFINES: u64 = 10_000
+priv const MAX_PATH: u64 = 1024
+priv const MAX_CONDITIONS: u64 = 64
+
+/// How a zone depends on a controller of the file. The numbers of sliders are not known before the end of the text.
+@derive(Copy)
+priv struct Condition { controller: u64, kind: GateKind = .Within, low: f64 = 0.0, high: f64 = 127.0 }
+
+/// A controller that moves a setting.
+@derive(Copy)
+priv struct Move { controller: u64, target: Target, lfo: u8, amount: f64 }
+
+/// The settings of one header. A lower header starts as a copy of the one above it.
+priv struct Level {
+    sample: str = ""
+    zone: Zone = Zone { loop_kind: .FromFile }
+    key_low: i64 = 0
+    key_high: i64 = 127
+    root: i64 = 60
+    transpose: f64 = 0.0
+    tune: f64 = 0.0
+    /// Volumes in dB, which add up: of the zone, group, master and all.
+    volumes: [f64; 4] = [0.0; 4]
+    amplitude: f64 = 100.0
+    silent: bool = false
+    round_place: u64 = 1
+    /// What it needs that is not known here.
+    unknown: str = ""
+    conditions: Vec<Condition> = []
+    moves: Vec<Move> = []
+    /// The names of the LFOs in the zone: their number, or 1000 and more for the three of the first version.
+    lfos: Vec<u64> = []
+    held_key: Option<i64> = .None
+    last_switch: Option<(i64, i64)> = .None
+    switch_label: str = ""
+    cutoff: Option<f64> = .None
+    known_filter: bool = true
+    filter: Filter = Filter { cutoff: 0.0 }
+}
+
+/// A finished zone whose recording has no number yet.
+priv struct Pending { zone: Zone, path: str, conditions: Vec<Condition>, moves: Vec<Move> }
+
+@derive(Copy, Eq)
+priv enum Header { Control, Global, Master, Group, Zone, Other }
+
+priv struct Sfz {
+    left_out: Tally = Tally {}
+    text: u64 = 0
+    defines: Map<str, str> = Map.new<str, str>()
+    header: Header = .Other
+    /// Global, master, group and region.
+    levels: Vec<Level> = [Level {}, Level {}, Level {}, Level {}]
+    pending: Vec<Pending> = []
+    /// Where the file lies, and the `default_path` in it.
+    home: str = ""
+    folder: str = ""
+    key_offset: i64 = 0
+    octave_offset: i64 = 0
+    default_switch: Option<i64> = .None
+    styles: Vec<Style> = []
+    /// The names of controllers.
+    labels: Map<u64, str> = Map.new<u64, str>()
+    controllers: [f64; 128] = [0.0; 128]
+    /// Files being read, to find circles.
+    open: Vec<str> = []
+}
+
+/// Reads an SFZ instrument. `include` returns the file at a path below the instrument's folder, or `None`.
+///
+/// Zones that need something unknown, such as the pedal, are left out, because they would otherwise sound with every note.
+pub fn read_sfz(text: [u8], include: |str| -> Option<Vec<u8>>) -> Result<Loaded, Error> { try load_sfz("", text, include) }
+
+/// Reads an SFZ file that lies in `folder` of a larger one. All paths then count from the larger one, and `..` may go up
+/// as far as that.
+pub fn read_sfz_in(folder: str, text: [u8], include: |str| -> Option<Vec<u8>>) -> Result<Loaded, Error> { try load_sfz(folder, text, include) }
+
+priv fn load_sfz(home: str, text: [u8], include: |str| -> Option<Vec<u8>>) -> Loaded fails { Error } {
+    let r = Sfz { home: home.clone() }
+    // Volume, pan and expression rest at these values.
+    r.controllers[7] = 100.0
+    r.controllers[10] = 64.0
+    r.controllers[11] = 127.0
+    r.file(text, include)?
+    r.finish_zone()?
+
+    let (sources, sliders) = r.sliders()
+    r.styles.sort_by { a, b => a.key.cmp(b.key) }
+    let style = if r.default_switch is .Some(k) { r.styles.find_index({ x => x.key.to_i64() == k }) ?? 0 } else { 0 }
+    let instrument = Instrument { choices: Choices { whole: true, styles: r.styles.clone(), style, sliders } }
+    let numbers = Map.new<str, u64>()
+    for p in std.mem.replace(mut r.pending, []) {
+        let zone = p.zone.clone()
+        if !r.connect(mut zone, p, sources) { r.left_out.add("zone for a controller"); continue }
+        let n = numbers.lookup(p.path) ?? instrument.recordings.len()
+        if n == instrument.recordings.len() {
+            numbers.insert(p.path.clone(), n)
+            instrument.recordings.push(Recording { name: file_name(p.path), source: .File { path: p.path.clone() } })
+        }
+        zone.recording = n
+        instrument.zones.push(move zone)
+    }
+    if instrument.zones.is_empty() { fail .Empty }
+    Loaded { instrument: move instrument, left_out: r.left_out.list() }
+}
+
+/// The sustain pedal lengthens notes before they get here, so that it can not be followed.
+priv const PEDAL: u64 = 64
+priv const WHEEL: u64 = 1
+
+/// The number of the slider for each controller, 0 for the modulation wheel, and the sliders. Named ones come first.
+/// `.None` is a controller that stays where the file puts it.
+priv fn Sfz.sliders(r: Sfz) -> ([Option<u8>; 128], Vec<Slider>) {
+    let used = [false; 128]
+    for p in r.pending {
+        for c in p.conditions { used[c.controller] = true }
+        for m in p.moves { used[m.controller] = true }
+    }
+    let sources: [Option<u8>; 128] = [.None; 128]
+    let sliders: Vec<Slider> = []
+    for named in [true, false] {
+        for n in 0..128u64 {
+            if !used[n] || n == PEDAL || r.labels.contains(n) != named { continue }
+            // A wheel that rests at the bottom needs no slider.
+            if n == WHEEL && r.controllers[n] == 0.0 { sources[n] = .Some(0); continue }
+            if sliders.len() == MAX_SLIDERS { continue }
+            let name = if named { r.labels.lookup(n) ?? "" } else if n == WHEEL { "Modulation" } else { "Controller $n" }
+            sliders.push(Slider { name, start: r.controllers[n] / 127.0, wheel: n == WHEEL })
+            sources[n] = .Some(sliders.len().to_u8())
+        }
+    }
+    (sources, sliders)
+}
+
+/// Gives a zone its controllers. False if one that stays put keeps it silent.
+priv fn Sfz.connect(mut r: Sfz, mut z: Zone, p: Pending, sources: [Option<u8>; 128]) -> bool {
+    for c in p.conditions {
+        if sources[c.controller] is .Some(source) && z.gates.len() < MAX_ROUTES {
+            z.gates.push(Gate { source, kind: c.kind, low: limit(c.low, 0.0, 127.0), high: limit(c.high, 0.0, 127.0) })
+            continue
+        }
+        let x = r.controllers[c.controller]
+        let level = Gate { kind: c.kind, low: c.low, high: c.high }.level(x / 127.0)
+        if (c.kind == .Within && (x < c.low || x > c.high)) || level == 0.0 { return false }
+        z.gain *= level
+    }
+    for m in p.moves {
+        if sources[m.controller] is .Some(source) && z.routes.len() < MAX_ROUTES {
+            z.routes.push(Route { source, target: m.target, lfo: m.lfo, amount: m.amount })
+        } else { r.left_out.add("controller N") }
+    }
+    // An LFO that nothing hears only costs time.
+    let heard = z.routes.any({ x => x.target is .LfoPitch | .LfoCutoff | .LfoVolume }) || z.lfos.any({ l => l.pitch != 0.0 || l.cutoff != 0.0 || l.volume != 0.0 })
+    if !heard {
+        z.lfos.clear()
+        z.routes.retain { x => x.target != .LfoRate }
+    }
+    true
+}
+
+priv fn file_name(path: str) -> str {
+    let from = path.rfind("/") catch { NotFound => return path.clone() }
+    path[from + 1..].clone()
+}
+
+priv fn Sfz.count_text(mut r: Sfz, bytes: u64) fails { Error } {
+    if bytes > MAX_TEXT - r.text { fail .Limit }
+    r.text += bytes
+}
+
+priv fn Sfz.file(mut r: Sfz, bytes: [u8], include: |str| -> Option<Vec<u8>>) fails { Error } {
+    r.count_text(bytes.len())?
+    let text = std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => std.text.from_windows_1252(bytes) }
+    let at: u64 = if text.starts_with("\u{FEFF}") { 3 } else { 0 }
+    let in_comment = false
+    while at < text.len() {
+        let end = at
+        while end < text.len() && text.byte(end) != 10 && text.byte(end) != 13 { end += 1 }
+        let line = without_comments(text[at..end].clone(), mut in_comment)
+        at = end + 1
+        r.line(line, include)?
+    }
+}
+
+priv fn without_comments(line: str, mut in_comment: bool) -> str {
+    if !in_comment && !line.contains("/") { return line.clone() }
+    let kept = ""
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < line.len() {
+        if in_comment {
+            if line.matches_at(at, "*/") {
+                in_comment = false
+                at += 2
+                from = at
+            } else {
+                at += 1
+            }
+        } else if line.matches_at(at, "//") {
+            kept.push(line[from..at])
+            return kept
+        } else if line.matches_at(at, "/*") {
+            kept.push(line[from..at])
+            kept.push(" ")
+            in_comment = true
+            at += 2
+        } else {
+            at += 1
+        }
+    }
+    if !in_comment { kept.push(line[from..]) }
+    kept
+}
+
+priv fn is_space(b: u8) -> bool { b == 32 || b == 9 }
+priv fn is_name(b: u8) -> bool { (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 }
+
+priv fn skip_space(s: str, from: u64) -> u64 {
+    let at = from
+    while at < s.len() && is_space(s.byte(at)) { at += 1 }
+    at
+}
+
+priv fn skip_word(s: str, from: u64) -> u64 {
+    let at = from
+    while at < s.len() && !is_space(s.byte(at)) { at += 1 }
+    at
+}
+
+/// `#define` and `#include` can stand anywhere in a line, and a definition holds from there on.
+priv fn Sfz.line(mut r: Sfz, line: str, include: |str| -> Option<Vec<u8>>) fails { Error } {
+    let at = skip_space(line, 0)
+    while at < line.len() {
+        if line.matches_at(at, "#define") {
+            let name = skip_space(line, at + 7)
+            let name_end = skip_word(line, name)
+            let value = skip_space(line, name_end)
+            let end = skip_word(line, value)
+            if name_end > name + 1 && name_end - name <= MAX_NAME && line.byte(name) == 36 && r.defines.len() < MAX_DEFINES {
+                let text = r.expand(line[value..end].clone())?
+                r.defines.insert(line[name + 1..name_end].clone(), move text)
+            } else {
+                r.left_out.add("#define")
+            }
+            at = skip_space(line, end)
+        } else if line.matches_at(at, "#include") {
+            let from = skip_space(line, at + 8)
+            let quoted = from < line.len() && line.byte(from) == 34
+            if quoted { from += 1 }
+            let end = from
+            while end < line.len() && !(quoted && line.byte(end) == 34) { end += 1 }
+            let name = r.expand(line[from..end].clone())?
+            r.include(name, include)?
+            at = skip_space(line, std.num.min(line.len(), end + 1))
+        } else {
+            let end = at + 1
+            while end < line.len() && !(line.byte(end) == 35 && (line.matches_at(end, "#define") || line.matches_at(end, "#include"))) { end += 1 }
+            let text = r.expand(line[at..end].clone())?
+            r.settings(text)?
+            at = end
+        }
+    }
+}
+
+priv fn Sfz.include(mut r: Sfz, name: str, include: |str| -> Option<Vec<u8>>) fails { Error } {
+    let .Some(path) = safe_path(r.home, name) else {
+        r.left_out.add("#include")
+        return
+    }
+    if r.open.len() >= MAX_DEPTH || r.open.contains(path) {
+        r.left_out.add("#include")
+        return
+    }
+    let .Some(bytes) = include(path) else {
+        r.left_out.add("#include")
+        return
+    }
+    r.open.push(move path)
+    r.file(bytes, include)?
+    r.open.truncate(r.open.len() - 1)
+}
+
+/// Inserts the values of variables. The longest name that fits wins: `$KEY2` is not `$KEY` and a 2.
+priv fn Sfz.expand(mut r: Sfz, s: str) -> str fails { Error } {
+    if !s.contains("$$") { return s.clone() }
+    let out = ""
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        if s.byte(at) != 36 {
+            at += 1
+            continue
+        }
+        let end = at + 1
+        while end < s.len() && end - at <= MAX_NAME && is_name(s.byte(end)) { end += 1 }
+        while end > at + 1 && !r.defines.contains(s[at + 1..end].clone()) { end -= 1 }
+        if end == at + 1 {
+            at += 1
+            continue
+        }
+        let value = r.defines.lookup(s[at + 1..end].clone()) ?? ""
+        out.push(s[from..at])
+        r.count_text(value.len())?
+        out.push(value)
+        at = end
+        from = end
+    }
+    out.push(s[from..])
+    out
+}
+
+/// A path from the top folder that stays inside it, or `None`. `home` is where the instrument lies.
+priv fn safe_path(home: str, name: str) -> Option<str> {
+    let path = name.trim().replace("\\", "/")
+    if path.is_empty() || path.len() > MAX_PATH || path.starts_with("/") { return .None }
+    for b in std.bytes.of_str(path) {
+        // A colon is in every address and drive letter.
+        if b < 32 || b == 58 { return .None }
+    }
+    let parts = [part.clone() for part in home.split("/") if !part.is_empty()]
+    for part in path.split("/") {
+        if part.trim() == ".." {
+            if home.is_empty() || parts.try_pop().is_none() { return .None }
+            continue
+        }
+        if !part.is_empty() && part != "." { parts.push(part.clone()) }
+    }
+    if parts.is_empty() { .None } else { .Some(std.text.join(parts, "/")) }
+}
+
+priv fn Sfz.settings(mut r: Sfz, s: str) fails { Error } {
+    let at = skip_space(s, 0)
+    while at < s.len() {
+        if s.byte(at) == 60 {
+            let end = at + 1
+            while end < s.len() && s.byte(end) != 62 { end += 1 }
+            r.start(s[at + 1..end])?
+            at = skip_space(s, std.num.min(s.len(), end + 1))
+            continue
+        }
+        let equals = at
+        while equals < s.len() && is_name(s.byte(equals)) { equals += 1 }
+        if equals == at || equals == s.len() || s.byte(equals) != 61 {
+            r.left_out.add("unreadable text")
+            at = skip_space(s, skip_word(s, at))
+            continue
+        }
+        let end = value_end(s, equals + 1)
+        r.setting(s[at..equals].clone(), s[equals + 1..end].trim().clone())
+        at = skip_space(s, end)
+    }
+}
+
+/// Values can hold spaces, so a value ends where the next setting or header starts.
+priv fn value_end(s: str, from: u64) -> u64 {
+    let at = from
+    while at < s.len() && s.byte(at) != 60 {
+        if is_space(s.byte(at)) {
+            let next = at + 1
+            while next < s.len() && is_name(s.byte(next)) { next += 1 }
+            if next > at + 1 && next < s.len() && s.byte(next) == 61 { return at }
+        }
+        at += 1
+    }
+    at
+}
+
+priv fn Sfz.start(mut r: Sfz, name: str) fails { Error } {
+    r.finish_zone()?
+    r.header = match name {
+        "control" => .Control
+        "global" => .Global
+        "master" => .Master
+        "group" => .Group
+        "region" => .Zone
+        _ => .Other
+    }
+    if r.header == .Other { r.left_out.add("<$name>") }
+    let .Some(first) = level_of(r.header) else { return }
+    let base = if first == 0 { Level {} } else { r.levels[first - 1].clone() }
+    for i in first..4 { r.levels[i] = base.clone() }
+}
+
+priv fn level_of(h: Header) -> Option<u64> {
+    match h { .Global => .Some(0), .Master => .Some(1), .Group => .Some(2), .Zone => .Some(3), _ => .None }
+}
+
+/// Settings also go to the levels below, which start as copies.
+priv fn Sfz.setting(mut r: Sfz, name: str, value: str) {
+    let used = false
+    if r.header == .Control {
+        used = r.control(name, value)
+    } else if name == "sw_default" {
+        r.default_switch = r.key(value)
+        used = r.default_switch.is_some()
+    } else if level_of(r.header) is .Some(first) {
+        let key = r.key(value)
+        for i in first..4 { used = r.levels[i].set(name, value, key) }
+    }
+    if !used { r.left_out.add(name) }
+}
+
+priv fn Sfz.control(mut r: Sfz, name: str, value: str) -> bool {
+    if name == "default_path" {
+        r.folder = if value.len() <= MAX_PATH { value.clone() } else { "" }
+        return value.len() <= MAX_PATH
+    }
+    if controller(name, "label_cc") is .Some(n) {
+        if !value.is_empty() { r.labels.insert(n, value.clone()) }
+        return true
+    }
+    let .Some(x) = number(value) else { return false }
+    if name == "note_offset" { r.key_offset = limit(x, -127.0, 127.0).to_i64(); return true }
+    if name == "octave_offset" { r.octave_offset = limit(x, -10.0, 10.0).to_i64(); return true }
+    if controller(name, "set_cc") is .Some(n) { r.controllers[n] = limit(x, 0.0, 127.0); return true }
+    if controller(name, "set_hdcc") is .Some(n) { r.controllers[n] = limit(x, 0.0, 1.0) * 127.0; return true }
+    false
+}
+
+priv fn number(s: str) -> Option<f64> {
+    let digits = if s.starts_with("+") { s[1..].clone() } else { s.clone() }
+    let x = std.num.parse_f64(digits) catch { std.Malformed { .. } => return .None }
+    if std.f64.is_finite(x) { .Some(limit(x, -1.0e12, 1.0e12)) } else { .None }
+}
+
+/// The controller number at the end of a name such as `locc64`.
+priv fn controller(name: str, prefix: str) -> Option<u64> {
+    if !name.starts_with(prefix) { return .None }
+    let n = std.num.parse_u8(name[prefix.len()..].clone()) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+    if n < 128 { .Some(n.to_u64()) } else { .None }
+}
+
+/// A key as a number or a name. Middle C is 60 and `c4`. -1 is no key.
+priv fn Sfz.key(r: Sfz, s: str) -> Option<i64> {
+    let offset = r.key_offset + 12 * r.octave_offset
+    if number(s) is .Some(x) {
+        let k = limit(x, -1.0, 1000.0).to_i64()
+        return .Some(if k < 0 { -1 } else { k + offset })
+    }
+    if s.len() < 2 { return .None }
+    let place: i64 = match s.byte(0) | 32 { 99 => 0, 100 => 2, 101 => 4, 102 => 5, 103 => 7, 97 => 9, 98 => 11, _ => return .None }
+    let from: u64 = 1
+    if s.byte(1) == 35 { place += 1; from = 2 } else if s.byte(1) == 98 { place -= 1; from = 2 }
+    if !s.is_char_boundary(from) { return .None }
+    let octave = std.num.parse_i8(s[from..].clone()) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+    .Some((octave.to_i64() + 1) * 12 + place + offset)
+}
+
+/// Applies one setting. Returns false if it is unknown, not supported or not readable.
+priv fn Level.set(mut l: Level, name: str, value: str, key: Option<i64>) -> bool {
+    match name {
+        "sample" => {
+            if value.len() > MAX_PATH { return false }
+            l.sample = value.clone()
+            return true
+        }
+        "sw_label" => {
+            l.switch_label = value.clone()
+            return true
+        }
+        // The keys that choose a style are those the zones name.
+        "sw_lokey" | "sw_hikey" => return key.is_some()
+        "lokey" | "hikey" | "key" | "pitch_keycenter" | "sw_last" | "sw_lolast" | "sw_hilast" | "sw_down" | "fil_keycenter" => {
+            let .Some(k) = key else { return false }
+            if name == "lokey" || name == "key" { l.key_low = k }
+            if name == "hikey" || name == "key" { l.key_high = k }
+            if (name == "pitch_keycenter" || name == "key") && k >= 0 { l.root = k }
+            if name == "sw_last" { l.last_switch = .Some((k, k)) }
+            if name == "sw_lolast" { l.last_switch = .Some((k, if l.last_switch is .Some(old) { old.1 } else { 127 })) }
+            if name == "sw_hilast" { l.last_switch = .Some((if l.last_switch is .Some(old) { old.0 } else { 0 }, k)) }
+            if name == "sw_down" { l.held_key = .Some(k) }
+            if name == "fil_keycenter" { l.filter.key_center = limit(k.to_f64(), 0.0, 127.0) }
+            return true
+        }
+        "loop_mode" | "loopmode" => {
+            l.zone.loop_kind = match value {
+                "no_loop" => .Off
+                "one_shot" => .OneShot
+                "loop_continuous" => .Always
+                "loop_sustain" => .UntilRelease
+                _ => return false
+            }
+            return true
+        }
+        "trigger" => {
+            l.unknown = ""
+            match value {
+                "attack" => { l.zone.trigger = .Attack }
+                "first" => { l.zone.trigger = .First }
+                "legato" => { l.zone.trigger = .Legato }
+                "release" | "release_key" => { l.zone.trigger = .Release }
+                _ => { l.unknown = "trigger other than a key" }
+            }
+            return true
+        }
+        // Without these it would sound with every note.
+        "sw_previous" => { l.unknown = name.clone(); return true }
+        "fil_type" => {
+            let kinds: [(str, FilterKind); 10] = [
+                ("lpf_1p", .Low1), ("lpf_2p", .Low2), ("lpf_4p", .Low4), ("lpf_6p", .Low6), ("hpf_1p", .High1)
+                ("hpf_2p", .High2), ("hpf_4p", .High4), ("hpf_6p", .High6), ("bpf_2p", .Band2), ("brf_2p", .Notch2)
+            ]
+            let found = kinds.find_index({ k => k.0 == value })
+            l.known_filter = found.is_some()
+            if found is .Some(i) { l.filter.kind = kinds[i].1 }
+            return l.known_filter
+        }
+        _ => {}
+    }
+    let .Some(x) = number(value) else { return false }
+    if controller(name, "locc") is .Some(n) { return l.condition(n, x, true) }
+    if controller(name, "hicc") is .Some(n) { return l.condition(n, x, false) }
+    if controller(name, "xfin_locc") is .Some(n) { return l.fade(n, .FadeIn, x, true) }
+    if controller(name, "xfin_hicc") is .Some(n) { return l.fade(n, .FadeIn, x, false) }
+    if controller(name, "xfout_locc") is .Some(n) { return l.fade(n, .FadeOut, x, true) }
+    if controller(name, "xfout_hicc") is .Some(n) { return l.fade(n, .FadeOut, x, false) }
+    if name.starts_with("on_locc") || name.starts_with("on_hicc") {
+        l.unknown = "trigger other than a key"
+        return true
+    }
+    for end in ["_oncc", "_cc", "cc"] {
+        let at = name.rfind(end) catch { NotFound => continue }
+        let .Some(n) = controller(name[at..], end) else { continue }
+        return l.moved(name[0..at], n, x)
+    }
+    match name {
+        "lovel" => { l.zone.velocity_low = limit(x, 0.0, 127.0).to_u8() }
+        "hivel" => { l.zone.velocity_high = limit(x, 0.0, 127.0).to_u8() }
+        "lorand" => { l.zone.random_low = x }
+        "hirand" => { l.zone.random_high = x }
+        "seq_length" => { l.zone.round_length = limit(x, 1.0, 1000.0).to_u64() }
+        "seq_position" => { l.round_place = limit(x, 1.0, 1000.0).to_u64() }
+        "group" | "polyphony_group" => { l.zone.group = x.to_i64() }
+        "off_by" | "offby" => { l.zone.stopped_by = x.to_i64() }
+        "transpose" => { l.transpose = limit(x, -127.0, 127.0) }
+        "tune" | "pitch" => { l.tune = limit(x, -9600.0, 9600.0) }
+        "pitch_keytrack" => { l.zone.key_track = limit(x, -1200.0, 1200.0) }
+        "offset" => { l.zone.start = std.num.max(0.0, x).to_u64() }
+        "end" => {
+            l.silent = x < 0.0
+            l.zone.end = if x < 0.0 { .None } else { .Some(x.to_u64() + 1) }
+        }
+        "loop_start" | "loopstart" => { l.zone.loop_start = .Some(std.num.max(0.0, x).to_u64()) }
+        "loop_end" | "loopend" => { l.zone.loop_end = if x < 0.0 { .None } else { .Some(x.to_u64() + 1) } }
+        "volume" | "gain" => { l.volumes[0] = x }
+        "group_volume" => { l.volumes[1] = x }
+        "master_volume" => { l.volumes[2] = x }
+        "global_volume" => { l.volumes[3] = x }
+        "amplitude" => { l.amplitude = limit(x, 0.0, 10000.0) }
+        "pan" => { l.zone.pan = limit(x, -100.0, 100.0) / 100.0 }
+        "amp_veltrack" => { l.zone.velocity_depth = limit(x, -100.0, 100.0) / 100.0 }
+        "cutoff" => { l.cutoff = .Some(limit(x, 1.0, 100000.0)) }
+        "resonance" => { l.filter.resonance = limit(x, 0.0, 96.0) }
+        "fil_keytrack" => { l.filter.key_track = limit(x, -1200.0, 1200.0) }
+        "fil_veltrack" => { l.filter.velocity = limit(x, -9600.0, 9600.0) }
+        "pitcheg_depth" => { l.zone.pitch_depth = limit(x, -12000.0, 12000.0) }
+        "bend_up" | "bendup" => { l.zone.bend_up = limit(x, -9600.0, 9600.0) }
+        "bend_down" | "benddown" => { l.zone.bend_down = limit(x, -9600.0, 9600.0) }
+        "rt_decay" => { l.zone.release_loss = limit(x, 0.0, 200.0) }
+        "fileg_depth" => { l.filter.depth = limit(x, -12000.0, 12000.0) }
+        _ => {
+            if name.starts_with("ampeg_") { return l.zone.amp.set(name[6..], x) }
+            if name.starts_with("fileg_") { return l.filter.envelope.set(name[6..], x) }
+            if name.starts_with("pitcheg_") { return l.zone.pitch_envelope.set(name[8..], x) }
+            if lfo_name(name) is .Some((id, part)) { return l.lfo(id, part, x) }
+            return false
+        }
+    }
+    true
+}
+
+priv fn Envelope.set(mut e: Envelope, name: str, x: f64) -> bool {
+    let seconds = limit(x, 0.0, 100.0)
+    match name {
+        "delay" => { e.delay = seconds }
+        "attack" => { e.attack = seconds }
+        "hold" => { e.hold = seconds }
+        "decay" => { e.decay = seconds }
+        "sustain" => { e.sustain = seconds / 100.0 }
+        "release" => { e.release = seconds }
+        _ => return false
+    }
+    true
+}
+
+/// The LFO that a setting belongs to and what it sets: `lfo01_pitch` is 1 and `pitch`. Those of the first version of the
+/// format have a depth instead, which is the pitch, cutoff or volume.
+priv fn lfo_name(name: str) -> Option<(u64, str)> {
+    let olds: [(str, str); 3] = [("pitchlfo_", "pitch"), ("fillfo_", "cutoff"), ("amplfo_", "volume")]
+    for i in 0..3u64 {
+        if !name.starts_with(olds[i].0) { continue }
+        let part = name[olds[i].0.len()..].clone()
+        return .Some((1000 + i, if part == "depth" { olds[i].1.clone() } else { part }))
+    }
+    if !name.starts_with("lfo") { return .None }
+    let at = name.find("_") catch { NotFound => return .None }
+    if at < 4 { return .None }
+    let id = std.num.parse_u8(name[3..at].clone()) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+    .Some((id.to_u64(), name[at + 1..].clone()))
+}
+
+/// The place of an LFO in the zone. `.None` if there are too many.
+priv fn Level.lfo_place(mut l: Level, id: u64) -> Option<u64> {
+    if l.lfos.find_index({ x => x == id }) is .Some(i) { return .Some(i) }
+    if l.lfos.len() == MAX_LFOS { return .None }
+    l.lfos.push(id)
+    l.zone.lfos.push(Lfo {})
+    .Some(l.lfos.len() - 1)
+}
+
+priv fn Level.lfo(mut l: Level, id: u64, part: str, x: f64) -> bool {
+    if !["freq", "delay", "fade", "wave", "pitch", "cutoff", "volume"].any({ p => p == part }) { return false }
+    let .Some(i) = l.lfo_place(id) else { return false }
+    let o = l.zone.lfos[i]
+    match part {
+        "freq" => { o.rate = limit(x, 0.0, 1000.0) }
+        "delay" => { o.delay = limit(x, 0.0, 100.0) }
+        "fade" => { o.fade = limit(x, 0.0, 100.0) }
+        "pitch" => { o.pitch = limit(x, -9600.0, 9600.0) }
+        "cutoff" => { o.cutoff = limit(x, -9600.0, 9600.0) }
+        "volume" => { o.volume = limit(x, -100.0, 100.0) }
+        _ => { o.shape = match limit(x, -1.0, 100.0).to_i64() { 0 => .Triangle, 1 => .Sine, 3 => .Square, 6 => .Rise, 7 => .Fall, _ => return false } }
+    }
+    l.zone.lfos[i] = o
+    true
+}
+
+/// A setting that a controller moves, such as `volume_oncc7`.
+priv fn Level.moved(mut l: Level, name: str, controller: u64, x: f64) -> bool {
+    let lfo: u8 = 0
+    let amount = limit(x, -9600.0, 9600.0)
+    let target: Target = match name {
+        "tune" | "pitch" => .Pitch
+        "volume" | "gain" => .Volume
+        "amplitude" => { amount /= 100.0; .Amplitude }
+        "pan" => { amount /= 100.0; .Pan }
+        "cutoff" => .Cutoff
+        "ampeg_attack" => .Attack
+        "ampeg_decay" => .Decay
+        "ampeg_release" => .Release
+        _ => {
+            let .Some((id, part)) = lfo_name(name) else { return false }
+            let found: Target = match part { "pitch" => .LfoPitch, "cutoff" => .LfoCutoff, "volume" => .LfoVolume, "freq" => .LfoRate, _ => return false }
+            let .Some(i) = l.lfo_place(id) else { return false }
+            lfo = i.to_u8()
+            found
+        }
+    }
+    let new = Move { controller, target, lfo, amount }
+    if l.moves.find_index({ m => m.controller == controller && m.target == target && m.lfo == lfo }) is .Some(i) { l.moves[i] = new; return true }
+    if l.moves.len() == MAX_ROUTES { return false }
+    l.moves.push(new)
+    true
+}
+
+priv fn Level.condition(mut l: Level, controller: u64, x: f64, low: bool) -> bool { l.fade(controller, .Within, x, low) }
+
+priv fn Level.fade(mut l: Level, controller: u64, kind: GateKind, x: f64, low: bool) -> bool {
+    let i = l.conditions.find_index({ c => c.controller == controller && c.kind == kind }) ?? l.conditions.len()
+    if i == l.conditions.len() {
+        if i == MAX_CONDITIONS { return false }
+        l.conditions.push(Condition { controller, kind })
+    }
+    if low { l.conditions[i].low = x } else { l.conditions[i].high = x }
+    true
+}
+
+/// Turns the settings of the zone that just ended into a zone, or says why there is none.
+priv fn Sfz.finish_zone(mut r: Sfz) fails { Error } {
+    if r.header != .Zone { return }
+    r.header = .Other
+    let l = r.levels[3].clone()
+    if l.silent { return }
+    if !l.unknown.is_empty() { r.left_out.add(l.unknown); return }
+    if l.sample.starts_with("*") { r.left_out.add("sample=*"); return }
+    let .Some(path) = safe_path(r.home, "${r.folder}${l.sample}") else {
+        r.left_out.add(if l.sample.is_empty() { "zone without sample" } else { "sample outside the folder" })
+        return
+    }
+    let z = l.zone
+    let low = std.num.max(0, l.key_low)
+    let high = std.num.min(127, l.key_high)
+    let place = l.round_place - 1
+    if low > high || z.velocity_low > z.velocity_high || place >= z.round_length || z.random_low >= z.random_high {
+        r.left_out.add("zone that never plays")
+        return
+    }
+    if r.pending.len() == MAX_ZONES { fail .Limit }
+    z.key_low = low.to_u8()
+    z.key_high = high.to_u8()
+    z.root = l.root.to_f64()
+    z.tune = l.tune + 100.0 * l.transpose
+    z.round_place = place
+    let db = l.volumes[0] + l.volumes[1] + l.volumes[2] + l.volumes[3]
+    z.gain = from_db(limit(db, -144.0, 48.0)) * l.amplitude / 100.0
+    if l.known_filter && l.cutoff is .Some(cutoff) { z.filter = .Some(Filter { cutoff, ..l.filter }) }
+    // Nobody would let go of a loop.
+    if z.trigger == .Release { z.loop_kind = .OneShot }
+    if l.held_key is .Some(k) {
+        if k < 0 || k > 127 { r.left_out.add("zone that never plays"); return }
+        z.held_key = .Some(k.to_u8())
+    }
+    if l.last_switch is .Some((from, to)) {
+        if from > to || from > 127 || to < 0 { r.left_out.add("zone that never plays"); return }
+        let first = std.num.max(from, 0).to_u8()
+        z.style = .Some((first, std.num.min(to, 127).to_u8()))
+        if r.styles.find_index({ x => x.key == first }) is .Some(i) {
+            if r.styles[i].name.is_empty() { r.styles[i].name = l.switch_label.clone() }
+        } else { r.styles.push(Style { key: first, name: l.switch_label.clone() }) }
+    }
+    r.pending.push(Pending { zone: move z, path: move path, conditions: l.conditions.clone(), moves: l.moves.clone() })
+}

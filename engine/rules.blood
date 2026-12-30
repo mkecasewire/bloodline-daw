@@ -1,0 +1,222 @@
+/// What follows by itself in the clip launcher, and the tempo of a row: the table behind the cells of a plan, and what the
+/// engine does when the tempo changes. `launch/follow.blood` decides when.
+namespace engine
+
+priv const ROW_WORDS: u64 = 7
+priv const THEN_WORDS: u64 = 6
+priv const VARIANT_WORDS: u64 = 6
+priv const MAX_VARIANTS: u64 = 6 * MAX_CELLS
+// Three counts and the rows of all kinds.
+priv const MAX_RULE_WORDS: u64 = 3 + 64 * ROW_WORDS + MAX_CELLS * THEN_WORDS + MAX_VARIANTS * VARIANT_WORDS
+/// Most switches kept until somebody reads them. Then the oldest are lost.
+priv const MAX_SWITCHES: u64 = 512
+
+/// The audio of a cell at another tempo than the song's.
+@derive(Copy)
+priv struct Variant { cell: u64, bpm: f64, sample: u32, offset: u64, speed: f64, joined: bool }
+
+/// A switch that nobody asked for by hand.
+@derive(Copy)
+priv struct Switched { track: u32, source: f64, frame: u64, beat: f64 }
+
+priv struct Rules {
+    rows: Vec<u32> = []
+    of_rows: Vec<launch.Rule> = []
+    thens: Vec<Option<launch.Then>> = []
+    variants: Vec<Variant> = []
+}
+
+// After, rounds, first, second and chance. 0 beats mean that nothing follows; the outer `.None` a bad value.
+priv fn read_then(w: [f64]) -> Option<Option<launch.Then>> {
+    if w[0] == 0.0 { return .Some(.None) }
+    let rounds = flag(w[1]) ?? return .None
+    let first = step_of(w[2]) ?? return .None
+    let second = step_of(w[3]) ?? return .None
+    .Some(.Some(launch.Then { after: w[0], rounds, first, second, chance: w[4] }))
+}
+
+priv fn step_of(x: f64) -> Option<launch.Step> {
+    .Some(match whole(x, 6) ?? return .None {
+        0 => .Stay
+        1 => .Stop
+        2 => .Next
+        3 => .Previous
+        4 => .First
+        5 => .Last
+        _ => .Other
+    })
+}
+
+/// How many words the table has, by its counts. Changes of the tempo may follow it. `.None` if it cannot be one.
+priv fn rule_words(words: [f64]) -> Option<u64> {
+    if words.is_empty() { return .Some(0) }
+    if words.len() < 3 { return .None }
+    let rows = whole(words[0], 64) ?? return .None
+    let thens = whole(words[1], MAX_CELLS) ?? return .None
+    let variants = whole(words[2], MAX_VARIANTS) ?? return .None
+    let need = 3 + rows * ROW_WORDS + thens * THEN_WORDS + variants * VARIANT_WORDS
+    if words.len() < need { .None } else { .Some(need) }
+}
+
+/// Reads the table for a plan with `cells` cells. `.None` if anything is wrong.
+priv fn read_rules(words: [f64], cells: u64, rate: f64) -> Option<Rules> {
+    let r = Rules { thens: Vec.filled(cells, Option<launch.Then>.None) }
+    if words.is_empty() { return .Some(r) }
+    let _ = rule_words(words) ?? return .None
+    let thens = words[1].to_u64()
+    if thens > cells { return .None }
+    let (rows, variants) = (words[0].to_u64(), words[2].to_u64())
+    let at: u64 = 3
+    for _ in 0..rows {
+        let w = words[at..at + ROW_WORDS]
+        r.rows.push((whole(w[0], std.u32.MAX.to_u64()) ?? return .None).to_u32())
+        r.of_rows.push(launch.Rule { tempo: w[1], then: read_then(w[2..]) ?? return .None })
+        at += ROW_WORDS
+    }
+    for _ in 0..thens {
+        let w = words[at..at + THEN_WORDS]
+        let i = whole(w[0], MAX_CELLS) ?? return .None
+        if i >= cells { return .None }
+        r.thens[i] = read_then(w[1..]) ?? return .None
+        at += THEN_WORDS
+    }
+    let last: u64 = 0
+    for _ in 0..variants {
+        let w = words[at..at + VARIANT_WORDS]
+        let cell = whole(w[0], MAX_CELLS) ?? return .None
+        if cell < last || cell >= cells || !in_range(w[1], 20.0, 400.0) || !in_range(w[3], 0.0, MAX_SECONDS) || !in_range(w[4], 1.0 / MAX_SPEED, MAX_SPEED) { return .None }
+        let sample = whole(w[2], std.u32.MAX.to_u64()) ?? return .None
+        r.variants.push(Variant { cell, bpm: w[1], sample: sample.to_u32(), offset: to_frame(w[3], rate), speed: w[4], joined: flag(w[5]) ?? return .None })
+        last = cell
+        at += VARIANT_WORDS
+    }
+    .Some(r)
+}
+
+/// Gives a clip the audio made for this tempo, or the closest there is at the speed that keeps it in time.
+priv fn tune(g: Grid, cell: u64, mut c: Clip, samples: [Sample]) {
+    let bpm = g.launcher.bpm()
+    if g.beats[cell] == 0.0 || bpm == g.bpm { return }
+    let made = g.bpm
+    let speed = c.speed.to_f64()
+    let far = std.f64.max(made / bpm, bpm / made)
+    for v in g.variants[g.first_variant[cell]..g.first_variant[cell + 1]] {
+        let x = std.f64.max(v.bpm / bpm, bpm / v.bpm)
+        if x >= far || !samples.any({ s => s.id == v.sample && s.channels.view_of().all({ c => c.len() > s.frames }) }) { continue }
+        far = x
+        made = v.bpm
+        speed = v.speed
+        c.sample = v.sample
+        c.offset = v.offset
+        c.joined_in = v.joined
+        c.joined_out = v.joined
+    }
+    c.speed = (speed * bpm / made).to_f32()
+    c.fade_in = (c.fade_in.to_f64() * g.bpm / bpm).to_u64()
+    c.fade_out = (c.fade_out.to_f64() * g.bpm / bpm).to_u64()
+}
+
+/// Puts the notes of a cell on the frames of the tempo now, for a deck that is about to play frame `at` of them. Returns the
+/// frame that is now `place` in them, or close to it so that no note is missed or played again. Allocates nothing.
+priv fn fit_notes(mut g: Grid, cell: u64, rate: f64, at: u64, place: f64) -> u64 {
+    let bpm = g.launcher.bpm()
+    let next = (std.f64.max(0.0, place) + 0.5).to_u64()
+    if g.noted_at[cell] == bpm { return next }
+    let (low, high) = (0u64, std.u64.MAX)
+    g.noted_at[cell] = bpm
+    let beat = 60.0 * rate / bpm
+    let reach = 0u64
+    for i in g.note_rows[cell]..g.note_rows[cell + 1] {
+        let start = to_frame(g.note_beats[i].0, beat)
+        let end = std.num.max(start + 1, to_frame(g.note_beats[i].1, beat))
+        reach = std.num.max(reach, end)
+        if g.notes[i].start < at { low = std.num.max(low, start + 1) } else { high = std.num.min(high, start) }
+        g.notes[i].start = start
+        g.notes[i].end = end
+        g.notes[i].reach = reach
+    }
+    std.num.max(low, std.num.min(high, next))
+}
+
+/// A frame in a cell as it would be at the song's own tempo, which the wheels of its notes are written for.
+priv fn at_home(g: Grid, at: u64) -> u64 { if g.launcher.bpm() == g.bpm { at } else { (at.to_f64() * g.launcher.bpm() / g.bpm).to_u64() } }
+
+/// Has the metronome, the effects and the motions go by the tempo of a row, or by those of the song.
+fn Engine.fit_pace(mut e: Engine) {
+    let bpm = e.grid.launcher.tempo()
+    if (bpm != 0.0) != e.current.plan.paced {
+        std.mem.swap(mut e.current.plan.paces, mut e.current.plan.spare)
+        e.current.plan.paced = bpm != 0.0
+    }
+    if bpm != 0.0 { e.current.plan.paces[0] = Pace { beat: e.grid.launcher.beat_at(e.grid.launcher.frame()), second: e.pos.to_f64() / e.rate, bpm } }
+}
+
+/// Follows a change of the launcher's tempo on this frame. The switch of track `except` is still to be made.
+fn Engine.follow_tempo(mut e: Engine, except: u32) {
+    let row = e.grid.launcher.tempo()
+    let bpm = e.grid.launcher.bpm()
+    if row == e.grid.tempo && bpm == e.grid.pace { return }
+    let by = bpm / e.grid.pace
+    e.grid.pace = bpm
+    let changed = row != e.grid.tempo
+    e.grid.tempo = row
+    if changed && row == 0.0 {
+        // Nothing of the song was heard, so it can go on where the beat is.
+        e.pos = e.grid.launcher.song_frame()
+        e.origin = e.pos
+        e.last_wrap = e.pos
+        e.wrapped_at = 0
+        e.landed = true
+        e.automation_left = 0
+    }
+    if changed { e.fit_pace() }
+    let declick = to_frame(DECLICK_S, e.rate)
+    let swap = e.swap_frames()
+    for i in 0..e.current.strips.len() {
+        let k = e.current.strips[i].deck
+        if k == NO_UNIT { continue }
+        let id = e.current.strips[i].id.to_u32()
+        if id == except { continue }
+        let .Some(.Cell(cell)) = e.grid.launcher.source(id) else { continue }
+        let place = e.grid.launcher.cell_index(cell) ?? continue
+        if e.grid.beats[place] == 0.0 { continue }
+        let begin = e.grid.launcher.began(id) ?? continue
+        if e.grid.decks[k].now is .Notes(list) {
+            let at = e.grid.decks[k].at
+            e.grid.decks[k].at = fit_notes(mut e.grid, list, e.rate, at, e.grid.launcher.frame().to_f64() - begin)
+            // Held keys take the new ends of their notes.
+            e.moved = true
+        } else if e.grid.decks[k].now is .Cell(c, _) {
+            let next = if e.grid.launcher.renews(id) {
+                let moved = retimed(c, begin, e.grid.launcher.end(id) ?? c.end, by)
+                Turn.Cell(moved, voice_of(moved, e.samples, declick))
+            } else { cell_turn(mut e.grid, id, cell, begin, e.samples, declick, e.rate) }
+            turn(mut e.grid.decks[k], move next, swap, true)
+        }
+    }
+}
+
+/// Keeps a switch that came by itself for whoever writes down the performance.
+fn Engine.note_switch(mut e: Engine, event: launch.Event) {
+    if e.switches.is_empty() { return }
+    let at = e.switched % MAX_SWITCHES
+    e.switches[at] = Switched { track: event.track, source: source_value(event.after), frame: event.frame, beat: e.launch_beat(event.frame) }
+    e.switched += 1
+}
+
+/// Writes the tempo a row has brought, or 0, and then for each switch since the last call that came by itself: the track, what
+/// it plays, how many frames ago, and the beat. Returns the values needed; without room for them they stay.
+pub fn Engine.read_switches(mut e: Engine, mut out: [f64]) -> u64 {
+    let count = std.num.min(e.switched, MAX_SWITCHES)
+    let need = 1 + 4 * count
+    if out.len() < need { return need }
+    out[0] = e.grid.launcher.tempo()
+    for i in 0..count {
+        let x = e.switches[(e.switched - count + i) % MAX_SWITCHES]
+        let ago = e.grid.launcher.frame().to_f64() - x.frame.to_f64()
+        let row = [x.track.to_f64(), x.source, ago, x.beat]
+        for k in 0..4u64 { out[1 + 4 * i + k] = row[k] }
+    }
+    e.switched = 0
+    need
+}

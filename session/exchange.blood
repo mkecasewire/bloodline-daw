@@ -1,0 +1,268 @@
+/// Tracks sent to another person as a file, and the safe way back in. The file is a small saved project; the host puts
+/// it together with its audio.
+namespace session
+
+/// An audio clip that follows the tempo and could not do so in this song.
+@derive(Eq, Show)
+pub struct Unfit {
+    pub name: str
+    pub track: str
+    /// How fast it would have to play. That is possible from `MIN_SPEED` to `MAX_SPEED`, unless the tempo changes on the way.
+    pub speed: f64
+}
+
+/// What `add_tracks` would add.
+@derive(Eq, Show)
+pub struct TrackPreview {
+    /// The names of all tracks, groups and returns, from the top.
+    pub tracks: Vec<str>
+    pub clips: u64
+    /// The beat the last clip would end on, at the tempo of this song.
+    pub length: f64
+    /// The same at the tempo of the file.
+    pub own_length: f64
+    /// The names of the recordings whose audio is not in the file. Their clips would be silent.
+    pub missing: Vec<str>
+    /// The tempo that the song of the tracks begins with, if its tempo is not that of this song. Clips keep their beats and recordings their
+    /// speed, so a recording may then end early or run into the next clip.
+    pub other_bpm: Option<f64>
+    /// The beats in its first bar, if its time signatures are not those of this song.
+    pub other_beats_per_bar: Option<u32>
+    /// What there would be too many of. `add_tracks` refuses the file unless this is empty.
+    pub too_many: Vec<str>
+    /// The same with numbers, such as "260 tracks, where 256 fit".
+    pub over: Vec<str>
+    /// The clips that cannot follow the tempo of this song. `add_tracks` refuses the file unless this is empty; see `free_clips`.
+    pub cannot_follow: Vec<Unfit>
+}
+
+/// A small project, as JSON, with these tracks and their clips, notes, instruments, effects and automation, and the tempo. A group
+/// brings its members, and a track the groups around it without their other members. Sends to a return that is not
+/// among `ids` are left out, and so are the effects and automation of the main track. `.None` if no track is known.
+pub fn Session.export_tracks(s: Session, ids: [u32]) -> Option<str> {
+    let sent: Vec<u32> = []
+    for id in ids { sent.append_move(family(s.p, id)) }
+    // Groups stand above their members, so one pass up finds the groups around groups too.
+    for k in 0..s.p.tracks.len() {
+        let t: view Track = s.p.tracks[s.p.tracks.len() - 1 - k]
+        if t.group != 0 && has(sent, t.id) { sent.push(t.group) }
+    }
+    let tracks = [t.clone() for t in s.p.tracks if has(sent, t.id)]
+    if tracks.is_empty() { return .None }
+    for t in mut tracks { t.sends.retain { x => has(sent, x.to) } }
+    let small = Session.new()
+    small.p = with_texts(s, Project {
+        name: s.p.name.clone(), bpm: s.p.bpm.clone(), beats_per_bar: s.p.beats_per_bar.clone(), tracks
+        clips: [c.clone() for c in s.p.clips if has(sent, c.track)], next_id: s.p.next_id, ..empty_project()
+    })
+    prune_lanes(mut small.p)
+    prune_keys(mut small.p)
+    small.samples = [x.clone() for x in s.samples if uses(small.p, x.id)]
+    small.lists = [x.clone() for x in s.lists if uses(small.p, x.id)]
+    .Some(small.save())
+}
+
+/// Says what `add_tracks` would add, and changes nothing. `audio` names the recordings of the file whose audio came with it.
+pub fn Session.preview_tracks(s: Session, file: [u8], audio: [u32]) -> TrackPreview fails { LoadError } {
+    let other = read_tracks(file)?
+    let length: f64 = 0.0
+    let own_length: f64 = 0.0
+    for c in other.p.clips {
+        length = std.f64.max(length, c.end(s.p.bpm))
+        own_length = std.f64.max(own_length, c.end(other.p.bpm))
+    }
+    // Equal waveforms are taken for equal recordings here. Before adding, the host compares the audio itself.
+    let new = [x.id for x in other.samples if !has(audio, x.id) || !s.samples.view_of().any({ y => same_look(x, y) })]
+    let over = too_many(s, other, new)
+    TrackPreview {
+        tracks: [t.name.clone() for t in other.p.tracks]
+        clips: other.p.clips.len()
+        length
+        own_length
+        missing: [x.name.clone() for x in other.samples if !has(audio, x.id)]
+        other_bpm: if other.p.bpm == s.p.bpm { .None } else { .Some(other.p.bpm.start()) }
+        other_beats_per_bar: if other.p.beats_per_bar == s.p.beats_per_bar { .None } else { .Some(other.p.beats_per_bar.at(0.0)) }
+        too_many: names(over)
+        over: [if x.most == 0 { "${x.what} that are too long together" } else { "${x.count} ${x.what}, where ${x.most} fit" } for x in over]
+        cannot_follow: unfit(other, s.p.bpm)
+    }
+}
+
+// The audio clips of a file that cannot follow this tempo.
+priv fn unfit(other: Session, bpm: Tempo) -> Vec<Unfit> {
+    let out: Vec<Unfit> = []
+    for c in other.p.clips {
+        if c.tempo == 0.0 || is_notes(other, c) || follows(c, bpm) { continue }
+        let track = if other.track(c.track) is .Some(t) { t.name.clone() } else { "" }
+        let source = if other.sample(c.sample) is .Some(x) { x.name.clone() } else { "" }
+        out.push(Unfit { name: if c.name.is_empty() { source } else { c.name.clone() }, track, speed: c.speed(bpm) })
+    }
+    out
+}
+
+/// For a file of tracks: the clips that could not follow this tempo keep their own speed.
+pub fn Session.free_clips(mut s: Session, bpm: Tempo) {
+    for i in 0..s.p.clips.len() {
+        let c = s.p.clips[i].clone()
+        if c.tempo != 0.0 && !is_notes(s, c) && !follows(c, bpm) { s.p.clips[i].tempo = 0.0 }
+    }
+}
+
+/// `add_tracks` for a song without clips, which also takes over the tempo and the time signatures of the file, in the same step.
+pub fn Session.add_tracks_in_time(mut s: Session, file: [u8], samples: [(u32, u32)]) -> Vec<u32> fails { LoadError } {
+    check(s.has_no_clips(), "this song has clips already")?
+    bring(mut s, file, samples, true)?
+}
+
+/// Whether nothing in the song lies at a beat or follows its tempo yet.
+pub fn Session.has_no_clips(s: Session) -> bool { s.p.clips.is_empty() && s.p.cells.is_empty() }
+
+/// Adds the tracks of a file below the others as one undo step, after committing an open gesture, and returns their ids.
+/// Everything gets new ids and no track that is there changes; a solo is taken off, because it would silence them.
+/// `samples` pairs a recording of the file with the complete sample of this song that holds the same audio. One without
+/// a pair is added without its audio, so its clips are silent. On failure nothing changes.
+pub fn Session.add_tracks(mut s: Session, file: [u8], samples: [(u32, u32)]) -> Vec<u32> fails { LoadError } {
+    bring(mut s, file, samples, false)?
+}
+
+priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool) -> Vec<u32> fails { LoadError } {
+    let other = read_tracks(file)?
+    // Ids in the file and what they become here. Samples and lists of notes share one sequence, tracks have another.
+    let sources: Vec<(u32, u32)> = []
+    let new: Vec<u32> = []
+    for x in other.samples {
+        let .Some(k) = samples.find_index({ pair => pair.0 == x.id }) else {
+            new.push(x.id)
+            continue
+        }
+        let same = if s.sample(samples[k].1) is .Some(y) { y.complete() && same_format(x, y) } else { false }
+        check(same, "the audio does not match the tracks")?
+        sources.push(samples[k])
+    }
+    other.p = with_texts(other, other.p)
+    let over = names(too_many(s, other, new))
+    check(over.is_empty(), "the song would have too many ${std.text.join(over, ", ")}")?
+    if !in_time {
+        let odd = unfit(other, s.p.bpm)
+        if !odd.is_empty() { check(false, "“${odd[0].name}” cannot follow the tempo of this song")? }
+    }
+    s.commit()
+    let before = s.p.clone()
+    if in_time {
+        s.p.bpm = other.p.bpm.clone()
+        s.p.beats_per_bar = other.p.beats_per_bar.clone()
+    }
+    for x in other.samples {
+        if !has(new, x.id) { continue }
+        sources.push((x.id, s.next_sample))
+        s.samples.push(Sample { id: s.next_sample, ..x.clone() })
+        s.next_sample += 1
+    }
+    for x in other.lists {
+        if uses(other.p, x.id) { sources.push((x.id, add_list(mut s, x.notes.clone(), x.wheels.clone()))) }
+    }
+    let rows = [(t.id, new_id(mut s.p)) for t in other.p.tracks]
+    for t in other.p.tracks {
+        let made = t.clone()
+        made.id = renamed(rows, t.id)
+        made.group = renamed(rows, t.group)
+        made.solo = false
+        for x in mut made.sends { x.to = renamed(rows, x.to) }
+        renew_parts(mut s.p, mut made)
+        if made.instrument is .Some(d) {
+            made.instrument = .Some(Device { samples: [renamed(sources, id) for id in d.samples], ..d.clone() })
+        }
+        if made.frozen is .Some(f) { made.frozen = .Some(Frozen { sample: renamed(sources, f.sample), ..f.clone() }) }
+        for d in mut made.effects {
+            d.samples = [renamed(sources, id) for id in d.samples]
+            d.key = renamed(rows, d.key)
+        }
+        rename_followed(mut made, rows)
+        s.p.tracks.push(move made)
+    }
+    for c in other.p.clips {
+        let id = new_id(mut s.p)
+        s.p.clips.push(Clip { id, track: renamed(rows, c.track), sample: renamed(sources, c.sample), ..c.clone() })
+    }
+    // The renders are right, even if a followed track did not come along or its audio has another id.
+    for row in rows {
+        let .Some(i) = track_index(s.p, row.1) else { continue }
+        if s.p.tracks[i].frozen.clone() is .Some(f) && !f.outdated { s.p.tracks[i].frozen = .Some(Frozen { key: key_mark(s.p, row.1), ..f }) }
+    }
+    check(finish(mut s, move before), "the tracks do not fit in the song")?
+    [row.1 for row in rows]
+}
+
+// Loads the file on its own, which checks it like any saved project.
+priv fn read_tracks(file: [u8]) -> Session fails { LoadError } {
+    let other = Session.new()
+    other.load(file)?
+    check(!other.p.tracks.is_empty(), "there are no tracks in the file")?
+    for x in other.samples { check(uses(other.p, x.id), "the file holds audio that its tracks do not use")? }
+    other
+}
+
+// 0, for no group, an empty slot and the track itself, stays 0.
+priv fn renamed(ids: [(u32, u32)], id: u32) -> u32 {
+    if ids.find_index({ pair => pair.0 == id }) is .Some(k) { ids[k].1 } else { 0 }
+}
+
+priv fn same_format(a: Sample, b: Sample) -> bool { a.channels == b.channels && a.frames == b.frames && a.rate == b.rate }
+
+priv fn same_look(a: Sample, b: Sample) -> bool { b.complete() && same_format(a, b) && a.levels[0] == b.levels[0] }
+
+// Too many things of a kind. A `most` of 0 stands for a limit that is no plain number.
+priv struct Excess { what: str, count: u64, most: u64 }
+
+priv fn names(over: Vec<Excess>) -> Vec<str> { [x.what.clone() for x in over] }
+
+priv fn over_limit(mut over: Vec<Excess>, what: str, count: u64, most: u64) {
+    if count > most { over.push(Excess { what: what.clone(), count, most }) }
+}
+
+// What a song would have too many of with the tracks of `other`, of whose samples `new` would be added.
+priv fn too_many(s: Session, other: Session, new: [u32]) -> Vec<Excess> {
+    let peaks: u64 = 0
+    for x in s.samples { peaks += peak_text(x.frames) }
+    for x in other.samples { if has(new, x.id) { peaks += peak_text(x.frames) } }
+    let (stored, placed) = count_notes(s)
+    let (more_stored, more_placed) = count_notes(other)
+    let over: Vec<Excess> = []
+    over_limit(mut over, "tracks", s.p.tracks.len() + other.p.tracks.len(), MAX_TRACKS)
+    over_limit(mut over, "clips", s.p.clips.len() + other.p.clips.len(), MAX_CLIPS)
+    over_limit(mut over, "sends", send_count(s.p) + send_count(other.p), MAX_SENDS)
+    // The main track's effects and automation stay behind.
+    over_limit(mut over, "effects and instruments", device_count(s.p) + device_count(other.p) - other.p.main_effects.len(), MAX_DEVICES)
+    let points = point_count(s.p) + point_count(other.p)
+    for l in other.p.main_lanes { points -= l.points.len() }
+    let lanes = lane_count(s.p) + lane_count(other.p) - other.p.main_lanes.len()
+    if points > MAX_POINTS { over_limit(mut over, "points of automation", points, MAX_POINTS) }
+    else { over_limit(mut over, "lanes of automation", lanes, MAX_LANES) }
+    over_limit(mut over, "notes", std.num.max(stored + more_stored, placed + more_placed), MAX_NOTES)
+    over_limit(mut over, "settings that move", motion_count(s.p) + motion_count(other.p), MAX_MOTIONS)
+    if plugin_text(s.texts, s.p) + plugin_text(other.texts, other.p) > MAX_PLUGIN_TEXT {
+        over.push(Excess { what: "plugin settings", count: 0, most: 0 })
+    }
+    if s.samples.len() + new.len() > MAX_SAMPLES { over_limit(mut over, "recordings", s.samples.len() + new.len(), MAX_SAMPLES) }
+    else if peaks > MAX_PEAK_TEXT { over.push(Excess { what: "recordings", count: 0, most: 0 }) }
+    over
+}
+
+// The notes in the lists a project uses, and those its clips show. `notes_fit` holds both to `MAX_NOTES`.
+priv fn count_notes(s: Session) -> (u64, u64) {
+    let stored: u64 = 0
+    let placed: u64 = 0
+    for x in s.lists { if uses(s.p, x.id) { stored += x.notes.len() } }
+    for c in s.p.clips {
+        let .Some(k) = list_index(s.lists, c.sample) else { continue }
+        let (from, to) = window(s.lists[k].notes, c)
+        placed += to - from
+    }
+    for c in s.p.cells {
+        let .Some(x) = c.clip else { continue }
+        let .Some(k) = list_index(s.lists, x.sample) else { continue }
+        let (from, to) = part(s.lists[k].notes, x.offset, x.dur)
+        placed += to - from
+    }
+    (stored, placed)
+}

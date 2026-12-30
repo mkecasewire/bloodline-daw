@@ -1,0 +1,114 @@
+// Renders and encodes audio exports off the main thread so the interface stays responsive and can cancel cleanly.
+import { exportStems } from './stems.js'
+import { rest } from './wasm.js'
+import { exportFiles } from './wav.js'
+
+let active = null
+// What waits for a recording, in the order of the questions. Stems ask when their turn comes, because all of them may not fit in memory.
+const asked = []
+// How many stems to make at once. The page says so again when the song starts or stops.
+let room = 1
+// Whether to leave time to the song that plays, and the workers that must know it too.
+let playing = false
+const helpers = []
+
+function startHelper() {
+  const worker = new Worker(new URL('./stem-worker.js', import.meta.url), { type: 'module' })
+  worker.postMessage({ type: 'playing', playing })
+  helpers.push(worker)
+  return worker
+}
+
+function ask(id) {
+  return new Promise((resolve) => {
+    asked.push({ id, resolve })
+    globalThis.postMessage({ type: 'need', id })
+  })
+}
+
+/** Exports every track on its own. `saved` is the project as `app_save` gives it, in UTF-8. */
+function stems({ wasm, plan, saved, projectRate, settings, budget }, onProgress, signal) {
+  return exportStems(
+    {
+      module: new WebAssembly.Module(wasm),
+      rate: settings.rate >= 8000 && settings.rate <= 192000 ? Math.round(settings.rate) : projectRate,
+      plan,
+      saved: JSON.parse(new TextDecoder().decode(saved)),
+      sample: ask,
+      room: () => room,
+      budget,
+      start: startHelper,
+      bits: settings.bits,
+      range: settings.range === 'song' ? 'song' : [settings.start_s, settings.end_s],
+      effects: settings.effects,
+      groups: settings.groups,
+    },
+    onProgress,
+    signal,
+  )
+}
+
+globalThis.onmessage = async ({ data }) => {
+  if (data?.type === 'cancel') {
+    active?.abort()
+    return
+  }
+  if (data?.type === 'playing') {
+    playing = data.playing
+    rest(playing)
+    for (const worker of helpers) worker.postMessage(data)
+    return
+  }
+  if (data?.type === 'sample') {
+    const at = asked.findIndex(({ id }) => id === data.id)
+    if (at >= 0) asked.splice(at, 1)[0].resolve(data.sample)
+    return
+  }
+  if (data?.type === 'room') {
+    room = data.room
+    return
+  }
+  const controller = new AbortController()
+  active = controller
+  room = data.room ?? 1
+  let lastReport = 0
+  function report(value, stage) {
+    const now = performance.now()
+    if (value < 1 && now - lastReport < 40) return
+    lastReport = now
+    globalThis.postMessage({ type: 'progress', value, stage })
+  }
+  try {
+    if (data.settings.stems) {
+      const result = await stems(data, (value) => report(value, 'Exporting the tracks…'), controller.signal)
+      globalThis.postMessage({ type: 'stems', ...result })
+      return
+    }
+    const { wasm, plan, samples, projectRate, settings, picture } = data
+    const sampleMap = new Map(samples.map((s) => [s.id, { rate: s.rate, channels: s.channels }]))
+    const module = new WebAssembly.Module(wasm)
+    const { files, ...result } = await exportFiles({
+      module,
+      plan,
+      samples: sampleMap,
+      projectRate,
+      settings,
+      picture,
+      deferCompressed: true,
+      signal: controller.signal,
+      onProgress: report,
+    })
+    // Pieces of one mix share its memory, which can be handed over only once.
+    const transfer = new Set(files.flatMap(({ mix }) => mix?.blocks.flat().map(({ buffer }) => buffer) ?? []))
+    const made = files.map(({ parts, mime, ...file }) => (parts ? { ...file, blob: new Blob(parts, { type: mime }) } : file))
+    globalThis.postMessage({ type: 'done', files: made, ...result }, [...transfer])
+  } catch (error) {
+    if (error?.name === 'AbortError' || controller.signal.aborted) {
+      globalThis.postMessage({ type: 'cancelled' })
+    } else {
+      globalThis.postMessage({ type: 'error', message: error?.message || 'Export failed' })
+    }
+  } finally {
+    if (active === controller) active = null
+  }
+}

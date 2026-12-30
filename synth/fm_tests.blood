@@ -1,0 +1,68 @@
+namespace synth
+
+test "FM presets are complete, audible and finite" {
+    assert fm_preset_count() == 11
+    assert fm_preset(11) is .None
+    // `voicing_tests` measures the later ones, some of which rise slowly.
+    for k in 0..6u32 {
+        let patch = fm_preset(k) ?? catalog.Preset { name: "", values: [] }
+        assert patch.values.len() == 60
+        let i = make(FM, 44100.0)
+        for j in 0..59u32 { assert i.set(j, patch.values[j.to_u64()]) }
+        assert i.note_on(60, 0.8)
+        let left = Vec.filled(4096, 0.0f32)
+        let right = left.clone()
+        assert i.render(mut left, mut right, [], [])
+        assert peak(left) > 0.02 && peak(left) < 1.0
+        assert peak(right) > 0.02 && peak(right) < 1.0
+    }
+}
+
+test "FM each operator sounds at its ratio times the fundamental" {
+    for rate in [44100.0f64, 48000.0, 96000.0] {
+        for k in 0..4u32 {
+            let i = make(FM, rate)
+            assert i.set(FM_ROUTE, 3.0)
+            for op in 0..4u32 { assert i.set(FM_OP + op * 6 + 1, if op == k { 1.0 } else { 0.0 }) }
+            let ratio = 1.0 + k.to_f64() * 0.5
+            assert i.set(FM_OP + k * 6, ratio)
+            assert i.set(FM_OP + k * 6 + 4, 1.0)
+            assert i.note_on(69, 1.0)
+            let xs = play(mut i, [], 8192)
+            let target = 440.0 * ratio
+            assert level_at(xs, target, rate) > 0.25
+            assert level_at(xs, target + 50.0, rate) < 0.01
+        }
+    }
+}
+
+test "FM high notes keep folded sidebands below minus 50 dBc" {
+    let i = make(FM, 48000.0)
+    // A7 and a 2:1 modulator. The seventh harmonic (24640 Hz) would fold to 23360 Hz.
+    set_all(mut i, [
+        (FM_ROUTE, 1.0), (FM_KEY_SCALE, 0.0), (FM_OP + 4, 1.0), (FM_OP + 7, 0.15),
+        (FM_OP + 10, 1.0), (FM_OP + 13, 0.0), (FM_OP + 19, 0.0),
+    ])
+    assert i.note_on(105, 1.0)
+    let xs = play(mut i, [], 26000)
+    let steady = xs[2000..26000]
+    let carrier = level_at(steady, 3520.0, 48000.0)
+    assert carrier > 0.08
+    assert level_at(steady, 10560.0, 48000.0) > 0.01
+    let folded = level_at(steady, 23360.0, 48000.0)
+    assert folded < carrier * 0.00316228
+}
+
+test "FM changing each control on a low sine leaves no click" {
+    for index in 0..param_count(FM) {
+        let i = pure(FM)
+        let p = known(FM, index)
+        assert i.note_on(12, 0.8)
+        let xs = play(mut i, [], 1200)
+        for value in [p.max, p.min, p.default] {
+            assert i.set(index, value)
+            for x in play_stereo(mut i, [], 768).0 { xs.push(x) }
+        }
+        assert largest_step(xs) < 0.05
+    }
+}

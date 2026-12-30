@@ -1,0 +1,52 @@
+/// A performance on the clip launcher, written into the song as ordinary clips.
+namespace session
+
+/// What a track played instead of the song between two beats: a cell from its beginning, or nothing.
+@derive(Eq)
+pub struct Played {
+    pub track: u32
+    pub from: f64
+    pub to: f64
+    /// Repeats until `to`, or plays once. `.None` is silence.
+    pub clip: Option<CellClip>
+}
+
+/// Puts a performance into the song as one undo step. It replaces what was on its tracks between its beats, and nothing
+/// else. A loop becomes one clip for each time it was heard, the last one cut. Returns the new clips. `.None` changes
+/// nothing: for spans that are not on the timeline, an unknown track or sample, and more clips than a project holds.
+pub fn Session.capture(mut s: Session, spans: [Played]) -> Option<Vec<u32>> {
+    let project = s.p.clone()
+    let bpm = project.bpm
+    let made: Vec<Clip> = []
+    for span in spans {
+        if kind_of(project, span.track) != .Some(TRACK) || !is_range(span.from, span.to) { return .None }
+        clear(mut project, span.track, span.from, span.to)
+        let .Some(x) = span.clip else { continue }
+        let known = s.has_notes(x) || sample_index(s.samples, x.sample).is_some()
+        if !known || !(x.seconds(bpm) >= MIN_CELL_S) { return .None }
+        let n: u64 = 0
+        while true {
+            // Measured from the launch, as the engine does, so that long loops do not drift.
+            let start = if x.tempo == 0.0 { bpm.after(span.from, x.dur * n.to_f64()) } else { span.from + x.beats(bpm) * n.to_f64() }
+            if start >= span.to - TOUCH || (x.once && n > 0) { break }
+            let c = clip_of(x, span.track, start)
+            if c.end(bpm) > span.to + TOUCH { keep_head(mut c, span.to, bpm) }
+            n += 1
+            if c.dur < MIN_CLIP_S { continue }
+            if made.len() == MAX_CLIPS { return .None }
+            c.id = new_id(mut project)
+            made.push(move c)
+        }
+    }
+    let ids = [c.id for c in made]
+    project.clips.append_move(move made)
+    let before = std.mem.replace(mut s.p, move project)
+    if finish(mut s, move before) { .Some(ids) } else { .None }
+}
+
+// Empties a stretch of a track, as a clip placed there would.
+priv fn clear(mut p: Project, track: u32, from: f64, to: f64) {
+    let dur = beats_to_seconds(to - from, p.bpm)
+    place(mut p, [Clip { id: 0, track, sample: 0, name: "", start: from, offset: 0.0, dur, gain: 0.0, fade_in: 0.0, fade_out: 0.0 }])
+    p.clips.retain { c => c.id != 0 }
+}

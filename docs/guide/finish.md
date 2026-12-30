@@ -1,0 +1,50 @@
+# Finish a mix for release
+
+[First song and guide index](README.md) · [Mixing](mixing.md) · [Export](export.md)
+
+Finish a mix to even out its tone and adjust its loudness. You get a separate
+24-bit stereo WAV. The tracks in your project stay as they were.
+
+## Choose a goal
+
+Stop recording first. Click the project name at the top left and choose
+**Finish and share › Finish for release…**. This works on the whole mix. Check for missing audio
+before you start. Missing recordings will be silent in the file.
+
+| Goal | At 100% Amount |
+| --- | --- |
+| **Streaming** | Aim for −14 LUFS with peaks up to −1 dBTP. |
+| **Loud** | Aim for −10 LUFS with peaks up to −1 dBTP. |
+| **Quiet** | Aim for −20 LUFS with peaks up to −2 dBTP. |
+| **Keep level** | Keep the original loudness where possible and limit peaks to −1 dBTP. |
+
+LUFS tells you how loud the song sounds overall. A less negative number means
+a louder mix. True peak, in dBTP, estimates the highest level between samples too.
+
+Pick **25%**, **50%**, **75%** or **100%** under **Amount**. A smaller amount
+changes the tone less and goes part of the way towards the loudness goal.
+
+## Compare and save
+
+1. Click **Start**. Bloodline mixes the song, then works on the sound.
+   **Stop** cancels the job. **Close** lets it carry on. Open the same menu
+   command again to see the result.
+2. Compare the loudness and true peak under **Before** and **After**.
+   Click **Hear before** and **Hear after** to switch at the same point in the
+   song. They start at the playback position and loop. Bloodline turns down
+   the louder version for this comparison only.
+3. Click **Stop listening**, then **Save WAV**. Look for your project name
+   followed by **(finished).wav** in the download.
+
+If you change the song, the result still belongs to the earlier mix.
+**Change settings** discards that result so you can start again.
+Save any version you want to keep before changing settings or leaving the page.
+
+## If the mix misses the goal
+
+A few loud hits can keep the whole mix below the goal. Turn those hits down
+or try a [compressor](mixing.md) on their track. A very short or quiet song
+may only get its peaks limited.
+
+Long songs need more memory. If Bloodline says the song won’t fit, the job
+hasn’t started. You can still use [Export…](export.md).

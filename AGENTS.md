@@ -15,6 +15,7 @@ changes between releases, and its `main` branch is ahead of 0.0.24.
    `std-store` folder together, and put that folder on `PATH`. Linux x86-64 needs an x86-64-v3 processor.
 2. Install `clang` and `lld`. `tools/build.mjs` looks for `clang` and `wasm-ld` on `PATH`, or in `BLOOD_CC` and
    `BLOOD_WASM_LD` (full paths).
+   On Ubuntu 24.04, install `clang-18 lld-18` and prepend `/usr/lib/llvm-18/bin` to `PATH`.
 3. Run `blood pkg fetch`.
 
 ## Pick up work
@@ -43,10 +44,47 @@ blood test engine/ session/     # name the packages you changed
 blood check && blood lint engine/ session/
 node tools/build.mjs            # dist/engine.wasm and dist/app.wasm; add "engine" or "app" to build one
 node tools/engine_smoke.mjs     # drives the built engine
-node --test                     # needs dist/engine.wasm
+node --test                     # needs dist/engine.wasm and dist/app.wasm
+node tools/old_songs.mjs        # opens a song of every saved version
 ```
 
+A new version of the saved file needs a song of its own in `tools/old_songs/`, or that last check fails and says how to keep
+one. Never change or replace the songs of versions that are in main: people have songs like them.
+
 Everything must pass before you hand work back. Say in the pull request what you ran and what you could not run.
+
+GitHub only builds a pull request and runs the Node tests. The maintainer joins finished ones and gives the one that carries
+them the label `round`, which adds the package tests, the browsers, the sound check and the benchmark.
+
+## Attack the file readers
+
+After a change to a file reader or a wasm export, run `node tools/fuzz.mjs [target] [--seconds n] [--seed n]`. It feeds
+damaged files and hostile numbers to the built code, so run `node tools/build.mjs` first. The targets are `project`,
+`plan`, `app`, `engine`, `flac`, `midi`, `wave`, `ableton` and `sampled`; without one, all run for 10 seconds each.
+
+- A failure is a trap, a call of more than two seconds, too much memory, output that is not finite, or a refused load
+  that changed the project. It is made smaller and saved in `out/fuzz/`, with the command that repeats it.
+- Open an issue for each cause, with the small file and the command, and add it to `KNOWN` in `tools/fuzz.mjs`. Remove
+  that line together with the fix.
+- A new export goes in `CALLS` in `tools/fuzz/targets.mjs`; a new reader goes in `tools/fuzz/readers.blood` and `TARGETS`.
+  A run without a target ends with the exports that nothing calls yet.
+
+## Check the import from Ableton Live
+
+After a change to `ableton/` or `app/live_*.blood`, build and run `node tools/live_sets.mjs`. It imports made-up sets in the
+forms of Live 9 to 12, checks that every clip lies where the set has it, and lists what was lost, by how often. With a
+folder it does the same for the `.als` files in there. The report has no names but those of devices. Use `--save before.json`
+and then `--compare before.json` to see what a change does. A form that broke the import goes into `tools/live_sets/sets.mjs`.
+Never put anybody's set, or a part of one, in the repository.
+
+## Measure performance
+
+After building, run `node tools/bench.mjs` on a quiet machine. Audio times are percentages of a 128-frame block.
+A worst block over 100% missed its deadline. To compare with another build, run `node tools/bench.mjs --compare other/dist`.
+CI compares with main in five alternating pairs. It reports a median change above both 5% and four times the measured
+noise, with each pair moving at least 3% in the same direction. Noise is the largest median absolute deviation among
+the paired changes and the relative costs within each build. To keep a single pause from failing a pull request,
+CI fails only for a reported increase of at least 25% at the median and at least 15% in every pair.
 
 ## Blood in brief
 
@@ -56,6 +94,16 @@ Everything must pass before you hand work back. Say in the pull request what you
 - One package that does not compile stops every command in the workspace.
 - Arithmetic traps on overflow, and so does converting an out-of-range float to an integer.
 - `pub` on exported items, `priv` on hidden ones, a one-line `///` comment on public items. No `unsafe`.
+
+## Check the sound
+
+After building, run `node tools/sound_check.mjs` for finite samples, repeatability and agreement
+within −120 dBFS across 64, 128 and 4096 frames. Run `node tools/sound_check.mjs --compare ../other`
+with a second built checkout to compare songs. Add `--save folder` for 24-bit WAVs of both mixes and
+their difference. The report gives the first changed frame, peak and average errors in dBFS, and
+the frame count change (current minus other). CI compares with main. Explain intentional changes
+in the pull request. Non-finite values and length changes fail the comparison. Add new cases to
+`songs` in the script using saved project fields.
 
 ## Rules
 
@@ -70,3 +118,43 @@ Everything must pass before you hand work back. Say in the pull request what you
 - `session` is the only owner of project state. Loading a file is untrusted input.
 - MIT licence: copy no code from GPL or AGPL projects, and no artwork, colours or icons from other products.
 - Plain English in comments, commits and messages to the user.
+
+## Browser checks
+
+After building, run `node tools/page_check.mjs` with Chrome or Chromium installed.
+Set `BLOODLINE_BROWSER` to the executable to override detection. An optional folder
+selects a different build. Add `--compare ../other/dist` to take both sets of
+pictures on this machine. Inspect `out/page-check/` for failures and marked
+differences. Visual changes alone do not fail CI. Review each accessibility
+change against `tools/page_check/known.json`, removing fixed faults and giving
+a reason for any accepted exception. Run `node --test tools/page_check.test.mjs`
+for the PNG and accessibility rules without launching Chrome.
+
+The same command opens every panel, checks that its texts can be read, are whole and lie side by side, and keeps the pictures in
+`out/page-check/panels/`. A new panel, effect or instrument needs a line in `PANELS` in `tools/page_check/panels.mjs`; a fault that
+is meant to be goes in `ACCEPTED` with its reason. Only `--panels` checks all themes and sizes (about five minutes).
+
+`node tools/song_check.mjs` makes a whole song with the pointer and the keyboard, saves,
+opens and exports it, and then a second one from a template with the launcher, automation and a frozen track.
+The third is the made-up Ableton set of `tools/live_song.mjs`: imported, changed, exported, saved and opened again.
+After a failure, look at `out/song-check/`. If a control was moved
+or renamed on purpose, change the step that uses it.
+
+`node tools/no_sound_check.mjs` presses Play on a computer without a sound output and reads what the app says. In Firefox with
+PulseAudio installed but not running, it then adds an output and waits for the sound.
+
+## Let a robot use the app
+
+After building, `node tools/restless.mjs --minutes 10 --seed 1` clicks, drags, types, drops files, undoes, saves and
+reloads at random in Chrome. It looks for errors, a page that hangs, undo and redo that end in another song, a saved copy
+or a reload that loses something, a song that the engine refuses, and sound that is not finite. Several can run at once
+with seeds far apart.
+
+- A failure is made shorter for up to four minutes and saved in `out/restless/` as a list to follow by hand, a picture, and
+  a file that repeats it: `node tools/restless.mjs out/restless/<name>.json`.
+- The same seed makes the same choices, but work that ends by itself can shift them on a slow machine.
+- Faults that lose or damage a song come first. Open an issue for what you do not fix, and add it to `KNOWN` in
+  `tools/restless.mjs`. Remove that line together with the fix.
+- New buttons and commands are found by themselves. A new kind of step goes in `tools/restless/whims.mjs` and
+  `tools/restless/hands.mjs`.
+- CI runs one minute with seed 1.

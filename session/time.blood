@@ -1,21 +1,58 @@
-/// Beats, seconds and the grid.
+/// Positions as text, and the grid.
 namespace session
 
 // The adaptive grid keeps its lines at least this many pixels apart.
 priv const MIN_GRID_PX: f64 = 20.0
 
-/// Seconds in this many beats.
-pub fn beats_to_seconds(beats: f64, bpm: f64) -> f64 { beats * 60.0 / bpm }
-
-/// Beats in this many seconds.
-pub fn seconds_to_beats(seconds: f64, bpm: f64) -> f64 { seconds * bpm / 60.0 }
-
 /// `bar.beat.sixteenth`, each counted from 1, for beats 0 to `MAX_BEATS`; anything outside is clamped.
-pub fn position_text(beat: f64, beats_per_bar: u32) -> str {
+pub fn position_text(beat: f64, meter: Meter) -> str {
+    let (bar, of_bar, sixteenth) = position_places(beat, meter)
+    "$bar.$of_bar.$sixteenth"
+}
+
+/// The bar, beat and sixteenth of a `position_text`.
+pub fn position_places(beat: f64, meter: Meter) -> (u64, u64, u64) {
     // The nudge keeps a beat that is a rounding error short from showing the sixteenth before it.
     let n = (std.f64.min(std.f64.max(0.0, beat), MAX_BEATS) * 4.0 + 0.00001).to_u64()
+    let i = meter.index(n.to_f64() / 4.0)
+    let bar = 4 * std.num.max(1, meter.list[i].beats.to_u64())
+    n -= 4 * meter.starts[i].to_u64()
+    (meter.list[i].bar.to_u64() + n / bar + 1, n % bar / 4 + 1, n % 4 + 1)
+}
+
+/// `bars.beats.sixteenths`, each counted from 0, for lengths up to `MAX_BEATS`; anything outside is clamped.
+pub fn length_text(beats: f64, beats_per_bar: u32) -> str {
+    let n = (std.f64.min(std.f64.max(0.0, beats), MAX_BEATS) * 4.0 + 0.00001).to_u64()
     let bar = 4 * std.num.max(1, beats_per_bar.to_u64())
-    "${n / bar + 1}.${n % bar / 4 + 1}.${n % 4 + 1}"
+    "${n / bar}.${n % bar / 4}.${n % 4}"
+}
+
+/// The beat a `position_text` stands for. Beat and sixteenth may be left out. `.None` if it is not a position.
+pub fn parse_position(text: str, meter: Meter) -> Option<f64> {
+    let .Some((bar, beat)) = parse_places(text, 1.0) else { return .None }
+    let start = meter.beat_of(bar)
+    if beat < meter.at(start).to_f64() && start + beat <= MAX_BEATS { .Some(start + beat) } else { .None }
+}
+
+/// The beats a `length_text` stands for. Beats and sixteenths may be left out. `.None` if it is not a length.
+pub fn parse_length(text: str, beats_per_bar: u32) -> Option<f64> {
+    let .Some((bars, beats)) = parse_places(text, 0.0) else { return .None }
+    let bar = std.num.max(1, beats_per_bar).to_f64()
+    if beats < bar && bars * bar + beats <= MAX_BEATS { .Some(bars * bar + beats) } else { .None }
+}
+
+// The bars, and the beats after them. Each place counts from `first`.
+priv fn parse_places(text: str, first: f64) -> Option<(f64, f64)> {
+    let places: [f64; 3] = [0.0, 0.0, 0.0]
+    let limits: [f64; 3] = [MAX_BEATS, MAX_BEATS, 4.0]
+    let parts = std.text.split(text.trim(), ".")
+    if parts.len() > 3 { return .None }
+    for i in 0..parts.len() {
+        let n = try { std.num.parse_f64(parts[i])? } catch { std.Malformed => return .None } - first
+        if !(n >= 0.0 && n < limits[i]) || std.f64.floor(n) != n { return .None }
+        places[i] = n
+    }
+    .Some((places[0], places[1] + places[2] * 0.25))
 }
 
 /// Grid division. Notes are fractions of a whole note of four beats.

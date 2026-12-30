@@ -1,0 +1,402 @@
+/// Which key plays which recording: Simpler and Sampler, alone or in drum racks and instrument racks.
+namespace ableton
+
+priv const MAX_ZONES: u64 = 10000
+
+/// How a recording is played. A slice has a key of its own.
+@derive(Copy, Eq, Show)
+pub enum Playback { Held, OneShot, Sliced }
+
+/// A recording and the notes that play it, seen from the track: racks around it are already taken into account.
+/// Keys go from `low_key` to `high_key` and velocities from `soft` to `loud`, ends included. `semitones` is the change of
+/// pitch at `low_key`, and `per_key` what each further key adds. The part `from`..`to` is in seconds of the file.
+/// A new note silences the others of its `choke` group, counted from 1 within a rack; 0 is none.
+@derive(Eq)
+pub struct Zone {
+    pub file: File
+    pub low_key: u32
+    pub high_key: u32
+    pub soft: u32
+    pub loud: u32
+    pub semitones: f64
+    pub per_key: f64
+    pub from: f64
+    pub to: f64
+    pub gain: f64
+    pub pan: f64
+    pub mute: bool
+    pub choke: u32
+    pub playback: Playback
+    pub reversed: bool
+    /// How much a soft note is turned down, 0 to 1.
+    pub velocity: f64
+    /// Seconds, except for `sustain`, which is a level.
+    pub attack: f64
+    pub decay: f64
+    pub sustain: f64
+    pub release: f64
+    /// The part that repeats while a note is held, in seconds of the file; both 0 for none.
+    pub loop_start: f64 = 0.0
+    pub loop_end: f64 = 0.0
+    /// The crossfade at its end, in seconds.
+    pub loop_fade: f64 = 0.0
+    /// Where its filter begins to work, in Hz; 0 for none.
+    pub cutoff: f64 = 0.0
+    pub filter: Filter = Filter {}
+    /// A recording that keeps the tempo of the set: pairs of seconds in the file and as it is played, as in `Source`. Its
+    /// notes change the pitch alone.
+    pub map: Vec<f64> = []
+    /// A new note ends the one before, or slides on from it in so many seconds while its key is still down.
+    pub one_voice: bool = false
+    pub glide: f64 = 0.0
+    /// The device it belongs to: two zones of one have the same number.
+    pub device: u32 = 0
+    /// Where it fades in and out over the keys and velocities.
+    pub key_fade: Fade = Fade {}
+    pub velocity_fade: Fade = Fade {}
+    /// What its filter and its pitch do over time. If one moves, `lost` names it too, for those that cannot use it.
+    pub filter_move: Sweep = Sweep {}
+    pub pitch_move: Sweep = Sweep {}
+    /// What else shapes its sound and is not read, such as `the LFO`.
+    pub lost: Vec<str> = []
+}
+
+/// Full from `full_low` to `full_high`; from there it gets quieter up to `low` and `high`, the last places that sound.
+@derive(Copy, Eq, Show)
+pub struct Fade { pub low: f64 = 0.0, pub full_low: f64 = 0.0, pub full_high: f64 = 127.0, pub high: f64 = 127.0 }
+
+/// How loud a place is, from 0 to 1.
+pub fn Fade.level(f: Fade, at: f64) -> f64 {
+    let up = if at < f.full_low { (at - f.low + 1.0) / (f.full_low - f.low + 1.0) } else { 1.0 }
+    let down = if at > f.full_high { (f.high - at + 1.0) / (f.high - f.full_high + 1.0) } else { 1.0 }
+    std.f64.clamp(up, 0.0, 1.0) * std.f64.clamp(down, 0.0, 1.0)
+}
+
+/// An envelope that moves something by so many semitones at its peak, with times in seconds. It begins and ends at 0.
+@derive(Copy, Eq, Show)
+pub struct Sweep {
+    pub semitones: f64 = 0.0, pub attack: f64 = 0.0, pub decay: f64 = 0.0, pub sustain: f64 = 0.0, pub release: f64 = 0.0
+}
+
+/// `kind` is 1 for a low pass, 2 band pass, 3 high pass, 4 notch. `resonance` goes from 0 to 1, and `key` is how much of the
+/// distance from key 60 the cutoff follows.
+@derive(Copy, Eq, Show)
+pub struct Filter { pub kind: u32 = 1, pub steep: bool = false, pub resonance: f64 = 0.0, pub key: f64 = 0.0 }
+
+// The notes that reach a device, and what the racks around it do to them. The device hears a key `shift` higher.
+struct Reach {
+    low: f64, high: f64, shift: f64, soft: f64, loud: f64, gain: f64, pan: f64, mute: bool, choke: u32, depth: u64
+}
+
+priv const EVERY_KEY: Reach = Reach {
+    low: 0.0, high: 127.0, shift: 0.0, soft: 0.0, loud: 127.0, gain: 1.0, pan: 0.0, mute: false, choke: 0, depth: 0
+}
+
+// Adds the recordings of the devices under a `Devices` element. A device that is off plays nothing.
+pub fn Reader.zones(mut r: Reader, list: u32, reach: Reach, mut found: Vec<Zone>) {
+    if list == 0 { return }
+    if reach.depth == MAX_RACKS {
+        r.set.cut_short = true
+        return
+    }
+    let d = r.doc.first(list)
+    while d != 0 {
+        let device = d
+        d = r.doc.next(d)
+        if r.doc.text(device, "On/Manual") == "false" { continue }
+        if r.doc.is(device, "OriginalSimpler") || r.doc.is(device, "MultiSampler") {
+            r.parts(device, reach, mut found)
+            continue
+        }
+        if r.doc.is(device, "DrumCell") {
+            r.cell(device, reach, mut found)
+            continue
+        }
+        for b in r.branches(device) {
+            if r.reach(b, reach) is .Some(inner) { r.zones(r.branch_devices(b), inner, mut found) }
+        }
+    }
+}
+
+// The notes that reach the devices of a chain, `.None` if there are none.
+pub fn Reader.reach(r: Reader, branch: u32, reach: Reach) -> Option<Reach> {
+    let (gain, pan, mute) = r.branch_mixer(branch)
+    let inner = reach.clone()
+    inner.gain = std.f64.min(reach.gain * gain, 1000.0)
+    inner.pan = std.f64.clamp(reach.pan + pan, -1.0, 1.0)
+    inner.mute = reach.mute || mute
+    inner.depth += 1
+    if r.doc.is(branch, "DrumBranch") {
+        // The pad's key is stored counted down from 128.
+        let key = 128.0 - std.f64.floor(r.doc.num(branch, "BranchInfo/ReceivingNote")?) - reach.shift
+        if !(key >= reach.low && key <= reach.high) { return .None }
+        inner.low = key
+        inner.high = key
+        inner.shift = r.whole(branch, "BranchInfo/SendingNote", 60.0) - key
+        let choke = r.whole(branch, "BranchInfo/ChokeGroup", 0.0).to_u32()
+        if choke != 0 { inner.choke = choke }
+        return .Some(inner)
+    }
+    r.narrow(r.doc.child(branch, "ZoneSettings"), inner)
+}
+
+// Leaves the keys and velocities that lie in the ranges under `node`, `.None` if there are none.
+pub fn Reader.narrow(r: Reader, node: u32, reach: Reach) -> Option<Reach> {
+    let x = reach.clone()
+    x.low = std.f64.max(x.low, r.whole(node, "KeyRange/Min", 0.0) - x.shift)
+    x.high = std.f64.min(x.high, r.whole(node, "KeyRange/Max", 127.0) - x.shift)
+    x.soft = std.f64.max(x.soft, r.whole(node, "VelocityRange/Min", 0.0))
+    x.loud = std.f64.min(x.loud, r.whole(node, "VelocityRange/Max", 127.0))
+    if x.low <= x.high && x.soft <= x.loud { .Some(x) } else { .None }
+}
+
+// A whole number from 0 to 127.
+pub fn Reader.whole(r: Reader, node: u32, path: str, other: f64) -> f64 {
+    std.f64.floor(std.f64.clamp(r.doc.num(node, path) ?? other, 0.0, 127.0))
+}
+
+pub fn Reader.parts(mut r: Reader, device: u32, reach: Reach, mut found: Vec<Zone>) {
+    let mode = r.doc.num(device, "Globals/PlaybackMode") ?? 0.0
+    let sound = r.doc.child(device, "VolumeAndPan")
+    let shape = r.doc.child(sound, "Envelope")
+    let fades = r.doc.child(sound, "OneShotEnvelope")
+    let (cutoff, filter, lost) = r.colouring(device)
+    // In one-shot mode and for slices two fades take the place of the envelope, and only gate mode listens to the key.
+    let faded = mode == 1.0 || mode == 2.0
+    let gated = !faded || (r.doc.num(fades, "SustainMode/Manual") ?? 0.0) != 0.0
+    // Live keeps a place in its list of 1, 2, 3 and more voices.
+    let one_voice = (r.doc.num(device, "Globals/NumVoices") ?? 5.0) == 0.0
+    let glide = if (r.doc.num(device, "Globals/PortamentoMode/Manual") ?? 0.0) == 0.0 { 0.0 } else { r.time(r.doc.child(device, "Globals"), "PortamentoTime") }
+    let slot = r.doc.find(device, "Filter/Slot/Value")
+    let filter_move = if slot != 0 && r.doc.on(device, "Filter/IsOn/Manual") { r.sweep(r.doc.child(r.doc.first(slot), "Envelope"), true) } else { Sweep {} }
+    let bend = r.doc.find(device, "Pitch/Envelope/Slot/Value")
+    let pitch_move = if bend != 0 && r.doc.on(device, "Pitch/Envelope/IsOn/Manual") { r.sweep(r.doc.first(bend), false) } else { Sweep {} }
+    for part in r.chosen_parts(device) {
+        let .Some(x) = r.narrow(part, reach) else { continue }
+        let .Some(file) = r.file_of(r.doc.child(part, "SampleRef")) else { continue }
+        if r.zones_read == MAX_ZONES {
+            r.set.cut_short = true
+            return
+        }
+        r.zones_read += 1
+        let (from, to) = r.span(part, file.seconds)
+        // Simpler plays a share of the part between its flags.
+        let share = r.doc.find(device, "Player/LoopModulators")
+        if share != 0 && r.doc.on(share, "IsModulated") {
+            from += (to - from) * std.f64.clamp(r.doc.num(share, "SampleStart/Manual") ?? 0.0, 0.0, 1.0)
+            to = from + (to - from) * std.f64.clamp(r.doc.num(share, "SampleLength/Manual") ?? 1.0, 0.0, 1.0)
+        }
+        let (loop_start, loop_end, loop_fade) = r.repeat(device, part, from, to, file.seconds)
+        let missed = lost.clone()
+        let warped = r.doc.child(part, "SampleWarpProperties")
+        let map: Vec<f64> = []
+        let speed = 0.0
+        if r.doc.on(warped, "IsWarped") {
+            if warp_map(r.markers(warped), file.seconds, 60.0 / r.set.bpm) is .Some(w) {
+                // Mode 3 changes speed like a record: the pitch follows.
+                if r.doc.num(warped, "WarpMode") == .Some(3.0) { speed = 12.0 * std.f64.log2(file.seconds / w.map[w.map.len() - 1]) } else { map = w.map }
+            } else { missed.push("warping") }
+        }
+        let pitch = std.f64.clamp(speed + r.transpose(device, part), -200.0, 200.0)
+        let per_key = std.f64.clamp(r.doc.num(part, "TuneScale") ?? 100.0, 0.0, 200.0) / 100.0
+        let root = r.whole(part, "RootKey", 60.0)
+        let volume = std.f64.clamp(r.doc.num(part, "Volume") ?? 1.0, 0.0, 100.0)
+        let z = Zone {
+            device, filter_move, pitch_move
+            key_fade: r.fade(r.doc.child(part, "KeyRange"), x.shift), velocity_fade: r.fade(r.doc.child(part, "VelocityRange"), 0.0)
+            file, from, to, per_key, loop_start, loop_end, loop_fade, cutoff, filter, map, one_voice, glide, lost: missed
+            low_key: x.low.to_u32(), high_key: x.high.to_u32(), soft: x.soft.to_u32(), loud: x.loud.to_u32()
+            semitones: std.f64.clamp(pitch + (x.low + x.shift - root) * per_key, -200.0, 200.0)
+            gain: x.gain * volume * r.level(device)
+            pan: std.f64.clamp(x.pan + (r.doc.num(part, "Panorama") ?? 0.0) + (r.doc.num(sound, "Panorama/Manual") ?? 0.0), -1.0, 1.0)
+            mute: x.mute, choke: x.choke
+            playback: if gated { .Held } else { .OneShot }
+            reversed: r.doc.on(device, "Player/Reverse/Manual")
+            velocity: std.f64.clamp(r.doc.num(sound, "VolumeVelScale/Manual") ?? 0.0, 0.0, 1.0)
+            attack: if faded { r.time(fades, "FadeInTime") } else { r.time(shape, "AttackTime") }
+            decay: if faded { 0.0 } else { r.time(shape, "DecayTime") }
+            sustain: if faded { 1.0 } else { std.f64.clamp(r.doc.num(shape, "SustainLevel/Manual") ?? 1.0, 0.0, 1.0) }
+            release: if faded { r.time(fades, "FadeOutTime") } else { r.time(shape, "ReleaseTime") }
+        }
+        if mode == 2.0 { r.slices(device, part, x, pitch, move z, mut found) } else { found.push(move z) }
+    }
+}
+
+// The recordings of a Simpler or Sampler that are on. The selector of a Sampler leaves some of them out.
+priv fn Reader.chosen_parts(r: Reader, device: u32) -> Vec<u32> {
+    let on = [p for p in r.doc.all(r.doc.find(device, "Player/MultiSampleMap/SampleParts"), "MultiSamplePart") if r.doc.text(p, "IsActive") != "false"]
+    let at = r.whole(device, "Player/SampleSelector/Manual", 0.0)
+    let chosen = [p for p in on if at >= r.whole(p, "SelectorRange/Min", 0.0) && at <= r.whole(p, "SelectorRange/Max", 127.0)]
+    if chosen.is_empty() { on } else { chosen }
+}
+
+// The fades at the ends of a range of keys or velocities, which lie inside it.
+priv fn Reader.fade(r: Reader, node: u32, shift: f64) -> Fade {
+    let (low, high) = (r.whole(node, "Min", 0.0), r.whole(node, "Max", 127.0))
+    let full_low = std.f64.max(low, r.whole(node, "CrossfadeMin", low))
+    let full_high = std.f64.min(high, r.whole(node, "CrossfadeMax", high))
+    if full_low > full_high { return Fade {} }
+    Fade { low: low - shift, full_low: full_low - shift, full_high: full_high - shift, high: high - shift }
+}
+
+// The envelope of a filter or a pitch. None if it repeats, or begins, peaks or ends elsewhere than usual.
+priv fn Reader.sweep(r: Reader, node: u32, switched: bool) -> Sweep {
+    if node == 0 || switched && r.doc.text(node, "IsOn/Manual") == "false" { return Sweep {} }
+    for (name, usual) in [("AttackLevel", 0.0f64), ("DecayLevel", 1.0), ("ReleaseLevel", 0.0), ("LoopMode", 0.0)] {
+        if (r.doc.num(node, "$name/Manual") ?? usual) != usual { return Sweep {} }
+    }
+    Sweep {
+        semitones: std.f64.clamp(r.doc.num(node, "Amount/Manual") ?? 0.0, -72.0, 72.0), attack: r.time(node, "AttackTime"), decay: r.time(node, "DecayTime")
+        sustain: std.f64.clamp(r.doc.num(node, "SustainLevel/Manual") ?? 0.0, 0.0, 1.0), release: r.time(node, "ReleaseTime")
+    }
+}
+
+// Adds one zone for each slice of a Simpler: they lie on the keys from 36 up.
+priv fn Reader.slices(mut r: Reader, device: u32, part: u32, reach: Reach, pitch: f64, move whole: Zone, mut found: Vec<Zone>) {
+    // 0 cuts at hits, 1 in steps of beats, 2 into equal parts and 3 by hand. Hits are also kept where the others are missing.
+    let style = std.f64.clamp(r.doc.num(part, "SlicingStyle") ?? 0.0, 0.0, 3.0).to_u64()
+    let names: Vec<str> = ["SlicePoints", "BeatSlicePoints", "RegionSlicePoints", "ManualSlicePoints"]
+    let list = r.doc.child(part, names[style])
+    if list == 0 || r.doc.first(list) == 0 {
+        style = 0
+        list = r.doc.child(part, names[0])
+    }
+    // Steps and parts leave out the beginning, which is a slice too.
+    let cuts: Vec<f64> = if style == 1 || style == 2 { [whole.from] } else { [] }
+    for p in r.doc.all(list, "SlicePoint") {
+        let at = number(r.doc.attr(p, "TimeInSeconds")) ?? -1.0
+        let last = if cuts.is_empty() { whole.from - 0.001 } else { cuts[cuts.len() - 1] }
+        if at > last + 0.0001 && at < whole.to && cuts.len() < 92 { cuts.push(std.f64.max(at, whole.from)) }
+    }
+    if cuts.is_empty() {
+        whole.lost.push("the slices")
+        found.push(move whole)
+        return
+    }
+    // One slice at a time, several, or one that runs on through the next.
+    let play = r.doc.num(device, "SimplerSlicing/PlaybackMode") ?? 0.0
+    for i in 0..cuts.len() {
+        let key = 36.0 + i.to_f64() - reach.shift
+        if key < reach.low || key > reach.high || r.zones_read == MAX_ZONES { continue }
+        r.zones_read += 1
+        found.push(Zone {
+            low_key: key.to_u32(), high_key: key.to_u32(), from: cuts[i], to: if i + 1 < cuts.len() && play != 2.0 { cuts[i + 1] } else { whole.to }
+            semitones: pitch, choke: if whole.choke == 0 && play != 1.0 { 1 } else { whole.choke }
+            loop_start: 0.0, loop_end: 0.0, playback: .Sliced, ..whole.clone()
+        })
+    }
+}
+
+// Where the filter of a Simpler or Sampler works in Hz, 0 for none, and what else changes its sound over time.
+pub fn Reader.colouring(r: Reader, device: u32) -> (f64, Filter, Vec<str>) {
+    let lost: Vec<str> = []
+    let cutoff = 0.0
+    let made = Filter {}
+    let slot = r.doc.find(device, "Filter/Slot/Value")
+    let filter = if slot == 0 { 0 } else { r.doc.first(slot) }
+    if filter != 0 && r.doc.on(device, "Filter/IsOn/Manual") {
+        let hz = r.doc.num(filter, "Freq/Manual") ?? 22000.0
+        // Low, high, band pass, notch, and one that goes through low, band, high and notch as its last knob turns.
+        let kind = std.f64.clamp(r.doc.num(filter, "Type/Manual") ?? 0.0, 0.0, 4.0).to_u64()
+        let turned = std.f64.round(4.0 * std.f64.clamp(r.doc.num(filter, "X/Manual") ?? 0.0, 0.0, 1.0)).to_u64() % 4
+        made.kind = if kind == 4 { turned.to_u32() + 1 } else { [1u32, 3, 2, 4][kind] }
+        made.steep = r.doc.on(filter, "Slope/Manual")
+        made.resonance = std.f64.clamp(r.doc.num(filter, "Res/Manual") ?? 0.0, 0.0, 1.0)
+        made.key = std.f64.clamp(r.doc.num(filter, "ModByPitch/Manual") ?? 0.0, 0.0, 1.0)
+        // Live's own highest value leaves a low pass open.
+        if made.kind != 1 || hz < 20000.0 {
+            cutoff = std.f64.clamp(hz, 20.0, 20000.0)
+            if (r.doc.num(filter, "ModByVelocity/Manual") ?? 0.0) != 0.0 { lost.push("the filter that opens with stronger notes") }
+            if (r.doc.num(filter, "Drive/Manual") ?? 0.0) != 0.0 { lost.push("the drive of the filter") }
+        }
+        if r.doc.text(filter, "Envelope/IsOn/Manual") != "false" && (r.doc.num(filter, "Envelope/Amount/Manual") ?? 0.0) != 0.0 {
+            lost.push("the filter envelope")
+        }
+        if (r.doc.num(filter, "ModByLfo/Manual") ?? 0.0) != 0.0 { lost.push("the LFO") }
+    }
+    let slide = r.doc.find(device, "Pitch/Envelope/Slot/Value")
+    let bend = if slide == 0 { 0 } else { r.doc.first(slide) }
+    if bend != 0 && r.doc.on(device, "Pitch/Envelope/IsOn/Manual") && (r.doc.num(bend, "Amount/Manual") ?? 0.0) != 0.0 { lost.push("the pitch envelope") }
+    let sways = false
+    for path in ["Pitch/PitchLfoAmount/Manual", "VolumeAndPan/VolumeLfoAmount/Manual", "VolumeAndPan/PanoramaLfoAmount/Manual"] {
+        if (r.doc.num(device, path) ?? 0.0) != 0.0 { sways = true }
+    }
+    if sways && !lost.contains("the LFO") { lost.push("the LFO") }
+    (cutoff, made, lost)
+}
+
+// The part that repeats while a note is held and its crossfade, in seconds. Simpler keeps its loop beside the recording, as a
+// share of what plays, counted from the end, and the fade as a share of the loop; Sampler keeps both with the recording, in frames.
+pub fn Reader.repeat(r: Reader, device: u32, part: u32, from: f64, to: f64, seconds: f64) -> (f64, f64, f64) {
+    if r.doc.on(device, "Player/LoopModulators/LoopOn/Manual") {
+        let length = (to - from) * std.f64.clamp(r.doc.num(device, "Player/LoopModulators/LoopLength/Manual") ?? 1.0, 0.0, 1.0)
+        return (to - length, to, length * std.f64.clamp(r.doc.num(device, "Player/LoopModulators/LoopFade/Manual") ?? 0.0, 0.0, 1.0))
+    }
+    if r.doc.on(device, "Globals/IsSimpler") || (r.doc.num(part, "SustainLoop/Mode") ?? 0.0) == 0.0 { return (0.0, 0.0, 0.0) }
+    let rate = r.doc.num(part, "SampleRef/DefaultSampleRate") ?? 48000.0
+    let start = std.f64.clamp((r.doc.num(part, "SustainLoop/Start") ?? 0.0) / rate, 0.0, seconds)
+    let end = std.f64.clamp((r.doc.num(part, "SustainLoop/End") ?? 0.0) / rate, 0.0, seconds)
+    let fade = std.f64.clamp((r.doc.num(part, "SustainLoop/Crossfade") ?? 0.0) / rate, 0.0, 10.0)
+    if end > start { (start, end, fade) } else { (0.0, 0.0, 0.0) }
+}
+
+// The Drum Sampler of Live 12. All of its names come from memory of Ableton's preset files, so each may be missing.
+pub fn Reader.cell(mut r: Reader, device: u32, reach: Reach, mut found: Vec<Zone>) {
+    let .Some(sample) = r.sample_in(r.doc.child(device, "UserSample"), 4) else { return }
+    let .Some(file) = r.file_of(sample) else { return }
+    if r.zones_read == MAX_ZONES {
+        r.set.cut_short = true
+        return
+    }
+    r.zones_read += 1
+    let from = std.f64.clamp(r.doc.num(device, "Voice_PlaybackStart/Manual") ?? 0.0, 0.0, 1.0) * file.seconds
+    let length = std.f64.clamp(r.doc.num(device, "Voice_PlaybackLength/Manual") ?? 1.0, 0.0, 1.0) * file.seconds
+    let tune = (r.doc.num(device, "Voice_Transpose/Manual") ?? 0.0) + (r.doc.num(device, "Voice_Detune/Manual") ?? 0.0) / 100.0
+    let level = std.f64.exp2(std.f64.clamp(r.doc.num(device, "Volume/Manual") ?? 0.0, -60.0, 36.0) / 6.020599913279624)
+    let hold = std.f64.clamp(r.doc.num(device, "Voice_Envelope_Hold/Manual") ?? 60.0, 0.0, 60.0)
+    let decay = hold + std.f64.clamp(r.doc.num(device, "Voice_Envelope_Decay/Manual") ?? 60.0, 0.0, 60.0)
+    found.push(Zone {
+        from, to: std.f64.min(from + length, file.seconds), file, per_key: 1.0
+        low_key: reach.low.to_u32(), high_key: reach.high.to_u32(), soft: reach.soft.to_u32(), loud: reach.loud.to_u32()
+        semitones: std.f64.clamp(tune + reach.low + reach.shift - 60.0, -200.0, 200.0)
+        gain: reach.gain * level, pan: std.f64.clamp(reach.pan + (r.doc.num(device, "Pan/Manual") ?? 0.0), -1.0, 1.0)
+        mute: reach.mute, choke: reach.choke, playback: .OneShot, reversed: false
+        velocity: std.f64.clamp(r.doc.num(device, "Voice_VelocityToVolume/Manual") ?? 0.0, 0.0, 1.0)
+        attack: std.f64.clamp(r.doc.num(device, "Voice_Envelope_Attack/Manual") ?? 0.0, 0.0, 60.0), decay
+        sustain: if decay < 60.0 { 0.0 } else { 1.0 }, release: 0.05
+    })
+}
+
+// The first `SampleRef` at most `depth` elements below a node.
+pub fn Reader.sample_in(r: Reader, node: u32, depth: u64) -> Option<u32> {
+    let c = if node == 0 { 0 } else { r.doc.first(node) }
+    while c != 0 {
+        if r.doc.is(c, "SampleRef") { return .Some(c) }
+        if depth > 1 && r.sample_in(c, depth - 1) is .Some(x) { return .Some(x) }
+        c = r.doc.next(c)
+    }
+    .None
+}
+
+// The part of a file that plays, in seconds.
+pub fn Reader.span(r: Reader, part: u32, seconds: f64) -> (f64, f64) {
+    let rate = r.doc.num(part, "SampleRef/DefaultSampleRate") ?? 48000.0
+    let from = std.f64.clamp((r.doc.num(part, "SampleStart") ?? 0.0) / rate, 0.0, seconds)
+    (from, std.f64.clamp((r.doc.num(part, "SampleEnd") ?? 0.0) / rate, from, seconds))
+}
+
+// Semitones that a Simpler or Sampler and one of its parts add to every key.
+pub fn Reader.transpose(r: Reader, device: u32, part: u32) -> f64 {
+    let cents = (r.doc.num(device, "Pitch/TransposeFine/Manual") ?? 0.0) + (r.doc.num(part, "Detune") ?? 0.0)
+    (r.doc.num(device, "Pitch/TransposeKey/Manual") ?? 0.0) + cents / 100.0
+}
+
+// The volume of a Simpler or Sampler is in decibels, unlike those of tracks and clips.
+pub fn Reader.level(r: Reader, device: u32) -> f64 {
+    std.f64.exp2(std.f64.clamp(r.doc.num(device, "VolumeAndPan/Volume/Manual") ?? 0.0, -60.0, 36.0) / 6.020599913279624)
+}
+
+// Milliseconds in the file, seconds here.
+pub fn Reader.time(r: Reader, envelope: u32, name: str) -> f64 {
+    std.f64.clamp(r.doc.num(envelope, "$name/Manual") ?? 0.0, 0.0, 60000.0) / 1000.0
+}

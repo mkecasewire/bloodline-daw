@@ -1,0 +1,303 @@
+namespace engine
+
+priv fn press(mut e: Engine, key: u32) { assert e.play_live(1, key, 0.8, true) }
+priv fn lift(mut e: Engine, key: u32) { assert e.play_live(1, key, 0.0, false) }
+
+test "a key sounds from the next block on in a stopped song, and through the fader and the meter of its track" {
+    for block in [7u64, 64, 128, 4096] {
+        let e = open()
+        let words = organ([])
+        assert e.set_plan(words) == PLAN_OK
+        assert !sounds_for(mut e, 4096)
+        press(mut e, 60)
+        assert e.is_ringing() && !e.is_playing()
+        let (l, _) = render(mut e, 4096, block)
+        // The first frame of a note is silent.
+        assert l[1] != 0.0 && loudest(l[4000..4096]) > 0.01
+        assert e.position() == 0.0
+        let peaks: Vec<f32> = Vec.filled(e.meter_count(), 0.0)
+        e.read_meters(mut peaks)
+        assert peaks[2] > 0.01
+        // The fader of the track comes after the instrument.
+        words[21] = 0.0
+        assert e.set_plan(words) == PLAN_OK
+        assert !sounds_after(mut e, 1000)
+        words[21] = 1.0
+        assert e.set_plan(words) == PLAN_OK
+        assert sounds_after(mut e, 1000)
+        lift(mut e, 60)
+        assert !sounds_after(mut e, 1000) && !e.is_ringing()
+    }
+}
+
+test "a held key sounds beyond the longest tail, and through a start, a seek and a stop" {
+    let e = open()
+    assert e.set_plan(organ([])) == PLAN_OK
+    press(mut e, 60)
+    let _ = render(mut e, 8000 * 40, 4096)
+    assert sounds_for(mut e, 1000)
+    assert e.play(0.0) && sounds_after(mut e, 1000)
+    assert e.seek(5.0) && sounds_after(mut e, 1000)
+    e.stop()
+    assert sounds_after(mut e, 1000)
+    // A second stop silences everything, and the next key sounds again.
+    e.stop()
+    assert !sounds_after(mut e, 1000)
+    press(mut e, 62)
+    assert sounds_after(mut e, 1000)
+    lift(mut e, 62)
+    assert !sounds_after(mut e, 1000)
+}
+
+test "a written and a played note on one key do not end each other" {
+    for block in [7u64, 64, 128, 4096] {
+        // The written note ends first.
+        let e = open()
+        assert e.set_plan(organ([note(0, 2000, 60)])) == PLAN_OK
+        assert e.play(0.0)
+        press(mut e, 60)
+        let (l, _) = render(mut e, 4096, block)
+        assert loudest(l[3000..4096]) > 0.01
+        lift(mut e, 60)
+        assert !sounds_after(mut e, 1000)
+        // The hand lets go first.
+        assert e.seek(0.0)
+        let _ = render(mut e, 512, block)
+        press(mut e, 60)
+        let _ = render(mut e, 128, block)
+        lift(mut e, 60)
+        let _ = render(mut e, 400, block)
+        assert sounds_for(mut e, 400)
+        let _ = render(mut e, 1000, block)
+        assert !sounds_for(mut e, 1000)
+    }
+}
+
+test "a mute or another instrument ends played notes, and hostile values are refused" {
+    let e = open()
+    let words = organ([])
+    assert e.set_plan(words) == PLAN_OK
+    press(mut e, 60)
+    assert sounds_after(mut e, 500)
+    words[23] = 0.0
+    assert e.set_plan(words) == PLAN_OK
+    let _ = render(mut e, 1000, 64)
+    assert !e.play_live(1, 60, 0.8, true)
+    words[23] = 1.0
+    assert e.set_plan(words) == PLAN_OK
+    assert !sounds_after(mut e, 1000)
+    press(mut e, 60)
+    assert sounds_after(mut e, 500)
+    let other = with_devices(plan([1.0], []), [(10.0, 0.0, catalog.SYNTH)])
+    assert e.set_plan(other) == PLAN_OK
+    assert !sounds_after(mut e, 2000)
+    lift(mut e, 60)
+    for velocity in [0.0f64, -1.0, 1.1, std.f64.NAN, std.f64.INFINITY] { assert !e.play_live(1, 60, velocity, true) }
+    assert !e.play_live(1, 128, 0.8, true) && !e.play_live(1, 4_000_000_000, 0.8, false)
+    assert !e.play_live(2, 60, 0.8, true) && !e.play_live(0, 60, 0.8, true)
+    assert e.set_plan(plan([1.0], [])) == PLAN_OK
+    let _ = render(mut e, 1000, 64)
+    assert !e.play_live(1, 60, 0.8, true)
+}
+
+test "playing by hand allocates nothing in render" {
+    let e = open()
+    assert e.set_plan(organ([note(0, 2000, 60)])) == PLAN_OK
+    press(mut e, 60)
+    assert render_without_heap(mut e, 50) == 6400
+}
+
+priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
+    let at = settings_at(1)
+    if kind == catalog.SYNTH {
+        set_organ(mut words, at)
+        words[at + catalog.SYNTH_WAVE_1.to_u64()] = 3.0
+        words[at + catalog.SYNTH_MIX.to_u64()] = 0.0
+    } else if kind == catalog.SAMPLER || kind == catalog.DRUMS || kind == catalog.GRANULAR {
+        words[at + catalog.param_count(kind).to_u64()] = 7.0
+        if kind == catalog.SAMPLER { words[at + catalog.SAMPLER_ROOT.to_u64()] = 57.0 }
+        else if kind == catalog.GRANULAR {
+            words[at + 6] = 500.0
+            words[at + 7] = 1.0
+            words[at + 8] = 0.05
+            words[at + 14] = 57.0
+        } else { words[at] = catalog.PAD_SAMPLE.to_f64(); words[at + 4] = 8.0 }
+    } else if kind == catalog.SAMPLED {
+        // Loop between two rising zero crossings of the tone.
+        let zone = multisample.Zone { root: 57.0, loop_kind: .Always, loop_start: .Some(4800), loop_end: .Some(19200) }
+        let zones = multisample.zone_words(zone, RATE, .None)
+        let from = at + catalog.param_count(kind).to_u64()
+        for i in 0..zones.len() { words[from + i] = zones[i] }
+        words[from + zones.len()] = 7.0
+    } else if kind == catalog.WAVETABLE {
+        words[at + catalog.WT_MIX.to_u64()] = 0.0
+        words[at + catalog.WT_TABLE_A.to_u64()] = 17.0
+        words[at + catalog.WT_POSITION_A.to_u64()] = 0.0
+    } else if kind == catalog.FM {
+        for i in 1..4u64 { words[at + catalog.FM_OP.to_u64() + 6 * i + 1] = 0.0 }
+    } else if kind == catalog.PIANO {
+        words[at] = 0.0
+        words[at + 1] = 0.0
+    } else if kind == catalog.STRINGS {
+        words[at + 1] = 0.0
+        words[at + 2] = 0.0
+        words[at + 4] = 0.0
+        words[at + 5] = 15.0
+        words[at + 9] = 0.0
+    }
+}
+
+// Make A3 easy to measure: one oscillator, or a recording of it for the sampler and first drum pad.
+priv fn wheel_player(kind: u32, written: [Placed]) -> Engine {
+    let e = open()
+    let words = with_devices(with_notes(plan([1.0], []), written), [(9.0, 0.0, kind)])
+    if kind == catalog.SAMPLER || kind == catalog.DRUMS || kind == catalog.GRANULAR || kind == catalog.SAMPLED {
+        let tone = Vec.from_fn(24000) { i => (0.5 * std.f64.sin(std.f64.TAU * 220.0 * i.to_f64() / RATE)).to_f32() }
+        assert e.begin_sample(7, 1, 24000) && e.write_sample(7, 0, 0, tone)
+    }
+    tune_simply(mut words, kind)
+    assert e.set_plan(words) == PLAN_OK
+    e
+}
+
+// Time between the first and last rising zero crossings, in fractional frames.
+priv fn wheel_pitch(xs: [f32]) -> f64 {
+    let first = 0.0f64
+    let last = 0.0f64
+    let count = 0u64
+    for i in 1..xs.len() {
+        if xs[i - 1] < 0.0 && xs[i] >= 0.0 {
+            last = i.to_f64() - xs[i].to_f64() / (xs[i] - xs[i - 1]).to_f64()
+            if count == 0 { first = last }
+            count += 1
+        }
+    }
+    assert count > 2 && loudest(xs) > 0.001
+    RATE * (count - 1).to_f64() / (last - first)
+}
+
+// The changes fall between render boundaries even for blocks of 4096.
+priv const HOLD: u64 = 4101
+priv fn sweep_wheels(kind: u32, block: u64, modulation: f64) -> Vec<f32> {
+    let e = wheel_player(kind, [])
+    press(mut e, if kind == catalog.DRUMS { catalog.DRUM_FIRST } else { 57 })
+    let out: Vec<f32> = []
+    for (bend, depth) in [(0.0f64, 0.0f64), (1.0, 0.0), (-1.0, 0.0), (0.0, modulation), (0.0, 0.0)] {
+        assert e.wheels(1, bend, depth, 0.0)
+        let (l, r) = render(mut e, HOLD, block)
+        assert l == r
+        out.append_copy(l)
+    }
+    out
+}
+
+test "both wheels move a held note smoothly and identically across block sizes on every instrument" {
+    for kind in synth.KINDS {
+        let full = sweep_wheels(kind, 4096, 1.0)
+        for block in [1u64, 7, 64, 128] { assert sweep_wheels(kind, block, 1.0) == full }
+        let plain = sweep_wheels(kind, 128, 0.0)
+        assert plain[3 * HOLD..4 * HOLD] != full[3 * HOLD..4 * HOLD]
+        for (i, hz) in [(0u64, 220.0f64), (1, 246.94165), (2, 195.99772), (4, 220.0)] {
+            let end = if kind == catalog.GRANULAR { (i + 1) * HOLD - 600 } else { (i + 1) * HOLD }
+            let steady = full[i * HOLD + 1024..end]
+            assert (wheel_pitch(steady) - hz).abs() < 0.2
+        }
+        // At 247 Hz a sine moves by at most 0.194 of its peak per frame. Allow for overtones.
+        for i in 1..5u64 {
+            let moving = full[i * HOLD - 1..(i + 1) * HOLD]
+            assert largest_step(moving) < 0.3 * loudest(moving)
+        }
+    }
+}
+
+test "moving both wheels leaves written playback sample for sample unchanged on every instrument" {
+    for kind in synth.KINDS {
+        let key: u32 = if kind == catalog.DRUMS { catalog.DRUM_FIRST } else { 57 }
+        let score = [note(13, 6000, key)]
+        let plain = wheel_player(kind, score)
+        let moving = wheel_player(kind, score)
+        assert plain.play(0.0) && moving.play(0.0)
+        for bend in [1.0f64, -1.0, 0.0] {
+            assert moving.wheels(1, bend, 1.0, 0.0)
+            let (l, r) = render(mut plain, 1901, 128)
+            let (a, b) = render(mut moving, 1901, 128)
+            assert loudest(l) > 0.001 && a == l && b == r
+        }
+    }
+}
+
+// Measure the level at one frequency so live and written keys can be checked together.
+priv fn wheel_level(xs: [f32], hz: f64) -> f64 {
+    let re = 0.0f64
+    let im = 0.0f64
+    for i in 0..xs.len() {
+        let phase = std.f64.TAU * i.to_f64()
+        let x = xs[i].to_f64() * (1.0 - std.f64.cos(phase / xs.len().to_f64()))
+        re += x * std.f64.cos(phase * hz / RATE)
+        im += x * std.f64.sin(phase * hz / RATE)
+    }
+    2.0 * std.f64.sqrt(re * re + im * im) / xs.len().to_f64()
+}
+
+test "the wheels bend both live keys but leave written notes alone including a later attack on the same key" {
+    let e = wheel_player(catalog.SYNTH, [note(0, 12000, 69), note(4000, 12000, 57)])
+    assert e.play(0.0)
+    press(mut e, 57)
+    press(mut e, 64)
+    let _ = render(mut e, 501, 64)
+    assert e.wheels(1, 1.0, 0.0, 0.0)
+    let (before, _) = render(mut e, 3499, 128)
+    let chord = before[1000..]
+    for hz in [246.94165f64, 369.99442, 440.0] { assert wheel_level(chord, hz) > 0.03 }
+    assert wheel_level(chord, 220.0) < 0.001 && wheel_level(chord, 493.8833) < 0.001
+    let (after, _) = render(mut e, 4000, 128)
+    let replaced = after[1000..]
+    for hz in [220.0f64, 369.99442, 440.0] { assert wheel_level(replaced, hz) > 0.03 }
+    assert wheel_level(replaced, 246.94165) < 0.001
+}
+
+test "lifting a live key leaves its written holder at the written pitch as the wheel moves" {
+    for kind in synth.KINDS {
+        if kind == catalog.DRUMS { continue }
+        let e = wheel_player(kind, [note(0, 8000, 57)])
+        assert e.play(0.0)
+        let _ = render(mut e, 512, 128)
+        press(mut e, 57)
+        assert e.wheels(1, -1.0, 0.0, 0.0)
+        let _ = render(mut e, 512, 128)
+        lift(mut e, 57)
+        assert e.wheels(1, 1.0, 0.0, 0.0)
+        let (l, _) = render(mut e, 4096, 128)
+        let slice = if kind == catalog.GRANULAR { l[1024..3300] } else { l[1024..] }
+        assert (wheel_pitch(slice) - 220.0).abs() < 0.2
+    }
+}
+
+test "a held live key follows the wheels again after the written attack ends" {
+    for kind in synth.KINDS {
+        if kind == catalog.DRUMS { continue }
+        let e = wheel_player(kind, [note(512, 2048, 57)])
+        assert e.play(0.0)
+        press(mut e, 57)
+        let _ = render(mut e, 2304, 128)
+        assert e.wheels(1, 1.0, 0.0, 0.0)
+        let (l, _) = render(mut e, 4096, 128)
+        let slice = if kind == catalog.GRANULAR { l[2400..] } else { l[1024..] }
+        assert (wheel_pitch(slice) - 246.94165).abs() < 0.2
+    }
+}
+
+test "hostile wheel values leave a held bend unchanged and render allocates nothing" {
+    let e = wheel_player(catalog.SYNTH, [])
+    assert e.wheels(1, 1.0, 0.0, 0.0)
+    press(mut e, 57)
+    assert render_without_heap(mut e, 10) == 1280
+    for bad in [std.f64.NAN, std.f64.INFINITY, -1.01, 1.01] {
+        assert !e.wheels(1, bad, 1.0, 0.0) && !e.wheels(1, 0.0, bad, 0.0) && !e.wheels(1, 0.0, 0.0, bad)
+    }
+    assert !e.wheels(1, 0.0, -0.001, 0.0)
+    for id in [0u32, 2, 4_000_000_000] { assert !e.wheels(id, 0.0, 0.0, 0.0) }
+    let (l, _) = render(mut e, 3000, 7)
+    assert (wheel_pitch(l) - 246.94165).abs() < 0.2
+    assert e.wheels(1, -1.0, 1.0, 0.0) && render_without_heap(mut e, 50) == 6400
+}

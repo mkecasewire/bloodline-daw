@@ -1,0 +1,247 @@
+namespace engine
+
+// Outer group (0) contains inner group (2) and Y (4). X (3) feeds the
+// inner group. Returns A (1) and B (5) sit on either side of the senders.
+priv fn routed_plan() -> Vec<f64> {
+    [
+        2.0, 120.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.5, 6.0, 0.0, 0.0, 0.0, 5.0,
+        1.0, 1.0, 2.0, 0.0, 0.0, 0.0, 0.0,
+        1.0, 0.5, 0.0, 1.0, 1.0, 6.0,
+        2.0, 0.5, 0.0, 1.0, 2.0, 6.0,
+        3.0, 0.5, 0.0, 1.0, 1.0, 0.0,
+        4.0, 0.5, 0.0, 1.0, 0.0, 2.0,
+        5.0, 1.0, 0.0, 1.0, 0.0, 0.0,
+        6.0, 0.25, 0.0, 1.0, 2.0, 6.0,
+        // A gets half of X and all of Y. B gets X and both groups.
+        7.0, 3.0, 1.0, 0.5,
+        8.0, 3.0, 5.0, 0.25,
+        9.0, 2.0, 5.0, 0.5,
+        10.0, 4.0, 1.0, 1.0,
+        11.0, 0.0, 5.0, 1.0,
+        3.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0,
+        4.0, 2.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    ]
+}
+
+priv fn routed_engine(words: [f64]) -> Engine {
+    let e = open()
+    for (id, l, r) in [(1u32, 0.5f32, -1.0f32), (2, 0.25, 0.125)] {
+        assert e.begin_sample(id, 2, 8000)
+        assert e.write_sample(id, 0, 0, Vec.filled(8000, l))
+        assert e.write_sample(id, 1, 0, Vec.filled(8000, r))
+    }
+    assert e.set_plan(words) == PLAN_OK
+    assert e.play(0.0)
+    e
+}
+
+test "nested groups, two returns and their meters sum post-fader stereo samples" {
+    let e = routed_engine(routed_plan())
+    let (left, right) = render(mut e, 513, 127)
+    for i in 0..left.len() {
+        assert left[i] == 0.2265625 && right[i] == -0.1015625
+    }
+    let peaks = [0.0f32; 14]
+    assert e.meter_count() == peaks.len()
+    e.read_meters(mut peaks)
+    assert peaks == [
+        0.2265625, 0.1015625, // main
+        0.1875, 0.0625, // outer
+        0.1875, 0.0625, // A
+        0.125, 0.25, // inner
+        0.25, 0.5, // X
+        0.25, 0.125, // Y
+        0.078125, 0.078125, // B
+    ]
+    e.read_meters(mut peaks)
+    assert peaks == [0.0; 14]
+}
+
+test "a muted source feeds no sends and a muted return leaves other paths alone" {
+    let words = routed_plan()
+    words[23 + 6 * 3] = 0.0 // mute X
+    let e = routed_engine(words)
+    let (l, r) = render(mut e, 1, 1)
+    assert l[0] == 0.140625 && r[0] == 0.0703125
+    words[23 + 6 * 3] = 1.0
+    words[23 + 6] = 0.0 // mute A
+    let other = routed_engine(words)
+    let (a, b) = render(mut other, 1, 1)
+    assert a[0] == 0.1328125 && b[0] == -0.0703125
+}
+
+test "sends follow pan and a send level ramps over ten milliseconds" {
+    let words = routed_plan()
+    let e = routed_engine(words)
+    let _ = render(mut e, 32, 32)
+    // Short plan, same material and routes. Turn down X to A only.
+    words[14] = 0.0
+    words[15] = 0.0
+    words[59] = 0.0
+    assert e.set_plan(words[0..76]) == PLAN_OK
+    let (l, r) = render(mut e, 81, 7)
+    assert near(l[39], 0.2109375) && near(r[39], -0.0703125)
+    assert near(l[79], 0.1953125) && near(r[79], -0.0390625)
+    assert l[80] == l[79] && r[80] == r[79]
+
+    let pan = routed_plan()
+    pan[22 + 6 * 3] = -1.0 // X hard left
+    pan[23 + 6 * 4] = 0.0 // mute Y
+    let panned = routed_engine(pan)
+    let (pl, pr) = render(mut panned, 1, 1)
+    assert near(pl[0], 0.34375 * 0.25 * 1.41421356) && near(pr[0], 0.0)
+}
+
+test "only the source that changes destination dips through the old and new routes" {
+    let words = routed_plan()
+    let e = routed_engine(words)
+    let _ = render(mut e, 53, 53)
+    words[13] = 2.0
+    words[25 + 6 * 3] = 0.0 // X bypasses the inner group
+    assert e.set_plan(words) == PLAN_OK
+    let (l, r) = render(mut e, 49, 19)
+    // Y stays at (18,9)/128. X contributes (11,-22)/128 through the
+    // old route, then (15,-30)/128. Each 3 ms ramp takes 24 frames.
+    for i in 0u64..24 {
+        let down = (23 - i).to_f32() / 24.0
+        let up = (i + 1).to_f32() / 24.0
+        assert near(l[i], (18.0 + 11.0 * down) / 128.0)
+        assert near(r[i], (9.0 - 22.0 * down) / 128.0)
+        assert near(l[i + 24], (18.0 + 15.0 * up) / 128.0)
+        assert near(r[i + 24], (9.0 - 30.0 * up) / 128.0)
+    }
+    assert l[48] == l[47] && r[48] == r[47]
+}
+
+test "routed playback matches a reference across every block size and loop boundary" {
+    let words = routed_plan()
+    let period = 2051u64 // neither a whole step nor a whole worklet block
+    words[4] = 1.0
+    words[6] = period.to_f64() / RATE
+    let e = open()
+    add_steps(mut e, 1, 8000)
+    add_constant(mut e, 2, 8000, -0.25)
+    assert e.set_plan(words) == PLAN_OK
+    assert e.play(0.0)
+    let (want_l, want_r) = render(mut e, period * 3, 128)
+    assert !silent(want_l)
+    let l = [0.0f32; 4096]
+    let r = [0.0f32; 4096]
+    let at = 0u64
+    for n in 1u64..=4096 {
+        assert e.render(mut l[0..n], mut r[0..n]) == n
+        assert l[0..n] == want_l[at..at + n]
+        assert r[0..n] == want_r[at..at + n]
+        at = (at + n) % period
+    }
+}
+
+test "rendering groups and sends allocates nothing across a loop and plan swap" {
+    let h = bl_open(8000.0)
+    assert bl_sample_begin(h, 1, 1, 8000)
+    assert bl_sample_write(h, 1, 0, 0, Vec.filled(8000, 0.5f32))
+    let words = routed_plan()
+    words[4] = 1.0
+    words[6] = 103.0 / RATE
+    assert bl_plan(h, words) == PLAN_OK
+    assert bl_play(h, 0.0)
+    let l = [0.0f32; 128]
+    let r = [0.0f32; 128]
+    let initial = std.perf.heap_allocs()
+    assert bl_render(h, mut l, mut r) == 128
+    assert std.perf.heap_allocs() == initial
+    words[13] = 2.0
+    words[25 + 6 * 3] = 0.0 // route X straight to the outer group
+    assert bl_plan(h, words) == PLAN_OK
+    let before = std.perf.heap_allocs()
+    for _ in 0..10 { assert bl_render(h, mut l, mut r) == 128 }
+    assert std.perf.heap_allocs() == before
+    assert !silent(l) && !silent(r)
+    assert bl_close(h)
+}
+
+test "metronome bypasses a silent main fader" {
+    let words = plan([], [])
+    words[3] = 1.0
+    let full = open()
+    assert full.set_plan(words) == PLAN_OK && full.play(0.0)
+    words[7] = 0.0
+    let quiet = open()
+    assert quiet.set_plan(words) == PLAN_OK && quiet.play(0.0)
+    let (click, _) = render(mut full, 480, 128)
+    let (same, _) = render(mut quiet, 480, 63)
+    assert !silent(click) && same == click
+}
+
+test "deep gain chains cannot put nonfinite values into another track or the meters" {
+    let ids = Vec.from_fn(25) { i => (i + 1).to_f64() }
+    let words = plan(ids, [clip(23.0, 1.0, 0.0, 0.0, 128.0), clip(24.0, 2.0, 0.0, 0.0, 128.0)])
+    for i in 0..23u64 {
+        words[21 + 6 * i] = 100.0
+        words[24 + 6 * i] = 1.0
+        words[25 + 6 * (i + 1)] = i.to_f64()
+    }
+    let e = open()
+    add_constant(mut e, 1, 128, 1.0)
+    add_constant(mut e, 2, 128, 0.25)
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let (l, r) = render(mut e, 128, 128)
+    assert l[0] == 0.25 && r[127] == 0.25
+    let peaks = Vec.filled(e.meter_count(), 0.0f32)
+    e.read_meters(mut peaks)
+    for x in peaks { assert std.f32.is_finite(x) }
+}
+
+test "reposting a waiting route does not prolong the dip" {
+    let words = routed_plan()
+    let e = routed_engine(words)
+    let _ = render(mut e, 64, 64)
+    words[43] = 0.0
+    words[13] = 2.0
+    assert e.set_plan(words) == PLAN_OK
+    let _ = render(mut e, 12, 12)
+    assert e.set_plan(words) == PLAN_OK
+    let (l, _) = render(mut e, 36, 36)
+    assert near(l[35], 33.0 / 128.0)
+}
+
+// The routed plan with sample 1, at a level of `gain`, for all that reaches the bus of row `at`.
+priv fn covered_plan(at: f64, gain: f64) -> Vec<f64> {
+    let words = routed_plan()
+    words[15] = 3.0
+    let end = words.len() - 6
+    let out = words[0..end].to_vec()
+    for x in [at, 1.0, 0.0, 0.0, 1.0, gain, 0.0, 0.0, 1.0] { out.push(x) }
+    for x in words[end..] { out.push(x) }
+    out
+}
+
+test "a clip on a group, a return or the main track stands in for all that reaches it" {
+    // Without the member tracks the outer group brings 0.1875 and return B 0.078125, both at half the main level.
+    let group = routed_engine(covered_plan(0.0, 1.0))
+    let (a, _) = render(mut group, 200, 64)
+    // The group's own fader is at 0.5, and it still feeds B at 0.25, in place of 0.1875 of its members.
+    let before = 0.2265625f32
+    let gained = (0.5f32 * 0.5 - 0.1875) * 0.5 + (0.5f32 * 0.5 - 0.1875) * 0.25 * 0.5
+    assert near(a[0], before + gained) && near(a[199], a[0])
+    let back = routed_engine(covered_plan(5.0, 1.0))
+    let (b, _) = render(mut back, 200, 64)
+    assert near(b[0], before + (0.5f32 * 0.25 - 0.078125) * 0.5) && near(b[199], b[0])
+    let main = routed_engine(covered_plan(6.0, 0.5))
+    let (c, d) = render(mut main, 200, 64)
+    assert near(c[0], 0.125) && near(d[0], -0.25) && near(c[199], 0.125)
+    // The members are still measured.
+    let peaks = [0.0f32; 14]
+    main.read_meters(mut peaks)
+    assert peaks[8] == 0.25 && peaks[2] == 0.1875
+    // It takes over and leaves without a gap.
+    assert main.set_plan(routed_plan()) == PLAN_OK
+    let (e, _) = render(mut main, 200, 64)
+    for i in 1..e.len() { assert (e[i] - e[i - 1]).abs() < 0.01 }
+    assert near(e[199], before)
+    // After the end of the clip there is silence, not the members.
+    assert main.set_plan(covered_plan(6.0, 0.5)) == PLAN_OK && main.play(1.5)
+    let (f, _) = render(mut main, 400, 64)
+    assert f[399] == 0.0
+}

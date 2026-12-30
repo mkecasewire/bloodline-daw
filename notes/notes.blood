@@ -1,2 +1,156 @@
-/// Editing tools for notes: quantise, scales, chords and arpeggios.
+/// Pure piano roll edits. All times are in quarter-note beats.
 namespace notes
+
+/// Minimum note length, one tick at 960 ticks per beat.
+pub const MIN_LENGTH: f64 = 1.0 / 960.0
+
+// Keep plenty of precision for sub-tick differences even at the end of a song.
+priv const LIMIT: f64 = 1000000000.0
+
+/// A note with MIDI pitch and linear velocity.
+@derive(Copy, Eq, Show)
+pub struct Note {
+    pub start: f64
+    pub length: f64
+    pub pitch: i32
+    pub velocity: f64 = 1.0
+    pub mute: bool = false
+    /// How often it plays, from 0 to 1.
+    pub chance: f64 = 1.0
+    /// How far its velocity may go up or down, from -1 to 1.
+    pub range: f64 = 0.0
+    /// Exactly one of the notes with the same number plays; 0 is none.
+    pub group: u32 = 0
+}
+
+/// Invalid input, or an edit whose result would exceed the time or size limit.
+@derive(Copy, Eq, Show)
+pub enum Invalid { BadNote, BadSetting, TooLarge }
+
+priv fn between(x: f64, lo: f64, hi: f64) -> bool { x >= lo && x <= hi }
+
+priv fn check_note(n: Note) fails { Invalid } {
+    if !between(n.start, 0.0, LIMIT) || !between(n.length, MIN_LENGTH, LIMIT) ||
+        !between(n.velocity, 0.0, 1.0) || n.pitch < 0 || n.pitch > 127 ||
+        !between(n.chance, 0.0, 1.0) || !between(n.range, -1.0, 1.0) {
+        fail .BadNote
+    }
+}
+
+priv fn check_notes(xs: [Note]) fails { Invalid } {
+    for n in xs { check_note(n)? }
+}
+
+// Drop voices that move outside MIDI range. Widen before adding any user-supplied interval.
+priv fn emit(mut out: Vec<Note>, n: Note, pitch: i64) {
+    if pitch >= 0 && pitch <= 127 { out.push(Note { pitch: pitch.to_i32(), ..n }) }
+}
+
+/// Shifts by semitones, dropping out-of-range notes.
+pub fn transpose(xs: [Note], semitones: i32) -> Vec<Note> fails { Invalid } {
+    let out = Vec.with_capacity<Note>(xs.len)
+    for n in xs {
+        check_note(n)?
+        emit(mut out, n, n.pitch.to_i64() + semitones.to_i64())
+    }
+    out
+}
+
+/// Mirrors each note within the selection, preserving its duration.
+pub fn reverse(xs: [Note]) -> Vec<Note> fails { Invalid } {
+    check_notes(xs)?
+    let first = LIMIT
+    let last = 0.0f64
+    for n in xs {
+        first = std.f64.min(first, n.start)
+        last = std.f64.max(last, n.start + n.length)
+    }
+    let out = xs.to_vec()
+    for n in mut out {
+        n.start = first + (last - (n.start + n.length))
+        if n.start > LIMIT { fail .TooLarge }
+    }
+    out
+}
+
+/// Multiplies starts and lengths by a positive factor about beat zero.
+pub fn scale_time(xs: [Note], factor: f64) -> Vec<Note> fails { Invalid } {
+    if !factor.is_finite() || factor <= 0.0 { fail .BadSetting }
+    let out = xs.to_vec()
+    for n in mut out {
+        check_note(n)?
+        n.start *= factor
+        n.length = std.f64.max(MIN_LENGTH, n.length * factor)
+        if n.start > LIMIT || n.length > LIMIT { fail .TooLarge }
+    }
+    out
+}
+
+/// Scales velocities by a non-negative factor, clipping at 1.
+pub fn scale_velocity(xs: [Note], factor: f64) -> Vec<Note> fails { Invalid } {
+    if !factor.is_finite() || factor < 0.0 { fail .BadSetting }
+    let out = xs.to_vec()
+    for n in mut out {
+        check_note(n)?
+        n.velocity = std.f64.min(1.0, n.velocity * factor)
+    }
+    out
+}
+
+/// Sets velocity by onset, from the first onset to the last. A single chord gets the first value.
+pub fn ramp_velocity(xs: [Note], from: f64, to: f64) -> Vec<Note> fails { Invalid } {
+    if !between(from, 0.0, 1.0) || !between(to, 0.0, 1.0) { fail .BadSetting }
+    let first = LIMIT
+    let last = 0.0f64
+    for n in xs {
+        check_note(n)?
+        first = std.f64.min(first, n.start)
+        last = std.f64.max(last, n.start)
+    }
+    let out = xs.to_vec()
+    for n in mut out {
+        let t = if first == last { 0.0 } else { (n.start - first) / (last - first) }
+        n.velocity = (1.0 - t) * from + t * to
+    }
+    out
+}
+
+priv fn by_start(xs: [Note]) -> Vec<Note> fails { Invalid } {
+    check_notes(xs)?
+    let out = xs.to_vec()
+    out.sort_by { a, b => a.start.cmp(b.start) }
+    out
+}
+
+/// Extends or trims a chord to the next onset. Starts less than one tick apart are one chord.
+/// The final chord keeps its lengths.
+pub fn legato(xs: [Note]) -> Vec<Note> fails { Invalid } {
+    let out = by_start(xs)?
+    let chord = 0u64
+    for i in 1..out.len() {
+        if out[i].start - out[chord].start >= MIN_LENGTH {
+            for j in chord..i { out[j].length = std.f64.max(MIN_LENGTH, out[i].start - out[j].start) }
+            chord = i
+        }
+    }
+    out
+}
+
+/// Trims overlaps on each pitch. Two starts less than one tick apart keep only the first.
+pub fn remove_overlaps(xs: [Note]) -> Vec<Note> fails { Invalid } {
+    let sorted = by_start(xs)?
+    let last = Vec.filled(128, sorted.len())
+    let out = Vec.with_capacity<Note>(sorted.len())
+    for n in sorted {
+        let p = n.pitch.to_u64()
+        let i = last[p]
+        if i < out.len() {
+            let gap = n.start - out[i].start
+            if gap < MIN_LENGTH { continue }
+            out[i].length = std.f64.min(out[i].length, gap)
+        }
+        last[p] = out.len()
+        out.push(n)
+    }
+    out
+}

@@ -1,0 +1,297 @@
+/// Tests for note clips, racks, automation, devices and the mixer. The XML is written by hand. Notes, Simpler, sends and
+/// envelopes, racks, EQ Eight and Compressor follow what Live 9 to 12 save.
+namespace ableton
+
+priv fn set_to(name: str, value: str) -> str { "<$name>${v("Manual", value)}</$name>" }
+
+// A track of notes with these arrangement clips, envelopes and devices.
+priv fn midi(clips: str, envelopes: str, devices: str) -> str {
+    let sequencer = "<MainSequencer><ClipTimeable><ArrangerAutomation><Events>$clips</Events></ArrangerAutomation></ClipTimeable><MidiControllers><ControllerTargets.0 Id=\"70\" /><ControllerTargets.1 Id=\"71\" /></MidiControllers></MainSequencer>"
+    let mix = "<Mixer><Volume>${v("Manual", "0.8")}<AutomationTarget Id=\"50\" /><ModulationTarget Id=\"51\" /></Volume><Pan>${v("Manual", "0.25")}<AutomationTarget Id=\"52\" /></Pan></Mixer>"
+    "<MidiTrack Id=\"2\"><Name>${v("UserName", "Keys")}</Name>${v("Color", "7")}$envelopes<DeviceChain>$mix$sequencer<DeviceChain><Devices>$devices</Devices></DeviceChain></DeviceChain></MidiTrack>"
+}
+
+priv fn note_clip(notes: str, envelopes: str) -> str {
+    "<MidiClip>${v("CurrentStart", "8")}${v("CurrentEnd", "24")}<Loop>${v("LoopStart", "0")}${v("LoopEnd", "4")}${v("StartRelative", "1")}${v("LoopOn", "true")}</Loop>${v("Name", "Riff")}${v("Color", "12")}${v("Disabled", "false")}<Envelopes><Envelopes>$envelopes</Envelopes></Envelopes><Notes><KeyTracks><KeyTrack><Notes>$notes</Notes>${v("MidiKey", "64")}</KeyTrack></KeyTracks></Notes></MidiClip>"
+}
+
+priv fn envelope(tag: str, id: str, events: str) -> str {
+    "<$tag><EnvelopeTarget>${v("PointeeId", id)}</EnvelopeTarget><Automation><Events>$events</Events></Automation></$tag>"
+}
+
+priv fn float(time: str, value: str) -> str { "<FloatEvent Id=\"0\" Time=\"$time\" Value=\"$value\" />" }
+
+priv fn part(file: str, keys: (str, str), more: str) -> str {
+    "<MultiSamplePart>${v("IsActive", "true")}<KeyRange>${v("Min", keys.0)}${v("Max", keys.1)}</KeyRange>${v("RootKey", "60")}${v("SampleStart", "4410")}${v("SampleEnd", "22050")}$more${sample(file, "44100")}</MultiSamplePart>"
+}
+
+priv fn sampler(tag: str, parts: str, more: str) -> str {
+    "<$tag>${set_to("On", "true")}<Player><MultiSampleMap><SampleParts>$parts</SampleParts></MultiSampleMap></Player>$more</$tag>"
+}
+
+priv fn chain(tag: str, name: str, gain: str, more: str, devices: str) -> str {
+    "<$tag><Name>${v("UserName", name)}</Name><DeviceChain><MidiToAudioDeviceChain><Devices>$devices</Devices></MidiToAudioDeviceChain></DeviceChain><MixerDevice>${set_to("Speaker", "true")}${set_to("Volume", gain)}${set_to("Panorama", "-0.5")}</MixerDevice>$more</$tag>"
+}
+
+priv fn pad(received: str, choke: str) -> str {
+    "<BranchInfo>${v("ReceivingNote", received)}${v("SendingNote", "60")}${v("ChokeGroup", choke)}</BranchInfo>"
+}
+
+priv fn rack(tag: str, chains: str) -> str { "<$tag>${set_to("On", "true")}<Branches>$chains</Branches></$tag>" }
+
+test "note clips keep every note and where they loop" {
+    let notes = "<MidiNoteEvent Time=\"2\" Duration=\"0.5\" Velocity=\"90\" OffVelocity=\"30\" Probability=\"0.75\" VelocityDeviation=\"-30\" IsEnabled=\"false\" /><MidiNoteEvent Time=\"1\" Duration=\"0.25\" Velocity=\"400\" /><MidiNoteEvent Time=\"3\" Duration=\"nan\" />"
+    let t = set_of(midi(note_clip(notes, ""), "", "")).tracks[0].clone()
+    assert t.note_clips.len() == 1 && t.clips.is_empty()
+    let c = t.note_clips[0].clone()
+    assert c.name == "Riff" && c.colour == .Some(12) && !c.off
+    assert c.place == Place { start: 8.0, length: 16.0, offset: 1.0, loop_on: true, loop_start: 0.0, loop_end: 4.0 }
+    // In order of time; a missing release strength is Live's own 64; a note without a length is dropped.
+    assert c.notes.len() == 2
+    assert c.notes[0] == NoteEvent { start: 1.0, length: 0.25, key: 64.0, velocity: 127.0, release: 64.0, chance: 1.0, off: false }
+    assert c.notes[1] == NoteEvent { start: 2.0, length: 0.5, key: 64.0, velocity: 90.0, release: 30.0, chance: 0.75, range: -30.0, off: true }
+}
+
+test "track automation starts with the song" {
+    let volume = envelope("AutomationEnvelope", "50", "${float("-63072000", "0.5")}${float("4", "0.5")}${float("8", "9")}${float("8", "0")}${float("6", "1")}${float("9", "x")}")
+    let pan = envelope("AutomationEnvelope", "52", float("-63072000", "-0.25"))
+    let s = set_of(midi("", "<AutomationEnvelopes><Envelopes>$volume$pan</Envelopes></AutomationEnvelopes>", ""))
+    let strip = s.tracks[0].strip.clone()
+    let want: [(f64, f64); 4] = [(0.0, 0.5), (4.0, 0.5), (8.0, 2.0), (8.0, 0.0)]
+    assert strip.volume.len() == 4
+    for i in 0..4 { assert strip.volume[i] == Point { time: want[i].0, value: want[i].1 } }
+    assert strip.position.len() == 1 && strip.position[0] == Point { time: 0.0, value: -0.25 }
+    assert strip.gain == 0.8 && strip.pan == 0.25 && s.left_out.is_empty() && s.changed.is_empty()
+}
+
+// The height of the pieces at a time.
+priv fn height(xs: Vec<Point>, time: f64) -> f64 {
+    for i in 1..xs.len() {
+        let (a, b) = (xs[i - 1], xs[i])
+        if time <= b.time { return a.value + (b.value - a.value) * (time - a.time) / (b.time - a.time) }
+    }
+    xs[xs.len() - 1].value
+}
+
+test "a curve becomes a few straight pieces close to it" {
+    // Control points, and the most pieces that it may take.
+    let cases: [((f64, f64, f64, f64), u64); 4] = [((0.5, 0.0, 0.5, 0.0), 12), ((0.0, 0.5, 0.5, 1.0), 12), ((1.0, 0.0, 1.0, 0.0), 20), ((0.5, 0.0, 0.5, 1.0), 12)]
+    for ((x1, y1, x2, y2), most) in cases {
+        let bent = float("4", "-10").replace(" />", " CurveControl1X=\"$x1\" CurveControl1Y=\"$y1\" CurveControl2X=\"$x2\" CurveControl2Y=\"$y2\" />")
+        let made = set_of(midi(note_clip("", envelope("ClipEnvelope", "71", "${float("0", "-10")}$bent${float("12", "30")}${float("16", "0")}")), "", ""))
+        let xs = made.tracks[0].note_clips[0].envelopes[0].points.clone()
+        assert xs[0] == Point { time: 0.0, value: -10.0 } && xs[1] == Point { time: 4.0, value: -10.0 }
+        assert xs[xs.len() - 2] == Point { time: 12.0, value: 30.0 } && xs[xs.len() - 1] == Point { time: 16.0, value: 0.0 }
+        assert xs.len() > 6 && xs.len() <= 3 + most
+        let largest: f64 = 0.0
+        for i in 0..1001 {
+            let t = i.to_f64() / 1000.0
+            let (one, two, end) = (3.0 * t * (1.0 - t) * (1.0 - t), 3.0 * t * t * (1.0 - t), t * t * t)
+            largest = std.f64.max(largest, (height(xs, 4.0 + 8.0 * (one * x1 + two * x2 + end)) - (-10.0 + 40.0 * (one * y1 + two * y2 + end))).abs())
+        }
+        // A hundredth of the height, which is 40, and a little for what lies between the places looked at.
+        assert largest <= 0.42
+    }
+    // Damaged control points stay between the two events. A curve between equal values, or in no time, is nothing.
+    for (at, value) in [("8", "1"), ("8", "0"), ("0", "1")] {
+        let odd = float("0", "0").replace(" />", " CurveControl1X=\"9e99\" CurveControl1Y=\"-7\" CurveControl2X=\"nan\" CurveControl2Y=\"\" />")
+        let xs = set_of(midi(note_clip("", envelope("ClipEnvelope", "71", "$odd${float(at, value)}")), "", "")).tracks[0].note_clips[0].envelopes[0].points.clone()
+        assert !xs.view_of().any({ p => !(p.value >= 0.0 && p.value <= 1.0 && p.time >= 0.0 && p.time <= 8.0) }) && (at == "8" && value == "1" || xs.len() == 2)
+    }
+}
+
+test "automation of sends" {
+    let send = "<Send>${v("Manual", "0.5")}<AutomationTarget Id=\"60\" /></Send>"
+    let sends = "<Sends><TrackSendHolder>$send</TrackSendHolder></Sends>"
+    let level = envelope("AutomationEnvelope", "60", "${float("-63072000", "0.0003162277571")}${float("4", "1")}")
+    let s = set_of(midi("", "<AutomationEnvelopes><Envelopes>$level</Envelopes></AutomationEnvelopes>", "").replace("</Mixer>", "$sends</Mixer>"))
+    let moves = s.tracks[0].strip.send_moves.clone()
+    assert moves.len() == 1 && moves[0].len() == 2 && moves[0][1] == Point { time: 4.0, value: 1.0 } && moves[0][0].value > 0.9
+    assert s.changed.is_empty() && s.left_out.is_empty()
+}
+
+test "up to Live 9 the automation lies inside the settings" {
+    let own = "<ArrangerAutomation><Events>${float("-63072000", "0.5")}${float("4", "0.5")}${float("8", "0.25")}</Events></ArrangerAutomation>"
+    let glue = "<GlueCompressor><Makeup>$own${v("Manual", "3")}<AutomationTarget Id=\"90\" /></Makeup></GlueCompressor>"
+    let s = set_of(midi("", "", glue).replace("<Volume>", "<Volume>$own")).tracks[0].strip.clone()
+    let want = [Point { time: 0.0, value: 0.5 }, Point { time: 4.0, value: 0.5 }, Point { time: 8.0, value: 0.25 }]
+    assert s.volume == want && s.position.is_empty() && s.devices[0].params[0].name == "Makeup" && s.devices[0].params[0].moves == want
+}
+
+test "clip envelopes name what they control" {
+    let all = "${envelope("ClipEnvelope", "71", "${float("0", "10")}${float("2", "20")}")}${envelope("ClipEnvelope", "51", float("1", "0.5"))}${envelope("ClipEnvelope", "999", float("1", "0.5"))}"
+    let made = set_of(midi(note_clip("", all), "", "")).tracks[0].note_clips[0].envelopes.clone()
+    assert made.len() == 3
+    assert made[0].target == "controller 1" && !made[0].relative && made[0].points.len() == 2 && made[0].points[1] == Point { time: 2.0, value: 20.0 }
+    assert made[1].target == "volume" && made[1].relative && made[2].target == ""
+
+    let gain = "<Envelopes><Envelopes>${envelope("ClipEnvelope", "80", float("0", "0.5"))}</Envelopes></Envelopes>"
+    let c = clip(("4", "8"), ("0", "4", "0"), "false", "false", "$gain${sample("a.wav", "441000")}")
+    let track = audio_track(c, "").replace("<MainSequencer>", "<MainSequencer><VolumeModulationTarget Id=\"80\" />")
+    let moves = set_of(track).tracks[0].clip_moves.clone()
+    assert moves.len() == 1 && moves[0].place.start == 4.0 && moves[0].envelopes[0].target == "clip volume"
+
+    // Where it is not clear when or how an envelope works, it has no name: moving, in a clip counted in seconds; the
+    // pitch of such a clip; and one with a loop of its own.
+    let bend = "${envelope("ClipEnvelope", "80", "${float("0", "0.5")}${float("1", "1")}")}${envelope("ClipEnvelope", "81", float("0", "3"))}"
+    let own = bend.replace("</ClipEnvelope>", "<LoopSlot><Value><ClipLoop /></Value></LoopSlot></ClipEnvelope>")
+    let re_pitch = "${v("WarpMode", "3")}"
+    for (warped, inside, more, want) in [
+        ("true", bend.clone(), "", "clip volume, clip transposition"), ("false", bend.clone(), "", ", "), ("true", bend, re_pitch, "clip volume, "), ("true", own, "", ", ")
+    ] {
+        let c = clip(("4", "8"), ("0", "4", "0"), "false", warped, "$more<Envelopes><Envelopes>$inside</Envelopes></Envelopes>${sample("a.wav", "441000")}")
+        let xml = audio_track(c, "").replace("<MainSequencer>", "<MainSequencer><VolumeModulationTarget Id=\"80\" /><TranspositionModulationTarget Id=\"81\" />")
+        assert std.text.join([e.target.clone() for e in set_of(xml).tracks[0].clip_moves[0].envelopes], ", ") == want
+    }
+}
+
+test "pads of a drum rack play their recordings" {
+    let sound = "<VolumeAndPan>${set_to("Volume", "-6.020599913279624")}${set_to("Panorama", "0.25")}${set_to("VolumeVelScale", "0.35")}<Envelope>${set_to("AttackTime", "10")}${set_to("DecayTime", "200")}${set_to("SustainLevel", "0.5")}${set_to("ReleaseTime", "50")}</Envelope><OneShotEnvelope>${set_to("FadeInTime", "20")}${set_to("FadeOutTime", "30")}</OneShotEnvelope></VolumeAndPan><Pitch>${set_to("TransposeKey", "-2")}${set_to("TransposeFine", "50")}</Pitch><Globals>${v("PlaybackMode", "1")}</Globals>"
+    let kick = chain("DrumBranch", "Kick", "0.5", pad("92", "0"), sampler("OriginalSimpler", part("kick.wav", ("0", "127"), ""), sound))
+    let hat = chain("DrumBranch", "Hat", "1", pad("86", "3"), sampler("OriginalSimpler", part("hat.wav", ("0", "127"), ""), ""))
+    let t = set_of(midi("", "", rack("DrumGroupDevice", "$kick$hat"))).tracks[0].strip.clone()
+    assert t.zones.len() == 2
+    let k = t.zones[0].clone()
+    assert k.file.path == "kick.wav" && k.low_key == 36 && k.high_key == 36 && k.soft == 0 && k.loud == 127
+    assert near(k.semitones, -1.5) && near(k.from, 0.1) && near(k.to, 0.5) && near(k.gain, 0.25) && near(k.pan, -0.25)
+    assert k.playback == .OneShot && k.choke == 0 && !k.mute && !k.reversed && near(k.velocity, 0.35)
+    assert near(k.attack, 0.02) && k.decay == 0.0 && k.sustain == 1.0 && near(k.release, 0.03)
+    let h = t.zones[1].clone()
+    assert h.file.path == "hat.wav" && h.low_key == 42 && h.choke == 3 && h.semitones == 0.0 && h.playback == .Held
+    assert t.devices.len() == 1 && t.devices[0].kind == "DrumGroupDevice" && t.devices[0].chains.len() == 2
+    assert t.devices[0].chains[1].name == "Hat" && t.devices[0].chains[1].devices[0].kind == "OriginalSimpler"
+}
+
+test "a Sampler has a zone for each recording" {
+    let soft = "<VelocityRange>${v("Min", "1")}${v("Max", "63")}</VelocityRange>${v("Volume", "0.5")}${v("TuneScale", "50")}"
+    let off = part("off.wav", ("0", "127"), "").replace("<IsActive Value=\"true\" />", "<IsActive Value=\"false\" />")
+    let device = sampler("MultiSampler", "${part("low.wav", ("0", "59"), soft)}${part("high.wav", ("60", "127"), "")}$off", "")
+    let s = set_of(midi("", "", device))
+    let z = s.tracks[0].strip.zones.clone()
+    assert z.len() == 2 && z[0].high_key == 59 && z[0].soft == 1 && z[0].loud == 63 && z[0].gain == 0.5
+    assert z[0].semitones == -30.0 && z[0].per_key == 0.5 && z[1].low_key == 60 && z[1].semitones == 0.0 && z[1].per_key == 1.0
+    // Nobody is asked for audio that is not used yet.
+    assert s.files.is_empty()
+}
+
+test "a rack in a rack" {
+    let zone = "<ZoneSettings><KeyRange>${v("Min", "62")}${v("Max", "70")}</KeyRange></ZoneSettings>"
+    let layers = "${chain("InstrumentBranch", "In", "0.5", "", sampler("OriginalSimpler", part("in.wav", ("0", "127"), ""), ""))}${chain("InstrumentBranch", "Out", "1", zone, sampler("OriginalSimpler", part("out.wav", ("0", "127"), ""), ""))}"
+    let kit = rack("DrumGroupDevice", chain("DrumBranch", "Pad", "0.5", pad("90", "1"), rack("InstrumentGroupDevice", layers)))
+    let strip = set_of(midi("", "", kit)).tracks[0].strip.clone()
+    // The pad sends key 60, which the second layer does not take.
+    assert strip.zones.len() == 1 && strip.zones[0].file.path == "in.wav" && strip.zones[0].low_key == 38
+    assert strip.zones[0].semitones == 0.0 && strip.zones[0].gain == 0.25 && strip.zones[0].pan == -1.0 && strip.zones[0].choke == 1
+    let inner = strip.devices[0].chains[0].devices[0].clone()
+    assert inner.kind == "InstrumentGroupDevice" && inner.chains.len() == 2 && inner.chains[1].name == "Out"
+}
+
+test "devices in order with their settings" {
+    let eq = "<Eq8>${set_to("On", "true")}<Bands.0><ParameterA>${set_to("IsOn", "true")}${set_to("Freq", "80")}${set_to("Gain", "-3")}</ParameterA></Bands.0></Eq8>"
+    let comp = "<Compressor2>${set_to("On", "false")}${v("UserName", "Glue")}${set_to("Threshold", "0.1")}${set_to("Ratio", "4")}</Compressor2>"
+    let d = set_of(midi("", "", "$eq$comp<Delay>${set_to("Feedback", "0.2")}</Delay><Reverb>${set_to("DecayTime", "2500")}</Reverb><Saturator>${set_to("Drive", "3")}</Saturator>")).tracks[0].strip.devices.clone()
+    assert d.len() == 5 && d[0].kind == "Eq8" && d[0].name == "Eq8" && d[0].on && d[0].params.len() == 3
+    assert d[0].params[0] == Param { name: "Bands.0.ParameterA.IsOn", value: 1.0 }
+    assert d[0].params[1] == Param { name: "Bands.0.ParameterA.Freq", value: 80.0 } && d[0].params[2].value == -3.0
+    assert d[1].kind == "Compressor2" && d[1].name == "Glue" && !d[1].on && d[1].params[1] == Param { name: "Ratio", value: 4.0 }
+    assert d[2].params[0] == Param { name: "Feedback", value: 0.2 } && d[3].params[0] == Param { name: "DecayTime", value: 2500.0 }
+    assert d[4].kind == "Saturator" && d[4].params[0] == Param { name: "Drive", value: 3.0 }
+}
+
+test "groups, returns and sends" {
+    let group = "<GroupTrack Id=\"5\"><Name>${v("UserName", "Bus")}</Name>${v("TrackGroupId", "-1")}<DeviceChain>${mixer("0.5", "true", "")}</DeviceChain></GroupTrack>"
+    let inner = group.replace("Id=\"5\"", "Id=\"6\"").replace("\"-1\"", "\"5\"").replace("Bus", "Sub")
+    let sends = "<Sends><TrackSendHolder>${set_to("Send", "0.0003162277571")}</TrackSendHolder><TrackSendHolder>${set_to("Send", "0.5")}</TrackSendHolder></Sends>"
+    let track = audio_track("", "").replace("<TrackGroupId Value=\"-1\" />", "<TrackGroupId Value=\"6\" />").replace("</Mixer>", "$sends</Mixer>")
+    let back = "<ReturnTrack Id=\"7\"><Name>${v("EffectiveName", "A-Reverb")}</Name><DeviceChain>${mixer("0.7", "true", "")}<DeviceChain><Devices><Reverb /></Devices></DeviceChain></DeviceChain></ReturnTrack>"
+    let s = set_of("$group$inner$track$back")
+    assert s.groups.len() == 2 && s.groups[0].name == "Bus" && s.groups[0].group == .None && s.groups[1].group == .Some(0)
+    let strip = s.tracks[0].strip.clone()
+    assert strip.group == .Some(1) && strip.gain == 0.25 && s.tracks[0].gain == 0.0625
+    assert strip.sends.len() == 2 && strip.sends[0] == 0.0 && strip.sends[1] == 0.5
+    assert s.returns.len() == 1 && s.returns[0].name == "A-Reverb" && s.returns[0].gain == 0.7 && s.returns[0].devices[0].kind == "Reverb"
+    assert s.main.gain == 0.5&& !s.cut_short && s.left_out.is_empty()
+    // The groups come before the track.
+    assert s.groups[0].place < s.groups[1].place && s.groups[1].place < strip.place
+}
+
+test "nonsense values never stop the program" {
+    let notes = "<MidiNoteEvent Time=\"2\" Duration=\"0.5\" Velocity=\"90\" OffVelocity=\"30\" Probability=\"0.75\" />"
+    let clips = note_clip(notes, envelope("ClipEnvelope", "71", "${float("0", "10")}${float("3", "20")}"))
+    let zone = "<ZoneSettings><KeyRange>${v("Min", "10")}${v("Max", "100")}</KeyRange></ZoneSettings>"
+    let layer = chain("InstrumentBranch", "In", "0.6", zone, sampler("MultiSampler", part("a.wav", ("5", "120"), v("TuneScale", "101")), ""))
+    let kit = rack("DrumGroupDevice", chain("DrumBranch", "Pad", "0.6", pad("90", "2"), rack("InstrumentGroupDevice", layer)))
+    let curve = envelope("AutomationEnvelope", "50", "${float("-63072000", "0.4")}${float("4", "0.9")}")
+    let good = midi(clips, "<AutomationEnvelopes><Envelopes>$curve</Envelopes></AutomationEnvelopes>", kit)
+    for value in ["", "nan", "inf", "-1", "1e300", "-1e300", "0", "1e-300", "0.5", "x"] {
+        for old in ["8", "24", "0", "4", "1", "2", "0.5", "90", "30", "0.75", "64", "10", "100", "5", "120", "101", "3", "20", "0.6", "-0.5", "60", "4410", "22050", "44100", "-63072000", "0.4", "0.9", "0.8"] {
+            let s = set_of(good.replace("\"$old\"", "\"$value\""))
+            assert s.tracks.len() == 1
+            let t = s.tracks[0].clone()
+            for z in t.strip.zones {
+                assert z.low_key <= z.high_key && z.high_key <= 127 && z.from <= z.to && z.gain.is_finite() && z.semitones.is_finite()
+            }
+            for p in t.strip.volume { assert p.time >= 0.0 && p.value >= 0.0 && p.value <= 2.0 }
+            for c in t.note_clips {
+                assert c.place.length > 0.0
+                for n in c.notes { assert n.length > 0.0 && n.start.is_finite() }
+                for e in c.envelopes { for p in e.points { assert p.time.is_finite() && p.value.is_finite() } }
+            }
+        }
+    }
+}
+
+test "more than the limits is cut short" {
+    let deep = "<Saturator />"
+    for _ in 0..40 { deep = rack("AudioEffectGroupDevice", chain("AudioEffectBranch", "x", "1", "", deep)) }
+    assert set_of(midi("", "", deep)).cut_short
+    let parts = ""
+    let one = part("a.wav", ("0", "127"), "")
+    for _ in 0..10001 { parts.push(one) }
+    let zones = set_of(midi("", "", sampler("MultiSampler", parts, "")))
+    assert zones.cut_short && zones.tracks[0].strip.zones.len() == 10000
+    let many = ""
+    for _ in 0..200001 { many.push("<MidiNoteEvent Duration=\"1\" />") }
+    let notes = set_of(midi(note_clip(many, ""), "", ""))
+    assert notes.cut_short && notes.tracks[0].note_clips[0].notes.len() == 200000
+    let points = ""
+    for _ in 0..200001 { points.push("<FloatEvent Time=\"1\" Value=\"1\" />") }
+    let curve = set_of(midi(note_clip("", envelope("ClipEnvelope", "71", points)), "", ""))
+    assert curve.cut_short && curve.tracks[0].note_clips[0].envelopes[0].points.len() == 200000
+}
+
+test "loops, filters and the Drum Sampler of Live 12" {
+    let loop_ = "<SustainLoop>${v("Start", "8820")}${v("End", "17640")}${v("Mode", "1")}</SustainLoop>"
+    let filter = "<Filter>${set_to("IsOn", "true")}<Slot><Value><MultiSamplerFilter>${set_to("Freq", "900")}<Envelope>${set_to("IsOn", "true")}${set_to("Amount", "12")}</Envelope></MultiSamplerFilter></Value></Slot></Filter>"
+    let z = set_of(midi("", "", sampler("MultiSampler", part("a.wav", ("0", "127"), loop_), filter))).tracks[0].strip.zones[0].clone()
+    assert near(z.loop_start, 0.2) && near(z.loop_end, 0.4) && z.cutoff == 900.0 && z.lost == ["the filter envelope"]
+    // Half of what plays, from 0.1 to 0.5 s, counted from the end.
+    let own = "<OriginalSimpler><Player><LoopModulators>${set_to("LoopOn", "true")}${set_to("LoopLength", "0.5")}</LoopModulators><MultiSampleMap><SampleParts>${part("a.wav", ("0", "127"), "")}</SampleParts></MultiSampleMap></Player></OriginalSimpler>"
+    let s = set_of(midi("", "", own)).tracks[0].strip.zones[0].clone()
+    assert near(s.loop_start, 0.3) && near(s.loop_end, 0.5) && s.cutoff == 0.0 && s.lost.is_empty()
+    // Simpler begins a quarter into that part and plays half of the rest: 0.2 to 0.35 s, of which the loop is half.
+    let share = own.replace("<LoopModulators>", "<LoopModulators>${v("IsModulated", "true")}${set_to("SampleStart", "0.25")}${set_to("SampleLength", "0.5")}")
+    let s = set_of(midi("", "", share)).tracks[0].strip.zones[0].clone()
+    assert near(s.from, 0.2) && near(s.to, 0.35) && near(s.loop_start, 0.275) && near(s.loop_end, 0.35)
+
+    let cell = "<DrumCell>${set_to("On", "true")}<UserSample><Value>${sample("c.wav", "44100")}</Value></UserSample>${set_to("Voice_Transpose", "5")}${set_to("Voice_PlaybackStart", "0.25")}${set_to("Voice_PlaybackLength", "0.5")}${set_to("Volume", "-6.020599913279624")}</DrumCell>"
+    let c = set_of(midi("", "", rack("DrumGroupDevice", chain("DrumBranch", "Kick", "1", pad("92", "0"), cell)))).tracks[0].strip.clone()
+    assert c.zones.len() == 1 && c.zones[0].low_key == 36 && c.zones[0].semitones == 5.0 && near(c.zones[0].gain, 0.5)
+    assert near(c.zones[0].from, 0.25) && near(c.zones[0].to, 0.75) && c.zones[0].playback == .OneShot && c.devices[0].chains[0].key == .Some(36)
+}
+
+test "a clip names its colour in the numbers of its track, or has none" {
+    let riff = note_clip("", "")
+    let own = riff.replace(v("Color", "12"), "")
+    assert own != riff
+    // Up to Live 10 the number has another name, and the first colour is 140.
+    let xs: Vec<str> = [riff, own.replace("</MidiClip>", "${v("ColorIndex", "152")}</MidiClip>"), own.replace("</MidiClip>", "${v("Color", "-1")}</MidiClip>"), own]
+    assert [c.colour for c in set_of(midi(std.text.join(xs, ""), "", "")).tracks[0].note_clips] == [.Some(12), .Some(12), .None, .None]
+}
+
+test "a line of ours stands for a curve of Live's only where the two are alike" {
+    for (b, fits) in [(Bend { x1: 0.35, y1: 0.27, x2: 0.73, y2: 0.66 }, true), (Bend { x1: 0.27, y1: 0.35, x2: 0.66, y2: 0.73 }, true), (Bend { x1: 0.5, y1: 0.0, x2: 0.5, y2: 1.0 }, false), (Bend { x1: 1.0, y1: 0.0, x2: 1.0, y2: 0.0 }, false)] {
+        assert b.as_ours().is_some() == fits
+        if b.as_ours() is .Some(bend) { assert (bend > 0.0) == (b.y1 < b.x1) && b.off(bend) <= BEND }
+    }
+}

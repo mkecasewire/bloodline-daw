@@ -1,0 +1,161 @@
+/// The loudness panel: the main track while it plays, and the file an export would write.
+namespace app;
+
+// Places in the engine's measurements; see docs/architecture.md.
+priv const NOW: u64 = 0
+priv const SHORT: u64 = 2
+priv const WHOLE: u64 = 4
+priv const SPAN: u64 = 5
+priv const PEAK: u64 = 8
+priv const CORRELATION: u64 = 9
+priv const SPECTRUM: u64 = 12
+priv const BANDS: u64 = 31
+priv const MEASURED: u64 = SPECTRUM + BANDS
+/// What the engine reports for silence, in dB.
+priv const SILENT: f64 = -120.0
+
+priv const LOUDNESS_W: f64 = 372.0
+priv const LOUDNESS_H: f64 = 290.0
+priv const LINE_H: f64 = 18.0
+priv const GRAPH_Y: f64 = 168.0
+priv const GRAPH_H: f64 = 66.0
+/// The quietest level the spectrum shows, in dB.
+priv const GRAPH_LOW: f64 = -72.0
+
+/// The open panel.
+pub struct Loudness {
+    /// The song as it plays. Empty until the engine has reported.
+    pub playing: Vec<f32> = []
+    /// The exported file. Empty until it was measured.
+    pub file: Vec<f32> = []
+    /// The revision of the project the file is made from.
+    pub revision: u64 = 0
+    pub busy: bool = false
+}
+
+/// Takes measurements from the host, of the exported file or of what plays. Empty ones say that measuring the file failed.
+/// False if there is no panel or the numbers are not what the engine writes.
+pub fn Model.measured(mut m: Model, values: [f32], file: bool) -> bool {
+    let held = std.mem.replace(mut m.loudness, .None)
+    let .Some(x) = move held else { return false }
+    let failed = file && values.len() == 0
+    let ok = failed || (values.len() == MEASURED && !values.any({ v => !std.f32.is_finite(v) }))
+    if ok && file {
+        x.file = [v for v in values]
+        x.busy = false
+    } else if ok { x.playing = [v for v in values] }
+    m.loudness = .Some(x)
+    m.stale = true
+    ok
+}
+
+/// Opens the panel, or closes it.
+pub fn Model.toggle_loudness(mut m: Model) {
+    let open = m.loudness.is_none()
+    m.loudness = if open { .Some(Loudness {}) } else { .None }
+    m.ask(MEASURE, if open { 1.0 } else { 0.0 })
+}
+
+/// Starts the measurement of the playing song again.
+pub fn Model.restart_loudness(mut m: Model) {
+    if m.loudness.is_some() { m.ask(MEASURE, 1.0) }
+}
+
+/// Asks the host to measure what an export would write.
+pub fn Model.measure_file(mut m: Model) {
+    if m.song.project().clips.is_empty() { m.notice = "There is nothing to measure yet."; return }
+    let held = std.mem.replace(mut m.loudness, .None)
+    let .Some(x) = move held else { return }
+    if !x.busy {
+        x.busy = true
+        x.file = []
+        x.revision = m.song.revision()
+        m.ask(MEASURE_FILE, 0.0)
+    }
+    m.loudness = .Some(x)
+}
+
+/// The measurements of the exported file, empty when there are none or the project has changed since.
+pub fn Model.file_loudness(m: Model) -> Vec<f32> {
+    if m.loudness is .Some(x) && x.revision == m.song.revision() { x.file.clone() } else { [] }
+}
+
+priv fn signed(x: f64) -> str {
+    let text = std.text.fmt_f64_fixed(std.f64.abs(x), 1)
+    if x < 0.0 && text != "0.0" { "\u{2212}$text" } else { text }
+}
+
+// One number with its unit; a dash while there is none.
+priv fn reading(values: [f32], at: u64, unit: str) -> str {
+    if values.len() != MEASURED { return "\u{2013}" }
+    let x = values[at].to_f64()
+    if x <= SILENT { "\u{2013}" } else { "${signed(x)}$unit" }
+}
+
+/// Draws the panel over the lower right of the lanes. Everything around it stays in use.
+pub fn draw_loudness(mut v: ui.View<Msg>, m: Model) {
+    let .Some(p) = m.loudness else { return }
+    let x = std.f64.max(0.0, m.w - HEADS_W - LOUDNESS_W - 10.0)
+    let y = std.f64.max(BAR_H, LANES_Y + m.lanes_h() - LOUDNESS_H - 8.0)
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let pad = ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack("loudness", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
+        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, overlay: true, blocks_input: true })
+        v.stack("box", ui.Box { w: px(LOUDNESS_W), h: px(LOUDNESS_H), style: frame }) { mut v =>
+            draw_numbers(mut v, p.playing, m.file_loudness())
+            draw_spectrum(mut v, p.playing)
+            let pad = ui.Insets { left: 16.0, top: LOUDNESS_H.to_f32() - 34.0, right: 16.0, bottom: 0.0 }
+            v.row("buttons", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
+                button(mut v, "file", if p.busy { "Measuring…" } else { "Measure the song" }, if p.busy { .Off } else { .On }, 120.0, 24.0, false, Msg.MeasureFile)
+                button(mut v, "again", "Start again", .Plain, 80.0, 24.0, false, Msg.RestartLoudness)
+                v.space()
+                button(mut v, "close", "Close", .Plain, 60.0, 24.0, false, Msg.ToggleLoudness)
+            }
+        }
+    }
+}
+
+priv fn draw_numbers(mut v: ui.View<Msg>, playing: [f32], file: [f32]) {
+    let small = ui.Font.sized(11.0, 0)
+    let number = ui.Font.aligned(11.0, ui.FACE_MONO, .Right)
+    let head = ui.Font.aligned(11.0, 0, .Right)
+    write(mut v, "Loudness of the main track", 16.0, 10.0, 180.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+    write(mut v, "Playing", 196.0, 12.0, 70.0, 14.0, DIM_TEXT, head)
+    write(mut v, "Exported file", 270.0, 12.0, 86.0, 14.0, DIM_TEXT, head)
+    // The first two and the correlation belong to a moment, so a whole file has none.
+    let rows: [(str, u64, str, bool); 6] = [
+        ("Now", NOW, " LUFS", false), ("Last three seconds", SHORT, " LUFS", false), ("Whole song", WHOLE, " LUFS", true),
+        ("Range", SPAN, " LU", true), ("True peak", PEAK, " dBTP", true), ("Stereo correlation", CORRELATION, "", false),
+    ]
+    for i in 0..rows.len() {
+        let (name, at, unit, whole) = rows[i]
+        let y = 34.0 + i.to_f64() * LINE_H
+        write(mut v, name, 16.0, y, 150.0, 14.0, TEXT, small)
+        let clips = at == PEAK && playing.len() == MEASURED && playing[PEAK] > 0.0
+        write(mut v, reading(playing, at, unit), 166.0, y, 100.0, 14.0, if clips { RED } else { TEXT }, number)
+        let file_clips = at == PEAK && file.len() == MEASURED && file[PEAK] > 0.0
+        if whole { write(mut v, reading(file, at, unit), 266.0, y, 90.0, 14.0, if file_clips { RED } else { TEXT }, number) }
+    }
+    let over = file.len() == MEASURED && file[PEAK] > -1.0
+    let advice = if over { "The file peaks above \u{2212}1 dBTP, so streaming services may clip it." } else { "" }
+    write(mut v, advice, 16.0, 146.0, LOUDNESS_W - 32.0, 14.0, RED, small)
+}
+
+priv fn draw_spectrum(mut v: ui.View<Msg>, playing: [f32]) {
+    let w = LOUDNESS_W - 32.0
+    block(mut v, 16.0, GRAPH_Y, w, GRAPH_H, rgb(METER))
+    let each = w / BANDS.to_f64()
+    if playing.len() == MEASURED {
+        for i in 0..BANDS {
+            let level = std.f64.clamp(1.0 - playing[SPECTRUM + i].to_f64() / GRAPH_LOW, 0.0, 1.0)
+            let h = std.f64.round(level * GRAPH_H)
+            block(mut v, 16.5 + i.to_f64() * each, GRAPH_Y + GRAPH_H - h, each - 1.0, h, rgb(METER_LEVEL))
+        }
+    }
+    let marks: [(str, f64); 4] = [("20 Hz", 0.0), ("200", 10.0), ("2k", 20.0), ("20k", 30.0)]
+    for (text, band) in marks {
+        let at = std.f64.clamp(16.0 + (band + 0.5) * each - 20.0, 16.0, LOUDNESS_W - 56.0)
+        let align: ui.TextAlign = if band == 0.0 { .Left } else if band == 30.0 { .Right } else { .Center }
+        write(mut v, text, at, GRAPH_Y + GRAPH_H + 2.0, 40.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, align))
+    }
+}

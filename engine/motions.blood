@@ -1,0 +1,205 @@
+/// Motions: controls that move by themselves, in time with the song.
+namespace engine
+
+// Each is followed by its values.
+priv const MOTION_WORDS: u64 = 8
+priv const MAX_MOTIONS: u64 = 1024
+/// How long before a jump the volume, pan or level of a send starts towards the new value, in seconds. Devices glide by themselves.
+priv const SLOPE_S: f64 = 0.01
+
+/// One control that swings around its own value, or around that of its lane.
+@derive(Eq)
+priv struct Motion {
+    /// As in a lane: a track (0), a device (1) or a send (2), in the engine's order.
+    what: u64
+    index: u64
+    param: u64
+    slider: catalog.Slider
+    /// The stored value.
+    base: f64
+    shape: u32
+    beats: f64
+    depth: f64
+    seed: u32
+    /// Its run in `Plan.steps`.
+    first: u64
+    count: u64
+    /// Its place in `Plan.followers`, or `NO_UNIT`.
+    follower: u64 = NO_UNIT
+}
+
+/// The level of a track for the motions that follow it. Like a key it never counts the fader, mute and solo.
+@derive(Copy, Eq)
+priv struct Follower {
+    from: u64
+    /// Taken after the effects of that track, not before them.
+    after: bool
+    attack: f64
+    release: f64
+    level: f64 = 0.0
+    /// The highest sample since the level was worked out.
+    peak: f32 = 0.0
+}
+
+// Whether these are whole rows, each with as many steps as it says.
+priv fn fills_motions(words: [f64]) -> bool {
+    let at: u64 = 0
+    while at < words.len() {
+        if words.len() - at < MOTION_WORDS { return false }
+        let .Some(count) = whole(words[at + MOTION_WORDS - 1], 2 * catalog.MAX_STEPS) else { return false }
+        at += MOTION_WORDS + count
+    }
+    at == words.len()
+}
+
+// Reads the table of motions, which `fills_motions`, into the plan, or says what is wrong with it.
+priv fn read_motions(mut p: Plan, words: [f64]) -> u32 {
+    let taken = std.Set.new<u64>()
+    // Those that go with each note.
+    let moving = 0u64
+    p.note_moves = [[] for _ in p.devices]
+    let at: u64 = 0
+    while at < words.len() {
+        let row = words[at..at + MOTION_WORDS]
+        at += MOTION_WORDS
+        let .Some(way) = whole(row[0], 3) else { return PLAN_AUTOMATION }
+        // With 3 a device moves from the start of each note.
+        let what = if way == 3 { 1 } else { way }
+        let .Some(index) = whole(row[1], if what == 0 { p.tracks.len() } else { MAX_SENDS }) else { return PLAN_AUTOMATION }
+        let .Some(param) = whole(row[2], 4_294_967_295) else { return PLAN_AUTOMATION }
+        let .Some(shape) = whole(row[3], 4_294_967_295) else { return PLAN_AUTOMATION }
+        let .Some(seed) = whole(row[6], 4_294_967_295) else { return PLAN_AUTOMATION }
+        let .Some(count) = whole(row[7], 2 * catalog.MAX_STEPS) else { return PLAN_LENGTH }
+        let steps = words[at..at + count]
+        at += count
+        if !catalog.is_motion(shape.to_u32(), row[4], row[5], steps) { return PLAN_AUTOMATION }
+        if p.motions.len() + moving == MAX_MOTIONS || !taken.insert((what * 1024 + index) * 4_294_967_296 + param) { return PLAN_AUTOMATION }
+        let slider = catalog.LEVEL_SLIDER
+        let base = 0.0f64
+        if what == 1 {
+            if index >= p.devices.len() || param >= p.devices[index].count { return PLAN_AUTOMATION }
+            let .Some(x) = catalog.param(p.devices[index].kind, param.to_u32()) else { return PLAN_AUTOMATION }
+            slider = x.slider()
+            if way == 3 {
+                let .Some(made) = synth.NoteMove.new(p.devices[index].kind, param.to_u32(), shape.to_u32(), row[4], row[5], seed.to_u32(), steps) else { return PLAN_AUTOMATION }
+                p.note_moves[index].push(move made)
+                moving += 1
+                continue
+            }
+            base = p.params[p.devices[index].first + param]
+        } else if what == 2 {
+            let .Some(place) = p.sends.find_index({ s => s.row == index }) else { return PLAN_AUTOMATION }
+            if param != 0 { return PLAN_AUTOMATION }
+            index = place
+            base = p.sends[place].gain.to_f64()
+        } else if index == p.tracks.len() {
+            if param != 0 { return PLAN_AUTOMATION }
+            base = p.gain.to_f64()
+        } else if param == 1 {
+            slider = catalog.PAN_SLIDER
+        } else if param != 0 { return PLAN_AUTOMATION }
+        let follower = NO_UNIT
+        if shape.to_u32() == catalog.FOLLOW {
+            // The seed names the track, taken after its effects if odd.
+            if seed >= 2 * p.tracks.len() { return PLAN_AUTOMATION }
+            let f = Follower { from: seed / 2, after: seed % 2 == 1, attack: steps[0], release: steps[1] }
+            follower = p.followers.find_index({ x => x == f }) ?? p.followers.len()
+            if follower == p.followers.len() { p.followers.push(f) }
+        }
+        let first = p.steps.len()
+        for x in steps { p.steps.push(x) }
+        p.motions.push(Motion {
+            what, index, param, slider, base, shape: shape.to_u32(), beats: row[4], depth: row[5], seed: seed.to_u32(), first, count, follower
+        })
+    }
+    PLAN_OK
+}
+
+/// Brings every control that a lane or a motion moves to its value for the sound that reaches it now. `late` and `done` are
+/// those of the mix; before they are known, empty ones stand for no delay.
+priv fn read_controls(mut p: Plan, late: [u64], done: [u64], now: Moment) {
+    for k in 0..p.motions.len() {
+        let i = p.motions[k].index
+        let base = p.motions[k].base
+        match p.motions[k].what {
+            1 => p.params[p.devices[i].first + p.motions[k].param] = base
+            2 => p.sends[i].gain = base.to_f32()
+            _ => if i == p.tracks.len() { p.gain = base.to_f32() } else {
+                p.tracks[i].gain_now = p.tracks[i].gain
+                p.tracks[i].pan_now = p.tracks[i].pan
+            }
+        }
+    }
+    read_lanes(mut p, late, done, now)
+    let behind: u64 = 0
+    let place = beat_at(p.paces, now.motions_at(0).to_f64(), now.rate)
+    for k in 0..p.motions.len() {
+        let m = p.motions[k].clone()
+        let i = m.index
+        let steps = p.steps[m.first..m.first + m.count]
+        let by_now = lateness(p, late, done, m.what, i)
+        if by_now != behind {
+            behind = by_now
+            place = beat_at(p.paces, now.motions_at(behind).to_f64(), now.rate)
+        }
+        let (beat, bpm) = place
+        let glide = SLOPE_S * bpm / 60.0
+        let by = m.depth * if m.follower != NO_UNIT { catalog.loudness(p.followers[m.follower].level) }
+            else { catalog.swing(m.shape, m.beats, m.seed, steps, beat, if m.what == 1 { 0.0 } else { glide }) }
+        if m.what == 1 {
+            let place = p.devices[i].first + m.param
+            p.params[place] = m.slider.moved(p.params[place], by)
+        } else if m.what == 2 {
+            p.sends[i].gain = m.slider.moved(p.sends[i].gain.to_f64(), by).to_f32()
+        } else if i == p.tracks.len() {
+            p.gain = m.slider.moved(p.gain.to_f64(), by).to_f32()
+        } else {
+            let t = p.tracks[i]
+            if m.param == 0 { t.gain_now = m.slider.moved(t.gain_now.to_f64(), by).to_f32() }
+            else { t.pan_now = m.slider.moved(t.pan_now.to_f64(), by).to_f32() }
+            let (left, right) = stereo_levels(t.gain_now, t.pan_now, t.audible)
+            t.left = left
+            t.right = right
+            p.tracks[i] = t
+        }
+    }
+}
+
+/// Notes the highest sample of a track, before or after its effects.
+priv fn hear_track(mut all: [Follower], from: u64, after: bool, left: [f32], right: [f32]) {
+    for f in mut all {
+        if f.from != from || f.after != after { continue }
+        for x in left { if x.abs() > f.peak { f.peak = x.abs() } }
+        for x in right { if x.abs() > f.peak { f.peak = x.abs() } }
+    }
+}
+
+/// Works out the levels after a step of so many seconds. They are used in the next step, so nothing can go round in a circle.
+priv fn move_levels(mut all: [Follower], seconds: f64) {
+    for f in mut all {
+        f.level = catalog.follow(f.level, finite_level(f.peak).to_f64(), seconds, f.attack, f.release)
+        f.peak = 0.0
+    }
+}
+
+/// Silence, as at the start of the song, so that a place always sounds the same when playback starts there.
+fn Engine.forget_levels(mut e: Engine) {
+    e.listened = 0
+    for f in mut e.current.plan.followers { f.level = 0.0; f.peak = 0.0 }
+}
+
+/// Lets the levels go on in a plan that has just begun, and keeps the followed tracks running.
+priv fn keep_levels(mut m: Mix, old: Plan) {
+    for s in mut m.strips { s.is_followed = false }
+    for f in mut m.plan.followers {
+        m.strips[f.from].is_followed = true
+        let id = m.strips[f.from].id
+        // With other times the level still goes on from where it was.
+        let best: Option<Follower> = .None
+        for x in old.followers {
+            if x.after != f.after || old.tracks[x.from].id != id { continue }
+            if best.is_none() || (x.attack == f.attack && x.release == f.release) { best = .Some(x) }
+        }
+        if best is .Some(x) { f.level = x.level; f.peak = x.peak }
+    }
+}

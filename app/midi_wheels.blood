@@ -1,0 +1,115 @@
+/// The sustain pedal, the wheels and the pressure of a MIDI file. A note gets the length that the pedal gives it; the wheels become curves.
+namespace app;
+
+priv const MODULATION: u8 = 1
+priv const PEDAL: u8 = 64
+// How far the wheel bends in a song, in semitones, and in a file that does not say.
+priv const BEND_RANGE: f64 = 2.0
+
+// Whether nothing is lost when a controller is not mentioned: 6, 38, 100 and 101 only set how far bends go.
+priv fn is_kept(number: u8) -> bool { number == MODULATION || number == PEDAL || number == 6 || number == 38 || number == 100 || number == 101 }
+
+/// When each note of a part ends, as the pedal holds it. A pedal that stays down holds until the last key goes up.
+fn pedal_ends(t: midi.Track) -> Vec<f64> {
+    let pedal = [c for c in t.controls if c.number == PEDAL]
+    let last: f64 = 0.0
+    for n in t.notes { last = std.f64.max(last, n.start + n.length) }
+    // For each message, when the pedal next is up.
+    let up = Vec.filled(pedal.len(), last)
+    let k = pedal.len()
+    while k > 0 {
+        k -= 1
+        if pedal[k].value < 64 { up[k] = pedal[k].beat } else if k + 1 < pedal.len() { up[k] = up[k + 1] }
+    }
+    let ends = Vec.with_capacity<f64>(t.notes.len())
+    for n in t.notes {
+        let end = n.start + n.length
+        // The last message before the key goes up.
+        let lo: u64 = 0
+        let hi = pedal.len()
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if pedal[mid].beat < end { lo = mid + 1 } else { hi = mid }
+        }
+        ends.push(if lo > 0 && pedal[lo - 1].value >= 64 { std.f64.max(end, up[lo - 1]) } else { end })
+    }
+    ends
+}
+
+// Each position of the bend wheel in semitones. Controllers 100 and 101 at 0 choose the range, which 6 and 38 then set.
+priv fn bend_moves(t: midi.Track) -> Vec<session.Point> {
+    let (high, low) = (127u8, 127u8)
+    let (whole, cents) = (BEND_RANGE, 0.0f64)
+    let k: u64 = 0
+    let out = Vec.with_capacity<session.Point>(t.bends.len())
+    for b in t.bends {
+        while k < t.controls.len() && t.controls[k].beat <= b.beat {
+            let c = t.controls[k]
+            k += 1
+            if c.number == 101 { high = c.value }
+            if c.number == 100 { low = c.value }
+            if high != 0 || low != 0 { continue }
+            if c.number == 6 { whole = c.value.to_f64() }
+            if c.number == 38 { cents = c.value.to_f64() }
+        }
+        let x = b.value.to_f64() - 8192.0
+        out.push(session.Point { beat: b.beat, value: x / (if x > 0.0 { 8191.0 } else { 8192.0 }) * (whole + cents / 100.0) })
+    }
+    out
+}
+
+priv fn has_wide_bends(t: midi.Track) -> bool { bend_moves(t).any({ x => x.value.abs() > BEND_RANGE + 0.001 }) }
+
+// The curves of a part for a clip that starts at beat `shift` of the file.
+priv fn read_wheels(t: midi.Track, shift: f64) -> session.Wheels {
+    let bend = [session.Point { beat: x.beat - shift, value: std.f64.clamp(x.value / BEND_RANGE, -1.0, 1.0) }
+                for x in bend_moves(t) if x.beat - shift <= session.MAX_BEATS]
+    let modulation = [session.Point { beat: c.beat - shift, value: c.value.to_f64() / 127.0 }
+                      for c in t.controls if c.number == MODULATION && c.beat - shift <= session.MAX_BEATS]
+    let pressure = [session.Point { beat: p.beat - shift, value: p.value.to_f64() / 127.0 } for p in t.pressures if p.beat - shift <= session.MAX_BEATS]
+    session.Wheels { bend: session.wheel_curve(bend), modulation: session.wheel_curve(modulation), pressure: session.wheel_curve(pressure) }
+}
+
+// Adds the messages that make the wheels follow the clips of one track, with beat `from` of the song as the file's start.
+priv fn write_wheels(s: session.Session, move clips: Vec<session.Clip>, from: f64, mut t: midi.Track) {
+    clips.sort_by { a, b => a.start.cmp(b.start) }
+    let bend: u16 = 8192
+    let modulation: u8 = 0
+    let pressure: u8 = 0
+    for c in clips {
+        let w = s.placed_wheels(c)
+        for x in steps_of(w.bend, c.start) {
+            let value = std.f64.round(8192.0 + x.value * if x.value > 0.0 { 8191.0 } else { 8192.0 }).to_u16()
+            if value == bend { continue }
+            bend = value
+            t.bends.push(midi.Bend { beat: std.f64.max(0.0, x.beat - from), value })
+        }
+        for x in steps_of(w.modulation, c.start) {
+            let value = std.f64.round(x.value * 127.0).to_u8()
+            if value == modulation { continue }
+            modulation = value
+            t.controls.push(midi.Control { beat: std.f64.max(0.0, x.beat - from), number: MODULATION, value })
+        }
+        for x in steps_of(w.pressure, c.start) {
+            let value = std.f64.round(x.value * 127.0).to_u8()
+            if value == pressure { continue }
+            pressure = value
+            t.pressures.push(midi.Pressure { beat: std.f64.max(0.0, x.beat - from), value })
+        }
+    }
+}
+
+// A curve as positions close enough together to sound smooth. A clip without one brings the wheel back to rest.
+priv fn steps_of(xs: [session.Point], start: f64) -> Vec<session.Point> {
+    if xs.is_empty() { return [session.Point { beat: start, value: 0.0 }] }
+    let out: Vec<session.Point> = [xs[0]]
+    for i in 1..xs.len() {
+        let (a, b) = (xs[i - 1], xs[i])
+        let n = std.f64.max(1.0, std.f64.min(std.f64.ceil((b.value - a.value).abs() * 128.0), std.f64.ceil((b.beat - a.beat) * 48.0)))
+        for k in 1..n.to_u64() + 1 {
+            let part = k.to_f64() / n
+            out.push(session.Point { beat: a.beat + (b.beat - a.beat) * part, value: a.value + (b.value - a.value) * part })
+        }
+    }
+    out
+}

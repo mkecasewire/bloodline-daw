@@ -1,0 +1,247 @@
+/// Factory sounds for instruments and effects, as plain parameter lists.
+namespace catalog
+
+/// One value per parameter in index order. Pass each to `Instrument.set` or `Device.set`.
+pub struct Preset {
+    pub name: str
+    pub values: Vec<f64>
+}
+
+// Keep fixed sizes in the tables so incomplete patches are caught at compile time.
+priv struct SynthPreset {
+    name: str
+    values: [f64; 23]
+}
+
+/// Each list reads: waves 1 and 2, detune, mix, pulse width, noise; cutoff, resonance, envelope amount;
+/// filter attack, decay, sustain, release; attack, decay, sustain, release; LFO rate, to pitch, to filter;
+/// glide, velocity, level.
+priv const PRESETS: [SynthPreset; 8] = [
+    SynthPreset { name: "Bass", values: [
+        0.0, 1.0, -1200.0, 0.45, 0.5, 0.0,
+        260.0, 0.25, 2.5,
+        0.001, 0.35, 0.2, 0.15,
+        0.002, 0.5, 0.75, 0.12,
+        5.0, 0.0, 0.0,
+        0.0, 0.5, 0.36,
+    ] },
+    SynthPreset { name: "Sub bass", values: [
+        3.0, 2.0, 0.0, 0.35, 0.5, 0.0,
+        400.0, 0.0, 1.0,
+        0.001, 0.2, 0.0, 0.1,
+        0.004, 0.5, 0.9, 0.1,
+        5.0, 0.0, 0.0,
+        0.04, 0.4, 0.3,
+    ] },
+    SynthPreset { name: "Lead", values: [
+        0.0, 0.0, 11.0, 0.5, 0.5, 0.0,
+        1800.0, 0.35, 1.5,
+        0.002, 0.4, 0.4, 0.25,
+        0.004, 0.4, 0.8, 0.2,
+        5.5, 9.0, 0.0,
+        0.05, 0.5, 0.13,
+    ] },
+    SynthPreset { name: "Pad", values: [
+        0.0, 1.0, 9.0, 0.5, 0.4, 0.02,
+        700.0, 0.15, 1.2,
+        1.2, 2.0, 0.6, 2.0,
+        0.7, 1.5, 0.85, 2.2,
+        0.25, 0.0, 0.5,
+        0.0, 0.4, 0.11,
+    ] },
+    SynthPreset { name: "Keys", values: [
+        1.0, 2.0, 1200.0, 0.4, 0.3, 0.0,
+        900.0, 0.1, 2.2,
+        0.001, 0.7, 0.15, 0.3,
+        0.002, 1.8, 0.25, 0.3,
+        5.0, 0.0, 0.0,
+        0.0, 0.8, 0.2,
+    ] },
+    SynthPreset { name: "Pluck", values: [
+        0.0, 1.0, 5.0, 0.4, 0.25, 0.0,
+        350.0, 0.35, 4.0,
+        0.001, 0.4, 0.0, 0.3,
+        0.001, 0.9, 0.0, 0.4,
+        5.0, 0.0, 0.0,
+        0.0, 0.7, 0.3,
+    ] },
+    SynthPreset { name: "Strings", values: [
+        0.0, 0.0, 14.0, 0.5, 0.5, 0.0,
+        2600.0, 0.05, 0.6,
+        0.4, 1.0, 0.7, 0.8,
+        0.18, 1.0, 0.9, 0.7,
+        5.2, 5.0, 0.0,
+        0.0, 0.5, 0.13,
+    ] },
+    SynthPreset { name: "Brass", values: [
+        0.0, 0.0, 6.0, 0.5, 0.5, 0.0,
+        450.0, 0.15, 3.0,
+        0.07, 0.5, 0.6, 0.2,
+        0.03, 0.4, 0.85, 0.2,
+        5.0, 4.0, 0.0,
+        0.0, 0.7, 0.14,
+    ] },
+]
+
+/// One complete patch. Global settings precede ratio, level, attack, decay, sustain and release per operator.
+priv struct FmPreset {
+    name: str
+    values: [f64; 30]
+}
+
+priv const FM_PRESETS: [FmPreset; 6] = [
+    FmPreset { name: "Reed keys", values: [
+        1.0, 0.05, 0.8, 0.28, 0.6, 0.18,
+        1.0, 0.8, 0.002, 1.8, 0.3, 0.3, 2.0, 0.15, 0.002, 0.8, 0.1, 0.2,
+        3.0, 0.2, 0.002, 0.2, 0.0, 0.1, 5.0, 0.03, 0.002, 0.2, 0.0, 0.2,
+    ] },
+    FmPreset { name: "Felt piano", values: [
+        0.0, 0.02, 0.9, 0.36, 0.6, 0.3,
+        1.0, 0.85, 0.003, 3.0, 0.1, 0.4, 1.0, 0.12, 0.002, 0.5, 0.0, 0.2,
+        1.003, 0.8, 0.004, 3.0, 0.1, 0.4, 3.0, 0.06, 0.002, 0.4, 0.0, 0.2,
+    ] },
+    FmPreset { name: "Brass bell", values: [
+        1.0, 0.1, 0.8, 0.25, 0.4, 3.0,
+        1.0, 0.9, 0.002, 5.0, 0.0, 3.0, 2.71, 0.22, 0.002, 2.0, 0.0, 1.0,
+        4.15, 0.32, 0.001, 0.8, 0.0, 0.8, 6.92, 0.1, 0.001, 0.3, 0.0, 0.3,
+    ] },
+    FmPreset { name: "Glass drops", values: [
+        0.0, 0.04, 0.9, 0.32, 0.7, 1.5,
+        1.0, 0.8, 0.001, 1.7, 0.0, 1.0, 3.53, 0.12, 0.002, 0.6, 0.0, 0.3,
+        2.0, 0.6, 0.001, 1.8, 0.0, 1.0, 5.17, 0.08, 0.001, 0.8, 0.0, 0.2,
+    ] },
+    FmPreset { name: "Wire bass", values: [
+        2.0, 0.08, 0.6, 0.25, 0.9, 0.12,
+        1.0, 0.9, 0.002, 0.4, 0.65, 0.15, 1.0, 0.22, 0.001, 0.4, 0.3, 0.1,
+        2.0, 0.13, 0.001, 0.2, 0.1, 0.2, 3.0, 0.08, 0.001, 0.2, 0.0, 0.1,
+    ] },
+    FmPreset { name: "Round bass", values: [
+        3.0, 0.0, 0.5, 0.35, 0.6, 0.1,
+        0.5, 0.75, 0.004, 0.5, 0.8, 0.2, 1.0, 0.3, 0.003, 0.7, 0.4, 0.15,
+        1.5, 0.08, 0.002, 0.4, 0.0, 0.1, 2.0, 0.05, 0.001, 0.2, 0.0, 0.1,
+    ] },
+]
+
+// Fills in the defaults of the settings that a sound does not name.
+priv fn filled(kind: u32, name: str, first: [f64], more: [(u32, f64)]) -> Preset {
+    let values = first.to_vec()
+    for p in params(kind)[first.len()..] { values.push(p.default) }
+    for (index, value) in more { values[index.to_u64()] = value }
+    Preset { name: name.clone(), values }
+}
+
+priv const SYNTH_NEW: u32 = 10
+priv const FM_NEW: u32 = 5
+
+/// Sounds with unison, one voice and movement. The first list reads as in `PRESETS`.
+priv fn new_synth_preset(index: u32) -> Preset {
+    match index {
+        0 => filled(SYNTH, "Wide saw lead", [
+            0.0, 0.0, 1200.0, 0.3, 0.5, 0.0, 3200.0, 0.12, 1.2, 0.002, 0.5, 0.5, 0.3, 0.004, 0.4, 0.85, 0.25, 5.2, 6.0, 0.0, 0.0, 0.5, 0.22,
+        ], [(SYNTH_UNISON, 7.0), (SYNTH_SPREAD, 18.0), (SYNTH_STEREO, 0.8)])
+        1 => filled(SYNTH, "Sliding bass", [
+            0.0, 1.0, 4.0, 0.4, 0.4, 0.0, 180.0, 0.3, 2.4, 0.001, 0.4, 0.25, 0.15, 0.002, 0.6, 0.8, 0.12, 5.0, 0.0, 0.0, 0.07, 0.5, 0.235,
+        ], [(SYNTH_ONE_VOICE, 1.0), (SYNTH_SUB, 0.6), (SYNTH_STEEP, 1.0)])
+        2 => filled(SYNTH, "Sweeping pad", [
+            0.0, 0.0, 7.0, 0.5, 0.5, 0.0, 700.0, 0.2, 0.6, 1.0, 2.0, 0.7, 2.0, 0.6, 1.5, 0.9, 2.2, 0.2, 0.0, 1.2, 0.0, 0.4, 0.12,
+        ], [(SYNTH_UNISON, 5.0), (SYNTH_SPREAD, 14.0), (SYNTH_STEREO, 1.0), (SYNTH_STEEP, 1.0), (SYNTH_LFO_SYNC, 7.0)])
+        3 => filled(SYNTH, "Festival pluck", [
+            0.0, 0.0, 1200.0, 0.35, 0.5, 0.0, 500.0, 0.15, 3.8, 0.001, 0.35, 0.0, 0.3, 0.001, 0.7, 0.0, 0.5, 5.0, 0.0, 0.0, 0.0, 0.7, 0.39,
+        ], [(SYNTH_UNISON, 7.0), (SYNTH_SPREAD, 20.0), (SYNTH_STEREO, 0.9)])
+        4 => filled(SYNTH, "Wobble bass", [
+            0.0, 1.0, 10.0, 0.5, 0.5, 0.0, 420.0, 0.35, 0.0, 0.001, 0.4, 0.5, 0.2, 0.003, 0.5, 0.9, 0.12, 2.0, 0.0, 1.8, 0.05, 0.4, 0.167,
+        ], [(SYNTH_ONE_VOICE, 1.0), (SYNTH_SUB, 0.5), (SYNTH_STEEP, 1.0), (SYNTH_LFO_SYNC, 3.0)])
+        5 => filled(SYNTH, "Dropping sine bass", [
+            3.0, 3.0, 0.0, 0.0, 0.5, 0.0, 2000.0, 0.0, 0.0, 0.001, 0.3, 0.0, 0.1, 0.002, 3.0, 0.3, 0.25, 5.0, 0.0, 0.0, 0.09, 0.4, 0.39,
+        ], [(SYNTH_ONE_VOICE, 1.0), (SYNTH_PITCH_AMOUNT, 24.0), (SYNTH_PITCH_DECAY, 0.09)])
+        6 => filled(SYNTH, "Breathing pulse pad", [
+            1.0, 1.0, 5.0, 0.5, 0.5, 0.02, 1500.0, 0.1, 0.5, 0.8, 1.5, 0.8, 1.5, 0.5, 1.0, 0.9, 1.6, 0.35, 0.0, 0.0, 0.0, 0.4, 0.078,
+        ], [(SYNTH_LFO_WIDTH, 0.6), (SYNTH_LFO_2_RATE, 0.15), (SYNTH_LFO_2_PAN, 0.5), (SYNTH_LFO_2_FILTER, 0.4)])
+        7 => filled(SYNTH, "Tremolo keys", [
+            2.0, 3.0, 1200.0, 0.3, 0.5, 0.0, 1800.0, 0.1, 1.5, 0.001, 0.8, 0.2, 0.3, 0.002, 2.5, 0.35, 0.35, 5.5, 0.0, 0.0, 0.0, 0.8, 0.255,
+        ], [(SYNTH_LFO_LEVEL, 0.45), (SYNTH_UNISON, 2.0), (SYNTH_SPREAD, 5.0), (SYNTH_STEREO, 0.6)])
+        8 => filled(SYNTH, "Whistling lead", [
+            0.0, 1.0, 0.0, 0.4, 0.3, 0.03, 1600.0, 0.45, 0.8, 0.01, 0.5, 0.6, 0.2, 0.01, 0.4, 0.9, 0.2, 5.6, 12.0, 0.2, 0.08, 0.4, 0.43,
+        ], [(SYNTH_ONE_VOICE, 1.0), (SYNTH_FILTER, 1.0)])
+        _ => filled(SYNTH, "Stage keys", [
+            1.0, 0.0, 1200.0, 0.3, 0.35, 0.0, 1100.0, 0.1, 2.0, 0.001, 0.6, 0.1, 0.3, 0.002, 1.6, 0.3, 0.3, 5.0, 0.0, 0.0, 0.0, 0.8, 0.187,
+        ], [(SYNTH_UNISON, 3.0), (SYNTH_SPREAD, 9.0), (SYNTH_STEREO, 0.7), (SYNTH_SUB, 0.25)])
+    }
+}
+
+/// The same for FM. The first list reads as in `FM_PRESETS`.
+priv fn new_fm_preset(index: u32) -> Preset {
+    match index {
+        0 => filled(FM, "Sliding wire bass", [
+            2.0, 0.06, 0.5, 0.21, 0.8, 0.12, 1.0, 0.9, 0.002, 0.6, 0.7, 0.15, 1.0, 0.3, 0.001, 0.35, 0.35, 0.1,
+            2.0, 0.1, 0.001, 0.2, 0.1, 0.2, 3.0, 0.05, 0.001, 0.2, 0.0, 0.1,
+        ], [(FM_ONE_VOICE, 1.0), (FM_GLIDE, 0.06), (FM_SUB, 0.4)])
+        1 => filled(FM, "Glass pad", [
+            0.0, 0.03, 0.4, 0.118, 0.7, 2.0, 1.0, 0.8, 0.6, 2.0, 0.85, 2.0, 2.0, 0.12, 1.2, 2.0, 0.6, 2.0,
+            2.0, 0.5, 0.8, 2.0, 0.8, 2.0, 5.0, 0.04, 0.9, 2.0, 0.4, 1.5,
+        ], [(FM_UNISON, 4.0), (FM_SPREAD, 10.0), (FM_STEREO, 1.0), (FM_LFO_RATE, 0.2), (FM_LFO_TONE, 0.5)])
+        2 => filled(FM, "Wide tine keys", [
+            0.0, 0.02, 0.85, 0.222, 0.6, 0.35, 1.0, 0.85, 0.002, 2.6, 0.12, 0.4, 1.0, 0.14, 0.001, 0.8, 0.05, 0.2,
+            1.0, 0.7, 0.002, 2.2, 0.1, 0.4, 14.0, 0.03, 0.001, 0.25, 0.0, 0.1,
+        ], [(FM_UNISON, 3.0), (FM_SPREAD, 6.0), (FM_STEREO, 0.8)])
+        3 => filled(FM, "Talking bass", [
+            1.0, 0.12, 0.4, 0.172, 0.5, 0.12, 0.5, 0.9, 0.003, 0.6, 0.85, 0.15, 1.0, 0.4, 0.002, 0.6, 0.7, 0.1,
+            2.0, 0.3, 0.002, 0.6, 0.6, 0.2, 1.5, 0.15, 0.002, 0.4, 0.4, 0.1,
+        ], [(FM_ONE_VOICE, 1.0), (FM_GLIDE, 0.05), (FM_SUB, 0.3), (FM_FILTER, 1.0), (FM_STEEP, 1.0), (FM_CUTOFF, 700.0), (FM_RESONANCE, 0.4),
+            (FM_LFO_SYNC, 3.0), (FM_LFO_FILTER, 1.3), (FM_LFO_TONE, 0.5)])
+        _ => filled(FM, "Crystal pluck", [
+            0.0, 0.03, 0.8, 0.365, 0.7, 0.8, 1.0, 0.8, 0.001, 0.9, 0.0, 0.7, 3.0, 0.16, 0.001, 0.25, 0.0, 0.2,
+            2.0, 0.55, 0.001, 0.7, 0.0, 0.6, 7.0, 0.07, 0.001, 0.2, 0.0, 0.2,
+        ], [(FM_UNISON, 5.0), (FM_SPREAD, 12.0), (FM_STEREO, 1.0), (FM_PITCH_AMOUNT, 12.0), (FM_PITCH_DECAY, 0.03)])
+    }
+}
+
+/// Number of factory presets for this kind.
+pub fn preset_count(kind: u32) -> u32 {
+    match kind {
+        AMP => AMP_SOUNDS.len().to_u32()
+        MULTIBAND => MULTIBAND_PRESET_COUNT
+        VOCODER => VOCODER_SOUNDS.len().to_u32()
+        SYNTH => PRESETS.len().to_u32() + SYNTH_NEW
+        FM => FM_PRESETS.len().to_u32() + FM_NEW
+        WAVETABLE => WT_PRESET_COUNT
+        ORGAN | PIANO => keys_count(kind)
+        STRINGS => STRINGS_PRESETS.len().to_u32()
+        GRANULAR => GRANULAR_PRESETS.len().to_u32()
+        _ => 0
+    }
+}
+
+/// A complete factory preset for the interface, or .None for an unknown kind or index.
+pub fn preset(kind: u32, index: u32) -> Option<Preset> {
+    if index >= preset_count(kind) { return .None }
+    if kind is ORGAN | PIANO { return keys_preset(kind, index) }
+    if kind == WAVETABLE { return wavetable_preset(index) }
+    let i = index.to_u64()
+    if kind == AMP {
+        let p = AMP_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == MULTIBAND {
+        let .Some(p) = multiband_preset(index) else { return .None }
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == VOCODER {
+        let p = VOCODER_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == FM {
+        if i >= FM_PRESETS.len() { return .Some(new_fm_preset(index - FM_PRESETS.len().to_u32())) }
+        return .Some(filled(FM, FM_PRESETS[i].name, FM_PRESETS[i].values, []))
+    }
+    if kind == STRINGS {
+        let p = STRINGS_PRESETS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == GRANULAR {
+        let p = GRANULAR_PRESETS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if i >= PRESETS.len() { return .Some(new_synth_preset(index - PRESETS.len().to_u32())) }
+    .Some(filled(SYNTH, PRESETS[i].name, PRESETS[i].values, []))
+}

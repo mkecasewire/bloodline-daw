@@ -1,0 +1,56 @@
+name: Companion
+
+on:
+  pull_request:
+    paths: ['companion/**', 'web/companion*', '.github/workflows/companion.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: companion-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Build
+        run: |
+          cmake -S companion -B out/companion -DTEST_PLUGIN=ON
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build out/companion --config Release --parallel
+      - name: Check
+        run: |
+          $folder = 'out/companion/Release'
+          New-Item -ItemType Directory "$folder/VST3" | Out-Null
+          Copy-Item "$folder/Rude.vst3" "$folder/VST3/"
+          Set-Content "$folder/VST3/Broken.vst3" 'not a plugin'
+          node companion/check.mjs "$folder/BloodlineCompanion.exe"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: companion
+          path: out/companion/Release/BloodlineCompanion.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  # The folder for Linux is an empty shell, which must go on compiling as the shared code changes.
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          cmake -S companion -B out/companion
+          cmake --build out/companion --parallel

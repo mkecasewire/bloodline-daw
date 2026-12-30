@@ -1,0 +1,111 @@
+/// Bit-depth and sample-rate reducer.
+///
+/// A fractional zero-order hold latches stereo input at the target sample rate (passing every frame untouched when
+/// the target rate meets or exceeds the host rate), and a symmetric mid-tread quantizer rounds the held value to
+/// `2^(bits - 1)` steps per side (preserving exact 0.0 and bypassing cleanly at 24 bits).
+///
+/// `audio.GritFx` hardcodes 48 kHz, runs an unsmoothed tape saturator and DC blocker even at neutral settings,
+/// clips at +-1.5, and bundles unrelated effects.
+namespace fx
+
+priv const CRUSH_BITS: u64 = catalog.CRUSH_BITS
+priv const CRUSH_RATE: u64 = catalog.CRUSH_RATE
+priv const CRUSH_MIX: u64 = catalog.CRUSH_MIX
+
+priv const CRUSH_MIN_RATE: f64 = catalog.CRUSH_MIN_RATE
+priv const CRUSH_BYPASS_BITS: f64 = 23.999
+priv const CRUSH_MAX_LEVELS: f64 = 8_388_608.0
+/// Small tolerance so exact integer ratios like 1/6 or 1/10 wrap on the exact frame without IEEE-754 drift.
+priv const CRUSH_WRAP_EPS: f64 = 1.0e-12
+
+priv struct Bitcrusher {
+    rate: f64
+    bits: Glide
+    /// Fractional ZOH phase increment `min(1.0, target_sr / rate)`, glided smoothly in octaves.
+    hold_step: Glide
+    mix: Glide
+    held_l: f64 = 0.0
+    held_r: f64 = 0.0
+    /// Starts at 1.0 so the very first frame after `new` or `reset` latches immediately.
+    phase: f64 = 1.0
+}
+
+priv fn new_bitcrusher(rate: f64) -> Bitcrusher {
+    let unit = Glide { now: 1.0, target: 1.0, step: 1.0, left: 0 }
+    Bitcrusher {
+        rate
+        bits: Glide { now: 12.0, target: 12.0, step: 0.0, left: 0 }
+        hold_step: unit
+        mix: unit
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn bitcrusher_set(mut u: Bitcrusher, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    match index {
+        catalog.CRUSH_BITS => glide_to(mut u.bits, value, n)
+        catalog.CRUSH_RATE => {
+            let step = std.num.min(1.0, std.num.max(value, CRUSH_MIN_RATE) / u.rate)
+            exp_glide_to(mut u.hold_step, step, n)
+        }
+        _ => glide_to(mut u.mix, value / 100.0, n)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn bitcrusher_reset(mut u: Bitcrusher) {
+    glide_to(mut u.bits, u.bits.target, 0)
+    exp_glide_to(mut u.hold_step, u.hold_step.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    u.held_l = 0.0
+    u.held_r = 0.0
+    u.phase = 1.0
+}
+
+/// Symmetric mid-tread quantizer preserving exact 0.0 and bypassing cleanly at 24 bits.
+@inline
+priv fn crush_quantize(x: f64, bits: f64) -> f64 {
+    if bits >= CRUSH_BYPASS_BITS { return x }
+    let levels = std.num.clamp(std.f64.exp2(bits - 1.0), 1.0, CRUSH_MAX_LEVELS)
+    std.f64.round(x * levels) / levels
+}
+
+@budget(max_heap_allocs: 0)
+priv fn bitcrusher_process(mut u: Bitcrusher, mut left: [f32], mut right: [f32]) {
+    for i in 0..left.len() {
+        let raw_l = left[i]
+        let raw_r = right[i]
+        let in_l = within(raw_l, LOUDEST).to_f64()
+        let in_r = within(raw_r, LOUDEST).to_f64()
+
+        let bits = glide_next(mut u.bits)
+        let step = exp_glide_next(mut u.hold_step)
+        let mix = glide_next(mut u.mix).to_f32()
+
+        if step >= 1.0 {
+            u.held_l = in_l
+            u.held_r = in_r
+            u.phase = 1.0
+        } else {
+            if u.phase >= 1.0 - CRUSH_WRAP_EPS {
+                u.held_l = in_l
+                u.held_r = in_r
+                u.phase = if u.phase >= 1.0 { u.phase - 1.0 } else { 0.0 }
+            }
+            u.phase += step
+        }
+
+        if mix == 0.0 { continue }
+
+        let wet_l = crush_quantize(u.held_l, bits).to_f32()
+        let wet_r = crush_quantize(u.held_r, bits).to_f32()
+        if mix == 1.0 {
+            left[i] = wet_l
+            right[i] = wet_r
+        } else {
+            left[i] = mixed(raw_l, wet_l, mix)
+            right[i] = mixed(raw_r, wet_r, mix)
+        }
+    }
+}

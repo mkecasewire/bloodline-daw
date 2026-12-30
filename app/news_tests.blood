@@ -1,0 +1,62 @@
+namespace app
+
+priv fn with_news() -> Rig {
+    let r = Rig.new()
+    r.m.news = "Match a song, and 3 more"
+    r.redraw()
+    r
+}
+
+test "the news of an update open their page once and do not come back" {
+    let r = with_news()
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    let text = std.text.from_utf8_slice(bytes[..n])?
+    assert text.contains("New: Match a song, and 3 more") && text.contains("Sound off")
+    r.click_on(0, "What is new")
+    assert r.m.effects.len() == 1 && r.m.effects[0] == (SHOW_NEWS, 1.0)
+    assert r.controls("What is new").is_empty() && r.m.news.is_empty()
+}
+
+test "closing the news only asks the host to remember that" {
+    let r = with_news()
+    let before = r.m.song.save()
+    r.click_on(0, "Close the news")
+    assert r.m.effects.len() == 1 && r.m.effects[0] == (SHOW_NEWS, 0.0)
+    assert r.controls("Close the news").is_empty() && r.m.song.save() == before
+}
+
+test "the news wait for playback, a recording and a message, and nothing shows without them" {
+    let r = with_news()
+    r.key(0, 32.0)
+    assert r.m.clock.playing && r.controls("What is new").is_empty()
+    r.key(0, 32.0)
+    assert r.controls("What is new").len() == 1
+    r.m.rec.stage = .CountIn
+    assert !r.m.shows_news()
+    r.m.rec.stage = .Idle
+    r.m.notice = "Saved"
+    r.redraw()
+    assert r.controls("What is new").is_empty()
+    let first = Rig.new()
+    assert first.controls("What is new").is_empty()
+}
+
+test "the guide runs a command by its name, and says what it needs first" {
+    let h = open_surface(1440.0, 900.0, false)
+    assert app_run(h, std.bytes.of_str("Match a song…"))
+    assert app_run(h, std.bytes.of_str("Correct pitch…"))
+    assert !app_run(h, std.bytes.of_str("Make coffee")) && !app_run(0, std.bytes.of_str("Notes"))
+    let bad: Vec<u8> = [255, 254]
+    assert !app_run(h, bad)
+    app_news(h, bad)
+    app_news(0, std.bytes.of_str("Ideas"))
+    let _ = close_surface(h)
+
+    let r = Rig.new()
+    let (found, _) = run_command(mut r.m, "Mixer or arrangement", ui.Cmds.new<Msg>())
+    assert found && r.m.mixer
+    r.m.picked.clear()
+    let (known, _) = run_command(mut r.m, "Correct pitch…", ui.Cmds.new<Msg>())
+    assert known && r.m.notice == "Select one audio clip first." && r.m.mixer
+}

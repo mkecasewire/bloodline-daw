@@ -1,0 +1,291 @@
+/// Automation and level lines without a pointer.
+namespace app;
+
+priv const L_UP: f64 = 63232.0
+priv const L_DOWN: f64 = 63233.0
+priv const L_LEFT: f64 = 63234.0
+priv const L_RIGHT: f64 = 63235.0
+priv const L_DEL: f64 = 63272.0
+
+fn Rig.letter(mut r: Rig, letter: u8) { r.key(0, letter.to_f64()) }
+
+fn Rig.keyed(mut r: Rig, mods: u32, code: f64, times: u64) { for _ in 0..times { r.key(mods, code) } }
+
+// Types over the open field of a level line or a lane, then presses a key.
+fn Rig.fill_in(mut r: Rig, text: str, code: f64) {
+    if r.m.edit is .Some(e) {
+        let field = e.field.clone()
+        field.set(text)
+        r.m.edit = .Some(Edit { what: e.what, field, focused: true })
+    } else {
+        let done = false
+        for o in mut r.m.autos.open { if o.auto.typing is .Some(x) {
+            let field = ui.TextField {}
+            field.set(text)
+            o.auto.typing = .Some(PointTyping { field: x.field, text: field, focused: true })
+            done = true
+        } }
+        assert done
+    }
+    r.redraw()
+    r.key(0, code)
+}
+
+// The first track is selected and its lane has the keys.
+priv fn at_lane() -> (Rig, session.Control) {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    r.m.track = .Some(a)
+    r.letter('a')
+    (r, volume_of(a))
+}
+
+test "a fade made with the keys is the one that a pointer draws" {
+    let (r, of) = at_lane()
+    assert r.m.spoken() == "Volume of A, no points"
+    r.m.marker = 2.0
+    r.letter('n')
+    assert r.m.spoken() == "Volume of A, bar 1 beat 3, 0.0 dB, 1 of 1"
+    r.keyed(0, 46.0, 4)
+    r.letter('n')
+    assert r.m.marker == 6.0 && r.m.spoken() == "Volume of A, bar 2 beat 3, 0.0 dB, 2 of 2"
+    r.keyed(0, L_DOWN, 20)
+    r.keyed(0, L_RIGHT, 2)
+
+    let d = Rig.new()
+    d.press_button("Automation")
+    let top = d.lane_top(of)
+    let start = AUTO_PAD + (1.0 - fader_at(1.0)) * (AUTO_H - 1.0 - 2.0 * AUTO_PAD)
+    d.click(0, at(2.0), top + start)
+    d.drag(0, (at(6.0), top + start), (at(8.0), top + start + 0.4 * (AUTO_H - 1.0 - 2.0 * AUTO_PAD)))
+    let (keys, drawn) = ((r.m.song.lane(of) ?? return).points.clone(), (d.m.song.lane(of) ?? return).points.clone())
+    assert keys.len() == 2 && drawn.len() == 2
+    // The pointer is as exact as a pixel.
+    for i in 0..2 { assert keys[i].beat == drawn[i].beat && std.f64.abs(fader_at(keys[i].value) - fader_at(drawn[i].value)) < 0.013 }
+
+    // All the moves are one step, and each point one more.
+    r.key(CTRL, 122.0)
+    assert points_of(r, of) == "2:1 6:1"
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    assert points_of(r, of) == ""
+}
+
+test "moves are one step until another point, another key or undo comes between them" {
+    let (r, of) = at_lane()
+    assert r.m.song.set_lane_points(of, [session.Point { beat: 4.0, value: 1.0 }, session.Point { beat: 8.0, value: 1.0 }])
+    r.redraw()
+    r.key(CTRL, L_RIGHT)
+    r.keyed(0, L_RIGHT, 2)
+    r.key(CTRL, L_RIGHT)
+    r.keyed(0, L_LEFT, 1)
+    assert points_of(r, of) == "6:1 7:1"
+    r.key(CTRL, 122.0)
+    assert points_of(r, of) == "6:1 8:1"
+    // Undo took the selection back too, but not the lane or its keys.
+    r.key(CTRL, L_RIGHT)
+    r.key(0, L_RIGHT)
+    assert points_of(r, of) == "7:1 8:1"
+    // There and back again leaves no step behind, and nothing older is taken back.
+    r.key(0, L_LEFT)
+    assert points_of(r, of) == "6:1 8:1"
+    r.key(0, L_LEFT)
+    assert points_of(r, of) == "5:1 8:1"
+    r.key(CTRL, 122.0)
+    assert points_of(r, of) == "6:1 8:1"
+    r.key(CTRL, 122.0)
+    assert points_of(r, of) == "4:1 8:1"
+}
+
+test "points stop at both ends of the song and of the values" {
+    let (r, of) = at_lane()
+    let end = session.MAX_BEATS
+    assert r.m.song.set_lane_points(of, [session.Point { beat: 0.0, value: session.MAX_GAIN }, session.Point { beat: end, value: 0.0 }])
+    r.redraw()
+    r.key(CTRL, L_RIGHT)
+    assert r.m.spoken().contains("bar 1 beat 1, 12.0 dB, 1 of 2")
+    r.key(CTRL, L_LEFT)
+    assert r.m.spoken().starts_with("There are no earlier points. Volume of A")
+    r.keyed(0, L_LEFT, 2)
+    r.keyed(0, L_UP, 2)
+    r.keyed(2, L_UP, 2)
+    r.key(CTRL, L_RIGHT)
+    r.keyed(0, L_RIGHT, 2)
+    r.keyed(CTRL | 2, L_RIGHT, 2)
+    r.keyed(0, L_DOWN, 2)
+    // The fader ends at 6 dB, but what is above stays there.
+    let xs = (r.m.song.lane(of) ?? return).points.clone()
+    assert xs[0] == session.Point { beat: 0.0, value: session.MAX_GAIN } && xs[1] == session.Point { beat: end, value: 0.0 }
+    r.key(CTRL, L_RIGHT)
+    assert r.m.spoken().starts_with("There are no later points.")
+    // From the bottom to the top.
+    r.keyed(0, L_UP, 60)
+    assert (r.m.song.lane(of) ?? return).points[1].value == fader_gain(1.0)
+}
+
+test "a place and a value are typed exactly" {
+    let (r, of) = at_lane()
+    r.letter('n')
+    r.letter('p')
+    r.fill_in("3.2.1.50", 9.0)
+    r.fill_in("-6", 13.0)
+    let p = (r.m.song.lane(of) ?? return).points[0]
+    assert p.beat == 9.125 && std.f64.abs(p.value - gain_of(-6.0)) < 0.000001
+    assert r.m.spoken() == "Volume of A, bar 3 beat 2 sixteenth 1 and 50 hundredths, −6.0 dB, 1 of 1"
+    r.letter('t')
+    r.fill_in("loud", 13.0)
+    assert r.m.spoken().starts_with("Type a level in decibels")
+    let meter = session.Meter.steady(4)
+    for (text, beat) in [("1.1.1", 0.0f64), ("2.3.4", 6.75), ("2.3.4.01", 6.7525), ("2.3.4.5", 6.875), ("1.1.1.99", 0.2475)] {
+        let got = parse_place(text, meter) ?? -1.0
+        assert std.f64.abs(got - beat) < 0.000001 && std.f64.abs((parse_place(place_text(got, meter), meter) ?? -1.0) - beat) < 0.000001
+    }
+    for text in ["1.1.1.100", "1.1.1.-1", "1.1.1.1.1", "", "1.5.1.2", "1.1.1.005"] { assert parse_place(text, meter).is_none() }
+}
+
+test "a jump, a second point on the marker and deleting" {
+    let (r, of) = at_lane()
+    r.letter('n')
+    r.letter('n')
+    assert points_of(r, of) == "0:1"
+    r.letter('j')
+    r.keyed(0, L_DOWN, 60)
+    assert points_of(r, of) == "0:1 0:0" && r.m.spoken().ends_with("Off, 2 of 2")
+    r.key(0, L_DEL)
+    assert points_of(r, of) == "0:1" && r.m.spoken() == "Volume of A, 1 point"
+}
+
+test "the keys of points do the same from the search, and can be changed" {
+    for c in line_commands() {
+        if c.keys.is_empty() || !(c.reach is .Line) { continue }
+        for level in [false, true] {
+            if level && !(c.needs is .Line) { continue }
+            let pair = [at_lane().0, at_lane().0]
+            for i in 0..2 {
+                if level { pair[i].m.picked = [pair[i].m.song.project().clips[0].id]; pair[i].redraw(); pair[i].letter('l') }
+                pair[i].m.marker = 1.0
+                pair[i].letter('n')
+                pair[i].m.marker = 2.0
+                pair[i].letter('n')
+                pair[i].m.marker = 3.0
+                pair[i].letter('n')
+                pair[i].key(CTRL, L_LEFT)
+            }
+            let (mods, code) = chord(c.keys)
+            pair[0].key(mods, code)
+            pair[1].run(c.name)
+            assert "${c.name}: ${outcome(pair[0])} ${pair[0].m.spoken()}" == "${c.name}: ${outcome(pair[1])} ${pair[1].m.spoken()}"
+        }
+    }
+    let (r, of) = at_lane()
+    r.m.menu = .Preferences { page: .Keyboard }
+    r.m.on_shortcuts(.Change { name: "Point: Add at the start marker" })
+    // M belongs to the mixer everywhere but here, and D draws here.
+    r.m.press_keys("D")
+    assert r.m.shortcuts.note.starts_with("D already does: Automation: Draw by hand")
+    r.m.on_shortcuts(.Change { name: "Point: Add at the start marker" })
+    r.m.press_keys("M")
+    r.m.menu = .None
+    r.redraw()
+    r.letter('n')
+    assert points_of(r, of) == ""
+    r.letter('m')
+    assert points_of(r, of) == "0:1" && !r.m.mixer
+}
+
+test "the level line of a clip is shaped with the keys" {
+    let r = Rig.new()
+    let id = r.m.song.project().clips[0].id
+    r.m.picked = [id]
+    r.redraw()
+    r.letter('l')
+    assert r.m.level_lines && r.m.spoken() == "Level line of loop, no points"
+    r.m.marker = 1.0
+    r.letter('n')
+    assert dots(r, id) == "1:1" && r.m.spoken() == "Level line of loop, bar 1 beat 2, 0.0 dB, 1 of 1"
+    r.keyed(0, L_RIGHT, 2)
+    r.keyed(0, L_DOWN, 60)
+    assert dots(r, id) == "3:0"
+    // One step, whatever way it went.
+    r.key(CTRL, 122.0)
+    assert dots(r, id) == "1:1"
+    r.letter('p')
+    r.fill_in("1.3.3", 13.0)
+    r.letter('t')
+    r.fill_in("3", 13.0)
+    assert dots(r, id) == "2.5:1.41" && r.m.edit.is_none()
+    // It stops at the ends of the clip and of the scale.
+    r.keyed(0, L_RIGHT, 9)
+    r.keyed(0, L_UP, 30)
+    assert dots(r, id) == "4:2"
+    r.keyed(0, L_LEFT, 9)
+    assert dots(r, id) == "0:2"
+    r.letter('j')
+    r.keyed(0, L_DOWN, 60)
+    assert dots(r, id) == "0:2 0:0" && r.m.spoken().ends_with("Off, 2 of 2")
+    r.key(CTRL, L_RIGHT)
+    assert r.m.notice == "There are no later points."
+    r.key(0, L_DEL)
+    r.key(CTRL, L_LEFT)
+    r.key(0, L_DEL)
+    assert dots(r, id) == "" && r.m.spoken() == "Level line of loop, no points"
+    r.m.marker = 6.0
+    r.letter('n')
+    assert r.m.notice == "The start marker is outside the clip."
+    // Escape goes back to the clip, where the arrows go from clip to clip.
+    r.key(0, 27.0)
+    r.key(0, L_RIGHT)
+    assert r.m.picked == [r.m.song.project().clips[1].id]
+}
+
+test "a full lane takes the keys like an empty one, and the view follows the point" {
+    let (r, of) = at_lane()
+    let xs = [session.Point { beat: i.to_f64() * 0.5, value: (i % 7).to_f64() / 7.0 } for i in 0..5000]
+    assert r.m.song.set_lane_points(of, xs)
+    r.redraw()
+    assert r.m.song.add_clip(of.track, r.m.song.project().clips[0].sample, 2600.0).is_some()
+    r.m.marker = 1000.0
+    r.redraw()
+    r.key(CTRL, L_RIGHT)
+    assert r.m.spoken().ends_with("2001 of 5000") && r.m.x_of(1000.0) > 0.0 && r.m.x_of(1000.0) < r.m.timeline_w()
+    r.keyed(CTRL | 2, L_RIGHT, 100)
+    r.keyed(0, L_UP, 100)
+    r.key(CTRL, 122.0)
+    assert (r.m.song.lane(of) ?? return).points == xs
+}
+
+priv fn bent(r: Rig, id: u32) -> str {
+    let w = r.m.song.clip_wheels(id) ?? return ""
+    std.text.join(["${short_number(p.beat, 2)}:${short_number(p.value, 1)}" for p in w.bend], " ")
+}
+
+test "the keys reach the bend under the notes too" {
+    let r = writing()
+    r.key(0, 118.0)
+    let id = open_clip(r)
+    r.run("Show pitch bend under the notes")
+    r.redraw()
+    let x = GRID_X + if r.m.notes is .Some(n) { n.roll.x_of(5.0) } else { 0.0 }
+    r.click(0, x, 900.0 - STATUS_H - CURVE_H * 0.5)
+    let first = bent(r, id)
+    r.keyed(0, L_RIGHT, 3)
+    r.keyed(0, L_UP, 3)
+    assert !first.is_empty() && bent(r, id) != first && r.m.spoken().starts_with("Pitch bend, bar ")
+    r.key(CTRL, 122.0)
+    assert bent(r, id) == first
+}
+
+test "a point that comes to rest on its neighbour stays selected" {
+    for i in 0..60 {
+        let (r, of) = at_lane()
+        let from = 0.5 * i.to_f64()
+        assert r.m.song.set_lane_points(of, [session.Point { beat: from, value: 1.0 }, session.Point { beat: from + 0.5, value: 0.5 }])
+        r.redraw()
+        r.key(CTRL, L_RIGHT)
+        r.keyed(CTRL | 2, L_RIGHT, 6)
+        assert r.m.spoken().ends_with("1 of 2")
+        r.key(CTRL, L_RIGHT)
+        r.keyed(CTRL | 2, L_LEFT, 6)
+        assert r.m.spoken().ends_with("2 of 2")
+    }
+}

@@ -1,0 +1,100 @@
+# Use VST3 plugins
+
+[First song and guide index](README.md) · [Mixing](mixing.md) · [Instruments](instruments.md)
+
+Bloodline’s [effects](mixing.md) and [instruments](instruments.md) run in the browser. To use VST3
+plugins installed on your computer, run **Bloodline Companion** on it. The companion is currently
+built for Windows only.
+
+## Connect the companion
+
+1. On Windows, click **Launch Bloodline Companion App** at the top of the window (**Companion** if the window
+   is narrow). The page **Plugins** of the **Preferences** opens too. The first time, click
+   **Download…** there, save the file from the page that opens and open it.
+   After that, the button opens it, and says **Companion on** once it is connected. If you move the file, open it
+   once yourself again. Your computer may warn that it doesn’t know the program, because it isn’t signed.
+   On macOS and Linux, **Preferences**, **Plugins** says the companion does not run there yet. Songs still
+   play stored plugin audio. If you built the companion yourself, click **Look again** there.
+2. If the browser asks, allow Bloodline to open the companion and to reach apps on
+   this computer. If it stays missing, check that it’s running and click **Look again**.
+3. Click **Show a code**. Copy the six digits from the companion’s window into
+   **Code** and click **Pair**. Use **Show a new code** if you need another one.
+   The browser remembers the pairing.
+4. Wait for the scan. The panel lists any files it couldn’t open. After installing
+   another plugin, click **Look for new plugins**. Click **Close** to return to the song.
+
+## Put an effect on a track
+
+1. Click **FX** on a track, group, return or **Main**, then **+ Add** and **VST3 plugin…**.
+   **Connect** opens the Plugins preferences if you still need to pair.
+2. Type part of the name or maker to narrow the list. Use **More** and **Back**
+   to change pages. Click an effect to add it or **Cancel** to leave the list.
+3. Adjust the sound in the plugin’s own window. To get back to it, select the
+   effect in the chain and click **Open its window**. The project remembers
+   the settings. Use **On** to bypass it or **Remove** to take it out of the chain.
+
+## Let a plugin listen to another track
+
+A compressor that ducks the bass under the kick needs to hear the kick. If a plugin has a second input, often called sidechain, its
+panel shows **Listens to**.
+
+1. Select the plugin in the chain and click the field beside **Listens to**. Choose the track.
+2. Choose whether it hears that track **Before its effects** or **After its effects**.
+3. Switch the plugin itself to its external sidechain, in its own window. Each maker calls that something else.
+
+The list leaves out tracks that would send sound round in a circle. Choose **No track** to end it. An
+[Ableton set](ableton.md) brings its choice along. If the field is missing, open the plugin with the companion running. An older companion has
+no second input for plugins, and Bloodline then says so once.
+
+Plugins also follow the tempo and time signature at every change in the song.
+
+## Play notes with a VST3 instrument
+
+1. Open the **Instrument** panel of a track with the small keys beside **FX**, or choose
+   **Instrument** in its menu.
+2. Click the kind of instrument and choose **VST3 instrument…**. Pick one from the list.
+3. Choose a sound in the plugin’s own window. Then play the song to hear the note clips.
+
+You can also [play it by hand](playing.md), and it plays notes in the
+[clip launcher](launcher.md) once Bloodline has prepared the cell. An older companion only knows effects. If yours finds no
+instruments, get the newest one.
+
+To make a knob change during the song, click **Automate a setting…** beside the plugin. See
+[Automation](automation.md).
+
+## Replace plugins that you do not have
+
+Search for **Missing plugins…** with Ctrl+K, or open the list from **Preferences**, **Plugins**, or after an Ableton import.
+Each missing plugin stands there once, with the number of its places in the song.
+
+1. Click **Choose…** and pick a plugin or one of our own effects. Likely ones come first: newer versions, plugins of the same
+   maker, and our effect that does the same.
+2. To replace only one place, click **Replace…** in the panel of that plugin, then **In all … places**.
+
+A stand-in starts with its usual settings, because plugins do not understand each other’s. It is switched off where the plugin was
+switched off. The missing plugin stays in the song with its settings and automation. **Use the original again** brings it back, also
+after you have installed it. Undo takes back each choice in one step.
+
+Bloodline remembers your choices on this computer and offers them in the next song, but uses them only when you click.
+**Earlier choices…** lists and removes them. Plugins on frozen tracks are not in the list. Unfreeze the track first.
+
+## Check the sound before exporting
+
+The companion processes the track ahead of playback. While it works you may hear
+the track without the plugin. Wait for the panel to say the track plays through it.
+If the plugin stopped unexpectedly, try **Open its window** to restart it.
+An effect that rings on for more than ten seconds after the last clip gets cut off.
+
+Without the companion, Bloodline can play a matching result stored in this browser.
+Changing the sound going into the plugin can make that result unusable. The browser
+can also clear it. A saved project file doesn’t include this stored sound.
+To share exactly what you hear, [export a WAV](export.md) while the effect is working.
+
+## What does not work yet
+
+- While you play by hand or a launcher cell plays, a plugin does not hear the track it listens to.
+- A plugin can listen to one track only, also if it has more inputs.
+- VST2 plugins are not supported. An [Ableton set](ableton.md) can use the
+  VST3 version of a VST2 plugin.
+- The companion is currently built for Windows only. On macOS and Linux, songs still play stored
+  plugin audio, and **Look again** finds a companion you built yourself.

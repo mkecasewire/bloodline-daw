@@ -1,0 +1,196 @@
+namespace transcribe
+
+priv fn track(rate: f32) -> Recording {
+    let .Some(r) = move Recording.new(rate) else { assert false; return track(rate) }
+    r
+}
+
+priv fn tone_hz(pitch: f64) -> f64 { 440.0 * std.f64.pow(2.0, (pitch - 69.0) / 12.0) }
+
+// Pitch ramps, vibrato and a second harmonic for a synthetic singing voice.
+priv fn sing(mut r: Recording, a: f64, b: f64, vibrato: f64, duration: f64, level: f64) {
+    let frames = std.f64.round(r.rate * duration).to_u64()
+    let phase: f64 = 0.0
+    let xs: Vec<f32> = Vec.with_capacity(frames)
+    for i in 0..frames {
+        let time = i.to_f64() / r.rate
+        let pitch = a + (b - a) * time / duration + vibrato * std.f64.sin(31.4159265359 * time)
+        phase += 6.28318530718 * tone_hz(pitch) / r.rate
+        let harmonic = if pitch < 90.0 { 0.3 * std.f64.sin(2.0 * phase) } else { 0.0 }
+        xs.push((level * (std.f64.sin(phase) + harmonic)).to_f32())
+    }
+    assert r.mono(xs)
+}
+
+priv fn rest(mut r: Recording, seconds: f64) {
+    assert r.mono(Vec.filled<f32>(std.f64.round(seconds * r.rate).to_u64(), 0.0))
+}
+
+priv fn score(notes: [Note], keys: [u8], spacing: f64) -> u64 {
+    let matched: u64 = 0
+    let next: u64 = 0
+    for i in 0..keys.len() {
+        let onset = i.to_f64() * spacing
+        while next < notes.len() && notes[next].start < onset - 0.05 { next += 1 }
+        if next < notes.len() && notes[next].start <= onset + 0.05 && notes[next].pitch == keys[i] {
+            matched += 1
+            next += 1
+        }
+    }
+    matched
+}
+
+@timeout(ms: 60000)
+test "every key from E1 to C7 has the right pitch and onset" {
+    for rate in [8000.0f32, 44100.0, 192000.0] {
+        let r = track(rate)
+        let keys: Vec<u8> = []
+        for key in 28u8..=96 {
+            keys.push(key)
+            sing(mut r, key.to_f64(), key.to_f64(), 0.0, 0.16, 0.5)
+            rest(mut r, 0.06)
+        }
+        let notes = melody(r, .None)
+        let good = score(notes, keys, 0.22)
+        dbg((rate, good, notes.len()))
+        assert good == keys.len()
+        assert notes.len() == keys.len()
+    }
+}
+
+test "repeated pitches, legato steps and tempo preserve timing" {
+    let r = track(48000.0)
+    let keys: [u8; 6] = [60, 62, 63, 69, 69, 69]
+    for i in 0..keys.len() {
+        let p = keys[i].to_f64()
+        let gate = if i < 3 { 0.253f64 } else { 0.203f64 }
+        sing(mut r, p, p, 0.0, gate, if i == 0 { 0.15 } else { 0.65 })
+        rest(mut r, 0.253 - gate)
+    }
+    let notes = melody(r, .None)
+    assert score(notes, keys, 0.253) == keys.len()
+    assert notes.len() == keys.len()
+    assert notes[0].velocity < notes[4].velocity
+    let beats = melody(r, .Some(123.0))
+    assert beats.len() == notes.len()
+    for i in 0..notes.len() {
+        assert beats[i].start == notes[i].start * (123.0 / 60.0)
+        assert beats[i].length == notes[i].length * (123.0 / 60.0)
+    }
+}
+
+test "vibrato and slides stay single notes and preserve their pitch curves" {
+    for shape in [(69.25f64, 69.25f64, 0.7f64), (66.25, 72.25, 0.0)] {
+        let r = track(48000.0)
+        sing(mut r, shape.0, shape.1, shape.2, 1.0, 0.5)
+        let curve = pitch_curve(r)
+        let notes = melody(r, .None)
+        assert notes.len() == 1
+        assert notes[0].pitch == 69
+        assert notes[0].start < 0.05 && notes[0].length > 0.94
+        assert (notes[0].cents - 25.0).abs() < 5.0
+        assert curve.len() == 100
+        for i in 5..95u64 {
+            let t = curve[i].time
+            let pitch = shape.0 + (shape.1 - shape.0) * t + shape.2 * std.f64.sin(31.4159265359 * t)
+            assert (curve[i].hz - tone_hz(pitch)).abs() < 3.0
+            assert curve[i].confidence > 0.5 && curve[i].confidence <= 1.0
+        }
+    }
+}
+
+test "pitch survives noise at 30, 20 and 10 dB signal to noise ratios" {
+    let keys: [u8; 8] = [28, 36, 48, 59, 64, 72, 80, 96]
+    for db in [30.0f64, 20.0, 10.0] {
+        let r = track(48000.0)
+        for key in keys {
+            sing(mut r, key.to_f64(), key.to_f64(), 0.0, 0.25, 0.4)
+            rest(mut r, 0.08)
+        }
+        let state: u64 = 63
+        let noise: Vec<f32> = []
+        let signal_power: f64 = 0.0
+        let noise_power: f64 = 0.0
+        for x in r.samples {
+            let y = audio.rng_bipolar(mut state)
+            signal_power += x.to_f64() * x.to_f64()
+            noise_power += y.to_f64() * y.to_f64()
+            noise.push(y)
+        }
+        let gain = (std.f64.sqrt(signal_power / noise_power) * std.f64.pow(10.0, -db / 20.0)).to_f32()
+        for i in 0..noise.len() { r.samples[i] += gain * noise[i] }
+        let notes = melody(r, .None)
+        let matched = score(notes, keys, 0.33)
+        dbg((db, matched, notes.len()))
+        assert matched == keys.len()
+        assert notes.len() == keys.len()
+    }
+}
+
+test "block boundaries and reversed stereo polarity do not affect the curve" {
+    let r = track(44100.0)
+    sing(mut r, 60.0, 60.0, 0.0, 0.2, 0.2)
+    let stereo = track(44100.0)
+    let other: Vec<f32> = [-x for x in r.samples]
+    let at: u64 = 0
+    while at < r.samples.len() {
+        let end = std.num.min(at + 137, r.samples.len())
+        assert stereo.stereo(r.samples[at..end], other[at..end])
+        at = end
+    }
+    assert !stereo.stereo([1.0], [])
+    assert !pitch_curve(r).is_empty()
+    assert pitch_curve(stereo) == pitch_curve(r)
+}
+
+test "bad rates, silence, noise and bad samples do not produce notes" {
+    for rate in [0.0f32, std.f32.INFINITY, std.f32.NAN, 7999.0, 192001.0] {
+        assert Recording.new(rate) is .None
+    }
+    let r = track(8000.0)
+    assert melody(r, .None).is_empty()
+    assert r.mono([std.f32.NAN, std.f32.INFINITY, -std.f32.INFINITY])
+    rest(mut r, 0.5)
+    assert pitch_curve(r).is_empty()
+    let state: u64 = 198
+    let noise: Vec<f32> = []
+    for _ in 0..8000 { noise.push(audio.rng_bipolar(mut state)) }
+    assert r.mono(noise)
+    assert melody(r, .None).is_empty()
+    assert pitch_curve(r).is_empty()
+}
+
+test "quick octave slides with steady ends do not become a staircase" {
+    for up in [true, false] {
+        let r = track(44100.0)
+        let samples: Vec<f32> = []
+        let phase: f64 = 0.0
+        for i in 0..22_050u64 {
+            let time = i.to_f64() / r.rate
+            let x = std.f64.clamp((time - 0.15) / 0.2, 0.0, 1.0)
+            let pitch = if up { 60.0 + 12.0 * x } else { 72.0 - 12.0 * x }
+            phase += 6.28318530718 * tone_hz(pitch) / r.rate
+            samples.push((0.4 * std.f64.sin(phase)).to_f32())
+        }
+        assert r.mono(samples)
+        let notes = melody(r, .None)
+        assert notes.len() == 1
+        assert notes[0].start <= 0.05
+        assert notes[0].length >= 0.45
+        assert notes[0].pitch == 66
+    }
+}
+
+test "same pitch can repeat without a gap in the waveform" {
+    let r = track(48000.0)
+    let samples: Vec<f32> = []
+    for i in 0..24_000u64 {
+        let time = i.to_f64() / r.rate
+        let amp = std.num.min(1.0, (time - 0.25).abs() / 0.02)
+        samples.push((0.5 * amp * std.f64.sin(6.28318530718 * 440.0 * time)).to_f32())
+    }
+    assert r.mono(samples)
+    let notes = melody(r, .None)
+    assert notes.len() == 2
+    assert score(notes, [69, 69], 0.25) == 2
+}

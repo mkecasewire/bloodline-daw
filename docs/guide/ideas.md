@@ -1,0 +1,39 @@
+# Ideas and drum steps
+
+[Your first song](README.md) · [Time and tempo](time.md) · [The arrangement](arrangement.md)
+
+## Try a musical idea
+
+Click the project name and choose **Play and write › Ideas**. You can try a part while the panel
+is open without putting anything in your song.
+
+1. Choose a **Style**. Watch for a time signature in the list. Choose a key and a scale, such as C and Minor.
+2. Pick **1**, **2**, **4**, **8** or **16** bars. **Calm**, **Normal** and **Busy** change how much happens in each bar.
+3. Switch **Drums**, **Chords**, **Bass** and **Melody** on or off. Keep at least one part on.
+4. Click **Listen**. Song playback stops and the idea repeats at the project tempo. Click **Stop** to end the preview.
+5. Click **Another** beside a part to try a different version over the same chords. **Another idea** changes the whole pattern.
+
+## Keep the parts you like
+
+For a precise start, stop the song and click the ruler where you want the parts.
+Click **Add to song**. Wait for a new track for each part you left on, then click
+**Close**. If the song is playing, the parts go at the playhead with snapping applied.
+One **Undo** takes back the whole addition.
+
+With **Notes** under **Add as**, each part is a note clip on a track with an instrument.
+You can change its [notes](notes.md) and its [sound](instruments.md). With **Audio**, each
+part is a recording that you can cut, repeat and mix.
+
+## Build a beat in steps
+
+Choose **Play and write › Drum steps** in the project menu. Each row is a drum and each square a short moment
+in the bar.
+
+1. Click a square to place a hit. Drag up or down to make it louder or softer, and right-click to
+   clear it. **Start from a style** fills the grid for you.
+2. Choose one to four **Bars**, 16 or 32 **Steps per bar** and some **Swing**.
+3. The beat repeats while you build it. **Stop loop** silences it and **Play loop** starts it again.
+4. Click **Add to song**. A new track gets a drum machine and a note clip at the start marker.
+
+You can edit that clip like any other [notes](notes.md). The grid itself is not saved, so add
+the beat to the song before you leave the page.

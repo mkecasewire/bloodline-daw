@@ -1,0 +1,25 @@
+/// Starting settings for measured levels and for common sources.
+namespace multiband
+
+/// Suggest a 1.5:1 hard knee 6 dB below each measured level (dBFS), at most 2 dB of reduction.
+pub fn suggest(levels: [f64]) -> Option<[f64; 45]> {
+    if levels.len() < 2 || levels.len() > 4 { return .None }
+    let values = catalog.multiband_defaults()
+    values[0] = levels.len().to_f64()
+    for i in 0..levels.len() {
+        if !(levels[i] >= -144.0 && levels[i] <= 6.0) { return .None }
+        let first = 5 + i * 10
+        values[first] = std.num.max(-72.0, levels[i] - 6.0)
+        values[first + 1] = 1.5
+        values[first + 2] = 30.0
+        values[first + 3] = 200.0
+        values[first + 4] = 0.0
+    }
+    .Some(values)
+}
+
+/// Number of starting points.
+pub const PRESET_COUNT: u32 = catalog.MULTIBAND_PRESET_COUNT
+
+/// Named starting points for mixes, voices, bass and drums.
+pub fn preset(index: u32) -> Option<catalog.MultibandPreset> { catalog.multiband_preset(index) }

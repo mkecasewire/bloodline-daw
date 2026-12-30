@@ -1,0 +1,115 @@
+/// Note clips as Live holds them, with every note, before anything is made of them.
+namespace ableton
+
+priv const MAX_NOTES: u64 = 200000
+
+/// A note of a clip. `start` and `length` are in beats of the clip's content, `key` counts from 0 with 60 for middle C,
+/// `velocity` and `release` go from 0 to 127, and `chance` from 0 to 1. A note that is `off` stays silent.
+@derive(Copy, Eq)
+pub struct NoteEvent {
+    pub start: f64
+    pub length: f64
+    pub key: f64
+    pub velocity: f64
+    pub release: f64
+    pub chance: f64
+    /// How far the velocity may go up or down, from -127 to 127.
+    pub range: f64 = 0.0
+    pub off: bool
+}
+
+/// A clip of notes. `colour` is Live's palette index. A clip that is `off` stays silent.
+@derive(Eq)
+pub struct NoteClip {
+    pub name: str
+    pub colour: Option<u32>
+    pub off: bool
+    pub place: Place
+    pub notes: Vec<NoteEvent>
+    pub envelopes: Vec<Envelope>
+}
+
+// The note clips of a track's arrangement, and the envelopes of its audio clips.
+pub fn Reader.contents(mut r: Reader, mut track: Track, node: u32) {
+    let targets = r.targets(node)
+    for clip in r.doc.all(r.doc.find(node, "DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events"), "MidiClip") {
+        let .Some(place) = r.place(clip) else { continue }
+        let .Some(made) = r.note_clip(clip, place, targets) else { return }
+        track.note_clips.push(move made)
+    }
+    for clip in r.doc.all(r.doc.find(node, "DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events"), "AudioClip") {
+        if r.doc.on(clip, "Disabled") { continue }
+        let .Some(place) = r.place(clip) else { continue }
+        let envelopes = r.envelopes(clip, place, targets)
+        let warped = r.doc.on(clip, "IsWarped")
+        for e in mut envelopes {
+            // Without warping, the content is counted in seconds. There and in Re-Pitch, the pitch also sets the speed.
+            let pitch = e.target == "clip transposition"
+            if (!warped && e.moves()) || (pitch && (!warped || r.doc.num(clip, "WarpMode") == .Some(3.0))) { e.target = "" }
+        }
+        if !envelopes.is_empty() { track.clip_moves.push(ClipMoves { name: r.doc.text(clip, "Name"), place, envelopes }) }
+    }
+}
+
+// `.None` once there are too many.
+pub fn Reader.note_clip(mut r: Reader, clip: u32, place: Place, targets: Vec<Target>) -> Option<NoteClip> {
+    if r.note_clips == MAX_CLIPS {
+        r.set.cut_short = true
+        return .None
+    }
+    r.note_clips += 1
+    let notes: Vec<NoteEvent> = []
+    for n in r.note_events(clip) {
+        if !(n.length > 0.0) || n.length > FAR || n.start.abs() > FAR { continue }
+        if r.notes_read == MAX_NOTES {
+            r.set.cut_short = true
+            break
+        }
+        r.notes_read += 1
+        notes.push(n)
+    }
+    r.with_groove(clip, place, mut notes)
+    notes.sort_by { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } }
+    .Some(NoteClip {
+        name: r.doc.text(clip, "Name"), colour: r.clip_colour(clip), off: r.doc.on(clip, "Disabled"), place, notes
+        envelopes: r.envelopes(clip, place, targets)
+    })
+}
+
+// Up to Live 10 the number has another name, and the palette of 70 colours begins at 140 there.
+pub fn Reader.colour(r: Reader, node: u32) -> u32 {
+    let ix = std.f64.clamp(r.doc.num(node, "Color") ?? r.doc.num(node, "ColorIndex") ?? 0.0, 0.0, 1000.0).to_u32()
+    if ix >= 140 && ix < 210 { ix - 140 } else { ix }
+}
+
+// The colour of a clip, in the numbers of its track. A negative number means none.
+fn Reader.clip_colour(r: Reader, clip: u32) -> Option<u32> {
+    let ix = r.doc.num(clip, "Color") ?? r.doc.num(clip, "ColorIndex") ?? -1.0
+    if ix >= 0.0 { .Some(r.colour(clip)) } else { .None }
+}
+
+/// The note clips of the arrangement and of the Session View.
+pub fn Track.all_notes(t: Track) -> Vec<NoteClip> {
+    let all = t.note_clips.clone()
+    for s in t.slots { if s.held is .Notes { clip } { all.push(clip.clone()) } }
+    all
+}
+
+// Every note of a clip as the set holds it, key by key.
+pub fn Reader.note_events(r: Reader, clip: u32) -> Vec<NoteEvent> {
+    let made: Vec<NoteEvent> = []
+    for k in r.doc.all(r.doc.find(clip, "Notes/KeyTracks"), "KeyTrack") {
+        let key = std.f64.clamp(r.doc.num(k, "MidiKey") ?? 60.0, 0.0, 127.0)
+        for n in r.doc.all(r.doc.child(k, "Notes"), "MidiNoteEvent") {
+            made.push(NoteEvent {
+                start: number(r.doc.attr(n, "Time")) ?? 0.0, length: number(r.doc.attr(n, "Duration")) ?? 0.0, key
+                velocity: std.f64.clamp(number(r.doc.attr(n, "Velocity")) ?? 100.0, 0.0, 127.0)
+                release: std.f64.clamp(number(r.doc.attr(n, "OffVelocity")) ?? 64.0, 0.0, 127.0)
+                chance: std.f64.clamp(number(r.doc.attr(n, "Probability")) ?? 1.0, 0.0, 1.0)
+                range: std.f64.clamp(number(r.doc.attr(n, "VelocityDeviation")) ?? 0.0, -127.0, 127.0)
+                off: r.doc.attr(n, "IsEnabled") == "false"
+            })
+        }
+    }
+    made
+}

@@ -1,0 +1,103 @@
+/// Plays sound through recorded or calculated impulse responses.
+namespace convolve
+
+priv fn valid_rate(rate: f32) -> bool { rate >= 8000.0 && rate <= 192_000.0 }
+
+// Gardner (1995), Efficient Convolution without Input-Output Delay.
+// The first 128 taps run directly. Each later tier starts at twice its hop B,
+// so it has B frames to collect input and another B to finish the transform,
+// products and inverse. No part waits for a particular host block size.
+priv const HEAD: u64 = 128
+priv const QUANTUM: u64 = 32
+
+@derive(Copy)
+priv struct Pair { x: f32 = 0.0, y: f32 = 0.0 }
+
+@derive(Copy)
+priv struct Tap { ll: f32, lr: f32, rl: f32, rr: f32 }
+
+priv fn tap(ir: [Vec<f32>], i: u64) -> Tap {
+    let ll = ir[0][i]
+    if ir.len() == 4 { return Tap { ll, lr: ir[1][i], rl: ir[2][i], rr: ir[3][i] } }
+    Tap { ll, lr: 0.0, rl: 0.0, rr: ir[ir.len() - 1][i] }
+}
+
+priv struct Core {
+    taps: Vec<Tap>
+    past: Vec<Pair>
+    cursor: u64 = 0
+    tiers: Vec<Tier>
+}
+
+priv struct Builder {
+    core: Core = Core { taps: [], past: [], tiers: [] }
+    tier: u64 = 0
+    half: u64 = 0
+}
+
+// Each tier ends at the first tap handled by the next, or at the end of the response.
+priv fn build_step(mut b: Builder, ir: [Vec<f32>]) -> bool {
+    let length = ir[0].len()
+    if b.core.past.is_empty() {
+        for i in 0..std.num.min(length, HEAD) { b.core.taps.push(tap(ir, i)) }
+        b.core.past = Vec.filled(2 * HEAD, Pair {})
+    }
+    let hops = [64u64, 512, 4096, 16384]
+    if b.tier == hops.len() { return true }
+    let hop = hops[b.tier]
+    let n = 2 * hop
+    if length <= n { return true }
+    if b.tier == b.core.tiers.len() {
+        let stages = 0u64
+        while (1u64 << stages) < n { stages += 1 }
+        b.core.tiers.push(Tier {
+            hop, stages, twiddles: Vec.with_capacity(n), opposite: Vec.with_capacity(n)
+            filters: [], history: [], sum: [], ready: []
+        })
+    }
+    let limit = if b.tier + 1 == hops.len() { length } else { std.num.min(length, 2 * hops[b.tier + 1]) }
+    if build_tier(mut b.core.tiers[b.tier], ir, limit, mut b.half) { b.tier += 1 }
+    false
+}
+
+priv fn reset_core(mut c: Core) {
+    c.cursor = 0
+    std.slice.fill(mut c.past, Pair {})
+    for t in mut c.tiers {
+        t.pos = 0
+        t.head = 0
+        // Forget the history without clearing a long recording on the audio thread.
+        t.valid = 0
+    }
+}
+
+priv fn run_core(mut c: Core, mut left: [f32], mut right: [f32]) {
+    let at: u64 = 0
+    while at < left.len() {
+        let n = std.num.min(left.len() - at, if c.cursor % QUANTUM == 0 { QUANTUM } else { c.cursor % QUANTUM })
+        // Save the dry signal for every tier before overwriting either channel.
+        let input: [Pair; 32] = [Pair {}; 32]
+        for j in 0..n {
+            let v = Pair { x: left[at + j], y: right[at + j] }
+            input[j] = v
+            // Mirror the ring to make the innermost loop contiguous.
+            c.past[c.cursor] = v
+            c.past[c.cursor + HEAD] = v
+            let l: f32 = 0.0
+            let r: f32 = 0.0
+            for i in 0..c.taps.len() {
+                let s = c.past[c.cursor + i]
+                let h = c.taps[i]
+                l += s.x * h.ll + s.y * h.rl
+                r += s.x * h.lr + s.y * h.rr
+            }
+            c.cursor = if c.cursor == 0 { HEAD - 1 } else { c.cursor - 1 }
+            left[at + j] = l
+            right[at + j] = r
+        }
+        for t in mut c.tiers {
+            advance(mut t, input[0..n], mut left[at..at + n], mut right[at..at + n])
+        }
+        at += n
+    }
+}

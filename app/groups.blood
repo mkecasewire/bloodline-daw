@@ -1,0 +1,53 @@
+/// Routing commands for the arrangement. Session owns track order and the routing rules.
+namespace app
+
+priv fn next_group_name(m: Model) -> str {
+    let n: u64 = 1
+    while m.song.project().tracks.view_of().any({ t => t.name == "Group $n" }) { n += 1 }
+    "Group $n"
+}
+
+priv fn group_track(mut m: Model, id: u32) {
+    let .Some(row) = m.song.project().tracks.find_index({ t => t.id == id }) else { return }
+    let parent = m.song.project().tracks[row].group
+    let name = next_group_name(m)
+    m.song.begin()
+    if m.song.add_group(name) is .Some(group)
+        && (parent == 0 || m.song.set_track_group(group, parent))
+        && m.song.reorder_track(group, row) && m.song.set_track_group(id, group) {
+        m.song.commit()
+        m.heights.remove(group)
+        choose_track(mut m, group)
+    } else {
+        m.song.cancel()
+        m.notice = "Cannot add a group here. Check the track limit."
+    }
+}
+
+// Header reordering previews the dragged row under the pointer. Look up the destination
+// in the original arrangement on release, before the gesture commits its one undo step.
+priv fn track_touch(mut m: Model, area: Area, t: Touch) {
+    if t.phase is .Up && m.drag is .Some(d) && d.moved && d.grab is .Head { id } {
+        let last = d.at
+        drop_header(mut m, id, last)
+    }
+    m.touch(area, t)
+}
+
+priv fn drop_header(mut m: Model, id: u32, last: Touch) {
+    if !m.song.restart() { return }
+    let .Some(source) = m.song.track(id) else { return }
+    let parent = source.group
+    let target: u32 = 0
+    if m.track_at(last.y) is .Some(over) && m.song.track(over) is .Some(t) {
+        target = if t.kind == session.GROUP && over != id { over } else { t.group }
+    }
+    if source.kind != session.RETURN && target != parent {
+        if !m.song.set_track_group(id, target) {
+            m.notice = "Cannot move this track into that group."
+        }
+    } else {
+        // Keep the ordinary row drag, including its handling of unequal row heights.
+        m.touch(.Head { id }, last)
+    }
+}

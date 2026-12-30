@@ -1,0 +1,18 @@
+/// Starting points for the user's own recording.
+namespace granular
+
+/// Apply all values to Instrument.set in index order.
+pub struct Preset {
+    pub name: str
+    pub values: [f64; 23]
+}
+
+/// Number of starter sounds.
+pub fn preset_count() -> u32 { catalog.GRANULAR_PRESETS.len().to_u32() }
+
+/// One complete control list, or none past the last.
+pub fn preset(index: u32) -> Option<Preset> {
+    if index >= preset_count() { return .None }
+    let p = catalog.GRANULAR_PRESETS[index.to_u64()]
+    .Some(Preset { name: p.name.clone(), values: p.values })
+}

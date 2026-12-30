@@ -1,0 +1,194 @@
+// The built-in sounds: makes them, plays them and hands them to the project. See "Built-in sounds" in docs/architecture.md.
+import { findSame } from './exchange.js'
+import { alloc, lend, pull } from './wasm.js'
+
+// The ids of sounds in the preview player go down from here. Below those of the ideas, and never in the project.
+const FIRST_ID = -(2 ** 30)
+// A loop of 16 beats at 120 BPM takes 3 MB.
+const KEPT = 12
+
+/** Makes the sound of `{ id, bpm, semitones, stereo }` as `{ rate, channels }`. */
+export function renderBuiltin(x, { id, bpm, semitones, stereo }, rate) {
+  const name = new TextEncoder().encode(id)
+  const frames = lend(x, [name], (...text) => x.bl_sound(...text, bpm, semitones, rate, 0, 0, 0, 0)) >>> 0
+  if (!frames) throw Error('the engine refused it')
+  const ptrs = []
+  try {
+    for (let i = 0; i < (stereo ? 2 : 1); i++) ptrs.push(alloc(x, frames * 4))
+    const made = lend(x, [name], (...text) =>
+      x.bl_sound(...text, bpm, semitones, rate, ptrs[0], frames, ptrs[1] ?? 0, stereo ? frames : 0))
+    if (made >>> 0 !== frames) throw Error('the engine refused it')
+    return { rate, channels: ptrs.map((ptr) => new Float32Array(x.memory.buffer, ptr, frames).slice()) }
+  } finally {
+    for (const ptr of ptrs) x.blood_free(ptr, frames * 4)
+  }
+}
+
+/** Returns `make(request, rate)`, which runs one sound after another in one worker. `loadEngine` resolves to the bytes of engine.wasm. */
+export function createMaker(loadEngine, start = () => new Worker(new URL('./builtin-worker.js', import.meta.url), { type: 'module' })) {
+  let worker = null
+  let last = Promise.resolve()
+
+  async function run(request, rate) {
+    // The worker needs the bytes only once.
+    const wasm = worker ? undefined : await loadEngine()
+    worker ??= start()
+    try {
+      return await new Promise((resolve, reject) => {
+        worker.onmessage = ({ data }) => data.error ? reject(Error(data.error)) : resolve(data.sample)
+        worker.onerror = (event) => reject(Error(event.message || 'a background task failed'))
+        worker.postMessage({ wasm, request, rate })
+      })
+    } catch (error) {
+      worker.terminate()
+      worker = null
+      throw error
+    }
+  }
+
+  return (request, rate) => {
+    const result = last.then(() => run(request, rate))
+    last = result.catch(() => {})
+    return result
+  }
+}
+
+/**
+ * `importSample(name, sample)` gives the app audio and resolves to its id, `cancel(id)` takes it back and `keep(id, sample)`
+ * stores it. `samples()` lists the project's recordings and `read(id)` resolves to one. `select()` lets the preview player go
+ * back to the chosen file. `make(request, rate)` resolves to the audio. A request with a `file` is for one of the person's own
+ * folders, whose audio may bring `bpm`, `loop` and `phase`.
+ */
+export function createBuiltin({ ui, rate, preview, select, importSample, cancel, keep, samples, read, report, status, make }) {
+  let lastId = FIRST_ID
+  // What the preview player has.
+  let heard = null
+  // Changes with every press of Play or Stop, so that a sound that is ready too late stays silent.
+  let turn = 0
+  // The sounds made last, by what was asked for.
+  const made = new Map()
+
+  function ask(wish) {
+    const { exports: x, handle } = ui()
+    return new TextDecoder().decode(pull(x, Uint8Array, (ptr, n) => x.app_builtin_request(handle, wish, ptr, n)))
+  }
+
+  function state(seconds, playing) {
+    const { exports: x, handle, wake } = ui()
+    x.app_builtin_state(handle, seconds, playing ? 1 : 0)
+    wake()
+  }
+
+  /** The audio of a request. Two that ask for the same one share it. */
+  function audio(text) {
+    const { name: _, ...request } = JSON.parse(text)
+    // A file may be long, and may change.
+    if (request.file !== undefined) return make(request, rate())
+    const key = JSON.stringify([request, rate()])
+    const known = made.get(key)
+    if (known) {
+      made.delete(key)
+      made.set(key, known)
+      return known
+    }
+    const sample = make(request, rate())
+    made.set(key, sample)
+    sample.catch(() => made.delete(key))
+    if (made.size > KEPT) made.delete(made.keys().next().value)
+    return sample
+  }
+
+  function silence() {
+    if (!heard) return
+    heard = null
+    preview().stop()
+    select()
+  }
+
+  async function place(wish) {
+    const { exports: x, handle, wake } = ui()
+    let name = 'The sound'
+    try {
+      for (let text; (text = ask(wish)); ) {
+        name = JSON.parse(text).name
+        status(`${JSON.parse(text).file === undefined ? 'Making' : 'Reading'} ${name}…`)
+        const sample = await audio(text)
+        const known = await findSame(sample, { samples, read })
+        const id = known ?? await importSample(name, sample)
+        // The tempo of the song may have changed meanwhile, or another song may be open.
+        const wanted = ask(wish) === text
+        if (wanted && !known) {
+          const { bpm, repeats } = JSON.parse(text)
+          const tempo = sample.bpm ?? (repeats ? bpm : 0)
+          if (tempo) x.app_import_tempo(handle, id, tempo)
+        }
+        status('')
+        if (wanted && x.app_builtin_place(handle, wish, id)) {
+          if (!known) keep(id, sample)
+          wake()
+          return
+        }
+        if (!known) cancel(id)
+        // Undo or "Remove unused" can take a known one away; then it is made again.
+        if (wanted && !known) throw Error('the project refused it')
+      }
+    } catch (error) {
+      if (error instanceof WebAssembly.RuntimeError) throw error
+      x.app_builtin_place(handle, wish, 0)
+      report(`${name} was not added: ${error.message}.`)
+    } finally {
+      status('')
+    }
+  }
+
+  return {
+    /** The id of the sound in the preview player, or 0. */
+    playing: () => heard?.id ?? 0,
+    sample: (id) => (heard?.id === id ? heard : undefined),
+    async hear() {
+      const mine = ++turn
+      const text = ask(0)
+      if (!text) return
+      try {
+        const sample = audio(text)
+        // A loop of chords can take two seconds.
+        const { file } = JSON.parse(text)
+        const slow = setTimeout(() => status(file === undefined ? 'Making the sound…' : 'Reading the file…'), 200)
+        await sample.finally(() => {
+          clearTimeout(slow)
+          status('')
+        })
+        if (mine !== turn) return
+        const made = await sample
+        heard = { ...made, id: --lastId, loop: made.loop ?? JSON.parse(text).repeats }
+        preview().select(heard.id)
+        preview().play()
+      } catch (error) {
+        if (mine !== turn) return
+        silence()
+        state(0, false)
+        const { file, name } = JSON.parse(text)
+        report(`${file === undefined ? 'The sound could not be made' : `“${name}” could not be played`}: ${error.message}.`)
+      }
+    },
+    hush() {
+      turn++
+      silence()
+    },
+    place,
+    /** Takes what the preview player reports. False if the sound is not one of these. */
+    onPreview(id, seconds, playing) {
+      if (id > FIRST_ID) return false
+      if (heard?.id !== id) return true
+      const length = heard.channels[0].length / heard.rate
+      if (!playing) {
+        // The player goes back to the chosen file.
+        heard = null
+        state(0, false)
+        return true
+      }
+      state(heard.loop ? seconds % length : Math.min(seconds, length), true)
+      return true
+    },
+  }
+}

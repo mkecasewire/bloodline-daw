@@ -1,7 +1,8 @@
-/// Cleans up recordings: noise, hum, clicks and silence.
+/// Cleans up recordings: noise, hum, clicks and silence. Builds `repair.wasm`.
 Package {
     name: "repair"
     // `audio` 0.0.24 declares `.Fs` (dropped after that release); nothing here touches files.
     caps: [.Fs]
     deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+    ffi: Ffi { symbols: ["repair_*"] }
 }

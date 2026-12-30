@@ -1,0 +1,40 @@
+/// Play on a song that cannot be heard says why.
+namespace app;
+
+// Clips lie on track A from beat 0 to 4 and 8 to 12, and on B from 4 to 8.
+priv fn play_tells(mut r: Rig, marker: f64) -> str {
+    r.m.marker = marker
+    r.press_button("Play (Space)")
+    let text = r.m.notice.clone()
+    r.press_button("Stop and return to the start marker")
+    text
+}
+
+test "Play says when all is muted, soloed away or turned down, and nothing otherwise" {
+    let r = Rig.new()
+    assert play_tells(mut r, 0.0) == ""
+    let _ = r.m.song.set_track_mute(1, true)
+    // B can still be heard, but not from beat 8 on.
+    assert play_tells(mut r, 0.0) == "" && play_tells(mut r, 8.0) == ALL_MUTED
+    let _ = r.m.song.set_track_mute(1, false)
+    let _ = r.m.song.set_track_solo(2, true)
+    assert play_tells(mut r, 0.0) == "" && play_tells(mut r, 9.0) == SOLO_EMPTY
+    let _ = r.m.song.set_track_mute(1, true)
+    assert play_tells(mut r, 9.0) == ALL_MUTED
+    let _ = r.m.song.set_master_gain(0.0)
+    assert play_tells(mut r, 0.0) == MAIN_OFF
+}
+
+test "Play says when nothing lies ahead, in the song or in the loop" {
+    let r = Rig.new()
+    assert play_tells(mut r, 11.0) == "" && play_tells(mut r, 12.0) == PAST_CLIPS
+    assert r.m.song.set_loop(16.0, 20.0) && r.m.song.set_loop_on(true)
+    assert play_tells(mut r, 0.0) == "" && play_tells(mut r, 16.0) == EMPTY_LOOP
+    // Behind the loop the song simply ends.
+    assert play_tells(mut r, 24.0) == PAST_CLIPS
+    // It comes back to the clips.
+    assert r.m.song.set_loop(8.0, 20.0) && play_tells(mut r, 16.0) == ""
+    let _ = r.m.song.set_metronome(true)
+    assert play_tells(mut r, 24.0) == ""
+    assert play_tells(mut Rig.empty(), 0.0) == NO_CLIPS
+}

@@ -1,0 +1,61 @@
+// The processes that hold plugins, and the list of plugins on this computer.
+#pragma once
+#include "common.h"
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <thread>
+
+/** One open plugin. Its process may crash or hang without holding up anything else. */
+class Child : public std::enable_shared_from_this<Child> {
+public:
+	~Child () { pipe.close (); }
+	using Receive = std::function<void (Pipe::Type, const Bytes&)>;
+	/** `receive` and `gone` are called on another thread. `gone` is not called after `stop`. */
+	static std::shared_ptr<Child> start (const std::vector<std::string>& arguments, Receive receive, std::function<void ()> gone);
+	/** False if too much is waiting already. */
+	bool send (Pipe::Type type, Bytes data);
+	/** Asks it to end and makes it end after three seconds. Returns at once. */
+	void stop ();
+	std::atomic<bool> opened {false};
+
+private:
+	struct Item { Pipe::Type type; Bytes data; };
+	Pipe pipe;
+	std::unique_ptr<Process> process;
+	std::mutex lock;
+	std::condition_variable more;
+	std::deque<Item> waiting;
+	bool stopping {false};
+	std::atomic<bool> stopped {false};
+	void write ();
+	void finish ();
+};
+
+struct Found { std::string id, name, vendor, version; bool instrument; std::string path; };
+
+/** Every plugin file on this computer is opened once in a process of its own; the result is kept until the file changes. */
+class Scanner {
+public:
+	void start (const std::string& folder, std::function<void ()> done);
+	/** Looks again. `failed` also tries files that failed before. */
+	void scan (bool failed);
+	/** The answer to `list`, without its start. */
+	std::string list ();
+	bool find (const std::string& id, Found& found);
+	bool busy () const { return scanning; }
+
+private:
+	/** `why` is empty if the file could be opened. */
+	struct File { std::string path; uint64_t changed; std::string why; std::vector<Found> plugins; };
+	std::mutex lock;
+	std::vector<File> files;
+	std::string cache;
+	std::function<void ()> done;
+	std::atomic<bool> scanning {false};
+	void load ();
+	void save ();
+	void run (bool failed);
+};

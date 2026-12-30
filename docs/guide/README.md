@@ -1,0 +1,124 @@
+# Your first song
+
+Make an eight-bar song in ten steps. The melody comes in halfway through.
+You need no recordings or MIDI keyboard. The finished mix lasts about 16 seconds.
+
+## 1. Start with an empty project
+
+If you see **Drop audio or MIDI files here to start**, you're ready.
+If a song is open, click its name at the top left and choose **Save a copy**.
+Wait for your download before choosing **New project**.
+
+## 2. Open Ideas
+
+Click **Untitled** at the top left and choose **Play and write › Ideas**.
+Leave the tempo at 120 beats per minute and the time signature at 4/4.
+That gives you four beats in each bar.
+
+## 3. Choose four parts
+
+Use **Backbeat**, **4** bars and **Normal**. Leave **Drums**, **Chords**,
+**Bass** and **Melody** blue, and keep **Notes** under **Add as**. Each part will have its own row, called a track.
+
+![Ideas with four bars selected and all four parts switched on.](ideas.png)
+
+## 4. Listen first
+
+Click **Listen**. The four bars repeat. For a different tune, click **Another**
+beside Melody. Click **Stop** when you hear a version you like.
+
+## 5. Put it in the song
+
+Click **Add to song**. Wait for four coloured blocks, called clips, then click
+**Close**. Each clip plays one part. Leave them all selected.
+
+## 6. Make it twice as long
+
+Press **Ctrl+D** to duplicate all four clips. On a Mac, use **Command+D**.
+Press **W** to see the whole song. Each row should have two clips.
+The second set starts at bar 5.
+
+![Four rows of clips. Each part repeats once from bar 5.](arranged.png)
+
+## 7. Let the melody enter late
+
+On the Melody row, click the narrow name strip at the top of the **left** clip.
+Press **Delete**. The other three parts should still start together.
+If too much disappears, click the curved left arrow to undo and try again.
+
+![The first half of the Melody row is empty. Its only clip starts at bar 5.](ending.png)
+
+## 8. Play it back
+
+Press **Home**, then **Space**. Listen for the melody after eight seconds.
+Press **Space** again to pause. Your notes may look different from the pictures.
+
+## 9. Keep an editable copy
+
+Click the project name, choose **Project › Rename**, type a name and press **Enter**.
+Open the same menu and choose **Save a copy**. Keep the `.bloodline` download
+so you can change the individual parts later.
+
+## 10. Make a file to share
+
+Click **Export…** at the top right, or choose it from the project menu. Keep **Whole song**
+and **WAV**, then click **Export**. Open the WAV from your downloads. It has the name of
+your song. You can send this mix to anyone with a WAV player.
+
+## Find your way around
+
+Open **Guide** from the project menu. Expand **Pages** or type in the search
+field and press **Enter** for the first match. Press **Esc** to get back to the song.
+
+Can't find a button? Press **Ctrl+K** and type what you want to do. It finds commands,
+tracks, clips and audio files, and says in which menu a command stands.
+
+A line with **›** in a menu opens more entries beside it, by pointing at it, clicking it or pressing **Right**. This guide writes
+that as **Time › Groove…**. Up and Down go through a menu and **Left** goes back. A grey entry cannot be used now. Point at it,
+and the line at the bottom left says what it needs.
+
+If the window is too bright or too small, click the gear at the top right and open **Appearance**.
+It has **Light**, **Dark**, **High contrast** and **The same as this computer**, and sizes from 80% to 150%.
+
+| I want to… | Read |
+| --- | --- |
+| See what the last updates added | [What is new](new.md) |
+| Start with drums, bass or a voice track in place | [Start from a template](templates.md) |
+| Try a pattern or build a beat | [Ideas and drum steps](ideas.md) |
+| Import audio, MIDI or a REAPER project, or use the built-in sounds | [Files and formats](files.md) |
+| Learn the words, keys and differences from Ableton Live | [Coming from Ableton Live](from-ableton.md) |
+| Open a song from Ableton Live | [From Ableton Live](ableton.md) |
+| Tune up and record what I play or sing | [Recording](recording.md) |
+| Move, cut, blend or change clips | [The arrangement](arrangement.md) |
+| Set the beat, loop a section or fit a clip to the tempo | [Time and tempo](time.md) |
+| Try loops against the song | [Launching loops](launcher.md) |
+| Write a melody or a beat | [Writing notes](notes.md) |
+| Play with a computer keyboard or MIDI controller | [Play an instrument](playing.md) |
+| Pick a sound or load a sample | [Instruments](instruments.md) |
+| Play an SF2 or SFZ instrument | [SF2 and SFZ instruments](soundfonts.md) |
+| Play pure intervals, quarter tones or a scale from a file | [Other tunings](tunings.md) |
+| Balance tracks, add effects, duck the bass or freeze a track | [Mixing](mixing.md) |
+| Fade a track, or make an effect change over time | [Automation](automation.md) |
+| Use plugins from my Windows computer | [VST3 plugins](plugins.md) |
+| Export a mix, every track or a MIDI file | [Export](export.md) |
+| Adjust the loudness of a finished mix | [Finish for release](finish.md) |
+| Keep a song safe or go back to an earlier version | [Saving and backups](storage.md) |
+| Share editable parts of a song | [Swap tracks](sharing.md) |
+| Find out why a part is silent | [Sound problems](sound.md) |
+| Work faster | [Keyboard and mouse shortcuts](shortcuts.md) |
+
+## What does not work yet
+
+- The browser keeps one current song. Save a copy before you start another.
+- VST3 plugins need the companion app on a Windows computer. VST2 plugins and plugins on macOS or Linux are not supported. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
+- How far a pitch bend goes on a VST3 plugin is set in the plugin itself.
+- While you play by hand or a launcher cell plays, a VST3 plugin does not hear its sidechain track. A plugin can listen to one track only.
+- Automation uses straight lines between points. Curves from Ableton Live become straight lines close to the curve.
+- Audio clips that follow the tempo cannot play while the tempo slides, and are cut at tempo jumps. Loops in the launcher do follow slides.
+- Time signatures only cover **2/4** to **7/4** (whole quarter notes in each bar).
+- Hardware MIDI synths cannot be exported, frozen or bounced directly. Record their audio return first.
+- Compressed SoundFonts (SF3), encrypted instruments, comb or shelf filters, and editing zones in SF2/SFZ files are not supported.
+- Safari does not support Web MIDI. Firefox cannot keep added sample folders across restarts without the companion app.
+- Screen reader announcements have not been tested with a real screen reader yet.
+- Ableton Live imports leave out some devices, groove randomisation, and some clip envelopes. See [From Ableton Live](ableton.md).
+- REAPER imports leave out playback rate, pitch changes, effects, MIDI and automation. See [Files and formats](files.md).

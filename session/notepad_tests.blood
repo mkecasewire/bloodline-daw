@@ -1,0 +1,105 @@
+/// Tests for the song notepad.
+namespace session
+
+test "notepad saves, loads and omits when empty" {
+    let s = Session.new()
+    assert s.notepad() == ""
+    let empty_json = s.save()
+    assert !empty_json.contains("\"notepad\"")
+
+    let rev0 = s.revision()
+    assert s.set_notepad("")
+    assert s.revision() == rev0
+
+    assert s.set_notepad("Chorus ideas\nbring bass in at bar 9")
+    assert s.notepad() == "Chorus ideas\nbring bass in at bar 9"
+    let rev1 = s.revision()
+    assert rev1 > rev0
+    assert s.set_notepad("Chorus ideas\nbring bass in at bar 9")
+    assert s.revision() == rev1
+
+    let saved = s.save()
+    assert saved.contains("\"notepad\"")
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(saved))?
+    assert copy.notepad() == "Chorus ideas\nbring bass in at bar 9"
+    assert copy.save() == saved
+}
+
+test "version 15 file without notepad opens empty" {
+    let now = Session.new()
+    now.add_track("Drums")
+    let old = now.save().replace("\"version\":$VERSION", "\"version\":17")
+    assert !old.contains("\"notepad\"")
+    let s = Session.new()
+    assert s.set_notepad("previous note")
+    s.load(std.bytes.of_str(old))?
+    assert s.notepad() == ""
+}
+
+test "notepad length limit is enforced on edit and load" {
+    let s = Session.new()
+    assert s.set_notepad("keep me")
+    let before = s.save()
+    let rev = s.revision()
+
+    let too_long = "a".repeat(MAX_NOTEPAD + 1)
+    assert !s.set_notepad(too_long)
+    assert s.notepad() == "keep me"
+    assert s.revision() == rev
+    assert s.save() == before
+
+    let exact = "a".repeat(MAX_NOTEPAD)
+    assert s.set_notepad(exact)
+    assert s.notepad().len() == MAX_NOTEPAD
+    let exact_saved = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(exact_saved))?
+    assert copy.notepad() == exact
+
+    let bad_file = before.replace("\"notepad\":\"keep me\"", "\"notepad\":\"$too_long\"")
+    assert bad_file != before
+    assert load_reason(mut copy, bad_file) == "the notepad is too long"
+    assert copy.notepad() == exact
+    assert copy.save() == exact_saved
+}
+
+test "notepad preserves line breaks, accents, rtl text and emoji" {
+    let text = "line 1\nline 2\r\nline 3\ncafé résumé naïve\nمرحبا שלום\n🎵🎹🥁"
+    let s = Session.new()
+    assert s.set_notepad(text)
+    let saved = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(saved))?
+    assert copy.notepad() == text
+}
+
+test "notepad edits do not mix with song undo and redo" {
+    let s = Session.new()
+    let rev0 = s.revision()
+    assert s.set_notepad("draft 1")
+    assert !s.can_undo() && !s.can_redo()
+    assert s.revision() > rev0
+
+    assert s.set_bpm(132.0)
+    assert s.can_undo()
+    assert s.set_notepad("draft 2")
+    assert s.undo()
+    assert s.project().bpm.start() == DEFAULT_BPM
+    assert s.notepad() == "draft 2"
+    assert s.can_redo()
+
+    // Editing the notepad does not clear the song redo stack.
+    assert s.set_notepad("draft 3")
+    assert s.can_redo()
+    assert s.redo()
+    assert s.project().bpm.start() == 132.0
+    assert s.notepad() == "draft 3"
+}
+
+test "reset clears the notepad" {
+    let s = Session.new()
+    assert s.set_notepad("remember this")
+    assert s.reset([])
+    assert s.notepad() == ""
+}

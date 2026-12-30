@@ -1,0 +1,301 @@
+/// Drives the preview of a friend's tracks with a pointer, keys and the wheel.
+namespace app;
+
+// Clips of 4 beats: Drums and Lead in a group, Bass on its own, at another tempo. The audio of the bass is missing.
+priv fn friends_file() -> (str, Vec<u32>) {
+    let s = session.Session.new()
+    let data: Vec<f32> = [0.25f32 for _ in 0..16000]
+    let ids: Vec<u32> = []
+    for name in ["kick", "bass"] {
+        let id = s.begin_sample(name, 8000.0, 1, 16000) ?? 0
+        assert s.feed_sample(id, data, data)
+        ids.push(id)
+    }
+    let band = s.add_group("Band") ?? 0
+    let drums = s.add_track("Drums") ?? 0
+    let lead = s.add_track("Lead") ?? 0
+    let bass = s.add_track("Bass") ?? 0
+    assert s.set_track_group(drums, band) && s.set_track_group(lead, band)
+    assert s.add_clip(drums, ids[0], 8.0).is_some() && s.add_clip(bass, ids[1], 16.0).is_some()
+    assert s.set_bpm(90.0)
+    (s.export_tracks([band, bass]) ?? "", [ids[0]])
+}
+
+priv fn Rig.press_on(mut r: Rig, name: str) {
+    let (x, y, w, h) = r.control(name)
+    r.click(0, x + w / 2.0, y + h / 2.0)
+}
+
+priv fn Rig.opened() -> Rig {
+    let r = Rig.new()
+    let (json, audio) = friends_file()
+    assert r.m.open_tracks("friend.bloodtracks", std.bytes.of_str(json), audio)
+    r.redraw()
+    r
+}
+
+priv fn effects(mut r: Rig) -> str {
+    let out = std.text.join([ "${e.0}:${e.1.to_i64()}" for e in r.m.effects], " ")
+    r.m.effects.clear()
+    out
+}
+
+// The tracks heard in the engine's plan, one digit each, and whether it loops.
+priv fn heard(r: Rig) -> str {
+    let none: Vec<f64> = []
+    let need = r.m.plan(0.0, mut none)
+    let words = Vec.filled<f64>(need, 0.0)
+    assert r.m.plan(0.0, mut words) == need
+    let out: str = ""
+    for i in 0..words[8].to_u64() { out = "${out}${words[20 + 6 * i + 3].to_i64()}" }
+    if words[4] == 1.0 { "$out loop" } else { out }
+}
+
+test "a friend's tracks are heard alone and with the song, and nothing changes before Add" {
+    let r = Rig.new()
+    assert r.m.song.set_loop_on(true)
+    let revision = r.m.song.revision()
+    let saved = r.m.song.save()
+    let (json, audio) = friends_file()
+    assert r.m.open_tracks("friend.bloodtracks", std.bytes.of_str(json), audio)
+    r.redraw()
+    assert effects(mut r) == "145:1" && heard(r) == "110000 loop"
+    // Notes about the tempo and the missing recording.
+    assert r.m.swap.open is .Some(x) && x.about.other_bpm == .Some(90.0) && x.about.missing == ["bass"]
+    assert r.controls("Drums").len() == 1 && r.controls("Band").len() == 1
+
+    r.press_on("Listen alone")
+    // From the first of the friend's clips, at the tempo of the song.
+    assert effects(mut r) == "145:1 1:4" && heard(r) == "001111"
+    r.press_on("Listen with the song")
+    assert effects(mut r) == "145:1" && heard(r) == "111111"
+    r.press_on("Lead")
+    assert heard(r) == "111101" && r.m.clock.playing
+    // A group stands for its members.
+    r.press_on("Band")
+    assert heard(r) == "110001"
+    r.press_on("Listen with the song")
+    assert !r.m.clock.playing && heard(r) == "110000 loop"
+
+    r.m.effects.clear()
+    r.press_on("Listen alone")
+    r.key(0, 27.0)
+    assert r.m.menu is .None && r.m.swap.open.is_none() && !r.m.clock.playing
+    assert effects(mut r) == "145:1 1:8 2:0 145:0" && heard(r) == "11 loop"
+    assert r.m.song.revision() == revision && r.m.song.save() == saved
+}
+
+test "only the chosen tracks are added, as one undo step" {
+    let r = Rig.opened()
+    r.press_on("Lead")
+    r.press_on("Bass")
+    r.m.effects.clear()
+    r.press_on("Add to song")
+    // The tracks go to the host before the panel lets go of them.
+    assert effects(mut r) == "146:0 145:0" && r.m.menu is .None
+    let json = r.m.swap.json.clone()
+    assert !r.m.add_tracks(std.bytes.of_str(json), [1])
+    assert !r.m.add_tracks(std.bytes.of_str(json), [1, 99]) && r.m.song.project().tracks.len() == 2
+    let before = r.m.song.save()
+    assert r.m.add_tracks(std.bytes.of_str(json), [])
+    assert [t.name.clone() for t in r.m.song.project().tracks] == ["A", "B", "Band", "Drums"]
+    assert r.m.on_track && r.m.track == .Some(r.m.song.project().tracks[2].id)
+    r.key(CTRL, 122.0)
+    assert r.m.song.project().tracks.len() == 2 && r.m.song.save().len() < before.len() + 2000
+}
+
+test "without a choice nothing can be added or heard" {
+    let r = Rig.opened()
+    r.press_on("Band")
+    r.press_on("Bass")
+    r.m.effects.clear()
+    r.press_on("Add to song")
+    r.press_on("Listen alone")
+    assert r.m.menu is .Tracks && !r.m.clock.playing && effects(mut r) == "145:1 145:1"
+}
+
+test "a damaged file, a recording and a full song are refused in words" {
+    let r = Rig.new()
+    assert !r.m.open_tracks("a", std.bytes.of_str("{}"), []) && !r.m.notice.is_empty() && r.m.menu is .None
+    let (json, audio) = friends_file()
+    for _ in 0..session.MAX_TRACKS - 5 { let _ = r.m.song.add_track("x") }
+    assert r.m.open_tracks("a", std.bytes.of_str(json), audio)
+    r.redraw()
+    assert r.m.swap.open is .Some(x) && x.trial.is_none() && !x.about.too_many.is_empty()
+    r.press_on("Add to song")
+    assert r.m.menu is .Tracks
+    // Fewer do fit.
+    r.press_on("Band")
+    r.press_on("Add to song")
+    assert r.m.menu is .None && r.m.add_tracks(std.bytes.of_str(r.m.swap.json), [])
+}
+
+test "a long list scrolls by the wheel and its buttons" {
+    let s = session.Session.new()
+    for i in 0..30u64 { let _ = s.add_track("T$i") }
+    let json = s.export_tracks([t.id for t in s.project().tracks]) ?? ""
+    let r = Rig.new()
+    assert r.m.open_tracks("a", std.bytes.of_str(json), [])
+    r.redraw()
+    assert r.controls("T0").len() == 1 && r.controls("T12").is_empty()
+    let left = r.m.left
+    assert r.m.wheel(700.0, 400.0, 0.0, 48.0, 0) && r.m.left == left
+    r.redraw()
+    assert r.controls("T1").is_empty() && r.controls("T13").len() == 1
+    r.press_on("More")
+    r.press_on("More")
+    assert r.controls("T29").len() == 1 && r.controls("T17").is_empty()
+}
+
+test "sending takes the selected tracks" {
+    let r = Rig.new()
+    r.m.on_tracks(.Send)
+    assert r.m.effects.is_empty() && !r.m.notice.is_empty()
+    r.click(0, 1440.0 - HEADS_W + 60.0, head(1.0))
+    r.m.menu = .Project
+    r.redraw()
+    r.press_on("Send tracks…")
+    assert effects(mut r) == "144:0" && r.m.swap.json.contains("\"B\"") && !r.m.swap.json.contains("\"A\"")
+    r.m.menu = .Project
+    r.redraw()
+    r.press_on("Add tracks from a file…")
+    assert effects(mut r) == "144:1"
+}
+
+test "the exports for tracks refuse a wrong handle and bad text" {
+    let h = open_surface(1440.0, 900.0, false)
+    let (json, audio) = friends_file()
+    let bytes = std.bytes.of_str(json)
+    assert !app_tracks_open(0, bytes, bytes, audio) && !app_tracks_open(h, [255u8], bytes, audio)
+    assert !app_tracks_add(0, bytes, []) && !app_tracks_add(h, [255u8], [])
+    let none: Vec<u8> = []
+    let pairs = Vec.filled<u32>(4, 0)
+    assert app_tracks_json(0, mut none) == 0 && app_tracks_json(h, mut none) == 0 && app_tracks_audio(h, mut pairs) == 0
+    assert app_tracks_open(h, std.bytes.of_str("a"), bytes, audio)
+    assert app_tracks_audio(h, mut pairs) == 4 && pairs[1] == 1 && pairs[3] == 2
+    let _ = close_surface(h)
+}
+
+test "the song's own plugins stay audible while a friend's tracks are heard" {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    let plugin = r.m.song.add_plugin(track, "72C4DB717A4D459AB97E51745D84B39D", "Echo", "", 0) ?? 0
+    assert r.m.song.set_render(plugin, session.FIRST_RENDER + 1, 16.0)
+    let (json, audio) = friends_file()
+    assert r.m.open_tracks("a", std.bytes.of_str(json), audio)
+    let none: Vec<f64> = []
+    let words = Vec.filled<f64>(r.m.plan(0.0, mut none), 0.0)
+    let _ = r.m.plan(0.0, mut words)
+    assert words.view_of().any({ x => x == (session.FIRST_RENDER + 1).to_f64() })
+}
+
+priv fn says_about(r: Rig, text: str) -> bool { if r.m.swap.open is .Some(x) { x.warnings(r.m).view_of().any({ w => w.contains(text) }) } else { false } }
+
+test "a song without clips takes over the tempo and the bars, after a question that shows both" {
+    let friend = session.Session.new()
+    let track = friend.add_track("Keys") ?? 0
+    assert friend.add_note_clip(track, "Notes", 4.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]).is_some()
+    assert friend.set_bpm(90.0) && friend.set_beats_per_bar(3) && friend.set_tempo(12.0, 150.0, false)
+    let json = friend.export_tracks([track]) ?? ""
+    let r = Rig.new()
+    r.m.song = session.Session.new()
+    let empty = r.m.song.project().to_owned()
+    r.m.marker = 4.0
+    assert r.m.open_tracks("a", std.bytes.of_str(json), [])
+    r.redraw()
+    let (theirs, mine) = ("That of the file: 90 bpm, 3 beats in a bar, 1 change", "Mine: 120 bpm, 4 beats in a bar")
+    assert r.controls(theirs).len() == 1 && r.controls(mine).len() == 1 && r.m.swap.open is .Some(x) && x.their_time
+    // It is heard at that tempo from the first clip: beat 4 at 90 bpm.
+    let _ = effects(mut r)
+    r.press_on("Listen alone")
+    assert r.m.effects.view_of().any({ e => e.0 == 1 && std.f64.abs(e.1 - 4.0 * 60.0 / 90.0) < 0.001 })
+    r.press_on(mine)
+    assert !r.m.clock.playing && r.m.swap.open is .Some(x) && !x.their_time && std.f64.abs(r.m.position() - 2.0) < 0.001
+    let _ = effects(mut r)
+    r.press_on("Listen alone")
+    assert r.m.effects.view_of().any({ e => e.0 == 1 && std.f64.abs(e.1 - 2.0) < 0.001 })
+    r.press_on(theirs)
+    r.press_on("Add to song")
+    let sent = r.m.swap.json.clone()
+    assert r.m.song.project() == empty && r.m.add_tracks(std.bytes.of_str(sent), [])
+    let p = r.m.song.project()
+    assert p.bpm == friend.project().bpm && p.beats_per_bar == friend.project().beats_per_bar && p.clips.len() == 1
+    assert std.f64.abs(r.m.position() - 4.0 * 60.0 / 90.0) < 0.001
+    assert r.m.song.undo() && r.m.song.project() == empty
+
+    // Without that wish the song keeps its own, and closing the panel puts the marker back.
+    assert r.m.open_tracks("a", std.bytes.of_str(json), [])
+    r.redraw()
+    r.key(0, 27.0)
+    assert std.f64.abs(r.m.position() - 2.0) < 0.001 && r.m.bpm() == empty.bpm
+    assert r.m.open_tracks("a", std.bytes.of_str(json), [])
+    r.redraw()
+    r.press_on(mine)
+    r.press_on("Add to song")
+    assert r.m.add_tracks(std.bytes.of_str(r.m.swap.json), []) && r.m.song.project().bpm == empty.bpm
+    // Now there are clips, so there is no question.
+    assert r.m.open_tracks("a", std.bytes.of_str(json), [])
+    r.redraw()
+    assert r.controls(theirs).is_empty() && says_about(r, "Made at 90 bpm")
+}
+
+test "a clip that cannot follow the tempo is named, and may keep its own speed" {
+    let friend = session.Session.new()
+    let id = friend.begin_sample("pad", 8000.0, 1, 16000) ?? 0
+    let data: Vec<f32> = [0.25f32 for _ in 0..16000]
+    assert friend.feed_sample(id, data, data) && friend.set_bpm(30.0)
+    let slow = friend.add_track("Slow") ?? 0
+    let clip = friend.add_clip(slow, id, 0.0) ?? 0
+    assert friend.set_clip_tempo(clip, 24.0)
+    let json = friend.export_tracks([slow]) ?? ""
+    let r = Rig.new()
+    assert r.m.open_tracks("a", std.bytes.of_str(json), [id])
+    r.redraw()
+    let speed = r.m.song.project().bpm.start() / 24.0
+    assert says_about(r, "“pad” on Slow cannot follow the tempo: it would have to play ${short_number(speed, 1)} times as fast, and 4 times is the most.")
+    assert r.m.swap.open is .Some(x) && x.trial.is_some()
+    r.press_on("Add to song")
+    assert r.m.menu is .Tracks && r.m.notice.contains("own speed")
+    r.press_on("Let it keep its own speed")
+    r.press_on("Add to song")
+    assert r.m.menu is .None && r.m.add_tracks(std.bytes.of_str(r.m.swap.json), [])
+    let clips = r.m.song.project().clips.clone()
+    assert clips[clips.len() - 1].tempo == 0.0 && clips[clips.len() - 1].dur == 2.0
+}
+
+test "if the whole file does not fit, the chosen tracks are heard, and the panel says how much is too much" {
+    let r = Rig.new()
+    let (json, audio) = friends_file()
+    for _ in 0..session.MAX_TRACKS - 5 { let _ = r.m.song.add_track("x") }
+    assert r.m.open_tracks("a", std.bytes.of_str(json), audio)
+    r.redraw()
+    assert says_about(r, "The song would have 257 tracks, where 256 fit.")
+    r.press_on("Band")
+    assert r.m.swap.open is .Some(x) && x.trial.is_some() && x.ids.len() == 1 && says_about(r, "only the chosen tracks")
+    r.m.effects.clear()
+    r.press_on("Listen alone")
+    let sound = heard(r)
+    assert r.m.clock.playing && sound.byte(sound.len() - 1) == '1' && std.text.split(sound, "1").len() == 2
+    // Another choice is another trial.
+    r.press_on("Bass")
+    r.press_on("Lead")
+    assert r.m.swap.open is .Some(x) && x.ids.len() == 2
+}
+
+test "plugins are named beside their track before it is added" {
+    let friend = session.Session.new()
+    let track = friend.add_track("Voice") ?? 0
+    for (id, name) in [("72C4DB717A4D459AB97E51745D84B39D", "Echo"), ("82C4DB717A4D459AB97E51745D84B39D", "Shine")] {
+        assert friend.add_plugin(track, id, name, "", 0).is_some()
+    }
+    let json = friend.export_tracks([track]) ?? ""
+    let r = Rig.new()
+    r.m.vst.known = [Known { id: "72C4DB717A4D459AB97E51745D84B39D", name: "Echo", vendor: "", instrument: false }]
+    assert r.m.open_tracks("a", std.bytes.of_str(json), [])
+    let p = if r.m.swap.open is .Some(x) { x.file.project().to_owned() } else { r.m.song.project().to_owned() }
+    assert plugins_of(p.tracks[0], r.m) == (["Shine"], ["Echo"])
+    assert says_about(r, "the plugins of these tracks are left out")
+    r.redraw()
+    r.press_on("Voice")
+    assert !says_about(r, "are left out")
+}

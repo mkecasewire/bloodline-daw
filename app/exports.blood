@@ -1,0 +1,599 @@
+/// The `app_*` functions of docs/architecture.md. Bad input is refused, never trapped on.
+namespace app;
+
+/// Changes when the plan or anything saved changes.
+@export("app_revision")
+pub fn app_revision(handle: u64) -> u64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.song.revision()
+}
+
+/// Writes the engine plan if `out` is long enough; returns the words it needs.
+@export("app_plan")
+pub fn app_plan(handle: u64, material: f64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    let need = s.model.plan(material, mut out[0..len])
+    if need <= len { s.model.tell_full(out[0..need]) }
+    need.to_u32()
+}
+
+/// Takes the oldest request to the host; 0 when there is none.
+@export("app_effect")
+pub fn app_effect(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.effects.is_empty() { return 0 }
+    let (effect, arg) = s.model.effects[0]
+    s.model.effects.drop_front(1)
+    s.arg = arg
+    effect
+}
+
+/// The argument of the request `app_effect` returned last.
+@export("app_effect_arg")
+pub fn app_effect_arg(handle: u64) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.arg
+}
+
+/// Reports the engine's position and whether it plays.
+@export("app_transport")
+pub fn app_transport(handle: u64, position: f64, playing: bool) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.transport(position, playing)
+}
+
+/// Reports peaks: master left and right, then left and right of each track.
+@export("app_meters")
+pub fn app_meters(handle: u64, peaks: [f32]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.meters(peaks)
+}
+
+/// Shows measurements in the open loudness panel: `kind` 0 what plays, 1 the exported file. No values mean the latter failed.
+@export("app_measured")
+pub fn app_measured(handle: u64, kind: u32, values: [f32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    kind <= 1 && s.model.measured(values, kind == 1)
+}
+
+/// Registers new audio; returns its sample id, 0 on failure.
+@export("app_import_begin")
+pub fn app_import_begin(handle: u64, name: [u8], sample_rate: f32, channels: u32, frames: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return 0 }
+    s.model.song.begin_sample(text, sample_rate.to_f64(), channels, frames.to_u64()) ?? 0
+}
+
+/// Adds the next frames of a sample.
+@export("app_import_feed")
+pub fn app_import_feed(handle: u64, id: u32, left: [f32], right: [f32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.song.feed_sample(id, left, right)
+}
+
+/// Notes the tempo recognised in a sample, before `app_import_end`. False if there is no such sample or tempo.
+@export("app_import_tempo")
+pub fn app_import_tempo(handle: u64, id: u32, bpm: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.song.set_sample_bpm(id, bpm)
+}
+
+// Pieces of stretched audio that the host hears of at once, more than it can make at the same time.
+priv const STRETCHES: u64 = 12
+
+/// Writes the stretched audio to make, up to twelve and the most urgent first, and then what the host has begun and is still
+/// needed. Twelve numbers each: its id, the sample, the speed, the semitones, the beginning and the length of a window in seconds
+/// (length 0 means the whole sample), 1 if that window is a part and not a loop, where in the sample it is needed first, the seconds until then, 1 if other
+/// audio of this pitch plays meanwhile, and how many clips that are heard and clips on silent tracks wait. Returns how many
+/// numbers that are.
+@export("app_stretch_next")
+pub fn app_stretch_next(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    // Where the song plays, or will begin to.
+    let beat = if s.model.clock.playing { s.model.playhead() } else { s.model.marker }
+    let work = s.model.song.next_stretches(beat, STRETCHES)
+    s.model.stretching = work.waiting
+    let words: Vec<f64> = []
+    for w in work.list {
+        let x = w.what
+        for v in [x.id.to_f64(), x.sample.to_f64(), x.speed, x.pitch, x.from, x.dur, if x.part { 1.0 } else { 0.0 }, w.at, w.wait, if w.covered { 1.0 } else { 0.0 }, work.heard.to_f64(), work.silent.to_f64()] { words.push(v) }
+    }
+    if out.len() >= words.len() { for i in 0..words.len() { out[i] = words[i] } }
+    words.len().to_u32()
+}
+
+/// Says that a part of stretched audio can be played while the rest is made: until then that sounds as if nothing had been
+/// stretched. `frames` is the length of all of it. False if nobody wants it now.
+@export("app_stretch_started")
+pub fn app_stretch_started(handle: u64, id: u32, frames: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.stale = true
+    s.model.song.start_stretch(id, frames.to_u64())
+}
+
+/// Says that stretched audio of this many frames is ready to play, or with 0 that it cannot be made. False if nobody wants it now.
+@export("app_stretch_done")
+pub fn app_stretch_done(handle: u64, id: u32, frames: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.stale = true
+    s.model.song.end_stretch(id, frames.to_u64())
+}
+
+/// Forgets stretched audio that is no longer in storage. It is asked for again if a clip needs it.
+@export("app_stretch_drop")
+pub fn app_stretch_drop(handle: u64, id: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.stale = true
+    s.model.song.drop_stretch(id)
+}
+
+/// Writes the ids of the stretched audio that is ready, if `out` holds them; returns how many there are.
+@export("app_stretches")
+pub fn app_stretches(handle: u64, mut out: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let ids = [x.id for x in s.model.song.stretches() if x.frames > 0]
+    if out.len() >= ids.len() { for i in 0..ids.len() { out[i] = ids[i] } }
+    ids.len().to_u32()
+}
+
+/// Places a complete sample where it was dropped; a negative x means wherever fits best.
+@export("app_import_end")
+pub fn app_import_end(handle: u64, id: u32, x: f32, y: f32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.import_end(id, x.to_f64(), y.to_f64())
+}
+
+/// Forgets a sample that no clip uses.
+@export("app_import_cancel")
+pub fn app_import_cancel(handle: u64, id: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.song.drop_sample(id)
+}
+
+/// Writes the project as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_save")
+pub fn app_save(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.saved()
+    let need = json.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = json.byte(i) }
+    }
+    need.to_u32()
+}
+
+/// Opens a saved project; false leaves the current one untouched.
+@export("app_load")
+pub fn app_load(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(json)? } catch { std.Malformed => return false }
+    s.model.load(text)
+}
+
+/// Replaces the project with the demo song made from four complete samples.
+@export("app_demo")
+pub fn app_demo(handle: u64, ids: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.demo(ids)
+}
+
+/// Reads the unpacked XML of an Ableton Live set and shows what it needs; false after a notice that says what is wrong.
+@export("app_live_open")
+pub fn app_live_open(handle: u64, name: [u8], xml: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.open_live(text, xml)
+}
+
+/// Writes the files and sources of the open Live set as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_live_needs")
+pub fn app_live_needs(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.live_needs()
+    let need = json.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = json.byte(i) }
+    }
+    need.to_u32()
+}
+
+/// Tells which files of the Live set have been found: one number per file, 0 for missing.
+@export("app_live_found")
+pub fn app_live_found(handle: u64, found: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.live_found(found)
+}
+
+/// Tells how many files of a folder were looked through for the Live set. False if the host shall stop.
+@export("app_live_looking")
+pub fn app_live_looking(handle: u64, files: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.live_looking(files)
+}
+
+/// Says where files lie that only share the name of a missing one; see `Model.live_unsure`.
+@export("app_live_unsure")
+pub fn app_live_unsure(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.live_unsure(json)
+}
+
+/// Replaces the project with the Live set. `ids` holds the sample made from each source, 0 where there is none.
+@export("app_live_build")
+pub fn app_live_build(handle: u64, ids: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.build_live(ids)
+}
+
+/// Writes the list of the song's import as text if `out` is long enough; returns the bytes it needs, 0 without an import.
+@export("app_import_text")
+pub fn app_import_text(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = s.model.import_text()
+    let need = text.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = text.byte(i) }
+    }
+    need.to_u32()
+}
+
+/// Writes what became of the last Live set as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_live_report")
+pub fn app_live_report(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.live_report()
+    let need = json.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = json.byte(i) }
+    }
+    need.to_u32()
+}
+
+/// Reports the state of the recording input: 0 closed, 1 open, 2 refused; `channels` is how many inputs an open one has.
+@export("app_input")
+pub fn app_input(handle: u64, state: u32, channels: u32) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.input_state(state, channels)
+}
+
+/// Lists the names of the inputs, one per line; `device` is the place of the one in use.
+@export("app_inputs")
+pub fn app_inputs(handle: u64, names: [u8], device: u32) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(names)? } catch { std.Malformed => return }
+    s.model.input_names(text, device)
+}
+
+/// Reports the highest level of each input since the last report.
+@export("app_input_levels")
+pub fn app_input_levels(handle: u64, levels: [f32]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.input_levels(levels)
+}
+
+/// Ends a take with a complete sample for each armed track, in the order of `app_input_routes`, or with none when nothing was
+/// recorded. `offset` is the second in them that was
+/// played where the take starts. A recording that went round the loop has `takes` rounds of `pass` seconds, and the clip plays
+/// round `take`, counted from 0. True if each has become a clip.
+@export("app_take")
+pub fn app_take(handle: u64, ids: [u32], offset: f64, pass: f64, takes: u32, take: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.take(ids, offset, pass, takes, take)
+}
+
+/// Places complete samples of one take that was cut off, each on a new track. It began at second `at` of the song; the rest is
+/// as for `app_take`. False if nothing was placed.
+@export("app_rescue")
+pub fn app_rescue(handle: u64, ids: [u32], at: f64, offset: f64, pass: f64, takes: u32, take: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.rescue(ids, at, offset, pass, takes, take)
+}
+
+/// Adds the parts of a MIDI file as tracks, where it was dropped or at the start marker for a negative x. The status bar
+/// says what came in, or why not.
+@export("app_midi_import")
+pub fn app_midi_import(handle: u64, name: [u8], file: [u8], x: f32, y: f32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.import_midi(text, file, x.to_f64(), y.to_f64())
+}
+
+/// Writes the MIDI file made last if `out` is long enough; returns the bytes it needs, 0 before the first.
+@export("app_midi_file")
+pub fn app_midi_file(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let need = s.model.midi_file.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = s.model.midi_file[i] }
+    }
+    need.to_u32()
+}
+
+/// Tells the status bar about saving (0 saved, 1 saving, 2 not saved) and sound (0 off, 1 on).
+@export("app_host_state")
+pub fn app_host_state(handle: u64, save: u32, sound: u32, sample_rate: f32) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let rate = if sample_rate > 0.0 && sample_rate < 1000000.0 { sample_rate.to_f64() } else { 0.0 }
+    s.model.host = Host { save, sound, rate }
+    s.model.stale = true
+}
+
+/// Lists the output devices for the preferences: state 0 cannot be chosen, 1 names hidden, 2 listed; `chosen` counts
+/// from 1; one name on each line. False changes nothing.
+@export("app_outputs")
+pub fn app_outputs(handle: u64, state: u32, chosen: u32, names: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(names)? } catch { std.Malformed => return false }
+    s.model.set_outputs(state, chosen, text)
+}
+
+/// Tells the preferences about storage in bytes, negative if unknown. `kept`: 0 may be cleared, 1 kept, 2 the browser
+/// refused to keep it, 3 unknown. False changes nothing.
+@export("app_storage")
+pub fn app_storage(handle: u64, used: f64, room: f64, kept: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.set_storage(used, room, kept)
+}
+
+/// Shows the interface in a theme: 0 light, 1 dark, 2 high contrast. `wanted` is the user's choice, one of those or 3 for
+/// the computer's, and `percent` the size of the interface; both are only shown in the preferences. False changes nothing.
+@export("app_appearance")
+pub fn app_appearance(handle: u64, wanted: u32, theme: u32, percent: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let look: Theme = match theme { 0 => .Light, 1 => .Dark, 2 => .Contrast, _ => return false }
+    if !s.model.set_appearance(wanted, percent) { return false }
+    s.repaint = Repaint.of(look)
+    true
+}
+
+/// Gets or sets the interface language: 0 English, 1 German, 2 Spanish. Other values query without changing.
+@export("app_language")
+pub fn app_language(handle: u64, code: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let _ = s.model.set_language(code)
+    language_to_code(s.model.prefs.lang)
+}
+
+/// Tells the preferences about the companion app: state 0 looking for it, 1 not found, 2 not paired, 3 it shows a code,
+/// 4 ready, 5 looking for plugins. See `set_companion` for `text`. False changes nothing.
+@export("app_companion")
+pub fn app_companion(handle: u64, state: u32, plugins: u32, text: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let words = try { std.text.from_utf8_slice(text)? } catch { std.Malformed => return false }
+    s.model.set_companion(state, plugins, words)
+}
+
+/// Tells the app which system the browser runs on: 0 unknown, 1 Windows, 2 macOS, 3 Linux. False changes nothing.
+@export("app_system")
+pub fn app_system(handle: u64, system: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.set_system(system)
+}
+
+/// Shows a message in the status bar until the next action; an empty one clears it.
+@export("app_notice")
+pub fn app_notice(handle: u64, text: [u8]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.host_notice(try { std.text.from_utf8_slice(text)? } catch { std.Malformed => return })
+    s.model.stale = true
+}
+
+/// Scrolls or, with Ctrl or Cmd, zooms the timeline; true if it did. `mods`: 1 Cmd, 2 Shift, 4 Alt, 8 Ctrl.
+@export("app_wheel")
+pub fn app_wheel(handle: u64, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.wheel(x.to_f64(), y.to_f64(), dx.to_f64(), dy.to_f64(), mods)
+}
+
+/// The mouse cursor to show: 0 plain, 1 move, 2 trim, 3 fade, 4 track height, 5 seek or select time, 6 scroll, 7 change a
+/// value up and down.
+@export("app_cursor")
+pub fn app_cursor(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.cursor()
+}
+
+/// The selected file, or zero. The host loads it only when the selection changes.
+@export("app_preview_sample")
+pub fn app_preview_sample(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.preview.sample
+}
+
+/// Reports the position in seconds of the current preview. Late reports for another file are ignored.
+@export("app_preview_state")
+pub fn app_preview_state(handle: u64, id: u32, position: f64, playing: bool) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if id == 0 || id != s.model.preview.sample || !position.is_finite() || position < 0.0 { return }
+    if s.model.song.sample(id) is .Some(x) {
+        s.model.preview.position = std.f64.min(position, x.seconds())
+        s.model.preview.playing = playing
+        s.model.stale = true
+    }
+}
+
+/// Reads sample id, offset, duration, fade in, fade out and gain. Times are seconds.
+@export("app_clip_source")
+pub fn app_clip_source(handle: u64, clip: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let .Some(c) = s.model.song.clip(clip) else { return 0 }
+    if out.len() >= 6 {
+        out[0] = c.sample.to_f64()
+        out[1] = c.offset
+        out[2] = c.dur
+        out[3] = c.fade_in
+        out[4] = c.fade_out
+        out[5] = c.gain
+    }
+    6
+}
+
+/// Applies a complete recording to one clip in its own undo step.
+@export("app_clip_replace")
+pub fn app_clip_replace(handle: u64, clip: u32, sample: u32, offset_s: f64, dur_s: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.drag.is_some() { return false }
+    let done = if s.model.menu is .Beats { place_straight(mut s.model, clip, sample, offset_s, dur_s) }
+        else { take_result(mut s.model, clip, sample, offset_s, dur_s) }
+    if !done { return false }
+    close_tool(mut s.model)
+    s.model.prune()
+    s.model.preview.clip = 0
+    s.model.list_files()
+    s.model.clamp_view()
+    s.model.stale = true
+    true
+}
+
+/// Reports progress from zero to one, or a negative value when idle.
+@export("app_job")
+pub fn app_job(handle: u64, progress: f64) {
+    if !progress.is_finite() || progress > 1.0 { return }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    job_progress(mut s.model, progress)
+}
+
+/// Writes the open panel's request as UTF-8 JSON and returns the number of bytes needed.
+@export("app_job_request")
+pub fn app_job_request(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = job_request(s.model)
+    if out.len() >= json.len() {
+        for i in 0..json.len() { out[i] = json.byte(i) }
+    }
+    json.len().to_u32()
+}
+
+/// Tells the export dialog which compressed formats this browser can write: bit 0 Opus, bit 1 AAC.
+@export("app_export_formats")
+pub fn app_export_formats(handle: u64, mask: u32) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.set_export_formats(mask)
+}
+
+/// Restores remembered export choices from JSON; false leaves the current choices untouched.
+@export("app_export_load")
+pub fn app_export_load(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.load_export_prefs(json)
+}
+
+/// Writes the current export settings and resolved range as JSON if `out` is long enough; returns the bytes needed.
+@export("app_export_settings")
+pub fn app_export_settings(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.export_settings_json()
+    let need = json.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = json.byte(i) }
+    }
+    need.to_u32()
+}
+
+/// Names the picture that the host puts into exported files, or says with no text that it has none.
+@export("app_export_picture")
+pub fn app_export_picture(handle: u64, name: [u8]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.set_export_picture(try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return })
+}
+
+/// Tells how long the song's video is in seconds, or with 0 why it cannot be exported.
+@export("app_export_film")
+pub fn app_export_film(handle: u64, seconds: f64, note: [u8]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.set_export_film(seconds, try { std.text.from_utf8_slice(note)? } catch { std.Malformed => return })
+}
+
+/// Reports export state (0 idle, 1 running, 2 finished, 3 failed), progress 0..1, peak dBFS, loudness LUFS, bytes and note.
+@export("app_export_state")
+pub fn app_export_state(
+    handle: u64, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: u32, note: [u8],
+) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(note)? } catch { std.Malformed => return }
+    s.model.set_export_state(state, progress.to_f64(), peak_db.to_f64(), lufs.to_f64(), bytes, text)
+}
+
+/// Writes the reference clip id followed by each target clip id for Line up; returns the count needed.
+@export("app_align_targets")
+pub fn app_align_targets(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    give_words(align_targets(s.model), mut out)
+}
+
+/// Reports Line up progress from zero to one.
+@export("app_align_progress")
+pub fn app_align_progress(handle: u64, progress: f64) {
+    if !progress.is_finite() { return }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    align_progress(mut s.model, progress)
+}
+
+/// Applies Line up results to the target clips in one undo step, or leaves everything unchanged if any match is unsure:
+/// `ok` is 1 for a match, 2 for a clip that fits in several places and 0 for one that does not fit.
+@export("app_align_apply")
+pub fn app_align_apply(handle: u64, ids: [u32], ok: [u32], offsets_s: [f64], confidences: [f64], flipped: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    align_apply(mut s.model, ids, ok, offsets_s, confidences, flipped)
+}

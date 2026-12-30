@@ -1,0 +1,126 @@
+/// Offline measurements and editable settings for matching a reference mix.
+namespace reference
+
+/// A bad sample rate, mismatched channels, non-finite sample, percentage or effect value.
+@derive(Copy, Eq, Show)
+pub enum Invalid { Rate, Channels, Sample, Amount, Setting }
+
+/// Gated loudness and tone, peak-to-loudness dynamics and the RMS fraction in the stereo side signal.
+@derive(Eq, Show)
+pub struct Profile {
+    /// Bass, low mids, high mids and treble in dBFS per third octave. Missing bands read -120.
+    pub bands_db: [f64; 4]
+    pub lufs: f64
+    pub peak_dbtp: f64
+    pub dynamics_db: f64
+    /// 0 for mono, 1 for opposite polarity.
+    pub width: f64
+    /// At least one active window and a complete loudness measurement.
+    pub usable: bool
+}
+
+@derive(Copy)
+priv struct Window {
+    frames: u64 = 0
+    energy: f64 = 0.0
+    side: f64 = 0.0
+    power: [f64; 4] = [0.0; 4]
+}
+
+/// Measurements are clocked by the audio, independently of where blocks start.
+pub struct Analyzer {
+    priv m: meter.Meter
+    priv size: u64
+    priv current: Window
+    priv windows: Vec<Window>
+    priv loudest: f64 = 0.0
+}
+
+/// Starts analysis at 8 to 192 kHz. Use separate analyzers for the mix and the reference.
+pub fn Analyzer.new(rate: f32) -> Analyzer fails { Invalid } {
+    let .Some(m) = move meter.Meter.new(rate) else { fail .Rate }
+    Analyzer { m: move m, size: (rate * 0.2).to_u64(), current: Window {}, windows: [] }
+}
+
+// Average smoothed third-octave powers around the four default EQ bands.
+// Exclude partial bands near Nyquist and the gaps between the two bells and the bass.
+priv fn Analyzer.close_window(mut a: Analyzer) {
+    let frames = a.current.frames.to_f64()
+    if frames == 0.0 { return }
+    let mean = a.current.energy / frames
+    if mean >= 1.0e-6 { // -60 dBFS
+        a.loudest = std.num.max(a.loudest, mean)
+        let spectrum = a.m.read().spectrum
+        let starts = [2u64, 10, 19, 25]
+        for i in 0..4u64 {
+            let n = 0.0f64
+            for b in starts[i]..starts[i] + 6 {
+                if meter.spectrum_band_hz(b) * 2.25 > a.m.rate() { break }
+                a.current.power[i] += std.f64.pow(10.0, spectrum[b].to_f64() / 10.0)
+                n += 1.0
+            }
+            if n > 0.0 { a.current.power[i] *= frames / n }
+        }
+        a.windows.push(a.current)
+    }
+    a.current = Window {}
+}
+
+/// Adds any number of stereo frames. For mono, pass the same samples twice. A rejected block changes nothing.
+pub fn Analyzer.feed(mut a: Analyzer, left: [f32], right: [f32]) fails { Invalid } {
+    if left.len() != right.len() { fail .Channels }
+    for i in 0..left.len() {
+        if !std.f32.is_finite(left[i]) || !std.f32.is_finite(right[i]) { fail .Sample }
+    }
+    let at: u64 = 0
+    while at < left.len() {
+        let n = std.num.min(meter.MAX_BLOCK, std.num.min(a.size - a.current.frames, left.len() - at))
+        let _ = a.m.feed(left[at..at + n], right[at..at + n])
+        for i in at..at + n {
+            let l = left[i].to_f64()
+            let r = right[i].to_f64()
+            a.current.energy += 0.5 * (l * l + r * r)
+            a.current.side += 0.25 * (l - r) * (l - r)
+        }
+        at += n
+        a.current.frames += n
+        if a.current.frames == a.size { a.close_window() }
+    }
+}
+
+/// Ends analysis, flushing the true-peak filter without padding the loudness measurement.
+pub fn Analyzer.finish(move a: Analyzer) -> Profile {
+    a.close_window()
+    let lufs = a.m.read().integrated_lufs.to_f64()
+    let zeros = [0.0f32; 12]
+    let _ = a.m.feed(zeros, zeros)
+    let peak = a.m.read().true_peak_dbtp.to_f64()
+    let frames = 0.0f64
+    let energy = 0.0f64
+    let side = 0.0f64
+    let bands = [0.0f64; 4]
+    for w in a.windows {
+        // Relative gate: skip windows more than 30 dB below the loudest window.
+        if w.energy < w.frames.to_f64() * a.loudest * 0.001 { continue }
+        frames += w.frames.to_f64()
+        energy += w.energy
+        side += w.side
+        for i in 0..4u64 { bands[i] += w.power[i] }
+    }
+    for i in 0..4u64 {
+        bands[i] = 10.0 * std.f64.log10(std.num.max(1.0e-12, bands[i] / std.num.max(1.0, frames)))
+    }
+    let usable = frames > 0.0 && lufs > meter.FLOOR_DB.to_f64()
+    Profile {
+        bands_db: bands, lufs, peak_dbtp: peak, usable
+        dynamics_db: if usable { peak - lufs } else { 0.0 }
+        width: if energy > 0.0 { std.f64.sqrt(side / energy) } else { 0.0 }
+    }
+}
+
+/// Measures a whole recording. The result is identical to feeding an Analyzer in pieces.
+pub fn measure(rate: f32, left: [f32], right: [f32]) -> Profile fails { Invalid } {
+    let a = Analyzer.new(rate)?
+    a.feed(left, right)?
+    (move a).finish()
+}

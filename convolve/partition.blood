@@ -1,0 +1,193 @@
+/// Partitioned overlap-save. One complex transform carries both stereo channels.
+namespace convolve
+
+priv struct Spectrum {
+    direct: Vec<Pair>
+    mirror: Vec<Pair>
+}
+
+priv struct Tier {
+    hop: u64
+    stages: u64
+    twiddles: Vec<Pair>
+    opposite: Vec<u64>
+    filters: Vec<Spectrum>
+    history: Vec<Vec<Pair>>
+    head: u64 = 0
+    valid: u64 = 0
+    pos: u64 = 0
+    sum: Vec<Pair>
+    ready: Vec<Pair>
+}
+
+@inline
+priv fn times(a: Pair, b: Pair) -> Pair {
+    Pair { x: a.x * b.x - a.y * b.y, y: a.y * b.x + a.x * b.y }
+}
+
+// Unlike a whole-buffer FFT, a stage can pause after any butterfly. Forward
+// decimation in frequency leaves bins in bit-reversed order. The inverse reads
+// that order directly, so neither pass needs a separate permutation.
+priv fn butterflies(mut buf: Vec<Pair>, roots: [Pair], half: u64, first: u64, end: u64, inverse: bool) {
+    let i = first
+    while i < end {
+        let k = i % half
+        let stop = std.num.min(end, i + half - k)
+        let base = i - k
+        while i < stop {
+            let a = buf[base + i]
+            let b = buf[base + i + half]
+            let w = roots[half + i - base]
+            if inverse {
+                let v = times(b, Pair { x: w.x, y: -w.y })
+                buf[base + i] = Pair { x: a.x + v.x, y: a.y + v.y }
+                buf[base + i + half] = Pair { x: a.x - v.x, y: a.y - v.y }
+            } else {
+                buf[base + i] = Pair { x: a.x + b.x, y: a.y + b.y }
+                buf[base + i + half] = times(Pair { x: a.x - b.x, y: a.y - b.y }, w)
+            }
+            i += 1
+        }
+    }
+}
+
+priv fn reverse_bits(value: u64, bits: u64) -> u64 {
+    let out: u64 = 0
+    for i in 0..bits { out = (out << 1) | ((value >> i) & 1) }
+    out
+}
+
+// Generate a slice of the lookup tables. A large tier has up to 32768 entries.
+priv fn add_roots(mut t: Tier) {
+    let n = t.hop * 2
+    let stop = std.num.min(t.twiddles.len() + 4096, n)
+    let half = 1u64
+    for i in t.twiddles.len()..stop {
+        if i == 0 {
+            t.twiddles.push(Pair {})
+        } else {
+            while 2 * half <= i { half *= 2 }
+            let angle = -3.141592653589793 * (i - half).to_f64() / half.to_f64()
+            t.twiddles.push(Pair { x: std.f64.cos(angle).to_f32(), y: std.f64.sin(angle).to_f32() })
+        }
+        let bin = reverse_bits(i, t.stages)
+        t.opposite.push(reverse_bits((n - bin) % n, t.stages))
+    }
+}
+
+// For z = L + iR, a stereo matrix is A*z + B*conj(z). In the
+// spectrum conjugation also reverses bin indices. A mono IR needs only A.
+// Fold the inverse transform's scale into the response once.
+priv fn spectrum(ir: [Vec<f32>], start: u64, hop: u64) -> Spectrum {
+    let n = 2 * hop
+    let scale = 0.5f32 / n.to_f32()
+    let a = Vec.filled(n, Pair {})
+    let b: Vec<Pair> = if ir.len() == 1 { [] } else { Vec.filled(n, Pair {}) }
+    for j in 0..std.num.min(hop, ir[0].len() - start) {
+        let h = tap(ir, start + j)
+        a[j] = Pair { x: (h.ll + h.rr) * scale, y: (h.lr - h.rl) * scale }
+        if !b.is_empty() { b[j] = Pair { x: (h.ll - h.rr) * scale, y: (h.lr + h.rl) * scale } }
+    }
+    Spectrum { direct: move a, mirror: move b }
+}
+
+// Stop at a stage boundary. Each step visits at most 16384 pairs of butterflies,
+// or creates a partition of at most 16384 taps, regardless of response length.
+priv fn build_tier(mut t: Tier, ir: [Vec<f32>], limit: u64, mut half: u64) -> bool {
+    let n = 2 * t.hop
+    if t.twiddles.len() < n { add_roots(mut t); return false }
+    if t.sum.is_empty() {
+        t.sum = Vec.filled(n, Pair {})
+        t.ready = Vec.filled(n, Pair {})
+        // Two extra slots collect this hop and the first half of the next one.
+        for _ in 0..2 { t.history.push(Vec.filled(n, Pair {})) }
+        return false
+    }
+    for _ in 0..16384 / t.hop {
+        if half == 0 {
+            let start = n + t.filters.len() * t.hop
+            if start >= limit { return true }
+            t.filters.push(spectrum(ir, start, t.hop))
+            t.history.push(Vec.filled(n, Pair {}))
+            half = t.hop
+        } else {
+            let k = t.filters.len() - 1
+            butterflies(mut t.filters[k].direct, t.twiddles, half, 0, t.hop, false)
+            if !t.filters[k].mirror.is_empty() {
+                butterflies(mut t.filters[k].mirror, t.twiddles, half, 0, t.hop, false)
+            }
+            half /= 2
+        }
+    }
+    false
+}
+
+priv fn accumulate(mut sum: Vec<Pair>, input: [Pair], h: Spectrum, opposite: [u64], first: u64, end: u64, clear: bool) {
+    for i in first..end {
+        let p = times(input[i], h.direct[i])
+        if !h.mirror.is_empty() {
+            let v = input[opposite[i]]
+            let q = times(Pair { x: v.x, y: -v.y }, h.mirror[i])
+            p.x += q.x
+            p.y += q.y
+        }
+        if !clear {
+            p.x += sum[i].x
+            p.y += sum[i].y
+        }
+        sum[i] = p
+    }
+}
+
+// Every hop has two FFTs of B butterflies per stage plus 2B bins per
+// partition. Divide that exact workload among the B / QUANTUM calls.
+priv fn work(mut t: Tier) {
+    let units = 2 * (t.stages + t.filters.len())
+    let cursor = (t.pos - QUANTUM) * units
+    let end = t.pos * units
+    let size = t.history.len()
+    let current = t.head + size - 1
+    while cursor < end {
+        let stage = cursor / t.hop
+        let first = cursor % t.hop
+        let count = std.num.min(end - cursor, t.hop - first)
+        if stage < t.stages {
+            butterflies(mut t.history[current % size], t.twiddles, t.hop >> stage, first, first + count, false)
+        } else if stage < units - t.stages {
+            let part = (stage - t.stages) / 2
+            let from = first + (stage - t.stages) % 2 * t.hop
+            if part < t.valid {
+                accumulate(mut t.sum, t.history[(current - part) % size], t.filters[part], t.opposite, from, from + count, part == 0)
+            }
+        } else {
+            let half = 1u64 << (stage - (units - t.stages))
+            butterflies(mut t.sum, t.twiddles, half, first, first + count, true)
+        }
+        cursor += count
+    }
+}
+
+priv fn advance(mut t: Tier, input: [Pair], mut left: [f32], mut right: [f32]) {
+    let next = (t.head + 1) % t.history.len()
+    for i in 0..input.len() {
+        let at = t.pos + i
+        // After reset the overlap of the first hop is silence. All later overlaps are written below.
+        if t.valid == 0 { t.history[t.head][at] = Pair {} }
+        t.history[t.head][t.hop + at] = input[i]
+        t.history[next][at] = input[i]
+        // The first half is the circular overlap. Only the second is valid.
+        if t.valid >= 2 {
+            let out = t.ready[t.hop + at]
+            left[i] += out.x
+            right[i] += out.y
+        }
+    }
+    t.pos += input.len()
+    if t.valid > 0 && t.pos % QUANTUM == 0 { work(mut t) }
+    if t.pos == t.hop {
+        t.pos = 0
+        t.head = next
+        t.valid = std.num.min(t.valid + 1, t.history.len())
+        std.mem.swap(mut t.sum, mut t.ready)
+    }
+}

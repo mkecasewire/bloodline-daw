@@ -1,0 +1,219 @@
+/// Streaming sample rate conversion for mono and stereo. Apply level and dither after resampling.
+namespace convert
+
+/// Export preserves the top octave more accurately. Preview uses a shorter filter.
+@derive(Copy, Eq, Show)
+pub enum Quality { Export, Preview }
+
+/// Length is in source frames. Wrap reads the two ends as neighbours.
+@derive(Copy)
+pub struct Settings {
+    pub input_rate: u32
+    pub output_rate: u32
+    pub frames: u64
+    pub channels: u32 = 1
+    pub quality: Quality = .Export
+    pub wrap: bool = false
+}
+
+/// Checks the rates and source size and gives the exact output length, including a final partial frame if it rounds up.
+pub fn Settings.out_frames(s: Settings) -> Option<u64> {
+    if s.input_rate < 8000 || s.input_rate > 192000 || s.output_rate < 8000 || s.output_rate > 192000 ||
+        s.channels < 1 || s.channels > 2 || s.frames == 0 || s.frames > (1u64 << 48) { return .None }
+    .Some(std.num.max(1, audio.resampled_frames(s.frames, s.input_rate, s.output_rate)))
+}
+
+/// A pair of delay lines sharing a filter and an exact rational clock.
+pub struct Resampler {
+    priv settings: Settings
+    priv length: u64
+    priv filter: Filter
+    priv left: Vec<f32>
+    priv right: Vec<f32>
+    priv capacity: u64
+    priv received: u64
+    priv sent: u64 = 0
+    priv numerator: u64
+    priv denominator: u64
+    priv centre: u64 = 0
+    priv fraction: u64 = 0
+}
+
+/// Starts one recording. The input size limit of 2^48 keeps even 24x upsampling times 2048 phases in u64.
+pub fn Resampler.new(settings: Settings) -> Option<Resampler> {
+    let .Some(length) = settings.out_frames() else { return .None }
+    // For a loop the clock must land on frame zero again after exactly the rounded number of samples.
+    let a = if settings.wrap { settings.frames } else { settings.input_rate.to_u64() }
+    let b = if settings.wrap { length } else { settings.output_rate.to_u64() }
+    let divisor = gcd(a, b)
+    let filter = Filter.new(a / divisor, b / divisor, settings.quality)
+    let capacity = 4096 + 2 * filter.width
+    let received = if settings.wrap { 0 } else { filter.before }
+    .Some(Resampler {
+        settings, length, capacity, received, filter: move filter
+        left: Vec.filled(2 * capacity, 0.0)
+        right: if settings.channels == 2 { Vec.filled(2 * capacity, 0.0) } else { [] }
+        numerator: a / divisor, denominator: b / divisor
+    })
+}
+
+priv fn gcd(a: u64, b: u64) -> u64 {
+    let (x, y) = (a, b)
+    while y != 0 {
+        let r = x % y
+        x = y
+        y = r
+    }
+    x
+}
+
+/// Total number of output frames.
+pub fn Resampler.out_frames(s: Resampler) -> u64 { s.length }
+
+/// True after the last frame has been read.
+pub fn Resampler.is_finished(s: Resampler) -> bool { s.sent == s.length }
+
+/// First frame to supply to feed, or none if only reading remains. Loops start with a short piece of the tail.
+pub fn Resampler.next_frame(s: Resampler) -> Option<u64> {
+    if s.is_finished() { return .None }
+    let n = s.settings.frames
+    let pad = s.filter.before
+    if s.settings.wrap {
+        if s.received >= n + s.filter.width - 1 { return .None }
+        return .Some((s.received + n - pad % n) % n)
+    }
+    if s.received >= n + pad { .None } else { .Some(s.received - pad) }
+}
+
+// Keep the ring twice so every convolution sees a contiguous slice, even across the join.
+priv fn Resampler.push(mut s: Resampler, l: f32, r: f32) {
+    let at = s.received % s.capacity
+    s.left[at] = l
+    s.left[at + s.capacity] = l
+    if s.settings.channels == 2 {
+        s.right[at] = r
+        s.right[at + s.capacity] = r
+    }
+    s.received += 1
+}
+
+/// Takes a prefix starting at next_frame. Read output when full. Supply an empty right slice for mono.
+pub fn Resampler.feed(mut s: Resampler, left: [f32], right: [f32]) -> u64 {
+    let .Some(at) = s.next_frame() else { return 0 }
+    let stereo = s.settings.channels == 2
+    if right.len() != (if stereo { left.len() } else { 0 }) { return 0 }
+    // Reserve the last filter width for zero padding, so finishing needs no special flush call.
+    let room = s.centre + s.capacity - s.filter.width - s.received
+    let remaining = s.settings.frames - at
+    if s.settings.wrap {
+        remaining = std.num.min(remaining, s.settings.frames + s.filter.width - 1 - s.received)
+    }
+    let n = std.num.min(room, std.num.min(remaining, left.len()))
+    for i in 0..n {
+        let l = left[i]
+        let r = if stereo { right[i] } else { 0.0 }
+        if s.filter.width == 1 {
+            s.push(l, r)
+        } else {
+            s.push(if l.is_finite() { l } else { 0.0 }, if r.is_finite() { r } else { 0.0 })
+        }
+    }
+    if !s.settings.wrap && at + n == s.settings.frames {
+        for _ in (s.filter.before + 1)..s.filter.width { s.push(0.0, 0.0) }
+    }
+    n
+}
+
+/// Writes complete frames, up to the space supplied. A short read means feed again or the end was reached.
+pub fn Resampler.read(mut s: Resampler, mut left: [f32], mut right: [f32]) -> u64 {
+    let stereo = s.settings.channels == 2
+    if right.len() != (if stereo { left.len() } else { 0 }) { return 0 }
+    let want = std.num.min(left.len(), s.length - s.sent)
+    let width = s.filter.width
+    let n = 0u64
+    while n < want && s.centre + width <= s.received {
+        let start = s.centre % s.capacity
+        if width == 1 {
+            left[n] = s.left[start]
+            if stereo { right[n] = s.right[start] }
+        } else {
+            let phase = s.fraction * s.filter.phases
+            let offset = (phase / s.denominator) * width
+            let blend = (phase % s.denominator).to_f64() / s.denominator.to_f64()
+            let rows = s.filter.weights[offset..offset + 2 * width]
+            left[n] = convolve(s.left[start..start + width], rows, blend)
+            if stereo { right[n] = convolve(s.right[start..start + width], rows, blend) }
+        }
+        s.fraction += s.numerator
+        s.centre += s.fraction / s.denominator
+        s.fraction %= s.denominator
+        n += 1
+    }
+    s.sent += n
+    n
+}
+
+// Half of the window lies on each side of the sampling instant. No delay is added to the result.
+priv struct Filter {
+    width: u64
+    before: u64
+    phases: u64
+    weights: Vec<f64>
+}
+
+priv fn Filter.new(a: u64, b: u64, quality: Quality) -> Filter {
+    if a == b { return Filter { width: 1, before: 0, phases: 1, weights: [] } }
+    let scale = std.f64.max(1.0, a.to_f64() / b.to_f64())
+    // Place the cutoff halfway between the passband edge and the lower Nyquist frequency.
+    let (reach, edge, beta, resolution) = match quality {
+        .Export => (112.0f64, 0.95f64, 16.0f64, 2048.0f64)
+        .Preview => (32.0f64, 0.90f64, 8.0f64, 128.0f64)
+    }
+    let radius = std.f64.ceil(reach * scale).to_u64()
+    let width = 2 * radius
+    // Exact rows for common ratios. For long periods, keep the phase spacing fixed in lower-rate frames.
+    let phases = std.num.min(b, std.f64.ceil(resolution / scale).to_u64())
+    let weights = Vec.with_capacity<f64>((phases + 1) * width)
+    for p in 0..=phases {
+        let row = weights.len()
+        let total = 0.0f64
+        for i in 0..width {
+            let x = (i + 1).to_f64() - radius.to_f64() - p.to_f64() / phases.to_f64()
+            let angle = std.f64.PI * x * edge / scale
+            let sinc = if angle == 0.0 { 1.0 } else { std.f64.sin(angle) / angle }
+            let t = x / radius.to_f64()
+            let w = sinc * kaiser(beta * beta * (1.0 - t * t) / 4.0)
+            weights.push(w)
+            total += w
+        }
+        for i in row..weights.len() { weights[i] /= total }
+    }
+    Filter { width, before: radius - 1, phases, weights: move weights }
+}
+
+// I0(2 sqrt(x)) by its power series. The constant denominator cancels when each row is normalised.
+priv fn kaiser(x: f64) -> f64 {
+    let term = 1.0f64
+    let sum = term
+    let k = 1.0f64
+    while term > sum * 1.0e-16 {
+        term *= x / (k * k)
+        sum += term
+        k += 1.0
+    }
+    sum
+}
+
+priv fn convolve(input: [f32], rows: [f64], blend: f64) -> f32 {
+    let sum = 0.0f64
+    let width = input.len()
+    if blend == 0.0 {
+        for i in 0..width { sum += input[i].to_f64() * rows[i] }
+    } else {
+        for i in 0..width {
+            let weight = rows[i] + blend * (rows[i + width] - rows[i])
+            sum += input[i].to_f64() * weight
+        }
+    }
+    std.f64.clamp(sum, -std.f32.MAX.to_f64(), std.f32.MAX.to_f64()).to_f32()
+}

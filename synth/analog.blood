@@ -1,0 +1,340 @@
+/// The synth's voices: two oscillators and noise into a resonant low-pass filter.
+///
+/// Below 64 kHz they run at twice the engine's rate, so that what `audio.poly_blep` leaves of the aliases
+/// lands mostly above hearing, and one half-band filter brings the sum of all voices back down.
+namespace synth;
+
+priv const SYNTH_VOICES: u64 = 16
+/// Ticks for the half-band filter to ring out after the last note.
+priv const TAIL: u32 = 8
+/// The highest oscillator frequency as a part of the voices' rate. Anything near it is inaudible, or
+/// above the range of a low engine rate and removed by the half-band filter.
+priv const MAX_CYCLE: f64 = 0.45
+priv const NOISE_SEED: u64 = 0x426C_6F6F_646C_696E
+/// One cycle of a `u32` phase.
+priv const CYCLE: f64 = 4_294_967_296.0
+priv const PER_CYCLE: f32 = 1.0 / 4_294_967_296.0
+
+/// The state of one voice besides its `Note`.
+@derive(Copy)
+priv struct Tone {
+    /// How many copies play, and the phases of their oscillators.
+    copies: u64 = 1
+    phase: [[u32; 2]; 7] = [[0; 2]; 7]
+    /// Phase per step of the oscillators in the middle, and of the sub.
+    speed: [u32; 2] = [0; 2]
+    sub: u32 = 0
+    sub_speed: u32 = 0
+    filter: Tone4 = Tone4 {}
+    sweep: Envelope = Envelope {}
+    motion: Motion = Motion {}
+    random: u64 = 0
+    /// What the LFOs add to the pulse width, and what they leave of the level on each side.
+    width: Line = Line {}
+    level: Line = Line { from: 1.0 }
+    sides: [Line; 2] = [Line { from: 1.0 }; 2]
+    /// The two sides have differed since the note started.
+    wide: bool = false
+}
+
+struct Analog {
+    tones: Vec<Tone>
+    /// The voices' rate, and that rate over the engine's.
+    rate: f64
+    over: u64
+    /// For the left side, and for the right one once they have differed.
+    down: [audio.HalfbandPoly; 2]
+    wide: bool = false
+    /// Counted in ticks, so that it ends on the same frame whatever the block size.
+    tail: u32 = 0
+    amp: Rates
+    sweep: Rates
+    bend: Rates
+    /// How much of each wave each oscillator plays, before the mix. Moves when a wave is changed.
+    waves: [[f64; 4]; 2]
+    wave_step: f64
+    /// The same with the mix applied, as lines through the tick.
+    gains: [[Line; 4]; 2]
+    noise: Line
+    width: Line
+    sub: Line
+}
+
+fn Analog.new(rate: f64, v: Values) -> Analog {
+    let over: u64 = if rate < 64_000.0 { 2 } else { 1 }
+    let a = Analog {
+        tones: Vec.filled(SYNTH_VOICES * 2, Tone {})
+        rate: rate * over.to_f64()
+        over
+        down: [audio.HalfbandPoly.new(); 2]
+        amp: Rates { attack: 1.0, decay: 0.0, release: 0.0 }
+        sweep: Rates { attack: 1.0, decay: 0.0, release: 0.0 }
+        bend: Rates { attack: 1.0, decay: 0.0, release: 0.0 }
+        waves: [[0.0; 4]; 2]
+        wave_step: 1.0 / v.ticks.to_f64()
+        gains: [[Line {}; 4]; 2]
+        noise: Line {}
+        width: Line {}
+        sub: Line {}
+    }
+    a.set_times(v)
+    a
+}
+
+fn Analog.set_times(mut a: Analog, v: Values) {
+    a.amp = Rates.new(v.target(SYNTH_ATTACK), v.target(SYNTH_DECAY), v.target(SYNTH_RELEASE), a.rate)
+    let tick_rate = a.rate / (TICK * a.over).to_f64()
+    a.sweep =
+        Rates.new(v.target(SYNTH_FILTER_ATTACK), v.target(SYNTH_FILTER_DECAY), v.target(SYNTH_FILTER_RELEASE), tick_rate)
+    a.bend = SYNTH_MOVERS.bend_rates(v, tick_rate)
+}
+
+/// Moves everything the voices share to its target, for when nothing sounds.
+fn Analog.settle(mut a: Analog, v: Values) {
+    a.tail = 0
+    a.down = [audio.HalfbandPoly.new(); 2]
+    a.wide = false
+    a.aim_shared(v, true)
+}
+
+fn Analog.steps(a: Analog) -> f32 { (TICK * a.over).to_f32() }
+
+/// Aims the lines at the current values, or jumps there.
+priv fn Analog.aim_shared(mut a: Analog, v: Values, jump: bool) {
+    let wave_step = if jump { 1.0 } else { a.wave_step }
+    let steps = a.steps()
+    let mix = v.now(SYNTH_MIX)
+    for o in 0..2 {
+        let chosen = v.target(if o == 0 { SYNTH_WAVE_1 } else { SYNTH_WAVE_2 }).to_u64()
+        let part = if o == 0 { 1.0 - mix } else { mix }
+        for w in 0..4 {
+            let was = a.waves[o][w]
+            let now = if w == chosen { std.num.min(1.0, was + wave_step) } else { std.num.max(0.0, was - wave_step) }
+            a.waves[o][w] = now
+            a.gains[o][w].aim((now * part).to_f32(), steps, jump)
+        }
+    }
+    a.noise.aim(v.now(SYNTH_NOISE).to_f32(), steps, jump)
+    a.width.aim(v.now(SYNTH_WIDTH).to_f32(), steps, jump)
+    a.sub.aim(v.now(catalog.SYNTH_SUB).to_f32(), steps, jump)
+}
+
+fn Analog.slide_ticks(a: Analog, v: Values) -> f64 { v.target(SYNTH_GLIDE) * a.rate / a.steps().to_f64() }
+
+fn Analog.start(mut a: Analog, slot: u64, n: Note, v: Values, slide: f64) {
+    let t = Tone {
+        copies: v.target(catalog.SYNTH_UNISON).to_u64()
+        filter: Tone4.new(v.target(catalog.SYNTH_FILTER), v.target(catalog.SYNTH_STEEP))
+        random: audio.hash_event_seed(NOISE_SEED, 0, (n.order & 0xFFFF_FFFF).to_u32())
+    }
+    // Copies that all start at zero would add up to a click.
+    if t.copies > 1 {
+        for k in 0..t.copies { for o in 0..2 { t.phase[k][o] = (audio.rng_bipolar(mut t.random).abs().to_f64() * 0.999 * CYCLE).to_u32() } }
+    }
+    t.motion.slide_by(slide, a.slide_ticks(v))
+    let _ = t.motion.bend.step(a.bend, v.now(catalog.SYNTH_PITCH_SUSTAIN))
+    aim_tone(mut t, n, v, SYNTH_MOVERS.read(v, a.steps().to_f64() / a.rate), a.rate, a.steps(), true)
+    a.tones[slot] = t
+    a.tail = TAIL
+}
+
+/// Moves each voice's pitch and cutoff on to the tick that begins now.
+fn Analog.tick(mut a: Analog, notes: Notes, mut v: Values) {
+    if notes.active() { a.tail = TAIL } else { a.tail -= 1 }
+    a.aim_shared(v, false)
+    let seconds = a.steps().to_f64() / a.rate
+    let alone = !v.moves.is_empty()
+    let course = SYNTH_MOVERS.read(v, seconds)
+    for i in 0..a.tones.len() {
+        if !notes.slots[i].used { continue }
+        v.enter(SYNTH, notes.slots[i].pitch, notes.ages[i])
+        let t = a.tones[i]
+        let own = if alone { SYNTH_MOVERS.read(v, seconds) } else { course }
+        t.motion.step(own, a.bend, notes.slots[i].held)
+        if !notes.slots[i].held { t.sweep.release() }
+        let _ = t.sweep.step(a.sweep, v.now(SYNTH_FILTER_SUSTAIN))
+        aim_tone(mut t, notes.slots[i], v, own, a.rate, a.steps(), false)
+        a.tones[i] = t
+        v.leave()
+    }
+}
+
+/// Aims one voice at where it is at this tick. With `jump` it is there at once.
+priv fn aim_tone(mut t: Tone, n: Note, v: Values, course: Course, rate: f64, steps: f32, jump: bool) {
+    let sway = t.motion.sway(course)
+    let key = n.place + n.bend(v) + t.motion.slide + sway.pitch
+    t.speed[0] = cycle_speed(key, rate)
+    t.speed[1] = cycle_speed(key + v.now(SYNTH_DETUNE) / 100.0, rate)
+    t.sub_speed = t.speed[0] / 2
+    let octaves = v.now(SYNTH_CUTOFF) + t.sweep.level * v.now(SYNTH_FILTER_AMOUNT) + sway.octaves + n.brighter(v)
+    // Q from 0.71, which has no peak, to 16.
+    let q = audio.fast_exp2((4.5 * v.now(SYNTH_RESONANCE) - 0.5).to_f32())
+    t.filter.aim(audio.fast_exp2(octaves.to_f32()), q, rate.to_f32(), t.wide)
+    let width = v.now(SYNTH_WIDTH)
+    t.width.aim((std.f64.clamp(width + sway.shape / 2.0, 0.05, 0.95) - width).to_f32(), steps, jump)
+    t.level.aim(sway.level.to_f32(), steps, jump)
+    let gains = sides(sway.pan)
+    for s in 0..2 { t.sides[s].aim(gains[s], steps, jump) }
+    if !t.wide && (sway.pan != 0.0 || (t.copies > 1 && v.now(catalog.SYNTH_STEREO) > 0.0)) {
+        t.wide = true
+        t.filter.split()
+    }
+}
+
+/// Phase per step for a key: 69 is 440 Hz.
+priv fn cycle_speed(key: f64, rate: f64) -> u32 {
+    let hz = 440.0 * std.f64.exp2((key - 69.0) / 12.0)
+    (std.num.min(hz / rate, MAX_CYCLE) * CYCLE).to_u32()
+}
+
+/// Adds `left.len()` frames, which begin `at` frames into the current tick.
+fn Analog.render(mut a: Analog, mut notes: Notes, v: Values, at: u64, mut left: [f32], mut right: [f32]) {
+    // A tick is at most 16 steps.
+    let bus: [[f32; 16]; 2] = [[0.0; 16]; 2]
+    let steps = left.len() * a.over
+    let first = at * a.over
+    let sustain = v.now(SYNTH_SUSTAIN)
+    let fade_step = notes.fade_step / a.over.to_f64()
+    for i in 0..a.tones.len() {
+        if !notes.slots[i].used { continue }
+        if a.tones[i].wide && !a.wide {
+            a.wide = true
+            a.down[1] = a.down[0]
+        }
+        let x: [[f32; 16]; 2] = [[0.0; 16]; 2]
+        let t = a.tones[i]
+        if t.copies == 1 {
+            a.oscillators(mut t, 0, 1.0, first, mut x[0][0..steps])
+            if t.wide { x[1] = x[0] }
+        } else { a.copies(mut t, v, first, steps, mut x) }
+        if !a.noise.is_silent() || !a.sub.is_silent() {
+            let middle = a.middle(mut t, first, steps)
+            for k in 0..steps {
+                x[0][k] += middle[k]
+                x[1][k] += middle[k]
+            }
+        }
+        let n = notes.slots[i]
+        for k in 0..steps {
+            let y = soften(t.filter.step(0, x[0][k]))
+            let g = (n.step(a.amp, sustain, fade_step) * (n.gain + n.gain_step * (first + k).to_f64())).to_f32() * t.level.at(first + k)
+            if t.wide {
+                let z = soften(t.filter.step(1, x[1][k]))
+                bus[0][k] += y * g * t.sides[0].at(first + k)
+                bus[1][k] += z * g * t.sides[1].at(first + k)
+            } else {
+                bus[0][k] += y * g
+                bus[1][k] += y * g
+            }
+            if !n.used { break }
+        }
+        a.tones[i] = t
+        notes.slots[i] = n
+    }
+    for i in 0..left.len() {
+        let y = a.down_to(0, bus[0], i)
+        left[i] += y
+        right[i] += if a.wide { a.down_to(1, bus[1], i) } else { y }
+    }
+}
+/// One frame of a side at the engine's rate.
+@inline
+fn Analog.down_to(mut a: Analog, side: u64, bus: [f32; 16], i: u64) -> f32 {
+    if a.over == 2 { a.down[side].downsample(bus[2 * i], bus[2 * i + 1]) } else { bus[i] }
+}
+
+/// Adds one copy of the two oscillators, `first` steps into the tick, tuned by a factor.
+priv fn Analog.oscillators(a: Analog, mut t: Tone, copy: u64, tune: f64, first: u64, mut out: [f32]) {
+    let width = Line { from: a.width.from + t.width.from, step: a.width.step + t.width.step }
+    for o in 0..2 {
+        let phase = t.phase[copy][o]
+        let speed = if tune == 1.0 { t.speed[o] } else { (t.speed[o].to_f64() * tune).to_u32() }
+        for w in 0..4 {
+            if !a.gains[o][w].is_silent() { add_wave(w, phase, speed, a.gains[o][w], width, first, mut out) }
+        }
+        t.phase[copy][o] = phase.wrapping_add(speed.wrapping_mul(out.len().to_u32()))
+    }
+}
+
+/// Adds all copies, spread in tune and from side to side, with as much power as one has.
+priv fn Analog.copies(a: Analog, mut t: Tone, v: Values, first: u64, steps: u64, mut out: [[f32; 16]; 2]) {
+    let part = (1.0 / std.f64.sqrt(t.copies.to_f64())).to_f32()
+    for c in 0..t.copies {
+        let place = copy_place(c, t.copies)
+        let one: [f32; 16] = [0.0; 16]
+        a.oscillators(mut t, c, near(place * v.now(catalog.SYNTH_SPREAD)), first, mut one[0..steps])
+        let gains = sides(place * v.now(catalog.SYNTH_STEREO))
+        for k in 0..steps {
+            out[0][k] += one[k] * part * gains[0]
+            out[1][k] += one[k] * part * gains[1]
+        }
+    }
+}
+
+/// The sub and the noise, which lie in the middle.
+priv fn Analog.middle(a: Analog, mut t: Tone, first: u64, steps: u64) -> [f32; 16] {
+    let out: [f32; 16] = [0.0; 16]
+    if !a.sub.is_silent() {
+        add_wave(3, t.sub, t.sub_speed, a.sub, a.width, first, mut out[0..steps])
+        t.sub = t.sub.wrapping_add(t.sub_speed.wrapping_mul(steps.to_u32()))
+    }
+    if !a.noise.is_silent() {
+        for i in 0..steps { out[i] += audio.rng_bipolar(mut t.random) * a.noise.at(first + i) }
+    }
+    out
+}
+
+/// Adds one band-limited wave. Each has no constant offset, and swings by 2 from its lowest to its highest value.
+priv fn add_wave(wave: u64, start: u32, speed: u32, gain: Line, width: Line, first: u64, mut out: [f32]) {
+    let dt = speed.to_f32() * PER_CYCLE
+    let phase = start
+    if wave == 0 {
+        for i in 0..out.len() {
+            let t = phase.to_f32() * PER_CYCLE
+            out[i] += (2.0 * t - 1.0 - audio.poly_blep(t, dt)) * gain.at(first + i)
+            phase = phase.wrapping_add(speed)
+        }
+    } else if wave == 1 {
+        for i in 0..out.len() {
+            let w = width.at(first + i)
+            let t = phase.to_f32() * PER_CYCLE
+            let high = t < w
+            let since_fall = if high { t - w + 1.0 } else { t - w }
+            let x: f32 = if high { 1.0 } else { -1.0 }
+            x += audio.poly_blep(t, dt) - audio.poly_blep(since_fall, dt) - (2.0 * w - 1.0)
+            out[i] += x * gain.at(first + i)
+            phase = phase.wrapping_add(speed)
+        }
+    } else if wave == 2 {
+        for i in 0..out.len() {
+            let t = phase.to_f32() * PER_CYCLE
+            let x = 1.0 - 4.0 * (t - 0.5).abs() + 4.0 * dt * (corner(t, dt) - corner(half_on(t), dt))
+            out[i] += x * gain.at(first + i)
+            phase = phase.wrapping_add(speed)
+        }
+    } else {
+        for i in 0..out.len() {
+            out[i] += audio.fast_sin01(phase.to_f32() * PER_CYCLE) * gain.at(first + i)
+            phase = phase.wrapping_add(speed)
+        }
+    }
+}
+
+@inline
+priv fn half_on(t: f32) -> f32 { if t < 0.5 { t + 0.5 } else { t - 0.5 } }
+
+/// Rounds a corner at phase 0: the integral of `audio.poly_blep`.
+@inline
+priv fn corner(t: f32, dt: f32) -> f32 {
+    let far = if t < 0.5 { t } else { 1.0 - t }
+    if far >= dt { return 0.0 }
+    let u = 1.0 - far / dt
+    u * u * u / 3.0
+}
+
+/// Leaves -2..2 alone, which holds any wave, and bends the rest to stay inside -3..3, so that resonance
+/// cannot run away.
+@inline
+priv fn soften(x: f32) -> f32 {
+    if x > 2.0 { 2.0 + audio.tanh7(x - 2.0) } else if x < -2.0 { audio.tanh7(x + 2.0) - 2.0 } else { x }
+}

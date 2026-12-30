@@ -7,30 +7,56 @@ pub const PALETTE_SIZE: u32 = 12
 pub const MAX_BEATS: f64 = 100000.0
 /// Largest track, clip or master gain (linear).
 pub const MAX_GAIN: f64 = 4.0
-/// Shortest clip, in seconds.
+/// Shortest clip, in seconds, or in beats for a note clip.
 pub const MIN_CLIP_S: f64 = 0.001
 /// Shortest loop, in beats.
 pub const MIN_LOOP: f64 = 0.25
 /// Slowest tempo.
 pub const MIN_BPM: f64 = 20.0
+/// The tempo of a new project.
+pub const DEFAULT_BPM: f64 = 120.0
 /// Fastest tempo.
 pub const MAX_BPM: f64 = 400.0
 /// Most beats in a bar.
 pub const MAX_BEATS_PER_BAR: u32 = 16
 /// Most tracks in a project.
 pub const MAX_TRACKS: u64 = 256
-/// Most clips in a project.
+/// Most sends in a project.
+pub const MAX_SENDS: u64 = 1024
+/// The longest delay of a track, in seconds, either way.
+pub const MAX_TRACK_DELAY: f64 = 0.2
+/// Most clips in a project, counting those in cells.
 pub const MAX_CLIPS: u64 = 10000
 /// Longest name, in bytes; longer ones are cut.
 pub const MAX_NAME: u64 = 200
 /// Most undo steps kept.
 pub const MAX_UNDO: u64 = 100
-// The history also holds at most this many clips in total, which bounds its memory near 20 MB.
+// The history also holds at most this many clips in total, counting eight device settings or automation points as one, which bounds its memory near 20 MB.
 priv const MAX_HISTORY_CLIPS: u64 = 200000
 // Clips closer than this many beats count as touching: far below one audio frame at any tempo.
 priv const TOUCH: f64 = 0.000001
 
-/// One track. `gain` is linear, `pan` runs from -1 to 1.
+/// `Track.kind` of a track that holds clips.
+pub const TRACK: u32 = 0
+/// `Track.kind` of a group, which mixes the tracks and groups inside it.
+pub const GROUP: u32 = 1
+/// `Track.kind` of a return, which mixes what is sent to it.
+pub const RETURN: u32 = 2
+
+/// How much of a track goes to a return, after its volume and pan or before them. `gain` is linear.
+@derive(Eq, std.Json)
+pub struct Send {
+    pub id: u32
+    pub to: u32
+    pub gain: f64
+    /// How its level moves by itself, at most one.
+    pub motions: Vec<Motion> = []
+    /// Takes the sound before volume and pan. A mute silences it all the same.
+    pub before: bool = false
+}
+
+/// One track, group or return. `gain` is linear, `pan` runs from -1 to 1. A group stands above its members in the list.
+/// Clips are on tracks only. A return is in no group and has no solo. It can send to other returns, but never round in a circle.
 @derive(Eq, std.Json)
 pub struct Track {
     pub id: u32
@@ -40,13 +66,35 @@ pub struct Track {
     pub pan: f64
     pub mute: bool
     pub solo: bool
+    /// `TRACK`, `GROUP` or `RETURN`.
+    pub kind: u32 = 0
+    /// The group it is in; 0 for none.
+    pub group: u32 = 0
+    /// At most one to each return.
+    pub sends: Vec<Send> = []
+    /// What plays the notes of the track. Groups and returns have none.
+    pub instrument: Option<Device> = .None
+    /// The effects its sound runs through, in order.
+    pub effects: Vec<Device> = []
+    /// Automation of the track, its sends and its devices, at most one lane for each control.
+    pub lanes: Vec<Lane> = []
+    /// How its volume and pan move by themselves, sorted by `param`.
+    pub motions: Vec<Motion> = []
+    /// Knobs that move several of its controls, sorted by `slot`.
+    pub macros: Vec<Macro> = []
+    /// How many seconds later than the others it is heard; below 0 it is heard earlier. At most `MAX_TRACK_DELAY` either way.
+    pub delay: f64 = 0.0
+    /// Its sound as audio, while it is frozen. Its clips and devices are then kept but locked.
+    pub frozen: Option<Frozen> = .None
 }
 
-/// A piece of a sample on a track. `start` is in beats; `offset`, `dur` and the fades are in seconds.
+/// A piece of a sample, or a window on a list of notes, on a track. `start` is in beats; `offset`, `dur` and the fades
+/// count in the source, in seconds for audio and in beats for notes. `beat_at` and `inside` convert them.
 @derive(Eq, std.Json)
 pub struct Clip {
     pub id: u32
     pub track: u32
+    /// The sample or the list of notes; they share one id sequence.
     pub sample: u32
     pub name: str
     pub start: f64
@@ -55,14 +103,32 @@ pub struct Clip {
     pub gain: f64
     pub fade_in: f64
     pub fade_out: f64
+    /// Beats per minute of the source, which makes the clip follow the song's tempo: `NOTE_TEMPO` for notes. 0 for audio
+    /// that keeps its own speed.
+    pub tempo: f64 = 0.0
+    /// How many semitones higher than its source audio sounds.
+    pub pitch: f64 = 0.0
+    /// Length of the crossfade with the audio clip that touches it before its start, in seconds of the song. That clip has
+    /// the same `cross_out`. 0 without one.
+    pub cross_in: f64 = 0.0
+    /// The same after its end.
+    pub cross_out: f64 = 0.0
+    /// Shapes its level; see `level.blood`. Notes have none.
+    pub line: Vec<LevelPoint> = []
+    /// Set if its source holds several takes.
+    @std.Json(omit_empty)
+    pub takes: Option<Takes> = .None
+    /// One of the track colours, if it has its own.
+    @std.Json(omit_empty)
+    pub colour: Option<u32> = .None
 }
 
 /// Everything undo covers. Tracks are in display order; clips are in no particular order.
 @derive(Eq, std.Json)
 pub struct Project {
     pub name: str
-    pub bpm: f64
-    pub beats_per_bar: u32
+    pub bpm: Tempo
+    pub beats_per_bar: Meter
     pub loop_on: bool
     pub loop_start: f64
     pub loop_end: f64
@@ -70,7 +136,34 @@ pub struct Project {
     pub master_gain: f64
     pub tracks: Vec<Track>
     pub clips: Vec<Clip>
-    // Tracks and clips share one id sequence.
+    /// The effects of the main track, in order.
+    pub main_effects: Vec<Device> = []
+    /// Automation of the main track and its effects.
+    pub main_lanes: Vec<Lane> = []
+    /// How its volume moves by itself, at most one.
+    pub main_motions: Vec<Motion> = []
+    pub main_macros: Vec<Macro> = []
+    /// The rows of the clip launcher, in display order.
+    pub rows: Vec<Row> = []
+    /// At most one for each row and track, in no particular order.
+    pub cells: Vec<Cell> = []
+    /// Where the named parts of the song begin, in order.
+    pub markers: Vec<Marker> = []
+    /// The pitches of the keys; none for equal temperament.
+    @std.Json(omit_empty)
+    pub tuning: Option<Tuning> = .None
+    // The settings that wait behind devices; see compare.blood. Never in a file.
+    @std.Json(omit_empty)
+    priv others: Vec<Other> = []
+    /// How often `new_throw` was used. Notes that play by chance depend on it.
+    pub throws: u32 = 0
+    /// The video that the song is written for.
+    @std.Json(omit_empty)
+    pub video: Option<Video> = .None
+    /// See `song_key.blood`.
+    @std.Json(omit_empty)
+    pub key: Option<SongKey> = .None
+    // Tracks, clips, sends, devices, rows, markers and the clips of cells share one id sequence.
     priv next_id: u32
 }
 
@@ -78,19 +171,56 @@ pub struct Project {
 pub struct Session {
     priv p: Project
     priv samples: Vec<Sample>
+    // A sample whose waveform is made anew; see `refeed_sample`.
+    priv again: Option<Sample> = .None
+    // Samples and lists of notes share one id sequence.
     priv next_sample: u32
+    priv lists: Vec<NoteList> = []
     priv undos: Vec<Project>
     priv redos: Vec<Project>
+    // The long plugin settings of the project and its history; see `settings.blood`.
+    priv texts: Vec<Text> = []
     // The project as it was when the open gesture began.
     priv base: Option<Project>
     priv rev: u64
+    priv material: u64 = 1
+    priv take: Option<Take> = .None
+    // What the host has made from plugins. Neither saved nor undone.
+    priv renders: Vec<Render> = []
+    // An edit was refused for the sake of a frozen track; see `take_refusal`.
+    priv refused: bool = false
+    // Saved, but not undone.
+    priv stretches: Vec<Stretch> = []
+    // The tempo a row of the launcher has brought, or 0.
+    priv pace: f64 = 0.0
+    // What the host is stretching at the moment.
+    priv making: Vec<Wanted> = []
+    // Notes that a clip plays for now; see `try_notes`. Neither saved nor undone.
+    priv tried: Option<(u32, Vec<notes.Note>)> = .None
+    // See `hear_take`. Neither saved nor undone.
+    priv heard_take: Option<(u32, u32)> = .None
+    // The frozen tracks that play live, see `wake`.
+    priv awake: Vec<u32> = []
+    // Controls held by hand while the song plays; see `hold`. Neither saved nor undone.
+    priv held: Vec<(Control, f64)> = []
+    // See `name_setting`.
+    priv named: Vec<(Control, str)> = []
+    // The pass whose moves are the last undo step; see `write_moves`.
+    priv wrote: u64 = 0
+    // See `carries` and `take_left_behind`.
+    priv lanes_stay: bool = false
+    priv left_behind: bool = false
+    // Plain-text song notepad; saved with the project, not part of song undo.
+    priv notepad: str = ""
+    // See `keep_import`. Saved, but not undone.
+    priv imported: Option<ImportList> = .None
 }
 
 priv fn empty_project() -> Project {
     Project {
         name: "Untitled"
-        bpm: 120.0
-        beats_per_bar: 4
+        bpm: Tempo.steady(DEFAULT_BPM)
+        beats_per_bar: Meter.steady(4)
         loop_on: false
         loop_start: 0.0
         loop_end: 16.0
@@ -108,23 +238,40 @@ pub fn Session.new() -> Session {
 }
 
 /// Replaces the project with an empty one, keeps only the samples named in `keep`, and forgets the undo history.
-pub fn Session.reset(mut s: Session, keep: [u32]) {
+/// False, changing nothing, during a take.
+pub fn Session.reset(mut s: Session, keep: [u32]) -> bool {
+    if s.take.is_some() { return false }
     s.samples.retain { x => has(keep, x.id) }
     replace_project(mut s, empty_project())
+    true
 }
 
 priv fn replace_project(mut s: Session, move p: Project) {
+    changed(mut s, p)
     s.p = p
     s.undos.clear()
     s.redos.clear()
+    s.texts.clear()
+    store_texts(mut s)
     s.base = .None
-    s.rev += 1
+    s.renders.clear()
+    s.named.clear()
+    s.stretches.clear()
+    s.making.clear()
+    s.tried = .None
+    s.heard_take = .None
+    s.awake = []
+    s.held.clear()
+    s.wrote = 0
+    s.notepad = ""
+    s.imported = .None
+    sweep(mut s)
 }
 
 /// The current project, for reading.
 pub fn Session.project(s: Session) -> view Project { s.p }
 
-/// Changes whenever the plan or anything saved changes.
+/// Changes whenever the plan or anything saved changes, and when stretched audio is to be made.
 pub fn Session.revision(s: Session) -> u64 { s.rev }
 
 /// The track with this id.
@@ -138,7 +285,17 @@ pub fn Session.clip(s: Session, id: u32) -> Option<view Clip> {
 }
 
 /// The beat a clip ends on.
-pub fn Clip.end(c: Clip, bpm: f64) -> f64 { c.start + seconds_to_beats(c.dur, bpm) }
+pub fn Clip.end(c: Clip, bpm: Tempo) -> f64 { c.beat_at(c.dur, bpm) }
+
+/// The beat of a place inside a clip, counted in its source from its left edge.
+pub fn Clip.beat_at(c: Clip, inside: f64, bpm: Tempo) -> f64 {
+    if c.tempo == 0.0 { bpm.after(c.start, inside) } else { c.start + inside * (c.tempo / 60.0) }
+}
+
+/// The place inside a clip at a beat, counted in its source from its left edge. The reverse of `beat_at`.
+pub fn Clip.inside(c: Clip, beat: f64, bpm: Tempo) -> f64 {
+    if c.tempo == 0.0 { bpm.between(c.start, beat) } else { (beat - c.start) * (60.0 / c.tempo) }
+}
 
 /// The beat the last clip ends on; 0 without clips.
 pub fn Project.length(p: Project) -> f64 {
@@ -147,12 +304,80 @@ pub fn Project.length(p: Project) -> f64 {
     end
 }
 
-/// Whether a track is heard: not muted, and soloed if any track is.
+/// The beat each clip is heard until, in the order of `clips`: its end, or where a later clip on its track begins. Clips
+/// overlap when the tempo rises, because audio keeps its length in seconds. Their stored lengths stay, for when it falls.
+pub fn Project.heard_ends(p: Project) -> Vec<f64> {
+    let ends = [c.end(p.bpm) for c in p.clips]
+    let rows = [i for i in 0..p.clips.len()]
+    rows.sort_by { i, j =>
+        let a: view Clip = p.clips[i]
+        let b: view Clip = p.clips[j]
+        if a.track != b.track { a.track.cmp(b.track) } else { a.start.cmp(b.start) }
+    }
+    for k in 1..rows.len() {
+        let next: view Clip = p.clips[rows[k]]
+        let i = rows[k - 1]
+        if p.clips[i].track == next.track && next.start < ends[i] - TOUCH { ends[i] = next.start }
+    }
+    ends
+}
+
+/// The clips on one track that begin before beat `to`, by their place in `clips`, each with the beat of `heard_ends`.
+/// Right for what is drawn before `to`: a later clip that begins after it is not looked at.
+pub fn Project.heard_on(p: Project, track: u32, to: f64) -> Vec<(u64, f64)> {
+    let own = [i for i in 0..p.clips.len() if p.clips[i].track == track && p.clips[i].start < to]
+    let ends = [p.clips[i].end(p.bpm) for i in own]
+    let rows = [k for k in 0..own.len()]
+    rows.sort_by { i, j => p.clips[own[i]].start.cmp(p.clips[own[j]].start) }
+    for k in 1..rows.len() {
+        let next = p.clips[own[rows[k]]].start
+        if next < ends[rows[k - 1]] - TOUCH { ends[rows[k - 1]] = next }
+    }
+    [(own[k], ends[k]) for k in 0..own.len()]
+}
+
+/// Whether a track is heard: neither it nor a group around it is muted and, if anything is soloed, so is it, a group
+/// around it or something inside it. Returns are heard unless muted.
 pub fn Project.audible(p: Project, t: Track) -> bool {
-    !t.mute && (t.solo || !p.tracks.view_of().any({ x => x.solo }))
+    let .Some(i) = track_index(p, t.id) else { return false }
+    heard(p, targets(p))[i]
+}
+
+// The row each track is mixed into: that of its group, or the number of tracks for the main track.
+priv fn targets(p: Project) -> Vec<u64> {
+    [if t.group == 0 { p.tracks.len() } else { track_index(p, t.group) ?? p.tracks.len() } for t in p.tracks]
+}
+
+// Whether each track is heard. Groups stand above their members, so one pass down and one up are enough.
+priv fn heard(p: Project, out: [u64]) -> Vec<bool> {
+    let n = p.tracks.len()
+    let any = p.tracks.view_of().any { t => t.solo }
+    let muted = [t.mute for t in p.tracks]
+    let above = [t.solo for t in p.tracks]
+    let inside = [t.solo for t in p.tracks]
+    for i in 0..n {
+        if out[i] == n { continue }
+        muted[i] = muted[i] || muted[out[i]]
+        above[i] = above[i] || above[out[i]]
+    }
+    for k in 0..n {
+        let i = n - 1 - k
+        if inside[i] && out[i] < n { inside[out[i]] = true }
+    }
+    [!muted[i] && (!any || above[i] || inside[i] || p.tracks[i].kind == RETURN) for i in 0..n]
 }
 
 priv fn track_index(p: Project, id: u32) -> Option<u64> { p.tracks.find_index { t => t.id == id } }
+
+priv fn kind_of(p: Project, id: u32) -> Option<u32> {
+    if track_index(p, id) is .Some(i) { .Some(p.tracks[i].kind) } else { .None }
+}
+
+priv fn send_count(p: Project) -> u64 {
+    let n: u64 = 0
+    for t in p.tracks { n += t.sends.len() }
+    n
+}
 
 priv fn clip_index(p: Project, id: u32) -> Option<u64> { p.clips.find_index { c => c.id == id } }
 
@@ -175,28 +400,93 @@ priv fn within(x: f64, lo: f64, hi: f64) -> bool { x >= lo && x <= hi }
 
 // History
 
+/// Compare both projects at every transition, including a load or a reversal of a gesture.
+/// Track order determines the row numbers written into the clip table. The engine also ties the material to the kinds
+/// and routes of tracks and to the ids and routes of sends, and to the devices in use and their order. Automation counts too.
+priv fn changed(mut s: Session, other: Project) {
+    s.rev += 1
+    let p = s.p
+    let same_tracks = p.tracks.len() == other.tracks.len() && for i in 0..p.tracks.len() {
+        if !same_routes(p.tracks[i], other.tracks[i]) { break false }
+    } else { true } && same_chain(p.main_effects, other.main_effects) && p.main_lanes == other.main_lanes
+        && same_macro_lanes(p.main_lanes, p.main_macros, other.main_macros, p.main_effects)
+    // One signature is in the head of every plan, several only in a whole one.
+    let same_bars = p.beats_per_bar == other.beats_per_bar || (p.beats_per_bar.is_steady() && other.beats_per_bar.is_steady())
+    if !same_tracks || !same_bars || p.bpm != other.bpm || p.tuning != other.tuning || p.throws != other.throws || p.clips != other.clips || p.cells != other.cells || !same_rows(p.rows, other.rows) { new_material(mut s) }
+}
+
+priv fn new_material(mut s: Session) {
+    // Keep the counter exactly representable as a plan word. Zero always asks for a whole plan.
+    s.material = if s.material == 9_007_199_254_740_991 { 1 } else { s.material + 1 }
+}
+
+priv fn same_routes(a: Track, b: Track) -> bool {
+    if a.id != b.id || a.kind != b.kind || a.group != b.group || a.sends.len() != b.sends.len() || a.delay != b.delay { return false }
+    for i in 0..a.sends.len() {
+        if a.sends[i].id != b.sends[i].id || a.sends[i].to != b.sends[i].to || a.sends[i].before != b.sends[i].before { return false }
+    }
+    a.lanes == b.lanes && a.frozen == b.frozen && same_notes(a.effects, b.effects) && same_chain(track_devices(a), track_devices(b))
+        && same_macro_lanes(a.lanes, a.macros, b.macros, track_devices(a))
+}
+
 // Ends an edit that began from `before`: records the undo step unless a gesture is open.
-// An edit that outgrew the project limits is taken back and answers false.
+// An edit that outgrew the project limits or changed what is on a frozen track is taken back and answers false.
 priv fn finish(mut s: Session, move before: Project) -> bool {
-    if s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS {
+    store_texts(mut s)
+    prune_macros(mut s.p)
+    prune_lanes(mut s.p)
+    prune_others(mut s.p)
+    cut_at_changes(s.lists, mut s.p)
+    obey_macros(mut s.p)
+    fit_crossfades(s.samples, mut s.p)
+    // Before the keys: one that is lost may be on a frozen track.
+    let locked = !keeps_frozen(s.p, before)
+    if locked { s.refused = true }
+    prune_keys(mut s.p)
+    check_keys(mut s.p)
+    if locked || s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
+        || device_count(s.p) > MAX_DEVICES || motion_count(s.p) > MAX_MOTIONS || plugin_text(s.texts, s.p) > MAX_PLUGIN_TEXT
+        || lane_count(s.p) > MAX_LANES || point_count(s.p) > MAX_POINTS || !macros_fit(s.p) || !notes_fit(s.lists, s.p) || !wheels_fit(s.lists, s.p) || !cells_fit(s.p) || !keys_fit(s.p)
+        || s.p.markers.len() > MAX_MARKERS
+        || !speeds_fit(s.lists, s.p) {
         s.p = before
+        trim_texts(mut s)
+        sweep(mut s)
         return false
     }
     if s.p == before { return true }
-    s.rev += 1
-    if s.base.is_none() { record(mut s, move before) }
+    changed(mut s, before)
+    if s.base.is_none() {
+        record(mut s, move before)
+        sweep_stretches(mut s)
+    }
     true
 }
 
 priv fn record(mut s: Session, move before: Project) {
+    s.wrote = 0
     s.redos.clear()
     s.undos.push(move before)
     let clips: u64 = 0
-    for p in s.undos { clips += p.clips.len() }
+    for p in s.undos { clips += weight(p) }
     while s.undos.len() > MAX_UNDO || (clips > MAX_HISTORY_CLIPS && s.undos.len() > 1) {
-        clips -= s.undos[0].clips.len()
+        clips -= weight(s.undos[0])
         s.undos.drop_front(1)
     }
+    trim_texts(mut s)
+    trim_notes(mut s)
+}
+
+// What a project adds to the history, in clips.
+priv fn weight(p: Project) -> u64 {
+    let settings: u64 = 0
+    for t in p.tracks {
+        if t.instrument is .Some(d) { settings += d.params.len() + d.samples.len() }
+        for d in t.effects { settings += d.params.len() }
+    }
+    for d in p.main_effects { settings += d.params.len() }
+    for x in p.others { settings += x.kept.params.len() + x.kept.samples.len() }
+    p.clips.len() + p.cells.len() + p.markers.len() + (settings + point_count(p)) / 8
 }
 
 /// Opens a gesture: every edit until `commit` becomes one undo step. Commits a gesture that is still open.
@@ -210,8 +500,9 @@ pub fn Session.begin(mut s: Session) {
 pub fn Session.restart(mut s: Session) -> bool {
     let .Some(b) = s.base.clone() else { return false }
     if s.p != b {
+        changed(mut s, b)
         s.p = b
-        s.rev += 1
+        sweep(mut s)
     }
     true
 }
@@ -220,7 +511,8 @@ pub fn Session.restart(mut s: Session) -> bool {
 pub fn Session.commit(mut s: Session) {
     let base = std.mem.replace(mut s.base, .None)
     if move base is .Some(b) {
-        if s.p != b { record(mut s, move b) }
+        if s.p != b { record(mut s, move b) } else { sweep(mut s) }
+        resume_stretches(mut s)
     }
 }
 
@@ -228,6 +520,7 @@ pub fn Session.commit(mut s: Session) {
 pub fn Session.cancel(mut s: Session) {
     s.restart()
     s.base = .None
+    resume_stretches(mut s)
 }
 
 /// Whether a gesture is open.
@@ -235,28 +528,35 @@ pub fn Session.in_gesture(s: Session) -> bool { s.base.is_some() }
 
 /// Whether `undo` would do something.
 pub fn Session.can_undo(s: Session) -> bool {
+    if s.take.is_some() { return false }
     if s.base is .Some(b) && s.p != b { return true }
     !s.undos.is_empty()
 }
 
 /// Whether `redo` would do something.
-pub fn Session.can_redo(s: Session) -> bool { !s.redos.is_empty() }
+pub fn Session.can_redo(s: Session) -> bool { s.take.is_none() && !s.redos.is_empty() }
 
-/// Takes back the last step, committing an open gesture first. False when there is none.
+/// Takes back the last step, committing an open gesture first. False when there is none, and during a take.
 pub fn Session.undo(mut s: Session) -> bool {
+    if s.take.is_some() { return false }
     s.commit()
     let p = s.undos.pop() catch { NotFound { .. } => return false }
+    s.wrote = 0
+    changed(mut s, p)
     s.redos.push(std.mem.replace(mut s.p, move p))
-    s.rev += 1
+    sweep_stretches(mut s)
     true
 }
 
-/// Repeats the last undone step, committing an open gesture first. False when there is none.
+/// Repeats the last undone step, committing an open gesture first. False when there is none, and during a take.
 pub fn Session.redo(mut s: Session) -> bool {
+    if s.take.is_some() { return false }
     s.commit()
     let p = s.redos.pop() catch { NotFound { .. } => return false }
+    s.wrote = 0
+    changed(mut s, p)
     s.undos.push(std.mem.replace(mut s.p, move p))
-    s.rev += 1
+    sweep_stretches(mut s)
     true
 }
 
@@ -270,24 +570,36 @@ pub fn Session.set_name(mut s: Session, name: str) -> bool {
     finish(mut s, move before)
 }
 
-/// Sets the tempo, clamped to 20 to 400. Clips keep their start beat and length in seconds, so they may overlap.
+/// Sets the tempo the song begins with, clamped to 20 to 400. Clips keep their start beat. Audio keeps its length in seconds, so clips may
+/// overlap; notes and audio that follows the tempo keep theirs in beats. False during a take, if a cell would last less than
+/// `MIN_CELL_BEATS`, and if a clip that follows would play slower than `MIN_SPEED` or faster than `MAX_SPEED`.
 pub fn Session.set_bpm(mut s: Session, bpm: f64) -> bool {
-    if !bpm.is_finite() { return false }
-    let before = s.p.clone()
-    s.p.bpm = std.f64.clamp(bpm, MIN_BPM, MAX_BPM)
-    finish(mut s, move before)
+    s.set_tempo(0.0, bpm, false)
 }
 
-/// Sets the beats in a bar, clamped to 1 to 16.
-pub fn Session.set_beats_per_bar(mut s: Session, n: u32) -> bool {
+/// Sets the tempo for an outside clock, without adding an undo step. Same clamps and checks as `set_bpm`; false also for a
+/// song whose tempo changes.
+pub fn Session.follow_bpm(mut s: Session, bpm: f64) -> bool {
+    if !bpm.is_finite() || s.take.is_some() || !s.p.bpm.is_steady() { return false }
+    let next = std.f64.clamp(bpm, MIN_BPM, MAX_BPM)
+    if s.p.bpm.start() == next { return true }
     let before = s.p.clone()
-    s.p.beats_per_bar = std.num.clamp(n, 1, MAX_BEATS_PER_BAR)
-    finish(mut s, move before)
+    s.p.bpm = Tempo.steady(next)
+    if !keeps_frozen(s.p, before) || !cells_fit(s.p) || !speeds_fit(s.lists, s.p) {
+        s.p = before
+        return false
+    }
+    changed(mut s, before)
+    true
 }
 
-/// Sets the loop to the beats between `a` and `b`, in either order. False when shorter than `MIN_LOOP`.
+/// Sets the beats in a bar that the song begins with, clamped to 1 to 16.
+pub fn Session.set_beats_per_bar(mut s: Session, n: u32) -> bool { s.set_signature(0, n) }
+
+/// Sets the loop to the beats between `a` and `b`, in either order. False when shorter than `MIN_LOOP`,
+/// and during a take.
 pub fn Session.set_loop(mut s: Session, a: f64, b: f64) -> bool {
-    if !a.is_finite() || !b.is_finite() { return false }
+    if !a.is_finite() || !b.is_finite() || s.take.is_some() { return false }
     let start = std.f64.clamp(std.f64.min(a, b), 0.0, MAX_BEATS)
     let end = std.f64.clamp(std.f64.max(a, b), 0.0, MAX_BEATS)
     if end - start < MIN_LOOP { return false }
@@ -297,8 +609,9 @@ pub fn Session.set_loop(mut s: Session, a: f64, b: f64) -> bool {
     finish(mut s, move before)
 }
 
-/// Turns the loop on or off.
+/// Turns the loop on or off. False during a take.
 pub fn Session.set_loop_on(mut s: Session, on: bool) -> bool {
+    if s.take.is_some() { return false }
     let before = s.p.clone()
     s.p.loop_on = on
     finish(mut s, move before)
@@ -319,30 +632,218 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
     finish(mut s, move before)
 }
 
-/// Writes the version 1 engine plan (docs/architecture.md) if `out` is long enough. Returns the length it needs.
-pub fn Session.plan(s: Session, mut out: [f64]) -> u64 {
-    let p: view Project = s.p
-    let need = 12 + 6 * p.tracks.len() + 9 * p.clips.len()
+/// Writes a v2 plan if the buffer fits, omitting material already posted. Returns the length it needs.
+/// During a take it leaves out the clips and cells of the tracks being recorded.
+pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
+    let whole = posted != s.material.to_f64()
+    if s.held.is_empty() && s.tried.is_none() && s.heard_take.is_none() && s.awake.is_empty() { return write_plan(s.p, s.samples, s.lists, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out) }
+    let (p, lists) = with_tried(with_heard(s, with_awake(s, with_held(s.p, s.held))), s.lists, s.tried)
+    write_plan(p, s.samples, lists, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out)
+}
+
+// With `outer` the plan also says what groups, returns and the main track do before the sound that stands in for them, for while
+// something is played live.
+priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stretches: Vec<Stretch>, ready: Vec<Render>, material: f64, whole: bool, take: Take, live: f64, outer: bool, mut out: [f64]) -> u64 {
+    let tracks = p.tracks.len()
+    let renders = [if take.covers(t.id) { Option<(Render, u64)>.None } else { stand_in(t, p.bpm, ready) } for t in p.tracks]
+    let main = render_of(p.main_effects, ready)
+    let clips: u64 = 0
+    if whole {
+        for c in p.clips {
+            if !take.covers(c.track) && list_index(lists, c.sample).is_none() && renders[track_index(p, c.track) ?? 0].is_none() { clips += 1 }
+        }
+        for r in renders { if r.is_some() { clips += 1 } }
+        if main.is_some() { clips += 1 }
+    }
+    let ends = if whole { p.heard_ends() } else { [] }
+    let rows = if whole { note_rows(lists, p, take, ends) } else { [] }
+    for i in 0..rows.len() { if renders[i].is_some() { rows[i].clear() } }
+    let placed: u64 = 0
+    for r in rows { placed += r.len() }
+    let grid = if whole { cell_rows(lists, p, take) } else { [] }
+    // Cells whose sound has gone through the plugins of their track. What comes before those is in it already.
+    let heard_cells: Vec<Option<Render>> = []
+    let trims = renders.clone()
+    for c in p.cells {
+        if take.covers(c.track) { continue }
+        let r = if ready.is_empty() { Option<Render>.None } else { cell_render(p, ready, c) }
+        // A frozen track that plays its render needs none of its devices.
+        if r is .Some(x) && track_index(p, c.track) is .Some(i) && !p.tracks[i].plays_frozen(p.bpm) {
+            trims[i] = render_of(track_devices(p.tracks[i]), [Render { cell: 0, ..x }])
+            if whole { grid[heard_cells.len()].clear() }
+        }
+        heard_cells.push(r)
+    }
+    let cells = grid.len()
+    let looped: u64 = 0
+    for r in grid { looped += r.len() }
+    let sends = send_count(p)
+    let chains = [chain_devices(track_devices(p.tracks[i]), trims[i], outer && p.tracks[i].kind != TRACK) for i in 0..tracks]
+    chains.push(chain_devices(p.main_effects, main, outer))
+    let devices: Vec<Device> = []
+    for chain in chains { for d in chain { devices.push(d.clone()) } }
+    let params: u64 = 0
+    let slots: u64 = 0
+    for d in devices {
+        params += sent_params(d, whole)
+        slots += d.samples.len()
+    }
+    // Copied only if there are macros or bends.
+    let led = whole && needs_heard_lanes(p)
+    let copy = if led { without_macros(p) } else { empty_project() }
+    let plain: view Project = if led { copy } else { p }
+    let lanes = if whole { lane_rows(plain, [(d.id, d.kind) for d in devices]) } else { [] }
+    let wheels = if whole { wheel_rows(lists, p, take) } else { [] }
+    for w in wheels { if renders[w.track].is_none() { lanes.push(([3.0, w.track.to_f64(), w.param.to_f64()], w.points.view_of())) } }
+    let turned = if whole { cell_wheel_rows(lists, p, take) } else { [] }
+    for (place, param, xs) in turned { lanes.push(([4.0, place.to_f64(), param.to_f64()], xs.view_of())) }
+    // The delay of a track, as a third setting beside volume and pan, with one point.
+    let waits: Vec<Vec<Point>> = [[Point { beat: 0.0, value: std.f64.clamp(t.delay, -1.0, 1.0) }] for t in p.tracks]
+    if whole { for i in 0..tracks { if p.tracks[i].delay != 0.0 { lanes.push(([0.0, i.to_f64(), 2.0], waits[i].view_of())) } } }
+    let points: u64 = 0
+    for (_, xs) in lanes { points += xs.len() }
+    // What the launcher does by itself, and where the tempo and the time signature change; nothing at all if neither is so.
+    let changes: Vec<f64> = if whole && cells > 0 { rule_words(p, samples, lists, stretches, heard_cells, take, live) } else { [] }
+    if whole { changes.append_move(changes_of(p)) }
+    let lined = whole && p.clips.view_of().any({ c => !c.line.is_empty() })
+    let blended = if lined { heard_clips(samples, p) } else { [] }
+    // The lines over clips, each with the clip's place in the table.
+    let lines: Vec<(f64, Vec<(f64, f64)>)> = []
+    if lined {
+        let at = 0.0f64
+        for i in 0..p.clips.len() {
+            let c: view Clip = p.clips[i]
+            if take.covers(c.track) || list_index(lists, c.sample).is_some() || renders[track_index(p, c.track) ?? 0].is_some() { continue }
+            if !c.line.is_empty() {
+                let pace = c.speed(p.bpm)
+                let begin = beats_to_seconds(c.start, p.bpm)
+                let x = if blended.is_empty() { Heard {} } else { blended[i] }
+                let xs = heard_line(c, begin, pace, std.f64.max(0.0, begin - x.before), begin + c.dur / pace + x.after)
+                points += xs.len()
+                lines.push((at, move xs))
+            }
+            at += 1.0
+        }
+    }
+    let motions = motion_words(p, devices)
+    let tuned: u64 = if whole && p.tuning.is_some() { 128 } else { 0 }
+    let need = tuned + changes.len() + 20 + 6 * tracks + 6 * devices.len() + params + slots + 4 * sends + 9 * clips + rows.len() + 4 * placed + 4 * (lanes.len() + lines.len()) + 2 * points + motions.len() + 4 * looped + 13 * cells
     if out.len() < need { return need }
-    let head: [f64; 12] = [
-        1.0, p.bpm, p.beats_per_bar.to_f64(), flag(p.metronome), flag(p.loop_on),
+    let head: [f64; 20] = [
+        if tuned > 0 { 3.0 } else { 2.0 }, p.bpm.start(), p.beats_per_bar.at(0.0).to_f64(), flag(p.metronome), flag(p.loop_on),
         beats_to_seconds(p.loop_start, p.bpm), beats_to_seconds(p.loop_end, p.bpm), p.master_gain,
-        p.tracks.len().to_f64(), p.clips.len().to_f64(), 0.0, 0.0,
+        tracks.to_f64(), devices.len().to_f64(), params.to_f64(), slots.to_f64(), sends.to_f64(), material, if whole { 1.0 + changes.len().to_f64() } else { 0.0 },
+        clips.to_f64(), placed.to_f64(), (lanes.len() + lines.len()).to_f64(), points.to_f64(), cells.to_f64(),
     ]
     let at: u64 = 0
     put(mut out, mut at, head)
-    for t in p.tracks { put(mut out, mut at, [t.id.to_f64(), t.gain, t.pan, flag(p.audible(t)), 0.0, 0.0]) }
-    for c in p.clips {
+    let to = targets(p)
+    let audible = heard(p, to)
+    for i in 0..tracks {
+        let t: view Track = p.tracks[i]
+        put(mut out, mut at, [t.id.to_f64(), t.gain, t.pan, flag(audible[i]), t.kind.to_f64(), to[i].to_f64()])
+    }
+    for i in 0..tracks + 1 {
+        for d in chains[i] { put_device(mut out, mut at, d, sent_params(d, whole), i, role_of(p, d)) }
+    }
+    for d in devices { put(mut out, mut at, d.params[0..sent_params(d, whole)]) }
+    for d in devices { for x in d.samples { put(mut out, mut at, [x.to_f64()]) } }
+    for i in 0..tracks {
+        for x in p.tracks[i].sends {
+            // Before the fader, the row counts from the number of tracks.
+            let row = (track_index(p, x.to) ?? tracks) + if x.before { tracks } else { 0 }
+            put(mut out, mut at, [x.id.to_f64(), i.to_f64(), row.to_f64(), x.gain])
+        }
+    }
+    if !whole {
+        put(mut out, mut at, motions)
+        return need
+    }
+    if !lined { blended = heard_clips(samples, p) }
+    for i in 0..p.clips.len() {
+        let c: view Clip = p.clips[i]
+        if take.covers(c.track) || list_index(lists, c.sample).is_some() { continue }
         let track = track_index(p, c.track) ?? 0
+        if renders[track].is_some() { continue }
+        let (sample, offset, speed) = source_of(samples, stretches, c, p.bpm)
+        // The length and the fades count in seconds of the song.
+        let pace = c.speed(p.bpm)
+        let x = if blended.is_empty() { Heard {} } else { blended[i] }
+        // A later clip cuts this one off, with its fade out.
+        let cut = ends[i] < c.end(p.bpm) - TOUCH
+        let dur = if cut { p.bpm.between(c.start, ends[i]) } else { c.dur / pace }
         put(mut out, mut at, [
-            track.to_f64(), c.sample.to_f64(), beats_to_seconds(c.start, p.bpm), c.offset, c.dur,
-            c.gain, c.fade_in, c.fade_out, 0.0,
+            track.to_f64(), sample.to_f64(), std.f64.max(0.0, beats_to_seconds(c.start, p.bpm) - x.before)
+            std.f64.max(0.0, offset - x.before * speed), dur + x.before + x.after, c.gain
+            if x.fade_in != 0.0 { x.fade_in } else { c.fade_in / pace }
+            if x.fade_out != 0.0 { x.fade_out } else if cut { 0.0 } else { c.fade_out / pace }, speed,
         ])
     }
+    renders.push(main)
+    for i in 0..renders.len() {
+        if renders[i] is .Some((r, _)) { put(mut out, mut at, [i.to_f64(), r.sample.to_f64(), 0.0, 0.0, r.seconds, 1.0, 0.0, 0.0, 1.0]) }
+    }
+    for r in rows { put(mut out, mut at, [r.len().to_f64()]) }
+    for r in rows { for n in r { put(mut out, mut at, n) } }
+    for (row, xs) in lanes { put(mut out, mut at, [row[0], row[1], row[2], xs.len().to_f64()]) }
+    for (clip, xs) in lines { put(mut out, mut at, [5.0, clip, 0.0, xs.len().to_f64()]) }
+    for (_, xs) in lanes { for x in xs { put(mut out, mut at, [beats_to_seconds(x.beat, p.bpm), x.value]) } }
+    for (_, xs) in lines { for x in xs { put(mut out, mut at, [x.0, x.1]) } }
+    put(mut out, mut at, motions)
+    for r in grid { for n in r { put(mut out, mut at, n) } }
+    let place: u64 = 0
+    for c in p.cells {
+        if take.covers(c.track) { continue }
+        let count = grid[place].len().to_f64()
+        let made = heard_cells[place]
+        place += 1
+        let track = (track_index(p, c.track) ?? 0).to_f64()
+        if c.clip is .Some(x) && made is .Some(r) {
+            let in_beats = x.tempo != 0.0
+            put(mut out, mut at, [
+                track, c.row.to_f64(), x.id.to_f64(), r.sample.to_f64(), 0.0, if in_beats { x.beats(p.bpm) } else { x.dur }, 1.0, 0.0, 0.0
+                flag(x.once), 1.0, flag(in_beats), x.offset
+            ])
+        } else if c.clip is .Some(x) && list_index(lists, x.sample).is_some() {
+            put(mut out, mut at, [track, c.row.to_f64(), x.id.to_f64(), 0.0, count, x.dur, 1.0, 0.0, 0.0, flag(x.once), 1.0, 1.0, x.offset])
+        } else if c.clip is .Some(x) {
+            let (sample, offset, speed) = source_of(samples, stretches, clip_of(x, c.track, 0.0), p.bpm)
+            let in_beats = x.tempo != 0.0
+            let seamless = is_seamless(stretches, x, sample)
+            let pace = if in_beats { p.bpm.start() / x.tempo } else { 1.0 }
+            put(mut out, mut at, [
+                track, c.row.to_f64(), x.id.to_f64(), sample.to_f64(), offset, if in_beats { x.beats(p.bpm) } else { x.dur }, x.gain
+                x.fade_in / pace, x.fade_out / pace, if seamless { 2.0 } else { flag(x.once) }, speed, flag(in_beats), x.offset
+            ])
+        } else {
+            put(mut out, mut at, [track, c.row.to_f64(), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0])
+        }
+    }
+    put(mut out, mut at, changes)
+    if tuned > 0 && p.tuning is .Some(t) { put(mut out, mut at, t.keys) }
     need
 }
 
+priv fn changes_of(p: Project) -> Vec<f64> {
+    if p.bpm.is_steady() && p.beats_per_bar.is_steady() { return [] }
+    let tempos = p.bpm.points()[1..]
+    let bars = p.beats_per_bar.list[1..]
+    let words = [tempos.len.to_f64(), bars.len.to_f64()]
+    for x in tempos { for w in [x.beat, x.bpm, flag(x.ramp)] { words.push(w) } }
+    for x in bars { for w in [p.beats_per_bar.beat_of(x.bar.to_f64()), x.beats.to_f64()] { words.push(w) } }
+    words
+}
+
 priv fn flag(on: bool) -> f64 { if on { 1.0 } else { 0.0 } }
+
+// The zones of a sampled instrument never change, so only a whole plan has them.
+priv fn sent_params(d: Device, whole: bool) -> u64 { if whole { d.params.len() } else { d.params.len() - d.zones().len() } }
+
+priv fn put_device(mut out: [f64], mut at: u64, d: Device, params: u64, owner: u64, role: f64) {
+    put(mut out, mut at, [
+        d.id.to_f64(), owner.to_f64(), role, d.kind.to_f64(), params.to_f64(), d.samples.len().to_f64(),
+    ])
+}
 
 priv fn put(mut out: [f64], mut at: u64, row: [f64]) {
     for x in row {

@@ -1,0 +1,199 @@
+/// What the devices share: values and delay taps that move without clicks, and guards on levels.
+namespace fx
+
+/// Time for a parameter change to arrive, in seconds.
+priv const GLIDE_S: f64 = 0.02
+/// Crossfade from one delay length to another, in seconds.
+priv const TAP_FADE_S: f64 = 0.03
+/// The loudest level (+100 dB) that goes into a delay line, so no input can overflow one.
+priv const LOUDEST: f32 = 1.0e5
+priv const LARGEST_F32: f32 = 3.4028234e38
+/// Default, minimum and maximum tempo in beats per minute for beat-synced modulation.
+priv const DEFAULT_BPM: f64 = 120.0
+priv const MIN_BPM: f64 = 20.0
+priv const MAX_BPM: f64 = 400.0
+priv const PI_F64: f64 = 3.141592653589793
+priv const TAU_F64: f64 = 6.283185307179586
+
+/// `x`, or 0 if it is NaN or infinite.
+@inline
+priv fn finite(x: f32) -> f32 { if x.abs() <= LARGEST_F32 { x } else { 0.0 } }
+
+@inline
+priv fn within(x: f32, most: f32) -> f32 { if x > most { most } else if x < -most { -most } else { x } }
+
+/// Zeroes tiny values before they can turn into slow f32 denormal numbers (below 1e-38), and cleans NaN.
+@inline
+priv fn settle_f64(x: f64) -> f64 { if std.f64.abs(x) >= 1.0e-30 { x } else { 0.0 } }
+
+priv fn frames_in(seconds: f64, rate: f64) -> u64 { std.f64.round(seconds * rate).to_u64() }
+
+priv fn db_to_gain(db: f64) -> f64 { std.f64.pow(10.0, db / 20.0) }
+
+/// Smallest power of two at least `frames` and at least 16, capped at 2^63 to avoid u64 overflow.
+priv fn pow2_ring_cap(frames: u64) -> u64 {
+    let limit: u64 = 1u64 << 63
+    if frames >= limit { return limit }
+    let cap: u64 = 16
+    while cap < frames { cap = cap + cap }
+    cap
+}
+
+/// Effective LFO frequency in Hz, either free-running or beat-synced; always finite and strictly positive.
+priv fn mod_rate_hz(sync: bool, rate_hz: f64, beats: f64, bpm: f64) -> f64 {
+    let hz: f64 = if sync {
+        let safe_bpm = if std.f64.is_finite(bpm) { std.num.clamp(bpm, MIN_BPM, MAX_BPM) } else { DEFAULT_BPM }
+        let safe_beats = if beats > 0.0 && std.f64.is_finite(beats) { std.num.clamp(beats, 1.0e-3, 1.0e5) } else { 1.0 }
+        safe_bpm / (60.0 * safe_beats)
+    } else {
+        if std.f64.is_finite(rate_hz) { rate_hz } else { 0.05 }
+    }
+    std.num.clamp(hz, 1.0e-4, 100.0)
+}
+
+/// `a` at 0, `b` at 1, exactly.
+@inline
+priv fn mixed(a: f32, b: f32, share: f32) -> f32 { a * (1.0 - share) + b * share }
+
+/// The position `frames` before `pos` in a ring of `size`; `frames` is below `size`.
+@inline
+priv fn back(pos: u64, frames: u64, size: u64) -> u64 { if pos >= frames { pos - frames } else { pos + size - frames } }
+
+/// A value that moves to its target in a straight line, then rests exactly on it.
+@derive(Copy)
+priv struct Glide {
+    now: f64 = 0.0
+    target: f64 = 0.0
+    step: f64 = 0.0
+    left: u64 = 0
+}
+
+/// Heads for `target`, or jumps there if `frames` is 0.
+priv fn glide_to(mut g: Glide, target: f64, frames: u64) {
+    if frames == 0 {
+        g = Glide { now: target, target }
+        return
+    }
+    if g.target == target { return }
+    g = Glide { now: g.now, target, step: (target - g.now) / frames.to_f64(), left: frames }
+}
+
+@inline
+priv fn glide_next(mut g: Glide) -> f64 {
+    if g.left > 0 {
+        g.left -= 1
+        g.now = if g.left == 0 { g.target } else { g.now + g.step }
+    }
+    g.now
+}
+
+/// Heads for a positive `target` evenly in octaves, or jumps there if `frames` is 0 or either end is non-positive.
+/// Step a `Glide` started this way with `exp_glide_next`, not `glide_next`.
+priv fn exp_glide_to(mut g: Glide, target: f64, frames: u64) {
+    if frames == 0 || !(g.now > 0.0 && target > 0.0 && std.f64.is_finite(g.now) && std.f64.is_finite(target)) {
+        g = Glide { now: target, target, step: 1.0, left: 0 }
+        return
+    }
+    if g.target == target { return }
+    let ratio = std.f64.exp((std.f64.ln(target) - std.f64.ln(g.now)) / frames.to_f64())
+    g = Glide { now: g.now, target, step: ratio, left: frames }
+}
+
+/// One frame of an octave glide started with `exp_glide_to`, resting bit-exact on `target`.
+@inline
+priv fn exp_glide_next(mut g: Glide) -> f64 {
+    if g.left > 0 {
+        g.left -= 1
+        g.now = if g.left == 0 { g.target } else { g.now * g.step }
+    }
+    g.now
+}
+
+/// A delay length in whole frames. A change crossfades; changes during a crossfade wait for it to end.
+@derive(Copy)
+priv struct Tap {
+    now: u64 = 1
+    next: u64 = 1
+    want: u64 = 1
+    left: u64 = 0
+}
+
+priv fn tap_to(mut t: Tap, frames: u64, snap: bool) {
+    t.want = frames
+    if snap { t = Tap { now: frames, next: frames, want: frames } }
+}
+
+/// How much of the sound at `next` to mix in for this frame, 0..1. Then call `advance`.
+@inline
+priv fn tap_blend(mut t: Tap, fade: u64) -> f32 {
+    if t.left == 0 {
+        if t.want == t.now { return 0.0 }
+        t.next = t.want
+        t.left = fade
+    }
+    1.0 - t.left.to_f32() / fade.to_f32()
+}
+
+@inline
+priv fn tap_advance(mut t: Tap) {
+    if t.left > 0 {
+        t.left -= 1
+        if t.left == 0 { t.now = t.next }
+    }
+}
+
+/// Double-precision trapezoidal (Cytomic/TPT) state-variable filter.
+@derive(Copy)
+priv struct Svf64 {
+    k: f64 = 1.4142135623730951
+    a1: f64 = 0.0
+    a2: f64 = 0.0
+    a3: f64 = 0.0
+    s1: f64 = 0.0
+    s2: f64 = 0.0
+}
+
+/// A silent filter; call `svf64_tune` before filtering.
+priv fn svf64_new() -> Svf64 { Svf64 {} }
+
+/// Sets the cutoff (clamped to `5.0..=0.48 * rate`) and Q (at least `0.5`) without touching filter state.
+priv fn svf64_tune(mut f: Svf64, rate: f64, freq: f64, q: f64) {
+    let sr = if rate > 100.0 && std.f64.is_finite(rate) { rate } else { 48_000.0 }
+    let fc = if std.f64.is_finite(freq) { std.num.clamp(freq, 5.0, 0.48 * sr) } else { 1000.0 }
+    let safe_q = if std.f64.is_finite(q) { std.num.max(q, 0.5) } else { 0.7071067811865476 }
+    let g = std.f64.tan(PI_F64 * fc / sr)
+    let k = 1.0 / safe_q
+    let a1 = 1.0 / (1.0 + g * (g + k))
+    let a2 = g * a1
+    f.k = k
+    f.a1 = a1
+    f.a2 = a2
+    f.a3 = g * a2
+}
+
+/// Advances one sample and returns `(lp, bp, hp)` with unity (0 dB) peak gain on `bp`,
+/// so `lp + bp + hp == x`, `lp + hp` is a notch, and `lp - bp + hp` is a 2nd-order all-pass.
+@inline
+priv fn svf64_step(mut f: Svf64, x: f64) -> (f64, f64, f64) {
+    let v3 = x - f.s2
+    let v1 = f.a1 * f.s1 + f.a2 * v3
+    let v2 = f.s2 + f.a2 * f.s1 + f.a3 * v3
+    f.s1 = 2.0 * v1 - f.s1
+    f.s2 = 2.0 * v2 - f.s2
+    let bp = f.k * v1
+    (v2, bp, x - bp - v2)
+}
+
+/// Flushes tiny filter states to exact zero; call on a frame multiple (e.g. `frame % 64 == 0`), not block edges.
+@inline
+priv fn svf64_flush(mut f: Svf64) {
+    f.s1 = settle_f64(f.s1)
+    f.s2 = settle_f64(f.s2)
+}
+
+/// Clears filter memory while keeping the tuned coefficients.
+@inline
+priv fn svf64_reset(mut f: Svf64) {
+    f.s1 = 0.0
+    f.s2 = 0.0
+}

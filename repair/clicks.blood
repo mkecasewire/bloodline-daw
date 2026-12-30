@@ -1,0 +1,162 @@
+namespace repair
+
+/// Look for a sudden step and a comparable return step within half a millisecond.
+/// Requiring quiet slopes on both sides rejects most drum attacks and sustained treble.
+priv fn click_end(x: [f32], i: u64, width: u64) -> u64 {
+    if x.is_empty() { return i }
+    let jump = clean(x[i]) - clean(x[i - 1])
+    let size = jump.abs()
+    if size < 0.002 || size < 5.0 * (clean(x[i - 1]) - clean(x[i - 2])).abs() { return i }
+    let first = i - std.num.min(i - 1, 2 * width)
+    for k in first..i {
+        if size < 5.0 * (clean(x[k]) - clean(x[k - 1])).abs() { return i }
+    }
+    let limit = std.num.min(i + width + 1, x.len() - 1)
+    for j in i + 1..limit {
+        let back = clean(x[j]) - clean(x[j - 1])
+        if (jump + back).abs() > 0.5 * size { continue }
+        let threshold = 0.2 * std.f32.min(size, back.abs())
+        let stop = std.num.min(j + 2 * width + 1, x.len())
+        let quiet = for k in j + 1..stop {
+            if (clean(x[k]) - clean(x[k - 1])).abs() > threshold { break false }
+        } else { true }
+        if quiet { return j }
+    }
+    i
+}
+
+/// Coefficients that predict each sample from earlier ones, step frames apart, by Burg's method.
+priv fn predictor(x: [f32], order: u64, step: u64) -> Vec<f64> {
+    let n = x.len()
+    let forward: Vec<f64> = []
+    for v in x { forward.push(clean(v).to_f64()) }
+    let backward = forward.clone()
+    let a: Vec<f64> = []
+    for m in 0..order {
+        let cross: f64 = 0.0
+        let energy: f64 = 0.0
+        for i in (m + 1) * step..n {
+            cross += forward[i] * backward[i - step]
+            energy += forward[i] * forward[i] + backward[i - step] * backward[i - step]
+        }
+        if energy < 1.0e-18 { break }
+        let k = 2.0 * cross / energy
+        let i = n - 1
+        while i >= (m + 1) * step {
+            let f = forward[i]
+            forward[i] = f - k * backward[i - step]
+            backward[i] = backward[i - step] - k * f
+            i -= 1
+        }
+        let old = a.clone()
+        for j in 0..m { a[j] = old[j] - k * old[m - 1 - j] }
+        a.push(k)
+    }
+    a
+}
+
+/// Continues x from frame start as if nothing new had happened there.
+priv fn predict(x: [f32], start: u64, a: [f64], step: u64, count: u64) -> Vec<f64> {
+    let past: Vec<f64> = []
+    for i in start - a.len() * step..start { past.push(clean(x[i]).to_f64()) }
+    for _ in 0..count {
+        let sum: f64 = 0.0
+        for j in 0..a.len() { sum += a[j] * past[past.len() - (j + 1) * step] }
+        past.push(sum)
+    }
+    past[a.len() * step..].to_vec()
+}
+
+/// Second difference over lag frames, which a steady slope does not raise.
+priv fn bend(x: [f32], k: u64, lag: u64) -> f32 {
+    (clean(x[k]) - 2.0 * clean(x[k - lag]) + clean(x[k - 2 * lag])).abs()
+}
+
+/// Clicks that die away have no return step. Find a sudden bend after which the signal is back where the audio before it was heading
+/// within half a millisecond. Drum attacks and new notes do not come back.
+priv fn fading_click(x: [f32], i: u64, width: u64) -> Option<Span> {
+    // Attacks may take about 50 microseconds, whatever the rate.
+    let lag = std.num.max(1, width / 8)
+    if x.is_empty() || i < 2 * (width + lag) || i + lag >= x.len() { return .None }
+    let size = bend(x, i + lag - 1, lag)
+    if size < 0.002 { return .None }
+    for k in i - 2 * width..i {
+        if size < 5.0 * bend(x, k, lag) { return .None }
+    }
+
+    let context = std.num.min(i, 32 * width)
+    // A step near 1/48000 s keeps the prediction sharp at high rates.
+    let step = std.num.max(1, width / 24)
+    let a = predictor(x[i - context..i], std.num.min(32, context / (3 * step)), step)
+    // The error of the same prediction on the audio just before shows how far to trust it.
+    let held = std.num.min(2 * width, context / 3)
+    let past = predict(x, i - held, a, step, held)
+    let error: f64 = 0.0
+    for k in 0..held {
+        error = std.f64.max(error, (clean(x[i - held + k]).to_f64() - past[k]).abs())
+    }
+    let count = std.num.min(2 * width, x.len() - 1 - i)
+    let next = predict(x, i, a, step, count)
+    for k in 0..count { next[k] = (clean(x[i + k]).to_f64() - next[k]).abs() }
+    let height: f64 = 0.0
+    for v in next { height = std.f64.max(height, v) }
+    if height < 5.0 * error { return .None }
+    let limit = std.f64.max(0.01 * height, 2.0 * error)
+    let start = count
+    let end: u64 = 0
+    for k in 0..count {
+        if next[k] > limit {
+            start = std.num.min(start, k)
+            end = k + 1
+        }
+    }
+    if end <= start || end > start + width || end == count { return .None }
+    .Some(Span { start: i + start, end: i + end })
+}
+
+priv fn find_click(x: [f32], i: u64, width: u64) -> Option<Span> {
+    let end = click_end(x, i, width)
+    if end > i { .Some(Span { start: i, end }) } else { fading_click(x, i, width) }
+}
+
+/// Cubic Hermite interpolation matches both the waveform and its slope on each side.
+priv fn bridge(mut out: [f32], start: u64, end: u64, mix: f32) {
+    if out.is_empty() { return }
+    let a = out[start - 1]
+    let b = out[end]
+    let length = (end + 1 - start).to_f32()
+    // A new attack just outside the gap must not bend the bridge into a second click.
+    let limit = 3.0 * (b - a).abs()
+    let da = std.f32.clamp((a - out[start - 2]) * length, -limit, limit)
+    let db = std.f32.clamp((out[end + 1] - b) * length, -limit, limit)
+    for i in start..end {
+        let t = (i + 1 - start).to_f32() / length
+        let y = a + (b - a) * t * t * (3.0 - 2.0 * t) + t * (1.0 - t) * ((1.0 - t) * da - t * db)
+        out[i] = clean(out[i] + mix * (y - out[i]))
+    }
+}
+
+// Looks for clicks from frame `i` up to `stop` and returns where to go on.
+priv fn run_clicks(mut out: Sample, from: u64, stop: u64, mix: f32) -> u64 {
+    let width = out.rate / 2000
+    let i = from
+    while i < stop {
+        // Read the repaired audio, so that one click does not hide the next.
+        let l = find_click(out.left, i, width)
+        let r = find_click(out.right, i, width)
+        let found = if l is .None { r } else { l }
+        if found is .Some(first) {
+            let second = r ?? first
+            let start = std.num.min(first.start, second.start)
+            let end = std.num.max(first.end, second.end)
+            bridge(mut out.left, start, end, mix)
+            bridge(mut out.right, start, end, mix)
+            i = end
+        }
+        i += 1
+    }
+    i
+}
+
+/// Rebuilds short clicks in both channels with up to half a millisecond of lookahead plus 1 ms of context.
+pub fn Sample.declick(s: Sample, edit: Edit) -> Sample { repaired(s, .Clicks, edit) }

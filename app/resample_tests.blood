@@ -1,0 +1,104 @@
+namespace app
+
+// The first track armed with an open input, and a group and a return in the song.
+priv fn studio() -> (Rig, u32, u32) {
+    let r = ready()
+    let a = r.m.song.project().tracks[0].id
+    let b = r.m.song.project().tracks[1].id
+    r.m.effects.clear()
+    r.redraw()
+    (r, a, b)
+}
+
+test "a track records Main or another track, and an input that nobody needs is closed" {
+    let (r, a, b) = studio()
+    r.click_on(0, "Input of A")
+    r.click_on(0, "Main")
+    assert r.m.menu is .None && r.m.input_routes()[..] == [a, 0, 0, 1]
+    assert asked(mut r) == "211:0 8:0" && r.m.rec.input == INPUT_CLOSED
+    r.click_on(0, "Input of A")
+    r.click_on(0, "Before volume")
+    assert r.m.input_routes()[..] == [a, 0, 0, 0] && asked(mut r) == "211:0"
+    // Itself is not a choice, and the same again tells the host nothing.
+    r.m.pick_input(a, Pick { song: .Some(SongSource { track: a }) })
+    r.m.pick_input(a, Pick { song: .Some(SongSource { after: false }) })
+    assert r.m.input_routes()[..] == [a, 0, 0, 0] && asked(mut r) == ""
+    // A second track with an input opens it.
+    r.m.arm(b)
+    assert r.m.input_routes()[..] == [a, 0, 0, 0, b, 1, 1, 0] && asked(mut r) == "8:1"
+    r.m.input_state(INPUT_OPEN, 2)
+    r.m.pick_input(b, Pick { song: .Some(SongSource { track: a }) })
+    assert asked(mut r) == "211:0 8:0" && r.m.input_routes()[4..] == [b, 0, a, 1]
+    r.m.pick_input(b, Pick { first: 2 })
+    assert asked(mut r) == "211:0 8:1"
+    // Remembered, so it needs no input when it is armed again.
+    r.m.disarm()
+    assert asked(mut r) == "8:0 211:0"
+    r.m.arm(a)
+    assert asked(mut r) == "211:0" && r.m.input_routes()[..] == [a, 0, 0, 0]
+}
+
+test "the levels of the song follow those of the device" {
+    let (r, a, b) = studio()
+    r.m.arm(b)
+    r.m.pick_input(a, Pick { song: .Some(SongSource {}) })
+    r.m.input_state(INPUT_OPEN, 2)
+    let levels = Vec.filled(MAX_CHANNELS.to_u64() + 2, 0.0f32)
+    levels[0] = 0.25
+    levels[MAX_CHANNELS.to_u64() + 1] = 0.5
+    r.m.pick_input(b, Pick {})
+    r.m.input_levels(levels)
+    assert [x.peak for x in r.m.rec.armed] == [0.5, 0.25]
+}
+
+test "a take of the song needs no input, and stays in place in the song" {
+    let (r, a, _) = studio()
+    r.m.pick_input(a, Pick { song: .Some(SongSource {}) })
+    let _ = asked(mut r)
+    r.m.rec.bars = 0
+    r.press_button("Start recording")
+    assert asked(mut r) == "86:0 9:1" && r.m.song.recording() == [a]
+    r.m.transport(1.0, true)
+    r.press_button("Stop recording")
+    assert r.m.take([sample(mut r.m, "take", 2.0)], 0.5, 0.0, 1, 0) && r.m.song.clip(r.m.picked[0]) is .Some(c) && c.offset == 0.5
+}
+
+test "a take that starts with the first sound leaves the song alone, and clips can be launched" {
+    let (r, a, _) = studio()
+    assert r.controls("Start with the first sound").is_empty()
+    r.m.pick_input(a, Pick { song: .Some(SongSource {}) })
+    r.redraw()
+    r.press_button("Start with the first sound")
+    let _ = asked(mut r)
+    r.m.marker = 4.0
+    r.press_button("Start recording")
+    assert asked(mut r) == "212:0 9:2" && r.m.taking()
+    // The engine rests, and that does not end the take. Neither does a launch that starts the song.
+    r.m.transport(0.0, false)
+    r.m.transport(0.5, true)
+    on(mut r.m, .Launcher { act: .Do { action: .BackAll } }, ui.Cmds.new())
+    assert r.m.taking() && asked(mut r) == "154:0"
+    r.redraw()
+    assert status_text(r.m).starts_with("Recording to A from the first sound on.")
+    r.m.record()
+    assert r.m.take([sample(mut r.m, "take", 1.0)], 0.0, 0.0, 1, 0) && r.m.song.clip(r.m.picked[0]) is .Some(c) && c.start == 4.0
+    // An ordinary take starts the song again.
+    r.m.effects.clear()
+    r.redraw()
+    r.press_button("Start with the first sound")
+    r.m.record()
+    r.m.transport(3.0, true)
+    r.m.transport(3.0, false)
+    assert r.m.rec.stage is .Saving
+}
+
+test "a source that is deleted is said to be gone and nothing is recorded" {
+    let (r, a, b) = studio()
+    r.m.pick_input(a, Pick { song: .Some(SongSource { track: b }) })
+    let _ = asked(mut r)
+    assert r.m.song.delete_track(b)
+    r.m.prune()
+    assert asked(mut r) == "211:0" && r.m.input_routes().is_empty()
+    r.m.record()
+    assert !r.m.taking() && r.m.notice == "What A records is not in the song any more. Choose something else."
+}

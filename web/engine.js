@@ -2,12 +2,18 @@
 import { CHUNK, alloc, instantiate, lend } from './wasm.js'
 
 const MAX_BLOCK = 4096
-const MAX_METERS = 2 + 2 * 512
+// `HAND_WORDS` in engine/hand.blood.
+const HAND_WORDS = 2048
+const MAX_METERS = 2 + 2 * 256
+
+const NO_KEYS = []
 
 export class Engine {
   /** Audio of the last `render`. Valid until the next call on this engine. */
   left = new Float32Array(0)
   right = this.left
+  #outletLeft = this.left
+  #outletRight = this.left
 
   constructor(module, rate) {
     const x = instantiate(module)
@@ -18,6 +24,22 @@ export class Engine {
     this.rightPtr = alloc(x, MAX_BLOCK * 4)
     this.meterPtr = alloc(x, MAX_METERS * 4)
     this.chunkPtr = alloc(x, CHUNK * 4)
+    this.inputPtr = alloc(x, MAX_BLOCK * 8)
+    this.keysPtr = alloc(x, HAND_WORDS * 8)
+    this.outletPtr = alloc(x, MAX_BLOCK * 8)
+  }
+
+  /** Copies what outlet `number` gave in the last `render` into `left` and `right`, or silence. See `bl_outlet`. */
+  outlet(number, left, right) {
+    const { length } = left
+    this.x.bl_outlet_read(this.handle, number, this.outletPtr, length, this.outletPtr + 4 * MAX_BLOCK, length)
+    const { buffer } = this.x.memory
+    if (this.#outletLeft.buffer !== buffer || this.#outletLeft.length !== length) {
+      this.#outletLeft = new Float32Array(buffer, this.outletPtr, length)
+      this.#outletRight = new Float32Array(buffer, this.outletPtr + 4 * MAX_BLOCK, length)
+    }
+    left.set(this.#outletLeft)
+    right.set(this.#outletRight)
   }
 
   /** Returns 0, or the engine's error code. */
@@ -38,8 +60,59 @@ export class Engine {
     })
   }
 
+  /** Gives the next `render` the sound of input `number`. False while no track hears it. See `bl_input`. */
+  hear(number, left, right) {
+    const { length } = left
+    const view = new Float32Array(this.x.memory.buffer, this.inputPtr, 2 * length)
+    view.set(left)
+    view.set(right, length)
+    return !!this.x.bl_input(this.handle, number, this.inputPtr, length, this.inputPtr + 4 * length, length)
+  }
+
+  /** Gives the next `render` sound for a track that is played by hand outside the engine. See `bl_played`. */
+  played(track, left, right) {
+    const { length } = left
+    const view = new Float32Array(this.x.memory.buffer, this.inputPtr, 2 * length)
+    view.set(left)
+    view.set(right, length)
+    this.x.bl_played(this.handle, track, this.inputPtr, length, this.inputPtr + 4 * length, length)
+  }
+
+  /** Gives the next `render` what came back to the place of a device. See `bl_outside_give`. */
+  giveOutside(device, left, right) {
+    const { length } = left
+    const view = new Float32Array(this.x.memory.buffer, this.inputPtr, 2 * length)
+    view.set(left)
+    view.set(right, length)
+    this.x.bl_outside_give(this.handle, device, this.inputPtr, length, this.inputPtr + 4 * length, length)
+  }
+
+  /** Puts what left there in the last `render` into `outLeft` and `outRight`. Returns its place in the song in seconds, or −1. */
+  takeOutside(device, frames) {
+    const at = this.x.bl_outside_take(this.handle, device, this.inputPtr, frames, this.inputPtr + 4 * frames, frames)
+    this.outLeft = new Float32Array(this.x.memory.buffer, this.inputPtr, frames)
+    this.outRight = new Float32Array(this.x.memory.buffer, this.inputPtr + 4 * frames, frames)
+    return at
+  }
+
+  /** Puts effects between keys played by hand and the instrument. Returns the keys that have to end. See `bl_note_effects`. */
+  noteEffects(words) {
+    const count = lend(this.x, [words], (ptr, length) => this.x.bl_note_effects(this.handle, ptr, length, this.keysPtr, HAND_WORDS)) >>> 0
+    return count === 0xffffffff ? [] : [...new Float64Array(this.x.memory.buffer, this.keysPtr, count)]
+  }
+
+  /** What the effects make of the keys in the next `frames`, as `[key, velocity]`, with velocity 0 for a key that ends. */
+  keys(frames) {
+    const count = this.x.bl_note_keys(this.handle, frames, this.keysPtr, HAND_WORDS)
+    if (!count) return NO_KEYS
+    const words = new Float64Array(this.x.memory.buffer, this.keysPtr, 2 * count)
+    return Array.from({ length: count }, (_, i) => [words[2 * i], words[2 * i + 1]])
+  }
+
   /** Renders the next `frames` (up to 4096) into `left` and `right`. */
-  render(frames) {
+  render(frames, realtime = false) {
+    // Exports need the room from the first frame. The worklet schedules its own steps.
+    if (!realtime) while (this.x.bl_room_step?.(this.handle)) {}
     this.x.bl_render(this.handle, this.leftPtr, frames, this.rightPtr, frames)
     const { buffer } = this.x.memory
     if (this.left.buffer !== buffer || this.left.length !== frames) {
