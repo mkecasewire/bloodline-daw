@@ -7,7 +7,7 @@ pub const MAX_SAMPLES: u64 = 1000
 pub const MAX_FRAMES: u64 = 2147483648
 /// Frames per peak at the finest level.
 pub const PEAK_FRAMES: u64 = 256
-// Most bytes all waveforms may take in a saved file, 27 hours at 48 kHz. The rest of `MAX_FILE` is for everything else.
+// Most bytes all waveforms may take in a saved file, 27 hours at 48 kHz. The rest of `MAX_FILE` is for plugin settings and everything else.
 priv const MAX_PEAK_TEXT: u64 = 50331648
 // Each coarser level covers this many peaks of the one below.
 priv const LEVEL_STEP: u64 = 4

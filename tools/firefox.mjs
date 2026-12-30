@@ -120,6 +120,8 @@ export async function open(url) {
       /** The finished downloads, as paths from `profile`. */
       get downloads() {
         const names = readdirSync(folder)
+        // The next download can have the name of one that was moved away.
+        for (const name of known) if (!names.includes(name)) known.delete(name)
         for (const name of names) {
           // Firefox first takes the name with an empty file.
           if (known.has(name) || name.endsWith('.part') || names.includes(name + '.part') || !statSync(join(folder, name), { throwIfNoEntry: false })?.size) continue
