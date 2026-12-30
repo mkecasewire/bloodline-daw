@@ -122,10 +122,44 @@ private:
 	}
 };
 
+// ---- Live sets
+
+/** Whether pages may find and read Live sets, which is more than a page is paired for. Only the user decides, in the window. */
+class Consent {
+public:
+	enum State { UNASKED, ASKING, YES, NO };
+	void start (const std::wstring& folder) {
+		file = folder + L"\\sets.txt";
+		if (FILE* from = _wfopen (file.c_str (), L"rb")) {
+			char word[4] {};
+			auto length = fread (word, 1, 3, from);
+			fclose (from);
+			set (std::string (word, length) == "yes" ? YES : NO);
+		}
+	}
+	State get () const { return state; }
+	/** Lets the window ask, but only the first time: a page must not be able to go on asking. */
+	void ask () { auto from = UNASKED; state.compare_exchange_strong (from, ASKING); }
+	void answer (bool yes) {
+		set (yes ? YES : NO);
+		if (FILE* to = _wfopen (file.c_str (), L"wb")) { fputs (yes ? "yes" : "no", to); fclose (to); }
+	}
+	void forget () {
+		set (UNASKED);
+		DeleteFileW (file.c_str ());
+	}
+
+private:
+	std::atomic<State> state {UNASKED};
+	std::wstring file;
+	void set (State next) { allow_sets (next == YES); state = next; }
+};
+
 // ---- One page
 
 static Scanner* scanner;
 static Pairing pairing;
+static Consent consent;
 static std::function<void ()> changed;
 static std::atomic<uint32_t> last_plugin {0};
 
@@ -326,15 +360,20 @@ void Page::look_for_sets (const std::string& re, bool stop) {
 	search = nullptr;
 	text ("{\"re\":" + re + "}");
 	if (stop) return;
+	consent.ask ();
 	auto ended = search = std::make_shared<std::atomic<bool>> (false);
 	std::thread ([weak = self (), ended, re] {
-		auto send = [&] (const std::string& files, bool done) {
+		auto send = [&] (const std::string& files, bool done, const char* more = "") {
 			auto page = weak.lock ();
-			if (page) page->text ("{\"event\":\"sets\",\"search\":" + re + ",\"files\":[" + files + "],\"done\":" + (done ? "true}" : "false}"));
+			if (page) page->text ("{\"event\":\"sets\",\"search\":" + re + ",\"files\":[" + files + "]" + more + ",\"done\":" + (done ? "true}" : "false}"));
 			return page != nullptr;
 		};
-		find_sets ([&] (const std::string& files) { return !*ended && !weak.expired () && (files.empty () || send (files, false)); });
-		send ("", true);
+		auto wanted = [&] { return !*ended && !weak.expired (); };
+		if (consent.get () == Consent::ASKING) send ("", false, ",\"asks\":true");
+		while (consent.get () == Consent::ASKING && wanted ()) Sleep (50);
+		auto allowed = [] { return consent.get () == Consent::YES; };
+		if (allowed ()) find_sets ([&] (const std::string& files) { return wanted () && allowed () && (files.empty () || send (files, false)); });
+		send ("", true, allowed () || *ended ? "" : ",\"refused\":true");
 	}).detach ();
 }
 
@@ -448,6 +487,7 @@ bool start_server (Scanner& the_scanner, const std::wstring& folder, std::functi
 	scanner = &the_scanner;
 	changed = std::move (on_change);
 	pairing.start (folder);
+	consent.start (folder);
 	WSADATA data;
 	if (WSAStartup (MAKEWORD (2, 2), &data)) return false;
 	SOCKET door = socket (AF_INET, SOCK_STREAM, 0);
@@ -480,14 +520,17 @@ bool start_server (Scanner& the_scanner, const std::wstring& folder, std::functi
 }
 
 Status status () {
-	Status now {0, 0, scanner->busy (), pairing.shown ()};
+	Status now {0, 0, scanner->busy (), pairing.shown (), consent.get () == Consent::YES, consent.get () == Consent::ASKING};
 	std::lock_guard<std::mutex> guard (pages_lock);
 	for (auto& p : pages) if (p->paired) { now.pages++; now.plugins += p->plugins (); }
 	return now;
 }
 
+void answer_sets (bool yes) { consent.answer (yes); }
+
 void forget_pages () {
 	pairing.forget ();
+	consent.forget ();
 	std::lock_guard<std::mutex> guard (pages_lock);
 	for (auto& p : pages) p->end ();
 }

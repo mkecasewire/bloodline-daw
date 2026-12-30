@@ -1785,6 +1785,7 @@ let audioFolders = []
 // The list of all sets in a folder or on the computer. Its folders are searched for recordings as well.
 let pluginNames = new Uint8Array(0)
 const liveSets = createLiveSets({
+  onAsk: () => inform('The Bloodline Companion asks in its own window whether it may look for Ableton Live sets.'),
   companion: () => liveCompanion,
   plugins: () => pluginNames,
   send(news) {

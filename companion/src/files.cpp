@@ -1,7 +1,11 @@
 // Hands a page the audio files that a song names, and the Live sets that it finds. It lists nothing else and never writes.
 #include "files.h"
 #include <algorithm>
+#include <atomic>
 #include <iterator>
+
+static std::atomic<bool> sets_allowed {false};
+void allow_sets (bool on) { sets_allowed = on; }
 
 /** The kind of audio in the first twelve bytes, by the endings such files have; empty for anything else. */
 static std::string endings (const unsigned char* b) {
@@ -10,7 +14,7 @@ static std::string endings (const unsigned char* b) {
 	if (is (0, "FORM") && (is (8, "AIFF") || is (8, "AIFC"))) return ".aif.aiff.aifc.";
 	if (is (0, "fLaC")) return ".flac.";
 	if (is (0, "OggS")) return ".ogg.oga.opus.";
-	if (b[0] == 0x1F && b[1] == 0x8B) return ".als.";
+	if (b[0] == 0x1F && b[1] == 0x8B && sets_allowed) return ".als.";
 	if (is (4, "ftyp")) return ".m4a.m4b.mp4.";
 	if (!memcmp (b, "ID3", 3) || (b[0] == 0xFF && (b[1] & 0xE6) == 0xE2)) return ".mp3.";
 	return "";

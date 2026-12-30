@@ -46,8 +46,12 @@ companion's own scan, never by a file.
 A paired page can also read **audio files** whose whole path it knows, so that an imported song finds its recordings. That
 is more than plugins need, so it is kept narrow:
 
-- Nothing is written. Only the names of Ableton Live sets are listed, when the user presses **Look on this computer**. Every
-  refusal has the same words, so a page cannot learn which other files exist.
+- Nothing is written, and only Ableton Live sets are ever listed. Every refusal of a path has the same words, so a page cannot
+  learn which other files exist.
+- **Pairing does not give access to Live sets.** The first time a paired page asks for them, the companion asks the user in its
+  own window, with No as the default. After that a page is refused without a question, so it cannot go on asking. A box in the
+  window shows the answer and changes it. While it is off, sets are neither listed nor read, and switching it off ends a search
+  that runs. The answer is in `sets.txt`, and **Disconnect all pages** takes it back.
 - The search for sets covers the fixed and removable drives. It leaves out the folders of Windows and of programs, `AppData`,
   and links. A set is read like an audio file: its name ends in `.als`, and it must begin like one.
 - The name must have the ending of an audio format, and the file must begin like that format.
@@ -81,7 +85,8 @@ answer is JSON with the same number as `re`, and `error` in words if it failed. 
 {"event":"changed","plugin":1,"latency":128}                 the plugin's delay changed
 {"event":"hidden","plugin":1}                                the user closed its window
 {"event":"gone","plugin":1}                                  its process ended without being asked to
-{"event":"sets","search":15,"files":[{"path","size","time"}],"done":false}    sets that were found, with the time of the last change in ms
+{"event":"sets","search":15,"files":[{"path","size","time"}],"done":false}    sets that were found, with the time of the last change in ms;
+                                                        also "asks":true while the user is asked, and "refused":true with "done"
 {"event":"scanned"}                                          ask for the list again
 ```
 

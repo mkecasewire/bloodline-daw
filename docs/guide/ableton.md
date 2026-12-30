@@ -61,8 +61,9 @@ recordings are missing, and which plugins you do not have. Below that stands wha
   the folder with your samples too.
 - Copies that Live saved in a **Backup** folder are only counted beside their set. **Backups** lists them. If only copies are
   left of a set, the newest stands in the list.
-- With the Bloodline Companion, **Look on this computer** finds the sets on all drives without choosing a folder. It leaves
-  out the folders of Windows and of programs.
+- With the Bloodline Companion, **Look on this computer** finds the sets on all drives without choosing a folder. The
+  companion first asks you in its own window, because Bloodline can then see and read every set on your computer. You can
+  change your answer there at any time. The folders of Windows and of programs are left out.
 - Plugins are checked if the companion is connected. Otherwise the list says how many were not checked.
 
 The list stays until you close or reload the page.
