@@ -291,6 +291,7 @@ priv fn odds_of(p: Project, id: u32, xs: [notes.Note]) -> Vec<f64> {
 // being recorded. After the four numbers of the plan come the number of the note's curves, or 0, and the beat it starts on.
 priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> Vec<Vec<[f64; 6]>> {
     let rows: Vec<Vec<[f64; 6]>> = [[] for _ in p.tracks]
+    if lists.is_empty() { return rows }
     let bpm = p.bpm.clone()
     let clips = [i for i in 0..p.clips.len() if !take.covers(p.clips[i].track) && list_index(lists, p.clips[i].sample).is_some()]
     clips.sort_by { a, b => p.clips[a].start.cmp(p.clips[b].start) }

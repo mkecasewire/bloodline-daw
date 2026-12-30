@@ -414,8 +414,13 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
     let strips: Vec<Strip> = Vec.with_capacity(plan.tracks.len())
     let changed = previous.len() != plan.tracks.len()
     for t in plan.tracks {
-        let index = previous.find_index({ s => s.id == t.id })
-        if index != .Some(strips.len()) { changed = true }
+        let pos = strips.len()
+        let index: Option<u64> = if pos < previous.len() && previous[pos].id == t.id {
+            .Some(pos)
+        } else {
+            previous.find_index({ s => s.id == t.id })
+        }
+        if index != .Some(pos) { changed = true }
         strips.push(Strip { id: t.id, left: ramp_at(t.left), right: ramp_at(t.right), open: ramp_at(opening(t)), previous: index })
     }
     e.crossfade = replace || changed || plan.clips != e.current.plan.clips

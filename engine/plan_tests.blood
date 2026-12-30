@@ -69,3 +69,134 @@ test "a short plan can change gains but cannot reassign tracks or sends under th
     assert e.set_plan(reordered) == PLAN_MATERIAL
     assert e.set_plan(small) == PLAN_OK
 }
+
+test "sorted and unsorted clips both sort and join identically" {
+    let rate = 48_000.0
+    // Two adjacent half-second clips of sample 1 on track 0 that continue one another.
+    let sorted = plan([1.0], [])
+    sorted[15] = 2.0
+    let body = sorted.slice(0, 26)
+    body.append_copy([0.0, 1.0, 0.0, 0.0, 0.5, 1.0, 0.0, 0.0, 1.0])
+    body.append_copy([0.0, 1.0, 0.5, 0.5, 0.5, 1.0, 0.0, 0.0, 1.0])
+    body.push(0.0) // note count for track 0
+    let .Ok(p_sorted) = read_plan(body, rate) else { assert false; return }
+    assert p_sorted.clips.len() == 2
+    assert p_sorted.clips[0].joined_out
+    assert p_sorted.clips[1].joined_in
+
+    let unsorted = sorted.slice(0, 26)
+    unsorted.append_copy([0.0, 1.0, 0.5, 0.5, 0.5, 1.0, 0.0, 0.0, 1.0])
+    unsorted.append_copy([0.0, 1.0, 0.0, 0.0, 0.5, 1.0, 0.0, 0.0, 1.0])
+    unsorted.push(0.0)
+    let .Ok(p_unsorted) = read_plan(unsorted, rate) else { assert false; return }
+    assert p_unsorted.clips.len() == 2
+    assert p_unsorted.clips[0].start == p_sorted.clips[0].start
+    assert p_unsorted.clips[1].start == p_sorted.clips[1].start
+    assert p_unsorted.clips[0].joined_out
+    assert p_unsorted.clips[1].joined_in
+
+    // A clip with a fade_out does not join.
+    let faded = sorted.slice(0, 26)
+    faded.append_copy([0.0, 1.0, 0.0, 0.0, 0.5, 1.0, 0.0, 0.05, 1.0])
+    faded.append_copy([0.0, 1.0, 0.5, 0.5, 0.5, 1.0, 0.0, 0.0, 1.0])
+    faded.push(0.0)
+    let .Ok(p_faded) = read_plan(faded, rate) else { assert false; return }
+    assert !p_faded.clips[0].joined_out
+    assert !p_faded.clips[1].joined_in
+}
+
+test "read_plan refuses duplicate ids and bad clip ranges" {
+    let rate = 48_000.0
+    // Duplicate track id
+    let dup = plan([1.0, 1.0], [])
+    assert read_plan(dup, rate) is .Err(PLAN_TRACK)
+
+    // Out-of-range clip start, duration, offset, fade_in, fade_out
+    let base = plan([1.0], [])
+    base[15] = 1.0
+    let body = base.slice(0, 26)
+    body.append_copy([0.0, 1.0, 0.0, 0.0, 0.5, 1.0, 0.0, 0.0, 1.0])
+    body.push(0.0)
+    assert read_plan(body, rate) is .Ok(_)
+    for (offset, bad_val) in [
+        (2u64, -1.0f64), (3, -0.1), (4, 1_000_001.0),
+        (6, 1_000_001.0), (7, -1_000_001.0), (8, 0.0),
+    ] {
+        let bad = body.clone()
+        bad[26 + offset] = bad_val
+        assert read_plan(bad, rate) is .Err(PLAN_CLIP)
+    }
+}
+
+test "new_grid deduplicates rows across many cells" {
+    let rate = 48_000.0
+    let p_words = plan([1.0, 2.0], [])
+    let .Ok(p) = read_plan(p_words, rate) else { assert false; return }
+    let cells: Vec<f64> = []
+    // 40 cells across 2 tracks referencing 20 distinct rows (each row repeated twice).
+    for i in 0..40u64 {
+        let track = (i / 20).to_f64()
+        let row = (100 + i % 20).to_f64()
+        let id = (200 + i).to_f64()
+        // track, row, id, sample, offset, dur, gain, fade_in, fade_out, turns, speed, in_beats, from
+        cells.append_copy([track, row, id, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0])
+    }
+    let .Some(grid) = new_grid(p, [], cells, [], rate) else { assert false; return }
+    assert grid.ids.len() == 40
+    assert grid.clips.len() == 40
+    assert grid.launcher.cell_index(200) == .Some(0)
+    assert grid.launcher.cell_index(239) == .Some(39)
+}
+
+test "short plan only ramps changed strips" {
+    let e = open()
+    let full = routed_plan()
+    assert e.set_plan(full) == PLAN_OK
+    let out_l = Vec.filled(128, 0.0f32)
+    let out_r = Vec.filled(128, 0.0f32)
+    assert e.play(0.0)
+    assert e.render(mut out_l, mut out_r) == 128
+    let small = full.slice(0, 76)
+    small[14] = 0.0
+    small[15] = 0.0
+    // Change gain on track 0 only (words[20 + 1], was 0.5).
+    small[21] = 0.25
+    assert e.set_plan(small) == PLAN_OK
+    assert e.current.strips[0].left.left > 0
+    assert e.current.strips[1].left.left == 0
+    assert e.current.strips[2].left.left == 0
+}
+
+test "prepare_chains reuses >8 units by id and kind" {
+    let e = open()
+    let n_tracks = 10u64
+    let ids = Vec.from_fn(n_tracks) { i => (i + 1).to_f64() }
+    let base = plan(ids, [])
+    let words = base.slice(0, 20 + 6 * n_tracks)
+    let param_count = catalog.param_count(catalog.DELAY).to_u64()
+    words[9] = n_tracks.to_f64()
+    words[10] = (n_tracks * param_count).to_f64()
+    words[11] = 0.0
+    for i in 0..n_tracks {
+        words.append_copy([(100 + i).to_f64(), i.to_f64(), 0.0, catalog.DELAY.to_f64(), param_count.to_f64(), 0.0])
+    }
+    for _ in 0..n_tracks {
+        for k in 0..param_count {
+            let .Some(p) = catalog.param(catalog.DELAY, k.to_u32()) else { assert false; return }
+            words.push(p.default)
+        }
+    }
+    for _ in 0..n_tracks { words.push(0.0) } // note counts
+    assert e.set_plan(words) == PLAN_OK
+    assert e.units.len() == n_tracks
+    let first_slots = e.current.slots.clone()
+    // Re-applying the same plan reuses every unit slot.
+    assert e.set_plan(words) == PLAN_OK
+    let out_l = Vec.filled(128, 0.0f32)
+    let out_r = Vec.filled(128, 0.0f32)
+    assert e.render(mut out_l, mut out_r) == 128
+    assert e.units.len() == n_tracks
+    assert e.current.slots == first_slots
+}
+
+
