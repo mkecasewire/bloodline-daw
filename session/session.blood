@@ -688,8 +688,8 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
         params += sent_params(d, whole)
         slots += d.samples.len()
     }
-    // Copied only if there are macros.
-    let led = whole && has_macros(p)
+    // Copied only if there are macros or bends.
+    let led = whole && needs_heard_lanes(p)
     let copy = if led { without_macros(p) } else { empty_project() }
     let plain: view Project = if led { copy } else { p }
     let lanes = if whole { lane_rows(plain, [(d.id, d.kind) for d in devices]) } else { [] }
