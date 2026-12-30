@@ -162,7 +162,7 @@ For one audio clip, the menu has more:
 
 | Menu | What it offers |
 | --- | --- |
-| **Sound** | **Effect…** on just this clip, **Clean up…** for noise, hum, clicks and pauses, **Correct pitch…** for a voice, **Cut at hits…**, **New beat from this loop…**, **Play as instrument**, **Find key and chords** and **Split into parts…** |
+| **Sound** | **Effect…** on just this clip, **Clean up…** for noise, hum, clicks and pauses, **Correct pitch…** for a voice, **Add backing voices…**, **Cut at hits…**, **New beat from this loop…**, **Play as instrument**, **Find key and chords** and **Split into parts…** |
 | **Edit audio** | Reverse, normalise, remove silence at the ends, make mono, swap left and right |
 | **Time** | **Tempo and pitch…**, **Fit to the song**, and **Beats…** to make a live recording keep time |
 | **Notes** | **Turn into notes…** writes notes from a melody or a beat |
@@ -479,9 +479,8 @@ These pages are also in the app under **Guide**.
 
 The audio engine, the project model and the interface are all Blood, compiled to WebAssembly. JavaScript connects
 them to browser features such as audio, MIDI, files and storage. [docs/architecture.md](docs/architecture.md) explains how it fits together, and
-[AGENTS.md](AGENTS.md) has the setup, checks and rules.
-
-Run `blood test engine/ session/` and, after building, `node --test`.
+[AGENTS.md](AGENTS.md) has the setup, the rules and which
+checks to run for a change.
 
 ## License
 

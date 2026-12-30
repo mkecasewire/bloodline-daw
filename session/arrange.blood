@@ -282,7 +282,7 @@ priv fn place_clip(p: Project, old: [u32], c: Clip, sample: u32, length: f64, mu
     let dur = std.f64.min(c.dur, length - c.offset)
     if !(c.dur >= MIN_CLIP_S && dur >= MIN_CLIP_S) { return }
     let made = Clip {
-        id: 0, track: p.tracks[row].id, sample, name: clean_name(c.name) ?? if length == MAX_BEATS { "Notes" } else { "Audio" }
+        id: 0, track: p.tracks[row].id, link: .None, sample, name: clean_name(c.name) ?? if length == MAX_BEATS { "Notes" } else { "Audio" }
         dur, gain: finite(c.gain, 0.0, MAX_GAIN), fade_in: finite(c.fade_in, 0.0, dur), fade_out: finite(c.fade_out, 0.0, dur), ..c.clone()
     }
     if !valid_line(made.line, length) || length == MAX_BEATS { made.line = [] }
