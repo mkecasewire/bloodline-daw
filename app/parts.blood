@@ -194,7 +194,7 @@ pub fn ruler_menu(mut v: ui.View<Msg>, m: Model, x: f64) {
     let w = 200.0
     let part = part_around(m, m.marker)
     panel(mut v, m, x, LANES_Y, w, (if part.is_some() { 3.0 } else { 2.0 }) * ITEM_H) { mut v =>
-        shortcut_item(mut v, "Name this part", "Shift+M", w, Msg.Part { msg: .Add })
+        shortcut_item(mut v, "Name this part", m.key_or("Shift+M", ""), w, Msg.Part { msg: .Add })
         if part.is_some() { item(mut v, "loop", "Loop this part", w, false, Msg.Part { msg: .Loop { beat: .None } }) }
         item(mut v, "time", "Tempo and time signature…", w, false, Msg.Time { msg: .Open })
     }

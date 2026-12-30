@@ -34,6 +34,7 @@ priv const CANCEL_EXPORT: u32 = 16
 
 /// Handles one message.
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .Shortcut { at } { return if m.shortcut(at) is .Some(found) { on(mut m, move found, move cmds) } else { cmds } }
     if m.menu is .Versions && m.versions.busy { return cmds }
     if m.end_trial(msg) { return cmds }
     let detail = m.detail_h()
@@ -129,6 +130,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Roll { msg: asked } => cmds = m.on_notes(asked, move cmds)
         .Parts { msg: asked } => cmds = m.on_parts(asked, move cmds)
         .Find { msg: asked } => if m.drag.is_none() { cmds = on_find(mut m, move asked, move cmds) }
+        .Shortcuts { msg: asked } => if m.drag.is_none() { m.on_shortcuts(asked) }
         .Notepad { msg: asked } => cmds = on_notepad(mut m, move asked, move cmds)
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
         .Launcher { act: .Toggle } if m.carries() => m.carry_over()
