@@ -19,8 +19,6 @@ pub const LAUNCH_GONE: u32 = 6
 /// Only a cell or a row can start a song that is stopped.
 pub const LAUNCH_AT_REST: u32 = 7
 
-/// Samples from here on are made by the host from plugins; `session.FIRST_RENDER`.
-priv const FIRST_RENDER: u32 = 1073741824
 /// Values per track in `Engine.read_launches`.
 priv const LAUNCH_VALUES: u64 = 6
 
@@ -53,7 +51,7 @@ priv struct Grid {
     /// The clip of each cell, from frame 0, in the order of the plan.
     clips: Vec<Clip>
     ids: Vec<u32>
-    /// The length of each cell of notes in beats, 0 for the others.
+    /// The length of each cell that lasts beats, notes or not, and 0 for those that last seconds.
     beats: Vec<f64>
     /// The notes of cell `i` are `note_rows[i]..note_rows[i + 1]`, in frames from its beginning at tempo `bpm`.
     notes: Vec<Note>
@@ -111,20 +109,26 @@ priv fn new_grid(plan: Plan, notes: [f64], words: [f64], rate: f64) -> Option<Gr
         let .Some(row) = whole(c[1], max) else { return .None }
         let .Some(id) = whole(c[2], max) else { return .None }
         let .Some(sample) = whole(c[3], max) else { return .None }
-        let .Some(once) = flag(c[9]) else { return .None }
+        // 2 repeats too, and its sound was made to go on from its end to its beginning.
+        let .Some(turns) = whole(c[9], 2) else { return .None }
+        let once = turns == 1
+        let .Some(in_beats) = flag(c[11]) else { return .None }
+        if !in_range(c[10], 1.0 / MAX_SPEED, MAX_SPEED) { return .None }
         for k in [4u64, 5, 7, 8] { if !in_range(c[k], 0.0, MAX_SECONDS) { return .None } }
         if !in_range(c[6], 0.0, MAX_GAIN) { return .None }
         if !rows.contains(row.to_u32()) { rows.push(row.to_u32()) }
         let noted = holds_notes(c)
-        let duration: launch.Duration = if id == 0 { .Stop } else if noted { .Beats(c[5]) } else { .Seconds(c[5]) }
-        beats.push(if noted { c[5] } else { 0.0 })
+        if noted && !in_beats { return .None }
+        let duration: launch.Duration = if id == 0 { .Stop } else if in_beats { .Beats(c[5]) } else { .Seconds(c[5]) }
+        beats.push(if in_beats { c[5] } else { 0.0 })
         counts.push(if noted { c[4] } else { 0.0 })
         owners.push(plan.tracks[at])
         cells.push(launch.Cell { track, row: row.to_u32(), id: id.to_u32(), duration, once, ready: false })
-        let end = to_frame(c[5], if noted { beat } else { rate })
+        let end = to_frame(c[5], if in_beats { beat } else { rate })
         clips.push(Clip {
             track: 0, sample: sample.to_u32(), start: 0, end, offset: to_frame(c[4], rate), gain: c[6].to_f32()
             fade_in: std.num.min(to_frame(c[7], rate), end), fade_out: std.num.min(to_frame(c[8], rate), end)
+            speed: c[10].to_f32(), joined_in: turns == 2, joined_out: turns == 2
         })
     }
     let .Some((written, note_rows)) = read_notes(counts, notes, owners, beat) else { return .None }
@@ -148,8 +152,8 @@ fn Engine.prepare_grid(mut e: Engine, move grid: Grid) {
             let b = grid.clips[i]
             // An edit of its notes leaves a cell running, and so does another tempo.
             if e.grid.beats[j] > 0.0 || grid.beats[i] > 0.0 { e.grid.beats[j] == grid.beats[i] }
-            // Sound that has gone through plugins stands in for its recording at the same place.
-            else { a.end == b.end && ((a.sample == b.sample && a.offset == b.offset) || std.num.max(a.sample, b.sample) >= FIRST_RENDER) }
+            // Another sample under the same id is the same sound, stretched or gone through plugins.
+            else { a.end == b.end && (a.sample != b.sample || a.offset == b.offset) }
         } else { false })
     }
     // The mix that plays can be an older one again, if a newer was replaced before it was heard.
@@ -178,10 +182,10 @@ fn Engine.mark_ready(mut e: Engine) {
     if e.grid.ids.is_empty() && e.next.grid.is_empty() { return }
     let done = Set.new<u32>()
     for s in e.samples { if s.channels[..].all({ c => c.len() > s.frames }) { done.insert(s.id) } }
-    let ready = [e.grid.beats[i] > 0.0 || done.contains(e.grid.clips[i].sample) for i in 0..e.grid.clips.len()]
+    let ready = [e.grid.clips[i].sample == 0 || done.contains(e.grid.clips[i].sample) for i in 0..e.grid.clips.len()]
     e.grid.launcher.set_ready(ready)
     for g in mut e.next.grid {
-        let waiting = [g.beats[i] > 0.0 || done.contains(g.clips[i].sample) for i in 0..g.clips.len()]
+        let waiting = [g.clips[i].sample == 0 || done.contains(g.clips[i].sample) for i in 0..g.clips.len()]
         g.launcher.set_ready(waiting)
     }
 }
@@ -218,8 +222,8 @@ fn Engine.install_grid(mut e: Engine) {
         let source = e.grid.launcher.source(id) ?? launch.Source.Song
         if source is .Cell(cell) {
             let place = e.grid.launcher.cell_index(cell) ?? NO_UNIT
-            let start = e.grid.launcher.frame()
-            if old.launcher.source(id) == .Some(source) && e.grid.same[place] && d.now is .Notes(_) {
+            let begin = e.grid.launcher.frame().to_f64()
+            if old.launcher.source(id) == .Some(source) && e.grid.same[place] && d.now is .Notes(_) && e.grid.clips[place].sample == 0 {
                 d.now = .Notes(place)
                 if e.grid.bpm != old.bpm { d.at = (d.at.to_f64() * old.bpm / e.grid.bpm + 0.5).to_u64() }
                 e.grid.decks[k] = move d
@@ -227,13 +231,14 @@ fn Engine.install_grid(mut e: Engine) {
             }
             let goes_on = false
             let changed = true
-            if old.launcher.source(id) == .Some(source) && e.grid.same[place] && d.now is .Cell(c, _) {
-                let new = e.grid.clips[place]
+            if old.launcher.source(id) == .Some(source) && e.grid.same[place] {
                 goes_on = true
-                start = c.start
-                changed = c.sample != new.sample || c.offset != new.offset || c.gain != new.gain || c.fade_in != new.fade_in || c.fade_out != new.fade_out
+                begin = e.grid.launcher.began(id) ?? begin
             }
-            if changed { turn(mut d, e.grid.cell_turn(id, cell, start, e.samples, declick), swap, goes_on) }
+            let next = e.grid.cell_turn(id, cell, begin, e.samples, declick)
+            if goes_on && d.now is .Cell(c, _) && next is .Cell(new, _) { changed = c != new }
+            if changed { turn(mut d, move next, swap, goes_on) }
+            if goes_on && d.now is .Notes(_) { d.at = (std.f64.max(0.0, e.grid.launcher.frame().to_f64() - begin) + 0.5).to_u64() }
         } else if old.launcher.source(id) != .Some(source) {
             turn(mut d, .Song, swap, true)
         }
@@ -258,11 +263,15 @@ priv fn turn(mut d: Deck, move next: Turn, frames: u64, rise: bool) {
     d.at = 0
 }
 
-/// The cycle of a cell that began at `start` on the launcher's clock.
-priv fn Grid.cell_turn(g: Grid, track: u32, cell: u32, start: u64, samples: [Sample], declick: u64) -> Turn {
+/// The cycle of a cell that began at `begin` on the launcher's clock, which can be before its frame 0.
+priv fn Grid.cell_turn(g: Grid, track: u32, cell: u32, begin: f64, samples: [Sample], declick: u64) -> Turn {
     let .Some(k) = g.launcher.cell_index(cell) else { return .Nothing }
-    if g.beats[k] > 0.0 { return .Notes(k) }
-    let c = Clip { start, end: g.launcher.end(track) ?? start, ..g.clips[k] }
+    let c = g.clips[k]
+    if c.sample == 0 { return .Notes(k) }
+    // Rounded like the ends of cycles in `launch`.
+    c.start = (std.f64.max(0.0, begin) + 0.5001).to_u64()
+    c.end = g.launcher.end(track) ?? c.start
+    if begin < 0.0 { c.offset += (-begin * c.speed.to_f64()).to_u64() }
     .Cell(c, voice_of(c, samples, declick))
 }
 
@@ -274,7 +283,7 @@ fn Engine.switch_decks(mut e: Engine) -> u64 {
         let next: Turn = match event.after {
             .Song => .Song
             .Stopped => .Nothing
-            .Cell(id) => e.grid.cell_turn(event.track, id, event.frame, e.samples, declick)
+            .Cell(id) => e.grid.cell_turn(event.track, id, event.frame.to_f64(), e.samples, declick)
         }
         if event.seq == 0 {
             // The end of a cycle has its own fades. Notes that still sound there are let go.

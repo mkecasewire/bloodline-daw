@@ -385,6 +385,7 @@ const steps = createSteps({ audio, readPlan, add: addSteps })
 registerEdits(clipJobs)
 clipJobs.register('effect', new URL('./process-worker.js', import.meta.url))
 const findBeats = connectBeats({ ui: () => ui, store, jobs: clipJobs, report: show })
+clipJobs.register('cleanup', new URL('./repair-worker.js', import.meta.url))
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
 clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url))
 let songPosition = 0
@@ -888,8 +889,8 @@ function stretchCalls() {
   return {
     ready: () => read('app_stretches', Uint32Array),
     next() {
-      const [id, sample, speed, semitones] = read('app_stretch_next', Float64Array)
-      return id && { id, sample, speed, semitones }
+      const [id, sample, speed, semitones, from, dur] = read('app_stretch_next', Float64Array)
+      return id && { id, sample, speed, semitones, from, dur }
     },
     done: (id, frames) => woken(ui.exports.app_stretch_done(ui.handle, id, frames)),
     drop: (id) => woken(ui.exports.app_stretch_drop(ui.handle, id)),

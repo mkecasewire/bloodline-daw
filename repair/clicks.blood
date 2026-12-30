@@ -136,30 +136,27 @@ priv fn bridge(mut out: [f32], start: u64, end: u64, mix: f32) {
     }
 }
 
-/// Rebuilds short clicks in both channels with up to half a millisecond of lookahead plus 1 ms of context.
-pub fn Sample.declick(s: Sample, edit: Edit) -> Sample {
-    if bypass(s, edit) { return s.clone() }
-    let out = copy_audio(s)
-    let width = s.rate / 2000
-    let mix = std.f32.min(edit.amount, 1.0)
-    let i: u64 = 2
-    while i < s.left.len() {
-        let stop = block_end(i, edit.chunk, s.left.len())
-        while i < stop {
-            // Read the repaired audio, so that one click does not hide the next.
-            let l = find_click(out.left, i, width)
-            let r = find_click(out.right, i, width)
-            let found = if l is .None { r } else { l }
-            if found is .Some(first) {
-                let second = r ?? first
-                let start = std.num.min(first.start, second.start)
-                let end = std.num.max(first.end, second.end)
-                bridge(mut out.left, start, end, mix)
-                bridge(mut out.right, start, end, mix)
-                i = end
-            }
-            i += 1
+// Looks for clicks from frame `i` up to `stop` and returns where to go on.
+priv fn run_clicks(mut out: Sample, from: u64, stop: u64, mix: f32) -> u64 {
+    let width = out.rate / 2000
+    let i = from
+    while i < stop {
+        // Read the repaired audio, so that one click does not hide the next.
+        let l = find_click(out.left, i, width)
+        let r = find_click(out.right, i, width)
+        let found = if l is .None { r } else { l }
+        if found is .Some(first) {
+            let second = r ?? first
+            let start = std.num.min(first.start, second.start)
+            let end = std.num.max(first.end, second.end)
+            bridge(mut out.left, start, end, mix)
+            bridge(mut out.right, start, end, mix)
+            i = end
         }
+        i += 1
     }
-    out
+    i
 }
+
+/// Rebuilds short clicks in both channels with up to half a millisecond of lookahead plus 1 ms of context.
+pub fn Sample.declick(s: Sample, edit: Edit) -> Sample { repaired(s, .Clicks, edit) }

@@ -45,8 +45,8 @@ function song(bpm) {
   const app = {
     ready: () => read('app_stretches', Uint32Array),
     next() {
-      const [id, sample, speed, semitones] = read('app_stretch_next', Float64Array)
-      return id && { id, sample, speed, semitones }
+      const [id, sample, speed, semitones, from, dur] = read('app_stretch_next', Float64Array)
+      return id && { id, sample, speed, semitones, from, dur }
     },
     done: (id, frames) => !!x.app_stretch_done(h, id, frames),
     drop: (id) => !!x.app_stretch_drop(h, id),
@@ -152,7 +152,7 @@ test('after a reload only what is missing from storage is made again', async () 
   parts.load(saved)
   const { stretches, log } = rig(parts)
   await stretches.settled()
-  assert.deepEqual(log.asked, [{ speed: lost.speed, semitones: lost.pitch }])
+  assert.deepEqual(log.asked, [{ speed: lost.speed, semitones: lost.pitch, from: 0, dur: 0 }])
   assert.ok(planSamples(parts.plan()).every((id) => parts.samples.has(id)))
 })
 
