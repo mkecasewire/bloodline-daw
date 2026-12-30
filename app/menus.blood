@@ -8,7 +8,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
     match m.menu {
         .Follow => follow_menu(mut v, m)
         .None => ()
-        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 18.0 * ITEM_H) { mut v =>
+        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 19.0 * ITEM_H) { mut v =>
             item(mut v, "rename", "Rename", 170.0, false, Msg.Edit { what: .Name })
             item(mut v, "new", "New project", 170.0, false, Msg.NewProject)
             shortcut_item(mut v, "Open file", "Ctrl+O", 170.0, Msg.OpenFile)
@@ -24,6 +24,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             item(mut v, "send-tracks", "Send tracks…", 170.0, false, Msg.Tracks { msg: .Send })
             item(mut v, "tuner", "Tuner", 170.0, false, Msg.Tuner)
             item(mut v, "ideas", "Ideas", 170.0, m.ideas.open, Msg.Idea { action: .Toggle })
+            item(mut v, "play", "Play an instrument", 170.0, m.live_play.on, Msg.Live { msg: .Toggle })
             item(mut v, "mixer", "Mixer", 170.0, m.mixer, Msg.ToggleMixer)
             item(mut v, "preferences", "Preferences", 170.0, false, Msg.Preferences { page: .Audio })
             item(mut v, "guide", "Guide", 170.0, false, Msg.Guide)
@@ -179,7 +180,7 @@ priv fn ripple_time(mut m: Model, edit: session.Ripple) {
 
 priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     let selected = m.range.is_some() || !m.picked.is_empty()
-    let count: f64 = if selected { 7.0 } else { 1.0 }
+    let count: f64 = if selected { 7.0 } else { 2.0 }
     if m.picked.len() == 1 || m.picked.len() == 2 { count += 1.0 }
     if m.picked.len() == 1 { count += 1.0 }
     if !m.picked.is_empty() { count += 1.0 }
@@ -187,12 +188,11 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     if m.clipboard.is_some() { count += 1.0 }
     let noted = m.picked.view_of().any({ id => m.song.clip_notes(id).is_some() })
     if noted { count += 1.0 }
-    let single = noted && m.picked.len() == 1
-    if single || m.picked.is_empty() { count += 1.0 }
+    if noted || m.picked.is_empty() { count += 1.0 }
     if !m.song.project().clips.is_empty() { count += 1.0 }
-    let w: f64 = 180.0
+    let w: f64 = 200.0
     panel(mut v, m, x, y, w, count * ITEM_H) { mut v =>
-        if single { shortcut_item(mut v, "Edit notes", "Enter", w, Msg.EditNotes { clip: 0 }) }
+        if noted { shortcut_item(mut v, "Edit notes", "Enter", w, Msg.EditNotes { clip: 0 }) }
         if m.picked.is_empty() { item(mut v, "new-notes", "New note clip", w, false, Msg.NewNotes { track: 0 }) }
         if selected {
             shortcut_item(mut v, "Cut", "Ctrl+X", w, Msg.Copy { cut: true })
@@ -210,7 +210,10 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
             if m.picked.len() == 2 { shortcut_item(mut v, "Join", "Ctrl+J", w, Msg.Join) }
             shortcut_item(mut v, "Loop selection", "Ctrl+L", w, Msg.LoopSelection)
             if noted { item(mut v, "export-midi", "Export MIDI", w, false, Msg.ExportMidi { scope: .Clips }) }
-        } else { shortcut_item(mut v, "Add track", "Alt+T", w, Msg.AddTrack) }
+        } else {
+            shortcut_item(mut v, "Add audio track", "Alt+T", w, Msg.AddTrack)
+            shortcut_item(mut v, "Add instrument track", "Alt+Shift+T", w, Msg.AddInstrument)
+        }
         if m.range.is_some() {
             item(mut v, "insert-time", "Insert silence here", w, false, Msg.Ripple { edit: .Insert })
             item(mut v, "remove-time", "Remove this time", w, false, Msg.Ripple { edit: .Remove })
@@ -317,11 +320,11 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
         ("Shift+Space", "Continue from where playback stopped"),
         ("Home", "Move the start marker to the beginning"),
         ("Ctrl+L", "Loop the selection"),
-        ("Alt+T", "Add a track"),
+        ("Alt+T / Alt+Shift+T", "Add an audio track / an instrument track"),
         ("R", "Record or stop, while the Recording panel is open"),
         ("Ctrl+E", "Split clips at the start marker, or around selected time"),
         ("Ctrl+D", "Duplicate the selection"),
-        ("Ctrl+C / X / V", "Copy, cut or paste clips or selected time"),
+        ("Ctrl+C / X / V", "Copy, cut or paste clips, selected time or notes"),
         ("Ctrl+A", "Select all clips"),
         ("Ctrl+J", "Join two continuous pieces of a clip"),
         ("Left / Right", "Move clips one grid step (1/16 with grid off)"),

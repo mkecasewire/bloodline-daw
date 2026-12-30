@@ -7,6 +7,8 @@ import { STATUS, createPluginTracks, toBase64 } from './plugin-tracks.js'
 const RATE = 8000
 const FIRST = 2 ** 30
 const module = new WebAssembly.Module(await readFile(new URL('../dist/engine.wasm', import.meta.url)))
+// Ceiling and release.
+const LIMITER = [-0.3, 100]
 const noise = Float32Array.from({ length: RATE * 2 }, (_, i) => Math.sin(i * i) * 0.5)
 
 /** One track with one clip of a sample over `seconds`. */
@@ -58,6 +60,7 @@ function rig({ rows, kept = memory(), playhead = { position: 0, playing: false }
       const place = rows.findIndex((row) => row.device === device)
       // The main track plays what the track plays, dry until its plugins have a sound.
       if (rows[place].track === 0) return log.sounds.has(5) ? input(log.sounds.get(5)[0], 12) : input(7, 2)
+      if (rows[place].words) return rows[place].words
       const words = place ? input(FIRST, 12) : input(7, 2)
       words[21] = rows[place].gain ?? 1
       return words
@@ -96,6 +99,20 @@ test('a track is processed whole, in time despite the delay of its plugins', asy
   close(heard(6)[RATE * 2 + 100], 0)
   assert.ok(log.sounds.get(6)[1] >= 2 && log.sounds.get(6)[1] < 2.1)
   assert.deepEqual([tracks.unheard(), log.reports], [[], []])
+})
+
+test('effects that look ahead before a plugin do not make the track late', async () => {
+  const words = [...input(7, 2)]
+  // A limiter on the track, at its default settings.
+  words.splice(26, 0, 9, 0, 0, 5, LIMITER.length, 0, ...LIMITER)
+  words[9] = 1
+  words[10] = LIMITER.length
+  const { tracks, log, heard } = rig({ rows: [{ device: 5, words: Float64Array.from(words) }, { device: 6, plugin: 'B' }] })
+  tracks.use(fakeCompanion(30), list)
+  tracks.sync()
+  await tracks.settled()
+  assert.deepEqual(log.reports, [])
+  for (const i of [100, 5000, 15900]) close(heard(6)[i], noise[i])
 })
 
 test('a turned knob is heard from just after the playhead, and its settings are kept', async () => {

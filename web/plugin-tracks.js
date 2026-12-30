@@ -309,6 +309,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   function startAt(engine, seconds) {
     halt(engine)
     engine.x.bl_play(engine.handle, seconds)
+    return engine.x.bl_latency(engine.handle)
   }
 
   function halt(engine) {
@@ -321,7 +322,11 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   function play(stage, frames) {
     const { engine } = stage
     // A fader that moves while its track is processed.
-    if (stage.planned !== stage.words) plan(stage)
+    if (stage.planned !== stage.words) {
+      plan(stage)
+      // Its effects now need another length of time, so nothing after this would be in its place.
+      if (engine.x.bl_latency(engine.handle) !== stage.late) again = true
+    }
     const sides = [new Float32Array(frames), new Float32Array(frames)]
     for (let at = 0; at < frames; at += BLOCK) {
       engine.render(Math.min(BLOCK, frames - at))
@@ -397,14 +402,14 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       const { track, chain } = part
       const to = Math.min(limit, part.frames)
       Object.assign(part, { begin, fed: begin, done: begin, from, to, live, joined: !follow, wrote: false })
-      part.late = chain.reduce((sum, stage) => sum + (usable(stage) ? stage.latency : 0), 0)
       await blame(track, async () => {
         for (const [place, stage] of chain.entries()) {
           // A plugin that is drawing its knob is slow to do this. What still rings is put right at the end.
           if (usable(stage) && !follow) await companion.reset(stage.number)
-          if (!place || stage.words[9]) startAt(stage.engine, begin / rate)
+          stage.late = !place || stage.words[9] ? startAt(stage.engine, begin / rate) : 0
         }
       })
+      part.late = chain.reduce((sum, stage) => sum + stage.late + (usable(stage) ? stage.latency : 0), 0)
     }
     // A plugin that looks ahead needs what goes into it earlier.
     for (const part of [...parts].reverse()) {
@@ -449,18 +454,25 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       const step = Math.min(LAST_STEP, Math.max(LEAST_STEP, goal + part.late - part.fed))
       let sides = play(chain[0], step)
       part.fed += step
+      // Effects that look ahead answer late. What they say about the time before the start is dropped.
+      const shift = (latency) => {
+        const early = Math.min(sides[0].length, Math.max(0, part.begin - (at - latency)))
+        sides = sides.map((side) => side.subarray(early))
+        at += early - latency
+      }
+      shift(chain[0].late)
       for (const [place, stage] of chain.entries()) {
+        if (!sides[0].length) break
         if (place && stage.words[9]) {
           for (const piece of chunks(sides)) stage.engine.write(FIRST_RENDER, at + piece.at, piece.parts)
           sides = play(stage, sides[0].length)
+          shift(stage.late)
+          if (!sides[0].length) break
         }
         if (!usable(stage)) continue
         const { left, right } = await companion.process(stage.number, { left: sides[0], right: sides[1], at, bpm, beatsPerBar })
-        // A plugin that looks ahead answers late. What it says about the time before the start is dropped.
-        const early = Math.min(left.length, Math.max(0, part.begin - (at - stage.latency)))
-        sides = [left.subarray(early), right.subarray(early)]
-        at += early - stage.latency
-        if (!sides[0].length) break
+        sides = [left, right]
+        shift(stage.latency)
       }
       if (track.gone) return
       if (!sides[0].length) continue
