@@ -9,9 +9,11 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 |---|---|---|
 | `window.js` | `openWindow` also returns `exports` and `handle` | the page calls the `app_*` functions |
 | `host.js` | `start({ wasmUrl, onFrame })` returns `{ exports, handle, wake }` and does not run by itself | same |
-| `host.js` | pointer events carry Shift, Ctrl, Alt and Cmd | they change what a click or drag does |
-| `host.js` | a list of app shortcuts (`shortcutCode`) is sent to the app and kept from the browser; all other keys stay with the browser | the stock host drops keys with Ctrl or Alt, Home, Delete and the arrows |
+| `host.js` | pointer events carry Shift, Ctrl, Alt, Cmd and the right button (1 in bits 16–17). Suppress the native context menu outside text fields | let the app show its own menus |
+| `host.js` | send app shortcuts (`shortcutCode`), including clip commands, arrows, F2, Menu and Shift+F10, except in text fields | the stock host drops keys with Ctrl or Alt, Home, Delete and the arrows |
 | `host.js` | Enter in a text field reaches the app | it finishes a rename |
+| `host.js` | a pointer move waits for the next animation frame and takes the place of its step | a step draws the whole page; stock, every move draws once more |
+| `host.js` | after every step the surface gets the mouse cursor that `app_cursor` names | it tells what a drag will do |
 | `host.js` | field and focus colors, square corners | they were made for dark themes |
 | `render.js` | text sits on the baseline CSS would give it | canvas's 'middle' is 1 to 2 pixels higher in system-ui |
 | `render.js` | the tabular mono face is semibold | the position display |

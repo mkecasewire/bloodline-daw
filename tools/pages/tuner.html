@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tuner · Bloodline</title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; min-height: 100svh; display: grid; place-items: center; padding: 16px;
+    background: #d6d7d8; color: #161616; font: 16px/1.4 system-ui, sans-serif }
+  main { width: min(100%, 600px); background: #f6f7f7; border: 1px solid #929598; padding: clamp(16px, 5vw, 32px) }
+  header, .controls, #strings, .ends { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px }
+  header { align-items: center; margin-bottom: 24px }
+  h1 { margin: 0; font-size: 24px; letter-spacing: -0.03em }
+  h1 span { font-weight: 400; color: #56595c }
+  button, select, input { font: inherit; border: 1px solid #85898e; border-radius: 4px; padding: 8px; background: white }
+  :focus-visible { outline: 3px solid #2457a6; outline-offset: 3px }
+  button { border: 0; background: #2457a6; color: white; padding-inline: 16px; font-weight: 600; cursor: pointer }
+  button:disabled { opacity: 0.6 }
+  label { display: grid; gap: 4px; font-size: 14px; color: #424548 }
+  label:first-child { flex: 1 }
+  #display { background: #19262d; color: #f6f7f7; padding: 18px 24px; text-align: center; margin: 18px 0;
+    font-variant-numeric: tabular-nums; --accent: #ffbc73 }
+  #display[data-tuned] { --accent: #78e0ab }
+  #note { font-size: 64px; line-height: 1.15; font-weight: 650; letter-spacing: -0.04em }
+  #status { color: var(--accent); font-weight: 600; min-height: 1.5em }
+  #scale { height: 38px; position: relative; margin: 24px 0 4px; border-bottom: 2px solid #adbac0;
+    background: repeating-linear-gradient(to right, #adbac0 0 1px, transparent 1px 5%) bottom/100% 40% no-repeat,
+      repeating-linear-gradient(to right, #adbac0 0 1px, transparent 1px 10%) bottom/100% 70% no-repeat;
+    border-right: 1px solid #adbac0 }
+  #scale::before, #needle { position: absolute; width: 2px; background: white; left: 50%; bottom: 0; height: 100% }
+  #scale::before { content: "" }
+  #needle { transform: translateX(-50%); height: 115%; width: 4px; background: var(--accent); transition: left 50ms linear }
+  .ends, #stats { font-size: 14px; color: #c0cbd1 }
+  #stats { margin-top: 16px }
+  #strings { list-style: none; padding: 0; gap: 6px }
+  li { flex: 1; text-align: center; padding: 8px 0; border: 1px solid #a2a5a7; border-radius: 4px }
+  li[aria-current] { font-weight: bold; color: #1a4584; border-color: #2457a6; background: #dfebfc }
+  p { margin-bottom: 0; color: #424548; font-size: 14px }
+  #error { color: #8b2626 }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Bloodline <span>/ Tuner</span></h1>
+    <button id="toggle">Start microphone</button>
+  </header>
+  <div class="controls">
+    <label>Tuning <select id="tuning"><option value="">Chromatic</option></select></label>
+    <label>Reference A4 (Hz) <input id="reference" type="number" min="400" max="480" step="1" value="440" required></label>
+  </div>
+  <section id="display" aria-label="Pitch">
+    <div id="note">—</div>
+    <div id="status" role="status">Microphone off</div>
+    <div id="scale" aria-hidden="true"><div id="needle" hidden></div></div>
+    <div class="ends"><span>−50</span><span>0 cents</span><span>+50</span></div>
+    <div id="stats">No reading</div>
+  </section>
+  <ul id="strings" aria-label="Open strings"></ul>
+  <p id="error" role="alert"></p>
+  <p>Play one note and let it ring. Choose an instrument to target its nearest open string.
+    Use Tab to move between controls, arrows to change values, and Space to start or stop the microphone.</p>
+  <p>Sound stays on this device. The tuner never sends it to the speakers.</p>
+</main>
+<script type="module">
+  import { createTuner, nearestString, tunings } from '../../web/tuner.js'
+
+  const get = id => document.getElementById(id)
+  const toggle = get('toggle')
+  const tuning = get('tuning')
+  const reference = get('reference')
+  const strings = get('strings')
+  const needle = get('needle')
+  const status = get('status')
+  let context, stream, tuner
+  let a4 = 440
+  let reading = null
+
+  for (const name of Object.keys(tunings)) tuning.add(new Option(name, name))
+  function show(value) {
+    reading = value
+    const target = value && nearestString(tunings[tuning.value], value.hz, a4)
+    for (const item of strings.children) {
+      if (item === strings.children[target?.index]) item.setAttribute('aria-current', 'true')
+      else item.removeAttribute('aria-current')
+    }
+    get('note').textContent = target?.note ?? '—'
+    get('display').toggleAttribute('data-tuned', !!target && Math.abs(target.cents) <= 2)
+    needle.hidden = !target
+    let message = tuner ? 'Listening · No clear note' : 'Microphone off'
+    let stats = 'No reading'
+    if (target) {
+      const { cents, note } = target
+      needle.style.left = Math.max(0, Math.min(100, 50 + cents)) + '%'
+      const direction = Math.abs(cents) <= 2 ? 'In tune' : cents < 0 ? 'Flat · Tune up' : 'Sharp · Tune down'
+      message = note + ' · ' + direction
+      stats = `${cents > 0 ? '+' : ''}${cents.toFixed(1)} cents · ${value.hz.toFixed(2)} Hz · ${value.levelDb.toFixed(0)} dB · ${Math.round(value.clarity * 100)}% clarity`
+    }
+    if (status.textContent !== message) status.textContent = message
+    get('stats').textContent = stats
+  }
+  tuning.addEventListener('change', () => {
+    strings.replaceChildren()
+    for (const key of tunings[tuning.value] ?? []) {
+      const item = document.createElement('li')
+      item.textContent = nearestString(null, 440 * 2 ** ((key - 69) / 12)).note
+      strings.append(item)
+    }
+    show(reading)
+  })
+  reference.addEventListener('change', () => {
+    if (!reference.reportValidity()) return
+    a4 = reference.valueAsNumber
+    tuner?.setReference(a4)
+    show(reading)
+  })
+
+  function stop() {
+    tuner?.close()
+    tuner = null
+    stream?.getTracks().forEach(track => track.stop())
+    stream = null
+    context?.close()
+    context = null
+    toggle.textContent = 'Start microphone'
+    show(null)
+  }
+  toggle.addEventListener('click', async () => {
+    if (tuner) return stop()
+    if (!reference.reportValidity()) return
+    get('error').textContent = ''
+    if (!navigator.mediaDevices?.getUserMedia) {
+      get('error').textContent = 'Microphone capture needs HTTPS or localhost and a browser that supports audio input.'
+      return
+    }
+    toggle.disabled = true
+    try {
+      const active = new AudioContext()
+      context = active
+      await active.resume()
+      const input = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      })
+      // A permission prompt can outlive the page.
+      if (active !== context) {
+        input.getTracks().forEach(track => track.stop())
+        return
+      }
+      stream = input
+      const source = context.createMediaStreamSource(stream)
+      tuner = createTuner({ context, source, reference: a4, onReading: show })
+      stream.getAudioTracks()[0].addEventListener('ended', stop, { once: true })
+      toggle.textContent = 'Stop microphone'
+      show(null)
+    } catch (error) {
+      stop()
+      get('error').textContent = error.name === 'NotAllowedError'
+        ? 'Microphone permission was refused. Allow access in the site settings and your system privacy settings, then try again.'
+        : 'Cannot open the microphone. Check that an input is connected and available, then try again.'
+    } finally {
+      toggle.disabled = false
+    }
+  })
+  document.addEventListener('visibilitychange', () => show(null))
+  addEventListener('pagehide', stop)
+</script>
+</body>
+</html>

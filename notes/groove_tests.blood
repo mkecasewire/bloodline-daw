@@ -1,0 +1,97 @@
+namespace notes
+
+priv fn pulse(beat: f64, strength: f64) -> Note {
+    Note { start: beat, length: 0.25, pitch: 60, velocity: strength }
+}
+
+test "notes and audio give the same mean shifts in three four including an early downbeat" {
+    let xs = [pulse(0.625, 0.5), pulse(3.75, 1.0), pulse(2.875, 0.75)]
+    let groove = groove_from_notes(xs, 3.0, 6)?
+    let hits: Vec<Hit> = [Hit { beat: n.start, strength: n.velocity } for n in xs]
+    assert groove == groove_from_hits(hits, 3.0, 6)?
+    assert groove.steps[0] == .Some(Feel { shift: -0.125, strength: 0.75 })
+    // 3.75 is exactly between two grid points and rounds to the later one.
+    assert groove.steps[2] == .Some(Feel { shift: -0.25, strength: 1.0 })
+    assert groove.steps[3].is_none()
+    let saved = std.json.encode(groove)
+    assert std.json.decode_bytes<Groove>(std.bytes.of_str(saved))? == groove
+}
+
+test "an uneven phrase is unchanged by its own groove even with chord velocities" {
+    let xs = [
+        pulse(0.625, 0.5), Note { pitch: 63, mute: true, ..pulse(0.625, 0.75) },
+        pulse(3.5, 0.25), pulse(7.125, 0.75),
+    ]
+    let g = groove_from_notes(xs, 3.0, 6)?
+    assert g.steps[1] == .Some(Feel { shift: 0.25 / 3.0, strength: 0.5 })
+    assert apply_groove(xs, g, GrooveAmount {})? == xs
+    assert apply_groove(xs, g, random: 100.0, seed: 7)? == xs
+    let other = groove_preset(1, 3.0, 6)?
+    assert apply_groove(xs, other, time: 0.0, strength: 0.0)? == xs
+    assert apply_groove(xs, groove_from_hits([], 3.0, 6)?, GrooveAmount {})? == xs
+}
+
+test "timing and dynamics can be applied separately in seven eight" {
+    let hits = [Hit { beat: 0.625, strength: 0.75 }, Hit { beat: 4.1875, strength: 0.5 }]
+    let g = groove_from_hits(hits, 3.5, 7)?
+    let xs = [pulse(4.0, 0.25), pulse(0.5, 0.25), pulse(1.0, 0.5)]
+    assert apply_groove(xs, g, strength: 0.0)? == [pulse(4.15625, 0.25), pulse(0.65625, 0.25), xs[2]]
+    assert apply_groove(xs, g, time: 0.0)? == [pulse(4.0, 0.625), pulse(0.5, 0.625), xs[2]]
+    assert apply_groove(xs, g, time: 50.0, strength: 50.0)?[1] == pulse(0.578125, 0.4375)
+}
+
+test "a shifted chord stays together and shortens a preceding note on the same key" {
+    let g = groove_from_hits([Hit { beat: 0.875, strength: 0.9 }], 4.0, 8)?
+    let xs = [
+        pulse(1.0, 0.75), Note { start: 0.0, length: 1.0, pitch: 60 },
+        Note { pitch: 62, mute: true, ..pulse(1.0, 0.5) },
+    ]
+    let changed = apply_groove(xs, g, GrooveAmount {})?
+    assert changed[0].start == 0.875 && changed[2].start == 0.875
+    assert changed[1].length == 0.875 && changed[2].mute
+    let one = apply_groove(xs, g, random: 75.0, seed: 8)?
+    assert one == apply_groove(xs, g, random: 75.0, seed: 8)?
+    assert one != apply_groove(xs, g, random: 75.0, seed: 11)?
+    assert one[0].start == one[2].start
+}
+
+test "all calculated grooves keep order, valid notes and safe limits" {
+    let xs = [pulse(0.0, 0.0), pulse(0.249, 0.7), pulse(0.251, 1.0), pulse(0.5, 0.5), pulse(LIMIT, 0.5)]
+    assert GROOVE_NAMES.len() >= 14
+    for i in 0..GROOVE_NAMES.len() {
+        let g = groove_preset(i.to_u32(), 4.0, 8)?
+        let edited = apply_groove(xs, g, GrooveAmount {})?
+        assert transpose(edited, 0)? == edited
+        for j in 1..edited.len() { assert edited[j].start > edited[j - 1].start }
+    }
+    let swing = groove_preset(1, 4.0, 8)?
+    assert apply_groove([pulse(0.5, 0.5)], swing, strength: 0.0)?[0].start == 2.0 / 3.0
+}
+
+test "invalid input and edited or corrupt groove settings fail before use" {
+    assert (try groove_from_notes([], 0.0, 0)) is .Err(.BadSetting)
+    assert (try groove_from_hits([], 4.0, std.u64.MAX)) is .Err(.BadSetting)
+    assert (try groove_from_hits([Hit { beat: std.f64.NAN, strength: 1.0 }], 4.0, 8)) is .Err(.BadNote)
+    assert (try groove_preset(14, 4.0, 8)) is .Err(.BadSetting)
+    let g = groove_preset(0, 4.0, 8)?
+    assert (try apply_groove([], g, random: -1.0)) is .Err(.BadSetting)
+    g.steps[1] = .Some(Feel { shift: 1.0, strength: 0.5 })
+    assert (try apply_groove([], g, GrooveAmount {})) is .Err(.BadSetting)
+}
+
+test "grooving an unsorted part never reorders attacks or adds same-key overlaps" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    for i in 0..GROOVE_NAMES.len() {
+        let xs: Vec<Note> = []
+        for j in 0..128u64 {
+            xs.push(pulse((127 - j).to_f64() * 0.25, rng.unit()))
+        }
+        let g = groove_preset(i.to_u32(), 5.0, 10)?
+        let changed = apply_groove(xs, g, random: 60.0, seed: seed)?
+        assert changed.len() == xs.len()
+        assert transpose(changed, 0)? == changed
+        for j in 1..changed.len() {
+            assert changed[j].start + changed[j].length <= changed[j - 1].start
+        }
+    }
+}

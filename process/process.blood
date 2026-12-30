@@ -1,0 +1,2 @@
+/// Puts effects on a whole recording, away from the page. Builds `process.wasm`.
+namespace process

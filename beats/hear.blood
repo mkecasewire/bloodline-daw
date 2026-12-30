@@ -1,0 +1,167 @@
+/// Turns audio into a few numbers for each hundredth of a second.
+namespace beats
+
+/// Frames per second.
+priv const FPS: f64 = 100.0
+priv const BANDS: u64 = 20
+/// Frames per block of pitch content.
+priv const BLOCK: u64 = 5
+priv const RING: u64 = 2048
+priv const TAPS: u64 = 23
+/// The rise is steepest this long before the hit itself, measured on made-up drums.
+priv const EARLY_S: f64 = 0.0035
+
+// Halves the sample rate behind a Blackman-windowed low-pass filter.
+priv struct Halver { taps: Vec<f32>, past: Vec<f32>, at: u64, odd: bool }
+
+priv fn Halver.new() -> Halver {
+    let taps: Vec<f32> = []
+    for i in 0..TAPS {
+        let x = i.to_f64() - 11.0
+        let sinc = if i == 11 { 0.5 } else { std.f64.sin(std.f64.HALF_PI * x) / (std.f64.PI * x) }
+        let turn = std.f64.TAU * (i + 1).to_f64() / (TAPS + 1).to_f64()
+        taps.push((sinc * (0.42 - 0.5 * std.f64.cos(turn) + 0.08 * std.f64.cos(2.0 * turn))).to_f32())
+    }
+    Halver { taps: move taps, past: Vec.filled(32, 0.0f32), at: 0, odd: false }
+}
+
+priv fn Halver.push(mut h: Halver, x: f32) -> Option<f32> {
+    h.past[h.at] = x
+    h.at = (h.at + 1) & 31
+    h.odd = !h.odd
+    if h.odd { return .None }
+    let sum = 0.0f32
+    for i in 0..TAPS { sum += h.taps[i] * h.past[(h.at + 31 - i) & 31] }
+    .Some(sum)
+}
+
+priv struct Ear {
+    rate: f64
+    heard: u64
+    halvers: Vec<Halver>
+    /// The rate after halving, and how late the filters are, in seconds.
+    low_rate: f64
+    late: f64
+    ring: Vec<f32>
+    written: u64
+    size: u64
+    window: Vec<f32>
+    /// First bin of each band, and the end of the last.
+    edges: Vec<u64>
+    /// Bands below about 130 Hz.
+    low_bands: u64
+    /// The pitch class of each bin, 12 for none.
+    pitch: Vec<u64>
+    re: Vec<f32>
+    im: Vec<f32>
+    /// Levels one and two frames ago.
+    before: Vec<f32>
+    before2: Vec<f32>
+    loudest: f64
+    /// For each frame, how much the level rises in all bands and in the low ones.
+    rise: Vec<f32>
+    low: Vec<f32>
+    /// For each block of frames, 12 pitch classes.
+    chroma: Vec<f32>
+}
+
+priv fn new_ear(rate: f64) -> Ear {
+    let halvers: Vec<Halver> = []
+    let low_rate = rate
+    let late = 0.0
+    while low_rate >= 22_050.0 {
+        late += 10.0 / low_rate
+        low_rate /= 2.0
+        halvers.push(Halver.new())
+    }
+    let size: u64 = if low_rate < 11_000.0 { 256 } else { 512 }
+    let hz = low_rate / size.to_f64()
+    let top = std.f64.min(10_000.0, low_rate * 0.47)
+    let edges: Vec<u64> = [1]
+    let low_bands: u64 = 0
+    for b in 1..BANDS + 1 {
+        let edge = 40.0 * std.f64.pow(top / 40.0, b.to_f64() / BANDS.to_f64())
+        let bin = std.num.max((edge / hz).to_u64(), edges[b - 1] + 1)
+        edges.push(bin)
+        if edges[b - 1].to_f64() * hz < 130.0 { low_bands = b }
+    }
+    let pitch: Vec<u64> = []
+    for k in 0..size / 2 {
+        let f = k.to_f64() * hz
+        pitch.push(if f < 200.0 || f > 2000.0 { 12 } else {
+            std.f64.rem_euclid(std.f64.round(12.0 * std.f64.log2(f / 440.0)), 12.0).to_u64() % 12
+        })
+    }
+    Ear {
+        rate, heard: 0, halvers: move halvers, low_rate, late
+        ring: Vec.filled(RING, 0.0f32), written: 0, size, window: audio.hann_window(size)
+        edges: move edges, low_bands, pitch: move pitch
+        re: Vec.filled(size, 0.0f32), im: Vec.filled(size, 0.0f32)
+        before: Vec.filled(BANDS, 0.0f32), before2: Vec.filled(BANDS, 0.0f32), loudest: 0.0
+        rise: [], low: [], chroma: []
+    }
+}
+
+priv fn hear(mut e: Ear, sample: f32) {
+    e.heard += 1
+    e.pass(std.f32.clamp(sample, -1e6, 1e6))
+}
+
+priv fn Ear.pass(mut e: Ear, sample: f32) {
+    let x = sample
+    for h in mut e.halvers {
+        let .Some(y) = h.push(x) else { return }
+        x = y
+    }
+    e.ring[e.written % RING] = x
+    e.written += 1
+    let centre = std.f64.round(e.rise.len().to_f64() * e.low_rate / FPS).to_u64()
+    if e.written == centre + e.size / 2 { e.frame() }
+}
+
+// Hears silence until every frame inside the recording is done, and one past its end.
+priv fn close_ear(mut e: Ear) {
+    let frames = (e.heard.to_f64() / e.rate * FPS).to_u64() + 2
+    while e.rise.len() < frames { e.pass(0.0) }
+}
+
+// The time a frame stands for.
+priv fn time_of(e: Ear, frame: f64) -> f64 { frame / FPS - e.late + EARLY_S }
+
+priv fn Ear.frame(mut e: Ear) {
+    let from = e.written + RING - e.size
+    for i in 0..e.size {
+        e.re[i] = e.ring[(from + i) % RING] * e.window[i]
+        e.im[i] = 0.0
+    }
+    audio.fft_radix2_inplace(mut e.re, mut e.im, e.size)
+    let scale = 4.0 / e.size.to_f64()
+    let level: [f64; 20] = [0.0; 20]
+    let peak = 0.0
+    if e.rise.len() % BLOCK == 0 { for _ in 0..12u64 { e.chroma.push(0.0f32) } }
+    let block = e.chroma.len() - 12
+    for b in 0..BANDS {
+        let sum = 0.0
+        for k in e.edges[b]..e.edges[b + 1] {
+            let power = e.re[k].to_f64() * e.re[k].to_f64() + e.im[k].to_f64() * e.im[k].to_f64()
+            sum += power
+            if e.pitch[k] < 12 { e.chroma[block + e.pitch[k]] += (std.f64.sqrt(power) * scale).to_f32() }
+        }
+        level[b] = std.f64.sqrt(sum) * scale
+        peak = std.f64.max(peak, level[b])
+    }
+    // Loudness is judged against the loudest band of the last ten seconds or so.
+    e.loudest = std.f64.max(std.f64.max(peak, e.loudest * 0.999), 1e-4)
+    let rise = 0.0
+    let low = 0.0
+    for b in 0..BANDS {
+        let now = std.f64.ln(1.0 + 60.0 * level[b] / e.loudest)
+        let up = std.f64.max(0.0, now - e.before2[b].to_f64())
+        rise += up
+        if b < e.low_bands { low += up }
+        e.before2[b] = e.before[b]
+        e.before[b] = now.to_f32()
+    }
+    e.rise.push((rise / BANDS.to_f64()).to_f32())
+    e.low.push((low / e.low_bands.to_f64()).to_f32())
+}
