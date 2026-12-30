@@ -111,3 +111,26 @@ test "an arpeggio stays on the beat and in its order when the tempo changes" {
     }
     assert starts == want
 }
+
+test "a held chord goes on when the song starts and jumps, and ends when it stops, also while it stands" {
+    let e = open()
+    let out = Vec.filled<f64>(HAND_WORDS, 0.0)
+    assert e.set_plan(organ([])) == PLAN_OK
+    let words: Vec<f64> = [catalog.NOTE_PASS.to_f64(), catalog.param_count(catalog.NOTE_PASS).to_f64()]
+    for p in catalog.params(catalog.NOTE_PASS) { words.push(p.default) }
+    words.push(0.0)
+    words[2 + catalog.PASS_HOLD.to_u64()] = 1.0
+    assert e.set_note_effects(words, mut out) == .Some(0)
+    assert e.give_key(60, 0.5, true) && e.give_key(60, 0.0, false) && taken(mut e) == [60.0, 0.5] && taken(mut e).is_empty()
+    e.play(0.0)
+    let _ = render(mut e, 128, 128)
+    assert taken(mut e).is_empty() && e.seek(1.0)
+    for _ in 0..20u64 { let _ = render(mut e, 128, 128); assert taken(mut e).is_empty() }
+    e.stop()
+    assert taken(mut e) == [60.0, 0.0]
+    for _ in 0..20u64 { let _ = render(mut e, 128, 128); assert taken(mut e).is_empty() }
+    // Played while the song stands: Stop is how to end it.
+    assert e.give_key(60, 0.5, true) && e.give_key(60, 0.0, false) && taken(mut e) == [60.0, 0.5]
+    e.stop()
+    assert taken(mut e) == [60.0, 0.0] && taken(mut e).is_empty()
+}

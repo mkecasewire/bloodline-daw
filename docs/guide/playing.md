@@ -71,8 +71,8 @@ The sustain pedal needs no curve: a recorded note is as long as you heard it.
 
 ## Press harder for more
 
-If your keyboard has aftertouch, press a key harder after you struck it. **Pressure** in the **Synth**, the **FM synth** and the
-**Wavetable** says what that does:
+If your keyboard has aftertouch, press a key harder after you struck it. **Pressure** in the **Synth**, the **FM synth**, the
+**Wavetable** and the **Bass line** says what that does:
 
 - **Vibrato**, half as deep as the modulation wheel goes. This is the choice until you change it.
 - **Filter** opens it by up to two octaves. In the FM synth, **Brightness** does the same.
@@ -82,6 +82,16 @@ If your keyboard has aftertouch, press a key harder after you struck it. **Press
 In **Winds and brass** it is more breath, so a held note swells. Other instruments get a little vibrato, and drums ignore it. A breath
 controller (MIDI controller 2) does the same as pressure. If your keyboard tells the pressure of each key, the hardest one
 counts for all. Pressure is recorded with the notes, like the wheels.
+
+## Bend each finger on its own (MPE)
+
+On a keyboard that tells your fingers apart, such as a Seaboard, a LinnStrument or an Osmose, each note bends, brightens and gets louder by itself in the
+Synth, FM synth, Wavetable and Sampler. Bloodline usually notices such a keyboard by itself. If not, open the
+piano panel and set **Bend each note on its own (MPE)** to **Always**. Choose **Never** to bend all notes together.
+
+Recording into the song keeps what each finger did, and the note editor shows the pitch as [a line over the note](notes.md). Other instruments
+have one pitch for all their notes. They follow what your fingers do together, and the panel says so. A recording in the launcher keeps
+the notes but not the fingers.
 
 ## Play a VST3 instrument
 
@@ -134,6 +144,7 @@ top to bottom, and always before the effects on the sound.
 - **Note length** gives every note the same length.
 - **Pitch** moves all notes and leaves out those beyond **Lowest key** and **Highest key**.
 - **Random** moves some notes by chance. **Chance** says how many.
+- **Which notes** lets only some notes through and can hold them. See [Writing notes](notes.md).
 
 ## When a device goes away
 
