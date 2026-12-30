@@ -1,0 +1,663 @@
+/// DAWproject import preview and export conversion. Archive paths are labels used only inside the selected `.dawproject`.
+namespace app;
+
+/// Host request numbers reserved for DAWproject import and export.
+pub const EFF_DAWPROJECT_OPEN: u32 = 222
+pub const EFF_DAWPROJECT_BUILD: u32 = 223
+pub const EFF_DAWPROJECT_EXPORT: u32 = 224
+
+/// A read-only preview of a `.dawproject` archive until the user chooses Import.
+pub struct DawprojectImport {
+    pub name: str
+    pub project: dawproject.Project
+    /// Unique safe archive paths requested by audio clips, in order.
+    pub files: Vec<str>
+    pub found: Vec<bool>
+    pub page: u64 = 0
+    pub importing: bool = false
+}
+
+/// Actions of the DAWproject picker and preview dialog.
+@derive(Copy, Eq)
+pub enum DawprojectMsg { Choose, Page { page: u64 }, Build }
+
+/// One audio item the host should pack when saving a `.dawproject` archive.
+@derive(std.Json)
+priv struct DawprojectExportAudio {
+    sample: u32
+    path: str
+    clip: u32
+    stretched: bool
+    start: f64
+    offset: f64
+    dur: f64
+    tempo: f64
+    pitch: f64
+}
+
+/// One frozen track or instrument track the host may render as audio when saving a `.dawproject`.
+@derive(std.Json)
+priv struct DawprojectExportRender {
+    track: u32
+    name: str
+    path: str
+    frozen: bool
+    instrument: bool
+}
+
+/// Export manifest sent to the host worker before writing the `.dawproject` archive.
+@derive(std.Json)
+priv struct DawprojectExportPlan {
+    name: str
+    duration_s: f64
+    beats: f64
+    rate: u32
+    audio: Vec<DawprojectExportAudio> = []
+    renders: Vec<DawprojectExportRender> = []
+}
+
+priv fn dawproject_command(mut m: Model, msg: DawprojectMsg) {
+    if msg is .Choose { m.ask(EFF_DAWPROJECT_OPEN, 0.0); return }
+    let .Some(x) = std.mem.replace(mut m.dawproject, .None) else { return }
+    if !x.importing {
+        match msg {
+            .Page { page } => x.page = page
+            .Build => {
+                if m.taking() { m.notice = stop_first("import a project"); m.dawproject = .Some(x); return }
+                stop(mut m, 0.0)
+                x.importing = true
+                m.ask(EFF_DAWPROJECT_BUILD, 0.0)
+            }
+            _ => {}
+        }
+    }
+    m.dawproject = .Some(x)
+    m.menu = .Dawproject
+}
+
+/// Validates and previews `project.xml` bytes without touching the open song.
+pub fn Model.open_dawproject(mut m: Model, name: str, data: [u8]) -> bool {
+    m.stale = true
+    if m.taking() { m.notice = stop_first("import a project"); return false }
+    let project = dawproject.read_project(data) catch { dawproject.Refused { reason } => {
+        m.notice = "Cannot import $name. $reason."
+        return false
+    } }
+    if !dawproject_fits(project) {
+        m.notice = "This DAWproject needs too many tracks or clips for Bloodline."
+        return false
+    }
+    m.finish_edit()
+    m.cancel_drag()
+    m.notice = ""
+    let files = collect_dawproject_files(project)
+    for warning in dawproject_limits(project) { project.left_out.push(warning.clone()) }
+    let found = [false for _ in files]
+    let display = if name.trim().is_empty() { project.title.clone() } else { name.clone() }
+    m.dawproject = .Some(DawprojectImport { name: display, project, files, found })
+    m.menu = .Dawproject
+    true
+}
+
+/// Requested unique archive audio paths as JSON, in the order used by `found` flags and `ids`.
+pub fn Model.dawproject_needs(m: Model) -> str {
+    if m.dawproject is .Some(x) { std.json.encode(x.files) } else { "" }
+}
+
+/// Updates only the open DAWproject preview. Rejected lists leave it untouched.
+pub fn Model.dawproject_found(mut m: Model, found: [u8]) -> bool {
+    if !(m.menu is .Dawproject) { return false }
+    let .Some(x) = std.mem.replace(mut m.dawproject, .None) else { return false }
+    let ok = found.len() == x.found.len()
+    if ok {
+        x.found = [f != 0 for f in found]
+        x.importing = false
+    }
+    m.dawproject = .Some(x)
+    m.stale = true
+    ok
+}
+
+/// Commits the open preview once audio files are staged. Escape cancels a pending import.
+pub fn Model.build_dawproject(mut m: Model, ids: [u32]) -> bool {
+    if !(m.menu is .Dawproject) { return false }
+    let .Some(x) = std.mem.replace(mut m.dawproject, .None) else { return false }
+    if !x.importing || !place_dawproject(mut m, x, ids) {
+        x.importing = false
+        m.dawproject = .Some(x)
+        m.stale = true
+        return false
+    }
+    m.menu = .None
+    m.stale = true
+    true
+}
+
+/// Serializes the current project to DAWproject `project.xml`.
+pub fn Model.export_dawproject_xml(m: Model) -> str {
+    dawproject.write_project(session_to_dawproject(m.song))
+}
+
+/// Returns JSON describing the audio clips and renderable tracks for saving a `.dawproject` archive.
+pub fn Model.export_dawproject_plan(m: Model) -> str {
+    let p = m.song.project()
+    let end_beat = dawproject_end_beat(p)
+    let duration_s = if end_beat > 0.0 { p.bpm.between(0.0, end_beat) } else { 0.0 }
+    let audio: Vec<DawprojectExportAudio> = []
+    let seen: Vec<u32> = []
+    let renders: Vec<DawprojectExportRender> = []
+    for c in p.clips {
+        if m.song.clip_notes(c.id).is_some() { continue }
+        let stretched = c.tempo > 0.0 || c.pitch != 0.0
+        if !stretched && seen.any({ id => id == c.sample }) { continue }
+        if !stretched { seen.push(c.sample) }
+        let path = if stretched { "audio/clip-${c.id}.wav" } else { "audio/sample-${c.sample}.wav" }
+        audio.push(DawprojectExportAudio {
+            sample: c.sample, path, clip: c.id, stretched
+            start: c.start, offset: c.offset, dur: c.dur, tempo: c.tempo, pitch: c.pitch
+        })
+    }
+    for t in p.tracks {
+        let is_frozen = t.frozen.is_some()
+        let has_inst = t.instrument.is_some() && t.kind == session.TRACK
+        if is_frozen || has_inst {
+            renders.push(DawprojectExportRender {
+                track: t.id, name: t.name.clone(), path: "audio/track-${t.id}.wav"
+                frozen: is_frozen, instrument: has_inst
+            })
+        }
+    }
+    let name = if p.name.trim().is_empty() { "Untitled" } else { p.name.clone() }
+    std.json.encode(DawprojectExportPlan {
+        name, duration_s, beats: end_beat, rate: m.export_project_rate(), audio, renders
+    })
+}
+
+priv fn draw_dawproject(mut v: ui.View<Msg>, m: Model, x: DawprojectImport) {
+    let count = x.files.len()
+    let missing = [i for i in 0..count if !x.found[i]].len()
+    let total = count + x.project.left_out.len()
+    let size = std.f64.clamp(std.f64.floor((m.h - 210.0) / 20.0), 1.0, 18.0).to_u64()
+    let pages = std.num.max(1, (total + size - 1) / size)
+    let page = std.num.min(x.page, pages - 1)
+    let start = page * size
+    let end = std.num.min(total, start + size)
+    let w = std.f64.clamp(m.w - 40.0, 510.0, 680.0)
+    let h = 172.0 + std.num.min(size, total).to_f64() * 20.0
+    let audio_clips = 0u64
+    let note_clips = 0u64
+    let max_end = 0.0
+    let tracks_n = 0u64
+    for t in x.project.tracks {
+        if t.kind != dawproject.MASTER { tracks_n += 1 }
+        audio_clips += t.audio_clips.len()
+        note_clips += t.note_clips.len()
+        for c in t.audio_clips {
+            let e = c.start + c.dur * (x.project.bpm / 60.0)
+            if e > max_end { max_end = e }
+        }
+        for c in t.note_clips {
+            let e = c.start + c.dur
+            if e > max_end { max_end = e }
+        }
+    }
+    let bars = if x.project.numerator > 0 { std.f64.ceil(max_end / x.project.numerator.to_f64()).to_u64() } else { 0u64 }
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.stack("dawproj", ui.Box { h: .Fill }) { mut v =>
+            let small = ui.Font.sized(11.0, 0)
+            write(mut v, "Import “${x.name}”", 16.0, 12.0, w - 32.0, 18.0, TEXT, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
+            write(mut v, "$tracks_n tracks, $audio_clips audio clips, $note_clips note clips, $bars bars, ${short_number(x.project.bpm, 2)} bpm, ${x.project.numerator}/${x.project.denominator}", 16.0, 33.0, w - 32.0, 16.0, DIM_TEXT, small)
+            write(mut v, "${count - missing} found, $missing missing, ${x.project.markers.len()} markers, ${x.project.left_out.len()} notes", 16.0, 54.0, w - 32.0, 16.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+            for i in start..end {
+                let y = 79.0 + (i - start).to_f64() * 20.0
+                let label = if i >= count { "Note" } else if x.found[i] { "Found" } else { "Missing" }
+                let text = if i >= count { x.project.left_out[i - count].clone() } else { x.files[i].clone() }
+                write(mut v, label, 16.0, y, 62.0, 16.0, DIM_TEXT, small)
+                write(mut v, text, 83.0, y, w - 99.0, 16.0, TEXT, small)
+            }
+            if pages > 1 { write(mut v, "Page ${page + 1} of $pages", 16.0, h - 89.0, 160.0, 16.0, DIM_TEXT, small) }
+            let warning = if x.importing { "Reading the recordings. Press Escape to cancel." }
+                else { "Import replaces the open project. Undo cannot restore it. Missing recordings are skipped." }
+            write(mut v, warning, 16.0, h - 62.0, w - 32.0, 18.0, TEXT, small)
+            if pages > 1 {
+                let pad = ui.Insets { left: 170.0, top: (h - 94.0).to_f32(), right: 0.0, bottom: 0.0 }
+                v.row("pages", ui.Box { pad, gap: 6.0 }) { mut v =>
+                    if page > 0 { button(mut v, "prev", "Previous", .Plain, 80.0, 23.0, false, Msg.Dawproject { msg: .Page { page: page - 1 } }) }
+                    if page + 1 < pages { button(mut v, "next", "Next", .Plain, 80.0, 23.0, false, Msg.Dawproject { msg: .Page { page: page + 1 } }) }
+                }
+            }
+            let pad = ui.Insets { left: 16.0, top: (h - 39.0).to_f32(), right: 16.0, bottom: 0.0 }
+            v.row("actions", ui.Box { pad, gap: 8.0, w: .Fill, h: .Fill }) { mut v =>
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                if !x.importing { button(mut v, "import", "Import", .On, 90.0, 26.0, false, Msg.Dawproject { msg: .Build }) }
+            }
+        }
+    }
+}
+
+/// Opens a DAWproject preview from UTF-8 `project.xml` bytes. Returns false on refusal without changing the song.
+@export("app_dawproject_open")
+pub fn app_dawproject_open(handle: u64, name: [u8], data: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.open_dawproject(text, data)
+}
+
+/// Writes requested archive audio paths as JSON if `out` is long enough; returns the byte length needed.
+@export("app_dawproject_needs")
+pub fn app_dawproject_needs(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.dawproject_needs()
+    let need = json.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = json.byte(i) }
+    }
+    need.to_u32()
+}
+
+/// Tells the preview which archive audio files were found: one byte per path, 0 for missing.
+@export("app_dawproject_found")
+pub fn app_dawproject_found(handle: u64, found: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.dawproject_found(found)
+}
+
+/// Replaces the open song with the previewed DAWproject. `ids` holds one sample id per path, 0 to skip.
+@export("app_dawproject_build")
+pub fn app_dawproject_build(handle: u64, ids: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.build_dawproject(ids)
+}
+
+/// Writes the open song's DAWproject `project.xml` if `out` is long enough; returns the byte length needed.
+@export("app_dawproject_export")
+pub fn app_dawproject_export(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let xml = s.model.export_dawproject_xml()
+    let need = xml.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = xml.byte(i) }
+    }
+    need.to_u32()
+}
+
+/// Writes the JSON export plan for saving a `.dawproject` archive if `out` is long enough; returns the byte length needed.
+@export("app_dawproject_export_plan")
+pub fn app_dawproject_export_plan(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.export_dawproject_plan()
+    let need = json.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = json.byte(i) }
+    }
+    need.to_u32()
+}
+
+priv fn collect_dawproject_files(p: dawproject.Project) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in p.tracks {
+        for c in t.audio_clips {
+            if !dawproject.is_safe_archive_path(c.file) { continue }
+            if !out.any({ x => x == c.file }) { out.push(c.file.clone()) }
+        }
+    }
+    out
+}
+
+priv fn find_file_index(files: [str], path: str) -> Option<u64> {
+    for i in 0..files.len() {
+        if files[i] == path { return .Some(i) }
+    }
+    .None
+}
+
+priv fn dawproject_fits(p: dawproject.Project) -> bool {
+    let rows = 0u64
+    let clips = 0u64
+    for i in 0..p.tracks.len() {
+        let t = p.tracks[i]
+        if t.parent is .Some(k) && k >= p.tracks.len() { return false }
+        if t.kind != dawproject.MASTER { rows += 1 }
+        clips += t.audio_clips.len() + t.note_clips.len()
+    }
+    rows <= session.MAX_TRACKS && clips <= session.MAX_CLIPS
+}
+
+priv fn dawproject_limits(p: dawproject.Project) -> Vec<str> {
+    let notes: Vec<str> = []
+    if p.bpm < session.MIN_BPM || p.bpm > session.MAX_BPM {
+        notes.push("Tempo is limited to 20–400 BPM.")
+    }
+    let bad_level = false
+    let bad_sig = false
+    for s in p.signatures {
+        if s.denominator != 4 || s.numerator < 1 || s.numerator > 16 { bad_sig = true }
+    }
+    for t in p.tracks {
+        if t.gain < 0.0 || t.gain > session.MAX_GAIN { bad_level = true }
+        for c in t.audio_clips {
+            if c.gain < 0.0 || c.gain > session.MAX_GAIN { bad_level = true }
+        }
+    }
+    if bad_level { notes.push("Levels outside Bloodline’s range are limited.") }
+    if bad_sig { notes.push("Time signatures with denominators other than 4 use the numerator as beats per bar.") }
+    notes
+}
+
+priv fn hex_digit(b: u8) -> i32 {
+    if b >= '0' && b <= '9' { (b - '0').to_i32() }
+    else if b >= 'a' && b <= 'f' { (b - 'a' + 10).to_i32() }
+    else if b >= 'A' && b <= 'F' { (b - 'A' + 10).to_i32() }
+    else { -1 }
+}
+
+priv fn dawproject_colour(hex: str, row: u64) -> u32 {
+    let start = if hex.len() == 7 && hex.byte(0) == '#' { 1u64 } else if hex.len() == 6 { 0u64 } else { return row.to_u32() % session.PALETTE_SIZE }
+    let r1 = hex_digit(hex.byte(start))
+    let r2 = hex_digit(hex.byte(start + 1))
+    let g1 = hex_digit(hex.byte(start + 2))
+    let g2 = hex_digit(hex.byte(start + 3))
+    let b1 = hex_digit(hex.byte(start + 4))
+    let b2 = hex_digit(hex.byte(start + 5))
+    if r1 < 0 || r2 < 0 || g1 < 0 || g2 < 0 || b1 < 0 || b2 < 0 { return row.to_u32() % session.PALETTE_SIZE }
+    let r = r1 * 16 + r2
+    let g = g1 * 16 + g2
+    let b = b1 * 16 + b2
+    let best = 0u32
+    let distance = std.i32.MAX
+    for i in 0..TRACK_COLOURS.len() {
+        let rgb = TRACK_COLOURS[i]
+        let dr = r - (rgb >> 16).to_i32()
+        let dg = g - ((rgb >> 8) & 255).to_i32()
+        let db = b - (rgb & 255).to_i32()
+        let delta = dr * dr + dg * dg + db * db
+        if delta < distance { distance = delta; best = i.to_u32() }
+    }
+    best
+}
+
+priv fn hex_byte(v: u32) -> str {
+    let digits = "0123456789abcdef"
+    let hi = ((v >> 4) & 15).to_u64()
+    let lo = (v & 15).to_u64()
+    "${digits[hi..hi + 1]}${digits[lo..lo + 1]}"
+}
+
+priv fn colour_to_hex(colour: u32) -> str {
+    let idx = (colour % session.PALETTE_SIZE).to_u64()
+    if idx >= TRACK_COLOURS.len() { return "#808080" }
+    let rgb = TRACK_COLOURS[idx]
+    "#${hex_byte(rgb >> 16)}${hex_byte(rgb >> 8)}${hex_byte(rgb)}"
+}
+
+priv fn clamp_gain(g: f64) -> f64 {
+    if !g.is_finite() { 1.0 } else { std.f64.clamp(g, 0.0, session.MAX_GAIN) }
+}
+
+priv fn clamp_pan(p: f64) -> f64 {
+    if !p.is_finite() { 0.0 } else { std.f64.clamp(p, -1.0, 1.0) }
+}
+
+priv fn clamp_bpm(bpm: f64) -> f64 {
+    if !bpm.is_finite() { 120.0 } else { std.f64.clamp(bpm, session.MIN_BPM, session.MAX_BPM) }
+}
+
+priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool {
+    if m.taking() || ids.len() != x.files.len() || !dawproject_fits(x.project) { return false }
+    for id in ids { if id != 0 && !(m.song.sample(id) is .Some(s) && s.complete()) { return false } }
+    if !m.song.reset(ids) { return false }
+    m.reset_view()
+    m.song.begin()
+
+    let p = x.project
+    let base_bpm = clamp_bpm(p.bpm)
+    let base_beats = std.num.clamp(p.numerator, 1, 16)
+    let master_gain = 1.0
+    for t in p.tracks {
+        if t.kind == dawproject.MASTER { master_gain = clamp_gain(t.gain) }
+    }
+    let arr = session.Arrangement {
+        name: x.name.clone()
+        bpm: base_bpm
+        beats_per_bar: base_beats
+        loop_on: false
+        loop_start: 0.0
+        loop_end: base_beats.to_f64() * 4.0
+        master_gain
+        tracks: []
+        clips: []
+    }
+    if !m.song.arrange(move arr) {
+        m.song.cancel()
+        return false
+    }
+
+    // Create groups, returns, and tracks in file order and remember each mapped session track id.
+    let mapped = Vec.filled(p.tracks.len(), 0u32)
+    for i in 0..p.tracks.len() {
+        let t = p.tracks[i]
+        if t.kind == dawproject.MASTER { continue }
+        let label = if t.name.trim().is_empty() {
+            if t.kind == dawproject.GROUP { "Group" } else if t.kind == dawproject.RETURN { "Return" } else { "Track" }
+        } else { t.name.clone() }
+        let created = if t.kind == dawproject.GROUP { m.song.add_group(label) }
+            else if t.kind == dawproject.RETURN { m.song.add_return(label) }
+            else { m.song.add_track(label) }
+        let .Some(id) = created else { m.song.cancel(); return false }
+        mapped[i] = id
+        m.song.set_track_colour(id, dawproject_colour(t.colour, i))
+        let g = clamp_gain(t.gain)
+        if g != 1.0 { m.song.set_track_gain(id, g) }
+        let pan = clamp_pan(t.pan)
+        if pan != 0.0 { m.song.set_track_pan(id, pan) }
+        if t.mute { m.song.set_track_mute(id, true) }
+        if t.solo && t.kind != dawproject.RETURN { m.song.set_track_solo(id, true) }
+    }
+
+    // Wire group parenting.
+    for i in 0..p.tracks.len() {
+        let t = p.tracks[i]
+        if mapped[i] == 0 || t.kind == dawproject.RETURN { continue }
+        if t.parent is .Some(pi) && pi < mapped.len() && mapped[pi] != 0 && p.tracks[pi].kind == dawproject.GROUP {
+            let _ = m.song.set_track_group(mapped[i], mapped[pi])
+        }
+    }
+
+    // Wire sends to return channels.
+    for i in 0..p.tracks.len() {
+        let t = p.tracks[i]
+        let from_id = mapped[i]
+        if from_id == 0 { continue }
+        for s in t.sends {
+            if s.to >= mapped.len() { continue }
+            let to_id = mapped[s.to]
+            if to_id == 0 || p.tracks[s.to].kind != dawproject.RETURN { continue }
+            if m.song.set_send(from_id, to_id, clamp_gain(s.gain)) && s.pre {
+                let _ = m.song.set_send_before(from_id, to_id, true)
+            }
+        }
+    }
+
+    // Apply tempo changes and time signatures.
+    let tempos: Vec<session.TempoPoint> = [session.TempoPoint { beat: 0.0, bpm: base_bpm, ramp: false }]
+    for tc in p.tempos {
+        if !tc.beat.is_finite() || tc.beat < 0.0 || tc.beat > session.MAX_BEATS { continue }
+        if tc.beat == 0.0 {
+            tempos[0] = session.TempoPoint { beat: 0.0, bpm: clamp_bpm(tc.bpm), ramp: false }
+        } else if tempos.len() < session.MAX_CHANGES {
+            tempos.push(session.TempoPoint { beat: tc.beat, bpm: clamp_bpm(tc.bpm), ramp: tc.ramp })
+        }
+    }
+    let sigs: Vec<session.Signature> = [session.Signature { bar: 0, beats: base_beats }]
+    for sc in p.signatures {
+        if !sc.beat.is_finite() || sc.beat < 0.0 || sc.beat > session.MAX_BEATS { continue }
+        let bar = std.f64.round(m.song.project().beats_per_bar.bars(sc.beat)).to_u32()
+        let beats = std.num.clamp(sc.numerator, 1, 16)
+        if bar == 0 {
+            sigs[0] = session.Signature { bar: 0, beats }
+        } else if sigs.len() < session.MAX_CHANGES && !sigs.any({ s => s.bar == bar }) {
+            sigs.push(session.Signature { bar, beats })
+        }
+    }
+    let _ = m.song.set_time(move tempos, move sigs)
+
+    // Place audio clips and note clips.
+    for i in 0..p.tracks.len() {
+        let t = p.tracks[i]
+        let tid = mapped[i]
+        if tid == 0 || t.kind != dawproject.TRACK { continue }
+        for c in t.audio_clips {
+            let .Some(fi) = find_file_index(x.files, c.file) else { continue }
+            let sample = ids[fi]
+            if sample == 0 { continue }
+            if !c.start.is_finite() || c.start < 0.0 || c.start > session.MAX_BEATS { continue }
+            let .Some(cid) = m.song.add_clip(tid, sample, c.start) else { continue }
+            let _ = m.song.rename_clip(cid, if c.name.trim().is_empty() { "Clip" } else { c.name.clone() })
+            let g = clamp_gain(c.gain)
+            if g != 1.0 { let _ = m.song.set_clip_gain(cid, g) }
+            if c.fade_in > 0.0 {
+                let _ = m.song.set_fade_in(cid, std.f64.max(0.0, c.fade_in))
+            }
+            if c.fade_out > 0.0 {
+                let _ = m.song.set_fade_out(cid, std.f64.max(0.0, c.fade_out))
+            }
+        }
+        for nc in t.note_clips {
+            if !nc.start.is_finite() || nc.start < 0.0 || nc.start > session.MAX_BEATS { continue }
+            if !nc.dur.is_finite() || nc.dur <= 0.0 { continue }
+            let xs: Vec<notes.Note> = []
+            for n in nc.notes {
+                if !n.time.is_finite() || !n.duration.is_finite() || n.time < 0.0 || n.duration <= 0.0 { continue }
+                if n.key > 127 { continue }
+                let vel = if n.vel.is_finite() { std.f64.clamp(n.vel, 0.01, 1.0) } else { 0.8 }
+                xs.push(notes.Note { start: n.time, length: n.duration, pitch: n.key.to_i32(), velocity: vel })
+            }
+            let _ = m.song.add_note_clip(tid, if nc.name.trim().is_empty() { "Notes" } else { nc.name.clone() }, nc.start, nc.dur, xs)
+        }
+    }
+
+    // Place named parts / markers.
+    for mk in p.markers {
+        if !mk.beat.is_finite() || mk.beat < 0.0 || mk.beat > session.MAX_BEATS { continue }
+        let label = if mk.name.trim().is_empty() { "Marker" } else { mk.name.clone() }
+        let _ = m.song.add_marker(mk.beat, label)
+    }
+
+    m.song.commit()
+    m.fit()
+    true
+}
+
+priv fn dawproject_end_beat(p: session.Project) -> f64 {
+    let end = 0.0
+    for c in p.clips {
+        let dur_beats = if c.tempo == session.NOTE_TEMPO { c.dur } else { c.dur * (p.bpm.at(c.start) / 60.0) }
+        if c.start + dur_beats > end { end = c.start + dur_beats }
+    }
+    end
+}
+
+priv fn session_to_dawproject(song: session.Session) -> dawproject.Project {
+    let p = song.project()
+    let base_bpm = p.bpm.start()
+    let sigs = p.beats_per_bar.signatures()
+    let base_beats = if sigs.is_empty() { 4u32 } else { sigs[0].beats }
+    let tempos: Vec<dawproject.TempoChange> = []
+    for tp in p.bpm.points() {
+        tempos.push(dawproject.TempoChange { beat: tp.beat, bpm: tp.bpm, ramp: tp.ramp })
+    }
+    let signatures: Vec<dawproject.TimeSigChange> = []
+    for sg in sigs {
+        let beat = p.beats_per_bar.beat_of(sg.bar.to_f64())
+        signatures.push(dawproject.TimeSigChange { beat, numerator: sg.beats, denominator: 4 })
+    }
+    let markers: Vec<dawproject.Marker> = []
+    for mk in p.markers {
+        markers.push(dawproject.Marker { beat: mk.beat, name: mk.name.clone(), colour: colour_to_hex(mk.colour) })
+    }
+
+    // Build track list with index lookup for parent groups and return sends.
+    let tracks: Vec<dawproject.Track> = []
+    let track_ids: Vec<u32> = []
+    for t in p.tracks {
+        track_ids.push(t.id)
+        let kind = if t.kind == session.GROUP { dawproject.GROUP }
+            else if t.kind == session.RETURN { dawproject.RETURN }
+            else { dawproject.TRACK }
+        tracks.push(dawproject.Track {
+            id: "t${t.id}"
+            name: t.name.clone()
+            colour: colour_to_hex(t.colour)
+            kind
+            gain: clamp_gain(t.gain)
+            pan: clamp_pan(t.pan)
+            mute: t.mute
+            solo: t.solo
+        })
+    }
+    for i in 0..p.tracks.len() {
+        let t = p.tracks[i]
+        if t.group != 0 {
+            for j in 0..track_ids.len() {
+                if track_ids[j] == t.group { tracks[i].parent = .Some(j) }
+            }
+        }
+        for s in t.sends {
+            for j in 0..track_ids.len() {
+                if track_ids[j] == s.to {
+                    tracks[i].sends.push(dawproject.Send { to: j, gain: clamp_gain(s.gain), pre: s.before })
+                }
+            }
+        }
+    }
+
+    for c in p.clips {
+        let idx = track_ids.len()
+        for j in 0..track_ids.len() {
+            if track_ids[j] == c.track { idx = j }
+        }
+        if idx >= tracks.len() { continue }
+        if song.clip_notes(c.id) is .Some(xs) {
+            let notes: Vec<dawproject.Note> = []
+            for n in xs {
+                notes.push(dawproject.Note { time: n.start, duration: n.length, channel: 0, key: n.pitch.to_u32(), vel: n.velocity })
+            }
+            tracks[idx].note_clips.push(dawproject.NoteClip {
+                name: c.name.clone(), start: c.start, offset: c.offset, dur: c.dur, notes
+            })
+        } else {
+            let stretched = c.tempo > 0.0 || c.pitch != 0.0
+            let path = if stretched { "audio/clip-${c.id}.wav" } else { "audio/sample-${c.sample}.wav" }
+            let rate = if song.sample(c.sample) is .Some(s) { s.rate.to_u32() } else { 48000u32 }
+            let chans = if song.sample(c.sample) is .Some(s) { s.channels } else { 2u32 }
+            let file_dur = if song.sample(c.sample) is .Some(s) && s.rate > 0.0 { s.frames.to_f64() / s.rate } else { c.dur }
+            tracks[idx].audio_clips.push(dawproject.AudioClip {
+                name: c.name.clone(), file: path, start: c.start, offset: c.offset, dur: c.dur
+                gain: clamp_gain(c.gain), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
+                sample_rate: rate, channels: std.num.max(1, chans), file_dur
+            })
+        }
+    }
+
+    tracks.push(dawproject.Track {
+        id: "master", name: "Master", kind: dawproject.MASTER, gain: clamp_gain(p.master_gain)
+    })
+
+    dawproject.Project {
+        title: if p.name.trim().is_empty() { "Untitled" } else { p.name.clone() }
+        bpm: base_bpm
+        numerator: base_beats
+        denominator: 4
+        tempos
+        signatures
+        tracks
+        markers
+    }
+}

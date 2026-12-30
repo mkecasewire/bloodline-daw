@@ -98,3 +98,38 @@ pub fn read_reaper(data: [u8]) -> u32 {
     }
     0
 }
+
+/// Checks the project, tracks, clips, notes, tempos, signatures, and markers returned by the DAWproject reader.
+@export("read_dawproject")
+pub fn read_dawproject(data: [u8]) -> u32 {
+    let p = dawproject.read_project(data) catch { dawproject.Refused { .. } => return 2 }
+    if !time(p.bpm) || p.bpm == 0.0 || p.numerator == 0 || p.denominator == 0 { return BAD_OUTPUT }
+    for t in p.tracks {
+        if !t.gain.is_finite() || !t.pan.is_finite() { return BAD_OUTPUT }
+        if t.parent is .Some(pi) && pi >= p.tracks.len() { return BAD_OUTPUT }
+        for s in t.sends {
+            if s.to >= p.tracks.len() || !s.gain.is_finite() { return BAD_OUTPUT }
+        }
+        for c in t.audio_clips {
+            if !time(c.start) || !time(c.offset) || !time(c.dur) || !time(c.fade_in) || !time(c.fade_out) || !c.gain.is_finite() {
+                return BAD_OUTPUT
+            }
+        }
+        for nc in t.note_clips {
+            if !time(nc.start) || !time(nc.offset) || !time(nc.dur) { return BAD_OUTPUT }
+            for n in nc.notes {
+                if !time(n.time) || !time(n.duration) || n.key > 127 || !n.vel.is_finite() { return BAD_OUTPUT }
+            }
+        }
+    }
+    for tc in p.tempos {
+        if !time(tc.beat) || !time(tc.bpm) || tc.bpm == 0.0 { return BAD_OUTPUT }
+    }
+    for sc in p.signatures {
+        if !time(sc.beat) || sc.numerator == 0 || sc.denominator == 0 { return BAD_OUTPUT }
+    }
+    for mk in p.markers {
+        if !time(mk.beat) { return BAD_OUTPUT }
+    }
+    0
+}

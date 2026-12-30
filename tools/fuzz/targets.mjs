@@ -14,11 +14,11 @@ import { damageBytes, damageJson, damageXml, HOSTILE_FLOATS, HOSTILE_INTS, rando
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 export const OUT = join(root, 'out/fuzz')
-export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper']
-const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'] }
+export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'dawproject']
+const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], dawproject: ['readers'] }
 
 // The packages behind tools/fuzz/readers.blood, by folder.
-const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper' }
+const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper', dawproject: 'dawproject' }
 const MB = 2 ** 20
 const RATE = 48000
 
@@ -396,6 +396,12 @@ const CALLS = {
     app_reaper_needs: ['h', 'out8'],
     app_reaper_found: ['h', 'out8'],
     app_reaper_build: ['h', 'ids'],
+    app_dawproject_open: ['h', 'text', 'xml'],
+    app_dawproject_needs: ['h', 'out8'],
+    app_dawproject_found: ['h', 'out8'],
+    app_dawproject_build: ['h', 'ids'],
+    app_dawproject_export: ['h', 'out8'],
+    app_dawproject_export_plan: ['h', 'out8'],
     app_sampled_open: ['h', 'id', 'text', 'text', 'frames'],
     app_tuning_file: ['h', 'text', 'scala', 'scala'],
     app_sampled_needs: ['h', 'out8'],
@@ -686,6 +692,7 @@ export function open(target, files = {}) {
   if (target === 'flac') return { ...reader('flac', modules, 'flac', randomFlac), modules }
   if (target === 'midi') return { ...reader('midi', modules, 'mid', randomMidi), modules }
   if (target === 'reaper') return { ...reader('reaper', modules, 'rpp'), modules }
+  if (target === 'dawproject') return { ...reader('dawproject', modules, 'xml'), modules }
   if (target === 'wave') return { ...reader('wave', modules, 'wav', randomWave, chunksOf), modules }
   return { ...{ project, plan, ableton, app: calls.bind(null, 'app'), engine: calls.bind(null, 'engine') }[target](modules, startingPoints(modules)), modules }
 }

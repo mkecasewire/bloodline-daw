@@ -63,3 +63,8 @@ MIDI carries notes, their timing and how hard they play. It includes the tempo a
 It does not contain recordings, instrument sounds or effects. Muting a track does not
 remove its notes from a MIDI export. Drum tracks use channel 10. With many parts,
 tracks can share a channel and overlapping notes of the same pitch may be shortened.
+
+## Save as DAWproject
+
+Choose **DAWproject** in the export dialog to save a `.dawproject` archive that Bitwig Studio, Studio One, and Cubase can open. It includes tracks, groups, returns, sends, audio and note clips, tempo and time signature changes, and markers. Tick **Export audio beside notes** to include rendered audio for instrument tracks when supported by the host.
+
