@@ -8,8 +8,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 ## 30 December 2026
 
 - **Play rhythms and melodies in steps.** Hold a chord and **Step pattern** plays it in up to 32 steps with rests, ties, accents and
-  rolls, before any instrument. Start from one of twelve patterns or draw your own. Open the effects of an instrument track first.
-  [Add effect on notes: Step pattern](app) Read more in [Play and record](playing.md).
+  rolls, before any instrument. Start from one of twelve patterns or draw your own: choose **+ Add**, then **Step pattern** under
+  **Notes**. [Effects of the track](app) Read more in [Play and record](playing.md).
 - **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
   shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
   [Mixing](mixing.md).
