@@ -65,6 +65,17 @@ function makeFmt({ format = 3, channels = 1, rate = 48000, bits = 32, blockAlign
   return new Uint8Array(buf)
 }
 
+/** The 40-byte WAVE_FORMAT_EXTENSIBLE header, as ffmpeg writes it for 32-bit float above 48 kHz. */
+function makeExtensibleFmt(subFormat, { rate = 96000 } = {}) {
+  const fmt = concat(makeFmt({ format: 0xfffe, rate, cbSize: 22 }), new Uint8Array(22))
+  const view = new DataView(fmt.buffer)
+  view.setUint16(18, 32, true) // valid bits
+  view.setUint32(20, 4, true) // front centre
+  view.setUint16(24, subFormat, true)
+  fmt.set([0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71], 26) // fixed end of the sub-format GUID
+  return fmt
+}
+
 function makeWav(chunks, { riffId = 'RIFF', waveId = 'WAVE', riffSizeOverride = null } = {}) {
   const body = concat(...chunks)
   const head = new Uint8Array(12)
@@ -248,14 +259,13 @@ test('round trip: mono and stereo samples at boundary rates, subarrays and multi
   ])
 
   let yielded = false
-  const packPromise = packProject(json, samples)
   const { port1, port2 } = new MessageChannel()
   port1.onmessage = () => {
     yielded = true
     port1.close()
   }
   port2.postMessage(0)
-  const blob = await packPromise
+  const blob = await packProject(json, samples)
   assert.equal(yielded, true, 'packProject must yield to the event loop on multi-MB audio')
 
   // Mutating caller buffers after packProject must not affect the returned Blob.
@@ -314,6 +324,9 @@ test('packed archive uses uncompressed ZIP layout with exact bloodline.json sche
   assert.deepEqual(JSON.parse(dec.decode(found[0][1])), { format: 1, samples: [{ id: 3, file: 'audio/3.wav' }] })
   assert.deepEqual(found[1][1], json)
   assert.equal(found[2][1].byteLength, 58 + 8)
+  const wav = new DataView(found[2][1].buffer, found[2][1].byteOffset)
+  assert.equal(dec.decode(found[2][1].subarray(38, 42)), 'fact')
+  assert.equal(wav.getUint32(46, true), 2, 'the fact chunk holds the frame count')
 })
 
 test('round trip: NaN bit payloads, +-Infinity, -0.0 and subnormals survive bit-for-bit', async () => {
@@ -445,6 +458,12 @@ test('accepts reordered entries, data descriptors, extra fields, comments, extra
   assert.deepEqual(u32Bits(out.samples.get(1).channels[0]), u32Bits(f32))
   assert.equal(({}).toString, Object.prototype.toString)
 
+  // 32-bit float behind an extensible WAV header.
+  const extensible = makeWav([makeChunk('fmt ', makeExtensibleFmt(3)), makeChunk('data', new Uint8Array(f32.buffer))])
+  const extensibleOut = (await unpackProject(new Blob([buildZip(validEntries(extensible))]))).samples.get(1)
+  assert.equal(extensibleOut.rate, 96000)
+  assert.deepEqual(u32Bits(extensibleOut.channels[0]), u32Bits(f32))
+
   // Maximum 65,535-byte archive comment at the end.
   const maxCommentZip = buildZip(validEntries(), { comment: new Uint8Array(65535).fill(0x20) })
   const outMax = await unpackProject(new Blob([maxCommentZip]))
@@ -491,6 +510,17 @@ test('refuses damaged and hostile files with user-facing errors', async () => {
     ['bad CRC on data-descriptor entry', new Blob([buildZip(base().map((e, i) => (i === 1 ? { ...e, flags: 0x0808, crc: 0x11223344 } : e)))]), /checksum/i],
     ['corrupted data descriptor', new Blob([buildZip(base().map((e, i) => (i === 1 ? { ...e, flags: 0x0808, ddCrc: 0x11223344 } : e)))]), /data descriptor/i],
     ['LFH/CD CRC mismatch', new Blob([buildZip(base().map((e, i) => (i === 1 ? { ...e, lCrc: 0x11223344 } : e)))]), /mismatched/i],
+    ...[
+      ['encrypted', { lFlags: 0x0801 }],
+      ['patched', { lFlags: 0x0820 }],
+      ['compressed', { lMethod: 8 }],
+      ['compressed size', { lCompSize: 1 }],
+      ['uncompressed size', { lUncompSize: 1 }],
+    ].map(([what, change]) => [`LFH/CD mismatch: ${what}`, new Blob([buildZip(base().map((e, i) => (i === 1 ? { ...e, ...change } : e)))]), /mismatched entry header/i]),
+    ['descriptor with a wrong compressed size', new Blob([buildZip(base().map((e, i) => (i === 1 ? { ...e, flags: 0x0808, ddCompSize: 1 } : e)))]), /data descriptor/i],
+    ['descriptor with a wrong uncompressed size', new Blob([buildZip(base().map((e, i) => (i === 1 ? { ...e, flags: 0x0808, ddUncompSize: 1 } : e)))]), /data descriptor/i],
+    ['entry data running into the directory', new Blob([buildZip(base().map((e, i) => (i === 2 ? { ...e, compSize: wav.length + 10, uncompSize: wav.length + 10 } : e)))]), /extends past/i],
+    ['entry offset inside the directory', new Blob([buildZip(base().map((e, i) => (i === 2 ? { ...e, localOffsetOverride: 400 } : e)))]), /damaged/i],
     ['LFH/CD filename mismatch', new Blob([buildZip(base().map((e, i) => (i === 1 ? { ...e, lNameBytes: enc.encode('PROJECT.JSON') } : e)))]), /mismatched/i],
     ['bad LFH signature', new Blob([buildZip(base().map((e, i) => (i === 0 ? { ...e, lfhSig: 0x01020304 } : e)))]), /damaged/i],
     ['bad CD signature', new Blob([buildZip(base().map((e, i) => (i === 0 ? { ...e, cdSig: 0x01020304 } : e)))]), /damaged/i],
@@ -515,6 +545,10 @@ test('refuses damaged and hostile files with user-facing errors', async () => {
     ['prototype-polluted format in manifest', new Blob([buildZip([{ name: 'bloodline.json', data: '{"__proto__":{"format":1},"samples":[]}' }, ...base().slice(1)])]), /format/i],
     ['non-array samples in manifest', new Blob([buildZip([{ name: 'bloodline.json', data: '{"format":1,"samples":{}}' }, ...base().slice(1)])]), /sample list/i],
     ['negative sample id', new Blob([buildZip([{ name: 'bloodline.json', data: '{"format":1,"samples":[{"id":-1,"file":"audio/1.wav"}]}' }, ...base().slice(1)])]), /sample id/i],
+    ['sample id past 32 bits', new Blob([buildZip([{ name: 'bloodline.json', data: '{"format":1,"samples":[{"id":4294967296,"file":"audio/1.wav"}]}' }, ...base().slice(1)])]), /sample id/i],
+    ['null sample in manifest', new Blob([buildZip([{ name: 'bloodline.json', data: '{"format":1,"samples":[null]}' }, ...base().slice(1)])]), /sample id/i],
+    ['null manifest', new Blob([buildZip([{ name: 'bloodline.json', data: 'null' }, ...base().slice(1)])]), /bloodline\.json/i],
+    ['bloodline.json over 16 MB', new Blob([buildZip([{ name: 'bloodline.json', data: new Uint8Array(16 * 1024 * 1024 + 1).fill(0x20) }, ...base().slice(1)])]), /bloodline\.json is too large/i],
     ['duplicate sample ids in manifest', new Blob([buildZip([
       { name: 'bloodline.json', data: JSON.stringify({ format: 1, samples: [{ id: 1, file: 'audio/1.wav' }, { id: 1, file: 'audio/2.wav' }] }) },
       { name: 'project.json', data: '{}' },
@@ -552,13 +586,13 @@ test('refuses damaged and hostile files with user-facing errors', async () => {
     // Invalid and hostile WAV files
     ['WAV is plain text', new Blob([buildZip(validEntries(enc.encode('not a wav file!!')))]), /not a valid WAV/i],
     ['WAV is RF64', new Blob([buildZip(validEntries(makeWav([makeChunk('fmt ', makeFmt()), makeChunk('data', new Uint8Array(8))], { riffId: 'RF64' })))]), /not a valid WAV/i],
-    ['WAV truncated RIFF size', new Blob([buildZip(validEntries(makeWav([makeChunk('fmt ', makeFmt()), makeChunk('data', new Uint8Array(8))], { riffSizeOverride: 999 })))]), /truncated/i],
+    ['WAV truncated RIFF size', new Blob([buildZip(validEntries(makeWav([makeChunk('fmt ', makeFmt()), makeChunk('data', new Uint8Array(8))], { riffSizeOverride: 999 })))]), /project is truncated/i],
     ['WAV truncated chunk payload', new Blob([buildZip(validEntries(makeWav([makeChunk('fmt ', makeFmt()), concat(ascii('data'), Uint8Array.of(100, 0, 0, 0), new Uint8Array(4))])))]), /truncated WAV chunk/i],
     ['WAV 16-bit integer PCM (not float)', new Blob([buildZip(validEntries(makeWav([makeChunk('fmt ', makeFmt({ format: 1, bits: 16, blockAlign: 2 })), makeChunk('data', new Uint8Array(8))])))]), /32-bit float WAV/i],
     ['WAV 32-bit integer PCM (not float)', new Blob([buildZip(validEntries(makeWav([makeChunk('fmt ', makeFmt({ format: 1, bits: 32 })), makeChunk('data', new Uint8Array(8))])))]), /32-bit float WAV/i],
     ['WAV 64-bit float (not 32-bit)', new Blob([buildZip(validEntries(makeWav([makeChunk('fmt ', makeFmt({ format: 3, bits: 64, blockAlign: 8 })), makeChunk('data', new Uint8Array(16))])))]), /32-bit float WAV/i],
     ['WAV 18-byte fmt with nonzero cbSize', new Blob([buildZip(validEntries(makeWav([makeChunk('fmt ', makeFmt({ cbSize: 2 })), makeChunk('data', new Uint8Array(8))])))]), /32-bit float WAV/i],
-    ['WAV 40-byte WAVE_FORMAT_EXTENSIBLE', new Blob([buildZip(validEntries(makeWav([makeChunk('fmt ', new Uint8Array(40)), makeChunk('data', new Uint8Array(8))])))]), /32-bit float WAV/i],
+    ['WAV 40-byte WAVE_FORMAT_EXTENSIBLE holding integers', new Blob([buildZip(validEntries(makeWav([makeChunk('fmt ', makeExtensibleFmt(1)), makeChunk('data', new Uint8Array(8))])))]), /32-bit float WAV/i],
     ['WAV 0 channels', new Blob([buildZip(validEntries(makeWav([makeChunk('fmt ', makeFmt({ channels: 0, blockAlign: 0, byteRate: 0 })), makeChunk('data', new Uint8Array(0))])))]), /mono or stereo/i],
     ['WAV 3 channels', new Blob([buildZip(validEntries(makeWav([makeChunk('fmt ', makeFmt({ channels: 3 })), makeChunk('data', new Uint8Array(12))])))]), /mono or stereo/i],
     ['WAV 6 channels', new Blob([buildZip(validEntries(makeWav([makeChunk('fmt ', makeFmt({ channels: 6 })), makeChunk('data', new Uint8Array(24))])))]), /mono or stereo/i],
@@ -627,6 +661,7 @@ test('packProject refuses invalid inputs and projects past classic ZIP limits', 
   await assert.rejects(() => packProject(json, {}), /Map/)
   await assert.rejects(() => packProject(json, new Map([[-1, { rate: 48000, channels: [one] }]])), /id/)
   await assert.rejects(() => packProject(json, new Map([[1.5, { rate: 48000, channels: [one] }]])), /id/)
+  await assert.rejects(() => packProject(json, new Map([[2 ** 32, { rate: 48000, channels: [one] }]])), /id/)
   await assert.rejects(() => packProject(json, new Map([['1', { rate: 48000, channels: [one] }]])), /id/)
   await assert.rejects(() => packProject(json, new Map([[1, { rate: 4000, channels: [one] }]])), /sample rate/)
   await assert.rejects(() => packProject(json, new Map([[1, { rate: 44100.5, channels: [one] }]])), /sample rate/)
@@ -650,4 +685,18 @@ test('packProject refuses invalid inputs and projects past classic ZIP limits', 
   const tooBig = new Map()
   for (let i = 1; i <= 45; i++) tooBig.set(i, bigSample)
   await assert.rejects(() => packProject(json, tooBig), /over 4 GB/i)
+})
+
+test('a Blob the browser cannot read gives a plain error, when packing and when opening', async (t) => {
+  // Chrome hands out such a Blob when it is too large, and fails only when it is read.
+  class UnreadableBlob extends Blob {
+    slice() {
+      return { arrayBuffer: () => Promise.reject(new DOMException('raw browser text', 'NotReadableError')) }
+    }
+  }
+  await assert.rejects(() => unpackProject(new UnreadableBlob([new Uint8Array(100)])), /could not read this project file/)
+  const RealBlob = globalThis.Blob
+  t.after(() => { globalThis.Blob = RealBlob })
+  globalThis.Blob = UnreadableBlob
+  await assert.rejects(() => packProject(enc.encode('{}'), new Map()), /too large for this browser/)
 })
