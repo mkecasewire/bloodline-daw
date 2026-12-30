@@ -56,10 +56,9 @@ one. Never change or replace the songs of versions that are in main: people have
 
 What you ran must pass before you hand work back. Say in the pull request what you ran and what you could not run.
 
-GitHub's checks are for what cannot run in your session and for the last check before a merge. Do not use them to repeat what
-you ran, and do not wait for them. Every push to a pull request starts them, so push when a piece of work is finished.
-GitHub only builds a pull request and runs the Node tests. The maintainer joins finished ones and gives the one that carries
-them the label `round`, which adds the package tests, the browsers, the sound check and the benchmark.
+GitHub checks nothing by itself while the repository is private. The maintainer joins finished pull requests, tests them
+together and gives the one that carries them the label `round`, which adds what cannot run in a session: Firefox and
+Windows. The public copy gets every check.
 
 ## Attack the file readers
 
