@@ -14,6 +14,18 @@ and it is in the WAV you export.
 The level is steady before the first point and after the last one. In between it moves
 evenly from point to point.
 
+## Bend a line
+
+1. Move the pointer near the middle of a line that goes up or down. A round handle appears on the line.
+2. Drag the handle up or down. The line starts slowly and ends quickly, or the other way round.
+3. Double-click the handle to make the line straight again.
+
+Hold **Shift** while you drag for fine steps. With the keyboard, select the point where the line begins and press **Ctrl+Up** or
+**Ctrl+Down**. A right click on that point offers **Make line straight**.
+
+Copying, cutting and moving time keep the bend. If you add a point to a bent line, both parts keep their shape. Lanes for a
+switch or a choice have no handles, because they jump from value to value.
+
 ## Change the points
 
 | I want to… | Do this |

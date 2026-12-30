@@ -230,7 +230,7 @@ Rows that a zone does not need are left out, so an instrument from before versio
   name such as "Change the song" until a line is added there. `go_to_step(done)` goes over many steps as one change.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
-- Saved files have version 53, and versions 1 to 52 still open. The number must rise with every new stored field, because
+- Saved files have version 58, and versions 1 to 55 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 35 `Project.tuning` holds the name, the root and the 128 places of the plan, not the Scala text. `set_tuning` is
@@ -402,7 +402,14 @@ launcher have no line. In the app, `app/level.blood` finds, drags and draws it, 
   `Control`: the track (0 for the main track), the target (0 for the track itself, or its device or send) and the parameter.
   `control_range` says what values it takes. A plugin takes any number
   from 0 to 1 for any setting, because only the plugin knows which it has. `Lane.name` keeps what it calls the setting.
-- A point has a beat and a value. The value runs straight between points and holds before the first and after the last.
+- A point has a beat and a value. The value runs straight between points, unless the first one has a `bend`, and holds before the
+  first and after the last.
+- A `bend` b from −1 to 1 makes the line a piece of an exponential curve: after a part t of its time it has gone
+  (e^(12bt) − 1) / (e^(12b) − 1) of its way (`session/bends.blood`). A part of such a line is one too, with its share of the bend,
+  so every edit that cuts a line keeps its course (`cut_bends`), and `bend_without` says whether a point can go again.
+  A file has `bend` only where it is not 0. The engine knows none: `heard_lanes` puts at most 16 straight pieces in place of a
+  bend, within a 400th of its height, and an edit whose pieces would take a plan over 100,000 points is refused.
+  The pedal, bend and modulation of notes are points too but have no `bend`.
   Two points on a beat are a jump; of more, the first and the last stay. While a lane exists its control's stored value is
   kept but not used. A lane never is empty: it comes with its first point and goes with its last.
 - `set_lane_points` replaces a whole lane. `add_point`, `move_points` and `delete_points` name points by their place in it; a
@@ -1286,6 +1293,8 @@ list of `session.Point`, but no project state:
   answer the status bar and `app_cursor`.
 
 Values run straight between points, as the engine will play them, so on a scale in decibels or octaves the line bends.
+The handle that bends a line itself lies on it at half time (`AutoLane.handle_at`) and shows while the pointer is near. A click on
+the handle of a straight line still adds a point; on a bent one it waits for the second click, which makes the line straight.
 `app/lane_range.blood` works on the selected time (`AutoLane.act`): copying, scaling, mirroring and shapes, all in height, the
 place between the lowest and the highest value. `AutoLane.kept` is the copied range, which `Model.autos.kept` hands from lane to
 lane, those of the note editor too. `Model.on_lane_range` sends a command from the search to the lane that has a range.
@@ -1824,7 +1833,9 @@ Groups, returns, sends, notes, and the automation of volume, pan and sends come 
 `Strip.gain` and not `Track.gain`. A looped clip becomes one clip for each time round; those of notes share one list. Fade
 lengths are read as beats, and a send's level as linear; these are guesses, because the format is not documented. A curve of
 automation is read as a Bezier curve whose control points stand in the event where it begins, and becomes straight pieces
-within a hundredth of its height. `Builder.devices` places what `live_devices` makes of a strip, as below.
+within a hundredth of its height. Where a bend of ours comes as close, the point before the pieces has it (`ableton.Point.bend`), and
+`bent_points` puts one line in their place. Curves that bend both ways, envelopes in clips and settings whose units bend the line
+keep the pieces. `Builder.devices` places what `live_devices` makes of a strip, as below.
 
 `app/live_envelopes.blood` works the envelopes inside clips into the lanes of the track, written out for each time round a
 loop, or into the gain and pitch of the clip. A set stores a level from −1 for silence to 1 for all of it, a pan from −1 to 1

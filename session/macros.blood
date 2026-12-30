@@ -258,15 +258,15 @@ priv fn is_plugin(devices: [Device], id: u32) -> bool { devices.any({ d => d.id 
 // The course of the controls
 
 // The lanes that are heard: those of the track, and in place of those of macros one for each control that has none of its own.
-// A setting of a plugin has one even while its macro stands still.
+// A setting of a plugin has one even while its macro stands still. No line of them bends.
 priv fn heard_lanes(lanes: Vec<Lane>, macros: Vec<Macro>, devices: Vec<Device>) -> Vec<Lane> {
-    let out = [l.clone() for l in lanes if !(l.target == 0 && l.param >= MACRO)]
+    let out = [Lane { target: l.target, param: l.param, points: straightened(l.points), name: l.name.clone() } for l in lanes if !(l.target == 0 && l.param >= MACRO)]
     for m in macros {
         let own = lanes.find_index({ l => l.target == 0 && l.param == MACRO + m.slot })
         for x in m.moves {
             if lanes.view_of().any({ l => l.target == x.target && l.param == x.param }) { continue }
             let slider = slider_in(devices, x.target, x.param)
-            if own is .Some(i) { out.push(Lane { target: x.target, param: x.param, points: ramp(slider, x, lanes[i].points) }) }
+            if own is .Some(i) { out.push(Lane { target: x.target, param: x.param, points: ramp(slider, x, straightened(lanes[i].points)) }) }
             else if is_plugin(devices, x.target) { out.push(Lane { target: x.target, param: x.param, points: [Point { beat: 0.0, value: x.place(m.value) }] }) }
         }
     }
@@ -274,7 +274,7 @@ priv fn heard_lanes(lanes: Vec<Lane>, macros: Vec<Macro>, devices: Vec<Device>) 
 }
 
 priv fn track_heard_lanes(t: Track) -> Vec<Lane> {
-    if t.macros.is_empty() { t.lanes.clone() } else { heard_lanes(t.lanes, t.macros, track_devices(t)) }
+    heard_lanes(t.lanes, t.macros, track_devices(t))
 }
 
 priv fn ramp(s: catalog.Slider, x: Moved, xs: [Point]) -> Vec<Point> {
@@ -295,6 +295,8 @@ priv fn ramp(s: catalog.Slider, x: Moved, xs: [Point]) -> Vec<Point> {
 // The engine rounds a choice when it plays it, so its line may run between two of them.
 priv fn unrounded(s: catalog.Slider, travel: f64) -> f64 { catalog.Slider { whole: false, ..s }.at(travel) }
 
+priv fn needs_heard_lanes(p: Project) -> bool { has_macros(p) || any_bends(p) }
+
 priv fn has_macros(p: Project) -> bool { !p.main_macros.is_empty() || p.tracks.view_of().any({ t => !t.macros.is_empty() }) }
 
 // The project as the engine has to know it.
@@ -310,9 +312,14 @@ priv fn without_macros(p: Project) -> Project {
     out
 }
 
-// Whether the lanes that macros make fit into a plan beside all others.
+// Whether the lanes that macros make, and the pieces of bends, fit into a plan beside everything else.
 priv fn macros_fit(p: Project) -> bool {
-    if !has_macros(p) { return true }
+    if !has_macros(p) {
+        let more: u64 = 0
+        for l in p.main_lanes { more += straight_count(l.points) - l.points.len() }
+        for t in p.tracks { for l in t.lanes { more += straight_count(l.points) - l.points.len() } }
+        return more == 0 || point_count(p) + more <= MAX_POINTS
+    }
     let x = without_macros(p)
     lane_count(x) <= MAX_LANES && point_count(x) <= MAX_POINTS
 }

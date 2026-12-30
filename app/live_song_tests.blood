@@ -290,3 +290,24 @@ test "clips and cells of a Live set keep a colour that differs from their track"
     assert [c.colour for c in p.clips] == [.None, .None, .Some(third), .Some(third), .None, .None, .Some(fourth), .Some(fourth)]
     assert [if c.clip is .Some(x) { x.colour } else { Option<u32>.None } for c in p.cells] == [.Some(live_colour(8)), .None]
 }
+
+// The value 0.2 with the control points of a curve after it.
+priv fn bent_value(x1: str, y1: str, x2: str, y2: str) -> str { "0.2\" CurveControl1X=\"$x1\" CurveControl1Y=\"$y1\" CurveControl2X=\"$x2\" CurveControl2Y=\"$y2" }
+
+test "a curve that bends one way comes in as one line, and one that bends both ways in pieces" {
+    let one = curve("9", [("0", "0.2"), ("4", bent_value("0.35", "0.27", "0.73", "0.66")), ("12", "1"), ("16", "0.4")])
+    let two = curve("8", [("0", "0.2"), ("4", bent_value("0.5", "0", "0.5", "1")), ("12", "1"), ("16", "0.4")])
+    let (s, _) = imported(set_from(live_strip("MidiTrack", 1, -1, "Lead", [], "$one$two", "", "")))?
+    let t: view session.Track = s.project().tracks[0]
+    let volume = [l.points.clone() for l in t.lanes if l.param == session.VOLUME][0]
+    let pan = [l.points.clone() for l in t.lanes if l.param == session.PAN][0]
+    assert volume.len() == 4 && volume[1].bend > 0.02 && volume[2].bend == 0.0
+    assert pan.len() > 8 && !session.has_bends(pan)
+    // Within a hundredth of the height of Live's curve, at places along it.
+    for i in 0..101 {
+        let x = i.to_f64() / 100.0
+        let (a, b, c) = (3.0 * (1.0 - x) * (1.0 - x) * x, 3.0 * (1.0 - x) * x * x, x * x * x)
+        let want = 0.2 + 0.8 * (a * 0.27 + b * 0.66 + c)
+        assert std.f64.abs(curve_at(volume, 4.0 + 8.0 * (a * 0.35 + b * 0.73 + c), true) - want) < 0.0085
+    }
+}

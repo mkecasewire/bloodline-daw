@@ -12,7 +12,7 @@ priv fn ranged(from: f64, to: f64) -> LaneRig {
     r
 }
 
-priv fn LaneRig.select(mut r: LaneRig, from: f64, to: f64) {
+fn LaneRig.select(mut r: LaneRig, from: f64, to: f64) {
     r.drag(SHIFT, spot(from + 0.1, 0.9), spot(to - 0.1, 0.9))
     assert r.d.lane.span == .Some((from, to))
 }

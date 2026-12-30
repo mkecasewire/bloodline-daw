@@ -184,7 +184,7 @@ fn Builder.main_pan(mut b: Builder, s: ableton.Strip) {
         return
     }
     let d = new_device(catalog.STEREO_TOOL)
-    let moves = [ableton.Point { time: p.time, value: 100.0 * p.value } for p in s.position]
+    let moves = [ableton.Point { value: 100.0 * p.value, ..p } for p in s.position]
     d.id = id
     let lanes: Vec<session.Lane> = []
     d.params[catalog.ST_BALANCE] = b.course(moves, 100.0 * s.pan, id, catalog.ST_BALANCE.to_u32(), mut lanes)
@@ -197,8 +197,9 @@ fn Builder.main_pan(mut b: Builder, s: ableton.Strip) {
 fn Builder.course(mut b: Builder, xs: [ableton.Point], value: f64, target: u32, param: u32, mut lanes: Vec<session.Lane>) -> f64 {
     if xs.is_empty() { return value }
     if !xs.any({ p => p.value != xs[0].value }) { return xs[0].value }
-    if !b.has_room(xs.len()) { return value }
-    lanes.push(session.Lane { target, param, points: [session.Point { beat: p.time, value: p.value } for p in xs] })
+    let points = bent_points(xs)
+    if !b.has_room(session.straight_count(points)) { return value }
+    lanes.push(session.Lane { target, param, points })
     value
 }
 
@@ -240,7 +241,7 @@ fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, 
     for l in made.lanes {
         let target = if l.effect is .Some(k) { named[k] } else { player }
         if moved.view_of().any({ x => x == (target, l.param) }) { continue }
-        if target != 0 && b.has_room(l.points.len()) { lanes.push(session.Lane { target, param: l.param, points: l.points.clone() }) }
+        if target != 0 && b.has_room(session.straight_count(l.points)) { lanes.push(session.Lane { target, param: l.param, points: l.points.clone() }) }
     }
     if b.tempo is .Some(_) {
         // A delay in beats keeps time where the tempo changes.
@@ -318,8 +319,9 @@ fn Builder.plugins_of(mut b: Builder, set: ableton.Set, made: LiveDevices, on: s
                     param = other
                     called = theirs
                 }
-                if !b.has_room(x.points.len()) { continue }
-                moved.push(session.Lane { target: id, param, name: called, points: [session.Point { beat: q.time, value: q.value } for q in x.points] })
+                let points = bent_points(x.points)
+                if !b.has_room(session.straight_count(points)) { continue }
+                moved.push(session.Lane { target: id, param, name: called, points })
             }
             if lost_lanes > 0 { tell_of(mut b.device_losses, "Automation of ${many(lost_lanes, "setting")} of $name.", on) }
             let runs = sits || (!rack && x.on && !plugin.active_id().is_empty())
@@ -372,7 +374,7 @@ fn Builder.place_device(mut b: Builder) -> u32 {
 // up to 32 points for one of the macro.
 fn Builder.takes(mut b: Builder, x: LiveMacro) -> bool {
     if x.points.is_empty() { return true }
-    let points = x.points.len() * (1 + 32 * x.moves.len())
+    let points = session.straight_count(x.points) * (1 + 32 * x.moves.len())
     if b.lanes + x.moves.len() + 1 > session.MAX_LANES || b.points + points > session.MAX_POINTS { return false }
     b.lanes += x.moves.len() + 1
     b.points += points
