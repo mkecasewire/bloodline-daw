@@ -1,0 +1,371 @@
+namespace fx
+
+/// Simple deterministic pseudo-random generator in `[-1.0, 1.0]`.
+priv fn clip_test_noise(count: u64, seed: u64) -> Vec<f32> {
+    noise(count, 1.0, seed)
+}
+
+/// Measures the maximum 4x interpolated true peak of `xs` using the 12-tap Kaiser-sinc filter.
+priv fn clip_test_true_peak(xs: [f32]) -> f64 {
+    let peak = 0.0f64
+    for x in xs {
+        let a = std.f64.abs(x.to_f64())
+        if a > peak { peak = a }
+    }
+    if xs.len() < 12 { return peak }
+    for start in 0..(xs.len() - 12 + 1) {
+        let p1 = 0.0
+        let p2 = 0.0
+        let p3 = 0.0
+        for k in 0..12u64 {
+            let s = xs[start + k].to_f64()
+            p1 += s * CLIP_TP_P1[k]
+            p2 += s * CLIP_TP_P2[k]
+            p3 += s * CLIP_TP_P3[k]
+        }
+        peak = std.num.max(peak, std.f64.abs(p1))
+        peak = std.num.max(peak, std.f64.abs(p2))
+        peak = std.num.max(peak, std.f64.abs(p3))
+    }
+    peak
+}
+
+/// Worst in-band aliased spur (in dB relative to the fundamental) among folded harmonics in 1..=20 kHz.
+priv fn clip_test_worst_alias_db(xs: [f32], base_hz: u64, rate: f64) -> f64 {
+    let fund = spectrum_at(xs, base_hz.to_f64(), rate)
+    assert fund > 1.0
+    let worst: f64 = 0.0
+    let nyq = (rate / 2.0).to_u64()
+    let sr = rate.to_u64()
+    for k in 2..40u64 {
+        let raw = (k * base_hz) % sr
+        let folded = if raw <= nyq { raw } else { sr - raw }
+        if folded == 0 || folded > 20_000 || folded % base_hz == 0 { continue }
+        let mag = spectrum_at(xs, folded.to_f64(), rate)
+        if mag > worst { worst = mag }
+    }
+    db(std.num.max(worst / fund, 1.0e-12))
+}
+
+test "clipper reports constant 27-frame latency for 4x and 8x oversampling" {
+    for os in [0.0f64, 1.0] {
+        let d = device(CLIPPER, RATE, [
+            (catalog.CLIP_CEILING.to_u64(), 0.0),
+            (catalog.CLIP_KNEE.to_u64(), 0.0),
+            (catalog.CLIP_DRIVE.to_u64(), 0.0),
+            (catalog.CLIP_OVERSAMPLE.to_u64(), os),
+            (catalog.CLIP_TRUE_PEAK.to_u64(), 0.0),
+            (catalog.CLIP_LINK.to_u64(), 1.0),
+            (catalog.CLIP_DELTA.to_u64(), 0.0),
+            (catalog.CLIP_MIX.to_u64(), 100.0),
+        ])
+        let lat = d.latency().to_u64()
+        assert lat == 27
+        let n: u64 = 128
+        let l = Vec.filled(n, 0.0f32)
+        let r = Vec.filled(n, 0.0f32)
+        l[0] = 0.5
+        r[0] = 0.5
+        d.process(mut l, mut r)
+        let peak_i: u64 = 0
+        let peak_v = 0.0f32
+        for i in 0..n {
+            if l[i].abs() > peak_v {
+                peak_v = l[i].abs()
+                peak_i = i
+            }
+        }
+        assert peak_i == lat
+        assert peak_v > 0.45
+    }
+}
+
+test "clipper leaves signals below the knee unchanged after the delay" {
+    for os in [0.0f64, 1.0] {
+        for knee in [0.0f64, 50.0, 100.0] {
+            let d = device(CLIPPER, RATE, [
+                (catalog.CLIP_CEILING.to_u64(), 0.0),
+                (catalog.CLIP_KNEE.to_u64(), knee),
+                (catalog.CLIP_DRIVE.to_u64(), 0.0),
+                (catalog.CLIP_OVERSAMPLE.to_u64(), os),
+                (catalog.CLIP_TRUE_PEAK.to_u64(), 1.0),
+                (catalog.CLIP_LINK.to_u64(), 1.0),
+                (catalog.CLIP_DELTA.to_u64(), 0.0),
+                (catalog.CLIP_MIX.to_u64(), 100.0),
+            ])
+            let lat = d.latency().to_u64()
+            // Amplitude 0.25 is well below even 100% knee at 0 dB (starts at 0.5).
+            let input = sine(512, 440.0, 0.25, 48_000.0)
+            let (l, r) = both(mut d, input)
+            assert l == r
+            let max_err = 0.0f64
+            for i in (lat + 64)..512 {
+                let err = std.f64.abs(l[i].to_f64() - input[i - lat].to_f64())
+                if err > max_err { max_err = err }
+            }
+            assert max_err < 1.0e-3
+            assert d.reduction() == 0.0
+        }
+    }
+}
+
+test "clipper never exceeds the ceiling on sample peaks or true peaks" {
+    let ceil_db = -6.0f64
+    let ceil_lin = std.f64.pow(10.0, ceil_db / 20.0)
+    let input = clip_test_noise(4800, 0x123456789abcdef0u64)
+
+    for os in [0.0f64, 1.0] {
+        for knee in [0.0f64, 40.0, 100.0] {
+            // Sample-peak mode
+            let d = device(CLIPPER, RATE, [
+                (catalog.CLIP_CEILING.to_u64(), ceil_db),
+                (catalog.CLIP_KNEE.to_u64(), knee),
+                (catalog.CLIP_DRIVE.to_u64(), 12.0),
+                (catalog.CLIP_OVERSAMPLE.to_u64(), os),
+                (catalog.CLIP_TRUE_PEAK.to_u64(), 0.0),
+                (catalog.CLIP_LINK.to_u64(), 1.0),
+                (catalog.CLIP_DELTA.to_u64(), 0.0),
+                (catalog.CLIP_MIX.to_u64(), 100.0),
+            ])
+            let (l, r) = both(mut d, input)
+            for i in 0..l.len() {
+                assert l[i].abs().to_f64() <= ceil_lin + 1.0e-5
+                assert r[i].abs().to_f64() <= ceil_lin + 1.0e-5
+            }
+            assert d.reduction() > 1.0
+
+            // True-peak mode
+            let dt = device(CLIPPER, RATE, [
+                (catalog.CLIP_CEILING.to_u64(), ceil_db),
+                (catalog.CLIP_KNEE.to_u64(), knee),
+                (catalog.CLIP_DRIVE.to_u64(), 12.0),
+                (catalog.CLIP_OVERSAMPLE.to_u64(), os),
+                (catalog.CLIP_TRUE_PEAK.to_u64(), 1.0),
+                (catalog.CLIP_LINK.to_u64(), 1.0),
+                (catalog.CLIP_DELTA.to_u64(), 0.0),
+                (catalog.CLIP_MIX.to_u64(), 100.0),
+            ])
+            let (tl, tr) = both(mut dt, input)
+            let tp_l = clip_test_true_peak(tl)
+            let tp_r = clip_test_true_peak(tr)
+            assert tp_l <= ceil_lin + 1.0e-3
+            assert tp_r <= ceil_lin + 1.0e-3
+        }
+    }
+}
+
+test "clipper suppresses folded aliasing for a loud 5 kHz tone" {
+    let warm: u64 = 1024
+    let window: u64 = 4800
+    let input = sine(warm + window, 5000.0, 0.9, 48_000.0)
+
+    let d4 = device(CLIPPER, RATE, [
+        (catalog.CLIP_CEILING.to_u64(), -6.0),
+        (catalog.CLIP_KNEE.to_u64(), 20.0),
+        (catalog.CLIP_DRIVE.to_u64(), 6.0),
+        (catalog.CLIP_OVERSAMPLE.to_u64(), 0.0),
+        (catalog.CLIP_TRUE_PEAK.to_u64(), 0.0),
+        (catalog.CLIP_LINK.to_u64(), 1.0),
+        (catalog.CLIP_DELTA.to_u64(), 0.0),
+        (catalog.CLIP_MIX.to_u64(), 100.0),
+    ])
+    let (l4, _) = both(mut d4, input)
+    let alias4 = clip_test_worst_alias_db(l4[warm..warm + window], 5000, 48_000.0)
+    assert alias4 < -42.0
+
+    let d8 = device(CLIPPER, RATE, [
+        (catalog.CLIP_CEILING.to_u64(), -6.0),
+        (catalog.CLIP_KNEE.to_u64(), 20.0),
+        (catalog.CLIP_DRIVE.to_u64(), 6.0),
+        (catalog.CLIP_OVERSAMPLE.to_u64(), 1.0),
+        (catalog.CLIP_TRUE_PEAK.to_u64(), 0.0),
+        (catalog.CLIP_LINK.to_u64(), 1.0),
+        (catalog.CLIP_DELTA.to_u64(), 0.0),
+        (catalog.CLIP_MIX.to_u64(), 100.0),
+    ])
+    let (l8, _) = both(mut d8, input)
+    let alias8 = clip_test_worst_alias_db(l8[warm..warm + window], 5000, 48_000.0)
+    assert alias8 < -50.0
+    assert alias8 <= alias4 + 0.5
+}
+
+test "clipper preserves bass when only peaks are cut" {
+    let n: u64 = 4800
+    let lat: u64 = 27
+    let bass = sine(n, 60.0, 0.35, 48_000.0)
+    let input: Vec<f32> = []
+    for i in 0..n {
+        let spike = if i == 1200 || i == 2400 || i == 3600 { 0.9f32 } else { 0.0f32 }
+        input.push(bass[i] + spike)
+    }
+    let d = device(CLIPPER, RATE, [
+        (catalog.CLIP_CEILING.to_u64(), -6.0),
+        (catalog.CLIP_KNEE.to_u64(), 0.0),
+        (catalog.CLIP_DRIVE.to_u64(), 0.0),
+        (catalog.CLIP_OVERSAMPLE.to_u64(), 0.0),
+        (catalog.CLIP_TRUE_PEAK.to_u64(), 0.0),
+        (catalog.CLIP_LINK.to_u64(), 1.0),
+        (catalog.CLIP_DELTA.to_u64(), 0.0),
+        (catalog.CLIP_MIX.to_u64(), 100.0),
+    ])
+    let (l, _) = both(mut d, input)
+    // Between spikes (starting ~10 ms after the spike at 1200+lat), the bass matches the delayed bass cleanly.
+    let max_err = 0.0f64
+    for i in 1700..2200 {
+        let err = std.f64.abs(l[i].to_f64() - bass[i - lat].to_f64())
+        if err > max_err { max_err = err }
+    }
+    assert max_err < 1.0e-3
+    assert l[1200 + lat].abs().to_f64() <= std.f64.pow(10.0, -6.0 / 20.0) + 1.0e-5
+}
+
+test "clipper mix 0 passes exact delayed dry signal" {
+    let input = clip_test_noise(1024, 0xfeedfacecafebeefu64)
+    let d = device(CLIPPER, RATE, [
+        (catalog.CLIP_CEILING.to_u64(), -24.0),
+        (catalog.CLIP_KNEE.to_u64(), 100.0),
+        (catalog.CLIP_DRIVE.to_u64(), 24.0),
+        (catalog.CLIP_OVERSAMPLE.to_u64(), 1.0),
+        (catalog.CLIP_TRUE_PEAK.to_u64(), 1.0),
+        (catalog.CLIP_LINK.to_u64(), 1.0),
+        (catalog.CLIP_DELTA.to_u64(), 0.0),
+        (catalog.CLIP_MIX.to_u64(), 0.0),
+    ])
+    let lat = d.latency().to_u64()
+    let (l, r) = both(mut d, input)
+    assert l == r
+    for i in lat..input.len() {
+        assert l[i] == input[i - lat]
+    }
+}
+
+test "clipper delta listen matches input minus clipped" {
+    let input = clip_test_noise(2048, 0x0123456789abcdefu64)
+    let d_wet = device(CLIPPER, RATE, [
+        (catalog.CLIP_CEILING.to_u64(), -6.0),
+        (catalog.CLIP_KNEE.to_u64(), 25.0),
+        (catalog.CLIP_DRIVE.to_u64(), 0.0),
+        (catalog.CLIP_OVERSAMPLE.to_u64(), 0.0),
+        (catalog.CLIP_TRUE_PEAK.to_u64(), 0.0),
+        (catalog.CLIP_LINK.to_u64(), 1.0),
+        (catalog.CLIP_DELTA.to_u64(), 0.0),
+        (catalog.CLIP_MIX.to_u64(), 100.0),
+    ])
+    let d_del = device(CLIPPER, RATE, [
+        (catalog.CLIP_CEILING.to_u64(), -6.0),
+        (catalog.CLIP_KNEE.to_u64(), 25.0),
+        (catalog.CLIP_DRIVE.to_u64(), 0.0),
+        (catalog.CLIP_OVERSAMPLE.to_u64(), 0.0),
+        (catalog.CLIP_TRUE_PEAK.to_u64(), 0.0),
+        (catalog.CLIP_LINK.to_u64(), 1.0),
+        (catalog.CLIP_DELTA.to_u64(), 1.0),
+        (catalog.CLIP_MIX.to_u64(), 100.0),
+    ])
+    let lat = d_wet.latency().to_u64()
+    let (wl, _) = both(mut d_wet, input)
+    let (dl, _) = both(mut d_del, input)
+    let max_err = 0.0f64
+    for i in lat..input.len() {
+        let want = input[i - lat].to_f64() - wl[i].to_f64()
+        let err = std.f64.abs(dl[i].to_f64() - want)
+        if err > max_err { max_err = err }
+    }
+    assert max_err < 1.0e-5
+}
+
+test "clipper stereo link preserves channel balance while unlinked clips independently" {
+    let n: u64 = 512
+    let d_link = device(CLIPPER, RATE, [
+        (catalog.CLIP_CEILING.to_u64(), -6.0),
+        (catalog.CLIP_KNEE.to_u64(), 0.0),
+        (catalog.CLIP_DRIVE.to_u64(), 0.0),
+        (catalog.CLIP_OVERSAMPLE.to_u64(), 0.0),
+        (catalog.CLIP_TRUE_PEAK.to_u64(), 0.0),
+        (catalog.CLIP_LINK.to_u64(), 1.0),
+        (catalog.CLIP_DELTA.to_u64(), 0.0),
+        (catalog.CLIP_MIX.to_u64(), 100.0),
+    ])
+    let ll = Vec.filled(n, 0.9f32)
+    let lr = Vec.filled(n, 0.3f32)
+    d_link.process(mut ll, mut lr)
+    // Linked: right is turned down by the same ratio as left (3:1 ratio preserved).
+    let ratio = ll[400].to_f64() / lr[400].to_f64()
+    assert std.f64.abs(ratio - 3.0) < 0.05
+
+    let d_apart = device(CLIPPER, RATE, [
+        (catalog.CLIP_CEILING.to_u64(), -6.0),
+        (catalog.CLIP_KNEE.to_u64(), 0.0),
+        (catalog.CLIP_DRIVE.to_u64(), 0.0),
+        (catalog.CLIP_OVERSAMPLE.to_u64(), 0.0),
+        (catalog.CLIP_TRUE_PEAK.to_u64(), 0.0),
+        (catalog.CLIP_LINK.to_u64(), 0.0),
+        (catalog.CLIP_DELTA.to_u64(), 0.0),
+        (catalog.CLIP_MIX.to_u64(), 100.0),
+    ])
+    let al = Vec.filled(n, 0.9f32)
+    let ar = Vec.filled(n, 0.3f32)
+    d_apart.process(mut al, mut ar)
+    // Unlinked: right (0.3 < 0.501) passes untouched while left is clipped.
+    assert std.f64.abs(ar[400].to_f64() - 0.3) < 1.0e-3
+    assert al[400].to_f64() < 0.51
+}
+
+test "clipper handles 10 seconds of full-level noise at extreme settings across rates and block sizes" {
+    let rates = [44_100.0f32, 48_000.0, 96_000.0]
+    let blocks = [1u64, 17, 128, 4096]
+    let noise_10s = clip_test_noise(48_000 * 10, 0xdeadbeef12345678u64)
+
+    // Extreme settings sweep on 10 seconds of full-level noise at 48 kHz.
+    let d_ext = device(CLIPPER, 48_000.0, [
+        (catalog.CLIP_CEILING.to_u64(), -24.0),
+        (catalog.CLIP_KNEE.to_u64(), 100.0),
+        (catalog.CLIP_DRIVE.to_u64(), 24.0),
+        (catalog.CLIP_OVERSAMPLE.to_u64(), 1.0),
+        (catalog.CLIP_TRUE_PEAK.to_u64(), 1.0),
+        (catalog.CLIP_LINK.to_u64(), 1.0),
+        (catalog.CLIP_DELTA.to_u64(), 0.0),
+        (catalog.CLIP_MIX.to_u64(), 100.0),
+    ])
+    let pos: u64 = 0
+    let buf_l = Vec.filled(4096, 0.0f32)
+    let buf_r = Vec.filled(4096, 0.0f32)
+    while pos < noise_10s.len() {
+        let len = std.num.min(4096u64, noise_10s.len() - pos)
+        for i in 0..len {
+            buf_l[i] = noise_10s[pos + i]
+            buf_r[i] = -noise_10s[pos + i]
+        }
+        d_ext.process(mut buf_l[0..len], mut buf_r[0..len])
+        for i in 0..len {
+            assert std.f32.is_finite(buf_l[i])
+            assert std.f32.is_finite(buf_r[i])
+            assert buf_l[i].abs() <= 1.0
+            assert buf_r[i].abs() <= 1.0
+        }
+        pos += len
+    }
+    assert std.f32.is_finite(d_ext.reduction())
+
+    // Sample rates and block sizes check.
+    for rate in rates {
+        for bs in blocks {
+            let d = device(CLIPPER, rate, [
+                (catalog.CLIP_CEILING.to_u64(), -3.0),
+                (catalog.CLIP_KNEE.to_u64(), 50.0),
+                (catalog.CLIP_DRIVE.to_u64(), 6.0),
+                (catalog.CLIP_OVERSAMPLE.to_u64(), 0.0),
+                (catalog.CLIP_TRUE_PEAK.to_u64(), 1.0),
+                (catalog.CLIP_LINK.to_u64(), 1.0),
+                (catalog.CLIP_DELTA.to_u64(), 0.0),
+                (catalog.CLIP_MIX.to_u64(), 100.0),
+            ])
+            let l = Vec.filled(bs, 0.8f32)
+            let r = Vec.filled(bs, -0.8f32)
+            d.process(mut l, mut r)
+            for i in 0..bs {
+                assert std.f32.is_finite(l[i])
+                assert std.f32.is_finite(r[i])
+            }
+        }
+    }
+}
