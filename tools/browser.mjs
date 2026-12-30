@@ -81,14 +81,14 @@ function connect(child, log, errors, downloads) {
   }
 }
 
-/** Open a fresh browser profile. Always await page.close() in a finally block. */
-export async function open(url) {
+/** Open a fresh browser profile, with more switches for Chrome if needed. Always await page.close() in a finally block. */
+export async function open(url, switches = []) {
   const browser = await executable()
   const profile = await mkdtemp(join(tmpdir(), 'bloodline-'))
   const child = spawn(browser, [
     '--remote-debugging-pipe', '--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
     '--disable-background-networking', '--disable-dev-shm-usage', '--disable-extensions', '--mute-audio',
-    '--user-data-dir=' + profile, 'about:blank',
+    ...switches, '--user-data-dir=' + profile, 'about:blank',
   ], { detached: process.platform !== 'win32', stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] })
   let stderr = ''
   child.stderr.on('data', data => { stderr = (stderr + data).slice(-3000) })

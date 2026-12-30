@@ -3,7 +3,7 @@ namespace app;
 
 priv const ENTER: f64 = 13.0
 
-priv fn Rig.pick(mut r: Rig, name: str) {
+pub fn Rig.pick(mut r: Rig, name: str) {
     let (x, y, w, h) = r.control(name)
     r.click(0, x + w / 2.0, y + h / 2.0)
 }
@@ -11,14 +11,14 @@ priv fn Rig.pick(mut r: Rig, name: str) {
 // A beat of the song on a row of the lanes; a beat is 24 pixels.
 priv fn lane(beat: f64, row: f64) -> (f64, f64) { (TIMELINE_X + beat * 24.0, LANES_Y + row * ROW_H + 45.0) }
 
-priv fn Rig.twice(mut r: Rig, p: (f64, f64)) {
+pub fn Rig.twice(mut r: Rig, p: (f64, f64)) {
     r.press(0, p.0, p.1)
     r.send(5, 0, p.0, p.1)
     r.click(0, p.0, p.1)
 }
 
 // A beat of the song and a pitch in the open editor.
-priv fn Rig.spot(r: Rig, beat: f64, pitch: i32) -> (f64, f64) {
+pub fn Rig.spot(r: Rig, beat: f64, pitch: i32) -> (f64, f64) {
     let .Some(n) = r.m.notes else { assert false; return (0.0, 0.0) }
     let top = 900.0 - STATUS_H - r.m.notes_h() + 1.0 + TABS_H
     (GRID_X + n.roll.x_of(beat), top + GRID_Y + n.roll.y_of(pitch) + PITCH_H / 2.0)
@@ -228,9 +228,9 @@ test "notes are copied and cut into another clip, and land at the marker or the 
     assert r.m.song.clip_notes(first) is .Some(xs) && xs.len() == 2
 }
 
-priv fn Model.status_note(m: Model) -> str { if m.notes is .Some(n) { n.roll.notice.clone() } else { "" } }
+pub fn Model.status_note(m: Model) -> str { if m.notes is .Some(n) { n.roll.notice.clone() } else { "" } }
 
-priv fn Rig.look(mut r: Rig, left: f64, top: f64) {
+pub fn Rig.look(mut r: Rig, left: f64, top: f64) {
     let held = std.mem.replace(mut r.m.notes, .None)
     let .Some(n) = move held else { return }
     n.roll.left = left
@@ -312,4 +312,46 @@ test "moving and trimming the clip keeps the zoom and the place" {
     assert r.m.song.trim_end(first, 19.0) && r.m.song.trim_start(first, 16.5)
     r.redraw()
     assert std.f64.abs(places(r, 16.0).0 - old.0) < 0.001 && places(r, 16.0).2 == old.2
+}
+
+// What the host was asked to sound since the last time: key and velocity, or "-" for the end of a note.
+priv fn Rig.asked_notes(mut r: Rig) -> str {
+    let out = [if x < 0.0 { "-" } else { "${pitch_text((x / 128.0).to_i32())}:${x.to_u32() % 128}" } for (e, x) in r.m.effects if e == 193]
+    r.m.effects = []
+    std.text.join(out, " ")
+}
+
+test "pressed keys, drawn notes and dragged notes are heard while they are held" {
+    let r = writing()
+    r.asked_notes()
+    let p = r.spot(4.1, 60)
+    r.press(0, p.0, p.1)
+    assert r.asked_notes() == "C4:100"
+    r.lift(0, p.0, p.1)
+    assert r.asked_notes() == "-"
+    // Up two keys and back down one, without a repeat for a move to the side.
+    let up = r.spot(4.1, 62)
+    let last = r.spot(4.1, 61)
+    r.press(0, p.0, p.1)
+    r.move_to(0, up.0, up.1)
+    r.move_to(0, up.0 + 1.0, up.1)
+    r.move_to(0, last.0, last.1)
+    r.lift(0, last.0, last.1)
+    assert r.asked_notes() == "C4:100 D4:100 C#4:100 -" && written(r) == "4+4: C#4:0+0.25"
+    // A key of the piano, and a slide to the next one.
+    let (_, y) = r.spot(4.0, 64)
+    r.press(0, FILES_W + 10.0, y)
+    r.move_to(0, FILES_W + 10.0, y - PITCH_H)
+    r.lift(0, FILES_W + 10.0, y - PITCH_H)
+    assert r.asked_notes() == "E4:100 F4:100 -" && written(r) == "4+4: C#4:0+0.25"
+    // Switched off, only the piano is heard.
+    r.pick("Hear notes while writing")
+    r.click(0, last.0, last.1)
+    assert r.asked_notes() == ""
+    r.press(0, FILES_W + 10.0, y)
+    assert r.asked_notes() == "E4:100"
+    // Closing the editor ends what is held.
+    r.m.notes = .None
+    r.m.sound_written()
+    assert r.asked_notes() == "-"
 }

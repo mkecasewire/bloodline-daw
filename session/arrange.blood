@@ -1,59 +1,237 @@
-/// Building a whole arrangement at once, for imports.
+/// Building a whole song at once, for imports.
 namespace session
 
-/// Replaces all tracks and clips as one edit, and removes the rows of the clip launcher and all automation. Clips name their track by its `id` in `tracks`; everything gets new ids.
-/// Values out of range are clamped and clips are cut to their sample. Clips without a complete sample or a known track are
-/// left out, as is what a later clip on the same track covers. All become plain tracks without groups, sends or devices.
-/// False, changing nothing, beyond the project's limits and during a take.
-pub fn Session.arrange(mut s: Session, move tracks: Vec<Track>, move clips: Vec<Clip>) -> bool {
-    if s.take.is_some() || tracks.len() > MAX_TRACKS || clips.len() > MAX_CLIPS { return false }
+/// A song made elsewhere. Ids only say what belongs together: clips name their track, tracks their group, sends their
+/// return, lanes their device or send, and compressors the track they follow. The song gives everything new ids.
+pub struct Arrangement {
+    pub name: str = ""
+    pub bpm: f64 = DEFAULT_BPM
+    pub beats_per_bar: u32 = 4
+    pub loop_on: bool = false
+    pub loop_start: f64 = 0.0
+    pub loop_end: f64 = 16.0
+    pub master_gain: f64 = 1.0
+    /// In display order, a group above its members.
+    pub tracks: Vec<Track> = []
+    pub clips: Vec<Clip> = []
+    /// Lists of notes, and the clips that show them. The `sample` of such a clip is the place of its list.
+    pub notes: Vec<Vec<notes.Note>> = []
+    pub note_clips: Vec<Clip> = []
+    /// The clip launcher. The `sample` of a cell of notes is the place of its list.
+    pub rows: Vec<Row> = []
+    /// Cells with audio, and Stops.
+    pub cells: Vec<Cell> = []
+    pub note_cells: Vec<Cell> = []
+    pub main_effects: Vec<Device> = []
+    pub main_lanes: Vec<Lane> = []
+}
+
+/// A device with the default settings, for an `Arrangement`.
+pub fn new_device(id: u32, kind: u32) -> Device {
+    Device { id, kind, on: true, params: [x.default for x in catalog.params(kind)], samples: Vec.filled<u32>(catalog.sample_count(kind).to_u64(), 0) }
+}
+
+/// Replaces the song as one edit, with everything in it and the rows of the clip launcher; the samples stay.
+/// Values out of range are clamped and clips are cut to their sample. Left out are clips without a complete sample or
+/// a known track, and what a later clip on the same track covers; groups that are not above their members, sends to
+/// anything but a return, lanes without a control, and what an effect follows if that is unknown or goes in a circle. False, changing nothing, beyond the project's limits, for an
+/// invalid device, note, tempo or pitch of a clip, and during a take.
+pub fn Session.arrange(mut s: Session, move a: Arrangement) -> bool {
+    if s.take.is_some() || a.tracks.len() > MAX_TRACKS || a.clips.len() + a.note_clips.len() > MAX_CLIPS || a.rows.len() > MAX_ROWS { return false }
     let before = s.p.clone()
-    let bpm = s.p.bpm
-    let old = [t.id for t in tracks]
-    for t in mut tracks {
-        t.id = new_id(mut s.p)
-        t.name = clean_name(t.name) ?? "Track"
-        t.colour %= PALETTE_SIZE
-        t.gain = finite(t.gain, 0.0, MAX_GAIN)
-        t.pan = finite(t.pan, -1.0, 1.0)
-        t.kind = TRACK
-        t.group = 0
-        t.sends = []
-        t.instrument = .None
-        t.effects = []
-        t.lanes = []
+    let start = finite(a.loop_start, 0.0, MAX_BEATS - MIN_LOOP)
+    s.p = Project {
+        name: clean_name(a.name) ?? "Untitled", bpm: finite(a.bpm, MIN_BPM, MAX_BPM)
+        beats_per_bar: std.num.clamp(a.beats_per_bar, 1, MAX_BEATS_PER_BAR), loop_on: a.loop_on, loop_start: start
+        loop_end: finite(a.loop_end, start + MIN_LOOP, MAX_BEATS), master_gain: finite(a.master_gain, 0.0, MAX_GAIN)
+        metronome: before.metronome, next_id: before.next_id, ..empty_project()
     }
+    let old = [t.id for t in a.tracks]
+    place_tracks(mut s.p, a.tracks)
+    let main = Track {
+        id: 0, name: "", colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false, effects: a.main_effects, lanes: a.main_lanes
+    }
+    keep_known(mut main)
+    renew_parts(mut s.p, mut main)
+    s.p.main_effects = main.effects.clone()
+    place_keys(mut s.p, old)
+    s.p.main_lanes = fitted_lanes(s.p, 0, main.lanes)
+
     let kept: Vec<Clip> = []
-    for c in clips {
-        let .Some(row) = old.find_index { id => id == c.track } else { continue }
+    for c in a.clips {
         let .Some(k) = sample_index(s.samples, c.sample) else { continue }
-        let length = s.samples[k].seconds()
-        if !s.samples[k].complete() || !within(c.start, 0.0, MAX_BEATS) || !within(c.offset, 0.0, length) { continue }
-        let dur = std.f64.min(c.dur, length - c.offset)
-        if !(c.dur >= MIN_CLIP_S && dur >= MIN_CLIP_S) { continue }
-        let made = Clip {
-            id: 0, track: tracks[row].id, sample: c.sample, name: clean_name(c.name) ?? "Audio"
-            start: c.start, offset: c.offset, dur, gain: finite(c.gain, 0.0, MAX_GAIN)
-            fade_in: finite(c.fade_in, 0.0, dur), fade_out: finite(c.fade_out, 0.0, dur)
-        }
-        fit_fades(mut made)
-        kept.push(move made)
+        if s.samples[k].complete() { place_clip(s.p, old, c, c.sample, s.samples[k].seconds(), mut kept) }
+    }
+    let lists: Vec<u32> = []
+    for xs in a.notes {
+        let .Some(clean) = tidy(xs) else { return take_back(mut s, move before) }
+        lists.push(add_list(mut s, move clean, Wheels {}))
+    }
+    for c in a.note_clips {
+        if c.sample.to_u64() >= lists.len() { continue }
+        place_clip(s.p, old, Clip { tempo: NOTE_TEMPO, pitch: 0.0, ..c.clone() }, lists[c.sample.to_u64()], MAX_BEATS, mut kept)
     }
     kept.sort_by { a, b =>
         if a.track != b.track { a.track.cmp(b.track) } else if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal }
     }
+    let bpm = s.p.bpm
     for i in 1..kept.len() {
         let start = kept[i].start
         if kept[i - 1].track == kept[i].track && kept[i - 1].end(bpm) > start + TOUCH { keep_head(mut kept[i - 1], start, bpm) }
     }
     kept.retain { c => c.dur >= MIN_CLIP_S }
     for c in mut kept { c.id = new_id(mut s.p) }
-    s.p.tracks = tracks
     s.p.clips = kept
-    s.p.main_lanes = []
-    s.p.rows = []
-    s.p.cells = []
+    place_cells(mut s, old, lists, a.rows, a.cells, a.note_cells)
+    // Whatever cannot be saved and opened again is refused here.
+    if (try check_project(s.p, s.samples, s.lists)).is_err() { return take_back(mut s, move before) }
     finish(mut s, move before)
+}
+
+/// Forgets the undo history, what was made from plugins, and the samples that are neither used nor in `keep`.
+pub fn Session.start_over(mut s: Session, keep: [u32]) {
+    s.commit()
+    s.undos.clear()
+    s.redos.clear()
+    s.renders.clear()
+    s.samples.retain { x => has(keep, x.id) || uses(s.p, x.id) }
+    sweep(mut s)
+    s.rev += 1
+    new_material(mut s)
+}
+
+priv fn take_back(mut s: Session, move before: Project) -> bool {
+    s.p = before
+    sweep(mut s)
+    false
+}
+
+priv fn place_tracks(mut p: Project, tracks: Vec<Track>) {
+    let rows = [(t.id, new_id(mut p)) for t in tracks]
+    let returns = [t.id for t in tracks if t.kind == RETURN]
+    for i in 0..tracks.len() {
+        let t = tracks[i].clone()
+        let kind = if t.kind <= RETURN { t.kind } else { TRACK }
+        let inside = kind != RETURN && tracks[0..i].any({ g => g.kind == GROUP && g.id == t.group })
+        let sends: Vec<Send> = []
+        for x in t.sends {
+            if kind == RETURN || !has(returns, x.to) { continue }
+            let to = renamed(rows, x.to)
+            if !sends.view_of().any({ y => y.to == to }) { sends.push(Send { id: x.id, to, gain: finite(x.gain, 0.0, MAX_GAIN) }) }
+        }
+        let made = Track {
+            id: rows[i].1, name: clean_name(t.name) ?? "Track", colour: t.colour % PALETTE_SIZE
+            gain: finite(t.gain, 0.0, MAX_GAIN), pan: finite(t.pan, -1.0, 1.0), kind
+            group: if inside { renamed(rows, t.group) } else { 0 }, solo: t.solo && kind != RETURN, sends, ..t
+        }
+        made.frozen = .None
+        keep_known(mut made)
+        renew_parts(mut p, mut made)
+        p.tracks.push(move made)
+        p.tracks[i].lanes = fitted_lanes(p, p.tracks[i].id, p.tracks[i].lanes)
+    }
+}
+
+// The last cell of a place counts. Left out are cells without a row, a track, or complete audio or notes.
+priv fn place_cells(mut s: Session, old: [u32], lists: [u32], rows: Vec<Row>, cells: Vec<Cell>, note_cells: Vec<Cell>) {
+    let named = [(r.id, new_id(mut s.p)) for r in rows]
+    for i in 0..rows.len() { s.p.rows.push(Row { id: named[i].1, name: clean_name(rows[i].name) ?? "Row" }) }
+    for i in 0..cells.len() + note_cells.len() {
+        let noted = i >= cells.len()
+        let c = if noted { note_cells[i - cells.len()].clone() } else { cells[i].clone() }
+        let .Some(at) = old.find_index({ id => id == c.track }) else { continue }
+        let (row, track) = (renamed(named, c.row), s.p.tracks[at].id)
+        if !is_place(s.p, row, track) { continue }
+        let .Some(x) = c.clip else {
+            put_cell(mut s.p, Cell { row, track, clip: .None })
+            continue
+        }
+        let made = x.clone()
+        let length = MAX_BEATS
+        if noted {
+            if x.sample.to_u64() >= lists.len() { continue }
+            made.sample = lists[x.sample.to_u64()]
+            made.tempo = NOTE_TEMPO
+            made.pitch = 0.0
+        } else {
+            let .Some(k) = sample_index(s.samples, x.sample) else { continue }
+            if !s.samples[k].complete() { continue }
+            length = s.samples[k].seconds()
+        }
+        if !within(x.offset, 0.0, length) || !(x.dur > 0.0) { continue }
+        made.dur = std.f64.min(x.dur, length - x.offset)
+        if !(made.seconds(s.p.bpm) >= MIN_CELL_S && made.beats(s.p.bpm) >= MIN_CELL_BEATS) { continue }
+        made.id = new_id(mut s.p)
+        made.name = clean_name(x.name) ?? if noted { "Notes" } else { "Audio" }
+        made.gain = finite(x.gain, 0.0, MAX_GAIN)
+        made.fade_in = finite(x.fade_in, 0.0, made.dur)
+        made.fade_out = finite(x.fade_out, 0.0, made.dur - made.fade_in)
+        put_cell(mut s.p, Cell { row, track, clip: .Some(move made) })
+    }
+}
+
+// Gives the effects the new ids of the tracks they follow, one by one, so that only those that close a circle are lost.
+priv fn place_keys(mut p: Project, old: [u32]) {
+    let wanted: Vec<(u64, u64, u32, bool)> = []
+    for i in 0..p.tracks.len() + 1 {
+        let main = i == p.tracks.len()
+        let n = if main { p.main_effects.len() } else { p.tracks[i].effects.len() }
+        for k in 0..n {
+            let d = if main { p.main_effects[k].clone() } else { p.tracks[i].effects[k].clone() }
+            if d.key == 0 { continue }
+            if old.find_index({ id => id == d.key }) is .Some(row) { wanted.push((i, k, p.tracks[row].id, d.key_before)) }
+            set_key(mut p, i, k, 0, false)
+        }
+    }
+    for (i, k, key, before) in wanted {
+        set_key(mut p, i, k, key, before)
+        if !keys_fit(p) { set_key(mut p, i, k, 0, false) }
+    }
+}
+
+// `row` is that of a track, or the number of tracks for the main track.
+priv fn set_key(mut p: Project, row: u64, at: u64, key: u32, before: bool) {
+    if row == p.tracks.len() {
+        p.main_effects[at].key = key
+        p.main_effects[at].key_before = before
+    } else {
+        p.tracks[row].effects[at].key = key
+        p.tracks[row].effects[at].key_before = before
+    }
+}
+
+// Drops the lanes of devices and sends that are not there.
+priv fn keep_known(mut t: Track) {
+    let ids = [d.id for d in track_devices(t)]
+    for x in t.sends { ids.push(x.id) }
+    t.lanes.retain { l => l.target == 0 || has(ids, l.target) }
+}
+
+// The lanes that have a control and a course, the first for each control, with their values in range.
+priv fn fitted_lanes(p: Project, track: u32, lanes: Vec<Lane>) -> Vec<Lane> {
+    let made: Vec<Lane> = []
+    for l in lanes {
+        let id = Control { track, target: l.target, param: l.param }
+        let .Some(r) = limits_of(p, id) else { continue }
+        if l.points.is_empty() || !in_order(l.points) || lane_index(made, id).is_some() { continue }
+        made.push(Lane { points: tidy_points(r, l.points), ..l.clone() })
+    }
+    made
+}
+
+// Adds a clip to `kept`, cut to its source, if it can play. `old` holds the ids its track is named by.
+priv fn place_clip(p: Project, old: [u32], c: Clip, sample: u32, length: f64, mut kept: Vec<Clip>) {
+    let .Some(row) = old.find_index { id => id == c.track } else { return }
+    if p.tracks[row].kind != TRACK || !within(c.start, 0.0, MAX_BEATS) || !within(c.offset, 0.0, length) { return }
+    let dur = std.f64.min(c.dur, length - c.offset)
+    if !(c.dur >= MIN_CLIP_S && dur >= MIN_CLIP_S) { return }
+    let made = Clip {
+        id: 0, track: p.tracks[row].id, sample, name: clean_name(c.name) ?? if length == MAX_BEATS { "Notes" } else { "Audio" }
+        dur, gain: finite(c.gain, 0.0, MAX_GAIN), fade_in: finite(c.fade_in, 0.0, dur), fade_out: finite(c.fade_out, 0.0, dur), ..c.clone()
+    }
+    if !valid_line(made.line, length) || length == MAX_BEATS { made.line = [] }
+    fit_fades(mut made)
+    kept.push(move made)
 }
 
 // Clamped; the lower limit for NaN.

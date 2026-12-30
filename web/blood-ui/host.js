@@ -52,12 +52,12 @@ const HOST_STYLE_CSS = `@layer blood-ui-host {
   #surface { position: relative; }
   #surface > :is(canvas, #access, #access-overlay),
   :is(#access, #access-overlay) button { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-  /* Bloodline: square, dark on light */
+  /* Bloodline: square, in the theme's colours (web/style.css) */
   :is(#access, #access-overlay) button { margin: 0; background: none; border: 0; padding: 0; color: transparent; border-radius: 0; }
-  :is(#access, #access-overlay) button:focus-visible { outline: 2px solid #2457A6; outline-offset: -1px; }
-  :is(#access, #access-overlay) input { position: absolute; top: 0; left: 0; margin: 0; pointer-events: auto; user-select: text; touch-action: auto; background: transparent; border: 0; padding: 0 6px; font: 12px system-ui; color: #161616; caret-color: #161616; border-radius: 0; min-width: 0; box-sizing: border-box; outline: none; }
+  :is(#access, #access-overlay) button:focus-visible { outline: 2px solid var(--on-ink); outline-offset: -1px; }
+  :is(#access, #access-overlay) input { position: absolute; top: 0; left: 0; margin: 0; pointer-events: auto; user-select: text; touch-action: auto; background: transparent; border: 0; padding: 0 6px; font: 12px system-ui; color: var(--text); caret-color: var(--text); border-radius: 0; min-width: 0; box-sizing: border-box; outline: none; }
   :is(#access, #access-overlay):not(.blood-focus) input:focus-visible,
-  :is(#access, #access-overlay).no-shapes input:focus-visible { outline: 2px solid #2457A6; outline-offset: -1px; }
+  :is(#access, #access-overlay).no-shapes input:focus-visible { outline: 2px solid var(--on-ink); outline-offset: -1px; }
   @media (forced-colors: none) {
     :is(#access, #access-overlay).blood-focus:not(.no-shapes) button:focus-visible { outline: none; }
   }
@@ -311,7 +311,7 @@ const HELD_CURSORS = { grab: 'grabbing' }
 const NAMED_KEYS = { ' ': 32, Home: 63273, End: 63275, Delete: 63272, Backspace: 127, ArrowUp: 63232, ArrowDown: 63233, ArrowLeft: 63234, ArrowRight: 63235 }
 const PLAIN_KEYS = new Set(Object.keys(NAMED_KEYS))
 const PLAIN_LETTERS = new Set(['w', 'd', 'v', 'g', 'm'])
-const COMMAND_KEYS = new Set(['l', 'e', 'd', 'z', 'y', 'a', 'c', 'x', 'v', 'j'])
+const COMMAND_KEYS = new Set(['l', 'e', 'd', 'z', 'y', 'a', 'c', 'x', 'v', 'j', 'k'])
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 export const modBits = e => (e.metaKey ? (isMac ? 1 : 8) : 0) | (e.ctrlKey ? (isMac ? 8 : 1) : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0)
 // Bloodline: use the host function-key codes. Blood gives focused controls first choice of arrows.
@@ -323,18 +323,22 @@ export function shortcutCode(e) {
   if (mods === 0 && e.key === 'Enter') return e.target?.tagName === 'BUTTON' ? 0 : 13
   if (mods === 2 && e.key === 'F10') return 63245
   if (mods === 0 && e.key === 'ContextMenu') return 63285
-  if (mods === 0 && e.key === 'PageUp') return 63276
-  if (mods === 0 && e.key === 'PageDown') return 63277
   if (mods === 0 && (e.key === '-' || e.key === '−')) return 45
   if (mods === 0 && PLAIN_LETTERS.has(letter)) return letter.codePointAt(0)
   if ((mods & ~2) === 0) {
     if (e.key === '+') return 43
     if (letter === 'z') return 122
+    if (letter === 'm') return 109
+    if (e.key === 'PageUp') return 63276
+    if (e.key === 'PageDown') return 63277
     return PLAIN_KEYS.has(e.key) ? NAMED_KEYS[e.key] : 0
   }
   if ((mods === 1 && COMMAND_KEYS.has(letter)) || (mods === 3 && letter === 'z')) return letter.codePointAt(0)
   return (mods & ~2) === 4 && letter === 't' ? 116 : 0
 }
+// Ctrl+K opens the search from any field. In a field of a menu, Up, Down and the page keys choose a line of its list.
+const LIST_KEYS = new Set([63232, 63233, 63276, 63277])
+export const worksWhileTyping = (code, mods, inMenu) => (code === 107 && mods === 1) || (inMenu && mods === 0 && LIST_KEYS.has(code))
 const keyCode = key => key === 'Enter' ? 13
   : key === 'Escape' ? 27
   : typeof key === 'string' && key.length === 1 ? key.codePointAt(0)
@@ -1103,14 +1107,18 @@ export async function start(opts = {}) {
     const nextW = posFinite(surface.clientWidth)
     const nextH = fixedHeight || posFinite(surface.clientHeight)
     const rawDpr = typeof devicePixelRatio === 'number' ? posFinite(devicePixelRatio) : 0
-    const nextS = Math.min(rawDpr || 1, 3)
+    // Bloodline: the page may scale the surface (web/style.css). The canvases then have a pixel for each of the screen's.
+    const box = surface.getBoundingClientRect()
+    const size = posFinite(box.width / surface.offsetWidth) || 1
+    const pixels = Math.min(rawDpr || 1, 3)
+    const nextS = pixels * (Math.abs(size - 1) < 0.01 ? 1 : size)
     if (!nextW || !nextH || (nextW === width && nextH === height && nextS === scale)) return
     width = nextW
     height = nextH
     scale = nextS
     for (const canvas of surface.querySelectorAll('canvas')) {
-      canvas.width = Math.round(width * scale)
-      canvas.height = Math.round(height * scale)
+      canvas.width = Math.round(scale === pixels ? width * scale : box.width * pixels)
+      canvas.height = Math.round(scale === pixels ? height * scale : box.height * pixels)
     }
     send(ev.resize, 0, Math.round(width * 16), Math.round(height * 16))
   }
@@ -1258,11 +1266,11 @@ export async function start(opts = {}) {
     const inSurface = node => !!node && (surface.contains(node) || access.contains(node) || accessOverlay.contains(node))
     // Bloodline: runs before the stock handlers and takes only the app's own shortcuts.
     listen(window, 'keydown', e => {
-      if (tornDown || ui.dead || e.defaultPrevented || e.isComposing || isTextTarget(e.target)) return
+      if (tornDown || ui.dead || e.defaultPrevented || e.isComposing) return
       const inside = inSurface(e.target)
       if (!inside && !isRootTarget(e.target)) return
       const code = shortcutCode(e)
-      if (!code) return
+      if (!code || (isTextTarget(e.target) && !worksWhileTyping(code, modBits(e), accessOverlay.contains(e.target)))) return
       e.preventDefault()
       e.stopPropagation()
       if (!e.repeat || (e.key !== ' ' && code !== 116)) send(ev.key, modBits(e), code)

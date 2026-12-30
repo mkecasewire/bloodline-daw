@@ -11,8 +11,6 @@ priv const AUTO_MIN_H: f64 = 72.0
 priv const AUTO_MAX_H: f64 = 320.0
 // Room above the highest value and below the lowest one.
 priv const AUTO_PAD: f64 = 10.0
-priv const PAPER_LINE: u32 = 0xD6D8D9
-priv const PAPER_BAR: u32 = 0xA9ABAD
 priv const POINT_PX: f64 = 9.0
 /// How near the pointer has to be to a point.
 priv const REACH_PX: f64 = 7.0
@@ -20,14 +18,11 @@ priv const REACH_PX: f64 = 7.0
 priv const THIN: f64 = 0.008
 // Beats closer than this are the same beat.
 priv const SAME: f64 = 0.000000001
+// Between the values whose texts the lane has.
+priv const PLUGIN_STEPS: f64 = 1000.0
 priv const MENU_ROWS: u64 = 16
 priv const MENU_GROUP_W: f64 = 130.0
 priv const MENU_NAME_W: f64 = 170.0
-
-/// A value at a beat of the song. Between points it runs straight, outside them it holds. Two points on one beat are a
-/// jump: the first counts up to the beat, the second from it on.
-@derive(Copy, Eq, Show)
-pub struct LanePoint { pub beat: f64, pub value: f64 }
 
 /// What a lane controls, which gives its range, its scale and its texts.
 @derive(Copy, Eq)
@@ -37,6 +32,8 @@ pub enum LaneKnob {
     Pan
     /// A setting of a kind of device in `catalog`.
     Setting { kind: u32, index: u32 }
+    /// A setting of a plugin, from 0 to 1, which only the plugin can put in words.
+    Plugin
 }
 
 /// A parameter in the lane's menu. Those of one group stand together.
@@ -103,16 +100,16 @@ priv struct LaneDrag {
     at: Touch
     beat: f64
     h: f64
-    before: Vec<LanePoint>
+    before: Vec<session.Point>
     picked: Vec<bool>
     span: Option<(f64, f64)>
     // `before` with the point that this press added, if it did. Movements start from it.
-    list: Vec<LanePoint>
+    list: Vec<session.Point>
     was_picked: bool
     added: bool = false
     // Draws by hand: the points so far, in order.
     drawing: bool = false
-    stroke: Vec<LanePoint> = []
+    stroke: Vec<session.Point> = []
     // How far up it was moved, as a part of the lane's height.
     lift: f64 = 0.0
     // Whether it went far enough to count, at all, sideways and up or down.
@@ -135,6 +132,8 @@ pub struct AutoLane {
     /// Index of the track's colour.
     pub colour: u32 = 0
     pub knob: LaneKnob
+    /// How a plugin writes its values, evenly from the lowest to the highest. Empty for anything else.
+    pub texts: Vec<str> = []
     /// The parameter's own value, which counts while there are no points.
     pub base: f64
     /// The parameters to choose from.
@@ -153,14 +152,14 @@ pub struct AutoLane {
     priv step: f64 = 0.0
     priv playhead: f64 = 0.0
     // In order of beat, at most two on one; `picked` has one entry for each.
-    priv list: Vec<LanePoint> = []
+    priv list: Vec<session.Point> = []
     priv picked: Vec<bool> = []
     // How many are selected and which is the first, for drawing.
     priv chosen_count: u64 = 0
     priv chosen_first: u64 = 0
     // The selected time.
     priv span: Option<(f64, f64)> = .None
-    priv made: Option<Vec<LanePoint>> = .None
+    priv made: Option<Vec<session.Point>> = .None
     priv wished: Option<LaneWish> = .None
     priv drag: Option<LaneDrag> = .None
     // The last press added a point, so a double click does not open it.
@@ -180,7 +179,7 @@ pub fn AutoLane.new(id: u32, home: ui.Id, head: ui.Id, name: str, knob: LaneKnob
 
 /// Shows these points. False, changing nothing, if they are out of order, off the song, outside the parameter's range or
 /// more than two on a beat.
-pub fn AutoLane.show(mut l: AutoLane, xs: [LanePoint]) -> bool {
+pub fn AutoLane.show(mut l: AutoLane, xs: [session.Point]) -> bool {
     if !in_order(xs) || xs.any({ p => !l.knob.accepts(p.value) }) { return false }
     l.list = xs.to_vec()
     l.picked = Vec.filled(xs.len, false)
@@ -197,13 +196,13 @@ pub fn AutoLane.show(mut l: AutoLane, xs: [LanePoint]) -> bool {
 }
 
 /// Whether it shows these points already, apart from a gesture under way.
-pub fn AutoLane.shows(l: AutoLane, xs: [LanePoint]) -> bool {
+pub fn AutoLane.shows(l: AutoLane, xs: [session.Point]) -> bool {
     if l.drag is .Some(d) { return d.before.view_of() == xs }
     l.list.view_of() == xs
 }
 
 /// The new points after a finished gesture, once. None left means that the lane is deleted.
-pub fn AutoLane.take(mut l: AutoLane) -> Option<Vec<LanePoint>> { std.mem.replace(mut l.made, .None) }
+pub fn AutoLane.take(mut l: AutoLane) -> Option<Vec<session.Point>> { std.mem.replace(mut l.made, .None) }
 
 /// What the controls asked for, once.
 pub fn AutoLane.wish(mut l: AutoLane) -> Option<LaneWish> { std.mem.replace(mut l.wished, .None) }
@@ -238,6 +237,20 @@ pub fn AutoLane.busy(l: AutoLane) -> bool {
     l.drag.is_some() || l.typing.is_some() || l.asking || l.span.is_some() || !(l.menu is .None)
 }
 
+/// Whether the pointer is on it, or it is being dragged.
+pub fn AutoLane.touched(l: AutoLane) -> bool { l.drag.is_some() || !(l.hover is .None) }
+
+pub fn AutoLane.has_menu(l: AutoLane) -> bool { !(l.menu is .None) }
+
+/// Selects nothing, because something else has been selected.
+pub fn AutoLane.drop_selection(mut l: AutoLane) {
+    if l.chosen_count == 0 && l.span.is_none() { return }
+    l.pick_none()
+    l.typing = .None
+    l.recount()
+    l.revision += 1
+}
+
 /// The status line: what went wrong, or what the pointer can do here.
 pub fn AutoLane.hint(l: AutoLane) -> str {
     if !l.notice.is_empty() { return l.notice.clone() }
@@ -266,6 +279,7 @@ pub fn LaneKnob.accepts(k: LaneKnob, value: f64) -> bool {
     match k {
         .Gain => value >= 0.0 && value <= session.MAX_GAIN
         .Pan => value >= -1.0 && value <= 1.0
+        .Plugin => value >= 0.0 && value <= 1.0
         .Setting { .. } => if k.param() is .Some(p) { p.accepts(value) } else { false }
     }
 }
@@ -275,6 +289,7 @@ pub fn LaneKnob.up(k: LaneKnob, p: Option<catalog.Param>, value: f64) -> f64 {
     match k {
         .Gain => fader_at(value)
         .Pan => (value + 1.0) / 2.0
+        .Plugin => value
         .Setting { .. } => if p is .Some(x) { std.f64.clamp(travel_of(x, value), 0.0, 1.0) } else { 0.0 }
     }
 }
@@ -284,6 +299,8 @@ pub fn LaneKnob.value(k: LaneKnob, p: Option<catalog.Param>, up: f64) -> f64 {
     match k {
         .Gain => fader_gain(up)
         .Pan => std.f64.clamp(up, 0.0, 1.0) * 2.0 - 1.0
+        // Where the plugin has said how it writes the value.
+        .Plugin => std.f64.round(std.f64.clamp(up, 0.0, 1.0) * PLUGIN_STEPS) / PLUGIN_STEPS
         .Setting { .. } => if p is .Some(x) { if x.whole { std.f64.round(value_at(x, up)) } else { value_at(x, up) } } else { 0.0 }
     }
 }
@@ -295,7 +312,7 @@ priv fn LaneKnob.settle(k: LaneKnob, value: f64) -> f64 { if k.param() is .Some(
 priv fn LaneKnob.straight(k: LaneKnob, p: Option<catalog.Param>) -> bool {
     match k {
         .Gain => false
-        .Pan => true
+        .Pan | .Plugin => true
         .Setting { .. } => if p is .Some(x) { !x.whole && std.f64.abs(travel_of(x, (x.min + x.max) / 2.0) - 0.5) < 0.01 } else { true }
     }
 }
@@ -307,6 +324,7 @@ pub fn LaneKnob.text(k: LaneKnob, value: f64) -> str {
     match k {
         .Gain => gain_text(value)
         .Pan => pan_text(value)
+        .Plugin => "${short_number(value * 100.0, 1)} %"
         .Setting { kind, index } => {
             let .Some(p) = k.param() else { return "" }
             if is_switch(p) { if value >= 0.5 { "On" } else { "Off" } } else if p.whole { choice_text(kind, index, value) } else { setting_text(p, value) }
@@ -322,6 +340,7 @@ pub fn LaneKnob.parse(k: LaneKnob, text: str) -> Option<f64> {
         .Pan => if plain == "c" { .Some(0.0) }
             else if plain.ends_with("l") { if parse_number(plain, "l") is .Some(x) { .Some(-x / 50.0) } else { .None } }
             else if parse_number(plain, "r") is .Some(x) { .Some(x / 50.0) } else { .None }
+        .Plugin => if parse_number(plain, "%") is .Some(x) { .Some(x / 100.0) } else { .None }
         .Setting { .. } => {
             let .Some(p) = k.param() else { return .None }
             if is_switch(p) && plain == "on" { .Some(1.0) } else if is_switch(p) && plain == "off" { .Some(0.0) } else { parse_setting(p, plain) }
@@ -330,10 +349,25 @@ pub fn LaneKnob.parse(k: LaneKnob, text: str) -> Option<f64> {
     if x is .Some(value) && k.accepts(value) { x } else { .None }
 }
 
+/// A value as the lane shows it: in the words of the plugin, if it has any.
+pub fn AutoLane.text(l: AutoLane, value: f64) -> str {
+    if l.texts.len() < 2 { return l.knob.text(value) }
+    let x = l.texts[std.f64.round(std.f64.clamp(value, 0.0, 1.0) * (l.texts.len() - 1).to_f64()).to_u64()]
+    if x.trim().is_empty() { l.knob.text(value) } else { x.clone() }
+}
+
+/// The value that a text stands for, in the words of the plugin too.
+pub fn AutoLane.parse(l: AutoLane, text: str) -> Option<f64> {
+    let plain = std.text.lower(text.trim())
+    for i in 0..l.texts.len() { if !plain.is_empty() && std.text.lower(l.texts[i].trim()) == plain { return .Some(i.to_f64() / (l.texts.len() - 1).to_f64()) } }
+    l.knob.parse(text)
+}
+
 priv fn LaneKnob.help(k: LaneKnob) -> str {
     match k {
         .Gain => "Type a level in decibels, up to 12, or off."
         .Pan => "Type a position from 50L to 50R, or C."
+        .Plugin => "Type a value exactly as the plugin writes it, or a percentage from 0 to 100 %."
         .Setting { .. } => {
             let .Some(p) = k.param() else { return "" }
             if is_switch(p) { "Type on or off." } else if p.whole { "Type a number from ${short_number(p.min, 0)} to ${short_number(p.max, 0)}." }
@@ -344,7 +378,7 @@ priv fn LaneKnob.help(k: LaneKnob) -> str {
 
 // Lists of points
 
-priv fn in_order(xs: [LanePoint]) -> bool {
+priv fn in_order(xs: [session.Point]) -> bool {
     for i in 0..xs.len {
         if !(xs[i].beat >= 0.0 && xs[i].beat <= session.MAX_BEATS) { return false }
         if i > 0 && xs[i].beat < xs[i - 1].beat { return false }
@@ -354,7 +388,7 @@ priv fn in_order(xs: [LanePoint]) -> bool {
 }
 
 /// The value of a curve at a beat, on the side after it or before it. The list must not be empty.
-priv fn curve_at(xs: [LanePoint], beat: f64, after: bool) -> f64 {
+priv fn curve_at(xs: [session.Point], beat: f64, after: bool) -> f64 {
     let k = std.slice.partition_point(xs) { p => if after { p.beat <= beat } else { p.beat < beat } }
     if k == 0 { return xs[0].value }
     if k == xs.len { return xs[k - 1].value }
@@ -363,32 +397,32 @@ priv fn curve_at(xs: [LanePoint], beat: f64, after: bool) -> f64 {
 }
 
 // Adds a point and says where it went. On a beat that has one it makes a jump, and it replaces its side of a jump.
-priv fn inserted(xs: [LanePoint], p: LanePoint, before: bool) -> (Vec<LanePoint>, u64) {
+priv fn inserted(xs: [session.Point], p: session.Point, before: bool) -> (Vec<session.Point>, u64) {
     let from = std.slice.partition_point(xs) { x => x.beat < p.beat - SAME }
     let to = std.slice.partition_point(xs) { x => x.beat <= p.beat + SAME }
     let at = if before || to == from { from } else { from + 1 }
     let out = xs[0..at].to_vec()
-    out.push(if to > from { LanePoint { beat: xs[from].beat, ..p } } else { p })
+    out.push(if to > from { session.Point { beat: xs[from].beat, ..p } } else { p })
     for x in xs[(if to - from == 2 { at + 1 } else { at })..xs.len] { out.push(x) }
     (out, at)
 }
 
 // Replaces the curve between the ends of `middle` and leaves it as it was outside, with jumps where they do not meet.
 // Also gives the place of the first point of `middle`.
-priv fn spliced(k: LaneKnob, xs: [LanePoint], middle: [LanePoint], base: f64) -> (Vec<LanePoint>, u64) {
+priv fn spliced(k: LaneKnob, xs: [session.Point], middle: [session.Point], base: f64) -> (Vec<session.Point>, u64) {
     let (first, last) = (middle[0], middle[middle.len - 1])
     let (old_in, old_out) = if xs.len == 0 { (base, base) } else { (k.settle(curve_at(xs, first.beat, false)), k.settle(curve_at(xs, last.beat, true))) }
     let out = [p for p in xs if p.beat < first.beat - SAME]
-    if first.beat > 0.0 && std.f64.abs(old_in - first.value) > SAME { out.push(LanePoint { beat: first.beat, value: old_in }) }
+    if first.beat > 0.0 && std.f64.abs(old_in - first.value) > SAME { out.push(session.Point { beat: first.beat, value: old_in }) }
     let at = out.len()
     for p in middle { out.push(p) }
-    if std.f64.abs(old_out - last.value) > SAME { out.push(LanePoint { beat: last.beat, value: old_out }) }
+    if std.f64.abs(old_out - last.value) > SAME { out.push(session.Point { beat: last.beat, value: old_out }) }
     for p in xs { if p.beat > last.beat + SAME { out.push(p) } }
     (out, at)
 }
 
 // Leaves out points while the curve stays within `THIN` of all of them.
-priv fn AutoLane.thinned(l: AutoLane, xs: [LanePoint]) -> Vec<LanePoint> {
+priv fn AutoLane.thinned(l: AutoLane, xs: [session.Point]) -> Vec<session.Point> {
     if xs.len < 3 { return xs.to_vec() }
     let p = l.knob.param()
     let keep = Vec.filled(xs.len, false)
@@ -461,14 +495,14 @@ priv fn AutoLane.pick_run(mut l: AutoLane, first: u64, count: u64) {
     l.picked = [i >= first && i < first + count for i in 0..l.list.len()]
 }
 
-priv fn AutoLane.finish(mut l: AutoLane, before: Vec<LanePoint>) {
+priv fn AutoLane.finish(mut l: AutoLane, before: Vec<session.Point>) {
     if l.list == before { return }
     l.made = .Some(l.list.clone())
     if l.list.is_empty() { l.span = .None }
 }
 
 /// The selected points.
-priv fn AutoLane.chosen(l: AutoLane) -> Vec<LanePoint> { [l.list[i] for i in 0..l.list.len() if l.picked[i]] }
+priv fn AutoLane.chosen(l: AutoLane) -> Vec<session.Point> { [l.list[i] for i in 0..l.list.len() if l.picked[i]] }
 
 // Notes the selection for drawing, so that no frame has to look through all points.
 priv fn AutoLane.recount(mut l: AutoLane) {
@@ -486,7 +520,7 @@ priv fn AutoLane.lead(l: AutoLane) -> Option<u64> {
 }
 
 // `by`, limited so that no selected point passes one that stays, or an end of the song.
-priv fn sideways(xs: [LanePoint], picked: [bool], by: f64) -> f64 {
+priv fn sideways(xs: [session.Point], picked: [bool], by: f64) -> f64 {
     let (low, high) = (-session.MAX_BEATS, session.MAX_BEATS)
     for i in 0..xs.len {
         if !picked[i] { continue }
@@ -497,17 +531,17 @@ priv fn sideways(xs: [LanePoint], picked: [bool], by: f64) -> f64 {
 }
 
 // These values, all moved up by the same part of the lane as far as every one stays in it.
-priv fn AutoLane.raised(l: AutoLane, xs: [LanePoint], up: f64) -> Vec<LanePoint> {
+priv fn AutoLane.raised(l: AutoLane, xs: [session.Point], up: f64) -> Vec<session.Point> {
     if xs.len == 0 || up == 0.0 { return xs.to_vec() }
     let p = l.knob.param()
     let places = [l.knob.up(p, x.value) for x in xs]
     let (low, high) = (0.0f64 - places.fold(1.0, |a, x| std.f64.min(a, x)), 1.0 - places.fold(0.0, |a, x| std.f64.max(a, x)))
     let by = std.f64.clamp(up, low, high)
-    [LanePoint { beat: xs[i].beat, value: l.knob.value(p, places[i] + by) } for i in 0..xs.len]
+    [session.Point { beat: xs[i].beat, value: l.knob.value(p, places[i] + by) } for i in 0..xs.len]
 }
 
 // Moves the marked points of `xs`. False, changing nothing, where three would come to lie on one beat.
-priv fn AutoLane.moved(mut l: AutoLane, xs: [LanePoint], picked: [bool], by: f64, up: f64) -> bool {
+priv fn AutoLane.moved(mut l: AutoLane, xs: [session.Point], picked: [bool], by: f64, up: f64) -> bool {
     let mine = l.raised([xs[i] for i in 0..xs.len if picked[i]], up)
     let shift = sideways(xs, picked, by)
     let k: u64 = 0
@@ -516,7 +550,7 @@ priv fn AutoLane.moved(mut l: AutoLane, xs: [LanePoint], picked: [bool], by: f64
         if !picked[i] { continue }
         // Rounding must not carry it past its neighbour.
         let beat = std.f64.clamp(xs[i].beat + shift, if i == 0 { 0.0 } else { out[i - 1].beat }, if i + 1 < xs.len && !picked[i + 1] { xs[i + 1].beat } else { session.MAX_BEATS })
-        out[i] = LanePoint { beat, value: mine[k].value }
+        out[i] = session.Point { beat, value: mine[k].value }
         k += 1
     }
     if !in_order(out) { return false }
@@ -526,12 +560,12 @@ priv fn AutoLane.moved(mut l: AutoLane, xs: [LanePoint], picked: [bool], by: f64
 }
 
 // Raises the curve between two beats and leaves the rest as it is.
-priv fn AutoLane.lifted(mut l: AutoLane, xs: [LanePoint], span: (f64, f64), up: f64) {
+priv fn AutoLane.lifted(mut l: AutoLane, xs: [session.Point], span: (f64, f64), up: f64) {
     let (from, to) = span
     let (a, b) = if xs.len == 0 { (l.base, l.base) } else { (l.knob.settle(curve_at(xs, from, true)), l.knob.settle(curve_at(xs, to, false))) }
-    let part: Vec<LanePoint> = [LanePoint { beat: from, value: a }]
+    let part: Vec<session.Point> = [session.Point { beat: from, value: a }]
     for p in xs { if p.beat > from + SAME && p.beat < to - SAME { part.push(p) } }
-    part.push(LanePoint { beat: to, value: b })
+    part.push(session.Point { beat: to, value: b })
     let (list, first) = spliced(l.knob, xs, l.raised(part, up), l.base)
     l.list = list
     l.pick_run(first, part.len())
@@ -580,7 +614,7 @@ priv fn press_lane(mut l: AutoLane, t: Touch) {
 priv fn add_point(mut l: AutoLane, mut d: LaneDrag, t: Touch) {
     let raw = l.beat_at(t.x)
     let beat = std.f64.min(session.MAX_BEATS, session.snap(raw, if t.alt { 0.0 } else { l.step }))
-    let (list, ix) = inserted(l.list, LanePoint { beat, value: l.value_of(t.y) }, raw < beat)
+    let (list, ix) = inserted(l.list, session.Point { beat, value: l.value_of(t.y) }, raw < beat)
     l.list = list
     l.pick_none()
     l.pick_run(ix, 1)
@@ -637,10 +671,10 @@ priv fn follow_lane(mut l: AutoLane, mut d: LaneDrag, t: Touch) {
 // Goes on with a line drawn by hand, from where the pointer was to where it is. Going back draws over it.
 priv fn draw_stroke(mut l: AutoLane, mut d: LaneDrag, t: Touch) {
     let last = if d.stroke.is_empty() { d.from } else { d.at }
-    let a = LanePoint { beat: l.beat_at(last.x), value: l.value_of(last.y) }
+    let a = session.Point { beat: l.beat_at(last.x), value: l.value_of(last.y) }
     // Only from the second move on is the last place known in beats after a scroll.
     if d.stroke.is_empty() { a.beat = d.beat }
-    let b = LanePoint { beat: l.beat_at(t.x), value: l.value_of(t.y) }
+    let b = session.Point { beat: l.beat_at(t.x), value: l.value_of(t.y) }
     if !d.stroke.is_empty() && std.f64.abs(a.beat - b.beat) < SAME {
         // Straight up or down.
         for p in mut d.stroke { if std.f64.abs(p.beat - a.beat) < SAME && p.value == a.value { p.value = b.value } }
@@ -651,18 +685,18 @@ priv fn draw_stroke(mut l: AutoLane, mut d: LaneDrag, t: Touch) {
     let old = std.mem.replace(mut d.stroke, [])
     let out = [p for p in old if p.beat < low.beat - SAME]
     // What was drawn before keeps its curve beside the new piece.
-    if !out.is_empty() && std.f64.abs(curve_at(old, low.beat, false) - low.value) > SAME { out.push(LanePoint { beat: low.beat, value: curve_at(old, low.beat, false) }) }
+    if !out.is_empty() && std.f64.abs(curve_at(old, low.beat, false) - low.value) > SAME { out.push(session.Point { beat: low.beat, value: curve_at(old, low.beat, false) }) }
     out.push(low)
     if high.beat - low.beat >= SAME { out.push(high) }
     if !old.is_empty() && old[old.len() - 1].beat > high.beat + SAME {
-        if std.f64.abs(curve_at(old, high.beat, true) - high.value) > SAME { out.push(LanePoint { beat: high.beat, value: curve_at(old, high.beat, true) }) }
+        if std.f64.abs(curve_at(old, high.beat, true) - high.value) > SAME { out.push(session.Point { beat: high.beat, value: curve_at(old, high.beat, true) }) }
         for p in old { if p.beat > high.beat + SAME { out.push(p) } }
     }
     d.stroke = move out
     show_stroke(mut l, d.before, d.stroke)
 }
 
-priv fn show_stroke(mut l: AutoLane, before: [LanePoint], stroke: [LanePoint]) {
+priv fn show_stroke(mut l: AutoLane, before: [session.Point], stroke: [session.Point]) {
     let (list, _) = if stroke.len == 1 { inserted(before, stroke[0], false) }
         else if before.len == 0 { (stroke.to_vec(), 0u64) }
         else { spliced(l.knob, before, stroke, l.base) }
@@ -707,8 +741,8 @@ priv fn cancel_lane(mut l: AutoLane) {
 
 // Typing
 
-priv fn AutoLane.field_text(l: AutoLane, p: LanePoint, field: PointField) -> str {
-    if field is .Beat { session.position_text(p.beat, l.beats_per_bar) } else { l.knob.text(p.value) }
+priv fn AutoLane.field_text(l: AutoLane, p: session.Point, field: PointField) -> str {
+    if field is .Beat { session.position_text(p.beat, l.beats_per_bar) } else { l.text(p.value) }
 }
 
 priv fn start_point(mut l: AutoLane, field: PointField) {
@@ -729,10 +763,10 @@ priv fn finish_point(mut l: AutoLane) {
     if text == l.field_text(old, x.field) { return }
     let before = l.list.clone()
     if x.field is .Value {
-        if l.knob.parse(text) is .Some(value) { l.list[ix] = LanePoint { value, ..old } } else { l.notice = l.knob.help() }
+        if l.parse(text) is .Some(value) { l.list[ix] = session.Point { value, ..old } } else { l.notice = l.knob.help() }
     } else if session.parse_position(text, l.beats_per_bar) is .Some(beat) {
         let rest = [before[i] for i in 0..before.len() if i != ix]
-        let (list, at) = inserted(rest, LanePoint { beat, ..old }, false)
+        let (list, at) = inserted(rest, session.Point { beat, ..old }, false)
         l.list = list
         l.pick_run(at, 1)
     } else {
@@ -797,13 +831,15 @@ priv fn command_lane(mut l: AutoLane, move msg: LaneMsg) {
     l.asking = false
     let before = l.list.clone()
     match msg {
-        .Open { menu: next } => l.menu = next
+        // It opens at the group of the parameter it has.
+        .Open { menu: next } => l.menu = if next is .Choose { add, .. } && menu is .None { .Choose { add, group: l.group_now() } } else { next }
         .Choose { ix } => if ix < l.choices.len() { l.wished = .Some(if menu is .Choose { add, .. } && add { .Add { ix } } else { .Show { ix } }) }
         .Draw { on } => l.drawing = on
         .Hide => l.wished = .Some(.Hide)
         // Without points there is nothing to lose.
         .Clear => if l.list.is_empty() { l.wished = .Some(.Hide) } else { l.asking = true }
         .ClearNow => {
+            l.wished = .Some(.Hide)
             l.list = []
             l.picked = []
         }
@@ -817,7 +853,7 @@ priv fn command_lane(mut l: AutoLane, move msg: LaneMsg) {
             }
         }
         .Enter => if l.lead().is_some() { start_point(mut l, .Beat) } else if l.chosen().is_empty() {
-            let (list, ix) = inserted(l.list, LanePoint { beat: std.f64.clamp(l.playhead, 0.0, session.MAX_BEATS), value: l.now() }, false)
+            let (list, ix) = inserted(l.list, session.Point { beat: std.f64.clamp(l.playhead, 0.0, session.MAX_BEATS), value: l.now() }, false)
             l.list = list
             l.pick_run(ix, 1)
         }
@@ -886,7 +922,7 @@ pub fn draw_lane(mut v: ui.View<Msg>, l: AutoLane) {
         v.stack("over", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.decorative()
             let x = std.f64.round(l.x_of(l.playhead)) - 1.0
-            if x > -2.0 && x < l.w { block(mut v, x, 0.0, 2.0, l.h, rgb(RED)) }
+            if x > -2.0 && x < l.w { block(mut v, x, 0.0, 2.0, l.h, rgb(SIGNAL)) }
             block(mut v, 0.0, l.h - 1.0, l.w, 1.0, rgb(ROW_RULE))
             paint_flag(mut v, l)
         }
@@ -902,7 +938,7 @@ pub fn draw_lane(mut v: ui.View<Msg>, l: AutoLane) {
 priv fn AutoLane.spoken(l: AutoLane) -> str {
     if l.shown() is .Some(ix) { return "${l.field_text(l.list[ix], .Beat)}, ${l.field_text(l.list[ix], .Value)}" }
     let count = l.chosen_count
-    if count > 0 { "$count points selected" } else { "${l.knob.text(l.now())}, ${count_text(l.list.len())}" }
+    if count > 0 { "$count points selected" } else { "${l.text(l.now())}, ${count_text(l.list.len())}" }
 }
 
 priv fn count_text(n: u64) -> str { if n == 0 { "No points" } else if n == 1 { "1 point" } else { "$n points" } }
@@ -945,14 +981,14 @@ priv fn lane_pointer(l: AutoLane, e: ui.InputEvent) -> ui.Reply<Msg> {
 
 priv fn paint_curve(mut v: ui.View<Msg>, l: AutoLane) {
     let tall = l.h - 1.0
-    for i in 1..4 { block(mut v, 0.0, std.f64.floor(tall * i.to_f64() / 4.0), l.w, 1.0, rgb(PAPER_LINE)) }
+    for i in 1..4 { block(mut v, 0.0, std.f64.floor(tall * i.to_f64() / 4.0), l.w, 1.0, rgb(LINE_LANE)) }
     let bar = std.num.max(1, l.beats_per_bar).to_f64()
     let step = if l.step * l.zoom >= 8.0 { l.step } else { session.Grid.Adaptive.step(l.beats_per_bar, l.zoom) }
     let major = if step < bar { bar } else { 4.0 * std.f64.max(bar, step / 2.0) }
     let first = std.f64.floor(l.left / step)
     for i in 0..std.f64.ceil(l.w / (step * l.zoom)).to_u64() + 1 {
         let beat = (first + i.to_f64()) * step
-        block(mut v, std.f64.floor(l.x_of(beat)), 0.0, 1.0, tall, rgb(if std.f64.rem_euclid(beat, major) == 0.0 { PAPER_BAR } else { PAPER_LINE }))
+        block(mut v, std.f64.floor(l.x_of(beat)), 0.0, 1.0, tall, rgb(if std.f64.rem_euclid(beat, major) == 0.0 { LINE_BAR } else { LINE_LANE }))
     }
     if l.span is .Some(s) {
         let from = std.f64.clamp(l.x_of(s.0), 0.0, l.w)
@@ -1016,9 +1052,9 @@ priv fn curve_line(l: AutoLane, p: Option<catalog.Param>) -> Vec<(f64, f64)> {
     let end = l.left + l.w / l.zoom
     let first = std.slice.partition_point(l.list.view_of()) { q => q.beat <= l.left }
     let last = std.slice.partition_point(l.list.view_of()) { q => q.beat < end }
-    let corners: Vec<LanePoint> = [LanePoint { beat: l.left, value: curve_at(l.list, l.left, true) }]
+    let corners: Vec<session.Point> = [session.Point { beat: l.left, value: curve_at(l.list, l.left, true) }]
     for i in first..last { corners.push(l.list[i]) }
-    corners.push(LanePoint { beat: end, value: curve_at(l.list, end, false) })
+    corners.push(session.Point { beat: end, value: curve_at(l.list, end, false) })
     let out: Vec<(f64, f64)> = [(0.0, l.y_of(p, if whole { std.f64.round(corners[0].value) } else { corners[0].value }))]
     for i in 1..corners.len() {
         let (a, b) = (corners[i - 1], corners[i])
@@ -1121,7 +1157,7 @@ pub fn draw_lane_head(mut v: ui.View<Msg>, l: AutoLane) {
 priv fn draw_lane_values(mut v: ui.View<Msg>, l: AutoLane) {
     let mine = l.chosen_count
     let .Some(ix) = l.shown() else {
-        write(mut v, l.knob.text(l.now()), 2.0, 2.0, 120.0, 15.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        write(mut v, l.text(l.now()), 2.0, 2.0, 120.0, 15.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
         write(mut v, if mine > 0 { "$mine selected" } else { count_text(l.list.len()) }, 124.0, 2.0, 98.0, 15.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
         return
     }

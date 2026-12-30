@@ -1,0 +1,420 @@
+/// The voices of an SF2 or SFZ instrument. `multisample.choose` says which zones a key plays; each of them is a voice
+/// that reads its own recording.
+namespace synth
+
+/// Voices that may sound at once. A stereo recording kept as two sides takes two.
+priv const SAMPLED_VOICES: u64 = 64
+/// Those, and as many that fade out after they were stolen.
+pub const SAMPLED_SLOTS: u64 = 128
+/// The end of a loop blends into its start for this long, in seconds, so that loops need not end on a whole frame.
+priv const SEAM_S: f64 = 0.002
+/// The shortest release, in seconds: a key let go must not click.
+priv const MIN_RELEASE_S: f64 = 0.01
+
+/// A zone with its places in frames at the instrument's rate.
+priv struct Placement {
+    zone: multisample.Zone
+    start: f64
+    /// 0 is the end of the recording, and of the zone for a loop.
+    end: f64
+    loop_start: f64
+    loop_end: f64
+    /// The filter would let everything through.
+    open: bool
+}
+
+@derive(Copy, Eq)
+priv enum Phase { Delay, Attack, Hold, Decay, Sustain, Release, Off }
+
+/// Where a voice is in one of its two envelopes, and the frames left in a delay or hold.
+@derive(Copy)
+priv struct Contour { phase: Phase = .Delay, level: f64 = 0.0, wait: f64 = 0.0 }
+
+/// Second-order low-pass filter: its factors and the state of both sides.
+@derive(Copy)
+priv struct LowPass {
+    a: [f32; 3] = [0.0; 3]
+    left: [f32; 2] = [0.0; 2]
+    right: [f32; 2] = [0.0; 2]
+}
+
+priv struct Voice {
+    used: bool = false
+    /// The key is down.
+    held: bool = false
+    /// Pressed by hand, so it follows the wheels.
+    live: bool = false
+    fading: bool = false
+    fade: f64 = 1.0
+    key: u32 = 0
+    /// Counts key presses, so the zones of one press share it.
+    press: u64 = 0
+    zone: u64 = 0
+    pos: f64 = 0.0
+    looped: bool = false
+    opening: f64 = 1.0
+    /// Frames of the recording per frame of output, without and with the tuning.
+    pitch: f64 = 1.0
+    speed: f64 = 1.0
+    kernel: u64 = 0
+    gain: f64 = 0.0
+    amp: Contour = Contour {}
+    attack: f64 = 1.0
+    decay: f64 = 0.0
+    release: f64 = 0.0
+    sweep: Contour = Contour {}
+    filter: LowPass = LowPass {}
+}
+
+struct Sampled {
+    rate: f64
+    instrument: multisample.Instrument = multisample.Instrument {}
+    zones: Vec<Placement> = []
+    voices: Vec<Voice>
+    /// How often each key was pressed, for zones that take turns.
+    turns: [u64; 128] = [0; 128]
+    presses: u64 = 0
+    level: f64 = 0.0
+    level_step: f64 = 0.0
+    kernel: Kernel
+    weights: Vec<f32>
+    window: Vec<f32>
+}
+
+fn Sampled.new(rate: f64) -> Sampled {
+    Sampled {
+        rate, voices: Vec.filled(SAMPLED_SLOTS, Voice {}), kernel: Kernel.new()
+        weights: Vec.filled(MAX_TAPS, 0.0), window: Vec.filled(MAX_TAPS, 0.0)
+    }
+}
+
+fn Sampled.set_zones(mut s: Sampled, words: [f64]) -> bool {
+    if !multisample.valid_zones(words, multisample.MAX_RECORDINGS) { return false }
+    let count = words.len() / multisample.ZONE_WORDS
+    let zones: Vec<Placement> = Vec.with_capacity(count)
+    let plain: Vec<multisample.Zone> = Vec.with_capacity(count)
+    for i in 0..count {
+        let .Some(p) = multisample.read_zone(words[i * multisample.ZONE_WORDS..(i + 1) * multisample.ZONE_WORDS]) else { return false }
+        let open = if p.zone.filter is .Some(f) { f.cutoff >= 20_000.0 && f.depth >= 0.0 && f.resonance == 0.0 } else { true }
+        plain.push(p.zone.clone())
+        zones.push(Placement {
+            zone: p.zone.clone(), start: p.start * s.rate, end: p.end * s.rate
+            loop_start: p.loop_start * s.rate, loop_end: p.loop_end * s.rate, open
+        })
+    }
+    s.instrument = multisample.Instrument { zones: move plain }
+    s.zones = move zones
+    for v in mut s.voices { v = Voice {} }
+    true
+}
+
+fn Sampled.recording_of(s: Sampled, voice: u64) -> Option<u64> {
+    if voice >= s.voices.len() || !s.voices[voice].used { return .None }
+    .Some(s.zones[s.voices[voice].zone].zone.recording)
+}
+
+fn Sampled.active(s: Sampled) -> bool { s.voices.any({ v => v.used }) }
+
+// How many voices sound, the quietest of them and how to fade one, as in `Instrument`. A held one that still rises counts in full.
+fn Sampled.sounding(s: Sampled) -> u64 {
+    let count: u64 = 0
+    for v in s.voices { if v.used && !v.fading { count += 1 } }
+    count
+}
+
+fn Sampled.quietest(s: Sampled) -> Option<(u64, f64)> {
+    let best: Option<(u64, f64)> = .None
+    for i in 0..s.voices.len() {
+        let v = s.voices[i]
+        if !v.used || v.fading { continue }
+        let rising = v.amp.phase is .Delay | .Attack
+        let level = if rising { 1.0 } else { v.amp.level } * v.gain * s.level
+        if best is .Some((other, least)) {
+            if level > least || (level == least && v.press > s.voices[other].press) { continue }
+        }
+        best = .Some((i, level))
+    }
+    best
+}
+
+fn Sampled.fade_voice(mut s: Sampled, voice: u64) { if voice < s.voices.len() && s.voices[voice].used { s.voices[voice].fading = true } }
+
+fn Sampled.settle(mut s: Sampled, v: Values) {
+    s.level = v.now(SAMPLED_LEVEL)
+    s.level_step = 0.0
+}
+
+/// The same for the same key, press and song, so that an export sounds like playback.
+priv fn chance_of(key: u32, turn: u64) -> f64 {
+    let x = (turn % 1_000_003 * 7919 + key.to_u64() * 104_729 + 12_345) % 2_147_483_647
+    for _ in 0..3 { x = x * 48_271 % 2_147_483_647 }
+    x.to_f64() / 2_147_483_647.0
+}
+
+fn Sampled.press(mut s: Sampled, key: u32, velocity: f64, live: bool, values: Values) {
+    if velocity <= 0.0 || s.zones.is_empty() { return }
+    s.lift(key, values)
+    let turn = s.turns[key.to_u64()]
+    s.turns[key.to_u64()] = turn + 1
+    s.presses += 1
+    let loud = std.f64.clamp(std.f64.round(velocity * 127.0), 1.0, 127.0).to_u8()
+    let chosen = multisample.choose(s.instrument, key.to_u8(), loud, turn, chance_of(key, turn))
+    for i in 0..chosen.count { s.choke(chosen.hits[i].zone) }
+    let follow = values.now(SAMPLED_VELOCITY)
+    for i in 0..chosen.count {
+        let hit = chosen.hits[i]
+        let .Some(slot) = s.room() else { return }
+        let z: view multisample.Zone = s.zones[hit.zone].zone
+        let v = Voice {
+            used: true, held: true, live, key, press: s.presses, zone: hit.zone, pitch: hit.speed
+            pos: s.zones[hit.zone].start, opening: if s.zones[hit.zone].start > 0.0 { 0.0 } else { 1.0 }
+            // `hit.gain` follows velocity in full.
+            gain: z.gain + (hit.gain - z.gain) * follow
+            attack: 1.0 / std.f64.max(1.0, z.amp.attack * s.rate)
+            decay: fall(z.amp.decay * s.rate)
+            amp: Contour { wait: z.amp.delay * s.rate }
+        }
+        if z.filter is .Some(f) { v.sweep.wait = f.envelope.delay * s.rate }
+        s.aim(mut v, values)
+        s.voices[slot] = v
+    }
+}
+
+/// Fades the voices of earlier presses that a new zone stops, such as an open hi-hat.
+priv fn Sampled.choke(mut s: Sampled, new: u64) {
+    if s.zones[new].zone.group == 0 { return }
+    for i in 0..s.voices.len() {
+        let v = s.voices[i]
+        if v.used && v.press != s.presses && multisample.stops(s.zones[new].zone, s.zones[v.zone].zone) { s.voices[i].fading = true }
+    }
+}
+
+/// A free slot. When all voices are busy the quietest released one fades out, or the oldest if every key is down.
+priv fn Sampled.room(mut s: Sampled) -> Option<u64> {
+    let free: Option<u64> = .None
+    let sounding: u64 = 0
+    let weakest: Option<u64> = .None
+    for i in 0..s.voices.len() {
+        let v = s.voices[i]
+        if !v.used { free = .Some(i); continue }
+        if v.fading { continue }
+        sounding += 1
+        if weakest is .Some(k) {
+            let w = s.voices[k]
+            let weaker = if v.held != w.held { !v.held } else if v.held { v.press < w.press } else { v.amp.level * v.gain < w.amp.level * w.gain }
+            if weaker { weakest = .Some(i) }
+        } else { weakest = .Some(i) }
+    }
+    if sounding >= SAMPLED_VOICES && free.is_some() && weakest is .Some(k) { s.voices[k].fading = true }
+    free
+}
+
+priv fn Sampled.let_go(mut s: Sampled, i: u64, values: Values) {
+    let v = s.voices[i]
+    v.held = false
+    let z: view multisample.Zone = s.zones[v.zone].zone
+    v.release = fall(std.f64.max(MIN_RELEASE_S, z.amp.release * values.target(SAMPLED_RELEASE)) * s.rate)
+    v.amp.phase = .Release
+    v.sweep.phase = .Release
+    s.voices[i] = v
+}
+
+fn Sampled.hold_as(mut s: Sampled, key: u32, live: bool) { for v in mut s.voices { if v.held && v.key == key { v.live = live } } }
+
+/// Ends the notes of a key. A one-shot plays on.
+fn Sampled.lift(mut s: Sampled, key: u32, values: Values) {
+    for i in 0..s.voices.len() {
+        let v = s.voices[i]
+        if v.used && v.held && v.key == key && s.zones[v.zone].zone.loop_kind != .OneShot { s.let_go(i, values) }
+    }
+}
+
+/// Ends everything, one-shots too. Zones that take turns begin again, so a song played twice sounds the same.
+fn Sampled.release_all(mut s: Sampled, values: Values) {
+    for i in 0..s.voices.len() { if s.voices[i].used && s.voices[i].held { s.let_go(i, values) } }
+    s.turns = [0; 128]
+}
+
+fn Sampled.silence(mut s: Sampled) { for v in mut s.voices { if v.used { v.held = false; v.fading = true } } }
+
+/// Works out what holds for one tick: the pitch and the filter.
+priv fn Sampled.aim(s: Sampled, mut v: Voice, values: Values) {
+    let bend = if v.live { values.wheels.offset } else { values.written.offset }
+    v.speed = v.pitch * std.f64.exp2((values.now(SAMPLED_TUNE) / 100.0 + bend) / 12.0)
+    v.kernel = filter_for(v.speed)
+    if s.zones[v.zone].open { return }
+    let .Some(f) = s.zones[v.zone].zone.filter else { return }
+    let hz = std.f64.clamp(f.cutoff * std.f64.exp2(f.depth * v.sweep.level / 1200.0), 10.0, 0.45 * s.rate)
+    let g = std.f64.tan(std.f64.PI * hz / s.rate)
+    // A peak of 0 dB is a Butterworth filter.
+    let k = 1.4142135623730951 / std.f64.pow(10.0, f.resonance / 20.0)
+    let a = 1.0 / (1.0 + g * (g + k))
+    v.filter.a = [a.to_f32(), (g * a).to_f32(), (g * g * a).to_f32()]
+}
+
+fn Sampled.tick(mut s: Sampled, values: Values) {
+    s.level += s.level_step * TICK.to_f64()
+    s.level_step = (values.now(SAMPLED_LEVEL) - s.level) / TICK.to_f64()
+    for i in 0..s.voices.len() {
+        if !s.voices[i].used { continue }
+        let v = s.voices[i]
+        if !s.zones[v.zone].open && s.zones[v.zone].zone.filter is .Some(f) { sweep(mut v.sweep, f.envelope, s.rate) }
+        s.aim(mut v, values)
+        s.voices[i] = v
+    }
+}
+
+/// The part of a line of so many seconds that one tick covers.
+priv fn part_of(seconds: f64, rate: f64) -> f64 { TICK.to_f64() / std.f64.max(1.0, seconds * rate) }
+
+/// Moves a filter's envelope on by one tick, in straight lines.
+priv fn sweep(mut c: Contour, e: multisample.Envelope, rate: f64) {
+    match c.phase {
+        .Delay => {
+            c.wait -= TICK.to_f64()
+            if c.wait <= 0.0 { c.phase = .Attack }
+        }
+        .Attack => {
+            c.level += part_of(e.attack, rate)
+            if c.level >= 1.0 { c.level = 1.0; c.phase = .Hold; c.wait = e.hold * rate }
+        }
+        .Hold => {
+            c.wait -= TICK.to_f64()
+            if c.wait <= 0.0 { c.phase = .Decay }
+        }
+        .Decay => {
+            c.level = std.f64.max(e.sustain, c.level - part_of(e.decay, rate))
+            if c.level == e.sustain { c.phase = .Sustain }
+        }
+        .Release => c.level = std.f64.max(0.0, c.level - part_of(e.release, rate))
+        .Sustain | .Off => {}
+    }
+}
+
+/// The next level of a voice. It falls by the same number of decibels in every moment.
+@inline
+priv fn Voice.step(mut v: Voice, hold: f64, sustain: f64) -> f64 {
+    match v.amp.phase {
+        .Attack => {
+            v.amp.level += v.attack
+            if v.amp.level >= 1.0 { v.amp.level = 1.0; v.amp.phase = if hold > 0.0 { .Hold } else { .Decay }; v.amp.wait = hold }
+        }
+        .Hold => {
+            v.amp.wait -= 1.0
+            if v.amp.wait <= 0.0 { v.amp.phase = .Decay }
+        }
+        .Decay => {
+            v.amp.level *= v.decay
+            if v.amp.level <= sustain { v.amp.level = sustain; v.amp.phase = .Sustain }
+            if v.amp.level < FLOOR { v.amp.phase = .Off }
+        }
+        .Release => {
+            v.amp.level *= v.release
+            if v.amp.level < FLOOR { v.amp.phase = .Off }
+        }
+        .Delay | .Sustain | .Off => {}
+    }
+    v.amp.level
+}
+
+/// Adds `left.len()` frames, which begin `at` frames into the current tick. `bank` has the recording of each voice; if it
+/// is empty, all read `a` and `b`.
+fn Sampled.render(mut s: Sampled, at: u64, mut left: [f32], mut right: [f32], a: [f32], b: [f32], bank: [DrumSample]) {
+    let fade_step = 1.0 / (FADE_S * s.rate)
+    let cut = std.f64.max(1.0, CUT_S * s.rate)
+    for i in 0..s.voices.len() {
+        if !s.voices[i].used { continue }
+        let v = s.voices[i]
+        let sample = if i < bank.len { bank[i] } else { DrumSample { left: a, right: b } }
+        let frames = sample.left.len.to_f64()
+        let r: view Placement = s.zones[v.zone]
+        let kind = r.zone.loop_kind
+        let end = if r.end == 0.0 { frames } else { std.f64.min(r.end, frames) }
+        let loop_end = if r.loop_end == 0.0 { end } else { std.f64.min(r.loop_end, end) }
+        let cycle = loop_end - r.loop_start
+        let looping = cycle >= 1.0 && (kind == .Always || (kind == .UntilRelease && v.held))
+        let seam = if looping { std.f64.min(SEAM_S * s.rate, std.f64.min(cycle / 2.0, r.loop_start)) } else { 0.0 }
+        // One recording for both sides goes to them as a mono track does; two are balanced, untouched in the middle.
+        let stereo = sample.right.len != 0
+        let turn = std.f64.PI / 4.0 * (r.zone.pan + 1.0)
+        let pan_l = if stereo { std.f64.min(1.0, 1.0 - r.zone.pan) } else { std.f64.cos(turn) }
+        let pan_r = if stereo { std.f64.min(1.0, 1.0 + r.zone.pan) } else { std.f64.sin(turn) }
+        let hold = r.zone.amp.hold * s.rate
+        let sustain = r.zone.amp.sustain
+        let filtered = !r.open
+        for k in 0..left.len() {
+            if v.amp.phase == .Delay {
+                v.amp.wait -= 1.0
+                if v.amp.wait > 0.0 && !v.fading { continue }
+                v.amp.phase = .Attack
+            }
+            if looping && v.pos >= loop_end {
+                v.pos -= cycle * std.f64.floor((v.pos - loop_end) / cycle + 1.0)
+                v.looped = true
+            }
+            if v.pos >= end { v.used = false; break }
+            let g = v.step(hold, sustain) * v.gain * (s.level + s.level_step * (at + k).to_f64()) * v.opening
+            v.opening = std.f64.min(1.0, v.opening + 1.0 / cut)
+            if !looping { g *= std.f64.min(1.0, (end - v.pos) / v.speed / cut) }
+            if v.fading {
+                v.fade -= fade_step
+                if v.fade <= 0.0 { v.used = false; break }
+                g *= v.fade
+            }
+            let turnover = if looping { std.num.max(1, std.f64.round(cycle).to_i64()) } else { 0 }
+            let around = Around { cycle: turnover, looped: v.looped }
+            let taps = Kernel.weigh(s.kernel, v.kernel, v.speed, v.pos, mut s.weights)
+            let x = tone(sample.left, taps, s.weights, mut s.window, around)
+            let y = if stereo { tone(sample.right, taps, s.weights, mut s.window, around) } else { x }
+            if seam > 0.0 && v.pos > loop_end - seam {
+                let part = ((v.pos - (loop_end - seam)) / seam).to_f32()
+                let before = Kernel.weigh(s.kernel, v.kernel, v.speed, v.pos - cycle, mut s.weights)
+                let x2 = tone(sample.left, before, s.weights, mut s.window, around)
+                let y2 = if stereo { tone(sample.right, before, s.weights, mut s.window, around) } else { x2 }
+                x += (x2 - x) * part
+                y += (y2 - y) * part
+            }
+            if filtered {
+                x = low_pass(v.filter.a, mut v.filter.left, x)
+                y = if stereo { low_pass(v.filter.a, mut v.filter.right, y) } else { x }
+            }
+            left[k] += x * (g * pan_l).to_f32()
+            right[k] += y * (g * pan_r).to_f32()
+            v.pos += v.speed
+            if v.amp.phase == .Off { v.used = false; break }
+        }
+        s.voices[i] = v
+    }
+}
+
+/// Where frames beyond the recording come from while a loop reaches its edges. `cycle` is 0 without one.
+@derive(Copy)
+priv struct Around { cycle: i64, looped: bool }
+
+@inline
+priv fn tone(sample: [f32], taps: Taps, weights: [f32], mut window: [f32], a: Around) -> f32 {
+    let x = if taps.first >= 0 && taps.first + taps.count.to_i64() <= sample.len().to_i64() {
+        dot(sample[taps.first.to_u64()..][0..taps.count], weights)
+    } else {
+        for k in 0..taps.count {
+            let i = taps.first + k.to_i64()
+            if a.cycle > 0 {
+                if i >= sample.len().to_i64() { i -= a.cycle * ((i - sample.len().to_i64()) / a.cycle + 1) }
+                else if i < 0 && a.looped { i += a.cycle * ((-1 - i) / a.cycle + 1) }
+            }
+            window[k] = frame_or_zero(sample, i)
+        }
+        dot(window[0..taps.count], weights)
+    }
+    if x.abs() <= MAX_SAMPLE { x } else if x > 0.0 { MAX_SAMPLE } else if x < 0.0 { -MAX_SAMPLE } else { 0.0 }
+}
+
+@inline
+priv fn low_pass(a: [f32; 3], mut z: [f32; 2], x: f32) -> f32 {
+    let v3 = x - z[1]
+    let v1 = a[0] * z[0] + a[1] * v3
+    let v2 = z[1] + a[1] * z[0] + a[2] * v3
+    z[0] = 2.0 * v1 - z[0]
+    z[1] = 2.0 * v2 - z[1]
+    v2
+}

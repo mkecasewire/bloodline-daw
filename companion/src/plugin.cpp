@@ -1,11 +1,13 @@
 // The process of one plugin. The main thread owns the plugin and its window, as VST3 asks; audio has its own thread.
 #include "common.h"
 #include <ole2.h>
+#include <algorithm>
 #include <xmmintrin.h>
 #include <atomic>
 #include <cmath>
 #include <functional>
 #include <map>
+#include <set>
 #include <sstream>
 #include <thread>
 #include "pluginterfaces/gui/iplugview.h"
@@ -36,6 +38,13 @@ struct Host : HostApplication {
 	tresult PLUGIN_API getName (String128 name) override {
 		return StringConvert::convert (std::string ("Bloodline"), name) ? kResultOk : kInternalError;
 	}
+};
+
+/** The course of one setting through an audio message. */
+struct Line {
+	const Move* points;
+	uint32_t count, next {0};
+	double at (uint32_t frame);
 };
 
 /** One plugin with its window. Members are used on the main thread unless they say otherwise. */
@@ -75,13 +84,19 @@ private:
 	std::mutex edits_lock;
 	std::map<ParamID, ParamValue> edits, meters;
 	uint32_t edit_count {0};
+	// The audio thread uses these while it holds `audio`: the settings that a lane may move, and where lanes have them.
+	std::set<ParamID> movable;
+	std::map<ParamID, ParamValue> led;
 
 	void process (Bytes& message);
+	void lead (Line& line, uint32_t first, uint32_t last);
 	bool switch_on (bool on);
 	void request (const std::string& text);
 	std::string load (const Head& head, Bytes& bytes);
 	bool show ();
 	void edited (const std::map<ParamID, ParamValue>& values);
+	std::string settings ();
+	std::string texts (std::stringstream& words);
 	void restart ();
 	void send_event (const std::string& name, const std::string& more = "") {
 		pipe.send ("{\"event\":\"" + name + "\",\"plugin\":" + std::to_string (number) + more + "}");
@@ -152,9 +167,13 @@ std::string Plugin::open (const std::wstring& path, const std::string& id, doubl
 	controller->setComponentHandler (this);
 
 	SpeakerArrangement stereo = SpeakerArr::kStereo;
-	if (!component->getBusCount (kAudio, kInput) || !component->getBusCount (kAudio, kOutput)) return "This plugin is not an audio effect";
-	processor->setBusArrangements (&stereo, 1, &stereo, 1);
+	int32 inputs = component->getBusCount (kAudio, kInput) ? 1 : 0;
+	bool keys = component->getBusCount (kEvent, kInput) > 0;
+	if ((!inputs && !keys) || !component->getBusCount (kAudio, kOutput)) return "This plugin is neither an audio effect nor an instrument";
+	processor->setBusArrangements (&stereo, inputs, &stereo, 1);
+	if (keys) component->activateBus (kEvent, kInput, 0, true);
 	for (BusDirection way : {kInput, kOutput}) {
+		if (way == kInput && !inputs) continue;
 		BusInfo bus {};
 		if (component->getBusInfo (kAudio, way, 0, bus) != kResultOk || bus.channelCount != 2) return "This plugin does not work in stereo";
 		component->activateBus (kAudio, way, 0, true);
@@ -169,6 +188,10 @@ std::string Plugin::open (const std::wstring& path, const std::string& id, doubl
 	int32 controls = controller->getParameterCount ();
 	in.setMaxParameters (controls);
 	out.setMaxParameters (controls);
+	for (int32 i = 0; i < controls; i++) {
+		ParameterInfo control {};
+		if (controller->getParameterInfo (i, control) == kResultOk && control.flags & ParameterInfo::kCanAutomate && !(control.flags & ParameterInfo::kIsReadOnly)) movable.insert (control.id);
+	}
 	data.inputParameterChanges = &in;
 	data.outputParameterChanges = &out;
 	data.inputEvents = &events_in;
@@ -218,7 +241,7 @@ void Plugin::edited (const std::map<ParamID, ParamValue>& values) {
 		for (auto& v : values) edits[v.first] = v.second;
 		count = ++edit_count;
 	}
-	send_event ("edit", ",\"count\":" + std::to_string (count));
+	send_event ("edit", ",\"count\":" + std::to_string (count) + (values.size () == 1 ? ",\"setting\":" + std::to_string (values.begin ()->first) : ""));
 }
 
 void Plugin::restart () {
@@ -226,6 +249,7 @@ void Plugin::restart () {
 		std::lock_guard<std::mutex> guard (audio);
 		switch_on (false);
 		switch_on (true);
+		led.clear ();
 	}
 	uint32_t now = processor->getLatencySamples ();
 	if (now != latency) send_event ("changed", ",\"latency\":" + std::to_string (now));
@@ -234,18 +258,70 @@ void Plugin::restart () {
 
 // ---- Audio
 
+/** The value at a frame. Calls come in order of frame. */
+double Line::at (uint32_t frame) {
+	while (next < count && points[next].at <= frame) next++;
+	if (!next) return points[0].value;
+	auto& a = points[next - 1];
+	if (next == count) return a.value;
+	auto& b = points[next];
+	return a.value + (b.value - a.value) * (frame - a.at) / (b.at - a.at);
+}
+
+/** Gives the plugin the course of one setting from frame `first` to `last` of the message. */
+void Plugin::lead (Line& line, uint32_t first, uint32_t last) {
+	auto id = line.points->setting;
+	double begin = line.at (first);
+	auto from = line.next, inner = from;
+	bool still = true;
+	while (inner < line.count && line.points[inner].at < last) still = line.points[inner++].value == begin && still;
+	double end = line.at (last);
+	auto known = led.find (id);
+	if (still && end == begin && known != led.end () && known->second == begin) return;
+	int32 index;
+	auto* queue = in.addParameterData (id, index);
+	if (!queue) return;
+	queue->addPoint (0, begin, index);
+	for (auto i = from; i < inner; i++) queue->addPoint (static_cast<int32> (line.points[i].at - first), line.points[i].value, index);
+	if (last > first) queue->addPoint (static_cast<int32> (last - first), end, index);
+	led[id] = end;
+}
+
 void Plugin::process (Bytes& message) {
 	Head head;
 	memcpy (&head, message.data (), sizeof head);
 	auto refuse = [&] (const char* why) { pipe.send (failure (std::to_string (head.re), why)); };
 	bool sound = std::isfinite (head.at) && std::fabs (head.at) < 1e12 && head.bpm >= 1 && head.bpm <= 1000 && head.beats_per_bar >= 1 && head.beats_per_bar <= 64;
-	if (!sound || !head.frames || head.frames > MAX_FRAMES || message.size () != sizeof head + head.frames * 2 * sizeof (float)) return refuse ("The audio message is not right");
+	if (!sound || !head.frames || head.frames > MAX_FRAMES || head.extra > MAX_NOTES || head.count > MAX_MOVES ||
+		message.size () != sizeof head + head.frames * 2 * sizeof (float) + head.extra * sizeof (Note) + head.count * sizeof (Move)) return refuse ("The audio message is not right");
 
 	auto* samples = reinterpret_cast<float*> (message.data () + sizeof head);
 	float* channels[2] {samples, samples + head.frames};
+	std::vector<Note> notes (head.extra);
+	if (head.extra) memcpy (notes.data (), samples + head.frames * 2, head.extra * sizeof (Note));
+	uint32_t latest = 0;
+	for (auto& n : notes) {
+		if (n.at < latest || n.at >= head.frames || n.key > 127 || !(n.velocity >= 0 && n.velocity <= 1)) return refuse ("The notes are not right");
+		latest = n.at;
+	}
+	std::vector<Move> moves (head.count);
+	if (head.count) memcpy (moves.data (), message.data () + sizeof head + head.frames * 2 * sizeof (float) + head.extra * sizeof (Note), head.count * sizeof (Move));
+	std::vector<Line> lines;
+	for (auto& m : moves) {
+		bool more = !lines.empty () && lines.back ().points->setting == m.setting;
+		if (m.at >= head.frames || !(m.value >= 0 && m.value <= 1) || (more && m.at <= (&m - 1)->at)) return refuse ("The moves are not right");
+		if (more) lines.back ().count++; else lines.push_back ({&m, 1});
+	}
+	// The answer holds only the audio.
+	message.resize (sizeof head + head.frames * 2 * sizeof (float));
+	head.extra = head.count = 0;
+	auto next = notes.begin ();
 	std::map<ParamID, ParamValue> moved;
 	{
 		std::lock_guard<std::mutex> guard (audio);
+		// A setting that the plugin no longer has does nothing.
+		lines.erase (std::remove_if (lines.begin (), lines.end (), [&] (Line& l) { return !movable.count (l.points->setting); }), lines.end ());
+		events_in.setMaxSize (std::max<int32> (1, static_cast<int32> (notes.size ())));
 		for (uint32_t from = 0; from < head.frames; from += BLOCK) {
 			auto count = static_cast<int32> (std::min<uint32_t> (BLOCK, head.frames - from));
 			in.clearQueue ();
@@ -254,11 +330,15 @@ void Plugin::process (Bytes& message) {
 			{
 				std::lock_guard<std::mutex> edits_guard (edits_lock);
 				int32 index;
-				for (auto& e : edits)
-					if (auto* queue = in.addParameterData (e.first, index)) queue->addPoint (0, e.second, index);
+				for (auto& e : edits) {
+					// The lane has the say over its knob.
+					if (std::any_of (lines.begin (), lines.end (), [&] (Line& l) { return l.points->setting == e.first; })) led.erase (e.first);
+					else if (auto* queue = in.addParameterData (e.first, index)) queue->addPoint (0, e.second, index);
+				}
 				edits.clear ();
 				if (!from) head.count = edit_count;
 			}
+			for (auto& l : lines) lead (l, from, from + count - 1);
 			double at = head.at + from, beat = at / context.sampleRate * head.bpm / 60;
 			context.state = ProcessContext::kPlaying | ProcessContext::kTempoValid | ProcessContext::kTimeSigValid | ProcessContext::kProjectTimeMusicValid | ProcessContext::kBarPositionValid;
 			context.projectTimeSamples = static_cast<TSamples> (at);
@@ -267,11 +347,25 @@ void Plugin::process (Bytes& message) {
 			context.tempo = head.bpm;
 			context.timeSigNumerator = static_cast<int32> (head.beats_per_bar);
 			context.timeSigDenominator = 4;
-			for (int c = 0; c < 2; c++) memcpy (data.inputs[0].channelBuffers32[c], channels[c] + from, count * sizeof (float));
-			data.inputs[0].silenceFlags = 0;
+			if (data.numInputs) {
+				for (int c = 0; c < 2; c++) memcpy (data.inputs[0].channelBuffers32[c], channels[c] + from, count * sizeof (float));
+				data.inputs[0].silenceFlags = 0;
+			}
+			for (; next != notes.end () && next->at < from + count; next++) {
+				Event e {};
+				e.sampleOffset = static_cast<int32> (next->at - from);
+				e.ppqPosition = beat + e.sampleOffset / context.sampleRate * head.bpm / 60;
+				e.type = next->velocity > 0 ? Event::kNoteOnEvent : Event::kNoteOffEvent;
+				auto key = static_cast<int16> (next->key);
+				if (next->velocity > 0) e.noteOn = {0, key, 0, next->velocity, 0, -1};
+				else e.noteOff = {0, key, 0, -1, 0};
+				events_in.addEvent (e);
+			}
 			data.outputs[0].silenceFlags = 0;
 			data.numSamples = count;
-			if (processor->process (data) != kResultOk) return refuse ("The plugin did not process the audio");
+			bool done = processor->process (data) == kResultOk;
+			events_in.clear ();
+			if (!done) return refuse ("The plugin did not process the audio");
 			for (int c = 0; c < 2; c++) memcpy (channels[c] + from, data.outputs[0].channelBuffers32[c], count * sizeof (float));
 			for (int32 i = 0; i < out.getParameterCount (); i++) {
 				auto* queue = out.getParameterData (i);
@@ -339,7 +433,38 @@ std::string Plugin::load (const Head& head, Bytes& bytes) {
 	// Older edits belong to the settings that were just replaced.
 	std::lock_guard<std::mutex> edits_guard (edits_lock);
 	edits.clear ();
+	led.clear ();
 	return "";
+}
+
+/** What a lane may move, as JSON without its first brace. */
+std::string Plugin::settings () {
+	std::string list;
+	for (int32 i = 0; i < controller->getParameterCount (); i++) {
+		ParameterInfo control {};
+		if (controller->getParameterInfo (i, control) != kResultOk || !movable.count (control.id) || control.flags & ParameterInfo::kIsHidden) continue;
+		auto value = controller->getParamNormalized (control.id);
+		char number[32];
+		snprintf (number, sizeof number, "%.9g", value >= 0 && value <= 1 ? value : 0.0);
+		control.title[127] = 0;
+		list += (list.empty () ? "" : ",") + ("{\"id\":" + std::to_string (control.id)) + ",\"name\":" + quoted (StringConvert::convert (control.title)) + ",\"value\":" + number + "}";
+	}
+	return "\"settings\":[" + list + "]}";
+}
+
+/** How the plugin writes some values of a setting. */
+std::string Plugin::texts (std::stringstream& words) {
+	uint32_t id = 0;
+	std::string list;
+	words >> id;
+	int count = 0;
+	for (double value; count < 1024 && words >> value; count++) {
+		String128 text {};
+		bool known = value >= 0 && value <= 1 && controller->getParamStringByValue (id, value, text) == kResultOk;
+		text[127] = 0;
+		list += (list.empty () ? "" : ",") + quoted (known ? StringConvert::convert (text) : "");
+	}
+	return "\"texts\":[" + list + "]}";
 }
 
 void Plugin::request (const std::string& text) {
@@ -352,11 +477,16 @@ void Plugin::request (const std::string& text) {
 	} else if (word == "hide") {
 		if (window) ShowWindow (window, SW_HIDE);
 		pipe.send (ok);
+	} else if (word == "settings") {
+		pipe.send ("{\"re\":" + re + "," + settings ());
+	} else if (word == "text") {
+		pipe.send ("{\"re\":" + re + "," + texts (stream));
 	} else if (word == "reset") {
 		{
 			std::lock_guard<std::mutex> guard (audio);
 			switch_on (false);
 			switch_on (true);
+			led.clear ();
 		}
 		pipe.send (ok);
 	} else if (word == "state") {

@@ -1,0 +1,33 @@
+namespace fx
+
+/// The level for a steady 1 from `beat` on, at 120 bpm and 48 kHz, where a beat is 24,000 frames.
+priv fn ducked(settings: [(u64, f64)], beat: f64, frames: u64, block: u64) -> Vec<f32> {
+    let d = device(DUCKER, RATE, settings)
+    let left = Vec.filled(frames, 1.0f32)
+    let right = left.clone()
+    let at = 0u64
+    while at < frames {
+        let n = std.num.min(block, frames - at)
+        d.process_at(mut left[at..at + n], mut right[at..at + n], beat + at.to_f64() / 24_000.0, 120.0)
+        at += n
+    }
+    assert left == right
+    left
+}
+
+test "it goes down on the frame of the beat and comes back along the curve" {
+    let set: [(u64, f64); 3] = [(catalog.DUCK_DEPTH, 75.0), (catalog.DUCK_HOLD, 25.0), (catalog.DUCK_RECOVER, 50.0)]
+    let x = ducked(set, 0.75, 54_000, 512)
+    // The beats are 6,000 and 30,000 frames in.
+    for beat in [6_000u64, 30_000] {
+        assert x[beat - 1] == 1.0 && x[beat] < 1.0
+        assert x[beat + 144] == 0.25 && x[beat + 5_999] == 0.25
+        assert (x[beat + 12_000] - 0.625).abs() < 0.0001 && x[beat + 18_000] == 1.0
+    }
+    // Twice as often, and bent so that it comes back late.
+    let bent = ducked([(catalog.DUCK_EVERY, 1.0), (catalog.DUCK_DEPTH, 100.0), (catalog.DUCK_HOLD, 0.0), (catalog.DUCK_RECOVER, 100.0), (catalog.DUCK_SHAPE, 100.0)], 0.0, 24_000, 512)
+    assert (bent[6_000] - 0.0625).abs() < 0.0001 && bent[11_999] > 0.99 && bent[12_200] < 0.01
+    let all = [1.0f32; 100]
+    assert ducked([(catalog.DUCK_DEPTH, 0.0)], 0.0, 100, 512) == all.to_vec()
+    for block in [7u64, 64, 4096] { assert ducked(set, 0.75, 54_000, block) == x }
+}

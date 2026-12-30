@@ -46,6 +46,7 @@ priv fn repeat_pattern(mut s: Session, group: [Clip], from: f64, to: f64, how: R
     let project = s.p.clone()
     let made: Vec<u32> = []
     let placed: Vec<Clip> = []
+    let pairs: Vec<(Clip, Clip)> = []
     let separate = group.len() > 1 && step < span - TOUCH
     for n in 1..=count {
         // Always measure from the original, including when the period is fractional.
@@ -69,6 +70,7 @@ priv fn repeat_pattern(mut s: Session, group: [Clip], from: f64, to: f64, how: R
             }
             c.id = new_id(mut project)
             made.push(c.id)
+            if s.carries() { pairs.push((source.clone(), c.clone())) }
             placed.push(move c)
         }
         // In a pattern, the next copy may cover only some tracks.
@@ -79,6 +81,7 @@ priv fn repeat_pattern(mut s: Session, group: [Clip], from: f64, to: f64, how: R
     }
     if made.is_empty() { return [] }
     let before = std.mem.replace(mut s.p, move project)
+    carry_along(mut s, before, pairs, false)
     if !finish(mut s, move before) { return [] }
     if separate {
         made.retain { id => clip_index(s.p, id).is_some() }

@@ -124,6 +124,22 @@ test "what is being made is replaced only when nobody needs it" {
     assert s.drop_stretch(second.id) && !s.drop_stretch(second.id) && s.missing_stretches(0.0).len() == 1
 }
 
+test "clips that are heard come first, then those on silent tracks" {
+    let s = fixture()
+    // Pitch 1 on A at 8, 2 on A at 4, 3 on B at 0, 4 on C at 2.
+    for (track, from, pitch) in [(1u32, 8.0f64, 1.0f64), (1, 4.0, 2.0), (2, 0.0, 3.0), (3, 2.0, 4.0)] {
+        let id = put_clip(mut s, track, from, from + 1.0)
+        assert s.set_clip_pitch(id, pitch)
+    }
+    assert [x.pitch for x in s.missing_stretches(0.0)] == [3.0, 4.0, 2.0, 1.0]
+    s.set_track_mute(2, true)
+    assert [x.pitch for x in s.missing_stretches(0.0)] == [4.0, 2.0, 1.0, 3.0]
+    s.set_track_solo(1, true)
+    assert [x.pitch for x in s.missing_stretches(0.0)] == [2.0, 1.0, 3.0, 4.0]
+    // What is over comes after what is still to come, but before what is silent.
+    assert [x.pitch for x in s.missing_stretches(6.0)] == [1.0, 2.0, 3.0, 4.0]
+}
+
 test "a clip follows only where it can, and gets the room it needs" {
     let s = fixture()
     put_clip(mut s, 1, 2.0, 6.0)
@@ -139,7 +155,8 @@ test "a clip follows only where it can, and gets the room it needs" {
     assert !s.set_bpm(241.0) && s.set_bpm(240.0) && s.project().bpm == 240.0
     s.add_row("R")
     let row = s.project().rows[0].id
-    assert s.set_cell_clip(row, 1, 4).is_none()
+    assert s.set_cell_clip(row, 2, 4).is_some() && !s.set_bpm(300.0)
+    s.clear_cell(row, 2)
     // Parts at different pitch do not join.
     let part = s.split(4, 4.0) ?? 0
     s.set_clip_pitch(part, 2.0)
@@ -176,6 +193,53 @@ test "stretched audio is saved, and a file with impossible values is refused" {
     assert load_reason(mut copy, good.replace("\"speed\":2.0", "\"speed\":3.0").replace("\"tempo\":60.0", "\"tempo\":0.0")) == ""
     assert copy.stretches().is_empty()
     // Files from before.
-    let old = saved_song().replace("\"version\":8", "\"version\":7").replace(",\"pitch\":0.0", "").replace("\"renders\":[],", "")
+    let old = saved_song().replace("\"version\":22", "\"version\":7").replace(",\"pitch\":0.0", "").replace("\"renders\":[],", "")
     assert !old.contains("pitch") && load_reason(mut copy, old) == ""
+}
+
+// The first cell of the plan: sample, offset, length, once, speed and whether it counts in beats.
+priv fn cell_row(s: Session) -> Vec<f64> {
+    let w = read_words(s, 0.0)
+    let at = w.len() - 12 * w[19].to_u64()
+    [w[at + 3], w[at + 4], w[at + 5], w[at + 9], w[at + 10], w[at + 11]]
+}
+
+test "a cell takes the tempo of a clip, asks for a loop, and gives both back to the song" {
+    let s = following()
+    s.set_clip_pitch(4, 2.0)
+    let row = s.add_row("R") ?? 0
+    let cell = s.set_cell_clip(row, 2, 4) ?? 0
+    s.delete_clips([4])
+    s.set_bpm(120.0)
+    // Four seconds at 60 bpm are four beats, twice as fast until the loop is there.
+    assert cell_row(s) == [1.0, 1.0, 4.0, 0.0, 2.0, 1.0] && s.cell_stretches(cell)
+    let need = s.next_stretch(0.0) ?? Stretch { id: 0, sample: 0, speed: 0.0, pitch: 0.0, frames: 0 }
+    assert need.speed == 2.0 && need.pitch == 2.0 && need.from == 1.0 && need.dur == 4.0
+    assert s.end_stretch(need.id, 16001) && !s.cell_stretches(cell) && s.next_stretch(0.0).is_none()
+    assert cell_row(s) == [need.id.to_f64(), 0.0, 4.0, 2.0, 1.0, 1.0]
+    // What was captured plays that loop too, also where it was cut.
+    let x = if s.cell(row, 2) is .Some(c) && c.clip is .Some(y) { y.clone() } else { return }
+    assert (s.capture([Played { track: 1, from: 4.0, to: 10.0, clip: .Some(x) }]) ?? []).len() == 2
+    let id = need.id.to_f64()
+    assert layout(s, 1) == "7:4.0-8.0@1.0 8:8.0-10.0@1.0" && s.missing_stretches(0.0).is_empty()
+    assert clip_rows_of(s) == ["$id 2.0 0.0 2.0 1.0", "$id 4.0 0.0 1.0 1.0"]
+    // It is saved, and another window needs another loop.
+    let other = Session.new()
+    other.load(std.bytes.of_str(s.save()))?
+    assert other.stretches().len() == 1 && other.missing_stretches(0.0).is_empty() && other.save() == s.save()
+    assert s.set_cell_window(row, 2, 1.0, 2.0) && s.cell_stretches(cell) && s.missing_stretches(0.0).len() == 1
+    // Played once, it needs all of the sample, as a clip does.
+    assert s.set_cell_once(row, 2, true) && s.missing_stretches(0.0)[0].dur == 0.0
+    let back = s.add_cell_clip(row, 2, 1, 20.0) ?? 0
+    assert s.clip(back) is .Some(c) && c.tempo == 60.0 && c.pitch == 2.0
+}
+
+test "a cell can follow the tempo, and notes and speeds out of reach are refused" {
+    let s = following()
+    let row = s.add_row("R") ?? 0
+    assert s.set_cell_sample(row, 2, 1).is_some() && s.set_cell_tempo(row, 2, 100.0) && s.set_cell_pitch(row, 2, 99.0)
+    assert s.cell(row, 2) is .Some(c) && c.clip is .Some(x) && x.tempo == 100.0 && x.pitch == MAX_PITCH && x.beats(60.0) == x.beats(200.0)
+    assert !s.set_cell_tempo(row, 2, 300.0) && !s.set_cell_tempo(row, 2, std.f64.NAN) && !s.set_cell_pitch(row, 2, std.f64.INFINITY)
+    assert s.set_cell_tempo(row, 2, 0.0) && s.set_cell_notes(row, 1, "N", 4.0, []).is_some()
+    assert !s.set_cell_tempo(row, 1, 100.0) && !s.set_cell_pitch(row, 1, 1.0) && !s.set_cell_tempo(row, 7, 100.0)
 }

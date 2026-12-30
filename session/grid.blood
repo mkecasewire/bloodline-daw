@@ -24,10 +24,11 @@ pub struct Cell {
     pub clip: Option<CellClip>
 }
 
-/// A window on a sample. Everything counts in seconds of the sample.
+/// A window on a sample, in seconds, or on a list of notes, in beats.
 @derive(Eq, std.Json)
 pub struct CellClip {
     pub id: u32
+    /// The sample or the list of notes, as in `Clip`.
     pub sample: u32
     pub name: str
     pub offset: f64
@@ -38,6 +39,27 @@ pub struct CellClip {
     pub fade_out: f64
     /// Whether it stops at its end instead of repeating.
     pub once: bool
+    /// As in `Clip`: the tempo of audio that follows the song, 0 for audio at its own speed, `NOTE_TEMPO` for notes.
+    pub tempo: f64 = 0.0
+    /// Semitones by which audio is raised, as in `Clip`.
+    pub pitch: f64 = 0.0
+}
+
+/// The length of a cycle in beats.
+pub fn CellClip.beats(x: CellClip, bpm: f64) -> f64 { if x.tempo != 0.0 { x.dur * (x.tempo / 60.0) } else { seconds_to_beats(x.dur, bpm) } }
+
+/// The length of a cycle in seconds.
+pub fn CellClip.seconds(x: CellClip, bpm: f64) -> f64 { if x.tempo != 0.0 { x.dur * (x.tempo / bpm) } else { x.dur } }
+
+/// Whether a cell holds notes and not audio.
+pub fn Session.has_notes(s: Session, x: CellClip) -> bool { list_index(s.lists, x.sample).is_some() }
+
+// The clip that plays a cell once, without an id.
+priv fn clip_of(x: CellClip, track: u32, start: f64) -> Clip {
+    Clip {
+        id: 0, track, sample: x.sample, name: x.name.clone(), start, offset: x.offset, dur: x.dur, gain: x.gain
+        fade_in: x.fade_in, fade_out: x.fade_out, tempo: x.tempo, pitch: x.pitch
+    }
 }
 
 priv fn row_index(p: Project, id: u32) -> Option<u64> { p.rows.find_index { r => r.id == id } }
@@ -60,7 +82,7 @@ priv fn cell_clips(p: Project) -> u64 {
 // Stop cells are bounded by the size of the grid, because no two cells share a place.
 priv fn cells_fit(p: Project) -> bool {
     p.rows.len() <= MAX_ROWS && p.clips.len() + cell_clips(p) <= MAX_CLIPS && !p.cells.view_of().any({ c =>
-        c.clip is .Some(x) && !(x.dur >= MIN_CELL_S && x.dur * p.bpm / 60.0 >= MIN_CELL_BEATS)
+        c.clip is .Some(x) && !(x.seconds(p.bpm) >= MIN_CELL_S && x.beats(p.bpm) >= MIN_CELL_BEATS)
     })
 }
 
@@ -72,6 +94,13 @@ priv fn cells_use(p: Project, sample: u32) -> bool {
 pub fn Session.cell(s: Session, row: u32, track: u32) -> Option<view Cell> {
     s.p.cells.get_view(cell_index(s.p, row, track) ?? std.u64.MAX)
 }
+
+/// The cell whose clip has this id.
+pub fn Session.cell_of(s: Session, clip: u32) -> Option<view Cell> {
+    s.p.cells.get_view(cell_of(s.p, clip) ?? std.u64.MAX)
+}
+
+priv fn cell_of(p: Project, clip: u32) -> Option<u64> { p.cells.find_index { c => c.clip is .Some(x) && x.id == clip } }
 
 /// Adds an empty row at the bottom. `.None` for a blank name and beyond `MAX_ROWS`.
 pub fn Session.add_row(mut s: Session, name: str) -> Option<u32> {
@@ -129,18 +158,46 @@ pub fn Session.set_cell_sample(mut s: Session, row: u32, track: u32, sample: u32
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
 
-/// Puts a copy of a clip from the song into a cell as a loop, in place of what is there. `.None` for a note clip, one
-/// that follows the tempo or has another pitch, because a cell plays its sample as it is, a group, a return, an unknown row, track or clip, a clip that is too short, and in a full project.
+/// Puts `dur` beats with these notes, or with none, into a cell as a loop, in place of what is there. A blank name
+/// becomes "Notes". `.None` for a group, a return, an unknown row or track, an invalid note, a length that is too short
+/// or off the timeline, and in a full project.
+pub fn Session.set_cell_notes(mut s: Session, row: u32, track: u32, name: str, dur: f64, xs: [notes.Note]) -> Option<u32> {
+    if !is_place(s.p, row, track) || !within(dur, MIN_CELL_BEATS, MAX_BEATS) { return .None }
+    let .Some(clean) = tidy(xs) else { return .None }
+    let before = s.p.clone()
+    let id = new_id(mut s.p)
+    let sample = add_list(mut s, move clean, Wheels {})
+    put_cell(mut s.p, Cell { row, track, clip: .Some(CellClip {
+        id, sample, name: clean_name(name) ?? "Notes", offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0
+        once: false, tempo: NOTE_TEMPO
+    }) })
+    if finish(mut s, move before) { .Some(id) } else { .None }
+}
+
+/// Puts a copy of a clip from the song into a cell as a loop, in place of what is there. `.None` for a group, a return, an
+/// unknown row, track or clip, a clip that is too short, and in a full project.
 pub fn Session.set_cell_clip(mut s: Session, row: u32, track: u32, clip: u32) -> Option<u32> {
     let .Some(i) = clip_index(s.p, clip) else { return .None }
-    if !is_place(s.p, row, track) || s.p.clips[i].tempo != 0.0 || s.p.clips[i].pitch != 0.0 { return .None }
+    if !is_place(s.p, row, track) { return .None }
     let before = s.p.clone()
     let id = new_id(mut s.p)
     let c = s.p.clips[i].clone()
     put_cell(mut s.p, Cell { row, track, clip: .Some(CellClip {
         id, sample: c.sample, name: c.name, offset: c.offset, dur: c.dur, gain: c.gain
-        fade_in: c.fade_in, fade_out: c.fade_out, once: false
+        fade_in: c.fade_in, fade_out: c.fade_out, once: false, tempo: c.tempo, pitch: c.pitch
     }) })
+    if finish(mut s, move before) { .Some(id) } else { .None }
+}
+
+/// Puts a copy of a cell's clip on a track of the song, once, as a clip placed there. `.None` for an empty cell and a
+/// Stop, a group, a return or an unknown track, a start off the timeline, and in a full project.
+pub fn Session.add_cell_clip(mut s: Session, row: u32, track: u32, to_track: u32, start: f64) -> Option<u32> {
+    let .Some(i) = cell_index(s.p, row, track) else { return .None }
+    let x = if s.p.cells[i].clip is .Some(c) { c.clone() } else { return .None }
+    if kind_of(s.p, to_track) != .Some(TRACK) || !within(start, 0.0, MAX_BEATS) { return .None }
+    let before = s.p.clone()
+    let id = new_id(mut s.p)
+    place(mut s.p, [Clip { id, ..clip_of(x, to_track, start) }])
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
 
@@ -220,16 +277,31 @@ pub fn Session.set_cell_gain(mut s: Session, row: u32, track: u32, gain: f64) ->
     gain.is_finite() && edit_cell(mut s, row, track, { mut c => c.gain = std.f64.clamp(gain, 0.0, MAX_GAIN) })
 }
 
-/// Sets which part of its sample a cell plays, in seconds, cut to the sample. Fades shrink to fit.
+/// Makes the audio of a cell follow the song's tempo, as `set_clip_tempo` does for a clip. False for notes, and if it would
+/// have to play too slowly or too fast or last too short.
+pub fn Session.set_cell_tempo(mut s: Session, row: u32, track: u32, bpm: f64) -> bool {
+    bpm.is_finite() && edit_sound(mut s, row, track, { mut c => c.tempo = if bpm == 0.0 { 0.0 } else { std.f64.clamp(bpm, MIN_BPM, MAX_BPM) } })
+}
+
+/// Sets how many semitones higher the audio of a cell sounds, clamped to `MAX_PITCH` up or down. Its length stays.
+pub fn Session.set_cell_pitch(mut s: Session, row: u32, track: u32, semitones: f64) -> bool {
+    semitones.is_finite() && edit_sound(mut s, row, track, { mut c => c.pitch = std.f64.clamp(semitones, -MAX_PITCH, MAX_PITCH) })
+}
+
+priv fn edit_sound(mut s: Session, row: u32, track: u32, f: (mut CellClip) -> ()) -> bool {
+    !(s.cell(row, track) is .Some(c) && c.clip is .Some(x) && s.has_notes(x)) && edit_cell(mut s, row, track, f)
+}
+
+/// Sets which part of its sample a cell plays, in seconds, cut to the sample, or of its notes, in beats. Fades shrink to fit.
 /// False if what is left is too short.
 pub fn Session.set_cell_window(mut s: Session, row: u32, track: u32, offset: f64, dur: f64) -> bool {
     if !offset.is_finite() || !dur.is_finite() { return false }
     let sample = if s.cell(row, track) is .Some(c) && c.clip is .Some(x) { x.sample } else { return false }
-    let .Some(k) = sample_index(s.samples, sample) else { return false }
-    let length = s.samples[k].seconds()
+    let .Some(length) = source_length(s.samples, s.lists, sample) else { return false }
     let from = std.f64.clamp(offset, 0.0, length)
     let size = std.f64.min(dur, length - from)
-    if size < MIN_CELL_S { return false }
+    // `finish` refuses one that is too short, but not before the fades have been cut to it.
+    if !(size > 0.0) { return false }
     edit_cell(mut s, row, track) { mut c =>
         c.offset = from
         c.dur = size
@@ -239,7 +311,7 @@ pub fn Session.set_cell_window(mut s: Session, row: u32, track: u32, offset: f64
 }
 
 // Checks the grid of a file, apart from its ids.
-priv fn check_grid(p: Project, samples: Vec<Sample>) fails { LoadError } {
+priv fn check_grid(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fails { LoadError } {
     check(p.rows.len() <= MAX_ROWS, "too many rows")?
     // Before anything that takes longer with every cell.
     check(p.cells.len() <= p.rows.len() * p.tracks.len(), "too many cells")?
@@ -253,8 +325,10 @@ priv fn check_grid(p: Project, samples: Vec<Sample>) fails { LoadError } {
         check(!used[at], "two cells share a place")?
         used[at] = true
         if c.clip is .Some(x) {
-            let .Some(k) = sample_index(samples, x.sample) else { fail LoadError { reason: "a cell uses a missing sample" } }
-            let length = samples[k].seconds() + SLACK_S
+            let .Some(most) = source_length(samples, lists, x.sample) else { fail LoadError { reason: "a cell uses a missing sample" } }
+            if list_index(lists, x.sample).is_some() { check(x.tempo == NOTE_TEMPO && x.pitch == 0.0, "invalid cell tempo")? }
+            else { check((x.tempo == 0.0 || within(x.tempo, MIN_BPM, MAX_BPM)) && within(x.pitch, -MAX_PITCH, MAX_PITCH), "invalid cell tempo")? }
+            let length = most + SLACK_S
             check(valid_name(x.name) && within(x.gain, 0.0, MAX_GAIN), "invalid cell")?
             check(within(x.offset, 0.0, length) && within(x.dur, 0.0, length - x.offset), "invalid cell length")?
             check(within(x.fade_in, 0.0, x.dur) && within(x.fade_out, 0.0, x.dur), "invalid cell fade")?

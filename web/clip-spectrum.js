@@ -51,7 +51,8 @@ export function clipSpectrum(surface, store, report) {
   surface.addEventListener('pointermove', (event) => {
     if (!current) return
     const rect = surface.getBoundingClientRect()
-    pointer = { x: event.clientX - rect.left, y: event.clientY - rect.top }
+    const scale = surface.offsetWidth / rect.width
+    pointer = { x: (event.clientX - rect.left) * scale, y: (event.clientY - rect.top) * scale }
     reading()
   })
   surface.addEventListener('pointerleave', () => { pointer = null; reading() })

@@ -73,13 +73,24 @@ pub fn Model.clip_text(m: Model, c: session.Clip, field: ClipField) -> str {
         // In seconds of the song.
         .FadeIn => "${std.text.fmt_f64_fixed(c.fade_in / c.speed(m.bpm()), 2)} s"
         .FadeOut => "${std.text.fmt_f64_fixed(c.fade_out / c.speed(m.bpm()), 2)} s"
-        .Tempo => if c.tempo == 0.0 { "Off" } else { tempo_text(c.tempo) }
-        .Pitch => "${if c.pitch > 0.0 { "+" } else { "" }}${std.f64.round(c.pitch * 100.0) / 100.0} st"
+        .Tempo | .Pitch => clip_sound_text(field, c.tempo, c.pitch)
     }
+}
+
+/// How the tempo or the pitch of a clip, or of a cell, is written.
+pub fn clip_sound_text(field: ClipField, tempo: f64, pitch: f64) -> str {
+    if field is .Pitch { "${if pitch > 0.0 { "+" } else { "" }}${std.f64.round(pitch * 100.0) / 100.0} st" }
+    else if tempo == 0.0 { "Off" } else { tempo_text(tempo) }
 }
 
 /// Applies a typed value. False, changing nothing, if it cannot be read.
 pub fn Model.set_clip_text(mut m: Model, id: u32, field: ClipField, text: str) -> bool {
+    if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) {
+        if clip_sound_text(field, x.tempo, x.pitch) == text.trim() { return true }
+        let (row, track) = (c.row, c.track)
+        let .Some(value) = parse_sound(field, text) else { return false }
+        return if field is .Pitch { m.song.set_cell_pitch(row, track, value) } else { m.song.set_cell_tempo(row, track, value) }
+    }
     let (start, same, speed) = if m.song.clip(id) is .Some(c) { (c.start, m.clip_text(c, field) == text.trim(), c.speed(m.bpm())) } else { return true }
     // The text may be rounded, so leaving it as it is must not move anything.
     if same { return true }
@@ -91,12 +102,17 @@ pub fn Model.set_clip_text(mut m: Model, id: u32, field: ClipField, text: str) -
         .Gain => if parse_gain(text) is .Some(gain) { m.song.set_clip_gain(id, gain) } else { false }
         .FadeIn => if parse_number(text, "s") is .Some(s) && s >= 0.0 { m.song.set_fade_in(id, s * speed) } else { false }
         .FadeOut => if parse_number(text, "s") is .Some(s) && s >= 0.0 { m.song.set_fade_out(id, s * speed) } else { false }
-        .Tempo => {
-            let bpm = if std.text.eq_ignore_ascii_case(text.trim(), "off") { Option.Some(0.0f64) } else { parse_number(text, "bpm") }
-            if bpm is .Some(x) && (x == 0.0 || x >= session.MIN_BPM && x <= session.MAX_BPM) { m.song.set_clip_tempo(id, x) } else { false }
-        }
-        .Pitch => if parse_number(text, "st") is .Some(x) { m.song.set_clip_pitch(id, x) } else { false }
+        .Tempo => if parse_sound(field, text) is .Some(x) { m.song.set_clip_tempo(id, x) } else { false }
+        .Pitch => if parse_sound(field, text) is .Some(x) { m.song.set_clip_pitch(id, x) } else { false }
     }
+}
+
+// A typed tempo, 0 for "off", or a typed pitch.
+priv fn parse_sound(field: ClipField, text: str) -> Option<f64> {
+    if field is .Pitch { return parse_number(text, "st") }
+    if std.text.eq_ignore_ascii_case(text.trim(), "off") { return .Some(0.0) }
+    let .Some(x) = parse_number(text, "bpm") else { return .None }
+    if x == 0.0 || x >= session.MIN_BPM && x <= session.MAX_BPM { .Some(x) } else { .None }
 }
 
 /// How to write a field's value, for someone who got it wrong.
@@ -147,14 +163,16 @@ pub fn draw_detail(mut v: ui.View<Msg>, m: Model) {
                         // Notes have no level and no fades.
                         if 2 * row + i >= 3 && m.has_notes(c) { continue }
                         let (name, field) = fields[2 * row + i]
-                        draw_field(mut v, m, c, i, name, field)
+                        draw_field(mut v, m, c.id, m.clip_text(c, field), i, name, field)
                     }
                     if m.has_notes(c) { return }
                     if row > 0 {
-                        draw_field(mut v, m, c, 2, if row == 1 { "Clip tempo" } else { "Pitch" }, if row == 1 { .Tempo } else { .Pitch })
+                        let field: ClipField = if row == 1 { .Tempo } else { .Pitch }
+                        draw_field(mut v, m, c.id, m.clip_text(c, field), 2, if row == 1 { "Clip tempo" } else { "Pitch" }, field)
                     } else {
-                        v.col("follow", ui.Box { w: px(98.0), h: .Fill, justify: .End }) { mut v =>
-                            button(mut v, "press", "Follow tempo", if c.tempo != 0.0 { .On } else { .Plain }, 98.0, 22.0, false, Msg.Follow { clip: c.id })
+                        v.col("follow", ui.Box { w: px(98.0), h: .Fill, gap: 2.0, justify: .End }) { mut v =>
+                            button(mut v, "level", "Level line", if m.level_lines { .On } else { .Plain }, 98.0, 18.0, false, Msg.ToggleLevelLines)
+                            button(mut v, "press", "Follow tempo", if c.tempo != 0.0 { .On } else { .Plain }, 98.0, 18.0, false, Msg.Follow { clip: c.id })
                         }
                     }
                 } }
@@ -180,9 +198,9 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
         write(mut v, c.name, 10.0, 5.0, w, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         write(mut v, track, 10.0, 35.0, w, 14.0, TEXT, ui.Font.sized(11.0, 0))
         if m.song.sample(c.sample) is .Some(s) { write(mut v, s.name, 10.0, 54.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
-        let about = if m.song.clip_notes(c.id) is .Some(xs) { counted(xs.len(), "note") } else if m.song.clip_waits(c) { "Stretching its sound…" } else { "Starts ${clock_text(c.offset, 1)} into the file" }
+        let about = if m.song.clip_notes(c.id) is .Some(xs) { "${counted(xs.len(), "note")}${if m.song.has_wheels(c.id) { ", with wheels" } else { "" }}" } else if m.song.clip_waits(c) { "Stretching its sound…" } else { "Starts ${clock_text(c.offset, 1)} into the file" }
         write(mut v, about, 10.0, 73.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-        if m.song.sample(c.sample) is .Some(s) && s.bpm > 0.0 {
+        if m.song.sample(c.sample) is .Some(s) && s.bpm > 0.0 && c.takes.is_none() {
             let bpm = s.bpm
             let sample = s.id
             v.row("tempo", ui.Box { h: px(22.0), gap: 6.0 }) { mut v =>
@@ -196,7 +214,8 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
                 button(mut v, "double", "\u{00d7}2", .Plain, 28.0, 22.0, false, Msg.ScaleTempo { sample, by: 2.0 })
             }
         }
-        if m.has_notes(c) { button(mut v, "notes", "Edit notes", .Plain, 119.0, 22.0, false, Msg.EditNotes { clip: 0 }) }
+        if c.takes is .Some(x) { draw_takes(mut v, c.id, x, m.has_notes(c)) }
+        else if m.has_notes(c) { button(mut v, "notes", "Edit notes", .Plain, 119.0, 22.0, false, Msg.EditNotes { clip: 0 }) }
         v.row("buttons", ui.Box { h: px(26.0), gap: 6.0 }) { mut v =>
             button(mut v, "split", "Split", .Plain, 58.0, 26.0, false, Msg.Split)
             button(mut v, "duplicate", "Duplicate", .Plain, 59.0, 26.0, false, Msg.Duplicate)
@@ -205,15 +224,29 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
     }
 }
 
-priv fn draw_field(mut v: ui.View<Msg>, m: Model, c: session.Clip, i: u64, name: str, field: ClipField) {
+// Goes through the takes of a clip. After a split each part has its own.
+priv fn draw_takes(mut v: ui.View<Msg>, clip: u32, x: session.Takes, notes: bool) {
+    let w = if notes { 60.0 } else { 119.0 }
+    v.row("takes", ui.Box { h: px(22.0), gap: 6.0 }) { mut v =>
+        value_button(mut v, "earlier", "Earlier take", "\u{2212}", .Plain, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.ChooseTake { clip, take: if x.take == 0 { 0 } else { x.take - 1 } })
+        v.stack("which", ui.Box { w: px(w), h: .Fill }) { mut v =>
+            write(mut v, if notes { "${x.take + 1} of ${x.count}" } else { "Take ${x.take + 1} of ${x.count}" }, 0.0, 4.0, w, 14.0, TEXT, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+        }
+        value_button(mut v, "later", "Later take", "+", .Plain, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.ChooseTake { clip, take: std.num.min(x.take + 1, x.count - 1) })
+        if notes { button(mut v, "notes", "Edit", .Plain, 53.0, 22.0, false, Msg.EditNotes { clip: 0 }) }
+    }
+}
+
+/// Draws a value of a clip or a cell that can be typed.
+pub fn draw_field(mut v: ui.View<Msg>, m: Model, id: u32, text: str, i: u64, name: str, field: ClipField) {
     v.col_at("field", i, ui.Box { w: px(98.0), h: .Fill, justify: .End }) { mut v =>
         write(mut v, name, 0.0, 0.0, 98.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-        let what = Editing.Clip { id: c.id, field }
+        let what = Editing.Clip { id, field }
         if m.edit is .Some(e) && e.what == what {
             edit_field(mut v, e, name, 98.0, 22.0)
         } else {
             group(mut v, "box") { mut v =>
-                value_button(mut v, "value", name, m.clip_text(c, field), .Field, 96.0, 20.0, ui.Font.sized(12.0, ui.FACE_MONO), Msg.Edit { what })
+                value_button(mut v, "value", name, text, .Field, 96.0, 20.0, ui.Font.sized(12.0, ui.FACE_MONO), Msg.Edit { what })
             }
         }
     }
@@ -227,8 +260,8 @@ priv fn paint_detail(mut v: ui.View<Msg>, m: Model, c: session.Clip, hue: ui.Col
     let mid = top + body / 2.0
     let zoom = m.detail_zoom(c)
     let p = m.song.project()
-    let bar_ink = ui.Color.mix_srgb(hue, rgb(LANE), 0.2)
-    let beat_ink = ui.Color.mix_srgb(hue, rgb(WHITE), 0.42)
+    let bar_ink = TrackInks.of(hue).bar
+    let beat_ink = TrackInks.of(hue).beat
     block(mut v, 0.0, 0.0, w, DETAIL_RULER_H, rgb(BASE))
     let (label, tick) = ruler_steps(p.beats_per_bar, zoom)
     let first = std.f64.ceil(c.start / tick)

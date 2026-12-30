@@ -5,14 +5,18 @@ on its own for a bar. You'll have a 12-second WAV to share.
 
 | I want to… | Read |
 | --- | --- |
+| Start with drums, bass or a voice track in place | [Start from a template](templates.md) |
 | Bring in a recording or use it again | [Files and formats](files.md) |
+| Open a song from Ableton Live | [From Ableton Live](ableton.md) |
 | Move, trim or cut clips | [The arrangement](arrangement.md) |
 | Set the beat, snap to the grid or loop a section | [Time and tempo](time.md) |
 | Try loops against the song | [Launching loops](launcher.md) |
 | Write a melody or a beat | [Writing notes](notes.md) |
 | Play an instrument by hand | [Play an instrument](playing.md) |
+| Play an SF2 or SFZ instrument | [SF2 and SFZ instruments](instruments.md) |
 | Record what you play or sing | [Record notes and sound](recording.md) |
 | Balance the tracks | [Mixing](mixing.md) |
+| Fade a track, or make an effect change over time | [Automation](automation.md) |
 | Make a WAV | [Export](export.md) |
 | Make a mix even and loud enough to publish | [Finish for release](finish.md) |
 | Keep a song safe | [Saving and backups](storage.md) |
@@ -24,6 +28,9 @@ on its own for a bar. You'll have a 12-second WAV to share.
 
 **Bloodline saves your songs in this browser.** Clearing site data can erase them, so
 [keep a copy](storage.md) of a song that matters.
+
+If the window is too bright or too small, click the gear at the top right and open **Appearance**.
+It has a light, a dark and a high contrast theme, and sizes from 80% to 150%.
 
 Start with an empty song. If you already have one open, click its name at the top left and
 choose **New project**; the old one stays under **Songs…**. Make the window large enough to see the controls
@@ -79,11 +86,12 @@ fade away at the end. Press **Space** again to pause.
 
 ## 5. Take it with you · 1 minute
 
-Click **Export WAV** at the top right. Open **Bloodline mix.wav** in your browser's downloads.
+Click **Export…** at the top right, then **Export**. Open **Bloodline mix.wav** in your browser's downloads.
 Keep that mix and your original loops together. The WAV contains the sound of the whole song.
 You can't reopen it as separate editable clips.
 
 ## What you can do today
 
 You can arrange and mix recorded audio, record a microphone, and write, play and record notes for
-the built-in instruments. You can't use instrument or effect plugins yet.
+the built-in instruments. With the Bloodline Companion app on Windows you can also use your VST3 effects and
+instruments, also live from a keyboard.

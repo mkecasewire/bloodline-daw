@@ -299,12 +299,11 @@ priv fn place_reaper(mut m: Model, x: ReaperImport, ids: [u32]) -> bool {
     if !m.song.reset(ids) { return false }
     m.reset_view()
     m.song.begin()
-    m.song.set_name(x.name)
-    m.song.set_bpm(x.set.bpm)
-    m.song.set_beats_per_bar(x.set.beats_per_bar)
-    if m.song.set_loop(x.set.loop_start, x.set.loop_end) { m.song.set_loop_on(x.set.loop_on) }
-    m.song.set_master_gain(x.set.master_gain)
-    if !m.song.arrange(move tracks, move clips) || !reaper_groups(mut m.song, x.set) {
+    let song = session.Arrangement {
+        name: x.name.clone(), bpm: x.set.bpm, beats_per_bar: x.set.beats_per_bar, loop_on: x.set.loop_on
+        loop_start: x.set.loop_start, loop_end: x.set.loop_end, master_gain: x.set.master_gain, tracks, clips
+    }
+    if !m.song.arrange(move song) || !reaper_groups(mut m.song, x.set) {
         m.song.cancel()
         return false
     }

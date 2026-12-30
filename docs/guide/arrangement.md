@@ -10,7 +10,7 @@ on that track. You can use the same file in several clips and trim each one diff
 | Grab here | What happens |
 | --- | --- |
 | Name strip across the top of a clip | Click to select the clip. Drag to move it along the track or to another row. Shift-click or Ctrl-click another strip to add or remove that clip. |
-| Waveform (the picture of the sound) | Click to place the start marker and clear the selection. Drag across the sound to select a stretch of time. Drag across rows to include more tracks. |
+| Waveform (the picture of the sound) | Click to place the start marker and clear the selection. Drag across the sound to select a stretch of time. Drag across rows to include more tracks. Ctrl+Alt-drag to slide the sound inside the clip. |
 | Left or right edge, halfway down | Drag inward to trim. Drag back out to reveal more of the original recording, up to the end of the file. |
 | Small square just under the name strip | Pull the left one to the right to fade in, or the right one to the left to fade out. Zoom in if you can't see the handles. |
 
@@ -26,6 +26,66 @@ moving or deleting that piece.
 For a break in the middle, drag across the waveform and press **Delete**. The music after
 the gap stays in time. To repeat a section instead, select it and use the
 [duplicate shortcut](shortcuts.md).
+
+## Slide the sound inside a clip
+
+To bring a drum hit onto the beat without moving the clip, hold **Ctrl+Alt** and drag the waveform. On a Mac, hold
+**Command+Option**. The edges stay where they are and the sound moves with the pointer. It stops where the recording
+begins or ends, so trim the clip first if nothing is hidden behind its edges.
+
+The sound moves freely. Hold **Shift** too to move it by whole grid steps. All selected clips slide together, each as far as
+its recording allows. Notes slide the same way: those pushed past an edge are kept, and come back when you slide them back.
+**Esc** gives up while you drag. From the keyboard, press **Ctrl+K** and type "slide".
+
+## Cut a loop at its hits
+
+Right-click one audio clip and choose **Cut at hits…**. The lines over the waveform show where it will be cut.
+
+- **Hits** cuts at each drum hit. **More hits** and **Fewer hits** change how quiet a hit may be.
+- **1/4** to **1/32** cut on the grid instead, or at a hit that lies close to a grid line.
+- **Move hits to the grid** tightens a loose loop: each hit starts exactly on its nearest line. Leave it off to keep the
+  loop sounding as it was.
+
+Press **Cut** for one clip per slice. Mute, move or repeat them like any other clip. One **Undo** brings the loop back.
+
+## Blend two clips
+
+Where two audio clips touch, a **crossfade** turns one into the other without a hard cut.
+
+- Drag the small fade square of either clip across the edge into the other clip. The further you drag, the longer the
+  crossfade. To change it, drag the square at either end of the crossing lines. Drag it back to the edge to remove it.
+- Or select both clips, right-click and choose **Crossfade** for a short one of a tenth of a second. **Remove crossfade**
+  takes it away.
+
+The clips stay where they are. Each plays on a little beyond the edge, so at least one of the recordings needs sound there
+that you trimmed away. If there is none, Bloodline tells you. Moving a clip away, trimming the edge between them or
+setting a normal fade there ends the crossfade. Shortening a clip can shorten it.
+
+## Name the parts of your song
+
+Place the start marker where a part begins and press **Shift+M**, or right-click the numbered
+ruler there and choose **Name this part**. Type a name, such as Verse, and press **Enter**.
+The part lasts until the next name. The song map at the top shows where each one begins.
+
+- Click a name to go there. **Shift+Page Up** and **Shift+Page Down** go from part to part.
+- Double-click the ruler beside a name to loop that part.
+- Drag a name to move where the part begins. Double-click it to rename it, or right-click it for a colour or **Delete**.
+
+Clips and time selections snap to the beginning of a part. The names stay on their bars when
+you move clips. **Insert silence here**, **Remove this time** and **Repeat this time** take them along.
+
+## Shape the level inside a clip
+
+For a word that is too loud, or a swell that belongs to one clip, select the clip and turn on **Level line** in its details at
+the bottom. A blue line appears over the waveform.
+
+- Click the line to add a point, up to 32 in a clip. Drag a point up for louder or down for quieter.
+- The middle is the level the clip had, the top is twice that (+6 dB) and the bottom is silence. A point stops for a moment
+  at the middle; hold **Alt** to place it close by.
+- Double-click a point to remove it.
+
+The waveform shows the result. The line adds to the clip's gain and fades, and moves with the sound when you move, copy, cut
+or reverse the clip. It stays when you switch **Level line** off, which only hides it. Loops in the clip launcher don't have one.
 
 ## Repeat a clip
 

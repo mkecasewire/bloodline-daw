@@ -41,6 +41,7 @@ pub fn Session.export_tracks(s: Session, ids: [u32]) -> Option<str> {
         clips: [c.clone() for c in s.p.clips if has(sent, c.track)], next_id: s.p.next_id, ..empty_project()
     }
     prune_lanes(mut small.p)
+    prune_keys(mut small.p)
     small.samples = [x.clone() for x in s.samples if uses(small.p, x.id)]
     small.lists = [x.clone() for x in s.lists if uses(small.p, x.id)]
     .Some(small.save())
@@ -93,7 +94,7 @@ pub fn Session.add_tracks(mut s: Session, file: [u8], samples: [(u32, u32)]) -> 
         s.next_sample += 1
     }
     for x in other.lists {
-        if uses(other.p, x.id) { sources.push((x.id, add_list(mut s, x.notes.clone()))) }
+        if uses(other.p, x.id) { sources.push((x.id, add_list(mut s, x.notes.clone(), x.wheels.clone()))) }
     }
     let rows = [(t.id, new_id(mut s.p)) for t in other.p.tracks]
     for t in other.p.tracks {
@@ -106,12 +107,21 @@ pub fn Session.add_tracks(mut s: Session, file: [u8], samples: [(u32, u32)]) -> 
         if made.instrument is .Some(d) {
             made.instrument = .Some(Device { samples: [renamed(sources, id) for id in d.samples], ..d.clone() })
         }
-        for d in mut made.effects { d.samples = [renamed(sources, id) for id in d.samples] }
+        if made.frozen is .Some(f) { made.frozen = .Some(Frozen { sample: renamed(sources, f.sample), ..f }) }
+        for d in mut made.effects {
+            d.samples = [renamed(sources, id) for id in d.samples]
+            d.key = renamed(rows, d.key)
+        }
         s.p.tracks.push(move made)
     }
     for c in other.p.clips {
         let id = new_id(mut s.p)
         s.p.clips.push(Clip { id, track: renamed(rows, c.track), sample: renamed(sources, c.sample), ..c.clone() })
+    }
+    // The renders are right, even if a followed track did not come along or its audio has another id.
+    for row in rows {
+        let .Some(i) = track_index(s.p, row.1) else { continue }
+        if s.p.tracks[i].frozen is .Some(f) && !f.outdated { s.p.tracks[i].frozen = .Some(Frozen { key: key_mark(s.p, row.1), ..f }) }
     }
     check(finish(mut s, move before), "the tracks do not fit in the song")?
     [row.1 for row in rows]
@@ -165,6 +175,12 @@ priv fn count_notes(s: Session) -> (u64, u64) {
     for c in s.p.clips {
         let .Some(k) = list_index(s.lists, c.sample) else { continue }
         let (from, to) = window(s.lists[k].notes, c)
+        placed += to - from
+    }
+    for c in s.p.cells {
+        let .Some(x) = c.clip else { continue }
+        let .Some(k) = list_index(s.lists, x.sample) else { continue }
+        let (from, to) = part(s.lists[k].notes, x.offset, x.dur)
         placed += to - from
     }
     (stored, placed)

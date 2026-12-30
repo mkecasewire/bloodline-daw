@@ -88,6 +88,11 @@ test "every setting of every effect reaches both ends" {
         let id = r.m.song.add_effect(track, kind, 0) ?? 0
         r.m.check_dock()
         r.redraw()
+        // Expose the fourth band and its border for the range checks below.
+        if kind == catalog.MULTIBAND {
+            press_on(mut r, "Bands", 0)
+            press_on(mut r, "4", 0)
+        }
         for i in 0..catalog.param_count(kind) {
             let .Some(p) = catalog.param(kind, i) else { continue }
             assert value_at(p, 0.0) == p.min && value_at(p, 1.0) == p.max
@@ -185,4 +190,88 @@ test "the panel follows the track that is clicked, and the main track has a chai
     assert r.m.song.project().main_effects.len() == 1
     press_on(mut r, "Close", 0)
     assert r.m.dock.is_none()
+}
+
+test "a compressor follows another track, before or after its effects, and the menu leaves out circles" {
+    let r = effects_rig()
+    let b = r.m.song.project().tracks[1].id
+    add_named(mut r, "Compressor")
+    let id = edited(r)
+    press_on(mut r, "Track to follow", 0)
+    press_on(mut r, "B", r.controls("B").len() - 1)
+    assert r.m.song.device(id) is .Some(d) && d.key == b && !d.key_before
+    press_on(mut r, "Before its effects", 0)
+    assert r.m.song.device(id) is .Some(d) && d.key == b && d.key_before
+    press_on(mut r, "Off", 0)
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.COMP_KEY_LISTEN] == 1.0
+    let other = r.m.song.add_effect(b, catalog.COMPRESSOR, 0) ?? 0
+    assert r.m.song.key_choices(other).is_empty()
+    press_on(mut r, "Track to follow", 0)
+    press_on(mut r, "Its own sound", 0)
+    assert r.m.song.device(id) is .Some(d) && d.key == 0
+    assert r.controls("Before its effects").is_empty()
+}
+
+test "the menu of tracks to follow fits the window with many tracks" {
+    let r = effects_rig()
+    add_named(mut r, "Compressor")
+    for _ in 0..100 { assert r.m.song.add_track("T").is_some() }
+    press_on(mut r, "Track to follow", 0)
+    assert r.controls("T").len() >= 100
+    for (x, y, w, h) in r.controls("T") { assert x >= 0.0 && x + w <= 1440.0 && y >= 0.0 && y + h <= 900.0 }
+}
+
+test "amp sounds apply as one edit and its named choices change the right settings" {
+    let r = effects_rig()
+    add_named(mut r, "Amp")
+    let id = edited(r)
+    let .Some(p) = catalog.preset(catalog.AMP, 7) else { assert false; return }
+    press_on(mut r, "Effect sound", 0)
+    press_on(mut r, p.name, 0)
+    assert r.m.song.device(id) is .Some(x) && x.params == p.values
+    r.key(CTRL, 122.0)
+    assert r.m.song.device(id) is .Some(x) && x.params == [a.default for a in catalog.params(catalog.AMP)]
+    press_on(mut r, "Character", 0)
+    press_on(mut r, "Crunch", 0)
+    press_on(mut r, "Cabinet", 0)
+    press_on(mut r, "Large", 0)
+    assert r.m.song.device(id) is .Some(x) && x.params[catalog.AMP_CHARACTER] == 2.0 && x.params[catalog.AMP_CABINET] == 3.0
+}
+
+test "multiband shows the active bands side by side and a preset updates the layout" {
+    let r = effects_rig()
+    add_named(mut r, "Multiband compressor")
+    let (a, y, w, _) = r.control("1 Threshold")
+    let (b, middle, _, _) = r.control("2 Threshold")
+    let (c, high, _, _) = r.control("3 Threshold")
+    assert a + w <= b && b + w <= c && y == middle && y == high
+    assert r.controls("4 Threshold").is_empty() && r.controls("High border").is_empty()
+    press_on(mut r, "Effect sound", 0)
+    press_on(mut r, "Mix clarity", 0)
+    assert r.controls("4 Threshold").len() == 1 && r.controls("High border").len() == 1
+    press_on(mut r, "Effect sound", 0)
+    press_on(mut r, "Voice soften S", 0)
+    assert r.controls("3 Threshold").is_empty() && r.controls("Mid border").is_empty()
+    r.key(CTRL, 122.0)
+    assert r.controls("4 Threshold").len() == 1
+}
+
+test "a vocoder asks for the track with the voice, and has sounds and named chords" {
+    let r = effects_rig()
+    let b = r.m.song.project().tracks[1].id
+    add_named(mut r, "Vocoder")
+    let id = edited(r)
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    assert std.text.from_utf8_slice(bytes[..n])?.contains("Choose the track with the voice.")
+    press_on(mut r, "Track to follow", 0)
+    press_on(mut r, "B", r.controls("B").len() - 1)
+    assert r.m.song.device(id) is .Some(d) && d.key == b
+    let left = r.s.copy_text(mut bytes).to_u64()
+    assert !std.text.from_utf8_slice(bytes[..left])?.contains("Choose the track")
+    press_on(mut r, "Effect sound", 0)
+    press_on(mut r, "Small robot", 0)
+    press_on(mut r, "Chord", 0)
+    press_on(mut r, "Suspended", 0)
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.VOC_BUILT_IN.to_u64()] == 1.0 && d.params[catalog.VOC_CHORD.to_u64()] == 2.0
 }

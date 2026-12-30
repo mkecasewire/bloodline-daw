@@ -10,6 +10,8 @@ const SONGS_KEY = 'songs'
 const FIRST = 1
 // The song as the update to several songs found it: its JSON, history and versions. Its audio is kept as well.
 const BACKUP_KEY = 'before-songs'
+// The recording under way, among the samples: what it belongs to under this key, its sound under `[key, frame]`.
+const RESCUE_KEY = 'rescue'
 const INTERVAL = 10 * 60 * 1000
 // Longer samples are stored in pieces of this many frames. Chromium refuses values over 127 MB.
 const PIECE = 1 << 19
@@ -143,8 +145,8 @@ function usedKeys(history) {
   return used
 }
 
-/** Deletes every sample that is not in `used` and that none of the songs `others` has. */
-function collect(projects, samples, others, used) {
+/** Deletes every sample that is not in `used` and that none of the songs `others` has. Cut off recordings stay, except `gone`. */
+function collect(projects, samples, others, used, gone) {
   let legacy = false
   projects.get(BACKUP_KEY).onsuccess = ({ target: { result } }) => {
     if (result?.history) for (const key of usedKeys(result.history)) used.add(key)
@@ -167,6 +169,7 @@ function collect(projects, samples, others, used) {
     keys.onsuccess = () => {
       for (const key of keys.result) {
         const whole = Array.isArray(key) ? key[0] : key
+        if (whole !== gone && String(whole).startsWith(RESCUE_KEY)) continue
         if (!used.has(whole) && !(legacy && typeof whole === 'number')) samples.delete(key)
       }
     }
@@ -552,7 +555,73 @@ export async function openStore(report, now = Date.now, wanted) {
     return transaction(db, 'readonly', (_, samples, versions) => versions.get(versionKey(id, song)))
   }
 
+  // Each song has its own, because another tab may be recording into another one.
+  const rescueKey = () => songKey(RESCUE_KEY, song)
+  // The recording under way. Each write stands alone, because the project does not know about it yet.
+  let keeping = false
+  async function keepPiece(value, key) {
+    if (!writable || !keeping) return
+    try {
+      await transaction(db, 'readwrite', (_, samples) => { samples.put(value, key) })
+    } catch (error) {
+      keeping = false
+      report(`The recording goes on, but a crash would lose it: ${explain(error)}.`, error)
+    }
+  }
+
+  function dropRescue() {
+    keeping = false
+    if (!writable) return
+    const mine = rescueKey()
+    return transaction(db, 'readwrite', (_, samples) => {
+      const keys = samples.getAllKeys()
+      keys.onsuccess = () => {
+        for (const key of keys.result) if (key === mine || key[0] === mine) samples.delete(key)
+      }
+    }).catch((error) => console.warn('An old recording was not cleared.', error))
+  }
+
+  async function readRescue() {
+    if (!writable) return
+    const mine = rescueKey()
+    const found = { pieces: [] }
+    await transaction(db, 'readonly', (_, samples) => {
+      samples.get(mine).onsuccess = ({ target }) => { found.info = target.result }
+      const keys = samples.getAllKeys()
+      keys.onsuccess = () => {
+        for (const key of keys.result) {
+          if (!Array.isArray(key) || key[0] !== mine) continue
+          samples.get(key).onsuccess = ({ target }) => found.pieces.push({ at: key[1], channels: target.result })
+        }
+      }
+    })
+    const { info, pieces } = found
+    if (!info || !pieces.length) return
+    pieces.sort((a, b) => a.at - b.at)
+    const from = pieces[0].at
+    const last = pieces.at(-1)
+    const channels = pieces[0].channels.map(() => new Float32Array(last.at + last.channels[0].length - from))
+    for (const piece of pieces) channels.forEach((data, i) => data.set(piece.channels[i], piece.at - from))
+    return { ...info, from, channels }
+  }
+
   return {
+    /**
+     * Keeps a recording while it is made, so that a crash or a reload does not lose it. `begin(info)` replaces the one
+     * before, `piece(frame, channels)` adds sound, and `end()` forgets it all, once the project has the recording.
+     * `read()` gives what an earlier page left, as `{ ...info, from, channels }`, or undefined.
+     */
+    rescue: {
+      begin: (info) => enqueue(async () => {
+        await dropRescue()
+        keeping = true
+        await keepPiece(info, rescueKey())
+      }),
+      piece: (frame, channels) => enqueue(() => keepPiece(channels, [rescueKey(), frame])),
+      end: () => enqueue(dropRescue),
+      read: () => enqueue(readRescue),
+    },
+
     project: () => enqueue(() => current?.slice()),
     saveProject(json) {
       const bytes = json.slice()
@@ -657,7 +726,7 @@ export async function openStore(report, now = Date.now, wanted) {
         if (id === FIRST) projects.delete(BACKUP_KEY)
         list.songs = list.songs.filter((x) => x !== row)
         projects.put(list, SONGS_KEY)
-        collect(projects, samples, otherSongs(list, id), new Set())
+        collect(projects, samples, otherSongs(list, id), new Set(), songKey(RESCUE_KEY, id))
       }
     })),
 

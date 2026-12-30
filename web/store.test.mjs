@@ -537,3 +537,38 @@ test('no room for a project file leaves everything as it was, and a second tab o
   assert.deepEqual(await other.sample(2), audio(5))
   assert.deepEqual(await (await env.open()).project(), song('mine', [{ id: 1 }]))
 })
+
+test('a recording under way survives saving, a reload and the clean-up, until its project has it', async () => {
+  const env = browser()
+  let s = await env.open()
+  await s.saveProject(song('one'))
+  const piece = (from) => [Float32Array.of(from, from + 1, from + 2)]
+  await s.rescue.begin({ rate: 48000, played: 7 })
+  // The end of a gap in the middle stays silent, and frames sort as numbers.
+  for (const at of [9, 12, 1000]) await s.rescue.piece(at, piece(at))
+  await s.putSample(5, audio(5))
+  await s.saveProject(song('two'))
+  s = await env.open()
+  const { from, channels, rate, played } = await s.rescue.read()
+  assert.deepEqual([from, rate, played, channels.length, channels[0].length], [9, 48000, 7, 1, 994])
+  assert.deepEqual([...channels[0].subarray(0, 7), channels[0][993]], [9, 10, 11, 12, 13, 14, 0, 1002])
+  // The next recording takes its place, and one without sound is nothing.
+  await s.rescue.begin({ rate: 48000, played: 7 })
+  assert.equal(await s.rescue.read(), undefined)
+  await s.rescue.piece(1, piece(1))
+  await s.rescue.end()
+  await s.rescue.piece(4, piece(4))
+  assert.equal(await s.rescue.read(), undefined)
+})
+
+test('no room for the copy of a recording is told once, and the project is still saved', async () => {
+  const env = browser()
+  const s = await env.open()
+  await s.rescue.begin({ rate: 48000, played: 0 })
+  env.quota = 1
+  await s.rescue.piece(0, [Float32Array.of(1)])
+  await s.rescue.piece(1, [Float32Array.of(1)])
+  assert.equal(env.messages.length, 1)
+  assert.match(env.messages[0], /a crash would lose it/)
+  assert.equal(await s.saveProject(song('one')), true)
+})

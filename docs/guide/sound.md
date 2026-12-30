@@ -19,6 +19,29 @@ While the playhead crosses a clip, check the pairs of vertical bars on the right
 | A track says **Silent** | Click **Clear solo** above the tracks. |
 | Just one clip is quiet | Click its name strip. If **Gain** reads **Off**, enter `0` and press **Enter**. |
 
+## Save your own sounds
+
+Turn the knobs of an instrument or effect and its sound is called **Modified**. To use it in
+other songs, click that name and choose **Save sound…**. Type a name and press **Enter**. Your
+sounds come first in the same list. The recordings of a sampler or drum machine are kept too.
+
+To keep all effects of a track together, open **FX**, click **Chains** and choose
+**Save chain…**. Choosing a chain replaces the effects on the track. **Undo** brings them back.
+
+**My sounds…**, in the same lists, is where you rename, replace and delete them. They live
+in this browser, so clearing site data erases them. Click **Save to a file…** to keep a copy,
+and **Add from a file…** to bring it back or use it on another computer.
+
+## Play a clip as an instrument
+
+Right-click an audio clip and choose **Play as instrument**. A new track below plays that part of
+the recording with the **Sampler**, and the computer keyboard plays it at once. **Esc** gives the
+keys back. If the clip holds one clear pitch, the keys are in tune with your song. If not, C4
+plays the clip as recorded and the panel says so. Turn **Root** and **Tune** to correct it by ear.
+
+**Put on a drum pad…** puts the clip on the next free pad of a drum machine. You can also drag
+a clip by its name onto an open sampler or onto a pad.
+
 ## A recording is missing
 
 A clip can still show its waveform after the browser loses the audio. If Bloodline

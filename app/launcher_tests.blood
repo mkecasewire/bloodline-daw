@@ -187,6 +187,42 @@ test "a tempo at which a cell would be too short is refused with a reason" {
     assert r.m.bpm() == 130.0 && r.m.notice.contains("120 BPM")
 }
 
+// Types into a field of the details.
+priv fn type_value(mut r: Rig, name: str, text: str) {
+    r.click_on(0, name)
+    if r.m.edit is .Some(e) {
+        let field = e.field.clone()
+        field.set(text)
+        r.m.edit = .Some(Edit { what: e.what, field, focused: true })
+    } else { assert false }
+    r.redraw()
+    r.key(0, 13.0)
+}
+
+test "a cell follows the tempo from its details, and keeps that on the way to the song" {
+    let r = stage()
+    r.drag(0, list_row(0.0), body(0.0, 0.0))
+    r.click(0, body(0.0, 0.0).0, body(0.0, 0.0).1)
+    r.key(0, 13.0)
+    r.click_on(0, "Follow tempo")
+    let at = Place { row: row_id(r, 0), track: track_id(r, 0) }
+    let id = r.m.clip_at(.Some(at)) ?? 0
+    assert r.m.menu is .CellDetails && r.m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) && x.tempo == 120.0
+    type_value(mut r, "Pitch", "3")
+    type_value(mut r, "Clip tempo", "100")
+    assert r.m.song.cell_of(id) is .Some(c) && c.clip is .Some(y) && y.tempo == 100.0 && y.pitch == 3.0
+    type_value(mut r, "Clip tempo", "10")
+    assert r.m.notice.contains("Type the tempo") && r.m.song.cell_of(id) is .Some(c) && c.clip is .Some(z) && z.tempo == 100.0
+    r.key(0, 27.0)
+    r.redraw()
+    assert r.m.menu is .None && r.m.launcher_hint().contains("Stretching")
+    r.m.launcher_act(.ToSong)
+    let clip = r.m.song.project().clips[0].clone()
+    assert clip.tempo == 100.0 && clip.pitch == 3.0
+    // A tempo out of reach is refused with a reason.
+    assert !r.m.change_bpm(20.0) && r.m.notice.contains("cannot play that fast or slow")
+}
+
 test "names are typed in place, details change a cell and the wheel scrolls the grid" {
     let r = stage()
     r.drag(0, list_row(0.0), body(0.0, 0.0))
@@ -217,4 +253,132 @@ test "names are typed in place, details change a cell and the wheel scrolls the 
         r.m.h = h
         r.redraw()
     }
+}
+
+// The notes of a cell as they are stored, or "-" without any.
+priv fn cell_notes(r: Rig, row: u64, col: u64) -> str {
+    let .Some(id) = r.m.clip_at(.Some(Place { row: row_id(r, row), track: track_id(r, col) })) else { return "-" }
+    if r.m.song.clip_notes(id) is .Some(xs) { listed(xs.to_vec()) } else { "-" }
+}
+
+// A beat of a cell and a pitch in the open editor.
+priv fn cell_spot(r: Rig, beat: f64, pitch: i32) -> (f64, f64) {
+    let .Some(n) = r.m.notes else { assert false; return (0.0, 0.0) }
+    let top = 900.0 - STATUS_H - r.m.notes_h() + 1.0 + TABS_H
+    (GRID_X + n.roll.x_of(beat), top + GRID_Y + n.roll.y_of(pitch) + PITCH_H / 2.0)
+}
+
+test "a cell of notes is made in the menu, written in the editor and copied like any other" {
+    let r = stage()
+    r.key(SHIFT_KEY, 63245.0)
+    r.click_on(0, "New notes")
+    assert cells(r) == "Row A/A:A" && cell_notes(r, 0, 0) == ""
+    assert r.controls("+ New note clip").is_empty()
+    assert r.m.launch.open && r.m.notes_h() > 0.0 && r.m.song.project().tracks[0].instrument.is_some()
+    let p = cell_spot(r, 1.1, 60)
+    r.click(0, p.0, p.1)
+    r.drag(0, cell_spot(r, 2.1, 64), cell_spot(r, 2.9, 64))
+    assert cell_notes(r, 0, 0) == "C4:1+0.25 E4:2+1"
+    r.key(CTRL, 122.0)
+    assert cell_notes(r, 0, 0) == "C4:1+0.25"
+    // The playhead is that of the cell, while it plays.
+    let id = r.m.clip_at(.Some(Place { row: row_id(r, 0), track: track_id(r, 0) })) ?? 0
+    assert r.m.notes is .Some(n) && n.roll.playhead.is_none()
+    assert r.m.set_playing([track_id(r, 0).to_f64(), id.to_f64(), 0.5, 0.0, 0.0, 0.0])
+    r.redraw()
+    assert r.m.notes is .Some(n) && n.roll.playhead == .Some(2.0)
+    // Escape gives the keys back to the grid.
+    r.key(0, 27.0)
+    assert r.m.notes_h() == 0.0 && r.m.launch.open
+    r.key(CTRL, 99.0)
+    r.click(0, body(1.0, 1.0).0, body(1.0, 1.0).1)
+    r.key(CTRL, 118.0)
+    assert cells(r) == "Row A/A:A Row B/B:A" && cell_notes(r, 1, 1) == "C4:1+0.25"
+    r.key(0, DELETE)
+    assert cells(r) == "Row A/A:A"
+    let _ = launches(mut r)
+    r.click(0, go(0.0, 0.0).0, go(0.0, 0.0).1)
+    assert launches(mut r) == "0 $id 2 0"
+    // Four bars, and back with Enter.
+    r.click(0, body(0.0, 0.0).0, body(0.0, 0.0).1)
+    r.key(SHIFT_KEY, 63245.0)
+    r.click_on(0, "Details…")
+    r.click_on(0, "4 bars")
+    assert r.m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) && x.dur == 16.0
+    r.key(0, 27.0)
+    r.key(0, 13.0)
+    assert r.m.notes_h() > 0.0 && r.m.notes is .Some(n) && n.roll.to == 16.0
+    // An empty cell of an instrument's track gets new notes at once. The song's view closes the editor.
+    r.key(0, 27.0)
+    r.click(0, body(1.0, 0.0).0, body(1.0, 0.0).1)
+    r.key(0, 13.0)
+    assert cells(r) == "Row A/A:A Row B/A:A" && r.m.notes_h() > 0.0
+    r.key(0, 27.0)
+    r.key(0, G_KEY)
+    assert !r.m.launch.open && r.m.notes_h() == 0.0
+}
+
+test "clips and cells are dragged between the song and the launcher over the Launch button" {
+    let r = stage()
+    let track = track_id(r, 0)
+    let clip = r.m.song.add_note_clip(track, "Bass", 0.0, 4.0, [notes.Note { start: 1.0, length: 0.5, pitch: 60, velocity: 0.8, mute: false }]) ?? 0
+    r.redraw()
+    r.key(0, G_KEY)
+    let (x, y, w, h) = r.control("Launch")
+    let button = (x + w / 2.0, y + h / 2.0)
+    assert launch_x(r.m) == .Some(x) && w == LAUNCH_W
+    let name = (TIMELINE_X + 10.0, LANES_Y + 7.0)
+    r.press(0, name.0, name.1)
+    r.move_to(0, name.0 + 60.0, name.1)
+    r.move_to(0, button.0, button.1)
+    r.move_to(0, button.0 + 1.0, button.1)
+    assert r.m.launch.open && r.m.song.project().clips[0].start == 0.0
+    r.move_to(0, body(1.0, 1.0).0, body(1.0, 1.0).1)
+    r.lift(0, body(1.0, 1.0).0, body(1.0, 1.0).1)
+    assert cells(r) == "Row B/B:Bass" && cell_notes(r, 1, 1) == "C4:1+0.5" && r.m.song.clip(clip) is .Some(c) && c.start == 0.0
+    // The other way, onto the second track.
+    r.press(0, body(1.0, 1.0).0, body(1.0, 1.0).1)
+    r.move_to(0, body(0.0, 1.0).0, body(0.0, 1.0).1)
+    r.move_to(0, button.0, button.1)
+    assert !r.m.launch.open
+    let to = (TIMELINE_X + 8.0 * r.m.zoom, LANES_Y + ROW_H + 40.0)
+    r.move_to(0, to.0 - 50.0, to.1)
+    r.move_to(0, to.0, to.1)
+    r.lift(0, to.0, to.1)
+    let p = r.m.song.project()
+    assert p.clips.len() == 2 && p.clips[1].track == track_id(r, 1) && p.clips[1].start == 8.0 && p.clips[1].name == "Bass"
+    assert r.m.is_picked(p.clips[1].id) && cells(r) == "Row B/B:Bass" && !r.m.song.in_gesture()
+    r.key(CTRL, 122.0)
+    assert r.m.song.project().clips.len() == 1
+    // G does the same on the way, and Escape takes it back.
+    r.press(0, name.0, name.1)
+    r.move_to(0, name.0 + 60.0, name.1)
+    r.key(0, G_KEY)
+    assert r.m.launch.open
+    r.move_to(0, body(0.0, 0.0).0, body(0.0, 0.0).1)
+    r.key(0, 27.0)
+    r.lift(0, body(0.0, 0.0).0, body(0.0, 0.0).1)
+    assert cells(r) == "Row B/B:Bass" && !r.m.song.in_gesture() && r.m.drag.is_none()
+    // By the menu, to the start marker.
+    r.m.marker = 4.0
+    r.click(0, body(1.0, 1.0).0, body(1.0, 1.0).1)
+    r.key(SHIFT_KEY, 63245.0)
+    r.click_on(0, "Copy to the song")
+    assert r.m.song.project().clips.len() == 2 && r.m.song.project().clips[1].start == 4.0
+}
+
+test "a cell says that it is not ready until it has gone through the plugins of its track" {
+    let r = stage()
+    r.key(SHIFT_KEY, 63245.0)
+    r.click_on(0, "New notes")
+    r.key(0, 27.0)
+    let id = r.m.clip_at(.Some(Place { row: row_id(r, 0), track: track_id(r, 0) })) ?? 0
+    assert !r.m.launch.grid.cells[0].waits && !r.m.launcher_hint().contains("not ready")
+    let device = r.m.song.set_plugin_instrument(track_id(r, 0), "72C4DB717A4D459AB97E51745D84B39D", "Serum", "Xfer") ?? 0
+    r.redraw()
+    assert r.m.launch.grid.cells[0].waits && r.m.launcher_hint().contains("its notes may be silent")
+    let seconds = if r.m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { x.seconds(r.m.bpm()) } else { 0.0 }
+    assert r.m.song.set_cell_render(id, device, session.FIRST_RENDER + 1, seconds, true)
+    r.redraw()
+    assert !r.m.launch.grid.cells[0].waits && !r.m.launcher_hint().contains("not ready")
 }
