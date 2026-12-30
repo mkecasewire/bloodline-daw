@@ -417,8 +417,8 @@ priv fn render_of(chain: Vec<Device>, renders: Vec<Render>) -> Option<(Render, u
     found
 }
 
-// The devices that the engine runs: those after the last plugin with a sound.
+// The devices that the engine runs: those after the last plugin with a sound, without the effects on notes.
 priv fn live_devices(chain: Vec<Device>, render: Option<(Render, u64)>) -> Vec<Device> {
     let first = if render is .Some((_, k)) { k } else { 0u64 }
-    [d.clone() for d in chain[first..] if d.on && d.kind != PLUGIN]
+    [d.clone() for d in chain[first..] if d.on && d.kind != PLUGIN && !catalog.is_note_effect(d.kind)]
 }

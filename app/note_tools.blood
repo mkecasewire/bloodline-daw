@@ -2,8 +2,6 @@
 /// while the song plays, before it is applied.
 namespace app;
 
-// Frames of `notefx` in a beat. Ticks, triplets and dotted steps are whole numbers of them.
-priv const FRAMES: f64 = 9600.0
 priv const CHANGE_ROW_H: f64 = 20.0
 priv const CHANGE_BAR_W: f64 = 100.0
 priv const QUIETEST: f64 = 1.0 / 127.0
@@ -64,6 +62,10 @@ pub fn NoteTool.params(t: NoteTool) -> Vec<catalog.Param> {
             catalog.Param { name: "Direction", unit: "", min: 0.0, max: 2.0, default: 0.0, whole: true }
             catalog.Param { name: "Louder", unit: "", min: -0.5, max: 0.5, default: 0.0 },
         ]
+        // Here only what makes sense for a few notes.
+        .Effect { kind: .Scale } => [
+            catalog.Param { max: if p.name == "Scale" { p.max - 1.0 } else { p.max }, ..p.clone() } for p in notefx.Kind.Scale.params()[0..3]
+        ]
         .Effect { kind } => kind.params()
         _ => []
     }
@@ -115,7 +117,7 @@ pub fn NoteTool.run(t: NoteTool, xs: [notes.Note], values: [f64], origin: f64, f
                 for i in 0..out.len() { out[i].length = std.f64.max(notes.MIN_LENGTH, xs[i].start + xs[i].length - out[i].start) }
                 out
             }
-            .Effect { kind } => played(kind, xs, values, origin, to)
+            .Effect { kind } => session.play_notes(kind, xs, values, origin, to)
         }
     } catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => return (xs.to_vec(), 0) }
     let lost = if t is .Effect { .. } { 0 } else { xs.len() - made.len() }
@@ -127,61 +129,6 @@ pub fn NoteTool.run(t: NoteTool, xs: [notes.Note], values: [f64], origin: f64, f
         out.push(notes.Note { start, length, velocity: std.f64.max(QUIETEST, n.velocity), ..n })
     }
     (out, lost)
-}
-
-priv fn frame_of(beat: f64) -> u64 { std.f64.round(std.f64.max(0.0, beat) * FRAMES).to_u64() }
-
-// Plays the notes through an effect of `notefx`, with the song's beats, and writes down what comes out.
-priv fn played(kind: notefx.Kind, xs: [notes.Note], values: [f64], origin: f64, to: f64) -> Vec<notes.Note> {
-    let .Some(fx) = notefx.Effect.new(kind, FRAMES) else { return [] }
-    for i in 0..values.len() { fx.set(i.to_u32(), values[i]) }
-    let begin = std.f64.INFINITY
-    for n in xs { begin = std.f64.min(begin, n.start + origin) }
-    begin = std.f64.floor(begin)
-    let shift = origin - begin
-    // Ends come before starts on the same frame. The beat is kept, because a note may lie between frames.
-    let keys: Vec<(u64, bool, u64, f64)> = []
-    for i in 0..xs.len() {
-        let at = frame_of(xs[i].start + shift)
-        keys.push((at, true, i, xs[i].start))
-        keys.push((std.num.max(at + 1, frame_of(xs[i].start + xs[i].length + shift)), false, i, xs[i].start + xs[i].length))
-    }
-    keys.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else if a.1 == b.1 { a.2.cmp(b.2) } else if a.1 { .Greater } else { .Less } }
-    let out: Vec<notes.Note> = []
-    let open = Vec.filled(128, Option<(f64, f64)>.None)
-    let last = std.f64.ceil(std.f64.max(0.0, to - begin) * FRAMES).to_u64()
-    let next: u64 = 0
-    let at: u64 = 0
-    while at < last {
-        let size = std.num.min(notefx.MAX_BLOCK, last - at)
-        let input: Vec<notefx.Event> = []
-        let from = next
-        while next < keys.len() && keys[next].0 < at + size {
-            let (frame, on, i, _) = keys[next]
-            input.push(notefx.Event { frame: frame - at, pitch: xs[i].pitch.to_u32(), velocity: xs[i].velocity, on })
-            next += 1
-        }
-        if !fx.process(input, notefx.Time { beat: begin + at.to_f64() / FRAMES, bpm: 60.0, playing: true }, size) { return out }
-        let near = from
-        for e in fx.events() {
-            let frame = at + e.frame
-            while near < next && keys[near].0 < frame { near += 1 }
-            let beat = if near < next && keys[near].0 == frame { keys[near].3 } else { begin - origin + frame.to_f64() / FRAMES }
-            let p = e.pitch.to_u64()
-            if open[p] is .Some((start, velocity)) {
-                // A key pressed twice at once sounds once.
-                if beat - start > 0.5 / FRAMES { out.push(notes.Note { start, length: std.f64.max(notes.MIN_LENGTH, beat - start), pitch: e.pitch.to_i32(), velocity }) }
-                open[p] = .None
-            }
-            if e.on { open[p] = .Some((beat, e.velocity)) }
-        }
-        if out.len() >= session.MAX_NOTES { return out }
-        at += size
-    }
-    for p in 0..128u64 { if open[p] is .Some((start, velocity)) {
-        out.push(notes.Note { start, length: std.f64.max(notes.MIN_LENGTH, to - origin - start), pitch: p.to_i32(), velocity })
-    } }
-    out
 }
 
 // The panel

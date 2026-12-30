@@ -148,10 +148,10 @@ test "a chord follows a scale and stays on the keyboard" {
 
 test "a scale moves or drops the other keys" {
     let keys = [on(0, 61), on(1, 63), on(2, 64), on(3, 66), off(4, 61)]
-    let e = make(.Scale, [(SCALE_TONIC, 2.0)])
+    let e = make(.Scale, [(catalog.SCALE_TONIC, 2.0)])
     // D major: C# and E belong; D# moves down to D; F# belongs.
     assert starts(second(mut e, keys)) == [61u32, 62, 64, 66]
-    let d = make(.Scale, [(SCALE_TONIC, 2.0), (SCALE_DROP, 1.0)])
+    let d = make(.Scale, [(catalog.SCALE_TONIC, 2.0), (catalog.SCALE_DROP, 1.0)])
     assert second(mut d, keys) == [on(0, 61), on(2, 64), on(3, 66), off(4, 61)]
 }
 

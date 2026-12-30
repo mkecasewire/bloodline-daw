@@ -32,6 +32,8 @@ class Player extends AudioWorkletProcessor {
     this.hearing = false
     // The instrument in the companion that is played by hand.
     this.played = null
+    // The track whose keys go through effects on notes, or 0.
+    this.turned = 0
     this.port.onmessage = ({ data }) => {
       if (this.failed) return
       try {
@@ -85,12 +87,16 @@ class Player extends AudioWorkletProcessor {
         x.bl_skip_late(handle, message.on)
         return
       case 'live':
-        if (this.played?.track === message.track) {
-          this.played.stream.note(message.pitch, message.velocity, message.on)
-          return
-        }
         // Heard in the block that comes next.
-        if (x.bl_live(handle, message.track, message.pitch, message.velocity, message.on)) this.quiet = false
+        if (this.turned === message.track) x.bl_note_key(handle, message.pitch, message.velocity, message.on)
+        else this.key(message.track, message.pitch, message.velocity, message.on)
+        return
+      case 'noteEffects':
+        // Keys that came before this message still go the old way.
+        this.turn(1)
+        if (this.turned !== message.track) this.changeEffects(new Float64Array(0))
+        this.changeEffects(message.words)
+        this.turned = message.words.length ? message.track : 0
         return
       case 'played':
         this.endPlayed()
@@ -130,6 +136,22 @@ class Player extends AudioWorkletProcessor {
     if (this.count) this.answerCount(-1)
     this.seq = message.seq
     this.report()
+  }
+
+  /** Starts or ends a note of an instrument, here or in the companion. */
+  key(track, pitch, velocity, on) {
+    if (this.played?.track === track) this.played.stream.note(pitch, velocity, on)
+    else if (this.engine.x.bl_live(this.engine.handle, track, pitch, velocity, on)) this.quiet = false
+  }
+
+  /** Has the instrument play what the effects make of the keys. */
+  turn(frames) {
+    if (!this.turned) return
+    for (const [pitch, velocity] of this.engine.keys(frames)) this.key(this.turned, pitch, velocity, velocity > 0)
+  }
+
+  changeEffects(words) {
+    for (const pitch of this.engine.noteEffects(words)) this.key(this.turned, pitch, 0, false)
   }
 
   takeIn() {
@@ -245,6 +267,7 @@ class Player extends AudioWorkletProcessor {
       if (this.launches.length) this.launch()
       // Without channels, nothing is connected or the input has gone, and silence follows.
       if (this.taking && input?.length) this.taking = this.engine.hear(input[0], input[1] ?? input[0]) || this.hearing
+      this.turn(left.length)
       if (this.played) {
         const { x, handle } = this.engine
         const on = this.played.stream.pull(left, right, x.bl_playing(handle) ? Math.round(this.made() * sampleRate) : undefined)

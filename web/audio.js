@@ -130,6 +130,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let skipping = false
   // The stream of `playStream`, and how many blocks after a key its sound came last time.
   let played = null
+  // The last message about effects on notes, for the next engine.
+  let turning = null
   let streams = 0
   let lead = 0
   let failed = false
@@ -206,6 +208,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     input?.connect(node)
     if (skipping) port.postMessage({ type: 'skipLate', on: true })
     if (hearing) port.postMessage({ type: 'hear', track: hearing })
+    if (turning) port.postMessage(turning)
     if (failed) {
       failed = false
       onSound()
@@ -419,6 +422,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     /** Starts or ends a note played by hand, in the next block of the engine. See `bl_live`. */
     live(track, pitch, velocity, on) {
       sendLive({ type: 'live', track, pitch, velocity, on })
+    },
+
+    /** Has the keys for a track go through effects on notes, as `bl_note_effects` takes them. */
+    noteEffects(track, words) {
+      turning = { type: 'noteEffects', track, words }
+      port?.postMessage(turning)
     },
 
     wheels(track, bend, modulation) {
