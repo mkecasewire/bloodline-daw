@@ -482,6 +482,7 @@ pub fn Model.mark(mut m: Model, beat: f64) {
     m.marker = beat
     if m.clock.playing {
         let at = session.beats_to_seconds(m.marker, m.bpm())
+        m.end_capture()
         m.place(at, true)
         m.ask(3, at)
     }

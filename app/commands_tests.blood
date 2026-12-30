@@ -1,0 +1,236 @@
+/// The search for commands, driven with key events and typed text.
+namespace app;
+
+priv const DOWN_KEY: f64 = 63233.0
+priv const UP_KEY: f64 = 63232.0
+
+priv fn Rig.find(mut r: Rig, text: str) {
+    if !(r.m.menu is .Find) { r.key(CTRL, 107.0) }
+    assert r.m.menu is .Find
+    r.m.find.field.set(text)
+    r.m.look_up()
+    r.redraw()
+}
+
+priv fn Rig.run(mut r: Rig, text: str) {
+    r.find(text)
+    r.key(0, 13.0)
+    assert !(r.m.menu is .Find)
+}
+
+priv fn found(r: Rig) -> Vec<str> { [f.name.clone() for f in r.m.find.found] }
+
+// The names of all controls on the screen.
+priv fn control_names(r: Rig) -> Vec<str> {
+    let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
+    let names = Vec.filled<u8>(20000, 0)
+    let count = r.s.copy_controls(mut nodes).to_u64()
+    let _ = r.s.copy_names(mut names)
+    [std.text.from_utf8_slice(names[n.label_at.to_u64()..n.label_at.to_u64() + n.label_len.to_u64()]) ?? "" for n in nodes[0..count]]
+}
+
+// What a command changed that a person can see or hear.
+priv fn outcome(r: Rig) -> str {
+    let p = r.m.song.project()
+    let asked: str = ""
+    for (what, arg) in r.m.effects { asked.push(" $what:$arg") }
+    let kinds = if r.m.edit.is_some() { "typing" } else if r.m.menu is .Lane { .. } { "clip menu" } else if r.m.menu is .None { "" } else { "menu" }
+    "${clips(r)} / ${p.tracks.len()} / $asked / $kinds / ${r.m.zoom} ${r.m.left} ${r.m.marker} ${p.loop_on} ${p.loop_start} ${r.m.picked.len()} ${r.m.mixer} ${r.m.clipboard.is_some()} ${r.m.notes.is_some()} / ${r.m.notice}"
+}
+
+test "typing what a menu entry says finds its command" {
+    // Each of these needs a line in app/commands.blood.
+    let unknown: Vec<str> = []
+    for menu in [Menu.Project, .Lane { x: 400.0, y: 300.0 }, .EditSound { x: 400.0, y: 300.0 }, .Track { id: 0 }, .Track { id: 1 }, .Cell] {
+        for state in 0..3 {
+            let r = Rig.new()
+            let track = r.m.song.project().tracks[0].id
+            let _ = r.m.song.add_return("Return 1")
+            let other = r.m.song.add_group("Group 1") ?? 0
+            r.m.marker = 20.0
+            r.m.new_notes(track)
+            r.m.notes = .None
+            if state == 0 { r.m.picked.clear() }
+            if state == 2 {
+                r.m.picked.clear()
+                r.m.range = .Some(Range { from: 1.0, to: 3.0, tracks: [track] })
+            }
+            if menu is .Cell {
+                assert r.m.song.add_row("Row 1").is_some()
+                r.m.show_launcher(true)
+            }
+            r.redraw()
+            let before = control_names(r)
+            r.m.menu = if menu is .Track { id } { .Track { id: if id == 0 { track } else { other } } } else { menu }
+            r.redraw()
+            let entries = [x.clone() for x in control_names(r) if !before.contains(x) && !x.is_empty()]
+            if !(menu is .EditSound { .. }) { assert !entries.is_empty() }
+            for entry in entries {
+                r.find(entry.replace("…", ""))
+                if !r.m.find.found.view_of().any({ f => f.target is .Command { .. } }) { unknown.push(entry.clone()) }
+            }
+        }
+    }
+    assert unknown == []
+}
+
+test "a command does the same from the search as by its shortcut" {
+    let checked: u64 = 0
+    for ix in 0..commands(Rig.new().m).len() {
+        let rigs = [shortcut_rig(), shortcut_rig()]
+        let all = commands(rigs[0].m)
+        // The page itself handles these two.
+        if all[ix].keys.is_empty() || all[ix].keys == "Ctrl+O" || all[ix].keys == "Ctrl+S" { continue }
+        if all[ix].keys == "Enter" { for i in 0..2 {
+            rigs[i].m.marker = 40.0
+            rigs[i].m.new_notes(rigs[i].m.song.project().tracks[0].id)
+            rigs[i].m.notes = .None
+            rigs[i].redraw()
+        } }
+        let (mods, code) = chord(all[ix].keys)
+        rigs[0].key(mods, code)
+        rigs[1].run(all[ix].name)
+        assert "${all[ix].name}: ${outcome(rigs[0])}" == "${all[ix].name}: ${outcome(rigs[1])}"
+        checked += 1
+    }
+    assert checked > 25
+}
+
+// With something to undo and redo, a view to go back to, copied clips and one clip selected.
+priv fn shortcut_rig() -> Rig {
+    let r = Rig.new()
+    r.m.marker = 2.0
+    r.m.picked = [r.m.song.project().clips[0].id]
+    r.key(CTRL, 99.0)
+    r.key(0, 122.0)
+    r.m.zoom = 30.0
+    r.key(CTRL, 100.0)
+    r.key(CTRL, 100.0)
+    r.key(CTRL, 122.0)
+    r.m.picked = [r.m.song.project().clips[0].id]
+    r.redraw()
+    r
+}
+
+priv fn chord(keys: str) -> (u32, f64) {
+    let mods: u32 = 0
+    let rest = keys.clone()
+    for (name, bit) in [("Ctrl+", 1u32), ("Alt+", 4), ("Shift+", 2)] {
+        if rest.starts_with(name) { mods |= bit; rest = rest.replace(name, "") }
+    }
+    let code = match rest {
+        "Space" => 32.0, "Enter" => 13.0, "Home" => 63273.0, "Delete" => DELETE, "F2" => 63237.0, "F10" => 63245.0
+        "Page Up" => 63276.0, "Page Down" => 63277.0, "Up" => UP_KEY, "Down" => DOWN_KEY, "Left" => 63234.0, "Right" => 63235.0
+        _ => std.text.lower(rest).byte(0).to_f64()
+    }
+    (mods, code)
+}
+
+test "parts of words find commands, and what was used last comes first" {
+    let r = Rig.new()
+    r.find("exp wav")
+    assert found(r) == ["Export WAV"]
+    // Names that begin with the text, then words that do.
+    r.find("play")
+    assert found(r)[0] == "Play or stop" && found(r).contains("Continue from where playback stopped")
+    r.find("trac")
+    let first = found(r)[0].clone()
+    assert first != "Add return"
+    r.run("add return")
+    r.run("mixer")
+    assert r.m.mixer
+    r.find("")
+    assert found(r)[0] == "Mixer or arrangement" && found(r)[1] == "Add return"
+    r.find("add")
+    assert found(r)[0] == "Add return"
+    r.find("no such thing")
+    assert found(r).is_empty()
+    r.key(0, 13.0)
+    assert r.m.menu is .Find
+}
+
+test "the keys of the search choose, run and close, and none of them reach the song" {
+    let r = Rig.new()
+    r.m.picked = [r.m.song.project().clips[0].id]
+    r.find("")
+    for code in [109.0f64, DELETE, 32.0] { r.key(0, code) }
+    assert clips(r) == START && !r.m.mixer && r.m.effects.is_empty() && r.m.menu is .Find
+    r.find("grid")
+    let second = found(r)[1].clone()
+    r.key(0, DOWN_KEY)
+    r.key(0, DOWN_KEY)
+    r.key(0, UP_KEY)
+    assert r.m.find.at == 1
+    r.key(0, 13.0)
+    assert second == "Grid: ${grid_name(r.m.grid)}" && clips(r) == START
+    // The end of a long list scrolls into view.
+    r.find("")
+    for _ in 0..30 { r.key(0, 63277.0) }
+    assert r.m.find.at == r.m.find.found.len() - 1 && r.controls(found(r)[r.m.find.at]).len() >= 1
+    r.key(0, 27.0)
+    assert r.m.menu is .None
+    r.key(CTRL, 107.0)
+    r.key(CTRL, 107.0)
+    assert r.m.menu is .None
+}
+
+test "the search opens from a name being typed and from another menu" {
+    let r = Rig.new()
+    let id = r.m.song.project().tracks[0].id
+    r.m.start_edit(.Track { id })
+    r.redraw()
+    if r.m.edit is .Some(e) { r.m.edit = .Some(typed_name(e, "Drums")) }
+    r.find("new note clip on")
+    assert r.m.edit.is_none() && r.m.song.track(id) is .Some(t) && t.name == "Drums"
+    r.key(0, 27.0)
+    r.click_on(0, "Open preferences")
+    r.find("")
+    assert r.m.menu is .Find
+}
+
+priv fn typed_name(e: Edit, text: str) -> Edit {
+    let field = ui.TextField {}
+    field.set(text)
+    Edit { what: e.what, field, focused: true }
+}
+
+test "a track, a clip and a file are found and brought into view" {
+    let r = Rig.new()
+    for i in 0..30 { assert r.m.song.add_track("Extra $i").is_some() }
+    let far = r.m.song.add_track("Strings") ?? 0
+    let sample = r.m.song.samples()[0].id
+    let clip = r.m.song.add_clip(far, sample, 400.0) ?? 0
+    r.m.song.rename_clip(clip, "Solo violin")
+    r.redraw()
+    r.run("strings")
+    assert r.m.track == .Some(far)
+    assert r.m.on_track && r.m.row_y(32) >= 0.0 && r.m.row_y(32) + ROW_H <= r.m.lanes_h()
+    r.m.top = 0.0
+    r.m.mixer = true
+    r.run("viol")
+    assert !r.m.mixer && r.m.picked == [clip] && r.m.x_of(400.0) >= 0.0 && r.m.x_of(400.0) < r.m.timeline_w() && r.m.top > 0.0
+    r.m.filter.set("zzz")
+    r.run("loop audio file")
+    assert r.m.preview.sample == sample && r.m.files == [sample] && r.m.filter.value.is_empty()
+}
+
+test "a command that lacks something says what to do, and others work on the chosen track" {
+    let r = Rig.new()
+    r.m.picked.clear()
+    r.m.track = .None
+    r.run("reverse")
+    assert r.m.notice == "Select one audio clip first." && r.m.tool.clip == 0
+    r.run("mute track")
+    assert r.m.notice == "Select a track first."
+    let id = r.m.song.project().tracks[1].id
+    r.run("b track")
+    assert r.m.track == .Some(id)
+    r.run("mute track")
+    r.run("effect reverb")
+    assert r.m.notice == "" && r.m.dock.is_some()
+    assert r.m.song.track(id) is .Some(t) && t.mute && t.effects.len() == 1 && t.effects[0].kind == catalog.REVERB
+    r.run("use organ")
+    assert r.m.song.track(id) is .Some(t) && t.instrument is .Some(x) && x.kind == catalog.ORGAN && r.m.menu is .None
+    r.run("rename track")
+    assert r.m.edit is .Some(e) && e.what == (Editing.Track { id })
+}
