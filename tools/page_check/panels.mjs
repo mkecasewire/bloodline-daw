@@ -43,6 +43,7 @@ export const PANELS = [
   panel('export', 'Export song or tracks as WAV…'),
   panel('undo steps', 'Undo steps…'),
   panel('key of the song', 'Key of the song…'),
+  { name: 'notes from', open: [notes, 'Add a layer', { press: 'Escape' }, 'Notes from…'], after: [undo] },
   panel('missing plugins', 'Missing plugins…'),
   panel('finish for release', 'Finish for release…'),
   panel('tuning', 'Tuning of the song…'),

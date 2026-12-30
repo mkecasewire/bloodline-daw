@@ -171,6 +171,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let played = null
   // The last message about effects on notes, for the next engine.
   let turning = null
+  let layering = null
   let streams = 0
   let lead = 0
   let failed = false
@@ -285,6 +286,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (hearing.length) port.postMessage({ type: 'hear', inputs: hearing })
     if (reach.length) port.postMessage({ type: 'reach', list: reach })
     if (turning) port.postMessage(turning)
+    if (layering) port.postMessage(layering)
     // One that takes the place of another goes on at the same place in the song.
     if (position) port.postMessage({ type: 'seek', at: position, seq })
     if (failed) {
@@ -523,6 +525,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     noteEffects(track, words) {
       turning = { type: 'noteEffects', track, words }
       port?.postMessage(turning)
+    },
+
+    /** Has other tracks sound with the keys for a track, as `app_layers` writes them. */
+    layers(track, words) {
+      layering = { type: 'layers', track, words }
+      port?.postMessage(layering)
     },
 
     wheels(track, bend, modulation, pressure) {

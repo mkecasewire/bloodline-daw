@@ -4,8 +4,8 @@ namespace session
 
 /// Most semitones that a layer plays higher or lower than its source.
 pub const MAX_LAYER_SHIFT: i32 = 48
-// The clips of `with_layer_cells` have ids from here on, beyond all others.
-priv const LAYER_CELL: u64 = 2147483648
+/// What a layer plays in the launcher instead of a cell of its own has ids from here on, beyond those of all clips.
+pub const LAYER_CELL: u64 = 2147483648
 
 /// Where a track takes notes from, besides its own, and which. Keys and strengths are those of the source.
 @derive(Copy, Eq, Show, std.Json)

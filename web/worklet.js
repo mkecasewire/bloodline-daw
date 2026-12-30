@@ -1,6 +1,7 @@
 // The audio thread: runs engine.wasm and reports position and meters.
 import { Engine } from './engine.js'
 import { HeardInputs } from './heard-inputs.js'
+import { createLayerKeys } from './layers.js'
 import { createLoad } from './load.js'
 import { BusStream, PlayedStream } from './played-stream.js'
 import { warmUp } from './warm.js'
@@ -44,6 +45,9 @@ class Player extends AudioWorkletProcessor {
     this.wheels = null
     // The track whose keys go through effects on notes, or 0.
     this.turned = 0
+    // The track whose keys other tracks play too, or 0, and what they play.
+    this.layered = 0
+    this.layers = createLayerKeys()
     // How many outlets of the engine are on.
     this.outlets = 0
     this.port.onmessage = ({ data }) => {
@@ -155,6 +159,11 @@ class Player extends AudioWorkletProcessor {
         this.changeEffects(message.words)
         this.turned = message.words.length ? message.track : 0
         return
+      case 'layers':
+        this.turn(1)
+        this.layered = message.words.length ? message.track : 0
+        this.layers.set(message.words)
+        return
       case 'played':
         this.endPlayed()
         this.played = { id: message.id, track: message.track, stream: new PlayedStream({ ...message, rate: sampleRate }) }
@@ -166,6 +175,7 @@ class Player extends AudioWorkletProcessor {
         // Do not let a bad id wrap to another track at the u32 boundary.
         if (Number.isInteger(track) && track > 0 && track <= 0xffffffff && Number.isFinite(bend) && Number.isFinite(modulation) && Number.isFinite(pressure)) {
           x.bl_wheels(handle, track, bend, modulation, pressure)
+          if (this.layered === track) for (const id of this.layers.tracks()) x.bl_wheels(handle, id, bend, modulation, pressure)
           this.wheels = message
           this.turnPlayed()
         }
@@ -198,8 +208,15 @@ class Player extends AudioWorkletProcessor {
     this.report()
   }
 
-  /** Starts or ends a note of an instrument, here or in the companion. */
+  /** Starts or ends a note of a track, and of those that play its notes. */
   key(track, pitch, velocity, on) {
+    this.sound(track, pitch, velocity, on)
+    // A held key also ends after its track has lost its layers.
+    if (this.layered === track || !on) for (const note of this.layers.key(pitch, velocity, on)) this.sound(...note)
+  }
+
+  /** Starts or ends a note of an instrument, here or in the companion. */
+  sound(track, pitch, velocity, on) {
     if (this.played?.track === track) this.played.stream.note(pitch, velocity, on)
     else if (this.engine.x.bl_live(this.engine.handle, track, pitch, velocity, on)) this.quiet = false
   }
