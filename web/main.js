@@ -51,6 +51,8 @@ const EFFECT = {
   chooseInput: 85,
   countIn: 86,
   measureDelay: 87,
+  checkMix: 130,
+  stopCheck: 131,
   guide: 136,
 }
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
@@ -243,6 +245,8 @@ function perform(effect, argument) {
       audio.dropSamples()
       return store.clear()
     case EFFECT.tuner: return openTuner(audio.context(), settings)
+    case EFFECT.checkMix: return startCheck()
+    case EFFECT.stopCheck: return stopCheck()
     case EFFECT.guide: return openGuide()
     case EFFECT.preferences:
       settle(output.refresh())
@@ -333,6 +337,54 @@ async function finishedPlan() {
   const unheard = pluginTracks.unheard()
   if (unheard.length) show(`These plugins are not in the result, because they are not running: ${unheard.join(', ')}.`)
   return readPlan()
+}
+
+// Analysis never borrows the playback engine. A replacement or Stop invalidates pending sample reads.
+let runningCheck = null
+function stopCheck() {
+  runningCheck?.worker?.terminate()
+  runningCheck = null
+}
+
+async function startCheck() {
+  stopCheck()
+  const check = {}
+  runningCheck = check
+  function update(progress, bytes = new Uint8Array()) {
+    if (runningCheck !== check) return
+    const { exports, handle } = ui
+    const accepted = lend(exports, [bytes], (p, n) => exports.app_mix_check(handle, progress, p, n))
+    if (progress === 1 || progress < 0) stopCheck()
+    if (!accepted) show('The mix report could not be displayed.')
+    ui.wake()
+  }
+  function fail(error) {
+    update(-1, new TextEncoder().encode(error.message || 'The mix check failed.'))
+  }
+  try {
+    const [plan, wasm] = await Promise.all([finishedPlan(), loadEngine()])
+    if (runningCheck !== check) return
+    const worker = new Worker(new URL('./advice-worker.js', import.meta.url), { type: 'module' })
+    check.worker = worker
+    worker.onerror = fail
+    worker.onmessage = async ({ data }) => {
+      if (runningCheck !== check) return
+      try {
+        if (data.id !== undefined) {
+          const sample = await audio.load(data.id)
+          // The sample may also be in use by the file player or a plugin. Never detach it.
+          if (runningCheck === check) worker.postMessage({ sample })
+        } else if (data.error) fail(Error(data.error))
+        else if (data.result) update(1, data.result)
+        else update(data.progress)
+      } catch (error) {
+        fail(error)
+      }
+    }
+    worker.postMessage({ plan, wasm, rate: audio.sampleRate() }, [plan.buffer])
+  } catch (error) {
+    fail(error)
+  }
 }
 
 // The numbers of `app_storage`.
