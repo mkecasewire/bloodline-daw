@@ -1,0 +1,161 @@
+namespace fx
+
+/// Instantaneous carrier frequency samples `(midpoint_s, hz)` from upward zero crossings after `skip` frames.
+priv fn chorus_test_inst_freqs(xs: [f32], skip: u64, rate: f64) -> (Vec<f64>, Vec<f64>) {
+    let times: Vec<f64> = []
+    let freqs: Vec<f64> = []
+    let have_prev = false
+    let prev_t: f64 = 0.0
+    for i in (skip + 1)..xs.len() {
+        let a = xs[i - 1].to_f64()
+        let b = xs[i].to_f64()
+        if a <= 0.0 && b > 0.0 {
+            let frac = -a / (b - a)
+            let t = ((i - 1).to_f64() + frac) / rate
+            if have_prev {
+                times.push(0.5 * (prev_t + t))
+                freqs.push(1.0 / (t - prev_t))
+            }
+            prev_t = t
+            have_prev = true
+        }
+    }
+    (times, freqs)
+}
+
+/// Upward crossing times (in seconds) where `vals` rises past `level`.
+priv fn chorus_test_up_crossings(times: [f64], vals: [f64], level: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for k in 1..vals.len() {
+        if vals[k - 1] <= level && vals[k] > level {
+            let frac = (level - vals[k - 1]) / (vals[k] - vals[k - 1])
+            out.push(times[k - 1] + frac * (times[k] - times[k - 1]))
+        }
+    }
+    out
+}
+
+/// Measures the LFO modulation rate in Hz directly from the pitch modulation of a wet 2 kHz carrier.
+priv fn chorus_test_measure_rate(xs: [f32], carrier_hz: f64, skip: u64, rate: f64) -> f64 {
+    let (times, freqs) = chorus_test_inst_freqs(xs, skip, rate)
+    let crosses = chorus_test_up_crossings(times, freqs, carrier_hz)
+    assert crosses.len() >= 3
+    (crosses.len() - 1).to_f64() / (crosses[crosses.len() - 1] - crosses[0])
+}
+
+/// Peak-to-peak instantaneous frequency deviation in Hz measured from the output audio.
+priv fn chorus_test_freq_swing(xs: [f32], skip: u64, rate: f64) -> f64 {
+    let (_, freqs) = chorus_test_inst_freqs(xs, skip, rate)
+    assert freqs.len() >= 10
+    let lo = freqs[0]
+    let hi = freqs[0]
+    for f in freqs {
+        if f < lo { lo = f }
+        if f > hi { hi = f }
+    }
+    hi - lo
+}
+
+test "chorus modulation rate matches Hz setting in the output" {
+    let carrier = sine(192_000, 2000.0, 0.8, 48_000.0)
+    for hz in [1.0f64, 2.5, 6.0] {
+        let d = device(CHORUS, RATE, [
+            (CHORUS_SYNC, 0.0), (CHORUS_RATE, hz), (CHORUS_DEPTH, 50.0),
+            (CHORUS_FEEDBACK, 0.0), (CHORUS_SPREAD, 0.0), (CHORUS_MIX, 100.0),
+        ])
+        let (l, _) = both(mut d, carrier)
+        let got = chorus_test_measure_rate(l, 2000.0, 2000, 48_000.0)
+        assert (got / hz - 1.0).abs() < 0.02
+    }
+}
+
+test "chorus beat sync locks modulation rate to tempo across BPMs" {
+    let carrier = sine(192_000, 2000.0, 0.8, 48_000.0)
+    for c in [(60.0f64, 0.5f64), (120.0, 1.0), (180.0, 1.5), (180.0, 0.5), (60.0, 1.0)] {
+        let (bpm, beats) = c
+        let want = bpm / (60.0 * beats)
+        let d = device(CHORUS, RATE, [
+            (CHORUS_SYNC, 1.0), (CHORUS_BEATS, beats), (CHORUS_DEPTH, 50.0),
+            (CHORUS_FEEDBACK, 0.0), (CHORUS_SPREAD, 0.0), (CHORUS_MIX, 100.0),
+        ])
+        assert d.set_tempo(bpm)
+        let (l, _) = both(mut d, carrier)
+        let got = chorus_test_measure_rate(l, 2000.0, 2000, 48_000.0)
+        assert (got / want - 1.0).abs() < 0.02
+    }
+    // Reset preserves tempo so beat-synced modulation stays at the same rate.
+    let d = device(CHORUS, RATE, [
+        (CHORUS_SYNC, 1.0), (CHORUS_BEATS, 1.0), (CHORUS_DEPTH, 50.0),
+        (CHORUS_FEEDBACK, 0.0), (CHORUS_SPREAD, 0.0), (CHORUS_MIX, 100.0),
+    ])
+    assert d.set_tempo(180.0)
+    let _ = both(mut d, sine(4000, 2000.0, 0.8, 48_000.0))
+    d.reset()
+    let (l, _) = both(mut d, carrier)
+    let got = chorus_test_measure_rate(l, 2000.0, 2000, 48_000.0)
+    assert (got / 3.0 - 1.0).abs() < 0.02
+}
+
+test "chorus modulation depth controls pitch deviation proportionally" {
+    let carrier = sine(96_000, 2000.0, 0.8, 48_000.0)
+    let d0 = device(CHORUS, RATE, [
+        (CHORUS_RATE, 2.0), (CHORUS_DEPTH, 0.0), (CHORUS_FEEDBACK, 0.0), (CHORUS_SPREAD, 0.0), (CHORUS_MIX, 100.0),
+    ])
+    let d50 = device(CHORUS, RATE, [
+        (CHORUS_RATE, 2.0), (CHORUS_DEPTH, 50.0), (CHORUS_FEEDBACK, 0.0), (CHORUS_SPREAD, 0.0), (CHORUS_MIX, 100.0),
+    ])
+    let d100 = device(CHORUS, RATE, [
+        (CHORUS_RATE, 2.0), (CHORUS_DEPTH, 100.0), (CHORUS_FEEDBACK, 0.0), (CHORUS_SPREAD, 0.0), (CHORUS_MIX, 100.0),
+    ])
+    let (l0, _) = both(mut d0, carrier)
+    let (l50, _) = both(mut d50, carrier)
+    let (l100, _) = both(mut d100, carrier)
+    let swing0 = chorus_test_freq_swing(l0, 2000, 48_000.0)
+    let swing50 = chorus_test_freq_swing(l50, 2000, 48_000.0)
+    let swing100 = chorus_test_freq_swing(l100, 2000, 48_000.0)
+    assert swing0 < 1.0
+    // 2 * 2000 Hz * (2 * pi * 2 Hz * 2.5 ms) = 125.66 Hz at 50% depth; double at 100%.
+    assert (swing50 / 125.66 - 1.0).abs() < 0.05
+    assert (swing100 / 251.33 - 1.0).abs() < 0.05
+    assert (swing100 / swing50 - 2.0).abs() < 0.05
+}
+
+test "chorus stereo spread moves from identical mono to 180 degrees out of phase" {
+    let carrier = sine(144_000, 2000.0, 0.8, 48_000.0)
+    let mono = device(CHORUS, RATE, [
+        (CHORUS_RATE, 2.0), (CHORUS_DEPTH, 50.0), (CHORUS_FEEDBACK, 0.0), (CHORUS_SPREAD, 0.0), (CHORUS_MIX, 100.0),
+    ])
+    let (ml, mr) = both(mut mono, carrier)
+    assert ml == mr
+
+    let wide = device(CHORUS, RATE, [
+        (CHORUS_RATE, 2.0), (CHORUS_DEPTH, 50.0), (CHORUS_FEEDBACK, 0.0), (CHORUS_SPREAD, 100.0), (CHORUS_MIX, 100.0),
+    ])
+    let (wl, wr) = both(mut wide, carrier)
+    let (tl, fl) = chorus_test_inst_freqs(wl, 2000, 48_000.0)
+    let (tr, fr) = chorus_test_inst_freqs(wr, 2000, 48_000.0)
+    let cl = chorus_test_up_crossings(tl, fl, 2000.0)
+    let cr = chorus_test_up_crossings(tr, fr, 2000.0)
+    assert cl.len() >= 3 && cr.len() >= 3
+    let raw_lag = (cr[0] - cl[0]) * 2.0
+    let lag = raw_lag - std.f64.floor(raw_lag)
+    assert (lag - 0.5).abs() < 0.02
+}
+
+test "chorus feedback extends the tail and differentiates positive from negative polarity" {
+    let imp = impulse(24_000)
+    let d0 = device(CHORUS, RATE, [(CHORUS_DEPTH, 0.0), (CHORUS_FEEDBACK, 0.0), (CHORUS_SPREAD, 0.0), (CHORUS_MIX, 100.0)])
+    let dp = device(CHORUS, RATE, [(CHORUS_DEPTH, 0.0), (CHORUS_FEEDBACK, 75.0), (CHORUS_SPREAD, 0.0), (CHORUS_MIX, 100.0)])
+    let dn = device(CHORUS, RATE, [(CHORUS_DEPTH, 0.0), (CHORUS_FEEDBACK, -75.0), (CHORUS_SPREAD, 0.0), (CHORUS_MIX, 100.0)])
+    let (l0, _) = both(mut d0, imp)
+    let (lp, _) = both(mut dp, imp)
+    let (ln, _) = both(mut dn, imp)
+    assert power(l0[1000..]) == 0.0
+    assert power(lp[1000..]) > 0.5
+    assert power(ln[1000..]) > 0.5
+    // Static 12 ms delay: integer harmonic at 83.333 Hz resonates with +fb, odd half-harmonic at 208.333 Hz with -fb.
+    let even_hz = 1.0 / 0.012
+    let odd_hz = 2.5 / 0.012
+    assert db(spectrum_at(lp, even_hz, 48_000.0) / spectrum_at(ln, even_hz, 48_000.0)) > 12.0
+    assert db(spectrum_at(ln, odd_hz, 48_000.0) / spectrum_at(lp, odd_hz, 48_000.0)) > 12.0
+}
