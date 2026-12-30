@@ -1,0 +1,240 @@
+/// Tests for groups, returns, sends and takes.
+namespace session
+
+// The list as `id` or `id<group`, from the top.
+priv fn tree(s: Session) -> str {
+    let out = ""
+    for t in s.project().tracks {
+        if !out.is_empty() { out.push(" ") }
+        out.push("${t.id}")
+        if t.group != 0 { out.push("<${t.group}") }
+    }
+    out
+}
+
+// Tracks 1, 2 and 3 of the fixture, group 4 holding 1 and group 5, which holds 2, then return 6.
+priv fn nested() -> Session {
+    let s = fixture()
+    assert s.add_group("Outer") == .Some(4) && s.add_group("Inner") == .Some(5) && s.add_return("Room") == .Some(6)
+    assert s.set_track_group(1, 4) && s.set_track_group(5, 4) && s.set_track_group(2, 5)
+    assert tree(s) == "3 4 1<4 5<4 2<5 6"
+    s
+}
+
+test "groups move with their members and members stop below their group" {
+    // Track, position, the list then.
+    for (id, to, want) in [
+        (4u32, 0u64, "4 1<4 5<4 2<5 3 6"), (4, 99, "3 6 4 1<4 5<4 2<5"), (3, 2, "4 1<4 3 5<4 2<5 6"),
+        (5, 0, "3 4 5<4 2<5 1<4 6"), (2, 0, "3 4 1<4 5<4 2<5 6"), (1, 5, "3 4 5<4 2<5 6 1<4"), (6, 0, "6 3 4 1<4 5<4 2<5"),
+    ] {
+        let s = nested()
+        let before = s.project().to_owned()
+        assert s.reorder_track(id, to)
+        assert tree(s) == want
+        if s.project() != before { assert s.undo() }
+        assert s.project() == before
+    }
+}
+
+test "joining, leaving and ungrouping" {
+    let s = nested()
+    assert s.set_track_group(3, 5) && tree(s) == "4 1<4 5<4 2<5 3<5 6"
+    // Taken out of both groups, it stands below the outer one.
+    assert s.set_track_group(2, 0) && tree(s) == "4 1<4 5<4 3<5 2 6"
+    assert s.set_track_group(3, 4) && tree(s) == "4 1<4 5<4 3<4 2 6"
+    assert s.set_track_group(3, 5) && s.ungroup(5) && tree(s) == "4 1<4 3<4 2 6"
+    assert s.ungroup(4) && tree(s) == "1 3 2 6"
+    let n = nested()
+    let rev = n.revision()
+    for ok in [n.set_track_group(4, 4), n.set_track_group(4, 5), n.set_track_group(1, 2), n.set_track_group(1, 6), n.set_track_group(6, 4),
+        n.set_track_group(1, 99), n.set_track_group(99, 4), n.ungroup(1), n.ungroup(6), n.ungroup(99)] { assert !ok }
+    assert n.revision() == rev
+}
+
+test "copying and deleting groups and returns" {
+    let s = nested()
+    let clip = s.add_clip(2, 1, 0.0) ?? 0
+    assert s.set_send(2, 6, 0.5)
+    let send = s.project().tracks[4].sends[0].id
+    assert s.duplicate_track(4) == .Some(9)
+    assert tree(s) == "3 4 1<4 5<4 2<5 9 10<9 11<9 12<11 6"
+    let copy = s.project().tracks[8].sends[0]
+    assert copy.to == 6 && copy.gain == 0.5 && copy.id != send
+    assert s.project().clips.len() == 2 && s.project().clips[1].track == 12 && s.project().clips[1].id != clip
+    let room = s.duplicate_track(6) ?? 0
+    for t in s.project().tracks { for x in t.sends { assert x.to != room } }
+    assert s.delete_track(6)
+    for t in s.project().tracks { assert t.sends.is_empty() }
+    assert s.delete_track(4) && tree(s) == "3 9 10<9 11<9 12<11 $room"
+    assert s.project().clips.len() == 1
+    assert s.undo() && s.undo() && s.project().tracks[4].sends[0].id == send
+}
+
+test "sends go to returns, one to each" {
+    let s = nested()
+    assert s.set_send(4, 6, 9.0) && s.set_send(4, 6, 0.25)
+    assert s.track(4) is .Some(t) && t.sends.len() == 1 && t.sends[0].gain == 0.25
+    let rev = s.revision()
+    for ok in [s.set_send(6, 6, 1.0), s.set_send(1, 4, 1.0), s.set_send(1, 2, 1.0), s.set_send(1, 99, 1.0), s.set_send(99, 6, 1.0),
+        s.set_send(1, 6, std.f64.NAN), s.remove_send(1, 6), s.remove_send(99, 6), s.set_track_solo(6, true)] { assert !ok }
+    assert s.revision() == rev
+    assert s.remove_send(4, 6) && !s.remove_send(4, 6)
+    // Eight full returns of 128 tracks each reach the limit.
+    let full = Session.new()
+    let returns = [full.add_return("R") ?? 0 for _ in 0..9u64]
+    let tracks = [full.add_track("T") ?? 0 for _ in 0..128u64]
+    full.begin()
+    for r in returns[0..8] { for t in tracks { assert full.set_send(t, r, 1.0) } }
+    full.commit()
+    assert !full.set_send(tracks[0], returns[8], 1.0)
+}
+
+test "mute and solo reach through groups" {
+    // Muted and soloed ids, then who is heard, in list order 3 4 1 5 2 6.
+    for (mute, solo, want) in [
+        ([0u32], [0u32], [true, true, true, true, true, true]), ([4], [0], [true, false, false, false, false, true]),
+        ([0], [4], [false, true, true, true, true, true]), ([0], [2], [false, true, false, true, true, true]),
+        ([5], [2], [false, true, false, false, false, true]), ([6], [3], [true, false, false, false, false, false]),
+    ] {
+        let s = nested()
+        for id in mute { s.set_track_mute(id, true) }
+        for id in solo { s.set_track_solo(id, true) }
+        let p = s.project()
+        assert [p.audible(t) for t in p.tracks] == want
+    }
+}
+
+test "clips stay off groups and returns" {
+    let s = nested()
+    assert s.add_clip(4, 1, 0.0).is_none() && s.add_clip(6, 1, 0.0).is_none()
+    let id = s.add_clip(3, 1, 0.0) ?? 0
+    assert s.move_clips([id], 2.0, 1) && layout(s, 3) == "$id:2.0-10.0@0.0"
+    assert s.copy_clips([id], 0.0, 1).is_empty()
+    assert s.move_clips([id], 0.0, 2) && layout(s, 1) == "$id:2.0-10.0@0.0"
+    // Pasted rows skip them: from track 3 and 1 to 1 and 2.
+    s.add_clip(3, 1, 0.0)
+    let .Some(copy) = move s.copy_range([3, 1], 0.0, 3.0) else { assert false; return }
+    assert s.paste(copy, .Some(4), 20.0).0.len() == 2
+    assert layout(s, 1).contains(":20.0-23.0@0.0") && layout(s, 2).contains(":22.0-23.0@0.0")
+}
+
+test "the plan holds kinds, routes and sends" {
+    let s = nested()
+    s.set_send(5, 6, 0.5)
+    let whole = read_words(s, 0.0)
+    assert whole[8] == 6.0 && whole[12] == 1.0
+    assert [(whole[24 + 6 * i], whole[25 + 6 * i]) for i in 0..6u64] == [(0.0, 6.0), (1.0, 6.0), (0.0, 1.0), (1.0, 1.0), (0.0, 3.0), (2.0, 6.0)]
+    assert whole[56..60] == [7.0, 3.0, 5.0, 0.5] && whole.len() == 66
+    // A level keeps the material; a route does not.
+    s.set_send(5, 6, 0.7)
+    let small = read_words(s, whole[13])
+    assert small[14] == 0.0 && small.len() == 60 && small[59] == 0.7
+    s.set_send(1, 6, 0.7)
+    assert read_words(s, whole[13])[14] == 1.0
+}
+
+test "groups, returns and sends survive saving, and damaged ones are refused" {
+    let s = nested()
+    s.set_send(2, 6, 0.5)
+    s.set_send(1, 6, 0.5)
+    s.add_return("Hall")
+    let clip = s.add_clip(3, 1, 0.0) ?? 0
+    let good = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(good))?
+    assert copy.save() == good && copy.project() == s.project()
+    for (from, to, reason) in [
+        ("\"kind\":1,\"group\":4", "\"kind\":1,\"group\":99", "a track is in a missing group"),
+        ("\"kind\":1,\"group\":4", "\"kind\":1,\"group\":5", "invalid group"),
+        ("\"kind\":1,\"group\":4", "\"kind\":1,\"group\":3", "invalid group"),
+        ("\"kind\":1,\"group\":0", "\"kind\":1,\"group\":5", "invalid group"),
+        ("\"kind\":1,\"group\":4", "\"kind\":3,\"group\":4", "invalid track"),
+        ("\"track\":3", "\"track\":4", "a clip is on a group or return"),
+        ("\"track\":3", "\"track\":6", "a clip is on a group or return"),
+        ("\"kind\":2,\"group\":0", "\"kind\":2,\"group\":4", "invalid return"),
+        ("\"kind\":2,\"group\":0,\"sends\":[]", "\"kind\":2,\"group\":0,\"sends\":[{\"id\":7,\"to\":6,\"gain\":1.0}]", "two tracks, clips, sends or devices share an id"),
+        ("\"solo\":false,\"kind\":2", "\"solo\":true,\"kind\":2", "invalid return"),
+        ("\"to\":6", "\"to\":3", "invalid send"), ("\"to\":6", "\"to\":99", "invalid send"),
+        ("\"gain\":0.5", "\"gain\":4.5", "invalid send"), ("\"gain\":0.5", "\"gain\":-1.0", "invalid send"),
+        ("\"sends\":[{\"id\":7,", "\"sends\":[{\"id\":$clip,", "two tracks, clips, sends or devices share an id"),
+        ("\"sends\":[{\"id\":7,", "\"sends\":[{\"id\":70,", "invalid id"),
+        ("\"sends\":[{\"id\":7,", "\"sends\":[{\"id\":0,", "invalid id"),
+    ] {
+        assert good.contains(from)
+        assert load_reason(mut copy, good.replace(from, to)) == reason
+        assert copy.save() == good
+    }
+    // A return with a send, and two sends to one return, with ids of their own.
+    let later = good.replace("\"next_id\":", "\"next_id\":1")
+    assert load_reason(mut copy, later.replace("\"kind\":2,\"group\":0,\"sends\":[]", "\"kind\":2,\"group\":0,\"sends\":[{\"id\":13,\"to\":6,\"gain\":1.0}]")) != ""
+    assert load_reason(mut copy, later.replace("\"sends\":[{\"id\":7,", "\"sends\":[{\"id\":12,\"to\":6,\"gain\":1.0},{\"id\":7,")) == "invalid send"
+    // Ids of sends count when a very high `next_id` is brought down.
+    let p = s.project().to_owned()
+    let high = good.replace("\"next_id\":${p.next_id}", "\"next_id\":2147483647")
+    copy.load(std.bytes.of_str(high))?
+    assert copy.project().next_id == p.next_id
+    assert load_reason(mut copy, good.replace("\"version\":7", "\"version\":8")) == "made by a different version of Bloodline"
+}
+
+test "a project saved before groups opens with the same plan" {
+    let now = Session.new()
+    now.load(std.bytes.of_str(saved_song()))?
+    let old = saved_song().replace("\"version\":7", "\"version\":1").replace(",\"kind\":0,\"group\":0,\"sends\":[],\"instrument\":null,\"effects\":[]", "").replace(",\"main_effects\":[]", "")
+    assert !old.contains("kind") && !old.contains("sends")
+    let s = Session.new()
+    s.load(std.bytes.of_str(old))?
+    assert read_words(s, 0.0) == read_words(now, 0.0) && s.project() == now.project()
+    assert s.save() == saved_song()
+}
+
+test "files and waveforms past the size limit are refused" {
+    let s = Session.new()
+    assert (try { s.load(Vec.filled<u8>(MAX_FILE + 1, 32))?; "" } catch { LoadError { reason } => reason.clone() }) == "the project file is too large"
+    assert s.begin_sample("a", 48000.0, 1, MAX_FRAMES).is_some() && s.begin_sample("b", 48000.0, 1, MAX_FRAMES).is_some()
+    assert s.begin_sample("c", 48000.0, 1, MAX_FRAMES).is_none() && s.begin_sample("d", 48000.0, 1, 48000).is_some()
+}
+
+test "a take refuses what would pull the ground away and is one undo step" {
+    let s = nested()
+    s.add_clip(2, 1, 0.0)
+    s.add_clip(3, 1, 0.0)
+    s.set_loop_on(true)
+    let saved = s.save()
+    let before = s.project().to_owned()
+    let whole = read_words(s, 0.0)
+    for (track, beat) in [(4u32, 0.0f64), (6, 0.0), (99, 0.0), (2, -1.0), (2, std.f64.NAN)] { assert !s.begin_take(track, beat) }
+    assert s.begin_take(2, 4.0) && s.recording() == .Some(2)
+    let during = read_words(s, whole[13])
+    assert during[14] == 1.0 && during[4] == 0.0 && during[15] == 1.0
+    let refused = [
+        s.begin_take(3, 0.0), s.undo(), s.redo(), s.can_undo(), s.can_redo(), s.set_bpm(90.0), s.set_loop(0.0, 2.0), s.set_loop_on(false),
+        s.delete_track(2), s.delete_track(5), s.delete_track(4), s.reset([]), s.arrange([], []),
+    ]
+    for ok in refused { assert !ok }
+    assert load_reason(mut s, saved) == "stop recording first"
+    assert s.project() == before
+    // Everything else can be edited, as a step of its own.
+    assert s.set_track_gain(3, 0.5)
+    let edited = s.project().to_owned()
+    let sample = add_sample(mut s, 24000)
+    let id = s.end_take(sample, 0.5) ?? 0
+    assert s.recording().is_none() && layout(s, 2).contains("$id:4.0-6.5@0.5")
+    assert read_words(s, during[13])[14] == 1.0 && read_words(s, 0.0)[4] == 1.0
+    assert s.trim_start(id, 3.5) && layout(s, 2).contains("$id:3.5-6.5@0.0")
+    assert s.undo() && s.undo() && s.project() == edited
+    assert s.undo() && s.project() == before
+}
+
+test "a take without a usable recording ends and places nothing" {
+    for (sample, offset) in [(0u32, 0.0f64), (99, 0.0), (1, 8.0), (1, std.f64.NAN), (1, -1.0e300)] {
+        let s = fixture()
+        let before = s.project().to_owned()
+        assert s.begin_take(1, 2.0) && s.end_take(sample, offset).is_none()
+        assert s.recording().is_none() && s.project() == before && s.set_bpm(100.0)
+        assert s.end_take(1, 0.0).is_none()
+    }
+    let s = fixture()
+    assert s.begin_take(1, 2.0)
+    let id = s.end_take(1, -0.5) ?? 0
+    assert layout(s, 1) == "$id:2.5-10.5@0.0"
+}

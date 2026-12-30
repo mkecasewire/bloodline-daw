@@ -1,0 +1,50 @@
+/// Four-operator FM settings in saved order.
+namespace catalog
+
+/// Two pairs, three modulators, a stack, or four additive carriers.
+pub const FM_ROUTE: u32 = 0
+/// Operator four feedback.
+pub const FM_FEEDBACK: u32 = 1
+/// Velocity sensitivity.
+pub const FM_VELOCITY: u32 = 2
+/// Master volume.
+pub const FM_LEVEL: u32 = 3
+/// How much to reduce high-note modulation.
+pub const FM_KEY_SCALE: u32 = 4
+/// Master release in seconds to -60 dB.
+pub const FM_RELEASE: u32 = 5
+/// Four blocks of six settings follow the global controls, starting at this index.
+pub const FM_OP: u32 = 6
+
+priv const FM_PARAMS: [Param; 30] = [
+    Param { name: "Routing", unit: "", min: 0.0, max: 3.0, default: 1.0, whole: true },
+    Param { name: "Feedback", unit: "", min: 0.0, max: 0.5, default: 0.05 },
+    Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 0.75 },
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.3 },
+    Param { name: "Key scaling", unit: "", min: 0.0, max: 1.0, default: 0.65 },
+    Param { name: "Release", unit: "s", min: 0.005, max: 20.0, default: 0.2 },
+    Param { name: "Op 1 ratio", unit: "", min: 0.125, max: 16.0, default: 1.0 },
+    Param { name: "Op 1 level", unit: "", min: 0.0, max: 1.0, default: 0.75 },
+    Param { name: "Op 1 attack", unit: "s", min: 0.001, max: 10.0, default: 0.002 },
+    Param { name: "Op 1 decay", unit: "s", min: 0.005, max: 20.0, default: 0.6 },
+    Param { name: "Op 1 sustain", unit: "", min: 0.0, max: 1.0, default: 0.75 },
+    Param { name: "Op 1 release", unit: "s", min: 0.005, max: 20.0, default: 20.0 },
+    Param { name: "Op 2 ratio", unit: "", min: 0.125, max: 16.0, default: 2.0 },
+    Param { name: "Op 2 level", unit: "", min: 0.0, max: 1.0, default: 0.12 },
+    Param { name: "Op 2 attack", unit: "s", min: 0.001, max: 10.0, default: 0.002 },
+    Param { name: "Op 2 decay", unit: "s", min: 0.005, max: 20.0, default: 0.6 },
+    Param { name: "Op 2 sustain", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Op 2 release", unit: "s", min: 0.005, max: 20.0, default: 0.2 },
+    Param { name: "Op 3 ratio", unit: "", min: 0.125, max: 16.0, default: 3.0 },
+    Param { name: "Op 3 level", unit: "", min: 0.0, max: 1.0, default: 0.05 },
+    Param { name: "Op 3 attack", unit: "s", min: 0.001, max: 10.0, default: 0.002 },
+    Param { name: "Op 3 decay", unit: "s", min: 0.005, max: 20.0, default: 0.6 },
+    Param { name: "Op 3 sustain", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Op 3 release", unit: "s", min: 0.005, max: 20.0, default: 0.2 },
+    Param { name: "Op 4 ratio", unit: "", min: 0.125, max: 16.0, default: 4.0 },
+    Param { name: "Op 4 level", unit: "", min: 0.0, max: 1.0, default: 0.01 },
+    Param { name: "Op 4 attack", unit: "s", min: 0.001, max: 10.0, default: 0.002 },
+    Param { name: "Op 4 decay", unit: "s", min: 0.005, max: 20.0, default: 0.6 },
+    Param { name: "Op 4 sustain", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Op 4 release", unit: "s", min: 0.005, max: 20.0, default: 0.2 },
+]

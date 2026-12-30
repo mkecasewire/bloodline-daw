@@ -1,0 +1,113 @@
+/// Four-operator FM. Settings use cycles of phase modulation, ratios and seconds.
+namespace synth
+
+/// Two pairs, three modulators, a stack, or four additive carriers.
+pub const FM_ROUTE: u32 = catalog.FM_ROUTE
+/// Operator four feedback.
+pub const FM_FEEDBACK: u32 = catalog.FM_FEEDBACK
+/// Velocity sensitivity.
+pub const FM_VELOCITY: u32 = catalog.FM_VELOCITY
+/// Master volume.
+pub const FM_LEVEL: u32 = catalog.FM_LEVEL
+/// How much to reduce high-note modulation.
+pub const FM_KEY_SCALE: u32 = catalog.FM_KEY_SCALE
+/// Master release in seconds to -60 dB.
+pub const FM_RELEASE: u32 = catalog.FM_RELEASE
+/// Four blocks of six settings follow the global controls, starting at this index.
+pub const FM_OP: u32 = catalog.FM_OP
+
+priv const FM_VOICES: u64 = 16
+
+priv struct Fm {
+    voices: Vec<audio.FmVoice>
+    rate: f64
+    amp: Rates
+}
+
+priv fn new_fm(rate: f64, values: Values) -> Fm {
+    Fm {
+        voices: Vec.filled(FM_VOICES * 2, audio.FmVoice.new_with_rate(rate.to_f32()))
+        rate
+        amp: Rates.new(0.001, 0.1, values.target(FM_RELEASE), rate)
+    }
+}
+
+// Higher keys need less modulation for the same brightness. Also taper the index as the first
+// sidebands approach Nyquist. The underlying voice oversamples twice and rolls off high operators.
+priv fn fm_levels(n: Note, values: Values, rate: f64, route: audio.FmAlgo) -> [f32; 4] {
+    let hz = 440.0 * std.f64.exp2((n.pitch.to_f64() - 69.0) / 12.0)
+    let scale = std.f64.exp2(-values.now(FM_KEY_SCALE) * std.f64.max(0.0, n.pitch.to_f64() - 60.0) / 12.0)
+    let levels: [f32; 4] = [0.0; 4]
+    for k in 0..4u64 {
+        let base = FM_OP + k.to_u32() * 6
+        let carrier = k == 0 || route == .Additive4 || (route == .TwoTwo && k == 2)
+        let headroom = std.f64.clamp((0.34 - hz * (1.0 + values.now(base)) / rate) * 4.5, 0.0, 1.0)
+        let gain = if carrier { 1.0 } else { scale * headroom * (0.5 + 0.5 * n.velocity) }
+        levels[k] = (values.now(base + 1) * gain).to_f32()
+    }
+    levels
+}
+
+priv fn fm_ratios(values: Values) -> [f32; 4] {
+    let ratios: [f32; 4] = [0.0; 4]
+    for k in 0..4u64 { ratios[k] = values.now(FM_OP + k.to_u32() * 6).to_f32() }
+    ratios
+}
+
+// Route, feedback and operator envelopes are latched on attack. Resetting a running FM envelope clicks.
+priv fn fm_start(mut f: Fm, slot: u64, n: Note, values: Values) {
+    let route: audio.FmAlgo = match values.target(FM_ROUTE).to_u32() {
+        0 => .TwoTwo
+        1 => .ThreeToOne
+        2 => .Stack4
+        _ => .Additive4
+    }
+    let envs = [audio.FmOpEnv {}; 4]
+    for k in 0..4u64 {
+        let base = FM_OP + k.to_u32() * 6
+        envs[k] = audio.FmOpEnv {
+            attack_ms: (values.target(base + 2) * 1000.0).to_f32()
+            decay_ms: (values.target(base + 3) * 1000.0).to_f32()
+            sustain: values.target(base + 4).to_f32()
+            release_ms: (values.target(base + 5) * 1000.0).to_f32()
+        }
+    }
+    let patch = audio.FmPatch {
+        algo: route
+        ratios: fm_ratios(values)
+        levels: fm_levels(n, values, f.rate, route)
+        feedback: values.target(FM_FEEDBACK).to_f32()
+        envs
+    }
+    let hz = 440.0 * std.f64.exp2((n.pitch.to_f64() - 69.0) / 12.0)
+    f.voices[slot].trigger_custom(patch, hz.to_f32(), 1.0, 0.0)
+}
+
+priv fn fm_tick(mut f: Fm, notes: Notes, values: Values) {
+    let ratios = fm_ratios(values)
+    for k in 0..f.voices.len() {
+        if !notes.slots[k].used { continue }
+        let levels = fm_levels(notes.slots[k], values, f.rate, f.voices[k].algo)
+        f.voices[k].set_ratios(ratios)
+        f.voices[k].set_op_levels(levels)
+    }
+}
+
+priv fn fm_render(mut f: Fm, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
+    for k in 0..f.voices.len() {
+        let n = notes.slots[k]
+        if !n.used { continue }
+        let voice = f.voices[k]
+        if !n.held && voice.gate { voice.release() }
+        for j in 0..left.len() {
+            let (l, r) = voice.step()
+            let g = n.step(f.amp, 1.0, notes.fade_step) * (n.gain + n.gain_step * (at + j).to_f64())
+            left[j] += l * g.to_f32()
+            right[j] += r * g.to_f32()
+            if !voice.is_active() { n.used = false }
+            if !n.used { break }
+        }
+        f.voices[k] = voice
+        notes.slots[k] = n
+    }
+}

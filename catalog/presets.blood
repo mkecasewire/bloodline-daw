@@ -1,0 +1,148 @@
+/// Factory sounds for the synths, as plain parameter lists.
+namespace catalog
+
+/// One value per parameter in index order. Pass each to `Instrument.set`.
+pub struct Preset {
+    pub name: str
+    pub values: Vec<f64>
+}
+
+// Keep fixed sizes in the tables so incomplete patches are caught at compile time.
+priv struct SynthPreset {
+    name: str
+    values: [f64; 23]
+}
+
+/// Each list reads: waves 1 and 2, detune, mix, pulse width, noise; cutoff, resonance, envelope amount;
+/// filter attack, decay, sustain, release; attack, decay, sustain, release; LFO rate, to pitch, to filter;
+/// glide, velocity, level.
+priv const PRESETS: [SynthPreset; 8] = [
+    SynthPreset { name: "Bass", values: [
+        0.0, 1.0, -1200.0, 0.45, 0.5, 0.0,
+        260.0, 0.25, 2.5,
+        0.001, 0.35, 0.2, 0.15,
+        0.002, 0.5, 0.75, 0.12,
+        5.0, 0.0, 0.0,
+        0.0, 0.5, 0.36,
+    ] },
+    SynthPreset { name: "Sub bass", values: [
+        3.0, 2.0, 0.0, 0.35, 0.5, 0.0,
+        400.0, 0.0, 1.0,
+        0.001, 0.2, 0.0, 0.1,
+        0.004, 0.5, 0.9, 0.1,
+        5.0, 0.0, 0.0,
+        0.04, 0.4, 0.3,
+    ] },
+    SynthPreset { name: "Lead", values: [
+        0.0, 0.0, 11.0, 0.5, 0.5, 0.0,
+        1800.0, 0.35, 1.5,
+        0.002, 0.4, 0.4, 0.25,
+        0.004, 0.4, 0.8, 0.2,
+        5.5, 9.0, 0.0,
+        0.05, 0.5, 0.13,
+    ] },
+    SynthPreset { name: "Pad", values: [
+        0.0, 1.0, 9.0, 0.5, 0.4, 0.02,
+        700.0, 0.15, 1.2,
+        1.2, 2.0, 0.6, 2.0,
+        0.7, 1.5, 0.85, 2.2,
+        0.25, 0.0, 0.5,
+        0.0, 0.4, 0.11,
+    ] },
+    SynthPreset { name: "Keys", values: [
+        1.0, 2.0, 1200.0, 0.4, 0.3, 0.0,
+        900.0, 0.1, 2.2,
+        0.001, 0.7, 0.15, 0.3,
+        0.002, 1.8, 0.25, 0.3,
+        5.0, 0.0, 0.0,
+        0.0, 0.8, 0.2,
+    ] },
+    SynthPreset { name: "Pluck", values: [
+        0.0, 1.0, 5.0, 0.4, 0.25, 0.0,
+        350.0, 0.35, 4.0,
+        0.001, 0.4, 0.0, 0.3,
+        0.001, 0.9, 0.0, 0.4,
+        5.0, 0.0, 0.0,
+        0.0, 0.7, 0.3,
+    ] },
+    SynthPreset { name: "Strings", values: [
+        0.0, 0.0, 14.0, 0.5, 0.5, 0.0,
+        2600.0, 0.05, 0.6,
+        0.4, 1.0, 0.7, 0.8,
+        0.18, 1.0, 0.9, 0.7,
+        5.2, 5.0, 0.0,
+        0.0, 0.5, 0.13,
+    ] },
+    SynthPreset { name: "Brass", values: [
+        0.0, 0.0, 6.0, 0.5, 0.5, 0.0,
+        450.0, 0.15, 3.0,
+        0.07, 0.5, 0.6, 0.2,
+        0.03, 0.4, 0.85, 0.2,
+        5.0, 4.0, 0.0,
+        0.0, 0.7, 0.14,
+    ] },
+]
+
+/// One complete patch. Global settings precede ratio, level, attack, decay, sustain and release per operator.
+priv struct FmPreset {
+    name: str
+    values: [f64; 30]
+}
+
+priv const FM_PRESETS: [FmPreset; 6] = [
+    FmPreset { name: "Reed keys", values: [
+        1.0, 0.05, 0.8, 0.28, 0.6, 0.18,
+        1.0, 0.8, 0.002, 1.8, 0.3, 0.3, 2.0, 0.15, 0.002, 0.8, 0.1, 0.2,
+        3.0, 0.2, 0.002, 0.2, 0.0, 0.1, 5.0, 0.03, 0.002, 0.2, 0.0, 0.2,
+    ] },
+    FmPreset { name: "Felt piano", values: [
+        0.0, 0.02, 0.9, 0.36, 0.6, 0.3,
+        1.0, 0.85, 0.003, 3.0, 0.1, 0.4, 1.0, 0.12, 0.002, 0.5, 0.0, 0.2,
+        1.003, 0.8, 0.004, 3.0, 0.1, 0.4, 3.0, 0.06, 0.002, 0.4, 0.0, 0.2,
+    ] },
+    FmPreset { name: "Brass bell", values: [
+        1.0, 0.1, 0.8, 0.25, 0.4, 3.0,
+        1.0, 0.9, 0.002, 5.0, 0.0, 3.0, 2.71, 0.22, 0.002, 2.0, 0.0, 1.0,
+        4.15, 0.32, 0.001, 0.8, 0.0, 0.8, 6.92, 0.1, 0.001, 0.3, 0.0, 0.3,
+    ] },
+    FmPreset { name: "Glass drops", values: [
+        0.0, 0.04, 0.9, 0.32, 0.7, 1.5,
+        1.0, 0.8, 0.001, 1.7, 0.0, 1.0, 3.53, 0.12, 0.002, 0.6, 0.0, 0.3,
+        2.0, 0.6, 0.001, 1.8, 0.0, 1.0, 5.17, 0.08, 0.001, 0.8, 0.0, 0.2,
+    ] },
+    FmPreset { name: "Wire bass", values: [
+        2.0, 0.08, 0.6, 0.25, 0.9, 0.12,
+        1.0, 0.9, 0.002, 0.4, 0.65, 0.15, 1.0, 0.22, 0.001, 0.4, 0.3, 0.1,
+        2.0, 0.13, 0.001, 0.2, 0.1, 0.2, 3.0, 0.08, 0.001, 0.2, 0.0, 0.1,
+    ] },
+    FmPreset { name: "Round bass", values: [
+        3.0, 0.0, 0.5, 0.35, 0.6, 0.1,
+        0.5, 0.75, 0.004, 0.5, 0.8, 0.2, 1.0, 0.3, 0.003, 0.7, 0.4, 0.15,
+        1.5, 0.08, 0.002, 0.4, 0.0, 0.1, 2.0, 0.05, 0.001, 0.2, 0.0, 0.1,
+    ] },
+]
+
+/// Number of factory presets for this kind.
+pub fn preset_count(kind: u32) -> u32 {
+    match kind {
+        SYNTH => PRESETS.len().to_u32()
+        FM => FM_PRESETS.len().to_u32()
+        WAVETABLE => WT_PRESET_COUNT
+        ORGAN | PIANO => keys_count(kind)
+        _ => 0
+    }
+}
+
+/// A complete factory preset for the interface, or .None for an unknown kind or index.
+pub fn preset(kind: u32, index: u32) -> Option<Preset> {
+    if index >= preset_count(kind) { return .None }
+    if kind is ORGAN | PIANO { return keys_preset(kind, index) }
+    if kind == WAVETABLE { return wavetable_preset(index) }
+    let i = index.to_u64()
+    if kind == FM {
+        let p = FM_PRESETS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    let p = PRESETS[i]
+    .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+}

@@ -1,0 +1,83 @@
+namespace remix
+
+/// A sampler trigger. Key selects the slice, pitch and direction modify playback.
+@derive(Copy, Eq)
+pub struct Note {
+    pub key: u64
+    pub start: u64
+    pub length: u64
+    pub gain: f32
+    pub reverse: bool
+    pub pitch: i32
+}
+
+/// Expand repetitions on exact frame boundaries. Empty steps render as silence.
+pub fn notes(steps: [Step], slices: u64, first_key: u64) -> Option<Vec<Note>> {
+    if slices > 128 || first_key > 128 - slices || steps.len() > 4096 { return .None }
+    let events: Vec<Note> = []
+    let at: u64 = 0
+    for s in steps {
+        if s.slice >= slices || s.length > 4_294_967_295 || s.repeats == 0 || s.repeats > 64 ||
+            s.repeats > s.length || !(s.gain >= 0.0 && s.gain <= 8.0) ||
+            s.pitch < -36 || s.pitch > 36 { return .None }
+        if !s.silent {
+            for k in 0..s.repeats {
+                let start = k * s.length / s.repeats
+                let end = (k + 1) * s.length / s.repeats
+                events.push(Note {
+                    key: first_key + s.slice, start: at + start, length: end - start,
+                    gain: s.gain, reverse: s.reverse, pitch: s.pitch
+                })
+            }
+        }
+        at += s.length
+    }
+    .Some(events)
+}
+
+priv fn original(steps: [Step], cuts: [Cut], frames: u64) -> bool {
+    if steps.len() != cuts.len() || cuts.is_empty() { return false }
+    for i in 0..cuts.len() {
+        let next = if i + 1 == cuts.len() { frames } else { cuts[i + 1].frame }
+        if steps[i] != (Step { slice: i, length: next - cuts[i].frame }) { return false }
+    }
+    true
+}
+
+priv fn play(input: [f32], n: Note, mut output: [f32]) {
+    let rate = std.f64.pow(2.0, n.pitch.to_f64() / 12.0)
+    let available = std.f64.ceil(input.len().to_f64() / rate).to_u64()
+    let count = std.num.min(available, output.len())
+    let fade = std.num.min(64, count / 2)
+    if fade == 0 { return }
+    for i in 0..count {
+        let pos = i.to_f64() * rate
+        let a = std.num.min(pos.to_u64(), input.len() - 1)
+        let b = std.num.min(a + 1, input.len() - 1)
+        let fraction = (pos - a.to_f64()).to_f32()
+        let x = if n.reverse { input.len() - 1 - a } else { a }
+        let y = if n.reverse { input.len() - 1 - b } else { b }
+        let sample = input[x] + fraction * (input[y] - input[x])
+        let edge = std.num.min(i, count - 1 - i)
+        let level = std.num.min(fade, edge).to_f32() / fade.to_f32()
+        output[i] = sample * n.gain * level
+    }
+}
+
+/// Render one channel offline. The destination length trims the tail or adds silence.
+pub fn render(input: [f32], cuts: [Cut], steps: [Step], mut output: [f32]) -> bool {
+    if !valid(cuts, input.len()) { return false }
+    let .Some(events) = notes(steps, cuts.len(), 0) else { return false }
+    for i in 0..output.len() { output[i] = 0.0 }
+    if original(steps, cuts, input.len()) && output.len() == input.len() {
+        for i in 0..input.len() { output[i] = input[i] }
+        return true
+    }
+    for n in events {
+        if n.start >= output.len() { break }
+        let end = if n.key + 1 == cuts.len() { input.len() } else { cuts[n.key + 1].frame }
+        let last = std.num.min(output.len(), n.start + n.length)
+        play(input[cuts[n.key].frame..end], n, mut output[n.start..last])
+    }
+    true
+}
