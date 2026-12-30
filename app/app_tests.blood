@@ -297,6 +297,38 @@ test "imported audio goes where it was dropped" {
     }
 }
 
+test "the first audio sets the tempo of a project that nobody has set" {
+    // The tempo before, the one recognised, and the one after.
+    for (before, found, after) in [(120.0f64, 98.5f64, 98.5f64), (120.0, 0.0, 120.0), (90.0, 98.5, 90.0), (120.0, 120.0, 120.0)] {
+        let r = Rig.empty()
+        r.m.song.set_bpm(before)
+        let id = sample(mut r.m, "loop", 2.0)
+        assert r.m.song.set_sample_bpm(id, found) == (found > 0.0)
+        assert r.m.import_end(id, -1.0, 0.0)
+        assert r.m.bpm() == after
+        assert r.m.notice.contains("Recognised") == (found > 0.0)
+        if before != after {
+            // Undo takes back the tempo and keeps the clip.
+            r.key(CTRL, 122.0)
+            assert r.m.bpm() == before && r.m.song.project().clips.len() == 1
+        }
+    }
+    // Later audio only says what it is, and the detail offers its tempo.
+    let r = Rig.new()
+    let id = sample(mut r.m, "new", 2.0)
+    assert r.m.song.set_sample_bpm(id, 98.5) && !r.m.song.set_sample_bpm(id, 500.0) && !r.m.song.set_sample_bpm(99, 90.0)
+    assert r.m.import_end(id, -1.0, 0.0) && r.m.bpm() == 120.0
+    r.redraw()
+    // The button, then the tempo of the project and the file.
+    for (name, project, file) in [("\u{00d7}2", 120.0f64, 197.0f64), ("\u{00f7}2", 120.0, 98.5), ("Use 98.5 BPM", 98.5, 98.5), ("\u{00d7}2", 197.0, 197.0), ("\u{00d7}2", 394.0, 394.0), ("\u{00d7}2", 394.0, 394.0)] {
+        let (x, y, w, h) = r.control(name)
+        r.click(0, x + w / 2.0, y + h / 2.0)
+        assert r.m.bpm() == project
+        assert r.m.song.sample(id) is .Some(s) && s.bpm == file
+    }
+    assert r.controls("Use 98.5 BPM").is_empty()
+}
+
 test "several files of one drop follow each other, and picked files get a track each" {
     let r = Rig.empty()
     for x in [300.0f64, -1.0] {
@@ -531,18 +563,25 @@ test "exports: import, demo, plan, effects in order, save and load" {
     assert app_demo(h, ids) && !app_demo(h, [1, 2])
     let no_words: Vec<f64> = []
     let no_bytes: Vec<u8> = []
-    let need = app_plan(h, mut no_words)
+    let need = app_plan(h, 0.0, mut no_words)
     let plan: Vec<f64> = [0.0f64 for _ in 0..need.to_u64()]
-    assert app_plan(h, mut plan) == need
-    assert plan[0] == 1.0 && plan[1] == DEMO_BPM && plan[8] == 4.0
-    assert need.to_f64() == 12.0 + 6.0 * plan[8] + 9.0 * plan[9]
+    assert app_plan(h, 0.0, mut plan) == need
+    assert plan[0] == 2.0 && plan[1] == DEMO_BPM && plan[8] == 4.0
+    assert need.to_f64() == 20.0 + 7.0 * plan[8] + 9.0 * plan[15]
+    assert plan[13] > 0.0 && plan[14] == 1.0
+    let small = Vec.filled<f64>(44, 0.0)
+    assert app_plan(h, plan[13], mut small) == 44
+    assert small[13] == plan[13] && small[14] == 0.0 && small[15] == 0.0
     let size = app_save(h, mut no_bytes)
     let json: Vec<u8> = [0u8 for _ in 0..size.to_u64()]
     assert app_save(h, mut json) == size
     let other = open_surface(800.0, 600.0, false)
     assert app_load(other, json) && !app_load(other, [1, 2, 3]) && !app_load(other, [255])
     let again: Vec<f64> = [0.0f64 for _ in 0..need.to_u64()]
-    assert app_plan(other, mut again) == need && again == plan
+    assert app_plan(other, 0.0, mut again) == need && again[13] > 0.0
+    // A new session has its own counter. All project data must round trip.
+    again[13] = plan[13]
+    assert again == plan
     // A first frame, then two presses of Space: play, then stop.
     let header: [u32; 32] = [0u32; 32]
     step_surface(h, 1000000, 0, 0, 0, 0, mut header)
@@ -554,7 +593,7 @@ test "exports: import, demo, plan, effects in order, save and load" {
     app_notice(h, [255])
     app_host_state(h, 9, 9, std.f32.NAN)
     app_transport(h, -1.0, true)
-    assert app_revision(0) == 0 && app_plan(7, mut no_words) == 0 && !app_wheel(0, 0.0, 0.0, 0.0, 0.0, 0)
+    assert app_revision(0) == 0 && app_plan(7, 0.0, mut no_words) == 0 && !app_wheel(0, 0.0, 0.0, 0.0, 0.0, 0)
     assert close_surface(h) && close_surface(other) && !close_surface(h)
 }
 
@@ -795,4 +834,32 @@ test "a click, a clip, a track or Escape ends the time range" {
         }
         assert range(r) == ""
     }
+}
+
+test "a Live set replaces the project once its audio is there" {
+    let clip = "<AudioClip><CurrentStart Value=\"4\" /><CurrentEnd Value=\"6\" /><Loop><LoopStart Value=\"0\" /><LoopEnd Value=\"1\" /><LoopOn Value=\"false\" /></Loop><Name Value=\"clap\" /><SampleRef><FileRef><Path Value=\"D:/kit/clap.wav\" /></FileRef><DefaultDuration Value=\"8000\" /><DefaultSampleRate Value=\"8000\" /></SampleRef></AudioClip>"
+    let track = "<AudioTrack><Name><UserName Value=\"Claps\" /></Name><DeviceChain><MainSequencer><Sample><ArrangerAutomation><Events>$clip</Events></ArrangerAutomation></Sample></MainSequencer></DeviceChain></AudioTrack>"
+    let set = std.bytes.of_str("<Ableton><LiveSet><Tracks>$track</Tracks></LiveSet></Ableton>")
+    let r = Rig.new()
+    let before = r.m.song.revision()
+    assert !r.m.open_live("Bad", std.bytes.of_str("<x/>")) && r.m.menu is .None && r.m.notice.contains("Bad")
+    assert r.m.open_live("Song", set) && r.m.menu is .LiveSet
+    assert r.m.live_needs().contains("D:/kit/clap.wav")
+    assert !r.m.live_found([1, 1]) && r.m.live_found([1])
+    r.redraw()
+    // A wrong number of samples or an unknown one changes nothing.
+    assert !r.m.build_live([]) && !r.m.build_live([99]) && r.m.song.revision() == before
+    let id = sample(mut r.m, "clap", 1.0)
+    assert r.m.build_live([id])
+    let p = r.m.song.project()
+    assert p.name == "Song" && p.tracks.len() == 1 && p.tracks[0].name == "Claps"
+    assert p.clips.len() == 1 && p.clips[0].start == 4.0 && p.clips[0].dur == 1.0 && p.clips[0].sample == id
+    assert r.m.menu is .None
+    r.redraw()
+
+    // Without the file, the track comes across empty and the file is named.
+    assert r.m.open_live("Song", set) && r.m.build_live([0]) && r.m.menu is .LeftOut
+    assert r.m.song.project().clips.is_empty()
+    if r.m.live is .Some(x) { assert x.set.left_out[0].contains("clap.wav") }
+    r.redraw()
 }

@@ -7,31 +7,19 @@
 /// has fixed filters, no mix and no plain stereo mode.
 namespace fx
 
-priv const DELAY_TIME: u64 = 0
-priv const DELAY_FEEDBACK: u64 = 1
-priv const DELAY_LOW_CUT: u64 = 2
-priv const DELAY_HIGH_CUT: u64 = 3
-priv const DELAY_PING_PONG: u64 = 4
-priv const DELAY_MIX: u64 = 5
+priv const DELAY_TIME: u64 = catalog.DELAY_TIME
+priv const DELAY_FEEDBACK: u64 = catalog.DELAY_FEEDBACK
+priv const DELAY_LOW_CUT: u64 = catalog.DELAY_LOW_CUT
+priv const DELAY_HIGH_CUT: u64 = catalog.DELAY_HIGH_CUT
+priv const DELAY_PING_PONG: u64 = catalog.DELAY_PING_PONG
+priv const DELAY_MIX: u64 = catalog.DELAY_MIX
 
-priv const DELAY_MAX_S: f64 = 2.0
+priv const DELAY_MAX_S: f64 = catalog.DELAY_MAX_S
+priv const LOW_CUT_OFF: f64 = catalog.LOW_CUT_OFF
+priv const HIGH_CUT_OFF: f64 = catalog.HIGH_CUT_OFF
+
 /// Flat passband: Q is 1/sqrt(2), so the filters never add gain to the loop.
 priv const FLAT_Q: f32 = 0.7071
-priv const LOW_CUT_OFF: f64 = 20.0
-priv const HIGH_CUT_OFF: f64 = 20_000.0
-
-priv fn delay_param(index: u32) -> Option<Param> {
-    match index.to_u64() {
-        DELAY_TIME => .Some(knob("Time", "s", 0.001, DELAY_MAX_S, 0.375))
-        DELAY_FEEDBACK => .Some(knob("Feedback", "%", 0.0, 95.0, 35.0))
-        DELAY_LOW_CUT => .Some(knob("Low cut", "Hz", LOW_CUT_OFF, 2000.0, 100.0))
-        DELAY_HIGH_CUT => .Some(knob("High cut", "Hz", 200.0, HIGH_CUT_OFF, 8000.0))
-        DELAY_PING_PONG => .Some(choice("Ping-pong", 1.0, 0.0))
-        DELAY_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 30.0))
-        _ => .None
-    }
-}
-
 priv struct Delay {
     rate: f64
     left: Vec<f32>
@@ -78,17 +66,17 @@ priv fn new_delay(rate: f64) -> Delay {
 priv fn delay_set(mut d: Delay, index: u64, value: f64, snap: bool) {
     let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, d.rate) }
     match index {
-        DELAY_TIME => tap_to(mut d.time, frames_in(value, d.rate), snap)
-        DELAY_FEEDBACK => glide_to(mut d.feedback, value / 100.0, n)
-        DELAY_LOW_CUT => {
+        catalog.DELAY_TIME => tap_to(mut d.time, frames_in(value, d.rate), snap)
+        catalog.DELAY_FEEDBACK => glide_to(mut d.feedback, value / 100.0, n)
+        catalog.DELAY_LOW_CUT => {
             glide_to(mut d.low_cut, value, n)
             glide_to(mut d.around_low, if value == LOW_CUT_OFF { 1.0 } else { 0.0 }, n)
         }
-        DELAY_HIGH_CUT => {
+        catalog.DELAY_HIGH_CUT => {
             glide_to(mut d.high_cut, value, n)
             glide_to(mut d.around_high, if value == HIGH_CUT_OFF { 1.0 } else { 0.0 }, n)
         }
-        DELAY_PING_PONG => glide_to(mut d.cross, value, n)
+        catalog.DELAY_PING_PONG => glide_to(mut d.cross, value, n)
         _ => glide_to(mut d.mix, value / 100.0, n)
     }
     d.tune()
