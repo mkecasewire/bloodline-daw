@@ -1,5 +1,11 @@
 namespace convolve
 
+priv fn make_core(ir: [Vec<f32>]) -> Core {
+    let b = Builder {}
+    while !build_step(mut b, ir) {}
+    b.core
+}
+
 priv fn ref_noise(n: u64, seed: u64, scale: f32) -> Vec<f32> {
     let state = seed
     let samples: Vec<f32> = Vec.with_capacity(n)

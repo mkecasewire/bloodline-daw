@@ -74,6 +74,9 @@ Right-click one audio clip and choose **Cut at hits…**. The lines over the wav
 
 Press **Cut** for one clip per slice. Mute, move or repeat them like any other clip. One **Undo** brings the loop back.
 
+To make the loop swing, select its clips and choose **Groove…**: see
+**Swing, or the feel of another clip** in [Writing notes](notes.md).
+
 ## Blend two clips
 
 Where two audio clips touch, a **crossfade** turns one into the other without a hard cut.

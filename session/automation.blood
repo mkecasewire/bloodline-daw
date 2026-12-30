@@ -92,7 +92,7 @@ priv fn range_in(chain: Vec<Device>, id: Control) -> Option<ControlRange> {
 
 priv fn setting_range(kind: u32, index: u32) -> Option<ControlRange> {
     // The notes of a plan have been through these already.
-    if catalog.is_note_effect(kind) { return .None }
+    if catalog.is_note_effect(kind) || (kind == catalog.ROOM && !catalog.room_moves(index)) { return .None }
     if kind == PLUGIN { return .Some(ControlRange { min: 0.0, max: 1.0, whole: false }) }
     let .Some(x) = catalog.param(kind, index) else { return .None }
     .Some(ControlRange { min: x.min, max: x.max, whole: x.whole })
@@ -329,11 +329,11 @@ pub fn Session.thin_moves(s: Session, id: Control, xs: [Point], coarse: f64) -> 
 
 /// Writes runs of moves over the lane of a control, the later over the earlier. After a run the value goes back to the lane
 /// within `back` beats; with `keep` it stays where it is if no point follows. Without a lane the control had its stored
-/// value all along. Writes with the same `pass`, not 0, are one undo step unless another edit came between them. False
+/// value all along; a setting of a plugin, whose value only the plugin knows, had that of the first point. Writes with the same `pass`, not 0, are one undo step unless another edit came between them. False
 /// for an unknown control, no runs, points out of order or not finite, and in a full project.
 pub fn Session.write_moves(mut s: Session, id: Control, runs: [Vec<Point>], back: f64, keep: bool, pass: u64) -> bool {
     if runs.is_empty() || !runs.all({ xs => !xs.is_empty() && in_order(xs) }) || !(back >= 0.0) { return false }
-    let base = s.control_value(id) ?? return false
+    let base = s.control_value(id) ?? runs[0][0].value
     let joins = pass != 0 && s.wrote == pass
     s.wrote = pass
     let done = edit_lane(mut s, id) { old, r =>

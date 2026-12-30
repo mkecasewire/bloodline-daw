@@ -216,7 +216,6 @@ globalThis.GainNode = class extends FakeNode {
     this.gain = { value: gain, setTargetAtTime: (value) => (this.gain.value = value) }
   }
 }
-globalThis.ChannelSplitterNode = class extends FakeNode {}
 globalThis.AudioBuffer = class {
   copyToChannel(data) {
     this.data = data
@@ -260,7 +259,7 @@ beforeEach(() => {
   page = Object.assign(new EventTarget(), { hidden: false })
   globalThis.document = page
   nodes = []
-  settings = { channelCount: 2 }
+  settings = { channelCount: 1 }
   refuse = null
   track = { label: 'Input 1', stopped: false, getSettings: () => settings, stop: () => (track.stopped = true) }
   Object.defineProperty(globalThis, 'navigator', {
@@ -303,13 +302,10 @@ beforeEach(() => {
 
 /** Runs the audio thread over the next frames. `input(at, frames)` gives the channels, none for a dead source. */
 function render(frames, input = (at, count) => [signal(at, count)]) {
-  const splitter = nodes.findLast((node) => node instanceof ChannelSplitterNode)
-  const recorderNode = nodes.findLast((node) => node instanceof AudioWorkletNode)
   for (const end = context.frame + frames; context.frame < end; context.frame += BLOCK) {
     globalThis.currentFrame = context.frame
     const channels = input(context.frame, BLOCK)
-    const chosen = splitter ? [channels[splitter.targets.get(recorderNode)]] : channels
-    context.processor.process([chosen], [[new Float32Array(BLOCK)]])
+    context.processor.process([channels], [[new Float32Array(BLOCK)]])
   }
 }
 
@@ -400,13 +396,40 @@ test('a start and a stop that have both passed give an empty recording, not sile
   assert.deepEqual(problems, [])
 })
 
-test('records the one channel that was chosen', async () => {
-  for (const channel of [1, 2]) {
-    assert.equal((await recorder.open('', channel)).channels, 1)
-    recorder.start(context.currentTime)
-    render(BLOCK, (_, count) => [new Float32Array(count).fill(0.25), new Float32Array(count).fill(0.5)])
-    assert.deepEqual((await recorder.stop()).channels, [new Float32Array(BLOCK).fill(channel / 4)])
-  }
+/** Eight inputs with different sound: input `i` is ahead of the first by 1000 `i` frames. */
+const band = (at, count) => Array.from({ length: 8 }, (_, i) => signal(at + 1000 * i, count))
+
+test('eight inputs are recorded at the same frames, or only those that are wanted', async () => {
+  settings = { channelCount: 8 }
+  assert.deepEqual(await recorder.open(), { label: 'Input 1', channels: 8 })
+  recorder.start(1001 / RATE)
+  render(BLOCK * 60, band)
+  const all = await recorder.stop(7000 / RATE)
+  assert.equal(all.channels.length, 8)
+  all.channels.forEach((data, i) => assertSame(data, signal(1001 + 1000 * i, 5999), `input ${i + 1}`))
+  assert.deepEqual([...levels.at(-1)].length, 8)
+  const pieces = []
+  recorder.start(8000 / RATE, (frame, channels) => pieces.push([frame, channels]), [6, 1])
+  render(RATE, band)
+  const some = await recorder.stop()
+  assertSame(some.channels[0], signal(8000 + 6000, some.channels[0].length))
+  assertSame(some.channels[1], signal(8000 + 1000, some.channels[1].length))
+  assert.equal(some.channels.length, 2)
+  assertSame(pieces[0][1][1], signal(pieces[0][0] + 1000, pieces[0][1][1].length))
+  assert.throws(() => recorder.start(0, null, [0, 8]), /offers no input 9 of this device, only 8/)
+  assert.deepEqual(problems, [])
+})
+
+test('a device that disappears keeps what all eight inputs had', async () => {
+  settings = { channelCount: 8 }
+  await recorder.open()
+  recorder.start(0)
+  render(BLOCK * 100, band)
+  track.onended()
+  const { channels } = await recorder.stop()
+  channels.forEach((data, i) => assertSame(data, signal(1000 * i, BLOCK * 100), `input ${i + 1}`))
+  assert.match(problems[0][0], /unplugged.*What was recorded until then is kept/)
+  assert.equal(problems[0][1], true)
 })
 
 test('the input is heard in the speakers only when asked', async () => {
@@ -434,15 +457,15 @@ test('the input goes where it is listened to, and is recorded bit for bit all th
 })
 
 test('closing the input takes everything apart', async () => {
-  await recorder.open('', 2)
+  await recorder.open()
   recorder.close()
-  assert.deepEqual(nodes.map((node) => node.targets.size), [0, 0, 0, 0])
+  assert.deepEqual(nodes.map((node) => node.targets.size), [0, 0, 0])
   assert.equal(context.processor.process([[]], [[new Float32Array(BLOCK)]]), false)
 })
 
 test('adds up the delay the browser reports', async () => {
   Object.assign(context, { baseLatency: 0.25, outputLatency: 0.5 })
-  settings = { latency: 0.125 }
+  settings = { channelCount: 1, latency: 0.125 }
   assert.deepEqual(recorder.latency(), { total: 0.75, output: 0.75, input: null })
   await recorder.open()
   assert.deepEqual(recorder.latency(), { total: 0.875, output: 0.75, input: 0.125 })
@@ -474,7 +497,8 @@ test('measures the delay, with monitoring off meanwhile', async () => {
 })
 
 test('records in stereo, and reports levels only while the input is open', async () => {
-  assert.deepEqual(await recorder.open('a', 'stereo'), { label: 'Input 1', channels: 2 })
+  settings = { channelCount: 2 }
+  assert.deepEqual(await recorder.open('a'), { label: 'Input 1', channels: 2 })
   assert.deepEqual(track.asked.deviceId, { exact: 'a' })
   for (const name of ['echoCancellation', 'noiseSuppression', 'autoGainControl']) assert.equal(track.asked[name], false)
   recorder.start(0)
@@ -485,13 +509,6 @@ test('records in stereo, and reports levels only while the input is open', async
   assert.deepEqual(levels.at(-1), [0.5, 0.25])
   recorder.close()
   assert.deepEqual(levels.at(-1), [])
-  assert.ok(track.stopped)
-})
-
-test('stereo from a mono input gives one channel; a missing channel is refused', async () => {
-  settings = { channelCount: 1 }
-  assert.equal((await recorder.open('', 'stereo')).channels, 1)
-  await assert.rejects(recorder.open('', 2), /has no channel 2, only 1/)
   assert.ok(track.stopped)
 })
 
