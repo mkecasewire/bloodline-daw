@@ -62,8 +62,15 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
             } else {
                 let text = std.text.fmt_f64_fixed(p.bpm, 2)
                 v.stack("bpm", ui.Box { w: px(62.0), h: px(24.0) }) { mut v =>
-                    value_button(mut v, "value", "Tempo, beats per minute", text, .Field, 62.0, 24.0, mono(13.0, ui.FACE_MONO), Msg.Edit { what: .Tempo })
+                    // The button that takes the press must also handle the drag.
+                    let style = button_style(mut v, .Field, true, ui.Font.sized(0.0, 0))
+                    v.button_box("press", "Tempo, beats per minute", .Fill, .Fill, style, Msg.Edit { what: .Tempo })
+                    v.describe(0, text)
+                    v.on_key(.Space, ui.Mods {}, Msg.Edit { what: .Tempo })
                     v.on_input(|move e| { pointer(m, e, .Tempo) })
+                    let ink = v.style(ui.Style { color: .Some(rgb(TEXT)), font: mono(13.0, ui.FACE_MONO), pad: ui.Insets.zero() })
+                    v.text_box("text", text, .Fill, .Fill, ink)
+                    v.decorative()
                 }
             }
             button(mut v, "tap", "Tap", .Plain, 34.0, 24.0, true, Msg.Tap)
