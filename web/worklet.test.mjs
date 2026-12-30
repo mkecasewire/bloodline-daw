@@ -486,6 +486,60 @@ test('an instrument in the companion is heard through its track until it falls s
   assert.equal(p.render(1)[0][0], 0)
 })
 
+test('while a cell plays the main track goes through its plugins outside, and the song stays in time', () => {
+  const LEAD = 4
+  const LATE = LEAD * BLOCK
+  // Track 1 plays sample 5, track 2 has a silent cell of sample 6, and sample 7 stands in for the main track and plugin 50.
+  const words = Float64Array.from([
+    2, 120, 4, 0, 0, 0, 0, 1, 2, 1, 0, 0, 0, 1, 1, 2, 0, 0, 0, 1,
+    1, 1, 0, 1, 0, 2, 2, 1, 0, 1, 0, 2,
+    50, 2, 0, 1000, 0, 0,
+    0, 5, 0, 0, 1, 1, 0, 0, 1, 2, 7, 0, 0, 1, 1, 0, 0, 1,
+    0, 0,
+    1, 10, 20, 6, 0, 0.5, 1, 0, 0, 0, 1, 0,
+  ])
+  const p = player()
+  p.send({ type: 'reach', list: [{ device: 50, frames: LATE }] })
+  p.send({ type: 'plan', words })
+  const wave = Float32Array.from({ length: RATE }, (_, i) => Math.sin(i * 0.01) * 0.25)
+  for (const [id, gain] of [[5, 1], [6, 0], [7, 2]]) {
+    p.send({ type: 'begin', id, channels: 1, frames: RATE })
+    for (let at = 0; at < RATE; at += 16000) p.send({ type: 'write', id, at, parts: [wave.slice(at, at + 16000).map((x) => x * gain)] })
+  }
+  const asked = []
+  let answers = true
+  const port = { postMessage: (message) => asked.push(message), close: () => (port.closed = true) }
+  const heard = []
+  const run = (blocks) => {
+    for (let i = 0; i < blocks; i++) {
+      heard.push(...p.render(1)[0])
+      for (const { serial, data } of asked.splice(0)) {
+        const sound = new Float32Array(data, 48)
+        for (const [k, x] of sound.entries()) sound[k] = x * 2
+        if (answers) port.onmessage({ data: { serial, data } })
+      }
+    }
+  }
+  p.send({ type: 'play', at: 0, seq: 1 })
+  run(20)
+  p.send({ type: 'openBus', device: 50, lead: LEAD, port, bpm: 120, beatsPerBar: 4, moves: [[]] })
+  run(20)
+  assert.equal(posted.findLast(({ type }) => type === 'state').mixing, false)
+  p.send({ type: 'launch', seq: 1, action: 0, id: 20, expected: 0, grid: 0, at: 0 })
+  run(40)
+  assert.equal(posted.find(({ type }) => type === 'launch').code, 0)
+  assert.equal(posted.findLast(({ type }) => type === 'state').mixing, true)
+  for (let i = LATE; i < heard.length; i++) assert.ok(Math.abs(heard[i] - 2 * wave[i - LATE]) < 1e-3, `${i}`)
+  // The plugin goes away in the middle: its share of the sound fades, and the song goes on in time.
+  answers = false
+  run(20)
+  assert.deepEqual(posted.filter(({ type }) => type === 'late'), [{ type: 'late', device: 50, times: 1 }])
+  for (let i = heard.length - 1000; i < heard.length; i++) assert.ok(Math.abs(heard[i] - wave[i - LATE]) < 1e-3)
+  for (let i = LATE + 1; i < heard.length; i++) assert.ok(Math.abs(heard[i] - heard[i - 1]) < 0.01)
+  p.send({ type: 'closeBus', device: 50 })
+  assert.ok(port.closed)
+})
+
 test('keys played by hand go through the effects on notes, and end when those go', () => {
   // Scale: C major, all keys. 18 settings.
   const scale = Float64Array.from([203, 18, 0, 0, 0, 0, 0, 127, ...Array.from({ length: 12 }, (_, i) => i + 1)])
@@ -501,4 +555,54 @@ test('keys played by hand go through the effects on notes, and end when those go
   turned.send({ type: 'noteEffects', track: 1, words: new Float64Array(0) })
   press(plain, 60, false)
   assert.deepEqual(turned.render(20), plain.render(20))
+})
+
+test('Room keeps the old recording while a replacement loads and passes missing audio through', () => {
+  const p = loaded()
+  const setRoom = (serial, id) => {
+    const words = Float64Array.from([
+      ...PLAN.slice(0, 26), 2, 0, 0, 19, 9, 1,
+      0, 100, 0, 0, 0, 0, 0, 100, 3, id, ...PLAN.slice(26),
+    ])
+    words.set([1, 9, 1], 9)
+    p.send({ type: 'plan', words, serial, waitForRooms: true })
+  }
+  const upload = (serial, id, level) => {
+    p.send({ type: 'begin', id, channels: 1, frames: 1 })
+    p.send({ type: 'write', id, at: 0, parts: [Float32Array.of(level)] })
+    p.send({ type: 'roomsReady', serial })
+  }
+  setRoom(1, 6)
+  upload(1, 6, 0.5)
+  p.send({ type: 'play', at: 0, seq: 1 })
+  const output = () => p.render(16)[0][127]
+  assert.equal(output(), 0.25)
+  setRoom(2, 7)
+  p.send({ type: 'roomsReady', serial: 1 })
+  assert.equal(output(), 0.25)
+  upload(2, 7, -0.25)
+  assert.equal(output(), -0.125)
+  setRoom(3, 8)
+  p.send({ type: 'roomsReady', serial: 3 })
+  assert.equal(output(), 0.5)
+})
+
+test('an export has the room from its first frame', async () => {
+  const { Engine } = await import('./engine.js')
+  const { renderMix } = await import('./wav.js')
+  const words = Float64Array.from([...PLAN.slice(0, 26), 2, 0, 0, 19, 9, 1, 0, 100, 0, 0, 0, 0, 0, 100, 3, 6, ...PLAN.slice(26)])
+  words.set([1, 9, 1], 9)
+  const module = new WebAssembly.Module(wasm)
+  const mix = async (level) => {
+    const engine = new Engine(module, RATE)
+    engine.begin(5, 1, RATE)
+    for (let at = 0; at < RATE; at += 16000) engine.write(5, at, [Float32Array.from({ length: 16000 }, (_, i) => 0.4 * Math.sin(i / 9))])
+    engine.begin(6, 1, 1)
+    engine.write(6, 0, [Float32Array.of(level)])
+    const { blocks } = await renderMix(engine, words, RATE)
+    return blocks[0].left ?? blocks[0][0]
+  }
+  const [half, full] = [await mix(0.5), await mix(1)]
+  assert.ok(full.some((x) => Math.abs(x) > 0.1))
+  assert.deepEqual(half.slice(0, 4096), full.slice(0, 4096).map((x) => x / 2))
 })

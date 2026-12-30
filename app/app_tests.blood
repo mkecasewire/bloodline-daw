@@ -1724,6 +1724,14 @@ test "row positions stay invertible below the last track after folding" {
     }
 }
 
+test "the window asks for the folder of the project, not for one that every project has" {
+    let paths = ["K:/Sets/A Project/Samples/Imported/kick.wav", "K:/Sets/A Project/Samples/Recorded/vox.wav", "D:/Samples/clap.wav"]
+    let set = ableton.Set { files: [ableton.File { path: path.clone(), size: 0, seconds: 1.0 } for path in paths] }
+    let x = LiveImport { name: "A", set, found: [false, false, false] }
+    let asked = [f.0.clone() for f in x.folders()]
+    assert std.text.join(asked, " ") == "K:\\Sets\\A Project D:\\Samples"
+}
+
 test "a Live set replaces the project once its audio is there" {
     let clip = "<AudioClip><CurrentStart Value=\"4\" /><CurrentEnd Value=\"6\" /><Loop><LoopStart Value=\"0\" /><LoopEnd Value=\"1\" /><LoopOn Value=\"false\" /></Loop><Name Value=\"clap\" /><SampleRef><FileRef><Path Value=\"D:/kit/clap.wav\" /></FileRef><DefaultDuration Value=\"8000\" /><DefaultSampleRate Value=\"8000\" /></SampleRef></AudioClip>"
     let track = "<AudioTrack><Name><UserName Value=\"Claps\" /></Name><DeviceChain><MainSequencer><Sample><ArrangerAutomation><Events>$clip</Events></ArrangerAutomation></Sample></MainSequencer></DeviceChain></AudioTrack>"
@@ -1750,6 +1758,26 @@ test "a Live set replaces the project once its audio is there" {
     assert r.m.open_live("Song", set) && r.m.build_live([0]) && r.m.menu is .LeftOut
     assert r.m.song.project().clips.is_empty()
     if r.m.live is .Some(x) { assert x.report.left_out[0].contains("clap.wav") }
+    r.redraw()
+
+    // Another file has only its name.
+    assert r.m.open_live("Song", set)
+    for bad in ["", "{}", "[]", "[\"a\",\"b\"]"] { assert !r.m.live_unsure(std.bytes.of_str(bad)) }
+    assert r.m.live_unsure(std.bytes.of_str("[\"Other Project/Samples\"]"))
+    r.redraw()
+    assert r.m.build_live([0])
+    if r.m.live is .Some(x) { assert x.report.left_out[1].contains("clap.wav: there is one in Other Project/Samples") }
+
+    // The user takes it all the same.
+    assert r.m.open_live("Song", set) && r.m.live_unsure(std.bytes.of_str("[\"Other Project/Samples\"]"))
+    r.redraw()
+    r.m.effects.clear()
+    r.pick("Use it anyway")
+    assert r.m.effects.len() == 1 && r.m.effects[0] == (12, 1.0) && r.m.menu is .LiveSet
+    assert r.m.live_found([1])
+    r.redraw()
+    assert r.controls("Use it anyway").is_empty() && r.m.build_live([sample(mut r.m, "clap", 1.0)])
+    if r.m.live is .Some(x) { assert x.report.left_out.is_empty() && says(x.report.changed, "1 audio file, taken by the name alone: clap.wav") }
     r.redraw()
 }
 

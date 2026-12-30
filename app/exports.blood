@@ -210,6 +210,14 @@ pub fn app_live_found(handle: u64, found: [u8]) -> bool {
     s.model.live_found(found)
 }
 
+/// Says where files lie that only share the name of a missing one; see `Model.live_unsure`.
+@export("app_live_unsure")
+pub fn app_live_unsure(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.live_unsure(json)
+}
+
 /// Replaces the project with the Live set. `ids` holds the sample made from each source, 0 where there is none.
 @export("app_live_build")
 pub fn app_live_build(handle: u64, ids: [u32]) -> bool {

@@ -106,6 +106,11 @@ export function planSender(read, post, now = () => performance.now(), later = se
 
   return {
     update,
+    /** Sends a whole plan, because the engine reads the same one differently now. */
+    whole() {
+      material = 0
+      update()
+    },
     // The worklet echoes the serial. Several stale refusals require just one whole plan.
     recover(refused) {
       if (refused === lastWhole) return false
@@ -121,10 +126,11 @@ export function planSender(read, post, now = () => performance.now(), later = se
 /**
  * `store` holds the samples, `onState({ position, playing, peaks, launches })` hears from the engine, `onSound()` hears when output
  * starts or stops. `onEngineError(error)` handles a broken engine, `report(text)` other problems. `processed(id)` returns the sound of a track that ran
- * through plugins, which is not in the store. `onPlayed(track)` hears that the sound of `playStream` has ended. `onRenew()` hears that
+ * through plugins, which is not in the store. `onPlayed(track)` hears that the sound of `playStream` has ended,
+ * `onLate(device, times)` that a stream of `openBus` came too late, and `onCells(any)` whether the song has launcher cells. `onRenew()` hears that
  * there is a new AudioContext, perhaps with another sample rate: whatever used the old one has to start again.
  */
-export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onPlayed = () => {}, onRenew = () => {} }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onPlayed = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {} }) {
   let context = null
   let opening = null
   let port = null
@@ -136,6 +142,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // The recorder's node, and what of the song it gets.
   let songTo = null
   let outlets = null
+  // The list of `reach`.
+  let reach = []
+  let cells = false
   // The stream of `playStream`, and how many blocks after a key its sound came last time.
   let played = null
   // The last message about effects on notes, for the next engine.
@@ -249,6 +258,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (outlets) port.postMessage(outlets)
     if (skipping) port.postMessage({ type: 'skipLate', on: true })
     if (hearing.length) port.postMessage({ type: 'hear', inputs: hearing })
+    if (reach.length) port.postMessage({ type: 'reach', list: reach })
     if (turning) port.postMessage(turning)
     // One that takes the place of another goes on at the same place in the song.
     if (position) port.postMessage({ type: 'seek', at: position, seq })
@@ -267,7 +277,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (message.type === 'played') {
       lead = message.lead - 1
       if (message.id === played?.id) endPlayed()
-    } else if (message.type === 'answer') waiting.shift()?.(message)
+    } else if (message.type === 'late') onLate(message.device, message.times)
+    else if (message.type === 'answer') waiting.shift()?.(message)
     else if (message.type === 'failed') fail(node, Error(message.message))
     else if (message.type === 'count') {
       counts.get(message.seq)?.(message)
@@ -370,8 +381,14 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   }
 
   function sendPlan(plan, serial) {
-    port.postMessage({ type: 'plan', words: plan, serial })
+    const waitForRooms = wholePlan(plan) && plan[11] > 0
+    port.postMessage({ type: 'plan', words: plan, serial, waitForRooms })
     if (!wholePlan(plan)) return
+    if (cells !== plan[19] > 0) {
+      cells = !cells
+      // It may ask for another plan.
+      queueMicrotask(() => onCells(cells))
+    }
     used = new Set(planSamples(plan))
     for (const id of used) {
       if (sent.has(id)) continue
@@ -381,6 +398,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
         .then(() => upload(id, () => sent.get(id) === token))
         .catch((error) => report(`An audio file could not be loaded: ${error.message}`))
     }
+    // Keep the old room while a newly selected file is being read from storage.
+    const target = port
+    if (waitForRooms) uploads.then(() => target.postMessage({ type: 'roomsReady', serial }))
   }
 
   async function upload(id, current) {
@@ -491,10 +511,31 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     playStream(stream) {
       endPlayed()
       played = { id: ++streams, track: stream.track }
-      // The browser asks for as many blocks at once as its buffer holds, and none of those can wait for the companion.
-      const { baseLatency = 0, sampleRate } = ensureContext()
-      lead = Math.max(lead, 2, Math.ceil((baseLatency * sampleRate) / 128))
+      lead = Math.max(lead, this.blocks())
       sendLive({ type: 'played', id: played.id, lead, ...stream }, [stream.port])
+    },
+
+    /** How many blocks the browser asks for at once. None of them can wait for the companion. */
+    blocks() {
+      const { baseLatency = 0, sampleRate } = ensureContext()
+      return Math.max(2, Math.ceil((baseLatency * sampleRate) / 128))
+    },
+
+    /** Holds the song back for groups, returns and the main track whose sound goes through plugins: rows of `{ device, frames }`. */
+    reach(list) {
+      reach = list
+      if (!port) return
+      port.postMessage({ type: 'reach', list })
+      sender?.whole()
+    },
+
+    /** Sends what leaves at the place of a device through a stream of the companion, as in `BusStream`, until `closeBus`. */
+    openBus(stream) {
+      port?.postMessage({ type: 'openBus', ...stream }, [stream.port])
+    },
+
+    closeBus(device) {
+      port?.postMessage({ type: 'closeBus', device })
     },
 
     /** Takes the node with the sound of an input that was just opened, which `hear` sends through a track. */

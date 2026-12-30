@@ -150,6 +150,8 @@ pub struct Session {
     priv lists: Vec<NoteList> = []
     priv undos: Vec<Project>
     priv redos: Vec<Project>
+    // The long plugin settings of the project and its history; see `settings.blood`.
+    priv texts: Vec<Text> = []
     // The project as it was when the open gesture began.
     priv base: Option<Project>
     priv rev: u64
@@ -213,6 +215,8 @@ priv fn replace_project(mut s: Session, move p: Project) {
     s.p = p
     s.undos.clear()
     s.redos.clear()
+    s.texts.clear()
+    store_texts(mut s)
     s.base = .None
     s.renders.clear()
     s.named.clear()
@@ -373,6 +377,7 @@ priv fn same_routes(a: Track, b: Track) -> bool {
 // Ends an edit that began from `before`: records the undo step unless a gesture is open.
 // An edit that outgrew the project limits or changed what is on a frozen track is taken back and answers false.
 priv fn finish(mut s: Session, move before: Project) -> bool {
+    store_texts(mut s)
     prune_lanes(mut s.p)
     fit_crossfades(s.samples, mut s.p)
     // Before the keys: one that is lost may be on a frozen track.
@@ -381,11 +386,12 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     prune_keys(mut s.p)
     check_keys(mut s.p)
     if locked || s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
-        || device_count(s.p) > MAX_DEVICES || motion_count(s.p) > MAX_MOTIONS || plugin_text(s.p) > MAX_PLUGIN_TEXT
+        || device_count(s.p) > MAX_DEVICES || motion_count(s.p) > MAX_MOTIONS || plugin_text(s.texts, s.p) > MAX_PLUGIN_TEXT
         || lane_count(s.p) > MAX_LANES || point_count(s.p) > MAX_POINTS || !notes_fit(s.lists, s.p) || !wheels_fit(s.lists, s.p) || !cells_fit(s.p) || !keys_fit(s.p)
         || s.p.markers.len() > MAX_MARKERS
         || !speeds_fit(s.lists, s.p) {
         s.p = before
+        trim_texts(mut s)
         sweep(mut s)
         return false
     }
@@ -408,6 +414,7 @@ priv fn record(mut s: Session, move before: Project) {
         clips -= weight(s.undos[0])
         s.undos.drop_front(1)
     }
+    trim_texts(mut s)
     trim_notes(mut s)
 }
 
@@ -419,7 +426,7 @@ priv fn weight(p: Project) -> u64 {
         for d in t.effects { settings += d.params.len() }
     }
     for d in p.main_effects { settings += d.params.len() }
-    p.clips.len() + p.cells.len() + p.markers.len() + (settings + point_count(p)) / 8 + plugin_text(p) / 128
+    p.clips.len() + p.cells.len() + p.markers.len() + (settings + point_count(p)) / 8
 }
 
 /// Opens a gesture: every edit until `commit` becomes one undo step. Commits a gesture that is still open.
@@ -569,12 +576,14 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 /// During a take it leaves out the clips and cells of the tracks being recorded.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
     let whole = posted != s.material.to_f64()
-    if s.held.is_empty() && s.tried.is_none() { return write_plan(s.p, s.samples, s.lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, mut out) }
+    if s.held.is_empty() && s.tried.is_none() { return write_plan(s.p, s.samples, s.lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, true, mut out) }
     let (p, lists) = with_tried(with_held(s.p, s.held), s.lists, s.tried)
-    write_plan(p, s.samples, lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, mut out)
+    write_plan(p, s.samples, lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, true, mut out)
 }
 
-priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stretches: Vec<Stretch>, ready: Vec<Render>, material: f64, whole: bool, take: Take, mut out: [f64]) -> u64 {
+// With `outer` the plan also says what groups, returns and the main track do before the sound that stands in for them, for while
+// something is played live.
+priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stretches: Vec<Stretch>, ready: Vec<Render>, material: f64, whole: bool, take: Take, outer: bool, mut out: [f64]) -> u64 {
     let tracks = p.tracks.len()
     let renders = [if take.covers(t.id) { Option<(Render, u64)>.None } else { stand_in(t, p.bpm, ready) } for t in p.tracks]
     let main = render_of(p.main_effects, ready)
@@ -608,8 +617,8 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     let looped: u64 = 0
     for r in grid { looped += r.len() }
     let sends = send_count(p)
-    let chains = [live_devices(track_devices(p.tracks[i]), trims[i]) for i in 0..tracks]
-    chains.push(live_devices(p.main_effects, main))
+    let chains = [chain_devices(track_devices(p.tracks[i]), trims[i], outer && p.tracks[i].kind != TRACK) for i in 0..tracks]
+    chains.push(chain_devices(p.main_effects, main, outer))
     let devices: Vec<Device> = []
     for chain in chains { for d in chain { devices.push(d.clone()) } }
     let params: u64 = 0
