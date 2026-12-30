@@ -466,7 +466,7 @@ function unevenGroups(song, stems) {
 }
 
 /** The name without what Windows, macOS or Linux refuse in one. */
-function fileName(name) {
+export function fileName(name) {
   return name.toWellFormed().replace(/[\p{Cc}<>:"/\\|?*]/gu, '_').replace(/^[. ]+|[. ]+$/g, '') || 'Untitled'
 }
 
@@ -557,7 +557,7 @@ function encodeBlock(view, to, left, right, bits, gain) {
 }
 
 /** Somewhere to build the ZIP: a file in private storage, which can pass 500 MB in Chrome, or else a Blob. */
-async function openOutput() {
+export async function openOutput() {
   if (globalThis.navigator?.storage?.getDirectory && globalThis.FileSystemFileHandle?.prototype.createWritable) {
     try {
       const root = await navigator.storage.getDirectory()
@@ -579,7 +579,7 @@ async function openOutput() {
         },
       }
     } catch (error) {
-      console.warn('The stems could not be built on disk', error) // private windows may refuse this storage
+      console.warn('The ZIP could not be built on disk', error) // private windows may refuse this storage
     }
   }
   const parts = []
@@ -592,7 +592,7 @@ async function openOutput() {
       const file = new Blob(parts.map(({ data }) => data), { type: 'application/zip' })
       // Chrome reports that it had no room for a Blob only when the Blob is read.
       await file.slice(-22).arrayBuffer().catch(() => {
-        throw Error('These stems are too large for this browser to put in one file.')
+        throw Error('These files are too large for this browser to put in one file.')
       })
       return file
     },

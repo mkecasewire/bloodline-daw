@@ -54,6 +54,7 @@ pub fn Model.ask_notes(mut m: Model) {
 
 /// A key went down or up at a second of the take, as the player heard the song. Before its start it is negative.
 pub fn Model.take_note(mut m: Model, at: f64, pitch: u32, velocity: f64, on: bool) -> bool {
+    if m.cell_taking() { return m.cell_note(at, pitch, velocity, on) }
     if m.rec.keys.is_none() || !(m.rec.stage is .CountIn | .Running) { return false }
     if !(at.abs() <= LONGEST_TAKE) || pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
     let key = pitch.to_i32()

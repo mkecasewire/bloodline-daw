@@ -531,7 +531,7 @@ void Page::request (const std::string& message) {
 
 	if (word == "hello") {
 		if (pairing.knows (first, origin)) paired = true;
-		text (ok + ",\"version\":1,\"notes\":true,\"settings\":true,\"files\":true,\"sets\":true,\"folders\":true,\"wheels\":true,\"hands\":true,\"paired\":" + (paired ? "true}" : "false}"));
+		text (ok + ",\"version\":1,\"notes\":true,\"settings\":true,\"files\":true,\"sets\":true,\"folders\":true,\"wheels\":true,\"hands\":true,\"sides\":true,\"paired\":" + (paired ? "true}" : "false}"));
 	} else if (word == "pair") {
 		text (pairing.ask (this) ? ok + "}" : failure (re, "Too many wrong codes. Try again in a minute"));
 	} else if (word == "code") {
@@ -578,9 +578,10 @@ void Page::request (const std::string& message) {
 		auto c = remove (strtoul (first.c_str (), nullptr, 10));
 		if (c) c->stop ();
 		text (c ? ok + "}" : failure (re, "This plugin is not open"));
-	} else if (word == "show" || word == "hide" || word == "state" || word == "reset" || word == "settings" || word == "text" || word == "follow") {
+	} else if (word == "show" || word == "hide" || word == "state" || word == "reset" || word == "listen" || word == "settings" || word == "text" || word == "follow") {
 		auto c = child (strtoul (first.c_str (), nullptr, 10));
 		auto pass = re + " " + word;
+		if (word == "listen") pass += " " + second;
 		if (word == "text" || word == "follow") {
 			std::string values;
 			std::getline (stream, values);

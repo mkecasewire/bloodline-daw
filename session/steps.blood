@@ -74,10 +74,12 @@ priv fn compare_songs(lists: Vec<NoteList>, a: Project, b: Project) -> Step {
     if compare_clips(lists, a, b) is .Some(x) { return move x }
     if compare_cells(lists, a, b) is .Some(x) { return move x }
     for i in 0..b.tracks.len() { if a.tracks[i] != b.tracks[i] { return compare_track(a, a.tracks[i], b.tracks[i]) } }
+    if macro_turn(a.main_macros, b.main_macros, "Main") is .Some(x) { return step(x) }
     if a.master_gain != b.master_gain { return step("Change the main volume") }
     if compare_chain(a.main_effects, b.main_effects, "Main") is .Some(name) { return step(name) }
     if a.main_lanes != b.main_lanes { return compare_lanes(a.main_lanes, b.main_lanes, "Main") }
     if a.main_motions != b.main_motions { return step("Change how the main volume moves") }
+    if a.main_macros != b.main_macros { return step(macro_change(a.main_macros.len(), b.main_macros.len(), "Main")) }
     compare_settings(a, b)
 }
 
@@ -101,6 +103,7 @@ priv fn compare_settings(a: Project, b: Project) -> Step {
     if a.metronome != b.metronome { return step(if b.metronome { "Turn the metronome on" } else { "Turn the metronome off" }) }
     if a.name != b.name { return step("Rename the song") }
     if a.tuning != b.tuning { return step("Change the tuning") }
+    if a.key != b.key { return step("Change the key of the song") }
     if a.throws != b.throws { return step("Throw chance notes anew") }
     if a.video != b.video {
         return step(if a.video.is_none() { "Add a video" } else if b.video.is_none() { "Remove the video" } else { "Move the video" })
@@ -299,6 +302,17 @@ priv fn compare_cells(lists: Vec<NoteList>, a: Project, b: Project) -> Option<St
     .None
 }
 
+// Turning one also changes all that it moves.
+priv fn macro_turn(a: Vec<Macro>, b: Vec<Macro>, of: str) -> Option<str> {
+    if a.len() != b.len() { return .None }
+    for i in 0..a.len() { if a[i].slot == b[i].slot && a[i].value != b[i].value { return .Some("Turn macro “${b[i].name}” of $of") } }
+    .None
+}
+
+priv fn macro_change(was: u64, now: u64, of: str) -> str {
+    if now > was { "Add a macro to $of" } else if now < was { "Remove a macro of $of" } else { "Change a macro of $of" }
+}
+
 priv fn compare_track(p: Project, a: Track, b: Track) -> Step {
     let name = "“${b.name}”"
     if a.frozen.is_some() != b.frozen.is_some() { return step(if b.frozen.is_some() { "Freeze $name" } else { "Unfreeze $name" }) }
@@ -306,6 +320,7 @@ priv fn compare_track(p: Project, a: Track, b: Track) -> Step {
         let into = [t.name.clone() for t in p.tracks if t.id == b.group]
         return step(if into.is_empty() { "Take $name out of its group" } else { "Move $name into “${into[0]}”" })
     }
+    if macro_turn(a.macros, b.macros, name) is .Some(x) { return step(x) }
     if a.name != b.name { return step("Rename “${a.name}” to $name") }
     if a.colour != b.colour { return step("Colour $name") }
     if a.instrument != b.instrument {
@@ -324,6 +339,7 @@ priv fn compare_track(p: Project, a: Track, b: Track) -> Step {
     if a.lanes != b.lanes { return compare_lanes(a.lanes, b.lanes, name) }
     if a.delay != b.delay { return step("Change the delay of $name") }
     if a.motions != b.motions { return step("Change how $name moves by itself") }
+    if a.macros != b.macros { return step(macro_change(a.macros.len(), b.macros.len(), name)) }
     step("Change $name")
 }
 

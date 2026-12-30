@@ -1,0 +1,121 @@
+/// Tests for macros.
+namespace session
+
+// A track with an equaliser, and a macro over its volume, its pan turned round and the first frequency.
+priv struct Rack { s: Session, track: u32, eq: u32, of: Control }
+
+priv fn turned_rack() -> Rack {
+    let s = Session.new()
+    let track = s.add_track("Bass") ?? 0
+    let eq = s.add_effect(track, catalog.EQUALISER, 0) ?? 0
+    let volume = Control { track, target: 0, param: VOLUME }
+    let of = s.move_by(volume, .None, .None) ?? volume
+    assert of == Control { track, target: 0, param: MACRO }
+    for x in [Control { param: PAN, ..volume }, Control { track, target: eq, param: catalog.BAND_FREQ.to_u32() }] { assert s.move_by(x, .Some(0), .None) == .Some(of) }
+    assert s.set_way(Control { param: PAN, ..volume }, 1.0, 0.0)
+    assert s.set_way(Control { track, target: eq, param: catalog.BAND_FREQ.to_u32() }, 0.0, 1.0)
+    Rack { s, track, eq, of }
+}
+
+priv fn stands(r: Rack) -> (f64, f64, f64) {
+    (value_of(r, 0, VOLUME), value_of(r, 0, PAN), value_of(r, r.eq, catalog.BAND_FREQ.to_u32()))
+}
+
+priv fn value_of(r: Rack, target: u32, param: u32) -> f64 { r.s.control_value(Control { track: r.track, target, param }) ?? -9.0 }
+
+test "a control keeps its value when a macro takes it" {
+    let s = Session.new()
+    let track = s.add_track("Bass") ?? 0
+    let pan = Control { track, target: 0, param: PAN }
+    assert s.set_track_pan(track, 0.5) && s.move_by(Control { param: VOLUME, ..pan }, .None, .None) is .Some(_)
+    assert s.move_by(pan, .Some(0), .None) is .Some(_)
+    if s.track(track) is .Some(t) { assert std.f64.abs(t.pan - 0.5) < 0.000001 && std.f64.abs(t.gain - 1.0) < 0.000001 }
+    assert s.mover(pan) == .Some(Control { param: MACRO, ..pan })
+    // It leaves the first macro for a second one, and may go alone.
+    assert s.move_by(pan, .None, .None) == .Some(Control { param: MACRO + 1, ..pan }) && s.macros(track)[0].moves.len() == 1
+    assert s.move_alone(pan) && s.macros(track).len() == 1 && !s.move_alone(pan)
+}
+
+test "one turn moves three controls, one of them the other way, and is one undo step" {
+    let r = turned_rack()
+    assert r.s.set_macro(r.of, 0.0) && stands(r).0 == 0.0 && stands(r).1 == 1.0
+    let low = stands(r)
+    assert r.s.set_macro(r.of, 1.0) && stands(r).1 == -1.0 && stands(r).2 > low.2 * 10.0
+    assert r.s.undo() && stands(r) == low
+    // What a macro moves goes back to its place.
+    let _ = r.s.set_track_pan(r.track, 0.3)
+    assert stands(r) == low
+    // The numbers are saved and read again.
+    let other = Session.new()
+    other.load(std.bytes.of_str(r.s.save())) catch { LoadError { .. } => assert false }
+    assert other.project() == r.s.project()
+}
+
+test "a removed effect leaves its macro, and the last control takes the macro and its lane along" {
+    let r = turned_rack()
+    assert r.s.set_lane_points(r.of, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 1.0 }])
+    assert r.s.remove_device(r.eq) && r.s.macros(r.track)[0].moves.len() == 2
+    assert r.s.delete_macro(r.of) && r.s.macros(r.track).is_empty() && r.s.lane(r.of).is_none()
+    assert r.s.undo() && r.s.lane(r.of).is_some()
+}
+
+test "the lane of a macro becomes the lanes of what it moves" {
+    let r = turned_rack()
+    assert r.s.set_lane_points(r.of, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 1.0 }])
+    let own = Control { track: r.track, target: 0, param: VOLUME }
+    assert r.s.add_point(own, 0.0, 0.7)
+    let .Some(t) = r.s.track(r.track) else { assert false; return }
+    let lanes = track_heard_lanes(t)
+    // The volume keeps its own lane, and none is left for the macro.
+    assert lanes.len() == 3 && lanes.view_of().all({ l => l.param < MACRO })
+    for l in lanes {
+        if l.target == 0 && l.param == VOLUME { assert l.points.len() == 1 }
+        if l.target == 0 && l.param == PAN { assert [x.value for x in l.points] == [1.0, -1.0] }
+        // Halfway along the slider of a frequency is far below half of it.
+        if l.target == r.eq { assert l.points.len() > 10 && l.value_at(2.0) < l.value_at(4.0) / 10.0 }
+    }
+    // By hand it moves everything but the volume, as long as it is held.
+    let none: [f64; 0] = []
+    let plan = Vec.filled<f64>(r.s.plan(0.0, mut none), 0.0)
+    let _ = r.s.plan(0.0, mut plan)
+    assert plan[17] == 3.0 && r.s.hold(r.of, 1.0) == .Some(1.0)
+    let now = r.s.plan(0.0, mut none)
+    assert now < plan.len()
+}
+
+test "a copy of a track has macros of its own" {
+    let r = turned_rack()
+    let copy = r.s.duplicate_track(r.track) ?? 0
+    let of = Control { track: copy, ..r.of }
+    assert r.s.set_macro(of, 0.0)
+    assert r.s.macros(copy)[0].moves[2].target != r.eq && stands(r).0 != 0.0
+    if r.s.track(copy) is .Some(t) { assert t.gain == 0.0 }
+}
+
+test "macros in a damaged file are refused" {
+    let r = turned_rack()
+    let good = r.s.save()
+    for (from, to) in [("\"slot\":0", "\"slot\":8"), ("\"high\":", "\"high\":2,\"x\":"), ("\"param\":1,\"low\"", "\"param\":0,\"low\"")] {
+        assert good.contains(from)
+        let refused = false
+        r.s.load(std.bytes.of_str(good.replace(from, to))) catch { LoadError { .. } => refused = true }
+        assert refused
+    }
+}
+
+test "a macro with a lane moves a hardware synth and an effect on notes played by hand" {
+    let (s, id) = outside_song()
+    let of = s.move_by(Control { track: 1, target: id, param: catalog.HARDWARE_VALUES + 1 }, .None, .None) ?? Control { track: 0, target: 0, param: 0 }
+    assert of.is_macro() && s.move_by(Control { track: 1, target: id, param: catalog.HARDWARE_CHANNEL }, .None, .None).is_none()
+    assert s.set_lane_points(of, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 1.0 }])
+    let x = told(s)
+    assert x.moves.len() == 1 && x.moves[0].what == 3 && x.moves[0].points[3] == 127.0
+    let t = Session.new()
+    let track = t.add_track("Keys") ?? 0
+    assert t.set_instrument(track, catalog.SYNTH).is_some()
+    let echo = t.add_effect(track, catalog.NOTE_ECHO, 0) ?? 0
+    let led = t.move_by(Control { track, target: echo, param: 1 }, .None, .None) ?? of
+    let words = t.note_effect_words(track).len()
+    assert t.set_lane_points(led, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 1.0 }])
+    assert t.note_effect_words(track).len() > words
+}

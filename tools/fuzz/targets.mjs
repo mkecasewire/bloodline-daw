@@ -10,15 +10,15 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { alloc, instantiate } from '../../web/wasm.js'
 import { decodeTrap } from '../../web/blood-ui/trap.js'
-import { damageBytes, damageJson, damageXml, HOSTILE_FLOATS, HOSTILE_INTS, randomFlac, randomMidi, randomWave } from './damage.mjs'
+import { damageBytes, damageJson, damageXml, HOSTILE_FLOATS, HOSTILE_INTS, randomFlac, randomMidi, randomSampled, randomWave } from './damage.mjs'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 export const OUT = join(root, 'out/fuzz')
-export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper']
-const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'] }
+export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'sampled']
+const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], sampled: ['readers'] }
 
 // The packages behind tools/fuzz/readers.blood, by folder.
-const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper' }
+const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper', multisample: 'multisample', synth: 'synth', catalog: 'catalog' }
 const MB = 2 ** 20
 const RATE = 48000
 
@@ -40,8 +40,8 @@ export function buildCopy(name, out, edits = []) {
     writeFileSync(join(folder, 'workspace.blood'), workspace.replace('members: [', 'members: ["readers", '))
     mkdirSync(join(folder, 'readers'))
     cpSync(join(root, 'tools/fuzz/readers.blood'), join(folder, 'readers/readers.blood'))
-    const deps = Object.values(READERS).map((dep) => `Dep { name: "${dep}", caps: [] }`)
-    writeFileSync(join(folder, 'readers/package.blood'), `Package { name: "readers", caps: [], deps: [${deps}], ffi: Ffi { symbols: ["read_*"] } }`)
+    const deps = Object.values(READERS).map((dep) => `Dep { name: "${dep}", caps: [${dep === 'synth' ? '.Fs' : ''}] }`)
+    writeFileSync(join(folder, 'readers/package.blood'), `Package { name: "readers", caps: [.Fs], deps: [${deps}], ffi: Ffi { symbols: ["read_*"] } }`)
     for (const [file, from, to] of edits) {
       const text = readFileSync(join(folder, file), 'utf8')
       if (text.split(from).length !== 2) throw Error(`${file} does not hold this once: ${from}`)
@@ -327,6 +327,8 @@ const CALLS = {
     bl_played: ['h', 'id', 'f32', 'same'],
     bl_skip_late: ['h', 'channel'],
     bl_click: ['h', 'time', 'channel', 'channels', 'channel'],
+    bl_outlet: ['h', 'channel', 'id', 'channel', 'frames'],
+    bl_outlet_read: ['h', 'channel', 'out', 'same'],
     bl_outside: ['h', 'id', 'frames', 'channel'],
     bl_outside_give: ['h', 'id', 'f32', 'same'],
     bl_outside_take: ['h', 'id', 'out', 'same'],
@@ -335,11 +337,23 @@ const CALLS = {
     bl_position: ['h'],
     bl_playing: ['h'],
     bl_meters: ['h', 'out'],
+    bl_watch: ['h', 'id'],
+    bl_watched: ['h', 'out'],
     bl_demo_sample: ['channel', 'bpm', 'rate', 'out', 'same'],
     bl_tempo: ['f32', 'same', 'rate'],
     bl_sound: ['text', 'bpm', 'semitones', 'rate', 'out', 'same'],
     bl_stretch: ['rate', 'speed', 'semitones', 'f32', 'same', 'out', 'same'],
     bl_warp: ['map', 'semitones', 'rate', 'f32', 'same', 'out', 'same'],
+    bl_wave_open: ['text', 'revision'],
+    bl_wave_info: ['h', 'out64'],
+    bl_wave_decode: ['h', 'text', 'channel', 'out'],
+    bl_wave_close: ['h'],
+    bl_resample_open: ['rate', 'rate', 'revision', 'channels', 'channel'],
+    bl_resample_out_frames: ['h'],
+    bl_resample_next_frame: ['h'],
+    bl_resample_feed: ['h', 'f32', 'same'],
+    bl_resample_read: ['h', 'out', 'same'],
+    bl_resample_close: ['h'],
   },
   app: {
     app_revision: ['h'],
@@ -348,6 +362,7 @@ const CALLS = {
     app_effect_arg: ['h'],
     app_transport: ['h', 'time', 'channel'],
     app_meters: ['h', 'f32'],
+    app_effect_meters: ['h', 'id', 'f32'],
     app_import_begin: ['h', 'text', 'rate', 'channels', 'frames'],
     app_import_feed: ['h', 'id', 'f32', 'same'],
     app_import_tempo: ['h', 'id', 'bpm'],
@@ -409,6 +424,7 @@ const CALLS = {
     app_live_unsure: ['h', 'json'],
     app_live_looking: ['h', 'id'],
     app_live_converted: ['h', 'id', 'text'],
+    app_live_settings: ['h', 'id', 'text'],
     app_live_build: ['h', 'ids'],
     app_file_ready: ['h'],
     app_file_saved: ['h', 'revision'],
@@ -451,9 +467,11 @@ const CALLS = {
     app_sound_place: ['h', 'id', 'ids'],
     app_plugin_list: ['h', 'out8'],
     app_plugin_input: ['h', 'id', 'out64'],
+    app_plugin_key_input: ['h', 'id', 'out64'],
     app_plugin_state: ['h', 'id', 'out8'],
     app_plugin_keep: ['h', 'id', 'text'],
     app_plugin_sound: ['h', 'id', 'id', 'time'],
+    app_plugin_listens: ['h', 'id', 'channel'],
     app_plugin_status: ['h', 'id', 'channel'],
     app_plugin_cells: ['h', 'out8'],
     app_plugin_cell_input: ['h', 'id', 'id', 'out64'],
@@ -461,6 +479,8 @@ const CALLS = {
     app_plugin_settings: ['h', 'id', 'json'],
     app_plugin_texts: ['h', 'id', 'id', 'json'],
     app_plugin_moved: ['h', 'id', 'id'],
+    app_stand_ins: ['h', 'out8'],
+    app_use_stand_ins: ['h', 'json'],
     app_plugin_writes: ['h'],
     app_plugin_turned: ['h', 'id', 'id', 'channel', 'time'],
     app_render_request: ['h', 'out8'],
@@ -487,12 +507,20 @@ const CALLS = {
     app_export_formats: ['h', 'channel'],
     app_export_load: ['h', 'json'],
     app_export_settings: ['h', 'out8'],
+    app_export_picture: ['h', 'text'],
+    app_export_film: ['h', 'time', 'text'],
     app_export_state: ['h', 'channel', 'time', 'time', 'time', 'frames', 'text'],
     app_inputs: ['h', 'text', 'channel'],
     app_input_levels: ['h', 'f32'],
     app_input_delay: ['h', 'time', 'time', 'channel'],
     app_take_note: ['h', 'time', 'id', 'channel', 'channels'],
     app_take_wheels: ['h', 'time', 'time', 'time'],
+    app_cell_take: ['h', 'out64'],
+    app_cell_began: ['h', 'channel'],
+    app_cell_loop: ['h', 'ids', 'time'],
+    app_cell_ids: ['h', 'ids'],
+    app_cell_done: ['h'],
+    app_import_again: ['h', 'id'],
     app_take: ['h', 'ids', 'time', 'time', 'channels', 'channel'],
     app_last_played: ['h', 'channel'],
     app_song_place: ['h', 'time', 'out64'],
@@ -675,9 +703,9 @@ function reader(name, modules, extension, random, units = letters) {
     run(data, beat) {
       const it = new Instance(modules.readers, beat)
       // The size of the pieces depends on the file, so that the same file is always read in the same way.
-      const args = name === 'flac' ? [[1, 7, 1000, 2 ** 31][data.length % 4], 4_000_000] : []
+      const args = name === 'flac' ? [[1, 7, 1000, 2 ** 31][data.length % 4], 4_000_000] : name === 'sampled' ? [0] : []
       const code = it.call(`read_${name}`, data.slice(), ...args)
-      check(code < 1000, `read_${name}: impossible output`)
+      check(code < 1000, `read_${name}: impossible output (${code})`)
       return code === 0
     },
   }
@@ -688,6 +716,7 @@ export function open(target, files = {}) {
   const modules = Object.fromEntries(MODULES[target].map((name) => [name, new WebAssembly.Module(readFileSync(files[name] ?? moduleFile(name)))]))
   if (target === 'flac') return { ...reader('flac', modules, 'flac', randomFlac), modules }
   if (target === 'midi') return { ...reader('midi', modules, 'mid', randomMidi), modules }
+  if (target === 'sampled') return { ...reader('sampled', modules, 'sfz', randomSampled), modules }
   if (target === 'reaper') return { ...reader('reaper', modules, 'rpp'), modules }
   if (target === 'wave') return { ...reader('wave', modules, 'wav', randomWave, chunksOf), modules }
   return { ...{ project, plan, ableton, app: calls.bind(null, 'app'), engine: calls.bind(null, 'engine') }[target](modules, startingPoints(modules)), modules }

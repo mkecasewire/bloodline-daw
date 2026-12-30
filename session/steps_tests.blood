@@ -110,9 +110,19 @@ test "steps have names" {
     assert last_step(s) == "Delete part “Verse”"
     s.add_row("A")
     assert last_step(s) == "Add a launcher row"
+    s.set_song_key(.Some(SongKey { tonic: 2, scale: 1 }))
+    assert last_step(s) == "Change the key of the song"
+    let macro = s.move_by(Control { track: bass, target: 0, param: PAN }, .None, .None) ?? Control { track: 0, target: 0, param: 0 }
+    assert last_step(s) == "Add a macro to “Low”"
+    s.set_macro(macro, 0.1)
+    assert last_step(s) == "Turn macro “Macro 1” of “Low”"
+    s.name_macro(macro, "Wide")
+    assert last_step(s) == "Change a macro of “Low”"
+    s.delete_macro(macro)
+    assert last_step(s) == "Remove a macro of “Low”"
     // The list says the same.
     let all = s.steps()
-    assert all.len() == s.step_counts().0 && all[0].name == "Add track “Bass”" && all[all.len() - 1].name == "Add a launcher row"
+    assert all.len() == s.step_counts().0 && all[0].name == "Add track “Bass”" && all[all.len() - 1].name == "Remove a macro of “Low”"
 }
 
 test "going back and forward by many steps is the same as one by one" {

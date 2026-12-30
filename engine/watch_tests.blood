@@ -1,0 +1,79 @@
+/// What a watched effect reports, against values worked out by hand.
+namespace engine
+
+// Five seconds of a square wave at -6.02 dB through a compressor and then an equaliser with nothing turned.
+priv fn watched_song() -> Engine {
+    let e = open()
+    assert e.begin_sample(1, 1, 40_000)
+    assert e.write_sample(1, 0, 0, Vec.from_fn(40_000) { i => if i / 4 % 2 == 0 { 0.5f32 } else { -0.5 } })
+    let words = plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 40_000.0)])
+    assert e.set_plan(with_devices(words, [(5.0, 0.0, catalog.COMPRESSOR), (6.0, 0.0, catalog.EQUALISER)])) == PLAN_OK
+    e
+}
+
+priv fn watched(mut e: Engine) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(WATCHED, 9.0)
+    assert e.read_watch(mut out) == WATCHED
+    out
+}
+
+priv fn about(x: f32, y: f64) -> bool { (x.to_f64() - y).abs() < 0.05 }
+
+test "a steady tone shows what the compressor's curve says, and the sound stays the same" {
+    let e = watched_song()
+    let plain = watched_song()
+    e.set_watch(5)
+    assert e.play(0.0) && plain.play(0.0)
+    let (left, right) = render(mut e, 32_000, 128)
+    let (want_l, want_r) = render(mut plain, 32_000, 128)
+    assert left == want_l && right == want_r
+    let _ = watched(mut e)
+    let _ = render(mut e, 256, 128)
+    let got = watched(mut e)
+    // 0.5 is 11.98 dB over the threshold of -18 dB. At a ratio of 4 to 1, three quarters of that go.
+    assert about(got[0], 8.98) && about(got[1], -6.02)
+    assert about(got[2], -6.02) && about(got[3], -15.0) && about(got[5] - got[4], -8.98)
+    // The loudest band is the one around 1000 Hz, on both sides of the effect.
+    for side in 0..2u64 {
+        let bands = got[6 + side * 31..6 + (side + 1) * 31]
+        for x in bands { assert x <= bands[17] }
+    }
+    let none: Vec<f32> = [9.0]
+    assert plain.read_watch(mut none) == 0 && e.read_watch(mut none) == WATCHED && none[0] == 9.0
+}
+
+test "another effect can be watched while it plays, and everything rests after a stop" {
+    let e = watched_song()
+    e.set_watch(5)
+    assert e.play(0.0)
+    let _ = render(mut e, 4000, 128)
+    e.set_watch(6)
+    let _ = render(mut e, 8000, 100)
+    let got = watched(mut e)
+    // The equaliser gets what the compressor leaves and changes nothing.
+    assert got[0] == 0.0 && about(got[2], -15.0) && about(got[3], -15.0)
+    // An effect that is not there hears silence.
+    e.set_watch(99)
+    let _ = render(mut e, 4000, 128)
+    let nothing = watched(mut e)
+    assert nothing[0] == 0.0 && nothing[1..].all({ x => x == meter.FLOOR_DB })
+    e.set_watch(5)
+    let _ = render(mut e, 4000, 128)
+    assert watched(mut e)[0] > 8.0
+    e.stop()
+    let _ = render(mut e, 80_000, 128)
+    assert !e.is_ringing()
+    let rested = watched(mut e)
+    assert rested[0] == 0.0 && rested[1..].all({ x => x == meter.FLOOR_DB })
+    e.set_watch(0)
+    assert e.read_watch(mut rested) == 0
+}
+
+test "watching allocates nothing while it renders" {
+    let e = watched_song()
+    e.set_watch(5)
+    assert e.play(0.0)
+    assert render_without_heap(mut e, 40) == 5120
+    e.stop()
+    assert render_without_heap(mut e, 40) == 5120
+}

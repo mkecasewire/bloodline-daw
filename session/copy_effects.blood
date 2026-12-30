@@ -33,7 +33,9 @@ priv fn copy_of(s: Session, d: Device, from: u32, lanes: Vec<Lane>) -> EffectCop
         own.kept.plugin = whole_text(s.texts, own.kept.plugin)
         other = .Some(move own)
     }
-    EffectCopy { device: Device { plugin: s.whole_plugin(d), ..d.clone() }, lanes: [l.clone() for l in lanes if l.target == d.id], other, from }
+    let whole = d.clone()
+    fill_texts(s.texts, mut whole)
+    EffectCopy { device: move whole, lanes: [l.clone() for l in lanes if l.target == d.id], other, from }
 }
 
 /// Puts copies into the chain of a track, or of the main track for 0, from place `at` on. Effects on notes go in front of

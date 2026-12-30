@@ -17,7 +17,16 @@ pub fn Session.whole_plugin(s: Session, d: Device) -> Option<Plugin> {
 
 priv fn whole_text(texts: Vec<Text>, plugin: Option<Plugin>) -> Option<Plugin> {
     let .Some(x) = plugin else { return .None }
-    .Some(Plugin { state: text_of(texts, x.state).to_owned(), replacement_state: text_of(texts, x.replacement_state).to_owned(), ..x.clone() })
+    .Some(with_settings(texts, x))
+}
+
+priv fn with_settings(texts: Vec<Text>, x: Plugin) -> Plugin {
+    Plugin { state: text_of(texts, x.state).to_owned(), replacement_state: text_of(texts, x.replacement_state).to_owned(), ..x.clone() }
+}
+
+priv fn fill_texts(texts: Vec<Text>, mut d: Device) {
+    d.plugin = whole_text(texts, d.plugin)
+    if d.original is .Some(x) { d.original = .Some(Original { plugin: with_settings(texts, x.plugin), ..x.clone() }) }
 }
 
 priv fn text_of(texts: Vec<Text>, state: str) -> view str from { texts, state } {
@@ -46,16 +55,27 @@ priv fn text_key(mut s: Session, move text: str) -> str {
 priv fn store_texts(mut s: Session) {
     let p = std.mem.replace(mut s.p, empty_project())
     for t in mut p.tracks {
-        for d in mut t.effects { store_text(mut s, mut d.plugin) }
+        for d in mut t.effects { store_device(mut s, mut d) }
         if std.mem.replace(mut t.instrument, .None) is .Some(d) {
             let own = move d
-            store_text(mut s, mut own.plugin)
+            store_device(mut s, mut own)
             t.instrument = .Some(move own)
         }
     }
-    for d in mut p.main_effects { store_text(mut s, mut d.plugin) }
+    for d in mut p.main_effects { store_device(mut s, mut d) }
     for x in mut p.others { store_text(mut s, mut x.kept.plugin) }
     s.p = p
+}
+
+priv fn store_device(mut s: Session, mut d: Device) {
+    store_text(mut s, mut d.plugin)
+    if std.mem.replace(mut d.original, .None) is .Some(x) {
+        let own = move x
+        let plugin: Option<Plugin> = .Some(own.plugin.clone())
+        store_text(mut s, mut plugin)
+        if plugin is .Some(y) { own.plugin = y.clone() }
+        d.original = .Some(move own)
+    }
 }
 
 priv fn store_text(mut s: Session, mut plugin: Option<Plugin>) {
@@ -73,19 +93,20 @@ priv fn with_texts(s: Session, p: Project) -> Project {
     whole.others.clear()
     if s.texts.is_empty() { return whole }
     for t in mut whole.tracks {
-        for d in mut t.effects { d.plugin = s.whole_plugin(d) }
+        for d in mut t.effects { fill_texts(s.texts, mut d) }
         if t.instrument.clone() is .Some(d) {
             let own = d.clone()
-            own.plugin = s.whole_plugin(own)
+            fill_texts(s.texts, mut own)
             t.instrument = .Some(move own)
         }
     }
-    for d in mut whole.main_effects { d.plugin = s.whole_plugin(d) }
+    for d in mut whole.main_effects { fill_texts(s.texts, mut d) }
     whole
 }
 
 priv fn mark_texts(texts: Vec<Text>, p: Project, mut used: Vec<bool>) {
     let plugins = [d.plugin.clone() for d in all_devices(p)]
+    for x in originals(p) { plugins.push(.Some(x.plugin.clone())) }
     for x in p.others { plugins.push(x.kept.plugin.clone()) }
     for y in plugins {
         let .Some(x) = y else { continue }
@@ -117,5 +138,6 @@ priv fn trim_texts(mut s: Session) {
 priv fn plugin_text(texts: Vec<Text>, p: Project) -> u64 {
     let size: u64 = 0
     for d in all_devices(p) { if d.plugin is .Some(x) { size += text_of(texts, x.state).len() + text_of(texts, x.replacement_state).len() } }
+    for y in originals(p) { let x = y.plugin.clone(); size += text_of(texts, x.state).len() + text_of(texts, x.replacement_state).len() }
     size
 }
