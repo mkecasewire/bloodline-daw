@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { delimiter, join, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { buildKey, keepBuild, takeBuild } from './saved_builds.mjs'
 
 export const PACKAGES = ['engine', 'app', 'lab', 'listen', 'edits', 'master', 'play', 'process', 'repair', 'spectro', 'advice', 'stretch', 'tune', 'beats', 'reference', 'align', 'ride']
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -123,6 +124,27 @@ function guidePages(folder) {
   return pages.map(file => guidePage(folder, file, pages)).join('\n')
 }
 
+/** What besides the code decides the result: the compilers and Blood's own settings. */
+function compilers({ BLOOD_CC, BLOOD_WASM_LD, ...env }) {
+  const versions = ['blood', BLOOD_CC, BLOOD_WASM_LD].map((tool) => {
+    const { status, stdout } = spawnSync(tool, ['--version'], { cwd: root, encoding: 'utf8' })
+    if (status !== 0) throw Error(`${tool} does not tell its version`)
+    // The first line of clang and lld. The others name folders.
+    return stdout.split('\n')[0]
+  })
+  const settings = Object.entries(env).filter(([name]) => name.startsWith('BLOOD_')).sort()
+  return JSON.stringify([process.platform, process.arch, versions, settings])
+}
+
+/** Saved builds only save time, so a folder that cannot be used stops nothing. */
+function attempt(work) {
+  try {
+    return work()
+  } catch (error) {
+    console.warn(`Saved builds are not used: ${error.message}`)
+  }
+}
+
 /** List only this build's files. dist/ can also contain leftovers from earlier builds. */
 export function collectSite(folder) {
   const web = join(folder, 'web')
@@ -172,12 +194,22 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
 
   for (const name of only ? [only] : PACKAGES) {
     const out = `dist/${name}.wasm`
+    const saved = process.env.BLOODLINE_BUILDS
+    const key = saved && attempt(() => buildKey(root, name, compilers(env)))
+    const found = key && attempt(() => takeBuild(saved, name, key))
+    if (found) {
+      writeFileSync(join(root, out), found)
+      console.log(`${out}: ${Math.round(found.length / 1024)} KB, saved by an earlier build of the same code`)
+      continue
+    }
     const args = ['build', name, '--cdylib', '--target', 'wasm32-unknown-unknown', '-o', out]
     const { error, status } = spawnSync('blood', args, { cwd: root, env, stdio: 'inherit' })
     if (error?.code === 'ENOENT') stop('blood was not found on PATH. Install Blood 0.0.24.')
     if (error) stop(`blood could not be started: ${error.message}`)
     if (status !== 0) stop(`Building ${name} failed.`)
     console.log(`${out}: ${Math.round(statSync(join(root, out)).size / 1024)} KB`)
+    // Not if somebody changed the code meanwhile.
+    if (key) attempt(() => { if (buildKey(root, name, compilers(env)) === key) keepBuild(saved, name, key, readFileSync(join(root, out))) })
   }
 
   collectSite(root)
