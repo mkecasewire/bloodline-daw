@@ -202,7 +202,8 @@ export async function panelFaults(open, { theme, size, folder, readPng, only = P
     await page.reload()
     await find(page, 'Load the demo song', '', 'body', 20000)
     await step(page, 'Load the demo song')
-    await find(page, 'Drums menu', '', 'body', 20000)
+    // Six pages make the demo song at once, which takes 11 seconds on a quick computer.
+    await find(page, 'Drums menu', '', 'body', 60000)
     for (const what of ['Add return', 'Add instrument track', 'Rename track', { type: 'Melody' }, { press: 'Enter' }, { click: 'Synth' }, { press: 'Escape' }, 'New note clip on the track']) await step(page, what)
     for (const { name, open: steps, after = [] } of only) {
       const from = page.errors.length
