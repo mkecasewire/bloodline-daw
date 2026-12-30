@@ -174,7 +174,8 @@ async function recordTake() {
   await delay(4500)
   await click('Stop recording')
   await stored('the take on its track', p => count(p, 'Track 5') === 1)
-  await click('Dismiss')
+  // Chrome's test microphone beeps, and the app reports the silence between. Firefox's never falls silent.
+  if (await page.run(`!!document.querySelector('#dismiss')?.offsetParent`)) await click('Dismiss')
   await click('Close panel')
 }
 

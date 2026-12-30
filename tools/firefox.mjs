@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
-import { readdirSync } from 'node:fs'
+import { readdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -46,8 +46,8 @@ export async function open(url) {
       for (const line of lines) {
         log.push(line)
         base ??= line.match(/Listening on (127\.0\.0\.1:\d+)/)?.[1]
-        // Firefox also prints the faults of its own parts, which come from chrome:// and resource://.
-        if (/^(console\.error|JavaScript error)/.test(line) && !/chrome:\/\/|resource:\/\//.test(line)) errors.push(line)
+        // Firefox also prints the faults of its own parts. Those of the page come with its address.
+        if (/^JavaScript error: https?:/.test(line)) errors.push(line)
       }
     })
   }
@@ -113,13 +113,16 @@ export async function open(url) {
     await ask('POST', '/url', { url })
     const [w, h] = await run('[outerWidth - innerWidth, outerHeight - innerHeight]')
     await ask('POST', '/window/rect', { width: 1440 + w, height: 900 + h })
+    const drag = (x, y, endX, endY) => act('pointer', [to(x, y), DOWN, to(endX, endY), UP])
     return {
-      profile, log, errors, run, close,
+      profile, log, errors, run, close, drag,
+      click: (x, y) => drag(x, y, x, y),
       /** The finished downloads, as paths from `profile`. */
       get downloads() {
         const names = readdirSync(folder)
         for (const name of names) {
-          if (known.has(name) || name.endsWith('.part') || names.includes(name + '.part')) continue
+          // Firefox first takes the name with an empty file.
+          if (known.has(name) || name.endsWith('.part') || names.includes(name + '.part') || !statSync(join(folder, name), { throwIfNoEntry: false })?.size) continue
           known.add(name)
           downloads.push(join('downloads', name))
         }
@@ -129,7 +132,6 @@ export async function open(url) {
       move: (x, y, modifiers) => act('pointer', [to(x, y)], modifiers),
       down: (x, y, modifiers) => act('pointer', [to(x, y), DOWN], modifiers),
       up: (x, y, modifiers) => act('pointer', [to(x, y), UP], modifiers),
-      drag: (x, y, endX, endY) => act('pointer', [to(x, y), DOWN, to(endX, endY), UP]),
       press: (key, modifiers) => act('key', ['keyDown', 'keyUp'].map(type => ({ type, value: KEYS[key] ?? key })), modifiers),
       reload: () => ask('POST', '/refresh', {}),
       /** Drops a file on a point. A page cannot be given a real one here, so it gets events with its bytes. */
