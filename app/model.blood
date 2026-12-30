@@ -247,6 +247,8 @@ pub enum Msg {
     Nudge { knob: Knob, up: bool }
     ResetKnob { knob: Knob }
     Import
+    ImportFolder
+    StopImport
     Export
     ExportAct { act: ExportAct }
     NewProject
@@ -489,6 +491,7 @@ pub struct Model {
     /// A motion to give to other controls.
     pub copied_motion: Option<session.Motion> = .None
     pub notice: str
+    pub import_progress: str = ""
     /// The revision that is also in a project file.
     pub filed: Option<u64> = .None
     /// The Live set being imported, or imported last.
