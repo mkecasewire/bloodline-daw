@@ -707,6 +707,8 @@ pub fn Model.reset_view(mut m: Model) {
     m.disarm()
     m.capture = Capture {}
     m.forget_played()
+    // Another song has other curves of notes.
+    for n in mut m.copied_notes { n.curve = 0 }
     close_listen(mut m)
     cancel_tool(mut m)
     cancel_align(mut m)

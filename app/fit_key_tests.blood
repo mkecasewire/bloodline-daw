@@ -42,7 +42,7 @@ test "a loop moves by the fewest semitones, and minor is not major" {
 
 priv const LOOPS: str = "{\"roots\":[{\"id\":7,\"name\":\"Packs\",\"state\":0}],\"folders\":[{\"at\":0,\"root\":7,\"name\":\"Packs\"},{\"at\":1,\"root\":7,\"parent\":0,\"name\":\"Drum loops\"}],\"files\":[{\"folder\":0,\"first\":0,\"names\":[\"Bells.wav\",\"Loop Dm.wav\",\"Loop G minor.wav\",\"Loop Em.wav\",\"Loop C major.wav\",\"Loop Am.wav\"]},{\"folder\":1,\"first\":6,\"names\":[\"Straight.wav\"]}]}"
 
-priv fn loops() -> Rig {
+priv fn loops_in_key() -> Rig {
     let r = Rig.new()
     r.press_button("Sounds")
     assert r.m.samples_news(std.bytes.of_str(LOOPS))
@@ -72,7 +72,7 @@ priv fn pitch_of(r: Rig, clip: u32) -> f64 { if r.m.song.clip(clip) is .Some(c) 
 priv fn fit(mut r: Rig, msg: FitMsg) { let _ = on(mut r.m, .Builtin { msg: .Fit { msg } }, ui.Cmds.new()) }
 
 test "without a key of the song nothing is moved or sorted" {
-    let r = loops()
+    let r = loops_in_key()
     fit(mut r, .Sort)
     r.m.select_builtin(loop_file(1))
     assert r.m.builtin_request(0).contains("\"semitones\":0") && r.m.file_shift(loop_file(1)) == 0
@@ -82,7 +82,7 @@ test "without a key of the song nothing is moved or sorted" {
 }
 
 test "a loop is heard and placed in the key of the song, and can go back" {
-    let r = loops()
+    let r = loops_in_key()
     assert r.m.song.set_song_key(.Some(A_MINOR))
     r.m.select_builtin(loop_file(2))
     assert r.m.builtin_request(0).contains("\"semitones\":2") && r.m.file_details(loop_file(2)) == "G minor +2, in Packs"
@@ -102,7 +102,7 @@ test "a loop is heard and placed in the key of the song, and can go back" {
 }
 
 test "the key is shown in the list, and the best fitting come first" {
-    let r = loops()
+    let r = loops_in_key()
     assert r.m.song.set_song_key(.Some(A_MINOR))
     assert r.m.by_fit([0, 1, 2, 3, 4, 5]) == [0, 1, 2, 3, 4, 5]
     fit(mut r, .Sort)
@@ -113,7 +113,7 @@ test "the key is shown in the list, and the best fitting come first" {
 }
 
 test "the host looks for a key only where none is sure, and never in drums" {
-    let r = loops()
+    let r = loops_in_key()
     assert r.m.song.set_song_key(.Some(A_MINOR))
     assert r.m.lacks_key(0, 8.0) && !r.m.lacks_key(0, 0.5) && !r.m.lacks_key(0, 90.0) && !r.m.lacks_key(1, 8.0) && !r.m.lacks_key(6, 8.0) && !r.m.lacks_key(99, 8.0)
     // Not clear enough to tell.
@@ -142,7 +142,7 @@ test "a file dropped on the lanes or into the launcher fits too, but not a drum 
 }
 
 test "loops go along to a new key of the song, in one step with the notes" {
-    let r = loops()
+    let r = loops_in_key()
     assert r.m.song.set_song_key(.Some(A_MINOR))
     let fits = put_loop(mut r, 2)
     let own = put_loop(mut r, 1)

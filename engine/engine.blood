@@ -399,6 +399,8 @@ priv fn swap_material(mut a: Plan, mut b: Plan) {
     std.mem.swap(mut a.note_rows, mut b.note_rows)
     std.mem.swap(mut a.lanes, mut b.lanes)
     std.mem.swap(mut a.points, mut b.points)
+    std.mem.swap(mut a.curves, mut b.curves)
+    std.mem.swap(mut a.bends, mut b.bends)
     std.mem.swap(mut a.paces, mut b.paces)
     std.mem.swap(mut a.spare, mut b.spare)
     std.mem.swap(mut a.paced, mut b.paced)

@@ -141,7 +141,7 @@ makes clips overlap in the project, `session` ends the earlier one in the plan (
 A speed from 1/16 to 16 is accepted.
 Other speeds than 1 read between the frames of the sample, so the sound is higher or lower but in time.
 
-Up to 51,968 lanes share 200,000 points in lane order: 2,048 and 100,000 of automation, the rest for wheels.
+Up to 251,968 lanes share 400,000 points in lane order: 2,048 and 100,000 of automation, 200,000 of each for single notes, the rest for wheels.
 Each targets a different parameter.
 For `what = 0`, `index` names a track (`param` 0 volume or 1 pan) or the main track at `track_count` (volume only).
 `param` 2 is no automation but the delay of a track: one point at 0 with how many seconds later than the others it is heard,
@@ -153,6 +153,9 @@ values from 0 to 2 in the session's plans. These lines count apart from the 2,04
 always had. For `what = 3`, `index` names an ordinary track and `param` is 0
 for the bend of its written notes, −1 to 1, 1 for their modulation, 0 to 1, or 2 for the pressure of the keyboard, 0 to 1.
 `what = 4` is the same for the notes of a cell: `index` is its place among the cells, and times count from its beginning, again in every cycle.
+`what = 6` is one note on its own: `index` is its place in the table of notes, and `param` is 0 for its pitch, −48 to 48 semitones, 1 for its
+brightness, −1 to 1, or 2 for its pressure, 0 to 1. Times are seconds from the start of the note. `what = 7` is the same for the notes
+of cells, by their place among those and in beats. An export leaves 4 and 7 out.
 Lane edits require a whole plan with a new material number.
 A device that is switched off has no lanes. Every lane has at least one point. Times increase, with two equal times allowed for a jump. The first value
 ends the incoming line and the second applies from that time on. Outside the points the endpoint values hold.
@@ -243,9 +246,12 @@ Rows that a zone does not need are left out, so an instrument from before versio
   name such as "Change the song" until a line is added there. `go_to_step(done)` goes over many steps as one change.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
-- Saved files have version 66, and versions 1 to 65 still open. The number must rise with every new stored field, because
+- Saved files have version 67, and those below still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
+- Since version 67 a list of notes may have `curves`: for each note that bends on its own its place, how many points its pitch, brightness and
+  pressure have, and then the points as beat and value. `session/note_curves.blood` keeps them in a table of the session, where they never change; `notes.Note.curve` is a
+  number there, so whatever copies a note takes them along. The numbers belong to one session: notes for another go through `own_curves`.
 - Since version 35 `Project.tuning` holds the name, the root and the 128 places of the plan, not the Scala text. `set_tuning` is
   one undo step and checks the table. A song without it is saved as before.
 - `Session` keeps the list of an import (`imported`, since version 56, at most 65,536 bytes of text) outside `Project` too. Each
@@ -559,6 +565,7 @@ bl_launches(h, mut out: [f64]) -> u32            what each track plays and waits
 bl_switches(h, mut out: [f64]) -> u32            tempo of a row or 0, then the switches that came by themselves; see below
 bl_played(h, track: u32, left: [f32], right: [f32]) -> bool     the next block of an instrument that the companion plays by hand
 bl_wheels(h, track: u32, bend: f64, modulation: f64, pressure: f64) -> bool     live pitch bend from −1 to 1, vibrato depth and pressure from 0 to 1
+bl_express(h, track: u32, key: u32, bend: f64, brightness: f64, pressure: f64) -> bool     the finger on one key: −48 to 48 semitones, −1 to 1, 0 to 1
 bl_live(h, track: u32, key: u32, velocity: f64, on: bool) -> bool     starts or ends a note played by hand, see below
 bl_note_effects(h, words: [f64], mut out: [f64]) -> u32     the effects on notes for keys played by hand; the number of keys to end, 4294967295 if refused
 bl_note_key(h, key: u32, velocity: f64, on: bool) -> bool   a key for those effects
@@ -682,6 +689,15 @@ the last key that was let go.
 
 When the speakers play a sound is asked only from `web/output-time.js`, never from `outputLatency` or
 `getOutputTimestamp` of the AudioContext: Firefox on Linux can freeze the page for good on that question while sound plays.
+
+### Fingers that bend their own note
+
+`web/mpe.js` knows which channels of a keyboard are fingers: those of a zone that it announces with registered parameter 6, or all
+of them once two channels have each sent a bend and controller 74 before their note. `setFingers` turns that off or always on; request `260`
+has the choice from the panel. A finger bends its note by up to 48 semitones, or what registered parameter 0 says. The worklet gets
+`{ type: 'express', track, key, bend, brightness, pressure }` for `bl_express`, and a take gets `app_take_finger`. Where `app_live_fingers`
+is false, the instrument has one pitch for all keys, and the wheels follow what all fingers have in common (`inCommon`).
+[The design](design/note-expression.md) has the reasons and the limits.
 
 `web/live-play.js` joins `web/note-input.js` to that. It is made before the UI host, so a key that is a note never becomes a
 shortcut. The app names the track after each step (`app_live_track`), and a change ends the notes that are held. Every note
@@ -1073,6 +1089,8 @@ app_layers(h, mut out: [f64]) -> u32             the tracks that play its keys t
 app_live_keys(h, octave: i32, velocity: f64) -> bool     the octave (-1 to 9) and loudness (0 to 1) of the computer keys
 app_live_note(h, pitch: u32, on: bool) -> bool   a key went down or up on any keyboard, for the picture
 app_live_midi(h, names: [u8]) -> bool            MIDI keyboards are allowed; those that are connected, one a line
+app_live_fingers(h) -> bool                      whether the instrument played by hand bends each note on its own
+app_finger_mode(h, mode: u32) -> bool            how fingers of a MIDI keyboard are told apart: 0 found by themselves, 1 always, 2 never; request `260` hands over a new choice
 app_storage(h, used: f64, room: f64, kept: u32) -> bool          bytes, negative if unknown; kept 0 may be cleared, 1 kept, 2 refused, 3 unknown
 app_input(h, state: u32, channels: u32)          the recording device: 0 closed, 1 open, 2 refused, and how many channels the browser offers
 app_inputs(h, names: [u8], device: u32)          names of the inputs, one per line, and the place of the one in use
@@ -1084,6 +1102,7 @@ app_rescue(h, ids: [u32], at_s: f64, offset_s: f64, pass_s: f64, takes: u32, tak
 app_rescue_notes(h, track: u32, at_s: f64, whole_s: f64, loops: bool, events: [f64]) -> bool    the notes of a take that was cut off; four numbers an event: 0 key up, 1 key down, 2 wheels, 3 pressure, then the second of the take and pitch and velocity, bend and modulation, or pressure and 0
 app_take_note(h, at_s: f64, pitch: u32, velocity: f64, on: bool) -> bool     a key played during a take, from its first beat; negative in the count-in
 app_take_wheels(h, at_s: f64, bend: f64, modulation: f64, pressure: f64) -> bool     where both wheels and the pressure are from a second of the take on
+app_take_finger(h, at_s: f64, pitch: u32, what: u32, value: f64) -> bool     the finger on one key: `what` 0 is its bend (−48 to 48 semitones), 1 its brightness (−1 to 1), 2 its pressure (0 to 1)
 app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll, Ctrl+wheel zoom, Alt+wheel over the track headers for their height; true if handled
 app_launch(h, mut out: [f64]) -> u32             takes the oldest launch: action, id, grid and expected of bl_launch, and at_s; 0 when there is none
 app_launched(h, code: u32)                       the engine's answer to it
@@ -1161,7 +1180,7 @@ choose the folder with its audio (arg 0) or take the files that have only the ri
 `14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `225` look whether the song's video can be exported (answered with `app_export_film`), `226` choose the picture for exports (0) or remove it (1), `24` save a copy to a project file, `25`
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
-storage, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `231` use language arg (the codes of `app_language`), `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `90` open the tuner,
+storage, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `231` use language arg (the codes of `app_language`), `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `260` tell the fingers of a MIDI keyboard apart in the way arg says (see `app_finger_mode`), `90` open the tuner,
 `95` turn MIDI sync off, `96` turn MIDI sync on (asks the browser for MIDI devices), `97` apply the MIDI sync choices from `app_sync_config`,
 `138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg into the song, `176` save the marked own sounds to a file (0), choose a file of them (1), store those just added from it (2), play the one to listen to (3), stop it (4) or let go of the file (5). `200` look for Live sets in a folder (arg 0) or on the computer (1), or connect to a known companion (2), `201` stop that (1) or go on (0), `202` open the set at place arg of the list, `203` read the backups too. `181` make the audio that `app_render_request` names. `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
@@ -2353,6 +2372,9 @@ track keeps its clips, instrument, devices and lanes, so unfreezing brings back 
   keep their note but are silent.
 - An export holds the notes as they are heard: cut at the end of their clip and without muted notes. Drum machines use
   channel 10 and the other tracks share the remaining 15.
+- `app/midi_fingers.blood` reads and writes MPE: a source track that begins with the announcement of a zone (registered parameter 6) and has
+  a channel for each finger. `midi.Track.joined` says that a channel shares the source track of the one before. A file without the
+  announcement comes in as a part for each channel. Tracks with curves of notes are written that way, with 15 channels.
 - `midi/` takes 200,000 events, so a file holds just under 100,000 notes, half of what a project may have.
 
 `app/midi_wheels.blood` reads controller 64 as longer notes, not for drums, and bends, controller 1 and the pressure of the channel as wheels. A file's own

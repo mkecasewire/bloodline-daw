@@ -23,6 +23,8 @@ pub struct Arrangement {
     pub notes: Vec<Vec<notes.Note>> = []
     /// How the wheels move, by the place of the list in `notes`. Lists after the last one here have none.
     pub wheels: Vec<Wheels> = []
+    /// Curves of single notes. The `curve` of a note is one more than the place of its own here.
+    pub curves: Vec<NoteCurves> = []
     pub note_clips: Vec<Clip> = []
     /// The clip launcher. The `sample` of a cell of notes is the place of its list.
     pub rows: Vec<Row> = []
@@ -83,7 +85,7 @@ pub fn Session.arrange(mut s: Session, move song: Arrangement) -> bool {
     }
     let lists: Vec<u32> = []
     for i in 0..a.notes.len() {
-        let .Some(clean) = tidy(a.notes[i]) else { return take_back(mut s, move before) }
+        let .Some(clean) = tidy(s.own_curves(a.notes[i], a.curves)) else { return take_back(mut s, move before) }
         let wheels = if i < a.wheels.len() && valid_wheels(a.wheels[i]) { a.wheels[i].clone() } else { Wheels {} }
         lists.push(add_list(mut s, move clean, move wheels))
     }

@@ -60,6 +60,9 @@ priv struct Grid {
     /// The notes of cell `i` are `note_rows[i]..note_rows[i + 1]`, in frames from its beginning at tempo `bpm`.
     notes: Vec<Note>
     note_rows: Vec<u64>
+    /// Their curves, in beats.
+    curves: Vec<NoteCurve> = []
+    points: Vec<Point> = []
     bpm: f64
     /// The same notes in beats, and the tempo that each cell's frames are for.
     note_beats: Vec<(f64, f64)>
@@ -152,6 +155,10 @@ priv fn new_grid(plan: Plan, notes: [f64], words: [f64], rules: [f64], rate: f64
         })
     }
     let .Some((written, note_rows)) = read_notes(counts, notes, owners, beat) else { return .None }
+    link_curves(mut written, plan.cell_curves)
+    let points: Vec<Point> = []
+    let curves: Vec<NoteCurve> = []
+    for c in plan.cell_curves { curves.push(copy_curve(c, plan.points, c.note, mut points)) }
     let material = std.num.max(1, plan.material)
     let .Some(launcher) = launch.Launcher.with_clock(rate.to_u32(), material, tracks, rows, cells, clock) else {
         return .None
@@ -172,7 +179,7 @@ priv fn new_grid(plan: Plan, notes: [f64], words: [f64], rules: [f64], rate: f64
     let decks = Vec.filled(tracks.len(), Deck {})
     .Some(Grid {
         launcher: move launcher, material, clips: move clips, ids: [c.id for c in cells], decks: move decks
-        beats: move beats, from: move from, notes: move written, note_rows: move note_rows, bpm: clock.bpm, pace: clock.bpm
+        beats: move beats, from: move from, notes: move written, curves: move curves, points: move points, note_rows: move note_rows, bpm: clock.bpm, pace: clock.bpm
         note_beats: [(notes[i * NOTE_WORDS], notes[i * NOTE_WORDS + 1]) for i in 0..notes.len() / NOTE_WORDS]
         noted_at: Vec.filled(cells.len(), clock.bpm), variants: table.variants.clone(), first_variant: move first_variant
     })
@@ -193,6 +200,7 @@ fn Engine.prepare_grid(mut e: Engine, move grid: Grid) {
             if place != j || !grid.same[i] { keep_notes(mut grid, i, e.grid, place) }
         }
     }
+    if !grid.curves.is_empty() { e.next.plan.bends = true }
     // The mix that plays can be an older one again, if a newer was replaced before it was heard.
     find_decks(mut e.current, e.grid)
     let _ = e.grid.launcher.set_clock(clock_of(e.current.plan))
@@ -211,7 +219,13 @@ fn Engine.prepare_grid(mut e: Engine, move grid: Grid) {
 priv fn keep_notes(mut g: Grid, cell: u64, old: Grid, place: u64) {
     g.past.push((g.ids[cell], g.note_rows.len() - 1))
     for i in old.note_rows[place]..old.note_rows[place + 1] {
-        g.notes.push(old.notes[i])
+        let n = old.notes[i]
+        if n.own != 0 {
+            let c = copy_curve(old.curves[n.own.to_u64() - 1], old.points, g.notes.len(), mut g.points)
+            g.curves.push(c)
+            n.own = g.curves.len().to_u32()
+        }
+        g.notes.push(n)
         g.note_beats.push(old.note_beats[i])
     }
     g.note_rows.push(g.notes.len())

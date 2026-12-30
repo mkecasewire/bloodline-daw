@@ -208,6 +208,7 @@ const EFFECT = {
   takeLoop: 172,
   useKeys: 169,
   useMidi: 170,
+  fingers: 260,
   storeSounds: 175,
   soundFile: 176,
 }
@@ -215,6 +216,9 @@ const SONGS = { list: 158, open: 159, copy: 160, rename: 161, remove: 162 }
 const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53 }
 // The setting that says MIDI keyboards were asked for.
 const MIDI_KEY = 'midiKeyboard'
+// How the fingers of MIDI keyboards are told apart, and what `setFingers` calls it.
+const FINGERS_KEY = 'midiFingers'
+const FINGER_MODES = ['auto', 'on', 'off']
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
 const DEMO_BPM = 112
@@ -800,6 +804,7 @@ const liveTake = createLiveTake({
   rate: audio.sampleRate,
   send: (...note) => ui.exports.app_take_note(ui.handle, ...note),
   turn: (...wheels) => ui.exports.app_take_wheels(ui.handle, ...wheels),
+  touch: (...finger) => ui.exports.app_take_finger(ui.handle, ...finger),
   now: () => audio.context().currentTime,
   keep: (events, seconds) => store.rescue.notes(++notesKept, { events, seconds }),
 })
@@ -840,6 +845,7 @@ const livePlay = createLivePlay({
     for (const layer of layerKeys.tracks()) midiOut.wheels(layer, ...turn) || (outside && audio.wheels(layer, ...turn))
     outside || audio.wheels(track, ...turn)
   },
+  express: audio.express,
   onNote(note) {
     ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
     ui.exports.app_step_note?.(ui.handle, note.pitch, note.velocity ?? 0, note.type === 'on')
@@ -850,6 +856,10 @@ const livePlay = createLivePlay({
   onWheels(turned) {
     liveTake.wheels(turned)
     lastPlayed.wheels(turned)
+  },
+  onFinger(finger) {
+    liveTake.finger(finger)
+    lastPlayed.finger(finger)
   },
   taken: controls.takes,
   onKeys({ octave, velocity }) {
@@ -1115,7 +1125,7 @@ function update() {
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
   const track = ui.exports.app_live_track(ui.handle)
   // The notes on the track before end first, through its own effects.
-  livePlay.setTrack(track)
+  livePlay.setTrack(track, ui.exports.app_live_fingers(ui.handle))
   const now = ui.exports.app_revision(ui.handle)
   // Their lanes can be long, so they are read only when they may have changed.
   if (notesSeen !== `${track}:${now}`) changeNotes(track)
@@ -1373,6 +1383,9 @@ function perform(effect, argument) {
       return playChord(argument)
     case EFFECT.useKeys: return livePlay.useKeys(!!argument)
     case EFFECT.useMidi: return settle(useMidi())
+    case EFFECT.fingers:
+      settings.set(FINGERS_KEY, argument)
+      return livePlay.setFingers(FINGER_MODES[argument])
     case EFFECT.guide: return openGuide()
     case EFFECT.backup: return settle(backUp())
     case EFFECT.news:
@@ -1531,6 +1544,8 @@ async function useMidi() {
 
 /** Uses MIDI keyboards again after a reload, if that needs no question. */
 async function resumeMidi() {
+  const fingers = settings.get(FINGERS_KEY)
+  if (fingers && ui.exports.app_finger_mode(ui.handle, fingers)) livePlay.setFingers(FINGER_MODES[fingers])
   if (!settings.get(MIDI_KEY)) return
   const answer = await navigator.permissions?.query({ name: 'midi' }).catch(() => null)
   if (answer?.state === 'granted') await livePlay.useMidi()

@@ -67,6 +67,8 @@ pub struct Instrument {
     priv lead: Lead = Lead {}
     /// See `tune_keys`.
     priv tuning: Option<[f64; 128]> = .None
+    // The finger on the key that is being pressed; see `touch_on`.
+    priv incoming: Finger = Finger {}
 }
 
 /// An instrument of a kind with its default parameters, or `.None` for an unknown kind or a rate
@@ -211,7 +213,7 @@ priv fn turnable(bend: f64, modulation: f64, pressure: f64) -> bool {
 /// temperament. Drums take no notice.
 pub fn Instrument.tune_keys(mut i: Instrument, tuning: Option<[f64; 128]>) { i.tuning = tuning }
 
-priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live: bool) -> bool {
+fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live: bool) -> bool {
     let place = pitch.to_f64()
     if i.tuning is .Some(table) {
         if pitch < 128 && i.kind != DRUMS { place = table[pitch.to_u64()] }
@@ -240,6 +242,7 @@ priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live
     for d in i.drums { drum_choke(d, mut i.notes, pitch, i.values) }
     let (one, glide) = i.leading()
     if one && glide > 0.0 && i.lead.slide_to(mut i.notes, pitch, place) is .Some(way) {
+        i.notes.slots[way.0].finger.move_to(i.incoming, i.values.wheels.seconds)
         i.slide_by(way)
         return true
     }
@@ -248,6 +251,7 @@ priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live
     let (sensitivity, level) = i.loudness()
     let n = i.notes.slots[slot]
     n.live = live
+    n.finger = touched(i.incoming)
     n.gain = n.target_gain(sensitivity, level) * n.louder(i.values)
     i.notes.slots[slot] = n
     let slide = i.lead.start(n, one, glide)
@@ -502,6 +506,7 @@ priv fn Instrument.tick(mut i: Instrument) {
     if i.values.wheels.moving() { i.values.wheels.advance() }
     if i.values.written.moving() { i.values.written.advance() }
     for age in mut i.notes.ages { age += 1 }
+    for n in mut i.notes.slots { if n.used { n.finger.advance(i.values.wheels.press, i.values.wheels.seconds) } }
     for w in mut i.tables { wavetable_tick(mut w, i.notes, mut i.values) }
     for s in mut i.sampled { s.tick(mut i.values) }
     for f in mut i.fm {

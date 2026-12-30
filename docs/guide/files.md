@@ -123,7 +123,8 @@ instrument changes within a track, the notes from there get a track of their own
 Volume and pan set the mixer, and become [automation](automation.md) where they move. The sustain
 pedal, modulation, pressure (aftertouch) and pitch bends of up to two semitones carry over. Markers become named parts of
 the song, and lyrics go to the notes beside the song. Other controllers do not
-carry over. A song holds up to 200,000 notes.
+carry over. Files in the MPE form, where each note bends on its own, come in as one part with the bends on their notes, and
+tracks with such notes are exported that way. A song holds up to 200,000 notes.
 
 If you use a SoundFont (`.sf2`), its panel opens after the import. Choose the file if it is not
 open, then **Use it for all parts of your MIDI file**. You can also do that later: [open the

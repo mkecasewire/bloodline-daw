@@ -21,6 +21,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   [Mixing](mixing.md).
 - **Hear your own loops in the key of the song.** Bloodline reads the key of a loop from its name or finds it in the sound, and moves the
   loop to the key of the song when you listen and when you place it. [Built-in sounds](app) Read more in [Files](files.md).
+- **Bend one note and leave the others.** Draw the pitch of a single note over it, or let it slide into the next one. Keyboards that tell your fingers
+  apart (MPE) play and record that, too. [Draw the pitch of single notes, on or off](app) Read more in [Writing notes](notes.md).
 - **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
   shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
   [Mixing](mixing.md).
