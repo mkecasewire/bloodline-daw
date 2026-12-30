@@ -29,7 +29,7 @@ pub fn Session.split_drums(mut s: Session, track: u32, only: Option<u32>, names:
     let .Some(at) = track_index(s.p, track) else { return .Err(.NoDrums) }
     let t = s.p.tracks[at].clone()
     let .Some(kit) = t.instrument.clone() else { return .Err(.NoDrums) }
-    if kit.kind != catalog.DRUMS { return .Err(.NoDrums) }
+    if !catalog.is_drums(kit.kind) { return .Err(.NoDrums) }
     let recorded = if s.take is .Some(x) { x.covers(track) } else { false }
     if t.frozen.is_some() || recorded { return .Err(.Busy) }
     if t.effects.view_of().any({ d => catalog.is_note_effect(d.kind) }) { return .Err(.NoteEffects) }
@@ -41,7 +41,7 @@ pub fn Session.split_drums(mut s: Session, track: u32, only: Option<u32>, names:
         if pad >= catalog.DRUM_PADS { return .Err(.NoDrums) }
         let taken = [k for k in 0..catalog.DRUM_PADS if sets[k.to_u64()] == sets[pad.to_u64()]]
         let rest = [k for k in 0..catalog.DRUM_PADS if sets[k.to_u64()] != sets[pad.to_u64()]]
-        if rest.is_empty() || !rest.view_of().any({ k => kit.params[(k * catalog.PAD_PARAMS + 6).to_u64()] > 0.0 }) { return .Err(.Alone) }
+        if rest.is_empty() || !rest.view_of().any({ k => kit.params[(k * catalog.pad_params(kit.kind) + catalog.pad_level(kit.kind)).to_u64()] > 0.0 }) { return .Err(.Alone) }
         parts.push(rest)
         parts.push(taken)
     } else {
@@ -70,7 +70,7 @@ pub fn Session.split_drums(mut s: Session, track: u32, only: Option<u32>, names:
             instrument: .Some(kit_with(kit, device, pads[..])), layer: t.layer
         }
         for l in t.lanes {
-            if l.target == kit.id && has(pads[..], l.param / catalog.PAD_PARAMS) { x.lanes.push(Lane { target: device, ..l.clone() }) }
+            if l.target == kit.id && has(pads[..], l.param / catalog.pad_params(kit.kind)) { x.lanes.push(Lane { target: device, ..l.clone() }) }
         }
         made.tracks.push(id)
         tracks.push(move x)
@@ -115,7 +115,7 @@ priv fn pad_sets(kit: Device, lanes: Vec<Lane>) -> [u32; 16] {
     let groups: Vec<Vec<u32>> = []
     for k in 0..catalog.DRUM_PADS {
         sets[k.to_u64()] = k
-        let choke = k * catalog.PAD_PARAMS + 9
+        let choke = k * catalog.pad_params(kit.kind) + catalog.pad_choke(kit.kind)
         let mine: Vec<u32> = [kit.params[choke.to_u64()].to_u32()]
         for l in lanes { if l.target == kit.id && l.param == choke { for p in l.points { mine.push(std.f64.round(p.value).to_u32()) } } }
         mine.retain { g => g != 0 }
@@ -160,13 +160,14 @@ priv fn is_plain(p: Project, t: Track) -> bool {
 // The drum machine with some of its pads; the others are silent.
 priv fn kit_with(kit: Device, id: u32, pads: [u32]) -> Device {
     let d = Device { id, ..kit.clone() }
+    let size = catalog.pad_params(kit.kind)
     for k in 0..catalog.DRUM_PADS {
         if has(pads, k) { continue }
-        d.params[(k * catalog.PAD_PARAMS + 6).to_u64()] = 0.0
-        d.params[(k * catalog.PAD_PARAMS + 9).to_u64()] = 0.0
-        for i in 0..catalog.PAD_LAYERS { d.samples[(k * catalog.PAD_LAYERS + i).to_u64()] = 0 }
+        d.params[(k * size + catalog.pad_level(kit.kind)).to_u64()] = 0.0
+        d.params[(k * size + catalog.pad_choke(kit.kind)).to_u64()] = 0.0
+        if kit.kind == catalog.DRUMS { for i in 0..catalog.PAD_LAYERS { d.samples[(k * catalog.PAD_LAYERS + i).to_u64()] = 0 } }
     }
-    d.motions.retain { x => has(pads, x.param / catalog.PAD_PARAMS) }
+    d.motions.retain { x => has(pads, x.param / size) }
     d
 }
 
