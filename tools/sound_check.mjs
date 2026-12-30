@@ -24,13 +24,40 @@ const songs = [
   })) },
   { name: '44.1 kHz', rate: 44100, tracks: [{ clips: [{ start: 0.125 }] }] },
   { name: '96 kHz', rate: 96000, stereo: true },
+  // Vowels back and forth in time, with the head growing by automation, through a change of tempo.
+  { name: 'Vowels', project: { next_id: 10, bpm: [{ beat: 0, bpm: 120 }, { beat: 1, bpm: 90 }] }, tracks: [{
+    effects: [{ id: 9, kind: 43, on: true, params: [2, 0, 1, 4, 1, 7, 60, 100, 30, 100, 0, -12, 10, 150, 0] }],
+    lanes: [{ target: 9, param: 7, points: [{ beat: 0, value: 80 }, { beat: 2, value: 130 }] }],
+    // A silent clip, so that the song is not over before the resonances are.
+    clips: [{}, { start: 2, gain: 0 }],
+  }] },
   { name: 'Loop', live: true, project: { loop_on: true, loop_start: 0.25, loop_end: 0.75 } },
   { name: 'Metronome', live: true, project: { metronome: true }, tracks: [{ mute: true }] },
   { name: 'Tempo and signature changes', live: true, project: {
     metronome: true, bpm: [{ beat: 0, bpm: 120 }, { beat: 0.5, bpm: 240 }, { beat: 1.5, bpm: 90, ramp: true }], beats_per_bar: [{ bar: 0, beats: 1 }, { bar: 1, beats: 2 }],
   } },
+  { name: 'Resonators', live: true, project: { next_id: 1000 }, tracks: [{
+    effects: [{
+      id: 900, kind: 27, on: true, samples: [], plugin: null, key: 0, key_before: false, motions: [], original: null,
+      params: [0, 2, 45, 0, 1.2, 45, 20, 60, ...Array.from({ length: 6 }, (_, i) => [48 + i, 0, 100, 20 * i]).flat()],
+    }],
+    lanes: [{ target: 900, param: 2, name: '', points: [{ beat: 0, value: 45, bend: 0 }, { beat: 1, value: 57, bend: 0 }] }],
+  }] },
+  { name: 'Worn tape and vinyl', live: true, project: { next_id: 1000 }, tracks: [{
+    effects: [{ id: 900, kind: 29, on: true, params: [2, 100, 10, 4, 60, 50, 60, 50, 0, 0.2, 30, 40, 40, 1, 100] }],
+    lanes: [{ target: 900, param: 8, points: [{ beat: 0.25, value: 0 }, { beat: 0.25, value: 1 }, { beat: 0.75, value: 1 }, { beat: 0.75, value: 0 }] }],
+  }] },
+  { name: 'Bass and air', live: true, project: { next_id: 1000 }, tracks: [{
+    effects: [{ id: 900, kind: 31, on: true, params: [80, 40, 200, 80, 3000, 60, 50, 0, 100] }],
+    lanes: [{ target: 900, param: 3, points: [{ beat: 0, value: 0 }, { beat: 1, value: 100 }] }],
+  }] },
   { name: 'Seek', live: true, seek: 0.5 },
   { name: 'New plan', live: true, edit: { gain: 0.2 } },
+  // Kind 25: a fifth below that slides up an octave, a second voice and doubles, beside a dry track.
+  { name: 'Pitch and harmony', live: true, project: { next_id: 1000 }, tracks: [{
+    effects: [{ id: 900, kind: 25, on: true, params: [-7, 100, 12, 60, 0, 2, 4, 0, 0, 0, 60, 0, 0, 0, -40, 40, 0, 12, 60] }],
+    lanes: [{ target: 900, param: 0, points: [{ beat: 0, value: -7 }, { beat: 1, value: 5 }] }],
+  }, { gain: 0.3 }] },
   // Effect 24 with its shimmer. Lanes move the decay and the size, freeze the space and make its tail swell.
   { name: 'Space', live: true, project: { next_id: 100 }, tracks: [{
     clips: [{ dur: 0.2 }, { start: 1, dur: 0.3 }],
@@ -58,6 +85,15 @@ const songs = [
       { target: 50, param: 9, points: [{ beat: 0, value: 100 }, { beat: 1.5, value: 0 }] },
       { target: 50, param: 17, points: [{ beat: 0, value: 0 }, { beat: 1, value: 48 }] },
     ] }] },
+  // A flute that slurs, and a chord each of reeds and brass. The silent recording lasts until the last notes are over.
+  { name: 'Winds and brass', seconds: 2, notes: [
+    { id: 900, notes: [0, 1.1, 69, 0.8, 0, 1, 1.1, 74, 0.8, 0, 2, 1, 81, 0.8, 0] },
+    { id: 901, notes: [57, 60, 64, 69].flatMap((key) => [0, 3, key, 0.8, 0]) },
+  ], project: { next_id: 1000 }, tracks: [
+    [900, [0, 0.65, 0.6, 0.1, 0.5, 0.25, 16, 0.35, 1]], [901, [1, 0.5, 0.5, 0.35, 0.42, 0.15, 8, 0.4, 8]], [901, [2, 0.75, 0.5, 0.35, 0.58, 0.1, 7, 0.5, 8]],
+  ].map(([sample, params], i) => ({
+    instrument: { id: 910 + i, kind: 115, on: true, params: [...params, 0.4, 0.03, 0.15, 0.04, 0.7, 0, 5.2, 0] }, clips: [{ sample, dur: 4, tempo: 60 }],
+  })).concat({ gain: 0 }) },
 ]
 
 export const db = (value) => 20 * Math.log10(value)
@@ -157,6 +193,7 @@ function prepare({ app, engine, wasm }, song) {
     const bytes = wasm.pull(x, Uint8Array, (p, n) => x.app_save(h, p, n))
     const saved = JSON.parse(new TextDecoder().decode(bytes))
     arrange(saved.project, song)
+    if (song.notes) saved.notes = song.notes
     const plan = load(saved)
     let edit
     if (song.edit) {
