@@ -251,7 +251,7 @@ session edit, so undo and save need no separate preset field.
 - A cell of notes has `tempo` 60, as a note clip does, and its window counts in beats. `sample` names a list of notes, shared
   with the clips it was copied to or from until one of them is edited. `clip_notes` and `set_clip_notes` take the id of a
   cell's clip too, `set_cell_notes` makes one, and `add_cell_clip` copies a cell into the song. The limits on notes count
-  clips and cells together. Saved files have `tempo` in a cell from version 12 on.
+  clips and cells together. Saved files have `tempo` in a cell from version 15 on.
 - A window lasts at least 20 ms and a sixteenth of a beat, as in `launch/`. A tempo at which a cell would be shorter is refused.
 - Clips in cells count towards the 10,000 clips of a project. Deleting or copying a track includes its column, and a sample
   that a cell uses, now or in the undo history, cannot be dropped.
