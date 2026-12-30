@@ -305,9 +305,12 @@ if (metered?.window) {
   for (let at = 0; Date.now() < end; at += 256, await pause(4)) await play(number, at, noise.subarray(0, 256))
   const during = turns() - before
   assert.ok(during >= 15, `its window moved ${during} times in two seconds`)
-  assert.equal((await companion.settingsOf(number))[3].value, 0, 'the sound was not interrupted')
+  const settings = await companion.settingsOf(number)
+  assert.equal(settings[3].value, 0, 'the sound was not interrupted')
+  const shown = Math.round(settings[4].value * 1000)
+  assert.ok(shown >= 50, `it was told its meters only ${shown} times in two seconds`)
   await companion.close(number)
-  step(`a window with slow meters moves while sound runs (${during} times in two seconds)`)
+  step(`a window with slow meters moves while sound runs (${during} times in two seconds, meters ${shown} times)`)
 }
 
 // The knob of the same plugin multiplies the sound, so a test can work out what a lane does.
