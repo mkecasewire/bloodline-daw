@@ -312,7 +312,7 @@ pub fn draw_ideas(mut v: ui.View<Msg>, m: Model) {
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
     let pad = ui.Insets { left: ideas_x().to_f32(), top: ideas_y(m).to_f32(), right: 0.0, bottom: 0.0 }
     v.stack("ideas", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
-        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DARK)), corners: .Sharp, overlay: true, blocks_input: true })
+        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, overlay: true, blocks_input: true })
         v.stack("box", ui.Box { w: px(IDEAS_W), h: px(IDEAS_H), style: frame }) { mut v => draw_idea(mut v, m, m.ideas) }
     }
 }

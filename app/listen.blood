@@ -169,7 +169,7 @@ priv fn listen_panel(mut v: ui.View<Msg>, m: Model) {
             v.decorative()
             v.col("body", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 6.0 }) { mut v =>
                 line(mut v, "title", title, 14.0, ui.FACE_SEMIBOLD, TEXT)
-                line(mut v, "clip", c.name, 11.0, 0, DIM_TEXT)
+                whole_line(mut v, "clip", c.name, 11.0, 0, DIM_TEXT)
                 if choosing {
                     for (action, label, hint) in [
                         (ListenAction.Hits, "Hits and tones", "Separate attacks, sustained sounds and the rest."),

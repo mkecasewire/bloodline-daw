@@ -162,7 +162,7 @@ pub fn draw_controllers_page(mut v: ui.View<Msg>, m: Model, w: f64, text_x: f64,
     match c.state {
         .Disconnected => {
             write(mut v, "Connect a MIDI knob box or Mackie Control desk to move the mix.", text_x, 38.0, content_w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-            write(mut v, "MIDI is asked for only when you connect. Assignments stay in this browser.", text_x, 56.0, content_w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            write(mut v, "MIDI is asked for when you connect. Assignments stay here.", text_x, 56.0, content_w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             placed(mut v, "connect", text_x, 82.0) { mut v => button(mut v, "press", "Connect", .On, 100.0, 26.0, false, Msg.Controllers { msg: .Connect }) }
             draw_assigned(mut v, c, text_x, pages_w, w, 124.0)
         }

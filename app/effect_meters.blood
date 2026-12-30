@@ -148,8 +148,8 @@ pub fn draw_effect_meters(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let room = m.w - FILES_W - 370.0 - 64.0 - 40.0 - compare
     let cuts = turns_down(x.kind)
     let matches = !output_settings(x).is_empty()
-    let needle: f64 = if !cuts { 0.0 } else if room >= 566.0 { 256.0 } else { 186.0 }
-    let button_w: f64 = if matches { 84.0 } else { 0.0 }
+    let button_w: f64 = if matches && room >= 84.0 { 84.0 } else { 0.0 }
+    let needle: f64 = if !cuts || room - button_w < 186.0 { 0.0 } else if room >= 566.0 { 256.0 } else { 186.0 }
     let levels = room - needle - button_w >= 226.0
     let words: f64 = if levels { 226.0 } else if room - needle - button_w >= 100.0 { 100.0 } else { 0.0 }
     v.row("meters", ui.Box { w: px(needle + words + button_w), h: .Fill, align: .Center }) { mut v =>
@@ -160,13 +160,13 @@ pub fn draw_effect_meters(mut v: ui.View<Msg>, m: Model, d: Dock) {
             let most: f64 = 0.0
             for r in e.recent { most = std.f64.max(most, r.to_f64()) }
             let bar = needle > 200.0
-            if cuts && bar {
+            if bar {
                 block(mut v, 66.0, 10.0, 64.0, 12.0, rgb(RULE))
                 block(mut v, 67.0, 11.0, 62.0, 10.0, rgb(TROUGH))
                 block(mut v, 67.0, 11.0, std.f64.round(62.0 * std.f64.min(1.0, now / CUT_RANGE)), 10.0, rgb(ON))
                 if most > 0.05 { block(mut v, 67.0 + std.f64.round(60.0 * std.f64.min(1.0, most / CUT_RANGE)), 8.0, 2.0, 16.0, rgb(TEXT)) }
             }
-            if cuts {
+            if needle > 0.0 {
                 write(mut v, "Turns down", 0.0, 9.0, 64.0, 14.0, TEXT, small)
                 write(mut v, "${std.text.fmt_f64_fixed(now, 1)} dB, most ${std.text.fmt_f64_fixed(most, 1)}", if bar { 136.0 } else { 66.0 }, 9.0, 116.0, 14.0, TEXT, number)
             }
@@ -181,7 +181,7 @@ pub fn draw_effect_meters(mut v: ui.View<Msg>, m: Model, d: Dock) {
             } else if e.at(LEVEL_IN) > SILENT { "Listening…" } else { "" }
             write(mut v, difference, needle + words - 92.0, 9.0, 88.0, 14.0, TEXT, number)
         }
-        if matches {
+        if button_w > 0.0 {
             button(mut v, "match", "Match level", if e.louder().is_some() { .Plain } else { .Off }, 80.0, 21.0, false, Msg.MatchLevel)
             v.describe(0, "Changes the output so that the effect is as loud as what goes in")
         }
@@ -223,7 +223,7 @@ priv fn draw_transfer(mut v: ui.View<Msg>, m: Model, x: session.Device) {
                 let part = i.to_f64() / 4.0
                 let text = level_name(p.max + (p.min - p.max) * part)
                 write(mut v, text, 0.0, std.f64.max(0.0, top + high * part - 7.0), left - 4.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
-                if i < 4 { write(mut v, text, left + wide * (1.0 - part) - 28.0, h - 17.0, 36.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center)) }
+                if i < 4 && wide * (1.0 - part) >= 66.0 { write(mut v, text, left + wide * (1.0 - part) - 28.0, h - 17.0, 36.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center)) }
             }
             write(mut v, "Out", left + 4.0, top + 2.0, 40.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
             write(mut v, "In, dB", left, h - 17.0, 40.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))

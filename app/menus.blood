@@ -160,6 +160,12 @@ pub fn line(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, ink: 
     v.text(key, text, style)
 }
 
+/// A line as wide as its panel. The width `line` guesses can cut the last letter of a name.
+pub fn whole_line(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, ink: u32) {
+    let style = v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(ink)) })
+    v.text_box(key, text, .Fill, .Fixed { pt: size + 4.0 }, style)
+}
+
 /// A box over everything. A click elsewhere closes it.
 pub fn panel(mut v: ui.View<Msg>, m: Model, x: f64, y: f64, w: f64, h: f64, body: |mut ui.View<Msg>| -> ()) {
     over_all(mut v, m) { mut v => box_at(mut v, m, "place", x, y, w, h, body) }
@@ -188,7 +194,7 @@ pub fn box_at(mut v: ui.View<Msg>, m: Model, key: str, x: f64, y: f64, w: f64, h
         right: 0.0, bottom: 0.0
     }
     v.col(key, ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
-        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DARK)), corners: .Sharp, pad: ui.Insets.all(1.0) })
+        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, pad: ui.Insets.all(1.0) })
         v.col("box", ui.Box { w: px(w + 2.0), h: px(h + 2.0), style: frame }, body)
     }
 }
@@ -337,26 +343,27 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
     let rows: Vec<(str, str)> = []
     for c in commands(m) { let keys = m.keys_of(c); if !keys.is_empty() && !(c.reach is .Line) { rows.push((keys, c.name.clone())) } }
     // Lines move together in a low window. Where they would touch, the keys are left to their page in the preferences.
-    if m.h < 14.0 * ((rows.len() + 1) / 2).to_f64() + 82.0 { rows.clear() }
-    let split = (rows.len() + 1) / 2
-    let columns = if split == 0 { 1.0 } else { 3.0 }
-    let wide = std.f64.min(350.0, (m.w - 60.0) / columns)
-    let most = std.num.max(split, mouse.len()).to_f64()
-    let line_h = std.f64.min(18.0, (m.h - 82.0) / most)
-    let height = line_h * most + 80.0
+    if m.h < 14.0 * ((rows.len() + mouse.len() + 4) / 3).to_f64() + 82.0 { rows.clear() }
+    let keyed = rows.len()
     for x in mouse { rows.push((x.0.clone(), x.1.clone())) }
-    let keyed = rows.len() - mouse.len()
-    panel(mut v, m, (m.w - columns * wide - 20.0) / 2.0, 60.0, columns * wide + 20.0, height) { mut v =>
+    // Three columns of the same length. The mouse comes last, below an empty row and its title.
+    let split = (rows.len() + 4) / 3
+    let wide = std.f64.min(350.0, (m.w - 20.0) / 3.0)
+    let step = std.f64.min(18.0, (m.h - 82.0) / split.to_f64())
+    let (size, keys): (f32, f64) = if wide < 350.0 { (10.0, 110.0) } else { (11.0, 126.0) }
+    let height = step * split.to_f64() + 80.0
+    panel(mut v, m, (m.w - 3.0 * wide - 20.0) / 2.0, 60.0, 3.0 * wide + 20.0, height) { mut v =>
         v.stack("list", ui.Box { h: .Fill }) { mut v =>
-            for (i, title) in [(0.0f64, "Keyboard"), (columns - 1.0, "Mouse")] { if split == 0 && title == "Keyboard" { continue }; write(mut v, title, 16.0 + i * wide, 12.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD)) }
+            if keyed > 0 { write(mut v, "Keyboard", 16.0, 12.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD)) }
             for i in 0..rows.len() {
-                let (column, row): (u64, u64) = if i >= keyed { (columns.to_u64() - 1, i - keyed) } else { (i / split, i % split) }
-                let x = 16.0 + wide * column.to_f64()
-                let y = 38.0 + line_h * row.to_f64()
-                write(mut v, rows[i].0, x, y, 124.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
-                write(mut v, rows[i].1, x + 126.0, y, wide - 134.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+                let place = if i >= keyed { i + 2 } else { i }
+                let x = 16.0 + wide * (place / split).to_f64()
+                let y = 38.0 + step * (place % split).to_f64()
+                if i == keyed { write(mut v, "Mouse", x, y - step - 2.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD)) }
+                write(mut v, rows[i].0, x, y, keys - 2.0, 14.0, TEXT, ui.Font.sized(size, ui.FACE_SEMIBOLD))
+                write(mut v, rows[i].1, x + keys, y, wide - keys - 8.0, 14.0, DIM_TEXT, ui.Font.sized(size, 0))
             }
-            let pad = ui.Insets { left: (columns * wide - 220.0).to_f32(), top: (height - 34.0).to_f32(), right: 0.0, bottom: 0.0 }
+            let pad = ui.Insets { left: (3.0 * wide - 220.0).to_f32(), top: (height - 34.0).to_f32(), right: 0.0, bottom: 0.0 }
             v.col("place", ui.Box { h: .Fill, pad }) { mut v => v.row("row", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
                 button(mut v, "change", "Change the keys…", .Plain, 134.0, 24.0, false, Msg.Preferences { page: .Keyboard })
                 button(mut v, "close", "Close", .Plain, 74.0, 24.0, false, Msg.Escape)
