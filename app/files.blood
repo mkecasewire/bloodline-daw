@@ -57,6 +57,7 @@ pub fn Model.step_file(mut m: Model, down: bool, mut cmds: ui.Cmds<Msg>) {
 
 priv fn in_song(m: Model, id: u32) -> bool {
     m.song.project().clips.view_of().any({ c => c.sample == id }) || in_cells(m, id) || in_sampled(m, id)
+        || m.song.project().tracks.view_of().any({ t => t.frozen is .Some(f) && f.sample == id })
 }
 
 /// Removes complete unused files only. Session also protects both directions of history.

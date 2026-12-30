@@ -1,4 +1,4 @@
-/// Hearing yourself through the effects of the armed track while you play or sing.
+/// Hearing yourself through the effects of the armed tracks while you play or sing.
 namespace app;
 
 // Requests to the host; see docs/architecture.md.
@@ -21,7 +21,7 @@ pub struct Hearing {
 
 /// Turns hearing the input on or off. It is always off for an input that was just opened.
 pub fn Model.hear(mut m: Model, on: bool) {
-    if on && (m.rec.armed.is_none() || m.rec.input != INPUT_OPEN) { m.notice = "Open an input first."; return }
+    if on && (m.rec.armed.is_empty() || m.rec.input != INPUT_OPEN) { m.notice = "Open an input first."; return }
     if on == m.rec.hear.on { return }
     m.rec.hear.on = on
     m.rec.hear.trip = 0.0
@@ -31,9 +31,9 @@ pub fn Model.hear(mut m: Model, on: bool) {
     m.stale = true
 }
 
-/// The armed track is the one that is heard.
+/// The armed tracks are those that are heard. The host asks for them with `app_input_routes`.
 fn Model.hear_armed(mut m: Model) {
-    if m.rec.hear.on && m.rec.armed is .Some(id) { m.ask(HEAR, id.to_f64()) }
+    if m.rec.hear.on && !m.rec.armed.is_empty() { m.ask(HEAR, 1.0) }
 }
 
 /// Leaves effects that look ahead out, or not.
@@ -82,11 +82,11 @@ priv fn delay_text(h: Hearing) -> str {
 }
 
 /// How much room the controls take at the bottom of the level.
-fn hear_h(m: Model) -> f64 { if m.rec.armed.is_none() { 0.0 } else if late_effects(m).is_empty() { 28.0 } else { 54.0 } }
+fn hear_h(m: Model) -> f64 { if m.rec.armed.is_empty() { 0.0 } else if late_effects(m).is_empty() { 28.0 } else { 54.0 } }
 
 /// Draws the switch, the delay and the word about headphones, from `top` down.
 fn draw_hear(mut v: ui.View<Msg>, m: Model, top: f64, w: f64) {
-    if m.rec.armed.is_none() { return }
+    if m.rec.armed.is_empty() { return }
     let h = m.rec.hear
     let late = late_effects(m)
     let x = 12.0 + HEAR_W + 10.0
@@ -99,7 +99,7 @@ fn draw_hear(mut v: ui.View<Msg>, m: Model, top: f64, w: f64) {
     }
     v.col("hear", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets { left: 12.0, top: top.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
         button(mut v, "on", "Hear yourself", if h.on { .On } else { .Plain }, HEAR_W, 22.0, false, Msg.HearInput)
-        v.describe(if h.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Plays the input through the effects of the armed track. Use headphones. The recording stays without effects.")
+        v.describe(if h.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Plays the input through the effects of its armed track. Use headphones. The recording stays without effects.")
         if !late.is_empty() {
             button(mut v, "late", "Leave out", if h.leave_late { .On } else { .Plain }, HEAR_W, 22.0, false, Msg.LeaveLate)
             v.describe(if h.leave_late { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Plays the song without the effects that add delay while you hear yourself")
