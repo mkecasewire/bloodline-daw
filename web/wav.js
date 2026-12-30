@@ -12,7 +12,7 @@ const SILENCE = 1e-5
 const FRAME_BYTES = 6
 const MAX_FRAMES = Math.floor((0xffffffff - HEADER_BYTES) / FRAME_BYTES)
 
-/** Renders a whole arrangement and lets its effects ring out. The engine must already hold its samples. */
+/** Renders a whole arrangement and lets its effects ring out, without the delay they add at the start. The engine must already hold its samples. */
 export async function renderMix(engine, plan, rate) {
   const frames = Math.round(planSeconds(plan) * rate)
   if (!frames) throw Error('There is nothing to export yet')
@@ -21,27 +21,32 @@ export async function renderMix(engine, plan, rate) {
   if (code) throw Error(`The engine refused the arrangement (code ${code})`)
   engine.x.bl_play(engine.handle, 0)
   const blocks = []
+  // Frames still to leave out, before the first frame of the arrangement arrives.
+  let early = engine.x.bl_latency(engine.handle)
   let peak = 0
   let length = 0
   // The end of the clips, or of the last sound after them.
   let end = frames
   async function add(size) {
     engine.render(size)
-    const block = [engine.left.slice(), engine.right.slice()]
+    const from = Math.min(early, size)
+    early -= from
+    const block = [engine.left.slice(from), engine.right.slice(from)]
+    const kept = size - from
     for (const data of block) {
-      for (let i = 0; i < size; i++) {
+      for (let i = 0; i < kept; i++) {
         const level = Math.abs(data[i])
         peak = Math.max(peak, level)
         if (level > SILENCE) end = Math.max(end, length + i + 1)
       }
     }
     blocks.push(block)
-    length += size
+    length += kept
     if (blocks.length % BLOCKS_PER_SLICE === 0) await breathe()
   }
-  while (length < frames) await add(Math.min(BLOCK, frames - length))
+  for (let left = frames; left > 0; left -= BLOCK) await add(Math.min(BLOCK, left))
   engine.x.bl_stop(engine.handle)
-  while (engine.x.bl_ringing(engine.handle) && length < MAX_FRAMES) await add(Math.min(BLOCK, MAX_FRAMES - length))
+  while ((engine.x.bl_ringing(engine.handle) || length < frames) && length < MAX_FRAMES) await add(Math.min(BLOCK, MAX_FRAMES - length))
   while (length > end) {
     const last = blocks.pop()
     length -= last[0].length

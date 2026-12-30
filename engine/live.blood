@@ -1,0 +1,53 @@
+/// Notes played by hand, beside the written ones.
+namespace engine
+
+/// Starts or ends a note on a track, heard from the next block on, also while the song is stopped. `velocity` is over 0
+/// and up to 1; an end ignores it. False, and no change, for a track that is unknown, silent or without an instrument.
+/// The end of a note that no longer sounds is accepted.
+pub fn Engine.play_live(mut e: Engine, track: u32, key: u32, velocity: f64, on: bool) -> bool {
+    if key > 127 || (on && !(velocity > 0.0 && velocity <= 1.0)) { return false }
+    let .Some(i) = e.current.strips.view_of().find_index({ s => s.id == track.to_u64() }) else { return false }
+    let slot = e.current.players[i]
+    if slot == NO_UNIT { return false }
+    if !on {
+        e.players[slot].lift(key.to_u64())
+        return true
+    }
+    if !e.current.plan.tracks[i].audible { return false }
+    e.players[slot].strike(key.to_u64(), velocity)
+    if !e.live() {
+        // A stopped song sounds as it does after a stop: instruments and effects, no clips.
+        e.tailing = true
+        e.tail = 0
+        e.tail_from = 0
+        e.fade = ramp_at(1.0)
+    } else if e.fade.target == 0.0 {
+        e.end_fade()
+    }
+    true
+}
+
+priv fn Player.strike(mut p: Player, key: u64, velocity: f64) {
+    if p.stale { p.drain() }
+    let _ = p.instrument.note_on(key.to_u32(), velocity)
+    if !p.live[key] { p.live_keys += 1 }
+    p.live[key] = true
+}
+
+/// A written note that holds the same key keeps it.
+priv fn Player.lift(mut p: Player, key: u64) {
+    if !p.live[key] { return }
+    p.live[key] = false
+    p.live_keys -= 1
+    if p.ends[key] == 0 && p.kind != synth.DRUMS { p.instrument.note_off(key.to_u32()) }
+}
+
+fn Player.forget_live(mut p: Player) {
+    p.live = [false; 128]
+    p.live_keys = 0
+}
+
+/// Whether a key is held by hand, so the ringing after a stop has no end yet.
+fn Engine.live_held(e: Engine) -> bool {
+    e.current.players.view_of().any({ slot => slot != NO_UNIT && e.players[slot].live_keys > 0 })
+}

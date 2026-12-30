@@ -22,7 +22,7 @@ pub const PLAN_DEVICE: u32 = 7
 pub const PLAN_ROUTING: u32 = 8
 /// A note is invalid, out of order or on a group or return.
 pub const PLAN_NOTE: u32 = 9
-/// Automation is not supported yet.
+/// A lane, target or point is invalid.
 pub const PLAN_AUTOMATION: u32 = 10
 /// The engine needs a whole plan.
 pub const PLAN_MATERIAL: u32 = 11
@@ -54,6 +54,9 @@ priv const DECLICK_S: f64 = 0.001
 @derive(Copy, Eq)
 priv struct TrackSpec {
     id: u64
+    /// Stored controls before mute and panning.
+    gain: f32 = 1.0
+    pan: f32 = 0.0
     left: f32
     right: f32
     audible: bool
@@ -122,6 +125,9 @@ priv struct Plan {
     /// Sorted by track, then start. Those of track `i` are rows `note_rows[i]..note_rows[i + 1]`.
     notes: Vec<Note> = []
     note_rows: Vec<u64> = []
+    /// Sorted by what, index and parameter, with the points left in plan order.
+    lanes: Vec<Lane> = []
+    points: Vec<Point> = []
 }
 
 priv fn in_range(x: f64, lo: f64, hi: f64) -> bool { x >= lo && x <= hi }
@@ -140,6 +146,14 @@ priv fn flag(x: f64) -> Option<bool> {
     if x == 0.0 { .Some(false) } else if x == 1.0 { .Some(true) } else { .None }
 }
 
+/// Exactly unity in the centre, so an untouched track passes through bit for bit.
+priv fn stereo_levels(gain: f32, pan: f32, audible: bool) -> (f32, f32) {
+    if !audible { return (0.0, 0.0) }
+    if pan == 0.0 { return (gain, gain) }
+    let (l, r) = audio.equal_power_pan(pan)
+    (gain * l, gain * r)
+}
+
 /// Reads either form of plan, or says which error code refuses it.
 priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     if words.len() < HEADER_WORDS { return .Err(PLAN_LENGTH) }
@@ -156,9 +170,12 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let .Some(full) = flag(words[14]) else { return .Err(PLAN_HEADER) }
     let .Some(clip_count) = whole(words[15], MAX_CLIPS) else { return .Err(PLAN_HEADER) }
     let .Some(note_count) = whole(words[16], MAX_NOTES) else { return .Err(PLAN_NOTE) }
-    if words[17] != 0.0 || words[18] != 0.0 { return .Err(PLAN_AUTOMATION) }
+    let .Some(lane_count) = whole(words[17], MAX_LANES) else { return .Err(PLAN_AUTOMATION) }
+    let .Some(point_count) = whole(words[18], MAX_POINTS) else { return .Err(PLAN_AUTOMATION) }
+    if point_count < lane_count || (lane_count == 0 && point_count != 0) { return .Err(PLAN_AUTOMATION) }
     let .Some(cell_count) = whole(words[19], MAX_CELLS) else { return .Err(PLAN_CELL) }
-    if material == 0 || (!full && clip_count + note_count + cell_count != 0) { return .Err(PLAN_HEADER) }
+    let material_rows = clip_count + note_count + lane_count + point_count + cell_count
+    if material == 0 || (!full && material_rows != 0) { return .Err(PLAN_HEADER) }
     let devices_at = HEADER_WORDS + track_count * TRACK_WORDS
     let params_at = devices_at + device_count * DEVICE_WORDS
     let device_samples_at = params_at + param_count
@@ -166,7 +183,9 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let clips_at = sends_at + send_count * SEND_WORDS
     let counts_at = clips_at + clip_count * CLIP_WORDS
     let notes_at = counts_at + if full { track_count } else { 0 }
-    let cells_at = notes_at + note_count * NOTE_WORDS
+    let lanes_at = notes_at + note_count * NOTE_WORDS
+    let points_at = lanes_at + lane_count * LANE_WORDS
+    let cells_at = points_at + point_count * POINT_WORDS
     if words.len() != cells_at + cell_count * CELL_WORDS {
         return .Err(PLAN_LENGTH)
     }
@@ -195,10 +214,10 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         let .Some(audible) = flag(t[3]) else { return .Err(PLAN_TRACK) }
         if !in_range(t[1], 0.0, MAX_GAIN) || !in_range(t[2], -1.0, 1.0) { return .Err(PLAN_TRACK) }
         if !ids.insert(id) { return .Err(PLAN_TRACK) }
-        let gain: f32 = if audible { t[1].to_f32() } else { 0.0 }
-        // Exactly 1 in the centre, so an untouched track passes through bit for bit.
-        let (l, r) = if t[2] == 0.0 { (1.0f32, 1.0f32) } else { audio.equal_power_pan(t[2].to_f32()) }
-        tracks.push(TrackSpec { id, left: gain * l, right: gain * r, audible, kind, out })
+        let gain = t[1].to_f32()
+        let pan = t[2].to_f32()
+        let (left, right) = stereo_levels(gain, pan, audible)
+        tracks.push(TrackSpec { id, gain, pan, left, right, audible, kind, out })
     }
 
     let params = words[params_at..device_samples_at]
@@ -285,9 +304,12 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     }
     clips.sort_by { a, b => if a.track != b.track { a.track.cmp(b.track) } else { a.start.cmp(b.start) } }
     join_clips(mut clips)
-    let .Some((notes, note_rows)) = read_notes(words[counts_at..notes_at], words[notes_at..cells_at], tracks, rate) else {
+    let .Some((notes, note_rows)) = read_notes(words[counts_at..notes_at], words[notes_at..lanes_at], tracks, rate) else {
         return .Err(PLAN_NOTE)
     }
+
+    let .Some((lanes, points)) = read_automation(words[lanes_at..points_at], words[points_at..cells_at], track_count, devices, sends)
+        else { return .Err(PLAN_AUTOMATION) }
 
     let loop_start = to_frame(words[5], rate)
     let shortest = std.num.max(1, to_frame(MIN_LOOP_S, rate))
@@ -308,6 +330,8 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         clips: move clips
         notes: move notes
         note_rows: move note_rows
+        lanes: move lanes
+        points: move points
     })
 }
 
