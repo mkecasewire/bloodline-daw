@@ -1,7 +1,7 @@
 // Tests for web/note-input.js using a fake navigator.requestMIDIAccess, fake AudioContext and real Event dispatch.
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, test } from 'node:test'
-import { shortcutCode } from './blood-ui/host.js'
+import { shortcutCode, worksWhileTyping } from './blood-ui/host.js'
 import {
   createNoteInput,
   explainMidiError,
@@ -860,4 +860,20 @@ test('re-entrant releaseAll inside onNote does not double-release', () => {
   input.releaseAll()
   assert.equal(tracker.active.size, 0)
   assert.equal(tracker.events.filter((e) => e.type === 'off').length, 3)
+})
+
+test('in text fields only Ctrl+K reaches the app, and the list keys in a menu', () => {
+  const works = (event, inMenu) => {
+    const e = { ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...event }
+    const mods = e.ctrlKey ? 1 : 0
+    return worksWhileTyping(shortcutCode(e), mods, inMenu)
+  }
+  assert.equal(works({ key: 'k', ctrlKey: true }, false), true)
+  assert.equal(works({ key: 'k' }, true), false)
+  for (const key of ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']) {
+    assert.equal(works({ key }, true), true)
+    assert.equal(works({ key }, false), false)
+  }
+  for (const key of [' ', 'm', 'Delete', 'Home', 'ArrowLeft']) assert.equal(works({ key }, true), false)
+  assert.equal(works({ key: 'a', ctrlKey: true }, true), false)
 })

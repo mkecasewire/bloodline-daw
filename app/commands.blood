@@ -1,0 +1,464 @@
+/// Every command in one table, and the search that finds commands, tracks, clips and files by typing (Ctrl+K).
+namespace app
+
+/// A command. The search shows its name and shortcut, and runs its message as a menu or a key would.
+pub struct Command {
+    pub name: str
+    pub msg: Msg
+    /// The shortcut as the help writes it. `shortcuts` in view.blood listens for it.
+    pub keys: str = ""
+    pub needs: Need = .Nothing
+    /// Its result shows only in the arrangement, so the mixer and the launcher close.
+    pub lanes: bool = false
+    /// It works on the chosen track, whose row comes into view.
+    pub track: bool = false
+}
+
+/// What a command works on. Without it, the search says what to do first.
+@derive(Copy, Eq)
+pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Notes, Time, Track, Plain, Group, NoteTrack, Sender, Launcher, Clips, Fits }
+
+/// What the search finds.
+@derive(Eq)
+pub enum Target { Command { name: str }, Track { id: u32 }, Clip { id: u32 }, File { id: u32 } }
+
+/// A line of the results. `side` is its shortcut, or what it is, and `why` says what it still needs.
+pub struct Found { pub target: Target, pub name: str, pub side: str, pub why: str }
+
+/// The state of the search. What was used stays while the window is open, the last first.
+pub struct Finder {
+    pub field: ui.TextField = ui.TextField {}
+    pub found: Vec<Found> = []
+    pub at: u64 = 0
+    pub top: u64 = 0
+    pub used: Vec<Target> = []
+}
+
+/// For the search, and commands that take two steps elsewhere.
+pub enum FindMsg {
+    Toggle
+    Typed { change: ui.FieldChange }
+    Step { by: i64 }
+    /// Runs the chosen line, or the one at a place in the results.
+    Enter
+    Run { at: u64 }
+    AddEffect { kind: u32 }
+    AddPlugin
+    UseInstrument { kind: u32 }
+}
+
+priv const FIND_W: f64 = 480.0
+priv const FIND_ROWS: u64 = 12
+priv const SIDE_W: f64 = 150.0
+priv const USED_KEPT: u64 = 20
+
+/// The table. A new command is one line in it; a test names the menu entries that are missing here.
+pub fn commands(m: Model) -> Vec<Command> {
+    let all = song_commands()
+    all.append_move(clip_commands())
+    all.append_move(track_commands(m))
+    all
+}
+
+priv fn song_commands() -> Vec<Command> {
+    let all: Vec<Command> = [
+        Command { name: "Play or stop", keys: "Space", msg: .PlayStop },
+        Command { name: "Continue from where playback stopped", keys: "Shift+Space", msg: .Continue },
+        Command { name: "Stop and return to the start marker", msg: .Stop },
+        Command { name: "Move the start marker to the beginning", keys: "Home", msg: .MarkerHome },
+        Command { name: "Record or stop recording", msg: .Record },
+        Command { name: "Undo", keys: "Ctrl+Z", msg: .Undo },
+        Command { name: "Redo", keys: "Ctrl+Shift+Z", msg: .Redo },
+        Command { name: "Loop on or off", msg: .ToggleLoop },
+        Command { name: "Metronome on or off", msg: .ToggleMetronome },
+        Command { name: "Type the tempo", msg: .Edit { what: .Tempo } },
+        Command { name: "Add audio track", keys: "Alt+T", msg: .AddTrack },
+        Command { name: "Add instrument track", keys: "Alt+Shift+T", msg: .AddInstrument },
+        Command { name: "Add group", msg: .AddGroup },
+        Command { name: "Add return", msg: .AddReturn },
+        Command { name: "Clear solo on all tracks", msg: .ClearSolo },
+        Command { name: "Import audio", msg: .Import },
+        Command { name: "Import MIDI", msg: .ImportMidi },
+        Command { name: "Import from Ableton…", msg: .OpenLiveSet },
+        Command { name: "Import REAPER project…", msg: .Reaper { msg: .Choose } },
+        Command { name: "Add tracks from a file…", msg: .Tracks { msg: .Choose } },
+        Command { name: "Send tracks as a file…", msg: .Tracks { msg: .Send } },
+        Command { name: "Open file", keys: "Ctrl+O", msg: .OpenFile },
+        Command { name: "Earlier versions…", msg: .Version { action: .Open } },
+        Command { name: "Save a copy", keys: "Ctrl+S", msg: .SaveFile },
+        Command { name: "Export WAV", msg: .Export },
+        Command { name: "Export MIDI of the song", msg: .ExportMidi { scope: .Song } },
+        Command { name: "Finish for release…", msg: .Finish { action: .Open } },
+        Command { name: "Loudness", msg: .ToggleLoudness, lanes: true },
+        Command { name: "Rename the project", msg: .Edit { what: .Name } },
+        Command { name: "New project", msg: .NewProject },
+        Command { name: "Load the demo song", msg: .Demo },
+        Command { name: "Mixer or arrangement", keys: "M", msg: .ToggleMixer },
+        Command { name: "Clip launcher or arrangement", keys: "G", msg: .Launcher { act: .Toggle } },
+        Command { name: "Launcher: Launch the cell", msg: .Launcher { act: .Do { action: .Launch } }, needs: .Launcher },
+        Command { name: "Launcher: Launch the row", msg: .Launcher { act: .Do { action: .LaunchRow } }, needs: .Launcher },
+        Command { name: "Launcher: Stop the track", msg: .Launcher { act: .Do { action: .Stop } }, needs: .Launcher },
+        Command { name: "Launcher: Stop grid", msg: .Launcher { act: .Do { action: .StopAll } }, needs: .Launcher },
+        Command { name: "Launcher: Back to the song on the track", msg: .Launcher { act: .Do { action: .Back } }, needs: .Launcher },
+        Command { name: "Launcher: All back to the song", msg: .Launcher { act: .Do { action: .BackAll } }, needs: .Launcher },
+        Command { name: "Launcher: Details of the cell…", msg: .Launcher { act: .Details }, needs: .Launcher },
+        Command { name: "Launcher: New notes in the cell", msg: .Launcher { act: .NewNotes }, needs: .Launcher },
+        Command { name: "Launcher: Edit notes of the cell", msg: .Launcher { act: .Do { action: .Details } }, needs: .Launcher },
+        Command { name: "Launcher: Copy to the song", msg: .Launcher { act: .ToSong }, needs: .Launcher },
+        Command { name: "Launcher: Copy the cell", msg: .Launcher { act: .Do { action: .Copy } }, needs: .Launcher },
+        Command { name: "Launcher: Paste into the cell", msg: .Launcher { act: .Do { action: .Paste } }, needs: .Launcher },
+        Command { name: "Launcher: Clear the cell", msg: .Launcher { act: .Do { action: .Clear } }, needs: .Launcher },
+        Command { name: "Launcher: Insert stop", msg: .Launcher { act: .Do { action: .InsertStop } }, needs: .Launcher },
+        Command { name: "Launcher: Rename row", msg: .Launcher { act: .Do { action: .RenameRow } }, needs: .Launcher },
+        Command { name: "Launcher: Add row", msg: .Launcher { act: .Do { action: .AddRow } }, needs: .Launcher },
+        Command { name: "Launcher: Move row up", msg: .Launcher { act: .MoveRow { down: false } }, needs: .Launcher },
+        Command { name: "Launcher: Move row down", msg: .Launcher { act: .MoveRow { down: true } }, needs: .Launcher },
+        Command { name: "Launcher: Delete row", msg: .Launcher { act: .DeleteRow }, needs: .Launcher },
+        Command { name: "Ideas", msg: .Idea { action: .Toggle }, lanes: true },
+        Command { name: "Play an instrument", msg: .Live { msg: .Toggle } },
+        Command { name: "Tuner", msg: .Tuner },
+        Command { name: "Preferences: Audio", msg: .Preferences { page: .Audio } },
+        Command { name: "Preferences: Files", msg: .Preferences { page: .Files } },
+        Command { name: "Preferences: Plugins", msg: .Preferences { page: .Plugins } },
+        Command { name: "Guide", msg: .Guide },
+        Command { name: "Keyboard and mouse shortcuts", msg: .Open { menu: .Keys } },
+        Command { name: "Show the whole song", keys: "W", msg: .FitSong, lanes: true },
+        Command { name: "Zoom to the selection", keys: "Z", msg: .View { action: .FitSelection }, lanes: true },
+        Command { name: "Zoom back", keys: "Shift+Z", msg: .View { action: .Back }, lanes: true },
+        Command { name: "Zoom in", keys: "+", msg: .View { action: .In }, lanes: true },
+        Command { name: "Zoom out", keys: "-", msg: .View { action: .Out }, lanes: true },
+        Command { name: "Scroll to earlier in the song", keys: "Page Up", msg: .View { action: .Previous }, lanes: true },
+        Command { name: "Scroll to later in the song", keys: "Page Down", msg: .View { action: .Next }, lanes: true },
+        Command { name: "Follow the playhead by pages", msg: .View { action: .Pages } },
+        Command { name: "Follow: centre the playhead", msg: .View { action: .Centre } },
+        Command { name: "Follow the playhead: turn off", msg: .View { action: .Off } },
+        Command { name: "Snap to the grid on or off", msg: .ToggleSnap },
+        Command { name: "Play or stop the selected audio file", msg: .TogglePreview },
+        Command { name: "Play audio files when selected, on or off", msg: .ToggleAuto },
+        Command { name: "Remove unused audio files…", msg: .Open { menu: .RemoveUnused } },
+        Command { name: "Draw notes", msg: .Roll { msg: .Tool { drawing: true } }, needs: .Notes, lanes: true },
+        Command { name: "Select notes", msg: .Roll { msg: .Tool { drawing: false } }, needs: .Notes, lanes: true },
+        Command { name: "Quantise notes", msg: .Roll { msg: .Quantise }, needs: .Notes, lanes: true },
+        Command { name: "Keep notes on the scale, on or off", msg: .Roll { msg: .ToggleLock }, needs: .Notes, lanes: true },
+    ]
+    for grid in [session.Grid.Adaptive, .Bar, .Half, .Quarter, .Eighth, .Sixteenth, .Off] {
+        all.push(Command { name: "Grid: ${grid_name(grid)}", msg: .SetGrid { grid } })
+    }
+    for n in 2..8 { all.push(Command { name: "Beats per bar: $n/4", msg: .SetBeats { n: n.to_u32() } }) }
+    all
+}
+
+priv fn clip_commands() -> Vec<Command> {
+    [
+        Command { name: "Cut", keys: "Ctrl+X", msg: .Copy { cut: true }, lanes: true },
+        Command { name: "Copy", keys: "Ctrl+C", msg: .Copy { cut: false }, lanes: true },
+        Command { name: "Paste", keys: "Ctrl+V", msg: .Paste, lanes: true },
+        Command { name: "Duplicate the selection", keys: "Ctrl+D", msg: .Duplicate, needs: .Chosen, lanes: true },
+        Command { name: "Delete the selection", keys: "Delete", msg: .Delete, needs: .Chosen, lanes: true },
+        Command { name: "Repeat the selection…", msg: .OpenRepeat, needs: .Selected, lanes: true },
+        Command { name: "Split clips", keys: "Ctrl+E", msg: .Split, lanes: true },
+        Command { name: "Join clips", keys: "Ctrl+J", msg: .Join, lanes: true },
+        Command { name: "Rename clip", keys: "F2", msg: .Rename, needs: .Clip, lanes: true },
+        Command { name: "Select all clips", keys: "Ctrl+A", msg: .SelectAll, lanes: true },
+        Command { name: "Loop selection", keys: "Ctrl+L", msg: .LoopSelection, lanes: true },
+        Command { name: "Move clips earlier", keys: "Left", msg: .MoveSelection { direction: .Left, fine: false }, lanes: true },
+        Command { name: "Move clips later", keys: "Right", msg: .MoveSelection { direction: .Right, fine: false }, lanes: true },
+        Command { name: "Move clips a little earlier", keys: "Shift+Left", msg: .MoveSelection { direction: .Left, fine: true }, lanes: true },
+        Command { name: "Move clips a little later", keys: "Shift+Right", msg: .MoveSelection { direction: .Right, fine: true }, lanes: true },
+        Command { name: "Move clips to the track above", keys: "Up", msg: .MoveSelection { direction: .Up, fine: false }, lanes: true },
+        Command { name: "Move clips to the track below", keys: "Down", msg: .MoveSelection { direction: .Down, fine: false }, lanes: true },
+        Command { name: "Show the selected clip below the tracks", msg: .ShowClip, lanes: true },
+        Command { name: "Open the right-click menu", keys: "Shift+F10", msg: .MenuKey, lanes: true },
+        Command { name: "New note clip", msg: .NewNotes { track: 0 }, lanes: true },
+        Command { name: "Edit notes", keys: "Enter", msg: .EditNotes { clip: 0 }, needs: .NoteClip, lanes: true },
+        Command { name: "Export MIDI of the selected clips", msg: .ExportMidi { scope: .Clips }, needs: .NoteClip },
+        Command { name: "Edit audio: Reverse", msg: .EditSound { edit: .Reverse }, needs: .Audio, lanes: true },
+        Command { name: "Edit audio: Normalise…", msg: .EditSound { edit: .Normalise }, needs: .Audio, lanes: true },
+        Command { name: "Edit audio: Remove silence at the ends", msg: .EditSound { edit: .Silence }, needs: .Audio, lanes: true },
+        Command { name: "Edit audio: Make mono", msg: .EditSound { edit: .Mono }, needs: .Audio, lanes: true },
+        Command { name: "Edit audio: Swap left and right", msg: .EditSound { edit: .Swap }, needs: .Audio, lanes: true },
+        Command { name: "Edit audio: Remove offset", msg: .EditSound { edit: .Offset }, needs: .Audio, lanes: true },
+        Command { name: "Turn upside down…", msg: .Tool { action: .Invert }, needs: .Audio, lanes: true },
+        Command { name: "Bounce in place", msg: .Render { msg: .Bounce }, needs: .Clips, lanes: true },
+        Command { name: "Turn into notes…", msg: .Hear { action: .Open }, needs: .Audio, lanes: true },
+        Command { name: "Tempo and pitch…", msg: .OpenTempoPitch { fit: false }, needs: .Audio, lanes: true },
+        Command { name: "Fit to the song", msg: .OpenTempoPitch { fit: true }, needs: .Fits, lanes: true },
+        Command { name: "Copy to launcher", msg: .Launcher { act: .CopyClips }, needs: .Clips },
+        Command { name: "Insert silence here", msg: .Ripple { edit: .Insert }, needs: .Time, lanes: true },
+        Command { name: "Remove this time", msg: .Ripple { edit: .Remove }, needs: .Time, lanes: true },
+        Command { name: "Repeat this time", msg: .Ripple { edit: .Repeat }, needs: .Time, lanes: true },
+    ]
+}
+
+priv fn track_commands(m: Model) -> Vec<Command> {
+    let id = chosen_track(m) ?? 0
+    let all: Vec<Command> = [
+        Command { name: "Rename track", msg: .Edit { what: .Track { id } }, needs: .Track, track: true },
+        Command { name: "Duplicate track", msg: .DuplicateTrack { id }, needs: .Track, track: true },
+        Command { name: "Delete track", msg: .DeleteTrack { id }, needs: .Track, track: true },
+        Command { name: "Mute track on or off", msg: .ToggleMute { id }, needs: .Track, track: true },
+        Command { name: "Solo track on or off", msg: .ToggleSolo { id }, needs: .Track, track: true },
+        Command { name: "Fold or open track", msg: .Fold { id }, needs: .Track, lanes: true, track: true },
+        Command { name: "Freeze the track, or a group and its tracks", msg: .Render { msg: .Freeze { id } }, needs: .Track, track: true },
+        Command { name: "Unfreeze the track, or a group and its tracks", msg: .Render { msg: .Unfreeze { id } }, needs: .Track, track: true },
+        Command { name: "Flatten to audio", msg: .Render { msg: .Flatten { id } }, needs: .Plain, track: true },
+        Command { name: "Show or hide automation", msg: .ToggleTrackAutos { id }, needs: .Track, lanes: true, track: true },
+        Command { name: "Choose track to record", msg: .Arm { id }, needs: .Plain, track: true },
+        Command { name: "New note clip on the track", msg: .NewNotes { track: id }, needs: .Plain, lanes: true, track: true },
+        Command { name: "Export MIDI of the track", msg: .ExportMidi { scope: .Track { id } }, needs: .NoteTrack, track: true },
+        Command { name: "Group track", msg: .Group { id }, needs: .Plain, track: true },
+        Command { name: "Ungroup", msg: .Ungroup { id }, needs: .Group, track: true },
+        Command { name: "Send track to…", msg: .Open { menu: .Sends { id } }, needs: .Sender, track: true },
+        Command { name: "Instrument of the track", msg: .Instrument { msg: .Open { track: id } }, needs: .Plain, track: true },
+        Command { name: "Effects of the track", msg: .ShowEffects { track: id }, track: true },
+        Command { name: "Add effect: VST3 plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true },
+    ]
+    for kind in catalog.EFFECTS {
+        all.push(Command { name: "Add effect: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .AddEffect { kind } }, track: true })
+    }
+    for kind in catalog.INSTRUMENTS {
+        all.push(Command { name: "Use instrument: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .UseInstrument { kind } }, needs: .Plain, track: true })
+    }
+    for colour in 0..12 {
+        all.push(Command { name: "Track colour ${colour + 1}", msg: .Colour { id, colour: colour.to_u32() }, needs: .Track, track: true })
+    }
+    all
+}
+
+// What must be done before a command can run, empty when nothing is missing.
+priv fn missing(m: Model, needs: Need) -> str {
+    let id = chosen_track(m) ?? 0
+    let kind = if m.song.track(id) is .Some(t) { Option<u32>.Some(t.kind) } else { Option<u32>.None }
+    let some = m.range.is_some() || !m.picked.is_empty()
+    let clips = m.song.project().clips.view_of()
+    let (met, why) = match needs {
+        .Nothing => (true, "")
+        .Selected => (some, "Select clips or drag across audio first.")
+        .Chosen => (some || (m.on_track && m.track.is_some()), "Select clips, time or a track first.")
+        .Clip => (m.picked.len() == 1, "Select one clip first.")
+        .Audio => (m.picked.len() == 1 && m.song.clip(m.picked[0]) is .Some(c) && m.song.sample(c.sample).is_some(), "Select one audio clip first.")
+        .NoteClip => (m.picked.view_of().any({ x => m.song.clip_notes(x).is_some() }), "Select a note clip first.")
+        .Notes => (m.notes.is_some(), "Open the notes of a clip first.")
+        .Time => (m.range.is_some(), "Drag across the tracks to select time first.")
+        .Track => (kind.is_some(), "Select a track first.")
+        .Plain => (kind == .Some(session.TRACK), "Select an audio or instrument track first.")
+        .Group => (kind == .Some(session.GROUP), "Select a group first.")
+        .NoteTrack => (clips.any({ c => c.track == id && m.song.clip_notes(c.id).is_some() }), "Select a track with note clips first.")
+        .Launcher => (m.launch.open, "Open the clip launcher first.")
+        .Clips => (!m.picked.is_empty(), "Select clips first.")
+        .Fits => (tempo_commands(m) == 2, "Select one audio clip whose tempo is known first.")
+        .Sender => (kind.is_some() && kind != .Some(session.RETURN) && m.song.project().tracks.view_of().any({ t => t.kind == session.RETURN }), "Select a track first, and add a return.")
+    }
+    if met { "" } else { why }
+}
+
+/// Handles a message of the search.
+pub fn on_find(mut m: Model, move msg: FindMsg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Toggle => {
+            m.finish_edit()
+            m.notice = ""
+            if m.menu is .Find { m.menu = .None; return cmds }
+            m.menu = .Find
+            m.find.field = ui.TextField {}
+            m.look_up()
+            cmds.focus(ui.Id.root().child("root").child("menu").child("place").child("box").child("find").child("text"))
+        }
+        .Typed { change } => if m.menu is .Find {
+            let _ = m.find.field.apply_change(change)
+            m.look_up()
+        }
+        .Step { by } => if m.menu is .Find && !m.find.found.is_empty() {
+            m.find.at = std.num.clamp(m.find.at.to_i64() + by, 0, m.find.found.len().to_i64() - 1).to_u64()
+            if m.find.at < m.find.top { m.find.top = m.find.at }
+            if m.find.at >= m.find.top + FIND_ROWS { m.find.top = m.find.at + 1 - FIND_ROWS }
+        }
+        .Enter => {
+            let at = m.find.at
+            return run_found(mut m, at, move cmds)
+        }
+        .Run { at } => return run_found(mut m, at, move cmds)
+        .AddEffect { kind } => {
+            let track = chosen_track(m) ?? 0
+            m.target_effects(track)
+            m.on_device(.Add { kind }, mut cmds)
+        }
+        .AddPlugin => if chosen_track(m) is .Some(id) {
+            m.target_effects(id)
+            m.on_plugin(.Choose, mut cmds)
+        }
+        .UseInstrument { kind } => if chosen_track(m) is .Some(id) {
+            open_instrument(mut m, id)
+            m.menu = .None
+            instrument_command(mut m, .Choose { kind })
+        }
+    }
+    cmds
+}
+
+// Runs a command by its message, so it does what it does everywhere, or goes to a track, clip or file.
+priv fn run_found(mut m: Model, at: u64, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if !(m.menu is .Find) || at >= m.find.found.len() { return cmds }
+    let target = m.find.found[at].target.clone()
+    m.menu = .None
+    let used: Vec<Target> = [target.clone()]
+    for x in m.find.used { if x != target && used.len() < USED_KEPT { used.push(x.clone()) } }
+    m.find.used = used
+    match target {
+        .Command { name } => for c in move commands(m) {
+            if c.name != name { continue }
+            let why = missing(m, c.needs)
+            if !why.is_empty() { m.notice = why; return cmds }
+            if c.lanes { m.show_lanes() }
+            if c.track && chosen_track(m) is .Some(id) { m.show_track(id) }
+            return on(mut m, move c.msg, move cmds)
+        }
+        .Track { id } => if m.song.track(id).is_some() {
+            choose_track(mut m, id)
+            m.show_track(id)
+        }
+        .Clip { id } => if m.song.clip(id) is .Some(c) {
+            let (track, start) = (c.track, c.start)
+            m.show_lanes()
+            m.range = .None
+            m.on_track = false
+            m.track = .Some(track)
+            m.picked = [id]
+            m.show_track(track)
+            let x = m.x_of(start)
+            if x < 0.0 || x >= m.timeline_w() {
+                m.left = std.f64.max(0.0, start - m.timeline_w() * 0.1 / m.zoom)
+                m.follow_paused = true
+            }
+        }
+        .File { id } => {
+            m.show_lanes()
+            m.filter = ui.TextField {}
+            m.files_of = .None
+            m.select_file(id, false)
+            m.list_files()
+            if m.files.find_index({ x => x == id }) is .Some(row) {
+                m.files_top = row
+                m.scroll_files(0)
+            }
+        }
+    }
+    m.clamp_view()
+    cmds
+}
+
+// Closes the views that cover the arrangement.
+priv fn Model.show_lanes(mut m: Model) {
+    m.mixer = false
+    if m.launch.open { m.show_launcher(false) }
+}
+
+// Brings a track's row and strip into view.
+priv fn Model.show_track(mut m: Model, id: u32) {
+    if m.song.project().tracks.find_index({ t => t.id == id }) is .Some(row) {
+        let y = m.row_y(row)
+        if y < 0.0 { m.top += y }
+        m.reveal_row(row)
+    }
+    let held = std.mem.replace(mut m.track, .Some(id))
+    m.reveal_strip()
+    m.track = held
+}
+
+/// Lists what has every typed word in its name or kind: what was used last first, then a name that is the
+/// text, those that begin with it, those where every typed word begins one, and the rest, each in the order of the table and the project.
+pub fn Model.look_up(mut m: Model) {
+    let text = std.text.lower(m.find.field.value.trim())
+    let words = [w.clone() for w in text.split(" ") if !w.is_empty()]
+    let ranked: Vec<(u64, Found)> = []
+    for f in move findable(m) {
+        let name = std.text.lower(f.name)
+        let whole = "$name ${std.text.lower(f.side)}"
+        if !words.all({ w => whole.contains(w) }) { continue }
+        let rank = if m.find.used.find_index({ x => x == f.target }) is .Some(i) { i }
+            else if name == text { USED_KEPT }
+            else if whole.starts_with(text) { USED_KEPT + 1 }
+            else if words.all({ w => " $whole".contains(" $w") }) { USED_KEPT + 2 }
+            else { USED_KEPT + 3 }
+        ranked.push((rank, move f))
+    }
+    ranked.sort_by { a, b => a.0.cmp(b.0) }
+    m.find.found.clear()
+    for (_, f) in move ranked { m.find.found.push(move f) }
+    m.find.at = 0
+    m.find.top = 0
+}
+
+priv fn findable(m: Model) -> Vec<Found> {
+    let p = m.song.project()
+    let all: Vec<Found> = []
+    for c in commands(m) {
+        let why = missing(m, c.needs)
+        let side = if !c.keys.is_empty() { c.keys.clone() } else if c.track && why.is_empty() { target_name(m) } else { "" }
+        all.push(Found { target: .Command { name: c.name.clone() }, name: c.name.clone(), side, why })
+    }
+    for t in p.tracks {
+        let side = if t.kind == session.GROUP { "Group" } else if t.kind == session.RETURN { "Return" } else { "Track" }
+        all.push(Found { target: .Track { id: t.id }, name: t.name.clone(), side, why: "" })
+    }
+    for c in p.clips {
+        all.push(Found { target: .Clip { id: c.id }, name: c.name.clone(), side: "Clip at ${session.position_text(c.start, p.beats_per_bar)}", why: "" })
+    }
+    for s in m.song.samples() {
+        if s.complete() { all.push(Found { target: .File { id: s.id }, name: s.name.clone(), side: "Audio file", why: "" }) }
+    }
+    all
+}
+
+priv fn target_name(m: Model) -> str { if m.song.track(chosen_track(m) ?? 0) is .Some(t) { t.name.clone() } else { "Main" } }
+
+/// The wheel over the search scrolls its results.
+pub fn Model.wheel_find(mut m: Model, dy: f64) -> bool {
+    let most = std.u64.saturating_sub(m.find.found.len(), FIND_ROWS)
+    m.find.top = std.num.min(scrolled(m.find.top, m.wheel_rows(dy, ITEM_H)), most)
+    m.stale = true
+    true
+}
+
+/// Draws the search.
+pub fn draw_find(mut v: ui.View<Msg>, m: Model) {
+    let h = 62.0 + ITEM_H * FIND_ROWS.to_f64()
+    panel(mut v, m, (m.w - FIND_W) / 2.0, std.f64.min(80.0, m.h / 8.0), FIND_W, h) { mut v =>
+        v.col("find", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(9.0, 0.0) })
+            let spec = ui.FieldSpec { h: px(34.0), style, font: .Some(ui.Font.sized(14.0, 0)) }
+            v.text_field("text", "Find a command, track, clip or audio file", m.find.field, spec, |move change| Msg.Find { msg: .Typed { change } })
+            v.on_key(.Enter, ui.Mods {}, Msg.Find { msg: .Enter })
+            v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+            v.on_key(.Down, ui.Mods {}, Msg.Find { msg: .Step { by: 1 } })
+            v.on_key(.Up, ui.Mods {}, Msg.Find { msg: .Step { by: -1 } })
+            v.on_key(.PageDown, ui.Mods {}, Msg.Find { msg: .Step { by: FIND_ROWS.to_i64() } })
+            v.on_key(.PageUp, ui.Mods {}, Msg.Find { msg: .Step { by: -FIND_ROWS.to_i64() } })
+            v.col("rows", ui.Box { h: px(ITEM_H * FIND_ROWS.to_f64()) }) { mut v =>
+                if m.find.found.is_empty() { write(mut v, "Nothing has this in its name.", 10.0, 6.0, FIND_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+                for i in m.find.top..std.num.min(m.find.found.len(), m.find.top + FIND_ROWS) { found_row(mut v, m.find.found[i], i, i == m.find.at) }
+            }
+            v.stack("foot", ui.Box { h: px(28.0) }) { mut v =>
+                block(mut v, 0.0, 0.0, FIND_W, 1.0, rgb(SOFT_RULE))
+                write(mut v, "Type parts of words. Up and Down choose, Enter runs it or goes there, Esc closes.", 10.0, 8.0, FIND_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            }
+        }
+    }
+}
+
+priv fn found_row(mut v: ui.View<Msg>, f: Found, at: u64, on: bool) {
+    v.stack_ix(at, ui.Box { w: .Fill, h: px(ITEM_H) }) { mut v =>
+        let ink = if on { WHITE } else if f.why.is_empty() { TEXT } else { FILL }
+        let pad = ui.Insets { left: 10.0, top: 0.0, right: SIDE_W.to_f32(), bottom: 0.0 }
+        let style = v.style(ui.Style {
+            bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
+            color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(11.0, 0), pad
+        })
+        v.button_box("run", f.name, .Fill, .Fill, style, Msg.Find { msg: .Run { at } })
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if f.why.is_empty() { f.side } else { f.why })
+        let place = ui.Insets { left: (FIND_W - SIDE_W).to_f32(), top: 0.0, right: 10.0, bottom: 0.0 }
+        let dim = v.style(ui.Style { font: ui.Font.aligned(11.0, 0, .Right), color: .Some(rgb(if on { WHITE } else { DIM_TEXT })), pad: place })
+        v.text_box("side", f.side, .Fill, .Fill, dim)
+        v.decorative()
+    }
+}

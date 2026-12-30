@@ -237,6 +237,7 @@ test "a cell of notes is made in the menu, written in the editor and copied like
     r.key(SHIFT_KEY, 63245.0)
     r.click_on(0, "New notes")
     assert cells(r) == "Row A/A:A" && cell_notes(r, 0, 0) == ""
+    assert r.controls("+ New note clip").is_empty()
     assert r.m.launch.open && r.m.notes_h() > 0.0 && r.m.song.project().tracks[0].instrument.is_some()
     let p = cell_spot(r, 1.1, 60)
     r.click(0, p.0, p.1)

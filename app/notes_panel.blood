@@ -299,6 +299,6 @@ pub fn draw_notes(mut v: ui.View<Msg>, m: Model) {
             }
             button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseNotes)
         }
-        v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_roll(mut v, n.roll) }
+        v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_roll(mut v, n.roll, !n.cell) }
     }
 }

@@ -125,7 +125,7 @@ priv fn new_grid(plan: Plan, notes: [f64], words: [f64], rate: f64) -> Option<Gr
             fade_in: std.num.min(to_frame(c[7], rate), end), fade_out: std.num.min(to_frame(c[8], rate), end)
         })
     }
-    let .Some((notes, note_rows)) = read_notes(counts, notes, owners, beat) else { return .None }
+    let .Some((written, note_rows)) = read_notes(counts, notes, owners, beat) else { return .None }
     let material = std.num.max(1, plan.material)
     let .Some(launcher) = launch.Launcher.with_clock(rate.to_u32(), material, tracks, rows, cells, clock) else {
         return .None
@@ -133,7 +133,7 @@ priv fn new_grid(plan: Plan, notes: [f64], words: [f64], rate: f64) -> Option<Gr
     let decks = Vec.filled(tracks.len(), Deck {})
     .Some(Grid {
         launcher: move launcher, material, clips: move clips, ids: [c.id for c in cells], decks: move decks
-        beats: move beats, notes: move notes, note_rows: move note_rows, bpm: clock.bpm
+        beats: move beats, notes: move written, note_rows: move note_rows, bpm: clock.bpm
     })
 }
 
