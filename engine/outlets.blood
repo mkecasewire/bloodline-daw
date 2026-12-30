@@ -29,6 +29,7 @@ pub const AFTER_LEVEL: u32 = 2
 /// Allocates.
 pub fn Engine.set_outlet(mut e: Engine, number: u64, source: u32, place: u32, later: u32) -> bool {
     if number >= MAX_OUTLETS || place > AFTER_LEVEL || later.to_f64() > e.rate { return false }
+    if e.outlets.len() <= number { e.outlets.reserve(number + 1 - e.outlets.len()) }
     while e.outlets.len() <= number { e.outlets.push(Outlet {}) }
     let same = e.outlets[number].place == place && e.outlets[number].source == source.to_u64()
     if same && e.outlets[number].later == later.to_u64() { return true }

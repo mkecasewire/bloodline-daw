@@ -423,6 +423,8 @@ bl_live(h, track: u32, key: u32, velocity: f64, on: bool) -> bool     starts or 
 bl_note_effects(h, words: [f64], mut out: [f64]) -> u32     the effects on notes for keys played by hand; the number of keys to end, 4294967295 if refused
 bl_note_key(h, key: u32, velocity: f64, on: bool) -> bool   a key for those effects
 bl_note_keys(h, frames: u32, mut out: [f64]) -> u32         what comes out in the next frames, as pairs of key and velocity, 0 for an end
+bl_outlet(h, number: u32, source: u32, place: u32, later: u32) -> bool   hands out the sound of a track, or of Main for 0, beside the mix: place 0 off, 1 before its level, 2 after it; `later` frames after it is heard
+bl_outlet_read(h, number: u32, mut left: [f32], mut right: [f32]) -> bool   what it gave in the last `bl_render`, of the same length; silence and false if it is off
 bl_hear(h, input: u32, track: u32) -> bool       sends an input (0 to 63) through a track, 0 for nowhere, as at first
 bl_input(h, input: u32, left: [f32], right: [f32]) -> bool   that input for the next render; false while no track hears it
 bl_outside(h, device: u32, frames: u32, on: bool) -> bool   how late sound comes back to a plugin of a group, a return or the main track
@@ -574,6 +576,23 @@ pair; `app_input_routes` tells the page. `startTake` gets the channels in use, a
 Chrome offers two channels at most, and Firefox what the system gives it. When a track needs a channel that is not there, the
 take does not start and the app says so. Eight channels for ten minutes are 922 MB, held once by the recorder and once by
 the engine. The recorder lets go of its blocks channel by channel while it joins them, so there is never a second copy.
+
+### Recording the song itself
+
+An armed track can record Main, a group, a return or another track instead of an input. The engine hands that sound out
+(`engine/outlets.blood`): after the effects of the strip, before or after its level, without the metronome. Strips are done
+earlier than Main when later effects look ahead, so each outlet goes through a delay line and comes in the frame in which it is
+heard. The page has to subtract only `latency` of `count`, no measured delay. Beside an input, all outlets come as much
+later as the input does, so one offset is right for the whole take.
+
+The engine's node has a second output with two channels for each of up to 16 sources, connected to the second input of the recorder's
+node. Both run in the same block, so no frame can be missing between them. `web/recorder.js` numbers these channels from `SONG` (32) on. It
+needs no device for them, does not report silence in them as lost sound, and `startTake` waits until the recording has begun before
+it starts the song. Chunks of sound are sent back to the audio thread and used again. If the page is busy for longer than two
+seconds, the recorder makes new ones rather than lose sound.
+
+A plan leaves out the clips of tracks that are recorded, so Main does not hold the track that records it. A take after `212`
+sends no transport command: it runs while the song is at rest or playing, and goes to the start marker.
 
 ### Recording notes
 
@@ -759,8 +778,8 @@ app_live_midi(h, names: [u8]) -> bool            MIDI keyboards are allowed; tho
 app_storage(h, used: f64, room: f64, kept: u32) -> bool          bytes, negative if unknown; kept 0 may be cleared, 1 kept, 2 refused, 3 unknown
 app_input(h, state: u32, channels: u32)          the recording device: 0 closed, 1 open, 2 refused, and how many channels the browser offers
 app_inputs(h, names: [u8], device: u32)          names of the inputs, one per line, and the place of the one in use
-app_input_levels(h, levels: [f32])               the peak of each channel since the last call
-app_input_routes(h, mut out: [u32]) -> u32       three words for each armed audio track: id, first channel from 1, channels (1 or 2); words needed
+app_input_levels(h, levels: [f32])               the peak of each channel since the last call; those of the song's sources begin at 32, two for each
+app_input_routes(h, mut out: [u32]) -> u32       four words for each armed audio track: id, first channel from 1, channels (1 or 2), 0; or for sound of the song id, 0, the id of its source (0 for Main), 1 if after its level; words needed
 app_input_delay(h, trip_s: f64, late_s: f64, measured: bool) -> bool     how late you hear yourself: from playing a sound to having it recorded, and what effects add
 app_take(h, ids: [u32], offset_s: f64, pass_s: f64, takes: u32, take: u32) -> bool    ends a take, with a sample for each of `app_input_routes`; none when nothing was recorded; `takes` rounds of `pass_s`, of which `take` (from 0) plays
 app_rescue(h, ids: [u32], at_s: f64, offset_s: f64, pass_s: f64, takes: u32, take: u32) -> bool    the same for recordings that were cut off, each on a new track from second `at_s` of the song
@@ -839,7 +858,8 @@ a separate child for its clips. Like Live import, replacement clears the previou
 Recording effects: `8` close the device (0) or open it (1), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the
 delay from playing a sound to recording it, `190` hear the inputs of `app_input_routes` through their tracks (1) or not (0, as at first and after
-`8`), `191` leave out the effects that look ahead (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1), `206` remember that the news were seen and open the guide at them (1) or not (0). `2` also ends a recording.
+`8`), `191` leave out the effects that look ahead (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1), `206` remember that the news were seen and open the guide at them (1) or not (0), `211` get ready what armed tracks record of the song, as `app_input_routes` tells, `212` the take of
+the next `9` leaves the song alone and begins with its first sound. `2` also ends a recording.
 
 Effect `154` launches cells: the host takes one request with `app_launch`, passes it to the engine and answers with
 `app_launched`. 155 to 157 are kept for the launcher.
