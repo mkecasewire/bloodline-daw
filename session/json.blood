@@ -86,7 +86,8 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     check_notepad(f.notepad)?
     check_imported(f.imported)?
     if version < 9 { add_key_settings(mut f.project) }
-    if version < 53 { for t in mut f.project.tracks { if t.instrument is .Some(d) { t.instrument = .Some(fill_instrument(d.clone())) } } }
+    // Sampled instruments got more sliders without a new version.
+    for t in mut f.project.tracks { if version < 53 || t.instrument is .Some(d) && d.kind == catalog.SAMPLED { if t.instrument is .Some(d) { t.instrument = .Some(fill_instrument(d.clone())) } } }
     if version < 40 { for t in mut f.project.tracks { for d in mut t.effects { extend_arpeggiator(mut d) } } }
     let samples = load_samples(f.samples)?
     let curves: Vec<KeptCurves> = []
@@ -145,17 +146,18 @@ priv fn settings_before(kind: u32) -> u64 {
     if kind == catalog.SAMPLER { 13 } else if kind == catalog.SYNTH { 23 } else if kind == catalog.FM { 30 } else if kind == catalog.WAVETABLE { 55 } else { 0 }
 }
 
-/// Gives an instrument from an older file the settings that came later. Those of sampled instruments, which had four, stand
-/// before the zones. They start where they change nothing.
+/// Gives an instrument from an older file the settings that came later. Those of sampled instruments, which had 4 and then
+/// 13, stand before the zones, whose rows tell how many there are. They start where they change nothing.
 pub fn fill_instrument(move d: Device) -> Device {
     let had = settings_before(d.kind)
     // The synths got Pressure as their last setting after that.
     let last = catalog.pressure_setting(d.kind) == .Some(d.params.len().to_u32())
     if last || (had > 0 && d.params.len() == had) { for x in catalog.params(d.kind)[d.params.len()..] { d.params.push(x.default) } }
-    if d.kind == catalog.SAMPLED && d.params.len() % multisample.ZONE_WORDS == 4 {
-        let all = d.params[0..4].to_vec()
-        for x in catalog.params(d.kind)[4..] { all.push(x.default) }
-        for x in d.params[4..] { all.push(x) }
+    let own = d.params.len() % multisample.ZONE_WORDS
+    if d.kind == catalog.SAMPLED && (own == 4 || own == 13) {
+        let all = d.params[0..own].to_vec()
+        for x in catalog.params(d.kind)[own..] { all.push(x.default) }
+        for x in d.params[own..] { all.push(x) }
         d.params = move all
     }
     d
