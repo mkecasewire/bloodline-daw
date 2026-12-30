@@ -32,8 +32,9 @@ const far = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
  * A `down` also has `zone` (see ZONE) and `wide`, the size of the touch.
  * An action is `[name, x, y, ...]`: `down`, `move`, `up` and `cancel` of a press, `menu`, `scroll` by dx and dy, `zoom` by a
  * factor, and `throw` with the speed in pixels a millisecond at which a scrolling finger was lifted.
+ * `other(a, b)` tells whether there is a control at `b` that is not at `a`, so that a second tap there is not one at `a`.
  */
-export function gestures() {
+export function gestures(other = () => false) {
   // idle, wait (nothing decided), hold (the app has the press), scroll, two, rest (until all are lifted)
   let state = 'idle'
   let first = null
@@ -146,7 +147,7 @@ export function gestures() {
     if (was === 'hold') return [['up', e.x, e.y]]
     if (was === 'scroll') return e.t - speed.t < STILL_MS && Math.hypot(speed.x, speed.y) > 0.1 ? [['throw', e.x, e.y, speed.x, speed.y]] : []
     // Fingers are less exact than a mouse, so a second tap close by counts as one in the same place.
-    const at = tapped && e.t - tapped.t < TWICE_MS && far(from, tapped) < TWICE_PX ? tapped : from
+    const at = tapped && e.t - tapped.t < TWICE_MS && far(from, tapped) < TWICE_PX && !other(tapped, from) ? tapped : from
     tapped = { x: at.x, y: at.y, t: e.t }
     return [['down', at.x, at.y], ['up', at.x, at.y]]
   }
