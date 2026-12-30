@@ -59,7 +59,7 @@ body { margin: 0; overflow: hidden; overscroll-behavior: none }
 #film :focus-visible { outline: 2px solid var(--on-ink); outline-offset: 1px }
 #film header button { background: none; border: 0; padding: 4px 8px }
 #film [data-move] { flex: 1; min-width: 0; text-align: left; font-weight: 600; cursor: move; touch-action: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-#film video { display: block; width: 100%; max-height: calc(100dvh - 120px); background: #000 }
+#film video { display: block; width: 100%; max-height: calc(100dvh - 120px) }
 #film p { margin: 0; padding: 14px; overflow-wrap: anywhere }
 #film footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 18px 6px 8px }
 #film input { width: 64px; background: var(--white) }
