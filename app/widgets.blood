@@ -5,7 +5,7 @@ namespace app;
 pub enum Look { Plain, Field, On, Record, Muted, Bare, Link, Off }
 
 @derive(Copy, Eq)
-pub enum Icon { Undo, Redo, Metronome, Play, Pause, Stop, Loop, Follow, Caret, Fold, Plus, Tick }
+pub enum Icon { Undo, Redo, Metronome, Play, Pause, Stop, Loop, Follow, Caret, Fold, Open, Plus, Tick }
 
 /// A length in pixels.
 pub fn px(pt: f64) -> ui.Sizing { .Fixed { pt: pt.to_f32() } }
@@ -47,8 +47,8 @@ pub fn invisible(mut v: ui.View<Msg>) -> ui.StyleId {
     v.style(ui.Style { font: ui.Font.sized(0.0, 0), corners: .Sharp, bg: clear, hover_bg: clear, pressed_bg: clear })
 }
 
-// `joined` buttons stand in a `group`, which draws the lines between them.
-priv fn button_style(mut v: ui.View<Msg>, look: Look, joined: bool, font: ui.Font) -> ui.StyleId {
+/// How a button looks. `joined` ones stand in a `group`, which draws the lines between them.
+pub fn button_style(mut v: ui.View<Msg>, look: Look, joined: bool, font: ui.Font) -> ui.StyleId {
     let (bg, edge, ink) = colours(look)
     let clear = look is .Bare | .Link
     let hover = if look is .Plain | .Field { BUTTON_HOVER } else { bg }
@@ -114,6 +114,7 @@ pub fn icon_at(mut v: ui.View<Msg>, icon: Icon, w: f64, h: f64, ink: u32) {
             }
             .Stop => block(mut v, x, y, 10.0, 10.0, rgb(ink))
             .Fold => for i in 0..6 { block(mut v, x + i.to_f64() * 0.67, y + i.to_f64(), 8.0 - i.to_f64() * 1.33, 1.0, rgb(DIM_TEXT)) }
+            .Open => for i in 0..6 { block(mut v, x + 1.0 + i.to_f64(), y + i.to_f64() * 0.67, 1.0, 8.0 - i.to_f64() * 1.33, rgb(DIM_TEXT)) }
             .Caret => for i in 0..4 { block(mut v, x + 1.375 + i.to_f64() * 0.75, y + 1.0 + i.to_f64(), 5.25 - i.to_f64() * 1.5, 1.0, rgb(ink)) }
             _ => v.canvas_static("lines", ui.Size { w: iw.to_f32(), h: ih.to_f32() }, |mut c| { paint_icon(mut c, icon, rgb(ink)) })
         }
@@ -128,6 +129,7 @@ priv fn icon_size(icon: Icon) -> (f64, f64) {
         .Loop => (16.0, 14.0)
         .Follow => (16.0, 12.0)
         .Caret | .Fold => (8.0, 6.0)
+        .Open => (8.0, 8.0)
     }
 }
 
@@ -261,7 +263,8 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Ruler => m.grab_ruler(t.x, t.y)
                 .Detail => m.grab_detail(t.x, t.y)
                 .File { sample } => .File { sample }
-                .Head { id } => .Head { id }
+                .Head { id } => m.grab_head(id, t.y)
+                .Fold { id } => .Fold { id }
                 .Knob { knob } => .Knob { knob }
                 .Tempo => .Tempo
             }
