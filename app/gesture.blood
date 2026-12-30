@@ -206,6 +206,7 @@ priv fn pick_clip(mut m: Model, clip: u32, add: bool, was_picked: bool) {
 priv fn drag_to(mut m: Model, t: Touch) {
     let held = std.mem.replace(mut m.drag, .None)
     let .Some(d) = move held else { return }
+    let reached = m.on_launch_button(t.x, t.y) && !m.on_launch_button(d.at.x, d.at.y)
     d.at = t
     d.entered = d.entered || m.on_lanes(t.x, t.y)
     let far = std.f64.abs(t.x - d.x) >= CLICK_PX || std.f64.abs(t.y - d.y) >= CLICK_PX
@@ -214,6 +215,7 @@ priv fn drag_to(mut m: Model, t: Touch) {
         return
     }
     d.moved = true
+    if reached && d.grab is .Header { .. } | .Cell { .. } { m.carry_over() }
     // Something else ended the gesture, so there is nothing left to drag.
     if !m.song.restart() { return }
     m.follow_paused = true
@@ -225,7 +227,8 @@ priv fn drag_to(mut m: Model, t: Touch) {
 priv fn apply(mut m: Model, d: Drag, t: Touch) {
     let by = m.beat_at(t.x) - d.beat
     match d.grab {
-        .Header { clip } => move_clips(mut m, d, clip, t)
+        .Header { clip } => if m.launch.open { m.picked = d.picked.clone() } else { move_clips(mut m, d, clip, t) }
+        .Cell { row, track } => m.drag_cell(d, row, track, t)
         .Edge { clip, right } => {
             let .Some(c) = clip_of(d, clip) else { return }
             let edge = if right { c.end(d.bpm) } else { c.start }
@@ -349,9 +352,9 @@ priv fn pace(at: f64, from: f64, to: f64) -> f64 {
 // The left and top of the view after a drag past the edge has scrolled it for `s` seconds.
 priv fn Model.drag_scrolled(m: Model, s: f64) -> (f64, f64) {
     let .Some(d) = m.drag else { return (m.left, m.top) }
-    if !d.moved || !d.entered { return (m.left, m.top) }
+    if !d.moved || !d.entered || m.launch.open { return (m.left, m.top) }
     let (sideways, updown) = match d.grab {
-        .Header { .. } | .Body { .. } | .Lane | .File { .. } => (true, true)
+        .Header { .. } | .Body { .. } | .Lane | .File { .. } | .Cell { .. } => (true, true)
         .Edge { .. } | .Fade { .. } | .LoopBar | .LoopEnd { .. } => (true, false)
         .Head { .. } => (false, true)
         _ => (false, false)
@@ -467,6 +470,8 @@ priv fn release(mut m: Model, t: Touch) {
         m.song.commit()
         m.prune()
         m.clamp_view()
+        if d.grab is .Header { clip } && m.launch.open { m.drop_clip_in_grid(clip, t.x, t.y) }
+        if d.grab is .Cell { .. } { m.reveal_picked() }
         if d.grab is .File { sample } { if m.launch.open { m.drop_in_grid(sample, t.x, t.y) } else { m.reveal_picked() } }
         return
     }

@@ -228,7 +228,7 @@ pub struct Engine {
 /// An engine at `rate` frames per second, or `.None` outside 8000..=192000.
 pub fn Engine.new(rate: f32) -> Option<Engine> {
     if !(rate >= 8000.0 && rate <= 192_000.0) { return .None }
-    let .Some(grid) = new_grid(Plan { tracks: [], clips: [] }, [], rate.to_f64()) else { return .None }
+    let .Some(grid) = new_grid(Plan { tracks: [], clips: [] }, [], [], rate.to_f64()) else { return .None }
     .Some(Engine {
         rate: rate.to_f64()
         samples: []
@@ -267,8 +267,8 @@ pub fn Engine.set_plan(mut e: Engine, words: [f64]) -> u32 {
         if e.swap_left == 0 || e.swap_left == e.swap_frames() { e.begin_change() }
         return PLAN_OK
     }
-    let table = words[words.len() - words[19].to_u64() * CELL_WORDS..]
-    let .Some(grid) = new_grid(plan, table, e.rate) else { return PLAN_CELL }
+    let cells_at = words.len() - words[19].to_u64() * CELL_WORDS
+    let .Some(grid) = new_grid(plan, words[plan.cell_notes_at..cells_at], words[cells_at..], e.rate) else { return PLAN_CELL }
     e.sweep_units()
     read_lanes(mut plan, e.pos.to_f64() / e.rate)
     // Before the first frame the incoming side can be replaced outright.

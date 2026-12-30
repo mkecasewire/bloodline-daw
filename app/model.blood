@@ -48,6 +48,8 @@ pub enum Grab {
     Detail { clip: u32 }
     DetailFade { clip: u32, right: bool }
     File { sample: u32 }
+    /// A cell of the launcher on its way into the song.
+    Cell { row: u32, track: u32 }
     Lane
     Ruler
     LoopBar

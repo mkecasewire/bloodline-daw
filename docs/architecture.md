@@ -77,6 +77,7 @@ note count (1)  notes of each track, in track order                        × tr
 note   (4)   start_s, end_s, pitch, velocity                               × note_count
 lane   (4)   what, index, param, point_count                               × lane_count
 point  (2)   at_s, value                                                   × point_count
+cell note (4)  start_beat, end_beat, pitch, velocity                       × notes of all cells
 cell   (10)  track_index, row_id, id, sample_id, offset_s, dur_s, gain, fade_in_s, fade_out_s, once   × cell_count
 ```
 
@@ -111,7 +112,10 @@ by start within a track.
 
 Cells are those of the clip launcher, on ordinary tracks, at most one for each row and track. An id of 0 is a Stop, whose
 other values are 0. Track, row and cell ids share one id space. A window lasts at least 20 ms and a sixteenth of a beat.
-An export leaves the cells out (`mixPlan`).
+A cell with an id and `sample_id` 0 holds notes: `offset_s` is their number, `dur_s` its length in beats, `gain` 1 and both
+fades 0. Its notes stand in the table before the cells, in the order of the cells, cut to the window and without muted ones,
+sorted by start. `note_count` leaves them out, but they count towards the most notes that a plan holds.
+An export leaves the cells and their notes out (`mixPlan`).
 
 Kinds are 0 track, 1 group and 2 return. `out` is the index of an earlier group, or `track_count` for the main track.
 Returns go straight to the main track. Only ordinary tracks have clips of the song. A clip on a group, a return or the
@@ -243,7 +247,11 @@ session edit, so undo and save need no separate preset field.
 - `Project.rows` holds up to 64 rows in order. `Project.cells` holds at most one cell for each row and ordinary track, and
   calls name a cell by those two ids. No cell means that the row leaves the track alone. A cell without a clip is an explicit Stop.
 - A cell's clip is a window on a sample, in seconds, with gain and fades. It repeats, or stops at its end with `once`. It has
-  an id of its own: a move keeps it and a copy gets a new one. Cells hold audio only, for now.
+  an id of its own: a move keeps it and a copy gets a new one.
+- A cell of notes has `tempo` 60, as a note clip does, and its window counts in beats. `sample` names a list of notes, shared
+  with the clips it was copied to or from until one of them is edited. `clip_notes` and `set_clip_notes` take the id of a
+  cell's clip too, `set_cell_notes` makes one, and `add_cell_clip` copies a cell into the song. The limits on notes count
+  clips and cells together. Saved files have `tempo` in a cell from version 12 on.
 - A window lasts at least 20 ms and a sixteenth of a beat, as in `launch/`. A tempo at which a cell would be shorter is refused.
 - Clips in cells count towards the 10,000 clips of a project. Deleting or copying a track includes its column, and a sample
   that a cell uses, now or in the undo history, cannot be dropped.
@@ -392,7 +400,11 @@ cell), how far that is from 0 to 1, the `seq` it waits for or 0, what comes then
 - A cell starts at full level on its frame while the source before it fades out in 3 ms. A cut at either end of its
   window gets a 1 ms fade, as for a clip; a whole recording repeats without one. Back fades the song in in 3 ms, and Stop
   fades out in 5 ms. A switch in the middle of a fade lets the last value die away, so there is never a third source.
-- The notes of a track are silent while a cell plays there. Back starts long ones late, as a seek does.
+- A cell of notes plays through the track's instrument, and counts its cycles in beats. Every switch, and every end of a
+  cycle, lets go of the notes that sound; drum hits ring out. Notes played live go on.
+- An edit of its notes and a change of tempo keep such a cell playing at the same beat of its cycle. Another length starts it
+  again.
+- The notes that a track has in the song are silent while a cell plays there. Back starts long ones late, as a seek does.
 - A play, a seek and a stop return every track to the song. A loop wraps the song only, and the cells run on.
 - A new plan keeps what is playing, by id. A cell with another recording or window starts again at the swap, one that is gone
   gives way to the song, and one that waits and is gone is dropped.
@@ -636,6 +648,10 @@ arrangement, by its button or the G key, and closes the mixer.
 - `app/capture.blood` writes down the launches that the engine accepted, with the frame and the beat of the switch. A launch
   drops what its tracks still waited for from the frame it was asked on, as in the engine. At the end the rest becomes
   spans for `Session.capture`. A performance that would replace something waits in `Model.capture` for an answer.
+- `open_cell` shows a cell of notes in the note editor, below the grid. `NotesPanel.cell` tells it from a clip of the song: its
+  beats start at 0 and its playhead is that of the cell.
+- A drag goes from one view to the other when it reaches the Launch button, or with G. `carry_over` switches the view and
+  `hold_pointer` keeps an empty element with the id of the one that was pressed, since that one has the pointer.
 - Set the tempo with `change_bpm`, not `set_bpm`: it says why a tempo is refused when a cell would become too short.
 
 ## Earlier versions

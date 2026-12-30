@@ -13,7 +13,7 @@ pub struct Place { pub row: u32, pub track: u32 }
 
 /// What can be put into a cell.
 @derive(Copy, Eq)
-pub enum Filling { Stop, File { sample: u32 }, Copy { from: Place }, Move { from: Place } }
+pub enum Filling { Stop, File { sample: u32 }, Notes, Song { clip: u32 }, Copy { from: Place }, Move { from: Place } }
 
 /// What was copied. A clip is found by its id, so moving it does no harm.
 @derive(Copy, Eq)
@@ -33,7 +33,7 @@ pub struct Playing {
 
 /// Commands around the grid. `Do` acts on the grid's cursor.
 @derive(Copy)
-pub enum LauncherAct { Toggle, Start { start: Start }, Do { action: GridAction }, Once { on: bool }, Replace, MoveRow { down: bool }, DeleteRow, CopyClips }
+pub enum LauncherAct { Toggle, Start { start: Start }, Do { action: GridAction }, Once { on: bool }, Replace, MoveRow { down: bool }, DeleteRow, CopyClips, Details, Bars { bars: u32 }, NewNotes, ToSong }
 
 /// The launcher's view and what the engine said. None of it is saved or undone.
 pub struct Launcher {
@@ -105,7 +105,7 @@ priv fn fill_grid(mut g: Grid, p: session.Project) {
         let .Some(row) = g.rows.find_index({ r => r.id == c.row }) else { continue }
         let .Some(col) = cols.get_cloned(c.track) else { continue }
         g.cells[row * g.tracks.len() + col] = if c.clip is .Some(x) {
-            GridCell { id: x.id, kind: .Audio, name: x.name.clone(), beats: short_number(x.dur * p.bpm / 60.0, 1) }
+            GridCell { id: x.id, kind: .Audio, name: x.name.clone(), beats: short_number(x.beats(p.bpm), 1), notes: x.is_notes() }
         } else { GridCell { kind: .Stop } }
     }
 }
@@ -144,8 +144,8 @@ priv fn Model.show_playing(mut m: Model) {
     }
 }
 
-// Tracks that the report does not name follow the song.
-priv fn Model.playing(m: Model, track: u32) -> Playing {
+/// What a track plays. One that the report does not name follows the song.
+pub fn Model.playing(m: Model, track: u32) -> Playing {
     for p in m.launch.playing { if p.track == track.to_f64() { return p } }
     Playing { track: track.to_f64(), now: 0.0, progress: 0.0, seq: 0.0, next: 0.0, beat: 0.0 }
 }
@@ -182,7 +182,9 @@ pub fn Model.launch_answer(mut m: Model, code: u32) {
 
 /// Handles a message of the grid.
 pub fn Model.on_launcher(mut m: Model, move msg: GridMsg) {
+    let at: Option<Touch> = if msg is .Pointer { t, .. } { .Some(t) } else { .None }
     let _ = on_grid(mut m.launch.grid, move msg, ui.Cmds.new<GridMsg>())
+    if at is .Some(t) && t.phase is .Move && m.on_launch_button(t.x + FILES_W, t.y + BAR_H) && m.carry_cell(at) { return }
     if m.launch.grid.action is .None { return }
     m.finish_edit()
     m.notice = ""
@@ -195,7 +197,7 @@ pub fn Model.on_launcher(mut m: Model, move msg: GridMsg) {
 pub fn Model.launcher_act(mut m: Model, act: LauncherAct) {
     let g = m.launch.grid.cursor
     match act {
-        .Toggle => m.show_launcher(!m.launch.open)
+        .Toggle => if !m.carry_cell(.None) { m.show_launcher(!m.launch.open) }
         .Start { start } => {
             m.launch.start = start
             m.launch.focus = true
@@ -221,6 +223,19 @@ pub fn Model.launcher_act(mut m: Model, act: LauncherAct) {
             m.launch.focus = true
         }
         .CopyClips => m.clips_to_launcher()
+        .Details => if m.clip_at(m.cursor_place()).is_some() { m.menu = .CellDetails }
+        .Bars { bars } => if m.cursor_place() is .Some(p) && m.song.cell(p.row, p.track) is .Some(c) && c.clip is .Some(x) {
+            let offset = x.offset
+            let _ = m.song.set_cell_window(p.row, p.track, offset, (bars * m.song.project().beats_per_bar).to_f64())
+        }
+        .NewNotes => if m.cursor_place() is .Some(p) { m.ask_fill(.Notes, p) }
+        .ToSong => {
+            m.launch.focus = true
+            if m.cursor_place() is .Some(p) {
+                let made = m.song.add_cell_clip(p.row, p.track, p.track, m.marker).is_some()
+                m.notice = if made { "Copied to the song at the start marker. Press G to see it." } else { "There is no room for it in the song." }
+            }
+        }
     }
 }
 
@@ -253,7 +268,7 @@ priv fn Model.grid_action(mut m: Model) {
         .StopAll => if m.send_launch(STOP_ALL, 0.0, 0.0) { m.launch.stops = Map.new() }
         .BackAll => { let _ = m.send_launch(BACK_ALL, 0.0, 0.0) }
         .Cancel => if track != 0 { let _ = m.send_launch(CANCEL, track.to_f64(), m.playing(track).seq) }
-        .Details => if m.clip_at(from).is_some() { m.menu = .CellDetails }
+        .Details => if from is .Some(p) { m.open_cell(p) }
         .Rename => m.notice = "A cell has the name of its recording or clip. Double-click a row or a track to rename it."
         .RenameRow => if row != 0 { m.start_edit(.Row { id: row }) }
         .RenameTrack => if track != 0 { m.start_edit(.Track { id: track }) }
@@ -289,7 +304,8 @@ priv fn Model.grid_action(mut m: Model) {
         .Solo => if m.song.track(track) is .Some(t) { let _ = m.song.set_track_solo(track, !t.solo) }
         .Transport => command(mut m, .PlayStop)
         .DropFile => if from is .Some(p) { m.ask_fill(.File { sample: m.launch.grid.source_id }, p) }
-        .None | .Select | .SelectRow | .CloseDetails | .DropClip => ()
+        .DropClip => if from is .Some(p) { m.ask_fill(.Song { clip: m.launch.grid.source_id }, p) }
+        .None | .Select | .SelectRow | .CloseDetails => ()
     }
 }
 
@@ -339,13 +355,16 @@ priv fn Model.ask_fill(mut m: Model, what: Filling, to: Place) {
 }
 
 priv fn Model.fill_cell(mut m: Model, what: Filling, to: Place) {
+    if what is .Notes { m.new_cell_notes(to); return }
     let ok = match what {
         .Stop => m.song.set_cell_stop(to.row, to.track)
+        .Notes => false
         .File { sample } => m.song.set_cell_sample(to.row, to.track, sample).is_some()
+        .Song { clip } => m.song.set_cell_clip(to.row, to.track, clip).is_some()
         .Copy { from } => m.song.copy_cell(from.row, from.track, to.row, to.track)
         .Move { from } => m.song.move_cell(from.row, from.track, to.row, to.track)
     }
-    if !ok { m.notice = if what is .File { .. } { NO_LOOP } else { "The project is full." }; return }
+    if !ok { m.notice = if what is .File { .. } { NO_LOOP } else if what is .Song { .. } { NO_CELL } else { "The project is full." }; return }
     m.select_cell(to)
 }
 
@@ -363,6 +382,134 @@ priv fn Model.select_cell(mut m: Model, to: Place) {
 }
 
 priv const NO_LOOP: str = "This recording is too short for a loop at this tempo, or the project is full."
+
+priv const NO_CELL: str = "A cell takes notes, and audio that keeps its own speed and pitch, of at least a sixteenth of a beat."
+
+// Puts an empty bar of notes into a cell and opens it. A track without an instrument gets a synth.
+priv fn Model.new_cell_notes(mut m: Model, to: Place) {
+    let .Some(t) = m.song.track(to.track) else { return }
+    let name = t.name.clone()
+    let silent = t.instrument.is_none()
+    m.song.begin()
+    let bar = m.song.project().beats_per_bar.to_f64()
+    if (silent && m.song.set_instrument(to.track, catalog.SYNTH).is_none()) || m.song.set_cell_notes(to.row, to.track, name, bar, []).is_none() {
+        m.song.cancel()
+        m.notice = "The project is full."
+        return
+    }
+    m.song.commit()
+    m.select_cell(to)
+    m.open_cell(to)
+    m.draw_notes_next()
+    if m.song.track(to.track) is .Some(now) && now.instrument is .Some(d) && d.plugin.is_some() { m.notice = "Notes in a cell are silent on a track with a VST3 instrument. Copy them to the song to hear them." }
+}
+
+// Opens the notes of a cell in the editor and the settings of a recording. In an empty cell of an instrument's track it
+// begins new notes.
+priv fn Model.open_cell(mut m: Model, p: Place) {
+    if m.clip_at(.Some(p)) is .Some(id) {
+        if m.song.clip_notes(id).is_some() { m.open_cell_notes(id) } else { m.menu = .CellDetails }
+    } else if m.song.cell(p.row, p.track).is_none() && m.song.track(p.track) is .Some(t) && t.instrument.is_some() {
+        m.fill_cell(.Notes, p)
+    }
+}
+
+// Dragging between the launcher and the song
+
+/// Whether a surface point is on the button that opens the launcher and closes it again.
+pub fn Model.on_launch_button(m: Model, x: f64, y: f64) -> bool {
+    if launch_x(m) is .Some(from) { x >= from && x < from + LAUNCH_W && y >= 0.0 && y < BAR_H } else { false }
+}
+
+/// Whether a clip of the song or a cell is being dragged, which can go over to the other view.
+pub fn Model.carries(m: Model) -> bool { m.drag is .Some(d) && d.moved && d.grab is .Header { .. } | .Cell { .. } }
+
+/// Takes what is dragged over to the other view: the launcher or the arrangement.
+pub fn Model.carry_over(mut m: Model) {
+    if m.taking() { return }
+    // In the launcher the song shows as it was before the drag.
+    m.song.restart()
+    m.show_launcher(!m.launch.open)
+    // The pointer still belongs to the element that was pressed.
+    m.launch.focus = false
+    m.stale = true
+}
+
+// Goes to the arrangement with the cell that is dragged in the grid. False if there is none, or it is a Stop. `now`
+// is where the pointer is, if that is known.
+priv fn Model.carry_cell(mut m: Model, now: Option<Touch>) -> bool {
+    if !m.launch.open || m.drag.is_some() || m.taking() { return false }
+    let .Some(pos) = m.launch.grid.carried() else { return false }
+    let .Some(p) = m.place_at(pos) else { return false }
+    if m.clip_at(.Some(p)).is_none() { return false }
+    let from = if m.launch.grid.press is .Some(held) { held.start } else { return false }
+    m.launch.grid.press = .None
+    let last = now ?? from
+    let at = Touch { x: last.x + FILES_W, y: last.y + BAR_H, ..last }
+    m.drag = .Some(Drag {
+        grab: .Cell { row: p.row, track: p.track }, x: from.x + FILES_W, y: from.y + BAR_H, beat: 0.0, row: 0, left: m.left, zoom: m.zoom, bpm: m.bpm()
+        copy: true, shift: false, moved: true, at, entered: false
+        clips: m.song.project().clips.clone(), picked: m.picked.clone(), heights: m.heights.clone(), end: m.end()
+    })
+    m.song.begin()
+    m.carry_over()
+    true
+}
+
+/// Shows a dragged cell as a clip of the song under the pointer. The project is as it was before the drag.
+pub fn Model.drag_cell(mut m: Model, d: Drag, row: u32, track: u32, t: Touch) {
+    m.picked = d.picked.clone()
+    if !m.on_lanes(t.x, t.y) { return }
+    let long = if m.song.cell(row, track) is .Some(c) && c.clip is .Some(x) { x.beats(d.bpm) } else { return }
+    let .Some(to) = m.track_at(t.y) else { return }
+    if m.song.add_cell_clip(row, track, to, magnet(m, d, [], m.beat_at(t.x), long, m.marker, t.alt)) is .Some(id) { m.picked = [id] }
+}
+
+/// Puts a clip of the song into the cell where it was dropped. Below the rows it gets a new one.
+pub fn Model.drop_clip_in_grid(mut m: Model, clip: u32, x: f64, y: f64) {
+    if !m.on_grid_area(x, y) { return }
+    m.launch.focus = true
+    if m.launch.grid.drop_source(x - FILES_W, y - BAR_H, clip, true) { m.grid_action(); return }
+    let col = m.launch.grid.first_col + (std.f64.max(0.0, x - FILES_W - GRID_LEFT) / GRID_TRACK).to_u64()
+    let below = y - BAR_H - GRID_TOP >= m.launch.grid.visible_rows().to_f64() * m.launch.grid.row_h()
+    if x < FILES_W + GRID_LEFT || col >= m.launch.grid.tracks.len() || !below || y - BAR_H >= m.launch.grid.h - GRID_BOTTOM {
+        m.notice = "Drop the clip on a cell."
+        return
+    }
+    let track = m.launch.grid.tracks[col].id
+    m.song.begin()
+    if m.new_row() is .Some(row) {
+        if m.song.set_cell_clip(row, track, clip).is_some() {
+            m.song.commit()
+            m.select_cell(Place { row, track })
+            return
+        }
+        m.notice = NO_CELL
+    }
+    m.song.cancel()
+}
+
+/// Keeps the element that has the pointer, while a drag goes on in the other view.
+pub fn hold_pointer(mut v: ui.View<Msg>, m: Model) {
+    let .Some(d) = m.drag else { return }
+    let none = ui.Box { w: px(0.0), h: px(0.0) }
+    if m.launch.open && d.grab is .Header { .. } {
+        v.col("timeline", none) { mut v =>
+            v.stack("lanes-box", none) { _ => }
+            v.on_input(|move e| { pointer(m, e, .Lanes) })
+        }
+    }
+    if !m.launch.open && d.grab is .Cell { .. } {
+        v.stack("launcher", none) { mut v =>
+            v.scope("grid", |move msg: Msg| -> Msg { msg }) { mut v =>
+                v.stack("clip-launcher", none) { mut v =>
+                    v.stack("cursor", none) { _ => }
+                    v.on_input(|move e| { pointer(m, e, .Lanes) })
+                }
+            }
+        }
+    }
+}
 
 priv fn Model.new_row(mut m: Model) -> Option<u32> {
     let id = m.song.add_row("Row ${m.song.project().rows.len() + 1}")
@@ -447,7 +594,7 @@ priv fn Model.clips_to_launcher(mut m: Model) {
     }
     if made == 0 {
         m.song.cancel()
-        if m.notice.is_empty() { m.notice = "Only audio clips of at least a sixteenth of a beat can go to the launcher." }
+        if m.notice.is_empty() { m.notice = NO_CELL }
         return
     }
     m.song.commit()
@@ -466,7 +613,7 @@ pub fn Model.change_bpm(mut m: Model, bpm: f64) -> bool {
     let least = std.f64.INFINITY
     let name: str = ""
     for c in m.song.project().cells {
-        if c.clip is .Some(x) && x.dur < least {
+        if c.clip is .Some(x) && !x.is_notes() && x.dur < least {
             least = x.dur
             name = x.name.clone()
         }
@@ -486,6 +633,7 @@ pub fn Model.change_bpm(mut m: Model, bpm: f64) -> bool {
 pub fn draw_launcher(mut v: ui.View<Msg>, m: Model) {
     v.row("middle", ui.Box { h: .Fill }) { mut v =>
         draw_files(mut v, m)
+        hold_pointer(mut v, m)
         v.stack("launcher", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.scope("grid", |move msg: GridMsg| -> Msg { Msg.Grid { msg } }) { mut v => draw_grid(m.launch.grid, mut v) }
             draw_capture(mut v, m)
@@ -518,7 +666,7 @@ pub fn launcher_id() -> ui.Id {
 
 /// Outlines the cell a dragged file would go to. Painted on a layer over everything.
 pub fn draw_drop(mut v: ui.View<Msg>, m: Model) {
-    if !(m.drag is .Some(d) && d.moved && d.grab is .File { .. } && m.on_grid_area(d.at.x, d.at.y)) { return }
+    if !(m.drag is .Some(d) && d.moved && d.grab is .File { .. } | .Header { .. } && m.on_grid_area(d.at.x, d.at.y)) { return }
     let g = m.launch.grid
     let .Some(d) = m.drag else { return }
     let .Some(h) = g.hit(d.at.x - FILES_W, d.at.y - BAR_H) else { return }
@@ -545,7 +693,7 @@ pub fn draw_start(mut v: ui.View<Msg>, m: Model) {
 /// What the status bar says while the launcher is open.
 pub fn Model.launcher_hint(m: Model) -> str {
     if m.capture_hint() is .Some(text) { return text }
-    if m.launch.grid.rows.is_empty() { return "Drop a loop into the grid, or right-click a clip in the arrangement and choose Copy to launcher." }
+    if m.launch.grid.rows.is_empty() { return "Drop a loop into the grid, or drag a clip of the song over the Launch button and into a cell." }
     let when = match m.launch.start { .Now => "at once", .Beat => "on the next beat", .Bar => "on the next bar" }
     "Go starts a cell or a row $when. Back returns a track to the song. G goes to the arrangement."
 }
@@ -562,18 +710,22 @@ pub fn draw_cell_menu(mut v: ui.View<Msg>, m: Model) {
     let place = m.cursor_place()
     let cell = if place is .Some(p) { m.song.cell(p.row, p.track).is_some() } else { false }
     let clip = m.clip_at(place).is_some()
-    let count: f64 = if place.is_none() { 1.0 } else { 11.0 + if clip { 2.0 } else { 0.0 } + if cell { 2.0 } else { 0.0 } }
+    let noted = if m.clip_at(place) is .Some(id) { m.song.clip_notes(id).is_some() } else { false }
+    let count: f64 = if place.is_none() { 1.0 } else { 12.0 + if noted { 1.0 } else { 0.0 } + if clip { 3.0 } else { 0.0 } + if cell { 2.0 } else { 0.0 } }
     panel(mut v, m, x, y, w, count * ITEM_H) { mut v =>
         if place.is_some() {
             if clip {
                 shortcut_item(mut v, "Launch", "L", w, on_cursor(.Launch))
-                shortcut_item(mut v, "Details…", "Enter", w, on_cursor(.Details))
+                if noted { shortcut_item(mut v, "Edit notes", "Enter", w, on_cursor(.Details)) }
+                shortcut_item(mut v, "Details…", if noted { "" } else { "Enter" }, w, Msg.Launcher { act: .Details })
+                item(mut v, "to-song", "Copy to the song", w, false, Msg.Launcher { act: .ToSong })
             }
             if cell {
                 shortcut_item(mut v, "Copy", "Ctrl+C", w, on_cursor(.Copy))
                 shortcut_item(mut v, "Clear", "Delete", w, on_cursor(.Clear))
             }
             shortcut_item(mut v, "Paste", "Ctrl+V", w, on_cursor(.Paste))
+            item(mut v, "new-notes", "New notes", w, false, Msg.Launcher { act: .NewNotes })
             item(mut v, "stop-cell", "Insert stop", w, false, on_cursor(.InsertStop))
             item(mut v, "mute", "Mute track", w, g.tracks[at.col].mute, on_cursor(.Mute))
             item(mut v, "solo", "Solo track", w, g.tracks[at.col].solo, on_cursor(.Solo))
@@ -603,13 +755,22 @@ pub fn draw_cell_details(mut v: ui.View<Msg>, m: Model) {
             v.decorative()
             v.col("settings", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
                 line(mut v, "name", x.name, 13.0, ui.FACE_SEMIBOLD, TEXT)
-                line(mut v, "length", "${short_number(x.dur * m.bpm() / 60.0, 2)} beats, ${short_number(x.dur, 2)} s", 11.0, 0, DIM_TEXT)
+                line(mut v, "length", "${short_number(x.beats(m.bpm()), 2)} beats, ${short_number(x.seconds(m.bpm()), 2)} s", 11.0, 0, DIM_TEXT)
                 v.row("mode", ui.Box { h: px(24.0), gap: 12.0, align: .Center }) { mut v =>
                     group(mut v, "end") { mut v =>
                         button(mut v, "loop", "Repeat", if x.once { .Plain } else { .On }, 60.0, 22.0, true, Msg.Launcher { act: .Once { on: false } })
                         button(mut v, "once", "Play once", if x.once { .On } else { .Plain }, 66.0, 22.0, true, Msg.Launcher { act: .Once { on: true } })
                     }
-                    slider(mut v, m, "gain", "Cell volume", .Cell { row: p.row, track: p.track }, 120.0)
+                    if !x.is_notes() { slider(mut v, m, "gain", "Cell volume", .Cell { row: p.row, track: p.track }, 120.0) }
+                }
+                if x.is_notes() {
+                    group(mut v, "bars") { mut v =>
+                        for bars in [1u32, 2, 4, 8] {
+                            let on = x.dur == (bars * m.song.project().beats_per_bar).to_f64()
+                            let text = if bars == 1 { "1 bar" } else { "$bars bars" }
+                            button(mut v, text, text, if on { .On } else { .Plain }, 58.0, 22.0, true, Msg.Launcher { act: .Bars { bars } })
+                        }
+                    }
                 }
                 v.space()
                 v.row("bottom", ui.Box { h: px(26.0) }) { mut v =>

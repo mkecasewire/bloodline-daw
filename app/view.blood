@@ -10,6 +10,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
             draw_bar(mut v, m)
             if m.launch.open {
                 draw_launcher(mut v, m)
+                draw_notes(mut v, m)
                 draw_effects(mut v, m)
                 if m.rec.open { draw_recording(mut v, m) }
                 draw_status(mut v, m)
@@ -25,6 +26,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
             }
             v.row("middle", ui.Box { h: .Fill }) { mut v =>
                 draw_files(mut v, m)
+                hold_pointer(mut v, m)
                 v.col("timeline", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     draw_ruler(mut v, m)
                     v.stack("lanes-box", ui.Box { h: .Fill }) { mut v =>
@@ -195,6 +197,8 @@ pub fn status_text(m: Model) -> str {
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
         .MapBox => "Drag to move around the song. Double-click or press W to see all of it."
         .MapEnd { .. } => "Drag to show more or less of the song."
+        .Header { .. } | .Cell { .. } if m.launch.open => "Drop it on a cell. G or the Launch button goes back to the song."
+        .Cell { .. } => "Drop it on a track. Alt ignores the grid."
         .Header { .. } => "Drag to move, Ctrl+drag to copy. Shift+click selects more clips. Alt ignores the grid."
         .Edge { .. } => "Drag to trim. Alt ignores the grid."
         .Detail { .. } => "Click to set the start marker."
@@ -225,7 +229,7 @@ pub fn Model.cursor(m: Model) -> u32 {
     if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) { return n.roll.cursor() }
     if m.auto_touched() is .Some(i) { return m.autos.open[i].auto.cursor() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
-        .Header { .. } | .LoopBar | .File { .. } | .Head { .. } | .Device { .. } | .Band { .. } => 1
+        .Header { .. } | .LoopBar | .File { .. } | .Cell { .. } | .Head { .. } | .Device { .. } | .Band { .. } => 1
         .Edge { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
         .Fade { .. } | .DetailFade { .. } => 3
         .HeadEdge { .. } => 4
