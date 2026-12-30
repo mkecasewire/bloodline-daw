@@ -234,7 +234,7 @@ test('a count gives the context frame where the song starts, even inside a block
 test('invalid counts return -1 without wrapping the beat count or starting playback', () => {
   const p = loaded()
   globalThis.currentFrame = BLOCK
-  for (const [at, beats] of [[NaN, 1], [-1, 1], [0, -1], [0, 1.5], [0, 2 ** 32 + 1]]) {
+  for (const [at, beats] of [[NaN, 1], [-1, 1], [0, -1], [0, 1.3], [0, 2 ** 32 + 1]]) {
     p.send({ type: 'count', at, beats, seq: 8 })
     assert.ok(p.render(1)[0].every((x) => x === 0))
     assert.deepEqual(posted[0], { type: 'count', seq: 8, frame: -1, latency: 0 })

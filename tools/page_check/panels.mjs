@@ -39,6 +39,7 @@ export const PANELS = [
   panel('tuner', 'Tuner'),
   panel('metronome', 'Metronome sound and level…'),
   panel('time changes', 'Tempo and time signature changes…'),
+  panel('time signature', 'Time signature: another, or its accents…'),
   panel('songs', 'Songs…'),
   panel('backup', 'Back up all songs…'),
   panel('live sets', 'Look through Ableton sets…'),

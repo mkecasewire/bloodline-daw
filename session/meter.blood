@@ -16,7 +16,7 @@ pub struct Signature {
 }
 
 // In a file, only what is not usual.
-@derive(std.Json)
+@derive(Copy, std.Json)
 priv struct SavedSignature {
     bar: u32
     beats: u32

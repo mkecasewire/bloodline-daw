@@ -3,6 +3,7 @@ import { changesAt } from './wasm.js'
 
 /** The first of four numbers among the settings of a plugin: tempo, beat, the beat its bar began on, and beats in a bar. */
 export const CLOCK = 2 ** 31 + 2 ** 16
+
 /** A signature as a plan has it: `count` notes of `value` in a bar, which lasts `beats` quarter notes. See "Render plan". */
 export function signatureOf(word) {
   const [count, value] = [word % 256, Math.floor(word / 256) % 32 || 4]
