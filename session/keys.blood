@@ -82,8 +82,15 @@ priv fn fed_by(p: Project, id: u32) -> Vec<u32> {
     found
 }
 
-// Whether no key makes sound go round in a circle. Groups and sends alone cannot.
+// Whether no return feeds itself through others or through a key.
+priv fn returns_fit(p: Project) -> bool {
+    for t in p.tracks { if t.kind == RETURN && t.sends.view_of().any({ x => has(fed_by(p, x.to), t.id) }) { return false } }
+    true
+}
+
+// Whether no key or return makes sound go round in a circle. Groups and the sends of tracks alone cannot.
 priv fn keys_fit(p: Project) -> bool {
+    if !returns_fit(p) { return false }
     for t in p.tracks {
         let moved = heard_by(t)
         if moved.is_empty() && !t.effects.view_of().any({ d => d.key != 0 }) { continue }

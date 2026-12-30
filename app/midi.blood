@@ -9,6 +9,8 @@ pub enum MidiScope { Song, Track { id: u32 }, Clips }
 priv const DRUM_CHANNEL: u8 = 9
 // Two tempos closer than this, in beats, are on one beat.
 priv const ONE_BEAT: f64 = 0.0001
+// Room for a whole band: eight parts at 0 dB came out 5.5 dB over full scale.
+priv const BAND_GAIN: f64 = 0.5
 
 /// Adds a track with a note clip for every part of a MIDI file, as one undo step: where it was dropped, or at the start
 /// marker for a negative x. A project without clips takes over the file's tempos and meters. The status bar says what came
@@ -23,27 +25,38 @@ pub fn Model.import_midi(mut m: Model, name: str, bytes: [u8], x: f64, y: f64) -
         .Ok(d) => move d.song
         .Err(e) => { m.notice = "$name was not imported. ${midi.Error.reason(e)}"; return false }
     }
-    let parts: u64 = 0
-    for t in song.tracks { if !t.notes.is_empty() { parts += 1 } }
-    if parts == 0 { m.notice = "$name was not imported: it has no notes."; return false }
+    let parts = sound_parts(song)
+    if parts.is_empty() { m.notice = "$name was not imported: it has no notes."; return false }
 
     let at = if m.on_lanes(x, y) { m.snapped(m.beat_at(x), false) } else { m.marker }
     let empty = m.song.project().clips.is_empty()
     let left_out: Vec<str> = []
     m.song.begin()
     take_time(mut m, song, at, empty, mut left_out)
+    let homeless = place_markers(mut m, song, at, empty)
     let made: Vec<u32> = []
     let lost: u64 = 0
     let silent: u64 = 0
     let still = false
-    for i in 0..song.tracks.len() {
-        let t = song.tracks[i]
-        if t.notes.is_empty() { continue }
-        if place_part(mut m, t, part_name(song.tracks, i, name), at) is .Some((clip, far, unheard, unmoved)) {
+    let steady = false
+    let over: u64 = 0
+    let used: u64 = 0
+    for c in m.song.project().clips { if m.song.clip_notes(c.id) is .Some(xs) { used += xs.len() } }
+    let players: Vec<MidiPlayer> = []
+    for p in parts {
+        let t = cut_part(song, p)
+        let room = std.u64.saturating_sub(session.MAX_NOTES, used)
+        if t.notes.len() > room { over += t.notes.len() - room; t.notes.truncate(room) }
+        used += t.notes.len()
+        if place_part(mut m, t, p.program, sound_name_of(song, p, name), at) is .Some((clip, far, unheard, unmoved)) {
             made.push(clip)
             lost += far
             silent += unheard
             if unmoved { still = true }
+            let .Some(c) = m.song.clip(clip) else { continue }
+            let track = c.track
+            if !place_mix(mut m, song, p.track, t.notes, track, at) { steady = true }
+            if p.program is .Some(program) { players.push(MidiPlayer { track, program, bank: bank_of(t), drums: t.channel == DRUM_CHANNEL }) }
         }
     }
     if made.is_empty() {
@@ -53,10 +66,14 @@ pub fn Model.import_midi(mut m: Model, name: str, bytes: [u8], x: f64, y: f64) -
     }
     m.song.commit()
 
-    if made.len() < parts { left_out.push("${counted(parts - made.len(), "part")} without room") }
+    if made.len() < parts.len() { left_out.push("${counted(parts.len() - made.len(), "part")} without room") }
+    if over > 0 { left_out.push("${counted(over, "note")} more than the ${session.MAX_NOTES} of a song") }
     if lost > 0 { left_out.push("${counted(lost, "note")} beyond the end of the timeline") }
     if silent > 0 { left_out.push("the sound of ${counted(silent, "drum note")} that no pad plays") }
     if still { left_out.push("pitch bends and modulation without room") }
+    if steady { left_out.push("moves of volume and pan without room") }
+    if homeless > 0 { left_out.push("${counted(homeless, "marker")} without room or on the place of another") }
+    if !place_lyrics(mut m, song) { left_out.push("lyrics that are too long for the notes beside the song") }
     list_expression(song, mut left_out)
     m.track = if m.song.clip(made[0]) is .Some(c) { .Some(c.track) } else { .None }
     m.notice = "Imported ${counted(made.len(), "part")} from $name at ${tempo_text(m.bpm().start())}."
@@ -67,6 +84,7 @@ pub fn Model.import_midi(mut m: Model, name: str, bytes: [u8], x: f64, y: f64) -
     if empty { m.fit() }
     m.clamp_view()
     m.reveal_picked()
+    offer_soundfont(mut m, players)
     true
 }
 
@@ -150,7 +168,7 @@ priv fn part_name(parts: [midi.Track], i: u64, file: str) -> str {
 // Adds a track for one part, with a clip from the bar of its first note to the end of the bar of its last. Returns the
 // clip, how many notes lie beyond the timeline, how many no drum pad plays and whether there was no room for the wheels.
 // `.None`, adding nothing, without room.
-priv fn place_part(mut m: Model, t: midi.Track, name: str, at: f64) -> Option<(u32, u64, u64, bool)> {
+priv fn place_part(mut m: Model, t: midi.Track, program: Option<u8>, name: str, at: f64) -> Option<(u32, u64, u64, bool)> {
     // Bars count from where the file goes.
     let bars = m.bars().bars(at)
     let drums = t.channel == DRUM_CHANNEL
@@ -178,10 +196,8 @@ priv fn place_part(mut m: Model, t: midi.Track, name: str, at: f64) -> Option<(u
     let dur = std.f64.min(session.MAX_BEATS, m.bars().beat_of(bars + count) - at - shift)
     let track = m.song.add_track(name) ?? m.song.add_track("MIDI") ?? return .None
     m.heights.remove(track)
-    // Room for a whole band: eight parts at 0 dB came out 5.5 dB over full scale.
-    m.song.set_track_gain(track, 0.5)
-    let kind = if drums { catalog.DRUMS } else { catalog.SYNTH }
-    if m.song.set_instrument(track, kind).is_some() && m.song.add_note_clip(track, name, at + shift, dur, xs) is .Some(clip) {
+    m.song.set_track_gain(track, BAND_GAIN)
+    if give_general(mut m, track, program, drums) && m.song.add_note_clip(track, name, at + shift, dur, xs) is .Some(clip) {
         return .Some((clip, lost, silent, !m.song.set_clip_wheels(clip, read_wheels(t, shift))))
     }
     m.song.delete_track(track)
@@ -205,19 +221,15 @@ priv fn has_pad(pitch: i32) -> bool {
 
 // Lists what else a file has that a note clip does not.
 priv fn list_expression(song: midi.Song, mut left_out: Vec<str>) {
-    let (sounds, controls, bends, pressures) = (false, false, false, false)
+    let (controls, bends, pressures) = (false, false, false)
     for t in song.tracks {
-        if t.program.is_some() { sounds = true }
-        if t.controls.any({ c => !is_kept(c.number) }) { controls = true }
+        if t.controls.any({ c => !is_kept(c.number) && !sets_part(c.number) }) { controls = true }
         if has_wide_bends(t) { bends = true }
         if !t.pressures.is_empty() { pressures = true }
     }
-    if sounds { left_out.push("its choice of instruments") }
-    if controls { left_out.push("other controllers than the pedal and modulation") }
+    if controls { left_out.push("other controllers than volume, pan, the pedal and modulation") }
     if bends { left_out.push("what bends go beyond two semitones") }
     if pressures { left_out.push("aftertouch") }
-    if !song.markers.is_empty() { left_out.push("markers") }
-    if !song.lyrics.is_empty() { left_out.push("lyrics") }
 }
 
 // The tempos and time signatures from a beat on, which becomes beat 0. A MIDI file has no ramps, so on those every beat has
@@ -270,7 +282,7 @@ pub fn Model.midi_song(m: Model, scope: MidiScope, whole_bars: bool) -> midi.Son
         for c in p.clips {
             if c.track != t.id || (scope is .Clips && !m.is_picked(c.id)) { continue }
             shown.push(c.clone())
-            for n in m.song.placed_notes(c) {
+            for n in notes.likely(m.song.placed_notes(c)) {
                 out.push(midi.Note {
                     start: std.f64.max(0.0, n.start - from), length: n.length, pitch: n.pitch.to_u8()
                     velocity: std.f64.clamp(std.f64.round(n.velocity * 127.0), 1.0, 127.0).to_u8()
@@ -290,6 +302,17 @@ pub fn Model.midi_song(m: Model, scope: MidiScope, whole_bars: bool) -> midi.Son
     song
 }
 
+/// What the status bar says if some of the exported notes play by chance, or nothing.
+pub fn Model.chance_note(m: Model, scope: MidiScope) -> str {
+    for c in m.song.project().clips {
+        let wanted = match scope { .Song => true, .Track { id } => id == c.track, .Clips => m.is_picked(c.id) }
+        if wanted && m.song.placed_notes(c).any({ n => n.varies() }) {
+            return "Of the notes that play by chance, it has those above 50% and the likeliest of each group."
+        }
+    }
+    ""
+}
+
 /// Makes a MIDI file of notes as they are placed and heard, and asks the host to save it. Selected clips begin at beat 0,
 /// tracks and songs keep their place. The status bar says why there is none.
 pub fn Model.export_midi(mut m: Model, scope: MidiScope) {
@@ -297,6 +320,7 @@ pub fn Model.export_midi(mut m: Model, scope: MidiScope) {
     if song.tracks.is_empty() { m.notice = "There are no notes to export."; return }
     match midi.write(song) {
         .Ok(file) => {
+            m.notice = m.chance_note(scope)
             // Within one track nothing overlaps.
             if file.repairs.view_of().any({ r => r == .Overlap }) {
                 m.notice = "Some notes were shortened: a MIDI file has 16 channels, and tracks that share one also share its keys."

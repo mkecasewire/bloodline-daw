@@ -16,6 +16,9 @@ on a track. Many are free to download. Check the licence before you publish musi
 You can also start from the panel: open the **Instrument** tab, click the name of the instrument
 and choose **SF2 / SFZ**. **SF2 or SFZ file…** picks another sound from the same file.
 
+After you [import a MIDI file](files.md), the first line of the list of an `.sf2` file plays all its
+parts with that file, each with the sound the MIDI file asks for.
+
 Only the recordings of the sound you choose are kept. They are part of the song, so a saved
 project file opens on another computer without the SF2 or SFZ file. Two tracks with the same
 instrument share its recordings.

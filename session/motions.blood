@@ -44,6 +44,9 @@ fn Motion.is_whole(m: Motion) -> bool {
         && catalog.is_motion(catalog.FOLLOW, m.beats, 0.0, [m.attack, m.release]) && (m.shape == catalog.FOLLOW) == (m.track != 0) && !(m.notes && m.shape == catalog.FOLLOW)
 }
 
+/// Whether a control can have a motion. The effects on notes work on whole notes, so theirs cannot.
+pub fn Session.can_swing(s: Session, id: Control) -> bool { !on_notes(s.p, id) && !on_hardware(s.p, id) }
+
 /// The motion of a control. `.None` if it has none.
 pub fn Session.motion(s: Session, id: Control) -> Option<view Motion> {
     if s.device(id.target) is .Some(d) { return motion_in(d.motions, id.param) }
@@ -61,7 +64,7 @@ priv fn motion_in(all: Vec<Motion>, param: u32) -> Option<view Motion> {
 /// False for an unknown control or shape, a number that is not finite, no steps for that shape or more than 32, points
 /// that are not in order or more than 32, a track that is not among `follow_choices`, beyond `MAX_MOTIONS`, and for a device on a frozen track.
 pub fn Session.set_motion(mut s: Session, id: Control, motion: Motion) -> bool {
-    if limits_of(s.p, id).is_none() || ![motion.beats, motion.depth, motion.attack, motion.release].all({ x => x.is_finite() }) { return false }
+    if limits_of(s.p, id).is_none() || !s.can_swing(id) || ![motion.beats, motion.depth, motion.attack, motion.release].all({ x => x.is_finite() }) { return false }
     if !motion.steps.all({ x => x.is_finite() }) || !motion.points.all({ x => x.is_finite() }) { return false }
     let follows = motion.shape == catalog.FOLLOW
     if motion.notes && !with_notes(s.p, id) { return false }
@@ -148,7 +151,7 @@ priv fn check_motions(p: Project) fails { LoadError } {
     each_motions(p) { of, all =>
         for i in 0..all.len() {
             let x: view Motion = all[i]
-            if limits_of(p, Control { param: x.param, ..of }).is_none() || !x.is_whole() || !hears(p, of, x) || (x.notes && !with_notes(p, Control { param: x.param, ..of })) { known = false }
+            if limits_of(p, Control { param: x.param, ..of }).is_none() || on_notes(p, of) || on_hardware(p, of) || !x.is_whole() || !hears(p, of, x) || (x.notes && !with_notes(p, Control { param: x.param, ..of })) { known = false }
             if i > 0 && x.param <= all[i - 1].param { single = false }
         }
     }

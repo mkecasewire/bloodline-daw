@@ -3,7 +3,7 @@
 #include "children.h"
 
 /** What the window shows. */
-struct Status { int pages, plugins; bool scanning; std::string code; bool sets, asks_for_sets; };
+struct Status { int pages, plugins; bool scanning; std::string code; bool sets, asks_for_sets; int folders; bool asks_for_folder; };
 
 /** Starts listening. `changed` is called on any thread whenever `status` would answer something new. */
 bool start_server (Scanner& scanner, const std::wstring& folder, std::function<void ()> changed);
@@ -12,5 +12,9 @@ Status status ();
 void forget_pages ();
 /** The user's answer whether pages may find and read Live sets. It is kept until it changes or every page is forgotten. */
 void answer_sets (bool yes);
+/** The folder of sounds that the user chose for the page that asked, or nothing. False if it cannot be used. */
+bool answer_folder (const std::wstring& folder);
+/** Takes all folders of sounds back. */
+void forget_folders ();
 /** Something every paired page should know. */
 void tell_pages (const std::string& text);

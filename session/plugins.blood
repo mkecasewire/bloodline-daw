@@ -271,18 +271,19 @@ pub fn Session.cell_input(s: Session, cell: u32, device: u32, mut out: [f64]) ->
     let alone = empty_project()
     alone.bpm = s.p.bpm.clone()
     alone.beats_per_bar = s.p.beats_per_bar.clone()
+    alone.tuning = s.p.tuning.clone()
     let effects = [d.clone() for d in chain[from..at]]
     let rounds: u64 = if x.once { 1 } else { 2 }
     if after is .Some(id) {
         alone.tracks = [plain_track(FIRST_RENDER, TRACK, move effects)]
         let seconds = x.seconds(s.p.bpm) * rounds.to_f64() + RENDER_TAIL_S
-        return write_plan(alone, s.samples, s.lists, s.stretches, [Render { device: id, sample: FIRST_RENDER, seconds }], 1.0, true, Take {}, false, mut out)
+        return write_plan(alone, s.samples, s.lists, s.stretches, [Render { device: id, sample: FIRST_RENDER, seconds }], 1.0, true, Take {}, 0.0, false, mut out)
     }
     alone.tracks = [plain_track(c.track, TRACK, move effects)]
     for k in 0..rounds {
         alone.clips.push(clip_of(x, c.track, x.beats(s.p.bpm) * k.to_f64()))
     }
-    write_plan(alone, s.samples, s.lists, s.stretches, [], 1.0, true, Take {}, false, mut out)
+    write_plan(alone, s.samples, s.lists, s.stretches, [], 1.0, true, Take {}, 0.0, false, mut out)
 }
 
 // The place of the last plugin in use before place `at` and its id, or the start of the chain.
@@ -367,9 +368,15 @@ priv fn sources(p: Project, track: u32) -> Vec<u32> {
     if track == 0 { return [t.id for t in p.tracks] }
     if kind_of(p, track) != .Some(RETURN) { return family(p, track) }
     let all: Vec<u32> = []
-    for t in p.tracks {
-        if !t.sends.view_of().any({ x => x.to == track }) { continue }
-        for id in family(p, t.id) { if !has(all, id) { all.push(id) } }
+    let to: Vec<u32> = [track]
+    let next: u64 = 0
+    while next < to.len() {
+        for t in p.tracks {
+            if !t.sends.view_of().any({ x => x.to == to[next] }) { continue }
+            for id in family(p, t.id) { if !has(all, id) { all.push(id) } }
+            if t.kind == RETURN && !has(to, t.id) { to.push(t.id) }
+        }
+        next += 1
     }
     all
 }
@@ -393,7 +400,7 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
     let (from, after) = plugin_before(chain, at)
     let own = [d.id for d in chain]
     let renders = [r for r in s.renders if !has(own, r.device)]
-    chain_input(s, s.p, track, [d.clone() for d in chain[from..at]], after, renders, mut out)
+    chain_input(s, s.p, track, [d.clone() for d in chain[from..at]], after, renders, 0.0, mut out)
 }
 
 /// Writes the plan of the track that a plugin listens to, at full level and as if no track were soloed. If that has plugins, the
@@ -413,7 +420,9 @@ pub fn Session.plugin_key_input(s: Session, device: u32, mut out: [f64]) -> u64 
         if plays > 0 && runs(chain[plays - 1]) && render_of(chain, renders) is .Some((r, _)) { renders.push(Render { device: chain[plays - 1].id, ..r }) }
         chain.truncate(plays)
     }
-    chain_input(s, song, t.id, chain, .None, renders, mut out)
+    // As much later or earlier as it is heard in the song.
+    let owner = owner_of(s.p, device)
+    chain_input(s, song, t.id, chain, .None, renders, later_than(s.p, t.id, owner), mut out)
 }
 
 // Has the tracks that devices in `made` follow play along unheard, as far as they are not in it.
@@ -428,7 +437,7 @@ priv fn add_keys(p: Project, track: u32, mut made: Project) -> f64 {
     let inside = [t.id for t in made.tracks]
     let missing = [id for id in ids if !has(inside, id)]
     if missing.is_empty() { return 0.0 }
-    let song = song_of(p, ids)
+    let song = song_of(p, track, ids)
     // What is there already may be sent to a return that is not.
     for t in mut made.tracks {
         let .Some(i) = track_index(p, t.id) else { continue }
@@ -445,8 +454,8 @@ priv fn add_keys(p: Project, track: u32, mut made: Project) -> f64 {
 }
 
 // The plan of all that reaches a track, or the main track for 0, through these devices. With `after` they come after that plugin,
-// whose sound is sample `FIRST_RENDER`. `renders` are the sounds of the other plugins.
-priv fn chain_input(s: Session, p: Project, track: u32, effects: Vec<Device>, after: Option<u32>, renders: Vec<Render>, mut out: [f64]) -> u64 {
+// whose sound is sample `FIRST_RENDER`. `renders` are the sounds of the other plugins, and `delay` is in seconds.
+priv fn chain_input(s: Session, p: Project, track: u32, effects: Vec<Device>, after: Option<u32>, renders: Vec<Render>, delay: f64, mut out: [f64]) -> u64 {
     let end = chain_end(p, track)
     // Its own fader comes after the plugin.
     let own: view Vec<Lane> = if track == 0 { p.main_lanes } else { p.tracks[track_index(p, track) ?? return 0].lanes }
@@ -454,6 +463,7 @@ priv fn chain_input(s: Session, p: Project, track: u32, effects: Vec<Device>, af
     let alone = empty_project()
     alone.bpm = p.bpm.clone()
     alone.beats_per_bar = p.beats_per_bar.clone()
+    alone.tuning = p.tuning.clone()
     let known = renders.clone()
     if after is .Some(id) { known.push(Render { device: id, sample: FIRST_RENDER, seconds: 0.0 }) }
     if after.is_some() || kind_of(p, track) == .Some(TRACK) {
@@ -462,6 +472,7 @@ priv fn chain_input(s: Session, p: Project, track: u32, effects: Vec<Device>, af
         let t = plain_track(if track == 0 { FIRST_RENDER } else { track }, TRACK, effects.clone())
         if track_index(p, track) is .Some(i) && p.tracks[i].plays_frozen(p.bpm) { t.frozen = p.tracks[i].frozen.clone() }
         t.lanes = move lanes
+        t.delay = delay
         alone.tracks = [t]
         if after.is_none() { alone.clips = [c.clone() for c in p.clips if c.track == track] }
         return finish_input(s, p, track, known, end, move alone, Take {}, mut out)
@@ -474,7 +485,7 @@ priv fn chain_input(s: Session, p: Project, track: u32, effects: Vec<Device>, af
         alone.main_lanes = move lanes
     } else if kind_of(p, track) == .Some(GROUP) {
         for t in p.tracks {
-            if t.id == track { alone.tracks.push(Track { lanes: lanes.clone(), ..plain_track(track, GROUP, effects.clone()) }) }
+            if t.id == track { alone.tracks.push(Track { delay, lanes: lanes.clone(), ..plain_track(track, GROUP, effects.clone()) }) }
             else if has(from_here, t.id) { alone.tracks.push(Track { sends: [], ..t.clone() }) }
         }
     } else {
@@ -486,10 +497,10 @@ priv fn chain_input(s: Session, p: Project, track: u32, effects: Vec<Device>, af
             let t = p.tracks[i].clone()
             if !has(from_here, t.id) { continue }
             let group = if has(from_here, t.group) { t.group } else { FIRST_RENDER }
-            let sends = [x.clone() for x in t.sends if x.to == track]
+            let sends = [x.clone() for x in t.sends if x.to == track || has(from_here, x.to)]
             alone.tracks.push(Track { group, mute: !audible[i], solo: false, sends: move sends, ..t })
         }
-        alone.tracks.push(Track { lanes: move lanes, ..plain_track(track, RETURN, effects.clone()) })
+        alone.tracks.push(Track { delay, lanes: move lanes, ..plain_track(track, RETURN, effects.clone()) })
     }
     finish_input(s, p, track, known, end, move alone, s.take.clone() ?? Take {}, mut out)
 }
@@ -499,7 +510,7 @@ priv fn finish_input(s: Session, p: Project, track: u32, known: Vec<Render>, end
     // The sounds of plugins are as long as they can get, so that only a change of the song changes the plan.
     let renders = [Render { seconds, ..r } for r in known if r.cell == 0]
     prune_lanes(mut alone)
-    write_plan(alone, s.samples, s.lists, s.stretches, renders, 1.0, true, take, false, mut out)
+    write_plan(alone, s.samples, s.lists, s.stretches, renders, 1.0, true, take, 0.0, false, mut out)
 }
 
 priv fn plain_track(id: u32, kind: u32, move effects: Vec<Device>) -> Track {
@@ -523,7 +534,7 @@ priv fn chain_devices(chain: Vec<Device>, render: Option<(Render, u64)>, outer: 
     let made: Vec<Device> = []
     for k in 0..chain.len() {
         let d = chain[k].clone()
-        if !d.on || catalog.is_note_effect(d.kind) || (k < first && !outer) { continue }
+        if !d.on || catalog.is_note_effect(d.kind) || d.kind == catalog.HARDWARE || (k < first && !outer) { continue }
         if d.kind != PLUGIN { made.push(move d) }
         else if k < first && runs(d) { made.push(Device { id: d.id, kind: PLUGIN, on: true, params: [] }) }
     }

@@ -40,4 +40,12 @@ own units. Invalid clock edits leave the previous timing intact. Frame positions
 are limited to 2^48 for rounding precision.
 
 `set_ready` changes the readiness flags. For a changed grid, prepare a new launcher and let it `adopt` the performance
-of the old one. The host owns count-in audio, rendering, fades and the on-screen grid. There are no follow actions.
+of the old one. The host owns count-in audio, rendering, fades and the on-screen grid.
+
+## What comes by itself
+
+`set_rules` gives cells and rows a `Rule`: what follows after so many beats or rounds, with a chance of something else, and
+the tempo of a row. `follow.blood` lists the steps. A row's rule starts the next row as a whole if the row was launched as
+one. Targets are kept unrounded, so a long chain does not drift. A launch by hand comes before a switch that is due, and a
+next cell that is not ready leaves the old one playing. `set_seed` decides the chances. `follows(track)` says what is due,
+and `Event.follows` marks a switch that came by itself.
