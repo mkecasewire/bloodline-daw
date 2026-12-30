@@ -159,6 +159,7 @@ pub enum Msg {
     Context { area: Area, x: f64, y: f64 }
     MenuKey
     Duplicate
+    Ripple { edit: session.Ripple }
     /// Sets the project to the tempo of an audio file.
     UseTempo { bpm: f64 }
     /// Corrects the tempo recognised in an audio file.
