@@ -27,6 +27,7 @@ priv fn effect_cost(kind: u32) -> u32 {
         catalog.PHASER => 40
         catalog.REVERB => 23
         catalog.FLANGER => 23
+        catalog.ROTARY => 18
         catalog.COMPRESSOR => 17
         catalog.DE_ESSER => 16
         catalog.CHORUS => 14
