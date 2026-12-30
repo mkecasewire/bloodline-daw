@@ -1771,10 +1771,23 @@ function projectJson(handle) {
   return pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_save(handle, ptr, length))
 }
 
-/** The open song as JSON, without the audio that waits for another one. */
-function songJson() {
+// Bytes of the last save, so that the next one is asked for in one call, which writes the whole song.
+let savedBytes = 0
+
+/** The open song for the store: its JSON with keys for very long settings, and what reads them. Take both at once. */
+function songParts() {
+  const { exports, handle } = ui
+  const json = pull(exports, Uint8Array, (ptr, length) => exports.app_save_apart(handle, ptr, length), savedBytes)
+  // Room for a few more clips.
+  savedBytes = json.length + 65536
+  const read = (key) => lend(exports, [new TextEncoder().encode(key)], (at, n) =>
+    pull(exports, Uint8Array, (ptr, length) => exports.app_setting(handle, at, n, ptr, length)))
+  return [json, read]
+}
+
+/** The whole open song, without the audio that waits for another one. */
+function withoutStrays() {
   const json = projectJson(ui.handle)
-  if (!strays.size || !json.length) return json
   return withHiddenApp((app) => {
     loadInto(app, json)
     for (const id of strays) ui.exports.app_import_cancel(app, id)
@@ -1792,8 +1805,8 @@ function saveBeforeLeaving() {
   // Moving the view alone doesn't change the project revision or start the save timer.
   if (!ui || appFailed || restoring || !store.writable()) return
   const { exports, handle } = ui
-  const json = projectJson(handle)
-  if (json.length) store.leave(json)
+  const [json, read] = songParts()
+  if (json.length) store.leave(json, read)
   // Under the name `carry`, earlier versions could store false without being asked.
   settings.set('carryLanes', !!exports.app_carry(handle, 2))
   settings.set('notesHeight', exports.app_notes_height(handle, -1))
@@ -1808,18 +1821,19 @@ async function saveNow(force = false) {
   clearTimeout(saveTimer)
   saveTimer = 0
   problems.step('save')
-  let json
+  let stored
   const saving = ui.exports.app_revision(ui.handle)
   try {
-    json = songJson()
+    const [json, read] = strays.size ? [withoutStrays()] : songParts()
+    // Empty when the app is already closed.
+    if (!json.length) return false
+    stored = store.saveProject(json, read)
   } catch (error) {
     onAppError(error)
     return false
   }
-  // Empty when the app is already closed.
-  if (!json.length) return false
   pendingSaves++
-  const ok = await store.saveProject(json)
+  const ok = await stored
   // A newer save can be queued in the store even after its timer fired.
   pendingSaves--
   if (ok) {

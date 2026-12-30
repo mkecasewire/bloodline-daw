@@ -428,6 +428,8 @@ const CALLS = {
     app_samples_beat: ['h', 'time'],
     app_clip_pitch: ['h', 'id', 'map'],
     app_save: ['h', 'out8'],
+    app_save_apart: ['h', 'out8'],
+    app_setting: ['h', 'text', 'out8'],
     app_load: ['h', 'json'],
     app_demo: ['h', 'ids'],
     app_reaper_open: ['h', 'text', 'text'],

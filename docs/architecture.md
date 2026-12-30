@@ -1021,6 +1021,8 @@ app_samples_heard(h, file: u32, bpm: f64, seconds: f64) -> f64    tempo (or 0) a
 app_samples_beat(h, at_s: f64) -> f64            the beat of the song at a time
 app_idea_place(h, samples: [u32]) -> bool        one sample for each part of the request, on new tracks, as one undo step
 app_save(h, mut out: [u8]) -> u32                bytes needed; writes only if `out` is large enough
+app_save_apart(h, mut out: [u8]) -> u32          the same with keys for very long settings of plugins, see “Several songs”; `app_load` refuses it if it has any
+app_setting(h, key: [u8], mut out: [u8]) -> u32  the settings for such a key; bytes needed, 0 for no such key
 app_load(h, json: [u8]) -> bool                  false leaves the project untouched
 app_demo(h, ids: [u32]) -> bool                  replaces the project with the demo arrangement (drums, bass, chords, lead)
 app_midi_import(h, name: [u8], file: [u8], x: f32, y: f32) -> bool     adds its parts as tracks where it was dropped; negative x at the start marker
@@ -1351,6 +1353,11 @@ The update to version 3 first puts a copy of the old song, its history and its v
 uses is not deleted while it is there. It goes once a changed first song was saved, read back the same and found with all
 its audio. Nothing in the app opens it: it is there for a repair.
 
+- Settings of plugins from 16 KB on lie in the store `samples` under `setting:<song>:<revision>:<key>`, once for a song, its versions
+  and its copies. `links` holds them like audio, and they are written and deleted in the same transactions. The JSON from
+  `app_save_apart` has their keys, and 1,000,000 added to its version, so that an app or an older page that finds it refuses it as
+  newer and changes nothing. Only `web/store.js` sees such JSON: all it gives out is whole. A song without such settings is stored
+  as `app_save` writes it.
 - One tab writes a song, by the lock `bloodline-song:<number>`. In a second tab it opens read-only. A tab keeps its song
   over a reload in `sessionStorage`.
 - A sample is deleted only in a transaction that has read the links of all songs. A copy shares its audio.
@@ -2405,7 +2412,8 @@ times a second. While the loudness panel is
 open the reports carry `measured` too; the page sends `{ type: 'measure', action }` with the argument of effect 14. "Measure
 the song" exports to memory and measures those bytes on the main thread. Audio data is copied to the worklet in small chunks so loading a file does not interrupt playback.
 Projects and decoded samples are kept in IndexedDB. Browsers end its writes when a page closes, so changes that are not in it
-yet also go to `localStorage` at that moment (`store.leave`), for each song by itself, and the next page moves them to IndexedDB before it opens the song.
+yet also go to `localStorage` at that moment (`store.leave`), for each song by itself, and the next page moves them to IndexedDB before it opens the song. Settings of plugins that IndexedDB
+has, and that no waiting save lets go of, are left out of it; it is then under `bloodline.left-apart`, where older pages do not look.
 `web/store.js` always writes raw 32-bit float audio immediately so saving
 is never delayed. When the page is idle, `web/flac-storage.js` and `web/flac-storage-worker.js` compress exact 16-bit and
 24-bit recordings with `bl_flac_*` (recording per-frame byte lengths via `bl_flac_take_sizes`), verify them back with the
