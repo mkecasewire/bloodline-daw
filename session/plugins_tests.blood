@@ -108,7 +108,7 @@ test "a file from before plugins still opens" {
     let s = fixture()
     s.add_effect(1, catalog.DELAY, 0)
     let good = s.save()
-    let old = good.replace("\"version\":12", "\"version\":5").replace(",\"plugin\":null", "")
+    let old = good.replace("\"version\":16", "\"version\":5").replace(",\"plugin\":null", "")
     assert old.len() < good.len() - 10
     s.load(std.bytes.of_str(old))?
     assert s.save() == good
@@ -171,4 +171,41 @@ test "plugins on the main track get the whole song" {
     // A take leaves the old clips of its track out of it.
     assert s.begin_take(2, 0.0) && input_of(s, first)[15] == 1.0
     assert !s.plugin_list().is_empty() && s.plugin_list().contains("\"track\":0")
+}
+
+test "a VST3 instrument gets the notes of its track, and its sound stands in for them and the audio clips" {
+    let s = fixture()
+    assert s.add_note_clip(1, "Notes", 0.0, 4.0, [notes.Note { start: 1.0, length: 1.0, pitch: 60, velocity: 0.5 }]).is_some()
+    assert s.add_clip(1, 1, 8.0).is_some()
+    s.add_effect(1, catalog.DELAY, 99)
+    let effect = s.add_plugin(1, ID, "Pro-Q 3", "FabFilter", 99) ?? 0
+    assert s.set_plugin_instrument(9, ID, "Serum", "").is_none() && s.set_plugin_instrument(1, "no", "Serum", "").is_none()
+    let id = s.set_plugin_instrument(1, ID, "Serum", "Xfer") ?? 0
+    assert s.plugin_list().contains("\"instrument\":true") && s.plugin_list().contains("\"instrument\":false")
+    // Without its sound the clips play, and nothing plays the notes.
+    let dry = planned(s)
+    assert plan_kinds(dry) == [catalog.DELAY.to_f64()] && dry[16] == 1.0
+    let words = input_of(s, id)
+    assert words[8] == 1.0 && words[9] == 0.0 && words[15] == 1.0 && words[16] == 1.0
+    assert words[words.len() - 4..] == [1.0, 2.0, 60.0, 0.5]
+    // The effect gets the sound of the instrument through the delay.
+    let next = input_of(s, effect)
+    assert plan_kinds(next) == [catalog.DELAY.to_f64()] && plan_clips(next) == [(0.0, FIRST_RENDER.to_f64())] && next[16] == 0.0
+    assert s.set_render(id, FIRST_RENDER + 1, 9.0)
+    let wet = planned(s)
+    assert plan_kinds(wet) == [catalog.DELAY.to_f64()] && wet[16] == 0.0
+    assert [c for c in plan_clips(wet) if c.0 == 0.0] == [(0.0, FIRST_RENDER.to_f64() + 1.0)]
+    assert s.set_plugin_state(id, "AAAA")
+    let other = Session.new()
+    assert try { other.load(std.bytes.of_str(s.save()))?; true } catch { LoadError { .. } => false }
+    assert other.track(1) is .Some(t) && t.instrument is .Some(d) && d.plugin is .Some(p) && p.name == "Serum" && p.state == "AAAA"
+}
+
+test "an own instrument plays into a plugin" {
+    let s = fixture()
+    assert s.add_note_clip(1, "Notes", 0.0, 4.0, [notes.Note { start: 1.0, length: 1.0, pitch: 60, velocity: 0.5 }]).is_some()
+    assert s.set_instrument(1, catalog.SYNTH).is_some()
+    let id = s.add_plugin(1, ID, "Pro-Q 3", "FabFilter", 99) ?? 0
+    let words = input_of(s, id)
+    assert plan_kinds(words) == [catalog.SYNTH.to_f64()] && words[16] == 1.0
 }

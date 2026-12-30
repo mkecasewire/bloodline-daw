@@ -24,7 +24,11 @@ function analyse(x, { kind, rate, channels, frames }) {
     x.listen_close(handle)
     if (!words.length) throw Error('Could not finish analysis')
     const result = kind === 0
-      ? { key: words[1] < 0 ? null : Array.from(words.subarray(1, 4)), chords: rows(words, 4, 4) }
+      ? {
+          key: words[1] < 0 ? null : Array.from(words.subarray(1, 4)),
+          runnerUp: words[4] < 0 ? null : Array.from(words.subarray(4, 7)),
+          chords: rows(words, 7, 4),
+        }
       : rows(words, 1, kind === 1 ? 5 : 3)
     postMessage({ result })
   }
