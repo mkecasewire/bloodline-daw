@@ -66,19 +66,26 @@ is more than plugins need, so it is kept narrow:
   own window, with No as the default. After that a page is refused without a question, so it cannot go on asking. A box in the
   window shows the answer and changes it. While it is off, sets are neither listed nor read, and switching it off ends a search
   that runs. The answer is in `sets.txt`, and **Disconnect all pages** takes it back.
-- The search for sets covers the fixed and removable drives. It leaves out the folders of Windows and of programs, `AppData`,
+- The search for sets covers the fixed and removable drives. On Windows it leaves out the folders of Windows and of programs,
+  `AppData`, and links. On Linux it starts in the user's Music, Documents and Desktop folders (from XDG settings when present),
+  then the rest of the home folder, then other local mounted drives, breadth-first, leaving out hidden folders, `node_modules`,
   and links. A set is read like an audio file: its name ends in `.als`, and it must begin like one.
 - The name must have the ending of an audio format, and the file must begin like that format.
-- Only paths such as `D:\folder\name.wav` are taken: no network shares or drives, no `..`, no devices. After links are
-  followed, the file must still be on a drive of this computer.
-- If the file is not there, the same path is tried on the other drives, because drives come back with other letters.
+- Only whole local paths are taken (such as `D:\folder\name.wav` on Windows or `/home/me/name.wav` on Linux): no network shares,
+  drives or mounts, no `..`, no devices, pipes or sockets, and on Linux nothing under `/proc`, `/sys` or `/dev`. Every check is
+  made on the opened file itself, after links are followed.
+- If the file is not there, on Windows the same path is tried on the other drives, because drives come back with other letters.
+  On Linux, a Windows path such as `C:\...` or a macOS path such as `/Volumes/...` is tried under mounted drives in `/media`,
+  `/run/media` and `/mnt`.
 
 **Folders of sounds.** A paired page can have the user choose a folder in the companion's own window. One question is open at a
 time, and closing it chooses nothing. The page then gets a number for that folder and its name, not where it is, and can:
 
-- list the names that end like audio, in the folder and below. Links are not followed, nor hidden system folders;
+- list the names that end like audio, in the folder and below. Links are not followed, nor hidden folders; invalid UTF-8 names
+  are skipped;
 - read those files. The path from the folder on may have no `..`, and after links are followed the opened file must still lie in
-  the folder. It must begin like audio, as above. Refusals have the same words as above.
+  the folder (using `openat2` with `RESOLVE_BENEATH` and `RESOLVE_NO_MAGICLINKS` on Linux where available). It must begin like
+  audio, as above. Refusals have the same words as above.
 
 The folders are in `folders.txt` and stay until the page removes one, or the user presses **Forget sound folders…** or
 **Disconnect all pages**. That also ends a list on its way and refuses the next part of a file. Network folders are not taken.
