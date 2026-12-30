@@ -226,7 +226,7 @@ pub fn draw_pick_menu(mut v: ui.View<Msg>, m: Model, track: u32) {
     while first < count { all.push(Pick { first, pair: true }); first += 2 }
     let pairs = (count.to_u64() / 2 + PICKS - 1) / PICKS
     let sources = m.source_choices(track)
-    let high = std.num.max(PICKS, std.f64.floor((m.h - STATUS_H - DETAIL_H - 40.0) / ITEM_H).to_u64())
+    let high = std.num.max(PICKS, std.f64.floor((m.h - m.status_h() - DETAIL_H - 40.0) / ITEM_H).to_u64())
     let song = now.song ?? SongSource {}
     // The choice of the place stands above the sources, once there is one.
     let extra: u64 = if now.song.is_some() { 2 } else { 0 }
@@ -235,7 +235,7 @@ pub fn draw_pick_menu(mut v: ui.View<Msg>, m: Model, track: u32) {
     let w = CHOICE_W * (columns + pairs + songs).to_f64()
     let h = rows.to_f64() * ITEM_H + 24.0
     let x = std.f64.min(DETAIL_X + 78.0, m.w - w - 10.0)
-    panel(mut v, m, x, m.h - STATUS_H - DETAIL_H - h - 4.0, w, h) { mut v =>
+    panel(mut v, m, x, m.h - m.status_h() - DETAIL_H - h - 4.0, w, h) { mut v =>
         v.col("picks", ui.Box { w: .Fill }) { mut v =>
             v.stack("title", ui.Box { h: px(24.0) }) { mut v =>
                 write(mut v, "From the device", 10.0, 5.0, CHOICE_W * (columns + pairs).to_f64() - 12.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
@@ -286,7 +286,7 @@ priv const FEW_W: f64 = 400.0
 /// Says why there are fewer inputs than the device has, and what can be done.
 pub fn draw_few_inputs(mut v: ui.View<Msg>, m: Model) {
     let h = 46.0 + FEW.len().to_f64() * 17.0
-    panel(mut v, m, 10.0, m.h - STATUS_H - DETAIL_H - h - 4.0, FEW_W, h) { mut v =>
+    panel(mut v, m, 10.0, m.h - m.status_h() - DETAIL_H - h - 4.0, FEW_W, h) { mut v =>
         write(mut v, "This browser offers ${m.count_inputs()} of the device", 14.0, 10.0, FEW_W - 28.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         for i in 0..FEW.len() { write(mut v, FEW[i], 14.0, 34.0 + i.to_f64() * 17.0, FEW_W - 28.0, 15.0, TEXT, ui.Font.sized(11.0, 0)) }
     }

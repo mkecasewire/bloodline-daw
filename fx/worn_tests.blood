@@ -1,0 +1,319 @@
+namespace fx
+
+/// A kind with every fault off but those that are named.
+priv fn worn(rate: f32, kind: u64, settings: [(u64, f64)]) -> Device {
+    let d = device(WORN, rate, [(WORN_KIND, kind.to_f64()), (WORN_WOW, 0.0), (WORN_FLUTTER, 0.0), (WORN_SATURATION, 0.0), (WORN_HIGHS, 0.0),
+                                (WORN_CRACKLE, 0.0), (WORN_HISS, 0.0), (WORN_HUM, 0.0), (WORN_DROPOUTS, 0.0), (WORN_NARROW, 0.0)])
+    for s in settings { assert d.set(s.0.to_u32(), s.1) }
+    d
+}
+
+/// How far the pitch of a sine strays from `hz` upwards and downwards, in cents, measured in pieces of 10 ms.
+priv fn strays(xs: [f32], hz: f64, rate: f64) -> (f64, f64) {
+    let piece = (rate / 100.0).to_u64()
+    let (up, down, before) = (0.0f64, 0.0f64, 0.0f64)
+    for k in 0..xs.len() / piece {
+        let (re, im) = (0.0f64, 0.0f64)
+        for i in k * piece..(k + 1) * piece {
+            let (s, c) = std.f64.sin_cos(TAU * hz * i.to_f64() / rate)
+            re += xs[i].to_f64() * c
+            im += xs[i].to_f64() * s
+        }
+        let phase = std.f64.atan2(re, im) / TAU
+        if k > 0 {
+            let turned = phase - before - std.f64.round(phase - before)
+            let cents = 1200.0 * std.f64.log2(1.0 + turned * 100.0 / hz)
+            up = std.num.max(up, cents)
+            down = std.num.min(down, cents)
+        }
+        before = phase
+    }
+    (up, -down)
+}
+
+priv fn rms(xs: [f32]) -> f64 { std.f64.sqrt(power(xs) / xs.len().to_f64()) }
+
+/// Only the noise: a short tone lets it begin, and half a second later nothing else is left.
+priv fn noise_alone(mut d: Device, rate: f64, seconds: f64) -> (Vec<f32>, Vec<f32>) {
+    let _ = both(mut d, sine((0.1 * rate).to_u64(), 200.0, 0.5, rate))
+    let _ = both(mut d, silence((0.5 * rate).to_u64()))
+    both(mut d, silence((seconds * rate).to_u64()))
+}
+
+test "wow and flutter bend the pitch by the cents they show" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for kind in 0..5u64 {
+            for (index, cents) in [(WORN_WOW, 10.0f64), (WORN_WOW, 50.0), (WORN_FLUTTER, 20.0)] {
+                let d = worn(rate.to_f32(), kind, [(index, cents)])
+                // More than one turn of the slowest.
+                let (l, r) = both(mut d, sine((2.2 * rate).to_u64(), 1000.0, 0.5, rate))
+                assert l == r
+                let (up, down) = strays(l[(0.1 * rate).to_u64()..], 1000.0, rate)
+                assert (up - cents).abs() < 0.06 * cents + 0.3
+                assert (down - cents).abs() < 0.06 * cents + 0.3
+            }
+        }
+    }
+    // The wear scales it: half of 40, and twice 40.
+    for (wear, want) in [(0.0f64, 0.0f64), (50.0, 20.0), (200.0, 80.0)] {
+        let d = worn(RATE, 2, [(WORN_WOW, 40.0), (WORN_WEAR, wear)])
+        let (l, _) = both(mut d, sine(120_000, 1000.0, 0.5, 48_000.0))
+        let (up, _) = strays(l[4800..], 1000.0, 48_000.0)
+        assert (up - want).abs() < 0.06 * want + 0.3
+    }
+}
+
+test "hiss and hum have their level at every sample rate, and half a setting is 12 dB less" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for kind in 0..5u64 {
+            for (index, level) in [(WORN_HISS, WORN_MAKES[kind].hiss), (WORN_HUM, WORN_MAKES[kind].hum)] {
+                for (amount, less) in [(100.0f64, 0.0f64), (50.0, 12.04)] {
+                    let d = worn(rate.to_f32(), kind, [(index, amount), (WORN_FOLLOW, 0.0)])
+                    let (l, r) = noise_alone(mut d, rate, 1.0)
+                    assert (db(rms(l)) - level + less).abs() < 0.5
+                    assert (db(rms(r)) - level + less).abs() < 0.5
+                    // Hiss is wide, hum is in the middle.
+                    assert (l == r) == (index == WORN_HUM)
+                }
+            }
+        }
+    }
+}
+
+test "crackle has more and louder clicks the higher it is, up to its level" {
+    for kind in 0..5u64 {
+        let most = db_to_gain(WORN_MAKES[kind].click)
+        let before = 0.0f64
+        for amount in [20.0f64, 100.0] {
+            let d = worn(RATE, kind, [(WORN_CRACKLE, amount), (WORN_FOLLOW, 0.0)])
+            let (l, _) = noise_alone(mut d, 48_000.0, 4.0)
+            assert peak(l).to_f64() <= most * amount / 100.0
+            assert power(l) > 4.0 * before
+            before = power(l)
+        }
+        assert before > 0.0
+    }
+    // A record scratches once every turn, 1.8 s.
+    let d = worn(RATE, 2, [(WORN_CRACKLE, 100.0), (WORN_FOLLOW, 0.0)])
+    let scratch = 0.8 * db_to_gain(-16.0)
+    let (l, r) = noise_alone(mut d, 48_000.0, 9.1)
+    let places: Vec<u64> = []
+    for i in 0..l.len() {
+        let loud = std.num.max(l[i].abs().to_f64(), r[i].abs().to_f64() / 0.7)
+        if loud > 0.35 * scratch && (places.is_empty() || i > places[places.len() - 1] + 100) { places.push(i) }
+    }
+    // One click comes back in each of the four turns after it, within a millisecond.
+    let back = [1u64, 2, 3, 4]
+    assert places.any({ a => back.all({ k => places.any({ b => b + 48 > a + k * 86_400 && b < a + k * 86_400 + 48 }) }) })
+}
+
+test "noise follows the music: silent before, after and when stopped, unless it is told to stay" {
+    let loud: [(u64, f64); 3] = [(WORN_HISS, 100.0), (WORN_HUM, 100.0), (WORN_CRACKLE, 100.0)]
+    let d = worn(RATE, 2, loud)
+    let (l, _) = both(mut d, silence(20_000))
+    assert peak(l) == 0.0
+    let (n, _) = both(mut d, sine(20_000, 200.0, 0.5, 48_000.0))
+    assert peak(n) > 0.3
+    let (tail, _) = both(mut d, silence(96_000))
+    assert peak(tail[..10_000]) > 0.01 && peak(tail[60_000..]) == 0.0
+    // It stays on through a rest of ten seconds.
+    assert d.set(WORN_FOLLOW.to_u32(), 0.0)
+    let _ = both(mut d, sine(20_000, 200.0, 0.5, 48_000.0))
+    let (rest, _) = both(mut d, silence(480_000))
+    assert peak(rest[450_000..]) > 0.01
+    // A machine that stands makes none.
+    assert d.set(WORN_STOP.to_u32(), 1.0)
+    let _ = both(mut d, silence(48_100))
+    let (still, _) = both(mut d, silence(20_000))
+    assert peak(still) == 0.0
+}
+
+test "a seed always gives the same noise and another seed gives other noise" {
+    let runs: Vec<Vec<f32>> = []
+    for seed in [7u64, 7, 8] {
+        let d = worn(RATE, 2, [(WORN_HISS, 100.0), (WORN_CRACKLE, 100.0)])
+        d.set_seed(seed)
+        let (l, _) = both(mut d, sine(48_000, 200.0, 0.1, 48_000.0))
+        d.reset()
+        let (again, _) = both(mut d, sine(48_000, 200.0, 0.1, 48_000.0))
+        assert l == again
+        runs.push(move l)
+    }
+    assert runs[0] == runs[1] && runs[0] != runs[2]
+}
+
+test "stop slows to a halt in the time that is set, and after the start the sound is with the song again" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for seconds in [0.1f64, 1.0, 4.0] {
+            let d = worn(rate.to_f32(), 0, [(WORN_STOP_TIME, seconds)])
+            let never = worn(rate.to_f32(), 0, [(WORN_STOP_TIME, seconds)])
+            let n = (seconds * rate).to_u64()
+            let song = noise(3 * n + rate.to_u64(), 0.5, 5)
+            // A high tone shows the speed.
+            for i in 0..n { song[i] = (0.5 * std.f64.sin(TAU * 1000.0 * i.to_f64() / rate)).to_f32() }
+            let (l, r) = (song.clone(), song.clone())
+            let (a, b) = (song.clone(), song.clone())
+            play(mut never, mut a, mut b, 512)
+            assert d.set(WORN_STOP.to_u32(), 0.0)
+            play(mut d, mut l[..1], mut r[..1], 1)
+            assert d.set(WORN_STOP.to_u32(), 1.0)
+            play(mut d, mut l[1..2 * n], mut r[1..2 * n], 512)
+            // Three quarters of the way the speed is a quarter.
+            if seconds >= 1.0 {
+                let part = l[3 * n / 4 - n / 20..3 * n / 4 + n / 20]
+                assert spectrum_at(part, 250.0, rate) > 3.0 * spectrum_at(part, 500.0, rate)
+                assert spectrum_at(part, 250.0, rate) > 3.0 * spectrum_at(part, 1000.0, rate)
+            }
+            assert peak(l[n - n / 20 - 2..n - 2]) > 0.0 && peak(l[n + 2..2 * n]) == 0.0
+            assert d.set(WORN_STOP.to_u32(), 0.0)
+            play(mut d, mut l[2 * n..], mut r[2 * n..], 512)
+            assert peak(l[2 * n..2 * n + n / 2]) > 0.05
+            // The crossing takes 50 ms, and the filters settle in a moment.
+            let from = 3 * n + (0.45 * rate).to_u64()
+            for i in from..l.len() { assert (l[i] - a[i]).abs() < 0.0001 && (r[i] - b[i]).abs() < 0.0001 }
+        }
+    }
+}
+
+test "stops and starts in quick turns never fall behind for good" {
+    let d = worn(RATE, 1, [(WORN_STOP_TIME, 4.0)])
+    let never = worn(RATE, 1, [])
+    let song = noise(48_000 * 16, 0.5, 6)
+    let (l, r) = (song.clone(), song.clone())
+    let (a, b) = both(mut never, song)
+    assert a == b
+    // Twelve seconds at half the speed or so, six seconds behind if nothing were done.
+    play(mut d, mut l[..100], mut r[..100], 100)
+    for k in 0..30u64 {
+        assert d.set(WORN_STOP.to_u32(), if k % 2 == 0 { 1.0 } else { 0.0 })
+        let at = 100 + k * 19_200
+        play(mut d, mut l[at..at + 19_200], mut r[at..at + 19_200], 480)
+    }
+    play(mut d, mut l[100 + 30 * 19_200..], mut r[100 + 30 * 19_200..], 480)
+    for i in 48_000 * 15..48_000 * 16u64 { assert (l[i] - a[i]).abs() < 0.0001 }
+}
+
+test "without wow the sound is not late, and quiet sounds pass the curve as they are" {
+    let d = worn(RATE, 0, [(WORN_SATURATION, 100.0), (WORN_WEAR, 100.0)])
+    assert d.latency() == 0
+    let tone = sine(48_000, 1000.0, 0.001, 48_000.0)
+    let (l, _) = both(mut d, tone)
+    // Louder by what the curve takes from loud moments, and at the same time.
+    let gain = std.f64.sqrt(1.0 + 0.75 * 0.75).to_f32()
+    for i in 24_000..48_000u64 { assert (l[i] - gain * tone[i]).abs() < 0.00006 }
+}
+
+test "each kind bends the sound in its own way and loses its own part of the range" {
+    // The second and third overtone of a loud tone. Only a crooked curve has the second.
+    for (kind, second, third) in [(0u64, false, 0.03f64), (1, true, 0.05), (2, true, 0.01), (3, true, 0.05)] {
+        let d = worn(RATE, kind, [(WORN_SATURATION, 100.0)])
+        let (l, _) = both(mut d, sine(96_000, 1000.0, 0.5, 48_000.0))
+        let part = l[48_000..]
+        let one = spectrum_at(part, 1000.0, 48_000.0)
+        assert spectrum_at(part, 3000.0, 48_000.0) / one > third
+        assert (spectrum_at(part, 2000.0, 48_000.0) / one > 0.005) == second
+    }
+    // A radio has no bass, and none of them has treble when all of it is lost.
+    let radio = worn(RATE, 3, [])
+    let (l, _) = both(mut radio, sine(48_000, 60.0, 0.5, 48_000.0))
+    assert peak(l[24_000..]) < 0.02
+    for kind in 0..4u64 {
+        let d = worn(RATE, kind, [(WORN_HIGHS, 100.0)])
+        let (h, _) = both(mut d, sine(48_000, 12_000.0, 0.5, 48_000.0))
+        assert peak(h[24_000..]) < 0.07
+    }
+    // The cheap sampler has few steps.
+    let steps = worn(RATE, 4, [(WORN_SATURATION, 100.0), (WORN_HIGHS, 100.0)])
+    let (s, _) = both(mut steps, sine(48_000, 100.0, 0.5, 48_000.0))
+    let same = 0u64
+    for i in 24_001..48_000u64 { if s[i] == s[i - 1] { same += 1 } }
+    assert same > 18_000
+}
+
+test "what folds back from the curve is weaker than its overtones" {
+    // The third overtone of 9 kHz lies at 27 kHz and folds back to 21 kHz.
+    let d = worn(RATE, 0, [(WORN_SATURATION, 100.0)])
+    let (l, _) = both(mut d, sine(96_000, 9000.0, 0.5, 48_000.0))
+    let part = l[48_000..]
+    // Half of what the curve alone would give there.
+    let plain = Vec.from_fn(48_000) { i =>
+        let x = 0.5 * std.f64.sin(TAU * 9000.0 * i.to_f64() / 48_000.0)
+        (x * 1.25 / std.f64.sqrt(1.0 + 9.0 * x * x)).to_f32()
+    }
+    assert spectrum_at(part, 21_000.0, 48_000.0) < 0.5 * spectrum_at(plain, 21_000.0, 48_000.0)
+}
+
+test "dropouts fade the sound for a moment and narrowing brings both sides together" {
+    let d = worn(RATE, 1, [(WORN_DROPOUTS, 100.0)])
+    let steady = sine(480_000, 1000.0, 0.5, 48_000.0)
+    let (l, _) = both(mut d, steady)
+    let gone = 0u64
+    for k in 10..1000u64 { if rms(l[480 * k..480 * (k + 1)]) < 0.1 { gone += 1 } }
+    // About a quarter of the time, in pieces of 10 ms.
+    assert gone > 80 && gone < 500
+    for (amount, want) in [(0.0f64, 1.0f64), (50.0, 0.5), (100.0, 0.0)] {
+        let n = worn(RATE, 1, [(WORN_NARROW, amount)])
+        let left = sine(48_000, 1000.0, 0.5, 48_000.0)
+        let right = Vec.from_fn(48_000) { i => -left[i] }
+        play(mut n, mut left, mut right, 512)
+        assert (rms(left[24_000..]) / 0.35355 - want).abs() < 0.01
+    }
+}
+
+test "no setting of the worn effect clicks when it jumps while a tone plays" {
+    let tone = sine(48_000, 110.0, 0.5, 48_000.0)
+    let list = params(WORN)
+    let calm: [(u64, f64); 5] = [(WORN_WOW, 10.0), (WORN_FLUTTER, 5.0), (WORN_SATURATION, 50.0), (WORN_HISS, 20.0), (WORN_HUM, 50.0)]
+    for i in 0..list.len() {
+        // Crackle is made of clicks.
+        if i == WORN_CRACKLE { continue }
+        let p = list[i]
+        let steady = 0.0f32
+        for x in [p.min, p.max] {
+            let d = worn(RATE, 0, calm)
+            assert d.set(i.to_u32(), x)
+            let (l, r) = both(mut d, tone)
+            steady = std.num.max(steady, std.num.max(sharpest(l[1000..]), sharpest(r[1000..])))
+        }
+        for up in [true, false] {
+            let d = worn(RATE, 0, calm)
+            assert d.set(i.to_u32(), if up { p.min } else { p.max })
+            let left = tone.clone()
+            let right = tone.clone()
+            play(mut d, mut left[..24_000], mut right[..24_000], 128)
+            assert d.set(i.to_u32(), if up { p.max } else { p.min })
+            play(mut d, mut left[24_000..], mut right[24_000..], 128)
+            assert std.num.max(sharpest(left[1000..]), sharpest(right[1000..])) < 1.05 * steady + 0.003
+        }
+    }
+}
+
+test "ten seconds of noise at full level stay bounded with every worn setting at its ends" {
+    let list = params(WORN)
+    for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+        let d = device(WORN, rate, [])
+        let state = 12u64
+        let n = (rate / 4.0).to_u64()
+        for round in 0..40u64 {
+            for i in 0..list.len() { assert d.set(i.to_u32(), if (round * (2 * i + 1) / 3 + i) % 2 == 0 { list[i].max } else { list[i].min }) }
+            let left = noise(n, 1.0, round + 1)
+            let right = noise(n, 1.0, round + 100)
+            play(mut d, mut left, mut right, 1 + (audio.rng_u01(mut state) * 4095.0).to_u64())
+            assert peak(left) < 6.0 && peak(right) < 6.0
+        }
+    }
+}
+
+test "each worn starting point is complete, stays near the level of the sound and changes it" {
+    assert catalog.preset_count(WORN) == 6
+    let input = Vec.from_fn(96_000) { i => (0.25 * std.f64.sin(TAU * 220.0 * i.to_f64() / 48_000.0) + 0.1 * std.f64.sin(TAU * 1370.0 * i.to_f64() / 48_000.0)).to_f32() }
+    for index in 0..6u32 {
+        let .Some(p) = catalog.preset(WORN, index) else { assert false; return }
+        assert p.values.len() == params(WORN).len()
+        let d = device(WORN, RATE, [])
+        for i in 0..p.values.len() { assert d.set(i.to_u32(), p.values[i]) }
+        let (l, _) = both(mut d, input)
+        assert l != input
+        assert db(rms(l) / rms(input)).abs() < 6.0
+    }
+}

@@ -137,7 +137,7 @@ test "a bar of three can stand among bars of four, and only equal bars change th
     r.press_button("3 beats in a bar")
     assert beats_shown(r.m) == "|0.1 0.35 0.6 0.85 |1.1 1.35 1.6 |1.85"
     r.press_button("Use this tempo")
-    assert r.m.bpm().start() == 240.0 && r.m.song.project().beats_per_bar.at(0.0) == 4
+    assert r.m.bpm().start() == 240.0 && r.m.song.project().beats_per_bar.at(0.0) == 4.0
     on_beats(mut r.m, .Undo)
     assert r.m.bpm().start() == 120.0
     on_beats(mut r.m, .Undo)
@@ -146,9 +146,9 @@ test "a bar of three can stand among bars of four, and only equal bars change th
     r.press_button("3 beats in a bar")
     assert beats_shown(r.m) == "|0.1 0.35 0.6 |0.85 1.1 1.35 |1.6 1.85"
     r.press_button("Use this tempo")
-    assert r.m.song.project().beats_per_bar.at(0.0) == 3
+    assert r.m.song.project().beats_per_bar.at(0.0) == 3.0
     on_beats(mut r.m, .Undo)
-    assert r.m.song.project().beats_per_bar.at(0.0) == 4 && r.m.bpm().start() == 120.0
+    assert r.m.song.project().beats_per_bar.at(0.0) == 4.0 && r.m.bpm().start() == 120.0
 }
 
 test "the clicks are the beats, a change stops them, and closing the panel ends the work" {

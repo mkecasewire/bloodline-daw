@@ -1,0 +1,64 @@
+namespace edits
+
+priv const LOOP_RATE: f64 = 48000.0
+
+// A note with overtones that rises quickly and then falls slowly. `hz` is its pitch.
+priv fn held_note(hz: f64, seconds: f64) -> Vec<f32> {
+    Vec.from_fn((LOOP_RATE * seconds).to_u64()) { i =>
+        let t = i.to_f64() / LOOP_RATE
+        let x = 0.0f64
+        for k in 1..6u64 { x += std.f64.sin(std.f64.TAU * hz * k.to_f64() * t) / k.to_f64() }
+        (0.3 * std.f64.min(1.0, t * 50.0) * std.f64.exp(-0.2 * t) * x).to_f32()
+    }
+}
+
+// The largest step between two frames.
+priv fn steepest(x: [f32], from: u64, to: u64) -> f32 {
+    let most: f32 = 0.0
+    for i in from + 1..to { most = std.f32.max(most, (x[i] - x[i - 1]).abs()) }
+    most
+}
+
+test "a held note gets up to three loops that repeat without a click" {
+    for hz in [82.4f64, 443.7, 1318.5] {
+        let left = held_note(hz, 3.0)
+        let found = find_loops(Recording { rate: 48000.0, left: left.clone() }, 0, left.len())?
+        assert found.len() == 3
+        for x in found {
+            assert x.fault < 0.05 && x.end - x.start >= 4800 && x.start >= 24000 && x.end <= left.len()
+            let out: Vec<f32> = Vec.filled(left.len(), 0.0)
+            assert fade_loop(left, x.start, x.end, loop_room(x.start, x.end, 960), mut out)
+            // Only the crossfade differs, and the jump is no larger than any other step.
+            assert out[0..x.end - 960] == left[0..x.end - 960] && out[x.end..] == left[x.end..]
+            assert (out[x.end - 1] - out[x.start]).abs() <= steepest(left, x.start, x.end) * 1.05
+        }
+    }
+}
+
+test "both sides of a stereo recording count, and the search stays inside its range" {
+    let left = held_note(220.0, 2.0)
+    let right = held_note(331.0, 2.0)
+    let found = find_loops(Recording { rate: 48000.0, left: move left, right: move right }, 24000, 90000)?
+    assert !found.is_empty() && found.view_of().all({ x => x.start >= 24000 && x.end <= 90000 && x.fault < 0.2 })
+}
+
+test "noise, silence, a click and a very short sound have no loop" {
+    let seed: u64 = 1
+    let noise: Vec<f32> = Vec.with_capacity(96000)
+    for _ in 0..96000u64 { seed = (seed * 48271) % 2147483647; noise.push((seed.to_f64() / 2147483647.0 - 0.5).to_f32()) }
+    let click: Vec<f32> = Vec.filled(48000, 0.0)
+    click[10] = 1.0
+    for left in [noise, Vec.filled(48000, 0.0), click, held_note(440.0, 0.1), [0.5]] {
+        let n = left.len()
+        assert find_loops(Recording { rate: 48000.0, left: left.clone() }, 0, n)?.is_empty()
+    }
+    let out: [f32; 4] = [0.0; 4]
+    assert !fade_loop([1.0, 1.0, 1.0, 1.0], 1, 3, 2, mut out) && !fade_loop([1.0, 1.0, 1.0, 1.0], 3, 3, 0, mut out) && out == [0.0f32; 4]
+}
+
+test "the loudest part tells how loud a note is, however long it is" {
+    let quiet = [0.5 * x for x in held_note(440.0, 1.0)]
+    let a = loudest_part(Recording { rate: 48000.0, left: held_note(440.0, 1.0) })?
+    let b = loudest_part(Recording { rate: 48000.0, left: quiet.clone(), right: quiet })?
+    assert std.f64.abs(a / b - 2.0) < 0.001 && loudest_part(Recording { rate: 48000.0, left: [0.0] })? == 0.0
+}

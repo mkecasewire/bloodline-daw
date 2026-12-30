@@ -76,7 +76,7 @@ priv fn type_tempo_pitch(mut m: Model, index: u64, change: ui.FieldChange) {
 }
 
 // The tempo and the beats of a bar at a beat. The panel fits a clip to those at its start.
-priv fn time_of(m: Model, beat: f64) -> (f64, f64) { (m.bpm().change(beat).bpm, m.bars().at(beat).to_f64()) }
+priv fn time_of(m: Model, beat: f64) -> (f64, f64) { (m.bpm().change(beat).bpm, m.bars().at(beat)) }
 
 priv fn source_bars(m: Model) -> f64 {
     let (bpm, beats) = time_of(m, if m.song.clip(m.tool.clip) is .Some(c) { c.start } else { 0.0 })
