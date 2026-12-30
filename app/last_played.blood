@@ -115,7 +115,7 @@ priv fn Model.put_played(mut m: Model, replace: bool, bpm: Option<f64>) {
             made.push(id)
         }
         m.song.commit()
-    } else if m.song.begin_takes(0, track, x.start) { made = m.song.end_takes(0, 0.0, x) }
+    } else if m.song.begin_takes([], track, x.start) { made = m.song.end_takes([], 0.0, x) }
     m.stale = true
     if made.is_empty() { m.notice = "The notes did not fit in the project."; return }
     m.picked = move made

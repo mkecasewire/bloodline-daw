@@ -17,7 +17,7 @@ function named(json, name) {
   const saved = JSON.parse(decoder.decode(json))
   saved.project.name = name
   const bytes = encoder.encode(JSON.stringify(saved))
-  if (bytes.length > 64 * 1024 * 1024) throw Error('The saved project would be too large.')
+  if (bytes.length > 112 * 1024 * 1024) throw Error('The saved project would be too large.')
   return bytes
 }
 
