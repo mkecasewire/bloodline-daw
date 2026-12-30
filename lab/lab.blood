@@ -164,3 +164,37 @@ priv fn Job.finish(mut j: Job) {
 
 /// Whether the audio is complete.
 pub fn Job.ready(j: Job) -> bool { j.done }
+
+/// Starts a drum loop. Style zero uses the supplied grid. A one-based style replaces it.
+/// Rows contain all bars of a pad. Swing delays odd steps by up to half an interval.
+@export("lab_steps")
+pub fn lab_steps(steps: u32, bars: u32, meter: u32, swing: f64, bpm: f64, rate: f64,
+    style: u32, seed: u32, mut grid: [f64]) -> u64 {
+    if (steps != 16 && steps != 32) || bars == 0 || bars > 4 || meter == 0 || meter > 16 ||
+        !(swing >= 0.0 && swing <= 0.5) { return 0 }
+    let columns = (steps * bars).to_u64()
+    if grid.len != columns * 8 { return 0 }
+    let t = Timing { rate, bpm, beats: (bars * meter).to_f64() }
+    let .Some(frames) = t.frames() else { return 0 }
+    if style > 0 && !fill_style(mut grid, steps, bars, style - 1, seed) { return 0 }
+    let events: Vec<Event> = []
+    let used = [false; 8]
+    for col in 0..columns {
+        let phase = col.to_f64() + if col % 2 == 1 { swing } else { 0.0 }
+        let at = t.frame(phase * meter.to_f64() / steps.to_f64())
+        for row in 0..8u64 {
+            let velocity = grid[row * columns + col]
+            if !(velocity >= 0.0 && velocity <= 1.0) { return 0 }
+            if velocity == 0.0 { continue }
+            used[row] = true
+            events.push(Event { at, pitch: PAD_KEYS[row], velocity })
+        }
+    }
+    let hits: Vec<Hit> = []
+    for row in 0..8u64 {
+        if !used[row] { continue }
+        let .Some(h) = step_hit(PAD_KEYS[row], rate) else { return 0 }
+        hits.push(move h)
+    }
+    keep(.Some(Job.new(frames, rate, move events, [], move hits)))
+}

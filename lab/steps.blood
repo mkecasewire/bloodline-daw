@@ -1,0 +1,51 @@
+/// Render an editable velocity grid with the drum machine's own built-in sounds.
+namespace lab
+
+// Kick, snare, clap, closed and open hats, low and high toms, cymbal.
+priv const PAD_KEYS: [u32; 8] = [36, 38, 39, 42, 46, 45, 47, 49]
+
+// Map the style's stick to the clap and its top two fill toms to the high tom.
+priv fn style_row(pitch: i32) -> u64 {
+    match pitch {
+        36 => 0
+        38 => 1
+        37 => 2
+        42 => 3
+        45 => 5
+        _ => 6
+    }
+}
+
+priv fn fill_style(mut grid: [f64], steps: u32, bars: u32, style: u32, seed: u32) -> bool {
+    let .Some(groove) = patterns.style(style) else { return false }
+    let .Some(pattern) = patterns.generate(patterns.Settings { style, bars, humanise: 0 }, seed.to_u64()) else { return false }
+    let beats = groove.numerator.to_f64() * 4.0 / groove.denominator.to_f64()
+    for x in mut grid { x = 0.0 }
+    for n in pattern.drums {
+        // Recover the original sixteenth before mapping the bar to our grid. Swing is applied once below.
+        let pos = std.f64.floor(n.start * 4.0) / (4.0 * beats)
+        let column = std.f64.round(pos * steps.to_f64()).to_u64()
+        let cell = style_row(n.pitch) * (steps * bars).to_u64() + std.num.min(column, (steps * bars - 1).to_u64())
+        grid[cell] = std.f64.max(grid[cell], n.velocity)
+    }
+    true
+}
+
+// Render each used pad once. The existing drum job mixes each strike onto its exact frame,
+// wrapping the decay across the seam even when the pattern is shorter than a single hit.
+priv fn step_hit(key: u32, rate: f64) -> Option<Hit> {
+    let .Some(i) = synth.Instrument.new(synth.DRUMS, rate.to_f32()) else { return .None }
+    if key == 45 || key == 47 {
+        let _ = i.set((key - synth.DRUM_FIRST) * synth.PAD_PARAMS + 1, if key == 45 { -4.0 } else { 5.0 })
+    }
+    let _ = i.note_on(key, 1.0)
+    let sound: Vec<f32> = []
+    let left = [0.0f32; 1024]
+    let right = [0.0f32; 1024]
+    while i.active() {
+        left = [0.0; 1024]
+        let _ = i.render(mut left, mut right, [], [])
+        for x in left { sound.push(x) }
+    }
+    .Some(Hit { pitch: key, pan: 0.0, sound })
+}

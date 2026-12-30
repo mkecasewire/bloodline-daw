@@ -1,0 +1,50 @@
+namespace lab
+
+priv fn play_steps(handle: u64) -> Vec<f32> {
+    assert handle != 0
+    let .Some(job) = std.hot.try_box_take<Job>(handle) else { return [] }
+    assert job.run(job.left.len().to_u32() + 1) == 1.0
+    assert job.left == job.right
+    let out = job.left.clone()
+    std.hot.box_put<Job>(handle, move job)
+    assert std.hot.try_box_drop<Job>(handle)
+    out
+}
+
+test "every step drum starts on its rounded frame at three tempos with and without swing" {
+    for bpm in [73.0f64, 120.0, 179.0] {
+        for row in 0..8u64 {
+            let grid = Vec.filled(8 * 16, 0.0f64)
+            let col = if row % 2 == 0 { 2u64 } else { 3u64 }
+            grid[row * 16 + col] = 0.75
+            let x = play_steps(lab_steps(16, 1, 4, 0.25, bpm, 8000.0, 0, 0, mut grid))
+            let beat = if col == 2 { 0.5f64 } else { 0.8125f64 }
+            let at = std.f64.round(beat * 60.0 / bpm * 8000.0).to_u64()
+            assert x.len() == std.f64.round(4.0 * 60.0 / bpm * 8000.0).to_u64()
+            for j in 0..at { assert x[j] == 0.0 }
+            assert x[at].abs() > 0.0
+        }
+    }
+}
+
+test "style fills every bar and the same grid can be rendered at a new tempo" {
+    let grid = Vec.filled(8 * 32 * 4, 0.0f64)
+    let first = play_steps(lab_steps(32, 4, 3, 0.0, 120.0, 8000.0, 1, 42, mut grid))
+    for bar in 0..4u64 { assert grid[bar * 32] > 0.0 }
+    let saved = grid.clone()
+    let second = play_steps(lab_steps(32, 4, 3, 0.0, 90.0, 8000.0, 0, 0, mut grid))
+    assert grid == saved && first.len() == 48000 && second.len() == 64000
+    assert first.any({ x => x.abs() > 0.05 }) && second.any({ x => x.abs() > 0.05 })
+}
+
+test "bad step requests fail without starting jobs" {
+    let grid = Vec.filled(128, 0.0f64)
+    assert lab_steps(16, 1, 4, 0.0, 120.0, 8000.0, 99, 0, mut grid) == 0
+    assert lab_steps(16, 4, 4, 0.0, 120.0, 8000.0, 0, 0, mut grid) == 0
+    assert lab_steps(std.u32.MAX, std.u32.MAX, 4, 0.0, 120.0, 8000.0, 0, 0, mut grid) == 0
+    for bad in [std.f64.NAN, std.f64.INFINITY, -1.0, 2.0] {
+        assert lab_steps(16, 1, 4, bad, 120.0, 8000.0, 0, 0, mut grid) == 0
+        grid[127] = bad
+        assert lab_steps(16, 1, 4, 0.0, 120.0, 8000.0, 0, 0, mut grid) == 0
+    }
+}

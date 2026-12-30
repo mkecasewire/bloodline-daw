@@ -15,6 +15,7 @@ import { createRecorder, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
 import { openSettings } from './settings.js'
 import { openStore, savedSampleIds } from './store.js'
+import { createSteps } from './steps.js'
 import { openTuner } from './tuner-panel.js'
 import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
 
@@ -56,6 +57,7 @@ const EFFECT = {
   countIn: 86,
   measureDelay: 87,
   tuner: 90,
+  drumSteps: 121,
   trimClip: 100,
   guide: 136,
   chooseMidi: 138,
@@ -142,6 +144,7 @@ const ideas = createIdeas({
 })
 const audioStore = { sample: (id) => ideas.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({ store: audioStore, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show, processed: (id) => pluginTracks.sample(id) })
+const steps = createSteps({ audio, readPlan, add: addSteps })
 registerEdits(clipJobs)
 const settings = openSettings()
 const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: openRenders() })
@@ -209,6 +212,7 @@ function update() {
   const now = ui.exports.app_revision(ui.handle)
   if (now === revision) return
   revision = now
+  steps.changed()
   // The engine crossfades from plan to plan, so it gets at most one per frame.
   planFrame ||= requestAnimationFrame(() => {
     planFrame = 0
@@ -285,6 +289,7 @@ function perform(effect, argument) {
       opening = null
       audio.dropSamples()
       return store.clear()
+    case EFFECT.drumSteps: return steps.open(argument)
     case EFFECT.tuner: return openTuner(audio.context(), settings)
     case EFFECT.guide: return openGuide()
     case EFFECT.hearIdea: return ideas.hear()
@@ -472,6 +477,22 @@ async function importSample(name, { rate, channels }) {
     throw error
   }
   return id
+}
+
+function addSteps(sample, bpm, meter) {
+  const done = jobs.then(async () => {
+    const id = await importSample('Drum steps', sample)
+    ui.exports.app_import_tempo(ui.handle, id, bpm)
+    if (!ui.exports.app_steps_add(ui.handle, id, bpm, meter)) {
+      ui.exports.app_import_cancel(ui.handle, id)
+      throw Error('Check tempo, recording and available tracks and try again.')
+    }
+    store.putSample(id, sample)
+    ui.wake()
+  })
+  // The panel shows the failure. Keep the rest of the import queue running.
+  jobs = done.catch(() => {})
+  return done
 }
 
 /** Imports files and places them at a point of the surface; a negative x means at the playhead. */

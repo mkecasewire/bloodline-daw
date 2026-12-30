@@ -1,0 +1,28 @@
+/// Drum steps are temporary. Only the finished audio enters the project.
+namespace app
+
+priv const OPEN_STEPS: u32 = 121
+
+priv fn add_steps(mut m: Model, sample: u32, bpm: f64, meter: u32) -> bool {
+    if m.drag.is_some() || m.taking() || bpm != m.bpm() || meter != m.song.project().beats_per_bar { return false }
+    let first = m.song.project().clips.is_empty()
+    m.song.begin()
+    if !m.place_clip(sample, .None, m.marker) {
+        m.song.cancel()
+        return false
+    }
+    m.song.commit()
+    if first && m.song.project().length() * m.zoom > m.timeline_w() { m.fit() }
+    m.clamp_view()
+    m.reveal_picked()
+    m.stale = true
+    true
+}
+
+/// Places a finished loop on a fresh track at the start marker, refusing stale tempo or meter.
+@export("app_steps_add")
+pub fn app_steps_add(handle: u64, sample: u32, bpm: f64, meter: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    add_steps(mut s.model, sample, bpm, meter)
+}
