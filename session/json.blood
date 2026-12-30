@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 4
+priv const VERSION: u64 = 5
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 67108864
 // Slack for rounding when checking clip lengths, sample bounds and fades.
@@ -77,6 +77,8 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
         }
         for d in all_devices(project) { next_id = std.num.max(next_id, d.id + 1) }
         for c in project.clips { next_id = std.num.max(next_id, c.id + 1) }
+        for r in project.rows { next_id = std.num.max(next_id, r.id + 1) }
+        for c in project.cells { if c.clip is .Some(x) { next_id = std.num.max(next_id, x.id + 1) } }
         project.next_id = next_id
     }
     s.samples = samples
@@ -149,6 +151,8 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     for c in p.clips { ids.push(c.id) }
     for t in p.tracks { for x in t.sends { ids.push(x.id) } }
     for d in all_devices(p) { ids.push(d.id) }
+    for r in p.rows { ids.push(r.id) }
+    for c in p.cells { if c.clip is .Some(x) { ids.push(x.id) } }
     for id in ids { check(valid_item_id(id) && id < p.next_id, "invalid id")? }
     check(valid_id(p.next_id), "invalid id")?
     check(unique(move ids), "two tracks, clips, sends or devices share an id")?
@@ -184,4 +188,5 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         check(c.fade_in + c.fade_out <= c.dur + SLACK_S, "invalid fade")?
     }
     check(notes_fit(lists, p), "too many notes")?
+    check_grid(p, samples)?
 }

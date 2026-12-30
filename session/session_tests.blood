@@ -503,9 +503,11 @@ priv fn random_edit(mut s: Session, mut t: std.Tape, tempo: bool) {
     // Quarter beats make edges meet often; the odd third makes rounding matter.
     let beat = t.pick(160).to_f64() / 4.0 + if t.pick(4) == 0 { 1.0 / 3.0 } else { 0.0 }
     let by = beat - 20.0
+    let row = pick_id([r.id for r in s.project().rows], mut t)
+    let row2 = pick_id([r.id for r in s.project().rows], mut t)
     let device = pick_id([d.id for d in all_devices(s.project())], mut t)
     let chain = if t.pick(4) == 0 { 0 } else { track }
-    match t.pick(if tempo { 33 } else { 32 }) {
+    match t.pick(if tempo { 38 } else { 37 }) {
         0 => { let _ = s.add_track("T") }
         1 => { let _ = s.duplicate_track(track) }
         2 => { if t.pick(4) == 0 { let _ = s.delete_track(track) } }
@@ -534,6 +536,11 @@ priv fn random_edit(mut s: Session, mut t: std.Tape, tempo: bool) {
         29 => { let _ = if t.bool() { s.set_device_on(device, t.bool()) } else { s.set_device_sample(device, 0, t.pick(2).to_u32()) } }
         30 => { let _ = s.add_note_clip(track, "N", beat, 0.5 + t.pick(24).to_f64() / 4.0, random_notes(mut t)) }
         31 => { let _ = s.set_clip_notes(clip, random_notes(mut t)) }
+        32 => { let _ = if t.pick(4) == 0 { s.delete_row(row) } else { s.add_row("R").is_some() } }
+        33 => { let _ = if t.bool() { s.set_cell_sample(row, track, 1) } else { s.set_cell_clip(row, track, clip) } }
+        34 => { let _ = if t.bool() { s.set_cell_stop(row, track) } else { s.clear_cell(row, track) } }
+        35 => { let _ = if t.bool() { s.move_cell(row, track, row2, other) } else { s.copy_cell(row, track, row2, other) } }
+        36 => { let _ = if t.bool() { s.set_cell_window(row, track, by, beat / 8.0) } else { s.reorder_row(row, t.pick(4)) } }
         _ => { let _ = s.set_bpm(20.0 + beat * 9.0) }
     }
 }
