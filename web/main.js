@@ -604,7 +604,7 @@ async function startAlign() {
       if (data.done && Array.isArray(data.results)) {
         const results = data.results
         const resIds = Uint32Array.from(results.map((r) => r.id >>> 0))
-        const resOk = Uint32Array.from(results.map((r) => (r.ok ? 1 : 0)))
+        const resOk = Uint32Array.from(results.map((r) => (r.ok ? 1 : r.several ? 2 : 0)))
         const resOff = Float64Array.from(results.map((r) => (r.ok && Number.isFinite(r.offsetS) ? r.offsetS : 0)))
         const resConf = Float64Array.from(results.map((r) => (r.ok && Number.isFinite(r.confidence) ? r.confidence : 0)))
         const resFlip = Uint32Array.from(results.map((r) => (r.flipped ? 1 : 0)))

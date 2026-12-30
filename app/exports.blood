@@ -559,7 +559,8 @@ pub fn app_align_progress(handle: u64, progress: f64) {
     align_progress(mut s.model, progress)
 }
 
-/// Applies Line up results to the target clips in one undo step, or leaves everything unchanged if any match is unsure.
+/// Applies Line up results to the target clips in one undo step, or leaves everything unchanged if any match is unsure:
+/// `ok` is 1 for a match, 2 for a clip that fits in several places and 0 for one that does not fit.
 @export("app_align_apply")
 pub fn app_align_apply(handle: u64, ids: [u32], ok: [u32], offsets_s: [f64], confidences: [f64], flipped: [u32]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
