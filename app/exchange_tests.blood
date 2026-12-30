@@ -175,3 +175,16 @@ test "the exports for tracks refuse a wrong handle and bad text" {
     assert app_tracks_audio(h, mut pairs) == 4 && pairs[1] == 1 && pairs[3] == 2
     let _ = close_surface(h)
 }
+
+test "the song's own plugins stay audible while a friend's tracks are heard" {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    let plugin = r.m.song.add_plugin(track, "72C4DB717A4D459AB97E51745D84B39D", "Echo", "", 0) ?? 0
+    assert r.m.song.set_render(plugin, session.FIRST_RENDER + 1, 16.0)
+    let (json, audio) = friends_file()
+    assert r.m.open_tracks("a", std.bytes.of_str(json), audio)
+    let none: Vec<f64> = []
+    let words = Vec.filled<f64>(r.m.plan(0.0, mut none), 0.0)
+    let _ = r.m.plan(0.0, mut words)
+    assert words.view_of().any({ x => x == (session.FIRST_RENDER + 1).to_f64() })
+}

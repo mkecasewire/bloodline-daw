@@ -60,6 +60,10 @@ pub struct Offer {
     priv sources: Vec<u32> = []
 }
 
+// The part of `Session.plugin_list` that says which sound stands in for a track.
+@derive(Copy, std.Json)
+priv struct Processed { device: u32, sound: u32, end: f64 }
+
 // What the file holds
 
 priv fn has_members(p: session.Project, id: u32) -> bool { p.tracks.view_of().any({ t => t.group == id }) }
@@ -156,6 +160,10 @@ priv fn make_trial(mut x: Offer, song: session.Session) {
     for i in 0..x.file.samples().len() {
         x.sources.push(trial.samples()[before + i].id)
         x.sources.push(x.file.samples()[i].id)
+    }
+    // What the song's own plugins made is not in its JSON.
+    for r in std.json.decode<Vec<Processed>>(song.plugin_list()) catch { std.json.Bad { .. } => [] } {
+        if r.sound != 0 { trial.set_render(r.device, r.sound, r.end + session.RENDER_TAIL_S) }
     }
     // Never committed, so the trial keeps no history.
     trial.begin()

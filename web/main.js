@@ -9,9 +9,12 @@ import { createGuide } from './help.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { createOutput } from './output.js'
 import { createPlugins } from './plugins.js'
+import { createPluginTracks } from './plugin-tracks.js'
 import { createRecorder, startTake } from './recorder.js'
+import { openRenders } from './render-store.js'
 import { openSettings } from './settings.js'
 import { openStore, savedSampleIds } from './store.js'
+import { openTuner } from './tuner-panel.js'
 import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
 
 const EFFECT = {
@@ -43,7 +46,9 @@ const EFFECT = {
   findCompanion: 44,
   showCode: 45,
   enterCode: 46,
+  tuner: 90,
   scanPlugins: 47,
+  pluginWindow: 48,
   chooseInput: 85,
   countIn: 86,
   measureDelay: 87,
@@ -121,9 +126,11 @@ const trying = new Map()
 // Keeps the engine from waiting for audio that was not in the file.
 const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
 const audioStore = { sample: (id) => trying.get(id) ?? clipJobs.audioStore.sample(id) }
-const audio = createAudio({ store: audioStore, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show })
+const audio = createAudio({ store: audioStore, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show, processed: (id) => pluginTracks.sample(id) })
 const settings = openSettings()
-const plugins = createPlugins({ settings, onChange: sendCompanion })
+const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: openRenders() })
+const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
+let companionTried = false
 const output = createOutput({
   media: navigator.mediaDevices,
   context: audio.context,
@@ -181,6 +188,7 @@ function update() {
   // The engine crossfades from plan to plan, so it gets at most one per frame.
   planFrame ||= requestAnimationFrame(() => {
     planFrame = 0
+    syncPlugins()
     audio.planChanged()
   })
   clearTimeout(saveTimer)
@@ -218,10 +226,8 @@ function perform(effect, argument) {
       return audio.seek(argument)
     case EFFECT.chooseFiles:
       return picker.click()
-    case EFFECT.exportWav: {
-      const plan = readPlan()
-      return enqueue(() => exportWav(plan))
-    }
+    case EFFECT.exportWav:
+      return enqueue(async () => exportWav(await finishedPlan()))
     case EFFECT.demo:
       return enqueue(loadDemo)
     case EFFECT.chooseLiveSet:
@@ -232,10 +238,8 @@ function perform(effect, argument) {
       return enqueue(buildLiveSet)
     case EFFECT.measure:
       return audio.measure(argument)
-    case EFFECT.measureFile: {
-      const plan = readPlan()
-      return enqueue(() => measureFile(plan))
-    }
+    case EFFECT.measureFile:
+      return enqueue(async () => measureFile(await finishedPlan()))
     case EFFECT.saveFile:
       return saveCopy()
     case EFFECT.chooseFile:
@@ -248,6 +252,7 @@ function perform(effect, argument) {
       opening = null
       audio.dropSamples()
       return store.clear()
+    case EFFECT.tuner: return openTuner(audio.context(), settings)
     case EFFECT.guide: return openGuide()
     case EFFECT.trackFile:
       return argument ? projectPicker.click() : sendTracks()
@@ -275,6 +280,9 @@ function perform(effect, argument) {
       return settle(plugins.enterCode(argument))
     case EFFECT.scanPlugins:
       return settle(plugins.scan())
+    case EFFECT.pluginWindow:
+      pluginTracks.show(argument)
+      return settle(plugins.find())
   }
 }
 
@@ -296,6 +304,54 @@ function sendCompanion({ state, count = 0, text = '' }) {
   const { exports, handle } = ui
   lend(exports, [new TextEncoder().encode(text)], (ptr, length) => exports.app_companion(handle, state, count, ptr, length))
   ui.wake()
+}
+
+async function newEngine() {
+  return new Engine(await WebAssembly.compile(await loadEngine()), audio.sampleRate())
+}
+
+/** The functions of the app for plugins on tracks. Texts and lists are read and written whole. */
+function pluginCalls() {
+  const text = (bytes) => new TextDecoder().decode(bytes)
+  const read = (name, Type, ...args) => pull(ui.exports, Type, (ptr, length) => ui.exports[name](ui.handle, ...args, ptr, length))
+  const woken = (answer) => {
+    ui.wake()
+    return !!answer
+  }
+  return {
+    list: () => JSON.parse(text(read('app_plugin_list', Uint8Array)) || '[]'),
+    input: (device) => read('app_plugin_input', Float64Array, device),
+    state: (device) => text(read('app_plugin_state', Uint8Array, device)),
+    keep: (device, state) =>
+      woken(lend(ui.exports, [new TextEncoder().encode(state)], (ptr, length) => ui.exports.app_plugin_keep(ui.handle, device, ptr, length))),
+    sound: (device, sample, seconds) => woken(ui.exports.app_plugin_sound(ui.handle, device, sample, seconds)),
+    status: (device, status) => woken(ui.exports.app_plugin_status(ui.handle, device, status)),
+  }
+}
+
+function useCompanion(companion, list = []) {
+  pluginTracks.use(companion, list)
+  if (!companion || !ui) return
+  const names = list.map(({ id, name, vendor, instrument }) => ({ id, name, vendor, instrument }))
+  const json = new TextEncoder().encode(JSON.stringify(names))
+  lend(ui.exports, [json], (ptr, length) => ui.exports.app_plugin_names(ui.handle, ptr, length))
+  ui.wake()
+}
+
+function syncPlugins() {
+  // A page that was paired before connects by itself when a song has plugins.
+  if (!pluginTracks.sync() || companionTried || !plugins.known()) return
+  companionTried = true
+  settle(plugins.find())
+}
+
+/** The plan once every track with plugins is processed. */
+async function finishedPlan() {
+  syncPlugins()
+  await pluginTracks.settled()
+  const unheard = pluginTracks.unheard()
+  if (unheard.length) show(`These plugins are not in the result, because they are not running: ${unheard.join(', ')}.`)
+  return readPlan()
 }
 
 // The numbers of `app_storage`.
