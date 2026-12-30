@@ -106,9 +106,9 @@ pub fn Model.zone(m: Model, x: f64, y: f64) -> u32 {
     if m.mixer { return if y < m.desk_end() { ZONE_SCROLL } else { ZONE_HOLD } }
     if y >= m.h - m.status_h() - m.detail_h() { return ZONE_HOLD }
     if x < m.timeline_x() { return ZONE_SIDEWAYS }
-    if y < LANES_Y { return ZONE_HOLD }
+    if y < m.lanes_y() { return ZONE_HOLD }
     if x >= m.w - m.heads_w() {
-        let edge = y < LANES_Y + m.lanes_h() && m.track_at(y) is .Some(id) && m.grab_head(id, y) is .HeadEdge { .. }
+        let edge = y < m.lanes_y() + m.lanes_h() && m.track_at(y) is .Some(id) && m.grab_head(id, y) is .HeadEdge { .. }
         return if edge { ZONE_HOLD } else { ZONE_SCROLL }
     }
     if m.lane_at(x, y) is .Some(held) { return if held { ZONE_HOLD } else { ZONE_SCROLL } }
@@ -125,12 +125,12 @@ priv fn Model.notes_zone(m: Model, x: f64, y: f64) -> u32 {
 
 // Whether a finger takes hold of something in the automation lane at a place; `.None` where there is none.
 priv fn Model.lane_at(m: Model, x: f64, y: f64) -> Option<bool> {
-    let bottom = LANES_Y + m.lanes_h()
+    let bottom = m.lanes_y() + m.lanes_h()
     let track = 0u32
     let down = y - bottom
     if y < bottom {
         track = m.track_at(y) ?? return .None
-        down = y - LANES_Y - m.row_y(m.row_at(y).to_u64()) - m.height(track) - m.takes_h(track)
+        down = y - m.lanes_y() - m.row_y(m.row_at(y).to_u64()) - m.height(track) - m.takes_h(track)
     } else if down >= m.main_autos_h() { return .None }
     if down < 0.0 { return .None }
     for i in m.autos_of(track) {

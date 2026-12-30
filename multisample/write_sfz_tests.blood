@@ -1,0 +1,61 @@
+namespace multisample
+
+priv const EVERYTHING: str = "
+<control> set_hdcc1=0.25 label_cc1=Swell label_cc20=Bow set_cc20=64 label_cc21=Air
+<global> sw_default=25
+<region> sample=Samples/01 low.wav lokey=10 hikey=59 pitch_keycenter=48 tune=-12.5 transpose=3 lovel=1 hivel=80 offset=100 end=20000
+ loop_mode=loop_continuous loop_start=5000 loop_end=15000 amplitude=50 pan=-30 amp_veltrack=70 ampeg_attack=0.1 ampeg_decay=2 ampeg_sustain=40 ampeg_release=0.7
+ cutoff=1200 fil_type=hpf_4p resonance=6 fileg_depth=2400 fileg_decay=0.5 fil_keytrack=50 fil_veltrack=300 fil_keycenter=50
+ seq_length=3 seq_position=2 group=4 off_by=5 pitcheg_depth=100 pitcheg_attack=0.2 lfo01_freq=5 lfo01_pitch=20 lfo01_wave=0 lfo01_pitch_oncc1=30
+ volume_oncc20=-6 cutoff_oncc21=1000 locc20=10 hicc20=90 bend_up=1200 bend_down=-100 sw_last=24 sw_label=Long
+<region> sample=Samples/02 high.wav lokey=60 pitch_keycenter=72 loop_mode=one_shot lorand=0.25 hirand=0.5 trigger=release rt_decay=6 sw_last=25 sw_label=Short
+<region> sample=Samples/01 low.wav key=127 pitch_keytrack=0 loop_mode=no_loop trigger=legato sw_down=30 xfin_locc21=5 xfin_hicc21=100
+"
+
+priv const RATE_OF: f64 = 44100.0
+
+priv fn numbers_of(l: Loaded) -> Vec<f64> {
+    let out = choice_words(l.instrument.choices)
+    for z in l.instrument.zones { push_zone(mut out, z, RATE_OF, .None) }
+    out
+}
+
+priv fn paths(l: Loaded) -> Vec<Written> {
+    [Written { path: match r.source { .File { path } => path.clone(), .Inside { .. } => "" }, rate: RATE_OF } for r in l.instrument.recordings]
+}
+
+priv fn read_again(text: str) -> Loaded {
+    sfz(text)
+}
+
+test "an instrument that is written and read again is the same" {
+    let first = read_again(EVERYTHING)
+    assert first.left_out.is_empty() && first.instrument.zones.len() == 3
+    let before = numbers_of(first)
+    let .Some((zones, choices)) = read_zones(before) else { assert false; return }
+    // Taking the numbers apart changes nothing.
+    assert write_zones(zones, choices) == before
+    let file = write_sfz(zones, choices, paths(first))
+    assert file.lost.is_empty()
+    let second = read_again(file.text)
+    assert second.left_out.is_empty() && [w.path.clone() for w in paths(second)] == [w.path.clone() for w in paths(first)]
+    let after = numbers_of(second)
+    assert after.len() == before.len()
+    for i in 0..after.len() { assert std.f64.abs(after[i] - before[i]) < 1.0e-9 * std.f64.max(1.0, std.f64.abs(before[i])) }
+}
+
+test "what the format cannot say is told or said in another way" {
+    let z = Placed { zone: Zone { root: 60.5, tune: 10.0, gain: 200.0, velocity_curve: 1.0 }, start: 0.0 }
+    let file = write_sfz([z], Choices {}, [Written { path: "a.wav", rate: 48000.0 }])
+    assert file.lost == ["the curve of the velocity"]
+    let back = read_again(file.text).instrument.zones[0].clone()
+    assert std.f64.abs((64.0 - back.root) * back.key_track + back.tune - 360.0) < 1.0e-9 && std.f64.abs(back.gain - 200.0) < 1.0e-9
+    assert safe_name("a/b: \"c\"=$$1") == "a_b_ _c___1" && safe_name("  ") != "" && safe_name("../x") == "Sound .._x"
+}
+
+test "500 zones are written and read again" {
+    let zones = [Placed { zone: Zone { recording: i, key_low: (i % 100).to_u8(), key_high: (i % 100 + 20).to_u8() }, start: i.to_f64() / 1000.0 } for i in 0..500u64]
+    let file = write_sfz(zones, Choices { whole: true }, [Written { path: "Samples/$i.wav", rate: 48000.0 } for i in 0..500u64])
+    let back = read_again(file.text).instrument
+    assert back.zones.len() == 500 && back.zones[499].start == 23952 && back.zones[499].key_high == 119
+}
