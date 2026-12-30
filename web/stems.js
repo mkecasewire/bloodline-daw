@@ -121,9 +121,12 @@ export async function exportStems(
   const weigh = weights(saved, rate, stop)
 
   /** One pass over a stem. `work` gets a renderer, the stem and a function for its progress. */
-  async function pass(i, first, work, extra = {}) {
+  async function pass(i, first, work, getExtra) {
     const words = stems[i].plan()
-    const result = await pool.run(weigh(words), (hand) => work(hand, { track: stems[i].track, words: words.slice(), ...extra }, (part) => report(first + i, part)))
+    const result = await pool.run(weigh(words), (hand) => {
+      const extra = typeof getExtra === 'function' ? getExtra() : (getExtra ?? {})
+      return work(hand, { track: stems[i].track, words: words.slice(), ...extra }, (part) => report(first + i, part))
+    })
     signal?.throwIfAborted()
     for (const id of result.missing) missing.add(id)
     report(first + i, 1)
@@ -147,6 +150,7 @@ export async function exportStems(
     }
     throw error
   } finally {
+    pool.stop()
     await temp?.discard()
   }
 
@@ -204,16 +208,35 @@ export async function exportStems(
     }
   }
 
+  async function hasRoomForScratch() {
+    if (!globalThis.navigator?.storage?.estimate) return true
+    try {
+      const { quota = 0, usage = 0 } = await navigator.storage.estimate()
+      if (!(quota > 0)) return true
+      const estScratch = stems.length * stop * 8
+      const estZip = stems.length * (wavHeader(stop, rate, bits).length + stop * 2 * (bits / 8))
+      return quota - usage > (estScratch + estZip) * 1.25 + 16 * 1024 * 1024
+    } catch {
+      return true
+    }
+  }
+
   async function finish() {
     // The highest peak, and the end of the last sound of a whole song.
     let peak = 0
     const cached = new Map()
     let scratchFull = false
     if (scans) {
-      temp = scratch === null ? null : (scratch ?? await openScratch())
+      if (scratch === null) {
+        temp = null
+      } else if (scratch) {
+        temp = scratch
+      } else if (await hasRoomForScratch()) {
+        temp = await openScratch()
+      }
       const found = await Promise.all(stems.map((_, i) => {
-        const extra = temp && !scratchFull ? { cache: temp.spec(i) } : {}
-        return pass(i, 0, (hand, stem, progress) => hand.scan(stem, progress), extra).then(async (one) => {
+        const getExtra = () => (temp && !scratchFull ? { cache: temp.spec(i) } : {})
+        return pass(i, 0, (hand, stem, progress) => hand.scan(stem, progress), getExtra).then(async (one) => {
           if (one.quota && !scratchFull) {
             scratchFull = true
             cached.clear()
@@ -261,16 +284,30 @@ export async function exportStems(
     const totalSize = entries.reduce((sum, { name }) => sum + 46 + name.length, offset + 22)
     if (totalSize > MAX_ZIP_BYTES) throw Error(TOO_LARGE)
 
-    output = await openOutput()
-    if (signal?.aborted) await output.discard()
-    signal?.throwIfAborted()
-    await writeArchive(entries, totalSize, async (data, position) => {
+    const buildZip = async () => {
+      output = await openOutput()
+      if (signal?.aborted) await output.discard()
       signal?.throwIfAborted()
-      // Flag bit 11 of a local header: the name is UTF-8. The writer copies the flags to its directory afterwards.
-      if (headers.has(position)) data[7] |= 0x08
-      await output.write(data, position)
-    })
-    const file = await output.finish()
+      await writeArchive(entries, totalSize, async (data, position) => {
+        signal?.throwIfAborted()
+        // Flag bit 11 of a local header: the name is UTF-8. The writer copies the flags to its directory afterwards.
+        if (headers.has(position)) data[7] |= 0x08
+        await output.write(data, position)
+      })
+      return output.finish()
+    }
+
+    let file
+    try {
+      file = await buildZip()
+    } catch (error) {
+      if (error?.name !== 'QuotaExceededError' || scratchFull || !cached.size) throw error
+      scratchFull = true
+      cached.clear()
+      await output?.discard()
+      await temp?.discard()
+      file = await buildZip()
+    }
     signal?.throwIfAborted()
     pool.stop()
     await temp?.discard()
@@ -870,8 +907,9 @@ async function openScratchWriter(spec) {
   if (!spec?.folder || !spec?.run || !spec?.name) return null
   if (!globalThis.navigator?.storage?.getDirectory) return null
   const root = await navigator.storage.getDirectory()
-  const base = await root.getDirectoryHandle(spec.folder, { create: true })
-  const dir = await base.getDirectoryHandle(spec.run, { create: true })
+  // Never recreate the folder after discard() removed it.
+  const base = await root.getDirectoryHandle(spec.folder)
+  const dir = await base.getDirectoryHandle(spec.run)
   const handle = await dir.getFileHandle(spec.name, { create: true })
   if (typeof handle.createSyncAccessHandle === 'function') {
     const access = await handle.createSyncAccessHandle()
@@ -879,7 +917,12 @@ async function openScratchWriter(spec) {
     return {
       async write(bytes) {
         access.truncate(offset)
-        access.write(bytes, { at: offset })
+        const wrote = access.write(bytes, { at: offset })
+        if (wrote !== bytes.byteLength) {
+          const error = new Error('Quota exceeded')
+          error.name = 'QuotaExceededError'
+          throw error
+        }
         offset += bytes.byteLength
       },
       async finish() {
@@ -948,12 +991,15 @@ export async function openScratch() {
       })
       await ready
     }
+    let closing = false
     let discarded = false
+    let discarding = null
     const fileNameFor = (i) => `${i}.f32`
+    const retryDelays = [0, 50, 100, 150, 250, 400, 500, 500, 500, 500, 500]
     return {
-      spec: (i) => ({ folder: SCRATCH_FOLDER, run, name: fileNameFor(i) }),
+      spec: (i) => (closing ? null : { folder: SCRATCH_FOLDER, run, name: fileNameFor(i) }),
       async openRead(i) {
-        if (discarded) return null
+        if (closing) return null
         try {
           const handle = await dir.getFileHandle(fileNameFor(i))
           const file = await handle.getFile()
@@ -969,14 +1015,34 @@ export async function openScratch() {
         }
       },
       async remove(i) {
-        if (discarded) return
+        if (closing) return
         await dir.removeEntry(fileNameFor(i)).catch(() => {})
       },
       async discard() {
         if (discarded) return
-        discarded = true
-        await base.removeEntry(run, { recursive: true }).catch(() => {})
-        releaseLock()
+        if (discarding) return discarding
+        closing = true
+        discarding = (async () => {
+          try {
+            for (const wait of retryDelays) {
+              if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
+              try {
+                await base.removeEntry(run, { recursive: true })
+                discarded = true
+                return
+              } catch (error) {
+                if (error?.name === 'NotFoundError') {
+                  discarded = true
+                  return
+                }
+              }
+            }
+          } finally {
+            discarding = null
+            if (discarded) releaseLock()
+          }
+        })()
+        return discarding
       },
     }
   } catch (error) {
