@@ -248,7 +248,7 @@ jobs:
 
   # The tests in e2e/, in each browser on a machine of its own.
   browser-tests:
-    if: github.event_name == 'push' || needs.build.outputs.browser == 'true' || github.head_ref == 'test/firefox-in-ci'
+    if: github.event_name == 'push' || needs.build.outputs.browser == 'true'
     needs: build
     strategy:
       fail-fast: false
@@ -320,6 +320,7 @@ jobs:
       # Firefox starts no sound on a machine without an output, so it gets one that goes nowhere.
       - name: Make a whole song in Firefox
         if: always()
+        timeout-minutes: 4
         env:
           BLOODLINE_BROWSER: firefox
         run: |

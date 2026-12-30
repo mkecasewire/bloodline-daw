@@ -1,3 +1,5 @@
+import { outputTimestamp } from './output-time.js'
+
 // MIDI clock is 24 pulses per quarter note. Song Position counts groups of six pulses.
 const CLOCK = 0xf8, START = 0xfa, CONTINUE = 0xfb, STOP = 0xfc, POSITION = 0xf2
 const PPQ = 24
@@ -28,7 +30,7 @@ export function createMidiSender({ context, player, outputs, ahead = 100 }) {
 
   function update() {
     const time = context.currentTime
-    const stamp = context.getOutputTimestamp()
+    const stamp = outputTimestamp(context)
     const now = stamp.performanceTime
     const audible = now + (time - stamp.contextTime) * 1000
     const beat = player.position()

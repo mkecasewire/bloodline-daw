@@ -565,6 +565,9 @@ the last key that was let go.
   instrument ends them.
 - Exports use an engine of their own, so they never hold a live note.
 
+When the speakers play a sound is asked only from `web/output-time.js`, never from `outputLatency` or
+`getOutputTimestamp` of the AudioContext: Firefox on Linux can freeze the page for good on that question while sound plays.
+
 `web/live-play.js` joins `web/note-input.js` to that. It is made before the UI host, so a key that is a note never becomes a
 shortcut. The app names the track after each step (`app_live_track`), and a change ends the notes that are held. Every note
 passes `onNote` once, with its track and its time on the audio clock. The sustain pedal holds notes there.
