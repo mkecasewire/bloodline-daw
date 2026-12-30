@@ -36,6 +36,8 @@ pub enum BuiltinGoal {
     Cell { row: Option<u32>, track: Option<u32> }
     /// The sampler or the drum pad chosen in the panel.
     Slot { dock: Dock }
+    /// The song that is made from a loop; see `song_sound`.
+    Song
 }
 
 /// A sound on its way into the song. `sample` is 0 until the host has it, made as `made` says.
@@ -255,11 +257,17 @@ priv fn Model.wish_builtin(mut m: Model, index: u64, goal: BuiltinGoal) {
     m.ask(PLACE_BUILTIN, m.builtin.last.to_f64())
 }
 
+/// Asks for a sound that a song made from a loop needs, and returns the id of the wish.
+pub fn Model.wish_song_sound(mut m: Model, index: u64) -> u32 {
+    m.wish_builtin(index, .Song)
+    m.builtin.last
+}
+
 /// Adds a sound where `add_file` adds a file.
 pub fn Model.add_builtin(mut m: Model, index: u64) {
     if m.launch.open {
         if m.cursor_place() is .Some(p) { m.wish_builtin(index, .Cell { row: .Some(p.row), track: .Some(p.track) }) }
-        else if m.beside_cell(TIMELINE_X + GRID_LEFT, BAR_H + GRID_TOP) is .Some((row, track)) { m.wish_builtin(index, .Cell { row, track }) }
+        else if m.beside_cell(m.timeline_x() + GRID_LEFT, BAR_H + GRID_TOP) is .Some((row, track)) { m.wish_builtin(index, .Cell { row, track }) }
         return
     }
     m.wish_builtin(index, .Lane { track: empty_track(m), beat: m.marker, empty: true })
@@ -296,6 +304,11 @@ pub fn Model.drop_builtin(mut m: Model, d: Drag, index: u64) {
 /// Takes the finished sample of a wish; 0 gives the wish up. False if nobody waits for it any more.
 pub fn Model.builtin_made(mut m: Model, wish: u32, sample: u32) -> bool {
     let .Some(i) = m.builtin.wishes.find_index({ w => w.id == wish }) else { return false }
+    if m.builtin.wishes[i].goal is .Song {
+        m.builtin.wishes.retain { w => w.id != wish }
+        m.song_sound(wish, sample)
+        return true
+    }
     if sample == 0 { m.builtin.wishes.retain { w => w.id != wish }; return true }
     if !(m.song.sample(sample) is .Some(s) && s.complete()) { return false }
     m.builtin.wishes[i].sample = sample
@@ -330,6 +343,7 @@ pub fn Model.place_builtins(mut m: Model) {
                 if line is .Some(r) && lane is .Some(t) { m.ask_fill(.File { sample, bpm: m.loop_tempo(index) }, Place { row: r, track: t }); true }
                 else { m.fill_beside(sample, line, lane, m.loop_tempo(index)) }
             }
+            .Song => false
             .Slot { dock } => m.song.device(dock.device).is_some() && assign_sample(mut m, dock, sample)
         }
         if ok { m.sound_used(index) } else {
@@ -341,7 +355,8 @@ pub fn Model.place_builtins(mut m: Model) {
 
 priv fn has_clips(m: Model, track: u32) -> bool { m.song.project().clips.view_of().any({ c => c.track == track }) }
 
-priv fn Model.forget_unused(mut m: Model, sample: u32) {
+/// Drops a sample that nothing uses and nobody waits for.
+pub fn Model.forget_unused(mut m: Model, sample: u32) {
     if !m.builtin.wishes.view_of().any({ w => w.sample == sample }) && m.song.drop_sample(sample) { m.ask(23, sample.to_f64()) }
 }
 
@@ -462,9 +477,9 @@ pub fn draw_builtin_drop(mut v: ui.View<Msg>, m: Model) {
     let from = std.f64.max(0.0, m.x_of(beat))
     let to = std.f64.min(m.timeline_w(), m.x_of(beat) + std.f64.max(beats * m.zoom, 7.0 * name.len().to_f64() + 12.0))
     if tall <= 0.0 { return }
-    block(mut v, TIMELINE_X + from, top, to - from, tall, rgb(ON).with_alpha(0.35))
-    block(mut v, TIMELINE_X + from, top, to - from, std.f64.min(tall, CLIP_HEAD_H), rgb(ON))
-    write(mut v, name, TIMELINE_X + from + 5.0, top, to - from - 6.0, 14.0, WHITE, ui.Font.sized(11.0, 0))
+    block(mut v, m.timeline_x() + from, top, to - from, tall, rgb(ON).with_alpha(0.35))
+    block(mut v, m.timeline_x() + from, top, to - from, std.f64.min(tall, CLIP_HEAD_H), rgb(ON))
+    write(mut v, name, m.timeline_x() + from + 5.0, top, to - from - 6.0, 14.0, WHITE, ui.Font.sized(11.0, 0))
 }
 
 /// Writes what the host has to make, as JSON, if `out` is long enough; returns the bytes it needs. `wish` is the argument of
