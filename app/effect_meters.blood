@@ -14,7 +14,9 @@ priv const LOUD_IN: u64 = 4
 priv const LOUD_OUT: u64 = 5
 priv const BANDS_IN: u64 = 6
 priv const BANDS_OUT: u64 = BANDS_IN + BANDS
-priv const WATCHED: u64 = BANDS_OUT + BANDS
+priv const PEAK_IN: u64 = BANDS_OUT + BANDS
+priv const PEAK_OUT: u64 = PEAK_IN + 1
+priv const WATCHED: u64 = PEAK_OUT + 1
 
 // The host reports about 29 times a second. The most of the last three seconds is shown, and after a change the loudness of
 // three seconds counts only once all of them came after it.
@@ -33,6 +35,8 @@ pub struct EffectMeters {
     pub values: Vec<f32> = []
     /// How much it turned down in the last reports, the newest last.
     pub recent: Vec<f32> = []
+    /// The moving meter's last reports, the newest last.
+    pub passed: Vec<Passed> = []
     /// Its settings, and the reports since they changed.
     pub settings: Vec<f64> = []
     pub steady: u64 = 0
@@ -79,6 +83,8 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     if !quiet { recent.push(values[CUT]) }
     m.effect_meters.recent = move recent
     m.effect_meters.values = [v for v in values]
+    m.effect_meters.passed.push(Passed { before: values[PEAK_IN].to_f64(), after: values[PEAK_OUT].to_f64(), cut: values[CUT].to_f64() })
+    if m.effect_meters.passed.len() > KEPT_CUTS { m.effect_meters.passed = m.effect_meters.passed[m.effect_meters.passed.len() - KEPT_CUTS..].to_vec() }
     m.stale = true
     true
 }
@@ -198,7 +204,7 @@ pub fn steady_cut(kind: u32, v: [f64], db: f64) -> f64 {
 /// Level in against level out, with a dot for the level now. Dragging moves the threshold.
 priv fn draw_transfer(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let (columns, each) = m.columns(x)
-    let w = std.f64.min(TRANSFER_W, m.w - FILES_W - 24.0 - columns.to_f64() * (each + CELL_GAP))
+    let w = std.f64.min(TRANSFER_W, m.w - FILES_W - 24.0 - m.moving_meter_w() - columns.to_f64() * (each + CELL_GAP))
     if w < 120.0 { return }
     let index: u32 = if x.kind == catalog.GATE { catalog.GATE_THRESHOLD.to_u32() } else { catalog.COMP_THRESHOLD.to_u32() }
     let .Some(p) = catalog.param(x.kind, index) else { return }
