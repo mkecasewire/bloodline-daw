@@ -45,6 +45,8 @@ pub enum Grab {
     Edge { clip: u32, right: bool }
     Fade { clip: u32, right: bool }
     Body { clip: u32 }
+    /// The body of a clip, held with Ctrl and Alt.
+    Slip { clip: u32 }
     Detail { clip: u32 }
     DetailFade { clip: u32, right: bool }
     File { sample: u32 }
@@ -157,6 +159,7 @@ pub enum Msg {
     Paste
     SelectAll
     MoveSelection { direction: ui.KeyIn, fine: bool }
+    SlipSelection { later: bool }
     Join
     /// Blends the two selected clips, or takes their crossfade away.
     Crossfade

@@ -357,7 +357,7 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
 }
 
 priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
-    let rows: [(str, str); 38] = [
+    let rows: [(str, str); 39] = [
         ("Ctrl+K", "Find any command, track, clip or audio file"),
         ("Space", "Play from the start marker, or stop"),
         ("Shift+Space", "Continue from where playback stopped"),
@@ -384,6 +384,7 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
         ("Esc", "Take back a drag, or close a menu"),
         ("Shift/Ctrl+click", "Add or remove a clip in the selection"),
         ("Ctrl+drag", "Copy clips"),
+        ("Ctrl+Alt+drag", "Slide the sound inside a clip; with Shift, by grid steps"),
         ("Drag over waveforms", "Select time, on one track or several"),
         ("Alt while dragging", "Ignore the grid"),
         ("Wheel", "Scroll; with Shift, sideways"),

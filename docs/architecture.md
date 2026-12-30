@@ -187,6 +187,13 @@ session edit, so undo and save need no separate preset field.
 - The fades have equal power. Where the right clip goes straight on in the same recording they are straight lines, because
   equal sounds would get louder.
 
+## Sliding the sound inside clips
+
+`Session.slip_clips(ids, beats)` changes only where clips begin in their source, by the same time of the song for all of them and
+as far as each can. Notes have nothing before the first beat of their list: to slide later than that, the clip takes a new
+list with all notes moved, which copies slid with it share. In the app, Ctrl+Alt on the body of a clip makes the press a
+`Grab.Slip`; Alt does not mean "no snapping" there, and Shift brings the grid in.
+
 ## Note clips in `session`
 
 - A note clip is a window on a list of notes, as an audio clip is one on a sample: `Clip.sample` names either, and both

@@ -199,6 +199,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.on_track = false
         }
         .MoveSelection { direction, fine } => move_selection(mut m, direction, fine)
+        .SlipSelection { later } => m.slip_selection(later)
         .Join => {
             if m.picked.len() == 2 && m.song.join_clips(m.picked[0], m.picked[1]) is .Some(id) {
                 m.picked = [id]

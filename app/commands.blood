@@ -166,6 +166,8 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Move clips a little later", keys: "Shift+Right", msg: .MoveSelection { direction: .Right, fine: true }, lanes: true },
         Command { name: "Move clips to the track above", keys: "Up", msg: .MoveSelection { direction: .Up, fine: false }, lanes: true },
         Command { name: "Move clips to the track below", keys: "Down", msg: .MoveSelection { direction: .Down, fine: false }, lanes: true },
+        Command { name: "Slide the sound inside clips earlier", msg: .SlipSelection { later: false }, needs: .Clips, lanes: true },
+        Command { name: "Slide the sound inside clips later", msg: .SlipSelection { later: true }, needs: .Clips, lanes: true },
         Command { name: "Show the selected clip below the tracks", msg: .ShowClip, lanes: true },
         Command { name: "Open the right-click menu", keys: "Shift+F10", msg: .MenuKey, lanes: true },
         Command { name: "New note clip", msg: .NewNotes { track: 0 }, lanes: true },

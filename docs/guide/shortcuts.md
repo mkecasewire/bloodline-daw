@@ -26,6 +26,7 @@ Click **?** at the top right for a quick reminder. On a Mac, use **Command** for
 
 Click a track name on the right to select the track. Click a clip's name strip to select
 the clip. **Shift+click** or **Ctrl+click** a strip to add or remove it from the selection. **Ctrl+drag** a strip to copy.
+**Ctrl+Alt+drag** a waveform to slide the sound inside its clip. Add **Shift** to move it by whole grid steps.
 Drag across waveforms to select time on one or more tracks. Hold **Alt** while dragging
 a clip to ignore snapping.
 

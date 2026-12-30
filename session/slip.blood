@@ -1,0 +1,37 @@
+/// Slides what is inside a clip and leaves the clip where it is.
+namespace session
+
+/// Moves the sound or the notes inside clips by `beats`, later if positive, while their edges stay. Each clip goes as far
+/// as it can: audio stops where its recording begins or ends, notes at the longest that a list can be. One undo step.
+/// Unknown ids are ignored; false if none is known, and if a clip is on a frozen track.
+pub fn Session.slip_clips(mut s: Session, ids: [u32], beats: f64) -> bool {
+    if !beats.is_finite() || !s.p.clips.view_of().any({ c => has(ids, c.id) }) { return false }
+    let before = s.p.clone()
+    // The new list for each old one and how far its notes moved, so that copies of a clip go on sharing theirs.
+    let made: Vec<(u32, f64, u32)> = []
+    for i in 0..s.p.clips.len() {
+        let c = s.p.clips[i].clone()
+        if !has(ids, c.id) { continue }
+        let .Some(length) = source_length(s.samples, s.lists, c.sample) else { continue }
+        let to = c.offset - c.inside(c.start + beats, s.p.bpm)
+        // Nothing lies before the first beat of a list, so its notes make room instead.
+        if to < 0.0 && list_index(s.lists, c.sample) is .Some(k) {
+            if made.find_index({ x => x.0 == c.sample && x.1 == to }) is .Some(j) {
+                s.p.clips[i].sample = made[j].2
+                s.p.clips[i].offset = 0.0
+                continue
+            }
+            let later = [notes.Note { start: n.start - to, ..n } for n in s.lists[k].notes]
+            if tidy(later) is .Some(xs) {
+                let id = add_list(mut s, move xs)
+                made.push((c.sample, to, id))
+                s.p.clips[i].sample = id
+                s.p.clips[i].offset = 0.0
+                continue
+            }
+        }
+        // An edge that is a rounding error beyond the recording stays where it is.
+        s.p.clips[i].offset = std.f64.clamp(to, 0.0, std.f64.max(c.offset, length - c.dur))
+    }
+    finish(mut s, move before)
+}
