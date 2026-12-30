@@ -176,6 +176,65 @@ priv fn add_fixed(source: [f32], gain: f32, mut dest: [f32]) -> f32 {
     peak
 }
 
+/// The next values of a ramp, to the same bits as `ramp_next`.
+priv fn fill_ramp(mut r: Ramp, mut out: [f32]) {
+    let n = std.num.min(r.left.to_u64(), out.len())
+    let now = r.now
+    for i in 0..n {
+        now += r.step
+        out[i] = now
+    }
+    if n > 0 && n == r.left.to_u64() {
+        now = r.target
+        out[n - 1] = now
+    }
+    r.left -= n.to_u32()
+    r.now = now
+    std.slice.fill(mut out[n..], now)
+}
+
+/// Multiplies `xs` with `gains`, adds that to `dest` and gives its peak.
+priv fn scale_into(mut xs: [f32], gains: [f32], mut dest: [f32]) -> f32 {
+    let i = 0u64
+    let zero = std.simd.f32x4.splat(0.0)
+    let max = std.simd.f32x4.splat(std.f32.MAX)
+    let peaks = zero
+    while i + 4 <= xs.len() {
+        let scaled = std.simd.f32x4.load_slice(xs, i) * std.simd.f32x4.load_slice(gains, i)
+        let x = std.simd.f32x4.select(std.simd.f32x4.abs(scaled) <= max, scaled, zero)
+        std.simd.f32x4.store_slice(x, mut xs, i)
+        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(dest, i) + x, mut dest, i)
+        peaks = std.simd.f32x4.max(peaks, std.simd.f32x4.abs(x))
+        i += 4
+    }
+    let peak = std.simd.f32x4.reduce_max(peaks)
+    for j in i..xs.len() {
+        let x = finite_level(xs[j] * gains[j])
+        xs[j] = x
+        dest[j] += x
+        peak = std.num.max(peak, x.abs())
+    }
+    peak
+}
+
+/// Takes a strip through its fader into `dest`, for its meters too.
+priv fn scale_strip(mut s: Strip, gains: Bus, mut left: [f32], mut right: [f32], mut dest: Bus) {
+    let n = left.len()
+    s.peak_l = std.num.max(s.peak_l, scale_into(mut left, gains.left[0..n], mut dest.left[0..n]))
+    s.peak_r = std.num.max(s.peak_r, scale_into(mut right, gains.right[0..n], mut dest.right[0..n]))
+}
+
+/// Adds `source` times `gains` to `dest`.
+priv fn add_scaled(source: [f32], gains: [f32], mut dest: [f32]) {
+    let i = 0u64
+    while i + 4 <= source.len() {
+        let x = std.simd.f32x4.load_slice(source, i) * std.simd.f32x4.load_slice(gains, i)
+        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(dest, i) + x, mut dest, i)
+        i += 4
+    }
+    for j in i..source.len() { dest[j] += source[j] * gains[j] }
+}
+
 // The sends before the fader. Only a mute and a change of route or effects turn them down, so `route` can go on from here.
 priv fn route_early(mut s: Strip, mut taps: [Tap], mut buses: [Bus], left: [f32], right: [f32]) {
     let n = left.len()
@@ -221,27 +280,24 @@ priv fn route(mut s: Strip, mut taps: [Tap], mut buses: [Bus], mut left: [f32], 
         return
     }
     if s.is_split { route_early(mut s, mut taps, mut buses, left, right) }
-    let peak_l = s.peak_l
-    let peak_r = s.peak_r
     // With a line, the gate comes after it.
     let late = s.line.is_used()
     let gate = s.gate
-    for i in 0..n {
-        let open = ramp_next(mut s.gate)
-        let dip = held_ramp(mut s.hold, mut s.dip) * if late { 1.0 } else { open }
-        let l = finite_level(left[i] * ramp_next(mut s.left) * dip)
-        let r = finite_level(right[i] * ramp_next(mut s.right) * dip)
-        peak_l = std.num.max(peak_l, l.abs())
-        peak_r = std.num.max(peak_r, r.abs())
-        if !late {
-            buses[dest].left[i] += l
-            buses[dest].right[i] += r
+    let gains = Bus {}
+    fill_ramp(mut s.left, mut gains.left[0..n])
+    fill_ramp(mut s.right, mut gains.right[0..n])
+    if s.hold > 0 || s.dip.left > 0 || s.dip.now != 1.0 || s.gate.left > 0 || s.gate.now != 1.0 {
+        for i in 0..n {
+            let open = ramp_next(mut s.gate)
+            let dip = held_ramp(mut s.hold, mut s.dip) * if late { 1.0 } else { open }
+            gains.left[i] *= dip
+            gains.right[i] *= dip
         }
-        left[i] = l
-        right[i] = r
     }
-    s.peak_l = peak_l
-    s.peak_r = peak_r
+    // What is late goes through the line instead of straight to its bus.
+    let unused = Bus {}
+    if late { scale_strip(mut s, gains, mut left, mut right, mut unused) }
+    else { scale_strip(mut s, gains, mut left, mut right, mut buses[dest]) }
     if late {
         s.line.write(left, right)
         s.line.add(s.delay, n, gate, mut ramp_at(1.0), mut buses[dest])
@@ -254,10 +310,8 @@ priv fn route(mut s: Strip, mut taps: [Tap], mut buses: [Bus], mut left: [f32], 
     for j in s.send_start..s.send_end {
         if taps[j].before { continue }
         let bus = taps[j].bus
-        for i in 0..n {
-            let level = ramp_next(mut taps[j].gain)
-            buses[bus].left[i] += left[i] * level
-            buses[bus].right[i] += right[i] * level
-        }
+        fill_ramp(mut taps[j].gain, mut gains.left[0..n])
+        add_scaled(left, gains.left[0..n], mut buses[bus].left[0..n])
+        add_scaled(right, gains.left[0..n], mut buses[bus].right[0..n])
     }
 }
