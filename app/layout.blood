@@ -7,7 +7,7 @@ pub const LANES_Y: f64 = RULER_Y + RULER_H
 
 pub fn Model.timeline_w(m: Model) -> f64 { std.f64.max(0.0, m.w - FILES_W - HEADS_W) }
 
-pub fn Model.lanes_h(m: Model) -> f64 { std.f64.max(0.0, m.h - LANES_Y - MAIN_H - m.detail_h() - STATUS_H) }
+pub fn Model.lanes_h(m: Model) -> f64 { std.f64.max(0.0, m.h - LANES_Y - MAIN_H - m.main_autos_h() - m.detail_h() - STATUS_H) }
 
 /// The beat at a surface x.
 pub fn Model.beat_at(m: Model, x: f64) -> f64 { m.left + (x - TIMELINE_X) / m.zoom }
@@ -56,8 +56,8 @@ pub fn Model.row_at(m: Model, y: f64) -> i64 {
     let left = std.f64.clamp(y - LANES_Y + std.f64.floor(m.top), -100000.0, 1000000.0)
     if left < 0.0 { return std.f64.floor(left / ROW_H).to_i64() }
     for row in track_rows(m) {
-        if left < row.h { return row.ix.to_i64() }
-        left -= row.h
+        if left < row.h + row.lanes { return row.ix.to_i64() }
+        left -= row.h + row.lanes
     }
     m.song.project().tracks.len().to_i64() + std.f64.floor(left / ROW_H).to_i64()
 }
@@ -81,12 +81,12 @@ pub fn Model.row_y(m: Model, row: u64) -> f64 {
 priv fn bottom_y(m: Model, rows: [Row]) -> f64 {
     if rows.is_empty() { return -std.f64.floor(m.top) }
     let last = rows[rows.len() - 1]
-    last.y + last.h
+    last.y + last.h + last.lanes
 }
 
-/// The track index stays the same when a folded ancestor takes its place on screen.
+/// `lanes` is the height of the automation lanes below it. The track index stays the same when a folded ancestor takes its place on screen.
 @derive(Copy)
-pub struct Row { pub ix: u64, pub y: f64, pub h: f64, pub depth: u64, pub folded_by: Option<u64> }
+pub struct Row { pub ix: u64, pub y: f64, pub h: f64, pub lanes: f64, pub depth: u64, pub folded_by: Option<u64> }
 
 // Session puts a group before its members, though other rows can come between.
 // Propagate the outermost folded row in one pass, keeping each member's own height for reopening.
@@ -106,14 +106,15 @@ priv fn track_rows(m: Model) -> Vec<Row> {
         }
         if t.kind == session.GROUP { groups.insert(t.id, ix) }
         let h = if folded_by.is_some() { 0.0 } else { m.height(t.id) }
-        rows.push(Row { ix, y, h, depth, folded_by })
-        y += h
+        let lanes = if h < OPEN_H { 0.0 } else { m.autos_h(t.id) }
+        rows.push(Row { ix, y, h, lanes, depth, folded_by })
+        y += h + lanes
     }
     rows
 }
 
 priv fn row_visible(row: Row, height: f64) -> bool {
-    row.h > 0.0 && row.y < height && row.y + row.h > 0.0
+    row.h > 0.0 && row.y < height && row.y + row.h + row.lanes > 0.0
 }
 
 /// The rows in view. The first and the last may be cut off.
@@ -247,7 +248,7 @@ priv fn Model.stretch_rows(mut m: Model, y: f64, factor: f64) {
     let tracks = [t.id for t in m.song.project().tracks]
     let under: Option<(u64, f64)> = if row < 0 || row >= tracks.len().to_i64() { .None } else {
         let ix = row.to_u64()
-        .Some((ix, (y - LANES_Y - m.row_y(ix)) / m.height(tracks[ix])))
+        .Some((ix, std.f64.min(1.0, (y - LANES_Y - m.row_y(ix)) / m.height(tracks[ix]))))
     }
     for id in tracks {
         let now = if m.heights.get_view(id) is .Some(x) { x.now } else { ROW_H }

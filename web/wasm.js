@@ -8,6 +8,7 @@ const DEVICE_WORDS = 6
 const SEND_WORDS = 4
 const CLIP_WORDS = 9
 const NOTE_WORDS = 4
+const POINT_WORDS = 2
 const CELL_WORDS = 10
 const HEADER_WORDS = 20
 
@@ -94,6 +95,13 @@ export function planSamples(plan) {
   return [...ids]
 }
 
+/** The same plan with other sample ids in its clips. */
+export function renameClips(plan, name) {
+  const words = plan.slice()
+  for (let i = clipsAt(plan) + 1, k = 0; k < plan[15]; k++, i += CLIP_WORDS) words[i] = name(plan[i])
+  return words
+}
+
 /** Seconds from 0 to the end of the last clip or note. */
 export function planSeconds(plan) {
   let end = 0
@@ -102,6 +110,13 @@ export function planSeconds(plan) {
     const notes = clipsAt(plan) + plan[15] * CLIP_WORDS + plan[8]
     for (let i = notes; i < notes + plan[16] * NOTE_WORDS; i += NOTE_WORDS) end = Math.max(end, plan[i + 1])
   }
+  return end
+}
+
+/** Seconds from 0 to the last point of automation. */
+export function planLanesEnd(plan) {
+  let end = 0
+  for (let i = cellsAt(plan) - plan[18] * POINT_WORDS; i < cellsAt(plan); i += POINT_WORDS) end = Math.max(end, plan[i])
   return end
 }
 
@@ -136,6 +151,23 @@ export function warp(x, { map, semitones }, { rate, channels }) {
     if (!need) throw Error('its warping or pitch is beyond what Bloodline can do')
     const ptrs = [alloc(x, need * 4), alloc(x, need * 4)]
     run(...ptrs, need)
+    return ptrs.map((ptr) => {
+      const data = new Float32Array(x.memory.buffer, ptr, need).slice()
+      x.blood_free(ptr, need * 4)
+      return data
+    })
+  })
+}
+
+/** Plays a whole sample `speed` times as fast and `semitones` higher, with as many channels. See `bl_stretch`. */
+export function stretch(x, { speed, semitones }, { rate, channels }) {
+  const mono = channels.length === 1
+  return lend(x, [channels[0], mono ? new Float32Array(0) : channels[1]], (left, frames, right, other) => {
+    const run = (outL, lengthL, outR, lengthR) => x.bl_stretch(rate, speed, semitones, left, frames, right, other, outL, lengthL, outR, lengthR) >>> 0
+    const need = run(0, 0, 0, 0)
+    if (!need) throw Error('its tempo or pitch is beyond what Bloodline can do')
+    const ptrs = channels.map(() => alloc(x, need * 4))
+    if (run(ptrs[0], need, ptrs[1] ?? 0, mono ? 0 : need) !== need) throw Error('it could not be stretched')
     return ptrs.map((ptr) => {
       const data = new Float32Array(x.memory.buffer, ptr, need).slice()
       x.blood_free(ptr, need * 4)

@@ -30,9 +30,11 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
                     v.stack("lanes-box", ui.Box { h: .Fill }) { mut v =>
                         draw_lanes(mut v, m)
                         draw_take(mut v, m)
+                        draw_autos(mut v, m)
                         if m.song.project().tracks.is_empty() { draw_empty(mut v) }
                     }
                     v.on_input(|move e| { pointer(m, e, .Lanes) })
+                    draw_main_autos(mut v, m, false)
                     draw_seconds(mut v, m)
                 }
                 draw_heads(mut v, m)
@@ -45,6 +47,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         draw_lines(mut v, m)
         if !m.mixer && !m.launch.open { draw_loudness(mut v, m); draw_ideas(mut v, m) }
         draw_live(mut v, m)
+        if !m.mixer { draw_autos_menu(mut v, m) }
         draw_menu(mut v, m)
     }
 }
@@ -187,6 +190,7 @@ pub fn status_text(m: Model) -> str {
     if !m.notice.is_empty() { return m.notice.clone() }
     if m.taking() { return m.take_text() }
     if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) { return n.roll.hint() }
+    if m.auto_touched() is .Some(i) { return m.autos.open[i].auto.hint() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
         .MapBox => "Drag to move around the song. Double-click or press W to see all of it."
         .MapEnd { .. } => "Drag to show more or less of the song."
@@ -218,6 +222,7 @@ pub fn status_text(m: Model) -> str {
 /// Which mouse cursor tells what a drag does here; see `app_cursor`.
 pub fn Model.cursor(m: Model) -> u32 {
     if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) { return n.roll.cursor() }
+    if m.auto_touched() is .Some(i) { return m.autos.open[i].auto.cursor() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
         .Header { .. } | .LoopBar | .File { .. } | .Builtin { .. } | .Head { .. } | .Device { .. } | .Band { .. } => 1
         .Edge { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
@@ -240,7 +245,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
         .Row { .. } => page.child("middle").child("launcher").child("title")
         .Track { .. } if m.launch.open => page.child("middle").child("launcher").child("title")
         .Track { id } => if m.mixer { strip_path(id).child("controls").child("title") } else {
-            page.child("middle").child("heads").child("tracks").child("rows").child("head").index(id.to_u64())
+            page.child("middle").child("heads").child("tracks").child("rows").child("row").index(id.to_u64()).child("head").index(id.to_u64())
                 .child("controls").child("lines").child("top")
         }
         .Level { knob } => match knob {
@@ -254,7 +259,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
         }
         .ClipName { .. } => page.child("middle").child("timeline").child("lanes-box").child("clip-name")
         .Clip { id: _, field } => {
-            let (row, i): (u64, u64) = match field { .Start => (0, 0), .End => (0, 1), .Length => (1, 0), .Gain => (1, 1), .FadeIn => (2, 0), .FadeOut => (2, 1) }
+            let (row, i): (u64, u64) = match field { .Start => (0, 0), .End => (0, 1), .Length => (1, 0), .Gain => (1, 1), .FadeIn => (2, 0), .FadeOut => (2, 1), .Tempo => (1, 2), .Pitch => (2, 2) }
             page.child("detail").child("parts").child("fields").child("row").index(row).child("field").index(i)
         }
     }

@@ -379,7 +379,7 @@ pub fn draw_builtin_key(mut v: ui.View<Msg>, m: Model) {
 pub fn draw_builtin_keys(mut v: ui.View<Msg>, m: Model) {
     let w: f64 = 90.0
     let h = 13.0 * ITEM_H
-    let bottom = if m.launch.open { m.desk_end() } else { LANES_Y + m.lanes_h() + MAIN_H }
+    let bottom = if m.launch.open { m.desk_end() } else { LANES_Y + m.lanes_h() + m.main_autos_h() + MAIN_H }
     panel(mut v, m, FILES_W - w - 8.0, std.f64.max(BAR_H, bottom - 52.0 - h), w, h) { mut v =>
         item(mut v, "own", "Own key", w, m.builtin.tonic.is_none(), Msg.Builtin { msg: .Key { tonic: .None } })
         for i in 0..12u64 { v.col_ix(i, ui.Box {}) { mut v =>

@@ -87,6 +87,50 @@ pub fn app_import_tempo(handle: u64, id: u32, bpm: f64) -> bool {
     s.model.song.set_sample_bpm(id, bpm)
 }
 
+/// Writes the stretched audio to make now: its id, the sample, the speed and the semitones. 0 when there is none, 4 otherwise.
+@export("app_stretch_next")
+pub fn app_stretch_next(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let beat = s.model.playhead()
+    let .Some(x) = s.model.song.next_stretch(beat) else { return 0 }
+    if out.len() >= 4 {
+        out[0] = x.id.to_f64()
+        out[1] = x.sample.to_f64()
+        out[2] = x.speed
+        out[3] = x.pitch
+    }
+    4
+}
+
+/// Says that stretched audio of this many frames is ready to play, or with 0 that it cannot be made. False if nobody wants it now.
+@export("app_stretch_done")
+pub fn app_stretch_done(handle: u64, id: u32, frames: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.stale = true
+    s.model.song.end_stretch(id, frames.to_u64())
+}
+
+/// Forgets stretched audio that is no longer in storage. It is asked for again if a clip needs it.
+@export("app_stretch_drop")
+pub fn app_stretch_drop(handle: u64, id: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.stale = true
+    s.model.song.drop_stretch(id)
+}
+
+/// Writes the ids of the stretched audio that is ready, if `out` holds them; returns how many there are.
+@export("app_stretches")
+pub fn app_stretches(handle: u64, mut out: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let ids = [x.id for x in s.model.song.stretches() if x.frames > 0]
+    if out.len() >= ids.len() { for i in 0..ids.len() { out[i] = ids[i] } }
+    ids.len().to_u32()
+}
+
 /// Places a complete sample where it was dropped; a negative x means wherever fits best.
 @export("app_import_end")
 pub fn app_import_end(handle: u64, id: u32, x: f32, y: f32) -> bool {
