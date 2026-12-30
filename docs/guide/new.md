@@ -7,7 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
-- **Turn knobs on Strings.** The instrument has knobs, a picture of how the sound dies away, and its three models side by side. In the
+- **See and drag the envelope of a note.** Voices, Winds and brass, and Strings draw attack, decay, sustain and release as a curve. Drag its
+  squares to change them. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Turn knobs on Strings, Voices, and Winds and brass.** Drag a knob up or down, or turn the wheel over it. In the
   Synth, drag the square in the picture of the filter. Drag the strip above any instrument up for more room.
   [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make

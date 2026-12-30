@@ -2317,13 +2317,15 @@ Host requests: 213 finds the outputs, which may ask the user, and 214 ends all n
 
 ## Parts of an instrument's panel
 
-`app/instrument_parts.blood` has what the panels of the instruments share; `draw_strings` there is the example. Pass each part `m.heard(x)`.
+`app/instrument_parts.blood` has what the panels of the instruments share; `draw_strings` there is the example, and `app/breath_views.blood` has two more. Pass each part `m.heard(x)`.
 
 - `draw_sections(v, m, d, all, body)` draws titled boxes, each a title and `section_w(width inside)`, and calls `body` with their numbers. They
   break into pages where the window ends. Give `m.section_count(all)` to `pages` in `draw_instrument`, for **Earlier** and **More**.
 - `m.section_room()` is the height inside a section: 150 pixels in a low window, which is two rows of knobs, and more when the panel is taller.
 - `knob_row` puts knobs side by side, `knob` draws one. The thick arc is the value as set, the thin one what automation or a motion makes of it.
-- `envelope_box` takes the places of up to four settings, `filter_box` shows a filter and needs a knob or slider for each of its settings beside it.
+- `envelope_box` takes the places of up to four settings. Its corners come from `envelope_line` and its shape from `envelope_height`: a straight
+  attack, then falls that are fast at first. Only Granular falls evenly, as its engine does.
+- `filter_box` shows a filter and needs a knob or slider for each of its settings beside it.
 - `wave_box` is a picture of numbers. `choice_row` has two to six choices, with words or a small wave for each.
 - Every control goes through `Area.Handle`, which names what it changes sideways and upwards, and from there through `write_setting`.
 - A picture's handle is for the pointer only, so the same setting needs a `knob` or a `readout`, which have the keyboard and the name for a screen reader.
