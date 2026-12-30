@@ -376,7 +376,7 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     }
     song.tracks = tracks
     song.clips.sort_by { a, b => a.id.cmp(b.id) }
-    for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = "" }
+    for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = ""; c.takes = .None }
     // JavaScript keeps numbers up to here exactly.
     std.num.max(std.hash.xxh64(std.bytes.of_str(std.json.encode(song)), 0) % 9_007_199_254_740_992, 1)
 }

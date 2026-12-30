@@ -101,6 +101,9 @@ pub struct Clip {
     pub cross_in: f64 = 0.0
     /// The same after its end.
     pub cross_out: f64 = 0.0
+    /// Set if its source holds several takes.
+    @std.Json(omit_empty)
+    pub takes: Option<Takes> = .None
 }
 
 /// Everything undo covers. Tracks are in display order; clips are in no particular order.
@@ -150,6 +153,13 @@ pub struct Session {
     priv stretches: Vec<Stretch> = []
     // What the host is stretching at the moment.
     priv making: Option<Stretch> = .None
+    // Controls held by hand while the song plays; see `hold`. Neither saved nor undone.
+    priv held: Vec<(Control, f64)> = []
+    // The pass whose moves are the last undo step; see `write_moves`.
+    priv wrote: u64 = 0
+    // See `carries` and `take_left_behind`.
+    priv lanes_stay: bool = false
+    priv left_behind: bool = false
 }
 
 priv fn empty_project() -> Project {
@@ -191,6 +201,8 @@ priv fn replace_project(mut s: Session, move p: Project) {
     s.renders.clear()
     s.stretches.clear()
     s.making = .None
+    s.held.clear()
+    s.wrote = 0
     sweep(mut s)
 }
 
@@ -347,6 +359,7 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
 }
 
 priv fn record(mut s: Session, move before: Project) {
+    s.wrote = 0
     s.redos.clear()
     s.undos.push(move before)
     let clips: u64 = 0
@@ -421,6 +434,7 @@ pub fn Session.undo(mut s: Session) -> bool {
     if s.take.is_some() { return false }
     s.commit()
     let p = s.undos.pop() catch { NotFound { .. } => return false }
+    s.wrote = 0
     changed(mut s, p)
     s.redos.push(std.mem.replace(mut s.p, move p))
     sweep_stretches(mut s)
@@ -432,6 +446,7 @@ pub fn Session.redo(mut s: Session) -> bool {
     if s.take.is_some() { return false }
     s.commit()
     let p = s.redos.pop() catch { NotFound { .. } => return false }
+    s.wrote = 0
     changed(mut s, p)
     s.undos.push(std.mem.replace(mut s.p, move p))
     sweep_stretches(mut s)
@@ -502,9 +517,11 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 }
 
 /// Writes a v2 plan if the buffer fits, omitting material already posted. Returns the length it needs.
-/// During a take it leaves out the clips and cells of the tracks being recorded, and the loop if one of them records audio.
+/// During a take it leaves out the clips and cells of the tracks being recorded.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
-    write_plan(s.p, s.samples, s.lists, s.stretches, s.renders, s.material.to_f64(), posted != s.material.to_f64(), s.take ?? Take {}, mut out)
+    let whole = posted != s.material.to_f64()
+    if s.held.is_empty() { return write_plan(s.p, s.samples, s.lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take ?? Take {}, mut out) }
+    write_plan(with_held(s.p, s.held), s.samples, s.lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take ?? Take {}, mut out)
 }
 
 priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stretches: Vec<Stretch>, ready: Vec<Render>, material: f64, whole: bool, take: Take, mut out: [f64]) -> u64 {
@@ -533,7 +550,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     let params: u64 = 0
     let slots: u64 = 0
     for d in devices {
-        params += d.params.len()
+        params += sent_params(d, whole)
         slots += d.samples.len()
     }
     let lanes = if whole { lane_rows(p, devices) } else { [] }
@@ -542,7 +559,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     let need = 20 + 6 * tracks + 6 * devices.len() + params + slots + 4 * sends + 9 * clips + rows.len() + 4 * placed + 4 * lanes.len() + 2 * points + 10 * cells
     if out.len() < need { return need }
     let head: [f64; 20] = [
-        2.0, p.bpm, p.beats_per_bar.to_f64(), flag(p.metronome), flag(p.loop_on && take.audio == 0),
+        2.0, p.bpm, p.beats_per_bar.to_f64(), flag(p.metronome), flag(p.loop_on),
         beats_to_seconds(p.loop_start, p.bpm), beats_to_seconds(p.loop_end, p.bpm), p.master_gain,
         tracks.to_f64(), devices.len().to_f64(), params.to_f64(), slots.to_f64(), sends.to_f64(), material, flag(whole),
         clips.to_f64(), placed.to_f64(), lanes.len().to_f64(), points.to_f64(), cells.to_f64(),
@@ -556,9 +573,9 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
         put(mut out, mut at, [t.id.to_f64(), t.gain, t.pan, flag(audible[i]), t.kind.to_f64(), to[i].to_f64()])
     }
     for i in 0..tracks + 1 {
-        for d in chains[i] { put_device(mut out, mut at, d, i, role_of(p, d)) }
+        for d in chains[i] { put_device(mut out, mut at, d, sent_params(d, whole), i, role_of(p, d)) }
     }
-    for d in devices { put(mut out, mut at, d.params) }
+    for d in devices { put(mut out, mut at, d.params[0..sent_params(d, whole)]) }
     for d in devices { for x in d.samples { put(mut out, mut at, [x.to_f64()]) } }
     for i in 0..tracks {
         for x in p.tracks[i].sends {
@@ -608,9 +625,12 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
 
 priv fn flag(on: bool) -> f64 { if on { 1.0 } else { 0.0 } }
 
-priv fn put_device(mut out: [f64], mut at: u64, d: Device, owner: u64, role: f64) {
+// The zones of a sampled instrument never change, so only a whole plan has them.
+priv fn sent_params(d: Device, whole: bool) -> u64 { if whole { d.params.len() } else { d.params.len() - d.zones().len() } }
+
+priv fn put_device(mut out: [f64], mut at: u64, d: Device, params: u64, owner: u64, role: f64) {
     put(mut out, mut at, [
-        d.id.to_f64(), owner.to_f64(), role, d.kind.to_f64(), d.params.len().to_f64(), d.samples.len().to_f64(),
+        d.id.to_f64(), owner.to_f64(), role, d.kind.to_f64(), params.to_f64(), d.samples.len().to_f64(),
     ])
 }
 
