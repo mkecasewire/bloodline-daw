@@ -96,7 +96,7 @@ priv fn reading(values: [f32], at: u64, unit: str) -> str {
 pub fn draw_loudness(mut v: ui.View<Msg>, m: Model) {
     let .Some(p) = m.loudness else { return }
     let x = std.f64.max(0.0, m.w - m.heads_w() - LOUDNESS_W - 10.0)
-    let y = std.f64.max(BAR_H, LANES_Y + m.lanes_h() - LOUDNESS_H - 8.0)
+    let y = std.f64.max(BAR_H, m.lanes_y() + m.lanes_h() - LOUDNESS_H - 8.0)
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
     let pad = ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
     v.stack("loudness", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>

@@ -81,7 +81,7 @@ pub fn live_song(name: str, set: ableton.Set, ids: [u32], vst: Vst, conversions:
     let strips: u64 = set.groups.len() + set.tracks.len() + set.returns.len() + 1
     let b = Builder {
         song: session.Arrangement {
-            name: name.clone(), bpm: set.bpm, beats_per_bar: set.beats_per_bar
+            name: name.clone(), bpm: set.bpm, signature: live_signature((set.numerator, set.denominator))
             loop_on: set.loop_on, loop_start: set.loop_start, loop_end: set.loop_end, master_gain: set.master_gain, parts: set.locators.clone()
         }
         report: LiveReport { changed: set.changed.clone(), left_out: set.left_out.clone() }, next: strips.to_u32() + 2
