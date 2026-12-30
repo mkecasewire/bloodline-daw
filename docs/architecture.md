@@ -2431,7 +2431,7 @@ times a second. While the loudness panel is
 open the reports carry `measured` too; the page sends `{ type: 'measure', action }` with the argument of effect 14. "Measure
 the song" exports to memory and measures those bytes on the main thread. Audio data is copied to the worklet in small chunks so loading a file does not interrupt playback.
 `web/uploads.js` chooses the next chunk: always from the sample that the playhead reaches first, so Play starts with what is there. Each sample is
-written from its start on, and at most 64 MB of decoded samples wait on the page.
+written from its start on, and about 128 MB of decoded samples wait on the page.
 Projects and decoded samples are kept in IndexedDB. Browsers end its writes when a page closes, so changes that are not in it
 yet also go to `localStorage` at that moment (`store.leave`), for each song by itself, and the next page moves them to IndexedDB before it opens the song.
 `web/store.js` always writes raw 32-bit float audio immediately so saving

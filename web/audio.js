@@ -420,15 +420,17 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   }
 
   function sendPlan(plan, serial) {
-    const waitForRooms = wholePlan(plan) && plan[11] > 0
+    // Read before it is sent, because sending may hand its memory over.
+    const places = wholePlan(plan) && planPlaces(plan)
+    const hasCells = plan[19] > 0
+    const waitForRooms = !!places && plan[11] > 0
     port.postMessage({ type: 'plan', words: plan, serial, waitForRooms })
-    if (!wholePlan(plan)) return
-    if (cells !== plan[19] > 0) {
+    if (!places) return
+    if (cells !== hasCells) {
       cells = !cells
       // It may ask for another plan.
       queueMicrotask(() => onCells(cells))
     }
-    const places = planPlaces(plan)
     used = new Set(places.keys())
     const soon = uploads.want(places, (error) => report(`An audio file could not be loaded: ${error.message}`))
     // Keep the old room while a newly selected file is being read from storage.

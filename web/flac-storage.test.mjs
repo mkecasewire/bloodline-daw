@@ -1172,7 +1172,9 @@ test('createAudio reads upcoming samples in parallel, and one that is ready does
       nodeInstance = this
       this.port = {
         onmessage: null,
-        postMessage: (msg) => {
+        postMessage: (msg, transfer = []) => {
+          // As a real port does: what is handed over is empty from here on.
+          structuredClone(null, { transfer })
           if (msg.type === 'begin') {
             beganOrder.push(msg.id)
             queueMicrotask(() => this.port.onmessage?.({ data: { type: 'answer', ok: true } }))
