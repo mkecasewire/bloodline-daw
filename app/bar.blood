@@ -81,8 +81,7 @@ priv fn bar_project(mut v: ui.View<Msg>, m: Model) {
     let p = m.song.project()
     let lang = m.prefs.lang
     v.row("project", ui.Box { w: .Hug, h: px(26.0), gap: 10.0, align: .Center }) { mut v =>
-        let title = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_BOLD), color: .Some(rgb(TEXT)) })
-        if m.bar_w() >= BAR_FULL { v.text_box("title", "Bloodline", px(58.0), px(18.0), title) }
+        if m.bar_w() >= BAR_FULL { button(mut v, "variants", "Variants", .Plain, 58.0, 24.0, false, Msg.Version { action: .Variants }) }
         let w = name_w(mut v, m)
         if m.edit is .Some(e) && e.what is .Name {
             edit_field(mut v, e, tr(lang, "bar.project_name"), w, 24.0)
