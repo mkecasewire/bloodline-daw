@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Turn several settings with one knob.** Right-click a slider and choose **Move with a macro…**, then do the same with others.
+  Macros of Ableton racks come along too. [Effects of the track](app) Read more in [Mixing](mixing.md).
 - **Record your own mix.** A track can record Main, a group, a return or another track, with every knob you turn and every clip you launch.
   [Choose track to record](app) Read more in [Recording](recording.md).
 - **Replace plugins that you do not have.** One list names every missing plugin of a song once. Choose another plugin or one of our

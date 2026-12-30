@@ -292,6 +292,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_motions(p)?
     check_grid(p, samples, lists)?
     check_markers(p)?
+    check_macros(p)?
     check(p.tuning is .None || p.tuning is .Some(t) && t.is_valid(), "invalid tuning")?
     if p.video is .Some(v) { check(valid_video(v), "invalid video")? }
 }

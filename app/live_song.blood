@@ -227,8 +227,21 @@ fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, 
     }
     for (at, x) in plugins { if at >= named.len() { effects.push(x.clone()) } }
     let player: u32 = if made.instrument.is_some() && player_plugin.is_none() { b.place_device() } else { 0 }
+    let macros: Vec<session.Macro> = []
+    let moved: Vec<(u32, u32)> = []
+    for x in made.macros {
+        let moves = [session.Moved { target: if y.effect is .Some(k) { named[k] } else { player }, param: y.param, low: y.low, high: y.high } for y in x.moves]
+        if moves.view_of().any({ y => y.target == 0 }) || !b.takes(x) { continue }
+        let slot = macros.len().to_u32()
+        if !x.points.is_empty() {
+            lanes.push(session.Lane { target: 0, param: session.MACRO + slot, points: x.points.clone() })
+            for y in moves { moved.push((y.target, y.param)) }
+        }
+        macros.push(session.Macro { slot, name: x.name.clone(), value: x.value, moves })
+    }
     for l in made.lanes {
         let target = if l.effect is .Some(k) { named[k] } else { player }
+        if moved.view_of().any({ x => x == (target, l.param) }) { continue }
         if target != 0 && b.has_room(l.points.len()) { lanes.push(session.Lane { target, param: l.param, points: l.points.clone() }) }
     }
     if b.tempo is .Some(_) {
@@ -251,10 +264,12 @@ fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, 
     }
     if s.place == set.main.place {
         b.song.main_effects = effects
+        b.song.main_macros = macros
         b.song.main_lanes.append_move(move lanes)
     } else {
         let t = b.song.tracks.len() - 1
         b.song.tracks[t].effects = effects
+        b.song.tracks[t].macros = macros
         b.song.tracks[t].lanes.append_move(move lanes)
         if player_plugin is .Some(d) { b.song.tracks[t].instrument = .Some(d.clone()) }
         if player != 0 && made.instrument is .Some(d) { b.song.tracks[t].instrument = .Some(session.Device { id: player, original: missing.clone(), ..d.clone() }) }
@@ -344,6 +359,17 @@ fn Builder.place_device(mut b: Builder) -> u32 {
     }
     b.devices += 1
     b.new_id()
+}
+
+// Whether there is room for the automation of a macro, which it takes. Its settings get lanes of their own while playing, with
+// up to 32 points for one of the macro.
+fn Builder.takes(mut b: Builder, x: LiveMacro) -> bool {
+    if x.points.is_empty() { return true }
+    let points = x.points.len() * (1 + 32 * x.moves.len())
+    if b.lanes + x.moves.len() + 1 > session.MAX_LANES || b.points + points > session.MAX_POINTS { return false }
+    b.lanes += x.moves.len() + 1
+    b.points += points
+    true
 }
 
 // Whether there is room for one more lane with so many points, which it takes.

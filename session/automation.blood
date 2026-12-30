@@ -71,6 +71,7 @@ pub fn Session.control_range(s: Session, id: Control) -> Option<ControlRange> { 
 
 priv fn limits_of(p: Project, id: Control) -> Option<ControlRange> {
     let level = Option<ControlRange>.Some(ControlRange { min: 0.0, max: MAX_GAIN, whole: false })
+    if id.is_macro() { return if find_macro(p, id).is_some() { .Some(ControlRange { min: 0.0, max: 1.0, whole: false }) } else { .None } }
     if id.track == 0 {
         if id.target == 0 { return if id.param == VOLUME { level } else { .None } }
         return range_in(p.main_effects, id)
@@ -251,6 +252,7 @@ priv fn setting_of(d: Device, index: u32) -> Option<f64> {
 
 priv fn stored_value(p: Project, id: Control) -> Option<f64> {
     if limits_of(p, id).is_none() { return .None }
+    if find_macro(p, id) is .Some(m) { return .Some(m.value) }
     if id.track == 0 && id.target == 0 { return .Some(p.master_gain) }
     for d in p.main_effects { if d.id == id.target { return setting_of(d, id.param) } }
     let t: view Track = p.tracks[track_index(p, id.track) ?? return .None]
@@ -296,17 +298,27 @@ pub fn Session.let_go(mut s: Session, id: Control) {
 priv fn with_held(p: Project, held: [(Control, f64)]) -> Project {
     let out = p.clone()
     for (id, value) in held {
-        if limits_of(out, id).is_none() { continue }
+        if !id.is_macro() || limits_of(out, id).is_none() { continue }
+        if id.track == 0 { put_lane(mut out.main_lanes, id, []) } else if track_index(out, id.track) is .Some(i) { put_lane(mut out.tracks[i].lanes, id, []) }
+        edit_macros(mut out, id.track, { mut macros => for m in mut macros { if m.slot == id.param - MACRO { m.value = value } } })
+    }
+    obey_macros(mut out)
+    for (id, value) in held {
+        if id.is_macro() || limits_of(out, id).is_none() { continue }
         if id.track == 0 {
             put_lane(mut out.main_lanes, id, [])
-            if id.target == 0 { out.master_gain = value }
-            for d in mut out.main_effects { if d.id == id.target { d.params[id.param.to_u64()] = value } }
+            put_main(mut out, id, value)
         } else if track_index(out, id.track) is .Some(i) {
             put_lane(mut out.tracks[i].lanes, id, [])
             put_control(mut out.tracks[i], id, value)
         }
     }
     out
+}
+
+priv fn put_main(mut p: Project, id: Control, value: f64) {
+    if id.target == 0 { p.master_gain = value; return }
+    for d in mut p.main_effects { if d.id == id.target { d.params[id.param.to_u64()] = value } }
 }
 
 priv fn put_control(mut t: Track, id: Control, value: f64) {
@@ -568,11 +580,13 @@ priv fn prune_lanes(mut p: Project) {
         if t.lanes.is_empty() { continue }
         let ids = [d.id for d in track_devices(t)]
         for x in t.sends.view_of() { ids.push(x.id) }
-        t.lanes.retain { l => l.target == 0 || has(ids, l.target) }
+        let slots = [MACRO + m.slot for m in t.macros.view_of()]
+        t.lanes.retain { l => if l.target == 0 { l.param < MACRO || has(slots, l.param) } else { has(ids, l.target) } }
     }
     if p.main_lanes.is_empty() { return }
     let ids = [d.id for d in p.main_effects]
-    p.main_lanes.retain { l => l.target == 0 || has(ids, l.target) }
+    let slots = [MACRO + m.slot for m in p.main_macros]
+    p.main_lanes.retain { l => if l.target == 0 { l.param < MACRO || has(slots, l.param) } else { has(ids, l.target) } }
 }
 
 priv fn lane_count(p: Project) -> u64 {

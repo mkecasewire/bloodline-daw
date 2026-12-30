@@ -237,6 +237,31 @@ test('deleted track is handled safely without throwing or changing other tracks'
   controls.close()
 })
 
+test('a knob turns a macro, which has its own name, until it is deleted', async () => {
+  const midi = fakeMidi()
+  const knob = midi.addInput('k1', 'Knobs')
+  const turned = []
+  const reports = []
+  let macros = '\nK\t2\t3\t0.5\tFilter sweep'
+  const app = fakeApp()
+  const controls = createControls({
+    settings: openSettings(() => memoryStorage()), readSnapshot: () => app.snapshot() + macros,
+    gesture: (...args) => { turned.push(args); return true }, navigator: midi.navigator, clock: fakeClock(),
+    report: (state, text) => reports.push(text),
+  })
+  await controls.learn('track.id.2.macro.3')
+  knob.send([0xb0, 8, 64])
+  knob.send([0xb0, 8, 127])
+  assert.deepEqual(turned.filter(([op]) => op === 1).at(-1), [1, 6, 2, 1])
+  assert.match(reports.join(), /Bass Filter sweep/)
+  macros = ''
+  controls.sync()
+  turned.length = 0
+  knob.send([0xb0, 8, 10])
+  assert.equal(turned.filter(([op]) => op === 1).length, 0)
+  controls.close()
+})
+
 test('Mackie desk pairing sends feedback on app changes and survives unplug/replug', async () => {
   const midi = fakeMidi()
   const inPort = midi.addInput('m-in', 'Desk In')

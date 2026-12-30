@@ -122,7 +122,7 @@ priv fn alone(p: Project, t: Track, move clips: Vec<Clip>, move effects: Vec<Dev
     made.clips = clips
     made.tracks = [Track {
         id: t.id, name: t.name.clone(), colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false
-        instrument: t.instrument.clone(), effects, lanes: [l.clone() for l in t.lanes if l.target != 0]
+        instrument: t.instrument.clone(), effects, lanes: [l.clone() for l in track_heard_lanes(t) if l.target != 0]
     }]
     prune_lanes(mut made)
     made
@@ -154,7 +154,7 @@ pub fn Session.render_input(s: Session, part: Part, mut out: [f64]) -> u64 {
 
 // Automation of volume, pan and sends is not among them. It stays live.
 priv fn device_lanes(t: Track) -> Vec<Lane> {
-    [l.clone() for l in t.lanes if l.target != 0 && !t.sends.view_of().any({ x => x.id == l.target })]
+    [l.clone() for l in track_heard_lanes(t) if l.target != 0 && !t.sends.view_of().any({ x => x.id == l.target })]
 }
 
 // Whether a track holds the same clips, cells, devices and automation of devices in two projects.
@@ -354,6 +354,8 @@ priv fn key_song(p: Project, track: u32) -> Project {
     for i in 0..song.tracks.len() {
         let t = song.tracks[i].clone()
         if !has(ids, t.id) { continue }
+        t.lanes = track_heard_lanes(t)
+        t.macros = []
         t.effects.retain { d => d.on }
         if t.instrument is .Some(d) && !d.on { t.instrument = .None }
         t.sends.retain { x => has(ids, x.to) }
@@ -406,7 +408,7 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     song.video = .None
     let text = std.json.encode(song)
     // Songs were frozen before there were these, so where they are not used they must not count.
-    for unused in [",\"original\":null", ",\"was_off\":true", ",\"was_off\":false", ",\"delay\":0.0", ",\"before\":false", ",\"throws\":0"] { text = std.text.replace(text, unused, "") }
+    for unused in [",\"original\":null", ",\"was_off\":true", ",\"was_off\":false", ",\"delay\":0.0", ",\"before\":false", ",\"throws\":0", ",\"macros\":[]", ",\"main_macros\":[]"] { text = std.text.replace(text, unused, "") }
     // JavaScript keeps numbers up to here exactly.
     std.num.max(std.hash.xxh64(std.bytes.of_str(text), 0) % 9_007_199_254_740_992, 1)
 }

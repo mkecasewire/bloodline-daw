@@ -389,7 +389,7 @@ priv fn sampled_strip(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             write(mut v, "In the file, but not played:", 10.0, 64.0, w, 14.0, DIM_TEXT, small)
             let y: f64 = 80.0
             for text in lines_of(m.sampled.left_out[k].text, 30) {
-                if y + 15.0 > m.dock_h() - TABS_H { break }
+                if y + 15.0 > m.editor_h() - TABS_H { break }
                 write(mut v, text, 10.0, y, w, 14.0, DIM_TEXT, small)
                 y += 15.0
             }
