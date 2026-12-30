@@ -1,0 +1,71 @@
+/// Settings of the effect that works on the spectrum, and its factory sounds, in saved order.
+namespace catalog
+
+/// Holds the present moment. Off and on again catches another one.
+pub const SPEC_FREEZE: u64 = 0
+/// How long it takes from the sound to the held moment and back, and from one moment to the next.
+pub const SPEC_FADE: u64 = 1
+/// How long each frequency lingers, in seconds.
+pub const SPEC_BLUR: u64 = 2
+/// How far each frequency spreads to its neighbours.
+pub const SPEC_SMEAR: u64 = 3
+/// Which tones are heard: `SPEC_ALL`, `SPEC_STRONGEST` or `SPEC_REST`.
+pub const SPEC_KEEP: u64 = 4
+/// How many tones count as the strongest.
+pub const SPEC_TONES: u64 = 5
+/// The level under which a frequency is silent. At its lowest it is off.
+pub const SPEC_GATE: u64 = 6
+/// Moves all frequencies by the same number of hertz.
+pub const SPEC_SHIFT: u64 = 7
+/// Multiplies all frequencies.
+pub const SPEC_STRETCH: u64 = 8
+/// The length of the window: 1,024 frames, doubled as often as this says.
+pub const SPEC_WINDOW: u64 = 9
+/// How much of the sound is changed.
+pub const SPEC_MIX: u64 = 10
+/// Number of parameters.
+pub const SPEC_PARAMS: u64 = 11
+
+/// Every tone.
+pub const SPEC_ALL: u32 = 0
+/// Only the strongest tones.
+pub const SPEC_STRONGEST: u32 = 1
+/// All but the strongest tones.
+pub const SPEC_REST: u32 = 2
+/// The gate is off at this level.
+pub const SPEC_GATE_OFF: f64 = -120.0
+
+/// One setting in saved order.
+pub fn spectral_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        SPEC_FREEZE => .Some(choice("Freeze", 1.0, 0.0))
+        SPEC_FADE => .Some(knob("Fade", "s", 0.02, 10.0, 0.3))
+        SPEC_BLUR => .Some(knob("Blur", "s", 0.0, 10.0, 0.0))
+        SPEC_SMEAR => .Some(knob("Smear", "%", 0.0, 100.0, 0.0))
+        SPEC_KEEP => .Some(choice("Tones to keep", 2.0, 0.0))
+        SPEC_TONES => .Some(Param { name: "Strongest tones", unit: "", min: 1.0, max: 200.0, default: 20.0, whole: true })
+        SPEC_GATE => .Some(knob("Gate", "dB", SPEC_GATE_OFF, 0.0, SPEC_GATE_OFF))
+        SPEC_SHIFT => .Some(knob("Shift", "Hz", -2000.0, 2000.0, 0.0))
+        SPEC_STRETCH => .Some(knob("Stretch", "%", 50.0, 200.0, 100.0))
+        SPEC_WINDOW => .Some(choice("Window", 3.0, 2.0))
+        SPEC_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        _ => .None
+    }
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct SpectralSound {
+    pub name: str
+    pub values: [f64; 11]
+}
+
+/// Six places to start from.
+pub const SPECTRAL_SOUNDS: [SpectralSound; 6] = [
+    //                                freeze, fade, blur, smear, keep, tones, gate, shift, stretch, window, mix
+    SpectralSound { name: "Hold a chord", values: [1.0, 1.0, 0.2, 0.0, 0.0, 20.0, -120.0, 0.0, 100.0, 3.0, 100.0] }
+    SpectralSound { name: "Voice into a cloud", values: [0.0, 0.5, 2.0, 15.0, 0.0, 20.0, -120.0, 0.0, 100.0, 3.0, 70.0] }
+    SpectralSound { name: "Only the melody", values: [0.0, 0.3, 0.0, 0.0, 1.0, 8.0, -120.0, 0.0, 100.0, 2.0, 100.0] }
+    SpectralSound { name: "Breath without the tone", values: [0.0, 0.3, 0.0, 0.0, 2.0, 40.0, -120.0, 0.0, 100.0, 2.0, 100.0] }
+    SpectralSound { name: "Clean up a hissing pad", values: [0.0, 0.3, 0.1, 0.0, 0.0, 20.0, -66.0, 0.0, 100.0, 2.0, 100.0] }
+    SpectralSound { name: "Bells from chords", values: [0.0, 0.3, 0.6, 0.0, 1.0, 30.0, -90.0, 90.0, 137.0, 3.0, 60.0] }
+]

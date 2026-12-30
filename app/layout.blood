@@ -12,7 +12,7 @@ pub const LANES_Y: f64 = RULER_Y + RULER_H
 
 pub fn Model.timeline_w(m: Model) -> f64 { std.f64.max(0.0, m.w - m.files_w() - m.heads_w()) }
 
-pub fn Model.lanes_h(m: Model) -> f64 { std.f64.max(0.0, m.h - LANES_Y - MAIN_H - m.main_autos_h() - m.detail_h() - m.status_h()) }
+pub fn Model.lanes_h(m: Model) -> f64 { std.f64.max(0.0, m.h - m.lanes_y() - MAIN_H - m.main_autos_h() - m.detail_h() - m.status_h()) }
 
 /// The beat at a surface x.
 pub fn Model.beat_at(m: Model, x: f64) -> f64 { m.left + (x - m.timeline_x()) / m.zoom }
@@ -58,7 +58,7 @@ pub fn Model.fold(mut m: Model, id: u32, all: bool) {
 
 /// The row at a surface y; it may lie outside the tracks, where rows count as `ROW_H` high.
 pub fn Model.row_at(m: Model, y: f64) -> i64 {
-    let left = std.f64.clamp(y - LANES_Y + std.f64.floor(m.top), -100000.0, 1000000.0)
+    let left = std.f64.clamp(y - m.lanes_y() + std.f64.floor(m.top), -100000.0, 1000000.0)
     if left < 0.0 { return std.f64.floor(left / ROW_H).to_i64() }
     for row in track_rows(m) {
         if left < row.h + row.lanes { return row.ix.to_i64() }
@@ -167,7 +167,7 @@ pub fn Model.fine_lines(m: Model) -> session.Lines {
 
 /// Whether a surface point lies on the lanes.
 pub fn Model.on_lanes(m: Model, x: f64, y: f64) -> bool {
-    !m.mixer && !m.launch.open && x >= m.timeline_x() && x < m.w - m.heads_w() && y >= LANES_Y && y < LANES_Y + m.lanes_h()
+    !m.mixer && !m.launch.open && x >= m.timeline_x() && x < m.w - m.heads_w() && y >= m.lanes_y() && y < m.lanes_y() + m.lanes_h()
 }
 
 /// Keeps the view inside the song: scrolling stops where the last clip or the loop ends.
@@ -199,6 +199,7 @@ pub fn Model.zoom_at(mut m: Model, x: f64, factor: f64) {
 /// The browser's wheel over the surface; true when the timeline used it. See `app_wheel`.
 pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) -> bool {
     if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() { return false }
+    if m.menu is .PaintOut { return m.wheel_paint(x, y, dx, dy, mods) }
     if m.menu is .Tracks { return m.wheel_tracks(dy) }
     if m.menu is .Find { return m.wheel_find(dy) }
     if m.menu is .UndoSteps { m.scroll_steps(m.wheel_rows(dy, STEP_H)); return true }
@@ -272,7 +273,7 @@ priv fn Model.stretch_rows(mut m: Model, y: f64, factor: f64) {
     let tracks = [t.id for t in m.song.project().tracks]
     let under: Option<(u64, f64)> = if row < 0 || row >= tracks.len().to_i64() { .None } else {
         let ix = row.to_u64()
-        .Some((ix, std.f64.min(1.0, (y - LANES_Y - m.row_y(ix)) / m.height(tracks[ix]))))
+        .Some((ix, std.f64.min(1.0, (y - m.lanes_y() - m.row_y(ix)) / m.height(tracks[ix]))))
     }
     for id in tracks {
         let now = if m.heights.get_view(id) is .Some(x) { x.now } else { ROW_H }
@@ -281,7 +282,7 @@ priv fn Model.stretch_rows(mut m: Model, y: f64, factor: f64) {
     if under is .Some((ix, part)) {
         let rows = track_rows(m)
         let shown = rows[rows[ix].folded_by ?? ix]
-        m.top += shown.y + part * shown.h - (y - LANES_Y)
+        m.top += shown.y + part * shown.h - (y - m.lanes_y())
     }
     m.clamp_view()
 }
