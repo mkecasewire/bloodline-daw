@@ -31,8 +31,8 @@ test "groups open and close, the filter finds by name and tag, and the wheel scr
     r.press_button("Sounds")
     assert r.m.builtin.rows.len() == 14 && r.controls("Kicks").len() == 1
     r.click(0, 60.0, row(0.0))
-    assert r.m.builtin.rows.len() == 21 && r.controls("Round Kick").len() == 1
-    assert r.m.wheel(20.0, row(3.0), 0.0, 50.0, 0) && r.m.builtin.top == if r.m.files_h() >= 21.0 * 24.0 { 0 } else { 2 }
+    assert r.m.builtin.rows.len() == 30 && r.controls("Round Kick").len() == 1
+    assert r.m.wheel(20.0, row(3.0), 0.0, 50.0, 0) && r.m.builtin.top == if r.m.files_h() >= 30.0 * 24.0 { 0 } else { 2 }
     r.m.builtin.top = 0
     r.redraw()
     r.click(0, 60.0, row(0.0))

@@ -268,8 +268,8 @@ test "edges trim and corners fade" {
 test "a fade handle dragged over the edge makes a crossfade, and the menu makes one or takes it away" {
     let r = Rig.new()
     // Halves of the clip at 8, which meet at 10 and have sound beyond it.
-    r.m.marker = 10.0
     r.click(0, at(9.0), strip(0.0))
+    r.m.marker = 10.0
     r.key(CTRL, 101.0)
     let corner = LANES_Y + CLIP_HEAD_H + 4.0
     r.drag(0, (at(10.0) - 3.0, corner), (at(10.5) - 3.0, corner))
@@ -312,6 +312,24 @@ test "a click on a waveform or an empty lane places the start marker" {
         r.click(0, at(beat), wave(row))
         assert r.m.marker == want && r.m.picked.is_empty() && r.m.effects.is_empty()
     }
+}
+
+test "a plain click that selects a clip puts the start marker at its beginning" {
+    let r = Rig.new()
+    r.click(0, at(9.0), strip(0.0))
+    assert r.m.picked.len() == 1 && r.m.marker == 8.0
+    // One more clip, or a drag, leaves the marker.
+    r.click(SHIFT, at(5.0), strip(1.0))
+    assert r.m.picked.len() == 2 && r.m.marker == 8.0
+    r.drag(0, (at(1.0), strip(0.0)), (at(3.0), strip(0.0)))
+    assert r.m.marker == 8.0
+}
+
+test "clicking a clip during playback moves the start marker but not the sound" {
+    let r = Rig.new()
+    r.m.transport(0.5, true)
+    r.click(0, at(9.0), strip(0.0))
+    assert r.m.marker == 8.0 && r.m.clock.playing && r.m.clock.at == 0.5 && r.m.effects.is_empty()
 }
 
 test "the ruler seeks, pans and zooms" {
@@ -652,6 +670,7 @@ test "every shortcut does its job" {
     assert r.m.clock.playing && r.m.effects[2] == (1, here)
     r.key(0, 32.0)
     r.click(0, at(1.0), strip(0.0))
+    r.m.marker = 2.0
     r.key(CTRL, 101.0)
     assert clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4" && r.m.picked.len() == 2
     r.key(CTRL, 108.0)
@@ -3241,6 +3260,22 @@ test "Page Down and Page Up move one visible timeline width at the current zoom"
     assert (r.m.left - 1.5).abs() < 0.000001 && r.m.zoom == 37.5
 }
 
+test "Ctrl with plus or minus zooms as plus and minus do, with and without Shift" {
+    let r = Rig.new()
+    let before = r.m.zoom
+    r.key(0, 43.0)
+    let closer = r.m.zoom
+    assert closer > before
+    r.key(0, 45.0)
+    let back = r.m.zoom
+    for (mods, code) in [(CTRL, 43.0f64), (CTRL | SHIFT, 43.0), (CTRL, 61.0)] {
+        r.key(mods, code)
+        assert r.m.zoom == closer
+        r.key(CTRL, 45.0)
+        assert r.m.zoom == back
+    }
+}
+
 test "zoom and page keys leave the view alone while editing a clip name" {
     let r = Rig.new()
     r.click(0, at(9.0), strip(0.0))
@@ -3384,7 +3419,7 @@ priv fn instrument_rig(kind: u32) -> Rig {
 test "each instrument takes a preset and a drag in one undo step each at 1280 by 720" {
     for (kind, index) in [
         (catalog.SYNTH, catalog.SYNTH_DETUNE), (catalog.SAMPLER, catalog.SAMPLER_TUNE), (catalog.DRUMS, 1),
-        (catalog.FM, catalog.FM_FEEDBACK), (catalog.WAVETABLE, catalog.WT_POSITION_A),
+        (catalog.FM, catalog.FM_FEEDBACK), (catalog.WAVETABLE, catalog.WT_POSITION_A), (catalog.CHOIR, catalog.VOICES_BREATH),
     ] {
         let r = instrument_rig(kind)
         let id = edited(r)
@@ -3571,6 +3606,36 @@ test "the sampler instrument accepts a root by name or key number" {
     assert parse_setting(p, "C#4") == .Some(61.0)
     assert parse_setting(p, "61") == .Some(61.0)
     assert parse_setting(p, "H4").is_none()
+}
+
+test "the voices show their vowels by letter, and say what waits for the steps" {
+    let .Some(p) = catalog.param(catalog.CHOIR, catalog.VOICES_VOWEL) else { assert false; return }
+    assert setting_text(p, 0.0) == "A" && setting_text(p, 1.4) == "E\u{2013}I 40%" && setting_text(p, 3.999) == "U" && setting_text(p, 4.0) == "U"
+    assert parse_setting(p, "o") == .Some(3.0) && parse_setting(p, "2.5") == .Some(2.5) && parse_setting(p, "5").is_none() && parse_setting(p, "x").is_none()
+    let r = instrument_rig(catalog.CHOIR)
+    let id = edited(r)
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    assert synth_idle(x.kind, catalog.VOICES_STEPS, x.params) && !synth_idle(x.kind, catalog.VOICES_VOWEL, x.params)
+    while r.controls("Vowel steps").is_empty() { r.press_button("More") }
+    r.press_button("Vowel steps")
+    r.press_button("1/2 beat")
+    let .Some(d) = r.m.song.device(id) else { assert false; return }
+    assert d.params[catalog.VOICES_STEP.to_u64()] == 3.0
+    assert !synth_idle(d.kind, catalog.VOICES_STEPS, d.params) && synth_idle(d.kind, catalog.VOICES_VOWEL, d.params)
+    // Four of the eight vowels take part.
+    assert !synth_idle(d.kind, catalog.VOICES_STEP_1 + 3, d.params) && synth_idle(d.kind, catalog.VOICES_STEP_1 + 4, d.params)
+}
+
+test "the strings instrument names its three models" {
+    let r = instrument_rig(catalog.STRINGS)
+    let id = edited(r)
+    r.press_button("Model")
+    for name in ["String", "Struck bar", "Electric piano"] { assert r.controls(name).len() == 1 }
+    r.press_button("Struck bar")
+    assert r.m.song.device(id) is .Some(d) && d.params[0] == 1.0
+    r.press_button("Model")
+    r.press_button("Electric piano")
+    assert r.m.song.device(id) is .Some(d) && d.params[0] == 2.0
 }
 
 pub fn Rig.has_control_value(r: Rig, name: str, value: str) -> bool {

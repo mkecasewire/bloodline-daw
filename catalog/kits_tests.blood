@@ -1,0 +1,29 @@
+namespace catalog
+
+test "every kit fits the drum machine, has its own name and settings, and chokes its hats" {
+    let settings = params(DRUMS)
+    let names: Vec<str> = []
+    for kit in 0..KIT_COUNT {
+        assert !kit_name(kit).is_empty() && !names.contains(kit_name(kit))
+        names.push(kit_name(kit))
+        let values = [kit_value(kit, i) for i in 0..DRUM_PADS * PAD_PARAMS]
+        for i in 0..values.len() { assert settings[i].accepts(values[i]) }
+        // No two kits have the same settings, or the panel would call one by the name of the other.
+        assert kit_of(values) == .Some(kit)
+        values[6] *= 0.5
+        assert kit_of(values).is_none()
+        let choked = [pad for pad in 0..DRUM_PADS if kit_value(kit, pad * PAD_PARAMS + 9) == 1.0]
+        // The percussion kit has shakers in place of hats.
+        if kit_name(kit) == "Percussion" { assert choked == [] } else { assert choked.contains(6) && choked.contains(10) }
+        for pad in choked { assert pad == 6 || pad == 8 || pad == 10 }
+        for pad in 0..DRUM_PADS { assert kit_value(kit, pad * PAD_PARAMS + 6) >= 0.1 }
+    }
+    assert kit_name(KIT_COUNT) == "" && kit_of([]).is_none() && kit_of([p.default for p in settings]).is_none()
+}
+
+test "a pad has a short name for its sound" {
+    for (id, name) in [("kick-deep", "Kick"), ("hat-air", "Hat"), ("hat-air-open", "Open"), ("ride-dark", "Ride"), ("snare-sweep", "Sweep")] {
+        assert pad_name(id) == .Some(name.clone())
+    }
+    assert pad_name("clave").is_none()
+}

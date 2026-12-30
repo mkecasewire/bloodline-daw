@@ -34,6 +34,8 @@ priv const PAGE_MIXER: u32 = 2
 
 priv const PADS_TOP: f64 = 5.0
 priv const PAD_GAP: f64 = 3.0
+// The buttons for the views, with the gap after them.
+priv const VIEWS_W: f64 = 140.0
 priv const PADS_FOOT_H: f64 = 21.0
 // In a window without room for everything, the pads take no more than the usual column.
 priv const PAD_NARROW_W: f64 = 49.0
@@ -84,6 +86,8 @@ pub fn Model.column_w(m: Model) -> f64 {
 priv fn narrow_pads(m: Model) -> bool { m.w < 1010.0 }
 
 priv fn pad_step(m: Model) -> f64 { if narrow_pads(m) { PAD_NARROW_W } else { std.f64.clamp(std.f64.floor(m.w * 0.07), PAD_LOW_W, PAD_HIGH_W) } }
+
+priv fn column_room(m: Model) -> f64 { m.column_w() - 16.0 }
 
 priv fn pad_height(m: Model) -> f64 {
     std.f64.floor((m.editor_h() - 1.0 - TABS_H - PADS_TOP - 3.0 * PAD_GAP - PADS_FOOT_H - 11.0) / 4.0)
@@ -217,36 +221,45 @@ priv fn Model.strike(mut m: Model, pad: u32, velocity: f64) {
 /// The pads that sound begins on right now: by a note of the song or a cell, a key, or the pointer.
 pub fn Model.lit_pads(m: Model, track: u32) -> [bool; 16] {
     let lit: [bool; 16] = [false; 16]
-    if m.live_track() == track { for k in 0..catalog.DRUM_PADS.to_u64() { lit[k] = m.live_play.held[catalog.DRUM_FIRST.to_u64() + k] } }
     if m.drums.down is .Some(pad) { lit[pad.to_u64()] = true }
-    if !m.clock.playing { return lit }
-    let beat = m.playhead()
-    let long = beat - session.seconds_to_beats(std.f64.max(0.0, m.position() - LIT_S), m.bpm())
-    let now = m.playing(track).now
-    if now < 0.0 { return lit }
-    if now > 0.0 {
-        let id = now.to_u32()
-        if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) {
-            let round = x.beats(m.bpm())
-            let at = m.playing(track).progress * round
-            for n in m.song.clip_notes(id) ?? [] {
-                // The first notes stay lit across the end of a round.
-                let since = at + x.offset * x.beats(m.bpm()) / std.f64.max(1.0e-9, x.dur) - n.start
-                light_pad(mut lit, n, since, long)
-            }
-        }
-        return lit
-    }
-    for c in m.song.project().clips {
-        if c.track != track || beat < c.start || beat >= c.start + c.dur { continue }
-        for n in m.song.clip_notes(c.id) ?? [] { if n.start >= c.offset { light_pad(mut lit, n, beat - (c.start - c.offset) - n.start, long) } }
-    }
+    m.light_from(session.Layer { of: track }, mut lit)
+    if m.song.track(track) is .Some(t) && t.layer is .Some(l) { m.light_from(l, mut lit) }
     lit
 }
 
-priv fn light_pad(mut lit: [bool; 16], n: notes.Note, since: f64, long: f64) {
-    let pad = n.pitch - catalog.DRUM_FIRST.to_i32()
-    if !n.mute && since >= 0.0 && since < long && pad >= 0 && pad < 16 { lit[pad.to_u64()] = true }
+// Lights what a track plays by itself or takes from another one.
+priv fn Model.light_from(m: Model, by: session.Layer, mut lit: [bool; 16]) {
+    if m.live_track() == by.of {
+        for key in by.low..std.num.min(by.high, 127) + 1 { if m.live_play.held[key.to_u64()] { light_key(mut lit, key.to_i32() + by.transpose) } }
+    }
+    if !m.clock.playing { return }
+    let beat = m.playhead()
+    let long = beat - session.seconds_to_beats(std.f64.max(0.0, m.position() - LIT_S), m.bpm())
+    let state = m.playing(by.of)
+    if state.now < 0.0 { return }
+    if state.now > 0.0 {
+        let id = state.now.to_u32()
+        if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) {
+            let at = state.progress * x.beats(m.bpm()) + x.offset * x.beats(m.bpm()) / std.f64.max(1.0e-9, x.dur)
+            for n in m.song.clip_notes(id) ?? [] { light_note(mut lit, n, by, at - n.start, long) }
+        }
+        return
+    }
+    for c in m.song.project().clips {
+        if c.track != by.of || beat < c.start || beat >= c.start + c.dur { continue }
+        for n in m.song.clip_notes(c.id) ?? [] { if n.start >= c.offset { light_note(mut lit, n, by, beat - (c.start - c.offset) - n.start, long) } }
+    }
+}
+
+priv fn light_note(mut lit: [bool; 16], n: notes.Note, by: session.Layer, since: f64, long: f64) {
+    let strength = std.f64.round(n.velocity * 127.0)
+    if n.mute || since < 0.0 || since >= long || n.pitch < by.low.to_i32() || n.pitch > by.high.to_i32() { return }
+    if strength >= by.soft.to_f64() && strength <= by.loud.to_f64() || by == (session.Layer { of: by.of }) { light_key(mut lit, n.pitch + by.transpose) }
+}
+
+priv fn light_key(mut lit: [bool; 16], key: i32) {
+    let pad = key - catalog.DRUM_FIRST.to_i32()
+    if pad >= 0 && pad < 16 { lit[pad.to_u64()] = true }
 }
 
 // The pads
@@ -285,6 +298,7 @@ priv fn drum_strip(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devic
                         v.describe(if page == to { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, match to { 0 => "The chosen pad", PAGE_LAYERS => "Layers and choke group of the chosen pad", _ => "Level and pan of all pads" })
                     }
                 }
+                if draw_kit_line(mut v, m, x, column_room(m) - VIEWS_W) { return }
                 // It is in the menu too.
                 if !narrow_pads(m) {
                     button(mut v, "own", "Own track", .Plain, 62.0, 21.0, false, Msg.SplitDrums { track: d.track, only: .Some(d.pad) })
@@ -417,10 +431,10 @@ priv fn pad_ink(m: Model, x: session.Device, index: u32) -> u32 {
     if m.song.lane(of).is_some() || m.song.mover(of).is_some() || m.song.motion(of).is_some() { LINK } else { TEXT }
 }
 
-priv fn pad_slot(d: Dock) -> u64 { (d.pad * catalog.PAD_LAYERS + d.layer).to_u64() }
+priv fn layer_slot(d: Dock) -> u64 { (d.pad * catalog.PAD_LAYERS + d.layer).to_u64() }
 
 priv fn sound_title(m: Model, d: Dock, x: session.Device) -> str {
-    let id = x.samples[pad_slot(d)]
+    let id = x.samples[layer_slot(d)]
     let file = if id == 0 { "drop a file here" } else if m.song.sample(id) is .Some(s) { if s.complete() { s.name.clone() } else { "missing: ${s.name}" } } else { "missing file $id" }
     if x.params[(d.pad * catalog.PAD_PARAMS).to_u64()] == catalog.PAD_SAMPLE.to_f64() || id != 0 { "Layer ${d.layer + 1}: $file" } else { "Sound of pad ${d.pad + 1}" }
 }
@@ -428,7 +442,7 @@ priv fn sound_title(m: Model, d: Dock, x: session.Device) -> str {
 priv fn drum_sound_box(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
     let first = d.pad * catalog.PAD_PARAMS
     let (w, h) = (picture_w(m), picture_h(m))
-    let id = x.samples[pad_slot(d)]
+    let id = x.samples[layer_slot(d)]
     v.row("source", ui.Box { w: px(w), h: px(23.0), gap: 6.0 }) { mut v =>
         let left = m.column_w() + 12.0 + SECTION_PAD
         pad_choice(mut v, m, x, first, "", 84.0, 84.0, left, 23.0)
@@ -452,7 +466,7 @@ priv fn drum_picture(mut v: ui.View<Msg>, m: Model, x: session.Device, d: Dock, 
     let b = 1.0 + std.f64.floor(std.f64.min(1.0, p[PAD_START.to_u64()] + p[PAD_LENGTH.to_u64()]) * (inside - 1.0))
     let speed = std.f64.exp2(p[PAD_PITCH.to_u64()] / 12.0)
     let source = p[0].to_u32()
-    let id = x.samples[pad_slot(d)]
+    let id = x.samples[layer_slot(d)]
     let taped = source == catalog.PAD_SAMPLE
     // A built-in drum lasts a second at its own pitch.
     let seconds: f64 = if !taped { 1.0 } else if m.song.sample(id) is .Some(s) { s.seconds() } else { 0.0 }

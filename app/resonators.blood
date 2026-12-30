@@ -1,0 +1,71 @@
+/// The panel of the resonators: which settings it shows, notes of one's own, and the key of the song.
+namespace app;
+
+// One column for each of the six.
+priv const RESON_COLUMNS: u64 = 6
+// Rows of settings: two for all six and three for each, or one and four.
+priv const RESON_ROWS: f64 = 5.0
+
+// The settings in rows of six. In a chord, nobody needs six notes. With notes of their own, nobody needs a root.
+priv fn resonators_shown(x: session.Device) -> Vec<u32> {
+    let own = x.params[catalog.RESON_CHORD] == 0.0
+    let blank = x.params.len()
+    let out: Vec<u64> = if own { [0, 1, 4, 5, 6, 7] } else { [0, 1, 2, 3, 4, 5, 6, 7, blank, blank, blank, blank] }
+    for setting in (if own { 0u64 } else { 1 })..catalog.RESON_EACH {
+        for i in 0..catalog.RESON_COUNT { out.push(catalog.RESON_FIRST + i * catalog.RESON_EACH + setting) }
+    }
+    [i.to_u32() for i in out]
+}
+
+// Notes of one's own begin with those of the chord before them, so that nothing changes yet.
+priv fn start_own_notes(mut m: Model, id: u32, index: u32, value: f64) -> bool {
+    if index.to_u64() != catalog.RESON_CHORD || value != 0.0 { return false }
+    let old = if m.song.device(id) is .Some(x) && x.kind == catalog.RESONATORS { x.params.clone() } else { return false }
+    let chord = old[catalog.RESON_CHORD].to_u64()
+    if chord == 0 { return true }
+    m.song.begin()
+    for i in 0..catalog.RESON_COUNT {
+        let note = catalog.resonator_note(old[catalog.RESON_ROOT], chord, old[catalog.RESON_SPREAD].to_u64(), i)
+        m.song.set_device_param(id, (catalog.RESON_FIRST + i * catalog.RESON_EACH + catalog.RESON_NOTE).to_u32(), note)
+    }
+    m.song.set_device_param(id, index, value)
+    m.song.commit()
+    true
+}
+
+// The root and the chord that fit the key of the song, if those of the effect do not. A chord that fits stays.
+priv fn Model.chord_in_key(m: Model, x: session.Device) -> Option<(f64, f64)> {
+    let .Some(key) = m.song.song_key() else { return .None }
+    let chord = x.params[catalog.RESON_CHORD]
+    if chord == 0.0 { return .None }
+    let scale = session.SONG_SCALES[key.scale.to_u64()].intervals()
+    let fits = true
+    for i in 0..catalog.RESON_COUNT {
+        let step = catalog.resonator_note(0.0, chord.to_u64(), 0, i).to_i32() % 12
+        if !scale.contains(step) { fits = false }
+    }
+    let old = x.params[catalog.RESON_ROOT]
+    // The nearest root of that name.
+    let by = (key.tonic + 12 - old.to_u32() % 12) % 12
+    let root = if by == 0 { old } else if by > 6 && old + by.to_f64() - 12.0 >= 24.0 || old + by.to_f64() > 84.0 { old + by.to_f64() - 12.0 } else { old + by.to_f64() }
+    let next = if fits { chord } else if scale.contains(4) { 1.0 } else { 2.0 }
+    if root == old && next == chord { .None } else { .Some((root, next)) }
+}
+
+/// Tunes the resonators to the key of the song, if it has one.
+pub fn Model.tune_to_key(mut m: Model, id: u32) {
+    let found: Option<(f64, f64)> = if m.song.device(id) is .Some(x) && x.kind == catalog.RESONATORS { m.chord_in_key(x) } else { .None }
+    let .Some((root, chord)) = found else { return }
+    m.song.begin()
+    m.song.set_device_param(id, catalog.RESON_ROOT.to_u32(), root)
+    m.song.set_device_param(id, catalog.RESON_CHORD.to_u32(), chord)
+    m.song.commit()
+}
+
+// Offers the key of the song while the chord is in another one.
+priv fn resonators_title(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    if m.chord_in_key(x) is .Some(_) {
+        button(mut v, "key", "Use ${m.song_key_text()}", .Plain, 170.0, 23.0, false, Msg.Device { msg: .InKey })
+        v.describe(0, "The key of the song")
+    }
+}

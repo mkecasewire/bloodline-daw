@@ -63,11 +63,7 @@ priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
         .Choose { kind } => {
             if kind == catalog.SAMPLED { m.menu = .Sampled; return }
             if d.device == 0 { apply_sound(mut m, d, kind, 0) }
-            else if m.song.device(d.device) is .Some(x) && x.kind != kind {
-                // Ask only if there is work to lose.
-                if current_sound(x).is_some() && x.samples.view_of().all({ s => s == 0 }) { apply_sound(mut m, d, kind, 0) }
-                else { m.menu = .Instrument { menu: .Confirm { kind, index: 0 } } }
-            }
+            else if m.song.device(d.device) is .Some(x) && x.kind != kind { replace_instrument(mut m, d, kind, 0) }
         }
         .Sound { index } => {
             let .Some(x) = m.song.device(d.device) else { return }
@@ -85,6 +81,25 @@ priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
     }
 }
 
+// Asks only if there is work to lose.
+priv fn replace_instrument(mut m: Model, d: Dock, kind: u32, index: u32) {
+    let .Some(x) = m.song.device(d.device) else { return }
+    let kit = x.kind == catalog.DRUMS && current_sound(x) is .Some(i) && i >= PLAIN_KITS && m.kit_holds(x, i)
+    if kit || (current_sound(x).is_some() && x.samples.view_of().all({ s => s == 0 })) { apply_sound(mut m, d, kind, index) }
+    else { m.menu = .Instrument { menu: .Confirm { kind, index } } }
+}
+
+/// Puts a kit on the drum machine of a track, or a drum machine in place of its instrument.
+pub fn use_kit(mut m: Model, track: u32, index: u32) {
+    open_instrument(mut m, track)
+    m.menu = .None
+    let .Some(d) = m.dock else { return }
+    if !d.instrument || d.track != track { return }
+    if m.song.device(d.device) is .Some(x) && x.kind != catalog.DRUMS { replace_instrument(mut m, d, catalog.DRUMS, index) }
+    else if d.device == 0 { apply_sound(mut m, d, catalog.DRUMS, index) }
+    else { instrument_command(mut m, .Sound { index }) }
+}
+
 // A track that nobody has named goes by its instrument, with a number if another track is called that.
 priv fn name_after(mut m: Model, track: u32, instrument: str) {
     let name = instrument.clone()
@@ -98,12 +113,16 @@ priv fn name_after(mut m: Model, track: u32, instrument: str) {
 
 // Sample instruments have no factory banks. These variations use the catalog defaults and keep the files.
 priv fn sound_count(kind: u32) -> u32 {
-    if kind == catalog.HARDWARE { 1 } else if kind == catalog.SAMPLER || kind == catalog.DRUMS { 2 } else { catalog.preset_count(kind) }
+    if kind == catalog.HARDWARE { 1 } else if kind == catalog.DRUMS { PLAIN_KITS + catalog.KIT_COUNT } else if kind == catalog.SAMPLER { 2 } else { catalog.preset_count(kind) }
 }
 
 priv fn sound(kind: u32, index: u32) -> Option<catalog.Preset> {
     if kind != catalog.SAMPLER && kind != catalog.DRUMS && kind != catalog.HARDWARE { return catalog.preset(kind, index) }
     if index >= sound_count(kind) { return .None }
+    if kind == catalog.DRUMS && index >= PLAIN_KITS {
+        let kit = index - PLAIN_KITS
+        return .Some(catalog.Preset { name: catalog.kit_name(kit), values: [catalog.kit_value(kit, i) for i in 0..catalog.param_count(kind)] })
+    }
     let values = [p.default for p in catalog.params(kind)]
     let name = if kind == catalog.SAMPLER { "Natural" } else { "Studio kit" }
     if index == 1 {
@@ -121,10 +140,18 @@ priv fn sound(kind: u32, index: u32) -> Option<catalog.Preset> {
     .Some(catalog.Preset { name, values })
 }
 
+/// Whether two lists of settings are the same sound, in whatever key.
+pub fn same_settings(kind: u32, a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] && !names_key(kind, i) { return false } }
+    true
+}
+
 // Derive the selection so opening a project, undo and redo all show the right name.
 priv fn current_sound(x: session.Device) -> Option<u32> {
-    for index in 0..sound_count(x.kind) {
-        if sound(x.kind, index) is .Some(p) && p.values == x.params { return .Some(index) }
+    if x.kind == catalog.DRUMS && catalog.kit_of(x.params) is .Some(kit) { return .Some(PLAIN_KITS + kit) }
+    for index in 0..if x.kind == catalog.DRUMS { PLAIN_KITS } else { sound_count(x.kind) } {
+        if sound(x.kind, index) is .Some(p) && same_settings(x.kind, p.values, x.params) { return .Some(index) }
     }
     .None
 }
@@ -152,9 +179,14 @@ priv fn apply_sound(mut m: Model, d: Dock, kind: u32, index: u32) {
         return
     }
     for i in 0..p.values.len() {
-        if m.song.device(id) is .Some(x) && x.params[i] != p.values[i] {
+        if m.song.device(id) is .Some(x) && x.params[i] != p.values[i] && !names_key(kind, i) {
             m.song.set_device_param(id, i.to_u32(), p.values[i])
         }
+    }
+    if kind == catalog.DRUMS {
+        // Names were for the sounds before.
+        for pad in 0..catalog.DRUM_PADS { let _ = m.song.rename_pad(id, pad, "") }
+        m.fill_kit(id, index)
     }
     if unnamed(old) { name_after(mut m, d.track, catalog.kind_name(kind) ?? "Instrument") }
     m.song.commit()
@@ -230,16 +262,18 @@ priv fn instrument_indices(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
         return synth_page(d.page).to_vec()
     }
     if x.kind == catalog.SAMPLED { return sampled_settings(x) }
+    let drums = catalog.is_drums(x.kind)
     let size = page_size(m, x.kind)
-    let count = catalog.param_count(x.kind).to_u64()
+    let count = if drums { catalog.pad_params(x.kind).to_u64() } else { catalog.param_count(x.kind).to_u64() }
     let first = std.num.min(d.page.to_u64(), (count - 1) / size) * size
     let last = std.num.min(count, first + size)
+    if drums { return [d.pad * catalog.pad_params(x.kind) + i.to_u32() for i in first..last] }
     paged_settings(x.kind)[first..last].to_vec()
 }
 
 priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
     if m.open_drums() is .Some((_, x)) { drum_strip(mut v, m, d, x); return }
-    if m.song.device(d.device) is .Some(x) && x.kind == catalog.SAMPLER && !voice_grid(m, x.kind) {
+    if m.song.device(d.device) is .Some(x) && ((x.kind == catalog.SAMPLER && !voice_grid(m, x.kind)) || x.kind == catalog.DRUM_SYNTH) {
         draw_samples(mut v, m, d, x.to_owned())
         return
     }
@@ -254,6 +288,8 @@ priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
             } else if voice_grid(m, x.kind) {
                 voice_strip(mut v, m, d, x.to_owned())
                 if x.kind == catalog.SAMPLER { sample_file(mut v, m, d, x.to_owned()) }
+            } else if x.kind == catalog.ACID {
+                bass_strip(mut v, m, d)
             } else if x.kind == catalog.GRANULAR {
                 if x.samples[0] == 0 {
                     let dim = v.style(ui.Style { color: .Some(rgb(DIM_TEXT)), font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(8.0, 6.0) })
@@ -291,7 +327,8 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let here = m.sound_place(x) ?? 0
     let name = m.sound_label(x)
     // Sections break into pages of their own.
-    let pages = if x.kind == catalog.STRINGS { m.section_count(strings_sections()) } else if x.kind == catalog.DRUMS { 1 } else { rows_of(x.params.len(), page_size(m, x.kind)) }
+    let pages = if x.kind == catalog.STRINGS { m.section_count(strings_sections()) } else if x.kind == catalog.DRUMS { 1 }
+        else { rows_of(if x.kind == catalog.DRUM_SYNTH { catalog.pad_params(x.kind).to_u64() } else { x.params.len() }, page_size(m, x.kind)) }
     let page = std.num.min(d.page.to_u64(), pages - 1)
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         button(mut v, "kind", catalog.kind_name(x.kind) ?? "", .Field, 116.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
@@ -311,6 +348,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
             button(mut v, "more", "More", .Plain, 54.0, 23.0, false, Msg.Instrument { msg: .Page { page: (page + 1) % pages } })
         }
     }
+    if x.kind == catalog.ACID && d.page == BASS_STEPS_PAGE { draw_bass_steps(mut v, m, d, x); return }
     if x.kind == catalog.STRINGS { draw_strings(mut v, m, d, x) } else if x.kind == catalog.DRUMS { draw_drums(mut v, m, d, x) } else { draw_fields(mut v, m, d, x) }
 }
 
@@ -568,6 +606,7 @@ priv fn draw_samples(mut v: ui.View<Msg>, m: Model, d: Dock, dev: session.Device
     let bg = fill(mut v, FIELD)
     v.col("chain", ui.Box { w: px(FILES_W), h: .Fill, style: bg }) { mut v =>
         device_header(mut v, m, d)
+        if dev.kind == catalog.DRUM_SYNTH { draw_pads(mut v, m, d, dev); return }
         sample_wave(mut v, m, dev, dev.samples[0])
         sample_file(mut v, m, d, dev)
     }
@@ -591,9 +630,10 @@ priv fn sample_file(mut v: ui.View<Msg>, m: Model, d: Dock, dev: session.Device)
     }
 }
 
-/// A short name for each pad of a drum machine: its drum, or its recording. Drums that come again are numbered. One without any
+/// A short name for each pad of a drum machine: its drum, the one its kit has there, or its recording. Drums that come again are numbered. One without any
 /// level is silent, as are the pads that a rack of Ableton did not have.
 pub fn Model.pad_names(m: Model, x: session.Device) -> Vec<str> {
+    if x.kind == catalog.DRUM_SYNTH { return synth_pad_names(x) }
     let drums = ["Kick", "Snare", "Hat", "Clap", "Tom", "Cym"]
     let out: Vec<str> = []
     let seen: Vec<str> = []
@@ -601,16 +641,50 @@ pub fn Model.pad_names(m: Model, x: session.Device) -> Vec<str> {
         let at = pad * catalog.PAD_PARAMS.to_u64()
         let source = x.params[at].to_u64()
         let given = session.pad_name(x, pad.to_u32())
+        let short = if source >= drums.len() { m.kit_pad_name(x, pad.to_u32()) } else { Option<str>.None }
         let name = if !given.is_empty() { given } else if x.params[at + 6] == 0.0 { "Silent" } else if source >= drums.len() {
-            if m.song.sample(x.samples[pad * catalog.PAD_LAYERS.to_u64()]) is .Some(s) { s.name.clone() } else { "Empty" }
+            if short is .Some(n) { n.clone() } else if m.song.sample(x.samples[pad * catalog.PAD_LAYERS.to_u64()]) is .Some(s) { s.name.clone() } else { "Empty" }
         } else if source == 2 && x.params[at + 4] >= 0.2 { "Open" }
         // The noise of a snare around a high, short tone.
         else if source == 1 && x.params[at + 1] >= 18.0 { "Stick" } else { drums[source].clone() }
         let before = [0u32 for s in seen if s == name].len()
         seen.push(name.clone())
-        out.push(if before > 0 && given.is_empty() && source < drums.len() && name != "Silent" { "$name ${before + 1}" } else { name })
+        out.push(if before > 0 && given.is_empty() && (source < drums.len() || short.is_some()) && name != "Silent" { "$name ${before + 1}" } else { name })
     }
     out
+}
+
+priv const PAD_W: f64 = 48.0
+priv const PAD_H: f64 = 27.0
+priv const PAD_TOP: f64 = 5.0
+
+// The pads of the drum synth. Those of the drum machine are in `drum_view.blood`.
+priv fn draw_pads(mut v: ui.View<Msg>, m: Model, d: Dock, dev: session.Device) {
+    let names = m.pad_names(dev)
+    let pad = ui.Insets { left: 8.0, top: PAD_TOP.to_f32(), right: 8.0, bottom: 0.0 }
+    v.col("pads", ui.Box { h: .Fill, pad }) { mut v =>
+        for row in 0..4u64 {
+            v.row_at("pads", row, ui.Box { h: px(PAD_H), gap: 2.0 }) { mut v =>
+                for col in 0..4u32 {
+                    let pad = row.to_u32() * 4 + col
+                    let selected = d.pad == pad
+                    let name = names[pad.to_u64()]
+                    v.stack("pad$pad", ui.Box { w: px(PAD_W - 2.0), h: px(PAD_H - 2.0) }) { mut v =>
+                        let look: Look = if selected { .On } else { .Plain }
+                        let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
+                        v.button_box("press", "Pad ${pad + 1}", .Fill, .Fill, style, Msg.Instrument { msg: .Pad { pad } })
+                        v.describe(if selected { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, "$name, MIDI key ${catalog.DRUM_FIRST + pad}")
+                        let ink = v.style(ui.Style { color: .Some(rgb(if selected { WHITE } else { TEXT })), font: ui.Font.aligned(10.5, 0, .Center) })
+                        v.text_box("text", name, .Fill, .Fill, ink)
+                        v.decorative()
+                    }
+                }
+            }
+        }
+        v.row("title", ui.Box { h: px(21.0) }) { mut v =>
+            draw_pad_line(mut v, d)
+        }
+    }
 }
 
 priv fn wave_width(m: Model) -> f64 {

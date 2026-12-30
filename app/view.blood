@@ -220,6 +220,8 @@ pub fn status_text(m: Model) -> str {
         .StripEffect { id, .. } => m.strip_effect_hint(id)
         .Setting { .. } => "Drag to change; hold Shift first for fine changes. Double-click a value to type it."
         .Band { .. } => "Drag sideways for the frequency, up or down for the gain. Hold Shift first for fine changes."
+        .NotePattern => "Click a cell to put a note there or take it away, or drag across the steps. The rows below set how each step plays."
+        .Pattern { .. } => "Drag across the steps to draw them. Double-click a step to type, right-click to automate it."
         .Steps => if m.draws_points() { "Drag a point, or press beside the line to add one. Double-click a point to remove it." } else { "Drag across the steps to draw them." }
         .None => if m.launch.open { m.launcher_hint() } else if m.launched() { "The launcher plays instead of the song on some tracks. Press ${m.key_or("G", "Launch")}, then All back, to return." } else if m.mixer { "Click a strip to select its track. ${m.key_or("M", "The Mixer button")} goes back to the arrangement." } else if m.reduced() { "Tap to set the start marker. Two fingers zoom." } else if m.fingers.now { "Two fingers zoom. Hold still for a menu." } else { "${m.key_or("Space", "Play")} plays from the start marker. ${m.key_or("Ctrl+K", "The search")} finds any command. Press ? for all shortcuts." }
     }
@@ -272,7 +274,9 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
             .Send { track, to } => strip_path(track).child("controls").child("sends").child("send").index(to.to_u64()).child("top")
             _ => page.child("mixer").child("desk").child("main").child("controls").child("readout")
         }
-        .Setting { id, index } => {
+        .Setting { id, index } => if m.song.device(id) is .Some(x) && x.kind == catalog.STEP_FX && index >= catalog.STEP_LEVELS {
+            steps_id().child("typing")
+        } else {
             let (row, i) = m.setting_place(id, index)
             page.child("effects").child("parts").child("editor").child("body").child("fields").child("row").index(row).child("cell").index(i).child("typing")
         }
