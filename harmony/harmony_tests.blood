@@ -1,0 +1,1010 @@
+/// Synthetic audio tests and accuracy evaluation for key, tuning, and chord detection.
+namespace harmony
+
+@derive(Copy, Eq, Show)
+priv enum Timbre { Rich, Piano, Mellow, WeakFund }
+
+priv fn midi_hz(midi: f64, detune_cents: f64) -> f64 {
+    440.0 * std.f64.exp2((midi - 69.0 + detune_cents / 100.0) / 12.0)
+}
+
+// Deterministic xorshift64 PRNG in [-1, 1] for noise, drums, and unvoiced speech bursts.
+@derive(Copy)
+priv struct Rng { state: u64 }
+
+priv fn Rng.next(mut r: Rng) -> f64 {
+    let x = r.state
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    r.state = x
+    ((x >> 11).to_f64() / 9007199254740992.0) * 2.0 - 1.0
+}
+
+// Renders one pitched note into `buf[start..start+len]` with the requested timbre and detuning.
+priv fn add_note(
+    mut buf: Vec<f32>,
+    sr: f64,
+    start: u64,
+    len: u64,
+    midi: f64,
+    detune_cents: f64,
+    timbre: Timbre,
+    gain: f64,
+) {
+    let f0 = midi_hz(midi, detune_cents)
+    let nyq = sr * 0.45
+    let end = std.num.min(buf.len(), start + len)
+    if end <= start { return }
+    let dur = (end - start).to_f64() / sr
+
+    let amps: [f64; 6] = match timbre {
+        .Rich => [1.0, 0.55, 0.36, 0.25, 0.18, 0.12]
+        .Piano => [1.0, 0.65, 0.40, 0.24, 0.14, 0.08]
+        .Mellow => [1.0, 0.42, 0.18, 0.06, 0.0, 0.0]
+        // Fundamental is ~18 dB below the second harmonic (oboe / high-passed speaker timbre).
+        .WeakFund => [0.12, 1.0, 0.78, 0.56, 0.38, 0.25]
+    }
+    let decay_base = match timbre {
+        .Piano => 1.6
+        .Rich => 0.15
+        .Mellow => 0.35
+        .WeakFund => 0.20
+    }
+    let decay_harm = match timbre {
+        .Piano => 0.75
+        _ => 0.08
+    }
+
+    let n_harm: u64 = 0
+    for h in 0..6u64 {
+        if amps[h] > 0.0 && f0 * (h + 1).to_f64() < nyq { n_harm = h + 1 }
+    }
+    if n_harm == 0 { return }
+
+    let norm = 0.0f64
+    for h in 0..n_harm { norm += amps[h] }
+    let scale = gain / std.f64.max(1.0, norm)
+    let attack = std.f64.min(0.012, dur * 0.15)
+    let release = std.f64.min(0.025, dur * 0.15)
+
+    let inv_sr = 1.0 / sr
+    for i in 0..(end - start) {
+        let t = i.to_f64() * inv_sr
+        let env = 1.0f64
+        if t < attack {
+            env = t / attack
+        } else if dur - t < release {
+            env = std.f64.max(0.0, (dur - t) / release)
+        }
+        let s = 0.0f64
+        for h in 0..n_harm {
+            let hf = f0 * (h + 1).to_f64()
+            let dec = std.f64.exp(-t * (decay_base + decay_harm * h.to_f64()))
+            s += amps[h] * dec * std.f64.sin(std.f64.TAU * hf * t)
+        }
+        buf[start + i] += (s * env * scale).to_f32()
+    }
+}
+
+priv fn chord_intervals(kind: ChordKind) -> Vec<i32> {
+    match kind {
+        .Major => [0, 4, 7]
+        .Minor => [0, 3, 7]
+        .Dominant7 => [0, 4, 7, 10]
+        .Minor7 => [0, 3, 7, 10]
+        .Sus2 => [0, 2, 7]
+        .Sus4 => [0, 5, 7]
+        .Power => [0, 7]
+    }
+}
+
+// Adds a chord voiced around C4 (MIDI 60), with optional bass inversion (0 = root, 1 = 1st inv, 2 = 2nd inv).
+priv fn add_chord(
+    mut buf: Vec<f32>,
+    sr: f64,
+    start: u64,
+    len: u64,
+    chord: Chord,
+    detune_cents: f64,
+    timbre: Timbre,
+    inversion: u64,
+    gain: f64,
+) {
+    let ivs = chord_intervals(chord.kind)
+    let base_midi = 48 + chord.root.to_i32()
+    let root_midi = if base_midi > 55 { base_midi - 12 } else { base_midi }
+    let bass_iv = ivs[inversion % ivs.len()]
+    let bass_midi = root_midi - 12 + bass_iv
+    if bass_midi < 40 { bass_midi += 12 }
+    if bass_midi > 52 { bass_midi -= 12 }
+
+    let per_voice = gain / (ivs.len() + 1).to_f64()
+    add_note(mut buf, sr, start, len, bass_midi.to_f64(), detune_cents, timbre, per_voice * 1.1)
+    for iv in ivs {
+        let p = root_midi + iv
+        if p < 52 { p += 12 }
+        add_note(mut buf, sr, start, len, p.to_f64(), detune_cents, timbre, per_voice)
+    }
+}
+
+// Synthesizes a rock/electronic drum groove (kick, snare, 8th-note hi-hat) at the given beat period.
+priv fn add_drums(mut buf: Vec<f32>, sr: f64, beat_s: f64, gain: f64) {
+    let rng = Rng { state: 0x9E3779B97F4A7C15 }
+    let total = buf.len()
+    let beat_samp = (beat_s * sr).to_u64()
+    if beat_samp == 0 { return }
+    let eighth = std.num.max(1u64, beat_samp / 2)
+    let inv_sr = 1.0 / sr
+
+    let step: u64 = 0
+    let pos: u64 = 0
+    while pos < total {
+        let rem = total - pos
+        // 8th-note hi-hat on every step.
+        let hh_len = std.num.min(rem, (0.045 * sr).to_u64())
+        let prev_n = 0.0f64
+        for i in 0..hh_len {
+            let t = i.to_f64() * inv_sr
+            let n = rng.next()
+            let hp = n - prev_n
+            prev_n = n
+            let env = std.f64.exp(-t * 65.0)
+            buf[pos + i] += (hp * env * 0.18 * gain).to_f32()
+        }
+        // Kick on beats 0 and 2 (steps 0 and 4 mod 8).
+        if step % 4 == 0 {
+            let k_len = std.num.min(rem, (0.14 * sr).to_u64())
+            let phase = 0.0f64
+            for i in 0..k_len {
+                let t = i.to_f64() * inv_sr
+                let freq = 48.0 + 115.0 * std.f64.exp(-t * 34.0)
+                phase += std.f64.TAU * freq * inv_sr
+                let env = std.f64.exp(-t * 16.0)
+                buf[pos + i] += (std.f64.sin(phase) * env * 0.65 * gain).to_f32()
+            }
+        }
+        // Snare on beats 1 and 3 (steps 2 and 6 mod 8).
+        if step % 4 == 2 {
+            let s_len = std.num.min(rem, (0.13 * sr).to_u64())
+            for i in 0..s_len {
+                let t = i.to_f64() * inv_sr
+                let env = std.f64.exp(-t * 24.0)
+                let body = std.f64.sin(std.f64.TAU * 185.0 * t) * std.f64.exp(-t * 36.0) * 0.35
+                let wire = rng.next() * env * 0.50
+                buf[pos + i] += ((body + wire) * gain).to_f32()
+            }
+        }
+        pos += eighth
+        step += 1
+    }
+}
+
+// Synthesizes speech-like audio: continuously gliding glottal pitch through changing vowel formants
+// alternating with unvoiced fricative consonant bursts and syllabic pauses.
+priv fn synth_speech(sr: f64, dur_s: f64) -> Vec<f32> {
+    let n = (dur_s * sr).to_u64()
+    let out = Vec.filled(n, 0.0f32)
+    let rng = Rng { state: 0xD1B54A32D192ED03 }
+    let inv_sr = 1.0 / sr
+
+    let y1_a = 0.0f64; let y2_a = 0.0f64
+    let y1_b = 0.0f64; let y2_b = 0.0f64
+    let phase = 0.0f64
+
+    let f1_table: [f64; 4] = [730.0, 270.0, 300.0, 530.0]
+    let f2_table: [f64; 4] = [1090.0, 2290.0, 870.0, 1840.0]
+
+    for i in 0..n {
+        let t = i.to_f64() * inv_sr
+        let syl_idx = (t / 0.28).to_u64()
+        let syl_t = t - syl_idx.to_f64() * 0.28
+
+        if syl_t < 0.045 {
+            out[i] = 0.0
+        } else if syl_t < 0.11 {
+            out[i] = (rng.next() * 0.22).to_f32()
+        } else {
+            let f0 = 140.0 + 38.0 * std.f64.sin(std.f64.TAU * 0.73 * t)
+                + 18.0 * std.f64.sin(std.f64.TAU * 2.1 * t)
+            phase += f0 * inv_sr
+            if phase >= 1.0 { phase -= 1.0 }
+            let src = 2.0 * phase - 1.0
+
+            let vi = syl_idx % 4
+            let f1 = f1_table[vi]
+            let f2 = f2_table[vi]
+            let r1 = std.f64.exp(-std.f64.PI * 85.0 * inv_sr)
+            let a1_1 = -2.0 * r1 * std.f64.cos(std.f64.TAU * f1 * inv_sr)
+            let a2_1 = r1 * r1
+            let out1 = src - a1_1 * y1_a - a2_1 * y2_a
+            y2_a = y1_a; y1_a = out1
+
+            let r2 = std.f64.exp(-std.f64.PI * 120.0 * inv_sr)
+            let a1_2 = -2.0 * r2 * std.f64.cos(std.f64.TAU * f2 * inv_sr)
+            let a2_2 = r2 * r2
+            let out2 = src - a1_2 * y1_b - a2_2 * y2_b
+            y2_b = y1_b; y1_b = out2
+
+            let env = std.f64.sin(std.f64.PI * ((syl_t - 0.11) / 0.17))
+            out[i] = ((out1 * 0.04 + out2 * 0.03) * env).to_f32()
+        }
+    }
+    out
+}
+
+priv fn synth_progression(
+    sr: f64,
+    chords: [Chord],
+    chord_dur_s: f64,
+    detune_cents: f64,
+    timbre: Timbre,
+    inversions: [u64],
+    with_drums: bool,
+) -> Vec<f32> {
+    let chord_samp = (chord_dur_s * sr).to_u64()
+    let total = chord_samp * chords.len
+    let buf = Vec.filled(total, 0.0f32)
+    for i in 0..chords.len {
+        let inv = if i < inversions.len { inversions[i] } else { 0u64 }
+        add_chord(mut buf, sr, i * chord_samp, chord_samp, chords[i], detune_cents, timbre, inv, 0.55)
+    }
+    if with_drums {
+        add_drums(mut buf, sr, chord_dur_s * 0.5, 0.45)
+    }
+    buf
+}
+
+priv fn synth_melody(
+    sr: f64,
+    tonic: u8,
+    mode: Mode,
+    note_dur_s: f64,
+    detune_cents: f64,
+    timbre: Timbre,
+) -> Vec<f32> {
+    let degrees: [i32; 8] = match mode {
+        // I - III - V - IV - III - II - VII - I
+        .Major => [0, 4, 7, 5, 4, 2, -1, 0]
+        // i - b3 - 5 - 4 - b3 - 2 - 5 - i
+        .Minor => [0, 3, 7, 5, 3, 2, 7, 0]
+    }
+    let base = 60 + tonic.to_i32()
+    let root = if base > 66 { base - 12 } else { base }
+    let n_samp = (note_dur_s * sr).to_u64()
+    let buf = Vec.filled(n_samp * 8, 0.0f32)
+    for i in 0..8u64 {
+        add_note(mut buf, sr, i * n_samp, n_samp, (root + degrees[i]).to_f64(), detune_cents, timbre, 0.6)
+    }
+    buf
+}
+
+priv fn analyze_buf(sr: f32, buf: [f32]) -> Analysis {
+    let .Some(a) = Analyzer.new(sr) else { assert false; return Analysis { duration: 0.0, tuning_cents: .None, key: .None, chords: [] } }
+    assert a.feed_mono(buf)
+    a.finish()
+}
+
+priv fn chord_at(spans: [ChordSpan], t: f64) -> Option<Chord> {
+    for s in spans {
+        if t >= s.start && t <= s.end { return s.chord }
+    }
+    .None
+}
+
+priv fn all_no_chord(spans: [ChordSpan]) -> bool {
+    spans.all { s => s.chord is .None }
+}
+
+priv fn spans_cover_duration(spans: [ChordSpan], duration: f64) -> bool {
+    if duration <= 0.0 { return spans.len == 0 }
+    if spans.len == 0 { return false }
+    if std.f64.abs(spans[0].start) > 1e-6 { return false }
+    if std.f64.abs(spans[spans.len - 1].end - duration) > 1e-6 { return false }
+    for i in 0..spans.len {
+        if !(spans[i].end > spans[i].start) { return false }
+        if i > 0 && std.f64.abs(spans[i].start - spans[i - 1].end) > 1e-6 { return false }
+    }
+    true
+}
+
+priv fn key_rel_kind(true_t: u8, true_m: Mode, pred_t: u8, pred_m: Mode) -> u64 {
+    // 0=Exact, 1=Relative, 2=Parallel, 3=Fifth (dom/subdom same mode), 4=Other
+    if true_t == pred_t && true_m == pred_m { return 0 }
+    if true_t == pred_t && true_m != pred_m { return 2 }
+    let rel_match = match (true_m, pred_m) {
+        (.Major, .Minor) => (true_t + 9) % 12 == pred_t
+        (.Minor, .Major) => (true_t + 3) % 12 == pred_t
+        _ => false
+    }
+    if rel_match { return 1 }
+    if true_m == pred_m && ((true_t + 7) % 12 == pred_t || (true_t + 5) % 12 == pred_t) { return 3 }
+    4
+}
+
+priv fn kind_idx(k: ChordKind) -> u64 {
+    match k {
+        .Major => 0
+        .Minor => 1
+        .Dominant7 => 2
+        .Minor7 => 3
+        .Sus2 => 4
+        .Sus4 => 5
+        .Power => 6
+    }
+}
+
+priv fn record_chord_eval(
+    tc: Option<Chord>,
+    pred: Option<Chord>,
+    mut total: u64,
+    mut exact: u64,
+    mut mat: Vec<u64>,
+) {
+    total += 1
+    let row = match tc {
+        .Some(c) => kind_idx(c.kind)
+        .None => 7u64
+    }
+    match (tc, pred) {
+        (.None, .None) => { mat[row * 9 + 8] += 1; exact += 1 }
+        (.None, .Some(_)) => { mat[row * 9 + 7] += 1 }
+        (.Some(_), .None) => { mat[row * 9 + 8] += 1 }
+        (.Some(t), .Some(p)) => {
+            if p.root == t.root {
+                let col = kind_idx(p.kind)
+                mat[row * 9 + col] += 1
+                if p.kind == t.kind { exact += 1 }
+            } else {
+                mat[row * 9 + 7] += 1
+            }
+        }
+    }
+}
+
+test "input checks refuse bad rates, non-finite samples, mismatched stereo, and bad grids" {
+    assert Analyzer.new(0.0) is .None
+    assert Analyzer.new(-44100.0) is .None
+    assert Analyzer.new(7999.5) is .None
+    assert Analyzer.new(192_001.0) is .None
+    assert Analyzer.new(std.f32.NAN) is .None
+    assert Analyzer.new(std.f32.INFINITY) is .None
+    assert Analyzer.new(std.f32.NEG_INFINITY) is .None
+
+    let .Some(a) = Analyzer.new(44100.0) else { assert false; return }
+    assert a.duration() == 0.0
+    let empty = a.finish()
+    assert empty.duration == 0.0 && empty.tuning_cents is .None && empty.key is .None && empty.chords.len() == 0
+
+    // Empty slices are accepted no-ops.
+    assert a.feed_mono([])
+    assert a.feed_stereo([], [])
+    assert a.duration() == 0.0
+
+    // Non-finite samples fail cleanly without mutating duration.
+    assert !a.feed_mono([0.1, std.f32.NAN, 0.2])
+    assert !a.feed_mono([std.f32.INFINITY])
+    assert !a.feed_mono([std.f32.NEG_INFINITY])
+    assert a.duration() == 0.0
+
+    // Mismatched stereo or non-finite stereo fail cleanly without mutating duration.
+    assert !a.feed_stereo([0.0, 0.0], [0.0])
+    assert !a.feed_stereo([0.0, 0.0], [0.0, std.f32.NAN])
+    assert !a.feed_stereo([std.f32.INFINITY, 0.0], [0.0, 0.0])
+    assert a.duration() == 0.0
+
+    // Valid feed followed by invalid beat grids.
+    assert a.feed_mono(Vec.filled(4410, 0.0f32))
+    assert a.finish_on_beats([]) is .None
+    assert a.finish_on_beats([-0.1, 0.5]) is .None
+    assert a.finish_on_beats([0.0, std.f64.NAN]) is .None
+    assert a.finish_on_beats([0.0, std.f64.INFINITY]) is .None
+    assert a.finish_on_beats([0.5, 0.5]) is .None
+    assert a.finish_on_beats([1.0, 0.5]) is .None
+    assert a.finish_on_beats([0.0, 0.05]) is .Some(_)
+
+    // Very short clip (0.25 s, shorter than one 4096-sample decimated FFT window) does not trap.
+    let short_buf = synth_progression(44100.0, [Chord { root: 0, kind: .Major }], 0.25, 0.0, .Rich, [], false)
+    let short_res = analyze_buf(44100.0, short_buf)
+    assert spans_cover_duration(short_res.chords, short_res.duration)
+    assert chord_at(short_res.chords, 0.12) == .Some(Chord { root: 0, kind: .Major })
+
+    // Single-sample and extreme finite float magnitudes never trap or emit NaN.
+    let one_res = analyze_buf(44100.0, [0.5f32])
+    assert one_res.duration > 0.0 && one_res.key is .None && all_no_chord(one_res.chords)
+    let extreme_res = analyze_buf(44100.0, [std.f32.MAX, std.f32.MIN, std.f32.MAX, std.f32.MIN])
+    assert extreme_res.duration > 0.0 && extreme_res.key is .None && all_no_chord(extreme_res.chords)
+
+    // Text formatting helpers handle valid and out-of-range pitch classes without trapping.
+    assert pitch_name(0) == "C" && pitch_name(9) == "A" && pitch_name(12) == "?"
+    assert (Key { tonic: 9, mode: .Minor, confidence: 0.9 }).text() == "A minor"
+    assert (Key { tonic: 0, mode: .Major, confidence: 0.9 }).text() == "C major"
+    assert (Chord { root: 7, kind: .Dominant7 }).text() == "G7"
+    assert (Chord { root: 2, kind: .Minor7 }).text() == "Dm7"
+    assert (Chord { root: 0, kind: .Sus4 }).text() == "Csus4"
+    assert (Chord { root: 4, kind: .Power }).text() == "E5"
+}
+
+test "streaming chunk size invariance, stereo downmix, sample rates 8..192 kHz, and reset" {
+    let prog = [
+        Chord { root: 0, kind: .Major },
+        Chord { root: 5, kind: .Major },
+        Chord { root: 7, kind: .Major },
+        Chord { root: 0, kind: .Major },
+    ]
+    let audio_44k = synth_progression(44100.0, prog, 1.0, 0.0, .Rich, [], false)
+
+    // Compare single-shot feed against irregular small chunks (1, 137, 1021, 3333 samples).
+    let single = analyze_buf(44100.0, audio_44k)
+    let .Some(streamed) = Analyzer.new(44100.0) else { assert false; return }
+    let pos: u64 = 0
+    let sizes: [u64; 4] = [1, 137, 1021, 3333]
+    let si: u64 = 0
+    while pos < audio_44k.len() {
+        let take = std.num.min(sizes[si % 4], audio_44k.len() - pos)
+        assert streamed.feed_mono(audio_44k[pos..(pos + take)])
+        pos += take
+        si += 1
+    }
+    let chunked = streamed.finish()
+    assert single == chunked
+    let .Some(ke) = single.key else { assert false; return }
+    assert ke.primary.tonic == 0 && ke.primary.mode == .Major
+    assert ke.primary.confidence > 0.0 && ke.primary.confidence <= 1.0
+    assert ke.runner_up.confidence >= 0.0 && ke.runner_up.confidence <= ke.primary.confidence
+    assert spans_cover_duration(single.chords, single.duration)
+
+    // Stereo feed (including hard-panned L-only and R-only) detects key cleanly.
+    let .Some(st) = Analyzer.new(44100.0) else { assert false; return }
+    let zeros = Vec.filled(audio_44k.len(), 0.0f32)
+    assert st.feed_stereo(audio_44k, zeros)
+    let st_res = st.finish()
+    assert st_res.key is .Some(ske) && ske.primary.tonic == 0 && ske.primary.mode == .Major
+
+    // Reset clears accumulated state and reuses buffers cleanly.
+    st.reset()
+    assert st.duration() == 0.0
+    let minor_prog = [
+        Chord { root: 9, kind: .Minor },
+        Chord { root: 2, kind: .Minor },
+        Chord { root: 4, kind: .Dominant7 },
+        Chord { root: 9, kind: .Minor },
+    ]
+    let am_buf = synth_progression(44100.0, minor_prog, 1.0, 0.0, .Rich, [], false)
+    assert st.feed_stereo(zeros[0..am_buf.len()], am_buf)
+    let am_res = st.finish()
+    assert am_res.key is .Some(ake) && ake.primary.tonic == 9 && ake.primary.mode == .Minor
+
+    // Works across sample rates from 8 kHz to 192 kHz (covering 0..4 decimation stages and 4096/8192 FFTs).
+    let rates: [f32; 6] = [8000.0, 15000.0, 22050.0, 48000.0, 96000.0, 192_000.0]
+    for r in rates {
+        let buf = synth_progression(r.to_f64(), prog, 0.8, 0.0, .Rich, [], false)
+        let res = analyze_buf(r, buf)
+        assert res.key is .Some(rk) && rk.primary.tonic == 0 && rk.primary.mode == .Major
+        assert chord_at(res.chords, 0.4) == .Some(Chord { root: 0, kind: .Major })
+        assert chord_at(res.chords, 1.2) == .Some(Chord { root: 5, kind: .Major })
+        assert chord_at(res.chords, 2.0) == .Some(Chord { root: 7, kind: .Major })
+    }
+
+    // Gain invariance: very quiet (-60 dBFS) and very loud (+60 dB) produce the same key.
+    let quiet = [x * 0.001f32 for x in audio_44k]
+    let loud = [x * 1000.0f32 for x in audio_44k]
+    let q_res = analyze_buf(44100.0, quiet)
+    let l_res = analyze_buf(44100.0, loud)
+    assert q_res.key is .Some(qk) && qk.primary.tonic == 0 && qk.primary.mode == .Major
+    assert l_res.key is .Some(lk) && lk.primary.tonic == 0 && lk.primary.mode == .Major
+}
+
+test "non-tonal audio returns no answer for silence, dc, noise, drums, and speech" {
+    let sr = 22050.0
+    let n = (4.0 * sr).to_u64()
+
+    // 1. Pure silence.
+    let silence = Vec.filled(n, 0.0f32)
+    let r_sil = analyze_buf(sr.to_f32(), silence)
+    assert r_sil.key is .None && r_sil.tuning_cents is .None && all_no_chord(r_sil.chords)
+    assert spans_cover_duration(r_sil.chords, r_sil.duration)
+
+    // 2. Constant DC offset.
+    let dc = Vec.filled(n, 0.45f32)
+    let r_dc = analyze_buf(sr.to_f32(), dc)
+    assert r_dc.key is .None && r_dc.tuning_cents is .None && all_no_chord(r_dc.chords)
+
+    // 3. White noise.
+    let rng = Rng { state: 0x123456789ABCDEF1 }
+    let white = Vec.filled(n, 0.0f32)
+    for i in 0..n { white[i] = (rng.next() * 0.4).to_f32() }
+    let r_white = analyze_buf(sr.to_f32(), white)
+    assert r_white.key is .None && all_no_chord(r_white.chords)
+
+    // 4. Pink noise (Paul Kellet 3-stage pinking approximation).
+    let pink = Vec.filled(n, 0.0f32)
+    let b0 = 0.0f64; let b1 = 0.0f64; let b2 = 0.0f64
+    for i in 0..n {
+        let w = rng.next()
+        b0 = 0.99765 * b0 + w * 0.0990460
+        b1 = 0.96300 * b1 + w * 0.2965164
+        b2 = 0.57000 * b2 + w * 1.0526913
+        pink[i] = ((b0 + b1 + b2 + w * 0.1848) * 0.08).to_f32()
+    }
+    let r_pink = analyze_buf(sr.to_f32(), pink)
+    assert r_pink.key is .None && all_no_chord(r_pink.chords)
+
+    // 5. Drums-only groove.
+    let drums = Vec.filled(n, 0.0f32)
+    add_drums(mut drums, sr, 0.5, 0.8)
+    let r_drums = analyze_buf(sr.to_f32(), drums)
+    assert r_drums.key is .None && all_no_chord(r_drums.chords)
+
+    // 6. Speech-like modulated formants with unvoiced consonants.
+    let speech = synth_speech(sr, 4.0)
+    let r_speech = analyze_buf(sr.to_f32(), speech)
+    assert r_speech.key is .None && all_no_chord(r_speech.chords)
+}
+
+test "tuning estimation up to 40 cents sharp or flat compensates key and chords" {
+    let sr = 22050.0
+    let prog = [
+        Chord { root: 2, kind: .Minor },
+        Chord { root: 7, kind: .Minor },
+        Chord { root: 9, kind: .Dominant7 },
+        Chord { root: 2, kind: .Minor },
+    ]
+    let detunes: [f64; 5] = [-40.0, -24.0, 0.0, 22.0, 40.0]
+    for d in detunes {
+        let buf = synth_progression(sr, prog, 1.0, d, .Rich, [], false)
+        let res = analyze_buf(sr.to_f32(), buf)
+        assert res.tuning_cents is .Some(tc) && std.f64.abs(tc - d) <= 3.0
+        assert res.key is .Some(ke) && ke.primary.tonic == 2 && ke.primary.mode == .Minor
+        assert chord_at(res.chords, 0.5) == .Some(Chord { root: 2, kind: .Minor })
+        assert chord_at(res.chords, 1.5) == .Some(Chord { root: 7, kind: .Minor })
+        assert chord_at(res.chords, 2.5) == .Some(Chord { root: 9, kind: .Dominant7 })
+        assert chord_at(res.chords, 3.5) == .Some(Chord { root: 2, kind: .Minor })
+    }
+
+    // Weak-fundamental timbre detuned by +38 cents with drums on top.
+    let wf_buf = synth_progression(sr, prog, 1.0, 38.0, .WeakFund, [], true)
+    let wf_res = analyze_buf(sr.to_f32(), wf_buf)
+    assert wf_res.tuning_cents is .Some(wtc) && std.f64.abs(wtc - 38.0) <= 4.0
+    assert wf_res.key is .Some(wke) && wke.primary.tonic == 2 && wke.primary.mode == .Minor
+}
+
+test "single sustained note returns tuning but no key or chord; melody returns key and no chord" {
+    let sr = 22050.0
+    let n = (2.5 * sr).to_u64()
+
+    // Single sustained note across Mellow, Rich, Piano, and WeakFund timbres.
+    for timbre in [Timbre.Mellow, Timbre.Rich, Timbre.Piano, Timbre.WeakFund] {
+        let buf = Vec.filled(n, 0.0f32)
+        add_note(mut buf, sr, 0, n, 60.0, 25.0, timbre, 0.6)
+        let res = analyze_buf(sr.to_f32(), buf)
+        assert res.tuning_cents is .Some(tc) && std.f64.abs(tc - 25.0) <= 4.0
+        assert res.key is .None
+        assert all_no_chord(res.chords)
+    }
+
+    // Monophonic melodies in C major and A minor: key detected, isolated single notes are NoChord.
+    let maj_mel = synth_melody(sr, 0, .Major, 0.55, -18.0, .WeakFund)
+    let mj_res = analyze_buf(sr.to_f32(), maj_mel)
+    assert mj_res.key is .Some(mjk) && mjk.primary.tonic == 0 && mjk.primary.mode == .Major
+    assert all_no_chord(mj_res.chords)
+
+    let min_mel = synth_melody(sr, 9, .Minor, 0.55, 22.0, .Rich)
+    let mn_res = analyze_buf(sr.to_f32(), min_mel)
+    assert mn_res.key is .Some(mnk) && mnk.primary.tonic == 9 && mnk.primary.mode == .Minor
+    assert all_no_chord(mn_res.chords)
+}
+
+test "all seven chord kinds, no-chord gaps, inversions, and beat grid alignment" {
+    let sr = 22050.0
+    let slot_s = 1.0
+    let slot_samp = (slot_s * sr).to_u64()
+
+    // 0: C, 1: Am, 2: G7, 3: Dm7, 4: None (silence), 5: Csus2, 6: Gsus4, 7: E5
+    let buf = Vec.filled(slot_samp * 8, 0.0f32)
+    add_chord(mut buf, sr, 0 * slot_samp, slot_samp, Chord { root: 0, kind: .Major }, 0.0, .Rich, 0, 0.55)
+    add_chord(mut buf, sr, 1 * slot_samp, slot_samp, Chord { root: 9, kind: .Minor }, 0.0, .Rich, 0, 0.55)
+    add_chord(mut buf, sr, 2 * slot_samp, slot_samp, Chord { root: 7, kind: .Dominant7 }, 0.0, .Rich, 0, 0.55)
+    add_chord(mut buf, sr, 3 * slot_samp, slot_samp, Chord { root: 2, kind: .Minor7 }, 0.0, .Rich, 0, 0.55)
+    add_chord(mut buf, sr, 5 * slot_samp, slot_samp, Chord { root: 0, kind: .Sus2 }, 0.0, .Rich, 0, 0.55)
+    add_chord(mut buf, sr, 6 * slot_samp, slot_samp, Chord { root: 7, kind: .Sus4 }, 0.0, .Rich, 0, 0.55)
+    add_chord(mut buf, sr, 7 * slot_samp, slot_samp, Chord { root: 4, kind: .Power }, 0.0, .Rich, 0, 0.55)
+
+    let .Some(a) = Analyzer.new(sr.to_f32()) else { assert false; return }
+    assert a.feed_mono(buf)
+
+    // Free (by-change) segmentation.
+    let free_res = a.finish()
+    assert spans_cover_duration(free_res.chords, free_res.duration)
+    assert chord_at(free_res.chords, 0.5) == .Some(Chord { root: 0, kind: .Major })
+    assert chord_at(free_res.chords, 1.5) == .Some(Chord { root: 9, kind: .Minor })
+    assert chord_at(free_res.chords, 2.5) == .Some(Chord { root: 7, kind: .Dominant7 })
+    assert chord_at(free_res.chords, 3.5) == .Some(Chord { root: 2, kind: .Minor7 })
+    assert chord_at(free_res.chords, 4.5) is .None
+    assert chord_at(free_res.chords, 5.5) == .Some(Chord { root: 0, kind: .Sus2 })
+    assert chord_at(free_res.chords, 6.5) == .Some(Chord { root: 7, kind: .Sus4 })
+    assert chord_at(free_res.chords, 7.5) == .Some(Chord { root: 4, kind: .Power })
+
+    // Beat-grid segmentation on the exact same analyzer instance.
+    let beats: [f64; 9] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    let .Some(grid_res) = a.finish_on_beats(beats) else { assert false; return }
+    assert grid_res.chords.len() == 8
+    assert grid_res.chords[0] == ChordSpan { start: 0.0, end: 1.0, chord: .Some(Chord { root: 0, kind: .Major }) }
+    assert grid_res.chords[1] == ChordSpan { start: 1.0, end: 2.0, chord: .Some(Chord { root: 9, kind: .Minor }) }
+    assert grid_res.chords[2] == ChordSpan { start: 2.0, end: 3.0, chord: .Some(Chord { root: 7, kind: .Dominant7 }) }
+    assert grid_res.chords[3] == ChordSpan { start: 3.0, end: 4.0, chord: .Some(Chord { root: 2, kind: .Minor7 }) }
+    assert grid_res.chords[4] == ChordSpan { start: 4.0, end: 5.0, chord: .None }
+    assert grid_res.chords[5] == ChordSpan { start: 5.0, end: 6.0, chord: .Some(Chord { root: 0, kind: .Sus2 }) }
+    assert grid_res.chords[6] == ChordSpan { start: 6.0, end: 7.0, chord: .Some(Chord { root: 7, kind: .Sus4 }) }
+    assert grid_res.chords[7] == ChordSpan { start: 7.0, end: 8.0, chord: .Some(Chord { root: 4, kind: .Power }) }
+
+    // Non-root bass (inversions / slash chords): C/E, Am/C, F/A, G7/B, Dm7/F.
+    let inv_prog = [
+        Chord { root: 0, kind: .Major },
+        Chord { root: 9, kind: .Minor },
+        Chord { root: 5, kind: .Major },
+        Chord { root: 7, kind: .Dominant7 },
+        Chord { root: 2, kind: .Minor7 },
+    ]
+    let inv_buf = synth_progression(sr, inv_prog, 1.0, 0.0, .Rich, [1, 1, 1, 1, 1], false)
+    let inv_res = analyze_buf(sr.to_f32(), inv_buf)
+    assert chord_at(inv_res.chords, 0.5) == .Some(Chord { root: 0, kind: .Major })
+    assert chord_at(inv_res.chords, 1.5) == .Some(Chord { root: 9, kind: .Minor })
+    assert chord_at(inv_res.chords, 2.5) == .Some(Chord { root: 5, kind: .Major })
+    assert chord_at(inv_res.chords, 3.5) == .Some(Chord { root: 7, kind: .Dominant7 })
+    assert chord_at(inv_res.chords, 4.5) == .Some(Chord { root: 2, kind: .Minor7 })
+}
+
+test "evaluation across all 24 keys, timbres, detunings, drums, inversions, melodies, and confusion table" {
+    let sr = 22050.0
+    let chord_s = 0.85
+
+    // Key confusion counts: [Exact, Relative, Parallel, Fifth, Other, NoAnswer]
+    let key_total: u64 = 0
+    let key_top2: u64 = 0
+    let key_conf = Vec.filled(6, 0u64)
+
+    // Per-slice exact counts: [clean_chords(24), drums_inv_chords(24), melodies(24)]
+    let slice_exact = Vec.filled(3, 0u64)
+    let slice_top2 = Vec.filled(3, 0u64)
+
+    // Chord confusion matrix: 8 true classes (Maj, Min, Dom7, Min7, Sus2, Sus4, Pow, NoCh)
+    // x 9 pred classes (Maj, Min, Dom7, Min7, Sus2, Sus4, Pow, WrongRoot, NoCh).
+    let chord_total: u64 = 0
+    let chord_exact: u64 = 0
+    let chord_mat = Vec.filled(8 * 9, 0u64)
+
+    let timbres: [Timbre; 4] = [.Rich, .Piano, .Mellow, .WeakFund]
+    let detunes: [f64; 5] = [-40.0, -20.0, 0.0, 20.0, 40.0]
+
+    for tonic in 0..12u8 {
+        let t_idx = tonic.to_u64()
+        let tb = timbres[t_idx % 4]
+        let det = detunes[t_idx % 5]
+
+        // --- Pass A (24 keys): clean harmonic progressions across all 4 timbres and +-40c detuning ---
+        let maj_a: [Chord; 4] = if t_idx % 3 == 0 {
+            [
+                Chord { root: tonic, kind: .Major },
+                Chord { root: (tonic + 5) % 12, kind: .Major },
+                Chord { root: (tonic + 7) % 12, kind: .Major },
+                Chord { root: tonic, kind: .Major },
+            ]
+        } else if t_idx % 3 == 1 {
+            [
+                Chord { root: tonic, kind: .Major },
+                Chord { root: (tonic + 7) % 12, kind: .Major },
+                Chord { root: (tonic + 9) % 12, kind: .Minor },
+                Chord { root: (tonic + 5) % 12, kind: .Major },
+            ]
+        } else {
+            [
+                Chord { root: (tonic + 2) % 12, kind: .Minor7 },
+                Chord { root: (tonic + 7) % 12, kind: .Dominant7 },
+                Chord { root: tonic, kind: .Major },
+                Chord { root: tonic, kind: .Major },
+            ]
+        }
+        let buf_ma = synth_progression(sr, maj_a, chord_s, det, tb, [], false)
+        let res_ma = analyze_buf(sr.to_f32(), buf_ma)
+        key_total += 1
+        if res_ma.key is .Some(ke) {
+            let cat = key_rel_kind(tonic, .Major, ke.primary.tonic, ke.primary.mode)
+            key_conf[cat] += 1
+            if cat == 0 { slice_exact[0] += 1 }
+            if cat == 0 || key_rel_kind(tonic, .Major, ke.runner_up.tonic, ke.runner_up.mode) == 0 {
+                key_top2 += 1
+                slice_top2[0] += 1
+            }
+        } else {
+            key_conf[5] += 1
+        }
+        for i in 0..4u64 {
+            record_chord_eval(.Some(maj_a[i]), chord_at(res_ma.chords, (i.to_f64() + 0.5) * chord_s), mut chord_total, mut chord_exact, mut chord_mat)
+        }
+
+        let min_a: [Chord; 4] = if t_idx % 3 == 0 {
+            [
+                Chord { root: tonic, kind: .Minor },
+                Chord { root: (tonic + 5) % 12, kind: .Minor },
+                Chord { root: (tonic + 7) % 12, kind: .Dominant7 },
+                Chord { root: tonic, kind: .Minor },
+            ]
+        } else if t_idx % 3 == 1 {
+            [
+                Chord { root: tonic, kind: .Minor },
+                Chord { root: (tonic + 8) % 12, kind: .Major },
+                Chord { root: (tonic + 3) % 12, kind: .Major },
+                Chord { root: (tonic + 10) % 12, kind: .Major },
+            ]
+        } else {
+            [
+                Chord { root: tonic, kind: .Minor },
+                Chord { root: (tonic + 5) % 12, kind: .Minor7 },
+                Chord { root: (tonic + 7) % 12, kind: .Minor },
+                Chord { root: tonic, kind: .Minor },
+            ]
+        }
+        let buf_na = synth_progression(sr, min_a, chord_s, detunes[(t_idx + 2) % 5], timbres[(t_idx + 1) % 4], [], false)
+        let res_na = analyze_buf(sr.to_f32(), buf_na)
+        key_total += 1
+        if res_na.key is .Some(ke) {
+            let cat = key_rel_kind(tonic, .Minor, ke.primary.tonic, ke.primary.mode)
+            key_conf[cat] += 1
+            if cat == 0 { slice_exact[0] += 1 }
+            if cat == 0 || key_rel_kind(tonic, .Minor, ke.runner_up.tonic, ke.runner_up.mode) == 0 {
+                key_top2 += 1
+                slice_top2[0] += 1
+            }
+        } else {
+            key_conf[5] += 1
+        }
+        for i in 0..4u64 {
+            record_chord_eval(.Some(min_a[i]), chord_at(res_na.chords, (i.to_f64() + 0.5) * chord_s), mut chord_total, mut chord_exact, mut chord_mat)
+        }
+
+        // --- Pass B (24 keys): drums on top + non-root bass inversions + ambiguous pop/Aeolian loops ---
+        let maj_b: [Chord; 4] = if t_idx % 2 == 0 {
+            [
+                Chord { root: tonic, kind: .Major },
+                Chord { root: (tonic + 9) % 12, kind: .Minor },
+                Chord { root: (tonic + 5) % 12, kind: .Major },
+                Chord { root: (tonic + 7) % 12, kind: .Dominant7 },
+            ]
+        } else {
+            [
+                Chord { root: tonic, kind: .Major },
+                Chord { root: (tonic + 7) % 12, kind: .Major },
+                Chord { root: (tonic + 9) % 12, kind: .Minor },
+                Chord { root: (tonic + 5) % 12, kind: .Major },
+            ]
+        }
+        let buf_mb = synth_progression(sr, maj_b, chord_s, detunes[(t_idx + 3) % 5], timbres[(t_idx + 2) % 4], [0, 1, 2, 1], true)
+        let res_mb = analyze_buf(sr.to_f32(), buf_mb)
+        key_total += 1
+        if res_mb.key is .Some(ke) {
+            let cat = key_rel_kind(tonic, .Major, ke.primary.tonic, ke.primary.mode)
+            key_conf[cat] += 1
+            if cat == 0 { slice_exact[1] += 1 }
+            if cat == 0 || key_rel_kind(tonic, .Major, ke.runner_up.tonic, ke.runner_up.mode) == 0 {
+                key_top2 += 1
+                slice_top2[1] += 1
+            }
+        } else {
+            key_conf[5] += 1
+        }
+        for i in 0..4u64 {
+            record_chord_eval(.Some(maj_b[i]), chord_at(res_mb.chords, (i.to_f64() + 0.5) * chord_s), mut chord_total, mut chord_exact, mut chord_mat)
+        }
+
+        let min_b: [Chord; 4] = if t_idx % 2 == 0 {
+            [
+                Chord { root: tonic, kind: .Minor },
+                Chord { root: (tonic + 10) % 12, kind: .Major },
+                Chord { root: (tonic + 8) % 12, kind: .Major },
+                Chord { root: (tonic + 10) % 12, kind: .Major },
+            ]
+        } else {
+            [
+                Chord { root: tonic, kind: .Minor },
+                Chord { root: (tonic + 5) % 12, kind: .Minor },
+                Chord { root: (tonic + 8) % 12, kind: .Major },
+                Chord { root: (tonic + 7) % 12, kind: .Dominant7 },
+            ]
+        }
+        let buf_nb = synth_progression(sr, min_b, chord_s, detunes[(t_idx + 4) % 5], timbres[(t_idx + 3) % 4], [1, 0, 1, 0], true)
+        let res_nb = analyze_buf(sr.to_f32(), buf_nb)
+        key_total += 1
+        if res_nb.key is .Some(ke) {
+            let cat = key_rel_kind(tonic, .Minor, ke.primary.tonic, ke.primary.mode)
+            key_conf[cat] += 1
+            if cat == 0 { slice_exact[1] += 1 }
+            if cat == 0 || key_rel_kind(tonic, .Minor, ke.runner_up.tonic, ke.runner_up.mode) == 0 {
+                key_top2 += 1
+                slice_top2[1] += 1
+            }
+        } else {
+            key_conf[5] += 1
+        }
+        for i in 0..4u64 {
+            record_chord_eval(.Some(min_b[i]), chord_at(res_nb.chords, (i.to_f64() + 0.5) * chord_s), mut chord_total, mut chord_exact, mut chord_mat)
+        }
+
+        // --- Pass C (24 keys): monophonic single-note melodies across all 24 keys ---
+        for mode in [Mode.Major, Mode.Minor] {
+            let m_tb = timbres[(t_idx + (if mode == .Minor { 2 } else { 0 })) % 4]
+            let m_det = detunes[(t_idx + (if mode == .Minor { 1 } else { 0 })) % 5]
+            let mbuf = synth_melody(sr, tonic, mode, 0.5, m_det, m_tb)
+            let mres = analyze_buf(sr.to_f32(), mbuf)
+            key_total += 1
+            if mres.key is .Some(ke) {
+                let cat = key_rel_kind(tonic, mode, ke.primary.tonic, ke.primary.mode)
+                key_conf[cat] += 1
+                if cat == 0 { slice_exact[2] += 1 }
+                if cat == 0 || key_rel_kind(tonic, mode, ke.runner_up.tonic, ke.runner_up.mode) == 0 {
+                    key_top2 += 1
+                    slice_top2[2] += 1
+                }
+            } else {
+                key_conf[5] += 1
+            }
+            // Verify single-note melody slots return NoChord.
+            record_chord_eval(.None, chord_at(mres.chords, 1.25), mut chord_total, mut chord_exact, mut chord_mat)
+        }
+    }
+
+    // --- Pass D: dedicated chord-kind sweep for Sus2, Sus4, Power, Dom7, Min7, and NoChord (single-note + drums-only gap) ---
+    for ti in 0..4u64 {
+        let tb = timbres[ti]
+        let det = detunes[(ti + 1) % 5]
+        let extra = [
+            Chord { root: 0, kind: .Sus2 },
+            Chord { root: 5, kind: .Sus4 },
+            Chord { root: 7, kind: .Power },
+            Chord { root: 2, kind: .Dominant7 },
+            Chord { root: 9, kind: .Minor7 },
+            Chord { root: 4, kind: .Power },
+            Chord { root: 10, kind: .Sus2 },
+            Chord { root: 3, kind: .Sus4 },
+        ]
+        let buf = synth_progression(sr, extra, chord_s, det, tb, [], ti % 2 == 1)
+        let one_samp = (chord_s * sr).to_u64()
+        let full = Vec.filled(buf.len() + one_samp * 2, 0.0f32)
+        for i in 0..buf.len() { full[i] = buf[i] }
+        // Slot 8: single sustained note (expected NoChord).
+        add_note(mut full, sr, buf.len(), one_samp, 62.0, det, tb, 0.55)
+        // Slot 9: drums-only break (expected NoChord).
+        let brk = Vec.filled(one_samp, 0.0f32)
+        add_drums(mut brk, sr, 0.425, 0.65)
+        for i in 0..one_samp { full[buf.len() + one_samp + i] = brk[i] }
+
+        let res = analyze_buf(sr.to_f32(), full)
+        for i in 0..8u64 {
+            record_chord_eval(.Some(extra[i]), chord_at(res.chords, (i.to_f64() + 0.5) * chord_s), mut chord_total, mut chord_exact, mut chord_mat)
+        }
+        record_chord_eval(.None, chord_at(res.chords, 8.5 * chord_s), mut chord_total, mut chord_exact, mut chord_mat)
+        record_chord_eval(.None, chord_at(res.chords, 9.5 * chord_s), mut chord_total, mut chord_exact, mut chord_mat)
+    }
+
+    let _ = dbg("KEY_EVAL total=$key_total exact=${key_conf[0]} top2=$key_top2 rel=${key_conf[1]} par=${key_conf[2]} fifth=${key_conf[3]} other=${key_conf[4]} none=${key_conf[5]}")
+    let _ = dbg("KEY_SLICES clean=${slice_exact[0]}/24(top2=${slice_top2[0]}) drums_inv=${slice_exact[1]}/24(top2=${slice_top2[1]}) melodies=${slice_exact[2]}/24(top2=${slice_top2[2]})")
+    let _ = dbg("CHORD_EVAL total=$chord_total exact=$chord_exact")
+    let row_names: [str; 8] = ["Maj", "Min", "Dom7", "Min7", "Sus2", "Sus4", "Pow", "NoCh"]
+    for r in 0..8u64 {
+        let base = r * 9
+        let rn = row_names[r]
+        let _ = dbg("CONF $rn: Maj=${chord_mat[base]} Min=${chord_mat[base+1]} Dom7=${chord_mat[base+2]} Min7=${chord_mat[base+3]} Sus2=${chord_mat[base+4]} Sus4=${chord_mat[base+5]} Pow=${chord_mat[base+6]} WrongRoot=${chord_mat[base+7]} NoCh=${chord_mat[base+8]}")
+    }
+
+    // Honest quality assertions across the full 72-recording / 256-chord benchmark.
+    assert key_conf[0] * 100 >= key_total * 85
+    assert key_top2 * 100 >= key_total * 90
+    assert chord_exact * 100 >= chord_total * 90
+}
+
+test "rapid 120 bpm beat grid, pickup grid, monotone speech, missing fundamental, and parallel keys" {
+    let sr = 22050.0
+
+    // 1. Rapid 0.5 s chord changes (120 BPM) aligned on a beat grid, plus a pickup/partial grid.
+    let rapid = [
+        Chord { root: 0, kind: .Major },
+        Chord { root: 7, kind: .Major },
+        Chord { root: 9, kind: .Minor },
+        Chord { root: 5, kind: .Major },
+        Chord { root: 0, kind: .Major },
+    ]
+    let rbuf = synth_progression(sr, rapid, 0.5, 0.0, .Rich, [], false)
+    let .Some(ra) = Analyzer.new(sr.to_f32()) else { assert false; return }
+    assert ra.feed_mono(rbuf)
+    let .Some(rgrid) = ra.finish_on_beats([0.0, 0.5, 1.0, 1.5, 2.0, 2.5]) else { assert false; return }
+    assert rgrid.chords.len() == 5
+    for i in 0..5u64 {
+        assert rgrid.chords[i].chord == .Some(rapid[i])
+    }
+    // Pickup/partial beat grid (starts at 0.5 s, ends at 2.0 s inside 2.5 s audio) still covers [0.0, 2.5].
+    let .Some(pgrid) = ra.finish_on_beats([0.5, 1.0, 1.5, 2.0]) else { assert false; return }
+    assert spans_cover_duration(pgrid.chords, pgrid.duration)
+    assert pgrid.chords[0] == ChordSpan { start: 0.0, end: 0.5, chord: .Some(Chord { root: 0, kind: .Major }) }
+    assert pgrid.chords[4] == ChordSpan { start: 2.0, end: 2.5, chord: .Some(Chord { root: 0, kind: .Major }) }
+
+    // 2. Flat/deadpan speech (narrow ~125..150 Hz pitch inflection, changing vowel formants, unvoiced bursts).
+    let n = (3.5 * sr).to_u64()
+    let mono_sp = Vec.filled(n, 0.0f32)
+    let rng = Rng { state: 0xABCDEF0123456789 }
+    let inv_sr = 1.0 / sr
+    let ph = 0.0f64
+    let y1 = 0.0f64; let y2 = 0.0f64
+    let f1s: [f64; 3] = [650.0, 320.0, 500.0]
+    for i in 0..n {
+        let t = i.to_f64() * inv_sr
+        let syl_idx = (t / 0.30).to_u64()
+        let syl_t = t - syl_idx.to_f64() * 0.30
+        if syl_t < 0.09 {
+            mono_sp[i] = (rng.next() * 0.2).to_f32()
+        } else {
+            // Subtle syllable declination (~146 Hz down to ~126 Hz) as in flat spoken sentences.
+            let f0 = 146.0 - 95.0 * (syl_t - 0.09)
+            ph += f0 * inv_sr
+            if ph >= 1.0 { ph -= 1.0 }
+            let src = 2.0 * ph - 1.0
+            let r1 = std.f64.exp(-std.f64.PI * 110.0 * inv_sr)
+            let out1 = src + 2.0 * r1 * std.f64.cos(std.f64.TAU * f1s[syl_idx % 3] * inv_sr) * y1 - r1 * r1 * y2
+            y2 = y1; y1 = out1
+            mono_sp[i] = (out1 * 0.05).to_f32()
+        }
+    }
+    let ms_res = analyze_buf(sr.to_f32(), mono_sp)
+    assert ms_res.key is .None && all_no_chord(ms_res.chords)
+
+    // 3. Completely missing fundamental (harmonics 2..6 only, 0.0 fundamental): key, tuning, and chords still right.
+    let zf_chords = [
+        Chord { root: 7, kind: .Major },
+        Chord { root: 0, kind: .Major },
+        Chord { root: 2, kind: .Dominant7 },
+        Chord { root: 7, kind: .Major },
+    ]
+    let slot = (0.9 * sr).to_u64()
+    let zf = Vec.filled(slot * 4, 0.0f32)
+    let z_amps: [f64; 5] = [1.0, 0.75, 0.55, 0.38, 0.25]
+    for ci in 0..4u64 {
+        let ivs = chord_intervals(zf_chords[ci].kind)
+        let root_m = 48 + zf_chords[ci].root.to_i32()
+        for iv in ivs {
+            let f0 = midi_hz((root_m + iv).to_f64(), -30.0)
+            for i in 0..slot {
+                let t = i.to_f64() * inv_sr
+                let s = 0.0f64
+                for h in 0..5u64 {
+                    let hf = f0 * (h + 2).to_f64()
+                    if hf < sr * 0.45 { s += z_amps[h] * std.f64.sin(std.f64.TAU * hf * t) }
+                }
+                zf[ci * slot + i] += (s * 0.04).to_f32()
+            }
+        }
+    }
+    let zf_res = analyze_buf(sr.to_f32(), zf)
+    assert zf_res.tuning_cents is .Some(ztc) && std.f64.abs(ztc + 30.0) <= 4.0
+    assert zf_res.key is .Some(zke) && zke.primary.tonic == 7 && zke.primary.mode == .Major
+    assert chord_at(zf_res.chords, 0.45) == .Some(Chord { root: 7, kind: .Major })
+    assert chord_at(zf_res.chords, 1.35) == .Some(Chord { root: 0, kind: .Major })
+    assert chord_at(zf_res.chords, 2.25) == .Some(Chord { root: 2, kind: .Dominant7 })
+
+    // 4. Parallel keys (C major vs C minor) are separated cleanly.
+    let cmaj = synth_progression(sr, [
+        Chord { root: 0, kind: .Major },
+        Chord { root: 5, kind: .Major },
+        Chord { root: 7, kind: .Dominant7 },
+        Chord { root: 0, kind: .Major },
+    ], 0.8, 0.0, .Piano, [], false)
+    let cmin = synth_progression(sr, [
+        Chord { root: 0, kind: .Minor },
+        Chord { root: 5, kind: .Minor },
+        Chord { root: 7, kind: .Dominant7 },
+        Chord { root: 0, kind: .Minor },
+    ], 0.8, 0.0, .Piano, [], false)
+    let r_cmaj = analyze_buf(sr.to_f32(), cmaj)
+    let r_cmin = analyze_buf(sr.to_f32(), cmin)
+    assert r_cmaj.key is .Some(kmj) && kmj.primary.tonic == 0 && kmj.primary.mode == .Major
+    assert r_cmin.key is .Some(kmn) && kmn.primary.tonic == 0 && kmn.primary.mode == .Minor
+}
+

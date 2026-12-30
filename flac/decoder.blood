@@ -1,13 +1,14 @@
-/// The decoder: finds the blocks in a stream that arrives in pieces, checks them and hands out their audio.
+/// The decoder: finds the blocks in a file that arrives in pieces, has `flac` decode them, and checks that they add up
+/// to the whole file.
 ///
-/// A "block" here is what the specification calls a frame. A "frame" is one sample of every channel, as elsewhere in
-/// Bloodline.
-namespace flac
+/// A "block" here is what the specification (RFC 9639) calls a frame. A "frame" is one sample of every channel, as
+/// elsewhere in Bloodline.
+namespace flac_stream
 
-// STREAMINFO can only describe blocks up to this many bytes.
+// The header of a file can only describe blocks up to this many bytes.
 priv const MAX_BLOCK_BYTES: u64 = 16777215
 
-/// What a stream holds.
+/// What a file holds.
 @derive(Copy, Eq, Show)
 pub struct Info {
     pub rate: u32
@@ -28,23 +29,14 @@ pub enum Step {
     End,
 }
 
-/// The STREAMINFO block.
+/// The start of a file.
 @derive(Copy)
 priv struct Head {
     info: Info
     min_block: u64
-    max_block: u64
+    // In bytes.
+    largest: u64
     md5: [u8; 16]
-}
-
-/// The header of one block.
-@derive(Copy)
-priv struct Block {
-    size: u64
-    number: u64
-    variable: bool
-    // 0 for separate channels, or `LEFT_SIDE`, `SIDE_RIGHT` or `MID_SIDE`.
-    stereo: u64
 }
 
 // What comes next in the input.
@@ -64,37 +56,42 @@ priv enum Stage { Mark, Metadata, Audio }
 /// }
 /// ```
 ///
-/// Reads 4 to 24 bits per sample, 1 to 8 channels and blocks of any size. It holds the input that is not decoded yet
+/// Reads 4 to 32 bits per sample, 1 to 8 channels and blocks of any size. It holds the input that is not decoded yet
 /// and one block of audio. A few bytes can stand for a large block of silence, so stop when the audio gets longer than
 /// you can keep.
+///
+/// Errors are those of `flac`: `.Truncated` if the input ends too early, `.ChecksumMismatch` or `.Malformed` for
+/// damage and for files that are not FLAC, and `.Unsupported` if the rate, channels or bits change on the way.
 pub struct Decoder {
     priv input: std.bytes.Bytes
     // Everything before this has been used.
     priv at: u64 = 0
     priv finished: bool = false
-    priv error: Option<Error> = .None
+    priv error: Option<flac.Error> = .None
     priv stage: Stage = .Mark
     priv head: Option<Head> = .None
+    // There as soon as `head` is.
+    priv blocks: Option<flac.Decoder> = .None
     // The metadata block just read is the last one.
     priv last_metadata: bool = false
     // Bytes of metadata still to pass over.
     priv skip: u64 = 0
-    // An unfinished block is not tried again before this much input is there, so tiny pieces cost no extra time.
-    priv wait: u64 = 0
-    priv blocks: u64 = 0
+    // The search for the end of the next block: bytes looked at, their checksum, and ends that turned out wrong.
+    priv seen: u64 = 0
+    priv crc: u16 = 0
+    priv misses: u64 = 0
+    priv count: u64 = 0
     priv frames: u64 = 0
-    priv variable: bool = false
     // A block too short to be followed by another has been read.
     priv last: bool = false
     // The data after the declared end has been looked at.
     priv past_end: bool = false
-    priv channels: Vec<Vec<i32>>
-    priv bytes: Vec<u8>
+    priv pcm: Vec<u8>
     priv sum: Md5
 }
 
 /// A decoder for a new file.
-pub fn Decoder.new() -> Decoder { Decoder { input: std.bytes.Bytes.new(), channels: [], bytes: [], sum: md5_new() } }
+pub fn Decoder.new() -> Decoder { Decoder { input: std.bytes.Bytes.new(), pcm: [], sum: md5_new() } }
 
 /// Adds the next bytes of the file, as many as there are. Call `next` until it returns `.More` before adding others.
 pub fn Decoder.push(mut d: Decoder, data: [u8]) {
@@ -115,7 +112,7 @@ pub fn Decoder.info(d: Decoder) -> Option<Info> { if d.head is .Some(h) { .Some(
 
 /// Replaces `out` with the next block of audio, interleaved whole numbers in the range of the file's bits per sample.
 /// `out` is empty unless this returns `.Audio`. After an error it only repeats that error.
-pub fn Decoder.next(mut d: Decoder, mut out: Vec<i32>) -> Step fails { Error } {
+pub fn Decoder.next(mut d: Decoder, mut out: Vec<i32>) -> Step fails { flac.Error } {
     out.clear()
     if d.error is .Some(e) { fail e }
     match try step(mut d, mut out) {
@@ -128,64 +125,57 @@ pub fn Decoder.next(mut d: Decoder, mut out: Vec<i32>) -> Step fails { Error } {
     }
 }
 
-/// One sample as a float: divided by the full scale of its bits, so the lowest value is -1.0. Exact for 24 bits.
+/// One sample as a float: divided by the full scale of its bits, so the lowest value is -1.0. Exact up to 24 bits.
 pub fn to_float(sample: i32, bits: u32) -> f32 { sample.to_f32() / (1u32 << (bits - 1)).to_f32() }
 
-priv fn step(mut d: Decoder, mut out: Vec<i32>) -> Step fails { Error } {
+priv fn step(mut d: Decoder, mut out: Vec<i32>) -> Step fails { flac.Error } {
     while d.stage != .Audio {
-        if !read_metadata(mut d)? { return more(d)? }
+        if !read_metadata(mut d)? {
+            if d.finished { fail .Truncated }
+            return .More
+        }
     }
-    let .Some(head) = d.head else { fail .Invalid }
+    let .Some(info) = d.info() else { fail .Malformed }
     let have = d.input.len() - d.at
-    if head.info.frames is .Some(total) && d.frames == total {
+    if info.frames is .Some(total) && d.frames == total {
         // Tags are sometimes added after the audio, but another block means that the length is wrong.
         if have >= 2 && !d.past_end {
-            if d.input.view_of()[d.at] == 0xff && d.input.view_of()[d.at + 1] >> 1 == 0x7c { fail .Invalid }
+            if d.input.view_of()[d.at] == 0xff && d.input.view_of()[d.at + 1] >> 1 == 0x7c { fail .Malformed }
             d.past_end = true
         }
         if d.past_end { d.at = d.input.len() }
-        return ending(d, head)?
+        return ending(d)?
     }
     if have == 0 && d.finished {
-        if head.info.frames.is_some() { fail .Truncated }
-        return ending(d, head)?
+        if info.frames.is_some() { fail .Truncated }
+        return ending(d)?
     }
-    if have < d.wait && !d.finished { return .More }
-    let data = d.input.view_of()[d.at..d.at + std.num.min(have, MAX_BLOCK_BYTES)]
-    match try read_block(data, head, mut d.channels) {
-        .Ok(got) => {
-            let (block, used) = got
-            d.at += used
-            d.wait = 0
-            accept(mut d, block, head)?
-            restore(mut d.channels, block, head.info.bits)?
-            hand_out(mut d, block, head.info, mut out)
-            .Audio
-        }
-        .Err(.Truncated) => {
-            if have >= MAX_BLOCK_BYTES { fail .Invalid }
-            d.wait = have + have / 2 + 16
-            more(d)?
-        }
-        .Err(e) => { fail e }
-    }
+    if !read_block(mut d)? { return .More }
+    let width = ((info.bits + 7) / 8).to_u64()
+    out.reserve(d.pcm.len() / width)
+    for i in 0..d.pcm.len() / width { out.push(load(d.pcm, i * width, width)) }
+    md5_add(mut d.sum, d.pcm)
+    .Audio
 }
 
-priv fn more(d: Decoder) -> Step fails { Error } {
-    if d.finished { fail .Truncated }
-    .More
+@inline
+priv fn load(pcm: [u8], at: u64, width: u64) -> i32 {
+    if width == 2 { std.bytes.load_i16_le(pcm, at).to_i32() }
+    else if width == 3 { std.bytes.load_i24_le(pcm, at) }
+    else if width == 1 { pcm[at].to_i8().to_i32() }
+    else { std.bytes.load_i32_le(pcm, at) }
 }
 
 /// The end of the audio: checks the MD5 once there is no more input. All zeros mean that the file has none.
-priv fn ending(d: Decoder, head: Head) -> Step fails { Error } {
+priv fn ending(d: Decoder) -> Step fails { flac.Error } {
     if !d.finished { return .More }
     let none: [u8; 16] = [0; 16]
-    if head.md5 != none && head.md5 != md5_digest(d.sum) { fail .Checksum }
+    if d.head is .Some(h) && h.md5 != none && h.md5 != md5_digest(d.sum) { fail .ChecksumMismatch }
     .End
 }
 
 /// Reads or skips one piece of the metadata. False if it needs more input.
-priv fn read_metadata(mut d: Decoder) -> bool fails { Error } {
+priv fn read_metadata(mut d: Decoder) -> bool fails { flac.Error } {
     let pass = std.num.min(d.skip, d.input.len() - d.at)
     d.skip -= pass
     d.at += pass
@@ -197,7 +187,7 @@ priv fn read_metadata(mut d: Decoder) -> bool fails { Error } {
     let data = d.input.view_of()[d.at..]
     if d.stage == .Mark {
         let n = std.num.min(data.len(), 4)
-        if data[..n] != b"fLaC"[..n] { fail .NotFlac }
+        if data[..n] != b"fLaC"[..n] { fail .Malformed }
         if n < 4 { return false }
         d.stage = .Metadata
         d.at += 4
@@ -207,218 +197,94 @@ priv fn read_metadata(mut d: Decoder) -> bool fails { Error } {
     let kind = data[0] & 0x7f
     let size = std.bytes.load_u24_be(data, 1).to_u64()
     // STREAMINFO comes first and only once, and 127 is forbidden.
-    if kind == 127 || (kind == 0) != d.head.is_none() || (kind == 0 && size != 34) { fail .Invalid }
+    if kind == 127 || (kind == 0) != d.head.is_none() || (kind == 0 && size != 34) { fail .Malformed }
     if kind == 0 {
         if data.len() < 38 { return false }
-        let head = read_head(data[4..38])?
-        d.channels = [[] for _ in 0..head.info.channels]
-        d.head = .Some(head)
+        let blocks = flac.Decoder.from_streaminfo(data[4..38])?
+        d.head = .Some(read_head(data[4..38], blocks.info()))
+        d.blocks = .Some(move blocks)
     } else { d.skip = size }
     d.last_metadata = data[0] >= 0x80
     d.at += if kind == 0 { 38 } else { 4 }
     true
 }
 
-priv fn read_head(data: [u8]) -> Head fails { Error } {
-    let r = reader(data)
-    let min_block = take(mut r, 16)?
-    let max_block = take(mut r, 16)?
-    // The sizes of the smallest and largest block in bytes are only hints.
-    take(mut r, 48)?
-    let rate = take(mut r, 20)?.to_u32()
-    let channels = take(mut r, 3)?.to_u32() + 1
-    let bits = take(mut r, 5)?.to_u32() + 1
-    let frames = take(mut r, 36)?
-    if min_block < 16 || max_block < min_block || rate == 0 || bits < 4 { fail .Invalid }
-    if bits > MAX_BITS { fail .TooManyBits }
+priv fn read_head(data: [u8], found: flac.Info) -> Head {
+    let length = found.samples_per_channel
+    let info = Info {
+        rate: found.format.sample_rate
+        channels: found.format.channels.to_u32()
+        bits: found.format.bits_per_sample.to_u32()
+        frames: if length == 0 { .None } else { .Some(length) }
+    }
     let md5: [u8; 16] = [0; 16]
     for i in 0u64..16 { md5[i] = data[18 + i] }
-    let info = Info { rate, channels, bits, frames: if frames == 0 { .None } else { .Some(frames) } }
-    Head { info, min_block, max_block, md5 }
+    // The size of the largest block is optional.
+    let size = std.bytes.load_u24_be(data, 7).to_u64()
+    let largest = if size == 0 { MAX_BLOCK_BYTES } else { size }
+    Head { info, min_block: std.bytes.load_u16_be(data, 0).to_u64(), largest, md5 }
+}
+
+/// Decodes the next block into `pcm` and counts it. False if it needs more input.
+///
+/// Nothing says where a block ends. But its last two bytes bring its checksum to 0, which happens by chance only once
+/// in 65536 bytes, so each such place is tried.
+priv fn read_block(mut d: Decoder) -> bool fails { flac.Error } {
+    loop {
+        let size = d.input.len() - d.at
+        // The byte after an end is needed to pass over zeros, which leave a checksum of 0 as it is.
+        let to = if d.finished { size } else { size - std.num.min(size, 1) }
+        let data = d.input.view_of()[d.at..]
+        let crc = d.crc
+        let seen = d.seen
+        let hit = false
+        while !hit && seen < to {
+            crc = crc16_add(crc, data[seen])
+            seen += 1
+            hit = crc == 0 && (seen == size || data[seen] != 0)
+        }
+        d.crc = crc
+        d.seen = seen
+        let .Some(head) = d.head else { fail .Malformed }
+        if seen > head.largest || (size >= 2 && (data[0] != 0xff || data[1] >> 1 != 0x7c)) { fail .Malformed }
+        // At the end of the input the rest has to be a block; if not, the attempt says what is wrong with it.
+        let end = d.finished && seen == size
+        if !hit && !end { return false }
+        match try decode(mut d, seen) {
+            .Ok(found) => {
+                accept(mut d, found)?
+                d.at += seen
+                d.seen = 0
+                d.crc = 0
+                d.misses = 0
+                return true
+            }
+            .Err(e) => {
+                // The format is wrong wherever the block ends. The limit is far above what chance can bring about, and
+                // keeps a crafted file from asking for a try at every few bytes.
+                d.misses += 1
+                if end || e == .Unsupported || d.misses > 8 + seen / 1024 { fail e }
+            }
+        }
+    }
+}
+
+priv fn decode(mut d: Decoder, size: u64) -> flac.FrameInfo fails { flac.Error } {
+    let .Some(blocks) = std.mem.take(mut d.blocks) else { fail .Malformed }
+    let found = try blocks.decode_frame_into(d.input.view_of()[d.at..d.at + size], mut d.pcm)
+    d.blocks = .Some(move blocks)
+    match found { .Ok(x) => x, .Err(e) => { fail e } }
 }
 
 /// Checks that a block belongs where it is, and counts it.
-priv fn accept(mut d: Decoder, block: Block, head: Head) fails { Error } {
-    if d.last { fail .Invalid }
-    d.last = block.size < head.min_block
-    if d.blocks == 0 { d.variable = block.variable }
-    if d.variable != block.variable { fail .Invalid }
-    // Before 2007 blocks of different sizes were not marked, so then either number can be meant (RFC 9639, B.1).
-    let by_frame = block.number == d.frames && (block.variable || head.min_block != head.max_block)
-    let by_block = block.number == d.blocks && !block.variable
-    if !by_frame && !by_block { fail .Invalid }
-    d.blocks += 1
-    d.frames += block.size
-    if head.info.frames is .Some(total) && d.frames > total { fail .Invalid }
-}
-
-/// Reads one block into `channels` and returns it with its length in bytes. The audio is not restored to left and
-/// right yet, but it has passed the checksum.
-priv fn read_block(data: [u8], head: Head, mut channels: Vec<Vec<i32>>) -> (Block, u64) fails { Error } {
-    let r = reader(data)
-    let block = read_block_header(mut r, head)?
-    let count = head.info.channels.to_u64()
-    for c in 0..count {
-        if channels[c].len() < block.size { channels[c] = Vec.filled<i32>(block.size, 0) }
-        // The difference of two channels needs one more bit.
-        let side = block.stereo != 0 && (c == 0) == (block.stereo == SIDE_RIGHT)
-        let bits = head.info.bits.to_u64() + (if side { 1 } else { 0 })
-        read_channel(mut r, mut channels[c].slice_mut(0, block.size), bits)?
+priv fn accept(mut d: Decoder, found: flac.FrameInfo) fails { flac.Error } {
+    let expected: flac.FramePosition = match found.position {
+        .Frame(_) => .Frame(d.count)
+        .Sample(_) => .Sample(d.frames)
     }
-    if take(mut r, (8 - r.pos % 8) % 8)? != 0 { fail .Invalid }
-    let end = r.pos / 8
-    if take(mut r, 16)? != crc16(data[..end]).to_u64() { fail .Checksum }
-    (block, end + 2)
-}
-
-priv fn read_block_header(mut r: Reader, head: Head) -> Block fails { Error } {
-    if take(mut r, 15)? != 0b111111111111100 { fail .Invalid }
-    let variable = take(mut r, 1)? == 1
-    let size_code = take(mut r, 4)?
-    let rate_code = take(mut r, 4)?
-    let layout = take(mut r, 4)?
-    let bits_code = take(mut r, 3)?
-    let reserved = take(mut r, 1)?
-    if size_code == 0 || rate_code == 15 || layout > MID_SIDE || bits_code == 3 || reserved != 0 { fail .Invalid }
-    let number = take_number(mut r)?
-    let size = if size_code == 1 { 192 }
-        else if size_code < 6 { 144u64 << size_code }
-        else if size_code < 8 { take(mut r, 8 * (size_code - 5))? + 1 }
-        else { 1u64 << size_code }
-    let rate = if rate_code == 0 { head.info.rate.to_u64() }
-        else if rate_code < 12 { RATES[rate_code] }
-        else if rate_code == 12 { take(mut r, 8)? * 1000 }
-        else { take(mut r, 16)? * (if rate_code == 14 { 10 } else { 1 }) }
-    let end = r.pos / 8
-    if take(mut r, 8)? != crc8(r.data[..end]).to_u64() { fail .Checksum }
-    if size > head.max_block { fail .Invalid }
-    let channels = if layout < LEFT_SIDE { layout + 1 } else { 2 }
-    let bits = if bits_code == 0 { head.info.bits.to_u64() } else { BITS[bits_code] }
-    if (rate, channels, bits) != (head.info.rate.to_u64(), head.info.channels.to_u64(), head.info.bits.to_u64()) {
-        fail .FormatChange
-    }
-    Block { size, number, variable, stereo: if layout < LEFT_SIDE { 0 } else { layout } }
-}
-
-/// Reads one channel of a block; `bits` is the size of its samples.
-priv fn read_channel(mut r: Reader, mut out: [i32], bits: u64) fails { Error } {
-    if take(mut r, 1)? != 0 { fail .Invalid }
-    let kind = take(mut r, 6)?
-    // Low bits that are zero in every sample are left out.
-    let zeros = if take(mut r, 1)? == 1 { take_zeros(mut r)? + 1 } else { 0 }
-    if zeros >= bits { fail .Invalid }
-    let width = bits - zeros
-    if kind == 0 {
-        let v = take_signed(mut r, width)?.to_i32()
-        for x in mut out { x = v }
-    } else if kind == 1 {
-        for x in mut out { x = take_signed(mut r, width)?.to_i32() }
-    } else if kind >= 8 && kind <= 12 {
-        let order = kind - 8
-        read_start(mut r, mut out, order, width)?
-        read_residual(mut r, mut out, order)?
-        predict(mut out, FIXED[order][4 - order..], 0, width)?
-    } else if kind >= 32 {
-        let order = kind - 31
-        read_start(mut r, mut out, order, width)?
-        let precision = take(mut r, 4)? + 1
-        let shift = take_signed(mut r, 5)?
-        if precision == 16 || shift < 0 { fail .Invalid }
-        let weights: [i32; 32] = [0; 32]
-        for i in 0..order { weights[order - 1 - i] = take_signed(mut r, precision)?.to_i32() }
-        read_residual(mut r, mut out, order)?
-        predict(mut out, weights[..order], shift, width)?
-    } else { fail .Invalid }
-    if zeros > 0 { for x in mut out { x = x << zeros.to_i32() } }
-}
-
-/// Reads the plain samples in front of a prediction.
-priv fn read_start(mut r: Reader, mut out: [i32], order: u64, width: u64) fails { Error } {
-    if order > out.len() { fail .Invalid }
-    for i in 0..order { out[i] = take_signed(mut r, width)?.to_i32() }
-}
-
-/// Reads what the prediction missed by into `out`, from `order` on.
-priv fn read_residual(mut r: Reader, mut out: [i32], order: u64) fails { Error } {
-    let method = take(mut r, 2)?
-    if method > 1 { fail .Invalid }
-    let split = take(mut r, 4)?
-    let size = out.len() >> split
-    if size << split != out.len() || size < order { fail .Invalid }
-    let field = 4 + method
-    let escape = (1u64 << field) - 1
-    for part in 0..1u64 << split {
-        let from = std.num.max(part * size, order)
-        let to = (part + 1) * size
-        let k = take(mut r, field)?
-        if k < escape { read_rice(mut r, mut out[from..to], k)? } else {
-            let width = take(mut r, 5)?
-            for i in from..to { out[i] = if width == 0 { 0 } else { take_signed(mut r, width)?.to_i32() } }
-        }
-    }
-}
-
-priv fn read_rice(mut r: Reader, mut out: [i32], k: u64) fails { Error } {
-    for x in mut out {
-        let word = peek(r)
-        let zeros = std.u64.leading_zeros(word)
-        let v: u64 = 0
-        if zeros + k < 57 {
-            if zeros + k >= bits_left(r) { fail .Truncated }
-            r.pos += zeros + 1 + k
-            // The one that ends the zeros is moved to the top and cleared.
-            v = (zeros << k) | ((word << zeros) & 0x7fff_ffff_ffff_ffff) >> (63 - k)
-        } else {
-            let high = take_zeros(mut r)?
-            v = (high << k) | take(mut r, k)?
-        }
-        // The limit of RFC 9639, 9.2.7.3, once folded.
-        if v > 0xffff_fffe { fail .Invalid }
-        x = ((v >> 1).to_i64() ^ -((v & 1).to_i64())).to_i32()
-    }
-}
-
-/// Turns the residuals in `out` into samples of `width` bits: each is the sum of the samples before it times
-/// `weights`, oldest first, shifted down, plus its residual.
-///
-/// Nothing overflows: a sample has at most 25 bits, a weight 15, a residual 32, and there are at most 32 weights.
-@overflow(wrap)
-priv fn predict(mut out: [i32], weights: [i32], shift: i64, width: u64) fails { Error } {
-    let order = weights.len()
-    let half = 1i64 << (width - 1).to_i64()
-    for i in order..out.len() {
-        let sum: i64 = 0
-        for j in 0..order { sum += weights[j].to_i64() * out[i - order + j].to_i64() }
-        let v = (sum >> shift) + out[i].to_i64()
-        if v < -half || v >= half { fail .Invalid }
-        out[i] = v.to_i32()
-    }
-}
-
-/// Turns a pair stored as a channel and a difference back into left and right.
-priv fn restore(mut channels: Vec<Vec<i32>>, block: Block, bits: u32) fails { Error } {
-    if block.stereo == 0 { return }
-    let half = 1i32 << (bits.to_i32() - 1)
-    for i in 0..block.size {
-        let a = channels[0][i]
-        let b = channels[1][i]
-        let (left, right) = if block.stereo == LEFT_SIDE { (a, a - b) }
-            else if block.stereo == SIDE_RIGHT { (a + b, b) }
-            else {
-                // The middle lost its lowest bit, which is also that of the difference.
-                let sum = a * 2 + (b & 1)
-                ((sum + b) >> 1, (sum - b) >> 1)
-            }
-        if left < -half || left >= half || right < -half || right >= half { fail .Invalid }
-        channels[0][i] = left
-        channels[1][i] = right
-    }
-}
-
-/// Puts the channels of a block together and adds them to the MD5.
-priv fn hand_out(mut d: Decoder, block: Block, info: Info, mut out: Vec<i32>) {
-    let count = info.channels.to_u64()
-    out.reserve(block.size * count)
-    for i in 0..block.size { for c in 0..count { out.push(d.channels[c][i]) } }
-    md5_samples(mut d.sum, out, info.bits, mut d.bytes)
+    if d.last || found.position != expected { fail .Malformed }
+    let .Some(head) = d.head else { fail .Malformed }
+    d.last = found.samples_per_channel < head.min_block
+    d.count += 1
+    d.frames += found.samples_per_channel
 }

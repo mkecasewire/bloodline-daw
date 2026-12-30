@@ -89,6 +89,26 @@ test('stop reports at once, then falls silent and stops reporting', () => {
   assert.deepEqual(posted, [])
 })
 
+test('reports go on between echoes after a stop, and end with them', () => {
+  const p = loaded()
+  // One echo after a second, on the only track.
+  const words = [...PLAN.slice(0, 26), 9, 0, 0, 3, 6, 0, 1, 0, 20, 20000, 0, 50, ...PLAN.slice(26)]
+  words[9] = 1
+  words[10] = 6
+  p.send({ type: 'plan', words: Float64Array.from(words) })
+  p.send({ type: 'play', at: 0, seq: 1 })
+  p.render(40)
+  p.send({ type: 'stop', seq: 2 })
+  p.render(100)
+  posted = []
+  p.render(300)
+  assert.ok(posted.some(({ peaks }) => peaks[0] > 0.2))
+  p.render(2000)
+  posted = []
+  p.render(400)
+  assert.deepEqual(posted, [])
+})
+
 test('seek reports the new position while stopped', () => {
   const p = loaded()
   p.send({ type: 'seek', at: 0.25, seq: 3 })
@@ -158,4 +178,48 @@ test('a fresh worklet rejects stale material and the host recovers with one whol
   sender.update()
   assert.deepEqual(reads, [0, 1, 1, 0, 1])
   assert.deepEqual(posted, [])
+})
+
+test('a count gives the context frame where the song starts, even inside a block', () => {
+  const p = loaded()
+  globalThis.currentFrame = 0
+  p.send({ type: 'count', at: 0, beats: 1, seq: 7 })
+  assert.deepEqual(posted, [])
+  // Message time and the start of the next render quantum can differ.
+  globalThis.currentFrame = 10 * BLOCK
+  const [click] = p.render(1)
+  const wait = RATE / 2
+  assert.deepEqual(posted[0], { type: 'count', seq: 7, frame: 10 * BLOCK + wait, latency: 0 })
+  assert.ok(click[1] > 0)
+  const [left, right] = p.render(Math.floor(wait / BLOCK))
+  assert.equal(posted.filter((m) => m.type === 'count').length, 1)
+  assert.equal(posted.at(-1).seq, 7)
+  assert.equal(posted.at(-1).position, 0)
+  for (const channel of [left, right]) {
+    const start = wait % BLOCK
+    assert.equal(channel[start - 1], 0)
+    assert.equal(channel[start], 0.5)
+  }
+})
+
+test('invalid counts return -1 without wrapping the beat count or starting playback', () => {
+  const p = loaded()
+  globalThis.currentFrame = BLOCK
+  for (const [at, beats] of [[NaN, 1], [-1, 1], [0, 0], [0, 1.5], [0, 2 ** 32 + 1]]) {
+    p.send({ type: 'count', at, beats, seq: 8 })
+    assert.ok(p.render(1)[0].every((x) => x === 0))
+    assert.deepEqual(posted[0], { type: 'count', seq: 8, frame: -1, latency: 0 })
+    posted = []
+  }
+})
+
+test('a stop before the next process cancels the pending count', () => {
+  const p = loaded()
+  p.send({ type: 'count', at: 0, beats: 4, seq: 1 })
+  p.send({ type: 'stop', seq: 2 })
+  assert.ok(p.render(1)[0].every((x) => x === 0))
+  assert.deepEqual(posted[0], { type: 'count', seq: 1, frame: -1, latency: 0 })
+  assert.equal(posted.length, 2)
+  assert.equal(posted[1].seq, 2)
+  assert.equal(posted[1].playing, false)
 })

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Import folders · Bloodline</title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; padding: 16px; background: #d6d7d8; color: #161616; font: 16px/1.4 system-ui, sans-serif }
+  main { max-width: 900px; margin: auto; background: #f6f7f7; border: 1px solid #929598; padding: 24px }
+  h1 { margin: 0 0 16px; font-size: 24px }
+  h1 span { font-weight: 400; color: #56595c }
+  #drop { border: 2px dashed #85898e; padding: 24px; display: flex; flex-wrap: wrap; gap: 16px; align-items: center }
+  #drop.over { border-color: #2457a6; background: #dfebfc }
+  progress { width: 100%; margin-top: 16px }
+  #problems { color: #8b2626 }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums }
+  th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid #c4c6c8; overflow-wrap: anywhere }
+</style>
+</head>
+<body>
+<main>
+  <h1>Bloodline <span>/ Import folders and video sound</span></h1>
+  <div id="drop">
+    <span>Drop files or folders here</span>
+    <label>Files <input id="files" type="file" multiple></label>
+    <label>Folder <input id="folder" type="file" webkitdirectory></label>
+    <button id="stop" disabled>Stop</button>
+  </div>
+  <progress id="progress" value="0"></progress>
+  <p id="status" role="status">Nothing chosen</p>
+  <ul id="problems"></ul>
+  <table>
+    <thead><tr><th>File</th><th>Kind</th><th>Result</th></tr></thead>
+    <tbody id="list"></tbody>
+  </table>
+</main>
+<script type="module">
+  import { decodeAll, gather } from '../../web/gather.js'
+
+  const get = (id) => document.getElementById(id)
+  const context = new OfflineAudioContext(2, 1, 48000)
+  let stop
+
+  async function decode(file) {
+    const buffer = await context.decodeAudioData(await file.arrayBuffer())
+    const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i))
+    return { rate: buffer.sampleRate, channels }
+  }
+
+  async function run(source) {
+    stop?.abort()
+    const mine = (stop = new AbortController())
+    const { signal } = mine
+    // The browser empties a drop after the event, so this comes before anything that waits.
+    const listing = gather(source, { signal })
+    get('stop').disabled = false
+    get('list').replaceChildren()
+    get('problems').replaceChildren()
+    get('progress').removeAttribute('value')
+    get('status').textContent = 'Looking for files…'
+    const complain = (problems) => {
+      for (const { message } of problems) {
+        get('problems').append(Object.assign(document.createElement('li'), { textContent: message }))
+      }
+    }
+
+    const { files, problems, notice, stopped } = await listing
+    if (stop !== mine) return
+    complain(problems)
+    const cells = new Map()
+    for (const item of files) {
+      const row = get('list').insertRow()
+      row.insertCell().textContent = item.path
+      row.insertCell().textContent = item.kind
+      cells.set(item, row.insertCell())
+    }
+    const playable = files.filter(({ kind }) => kind === 'audio' || kind === 'video')
+    get('progress').max = playable.length || 1
+    get('progress').value = 0
+    const result = stopped ? { done: 0, problems: [], stopped } : await decodeAll(playable, {
+      decode,
+      signal,
+      each({ index, sample: { rate, channels }, sameAs }) {
+        let peak = 0
+        for (const channel of channels) for (const value of channel) peak = Math.max(peak, Math.abs(value))
+        const same = sameAs === undefined ? '' : `, same sound as ${playable[sameAs].path}`
+        cells.get(playable[index]).textContent =
+          `${(channels[0].length / rate).toFixed(2)} s, ${channels.length} ch, peak ${peak.toFixed(2)}${same}`
+      },
+      progress({ index, path, state, finished, total }) {
+        if (stop !== mine) return
+        if (state !== 'done') cells.get(playable[index]).textContent = state
+        get('progress').value = finished
+        get('status').textContent = `${finished} of ${total}: ${path}`
+      },
+    })
+    if (stop !== mine) return
+    complain(result.problems)
+    get('progress').value = get('progress').max
+    get('stop').disabled = true
+    get('status').textContent =
+      `${result.stopped ? 'Stopped' : 'Finished'}. ${files.length} files, ${result.done} decoded. ${notice}`
+  }
+
+  for (const id of ['files', 'folder']) get(id).addEventListener('change', ({ target }) => run(target.files))
+  get('stop').addEventListener('click', () => stop.abort())
+  addEventListener('dragover', (event) => {
+    event.preventDefault()
+    get('drop').classList.add('over')
+  })
+  addEventListener('dragleave', () => get('drop').classList.remove('over'))
+  addEventListener('drop', (event) => {
+    event.preventDefault()
+    get('drop').classList.remove('over')
+    run(event.dataTransfer)
+  })
+</script>
+</body>
+</html>

@@ -1,0 +1,130 @@
+/// Measure the same signals through audio's converter and both Bloodline settings.
+namespace convert
+
+priv const RATE_PAIRS: [(u32, u32); 5] = [(44100, 48000), (48000, 44100), (96000, 48000), (48000, 96000), (192000, 44100)]
+
+// A tone if lo == hi. Otherwise sweep smoothly from lo to hi in 200 ms.
+// The cosine slows down at the band edges and never leaves the band, even in the padding.
+priv fn probe(lo: f64, hi: f64, t: f64) -> f64 {
+    let phase = std.f64.PI * (lo + hi) * t - (hi - lo) * 0.2 * std.f64.sin(std.f64.PI * t / 0.2)
+    std.f64.sin(phase)
+}
+
+priv fn convert_probes(a: u32, b: u32, mode: Option<Quality>, xs: [f32]) -> Vec<f32> needs { std.r#test.Asserts } {
+    let n = xs.len * b.to_u64() / a.to_u64()
+    let ys = Vec.filled(n, 0.0f32)
+    let .Some(q) = mode else {
+        let s = audio.MonoResampler.new(a, b)
+        let count = s.process(xs, mut ys)
+        assert count.written + s.flush(mut ys[count.written..]) == n
+        return ys
+    }
+    let settings = Settings { input_rate: a, output_rate: b, frames: xs.len, quality: q, channels: 1, wrap: false }
+    let .Some(s) = Resampler.new(settings) else { assert false; return [] }
+    let empty: Vec<f32> = []
+    let sent = 0u64
+    while !s.is_finished() {
+        if s.next_frame() is .Some(at) { assert s.feed(xs[at..], []) > 0 }
+        sent += s.read(mut ys[sent..], mut empty)
+    }
+    assert sent == n
+    ys
+}
+
+priv fn power_db(power: f64) -> f64 { 10.0 * std.f64.log10(std.f64.max(1.0e-30, power)) }
+
+priv fn measure_response(a: u32, b: u32, mode: Option<Quality>, limit: f64) needs { std.r#test.Asserts } {
+    let nyquist = std.num.min(a, b).to_f64() * 0.5
+    let edge = std.f64.min(20000.0, nyquist * limit)
+    let probes: Vec<(f64, f64)> = [(100.0, 100.0)]
+    for k in 1..20u64 {
+        let hz = 1000.0 * k.to_f64()
+        if hz < edge { probes.push((hz, hz)) }
+    }
+    probes.push((edge, edge))
+    probes.push((100.0, edge))
+    if a > b {
+        let top = a.to_f64() * 0.5 - 50.0
+        for hz in [nyquist + 50.0, nyquist + 150.0, (nyquist + top) / 2.0, top] { probes.push((hz, hz)) }
+        probes.push((nyquist + 50.0, top))
+    } else {
+        probes.push((nyquist - 50.0, nyquist - 50.0))
+    }
+
+    // Concatenate probes, leaving 10 ms on both ends of each to discard filter transients.
+    let xs: Vec<f32> = []
+    for (lo, hi) in probes {
+        let slots = if lo == hi { 1u64 } else { 20u64 }
+        for i in 0..((slots + 2) * (a.to_u64() / 100)) {
+            xs.push(probe(lo, hi, i.to_f64() / a.to_f64() - 0.01).to_f32())
+        }
+    }
+    let ys = convert_probes(a, b, mode, xs)
+    let width = b.to_u64() / 100
+    let start = width
+    let ideal = Vec.filled(width, 0.0f64)
+    let level = 0.0f64
+    let low = 1000.0f64
+    let high = -1000.0f64
+    let worst = 0.0f64
+    let sweep = 0.0f64
+    for (lo, hi) in probes {
+        let slots = if lo == hi { 1u64 } else { 20u64 }
+        for slot in 0..slots {
+            // Fit the expected signal in each 10 ms window. A stopband tone should
+            // disappear entirely. The remaining energy includes every image and alias.
+            let dot = 0.0f64
+            let energy = 0.0f64
+            for i in 0..width {
+                let x = probe(lo, hi, (slot * width + i).to_f64() / b.to_f64())
+                ideal[i] = x
+                dot += x * ys[start + i].to_f64()
+                energy += x * x
+            }
+            let gain = if lo > nyquist { 0.0 } else { dot / energy }
+            if hi <= edge {
+                assert gain > 0.0
+                let value = power_db(gain * gain)
+                if lo == 1000.0 { level = value }
+                high = std.f64.max(high, value)
+                low = std.f64.min(low, value)
+            }
+            let error = 0.0f64
+            for i in 0..width {
+                let delta = ys[start + i].to_f64() - gain * ideal[i]
+                error += delta * delta
+            }
+            assert error.is_finite()
+            let power = 2.0 * error / width.to_f64()
+            if lo != hi && hi <= edge {
+                // Passband ripple also modulates a moving tone. Report it separately.
+                sweep = std.f64.max(sweep, power)
+            } else {
+                worst = std.f64.max(worst, power)
+            }
+            start += width
+        }
+        start += 2 * width
+    }
+    let residual = power_db(worst)
+    let ripple = high - low
+    let moving = power_db(sweep)
+    let _ = dbg("$a->$b 1k=$level low=$low high=$high ripple=$ripple residual=$residual passSweep=$moving")
+    if mode is .Some(q) {
+        assert low >= -0.01 && high <= 0.01 && ripple < 0.01
+        let limit_db = if q is .Export { -120.0 } else { -80.0 }
+        assert residual < limit_db && moving < limit_db
+    }
+}
+
+test "audio MonoResampler response to sines and sweeps" {
+    for (a, b) in RATE_PAIRS { measure_response(a, b, .None, 0.9) }
+}
+
+test "export response to sines and sweeps" {
+    for (a, b) in RATE_PAIRS { measure_response(a, b, .Some(.Export), 0.9) }
+}
+
+test "preview response to sines and sweeps" {
+    for (a, b) in RATE_PAIRS { measure_response(a, b, .Some(.Preview), 0.8) }
+}

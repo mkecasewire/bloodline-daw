@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bloodline note input test</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { font: 14px/1.5 system-ui, sans-serif; color: #161616; background: #edeeee }
+  body { max-width: 720px; margin: 24px auto; padding: 0 16px }
+  fieldset { border: 1px solid #8e9092; margin: 0 0 12px; padding: 10px 12px }
+  button, select, input { font: inherit; margin: 2px }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 }
+  .muted { color: #555 }
+  .piano { position: relative; height: 112px; display: flex; user-select: none; margin: 10px 0 4px }
+  .key { box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding-bottom: 6px; font-size: 12px; border: 1px solid #8e9092 }
+  .white { flex: 1; height: 112px; background: #fff; color: #161616 }
+  .white.active { background: #2457a6; color: #fff }
+  .black { position: absolute; top: 0; width: 6.2%; height: 68px; background: #222; color: #eee; z-index: 2; transform: translateX(-50%) }
+  .black.active { background: #2457a6; color: #fff }
+  .meters { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px }
+  meter { width: 100% }
+  #typing { width: 100%; box-sizing: border-box; padding: 4px 6px }
+  #log { font: 12px/1.45 ui-monospace, monospace; max-height: 240px; overflow: auto; background: #f7f7f7; border: 1px solid #8e9092; padding: 8px 8px 8px 28px }
+</style>
+</head>
+<body>
+<!-- For trying web/note-input.js by hand with real MIDI devices and computer keyboards. -->
+<h1>Note input test</h1>
+
+<fieldset>
+  <legend>MIDI</legend>
+  <div class="row">
+    <button id="connect" type="button">Connect MIDI</button>
+    <select id="inputs" aria-label="MIDI input">
+      <option value="">All MIDI inputs</option>
+    </select>
+    <span id="midi-status" class="muted">Not connected.</span>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>Computer keyboard</legend>
+  <div class="row">
+    <label><input id="keyboard" type="checkbox"> Play with the computer keyboard</label>
+    <span class="muted">Keys A–' (white) and W–P (black). Z/X octave, C/V velocity.</span>
+  </div>
+  <div class="row">
+    <span>Octave: <strong id="octave">4</strong></span>
+    <button id="oct-down" type="button" title="Octave down (Z)">−</button>
+    <button id="oct-up" type="button" title="Octave up (X)">+</button>
+    <span>Velocity: <strong id="velocity">80%</strong></span>
+    <button id="vel-down" type="button" title="Velocity down (C)">−</button>
+    <button id="vel-up" type="button" title="Velocity up (V)">+</button>
+  </div>
+  <div id="piano" class="piano" aria-hidden="true"></div>
+  <div class="row">
+    <input id="typing" type="text" placeholder="Type here to verify piano keys stay out of text fields">
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>Controls and sound</legend>
+  <div class="meters">
+    <div>Sustain: <strong id="sustain">Up</strong></div>
+    <div>Pitch bend: <strong id="bend">0.00</strong><meter id="bend-meter" min="-1" max="1" value="0"></meter></div>
+    <div>Modulation: <strong id="mod">0%</strong><meter id="mod-meter" min="0" max="1" value="0"></meter></div>
+    <div>Pressure: <strong id="pressure">0%</strong><meter id="pressure-meter" min="0" max="1" value="0"></meter></div>
+  </div>
+  <div class="row">
+    <label><input id="sound" type="checkbox"> Play a simple test tone</label>
+    <button id="release" type="button">Release all</button>
+    <button id="clear" type="button">Clear log</button>
+    <span class="muted">Active notes: <strong id="active">0</strong></span>
+  </div>
+</fieldset>
+
+<ol id="log" aria-live="polite"></ol>
+
+<script type="module">
+import { createNoteInput, KEYBOARD_KEYS } from '../../web/note-input.js'
+
+const $ = (id) => document.getElementById(id)
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
+const MAX_LOG = 50
+
+let context = null
+function ensureContext() {
+  context ??= new AudioContext({ latencyHint: 'interactive' })
+  if (context.state === 'suspended') context.resume().catch(() => {})
+  return context
+}
+
+function noteName(pitch) {
+  return `${NOTE_NAMES[pitch % 12]}${Math.floor(pitch / 12) - 1}`
+}
+
+function log(text) {
+  const list = $('log')
+  const item = document.createElement('li')
+  item.textContent = text
+  list.prepend(item)
+  while (list.children.length > MAX_LOG) list.lastElementChild.remove()
+}
+
+// Active voices by key (`source:deviceId:channel:pitch`), purely for the optional demo test tone and counter.
+const active = new Map()
+let bendSemitones = 0
+
+function voiceKey({ source, deviceId, channel, pitch }) {
+  return `${source}:${deviceId ?? ''}:${channel}:${pitch}`
+}
+
+function startTone(pitch, velocity) {
+  if (!$('sound').checked) return null
+  const ctx = ensureContext()
+  const osc = new OscillatorNode(ctx, {
+    type: 'triangle',
+    frequency: 440 * 2 ** ((pitch - 69 + bendSemitones) / 12),
+  })
+  const gain = new GainNode(ctx, { gain: 0.0001 })
+  const now = ctx.currentTime
+  gain.gain.linearRampToValueAtTime(0.18 * velocity, now + 0.008)
+  osc.connect(gain).connect(ctx.destination)
+  osc.start(now)
+  return { osc, gain, pitch }
+}
+
+function stopTone(voice) {
+  if (!voice || !context) return
+  const now = context.currentTime
+  voice.gain.gain.cancelScheduledValues(now)
+  voice.gain.gain.setTargetAtTime(0.0001, now, 0.015)
+  voice.osc.stop(now + 0.12)
+}
+
+function stopAllTones() {
+  for (const [key, entry] of active) {
+    stopTone(entry.voice)
+    entry.voice = null
+  }
+}
+
+// Draw the two-row keyboard diagram from KEYBOARD_KEYS.
+const keyElements = new Map()
+const whiteKeys = KEYBOARD_KEYS.filter((k) => !k.black)
+const piano = $('piano')
+let whitesBefore = 0
+for (const entry of KEYBOARD_KEYS) {
+  const el = document.createElement('div')
+  el.className = `key ${entry.black ? 'black' : 'white'}`
+  el.textContent = entry.label
+  if (entry.black) {
+    el.style.left = `${(whitesBefore / whiteKeys.length) * 100}%`
+  } else {
+    whitesBefore++
+  }
+  piano.append(el)
+  keyElements.set(entry.semitone, el)
+}
+
+function refreshPiano() {
+  const base = (input.octave() + 1) * 12
+  const soundingPitches = new Set([...active.values()].map((entry) => entry.pitch))
+  for (const [semitone, el] of keyElements) {
+    el.classList.toggle('active', soundingPitches.has(base + semitone))
+  }
+  $('active').textContent = String(active.size)
+}
+
+const input = createNoteInput({
+  context: () => context,
+  onNote(event) {
+    const key = voiceKey(event)
+    if (event.type === 'on') {
+      const prev = active.get(key)
+      if (prev) stopTone(prev.voice)
+      active.set(key, { pitch: event.pitch, voice: startTone(event.pitch, event.velocity) })
+      log(
+        `note on  ${noteName(event.pitch)} (${event.pitch}) vel=${event.velocity.toFixed(2)} ` +
+          `ch=${event.channel + 1} [${event.source}] t=${event.time.toFixed(3)}s`,
+      )
+    } else {
+      const prev = active.get(key)
+      if (prev) {
+        stopTone(prev.voice)
+        active.delete(key)
+      }
+      log(
+        `note off ${noteName(event.pitch)} (${event.pitch}) vel=${event.velocity.toFixed(2)} ` +
+          `ch=${event.channel + 1} [${event.source}] t=${event.time.toFixed(3)}s`,
+      )
+    }
+    refreshPiano()
+  },
+  onControl(event) {
+    if (event.type === 'sustain') {
+      $('sustain').textContent = event.down ? `Down (${Math.round(event.value * 100)}%)` : 'Up'
+    } else if (event.type === 'pitchBend') {
+      bendSemitones = event.value * 2
+      $('bend').textContent = event.value.toFixed(2)
+      $('bend-meter').value = event.value
+      if (context) {
+        for (const { voice } of active.values()) {
+          if (voice) voice.osc.frequency.setValueAtTime(440 * 2 ** ((voice.pitch - 69 + bendSemitones) / 12), context.currentTime)
+        }
+      }
+    } else if (event.type === 'modulation') {
+      $('mod').textContent = `${Math.round(event.value * 100)}%`
+      $('mod-meter').value = event.value
+    } else if (event.type === 'pressure') {
+      $('pressure').textContent = `${Math.round(event.value * 100)}%`
+      $('pressure-meter').value = event.value
+    }
+    log(`${event.type} val=${event.value.toFixed(3)} ch=${event.channel + 1} t=${event.time.toFixed(3)}s`)
+  },
+  onDevices(devices) {
+    const select = $('inputs')
+    const chosen = input.selectedInput() ?? ''
+    select.replaceChildren(
+      new Option('All MIDI inputs', ''),
+      ...devices.map((d) => new Option(d.manufacturer ? `${d.name} (${d.manufacturer})` : d.name, d.id)),
+    )
+    if (chosen && !devices.some((d) => d.id === chosen)) {
+      select.append(new Option(`Disconnected (${chosen})`, chosen))
+    }
+    select.value = chosen
+    $('midi-status').textContent = devices.length
+      ? `${devices.length} MIDI input${devices.length === 1 ? '' : 's'} connected.`
+      : 'MIDI connected. Plug in a keyboard to see it here.'
+    log(`devices: ${devices.length ? devices.map((d) => d.name).join(', ') : 'none'}`)
+  },
+  onProblem(text) {
+    $('midi-status').textContent = text
+    log(`problem: ${text}`)
+  },
+  onKeyboard({ enabled, octave, velocity }) {
+    $('keyboard').checked = enabled
+    $('octave').textContent = String(octave)
+    $('velocity').textContent = `${Math.round(velocity * 100)}%`
+    refreshPiano()
+  },
+})
+
+$('connect').addEventListener('click', async () => {
+  ensureContext()
+  await input.connectMidi()
+})
+$('inputs').addEventListener('change', () => input.selectInput($('inputs').value))
+$('keyboard').addEventListener('change', () => {
+  ensureContext()
+  input.setKeyboardEnabled($('keyboard').checked)
+})
+$('oct-down').addEventListener('click', () => input.setOctave(input.octave() - 1))
+$('oct-up').addEventListener('click', () => input.setOctave(input.octave() + 1))
+$('vel-down').addEventListener('click', () => input.setVelocity(Math.round(Math.max(0.1, input.velocity() - 0.1) * 100) / 100))
+$('vel-up').addEventListener('click', () => input.setVelocity(Math.round(Math.min(1, input.velocity() + 0.1) * 100) / 100))
+$('sound').addEventListener('change', () => {
+  if ($('sound').checked) ensureContext()
+  else stopAllTones()
+})
+$('release').addEventListener('click', () => input.releaseAll())
+$('clear').addEventListener('click', () => $('log').replaceChildren())
+window.addEventListener('pagehide', () => input.close())
+</script>
+</body>
+</html>

@@ -1,0 +1,55 @@
+/// Check intervals independently in frequency ratios with C set to 256 Hz.
+namespace tuning
+
+test "equal divisions cover all octave sizes from 5 to 53 and include quarter tones" {
+    for n in [0u32, 4, 54, std.u32.MAX] { assert equal(n).is_none() }
+    for n in 5..=53u32 {
+        let scale = equal(n).get()?
+        assert scale.cents.len() == n.to_u64()
+        let previous = 0.0f64
+        for step in scale.cents {
+            assert ((step - previous) * n.to_f64() - 1200.0).abs() < 1.0e-8
+            previous = step
+        }
+        assert previous == 1200.0
+    }
+    let hz = frequencies(equal(24).get()?, KeyboardMap { reference: 60, hz: 256.0 })?
+    assert (hz[72].get()? - 256.0 * std.f64.sqrt(2.0)).abs() < 1.0e-8
+    assert (hz[84].get()? - 512.0).abs() < 1.0e-8
+}
+
+test "pure and tempered fifths give different major thirds and accidentals" {
+    let map = KeyboardMap { reference: 60, hz: 256.0 }
+    let just = frequencies(temperament(.Just), map)?
+    assert (just[64].get()? - 320.0).abs() < 1.0e-8 // E at 5/4
+    assert (just[66].get()? - 360.0).abs() < 1.0e-8 // F# at 45/32
+    assert (just[70].get()? - 460.8).abs() < 1.0e-8 // Bb at 9/5
+    let pure = frequencies(temperament(.Pythagorean), map)?
+    assert (pure[67].get()? - 384.0).abs() < 1.0e-8
+    assert (pure[64].get()? - 324.0).abs() < 1.0e-8 // Four pure fifths, down two octaves.
+    assert (pure[63].get()? - 256.0 * 32.0 / 27.0).abs() < 1.0e-8 // Eb, three fifths down.
+    let mean = frequencies(temperament(.QuarterComma), map)?
+    assert (mean[67].get()? - 256.0 * std.f64.sqrt(std.f64.sqrt(5.0))).abs() < 1.0e-8
+    assert (mean[64].get()? - 320.0).abs() < 1.0e-8
+    assert (mean[68].get()? - 400.0).abs() < 1.0e-8 // G# at two pure major thirds.
+}
+
+test "well temperaments narrow the specified fifths and leave the others pure" {
+    let p = 531441.0f64 / 524288.0 // Pythagorean comma
+    let s = 81.0f64 / 80.0 // syntonic comma
+    for kind in [Temperament.WerckmeisterIII, .KirnbergerIII, .Vallotti] {
+        let hz = frequencies(temperament(kind), KeyboardMap { reference: 60, hz: 256.0 })?
+        // Name the roots by chromatic semitone above C. Check the closing fifth too.
+        for root in 0..12u64 {
+            let divisor = match kind {
+                .WerckmeisterIII if root is 0 | 7 | 2 | 11 => std.f64.pow(p, 0.25)
+                .KirnbergerIII if root is 0 | 7 | 2 | 9 => std.f64.pow(s, 0.25)
+                .KirnbergerIII if root == 6 => p / s
+                .Vallotti if root is 5 | 0 | 7 | 2 | 9 | 4 => std.f64.pow(p, 1.0 / 6.0)
+                _ => 1.0
+            }
+            let expected = hz[60 + root].get()? * 1.5 / divisor
+            assert (hz[67 + root].get()? - expected).abs() < 1.0e-8
+        }
+    }
+}

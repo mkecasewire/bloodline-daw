@@ -1,0 +1,192 @@
+namespace fx
+
+/// Applies short linear fades at the ends of a segment so joins add no broadband click.
+priv fn de_ess_test_fade(mut xs: [f32], fade: u64) {
+    let n = xs.len()
+    let edge = std.num.min(fade, n / 2)
+    for i in 0..edge {
+        let w = i.to_f32() / edge.to_f32()
+        xs[i] *= w
+        xs[n - 1 - i] *= w
+    }
+}
+
+/// Synthesizes a voiced vowel with fundamental and formants in 150..1100 Hz.
+priv fn de_ess_test_vowel(frames: u64, rate: f64) -> Vec<f32> {
+    let xs: Vec<f32> = Vec.with_capacity(frames)
+    for i in 0..frames {
+        let t = i.to_f64() / rate
+        let s = 0.25 * std.f64.sin(TAU * 150.0 * t) + 0.20 * std.f64.sin(TAU * 500.0 * t) + 0.12 * std.f64.sin(TAU * 1100.0 * t)
+        xs.push(s.to_f32())
+    }
+    de_ess_test_fade(mut xs, frames_in(0.005, rate))
+    xs
+}
+
+/// Synthesizes a band-limited "s" sibilant centered near 6.8 kHz.
+priv fn de_ess_test_sibilant(frames: u64, rate: f64, seed: u64) -> Vec<f32> {
+    let f1 = svf64_new()
+    let f2 = svf64_new()
+    svf64_tune(mut f1, rate, 6800.0, 2.0)
+    svf64_tune(mut f2, rate, 6800.0, 2.0)
+    let state = seed
+    let xs: Vec<f32> = Vec.with_capacity(frames)
+    for _ in 0..frames {
+        let raw = audio.rng_bipolar(mut state).to_f64()
+        let (_, b1, _) = svf64_step(mut f1, raw)
+        let (_, b2, _) = svf64_step(mut f2, b1)
+        xs.push((1.5 * b2).to_f32())
+    }
+    de_ess_test_fade(mut xs, frames_in(0.005, rate))
+    xs
+}
+
+/// Builds a vocal phrase: 250 ms vowel, 250 ms "s" sibilant, 500 ms vowel (at 48 kHz).
+priv fn de_ess_test_phrase(rate: f64) -> Vec<f32> {
+    let v1 = de_ess_test_vowel(12_000, rate)
+    let sib = de_ess_test_sibilant(12_000, rate, 42)
+    let v2 = de_ess_test_vowel(24_000, rate)
+    let xs: Vec<f32> = Vec.with_capacity(48_000)
+    for x in v1 { xs.push(x) }
+    for x in sib { xs.push(x) }
+    for x in v2 { xs.push(x) }
+    xs
+}
+
+test "de-esser leaves a vowel untouched and strongly attenuates an s sibilant" {
+    let vowel = de_ess_test_vowel(24_000, 48_000.0)
+    let d_vowel = device(DE_ESSER, RATE, [
+        (DE_ESS_FREQ, 6500.0), (DE_ESS_THRESHOLD, -24.0), (DE_ESS_RANGE, 12.0), (DE_ESS_LISTEN, 0.0),
+    ])
+    let (vl, vr) = both(mut d_vowel, vowel)
+    assert vl == vr
+    let vowel_change = (10.0 * std.f64.log10(power(vl[2000..22_000]) / power(vowel[2000..22_000]))).abs()
+    assert vowel_change < 0.5
+    assert d_vowel.reduction() < 0.2
+
+    let sib = de_ess_test_sibilant(24_000, 48_000.0, 17)
+    let d_sib = device(DE_ESSER, RATE, [
+        (DE_ESS_FREQ, 6500.0), (DE_ESS_THRESHOLD, -24.0), (DE_ESS_RANGE, 12.0), (DE_ESS_LISTEN, 0.0),
+    ])
+    let (sl, sr) = both(mut d_sib, sib)
+    assert sl == sr
+    let sib_cut = 10.0 * std.f64.log10(power(sib[4000..22_000]) / power(sl[4000..22_000]))
+    assert sib_cut > 6.0
+    assert d_sib.reduction() > 8.0
+    assert d_sib.reduction() <= 12.01
+}
+
+test "de-esser handles a vowel-sibilant-vowel phrase without crushing surrounding vowels" {
+    let phrase = de_ess_test_phrase(48_000.0)
+    let d = device(DE_ESSER, RATE, [
+        (DE_ESS_FREQ, 6500.0), (DE_ESS_THRESHOLD, -24.0), (DE_ESS_RANGE, 12.0), (DE_ESS_LISTEN, 0.0),
+    ])
+    let (out, _) = both(mut d, phrase)
+
+    let v1_change = (10.0 * std.f64.log10(power(out[2000..11_000]) / power(phrase[2000..11_000]))).abs()
+    let sib_cut = 10.0 * std.f64.log10(power(phrase[14_000..23_000]) / power(out[14_000..23_000]))
+    let v2_change = (10.0 * std.f64.log10(power(out[38_000..47_000]) / power(phrase[38_000..47_000]))).abs()
+    assert v1_change < 0.5
+    assert sib_cut > 6.0
+    assert v2_change < 0.5
+}
+
+test "de-esser listen mode outputs the exact removed signal, silent on vowels and loud on sibilance" {
+    let phrase = de_ess_test_phrase(48_000.0)
+    let d_out = device(DE_ESSER, RATE, [
+        (DE_ESS_FREQ, 6500.0), (DE_ESS_THRESHOLD, -24.0), (DE_ESS_RANGE, 12.0), (DE_ESS_LISTEN, 0.0),
+    ])
+    let d_lis = device(DE_ESSER, RATE, [
+        (DE_ESS_FREQ, 6500.0), (DE_ESS_THRESHOLD, -24.0), (DE_ESS_RANGE, 12.0), (DE_ESS_LISTEN, 1.0),
+    ])
+    let (de_l, de_r) = both(mut d_out, phrase)
+    let (lis_l, lis_r) = both(mut d_lis, phrase)
+
+    for i in 0..phrase.len() {
+        assert ((de_l[i] + lis_l[i]) - phrase[i]).abs() < 1.0e-5
+        assert ((de_r[i] + lis_r[i]) - phrase[i]).abs() < 1.0e-5
+    }
+    // Nearly silent during both vowels, strong during the "s" sibilant.
+    assert peak(lis_l[2000..11_000]) < 1.0e-4
+    assert power(lis_l[14_000..23_000]) > 0.25 * power(phrase[14_000..23_000])
+    assert peak(lis_l[40_000..47_000]) < 1.0e-4
+
+    // With Range = 0 nothing is removed, so Listen outputs exact silence.
+    let quiet_lis = device(DE_ESSER, RATE, [
+        (DE_ESS_FREQ, 6500.0), (DE_ESS_THRESHOLD, -60.0), (DE_ESS_RANGE, 0.0), (DE_ESS_LISTEN, 1.0),
+    ])
+    let (ql, qr) = both(mut quiet_lis, phrase)
+    assert peak(ql) == 0.0
+    assert peak(qr) == 0.0
+}
+
+test "de-esser frequency tuning targets its band across sample rates" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let frames = frames_in(0.3, rate)
+        let settle = frames / 2
+        let low_s = sine(frames, 3500.0, 0.5, rate)
+        let high_s = sine(frames, 9000.0, 0.5, rate)
+
+        let d_low_a = device(DE_ESSER, rate.to_f32(), [(DE_ESS_FREQ, 3500.0), (DE_ESS_THRESHOLD, -24.0), (DE_ESS_RANGE, 12.0)])
+        let (ll, _) = both(mut d_low_a, low_s)
+        let d_low_b = device(DE_ESSER, rate.to_f32(), [(DE_ESS_FREQ, 3500.0), (DE_ESS_THRESHOLD, -24.0), (DE_ESS_RANGE, 12.0)])
+        let (lh, _) = both(mut d_low_b, high_s)
+        assert -db(peak(ll[settle..]).to_f64() / 0.5) > 10.0
+        assert -db(peak(lh[settle..]).to_f64() / 0.5) < 2.5
+
+        let d_hi_a = device(DE_ESSER, rate.to_f32(), [(DE_ESS_FREQ, 9000.0), (DE_ESS_THRESHOLD, -24.0), (DE_ESS_RANGE, 12.0)])
+        let (hl, _) = both(mut d_hi_a, low_s)
+        let d_hi_b = device(DE_ESSER, rate.to_f32(), [(DE_ESS_FREQ, 9000.0), (DE_ESS_THRESHOLD, -24.0), (DE_ESS_RANGE, 12.0)])
+        let (hh, _) = both(mut d_hi_b, high_s)
+        assert -db(peak(hl[settle..]).to_f64() / 0.5) < 2.5
+        assert -db(peak(hh[settle..]).to_f64() / 0.5) > 10.0
+    }
+
+    // Frequency above Nyquist at 8 kHz clamps cleanly without instability.
+    let low_sr = device(DE_ESSER, 8000.0, [(DE_ESS_FREQ, 12_000.0), (DE_ESS_THRESHOLD, -30.0), (DE_ESS_RANGE, 18.0)])
+    let (l, r) = both(mut low_sr, noise(2000, 0.5, 9))
+    assert std.f32.is_finite(peak(l))
+    assert std.f32.is_finite(peak(r))
+    assert peak(l) < 10.0
+}
+
+test "de-esser reduction tracks actual center-band cut and links stereo sidechain" {
+    let tone = sine(24_000, 6500.0, 0.5, 48_000.0)
+    let d = device(DE_ESSER, RATE, [(DE_ESS_FREQ, 6500.0), (DE_ESS_THRESHOLD, -24.0), (DE_ESS_RANGE, 12.0)])
+    let (l, _) = both(mut d, tone)
+    let actual_cut = -db(peak(l[12_000..]).to_f64() / 0.5)
+    assert (actual_cut - 12.0).abs() < 0.3
+    assert (d.reduction().to_f64() - actual_cut).abs() < 0.3
+
+    // Sibilance on right engages sidechain without attenuating a 500 Hz tone on left.
+    let stereo = device(DE_ESSER, RATE, [(DE_ESS_FREQ, 6500.0), (DE_ESS_THRESHOLD, -24.0), (DE_ESS_RANGE, 12.0)])
+    let left = sine(24_000, 500.0, 0.2, 48_000.0)
+    let right = sine(24_000, 6500.0, 0.5, 48_000.0)
+    play(mut stereo, mut left, mut right, 256)
+    assert stereo.reduction() > 10.0
+    assert db(peak(left[12_000..]).to_f64() / 0.2).abs() < 0.2
+    assert -db(peak(right[12_000..]).to_f64() / 0.5) > 10.0
+}
+
+test "de-esser is bit-exact neutral at zero range and reset clears reduction" {
+    let input = noise(4000, 0.9, 88)
+    input[100] = std.f32.MAX
+    input[101] = -std.f32.MAX
+    input[200] = 1.0e-30
+
+    let neutral = device(DE_ESSER, RATE, [
+        (DE_ESS_FREQ, 6500.0), (DE_ESS_THRESHOLD, -60.0), (DE_ESS_RANGE, 0.0), (DE_ESS_LISTEN, 0.0),
+    ])
+    let (l, r) = both(mut neutral, input)
+    assert l == input
+    assert r == input
+    assert neutral.reduction() == 0.0
+
+    let active = device(DE_ESSER, RATE, [
+        (DE_ESS_FREQ, 6500.0), (DE_ESS_THRESHOLD, -24.0), (DE_ESS_RANGE, 12.0), (DE_ESS_LISTEN, 0.0),
+    ])
+    let _ = both(mut active, de_ess_test_sibilant(12_000, 48_000.0, 23))
+    assert active.reduction() > 8.0
+    active.reset()
+    assert active.reduction() == 0.0
+}

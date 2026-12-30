@@ -41,6 +41,7 @@ pub fn Model.place(mut m: Model, at: f64, playing: bool) {
 pub fn Model.transport(mut m: Model, at: f64, playing: bool) {
     if !at.is_finite() || at < 0.0 { return }
     m.stale = true
+    if m.follow_take(at, playing) { return }
     if playing && m.clock.playing {
         m.clock.report = .Some(at)
     } else {
@@ -52,7 +53,10 @@ pub fn Model.transport(mut m: Model, at: f64, playing: bool) {
 /// Moves time on before a frame is drawn.
 pub fn Model.tick(mut m: Model, now: u64) {
     // The UI clock never runs backwards.
-    m.clock.now = std.num.max(now, m.clock.now)
+    let before = m.clock.now
+    m.clock.now = std.num.max(now, before)
+    // No further than a tenth of a second at once, should a frame take longer.
+    m.scroll_drag(std.f64.min(0.1, (m.clock.now - before).to_f64() / 1000000000.0))
     m.list_files()
     if !m.clock.playing { return }
     m.stale = true
@@ -75,6 +79,11 @@ pub fn Model.meters(mut m: Model, peaks: [f32]) {
     for i in 0..std.num.min(peaks.len(), 2 + 2 * session.MAX_TRACKS) {
         let was = if i < old.len() && m.clock.playing { old[i] } else { Level {} }
         let x = if peaks[i].is_finite() { std.f64.max(0.0, peaks[i].to_f64()) } else { 0.0 }
+        let tracks = m.song.project().tracks.view_of()
+        if x > 1.0 && i / 2 <= tracks.len() {
+            let id = if i < 2 { 0 } else { tracks[i / 2 - 1].id }
+            if !m.overs.contains(id) { m.overs.push(id) }
+        }
         m.levels.push(Level { now: std.f64.max(x, was.now * 0.8), peak: std.f64.max(x, was.peak * 0.97) })
     }
     m.stale = true
