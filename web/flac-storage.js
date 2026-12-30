@@ -102,9 +102,13 @@ export function encodeFlacSample(x, sample, format) {
       const need = x.bl_flac_take(handle, outPtr, outCap) >>> 0
       if (!need) return null
       if (need > outCap) {
-        if (outPtr) x.blood_free(outPtr, outCap)
+        if (outPtr) {
+          x.blood_free(outPtr, outCap)
+          outPtr = 0
+          outCap = 0
+        }
+        outPtr = alloc(x, need)
         outCap = need
-        outPtr = alloc(x, outCap)
         if ((x.bl_flac_take(handle, outPtr, outCap) >>> 0) !== need) return false
       }
       return new Uint8Array(x.memory.buffer, outPtr, need).slice()
@@ -158,9 +162,13 @@ export function encodeFlacSample(x, sample, format) {
       parts.push(tail)
     }
     if (outCap < 42) {
-      if (outPtr) x.blood_free(outPtr, outCap)
+      if (outPtr) {
+        x.blood_free(outPtr, outCap)
+        outPtr = 0
+        outCap = 0
+      }
+      outPtr = alloc(x, 42)
       outCap = 42
-      outPtr = alloc(x, outCap)
     }
     if ((x.bl_flac_header(handle, outPtr, outCap) >>> 0) !== 42) return null
     parts[0] = new Uint8Array(x.memory.buffer, outPtr, 42).slice()
@@ -228,8 +236,10 @@ export function decodeFlacSample(x, record) {
         const n = x.bl_flac_dec_take(handle, outPtr, outCap) >>> 0
         if (n > outCap) {
           x.blood_free(outPtr, outCap * 4)
+          outPtr = 0
+          outCap = 0
+          outPtr = alloc(x, n * 4)
           outCap = n
-          outPtr = alloc(x, outCap * 4)
           if ((x.bl_flac_dec_take(handle, outPtr, outCap) >>> 0) !== n) throw Error('FLAC decoded block size changed')
         }
         if (n % count !== 0) throw Error('Incomplete FLAC frame')
@@ -376,11 +386,18 @@ function workerChannel(loadWasm, workerUrl, idleMs = 0) {
       worker.onerror = (event) => drop(Error(event.message?.replace(/^Uncaught Error: /, '') || 'FLAC worker failed'))
     }
     const id = ++seq
-    const message = sentWasm ? { seq: id, ...payload } : { seq: id, wasm, ...payload }
-    sentWasm = true
+    const first = !sentWasm
+    const message = first ? { seq: id, wasm, ...payload } : { seq: id, ...payload }
     return new Promise((resolve, reject) => {
       pending.set(id, { resolve, reject })
-      worker.postMessage(message, [...new Set(transfer)])
+      try {
+        worker.postMessage(message, [...new Set(transfer)])
+        if (first) sentWasm = true
+      } catch (error) {
+        pending.delete(id)
+        armIdle()
+        reject(error)
+      }
     })
   }
 
@@ -394,16 +411,20 @@ function workerChannel(loadWasm, workerUrl, idleMs = 0) {
 }
 
 /** Browser FLAC storage backend: separate decode and background-compress workers so playback never waits on encoding. */
-export function createFlacStorage(loadWasm, { workerUrl = new URL('./flac-storage-worker.js', import.meta.url), idle = defaultIdle } = {}) {
+export function createFlacStorage(loadWasm, { workerUrl = new URL('./flac-storage-worker.js', import.meta.url), idle = defaultIdle, idleMs = IDLE_TERMINATE_MS } = {}) {
   const decoder = workerChannel(loadWasm, workerUrl, 0)
-  const encoder = workerChannel(loadWasm, workerUrl, IDLE_TERMINATE_MS)
+  const encoder = workerChannel(loadWasm, workerUrl, idleMs)
   return {
     compress(sample) {
-      const transfer = sample.channels.map((ch) => ch.buffer)
+      const transfer = Array.isArray(sample?.channels)
+        ? sample.channels.filter((ch) => ch?.buffer instanceof ArrayBuffer).map((ch) => ch.buffer)
+        : []
       return encoder.ask({ type: 'compress', sample }, transfer)
     },
     decode(record) {
-      const buffers = record.parts ? record.parts.map((p) => p.buffer) : [record.data.buffer]
+      const buffers = Array.isArray(record?.parts)
+        ? record.parts.filter((p) => p?.buffer instanceof ArrayBuffer).map((p) => p.buffer)
+        : record?.data?.buffer instanceof ArrayBuffer ? [record.data.buffer] : []
       return decoder.ask({ type: 'decode', record }, buffers)
     },
     idle,

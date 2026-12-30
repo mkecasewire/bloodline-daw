@@ -824,3 +824,162 @@ test('createFlacStorage uses separate decode and compress workers so playback de
     globalThis.Worker = OriginalWorker
   }
 })
+
+test('alloc OOM during buffer resize in encodeFlacSample and decodeFlacSample never double-frees or leaks', () => {
+  function trackedX(failOnAlloc, overrides = {}) {
+    const x = instantiate(engineModule)
+    const live = new Map()
+    let allocCalls = 0
+    let freeErrors = []
+    const wrapped = {
+      ...x,
+      get memory() { return x.memory },
+      blood_alloc(bytes, align) {
+        allocCalls++
+        if (allocCalls === failOnAlloc) return 0
+        const ptr = x.blood_alloc(bytes, align) >>> 0
+        if (ptr) live.set(ptr, bytes)
+        return ptr
+      },
+      blood_free(ptr, bytes) {
+        if (!live.has(ptr)) {
+          freeErrors.push(`double or unknown free of ptr=${ptr} size=${bytes}`)
+          return
+        }
+        if (live.get(ptr) !== bytes) {
+          freeErrors.push(`wrong-size free of ptr=${ptr}: freed ${bytes}, allocated ${live.get(ptr)}`)
+          return
+        }
+        live.delete(ptr)
+        x.blood_free(ptr, bytes)
+      },
+      ...overrides,
+    }
+    return { wrapped, live, freeErrors, allocCount: () => allocCalls }
+  }
+
+  // 1. encodeFlacSample takeChunk resize OOM: chunk 1 silent (small FLAC) -> chunk 2 complex (larger FLAC triggers grow).
+  {
+    const frames = 200000
+    const l = new Float32Array(frames)
+    const r = new Float32Array(frames)
+    const loud = musicalPcm(frames - 131072, { channels: 2, bits: 16 })
+    l.set(loud.channels[0], 131072)
+    r.set(loud.channels[1], 131072)
+    const sample = { rate: 48000, channels: [l, r] }
+    // Alloc #1 = inPtr, #2 = first small outPtr, #3 = larger outPtr resize (triggers OOM after freeing #2).
+    const t = trackedX(3)
+    assert.throws(() => encodeFlacSample(t.wrapped, sample, { bits: 16, scale: 'pow2' }), /Out of memory/)
+    assert.equal(t.allocCount(), 3)
+    assert.deepEqual(t.freeErrors, [])
+    assert.equal(t.live.size, 0)
+  }
+
+  // 2. encodeFlacSample header resize OOM: short silence yields <42-byte tail, then header alloc grows to 42 bytes.
+  {
+    const sample = { rate: 48000, channels: [new Float32Array(64)] }
+    // Alloc #1 = inPtr, #2 = small tail outPtr (<42 bytes), #3 = 42-byte header resize (triggers OOM after freeing #2).
+    const t = trackedX(3)
+    assert.throws(() => encodeFlacSample(t.wrapped, sample, { bits: 16, scale: 'pow2' }), /Out of memory/)
+    assert.equal(t.allocCount(), 3)
+    assert.deepEqual(t.freeErrors, [])
+    assert.equal(t.live.size, 0)
+  }
+
+  // 3. decodeFlacSample output resize OOM: report larger decoded block than initial outCap, fail resize alloc.
+  {
+    const sample = musicalPcm(8192, { channels: 2, bits: 16 })
+    const encoded = compressAndVerify(engineX, sample)
+    assert.ok(encoded)
+    // Alloc #1 = inPtr, #2 = initial outPtr, #3 = infoPtr, #4 = resized outPtr (triggers OOM after freeing #2).
+    let takeCalls = 0
+    const t = trackedX(4, {
+      bl_flac_dec_take(h, ptr, cap) {
+        takeCalls++
+        if (takeCalls === 1) return cap + 16
+        return engineX.bl_flac_dec_take(h, ptr, cap)
+      },
+    })
+    assert.throws(() => decodeFlacSample(t.wrapped, encoded), /Out of memory/)
+    assert.equal(t.allocCount(), 4)
+    assert.deepEqual(t.freeErrors, [])
+    assert.equal(t.live.size, 0)
+  }
+})
+
+test('synchronous postMessage throw on first message does not poison sentWasm or leak pending/idle teardown, and malformed inputs reject cleanly', async () => {
+  const sample = musicalPcm(8192, { bits: 16 })
+  const encoded = compressAndVerify(engineX, sample)
+  const wasmBytes = await readFile(new URL('../dist/engine.wasm', import.meta.url))
+  const OriginalWorker = globalThis.Worker
+  const workers = []
+
+  globalThis.Worker = class FaultyFirstPostWorker {
+    constructor() {
+      this.x = null
+      this.terminated = false
+      this.failedOnce = false
+      workers.push(this)
+    }
+    postMessage(data) {
+      if (!this.failedOnce) {
+        this.failedOnce = true
+        throw new DOMException('Simulated DataCloneError', 'DataCloneError')
+      }
+      queueMicrotask(() => {
+        if (this.terminated) return
+        try {
+          if (data.wasm) this.x = instantiate(new WebAssembly.Module(data.wasm))
+          if (!this.x) throw Error('FLAC worker has no audio engine')
+          if (data.type === 'compress') {
+            const result = compressAndVerify(this.x, data.sample)
+            this.onmessage?.({ data: { seq: data.seq, ok: true, result } })
+          } else if (data.type === 'decode') {
+            const result = decodeFlacSample(this.x, data.record)
+            this.onmessage?.({ data: { seq: data.seq, ok: true, result } })
+          }
+        } catch (error) {
+          this.onmessage?.({ data: { seq: data.seq, ok: false, message: error.message } })
+        }
+      })
+    }
+    terminate() { this.terminated = true }
+  }
+
+  try {
+    const flac = createFlacStorage(
+      async () => wasmBytes.buffer.slice(wasmBytes.byteOffset, wasmBytes.byteOffset + wasmBytes.byteLength),
+      { idleMs: 25 },
+    )
+
+    // First compress throws synchronously in postMessage -> must NOT poison sentWasm or leak pending.
+    await assert.rejects(
+      flac.compress({ rate: sample.rate, channels: sample.channels.map((c) => c.slice()) }),
+      /Simulated DataCloneError/,
+    )
+    // Idle termination fires even after a failed first postMessage (pending was cleaned up).
+    const firstEncoder = workers[0]
+    await new Promise((r) => setTimeout(r, 50))
+    assert.equal(firstEncoder.terminated, true, 'encoder worker should idle-terminate when pending is empty')
+
+    // First decode throws synchronously; immediate second decode on the SAME worker still receives wasm and succeeds!
+    await assert.rejects(
+      flac.decode({ ...encoded, data: encoded.data.slice() }),
+      /Simulated DataCloneError/,
+    )
+    const decoded = await flac.decode({ ...encoded, data: encoded.data.slice() })
+    assert.ok(sameFloatBits(sample, decoded), 'second decode on same worker must still receive wasm and succeed')
+
+    // Malformed records reject cleanly via worker validation instead of throwing a raw TypeError on .buffer/.map.
+    await assert.rejects(flac.decode({ format: 'flac' }), /Invalid FLAC|Missing stored FLAC/)
+    await assert.rejects(flac.decode(null), /Not a stored FLAC record/)
+    // Fresh encoder worker fails once, then malformed compress input returns null cleanly.
+    await assert.rejects(flac.compress({}), /Simulated DataCloneError/)
+    assert.equal(await flac.compress({}), null)
+
+    flac.close()
+  } finally {
+    globalThis.Worker = OriginalWorker
+  }
+})
+
