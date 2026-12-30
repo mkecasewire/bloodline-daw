@@ -200,7 +200,7 @@ test "stretched audio is saved, and a file with impossible values is refused" {
 // The first cell of the plan: sample, offset, length, once, speed and whether it counts in beats.
 priv fn cell_row(s: Session) -> Vec<f64> {
     let w = read_words(s, 0.0)
-    let at = w.len() - 12 * w[19].to_u64()
+    let at = w.len() - 13 * w[19].to_u64()
     [w[at + 3], w[at + 4], w[at + 5], w[at + 9], w[at + 10], w[at + 11]]
 }
 

@@ -158,6 +158,8 @@ pub enum Msg {
     Filter { change: ui.FieldChange }
     Version { action: VersionAction }
     EditDone
+    /// The same by the Enter key, after which the launcher has its keys again.
+    EditEntered
     Edit { what: Editing }
     Escape
     Open { menu: Menu }

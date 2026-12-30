@@ -11,9 +11,9 @@ pub enum Start { Now, Beat, Bar }
 @derive(Copy, Eq)
 pub struct Place { pub row: u32, pub track: u32 }
 
-/// What can be put into a cell.
+/// What can be put into a cell. A file of a known tempo follows the song; 0 is for one that does not.
 @derive(Copy, Eq)
-pub enum Filling { Stop, File { sample: u32 }, Notes, Song { clip: u32 }, Copy { from: Place }, Move { from: Place } }
+pub enum Filling { Stop, File { sample: u32, bpm: f64 }, Notes, Song { clip: u32 }, Copy { from: Place }, Move { from: Place } }
 
 /// What was copied. A clip is found by its id, so moving it does no harm.
 @derive(Copy, Eq)
@@ -33,7 +33,7 @@ pub struct Playing {
 
 /// Commands around the grid. `Do` acts on the grid's cursor.
 @derive(Copy)
-pub enum LauncherAct { Toggle, Start { start: Start }, Do { action: GridAction }, Once { on: bool }, Replace, MoveRow { down: bool }, DeleteRow, CopyClips, Details, Bars { bars: u32 }, NewNotes, ToSong, Follow { act: FollowAct }, RowKey { n: u32 }, Record, Length { bars: u32 } }
+pub enum LauncherAct { Toggle, Start { start: Start }, Do { action: GridAction }, Once { on: bool }, Replace, MoveRow { down: bool }, DeleteRow, CopyClips, Details, Bars { bars: u32 }, NewNotes, ToSong, Follow { act: FollowAct }, RowKey { n: u32 }, Record, Length { bars: u32 }, Window { act: WindowAct } }
 
 /// The launcher's view and what the engine said. None of it is saved or undone.
 pub struct Launcher {
@@ -61,6 +61,8 @@ pub struct Launcher {
     pub pad_col: u64 = 0
     /// The bars that a recording into a cell lasts, 0 until it is stopped.
     pub length: u32 = 0
+    /// The part of a cell that is being dragged in its details.
+    pub window: Option<HeldWindow> = .None
 }
 
 priv const LAUNCH: u32 = 154
@@ -237,11 +239,9 @@ pub fn Model.launcher_act(mut m: Model, act: LauncherAct) {
             m.launch.focus = true
         }
         .CopyClips => m.clips_to_launcher()
-        .Details => if m.clip_at(m.cursor_place()).is_some() { m.menu = .CellDetails }
-        .Bars { bars } => if m.cursor_place() is .Some(p) && m.song.cell(p.row, p.track) is .Some(c) && c.clip is .Some(x) {
-            let offset = x.offset
-            let _ = m.song.set_cell_window(p.row, p.track, offset, (bars * m.bars().at(0.0)).to_f64())
-        }
+        .Details => if m.clip_at(m.cursor_place()).is_some() { m.show_cell_details() }
+        .Bars { bars } => m.cell_bars(bars)
+        .Window { act: step } => m.window_act(step)
         .Follow { act: step } => m.follow_act(step)
         .RowKey { n } => m.row_key(n)
         .Record => m.record_cell(g.row)
@@ -287,7 +287,7 @@ pub fn Model.grid_action(mut m: Model) {
         .BackAll => { let _ = m.send_launch(BACK_ALL, 0.0, 0.0) }
         .Cancel => if track != 0 { let _ = m.send_launch(CANCEL, track.to_f64(), m.playing(track).seq) }
         .Details => if from is .Some(p) { m.open_cell(p) }
-        .Rename => m.notice = "A cell has the name of its recording or clip. Double-click a row or a track to rename it."
+        .Rename => if m.clip_at(from) is .Some(id) { m.start_edit(.ClipName { id }) } else { m.notice = "Only a cell with a loop has a name." }
         .RenameRow => if row != 0 { m.start_edit(.Row { id: row }) }
         .RenameTrack => if track != 0 { m.start_edit(.Track { id: track }) }
         .SelectTrack => if track != 0 { choose_track(mut m, track) }
@@ -322,7 +322,7 @@ pub fn Model.grid_action(mut m: Model) {
         .Solo => if m.song.track(track) is .Some(t) { let _ = m.song.set_track_solo(track, !t.solo) }
         .Transport => command(mut m, .PlayStop)
         .Record => m.record_cell(at.row)
-        .DropFile => if from is .Some(p) { m.ask_fill(.File { sample: m.launch.grid.source_id }, p) }
+        .DropFile => if from is .Some(p) { m.ask_fill(.File { sample: m.launch.grid.source_id, bpm: 0.0 }, p) }
         .DropClip => if from is .Some(p) { m.ask_fill(.Song { clip: m.launch.grid.source_id }, p) }
         .None | .Select | .SelectRow | .CloseDetails => ()
     }
@@ -376,16 +376,25 @@ pub fn Model.ask_fill(mut m: Model, what: Filling, to: Place) {
 
 priv fn Model.fill_cell(mut m: Model, what: Filling, to: Place) {
     if what is .Notes { m.new_cell_notes(to); return }
+    m.song.begin()
     let ok = match what {
         .Stop => m.song.set_cell_stop(to.row, to.track)
         .Notes => false
-        .File { sample } => m.song.set_cell_sample(to.row, to.track, sample).is_some()
+        .File { sample, bpm } => m.put_file(to, sample, bpm)
         .Song { clip } => m.song.set_cell_clip(to.row, to.track, clip).is_some()
         .Copy { from } => m.song.copy_cell(from.row, from.track, to.row, to.track)
         .Move { from } => m.song.move_cell(from.row, from.track, to.row, to.track)
     }
+    m.song.commit()
     if !ok { m.notice = if what is .File { .. } { NO_LOOP } else if what is .Song { .. } { NO_CELL } else { "The project is full." }; return }
     m.select_cell(to)
+}
+
+// Call it within a gesture. If the song is too fast or slow for the file, it keeps its own speed.
+priv fn Model.put_file(mut m: Model, to: Place, sample: u32, bpm: f64) -> bool {
+    let ok = m.song.set_cell_sample(to.row, to.track, sample).is_some()
+    if ok && bpm > 0.0 { let _ = m.song.set_cell_tempo(to.row, to.track, bpm) }
+    ok
 }
 
 // Brings the cursor to a cell just filled, so that L launches it.
@@ -427,7 +436,7 @@ priv fn Model.new_cell_notes(mut m: Model, to: Place) {
 // begins new notes.
 priv fn Model.open_cell(mut m: Model, p: Place) {
     if m.clip_at(.Some(p)) is .Some(id) {
-        if m.song.clip_notes(id).is_some() { m.open_cell_notes(id) } else { m.menu = .CellDetails }
+        if m.song.clip_notes(id).is_some() { m.open_cell_notes(id) } else { m.show_cell_details() }
     } else if m.song.cell(p.row, p.track).is_none() && m.song.track(p.track) is .Some(t) && t.instrument.is_some() {
         m.fill_cell(.Notes, p)
     }
@@ -558,17 +567,17 @@ pub fn Model.beside_cell(m: Model, x: f64, y: f64) -> Option<(Option<u32>, Optio
 }
 
 priv fn Model.drop_beside(mut m: Model, sample: u32, x: f64, y: f64) -> bool {
-    if m.beside_cell(x, y) is .Some((row, track)) { m.fill_beside(sample, row, track) } else { false }
+    if m.beside_cell(x, y) is .Some((row, track)) { m.fill_beside(sample, row, track, 0.0) } else { false }
 }
 
-// Fills a cell, in a new row or track for `.None`, as one undo step. False if the file does not fit.
-pub fn Model.fill_beside(mut m: Model, sample: u32, row: Option<u32>, col: Option<u32>) -> bool {
+// Fills a cell, in a new row or track for `.None`, as one undo step; `bpm` as in `Filling`. False if the file does not fit.
+pub fn Model.fill_beside(mut m: Model, sample: u32, row: Option<u32>, col: Option<u32>, bpm: f64) -> bool {
     let name = if m.song.sample(sample) is .Some(s) { s.name.clone() } else { return false }
     m.song.begin()
     let track: Option<u32> = if col.is_some() { col } else { m.song.add_track(name) }
     let line: Option<u32> = if row.is_some() { row } else { m.new_row() }
     let place: Option<Place> = if track is .Some(t) && line is .Some(r) { .Some(Place { row: r, track: t }) } else { .None }
-    let ok = place is .Some(p) && m.song.set_cell_sample(p.row, p.track, sample).is_some()
+    let ok = place is .Some(p) && m.put_file(p, sample, bpm)
     if !ok {
         m.song.cancel()
         if m.notice.is_empty() { m.notice = NO_LOOP }
@@ -604,7 +613,7 @@ fn Model.free_row(mut m: Model, track: u32, from: u64) -> Option<u32> {
 
 /// Puts a file into the selected cell, or into a new one if none is selected.
 pub fn Model.add_file_to_grid(mut m: Model, sample: u32) {
-    if m.cursor_place() is .Some(p) { m.ask_fill(.File { sample }, p); return }
+    if m.cursor_place() is .Some(p) { m.ask_fill(.File { sample, bpm: 0.0 }, p); return }
     let _ = m.drop_beside(sample, TIMELINE_X + GRID_LEFT, BAR_H + GRID_TOP)
 }
 
@@ -666,6 +675,12 @@ pub fn Model.title_at(m: Model, what: Editing) -> Option<(f64, f64, f64)> {
     if what is .Track { id } && g.tracks.find_index({ t => t.id == id }) is .Some(i) {
         if i < g.first_col || i >= g.first_col + g.visible_cols() { return .None }
         return .Some((GRID_LEFT + (i - g.first_col).to_f64() * GRID_TRACK + 5.0, 2.0, GRID_TRACK - 8.0))
+    }
+    // In its details, a cell has the field for its name there.
+    if what is .ClipName { id } && !(m.menu is .CellDetails) && g.cells.find_index({ c => c.id == id }) is .Some(i) {
+        let (row, col) = (i / g.tracks.len(), i % g.tracks.len())
+        if row < g.first_row || row >= g.first_row + g.visible_rows() || col < g.first_col || col >= g.first_col + g.visible_cols() { return .None }
+        return .Some((GRID_LEFT + (col - g.first_col).to_f64() * GRID_TRACK + 34.0, GRID_TOP + (row - g.first_row).to_f64() * g.row_h() + 2.0, GRID_TRACK - 38.0))
     }
     .None
 }
@@ -731,7 +746,7 @@ pub fn draw_cell_menu(mut v: ui.View<Msg>, m: Model) {
     let cell = if place is .Some(p) { m.song.cell(p.row, p.track).is_some() } else { false }
     let clip = m.clip_at(place).is_some()
     let noted = if m.clip_at(place) is .Some(id) { m.song.clip_notes(id).is_some() } else { false }
-    let count: f64 = if place.is_none() { 1.0 } else { 15.0 + if noted { 2.0 } else { 0.0 } + if clip { 5.0 } else { 0.0 } + if cell { 2.0 } else { 0.0 } }
+    let count: f64 = if place.is_none() { 1.0 } else { 15.0 + if noted { 2.0 } else { 0.0 } + if clip { 6.0 } else { 0.0 } + if cell { 2.0 } else { 0.0 } }
     panel(mut v, m, x, y, w, count * ITEM_H) { mut v =>
         if place.is_some() {
             if clip {
@@ -739,6 +754,7 @@ pub fn draw_cell_menu(mut v: ui.View<Msg>, m: Model) {
                 if noted { shortcut_item(mut v, "Edit notes", "Enter", w, on_cursor(.Details)) }
                 if noted { item(mut v, "groove", "Groove…", w, false, Msg.Groove { msg: .OpenCell }) }
                 shortcut_item(mut v, "Details…", if noted { "" } else { "Enter" }, w, Msg.Launcher { act: .Details })
+                shortcut_item(mut v, "Rename", "F2", w, on_cursor(.Rename))
                 item(mut v, "follows", "What follows…", w, false, Msg.Launcher { act: .Follow { act: .Open { row: false } } })
                 item(mut v, "colour", "Colour…", w, false, Msg.Open { menu: .ClipColour { x, y } })
                 item(mut v, "to-song", "Copy to the song", w, false, Msg.Launcher { act: .ToSong })
@@ -763,59 +779,6 @@ pub fn draw_cell_menu(mut v: ui.View<Msg>, m: Model) {
             item(mut v, "stop-all", "Stop grid", w, false, on_cursor(.StopAll))
         }
         item(mut v, "add-row", "Add row", w, false, on_cursor(.AddRow))
-    }
-}
-
-/// A cell's settings.
-pub fn draw_cell_details(mut v: ui.View<Msg>, m: Model) {
-    let .Some(p) = m.cursor_place() else { return }
-    let .Some(c) = m.song.cell(p.row, p.track) else { return }
-    let .Some(x) = c.clip else { return }
-    let w: f64 = 308.0
-    let notes = m.song.has_notes(x)
-    let h: f64 = if notes { 150.0 } else { 186.0 }
-    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
-        v.stack("cell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            // A click inside must not close the panel.
-            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
-            v.on_click(Msg.Tool { action: .Ignore })
-            v.decorative()
-            v.col("settings", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
-                line(mut v, "name", x.name, 13.0, ui.FACE_SEMIBOLD, TEXT)
-                line(mut v, "length", "${short_number(x.beats(m.bpm()), 2)} beats, ${short_number(x.seconds(m.bpm()), 2)} s", 11.0, 0, DIM_TEXT)
-                v.row("mode", ui.Box { h: px(24.0), gap: 12.0, align: .Center }) { mut v =>
-                    group(mut v, "end") { mut v =>
-                        button(mut v, "loop", "Repeat", if x.once { .Plain } else { .On }, 60.0, 22.0, true, Msg.Launcher { act: .Once { on: false } })
-                        button(mut v, "once", "Play once", if x.once { .On } else { .Plain }, 66.0, 22.0, true, Msg.Launcher { act: .Once { on: true } })
-                    }
-                    if !notes { slider(mut v, m, "gain", "Cell volume", .Cell { row: p.row, track: p.track }, 120.0) }
-                }
-                if !notes {
-                    v.row("tempo", ui.Box { h: px(40.0), gap: 8.0 }) { mut v =>
-                        draw_field(mut v, m, x.id, clip_sound_text(.Tempo, x.tempo, x.pitch), 0, "Clip tempo", .Tempo)
-                        draw_field(mut v, m, x.id, clip_sound_text(.Pitch, x.tempo, x.pitch), 1, "Pitch", .Pitch)
-                        v.col("follow", ui.Box { w: px(66.0), h: .Fill, justify: .End }) { mut v =>
-                            value_button(mut v, "press", "Follow tempo", "Follow", if x.tempo != 0.0 { .On } else { .Plain }, 66.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Follow { clip: x.id })
-                        }
-                    }
-                }
-                if notes {
-                    group(mut v, "bars") { mut v =>
-                        for bars in [1u32, 2, 4, 8] {
-                            let on = x.dur == (bars * m.bars().at(0.0)).to_f64()
-                            let text = if bars == 1 { "1 bar" } else { "$bars bars" }
-                            button(mut v, text, text, if on { .On } else { .Plain }, 58.0, 22.0, true, Msg.Launcher { act: .Bars { bars } })
-                        }
-                    }
-                }
-                v.space()
-                v.row("bottom", ui.Box { h: px(26.0) }) { mut v =>
-                    value_button(mut v, "follows", "What follows this cell", "What follows…", if x.then.is_some() { .On } else { .Plain }, 100.0, 26.0, ui.Font.aligned(11.0, 0, .Center), Msg.Launcher { act: .Follow { act: .Open { row: false } } })
-                    v.space()
-                    button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.Escape)
-                }
-            }
-        }
     }
 }
 

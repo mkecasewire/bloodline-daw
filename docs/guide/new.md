@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Name launcher loops and choose which part of them plays.** Press **F2** for a name and **Enter** for the picture of the
+  recording, then drag across it. A loop that plays changes at its next round. [Launcher: Start and length of the cell…](app)
+  Read more in [Launching loops](launcher.md).
 - **Press a key harder for more.** The aftertouch of your keyboard adds vibrato, opens the filter or raises the level, and is recorded
   with the notes. Open a note clip first. [Show pressure under the notes](app) Read more in [Play and record](playing.md).
 - **Draw automation with the keyboard.** Press A on a track or L on an audio clip, then N adds a point and the arrow keys move it.

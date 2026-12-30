@@ -68,7 +68,7 @@ test "wheels stay with a clip that goes through a cell, which plays them on its 
     // The launcher gets both curves of it, from its own beginning.
     let sent = read_words(s, 0.0)
     assert sent[17] == 2.0 && sent[18] == 6.0
-    let lane = sent.len() - 12 - 4 - 2 * 6 - 4 * 2
+    let lane = sent.len() - 13 - 4 - 2 * 6 - 4 * 2
     assert sent.slice(lane, lane + 8) == [4.0, 0.0, 0.0, 2.0, 4.0, 0.0, 1.0, 4.0]
     // Its curves can be changed there as well.
     let w = Wheels { bend: turns([(0.0, 1.0)]), modulation: [] }

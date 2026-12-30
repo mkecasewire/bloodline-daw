@@ -137,6 +137,7 @@ fn Engine.fit_pace(mut e: Engine) {
 fn Engine.follow_tempo(mut e: Engine, except: u32) {
     let bpm = e.grid.launcher.tempo()
     if bpm == e.grid.tempo { return }
+    let by = (if bpm == 0.0 { e.current.plan.bpm } else { bpm }) / if e.grid.tempo == 0.0 { e.current.plan.bpm } else { e.grid.tempo }
     e.grid.tempo = bpm
     if bpm == 0.0 {
         // Nothing of the song was heard, so it can go on where the beat is.
@@ -159,12 +160,15 @@ fn Engine.follow_tempo(mut e: Engine, except: u32) {
         let place = e.grid.launcher.cell_index(cell) ?? continue
         if e.grid.beats[place] == 0.0 { continue }
         let begin = e.grid.launcher.began(id) ?? continue
-        if e.grid.decks[k].now is .Notes(_) {
-            fit_notes(mut e.grid, place, e.rate)
+        if e.grid.decks[k].now is .Notes(list) {
+            fit_notes(mut e.grid, list, e.rate)
             // Rather a frame late than past a note on this very beat.
             e.grid.decks[k].at = std.f64.max(0.0, e.grid.launcher.frame().to_f64() - begin - 0.6).to_u64()
-        } else if e.grid.decks[k].now is .Cell(_, _) {
-            let next = cell_turn(mut e.grid, id, cell, begin, e.samples, declick, e.rate)
+        } else if e.grid.decks[k].now is .Cell(c, _) {
+            let next = if e.grid.launcher.renews(id) {
+                let moved = retimed(c, begin, e.grid.launcher.end(id) ?? c.end, by)
+                Turn.Cell(moved, voice_of(moved, e.samples, declick))
+            } else { cell_turn(mut e.grid, id, cell, begin, e.samples, declick, e.rate) }
             turn(mut e.grid.decks[k], move next, swap, true)
         }
     }

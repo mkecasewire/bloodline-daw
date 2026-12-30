@@ -96,7 +96,7 @@ lane   (4)   what, index, param, point_count                               × la
 point  (2)   at_s, value                                                   × point_count
 motion (8+n) what, index, param, shape, beats, depth, seed, n, n values     until the notes of cells
 cell note (4)  start_beat, end_beat, pitch*, velocity                      × notes of all cells
-cell   (12)  track_index, row_id, id, sample_id, offset_s, dur, gain, fade_in_s, fade_out_s, once, speed, in_beats   × cell_count
+cell   (13)  track_index, row_id, id, sample_id, offset_s, dur, gain, fade_in_s, fade_out_s, once, speed, in_beats, from   × cell_count
 ------------ whole - 1 words: without cells the changes of tempo and signature, if there are any ------------
 counts (2)   tempo_count, signature_count
 tempo  (3)   beat, bpm, ramp (0 or 1)                                      × tempo_count
@@ -161,7 +161,8 @@ Cells are those of the clip launcher, on ordinary tracks, at most one for each r
 other values are 0, with `speed` 1. Track, row and cell ids share one id space. A window lasts at least 20 ms and a sixteenth of a beat.
 `dur` is in beats if `in_beats` is 1, for notes and for audio that follows the tempo, and otherwise in seconds. `speed` is that of
 a clip. `once` is 0 to repeat, 1 to end, and 2 to repeat a sample that was made to go on from its end to its beginning, which
-then gets no fades at its cuts.
+then gets no fades at its cuts. `from` says where the window begins in the recording or the notes as they are stored. It only
+serves to tell a new window from the same one in another sample.
 A cell with an id and `sample_id` 0 holds notes: `offset_s` is their number, `dur` its length in beats, `gain` 1 and both
 fades 0. Its notes stand in the table before the cells, in the order of the cells, cut to the window and without muted ones,
 sorted by start. `note_count` leaves them out, but they count towards the most notes that a plan holds.
@@ -464,6 +465,8 @@ launcher have no line. In the app, `app/level.blood` finds, drags and draws it, 
 - A window lasts at least 20 ms and a sixteenth of a beat, as in `launch/`. A tempo at which a cell would be shorter is refused.
 - Clips in cells count towards the 10,000 clips of a project. Deleting or copying a track includes its column, and a sample
   that a cell uses, now or in the undo history, cannot be dropped.
+- `rename_cell` gives a cell a name of its own and `set_cell_window` another part of its recording or notes; copies to and from
+  the song keep both. `app/cell_details.blood` counts that part in beats: of the clip's tempo, or the song's if it has none.
 - What is playing is not part of the project. The plan holds the cells, without those of a track being recorded.
 - `capture(spans)` puts a performance into the song as one undo step. A span is a track, two beats and a cell's clip or none
   for silence. It clears that stretch and repeats the clip in it, each time measured from the launch with the exact length
@@ -786,12 +789,14 @@ frame on the audio clock in place of the frames ago and posts them as `switches`
 - A cell of notes plays through the track's instrument, and counts its cycles in beats. Every switch, and every end of a
   cycle, lets go of the notes that sound; drum hits ring out. Notes played live go on.
 - An edit of its notes and a change of tempo keep a cell of notes, or of audio that follows the tempo, playing at the same beat
-  of its cycle. Another length starts it again. Another sample under the same id, such as its stretched audio, takes over in
+  of its cycle. Another sample under the same id, such as its stretched audio, takes over in
   3 ms at the same place. `Launcher.began` says where the cycle began, which can be before frame 0 after a slower tempo.
 - The notes that a track has in the song are silent while a cell plays there. Back starts long ones late, as a seek does.
 - A play, a seek and a stop return every track to the song. A loop wraps the song only, and the cells run on.
-- A new plan keeps what is playing, by id. A cell with another recording or window starts again at the swap, unless either is
-  a sound that plugins made and both are equally long. One that is gone
+- A new plan keeps what is playing, by id. A cell with another window or length plays the old one to the end of its round,
+  or of its notes, and the new one from there: `Launcher.renews`, `Launcher.go_round`. The old notes stand after those of all cells in the
+  new grid until then (`Grid.past`). Of several changes in one round the last one holds. A cell with another recording starts again at
+  the swap, unless either is a sound that plugins made and both are equally long. One that is gone
   gives way to the song, and one that waits and is gone is dropped.
 
 The worklet receives `{ type: 'launch', seq, action, id, expected, grid, at }`, repeats code 2 by itself, and answers

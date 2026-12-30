@@ -264,7 +264,7 @@ test('a stop before the next process cancels the pending count', () => {
 
 /** The stage of `loaded` with a cell of sample 5 at half volume, half a second long, on track 1 and in row 10. */
 function withCell(material = 2) {
-  const words = Float64Array.from([...PLAN, 0, 10, 20, 5, 0, 0.5, 0.5, 0, 0, 0, 1, 0])
+  const words = Float64Array.from([...PLAN, 0, 10, 20, 5, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0])
   words[13] = material
   words[19] = 1
   return words
@@ -321,7 +321,7 @@ test('a launch waits for a stop to finish, starts the song, and a newer transpor
 test('switches that come by themselves are reported once, with their frame on the clock of the context', () => {
   const p = loaded()
   // Two cells of half a second, each followed by the next one, and the second row at 60 bpm.
-  const cells = [0, 10, 20, 5, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0, 11, 21, 5, 0, 0.5, 0.25, 0, 0, 0, 1, 0]
+  const cells = [0, 10, 20, 5, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0, 0, 11, 21, 5, 0, 0.5, 0.25, 0, 0, 0, 1, 0, 0]
   const words = Float64Array.from([...PLAN, ...cells, 2, 2, 0, 10, 0, 0, 0, 0, 0, 0, 11, 60, 0, 0, 0, 0, 0, 0, 1, 1, 2, 0, 0, 1, 1, 1, 2, 0, 0])
   words[14] = 1 + 3 + 14 + 12
   words[19] = 2
@@ -558,7 +558,7 @@ test('while a cell plays the main track goes through its plugins outside, and th
     50, 2, 0, 1000, 0, 0,
     0, 5, 0, 0, 1, 1, 0, 0, 1, 2, 7, 0, 0, 1, 1, 0, 0, 1,
     0, 0,
-    1, 10, 20, 6, 0, 0.5, 1, 0, 0, 0, 1, 0,
+    1, 10, 20, 6, 0, 0.5, 1, 0, 0, 0, 1, 0, 0,
   ])
   const p = player()
   p.send({ type: 'reach', list: [{ device: 50, frames: LATE }] })

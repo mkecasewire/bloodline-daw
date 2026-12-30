@@ -705,7 +705,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     }
     let motions = motion_words(p, devices)
     let tuned: u64 = if whole && p.tuning.is_some() { 128 } else { 0 }
-    let need = tuned + changes.len() + 20 + 6 * tracks + 6 * devices.len() + params + slots + 4 * sends + 9 * clips + rows.len() + 4 * placed + 4 * (lanes.len() + lines.len()) + 2 * points + motions.len() + 4 * looped + 12 * cells
+    let need = tuned + changes.len() + 20 + 6 * tracks + 6 * devices.len() + params + slots + 4 * sends + 9 * clips + rows.len() + 4 * placed + 4 * (lanes.len() + lines.len()) + 2 * points + motions.len() + 4 * looped + 13 * cells
     if out.len() < need { return need }
     let head: [f64; 20] = [
         if tuned > 0 { 3.0 } else { 2.0 }, p.bpm.start(), p.beats_per_bar.at(0.0).to_f64(), flag(p.metronome), flag(p.loop_on),
@@ -780,10 +780,10 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
             let in_beats = x.tempo != 0.0
             put(mut out, mut at, [
                 track, c.row.to_f64(), x.id.to_f64(), r.sample.to_f64(), 0.0, if in_beats { x.beats(p.bpm) } else { x.dur }, 1.0, 0.0, 0.0
-                flag(x.once), 1.0, flag(in_beats),
+                flag(x.once), 1.0, flag(in_beats), x.offset
             ])
         } else if c.clip is .Some(x) && list_index(lists, x.sample).is_some() {
-            put(mut out, mut at, [track, c.row.to_f64(), x.id.to_f64(), 0.0, count, x.dur, 1.0, 0.0, 0.0, flag(x.once), 1.0, 1.0])
+            put(mut out, mut at, [track, c.row.to_f64(), x.id.to_f64(), 0.0, count, x.dur, 1.0, 0.0, 0.0, flag(x.once), 1.0, 1.0, x.offset])
         } else if c.clip is .Some(x) {
             let (sample, offset, speed) = source_of(stretches, clip_of(x, c.track, 0.0), p.bpm)
             let in_beats = x.tempo != 0.0
@@ -791,10 +791,10 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
             let pace = if in_beats { p.bpm.start() / x.tempo } else { 1.0 }
             put(mut out, mut at, [
                 track, c.row.to_f64(), x.id.to_f64(), sample.to_f64(), offset, if in_beats { x.beats(p.bpm) } else { x.dur }, x.gain
-                x.fade_in / pace, x.fade_out / pace, if seamless { 2.0 } else { flag(x.once) }, speed, flag(in_beats),
+                x.fade_in / pace, x.fade_out / pace, if seamless { 2.0 } else { flag(x.once) }, speed, flag(in_beats), x.offset
             ])
         } else {
-            put(mut out, mut at, [track, c.row.to_f64(), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+            put(mut out, mut at, [track, c.row.to_f64(), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0])
         }
     }
     put(mut out, mut at, changes)
