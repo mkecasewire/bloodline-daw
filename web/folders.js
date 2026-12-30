@@ -33,7 +33,7 @@ export function connectFolders({ picker, enqueue, show, status, decode, openOurF
         if (signal.aborted) return status('Stopped. Imported 0 files.')
         const folder = !point || files.some((f) => f.path.includes('/'))
         if (!folder) {
-          const ours = files.find((f) => f.kind === 'project' || /\.(bloodline|bloodtracks|bloodsounds)$/i.test(f.file.name))
+          const ours = files.find((f) => f.kind === 'project' || /\.(bloodline|bloodtracks|bloodsounds|bloodbackup)$/i.test(f.file.name))
           const live = files.find((f) => f.kind === 'live')
           if (ours || live) progress('')
           if (ours) return openOurFile(ours.file)
