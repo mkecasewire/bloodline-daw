@@ -603,6 +603,8 @@ const CALLS = {
     app_switches: ['h', 'map'],
     app_capture: ['h', 'channel', 'id', 'time', 'time', 'time'],
     app_touch: ['h', 'channel'],
+    app_pointer: ['h', 'channel', 'px', 'px'],
+    app_held: ['h'],
     app_view: ['h', 'channel'],
     app_carry: ['h', 'channel'],
     app_clicks: ['h', 'out64'],
