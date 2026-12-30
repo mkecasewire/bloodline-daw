@@ -7,8 +7,34 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
-- **Launch Bloodline Companion App.** This button at the top starts the companion that runs your VST3 plugins. If you don't have it yet,
-  click **Download…** on the page that opens and open the file once yourself. Read more in [Plugins](plugins.md).
+- **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
+  shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
+  [Mixing](mixing.md).
+- **Sweep, wobble and wah with a filter that moves.** The new effect **Filter** follows the beat, the level of the sound or your
+  hand. Read more in [Mixing](mixing.md).
+- **Use a tablet, a pen or a phone.** One finger moves clips by their name strip and scrolls elsewhere, two fingers zoom, and holding
+  still opens the menu. Phones get a smaller view to listen and mix. Read more in [Tablets, pens and phones](touch.md).
+- **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
+  same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
+- **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the
+  one before stays in the list. [Songs…](app) Read more in [Saving and backups](storage.md).
+- **Back up all your songs in one file.** Bring them back here or on another computer, with your own sounds.
+  [Back up all songs…](app) Read more in [Saving and backups](storage.md).
+- **Open songs with many plugins sooner.** Several plugins now open at the same time, and each track is heard with its plugins as soon as
+  its own are ready. Windows of plugins also keep moving while the song plays, which needs the newest companion. Read more in
+  [Plugins](plugins.md).
+- **Bloodline in German or Spanish.** In **Preferences**, **Appearance**, choose a language. For now it covers the bar at the top, the
+  preferences and parts of the menus, and nobody has checked the translations yet.
+- **Launch Bloodline Companion App.** On Windows, this button at the top starts the companion that runs your VST3 plugins. If you don't
+  have it yet, click **Download…** on the page that opens and open the file once yourself. Read more in [Plugins](plugins.md).
+- **Bend automation lines.** Drag the round handle in the middle of a line for filter sweeps and fades that start slowly or end
+  slowly. Bent lines of Ableton sets come along. [Go to the automation of the track](app) Read more in [Automation](automation.md).
+- **See minutes and seconds.** Right-click the ruler and choose **Ruler: Time** or **Both**. Click the position at the top and type
+  a time such as 2:14 or a bar to go there. Read more in [Tempo and time](time.md).
+- **Open and save DAWproject files.** Bring songs over from Bitwig Studio, Studio One or Cubase, or take yours there: choose
+  **DAWproject** under **Files** when you export. [Import DAWproject…](app) Read more in [Files](files.md).
+- **Write notes one step at a time.** Turn on **Step by step** in the note editor when stopped, then play single notes or chords
+  on a MIDI keyboard or computer keys. [Step by step](app) Read more in [Writing notes](notes.md).
 - **Hear a whole Sampler from Ableton.** A piano or a string section with many recordings now plays the right one on every key.
   [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Open the list of an Ableton import again.** The song keeps what came in, what changed and what was left out. Click a line to go to

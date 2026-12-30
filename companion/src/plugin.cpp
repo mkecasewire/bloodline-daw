@@ -1,8 +1,6 @@
 // The process of one plugin. The main thread owns the plugin and its window, as VST3 asks; audio has its own thread.
 #include "common.h"
-#include <ole2.h>
 #include <algorithm>
-#include <xmmintrin.h>
 #include <atomic>
 #include <cmath>
 #include <functional>
@@ -32,12 +30,16 @@ using namespace Steinberg::Vst;
 namespace {
 
 constexpr int BLOCK = 512;
-constexpr UINT RUN = WM_APP + 1, METERS = WM_APP + 2, RESTART = WM_APP + 3;
-const wchar_t* const WINDOW = L"BloodlinePlugin";
+constexpr int METERS_MS = 33;
 
 struct Host : HostApplication {
 	tresult PLUGIN_API getName (String128 name) override {
 		return StringConvert::convert (std::string ("Bloodline"), name) ? kResultOk : kInternalError;
+	}
+	tresult PLUGIN_API queryInterface (const TUID iid, void** object) override {
+		// Some plugins ask here instead of asking the frame of their view.
+		if ((*object = frame_interface (iid))) return kResultOk;
+		return HostApplication::queryInterface (iid, object);
 	}
 };
 
@@ -67,11 +69,9 @@ class Plugin : public IComponentHandler, public IComponentHandler2, public IPlug
 public:
 	Plugin (Pipe& pipe, uint32_t number) : pipe (pipe), number (number) {}
 
-	std::string open (const std::wstring& path, const std::string& id, double rate);
+	std::string open (const std::string& path, const std::string& id, double rate);
 	std::string about ();
 	void close ();
-	/** Another thread: does the work on the main thread and waits for it. */
-	void on_main (std::function<void ()> work) { SendMessageW (messages, RUN, 0, reinterpret_cast<LPARAM> (&work)); }
 	/** Another thread: answers messages until the companion closes the pipe. */
 	void serve ();
 
@@ -85,8 +85,7 @@ private:
 	IPtr<IEditController> controller;
 	IPtr<IAudioProcessor> processor;
 	IPtr<IPlugView> view;
-	HWND messages {nullptr}, window {nullptr};
-	bool sizing {false};
+	std::unique_ptr<PluginWindow> window;
 	uint32_t latency {0};
 	// Channels of the second input, 0 for none that can be used. The audio thread reads `listens` while it holds `audio`.
 	int32 side {0};
@@ -102,6 +101,8 @@ private:
 	std::mutex edits_lock;
 	std::map<ParamID, ParamValue> edits, meters;
 	uint32_t edit_count {0};
+	// Whether the window will soon be told what is in `meters`.
+	bool telling {false};
 	// The knobs that the user holds in the window.
 	std::set<ParamID> held;
 	// The knobs that have moved in the window since the last audio. In some plugins that is heard, so their lanes speak again.
@@ -111,6 +112,10 @@ private:
 	// The audio thread uses these while it holds `audio`: the settings that a lane may move, and where lanes have them.
 	std::set<ParamID> movable;
 	std::map<ParamID, ParamValue> led;
+	// The plugin has moved its settings by itself, so its lanes speak again.
+	std::atomic<bool> relead {false};
+	// What `restartComponent` said since the main thread last looked.
+	std::atomic<int32> restarts {0};
 	// Which setting each MIDI controller moves, for plugins that have keys. The audio thread uses this too while it holds `audio`.
 	std::map<uint32_t, ParamID> wheels;
 
@@ -126,22 +131,26 @@ private:
 	void follow (std::stringstream& words);
 	std::string settings ();
 	std::string texts (std::stringstream& words);
-	void restart ();
+	void restart (int32 flags);
+	void tell_window (const std::map<ParamID, ParamValue>& values);
 	void tell_latency ();
 	void listen (bool on);
 	void send_event (const std::string& name, const std::string& more = "") {
 		pipe.send ("{\"event\":\"" + name + "\",\"plugin\":" + std::to_string (number) + more + "}");
 	}
-	void fit (int32 width, int32 height);
-	static LRESULT CALLBACK message (HWND, UINT, WPARAM, LPARAM);
+	void fit ();
+	/** Shows where lanes and the plugin itself have the settings. */
+	void show_meters ();
 
 	// The plugin tells the host. These may arrive on any thread if a plugin is careless.
 	tresult PLUGIN_API beginEdit (ParamID id) override { hold (id, true); return kResultOk; }
 	tresult PLUGIN_API performEdit (ParamID id, ParamValue value) override { if (!showing) edited ({{id, value}}); return kResultOk; }
 	tresult PLUGIN_API endEdit (ParamID id) override { hold (id, false); return kResultOk; }
 	tresult PLUGIN_API restartComponent (int32 flags) override {
-		PostMessageW (messages, RESTART, 0, 0);
-		if (flags & kParamValuesChanged) edited ({});
+		if (flags & kParamValuesChanged) { relead = true; edited ({}); }
+		// Being switched off and on interrupts the sound, and a plugin may say every moment that a value has changed.
+		flags &= kReloadComponent | kIoChanged | kLatencyChanged | kMidiCCAssignmentChanged;
+		if (flags && !restarts.fetch_or (flags)) post_to_main ([this] { restart (restarts.exchange (0)); });
 		return kResultOk;
 	}
 	tresult PLUGIN_API setDirty (TBool state) override { if (state) edited ({}); return kResultOk; }
@@ -150,35 +159,24 @@ private:
 	tresult PLUGIN_API finishGroupEdit () override { return kResultOk; }
 	tresult PLUGIN_API resizeView (IPlugView* shown, ViewRect* size) override {
 		if (!size || shown != view) return kInvalidArgument;
-		fit (size->getWidth (), size->getHeight ());
+		if (window) window->resize (size->getWidth (), size->getHeight ());
 		return shown->onSize (size);
 	}
 	tresult PLUGIN_API queryInterface (const TUID iid, void** object) override {
 		if (FUnknownPrivate::iidEqual (iid, IComponentHandler::iid) || FUnknownPrivate::iidEqual (iid, FUnknown::iid)) *object = static_cast<IComponentHandler*> (this);
 		else if (FUnknownPrivate::iidEqual (iid, IComponentHandler2::iid)) *object = static_cast<IComponentHandler2*> (this);
 		else if (FUnknownPrivate::iidEqual (iid, IPlugFrame::iid)) *object = static_cast<IPlugFrame*> (this);
-		else { *object = nullptr; return kNoInterface; }
-		return kResultOk;
+		else *object = frame_interface (iid);
+		return *object ? kResultOk : kNoInterface;
 	}
 	// It lives as long as the process.
 	uint32 PLUGIN_API addRef () override { return 1000; }
 	uint32 PLUGIN_API release () override { return 1000; }
 };
 
-std::string Plugin::open (const std::wstring& path, const std::string& id, double rate) {
-	for (auto name : {WINDOW, L"BloodlineMessages"}) {
-		WNDCLASSW kind {};
-		kind.lpfnWndProc = message;
-		kind.hInstance = GetModuleHandleW (nullptr);
-		kind.lpszClassName = name;
-		kind.hCursor = LoadCursorW (nullptr, MAKEINTRESOURCEW (32512));
-		RegisterClassW (&kind);
-	}
-	messages = CreateWindowW (L"BloodlineMessages", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW (nullptr), nullptr);
-	SetWindowLongPtrW (messages, GWLP_USERDATA, reinterpret_cast<LONG_PTR> (this));
-
+std::string Plugin::open (const std::string& path, const std::string& id, double rate) {
 	std::string why;
-	module = VST3::Hosting::Module::create (narrow (path), why);
+	module = VST3::Hosting::Module::create (path, why);
 	if (!module) return "The plugin's file could not be opened: " + why;
 	static Host host;
 	PluginContextFactory::instance ().setPluginContext (&host);
@@ -259,7 +257,7 @@ bool Plugin::switch_on (bool on) {
 
 std::string Plugin::about () {
 	auto shown = owned (controller->createView (ViewType::kEditor));
-	bool has_window = shown && shown->isPlatformTypeSupported (kPlatformTypeHWND) == kResultTrue;
+	bool has_window = shown && shown->isPlatformTypeSupported (VIEW_TYPE) == kResultTrue;
 	view = has_window ? shown : nullptr;
 	return "\"plugin\":" + std::to_string (number) + ",\"name\":" + quoted (info.name ()) + ",\"vendor\":" + quoted (info.vendor ()) + ",\"version\":" + quoted (info.version ()) +
 		",\"latency\":" + std::to_string (latency) + ",\"side\":" + (side ? "true" : "false") + ",\"parameters\":" + std::to_string (controller->getParameterCount ()) + ",\"window\":" + (has_window ? "true}" : "false}");
@@ -271,7 +269,7 @@ void Plugin::close () {
 		view->setFrame (nullptr);
 		view = nullptr;
 	}
-	if (window) DestroyWindow (window);
+	window = nullptr;
 	if (component && processor) switch_on (false);
 	if (controller) controller->setComponentHandler (nullptr);
 	data.unprepare ();
@@ -302,13 +300,27 @@ void Plugin::hold (ParamID id, bool on) {
 
 /** Shows where lanes have their settings, soon and without holding up the audio. */
 void Plugin::follow (std::stringstream& words) {
-	std::lock_guard<std::mutex> guard (edits_lock);
+	std::map<ParamID, ParamValue> values;
 	ParamID id;
-	for (double value; words >> id >> value;) if (value >= 0 && value <= 1) meters[id] = value;
-	PostMessageW (messages, METERS, 0, 0);
+	for (double value; words >> id >> value;) if (value >= 0 && value <= 1) values[id] = value;
+	tell_window (values);
 }
 
-void Plugin::restart () {
+/** Any thread. Values come with every piece of audio, and showing them all would leave the window no time to draw, so they are collected. */
+void Plugin::tell_window (const std::map<ParamID, ParamValue>& values) {
+	std::lock_guard<std::mutex> guard (edits_lock);
+	for (auto& v : values) meters[v.first] = v.second;
+	if (telling || meters.empty ()) return;
+	telling = true;
+	post_to_main_after_drawing (METERS_MS, [this] { show_meters (); });
+}
+
+void Plugin::restart (int32 flags) {
+	if (flags == kMidiCCAssignmentChanged) {
+		std::lock_guard<std::mutex> guard (audio);
+		find_wheels ();
+		return;
+	}
 	{
 		std::lock_guard<std::mutex> guard (audio);
 		switch_on (false);
@@ -422,6 +434,7 @@ void Plugin::process (Bytes& message) {
 	std::map<ParamID, ParamValue> moved;
 	{
 		std::lock_guard<std::mutex> guard (audio);
+		if (relead.exchange (false)) led.clear ();
 		// A setting that the plugin no longer has does nothing.
 		lines.erase (std::remove_if (lines.begin (), lines.end (), [&] (Line& l) {
 			if (l.setting < CONTROLLER) return !movable.count (l.setting);
@@ -510,16 +523,12 @@ void Plugin::process (Bytes& message) {
 	for (uint32_t i = 0; i < head.frames * 2; i++) if (!std::isfinite (samples[i])) samples[i] = 0;
 	memcpy (message.data (), &head, sizeof head);
 	pipe.send (Pipe::BINARY, message.data (), message.size ());
-	if (!moved.empty ()) {
-		{ std::lock_guard<std::mutex> guard (edits_lock); for (auto& m : moved) meters[m.first] = m.second; }
-		PostMessageW (messages, METERS, 0, 0);
-	}
+	if (!moved.empty ()) tell_window (moved);
 }
 
 void Plugin::serve () {
 	// Tails that fade towards nothing would otherwise become very slow to compute.
-	_mm_setcsr (_mm_getcsr () | 0x8040);
-	SetThreadPriority (GetCurrentThread (), THREAD_PRIORITY_ABOVE_NORMAL);
+	prepare_sound_thread ();
 	Pipe::Type type;
 	Bytes message;
 	while (pipe.receive (type, message)) {
@@ -533,7 +542,7 @@ void Plugin::serve () {
 				pipe.send ("{\"re\":" + re + "}");
 				continue;
 			}
-			on_main ([&] { request (text); });
+			do_on_main ([&] { request (text); });
 			continue;
 		}
 		Head head;
@@ -541,11 +550,11 @@ void Plugin::serve () {
 		memcpy (&head, message.data (), sizeof head);
 		if (head.kind == AUDIO || head.kind == SIDE_AUDIO) { process (message); continue; }
 		std::string why;
-		on_main ([&] { why = load (head, message); });
+		do_on_main ([&] { why = load (head, message); });
 		auto re = std::to_string (head.re);
 		pipe.send (why.empty () ? "{\"re\":" + re + "}" : failure (re, why));
 	}
-	PostMessageW (messages, WM_QUIT, 0, 0);
+	stop_main ();
 }
 
 // ---- Settings
@@ -613,7 +622,7 @@ void Plugin::request (const std::string& text) {
 	if (word == "show") {
 		pipe.send (show () ? ok : failure (re, "This plugin has no window"));
 	} else if (word == "hide") {
-		if (window) ShowWindow (window, SW_HIDE);
+		if (window) window->hide ();
 		pipe.send (ok);
 	} else if (word == "settings") {
 		pipe.send ("{\"re\":" + re + "," + settings ());
@@ -663,94 +672,62 @@ void Plugin::request (const std::string& text) {
 
 // ---- The window
 
-void Plugin::fit (int32 width, int32 height) {
-	RECT size {0, 0, width, height};
-	AdjustWindowRectExForDpi (&size, static_cast<DWORD> (GetWindowLongPtrW (window, GWL_STYLE)), FALSE, 0, GetDpiForWindow (window));
-	sizing = true;
-	SetWindowPos (window, nullptr, 0, 0, size.right - size.left, size.bottom - size.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-	sizing = false;
+void Plugin::fit () {
+	ViewRect size {};
+	if (view->getSize (&size) == kResultOk) window->resize (size.getWidth (), size.getHeight ());
 }
 
 bool Plugin::show () {
 	if (!view) return false;
 	if (!window) {
-		bool free = view->canResize () == kResultTrue;
-		DWORD style = free ? WS_OVERLAPPEDWINDOW : WS_OVERLAPPEDWINDOW & ~(WS_THICKFRAME | WS_MAXIMIZEBOX);
-		window = CreateWindowExW (0, WINDOW, widen (info.name () + " - Bloodline").c_str (), style | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 800, 600, nullptr, nullptr, GetModuleHandleW (nullptr), nullptr);
-		SetWindowLongPtrW (window, GWLP_USERDATA, reinterpret_cast<LONG_PTR> (this));
+		auto rescale = [this] (float scale) { if (auto to = U::cast<IPlugViewContentScaleSupport> (view)) to->setContentScaleFactor (scale); };
+		window = PluginWindow::make (info.name () + " - Bloodline", view->canResize () == kResultTrue, {
+			[this] { send_event ("hidden"); },
+			[this] (int width, int height) {
+				ViewRect size (0, 0, width, height);
+				if (view) view->onSize (&size);
+			},
+			[this] (int& width, int& height) {
+				ViewRect size (0, 0, width, height);
+				if (!view || view->checkSizeConstraint (&size) != kResultTrue) return false;
+				width = size.getWidth ();
+				height = size.getHeight ();
+				return true;
+			},
+			rescale
+		});
+		if (!window) return false;
 		view->setFrame (this);
-		if (auto scale = U::cast<IPlugViewContentScaleSupport> (view)) scale->setContentScaleFactor (static_cast<float> (GetDpiForWindow (window)) / 96);
-		ViewRect size {};
-		if (view->getSize (&size) == kResultOk) fit (size.getWidth (), size.getHeight ());
-		if (view->attached (window, kPlatformTypeHWND) != kResultOk) {
-			DestroyWindow (window);
+		if (float scale = window->scale ()) rescale (scale);
+		fit ();
+		if (view->attached (window->parent (), VIEW_TYPE) != kResultOk) {
 			window = nullptr;
 			return false;
 		}
-		if (view->getSize (&size) == kResultOk) fit (size.getWidth (), size.getHeight ());
+		fit ();
 	}
-	ShowWindow (window, IsIconic (window) ? SW_RESTORE : SW_SHOW);
-	// Windows does not let a background program take the front. Being topmost for a moment puts it above the browser.
-	for (auto place : {HWND_TOPMOST, HWND_NOTOPMOST}) SetWindowPos (window, place, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
-	SetForegroundWindow (window);
+	window->show ();
 	return true;
 }
 
-LRESULT CALLBACK Plugin::message (HWND hwnd, UINT kind, WPARAM first, LPARAM second) {
-	auto* self = reinterpret_cast<Plugin*> (GetWindowLongPtrW (hwnd, GWLP_USERDATA));
-	if (self) switch (kind) {
-		case RUN: (*reinterpret_cast<std::function<void ()>*> (second)) (); return 0;
-		case RESTART: self->restart (); return 0;
-		case METERS: {
-			std::map<ParamID, ParamValue> now;
-			{
-				std::lock_guard<std::mutex> guard (self->edits_lock);
-				now.swap (self->meters);
-				for (auto id : self->held) now.erase (id);
-			}
-			self->showing = true;
-			for (auto& m : now) self->controller->setParamNormalized (m.first, m.second);
-			self->showing = false;
-			std::lock_guard<std::mutex> guard (self->edits_lock);
-			for (auto& m : now) self->shown.insert (m.first);
-			return 0;
-		}
-		case WM_CLOSE:
-			ShowWindow (hwnd, SW_HIDE);
-			self->send_event ("hidden");
-			return 0;
-		case WM_SIZE:
-			if (self->view && !self->sizing && first != SIZE_MINIMIZED) {
-				ViewRect size (0, 0, LOWORD (second), HIWORD (second));
-				self->view->onSize (&size);
-			}
-			return 0;
-		case WM_SIZING: {
-			// The plugin may allow only some sizes or shapes.
-			auto* edge = reinterpret_cast<RECT*> (second);
-			RECT frame {0, 0, 0, 0};
-			AdjustWindowRectExForDpi (&frame, static_cast<DWORD> (GetWindowLongPtrW (hwnd, GWL_STYLE)), FALSE, 0, GetDpiForWindow (hwnd));
-			LONG wide = frame.right - frame.left, high = frame.bottom - frame.top;
-			ViewRect size (0, 0, edge->right - edge->left - wide, edge->bottom - edge->top - high);
-			if (self->view && self->view->checkSizeConstraint (&size) == kResultTrue) {
-				if (first == WMSZ_LEFT || first == WMSZ_TOPLEFT || first == WMSZ_BOTTOMLEFT) edge->left = edge->right - size.getWidth () - wide;
-				else edge->right = edge->left + size.getWidth () + wide;
-				if (first == WMSZ_TOP || first == WMSZ_TOPLEFT || first == WMSZ_TOPRIGHT) edge->top = edge->bottom - size.getHeight () - high;
-				else edge->bottom = edge->top + size.getHeight () + high;
-			}
-			return TRUE;
-		}
-		case WM_DPICHANGED:
-			if (auto scale = U::cast<IPlugViewContentScaleSupport> (self->view)) scale->setContentScaleFactor (static_cast<float> (LOWORD (first)) / 96);
-			return 0;
+void Plugin::show_meters () {
+	std::map<ParamID, ParamValue> now;
+	{
+		std::lock_guard<std::mutex> guard (edits_lock);
+		now.swap (meters);
+		telling = false;
+		for (auto id : held) now.erase (id);
 	}
-	return DefWindowProcW (hwnd, kind, first, second);
+	showing = true;
+	for (auto& m : now) controller->setParamNormalized (m.first, m.second);
+	showing = false;
+	std::lock_guard<std::mutex> guard (edits_lock);
+	for (auto& m : now) shown.insert (m.first);
 }
 
 } // namespace
 
-int run_plugin (Pipe& pipe, uint32_t number, const std::string& re, const std::wstring& path, const std::string& id, double rate) {
-	OleInitialize (nullptr);
+static int run_plugin (Pipe& pipe, uint32_t number, const std::string& re, const std::string& id, double rate, const std::string& path) {
 	static Plugin plugin (pipe, number);
 	auto why = plugin.open (path, id, rate);
 	if (!why.empty ()) {
@@ -760,20 +737,15 @@ int run_plugin (Pipe& pipe, uint32_t number, const std::string& re, const std::w
 	}
 	pipe.send ("{\"re\":" + re + "," + plugin.about ());
 	std::thread audio ([&] { plugin.serve (); });
-	MSG message;
-	while (GetMessageW (&message, nullptr, 0, 0) > 0) {
-		TranslateMessage (&message);
-		DispatchMessageW (&message);
-	}
+	run_main ();
 	plugin.close ();
 	audio.join ();
 	return 0;
 }
 
-int run_scan (Pipe& pipe, const std::wstring& path) {
-	OleInitialize (nullptr);
+static int run_scan (Pipe& pipe, const std::string& path) {
 	std::string why, text;
-	auto module = VST3::Hosting::Module::create (narrow (path), why);
+	auto module = VST3::Hosting::Module::create (path, why);
 	auto clean = [] (std::string part) {
 		for (auto& c : part) if (static_cast<unsigned char> (c) < 32) c = ' ';
 		return part.empty () ? std::string (" ") : part;
@@ -796,4 +768,13 @@ int run_scan (Pipe& pipe, const std::wstring& path) {
 	}
 	pipe.send (text);
 	return 0;
+}
+
+int run_helper (Pipe& pipe, const std::vector<std::string>& arguments) {
+	auto is = [&] (const char* word, size_t count) { return arguments.size () == count && arguments[0] == word; };
+	if (!is ("scan", 2) && !is ("plugin", 6)) return 2;
+	start_main ();
+	if (is ("scan", 2)) return run_scan (pipe, arguments[1]);
+	auto number = static_cast<uint32_t> (strtoul (arguments[1].c_str (), nullptr, 10));
+	return run_plugin (pipe, number, arguments[2], arguments[3], strtod (arguments[4].c_str (), nullptr), arguments[5]);
 }

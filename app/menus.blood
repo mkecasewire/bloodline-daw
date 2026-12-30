@@ -12,6 +12,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .None => ()
         .Project | .Lane { .. } | .Track { .. } | .Cell | .AddEffect => draw_grouped(mut v, m)
         .Versions => draw_versions(mut v, m)
+        .Songs => draw_songs(mut v, m)
         .Part { id, x } => part_menu(mut v, m, id, x)
         .Ruler { x } => ruler_menu(mut v, m, x)
         .Signature => panel(mut v, m, signature_x(mut v, m), BAR_H, 150.0, 7.0 * ITEM_H) { mut v =>
@@ -20,11 +21,16 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             } }
             item(mut v, "changes", "Change within the song…", 150.0, false, Msg.Time { msg: .Open })
         }
-        .Grid => panel(mut v, m, m.w - 8.0 - tools_w(m), BAR_H, 110.0, 7.0 * ITEM_H) { mut v =>
-            let sizes: [session.Grid; 7] = [.Adaptive, .Bar, .Half, .Quarter, .Eighth, .Sixteenth, .Off]
-            for i in 0..sizes.len() { v.col_ix(i, ui.Box {}) { mut v =>
-                item(mut v, "size", grid_name(sizes[i]), 110.0, m.grid == sizes[i], Msg.SetGrid { grid: sizes[i] })
-            } }
+        .Grid => {
+            let show_sec = m.ruler.shows_seconds()
+            let count = if show_sec { 8.0 } else { 7.0 }
+            panel(mut v, m, m.w - 8.0 - tools_w(m), BAR_H, 110.0, count * ITEM_H) { mut v =>
+                let sizes: [session.Grid; 7] = [.Adaptive, .Bar, .Half, .Quarter, .Eighth, .Sixteenth, .Off]
+                for i in 0..sizes.len() { v.col_ix(i, ui.Box {}) { mut v =>
+                    item(mut v, "size", grid_name(sizes[i]), 110.0, !m.seconds_snap_on() && m.grid == sizes[i], Msg.SetGrid { grid: sizes[i] })
+                } }
+                if show_sec { item(mut v, "seconds", "1 second", 110.0, m.seconds_snap_on(), Msg.SetSnapSeconds) }
+            }
         }
         .Repeat => repeat_menu(mut v, m)
         .Clicks => clicks_menu(mut v, m)
@@ -72,6 +78,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .UndoSteps => draw_undo_steps(mut v, m)
         .Sampled => draw_sampled_menu(mut v, m)
         .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }
+        .Dawproject => if m.dawproject is .Some(x) { draw_dawproject(mut v, m, x) }
         .TempoPitch => tempo_pitch_panel(mut v, m)
         .ClipEffect => effect_panel(mut v, m)
         .Cleanup => cleanup_panel(mut v, m)
@@ -95,7 +102,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Inputs => {
             let names = m.rec.names
             let h = std.num.max(1, names.len()).to_f64() * ITEM_H
-            panel(mut v, m, 10.0, m.h - STATUS_H - DETAIL_H + 51.0 - h, 300.0, h) { mut v =>
+            panel(mut v, m, 10.0, m.h - m.status_h() - DETAIL_H + 51.0 - h, 300.0, h) { mut v =>
                 if names.is_empty() { item(mut v, "none", "The browser's input", 300.0, true, Msg.OpenInput) }
                 for i in 0..names.len() { v.col_ix(i, ui.Box {}) { mut v =>
                     item(mut v, "input", names[i], 300.0, m.rec.device == i, Msg.ChooseInput { device: i })
@@ -130,11 +137,11 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Replace { demo } => {
             let text = if demo { "Replace this project with the demo song?" } else { "Start a new project?" }
             let yes = if demo { "Load demo song" } else { "New project" }
-            question(mut v, m, text, "Saved projects are kept in Earlier versions.", yes, Msg.ReplaceNow { demo })
+            question(mut v, m, text, "This project is not saved in this browser and will be lost.", yes, Msg.ReplaceNow { demo })
         }
-        .OpenFile => question(mut v, m, "Replace this project with the file?", "This project has changes that are not saved to a file.", "Open file", Msg.OpenFileNow)
+        .OpenFile => question(mut v, m, "Replace this project with the file?", "This project is not saved, neither in this browser nor to a file.", "Open file", Msg.OpenFileNow)
         .Templates => draw_templates(mut v, m)
-        .UseTemplate { which } => question(mut v, m, "Replace this project with the ${template_name(which)} template?", "Saved projects are kept in Earlier versions.", "Use template", Msg.Template { msg: .Make { which } })
+        .UseTemplate { which } => question(mut v, m, "Replace this project with the ${template_name(which)} template?", "This project is not saved in this browser and will be lost.", "Use template", Msg.Template { msg: .Make { which } })
     }
 }
 
@@ -304,7 +311,7 @@ priv fn apply_repeat(mut m: Model, how: session.Repeat) {
 pub fn track_menu_at(m: Model, id: u32) -> (f64, f64) {
     let row = m.song.project().tracks.find_index({ x => x.id == id }) ?? 0
     let under = if m.is_folded(id) { FOLD_H - 1.0 } else { 32.0 }
-    if m.mixer { (m.strip_x(row), TITLE_END) } else { (m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under) }
+    if m.mixer { (m.strip_x(row), TITLE_END) } else { (m.w - m.heads_w() + 32.0, LANES_Y + m.row_y(row) + under) }
 }
 
 /// The track colours to choose from, 66 pixels high.

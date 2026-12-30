@@ -288,3 +288,10 @@ test "a clip names its colour in the numbers of its track, or has none" {
     let xs: Vec<str> = [riff, own.replace("</MidiClip>", "${v("ColorIndex", "152")}</MidiClip>"), own.replace("</MidiClip>", "${v("Color", "-1")}</MidiClip>"), own]
     assert [c.colour for c in set_of(midi(std.text.join(xs, ""), "", "")).tracks[0].note_clips] == [.Some(12), .Some(12), .None, .None]
 }
+
+test "a line of ours stands for a curve of Live's only where the two are alike" {
+    for (b, fits) in [(Bend { x1: 0.35, y1: 0.27, x2: 0.73, y2: 0.66 }, true), (Bend { x1: 0.27, y1: 0.35, x2: 0.66, y2: 0.73 }, true), (Bend { x1: 0.5, y1: 0.0, x2: 0.5, y2: 1.0 }, false), (Bend { x1: 1.0, y1: 0.0, x2: 1.0, y2: 0.0 }, false)] {
+        assert b.as_ours().is_some() == fits
+        if b.as_ours() is .Some(bend) { assert (bend > 0.0) == (b.y1 < b.x1) && b.off(bend) <= BEND }
+    }
+}

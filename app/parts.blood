@@ -46,7 +46,7 @@ pub fn part_names(m: Model) -> Vec<(u64, f64, f64)> {
 
 /// The part whose name is at a surface x.
 pub fn Model.part_under(m: Model, x: f64) -> Option<u32> {
-    let at = x - TIMELINE_X
+    let at = x - m.timeline_x()
     let found: Option<u32> = .None
     for (i, from, to) in part_names(m) { if at >= from && at < to { found = .Some(m.song.project().markers[i].id) } }
     found
@@ -193,10 +193,14 @@ pub fn Model.part_context(mut m: Model, x: f64, y: f64) {
 pub fn ruler_menu(mut v: ui.View<Msg>, m: Model, x: f64) {
     let w = 200.0
     let part = part_around(m, m.marker)
-    panel(mut v, m, x, LANES_Y, w, (if part.is_some() { 3.0 } else { 2.0 }) * ITEM_H) { mut v =>
+    let h = (if part.is_some() { 6.0 } else { 5.0 }) * ITEM_H
+    panel(mut v, m, x, LANES_Y, w, h) { mut v =>
         shortcut_item(mut v, "Name this part", m.key_or("Shift+M", ""), w, Msg.Part { msg: .Add })
         if part.is_some() { item(mut v, "loop", "Loop this part", w, false, Msg.Part { msg: .Loop { beat: .None } }) }
         item(mut v, "time", "Tempo and time signature…", w, false, Msg.Time { msg: .Open })
+        item(mut v, "ruler-bars", "Ruler: Bars", w, m.ruler is .Bars, Msg.SetRuler { mode: .Bars })
+        item(mut v, "ruler-time", "Ruler: Time", w, m.ruler is .Time, Msg.SetRuler { mode: .Time })
+        item(mut v, "ruler-both", "Ruler: Both", w, m.ruler is .Both, Msg.SetRuler { mode: .Both })
     }
 }
 

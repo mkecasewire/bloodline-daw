@@ -1,14 +1,8 @@
 // What every part of the companion shares. The protocol is described in docs/design/companion.md.
 #pragma once
-#include <winsock2.h>
-#include <windows.h>
-#include <cstdint>
+#include "platform.h"
 #include <cstring>
 #include <mutex>
-#include <string>
-#include <vector>
-
-using Bytes = std::vector<unsigned char>;
 
 constexpr int PORT = 47813;
 constexpr size_t MAX_STATE = 16u << 20;
@@ -43,8 +37,6 @@ constexpr uint32_t CONTROLLER = 0x80000000;
 constexpr uint32_t CLOCK = CONTROLLER + 0x10000;
 enum Kind : uint32_t { AUDIO = 1, STATE = 2, VST2_STATE = 3, /* 4 is part of a file */ SIDE_AUDIO = 5 };
 
-std::string narrow (const std::wstring& text);
-std::wstring widen (const std::string& text);
 /** Text as a JSON string, with its quotes. */
 std::string quoted (const std::string& text);
 std::string failure (const std::string& re, const std::string& why);
@@ -52,7 +44,7 @@ std::string failure (const std::string& re, const std::string& why);
 /** Messages through a pair of pipes between the companion and one of its processes. */
 struct Pipe {
 	enum Type : uint32_t { TEXT = 1, BINARY = 2, REFUSED = 3 /* text, and the process is about to end */ };
-	HANDLE in {nullptr}, out {nullptr};
+	Stream in {NO_STREAM}, out {NO_STREAM};
 	std::mutex lock;
 
 	bool send (Type type, const void* data, size_t size);
@@ -62,6 +54,5 @@ struct Pipe {
 	void close ();
 };
 
-/** Runs as the process of one plugin, or of one file while scanning. */
-int run_plugin (Pipe& pipe, uint32_t number, const std::string& re, const std::wstring& path, const std::string& id, double rate);
-int run_scan (Pipe& pipe, const std::wstring& path);
+/** Runs as the process of one plugin, or of one file while scanning. Returns the exit code. */
+int run_helper (Pipe& pipe, const std::vector<std::string>& arguments);

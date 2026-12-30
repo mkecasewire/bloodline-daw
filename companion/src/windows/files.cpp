@@ -1,6 +1,7 @@
 // Hands a page the audio files that a song names, the Live sets that it finds, and the audio files in the folders that the user
 // chose. It lists nothing else and never writes.
-#include "files.h"
+#include "system.h"
+#include "../files.h"
 #include <algorithm>
 #include <atomic>
 #include <deque>
@@ -212,12 +213,14 @@ void find_sets (const std::function<bool (const std::string&)>& give) {
 
 // ---- Folders of sounds that the user chose
 
-bool is_folder (const std::wstring& folder) {
+static bool is_folder (const std::wstring& folder) {
 	bool drive = folder.size () == 2 && folder[1] == L':';
 	if (!drive && plain (narrow (folder)).empty ()) return false;
 	auto kind = is_local (folder[0]) ? GetFileAttributesW ((L"\\\\?\\" + folder + L"\\").c_str ()) : INVALID_FILE_ATTRIBUTES;
 	return kind != INVALID_FILE_ATTRIBUTES && kind & FILE_ATTRIBUTE_DIRECTORY;
 }
+
+bool is_folder (const std::string& folder) { return is_folder (widen (folder)); }
 
 static bool is_audio_name (const std::wstring& name) {
 	auto dot = name.rfind (L'.');
@@ -227,7 +230,8 @@ static bool is_audio_name (const std::wstring& name) {
 	return false;
 }
 
-bool list_samples (const std::wstring& folder, const std::function<bool (const std::string&)>& give) {
+bool list_samples (const std::string& chosen, const std::function<bool (const std::string&)>& give) {
+	auto folder = widen (chosen);
 	SetThreadErrorMode (SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX, nullptr);
 	if (!is_folder (folder)) return false;
 	// Paths from the folder on, each with its last `\\`.
@@ -262,25 +266,25 @@ bool list_samples (const std::wstring& folder, const std::function<bool (const s
 	return true;
 }
 
-static HANDLE open_sample (const std::wstring& folder, const std::string& path, uint64_t& size) {
-	auto at = plain (narrow (folder) + "/" + path);
+static HANDLE open_sample (const std::string& folder, const std::string& path, uint64_t& size) {
+	auto at = plain (folder + "/" + path);
 	if (at.empty () || !is_local (at[0])) return INVALID_HANDLE_VALUE;
 	SetThreadErrorMode (SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX, nullptr);
-	HANDLE top = CreateFileW ((L"\\\\?\\" + folder + L"\\").c_str (), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+	HANDLE top = CreateFileW ((L"\\\\?\\" + widen (folder) + L"\\").c_str (), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
 	if (top == INVALID_HANDLE_VALUE) return top;
 	auto inside = real_path (top);
 	CloseHandle (top);
 	return inside.empty () ? INVALID_HANDLE_VALUE : open_at (at, size, inside);
 }
 
-bool sample_size (const std::wstring& folder, const std::string& path, uint64_t& size) {
+bool sample_size (const std::string& folder, const std::string& path, uint64_t& size) {
 	HANDLE file = open_sample (folder, path, size);
 	if (file == INVALID_HANDLE_VALUE) return false;
 	CloseHandle (file);
 	return true;
 }
 
-bool sample_part (const std::wstring& folder, const std::string& path, uint64_t at, Bytes& part) {
+bool sample_part (const std::string& folder, const std::string& path, uint64_t at, Bytes& part) {
 	uint64_t size = 0;
 	HANDLE file = open_sample (folder, path, size);
 	return read_part (file, size, at, part);

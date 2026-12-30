@@ -63,15 +63,15 @@ async function choose(page, act, files) {
 }
 
 /** Waits until `check` gives something for the project in the browser's storage, and returns it. */
-async function stored(page, check) {
+async function stored(page, check, song = 'current') {
   let found
   await expect.poll(async () => {
-    const project = await page.evaluate(async () => {
+    const project = await page.evaluate(async (song) => {
       const db = await new Promise((resolve, reject) => Object.assign(indexedDB.open('bloodline'), { onsuccess: ({ target }) => resolve(target.result), onerror: reject }))
-      const bytes = await new Promise((resolve) => (db.transaction('project').objectStore('project').get('current').onsuccess = ({ target }) => resolve(target.result)))
+      const bytes = await new Promise((resolve) => (db.transaction('project').objectStore('project').get(song).onsuccess = ({ target }) => resolve(target.result)))
       db.close()
       return bytes && JSON.parse(new TextDecoder().decode(bytes)).project
-    })
+    }, song)
     return !!(found = project && check(project))
   }).toBe(true)
   return found
@@ -199,10 +199,10 @@ test('a project file is saved, and opens as the same song', async ({ page }) => 
   expect(download.suggestedFilename()).toMatch(/\.bloodline$/)
   const file = { name: 'Song.bloodline', mimeType: 'application/zip', buffer: readFileSync(await download.path()) }
   await command(page, 'New project')
-  await press(page, 'New project')
-  await stored(page, (p) => p.tracks.length === 0)
+  // An empty song is only stored once something is in it.
+  await expect(page.getByRole('button', { name: 'One menu', exact: true })).toHaveCount(0)
   await choose(page, () => page.keyboard.press('Control+o'), file)
-  expect(await stored(page, (p) => p.clips.length === 2 && outline(p))).toEqual(before)
+  expect(await stored(page, (p) => p.clips.length === 2 && outline(p), 'current:2')).toEqual(before)
 })
 
 test('What is new opens the guide at its page', async ({ page }) => {
@@ -210,4 +210,19 @@ test('What is new opens the guide at its page', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'What is new' })).toBeVisible()
   await page.getByRole('button', { name: 'Preferences: Appearance' }).click()
   await expect(control(page, 'High contrast')).toBeAttached()
+})
+
+test('a DAWproject file takes the sound along, and opens as a new song', async ({ page }) => {
+  await choose(page, () => command(page, 'Import audio'), { name: 'Hum.wav', mimeType: 'audio/wav', buffer: wav(2) })
+  await stored(page, (p) => p.clips.length === 1)
+  await command(page, 'Export song or tracks as WAV…')
+  await press(page, 'DAWproject')
+  const path = join(folder, 'song.dawproject')
+  const [download] = await Promise.all([page.waitForEvent('download'), press(page, 'Export')])
+  await download.saveAs(path)
+  await page.keyboard.press('Escape')
+  await choose(page, () => command(page, 'Import DAWproject…'), path)
+  await press(page, 'Import')
+  const [before, after] = [await stored(page, (p) => p), await stored(page, (p) => p.clips.length === 1 && p, 'current:2')]
+  expect(after.clips.map((c) => [c.start, c.dur])).toEqual(before.clips.map((c) => [c.start, c.dur]))
 })

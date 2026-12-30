@@ -43,7 +43,7 @@ fn Reader.follow_macros(mut r: Reader, list: u32, depth: u64) {
                 let value = if moves.len() == 1 { moves[0].value } else { std.f64.clamp(r.doc.num(node, "Manual") ?? 0.0, 0.0, MACRO_TOP) }
                 r.knobs.push(RackMacro {
                     key: d.to_u64() * MACROS + i, name: r.doc.text(d, "MacroDisplayNames.$i"), value: value / MACRO_TOP
-                    moves: [Point { time: p.time, value: std.f64.clamp(p.value / MACRO_TOP, 0.0, 1.0) } for p in moves]
+                    moves: [Point { value: std.f64.clamp(p.value / MACRO_TOP, 0.0, 1.0), ..p } for p in moves]
                 })
                 macros.push(Macro { value, moves, knob: r.knobs.len() - 1 })
             }
