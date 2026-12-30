@@ -107,3 +107,21 @@ test "an outlet is silent at rest, without its track and when it is off, and ref
     assert !e.read_outlet(0, mut mut_l, mut right) && mut_l[0] == 0.0
     assert e.set_outlet(0, 0, OUTLET_OFF, 0) && !e.read_outlet(0, mut left, mut right)
 }
+
+test "a launched row is handed out as heard, and a recording of them plays back the same" {
+    let e = stage_engine(stage())
+    assert e.set_outlet(0, 0, AFTER_LEVEL, 0) && e.set_outlet(1, 1, AFTER_LEVEL, 0) && e.set_outlet(2, 2, AFTER_LEVEL, 0) && e.play(0.0)
+    let _ = listen(mut e, 0, 100, 128)
+    assert send(mut e, 1, ROW, 10, 2) == [15900.0, 4.0]
+    let (heard, main) = listen(mut e, 0, 30000, 128)
+    assert heard[..] == main[..] && near(heard[15000], 0.75) && near(heard[20000], -0.75)
+    let (_, first) = listen(mut e, 1, 1000, 128)
+    assert all_near(first, -0.5)
+
+    let again = open()
+    assert again.begin_sample(1, 1, 30000) && again.write_sample(1, 0, 0, main)
+    assert again.set_plan(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 30000.0)])) == PLAN_OK && again.play(0.0)
+    let (played, _) = render(mut again, 30000, 128)
+    // -120 dBFS.
+    assert furthest(played, heard) < 0.000001
+}
