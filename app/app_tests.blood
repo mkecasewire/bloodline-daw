@@ -773,7 +773,7 @@ test "the bar fits down to 830 pixels, and its menus open under their buttons" {
 
 test "menus open, act and close with Escape or a click elsewhere" {
     let r = Rig.new()
-    let grid = r.m.w - 475.0
+    let grid = r.control("Grid").0 + 20.0
     r.click(0, grid, 19.0)
     assert r.m.menu is .Grid
     r.key(0, 27.0)
@@ -2016,6 +2016,26 @@ test "the button at the top right opens the preferences and leaves the song alon
     assert r.m.menu is .None && r.m.song.save() == before
 }
 
+test "the bar launches the companion, and shows the way to the download" {
+    for (w, text) in [(1920.0f64, "Launch Bloodline Companion App"), (1400.0, "Launch Bloodline Companion App"), (1280.0, "Companion"), (1000.0, "Companion")] {
+        let r = Rig { m: Model.new(w, 720.0), s: ui.web.Surface.open<Msg>(w.to_f32(), 720.0, false), t: 0 }
+        r.redraw()
+        r.click_on(0, text)
+        assert r.m.menu == (Menu.Preferences { page: .Plugins }) && r.m.effects.view_of().any({ e => e == (44, 1.0) })
+        assert r.m.set_companion(1, 0, "")
+        r.redraw()
+        assert r.controls("Download…").len() == 1
+        // Once it is connected there is nothing to launch.
+        assert r.m.set_companion(4, 2, "")
+        r.redraw()
+        r.key(0, 27.0)
+        assert r.controls(text).is_empty()
+        r.m.effects.clear()
+        r.click_on(0, "Companion on")
+        assert !r.m.effects.view_of().any({ e => e == (44, 1.0) })
+    }
+}
+
 test "the plugins page pairs with the companion and shows what it found" {
     let r = Rig.new()
     r.click_on(0, "Project menu")
@@ -2025,7 +2045,7 @@ test "the plugins page pairs with the companion and shows what it found" {
     assert r.m.set_companion(1, 0, "")
     r.redraw()
     r.click_on(0, "Look again")
-    r.click_on(0, "Start the companion")
+    r.click_on(0, "Launch companion")
     assert r.m.effects[r.m.effects.len() - 1] == (44, 1.0) && r.m.menu == (Menu.Preferences { page: .Plugins })
     r.click_on(0, "Download…")
     assert r.m.effects[r.m.effects.len() - 1] == (44, 2.0) && r.m.menu == (Menu.Preferences { page: .Plugins })
@@ -2044,7 +2064,7 @@ test "the plugins page pairs with the companion and shows what it found" {
     r.redraw()
     r.click_on(0, "Look for new plugins")
     assert r.m.prefs.failed.len() == 2 && r.m.menu == (Menu.Preferences { page: .Plugins })
-    assert [e.0 for e in r.m.effects] == [40, 40, 44, 40, 44, 44, 44, 45, 46, 47] && r.m.effects[8].1 == 12345.0
+    assert [e.0 for e in r.m.effects] == [40, 40, 44, 40, 44, 40, 44, 44, 44, 45, 46, 47] && r.m.effects[10].1 == 12345.0
     assert !r.m.set_companion(6, 0, "") && r.m.prefs.plugins == 863
 }
 
