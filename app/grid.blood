@@ -55,6 +55,7 @@ pub enum GridAction {
 }
 
 /// A surface event for this view alone.
+@derive(Copy)
 pub enum GridMsg {
     Focus { active: bool }
     Key { key: ui.KeyIn, mods: ui.Mods }
@@ -69,7 +70,6 @@ priv enum GridPart { Header, Row, Body, Handle, Go, RowGo, Back, Stop, BackAll, 
 @derive(Copy, Eq)
 priv struct GridHit { part: GridPart, pos: GridPos }
 
-@derive(Copy)
 priv struct GridPress {
     hit: GridHit
     start: Touch
@@ -262,7 +262,7 @@ priv fn Grid.pointer(mut g: Grid, t: Touch, time: u64, right: bool) {
         g.press = .Some(GridPress { hit, start: t, time, first_row: g.first_row, first_col: g.first_col })
         return
     }
-    let .Some(held) = g.press else { return }
+    let .Some(held) = std.mem.replace(mut g.press, .None) else { return }
     let dx = held.start.x - t.x
     let dy = held.start.y - t.y
     let moved = held.moved || dx.abs() >= 5.0 || dy.abs() >= 5.0
@@ -274,10 +274,10 @@ priv fn Grid.pointer(mut g: Grid, t: Touch, time: u64, right: bool) {
         g.first_row = grid_shift(held.first_row, std.f64.round(dy / g.row_h()), g.rows.len() - g.row_count())
     }
     if t.phase is .Move {
-        g.press = .Some(GridPress { moved, ..held })
+        held.moved = moved
+        g.press = .Some(move held)
         return
     }
-    g.press = .None
     let .Some(end) = g.hit(t.x, t.y) else { return }
     if moved {
         if drag && end.part is .Go | .Body | .Handle && end.pos != src {
