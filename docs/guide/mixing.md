@@ -56,6 +56,25 @@ for **Type its level**, **Reset to 0 dB** or **Remove**. In the small send
 panel, clicking an active send’s level removes it. Deleting a return removes
 its sends. In a short window, open the sends with the button showing their count.
 
+## Put a track in a room
+
+Open **Effects**, click **+ Add** and choose **Room**. Set **Response** to **Paper Baffle**
+for a filtered sound, **Wide Slaps** for spaced echoes or **Velvet Tail** for a longer stereo decay.
+**Dry** is the level of the original sound and **Wet** the level of the room.
+On a return, Room starts with the room alone.
+
+**Choose recording** picks a file from the project and switches Response to **Recording**.
+Use a recording of a short, sharp sound and its echoes, up to ten seconds long.
+The name stays in the panel. Without the recording, the original sound passes through.
+
+**Pre-delay** sets the gap before the first reflection. Shorten **Length** and raise **Fade-out**
+to soften the end. **Low cut** and **High cut** filter the echoes. Zero turns a cut off.
+**Match level** keeps a loud recording at the level of your sound. It turns on when you choose one.
+
+While you play, the old room continues until the next one is ready. Longer recordings take
+more time. If you see a warning about several rooms, try putting one on a return and sending
+the tracks to it.
+
 ## Let the kick duck the bass
 
 There are two ways to turn a part down whenever the kick hits, so that both stay clear.
@@ -87,6 +106,22 @@ Hold **Alt** and use the arrows to move the selected effect. **Delete**
 removes it. In a short window the mixer hides the effects list.
 Use **FX** in the arrangement to reach it.
 
+## See what an effect does
+
+Play the song and open an effect. The line above its controls shows what it does to the sound:
+
+- **Turns down** shows how much a compressor, limiter, gate, de-esser, multiband compressor, dynamic EQ or **Duck to the
+  beat** lowers the sound now. The mark, and the number after **most**, show the most of the last three seconds.
+- **In** and **Out** are the levels before and after the effect. After three seconds you also read how much louder or
+  quieter the effect makes the sound.
+- **Match level** changes the output of the effect by that difference. Louder often seems better, so match the level first
+  and then use **On** and **Off** to judge the effect itself. It is there for effects with a **Makeup** or **Output** setting and
+  for the multiband compressor. **Makeup** only goes up, so it cannot make a sound quieter.
+
+**Compressor** and **Gate** also draw level in against level out. The square is the sound now. Drag sideways in the drawing to
+move the threshold. Behind the curve of the **Equaliser** you see the sound itself: areas for before, a line for after.
+In a narrow window some of the numbers are left out.
+
 ## Choose a built-in effect
 
 | Effect | What to try |
@@ -95,6 +130,7 @@ Use **FX** in the arrangement to reach it.
 | **Compressor** | Turn down loud moments. Lower **Threshold** to catch more of them. Raise **Ratio** for a stronger change. **Makeup** restores level. |
 | **Delay** | Add echoes. **Time** sets the gap. **Feedback** adds repeats. **Ping-pong** bounces them between speakers. |
 | **Reverb** | Add a sense of space. **Size** changes the room. **Decay** changes how long it rings. |
+| **Room** | Play the sound in a room, or in a recording of a real one. |
 | **Limiter** | Catch peaks above the **Ceiling**. Check the Main meters again after any later changes. |
 | **Saturator** | Raise **Drive** to add grit. Compare **Soft**, **Tube**, **Hard** and **Fold**. Lower **Output** to match the original level. |
 | **Chorus** | Thicken a part with moving copies. Try a slow **Rate** and a little **Depth**. |

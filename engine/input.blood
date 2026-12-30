@@ -14,15 +14,24 @@ struct Input {
     at: u64 = 0
 }
 
+/// Most inputs heard at a time.
+priv const MAX_INPUTS: u64 = 64
+
 priv fn new_input() -> Input { Input { left: Vec.filled(MAX_BLOCK, 0.0), right: Vec.filled(MAX_BLOCK, 0.0) } }
 
-/// Sends the input to the track with this id, or nowhere for 0. It fades out and in.
-pub fn Engine.hear_on(mut e: Engine, track: u32) { e.input.wanted = track.to_u64() }
+/// Sends an input, by its number from 0, to the track with this id, or nowhere for 0. It fades out and in. Several can go to
+/// one track. False for a number that is too high. Makes room for inputs, so it allocates.
+pub fn Engine.hear_on(mut e: Engine, input: u64, track: u32) -> bool {
+    if input >= MAX_INPUTS { return false }
+    while e.inputs.len() <= input { e.inputs.push(new_input()) }
+    e.inputs[input].wanted = track.to_u64()
+    true
+}
 
-/// Gives the input for the next render. What is missing from it is silent, and values that are not finite are too. False
-/// for bad lengths and while no track hears the input.
-pub fn Engine.give_input(mut e: Engine, left: [f32], right: [f32]) -> bool {
-    if !e.input.take(left, right, e.rate) { return false }
+/// Gives the sound of an input for the next render. What is missing from it is silent, and values that are not finite are
+/// too. False for bad lengths and while no track hears the input.
+pub fn Engine.give_input(mut e: Engine, input: u64, left: [f32], right: [f32]) -> bool {
+    if input >= e.inputs.len() || !e.inputs[input].take(left, right, e.rate) { return false }
     if !e.live() { e.ring() }
     true
 }
@@ -58,7 +67,7 @@ priv fn Input.take(mut x: Input, left: [f32], right: [f32], rate: f64) -> bool {
 /// Adds what was given for a strip to it, before its effects.
 fn Engine.mix_input(mut e: Engine, index: u64, n: u64) {
     let id = e.current.strips[index].id
-    e.input.mix(id, mut e.mix_l[0..n], mut e.mix_r[0..n])
+    for x in e.inputs { x.mix(id, mut e.mix_l[0..n], mut e.mix_r[0..n]) }
     e.played.mix(id, mut e.mix_l[0..n], mut e.mix_r[0..n])
 }
 
@@ -72,7 +81,7 @@ priv fn Input.mix(x: Input, track: u64, mut left: [f32], mut right: [f32]) {
 }
 
 /// Whether the next frames hold sound that was given.
-fn Engine.given(e: Engine) -> bool { e.input.frames > 0 || e.played.frames > 0 }
+fn Engine.given(e: Engine) -> bool { e.inputs.view_of().any({ x => x.frames > 0 }) || e.played.frames > 0 }
 
 /// Whether a track sounds by hand or has an input, but ends in a group or the main track whose sound was made ahead of playback.
 fn Engine.lost_by_hand(e: Engine) -> bool {
@@ -80,7 +89,7 @@ fn Engine.lost_by_hand(e: Engine) -> bool {
     for i in 0..m.strips.len() {
         let id = m.strips[i].id
         let slot = m.players[i]
-        if !((slot != NO_UNIT && e.players[slot].live_keys > 0) || (e.input.frames > 0 && e.input.track == id) || (e.played.frames > 0 && e.played.track == id)) { continue }
+        if !((slot != NO_UNIT && e.players[slot].live_keys > 0) || e.inputs.view_of().any({ x => x.frames > 0 && x.track == id }) || (e.played.frames > 0 && e.played.track == id)) { continue }
         if m.main_first < m.voices.len() { return true }
         let at = i
         while m.plan.tracks[at].out < m.strips.len() {

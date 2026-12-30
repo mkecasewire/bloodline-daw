@@ -36,6 +36,18 @@ test "the first sample after a count lands on the promised frame at both rates" 
     }
 }
 
+test "without a count-in the song begins at the next frame and nothing clicks" {
+    let e = open()
+    let words = plan([1.0], [clip(0.0, 7.0, 0.0, 0.0, 8000.0)])
+    assert e.begin_sample(7, 1, 8000) && e.write_sample(7, 0, 0, Vec.filled<f32>(8000, 0.5)) && e.set_plan(words) == PLAN_OK
+    assert e.count_in(0.0, 0) == 1
+    let (l, _) = render(mut e, 256, 64)
+    assert l[0] == 0.0 && e.is_playing() && e.position() == 255.0 / RATE
+    let song = open()
+    assert song.begin_sample(7, 1, 8000) && song.write_sample(7, 0, 0, Vec.filled<f32>(8000, 0.5)) && song.set_plan(words) == PLAN_OK
+    assert song.play(0.0) && l[1..] == render(mut song, 255, 64).0[..]
+}
+
 test "a rejected count leaves playback alone and a stop cancels a count" {
     let e = open()
     let words = plan([], [])
@@ -45,7 +57,6 @@ test "a rejected count leaves playback alone and a stop cancels a count" {
     for time in [std.f64.NAN, std.f64.INFINITY, -0.1, MAX_SECONDS + 1.0] {
         assert e.count_in(time, 1) == 0
     }
-    assert e.count_in(0.0, 0) == 0
     assert e.count_in(0.0, std.u32.MAX) == 0
     assert e.position() == 1.5 && e.is_playing()
     assert e.count_in(0.0, 1) == 4000

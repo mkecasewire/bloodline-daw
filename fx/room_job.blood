@@ -1,0 +1,54 @@
+/// A room stays in use while its replacement is prepared between blocks.
+namespace fx
+
+@derive(Copy, Eq)
+priv struct Request {
+    index: u32
+    settings: convolve.Settings
+    sample: u32
+}
+
+/// Preparation and the last requested response. Dry and wet levels do not rebuild it.
+pub struct RoomJob {
+    priv requested: Option<Request> = .None
+    priv work: Vec<convolve.Preparation> = []
+}
+
+/// An empty slot for the first response.
+pub fn RoomJob.new() -> RoomJob { RoomJob {} }
+
+/// Discard partial work if the recording changed under it, including a replacement with the same id.
+pub fn RoomJob.changed(mut j: RoomJob, id: u32) -> bool {
+    if j.requested is .Some(r) && r.index == catalog.ROOM_RECORDING && r.sample == id {
+        j.requested = .None
+        j.work.clear()
+        return true
+    }
+    false
+}
+
+/// Do one bounded piece of work. True while preparing, false when idle.
+pub fn RoomJob.step(mut j: RoomJob, mut device: Device, rate: f32, id: u32, frames: u64, channels: [Vec<f32>]) -> bool {
+    let .Some((index, settings)) = device.room_request() else { return false }
+    let recorded = index == catalog.ROOM_RECORDING
+    let request = Request { index, settings, sample: if recorded { id } else { 0 } }
+    if j.requested != .Some(request) {
+        j.requested = .Some(request)
+        discard_waiting_room(mut device)
+        j.work.clear()
+        // A partial upload can still become a valid response. Keep playing the old room.
+        if recorded && channels.any({ c => c.len() <= frames }) { return false }
+        let .Some(p) = move convolve.Preparation.new(rate, index, settings, frames, channels.len().to_u32()) else {
+            device.clear_room()
+            return false
+        }
+        j.work.push(move p)
+    }
+    if j.work.is_empty() { return false }
+    if j.work[0].step(channels) == 1 { return true }
+    if move j.work[0].take() is .Some(response) {
+        let _ = device.install_room(move response)
+    } else { device.clear_room() }
+    j.work.clear()
+    false
+}

@@ -14,12 +14,14 @@ pub struct Plugin {
     /// The VST3 processor state or VST2 buffer in standard base64.
     pub state: str = ""
     pub instrument: bool = false
-    /// True when settings could not safely be kept.
+    /// True when settings could not be read, or `large` says why they were not kept.
     pub damaged: bool = false
+    /// True when there was no room for the settings among those of the whole set.
+    pub large: bool = false
 }
 
 // The session limit counts the base64 text, including its padding, across the whole project.
-priv const MAX_PLUGIN_TEXT: u64 = 4_194_304
+priv const MAX_PLUGIN_TEXT: u64 = 41_943_040
 priv const MAX_PLUGIN_NAME: u64 = 200
 
 priv fn plugin_name(value: str) -> str {
@@ -100,13 +102,17 @@ priv fn decode_chunk(mut bytes: Vec<u8>, data: [u8], limit: u64) -> bool {
     false
 }
 
-priv fn processor_state(d: Doc, node: u32, room: u64) -> Option<str> {
+priv fn processor_state(d: Doc, node: u32, room: u64, mut large: bool) -> Option<str> {
     if node == 0 { return .Some("") }
     if d.first(node) != 0 { return .None }
     let end = d.nodes[node.to_u64()].end.to_u64()
     if d.data[end - 1] == '/' { return .Some("") }
     let bytes: Vec<u8> = []
-    if !decode_chunk(mut bytes, d.data[end + 1..], room / 4 * 3) { return .None }
+    let limit = room / 4 * 3
+    if !decode_chunk(mut bytes, d.data[end + 1..], limit) {
+        large = bytes.len() == limit
+        return .None
+    }
     .Some(std.enc.base64_str(bytes, .Standard))
 }
 
@@ -140,7 +146,7 @@ priv fn read_plugin(mut r: Reader, device: u32) -> Option<Plugin> {
     if chunk == 0 { chunk = r.doc.child(info, key) }
     if r.doc.next(info) != 0 || (!saved.is_empty() && saved != p.id) {
         p.damaged = true
-    } else if processor_state(r.doc, chunk, MAX_PLUGIN_TEXT - r.plugin_text) is .Some(state) {
+    } else if processor_state(r.doc, chunk, MAX_PLUGIN_TEXT - r.plugin_text, mut p.large) is .Some(state) {
         p.state = state.clone()
         r.plugin_text += state.len()
     } else {

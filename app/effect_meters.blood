@@ -277,7 +277,7 @@ priv fn draw_spectra(mut v: ui.View<Msg>, m: Model, x: session.Device, left: f64
         let to = std.f64.min(left + w, left + (i.to_f64() + 0.5) * each)
         let before = spectrum_height(e.at(BANDS_IN + i), h)
         let after = spectrum_height(e.at(BANDS_OUT + i), h)
-        block(mut v, from, top + h - before, to - from - 1.0, before, rgb(PAPER_DARK))
+        block(mut v, from, top + h - before, to - from - 1.0, before, rgb(SOFT_RULE))
         if after > 0.0 { block(mut v, from, top + h - after, to - from, 2.0, rgb(FILL)) }
         if last is .Some(was) && std.f64.abs(was - after) > 2.0 {
             block(mut v, from - 1.0, top + h - std.f64.max(was, after), 2.0, std.f64.abs(was - after) + (if std.f64.min(was, after) > 0.0 { 2.0 } else { 0.0 }), rgb(FILL))

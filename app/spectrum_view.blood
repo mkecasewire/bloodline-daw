@@ -5,7 +5,7 @@ namespace app
 priv const SPECTRUM_H: f64 = DETAIL_H - DETAIL_RULER_H - 2.0
 
 priv fn Model.audio_detail(m: Model) -> Option<u32> {
-    if m.mixer || m.w <= DETAIL_X { return .None }
+    if m.mixer || m.launch.open || m.w <= DETAIL_X { return .None }
     let .Some(id) = m.detail_clip() else { return .None }
     let .Some(c) = m.song.clip(id) else { return .None }
     if m.song.sample(c.sample).is_some() { .Some(id) } else { .None }

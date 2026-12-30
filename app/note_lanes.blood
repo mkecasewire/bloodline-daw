@@ -208,7 +208,9 @@ pub fn Model.on_note_lane(mut m: Model, move msg: LaneMsg, move cmds: ui.Cmds<Ms
     }
     let held = std.mem.replace(mut m.notes, .None)
     let .Some(n) = move held else { return cmds }
+    n.roll.curve.kept = std.mem.replace(mut m.autos.kept, .None)
     let (out, wheels) = on_curve(mut n.roll, move msg, move cmds)
+    m.autos.kept = std.mem.replace(mut n.roll.curve.kept, .None)
     // A value typed for the notes ends with the press.
     if n.roll.take() is .Some(xs) { let _ = m.song.set_clip_notes(n.clip, xs) }
     if wheels is .Some(w) && !m.song.set_clip_wheels(n.clip, w) {

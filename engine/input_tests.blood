@@ -15,7 +15,7 @@ priv fn sing(mut e: Engine, from: u64, frames: u64, block: u64) -> Vec<f32> {
     while at < frames {
         let n = std.num.min(block, frames - at)
         let (l, r) = voice(from + at, n)
-        assert e.give_input(l, r)
+        assert e.give_input(0, l, r)
         assert e.render(mut left[at..at + n], mut right[at..at + n]) == n
         at += n
     }
@@ -25,7 +25,7 @@ priv fn sing(mut e: Engine, from: u64, frames: u64, block: u64) -> Vec<f32> {
 priv fn hearing(words: [f64]) -> Engine {
     let e = open()
     assert e.set_plan(words) == PLAN_OK
-    e.hear_on(1)
+    let _ = e.hear_on(0, 1)
     e
 }
 
@@ -34,8 +34,8 @@ test "the input is heard on its track only when asked, in the same block, stoppe
         let e = open()
         assert e.set_plan(plan([1.0, 2.0], [])) == PLAN_OK
         let (l, r) = voice(0, 128)
-        assert !e.give_input(l, r) && !sounds_for(mut e, 1000)
-        e.hear_on(2)
+        assert !e.give_input(0, l, r) && !sounds_for(mut e, 1000)
+        let _ = e.hear_on(0, 2)
         let _ = sing(mut e, 0, 200, block)
         // Without effects and at unity it passes bit for bit.
         assert sing(mut e, 200, 4096, block)[..] == voice(200, 4096).0[..]
@@ -52,9 +52,9 @@ test "the input is heard on its track only when asked, in the same block, stoppe
         let _ = sing(mut e, 0, 4096, block)
         assert sing(mut e, 300, 1000, block)[..] == voice(300, 1000).0[..]
         // Off fades out, and then takes no more.
-        e.hear_on(0)
+        let _ = e.hear_on(0, 0)
         let _ = sing(mut e, 0, 80, 40)
-        assert !e.give_input(l, r)
+        assert !e.give_input(0, l, r)
         assert !sounds_after(mut e, 100) && !e.is_ringing()
     }
 }
@@ -72,9 +72,9 @@ test "the input goes through the effects, level, pan, mute and sends of its trac
     let (want, _) = render(mut song, 8000, 128)
     let live = open()
     assert live.set_plan(words) == PLAN_OK && live.play(0.0)
-    live.hear_on(1)
-    live.input.level = ramp_at(1.0)
-    live.input.track = 1
+    let _ = live.hear_on(0, 1)
+    live.inputs[0].level = ramp_at(1.0)
+    live.inputs[0].track = 1
     assert sing(mut live, 0, 8000, 128)[..] == want[..]
     words[23] = 0.0
     assert live.set_plan(words) == PLAN_OK
@@ -86,20 +86,20 @@ test "input that is late, short, too long or damaged leaves silence and is never
     let e = hearing(plan([1.0], []))
     let _ = sing(mut e, 0, 1000, 128)
     let (l, r) = voice(0, 50)
-    assert e.give_input(l, r)
+    assert e.give_input(0, l, r)
     let (out, _) = render(mut e, 128, 128)
     assert out[0..50] == l[..] && silent(out[50..])
     assert !sounds_for(mut e, 4096) && !e.is_ringing()
     // More than the block needs is dropped, not kept for the next one.
     let (long, _) = voice(0, 300)
-    assert e.give_input(long, long)
+    assert e.give_input(0, long, long)
     let (some, _) = render(mut e, 128, 128)
     assert some[1] != 0.0 && !sounds_for(mut e, 500)
     let bad = [std.f32.NAN, std.f32.INFINITY, 0.25, -std.f32.INFINITY]
-    assert e.give_input(bad, bad)
+    assert e.give_input(0, bad, bad)
     let (clean, _) = render(mut e, 4, 4)
     assert clean[..] == [0.0f32, 0.0, 0.25, 0.0]
-    assert !e.give_input([], []) && !e.give_input(l, long) && !e.give_input(Vec.filled<f32>(4097, 0.0), Vec.filled<f32>(4097, 0.0))
+    assert !e.give_input(0, [], []) && !e.give_input(0, l, long) && !e.give_input(0, Vec.filled<f32>(4097, 0.0), Vec.filled<f32>(4097, 0.0))
     // A track that has gone hears nothing.
     assert e.set_plan(plan([5.0], [])) == PLAN_OK
     let _ = sing(mut e, 0, 1000, 128)
@@ -137,7 +137,7 @@ test "hearing the input allocates nothing" {
     for i in 0..60u64 {
         if i == 20 { e.play(0.0) }
         if i == 40 { e.stop() }
-        assert e.give_input(l, r) && render_without_heap(mut e, 1) == 128
+        assert e.give_input(0, l, r) && render_without_heap(mut e, 1) == 128
     }
     assert std.perf.heap_allocs() == before
 }
@@ -157,7 +157,7 @@ test "the sound of an instrument outside the engine goes through the effects and
     words[21] = 0.5
     let e = open()
     assert e.set_plan(words) == PLAN_OK
-    e.hear_on(1)
+    let _ = e.hear_on(0, 1)
     let as_input = sing(mut e, 0, 1000, 128)
     let f = open()
     assert f.set_plan(words) == PLAN_OK
@@ -197,4 +197,30 @@ test "what is played by hand is heard although a sound stands in for the main tr
     assert !sounds_after(mut e, 4000)
     assert e.give_played(id, ones, ones) && e.render(mut left, mut right) == 1000
     assert loudest(left[500..]) > 0.05
+}
+
+test "two inputs are heard at once, each on its own track, and allocate nothing" {
+    let words = plan([1.0, 2.0, 3.0], [])
+    // The first track at half its level.
+    words[21] = 0.5
+    let e = open()
+    assert e.set_plan(words) == PLAN_OK && e.hear_on(0, 1) && e.hear_on(1, 2) && !e.hear_on(MAX_INPUTS, 3)
+    let one = Vec.filled<f32>(128, 0.5)
+    let two = Vec.filled<f32>(128, 0.125)
+    for _ in 0..10 {
+        assert e.give_input(0, one, one) && e.give_input(1, two, two) && !e.give_input(2, two, two)
+        assert render_without_heap(mut e, 1) == 128
+    }
+    assert e.give_input(0, one, one) && e.give_input(1, two, two)
+    let (l, _) = render(mut e, 128, 128)
+    assert l[..] == Vec.filled<f32>(128, 0.375)[..]
+    // One goes on alone while the other is let go.
+    assert e.hear_on(0, 0)
+    for _ in 0..10 {
+        let _ = e.give_input(0, one, one)
+        assert e.give_input(1, two, two)
+        let _ = render(mut e, 128, 128)
+    }
+    assert !e.give_input(0, one, one) && e.give_input(1, two, two)
+    assert render(mut e, 128, 128).0[..] == two[..]
 }
