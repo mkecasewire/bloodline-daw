@@ -570,6 +570,16 @@ clip plays is edited, and the new recording holds nothing else. Normalise has a 
 no panel, and the result applies itself. Remove silence makes no recording: the worker answers with a shorter range of the
 same one, and request 100 trims the clip to it.
 
+“Tempo and pitch” uses the `stretch` job. In `app/tempo_pitch.blood`, the output/input duration ratio is
+the original BPM divided by the new BPM. Bars use the song tempo and time signature. “Fit to the song”
+uses `ToolPanel.at_once` with the recording’s recognised tempo and zero pitch change. If a loop is a whole
+number of bars to within half a source frame, Fit uses that exact bar count at the new tempo.
+
+`web/stretch-job.js` takes `{ ratio, semitones }` and sends just the selected range to `bl_warp` with the
+map `[0, 0, dur, dur * ratio]`. The panel and worker enforce the same limits. Pitch is within ±48 semitones,
+`ratio * 2^(semitones / 12)` must be between 0.25 and 4, and neither end of the map can exceed 200 million
+frames. The new recording starts at offset zero and the clip keeps its position in the song.
+
 ## Finishing a mix
 
 "Finish for release" (`app/finish.blood`) works on what an export would hold, and leaves the project alone.

@@ -294,6 +294,7 @@ function storageProblem(error) {
 }
 
 registerEdits(clipJobs)
+clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
 let songPosition = 0
 const finish = createFinish({
   context: audio.context,
