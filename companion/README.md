@@ -17,6 +17,17 @@ On a Mac this makes `Bloodline Companion.app`. It is for the kind of processor i
 To build the Windows program on Linux, install `mingw-w64` and add `-DCMAKE_TOOLCHAIN_FILE=mingw.cmake` to the first command. Without
 that, Linux builds its native companion (`BloodlineCompanion`, printing pairing codes with `--log` until PR #374 adds its window).
 
+## Package it for other Macs
+
+`companion/packaging/mac/package.sh` builds `Bloodline Companion.app` for Apple and Intel processors from macOS 11 on, gives it its icon, signs
+it and packs it as `out/companion-mac/Bloodline-Companion-<version>-mac.zip`. The version stands in `src/mac/Info.plist.in`. Words behind the command
+go to CMake. It needs only the command line tools of Xcode and CMake, and publishes nothing.
+
+The signature names no maker, because that takes an Apple developer account. macOS therefore blocks a downloaded copy until the user
+allows it, as [the guide](../docs/guide/plugins.md#on-a-mac) describes, and may ask about folders again after each new version.
+The app runs with Apple's hardened runtime and one exception from it, `disable-library-validation`: without it, no plugin loads, because plugins are signed
+by their makers. Do not add another one without a plugin that needs it.
+
 ## Where things are
 
 `src/` holds what is the same everywhere, and includes no header of any system. What it needs from one is in `src/platform.h`. Each of

@@ -87,7 +87,7 @@ pub fn Model.launcher_h(m: Model) -> f64 { std.f64.max(0.0, m.desk_end() - BAR_H
 
 /// Whether a surface point lies on the grid.
 pub fn Model.on_grid_area(m: Model, x: f64, y: f64) -> bool {
-    m.launch.open && x >= TIMELINE_X && x < m.w && y >= BAR_H && y < BAR_H + m.launcher_h()
+    m.launch.open && x >= m.timeline_x() && x < m.w && y >= BAR_H && y < BAR_H + m.launcher_h()
 }
 
 /// Brings the grid up to date with the project and the engine's last report.
@@ -109,19 +109,20 @@ pub fn Model.list_grid(mut m: Model) {
 
 priv fn fill_grid(mut g: Grid, song: session.Session) {
     let p = song.project()
-    let bar = p.beats_per_bar.at(0.0).to_f64()
+    let bar = p.beats_per_bar.at(0.0)
     g.rows = [GridRow { id: r.id, name: r.name.clone(), sign: row_sign(r, bar), follows: follow_text(r.then, bar) } for r in p.rows]
     g.tracks = [GridTrack {
         id: t.id, name: t.name.clone(), colour: t.colour, level: gain_text(t.gain), mute: t.mute, solo: t.solo
     } for t in p.tracks if t.kind == session.TRACK]
     g.cells = [GridCell {} for _ in 0..g.rows.len() * g.tracks.len()]
+    let links = p.links()
     let cols: Map<u32, u64> = Map.new()
     for i in 0..g.tracks.len() { cols.insert(g.tracks[i].id, i) }
     for c in p.cells {
         let .Some(row) = g.rows.find_index({ r => r.id == c.row }) else { continue }
         let .Some(col) = cols.get_cloned(c.track) else { continue }
         g.cells[row * g.tracks.len() + col] = if c.clip is .Some(x) {
-            GridCell { id: x.id, kind: .Audio, colour: x.colour, name: x.name.clone(), beats: short_number(x.beats(p.bpm), 1), notes: song.has_notes(x), waits: song.cell_waits(x.id), sign: follow_sign(x.then, bar), follows: follow_text(x.then, bar) }
+            GridCell { id: x.id, kind: .Audio, colour: x.colour, linked: x.link is .Some(k) && links.contains(k), name: x.name.clone(), beats: short_number(x.beats(p.bpm), 1), notes: song.has_notes(x), waits: song.cell_waits(x.id), sign: follow_sign(x.then, bar), follows: follow_text(x.then, bar) }
         } else { GridCell { kind: .Stop } }
     }
 }
@@ -261,7 +262,7 @@ pub fn Model.launcher_act(mut m: Model, act: LauncherAct) {
             if g.row < m.launch.grid.rows.len() { let _ = m.song.delete_row(m.launch.grid.rows[g.row].id) }
             m.launch.focus = true
         }
-        .CopyClips => m.clips_to_launcher()
+        .CopyClips => m.clips_to_launcher(false)
         .Details => if m.clip_at(m.cursor_place()).is_some() { m.show_cell_details() }
         .Bars { bars } => m.cell_bars(bars)
         .Window { act: step } => m.window_act(step)
@@ -297,18 +298,20 @@ pub fn Model.grid_action(mut m: Model) {
     let track = if at.col < m.launch.grid.tracks.len() { m.launch.grid.tracks[at.col].id } else { 0 }
     let row = if at.row < m.launch.grid.rows.len() { m.launch.grid.rows[at.row].id } else { 0 }
     match action {
-        .Launch => if m.clip_at(from) is .Some(id) { let _ = m.send_launch(GO, id.to_f64(), 0.0) }
+        .Launch => if m.clip_at(from) is .Some(id) { let _ = m.launch_cell(id) }
         .LaunchRow => m.launch_row(row)
         .Stop => if track != 0 {
             let stop = from is .Some(p) && m.song.cell(p.row, p.track) is .Some(c) && c.clip.is_none()
-            if m.send_launch(STOP_TRACK, track.to_f64(), 0.0) {
-                m.mark_stop(track, row, stop)
-            }
+            if m.stop_track(track) { m.mark_stop(track, row, stop) }
         }
-        .Back => if track != 0 { let _ = m.send_launch(BACK, track.to_f64(), 0.0) }
+        .Back => if track != 0 && m.send_launch(BACK, track.to_f64(), 0.0) {
+            for id in m.following_layers(track) { let _ = (m.playing(id).now != 0.0 || m.playing(id).seq != 0.0) && m.send_launch(BACK, id.to_f64(), 0.0) }
+        }
         .StopAll => if m.send_launch(STOP_ALL, 0.0, 0.0) { m.launch.stops = Map.new() }
         .BackAll => { let _ = m.send_launch(BACK_ALL, 0.0, 0.0) }
-        .Cancel => if track != 0 { let _ = m.send_launch(CANCEL, track.to_f64(), m.playing(track).seq) }
+        .Cancel => if track != 0 && m.send_launch(CANCEL, track.to_f64(), m.playing(track).seq) {
+            for id in m.following_layers(track) { let _ = m.playing(id).seq > 0.0 && m.send_launch(CANCEL, id.to_f64(), m.playing(id).seq) }
+        }
         .Details => if from is .Some(p) { m.open_cell(p) }
         .Rename => if m.clip_at(from) is .Some(id) { m.start_edit(.ClipName { id }) } else { m.notice = "Only a cell with a loop has a name." }
         .RenameRow => if row != 0 { m.start_edit(.Row { id: row }) }
@@ -380,6 +383,26 @@ fn Model.send_launch(mut m: Model, action: f64, id: f64, expected: f64) -> bool 
     true
 }
 
+/// Launches a cell, and with it the tracks that play the notes of its track.
+pub fn Model.launch_cell(mut m: Model, clip: u32) -> bool {
+    if !m.send_launch(GO, clip.to_f64(), 0.0) { return false }
+    for (track, cell) in m.song.layer_cells(clip) {
+        let _ = if cell == 0 { m.send_launch(STOP_TRACK, track.to_f64(), 0.0) } else { m.send_launch(GO, cell.to_f64(), 0.0) }
+        m.mark_stop(track, 0, false)
+    }
+    true
+}
+
+/// Stops a track, and with it those that play its notes.
+pub fn Model.stop_track(mut m: Model, track: u32) -> bool {
+    if !m.send_launch(STOP_TRACK, track.to_f64(), 0.0) { return false }
+    for id in m.following_layers(track) {
+        let _ = m.send_launch(STOP_TRACK, id.to_f64(), 0.0)
+        m.mark_stop(id, 0, false)
+    }
+    true
+}
+
 // Remembers which Stop cell silenced a track, for the grid to show.
 fn Model.mark_stop(mut m: Model, track: u32, row: u32, stop: bool) {
     if stop { let _ = m.launch.stops.insert(track, row) } else { let _ = m.launch.stops.remove(track) }
@@ -422,6 +445,7 @@ priv fn Model.fill_cell(mut m: Model, what: Filling, to: Place) {
 priv fn Model.put_file(mut m: Model, to: Place, sample: u32, bpm: f64) -> bool {
     let ok = m.song.set_cell_sample(to.row, to.track, sample).is_some()
     if ok && bpm > 0.0 { let _ = m.song.set_cell_tempo(to.row, to.track, bpm) }
+    if ok { m.fit_cell(to.row, to.track, sample) }
     ok
 }
 
@@ -448,7 +472,7 @@ priv fn Model.new_cell_notes(mut m: Model, to: Place) {
     let name = t.name.clone()
     let silent = t.instrument.is_none()
     m.song.begin()
-    let bar = m.bars().at(0.0).to_f64()
+    let bar = m.bars().at(0.0)
     if (silent && m.song.set_instrument(to.track, catalog.SYNTH).is_none()) || m.song.set_cell_notes(to.row, to.track, name, bar, []).is_none() {
         m.song.cancel()
         m.notice = "The project is full."
@@ -625,6 +649,7 @@ pub fn Model.import_in_grid(mut m: Model, sample: u32, x: f64, y: f64) -> bool {
     let track = m.launch.grid.tracks[start.col].id
     m.song.begin()
     if m.free_row(track, start.row) is .Some(row) && m.song.set_cell_sample(row, track, sample).is_some() {
+        m.fit_cell(row, track, sample)
         m.song.commit()
         return true
     }
@@ -642,11 +667,11 @@ fn Model.free_row(mut m: Model, track: u32, from: u64) -> Option<u32> {
 /// Puts a file into the selected cell, or into a new one if none is selected.
 pub fn Model.add_file_to_grid(mut m: Model, sample: u32) {
     if m.cursor_place() is .Some(p) { m.ask_fill(.File { sample, bpm: 0.0 }, p); return }
-    let _ = m.drop_beside(sample, TIMELINE_X + GRID_LEFT, BAR_H + GRID_TOP)
+    let _ = m.drop_beside(sample, m.timeline_x() + GRID_LEFT, BAR_H + GRID_TOP)
 }
 
 // Copies the selected clips of the song, each to the first free row of its own track.
-priv fn Model.clips_to_launcher(mut m: Model) {
+fn Model.clips_to_launcher(mut m: Model, linked: bool) {
     let clips: Vec<(f64, u32, u32)> = []
     for id in m.picked { if m.song.clip(id) is .Some(c) { clips.push((c.start, c.id, c.track)) } }
     clips.sort_by { a, b => a.0.cmp(b.0) }
@@ -656,7 +681,8 @@ priv fn Model.clips_to_launcher(mut m: Model) {
     for (_, id, track) in clips {
         let rows = m.song.project().rows.len()
         let .Some(row) = m.free_row(track, 0) else { break }
-        if m.song.set_cell_clip(row, track, id).is_some() {
+        if m.song.set_cell_clip(row, track, id) is .Some(copy) {
+            if linked { let _ = m.song.link_copies([(id, copy)]) }
             made += 1
             for r in m.song.project().rows { if r.id == row { last = r.name.clone() } }
         } else if m.song.project().rows.len() > rows { let _ = m.song.delete_row(row) }

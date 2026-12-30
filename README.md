@@ -129,6 +129,8 @@ under way. [More about saving](docs/guide/storage.md)
   click it. Loops come at the tempo of the song, and **Key of the loops** sets their key.
 - **Your sample library:** in **Sounds**, click **Add a folder…**. Nothing is copied until you place a sound, and a star keeps favourites.
 - **MIDI:** choose **Import › Import MIDI** or drop a `.mid` file. Each part gets a track with a fitting instrument.
+- **Sheet music:** choose **Import › Import sheet music…** or drop a MusicXML file (`.musicxml`, `.mxl`) from MuseScore, Sibelius, Finale or
+  Dorico. Repeats and endings are played out.
 - **REAPER:** choose **Import › Import REAPER project…** for its clips, tracks and folders. Effects, MIDI and automation stay behind. It
   replaces the song you have open.
 - **A video to score:** drop one video. It opens in a small window and keeps step with the song.
@@ -162,7 +164,7 @@ For one audio clip, the menu has more:
 
 | Menu | What it offers |
 | --- | --- |
-| **Sound** | **Effect…** on just this clip, **Clean up…** for noise, hum, clicks and pauses, **Correct pitch…** for a voice, **Cut at hits…**, **New beat from this loop…**, **Play as instrument**, **Find key and chords** and **Split into parts…** |
+| **Sound** | **Effect…** on just this clip, **Clean up…** for noise, hum, clicks and pauses, **Correct pitch…** for a voice, **Add backing voices…**, **Cut at hits…**, **New beat from this loop…**, **Play as instrument**, **Find key and chords** and **Split into parts…** |
 | **Edit audio** | Reverse, normalise, remove silence at the ends, make mono, swap left and right |
 | **Time** | **Tempo and pitch…**, **Fit to the song**, and **Beats…** to make a live recording keep time |
 | **Notes** | **Turn into notes…** writes notes from a melody or a beat |
@@ -219,10 +221,13 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | --- | --- |
 | **Synth**, **FM synth**, **Wavetable** | Basses, leads and pads. All three have unison, glide and LFOs. |
 | **Organ**, **Electric piano**, **Strings** | Keys, and plucked or struck sounds |
+| **Winds and brass** | Flutes, reeds and brass, alone with slurs or as a section |
 | **Sampler** | One recording across the keyboard |
-| **Drum machine** | 16 pads with built-in drums or your own recordings, up to eight layers each |
+| **Drum machine** | 18 kits for styles from trap to brushes, or your own recordings on 16 pads, up to eight layers each |
+| **Drum synth** | Electronic kicks, snares, hats and more made from scratch, on 16 pads |
 | **Granular** | Clouds of sound made from a recording |
-| **SF2 / SFZ** | Recorded pianos, strings and kits from a file. Drop the `.sf2` file, or the whole folder of an `.sfz`. |
+| **Voices** | A choir or a singing robot, from one to eight singers for each note |
+| **SF2 / SFZ** | Recorded pianos, strings and kits from a file. Drop the `.sf2` or `.sf3` file, or the whole folder of an `.sfz`. |
 | **Hardware synth** | A device on your desk, played over MIDI |
 | **VST3 instrument…** | A plugin on your Windows computer. See [VST3 plugins](#vst3-plugins). |
 
@@ -288,7 +293,7 @@ Press **M** or click **Mixer** to see the tracks side by side.
 - **Groups:** **+ Group** puts the selected tracks under one fader with effects of its own.
 - **Returns:** **+ Return** makes a track for one effect that others share, such as a reverb. Set its **Mix** to 100%, then turn up the
   send on each track.
-- **Make room for the kick:** put a **Compressor** on the bass and choose the kick's track under **Follows**. Or add **Duck to the beat**, which needs no kick track.
+- **Make room for the kick:** put a **Compressor** on the bass and choose the kick's track under **Sidechain**. Or add **Duck to the beat**, which needs no kick track.
 - **Heavy tracks:** choose **Freeze and flatten › Freeze** in the track menu to play finished audio instead. **Unfreeze** brings everything back.
 - **Loudness:** click **LUFS** beside **Main** in the arrangement.
 - **A second opinion:** **Finish and share › Check the mix** lists likely problems, such as clipping or hum. **Match a song…** suggests settings that bring your
@@ -305,11 +310,11 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 | In the menu | Effects |
 | --- | --- |
 | At the top | Equaliser, Compressor, Delay, Reverb, Limiter, and **VST3 plugin…** |
-| **Loudness** | Gate, Transient shaper, Dynamic EQ, Multiband compressor, Duck to the beat |
-| **Colour** | Saturator, Bitcrusher, Glitch, Amp |
-| **Movement** | Chorus, Flanger, Phaser |
-| **Space and voice** | De-esser, Stereo tool, Room, Vocoder |
-| **Notes** | Arpeggiator, Chord, Scale, Note echo, Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |
+| **Loudness** | Gate, Transient shaper, Dynamic EQ, Multiband compressor, Duck to the beat, Drum bus |
+| **Colour** | Saturator, Distortion, Bitcrusher, Glitch, Amp, Resonators, Shifter, Worn tape and vinyl, Bass and air |
+| **Movement** | Chorus, Flanger, Phaser, Step effect |
+| **Space and voice** | Grain cloud, De-esser, Stereo tool, Room, Vocoder, Space, Freeze and blur, Pitch and harmony |
+| **Notes** | Arpeggiator, Chord, Scale, Note echo, Velocity, Note length, Pitch, Random, Step pattern, Human touch, Which notes. These change notes before the instrument plays them. |
 
 - **On** switches an effect off for a moment, so you can compare. **A** and **B** hold two versions of its settings.
 - **Match level** makes the effect as loud as the sound without it, for a fair comparison.
@@ -383,7 +388,8 @@ On Windows 10 or 11:
 1. Download **BloodlineCompanion.exe** from its [download page](https://github.com/mkecasewire/bloodline-daw/releases/tag/companion), put it in a
    folder where it can stay, and open it. Nothing is installed. The file is not signed, so Windows may say "Windows protected your PC". If you
    trust the download, click **More info** and **Run anyway**. You can also [build it yourself](companion/README.md).
-2. In Bloodline, open **Preferences › Plugins** and click **Show a code**. If the browser asks whether the page may reach apps on this computer, allow it.
+2. In Bloodline, open **Preferences › Plugins** and click **Show a code**. If the browser asks whether
+   the page may access other apps and services on this device, choose **Allow**.
 3. Type the six digits from the companion's window and click **Pair**. The browser remembers this.
 4. Wait for the scan. After you install another plugin, click **Look for new plugins**.
 
@@ -395,8 +401,9 @@ Then use your plugins:
 - **Its knobs over time:** click **Automate a setting…**.
 - **Plugins you do not have,** for example after an import: press **Ctrl+K**, choose **Missing plugins…** and pick a replacement.
 
-Next time, click **Launch Bloodline Companion App** at the top of the page, and keep the companion running while you work. It accepts Bloodline from `localhost`, `127.0.0.1` and
-the website `https://mkecasewire.github.io`. VST2 plugins do not run, and there is no companion for Mac or Linux. [More about plugins](docs/guide/plugins.md)
+Next time, click **Launch Bloodline Companion App** at the top of the page, and keep the companion running while you work. It works with
+the website in Chrome and with Bloodline on your own computer. If you downloaded the companion before 31 December 2026, download it again: older ones do not
+accept the website. VST2 plugins do not run, and there is no download for Mac or Linux yet. [More about plugins](docs/guide/plugins.md)
 
 ## Preferences
 
@@ -427,7 +434,7 @@ Click the gear at the top right.
 | **Ctrl+L** | Loop the selection, or switch the loop on or off |
 | **Delete** | Delete the selection |
 | **W** / **Z** / **Shift+Z** | See the whole song / the selection / the view before |
-| **+** / **-** | Zoom in / out |
+| **+** / **-**, also with **Ctrl** | Zoom in / out |
 | **M** / **G** | Mixer / launcher |
 | **R** / **Shift+R** | Record panel / keep what you just played |
 | **A** / **L** | Automation of the track / level line of the clip |
@@ -477,9 +484,8 @@ These pages are also in the app under **Guide**.
 
 The audio engine, the project model and the interface are all Blood, compiled to WebAssembly. JavaScript connects
 them to browser features such as audio, MIDI, files and storage. [docs/architecture.md](docs/architecture.md) explains how it fits together, and
-[AGENTS.md](AGENTS.md) has the setup, checks and rules.
-
-Run `blood test engine/ session/` and, after building, `node --test`.
+[AGENTS.md](AGENTS.md) has the setup, the rules and which
+checks to run for a change.
 
 ## License
 
