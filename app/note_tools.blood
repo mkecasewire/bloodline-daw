@@ -1,0 +1,333 @@
+/// "Change notes": arpeggios, strums, transpositions and the like for the notes of a clip. The result shows, and is heard
+/// while the song plays, before it is applied.
+namespace app;
+
+// Frames of `notefx` in a beat. Ticks, triplets and dotted steps are whole numbers of them.
+priv const FRAMES: f64 = 9600.0
+priv const CHANGE_ROW_H: f64 = 20.0
+priv const CHANGE_BAR_W: f64 = 100.0
+priv const QUIETEST: f64 = 1.0 / 127.0
+
+/// A way to change notes.
+@derive(Copy, Eq)
+pub enum NoteTool { OctaveUp, OctaveDown, SemitoneUp, SemitoneDown, Faster, Slower, Legato, Reverse, Vary, Strum, Effect { kind: notefx.Kind } }
+
+/// All of them, in menu order: the plain ones first, then the effects of `notefx`.
+pub const NOTE_TOOLS: [NoteTool; 17] = [
+    .OctaveUp, .OctaveDown, .SemitoneUp, .SemitoneDown, .Faster, .Slower, .Legato, .Reverse, .Vary, .Strum
+    .Effect { kind: .Arpeggiator }, .Effect { kind: .Chord }, .Effect { kind: .Scale }, .Effect { kind: .Echo }
+    .Effect { kind: .Strength }, .Effect { kind: .Length }, .Effect { kind: .Range },
+]
+priv const PLAIN_TOOLS: u64 = 10
+
+/// What the panel asks for. `at` goes from 0 to 1 along a setting.
+@derive(Copy)
+pub enum ChangeMsg {
+    Pick { ix: u64 }
+    Slide { index: u64, at: f64, phase: Phase }
+    Step { index: u64, up: bool }
+    Reset { index: u64 }
+}
+
+/// A change that shows but is not applied yet, with the list and the selection before it.
+pub struct Changing {
+    pub tool: NoteTool
+    pub values: Vec<f64>
+    /// How many notes went in and came out, and how many had no place.
+    pub before: u64 = 0
+    pub after: u64 = 0
+    pub left_out: u64 = 0
+    pub list: Vec<notes.Note>
+    pub picked: Vec<bool>
+    /// The setting being dragged.
+    pub sliding: Option<u64> = .None
+}
+
+pub fn NoteTool.name(t: NoteTool) -> str {
+    match t {
+        .OctaveUp => "Octave up", .OctaveDown => "Octave down", .SemitoneUp => "Semitone up", .SemitoneDown => "Semitone down"
+        .Faster => "Twice as fast", .Slower => "Twice as slow", .Legato => "Legato", .Reverse => "Reverse"
+        .Vary => "Vary a little", .Strum => "Strum", .Effect { kind } => kind.name()
+    }
+}
+
+/// The settings of a tool, in index order.
+pub fn NoteTool.params(t: NoteTool) -> Vec<catalog.Param> {
+    match t {
+        .Vary => [
+            catalog.Param { name: "Time", unit: "beats", min: 0.0, max: 0.25, default: 0.03 }
+            catalog.Param { name: "Velocity", unit: "", min: 0.0, max: 0.5, default: 0.1 }
+            catalog.Param { name: "Seed", unit: "", min: 0.0, max: 9999.0, default: 1.0, whole: true },
+        ]
+        .Strum => [
+            catalog.Param { name: "Time", unit: "beats", min: 0.0, max: 1.0, default: 0.1 }
+            catalog.Param { name: "Direction", unit: "", min: 0.0, max: 2.0, default: 0.0, whole: true }
+            catalog.Param { name: "Louder", unit: "", min: -0.5, max: 0.5, default: 0.0 },
+        ]
+        .Effect { kind } => kind.params()
+        _ => []
+    }
+}
+
+/// What a setting shows.
+pub fn NoteTool.value_text(t: NoteTool, index: u64, value: f64) -> str {
+    let steps: [str; 6] = ["1/1", "1/2", "1/4", "1/8", "1/16", "1/32"]
+    let feels: [str; 3] = ["Straight", "Triplet", "Dotted"]
+    let i = std.f64.max(0.0, value).to_u64()
+    let p = t.params()[index]
+    match p.name {
+        "Order" => ["Up", "Down", "Up and down", "As played", "Random"][i]
+        "Direction" => ["Upwards", "Downwards", "By turns"][i]
+        "Step" => steps[i]
+        "Feel" => feels[i]
+        "Tonic" => PITCH_NAMES[i].clone()
+        "Scale" => notefx.SCALE_NAMES[i].clone()
+        "Lowest key" | "Highest key" => pitch_text(value.to_i32())
+        _ => if is_switch(p) { if value == 1.0 { "On" } else { "Off" } }
+            else if p.unit == "beats" { "${short_number(value, 2)} beats" }
+            else if p.whole { "${if value < 0.0 { "\u{2212}" } else { "" }}${std.f64.abs(value).to_u32()}${if p.unit.is_empty() { "" } else { " ${p.unit}" }}" }
+            else { "${if value < 0.0 { "\u{2212}" } else { "" }}${std.f64.round(std.f64.abs(value) * 100.0).to_u32()}%" }
+    }
+}
+
+/// The notes a tool makes of `xs`, whose beats count from beat `origin` of the song, and how many were left out because
+/// they would lie outside the keyboard or outside beats `from` to `to` of the song.
+pub fn NoteTool.run(t: NoteTool, xs: [notes.Note], values: [f64], origin: f64, from: f64, to: f64) -> (Vec<notes.Note>, u64) {
+    if xs.is_empty() { return ([], 0) }
+    let first = std.f64.INFINITY
+    for n in xs { first = std.f64.min(first, n.start) }
+    let made = try {
+        match t {
+            .OctaveUp => notes.transpose(xs, 12)?
+            .OctaveDown => notes.transpose(xs, -12)?
+            .SemitoneUp => notes.transpose(xs, 1)?
+            .SemitoneDown => notes.transpose(xs, -1)?
+            .Faster => shifted(notes.scale_time(shifted(xs, -first), 0.5)?, first)
+            .Slower => shifted(notes.scale_time(shifted(xs, -first), 2.0)?, first)
+            .Legato => notes.legato(xs)?
+            .Reverse => notes.reverse(xs)?
+            .Vary => notes.humanise(xs, values[0], values[1], values[2].to_u64())?
+            .Strum => {
+                let out = notes.strum(xs, notes.Strum {
+                    span: values[0], stroke: if values[1] == 1.0 { .Down } else if values[1] == 2.0 { .Alternate } else { .Up }, change: values[2]
+                })?
+                // The strings still end together.
+                for i in 0..out.len() { out[i].length = std.f64.max(notes.MIN_LENGTH, xs[i].start + xs[i].length - out[i].start) }
+                out
+            }
+            .Effect { kind } => played(kind, xs, values, origin, to)
+        }
+    } catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => return (xs.to_vec(), 0) }
+    let lost = if t is .Effect { .. } { 0 } else { xs.len() - made.len() }
+    let out = Vec.with_capacity<notes.Note>(made.len())
+    for n in made {
+        let start = std.f64.max(from - origin, n.start)
+        if start >= to - origin - 0.000001 { lost += 1; continue }
+        let length = std.f64.clamp(n.length, notes.MIN_LENGTH, std.f64.max(notes.MIN_LENGTH, to - origin - start))
+        out.push(notes.Note { start, length, velocity: std.f64.max(QUIETEST, n.velocity), ..n })
+    }
+    (out, lost)
+}
+
+priv fn frame_of(beat: f64) -> u64 { std.f64.round(std.f64.max(0.0, beat) * FRAMES).to_u64() }
+
+// Plays the notes through an effect of `notefx`, with the song's beats, and writes down what comes out.
+priv fn played(kind: notefx.Kind, xs: [notes.Note], values: [f64], origin: f64, to: f64) -> Vec<notes.Note> {
+    let .Some(fx) = notefx.Effect.new(kind, FRAMES) else { return [] }
+    for i in 0..values.len() { fx.set(i.to_u32(), values[i]) }
+    let begin = std.f64.INFINITY
+    for n in xs { begin = std.f64.min(begin, n.start + origin) }
+    begin = std.f64.floor(begin)
+    let shift = origin - begin
+    // Ends come before starts on the same frame. The beat is kept, because a note may lie between frames.
+    let keys: Vec<(u64, bool, u64, f64)> = []
+    for i in 0..xs.len() {
+        let at = frame_of(xs[i].start + shift)
+        keys.push((at, true, i, xs[i].start))
+        keys.push((std.num.max(at + 1, frame_of(xs[i].start + xs[i].length + shift)), false, i, xs[i].start + xs[i].length))
+    }
+    keys.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else if a.1 == b.1 { a.2.cmp(b.2) } else if a.1 { .Greater } else { .Less } }
+    let out: Vec<notes.Note> = []
+    let open = Vec.filled(128, Option<(f64, f64)>.None)
+    let last = std.f64.ceil(std.f64.max(0.0, to - begin) * FRAMES).to_u64()
+    let next: u64 = 0
+    let at: u64 = 0
+    while at < last {
+        let size = std.num.min(notefx.MAX_BLOCK, last - at)
+        let input: Vec<notefx.Event> = []
+        let from = next
+        while next < keys.len() && keys[next].0 < at + size {
+            let (frame, on, i, _) = keys[next]
+            input.push(notefx.Event { frame: frame - at, pitch: xs[i].pitch.to_u32(), velocity: xs[i].velocity, on })
+            next += 1
+        }
+        if !fx.process(input, notefx.Time { beat: begin + at.to_f64() / FRAMES, bpm: 60.0, playing: true }, size) { return out }
+        let near = from
+        for e in fx.events() {
+            let frame = at + e.frame
+            while near < next && keys[near].0 < frame { near += 1 }
+            let beat = if near < next && keys[near].0 == frame { keys[near].3 } else { begin - origin + frame.to_f64() / FRAMES }
+            let p = e.pitch.to_u64()
+            if open[p] is .Some((start, velocity)) {
+                // A key pressed twice at once sounds once.
+                if beat - start > 0.5 / FRAMES { out.push(notes.Note { start, length: std.f64.max(notes.MIN_LENGTH, beat - start), pitch: e.pitch.to_i32(), velocity }) }
+                open[p] = .None
+            }
+            if e.on { open[p] = .Some((beat, e.velocity)) }
+        }
+        if out.len() >= session.MAX_NOTES { return out }
+        at += size
+    }
+    for p in 0..128u64 { if open[p] is .Some((start, velocity)) {
+        out.push(notes.Note { start, length: std.f64.max(notes.MIN_LENGTH, to - origin - start), pitch: p.to_i32(), velocity })
+    } }
+    out
+}
+
+// The panel
+
+/// Handles a message of the panel.
+pub fn change_notes(mut r: Roll, msg: ChangeMsg) {
+    match msg {
+        .Pick { ix } => {
+            if ix >= NOTE_TOOLS.len() { return }
+            r.menu = .None
+            drop_quantise(mut r)
+            if !(r.list.any({ n => n.start + r.origin >= r.from && n.start + r.origin < r.to })) {
+                r.notice = "There are no notes to change."
+                return
+            }
+            let tool = NOTE_TOOLS[ix]
+            r.changing = .Some(Changing { tool, values: [p.default for p in tool.params()], list: r.list.clone(), picked: r.picked.clone() })
+            show_change(mut r)
+        }
+        .Slide { index, at, phase } => with_setting(mut r, index) { mut c, p =>
+            if phase is .Up | .Cancel { c.sliding = .None; return }
+            c.sliding = .Some(index)
+            let x = p.min + std.f64.clamp(at, 0.0, 1.0) * (p.max - p.min)
+            c.values[index] = if p.whole { std.f64.round(x) } else { x }
+        }
+        .Step { index, up } => with_setting(mut r, index) { mut c, p =>
+            let by = if p.whole { 1.0 } else { (p.max - p.min) / 20.0 }
+            c.values[index] = std.f64.clamp(c.values[index] + if up { by } else { -by }, p.min, p.max)
+        }
+        .Reset { index } => with_setting(mut r, index) { mut c, p => c.values[index] = p.default }
+    }
+}
+
+priv fn with_setting(mut r: Roll, index: u64, change: |mut Changing, catalog.Param| -> ()) {
+    let held = std.mem.replace(mut r.changing, .None)
+    let .Some(c) = move held else { return }
+    let params = c.tool.params()
+    let old = c.values.clone()
+    if index < params.len() { change(mut c, params[index]) }
+    let same = c.values == old
+    r.changing = .Some(move c)
+    if !same { show_change(mut r) }
+}
+
+// Shows what the tool makes of the notes as they were: the selected ones that are heard, or else all of those.
+priv fn show_change(mut r: Roll) {
+    let held = std.mem.replace(mut r.changing, .None)
+    let .Some(c) = move held else { return }
+    let all = !(c.picked.any { x => x })
+    let effect = c.tool is .Effect { .. }
+    let mine: Vec<notes.Note> = []
+    let xs: Vec<(notes.Note, bool)> = []
+    for i in 0..c.list.len() {
+        let n = c.list[i]
+        let at = n.start + r.origin
+        // An effect would forget that a note is muted.
+        if (all || c.picked[i]) && at >= r.from - 0.000001 && at < r.to && !(effect && n.mute) { mine.push(n) } else { xs.push((n, false)) }
+    }
+    let (made, lost) = c.tool.run(mine, c.values, r.origin, r.from, r.to)
+    c.before = mine.len()
+    let rest = xs.len()
+    for n in made { xs.push((n, !all)) }
+    if settled(move xs) is .Some((list, picked, dropped)) {
+        c.after = list.len() - std.num.min(rest, list.len())
+        c.left_out = lost + dropped
+        r.list = list
+        r.picked = picked
+    }
+    r.changing = .Some(move c)
+}
+
+/// The button that opens the menu of changes.
+pub fn draw_change_button(mut v: ui.View<Msg>, r: Roll) {
+    button(mut v, "change", "Change notes…", if r.changing.is_some() { .On } else { .Plain }, 92.0, 23.0, false, Msg.Roll { msg: .Open { menu: .Change } })
+}
+
+/// The menu of changes, the plain ones on the left.
+pub fn draw_change_menu(mut v: ui.View<Msg>, r: Roll) {
+    let w = 276.0
+    roll_menu(mut v, std.f64.min(714.0, r.w - FILES_W - w - 8.0), ROLL_TOOLS_H - 4.0, w, PLAIN_TOOLS) { mut v =>
+        v.row("both", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            for (key, from, to) in [("plain", 0u64, PLAIN_TOOLS), ("effects", PLAIN_TOOLS, NOTE_TOOLS.len())] {
+                v.col(key, ui.Box { w: px(w / 2.0) }) { mut v =>
+                    for i in from..to {
+                        let on = r.changing is .Some(c) && c.tool == NOTE_TOOLS[i]
+                        roll_choice(mut v, i, NOTE_TOOLS[i].name(), w / 2.0, on, Msg.Roll { msg: .Change { msg: .Pick { ix: i } } })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The settings of the change that shows, in place of the values of the notes.
+pub fn draw_changing(mut v: ui.View<Msg>, r: Roll, c: Changing) {
+    let w = FILES_W
+    let bg = fill(mut v, FIELD)
+    v.col("side", ui.Box { w: px(w), h: .Fill, style: bg, pad: ui.Insets { left: 10.0, top: 52.0, right: 10.0, bottom: 8.0 } }) { mut v =>
+        block(mut v, w - 1.0, 0.0, 1.0, r.h, rgb(RULE))
+        write(mut v, c.tool.name(), 10.0, 7.0, w - 20.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        let count = "${c.before} ${if c.before == 1 { "note" } else { "notes" }} \u{2192} ${c.after}"
+        write(mut v, if c.left_out == 0 { count } else { "$count, ${c.left_out} left out" }, 10.0, 28.0, w - 20.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        let params = c.tool.params()
+        for i in 0..params.len() { draw_change_setting(mut v, c, i, params[i]) }
+        v.space()
+        v.row("buttons", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
+            button(mut v, "apply", "Apply", .On, 90.0, 23.0, false, Msg.Roll { msg: .Apply })
+            button(mut v, "cancel", "Cancel", .Plain, 90.0, 23.0, false, Msg.Roll { msg: .Escape })
+        }
+    }
+}
+
+priv fn ask_change(msg: ChangeMsg) -> Msg { Msg.Roll { msg: .Change { msg } } }
+
+// A name and a bar with the value on it. Drag the bar, click a switch, use the arrow keys, or double-click for the default.
+priv fn draw_change_setting(mut v: ui.View<Msg>, c: Changing, i: u64, p: catalog.Param) {
+    let value = c.values[i]
+    let text = c.tool.value_text(i, value)
+    let switch = is_switch(p)
+    let sliding = c.sliding is .Some(x) && x == i
+    v.row_ix(i, ui.Box { h: px(CHANGE_ROW_H) }) { mut v =>
+        write(mut v, p.name, 0.0, 2.0, 86.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        v.space()
+        v.stack("bar", ui.Box { w: px(CHANGE_BAR_W), h: px(CHANGE_ROW_H - 2.0) }) { mut v =>
+            let on = switch && value == 1.0
+            block(mut v, 0.0, 0.0, CHANGE_BAR_W, CHANGE_ROW_H - 2.0, rgb(BUTTON_EDGE))
+            block(mut v, 1.0, 1.0, CHANGE_BAR_W - 2.0, CHANGE_ROW_H - 4.0, rgb(if on { ON } else { BUTTON }))
+            if !switch { block(mut v, 1.0, CHANGE_ROW_H - 5.0, (CHANGE_BAR_W - 2.0) * (value - p.min) / (p.max - p.min), 2.0, rgb(ON)) }
+            write(mut v, text, 0.0, 1.0, CHANGE_BAR_W, 14.0, if on { WHITE } else { TEXT }, ui.Font.aligned(10.5, 0, .Center))
+            let clear = invisible(mut v)
+            v.button_box("press", p.name, .Fill, .Fill, clear, if switch { ask_change(.Step { index: i, up: value == 0.0 }) } else { ask_change(.Reset { index: i }) })
+            v.describe(0, text)
+            v.on_key(.Right, ui.Mods {}, ask_change(.Step { index: i, up: true }))
+            v.on_key(.Up, ui.Mods {}, ask_change(.Step { index: i, up: true }))
+            v.on_key(.Left, ui.Mods {}, ask_change(.Step { index: i, up: false }))
+            v.on_key(.Down, ui.Mods {}, ask_change(.Step { index: i, up: false }))
+            if switch { return }
+            v.on_input(|move e| {
+                let at = e.x.to_f64() / CHANGE_BAR_W
+                match e.kind {
+                    .Down { button: .Left, clicks } => .Send(if clicks == 2 { ask_change(.Reset { index: i }) } else { ask_change(.Slide { index: i, at, phase: .Down }) })
+                    .Move => if sliding { .Send(ask_change(.Slide { index: i, at, phase: .Move })) } else { .Pass }
+                    .Up { .. } | .Cancel => .Send(ask_change(.Slide { index: i, at, phase: .Up }))
+                    _ => .Pass
+                }
+            })
+        }
+    }
+}

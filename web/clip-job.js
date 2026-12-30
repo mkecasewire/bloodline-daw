@@ -1,4 +1,4 @@
-import { pull } from './wasm.js'
+import { lend, pull } from './wasm.js'
 
 // The built-in phase tool also uses this module as its worker entry point.
 // postMessage copied the input, so the original is still available for Before.
@@ -19,7 +19,7 @@ function validAudio({ channels, offset, dur, rate }) {
 }
 
 /** Run one clip tool at a time. Only Apply creates a sample in the project. */
-export function createClipJobs({ read, importSample, replace, progress, report }) {
+export function createClipJobs({ read, importSample, replace, progress, report, notes }) {
   const tools = new Map([['invert', new URL(import.meta.url)]])
   let current = null
 
@@ -60,6 +60,7 @@ export function createClipJobs({ read, importSample, replace, progress, report }
       job.after = { ...job.before, channels: data.channels, offset: data.offset, dur: data.dur }
       worker.terminate()
       job.worker = null
+      if (data.notes) notes(job.clip, data.notes)
       job.resolve(true)
       progress(1)
     }
@@ -132,6 +133,12 @@ function audible({ rate, channels, offset, dur, gain, fadeIn, fadeOut }) {
   }) }
 }
 
+// What a repair took away: before minus after, which is what the ear should find to be only the fault.
+export function removed(before, after) {
+  const part = (c) => after.channels[Math.min(c, after.channels.length - 1)]
+  return { rate: before.rate, channels: before.channels.map((data, c) => data.map((x, i) => x - (part(c)[i] ?? 0))) }
+}
+
 /** Connect the app's clip requests to the worker, sample store and existing preview player. */
 export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
   // Negative IDs are private to the preview player and never enter the project.
@@ -161,6 +168,11 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
       store.putSample(id, sample)
       return true
     },
+    // What "Correct pitch" heard, for its panel.
+    notes(clip, rows) {
+      const { exports: x, handle } = ui()
+      lend(x, [rows], (ptr, n) => x.app_tune_notes(handle, clip, ptr, n))
+    },
     progress(value) {
       const { exports: x, handle, wake } = ui()
       if (value < 0) listening = 0
@@ -177,6 +189,7 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
       sample(id) {
         if (id === -1) return audible(jobs.before)
         if (id === -2) return audible(jobs.after)
+        if (id === -3) return removed(audible(jobs.before), audible(jobs.after))
         return store.sample(id)
       },
     },
@@ -190,7 +203,7 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
       listening = 0
       if (effect === 68) return jobs.stop()
       if (effect === 69) {
-        if ((argument === 1 && jobs.before) || (argument === 2 && jobs.after)) {
+        if ((argument === 1 && jobs.before) || ((argument === 2 || argument === 3) && jobs.after)) {
           listening = -argument
           preview.select(listening)
           preview.play()

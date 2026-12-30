@@ -19,7 +19,9 @@ pub struct Arrangement {
     pub note_clips: Vec<Clip> = []
     /// The clip launcher. The `sample` of a cell of notes is the place of its list.
     pub rows: Vec<Row> = []
+    /// Cells with audio, and Stops.
     pub cells: Vec<Cell> = []
+    pub note_cells: Vec<Cell> = []
     pub main_effects: Vec<Device> = []
     pub main_lanes: Vec<Lane> = []
 }
@@ -80,7 +82,7 @@ pub fn Session.arrange(mut s: Session, move a: Arrangement) -> bool {
     kept.retain { c => c.dur >= MIN_CLIP_S }
     for c in mut kept { c.id = new_id(mut s.p) }
     s.p.clips = kept
-    place_cells(mut s, old, lists, a.rows, a.cells)
+    place_cells(mut s, old, lists, a.rows, a.cells, a.note_cells)
     // Whatever cannot be saved and opened again is refused here.
     if (try check_project(s.p, s.samples, s.lists)).is_err() { return take_back(mut s, move before) }
     finish(mut s, move before)
@@ -131,10 +133,12 @@ priv fn place_tracks(mut p: Project, tracks: Vec<Track>) {
 }
 
 // The last cell of a place counts. Left out are cells without a row, a track, or complete audio or notes.
-priv fn place_cells(mut s: Session, old: [u32], lists: [u32], rows: Vec<Row>, cells: Vec<Cell>) {
+priv fn place_cells(mut s: Session, old: [u32], lists: [u32], rows: Vec<Row>, cells: Vec<Cell>, note_cells: Vec<Cell>) {
     let named = [(r.id, new_id(mut s.p)) for r in rows]
     for i in 0..rows.len() { s.p.rows.push(Row { id: named[i].1, name: clean_name(rows[i].name) ?? "Row" }) }
-    for c in cells {
+    for i in 0..cells.len() + note_cells.len() {
+        let noted = i >= cells.len()
+        let c = if noted { note_cells[i - cells.len()].clone() } else { cells[i].clone() }
         let .Some(at) = old.find_index({ id => id == c.track }) else { continue }
         let (row, track) = (renamed(named, c.row), s.p.tracks[at].id)
         if !is_place(s.p, row, track) { continue }
@@ -144,10 +148,11 @@ priv fn place_cells(mut s: Session, old: [u32], lists: [u32], rows: Vec<Row>, ce
         }
         let made = x.clone()
         let length = MAX_BEATS
-        if x.is_notes() {
+        if noted {
             if x.sample.to_u64() >= lists.len() { continue }
             made.sample = lists[x.sample.to_u64()]
             made.tempo = NOTE_TEMPO
+            made.pitch = 0.0
         } else {
             let .Some(k) = sample_index(s.samples, x.sample) else { continue }
             if !s.samples[k].complete() { continue }
@@ -157,7 +162,7 @@ priv fn place_cells(mut s: Session, old: [u32], lists: [u32], rows: Vec<Row>, ce
         made.dur = std.f64.min(x.dur, length - x.offset)
         if !(made.seconds(s.p.bpm) >= MIN_CELL_S && made.beats(s.p.bpm) >= MIN_CELL_BEATS) { continue }
         made.id = new_id(mut s.p)
-        made.name = clean_name(x.name) ?? if x.is_notes() { "Notes" } else { "Audio" }
+        made.name = clean_name(x.name) ?? if noted { "Notes" } else { "Audio" }
         made.gain = finite(x.gain, 0.0, MAX_GAIN)
         made.fade_in = finite(x.fade_in, 0.0, made.dur)
         made.fade_out = finite(x.fade_out, 0.0, made.dur - made.fade_in)
@@ -209,7 +214,7 @@ priv fn fitted_lanes(p: Project, track: u32, lanes: Vec<Lane>) -> Vec<Lane> {
         let id = Control { track, target: l.target, param: l.param }
         let .Some(r) = limits_of(p, id) else { continue }
         if l.points.is_empty() || !in_order(l.points) || lane_index(made, id).is_some() { continue }
-        made.push(Lane { target: l.target, param: l.param, points: tidy_points(r, l.points) })
+        made.push(Lane { points: tidy_points(r, l.points), ..l.clone() })
     }
     made
 }
@@ -224,6 +229,7 @@ priv fn place_clip(p: Project, old: [u32], c: Clip, sample: u32, length: f64, mu
         id: 0, track: p.tracks[row].id, sample, name: clean_name(c.name) ?? if length == MAX_BEATS { "Notes" } else { "Audio" }
         dur, gain: finite(c.gain, 0.0, MAX_GAIN), fade_in: finite(c.fade_in, 0.0, dur), fade_out: finite(c.fade_out, 0.0, dur), ..c.clone()
     }
+    if !valid_line(made.line, length) || length == MAX_BEATS { made.line = [] }
     fit_fades(mut made)
     kept.push(move made)
 }

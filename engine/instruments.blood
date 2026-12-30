@@ -93,7 +93,7 @@ priv fn prepare_players(mut m: Mix, old: Mix, mut players: Vec<Player>, kit: [sy
             }
         }
         let .Some(k) = synth.KINDS.find_index({ x => x == d.kind }) else { continue }
-        let instrument = kit[k].clone()
+        let instrument = kit[k].duplicate()
         let values = m.plan.params[d.first..d.first + d.count].to_vec()
         for i in 0..d.count { let _ = instrument.set(i.to_u32(), values[i]) }
         let zones = m.plan.zones[row].clone()
@@ -321,7 +321,7 @@ fn Player.sound(mut p: Player, pool: [Sample], mut left: [f32], mut right: [f32]
             if n < p.places.len() && recording(pool, p.places[n]) is .Some(r) { bank[i] = r }
         }
         let _ = p.instrument.render_voices(mut left, mut right, bank)
-    } else if p.kind == synth.SAMPLER {
+    } else if p.kind == synth.SAMPLER || p.kind == synth.GRANULAR {
         let r = recording(pool, p.places[0]) ?? synth.DrumSample { left: [], right: [] }
         let _ = p.instrument.render(mut left, mut right, r.left, r.right)
     } else {

@@ -183,16 +183,25 @@ priv fn list_expression(song: midi.Song, mut left_out: Vec<str>) {
     if !song.lyrics.is_empty() { left_out.push("lyrics") }
 }
 
-/// Makes a MIDI file of notes as they are placed and heard, and asks the host to save it. Selected clips begin at beat 0,
-/// tracks and songs keep their place. The status bar says why there is none.
-pub fn Model.export_midi(mut m: Model, scope: MidiScope) {
+/// Turns the project's notes in `scope` into a `midi.Song`; with `whole_bars`, selected clips shift by whole bars.
+pub fn Model.midi_song(m: Model, scope: MidiScope, whole_bars: bool) -> midi.Song {
     let p = m.song.project()
     let song = midi.Song {
         tempos: [midi.Tempo { beat: 0.0, bpm: p.bpm }]
         signatures: [midi.Signature { beat: 0.0, numerator: p.beats_per_bar.to_u8(), denominator: 4 }]
     }
     let from = if scope is .Clips { session.MAX_BEATS } else { 0.0 }
-    if scope is .Clips { for c in p.clips { if m.is_picked(c.id) { from = std.f64.min(from, c.start) } } }
+    if scope is .Clips {
+        for c in p.clips {
+            if m.is_picked(c.id) && (!whole_bars || m.song.clip_notes(c.id).is_some()) {
+                from = std.f64.min(from, c.start)
+            }
+        }
+        if whole_bars && from < session.MAX_BEATS {
+            let bar = std.f64.max(1.0, p.beats_per_bar.to_f64())
+            from = std.f64.floor(from / bar) * bar
+        }
+    }
     let voices: u8 = 0
     for t in p.tracks {
         if scope is .Track { id } && id != t.id { continue }
@@ -218,6 +227,13 @@ pub fn Model.export_midi(mut m: Model, scope: MidiScope) {
         write_wheels(m.song, move shown, from, mut part)
         song.tracks.push(move part)
     }
+    song
+}
+
+/// Makes a MIDI file of notes as they are placed and heard, and asks the host to save it. Selected clips begin at beat 0,
+/// tracks and songs keep their place. The status bar says why there is none.
+pub fn Model.export_midi(mut m: Model, scope: MidiScope) {
+    let song = m.midi_song(scope, false)
     if song.tracks.is_empty() { m.notice = "There are no notes to export."; return }
     match midi.write(song) {
         .Ok(file) => {

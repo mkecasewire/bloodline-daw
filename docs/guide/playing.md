@@ -43,10 +43,16 @@ the middle, vibrato from the bottom up. To take them out, right-click the clip a
 
 The sustain pedal needs no curve: a recorded note is as long as you heard it.
 
+## Choosing an instrument
+
+Bloodline includes **Strings** (plucked strings, struck bars and electric piano, chosen with **Model**)
+and **Granular** (turns a recording into a cloud of grains). **Granular** needs an audio file on the
+left side of the **Instrument** tab and stays silent until one is assigned.
+
 ## Play a VST3 instrument
 
 Select a track with a VST3 instrument and play. The Bloodline Companion app must be running and connected. The
-sound comes about 15 ms later than that of a built-in instrument, and the first note a little later still. Each VST3
+sound comes about 15 to 20 ms later than that of a built-in instrument, and the first note a little later still. Each VST3
 effect on the track adds a little more.
 
 - Effects on the track work as usual, VST3 effects too. VST3 effects on a group, a return or the main track are
@@ -55,7 +61,8 @@ effect on the track adds a little more.
 
 ## If you hear nothing
 
-- Look at the panel. It says when the track is muted or has no instrument.
+- Look at the panel. It says when the track is muted, has no instrument, or is a **Sampler** or
+  **Granular** track without a recording yet.
 - If another track has **S** on, only that one is heard.
 - For a VST3 instrument, check that the Bloodline Companion app is open.
 

@@ -1,15 +1,16 @@
 /// The transport bar.
 namespace app;
 
-/// Below these widths the bar leaves out, in turn: the program's name, the buttons for import and export (both are in
-/// the project menu too), and "Saved" with the Follow button.
+/// Below these widths the bar leaves out, in turn: the program's name, the button for import, the one for export (both are
+/// in the project menu too), and "Saved" with the Follow button.
 pub const BAR_FULL: f64 = 1405.0
-priv const BAR_FILES: f64 = 1335.0
+priv const BAR_IMPORT: f64 = 1335.0
+priv const BAR_EXPORT: f64 = 1180.0
 priv const BAR_EXTRAS: f64 = 1035.0
 /// Below this width the mixer is only in the project menu and on the M key.
 priv const BAR_MIXER: f64 = 1090.0
 /// Below this width the launcher is only in the project menu and on the G key.
-priv const BAR_LAUNCH: f64 = 1150.0
+priv const BAR_LAUNCH: f64 = 1240.0
 /// Below this width the preferences and playing by hand are only in the project menu.
 priv const BAR_PREFERENCES: f64 = 905.0
 // Below this width a long project name is cut sooner.
@@ -120,10 +121,8 @@ priv fn bar_tools(mut v: ui.View<Msg>, m: Model) {
             button(mut v, "snap", "Snap", if m.snapping { .On } else { .Plain }, 45.0, 22.0, true, Msg.ToggleSnap)
             if m.snapping { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
         } }
-        if m.w >= BAR_FILES {
-            button(mut v, "import", "Import audio", .Plain, 85.0, 24.0, false, Msg.Import)
-            button(mut v, "export", "Export\u{2026}", .Plain, 80.0, 24.0, false, Msg.Export)
-        }
+        if m.w >= BAR_IMPORT { button(mut v, "import", "Import audio", .Plain, 85.0, 24.0, false, Msg.Import) }
+        if m.w >= BAR_EXPORT { button(mut v, "export", "Export\u{2026}", .Plain, 80.0, 24.0, false, Msg.Export) }
         if m.w >= BAR_LAUNCH {
             button(mut v, "launcher", "Launch", if m.launch.open { .On } else { .Plain }, LAUNCH_W, 24.0, false, Msg.Launcher { act: .Toggle })
             v.describe(if m.launch.open { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
@@ -152,7 +151,7 @@ priv fn name_w(mut v: ui.View<Msg>, m: Model) -> f64 {
 
 /// The width of the group on the right.
 pub fn tools_w(m: Model) -> f64 {
-    (if m.w >= BAR_FILES { 366.0 } else { 181.0 }) + if m.w >= BAR_MIXER { 55.0 } else { 0.0 } + if m.w >= BAR_LAUNCH { 60.0 } else { 0.0 } + if m.w >= BAR_PREFERENCES { 74.0 } else { 0.0 }
+    181.0 + if m.w >= BAR_IMPORT { 95.0 } else { 0.0 } + if m.w >= BAR_EXPORT { 90.0 } else { 0.0 } + if m.w >= BAR_MIXER { 55.0 } else { 0.0 } + if m.w >= BAR_LAUNCH { 60.0 } else { 0.0 } + if m.w >= BAR_PREFERENCES { 74.0 } else { 0.0 }
 }
 
 /// Where the button for beats per bar begins.

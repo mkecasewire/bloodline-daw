@@ -124,6 +124,33 @@ pub fn Session.set_clip_notes(mut s: Session, id: u32, xs: [notes.Note]) -> bool
     finish(mut s, move before)
 }
 
+/// Lets a clip play other notes in the plan, until the next call; `.None` ends it. It changes neither the project nor its
+/// history. False for a clip without notes, an invalid note, and beyond `MAX_NOTES`.
+pub fn Session.try_notes(mut s: Session, id: u32, xs: Option<[notes.Note]>) -> bool {
+    let next: Option<(u32, Vec<notes.Note>)> = .None
+    if xs is .Some(list) {
+        if s.tried is .Some(t) && t.0 == id && t.1.view_of() == list { return true }
+        if s.clip_notes(id).is_none() { return false }
+        let .Some(clean) = tidy(list) else { return false }
+        next = .Some((id, clean))
+    } else if s.tried.is_none() { return true }
+    s.tried = next
+    new_material(mut s)
+    s.rev += 1
+    true
+}
+
+// The project and its lists with the tried notes in their clip, whose copies keep theirs.
+priv fn with_tried(p: Project, lists: Vec<NoteList>, tried: Option<(u32, Vec<notes.Note>)>) -> (Project, Vec<NoteList>) {
+    let (out, all) = (p.clone(), lists.clone())
+    if tried is .Some(t) && clip_index(out, t.0) is .Some(i) {
+        // Lists are in order of id, and none reaches this one.
+        all.push(NoteList { id: std.u32.MAX, notes: t.1.clone() })
+        out.clips[i].sample = std.u32.MAX
+    }
+    (out, all)
+}
+
 // How far a clip may reach into its source, in the source's unit. `.None` if there is no such source.
 priv fn source_length(samples: Vec<Sample>, lists: Vec<NoteList>, id: u32) -> Option<f64> {
     if sample_index(samples, id) is .Some(k) { return .Some(samples[k].seconds()) }

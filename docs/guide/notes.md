@@ -65,6 +65,21 @@ piano keys on the left always play, and you can slide along them.
 With **Draw** on, dragging across the **Velocity** strip draws the columns by hand. If two or more notes are
 selected, only those change.
 
+## Arpeggiate, strum and vary
+
+1. Select notes, or none for all notes of the clip, and choose **Change notes…**.
+2. Pick a change. On the left are the plain ones, such as **Octave up**, **Twice as slow**, **Reverse**
+   and **Strum**. On the right are effects such as **Arpeggiator**, **Chord** and **Note echo**.
+3. The new notes show at once. Press **Space** to hear them with the song.
+4. Drag the settings on the left, or press the arrow keys on them. Double-click one to reset it.
+5. Choose **Apply** or press **Enter** to keep the notes, or **Cancel** or **Esc** to bring back the
+   old ones. **Undo** takes back an applied change in one step.
+
+Notes that would lie outside the clip or the keyboard are left out, and the panel says how many.
+**Vary a little** uses the same chances for the same **Seed**; change it for another version.
+
+## Reach what is out of view
+
 Drag past the edge of the grid to reach what is out of view: the grid scrolls along.
 
 ## Bend notes and add vibrato
@@ -110,9 +125,28 @@ to choose it first.
 
 **+ New note clip** adds a clip on the same track, at the start marker.
 
+## Make it taller
+
+Drag the strip with **Notes** and **Close** up or down. Double-click a free place on it to make the
+note editor as tall as it gets, and again for the normal height. The browser remembers it.
+
 ## Close and open it again
 
 Press **Esc** or choose **Close**. To open the notes again, double-click the clip, or select it
 and press **Enter**. **Undo** takes back one change at a time.
 
 Each clip has its own notes: changing a copy leaves the original alone.
+
+## Save notes as sheet music
+
+Bloodline can save notes as a `.musicxml` file (MusicXML 4.0) that notation programs such as MuseScore,
+Dorico, Finale or Sibelius can open.
+
+- Click the project name at the top left and choose **Export sheet music** to save the whole song, with each
+  track that has notes as a part.
+- Open a track's menu and choose **Export sheet music** to save that track on its own.
+- Select one or more note clips, right-click them and choose **Export sheet music** to save just those clips.
+
+The file carries the name of the song, its tempo and time signature, and writes drum tracks on a percussion
+staff. After saving, the status bar tells you which key signature was chosen and whether any timing or
+voices were simplified. If there are no notes to export, the status bar says so and no file is saved.

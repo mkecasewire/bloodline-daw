@@ -31,7 +31,7 @@ test "a written bend sounds as the same move did live, on every instrument and f
             if block == 128 { once = move l } else { assert l == once }
         }
         for i in 0..4u64 {
-            let (from, to) = (i * HOLD + 1024, (i + 1) * HOLD - 64)
+            let (from, to) = (i * HOLD + 1024, (i + 1) * HOLD - if kind == catalog.GRANULAR { 600 } else { 64 })
             assert (wheel_pitch(once[from..to]) - wheel_pitch(live[from..to])).abs() < 0.2
         }
     }
@@ -88,7 +88,7 @@ test "a cell of notes follows its own bend from its beginning in every cycle" {
     // One more lane, for cell 0: down for the first beat of two, then in tune.
     let song = words.slice(words.len() - 2, words.len())
     words.truncate(words.len() - 2)
-    words.append_copy([4.0, 0.0, 0.0, 3.0])
+    words.append_copy([5.0, 0.0, 0.0, 3.0])
     for x in song { words.push(x) }
     words.append_copy([0.0, -1.0, 0.5, -1.0, 0.5, 0.0])
     words[17] += 1.0
@@ -118,7 +118,7 @@ test "wheels off the range, twice or on a missing track are refused, and renderi
     assert e.set_plan(wheel_words(catalog.SYNTH, [], [(0.0, -0.1)])) == PLAN_AUTOMATION
     let good = wheel_words(catalog.SYNTH, [(0.0, 0.0), (9000.0, 1.0)], [(0.0, 1.0)])
     let row = good.len() - 6 - 8
-    for (k, x) in [(1u64, 1.0f64), (2, 1.0), (2, 2.0), (0, 4.0)] {
+    for (k, x) in [(1u64, 1.0f64), (2, 1.0), (2, 2.0), (0, 5.0)] {
         let words = good.clone()
         words[row + k] = x
         assert e.set_plan(words) == PLAN_AUTOMATION
