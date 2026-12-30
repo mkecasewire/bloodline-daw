@@ -147,9 +147,11 @@ priv fn draw_picture(mut v: ui.View<Msg>, m: Model, track: u32, chain: [session.
         let line = picture_line([m.moved(chain[i]).params.clone() for i in shown], m.rate())
         v.canvas_static("line", ui.Size { w: wide.to_f32(), h: PICTURE_H.to_f32() }, |mut ctx| {
             let pen = ui.canvas.StrokeStyle { width: 1.5, ink: rgb(ON) }
-            let step = (wide - 2.0) / PICTURE_STEPS.to_f64()
-            for i in 0..PICTURE_STEPS {
-                let (a, b) = (line[i], line[i + 1])
+            // A narrow picture needs fewer lines; each costs time in every frame.
+            let by: u64 = if wide < 40.0 { 2 } else { 1 }
+            let step = (wide - 2.0) * by.to_f64() / PICTURE_STEPS.to_f64()
+            for i in 0..PICTURE_STEPS / by {
+                let (a, b) = (line[i * by], line[i * by + by])
                 // What lies outside is left out.
                 if std.f64.max(a, b) < -PICTURE_DB || std.f64.min(a, b) > PICTURE_DB { continue }
                 let from = 1.0 + step * i.to_f64()
