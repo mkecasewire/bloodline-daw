@@ -1,6 +1,6 @@
 # Keyboard and mouse shortcuts
 
-[First song and guide index](README.md) · [The arrangement](arrangement.md) · [Writing notes](notes.md)
+[First song and guide index](README.md) · [Coming from Ableton Live](from-ableton.md) · [The arrangement](arrangement.md) · [Writing notes](notes.md)
 
 Click **?** at the top right for a quick reminder. On a Mac, use **Command** for Ctrl
 and **Option** for Alt. Finish typing or click outside the file filter first.

@@ -52,8 +52,12 @@ const upgrade = (more) => `GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: U
 
 // ---- Who may connect
 await until(() => connectCompanion({ Socket: page }).then((c) => c && (c.end(), true)))
-for (const origin of ['http://evil.test', 'https://localhost', 'http://localhost.evil.test', 'http://localhost:80.evil.test', 'null'])
+for (const origin of ['http://evil.test', 'https://localhost', 'http://localhost.evil.test', 'http://localhost:80.evil.test', 'null',
+  'http://mkecasewire.github.io', 'https://mkecasewire.github.io:444', 'https://mkecasewire.github.io.evil.test', 'https://evil.github.io'])
   assert.equal(await connectCompanion({ Socket: from(origin) }), null, origin)
+const website = await connectCompanion({ Socket: from('https://mkecasewire.github.io') })
+assert.equal(website.paired, false)
+website.end()
 const host = 'Host: 127.0.0.1:47813'
 const origin = 'Origin: http://localhost:4173'
 const [good, noOrigin, wrongHost, twoOrigins] = await Promise.all(
