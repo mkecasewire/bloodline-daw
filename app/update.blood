@@ -139,8 +139,16 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.notice = ""
             m.on_hardware(move asked)
         }
-        .Lane { id, msg: asked } => cmds = m.on_auto(id, move asked, move cmds)
+        .Lane { id, msg: asked } => cmds = m.on_lane_key(id, move asked, move cmds)
         .LaneRange { msg: asked } => cmds = m.on_lane_range(move asked, move cmds)
+        .LinePoint { msg: asked } => cmds = m.on_line_point(move asked, move cmds)
+        .LevelLine { msg: asked } => cmds = m.on_level_line(move asked, move cmds)
+        .FocusLane => if m.drag.is_none() {
+            m.finish_edit()
+            m.notice = ""
+            m.menu = .None
+            m.focus_lane(mut cmds)
+        }
         .ShowLane { of } => if m.drag.is_none() {
             m.finish_edit()
             m.notice = ""
@@ -686,6 +694,7 @@ priv fn typed(e: Edit, change: ui.FieldChange) -> Edit {
 pub fn Model.start_edit(mut m: Model, what: Editing) {
     let text = match what {
         .Name => m.song.project().name.clone()
+        .Point { clip, point, field } => m.point_text(clip, point, field) ?? return
         .Row { id } => if m.song.project().rows.find_index({ r => r.id == id }) is .Some(i) { m.song.project().rows[i].name.clone() } else { return }
         .RowTempo { id } => if m.song.project().rows.find_index({ r => r.id == id }) is .Some(i) { let bpm = m.song.project().rows[i].tempo; if bpm == 0.0 { std.text.fmt_f64_fixed(m.bpm().start(), 2) } else { std.text.fmt_f64_fixed(bpm, 2) } } else { return }
         .Tempo => std.text.fmt_f64_fixed(m.tempo_here().bpm, 2)
@@ -721,6 +730,7 @@ pub fn Model.finish_edit(mut m: Model) {
     let text = e.field.value
     match e.what {
         .Name => { let _ = m.song.set_name(text) }
+        .Point { clip, point, field } => m.type_point(clip, point, field, text)
         .Row { id } => if !m.song.rename_row(id, text) { m.notice = "Enter a row name." }
         .RowTempo { id } => m.type_row_tempo(id, text)
         .Track { id } => {

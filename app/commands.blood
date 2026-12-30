@@ -18,12 +18,13 @@ pub struct Command {
 }
 
 /// Where a shortcut works: not while typing, also in the text fields of the app, or also in the panels that the page itself shows.
+/// `Line` keys work only while an automation lane or a level line has the focus, and come before the others there.
 @derive(Copy, Eq)
-pub enum Reach { Song, Fields, Page }
+pub enum Reach { Song, Fields, Page, Line }
 
 /// What a command works on. Without it, the search says what to do first.
 @derive(Copy, Eq)
-pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Wheels, Notes, Time, Track, Plain, Group, NoteTrack, Frozen, Sender, Launcher, Clips, Fits, Effect, Device, AutoRange, AutoLane }
+pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Wheels, Notes, Time, Track, Plain, Group, NoteTrack, Frozen, Sender, Launcher, Clips, Fits, Effect, Device, AutoRange, AutoLane, Line }
 
 /// What the search finds.
 @derive(Eq)
@@ -65,6 +66,7 @@ pub fn commands(m: Model) -> Vec<Command> {
     all.append_move(clip_commands())
     for (clip, take, name) in other_takes(m) { all.push(Command { name: name.clone(), msg: .ChooseTake { clip, take }, lanes: true }) }
     all.append_move(track_commands(m))
+    all.append_move(line_commands())
     all.append_move(range_commands())
     all
 }
@@ -254,6 +256,8 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Shorter fade out", keys: "Alt+Down", msg: .FadeStep { right: true, longer: false }, needs: .Clips, lanes: true },
         Command { name: "Longer fade in", keys: "Alt+Shift+Up", msg: .FadeStep { right: false, longer: true }, needs: .Clips, lanes: true },
         Command { name: "Shorter fade in", keys: "Alt+Shift+Down", msg: .FadeStep { right: false, longer: false }, needs: .Clips, lanes: true },
+        Command { name: "Go to the automation of the track", keys: "A", msg: .FocusLane, needs: .Track, lanes: true },
+        Command { name: "Go to the level line of the clip", keys: "L", msg: .LevelLine { msg: .Escape }, needs: .Audio, lanes: true },
         Command { name: "Slide the sound inside clips earlier", msg: .SlipSelection { later: false }, needs: .Clips, lanes: true },
         Command { name: "Slide the sound inside clips later", msg: .SlipSelection { later: true }, needs: .Clips, lanes: true },
         Command { name: "Show the selected clip below the tracks", msg: .ShowClip, lanes: true },
@@ -366,6 +370,7 @@ pub fn missing(m: Model, needs: Need) -> str {
         .Device => (m.dock is .Some(d) && d.device != 0, "Open an effect or an instrument first.")
         .AutoRange => (m.range_part(), "Hold Shift and drag in an automation lane first to select time.")
         .AutoLane => (m.range_lane().is_some(), "Click in an automation lane first.")
+        .Line => (m.line_at().is_some(), "Go to an automation lane or select one audio clip first.")
         .Clips => (!m.picked.is_empty(), "Select clips first.")
         .Fits => (tempo_commands(m) == 2, "Select one audio clip whose tempo is known first.")
         .Sender => (kind.is_some() && m.song.project().tracks.view_of().any({ t => t.kind == session.RETURN && t.id != id }), "Select a track first, and add a return.")

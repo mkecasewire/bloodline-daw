@@ -15,6 +15,8 @@ pub struct Shortcuts {
     /// The commands whose keys were changed, with their new keys; empty is none.
     changed: Vec<(str, str)> = []
     pub bound: Vec<Bound> = []
+    /// Those of automation lanes and level lines.
+    pub line: Vec<LineKey> = []
     /// The keys of the table, each with those its command has now.
     now: Vec<(str, str)> = []
     filter: ui.TextField = ui.TextField {}
@@ -127,11 +129,18 @@ pub fn Model.bind_keys(mut m: Model) {
         let texts: Vec<str> = if changed { [m.keys_of(c)] } else { [c.keys.clone(), c.also.clone()] }
         for text in texts {
             let .Some((key, mods)) = parse_keys(text) else { continue }
-            if out.view_of().any({ b => b.key == key && b.mods == mods }) { continue }
+            if out.view_of().any({ b => b.key == key && b.mods == mods && (b.reach is .Line) == (c.reach is .Line) }) { continue }
             out.push(Bound { key, mods, name: c.name.clone(), lanes: c.lanes, reach: c.reach })
         }
     } }
     m.shortcuts.bound = out
+    m.shortcuts.line = line_keys({ c => if m.shortcuts.changed.view_of().any({ x => x.0 == c.name }) { [m.keys_of(c)] } else { [c.keys.clone(), c.also.clone()] } })
+    // The lanes take them over.
+    m.autos.seen = 0
+    if std.mem.replace(mut m.notes, .None) is .Some(n) {
+        n.roll.curve.keys = m.shortcuts.line.clone()
+        m.notes = .Some(move n)
+    }
     m.shortcuts.now = [(c.keys.clone(), m.keys_of(c)) for c in all if !c.keys.is_empty()]
 }
 
@@ -145,6 +154,7 @@ pub fn hear_keys(mut v: ui.View<Msg>, m: Model) {
     let noted = m.picked.view_of().any({ id => m.song.clip_notes(id).is_some() })
     for at in 0..m.shortcuts.bound.len() {
         let b: view Bound = m.shortcuts.bound[at]
+        if b.reach is .Line { continue }
         if b.lanes && m.launch.open { continue }
         if b.lanes && m.mixer && !(b.name == "Paste" && !m.desk.held.is_empty()) && (m.track.is_none() || !MIXER_TOO[0..].any({ x => x == b.name })) { continue }
         // While a name is typed, letters are letters and the view stays. Enter presses the control that has the focus.
@@ -212,7 +222,10 @@ pub fn Model.press_keys(mut m: Model, text: str) {
     if !why.is_empty() { m.tell_keys("$why Press other keys, or Escape."); return }
     m.shortcuts.waiting = .None
     let .Some((key, mods)) = parse_keys(text) else { return }
-    let other = m.shortcuts.bound.find_index({ b => b.key == key && b.mods == mods && b.name != name })
+    // The keys of a line may do something else outside it.
+    let all = commands(m)
+    let on_line = all.view_of().any({ c => c.name == name && c.reach is .Line })
+    let other = m.shortcuts.bound.find_index({ b => b.key == key && b.mods == mods && b.name != name && (b.reach is .Line) == on_line })
     if other is .Some(at) {
         let has = m.shortcuts.bound[at].name.clone()
         m.tell_keys("$text already does: $has.")
@@ -351,9 +364,12 @@ pub fn app_shortcuts(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     let lines: Vec<str> = []
-    for b in s.model.shortcuts.bound {
+    for i in 0..s.model.shortcuts.bound.len() {
+        let b: view Bound = s.model.shortcuts.bound[i]
+        // The keys of a line that others have too are on the list already.
+        if b.reach is .Line && s.model.shortcuts.bound.view_of().any({ x => !(x.reach is .Line) && x.key == b.key && x.mods == b.mods }) { continue }
         let held: u32 = (if b.mods.cmd { 1 } else { 0 }) + (if b.mods.shift { 2 } else { 0 }) + if b.mods.opt { 4 } else { 0 }
-        lines.push("$held ${key_code(b.key)} ${match b.reach { .Song => "0", .Fields => "1", .Page => "2" }}")
+        lines.push("$held ${key_code(b.key)} ${match b.reach { .Song | .Line => "0", .Fields => "1", .Page => "2" }}")
     }
     for n in 0..10u32 { if row_key_free(s.model, n) { lines.push("0 ${48 + n} 0") } }
     give(std.text.join(lines, "\n"), mut out)

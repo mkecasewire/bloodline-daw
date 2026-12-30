@@ -1145,6 +1145,9 @@ with the tracks, clips and audio files. The search hands the message to `on`, so
 - `Model.say` announces a change. Nothing is said while the song plays, unless the person switched that on. A notice in the
   status bar is announced by itself.
 - Set `m.access.focus` to move the focus after a change. A control must keep its id while it has the focus.
+- Commands with `reach: .Line` are the keys of automation lanes and level lines (`app/line_keys.blood`, `range_commands`). They
+  work only there, so they may be the same as others. `Model.on_lane_key` announces what a key did in a lane and joins moves in a
+  row into one undo step; `on_level_line` does both for the level line, whose element is drawn by `draw_level_keys`.
 - `e2e/tests/keyboard.spec.mjs` makes, exports and walks through a song without a pointer.
 
 ## The clip launcher
