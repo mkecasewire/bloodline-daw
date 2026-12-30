@@ -4,7 +4,7 @@ import { start } from './blood-ui/host.js'
 import { openStore } from './store.js'
 import { breathe, chunks, drainEffects, lend, pull } from './wasm.js'
 
-const EFFECT = { play: 1, stop: 2, seek: 3, chooseFiles: 4, exportWav: 5, demo: 6, newProject: 7 }
+const EFFECT = { play: 1, stop: 2, seek: 3, chooseFiles: 4, exportWav: 5, demo: 6, newProject: 7, preview: 20, stopPreview: 21, previewVolume: 22, dropFile: 23 }
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
 const DEMO_BPM = 112
@@ -54,7 +54,7 @@ document.getElementById('dismiss').addEventListener('click', () => {
 })
 
 const store = await openStore(show)
-const audio = createAudio({ store, onState, onSound: () => sendHostState(), report: show })
+const audio = createAudio({ store, onState, onPreview, onSound: () => sendHostState(), report: show })
 // Added before the UI host's own listener, which closes the app when the page goes away.
 addEventListener('pagehide', saveNow)
 document.addEventListener('visibilitychange', () => {
@@ -89,7 +89,13 @@ function onFrame() {
   }
 }
 
+function onPreview(id, seconds, playing) {
+  ui.exports.app_preview_state(ui.handle, id, seconds, playing)
+  ui.wake()
+}
+
 function update() {
+  audio.preview.select(ui.exports.app_preview_sample(ui.handle))
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
   const now = ui.exports.app_revision(ui.handle)
   if (now === revision) return
@@ -106,6 +112,14 @@ function update() {
 
 function perform(effect, argument) {
   switch (effect) {
+    case EFFECT.preview:
+      return audio.preview.play()
+    case EFFECT.stopPreview:
+      return audio.preview.stop()
+    case EFFECT.previewVolume:
+      return audio.preview.volume(argument)
+    case EFFECT.dropFile:
+      return audio.dropSample(argument)
     case EFFECT.play:
       return audio.play(argument)
     case EFFECT.stop:

@@ -95,6 +95,8 @@ app_effect(h) -> u32                             next request to the host, 0 whe
 app_effect_arg(h) -> f64                         argument of the effect just returned
 app_transport(h, position_s: f64, playing: bool)
 app_meters(h, peaks: [f32])                      layout of bl_meters
+app_preview_sample(h) -> u32                     selected audio file, 0 for none
+app_preview_state(h, id: u32, position_s: f64, playing: bool)     file player status
 app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) -> u32     sample id, 0 on failure
 app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; updates waveform peaks
 app_import_tempo(h, id: u32, bpm: f64) -> bool   the tempo recognised in it, before app_import_end
@@ -113,6 +115,17 @@ of a project that still has the default tempo sets the tempo, if one was recogni
 
 Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` export WAV,
 `6` load the demo project, `7` start a new project (the host clears stored samples).
+
+File preview effects use `20` to play, `21` to stop (both take the file id) and `22` for linear preview volume.
+The host reads `app_preview_sample` before handling effects. On a selection change, `web/preview.js` stops
+the old preview and reads one file from storage. It discards superseded reads and keeps the selected audio
+as a Web Audio buffer. A gain envelope fades both ends, and a separate volume control connects directly to
+the audio context destination. Starting song playback stops this player. Starting a preview leaves playback,
+the project, meters and mix exports alone.
+
+Removing unused files asks for confirmation and respects the session's undo and redo history. Effect `23`
+releases the removed file by id from the engine and cancels a pending upload. The next
+successful autosave removes unreferenced files from IndexedDB.
 
 On load, samples keep the ids in the saved project, so the host can feed the engine from storage. The host calls
 `app_import_begin` only for new audio; peaks are saved inside the project.

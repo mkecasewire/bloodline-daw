@@ -27,6 +27,20 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         }
         .Track { id } => track_menu(mut v, m, id)
         .Keys => keys_help(mut v, m)
+        .RemoveUnused => {
+            panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
+                v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
+                    line(mut v, "text", "Remove all unused audio files?", 12.0, ui.FACE_SEMIBOLD, TEXT)
+                    line(mut v, "more", "Files needed for undo stay. You cannot undo removal.", 11.0, 0, DIM_TEXT)
+                    v.space()
+                    v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                        v.space()
+                        button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                        button(mut v, "yes", "Remove files", .On, 110.0, 26.0, false, Msg.RemoveUnused)
+                    }
+                }
+            }
+        }
         .Replace { demo } => {
             let text = if demo { "Replace this project with the demo song?" } else { "Start a new project?" }
             panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>

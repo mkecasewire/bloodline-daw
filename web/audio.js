@@ -1,5 +1,6 @@
 // Audio output, decoding and export. Owns the AudioContext and the worklet that runs engine.wasm.
 import { Engine } from './engine.js'
+import { createPreview } from './preview.js'
 import { breathe, chunks, planSamples } from './wasm.js'
 import { encodeWav, renderMix } from './wav.js'
 
@@ -47,7 +48,7 @@ function fromBuffer(buffer) {
  * `store` holds the samples, `onState({ position, playing, peaks })` hears from the engine, `onSound()` hears when output
  * starts or stops and `report(text)` tells the user about problems.
  */
-export function createAudio({ store, onState, onSound, report }) {
+export function createAudio({ store, onState, onSound, report, onPreview }) {
   let context = null
   let opening = null
   let port = null
@@ -186,7 +187,10 @@ export function createAudio({ store, onState, onSound, report }) {
     return sample && convert(sample, rate)
   }
 
+  const preview = createPreview({ context: ensureContext, store, report, onState: onPreview })
+
   return {
+    preview,
     /** Call on every user gesture: browsers allow sound only after one. */
     gesture() {
       open().catch((error) => report(error.message))
@@ -194,7 +198,10 @@ export function createAudio({ store, onState, onSound, report }) {
     },
     resume,
 
-    play: (at) => command('play', at),
+    play(at) {
+      preview.stop()
+      command('play', at)
+    },
     stop: () => command('stop'),
     seek: (at) => command('seek', at),
 
@@ -202,6 +209,11 @@ export function createAudio({ store, onState, onSound, report }) {
     setPlan(words) {
       plan = words
       if (port && !failed) sendPlan()
+    },
+
+    /** Release any copy already sent to the engine and cancel an upload still in progress. */
+    dropSample(id) {
+      if (sent.delete(id) && port && !failed) port.postMessage({ type: 'drop', id })
     },
 
     /** Forgets every sample, for a new project. */

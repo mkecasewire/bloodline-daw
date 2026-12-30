@@ -28,6 +28,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             }
             m.touch(area, t)
         }
+        .StepFile { down } => if m.drag.is_none() { m.step_file(down, mut cmds) }
         .EditDone => m.finish_edit()
         .Escape => {
             m.notice = ""
@@ -119,6 +120,9 @@ priv fn command(mut m: Model, move msg: Msg) {
             if m.song.add_track(name) is .Some(id) { choose_track(mut m, id) } else { m.notice = "The project is full." }
         }
         .AddFile { sample } => m.add_file(sample)
+        .TogglePreview => m.preview_play(!m.preview.playing)
+        .ToggleAuto => m.preview.auto = !m.preview.auto
+        .RemoveUnused => m.remove_unused()
         .DuplicateTrack { id } => duplicate_track(mut m, id)
         .DeleteTrack { id } => { let _ = m.song.delete_track(id) }
         .Colour { id, colour } => { let _ = m.song.set_track_colour(id, colour) }
@@ -141,6 +145,7 @@ priv fn command(mut m: Model, move msg: Msg) {
 }
 
 priv fn play(mut m: Model, at: f64) {
+    if m.preview.playing { m.preview_play(false) }
     m.place(at, true)
     m.follow_paused = false
     m.ask(PLAY, at)
