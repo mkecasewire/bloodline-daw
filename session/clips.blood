@@ -71,34 +71,52 @@ pub fn Session.add_clip(mut s: Session, track: u32, sample: u32, start: f64) -> 
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
 
-/// Moves clips by `beats` and by `tracks` rows, keeping their relative positions: the whole group stops at beat 0
-/// and at the first and last track. Unknown ids are ignored; false if none is known.
-pub fn Session.move_clips(mut s: Session, ids: [u32], beats: f64, tracks: i64) -> bool {
-    let group = picked(s.p, ids)
-    if group.is_empty() || !beats.is_finite() { return false }
+// Shifts clips by `beats` and by `tracks` rows, keeping their relative positions: the whole group stops at beat 0
+// and at the first and last track. False when it stays where it is.
+priv fn shift(p: Project, mut group: Vec<Clip>, beats: f64, tracks: i64) -> bool {
     let first = MAX_BEATS
     let last: f64 = 0.0
     let top = MAX_TRACKS.to_i64()
     let bottom: i64 = 0
     for c in group {
-        let row = (track_index(s.p, c.track) ?? 0).to_i64()
+        let row = (track_index(p, c.track) ?? 0).to_i64()
         first = std.f64.min(first, c.start)
         last = std.f64.max(last, c.start)
         top = std.num.min(top, row)
         bottom = std.num.max(bottom, row)
     }
     let by = std.f64.clamp(beats, -first, MAX_BEATS - last)
-    let rows = std.num.clamp(tracks, -top, s.p.tracks.len().to_i64() - 1 - bottom)
-    if by == 0.0 && rows == 0 { return true }
-    let before = s.p.clone()
+    let rows = std.num.clamp(tracks, -top, p.tracks.len().to_i64() - 1 - bottom)
+    if by == 0.0 && rows == 0 { return false }
     for c in mut group {
         c.start = std.f64.min(c.start + by, MAX_BEATS)
-        let row = (track_index(s.p, c.track) ?? 0).to_i64() + rows
-        c.track = s.p.tracks[row.to_u64()].id
+        let row = (track_index(p, c.track) ?? 0).to_i64() + rows
+        c.track = p.tracks[row.to_u64()].id
     }
+    true
+}
+
+/// Moves clips by `beats` and by `tracks` rows, keeping their relative positions: the whole group stops at beat 0
+/// and at the first and last track. Unknown ids are ignored; false if none is known.
+pub fn Session.move_clips(mut s: Session, ids: [u32], beats: f64, tracks: i64) -> bool {
+    let group = picked(s.p, ids)
+    if group.is_empty() || !beats.is_finite() { return false }
+    if !shift(s.p, mut group, beats, tracks) { return true }
+    let before = s.p.clone()
     s.p.clips.retain { c => !has(ids, c.id) }
     place(mut s.p, move group)
     finish(mut s, move before)
+}
+
+/// Places copies of clips where `move_clips` would move them. Returns the new ids, or none if nothing was copied.
+pub fn Session.copy_clips(mut s: Session, ids: [u32], beats: f64, tracks: i64) -> Vec<u32> {
+    let group = picked(s.p, ids)
+    if group.is_empty() || !beats.is_finite() || !shift(s.p, mut group, beats, tracks) { return [] }
+    let before = s.p.clone()
+    for c in mut group { c.id = new_id(mut s.p) }
+    let made = [c.id for c in group]
+    place(mut s.p, move group)
+    if finish(mut s, move before) { made } else { [] }
 }
 
 /// Moves a clip's left edge to a beat, limited by the source audio, beat 0 and the minimum length.
@@ -172,14 +190,7 @@ pub fn Session.duplicate_clips(mut s: Session, ids: [u32]) -> Vec<u32> {
     }
     let by = end - first
     if last + by > MAX_BEATS { return [] }
-    let before = s.p.clone()
-    for c in mut group {
-        c.id = new_id(mut s.p)
-        c.start += by
-    }
-    let made = [c.id for c in group]
-    place(mut s.p, move group)
-    if finish(mut s, move before) { made } else { [] }
+    s.copy_clips(ids, by, 0)
 }
 
 /// Deletes clips. Unknown ids are ignored; false if none is known.
@@ -187,6 +198,59 @@ pub fn Session.delete_clips(mut s: Session, ids: [u32]) -> bool {
     let before = s.p.clone()
     s.p.clips.retain { c => !has(ids, c.id) }
     s.p.clips.len() < before.clips.len() && finish(mut s, move before)
+}
+
+// Copies of the parts of clips that lie on `tracks` between two beats, without parts below the minimum length.
+priv fn pieces(p: Project, tracks: [u32], from: f64, to: f64) -> Vec<Clip> {
+    let made: Vec<Clip> = []
+    for c in p.clips {
+        if !has(tracks, c.track) || c.end(p.bpm) <= from + TOUCH || c.start >= to - TOUCH { continue }
+        let piece = c.clone()
+        if c.start < from { keep_tail(mut piece, from, p.bpm) }
+        if c.end(p.bpm) > to { keep_head(mut piece, to, p.bpm) }
+        if piece.dur >= MIN_CLIP_S { made.push(move piece) }
+    }
+    made
+}
+
+priv fn is_range(from: f64, to: f64) -> bool { from >= 0.0 && from < to && to <= MAX_BEATS }
+
+/// Cuts the clips on `tracks` at beats `from` and `to`. Returns the ids of the parts between them, or none for a
+/// range that is empty or not on the timeline.
+pub fn Session.split_range(mut s: Session, tracks: [u32], from: f64, to: f64) -> Vec<u32> {
+    if !is_range(from, to) { return [] }
+    let before = s.p.clone()
+    let made: Vec<u32> = []
+    let cut: Vec<Clip> = []
+    // A part that is not a whole clip takes a new id, and `place` cuts it out of the clip it came from.
+    for c in pieces(s.p, tracks, from, to) {
+        if s.p.clips.view_of().any({ x => x.id == c.id && x.start == c.start && x.dur == c.dur }) {
+            made.push(c.id)
+        } else {
+            let id = new_id(mut s.p)
+            made.push(id)
+            cut.push(Clip { id, ..c.clone() })
+        }
+    }
+    if cut.is_empty() { return made }
+    place(mut s.p, move cut)
+    if finish(mut s, move before) { made } else { [] }
+}
+
+/// Copies what lies on `tracks` between two beats to directly after it. Returns the new ids, or none if there was
+/// nothing to copy or no room.
+pub fn Session.duplicate_range(mut s: Session, tracks: [u32], from: f64, to: f64) -> Vec<u32> {
+    if !is_range(from, to) || to + to - from > MAX_BEATS { return [] }
+    let parts = pieces(s.p, tracks, from, to)
+    if parts.is_empty() { return [] }
+    let before = s.p.clone()
+    for c in mut parts {
+        c.id = new_id(mut s.p)
+        c.start += to - from
+    }
+    let made = [c.id for c in parts]
+    place(mut s.p, move parts)
+    if finish(mut s, move before) { made } else { [] }
 }
 
 priv fn edit_clip(mut s: Session, id: u32, f: (mut Clip) -> ()) -> bool {
