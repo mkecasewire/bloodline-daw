@@ -480,9 +480,8 @@ These pages are also in the app under **Guide**.
 
 The audio engine, the project model and the interface are all Blood, compiled to WebAssembly. JavaScript connects
 them to browser features such as audio, MIDI, files and storage. [docs/architecture.md](docs/architecture.md) explains how it fits together, and
-[AGENTS.md](AGENTS.md) has the setup, checks and rules.
-
-Run `blood test engine/ session/` and, after building, `node --test`.
+[AGENTS.md](AGENTS.md) has the setup, the rules and which
+checks to run for a change.
 
 ## License
 
