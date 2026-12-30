@@ -64,6 +64,10 @@ const cases = {
     [['down', 1, 10, 10, 0, { ...pen, zone: scroll }], ['move', 1, 12, 10, 20, pen], ['up', 1, 12, 10, 40, pen]],
     [['down', 10, 10], ['move', 12, 10], ['up', 12, 10]],
   ],
+  'a pen holds down a piano key as long as a finger does': [
+    [['down', 1, 10, 10, 0, { pen: true, zone: press }], ['time', 0, 0, 0, HOLD_MS], ['up', 1, 10, 10, 900, pen]],
+    [['down', 10, 10], ['up', 10, 10]],
+  ],
   'a pen held still opens the menu': [
     [['down', 1, 10, 10, 0, pen], ['time', 0, 0, 0, HOLD_MS], ['up', 1, 10, 10, 700, pen]],
     [['down', 10, 10], ['cancel'], ['menu', 10, 10]],
@@ -78,6 +82,13 @@ const cases = {
   ],
 }
 for (const [name, [events, actions]] of Object.entries(cases)) test(name, () => assert.deepEqual(run(events), actions))
+
+test('a second tap on the control beside the first one presses that one', () => {
+  // Two buttons that meet at x 24.
+  const step = gestures((a, b) => a.x < 24 !== b.x < 24)
+  const taps = [[10, 0], [22, 200], [30, 400]].flatMap(([x, t]) => [{ type: 'down', id: t, x, y: 10, t, zone: hold }, { type: 'up', id: t, x, y: 10, t: t + 50 }])
+  assert.deepEqual(taps.flatMap(step).map(([, x]) => x), [10, 10, 10, 10, 30, 30])
+})
 
 test('a slider leaves the other direction to scrolling', () => {
   const moved = (zone, x, y) => names([['down', 1, 50, 50, 0, { zone }], ['move', 1, 50 + x, 50 + y, 20]])
