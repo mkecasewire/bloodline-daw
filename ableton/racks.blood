@@ -172,7 +172,7 @@ fn Rebuild.to_sends(mut b: Rebuild, mut s: Set, mut x: Strip, at: u64) -> bool {
         let c = rack.chains[i].clone()
         while x.sends.len() < s.returns.len() { x.sends.push(0.0) }
         x.sends.push(c.gain / level)
-        s.returns.push(Strip { place: std.num.max(s.last_place(), x.place) + 1, name: "${x.name}: ${if c.name.is_empty() { "Chain" } else { c.name }}", colour: x.colour, pan: c.pan, position: c.position.clone(), devices: c.devices.clone() })
+        s.returns.push(Strip { place: std.num.max(s.last_place(), x.place) + 1, name: "${x.name}: ${if c.name.is_empty() { "Chain" } else { c.name }}", colour: x.colour, pan: c.pan, position: c.position.clone(), devices: c.devices.clone(), macros: x.macros.clone() })
         b.room -= 1
     }
     true
@@ -282,7 +282,7 @@ fn Rebuild.split(mut b: Rebuild, mut s: Set, i: u64) -> bool {
         t.solo = false
         t.strip = Strip {
             name, colour: whole.strip.colour, group: .Some(s.groups.len()), gain: c.gain, pan: c.pan
-            devices, zones, volume: c.volume.clone(), position: c.position.clone()
+            devices, zones, volume: c.volume.clone(), position: c.position.clone(), macros: whole.strip.macros.clone()
         }
         leave_mixers(mut t)
         members.push(move t)

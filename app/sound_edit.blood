@@ -4,7 +4,7 @@ namespace app
 
 /// An edit from the "Edit audio" menu, or a change of the Normalise panel.
 @derive(Copy)
-pub enum SoundEdit { Choose { x: f64, y: f64 }, Reverse, Normalise, ByLoudness { on: bool }, Target { up: bool }, Silence, Mono, Swap, Offset }
+pub enum SoundEdit { Reverse, Normalise, ByLoudness { on: bool }, Target { up: bool }, Silence, Mono, Swap, Offset }
 
 /// The targets of Normalise, in dBFS and LUFS.
 @derive(Copy)
@@ -18,11 +18,6 @@ priv const REMOVE_SILENCE: str = "Remove silence"
 
 priv fn edit_sound(mut m: Model, edit: SoundEdit) {
     match edit {
-        .Choose { x, y } => {
-            let audio = m.picked.len() == 1 && m.song.clip(m.picked[0]) is .Some(c) && m.song.sample(c.sample).is_some()
-            m.menu = if audio { .EditSound { x, y } } else { .None }
-            m.notice = if audio { "" } else { "Select one audio clip to edit its audio." }
-        }
         .Reverse => run_at_once(mut m, "Reverse")
         .Silence => run_at_once(mut m, REMOVE_SILENCE)
         .Mono => run_at_once(mut m, "Make mono")
@@ -90,18 +85,6 @@ priv fn trim_clip(mut m: Model, clip: u32, offset: f64, dur: f64) -> bool {
     m.clamp_view()
     m.stale = true
     done
-}
-
-priv fn sound_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
-    let edits: [(str, SoundEdit); 6] = [
-        ("Reverse", .Reverse), ("Normalise…", .Normalise), ("Remove silence at the ends", .Silence), ("Make mono", .Mono)
-        ("Swap left and right", .Swap), ("Remove offset", .Offset)
-    ]
-    panel(mut v, m, x, y, SOUND_MENU_W, 6.0 * ITEM_H) { mut v =>
-        for i in 0..6 { v.col_ix(i, ui.Box {}) { mut v =>
-            item(mut v, "edit", edits[i].0, SOUND_MENU_W, false, Msg.EditSound { edit: edits[i].1 })
-        } }
-    }
 }
 
 priv fn normalise_panel(mut v: ui.View<Msg>, m: Model) {

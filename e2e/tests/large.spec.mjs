@@ -21,13 +21,29 @@ test('importing ten minutes of stereo while playing leaves no gap, and it is sav
     await bl.listen()
     await bl.until(() => bl.states.at(-1).position > 2)
     const usual = (await bl.heard()).stall
+    // Making the long file held up the page before there was anything to hear.
+    const underruns = () => bl.context().playbackStats?.underrunEvents
+    const before = underruns()
+    // Which step each one is noticed in, and after how many milliseconds.
+    const late = []
+    let doing = 'decode'
+    const start = performance.now()
+    let count = before
+    const look = setInterval(() => {
+      if (underruns() === count) return
+      late.push(`${underruns() - count} in ${doing}, after ${Math.round(performance.now() - start)} ms, ${before} before`)
+      count = underruns()
+    }, 20)
 
     // The steps of `importFiles` in web/main.js.
     const sample = await bl.audio.decode(file)
+    doing = 'load'
     const saving = bl.store.putSample(2, sample)
     bl.setPlan(bl.plan([...clips, bl.clip(2, 30, seconds, { track: 1 })], options))
     await bl.loaded(2)
+    doing = 'save'
     await saving
+    doing = 'compare'
     const { left, stall } = await bl.heard()
     // The first track must be there in every frame; it jumps back to its start at the end of the loop. The crossfade
     // from plan to plan may round the last digit.
@@ -37,16 +53,17 @@ test('importing ten minutes of stereo while playing leaves no gap, and it is sav
       if (Math.abs(value - source[at]) > 1e-6) wrong++
       at = (at + 1) % source.length
     }
-    const stats = bl.context().playbackStats
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    clearInterval(look)
     await bl.store.saveProject(bl.project('long', [1, 2]))
-    return { usual, stall, wrong, frames: left.length, underruns: stats?.underrunEvents, reports: bl.reports }
+    return { usual, stall, wrong, frames: left.length, underruns: late, reports: bl.reports }
   }, SECONDS)
   test.info().annotations.push({ type: 'longest hold-up of the audio thread', description: `${result.stall} ms, usually ${result.usual} ms` })
   expect(result.reports).toEqual([])
   expect(result.wrong).toBe(0)
   // Browsers keep a few blocks ready; Firefox and Chromium ask for up to about 20 ms at a time even when idle.
   expect(result.stall).toBeLessThan(result.usual + 40)
-  if (browserName === 'chromium') expect(result.underruns).toBe(0)
+  if (browserName === 'chromium') expect(result.underruns).toEqual([])
 
   await page.reload()
   await page.waitForFunction(() => globalThis.bl)

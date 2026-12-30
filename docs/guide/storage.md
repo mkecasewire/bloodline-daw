@@ -36,7 +36,7 @@ changes, Bloodline reminds you when it starts. You can switch that off in the ba
 
 ## Keep an editable copy of one song
 
-1. Open the project menu at the top left. Choose **Rename** to give the song a name.
+1. Open the project menu at the top left. Choose **Project › Rename** to give the song a name.
    Press **Enter**. Renaming alone does not make a copy.
 2. Choose **Save a copy** or press **Ctrl+S**. Wait for the `.bloodline` download.
    Keep it somewhere safe. Each download captures the song as it was when you saved it.
@@ -50,12 +50,23 @@ A missing recording cannot be included in the download.
 **Open file** opens it as a new song. To bring in just a few tracks, see
 [Swapping tracks](sharing.md).
 
+## Go back several undo steps
+
+Rest the pointer on **Undo** or **Redo**, and the line at the bottom says what the button will do, for example "Undo: move 3 clips".
+
+1. Press **Ctrl+K** and choose **Undo steps…**. The newest of the last hundred steps is at the top.
+2. Rest the pointer on a step. A blue band shows where in the song it was.
+3. Click the step you want to go back to. The later ones stay in the list, marked as undone, and a click
+   on one goes forward again. They are gone when you next change something.
+
+You cannot go back while you record. The steps are forgotten when you close the page or open another song.
+
 ## Go back to an earlier version
 
 Bloodline keeps older versions of your work in this browser, about every ten minutes
 while you make changes. Each song has its own.
 
-1. Open the project menu and choose **Earlier versions…**.
+1. Open the project menu and choose **Project › Earlier versions…**.
 2. Pick one by its time and size. **Restore** opens it. The song you have open is kept in the
    list too, so you can go back.
 3. To keep a version for longer, type a **Version name** and click **Keep this version**.

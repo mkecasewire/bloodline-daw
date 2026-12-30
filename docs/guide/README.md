@@ -55,7 +55,7 @@ Press **Space** again to pause. Your notes may look different from the pictures.
 
 ## 9. Keep an editable copy
 
-Click the project name, choose **Rename**, type a name and press **Enter**.
+Click the project name, choose **Project › Rename**, type a name and press **Enter**.
 Open the same menu and choose **Save a copy**. Keep the `.bloodline` download
 so you can change the individual parts later.
 
@@ -71,7 +71,11 @@ Open **Guide** from the project menu. Expand **Pages** or type in the search
 field and press **Enter** for the first match. Press **Esc** to get back to the song.
 
 Can't find a button? Press **Ctrl+K** and type what you want to do. It finds commands,
-tracks, clips and audio files.
+tracks, clips and audio files, and says in which menu a command stands.
+
+A line with **›** in a menu opens more entries beside it, by pointing at it, clicking it or pressing **Right**. This guide writes
+that as **Time › Groove…**. Up and Down go through a menu and **Left** goes back. A grey entry cannot be used now. Point at it,
+and the line at the bottom left says what it needs.
 
 If the window is too bright or too small, click the gear at the top right and open **Appearance**.
 It has a light, a dark and a high contrast theme, and sizes from 80% to 150%.

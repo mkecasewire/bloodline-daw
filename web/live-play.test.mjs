@@ -109,15 +109,15 @@ test('the wheels work before the first note, stay independent and reset on blur 
   midi([0xb9, 64, 127])
   midi([0xd9, 100])
   live.setTrack(3)
-  assert.deepEqual(seen.wheels, [[3, -1, 0], [3, -1, 64 / 127], [3, 0, 64 / 127], [3, 1, 64 / 127]])
-  assert.deepEqual(seen.moves[1], { bend: -1, modulation: 64 / 127, time: 1.5 })
+  assert.deepEqual(seen.wheels, [[3, -1, 0, 0], [3, -1, 64 / 127, 0], [3, 0, 64 / 127, 0], [3, 1, 64 / 127, 0], [3, 1, 64 / 127, 100 / 127]])
+  assert.deepEqual(seen.moves[1], { bend: -1, modulation: 64 / 127, pressure: 0, time: 1.5 })
   window.dispatchEvent(new Event('blur'))
-  assert.deepEqual(seen.wheels.at(-1), [3, 0, 0])
+  assert.deepEqual(seen.wheels.at(-1), [3, 0, 0, 0])
   midi([0xb0, 1, 127])
   live.setTrack(5)
   midi([0xe0, 0, 32])
   live.close()
-  assert.deepEqual(seen.wheels.slice(-4), [[3, 0, 1], [3, 0, 0], [5, -0.5, 0], [5, 0, 0]])
+  assert.deepEqual(seen.wheels.slice(-4), [[3, 0, 1, 0], [3, 0, 0, 0], [5, -0.5, 0, 0], [5, 0, 0, 0]])
   assert.deepEqual(notes, [])
 })
 
@@ -134,11 +134,11 @@ test('unplugging a keyboard releases its keys and only the wheels it still contr
   port.state = 'disconnected'
   access.onstatechange()
   assert.deepEqual(take(), ['8 60 1 true', '8 60 0 false'])
-  assert.deepEqual(seen.wheels.at(-1), [8, 0, 1])
+  assert.deepEqual(seen.wheels.at(-1), [8, 0, 1, 0])
   // A replacement may reuse the same port ID. The old controller never sent a note.
   access.inputs.set(second.id, { ...second })
   access.onstatechange()
-  assert.deepEqual(seen.wheels.at(-1), [8, 0, 0])
+  assert.deepEqual(seen.wheels.at(-1), [8, 0, 0, 0])
 })
 
 test('a note written in the editor sounds for a moment, is not recorded, and gives way to the next', async (t) => {

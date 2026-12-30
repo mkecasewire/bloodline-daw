@@ -10,7 +10,7 @@ const CLIP_WORDS = 9
 const NOTE_WORDS = 4
 const LANE_WORDS = 4
 const POINT_WORDS = 2
-const CELL_WORDS = 12
+const CELL_WORDS = 13
 const HEADER_WORDS = 20
 const TUNING_WORDS = 128
 
@@ -88,8 +88,8 @@ function clipsAt(plan) {
 const tuningAt = (plan) => plan.length - (plan[0] === 3 ? TUNING_WORDS : 0)
 
 /**
- * Where the table begins that only a tuning follows: the changes of the tempo and signature, or in a song with cells what the
- * launcher does by itself.
+ * Where the changes of the tempo and signature begin, or in a song with cells what the launcher does by itself, with those
+ * changes behind it. Only a tuning follows.
  */
 export const changesAt = (plan) => tuningAt(plan) - Math.max(0, plan[14] - 1)
 
@@ -154,23 +154,38 @@ export function planLanesEnd(plan) {
 
 /** The same arrangement without metronome, loop and clip launcher, for an export. */
 export function mixPlan(plan) {
-  // Without cells, changes of the tempo stay.
   let end = plan[19] ? cellsAt(plan) : tuningAt(plan)
   // The notes of cells stand before them. A cell with an id but no sample holds as many as its fifth word says.
   const last = changesAt(plan)
   for (let i = end; i < last; i += CELL_WORDS) if (plan[i + 2] && !plan[i + 3]) end -= plan[i + 4] * NOTE_WORDS
-  const tuning = plan.subarray(tuningAt(plan))
-  const words = plan.slice(0, end + tuning.length)
-  words.set(tuning, end)
-  if (plan[19]) words[14] = 1
+  // Changes of the tempo stay. With cells they stand behind the table of the launcher; see `pacedSamples`.
+  const table = plan[19] && last < tuningAt(plan) ? 3 + plan[last] * 7 + plan[last + 1] * 6 + plan[last + 2] * 6 : 0
+  const rest = plan.subarray(plan[19] ? last + table : end)
+  const words = plan.slice(0, end + rest.length)
+  words.set(rest, end)
+  if (plan[19]) words[14] = 1 + tuningAt(plan) - last - table
   words[19] = 0
   words[3] = 0
   words[4] = 0
   return words
 }
 
+let resting = false
+let restedAt = 0
+
+/** Makes `breathe` also rest for as long as was worked since the last time, so that what plays meanwhile has room. */
+export function rest(on) {
+  resting = on
+  restedAt = performance.now()
+}
+
 /** Lets the page handle input and draw. Unlike a timer, this is not slowed down in a background tab. */
-export function breathe() {
+export async function breathe() {
+  if (resting) {
+    await new Promise((resolve) => setTimeout(resolve, performance.now() - restedAt))
+    restedAt = performance.now()
+    return
+  }
   return new Promise((resolve) => {
     const { port1, port2 } = new MessageChannel()
     port1.onmessage = () => {

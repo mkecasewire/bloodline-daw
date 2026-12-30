@@ -1,0 +1,165 @@
+/// The list of what an import brought, changed and left out. The song keeps it, so it can be opened again at any time.
+namespace app;
+
+/// What the list and its buttons ask for.
+@derive(Copy)
+pub enum ImportedMsg { Open, Go { track: u32 }, Copy }
+
+/// Asks the host to copy the text of `app_import_text`.
+priv const COPY_IMPORT: u32 = 228
+priv const IMPORTED_W: f64 = 780.0
+// Letters that surely fit in a line, the room of the track beside it, and the height of everything but the lines.
+priv const LINE_LETTERS: u64 = 100
+priv const GO_W: f64 = 140.0
+priv const REPORT_FRAME: f64 = 82.0
+priv const REPORT_LINE: f64 = 18.0
+
+/// A line of the window. `of` is the sentence that it is a part of.
+priv struct ReportRow { title: bool = false, text: str, of: Option<u64> = .None }
+
+/// The sentences for the song. `tracks` are the ids of the tracks in the order of the set.
+pub fn LiveReport.lines(r: LiveReport, tracks: [u32]) -> Vec<session.ImportLine> {
+    let out: Vec<session.ImportLine> = []
+    let parts: [(session.ImportPart, Vec<str>); 3] = [(.Came, r.came.clone()), (.Changed, r.changed.clone()), (.LeftOut, r.left_out.clone())]
+    for (part, all) in parts { for text in all {
+        let line = session.ImportLine { part, text: text.clone() }
+        if r.on.find_index({ x => x.0 == text }) is .Some(i) { line.tracks = [tracks[k] for k in r.on[i].1 if k < tracks.len()] }
+        out.push(move line)
+    } }
+    out
+}
+
+/// Opens the list from its first line.
+pub fn Model.open_imported(mut m: Model) {
+    m.report_top = 0
+    m.menu = .LeftOut
+}
+
+/// Handles the menu entry and the buttons.
+pub fn Model.on_imported(mut m: Model, msg: ImportedMsg) {
+    if !m.song.is_imported() { return }
+    match msg {
+        .Open => m.open_imported()
+        .Go { track } => if m.song.track(track).is_some() {
+            choose_track(mut m, track)
+            m.show_track(track)
+        }
+        .Copy => {
+            m.menu = .LeftOut
+            m.ask(COPY_IMPORT, 0.0)
+        }
+    }
+}
+
+priv fn part_title(part: session.ImportPart) -> str { match part { .Came => "Imported", .Changed => "Changed", .LeftOut => "Left out" } }
+
+priv fn cut_text(x: session.ImportList) -> str { "${ableton.count(x.cut.to_u64(), "more line")} did not fit in the song." }
+
+/// The list as plain text, empty without an import.
+pub fn Model.import_text(m: Model) -> str {
+    let .Some(x) = m.song.imported() else { return "" }
+    let out = "“${x.name}” is imported\n"
+    let last: Option<session.ImportPart> = .None
+    for line in x.lines {
+        if last != .Some(line.part) { out.push("\n${part_title(line.part)}\n") }
+        last = .Some(line.part)
+        out.push("- ${line.text}\n")
+    }
+    if x.cut > 0 { out.push("\n${cut_text(x)}\n") }
+    out
+}
+
+/// The list in lines, long sentences cut between words. A title and a gap stand in for each part.
+fn report_lines(x: session.ImportList) -> Vec<ReportRow> {
+    let rows: Vec<ReportRow> = []
+    let last: Option<session.ImportPart> = .None
+    for i in 0..x.lines.len() {
+        let part = x.lines[i].part
+        if last != .Some(part) {
+            if !rows.is_empty() { rows.push(ReportRow { text: "" }) }
+            rows.push(ReportRow { title: true, text: part_title(part) })
+        }
+        last = .Some(part)
+        let line = ""
+        for word in x.lines[i].text.split(" ") {
+            if !line.is_empty() && line.len() + word.len() >= LINE_LETTERS {
+                rows.push(ReportRow { text: std.mem.replace(mut line, "    "), of: .Some(i) })
+            } else if !line.is_empty() { line.push(" ") }
+            line.push(word)
+        }
+        rows.push(ReportRow { text: line, of: .Some(i) })
+    }
+    if x.cut > 0 { rows.push(ReportRow { text: "" }); rows.push(ReportRow { text: cut_text(x) }) }
+    rows
+}
+
+fn report_fit(m: Model) -> u64 { std.f64.max(4.0, std.f64.floor((m.h - 80.0 - REPORT_FRAME) / REPORT_LINE)).to_u64() }
+
+/// Scrolls the list by lines.
+pub fn Model.scroll_report(mut m: Model, by: i64) {
+    let lines = if m.song.imported() is .Some(x) { report_lines(x).len() } else { 0 }
+    let most = std.num.max(0, lines.to_i64() - report_fit(m).to_i64())
+    m.report_top = std.num.clamp(m.report_top.to_i64() + by, 0, most).to_u64()
+    m.stale = true
+}
+
+/// Draws what came across, what changed and what was left out. A sentence that names a track of the song goes to it.
+pub fn draw_imported(mut v: ui.View<Msg>, m: Model, x: session.ImportList) {
+    let w = IMPORTED_W
+    let rows = report_lines(x)
+    let fit = report_fit(m)
+    let shown = std.num.min(rows.len(), fit)
+    let top = std.num.min(m.report_top, rows.len() - shown)
+    let h = REPORT_FRAME + shown.to_f64() * REPORT_LINE
+    // The sentences that go to a track: the track, and the first and the last row in sight.
+    let goes: Vec<(u32, u64, u64)> = []
+    let is_go = [false for _ in 0..shown]
+    let i: u64 = 0
+    while i < shown {
+        let from = i
+        i += 1
+        let .Some(of) = rows[top + from].of else { continue }
+        while i < shown && rows[top + i].of == .Some(of) { i += 1 }
+        for id in x.lines[of].tracks { if m.song.track(id).is_some() {
+            goes.push((id, from, i))
+            for k in from..i { is_go[k] = true }
+            break
+        } }
+    }
+    panel(mut v, m, (m.w - w) / 2.0, std.f64.max(40.0, m.h / 2.0 - h / 2.0), w, h) { mut v =>
+        v.stack("live-report", ui.Box { h: .Fill }) { mut v =>
+            write(mut v, "“${x.name}” is imported", 16.0, 12.0, w - 32.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            for i in 0..shown {
+                if is_go[i] { continue }
+                write(mut v, rows[top + i].text, 16.0, 38.0 + i.to_f64() * REPORT_LINE, w - 32.0, 14.0, TEXT, ui.Font.sized(11.0, if rows[top + i].title { ui.FACE_SEMIBOLD } else { 0 }))
+            }
+            for (id, from, to) in goes {
+                let .Some(t) = m.song.track(id) else { continue }
+                let pad = ui.Insets { left: 8.0, top: (36.0 + from.to_f64() * REPORT_LINE).to_f32(), right: 8.0, bottom: 0.0 }
+                v.col_ix(top + from, ui.Box { w: .Fill, h: .Fill, pad }) { mut v => v.stack("line", ui.Box { w: px(w - 16.0), h: px((to - from).to_f64() * REPORT_LINE) }) { mut v =>
+                    let style = button_style(mut v, .Bare, true, ui.Font.sized(0.0, 0))
+                    let text = if rows[top + from].of is .Some(of) { x.lines[of].text.clone() } else { "" }
+                    v.button_box("go", "$text Go to ${t.name}", .Fill, .Fill, style, Msg.Imported { msg: .Go { track: id } })
+                    v.stack("words", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        v.decorative()
+                        for k in from..to { write(mut v, rows[top + k].text, 8.0, 2.0 + (k - from).to_f64() * REPORT_LINE, w - 40.0 - GO_W, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
+                        write(mut v, "${short_name(t.name)} ›", w - 24.0 - GO_W, 2.0, GO_W, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
+                    }
+                } }
+            }
+            let pad = ui.Insets { left: 16.0, top: (h - 38.0).to_f32(), right: 16.0, bottom: 0.0 }
+            v.row("place", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
+                if rows.len() > fit {
+                    let step = fit.to_i64() - 1
+                    button(mut v, "up", "Earlier", if top == 0 { .Off } else { .Plain }, 80.0, 26.0, false, Msg.ScrollReport { by: -step })
+                    button(mut v, "down", "More", if top + shown == rows.len() { .Off } else { .Plain }, 80.0, 26.0, false, Msg.ScrollReport { by: step })
+                }
+                button(mut v, "copy", "Copy as text", .Plain, 110.0, 26.0, false, Msg.Imported { msg: .Copy })
+                v.space()
+                let lost = m.lost_plugins().len()
+                if lost > 0 { button(mut v, "lost", if lost == 1 { "1 missing plugin…" } else { "$lost missing plugins…" }, .On, 160.0, 26.0, false, Msg.Plugin { msg: .Stand { msg: .List } }) }
+                button(mut v, "close", "Close", if lost > 0 { .Plain } else { .On }, 80.0, 26.0, false, Msg.Escape)
+            }
+        }
+    }
+}

@@ -16,8 +16,6 @@ pub enum TimeMsg {
     DeleteSignature
 }
 
-/// Why the launcher and changes exclude each other.
-pub const ONE_TEMPO: str = "The clip launcher needs one tempo and one time signature for the whole song, so it works only without changes of them."
 // Beats closer than this are the same place.
 priv const SAME_BEAT: f64 = 0.000001
 priv const TIME_W: f64 = 230.0
@@ -79,9 +77,6 @@ pub fn Model.change_signature(mut m: Model, beats: u32) {
 priv fn refused(m: Model, beat: f64, bpm: f64) -> str {
     if m.taking() { return stop_first("change the tempo or time signature") }
     let p = m.song.project()
-    if !p.cells.is_empty() && beat > SAME_BEAT {
-        return ONE_TEMPO
-    }
     let least = std.f64.INFINITY
     let short: str = ""
     for c in p.cells {
@@ -96,10 +91,10 @@ priv fn refused(m: Model, beat: f64, bpm: f64) -> str {
     }
     for c in p.clips {
         if c.tempo != 0.0 && c.end(p.bpm) > beat && (beat > c.start || !p.bpm.is_steady()) {
-            return "“${c.name}” follows the tempo, so the tempo cannot change while it plays or leave its range. Switch off Follow tempo for it first."
+            return "“${c.name}” follows the tempo, so the tempo cannot slide while it plays or leave its range. Switch off Follow tempo for it first."
         }
     }
-    if p.clips.view_of().any({ c => c.tempo != 0.0 }) { return "A clip that follows the tempo cannot play that fast or slow." }
+    if p.clips.view_of().any({ c => c.tempo != 0.0 }) || p.cells.view_of().any({ c => c.clip is .Some(x) && x.tempo != 0.0 }) { return "A clip that follows the tempo cannot play that fast or slow." }
     "The song cannot take that change."
 }
 
@@ -148,6 +143,12 @@ priv fn changes(m: Model) -> Vec<(f64, str)> {
     out
 }
 
+// As much of a flag's text as fits in `wide` without being cut: all, the tempo without its decimals, or nothing.
+priv fn flag_text(text: str, wide: f64) -> str {
+    let whole = text[0..text.find(".") ?? text.len()]
+    if text.len().to_f64() * CHAR_W + 2.0 <= wide { text.clone() } else if whole.len().to_f64() * CHAR_W + 2.0 <= wide && !whole.contains(" ") { whole.clone() } else { "" }
+}
+
 /// Draws a flag for each change in view, up to the next one.
 pub fn draw_changes(mut v: ui.View<Msg>, m: Model) {
     let all = changes(m)
@@ -164,7 +165,7 @@ pub fn draw_changes(mut v: ui.View<Msg>, m: Model) {
             v.row_ix(i, ui.Box { w: px(x - at + wide), h: px(17.0) }) { mut v =>
                 if x > at { v.stack("gap", ui.Box { w: px(x - at), h: px(17.0) }) { mut v => v.decorative() } }
                 let label = "${all[i].1} from ${session.position_text(beat, m.bars())}"
-                value_button(mut v, "flag", label, all[i].1, .Field, wide, 17.0, ui.Font.aligned(10.5, 0, .Center), Msg.Time { msg: .Go { beat } })
+                value_button(mut v, "flag", label, flag_text(all[i].1, wide), .Field, wide, 17.0, ui.Font.aligned(10.5, 0, .Center), Msg.Time { msg: .Go { beat } })
             }
             at = x + wide
         }

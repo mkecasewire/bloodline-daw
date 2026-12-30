@@ -14,6 +14,8 @@ pub struct Arrangement {
     pub loop_start: f64 = 0.0
     pub loop_end: f64 = 16.0
     pub master_gain: f64 = 1.0
+    /// Where the parts of the song begin, and their names. Later ones on the same beat are left out, and those beyond `MAX_MARKERS`.
+    pub parts: Vec<(f64, str)> = []
     /// In display order, a group above its members.
     pub tracks: Vec<Track> = []
     pub clips: Vec<Clip> = []
@@ -29,6 +31,7 @@ pub struct Arrangement {
     pub note_cells: Vec<Cell> = []
     pub main_effects: Vec<Device> = []
     pub main_lanes: Vec<Lane> = []
+    pub main_macros: Vec<Macro> = []
 }
 
 /// A device with the default settings, for an `Arrangement`.
@@ -41,12 +44,17 @@ pub fn new_device(id: u32, kind: u32) -> Device {
 /// a known track, and what a later clip on the same track covers; groups that are not above their members, sends to
 /// anything but a return, lanes without a control, and what an effect follows if that is unknown or goes in a circle. False, changing nothing, beyond the project's limits, for an
 /// invalid device, note, tempo or pitch of a clip, for tempos or signatures that a song cannot have, and during a take.
-pub fn Session.arrange(mut s: Session, move a: Arrangement) -> bool {
+pub fn Session.arrange(mut s: Session, move song: Arrangement) -> bool {
+    let a = move song
     if s.take.is_some() || a.tracks.len() > MAX_TRACKS || a.clips.len() + a.note_clips.len() > MAX_CLIPS || a.rows.len() > MAX_ROWS { return false }
     let tempo = if a.tempos.is_empty() { Tempo.steady(finite(a.bpm, MIN_BPM, MAX_BPM)) } else { Tempo.new(a.tempos.clone()) ?? return false }
     let meter = if a.signatures.is_empty() { Meter.steady(std.num.clamp(a.beats_per_bar, 1, MAX_BEATS_PER_BAR)) } else { Meter.of(a.signatures.clone()) }
     if !meter.is_valid() { return false }
     let before = s.p.clone()
+    // First of all, since every step below copies devices. The settings are checked while they are there.
+    if !a.tracks.view_of().all({ t => t.effects.view_of().all(plugins_valid) && (t.instrument is .None || t.instrument is .Some(d) && plugins_valid(d)) })
+        || !a.main_effects.view_of().all(plugins_valid) { return false }
+    store_tracks(mut s, mut a.tracks, mut a.main_effects)
     let start = finite(a.loop_start, 0.0, MAX_BEATS - MIN_LOOP)
     s.p = Project {
         name: clean_name(a.name) ?? "Untitled", bpm: tempo
@@ -54,16 +62,18 @@ pub fn Session.arrange(mut s: Session, move a: Arrangement) -> bool {
         loop_end: finite(a.loop_end, start + MIN_LOOP, MAX_BEATS), master_gain: finite(a.master_gain, 0.0, MAX_GAIN)
         metronome: before.metronome, next_id: before.next_id, ..empty_project()
     }
+    for (beat, name) in a.parts { if s.p.markers.len() < MAX_MARKERS { let _ = put_marker(mut s.p, beat, name) } }
     let old = [t.id for t in a.tracks]
     place_tracks(mut s.p, a.tracks)
     let main = Track {
-        id: 0, name: "", colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false, effects: a.main_effects, lanes: a.main_lanes
+        id: 0, name: "", colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false, effects: a.main_effects, lanes: a.main_lanes, macros: a.main_macros
     }
     keep_known(mut main)
     renew_parts(mut s.p, mut main)
     s.p.main_effects = main.effects.clone()
     place_followed(mut s.p, old)
     place_keys(mut s.p, old)
+    s.p.main_macros = fitted_macros(s.p, 0, main.macros)
     s.p.main_lanes = fitted_lanes(s.p, 0, main.lanes)
 
     let kept: Vec<Clip> = []
@@ -94,7 +104,7 @@ pub fn Session.arrange(mut s: Session, move a: Arrangement) -> bool {
     s.p.clips = kept
     place_cells(mut s, old, lists, a.rows, a.cells, a.note_cells)
     // Whatever cannot be saved and opened again is refused here.
-    if (try check_project(s.p, s.samples, s.lists)).is_err() { return take_back(mut s, move before) }
+    if (try check_project(without_texts(s.p), s.samples, s.lists)).is_err() { return take_back(mut s, move before) }
     finish(mut s, move before)
 }
 
@@ -113,8 +123,13 @@ pub fn Session.start_over(mut s: Session, keep: [u32]) {
 
 priv fn take_back(mut s: Session, move before: Project) -> bool {
     s.p = before
+    trim_texts(mut s)
     sweep(mut s)
     false
+}
+
+priv fn plugins_valid(d: Device) -> bool {
+    (d.plugin is .None || d.plugin is .Some(x) && valid_plugin(x)) && (d.original is .None || d.original is .Some(y) && valid_original(y))
 }
 
 priv fn place_tracks(mut p: Project, tracks: Vec<Track>) {
@@ -140,14 +155,17 @@ priv fn place_tracks(mut p: Project, tracks: Vec<Track>) {
         keep_known(mut made)
         renew_parts(mut p, mut made)
         p.tracks.push(move made)
+        p.tracks[i].macros = fitted_macros(p, p.tracks[i].id, p.tracks[i].macros)
         p.tracks[i].lanes = fitted_lanes(p, p.tracks[i].id, p.tracks[i].lanes)
     }
     if !returns_fit(p) { for t in mut p.tracks { if t.kind == RETURN { t.sends = [] } } }
 }
 
-// The last cell of a place counts. Left out are cells without a row, a track, or complete audio or notes.
+// The last cell of a place counts. Left out are cells without a row, a track, or complete audio or notes,
+// and those that cannot play at every tempo of the song.
 priv fn place_cells(mut s: Session, old: [u32], lists: [u32], rows: Vec<Row>, cells: Vec<Cell>, note_cells: Vec<Cell>) {
     let named = [(r.id, new_id(mut s.p)) for r in rows]
+    let (low, high) = s.p.bpm.range()
     for i in 0..rows.len() { 
         let r = rows[i]
         s.p.rows.push(Row { id: named[i].1, name: clean_name(r.name) ?? "Row", then: if valid_rule(r.then) { r.then } else { .None } })
@@ -176,7 +194,7 @@ priv fn place_cells(mut s: Session, old: [u32], lists: [u32], rows: Vec<Row>, ce
         }
         if !within(x.offset, 0.0, length) || !(x.dur > 0.0) { continue }
         made.dur = std.f64.min(x.dur, length - x.offset)
-        if !(made.seconds(s.p.bpm) >= MIN_CELL_S && made.beats(s.p.bpm) >= MIN_CELL_BEATS) { continue }
+        if !lasts(made, low, high) || (!noted && made.tempo != 0.0 && !(low / made.tempo >= MIN_SPEED && high / made.tempo <= MAX_SPEED)) { continue }
         made.id = new_id(mut s.p)
         if !valid_rule(x.then) { made.then = .None }
         made.name = clean_name(x.name) ?? if noted { "Notes" } else { "Audio" }
@@ -216,7 +234,10 @@ priv fn place_keys(mut p: Project, old: [u32]) {
 priv fn place_followed(mut p: Project, old: [u32]) {
     let ids = [(old[i], p.tracks[i].id) for i in 0..std.num.min(old.len(), p.tracks.len())]
     for t in mut p.tracks { rename_followed(mut t, ids) }
-    for d in mut p.main_effects { for x in mut d.motions { x.track = renamed(ids, x.track) } }
+    for d in mut p.main_effects {
+        for x in mut d.motions { x.track = renamed(ids, x.track) }
+        change_original(mut d) { mut x => rename_key(mut x, ids) }
+    }
     for t in p.tracks { if heard_by(t).view_of().any({ id => has(fed_by(p, t.id), id) }) { drop_followed(mut p); return } }
 }
 

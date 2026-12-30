@@ -46,7 +46,7 @@ mute and effects to change them together.
    below the tracks. Open the return’s effects and choose **+ Add**, then
    **Reverb**. Set **Mix** to 100% so only the room sound comes back.
 2. On a track or group, drag the send slider for that return. You can also use
-   **Send to…** in the track menu. Start low. The send follows the track fader,
+   **Send and delay › Send to…** in the track menu. Start low. The send follows the track fader,
    so turning down the track also reduces what reaches the reverb. Click the
    send's level and choose **Before the fader** to keep it as it is, even with
    the fader all the way down. **Mute** still silences it.
@@ -62,7 +62,7 @@ its sends. In a short window, open the sends with the button showing their count
 
 ## Move a track a little earlier or later
 
-Choose **Track delay…** in the menu of a track, group or return. Type
+Choose **Send and delay › Track delay…** in the menu of a track, group or return. Type
 milliseconds or use the buttons, from −200 to 200. Below 0 it is heard earlier:
 all other tracks wait for it. Exports, single tracks and frozen tracks have
 the same timing. The mixer shows a delay beside where the track goes.
@@ -119,6 +119,44 @@ With a row selected, the up and down arrow keys select other effects.
 Hold **Alt** and use the arrows to move the selected effect. **Delete**
 removes it. In a short window the mixer hides the effects list.
 Use **FX** in the arrangement to reach it.
+
+## Use an effect on another track
+
+Drag the name of an effect onto another track, in the arrangement or the mixer, or onto **Main**. It moves there.
+Hold **Ctrl** when you let go to copy it instead.
+
+Or select it and press **Ctrl+C**. Click the other track, and press **Ctrl+V** to paste it after the selected effect.
+**Ctrl+X** cuts, **Ctrl+D** duplicates, and a right click on the name offers the same.
+To take several, hold **Ctrl** and click their names, or **Shift** to select all in between.
+
+Settings, movement, the track that a sidechain follows and the settings of a VST3 plugin come along. Automation comes
+along while **Move automation with clips** is on. If following that track would send sound round in a circle, the effect
+goes back to its own sound, and the line at the bottom says so.
+
+## Compare two settings
+
+Every effect and instrument has two settings, **A** and **B**, at the top right of its panel. Press **B** for a second
+one, which begins as a copy, and change it. Then switch between them while the song plays. **Copy B to A** makes them the
+same again. Switching is no undo step. Settings that are automated follow their lane in both.
+
+Only the one you hear is saved with the song. Before you close the page, switch to the one you want to keep.
+**Reset settings** brings back the settings that the effect or instrument began with.
+
+## See what an effect does
+
+Play the song and open an effect. The line above its controls shows what it does to the sound:
+
+- **Turns down** shows how much a compressor, limiter, gate, de-esser, multiband compressor, dynamic EQ or **Duck to the
+  beat** lowers the sound now. The mark, and the number after **most**, show the most of the last three seconds.
+- **In** and **Out** are the levels before and after the effect. After three seconds you also read how much louder or
+  quieter the effect makes the sound.
+- **Match level** changes the output of the effect by that difference. Louder often seems better, so match the level first
+  and then use **On** and **Off** to judge the effect itself. It is there for effects with a **Makeup** or **Output** setting and
+  for the multiband compressor. **Makeup** only goes up, so it cannot make a sound quieter.
+
+**Compressor** and **Gate** also draw level in against level out. The square is the sound now. Drag sideways in the drawing to
+move the threshold. Behind the curve of the **Equaliser** you see the sound itself: areas for before, a line for after.
+In a narrow window some of the numbers are left out.
 
 ## Choose a built-in effect
 
@@ -215,6 +253,24 @@ until the loud bass notes sit in the mix. A **Ratio** of 1 leaves the level alon
 settings. **Upwards** brings up quieter sounds in a band and **Max lift** limits that
 boost. **Undo** restores all the settings from before a sound change.
 
+## Turn several settings with one knob
+
+A macro is a knob that moves up to 16 settings of a track at once. A track, a group, a return and **Main** can have eight.
+
+1. Right-click a slider, for example the mix of a delay, and choose **Move with a macro…**, then **New macro**. The effects
+   of the track open, and the macro stands below them. The setting stays where it is.
+2. Right-click another slider of the same track, choose **Move with a macro…** and pick the same macro.
+3. Drag the macro. One drag is one step for undo.
+
+Click the name of a macro to see what it moves. **At 0 %** and **At 100 %** say where each setting stands at the ends of the
+macro, and **Turn** makes it go the other way. **×** lets a setting go its own way again. **Rename** gives the macro a name.
+
+A setting that a macro moves is blue, and you change it with the macro. Right-click a macro to show its
+automation lane or to assign it to a knob of your MIDI controller. A setting that has a lane of its own follows that
+instead, and the macro says so. For a plugin, open its list of settings for automation and click **Macro** beside one.
+
+A chain that you save in **Chains** keeps the macros that move its effects, and a copied track has macros of its own.
+
 ## Let a level or pan move by itself
 
 Right-click a volume, a pan, a send or the volume of **Main** and choose **Move by itself**. A pan
@@ -226,7 +282,7 @@ the voice sings, without a compressor. [More about movement](automation.md)
 
 ## Bring a sung line in tune
 
-Right-click a clip with one voice and choose **Correct pitch…**. Grey bars show the notes as sung,
+Right-click a clip with one voice and choose **Sound › Correct pitch…**. Grey bars show the notes as sung,
 blue bars where they go. Press **Before** and **After** to compare, then **Apply**. **Undo** brings the
 old sound back.
 
@@ -240,7 +296,7 @@ Chords, drums and several voices at once cannot be corrected. Bloodline says so 
 ## Freeze a track
 
 A long chain of effects makes the computer work hard. Open the track menu and choose
-**Freeze** to play finished audio instead. Volume, pan, **M**, **S** and sends still work.
+**Freeze and flatten › Freeze** to play finished audio instead. Volume, pan, **M**, **S** and sends still work.
 The clips, the instrument and the effects are locked until you choose **Unfreeze**, which
 brings all of them back. A group menu has **Freeze its tracks**.
 
@@ -248,9 +304,13 @@ After a tempo change a frozen track plays its clips and effects again and stays 
 Choose **Freeze again**, or go back to the old tempo. The same goes for a bass that ducks
 under the kick: once you change the kick, the frozen bass plays live until you freeze it again.
 
-**Flatten to audio** in the menu of a frozen track replaces its clips and effects with the
-audio for good. To do this with some clips only, select them, open the clip menu and choose
-**Bounce in place**. **Undo** takes back each of these.
+A track with clips in the launcher can be frozen too. Only its clips in the song become audio. You can still launch
+and change the clips in the launcher: the track plays live with its instrument and effects from the launch until you press **Back**.
+
+**Freeze and flatten › Flatten to audio** in the menu of a frozen track replaces its clips and effects with the
+audio for good. If it has clips in the launcher, these stay there with the instrument and effects, and the audio goes to a new
+track below. Bloodline asks before it does that. To do this with some clips only, select them, open the clip menu and choose
+**Edit › Bounce in place**. **Undo** takes back each of these.
 
 ## Measure the mix
 
@@ -271,7 +331,7 @@ Use **Close** to stop measuring. Then [export](export.md) or [finish the mix](fi
 
 ## Check the mix
 
-Choose **Check the mix** in the project menu. Bloodline listens to the whole song and to each
+Choose **Finish and share › Check the mix** in the project menu. Bloodline listens to the whole song and to each
 track, then lists what could be a problem, such as clipping, clicks at a clip edge, hum, or bass
 that gets lost in mono. Each line says what you can try.
 
@@ -280,7 +340,7 @@ change the song, click **Check again**. These are hints. Your ears decide.
 
 ## Match a song
 
-Open the project menu and choose **Match a song…** to bring your mix closer to a built-in
+Open the project menu and choose **Finish and share › Match a song…** to bring your mix closer to a built-in
 goal (**Streaming**, **Balanced**, **Warm** or **Bright**) or a finished song from your
 computer. The song file is only measured on your computer and is never stored or added to
 the project. Choose an **Amount** and press **Start** to see what differs in plain words

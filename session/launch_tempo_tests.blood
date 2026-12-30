@@ -1,0 +1,43 @@
+/// The clip launcher in a song whose tempo and bars change.
+namespace session
+
+// `chained` in follow_tests, with 90 bpm from beat 8 on and bars of three from the third on.
+priv fn changing() -> Session {
+    let s = chained()
+    assert s.set_tempo(8.0, 90.0, false) && s.set_signature(2, 3)
+    s
+}
+
+test "cells and changes are in one plan, one file and one undo history" {
+    let s = changing()
+    let w = rules(s)
+    // Two rows without rules, the audio of both cells at 90, then the changes.
+    assert w[0..3] == [2.0, 0.0, 2.0] && w[17..29] == [0.0, 90.0, 1.0, 0.0, 1.5, 0.0, 1.0, 90.0, 1.0, 0.0, 1.5, 0.0]
+    assert w[29..] == [1.0, 1.0, 8.0, 90.0, 0.0, 8.0, 3.0]
+    assert [x.speed for x in s.missing_stretches(0.0)] == [1.5]
+    let other = Session.new()
+    other.load(s.save()) catch { LoadError { reason } => { assert reason == ""; return } }
+    assert other.project() == s.project()
+    assert s.undo() && s.undo() && rules(s).is_empty()
+}
+
+test "a tempo that a cell cannot follow is refused" {
+    let s = chained()
+    // Audio of 60 bpm plays up to four times as fast.
+    assert s.set_tempo(8.0, 240.0, false) && !s.set_tempo(16.0, 250.0, false) && !s.set_tempo(8.0, 250.0, true)
+}
+
+test "only a few tempos get audio of their own" {
+    let s = chained()
+    for i in 1..10u64 { assert s.set_tempo(8.0 * i.to_f64(), 60.0 + i.to_f64(), false) }
+    assert s.missing_stretches(0.0).len() == MOST_PACES && s.missing_stretches(0.0).view_of().any({ x => x.speed == 69.0 / 60.0 })
+}
+
+test "a performance through a change of tempo lies where it was heard" {
+    let s = fixture()
+    assert s.set_tempo(4.0, 120.0, false)
+    // Two seconds are two beats before beat 4 and four after it.
+    let .Some(made) = s.capture([played(1, 0.0, 12.0, looped(2.0, false))]) else { fail NotFound {} }
+    let starts = [c.start for c in s.project().clips if made.contains(c.id)]
+    assert starts == [0.0, 2.0, 4.0, 8.0]
+}

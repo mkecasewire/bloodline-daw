@@ -182,12 +182,12 @@ priv fn finish_settings(mut v: ui.View<Msg>, f: Finish) {
     let words = f.problem.split("\n")
     for i in 0..std.num.min(2, words.len()) { write(mut v, words[i], 16.0, 184.0 + i.to_f64() * 15.0, INNER_W, 15.0, RED, small) }
     placed(mut v, "goals", 86.0, 68.0) { mut v => v.row("row", ui.Box { gap: 6.0 }) { mut v =>
-        for i in 0..TARGETS.len() { v.col_ix(i, ui.Box {}) { mut v =>
+        for i in 0..TARGETS.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
             does(mut v, TARGETS[i].0, if f.target.to_u64() == i { .On } else { .Plain }, 92.0, .Target { index: i.to_u32() })
         } }
     } }
     placed(mut v, "amounts", 86.0, 128.0) { mut v => v.row("row", ui.Box { gap: 6.0 }) { mut v =>
-        for i in 1..5 { v.col_ix(i, ui.Box {}) { mut v =>
+        for i in 1..5 { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
             let percent = i.to_u32() * 25
             does(mut v, "$percent%", if f.percent == percent { .On } else { .Plain }, 92.0, .Amount { percent })
         } }

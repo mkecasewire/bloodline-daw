@@ -1,0 +1,177 @@
+/// Several recordings of a Live set on one track, such as a piano in a Sampler, as zones of our sampled instrument.
+namespace app;
+
+// Frames per second for places in a recording: whole numbers at 44.1 and 48 kHz.
+priv const ZONE_PLACES: f64 = 7_056_000.0
+// Pieces that a fade over the velocities is cut into. A fade over keys has one for each key.
+priv const FADE_STEPS: u64 = 8
+// Resonance of 1 raises the Q of the filter by four octaves.
+priv const RESONANCE_DB: f64 = 24.082399653118497
+
+// The zones of a strip that sound, by number.
+fn layered_zones(strip: ableton.Strip) -> Vec<u64> { [i for i in 0..strip.zones.len() if !strip.zones[i].mute] }
+
+// Gives the track all its recordings that are there. False, and no change, if there are not several, or none is there.
+fn add_zones(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip, found: Option<ableton.Device>, notes: [ableton.NoteClip], ids: [u32]) -> bool {
+    let all = layered_zones(strip)
+    if all.len() < 2 { return false }
+    let samples: Vec<u32> = []
+    let there: Vec<(u64, u64)> = []
+    let away: Vec<str> = []
+    let one_device = true
+    for i in all {
+        let z: view ableton.Zone = strip.zones[i]
+        if z.device != strip.zones[all[0]].device { one_device = false }
+        let id = sample_for(set, z, notes, ids)
+        if id == 0 {
+            if !away.contains(z.file.path) { away.push(z.file.path.clone()) }
+            continue
+        }
+        let at = samples.find_index({ x => x == id }) ?? samples.len()
+        if at == samples.len() { samples.push(id) }
+        there.push((i, at))
+    }
+    if there.is_empty() { return false }
+    // Faded first; without the fades if they take too much room.
+    let words: Vec<f64> = []
+    let left: u64 = 0
+    let flat = false
+    for faded in [true, false] {
+        words = multisample.choice_words(multisample.Choices {})
+        left = 0
+        let count: u64 = 0
+        for (i, at) in there {
+            let pieces = zone_pieces(strip.zones[i], at, notes, faded)
+            if count + pieces.len() > multisample.MAX_STORED { left += 1; continue }
+            count += pieces.len()
+            for p in pieces { multisample.push_zone(mut words, p, ZONE_PLACES, .None) }
+        }
+        flat = !faded
+        if left == 0 { break }
+    }
+    if !multisample.valid_zones(words, samples.len()) { return false }
+    let d = new_device(catalog.SAMPLED)
+    let draft = Draft { device: d }
+    // The zones hold the level that the set begins with. The slider stands where it can follow Live's volume all the way up.
+    let level = 1.0
+    if one_device && found is .Some(x) && x.kind != "DrumCell" {
+        let start = db_gain(std.f64.clamp(setting_of(x, "VolumeAndPan.Volume") ?? 0.0, -200.0, 36.0))
+        let top = start
+        if param_of(x, "VolumeAndPan.Volume") is .Some(p) {
+            for q in p.moves { top = std.f64.max(top, db_gain(std.f64.clamp(q.value, -200.0, 36.0))) }
+            if p.by is .Some(t) { top = std.f64.max(top, db_gain(std.f64.clamp(std.f64.max(t.low, t.high), -200.0, 36.0))) }
+        }
+        level = std.f64.max(start / top, 0.001)
+        draft.follow(x, catalog.SAMPLED_LEVEL.to_u64(), "VolumeAndPan.Volume") { v => db_gain(v) / start * level }
+    }
+    set_value(mut draft.device, catalog.SAMPLED_LEVEL.to_u64(), level)
+    let settings = catalog.param_count(catalog.SAMPLED).to_u64()
+    for k in 0..words.len() {
+        // A gain is the 14th number of a zone.
+        let gain = k % multisample.ZONE_WORDS == 13 && words[k - 13] >= 0.0
+        draft.device.params.push(if gain { std.f64.min(words[k] / level, 1000.0) } else { words[k] })
+    }
+    draft.device.samples = samples
+    // Hostile numbers never reach the song.
+    if !multisample.valid_zones(draft.device.params[settings..], draft.device.samples.len()) { return false }
+    for l in draft.lanes { out.lanes.push(l.clone()) }
+    for t in draft.turns { out.turns.push(t) }
+    out.instrument = .Some(draft.device.clone())
+    if found is .Some(x) { leave_automation(mut out, x, draft.used) }
+    let lost: Vec<str> = []
+    let stretched = false
+    for (i, _) in there {
+        let z: view ableton.Zone = strip.zones[i]
+        for x in z.lost {
+            if x == "the filter envelope" && z.filter_move.semitones != 0.0 || x == "the pitch envelope" && z.pitch_move.semitones != 0.0 { continue }
+            if !lost.contains(x) { lost.push(x.clone()) }
+        }
+        for (gone, what) in [(z.reversed, "playing backwards"), (z.one_voice && z.glide > 0.0, "the glide"), (z.loop_fade > 0.0 && z.loop_end > z.loop_start, "the crossfade of loops")] {
+            if gone && !lost.contains(what) { lost.push(what.clone()) }
+        }
+        if !stretch_of(z, notes).0.is_empty() && only_key(z, notes).is_none() { stretched = true }
+    }
+    if stretched { out.changed.push("Recordings of the sampler keep the tempo on one key. Other keys also play them faster or slower.") }
+    if flat { out.changed.push("The recordings of the sampler no longer fade into each other, because that takes too many zones.") }
+    if !away.is_empty() { out.left_out.push("${many(away.len(), "recording")} of the sampler, not found. The notes that need ${if away.len() == 1 { "it" } else { "them" }} are silent.") }
+    if left > 0 { out.left_out.push("${many(left, "zone")} of the sampler, because ours has room for ${multisample.MAX_STORED}.") }
+    if !lost.is_empty() { out.left_out.push("Of the sampler: ${std.text.join(lost, ", ")}.") }
+    true
+}
+
+// Our instrument plays a recording with one channel 3 dB quieter in the middle than one with two. Live does not, nor our sampler.
+fn even_zones(d: session.Device, mono: [u32]) -> session.Device {
+    let out = d.clone()
+    if d.kind != catalog.SAMPLED { return out }
+    let at = catalog.param_count(d.kind).to_u64()
+    while at < d.params.len() {
+        if d.params[at] >= 0.0 && mono.any({ id => id == d.samples[d.params[at].to_u64()] }) { out.params[at + 13] = std.f64.min(d.params[at + 13] * std.f64.sqrt(2.0), 1000.0) }
+        at += multisample.ZONE_WORDS
+    }
+    out
+}
+
+// A zone of a set as ours, in pieces of different level where it fades.
+priv fn zone_pieces(z: ableton.Zone, recording: u64, notes: [ableton.NoteClip], faded: bool) -> Vec<multisample.Zone> {
+    let (map, baked) = stretch_of(z, notes)
+    let whole = z.playback == .OneShot
+    let loops = z.loop_end > z.loop_start && !whole
+    // The key at which the recording keeps its pitch, if the keys are a semitone apart.
+    let low = z.low_key.to_f64()
+    let root = if z.per_key == 1.0 { std.f64.round(low - z.semitones + baked) } else { low }
+    // A new note stops those of its group, or all of a device with one voice.
+    let group: i64 = if z.choke != 0 { z.choke.to_i64() } else if z.one_voice { 1000 + z.device.to_i64() } else { 0 }
+    let works = z.cutoff > 0.0 || z.filter_move.semitones < 0.0
+    let made = multisample.Zone {
+        recording, root, tune: (z.semitones - baked + (root - low) * z.per_key) * 100.0, key_track: z.per_key * 100.0
+        start: zone_place(map, z.from), end: .Some(zone_place(map, if loops { z.loop_end } else { z.to }))
+        loop_kind: if whole { .OneShot } else if loops { .Always } else { .Off }
+        loop_start: .Some(zone_place(map, z.loop_start)), loop_end: .Some(zone_place(map, z.loop_end))
+        pan: z.pan, velocity_depth: z.velocity, velocity_curve: 1.0, group, stopped_by: group
+        amp: multisample.Envelope { attack: z.attack, decay: z.decay, sustain: z.sustain, release: z.release }
+        filter: if works {
+            .Some(multisample.Filter {
+                kind: match z.filter.kind { 2 => .Band2, 3 => if z.filter.steep { .High4 } else { .High2 }, 4 => .Notch2, _ => if z.filter.steep { .Low4 } else { .Low2 } }
+                cutoff: if z.cutoff > 0.0 { z.cutoff } else { 20000.0 }, resonance: z.filter.resonance * RESONANCE_DB
+                depth: z.filter_move.semitones * 100.0, envelope: sweep_line(z.filter_move), key_track: z.filter.key * 100.0
+            })
+        } else { .None }
+        pitch_depth: z.pitch_move.semitones * 100.0, pitch_envelope: sweep_line(z.pitch_move)
+    }
+    let out: Vec<multisample.Zone> = []
+    for k in fade_steps(z.low_key, z.high_key, z.key_fade, 128, faded) {
+        for v in fade_steps(z.soft, z.loud, z.velocity_fade, FADE_STEPS, faded) {
+            out.push(multisample.Zone {
+                key_low: k.0.to_u8(), key_high: k.1.to_u8(), velocity_low: v.0.to_u8(), velocity_high: v.1.to_u8(), gain: z.gain * k.2 * v.2, ..made.clone()
+            })
+        }
+    }
+    out
+}
+
+// A place in a stretched recording, in frames.
+priv fn zone_place(map: [f64], at: f64) -> u64 { std.f64.round(std.f64.clamp(stretched_place(map, at), 0.0, 1_000_000.0) * ZONE_PLACES).to_u64() }
+
+// Our envelope falls all the way in its time, Live's to where it stays.
+priv fn sweep_line(s: ableton.Sweep) -> multisample.Envelope {
+    multisample.Envelope { attack: s.attack, decay: std.f64.min(s.decay / std.f64.max(1.0 - s.sustain, 0.01), 1000.0), sustain: s.sustain, release: s.release }
+}
+
+// Pieces of a range with one level each: from, to and level. A fade has at most `most`.
+priv fn fade_steps(low: u32, high: u32, fade: ableton.Fade, most: u64, faded: bool) -> Vec<(u32, u32, f64)> {
+    let (first, last) = (std.num.min(low, 127), std.num.min(high, 127))
+    if !faded || fade.level(first.to_f64()) == 1.0 && fade.level(last.to_f64()) == 1.0 { return [(first, last, 1.0)] }
+    let out: Vec<(u32, u32, f64)> = []
+    let up = std.num.max(1, std.f64.ceil((fade.full_low - fade.low) / most.to_f64()).to_u32())
+    let down = std.num.max(1, std.f64.ceil((fade.high - fade.full_high) / most.to_f64()).to_u32())
+    let at = first
+    while at <= last {
+        let x = at.to_f64()
+        // The last place of this piece.
+        let end = if x < fade.full_low { std.num.min(at + up - 1, fade.full_low.to_u32() - 1) } else if x <= fade.full_high { fade.full_high.to_u32() } else { at + down - 1 }
+        end = std.num.min(end, last)
+        out.push((at, end, fade.level((x + end.to_f64()) / 2.0)))
+        at = end + 1
+    }
+    out
+}

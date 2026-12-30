@@ -52,6 +52,23 @@ silent until you choose an instrument again.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
   an audio file on the left of the panel.
 
+## Make a synth wide or let it move
+
+The Synth, FM synth and Wavetable share some settings. In the Synth the first are on the page **Sound** and the rest on **Pitch and LFOs**.
+The others show the ten most useful first, and **More** has the rest.
+
+- **Unison** plays up to seven copies of each note, a little out of tune with **Unison detune** (**Detune** in Wavetable) and
+  from side to side with **Unison width**. With seven copies a note takes several times the work, so a slow computer plays
+  fewer notes at once. A new number of copies or type of filter is heard from the next note on.
+- **One voice** plays one note at a time. With **Glide**, a note that begins while another is held slides there without a new start.
+- The pitch envelope starts a note higher or lower. A bass that begins 24 semitones up and falls in 0.05 s has a hard front. In
+  Wavetable, connect an envelope to **Pitch**.
+- **Sub** adds a sine one octave below. **Filter type** is low pass, band pass, high pass or notch. **Steep filter** cuts twice as hard.
+- Two LFOs move the pitch, filter, level and pan, and the pulse width or the depth of the modulation. They run in Hz, or with **LFO sync** in beats of
+  the song. In Wavetable, use its connections.
+
+Try the presets **Sliding bass**, **Wide saw lead**, **Glass pad** and **Drifting pad**.
+
 ## Play a recording
 
 **Sampler** plays one recording at different pitches. Drag a file from

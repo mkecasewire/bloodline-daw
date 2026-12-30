@@ -8,7 +8,7 @@ const HEAD = 48
 const NOTE = 16
 // Bytes of a file in one answer.
 const PART = 256 * 1024
-const [AUDIO, STATE, VST2_STATE] = [1, 2, 3]
+const [AUDIO, STATE, VST2_STATE, SIDE_AUDIO] = [1, 2, 3, 5]
 // Parts of a file on their way at once.
 const PARTS = 4
 const GONE = 'The companion app has stopped.'
@@ -140,6 +140,8 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     wheels: !!hello.wheels,
     /** Whether it tells which knobs a hand holds in a plugin's window, and moves knobs there. Earlier versions do not. */
     hands: !!hello.hands,
+    /** Whether it takes sound for a second input of a plugin, and tempo changes. Earlier versions do not. */
+    sides: !!hello.sides,
     /** Whether it reads the audio files that a song names. Earlier versions do not. */
     files: !!hello.files,
     /** Whether it lists the Live sets of this computer. Earlier versions do not. */
@@ -173,6 +175,10 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     async reset(plugin) {
       await ask(`reset ${plugin}`, plugin)
     },
+    /** Switches the second input of a plugin on or off, if the answer of `open` has `side`. It forgets tails like `reset`. */
+    async listen(plugin, on) {
+      await ask(`listen ${plugin} ${on ? 1 : 0}`, plugin)
+    },
     async close(plugin) {
       await ask(`close ${plugin}`)
       drop(plugin, 'The plugin was closed.')
@@ -200,28 +206,30 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
      * Processes stereo audio, at most 65,536 frames at once. `at` is its place in the song in frames. `count` in the answer is
      * the number of the newest edit that the audio already includes. `notes` are the keys that an instrument presses and lets
      * go, in order: `{ at, key, velocity }` with the frame in this audio, and velocity 0 to let go. `moves` are points
-     * `{ at, setting, value }`, one setting after the other, with straight lines between them.
+     * `{ at, setting, value }`, one setting after the other, with straight lines between them. `side` has the two channels
+     * for the second input, which gets silence without it.
      */
-    async process(plugin, { left, right, at, bpm, beatsPerBar, notes = [], moves = [] }) {
+    async process(plugin, { left, right, side, at, bpm, beatsPerBar, notes = [], moves = [] }) {
       const frames = left.length
+      const channels = side ? [left, right, ...side] : [left, right]
+      const after = HEAD + frames * 4 * channels.length
       const data = await send((re) => {
-        const view = message(AUDIO, re, plugin, frames * 8 + (notes.length + moves.length) * NOTE)
+        const view = message(side ? SIDE_AUDIO : AUDIO, re, plugin, after - HEAD + (notes.length + moves.length) * NOTE)
         view.setUint32(12, frames, true)
         view.setFloat64(16, at, true)
         view.setFloat64(24, bpm, true)
         view.setFloat64(32, beatsPerBar, true)
         view.setUint32(40, moves.length, true)
         view.setUint32(44, notes.length, true)
-        new Float32Array(view.buffer, HEAD, frames).set(left)
-        new Float32Array(view.buffer, HEAD + frames * 4, frames).set(right)
+        for (const [i, data] of channels.entries()) new Float32Array(view.buffer, HEAD + i * frames * 4, frames).set(data)
         for (const [i, note] of notes.entries()) {
-          const place = HEAD + frames * 8 + i * NOTE
+          const place = after + i * NOTE
           view.setUint32(place, note.at, true)
           view.setUint32(place + 4, note.key, true)
           view.setFloat32(place + 8, note.velocity, true)
         }
         for (const [i, move] of moves.entries()) {
-          const place = HEAD + frames * 8 + (notes.length + i) * NOTE
+          const place = after + (notes.length + i) * NOTE
           view.setUint32(place, move.at, true)
           view.setUint32(place + 4, move.setting, true)
           view.setFloat64(place + 8, move.value, true)

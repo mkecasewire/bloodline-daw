@@ -1,4 +1,4 @@
-// node tools/page_check.mjs [folder] [--compare other/dist]
+// node tools/page_check.mjs [folder] [--compare other/dist] [--panels]
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -7,12 +7,14 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { open } from './browser.mjs'
 import { serve } from './serve.mjs'
+import { checkPanels, plantedFaults } from './page_check/panels.mjs'
 
 const output = resolve('out/page-check')
 
 async function healthy(page) {
   const notice = await page.run('document.querySelector("#error")?.textContent')
-  if (notice) throw Error('Expected an empty #error. Found: ' + notice)
+  // Chrome plays on without a sound output, and the app then says that there is none.
+  if (notice && !/has no sound output/.test(notice)) throw Error('Expected an empty #error. Found: ' + notice)
   if (page.errors.length) throw Error('Expected no page or console errors. Found: ' + page.errors[0])
 }
 
@@ -189,9 +191,11 @@ async function roundTrip(page) {
     'Expected an exported WAV file')
   const rate = wav.readUInt32LE(24)
   assert(rate > 0 && wav.readUInt16LE(22) === 2 && wav.readUInt16LE(34) === 24, 'Expected 24-bit stereo audio')
-  assert.equal(wav.length - 44, wav.readUInt32LE(40), 'Expected a complete WAV data chunk')
-  assert.equal(wav.length - 44, Math.round(rate / 2) * 6, 'Expected half a second of audio')
-  assert(wav.subarray(44).some(sample => sample !== 0), 'Expected a non-silent export')
+  // The title follows the audio.
+  const data = wav.readUInt32LE(40)
+  assert(wav.length >= 44 + data, 'Expected a complete WAV data chunk')
+  assert.equal(data, Math.round(rate / 2) * 6, 'Expected half a second of audio')
+  assert(wav.subarray(44, 44 + data).some(sample => sample !== 0), 'Expected a non-silent export')
 }
 
 async function accessibility(page) {
@@ -290,17 +294,23 @@ async function compare(before, after) {
 }
 
 async function main(args) {
+  const at = args.indexOf('--panels')
+  const all = at >= 0 && args.splice(at, 1).length > 0
   const index = args.indexOf('--compare')
   const other = index >= 0 ? args.splice(index, 2)[1] : undefined
-  if (args.length > 1 || (index >= 0 && !other)) throw Error('Usage: node tools/page_check.mjs [folder] [--compare other/dist]')
+  if (args.length > 1 || (index >= 0 && !other)) throw Error('Usage: node tools/page_check.mjs [folder] [--compare other/dist] [--panels]')
   const images = await withSite(args[0] ?? 'dist', async url => {
     await check(url, 'startup', startup)
     await check(url, 'slowStart', slowStart)
     await check(url, 'firstClick', firstClick)
+    const panels = () => checkPanels(() => open(url), { folder: join(output, 'panels'), readPng, all }).then(() => console.log('Passed: panels'))
+    if (all) return panels()
+    await check(url, 'plantedFaults', (page) => plantedFaults(page, readPng))
     const tests = { playback, roundTrip, accessibility, pictures }
     const results = await Promise.allSettled(Object.entries(tests).map(([name, test]) => check(url, name, test)))
     const failed = results.filter(r => r.status === 'rejected')
     if (failed.length) throw Error(failed.map(r => r.reason.message).join('\n'))
+    await panels()
     return results.at(-1).value
   })
   if (other) await compare(await withSite(other, url => check(url, 'reference', pictures)), images)

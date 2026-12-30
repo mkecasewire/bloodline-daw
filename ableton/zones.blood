@@ -49,8 +49,33 @@ pub struct Zone {
     /// A new note ends the one before, or slides on from it in so many seconds while its key is still down.
     pub one_voice: bool = false
     pub glide: f64 = 0.0
-    /// What else shapes its sound and is not read, such as `the pitch envelope`.
+    /// The device it belongs to: two zones of one have the same number.
+    pub device: u32 = 0
+    /// Where it fades in and out over the keys and velocities.
+    pub key_fade: Fade = Fade {}
+    pub velocity_fade: Fade = Fade {}
+    /// What its filter and its pitch do over time. If one moves, `lost` names it too, for those that cannot use it.
+    pub filter_move: Sweep = Sweep {}
+    pub pitch_move: Sweep = Sweep {}
+    /// What else shapes its sound and is not read, such as `the LFO`.
     pub lost: Vec<str> = []
+}
+
+/// Full from `full_low` to `full_high`; from there it gets quieter up to `low` and `high`, the last places that sound.
+@derive(Copy, Eq, Show)
+pub struct Fade { pub low: f64 = 0.0, pub full_low: f64 = 0.0, pub full_high: f64 = 127.0, pub high: f64 = 127.0 }
+
+/// How loud a place is, from 0 to 1.
+pub fn Fade.level(f: Fade, at: f64) -> f64 {
+    let up = if at < f.full_low { (at - f.low + 1.0) / (f.full_low - f.low + 1.0) } else { 1.0 }
+    let down = if at > f.full_high { (f.high - at + 1.0) / (f.high - f.full_high + 1.0) } else { 1.0 }
+    std.f64.clamp(up, 0.0, 1.0) * std.f64.clamp(down, 0.0, 1.0)
+}
+
+/// An envelope that moves something by so many semitones at its peak, with times in seconds. It begins and ends at 0.
+@derive(Copy, Eq, Show)
+pub struct Sweep {
+    pub semitones: f64 = 0.0, pub attack: f64 = 0.0, pub decay: f64 = 0.0, pub sustain: f64 = 0.0, pub release: f64 = 0.0
 }
 
 /// `kind` is 1 for a low pass, 2 band pass, 3 high pass, 4 notch. `resonance` goes from 0 to 1, and `key` is how much of the
@@ -142,8 +167,11 @@ pub fn Reader.parts(mut r: Reader, device: u32, reach: Reach, mut found: Vec<Zon
     // Live keeps a place in its list of 1, 2, 3 and more voices.
     let one_voice = (r.doc.num(device, "Globals/NumVoices") ?? 5.0) == 0.0
     let glide = if (r.doc.num(device, "Globals/PortamentoMode/Manual") ?? 0.0) == 0.0 { 0.0 } else { r.time(r.doc.child(device, "Globals"), "PortamentoTime") }
-    for part in r.doc.all(r.doc.find(device, "Player/MultiSampleMap/SampleParts"), "MultiSamplePart") {
-        if r.doc.text(part, "IsActive") == "false" { continue }
+    let slot = r.doc.find(device, "Filter/Slot/Value")
+    let filter_move = if slot != 0 && r.doc.on(device, "Filter/IsOn/Manual") { r.sweep(r.doc.child(r.doc.first(slot), "Envelope"), true) } else { Sweep {} }
+    let bend = r.doc.find(device, "Pitch/Envelope/Slot/Value")
+    let pitch_move = if bend != 0 && r.doc.on(device, "Pitch/Envelope/IsOn/Manual") { r.sweep(r.doc.first(bend), false) } else { Sweep {} }
+    for part in r.chosen_parts(device) {
         let .Some(x) = r.narrow(part, reach) else { continue }
         let .Some(file) = r.file_of(r.doc.child(part, "SampleRef")) else { continue }
         if r.zones_read == MAX_ZONES {
@@ -174,6 +202,8 @@ pub fn Reader.parts(mut r: Reader, device: u32, reach: Reach, mut found: Vec<Zon
         let root = r.whole(part, "RootKey", 60.0)
         let volume = std.f64.clamp(r.doc.num(part, "Volume") ?? 1.0, 0.0, 100.0)
         let z = Zone {
+            device, filter_move, pitch_move
+            key_fade: r.fade(r.doc.child(part, "KeyRange"), x.shift), velocity_fade: r.fade(r.doc.child(part, "VelocityRange"), 0.0)
             file, from, to, per_key, loop_start, loop_end, loop_fade, cutoff, filter, map, one_voice, glide, lost: missed
             low_key: x.low.to_u32(), high_key: x.high.to_u32(), soft: x.soft.to_u32(), loud: x.loud.to_u32()
             semitones: std.f64.clamp(pitch + (x.low + x.shift - root) * per_key, -200.0, 200.0)
@@ -189,6 +219,35 @@ pub fn Reader.parts(mut r: Reader, device: u32, reach: Reach, mut found: Vec<Zon
             release: if faded { r.time(fades, "FadeOutTime") } else { r.time(shape, "ReleaseTime") }
         }
         if mode == 2.0 { r.slices(device, part, x, pitch, move z, mut found) } else { found.push(move z) }
+    }
+}
+
+// The recordings of a Simpler or Sampler that are on. The selector of a Sampler leaves some of them out.
+priv fn Reader.chosen_parts(r: Reader, device: u32) -> Vec<u32> {
+    let on = [p for p in r.doc.all(r.doc.find(device, "Player/MultiSampleMap/SampleParts"), "MultiSamplePart") if r.doc.text(p, "IsActive") != "false"]
+    let at = r.whole(device, "Player/SampleSelector/Manual", 0.0)
+    let chosen = [p for p in on if at >= r.whole(p, "SelectorRange/Min", 0.0) && at <= r.whole(p, "SelectorRange/Max", 127.0)]
+    if chosen.is_empty() { on } else { chosen }
+}
+
+// The fades at the ends of a range of keys or velocities, which lie inside it.
+priv fn Reader.fade(r: Reader, node: u32, shift: f64) -> Fade {
+    let (low, high) = (r.whole(node, "Min", 0.0), r.whole(node, "Max", 127.0))
+    let full_low = std.f64.max(low, r.whole(node, "CrossfadeMin", low))
+    let full_high = std.f64.min(high, r.whole(node, "CrossfadeMax", high))
+    if full_low > full_high { return Fade {} }
+    Fade { low: low - shift, full_low: full_low - shift, full_high: full_high - shift, high: high - shift }
+}
+
+// The envelope of a filter or a pitch. None if it repeats, or begins, peaks or ends elsewhere than usual.
+priv fn Reader.sweep(r: Reader, node: u32, switched: bool) -> Sweep {
+    if node == 0 || switched && r.doc.text(node, "IsOn/Manual") == "false" { return Sweep {} }
+    for (name, usual) in [("AttackLevel", 0.0f64), ("DecayLevel", 1.0), ("ReleaseLevel", 0.0), ("LoopMode", 0.0)] {
+        if (r.doc.num(node, "$name/Manual") ?? usual) != usual { return Sweep {} }
+    }
+    Sweep {
+        semitones: std.f64.clamp(r.doc.num(node, "Amount/Manual") ?? 0.0, -72.0, 72.0), attack: r.time(node, "AttackTime"), decay: r.time(node, "DecayTime")
+        sustain: std.f64.clamp(r.doc.num(node, "SustainLevel/Manual") ?? 0.0, 0.0, 1.0), release: r.time(node, "ReleaseTime")
     }
 }
 

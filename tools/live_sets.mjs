@@ -271,7 +271,7 @@ function checkClips(wanted, project, result) {
     }
   }
   // Tracks beyond the most that fit are named as such.
-  const told = sum(result.leftOut.map((text) => Number(/^(\d+) clips?\b(?! of the Session)/.exec(text)?.[1] ?? 0)))
+  const told = sum(result.leftOut.map((text) => Number(/^(\d+) (?:clips?\b(?! of the Session)|audio clips? that plays? )/.exec(text)?.[1] ?? 0)))
   if (missing > told) result.faults.push('Clips are missing, and the report does not say so.')
   if (late) result.faults.push('Clips begin at another place than in the set.')
   if (short) result.faults.push('Note clips end at another place than in the set.')
@@ -284,7 +284,7 @@ const COUNTED = '(tracks?|groups?|returns?|audio clips?|note clips?|clips?|notes
 export function shared(text) {
   return text.replace(/^Name(, Name)*( and \d+ more)?: /, '')
     .replace(new RegExp(`\\b\\d+ ${COUNTED}\\b`, 'g'), (_, what) => `N ${what.replace(/^(\w+(?: \w+)?)$/, (word) => word.endsWith('s') ? word : `${word}s`)}`)
-    .replace(/(\bN [a-z ]+? that) is /, '$1 are ').replace(/ on Name(, Name)*( and \d+ more)?\.$/, '.').replace(/: \d+\.$/, ': N.').replace(/, \d+ of them/, ', N of them').replace(/ \(\d+\)/g, ' (N)')
+    .replace(/(\bN [a-z ]+? that) is /, '$1 are ').replace(/(\bN [a-z ]+? that) plays /, '$1 play ').replace(/ on Name(, Name)*( and \d+ more)?\.$/, '.').replace(/: \d+\.$/, ': N.').replace(/, \d+ of them/, ', N of them').replace(/ \(\d+\)/g, ' (N)')
     .replace(/^\d+ audio files?, missing or not readable: .*/, 'N audio files, missing or not readable.').replace(/^The tempo of \d+/, 'The tempo of N')
 }
 

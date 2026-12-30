@@ -11,6 +11,16 @@ averaging the gaps on the second tap. One **Undo** takes back a series of taps.
 Click **4/4** to choose how many quarter notes make a bar, from **2/4** to **7/4**.
 Click the metronome beside it for a steady click during playback.
 
+Right-click the metronome to change how it sounds, also while the song plays:
+
+- Drag its **level**, from 24 dB softer to 12 dB louder. Double-click it for the usual level.
+- Choose **Click**, **Wood** or **Beep**. The first beat of a bar is always higher.
+- Add softer clicks between the beats: **Eighths**, **Triplets** or **Sixteenths**.
+- **Recording** has it click only while you record, and **Count-in only** just before.
+
+These choices stay on this computer and hold for every song. The metronome is never in
+an export.
+
 If the song has no clips and the tempo is 120 BPM, importing audio can set
 the tempo to the one Bloodline hears. Check the message at the bottom.
 If the guess is wrong, **Undo** once to restore 120 and keep the clip.
@@ -32,11 +42,14 @@ bars when you change the tempo of the song, and its pitch stays the same.
 - **Clip tempo** is the tempo of the recording. Correct it if the clip drifts.
 - **Pitch** moves the clip up or down in semitones.
 - Dashes under the name of a clip mean that Bloodline is still stretching it. Until then you
-  hear it in time with a rougher sound.
+  hear it in time, but higher or lower than it should be. The bottom line counts the clips that are left.
+- Bloodline stretches what plays next from the playhead first, and a long recording sounds right there
+  before the rest of it is done. Of a long recording it stretches only the parts that your clips play.
+- An export waits for the clips you can hear. Stretched sound is kept with the song in this browser.
 - A clip can play from a quarter of its speed to four times as fast. Bloodline refuses a
   song tempo beyond that.
 
-To change a clip just once, right-click it. **Tempo and pitch…** makes a new recording with
+To change a clip just once, right-click it. **Time › Tempo and pitch…** makes a new recording with
 the tempo, length or pitch you type. **Fit to the song** does this in one step if Bloodline
 knows the tempo of the recording. Neither follows later changes.
 
@@ -53,13 +66,14 @@ Each change has a flag at the bottom, beside **Main**. Click it to go there and 
 menu, which also removes it. The tempo and **4/4** at the top always show and edit what
 holds at the start marker. With the keyboard, open **4/4** and choose **Change within the song…**.
 
-Two things need one tempo: a clip that follows the tempo, while it plays, and the clip
-launcher, for the whole song. Bloodline tells you when one of them is in the way.
+A clip that follows the tempo is cut where the tempo changes, so that each piece plays at its own
+speed. It cannot play while the tempo slides, and Bloodline tells you when one is in the way. Loops in the
+[clip launcher](launcher.md) follow every change, also a slide.
 
 ## Make a live recording keep time
 
 A recording played without a click speeds up and slows down. Right-click its clip and choose
-**Beats…**. After a moment the beats show as lines over the waveform. Red lines begin a bar.
+**Time › Beats…**. After a moment the beats show as lines over the waveform. Red lines begin a bar.
 
 - If the lines are twice too close or too far apart, click **Half as fast** or **Twice as fast**.
 - Drag a line that is off the beat to its place. The lines beside it follow, up to the next one
@@ -99,7 +113,7 @@ or hold **Alt** while moving or trimming a clip.
 
 ## Repeat a passage
 
-Drag across a waveform, right-click the selection and choose **Loop selection**.
+Drag across a waveform, right-click the selection and choose **Edit › Loop selection**.
 For whole clips, select their name strips first. The loop spans the selection
 and switches on. This plays the passage again without making copies.
 

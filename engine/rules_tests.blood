@@ -13,7 +13,7 @@ priv fn with_rules(words: Vec<f64>, rows: [[f64; 7]], thens: [[f64; 6]], variant
 }
 
 /// A cell of four beats.
-priv fn beats(row: f64, id: f64, sample: f64) -> [f64; 12] { [0.0, row, id, sample, 0.0, 4.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0] }
+priv fn beats(row: f64, id: f64, sample: f64) -> [f64; 13] { [0.0, row, id, sample, 0.0, 4.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0] }
 
 priv fn plain(row: f64) -> [f64; 7] { [row, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }
 

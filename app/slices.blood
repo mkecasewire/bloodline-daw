@@ -193,7 +193,7 @@ priv fn slices_panel(mut v: ui.View<Msg>, m: Model) {
             v.decorative()
             v.col("slices", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
                 line(mut v, "title", "Cut at hits", 14.0, ui.FACE_SEMIBOLD, TEXT)
-                line(mut v, "clip", c.name, 11.0, 0, DIM_TEXT)
+                whole_line(mut v, "clip", c.name, 11.0, 0, DIM_TEXT)
                 v.stack("wave", ui.Box { w: px(wave), h: px(SLICE_WAVE_H) }) { mut v => paint_slices(mut v, m, c, cuts, wave, SLICE_WAVE_H) }
                 cut_choices(mut v, x)
                 v.row("how", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
