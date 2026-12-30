@@ -39,6 +39,17 @@ while you make changes, and before you replace the song.
 
 Clearing site data erases these versions as well. They do not replace a saved copy.
 
+## When something crashes
+
+If the browser or the computer stops by itself, open Bloodline again at the same address.
+The song comes back as it was a second or two before. A recording that was under way
+comes back too, on the track **Rescued recording**, and played notes return to their own
+track. A message says what was brought back. A file that was still coming in has to be
+imported again.
+
+When you close the tab, the browser asks first only if something isn't saved yet or while
+you record.
+
 ## Check the browser save
 
 Bloodline saves as you edit. Look beside the project name for **Saving**, then

@@ -248,6 +248,59 @@ priv fn draw_key_choices(mut v: ui.View<Msg>, m: Model, w: f64) {
     v.describe(if m.live_play.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
 }
 
+/// Brings back the notes of a take that a crash or a reload cut off, on the track they were for, or on a new one if that
+/// cannot take them. It began at second `at` of
+/// the song and lasted `whole` seconds, round the loop if `loops`. The events have four numbers each: what (0 a key goes
+/// up, 1 down, 2 the wheels), when, then pitch and velocity or bend and modulation. False if nothing was placed.
+pub fn Model.rescue_notes(mut m: Model, track: u32, at: f64, whole: f64, loops: bool, events: [f64]) -> bool {
+    if !(at >= 0.0 && at <= LONGEST_TAKE) || !(whole >= 0.0 && whole <= LONGEST_TAKE) || events.len() % 4 != 0 || m.taking() { return false }
+    let p = m.song.project()
+    if loops && !(p.loop_end - p.loop_start > 0.0) { return false }
+    m.cancel_drag()
+    let from = session.seconds_to_beats(at, m.bpm())
+    let on = track
+    if on == 0 || !m.song.begin_takes(0, on, from) {
+        let .Some(id) = m.song.add_track("Rescued notes") else { return false }
+        on = id
+        if !m.song.begin_takes(0, on, from) { return false }
+    }
+    let before = m.rec.keys
+    m.rec.keys = .Some(on)
+    m.rec.from = from
+    m.rec.loops = loops
+    m.rec.stage = .Running
+    m.rec.played.clear()
+    m.rec.turned.clear()
+    for i in 0..events.len() / 4 {
+        let (what, second, a, b) = (events[4 * i], events[4 * i + 1], events[4 * i + 2], events[4 * i + 3])
+        if what == 2.0 { let _ = m.take_wheels(second, a, b) } else if a >= 0.0 && a <= 127.0 { let _ = m.take_note(second, a.to_u32(), b, what == 1.0) }
+    }
+    let (x, first) = kept_rounds(m, session.seconds_to_beats(whole, m.bpm()))
+    let rounds = if x.takes is .Some(t) { t.count.to_f64() } else { 1.0 }
+    x.wheels = kept_wheels(m, first, rounds * x.dur)
+    m.rec.played.clear()
+    m.rec.turned.clear()
+    m.rec.stage = .Idle
+    m.rec.keys = before
+    m.stale = true
+    let made = m.song.end_takes(0, 0.0, x)
+    if made.is_empty() { return false }
+    m.picked = made
+    m.range = .None
+    m.on_track = false
+    m.track = .Some(on)
+    m.reveal_picked()
+    true
+}
+
+/// The notes of a take that was cut off; see `Model.rescue_notes`.
+@export("app_rescue_notes")
+pub fn app_rescue_notes(handle: u64, track: u32, at: f64, whole: f64, loops: bool, events: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.rescue_notes(track, at, whole, loops, events)
+}
+
 /// A key played during a take; see `Model.take_note`.
 @export("app_take_note")
 pub fn app_take_note(handle: u64, at: f64, pitch: u32, velocity: f64, on: bool) -> bool {
