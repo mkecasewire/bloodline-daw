@@ -164,6 +164,7 @@ async function writeParts() {
 
 async function melody() {
   await click('Project menu')
+  await click('Play and write')
   await click('Ideas')
   for (const part of ['Drums', 'Chords', 'Bass']) await click(part)
   await click('Add to song')
@@ -337,6 +338,7 @@ async function drumSteps() {
   await click('Drums menu')
   await key('Escape')
   await click('Project menu')
+  await click('Play and write')
   await click('Drum steps')
   for (const step of [1, 5, 9, 13]) await click(`Kick step ${step} · 0%`)
   await click('Add to song')
@@ -378,6 +380,7 @@ async function captureCells() {
   // On the name strip of the first bass clip, in bars 5 to 8.
   await press(LANES_X + 300, lane.y + 2)
   await key('F10', SHIFT)
+  await click('Edit')
   await click('Copy to launcher')
   await key('Home')
   await key('g')
@@ -393,6 +396,7 @@ async function captureCells() {
 
 async function freeze() {
   await click('Keys menu')
+  await click('Freeze and flatten')
   await click('Freeze')
   await stored('a frozen track', p => p.tracks.find(t => t.name === 'Keys').frozen)
 }

@@ -42,6 +42,7 @@ try {
   await page.goto('http://127.0.0.1:' + server.address().port)
   await button('Load the demo song').waitFor({ state: 'attached' })
   await click('Project menu')
+  await click('Play and write')
   await click('Ideas')
   await shot('ideas', { x: 218, y: 496, width: 340, height: 330 })
   await click('Listen')
@@ -67,6 +68,7 @@ try {
   await press('Space')
 
   await click('Project menu')
+  await click('Project')
   await click('Rename')
   await page.keyboard.type('First song')
   await press('Enter')
