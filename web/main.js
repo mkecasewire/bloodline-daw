@@ -43,7 +43,7 @@ import { createAdvice } from './no-sound.js'
 import { openVideos } from './video-store.js'
 import { createOutput } from './output.js'
 import { outputDelay } from './output-time.js'
-import { createPlugins } from './plugins.js'
+import { COMPANION_PAGE, createPlugins, startCompanion } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
 import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
@@ -1329,6 +1329,8 @@ function perform(effect, argument) {
     case EFFECT.keepStorage:
       return settle(keepStorage())
     case EFFECT.findCompanion:
+      if (argument === 1) return startCompanion()
+      if (argument === 2) return window.open(COMPANION_PAGE, '_blank', 'noopener')
       return settle(plugins.find())
     case EFFECT.showCode:
       return settle(plugins.showCode())

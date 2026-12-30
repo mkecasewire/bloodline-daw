@@ -7,6 +7,21 @@ export const COMPANION = { looking: 0, missing: 1, unpaired: 2, asking: 3, ready
 // How often a page looks for a companion that is not running, in milliseconds.
 const LOOK_MS = 3000
 
+/** Where to download the companion. The page says what Windows asks about it. */
+export const COMPANION_PAGE = 'https://github.com/mkecasewire/bloodline-daw/releases/tag/companion'
+
+/**
+ * Has the browser start the companion, by the address that it registered with Windows. The page is not told whether there is
+ * one. The frame keeps an address that nobody knows from replacing the song with an error page.
+ */
+export function startCompanion(document = globalThis.document) {
+  const frame = document.createElement('iframe')
+  frame.hidden = true
+  frame.src = 'bloodline-companion:start'
+  document.body.append(frame)
+  setTimeout(() => frame.remove(), 60_000)
+}
+
 /**
  * `onChange` gets `{ state, count, text }`, the arguments of `app_companion`, after every change. `onReady` gets the paired
  * companion with its plugins after every list, and null when it is gone. `onEvent` gets the events of the protocol.
