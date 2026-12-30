@@ -2,6 +2,24 @@ import { createTuner, nearestString, tunings } from './tuner.js'
 
 const validReference = hz => Number.isFinite(hz) && hz >= 400 && hz <= 480
 
+/** Labels and needle position for a stable pitch, or null for silence. */
+export function displayPitch(hz, instrument, reference) {
+  const tuning = tunings[instrument]
+  const target = nearestString(tuning, hz, reference)
+  if (!target) return null
+  const { note, cents, index } = target
+  const tuned = Math.abs(cents) <= 2
+  const direction = tuned ? 'In tune' : cents < 0 ? 'Flat · Tune up' : 'Sharp · Tune down'
+  const prefix = index === null ? '' : 'String ' + (tuning.length - index) + ' · '
+  const rounded = Math.round(cents * 10) / 10
+  return {
+    note, index, tuned,
+    message: prefix + note + ' · ' + direction,
+    position: Math.max(0, Math.min(100, 50 + cents)),
+    stats: hz.toFixed(2) + ' Hz · ' + (rounded > 0 ? '+' : '') + rounded.toFixed(1) + ' cents',
+  }
+}
+
 /** Show one tuner. Only this dialog owns the microphone, never the song. */
 export function openTuner(context, settings) {
   if (document.getElementById('tuner')) return
@@ -77,29 +95,18 @@ export function openTuner(context, settings) {
 
   function draw(value) {
     reading = value
-    const tuning = tunings[instrument.value]
-    const target = value && nearestString(tuning, value.hz, a4)
-    const tuned = target && Math.abs(target.cents) <= 2
-    get('display').toggleAttribute('data-tuned', !!tuned)
+    const target = displayPitch(value?.hz, instrument.value, a4)
+    get('display').toggleAttribute('data-tuned', !!target?.tuned)
     get('note').textContent = target?.note ?? '—'
     needle.hidden = !target
     for (const [i, item] of [...strings.children].entries()) {
       if (i === target?.index) item.setAttribute('aria-current', 'true')
       else item.removeAttribute('aria-current')
     }
-    let message = error.hidden ? 'Listening for a note' : 'Microphone off'
-    let stats = 'No reading'
-    if (target) {
-      const { note, cents, index } = target
-      const direction = tuned ? 'In tune' : cents < 0 ? 'Flat · Tune up' : 'Sharp · Tune down'
-      const prefix = index === null ? '' : 'String ' + (tuning.length - index) + ' · '
-      message = prefix + note + ' · ' + direction
-      needle.style.left = Math.max(0, Math.min(100, 50 + cents)) + '%'
-      const rounded = Math.round(cents * 10) / 10
-      stats = value.hz.toFixed(2) + ' Hz · ' + (rounded > 0 ? '+' : '') + rounded.toFixed(1) + ' cents'
-    }
+    if (target) needle.style.left = target.position + '%'
+    const message = target?.message ?? (error.hidden ? 'Listening for a note' : 'Microphone off')
     if (status.textContent !== message) status.textContent = message
-    get('stats').textContent = stats
+    get('stats').textContent = target?.stats ?? 'No reading'
   }
 
   function showStrings() {
@@ -154,7 +161,7 @@ export function openTuner(context, settings) {
 }
 
 /** Start capture for one panel. Only the tuner owns this stream. Playback keeps its context. */
-function listen(context, onReading, onError) {
+export function listen(context, onReading, onError) {
   let closed = false
   let tracks = []
   let tuner
