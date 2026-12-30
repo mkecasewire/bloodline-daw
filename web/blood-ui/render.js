@@ -2,6 +2,7 @@ import {
   STRIDE, QUAD, QUAD_KIND, STROKE, STROKE_KIND, CAP_ROUND, CAP_DASH, RUN, CLIP, BINDING, FACE, ROLE,
   CTRL_OVERLAY, QUAD_OVERLAY, QUAD_CLIP_INDEX, QUAD_FIELD_MARK, QUAD_OVERLAY_BAND_SHIFT, QUAD_OVERLAY_BAND_MASK, RUN_BANDED, RUN_CLIP_INDEX, RUN_OVERLAY, NO_CLIP,
 } from './abi.js'
+import { createChanges } from './changes.js' // Bloodline
 
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
 
@@ -1096,7 +1097,8 @@ export async function renderer(back, fail, overlay = null) {
   }
   let overlayDirty = false
   let baseDirty = false
-  const draw = (frame, w, h, scale, targets = null) => {
+  // Bloodline: `whole` says which canvases the page uses, because `frame` may hold only a part of it.
+  const paintFrame = (frame, w, h, scale, targets, whole) => {
     const baseInk = targets?.baseInk ?? null
     const overlayInk = targets?.overlayInk ?? null
     const showShapes = targets?.showShapes !== false
@@ -1187,8 +1189,8 @@ export async function renderer(back, fail, overlay = null) {
     if (ovCtx) {
       const baseRuns = baseInk ? scanRuns(frame.runs, false) : null
       const ovRuns = overlayInk ? scanRuns(frame.runs, true) : null
-      const baseInterleave = needsInterleave(baseShapeCount, baseBandMax, baseRuns)
-      const ovInterleave = needsInterleave(ovShapeCount, ovBandMax, ovRuns)
+      const baseInterleave = whole.baseInterleave
+      const ovInterleave = whole.ovInterleave
       if (showShapes && showLabels && baseInterleave) {
         if (baseDirty) {
           ctx.setTransform(scale, 0, 0, scale, 0, 0)
@@ -1201,7 +1203,7 @@ export async function renderer(back, fail, overlay = null) {
         composite2dLayer(baseInk, false, baseRuns, baseRunBuckets)
       } else {
         drawShapes2dLayer(ctx, 'base', true)
-        baseDirty = baseShapeCount > 0
+        baseDirty = whole.hasBase
         if (baseInk) labels(baseInk, frame.runs, w, h, scale, 'base', true)
       }
       if (showShapes && showLabels && ovInterleave) {
@@ -1215,7 +1217,7 @@ export async function renderer(back, fail, overlay = null) {
         const ovRunBuckets = bucketRunsByBand(frame.runs, true, ovRuns)
         composite2dLayer(overlayInk, true, ovRuns, ovRunBuckets)
       } else {
-        const hasOv = ovShapeCount > 0
+        const hasOv = whole.hasOv
         if (hasOv || overlayDirty) {
           drawShapes2dLayer(ovCtx, 'overlay', true)
           overlayDirty = hasOv
@@ -1252,6 +1254,51 @@ export async function renderer(back, fail, overlay = null) {
       labels(baseInk, frame.runs, w, h, scale, 'all', true)
     }
     return baseInterleave || ovInterleave || crossLayer
+  }
+  // Bloodline: paints only the rectangles that changed since the frame before.
+  const changes = createChanges()
+  const watched = new Set()
+  const draw = (frame, w, h, scale, targets = null) => {
+    const clips = validCount(frame.clips, frame.clipCount, STRIDE.clip)
+    const [field, pointerFocus] = suppressionTargets(frame)
+    const quads = scanQuads(frame.quads, validCount(frame.quads, frame.count, STRIDE.quad), clips, field, pointerFocus)
+    const strokes = scanStrokes(frame.strokes, validCount(frame.strokes, frame.strokeCount, STRIDE.stroke), clips)
+    const hasBase = quads.baseCount + strokes.baseCount > 0
+    const hasOv = quads.overlayCount + strokes.overlayCount > 0
+    const crosses = (ink, shapes, name, overlay) =>
+      !!ink && needsInterleave(+shapes, Math.max(quads[name], strokes[name]), scanRuns(frame.runs, overlay))
+    const whole = {
+      hasBase, hasOv,
+      baseInterleave: crosses(targets?.baseInk, hasBase, 'baseMaxBand', false),
+      ovInterleave: crosses(targets?.overlayInk, hasOv, 'ovMaxBand', true),
+    }
+    const inks = [ctx, ovCtx, targets?.baseInk, targets?.overlayInk].filter(Boolean)
+    for (const { canvas } of inks) {
+      if (watched.has(canvas)) continue
+      watched.add(canvas)
+      // A canvas that the browser had to restore is empty.
+      canvas.addEventListener?.('contextrestored', changes.forget)
+    }
+    const key = JSON.stringify([w, h, scale, inks.length, targets?.showShapes, targets?.showLabels, whole, field, pointerFocus])
+    const rects = ovCtx && changes.next(frame, key, Math.round(w * scale), Math.round(h * scale), scale)
+    if (!rects) return paintFrame(frame, w, h, scale, targets, whole)
+    for (const rect of rects) {
+      const [left, top, right, bottom] = rect
+      const part = changes.inside(frame, rect, scale)
+      for (const ink of inks) {
+        ink.save()
+        ink.setTransform(1, 0, 0, 1, 0, 0)
+        ink.beginPath()
+        ink.rect(left, top, right - left, bottom - top)
+        ink.clip()
+      }
+      try {
+        paintFrame(part, w, h, scale, targets, whole)
+      } finally {
+        for (const ink of inks) ink.restore()
+      }
+    }
+    return whole.baseInterleave || whole.ovInterleave
   }
   return ['Canvas 2D', draw, () => {}]
 }
