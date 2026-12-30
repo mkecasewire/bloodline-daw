@@ -144,7 +144,8 @@ async function roundTrip(page) {
   const { nodeId } = await page.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#files' })
   await page.send('DOM.setFileInputFiles', { nodeId, files: [input] })
   await button(page, 'Test volume')
-  await click(page, 'Export WAV')
+  await click(page, 'Export…')
+  await click(page, 'Export')
   // The destination can exist before Chrome finishes writing it.
   const name = await until(page, 'a completed WAV download', () => page.downloads[0])
   const wav = await readFile(join(downloads, name))

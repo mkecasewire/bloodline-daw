@@ -1164,6 +1164,14 @@ function exportNote(clippedDb, missing) {
   return notes.join(' ')
 }
 
+/** What to know about a ZIP of tracks. `baked` says that plugins are in, although effects were to stay out. */
+function stemsNote({ count, gain, missing, uneven }, baked) {
+  const notes = [`${count} ${count === 1 ? 'file' : 'files'} in one ZIP.`]
+  if (uneven.length) notes.push(`Not exactly the mix, because of the effects on ${uneven.join(', ')}.`)
+  if (baked) notes.push('Plugins stay in.')
+  return `${notes.join(' ')} ${exportNote(gain < 1 ? -20 * Math.log10(gain) : 0, missing)}`.trim()
+}
+
 async function startExport(settings) {
   activeExport?.controller.abort()
   const controller = new AbortController()
@@ -1176,16 +1184,20 @@ async function startExport(settings) {
     const projectRate = audio.sampleRate()
     const wasm = await loadEngine()
     controller.signal.throwIfAborted()
-    const samples = []
-    const transfer = []
-    for (const id of planSamples(plan)) {
-      controller.signal.throwIfAborted()
+    const { stems } = settings
+    const saved = stems ? projectJson(ui.handle) : null
+    // Copied, so that audio the store still holds is never detached by the transfer.
+    const copy = async (id) => {
       const sample = pluginTracks.sample(id) ?? (await store.sample(id))
-      if (!sample) continue
-      // Copy so `store`'s in-memory unsaved samples are never detached by transfer.
-      const channels = sample.channels.map((data) => data.slice())
-      for (const data of channels) transfer.push(data.buffer)
-      samples.push({ id, rate: sample.rate, channels })
+      return sample && { id, rate: sample.rate, channels: sample.channels.map((data) => data.slice()) }
+    }
+    const buffers = (sample) => sample?.channels.map((data) => data.buffer) ?? []
+    const samples = []
+    // Every track on its own asks for its audio when its turn comes.
+    for (const id of stems ? [] : planSamples(plan)) {
+      controller.signal.throwIfAborted()
+      const sample = await copy(id)
+      if (sample) samples.push(sample)
     }
     controller.signal.throwIfAborted()
 
@@ -1206,7 +1218,9 @@ async function startExport(settings) {
       worker.onmessage = ({ data }) => {
         if (data.type === 'progress') {
           sendExportState(1, data.value, -200, -200, 0, data.stage || 'Exporting…')
-        } else if (data.type === 'done' || data.type === 'encode-main') {
+        } else if (data.type === 'need') {
+          copy(data.id).then((sample) => worker.postMessage({ type: 'sample', id: data.id, sample }, buffers(sample)), reject)
+        } else if (data.type === 'done' || data.type === 'encode-main' || data.type === 'stems') {
           resolve(data)
         } else if (data.type === 'cancelled') {
           reject(new DOMException('Export stopped.', 'AbortError'))
@@ -1218,12 +1232,19 @@ async function startExport(settings) {
         if (controller.signal.aborted) stop()
         else reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'Export failed'))
       }
-      worker.postMessage({ wasm, plan, samples, projectRate, settings }, transfer)
+      worker.postMessage({ wasm, plan, samples, saved, projectRate, settings }, samples.flatMap(buffers))
     })
 
     worker.terminate()
     job.worker = null
     controller.signal.throwIfAborted()
+
+    if (answer.type === 'stems') {
+      const { file, name } = answer
+      download(file, name)
+      const baked = !settings.effects && planSamples(plan).some((id) => pluginTracks.sample(id))
+      return sendExportState(2, 1, -200, -200, file.size, stemsNote(answer, baked))
+    }
 
     let blob, peakDb, lufs, clippedDb, missing
     if (answer.type === 'encode-main') {

@@ -314,6 +314,15 @@ that to end, and only the newest waits.
 Exporting a mix runs a second engine instance in `web/export-worker.js` using the same render exports and `bl_flac_*`
 (or `web/encode.js` for Opus and AAC), so a bounce matches playback without blocking the page and can be stopped mid-run.
 
+With `stems` in its settings, the worker exports every track on its own (`web/stems.js`). It asks the page for one recording at a
+time (`need`, answered with `sample`) and writes WAV files of equal length straight into a ZIP. For each file it takes the plan
+apart and writes one in which only that track has clips and notes. Everything else stays in it without a sound, so that delays
+and automation are the same in every file. A track is heard through its groups while all returns are silent. For a return, the
+tracks that reach it play into a silent group and only their sends are heard. The volume, automation and effects of the main
+track are left out. Tracks and returns then add up to the mix, unless a group with several tracks has an effect that treats a sum
+differently from its parts. `ADDITIVE` lists the effects that do not; a new effect belongs in it only if that was measured.
+An input that lets one track steer another, such as a sidechain, must also be added to `readSong` and `listStems`.
+
 ## `app.wasm`
 
 The `ui.web` surface exports (`open_surface`, `step_surface`, `edit_surface`, `close_surface`, `read_surface_*`), plus:

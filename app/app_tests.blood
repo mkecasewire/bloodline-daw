@@ -1788,8 +1788,8 @@ test "the export dialog shows only supported formats, computes exact WAV sizes a
     let (bytes24, exact24) = r.m.export_expected_bytes()
     assert exact24 && bytes24 == 44 + 6 * 48000 * 6
     let (_, ey0, _, eh0) = r.control("Export")
-    let top0 = (r.m.h - 330.0) / 2.0
-    assert ey0 + eh0 <= top0 + 330.0
+    let top0 = (r.m.h - 364.0) / 2.0
+    assert ey0 + eh0 <= top0 + 364.0
 
     // Bit depth and sample rate update expected WAV size exactly.
     r.click_on(0, "16-bit")
@@ -1809,8 +1809,8 @@ test "the export dialog shows only supported formats, computes exact WAV sizes a
     r.click_on(0, "Loop")
     assert r.controls("Fold tail to start").len() == 1 && !r.m.export_ui.fold_tail
     let (_, ey1, _, eh1) = r.control("Export")
-    let top1 = (r.m.h - 362.0) / 2.0
-    assert ey1 + eh1 <= top1 + 362.0
+    let top1 = (r.m.h - 396.0) / 2.0
+    assert ey1 + eh1 <= top1 + 396.0
     r.click_on(0, "Fold tail to start")
     assert r.m.export_ui.fold_tail
     let (ls, le) = r.m.export_bounds_s()
@@ -1851,6 +1851,40 @@ test "the export dialog shows only supported formats, computes exact WAV sizes a
     assert r.m.export_ui.run is .Done && r.m.export_ui.bytes == 123456
     r.key(0, 27.0)
     assert r.m.menu is .None
+}
+
+test "every track on its own is a choice of the export dialog, and the format of the mix is remembered" {
+    let r = Rig.new()
+    r.m.host = Host { save: 0, sound: 1, rate: 48000.0 }
+    r.redraw()
+    r.click_on(0, "Export\u{2026}")
+    let (one, _) = r.m.export_expected_bytes()
+    r.click_on(0, "FLAC")
+    r.click_on(0, "Every track on its own")
+    // Stereo 24-bit WAV files, one for each track that is heard.
+    assert r.controls("FLAC").is_empty() && r.controls("Off").is_empty()
+    let files = r.m.export_files()
+    assert files == r.m.song.project().tracks.len() && r.m.export_expected_bytes() == (one * files, false)
+    let first = r.m.song.project().tracks[0].id
+    assert r.m.song.set_track_mute(first, true)
+    assert r.m.export_files() == files - 1
+    r.click_on(0, "Without effects")
+    r.click_on(0, "Groups too")
+    let (_, y, _, h) = r.control("Export")
+    assert y + h <= (r.m.h + 330.0) / 2.0
+    let json = r.m.export_settings_json()
+    assert json.contains("\"stems\":true") && json.contains("\"effects\":false") && json.contains("\"groups\":true") && json.contains("\"format\":\"flac\"")
+
+    let other = Rig.new()
+    assert other.m.load_export_prefs(std.bytes.of_str(json))
+    assert other.m.export_ui.stems && other.m.export_ui.plain && other.m.export_ui.groups
+    // Choices saved before there were tracks.
+    assert other.m.load_export_prefs(std.bytes.of_str("{\"format\":\"flac\"}"))
+    assert !other.m.export_ui.stems && !other.m.export_ui.plain && !other.m.export_ui.groups
+
+    r.click_on(0, "Export")
+    r.click_on(0, "Stop")
+    assert [e.0 for e in r.m.effects] == [5, 16]
 }
 
 test "export selection uses picked clips or a time range, and remembered choices round-trip safely" {

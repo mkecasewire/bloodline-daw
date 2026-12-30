@@ -886,7 +886,7 @@ test('export-worker handles export, progress, cancellation and follow-up jobs cl
       globalThis.postMessage = (msg) => {
         messages.push(msg)
         onMsg?.(msg)
-        if (msg.type === 'done' || msg.type === 'error' || msg.type === 'cancelled') {
+        if (['done', 'stems', 'error', 'cancelled'].includes(msg.type)) {
           resolve({ final: msg, messages })
         }
       }
@@ -947,6 +947,30 @@ test('export-worker handles export, progress, cancellation and follow-up jobs cl
   })
   assert.equal(followUp.final.type, 'done')
   assert.equal(decodeFlac(followUp.final.buffers.map((b) => new Uint8Array(b))).frames, 12000)
+
+  // 4. Every track on its own asks for one recording at a time.
+  let waiting = 0
+  const tracks = await runJob(
+    {
+      wasm,
+      plan: longPlan,
+      saved: new TextEncoder().encode(JSON.stringify({ project: { name: 'Song', tracks: [] } })),
+      projectRate: RATE,
+      settings: { stems: true, effects: true, groups: false, range: 'song', bits: 24, rate: 44100 },
+    },
+    (msg) => {
+      if (msg.type !== 'need') return
+      assert.equal(waiting++, 0)
+      setTimeout(() => {
+        waiting--
+        globalThis.onmessage({ data: { type: 'sample', id: msg.id, sample: { rate: RATE, channels: [longWave, longWave] } } })
+      })
+    },
+  )
+  assert.equal(tracks.final.type, 'stems')
+  assert.deepEqual([tracks.final.name, tracks.final.count, tracks.final.missing], ['Song stems.zip', 1, 0])
+  assert.ok(tracks.final.file.size > 44100 * 3 * 6)
+  assert.equal(tracks.messages.filter((m) => m.type === 'progress').at(-1).value, 1)
 
   // Resampling smoke check on a pure 440 Hz tone from 48 kHz to 44.1 kHz.
   const src = Float32Array.from({ length: RATE }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / RATE))

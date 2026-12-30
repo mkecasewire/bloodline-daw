@@ -4,7 +4,8 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Engine } from './engine.js'
 import { exportStems } from './stems.js'
-import { chunks, mixPlan, planSamples } from './wasm.js'
+import { chunks, mixPlan, planSamples, planSeconds } from './wasm.js'
+import { renderMix } from './wav.js'
 
 const RATE = 48000
 const module = await WebAssembly.compile(await readFile(new URL('../dist/engine.wasm', import.meta.url)))
@@ -14,11 +15,26 @@ const track = (id, { gain = 1, pan = 0, audible = 1, kind = 0, out } = {}) => ({
 const clip = (t, sample, start, dur, { offset = 0, gain = 1, fadeIn = 0, fadeOut = 0 } = {}) =>
   [t, sample, start, offset, dur, gain, fadeIn, fadeOut, 1]
 
-function planOf(tracks, clips, { main = 1, loop = [0, 0], header = {} } = {}) {
-  const head = [2, 120, 4, 1, loop[1] > 0 ? 1 : 0, ...loop, main, tracks.length, 0, 0, 0, 0, 1, 1, clips.length, 0, 0, 0, 0]
+// Devices are `[owner, kind, params]`, sends `[from, to, gain]`, notes `[track, start, end, pitch]` and lanes
+// `[what, index, param, time, value, ...]`, all sorted as the plan wants them.
+function planOf(tracks, clips, { main = 1, loop = [0, 0], header = {}, devices = [], sends = [], notes = [], lanes = [] } = {}) {
+  const params = devices.flatMap(([, , list]) => list)
+  const points = lanes.flatMap(([, , , ...list]) => list)
+  const head = [2, 120, 4, 1, loop[1] > 0 ? 1 : 0, ...loop, main, tracks.length, devices.length, params.length, 0, sends.length,
+    1, 1, clips.length, notes.length, lanes.length, points.length / 2, 0]
   for (const [at, value] of Object.entries(header)) head[at] = value
-  const rows = tracks.map(({ id, gain, pan, audible, kind, out }) => [id, gain, pan, audible, kind, out ?? tracks.length])
-  return Float64Array.from([...head, ...rows.flat(), ...clips.flat(), ...tracks.map(() => 0)])
+  return Float64Array.from([
+    ...head,
+    ...tracks.flatMap(({ id, gain, pan, audible, kind, out }) => [id, gain, pan, audible, kind, out ?? tracks.length]),
+    ...devices.flatMap(([owner, kind, list], i) => [1000 + i, owner, kind > 100 ? 1 : 0, kind, list.length, 0]),
+    ...params,
+    ...sends.flatMap(([from, to, gain], i) => [2000 + i, from, to, gain]),
+    ...clips.flat(),
+    ...tracks.map((_, i) => notes.filter(([t]) => t === i).length),
+    ...notes.flatMap(([, start, end, pitch]) => [start, end, pitch, 0.8]),
+    ...lanes.flatMap(([what, index, param, ...list]) => [what, index, param, list.length / 2]),
+    ...points,
+  ])
 }
 
 const savedOf = (name, tracks) => ({ project: { name, tracks: tracks.map((title, i) => ({ id: i + 1, name: title })) } })
@@ -47,14 +63,20 @@ const SONG = planOf(
 )
 const NAMES = savedOf('Song', ['Drums', 'Bass', 'Muted', 'Lead'])
 
-/** What the engine plays for a plan, as left and right. */
-function mix(plan, from, frames) {
+/** An engine that holds the recordings of a plan. */
+function loaded(plan) {
   const engine = new Engine(module, RATE)
   for (const id of planSamples(plan)) {
     const channels = SAMPLES.get(id)
     engine.begin(id, channels.length, channels[0].length)
     for (const { at, parts } of chunks(channels)) engine.write(id, at, parts)
   }
+  return engine
+}
+
+/** What the engine plays for a plan, as left and right. */
+function mix(plan, from, frames) {
+  const engine = loaded(plan)
   assert.equal(engine.plan(mixPlan(plan)), 0)
   engine.x.bl_play(engine.handle, from)
   const out = [new Float32Array(frames), new Float32Array(frames)]
@@ -190,17 +212,73 @@ test('names keep their script, lose forbidden characters and stay apart', async 
   assert.equal(name, 'Лето_ 1_2 stems.zip')
 })
 
-test('what stems cannot hold is refused in plain words', async () => {
-  const one = [clip(0, 1, 0, 1)]
-  const refuse = (plan, message, options) => assert.rejects(() => run({ plan, ...options }), message)
-  await refuse(planOf([track(1, { kind: 1 })], one), /groups or returns/)
-  await refuse(planOf([track(1, { out: 0 })], one), /groups or returns/)
-  await refuse(planOf([track(1)], one, { header: { 12: 1 } }), /groups or returns/)
-  await refuse(planOf([track(1)], one, { header: { 9: 1 } }), /effects/)
-  await refuse(planOf([track(1)], []), /nothing to export/)
-  await refuse(planOf([track(1, { audible: 0 })], one), /No track can be heard/)
-  await refuse(planOf([track(1)], one), /Set a loop/, { range: 'loop' })
-  await refuse(planOf([track(1)], [clip(0, 1, 0, 30000)]), /over 4 GB/)
+// The settings of `catalog/` in saved order.
+const SYNTH = [101, [0, 0, 8, 0.5, 0.5, 0, 4000, 0.1, 0, 0.005, 0.5, 0.5, 0.3, 0.005, 0.5, 0.8, 0.3, 5, 0, 0, 0, 0.7, 0.2]]
+const EFFECT = {
+  equaliser: [1, [0, 1, 2, 3].flatMap((shape) => [1, shape, [100, 400, 2500, 8000][shape], 6, 0.71])],
+  compressor: [2, [-30, 8, 5, 100, 6, 0, 100]],
+  delay: [3, [0.19, 35, 100, 8000, 1, 30]],
+  reverb: [4, [100, 0.6, 10, 50, 120, 100]],
+  limiter: [5, [-12, 100]],
+  stereo: [13, [150, 10, 120, 0, 0]],
+}
+
+/** Two tracks in a group with `onGroup`, a track of notes, a muted track and a reverb that everything can be sent to. */
+function band(onGroup, options) {
+  return planOf(
+    [
+      track(1, { kind: 1, gain: 0.9, pan: 0.2 }), track(2, { out: 0, gain: 0.8 }), track(3, { out: 0 }), track(4, { pan: -0.4 }),
+      track(5, { audible: 0 }), track(6, { kind: 2, gain: 0.7 }),
+    ],
+    [clip(1, 1, 0.2, 1), clip(2, 2, 0.6, 1.1, { gain: 0.8 }), clip(4, 3, 0, 1)],
+    {
+      main: 0.5,
+      loop: [0.5, 1.25],
+      devices: [
+        ...onGroup.map((effect) => [0, ...effect]), [1, ...EFFECT.limiter], [2, ...EFFECT.compressor], [3, ...SYNTH],
+        [3, ...EFFECT.delay], [5, ...EFFECT.reverb], [6, ...EFFECT.limiter],
+      ],
+      sends: [[0, 5, 0.3], [2, 5, 0.4], [3, 5, 0.6]],
+      notes: [[3, 0.1, 0.5, 60], [3, 0.7, 1.6, 64]],
+      // The group, the track of notes and its send to the reverb, the level of the last band and the main track.
+      lanes: [[0, 0, 0, 0.3, 0.4, 1.2, 1], [0, 3, 1, 0, -1, 1.5, 1], [2, 2, 0, 0.5, 0, 1.4, 0.9], [0, 6, 0, 0, 0, 1, 1]],
+      ...options,
+    },
+  )
+}
+const BAND = savedOf('Band', ['Band', 'Drums', 'Bass', 'Keys', 'Muted', 'Hall'])
+
+/** The plan without the volume, automation and last limiter of the main track. */
+const beforeMain = (onGroup) => band(onGroup, {
+  main: 1,
+  devices: [
+    ...onGroup.map((effect) => [0, ...effect]), [1, ...EFFECT.limiter], [2, ...EFFECT.compressor], [3, ...SYNTH],
+    [3, ...EFFECT.delay], [5, ...EFFECT.reverb],
+  ],
+  lanes: [[0, 0, 0, 0.3, 0.4, 1.2, 1], [0, 3, 1, 0, -1, 1.5, 1], [2, 2, 0, 0.5, 0, 1.4, 0.9]],
+})
+
+const decibels = (value) => 20 * Math.log10(value)
+const peakOf = (channels) => channels.reduce((peak, data) => data.reduce((most, x) => Math.max(most, Math.abs(x)), peak), 0)
+
+test('effects, notes, groups, sends and automation add up to the mix before the main track', async (t) => {
+  const onGroup = [EFFECT.equaliser, EFFECT.delay, EFFECT.stereo]
+  const { stems, names, note, uneven } = await run({ plan: band(onGroup), saved: BAND, bits: 32 })
+  assert.deepEqual(names, ['02 Drums.wav', '03 Bass.wav', '04 Keys.wav', '06 Hall.wav'])
+  assert.deepEqual(uneven, [])
+  assert.match(note, /3 of 4 tracks/)
+  assert.match(note, /One file is a return/)
+  assert.match(note, /files are the mix before/)
+  const { frames, blocks } = await renderMix(loaded(beforeMain(onGroup)), beforeMain(onGroup), RATE)
+  const expected = [0, 1].map((ch) => Float32Array.from(blocks.flatMap((block) => [...block[ch]])))
+  // The last echoes of a sum pass below -100 dB at another moment than those of its parts.
+  const length = Math.min(frames, stems[0][0].length)
+  assert.ok(length > planSeconds(band(onGroup)) * RATE + RATE / 4, 'the effects ring out')
+  const cut = (channels) => channels.map((data) => data.subarray(0, length))
+  const error = decibels(difference(stems.map(cut), cut(expected)) / peakOf(expected))
+  t.diagnostic(`${error.toFixed(1)} dB below the peak of the mix`)
+  assert.ok(error < -100, `${error} dB`)
+  for (const [i, stem] of stems.entries()) assert.ok(peakOf(stem) > 0.02, names[i])
 })
 
 /** Private storage that keeps nothing. `files` has the names, `written` counts the bytes. */
@@ -231,6 +309,56 @@ const longSong = (count) => ({
   plan: planOf(Array.from({ length: count }, (_, i) => track(i + 1)), Array.from({ length: count }, (_, i) => clip(i, i + 1, 0, 60))),
   saved: savedOf('Long', Array(count).fill('Track')),
   module, rate: RATE, sample: long,
+})
+
+test('a group with a compressor is named, and its own file holds what its tracks do together', async () => {
+  const { stems, names, note, uneven } = await run({ plan: band([EFFECT.compressor]), saved: BAND, bits: 32, groups: true, range: [0.2, 1.4] })
+  assert.deepEqual(names, ['Groups/01 Band.wav', '02 Drums.wav', '03 Bass.wav', '04 Keys.wav', '06 Hall.wav'])
+  assert.deepEqual(uneven, ['Band'])
+  assert.match(note, /do not add up to the mix exactly.*"Band"/)
+  assert.match(note, /folder Groups repeat/)
+  const [group, drums, bass, keys, hall] = stems
+  const expected = mix(beforeMain([EFFECT.compressor]), 0.2, 1.2 * RATE + 4096)
+  // The limiters of the test look ahead, which the mix of this helper keeps and the files do not.
+  const late = (() => {
+    const engine = loaded(beforeMain([EFFECT.compressor]))
+    engine.plan(mixPlan(beforeMain([EFFECT.compressor])))
+    return engine.x.bl_latency(engine.handle)
+  })()
+  assert.ok(late > 0)
+  const shifted = expected.map((data) => data.subarray(late, late + 1.2 * RATE))
+  assert.ok(difference([group, keys, hall], shifted) < 1e-5)
+  assert.ok(difference([drums, bass, keys, hall], shifted) > 0.01)
+})
+
+test('without effects the tracks are plain, and returns stay out', async () => {
+  const { stems, names, note, uneven } = await run({ plan: band([EFFECT.compressor]), saved: BAND, bits: 32, effects: false, range: [0, 1.7] })
+  assert.deepEqual(names, ['02 Drums.wav', '03 Bass.wav', '04 Keys.wav'])
+  assert.deepEqual(uneven, [])
+  assert.match(note, /Effects and returns are left out/)
+  const plain = band([], { main: 1, devices: [[3, ...SYNTH]], sends: [], lanes: [[0, 0, 0, 0.3, 0.4, 1.2, 1], [0, 3, 1, 0, -1, 1.5, 1]] })
+  assert.ok(difference(stems, mix(plain, 0, 1.7 * RATE)) < 1e-6)
+})
+
+test('32 tracks with a shared reverb add up to the mix', async () => {
+  const tracks = [...Array.from({ length: 32 }, (_, i) => track(i + 1, { gain: 0.1, pan: i / 16 - 1 })), track(33, { kind: 2 })]
+  const plan = planOf(tracks, tracks.slice(0, 32).map((_, i) => clip(i, 1 + (i % 3), i / 64, 0.5)), {
+    devices: [[32, ...EFFECT.reverb]], sends: tracks.slice(0, 32).map((_, i) => [i, 32, 0.5]),
+  })
+  const { stems, count } = await run({ plan, saved: savedOf('Many', tracks.map((_, i) => `Track ${i}`)), bits: 32, range: [0, 1] })
+  assert.equal(count, 33)
+  assert.ok(difference(stems, mix(plan, 0, RATE)) < 1e-5)
+})
+
+test('what cannot be exported is refused in plain words', async () => {
+  const one = [clip(0, 1, 0, 1)]
+  const refuse = (plan, message, options) => assert.rejects(() => run({ plan, ...options }), message)
+  await refuse(planOf([track(1)], []), /nothing to export/)
+  await refuse(planOf([track(1, { audible: 0 })], one), /No track can be heard/)
+  await refuse(planOf([track(1)], one), /Set a loop/, { range: 'loop' })
+  await refuse(planOf([track(1)], [clip(0, 1, 0, 30000)]), /over 4 GB/)
+  const full = Array.from({ length: 256 }, (_, i) => track(i + 1, { kind: i === 255 ? 2 : 0 }))
+  await refuse(planOf(full, one, { sends: [[0, 255, 1]] }), /256 tracks leaves no room/)
 })
 
 test('six tracks need no more engine memory than one, and progress reaches the end', async (t) => {
