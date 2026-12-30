@@ -13,6 +13,9 @@ is open without putting anything in your song.
 4. Click **Listen**. Song playback stops and the idea repeats at the project tempo. Click **Stop** to end the preview.
 5. Click **Another** beside a part to try a different version over the same chords. **Another idea** changes the whole pattern.
 
+If your song has [chords](chords.md) at the start marker, the chords, bass and melody follow them. Choose **New ones** beside
+**Chords** for an idea with chords of its own.
+
 ## Keep the parts you like
 
 For a precise start, stop the song and click the ruler where you want the parts.
@@ -35,5 +38,6 @@ in the bar.
 3. The beat repeats while you build it. **Stop loop** silences it and **Play loop** starts it again.
 4. Click **Add to song**. A new track gets a drum machine and a note clip at the start marker.
 
-You can edit that clip like any other [notes](notes.md). The grid itself is not saved, so add
+To change the beat later, open the clip's notes and click **Steps**. Read more in
+[Writing notes](notes.md). The grid of this panel itself is not saved, so add
 the beat to the song before you leave the page.
