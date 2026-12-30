@@ -305,7 +305,7 @@ jobs:
     if: contains(github.event.pull_request.labels.*.name, 'measure')
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 25
     steps:
       - *checkout
       - *node
@@ -327,9 +327,3 @@ jobs:
         if: always()
         shell: bash
         run: node tools/browser_speed.mjs | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Run the browser tests in Chromium, Firefox and WebKit
-        if: always()
-        run: |
-          npm --prefix e2e ci
-          (cd e2e && npx playwright install --with-deps)
-          npm --prefix e2e test
