@@ -352,7 +352,7 @@ priv fn menu_place(m: Model, kind: MenuKind) -> (f64, f64, f64, f64) {
             (x, BAR_H + GRID_TOP + (std.u64.saturating_sub(g.cursor.row, g.first_row)).to_f64() * g.row_h() + 24.0, 180.0, 0.0)
         }
         .AddEffect => (145.0, m.h - STATUS_H - m.dock_h(), 160.0, 0.0)
-        _ => (if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 180.0, 0.0)
+        _ => (if m.bar_w() < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 180.0, 0.0)
     }
 }
 

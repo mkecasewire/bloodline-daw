@@ -1532,8 +1532,9 @@ function useCompanion(companion, list = []) {
 }
 
 function syncPlugins() {
-  // A page that was paired before connects by itself when a song has plugins.
-  if (!pluginTracks.sync() || companionTried || !plugins.known()) return
+  pluginTracks.sync()
+  // A page that was paired before connects by itself, so that the bar tells whether the companion runs.
+  if (companionTried || !plugins.known()) return
   companionTried = true
   settle(plugins.find())
 }
