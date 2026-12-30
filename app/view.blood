@@ -179,6 +179,7 @@ priv fn draw_empty(mut v: ui.View<Msg>) {
 }
 
 priv fn draw_status(mut v: ui.View<Msg>, m: Model) {
+    if !m.import_progress.is_empty() { draw_import(mut v, m); return }
     v.stack("status", ui.Box { h: px(STATUS_H) }) { mut v =>
         block(mut v, 0.0, 0.0, m.w, 1.0, rgb(RULE))
         let font = ui.Font.sized(11.0, 0)

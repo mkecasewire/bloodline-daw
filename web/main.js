@@ -12,6 +12,7 @@ import { registerEdits } from './edits-worker.js'
 import { clipSpectrum } from './clip-spectrum.js'
 import { addTracks, packTracks, unpackTracks } from './exchange.js'
 import { available, encode } from './encode.js'
+import { connectFolders } from './folders.js'
 import { createFreezer } from './freeze.js'
 import { createGuide } from './help.js'
 import { createHearNotes } from './hear-notes.js'
@@ -145,6 +146,7 @@ const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
 const DEMO_BPM = 112
 const SAVE_DELAY_MS = 500
+const FOLDERS = { importFolder: 65, stopImport: 66 }
 // Edits that never pause for that long, such as a drag, are saved this long after the first.
 const SAVE_WITHIN_MS = 1500
 const LINE_PIXELS = 24
@@ -156,7 +158,6 @@ const MEASURE_FRAMES = 4096
 const READ_BYTES = 16 * MEASURE_FRAMES * WAV_FRAME
 // The limit of `midi.read`.
 const MAX_MIDI_BYTES = 32_000_000
-const isMidi = (file) => /\.midi?$/i.test(file.name)
 // What `saveMidi` is asked for: everything, one track or the selected clips.
 const MIDI_NAMES = ['Bloodline song.mid', 'Bloodline track.mid', 'Bloodline clips.mid']
 // Fallback names for `saveSheet` when the project has none.
@@ -775,6 +776,8 @@ function perform(effect, argument) {
       return audio.planChanged()
     case EFFECT.seek:
       return audio.seek(argument)
+    case FOLDERS.importFolder: return media.choose()
+    case FOLDERS.stopImport: return media.stop()
     case EFFECT.chooseFiles:
       return picker.click()
     case EFFECT.exportAudio: {
@@ -829,6 +832,7 @@ function perform(effect, argument) {
     case EFFECT.saveSheet:
       return saveSheet(argument)
     case EFFECT.newProject:
+      media.stop(true)
       opening = null
       stretches.forget()
       audio.dropSamples()
@@ -1284,37 +1288,30 @@ function addSteps({ steps, bars, meter, swing, grid }) {
   ui.wake()
 }
 
-/** Imports files and places them at a point of the surface; a negative x means at the playhead. */
-async function importFiles(files, x, y) {
-  problems.step('import')
-  for (const file of files) {
-    const progress = `Importing ${file.name}…`
-    status(progress)
-    try {
-      if (isMidi(file)) {
-        await importMidi(file, x, y)
-        continue
-      }
-      const sample = await audio.decode(file).catch(() => {
-        throw Error('the browser cannot read this kind of file')
-      })
-      const name = file.name.replace(/\.[^.]+$/, '') || file.name
-      const [id, bpm] = await Promise.all([importSample(name, sample), findTempo(sample)])
-      if (bpm) ui.exports.app_import_tempo(ui.handle, id, bpm)
-      // Before the app adds its own message about the tempo.
-      status('')
-      if (!ui.exports.app_import_end(ui.handle, id, x, y)) {
-        ui.exports.app_import_cancel(ui.handle, id)
-        throw Error('there is no room for it in the project')
-      }
-      store.putSample(id, sample)
-      ui.wake()
-    } catch (error) {
-      if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
-      status('')
-      show(`${file.name} was not imported: ${error.message}.`)
-    }
+const media = connectFolders({
+  picker: document.getElementById('import-folder'),
+  enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
+  show, status, decode: audio.decode, openOurFile, openLiveSet, importMidi, importFile,
+})
+
+/** Feeding the last frame already fills Project audio. A point also places the sample on the lanes. */
+async function importFile({ file, tags, sample }, point, previous, signal) {
+  const { exports, handle } = ui
+  let id = previous
+  if (!id) {
+    const name = tags.title || file.name.replace(/\.[^.]+$/, '') || file.name
+    const bpm = tags.bpm || await findTempo(sample)
+    if (signal.aborted) return
+    id = await importSample(name, sample)
+    if (bpm) exports.app_import_tempo(handle, id, bpm)
   }
+  if (point && !exports.app_import_end(handle, id, ...point)) {
+    if (!previous) exports.app_import_cancel(handle, id)
+    throw Error('there is no room for it in the project')
+  }
+  if (!previous) await store.putSample(id, sample)
+  ui.wake()
+  return id
 }
 
 // Recording. The recorder is made when a track is armed for the first time.
@@ -2354,7 +2351,7 @@ for (const input of [picker, midiPicker]) {
   input.addEventListener('change', () => {
     const files = [...input.files]
     input.value = ''
-    enqueue(() => importFiles(files, -1, -1))
+    media.start(files, [-1, -1])
   })
 }
 
@@ -2404,6 +2401,17 @@ function surfacePoint(event) {
   return [(event.clientX - box.left) * scale, (event.clientY - box.top) * scale]
 }
 
+/** Opens an instrument or a REAPER project in what was dropped, also inside a folder or a ZIP. False if there is none. */
+async function openWhole(entries, files) {
+  const folders = entries.some((entry) => entry.isDirectory)
+  // The import of single files says which of them cannot be read, and takes only the first of very many.
+  const selection = await openZip(folders ? await reaperDrop(entries).catch(() => []) : files)
+  if (holdsInstrument(selection)) await openInstrument(selection)
+  else if (selection.some((file) => /\.rpp$/i.test(file.name)) || (!folders && files.some((file) => /\.zip$/i.test(file.name)))) await openReaper(selection)
+  else return false
+  return true
+}
+
 const bringsFiles = (event) => event.dataTransfer?.types.includes('Files')
 addEventListener('dragover', (event) => {
   if (!bringsFiles(event)) return
@@ -2419,21 +2427,11 @@ addEventListener('drop', (event) => {
   if (!bringsFiles(event)) return
   event.preventDefault()
   overlay.hidden = true
-  const files = [...event.dataTransfer.files]
-  const point = surfacePoint(event)
   if (!ui || appFailed) return
-  const ours = files.find((file) => /\.(bloodline|bloodtracks|bloodsounds)$/i.test(file.name))
-  if (ours) return openOurFile(ours)
-  const set = files.find((file) => /\.als$/i.test(file.name))
-  if (set) return enqueue(() => openLiveSet(set))
+  // Taken now, because dropped data is gone after the event.
   const entries = [...(event.dataTransfer.items ?? [])].map((item) => item.webkitGetAsEntry?.()).filter(Boolean)
-  const folders = entries.some((entry) => entry.isDirectory)
-  enqueue(async () => {
-    const selection = await openZip(folders ? await reaperDrop(entries) : files)
-    if (holdsInstrument(selection)) return openInstrument(selection)
-    if (selection.some((file) => /\.(rpp|zip)$/i.test(file.name)) || files.some((file) => /\.zip$/i.test(file.name))) return openReaper(selection)
-    return importFiles(selection, ...point)
-  })
+  const files = [...event.dataTransfer.files]
+  media.start(event.dataTransfer, surfacePoint(event), () => openWhole(entries, files))
 })
 
 // Captured on the window, so the app decides before the UI host scrolls or the browser zooms.
