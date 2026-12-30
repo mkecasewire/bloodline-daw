@@ -2,7 +2,7 @@
 import { CHUNK, alloc, instantiate, lend } from './wasm.js'
 
 const MAX_BLOCK = 4096
-const MAX_METERS = 2 + 2 * 512
+const MAX_METERS = 2 + 2 * 256
 
 export class Engine {
   /** Audio of the last `render`. Valid until the next call on this engine. */

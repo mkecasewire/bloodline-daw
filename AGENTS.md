@@ -15,6 +15,7 @@ changes between releases, and its `main` branch is ahead of 0.0.24.
    `std-store` folder together, and put that folder on `PATH`. Linux x86-64 needs an x86-64-v3 processor.
 2. Install `clang` and `lld`. `tools/build.mjs` looks for `clang` and `wasm-ld` on `PATH`, or in `BLOOD_CC` and
    `BLOOD_WASM_LD` (full paths).
+   On Ubuntu 24.04, install `clang-18 lld-18` and prepend `/usr/lib/llvm-18/bin` to `PATH`.
 3. Run `blood pkg fetch`.
 
 ## Pick up work

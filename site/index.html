@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="x-dns-prefetch-control" content="off">
+  <title>Bloodline — Free, open-source audio workstation</title>
+  <meta name="description" content="Edit and mix audio on multiple tracks in your browser. Try the demo song, import your own sounds and export a stereo WAV.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <nav aria-label="Main">
+      <a class="brand" href="#top">
+        <svg width="36" height="32" viewBox="0 0 36 32" aria-hidden="true">
+          <path fill="none" stroke="currentColor" stroke-width="4" d="M2 12v8m6-14v20m6-25v30m6-21v12m6-17v22m6-15v8"/>
+        </svg>
+        Bloodline
+      </a>
+      <a href="#features">Features</a>
+      <a href="#requirements">Browser support</a>
+      <a href="#contribute">Contribute</a>
+      <a class="source" href="https://github.com/mkecasewire/bloodline">
+        GitHub
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+          <path d="M2 12L12 2M3 2h9v9" stroke="currentColor" stroke-width="1.7" fill="none"/>
+        </svg>
+      </a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <div class="intro">
+      <div>
+        <h1>An audio workstation<br> in your browser.</h1>
+        <p>Arrange clips, mix tracks and export a stereo WAV. Your audio stays in your browser.</p>
+        <div class="actions">
+          <a class="start" href="../dist/">Open Bloodline</a>
+          <span>Free and open source</span>
+        </div>
+      </div>
+      <div class="wave" aria-hidden="true"></div>
+    </div>
+
+    <figure>
+      <a href="arrangement.png">
+        <img src="arrangement.png" width="2800" height="960" fetchpriority="high"
+             alt="Enlarge the demo song showing drums, bass, chords and lead arranged beside the track controls.">
+      </a>
+      <figcaption>Demo song <span>4 tracks &nbsp; / &nbsp; 112 BPM &nbsp; / &nbsp; 4/4</span></figcaption>
+    </figure>
+
+    <section id="features">
+      <h2>What works today</h2>
+      <div class="features">
+        <div>
+          <h3>Arrange</h3>
+          <p>Drop in audio files or load the demo song. Drag clips onto the beat, change the grid or turn it off.</p>
+        </div>
+        <div>
+          <h3>Edit</h3>
+          <p>Trim, split and duplicate clips. Set a fade at either end and loop a selection to hear the edit.</p>
+        </div>
+        <div>
+          <h3>Mix</h3>
+          <p>Adjust volume and pan, mute a track or listen to it solo. Download the mix as a 24-bit stereo WAV.</p>
+        </div>
+      </div>
+      <figure>
+        <a href="detail.png">
+          <img src="detail.png" width="2800" height="312" loading="lazy"
+               alt="Enlarge the drum clip showing fade handles at both ends of its waveform.">
+        </a>
+        <figcaption>Clip detail <span>Drums &nbsp; / &nbsp; 2 bars</span></figcaption>
+      </figure>
+    </section>
+
+    <section class="row" id="planned">
+      <h2>Planned features</h2>
+      <p>These tools aren’t available yet. Follow the work on
+        <a href="https://github.com/mkecasewire/bloodline/pull/67">recording takes</a>,
+        <a href="https://github.com/mkecasewire/bloodline/pull/81">editing notes</a> and
+        <a href="https://github.com/mkecasewire/bloodline/pull/58">saving and opening project files</a>.
+      </p>
+    </section>
+
+    <section class="row" id="requirements">
+      <h2>Browser support</h2>
+      <div>
+        <p>We tested Bloodline in desktop Chromium with a mouse and keyboard. Use a browser that supports WebAssembly and AudioWorklet over HTTPS or localhost. Your browser determines which audio formats you can import.</p>
+        <h3>Where your files go</h3>
+        <p>Bloodline saves one project and its audio in this browser using IndexedDB. Nothing is uploaded. Clearing site data or replacing the project can erase it. Keep your original files and export a mix. A WAV won’t preserve your edits as separate tracks.</p>
+      </div>
+    </section>
+
+    <section class="row" id="contribute">
+      <h2>Contribute</h2>
+      <div>
+        <p>If something sounds wrong, <a href="https://github.com/mkecasewire/bloodline/issues">report an issue</a> with your browser, what you did and what you heard.</p>
+        <p>Bloodline is written in Blood and compiled to WebAssembly. To work on the code, read the <a href="https://github.com/mkecasewire/bloodline/blob/main/AGENTS.md">setup and testing guide</a> and check the <a href="https://github.com/mkecasewire/bloodline/pulls">open pull requests</a>.</p>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <span>Bloodline &nbsp; / &nbsp; <a href="https://github.com/mkecasewire/bloodline/blob/main/LICENSE">MIT licence</a></span>
+    <a href="#top">Back to top <span aria-hidden="true">↑</span></a>
+  </footer>
+</body>
+</html>

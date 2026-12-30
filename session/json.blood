@@ -2,8 +2,10 @@
 namespace session
 
 priv const VERSION: u64 = 1
-// Slack for rounding when checking that a clip lies within its sample and its fades within the clip.
+// Slack for rounding when checking clip lengths, sample bounds and fades.
 priv const SLACK_S: f64 = 0.000001
+// Saved track, clip and sample ids stay below this; a saved `next_id` above it is reset on load.
+priv const ID_CAP: u32 = 1073741824
 
 /// Why a project could not be loaded, in words for the user.
 @derive(Eq, Show)
@@ -18,6 +20,8 @@ priv struct SavedSample {
     channels: u32
     frames: u64
     rate: f64
+    // Absent in projects saved before tempos were recognised.
+    bpm: f64 = 0.0
     // Base64 of the finest peak level.
     peaks: str
 }
@@ -32,7 +36,7 @@ priv struct Saved {
 /// The project as JSON, with the peaks of every complete sample. An open gesture is saved as it stands.
 pub fn Session.save(s: Session) -> str {
     let samples = [SavedSample {
-        id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate
+        id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm
         peaks: std.enc.base64_str(x.levels[0], .Standard)
     } for x in s.samples if x.complete()]
     std.json.encode(Saved { version: VERSION, project: s.p.clone(), samples })
@@ -48,11 +52,18 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     }
     let samples = load_samples(f.samples)?
     check_project(f.project, samples)?
-    let next: u32 = 1
+    let next = s.next_sample
     for x in samples { next = std.num.max(next, x.id + 1) }
+    let project = f.project.clone()
+    if project.next_id > ID_CAP {
+        let next_id: u32 = 1
+        for t in project.tracks { next_id = std.num.max(next_id, t.id + 1) }
+        for c in project.clips { next_id = std.num.max(next_id, c.id + 1) }
+        project.next_id = next_id
+    }
     s.samples = samples
     s.next_sample = next
-    replace_project(mut s, f.project.clone())
+    replace_project(mut s, move project)
 }
 
 priv fn read_version(json: [u8]) -> u64 fails { std.json.Bad } {
@@ -65,8 +76,10 @@ priv fn check(ok: bool, reason: str) fails { LoadError } {
 
 priv fn valid_name(name: str) -> bool { !name.is_empty() && name.len() <= MAX_NAME }
 
-// Ids stay in the lower half of `u32`, so the next ones never run out.
+// `next_id` stays in the lower half of `u32`; saved track, clip and sample ids stay below `ID_CAP`.
 priv fn valid_id(id: u32) -> bool { id >= 1 && id <= 2147483647 }
+
+priv fn valid_item_id(id: u32) -> bool { id >= 1 && id < ID_CAP }
 
 priv fn unique(move ids: Vec<u32>) -> bool {
     ids.sort()
@@ -81,7 +94,8 @@ priv fn load_samples(saved: Vec<SavedSample>) -> Vec<Sample> fails { LoadError }
     check(unique([x.id for x in saved]), "two samples share an id")?
     let samples: Vec<Sample> = []
     for x in saved {
-        check(valid_id(x.id) && valid_name(x.name) && valid_format(x.channels, x.frames, x.rate), "invalid sample")?
+        check(valid_item_id(x.id) && valid_name(x.name) && valid_format(x.channels, x.frames, x.rate), "invalid sample")?
+        check(x.bpm == 0.0 || within(x.bpm, MIN_BPM, MAX_BPM), "invalid sample")?
         let bytes = (x.frames + PEAK_FRAMES - 1) / PEAK_FRAMES * 2
         check(x.peaks.len() == std.enc.base64_encoded_len(bytes, .Standard), "invalid waveform")?
         let peaks = std.enc.base64_decode_vec(x.peaks, .Standard) catch {
@@ -94,7 +108,7 @@ priv fn load_samples(saved: Vec<SavedSample>) -> Vec<Sample> fails { LoadError }
         let levels: Vec<Vec<u8>> = [move peaks]
         build_levels(mut levels)
         samples.push(Sample {
-            id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, fed: x.frames
+            id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, fed: x.frames
             lo: std.f32.INFINITY, hi: std.f32.NEG_INFINITY, levels
         })
     }
@@ -113,7 +127,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>) fails { LoadError } {
     check(p.clips.len() <= MAX_CLIPS, "too many clips")?
     let ids = [t.id for t in p.tracks]
     for c in p.clips { ids.push(c.id) }
-    for id in ids { check(valid_id(id) && id < p.next_id, "invalid id")? }
+    for id in ids { check(valid_item_id(id) && id < p.next_id, "invalid id")? }
     check(valid_id(p.next_id), "invalid id")?
     check(unique(move ids), "two tracks or clips share an id")?
     for t in p.tracks {
@@ -125,7 +139,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>) fails { LoadError } {
         let .Some(k) = sample_index(samples, c.sample) else { fail LoadError { reason: "a clip uses a missing sample" } }
         let length = samples[k].seconds() + SLACK_S
         check(valid_name(c.name) && within(c.start, 0.0, MAX_BEATS) && within(c.gain, 0.0, MAX_GAIN), "invalid clip")?
-        check(within(c.offset, 0.0, length) && within(c.dur, MIN_CLIP_S, length - c.offset), "invalid clip length")?
+        check(within(c.offset, 0.0, length) && within(c.dur, MIN_CLIP_S - SLACK_S, length - c.offset), "invalid clip length")?
         check(within(c.fade_in, 0.0, c.dur) && within(c.fade_out, 0.0, c.dur), "invalid fade")?
         check(c.fade_in + c.fade_out <= c.dur + SLACK_S, "invalid fade")?
     }

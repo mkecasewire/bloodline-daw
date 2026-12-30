@@ -1,0 +1,94 @@
+namespace wave
+
+test "every truncated prefix yields only the complete stereo frames" {
+    for file in sndfile_cases() {
+        let stride = 2 * (file.bits / 8).to_u64()
+        let offset = file.bytes.len() - 3 * stride
+        for n in 0..file.bytes.len() {
+            let prefix = file.bytes[0..n]
+            // A prefix of a known complete file and a physically cut file differ.
+            if open_prefix(prefix, file.bytes.len()) is .Ok(full) {
+                assert n >= offset && full.offset == offset && full.frames == 3 && !full.recovered
+            } else {
+                assert n < offset
+            }
+            let .Ok(info) = open(prefix) else {
+                assert n < offset + stride
+                continue
+            }
+            assert n >= offset && info.offset == offset && info.recovered
+            let frames = (n - offset) / stride
+            assert info.frames == frames
+            let out: Vec<f32> = [2.0, 2.0, 2.0]
+            assert read(info, prefix, 1, 0, mut out).to_u64() == frames
+            if frames >= 1 { assert out[0] == file.right }
+            if frames >= 2 { assert out[1] == -0.5 }
+            assert out[frames] == 2.0
+        }
+    }
+}
+
+test "a partial metadata header cannot turn annotations into audio" {
+    let file = wav_tags()
+    // The first byte after the four samples is the 'a' of the acid chunk.
+    for n in 48u64..file.len() {
+        let prefix = file[0..n]
+        let .Ok(full) = open_prefix(prefix, file.len()) else { assert false; return }
+        let .Ok(cut) = open(prefix) else { assert false; return }
+        assert full.frames == 4 && !full.recovered
+        assert cut.frames == 4 && cut.recovered
+    }
+}
+
+test "RF64 claiming four GiB or more only returns the actual samples" {
+    let .Some(file) = sndfile_cases().find { f => f.container == Container.Rf64 } else { assert false; return }
+    let damaged = file.bytes.clone()
+    for size in [0x1_0000_0000u64, std.u64.MAX] {
+        // ds64 contains 64-bit RIFF size, data size and frame count.
+        for at in [20u64, 28, 36] {
+            std.bytes.store_u64_le_slice(mut damaged, at, size)
+        }
+        let .Ok(info) = open(damaged) else { assert false; return }
+        assert info.frames == 3 && info.recovered
+        let out: Vec<f32> = [0.0, 0.0, 0.0, 2.0]
+        assert read(info, damaged, 0, 0, mut out) == 3
+        assert out == [file.left, 0.0, 0.5, 2.0]
+    }
+}
+
+test "random file damage cannot produce unbounded reads or non-finite samples" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let files = sndfile_cases().map { file => file.bytes.clone() }
+    files.push(wav_tags())
+    files.push(aiff_tags())
+    let accepted: u64 = 0
+    for file in files {
+        for _ in 0..100 {
+            let damaged = file.clone()
+            for _ in 0..1 + t.pick(6) {
+                let i = t.pick(damaged.len())
+                damaged[i] = t.pick(256).to_u8()
+            }
+            let .Ok(info) = open(damaged) else { continue }
+            accepted += 1
+            assert info.channels >= 1 && info.channels <= 8
+            assert info.sample_rate >= 8000.0 && info.sample_rate <= 192000.0
+            let stride = (info.bits / 8 * info.channels).to_u64()
+            assert stride > 0 && info.offset <= damaged.len()
+            assert info.frames <= (damaged.len() - info.offset) / stride
+            if info.metadata.tempo is .Some(bpm) { assert std.f32.is_finite(bpm) && bpm > 0.0 }
+            if info.metadata.root_key is .Some(key) { assert key < 128 }
+            for cue in info.metadata.cues { assert cue.frame <= info.frames }
+            for span in info.metadata.loops {
+                assert span.start < span.end && span.end <= info.frames
+            }
+            for channel in 0..info.channels {
+                let out: Vec<f32> = [0.0, 0.0, 0.0, 0.0]
+                let count = read(info, damaged, channel, 0, mut out)
+                assert count.to_u64() == std.num.min(info.frames, out.len())
+                for x in out { assert std.f32.is_finite(x) }
+            }
+        }
+    }
+    assert accepted > 0 && accepted < files.len() * 100
+}

@@ -1,0 +1,241 @@
+/// A phase vocoder for sustained sound.
+///
+/// Every output frame is made from two input frames one output hop apart, so a partial's phase advance is measured
+/// directly and never has to be unwrapped, whatever the ratio (Puckette, "Phase-locked vocoder", 1995). Bins around a
+/// spectral peak turn together (identity phase locking: Laroche and Dolson, "Improved phase vocoder time-scale
+/// modification of audio", 1999). The turn is one complex number found from both channels, so the stereo image is
+/// untouched and no trigonometry is needed.
+namespace stretch
+
+/// Even spacing of frame centres that repeats exactly after `steps` steps and `length` frames.
+@derive(Copy)
+priv struct Grid {
+    length: i64
+    steps: i64
+}
+
+pub fn Grid.new(length: i64, spacing: u64) -> Grid {
+    let steps = std.f64.round(length.to_f64() / spacing.to_f64()).to_i64()
+    Grid { length, steps: std.num.max(1, steps) }
+}
+
+/// Centre of step `u` on a line `length` frames long per round of steps.
+pub fn Grid.centre(g: Grid, u: i64, length: i64) -> i64 {
+    let round = std.i64.div_floor(u, g.steps)
+    let rest = u - round * g.steps
+    round * length + std.f64.floor(rest.to_f64() * length.to_f64() / g.steps.to_f64() + 0.5).to_i64()
+}
+
+/// The first step whose centre is at or after `frame`.
+pub fn Grid.first_from(g: Grid, frame: i64) -> i64 {
+    let round = std.i64.div_floor(frame, g.length)
+    let rest = frame - round * g.length
+    let u = round * g.steps + (rest.to_f64() * g.steps.to_f64() / g.length.to_f64()).to_i64() - 1
+    while g.centre(u, g.length) < frame { u += 1 }
+    u
+}
+
+/// Steps over which a loop's phases are steered back to where they started.
+priv const CLOSING: i64 = 8
+
+/// Frames of noise do not agree after stretching, so their sum is up to 4 dB quieter than it should be. This is the
+/// gain that makes up for it, in 65 steps from no agreement between neighbouring frames to complete agreement. Frames
+/// two steps apart are taken to agree by that much squared, and so on.
+priv fn level_table() -> Vec<f32> {
+    Vec.from_fn(65) { i =>
+        let agree = i.to_f64() / 64.0
+        let total: f64 = 0.0
+        for a in 0..4u64 {
+            for b in 0..4u64 {
+                let far = if a > b { a - b } else { b - a }
+                let wa = 0.5 - 0.5 * std.f64.cos(std.f64.TAU * a.to_f64() / 4.0)
+                let wb = 0.5 - 0.5 * std.f64.cos(std.f64.TAU * b.to_f64() / 4.0)
+                total += wa * wa * wb * wb * std.f64.pow(agree, far.to_f64()) / 2.25
+            }
+        }
+        (1.0 / std.f64.sqrt(total)).to_f32()
+    }
+}
+
+priv struct Vocoder {
+    /// Frames per window; each step moves on by a quarter of it.
+    n: i64
+    in_frames: i64
+    grid: Grid
+    wrap: bool
+    /// Frames before the start that still reach into the output.
+    settled: i64
+    /// The next frame.
+    u: i64
+    fft: Fft
+    window: Vec<f32>
+    weights: Vec<f32>
+    /// Input at the current step, and one output step earlier.
+    now: Spectrum
+    before: Spectrum
+    /// What was written last, and what is being written.
+    made: Spectrum
+    fresh: Spectrum
+    power: Vec<f32>
+    levels: Vec<f32>
+    /// Turns of a loop's first `CLOSING + 1` frames, as (re, im) per bin.
+    opening: Vec<f32>
+    overlap: Overlap
+}
+
+/// Stretches `in_frames` to `out_frames` with frames of `n`.
+pub fn Vocoder.new(in_frames: i64, out_frames: i64, n: u64, wrap: bool) -> Vocoder {
+    let grid = Grid.new(out_frames, n / 4)
+    let half = (n / 2).to_i64()
+    let settled = -Grid.first_from(grid, -half)
+    let u = -settled - CLOSING
+    let window = hann(n)
+    Vocoder {
+        n: n.to_i64()
+        in_frames
+        grid
+        wrap
+        settled
+        u
+        fft: Fft.new(n)
+        weights: window.map({ w => w * w })
+        window: move window
+        now: Spectrum.new(n)
+        before: Spectrum.new(n)
+        made: Spectrum.new(n)
+        fresh: Spectrum.new(n)
+        power: Vec.filled(n / 2 + 1, 0.0)
+        levels: level_table()
+        opening: if wrap { Vec.filled((CLOSING.to_u64() + 1) * (n + 2), 0.0) } else { [] }
+        overlap: Overlap.new(Grid.centre(grid, u, out_frames) - half)
+    }
+}
+
+/// First input frame the next step needs.
+pub fn Vocoder.first(v: Vocoder) -> i64 {
+    v.grid.centre(v.u, v.in_frames) - v.n / 2 - v.hop()
+}
+
+/// The first output frame.
+pub fn Vocoder.output_start(v: Vocoder) -> i64 { v.overlap.sum.base }
+
+priv fn Vocoder.hop(v: Vocoder) -> i64 {
+    v.grid.centre(v.u, v.grid.length) - v.grid.centre(v.u - 1, v.grid.length)
+}
+
+/// Makes one more frame if `input` holds enough. `out` gets every output frame that is complete.
+pub fn Vocoder.advance(mut v: Vocoder, input: Track, mut out: Track) -> bool {
+    let from = v.grid.centre(v.u, v.in_frames) - v.n / 2
+    if Track.end(input) < from + v.n { return false }
+    let n = v.n.to_u64()
+    let a = Track.at(input, from)
+    Fft.analyse(mut v.fft, input.left[a..a + n], input.right[a..a + n], v.window, mut v.now)
+    let b = Track.at(input, from - v.hop())
+    Fft.analyse(mut v.fft, input.left[b..b + n], input.right[b..b + n], v.window, mut v.before)
+    v.turn_peaks()
+    Fft.synthesise(mut v.fft, v.made)
+    let at = v.grid.centre(v.u, v.grid.length) - v.n / 2
+    Overlap.add(mut v.overlap, at, v.fft.re, v.fft.im, v.window, v.weights)
+    v.u += 1
+    Overlap.take(mut v.overlap, v.grid.centre(v.u, v.grid.length) - v.n / 2, mut out)
+    true
+}
+
+/// Fills `made` with `now`, each peak and the bins around it turned to carry on from the previous frame.
+priv fn Vocoder.turn_peaks(mut v: Vocoder) {
+    let bins = v.power.len()
+    for k in 0..bins { v.power[k] = Spectrum.power(v.now, k) }
+    let peak = v.next_peak(0)
+    let from: u64 = 0
+    while peak < bins {
+        let next = v.next_peak(peak + 1)
+        // The region ends at the quietest bin before the next peak.
+        let to = bins
+        if next < bins {
+            to = peak + 1
+            for k in peak + 1..next {
+                if v.power[k] < v.power[to] { to = k }
+            }
+        }
+        let (re, im) = v.turn_for(peak)
+        let gain = v.lost_level(from, to)
+        Spectrum.turn_into(v.now, mut v.fresh, from, to, re * gain, im * gain)
+        if v.wrap && v.u <= -v.settled {
+            let row = (v.u + v.settled + CLOSING).to_u64() * 2 * bins
+            for k in from..to {
+                v.opening[row + 2 * k] = re
+                v.opening[row + 2 * k + 1] = im
+            }
+        }
+        from = to
+        peak = next
+    }
+    Spectrum.turn_into(v.now, mut v.fresh, from, bins, 1.0, 0.0)
+    std.mem.swap(mut v.made, mut v.fresh)
+}
+
+/// The first local maximum at or after bin `from`, or the number of bins.
+priv fn Vocoder.next_peak(v: Vocoder, from: u64) -> u64 {
+    let bins = v.power.len()
+    for k in from..bins {
+        let p = v.power[k]
+        if p <= 1.0e-12 { continue }
+        if k >= 1 && v.power[k - 1] > p || k >= 2 && v.power[k - 2] > p { continue }
+        if k + 1 < bins && v.power[k + 1] >= p || k + 2 < bins && v.power[k + 2] >= p { continue }
+        return k
+    }
+    bins
+}
+
+/// The unit complex number that carries the peak at bin `k` on from the previous frame.
+priv fn Vocoder.turn_for(v: Vocoder, k: u64) -> (f32, f32) {
+    let (re, im) = (0.0f32, 0.0f32)
+    let bins = v.power.len()
+    for j in (if k > 0 { k - 1 } else { 0 })..std.num.min(k + 2, bins) {
+        re += v.made.lr[j] * v.before.lr[j] + v.made.li[j] * v.before.li[j]
+        re += v.made.rr[j] * v.before.rr[j] + v.made.ri[j] * v.before.ri[j]
+        im += v.made.li[j] * v.before.lr[j] - v.made.lr[j] * v.before.li[j]
+        im += v.made.ri[j] * v.before.rr[j] - v.made.rr[j] * v.before.ri[j]
+    }
+    let size = std.f32.sqrt(re * re + im * im)
+    if !(size > 1.0e-12) { return (1.0, 0.0) }
+    re /= size
+    im /= size
+    let left = v.grid.steps - v.settled - v.u
+    if v.wrap && left >= 0 && left <= CLOSING {
+        // The same input was turned this way when the loop began: go there in equal steps.
+        let row = (CLOSING - left).to_u64() * 2 * bins + 2 * k
+        let (to_re, to_im) = (v.opening[row], v.opening[row + 1])
+        let gap = std.f32.atan2(to_im * re - to_re * im, to_re * re + to_im * im)
+        let (s, c) = std.f32.sin_cos(gap / (left + 1).to_f32())
+        return (re * c - im * s, re * s + im * c)
+    }
+    (re, im)
+}
+
+/// How much louder bins `from..to` must be to make up for frames that disagree.
+priv fn Vocoder.lost_level(v: Vocoder, from: u64, to: u64) -> f32 {
+    let (re, im, a, b) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+    for j in from..to {
+        re += v.made.lr[j] * v.before.lr[j] + v.made.li[j] * v.before.li[j]
+        re += v.made.rr[j] * v.before.rr[j] + v.made.ri[j] * v.before.ri[j]
+        im += v.made.li[j] * v.before.lr[j] - v.made.lr[j] * v.before.li[j]
+        im += v.made.ri[j] * v.before.rr[j] - v.made.rr[j] * v.before.ri[j]
+        a += Spectrum.power(v.made, j)
+        b += Spectrum.power(v.before, j)
+    }
+    if !(a * b > 0.0) { return 1.0 }
+    let agree = std.f32.min(1.0, std.f32.sqrt((re * re + im * im) / (a * b))) * 64.0
+    let i = std.num.min(agree.to_u64(), 63)
+    v.levels[i] + (v.levels[i + 1] - v.levels[i]) * (agree - i.to_f32())
+}
+
+/// Copies bins `from..to` turned by a unit complex number.
+pub fn Spectrum.turn_into(s: Spectrum, mut out: Spectrum, from: u64, to: u64, re: f32, im: f32) {
+    for k in from..to {
+        out.lr[k] = s.lr[k] * re - s.li[k] * im
+        out.li[k] = s.lr[k] * im + s.li[k] * re
+        out.rr[k] = s.rr[k] * re - s.ri[k] * im
+        out.ri[k] = s.rr[k] * im + s.ri[k] * re
+    }
+}
