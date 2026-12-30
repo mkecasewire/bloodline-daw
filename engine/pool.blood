@@ -5,7 +5,7 @@ namespace engine
 priv const REST_S: f64 = 5.0
 /// -100 dB.
 priv const QUIET: f32 = 1.0e-5
-/// The slot of an instrument in a chain, or of a track without one. Instruments have a pool of their own.
+/// The slot of an instrument in a chain, of an effect that is left out, or of a track without one. Instruments have a pool of their own.
 priv const NO_UNIT: u64 = std.u64.MAX
 
 /// One effect with the settings it was last given.
@@ -62,8 +62,8 @@ priv fn sweep<T: std.Storable>(mut units: Vec<T>, mut a: Vec<u64>, mut b: Vec<u6
     for slot in mut c { if slot != NO_UNIT { slot = place[slot] } }
 }
 
-/// Finds or makes the units of a new mix and marks the chains that differ from those of `old`.
-priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32) {
+/// Finds or makes the units of a new mix, without those that look ahead if `skips_late`, and marks the chains that differ from those of `old`.
+priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, skips_late: bool) {
     let known = units.len()
     for d in m.plan.devices {
         if d.instrument {
@@ -71,10 +71,14 @@ priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32) {
             continue
         }
         if units.find_index({ u => u.id == d.id && u.kind == d.kind }) is .Some(slot) {
-            m.slots.push(slot)
+            m.slots.push(if skips_late && units[slot].device.latency() > 0 { NO_UNIT } else { slot })
             continue
         }
         let .Some(device) = fx.Device.new(d.kind, rate) else {
+            m.slots.push(NO_UNIT)
+            continue
+        }
+        if skips_late && device.latency() > 0 {
             m.slots.push(NO_UNIT)
             continue
         }
@@ -175,6 +179,7 @@ priv fn run_chain(
         let beat = (clock.frame + at).to_f64() * clock.bpm / (60.0 * clock.rate)
         for i in c.first..c.limit {
             let slot = slots[i]
+            if slot == NO_UNIT { continue }
             if units[slot].stale {
                 units[slot].stale = false
                 units[slot].device.reset()

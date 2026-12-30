@@ -44,6 +44,41 @@ function fakeCompanion(latency = 0) {
   }
 }
 
+/** A companion with one instrument, whose sound is the sum of the velocities of its keys, `latency` frames late. */
+function fakeKeys(latency = 0) {
+  const held = new Map()
+  let late = new Float32Array(latency)
+  return {
+    ...fakeCompanion(),
+    held,
+    notes: true,
+    open: async () => ({ plugin: 1, latency, window: true }),
+    state: async () => Uint8Array.of(1),
+    reset: async () => void (held.clear(), (late = new Float32Array(latency))),
+    async process(_, { left, notes }) {
+      assert.ok(left.every((x) => x === 0))
+      const all = [...late]
+      let next = 0
+      for (let i = 0; i < left.length; i++) {
+        for (; next < notes.length && notes[next].at === i; next++) notes[next].velocity ? held.set(notes[next].key, notes[next].velocity) : held.delete(notes[next].key)
+        all.push([...held.values()].reduce((sum, x) => sum + x, 0))
+      }
+      assert.equal(next, notes.length)
+      late = Float32Array.from(all.slice(left.length))
+      const out = Float32Array.from(all.slice(0, left.length))
+      return { left: out, right: out.slice(), count: 0 }
+    },
+  }
+}
+
+/** One track with notes and a clip of sample 7. */
+function song(notes) {
+  const words = [...input(7, 2)]
+  words.splice(35, 1, notes.length, ...notes.flat())
+  words[16] = notes.length
+  return Float64Array.from(words)
+}
+
 /** Stored results in memory. */
 function memory() {
   const all = new Map()
@@ -135,6 +170,51 @@ test('a turned knob is heard from just after the playhead, and its settings are 
   tracks.sync()
   await tracks.settled()
   assert.equal(log.patches.length, before)
+})
+
+test('an instrument plays the notes and the clips of its track, in time and after a jump', async () => {
+  const words = song([[0.1, 0.5, 60, 0.5], [0.3, 1.5, 60, 0.25], [1, 1.2, 64, 0.125]])
+  const playhead = { position: 0, playing: false }
+  const rows = [{ device: 5, instrument: true, words }]
+  const { tracks, log, heard } = rig({ rows, playhead })
+  const companion = fakeKeys(100)
+  tracks.use(companion, list)
+  tracks.sync()
+  await tracks.settled()
+  const keys = (at) => heard(5)[at] - noise[at]
+  const check = () => {
+    // The later note on key 60 takes over from the first.
+    for (const [at, level] of [[799, 0], [800, 0.5], [2399, 0.5], [2400, 0.25], [7999, 0.25], [8000, 0.375], [9599, 0.375], [9600, 0.25], [11999, 0.25], [12000, 0]]) close(keys(at), level)
+  }
+  check()
+  // From the middle of a note, and then again without a new start of the plugin.
+  playhead.position = 0.5
+  playhead.playing = true
+  companion.reset = async () => {}
+  companion.held.set(99, 1)
+  for (let turn = 0; turn < 2; turn++) {
+    tracks.onEvent({ event: 'edit', plugin: 1, count: 1 })
+    await tracks.settled()
+  }
+  companion.held.delete(99)
+  tracks.onEvent({ event: 'edit', plugin: 1, count: 1 })
+  await tracks.settled()
+  check()
+  // Another note is played at once.
+  rows[0].words = song([[0.1, 0.5, 60, 1]])
+  tracks.sync()
+  await tracks.settled()
+  for (const [at, level] of [[800, 1], [3999, 1], [4000, 0]]) close(keys(at), level)
+  assert.deepEqual(log.reports, [])
+})
+
+test('a companion from before instruments says that it is too old', async () => {
+  const { tracks, log } = rig({ rows: [{ device: 5, instrument: true, words: song([[0, 1, 60, 1]]) }] })
+  tracks.use(fakeCompanion(), list)
+  tracks.sync()
+  await tracks.settled()
+  assert.equal(log.status.get(5), STATUS.refused)
+  assert.match(log.reports.join(), /newer Bloodline Companion/)
 })
 
 test('undone settings go back to the plugin', async () => {

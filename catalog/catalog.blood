@@ -168,6 +168,9 @@ pub fn is_effect(kind: u32) -> bool {
     false
 }
 
+/// Whether an effect hears a moment ahead, which makes everything that much later.
+pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR }
+
 /// Whether another track can control this effect.
 pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR }
 

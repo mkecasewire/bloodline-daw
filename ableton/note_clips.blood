@@ -64,3 +64,21 @@ pub fn Reader.contents(mut r: Reader, mut track: Track, node: u32) {
 pub fn Reader.colour(r: Reader, node: u32) -> u32 {
     std.f64.clamp(r.doc.num(node, "Color") ?? 0.0, 0.0, 1000.0).to_u32()
 }
+
+// Every note of a clip as the set holds it, key by key.
+pub fn Reader.note_events(r: Reader, clip: u32) -> Vec<NoteEvent> {
+    let made: Vec<NoteEvent> = []
+    for k in r.doc.all(r.doc.find(clip, "Notes/KeyTracks"), "KeyTrack") {
+        let key = std.f64.clamp(r.doc.num(k, "MidiKey") ?? 60.0, 0.0, 127.0)
+        for n in r.doc.all(r.doc.child(k, "Notes"), "MidiNoteEvent") {
+            made.push(NoteEvent {
+                start: number(r.doc.attr(n, "Time")) ?? 0.0, length: number(r.doc.attr(n, "Duration")) ?? 0.0, key
+                velocity: std.f64.clamp(number(r.doc.attr(n, "Velocity")) ?? 100.0, 0.0, 127.0)
+                release: std.f64.clamp(number(r.doc.attr(n, "OffVelocity")) ?? 64.0, 0.0, 127.0)
+                chance: std.f64.clamp(number(r.doc.attr(n, "Probability")) ?? 1.0, 0.0, 1.0)
+                off: r.doc.attr(n, "IsEnabled") == "false"
+            })
+        }
+    }
+    made
+}
