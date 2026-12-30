@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { afterEach, test } from 'node:test'
 import { Worker as Thread } from 'node:worker_threads'
-import { checkPlugin, faustSettings, runPlugin } from './plugins.js'
+import { checkPlugin, faustSettings, runPlugin } from './web-effects.js'
 
 // Run the actual browser worker on a separate thread, including transfers and termination.
 const bridge = new URL('data:text/javascript,' + encodeURIComponent(`
@@ -16,7 +16,7 @@ const bridge = new URL('data:text/javascript,' + encodeURIComponent(`
 const active = new Set()
 class Worker extends Thread {
   constructor(url) {
-    assert.equal(url.href, new URL('./plugins-worker.js', import.meta.url).href)
+    assert.equal(url.href, new URL('./web-effects-worker.js', import.meta.url).href)
     super(bridge, { workerData: url.href })
     active.add(this)
     this.on('message', data => this.onmessage?.({ data }))

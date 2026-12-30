@@ -264,7 +264,7 @@ start().catch((error) => say(error.message))
   </form>
 </section>
 <script type="module">
-import { checkPlugin, runPlugin } from '../../web/plugins.js'
+import { checkPlugin, runPlugin } from '../../web/web-effects.js'
 
 const field = name => document.getElementById('offline-' + name)
 field('test').addEventListener('submit', async event => {

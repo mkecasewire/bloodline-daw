@@ -1,5 +1,5 @@
 // One check or one render per disposable worker. The caller ends it on completion, cancellation or timeout.
-import { checkAudio, compilePlugin, pluginMath } from './plugins.js'
+import { checkAudio, compilePlugin, pluginMath } from './web-effects.js'
 
 const BLOCK = 128
 const PAGE = 65536
