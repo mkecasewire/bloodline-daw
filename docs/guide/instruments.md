@@ -14,11 +14,17 @@ on a track. Many are free to download. Check the licence before you publish musi
    gets the sound instead. Undo brings back what was there.
 
 You can also start from the panel: open the **Instrument** tab, click the name of the instrument
-and choose **SF2 / SFZ**. **Choose sound…** picks another sound from the same file.
+and choose **SF2 / SFZ**. **SF2 or SFZ file…** picks another sound from the same file.
 
 Only the recordings of the sound you choose are kept. They are part of the song, so a saved
 project file opens on another computer without the SF2 or SFZ file. Two tracks with the same
 instrument share its recordings.
+
+## Use it in other songs
+
+Click the name of the sound in the panel and choose **Save sound…**. The instrument is then in that
+list in every song, with its settings and recordings, and you do not need the file any more.
+[Shape the sound](sound.md) says more about your own sounds.
 
 ## Settings
 
