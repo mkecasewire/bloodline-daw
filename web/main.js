@@ -4,8 +4,10 @@ import { start } from './blood-ui/host.js'
 import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
 import { connectClipJobs } from './clip-job.js'
+import { registerEdits } from './edits-worker.js'
 import { connectFolders } from './folders.js'
 import { createGuide } from './help.js'
+import { createIdeas } from './ideas.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { createOutput } from './output.js'
 import { createPlugins } from './plugins.js'
@@ -46,14 +48,21 @@ const EFFECT = {
   findCompanion: 44,
   showCode: 45,
   enterCode: 46,
-  tuner: 90,
   scanPlugins: 47,
   pluginWindow: 48,
+  hearIdea: 55,
+  stopIdea: 56,
+  addIdea: 57,
   chooseInput: 85,
   countIn: 86,
   measureDelay: 87,
+  tuner: 90,
+  trimClip: 100,
   guide: 136,
+  chooseMidi: 138,
+  saveMidi: 139,
 }
+const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53 }
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
 const DEMO_BPM = 112
@@ -66,6 +75,10 @@ const WAV_FRAME = 6
 const MEASURE_FRAMES = 4096
 // Read in larger pieces, because the page draws between them.
 const READ_BYTES = 16 * MEASURE_FRAMES * WAV_FRAME
+// The limit of `midi.read`.
+const MAX_MIDI_BYTES = 32_000_000
+// What `saveMidi` is asked for: everything, one track or the selected clips.
+const MIDI_NAMES = ['Bloodline song.mid', 'Bloodline track.mid', 'Bloodline clips.mid']
 
 const surface = document.getElementById('surface')
 const openGuide = createGuide(document.getElementById('guide'), surface)
@@ -75,6 +88,7 @@ const picker = document.getElementById('files')
 const setPicker = document.getElementById('live-set')
 const folderPicker = document.getElementById('audio-folder')
 const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline' })
+const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
 
 let ui = null
 let revision = 0n
@@ -84,6 +98,8 @@ let saveTimer = 0
 let projectFile = null
 let opening = null
 let jobs = Promise.resolve()
+let restoring = false
+let forceWhole = false
 
 const lines = new Set()
 function show(text) {
@@ -118,7 +134,19 @@ document.getElementById('dismiss').addEventListener('click', () => {
 
 const store = await openStore(show)
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
-const audio = createAudio({ store: clipJobs.audioStore, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show, processed: (id) => pluginTracks.sample(id) })
+const ideas = createIdeas({
+  ui: () => ui,
+  rate: () => audio.sampleRate(),
+  preview: () => audio.preview,
+  select: selectPreview,
+  importSample,
+  cancel: (id) => ui.exports.app_import_cancel(ui.handle, id),
+  keep: store.putSample,
+  report: show,
+})
+const audioStore = { sample: (id) => ideas.sample(id) ?? clipJobs.audioStore.sample(id) }
+const audio = createAudio({ store: audioStore, readPlan: enginePlan, onState, onPreview, onSound: () => sendHostState(), report: show, processed: (id) => pluginTracks.sample(id) })
+registerEdits(clipJobs)
 const settings = openSettings()
 const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: openRenders() })
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
@@ -131,9 +159,9 @@ const output = createOutput({
   report: show,
 })
 // Added before the UI host's own listener, which closes the app when the page goes away.
-addEventListener('pagehide', saveNow)
+addEventListener('pagehide', saveBeforeLeaving)
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) saveNow()
+  if (document.hidden) saveBeforeLeaving()
   else audio.resume()
 })
 for (const type of ['pointerdown', 'pointerup', 'keydown']) addEventListener(type, audio.gesture, { capture: true })
@@ -147,6 +175,10 @@ try {
   if (saved && !lend(opened.exports, [saved], (ptr, length) => opened.exports.app_load(opened.handle, ptr, length))) {
     store.protect()
     show('The saved project could not be opened. It is kept, but changes are not saved until you start a new project.')
+  } else if (saved) {
+    // Only resume the view of the autosave. Opening a file starts with its own fit.
+    const view = settings.get('arrangement')
+    if (validView(view)) opened.exports.app_restore_view(opened.handle, view.zoom, view.left, view.top)
   }
   ui = opened
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
@@ -166,13 +198,18 @@ function onFrame() {
 }
 
 function onPreview(id, seconds, playing) {
-  if (id < 0) return // Temporary Before and After audio has no file row.
+  if (id < 0) return playing || ideas.ended(id) // Temporary audio has no file row.
   ui.exports.app_preview_state(ui.handle, id, seconds, playing)
   ui.wake()
 }
 
+function selectPreview() {
+  clipJobs.select(audio.preview, ideas.playing() || ui.exports.app_preview_sample(ui.handle))
+}
+
 function update() {
-  clipJobs.select(audio.preview, ui.exports.app_preview_sample(ui.handle))
+  if (restoring) return
+  selectPreview()
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
   const now = ui.exports.app_revision(ui.handle)
   if (now === revision) return
@@ -189,8 +226,14 @@ function update() {
 }
 
 function perform(effect, argument) {
+  if (Object.values(VERSIONS).includes(effect)) return enqueue(() => versions(effect, argument))
   if (effect >= 67 && effect <= 69) return clipJobs.perform(effect, argument, audio.preview)
   switch (effect) {
+    case EFFECT.trimClip: {
+      const { clip, after } = clipJobs
+      if (after && !ui.exports.app_clip_trim(ui.handle, clip, after.offset, after.dur)) show('The clip could not be trimmed')
+      return ui.wake()
+    }
     case EFFECT.preview:
       return audio.preview.play()
     case EFFECT.stopPreview:
@@ -242,6 +285,10 @@ function perform(effect, argument) {
       const file = projectFile
       return enqueue(() => openProjectFile(file))
     }
+    case EFFECT.chooseMidi:
+      return midiPicker.click()
+    case EFFECT.saveMidi:
+      return saveMidi(MIDI_NAMES[argument])
     case EFFECT.newProject:
       media.stop(true)
       opening = null
@@ -249,6 +296,9 @@ function perform(effect, argument) {
       return store.clear()
     case EFFECT.tuner: return openTuner(audio.context(), settings)
     case EFFECT.guide: return openGuide()
+    case EFFECT.hearIdea: return ideas.hear()
+    case EFFECT.stopIdea: return ideas.stop()
+    case EFFECT.addIdea: return ideas.add(enqueue)
     case EFFECT.preferences:
       settle(output.refresh())
       return settle(sendStorage())
@@ -369,17 +419,30 @@ function projectJson(handle) {
   return pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_save(handle, ptr, length))
 }
 
-function saveNow() {
+function validView(view) {
+  return [view?.zoom, view?.left, view?.top].every(Number.isFinite) && view.zoom > 0 && view.left >= 0 && view.top >= 0
+}
+
+function saveBeforeLeaving() {
+  saveNow()
+  // Moving the view alone doesn't change the project revision or start the save timer.
+  if (!ui || opening || !store.writable()) return
+  const { exports, handle } = ui
+  const view = { zoom: exports.app_view(handle, 0), left: exports.app_view(handle, 1), top: exports.app_view(handle, 2) }
+  if (validView(view)) settings.set('arrangement', view)
+}
+
+async function saveNow(force = false) {
   // While a file is being opened, the old project must not be written over it.
-  if (!saveTimer || opening) return
+  if ((!saveTimer && force !== true) || opening) return false
   clearTimeout(saveTimer)
   saveTimer = 0
   const json = projectJson(ui.handle)
-  if (!json.length) return
-  store.saveProject(json).then((ok) => {
-    // A newer change is still waiting to be saved.
-    if (!saveTimer) sendHostState(ok ? SAVE.saved : SAVE.failed)
-  })
+  if (!json.length) return false
+  const ok = await store.saveProject(json)
+  // A newer change may still be waiting to be saved.
+  if (!saveTimer) sendHostState(ok ? SAVE.saved : SAVE.failed)
+  return ok
 }
 
 function onState({ position, playing, peaks, measured }) {
@@ -420,7 +483,7 @@ async function importSample(name, { rate, channels }) {
   return id
 }
 
-const media = connectFolders({ picker: document.getElementById('import-folder'), enqueue, show, status, decode: audio.decode, offerProjectFile, openLiveSet, importFile })
+const media = connectFolders({ picker: document.getElementById('import-folder'), enqueue, show, status, decode: audio.decode, offerProjectFile, openLiveSet, importMidi, importFile })
 
 /** Feeding the last frame already fills Project audio. A point also places the sample on the lanes. */
 async function importFile({ file, tags, sample }, point, previous, signal) {
@@ -578,7 +641,25 @@ async function keepTake() {
   }
 }
 
+/** Hands a MIDI file to the app, which says in the status bar what came of it. */
+async function importMidi(file, x, y) {
+  if (file.size > MAX_MIDI_BYTES) throw Error('it is too large')
+  const { exports, handle } = ui
+  const name = new TextEncoder().encode(file.name.replace(/\.[^.]+$/, '') || file.name)
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  status('')
+  lend(exports, [name, bytes], (...slices) => exports.app_midi_import(handle, ...slices, x, y))
+  ui.wake()
+}
+
+function saveMidi(name) {
+  const { exports, handle } = ui
+  const bytes = pull(exports, Uint8Array, (ptr, length) => exports.app_midi_file(handle, ptr, length))
+  download(new Blob([bytes], { type: 'audio/midi' }), name)
+}
+
 async function loadDemo() {
+  await keepCurrent()
   const progress = 'Making the demo song…'
   status(progress)
   const { exports, handle } = ui
@@ -657,6 +738,7 @@ async function findAudio(search) {
 
 /** Decodes and converts the audio that was found, then replaces the project with the set. */
 async function buildLiveSet() {
+  await keepCurrent()
   const { exports, handle } = ui
   const { needs, found } = liveSet
   const ids = new Uint32Array(needs.sources.length)
@@ -887,11 +969,13 @@ async function measureFile(plan) {
   }
 }
 
-picker.addEventListener('change', () => {
-  const files = [...picker.files]
-  picker.value = ''
-  media.start(files, [-1, -1])
-})
+for (const input of [picker, midiPicker]) {
+  input.addEventListener('change', () => {
+    const files = [...input.files]
+    input.value = ''
+    media.start(files, [-1, -1])
+  })
+}
 
 setPicker.addEventListener('change', () => {
   const [file] = setPicker.files
@@ -965,3 +1049,70 @@ addEventListener(
   },
   { capture: true, passive: false },
 )
+
+// Project versions. Flush an edit even when its autosave timer has not fired yet.
+async function saveCurrent() {
+  if (!(await saveNow(true))) throw Error('Could not save this project. It has not been replaced.')
+}
+
+async function keepCurrent(name) {
+  // Demo and Live imports can still run in memory when this tab cannot save.
+  if (!store.writable()) return
+  await saveCurrent()
+  if (!(await store.keepVersion(name))) throw Error('Could not keep the current version.')
+}
+
+async function versions(effect, id) {
+  const { exports, handle } = ui
+  try {
+    if (effect === VERSIONS.restore) {
+      await restore(id)
+      return
+    }
+    if (effect === VERSIONS.keep) {
+      const name = pull(exports, Uint8Array, (ptr, n) => exports.app_version_name(handle, ptr, n))
+      await keepCurrent(new TextDecoder().decode(name))
+    }
+    if (effect === VERSIONS.remove && !(await store.deleteVersion(id))) throw Error('Could not delete that version.')
+  } catch (error) {
+    show(error.message)
+  }
+  const rows = (await store.versions()).map((v) => ({ ...v, time: new Date(v.time).toLocaleString() }))
+  const json = new TextEncoder().encode(JSON.stringify({ writable: store.writable(), rows }))
+  lend(exports, [json], (ptr, n) => exports.app_versions(handle, ptr, n))
+  ui.wake()
+}
+
+// A pending engine update must not start uploading the old recordings while their IDs change.
+function enginePlan(material) {
+  if (restoring) return new Float64Array()
+  const plan = readPlan(forceWhole ? 0 : material)
+  forceWhole = false
+  return plan
+}
+
+async function restore(id) {
+  if (take) throw Error('Stop recording before you open another project.')
+  const preview = await store.readVersion(id)
+  if (!preview || !withHiddenApp((app) => loadInto(app, preview))) {
+    throw Error('This version cannot be opened. Your project is unchanged.')
+  }
+  await saveCurrent()
+  restoring = true
+  try {
+    audio.stop()
+    audio.seek(0)
+    clipJobs.perform(68, 0, audio.preview) // Cancel prepared audio before sample IDs change.
+    audio.preview.select(0)
+    audio.dropSamples()
+    if (!(await store.restoreVersion(id))) throw Error('Could not restore this version.')
+    if (!loadInto(ui.handle, await store.project())) throw Error('Could not open the restored project.')
+    revision = ui.exports.app_revision(ui.handle)
+  } finally {
+    restoring = false
+    forceWhole = true
+    syncPlugins()
+    audio.planChanged()
+    ui.wake()
+  }
+}

@@ -2,7 +2,7 @@
 import { gather, decodeAll } from './gather.js'
 
 /** Connects the folder picker and drop target to the page's import queue. */
-export function connectFolders({ picker, enqueue, show, status, decode, offerProjectFile, openLiveSet, importFile }) {
+export function connectFolders({ picker, enqueue, show, status, decode, offerProjectFile, openLiveSet, importMidi, importFile }) {
   const progress = (text) => status('\x1f' + text)
   const pending = new Set()
   picker.addEventListener('change', () => {
@@ -38,12 +38,27 @@ export function connectFolders({ picker, enqueue, show, status, decode, offerPro
         const place = !folder && files.length <= 4 ? point : null
         const messages = problems.map((p) => p.message)
         if (notice) messages.push(notice)
-        const sounds = files.filter(({ path, kind }) => {
-          if (kind === 'audio' || kind === 'video') return true
-          const reason = { live: 'a Live set', project: 'a project', midi: 'a MIDI file' }[kind] || 'not audio or video'
-          messages.push(`${path} was skipped: ${reason}.`)
-          return false
-        })
+        const sounds = []
+        const midi = []
+        for (const item of files) {
+          const { path, kind } = item
+          if (kind === 'audio' || kind === 'video') sounds.push(item)
+          else if (!folder && kind === 'midi') midi.push(item)
+          else {
+            const reason = { live: 'a Live set', project: 'a project', midi: 'a MIDI file' }[kind] || 'not audio or video'
+            messages.push(`${path} was skipped: ${reason}.`)
+          }
+        }
+        // Loose MIDI files make note clips, with their own import report from the app.
+        for (const { file, path } of midi) {
+          if (signal.aborted) break
+          try {
+            await importMidi(file, ...point)
+          } catch (error) {
+            messages.push(`${path} was not imported: ${error.message}.`)
+          }
+        }
+        if (midi.length && !sounds.length && !messages.length && !signal.aborted) return
         const ids = new Map()
         let duplicates = 0
         const result = await decodeAll(sounds, {

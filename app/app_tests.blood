@@ -2137,3 +2137,374 @@ test "ripple commands appear for a range and edit even the unselected track in o
         assert clips(r) == START
     }
 }
+
+// MIDI files
+
+priv fn part(name: str, channel: u8, xs: [(f64, f64, u8)]) -> midi.Track {
+    midi.Track { name: name.clone(), channel, notes: [midi.Note { start: x.0, length: x.1, pitch: x.2, velocity: 100 } for x in xs] }
+}
+
+priv fn file_of(song: midi.Song) -> Vec<u8> {
+    let .Ok(file) = midi.write(song) else { assert false; return [] }
+    file.bytes
+}
+
+// The parts of the file made last: name, channel, and each note as pitch:start+length@velocity.
+priv fn exported(m: Model) -> Vec<str> {
+    let .Ok(got) = midi.read(m.midi_file) else { assert false; return [] }
+    [ "${t.name} ${t.channel} ${std.text.join([ "${n.pitch}:${short_number(n.start, 3)}+${short_number(n.length, 3)}@${n.velocity}" for n in t.notes], " ")}" for t in got.song.tracks]
+}
+
+// Notes from beat `from` on, one after another on 12 keys.
+priv fn run(count: u64) -> Vec<(f64, f64, u8)> { [(i.to_f64() / 4.0, 0.25, (60 + i % 12).to_u8()) for i in 0..count] }
+
+test "a file becomes tracks with instruments, in one step, and comes out the same" {
+    let song = midi.Song {
+        tracks: [
+            part("Piano", 0, [(0.0, 1.5, 60), (0.5, 0.25, 64), (7.0, 1.0, 67)]),
+            part("Conductor", 3, []),
+            part("Bass", 1, [(13.0, 3.0, 36)]),
+            part("Kit", 9, [(0.0, 0.1, 35), (1.0, 0.1, 38), (2.0, 0.1, 80)]),
+        ]
+        tempos: [midi.Tempo { beat: 0.0, bpm: 96.0 }, midi.Tempo { beat: 8.0, bpm: 150.0 }]
+        signatures: [midi.Signature { beat: 0.0, numerator: 6, denominator: 8 }]
+    }
+    song.tracks[0].controls.push(midi.Control { beat: 1.0, number: 64, value: 127 })
+    let r = Rig.empty()
+    let before = r.m.song.project().to_owned()
+    assert r.m.import_midi("song", file_of(song), -1.0, -1.0)
+    r.redraw()
+    let p = r.m.song.project()
+    assert p.bpm == 96.0 && p.beats_per_bar == 3
+    assert [t.name.clone() for t in p.tracks] == ["Piano", "Bass", "Kit"]
+    assert [if t.instrument is .Some(d) && d.on { d.kind } else { 0u32 } for t in p.tracks] == [catalog.SYNTH, catalog.SYNTH, catalog.DRUMS]
+    assert p.tracks.view_of().all({ t => t.gain == 0.5 })
+    // Whole bars, from the first note's to the last one's.
+    assert clips(r) == "0:0+9 1:12+6 2:0+3"
+    assert r.m.picked.len() == 3
+    assert r.m.notice == "Imported 3 parts from song at 96 BPM. Left out: tempo changes, the sound of 1 drum note that no pad plays, pedals and controllers."
+
+    on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
+    assert r.m.effects[r.m.effects.len() - 1] == (139, 0.0)
+    let piano = "60:0+1.5@100 64:0.5+0.25@100 67:7+1@100"
+    assert exported(r.m) == ["Piano 0 $piano", "Bass 1 36:13+3@100", "Kit 9 36:0+0.1@100 38:1+0.1@100 80:2+0.1@100"]
+    let .Ok(got) = midi.read(r.m.midi_file) else { assert false; return }
+    assert got.song.tempos[0].bpm == 96.0 && got.song.signatures[0].numerator == 3 && got.song.signatures[0].denominator == 4
+
+    // A second file joins the song at its tempo, and one undo takes each away.
+    assert r.m.import_midi("song", file_of(song), at(0.0), 400.0)
+    assert r.m.song.project().tracks.len() == 6 && r.m.bpm() == 96.0
+    assert r.m.song.undo() && r.m.song.project().tracks.len() == 3
+    assert r.m.song.undo() && r.m.song.project() == before && !r.m.song.can_undo()
+}
+
+test "a track or selected clips alone, as they are cut and heard" {
+    let r = Rig.new()
+    assert r.m.import_midi("two", file_of(midi.Song { tracks: [part("One", 0, run(16)), part("Two", 0, [(1.0, 2.0, 50)])] }), at(4.0), 400.0)
+    let p = r.m.song.project()
+    assert p.bpm == 120.0 && clips(r) == "$START 2:4+4 3:4+4"
+    assert r.m.notice == "Imported 2 parts from two at 120 BPM."
+    let (one, two) = (r.m.picked[0], r.m.picked[1])
+    on(mut r.m, .ExportMidi { scope: .Track { id: r.m.song.project().tracks[3].id } }, ui.Cmds.new())
+    assert exported(r.m) == ["Two 0 50:5+2@100"]
+    r.m.song.trim_start(one, 7.5)
+    r.m.song.trim_end(two, 6.0)
+    r.m.picked = [one, two]
+    on(mut r.m, .ExportMidi { scope: .Clips }, ui.Cmds.new())
+    assert exported(r.m) == ["One 0 62:3.5+0.25@100 63:3.75+0.25@100", "Two 1 50:1+1@100"]
+    // Audio alone makes no file.
+    let made = r.m.effects.len()
+    on(mut r.m, .ExportMidi { scope: .Track { id: r.m.song.project().tracks[0].id } }, ui.Cmds.new())
+    assert r.m.effects.len() == made && r.m.notice == "There are no notes to export."
+}
+
+test "more tracks than channels, and more parts than fit" {
+    let r = Rig.empty()
+    let song = midi.Song { tracks: [part("Part ${i + 1}", (i % 16).to_u8(), [(i.to_f64(), 1.0, (40 + i).to_u8())]) for i in 0..40u64] }
+    assert r.m.import_midi("forty", file_of(song), -1.0, -1.0)
+    r.redraw()
+    assert r.m.song.project().tracks.len() == 40
+    on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
+    let got = exported(r.m)
+    assert got.len() == 40 && got[0] == "Part 1 0 40:0+1@100" && got[39].ends_with("79:39+1@100")
+
+    let many = midi.Song { tracks: [part("", 0, run(1)) for _ in 0..300u64] }
+    assert r.m.import_midi("many", file_of(many), -1.0, -1.0)
+    assert r.m.song.project().tracks.len() == session.MAX_TRACKS && r.m.notice.contains("Left out: 84 parts without room")
+    // Nothing fits any more.
+    let full = r.m.song.project().to_owned()
+    assert !r.m.import_midi("more", file_of(song), -1.0, -1.0) && r.m.notice.contains("no room")
+    assert r.m.song.project() == full
+    assert r.m.song.undo() && r.m.song.project().tracks.len() == 40
+}
+
+test "a hundred thousand notes" {
+    // The reader and writer take 200,000 events, two for a note.
+    let r = Rig.empty()
+    let song = midi.Song { tracks: [part("Long", 0, run(99_990))] }
+    assert r.m.import_midi("long", file_of(song), -1.0, -1.0)
+    r.redraw()
+    on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
+    assert r.m.effects.len() == 1
+    let .Ok(back) = midi.read(r.m.midi_file) else { assert false; return }
+    assert back.song.tracks[0].notes == song.tracks[0].notes
+    // Twice as many are stored, but no longer fit in a file. A third time is beyond a project.
+    assert r.m.import_midi("long", r.m.midi_file, -1.0, -1.0)
+    on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
+    assert r.m.effects.len() == 1 && r.m.notice.contains("exceeds")
+    assert !r.m.import_midi("long", r.m.midi_file, -1.0, -1.0) && r.m.song.project().tracks.len() == 2
+}
+
+test "files without a tempo or an end, with several channels in a track, and with nothing to use" {
+    // One track at 96 ticks a beat; the count of bytes goes in the middle.
+    let head: [u8; 21] = [77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 77, 84, 114, 107, 0, 0, 0]
+    // Two notes, one on the drum channel and one still held where the file stops.
+    let events: [u8; 13] = [0, 0x90, 60, 100, 0, 0x99, 36, 127, 96, 0x89, 36, 0, 0]
+    let file: Vec<u8> = [b for b in head]
+    file.push(12)
+    for b in events[0..12] { file.push(b) }
+    let r = Rig.empty()
+    r.m.song.set_bpm(140.0)
+    assert r.m.import_midi("raw", file, -1.0, -1.0)
+    let p = r.m.song.project()
+    assert p.bpm == 140.0 && [t.name.clone() for t in p.tracks] == ["raw 1", "raw drums"] && clips(r) == "0:0+4 1:0+4"
+    assert (r.m.song.clip_notes(p.clips[0].id) ?? [])[0].length == 1.0
+
+    let before = r.m.song.revision()
+    for bad in [Vec.new<u8>(), file[0..20].to_vec(), file[0..30].to_vec(), file_of(midi.Song {})] {
+        assert !r.m.import_midi("bad", bad, -1.0, -1.0) && r.m.notice.starts_with("bad was not imported")
+    }
+    assert !r.m.import_midi("raw", file, std.f64.NAN, 0.0) && r.m.song.revision() == before
+}
+
+test "Z zooms a tiny clip to the limit and Shift+Z restores the exact view" {
+    let r = Rig.new()
+    for _ in 0..18 { r.m.song.add_track("more") }
+    r.redraw()
+    r.click(0, at(9.0), strip(0.0))
+    assert r.m.song.trim_end(r.m.picked[0], 8.125)
+    r.m.zoom = 38.75
+    assert r.m.wheel(at(5.0), wave(0.0), 37.5, 92.25, 0)
+    let before = (r.m.left, r.m.top, r.m.zoom)
+    let revision = r.m.song.revision()
+    r.key(0, 122.0)
+    assert r.m.zoom == MAX_ZOOM
+    assert r.m.x_of(8.0) >= 0.0 && r.m.x_of(8.125) <= r.m.timeline_w()
+    assert r.m.wheel(at(5.0), wave(0.0), 15.0, 177.0, 0)
+    assert r.m.top != before.1
+    r.key(SHIFT, 122.0)
+    assert (r.m.left, r.m.top, r.m.zoom) == before
+    assert r.m.song.revision() == revision
+}
+
+test "Z fits all selected clips, a time range or the loop with room to spare" {
+    let r = Rig.new()
+    let width = r.m.timeline_w()
+    assert r.m.song.set_loop(8.0, 32.0)
+    r.key(CTRL, 97.0)
+    assert r.m.picked.len() == 3
+    r.key(0, 122.0)
+    assert r.m.left == 0.0 && r.m.x_of(12.0) > width * 0.9 && r.m.x_of(12.0) < width
+    r.key(SHIFT, 122.0)
+    r.drag(0, (at(3.0), wave(0.0)), (at(9.0), wave(1.0)))
+    assert range(r) == "3-9:2"
+    r.key(0, 122.0)
+    assert (r.m.x_of(3.0) - width * 0.04).abs() < 0.001
+    assert (r.m.x_of(9.0) - width * 0.96).abs() < 0.001
+    r.key(SHIFT, 122.0)
+    r.click(0, at(6.0), wave(0.0))
+    assert r.m.picked.is_empty() && r.m.range.is_none()
+    r.key(0, 122.0)
+    assert (r.m.x_of(8.0) - width * 0.04).abs() < 0.001
+    assert (r.m.x_of(32.0) - width * 0.96).abs() < 0.001
+    assert r.m.song.set_loop(0.0, 50000.0)
+    r.key(0, 122.0)
+    assert r.m.zoom == MIN_ZOOM
+}
+
+test "plus and minus zoom about the marker when stopped and the playhead when playing" {
+    for playing in [false, true] {
+        let r = Rig.new()
+        r.m.marker = 3.0
+        r.m.left = 2.0
+        r.m.place(4.0, playing)
+        for (mods, code) in [(SHIFT, 43.0f64), (0, 45.0)] {
+            let (left, zoom) = (r.m.left, r.m.zoom)
+            // Read the moving playhead at the event, before the next redraw advances the clock.
+            r.send(7, mods, code, 0.0)
+            let beat = if playing { r.m.playhead() } else { r.m.marker }
+            assert (r.m.x_of(beat) - (beat - left) * zoom).abs() < 0.001
+            if code == 43.0 { assert r.m.zoom > zoom } else { assert r.m.zoom < zoom }
+        }
+    }
+}
+
+test "Page Down and Page Up move one visible timeline width at the current zoom" {
+    let r = Rig.new()
+    assert r.m.song.set_loop(0.0, 200.0)
+    r.m.zoom = 37.5
+    r.m.left = 1.5
+    r.key(0, 63277.0)
+    assert (r.m.x_of(1.5) + r.m.timeline_w()).abs() < 0.001
+    r.key(0, 63276.0)
+    assert (r.m.left - 1.5).abs() < 0.000001 && r.m.zoom == 37.5
+}
+
+test "zoom and page keys leave the view alone while editing a clip name" {
+    let r = Rig.new()
+    r.click(0, at(9.0), strip(0.0))
+    r.key(0, 122.0)
+    r.key(0, F2)
+    let before = (r.m.left, r.m.top, r.m.zoom)
+    for (mods, code) in [(SHIFT, 122.0f64), (0, 122.0), (SHIFT, 43.0), (0, 45.0), (0, 63276.0), (0, 63277.0)] {
+        r.key(mods, code)
+        assert r.m.edit is .Some(e) && e.what is .ClipName { .. }
+        assert (r.m.left, r.m.top, r.m.zoom) == before
+    }
+}
+
+test "Follow menu centres during play, pauses on scroll and can switch to pages or off" {
+    let r = Rig.new()
+    assert r.m.song.set_loop(0.0, 300.0)
+    let revision = r.m.song.revision()
+    r.click_on(0, "Follow the playhead")
+    r.click_on(0, "Centre the playhead")
+    r.m.marker = 50.0
+    r.key(0, 32.0)
+    for _ in 0..4 {
+        r.redraw()
+        assert (r.m.x_of(r.m.playhead()) - r.m.timeline_w() / 2.0).abs() < 0.01
+    }
+    assert r.m.wheel(at(1.0), wave(0.0), -96.0, 0.0, 0)
+    let left = r.m.left
+    r.redraw()
+    assert r.m.left == left
+    r.click_on(0, "Follow the playhead")
+    r.click_on(0, "Follow by pages")
+    r.m.place(80.0, true)
+    r.redraw()
+    assert r.m.x_of(r.m.playhead()).abs() < 0.01
+    r.click_on(0, "Follow the playhead")
+    r.click_on(0, "Turn follow off")
+    let stay = r.m.left
+    r.m.place(0.0, true)
+    r.redraw()
+    assert r.m.left == stay && !r.m.follow && r.m.song.revision() == revision
+}
+
+test "a browser view clamps to the loaded song and never changes the project" {
+    let h = open_surface(1280.0, 720.0, false)
+    let rev = app_revision(h)
+    assert app_restore_view(h, 72.25, 3.5, 400.0)
+    assert app_view(h, 0) == 72.25 && app_view(h, 1) == 3.5 && app_view(h, 2) == 0.0
+    assert app_view(h, 3) == 0.0 && app_view(0, 0) == 0.0
+    assert !app_restore_view(0, 12.0, 0.0, 0.0)
+    for bad in [std.f64.NAN, std.f64.INFINITY, -1.0] {
+        assert !app_restore_view(h, bad, 0.0, 0.0)
+        assert !app_restore_view(h, 12.0, bad, 0.0)
+        assert !app_restore_view(h, 12.0, 0.0, bad)
+    }
+    assert !app_restore_view(h, 0.0, 0.0, 0.0)
+    assert app_view(h, 0) == 72.25 && app_view(h, 1) == 3.5
+    assert app_revision(h) == rev && close_surface(h)
+}
+
+test "the project menu asks for earlier versions and Escape returns to the song" {
+    let r = Rig.new()
+    r.press_button("Project menu")
+    assert r.controls("Earlier versions…").len() == 1
+    r.press_button("Earlier versions…")
+    assert r.m.effects.len() == 1 && r.m.effects[0] == (50, 0.0)
+    r.key(0, 27.0)
+    assert r.m.menu is .None && clips(r) == START
+}
+
+priv fn Rig.versions(mut r: Rig, writable: bool) {
+    r.press_button("Project menu")
+    r.press_button("Earlier versions…")
+    let rows: Vec<str> = []
+    for i in 0..7 {
+        rows.push("{\"id\":${40-i},\"name\":\"Mix ${i}\",\"time\":\"09:41\",\"tracks\":2,\"clips\":3,\"seconds\":90}")
+    }
+    let json = "{\"writable\":${writable},\"rows\":[${std.text.join(rows, ",")}]}"
+    assert r.m.show_versions(std.bytes.of_str(json))
+    r.redraw()
+}
+
+test "versions page by date and ask before deleting the displayed version" {
+    let r = Rig.new()
+    r.versions(true)
+    assert r.controls("Restore").len() == 6
+    let (_, y, _, h) = r.control("Close")
+    assert y + h <= (r.m.h + 390.0) / 2.0
+    r.press_button("Older")
+    assert r.controls("Restore").len() == 1
+    r.press_button("Delete…")
+    assert r.m.effects.len() == 1
+    r.press_button("Cancel")
+    assert r.controls("Delete version").is_empty()
+    r.press_button("Delete…")
+    r.press_button("Delete version")
+    assert r.m.effects.len() == 2 && r.m.effects[1] == (53, 34.0)
+    r.key(0, 27.0)
+    assert r.m.menu is .Versions && clips(r) == START
+}
+
+test "restore uses the version id and the newest version comes first" {
+    let r = Rig.new()
+    r.versions(true)
+    r.press_button("Older")
+    r.press_button("Newer")
+    r.press_button("Restore")
+    assert r.m.effects.len() == 2 && r.m.effects[1] == (52, 40.0)
+    assert r.m.versions.busy && clips(r) == START
+}
+
+test "keeping a version needs a name and Enter submits it" {
+    let r = Rig.new()
+    r.versions(true)
+    r.press_button("Keep this version")
+    assert r.m.effects.len() == 1
+    r.press_button("Version name")
+    r.m.versions.field.set("Bridge")
+    r.redraw()
+    r.key(0, 13.0)
+    assert r.m.effects.len() == 2 && r.m.effects[1] == (51, 0.0)
+    assert r.m.versions.field.value == "Bridge"
+}
+
+test "a read-only tab can page through versions but cannot change history" {
+    let r = Rig.new()
+    r.versions(false)
+    assert r.controls("Restore").is_empty() && r.controls("Delete…").is_empty()
+    assert r.controls("Keep this version").is_empty()
+    r.press_button("Older")
+    r.press_button("Newer")
+    r.press_button("Close")
+    assert r.m.menu is .None && r.m.effects.len() == 1
+}
+
+test "malformed version lists and ids that cannot round trip are refused" {
+    let r = Rig.new()
+    r.versions(false)
+    assert !r.m.show_versions([255])
+    assert !r.m.show_versions(std.bytes.of_str("{\"writable\":true,\"rows\":[{\"id\":9007199254740993,\"name\":\"\",\"time\":\"\",\"tracks\":0,\"clips\":0,\"seconds\":0}]}"))
+    r.redraw()
+    assert r.controls("Restore").is_empty() && clips(r) == START
+}
+
+test "restoring an earlier version is refused while a take is in progress" {
+    let r = ready()
+    r.push("Record")
+    assert asked(mut r) == "86:4 9:1"
+    r.m.transport(1.5, true)
+    r.redraw()
+    r.versions(true)
+    assert asked(mut r) == "50:0"
+    r.press_button("Restore")
+    assert asked(mut r) == "" && r.m.taking() && !r.m.versions.busy
+    assert r.m.notice == "Stop recording before you open another project."
+    r.key(0, 27.0)
+    r.key(0, 32.0)
+    assert asked(mut r) == "2:0"
+}
