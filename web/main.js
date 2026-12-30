@@ -29,6 +29,7 @@ import { createRecorder, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
 import { openSettings } from './settings.js'
 import { openStore, savedSampleIds } from './store.js'
+import { createSteps } from './steps.js'
 import { createStretches } from './stretches.js'
 import { openTuner } from './tuner-panel.js'
 import { breathe, chunks, drainEffects, lend, planBpm, planSamples, pull } from './wasm.js'
@@ -80,6 +81,7 @@ const EFFECT = {
   hear: 190,
   leaveLate: 191,
   tuner: 90,
+  drumSteps: 121,
   trimClip: 100,
   guide: 136,
   launch: 154,
@@ -318,6 +320,7 @@ function storageProblem(error) {
   else problems.notice('page', error)
 }
 
+const steps = createSteps({ audio, readPlan, add: addSteps })
 registerEdits(clipJobs)
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
 let songPosition = 0
@@ -498,6 +501,7 @@ function update() {
   if (now === revision) return
   problems.step('edit')
   revision = now
+  steps.changed()
   // The engine crossfades from plan to plan, so it gets at most one per frame.
   planFrame ||= requestAnimationFrame(() => {
     planFrame = 0
@@ -614,6 +618,7 @@ function perform(effect, argument) {
       stretches.forget()
       audio.dropSamples()
       return store.clear()
+    case EFFECT.drumSteps: return steps.open(argument)
     case EFFECT.tuner: return openTuner(audio.context(), settings)
     case EFFECT.useKeys: return livePlay.useKeys(!!argument)
     case EFFECT.useMidi: return settle(useMidi())
@@ -928,6 +933,13 @@ async function importSample(name, { rate, channels }) {
     throw error
   }
   return id
+}
+
+function addSteps({ steps, bars, meter, swing, grid }) {
+  const placed = lend(ui.exports, [grid], (ptr, n) =>
+    ui.exports.app_steps_add(ui.handle, steps, bars, meter, swing, ptr, n))
+  if (!placed) throw Error('Check the meter, recording and available tracks and try again.')
+  ui.wake()
 }
 
 /** Imports files and places them at a point of the surface; a negative x means at the playhead. */

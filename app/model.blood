@@ -224,6 +224,7 @@ pub enum Msg {
     FindAudio
     BuildLiveSet
     Tuner
+    DrumSteps
     Arm { id: u32 }
     /// Starts or ends a take.
     Record

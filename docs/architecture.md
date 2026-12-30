@@ -32,7 +32,8 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `master/` | Blood package, builds `master.wasm` | tone, width and loudness of a finished mix |
 | `edits/` | Blood package, builds `edits.wasm` | edits that make a new recording: reverse, normalise, mono, silence at the ends |
 | `listen/` | Blood package for clip analysis in a worker | key, chords and separated parts |
-| `lab/`, `granular/`, `vocoder/` | Blood packages | notes turned into audio, two more sound makers |
+| `lab/` | Blood package, builds `lab.wasm` | notes and step grids turned into audio for Ideas and Drum steps |
+| `granular/`, `vocoder/` | Blood packages, not connected yet | two more sound makers |
 | `align/`, `beats/`, `reference/`, `notefx/`, `strings/`, `remix/` | Blood packages, not connected yet | fitting recordings together, beats of live playing, matching a reference, live note effects, plucked instruments, rearranged loops |
 | `advice/` | pure Blood package, not connected yet | offline checks of individual tracks and the mix |
 | `play/` | Blood package, builds `play.wasm`, not connected yet | playing an instrument live from keys |
@@ -454,6 +455,7 @@ app_stretch_drop(h, id: u32) -> bool             stretched audio that is no long
 app_stretches(h, mut out: [u32]) -> u32          the ids of all stretched audio there is
 app_import_end(h, id: u32, x: f32, y: f32) -> bool  places a clip where it was dropped; negative x adds it at the start marker, or at the playhead while playing
 app_import_cancel(h, id: u32) -> bool
+app_steps_add(h, steps: u32, bars: u32, meter: u32, swing: f64, grid: [f64]) -> bool    add a Drum machine note clip
 app_spectrum(h, mut out: [f64]) -> u32          8 words for the frequency view, 0 when hidden
 app_clip_source(h, clip: u32, mut out: [f64]) -> u32     6 words needed, 0 for a missing clip
 app_clip_replace(h, clip: u32, sample: u32, offset_s: f64, dur_s: f64) -> bool
@@ -818,6 +820,27 @@ closes a failed job. Below 1 the panel shows progress. At 1, data holds the harm
 offset, length, gain and fades. The host withholds each final chunk until all parts can be completed together.
 The session adds tracks directly below the source and sets only the original clip's gain to zero in one gesture.
 Failed and stopped jobs discard their imports. Only successful placements reach storage.
+
+## Drum steps
+
+Project → Drum steps sends effect `121` with the start marker in beats. The non-modal panel in `web/steps.js` keeps
+a pattern for this page only. A worker renders edits with the built-in pads of `synth.DRUMS` through `lab.wasm`.
+
+```
+lab_steps(steps: u32, bars: u32, meter: u32, swing: f64, bpm: f64, rate: f64,
+          style: u32, seed: u32, mut grid: [f64]) -> u64
+```
+
+The grid has eight rows of `bars × steps` strengths from 0 (silent) to 1. The rows are kick, snare, clap, closed and
+open hats, low and high toms, and cymbal. Each of 1–4 bars spans `meter` quarter notes and has 16 or 32 steps.
+Swing delays the second step of each pair by 0–0.5 of a step. Style 0 reads the grid. A one-based style number fills
+it from `patterns` before rendering. The result is a job for `lab_run`, `lab_read` and `lab_close`, or 0 on failure.
+Both channels are identical. The host uses one for the looping preview.
+
+The previous loop plays until an edit or tempo change has rendered. During playback the preview follows the song
+relative to the marker where the panel opened. Both the preview and Add to song use `patterns.step_notes` for
+pad keys, timing and strengths. The host gives `app_steps_add` the grid directly. It adds a Drum machine track and
+an editable note clip at the current marker in one undo step. The project stores neither the grid nor preview audio.
 
 ## Ideas
 

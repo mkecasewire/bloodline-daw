@@ -32,6 +32,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             item(mut v, "mixer", "Mixer", 170.0, m.mixer, Msg.ToggleMixer)
             item(mut v, "launcher", "Clip launcher", 170.0, m.launch.open, Msg.Launcher { act: .Toggle })
             item(mut v, "preferences", "Preferences", 170.0, false, Msg.Preferences { page: .Audio })
+            item(mut v, "steps", "Drum steps", 170.0, false, Msg.DrumSteps)
             item(mut v, "guide", "Guide", 170.0, false, Msg.Guide)
         }
         .Versions => draw_versions(mut v, m)
