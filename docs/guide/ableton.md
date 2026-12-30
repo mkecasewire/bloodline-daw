@@ -78,7 +78,8 @@ across; **Any** becomes any other one.
 Colours are the nearest that Bloodline has. A clip keeps its own colour if it looks different from its track. All clips are stretched in one way, which is
 closest to **Complex** in Live. Clips in **Beats**, **Tones** or **Texture** can sound
 different. After the import, clips with dashes under their name are still being stretched.
-Those that you can hear come first, then those on muted tracks.
+What plays next comes first, then the rest of what you can hear, then muted tracks. You can play
+the set meanwhile.
 
 ## Look through all your sets
 

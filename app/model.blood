@@ -594,6 +594,8 @@ pub struct Model {
     pub match_song: MatchSong = MatchSong {}
     /// Audio being made to freeze or bounce.
     pub render: Option<Rendering> = .None
+    /// How many clips and cells wait for their stretched audio.
+    pub stretching: u64 = 0
     pub live_play: LivePlay = LivePlay {}
     pub moves: Moves = Moves {}
     pub find: Finder = Finder {}

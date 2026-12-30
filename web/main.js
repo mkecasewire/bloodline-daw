@@ -51,7 +51,7 @@ import { openSettings } from './settings.js'
 import { SOUNDS_FILE } from './sound-file.js'
 import { openStore, savedSampleIds, whyRefused } from './store.js'
 import { createSteps } from './steps.js'
-import { createStretches } from './stretches.js'
+import { createStretches, stretchRows, workersFor } from './stretches.js'
 import { createSyncPanel } from './sync-panel.js'
 import { openTuner } from './tuner-panel.js'
 import { createMidiOut } from './midi-out.js'
@@ -449,7 +449,23 @@ const audio = createAudio({
   onEngineError: error => problems.notice('engine', error),
   onRenew: renewed,
 })
-const stretches = createStretches({ app: stretchCalls(), store, audio, wasm: loadEngine, report: show })
+let stretchModule
+const stretches = createStretches({
+  app: stretchCalls(), store, audio, report: show, room: () => workersFor(songPlaying),
+  wasm: () => (stretchModule ??= loadStretch()),
+})
+
+/** Compiled once, for all workers. */
+async function loadStretch() {
+  try {
+    const response = await fetch(new URL('./stretch.wasm', import.meta.url))
+    if (!response.ok) throw Error(`stretch.wasm could not be loaded (${response.status})`)
+    return await WebAssembly.compile(await response.arrayBuffer())
+  } catch (error) {
+    stretchModule = undefined
+    throw error
+  }
+}
 
 // A trap outside the frame callback (wheel, transport, etc.) can also reach the window.
 function markTrap(event) {
@@ -1048,6 +1064,7 @@ function perform(effect, argument) {
       songPlaying = true
       refreshReload()
       problems.step('play')
+      if (stretches.busy()) stretches.sync()
       return audio.play(argument)
     case EFFECT.stop:
       problems.step('stop')
@@ -1095,6 +1112,7 @@ function perform(effect, argument) {
       forceWhole = true
       return audio.planChanged()
     case EFFECT.seek:
+      if (stretches.busy()) stretches.sync()
       return audio.seek(argument)
     case FOLDERS.importFolder: return media.choose()
     case FOLDERS.stopImport: return media.stop()
@@ -1454,10 +1472,8 @@ function stretchCalls() {
   }
   return {
     ready: () => read('app_stretches', Uint32Array),
-    next() {
-      const [id, sample, speed, semitones, from, dur] = read('app_stretch_next', Float64Array)
-      return id && { id, sample, speed, semitones, from, dur }
-    },
+    next: () => stretchRows(read('app_stretch_next', Float64Array)),
+    started: (id, frames) => woken(ui.exports.app_stretch_started(ui.handle, id, frames)),
     done: (id, frames) => woken(ui.exports.app_stretch_done(ui.handle, id, frames)),
     drop: (id) => woken(ui.exports.app_stretch_drop(ui.handle, id)),
   }
@@ -1485,11 +1501,13 @@ function syncPlugins() {
   settle(plugins.find())
 }
 
-/** The plan once all audio is stretched and every track with plugins is processed. */
-async function finishedPlan() {
-  if (stretches.busy()) {
+/** The plan once every clip that is heard, or with `silent` every clip, is stretched and every track with plugins is processed. */
+async function finishedPlan({ silent = false } = {}) {
+  const what = silent ? 'clips' : 'heard'
+  stretches.sync()
+  if (stretches.busy(what)) {
     status('Stretching clips to the tempo…')
-    await stretches.settled()
+    await stretches.settled(what)
     status('')
   }
   syncPlugins()
@@ -2927,7 +2945,7 @@ async function startExport(settings) {
     // The place of the video and its file, as they are now.
     const shot = settings.film ? { file: film.file(), start: settings.start_s - film.at() } : null
     if (shot) Object.assign(settings, { format: settings.film, also: [] })
-    const plan = await finishedPlan()
+    const plan = await finishedPlan({ silent: !!settings.stems })
     controller.signal.throwIfAborted()
     const projectRate = audio.sampleRate()
     const wasm = await loadEngine()

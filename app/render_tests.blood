@@ -103,7 +103,7 @@ test "a track is not frozen or bounced while its audio is being stretched" {
     r.m.on_render(.Bounce)
     assert r.m.render.is_none() && r.m.notice.contains("still stretching")
     // Audio that cannot be stretched does not hold it up for ever.
-    let id = if r.m.song.next_stretch(0.0) is .Some(x) { x.id } else { 0 }
+    let id = r.m.song.next_stretches(0.0, 1).list[0].what.id
     let _ = r.m.song.end_stretch(id, 0)
     r.m.on_render(.Bounce)
     assert r.m.render.is_some()

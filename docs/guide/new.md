@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Play a song with many stretched clips almost at once.** Bloodline stretches what plays next first, several clips together, and
+  only the parts you use. The bottom line counts what is left. Read more in [Time and tempo](time.md).
 - **Name launcher loops and choose which part of them plays.** Press **F2** for a name and **Enter** for the picture of the
   recording, then drag across it. A loop that plays changes at its next round. [Launcher: Start and length of the cell…](app)
   Read more in [Launching loops](launcher.md).

@@ -42,7 +42,10 @@ bars when you change the tempo of the song, and its pitch stays the same.
 - **Clip tempo** is the tempo of the recording. Correct it if the clip drifts.
 - **Pitch** moves the clip up or down in semitones.
 - Dashes under the name of a clip mean that Bloodline is still stretching it. Until then you
-  hear it in time with a rougher sound.
+  hear it in time, but higher or lower than it should be. The bottom line counts the clips that are left.
+- Bloodline stretches what plays next from the playhead first, and a long recording sounds right there
+  before the rest of it is done. Of a long recording it stretches only the parts that your clips play.
+- An export waits for the clips you can hear. Stretched sound is kept with the song in this browser.
 - A clip can play from a quarter of its speed to four times as fast. Bloodline refuses a
   song tempo beyond that.
 

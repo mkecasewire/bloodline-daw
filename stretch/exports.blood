@@ -24,3 +24,44 @@ priv fn sensitivity_for(strength: f64) -> f64 {
     let rise = 10.0 * strength / std.f64.max(0.000001, 1.0 - strength)
     std.f64.clamp(1.0 - std.f64.sqrt(std.f64.max(0.0, rise - ATTACK_DB.to_f64()) / 18.0), 0.0, 1.0)
 }
+
+/// Begins to play a recording of `frames` frames `speed` times as fast and `semitones` higher, a piece at a time and exactly as
+/// `bl_stretch` does it at once. Returns a handle for `stretch_close`, or 0 for what it refuses.
+@export("stretch_open")
+pub fn stretch_open(rate: f32, speed: f64, semitones: f64, frames: u32) -> u64 {
+    if !(speed >= 0.25 && speed <= 4.0) { return 0 }
+    let settings = Settings { rate: rate.to_f64(), frames: frames.to_u64(), ratio: 1.0 / speed, semitones }
+    let .Some(s) = Stretcher.new(settings) else { return 0 }
+    if s.out_frames() == 0 || s.out_frames() > std.u32.MAX.to_u64() { return 0 }
+    std.hot.box_new<Stretcher>(move s)
+}
+
+/// How long the result is, in frames; 0 for an unknown handle.
+@export("stretch_frames")
+pub fn stretch_frames(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Stretcher>(handle) else { return 0 }
+    defer { std.hot.box_put<Stretcher>(handle, move s) }
+    s.out_frames().to_u32()
+}
+
+/// Takes the recording in order and returns how many frames it took: 0 when some of the result has to be read first, or nothing
+/// more is needed. For mono, `right` is empty.
+@export("stretch_feed")
+pub fn stretch_feed(handle: u64, left: [f32], right: [f32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Stretcher>(handle) else { return 0 }
+    defer { std.hot.box_put<Stretcher>(handle, move s) }
+    s.feed(left, right).to_u32()
+}
+
+/// Writes the next frames of the result and returns how many: fewer than there is room for if more of the recording is needed
+/// first, or at the end. For mono, `right` is empty.
+@export("stretch_read")
+pub fn stretch_read(handle: u64, mut left: [f32], mut right: [f32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Stretcher>(handle) else { return 0 }
+    defer { std.hot.box_put<Stretcher>(handle, move s) }
+    s.read(mut left, mut right).to_u32()
+}
+
+/// Ends it. False for an unknown handle.
+@export("stretch_close")
+pub fn stretch_close(handle: u64) -> bool { std.hot.try_box_drop<Stretcher>(handle) }
