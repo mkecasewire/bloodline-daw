@@ -319,6 +319,8 @@ const CALLS = {
     bl_input: ['h', 'channel', 'f32', 'same'],
     bl_played: ['h', 'id', 'f32', 'same'],
     bl_skip_late: ['h', 'channel'],
+    bl_outlet: ['h', 'channel', 'id', 'channel', 'frames'],
+    bl_outlet_read: ['h', 'channel', 'out', 'same'],
     bl_render: ['h', 'out', 'same'],
     bl_position: ['h'],
     bl_playing: ['h'],

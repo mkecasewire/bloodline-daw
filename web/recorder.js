@@ -37,6 +37,11 @@ const AGREE_SECONDS = 0.001
 
 // The most channels Web Audio works with. Browsers give what they have if it is less.
 const MAX_CHANNELS = 32
+/** The number of the first channel of the song. Those of the device come before it. */
+export const SONG = MAX_CHANNELS
+// As in recorder-worklet.js, and how many seconds of sound can be on their way before the audio thread has to allocate.
+const CHUNK = 1024
+const SPARE_SECONDS = 2
 
 const NOT_SECURE = 'Recording needs a secure address: use https or localhost.'
 const NOT_LOADED = 'The recorder could not be loaded. Check your internet connection, then try again.'
@@ -72,7 +77,11 @@ function seconds(value) {
 
 /** One recording: puts chunks in place by their frame numbers and notices lost sound. */
 export class Take {
-  constructor(from, channels, rate) {
+  /** `song` says of each channel whether it is of the song, which can be silent at any time. */
+  constructor(from, channels, rate, song = []) {
+    this.song = song
+    // Of the song alone nothing gets lost: what the engine makes is what is heard.
+    this.device = !song.length || song.includes(false)
     this.rate = rate
     this.from = from
     this.next = from
@@ -114,7 +123,9 @@ export class Take {
       done += count
       this.next += count
     }
-    return [...lost, ...this.dropouts(at - this.from, parts), ...this.slip(clock)]
+    if (!this.device) return lost
+    const heard = this.song.length ? parts.filter((_, i) => !this.song[i]) : parts
+    return [...lost, ...this.dropouts(at - this.from, heard), ...this.slip(clock)]
   }
 
   /** Ends the recording exactly at `frame`, with silence for whatever is missing there. */
@@ -309,9 +320,10 @@ export function findDelay(channels, rate) {
  * when `ended` is true, the recording is over and `stop()` returns what there is. A `passing` one need not stay. Methods that fail throw an Error to show.
  * `onSolved(text)` hears that a problem is over, and `onLost()` that the input went away by itself.
  * `listen(node)` connects the sound of an input that was opened to where `monitor` plays it. The recording never has
- * anything done to it on the way there.
+ * anything done to it on the way there. `listenToSong(node)` connects the sound of the song to the second input of a node.
+ * With `song`, `onLevel` gets the peaks of the song's channels second.
  */
-export function createRecorder({ context, onLevel, onProblem, onSolved = () => {}, onLost = () => {}, listen = (node) => node.connect(context.destination) }) {
+export function createRecorder({ context, onLevel, onProblem, onSolved = () => {}, onLost = () => {}, listenToSong = () => {}, listen = (node) => node.connect(context.destination) }) {
   const rate = context.sampleRate
   let worklet = null
   // Identifies the last call of `open` or `close`; an older one that is still waiting for the user gives up.
@@ -321,6 +333,8 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
   let takes = 0
   let measuring = false
   let monitoring = false
+  // How many channels of the song there are.
+  let songs = 0
 
   context.addEventListener('statechange', () => {
     if (context.state !== 'running') interrupt('Recording stopped because the browser or the system paused the sound.')
@@ -383,26 +397,50 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     return { label, channels: input.channels }
   }
 
+  /** The node that records: the device at its first input, the song at its second. */
+  function createNode(channels) {
+    const node = new AudioWorkletNode(context, 'bloodline-recorder', {
+      numberOfInputs: 2,
+      channelCount: MAX_CHANNELS,
+      // Each input as many channels as it has: nothing is mixed.
+      channelCountMode: 'max',
+      channelInterpretation: 'discrete',
+      outputChannelCount: [1],
+      processorOptions: { channels },
+    })
+    node.connect(context.destination)
+    return node
+  }
+
+  function attach(opened) {
+    const { node } = opened
+    node.port.onmessage = ({ data }) => receive(opened, data)
+    node.onprocessorerror = () => lose(opened, 'Recording stopped because of an unexpected error.')
+    listenToSong(songs ? node : null)
+    if (songs) node.port.postMessage({ type: 'song', channels: songs })
+    return opened
+  }
+
+  /** Without a device, a node for the song alone. */
+  async function openSong() {
+    await loadWorklet()
+    if (input || !songs || context.state === 'closed') return
+    const node = createNode(0)
+    input = attach({ track: null, node, monitor: null, nodes: [node], channels: 0 })
+  }
+
   function connect(stream) {
     const [track] = stream.getAudioTracks()
     const channels = Math.min(MAX_CHANNELS, track.getSettings().channelCount ?? 2)
     // Every channel as it is: nothing is mixed.
     const as = { channelCount: channels, channelCountMode: 'explicit', channelInterpretation: 'discrete' }
     const source = context.createMediaStreamSource(stream)
-    const node = new AudioWorkletNode(context, 'bloodline-recorder', {
-      ...as,
-      outputChannelCount: [1],
-      processorOptions: { channels },
-    })
+    const node = createNode(channels)
     const monitor = new GainNode(context, { gain: monitoring ? 1 : 0, ...as })
     source.connect(node)
     source.connect(monitor)
-    node.connect(context.destination)
     listen(monitor)
-    const nodes = [source, node, monitor]
-    const opened = { track, node, monitor, nodes, channels }
-    node.port.onmessage = ({ data }) => receive(opened, data)
-    node.onprocessorerror = () => lose(opened, 'Recording stopped because of an unexpected error.')
+    const opened = attach({ track, node, monitor, nodes: [source, node, monitor], channels })
     track.onended = () =>
       lose(opened, 'The input stopped: it was unplugged, or permission to use it was withdrawn.')
     track.onmute = () => {
@@ -426,16 +464,17 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     if (!input) return
     const { track, node, nodes } = input
     input = null
-    track.stop()
+    track?.stop()
     if (recording()) cut()
     node.port.postMessage({ type: 'close' })
     for (const part of nodes) part.disconnect()
-    onLevel(new Float32Array(0))
+    if (track) onLevel(new Float32Array(0))
+    if (songs) openSong().catch((error) => onProblem(error.message, false))
   }
 
   function receive(from, message) {
     if (message.type === 'level') {
-      if (from === input) onLevel(message.peaks)
+      if (from === input) onLevel(message.peaks, message.song)
       return
     }
     if (message.id !== take?.id || take.over) return
@@ -443,10 +482,12 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     if (message.type === 'begin') {
       take.audio.begin(message.at)
       take.kept = message.at
+      take.onBegin?.(message.at)
     } else if (message.type === 'audio') {
       // The time it was sent, on a clock that nobody sets. A frozen page may receive it much later.
       const clock = performance.now() - (Date.now() - message.clock)
       for (const lost of take.audio.add(message.at, message.parts, clock)) reportLoss(lost)
+      from.node.port.postMessage({ type: 'spare', spare: message.parts.map((part) => new Float32Array(part.buffer)) }, message.parts.map((part) => part.buffer))
       const { next } = take.audio
       if (take.onPiece && next - take.kept >= PIECE_SECONDS * rate) {
         take.onPiece(take.kept, take.audio.copy(take.kept, next))
@@ -478,12 +519,13 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     )
   }
 
-  function begin(from, onPiece, use = Array.from({ length: input.channels }, (_, i) => i)) {
+  function begin(from, onPiece, use = Array.from({ length: input.channels }, (_, i) => i), onBegin = null) {
     take = {
       onPiece,
+      onBegin,
       kept: from,
       id: ++takes,
-      audio: new Take(from, use.length, rate),
+      audio: new Take(from, use.length, rate, use.some((channel) => channel >= SONG) ? use.map((channel) => channel >= SONG) : []),
       port: input.node.port,
       to: Infinity,
       interrupted: false,
@@ -497,7 +539,9 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     }
     const mine = take
     mine.ended = new Promise((resolve) => (mine.resolve = resolve))
-    mine.port.postMessage({ type: 'start', id: mine.id, at: from, use })
+    // Handed over, so that the audio thread need not make them.
+    const spare = Array.from({ length: use.length * Math.ceil((SPARE_SECONDS * rate) / CHUNK) }, () => new Float32Array(CHUNK))
+    mine.port.postMessage({ type: 'start', id: mine.id, at: from, use, sound: !!onBegin, spare }, spare.map((part) => part.buffer))
   }
 
   /** Ends the recording at a frame, or sooner if that was asked before. */
@@ -575,7 +619,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
   }
 
   function setMonitor(on) {
-    input?.monitor.gain.setTargetAtTime(on ? 1 : 0, context.currentTime, 0.01)
+    input?.monitor?.gain.setTargetAtTime(on ? 1 : 0, context.currentTime, 0.01)
   }
 
   async function playTest() {
@@ -612,7 +656,16 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     open: (deviceId = '') => open(deviceId),
 
     /** Whether an input is open. */
-    opened: () => !!input,
+    opened: () => !!input?.track,
+
+    /** How many channels of the song can be recorded, which `use` counts from `SONG`. They need no input. */
+    async song(channels) {
+      songs = channels
+      if (!channels && input && !input.track) return close()
+      if (!input) return channels ? openSong() : undefined
+      listenToSong(channels ? input.node : null)
+      input.node.port.postMessage({ type: 'song', channels })
+    },
 
     /** Lets go of the input. A recording in progress ends, and `stop` still returns it. */
     close,
@@ -620,14 +673,15 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     /**
      * Records from exactly `at`, or at once if that has passed; the result's `startTime` tells which. Every few seconds
      * `onPiece(frame, channels)` gets a copy of what came since, from that frame of the context on. `use` lists the channels
-     * to record, from 0, or it is all of them. They are recorded together, frame by frame.
+     * to record, from 0, or it is all of them. They are recorded together, frame by frame. With `onBegin`, it waits for the
+     * first sound of the song and calls `onBegin(frame)` then.
      */
-    start(at = context.currentTime, onPiece = null, use) {
+    start(at = context.currentTime, onPiece = null, use, onBegin = null) {
       requireReady()
-      const missing = use?.find((channel) => !(channel < input.channels))
+      const missing = use?.find((channel) => (channel < SONG ? !(channel < input.channels) : !(channel < SONG + songs)))
       if (missing !== undefined) throw Error(`The browser offers no input ${missing + 1} of this device, only ${input.channels}.`)
-      begin(frameOf(at), onPiece, use)
-      if (input.track.muted) onProblem(MUTED, false)
+      begin(frameOf(at), onPiece, use, onBegin)
+      if (input.track?.muted) onProblem(MUTED, false)
     },
 
     /**
@@ -660,7 +714,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
      */
     latency() {
       const output = (context.baseLatency || 0) + (context.outputLatency || 0)
-      const from = input?.track.getSettings().latency ?? null
+      const from = input?.track?.getSettings().latency ?? null
       return { total: output + (from ?? 0), output, input: from }
     },
 
@@ -671,6 +725,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
      */
     async measureLatency() {
       requireReady()
+      if (!input.track) throw Error('Choose an input first.')
       measuring = true
       setMonitor(false)
       try {
@@ -713,18 +768,20 @@ export function findTakes({ from, end, played, loop, rate }) {
  * `{ frame, latency }` of its first frame (see `count` in audio.js). `delay()` is the time in seconds from playing a sound
  * to having it recorded. `loop` is as in `findTakes`. `keep` stores what there is in case the page is lost: `begin(info)`
  * gets `{ rate, played, loop }` once the song is counted in, and `piece(frame, channels)` the sound. `use` lists the channels to
- * record, as in `start` of the recorder.
+ * record, as in `start` of the recorder. With `sound`, the song is left alone and the take starts with its first sound.
  */
-export function startTake(recorder, rate, count, delay, { loop = null, keep = null, use } = {}) {
+export function startTake(recorder, rate, count, delay, { loop = null, keep = null, use, sound = false } = {}) {
   // Pieces that came before the song was counted in.
   let early = []
-  recorder.start(undefined, keep && ((...piece) => (early ? early.push(piece) : keep.piece(...piece))), use)
+  let heard = null
+  const begun = sound && new Promise((resolve) => (heard = (frame) => resolve({ frame, latency: 0 })))
+  recorder.start(undefined, keep && ((...piece) => (early ? early.push(piece) : keep.piece(...piece))), use, heard)
   // When the song's first frame, as the player heard it, is in the recording.
   let played = Infinity
   let found = null
-  const started = count().then(({ frame, latency }) => {
+  const started = (begun || count()).then(({ frame, latency }) => {
     if (frame < 0) throw Error('The song could not start, so nothing was recorded.')
-    played = frame + latency + delay() * rate
+    played = frame + latency + (sound ? 0 : delay() * rate)
     if (!keep) return
     keep.begin({ rate, played, loop })
     for (const piece of early) keep.piece(...piece)

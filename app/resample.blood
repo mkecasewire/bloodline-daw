@@ -1,0 +1,92 @@
+/// Recording the sound of the song itself: the main track, a group, a return or another track, instead of an input.
+namespace app
+
+// Requests to the host; see docs/architecture.md.
+priv const SONG_SOURCES: u32 = 211
+priv const TAKE_SOUND: u32 = 212
+
+/// The first level of the song's sound in `app_input_levels`; the device's inputs come before it.
+priv const SONG_LEVELS: u32 = MAX_CHANNELS
+/// As many as the engine gives, `MAX_OUTLETS` in engine/outlets.blood.
+priv const MAX_SOURCES: u64 = 16
+
+/// Where in the song sound is taken from. All of it is stereo.
+@derive(Copy, Eq)
+pub struct SongSource {
+    /// The id of a track, group or return, 0 for the main track.
+    pub track: u32 = 0
+    /// After its level, pan and mute, or only after its effects.
+    pub after: bool = true
+}
+
+fn Model.source_name(m: Model, s: SongSource) -> str {
+    let name = if s.track == 0 { "Main" } else { track_name(m, s.track) }
+    if s.after { name } else { "$name, before volume" }
+}
+
+fn Model.has_source(m: Model, s: SongSource) -> bool { s.track == 0 || m.song.track(s.track).is_some() }
+
+/// What the armed tracks record of the song, in the order of their levels.
+fn Model.song_sources(m: Model) -> Vec<SongSource> { [s for a in m.rec.armed if a.pick.song is .Some(s) && m.has_source(s)] }
+
+/// Whether an armed track records the song, and whether one records an input.
+fn Model.records_song(m: Model) -> bool { m.rec.armed.view_of().any({ a => a.pick.song.is_some() }) }
+fn Model.records_input(m: Model) -> bool { m.rec.armed.view_of().any({ a => a.pick.song.is_none() }) }
+
+/// Whether the next take leaves the song alone and starts with its first sound.
+fn Model.waits_for_sound(m: Model) -> bool { m.rec.on_sound && m.records_song() && m.rec.keys.is_none() }
+
+/// Has the host get the sources ready when they changed, and lets go of an input that nobody records any more.
+fn Model.settle_sources(mut m: Model) {
+    let now = m.song_sources()
+    if now != m.rec.told {
+        m.rec.told = move now
+        m.ask(SONG_SOURCES, 0.0)
+    }
+    if !m.rec.armed.is_empty() && !m.records_input() && m.rec.input != INPUT_CLOSED {
+        m.hear(false)
+        m.ask(INPUT, 0.0)
+        m.rec.input = INPUT_CLOSED
+        m.rec.channels = 0
+    }
+}
+
+/// Starts a take that begins with the first sound, wherever the song is. It goes to the start marker.
+fn Model.record_sound(mut m: Model) {
+    if !m.song.begin_takes([a.track for a in m.rec.armed], 0, m.marker) { return }
+    if m.preview.playing { m.preview_play(false) }
+    quiet_idea(mut m)
+    m.rec.stage = .Running
+    m.rec.still = true
+    m.rec.loops = false
+    m.rec.from = m.marker
+    for a in mut m.rec.armed { a.peak = 0.0; a.wave.clear() }
+    m.ask(TAKE_SOUND, 0.0)
+    m.ask(RECORD, session.beats_to_seconds(m.marker, m.bpm()))
+}
+
+/// How much room the choice takes, if there is any.
+fn song_h(m: Model) -> f64 { if m.records_song() { 28.0 } else { 0.0 } }
+
+/// Draws when the take starts, and why the armed track is silent.
+fn draw_song_choice(mut v: ui.View<Msg>, m: Model, top: f64, w: f64) {
+    if !m.records_song() { return }
+    let keys = m.rec.keys.is_some()
+    let x = if keys { 12.0 } else { 172.0 }
+    let what = if m.waits_for_sound() { "Play keys or launch clips. The take goes to the start marker." } else { "What is already on this track stays silent while it records, so nothing goes round." }
+    write(mut v, what, x, top + 4.0, w - x + 12.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+    if keys { return }
+    v.col("start", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 12.0, top: top.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+        button(mut v, "sound", "Start with the first sound", if m.rec.on_sound { .On } else { .Plain }, 150.0, 22.0, false, Msg.StartOnSound)
+        v.describe(if m.rec.on_sound { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Records without starting the song, from the first note you play or the first clip you launch")
+    }
+}
+
+/// What a track can record of the song: the main track, then groups, returns and the other tracks.
+fn Model.source_choices(m: Model, track: u32) -> Vec<u32> {
+    let out: Vec<u32> = [0]
+    for kind in [session.GROUP, session.RETURN, session.TRACK] {
+        for t in m.song.project().tracks { if t.kind == kind && t.id != track { out.push(t.id) } }
+    }
+    out
+}

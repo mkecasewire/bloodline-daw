@@ -19,7 +19,7 @@ test "hearing yourself is off until it is switched on, and off again with every 
     r.press_button("Hear yourself")
     // Another input of the same device needs no question from the browser, and is heard at once.
     r.m.pick_input(track, Pick { first: 2 })
-    assert asked(mut r) == "190:1 190:1" && r.m.rec.hear.on && r.m.input_routes()[..] == [track, 2, 1]
+    assert asked(mut r) == "190:1 190:1" && r.m.rec.hear.on && r.m.input_routes()[..] == [track, 2, 1, 0]
     r.m.open_input()
     assert asked(mut r) == "190:0 8:1" && !r.m.rec.hear.on
     // Without an input there is nothing to hear.
@@ -32,7 +32,7 @@ test "hearing follows the armed tracks and ends when the last is let go" {
     let b = r.m.song.project().tracks[1].id
     r.press_button("Hear yourself")
     r.m.arm(b)
-    assert asked(mut r) == "190:1 190:1" && r.m.input_routes()[3..] == [b, 2, 1]
+    assert asked(mut r) == "190:1 190:1" && r.m.input_routes()[4..] == [b, 2, 1, 0]
     r.m.drop_track(b)
     assert asked(mut r) == "190:1" && r.m.rec.hear.on
     r.m.disarm()

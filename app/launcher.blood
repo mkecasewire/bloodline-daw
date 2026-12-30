@@ -323,7 +323,7 @@ pub fn Model.clip_at(m: Model, p: Option<Place>) -> Option<u32> {
 
 // Hands a launch to the host. The grid shows it once the engine has accepted it.
 priv fn Model.send_launch(mut m: Model, action: f64, id: f64, expected: f64) -> bool {
-    if m.taking() {
+    if m.taking() && !m.records_song() {
         m.notice = stop_first("use the launcher")
         return false
     }

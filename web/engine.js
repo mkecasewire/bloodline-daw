@@ -12,6 +12,8 @@ export class Engine {
   /** Audio of the last `render`. Valid until the next call on this engine. */
   left = new Float32Array(0)
   right = this.left
+  #outletLeft = this.left
+  #outletRight = this.left
 
   constructor(module, rate) {
     const x = instantiate(module)
@@ -24,6 +26,20 @@ export class Engine {
     this.chunkPtr = alloc(x, CHUNK * 4)
     this.inputPtr = alloc(x, MAX_BLOCK * 8)
     this.keysPtr = alloc(x, HAND_WORDS * 8)
+    this.outletPtr = alloc(x, MAX_BLOCK * 8)
+  }
+
+  /** Copies what outlet `number` gave in the last `render` into `left` and `right`, or silence. See `bl_outlet`. */
+  outlet(number, left, right) {
+    const { length } = left
+    this.x.bl_outlet_read(this.handle, number, this.outletPtr, length, this.outletPtr + 4 * MAX_BLOCK, length)
+    const { buffer } = this.x.memory
+    if (this.#outletLeft.buffer !== buffer || this.#outletLeft.length !== length) {
+      this.#outletLeft = new Float32Array(buffer, this.outletPtr, length)
+      this.#outletRight = new Float32Array(buffer, this.outletPtr + 4 * MAX_BLOCK, length)
+    }
+    left.set(this.#outletLeft)
+    right.set(this.#outletRight)
   }
 
   /** Returns 0, or the engine's error code. */

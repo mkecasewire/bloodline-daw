@@ -144,6 +144,7 @@ priv fn prepare_delays(mut m: Mix, old: Mix, units: [Unit]) {
     m.click_delay = clicks
     m.clicks = new_line(clicks)
     for i in 0..n {
+        m.strips[i].done = done[i]
         let delay = std.num.min(ready[m.strips[i].out] - done[i], MAX_DELAY)
         let longest = delay
         m.strips[i].delay = delay

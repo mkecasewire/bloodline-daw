@@ -35,6 +35,8 @@ class Player extends AudioWorkletProcessor {
     this.wheels = null
     // The track whose keys go through effects on notes, or 0.
     this.turned = 0
+    // How many outlets of the engine are on.
+    this.outlets = 0
     this.port.onmessage = ({ data }) => {
       if (this.failed) return
       try {
@@ -87,6 +89,11 @@ class Player extends AudioWorkletProcessor {
       case 'hear':
         this.heard.set(message.inputs)
         this.quiet = false
+        return
+      case 'outlets':
+        message.sources.forEach(({ track, after }, i) => x.bl_outlet(handle, i, track, after ? 2 : 1, message.later))
+        for (let i = message.sources.length; i < this.outlets; i++) x.bl_outlet(handle, i, 0, 0, 0)
+        this.outlets = message.sources.length
         return
       case 'skipLate':
         x.bl_skip_late(handle, message.on)
@@ -290,6 +297,8 @@ class Player extends AudioWorkletProcessor {
       if (busy && !this.quiet) this.shed()
       left.set(this.engine.left)
       right.set(this.engine.right)
+      const song = outputs[1]
+      for (let i = 0; i < this.outlets; i++) this.engine.outlet(i, song[2 * i], song[2 * i + 1])
       if (this.incoming.length) this.takeIn()
       this.elapsed += left.length
       // Once stopped, one last report shows the meters at zero and then the page can rest.
