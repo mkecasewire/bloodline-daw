@@ -38,7 +38,7 @@ priv const EXPORT_PICTURE: u32 = 226
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if msg is .Shortcut { at } { return if m.shortcut(at) is .Some(found) { on(mut m, move found, move cmds) } else { cmds } }
     if m.menu is .Versions && m.versions.busy || m.menu is .Songs && m.songs.busy { return cmds }
-    if m.end_trial(msg) || m.end_groove(msg) { return cmds }
+    if m.end_trial(msg) || m.end_voices(msg) || m.end_groove(msg) { return cmds }
     let detail = m.detail_h()
     let outdated = m.song.outdated()
     let _ = m.song.take_refusal()
@@ -92,6 +92,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .SongKey { msg: asked } => if m.drag.is_none() { on_song_key(mut m, asked) }
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
         .Cleanup { msg: act } => on_cleanup(mut m, act)
+        .PaintOut { msg: act } => on_paint(mut m, act)
         .Click { msg: x } => m.on_click(x)
         .EditSound { edit } => if m.drag.is_none() { edit_sound(mut m, edit) }
         .Tune { edit } => if m.drag.is_none() { edit_tune(mut m, edit) }
@@ -103,6 +104,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.menu is .MySounds { view: .Offer } { m.close_offer() }
             if m.menu is .Reaper { m.reaper = .None; m.ask(152, -1.0) }
             if m.menu is .Dawproject { m.dawproject = .None; m.ask(EFF_DAWPROJECT_OPEN, -1.0) }
+            if m.menu is .LoopSong { m.leave_loop_song() }
             if m.menu is .Align { cancel_align(mut m); return cmds }
             if m.controllers.state is .Learning { m.on_controllers(.CancelLearn) }
             else if m.drag.is_some() { m.cancel_drag() }
@@ -117,6 +119,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if m.rec.open { m.rec.open = false }
             else if m.ideas.open { close_ideas(mut m) }
             else if m.notepad.open { close_notepad(mut m) }
+            else if m.mix_view.open { m.mix_view.open = false }
             else { m.mixer = false }
         }
         .Device { msg: asked } => if m.drag.is_none() {
@@ -200,12 +203,14 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
     }
     if m.listening.source.is_some() && !listen_valid(m) { close_listen(mut m) }
+    m.reduce()
     m.check_grouped()
     m.explain_frozen(outdated)
     check_tool(mut m)
     check_hearing(mut m)
     place_clip_sound(mut m)
     check_beat(mut m)
+    m.check_harmony()
     m.check_groove()
     m.follow_song_key()
     check_slices(mut m)
@@ -213,6 +218,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_capture()
     check_builtin(mut m)
     m.check_watch()
+    m.check_mix_view()
     m.hush_finish()
     m.hush_match()
     m.check_tracks()
@@ -399,11 +405,14 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ClipSound { msg: asked } => m.on_clip_sound(asked)
         .Slices { msg: asked } => m.on_slices(asked)
         .Beat { msg: asked } => m.on_beat(asked)
+        .LoopSong { msg: asked } => m.on_loop_song(asked)
+        .Harmony { msg: asked } => m.on_harmony(asked)
         .Instrument { msg: choice } => instrument_command(mut m, choice)
         .ShowEffects { track } => m.show_effects(track)
         .NewNotes { track } => m.new_notes(track)
         .EditNotes { clip } => m.open_notes(clip)
         .DropWheels => m.drop_wheels()
+        .Linked { msg: asked } => m.on_linked(asked)
         .CloseNotes => {
             m.stop_step_notes()
             m.notes = .None
@@ -432,6 +441,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Export => m.open_export()
         .ExportAct { act } => m.on_export(act)
         .ToggleLoudness => m.toggle_loudness()
+        .MixView { msg: asked } => m.on_mix_view(asked)
         .RestartLoudness => m.restart_loudness()
         .MeasureFile => m.measure_file()
         .MatchLevel => m.match_level()
@@ -457,6 +467,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .News { read } => m.on_news(read)
         .Idea { action } => on_idea(mut m, action)
         .Live { msg: asked } => m.on_live(asked)
+        .Finger { key } => m.press_key(key)
         .Part { msg: asked } => m.on_part(asked)
         .Tracks { msg: asked } => m.on_tracks(asked)
         .Render { msg: asked } => m.on_render(asked)
@@ -856,6 +867,7 @@ priv fn move_selection(mut m: Model, direction: ui.KeyIn, fine: bool) {
 
 // A right click inside a selection keeps it. On an empty lane it sets a paste destination.
 priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
+    if m.reduced() { return }
     if area is .Knob { knob } && knob is .Send { track, to } && m.send(track, to).is_some() {
         m.menu = .Send { track, to }
         return
@@ -911,5 +923,5 @@ priv fn menu_key(mut m: Model) {
         track = .Some(r.tracks[0])
     }
     let row = m.song.project().tracks.find_index({ t => track == .Some(t.id) }) ?? 0
-    m.menu = .Lane { x: TIMELINE_X + std.f64.max(0.0, m.x_of(beat)), y: LANES_Y + std.f64.max(0.0, m.row_y(row)) }
+    m.menu = .Lane { x: m.timeline_x() + std.f64.max(0.0, m.x_of(beat)), y: LANES_Y + std.f64.max(0.0, m.row_y(row)) }
 }

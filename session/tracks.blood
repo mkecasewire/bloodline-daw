@@ -41,7 +41,7 @@ pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
     }
     let clips: Vec<Clip> = []
     for c in s.p.clips {
-        if old.find_index({ x => x == c.track }) is .Some(k) { clips.push(Clip { track: new[k], ..c.clone() }) }
+        if old.find_index({ x => x == c.track }) is .Some(k) { clips.push(Clip { track: new[k], link: .None, ..c.clone() }) }
     }
     for c in mut clips { c.id = new_id(mut s.p) }
     s.p.clips.append_move(move clips)

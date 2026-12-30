@@ -19,6 +19,8 @@ pub const UNITY: f64 = catalog.UNITY
 
 /// What is under a point of the lanes.
 pub fn Model.grab_lane(m: Model, x: f64, y: f64) -> Grab {
+    // The reduced view edits nothing: a click puts the marker there, and a drag scrolls and zooms.
+    if m.reduced() { return .Ruler }
     let .Some(track) = m.track_at(y) else { return .Lane }
     let below = y - LANES_Y - m.row_y(m.row_at(y).to_u64()) - m.height(track)
     if below >= 0.0 && m.shows_takes(track) && below < m.takes_h(track) { return m.grab_take(track, x, below) }
@@ -32,7 +34,7 @@ pub fn Model.grab_lane(m: Model, x: f64, y: f64) -> Grab {
         if c.track != track || beat < c.start || beat >= c.end(bpm) { continue }
         // Where clips overlap, the later one is heard and lies on top.
         if p.clips.view_of().any({ x => x.track == track && x.start > c.start && x.start <= beat }) { continue }
-        return grab_clip(m, c, x - TIMELINE_X, y - LANES_Y - m.row_y(m.row_at(y).to_u64()), m.is_folded(track))
+        return grab_clip(m, c, x - m.timeline_x(), y - LANES_Y - m.row_y(m.row_at(y).to_u64()), m.is_folded(track))
     }
     .Lane
 }
@@ -40,7 +42,7 @@ pub fn Model.grab_lane(m: Model, x: f64, y: f64) -> Grab {
 /// What is under a point of a track's header.
 pub fn Model.grab_head(m: Model, id: u32, y: f64) -> Grab {
     let row = m.song.project().tracks.find_index({ t => t.id == id }) ?? 0
-    if y >= LANES_Y + m.row_y(row) + m.height(id) - EDGE_PX { .HeadEdge { id } } else { .Head { id } }
+    if y >= LANES_Y + m.row_y(row) + m.height(id) - m.reach(EDGE_PX, 12.0) { .HeadEdge { id } } else { .Head { id } }
 }
 
 // `x` counts from the timeline's left edge, `y` from the clip's top. All of a folded clip is its name strip.
@@ -48,15 +50,17 @@ priv fn grab_clip(m: Model, c: session.Clip, x: f64, y: f64, folded: bool) -> Gr
     let from = m.x_of(c.start)
     let to = m.x_of(c.end(m.bpm()))
     let wide = to - from
-    if !folded && !m.has_notes(c) && wide >= 4.0 * CORNER_PX && y >= CLIP_HEAD_H && y < CLIP_HEAD_H + 12.0 {
+    // A finger reaches further than the name strip and the handles, which stay as small as they are.
+    let corner = m.reach(CORNER_PX, 20.0)
+    if !folded && !m.has_notes(c) && wide >= 4.0 * corner && y >= CLIP_HEAD_H && y < CLIP_HEAD_H + m.reach(12.0, 28.0) {
         let blends: Vec<session.Crossfade> = if c.cross_in > 0.0 || c.cross_out > 0.0 { m.song.crossfades() } else { [] }
         let (a, b) = fade_ends(m, c, blends)
-        if std.f64.abs(x - (a + HANDLE / 2.0)) <= CORNER_PX { return .Fade { clip: c.id, right: false } }
-        if std.f64.abs(x - (b - HANDLE / 2.0)) <= CORNER_PX { return .Fade { clip: c.id, right: true } }
+        if std.f64.abs(x - (a + HANDLE / 2.0)) <= corner { return .Fade { clip: c.id, right: false } }
+        if std.f64.abs(x - (b - HANDLE / 2.0)) <= corner { return .Fade { clip: c.id, right: true } }
     }
     if grab_level(m, c, x, y, false) is .Some(g) { return g }
-    let head = folded || y < CLIP_HEAD_H
-    let edge = std.f64.min(if head { EDGE_PX } else { BODY_EDGE_PX }, wide / 4.0)
+    let head = folded || y < m.reach(CLIP_HEAD_H, 26.0)
+    let edge = std.f64.min(if head { m.reach(EDGE_PX, 18.0) } else { m.reach(BODY_EDGE_PX, 12.0) }, wide / 4.0)
     if x - from < edge { return .Edge { clip: c.id, right: false } }
     if to - x <= edge { return .Edge { clip: c.id, right: true } }
     if grab_level(m, c, x, y, true) is .Some(g) { return g }
@@ -109,12 +113,14 @@ pub fn Model.blends_picked(m: Model) -> bool {
 
 /// What is under a point of the ruler.
 pub fn Model.grab_ruler(m: Model, x: f64, y: f64) -> Grab {
+    if m.reduced() { return .Ruler }
     let p = m.song.project()
-    if y - RULER_Y >= LOOP_H { return if m.part_under(x) is .Some(id) { .Part { id } } else { .Ruler } }
-    let from = m.x_of(p.loop_start) + TIMELINE_X
-    let to = m.x_of(p.loop_end) + TIMELINE_X
-    if x < from - EDGE_PX || x > to + EDGE_PX { return .Ruler }
-    let edge = std.f64.min(EDGE_PX, (to - from) / 4.0)
+    if y - RULER_Y >= m.reach(LOOP_H, 20.0) { return if m.part_under(x) is .Some(id) { .Part { id } } else { .Ruler } }
+    let from = m.x_of(p.loop_start) + m.timeline_x()
+    let to = m.x_of(p.loop_end) + m.timeline_x()
+    let reach = m.reach(EDGE_PX, 16.0)
+    if x < from - reach || x > to + reach { return .Ruler }
+    let edge = std.f64.min(reach, (to - from) / 4.0)
     if x < from + edge { return .LoopEnd { right: false } }
     if x > to - edge { return .LoopEnd { right: true } }
     .LoopBar
@@ -146,6 +152,7 @@ pub fn Model.touch(mut m: Model, area: Area, t: Touch) {
 
 priv fn press(mut m: Model, area: Area, t: Touch) {
     m.cancel_drag()
+    if m.reduced() && area is .Head { id } | .Fold { id } { choose_track(mut m, id); return }
     let grab: Grab = match area {
         .Map => m.grab_map(t.x)
         .Lanes => m.grab_lane(t.x, t.y)
@@ -317,7 +324,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
             let dy = t.y - d.y
             let pull = if dy > CLICK_PX { dy - CLICK_PX } else if dy < -CLICK_PX { dy + CLICK_PX } else { 0.0 }
             m.zoom = std.f64.clamp(d.zoom * std.f64.exp2(std.f64.clamp(pull / 80.0, -40.0, 40.0)), MIN_ZOOM, MAX_ZOOM)
-            m.left = d.beat - (t.x - TIMELINE_X) / m.zoom
+            m.left = d.beat - (t.x - m.timeline_x()) / m.zoom
             m.clamp_view()
         }
         .LoopBar => {
@@ -419,7 +426,7 @@ priv fn Model.drag_scrolled(m: Model, s: f64) -> (f64, f64) {
     }
     let (left, top) = (m.left, m.top)
     if sideways {
-        let by = pace(d.at.x, TIMELINE_X, m.w - HEADS_W) * s / m.zoom
+        let by = pace(d.at.x, m.timeline_x(), m.w - m.heads_w()) * s / m.zoom
         // Only repeating can keep extending a short song as the pointer scrolls.
         let end = if d.repeat { m.end() } else { d.end }
         left = std.f64.clamp(left + by, 0.0, std.f64.max(left, end))
