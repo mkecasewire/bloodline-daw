@@ -786,12 +786,18 @@ test "menus open, act and close with Escape or a click elsewhere" {
     assert r.m.menu is .None && r.m.grid is .Bar
 }
 
-test "a project with tracks is only replaced after a question" {
+test "only a project the browser could not save is left after a question" {
     let r = Rig.new()
+    r.m.host.save = 2
     on(mut r.m, .Demo, ui.Cmds.new())
     assert r.m.menu == (Menu.Replace { demo: true }) && r.m.effects.is_empty()
     on(mut r.m, .ReplaceNow { demo: false }, ui.Cmds.new())
-    assert r.m.song.project().tracks.is_empty() && r.m.effects.len() == 1 && r.m.effects[0].0 == 7
+    assert r.m.menu is .None && r.m.effects.len() == 1 && r.m.effects[0].0 == 7
+    // The host starts the new song once it has saved this one.
+    assert clips(r) == START
+    r.m.host.save = 0
+    on(mut r.m, .Demo, ui.Cmds.new())
+    assert r.m.effects.len() == 2 && r.m.effects[1].0 == 6
 }
 
 test "a project file opens at once only when nothing would be lost" {
@@ -801,6 +807,9 @@ test "a project file opens at once only when nothing would be lost" {
     let data: Vec<f32> = [0.5f32 for _ in 0..16000]
     let id = app_import_begin(h, std.bytes.of_str("loop"), 8000.0, 1, 16000)
     assert app_import_feed(h, id, data, data) && app_import_end(h, id, 400.0, 200.0)
+    app_file_ready(h)
+    assert app_effect(h) == 26
+    app_host_state(h, 2, 0, 0.0)
     app_file_ready(h)
     assert app_effect(h) == 0
     app_file_saved(h, app_revision(h))
@@ -1648,7 +1657,7 @@ test "heights stay with their tracks, and undo leaves them alone" {
     r.key(CTRL, 122.0)
     r.key(ALT, 116.0)
     assert heights(r) == "A27 B150 Track 366 "
-    on(mut r.m, .ReplaceNow { demo: false }, ui.Cmds.new())
+    r.m.reset_view()
     assert r.m.heights.is_empty()
 }
 
@@ -2019,6 +2028,7 @@ test "the button at the top right opens the preferences and leaves the song alon
 test "the bar launches the companion, and shows the way to the download" {
     for (w, text) in [(1920.0f64, "Launch Bloodline Companion App"), (1400.0, "Launch Bloodline Companion App"), (1280.0, "Companion"), (1000.0, "Companion")] {
         let r = Rig { m: Model.new(w, 720.0), s: ui.web.Surface.open<Msg>(w.to_f32(), 720.0, false), t: 0 }
+        assert r.m.set_system(1)
         r.redraw()
         r.click_on(0, text)
         assert r.m.menu == (Menu.Preferences { page: .Plugins }) && r.m.effects.view_of().any({ e => e == (44, 1.0) })
@@ -2038,6 +2048,7 @@ test "the bar launches the companion, and shows the way to the download" {
 
 test "the plugins page pairs with the companion and shows what it found" {
     let r = Rig.new()
+    assert r.m.set_system(1)
     r.click_on(0, "Project menu")
     r.click_on(0, "Preferences")
     r.click_on(0, "Plugins")
@@ -2066,6 +2077,60 @@ test "the plugins page pairs with the companion and shows what it found" {
     assert r.m.prefs.failed.len() == 2 && r.m.menu == (Menu.Preferences { page: .Plugins })
     assert [e.0 for e in r.m.effects] == [40, 40, 44, 40, 44, 40, 44, 44, 44, 45, 46, 47] && r.m.effects[10].1 == 12345.0
     assert !r.m.set_companion(6, 0, "") && r.m.prefs.plugins == 863
+}
+
+test "unsupported systems hide the companion download and launch buttons" {
+    for (code, name) in [(3u32, "Linux"), (2, "macOS"), (0, "this device")] {
+        let r = Rig { m: Model.new(1440.0, 900.0), s: ui.web.Surface.open<Msg>(1440.0, 900.0, false), t: 0 }
+        assert r.m.set_system(code)
+        assert !r.m.set_system(4) && r.m.prefs.system == match code { 0 => System.Unknown, 1 => .Windows, 2 => .Mac, _ => .Linux }
+        assert r.m.set_companion(1, 0, "")
+        r.redraw()
+        assert r.controls("Launch Bloodline Companion App").is_empty()
+        assert r.controls("Companion").is_empty()
+        assert r.m.bar_w() == 1440.0
+        r.m.effects.clear()
+        let _ = on(mut r.m, .StartCompanion, ui.Cmds.new())
+        let _ = on(mut r.m, .GetCompanion, ui.Cmds.new())
+        assert !r.m.effects.view_of().any({ e => e == (44, 1.0) || e == (44, 2.0) })
+        r.redraw()
+        assert r.controls("Look again").len() == 1
+        assert r.controls("Download…").is_empty()
+        assert r.controls("Launch companion").is_empty()
+        // A self-built companion that connects still shows in the bar.
+        assert r.m.set_companion(4, 2, "")
+        r.redraw()
+        r.key(0, 27.0)
+        assert r.controls("Companion on").len() == 1
+        assert r.m.bar_w() == 1340.0
+        // Check the wording and that every note fits inside the 376 px column.
+        assert system_name(r.m.prefs.system) == name
+        assert !companion_ready(r.m.prefs.system)
+    }
+    let r = Rig { m: Model.new(1440.0, 900.0), s: ui.web.Surface.open<Msg>(1440.0, 900.0, false), t: 0 }
+    r.s.win.invalidate()
+    let _ = r.s.step_with(mut r.m, r.t, 0, 0, 0, 0, { m, mut v =>
+        let font = ui.Font.sized(11.0, 0)
+        for line in [
+            "The companion does not run on Windows yet.",
+            "The companion does not run on macOS yet.",
+            "The companion does not run on Linux yet.",
+            "The companion does not run on this device yet.",
+            "Songs that use plugins still play what was stored.",
+        ] {
+            assert v.measure_text(line, font).to_f64() <= 376.0
+        }
+        // The Windows lines use the same 65-character budget as before (verified visually in Chrome with real fonts).
+        for line in [
+            "The Bloodline Companion App is not running. It is a small program",
+            "that runs your VST3 plugins. It shows up here once it runs.",
+            "First time? Click Download… and open the file yourself once.",
+            "If your browser asks about opening or reaching apps, allow it.",
+        ] {
+            assert line.len() <= 65
+        }
+        draw(m, mut v)
+    }, on)
 }
 
 test "a code is exactly six digits" {
@@ -2464,6 +2529,73 @@ test "malformed version lists and ids that cannot round trip are refused" {
     assert !r.m.show_versions(std.bytes.of_str("{\"writable\":true,\"rows\":[{\"id\":9007199254740993,\"name\":\"\",\"time\":\"\",\"tracks\":0,\"clips\":0,\"seconds\":0}]}"))
     r.redraw()
     assert r.controls("Restore").is_empty() && clips(r) == START
+}
+
+priv fn Rig.songs(mut r: Rig) {
+    r.press_button("Project menu")
+    r.press_button("Songs…")
+    let rows: Vec<str> = []
+    for i in 0..7 { rows.push("{\"id\":${20-i},\"name\":\"Song ${i}\",\"changed\":\"09:41\",\"seconds\":90,\"bytes\":2500000}") }
+    assert r.m.show_songs(std.bytes.of_str("{\"open\":20,\"rows\":[${std.text.join(rows, ",")}]}"))
+    r.redraw()
+}
+
+test "songs are listed by page, and the open one cannot be opened or deleted" {
+    let r = Rig.new()
+    r.songs()
+    assert asked(mut r) == "158:0"
+    assert r.controls("Copy").len() == 6 && r.controls("Open").len() == 5 && r.controls("Delete…").len() == 5
+    r.press_button("Older")
+    r.press_button("Open")
+    assert asked(mut r) == "159:14" && r.m.songs.busy && clips(r) == START
+    r.key(0, 27.0)
+    assert r.m.menu is .Songs
+}
+
+test "deleting a song asks first" {
+    let r = Rig.new()
+    r.songs()
+    r.press_button("Older")
+    let _ = asked(mut r)
+    r.press_button("Delete…")
+    r.press_button("Cancel")
+    assert asked(mut r) == "" && r.controls("Delete song").is_empty()
+    r.press_button("Delete…")
+    r.press_button("Delete song")
+    assert asked(mut r) == "162:14"
+}
+
+test "another song is renamed in the list, and the open one in the bar" {
+    let r = Rig.new()
+    r.songs()
+    r.press_button("Older")
+    let _ = asked(mut r)
+    r.press_button("Rename…")
+    assert r.m.songs.field.value == "Song 6"
+    r.m.songs.field.set(" ")
+    r.press_button("Save name")
+    assert asked(mut r) == ""
+    r.m.songs.field.set("Night")
+    r.press_button("Save name")
+    assert asked(mut r) == "161:14" && r.m.songs.field.value == "Night"
+    let q = Rig.new()
+    q.songs()
+    on(mut q.m, .Song { action: .Rename { id: 20 } }, ui.Cmds.new())
+    assert q.m.menu is .None && q.m.edit.is_some()
+}
+
+test "a damaged list of songs is refused, and a take keeps its song open" {
+    let r = ready()
+    r.songs()
+    assert !r.m.show_songs([255])
+    assert !r.m.show_songs(std.bytes.of_str("{\"open\":1,\"rows\":[{\"id\":0,\"name\":\"\",\"changed\":\"\",\"seconds\":0,\"bytes\":0}]}"))
+    r.key(0, 27.0)
+    r.push("Record")
+    r.m.transport(1.5, true)
+    let _ = asked(mut r)
+    r.songs()
+    on(mut r.m, .Song { action: .Load { id: 14 } }, ui.Cmds.new())
+    assert asked(mut r) == "158:0" && r.m.notice == "Stop recording before you open another project."
 }
 
 test "restoring an earlier version is refused while a take is in progress" {
@@ -3630,6 +3762,20 @@ test "Turn into notes leaves the song alone for silence or a damaged reply" {
         assert !place_heard(mut r.m, data) && r.m.song.save() == before
         if data.is_empty() { assert r.m.notice.contains("No notes") }
     }
+}
+
+test "all songs are backed up from the menu, the list of songs and an empty song" {
+    let r = Rig.new()
+    r.press_button("Project menu")
+    r.press_button("Back up all songs…")
+    assert asked(mut r) == "197:0" && r.m.menu is .None
+    r.songs()
+    let _ = asked(mut r)
+    r.press_button("Back up all…")
+    assert asked(mut r) == "197:0" && r.m.menu is .None
+    let empty = Rig.empty()
+    empty.press_button("Back up all songs…")
+    assert asked(mut empty) == "197:0"
 }
 
 test "the first page of a synth has the ten settings that matter most, and the Synth keeps its movement on a second one" {

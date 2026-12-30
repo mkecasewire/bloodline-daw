@@ -1,5 +1,7 @@
 // Runs in the page before its own scripts, and looks at the app from inside: what is on the screen, and whether the song is whole.
 (() => {
+  // The page opens the companion in a hidden frame, which is not the app.
+  if (window !== top) return
   const robot = (window.robot = { app: null, handle: 0 })
   const instantiate = WebAssembly.instantiate
   WebAssembly.instantiate = async (...args) => {
@@ -24,6 +26,8 @@
   }
   // It has no test dialog in Chrome, and would wait for ever.
   delete window.showDirectoryPicker
+  // Chrome asks whether to open the companion, and the page gets no keys or clicks until a person answers.
+  Object.defineProperty(HTMLIFrameElement.prototype, 'src', { set() {} })
 
   const tools = import(new URL('./wasm.js', location.href))
   tools.catch(() => {})

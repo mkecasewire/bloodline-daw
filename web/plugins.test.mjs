@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { COMPANION, createPlugins, startCompanion } from './plugins.js'
+import { COMPANION, SYSTEM, createPlugins, detectSystem, startCompanion } from './plugins.js'
 
 function rig(companion) {
   const saved = {}
@@ -96,4 +96,24 @@ test('starting the companion leaves the page where it is', (t) => {
   assert.deepEqual(frames.map(({ name, hidden, src }) => ({ name, hidden, src })), [{ name: 'iframe', hidden: true, src: 'bloodline-companion:start' }])
   t.mock.timers.tick(60_000)
   assert.equal(frames.length, 0)
+})
+
+test('detectSystem recognizes Windows, macOS, and Linux from userAgentData and legacy fields', () => {
+  assert.equal(detectSystem({ userAgentData: { platform: 'Windows', mobile: false } }), SYSTEM.windows)
+  assert.equal(detectSystem({ userAgentData: { platform: 'macOS', mobile: false } }), SYSTEM.mac)
+  assert.equal(detectSystem({ userAgentData: { platform: 'Linux', mobile: false } }), SYSTEM.linux)
+  assert.equal(detectSystem({ platform: 'Win32', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }), SYSTEM.windows)
+  assert.equal(detectSystem({ platform: 'MacIntel', maxTouchPoints: 0, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' }), SYSTEM.mac)
+  assert.equal(detectSystem({ platform: 'Linux x86_64', userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' }), SYSTEM.linux)
+})
+
+test('detectSystem treats Android, iPadOS, ChromeOS, and unknown navigators as unknown', () => {
+  assert.equal(detectSystem({ userAgentData: { platform: 'Linux', mobile: true }, userAgent: 'Mozilla/5.0 (Linux; Android 14)' }), SYSTEM.unknown)
+  assert.equal(detectSystem({ userAgentData: { platform: 'Linux', mobile: false }, userAgent: 'Mozilla/5.0 (Linux; Android 14; Tablet)' }), SYSTEM.unknown)
+  assert.equal(detectSystem({ platform: 'Linux aarch64', userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8)' }), SYSTEM.unknown)
+  assert.equal(detectSystem({ platform: 'MacIntel', maxTouchPoints: 5, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' }), SYSTEM.unknown)
+  assert.equal(detectSystem({ userAgentData: { platform: 'Chrome OS', mobile: false }, userAgent: 'Mozilla/5.0 (X11; CrOS x86_64)' }), SYSTEM.unknown)
+  assert.equal(detectSystem({ platform: 'Linux x86_64', userAgent: 'Mozilla/5.0 (X11; CrOS x86_64 14541.0.0)' }), SYSTEM.unknown)
+  assert.equal(detectSystem({}), SYSTEM.unknown)
+  assert.equal(detectSystem(null), SYSTEM.unknown)
 })

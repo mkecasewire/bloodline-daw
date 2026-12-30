@@ -171,6 +171,45 @@ test('a track is processed whole, in time despite the delay of its plugins', asy
   assert.deepEqual([tracks.unheard(), log.reports], [[], []])
 })
 
+test('plugins of several tracks open at the same time, but not all at once', async () => {
+  const rows = [1, 2, 3, 4, 5, 6].map((track) => ({ device: track + 10, track }))
+  const { tracks, log } = rig({ rows })
+  const companion = fakeCompanion()
+  const { open } = companion
+  let [now, most] = [0, 0]
+  companion.open = async (id) => {
+    most = Math.max(most, ++now)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    now--
+    return open(id)
+  }
+  tracks.sync()
+  tracks.use(companion, list)
+  await tracks.settled()
+  assert.equal(most, 4)
+  assert.equal(companion.open_.size, 6)
+  for (const { device } of rows) assert.equal(log.status.get(device), STATUS.ready)
+})
+
+test('a track is heard as soon as its own plugin is done, even if another takes long', async () => {
+  const { tracks, log } = rig({ rows: [{ device: 5 }, { device: 6, track: 2, plugin: 'B' }] })
+  const companion = fakeCompanion()
+  const { open } = companion
+  let slow
+  companion.open = async (id) => {
+    if (id === 'A') await new Promise((resolve) => (slow = resolve))
+    return open(id)
+  }
+  tracks.sync()
+  tracks.use(companion, list)
+  while (!log.sounds.has(6)) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(log.sounds.has(5), false)
+  assert.equal(log.status.get(6), STATUS.ready)
+  slow()
+  await tracks.settled()
+  assert.equal(log.sounds.has(5), true)
+})
+
 test('effects that look ahead before a plugin do not make the track late', async () => {
   const words = [...input(7, 2)]
   // A limiter on the track, at its default settings.
@@ -758,6 +797,40 @@ test('a plugin that is no longer in the project is closed, also when another son
   tracks.sync()
   await tracks.settled()
   assert.deepEqual([[...open.values()], log.status.get(6)], [['C'], STATUS.refused])
+})
+
+test('an open window goes on moving while other tracks are processed', async () => {
+  let began = Date.now()
+  const playhead = { playing: false, get position() { return this.playing ? 0.2 + (Date.now() - began) / 1000 : 0.2 } }
+  const rows = [{ device: 5 }]
+  const { tracks, log, heard } = rig({ rows, playhead })
+  const companion = fakeCompanion()
+  const { process } = companion
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  const seen = []
+  companion.process = async function (n, block) {
+    if (n === 1) seen.push([block.at, block.at + block.left.length])
+    else await wait(100)
+    return process.call(this, n, block)
+  }
+  tracks.use(companion, list)
+  tracks.sync()
+  await tracks.settled()
+  tracks.show(5)
+  await wait(20)
+  rows.push({ device: 6, track: 2, plugin: 'B', words: input(7, 2) })
+  tracks.sync()
+  seen.length = 0
+  playhead.playing = true
+  began = Date.now()
+  for (const until = Date.now() + 600; Date.now() < until; await wait(20)) tracks.watch()
+  assert.equal(log.status.get(6), STATUS.working)
+  assert.ok(seen.length > 5, `${seen.length} pieces`)
+  assert.ok(seen.slice(1).every(([from], i) => from === seen[i][1]))
+  playhead.playing = false
+  await tracks.settled()
+  close(heard(6)[12000], noise[12000])
+  assert.deepEqual(log.reports, [])
 })
 
 test('while a window is open, playing sound runs past its plugin in step, and the sound of the track stays', async () => {
