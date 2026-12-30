@@ -70,6 +70,7 @@ priv fn some(n: u64, one: str, many: str) -> str { if n == 1 { one.clone() } els
 
 // The first kind of difference that is found names the step: what is above often brings what is below with it.
 priv fn compare_songs(lists: Vec<NoteList>, a: Project, b: Project) -> Step {
+    if is_new_song(a, b) { return step("Make a song from a loop") }
     if compare_track_list(a, b) is .Some(x) { return move x }
     if compare_clips(lists, a, b) is .Some(x) { return move x }
     if compare_cells(lists, a, b) is .Some(x) { return move x }
@@ -82,6 +83,9 @@ priv fn compare_songs(lists: Vec<NoteList>, a: Project, b: Project) -> Step {
     if a.main_macros != b.main_macros { return step(macro_change(a.main_macros.len(), b.main_macros.len(), "Main")) }
     compare_settings(a, b)
 }
+
+// Several new parts at once, with clips behind them, come from nothing else.
+priv fn is_new_song(a: Project, b: Project) -> bool { b.markers.len() >= a.markers.len() + 3 && !a.clips.is_empty() && b.clips.len() > a.clips.len() && b.tracks.len() >= a.tracks.len() }
 
 priv fn compare_settings(a: Project, b: Project) -> Step {
     if a.markers != b.markers { return compare_markers(a.markers, b.markers) }
@@ -222,7 +226,7 @@ priv fn compare_clips(lists: Vec<NoteList>, a: Project, b: Project) -> Option<St
         for c in a.clips { let _ = known.insert(c.sample) }
         let copies = fresh.view_of().all({ c => known.contains(c.sample) })
         let what = if n == 1 { "clip “${fresh[0].name}”" } else { "$n clips" }
-        return .Some(Step { name: if copies { "Copy $what" } else if gone.len() == n { "Replace $what" } else { "Add $what" }, place: place_of(b, fresh) })
+        return .Some(Step { name: if copies && fresh.view_of().all({ c => c.link.is_some() }) { "Copy linked $what" } else if copies { "Copy $what" } else if gone.len() == n { "Replace $what" } else { "Add $what" }, place: place_of(b, fresh) })
     }
     if !moved.is_empty() {
         return .Some(Step { name: if moved.len() == 1 { "Move clip “${moved[0].name}”" } else { "Move ${moved.len()} clips" }, place: place_of(b, moved) })
@@ -260,6 +264,7 @@ priv fn clip_change(lists: Vec<NoteList>, a: Clip, b: Clip) -> str {
     if a.fade_in != b.fade_in || a.fade_out != b.fade_out { return "Change a fade" }
     if a.name != b.name { return "Rename a clip" }
     if a.colour != b.colour { return "Colour a clip" }
+    if a.link != b.link { return "Make a clip independent" }
     "Change clips"
 }
 

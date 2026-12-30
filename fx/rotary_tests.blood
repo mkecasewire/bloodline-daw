@@ -1,0 +1,261 @@
+namespace fx
+
+priv fn rotary_play(mut u: Rotary, mut left: [f32], mut right: [f32], block: u64) {
+    let at: u64 = 0
+    while at < left.len() {
+        let n = std.num.min(block, left.len() - at)
+        rotary_process(mut u, mut left[at..at + n], mut right[at..at + n])
+        at += n
+    }
+}
+
+priv fn rotary_step_silence(mut u: Rotary, frames: u64) {
+    let l = silence(4096)
+    let r = silence(4096)
+    let left_to_do = frames
+    while left_to_do > 0 {
+        let n = std.num.min(4096, left_to_do)
+        rotary_process(mut u, mut l[0..n], mut r[0..n])
+        left_to_do -= n
+    }
+}
+
+test "rotary speeds follow configured rates and ramp times from slow to fast to stop" {
+    let sr = 48_000.0
+    let u = new_rotary(sr)
+    rotary_set(mut u, ROTARY_HORN_SLOW, 1.0, true)
+    rotary_set(mut u, ROTARY_HORN_FAST, 6.0, true)
+    rotary_set(mut u, ROTARY_DRUM_SLOW, 0.5, true)
+    rotary_set(mut u, ROTARY_DRUM_FAST, 4.5, true)
+    rotary_set(mut u, ROTARY_HORN_TIME, 0.5, true)
+    rotary_set(mut u, ROTARY_DRUM_TIME, 1.0, true)
+    rotary_set(mut u, ROTARY_SPEED, 0.0, true)
+
+    assert u.horn_speed == 1.0
+    assert u.drum_speed == 0.5
+
+    // Ramp toward fast (horn spans 5.0 Hz in 0.5 s; drum spans 4.0 Hz in 1.0 s).
+    rotary_set(mut u, ROTARY_SPEED, 1.0, false)
+    rotary_step_silence(mut u, 12_000) // 0.25 s
+    assert u.horn_speed > 3.4 && u.horn_speed < 3.6
+    assert u.drum_speed > 1.4 && u.drum_speed < 1.6
+
+    rotary_step_silence(mut u, 14_400) // total 0.55 s
+    assert u.horn_speed == 6.0
+    assert u.drum_speed > 2.6 && u.drum_speed < 2.8
+
+    rotary_step_silence(mut u, 26_400) // total 1.10 s
+    assert u.horn_speed == 6.0
+    assert u.drum_speed == 4.5
+
+    // Ramp down to stop.
+    rotary_set(mut u, ROTARY_SPEED, 2.0, false)
+    rotary_step_silence(mut u, 14_400) // 0.30 s
+    assert u.horn_speed > 2.9 && u.horn_speed < 3.1
+    assert u.drum_speed > 3.2 && u.drum_speed < 3.4
+
+    rotary_step_silence(mut u, 48_000) // total 1.30 s
+    assert u.horn_speed == 0.0
+    assert u.drum_speed == 0.0
+}
+
+test "rotary stopped mode is completely still when snapped or settled" {
+    let sr = 48_000.0
+    let tone = sine(48_000, 440.0, 0.5, sr)
+
+    // Snapped stop.
+    let snapped = new_rotary(sr)
+    rotary_set(mut snapped, ROTARY_SPEED, 2.0, true)
+    assert snapped.horn_speed == 0.0 && snapped.drum_speed == 0.0
+    let l1 = tone.clone()
+    let r1 = tone.clone()
+    rotary_play(mut snapped, mut l1, mut r1, 128)
+    assert snapped.horn_phase == 0.0 && snapped.drum_phase == 0.0
+    // After the crossover and delay settle, repeated cycles are identical (no modulation).
+    let a = l1[12_000..13_200]
+    let b = l1[24_000..25_200]
+    let max_diff: f32 = 0.0
+    for i in 0..a.len() {
+        max_diff = std.num.max(max_diff, (a[i] - b[i]).abs())
+    }
+    assert max_diff < 1.0e-5
+
+    // Settled stop after spinning.
+    let settled = new_rotary(sr)
+    rotary_set(mut settled, ROTARY_HORN_TIME, 0.1, true)
+    rotary_set(mut settled, ROTARY_DRUM_TIME, 0.1, true)
+    rotary_set(mut settled, ROTARY_SPEED, 1.0, false)
+    rotary_step_silence(mut settled, 12_000)
+    rotary_set(mut settled, ROTARY_SPEED, 2.0, false)
+    rotary_step_silence(mut settled, 24_000)
+    assert settled.horn_speed == 0.0 && settled.drum_speed == 0.0
+    let hp = settled.horn_phase
+    let dp = settled.drum_phase
+    let l2 = tone.clone()
+    let r2 = tone.clone()
+    rotary_play(mut settled, mut l2, mut r2, 128)
+    assert settled.horn_phase == hp
+    assert settled.drum_phase == dp
+}
+
+test "rotary mic angle 0 produces identical left and right channels on mono input" {
+    let sr = 48_000.0
+    let u = new_rotary(sr)
+    rotary_set(mut u, ROTARY_SPEED, 1.0, true)
+    rotary_set(mut u, ROTARY_MIC_ANGLE, 0.0, true)
+    rotary_set(mut u, ROTARY_MIC_DIST, 65.0, true)
+    rotary_set(mut u, ROTARY_DRIVE, 40.0, true)
+    rotary_set(mut u, ROTARY_MIX, 100.0, true)
+
+    let input = noise(16_384, 0.7, 73)
+    let left = input.clone()
+    let right = input.clone()
+    rotary_play(mut u, mut left, mut right, 128)
+    assert left == right
+}
+
+test "rotary mix at 0 passes input unchanged sample for sample" {
+    let u = new_rotary(48_000.0)
+    rotary_set(mut u, ROTARY_SPEED, 1.0, true)
+    rotary_set(mut u, ROTARY_DRIVE, 100.0, true)
+    rotary_set(mut u, ROTARY_MIX, 0.0, true)
+
+    let input = noise(4096, 0.9, 19)
+    input[100] = std.f32.MAX
+    input[101] = -std.f32.MAX
+    input[200] = 1.0e-30
+    let left = input.clone()
+    let right = input.clone()
+    rotary_play(mut u, mut left, mut right, 128)
+    assert left == input
+    assert right == input
+}
+
+test "rotary balance isolates drum low band and horn high band" {
+    let sr = 48_000.0
+    let low_tone = sine(12_000, 200.0, 0.5, sr)
+    let high_tone = sine(12_000, 3200.0, 0.5, sr)
+
+    // Drum only (-100%).
+    let drum = new_rotary(sr)
+    rotary_set(mut drum, ROTARY_DRIVE, 0.0, true)
+    rotary_set(mut drum, ROTARY_MIX, 100.0, true)
+    rotary_set(mut drum, ROTARY_BALANCE, -100.0, true)
+    rotary_set(mut drum, ROTARY_SPEED, 2.0, true)
+    let dl = low_tone.clone()
+    let dr = low_tone.clone()
+    rotary_play(mut drum, mut dl, mut dr, 128)
+    let drum_low_pwr = power(dl[4000..])
+
+    rotary_reset(mut drum)
+    let dhl = high_tone.clone()
+    let dhr = high_tone.clone()
+    rotary_play(mut drum, mut dhl, mut dhr, 128)
+    let drum_high_pwr = power(dhl[4000..])
+    assert drum_low_pwr > 64.0 * drum_high_pwr
+
+    // Horn only (+100%).
+    let horn = new_rotary(sr)
+    rotary_set(mut horn, ROTARY_DRIVE, 0.0, true)
+    rotary_set(mut horn, ROTARY_MIX, 100.0, true)
+    rotary_set(mut horn, ROTARY_BALANCE, 100.0, true)
+    rotary_set(mut horn, ROTARY_SPEED, 2.0, true)
+    let hl = low_tone.clone()
+    let hr = low_tone.clone()
+    rotary_play(mut horn, mut hl, mut hr, 128)
+    let horn_low_pwr = power(hl[4000..])
+
+    rotary_reset(mut horn)
+    let hhl = high_tone.clone()
+    let hhr = high_tone.clone()
+    rotary_play(mut horn, mut hhl, mut hhr, 128)
+    let horn_high_pwr = power(hhl[4000..])
+    assert horn_high_pwr > 64.0 * horn_low_pwr
+}
+
+test "rotary stays finite and bounded over 10 seconds at all rates, extremes and block sizes" {
+    let mins: [f64; 12] = [0.0, 0.0, 0.0, -100.0, 0.0, 0.0, 0.1, 3.0, 0.1, 2.5, 0.1, 0.1]
+    let maxs: [f64; 12] = [2.0, 100.0, 100.0, 100.0, 180.0, 100.0, 2.5, 10.0, 2.5, 9.0, 6.0, 8.0]
+    let rates = [44_100.0f64, 48_000.0, 96_000.0]
+    let blocks = [1u64, 64, 128, 4096]
+    let src_l = noise(4096, 1.0, 101)
+    let src_r = noise(4096, 1.0, 202)
+    let buf_l = silence(4096)
+    let buf_r = silence(4096)
+
+    let all_finite = true
+    let worst: f32 = 0.0
+    let completed = 0u64
+
+    for ri in 0..rates.len() {
+        let rate = rates[ri]
+        let total = (rate * 10.0).to_u64()
+        let u = new_rotary(rate)
+        let block_idx = 0u64
+        let done = 0u64
+        while done < total {
+            // Switch between min and max extremes across the 10-second run.
+            if done == 0 {
+                for p in 0..12u64 { rotary_set(mut u, p, mins[p], true) }
+            } else if done >= total / 3 && done - 4096 < total / 3 {
+                for p in 0..12u64 { rotary_set(mut u, p, maxs[p], false) }
+            } else if done >= (2 * total) / 3 && done - 4096 < (2 * total) / 3 {
+                rotary_set(mut u, ROTARY_SPEED, 1.0, false)
+            }
+            let chunk = std.num.min(4096, total - done)
+            for i in 0..chunk {
+                buf_l[i] = src_l[i]
+                buf_r[i] = src_r[i]
+            }
+            let b = blocks[block_idx % blocks.len()]
+            block_idx += 1
+            rotary_play(mut u, mut buf_l[0..chunk], mut buf_r[0..chunk], b)
+            let pl = peak(buf_l[0..chunk])
+            let pr = peak(buf_r[0..chunk])
+            if !std.f32.is_finite(pl) || !std.f32.is_finite(pr) { all_finite = false }
+            worst = std.num.max(worst, std.num.max(pl, pr))
+            done += chunk
+        }
+        completed += done
+    }
+    assert completed == 1_881_000
+    assert all_finite
+    assert worst < 10.0
+}
+
+test "rotary reset clears delay buffers and snaps glide and rotor state" {
+    let u = new_rotary(48_000.0)
+    rotary_set(mut u, ROTARY_SPEED, 1.0, true)
+    rotary_set(mut u, ROTARY_DRIVE, 80.0, true)
+    let l = noise(4096, 0.8, 55)
+    let r = noise(4096, 0.8, 56)
+    rotary_play(mut u, mut l, mut r, 128)
+
+    // Start unfinished glides and speed change.
+    rotary_set(mut u, ROTARY_SPEED, 2.0, false)
+    rotary_set(mut u, ROTARY_MIX, 25.0, false)
+    rotary_set(mut u, ROTARY_BALANCE, 50.0, false)
+    rotary_set(mut u, ROTARY_MIC_ANGLE, 60.0, false)
+    rotary_set(mut u, ROTARY_MIC_DIST, 90.0, false)
+    rotary_step_silence(mut u, 64)
+
+    rotary_reset(mut u)
+    assert u.pos == 0
+    assert u.frame == 0
+    assert u.horn_phase == 0.0
+    assert u.drum_phase == 0.0
+    assert u.horn_lp_l == 0.0
+    assert u.horn_lp_r == 0.0
+    assert u.horn_speed == 0.0
+    assert u.drum_speed == 0.0
+    assert u.mix.left == 0 && u.mix.now == 0.25
+    assert u.balance.left == 0 && u.balance.now == 0.5
+    assert u.mic_angle.left == 0 && u.mic_angle.now == 60.0
+    assert u.mic_dist.left == 0 && u.mic_dist.now == 0.9
+
+    let sl = silence(2048)
+    let sr = silence(2048)
+    rotary_play(mut u, mut sl, mut sr, 128)
+    assert peak(sl) == 0.0
+    assert peak(sr) == 0.0
+}

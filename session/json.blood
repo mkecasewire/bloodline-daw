@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 58
+priv const VERSION: u64 = 61
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Slack for rounding when checking clip lengths, sample bounds and fades.
@@ -107,6 +107,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     for x in stretches { next = std.num.max(next, x.id + 1) }
     let project = Project { others: [], ..f.project.clone() }
     fit_crossfades(samples, mut project)
+    loosen(mut project)
     if project.next_id > ID_CAP {
         let next_id: u32 = 1
         for t in project.tracks {
@@ -114,10 +115,10 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
             for x in t.sends { next_id = std.num.max(next_id, x.id + 1) }
         }
         for d in all_devices(project) { next_id = std.num.max(next_id, d.id + 1) }
-        for c in project.clips { next_id = std.num.max(next_id, c.id + 1) }
+        for c in project.clips { next_id = std.num.max(next_id, std.num.max(c.id, c.link ?? 0) + 1) }
         for r in project.rows { next_id = std.num.max(next_id, r.id + 1) }
         for x in project.markers { next_id = std.num.max(next_id, x.id + 1) }
-        for c in project.cells { if c.clip is .Some(x) { next_id = std.num.max(next_id, x.id + 1) } }
+        for c in project.cells { if c.clip is .Some(x) { next_id = std.num.max(next_id, std.num.max(x.id, x.link ?? 0) + 1) } }
         project.next_id = next_id
     }
     s.samples = samples
