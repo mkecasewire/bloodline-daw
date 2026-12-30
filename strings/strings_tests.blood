@@ -1,0 +1,144 @@
+namespace strings
+
+priv fn play_block(mut i: Instrument, frames: u64, size: u64) -> (Vec<f32>, Vec<f32>) {
+    let left = Vec.filled(frames, 0.0f32)
+    let right = Vec.filled(frames, 0.0f32)
+    let at = 0u64
+    while at < frames {
+        let end = std.num.min(at + size, frames)
+        assert i.render(mut left[at..end], mut right[at..end])
+        at = end
+    }
+    (move left, move right)
+}
+
+test "unknown settings, bad notes and invalid buffers leave the instrument alone" {
+    for rate in [7999.0f32, 192001.0, std.f32.NAN, std.f32.INFINITY] {
+        assert Instrument.new(rate) is .None
+    }
+    let .Some(i) = move Instrument.new(48000.0) else { assert false; return }
+    let table = params()
+    assert table.len() == 11 && preset_count() == 10 && preset(10) is .None
+    for k in 0..table.len() {
+        let p = table[k]
+        let n = k.to_u32()
+        assert !i.set(n, p.min - 0.01) && !i.set(n, p.max + 0.01)
+        assert !i.set(n, std.f64.NAN) && !i.set(n, std.f64.INFINITY)
+        assert i.set(n, p.min) && i.set(n, p.max) && i.set(n, p.default)
+    }
+    assert !i.set(MODEL, 0.5) && !i.set(11, 0.0)
+    assert !i.note_on(128, 1.0) && !i.note_on(42, std.f64.NAN)
+    assert !i.note_on(42, -0.1) && !i.note_on(42, 1.1) && !i.active()
+    assert i.note_on(42, 1.0)
+    let l = [0.25f32; 4097]
+    let r = [-0.25f32; 4097]
+    assert !i.render(mut l, mut r)
+    assert !i.render(mut l[0..2], mut r[0..1])
+    assert l == [0.25f32; 4097] && r == [-0.25f32; 4097]
+}
+
+test "all models add to stereo buffers and sound identical at different block sizes after silence" {
+    for model in 0..3u32 {
+        let .Some(i) = move Instrument.new(48000.0) else { assert false; return }
+        assert i.set(MODEL, model.to_f64())
+        assert i.note_on(62, 0.8)
+        let (a, b) = play_block(mut i, 12001, 4096)
+        assert a != b
+        for size in [1u64, 7, 128, 4095] {
+            i.silence()
+            let _ = play_block(mut i, 240, size)
+            assert !i.active()
+            assert i.note_on(62, 0.8)
+            let (l, r) = play_block(mut i, 12001, size)
+            assert l == a && r == b
+        }
+        i.silence()
+        let _ = play_block(mut i, 240, 128)
+        assert i.note_on(62, 0.8)
+        let l = [0.5f32; 128]
+        let r = [-0.5f32; 128]
+        assert i.render(mut l, mut r)
+        for j in 0..128 { assert l[j] == a[j] + 0.5 && r[j] == b[j] - 0.5 }
+    }
+}
+
+// Isolate one audible note and steal it with effectively silent notes.
+// Its first stolen sample should equal the uninterrupted one.
+test "stealing picks the oldest held key and fades it for five milliseconds" {
+    let .Some(i) = move Instrument.new(48000.0) else { assert false; return }
+    assert i.set(BODY, 0.0) && i.note_on(45, 1.0)
+    let (expected, _) = play_block(mut i, 1500, 128)
+    i.silence()
+    let _ = play_block(mut i, 240, 128)
+    assert i.note_on(45, 1.0)
+    for key in 46u32..61 { assert i.note_on(key, 0.00001) }
+    let _ = play_block(mut i, 1000, 128)
+    assert i.note_on(61, 0.00001)
+    let (after, _) = play_block(mut i, 500, 128)
+    assert expected[1000].abs() > 0.01
+    for j in 0..500 {
+        let fade = std.num.max(0.0, 1.0 - j.to_f64() / 240.0)
+        assert (after[j] - expected[1000 + j] * fade.to_f32()).abs() < 0.0001
+    }
+}
+
+priv fn roll(mut state: u64) -> u64 {
+    state = state * 16807 % 2147483647
+    state
+}
+
+@budget(max_heap_allocs: 0)
+priv fn drive(mut i: Instrument, seed: u64) -> bool {
+    let state = seed
+    for _ in 0..600 {
+        let k = (roll(mut state) % 11).to_u32()
+        let .Some(p) = param(k) else { return false }
+        let t = (roll(mut state) % 101).to_f64() / 100.0
+        let value = if p.whole { (roll(mut state) % 3).to_f64() } else { p.min + (p.max - p.min) * t }
+        if !i.set(k, value) { return false }
+        let key = (roll(mut state) % 128).to_u32()
+        if roll(mut state) % 4 == 0 { i.note_off(key) }
+        else if !i.note_on(key, (roll(mut state) % 101).to_f64() / 100.0) { return false }
+        let l = [0.0f32; 128]
+        let r = [0.0f32; 128]
+        if !i.render(mut l, mut r) { return false }
+        for j in 0..128 { if !(l[j].abs() <= 1.0 && r[j].abs() <= 1.0) { return false } }
+    }
+    i.release_all()
+    i.silence()
+    !i.note_on(128, 0.0)
+}
+
+test "random notes and parameter changes stay bounded without allocating" {
+    for rate in [8000.0f32, 44100.0, 48000.0, 96000.0, 192000.0] {
+        let .Some(i) = move Instrument.new(rate) else { assert false; return }
+        assert drive(mut i, rate.to_u64())
+        let _ = play_block(mut i, 960, 128)
+        assert !i.active()
+    }
+}
+
+test "releasing each key or the whole chord leaves no hanging notes" {
+    for all in [true, false] {
+        let .Some(i) = move Instrument.new(48000.0) else { assert false; return }
+        assert i.set(RELEASE, 0.04)
+        for key in 36u32..80 {
+            assert i.set(MODEL, (key % 3).to_f64()) && i.note_on(key, 0.7)
+            let _ = play_block(mut i, 80, 16)
+        }
+        assert i.active()
+        if all { i.release_all() } else { for key in 36u32..80 { i.note_off(key) } }
+        let _ = play_block(mut i, 4000, 128)
+        assert !i.active()
+    }
+}
+
+test "silence fades the body along with the string" {
+    let .Some(i) = move Instrument.new(48000.0) else { assert false; return }
+    assert i.set(BODY, 1.0) && i.note_on(44, 1.0)
+    let _ = play_block(mut i, 4900, 128)
+    i.silence()
+    let (l, r) = play_block(mut i, 241, 128)
+    assert l[239].abs() < 0.002 && r[239].abs() < 0.002
+    assert l[240] == 0.0 && r[240] == 0.0 && !i.active()
+}

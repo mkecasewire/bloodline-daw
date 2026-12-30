@@ -1,0 +1,260 @@
+namespace edits
+
+priv fn mono(samples: [f32]) -> Recording { Recording { rate: 8000.0, left: samples.to_vec() } }
+
+// Use the same API for a full render and for every piece of it.
+priv fn render(p: Plan, block: u64) -> Recording {
+    let l = Vec.filled<f32>(p.frames(), 0.0)
+    let r = Vec.filled<f32>(if p.stereo() { p.frames() } else { 0 }, 0.0)
+    let at: u64 = 0
+    while at < p.frames() {
+        let end = std.num.min(at + block, p.frames())
+        let from_r = if p.stereo() { at } else { 0 }
+        let to_r = if p.stereo() { end } else { 0 }
+        assert p.render(at, mut l[at..end], mut r[from_r..to_r])
+        at = end
+    }
+    Recording { rate: p.a.rate, left: move l, right: move r }
+}
+
+priv fn checked(p: Plan, expected: u64) -> Recording {
+    assert p.frames() == expected
+    let whole = render(p, expected)
+    for block in [1u64, 7, 128] {
+        if block < expected { assert render(p, block) == whole }
+    }
+    whole
+}
+
+test "reversing twice restores both channels exactly and leaves the source untouched" {
+    let a = Recording { rate: 192_000.0, left: [0.1, -0.25, 0.875], right: [0.0, -1.0, 0.25] }
+    let before = a.clone()
+    let b = checked(prepare(a, .Reverse)?, 3)
+    assert b.left == [0.875, -0.25, 0.1] && b.right == [0.25, -1.0, 0.0]
+    assert checked(prepare(b, .Reverse)?, 3) == before
+    assert a == before
+}
+
+test "channel edits, gain, offset and polarity" {
+    let a = mono([-0.125, 0.125, 0.375])
+    let b = mono([-0.5, -0.125, -0.125])
+    let both = checked(join_channels(a, b)?, 3)
+    assert both.left == a.left && both.right == b.left
+    let swapped = checked(prepare(both, .Swap)?, 3)
+    assert swapped.left == b.left && swapped.right == a.left
+    let sum = checked(prepare(both, .Mono)?, 3)
+    assert sum.right.is_empty() && sum.left == [-0.3125, 0.0, 0.125]
+    let flat = checked(prepare(both, .RemoveOffset)?, 3)
+    assert flat.left == [-0.25, 0.0, 0.25] && flat.right == [-0.25, 0.125, 0.125]
+    let louder = checked(prepare(both, .Gain { db: 20.0 })?, 3)
+    assert louder.left == [-1.25, 1.25, 3.75] && louder.right == [-5.0, -1.25, -1.25]
+    let inverted = checked(prepare(a, .Invert)?, 3)
+    assert inverted.left == [0.125, -0.125, -0.375]
+}
+
+test "three fade curves keep endpoints and independent controls" {
+    let a = mono([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0])
+    for (curve, first) in [(Curve.Linear, 0.25f32), (.Smooth, 0.15625), (.Sine, 0.38268343)] {
+        let out = checked(prepare(a, .Fade { enter: 5, leave: 5, curve })?, 11)
+        assert out.left[0] == 0.0 && out.left[10] == 0.0
+        assert out.left[4] == 1.0 && out.left[5] == 1.0 && out.left[6] == 1.0
+        assert (out.left[1] - first).abs() < 0.000001
+        assert out.left[9] == out.left[1]
+    }
+    let out = checked(prepare(a, .Fade { enter: 1, leave: 0, curve: .Linear })?, 11)
+    assert out.left[0] == 0.0 && out.left[1] == 1.0 && out.left[10] == 1.0
+}
+
+test "level crossfade preserves a sound against itself, power preserves squared gain" {
+    let a = mono([0.1, 0.2, -0.3, 0.7, -0.7, -0.6, 0.5, 0.4])
+    assert checked(crossfade(a, a, 8, .Level)?, 8) == a
+    let on = mono([1.0, 1.0, 1.0, 1.0, 1.0])
+    let off = mono([0.0, 0.0, 0.0, 0.0, 0.0])
+    let l = checked(join_channels(on, off)?, 5)
+    let r = checked(join_channels(off, on)?, 5)
+    let power = checked(crossfade(l, r, 3, .Power)?, 7)
+    assert power.left[2] == 1.0 && power.right[4] == 1.0
+    for i in 0..7u64 {
+        assert (power.left[i] * power.left[i] + power.right[i] * power.right[i] - 1.0).abs() < 0.000001
+    }
+    let level = checked(crossfade(on, off, 3, .Level)?, 7)
+    assert level.left == [1.0, 1.0, 1.0, 0.5, 0.0, 0.0, 0.0]
+}
+
+test "leading and trailing trim and interior gaps listen to both channels" {
+    let a = Recording {
+        rate: 44100.0
+        left: [0.0, 0.0, 0.0, 0.25, 0.0, 0.001, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0]
+        right: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0, 0.0]
+    }
+    let cuts = silence(a, dbfs: -40.0, minimum: 3, room: 1)?
+    assert cuts.keep == .Some(Span { start: 2, end: 14 })
+    assert cuts.gaps == [Span { start: 5, end: 9 }]
+    let .Some(span) = cuts.keep else { assert false; return }
+    let trimmed = checked(prepare(a, .Keep { span })?, 12)
+    assert trimmed.left.view_of() == a.left[2..14] && trimmed.right.view_of() == a.right[2..14]
+    assert silence(a, dbfs: -40.0, minimum: 1, room: std.u64.MAX)?.gaps.is_empty()
+    assert silence(mono([0.0]), dbfs: -40.0, minimum: 1)?.keep.is_none()
+}
+
+test "crossing searches both channels, preferring distance and then the quieter cut" {
+    let x = mono([-0.7, -0.05, 0.05, 0.7, 0.01, -0.01, 0.7])
+    assert crossing(x, 3, 2, -20.0)? == .Some(2)
+    assert crossing(x, 5, 0, -20.0)? == .Some(5)
+    assert crossing(x, 3, 1, -30.0)?.is_none()
+    let y = mono([-0.02, 0.02, 0.01, -0.01])
+    assert crossing(y, 2, std.u64.MAX, -20.0)? == .Some(3)
+    let z = mono([-0.02, 0.02, 0.01, 0.01])
+    let stereo = checked(join_channels(y, z)?, 4)
+    assert crossing(stereo, 2, std.u64.MAX, -20.0)? == .Some(1)
+}
+
+// The cut itself has no jump. Full-scale constant signals ramp by at most
+// 1/8 per sample at 8 kHz, the shortest supported one-millisecond ramp.
+priv fn check_join(xs: [f32], at: u64) {
+    assert xs[at - 1] == 0.0 && xs[at] == 0.0
+    for i in at - 8..=at + 8 { assert (xs[i] - xs[i - 1]).abs() <= 0.125 }
+}
+
+test "insert, delete and repeat use the requested lengths and silence each new seam" {
+    let x = Vec.filled<f32>(80, 1.0)
+    for i in 40..80u64 { x[i] = -1.0 }
+    let a = mono(x)
+    let insert = checked(prepare(a, .Insert { at: 40, frames: 17 })?, 97)
+    check_join(insert.left, 40)
+    check_join(insert.left, 57)
+    for v in insert.left[40..57] { assert v == 0.0 }
+    assert insert.left[31] == 1.0 && insert.left[65] == -1.0
+    let cut = checked(prepare(a, .Delete { span: Span { start: 20, end: 60 } })?, 40)
+    check_join(cut.left, 20)
+    assert cut.left[11] == 1.0 && cut.left[28] == -1.0
+    let looped = checked(prepare(a, .Repeat { span: Span { start: 10, end: 70 }, extra: 2 })?, 200)
+    check_join(looped.left, 70)
+    check_join(looped.left, 130)
+    assert looped.left[99] == 1.0 && looped.left[100] == -1.0
+    assert looped.left[159] == 1.0 && looped.left[160] == -1.0
+    assert looped.left[190..] == x[70..]
+    assert a.left == x
+}
+
+priv fn measured(x: Recording) -> meter.Reading {
+    let .Some(m) = move meter.Meter.new(x.rate) else { assert false; return measured(x) }
+    let i: u64 = 0
+    while i < x.left.len() {
+        let end = std.num.min(x.left.len(), i + 97)
+        assert m.feed(x.left[i..end], x.right[i..end])
+        i = end
+    }
+    m.read()
+}
+
+test "normalise meets its target until true-peak headroom takes priority" {
+    let a = Recording { rate: 48000.0, left: [], right: [] }
+    for i in 0..48000u64 {
+        let x = (0.05 * std.f64.sin(std.f64.TAU * i.to_f64() / 48.0)).to_f32()
+        a.left.push(x)
+        a.right.push(x * 0.5)
+    }
+    let p = checked(prepare(a, .Peak { dbfs: -6.0 })?, 48_000)
+    let high: f32 = 0.0
+    for x in p.left { high = std.f32.max(high, x.abs()) }
+    assert (20.0 * std.f64.log10(high.to_f64()) + 6.0).abs() < 0.0001
+    let l = checked(prepare(a, .Loudness { lufs: -16.0 })?, 48_000)
+    let m = measured(l)
+    assert (m.integrated_lufs + 16.0).abs() < 0.01 && m.true_peak_dbtp <= -1.0
+    for i in 0..l.left.len() { assert l.left[i] == 2.0 * l.right[i] }
+    let limited = checked(prepare(a, .Loudness { lufs: 0.0 })?, 48_000)
+    let result = measured(limited)
+    assert result.integrated_lufs < -1.0
+    assert result.true_peak_dbtp <= -1.0 && result.true_peak_dbtp > -1.01
+    assert peak(limited) <= 1.0
+}
+
+test "one-frame and empty edits have defined results" {
+    let empty = mono([])
+    let a = mono([0.125])
+    assert (try prepare(empty, .Reverse)) is .Err(.Empty)
+    assert (try join_channels(a, empty)) is .Err(.Empty)
+    assert (try silence(empty, dbfs: -40.0, minimum: 1)) is .Err(.Empty)
+    assert checked(prepare(a, .Reverse)?, 1) == a
+    assert checked(prepare(a, .Peak { dbfs: 0.0 })?, 1).left == [1.0]
+    assert checked(prepare(a, .RemoveOffset)?, 1).left == [0.0]
+    assert (try prepare(a, .Loudness { lufs: -20.0 })) is .Err(.NoLoudness)
+    assert checked(crossfade(a, a, 1, .Level)?, 1) == a
+    assert crossing(a, 0, 10, -10.0)?.is_none()
+    assert checked(prepare(a, .Delete { span: Span { start: 0, end: 1 } })?, 0).left.is_empty()
+    let silent = mono([0.0])
+    assert checked(prepare(silent, .Peak { dbfs: 0.0 })?, 1) == silent
+}
+
+test "invalid settings, lengths and sample values never reach the render loop" {
+    let a = mono([1.0, 0.5])
+    let bad = mono([0.0])
+    for x in [std.f32.NAN, std.f32.INFINITY, -std.f32.INFINITY] {
+        bad.left[0] = x
+        assert (try prepare(bad, .Reverse)) is .Err(.Sample)
+        assert (try crossfade(a, bad, 1, .Power)) is .Err(.Sample)
+        assert (try crossing(bad, 0, 0, -20.0)) is .Err(.Sample)
+        assert (try prepare(a, .Gain { db: x.to_f64() })) is .Err(.Level)
+    }
+    bad.left[0] = std.f32.MAX
+    assert (try prepare(bad, .Gain { db: 1.0 })) is .Err(.Level)
+    bad.right.push(1.0)
+    bad.right.push(2.0)
+    assert (try prepare(bad, .Invert)) is .Err(.Channels)
+    for rate in [7999.0f32, 192001.0, std.f32.NAN] {
+        bad.rate = rate
+        assert (try prepare(bad, .Reverse)) is .Err(.Rate)
+    }
+    let span = Span { start: 0, end: 2 }
+    assert (try prepare(a, .Swap)) is .Err(.Channels)
+    assert (try prepare(a, .Peak { dbfs: 1.0 })) is .Err(.Level)
+    assert (try prepare(a, .Loudness { lufs: std.f64.INFINITY })) is .Err(.Level)
+    assert (try prepare(a, .Insert { at: 1, frames: std.u64.MAX })) is .Err(.TooLong)
+    assert (try prepare(a, .Repeat { span, extra: std.u64.MAX })) is .Err(.TooLong)
+    assert (try prepare(a, .Delete { span: Span { start: 1, end: 0 } })) is .Err(.Range)
+    assert (try crossfade(a, a, 3, .Level)) is .Err(.Range)
+    assert (try silence(a, dbfs: -25.0, minimum: 0)) is .Err(.Range)
+    let p = prepare(a, .Reverse)?
+    let out: [f32; 2] = [9.0, 9.0]
+    let r: [f32; 1] = [8.0]
+    assert !p.render(std.u64.MAX, mut out, mut r[0..0])
+    assert !p.render(1, mut out, mut r[0..0])
+    assert !p.render(0, mut out, mut r)
+    assert out[0] == 9.0 && out[1] == 9.0 && r[0] == 8.0
+}
+
+test "tiny splice regions and channel pairs agree across piece sizes" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    for _ in 0..50u64 {
+        let n = 1 + rng.below(96)
+        let a = Recording {
+            rate: 8000.0
+            left: [rng.unit().to_f32() for _ in 0..n]
+            right: [-rng.unit().to_f32() for _ in 0..n]
+        }
+        let start = rng.below(n)
+        let end = start + 1 + rng.below(n - start)
+        let span = Span { start, end }
+        let width = end - start
+        let extra = 1 + rng.below(3)
+        let _ = checked(prepare(a, .Keep { span })?, width)
+        let _ = checked(prepare(a, .Delete { span })?, n - width)
+        let _ = checked(prepare(a, .Insert { at: end, frames: width })?, n + width)
+        let _ = checked(prepare(a, .Repeat { span, extra })?, n + extra * width)
+        let copy = checked(crossfade(a, a, n, .Level)?, n)
+        assert copy == a
+    }
+}
+
+test "a long repeat can be read at the end without allocating the result" {
+    let a = mono([1.0, 0.5, -0.5, -1.0])
+    let plan = prepare(a, .Repeat { span: Span { start: 1, end: 3 }, extra: 1000000000 })?
+    assert plan.frames() == 2000000004
+    let out: [f32; 3] = [1.0; 3]
+    let empty: Vec<f32> = []
+    let before = std.perf.heap_allocs()
+    assert plan.render(plan.frames() - 3, mut out, mut empty)
+    assert std.perf.heap_allocs() == before
+    assert out[0] == 0.0 && out[1] == -0.0625 && out[2] == -0.25
+}
