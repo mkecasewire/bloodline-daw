@@ -48,7 +48,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 m.finish_edit()
                 m.notice = ""
             }
-            m.touch(area, t)
+            track_touch(mut m, area, t)
         }
         .StepFile { down } => if m.drag.is_none() { m.step_file(down, mut cmds) }
         .OpenRepeat => if m.drag.is_none() { open_repeat(mut m, mut cmds) }
@@ -292,6 +292,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.target_effects(track)
             m.menu = .AddEffect
         }
+        .Group { id } => group_track(mut m, id)
         .AddGroup => m.add_group()
         .AddReturn => {
             let n = [t.id for t in m.song.project().tracks if t.kind == session.RETURN].len() + 1

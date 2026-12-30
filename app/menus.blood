@@ -277,11 +277,17 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
     let under = if m.is_folded(id) { FOLD_H - 1.0 } else { 32.0 }
     let (x, y) = if m.mixer { (m.strip_x(row), TITLE_END) } else { (m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under) }
     let group = t.kind == session.GROUP
-    panel(mut v, m, x, y, w, (3.0 + if group || t.kind == session.TRACK { 1.0 } else { 0.0 } + if noted { 1.0 } else { 0.0 }) * ITEM_H + 66.0) { mut v =>
+    let sends = t.kind != session.RETURN && m.song.project().tracks.view_of().any({ track => track.kind == session.RETURN })
+    let rows: f64 = 3.0 + if t.kind == session.TRACK { 2.0 } else if group { 1.0 } else { 0.0 } + if sends { 1.0 } else { 0.0 } + if noted { 1.0 } else { 0.0 }
+    panel(mut v, m, x, y, w, rows * ITEM_H + 66.0) { mut v =>
         shortcut_item(mut v, "Rename", "F2", w, Msg.Edit { what: .Track { id } })
         shortcut_item(mut v, "Duplicate", "Ctrl+D", w, Msg.DuplicateTrack { id })
         shortcut_item(mut v, "Delete", "Delete", w, Msg.DeleteTrack { id })
-        if t.kind == session.TRACK { item(mut v, "new-notes", "New note clip", w, false, Msg.NewNotes { track: id }) }
+        if t.kind == session.TRACK {
+            item(mut v, "new-notes", "New note clip", w, false, Msg.NewNotes { track: id })
+            item(mut v, "group", "Group", w, false, Msg.Group { id })
+        }
+        if sends { item(mut v, "sends", "Send to…", w, false, Msg.Open { menu: .Sends { id } }) }
         if group { item(mut v, "ungroup", "Ungroup", w, false, Msg.Ungroup { id }) }
         if noted { item(mut v, "export-midi", "Export MIDI", w, false, Msg.ExportMidi { scope: .Track { id } }) }
         for half in 0..2 { v.row_ix(half, ui.Box { h: px(if half == 0 { 34.0 } else { 26.0 }), gap: 2.0, pad: ui.Insets { left: 8.0, top: if half == 0 { 8.0 } else { 0.0 }, right: 0.0, bottom: 0.0 } }) { mut v =>

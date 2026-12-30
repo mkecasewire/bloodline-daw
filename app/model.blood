@@ -249,6 +249,7 @@ pub enum Msg {
     AddEffectTo { track: u32 }
     StepStrip { right: bool }
     AddGroup
+    Group { id: u32 }
     AddReturn
     Ungroup { id: u32 }
     /// Puts a track into a group, or with 0 into none.
