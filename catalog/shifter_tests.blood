@@ -1,0 +1,12 @@
+namespace catalog
+
+test "each choice of the shifter has a name, and each length of its LFO a number of beats" {
+    assert SHIFTER == 26 && param_count(SHIFTER).to_u64() == SHIFT_PARAMS && preset_count(SHIFTER) == 6
+    let list = params(SHIFTER)
+    for i in 0..list.len() {
+        let names = shifter_choices(i.to_u32())
+        assert names.len() == (if list[i].whole && list[i].max > 1.0 { list[i].max.to_u64() + 1 } else { 0u64 })
+    }
+    assert SHIFT_BEATS.len() + 1 == shifter_choices(SHIFT_TIME.to_u32()).len()
+    assert SHIFT_FEELS.len() == shifter_choices(SHIFT_FEEL.to_u32()).len()
+}
