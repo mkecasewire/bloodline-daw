@@ -21,6 +21,8 @@ pub const MAX_BPM: f64 = 400.0
 pub const MAX_BEATS_PER_BAR: u32 = 16
 /// Most tracks in a project.
 pub const MAX_TRACKS: u64 = 256
+/// Most sends in a project.
+pub const MAX_SENDS: u64 = 1024
 /// Most clips in a project.
 pub const MAX_CLIPS: u64 = 10000
 /// Longest name, in bytes; longer ones are cut.
@@ -32,7 +34,23 @@ priv const MAX_HISTORY_CLIPS: u64 = 200000
 // Clips closer than this many beats count as touching: far below one audio frame at any tempo.
 priv const TOUCH: f64 = 0.000001
 
-/// One track. `gain` is linear, `pan` runs from -1 to 1.
+/// `Track.kind` of a track that holds clips.
+pub const TRACK: u32 = 0
+/// `Track.kind` of a group, which mixes the tracks and groups inside it.
+pub const GROUP: u32 = 1
+/// `Track.kind` of a return, which mixes what is sent to it.
+pub const RETURN: u32 = 2
+
+/// How much of a track goes to a return, after its volume and pan. `gain` is linear.
+@derive(Copy, Eq, std.Json)
+pub struct Send {
+    pub id: u32
+    pub to: u32
+    pub gain: f64
+}
+
+/// One track, group or return. `gain` is linear, `pan` runs from -1 to 1. A group stands above its members in the list.
+/// Clips are on tracks only. A return is in no group and has no sends and no solo.
 @derive(Eq, std.Json)
 pub struct Track {
     pub id: u32
@@ -42,6 +60,12 @@ pub struct Track {
     pub pan: f64
     pub mute: bool
     pub solo: bool
+    /// `TRACK`, `GROUP` or `RETURN`.
+    pub kind: u32 = 0
+    /// The group it is in; 0 for none.
+    pub group: u32 = 0
+    /// At most one to each return.
+    pub sends: Vec<Send> = []
 }
 
 /// A piece of a sample on a track. `start` is in beats; `offset`, `dur` and the fades are in seconds.
@@ -72,7 +96,7 @@ pub struct Project {
     pub master_gain: f64
     pub tracks: Vec<Track>
     pub clips: Vec<Clip>
-    // Tracks and clips share one id sequence.
+    // Tracks, clips and sends share one id sequence.
     priv next_id: u32
 }
 
@@ -87,6 +111,8 @@ pub struct Session {
     priv base: Option<Project>
     priv rev: u64
     priv material: u64 = 1
+    // The track being recorded and the beat it began on.
+    priv take: Option<(u32, f64)> = .None
 }
 
 priv fn empty_project() -> Project {
@@ -111,9 +137,12 @@ pub fn Session.new() -> Session {
 }
 
 /// Replaces the project with an empty one, keeps only the samples named in `keep`, and forgets the undo history.
-pub fn Session.reset(mut s: Session, keep: [u32]) {
+/// False, changing nothing, during a take.
+pub fn Session.reset(mut s: Session, keep: [u32]) -> bool {
+    if s.take.is_some() { return false }
     s.samples.retain { x => has(keep, x.id) }
     replace_project(mut s, empty_project())
+    true
 }
 
 priv fn replace_project(mut s: Session, move p: Project) {
@@ -150,12 +179,48 @@ pub fn Project.length(p: Project) -> f64 {
     end
 }
 
-/// Whether a track is heard: not muted, and soloed if any track is.
+/// Whether a track is heard: neither it nor a group around it is muted and, if anything is soloed, so is it, a group
+/// around it or something inside it. Returns are heard unless muted.
 pub fn Project.audible(p: Project, t: Track) -> bool {
-    !t.mute && (t.solo || !p.tracks.view_of().any({ x => x.solo }))
+    let .Some(i) = track_index(p, t.id) else { return false }
+    heard(p, targets(p))[i]
+}
+
+// The row each track is mixed into: that of its group, or the number of tracks for the main track.
+priv fn targets(p: Project) -> Vec<u64> {
+    [if t.group == 0 { p.tracks.len() } else { track_index(p, t.group) ?? p.tracks.len() } for t in p.tracks]
+}
+
+// Whether each track is heard. Groups stand above their members, so one pass down and one up are enough.
+priv fn heard(p: Project, out: [u64]) -> Vec<bool> {
+    let n = p.tracks.len()
+    let any = p.tracks.view_of().any { t => t.solo }
+    let muted = [t.mute for t in p.tracks]
+    let above = [t.solo for t in p.tracks]
+    let inside = [t.solo for t in p.tracks]
+    for i in 0..n {
+        if out[i] == n { continue }
+        muted[i] = muted[i] || muted[out[i]]
+        above[i] = above[i] || above[out[i]]
+    }
+    for k in 0..n {
+        let i = n - 1 - k
+        if inside[i] && out[i] < n { inside[out[i]] = true }
+    }
+    [!muted[i] && (!any || above[i] || inside[i] || p.tracks[i].kind == RETURN) for i in 0..n]
 }
 
 priv fn track_index(p: Project, id: u32) -> Option<u64> { p.tracks.find_index { t => t.id == id } }
+
+priv fn kind_of(p: Project, id: u32) -> Option<u32> {
+    if track_index(p, id) is .Some(i) { .Some(p.tracks[i].kind) } else { .None }
+}
+
+priv fn send_count(p: Project) -> u64 {
+    let n: u64 = 0
+    for t in p.tracks { n += t.sends.len() }
+    n
+}
 
 priv fn clip_index(p: Project, id: u32) -> Option<u64> { p.clips.find_index { c => c.id == id } }
 
@@ -179,24 +244,34 @@ priv fn within(x: f64, lo: f64, hi: f64) -> bool { x >= lo && x <= hi }
 // History
 
 /// Compare both projects at every transition, including a load or a reversal of a gesture.
-/// Track order determines the row numbers written into the clip table.
+/// Track order determines the row numbers written into the clip table. The engine also ties the material to the kinds
+/// and routes of tracks and to the ids and routes of sends.
 priv fn changed(mut s: Session, other: Project) {
     s.rev += 1
     let p = s.p
     let same_tracks = p.tracks.len() == other.tracks.len() && for i in 0..p.tracks.len() {
-        if p.tracks[i].id != other.tracks[i].id { break false }
+        if !same_routes(p.tracks[i], other.tracks[i]) { break false }
     } else { true }
-    if !same_tracks || p.bpm != other.bpm || p.clips != other.clips {
-        // Keep the counter exactly representable as a plan word. Zero always asks for a whole plan.
-        s.material = if s.material == 9_007_199_254_740_991 { 1 } else { s.material + 1 }
-    }
+    if !same_tracks || p.bpm != other.bpm || p.clips != other.clips { new_material(mut s) }
 }
 
+priv fn new_material(mut s: Session) {
+    // Keep the counter exactly representable as a plan word. Zero always asks for a whole plan.
+    s.material = if s.material == 9_007_199_254_740_991 { 1 } else { s.material + 1 }
+}
+
+priv fn same_routes(a: Track, b: Track) -> bool {
+    if a.id != b.id || a.kind != b.kind || a.group != b.group || a.sends.len() != b.sends.len() { return false }
+    for i in 0..a.sends.len() {
+        if a.sends[i].id != b.sends[i].id || a.sends[i].to != b.sends[i].to { return false }
+    }
+    true
+}
 
 // Ends an edit that began from `before`: records the undo step unless a gesture is open.
 // An edit that outgrew the project limits is taken back and answers false.
 priv fn finish(mut s: Session, move before: Project) -> bool {
-    if s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS {
+    if s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS {
         s.p = before
         return false
     }
@@ -253,15 +328,17 @@ pub fn Session.in_gesture(s: Session) -> bool { s.base.is_some() }
 
 /// Whether `undo` would do something.
 pub fn Session.can_undo(s: Session) -> bool {
+    if s.take.is_some() { return false }
     if s.base is .Some(b) && s.p != b { return true }
     !s.undos.is_empty()
 }
 
 /// Whether `redo` would do something.
-pub fn Session.can_redo(s: Session) -> bool { !s.redos.is_empty() }
+pub fn Session.can_redo(s: Session) -> bool { s.take.is_none() && !s.redos.is_empty() }
 
-/// Takes back the last step, committing an open gesture first. False when there is none.
+/// Takes back the last step, committing an open gesture first. False when there is none, and during a take.
 pub fn Session.undo(mut s: Session) -> bool {
+    if s.take.is_some() { return false }
     s.commit()
     let p = s.undos.pop() catch { NotFound { .. } => return false }
     changed(mut s, p)
@@ -269,8 +346,9 @@ pub fn Session.undo(mut s: Session) -> bool {
     true
 }
 
-/// Repeats the last undone step, committing an open gesture first. False when there is none.
+/// Repeats the last undone step, committing an open gesture first. False when there is none, and during a take.
 pub fn Session.redo(mut s: Session) -> bool {
+    if s.take.is_some() { return false }
     s.commit()
     let p = s.redos.pop() catch { NotFound { .. } => return false }
     changed(mut s, p)
@@ -289,8 +367,9 @@ pub fn Session.set_name(mut s: Session, name: str) -> bool {
 }
 
 /// Sets the tempo, clamped to 20 to 400. Clips keep their start beat and length in seconds, so they may overlap.
+/// False during a take.
 pub fn Session.set_bpm(mut s: Session, bpm: f64) -> bool {
-    if !bpm.is_finite() { return false }
+    if !bpm.is_finite() || s.take.is_some() { return false }
     let before = s.p.clone()
     s.p.bpm = std.f64.clamp(bpm, MIN_BPM, MAX_BPM)
     finish(mut s, move before)
@@ -303,9 +382,10 @@ pub fn Session.set_beats_per_bar(mut s: Session, n: u32) -> bool {
     finish(mut s, move before)
 }
 
-/// Sets the loop to the beats between `a` and `b`, in either order. False when shorter than `MIN_LOOP`.
+/// Sets the loop to the beats between `a` and `b`, in either order. False when shorter than `MIN_LOOP`,
+/// and during a take.
 pub fn Session.set_loop(mut s: Session, a: f64, b: f64) -> bool {
-    if !a.is_finite() || !b.is_finite() { return false }
+    if !a.is_finite() || !b.is_finite() || s.take.is_some() { return false }
     let start = std.f64.clamp(std.f64.min(a, b), 0.0, MAX_BEATS)
     let end = std.f64.clamp(std.f64.max(a, b), 0.0, MAX_BEATS)
     if end - start < MIN_LOOP { return false }
@@ -315,8 +395,9 @@ pub fn Session.set_loop(mut s: Session, a: f64, b: f64) -> bool {
     finish(mut s, move before)
 }
 
-/// Turns the loop on or off.
+/// Turns the loop on or off. False during a take.
 pub fn Session.set_loop_on(mut s: Session, on: bool) -> bool {
+    if s.take.is_some() { return false }
     let before = s.p.clone()
     s.p.loop_on = on
     finish(mut s, move before)
@@ -338,24 +419,41 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 }
 
 /// Writes a v2 plan if the buffer fits, omitting material already posted. Returns the length it needs.
+/// During a take it leaves out the loop and the clips of the track being recorded.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
     let p: view Project = s.p
     let whole = posted != s.material.to_f64()
     let tracks = p.tracks.len()
-    let clips = if whole { p.clips.len() } else { 0 }
-    let need = 20 + 6 * tracks + 9 * clips + if whole { tracks } else { 0 }
+    let armed = s.recording() ?? 0
+    let clips: u64 = 0
+    if whole {
+        for c in p.clips { if c.track != armed { clips += 1 } }
+    }
+    let sends = send_count(p)
+    let need = 20 + 6 * tracks + 4 * sends + 9 * clips + if whole { tracks } else { 0 }
     if out.len() < need { return need }
     let head: [f64; 20] = [
-        2.0, p.bpm, p.beats_per_bar.to_f64(), flag(p.metronome), flag(p.loop_on),
+        2.0, p.bpm, p.beats_per_bar.to_f64(), flag(p.metronome), flag(p.loop_on && armed == 0),
         beats_to_seconds(p.loop_start, p.bpm), beats_to_seconds(p.loop_end, p.bpm), p.master_gain,
-        tracks.to_f64(), 0.0, 0.0, 0.0, 0.0, s.material.to_f64(), flag(whole),
+        tracks.to_f64(), 0.0, 0.0, 0.0, sends.to_f64(), s.material.to_f64(), flag(whole),
         clips.to_f64(), 0.0, 0.0, 0.0, 0.0,
     ]
     let at: u64 = 0
     put(mut out, mut at, head)
-    for t in p.tracks { put(mut out, mut at, [t.id.to_f64(), t.gain, t.pan, flag(p.audible(t)), 0.0, tracks.to_f64()]) }
+    let to = targets(p)
+    let audible = heard(p, to)
+    for i in 0..tracks {
+        let t: view Track = p.tracks[i]
+        put(mut out, mut at, [t.id.to_f64(), t.gain, t.pan, flag(audible[i]), t.kind.to_f64(), to[i].to_f64()])
+    }
+    for i in 0..tracks {
+        for x in p.tracks[i].sends {
+            put(mut out, mut at, [x.id.to_f64(), i.to_f64(), (track_index(p, x.to) ?? tracks).to_f64(), x.gain])
+        }
+    }
     if !whole { return need }
     for c in p.clips {
+        if c.track == armed { continue }
         let track = track_index(p, c.track) ?? 0
         put(mut out, mut at, [
             track.to_f64(), c.sample.to_f64(), beats_to_seconds(c.start, p.bpm), c.offset, c.dur,

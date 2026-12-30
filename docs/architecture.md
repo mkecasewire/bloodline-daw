@@ -56,9 +56,10 @@ clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, 
 note count (1)  0                                                          × track_count
 ```
 
-`gain` is linear. `audible` combines mute and solo. The length must match the counts exactly.
-`material` is a positive integer local to a session. The session compares tempo, clips and ordered track ids
-across edits, undo, redo, gesture restarts, resets and loads. A difference advances the number.
+`gain` is linear. `audible` combines mute and solo, also through groups. The length must match the counts exactly.
+`material` is a positive integer local to a session. The session compares tempo, clips, and the ids, order, kinds and
+routes of tracks and sends across edits, undo, redo, gesture restarts, resets and loads. A difference advances the
+number, and so do the beginning and end of a take.
 It is never saved. With `whole = 0`, the clip count is zero and neither clips nor per-track note counts follow.
 Such a plan can reuse the newest accepted material, including material waiting for the current crossfade to end,
 only when its number, ordered track ids, kinds and outputs, and ordered send ids and endpoints match. Send gains may differ.
@@ -66,6 +67,17 @@ only when its number, ordered track ids, kinds and outputs, and ordered send ids
 Kinds are 0 track, 1 group and 2 return. `out` is the index of an earlier group, or `track_count` for the main track.
 Returns go straight to the main track. Only ordinary tracks have clips. Up to 1,024 post-fader sends connect tracks or
 groups to returns, one per pair. Send ids are positive and unique across tracks and sends.
+
+## Groups, returns, sends and takes in `session`
+
+- Groups and returns are tracks. A group stands above its members in the list and may be in another group. Moving,
+  copying or deleting it includes its members; `ungroup` keeps them. `set_track_group` alone changes who is in a group.
+- A project holds up to 1,024 sends, one from a track or group to each return. Deleting a return removes its sends.
+- `begin_take(track, beat)` starts a take and `end_take(sample, offset)` places the recording as one undo step.
+  In between, `session` refuses undo, redo, tempo and loop changes, loading, replacing the project and deleting the
+  track. The plan then leaves out the loop and that track's clips.
+- Saved files have version 2, and version 1 still opens. The number must rise with every new stored field, because
+  unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## `engine.wasm`
 
