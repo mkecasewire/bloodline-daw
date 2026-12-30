@@ -5,7 +5,7 @@ namespace engine
 priv const REST_S: f64 = 5.0
 /// -100 dB.
 priv const QUIET: f32 = 1.0e-5
-/// The slot of an instrument. Instruments are silent for now and have no unit.
+/// The slot of an instrument in a chain, or of a track without one. Instruments have a pool of their own.
 priv const NO_UNIT: u64 = std.u64.MAX
 
 /// One effect with the settings it was last given.
@@ -40,14 +40,14 @@ priv fn follow_chain(mut c: Chain, was: Chain) {
     c.quiet = was.quiet
 }
 
-/// Frees the units that no mix names and renumbers the slots of the rest.
-priv fn sweep(mut units: Vec<Unit>, mut a: Vec<u64>, mut b: Vec<u64>, mut c: Vec<u64>) {
+/// Frees the units or players that no mix names and renumbers the slots of the rest.
+priv fn sweep<T: std.Storable>(mut units: Vec<T>, mut a: Vec<u64>, mut b: Vec<u64>, mut c: Vec<u64>) {
     let used = Vec.filled(units.len(), false)
     for list in [a.view_of(), b.view_of(), c.view_of()] {
         for slot in list { if slot != NO_UNIT { used[slot] = true } }
     }
     if used.all({ x => x }) { return }
-    let kept: Vec<Unit> = Vec.with_capacity(units.len())
+    let kept: Vec<T> = Vec.with_capacity(units.len())
     let place: Vec<u64> = Vec.with_capacity(units.len())
     let row = 0u64
     let all = std.mem.take(mut units)

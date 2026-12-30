@@ -1,0 +1,208 @@
+import { pull } from './wasm.js'
+
+// The built-in phase tool also uses this module as its worker entry point.
+// postMessage copied the input, so the original is still available for Before.
+if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
+  onmessage = ({ data: { channels, offset, dur } }) => {
+    for (const channel of channels) {
+      for (let i = 0; i < channel.length; i++) channel[i] = -channel[i]
+    }
+    postMessage({ channels, offset, dur }, channels.map((c) => c.buffer))
+  }
+}
+
+function validAudio({ channels, offset, dur, rate }) {
+  return Array.isArray(channels) && (channels.length === 1 || channels.length === 2) &&
+    channels.every((c) => c instanceof Float32Array && c.length > 0 && c.length === channels[0].length) &&
+    Number.isFinite(rate) && rate >= 8000 && rate <= 192000 && Number.isFinite(offset) && offset >= 0 &&
+    Number.isFinite(dur) && dur >= 0.001 && offset + dur <= channels[0].length / rate
+}
+
+/** Run one clip tool at a time. Only Apply creates a sample in the project. */
+export function createClipJobs({ read, importSample, replace, progress, report }) {
+  const tools = new Map([['invert', new URL(import.meta.url)]])
+  let current = null
+
+  function stop() {
+    const job = current
+    if (!job) return
+    current = null
+    job.worker?.terminate()
+    job.resolve(false)
+    progress(-1)
+  }
+
+  async function run(job, settings) {
+    const url = tools.get(job.tool)
+    if (!url) throw Error('Unknown clip tool')
+    const source = await read(job.clip)
+    if (job !== current) return
+    if (!source || !validAudio(source)) throw Error('The clip audio is missing')
+    job.before = { ...source, settings }
+    const { rate, channels, offset, dur } = source
+    const worker = job.worker = new Worker(url, { type: 'module' })
+    const fail = (message) => {
+      if (job !== current || job.after) return
+      stop()
+      report(message)
+    }
+    worker.onerror = (event) => fail(event.message || 'The clip tool failed')
+    worker.onmessageerror = () => fail('Could not read the clip tool result')
+    worker.onmessage = ({ data }) => {
+      if (job !== current || job.after) return
+      if (data?.error) return fail(data.error)
+      if (Number.isFinite(data?.progress)) {
+        // Reserve 1 for a result that can actually be heard and applied.
+        if (data.progress >= 0 && data.progress < 1) progress(data.progress)
+        return
+      }
+      if (!data || !validAudio({ ...data, rate })) return fail('The clip tool returned invalid audio')
+      job.after = { ...job.before, channels: data.channels, offset: data.offset, dur: data.dur }
+      worker.terminate()
+      job.worker = null
+      job.resolve(true)
+      progress(1)
+    }
+    worker.postMessage({ settings, rate, channels, offset, dur })
+  }
+
+  function start({ tool, clip, settings }) {
+    stop()
+    return new Promise((resolve) => {
+      const job = current = { tool, clip, resolve }
+      progress(0)
+      run(job, settings).catch((error) => {
+        if (job !== current) return
+        stop()
+        report(error.message)
+      })
+    })
+  }
+
+  // Pass the result seen at the time of clicking Apply if the host queues imports.
+  async function apply(result = current?.after) {
+    const job = current
+    if (!result || result !== job?.after || job.applying) return false
+    job.applying = true
+    progress(0)
+    let imported
+    try {
+      const { rate, channels, offset, dur } = result
+      const sample = { rate, channels }
+      imported = await importSample(job.tool, sample)
+      if (job !== current || !imported?.id || !replace(job.clip, imported.id, offset, dur, sample)) {
+        throw Error('The clip could not be replaced')
+      }
+      stop()
+      return true
+    } catch (error) {
+      imported?.cancel()
+      if (job === current) {
+        job.applying = false
+        progress(1)
+        report(error.message)
+      }
+      return false
+    }
+  }
+
+  return {
+    register(tool, workerUrl) { tools.set(tool, workerUrl) },
+    start, stop, apply,
+    get clip() { return current?.clip },
+    get before() { return current?.before },
+    get after() { return current?.after },
+  }
+}
+
+// Preview only the part used by the clip, with its level and fades. Neither
+// the source recording nor the audio retained for Apply may be modified.
+function audible({ rate, channels, offset, dur, gain, fadeIn, fadeOut }) {
+  const start = Math.round(offset * rate)
+  const length = Math.min(channels[0].length - start, Math.round(dur * rate))
+  const rise = Math.min(length, Math.round(fadeIn * rate))
+  const fall = Math.min(length - rise, Math.round(fadeOut * rate))
+  return { rate, channels: channels.map((channel) => {
+    const part = channel.slice(start, start + length)
+    for (let i = 0; i < length; i++) {
+      const envelope = i < rise ? i / rise : i > length - fall ? (length - i) / fall : 1
+      part[i] *= gain * envelope
+    }
+    return part
+  }) }
+}
+
+/** Connect the app's clip requests to the worker, sample store and existing preview player. */
+export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
+  // Negative IDs are private to the preview player and never enter the project.
+  let listening = 0
+  function source(clip) {
+    const { exports: x, handle } = ui()
+    return pull(x, Float64Array, (ptr, n) => x.app_clip_source(handle, clip, ptr, n))
+  }
+
+  const jobs = createClipJobs({
+    report,
+    async read(clip) {
+      const [sample, offset, dur, fadeIn, fadeOut, gain] = source(clip)
+      const audio = sample && await store.sample(sample)
+      return audio && { ...audio, sample, offset, dur, fadeIn, fadeOut, gain }
+    },
+    async importSample(tool, sample) {
+      const id = await importSample(tool === 'invert' ? 'Turn upside down' : tool, sample)
+      return { id, cancel: () => ui().exports.app_import_cancel(ui().handle, id) }
+    },
+    replace(clip, id, offset, dur, sample) {
+      const { exports: x, handle } = ui()
+      const [original, from, length] = source(clip)
+      const before = jobs.before
+      if (original !== before.sample || from !== before.offset || length !== before.dur) return false
+      if (!x.app_job_request(handle, 0, 0) || !x.app_clip_replace(handle, clip, id, offset, dur)) return false
+      store.putSample(id, sample)
+      return true
+    },
+    progress(value) {
+      const { exports: x, handle, wake } = ui()
+      if (value < 0) listening = 0
+      x.app_job(handle, value)
+      wake()
+    },
+  })
+
+  return {
+    register: jobs.register,
+    audioStore: {
+      sample(id) {
+        if (id === -1) return audible(jobs.before)
+        if (id === -2) return audible(jobs.after)
+        return store.sample(id)
+      },
+    },
+    select(preview, file) {
+      // Closing the panel or deleting its clip also invalidates an outstanding read.
+      if (jobs.clip && !ui().exports.app_job_request(ui().handle, 0, 0)) jobs.stop()
+      preview.select(listening || file)
+    },
+    perform(effect, argument, preview) {
+      preview.stop()
+      listening = 0
+      if (effect === 68) return jobs.stop()
+      if (effect === 69) {
+        if ((argument === 1 && jobs.before) || (argument === 2 && jobs.after)) {
+          listening = -argument
+          preview.select(listening)
+          preview.play()
+        }
+        return
+      }
+      if (argument === 1) {
+        const result = jobs.after
+        if (result) enqueue(() => jobs.apply(result))
+        return
+      }
+      const { exports: x, handle } = ui()
+      const bytes = pull(x, Uint8Array, (ptr, n) => x.app_job_request(handle, ptr, n))
+      if (bytes.length) jobs.start(JSON.parse(new TextDecoder().decode(bytes)))
+    },
+  }
+}
