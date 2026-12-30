@@ -5,8 +5,8 @@
 Bloodline opens a Live set (`.als`) and rebuilds its arrangement and its Session View. This replaces the song
 you have open, and you cannot undo it, so [keep a copy](storage.md) first.
 
-1. Click the project name at the top left and choose **Import from Ableton…**, or drop
-   the `.als` file on the page.
+1. Click the project name at the top left and choose **Import from Ableton…**, then
+   **Open one set…**. Or drop the `.als` file on the page.
 2. A set names its recordings but does not hold them. If the Bloodline Companion is connected (see Plugins below), it fetches
    those that are still where the set says, also when their drive has another letter now. For the rest, the window
    shows the folder they are in, or one for each drive. Click **Choose folder…** and pick the first one. Then click
@@ -44,6 +44,29 @@ Colours are the nearest that Bloodline has. All clips are stretched in one way, 
 closest to **Complex** in Live. Clips in **Beats**, **Tones** or **Texture** can sound
 different. After the import, clips with dashes under their name are still being stretched.
 Those that you can hear come first, then those on muted tracks.
+
+## Look through all your sets
+
+If you have many sets, choose **Import from Ableton…** in the project menu. Click **Choose folder…** and pick the
+folder that holds them. Folders inside are searched too. Nothing on your computer is changed.
+
+The list fills while Bloodline reads. For each set it shows when it was changed, its tempo, length and tracks, how many
+recordings are missing, and which plugins you do not have. Below that stands what the import would leave out.
+
+- Click a set to import it. **Cancel** brings you back to the list.
+- Click the name of a column to sort by it, and again to turn the order round. **Everything is there** shows the sets that
+  you can open as they were, **Something is missing** the others.
+- **Stop** ends the search, and **Go on** takes it up again.
+- **Add folder…** adds the sets of another folder. Its recordings are also found for the sets already in the list, so pick
+  the folder with your samples too.
+- Copies that Live saved in a **Backup** folder are only counted beside their set. **Backups** lists them. If only copies are
+  left of a set, the newest stands in the list.
+- With the Bloodline Companion, **Look on this computer** finds the sets on all drives without choosing a folder. The
+  companion first asks you in its own window, because Bloodline can then see and read every set on your computer. You can
+  change your answer there at any time. The folders of Windows and of programs are left out.
+- Plugins are checked if the companion is connected. Otherwise the list says how many were not checked.
+
+The list stays until you close or reload the page.
 
 ## Changes of tempo
 
