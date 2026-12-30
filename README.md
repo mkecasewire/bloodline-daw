@@ -374,10 +374,11 @@ With many sets, choose **Choose folder…** in the same window. The list shows f
 
 A web page cannot run plugins, so a small Windows program, the **Bloodline Companion**, does it. You need it only for VST3 plugins.
 
-The companion is not a finished download yet, so [build it](companion/README.md) first. That needs CMake and Visual Studio's C++ tools. Then, on Windows
-10 or 11:
+On Windows 10 or 11:
 
-1. Start **BloodlineCompanion.exe**. Nothing is installed.
+1. Download **BloodlineCompanion.exe** from its [download page](https://github.com/mkecasewire/bloodline-daw/releases/tag/companion), put it in a
+   folder where it can stay, and open it. Nothing is installed. The file is not signed, so Windows may say "Windows protected your PC". If you
+   trust the download, click **More info** and **Run anyway**. You can also [build it yourself](companion/README.md).
 2. In Bloodline, open **Preferences › Plugins** and click **Show a code**. If the browser asks whether the page may reach apps on this computer, allow it.
 3. Type the six digits from the companion's window and click **Pair**. The browser remembers this.
 4. Wait for the scan. After you install another plugin, click **Look for new plugins**.
@@ -390,7 +391,8 @@ Then use your plugins:
 - **Its knobs over time:** click **Automate a setting…**.
 - **Plugins you do not have,** for example after an import: press **Ctrl+K**, choose **Missing plugins…** and pick a replacement.
 
-Keep the companion running while you work. VST2 plugins do not run, and there is no companion for Mac or Linux. [More about plugins](docs/guide/plugins.md)
+Open the companion again each time you want your plugins, and keep it running while you work. It only accepts Bloodline from
+`localhost` or `127.0.0.1`. VST2 plugins do not run, and there is no companion for Mac or Linux. [More about plugins](docs/guide/plugins.md)
 
 ## Preferences
 
