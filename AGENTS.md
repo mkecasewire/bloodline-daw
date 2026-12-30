@@ -116,5 +116,6 @@ a reason for any accepted exception. Run `node --test tools/page_check.test.mjs`
 for the PNG and accessibility rules without launching Chrome.
 
 `node tools/song_check.mjs` makes a whole song with the pointer and the keyboard, saves,
-opens and exports it. After a failure, look at `out/song-check/`. If a control was moved
+opens and exports it, and then a second one from a template with the launcher, automation and a frozen track.
+After a failure, look at `out/song-check/`. If a control was moved
 or renamed on purpose, change the step that uses it.

@@ -323,15 +323,15 @@ async function writePan() {
 
 async function captureCells() {
   const lane = await box('Bass menu')
-  // The first bass clip begins in bar 5. Its name strip opens the menu.
-  await press(LANES_X + 4 * BAR + 40, lane.y + 2)
+  // On the name strip of the first bass clip, in bars 5 to 8.
+  await press(LANES_X + 300, lane.y + 2)
   await key('F10', SHIFT)
   await click('Copy to launcher')
   await key('Home')
   await key('g')
   await click('Capture')
-  // The first cell: launches the bass on the next bar.
-  await key('l')
+  // Go of the first row, which plays the bass from the next bar on.
+  await press(330, 136)
   await delay(4500)
   await click('Capture')
   await stored('the bass of the launcher in the song', p => count(p, 'Bass') === 4)
