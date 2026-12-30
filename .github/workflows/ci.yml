@@ -129,6 +129,9 @@ jobs:
         run: |
           node --test web/*.test.mjs tools/*.test.mjs
 
+      - name: Open a song of every saved version
+        run: node tools/old_songs.mjs
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: bloodline

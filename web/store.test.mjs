@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { packProject, unpackProject } from './bundle.js'
-import { openStore } from './store.js'
+import { openStore, whyRefused } from './store.js'
 
 // IndexedDB compares keys that are arrays by what is in them; a Map does not.
 const asKey = (key) => (Array.isArray(key) ? JSON.stringify(key) : key)
@@ -477,4 +477,10 @@ test('no room for the copy of a recording is told once, and the project is still
   assert.equal(env.messages.length, 1)
   assert.match(env.messages[0], /a crash would lose it/)
   assert.equal(await s.saveProject(song('one')), true)
+})
+
+test('a song from a newer Bloodline is not called damaged', () => {
+  const saved = (text) => new TextEncoder().encode(text)
+  assert.match(whyRefused(saved('{"version":23}'), saved('{"version":22}')), /a newer version of Bloodline/)
+  for (const text of ['{"version":22}', '{"version":23', '[]', 'null']) assert.match(whyRefused(saved(text), saved('{"version":22}')), /damaged/)
 })

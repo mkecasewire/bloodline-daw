@@ -57,6 +57,17 @@ export function savedAudioIds(json) {
   return ids
 }
 
+/** Why the app refused a saved project. `own` is one that this app has saved itself. */
+export function whyRefused(json, own) {
+  const version = (bytes) => JSON.parse(new TextDecoder().decode(bytes)).version
+  try {
+    if (version(json) > version(own)) return 'It was made by a newer version of Bloodline. Reload this page to update Bloodline, and try again.'
+  } catch {
+    // Not even JSON.
+  }
+  return 'It is damaged, or made by a different version of Bloodline.'
+}
+
 function sameBytes(a, b) {
   if (a?.length !== b.length) return false
   for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) return false
