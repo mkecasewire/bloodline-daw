@@ -346,7 +346,10 @@ export function createStretches({ app, store, audio, wasm, report, room = () => 
     /** Finished audio that is not in the store yet, and what is played before it is complete. */
     sample: (id) => fresh.get(id),
     /** Whether anything is missing for all there is, for the `clips` of the song, or only for those that are `heard`. */
-    busy: (what = 'all') => waits(what) > 0,
+    busy(what = 'all') {
+      sync()
+      return waits(what) > 0
+    },
     /** Resolves once nothing of that is missing any more. */
     async settled(what = 'all') {
       for (sync(); waits(what); sync()) await new Promise((resolve) => moved.push(resolve))
