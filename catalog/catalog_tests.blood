@@ -35,12 +35,12 @@ priv fn check_patches(kind: u32) {
 }
 
 test "the new effects and keyboards extend the saved numbers without changing earlier kinds" {
-    assert EFFECTS == [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 28]
+    assert EFFECTS == [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 28, 36]
     assert GLITCH == 15 && DYNAMIC_EQ == 16 && ORGAN == 106 && PIANO == 107
     assert STRINGS == 108 && GRANULAR == 109
-    assert AMP == 17 && MULTIBAND == 18 && TREMOLO == 28
-    for (kind, count) in [(GLITCH, 10u32), (DYNAMIC_EQ, 54), (AMP, 12), (MULTIBAND, 45), (VOCODER, 11), (TREMOLO, 11), (FILTER, 16), (ORGAN, 16), (PIANO, 5), (STRINGS, 11), (GRANULAR, 23)] {
-        assert is_instrument(kind) == (kind >= ORGAN) && is_effect(kind) == (kind <= FILTER || kind == TREMOLO)
+    assert AMP == 17 && MULTIBAND == 18 && TREMOLO == 28 && ROTARY == 36
+    for (kind, count) in [(GLITCH, 10u32), (DYNAMIC_EQ, 54), (AMP, 12), (MULTIBAND, 45), (VOCODER, 11), (TREMOLO, 11), (FILTER, 16), (ROTARY, 12), (ORGAN, 16), (PIANO, 5), (STRINGS, 11), (GRANULAR, 23)] {
+        assert is_instrument(kind) == (kind >= ORGAN) && is_effect(kind) == (kind <= FILTER || kind == TREMOLO || kind == ROTARY)
         assert sample_count(kind) == (if kind == GRANULAR { 1u32 } else { 0u32 }) && param_count(kind) == count
         assert param(kind, count) is .None && param(kind, std.u32.MAX) is .None
         for p in params(kind) { assert !p.name.is_empty() && p.accepts(p.default) }
@@ -49,6 +49,7 @@ test "the new effects and keyboards extend the saved numbers without changing ea
     assert VOCODER == 21 && takes_key(VOCODER) && preset_count(VOCODER) == 6
     assert FILTER == 22 && is_effect(FILTER) && preset_count(FILTER) == 6
     assert preset_count(TREMOLO) == 6 && kind_name(TREMOLO) == .Some("Tremolo and pan")
+    assert ROTARY == 36 && kind_name(ROTARY) == .Some("Rotating speaker") && preset_count(ROTARY) == 6
     assert preset_count(ORGAN) == 4 && preset_count(PIANO) == 4
     assert preset_count(STRINGS) == 10 && preset_count(GRANULAR) == 8
 }
