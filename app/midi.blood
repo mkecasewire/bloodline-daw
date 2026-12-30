@@ -289,7 +289,7 @@ pub fn Model.midi_song(m: Model, scope: MidiScope, whole_bars: bool) -> midi.Son
         }
         if out.is_empty() { continue }
         let channel = DRUM_CHANNEL
-        if !(t.instrument is .Some(d) && d.kind == catalog.DRUMS) {
+        if !(t.instrument is .Some(d) && catalog.is_drums(d.kind)) {
             channel = if voices < DRUM_CHANNEL { voices } else { voices + 1 }
             voices = (voices + 1) % 15
         }

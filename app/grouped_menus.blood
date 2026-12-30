@@ -263,7 +263,7 @@ priv fn track_entry(m: Model, id: u32, mut e: Entry) {
         "Duplicate" => { e.label = "Duplicate$all"; e.keys = m.key_or("Ctrl+D", "") }
         "Delete" => { e.label = "Delete$all"; e.keys = m.key_or("Delete", "") }
         "Group" => e.label = "Group$all"
-        "Split all drums" => if !(m.song.track(id) is .Some(t) && t.instrument is .Some(d) && d.kind == catalog.DRUMS) { e.why = "Only a track with a drum machine has drums to split." }
+        "Split all drums" => if !(m.song.track(id) is .Some(t) && t.instrument is .Some(d) && catalog.is_drums(d.kind)) { e.why = "Only a track with a drum machine has drums to split." }
         "Show automation" => if !m.autos_of(id).is_empty() && !m.is_folded(id) { e.label = "Hide automation" }
         "Freeze" | "Unfreeze" | "Flatten to audio" => {
             for (label, msg) in renders {

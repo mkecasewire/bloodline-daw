@@ -1,9 +1,11 @@
 namespace catalog
 
 test "instrument names and recording slots follow the saved codes" {
-    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110]
+    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 114]
     assert kind_name(DRUMS) == .Some("Drum machine") && kind_name(FM) == .Some("FM synth")
     assert kind_name(STRINGS) == .Some("Strings") && kind_name(GRANULAR) == .Some("Granular")
+    assert DRUM_SYNTH == 114 && kind_name(DRUM_SYNTH) == .Some("Drum synth") && sample_count(DRUM_SYNTH) == 0
+    assert param_count(DRUM_SYNTH) == 192 && param(DRUM_SYNTH, 192) is .None && preset_count(DRUM_SYNTH) == 16
     assert sample_count(DRUMS) == 128 && sample_count(FM) == 0
     assert sample_count(STRINGS) == 0 && sample_count(GRANULAR) == 1
     assert param_count(DRUMS) == 208 && param_count(FM) == 60
@@ -13,6 +15,21 @@ test "instrument names and recording slots follow the saved codes" {
     assert param(DRUMS, std.u32.MAX) is .None
     assert preset_count(DRUMS) == 0 && preset_count(FM) == 11
     assert preset_count(STRINGS) == 10 && preset_count(GRANULAR) == 8
+}
+
+test "the pads of the drum synth start as its first kit, with hats that cut each other off" {
+    let .Some(kit) = preset(DRUM_SYNTH, 0) else { assert false; return }
+    assert [p.default for p in params(DRUM_SYNTH)] == kit.values
+    for index in 0..preset_count(DRUM_SYNTH) {
+        let .Some(x) = preset(DRUM_SYNTH, index) else { assert false; return }
+        for pad in 0..DRUM_PADS {
+            let at = (pad * SYNTH_PAD_PARAMS).to_u64()
+            assert x.values[at + PAD_CHOKE.to_u64()] == (if pad == 6 || pad == 8 || pad == 10 { 1.0 } else { 0.0 })
+            assert x.values[at + PAD_LEVEL.to_u64()] > 0.0 && x.values[at].to_u64() < DRUM_MODELS.len()
+        }
+        for other in 0..index { assert preset(DRUM_SYNTH, other) is .Some(y) && y.name != x.name && y.values != x.values }
+    }
+    for kind in INSTRUMENTS { assert is_drums(kind) == (kind == DRUMS || kind == DRUM_SYNTH) }
 }
 
 test "factory patches have one accepted value per setting" {

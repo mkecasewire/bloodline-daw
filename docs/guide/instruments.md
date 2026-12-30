@@ -112,6 +112,33 @@ through them instead. Give two pads the same nonzero **Choke group** to let
 one hit cut off the other, as with a closed and open hi-hat.
 **Cut previous** stops an earlier hit on the same pad.
 
+## Make electronic drums
+
+**Drum synth** has 16 pads on the same keys as the drum machine, so notes, MIDI files and drum steps fit both. It needs no
+recordings: each pad calculates its drum. Pick one of the sixteen kits, then choose a pad and change it. **Model** says what makes
+the sound. All models have the same settings:
+
+- **Pitch** moves the drum up or down by semitones. **Fall** starts the hit higher and lets it drop, which turns a low tone into a kick.
+- **Decay** is the time until the hit has died away. **Tone** goes from dark to bright.
+- **Noise** adds noise, such as the wires of a snare. **Snap** makes the front harder, and **Drive** makes the drum fuller and rougher.
+- **Character** is something else in each model:
+
+| Model | Character |
+| --- | --- |
+| Deep kick, Hard kick | more of a tone above the kick |
+| Snare | distance between the two tones of the drum |
+| Tight snare | how much the wires rattle |
+| Clap | time between the hands |
+| Metal, for hats and cymbals | how far the tones lie apart |
+| Tom | more of the second tone of the skin |
+| Block, Cowbell | distance between the two tones |
+| Shaker | from a hard front to a soft swell |
+| Two operators | pitch of the tone that bends the other one; **Tone** sets how much |
+
+Harder hits are louder and brighter, and no two hits are exactly the same. A new hit on a pad ends the one before. **Choke group**
+works as in the drum machine. Pitch, level and pan move while a drum sounds; you hear the other settings from the next hit on.
+The pitch and modulation wheels bend the drums. Pressure and the tuning of the song leave them alone.
+
 ## Give a drum its own track
 
 To put an effect on one drum, choose its pad and press **Own track**. To do this for every

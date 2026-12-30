@@ -43,7 +43,7 @@ priv fn Player.lift(mut p: Player, key: u64) {
     if !p.live[key] { return }
     p.live[key] = false
     p.live_keys -= 1
-    if p.kind == synth.DRUMS { return }
+    if catalog.is_drums(p.kind) { return }
     if p.ends[key] == 0 { p.instrument.note_off(key.to_u32()) }
     else { p.instrument.hold_as(key.to_u32(), false) }
 }

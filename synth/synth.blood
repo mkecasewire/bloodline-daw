@@ -21,8 +21,10 @@ pub const STRINGS: u32 = catalog.STRINGS
 pub const GRANULAR: u32 = catalog.GRANULAR
 /// The zones of an SF2 or SFZ instrument, 64 voices.
 pub const SAMPLED: u32 = catalog.SAMPLED
+/// Sixteen pads of electronic drums made from scratch.
+pub const DRUM_SYNTH: u32 = catalog.DRUM_SYNTH
 /// Every kind of instrument.
-pub const KINDS: [u32; 10] = catalog.INSTRUMENTS
+pub const KINDS: [u32; 11] = catalog.INSTRUMENTS
 
 /// The most frames one `Instrument.render` call may ask for.
 pub const MAX_BLOCK: u64 = 4096
@@ -54,6 +56,7 @@ pub struct Instrument {
     priv analogs: Vec<Analog>
     priv samplers: Vec<Sampler>
     priv drums: Vec<Drums>
+    priv pads: Vec<DrumSynth>
     priv fm: Vec<Fm>
     priv tables: Vec<Wavetable>
     /// Like the keyboards, it handles its own voices.
@@ -78,6 +81,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     let analogs: Vec<Analog> = []
     let samplers: Vec<Sampler> = []
     let drums: Vec<Drums> = []
+    let pads: Vec<DrumSynth> = []
     let fm: Vec<Fm> = []
     let tables: Vec<Wavetable> = []
     let sampled: Vec<Sampled> = []
@@ -98,6 +102,9 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     } else if kind == DRUMS {
         drums.push(new_drums(hz))
         voices = DRUM_VOICES
+    } else if kind == DRUM_SYNTH {
+        pads.push(new_drum_synth(hz))
+        voices = PAD_VOICES
     } else if kind == FM {
         let cutoff = smoothed(kind, catalog.FM_CUTOFF, values.target(catalog.FM_CUTOFF))
         values.all[catalog.FM_CUTOFF.to_u64()] = Smooth { now: cutoff, target: cutoff }
@@ -129,6 +136,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
         analogs: move analogs
         samplers: move samplers
         drums: move drums
+        pads: move pads
         fm: move fm
         tables: move tables
         sampled: move sampled
@@ -214,7 +222,7 @@ pub fn Instrument.tune_keys(mut i: Instrument, tuning: Option<[f64; 128]>) { i.t
 priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live: bool) -> bool {
     let place = pitch.to_f64()
     if i.tuning is .Some(table) {
-        if pitch < 128 && i.kind != DRUMS { place = table[pitch.to_u64()] }
+        if pitch < 128 && !catalog.is_drums(i.kind) { place = table[pitch.to_u64()] }
         if place < 0.0 {
             i.note_off(pitch)
             return velocity >= 0.0 && velocity <= 1.0
@@ -231,13 +239,14 @@ priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live
         return g.press(pitch, place, velocity, live)
     }
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
-    if i.kind == DRUMS && (pitch < DRUM_FIRST || pitch >= DRUM_FIRST + catalog.DRUM_PADS) { return true }
+    if catalog.is_drums(i.kind) && (pitch < DRUM_FIRST || pitch >= DRUM_FIRST + catalog.DRUM_PADS) { return true }
     if !i.active() { i.settle() }
     for s in mut i.sampled {
         s.press(pitch, place, velocity, live, mut i.values)
         return true
     }
     for d in i.drums { drum_choke(d, mut i.notes, pitch, i.values) }
+    for d in i.pads { pads_choke(d, mut i.notes, pitch, i.values) }
     let (one, glide) = i.leading()
     if one && glide > 0.0 && i.lead.slide_to(mut i.notes, pitch, place) is .Some(way) {
         i.slide_by(way)
@@ -254,6 +263,7 @@ priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live
     for a in mut i.analogs { a.start(slot, n, i.values, slide) }
     for s in mut i.samplers { s.start(slot, n, i.values, slide) }
     for d in mut i.drums { drum_start(mut d, slot, n, i.values) }
+    for d in mut i.pads { pad_start(mut d, slot, n, i.values) }
     for w in mut i.tables { wavetable_start(mut w, slot, n, i.values, slide) }
     for f in mut i.fm { fm_start(mut f, slot, n, i.values, slide) }
     if one { i.notes.leave_alone(slot) }
@@ -295,7 +305,7 @@ pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
     for s in mut i.strings_inst { s.note_off(pitch); return }
     for g in mut i.grains_inst { g.note_off(pitch); return }
     for s in mut i.sampled { s.lift(pitch, mut i.values) }
-    if i.kind == DRUMS {
+    if catalog.is_drums(i.kind) {
         for n in mut i.notes.slots { if n.used && n.pitch == pitch { n.release() } }
     } else {
         let (one, glide) = i.leading()
@@ -314,7 +324,7 @@ pub fn Instrument.release_all(mut i: Instrument) {
     for s in mut i.strings_inst { s.release_all(); return }
     for g in mut i.grains_inst { g.release_all(); return }
     for s in mut i.sampled { s.release_all(mut i.values) }
-    if i.kind == DRUMS || i.kind == SAMPLER {
+    if catalog.is_drums(i.kind) || i.kind == SAMPLER {
         for n in mut i.notes.slots { if n.used { n.release() } }
     } else { i.notes.release_all() }
 }
@@ -350,7 +360,7 @@ priv fn Instrument.loudness(i: Instrument) -> (f64, f64) { loudness_of(i.kind, i
 
 priv fn loudness_of(kind: u32, values: Values) -> (f64, f64) {
     if kind == FM { return (values.now(FM_VELOCITY), values.now(FM_LEVEL)) }
-    if kind == DRUMS || kind == WAVETABLE || kind == SAMPLED { return (0.0, 1.0) }
+    if catalog.is_drums(kind) || kind == WAVETABLE || kind == SAMPLED { return (0.0, 1.0) }
     if kind == SYNTH {
         (values.now(SYNTH_VELOCITY), values.now(SYNTH_LEVEL))
     } else {
@@ -487,6 +497,7 @@ priv fn render_block(mut i: Instrument, mut left: [f32], mut right: [f32], sampl
         for d in mut i.drums {
             drums_render(mut d, mut i.notes, i.values, mut left[done..to], mut right[done..to], sample_l, sample_r, bank)
         }
+        for d in mut i.pads { pads_render(mut d, mut i.notes, i.values, mut left[done..to], mut right[done..to]) }
         for f in mut i.fm { fm_render(mut f, mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
         for s in mut i.sampled { s.render(i.at, mut left[done..to], mut right[done..to], sample_l, sample_r, bank) }
         for w in mut i.tables { wavetable_render(mut w, mut i.notes, mut left[done..to], mut right[done..to]) }
@@ -554,6 +565,8 @@ priv fn Instrument.voice_level(i: Instrument, n: Note) -> f64 {
     let gain = if i.kind == DRUMS {
         let pad = (n.pitch - DRUM_FIRST) * PAD_PARAMS
         n.target_gain(i.values.now(pad + 8), i.values.now(pad + 6))
+    } else if i.kind == DRUM_SYNTH {
+        n.target_gain(1.0, i.values.now((n.pitch - DRUM_FIRST) * catalog.SYNTH_PAD_PARAMS + catalog.PAD_LEVEL))
     } else if i.kind == WAVETABLE {
         n.target_gain(i.values.now(catalog.WT_VELOCITY), i.values.now(catalog.WT_LEVEL))
     } else {
