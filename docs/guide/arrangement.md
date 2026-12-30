@@ -10,7 +10,7 @@ on that track. You can use the same file in several clips and trim each one diff
 | Grab here | What happens |
 | --- | --- |
 | Name strip across the top of a clip | Click to select the clip. Drag to move it along the track or to another row. Shift-click or Ctrl-click another strip to add or remove that clip. |
-| Waveform (the picture of the sound) | Click to place the start marker and clear the selection. Drag across the sound to select a stretch of time. Drag across rows to include more tracks. |
+| Waveform (the picture of the sound) | Click to place the start marker and clear the selection. Drag across the sound to select a stretch of time. Drag across rows to include more tracks. Ctrl+Alt-drag to slide the sound inside the clip. |
 | Left or right edge, halfway down | Drag inward to trim. Drag back out to reveal more of the original recording, up to the end of the file. |
 | Small square just under the name strip | Pull the left one to the right to fade in, or the right one to the left to fade out. Zoom in if you can't see the handles. |
 
@@ -26,6 +26,16 @@ moving or deleting that piece.
 For a break in the middle, drag across the waveform and press **Delete**. The music after
 the gap stays in time. To repeat a section instead, select it and use the
 [duplicate shortcut](shortcuts.md).
+
+## Slide the sound inside a clip
+
+To bring a drum hit onto the beat without moving the clip, hold **Ctrl+Alt** and drag the waveform. On a Mac, hold
+**Command+Option**. The edges stay where they are and the sound moves with the pointer. It stops where the recording
+begins or ends, so trim the clip first if nothing is hidden behind its edges.
+
+The sound moves freely. Hold **Shift** too to move it by whole grid steps. All selected clips slide together, each as far as
+its recording allows. Notes slide the same way: those pushed past an edge are kept, and come back when you slide them back.
+**Esc** gives up while you drag. From the keyboard, press **Ctrl+K** and type "slide".
 
 ## Blend two clips
 

@@ -10,6 +10,7 @@ priv const CLICK_PX: f64 = 4.0
 pub const EDGE_PX: f64 = 5.0
 priv const CORNER_PX: f64 = 9.0
 pub const MAGNET_PX: f64 = 8.0
+priv const NO_ROOM: str = "There is no more sound to slide in from that side."
 /// Slider position of 0 dB. The scale is the square root of the gain, which ends at +6 dB.
 pub const UNITY: f64 = 0.71
 
@@ -114,6 +115,7 @@ pub fn Grab.clip(g: Grab) -> Option<u32> {
         .Edge { clip, right: _ } => .Some(clip)
         .Fade { clip, right: _ } => .Some(clip)
         .Body { clip } => .Some(clip)
+        .Slip { clip } => .Some(clip)
         _ => .None
     }
 }
@@ -147,7 +149,8 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Setting { id, index, strip } => .Setting { id, index, strip }
         .Curve => m.grab_band(t.x, t.y)
     }
-    if t.clicks == 2 {
+    if grab is .Body { clip } && t.cmd && t.alt { grab = .Slip { clip } }
+    if t.clicks == 2 && !(grab is .Slip { .. }) {
         if grab is .Head { id } {
             // Unlike the FX button, a second double click leaves the panel open.
             if m.dock is .Some(d) && d.track == id { return }
@@ -185,6 +188,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     match grab {
         .Header { clip } => pick_clip(mut m, clip, t.shift || t.cmd, was_picked)
         .Edge { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
+        .Slip { clip } => pick_clip(mut m, clip, false, was_picked)
         .Fade { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
         .Head { id } | .Strip { id } => {
             m.picked.clear()
@@ -245,6 +249,14 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
             } else {
                 let _ = if right { m.song.trim_end(clip, to) } else { m.song.trim_start(clip, to) }
             }
+        }
+        .Slip { .. } => {
+            // Hits seldom lie on the grid of their recording, so only Shift brings in its steps.
+            let step = m.step()
+            let beats = if t.shift && step > 0.0 { std.f64.round(by / step) * step } else { by }
+            let rev = m.song.revision()
+            let _ = m.song.slip_clips(m.picked, beats)
+            m.notice = if beats != 0.0 && rev == m.song.revision() { NO_ROOM } else { "" }
         }
         .Fade { clip, right } => {
             let .Some(c) = clip_of(d, clip) else { return }
@@ -411,6 +423,15 @@ priv fn select_range(mut m: Model, d: Drag, t: Touch) {
     m.on_track = false
     m.range = if a == b || from >= to { .None } else {
         .Some(Range { from: std.f64.min(a, b), to: std.f64.max(a, b), tracks: [x.id for x in tracks[from..to]] })
+    }
+}
+
+/// Slides the sound inside the selected clips by a grid step, or by a sixteenth with the grid off.
+pub fn Model.slip_selection(mut m: Model, later: bool) {
+    let step = if m.step() > 0.0 { m.step() } else { 0.25 }
+    let rev = m.song.revision()
+    if !m.song.slip_clips(m.picked, if later { step } else { -step }) || rev == m.song.revision() {
+        m.notice = NO_ROOM
     }
 }
 

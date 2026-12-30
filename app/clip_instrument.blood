@@ -195,7 +195,8 @@ priv fn fill_pad(mut m: Model, clip: u32, id: u32, pad: u32) -> bool {
             3 => end - start
             // The longest, so that a hit keeps its own decay.
             4 => p.max
-            6 => p.default * c.gain
+            5 => 0.0
+            6 => 0.7 * c.gain
             9 => 0.0
             _ => p.default
         }
