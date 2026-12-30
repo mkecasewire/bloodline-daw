@@ -63,7 +63,11 @@ bl_render(h, mut left: [f32], mut right: [f32]) -> u32              frames writt
 bl_position(h) -> f64                            seconds
 bl_playing(h) -> bool
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
+bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32
 ```
+
+`bl_demo_sample` synthesises the demo song's loops (0 drums, 1 bass, 2 chords, 3 lead) with the `audio` package. It returns
+the frames needed and writes only if both slices are long enough. It needs no handle and runs on the main thread.
 
 Samples are already at the engine's rate; the browser resamples when it decodes. Clips whose sample is missing are silent.
 Gain, pan, mute and seeks are smoothed so they do not click. A loop wraps sample-accurately inside a block.
@@ -86,6 +90,7 @@ app_import_end(h, id: u32, x: f32, y: f32) -> bool  places a clip where it was d
 app_import_cancel(h, id: u32) -> bool
 app_save(h, mut out: [u8]) -> u32                bytes needed; writes only if `out` is large enough
 app_load(h, json: [u8]) -> bool                  false leaves the project untouched
+app_demo(h, ids: [u32]) -> bool                  replaces the project with the demo arrangement (drums, bass, chords, lead)
 app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll and Ctrl+wheel zoom; true if handled
 ```
 
@@ -94,3 +99,19 @@ Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choos
 
 On load, samples keep the ids in the saved project, so the host can feed the engine from storage. The host calls
 `app_import_begin` only for new audio; peaks are saved inside the project.
+
+## Host glue
+
+`web/blood-ui/` is a copy of `pkg/ui/web/js` from Blood 0.0.24 with a small, marked patch, because the original keeps its
+wasm instance private. Its `start` takes and returns:
+
+```js
+const ui = await start({ wasmUrl: './app.wasm', onFrame })   // onFrame() runs after every UI step
+ui.exports; ui.handle        // the app.wasm instance and its surface handle, for the app_* calls
+ui.wake()                    // step and draw again on the next animation frame
+```
+
+`web/main.js` owns everything else: in `onFrame` it drains `app_effect`, and when `app_revision` changes it posts
+`app_plan` to the worklet and autosaves. `web/worklet.js` runs `engine.wasm` and posts position and meters back about 30
+times a second. Audio data is copied to the worklet in small chunks so loading a file does not interrupt playback.
+Projects and decoded samples are kept in IndexedDB.
