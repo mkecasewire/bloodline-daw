@@ -55,7 +55,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 
 A flat `f64` array. Every integer is an exact `f64` and flags are 0 or 1.
 The current subset of [the design](design/devices-and-notes.md#2-plan-version-2) supports audio clips, groups,
-returns, sends, devices and notes. `session` writes lanes and points too, but `bl_plan` still refuses them with code 10.
+returns, sends, devices, notes, automation and launcher cells.
 
 ```
 header (20)  version=2, bpm, beats_per_bar, metronome, loop_on, loop_start_s, loop_end_s, main_gain,
@@ -79,18 +79,24 @@ cell   (10)  track_index, row_id, id, sample_id, offset_s, dur_s, gain, fade_in_
 `material` is a positive integer local to a session. The session compares tempo, clips, cells, automation, and the ids, order, kinds and
 routes of tracks and sends, and the devices in use across edits, undo, redo, gesture restarts, resets and loads. A difference advances the
 number, and so do the beginning and end of a take.
-It is never saved. With `whole = 0`, the clip, note, lane, point and cell counts are zero, and none of the tables after the sends follow.
+It is never saved. With `whole = 0`, clip, note, lane, point and cell counts are zero. The tables after sends are omitted.
 Such a plan can reuse the newest accepted material, including material waiting for the current crossfade to end,
 only when its number, tempo, ordered track ids, kinds and outputs, ordered device ids, kinds and owners, and ordered send ids and endpoints match. Send gains, device settings and device
 samples may differ.
 
+Up to 2,048 lanes share 100,000 points in lane order. Each targets a different parameter.
+For `what = 0`, `index` names a track (`param` 0 volume or 1 pan) or the main track at `track_count` (volume only).
+For `what = 1`, `index` names a device row and `param` its catalog parameter. For `what = 2`, `index` names a send
+row in the original send order and `param` is 0 for level. Lane edits require a whole plan with a new material number.
+A device that is switched off has no lanes. Every lane has at least one point. Times increase, with two equal times allowed for a jump. The first value
+ends the incoming line and the second applies from that time on. Outside the points the endpoint values hold.
+
+The engine reads lanes at the end of each timeline step of up to 64 frames, or at the playhead while stopped.
+It ramps stereo gains and sends to the new values over the step. Devices smooth their own changes, with
+whole settings rounded after interpolation. A lane overrides the stored control until a whole plan removes it.
+
 The clip table holds audio clips only. Notes are sent placed, cut at the end of their clip and without muted ones, sorted
 by start within a track.
-
-A lane automates one control: `what` is 0 for a track (`param` 0 volume, 1 pan), 1 for a device (`param` as in `catalog/`)
-and 2 for a send (`param` 0 level). `index` is its row in that table, or `track_count` for the volume of the main track.
-Points follow in the order of the lanes, at least one for each, by time within a lane. Two at one time are a jump. A device
-that is switched off has no lanes.
 
 Cells are those of the clip launcher, on ordinary tracks, at most one for each row and track. An id of 0 is a Stop, whose
 other values are 0. Track, row and cell ids share one id space. A window lasts at least 20 ms and a sixteenth of a beat.

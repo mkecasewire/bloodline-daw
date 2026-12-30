@@ -203,16 +203,8 @@ priv fn command(mut m: Model, move msg: Msg) {
                 delete_track(mut m, id)
             }
         }
-        .AddTrack => {
-            let name = "Track ${m.song.project().tracks.len() + 1}"
-            if m.song.add_track(name) is .Some(id) {
-                // An undone track may have had the same id.
-                m.heights.remove(id)
-                choose_track(mut m, id)
-            } else {
-                m.notice = "The project is full."
-            }
-        }
+        .AddTrack => m.new_track(false)
+        .AddInstrument => m.new_track(true)
         .Fold { id } => m.fold(id, false)
         .AddFile { sample } => m.add_file(sample)
         .TogglePreview => m.preview_play(!m.preview.playing)

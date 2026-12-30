@@ -170,6 +170,7 @@ pub enum Msg {
     ScaleTempo { sample: u32, by: f64 }
     Delete
     AddTrack
+    AddInstrument
     Fold { id: u32 }
     AddFile { sample: u32 }
     StepFile { down: bool }
