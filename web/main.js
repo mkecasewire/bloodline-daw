@@ -3,10 +3,34 @@ import { createAudio, loadEngine } from './audio.js'
 import { start } from './blood-ui/host.js'
 import { packProject, unpackProject } from './bundle.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
+import { createOutput } from './output.js'
+import { openSettings } from './settings.js'
 import { openStore, savedSampleIds } from './store.js'
 import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
 
-const EFFECT = { play: 1, stop: 2, seek: 3, chooseFiles: 4, exportWav: 5, demo: 6, newProject: 7, chooseLiveSet: 11, chooseAudioFolder: 12, buildLiveSet: 13, preview: 20, stopPreview: 21, previewVolume: 22, dropFile: 23, saveFile: 24, chooseFile: 25, openFile: 26 }
+const EFFECT = {
+  play: 1,
+  stop: 2,
+  seek: 3,
+  chooseFiles: 4,
+  exportWav: 5,
+  demo: 6,
+  newProject: 7,
+  chooseLiveSet: 11,
+  chooseAudioFolder: 12,
+  buildLiveSet: 13,
+  preview: 20,
+  stopPreview: 21,
+  previewVolume: 22,
+  dropFile: 23,
+  saveFile: 24,
+  chooseFile: 25,
+  openFile: 26,
+  preferences: 40,
+  allowOutputs: 41,
+  useOutput: 42,
+  keepStorage: 43,
+}
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
 const DEMO_BPM = 112
@@ -63,6 +87,13 @@ document.getElementById('dismiss').addEventListener('click', () => {
 
 const store = await openStore(show)
 const audio = createAudio({ store, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show })
+const output = createOutput({
+  media: navigator.mediaDevices,
+  context: audio.context,
+  settings: openSettings(),
+  onChange: sendOutputs,
+  report: show,
+})
 // Added before the UI host's own listener, which closes the app when the page goes away.
 addEventListener('pagehide', saveNow)
 document.addEventListener('visibilitychange', () => {
@@ -83,6 +114,7 @@ try {
   }
   ui = opened
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
+  settle(output.refresh())
 } catch (error) {
   show(`Bloodline could not start: ${error.message}`)
 }
@@ -160,7 +192,43 @@ function perform(effect, argument) {
       opening = null
       audio.dropSamples()
       return store.clear()
+    case EFFECT.preferences:
+      settle(output.refresh())
+      return settle(sendStorage())
+    case EFFECT.allowOutputs:
+      return settle(output.allow())
+    case EFFECT.useOutput:
+      return settle(output.use(argument))
+    case EFFECT.keepStorage:
+      return settle(keepStorage())
   }
+}
+
+/** Reports what goes wrong in work that nothing waits for. */
+function settle(work) {
+  work.catch((error) => show(error.message))
+}
+
+function sendOutputs({ state, chosen, names }) {
+  if (!ui) return
+  const { exports, handle } = ui
+  const text = new TextEncoder().encode(names.join('\n'))
+  lend(exports, [text], (ptr, length) => exports.app_outputs(handle, state, chosen, ptr, length))
+  ui.wake()
+}
+
+// The numbers of `app_storage`.
+const KEPT = { no: 0, yes: 1, refused: 2, unknown: 3 }
+async function sendStorage(refused = false) {
+  const { storage } = navigator
+  const { usage = -1, quota = -1 } = (await storage?.estimate?.()) ?? {}
+  const kept = storage?.persisted ? ((await storage.persisted()) ? KEPT.yes : refused ? KEPT.refused : KEPT.no) : KEPT.unknown
+  ui.exports.app_storage(ui.handle, usage, quota, kept)
+  ui.wake()
+}
+
+async function keepStorage() {
+  await sendStorage(!(await navigator.storage.persist()))
 }
 
 /** Imports, exports and the demo take a while and run one after another. */
