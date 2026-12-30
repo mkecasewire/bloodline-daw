@@ -117,6 +117,13 @@ priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
         words[at + catalog.param_count(kind).to_u64()] = 7.0
         if kind == catalog.SAMPLER { words[at + catalog.SAMPLER_ROOT.to_u64()] = 57.0 }
         else { words[at] = catalog.PAD_SAMPLE.to_f64(); words[at + 4] = 8.0 }
+    } else if kind == catalog.SAMPLED {
+        // Loop between two rising zero crossings of the tone.
+        let zone = multisample.Zone { root: 57.0, loop_kind: .Always, loop_start: .Some(4800), loop_end: .Some(19200) }
+        let zones = multisample.zone_words(zone, RATE, .None)
+        let from = at + catalog.param_count(kind).to_u64()
+        for i in 0..zones.len() { words[from + i] = zones[i] }
+        words[from + zones.len()] = 7.0
     } else if kind == catalog.WAVETABLE {
         words[at + catalog.WT_MIX.to_u64()] = 0.0
         words[at + catalog.WT_TABLE_A.to_u64()] = 17.0
@@ -133,7 +140,7 @@ priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
 priv fn wheel_player(kind: u32, written: [Placed]) -> Engine {
     let e = open()
     let words = with_devices(with_notes(plan([1.0], []), written), [(9.0, 0.0, kind)])
-    if kind == catalog.SAMPLER || kind == catalog.DRUMS {
+    if kind == catalog.SAMPLER || kind == catalog.DRUMS || kind == catalog.SAMPLED {
         let tone = Vec.from_fn(24000) { i => (0.5 * std.f64.sin(std.f64.TAU * 220.0 * i.to_f64() / RATE)).to_f32() }
         assert e.begin_sample(7, 1, 24000) && e.write_sample(7, 0, 0, tone)
     }

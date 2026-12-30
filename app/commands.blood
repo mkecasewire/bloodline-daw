@@ -95,6 +95,8 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "New from template…", msg: .Template { msg: .Choose } },
         Command { name: "Load the demo song", msg: .Demo },
         Command { name: "Mixer or arrangement", keys: "M", msg: .ToggleMixer },
+        Command { name: "Write slider moves while playing on or off", msg: .ToggleWrite },
+        Command { name: "Move automation with clips on or off", msg: .ToggleCarry },
         Command { name: "Clip launcher or arrangement", keys: "G", msg: .Launcher { act: .Toggle } },
         Command { name: "Launcher: Launch the cell", msg: .Launcher { act: .Do { action: .Launch } }, needs: .Launcher },
         Command { name: "Launcher: Launch the row", msg: .Launcher { act: .Do { action: .LaunchRow } }, needs: .Launcher },
@@ -112,6 +114,8 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Launcher: Move row up", msg: .Launcher { act: .MoveRow { down: false } }, needs: .Launcher },
         Command { name: "Launcher: Move row down", msg: .Launcher { act: .MoveRow { down: true } }, needs: .Launcher },
         Command { name: "Launcher: Delete row", msg: .Launcher { act: .DeleteRow }, needs: .Launcher },
+        Command { name: "Drum steps", msg: .DrumSteps },
+        Command { name: "Check the mix", msg: .CheckMix { action: .Open } },
         Command { name: "Ideas", msg: .Idea { action: .Toggle }, lanes: true },
         Command { name: "Play an instrument", msg: .Live { msg: .Toggle } },
         Command { name: "Tuner", msg: .Tuner },
@@ -131,6 +135,9 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Follow: centre the playhead", msg: .View { action: .Centre } },
         Command { name: "Follow the playhead: turn off", msg: .View { action: .Off } },
         Command { name: "Snap to the grid on or off", msg: .ToggleSnap },
+        Command { name: "Built-in sounds", msg: .Builtin { msg: .Show { on: true } } },
+        Command { name: "Project audio", msg: .Builtin { msg: .Show { on: false } } },
+        Command { name: "Key of the built-in loops…", msg: .Open { menu: .BuiltinKey } },
         Command { name: "Play or stop the selected audio file", msg: .TogglePreview },
         Command { name: "Play audio files when selected, on or off", msg: .ToggleAuto },
         Command { name: "Remove unused audio files…", msg: .Open { menu: .RemoveUnused } },
@@ -182,6 +189,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Turn upside down…", msg: .Tool { action: .Invert }, needs: .Audio, lanes: true },
         Command { name: "Find key and chords", msg: .Listen { action: .Harmony }, needs: .Audio, lanes: true },
         Command { name: "Split into parts…", msg: .Listen { action: .Choose }, needs: .Audio, lanes: true },
+        Command { name: "Web effect…", msg: .Web { action: .Choose { index: 0 } }, needs: .Audio, lanes: true },
         Command { name: "Turn into notes…", msg: .Hear { action: .Open }, needs: .Audio, lanes: true },
         Command { name: "Tempo and pitch…", msg: .OpenTempoPitch { fit: false }, needs: .Audio, lanes: true },
         Command { name: "Fit to the song", msg: .OpenTempoPitch { fit: true }, needs: .Fits, lanes: true },
@@ -338,6 +346,7 @@ priv fn run_found(mut m: Model, at: u64, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
         .File { id } => {
             m.show_lanes()
             m.filter = ui.TextField {}
+            m.show_builtin(false)
             m.files_of = .None
             m.select_file(id, false)
             m.list_files()

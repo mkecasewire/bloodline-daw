@@ -13,11 +13,11 @@ struct Take {
 fn Take.covers(t: Take, track: u32) -> bool { track != 0 && (track == t.audio || track == t.keys) }
 
 /// Begins a take on a track at a beat, committing an open gesture. Until `end_take`, undo, redo, tempo and loop changes,
-/// loading, replacing the project and deleting the track are refused, and the plan leaves out the loop and the track's
-/// clips. False for a group, a return, a frozen or unknown track, a beat outside 0 to `MAX_BEATS`, and during another take.
+/// loading, replacing the project and deleting the track are refused, and the plan leaves out the track's clips. False for a
+/// group, a return, a frozen or unknown track, a beat outside 0 to `MAX_BEATS`, and during another take.
 pub fn Session.begin_take(mut s: Session, track: u32, beat: f64) -> bool { track != 0 && s.begin_takes(track, 0, beat) }
 
-/// The same for audio on one track and notes on another, or with 0 for only one of them. A take of notes keeps the loop.
+/// The same for audio on one track and notes on another, or with 0 for only one of them.
 /// False also if both are the same.
 pub fn Session.begin_takes(mut s: Session, audio: u32, keys: u32, beat: f64) -> bool {
     if s.take.is_some() || audio == keys || !within(beat, 0.0, MAX_BEATS) { return false }
@@ -34,20 +34,22 @@ pub fn Session.recording(s: Session) -> Option<u32> {
     if s.take is .Some(t) && t.audio != 0 { .Some(t.audio) } else { .None }
 }
 
-/// Notes that were played, for a clip of `dur` beats from beat `start` on. They count from the start of the clip.
-pub struct PlayedNotes { pub start: f64, pub dur: f64, pub notes: Vec<notes.Note>, pub wheels: Wheels = Wheels {} }
+/// Notes that were played, for a clip of `dur` beats from beat `start` on. They count from the start of the clip, or with
+/// `takes` from the start of the first one.
+pub struct PlayedNotes { pub start: f64, pub dur: f64, pub notes: Vec<notes.Note>, pub takes: Option<Takes> = .None, pub wheels: Wheels = Wheels {} }
 
 /// Ends the take as `end_take` does, and places the notes in the same undo step. Returns the clips it made: that of the
-/// audio, then that of the notes. Either can be missing, the notes if there are none.
-pub fn Session.end_takes(mut s: Session, sample: u32, offset: f64, played: PlayedNotes) -> Vec<u32> {
+/// audio, then that of the notes. Either can be missing, the notes if there are none. With `takes`, the recording went round
+/// the loop: the first round begins at `offset`, and the clip is one round long.
+pub fn Session.end_takes(mut s: Session, sample: u32, offset: f64, played: PlayedNotes, takes: Option<Takes> = .None) -> Vec<u32> {
     let .Some(t) = s.take else { return [] }
     close_take(mut s)
     let made: Vec<u32> = []
     s.begin()
-    if t.audio != 0 && place_take(mut s, t, sample, offset) is .Some(id) { made.push(id) }
+    if t.audio != 0 && place_take(mut s, t, sample, offset, takes) is .Some(id) { made.push(id) }
     if t.keys != 0 && !played.notes.is_empty() && s.track(t.keys) is .Some(track) {
         let name = track.name.clone()
-        if s.add_note_clip(t.keys, name, played.start, played.dur, played.notes) is .Some(id) {
+        if place_notes(mut s, t.keys, name, played.start, played.dur, played.notes, played.takes) is .Some(id) {
             // Without room for the wheels the notes still count.
             let _ = s.set_clip_wheels(id, played.wheels)
             made.push(id)
@@ -71,10 +73,10 @@ priv fn close_take(mut s: Session) {
 pub fn Session.end_take(mut s: Session, sample: u32, offset: f64) -> Option<u32> {
     let .Some(t) = s.take else { return .None }
     close_take(mut s)
-    if t.audio == 0 { .None } else { place_take(mut s, t, sample, offset) }
+    if t.audio == 0 { .None } else { place_take(mut s, t, sample, offset, .None) }
 }
 
-priv fn place_take(mut s: Session, t: Take, sample: u32, offset: f64) -> Option<u32> {
+priv fn place_take(mut s: Session, t: Take, sample: u32, offset: f64, takes: Option<Takes>) -> Option<u32> {
     let .Some(k) = sample_index(s.samples, sample) else { return .None }
     if !s.samples[k].complete() || !offset.is_finite() { return .None }
     let start = t.beat + seconds_to_beats(std.f64.max(0.0, -offset), s.p.bpm)
@@ -84,6 +86,15 @@ priv fn place_take(mut s: Session, t: Take, sample: u32, offset: f64) -> Option<
     let name = s.samples[k].name.clone()
     let before = s.p.clone()
     let id = new_id(mut s.p)
-    place(mut s.p, [Clip { id, track: t.audio, sample, name, start, offset: from, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0 }])
+    let whole = Clip { id, track: t.audio, sample, name, start, offset: from, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0 }
+    let c = whole.clone()
+    if takes is .Some(x) && offset >= 0.0 {
+        c.takes = takes
+        c.offset += before_take(c)
+        c.dur = x.pass
+    }
+    // Takes that are not all there: better one long clip than none.
+    if !takes_fit(c, s.samples[k].seconds()) { c = whole }
+    place(mut s.p, [move c])
     if finish(mut s, move before) { .Some(id) } else { .None }
 }

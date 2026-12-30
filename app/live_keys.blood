@@ -74,10 +74,9 @@ pub fn Model.take_wheels(mut m: Model, at: f64, bend: f64, modulation: f64) -> b
     true
 }
 
-// How the wheels moved in the round of the loop that is kept, for its clip.
-priv fn kept_wheels(m: Model, round: u64, dur: f64) -> session.Wheels {
-    let from = 0.0f64
-    if round > 0 && loop_of(m) is .Some((a, b)) { from = b - m.rec.from + (round - 1).to_f64() * (b - a) }
+// How the wheels moved from round `first` of the loop on, for a list of notes of `dur` beats.
+priv fn kept_wheels(m: Model, first: u64, dur: f64) -> session.Wheels {
+    let from = if loop_of(m) is .Some((a, b)) { first.to_f64() * (b - a) } else { 0.0 }
     let bend: Vec<session.Point> = []
     let modulation: Vec<session.Point> = []
     for x in m.rec.turned {
@@ -89,10 +88,10 @@ priv fn kept_wheels(m: Model, round: u64, dur: f64) -> session.Wheels {
     session.Wheels { bend: session.wheel_curve(bend), modulation: session.wheel_curve(modulation) }
 }
 
-// A take of notes alone goes round the loop.
+// Where the loop of the take begins and ends.
 priv fn loop_of(m: Model) -> Option<(f64, f64)> {
     let p = m.song.project()
-    if m.rec.armed.is_none() && p.loop_on && m.rec.from < p.loop_end { .Some((p.loop_start, p.loop_end)) } else { .None }
+    if m.rec.loops { .Some((p.loop_start, p.loop_end)) } else { .None }
 }
 
 /// The beats since the take began, over all rounds of the loop.
@@ -104,28 +103,28 @@ priv fn elapsed(m: Model) -> f64 {
     here + std.f64.max(0.0, std.f64.round((clock - here) / (b - a))) * (b - a)
 }
 
-// The round of the loop and the beat of the song, `t` beats into a take that has lasted `whole`.
-priv fn loop_spot(m: Model, t: f64, whole: f64) -> (u64, f64) {
-    let at = m.rec.from + t
-    let .Some((a, b)) = loop_of(m) else { return (0, at) }
-    let round = 0u64
-    let edge = b
-    let beat = at
-    if at >= b {
-        let k = std.f64.floor((at - b) / (b - a))
-        round = k.to_u64() + 1
-        edge = b + (k + 1.0) * (b - a)
-        beat = a + (at - b - k * (b - a))
-    }
-    // Just before the turn, a hand is early for the next round.
-    if at >= edge - EARLY_ROUND && m.rec.from + whole >= edge { (round + 1, a) } else { (round, beat) }
+/// The round of the loop the take is in, from 0.
+pub fn Model.take_round(m: Model) -> u64 {
+    let whole = elapsed(m)
+    loop_spot(m, whole, whole).0
 }
 
-/// The notes of the last round that has any, `whole` beats into the take, and the clip they make.
-pub fn Model.kept_notes(m: Model, whole: f64) -> session.PlayedNotes { kept_round(m, whole).0 }
+// The round of the loop and the beats into it, `t` beats into a take that has lasted `whole`.
+priv fn loop_spot(m: Model, t: f64, whole: f64) -> (u64, f64) {
+    let .Some((a, b)) = loop_of(m) else { return (0, t) }
+    let long = b - a
+    let round = std.f64.max(0.0, std.f64.floor(t / long))
+    // Just before the turn, a hand is early for the next round.
+    let next = (round + 1.0) * long
+    if t >= next - EARLY_ROUND && whole >= next { (round.to_u64() + 1, 0.0) } else { (round.to_u64(), t - round * long) }
+}
 
-// The same, and which round it is.
-priv fn kept_round(m: Model, whole: f64) -> (session.PlayedNotes, u64) {
+/// The notes of the take after `whole` beats, and the clip they make. Each round of the loop up to the last with notes is
+/// a take in it, and the clip plays that one.
+pub fn Model.kept_notes(m: Model, whole: f64) -> session.PlayedNotes { kept_rounds(m, whole).0 }
+
+// The same, and the first round it has.
+priv fn kept_rounds(m: Model, whole: f64) -> (session.PlayedNotes, u64) {
     let bpm = m.bpm()
     let step = if !m.rec.on_grid { 0.0 } else if m.step() > 0.0 { m.step() } else { 0.25 }
     let last = 0u64
@@ -141,22 +140,26 @@ priv fn kept_round(m: Model, whole: f64) -> (session.PlayedNotes, u64) {
         }
         if from >= whole { continue }
         let (round, beat) = loop_spot(m, from, whole)
-        let start = if step > 0.0 { std.f64.round(beat / step) * step } else { beat }
-        xs.push((round, notes.Note { start, length: std.f64.max(notes.MIN_LENGTH, to - from), pitch: p.pitch, velocity: p.velocity }))
+        xs.push((round, notes.Note { start: beat, length: std.f64.max(notes.MIN_LENGTH, to - from), pitch: p.pitch, velocity: p.velocity }))
         last = std.num.max(last, round)
     }
-    let turns = loop_of(m)
+    let start = m.rec.from
     let (now, _) = loop_spot(m, whole, whole)
-    let start = if last > 0 && turns is .Some((a, _)) { a } else { m.rec.from }
-    let end = if turns is .Some((_, b)) && now > 0 { b } else { linear_end(m, m.rec.from + whole) }
+    let dur = if loop_of(m) is .Some((a, b)) && now > 0 { b - a } else { linear_end(m, start + whole) - start }
+    // Beyond the most takes a clip can have, the first ones go.
+    let first = std.num.max(last + 1, session.MAX_TAKES.to_u64()) - session.MAX_TAKES.to_u64()
     let kept: Vec<notes.Note> = []
     for (round, n) in xs {
-        if round != last { continue }
-        // The grid can pull a note over either end.
-        let at = std.f64.max(0.0, if n.start >= end { if last > 0 { 0.0 } else { std.f64.max(0.0, end - step - start) } } else { n.start - start })
-        kept.push(notes.Note { start: at, length: std.f64.max(notes.MIN_LENGTH, std.f64.min(n.length, end - start - at)), ..n })
+        if round < first { continue }
+        let at = if step > 0.0 { std.f64.max(0.0, std.f64.round((start + n.start) / step) * step - start) } else { n.start }
+        // The grid can pull a note over the end.
+        if at >= dur { at = if now > 0 { 0.0 } else { std.f64.max(0.0, dur - step) } }
+        let length = std.f64.max(notes.MIN_LENGTH, std.f64.min(n.length, dur - at))
+        kept.push(notes.Note { start: (round - first).to_f64() * dur + at, length, ..n })
     }
-    (session.PlayedNotes { start, dur: end - start, notes: kept }, last)
+    let count = (last - first + 1).to_u32()
+    let takes: Option<session.Takes> = if count > 1 { .Some(session.Takes { count, take: count - 1, pass: dur }) } else { .None }
+    (session.PlayedNotes { start, dur, notes: kept, takes }, first)
 }
 
 // A clip ends on a bar line, so that it can be repeated, but it does not reach over the next clip.
@@ -174,8 +177,9 @@ priv fn linear_end(m: Model, stop: f64) -> f64 {
 pub fn Model.close_notes(mut m: Model) {
     if m.rec.keys.is_none() { return }
     if m.rec.stage is .Running {
-        let (x, round) = kept_round(m, elapsed(m))
-        x.wheels = kept_wheels(m, round, x.dur)
+        let (x, first) = kept_rounds(m, elapsed(m))
+        let rounds = if x.takes is .Some(t) { t.count.to_f64() } else { 1.0 }
+        x.wheels = kept_wheels(m, first, rounds * x.dur)
         m.rec.notes = .Some(move x)
     } else { m.rec.notes = .Some(session.PlayedNotes { start: 0.0, dur: 0.0, notes: [] }) }
     m.rec.played.clear()
@@ -188,10 +192,9 @@ priv fn draw_played(mut v: ui.View<Msg>, m: Model) {
     let .Some(id) = m.rec.keys else { return }
     if !(m.rec.stage is .Running) { return }
     let whole = elapsed(m)
-    let (now, here) = loop_spot(m, whole, whole)
-    let left = if now > 0 && loop_of(m) is .Some((a, _)) { a } else { m.rec.from }
-    let from = std.f64.max(0.0, std.f64.floor(m.x_of(left)))
-    let to = std.f64.min(std.f64.floor(m.x_of(here)), m.timeline_w())
+    let (_, here) = loop_spot(m, whole, whole)
+    let from = std.f64.max(0.0, std.f64.floor(m.x_of(m.rec.from)))
+    let to = std.f64.min(std.f64.floor(m.x_of(m.rec.from + here)), m.timeline_w())
     if to <= from { return }
     let y = m.row_y(m.song.project().tracks.find_index({ t => t.id == id }) ?? 0)
     let tall = m.height(id) - 1.0
@@ -199,6 +202,9 @@ priv fn draw_played(mut v: ui.View<Msg>, m: Model) {
     block(mut v, from, y, to - from, CLIP_HEAD_H, rgb(RED))
     let x = m.kept_notes(whole)
     // The round before stays in view until the first key of this one, up to the playhead.
+    let skip = if x.takes is .Some(t) { t.take.to_f64() * t.pass } else { 0.0 }
+    x.notes.retain { n => n.start >= skip }
+    for n in mut x.notes { n.start -= skip }
     let (low, high) = (127i32, 0i32)
     for n in x.notes {
         low = std.num.min(low, n.pitch)
