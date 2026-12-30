@@ -127,8 +127,7 @@ pub fn draw_settings(mut v: ui.View<Msg>, m: Model, device: u32) {
                     let x: view PluginSetting = all[found[i]]
                     item(mut v, "setting", x.name, SETTINGS_W - 84.0, false, Msg.Plugin { msg: .Lead { device, setting: x.id } })
                     let of = session.Control { track: m.track_of(device), target: device, param: x.id }
-                    button(mut v, "macro", "Macro", .Plain, 60.0, 21.0, false, Msg.Macro { msg: .Choose { of, x: m.w / 2.0, y: m.h / 3.0 } })
-                    v.describe(0, "Move ${x.name} with a macro")
+                    value_button(mut v, "macro", "Move ${x.name} with a macro", "Macro", .Plain, 60.0, 21.0, ui.Font.sized(12.0, 0), Msg.Macro { msg: .Choose { of, x: m.w / 2.0, y: m.h / 3.0 } })
                 } }
             }
             v.row("foot", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>

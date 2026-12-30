@@ -122,3 +122,14 @@ test "a song opens again after a clip over the automation of a choice was delete
     copy.load(std.bytes.of_str(s.save()))?
     assert copy.project() == s.project()
 }
+
+test "the automation of a macro goes to another track only if that has the same macro" {
+    let s = fixture()
+    let of = s.move_by(GAIN, .None, .None) ?? GAIN
+    let a = put_clip(mut s, 1, 4.0, 8.0)
+    assert s.set_lane_points(of, [Point { beat: 4.0, value: 0.2 }, Point { beat: 8.0, value: 0.9 }])
+    assert s.move_clips([a], 0.0, 1) && s.take_left_behind() && s.undo()
+    let there = Control { track: 2, target: 0, param: MACRO }
+    assert s.move_by(GAIN_2, .None, .None) == .Some(there)
+    assert s.move_clips([a], 0.0, 1) && !s.take_left_behind() && std.f64.abs(level(s, there, 6.0) - 0.55) < 0.000001
+}

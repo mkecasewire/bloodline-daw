@@ -136,7 +136,7 @@ pub fn draw_macros(mut v: ui.View<Msg>, m: Model, track: u32) {
                     value_button(mut v, "show", "What ${x.name} moves", x.name, .Bare, w, 18.0, ui.Font.sized(11.0, ui.FACE_SEMIBOLD), Msg.Macro { msg: .Show { of } })
                 }
             }
-            placed(mut v, "slider", 0.0, 21.0) { mut v => slider(mut v, m, "value", x.name, .Macro { track, slot: x.slot }, w) }
+            placed(mut v, "slider", 6.0, 21.0) { mut v => slider(mut v, m, "value", x.name, .Macro { track, slot: x.slot }, w - 6.0) }
         } }
     }
 }
@@ -161,12 +161,10 @@ pub fn macro_panel(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64) {
                 }
             }
             placed(mut v, "turn", 366.0, 4.0) { mut v =>
-                button(mut v, "press", "Turn", .Plain, 42.0, 21.0, false, Msg.Macro { msg: .Turn { of: c } })
-                v.describe(0, "Move $name the other way")
+                value_button(mut v, "press", "Move $name the other way", "Turn", .Plain, 42.0, 21.0, ui.Font.sized(12.0, 0), Msg.Macro { msg: .Turn { of: c } })
             }
             placed(mut v, "release", 414.0, 4.0) { mut v =>
-                button(mut v, "press", "×", .Plain, 24.0, 21.0, false, Msg.Macro { msg: .Release { of: c } })
-                v.describe(0, "Stop moving $name")
+                value_button(mut v, "press", "Stop moving $name", "×", .Plain, 24.0, 21.0, ui.Font.sized(12.0, 0), Msg.Macro { msg: .Release { of: c } })
             }
         } }
         item(mut v, "rename", "Rename", WAYS_W, false, Msg.Edit { what: .Macro { of } })
