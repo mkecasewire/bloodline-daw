@@ -631,7 +631,7 @@ function argument(r, kind) {
   if (kind === 'json') return r.pick(['project', 'project', '"{}"', '"\\u0000"', '[255]'])
   if (kind === 'xml') return r.pick(['live', 'live', '"<a/>"', '[255]'])
   if (kind === 'midi') return r.pick(['notes', 'notes', '"MThd"', '[255]'])
-  if (kind === 'guitar') return r.pick(['guitar', 'guitar', '"FICHIER GUITAR PRO v5.10"', '[255]'])
+  if (kind === 'guitar') return r.pick(['guitar', 'guitar', '"FICHIER\\u0020GUITAR"', '[255]'])
   if (kind === 'map') return r.pick(['[0,0,1,1]', '[0,0,0.5,1,1,1.5]', '[0,0,1,0]', '[1,1,0,0]', '[0,0,1]', '[0,0,1e-9,1e6]', '[]', '4*NaN'])
   if (kind === 'plan') return r.pick(['plan', 'plan', 'plan', '[1]', '[]', '12*0', '4096*NaN'])
   // The first is a scale that moves each key up by one.
