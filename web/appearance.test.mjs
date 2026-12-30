@@ -83,6 +83,21 @@ test('custom themes persist in the browser, clear cleanly, and yield to system h
   assert.equal(second.root.dataset.ownTheme, undefined)
 })
 
+test('custom colours replace manual high contrast and use their own base on the page', () => {
+  const { root, appearance } = page(disk())
+  appearance.useTheme(2)
+  for (const [i, base] of ['dark', 'light', 'dark', 'contrast'].entries()) {
+    appearance.useTheme(4 + i)
+    assert.equal(root.dataset.theme, base)
+    assert.equal(appearance.now()[1], THEMES.indexOf(base))
+  }
+  const shared = 'bloodline-theme-1:light:dddddd:-5:224466:888888:45'
+  assert.equal(appearance.setOwnTheme(shared), true)
+  assert.equal(root.dataset.theme, 'light')
+  assert.equal(appearance.setOwnTheme(shared + '0'), false)
+  assert.equal(appearance.ownTheme(), shared)
+})
+
 // The tables of app/theme.blood and app/themes.blood.
 const light = Object.fromEntries([...read('../app/theme.blood').matchAll(/^pub const (\w+): u32 = 0x(\w{6})$/gm)].map(([, name, hex]) => [name, hex.toLowerCase()]))
 function table(name) {

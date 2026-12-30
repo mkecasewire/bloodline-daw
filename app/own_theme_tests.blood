@@ -92,3 +92,22 @@ test "all four ready custom themes pass WCAG readability checks" {
         assert decode_own_theme(encode_own_theme(o)) == .Some(o)
     }
 }
+
+test "appearance exports keep the computer colours and allow editing after manual high contrast" {
+    let h = open_surface(800.0, 600.0, false)
+    for (choice, shown, look) in [(3u32, 1u32, Theme.Dark), (0u32, 2u32, Theme.Contrast)] {
+        assert app_appearance(h, choice, shown, 100)
+        assert app_own_theme(h, [])
+        let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+        let .Some(p) = s.repaint else { assert false; return }
+        assert p.area(BASE) == theme_colour(look, BASE)
+        std.hot.box_put<State>(h, move s)
+    }
+    assert app_appearance(h, 2, 1, 100)
+    assert app_own_theme(h, std.bytes.of_str("warm-dark"))
+    let text = encode_own_theme(READY_OWN[0].theme)
+    let out = [0u8 for _ in 0..text.len()]
+    assert app_theme_text(h, 1, mut out) == text.len().to_u32()
+    assert out == std.bytes.of_str(text)
+    assert close_surface(h)
+}

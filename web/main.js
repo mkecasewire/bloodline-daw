@@ -59,7 +59,7 @@ import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './p
 import { createPluginTracks } from './plugin-tracks.js'
 import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
-import { createAppearance, SIZES, THEMES } from './appearance.js'
+import { createAppearance, editColours, SIZES, THEMES } from './appearance.js'
 import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled.js'
 import { readScore } from './score.js'
 import { openSettings } from './settings.js'
@@ -1502,6 +1502,10 @@ function perform(effect, argument) {
       return settle(Promise.resolve(controls.pair(inIndex, outIndex)))
     }
     case EFFECT.useTheme:
+      if (argument === 8) {
+        const bytes = pull(ui.exports, Uint8Array, (p, n) => ui.exports.app_theme_text(ui.handle, appearance.now()[1], p, n))
+        return editColours(new TextDecoder().decode(bytes), appearance)
+      }
       return appearance.useTheme(argument)
     case EFFECT.useSize:
       return appearance.useSize(argument)
