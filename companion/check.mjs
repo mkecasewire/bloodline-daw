@@ -210,6 +210,37 @@ if (rude && companion.settings) {
   for (const wrong of [[[3000, 1]], [[0, 1.5]], [[0, NaN]], [[5, 1], [5, 0]]]) await assert.rejects(lead(wrong), /not right/)
   await companion.close(number)
   step('settings are listed by name and follow lines exactly')
+
+  // A hand on the knob in the window, which `follow` leaves alone until it lets go.
+  assert.ok(companion.hands)
+  const { plugin: hand } = await companion.open(rude.id, 48000)
+  const say = (word) => companion.setState(hand, new TextEncoder().encode(word))
+  const told = (event) => events.filter((e) => e.plugin === hand && e.event === event)
+  const knobs = async () => (await companion.settingsOf(hand)).slice(0, 2).map((x) => x.value)
+  await companion.follow(hand, [{ setting: 1, value: 0.25 }, { setting: 2, value: 0.75 }, { setting: 77777, value: 1 }])
+  await until(async () => (await knobs()).join() === '0.25,0.75')
+  // Showing a lane does not change the sound.
+  near((await companion.process(hand, { left: ones, right: ones, at: 0, ...place })).left, () => 0.5)
+  await say('touch')
+  const [edit] = await until(() => told('edit').length && told('edit'))
+  assert.deepEqual(told('touch'), [{ event: 'touch', plugin: hand, setting: 1, value: 0.25 }])
+  assert.deepEqual([edit.setting, edit.value], [1, 0.9])
+  await companion.follow(hand, [{ setting: 1, value: 0.1 }, { setting: 2, value: 0.3 }])
+  await until(async () => (await knobs()).join() === '0.9,0.3')
+  await say('polite')
+  await until(() => told('release').length === 1)
+  await companion.follow(hand, [{ setting: 1, value: 0.1 }])
+  await until(async () => (await knobs()).join() === '0.1,0.3')
+  assert.equal(told('edit').length, 1)
+  // A plugin whose sound hears its window gets its lane again after that.
+  await say('shared')
+  const level = () => companion.process(hand, { left: ones, right: ones, at: 0, ...place, moves: [{ at: 0, setting: 1, value: 0.75 }] })
+  near((await level()).left, () => 0.75)
+  await companion.follow(hand, [{ setting: 1, value: 0.2 }])
+  await until(async () => (await knobs())[0] === 0.2)
+  near((await level()).left, () => 0.75)
+  await companion.close(hand)
+  step('it tells what a hand does in a window, and moves the other knobs there')
 }
 
 // The instrument next to it says exactly when its keys are down.

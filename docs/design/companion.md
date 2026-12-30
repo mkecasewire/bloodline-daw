@@ -58,7 +58,7 @@ One WebSocket. Requests are text: a number chosen by the page, a word, then argu
 answer is JSON with the same number as `re`, and `error` in words if it failed. Events are JSON without `re`.
 
 ```
-1 hello <key or ->            {"re":1,"version":1,"notes":true,"settings":true,"files":true,"wheels":true,"paired":true}
+1 hello <key or ->            {"re":1,"version":1,"notes":true,"settings":true,"files":true,"wheels":true,"hands":true,"paired":true}
 2 pair                        {"re":2}                       shows a code in the companion's window
 3 code 123456                 {"re":3,"key":"<64 hex digits>"}
 4 list                        {"re":4,"scanning":false,"plugins":[{"id","name","vendor","version","instrument"}],"failed":[{"file","why"}]}
@@ -72,8 +72,11 @@ answer is JSON with the same number as `re`, and `error` in words if it failed. 
 12 text 1 <setting> <values>  {"re":12,"texts":["2.4 kHz"]}                   how the plugin writes up to 1,024 values, empty if it does not say
 13 look <path>                {"re":13,"size":1638860}       the bytes of an audio file. The path is the rest of the line, spaces included
 14 read <offset> <path>       a binary frame of kind 4       up to 256 KB of it from there on
+15 follow 1 <setting> <value> …    {"re":15}                 moves knobs in the plugin's window, as many pairs as the page likes
 
-{"event":"edit","plugin":1,"count":17,"setting":5}           the user turned something; count grows by one each time. Without setting if it is not one knob
+{"event":"edit","plugin":1,"count":17,"setting":5,"value":0.7}    the user turned something; count grows by one each time. Without setting and value if it is not one knob
+{"event":"touch","plugin":1,"setting":5,"value":0.5}         a hand took hold of a knob, which stands there
+{"event":"release","plugin":1,"setting":5,"value":0.7}       it let go. Some plugins send neither of the two
 {"event":"changed","plugin":1,"latency":128}                 the plugin's delay changed
 {"event":"hidden","plugin":1}                                the user closed its window
 {"event":"gone","plugin":1}                                  its process ended without being asked to
@@ -111,6 +114,11 @@ the middle. The other numbers are those of VST3's `ControllerNumbers`. VST3 has 
 which of its settings each controller moves (`IMidiMapping`) and moves that. One the plugin does not name does nothing, and a
 lane for the same setting has the say. The wheel stays where the last move left it. A companion that answers `hello` without
 `wheels` ignores them.
+
+`follow` moves what the window shows and is answered at once, without waiting for the plugin. A knob that a hand holds stays where it
+is, and what the plugin says while it is moved this way is no edit. In some plugins the sound follows the window, so the next audio
+gives every lane of a moved knob its value again. A companion that answers `hello` without `hands` knows neither `follow` nor `touch` and
+`release`, and its edits have no value.
 
 Audio frames are answered with audio frames; sending a state is answered with `{"re":…}`. The state saved in a project is
 the VST3 component state exactly as the plugin gave it, which is also what an Ableton set holds. Settings from the VST2 version

@@ -113,6 +113,13 @@ class Player extends AudioWorkletProcessor {
         x.bl_outside(handle, device, this.reach.get(device) ?? 0, true)
         return
       }
+      case 'streamLanes': {
+        const { track, device, lanes } = message
+        const bus = this.buses.get(device)
+        if (bus) bus.moves = lanes
+        if (track && this.played?.track === track) this.played.stream.lanes = lanes
+        return
+      }
       case 'closeBus':
         this.closeBus(message.device)
         return

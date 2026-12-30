@@ -490,8 +490,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     },
 
     /**
-     * Until `onPlayed`, `live` plays this track through a stream of the companion: `{ track, port, bpm, beatsPerBar, held }`, as in
-     * `PlayedStream`. There is one at a time.
+     * Until `onPlayed`, `live` plays this track through a stream of the companion: `{ track, port, bpm, beatsPerBar, held, wheels, lanes }`,
+     * as in `PlayedStream`. There is one at a time.
      */
     playStream(stream) {
       endPlayed()
@@ -517,6 +517,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     /** Sends what leaves at the place of a device through a stream of the companion, as in `BusStream`, until `closeBus`. */
     openBus(stream) {
       port?.postMessage({ type: 'openBus', ...stream }, [stream.port])
+    },
+
+    /** Gives a stream other lanes, of an instrument played by hand by its `track` or of `openBus` by its `device`. */
+    streamLanes(change) {
+      port?.postMessage({ type: 'streamLanes', ...change })
     },
 
     closeBus(device) {
