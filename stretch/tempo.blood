@@ -1,0 +1,384 @@
+/// Estimates the tempo of a recording, and how many beats a loop has.
+///
+/// 1. How sharply the level rises, band by band, 200 times a second: the onset strength of Ellis, "Beat tracking by
+///    dynamic programming", 2007.
+/// 2. Its autocorrelation: how alike the sound is one beat, two beats and so on later.
+/// 3. The possible answers: every whole number of beats the file could hold as a loop, every peak of the
+///    autocorrelation for files that are not loops, and "no tempo".
+/// 4. A weighted sum of evidence for each answer, turned into probabilities. The best one is returned with its
+///    probability as the confidence, if that is at least a half.
+///
+/// The weights were fitted to 480 loops of the Freesound Loop Dataset (Ramires et al., ISMIR 2020), whole and cut at
+/// random, 125 song excerpts of GTZAN, and 200 files without a tempo: speech, noise, single hits, held chords and
+/// irregular hits.
+namespace stretch
+
+/// What `detect_tempo` found.
+@derive(Copy, Show)
+pub struct Tempo {
+    /// Beats per minute, 60 to 200. For a loop this is exact, so that repeating the file stays in time.
+    pub bpm: f64
+    /// How likely the answer is to be right, 0.5 to 1.
+    pub confidence: f64
+    /// Beats in the file if the whole of it is a loop, otherwise 0.
+    pub loop_beats: u32
+}
+
+/// Onset strengths per second.
+priv const TICKS: f64 = 200.0
+/// Longer files are judged by this much from their middle.
+priv const HEARD_S: f64 = 120.0
+/// Longer files are not taken for loops.
+priv const LONGEST_LOOP_S: f64 = 70.0
+priv const SLOWEST: f64 = 60.0
+priv const FASTEST: f64 = 200.0
+/// Edges of the frequency bands in hertz.
+priv const TEMPO_BANDS_HZ: [f64; 9] = [30.0, 120.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16_000.0]
+/// Bands from this one on carry hi-hats and the like.
+priv const HIGH_BAND: u64 = 5
+/// Share of the file up to which it is compared with itself, unless it is a loop.
+priv const FARTHEST: f64 = 0.6
+/// Fewer ticks than this have no tempo.
+priv const SHORTEST: u64 = 60
+/// How far the number of beats in a loop may be from a whole one.
+priv const LOOP_SLACK: f64 = 0.06
+/// Fewer hits than this have no tempo.
+priv const FEWEST_HITS: u64 = 3
+
+/// Estimates the tempo of a recording, or returns none for sound without a steady beat, such as speech, noise or a
+/// single hit. For mono, `right` is empty.
+///
+/// Below about 70 and above about 155 BPM the answer is often double or half the tempo a listener would name. A loop
+/// then still repeats in time, because `loop_beats` is counted the same way. Tempo changes are not followed.
+pub fn detect_tempo(left: [f32], right: [f32], rate: f64) -> Option<Tempo> {
+    if !(rate >= 8000.0 && rate <= 192_000.0) { return .None }
+    if right.len() != 0 && right.len() != left.len() { return .None }
+    let heard = std.num.min(left.len(), (HEARD_S * rate).to_u64())
+    let from = (left.len() - heard) / 2
+    let sides = if right.len() == 0 { right } else { right[from..from + heard] }
+    let .Some(pulse) = Pulse.new(left[from..from + heard], sides, rate) else { return .None }
+    let seconds = left.len().to_f64() / rate
+    pulse.choose(if seconds <= LONGEST_LOOP_S { seconds } else { 0.0 })
+}
+
+/// Onset strength over time and how it repeats.
+priv struct Pulse {
+    /// Ticks in the file.
+    count: u64
+    /// Strength of all bands together.
+    strength: Vec<f32>
+    /// Sums of products with itself, a number of ticks later, for all bands and for the high ones.
+    all: Vec<f32>
+    high: Vec<f32>
+}
+
+/// A possible answer and the evidence for it.
+@derive(Copy)
+priv struct Guess {
+    bpm: f64
+    beats: u32
+    score: f64
+}
+
+priv fn Pulse.new(left: [f32], right: [f32], rate: f64) -> Option<Pulse> {
+    let spacing = rate / TICKS
+    let count = (left.len().to_f64() / spacing).to_u64()
+    if count < SHORTEST { return .None }
+    let bands = TEMPO_BANDS_HZ.len() - 1
+    let powers = band_powers(left, right, rate, count)
+    let loudest: f32 = 0.0
+    for t in 0..count {
+        let sum: f32 = 0.0
+        for b in 0..bands { sum += powers[t * bands + b] }
+        loudest = std.f32.max(loudest, sum)
+    }
+    // About -90 dB below full scale: silence.
+    if !(loudest > 1.0e-9) { return .None }
+    // Levels in decibels, no lower than 60 below the loudest moment.
+    for p in mut powers { p = 10.0 * std.f32.log10(p / loudest + 1.0e-6) }
+    let all: Vec<f32> = Vec.with_capacity(count)
+    let high: Vec<f32> = Vec.with_capacity(count)
+    for t in 0..count {
+        let (sum, top) = (0.0f32, 0.0f32)
+        for b in 0..bands {
+            let before: f32 = if t >= 2 { powers[(t - 2) * bands + b] } else { -60.0 }
+            let rise = std.f32.max(0.0, powers[t * bands + b] - before)
+            sum += rise
+            if b >= HIGH_BAND { top += rise }
+        }
+        all.push(sum)
+        high.push(top)
+    }
+    smooth_ticks(mut all)
+    smooth_ticks(mut high)
+    let strength = all.clone()
+    self_products(mut all, mut high)
+    .Some(Pulse { count, strength: move strength, all: move all, high: move high })
+}
+
+/// Power per band at each tick, a full-scale sine being about 1.
+priv fn band_powers(left: [f32], right: [f32], rate: f64, count: u64) -> Vec<f32> {
+    let n: u64 = 16
+    while n.to_f64() < rate * 0.0175 { n *= 2 }
+    let fft = Fft.new(n)
+    let spectrum = Spectrum.new(n)
+    let window = hann(n)
+    let edges: Vec<u64> = []
+    for hz in TEMPO_BANDS_HZ {
+        let least = if edges.len() == 0 { 1 } else { edges[edges.len() - 1] + 1 }
+        edges.push(std.num.min(n / 2 + 1, std.num.max(least, std.f64.round(hz * n.to_f64() / rate).to_u64())))
+    }
+    let l: Vec<f32> = Vec.filled(n, 0.0)
+    let r: Vec<f32> = Vec.filled(n, 0.0)
+    let scale = 10.67 / (n.to_f32() * n.to_f32())
+    let powers: Vec<f32> = Vec.with_capacity(count * (edges.len() - 1))
+    for t in 0..count {
+        let centre = std.f64.round(t.to_f64() * rate / TICKS).to_u64()
+        for i in 0..n {
+            // Frames are centred on their tick; there is silence beyond the ends.
+            let k = centre + i
+            l[i] = if k >= n / 2 && k - n / 2 < left.len() { usable(left[k - n / 2]) } else { 0.0 }
+            r[i] = if k >= n / 2 && k - n / 2 < right.len() { usable(right[k - n / 2]) } else { 0.0 }
+        }
+        Fft.analyse(mut fft, l, r, window, mut spectrum)
+        for b in 0..edges.len() - 1 {
+            let sum: f32 = 0.0
+            for k in edges[b]..edges[b + 1] { sum += Spectrum.power(spectrum, k) }
+            powers.push(sum * scale)
+        }
+    }
+    powers
+}
+
+/// A sample that keeps every sum finite.
+priv fn usable(x: f32) -> f32 { if std.f32.is_finite(x) { std.f32.clamp(x, -1000.0, 1000.0) } else { 0.0 } }
+
+priv fn smooth_ticks(mut x: Vec<f32>) {
+    let before: f32 = 0.0
+    for i in 0..x.len() {
+        let after = if i + 1 < x.len() { x[i + 1] } else { 0.0 }
+        let here = x[i]
+        x[i] = 0.25 * before + 0.5 * here + 0.25 * after
+        before = here
+    }
+}
+
+/// Replaces two signals by the sums of their products with themselves so many places later, less their means.
+priv fn self_products(mut a: Vec<f32>, mut b: Vec<f32>) {
+    let count = a.len()
+    let n: u64 = 16
+    while n < 2 * count { n *= 2 }
+    let (sum_a, sum_b) = (0.0f32, 0.0f32)
+    for i in 0..count {
+        sum_a += a[i]
+        sum_b += b[i]
+    }
+    for i in 0..count {
+        a[i] -= sum_a / count.to_f32()
+        b[i] -= sum_b / count.to_f32()
+    }
+    let fft = Fft.new(n)
+    let s = Spectrum.new(n)
+    let flat: Vec<f32> = Vec.filled(n, 1.0)
+    for _ in count..n {
+        a.push(0.0)
+        b.push(0.0)
+    }
+    Fft.analyse(mut fft, a, b, flat, mut s)
+    for k in 0..=n / 2 {
+        s.lr[k] = s.lr[k] * s.lr[k] + s.li[k] * s.li[k]
+        s.rr[k] = s.rr[k] * s.rr[k] + s.ri[k] * s.ri[k]
+        s.li[k] = 0.0
+        s.ri[k] = 0.0
+    }
+    Fft.synthesise(mut fft, s)
+    a.truncate(count)
+    b.truncate(count)
+    for i in 0..count {
+        a[i] = fft.re[i]
+        b[i] = fft.im[i]
+    }
+}
+
+/// How alike the sound is `later` ticks on, 1 being the same. A loop is compared as if it went round.
+priv fn alike(sums: [f32], later: f64, wrap: bool) -> f64 {
+    let n = sums.len()
+    let length = n.to_f64()
+    let lag = later
+    if wrap {
+        lag = later - std.f64.floor(later / length) * length
+        lag = std.f64.min(lag, length - lag)
+    } else if later > length * FARTHEST {
+        return 0.0
+    }
+    let i = std.f64.round_ties_even(lag).to_u64()
+    if i < 8 { return if wrap { 1.0 } else { 0.0 } }
+    let best = -1.0e30
+    for k in i - 1..std.num.min(i + 2, n) { best = std.f64.max(best, alike_at(sums, k, wrap)) }
+    if best > -1.0e30 { best } else { 0.0 }
+}
+
+@inline
+priv fn alike_at(sums: [f32], k: u64, wrap: bool) -> f64 {
+    let n = sums.len()
+    let whole = sums[0].to_f64() + 1.0e-9
+    if wrap {
+        (sums[k] + (if k > 0 { sums[n - k] } else { 0.0 })).to_f64() / whole
+    } else {
+        // The part that overlaps shrinks as the distance grows.
+        sums[k].to_f64() * n.to_f64() / (n - k).to_f64() / whole
+    }
+}
+
+/// Weighs every possible answer. `seconds` is the length of the file, or 0 if it cannot be a loop.
+priv fn Pulse.choose(p: Pulse, seconds: f64) -> Option<Tempo> {
+    let hits = p.hits()
+    if hits < FEWEST_HITS { return .None }
+    let guesses: Vec<Guess> = []
+    if seconds > 0.0 {
+        // One beat is no evidence: a loop is always like itself once round.
+        for beats in 2..(FASTEST * seconds / 60.0).to_u64() + 1 {
+            let bpm = 60.0 * beats.to_f64() / seconds
+            if bpm < SLOWEST || bpm > FASTEST { continue }
+            // Some whole number of beats is always near. In a loop, the repeats inside it say the same to a hair.
+            if (seconds * p.sharpen(bpm) / 60.0 - beats.to_f64()).abs() <= LOOP_SLACK {
+                guesses.push(Guess { bpm, beats: beats.to_u32(), score: p.score(bpm, beats) })
+            }
+        }
+    }
+    p.add_peaks(mut guesses)
+    if guesses.len() == 0 { return .None }
+
+    let none = p.no_tempo_score(hits)
+    let most = none
+    for g in guesses { most = std.f64.max(most, g.score) }
+    let total = std.f64.exp(none - most)
+    for g in guesses { total += std.f64.exp(g.score - most) }
+    // Guesses within about 1% are the same tempo: they add up, and the strongest of them says it best.
+    let (around, share) = (0.0f64, 0.0f64)
+    for middle in guesses {
+        let sum: f64 = 0.0
+        for g in guesses {
+            if is_near(g.bpm, middle.bpm) { sum += std.f64.exp(g.score - most) / total }
+        }
+        if sum > share {
+            share = sum
+            around = middle.bpm
+        }
+    }
+    if share < 0.5 { return .None }
+    let best: Option<Guess> = .None
+    for g in guesses {
+        let better = if best is .Some(b) { g.score > b.score } else { true }
+        if better && is_near(g.bpm, around) { best = .Some(g) }
+    }
+    let .Some(g) = best else { return .None }
+    .Some(Tempo { bpm: g.bpm, confidence: std.f64.min(share, 1.0), loop_beats: g.beats })
+}
+
+priv fn is_near(bpm: f64, other: f64) -> bool { (bpm / other - 1.0).abs() < 0.012 }
+
+/// Evidence for a tempo; `beats` is the number of beats in the loop, or 0 if the file is not one.
+priv fn Pulse.score(p: Pulse, bpm: f64, beats: u64) -> f64 {
+    let wrap = beats > 0
+    let beat = 60.0 / bpm * TICKS
+    let x = std.f64.log2(bpm / 120.0)
+    // Most music is near 120.
+    let score = 0.68 * x - 4.62 * x * x
+    score -= 3.25 * alike(p.all, beat / 3.0, wrap)
+    score += 2.54 * alike(p.all, 0.75 * beat, wrap)
+    score += 3.70 * alike(p.all, beat, wrap)
+    score += 1.20 * alike(p.all, 1.5 * beat, wrap)
+    score += 2.82 * alike(p.all, 2.0 * beat, wrap)
+    score += 1.70 * alike(p.all, 4.0 * beat, wrap)
+    score -= 1.46 * alike(p.high, 0.25 * beat, wrap)
+    score += 2.18 * alike(p.high, 0.5 * beat, wrap)
+    score += 3.44 * alike(p.high, beat, wrap)
+    if wrap {
+        score -= 0.86
+        if beats >= 4 && (beats & (beats - 1)) == 0 { score += 1.31 }
+        if beats % 4 == 0 { score += 2.37 }
+    }
+    score
+}
+
+priv fn Pulse.loudest(p: Pulse) -> f32 {
+    let most: f32 = 0.0
+    for x in p.strength { most = std.f32.max(most, x) }
+    most
+}
+
+/// How many moments stand out at least a quarter as much as the strongest.
+priv fn Pulse.hits(p: Pulse) -> u64 {
+    let least = 0.25 * p.loudest()
+    let hits: u64 = 0
+    for i in 1..p.count - 1 {
+        let x = p.strength[i]
+        if x > least && x >= p.strength[i - 1] && x > p.strength[i + 1] { hits += 1 }
+    }
+    hits
+}
+
+/// Evidence that there is no tempo.
+priv fn Pulse.no_tempo_score(p: Pulse, hits: u64) -> f64 {
+    let least = 0.3 * p.loudest()
+    let busy: u64 = 0
+    for x in p.strength {
+        if x > least { busy += 1 }
+    }
+    let same = -1.0e30
+    for k in 30..std.num.max(31, (p.count.to_f64() * FARTHEST).to_u64()) {
+        same = std.f64.max(same, alike_at(p.all, k, false))
+    }
+    let score = 4.88 + 15.41 * busy.to_f64() / p.count.to_f64()
+    score -= 0.39 * std.f64.log2(p.count.to_f64() / TICKS)
+    score -= 1.08 * same
+    if hits < 4 { score + 0.58 } else { score }
+}
+
+/// Adds the tempos at which the sound repeats, whatever the length of the file.
+priv fn Pulse.add_peaks(p: Pulse, mut guesses: Vec<Guess>) {
+    // 120 steps per doubling of the tempo.
+    let sums: Vec<f64> = []
+    for i in 0..208u64 {
+        let beat = 60.0 / (SLOWEST * std.f64.exp2(i.to_f64() / 120.0)) * TICKS
+        let sum: f64 = 0.0
+        for beats in [0.5f64, 1.0, 2.0, 4.0] { sum += alike(p.all, beats * beat, false) }
+        sums.push(sum)
+    }
+    for i in 1..sums.len() - 1 {
+        if sums[i] < sums[i - 1] || sums[i] <= sums[i + 1] { continue }
+        let bpm = p.sharpen(SLOWEST * std.f64.exp2(i.to_f64() / 120.0))
+        guesses.push(Guess { bpm, beats: 0, score: p.score(bpm, 0) })
+    }
+}
+
+/// Finds the exact tempo near `bpm` from repeats further and further away.
+priv fn Pulse.sharpen(p: Pulse, bpm: f64) -> f64 {
+    let farthest = p.count.to_f64() * FARTHEST
+    let found = bpm
+    for (step, repeats) in [(0.002f64, 4.0f64), (0.0005, 16.0), (0.0001, 64.0)] {
+        let start = found
+        let slowest = 60.0 / (start * (1.0 - 10.0 * step)) * TICKS
+        let count = std.f64.min(repeats, farthest / slowest).to_u64()
+        if count < 1 { break }
+        let most = -1.0e30
+        for i in 0..21u64 {
+            let candidate = start * (1.0 + step * (i.to_f64() - 10.0))
+            let beat = 60.0 / candidate * TICKS
+            let sum: f64 = 0.0
+            for m in 1..count + 1 {
+                let at = m.to_f64() * beat
+                let k = at.to_u64()
+                let part = at - k.to_f64()
+                sum += alike_at(p.all, k, false) * (1.0 - part)
+                sum += alike_at(p.all, std.num.min(k + 1, p.count - 1), false) * part
+            }
+            if sum > most {
+                most = sum
+                found = candidate
+            }
+        }
+    }
+    found
+}
