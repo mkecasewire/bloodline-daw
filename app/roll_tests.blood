@@ -12,7 +12,7 @@ priv const BEAT: f64 = 64.0
 
 priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, Msg.Undo)
-    draw_roll(mut v, d.roll)
+    draw_roll(mut v, d.roll, true)
 }
 
 priv fn on_desk(mut d: Desk, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {

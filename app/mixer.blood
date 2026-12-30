@@ -66,7 +66,7 @@ priv fn Model.returns(m: Model) -> Vec<(u32, str)> {
 }
 
 /// Where the strips end: at the status bar, or at the effects panel.
-pub fn Model.desk_end(m: Model) -> f64 { m.h - STATUS_H - if m.dock.is_some() { m.dock_h() } else if m.rec.open { DETAIL_H } else { 0.0 } }
+pub fn Model.desk_end(m: Model) -> f64 { m.h - STATUS_H - if m.dock.is_some() { m.dock_h() } else if m.rec.open { DETAIL_H } else if m.launch.open { m.notes_h() } else { 0.0 } }
 
 priv fn Model.is_low(m: Model) -> bool { m.h < DESK_MIN_H || m.desk_end() < DESK_MIN_END }
 

@@ -50,7 +50,7 @@ round.
 Saved files get version 16 (open pull requests hold 12 to 15), because older versions would drop the field without a word. A file is refused when a motion
 names an unknown setting, two move one setting, or a number is out of range. A project holds up to 512.
 
-The plan has them in one table before the cells of the launcher, which is there in a short plan too. So starting, changing or
+The plan has them in one table before the notes and cells of the launcher, which is there in a short plan too. So starting, changing or
 stopping a motion is as cheap as turning a knob. The table has no count in the header, because that would move every other
 part of the plan: it fills the space that is left.
 

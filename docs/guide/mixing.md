@@ -32,8 +32,8 @@ Drag a file from **Project audio** onto the sampler or a pad. You can also use
 recording stays intact. If a file is missing, replace it with an available recording.
 
 Click **On** to silence the instrument and keep its settings. To change instruments,
-click the kind and confirm the replacement. **Remove instrument** leaves the notes
-and effects in place.
+click the kind. If you had already changed its sound, confirm the replacement.
+**Remove instrument** leaves the notes and effects in place.
 
 ## Balance the tracks
 
@@ -115,6 +115,22 @@ There are two ways to turn a part down whenever the kick hits, so that both stay
 
 A track that gets sound from the bass, such as a group the bass is in, is not in the list, because the sound would go
 round in a circle.
+
+## Make a synth speak
+
+A **Vocoder** gives a synth or any other sound the shape of a voice, so that the synth seems to talk or sing.
+
+1. Put the voice on one track and a synth that holds long chords on another. Bright sounds with many notes work best.
+2. Open the **Effects** panel of the synth, add **Vocoder** and choose the voice’s track under **Voice**.
+   Until you do, the synth plays unchanged.
+3. Mute the voice’s track if you want to hear only the synth. A muted voice still shapes it, and so does one with its
+   fader down.
+4. Pick a starting point with **Choose sound**. More **Bands** make the words clearer, and **Sibilance** brings out
+   s, f and t. **Shift** makes the voice sound smaller or larger.
+
+No synth yet? Turn on **Built-in synth**, or choose **Bright wire**, **Long vowels** or **Small robot**. The effect then
+plays a chord of its own on **Root** and **Chord**, even on an empty track. **Hold** keeps the present vowel until you
+turn it off. Turn it on while the voice sounds: it starts every playback empty.
 
 ## Play through an amp
 

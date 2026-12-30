@@ -1,0 +1,142 @@
+/// Drives the named parts of a song with real events.
+namespace app
+
+priv const RULER: f64 = RULER_Y + 22.0
+priv const PAGE_UP: f64 = 63276.0
+priv const PAGE_DOWN: f64 = 63277.0
+
+priv fn px_of(beat: f64) -> f64 { TIMELINE_X + beat * 24.0 }
+
+priv fn parts(r: Rig) -> str { std.text.join(["${x.name}@${x.beat}" for x in r.m.song.project().markers], " ") }
+
+// Beats 0 to 12 hold clips, and a beat is 24 pixels.
+priv fn rig() -> Rig {
+    let r = Rig.new()
+    for (beat, name) in [(2.0f64, "Verse"), (8.0, "Chorus")] { assert r.m.song.add_marker(beat, name).is_some() }
+    r.redraw()
+    r
+}
+
+priv fn choose(mut r: Rig, name: str) {
+    let (x, y, w, h) = r.control(name)
+    r.click(0, x + w / 2.0, y + h / 2.0)
+}
+
+priv fn twice(mut r: Rig, x: f64, y: f64) {
+    r.press(0, x, y)
+    r.send(5, 0, x, y)
+    r.press(0, x, y)
+    r.lift(0, x, y)
+}
+
+test "Shift+M names a part at the start marker, stopped or playing, and typing replaces the name" {
+    let r = Rig.new()
+    r.m.marker = 4.0
+    r.key(SHIFT, 109.0)
+    assert parts(r) == "Part 1@4.0" && r.m.edit is .Some(e) && e.what is .Part { .. } && e.focused
+    assert !r.controls("Name of the part").is_empty()
+    let field = ui.TextField {}
+    field.set("Verse")
+    if r.m.edit is .Some(e) { r.m.edit = .Some(Edit { what: e.what, field, focused: true }) }
+    r.key(0, 13.0)
+    assert parts(r) == "Verse@4.0" && r.m.edit.is_none()
+    // Again on the same beat it opens that one.
+    r.key(SHIFT, 109.0)
+    assert parts(r) == "Verse@4.0" && r.m.edit.is_some()
+    r.key(0, 27.0)
+    r.m.marker = 9.0
+    r.key(0, 32.0)
+    r.key(SHIFT, 109.0)
+    assert r.m.clock.playing && parts(r) == "Verse@4.0 Part 2@9.0"
+    r.key(0, 27.0)
+    r.key(CTRL, 122.0)
+    assert parts(r) == "Verse@4.0"
+}
+
+test "a name is clicked to go there, dragged in one step, renamed and deleted" {
+    let r = rig()
+    r.click(0, px_of(8.0) + 10.0, RULER)
+    assert r.m.marker == 8.0
+    r.m.marker = 0.0
+    r.drag(0, (px_of(8.0) + 10.0, RULER), (px_of(10.0) + 12.0, RULER))
+    assert parts(r) == "Verse@2.0 Chorus@10.0"
+    // On another part's beat it stays where it was.
+    r.drag(0, (px_of(10.0) + 10.0, RULER), (px_of(2.0) + 10.0, RULER))
+    assert parts(r) == "Verse@2.0 Chorus@10.0"
+    r.key(CTRL, 122.0)
+    assert parts(r) == "Verse@2.0 Chorus@8.0"
+    twice(mut r, px_of(8.0) + 10.0, RULER)
+    assert r.m.edit is .Some(e) && e.field.value == "Chorus" && !r.controls("Name of the part").is_empty()
+    r.key(0, 27.0)
+    r.click(RIGHT_BUTTON, px_of(8.0) + 10.0, RULER)
+    choose(mut r, "Colour 7")
+    assert r.m.song.project().markers[1].colour == 6 && r.m.menu is .None
+    r.click(RIGHT_BUTTON, px_of(8.0) + 10.0, RULER)
+    choose(mut r, "Delete")
+    assert parts(r) == "Verse@2.0"
+}
+
+test "a double click between names loops that part, also before the first and after the last" {
+    for (beat, from, to) in [(5.5f64, 2.0f64, 8.0f64), (1.0, 0.0, 2.0), (11.5, 8.0, 12.0)] {
+        let r = rig()
+        twice(mut r, px_of(beat), RULER)
+        let p = r.m.song.project()
+        assert p.loop_on && p.loop_start == from && p.loop_end == to && r.m.marker == from
+        assert r.m.song.undo() && !r.m.song.project().loop_on
+    }
+    // Past the end of the song there is no part.
+    let r = rig()
+    twice(mut r, px_of(14.0), RULER)
+    assert !r.m.song.project().loop_on
+    r.click(RIGHT_BUTTON, px_of(5.1), RULER)
+    assert r.m.marker == 5.0
+    choose(mut r, "Loop this part")
+    assert r.m.song.project().loop_on && r.m.song.project().loop_end == 8.0
+}
+
+test "Shift+Page Up and Down go from part to part and bring them into view" {
+    let r = rig()
+    let far = r.m.song.add_marker(500.0, "Bridge") ?? 0
+    let seen: Vec<f64> = []
+    for key in [PAGE_DOWN, PAGE_DOWN, PAGE_DOWN, PAGE_DOWN, PAGE_UP] {
+        r.key(SHIFT, key)
+        seen.push(r.m.marker)
+        assert r.m.x_of(r.m.marker) >= 0.0 && r.m.x_of(r.m.marker) < r.m.timeline_w()
+    }
+    assert seen == [2.0, 8.0, 500.0, 500.0, 8.0]
+    // In playback it goes on from the playhead, and back over the part that has just begun.
+    r.key(0, 32.0)
+    r.m.effects.clear()
+    r.key(SHIFT, PAGE_UP)
+    assert r.m.marker == 2.0 && r.m.effects == [(3, 1.0)]
+    r.m.song.delete_marker(far)
+    r.key(0, 32.0)
+    r.m.marker = 0.0
+    r.key(SHIFT, PAGE_UP)
+    assert r.m.notice == "There is no part before this one."
+}
+
+test "clips and time ranges snap to a part that is off the grid" {
+    let r = Rig.new()
+    r.m.grid = .Bar
+    assert r.m.song.add_marker(5.3, "Drop").is_some()
+    r.redraw()
+    let y = LANES_Y + 7.0
+    r.drag(0, (px_of(1.0), y), (px_of(6.4), y))
+    assert r.m.song.project().clips.view_of().any({ c => c.start == 5.3 })
+    r.drag(0, (px_of(13.0), LANES_Y + ROW_H + 45.0), (px_of(5.4), LANES_Y + ROW_H + 45.0))
+    assert r.m.range is .Some(x) && x.from == 5.3 && x.to == 12.0
+    r.drag(ALT, (px_of(13.0), LANES_Y + ROW_H + 45.0), (px_of(5.4), LANES_Y + ROW_H + 45.0))
+    assert r.m.range is .Some(x) && x.from > 5.35
+}
+
+test "the loop and the playhead stay during a take, and the song map reaches the last part" {
+    let r = rig()
+    let track = r.m.song.project().tracks[0].id
+    assert r.m.song.add_marker(200.0, "End").is_some() && r.m.map_beats() == 200.0
+    assert r.m.song.begin_take(track, 0.0)
+    r.m.rec.stage = .Running
+    twice(mut r, px_of(5.5), RULER)
+    r.key(SHIFT, PAGE_DOWN)
+    assert !r.m.song.project().loop_on && r.m.marker == 0.0 && r.m.notice == "Stop recording before you move the playhead."
+}
