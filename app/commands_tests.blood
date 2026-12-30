@@ -81,8 +81,8 @@ test "a command does the same from the search as by its shortcut" {
     for ix in 0..commands(Rig.new().m).len() {
         let rigs = [shortcut_rig(), shortcut_rig()]
         let all = commands(rigs[0].m)
-        // Ctrl+K opens the search itself.
-        if all[ix].keys.is_empty() || all[ix].keys == "Ctrl+K" { continue }
+        // Ctrl+K opens the search itself, and the keys of a lane need one: see line_keys_tests.blood.
+        if all[ix].keys.is_empty() || all[ix].keys == "Ctrl+K" || all[ix].reach is .Line { continue }
         if all[ix].keys == "Enter" { for i in 0..2 {
             rigs[i].m.marker = 40.0
             rigs[i].m.new_notes(rigs[i].m.song.project().tracks[0].id)

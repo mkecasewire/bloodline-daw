@@ -5,13 +5,13 @@
 
 static const wchar_t* const CHOOSE = L"Choose a folder of sounds that Bloodline may list and play";
 
-/** The field for the name in the window that asks for a folder. */
+/** The field for the name in the window that asks for a folder: the one with this number on Windows, else the first there is. */
 static BOOL CALLBACK find_field (HWND child, LPARAM result) {
 	wchar_t kind[16] {};
 	GetClassNameW (child, kind, 16);
 	if (wcscmp (kind, L"Edit") || !IsWindowVisible (child)) return TRUE;
 	*reinterpret_cast<HWND*> (result) = child;
-	return FALSE;
+	return GetDlgCtrlID (child) != 1152;
 }
 
 int WINAPI wWinMain (HINSTANCE, HINSTANCE, wchar_t* what, int) {
@@ -24,14 +24,18 @@ int WINAPI wWinMain (HINSTANCE, HINSTANCE, wchar_t* what, int) {
 			HWND button = FindWindowExW (FindWindowW (name, nullptr), nullptr, L"BUTTON", L"Forget sound folders\u2026");
 			if (button) { PostMessageW (button, BM_CLICK, 0, 0); what = const_cast<wchar_t*> (L"yes"); }
 		} else if (HWND dialog = FindWindowW (nullptr, CHOOSE)) {
-			// It is still filling itself.
-			Sleep (1000);
-			HWND field = nullptr;
-			EnumChildWindows (dialog, find_field, reinterpret_cast<LPARAM> (&field));
-			bool cancel = !wcscmp (what, L"cancel");
-			if (!cancel) { if (!field) return 2; SendMessageW (field, WM_SETTEXT, 0, reinterpret_cast<LPARAM> (what)); }
-			PostMessageW (dialog, WM_COMMAND, cancel ? IDCANCEL : IDOK, 0);
-			return 0;
+			// It is still filling itself, and may miss the first answer. The next question comes only once it has gone.
+			for (int again = 0; again < 10 && IsWindow (dialog); again++) {
+				Sleep (1000);
+				HWND field = nullptr;
+				EnumChildWindows (dialog, find_field, reinterpret_cast<LPARAM> (&field));
+				bool cancel = !wcscmp (what, L"cancel");
+				// Windows only goes to the folder at first, and then takes the one it shows if no name stands there.
+				if (!cancel && field) SendMessageW (field, WM_SETTEXT, 0, reinterpret_cast<LPARAM> (again % 2 ? L"" : what));
+				if (cancel || field) PostMessageW (dialog, WM_COMMAND, cancel ? IDCANCEL : IDOK, 0);
+				for (int wait = 0; wait < 10 && IsWindow (dialog); wait++) Sleep (100);
+			}
+			return IsWindow (dialog) ? 3 : 0;
 		} else if (HWND question = FindWindowW (L"#32770", name)) {
 			PostMessageW (question, WM_COMMAND, wcscmp (what, L"yes") ? IDNO : GetDlgItem (question, IDYES) ? IDYES : IDOK, 0);
 			return 0;

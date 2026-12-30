@@ -34,6 +34,12 @@ Bloodline asks before it replaces a cell. **Undo** works here too.
 Double-click the cell to open its notes again. It plays through the instrument and effects of its
 track. When it stops or changes, held notes are let go.
 
+## Swing a cell
+
+Right-click a cell of notes and choose **Groove…**. The panel is the one for [note clips](notes.md). A cell that plays goes on and
+takes the change at once. While the panel is open you can start and stop cells, and a click on the name of another cell of
+notes takes its feel.
+
 ## Plugins
 
 Cells play through the VST3 plugins of their track, instruments included. Bloodline prepares them
@@ -76,11 +82,57 @@ cell and choose **Insert stop**.
 Moving the playhead or stopping returns every track to the song. An export contains the song
 without the launcher.
 
+## Record a loop
+
+1. [Arm](recording.md) one or more tracks. Every empty cell of an armed track shows a round red button.
+2. Press the button. Recording begins on the next bar, or as chosen at the top: **Beat**, or **Now**, which takes the next beat
+   too. All armed tracks record into this row, sound and notes together. The other loops go on.
+3. Press it again. It becomes a square while you record. The recording ends on the bar and goes on as a loop without a gap.
+
+- For a loop of 1, 2, 4 or 8 bars, choose that under **Length of a recording in the launcher** in the Recording panel. It then ends by itself.
+- If the song is stopped, the first recording starts it, after the count-in you chose.
+- Press too late, just before a bar, and one more bar is recorded.
+- The delay of your input is taken out, as in a [recording in the song](recording.md).
+- If a cell of the row is taken, sound goes to the next free cell below. Notes are **added** to a cell that has some: play as many
+  rounds as you like, and press again to stop. **Ctrl+Z** meanwhile takes back what you added. In the menu of the cell, choose **Record more notes**.
+- **Esc** or a second press before it begins takes the recording back. **Ctrl+Z** takes back a finished one, all its tracks at once.
+- If you stop the song, the recording stays, filled up to the next bar with silence.
+- If the page closes in the middle, the recording comes back on a track of the song when you open it again.
+
+The pedal and the wheels are not recorded into cells. Clips launched while you record can be kept with **Capture** afterwards.
+
+## Launch with pads and number keys
+
+While the launcher is open, **1** to **9** launch the first nine rows and **0** the tenth.
+
+A box with pads works too, and it goes on working while the launcher is closed.
+
+1. Right-click a cell, choose **Assign to a controller…**, then **A whole box of pads: press its two corners**. The browser
+   may ask whether it may use MIDI devices.
+2. Press the lowest pad on the left, then the highest pad on the right. The pads now stand for a block of the grid.
+
+To assign one pad or button, choose something else from that list: this cell, this row, stopping this track, **Stop grid**,
+**All back**, **Capture**, the buttons of the transport, or moving the pads. Then press the pad. A right click on **Capture**
+or on a button of the transport opens the same list. **Esc** stops assigning.
+
+A pad belongs to a place in the grid, not to one loop, so it works in every song. **Move the pads one row down** and its three
+sisters bring other places under the same pads. The assignments stay in this browser and come back when you plug the box in
+again. After opening the page anew, click **Connect** under **Controllers** in the preferences.
+
+The pads show what is in the grid: dark is empty, and filled, waiting and playing have a colour each. If the box can only
+light in one colour, waiting and playing are bright and filled is dim.
+
+The numbers of the lamps come from the makers' documents for Launchpad X, the older Launchpad S, and APC40 in both kinds. Other
+Launchpads, APC mini, APC Key 25, Fire, Push and boxes with 16 or 8 pads are expected to work the same way. No box has been
+tried yet. Put a newer Launchpad in its **Programmer** mode first. If a box has another order, assign its pads one by one.
+
+A pad that launches plays no note on the armed track.
+
 ## Let one follow the other
 
 Cells and rows can change by themselves, exactly on the beat.
 
-1. Right-click a cell and choose **What follows…**, or **Row** and **Next and tempo…** for the whole row.
+1. Right-click a cell and choose **What follows…**, or **Row and track › Next and tempo…** for the whole row.
 2. Choose what comes: **Next** or **Previous** down or up the track, **First**, **Last**, **Other** for any other one by
    chance, or **Stop**. From the last, **Next** goes round to the first. An empty cell or a Stop ends the block.
 3. With **−** and **+** choose after how many bars, or click **Rounds** to count how often the loop plays.
@@ -121,9 +173,22 @@ replaced; the rest stays. **Undo** takes the whole performance out again.
 
 ## Change a cell
 
-Double-click a recorded loop, or right-click a cell and choose **Details…**, to set its volume, tempo and pitch
-or to play it once instead of repeating it. Notes have a length there instead of a volume. Double-click a
-row or track name to rename it. Right-click for more, such as **Colour…** for a colour that differs from the track.
+Press **F2** to give the selected cell a name of its own. Double-click a row or track name to rename it.
+
+Double-click a recorded loop, or right-click any cell and choose **Details…**. The picture shows the recording or the notes,
+and the bright part is what the cell plays.
+
+- Drag across the picture to choose a part, drag its edges to change it, or drag its middle to move it. It keeps to whole
+  beats; hold **Alt** for any place.
+- Click the picture and press the **left** and **right** arrow keys to move the part by a beat. With **Shift** they change its length.
+- Or type **Start** and **Length** as bars, beats and sixteenths. The recording begins at 1.1.1, and 1.0.0 is one bar long.
+
+If the cell is playing, it finishes its round and goes on with the new part, so you can try things without a gap.
+
+There you also set volume, tempo and pitch, or play the cell once instead of repeating it. Right-click for more, such as
+**Colour…** for a colour that differs from the track.
+
+A sound from the **Sounds** list whose beats are known follows the song's tempo at once. For other files, press **Follow**.
 
 A loop must last at least a sixteenth of a beat. If a slower tempo would make one shorter,
 the tempo stays as it is and the bottom line tells you which loop is in the way.

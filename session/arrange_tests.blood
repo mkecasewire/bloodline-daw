@@ -172,3 +172,12 @@ test "an arrangement brings the wheels of its notes" {
     let ids = [c.id for c in s.project().clips]
     assert s.clip_wheels(ids[0]) == .Some(bend) && !s.has_wheels(ids[1]) && !s.has_wheels(ids[2])
 }
+
+test "the parts of a song come in order, one to a beat" {
+    let s = Session.new()
+    assert s.arrange(Arrangement { parts: [(16.0, "Verse"), (0.0, "Intro"), (16.0, "Again"), (-1.0, "Before"), (std.f64.NAN, "Nowhere"), (32.0, " ")] })
+    assert [(x.name.clone(), x.beat) for x in s.project().markers] == [("Intro", 0.0), ("Verse", 16.0)]
+    let back = Session.new()
+    back.load(std.bytes.of_str(s.save()))?
+    assert back.project().markers.len() == 2
+}

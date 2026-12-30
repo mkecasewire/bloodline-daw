@@ -19,13 +19,25 @@ evenly from point to point.
 | I want to… | Do this |
 | --- | --- |
 | Move a point | Drag it. |
-| Type its place or value | Click the point, then click a value beside the lane. |
+| Type its place or value | Click the point, then click a value beside the lane. A fourth number, such as 17.3.1.50, is hundredths of the way to the next sixteenth. |
 | Ignore the grid | Hold **Alt** while you drag. |
 | Select a stretch of time | Hold **Shift** and drag. |
 | Draw freehand | Press **D** or click **Draw**, then drag. |
 | Remove the selected points | Press **Delete**. |
 
 Each drag, drawing or typed value is one step for **Undo**.
+
+## Draw without a mouse
+
+1. Select a track and press **A**. Its lane opens if needed, and takes the keys.
+2. Move the start marker with `,` and `.`, and press **N** to add a point there. It lies on the curve as it was.
+3. Move the point with the arrow keys. Hold **Shift** with Up or Down, or **Ctrl+Shift** with Left or Right, for small steps.
+4. Press **Ctrl+Left** or **Ctrl+Right** to go to another point.
+
+**P** types the place of the point and **T** its value. **J** adds a second point on the same beat, for a jump. All moves of one
+point in a row are one step for **Undo**. A screen reader hears each point, for example "Volume of Bass, bar 5 beat 1,
+−6.0 dB, 3 of 8". The same keys shape the [level line of a clip](arrangement.md): select the clip and press **L**.
+[All keys for points](shortcuts.md).
 
 ## Change a stretch at once
 

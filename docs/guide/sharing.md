@@ -20,7 +20,8 @@ members. Select a return too if you want to include it. Effects on **Main** stay
 1. Drop the `.bloodtracks` file on Bloodline or choose **Import › Add tracks from a file…** in the project menu.
 2. Click **Listen alone** to hear the incoming tracks or **Listen with the song** to try them in your mix. Click the same button again to stop.
 3. Click a track to leave it out. Click again to include it. A group switches its members together. For a long list, scroll or use **Earlier** and **More**.
-4. Click **Add to song**. The new tracks appear below yours. **Undo** removes them together.
+4. If your song has no clips yet and the file has another tempo or other bars, choose **That of the file** or **Mine**. You hear the difference when you listen.
+5. Click **Add to song**. The new tracks appear below yours. **Undo** removes them together.
 
 Until you add the tracks, **Cancel** or **Esc** leaves the song as it was.
 
@@ -28,4 +29,6 @@ Until you add the tracks, **Cancel** or **Esc** leaves the song as it was.
 
 - Clips keep their positions in beats. Notes follow your tempo. Recordings keep their speed, so loops may drift. Agree on a tempo and beats per bar first.
 - Missing recordings leave silent clips. Ask your friend to send another copy with the audio.
-- If the whole file exceeds the project limits, you may not be able to listen first. Select fewer tracks to add.
+- A clip that follows the tempo can play from a quarter of its speed up to 4 times as fast. If your song needs more, the panel names the clip. Leave out its track, or click **Let it keep its own speed**.
+- If the whole file does not fit in your song, the panel says how much is too much. Choose fewer tracks; you then hear only those.
+- Plugins stand beside their track, with a note if they are not on your computer. While you listen in the panel they are left out. Without the Bloodline Companion the panel only says which ones a track needs.

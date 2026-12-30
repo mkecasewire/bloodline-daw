@@ -118,7 +118,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Notes", "Edit notes", "Edit notes")
     (.Clip, "Notes", "New note clip", "New note clip")
     (.Clip, "Notes", "Turn into notes…", "Turn into notes…")
-    (.Clip, "Notes", "Remove bends and modulation", "Remove bends and modulation")
+    (.Clip, "Notes", "Remove bends and modulation", "Remove bends, modulation and pressure")
     (.Clip, "Notes", "Export MIDI", "Export MIDI of the selected clips")
     (.Clip, "Notes", "Export sheet music", "Export sheet music of the selected clips")
     (.Clip, "Takes", "Show takes", "Show or hide takes")
@@ -154,20 +154,24 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "", "Clear", "Launcher: Clear the cell")
     (.Cell, "", "Details…", "Launcher: Details of the cell…")
     (.Cell, "", "What follows…", "Launcher: What follows the cell…")
+    (.Cell, "", "Record", "Launcher: Record into the cell")
     (.Cell, "", "Copy to the song", "Launcher: Copy to the song")
-    (.Cell, "", "Insert stop", "Launcher: Insert stop")
-    (.Cell, "Row", "Launch row", "Launcher: Launch the row")
-    (.Cell, "Row", "Next and tempo…", "Launcher: Row: next and tempo…")
-    (.Cell, "Row", "Rename row", "Launcher: Rename row")
-    (.Cell, "Row", "Move row up", "Launcher: Move row up")
-    (.Cell, "Row", "Move row down", "Launcher: Move row down")
-    (.Cell, "Row", "Add row", "Launcher: Add row")
-    (.Cell, "Row", "Delete row", "Launcher: Delete row")
-    (.Cell, "Track", "Mute track", "Launcher: Mute the track")
-    (.Cell, "Track", "Solo track", "Launcher: Solo the track")
+    (.Cell, "Row and track", "Launch row", "Launcher: Launch the row")
+    (.Cell, "Row and track", "Next and tempo…", "Launcher: Row: next and tempo…")
+    (.Cell, "Row and track", "Rename row", "Launcher: Rename row")
+    (.Cell, "Row and track", "Move row up", "Launcher: Move row up")
+    (.Cell, "Row and track", "Move row down", "Launcher: Move row down")
+    (.Cell, "Row and track", "Add row", "Launcher: Add row")
+    (.Cell, "Row and track", "Delete row", "Launcher: Delete row")
+    (.Cell, "Row and track", "Mute track", "Launcher: Mute the track")
+    (.Cell, "Row and track", "Solo track", "Launcher: Solo the track")
     (.Cell, "Edit", "Edit notes", "Launcher: Edit notes of the cell")
     (.Cell, "Edit", "New notes", "Launcher: New notes in the cell")
+    (.Cell, "Edit", "Rename", "Launcher: Rename the cell")
+    (.Cell, "Edit", "Groove…", "Launcher: Groove of the cell…")
+    (.Cell, "Edit", "Insert stop", "Launcher: Insert stop")
     (.Cell, "Edit", "Colour…", "Launcher: Colour of the cell…")
+    (.Cell, "", "Assign to a controller…", "Launcher: Assign to a controller…")
     (.Cell, "", "Stop grid", "Launcher: Stop grid")
 ] }
 
@@ -270,7 +274,7 @@ priv fn track_entry(m: Model, id: u32, mut e: Entry) {
 
 // The grid of the launcher has keys of its own.
 priv fn cell_keys(label: str) -> str {
-    match label { "Launch" => "L", "Launch row" => "Shift+L", "Edit notes" => "Enter", "Copy" => "Ctrl+C", "Paste" => "Ctrl+V", "Clear" => "Delete", "Rename row" => "F2", _ => "" }
+    match label { "Launch" => "L", "Launch row" => "Shift+L", "Edit notes" => "Enter", "Copy" => "Ctrl+C", "Paste" => "Ctrl+V", "Clear" => "Delete", "Rename" => "F2", _ => "" }
 }
 
 priv fn cell_entry(m: Model, mut e: Entry) {
@@ -282,9 +286,10 @@ priv fn cell_entry(m: Model, mut e: Entry) {
     if place.is_none() { if e.label != "Add row" { e.why = "Add a row and a track first." }; return }
     if e.label == "Colour…" { let (x, y, _, _) = menu_place(m, .Cell); e.msg = .Open { menu: .ClipColour { x, y } } }
     match e.label {
-        "Launch" | "Details…" | "What follows…" | "Colour…" | "Copy to the song" => if clip.is_none() { e.why = "There is no clip in this cell." }
+        "Launch" | "Details…" | "What follows…" | "Rename" | "Colour…" | "Copy to the song" => if clip.is_none() { e.why = "There is no clip in this cell." }
         "Copy" | "Clear" => if !filled { e.why = "This cell is empty." }
-        "Edit notes" => if !noted { e.why = "There are no notes in this cell." }
+        "Record" => e.label = if m.cell_taking() { "Stop recording" } else if noted { "Record more notes" } else { "Record" }
+        "Edit notes" | "Groove…" => if !noted { e.why = "There are no notes in this cell." }
         "Mute track" => e.on = g.tracks[g.cursor.col].mute
         "Solo track" => e.on = g.tracks[g.cursor.col].solo
         _ => ()

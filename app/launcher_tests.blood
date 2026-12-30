@@ -382,3 +382,13 @@ test "a cell says that it is not ready until it has gone through the plugins of 
     r.redraw()
     assert !r.m.launch.grid.cells[0].waits && !r.m.launcher_hint().contains("not ready")
 }
+
+test "the launcher says when there are more tracks than it shows" {
+    let r = stage()
+    assert r.m.launcher_hint().starts_with("Go starts")
+    while r.m.song.project().tracks.len() < 14 { r.m.song.add_track("More") }
+    r.redraw()
+    assert r.m.launcher_hint().starts_with("Tracks 1 to ") && r.m.launcher_hint().contains(" of 14: ")
+    r.m.launch.grid.scroll(5000.0, 0.0)
+    assert r.m.launcher_hint().contains(" to 14 of 14: ")
+}

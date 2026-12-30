@@ -1,6 +1,7 @@
 // A plugin for testing the companion. Its knob, at half, multiplies the sound, and it has 2,000 settings. It misbehaves when its settings hold one of these words:
 // "crash" and "hang" at the next audio, "edit" at once, and "touch" a little later, until its settings are something else.
-// With "shared", its knob is heard as soon as the host moves it in the window. A second one is an instrument that plays a steady level for its keys.
+// With "shared", its knob is heard as soon as the host moves it in the window. A second one is an instrument that plays a steady level for its keys,
+// a third has a second input, and a fourth says where the song is.
 #include <windows.h>
 #include <algorithm>
 #include <cstring>
@@ -140,7 +141,7 @@ private:
 };
 
 /** Every key held adds its number / 128 times its loudness, so a test can tell on which frame each begins and ends. The bend
- * wheel multiplies that, by 1 in its middle and by 2 at its top, and the modulation wheel adds its value. */
+ * wheel multiplies that, by 1 in its middle and by 2 at its top, and the modulation wheel adds its value, and the pressure of the keyboard takes its value away. */
 class Keys : public SingleComponentEffect, public IMidiMapping {
 public:
 	static FUnknown* create (void*) { return static_cast<IAudioProcessor*> (new Keys); }
@@ -149,12 +150,13 @@ public:
 		addEventInput (STR16 ("Keys"), 1);
 		parameters.addParameter (STR16 ("Bend"), nullptr, 0, 0.5, ParameterInfo::kIsHidden, 7);
 		parameters.addParameter (STR16 ("Modulation"), nullptr, 0, 0, ParameterInfo::kIsHidden, 8);
+		parameters.addParameter (STR16 ("Pressure"), nullptr, 0, 0, ParameterInfo::kIsHidden, 9);
 		addAudioOutput (STR16 ("Out"), SpeakerArr::kStereo);
 		return result;
 	}
 	tresult PLUGIN_API getMidiControllerAssignment (int32 bus, int16 channel, CtrlNumber number, ParamID& id) override {
-		if (bus || channel || (number != kPitchBend && number != kCtrlModWheel)) return kResultFalse;
-		id = number == kPitchBend ? 7 : 8;
+		if (bus || channel || (number != kPitchBend && number != kCtrlModWheel && number != kAfterTouch)) return kResultFalse;
+		id = number == kPitchBend ? 7 : number == kCtrlModWheel ? 8 : 9;
 		return kResultTrue;
 	}
 	OBJ_METHODS (Keys, SingleComponentEffect)
@@ -167,6 +169,7 @@ public:
 		int32 next = 0, count = data.inputEvents ? data.inputEvents->getEventCount () : 0;
 		bend.begin (data);
 		modulation.begin (data);
+		pressure.begin (data);
 		for (int32 i = 0; i < data.numSamples; i++) {
 			for (Event e; next < count && data.inputEvents->getEvent (next, e) == kResultOk && e.sampleOffset == i; next++) {
 				if (e.type == Event::kNoteOnEvent) held[e.noteOn.pitch] = e.noteOn.velocity;
@@ -174,7 +177,7 @@ public:
 			}
 			float level = 0;
 			for (int key = 0; key < 128; key++) level += held[key] * key / 128;
-			level = static_cast<float> (level * 2 * bend.step (i) + modulation.step (i));
+			level = static_cast<float> (level * 2 * bend.step (i) + modulation.step (i) - pressure.step (i));
 			for (int32 c = 0; c < 2; c++) data.outputs[0].channelBuffers32[c][i] = level;
 		}
 		return kResultOk;
@@ -184,10 +187,60 @@ public:
 
 private:
 	float held[128] {};
-	Course bend {7, 0.5}, modulation {8, 0};
+	Course bend {7, 0.5}, modulation {8, 0}, pressure {9, 0};
+};
+
+/** Takes away what comes in at its second input, and says -1 when that is off. The second input has one channel in "Mono". */
+template <bool MONO> class Listener : public SingleComponentEffect {
+public:
+	static FUnknown* create (void*) { return static_cast<IAudioProcessor*> (new Listener); }
+	tresult PLUGIN_API initialize (FUnknown* context) override {
+		tresult result = SingleComponentEffect::initialize (context);
+		addAudioInput (STR16 ("In"), SpeakerArr::kStereo);
+		addAudioInput (STR16 ("Side"), MONO ? SpeakerArr::kMono : SpeakerArr::kStereo, kAux, 0);
+		addAudioOutput (STR16 ("Out"), SpeakerArr::kStereo);
+		return result;
+	}
+	tresult PLUGIN_API setBusArrangements (SpeakerArrangement* in, int32 ins, SpeakerArrangement* out, int32 outs) override {
+		bool fits = ins == 2 && outs == 1 && in[0] == SpeakerArr::kStereo && in[1] == (MONO ? SpeakerArr::kMono : SpeakerArr::kStereo) && out[0] == SpeakerArr::kStereo;
+		return fits ? kResultTrue : kResultFalse;
+	}
+	tresult PLUGIN_API process (ProcessData& data) override {
+		bool on = audioInputs[1]->isActive ();
+		for (int32 c = 0; c < 2; c++) for (int32 i = 0; i < data.numSamples; i++)
+			data.outputs[0].channelBuffers32[c][i] = on ? data.inputs[0].channelBuffers32[c][i] - data.inputs[1].channelBuffers32[MONO ? 0 : c][i] : -1;
+		return kResultOk;
+	}
+	tresult PLUGIN_API setState (IBStream*) override { return kResultOk; }
+	tresult PLUGIN_API getState (IBStream* to) override { char none = 0; return to->write (&none, 1, nullptr); }
+};
+
+/** Left is the tempo / 1000, right the beat within the bar / 100. */
+class Clock : public SingleComponentEffect {
+public:
+	static FUnknown* create (void*) { return static_cast<IAudioProcessor*> (new Clock); }
+	tresult PLUGIN_API initialize (FUnknown* context) override {
+		tresult result = SingleComponentEffect::initialize (context);
+		addAudioInput (STR16 ("In"), SpeakerArr::kStereo);
+		addAudioOutput (STR16 ("Out"), SpeakerArr::kStereo);
+		return result;
+	}
+	tresult PLUGIN_API process (ProcessData& data) override {
+		auto& song = *data.processContext;
+		for (int32 i = 0; i < data.numSamples; i++) {
+			data.outputs[0].channelBuffers32[0][i] = static_cast<float> (song.tempo / 1000);
+			data.outputs[0].channelBuffers32[1][i] = static_cast<float> ((song.projectTimeMusic - song.barPositionMusic + i * song.tempo / 60 / song.sampleRate) / 100);
+		}
+		return kResultOk;
+	}
+	tresult PLUGIN_API setState (IBStream*) override { return kResultOk; }
+	tresult PLUGIN_API getState (IBStream* to) override { char none = 0; return to->write (&none, 1, nullptr); }
 };
 
 BEGIN_FACTORY_DEF ("Bloodline", "", "")
 DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B93), PClassInfo::kManyInstances, kVstAudioEffectClass, "Rude", 0, "Fx", "1.0.0", kVstVersionString, Rude::create)
 DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B94), PClassInfo::kManyInstances, kVstAudioEffectClass, "Keys", 0, "Instrument", "1.0.0", kVstVersionString, Keys::create)
+DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B95), PClassInfo::kManyInstances, kVstAudioEffectClass, "Listener", 0, "Fx", "1.0.0", kVstVersionString, Listener<false>::create)
+DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B96), PClassInfo::kManyInstances, kVstAudioEffectClass, "Mono Listener", 0, "Fx", "1.0.0", kVstVersionString, Listener<true>::create)
+DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B97), PClassInfo::kManyInstances, kVstAudioEffectClass, "Clock", 0, "Fx", "1.0.0", kVstVersionString, Clock::create)
 END_FACTORY

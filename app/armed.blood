@@ -7,11 +7,12 @@ priv const ARMED_H: f64 = 22.0
 // Narrower than this, a row has no room for its meter.
 priv const ARMED_MIN_W: f64 = 200.0
 
-/// One input of the device, or the pair that begins with it. Counted from 1.
+/// One input of the device, or the pair that begins with it. Counted from 1. Or sound of the song.
 @derive(Copy, Eq)
 pub struct Pick {
     pub first: u32 = 1
     pub pair: bool = false
+    pub song: Option<SongSource> = .None
 }
 
 /// A track that records sound.
@@ -34,12 +35,22 @@ fn Model.armed_at(m: Model, track: u32) -> Option<u64> { m.rec.armed.view_of().f
 /// Whether a track is armed, for sound or for notes.
 pub fn Model.is_armed(m: Model, track: u32) -> bool { m.armed_at(track).is_some() || m.rec.keys == .Some(track) }
 
-// Whether the open input has what a track wants to record. Until one is open nobody knows.
-priv fn Model.offers(m: Model, p: Pick) -> bool { m.rec.channels == 0 || p.last() <= m.rec.channels }
+fn Model.pick_name(m: Model, p: Pick) -> str { if p.song is .Some(s) { m.source_name(s) } else { p.name() } }
 
-/// The first armed track whose input the device does not have.
+// Whether the open input has what a track wants to record. Until one is open nobody knows.
+priv fn Model.offers(m: Model, p: Pick) -> bool {
+    if p.song is .Some(s) { return m.has_source(s) }
+    m.rec.channels == 0 || p.last() <= m.rec.channels
+}
+
+/// Why a take cannot start: an armed track records something that is not there.
 fn Model.without_input(m: Model) -> Option<str> {
-    for a in m.rec.armed { if !m.offers(a.pick) { return .Some(track_name(m, a.track)) } }
+    for a in m.rec.armed {
+        if m.offers(a.pick) { continue }
+        let name = track_name(m, a.track)
+        return .Some(if a.pick.song.is_some() { "What $name records is not in the song any more. Choose something else." }
+            else { "The input of $name is not there: this browser offers ${m.count_inputs()} of the device. Choose another one." })
+    }
     .None
 }
 
@@ -48,7 +59,7 @@ fn track_name(m: Model, id: u32) -> str { if m.song.track(id) is .Some(t) { t.na
 fn Model.count_inputs(m: Model) -> str { if m.rec.channels == 1 { "1 input" } else { "${m.rec.channels} inputs" } }
 
 // Whether no armed track records any of it.
-priv fn Model.is_free(m: Model, p: Pick) -> bool { m.offers(p) && !m.rec.armed.view_of().any({ a => a.pick.first <= p.last() && p.first <= a.pick.last() }) }
+priv fn Model.is_free(m: Model, p: Pick) -> bool { m.offers(p) && !m.rec.armed.view_of().any({ a => a.pick.song.is_none() && p.song.is_none() && a.pick.first <= p.last() && p.first <= a.pick.last() }) }
 
 /// Arms a track for sound with the input it had last, or else the first one that no other track uses.
 fn Model.add_armed(mut m: Model, track: u32) {
@@ -69,14 +80,19 @@ fn Model.drop_armed(mut m: Model, track: u32) {
     m.rec.page = 0
 }
 
-/// Has a track record another input.
+/// Has a track record another input, or sound of the song.
 pub fn Model.pick_input(mut m: Model, track: u32, pick: Pick) {
     let .Some(i) = m.armed_at(track) else { return }
     if pick.first == 0 || pick.last() > MAX_CHANNELS { return }
+    if pick.song is .Some(s) {
+        if s.track == track || !m.has_source(s) { return }
+        if m.rec.armed[i].pick.song.is_none() && m.song_sources().len() >= MAX_SOURCES { m.notice = "$MAX_SOURCES tracks at a time can record the song."; return }
+    }
     m.rec.armed[i].pick = pick
     m.rec.armed[i].level = 0.0
     m.rec.armed[i].peak = 0.0
-    m.hear_armed()
+    m.settle_sources()
+    if pick.song.is_none() && m.rec.input == INPUT_CLOSED { m.open_input() } else { m.hear_armed() }
 }
 
 /// What an open input offers. A pair of which only one side is there becomes a single input.
@@ -91,30 +107,34 @@ fn Model.fit_inputs(mut m: Model, channels: u32) {
 
 /// The highest level of each input since the last report, linear.
 pub fn Model.input_levels(mut m: Model, levels: [f32]) {
-    if m.rec.input != INPUT_OPEN { return }
+    if m.rec.input != INPUT_OPEN && !m.records_song() { return }
     let running = m.rec.stage is .Running
     let here = m.playhead()
     // Each round of the loop draws its own sound.
     let again = running && here < m.rec.heard
     if running { m.rec.heard = here }
-    for a in mut m.rec.armed {
+    let sources: u32 = 0
+    for i in 0..m.rec.armed.len() {
+        let there = m.offers(m.rec.armed[i].pick)
+        let pick = m.rec.armed[i].pick
         let top: f32 = 0.0
-        for c in a.pick.first..a.pick.last() + 1 {
+        let (first, last) = if pick.song.is_none() { (pick.first, pick.last()) } else if there { sources += 1; (SONG_LEVELS + 2 * sources - 1, SONG_LEVELS + 2 * sources) } else { continue }
+        for c in first..last + 1 {
             if c.to_u64() <= levels.len() && levels[c.to_u64() - 1].is_finite() { top = std.f32.max(top, levels[c.to_u64() - 1]) }
         }
-        a.level = top.to_f64()
-        a.peak = std.f64.max(a.peak, a.level)
-        if again { a.wave.clear() }
-        if running { a.wave.push(top) }
+        m.rec.armed[i].level = top.to_f64()
+        m.rec.armed[i].peak = std.f64.max(m.rec.armed[i].peak, top.to_f64())
+        if again { m.rec.armed[i].wave.clear() }
+        if running { m.rec.armed[i].wave.push(top) }
     }
     m.stale = true
 }
 
-/// Three numbers for each armed track: its id, its first input counted from 1, and how many it has. An input that the device
-/// does not have is left out.
+/// Four numbers for each armed track: its id, its first input counted from 1, how many it has, and 0. Or for sound of the
+/// song its id, 0, the id of what it records, 0 for the main track, and 1 for after its level. What is not there is left out.
 fn Model.input_routes(m: Model) -> Vec<u32> {
     let out: Vec<u32> = []
-    for a in m.rec.armed { if m.offers(a.pick) { out.append_copy([a.track, a.pick.first, if a.pick.pair { 2 } else { 1 }]) } }
+    for a in m.rec.armed { if m.offers(a.pick) { out.append_copy(if a.pick.song is .Some(s) { [a.track, 0, s.track, if s.after { 1 } else { 0 }] } else { [a.track, a.pick.first, if a.pick.pair { 2 } else { 1 }, 0] }) } }
     out
 }
 
@@ -172,7 +192,7 @@ priv fn draw_armed_row(mut v: ui.View<Msg>, m: Model, a: Armed, w: f64) {
         }
         write(mut v, if !there { "Not there" } else if a.peak >= 1.0 { "Too loud" } else { gain_text(a.peak) }, w - 54.0, 3.0, 52.0, 14.0, if !there || a.peak >= 1.0 { RED } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
         v.row("pick", ui.Box { h: px(20.0), pad: ui.Insets { left: 66.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            value_button(mut v, "input", "Input of $name", if there { a.pick.name() } else { "${a.pick.name()}?" }, .Field, 82.0, 20.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .PickInput { track: a.track } })
+            value_button(mut v, "input", "Input of $name", if !there && a.pick.song.is_some() { "Gone" } else if there { m.pick_name(a.pick) } else { "${a.pick.name()}?" }, .Field, 82.0, 20.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .PickInput { track: a.track } })
             v.describe(0, if !there { "This input is not there" } else if a.peak >= 1.0 { "Too loud" } else { "Peak ${gain_text(a.peak)}" })
         }
     }
@@ -195,7 +215,7 @@ fn draw_armed_pages(mut v: ui.View<Msg>, m: Model, w: f64, h: f64) {
 priv const PICKS: u64 = 8
 priv const CHOICE_W: f64 = 116.0
 
-/// The menu with the inputs of the device, single ones first and then pairs.
+/// The menu with the inputs of the device, single ones first and then pairs, and beside them the sound of the song.
 pub fn draw_pick_menu(mut v: ui.View<Msg>, m: Model, track: u32) {
     let .Some(at) = m.armed_at(track) else { return }
     let now = m.rec.armed[at].pick
@@ -205,19 +225,42 @@ pub fn draw_pick_menu(mut v: ui.View<Msg>, m: Model, track: u32) {
     let first = 1u32
     while first < count { all.push(Pick { first, pair: true }); first += 2 }
     let pairs = (count.to_u64() / 2 + PICKS - 1) / PICKS
-    let rows = std.num.min(PICKS, count.to_u64())
-    let w = CHOICE_W * (columns + pairs).to_f64()
+    let sources = m.source_choices(track)
+    let high = std.num.max(PICKS, std.f64.floor((m.h - STATUS_H - DETAIL_H - 40.0) / ITEM_H).to_u64())
+    let song = now.song ?? SongSource {}
+    // The choice of the place stands above the sources, once there is one.
+    let extra: u64 = if now.song.is_some() { 2 } else { 0 }
+    let songs = (sources.len() + extra + high - 1) / high
+    let rows = std.num.max(std.num.min(PICKS, count.to_u64()), std.num.min(high, sources.len() + extra))
+    let w = CHOICE_W * (columns + pairs + songs).to_f64()
     let h = rows.to_f64() * ITEM_H + 24.0
     let x = std.f64.min(DETAIL_X + 78.0, m.w - w - 10.0)
     panel(mut v, m, x, m.h - STATUS_H - DETAIL_H - h - 4.0, w, h) { mut v =>
         v.col("picks", ui.Box { w: .Fill }) { mut v =>
-            v.stack("title", ui.Box { h: px(24.0) }) { mut v => write(mut v, track_name(m, track), 10.0, 5.0, w - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
+            v.stack("title", ui.Box { h: px(24.0) }) { mut v =>
+                write(mut v, "From the device", 10.0, 5.0, CHOICE_W * (columns + pairs).to_f64() - 12.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+                write(mut v, "From the song", CHOICE_W * (columns + pairs).to_f64() + 10.0, 5.0, CHOICE_W - 12.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+            }
             v.row("columns", ui.Box { w: .Fill }) { mut v =>
                 for c in 0..columns + pairs {
                     let from = if c < columns { c * PICKS } else { count.to_u64() + (c - columns) * PICKS }
                     let to = std.num.min(from + PICKS, if c < columns { count.to_u64() } else { all.len() })
                     v.col_ix(c, ui.Box { w: px(CHOICE_W) }) { mut v =>
                         for i in from..to { v.col_ix(i, ui.Box {}) { mut v => item(mut v, "pick", all[i].name(), CHOICE_W, all[i] == now, Msg.PickInput { track, pick: all[i] }) } }
+                    }
+                }
+                for c in 0..songs {
+                    v.col_ix(columns + pairs + c, ui.Box { w: px(CHOICE_W) }) { mut v =>
+                        for i in c * high..std.num.min((c + 1) * high, sources.len() + extra) { v.col_ix(i, ui.Box {}) { mut v =>
+                            if i < extra {
+                                let after = i == 0
+                                item(mut v, "place", if after { "After volume" } else { "Before volume" }, CHOICE_W, song.after == after, Msg.PickInput { track, pick: Pick { song: .Some(SongSource { track: song.track, after }) } })
+                            } else {
+                                let id = sources[i - extra]
+                                let source = SongSource { track: id, after: song.after }
+                                item(mut v, "source", if id == 0 { "Main" } else { track_name(m, id) }, CHOICE_W, now.song == .Some(source), Msg.PickInput { track, pick: Pick { song: .Some(source) } })
+                            }
+                        } }
                     }
                 }
             }
@@ -249,7 +292,7 @@ pub fn draw_few_inputs(mut v: ui.View<Msg>, m: Model) {
     }
 }
 
-/// Writes what each armed track records, three numbers for each; see `Model.input_routes`. Returns the numbers needed.
+/// Writes what each armed track records, four numbers for each; see `Model.input_routes`. Returns the numbers needed.
 @export("app_input_routes")
 pub fn app_input_routes(handle: u64, mut out: [u32]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }

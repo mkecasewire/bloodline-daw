@@ -90,6 +90,8 @@ export function parseMidiMessage(data) {
     case 0x90:
       if (d2 === 0) return { kind: 'noteOff', channel, pitch: d1, velocity: 0 }
       return { kind: 'noteOn', channel, pitch: d1, velocity: d2 / 127 }
+    case 0xa0:
+      return { kind: 'keyPressure', channel, pitch: d1, value: d2 / 127 }
     case 0xb0:
       if (d1 === 64) return { kind: 'sustain', channel, value: d2 / 127, down: d2 >= 64 }
       if (d1 === 1) return { kind: 'modulation', channel, value: d2 / 127 }
@@ -217,13 +219,14 @@ function sameDevices(a, b) {
  * - `context`: an `AudioContext` (or `() => AudioContext`) used to timestamp events on the audio clock.
  * - `onNote({ type, pitch, velocity, time, channel, source, deviceId })`: called on note-on (`'on'`) and note-off (`'off'`).
  * - `onControl({ type, value, time, channel, source, deviceId, down? })`: called for `'sustain'`, `'pitchBend'`,
- *   `'modulation'` and `'pressure'`.
+ *   `'modulation'` and `'pressure'`. Pressure of single keys counts as that of the hardest pressed one.
  * - `onRelease(deviceId)`: called when an input is disconnected or all its keys and controls are released together.
  * - `onDevices(devices)`: called when MIDI connects and whenever connected MIDI inputs change.
  * - `onProblem(text)`: called with a plain-English explanation when Web MIDI is unavailable or refused.
+ * - `taken(deviceId, data)`: whether a note-on is for something else, such as a pad that launches a clip.
  * - `onKeyboard({ enabled, octave, velocity })`: called when computer keyboard settings change.
  */
-export function createNoteInput({ context, onNote, onControl, onRelease, onDevices, onProblem, onKeyboard } = {}) {
+export function createNoteInput({ context, onNote, onControl, onRelease, onDevices, onProblem, onKeyboard, taken = () => false } = {}) {
   const win = typeof globalThis.window !== 'undefined' ? globalThis.window : null
   const doc = typeof globalThis.document !== 'undefined' ? globalThis.document : null
 
@@ -268,7 +271,7 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
     }
     let state = channels.get(channel)
     if (!state) {
-      state = { sustainDown: false, pressed: new Set(), sustained: new Set() }
+      state = { sustainDown: false, pressed: new Set(), sustained: new Set(), keyPressures: new Map(), pressure: 0 }
       channels.set(channel, state)
     }
     return state
@@ -315,11 +318,19 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
     releaseAllMidi(time)
   }
 
+  function pressHardest(state, time, channel, deviceId) {
+    const value = Math.max(0, ...state.keyPressures.values())
+    if (value === state.pressure) return
+    state.pressure = value
+    emitControl({ type: 'pressure', value, time, channel, source: 'midi', deviceId })
+  }
+
   function handleMidiMessage(deviceId, event) {
     if (closed) return
     if (selectedId !== null && selectedId !== deviceId) return
     const parsed = parseMidiMessage(event?.data)
     if (!parsed) return
+    if (parsed.kind === 'noteOn' && taken(deviceId, event.data)) return
     const time = audioTime(midiEventMs(event))
     const { channel } = parsed
 
@@ -339,6 +350,7 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
       case 'noteOff': {
         const state = midiState.get(deviceId)?.get(channel)
         if (!state || !state.pressed.delete(parsed.pitch)) return
+        if (state.keyPressures.delete(parsed.pitch)) pressHardest(state, time, channel, deviceId)
         if (state.sustainDown) {
           state.sustained.add(parsed.pitch)
         } else {
@@ -367,11 +379,20 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
         channelState(deviceId, channel)
         emitControl({ type: parsed.kind, value: parsed.value, time, channel, source: 'midi', deviceId })
         break
+      case 'keyPressure': {
+        const state = channelState(deviceId, channel)
+        if (!state.pressed.has(parsed.pitch)) return
+        state.keyPressures.set(parsed.pitch, parsed.value)
+        pressHardest(state, time, channel, deviceId)
+        break
+      }
       case 'allNotesOff': {
         const state = midiState.get(deviceId)?.get(channel)
         if (!state || !state.pressed.size) return
         const pressed = [...state.pressed]
         state.pressed.clear()
+        state.keyPressures.clear()
+        pressHardest(state, time, channel, deviceId)
         if (state.sustainDown) {
           for (const pitch of pressed) state.sustained.add(pitch)
         } else {
@@ -387,6 +408,8 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
         const all = [...state.pressed, ...state.sustained]
         state.pressed.clear()
         state.sustained.clear()
+        state.keyPressures.clear()
+        pressHardest(state, time, channel, deviceId)
         for (const pitch of all) {
           emitNote({ type: 'off', pitch, velocity: 0, time, channel, source: 'midi', deviceId })
         }

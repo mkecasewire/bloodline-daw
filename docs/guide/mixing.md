@@ -142,6 +142,22 @@ same again. Switching is no undo step. Settings that are automated follow their 
 Only the one you hear is saved with the song. Before you close the page, switch to the one you want to keep.
 **Reset settings** brings back the settings that the effect or instrument began with.
 
+## See what an effect does
+
+Play the song and open an effect. The line above its controls shows what it does to the sound:
+
+- **Turns down** shows how much a compressor, limiter, gate, de-esser, multiband compressor, dynamic EQ or **Duck to the
+  beat** lowers the sound now. The mark, and the number after **most**, show the most of the last three seconds.
+- **In** and **Out** are the levels before and after the effect. After three seconds you also read how much louder or
+  quieter the effect makes the sound.
+- **Match level** changes the output of the effect by that difference. Louder often seems better, so match the level first
+  and then use **On** and **Off** to judge the effect itself. It is there for effects with a **Makeup** or **Output** setting and
+  for the multiband compressor. **Makeup** only goes up, so it cannot make a sound quieter.
+
+**Compressor** and **Gate** also draw level in against level out. The square is the sound now. Drag sideways in the drawing to
+move the threshold. Behind the curve of the **Equaliser** you see the sound itself: areas for before, a line for after.
+In a narrow window some of the numbers are left out.
+
 ## Choose a built-in effect
 
 | Effect | What to try |
@@ -236,6 +252,24 @@ until the loud bass notes sit in the mix. A **Ratio** of 1 leaves the level alon
 **Bands** switches between two, three and four bands. The hidden bands keep their
 settings. **Upwards** brings up quieter sounds in a band and **Max lift** limits that
 boost. **Undo** restores all the settings from before a sound change.
+
+## Turn several settings with one knob
+
+A macro is a knob that moves up to 16 settings of a track at once. A track, a group, a return and **Main** can have eight.
+
+1. Right-click a slider, for example the mix of a delay, and choose **Move with a macro…**, then **New macro**. The effects
+   of the track open, and the macro stands below them. The setting stays where it is.
+2. Right-click another slider of the same track, choose **Move with a macro…** and pick the same macro.
+3. Drag the macro. One drag is one step for undo.
+
+Click the name of a macro to see what it moves. **At 0 %** and **At 100 %** say where each setting stands at the ends of the
+macro, and **Turn** makes it go the other way. **×** lets a setting go its own way again. **Rename** gives the macro a name.
+
+A setting that a macro moves is blue, and you change it with the macro. Right-click a macro to show its
+automation lane or to assign it to a knob of your MIDI controller. A setting that has a lane of its own follows that
+instead, and the macro says so. For a plugin, open its list of settings for automation and click **Macro** beside one.
+
+A chain that you save in **Chains** keeps the macros that move its effects, and a copied track has macros of its own.
 
 ## Let a level or pan move by itself
 

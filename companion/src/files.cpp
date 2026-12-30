@@ -3,6 +3,9 @@
 #include "files.h"
 #include <algorithm>
 #include <atomic>
+#include <deque>
+#include <iterator>
+#include <shlobj.h>
 
 static std::atomic<bool> sets_allowed {false};
 void allow_sets (bool on) { sets_allowed = on; }
@@ -127,20 +130,57 @@ static bool is_foreign (const std::wstring& parent, const WIN32_FIND_DATAW& entr
 		(parent.size () == 2 && among ({L"Windows", L"Windows.old", L"Program Files", L"Program Files (x86)", L"ProgramData", L"$Recycle.Bin", L"System Volume Information"}));
 }
 
+/** The person's own folder `id` as the search would come to it, or nothing if it never would. */
+static std::wstring own_folder (const KNOWNFOLDERID& id, const std::vector<std::wstring>& drives) {
+	PWSTR known = nullptr;
+	std::wstring path = SHGetKnownFolderPath (id, KF_FLAG_DONT_VERIFY, nullptr, &known) == S_OK ? known : L"";
+	CoTaskMemFree (known);
+	if (path.size () < 4 || path[2] != L'\\') return L"";
+	auto drive = std::find_if (drives.begin (), drives.end (), [&] (const std::wstring& one) { return !_wcsnicmp (one.c_str (), path.c_str (), 2); });
+	if (drive == drives.end ()) return L"";
+	// The names as they are on the drive, so that the search knows the folder again.
+	auto real = *drive;
+	for (size_t at = 3; at < path.size ();) {
+		auto end = std::min (path.find (L'\\', at), path.size ());
+		WIN32_FIND_DATAW entry;
+		HANDLE list = FindFirstFileW ((L"\\\\?\\" + real + L"\\" + path.substr (at, end - at)).c_str (), &entry);
+		if (list == INVALID_HANDLE_VALUE) return L"";
+		FindClose (list);
+		if (!(entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || is_foreign (real, entry)) return L"";
+		real += std::wstring (L"\\") + entry.cFileName;
+		at = end + 1;
+	}
+	return real;
+}
+
 void find_sets (const std::function<bool (const std::string&)>& give) {
 	SetThreadErrorMode (SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX, nullptr);
-	std::vector<std::wstring> open;
-	auto drives = GetLogicalDrives ();
-	for (int i = 25; i >= 0; i--) {
+	std::vector<std::wstring> drives, own;
+	wchar_t windows[MAX_PATH] {};
+	GetWindowsDirectoryW (windows, MAX_PATH);
+	auto there = GetLogicalDrives ();
+	for (int i = 0; i < 26; i++) {
 		const wchar_t letter = static_cast<wchar_t> (L'A' + i), root[] {letter, L':', L'\\', 0};
-		auto kind = drives >> i & 1 ? GetDriveTypeW (root) : 0;
-		if (kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE) open.push_back (std::wstring (root, 2));
+		auto kind = there >> i & 1 ? GetDriveTypeW (root) : 0;
+		// The drive of Windows comes last.
+		if (kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE) drives.insert (letter == windows[0] ? drives.end () : drives.begin (), std::wstring (root, 2));
 	}
+	for (auto id : {FOLDERID_Music, FOLDERID_Documents, FOLDERID_Desktop})
+		if (auto path = own_folder (id, drives); !path.empty () && std::find (own.begin (), own.end (), path) == own.end ()) own.push_back (path);
+	// The person's own folders are looked through first, with all that is in them. Then come the drives, one level after the other:
+	// a set is seldom deep, and one full folder must not hold up all others. From `DEEP` on, a folder is finished before the next
+	// one, so that the list of open folders stays short.
+	constexpr auto DEEP = 4;
+	struct Open { std::wstring path; bool whole; };
+	std::deque<Open> open;
+	for (auto& path : own) open.push_back ({path, true});
+	for (auto& path : drives) open.push_back ({path, false});
 	std::string found;
 	auto last = GetTickCount64 ();
 	while (!open.empty ()) {
-		auto folder = open.back ();
-		open.pop_back ();
+		auto [folder, whole] = open.front ();
+		open.pop_front ();
+		whole = whole || std::count (folder.begin (), folder.end (), L'\\') >= DEEP;
 		WIN32_FIND_DATAW entry;
 		HANDLE list = FindFirstFileExW ((L"\\\\?\\" + folder + L"\\*").c_str (), FindExInfoBasic, &entry, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
 		if (list == INVALID_HANDLE_VALUE) continue;
@@ -149,7 +189,10 @@ void find_sets (const std::function<bool (const std::string&)>& give) {
 			if (name == L"." || name == L"..") continue;
 			auto path = folder + L"\\" + name;
 			if (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-				if (path.size () < 4000 && !is_foreign (folder, entry)) open.push_back (path);
+				// One of `own` has its own place in the list.
+				if (path.size () >= 4000 || is_foreign (folder, entry) || std::find (own.begin (), own.end (), path) != own.end ()) continue;
+				if (whole) open.push_front ({path, true});
+				else open.push_back ({path, false});
 				continue;
 			}
 			if (name.size () < 5 || _wcsicmp (name.c_str () + name.size () - 4, L".als")) continue;
