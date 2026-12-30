@@ -61,3 +61,33 @@ test "launcher cells and VST3 instruments get the notes behind the scale" {
     let words = cell_words(s, cell, plugin)
     assert words[words.len() - 2..] == [60.0, 0.5]
 }
+
+test "chords, patterns and echoes add notes to the plan, and go on as long as they need" {
+    let s = fixture()
+    s.set_instrument(1, catalog.SYNTH)
+    s.add_note_clip(1, "", 0.0, 4.0, tune([(1.0, 1.0, 60)]))
+    let chord = s.add_effect(1, catalog.NOTE_CHORD, 9) ?? 0
+    assert heard_notes(s, 1) == "60:1.0-2.0 64:1.0-2.0 67:1.0-2.0"
+    let arp = s.add_effect(1, catalog.NOTE_ARPEGGIATOR, 9) ?? 0
+    assert heard_notes(s, 1) == "60:1.0-1.125 64:1.25-1.375 67:1.5-1.625 60:1.75-1.875"
+    s.set_device_on(chord, false)
+    s.set_device_on(arp, false)
+    // Three echoes, an eighth apart, after the end of the note.
+    let echo = s.add_effect(1, catalog.NOTE_ECHO, 9) ?? 0
+    let heard = heard_notes(s, 1).split(" ")
+    assert heard.len() == 4 && heard[3] == "60:2.5-3.5"
+    s.set_device_on(echo, false)
+    let length = s.add_effect(1, catalog.NOTE_LENGTH, 9) ?? 0
+    s.set_device_param(length, 0, 4.0)
+    assert heard_notes(s, 1) == "60:1.0-5.0"
+}
+
+test "effects never make more notes than a plan may have" {
+    let s = fixture()
+    s.set_instrument(1, catalog.SYNTH)
+    let id = s.add_note_clip(1, "", 0.0, 12000.0, tune([(i.to_f64() / 4.0, 0.2, 60) for i in 0..48000u64])) ?? 0
+    assert id != 0
+    let chord = s.add_effect(1, catalog.NOTE_CHORD, 0) ?? 0
+    for i in 0..6u32 { s.set_device_param(chord, i, i.to_f64() + 1.0) }
+    assert read_words(s, 0.0)[16] == MAX_NOTES.to_f64()
+}

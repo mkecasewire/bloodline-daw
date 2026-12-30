@@ -27,7 +27,7 @@ project first, so that one folder is enough.
 | Note clips | Note clips |
 | Drum Rack, Simpler, Sampler | Drum machine or sampler with your recordings |
 | Other instruments of Live | The Synth, with a sound that fits the name of the track |
-| The MIDI effect Scale | The same, in front of the instrument |
+| The MIDI effects Scale, Arpeggiator, Chord, Pitch, Random, Velocity and Note Length | The same, in front of the instrument |
 | Common effects, such as EQ Eight, Compressor, Glue Compressor, Multiband Dynamics, Reverb, Delay and Auto Pan | The closest effect, with its settings |
 | The sidechain of Compressor | The same, listening to the same track |
 | Automation of volume, pan, sends and those devices | The same; a curve becomes a few straight lines close to it |
@@ -71,7 +71,7 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 
 ## What stays behind
 
-- MIDI effects other than Scale, such as Arpeggiator and Chord.
+- Other MIDI effects, the groove, offset and repeats of Arpeggiator, and a Velocity or Note Length that reacts to keys you let go.
 - Follow actions, and the tempo and time signature of scenes. Launch modes and quantisation of single clips become
   what you choose at the top of the launcher.
 - Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.

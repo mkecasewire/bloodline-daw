@@ -11,10 +11,10 @@ priv const QUIETEST: f64 = 1.0 / 127.0
 pub enum NoteTool { OctaveUp, OctaveDown, SemitoneUp, SemitoneDown, Faster, Slower, Legato, Reverse, Vary, Strum, Effect { kind: notefx.Kind } }
 
 /// All of them, in menu order: the plain ones first, then the effects of `notefx`.
-pub const NOTE_TOOLS: [NoteTool; 17] = [
+pub const NOTE_TOOLS: [NoteTool; 18] = [
     .OctaveUp, .OctaveDown, .SemitoneUp, .SemitoneDown, .Faster, .Slower, .Legato, .Reverse, .Vary, .Strum
     .Effect { kind: .Arpeggiator }, .Effect { kind: .Chord }, .Effect { kind: .Scale }, .Effect { kind: .Echo }
-    .Effect { kind: .Strength }, .Effect { kind: .Length }, .Effect { kind: .Range },
+    .Effect { kind: .Strength }, .Effect { kind: .Length }, .Effect { kind: .Range }, .Effect { kind: .Random }
 ]
 priv const PLAIN_TOOLS: u64 = 10
 
@@ -66,24 +66,34 @@ pub fn NoteTool.params(t: NoteTool) -> Vec<catalog.Param> {
         .Effect { kind: .Scale } => [
             catalog.Param { max: if p.name == "Scale" { p.max - 1.0 } else { p.max }, ..p.clone() } for p in notefx.Kind.Scale.params()[0..3]
         ]
+        .Effect { kind: .Chord } => [p.clone() for p in notefx.Kind.Chord.params()[0..9]]
+        .Effect { kind: .Strength } => [p.clone() for p in notefx.Kind.Strength.params()[0..5]]
         .Effect { kind } => kind.params()
         _ => []
     }
 }
 
+/// The name of a choice in an effect on notes. `.None` for a setting that is a number.
+pub fn note_choice_name(setting: str, value: f64) -> Option<str> {
+    let names: Vec<str> = match setting {
+        "Order" => ["Up", "Down", "Up and down", "As played", "Random", "Down and up", "Outside in", "Inside out", "All at once"]
+        "Moves" => ["Up", "Down", "Both"]
+        "Step" => ["1/1", "1/2", "1/4", "1/8", "1/16", "1/32"]
+        "Feel" => ["Straight", "Triplet", "Dotted"]
+        "Tonic" => [x.clone() for x in PITCH_NAMES]
+        "Scale" => [x.clone() for x in notefx.SCALE_NAMES]
+        _ => []
+    }
+    let i = std.f64.max(0.0, value).to_u64()
+    if i < names.len() { .Some(names[i].clone()) } else { .None }
+}
+
 /// What a setting shows.
 pub fn NoteTool.value_text(t: NoteTool, index: u64, value: f64) -> str {
-    let steps: [str; 6] = ["1/1", "1/2", "1/4", "1/8", "1/16", "1/32"]
-    let feels: [str; 3] = ["Straight", "Triplet", "Dotted"]
-    let i = std.f64.max(0.0, value).to_u64()
     let p = t.params()[index]
+    if note_choice_name(p.name, value) is .Some(name) { return name }
     match p.name {
-        "Order" => ["Up", "Down", "Up and down", "As played", "Random"][i]
-        "Direction" => ["Upwards", "Downwards", "By turns"][i]
-        "Step" => steps[i]
-        "Feel" => feels[i]
-        "Tonic" => PITCH_NAMES[i].clone()
-        "Scale" => notefx.SCALE_NAMES[i].clone()
+        "Direction" => ["Upwards", "Downwards", "By turns"][std.f64.max(0.0, value).to_u64()]
         "Lowest key" | "Highest key" => pitch_text(value.to_i32())
         _ => if is_switch(p) { if value == 1.0 { "On" } else { "Off" } }
             else if p.unit == "beats" { "${short_number(value, 2)} beats" }
