@@ -141,6 +141,8 @@ priv struct Plan {
     /// Sorted by what, index and parameter, with the points left in plan order.
     lanes: Vec<Lane> = []
     points: Vec<Point> = []
+    /// Where the notes of the cells begin in the words.
+    cell_notes_at: u64 = 0
 }
 
 priv fn in_range(x: f64, lo: f64, hi: f64) -> bool { x >= lo && x <= hi }
@@ -198,10 +200,12 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let notes_at = counts_at + if full { track_count } else { 0 }
     let lanes_at = notes_at + note_count * NOTE_WORDS
     let points_at = lanes_at + lane_count * LANE_WORDS
-    let cells_at = points_at + point_count * POINT_WORDS
-    if words.len() != cells_at + cell_count * CELL_WORDS {
-        return .Err(PLAN_LENGTH)
-    }
+    let cell_notes_at = points_at + point_count * POINT_WORDS
+    if words.len() < cell_notes_at + cell_count * CELL_WORDS { return .Err(PLAN_LENGTH) }
+    // The cells come last and say how many notes there are before them.
+    let cells_at = words.len() - cell_count * CELL_WORDS
+    let .Some(cell_notes) = count_cell_notes(words[cells_at..]) else { return .Err(PLAN_CELL) }
+    if cells_at != cell_notes_at + cell_notes * NOTE_WORDS { return .Err(PLAN_LENGTH) }
     let .Some(beats_per_bar) = whole(words[2], 64) else { return .Err(PLAN_HEADER) }
     let .Some(metronome) = flag(words[3]) else { return .Err(PLAN_HEADER) }
     let .Some(looping) = flag(words[4]) else { return .Err(PLAN_HEADER) }
@@ -325,7 +329,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         return .Err(PLAN_NOTE)
     }
 
-    let .Some((lanes, points)) = read_automation(words[lanes_at..points_at], words[points_at..cells_at], track_count, devices, sends)
+    let .Some((lanes, points)) = read_automation(words[lanes_at..points_at], words[points_at..cell_notes_at], track_count, devices, sends)
         else { return .Err(PLAN_AUTOMATION) }
 
     let loop_start = to_frame(words[5], rate)
@@ -350,6 +354,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         note_rows: move note_rows
         lanes: move lanes
         points: move points
+        cell_notes_at
     })
 }
 

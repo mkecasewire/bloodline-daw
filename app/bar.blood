@@ -15,6 +15,12 @@ priv const BAR_PREFERENCES: f64 = 905.0
 // Below this width a long project name is cut sooner.
 priv const BAR_NAME: f64 = 1465.0
 
+/// The width of the button that opens the launcher.
+pub const LAUNCH_W: f64 = 50.0
+
+/// Where that button begins. `.None` while the bar leaves it out.
+pub fn launch_x(m: Model) -> Option<f64> { if m.w >= BAR_LAUNCH { .Some(m.w - 221.0) } else { .None } }
+
 priv fn mono(size: f32, face: u8) -> ui.Font { ui.Font.aligned(size, face, .Center) }
 
 /// Draws the top bar.
@@ -119,7 +125,7 @@ priv fn bar_tools(mut v: ui.View<Msg>, m: Model) {
             button(mut v, "export", "Export WAV", .Plain, 80.0, 24.0, false, Msg.Export)
         }
         if m.w >= BAR_LAUNCH {
-            button(mut v, "launcher", "Launch", if m.launch.open { .On } else { .Plain }, 50.0, 24.0, false, Msg.Launcher { act: .Toggle })
+            button(mut v, "launcher", "Launch", if m.launch.open { .On } else { .Plain }, LAUNCH_W, 24.0, false, Msg.Launcher { act: .Toggle })
             v.describe(if m.launch.open { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         }
         if m.w >= BAR_PREFERENCES {

@@ -90,7 +90,7 @@ export function planSamples(plan) {
   const ids = new Set(plan.subarray(at, at + plan[11]))
   ids.delete(0) // an empty slot
   for (let i = clipsAt(plan), endClip = i + plan[15] * CLIP_WORDS; i < endClip; i += CLIP_WORDS) ids.add(plan[i + 1])
-  for (let i = cellsAt(plan); i < plan.length; i += CELL_WORDS) if (plan[i + 2]) ids.add(plan[i + 3]) // not a Stop
+  for (let i = cellsAt(plan); i < plan.length; i += CELL_WORDS) if (plan[i + 2] && plan[i + 3]) ids.add(plan[i + 3]) // no Stop, no notes
   return [...ids]
 }
 
@@ -114,7 +114,10 @@ export function planSeconds(plan) {
 
 /** The same arrangement without metronome, loop and clip launcher, for an export. */
 export function mixPlan(plan) {
-  const words = plan.slice(0, cellsAt(plan))
+  let end = cellsAt(plan)
+  // The notes of cells stand before them. A cell with an id but no sample holds as many as its fifth word says.
+  for (let i = end; i < plan.length; i += CELL_WORDS) if (plan[i + 2] && !plan[i + 3]) end -= plan[i + 4] * NOTE_WORDS
+  const words = plan.slice(0, end)
   words[19] = 0
   words[3] = 0
   words[4] = 0

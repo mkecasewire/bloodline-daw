@@ -328,15 +328,16 @@ fn Engine.play_strip(mut e: Engine, i: u64, n: u64) {
         return
     }
     let leaving = e.jump is .Some(_)
-    // While a cell plays, the notes of the song are silent and its held keys are let go.
+    // Between the song and a cell, and at the end of a cycle, the held keys are let go.
     let turned = e.take_turned(i)
-    let last = if e.on_song(i) { e.current.plan.note_rows[i + 1] } else { e.current.plan.note_rows[i] }
-    let notes = e.current.plan.notes[e.current.plan.note_rows[i]..last]
-    if e.moved || e.landed || woke || turned {
-        let late = (e.landed || woke || turned) && !leaving
-        e.players[slot].compare(notes, e.pos, late, to_frame(LATE_S, e.rate))
+    if turned { e.players[slot].compare([], 0, false, 0) }
+    let (notes, pos) = notes_now(e.current, e.grid, i, e.pos)
+    // A cell begins at its beginning and runs on while the song goes round, so it has nothing to catch up with.
+    let landed = (e.landed || turned) && e.on_song(i)
+    if e.moved || landed || woke {
+        e.players[slot].compare(notes, pos, (landed || woke) && !leaving, to_frame(LATE_S, e.rate))
     }
-    e.players[slot].play(notes, e.pos, leaving, e.samples, mut e.mix_l[0..n], mut e.mix_r[0..n])
+    e.players[slot].play(notes, pos, leaving, e.samples, mut e.mix_l[0..n], mut e.mix_r[0..n])
 }
 
 /// Silences the instrument of a muted strip; its last 5 ms run unheard.
