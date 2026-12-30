@@ -23,7 +23,7 @@ Watch **Importing** at the bottom left. Bloodline may set the tempo from the fir
 if the project is still at 120 BPM. If the estimate is wrong, **Undo** the tempo change
 to keep the clip. See [Time and tempo](time.md).
 
-The browser decodes the audio. WAV, MP3 and FLAC work in Chromium. If the browser cannot
+WAV and AIFF files work in every browser. The browser decodes the rest: MP3 and FLAC work in Chromium. If it cannot
 read a file, try saving a mono or stereo WAV in the program that made it.
 
 ## Write music for a video

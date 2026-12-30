@@ -8,6 +8,7 @@ import { connectListening } from './clip-listen.js'
 import { createBuiltin, createMaker } from './builtin.js'
 import { createSampleFolders } from './sample-folders.js'
 import { connectClipJobs } from './clip-job.js'
+import { resolveImportTempo } from './decode.js'
 import { DEMO_ORDER, startDemoPool } from './demo-worker.js'
 import { createControls } from './controls.js'
 import { readCover } from './cover.js'
@@ -1651,7 +1652,7 @@ async function importFile({ file, tags, sample }, point, previous, signal) {
   let id = previous
   if (!id) {
     const name = tags.title || file.name.replace(/\.[^.]+$/, '') || file.name
-    const bpm = tags.bpm || await findTempo(sample)
+    const bpm = tags.bpm || await resolveImportTempo(file, sample, { findTempo })
     if (signal.aborted) return
     id = await importSample(name, sample)
     if (bpm) exports.app_import_tempo(handle, id, bpm)

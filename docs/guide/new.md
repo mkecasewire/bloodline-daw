@@ -56,6 +56,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   [Effects of the track](app) Read more in [Mixing](mixing.md).
 - **Shape automation faster.** Drag with Shift over a lane, then copy, turn, stretch or replace that part with a wave or a ramp.
   Read more in [Automation](automation.md).
+- **Import AIFF files in every browser.** Ableton sets that use them bring them along. A tempo that a WAV file names is used too.
+  Read more in [Files and formats](files.md).
 - **See all your Ableton sets at once.** Choose a folder and read which sets have all their sounds and plugins before you open one.
   [Look through Ableton sets…](app) Read more in [From Ableton Live](ableton.md).
 - **Shape a sample with a filter.** The sampler now has a filter, a pitch envelope, glide and reverse, on the page **Filter and more**,
