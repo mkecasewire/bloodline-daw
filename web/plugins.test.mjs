@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { COMPANION, createPlugins } from './plugins.js'
+import { COMPANION, createPlugins, startCompanion } from './plugins.js'
 
 function rig(companion) {
   const saved = {}
@@ -83,4 +83,17 @@ test('a companion that starts later is found without asking, and so is one that 
   await r.timers.shift()()
   assert.deepEqual(r.states().slice(-3), [COMPANION.ready, COMPANION.missing, COMPANION.ready])
   assert.equal(r.timers.length, 0)
+})
+
+test('starting the companion leaves the page where it is', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const frames = []
+  const document = {
+    createElement: (name) => ({ name, remove() { frames.splice(frames.indexOf(this), 1) } }),
+    body: { append: (frame) => frames.push(frame) },
+  }
+  startCompanion(document)
+  assert.deepEqual(frames.map(({ name, hidden, src }) => ({ name, hidden, src })), [{ name: 'iframe', hidden: true, src: 'bloodline-companion:start' }])
+  t.mock.timers.tick(60_000)
+  assert.equal(frames.length, 0)
 })

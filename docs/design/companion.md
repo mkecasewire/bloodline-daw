@@ -28,6 +28,12 @@ The companion itself never loads a plugin. A plugin that crashes or hangs takes 
 is told. A file that crashes or takes over 30 s while scanning is remembered as failed, and is tried again only when
 the file changes or the user asks.
 
+## Starting it
+
+At every start the companion registers the address `bloodline-companion:` with Windows for this user, so **Start the companion** in
+the preferences can open it later. A browser asks the user before it opens an address like this. Any website can use the address, so the
+companion ignores what stands after the colon: it only starts, or shows the window of the one that runs.
+
 ## Who may connect
 
 Any website can try to reach a program on this computer, so every connection passes these checks in order:
