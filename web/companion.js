@@ -86,6 +86,8 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     notes: !!hello.notes,
     /** Whether it lists the settings of plugins and moves them. Earlier versions do not. */
     settings: !!hello.settings,
+    /** Whether it passes the bend and modulation wheels on to instruments. */
+    wheels: !!hello.wheels,
     /** The companion shows a code for the user to type into the page. */
     async showCode() {
       await ask('pair')

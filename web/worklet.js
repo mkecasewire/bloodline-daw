@@ -32,6 +32,8 @@ class Player extends AudioWorkletProcessor {
     this.hearing = false
     // The instrument in the companion that is played by hand.
     this.played = null
+    // The last message about the wheels.
+    this.wheels = null
     this.port.onmessage = ({ data }) => {
       if (this.failed) return
       try {
@@ -95,6 +97,7 @@ class Player extends AudioWorkletProcessor {
       case 'played':
         this.endPlayed()
         this.played = { id: message.id, track: message.track, stream: new PlayedStream({ ...message, rate: sampleRate }) }
+        this.turnPlayed()
         this.quiet = false
         return
       case 'wheels': {
@@ -102,6 +105,8 @@ class Player extends AudioWorkletProcessor {
         // Do not let a bad id wrap to another track at the u32 boundary.
         if (Number.isInteger(track) && track > 0 && track <= 0xffffffff && Number.isFinite(bend) && Number.isFinite(modulation)) {
           x.bl_wheels(handle, track, bend, modulation)
+          this.wheels = message
+          this.turnPlayed()
         }
         return
       }
@@ -196,6 +201,11 @@ class Player extends AudioWorkletProcessor {
     this.level = 0
     this.engine.x.bl_shed(this.engine.handle, 0)
     this.port.postMessage({ type: 'shed', what: '' })
+  }
+
+  turnPlayed() {
+    const { track, bend, modulation } = this.wheels ?? {}
+    if (track && this.played?.track === track) this.played.stream.turn(bend, modulation)
   }
 
   endPlayed() {
