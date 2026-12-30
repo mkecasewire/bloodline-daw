@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Analyse a recording · Bloodline</title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box }
+  body { background: #edeeee; color: #161616; font: 15px/1.5 system-ui, sans-serif; margin: 0 }
+  main { width: min(920px, 94%); margin: 6vh auto }
+  h1 { margin: 0; font-size: 1.5rem; letter-spacing: -.04em }
+  header, form, #parts, footer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px }
+  header { justify-content: space-between; border-bottom: 1px solid #8e9092; padding-bottom: 16px }
+  header span { font-size: 1rem; font-weight: 400; letter-spacing: 0; margin-left: 8px }
+  form { margin: 24px 0 }
+  input, select, button { font: inherit; max-width: 100% }
+  input { flex: 1 1 260px }
+  select, button, input::file-selector-button { padding: 8px 14px; background: white; border: 1px solid #8e9092; font: inherit }
+  button:enabled, input::file-selector-button { cursor: pointer }
+  button:enabled:hover, input::file-selector-button:hover { border-color: #161616 }
+  button[type=submit]:enabled { background: #2457a6; color: white }
+  :focus-visible { outline: 3px solid #2457a6; outline-offset: 3px }
+  section { background: white; border: 1px solid #a4a6a8; border-top: 3px solid #4fae95; padding: 20px }
+  pre { margin: 0; line-height: 1.8; overflow: auto; font-size: .9rem; max-height: 58vh }
+  #parts:not(:empty) { margin-top: 1rem }
+  footer { margin: 18px 0; font-size: .9rem; color: #3a3b3c }
+  progress { flex: 1; min-width: 80px; accent-color: #2457a6 }
+</style>
+<main>
+  <header>
+    <h1>Bloodline <span>Analyse a recording</span></h1>
+    <small>Files stay in this browser</small>
+  </header>
+  <form>
+    <input type="file" id="file" required accept="audio/*" aria-label="Recording">
+    <select id="job" aria-label="Analysis">
+      <option value="harmony">Key and chords</option>
+      <option value="melody">Melody notes</option>
+      <option value="drums">Drum hits</option>
+      <option value="hits">Hits and tones</option>
+      <option value="centre">Centre and sides</option>
+      <option value="repeat">Background and foreground</option>
+    </select>
+    <button id="run" type="submit">Analyse</button>
+    <button id="stop" type="button" disabled>Cancel</button>
+  </form>
+  <section aria-label="Result">
+    <pre id="text" tabindex="0">Choose a mono or stereo recording.</pre>
+    <div id="parts"></div>
+  </section>
+  <footer><output id="status">Ready</output><progress id="progress" aria-label="Progress" value="0"></progress></footer>
+</main>
+<script type="module">
+  // After node tools/build.mjs, serve the repository root and open /tools/pages/listen.html.
+  import { harmony, melody, drums, separate } from '../../dist/listen.js'
+
+  const $ = (id) => document.getElementById(id)
+  const notes = 'C C# D D# E F F# G G# A A# B'.split(' ')
+  const quality = ['', 'm', '7', 'm7', 'sus2', 'sus4', '5']
+  const kinds = ['Kick', 'Snare', 'Closed hat', 'Open hat', 'Other']
+  const labels = { hits: ['Hits', 'Tones', 'Remainder'], centre: ['Centre', 'Sides'], repeat: ['Background', 'Foreground'] }
+  const seconds = (t) => t.toFixed(3) + ' s'
+  const row = (...values) => values.map((v) => String(v).padEnd(14)).join('').trimEnd()
+  let context, source, controller
+
+  function show(job, result) {
+    if (job === 'harmony') {
+      const { key, chords } = result
+      const title = key ? notes[key[0]] + (key[1] ? ' minor' : ' major') : 'No key detected'
+      return [title, '', row('Start', 'End', 'Chord'), ...chords.map(([a, b, root, kind]) =>
+        row(seconds(a), seconds(b), root < 0 ? 'No chord' : notes[root] + quality[kind]))].join('\n')
+    }
+    if (!result.length) return job === 'drums' ? 'No hits detected' : 'No notes detected'
+    if (job === 'drums') return [row('Time', 'Drum', 'Strength'), ...result.map(([time, kind, strength]) =>
+      row(seconds(time), kinds[kind], strength.toFixed(2)))].join('\n')
+    return [row('Start', 'Length', 'Note', 'Velocity', 'Cents'), ...result.map(([start, length, pitch, velocity, cents]) =>
+      row(seconds(start), seconds(length), notes[pitch % 12] + (Math.floor(pitch / 12) - 1), velocity, cents.toFixed(1)))].join('\n')
+  }
+
+  function listen(job, parts) {
+    $('text').textContent = 'Play one part at a time.'
+    parts.forEach(({ rate, channels }, i) => {
+      const button = document.createElement('button')
+      button.textContent = 'Play ' + labels[job][i]
+      button.onclick = () => {
+        source?.stop()
+        context.resume()
+        const buffer = context.createBuffer(channels.length, channels[0].length, rate)
+        channels.forEach((data, c) => buffer.copyToChannel(data, c))
+        source = context.createBufferSource()
+        source.buffer = buffer
+        source.connect(context.destination)
+        source.onended = (event) => { if (source === event.target) source = null }
+        source.start()
+      }
+      $('parts').append(button)
+    })
+    const stop = document.createElement('button')
+    stop.textContent = 'Stop'
+    stop.onclick = () => source?.stop()
+    $('parts').append(stop)
+  }
+
+  $('stop').onclick = () => controller.abort()
+  document.querySelector('form').onsubmit = async (event) => {
+    event.preventDefault()
+    source?.stop()
+    $('parts').replaceChildren()
+    const job = $('job').value
+    const file = $('file').files[0]
+    controller = new AbortController()
+    const { signal } = controller
+    $('file').disabled = $('job').disabled = $('run').disabled = true
+    $('stop').disabled = false
+    $('progress').value = 0
+    $('status').textContent = 'Decoding…'
+    $('text').textContent = file.name
+    try {
+      context ??= new AudioContext()
+      const buffer = await context.decodeAudioData(await file.arrayBuffer())
+      signal.throwIfAborted()
+      const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i))
+      const audio = { channels, rate: buffer.sampleRate }
+      const progress = (p) => { $('progress').value = p }
+      $('status').textContent = 'Analysing…'
+      if (labels[job]) listen(job, await separate(audio, job, progress, signal))
+      else $('text').textContent = show(job, await ({ harmony, melody, drums })[job](audio, progress, signal))
+      $('status').textContent = seconds(buffer.duration) + ' · ' + buffer.sampleRate + ' Hz'
+    } catch (error) {
+      $('status').textContent = signal.aborted ? 'Cancelled' : error.message
+    } finally {
+      $('file').disabled = $('job').disabled = $('run').disabled = false
+      $('stop').disabled = true
+    }
+  }
+</script>
+</html>

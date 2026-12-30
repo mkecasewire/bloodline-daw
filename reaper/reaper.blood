@@ -1,0 +1,2 @@
+/// Reads REAPER project files into plain data.
+namespace reaper
