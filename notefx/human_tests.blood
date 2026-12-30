@@ -1,0 +1,178 @@
+/// Tests for Human touch: strums, small differences, and that no note crosses another or hangs.
+namespace notefx
+
+// Human touch with nothing but the settings given.
+priv fn touch(settings: [(u32, f64)]) -> Effect {
+    let e = make(.Human, [(catalog.HUMAN_STRUM, 0.0), (catalog.HUMAN_LATE, 0.0), (catalog.HUMAN_STRENGTH, 0.0)])
+    for (param, value) in settings { assert e.set(param, value) }
+    e
+}
+
+// The keys of C, E, G and C from one frame to another, given in no order.
+priv fn chord(from: u64, to: u64) -> Vec<Event> {
+    let out = [Event { velocity: 0.8, ..on(from, k) } for k in [64u32, 72, 60, 67]]
+    for k in [64u32, 72, 60, 67] { out.push(off(to, k)) }
+    out
+}
+
+// The starts, as frame and pitch.
+priv fn hits(events: [Event]) -> Vec<(u64, u32)> { [(x.frame, x.pitch) for x in events if x.on] }
+
+test "a strum puts every note in its place" {
+    let strum: (u32, f64) = (catalog.HUMAN_STRUM, 150.0)
+    // 150 ms are 7200 frames.
+    let up = second(mut touch([strum]), chord(100, 20_000))
+    assert hits(up) == [(100, 60), (2500, 64), (4900, 67), (7300, 72)]
+    // The keys go up together, and the notes end as far apart as they began.
+    assert [(x.frame, x.pitch) for x in up if !x.on] == [(20_000, 60), (22_400, 64), (24_800, 67), (27_200, 72)]
+    assert hits(second(mut touch([strum, (catalog.HUMAN_STROKE, 1.0)]), chord(100, 20_000))) == [(100, 72), (2500, 67), (4900, 64), (7300, 60)]
+    let keys = chord(0, 9000)
+    for x in chord(12_000, 20_000) { keys.push(x) }
+    for x in chord(24_000, 30_000) { keys.push(x) }
+    let turns = hits(second(mut touch([strum, (catalog.HUMAN_STROKE, 2.0)]), keys))
+    assert [k for (_, k) in turns] == [60, 64, 67, 72, 72, 67, 64, 60, 60, 64, 67, 72]
+}
+
+test "a strum that gets faster is as long, with ever smaller steps" {
+    let got = hits(second(mut touch([(catalog.HUMAN_STRUM, 150.0), (catalog.HUMAN_FASTER, 100.0)]), chord(0, 20_000)))
+    // 1 - (1 - x)^3 of 7200 frames.
+    assert got.len() == 4 && got[0] == (0, 60) && got[3] == (7200, 72)
+    for (i, want) in [(1u64, 5066u64), (2, 6933)] { assert got[i].0 >= want - 1 && got[i].0 <= want + 1 }
+}
+
+test "strength grows or falls along a strum" {
+    for (grow, want) in [(0.0f64, [0.8f64, 0.8, 0.8, 0.8]), (75.0, [0.2, 0.4, 0.6, 0.8]), (-75.0, [0.8, 0.6, 0.4, 0.2])] {
+        // Without a strum the notes start together and still differ.
+        for strum in [0.0f64, 90.0] {
+            let got = second(mut touch([(catalog.HUMAN_STRUM, strum), (catalog.HUMAN_GROW, grow)]), chord(0, 20_000))
+            for i in 0..4u64 {
+                let k = [60u32, 64, 67, 72][i]
+                assert got.any { x => x.on && x.pitch == k && (x.velocity - want[i]).abs() < 0.0001 }
+            }
+        }
+    }
+}
+
+test "keys that come one by one are spread in their order, and never play early" {
+    // Three more keys within 30 ms, as fast as a strum of four: 50 ms or 2400 frames apart.
+    let e = touch([(catalog.HUMAN_STRUM, 150.0)])
+    assert hits(second(mut e, [on(0, 67), on(200, 60), on(500, 72), on(900, 64)])) == [(0, 67), (2400, 60), (4800, 72), (7200, 64)]
+    // A key after that begins a chord of its own, and what still waits comes at once.
+    e.reset()
+    assert hits(second(mut e, [on(0, 67), on(200, 60), on(500, 72), on(3000, 64)])) == [(0, 67), (2400, 60), (3000, 72), (3000, 64)]
+    // A key that goes up before its note began still plays it, as long as it was held.
+    e.reset()
+    assert second(mut e, [on(0, 67), on(200, 60), off(700, 60)]) == [on(0, 67), on(2400, 60), off(2900, 60)]
+}
+
+test "without anything to do the notes pass as they are" {
+    let keys = chord(100, 20_000)
+    let got = second(mut touch([]), keys)
+    assert got.len() == 8
+    for x in keys { assert got.contains(x) }
+}
+
+test "chance makes notes late, uneven and longer or shorter, within its bounds" {
+    let e = touch([(catalog.HUMAN_LATE, 50.0), (catalog.HUMAN_STRENGTH, 40.0), (catalog.HUMAN_LENGTH, 50.0)])
+    let keys: Vec<Event> = []
+    for i in 0..200u64 { keys.push(on(i * 12_000, 60)); keys.push(off(i * 12_000 + 6000, 60)) }
+    let got = play(mut e, keys, 2_400_000, 4096, true, 0, 0)
+    assert got.len() == 400 && well_formed(got)
+    let late: u64 = 0
+    let (soft, loud) = (0u64, 0u64)
+    let (short, long) = (0u64, 0u64)
+    for i in 0..200u64 {
+        let (a, b) = (got[2 * i], got[2 * i + 1])
+        let lag = a.frame - i * 12_000
+        assert lag <= 2400 && a.velocity >= 0.2999 && a.velocity <= 0.7001
+        if lag > 1200 { late += 1 }
+        if a.velocity < 0.4 { soft += 1 }
+        if a.velocity > 0.6 { loud += 1 }
+        let length = b.frame - a.frame
+        assert length <= 9001
+        if length < 5000 { short += 1 }
+        if length > 7000 { long += 1 }
+    }
+    for n in [late, soft, loud, short, long] { assert n > 20 && n < 140 }
+}
+
+test "the same song plays the same each time, and another seed differs" {
+    let some: Vec<(u32, f64)> = [(catalog.HUMAN_STRUM, 60.0), (catalog.HUMAN_LATE, 30.0), (catalog.HUMAN_STRENGTH, 50.0), (catalog.HUMAN_LENGTH, 30.0), (catalog.HUMAN_LEFT, 40.0), (catalog.HUMAN_STROKE, 2.0)]
+    let e = touch(some)
+    let first = play(mut e, chord(100, 5000), 24_000, 128, true, 0, 0)
+    let again = play(mut e, chord(100, 5000), 24_000, 4096, true, 0, 0)
+    assert first == again && well_formed(first)
+    assert e.set(catalog.HUMAN_SEED, 7.0) && play(mut e, chord(100, 5000), 24_000, 128, true, 0, 0) != first
+    // Another bar has other differences.
+    e = touch(some)
+    let later = play(mut e, chord(12_100, 17_000), 36_000, 128, true, 0, 0)
+    assert [x.frame + 12_000 for x in first] != [x.frame for x in later]
+    // The rounds of a loop are alike.
+    e = touch(some)
+    let keys: Vec<Event> = []
+    for i in 0..4u64 { for x in chord(i * 24_576 + 100, i * 24_576 + 5000) { keys.push(x) } }
+    let rounds = play(mut e, keys, 4 * 24_576, 1024, true, 0, 24_576)
+    assert rounds.len() == 32 && well_formed(rounds)
+    for i in 8..32u64 { assert rounds[i].frame == rounds[i - 8].frame + 24_576 && rounds[i].pitch == rounds[i - 8].pitch && rounds[i].velocity == rounds[i - 8].velocity }
+}
+
+test "a stopped song does not repeat one note's differences" {
+    let e = touch([(catalog.HUMAN_STRENGTH, 50.0)])
+    let seen: Vec<f64> = []
+    for _ in 0..8u64 {
+        assert e.process([on(0, 60), off(9, 60)], Time {}, 64)
+        seen.push(e.events()[0].velocity)
+    }
+    assert [x for x in seen if x == seen[7]].len() == 1
+}
+
+test "every second hit on a key is softer, until it rests" {
+    let e = touch([(catalog.HUMAN_LEFT, 100.0)])
+    let keys = [on(0, 42), off(100, 42), on(6000, 42), off(6100, 42), on(6000, 36), on(12_000, 42), off(12_100, 42), on(18_000, 42), off(18_100, 42), on(60_000, 42)]
+    let got = [(x.pitch, x.velocity) for x in play(mut e, [keys[0], keys[1], keys[2], keys[4], keys[3], keys[5], keys[6], keys[7], keys[8], keys[9]], 65_536, 4096, true, 0, 0) if x.on]
+    assert [v for (p, v) in got if p == 42] == [0.5, 0.25, 0.5, 0.25, 0.5] && [v for (p, v) in got if p == 36] == [0.5]
+}
+
+test "no note crosses the next chord or hangs, at any tempo" {
+    for bpm in [1.0f64, 20.0, 97.3, 300.0, 1000.0] {
+        for stroke in [0.0f64, 1.0, 2.0] {
+            let e = touch([(catalog.HUMAN_STRUM, 200.0), (catalog.HUMAN_FASTER, 50.0), (catalog.HUMAN_STROKE, stroke), (catalog.HUMAN_LATE, 50.0), (catalog.HUMAN_LENGTH, 50.0)])
+            let got: Vec<Event> = []
+            // A chord of three every 4000 frames, 83 ms, held for 3000. Its keys are its number and more.
+            let beat = 0.0f64
+            for block in 0..120u64 {
+                let from = block * 1000
+                let input: Vec<Event> = []
+                let n = block / 4
+                if n < 20 && block % 4 != 1 && block % 4 != 2 {
+                    for k in 0..3u64 { input.push(Event { on: block % 4 == 0, ..on(500, (n + 30 * k).to_u32()) }) }
+                }
+                assert e.process(input, Time { beat, bpm, playing: true }, 1000)
+                for x in e.events() { got.push(Event { frame: from + x.frame, ..x }) }
+                beat += bpm / 60.0 * 1000.0 / RATE
+            }
+            assert well_formed(got)
+            let order = [(k % 30).to_u64() for (_, k) in hits(got)]
+            assert order.len() == 60
+            for i in 0..60u64 { assert order[i] == i / 3 }
+            // No sooner than their key.
+            for (at, k) in hits(got) { assert at >= (k % 30).to_u64() * 4000 + 500 }
+        }
+    }
+}
+
+test "milliseconds follow the real tempo where the beats run at another speed" {
+    // A plan counts 60 beats a minute whatever the song does. 100 ms are 0.2 beats at 120.
+    for (pace, frame) in [(0.0f64, 4800u64), (120.0, 9600), (30.0, 2400)] {
+        let e = touch([(catalog.HUMAN_STRUM, 100.0)])
+        let out: Vec<Event> = []
+        for i in 0..4u64 {
+            let input: Vec<Event> = if i == 0 { [on(0, 60), on(0, 67)] } else { [] }
+            assert e.process(input, Time { beat: (i * 4096).to_f64() / RATE, bpm: 60.0, playing: true, pace }, 4096)
+            for x in e.events() { out.push(Event { frame: i * 4096 + x.frame, ..x }) }
+        }
+        assert hits(out) == [(0, 60), (frame, 67)]
+    }
+    let e = touch([])
+    for pace in [-1.0f64, 0.5, 1001.0, std.f64.NAN] { assert !e.process([], Time { pace }, 64) }
+}

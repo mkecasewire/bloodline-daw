@@ -99,6 +99,11 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
 /// The panel grows with the number of devices, so that all of them are in it.
 pub fn preferences_h(m: Model) -> f64 {
     if m.menu is .Preferences { page: .Keyboard } { return keys_page_h(m) }
+    if m.menu is .Preferences { page: .Appearance } {
+        let rows = (all_languages().len() + 1) / 2
+        let extra = if rows > 1 { (rows - 1).to_f64() * 30.0 } else { 0.0 }
+        return H + extra
+    }
     std.f64.max(std.f64.max(std.f64.max(H, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()), controllers_page_h(m)), sync_h(m.sync))
 }
 
@@ -160,13 +165,16 @@ priv const SIZES: [u32; 8] = [80, 90, 100, 110, 120, 130, 140, 150]
 priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
     let lang = p.lang
     let size_label = tr(lang, "prefs.appearance.size")
+    let langs = all_languages()
+    let rows = (langs.len() + 1) / 2
+    let extra = if rows > 1 { (rows - 1).to_f64() * 30.0 } else { 0.0 }
     heading(mut v, tr(lang, "prefs.appearance.colours"))
     write(mut v, size_label, TEXT_X, 144.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     write(mut v, tr(lang, "prefs.appearance.language"), TEXT_X, 204.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     if !language_reviewed(lang) {
-        note(mut v, tr(lang, "prefs.appearance.unreviewed"), 256.0)
+        note(mut v, tr(lang, "prefs.appearance.unreviewed"), 256.0 + extra)
     }
-    note(mut v, tr(lang, "prefs.appearance.note"), 274.0)
+    note(mut v, tr(lang, "prefs.appearance.note"), 274.0 + extra)
     placed(mut v, "themes", PAGES_W + 4.0, 36.0) { mut v =>
         for i in 0..THEME_KEYS.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
             choice(mut v, "theme", tr(lang, THEME_KEYS[i]), W - PAGES_W - 20.0, p.theme.to_u64() == i, FIELD, Msg.UseTheme { theme: i.to_u32() })
@@ -180,14 +188,21 @@ priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
         } }
     } }
     placed(mut v, "languages", TEXT_X, 226.0) { mut v =>
-        let langs = all_languages()
-        v.row("row", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
-            for i in 0..langs.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
-                let item = langs[i]
-                let on = p.lang == item
-                let w = if item is .En { 76.0 } else { 142.0 }
-                button(mut v, "lang", language_label(item), if on { .On } else { .Plain }, w, 24.0, false, Msg.UseLanguage { lang: language_to_code(item) })
-                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, tr(lang, "prefs.appearance.language"))
+        v.col("rows", ui.Box { gap: 6.0 }) { mut v =>
+            for r in 0..rows { v.col_ix(r, ui.Box { h: px(24.0) }) { mut v =>
+                v.row("row", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
+                    for c in 0..2 {
+                        let i = r * 2 + c
+                        if i < langs.len() {
+                            v.col_ix(c, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                                let item = langs[i]
+                                let on = p.lang == item
+                                button(mut v, "lang", language_label(item), if on { .On } else { .Plain }, 185.0, 24.0, false, Msg.UseLanguage { lang: language_to_code(item) })
+                                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, tr(lang, "prefs.appearance.language"))
+                            }
+                        }
+                    }
+                }
             } }
         }
     }
