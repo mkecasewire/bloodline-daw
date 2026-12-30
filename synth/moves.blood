@@ -53,5 +53,5 @@ fn Values.leave(mut v: Values) { for k in 0..v.moves.len() { v.all[v.moves[k].pa
 
 // Settings that are kept as the logarithm of a frequency.
 priv fn in_octaves(kind: u32, param: u32) -> bool {
-    (kind == SYNTH && param == SYNTH_CUTOFF) || (kind == WAVETABLE && (param == catalog.WT_CUTOFF || param == catalog.WT_HIGH_PASS))
+    (kind == SYNTH && param == SYNTH_CUTOFF) || (kind == SAMPLER && param == catalog.SAMPLER_CUTOFF) || (kind == WAVETABLE && (param == catalog.WT_CUTOFF || param == catalog.WT_HIGH_PASS))
 }
