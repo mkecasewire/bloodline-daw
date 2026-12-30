@@ -96,6 +96,8 @@ priv fn range_in(chain: Vec<Device>, id: Control) -> Option<ControlRange> {
 priv fn setting_range(kind: u32, index: u32) -> Option<ControlRange> {
     if kind == catalog.ROOM && !catalog.room_moves(index) { return .None }
     if kind == catalog.HARDWARE && (index < catalog.HARDWARE_VALUES || index >= catalog.HARDWARE_NUMBERS) { return .None }
+    if kind == catalog.NOTE_PATTERN && index >= catalog.PATTERN_STEP { return .None }
+    if catalog.sets_delay(kind, index) { return .None }
     if kind == PLUGIN { return .Some(ControlRange { min: 0.0, max: 1.0, whole: false }) }
     let .Some(x) = catalog.param(kind, index) else { return .None }
     .Some(ControlRange { min: x.min, max: x.max, whole: x.whole })
@@ -663,20 +665,37 @@ priv fn check_lanes(p: Project, track: u32, lanes: Vec<Lane>) fails { LoadError 
 // not there has no automation.
 priv fn lane_rows(p: Project, devices: [(u32, u32)]) -> Vec<([f64; 3], [Point])> {
     let rows: Vec<([f64; 3], [Point])> = []
+    let dev_count = devices.len()
+    let max_id: u64 = 0
+    for d in devices {
+        let id = d.0.to_u64()
+        if id > max_id { max_id = id }
+    }
+    let dev_table: Vec<u64> = if dev_count > 0 && max_id <= MAX_DENSE_ID {
+        let t = Vec.filled<u64>(max_id + 1, dev_count)
+        for k in 0..dev_count { t[devices[k].0.to_u64()] = k }
+        t
+    } else { [] }
     let sends: u64 = 0
     for i in 0..p.tracks.len() + 1 {
         let main = i == p.tracks.len()
         let lanes: view Vec<Lane> = if main { p.main_lanes } else { p.tracks[i].lanes }
         for l in lanes {
-            let send = if main { Option<u64>.None } else { p.tracks[i].sends.find_index({ x => x.id == l.target }) }
-            let device = devices.find_index({ d => d.0 == l.target })
+            let dev_idx: Option<u64> = if l.target == 0 {
+                .None
+            } else if !dev_table.is_empty() {
+                let id = l.target.to_u64()
+                if id < dev_table.len() && dev_table[id] < dev_count { .Some(dev_table[id]) } else { .None }
+            } else {
+                devices.find_index({ d => d.0 == l.target })
+            }
             let (what, index): (f64, u64) = if l.target == 0 {
                 (0.0, i)
-            } else if device is .Some(k) {
+            } else if dev_idx is .Some(k) {
                 // The companion moves the settings of a plugin.
                 if devices[k].1 == PLUGIN { continue }
                 (1.0, k)
-            } else if send is .Some(k) {
+            } else if !main && p.tracks[i].sends.find_index({ x => x.id == l.target }) is .Some(k) {
                 (2.0, sends + k)
             } else { continue }
             rows.push(([what, index.to_f64(), l.param.to_f64()], l.points.view_of()))
