@@ -21,6 +21,7 @@ import { addTracks, packTracks, unpackTracks } from './exchange.js'
 import { available, encode } from './encode.js'
 import { connectFolders } from './folders.js'
 import { createFlacStorage } from './flac-storage.js'
+import { createCapture } from './capture-instrument.js'
 import { createFreezer } from './freeze.js'
 import { createGuide, listNews, newsLine } from './help.js'
 import { createHarmonies } from './harmonies.js'
@@ -61,6 +62,7 @@ import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
 import { createAppearance, SIZES, THEMES } from './appearance.js'
 import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled.js'
+import { readScore } from './score.js'
 import { openSettings } from './settings.js'
 import { openLanguage } from './i18n.js'
 import { SOUNDS_FILE } from './sound-file.js'
@@ -154,6 +156,7 @@ const EFFECT = {
   keepKeys: 230,
   copyImport: 228,
   findHits: 133,
+  copySound: 268,
   stopHits: 134,
   makeVoices: 241,
   stopVoices: 242,
@@ -258,6 +261,7 @@ const folderPicker = document.getElementById('audio-folder')
 const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks,.bloodbackup' })
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
+const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml' })
 
 let ui = null
 let revision = 0n
@@ -784,6 +788,29 @@ const freezer = createFreezer({
   status,
   report: show,
 })
+const capture = createCapture({
+  app: captureCalls(),
+  audio,
+  wasm: loadEngine,
+  newEngine,
+  companion: () => liveCompanion && { companion: liveCompanion, plugins: livePlugins },
+  desk: {
+    problem(track) {
+      if (songPlaying) return 'the song began to play'
+      if (take || !recorder?.opened()) return 'the input is in use or closed'
+      return midiOut.ready(track) ? '' : 'the synth is not connected, or its track is muted'
+    },
+    play: (...note) => midiOut.play(...note),
+    start: (channels) => recorder.start(undefined, null, channels),
+    stop: (at) => recorder.stop(at),
+    time: () => audio.context().currentTime,
+    wait: (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000)),
+  },
+  importSample,
+  store,
+  inTurn: (run) => new Promise((resolve) => enqueue(() => run().finally(resolve))),
+  report: show,
+})
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: onPluginEvent, onReady: useCompanion })
 const controls = createControls({
   settings,
@@ -804,6 +831,7 @@ const controls = createControls({
 })
 let companionTried = false
 let liveCompanion
+let livePlugins = []
 let notesKept = 0
 const liveTake = createLiveTake({
   rate: audio.sampleRate,
@@ -839,6 +867,7 @@ const layerKeys = createLayerKeys()
 const playChord = createChordSound(audio.context)
 const livePlay = createLivePlay({
   context: audio.context,
+  pedal: (...step) => audio.pedal(...step),
   play(track, pitch, velocity, on) {
     const outside = midiOut.play(track, pitch, velocity, on)
     // The engine plays the layers of what it plays. Hardware synths are not in it.
@@ -1053,6 +1082,8 @@ try {
   if (clicks) opened.exports.app_use_clicks(opened.handle, clicks.level, clicks.sound, clicks.parts, clicks.time)
   const notesHeight = settings.get('notesHeight')
   if (Number.isFinite(notesHeight)) opened.exports.app_notes_height(opened.handle, notesHeight)
+  const instrumentHeight = settings.get('instrumentHeight')
+  if (Number.isFinite(instrumentHeight)) opened.exports.app_instrument_height(opened.handle, instrumentHeight)
   const ruler = settings.get('ruler')
   if (ruler === 0 || ruler === 1 || ruler === 2) opened.exports.app_ruler_mode(opened.handle, ruler)
   const keys = settings.get('shortcuts')
@@ -1368,7 +1399,7 @@ function perform(effect, argument) {
       return enqueue(() => openProjectFile(file))
     }
     case EFFECT.chooseMidi:
-      return midiPicker.click()
+      return (argument ? scorePicker : midiPicker).click()
     case EFFECT.saveMidi:
       return saveMidi(MIDI_NAMES[argument])
     case EFFECT.saveSheet:
@@ -1446,6 +1477,8 @@ function perform(effect, argument) {
       const json = tracksJson()
       return enqueue(() => addFriendsTracks({ json, samples }))
     }
+    case EFFECT.copySound:
+      return argument ? settle(capture.start()) : capture.stop()
     case EFFECT.render:
       return enqueue(freezer.run)
     case EFFECT.preferences:
@@ -1662,6 +1695,27 @@ function renderCalls() {
   }
 }
 
+/** The functions of the app for sampled copies of instruments. */
+function captureCalls() {
+  const text = (bytes) => new TextDecoder().decode(bytes)
+  const read = (name, Type, ...args) => pull(ui.exports, Type, (ptr, length) => ui.exports[name](ui.handle, ...args, ptr, length))
+  const woken = (answer) => {
+    ui.wake()
+    return answer
+  }
+  return {
+    request: () => JSON.parse(text(read('app_copy_request', Uint8Array)) || 'null'),
+    notes: (rows, seconds) => !!lend(ui.exports, [Float64Array.from(rows)], (ptr, length) => ui.exports.app_copy_notes(ui.handle, ptr, length, seconds)),
+    input: (device) => read('app_copy_input', Float64Array, device),
+    plugins: () => JSON.parse(text(read('app_copy_plugins', Uint8Array)) || '[]'),
+    state: (device) => text(read('app_copy_state', Uint8Array, device)),
+    sound: (device, sample, seconds) => !!ui.exports.app_copy_sound(ui.handle, device, sample, seconds),
+    progress: (done, left) => woken(!!ui.exports.app_copy_progress(ui.handle, done, left)),
+    done: (ids, rows) => woken(lend(ui.exports, [Uint32Array.from(ids), Float64Array.from(rows)], (...slices) => ui.exports.app_copy_done(ui.handle, ...slices))),
+    cancel: (id) => ui.exports.app_import_cancel(ui.handle, id),
+  }
+}
+
 /** The functions of the app for clips that follow the tempo. */
 function stretchCalls() {
   const read = (name, Type) => pull(ui.exports, Type, (ptr, length) => ui.exports[name](ui.handle, ptr, length))
@@ -1682,11 +1736,13 @@ function onPluginEvent(message) {
   // The space bar in the window of a plugin plays the song as it does here.
   if (message.event === 'space') return runCommand(message.shift ? 'Continue from where playback stopped' : 'Play or stop')
   pluginTracks.onEvent(message)
+  capture.onEvent(message)
 }
 
 function useCompanion(companion, list = []) {
   const had = liveCompanion
   liveCompanion = companion
+  livePlugins = list
   pluginTracks.use(companion, list)
   if (!ui) return
   if (companion) trouble('companion', '')
@@ -1834,6 +1890,7 @@ function saveBeforeLeaving() {
   // Under the name `carry`, earlier versions could store false without being asked.
   settings.set('carryLanes', !!exports.app_carry(handle, 2))
   settings.set('notesHeight', exports.app_notes_height(handle, -1))
+  settings.set('instrumentHeight', exports.app_instrument_height(handle, -1))
   settings.set('ruler', exports.app_ruler_mode(handle, 3))
   const view = { zoom: exports.app_view(handle, 0), left: exports.app_view(handle, 1), top: exports.app_view(handle, 2) }
   if (validView(view)) settings.set('arrangement', view)
@@ -1946,7 +2003,7 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openVideo: (file) => film.open(file), importMidi, importFile,
+  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openVideo: (file) => film.open(file), importMidi, importScore, importFile,
 })
 
 /** Feeding the last frame already fills Project audio. A point also places the sample on the lanes. */
@@ -2043,6 +2100,7 @@ function inputRoutes() {
 
 function onRecordingProblem(text, ended, passing) {
   lastProblem = text
+  if (capture.problem(text, ended)) return
   if (passing) inform(text)
   else show(text)
   if (!ended) return
@@ -2351,6 +2409,16 @@ async function importMidi(file, x, y) {
   const bytes = new Uint8Array(await file.arrayBuffer())
   status('')
   lend(exports, [name, bytes], (...slices) => exports.app_midi_import(handle, ...slices, x, y))
+  ui.wake()
+}
+
+/** Hands sheet music to the app, which shows what is in it, or says in the status bar why it cannot. */
+async function importScore(file, x, y) {
+  const { exports, handle } = ui
+  const bytes = await readScore(file)
+  const name = new TextEncoder().encode(file.name.replace(/\.[^.]+$/, '') || file.name)
+  status('')
+  lend(exports, [name, bytes], (...slices) => exports.app_score_open(handle, ...slices, x, y))
   ui.wake()
 }
 
@@ -3472,7 +3540,7 @@ async function measureWav(wav) {
   return pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
 }
 
-for (const input of [picker, midiPicker]) {
+for (const input of [picker, midiPicker, scorePicker]) {
   input.addEventListener('change', () => {
     const files = [...input.files]
     input.value = ''
