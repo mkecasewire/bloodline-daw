@@ -36,10 +36,10 @@ pub fn Session.export_tracks(s: Session, ids: [u32]) -> Option<str> {
     if tracks.is_empty() { return .None }
     for t in mut tracks { t.sends.retain { x => has(sent, x.to) } }
     let small = Session.new()
-    small.p = Project {
+    small.p = with_texts(s, Project {
         name: s.p.name.clone(), bpm: s.p.bpm.clone(), beats_per_bar: s.p.beats_per_bar.clone(), tracks
         clips: [c.clone() for c in s.p.clips if has(sent, c.track)], next_id: s.p.next_id, ..empty_project()
-    }
+    })
     prune_lanes(mut small.p)
     prune_keys(mut small.p)
     small.samples = [x.clone() for x in s.samples if uses(small.p, x.id)]
@@ -83,6 +83,7 @@ pub fn Session.add_tracks(mut s: Session, file: [u8], samples: [(u32, u32)]) -> 
         check(same, "the audio does not match the tracks")?
         sources.push(samples[k])
     }
+    other.p = with_texts(other, other.p)
     let over = too_many(s, other, new)
     check(over.is_empty(), "the song would have too many ${std.text.join(over, ", ")}")?
     s.commit()

@@ -185,7 +185,7 @@ test('a second folder brings missing recordings, and no set twice', async () => 
 
 test('a file of another project is not taken for one that is missing', async () => {
   const wanted = 'K:/Old/A Project/Samples/Imported/kick.wav'
-  const { row, sets, quiet } = table()
+  const { rows, row, sets, quiet } = table()
   await sets.look(
     walk(
       folder('Sets', {
@@ -197,6 +197,15 @@ test('a file of another project is not taken for one that is missing', async () 
   )
   await quiet()
   assert.deepEqual([row('A').there, row('C').there, row('B').there], [0, 1, 1])
+  // The usual import asks the same list, with only the file of the set.
+  const ask = async (name) => {
+    const { file: opened } = await sets.open(rows.indexOf(row(name)))
+    const unsure = []
+    const [found] = await sets.search([{ path: wanted, size: 0 }], { set: opened, onUnsure: (_, place) => unsure.push(place) })
+    return found ? await found.text() : unsure[0]
+  }
+  assert.equal(await ask('C'), 'its own')
+  assert.match(await ask('A'), /^Sets\/. (renamed|Project)\/Samples\/Imported$/)
 })
 
 test('a folder that cannot be read is left out', async () => {

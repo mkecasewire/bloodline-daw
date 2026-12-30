@@ -55,7 +55,7 @@ test "the panel asks for the chosen effect, its settings and the room before the
 
 test "every effect has a page for every setting, and each fits its slider and field" {
     let r = effect_rig()
-    for kind in clip_effects() {
+    for kind in catalog.EFFECTS {
         on_clip_effect(mut r.m, .Choose { kind })
         let seen = 0u64
         for page in 0..effect_pages(r.m.clip_effect).2 {
