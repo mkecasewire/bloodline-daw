@@ -1,0 +1,100 @@
+/// Sheet music: the preview, what comes in, and files that our own export wrote.
+namespace app;
+
+priv const SONG_XML: str = "<score-partwise><work><work-title>Evening</work-title></work><part-list><score-part id=\"P1\"><part-name>Soprano</part-name></score-part><score-part id=\"P2\"><part-name>Cello</part-name></score-part><score-part id=\"P3\"><part-name>Silent</part-name></score-part></part-list><part id=\"P1\"><measure><attributes><divisions>1</divisions><key><fifths>-1</fifths><mode>minor</mode></key><time><beats>3</beats><beat-type>4</beat-type></time></attributes><harmony/><direction><direction-type><rehearsal>Verse</rehearsal></direction-type><sound tempo=\"96\"/></direction><note><pitch><step>D</step><octave>5</octave></pitch><duration>3</duration><lyric><text>and/or</text></lyric></note><barline><repeat direction=\"backward\"/></barline></measure></part><part id=\"P2\"><measure><note><pitch><step>D</step><octave>3</octave></pitch><duration>3</duration></note></measure></part><part id=\"P3\"><measure/></part></score-partwise>"
+
+test "sheet music shows a preview, and Import adds its parts" {
+    let r = Rig.empty()
+    assert r.m.open_score("tune", std.bytes.of_str(SONG_XML), -1.0, -1.0) && r.m.menu is .Score && r.m.song.project().tracks.is_empty()
+    r.redraw()
+    let .Some(x) = r.m.score else { assert false; return }
+    assert score_summary(x.music) == "3 parts, 1 bar (2 with repeats), 96 BPM, 3/4"
+    assert ["${a}: $b" for (a, b) in score_rows(x.music)] == ["Soprano: Choir, 2 notes", "Cello: Cello, 2 notes", "Silent: no notes, left out", "Left out: 1 chord symbol"]
+    r.press_button("Import")
+    let p = r.m.song.project()
+    assert r.m.menu is .None && [t.name.clone() for t in p.tracks] == ["Soprano", "Cello"] && clips(r) == "0:0+6 1:0+6"
+    assert r.m.notice == "Imported 2 parts from tune at 96 BPM. Left out: 1 chord symbol."
+    assert r.m.bars().at(0.0) == 3 && r.m.song.song_key() == .Some(session.SongKey { tonic: 2, scale: 1 }) && r.m.song.notepad() == "and/or"
+    assert [x.name.clone() for x in p.markers] == ["Verse"]
+    assert r.m.song.undo() && r.m.song.project().tracks.is_empty() && r.m.song.song_key().is_none()
+}
+
+test "Escape leaves the song alone, and damaged sheet music is refused with a sentence" {
+    let r = Rig.empty()
+    assert r.m.open_score("tune", std.bytes.of_str(SONG_XML), -1.0, -1.0)
+    r.redraw()
+    r.press_button("Cancel")
+    assert r.m.menu is .None && r.m.score.is_none() && r.m.song.project().tracks.is_empty()
+    assert !r.m.open_score("tune", std.bytes.of_str(SONG_XML[0..400]), -1.0, -1.0)
+    assert r.m.menu is .None && r.m.notice == "tune was not imported: the file is damaged."
+    assert !r.m.open_score("tune", std.bytes.of_str(SONG_XML), std.f64.NAN, 0.0)
+}
+
+test "the preview of sixty parts has pages, and all sixty come in" {
+    let (heads, parts) = ("", "")
+    for i in 1..=60u64 {
+        heads.push("<score-part id=\"P$i\"><part-name>Player $i</part-name></score-part>")
+        parts.push("<part id=\"P$i\"><measure><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note></measure></part>")
+    }
+    let r = Rig.empty()
+    assert r.m.open_score("band", std.bytes.of_str("<score-partwise><part-list>$heads</part-list>$parts</score-partwise>"), -1.0, -1.0)
+    r.redraw()
+    assert r.controls("Next").len() == 1 && r.controls("Previous").is_empty()
+    for _ in 0..3u64 { r.press_button("Next") }
+    assert r.controls("Next").is_empty() && r.controls("Previous").len() == 1
+    r.press_button("Import")
+    assert r.m.song.project().tracks.len() == 60 && r.m.song.project().clips.len() == 60
+}
+
+// The notes of a song in 1/24 beats, as our sheet music holds them.
+priv fn in_ticks(song: midi.Song) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in song.tracks {
+        let row = "${t.name} ${t.channel == 9} ${if t.program is .Some(p) { p.number } else { 255 }}:"
+        // By start, then by pitch.
+        let xs = [(std.f64.round(n.start * 24.0).to_u64() * 128 + n.pitch.to_u64(), std.f64.round(n.length * 24.0).to_u64()) for n in t.notes]
+        xs.sort_by { a, b => a.0.cmp(b.0) }
+        for (at, length) in xs { row.push(" ${at / 128}+$length:${at % 128}") }
+        out.push(row)
+    }
+    out
+}
+
+
+test "what our own export writes comes back the same" {
+    let third: f64 = 1.0 / 3.0
+    let song = midi.Song {
+        tracks: [
+            // Ties over bar lines, triplets, dots and a chord; a transposing one; a piano with two staves; drums.
+            gm("Flute & <co>", 0, 73, [(0.0, 1.5, 72), (1.5, 0.5, 74), (2.0, third, 76), (2.0 + third, third, 77), (2.0 + 2.0 * third, third, 79), (3.0, 4.0, 81), (7.0, 1.0, 72), (7.0, 1.0, 76), (11.0, 0.5, 96)])
+            gm("Alto sax", 1, 65, [(0.0, 4.0, 58), (4.0, 2.0, 61), (6.0, 5.0, 63)])
+            gm("Piano", 2, 0, [(0.0, 4.0, 36), (0.0, 1.0, 72), (1.0, 3.0, 76), (4.0, 0.5, 40), (4.5, 6.5, 84)])
+            part("Drums", 9, [(0.0, 1.0, 36), (0.0, 1.0, 42), (1.0, 1.0, 38), (2.0, 0.5, 42), (2.5, 0.5, 46)])
+        ]
+        tempos: [midi.Tempo { beat: 0.0, bpm: 93.5 }, midi.Tempo { beat: 8.0, bpm: 140.0 }]
+        signatures: [midi.Signature { beat: 0.0, numerator: 4, denominator: 4 }, midi.Signature { beat: 8.0, numerator: 6, denominator: 8 }]
+        keys: [midi.Key { beat: 0.0, sharps: -3, minor: true }]
+        markers: [midi.Text { beat: 8.0, text: "Chorus" }]
+    }
+    let sheet = score.build(song, score.Options { title: "A & B" })?
+    let back = scoreread.read(std.bytes.of_str(score.musicxml(sheet)))?
+    assert in_ticks(back.song) == in_ticks(song)
+    assert back.title == "A & B" && back.left_out.is_empty() && back.written == back.played
+    assert back.song.tempos == song.tempos && back.song.markers == song.markers && back.song.keys == song.keys
+    assert [(s.beat, s.numerator, s.denominator) for s in back.song.signatures] == [(0.0, 4, 4), (8.0, 6, 8)]
+
+    // The same page again, with its loudness.
+    let again = score.build(back.song, score.Options { title: "A & B" })?
+    assert score.musicxml(again) == score.musicxml(sheet)
+}
+
+test "swung eighths come back swung" {
+    let swing: Vec<(f64, f64, u8)> = []
+    for i in 0..16u64 {
+        swing.push((i.to_f64(), 2.0 / 3.0, 60))
+        swing.push((i.to_f64() + 2.0 / 3.0, 1.0 / 3.0, 64))
+    }
+    let song = midi.Song { tracks: [gm("Lead", 0, 73, swing)] }
+    let sheet = score.build(song, score.Options {})?
+    assert sheet.swing && in_ticks(scoreread.read(std.bytes.of_str(score.musicxml(sheet)))?.song) == in_ticks(song)
+}

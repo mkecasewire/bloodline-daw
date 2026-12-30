@@ -1,0 +1,112 @@
+/// Sheet music from MusicXML: a preview of its parts, then a track for each.
+namespace app;
+
+// `CHOOSE_MIDI` with 1 asks for sheet music.
+priv const CHOOSE_SCORE: f64 = 1.0
+priv const SCORE_ROW: f64 = 20.0
+
+/// Sheet music that waits for the user to choose Import, and where it was dropped.
+pub struct ScoreImport { pub name: str, pub music: scoreread.Music, pub x: f64, pub y: f64, pub page: u64 = 0 }
+
+/// Actions of the preview.
+@derive(Copy, Eq)
+pub enum ScoreMsg { Choose, Page { page: u64 }, Build }
+
+/// Reads sheet music and shows what is in it, without touching the song. It goes where it was dropped, or to the start marker
+/// for a negative x. False for a file that cannot be read; the status bar says why.
+pub fn Model.open_score(mut m: Model, name: str, data: [u8], x: f64, y: f64) -> bool {
+    if !x.is_finite() || !y.is_finite() { return false }
+    m.finish_edit()
+    m.cancel_drag()
+    m.stale = true
+    if m.taking() { m.notice = stop_first("import sheet music"); return false }
+    let music = scoreread.read(data) catch { scoreread.Refused { reason } => {
+        m.notice = "$name was not imported: $reason."
+        return false
+    } }
+    m.notice = ""
+    m.score = .Some(ScoreImport { name: name.clone(), music, x, y })
+    m.menu = .Score
+    true
+}
+
+priv fn score_command(mut m: Model, msg: ScoreMsg) {
+    if msg is .Choose { m.ask(CHOOSE_MIDI, CHOOSE_SCORE); return }
+    let .Some(s) = std.mem.replace(mut m.score, .None) else { return }
+    if msg is .Page { page } {
+        s.page = page
+        m.score = .Some(s)
+        m.menu = .Score
+        return
+    }
+    m.finish_edit()
+    m.stale = true
+    if m.taking() { m.notice = stop_first("import sheet music"); return }
+    let key: Option<session.SongKey> = .None
+    if !s.music.song.keys.is_empty() { key = .Some(score_key(s.music.song.keys[0])) }
+    let _ = m.place_song(s.name, s.music.song, s.music.words, key, move s.music.left_out, s.x, s.y)
+}
+
+// Seven semitones up for each sharp, and minor keys three below the major one with the same signs.
+priv fn score_key(k: midi.Key) -> session.SongKey {
+    let home = if k.minor { 9i64 } else { 0 }
+    session.SongKey { tonic: ((home + k.sharps.to_i64() * 7 + 120) % 12).to_u32(), scale: if k.minor { 1 } else { 0 } }
+}
+
+priv fn score_summary(s: scoreread.Music) -> str {
+    let repeats = if s.played == s.written { "" } else { " (${s.played} with repeats)" }
+    "${counted(s.parts.len(), "part")}, ${counted(s.written, "bar")}$repeats, ${tempo_text(s.bpm)}, ${s.numerator}/${s.denominator}"
+}
+
+// What each part is called and plays, and then what is left out.
+priv fn score_rows(s: scoreread.Music) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for p in s.parts {
+        let sound = if p.drums { "Drums" } else if p.program is .Some(x) { general_name(x) } else { "Synth" }
+        out.push((p.name.clone(), if p.notes == 0 { "no notes, left out" } else { "$sound, ${counted(p.notes, "note")}" }))
+    }
+    for x in s.left_out { out.push(("Left out", x.clone())) }
+    out
+}
+
+priv fn draw_score(mut v: ui.View<Msg>, m: Model, x: ScoreImport) {
+    let s: view scoreread.Music = x.music
+    let parts = s.parts.len()
+    let rows = score_rows(s)
+    let total = rows.len()
+    let size = std.f64.clamp(std.f64.floor((m.h - 190.0) / SCORE_ROW), 1.0, 18.0).to_u64()
+    let pages = std.num.max(1, (total + size - 1) / size)
+    let page = std.num.min(x.page, pages - 1)
+    let (w, h) = (std.f64.min(m.w - 20.0, 560.0), 152.0 + std.num.min(size, total).to_f64() * SCORE_ROW)
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.stack("score", ui.Box { h: .Fill }) { mut v =>
+            let small = ui.Font.sized(11.0, 0)
+            write(mut v, "Import “${if s.title.is_empty() { x.name } else { s.title }}”", 16.0, 12.0, w - 32.0, 18.0, TEXT, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
+            write(mut v, score_summary(s), 16.0, 33.0, w - 32.0, 16.0, TEXT, small)
+            for i in page * size..std.num.min(total, page * size + size) {
+                let y = 60.0 + (i - page * size).to_f64() * SCORE_ROW
+                write(mut v, rows[i].0, 16.0, y, 170.0, 16.0, if i < parts { TEXT } else { DIM_TEXT }, small)
+                write(mut v, rows[i].1, 194.0, y, w - 210.0, 16.0, if i < parts { DIM_TEXT } else { TEXT }, small)
+            }
+            write(mut v, "Each part becomes a track with an instrument that suits it.", 16.0, h - 72.0, w - 32.0, 16.0, DIM_TEXT, small)
+            let pad = ui.Insets { left: 16.0, top: (h - 39.0).to_f32(), right: 16.0, bottom: 0.0 }
+            v.row("actions", ui.Box { pad, gap: 8.0, w: .Fill, h: .Fill }) { mut v =>
+                if page > 0 { button(mut v, "prev", "Previous", .Plain, 76.0, 26.0, false, Msg.Score { msg: .Page { page: page - 1 } }) }
+                if page + 1 < pages { button(mut v, "next", "Next", .Plain, 76.0, 26.0, false, Msg.Score { msg: .Page { page: page + 1 } }) }
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 76.0, 26.0, false, Msg.Escape)
+                button(mut v, "import", "Import", .On, 76.0, 26.0, false, Msg.Score { msg: .Build })
+            }
+        }
+    }
+}
+
+/// Shows what is in sheet music, a MusicXML file that is not packed, before it is imported where it was dropped or at the start
+/// marker for a negative x. False for a file that cannot be read.
+@export("app_score_open")
+pub fn app_score_open(handle: u64, name: [u8], file: [u8], x: f32, y: f32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.open_score(text, file, x.to_f64(), y.to_f64())
+}

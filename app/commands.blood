@@ -113,6 +113,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Import audio", msg: .Import },
         Command { name: "Import a folder…", msg: .ImportFolder },
         Command { name: "Import MIDI", msg: .ImportMidi },
+        Command { name: "Import sheet music…", msg: .Score { msg: .Choose } },
         Command { name: "Import from Ableton…", msg: .OpenLiveSet },
         Command { name: "Look through Ableton sets…", msg: .LiveSets { msg: .Open } },
         Command { name: "Import REAPER project…", msg: .Reaper { msg: .Choose } },

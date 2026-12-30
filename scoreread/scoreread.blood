@@ -1,0 +1,193 @@
+/// Reads sheet music from MusicXML into the notes that are played: repeats and endings played out, ties joined, and
+/// transposing instruments at the pitch that is heard.
+namespace scoreread
+
+/// The most bars, with all repeats played, and the most notes.
+pub const MAX_BARS: u64 = 20_000
+pub const MAX_NOTES: u64 = 1_000_000
+priv const MAX_PARTS: u64 = 500
+// Bars of all parts together, as written.
+priv const MAX_CELLS: u64 = 1_000_000
+// Tempos, pedals and markers, with all repeats played.
+priv const MAX_MARKS: u64 = 100_000
+// The longest bar, in beats.
+priv const MAX_BAR: f64 = 4096.0
+// Beats closer than this are the same.
+priv const NEAR: f64 = 0.000001
+
+/// One line of the preview: a player and what they play.
+@derive(Eq, Show)
+pub struct Part { pub name: str, pub program: Option<u8> = .None, pub drums: bool = false, pub notes: u64 = 0 }
+
+/// Sheet music as it is played. `song` has one track for each part, also for those without notes.
+pub struct Music {
+    pub title: str = ""
+    pub parts: Vec<Part> = []
+    /// Bars as written, and as played with their repeats.
+    pub written: u64 = 0
+    pub played: u64 = 0
+    /// The first tempo and time signature.
+    pub bpm: f64 = 120.0
+    pub numerator: u8 = 4
+    pub denominator: u32 = 4
+    pub song: midi.Song = midi.Song {}
+    /// The lyrics as text, by part and verse.
+    pub words: str = ""
+    /// What does not come in, each with how often.
+    pub left_out: Vec<str> = []
+}
+
+// What was found and is not kept.
+priv struct Lost {
+    chords: u64 = 0, hairpins: u64 = 0, ornaments: u64 = 0, arpeggios: u64 = 0, slides: u64 = 0, holds: u64 = 0, cues: u64 = 0
+    words: u64 = 0, microtones: u64 = 0, range: u64 = 0, drums: u64 = 0, jumps: u64 = 0
+}
+
+priv fn Lost.lines(x: Lost) -> Vec<str> {
+    let out: Vec<str> = []
+    for (n, one, many) in [
+        (x.chords, "chord symbol", "chord symbols")
+        (x.hairpins, "crescendo or diminuendo", "crescendos and diminuendos")
+        (x.ornaments, "trill or other ornament", "trills and other ornaments")
+        (x.arpeggios, "arpeggio", "arpeggios")
+        (x.slides, "slide", "slides")
+        (x.holds, "fermata", "fermatas")
+        (x.cues, "cue note", "cue notes")
+        (x.words, "written instruction", "written instructions")
+        (x.microtones, "note between two semitones, which was rounded", "notes between two semitones, which were rounded")
+        (x.range, "note out of range", "notes out of range")
+        (x.drums, "drum note without a sound", "drum notes without a sound")
+        (x.jumps, "jump to a sign that is missing", "jumps to a sign that is missing")
+    ] {
+        if n > 0 { out.push("$n ${if n == 1 { one } else { many }}") }
+    }
+    out
+}
+
+/// Reads a MusicXML file that is not packed, in UTF-8.
+pub fn read(data: [u8]) -> Music fails { Refused } {
+    let doc = parse(data)?
+    let root = doc.first(0)
+    while doc.next(root) != 0 && !doc.is(root, "score-partwise") && !doc.is(root, "score-timewise") { root = doc.next(root) }
+    let by_time = doc.is(root, "score-timewise")
+    if !by_time && !doc.is(root, "score-partwise") { fail refuse("it is not sheet music in MusicXML") }
+    let players = players_of(doc, root, by_time)?
+    let written: u64 = 0
+    for p in players { written = std.num.max(written, p.bars.len()) }
+    if written == 0 { fail refuse("it has no bars") }
+    if written > MAX_BARS { fail refuse("it has more than $MAX_BARS bars") }
+    if written * players.len() > MAX_CELLS { fail refuse("it has too many parts and bars") }
+
+    let lost = Lost {}
+    let bars: Vec<Bar> = Vec.from_fn(written) { _ => Bar { meter: (4, 4), swing: (0.5, 1.0) } }
+    let ours = doc.text(root, "identification/encoding/software") == "Bloodline"
+    let staves: Vec<Vec<PartBar>> = []
+    let sung: Vec<str> = []
+    for p in players {
+        let r = PartReader { mode: if ours { .Ours } else { .Others }, instruments: p.instruments.clone(), first: staves.is_empty() }
+        let own: Vec<PartBar> = []
+        for i in 0..p.bars.len() { own.push(r.bar(doc, p.bars[i], mut bars[i], mut lost)?) }
+        staves.push(move own)
+        sung.push(r.verses())
+    }
+    settle(mut bars)
+    let order = play_order(bars, mut lost)?
+    let out = play(players, bars, staves, order)?
+    out.written = written
+    out.played = order.len()
+    out.title = doc.text(root, "work/work-title")
+    if out.title.is_empty() { out.title = doc.text(root, "movement-title") }
+    out.words = words_of(players, sung)
+    out.left_out = lost.lines()
+    out
+}
+
+// A part as the head of the file describes it, and its bars.
+priv struct Player { name: str, instruments: Vec<Instrument> = [], volume: Option<f64> = .None, pan: f64 = 0.0, bars: Vec<u32> = [] }
+
+// One sound of a part. `key` is the drum that notes without a pitch play.
+priv struct Instrument { id: str, program: Option<u8> = .None, key: Option<u8> = .None, drums: bool = false }
+
+priv fn whole(x: Option<f64>, from: f64, to: f64) -> Option<u8> {
+    if x is .Some(v) && v >= from && v <= to { .Some((v - from).to_u8()) } else { .None }
+}
+
+priv fn players_of(d: Doc, root: u32, by_time: bool) -> Vec<Player> fails { Refused } {
+    let players: Vec<Player> = []
+    let place = Map.new<str, u64>()
+    for n in d.all(d.find(root, "part-list"), "score-part") {
+        if players.len() == MAX_PARTS { fail refuse("it has more than $MAX_PARTS parts") }
+        let p = Player { name: d.text(n, "part-name") }
+        let sound = d.text(n, "score-instrument/instrument-sound")
+        for m in d.all(n, "midi-instrument") {
+            let i = Instrument {
+                id: d.attr(m, "id"), program: whole(d.num(m, "midi-program"), 1.0, 128.0)
+                key: whole(d.num(m, "midi-unpitched"), 1.0, 128.0), drums: d.num(m, "midi-channel") == .Some(10.0)
+            }
+            if p.volume.is_none() {
+                p.volume = d.num(m, "volume")
+                p.pan = d.num(m, "pan") ?? 0.0
+            }
+            p.instruments.push(move i)
+        }
+        if p.name.is_empty() { p.name = d.text(n, "score-instrument/instrument-name") }
+        if p.name.is_empty() { p.name = "Part ${players.len() + 1}" }
+        if p.instruments.is_empty() { p.instruments.push(Instrument { id: "", program: program_for("$sound ${p.name}") }) }
+        else if p.instruments[0].program.is_none() && !p.instruments[0].drums { p.instruments[0].program = program_for("$sound ${p.name}") }
+        place.insert(d.attr(n, "id"), players.len())
+        players.push(move p)
+    }
+    if players.is_empty() { fail refuse("it lists no parts") }
+    if by_time {
+        let count: u64 = 0
+        for m in d.all(root, "measure") {
+            for n in d.all(m, "part") {
+                let .Some(i) = place.get_cloned(d.attr(n, "id")) else { fail refuse("a part of it is not in its list of parts") }
+                // Somebody may rest without a word.
+                if players[i].bars.len() > count { fail refuse(DAMAGED) }
+                while players[i].bars.len() < count { players[i].bars.push(0) }
+                players[i].bars.push(n)
+            }
+            count += 1
+            if count > MAX_BARS { fail refuse("it has more than $MAX_BARS bars") }
+        }
+    } else {
+        for n in d.all(root, "part") {
+            let .Some(i) = place.get_cloned(d.attr(n, "id")) else { fail refuse("a part of it is not in its list of parts") }
+            if !players[i].bars.is_empty() { fail refuse("it has a part twice") }
+            players[i].bars = d.all(n, "measure")
+        }
+    }
+    players
+}
+
+// The standard instrument for a name in any of the languages that scores mostly have. The first match counts.
+priv const NAMES: [(str, u8); 62] = [
+    ("violoncello", 42), ("cello", 42), ("double bass", 43), ("contrabass", 43), ("kontrabass", 43), ("string bass", 43), ("viola", 41), ("bratsche", 41)
+    ("violin", 40), ("violine", 40), ("geige", 40), ("fiddle", 110), ("harpsichord", 6), ("cembalo", 6), ("glockenspiel", 9), ("vibraphone", 11)
+    ("marimba", 12), ("xylophone", 13), ("celesta", 8), ("timpani", 47), ("pauken", 47), ("organ", 19), ("orgel", 19), ("accordion", 21), ("akkordeon", 21)
+    ("harmonica", 22), ("harp", 46), ("harfe", 46), ("electric guitar", 27), ("guitar", 24), ("gitarre", 24), ("bass guitar", 33), ("electric bass", 33)
+    ("ukulele", 24), ("banjo", 105), ("mandolin", 25), ("piccolo", 72), ("flute", 73), ("flöte", 73), ("recorder", 74), ("english horn", 69), ("oboe", 68)
+    ("clarinet", 71), ("klarinette", 71), ("bassoon", 70), ("fagott", 70), ("soprano sax", 64), ("tenor sax", 66), ("baritone sax", 67), ("sax", 65)
+    ("trumpet", 56), ("trompete", 56), ("trombone", 57), ("posaune", 57), ("tuba", 58), ("horn", 60), ("strings", 48), ("piano", 0), ("klavier", 0)
+    ("voice", 52), ("choir", 52), ("bass", 32)
+]
+priv const SINGERS: [str; 9] = ["soprano", "mezzo", "alto", "tenor", "baritone", "sopran", "chor", "solo", "vocal"]
+
+priv fn program_for(name: str) -> Option<u8> {
+    let low = name.lower()
+    for (word, program) in NAMES { if low.contains(word) { return .Some(program) } }
+    for word in SINGERS { if low.contains(word) { return .Some(52) } }
+    .None
+}
+
+// The lyrics of all parts. Parts that sing the same words share them.
+priv fn words_of(players: [Player], sung: [str]) -> str {
+    let kept: Vec<u64> = []
+    for i in 0..sung.len() {
+        if !sung[i].is_empty() && !kept.any({ k => sung[k] == sung[i] }) { kept.push(i) }
+    }
+    let out: Vec<str> = []
+    for i in kept { out.push(if kept.len() > 1 { "${players[i].name}:\n${sung[i]}" } else { sung[i].clone() }) }
+    std.text.join(out, "\n\n")
+}

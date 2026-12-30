@@ -25,13 +25,20 @@ pub fn Model.import_midi(mut m: Model, name: str, bytes: [u8], x: f64, y: f64) -
         .Ok(d) => move d.song
         .Err(e) => { m.notice = "$name was not imported. ${midi.Error.reason(e)}"; return false }
     }
+    let words = lyrics_of(song)
+    m.place_song(name, song, words, .None, [], x, y)
+}
+
+/// Adds the parts of a song as `import_midi` does. `words` are its lyrics, `key` is for a project without clips and without
+/// a key, and `left_out` is what the reader of the file did not keep.
+fn Model.place_song(mut m: Model, name: str, song: midi.Song, words: str, key: Option<session.SongKey>, move left_out: Vec<str>, x: f64, y: f64) -> bool {
     let parts = sound_parts(song)
     if parts.is_empty() { m.notice = "$name was not imported: it has no notes."; return false }
 
     let at = if m.on_lanes(x, y) { m.snapped(m.beat_at(x), false) } else { m.marker }
     let empty = m.song.project().clips.is_empty()
-    let left_out: Vec<str> = []
     m.song.begin()
+    if empty && key.is_some() && m.song.song_key().is_none() { m.song.set_song_key(key) }
     take_time(mut m, song, at, empty, mut left_out)
     let homeless = place_markers(mut m, song, at, empty)
     let made: Vec<u32> = []
@@ -73,7 +80,7 @@ pub fn Model.import_midi(mut m: Model, name: str, bytes: [u8], x: f64, y: f64) -
     if still { left_out.push("pitch bends, modulation and pressure without room") }
     if steady { left_out.push("moves of volume and pan without room") }
     if homeless > 0 { left_out.push("${counted(homeless, "marker")} without room or on the place of another") }
-    if !place_lyrics(mut m, song) { left_out.push("lyrics that are too long for the notes beside the song") }
+    if !place_lyrics(mut m, words) { left_out.push("lyrics that are too long for the notes beside the song") }
     list_expression(song, mut left_out)
     m.track = if m.song.clip(made[0]) is .Some(c) { .Some(c.track) } else { .None }
     m.notice = "Imported ${counted(made.len(), "part")} from $name at ${tempo_text(m.bpm().start())}."

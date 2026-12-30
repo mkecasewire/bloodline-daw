@@ -1,0 +1,220 @@
+/// The order in which bars are played, and the notes in that order.
+namespace scoreread
+
+priv const DRUMS: u8 = 9
+priv const PEDAL: u8 = 64
+
+// The bars in the order they are played. Repeats may lie inside others, and are played again each time. After a jump back
+// to the start or a sign, repeats are played once, with their last ending.
+priv fn play_order(bars: [Bar], mut lost: Lost) -> Vec<u64> fails { Refused } {
+    // The bar that a repeat begins with, for the bar where it ends and for those where its endings begin; how often it is
+    // played, by its first bar; and the bar after the ending that begins here.
+    let home: Vec<u64> = Vec.filled(bars.len(), 0u64)
+    let root: Vec<u64> = Vec.filled(bars.len(), 0u64)
+    let rounds: Vec<u64> = Vec.filled(bars.len(), 1u64)
+    let after: Vec<u64> = Vec.filled(bars.len(), 0u64)
+    let open: Vec<u64> = []
+    // Where a repeat without a beginning starts.
+    let free: u64 = 0
+    let ending: Option<u64> = .None
+    for i in 0..bars.len() {
+        let b: view Bar = bars[i]
+        // An ending that begins with a repeat of its own belongs to the one around it.
+        root[i] = if open.is_empty() { free } else { open[open.len() - 1] }
+        if !b.rounds.is_empty() {
+            ending = .Some(i)
+            for n in b.rounds { rounds[root[i]] = std.num.max(rounds[root[i]], n) }
+        }
+        if b.forward { open.push(i) }
+        let top = if b.forward { i } else { root[i] }
+        home[i] = top
+        rounds[top] = std.num.max(rounds[top], b.times)
+        let more = i + 1 < bars.len() && !bars[i + 1].rounds.is_empty()
+        let ends = b.times > 0
+        if ending is .Some(e) && root[e] == top && (b.closes || ends || more || i + 1 == bars.len()) {
+            after[e] = i + 1
+            ending = .None
+            ends = true
+        }
+        if ends && !more {
+            if open.len() > 0 { open.truncate(open.len() - 1) }
+            if open.is_empty() { free = i + 1 }
+        }
+    }
+
+    let round: Vec<u64> = Vec.filled(bars.len(), 1u64)
+    let out: Vec<u64> = []
+    let i: u64 = 0
+    let (jumped, back, at_coda) = (false, false, false)
+    let steps: u64 = 0
+    while i < bars.len() {
+        steps += 1
+        if out.len() == MAX_BARS || steps > 100 * MAX_BARS { fail refuse("with its repeats it has more than $MAX_BARS bars") }
+        let b: view Bar = bars[i]
+        if b.forward && !back { round[i] = 1 }
+        back = false
+        let start = home[i]
+        if after[i] > i && !b.rounds.contains(if jumped { rounds[root[i]] } else { round[root[i]] }) { i = after[i]; continue }
+        out.push(i)
+        if jumped && b.fine { break }
+        if jumped && b.to_coda && !at_coda {
+            let to = i + 1
+            while to < bars.len() && !bars[to].coda { to += 1 }
+            if to < bars.len() { at_coda = true; i = to; continue }
+            lost.jumps += 1
+        }
+        if b.times > 0 && !jumped && round[start] < rounds[start] {
+            round[start] += 1
+            back = true
+            i = start
+            continue
+        }
+        if !jumped && (b.from_start || b.from_sign) {
+            jumped = true
+            let to = i + 1
+            while to > 0 && !bars[to - 1].segno { to -= 1 }
+            if b.from_start || to > 0 { i = if b.from_start { 0 } else { to - 1 }; continue }
+            lost.jumps += 1
+        }
+        i += 1
+    }
+    out
+}
+
+// Where a beat is played: the first eighth of a pair may be longer than the second.
+priv fn swung(beat: f64, swing: (f64, f64)) -> f64 {
+    let (share, size) = swing
+    if share == 0.5 { return beat }
+    let pair = std.f64.floor(beat / size)
+    let x = beat / size - pair
+    (pair + if x < 0.5 { x * 2.0 * share } else { share + (x - 0.5) * 2.0 * (1.0 - share) }) * size
+}
+
+@derive(Copy)
+priv struct Budget { left: u64 = MAX_MARKS }
+
+priv fn Budget.take(mut b: Budget, n: u64) fails { Refused } {
+    if n > b.left { fail refuse("it has too many marks") }
+    b.left -= n
+}
+
+priv fn play(players: [Player], bars: [Bar], staves: [Vec<PartBar>], order: [u64]) -> Music fails { Refused } {
+    let song = midi.Song {}
+    let budget = Budget {}
+    // A pickup bar takes the end of a full one, so that the bars after it begin where the song has its bar lines.
+    let first: view Bar = bars[0]
+    let nominal = first.meter.0.to_f64() * 4.0 / first.meter.1.to_f64()
+    let at = if bars.len() > 1 && first.length < nominal { nominal - first.length } else { 0.0 }
+    let begin = at
+    let starts: Vec<f64> = []
+    let seen: Vec<bool> = Vec.filled(bars.len(), false)
+    let tempo: f64 = 0.0
+    let meter = (0u8, 0u32)
+    let key: Option<(i8, bool)> = .None
+    for i in order {
+        let b: view Bar = bars[i]
+        starts.push(at)
+        // What the song begins with holds from its start, also before a pickup bar.
+        let line = if at == begin { 0.0 } else { at }
+        if b.meter != meter {
+            budget.take(1)?
+            meter = b.meter
+            song.signatures.push(midi.Signature { beat: line, numerator: meter.0, denominator: meter.1 })
+        }
+        if b.key is .Some(k) && key != b.key {
+            key = .Some(k)
+            song.keys.push(midi.Key { beat: line, sharps: k.0, minor: k.1 })
+        }
+        if b.tempo > 0.0 && b.tempo != tempo {
+            budget.take(1)?
+            tempo = b.tempo
+            song.tempos.push(midi.Tempo { beat: line, bpm: tempo })
+        }
+        budget.take(b.tempos.len())?
+        for (x, bpm) in b.tempos {
+            if bpm == tempo { continue }
+            tempo = bpm
+            song.tempos.push(midi.Tempo { beat: if x == 0.0 { line } else { at + x }, bpm })
+        }
+        if !seen[i] {
+            seen[i] = true
+            for (x, text) in b.rehearsals { song.markers.push(midi.Text { beat: if x == 0.0 { line } else { at + x }, text: text.clone() }) }
+        }
+        at += b.length
+    }
+
+    let out = Music { numerator: bars[0].meter.0, denominator: bars[0].meter.1 }
+    if !song.tempos.is_empty() { out.bpm = song.tempos[0].bpm }
+    let total: u64 = 0
+    for p in 0..players.len() {
+        let track = play_part(p, players[p], bars, staves[p], order, starts, at, mut budget, mut total)?
+        out.parts.push(Part { name: track.name.clone(), program: if track.program is .Some(x) { .Some(x.number) } else { .None }, drums: track.channel == DRUMS, notes: track.notes.len() })
+        song.tracks.push(move track)
+    }
+    if total == 0 { fail refuse("it has no notes") }
+    out.song = move song
+    out
+}
+
+priv fn play_part(p: u64, player: Player, bars: [Bar], staff: [PartBar], order: [u64], starts: [f64], end: f64, mut budget: Budget, mut total: u64) -> midi.Track fails { Refused } {
+    // All channels but that of the drums. Each part says its own instrument, so parts may share one.
+    let drums = player.instruments.any({ i => i.drums || i.key.is_some() })
+    let channel = (p % 15).to_u8()
+    let track = midi.Track { name: player.name.clone(), channel: if drums { DRUMS } else if channel < DRUMS { channel } else { channel + 1 } }
+    let program = player.instruments[0].program
+    // The last note of each pitch, and whether it is tied to the next.
+    let last: Vec<Option<u64>> = Vec.filled(128, .None)
+    let tied: [bool; 128] = [false; 128]
+    let pedal = false
+    for k in 0..order.len() {
+        if order[k] >= staff.len() { continue }
+        let bar: view PartBar = staff[order[k]]
+        let swing = bars[order[k]].swing
+        if bar.pedal != pedal {
+            budget.take(1)?
+            pedal = bar.pedal
+            track.controls.push(midi.Control { beat: starts[k], number: PEDAL, value: if pedal { 127 } else { 0 } })
+        }
+        budget.take(bar.pedals.len())?
+        for (x, down) in bar.pedals {
+            pedal = down
+            track.controls.push(midi.Control { beat: starts[k] + x, number: PEDAL, value: if down { 127 } else { 0 } })
+        }
+        for s in bar.sounds {
+            let from = starts[k] + s.at
+            if from < 0.0 { from = std.f64.max(0.0, from + s.lead) }
+            let to = from + s.length
+            if s.swings { from = swung(from, swing); to = swung(to, swing) }
+            let key = s.pitch.to_u64()
+            if last[key] is .Some(i) {
+                let before = track.notes[i]
+                let same = (before.start - from).abs() < NEAR
+                if same || (s.from && tied[key] && (before.start + before.length - from).abs() < 0.25) {
+                    track.notes[i].length = std.f64.max(before.length, to - before.start)
+                    tied[key] = s.to || (same && tied[key])
+                    continue
+                }
+            }
+            total += 1
+            if total > MAX_NOTES { fail refuse("with its repeats it has more than $MAX_NOTES notes") }
+            if s.program is .Some(x) && s.program != program {
+                if track.notes.is_empty() { program = s.program } else {
+                    program = s.program
+                    track.changes.push(midi.Program { beat: from, number: x })
+                }
+            }
+            if track.notes.is_empty() && program is .Some(x) { track.program = .Some(midi.Program { beat: 0.0, number: x }) }
+            last[key] = .Some(track.notes.len())
+            tied[key] = s.to
+            track.notes.push(midi.Note { start: from, length: std.f64.max(to - from, 0.001), pitch: s.pitch, velocity: s.velocity.to_u8() })
+        }
+    }
+    if pedal { track.controls.push(midi.Control { beat: end, number: PEDAL, value: 0 }) }
+    if player.volume is .Some(x) {
+        // Per cent of the most a level can be, and degrees, where 90 is hard right.
+        track.controls.push(midi.Control { beat: 0.0, number: 7, value: std.f64.round(std.f64.clamp(x, 0.0, 100.0) * 1.27).to_u8() })
+        track.controls.push(midi.Control { beat: 0.0, number: 10, value: std.f64.round(64.0 + std.f64.clamp(player.pan / 90.0, -1.0, 1.0) * 63.0).to_u8() })
+    }
+    track.notes.sort_by { a, b => by_beat(a.start, b.start).then(a.pitch.cmp(b.pitch)) }
+    track
+}
