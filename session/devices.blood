@@ -187,10 +187,11 @@ pub fn Device.zones(d: Device) -> [f64] {
     d.params[if d.kind == catalog.SAMPLED { catalog.param_count(d.kind).to_u64() } else { d.params.len() }..]
 }
 
-/// The complete sample that looks like this one in every way kept here. Compare the audio itself before using it.
-pub fn Session.twin(s: Session, id: u32) -> Option<u32> {
+/// The next complete sample, with an id above `after`, that looks like this one in every way kept here. Compare the audio
+/// itself before using it.
+pub fn Session.twin(s: Session, id: u32, after: u32) -> Option<u32> {
     let .Some(k) = sample_index(s.samples, id) else { return .None }
-    for x in s.samples { if x.id != id && same_look(s.samples[k], x) { return .Some(x.id) } }
+    for x in s.samples { if x.id != id && x.id > after && same_look(s.samples[k], x) { return .Some(x.id) } }
     .None
 }
 

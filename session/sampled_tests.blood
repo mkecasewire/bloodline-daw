@@ -82,7 +82,9 @@ test "a track with a sampled instrument moves to another song with its recording
 
 test "a recording finds its twin" {
     let s = fixture()
-    assert s.twin(1).is_none()
+    assert s.twin(1, 0).is_none()
     let same = add_sample(mut s, 64_000)
-    assert s.twin(same) == .Some(1) && s.twin(add_sample(mut s, 100)).is_none()
+    assert s.twin(same, 0) == .Some(1) && s.twin(same, 1).is_none()
+    let short = add_sample(mut s, 100)
+    assert s.twin(short, 0).is_none()
 }

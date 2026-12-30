@@ -53,7 +53,7 @@ pub fn Model.step_file(mut m: Model, down: bool, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn in_song(m: Model, id: u32) -> bool {
-    m.song.project().clips.view_of().any({ c => c.sample == id }) || in_cells(m, id)
+    m.song.project().clips.view_of().any({ c => c.sample == id }) || in_cells(m, id) || in_sampled(m, id)
 }
 
 /// Removes complete unused files only. Session also protects both directions of history.
@@ -84,7 +84,7 @@ pub fn Model.list_files(mut m: Model) {
     let found: Vec<(str, u32)> = []
     for s in m.song.samples() {
         let name = std.text.lower(s.name)
-        if s.complete() && name.contains(wanted) { found.push((name, s.id)) }
+        if s.complete() && name.contains(wanted) && !in_sampled(m, s.id) { found.push((name, s.id)) }
     }
     found.sort_by { a, b => std.text.cmp(a.0, b.0) }
     m.files = [id for (_, id) in found]
