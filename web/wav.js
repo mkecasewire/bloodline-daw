@@ -1,4 +1,5 @@
-// Rendering, resampling, measuring and encoding audio exports (WAV 16/24/32f, FLAC, Opus, AAC).
+// Rendering, resampling, measuring and encoding audio exports (WAV 16/24/32f, FLAC, Opus, AAC), and taking WAV files
+// with many channels apart.
 import { encode } from './encode.js'
 import { Engine } from './engine.js'
 import { alloc, breathe, chunks, lend, mixPlan, planSamples, planSeconds, pull } from './wasm.js'
@@ -6,6 +7,8 @@ import { alloc, breathe, chunks, lend, mixPlan, planSamples, planSeconds, pull }
 const BLOCK = 4096
 // About 12 ms of work between pauses on a typical machine.
 const BLOCKS_PER_SLICE = 16
+// As much for copying a file.
+const FRAMES_PER_SLICE = 1 << 20
 const HEADER_PCM_BYTES = 44
 const HEADER_FLOAT_BYTES = 58
 // -100 dB. What rings on below this is cut from the end of a whole-song export.
@@ -508,7 +511,7 @@ export async function encodeWav({ blocks, frames, peak }, rate, options = {}) {
   const headBytes = bits === 32 ? HEADER_FLOAT_BYTES : HEADER_PCM_BYTES
   if (frames * frameBytes > MAX_WAV_BYTES - headBytes) throw Error('The arrangement is too long for a WAV file')
 
-  const parts = [bits === 32 ? headerFloat(frames, rate) : headerPcm(frames, rate, bits)]
+  const parts = [bits === 32 ? headerFloat(frames, rate) : header({ rate, size: frames * frameBytes, channels: 2, bits, code: 1 })]
   const totalBlocks = blocks.length || 1
 
   if (bits === 24 && !normalize) {
@@ -631,17 +634,16 @@ export async function encodeWav({ blocks, frames, peak }, rate, options = {}) {
   return parts
 }
 
-function headerPcm(frames, rate, bits) {
-  const frameBytes = 2 * (bits / 8)
+function header({ rate, size, channels, bits, code }) {
   const view = new DataView(new ArrayBuffer(HEADER_PCM_BYTES))
   const text = (at, word) => [...word].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)))
-  const size = frames * frameBytes
+  const frameBytes = (channels * bits) / 8
   text(0, 'RIFF')
   view.setUint32(4, HEADER_PCM_BYTES - 8 + size, true)
   text(8, 'WAVEfmt ')
   view.setUint32(16, 16, true)
-  view.setUint16(20, 1, true) // integer PCM
-  view.setUint16(22, 2, true)
+  view.setUint16(20, code, true)
+  view.setUint16(22, channels, true)
   view.setUint32(24, rate, true)
   view.setUint32(28, rate * frameBytes, true)
   view.setUint16(32, frameBytes, true)
@@ -935,5 +937,53 @@ export async function exportMix({
     throw Error(`Unsupported export format: ${format}`)
   } finally {
     engine.x.bl_close(engine.handle)
+  }
+}
+
+/** Where the audio of an uncompressed WAV file is and what it looks like, or null for any other file. */
+function wavFormat(bytes) {
+  const view = new DataView(bytes)
+  const text = (at) => (at + 4 <= bytes.byteLength ? view.getUint32(at) : 0)
+  if (text(0) !== 0x52494646 || text(8) !== 0x57415645) return null // 'RIFF', 'WAVE'
+  let format = null
+  for (let at = 12; at + 8 <= bytes.byteLength; ) {
+    const from = at + 8
+    const size = Math.min(view.getUint32(at + 4, true), bytes.byteLength - from)
+    if (text(at) === 0x666d7420 && size >= 16) { // 'fmt '
+      const channels = view.getUint16(from + 2, true)
+      const code = view.getUint16(from, true)
+      format = {
+        channels,
+        rate: view.getUint32(from + 4, true),
+        width: view.getUint16(from + 12, true) / channels,
+        // The long header keeps the real code further on.
+        code: code === 0xfffe && size >= 26 ? view.getUint16(from + 24, true) : code,
+      }
+    }
+    if (text(at) === 0x64617461) return format && { ...format, from, size } // 'data'
+    at = from + size + (size % 2)
+  }
+  return null
+}
+
+/**
+ * Takes a WAV file with more than two channels apart into mono files, and passes any other file on as it is. Browsers
+ * cannot be trusted with the former: Firefox makes noise of 24-bit 5.1, and WebKit can crash.
+ */
+export async function* monoFiles(bytes) {
+  const { channels, rate, width, code, from, size } = wavFormat(bytes) ?? {}
+  if (!(channels > 2) || ![1, 2, 3, 4, 8].includes(width) || (code !== 1 && code !== 3)) return yield bytes
+  const source = new Uint8Array(bytes)
+  const frames = Math.floor(size / (channels * width))
+  for (let channel = 0; channel < channels; channel++) {
+    const file = new Uint8Array(HEADER_PCM_BYTES + frames * width)
+    file.set(header({ rate, size: frames * width, channels: 1, bits: width * 8, code }))
+    let to = HEADER_PCM_BYTES
+    for (let frame = 0; frame < frames; frame++) {
+      const at = from + (frame * channels + channel) * width
+      for (let i = 0; i < width; i++) file[to++] = source[at + i]
+      if (frame % FRAMES_PER_SLICE === FRAMES_PER_SLICE - 1) await breathe()
+    }
+    yield file.buffer
   }
 }

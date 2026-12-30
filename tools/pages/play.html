@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Play live · Bloodline</title>
+<link rel="icon" href="data:,">
+<!-- After node tools/build.mjs, serve the repository root on localhost and open tools/pages/play.html. -->
+<style>
+  * { box-sizing: border-box }
+  body { margin: 24px auto; padding: 0 16px; max-width: 800px; color: #161616; background: #edeeee;
+    font: 15px/1.5 system-ui, sans-serif; accent-color: #2457a6 }
+  h1 { font-size: 24px; letter-spacing: -.03em; margin: 0 }
+  h1 span, .hint { color: #555; font-weight: 400 }
+  fieldset { min-width: 0; margin: 16px 0; padding: 6px 16px 12px; border: 1px solid #929598 }
+  legend { font-weight: 600 }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 8px 0 }
+  label { display: inline-flex; align-items: center; gap: 6px }
+  button, select { font: inherit; color: inherit; background: white; padding: 6px 12px;
+    border: 1px solid #85898e; border-radius: 4px; max-width: 100% }
+  button:enabled { cursor: pointer }
+  button:disabled { opacity: .55 }
+  :focus-visible { outline: 3px solid #2457a6; outline-offset: 2px }
+  #start, #capture { color: white; background: #2457a6; border-color: #2457a6 }
+  #capture.recording { background: #a42323; border-color: #a42323 }
+  #piano { display: flex; position: relative; height: 120px; margin: 12px 0; user-select: none; touch-action: none }
+  #piano button { flex: 1; padding: 0 0 6px; border-radius: 0; display: grid; align-items: end; font-size: 13px }
+  #piano .black { position: absolute; top: 0; height: 62%; width: 6%; transform: translateX(-50%);
+    color: white; background: #242526; z-index: 1 }
+  #piano .active { background: #2457a6; color: white }
+  #notes { max-height: 12em; overflow: auto; font-size: 13px }
+  #error { color: #932020 }
+</style>
+</head>
+<body>
+<h1>Bloodline <span>/ Play live</span></h1>
+<div class="row">
+  <button id="start">Start audio</button>
+  <span id="status" role="status">Start audio, then play the keys below or connect a MIDI keyboard.</span>
+</div>
+<div id="error" role="alert"></div>
+<fieldset id="live" disabled>
+  <legend>Instrument</legend>
+  <div class="row">
+    <label>Sound
+      <select id="kind">
+        <option value="101">Synth</option>
+        <option value="103">Drum machine</option>
+        <option value="104">FM synth</option>
+        <option value="105">Wavetable</option>
+      </select>
+    </label>
+    <label>Preset <select id="preset"></select></label>
+    <label>Level <input id="level" type="range" min="0" max="100" value="22"><output id="amount">22%</output></label>
+  </div>
+  <div id="piano" aria-label="Play notes" role="group" tabindex="-1"></div>
+  <div class="row">
+    <span>Octave <strong id="octave">4</strong> (Z / X)</span>
+    <span>Velocity <strong id="velocity">80%</strong> (C / V)</span>
+    <span id="range" class="hint"></span>
+  </div>
+  <div class="row">
+    <label><input id="sustain" type="checkbox"> Sustain</label>
+    <label><input id="arp" type="checkbox"> Arpeggiator · 120 BPM</label>
+    <button id="panic">Silence all (Esc)</button>
+  </div>
+  <div class="row">
+    <button id="connect">Connect MIDI</button>
+    <select id="ports" aria-label="MIDI input" hidden></select>
+    <span id="midi" class="hint"></span>
+  </div>
+</fieldset>
+<fieldset id="take" disabled>
+  <legend>Capture</legend>
+  <div class="row">
+    <button id="capture">Capture</button>
+    <button id="replay" disabled>Replay audio</button>
+    <span id="result" role="status">Records the stereo sound and the notes you play.</span>
+  </div>
+  <details id="events" hidden>
+    <summary>Played notes before the arpeggiator</summary>
+    <pre id="notes"></pre>
+  </details>
+</fieldset>
+
+<script type="module">
+import { createNoteInput, KEYBOARD_KEYS } from '../../dist/note-input.js'
+import { openPlayer } from '../../dist/play.js'
+
+const get = (id) => document.getElementById(id)
+const presets = {
+  101: ['Bass', 'Sub bass', 'Lead', 'Pad', 'Keys', 'Pluck', 'Strings', 'Brass'],
+  103: ['Default kit'],
+  104: ['Reed keys', 'Felt piano', 'Brass bell', 'Glass drops', 'Wire bass', 'Round bass'],
+  105: [
+    'Deep current', 'Rubber bass', 'Wire bass', 'Hollow bass', 'Two reeds', 'Pulse bass', 'Soft keys', 'Tine keys',
+    'Marimba', 'Glass mallet', 'Plucked wire', 'Cabinet organ', 'Ribbon lead', 'Brass section', 'Fifth lead',
+    'Bottle flute', 'Narrow reed', 'Octave lead', 'Velvet strings', 'Choir', 'Cloud bank', 'Warm pipes', 'Bowed glass',
+    'Dusk pad', 'Clock chimes', 'Alternating picks', 'Shifting fifths', 'Bass and treble', 'Slow sweep', 'Dancing pipes',
+  ],
+}
+const held = new Map()
+const pointers = new Map()
+let context, player, recording, buffer, replay
+
+const drums = () => get('kind').value === '103'
+const playable = (pitch) => drums() ? pitch >= 36 && pitch <= 51 : pitch <= 127
+const base = () => (input.octave() + 1) * 12
+const noteName = (pitch) => 'C C♯ D D♯ E F F♯ G G♯ A A♯ B'.split(' ')[pitch % 12] + (Math.floor(pitch / 12) - 1)
+
+function note({ type, pitch, velocity }) {
+  if (!player || !playable(pitch)) return
+  // A computer key, a finger and a MIDI controller can share the same pitch.
+  const count = held.get(pitch) ?? 0
+  if (type === 'on') {
+    if (!count) player.note(pitch, velocity)
+    held.set(pitch, count + 1)
+  } else if (count > 1) {
+    held.set(pitch, count - 1)
+  } else if (held.delete(pitch)) {
+    player.release(pitch)
+  }
+  keys[pitch - base()]?.classList.toggle('active', held.has(pitch))
+}
+
+const input = createNoteInput({
+  context: () => context,
+  onNote: note,
+  onKeyboard({ octave, velocity }) {
+    get('octave').textContent = octave
+    get('velocity').textContent = Math.round(velocity * 100) + '%'
+    showKeys()
+  },
+  // Note input already holds MIDI notes while their device's pedal is down.
+  onControl(event) {
+    if (event.type === 'sustain') get('midi').textContent = event.down ? 'Pedal down' : 'Pedal up'
+  },
+  onDevices(devices) {
+    const ports = get('ports')
+    ports.replaceChildren(new Option('All MIDI inputs', ''), ...devices.map((d) => new Option(d.name, d.id)))
+    if (!devices.some((d) => d.id === input.selectedInput())) input.selectInput(null)
+    ports.value = input.selectedInput() ?? ''
+    ports.hidden = !devices.length
+    get('midi').textContent = devices.length ? '' : 'No MIDI inputs connected.'
+  },
+  onProblem(message) { get('midi').textContent = message },
+})
+
+const whites = KEYBOARD_KEYS.filter((key) => !key.black).length
+let before = 0
+const keys = KEYBOARD_KEYS.map(({ label, semitone, black }) => {
+  const key = document.createElement('button')
+  key.textContent = label
+  key.tabIndex = -1
+  if (black) {
+    key.className = 'black'
+    key.style.left = (100 * before / whites) + '%'
+  } else before++
+  key.onpointerdown = (event) => {
+    if (event.button !== 0 || key.disabled || !player) return
+    key.setPointerCapture(event.pointerId)
+    const pitch = base() + semitone
+    pointers.set(event.pointerId, pitch)
+    note({ type: 'on', pitch, velocity: input.velocity() })
+  }
+  key.onlostpointercapture = (event) => {
+    const pitch = pointers.get(event.pointerId)
+    if (pointers.delete(event.pointerId)) note({ type: 'off', pitch })
+  }
+  get('piano').append(key)
+  return key
+})
+
+function showKeys() {
+  get('range').textContent = drums() ? 'Drums play C2 to D♯3.' : 'A plays ' + noteName(base()) + '.'
+  keys.forEach((key, i) => {
+    key.disabled = !playable(base() + i)
+    key.title = noteName(base() + i)
+    key.classList.toggle('active', held.has(base() + i))
+  })
+}
+
+function stopReplay() {
+  replay?.stop()
+  replay = null
+  get('replay').textContent = 'Replay audio'
+}
+
+function silence() {
+  stopReplay()
+  input.releaseAll()
+  pointers.clear()
+  held.clear()
+  keys.forEach((key) => key.classList.remove('active'))
+  get('sustain').checked = false
+  player?.silence()
+}
+
+function level() {
+  const value = get('level').valueAsNumber / 100
+  get('amount').value = get('level').value + '%'
+  // The drum machine has a level on each pad.
+  if (drums()) {
+    for (let pad = 0; pad < 16; pad++) player.set(pad * 13 + 6, value)
+  } else player.set({ 101: 22, 104: 3, 105: 17 }[get('kind').value], value)
+}
+
+function choose() {
+  silence()
+  player.choose(Number(get('kind').value), get('preset').selectedIndex)
+  level()
+  player.arp(get('arp').checked)
+  showKeys()
+  // A focused select takes letter keys for its own shortcuts.
+  get('piano').focus()
+}
+
+function fillPresets() {
+  get('preset').replaceChildren(...presets[get('kind').value].map((name, i) => new Option(name, i)))
+  get('preset').disabled = drums()
+}
+fillPresets()
+
+get('start').onclick = async () => {
+  get('start').disabled = true
+  get('error').textContent = ''
+  try {
+    context ??= new AudioContext({ latencyHint: 'interactive' })
+    await context.resume()
+    player = await openPlayer(context, context.destination)
+    get('live').disabled = get('take').disabled = false
+    input.setKeyboardEnabled(true)
+    choose()
+    get('start').hidden = true
+    get('status').textContent = 'Audio ready at ' + context.sampleRate + ' Hz. Press a letter or tap a key.'
+  } catch (error) {
+    get('error').textContent = error.message
+    get('start').disabled = false
+  }
+}
+get('kind').onchange = () => {
+  fillPresets()
+  input.setOctave(drums() ? 2 : 4)
+  choose()
+}
+get('preset').onchange = choose
+get('level').oninput = level
+get('arp').onchange = () => player.arp(get('arp').checked)
+get('sustain').onchange = () => player.sustain(get('sustain').checked)
+get('panic').onclick = silence
+get('connect').onclick = () => input.connectMidi()
+get('ports').onchange = () => {
+  input.selectInput(get('ports').value)
+  get('piano').focus()
+}
+
+get('capture').onclick = async () => {
+  const button = get('capture')
+  get('error').textContent = ''
+  try {
+    if (!recording) {
+      stopReplay()
+      player.capture()
+      recording = true
+      button.textContent = 'Finish'
+      button.classList.add('recording')
+      get('replay').disabled = get('events').hidden = true
+      get('result').textContent = 'Recording…'
+      return
+    }
+    button.disabled = true
+    const { channels, rate, notes } = await player.finish()
+    const frames = channels[0].length
+    buffer = frames ? context.createBuffer(2, frames, rate) : null
+    channels.forEach((channel, i) => buffer?.copyToChannel(channel, i))
+    const count = notes.length === 1 ? '1 note' : notes.length + ' notes'
+    get('result').textContent = (frames / rate).toFixed(2) + ' s · ' + count + ' · ' + rate + ' Hz'
+    get('events').hidden = !notes.length
+    get('notes').textContent = 'Note    Velocity    Start (s)   End (s)\n' + notes.map((n) =>
+      noteName(n.pitch).padEnd(8) + n.velocity.toFixed(2).padEnd(12) + n.start.toFixed(3).padEnd(12) + n.end.toFixed(3)
+    ).join('\n')
+  } catch (error) {
+    get('result').textContent = 'Capture failed.'
+    get('error').textContent = error.message
+  }
+  recording = false
+  button.disabled = false
+  button.classList.remove('recording')
+  button.textContent = 'Capture'
+  get('replay').disabled = !buffer
+}
+
+get('replay').onclick = () => {
+  if (replay) return stopReplay()
+  replay = context.createBufferSource()
+  replay.buffer = buffer
+  replay.connect(context.destination)
+  replay.onended = (event) => { if (replay === event.target) stopReplay() }
+  replay.start()
+  get('replay').textContent = 'Stop replay'
+}
+
+window.addEventListener('keydown', (event) => { if (event.key === 'Escape') silence() })
+window.addEventListener('blur', silence)
+document.addEventListener('visibilitychange', () => { if (document.hidden) silence() })
+window.addEventListener('pagehide', (event) => {
+  silence()
+  if (event.persisted) return
+  input.close()
+  player?.close()
+  context?.close()
+})
+</script>
+</body>
+</html>

@@ -21,7 +21,7 @@ pub struct NotesPanel {
 
 /// The height of the notes panel; 0 when it is closed, or hidden by the mixer.
 pub fn Model.notes_h(m: Model) -> f64 {
-    if m.notes.is_none() || m.mixer { 0.0 } else if m.h < DETAIL_MIN_H { NOTES_LOW_H } else { NOTES_H }
+    if m.notes.is_none() || m.mixer || m.launch.open { 0.0 } else if m.h < DETAIL_MIN_H { NOTES_LOW_H } else { NOTES_H }
 }
 
 priv fn Model.with_notes(mut m: Model, change: |mut NotesPanel| -> ()) {
@@ -43,6 +43,7 @@ pub fn Model.open_notes(mut m: Model, clip: u32) {
     m.dock = .None
     m.rec.open = false
     m.mixer = false
+    m.launch.open = false
     m.track = .Some(track)
     m.on_track = false
     m.range = .None
