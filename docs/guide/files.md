@@ -106,8 +106,8 @@ matching pad can be silent. A part without an instrument in the file starts with
 instrument changes within a track, the notes from there get a track of their own.
 
 Volume and pan set the mixer, and become [automation](automation.md) where they move. The sustain
-pedal, modulation and pitch bends of up to two semitones carry over. Markers become named parts of
-the song, and lyrics go to the notes beside the song. Other controllers and aftertouch do not
+pedal, modulation, pressure (aftertouch) and pitch bends of up to two semitones carry over. Markers become named parts of
+the song, and lyrics go to the notes beside the song. Other controllers do not
 carry over. A song holds up to 200,000 notes.
 
 If you use a SoundFont (`.sf2`), its panel opens after the import. Choose the file if it is not

@@ -151,9 +151,17 @@ test "warp markers in one place count once" {
     assert says(set_of(audio_track(back, "")), "1 clip whose audio or timing")
 }
 
-test "a clip without length is named" {
-    let c = clip(("4", "4.0000001"), ("0", "4", "0"), "false", "false", sample("a.wav", "44100"))
-    assert says(set_of(audio_track(c, "")), "1 audio clip shorter than")
+test "a clip that plays nothing is named" {
+    let a = sample("a.wav", "44100")
+    // Markers a 32nd of a note apart at one moment of the recording: 16 beats go through a few hundredths of a millisecond.
+    let still = markers([("0.5", "0"), ("0.50000005", "0.03125")])
+    for c in [
+        clip(("4", "4.0000001"), ("0", "4", "0"), "false", "false", a), clip(("4", "4"), ("0", "4", "0"), "false", "false", a)
+        clip(("0", "16"), ("0", "16", "0"), "false", "true", "$still$a")
+    ] {
+        let s = set_of(audio_track(c, ""))
+        assert says(s, "1 audio clip that plays less than") && s.left_out.len() == 1 && s.tracks[0].clips.is_empty()
+    }
 }
 
 test "a file already at the song's tempo is not converted" {

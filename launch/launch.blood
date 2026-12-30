@@ -96,6 +96,8 @@ priv struct Track {
     end: u64 = std.u64.MAX
     timer: Option<Timer> = .None
     forced: Option<Forced> = .None
+    /// Its cell has another window by now, which holds from the next round.
+    renew: bool = false
 }
 
 /// One prepared grid and its live transport. Construction allocates all slots and indexes.
@@ -241,6 +243,12 @@ pub fn Launcher.end(l: Launcher, track: u32) -> Option<u64> {
 pub fn Launcher.began(l: Launcher, track: u32) -> Option<f64> {
     let t = l.tracks[l.columns.lookup(track) ?? return .None]
     if t.end == std.u64.MAX { .None } else { .Some(t.anchor + t.cycle.to_f64() * t.period) }
+}
+
+/// Whether the cell of a track plays the round of an older window, and its own from the next round on.
+pub fn Launcher.renews(l: Launcher, track: u32) -> bool {
+    let .Some(i) = l.columns.lookup(track) else { return false }
+    l.tracks[i].renew
 }
 
 /// The first switch after the next frame, or the largest number. Those on that frame itself come from `due`.
@@ -489,6 +497,13 @@ priv fn Launcher.go_round(mut l: Launcher, i: u64, frame: u64) {
         let timer = l.tracks[i].timer
         l.switch_to(i, Choice { source: .Stopped }, frame.to_f64())
         l.tracks[i].timer = timer
+    } else if l.tracks[i].renew && l.tracks[i].current.source is .Cell(id) {
+        let old = l.tracks[i].clone()
+        let at = old.anchor + (old.cycle + 1).to_f64() * old.period
+        l.switch_to(i, l.choice_of(id, old.id) ?? Choice { source: .Stopped }, at)
+        // The rounds it has played count.
+        l.tracks[i].timer = old.timer
+        l.count_on(i, at, l.tracks[i].period / old.period)
     } else {
         l.tracks[i].cycle += 1
         l.tracks[i].end = cycle_end(l.tracks[i])
@@ -530,7 +545,8 @@ pub fn Launcher.set_ready(mut l: Launcher, ready: [bool]) {
 }
 
 /// Takes over the performance of `old`, for a changed grid. Tracks and cells are matched by id. `same` tells for each
-/// cell of this grid whether it still sounds as it did: a live one then goes on, otherwise it starts again on this frame.
+/// cell of this grid whether it still has the same window. A live one goes on in any case, but another window holds from its
+/// next round; see `renews`.
 /// A track whose live cell is gone returns to Song, and a waiting cell that is gone is dropped. Allocates nothing.
 pub fn Launcher.adopt(mut l: Launcher, old: Launcher, same: [bool]) {
     let clock = l.home
@@ -548,11 +564,13 @@ pub fn Launcher.adopt(mut l: Launcher, old: Launcher, same: [bool]) {
         let .Some(j) = old.columns.lookup(l.tracks[i].id) else { continue }
         let t = Track { id: l.tracks[i].id, ..old.tracks[j].clone() }
         if t.current.source is .Cell(id) {
-            let next = l.choice_of(id, t.id) ?? Choice { source: .Song }
-            let goes_on = l.by_id.lookup(id) is .Some(k) && k < same.len() && same[k] && next.duration == t.current.duration
-            if goes_on { t.current = next } else {
+            if l.choice_of(id, t.id) is .Some(next) {
+                let k = l.by_id.lookup(id) ?? 0
+                if !(k < same.len() && same[k]) || next.duration != t.current.duration { t.renew = true }
+                t.current.once = next.once
+            } else {
                 l.tracks[i] = move t
-                l.switch_to(i, next, l.frame.to_f64())
+                l.switch_to(i, Choice { source: .Song }, l.frame.to_f64())
                 t = l.tracks[i].clone()
             }
         }

@@ -136,7 +136,7 @@ after the last. The companion passes this on in pieces of 512 frames. A setting 
 that the plugin does not have does nothing. A companion that answers `hello` without `settings` knows neither moves nor the two requests
 about settings.
 
-A setting from 2³¹ on is a MIDI controller for an instrument: 2³¹ plus 1 is modulation, plus 129 is pitch bend with 0.5 in
+A setting from 2³¹ on is a MIDI controller for an instrument: 2³¹ plus 1 is modulation, plus 128 is the pressure of the keyboard, plus 129 is pitch bend with 0.5 in
 the middle. The other numbers are those of VST3's `ControllerNumbers`. VST3 has no such messages, so the companion asks the plugin
 which of its settings each controller moves (`IMidiMapping`) and moves that. One the plugin does not name does nothing, and a
 lane for the same setting has the say. The wheel stays where the last move left it. A companion that answers `hello` without

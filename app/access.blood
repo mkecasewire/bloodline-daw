@@ -12,8 +12,9 @@ pub struct Access {
     pub focus: Option<ui.Id> = .None
 }
 
-// Every clip in view is an element for screen readers, but a whole orchestra seen at once would slow every frame down.
-priv const CLIPS_NAMED: u64 = 200
+// Clips in view are elements for screen readers. Each costs time in every frame, so there is a limit. The selected clips are
+// always among them, and the arrow keys select every clip in turn.
+priv const CLIPS_NAMED: u64 = 64
 // web/blood-ui/host.js reads what follows this sign in a control's value: `slider`, percent and text, or `clip`.
 priv const ROLE_MARK: str = "\u{1}"
 
@@ -39,13 +40,20 @@ pub fn Model.clip_label(m: Model, c: session.Clip) -> str {
 /// Puts an element over each clip in view, for the keyboard and screen readers. The pointer does not reach them: `draw_ground` lies above.
 pub fn name_clips(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     let (w, h) = (m.timeline_w(), m.lanes_h())
+    let p = m.song.project()
     let count: u64 = 0
     for row in rows {
         if !row_visible(row, h) { continue }
-        let track = m.song.project().tracks[row.ix].id
-        let clips = [c.clone() for c in m.song.project().clips if c.track == track]
-        clips.sort_by { a, b => a.start.cmp(b.start) }
-        for c in clips {
+        let track = p.tracks[row.ix].id
+        // Copying clips would be slow in a large song, so this keeps their places.
+        let seen: Vec<(f64, u64)> = []
+        for i in 0..p.clips.len() {
+            let c: view session.Clip = p.clips[i]
+            if c.track == track && c.start < m.left + w / m.zoom && c.end(p.bpm) > m.left { seen.push((c.start, i)) }
+        }
+        seen.sort_by { a, b => a.0.cmp(b.0) }
+        for (_, i) in seen {
+            let c: view session.Clip = p.clips[i]
             let from = std.f64.max(0.0, std.f64.floor(m.x_of(c.start)))
             let to = std.f64.min(w, std.f64.floor(m.x_of(c.end(m.bpm()))))
             let picked = m.is_picked(c.id)

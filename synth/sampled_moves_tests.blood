@@ -29,7 +29,7 @@ test "a tremolo and controllers move the level and the place between the sides" 
     }])
     // The wheel at rest keeps it silent.
     assert p.note_on(60, 1.0) && level_after(mut p, 1000).0 == 0.0
-    assert p.song_wheels(0.0, 0.5) && about(level_after(mut p, 1000).0, 0.1)
+    assert p.song_wheels(0.0, 0.5, 0.0) && about(level_after(mut p, 1000).0, 0.1)
     assert p.set(SAMPLED_SLIDER, 1.0) && about(level_after(mut p, 1000).0, 0.2)
     assert p.set(SAMPLED_SLIDER + 1, 0.75)
     let (l, r) = level_after(mut p, 1000)
@@ -53,7 +53,7 @@ test "vibrato, an envelope and the wheel move the pitch by the cents of the file
     // The wheel goes a fifth up and an octave down.
     for (bend, hz) in [(1.0f64, fifth), (-1.0, 55.0)] {
         let b = with_zones([multisample.Zone { bend_up: 700.0, bend_down: -1200.0, ..z.clone() }])
-        assert b.song_wheels(bend, 0.0) && b.note_on(45, 1.0)
+        assert b.song_wheels(bend, 0.0, 0.0) && b.note_on(45, 1.0)
         assert cents_off(play(mut b, tape(), 16_384), hz, 48_000.0).abs() < 1.0
     }
 }
@@ -166,7 +166,7 @@ test "moving voices sound the same at every block size" {
         let out: Vec<f32> = []
         for k in 0..4u32 {
             assert i.note_on(45 + 7 * k, 0.2 * (k + 1).to_f64())
-            assert i.set(SAMPLED_SLIDER, 0.2 * k.to_f64()) && i.song_wheels(0.2, 0.3 * k.to_f64())
+            assert i.set(SAMPLED_SLIDER, 0.2 * k.to_f64()) && i.song_wheels(0.2, 0.3 * k.to_f64(), 0.0)
             out.append_copy(play_bank(mut i, bank, 1111, block))
             if k > 1 { i.note_off(31 + 7 * k) }
         }
@@ -189,7 +189,7 @@ test "numbers at the edge of what a file may hold give finite sound" {
     for modulation in [0.0f64, 1.0] {
         for bend in [-1.0f64, 1.0] {
             let i = with_zones([wild.clone(), multisample.Zone { trigger: .Release, release_loss: 1000.0, ..wild.clone() }])
-            assert i.song_wheels(bend, modulation)
+            assert i.song_wheels(bend, modulation, 0.0)
             for key in [0u32, 127] { assert i.note_on(key, 1.0) }
             for x in play(mut i, tape(), 3000) { assert x.is_finite() }
             i.release_all()

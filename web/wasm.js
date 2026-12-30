@@ -10,7 +10,7 @@ const CLIP_WORDS = 9
 const NOTE_WORDS = 4
 const LANE_WORDS = 4
 const POINT_WORDS = 2
-const CELL_WORDS = 12
+const CELL_WORDS = 13
 const HEADER_WORDS = 20
 const TUNING_WORDS = 128
 

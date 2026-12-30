@@ -60,6 +60,15 @@ pub fn CellClip.beats(x: CellClip, bpm: Tempo) -> f64 { if x.tempo != 0.0 { x.du
 /// The length of a cycle in seconds, at the tempo that the song begins with.
 pub fn CellClip.seconds(x: CellClip, bpm: Tempo) -> f64 { if x.tempo != 0.0 { x.dur * (x.tempo / bpm.start()) } else { x.dur } }
 
+/// How many beats a second of a cell's recording lasts, or a beat of its notes.
+pub fn CellClip.rate(x: CellClip, bpm: Tempo) -> f64 { (if x.tempo != 0.0 { x.tempo } else { bpm.start() }) / 60.0 }
+
+/// The whole recording of a cell as a clip at the start of the song, or its notes up to a beat, whichever part it plays.
+pub fn Session.whole_cell(s: Session, x: CellClip, beats: f64) -> Clip {
+    let dur = if sample_index(s.samples, x.sample) is .Some(k) { s.samples[k].seconds() } else { beats }
+    Clip { offset: 0.0, dur, fade_in: 0.0, fade_out: 0.0, ..clip_of(x, 0, 0.0) }
+}
+
 /// Whether a cell holds notes and not audio.
 pub fn Session.has_notes(s: Session, x: CellClip) -> bool { list_index(s.lists, x.sample).is_some() }
 
@@ -280,6 +289,12 @@ priv fn edit_cell(mut s: Session, row: u32, track: u32, f: (mut CellClip) -> ())
     f(mut x)
     s.p.cells[i].clip = .Some(move x)
     finish(mut s, move before)
+}
+
+/// Gives a cell a name of its own. False for a blank one.
+pub fn Session.rename_cell(mut s: Session, row: u32, track: u32, name: str) -> bool {
+    let .Some(clean) = clean_name(name) else { return false }
+    edit_cell(mut s, row, track) { mut c => c.name = clean.clone() }
 }
 
 /// Sets whether a cell plays once or repeats.

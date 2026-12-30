@@ -156,6 +156,7 @@ fn Engine.follow_tempo(mut e: Engine, except: u32) {
     let row = e.grid.launcher.tempo()
     let bpm = e.grid.launcher.bpm()
     if row == e.grid.tempo && bpm == e.grid.pace { return }
+    let by = bpm / e.grid.pace
     e.grid.pace = bpm
     let changed = row != e.grid.tempo
     e.grid.tempo = row
@@ -180,13 +181,16 @@ fn Engine.follow_tempo(mut e: Engine, except: u32) {
         let place = e.grid.launcher.cell_index(cell) ?? continue
         if e.grid.beats[place] == 0.0 { continue }
         let begin = e.grid.launcher.began(id) ?? continue
-        if e.grid.decks[k].now is .Notes(_) {
+        if e.grid.decks[k].now is .Notes(list) {
             let at = e.grid.decks[k].at
-            e.grid.decks[k].at = fit_notes(mut e.grid, place, e.rate, at, e.grid.launcher.frame().to_f64() - begin)
+            e.grid.decks[k].at = fit_notes(mut e.grid, list, e.rate, at, e.grid.launcher.frame().to_f64() - begin)
             // Held keys take the new ends of their notes.
             e.moved = true
-        } else if e.grid.decks[k].now is .Cell(_, _) {
-            let next = cell_turn(mut e.grid, id, cell, begin, e.samples, declick, e.rate)
+        } else if e.grid.decks[k].now is .Cell(c, _) {
+            let next = if e.grid.launcher.renews(id) {
+                let moved = retimed(c, begin, e.grid.launcher.end(id) ?? c.end, by)
+                Turn.Cell(moved, voice_of(moved, e.samples, declick))
+            } else { cell_turn(mut e.grid, id, cell, begin, e.samples, declick, e.rate) }
             turn(mut e.grid.decks[k], move next, swap, true)
         }
     }

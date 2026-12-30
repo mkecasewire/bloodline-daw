@@ -1,0 +1,143 @@
+/// Names and trims cells of the launcher with pointer, keys and typing, in the whole interface.
+namespace app
+
+// A cell of `beats` beats at 120 bpm in the first row and track, with its details open.
+priv fn detailed(beats: f64) -> Rig {
+    let r = Rig.empty()
+    let id = sample(mut r.m, "break", beats / 2.0)
+    assert r.m.song.add_track("A").is_some() && r.m.song.add_row("One").is_some()
+    assert r.m.song.set_cell_sample(row_id(r, 0), track_id(r, 0), id).is_some()
+    r.redraw()
+    r.m.show_launcher(true)
+    r.redraw()
+    r.click(0, body(0.0, 0.0).0, body(0.0, 0.0).1)
+    r.key(0, 13.0)
+    assert r.m.menu is .CellDetails
+    r
+}
+
+// Start and length in beats at 120 bpm, and the name.
+priv fn cell_part(r: Rig) -> str {
+    if r.m.song.cell(row_id(r, 0), track_id(r, 0)) is .Some(c) && c.clip is .Some(x) { "${x.name} ${short_number(x.offset * 2.0, 3)}+${short_number(x.dur * 2.0, 3)}" } else { "-" }
+}
+
+// From one beat to another on the strip, which shows 16 beats from `left`.
+priv fn slide(mut r: Rig, mods: u32, left: f64, from: f64, to: f64) {
+    let (x, y, w, h) = r.control("Part that plays")
+    r.drag(mods, (x + (from - left) / 16.0 * w, y + h / 2.0), (x + (to - left) / 16.0 * w, y + h / 2.0))
+}
+
+test "the part of a cell is chosen by dragging, on beats unless Alt is held, as one undo step" {
+    let r = detailed(16.0)
+    assert cell_part(r) == "break 0+16"
+    // A click changes nothing. In a whole recording a drag chooses a part.
+    slide(mut r, 0, 0.0, 5.0, 5.0)
+    assert cell_part(r) == "break 0+16"
+    slide(mut r, 0, 0.0, 4.2, 7.8)
+    assert cell_part(r) == "break 4+4" && r.m.menu is .CellDetails
+    // The end, the start, and the whole part.
+    slide(mut r, 0, 0.0, 8.0, 11.3)
+    assert cell_part(r) == "break 4+7"
+    slide(mut r, 0, 0.0, 4.0, 6.7)
+    assert cell_part(r) == "break 7+4"
+    slide(mut r, 0, 0.0, 9.0, 5.1)
+    assert cell_part(r) == "break 3+4"
+    slide(mut r, 0, 0.0, 5.0, 15.9)
+    assert cell_part(r) == "break 12+4"
+    // Never empty, whichever edge goes past the other.
+    slide(mut r, 0, 0.0, 12.0, 15.9)
+    assert cell_part(r) == "break 15+1"
+    slide(mut r, 0, 0.0, 15.0, 14.0)
+    assert cell_part(r) == "break 14+2"
+    slide(mut r, ALT, 0.0, 14.0, 13.5)
+    assert cell_part(r) == "break 13.5+2.5"
+    r.key(0, 27.0)
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    assert cell_part(r) == "break 15+1"
+}
+
+test "arrow keys and typing move the part of a cell and change its length" {
+    let r = detailed(16.0)
+    type_value(mut r, "Length", "1.0.0")
+    type_value(mut r, "Start", "2.1.1")
+    assert cell_part(r) == "break 4+4"
+    r.tab_to("Part that plays")
+    r.key(0, 63235.0)
+    assert cell_part(r) == "break 5+4"
+    r.key(SHIFT_KEY, 63235.0)
+    assert cell_part(r) == "break 5+5"
+    r.key(0, LEFT)
+    r.key(SHIFT_KEY, LEFT)
+    r.key(SHIFT_KEY, LEFT)
+    assert cell_part(r) == "break 4+3"
+    // Half beats go to the next whole one. The end of the recording ends the loop.
+    type_value(mut r, "Start", "2.1.3")
+    r.tab_to("Part that plays")
+    r.key(0, LEFT)
+    assert cell_part(r) == "break 4+3"
+    type_value(mut r, "Length", "9.0.0")
+    assert cell_part(r) == "break 4+12"
+    r.key(0, 63235.0)
+    assert cell_part(r) == "break 4+12"
+    for (field, wrong) in [("Start", "9.1.1"), ("Start", "x"), ("Length", "0")] {
+        type_value(mut r, field, wrong)
+        assert r.m.notice.contains("Type a") && cell_part(r) == "break 4+12"
+    }
+    r.press_button("2 bars")
+    assert cell_part(r) == "break 4+8" && r.m.menu is .CellDetails
+}
+
+test "a cell is renamed from its details, its menu and with F2" {
+    let r = detailed(4.0)
+    type_value(mut r, "Rename", "Drums")
+    assert cell_part(r) == "Drums 0+4" && r.m.menu is .CellDetails
+    r.key(0, 27.0)
+    r.redraw()
+    r.key(0, 63237.0)
+    assert r.m.edit is .Some(e) && e.field.value == "Drums" && r.controls("Name").len() == 1
+    // Enter gives the keys back to the grid.
+    r.key(0, 13.0)
+    r.key(0, 13.0)
+    assert r.m.edit.is_none() && r.m.menu is .CellDetails
+    r.key(0, 27.0)
+    r.m.launcher_act(.Do { action: .Rename })
+    if r.m.edit is .Some(e) {
+        let field = e.field.clone()
+        field.set(" ")
+        r.m.edit = .Some(Edit { what: e.what, field, focused: true })
+    }
+    r.m.finish_edit()
+    assert r.m.notice == "Enter a clip name." && cell_part(r) == "Drums 0+4"
+}
+
+test "notes of a cell can start later and last longer than they are" {
+    let r = detailed(4.0)
+    let at = Place { row: row_id(r, 0), track: track_id(r, 0) }
+    let xs = [notes.Note { start: 4.0, length: 1.0, pitch: 60, velocity: 0.8, mute: false }]
+    assert r.m.song.set_cell_notes(at.row, at.track, "Bass", 4.0, xs).is_some()
+    r.redraw()
+    let (x, y, w, h) = r.control("Part that plays")
+    // Two bars of notes and a free one: 12 beats.
+    r.drag(0, (x + w / 6.0, y + h / 2.0), (x + w * 5.0 / 12.0, y + h / 2.0))
+    assert r.m.song.cell(at.row, at.track) is .Some(c) && c.clip is .Some(z) && z.offset == 3.0 && z.dur == 4.0
+    type_value(mut r, "Length", "8.0.0")
+    assert r.m.song.cell(at.row, at.track) is .Some(c) && c.clip is .Some(z) && z.dur == 32.0
+}
+
+test "a file of a known tempo follows the song in a cell too, and any other keeps its speed" {
+    let r = detailed(4.0)
+    r.key(0, 27.0)
+    let house = sample(mut r.m, "house", 2.0)
+    let here = Place { row: row_id(r, 0), track: track_id(r, 0) }
+    r.m.ask_fill(.File { sample: house, bpm: 124.0 }, here)
+    r.m.launcher_act(.Replace)
+    assert r.m.song.cell(here.row, here.track) is .Some(c) && c.clip is .Some(x) && x.name == "house" && x.tempo == 124.0
+    assert r.m.song.undo() && cell_part(r) == "break 0+4"
+    assert r.m.fill_beside(house, .None, .None, 124.0) && r.m.song.cell(row_id(r, 1), track_id(r, 1)) is .Some(c) && c.clip is .Some(x) && x.tempo == 124.0
+    assert r.m.song.set_bpm(40.0)
+    // The song is too slow for this one, which then plays at its own speed.
+    r.m.ask_fill(.File { sample: house, bpm: 300.0 }, Place { row: row_id(r, 1), track: here.track })
+    assert r.m.song.cell(row_id(r, 1), here.track) is .Some(c) && c.clip is .Some(x) && x.tempo == 0.0
+    assert r.m.song.undo() && r.m.song.cell(row_id(r, 1), here.track).is_none()
+}

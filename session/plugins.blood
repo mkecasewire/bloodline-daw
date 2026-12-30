@@ -14,6 +14,7 @@ priv const MAX_PLUGIN_ID: u64 = 64
 // The numbers that a companion takes for the wheels in place of a setting: 2³¹ and that of the MIDI controller.
 priv const MODULATION: u32 = 2147483649
 priv const BEND: u32 = 2147483777
+priv const PRESSURE: u32 = 2147483776
 
 /// Which plugin a device of kind `PLUGIN` is. `state` holds its settings in base64, empty while they are untouched. In the
 /// project of a session, read it with `Session.settings`.
@@ -223,8 +224,8 @@ pub fn Session.plugin_cells(s: Session) -> str {
         let moves: Vec<MoveRow> = []
         let notes = as_clip(x)
         if s.track(c.track) is .Some(t) && t.instrument is .Some(d) && runs(d) && list_index(s.lists, x.sample) is .Some(k) {
-            for param in 0..2u64 {
-                let turns = placed_turns(if param == 0 { s.lists[k].wheels.bend } else { s.lists[k].wheels.modulation }, notes, s.p.bpm)
+            for param in 0..TURNS {
+                let turns = placed_turns(s.lists[k].wheels.curve(param), notes, s.p.bpm)
                 if turns.is_empty() { continue }
                 let curves: Vec<Vec<Point>> = if x.once { [turns] } else { [turns.clone(), turns] }
                 moves.push(wheel_moves(param, curves, x.seconds(s.p.bpm), s.p.bpm))
@@ -358,7 +359,7 @@ priv fn wheel_moves(param: u64, curves: [Vec<Point>], length: f64, bpm: Tempo) -
             points.push(if param == 0 { (x.value + 1.0) / 2.0 } else { x.value })
         }
     }
-    MoveRow { setting: if param == 0 { BEND } else { MODULATION }, points }
+    MoveRow { setting: if param == 0 { BEND } else if param == 1 { MODULATION } else { PRESSURE }, points }
 }
 
 priv fn runs(d: Device) -> bool { d.on && d.plugin is .Some(x) && !x.active_id().is_empty() }

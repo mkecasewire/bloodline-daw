@@ -65,7 +65,7 @@ project first, so that one folder is enough.
 | Envelopes inside clips for volume, pan and sends | Part of the automation of the track |
 | Envelopes inside audio clips for gain | The [level line](arrangement.md) of the clip |
 | Envelopes inside audio clips for a pitch that stays the same | The pitch of the clip |
-| Pitch bend and modulation inside note clips | The same, under the notes |
+| Pitch bend, modulation and pressure inside note clips | The same, under the notes |
 | The sustain pedal inside note clips | Longer notes |
 | The pan of Main | A Stereo tool after the effects of Main |
 | Scenes and clips of the Session View | Rows and cells of the [launcher](launcher.md) |

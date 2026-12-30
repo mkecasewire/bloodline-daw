@@ -97,10 +97,12 @@ pub const WT_FOLLOW: u32 = 60
 pub const WT_TO_PITCH: u32 = 37
 /// The destination that moves the sound to the sides.
 pub const WT_TO_PAN: u32 = 38
+/// What pressing a held key harder does: 0 vibrato, 1 filter, 2 level, 3 nothing.
+pub const WT_PRESSURE: u32 = 61
 /// Number of settings.
-pub const WT_COUNT: u32 = 61
+pub const WT_COUNT: u32 = 62
 
-priv const WT_PARAMS: [Param; 61] = [
+priv const WT_PARAMS: [Param; 62] = [
     Param { name: "Osc A table", unit: "", min: 0.0, max: 20.0, default: 0.0, whole: true },
     Param { name: "Osc A position", unit: "", min: 0.0, max: 1.0, default: 0.5 },
     Param { name: "Osc A warp", unit: "", min: 0.0, max: 2.0, default: 0.0 },
@@ -162,4 +164,5 @@ priv const WT_PARAMS: [Param; 61] = [
     Param { name: "Filter type", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
     Param { name: "Steep filter", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
     Param { name: "Song tempo", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
+    Param { name: "Pressure", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
 ]

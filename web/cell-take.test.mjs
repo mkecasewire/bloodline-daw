@@ -58,7 +58,7 @@ function stage({ request = {}, played = () => 0, answers, lost } = {}) {
     // A track with one clip far away, and once there is one, its cell in row 10.
     const now = [2, 120, 4, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 0, 4, 1000, 0, 1, 1, 0, 0, 1, 0]
     if (cell) {
-      now.push(0, 10, 20 + cell, cell, 0, words.seconds, 1, 0, 0, 0, 1, 0)
+      now.push(0, 10, 20 + cell, cell, 0, words.seconds, 1, 0, 0, 0, 1, 0, 0)
       now[13] = 2
       now[19] = 1
     }

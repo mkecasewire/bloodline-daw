@@ -6,11 +6,14 @@ priv const TRACK_FILE: u32 = 144
 priv const TRY_TRACKS: u32 = 145
 priv const ADD_TRACKS: u32 = 146
 
-priv const OFFER_W: f64 = 520.0
+priv const OFFER_W: f64 = 640.0
 priv const OFFER_H: f64 = 24.0
 priv const OFFERS: u64 = 12
 priv const ROWS_Y: f64 = 58.0
 priv const WARNING_H: f64 = 17.0
+// The question about the tempo, and the offer to keep the speed of a clip.
+priv const TIME_H: f64 = 54.0
+priv const SPEED_H: f64 = 34.0
 // Lifts the material numbers of a trial clear of those of the song, which share the engine.
 priv const TRIAL_STEP: f64 = 1099511627776.0
 
@@ -27,6 +30,10 @@ pub enum TracksMsg {
     Pick { id: u32 }
     Listen { how: Hear }
     Scroll { down: bool }
+    /// Whether an empty song takes over the tempo and the time signatures of the file.
+    Time { theirs: bool }
+    /// Whether clips that cannot follow the tempo keep their own speed.
+    OwnSpeed
     Add
 }
 
@@ -35,7 +42,12 @@ pub struct Swap {
     pub open: Option<Offer> = .None
     /// The tracks the host puts into a file, or adds to the song, as JSON.
     pub json: str = ""
+    /// The tracks being added bring their tempo along.
+    priv in_time: bool = false
     priv trials: u32 = 0
+    /// Whether the app keeps time by the friend's tempo, because the song may take it over, and that tempo.
+    pub trying: bool = false
+    pub tempo: session.Tempo = session.Tempo.steady(120.0)
 }
 
 /// A friend's tracks while they are looked at.
@@ -49,13 +61,19 @@ pub struct Offer {
     pub about: session.TrackPreview
     pub first: u64 = 0
     pub hear: Hear = .Nothing
-    /// The song with all these tracks, which the engine gets while the panel is open. None if they do not fit.
+    /// The song takes over the tempo of the file. Only offered while the song has no clips and the two differ.
+    pub their_time: bool = false
+    pub own_speed: bool = false
+    /// The song with all these tracks, or the chosen ones if not all fit, which the engine gets while the panel is open.
     pub trial: Option<session.Session> = .None
+    /// Not all tracks of the file fit, so the trial holds only the chosen ones.
+    priv partial: bool = false
+    priv stale: bool = true
     /// The song's revision the trial was made from, even if that failed.
     priv made_of: u64 = 0
     priv serial: u32 = 0
-    /// The ids in the trial of the file's tracks, in their order.
-    priv ids: Vec<u32> = []
+    /// The ids in the trial of the friend's tracks, each with its id in the file.
+    ids: Vec<(u32, u32)> = []
     /// Each recording's id in the trial, followed by its id in the file.
     priv sources: Vec<u32> = []
 }
@@ -78,19 +96,69 @@ priv fn leaves(p: session.Project, id: u32) -> Vec<u32> {
 
 priv fn Offer.is_chosen(x: Offer, id: u32) -> bool { leaves(x.file.project(), id).view_of().any({ k => x.chosen.contains(k) }) }
 
-priv fn Offer.warnings(x: Offer) -> Vec<str> {
+// Whether the song has no clips and another tempo or time signature than the file, so that there is a question.
+priv fn Offer.asks_time(x: Offer, m: Model) -> bool {
+    let ours = m.song.project()
+    let theirs = x.file.project()
+    m.song.has_no_clips() && (ours.bpm != theirs.bpm || ours.beats_per_bar != theirs.beats_per_bar)
+}
+
+priv fn time_text(bpm: session.Tempo, bars: session.Meter) -> str {
+    let changes = bpm.points().len() + bars.signatures().len() - 2
+    let more = if changes == 0 { "" } else { ", ${counted(changes, "change")}" }
+    "${short_number(bpm.start(), 2)} bpm, ${counted(bars.at(0.0).to_u64(), "beat")} in a bar$more"
+}
+
+// The clips that stop the tracks from being added, at the tempo the song would have.
+priv fn Offer.odd(x: Offer) -> [session.Unfit] { if x.their_time { x.about.cannot_follow.view_of()[0..0] } else { x.about.cannot_follow.view_of() } }
+
+priv fn odd_text(odd: [session.Unfit]) -> str {
+    let c: view session.Unfit = odd[0]
+    let why = if c.speed > session.MAX_SPEED { "it would have to play ${short_number(c.speed, 1)} times as fast, and ${session.MAX_SPEED.to_i64()} times is the most" }
+        else if c.speed < session.MIN_SPEED { "it would have to play at ${std.f64.max(1.0, std.f64.round(c.speed * 100.0)).to_i64()}% of its speed, and ${(session.MIN_SPEED * 100.0).to_i64()}% is the least" }
+        else { "the tempo of this song changes while it plays" }
+    let more = if odd.len() == 1 { "" } else { " So do ${odd.len() - 1} more." }
+    "“${c.name}” on ${c.track} cannot follow the tempo: $why.$more"
+}
+
+priv fn has_plugins(t: session.Track) -> bool {
+    t.effects.view_of().any({ d => d.plugin.is_some() }) || (if t.instrument is .Some(d) { d.plugin.is_some() } else { false })
+}
+
+// The plugins of a track by name: those that are not on this computer, and the others.
+fn plugins_of(t: session.Track, m: Model) -> (Vec<str>, Vec<str>) {
+    let missing: Vec<str> = []
+    let others: Vec<str> = []
+    let all = t.effects.clone()
+    if t.instrument is .Some(d) { all.push(d.clone()) }
+    for d in all {
+        let .Some(p) = d.plugin else { continue }
+        let id = if p.vst2 { p.replacement.clone() } else { p.id.clone() }
+        let here = m.vst.known.view_of().any({ k => k.id == id })
+        if missing.contains(p.name) || others.contains(p.name) { continue }
+        if here { others.push(p.name.clone()) } else { missing.push(p.name.clone()) }
+    }
+    (missing, others)
+}
+
+fn Offer.warnings(x: Offer, m: Model) -> Vec<str> {
     let a = x.about
     let out: Vec<str> = []
-    if !a.too_many.is_empty() { out.push("They do not fit: the song would have too many ${std.text.join(a.too_many, ", ")}. Choose fewer.") }
-    if a.other_bpm is .Some(bpm) {
-        out.push("Made at ${short_number(bpm, 2)} bpm, not this song's tempo. Notes follow the song, recordings keep their speed.")
+    if !a.too_many.is_empty() { out.push("They do not fit. The song would have ${std.text.join(a.over, "; ")}. Choose fewer.") }
+    if !x.odd().is_empty() { out.push(odd_text(x.odd())) }
+    if x.partial { out.push("The whole file does not fit in this song, so you hear only the chosen tracks.") }
+    if x.file.project().tracks.view_of().any({ t => x.is_chosen(t.id) && has_plugins(t) }) {
+        out.push("While you listen here, the plugins of these tracks are left out.")
     }
-    if a.other_beats_per_bar is .Some(n) { out.push("Made with $n beats in a bar, unlike this song. Clips keep their beats.") }
+    if !x.their_time && a.other_bpm is .Some(bpm) {
+        out.push("Made at ${short_number(bpm, 2)} bpm, not this song's tempo. Notes and clips set to follow go with the song, other recordings keep their speed.")
+    }
+    if !x.their_time && a.other_beats_per_bar is .Some(n) { out.push("Made with $n beats in a bar, unlike this song. Clips keep their beats.") }
     if !a.missing.is_empty() {
         let n = a.missing.len()
         out.push("${if n == 1 { "1 recording is" } else { "$n recordings are" }} not in the file and will be silent: ${std.text.join(a.missing, ", ")}")
     }
-    if x.trial.is_none() { out.push("You cannot listen, because the song has no room for all tracks of the file.") }
+    if x.trial.is_none() && a.too_many.is_empty() && !x.chosen.is_empty() { out.push("You cannot listen to these tracks here.") }
     out
 }
 
@@ -111,7 +179,12 @@ pub fn Model.open_tracks(mut m: Model, name: str, json: [u8], audio: [u32]) -> b
     } }
     m.hush_tracks()
     let chosen = [t.id for t in file.project().tracks if !has_members(file.project(), t.id)]
-    m.swap.open = .Some(Offer { name: name.clone(), file, audio: audio.to_vec(), chosen, about })
+    let offer = Offer { name: name.clone(), file, audio: audio.to_vec(), chosen, about }
+    offer.their_time = offer.asks_time(m)
+    m.swap.trying = offer.their_time
+    m.swap.tempo = offer.file.project().bpm.clone()
+    m.swap.open = .Some(offer)
+    if m.swap.trying { m.place_marker() }
     m.menu = .Tracks
     m.try_tracks()
     true
@@ -128,7 +201,16 @@ pub fn Model.check_tracks(mut m: Model) {
     if m.swap.open.is_none() || m.menu is .Tracks { return }
     m.hush_tracks()
     m.swap.open = .None
+    if m.swap.trying {
+        m.swap.trying = false
+        m.place_marker()
+    }
     m.ask(TRY_TRACKS, 0.0)
+}
+
+// With another tempo, the same beat lies at another second.
+priv fn Model.place_marker(mut m: Model) {
+    if !m.clock.playing { m.place(session.beats_to_seconds(m.marker, m.bpm()), false) }
 }
 
 // Listening
@@ -137,7 +219,8 @@ pub fn Model.check_tracks(mut m: Model) {
 priv fn Model.try_tracks(mut m: Model) {
     let held = std.mem.replace(mut m.swap.open, .None)
     let .Some(x) = move held else { return }
-    if x.made_of != m.song.revision() {
+    if x.stale || x.made_of != m.song.revision() {
+        x.stale = false
         x.made_of = m.song.revision()
         m.swap.trials = m.swap.trials % 8000 + 1
         x.serial = m.swap.trials
@@ -149,17 +232,33 @@ priv fn Model.try_tracks(mut m: Model) {
 }
 
 priv fn make_trial(mut x: Offer, song: session.Session) {
+    x.partial = false
+    if lay(mut x, song, x.file.save()) { return }
+    let some = x.chosen.len() < [t.id for t in x.file.project().tracks if !has_members(x.file.project(), t.id)].len()
+    if some && x.file.export_tracks(x.chosen) is .Some(json) { x.partial = lay(mut x, song, json) }
+}
+
+// Makes the trial from the song and tracks of the file as JSON. False, without a trial, if they do not fit.
+priv fn lay(mut x: Offer, song: session.Session, json: str) -> bool {
     x.trial = .None
     x.ids = []
     x.sources = []
     let trial = session.Session.new()
-    trial.load(std.bytes.of_str(song.save())) catch { session.LoadError { .. } => return }
+    trial.load(std.bytes.of_str(song.save())) catch { session.LoadError { .. } => return false }
+    let file = session.Session.new()
+    file.load(std.bytes.of_str(json)) catch { session.LoadError { .. } => return false }
     let before = trial.samples().len()
-    x.ids = trial.add_tracks(std.bytes.of_str(x.file.save()), []) catch { session.LoadError { .. } => return }
+    let made = if x.their_time {
+        trial.add_tracks_in_time(std.bytes.of_str(json), []) catch { session.LoadError { .. } => return false }
+    } else {
+        file.free_clips(song.project().bpm)
+        trial.add_tracks(std.bytes.of_str(file.save()), []) catch { session.LoadError { .. } => return false }
+    }
+    x.ids = [(made[i], file.project().tracks[i].id) for i in 0..made.len()]
     // Without audio of the song named for them, all recordings are added, in their order.
-    for i in 0..x.file.samples().len() {
+    for i in 0..file.samples().len() {
         x.sources.push(trial.samples()[before + i].id)
-        x.sources.push(x.file.samples()[i].id)
+        x.sources.push(file.samples()[i].id)
     }
     // What the song's own plugins made is not in its JSON. That of a group, a return or the main track lacks the new
     // tracks, so those play without their plugins here.
@@ -169,6 +268,7 @@ priv fn make_trial(mut x: Offer, song: session.Session) {
     // Never committed, so the trial keeps no history.
     trial.begin()
     x.trial = .Some(trial)
+    true
 }
 
 priv fn set_hearing(mut x: Offer, song: session.Session) {
@@ -177,9 +277,9 @@ priv fn set_hearing(mut x: Offer, song: session.Session) {
     let off = x.hear is .Nothing
     let want: Vec<(u32, bool, bool)> = []
     for t in trial.project().tracks {
-        want.push(if x.ids.find_index({ id => id == t.id }) is .Some(k) {
-            let theirs: view session.Track = x.file.project().tracks[k]
-            (t.id, off || theirs.mute || !x.is_chosen(theirs.id), false)
+        want.push(if x.ids.find_index({ pair => pair.0 == t.id }) is .Some(k) {
+            let mute = if x.file.track(x.ids[k].1) is .Some(theirs) { theirs.mute } else { false }
+            (t.id, off || mute || !x.is_chosen(x.ids[k].1), false)
         } else if song.track(t.id) is .Some(ours) {
             // A solo in the song would silence the new tracks.
             (t.id, ours.mute || x.hear is .Alone, ours.solo && off)
@@ -227,8 +327,18 @@ pub fn Model.on_tracks(mut m: Model, move msg: TracksMsg) {
             if x.file.export_tracks(x.chosen) is .Some(json) {
                 x.about = m.song.preview_tracks(std.bytes.of_str(json), x.audio) catch { session.LoadError { .. } => x.about }
             }
+            if x.partial || x.trial.is_none() { x.stale = true }
         }
         .Scroll { down } => x.scroll(if down { OFFERS.to_i64() } else { -OFFERS.to_i64() })
+        .Time { theirs } => if x.asks_time(m) && x.their_time != theirs {
+            // The song would go on at another place.
+            x.hear = .Nothing
+            x.their_time = theirs
+            m.swap.trying = theirs
+            stop(mut m, session.beats_to_seconds(m.marker, m.bpm()))
+            x.stale = true
+        }
+        .OwnSpeed => x.own_speed = !x.own_speed
         .Listen { how } => if x.trial.is_some() && !x.chosen.is_empty() {
             let on = !(x.hear is .Nothing) && m.clock.playing
             if on && x.hear == how {
@@ -242,8 +352,10 @@ pub fn Model.on_tracks(mut m: Model, move msg: TracksMsg) {
         }
         .Add => if x.chosen.is_empty() { m.notice = "Choose at least one track to add." }
             else if !x.about.too_many.is_empty() { m.notice = "These tracks do not fit in the song. Choose fewer." }
+            else if !x.odd().is_empty() && !x.own_speed { m.notice = "Leave out the clip's track, or let it keep its own speed." }
             else if x.file.export_tracks(x.chosen) is .Some(json) {
-                m.swap.json = json
+                m.swap.json = if x.odd().is_empty() { json } else { freed(json, m.bpm()) }
+                m.swap.in_time = x.their_time
                 done = true
             }
         _ => ()
@@ -257,6 +369,14 @@ pub fn Model.on_tracks(mut m: Model, move msg: TracksMsg) {
     }
     m.try_tracks()
     if start is .Some(at) { play(mut m, at) }
+}
+
+// The tracks with the clips that cannot follow this tempo at their own speed.
+priv fn freed(json: str, bpm: session.Tempo) -> str {
+    let file = session.Session.new()
+    file.load(std.bytes.of_str(json)) catch { session.LoadError { .. } => return json.clone() }
+    file.free_clips(bpm)
+    file.save()
 }
 
 // The beat the first chosen clip starts on.
@@ -304,10 +424,12 @@ pub fn Model.add_tracks(mut m: Model, json: [u8], pairs: [u32]) -> bool {
     if m.drag.is_some() { m.cancel_drag() }
     m.finish_edit()
     let samples = [(pairs[2 * i], pairs[2 * i + 1]) for i in 0..pairs.len() / 2]
-    let ids = m.song.add_tracks(json, samples) catch { session.LoadError { reason } => {
+    let in_time = std.mem.replace(mut m.swap.in_time, false) && m.song.has_no_clips()
+    let ids = try { if in_time { m.song.add_tracks_in_time(json, samples)? } else { m.song.add_tracks(json, samples)? } } catch { session.LoadError { reason } => {
         m.notice = "The tracks were not added: $reason."
         return false
     } }
+    if in_time { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
     // Undone tracks may have had the same ids.
     for id in ids { m.heights.remove(id) }
     choose_track(mut m, ids[0])
@@ -327,25 +449,51 @@ pub fn draw_tracks(mut v: ui.View<Msg>, m: Model) {
     let p = x.file.project()
     let count = p.tracks.len()
     let shown = std.num.min(count, OFFERS)
-    let notes = x.warnings()
+    let notes = x.warnings(m)
+    let asks = x.asks_time(m)
+    let odd = x.odd().len()
     let list = shown.to_f64() * OFFER_H + if count > OFFERS { 28.0 } else { 0.0 }
-    let h = ROWS_Y + list + 10.0 + notes.len().to_f64() * WARNING_H + 48.0
+    let time_y = ROWS_Y + list + 10.0
+    let notes_y = time_y + if asks { TIME_H } else { 0.0 }
+    let speed_y = notes_y + notes.len().to_f64() * WARNING_H + 4.0
+    let h = speed_y + if odd > 0 { SPEED_H } else { 0.0 } + 44.0
     let small = ui.Font.sized(11.0, 0)
     panel(mut v, m, (m.w - OFFER_W) / 2.0, std.f64.max(40.0, m.h / 2.0 - h / 2.0), OFFER_W, h) { mut v =>
         v.stack("tracks", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             write(mut v, "Add tracks from “${x.name}”", 16.0, 12.0, OFFER_W - 32.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
             let about = if x.chosen.is_empty() { "Nothing is chosen." } else {
-                "${counted(x.about.tracks.len(), "track")}, ${counted(x.about.clips, "clip")}, ${clock_text(session.beats_to_seconds(x.about.length, m.bpm()), 0)} long. Nothing in your song changes before you add them."
+                "${counted(x.about.tracks.len(), "track")}, ${counted(x.about.clips, "clip")}, ${clock_text(if x.their_time { session.beats_to_seconds(x.about.own_length, x.file.project().bpm) } else { session.beats_to_seconds(x.about.length, m.bpm()) }, 0)} long. Nothing in your song changes before you add them."
             }
             write(mut v, about, 16.0, 32.0, OFFER_W - 32.0, 14.0, DIM_TEXT, small)
             if count > OFFERS {
                 write(mut v, "${x.first + 1} to ${x.first + shown} of $count", 16.0, ROWS_Y + shown.to_f64() * OFFER_H + 8.0, 150.0, 14.0, DIM_TEXT, small)
             }
+            if asks { write(mut v, "Your song has no clips yet. Which tempo shall it have?", 16.0, time_y, OFFER_W - 32.0, 14.0, TEXT, small) }
             for i in 0..notes.len() {
-                write(mut v, notes[i], 16.0, ROWS_Y + list + 10.0 + i.to_f64() * WARNING_H, OFFER_W - 32.0, 14.0, TEXT, small)
+                write(mut v, notes[i], 16.0, notes_y + i.to_f64() * WARNING_H, OFFER_W - 32.0, 14.0, TEXT, small)
             }
             placed(mut v, "list", 0.0, ROWS_Y) { mut v =>
-                for i in x.first..std.num.min(count, x.first + OFFERS) { draw_offer(mut v, x, p.tracks[i]) }
+                for i in x.first..std.num.min(count, x.first + OFFERS) { draw_offer(mut v, m, x, p.tracks[i]) }
+            }
+            if asks {
+                placed(mut v, "time", 16.0, time_y + 18.0) { mut v =>
+                    v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                        for theirs in [true, false] {
+                            let of = if theirs { p } else { m.song.project() }
+                            let on = x.their_time == theirs
+                            let label = "${if theirs { "That of the file" } else { "Mine" }}: ${time_text(of.bpm, of.beats_per_bar)}"
+                            button(mut v, if theirs { "theirs" } else { "mine" }, label, if on { .On } else { .Plain }, 300.0, 26.0, false, tracks(.Time { theirs }))
+                            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                        }
+                    }
+                }
+            }
+            if odd > 0 {
+                placed(mut v, "speed", 16.0, speed_y) { mut v =>
+                    let label = if odd == 1 { "Let it keep its own speed" } else { "Let all $odd keep their own speed" }
+                    button(mut v, "own", label, if x.own_speed { .On } else { .Plain }, 220.0, 26.0, false, tracks(.OwnSpeed))
+                    v.describe(if x.own_speed { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                }
             }
             if count > OFFERS {
                 placed(mut v, "pages", OFFER_W - 176.0, ROWS_Y + shown.to_f64() * OFFER_H + 4.0) { mut v =>
@@ -367,7 +515,7 @@ pub fn draw_tracks(mut v: ui.View<Msg>, m: Model) {
                 }
                 v.space()
                 button(mut v, "no", "Cancel", .Plain, 76.0, 26.0, false, Msg.Escape)
-                let fits = !x.chosen.is_empty() && x.about.too_many.is_empty()
+                let fits = !x.chosen.is_empty() && x.about.too_many.is_empty() && (odd == 0 || x.own_speed)
                 button(mut v, "yes", "Add to song", if fits { .On } else { .Off }, 96.0, 26.0, false, tracks(.Add))
             }
         }
@@ -376,7 +524,7 @@ pub fn draw_tracks(mut v: ui.View<Msg>, m: Model) {
 
 priv fn tracks(move msg: TracksMsg) -> Msg { Msg.Tracks { msg } }
 
-priv fn draw_offer(mut v: ui.View<Msg>, x: Offer, t: session.Track) {
+priv fn draw_offer(mut v: ui.View<Msg>, m: Model, x: Offer, t: session.Track) {
     let p = x.file.project()
     let on = x.is_chosen(t.id)
     let depth: f64 = 0.0
@@ -391,14 +539,17 @@ priv fn draw_offer(mut v: ui.View<Msg>, x: Offer, t: session.Track) {
         block(mut v, left, 6.0, 12.0, 12.0, rgb(if on { ON } else { DIM_TEXT }))
         if !on { block(mut v, left + 1.0, 7.0, 10.0, 10.0, rgb(WHITE)) }
         block(mut v, left + 20.0, 5.0, 14.0, 14.0, track_colour(t.colour))
-        write(mut v, t.name, left + 42.0, 5.0, OFFER_W - left - 160.0, 14.0, if on { TEXT } else { DIM_TEXT }, ui.Font.sized(11.0, 0))
+        let (missing, others) = plugins_of(t, m)
+        let needs = if !missing.is_empty() { "${if m.vst.known.is_empty() { "Needs" } else { "Not on this computer:" }} ${std.text.join(missing, ", ")}" } else if !others.is_empty() { "With ${std.text.join(others, ", ")}" } else { "" }
+        write(mut v, needs, 270.0, 5.0, OFFER_W - 380.0, 14.0, if missing.is_empty() { DIM_TEXT } else { TEXT }, ui.Font.sized(11.0, 0))
+        write(mut v, t.name, left + 42.0, 5.0, if needs.is_empty() { OFFER_W - left - 160.0 } else { 218.0 - left }, 14.0, if on { TEXT } else { DIM_TEXT }, ui.Font.sized(11.0, 0))
         let clips = [c.id for c in p.clips if c.track == t.id].len()
         let what = if t.kind == session.GROUP { "group" } else if t.kind == session.RETURN { "return" } else { counted(clips, "clip") }
         write(mut v, what, OFFER_W - 116.0, 5.0, 100.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
         if on { placed(mut v, "tick", left, 6.0) { mut v => icon_at(mut v, .Tick, 12.0, 12.0, WHITE) } }
         let clear = invisible(mut v)
         v.button_box("press", t.name, .Fill, .Fill, clear, tracks(.Pick { id: t.id }))
-        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, what)
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if needs.is_empty() { what } else { "$what. $needs" })
     }
 }
 

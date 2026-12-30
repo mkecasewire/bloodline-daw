@@ -309,6 +309,11 @@ priv fn Timer.stretched(t: Timer, now: f64, by: f64) -> Timer {
     next
 }
 
+// From `at` on the rounds of a cell are `by` times as long. It counts on from those it has played.
+fn Launcher.count_on(mut l: Launcher, i: u64, at: f64, by: f64) {
+    if l.tracks[i].timer is .Some(x) && x.then.rounds { l.tracks[i].timer = .Some(x.stretched(at, by)) }
+}
+
 // Aims what waits for a beat or bar again.
 priv fn Launcher.aim(mut l: Launcher) {
     let beat = l.target(.Beat)

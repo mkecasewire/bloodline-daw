@@ -6,7 +6,7 @@ priv const WT_PRESET_COUNT: u32 = 35
 
 /// Fill in defaults for the unused envelopes, LFOs and connections.
 priv fn wt_sound(name: str, voice: [f64; 22], controls: [(u32, f64)], routes: [(u32, u32, f64)]) -> Preset {
-    let values: [f64; 61] = [0.0; 61]
+    let values: [f64; 62] = [0.0; 62]
     for k in 0..voice.len() { values[k] = voice[k] }
     for k in voice.len()..values.len() { values[k] = WT_PARAMS[k].default }
     for pair in controls { values[pair.0.to_u64()] = pair.1 }

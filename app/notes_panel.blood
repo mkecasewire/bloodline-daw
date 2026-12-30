@@ -116,6 +116,7 @@ priv fn Model.turn_notes(mut m: Model, id: u32, cell: bool) {
         let home = ui.Id.root().child("root").child("page").child("notes").child("body")
         let roll = Roll.new(home, m.w, 0.0)
         roll.start_in(m.song.song_key(), .None)
+        roll.curve.keys = m.shortcuts.line.clone()
         m.notes = .Some(NotesPanel { clip: id, roll })
     }
     m.with_notes { mut n =>

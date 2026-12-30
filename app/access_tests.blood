@@ -134,3 +134,19 @@ test "announcements are given once, and none while the song plays unless asked f
     r.m.access.playing = true
     assert r.m.spoken() == "Moved"
 }
+
+priv fn ticks(r: Rig) -> u64 { [x.clone() for x in control_names(r) if x.starts_with("tick, audio clip")].len() }
+
+test "of many clips in view only some are elements, and the selected one always" {
+    let r = Rig.empty()
+    let id = sample(mut r.m, "tick", 0.5)
+    let track = r.m.song.add_track("A") ?? 0
+    for i in 0..100 { assert r.m.song.add_clip(track, id, i.to_f64()).is_some() }
+    r.m.zoom = 6.0
+    r.redraw()
+    assert ticks(r) == 64
+    let last = r.m.song.project().clips[99].id
+    r.m.picked = [last]
+    r.redraw()
+    assert ticks(r) == 65 && control_names(r).view_of().any({ x => x.contains("bar 25 beat 4") })
+}
