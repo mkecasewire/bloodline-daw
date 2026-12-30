@@ -1,6 +1,6 @@
 {
-  "version": 27,
-  "commit": "a56d8dd8f2c9cb54fd7e65f5790db8d2ebe6a87e",
+  "version": 35,
+  "commit": "e03108a7c67e5d905b8e631785bc7c9dc352c06b",
   "date": "2026-12-30",
   "uses": "A tuning of 19 equal steps with a key left out",
   "sha256": "7f39a93c63e26d20bc85c4b3ef9b2d4889ed478c613a90b434c486c1351a719d",
