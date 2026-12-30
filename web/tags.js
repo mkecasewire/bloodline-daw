@@ -1,0 +1,486 @@
+// Metadata only. All sample counts are per channel at the file rate (48 kHz for Opus).
+// Limits cover corrupt counts and files containing huge amounts of irrelevant metadata.
+const TEXT = 200
+const utf8 = new TextDecoder()
+const encoder = new TextEncoder()
+const latin = (b) => String.fromCharCode(...b)
+const ascii = (b, start, length) => latin(b.subarray(start, start + length))
+const u32 = (b, i = 0) => new DataView(b.buffer, b.byteOffset, b.length).getUint32(i)
+const le32 = (b, i = 0) => new DataView(b.buffer, b.byteOffset, b.length).getUint32(i, true)
+const u64 = (b, i) => u32(b, i) * 2 ** 32 + u32(b, i + 4)
+const u24 = (b, i) => b[i] * 65536 + b[i + 1] * 256 + b[i + 2]
+
+function clean(s) {
+  const bytes = new Uint8Array(TEXT)
+  const { written } = encoder.encodeInto(s.split('\0', 1)[0].trim(), bytes)
+  return utf8.decode(bytes.subarray(0, written))
+}
+
+function tempo(s) {
+  if (!/^\d{2,3}(?:\.\d+)?$/.test(s)) return
+  const bpm = Number(s)
+  if (bpm >= 20 && bpm <= 400) return bpm
+}
+
+function key(s, tag = false) {
+  // Camelot wheel, 8A = A minor and 8B = C major.
+  const wheel = tag && /^(1[0-2]|[1-9])([AB])$/i.exec(s)
+  if (wheel) {
+    const minor = wheel[2].toUpperCase() === 'A'
+    return { tonic: (7 * (Number(wheel[1]) + 4) + (minor ? 9 : 0)) % 12, minor }
+  }
+  const m = /^([a-g])([#♯b♭]?)[ -]?(major|minor|maj|min|m)?$/i.exec(s)
+  if (!m || (!tag && !m[3])) return
+  const base = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[m[1].toUpperCase()]
+  const alter = !m[2] ? 0 : /[#♯]/.test(m[2]) ? 1 : -1
+  return { tonic: (base + alter + 12) % 12, minor: m[3] === 'm' || /^min/i.test(m[3]) }
+}
+
+/** Conservative filename hints. Ignore conflicting hints and unlabelled numbers. */
+export function factsFromName(name) {
+  const facts = {}
+  const bpms = new Set(),
+    keys = new Map()
+  const stem = String(name)
+    .split(/[\\/]/)
+    .pop()
+    .replace(/\.[a-z0-9]{2,5}$/i, '')
+  for (const match of stem.matchAll(
+    /(?:^|[^a-z0-9.])(?:(\d{2,3}(?:\.\d+)?)[ _-]*bpm|bpm[ _-]*(\d{2,3}(?:\.\d+)?))(?=$|[^a-z0-9.])/gi,
+  )) {
+    const bpm = tempo(match[1] || match[2])
+    if (bpm) bpms.add(bpm)
+  }
+  for (const match of stem.matchAll(/(?:^|[^a-z0-9])([a-g][#♯b♭]?[ _-]?(?:minor|major|min|maj|m))(?=$|[^a-z0-9])/gi)) {
+    const k = key(match[1].replace('_', ' '))
+    if (k) keys.set(k.tonic + '/' + k.minor, k)
+  }
+  if (bpms.size === 1) facts.bpm = [...bpms][0]
+  if (keys.size === 1) facts.key = [...keys.values()][0]
+  return facts
+}
+
+function put(out, field, raw) {
+  const value = clean(raw)
+  if (!value) return
+  switch (field.toUpperCase()) {
+    case 'TITLE':
+      out.title = value
+      break
+    case 'ARTIST':
+      out.artist = value
+      break
+    case 'BPM':
+    case 'TEMPO': {
+      const bpm = tempo(value)
+      if (bpm) out.bpm = bpm
+      break
+    }
+    case 'KEY':
+    case 'INITIALKEY':
+    case 'INITIAL KEY':
+      const parsed = key(value, true)
+      if (parsed) out.key = parsed
+  }
+}
+
+function check(ok) {
+  if (!ok) throw Error('Invalid metadata')
+}
+
+function reader(blob) {
+  let budget = 2 ** 20
+  let calls = 8192
+  return async (at, length, end = blob.size) => {
+    check(
+      --calls >= 0 &&
+        Number.isSafeInteger(at) &&
+        Number.isSafeInteger(length) &&
+        at >= 0 &&
+        length >= 0 &&
+        at + length <= end &&
+        end <= blob.size &&
+        length <= budget,
+    )
+    budget -= length
+    const bytes = new Uint8Array(await blob.slice(at, at + length).arrayBuffer())
+    check(bytes.length === length)
+    return bytes
+  }
+}
+
+// ID3.org ID3v1 and ID3v2.2, 2.3 and 2.4 structure and native frames specifications.
+function syncSize(b, i) {
+  let size = 0
+  for (const byte of b.subarray(i, i + 4)) {
+    check(byte < 128)
+    size = size * 128 + byte
+  }
+  return size
+}
+
+function id3Text(data) {
+  const text = data.subarray(1)
+  switch (data[0]) {
+    case 0:
+      return latin(text)
+    case 1:
+      return new TextDecoder(text[0] === 254 && text[1] === 255 ? 'utf-16be' : 'utf-16le').decode(text)
+    case 2:
+      return new TextDecoder('utf-16be').decode(text)
+    case 3:
+      return utf8.decode(text)
+    default:
+      return ''
+  }
+}
+
+const frameNames = new Map([
+  ['TT2', 'title'],
+  ['TIT2', 'title'],
+  ['TP1', 'artist'],
+  ['TPE1', 'artist'],
+  ['TBP', 'bpm'],
+  ['TBPM', 'bpm'],
+  ['TKE', 'key'],
+  ['TKEY', 'key'],
+])
+
+async function id3(read, header, end, out) {
+  const version = header[3],
+    flags = header[5]
+  if (version < 2 || version > 4 || (version === 2 && flags & 64)) return
+  const legacy = version < 4 && flags & 128
+  let at = 10
+  // Before v2.4 frame lengths count decoded bytes. Walk escaped data only as far
+  // as needed. Never buffer a picture just to reach a later text frame.
+  async function take(size, keep = size) {
+    check(at + size <= end)
+    if (!legacy) {
+      const bytes = keep ? await read(at, Math.min(keep, size), end) : null
+      at += size
+      return bytes
+    }
+    const bytes = new Uint8Array(Math.min(size, keep))
+    let count = 0
+    while (count < size) {
+      const chunk = await read(at, Math.min(size - count, 4096), end)
+      for (let j = 0; j < chunk.length; j++) {
+        if (count < keep) bytes[count] = chunk[j]
+        count++
+        at++
+        if (chunk[j] === 255 && at < end) {
+          const next = j + 1 < chunk.length ? chunk[j + 1] : (await read(at, 1, end))[0]
+          if (next === 0) {
+            j++
+            at++
+          }
+        }
+      }
+    }
+    return bytes
+  }
+  if (flags & 64) {
+    const b = await take(4)
+    const size = version === 4 ? syncSize(b, 0) - 4 : u32(b)
+    check(size >= 0)
+    await take(size, 0)
+  }
+  const n = version === 2 ? 6 : 10
+  for (let i = 0; i < 1024 && at + n <= end; i++) {
+    const h = await take(n)
+    const name = ascii(h, 0, version === 2 ? 3 : 4)
+    if (!/^[A-Z0-9]+$/.test(name)) break
+    const size = version === 2 ? u24(h, 3) : version === 3 ? u32(h, 4) : syncSize(h, 4)
+    const field = frameNames.get(name)
+    const skip = version === 3 ? h[9] & 192 : version === 4 && h[9] & 12
+    let data = await take(size, field && !skip ? 1024 : 0)
+    if (!field || skip || !size) continue
+    if (version === 4 && (flags & 128 || h[9] & 2)) {
+      data = data.filter((b, j) => b || data[j - 1] !== 255)
+    }
+    if (version === 4 && h[9] & 1) data = data.subarray(4)
+    if (version === 4 ? h[9] & 64 : h[9] & 32) data = data.subarray(1)
+    put(out, field, id3Text(data))
+  }
+}
+
+// Xing VBR header and LAME Info Tag revision 0. Frame count excludes the Info frame.
+async function mp3(read, at, end, out) {
+  if (at + 4 > end) return
+  const h = await read(at, 4)
+  const version = (h[1] >> 3) & 3
+  if (h[0] !== 255 || (h[1] & 0xe6) !== 0xe2 || version === 1 || (h[2] & 12) === 12) return
+  const mono = h[3] >> 6 === 3
+  at += 4 + (version === 3 ? (mono ? 17 : 32) : mono ? 9 : 17)
+  const tag = await read(at, 8)
+  if (!['Info', 'Xing'].includes(ascii(tag, 0, 4))) return
+  const flags = u32(tag, 4)
+  at += 8
+  const count = flags & 1 ? u32(await read(at, 4)) : 0
+  at += (flags & 1 ? 4 : 0) + (flags & 2 ? 4 : 0) + (flags & 4 ? 100 : 0) + (flags & 8 ? 4 : 0)
+  const lame = await read(at, 24)
+  if (!['LAME', 'Lavc', 'Lavf'].includes(ascii(lame, 0, 4))) return
+  const delay = u24(lame, 21)
+  const lead = delay >> 12,
+    padding = delay & 4095
+  const frames = count * (version === 3 ? 1152 : 576) - lead - padding
+  if (count && frames < 0) return
+  Object.assign(out, { lead, padding })
+  if (count) out.frames = frames
+}
+
+// QuickTime File Format (movie, media, edit list and metadata atoms), iTunes
+// ilst and iTunSMPB. Walk only known container paths, never mdat or cover art.
+async function* boxes(read, at, end) {
+  while (at + 8 <= end) {
+    const header = await read(at, 8, end)
+    let length = u32(header) || end - at
+    let head = 8
+    if (length === 1) {
+      length = u64(await read(at + 8, 8, end), 0)
+      head = 16
+    }
+    check(length >= head && length <= end - at)
+    yield { kind: ascii(header, 4, 4), start: at + head, end: at + length }
+    at += length
+  }
+}
+
+function gap(out, text) {
+  const hex = text.trim().split(/\s+/)
+  if (hex.length < 4 || !hex.slice(0, 4).every((s) => /^[\da-f]{1,16}$/i.test(s))) return
+  const [, lead, padding, frames] = hex.map((s) => Number.parseInt(s, 16))
+  if (Number.isSafeInteger(lead + padding + frames) && frames) Object.assign(out, { lead, padding, frames })
+}
+
+async function items(read, at, end, out) {
+  for await (const item of boxes(read, at, end)) {
+    if (!['©nam', '©ART', 'tmpo', '----'].includes(item.kind)) continue
+    let name, text
+    for await (const { kind, start, end } of boxes(read, item.start, item.end)) {
+      if (kind === 'name' && end >= start + 4) {
+        name = utf8.decode(await read(start + 4, Math.min(end - start - 4, 64), end))
+      }
+      if (kind !== 'data' || end < start + 8) continue
+      const data = await read(start, Math.min(520, end - start), end)
+      const raw = data.subarray(8)
+      if (item.kind === 'tmpo') {
+        if (raw.length === 2) put(out, 'BPM', String(raw[0] * 256 + raw[1]))
+      } else {
+        text = (u32(data) === 2 ? new TextDecoder('utf-16be') : utf8).decode(raw)
+        if (item.kind === '©nam') put(out, 'title', text)
+        if (item.kind === '©ART') put(out, 'artist', text)
+      }
+    }
+    if (name === 'iTunSMPB' && text) gap(out, text)
+  }
+}
+
+async function movie(read, size, out) {
+  let movieScale
+  const tracks = []
+  async function walk(at, end, track, depth) {
+    check(depth < 9)
+    for await (const box of boxes(read, at, end)) {
+      const { kind, start, end: stop } = box
+      const head = (length) => read(start, Math.min(stop - start, length), stop)
+      if (kind === 'trak' && !track) {
+        const next = {}
+        tracks.push(next)
+        await walk(start, stop, next, depth + 1)
+      } else if (['moov', 'mdia', 'minf', 'stbl', 'edts', 'udta', 'meta'].includes(kind)) {
+        await walk(start + (kind === 'meta' ? 4 : 0), stop, track, depth + 1)
+      } else if (kind === 'ilst') {
+        await items(read, start, stop, out)
+      } else if (kind === 'mvhd' || (track && kind === 'mdhd')) {
+        const b = await head(32)
+        const k = b[0] === 1 ? 20 : 12
+        if (kind === 'mvhd') movieScale = u32(b, k)
+        else {
+          track.scale = u32(b, k)
+          track.duration = b[0] === 1 ? u64(b, k + 4) : u32(b, k + 4)
+        }
+      } else if (track && kind === 'hdlr') {
+        track.type = ascii(await head(12), 8, 4)
+      } else if (track && kind === 'stsd') {
+        const b = await head(44)
+        if (ascii(b, 12, 4) === 'mp4a') track.rate = u32(b, 40) >>> 16
+      } else if (track && kind === 'elst') {
+        const b = await head(28)
+        // Only a single forward, unit-rate edit represents simple gapless trimming.
+        if (u32(b, 4) !== 1 || b[0] > 1) continue
+        const wide = b[0] === 1
+        const offset = wide ? 16 : 12
+        if (b[offset] >= 128 || u32(b, wide ? 24 : 16) !== 65536) continue
+        track.start = wide ? u64(b, offset) : u32(b, offset)
+        track.length = wide ? u64(b, 8) : u32(b, 8)
+      }
+    }
+  }
+  await walk(0, size, null, 0)
+  if (out.frames || !movieScale) return
+  const t = tracks.find((t) => t.type === 'soun') ?? (tracks.length === 1 && !tracks[0].type ? tracks[0] : null)
+  if (!t?.scale || !t.length || t.start > t.duration) return
+  const rate = t.rate || t.scale
+  const lead = Math.round((t.start * rate) / t.scale)
+  const available = Math.round((t.duration * rate) / t.scale) - lead
+  const frames = Math.min(available, Math.round((t.length * rate) / movieScale))
+  if (frames > 0 && Number.isSafeInteger(available + lead)) {
+    Object.assign(out, { lead, frames, padding: available - frames })
+  }
+}
+
+// Xiph Vorbis I §5. The vendor and comment lengths are little-endian, also in FLAC.
+async function comments(read, at, end, out) {
+  const length = async () => le32(await read(at, 4, end))
+  at += 4 + (await length())
+  const count = await length()
+  at += 4
+  for (let i = 0; i < Math.min(count, 1024); i++) {
+    const n = await length()
+    at += 4
+    check(n <= end - at)
+    const bytes = await read(at, Math.min(n, 32), end)
+    const eq = bytes.indexOf(61)
+    if (eq > 0) {
+      const name = ascii(bytes, 0, eq)
+      if (/^(title|artist|bpm|tempo|key|initial ?key)$/i.test(name)) {
+        const part = n <= 32 ? bytes.subarray(eq + 1) : await read(at + eq + 1, Math.min(n - eq - 1, 256), end)
+        put(out, name, utf8.decode(part))
+      }
+    }
+    at += n
+  }
+}
+
+// RFC 9639, STREAMINFO and VORBIS_COMMENT metadata blocks.
+async function flac(read, size, out) {
+  let at = 4
+  while (at + 4 <= size) {
+    const header = await read(at, 4)
+    const type = header[0] & 127
+    const n = u24(header, 1)
+    at += 4
+    check(at + n <= size)
+    if (!type && n === 34) {
+      const b = await read(at + 13, 5)
+      const frames = (b[0] & 15) * 2 ** 32 + u32(b, 1)
+      if (frames) out.frames = frames
+    }
+    if (type === 4) await comments(read, at, at + n, out)
+    if (header[0] & 128) break
+    at += n
+  }
+}
+
+// Ogg framing (RFC 3533), Vorbis I and Ogg Opus (RFC 7845). Map the
+// comment packet over laced pages so large embedded images stay on disk.
+async function ogg(read, size, out) {
+  const parts = []
+  let at = 0,
+    serial,
+    packet = 0,
+    length = 0,
+    opus,
+    last
+  while (packet < 2 && at < size) {
+    const h = await read(at, 27)
+    check(ascii(h, 0, 4) === 'OggS' && h[4] === 0)
+    serial ??= le32(h, 14)
+    check(le32(h, 14) === serial)
+    const lace = await read(at + 27, h[26])
+    at += 27 + lace.length
+    let start = at
+    for (const n of lace) {
+      at += n
+      check(at <= size)
+      if (packet === 0 && n < 255) {
+        const b = await read(start, Math.min(at - start, 19))
+        opus = ascii(b, 0, 8) === 'OpusHead'
+        if (opus && b.length === 19) out.lead = b[10] + b[11] * 256
+        else check(!opus && ascii(b, 0, 7) === '\x01vorbis')
+        start = at
+      }
+      if (packet === 1 && n < 255) {
+        parts.push({ start, offset: length, end: length + at - start })
+        length += at - start
+        start = at
+      }
+      if (n < 255) packet++
+    }
+    // A page can end midway through a comment packet.
+    if (packet === 1 && at > start) {
+      parts.push({ start, offset: length, end: length + at - start })
+      length += at - start
+    }
+    if (h[5] & 4) last = h
+  }
+  const readPacket = async (pos, n, end = length) => {
+    check(pos + n <= end)
+    const result = new Uint8Array(n)
+    let copied = 0
+    for (const part of parts) {
+      if (pos >= part.end) continue
+      const take = Math.min(n - copied, part.end - pos)
+      result.set(await read(part.start + pos - part.offset, take), copied)
+      pos += take
+      copied += take
+      if (copied === n) break
+    }
+    check(copied === n)
+    return result
+  }
+  const magic = opus ? 'OpusTags' : '\x03vorbis'
+  if (ascii(await readPacket(0, magic.length), 0, magic.length) === magic) {
+    await comments(readPacket, magic.length, length, out)
+  }
+  if (!last && size > at) {
+    const n = Math.min(65307, size - at)
+    const tail = await read(size - n, n)
+    for (let i = n - 27; i >= 0; i--) {
+      if (tail[i] !== 79 || ascii(tail, i, 4) !== 'OggS' || tail[i + 4] || !(tail[i + 5] & 4)) continue
+      if (le32(tail, i + 14) !== serial) continue
+      const body = i + 27 + tail[i + 26]
+      if (body > n || body + tail.subarray(i + 27, body).reduce((a, b) => a + b, 0) !== n) continue
+      last = tail.subarray(i)
+      break
+    }
+  }
+  if (last) {
+    const frames = le32(last, 6) + le32(last, 10) * 2 ** 32 - (out.lead || 0)
+    if (Number.isSafeInteger(frames) && frames >= 0) out.frames = frames
+  }
+}
+
+/** Read hints without decoding audio. Fields already read survive a malformed or unavailable range. */
+export async function readTags(blob) {
+  const out = {}
+  try {
+    const size = blob.size
+    const read = reader(blob)
+    const h = await read(0, 10)
+    if (ascii(h, 0, 4) === 'fLaC') await flac(read, size, out)
+    else if (ascii(h, 0, 4) === 'OggS') await ogg(read, size, out)
+    else if (['ftyp', 'moov', 'free', 'mdat'].includes(ascii(h, 4, 4))) await movie(read, size, out)
+    else {
+      if (size >= 128) {
+        const v1 = await read(size - 128, 63)
+        if (ascii(v1, 0, 3) === 'TAG') {
+          put(out, 'title', ascii(v1, 3, 30))
+          put(out, 'artist', ascii(v1, 33, 30))
+        }
+      }
+      let at = 0
+      if (ascii(h, 0, 3) === 'ID3') {
+        at = 10 + syncSize(h, 6)
+        await id3(read, h, Math.min(at, size), out)
+        if (h[3] === 4 && h[5] & 16) at += 10
+      }
+      await mp3(read, at, size, out)
+    }
+  } catch {
+    // Keep independently validated fields when the rest is truncated.
+  }
+  return { ...factsFromName(blob?.name || ''), ...out }
+}
