@@ -102,5 +102,9 @@ tracks can share a channel and overlapping notes of the same pitch may be shorte
 
 ## Save as DAWproject
 
-Choose **DAWproject** in the export dialog to save a `.dawproject` archive that Bitwig Studio, Studio One, and Cubase can open. It includes tracks, groups, returns, sends, audio and note clips, tempo and time signature changes, and markers. Tick **Export audio beside notes** to include rendered audio for instrument tracks when supported by the host.
+Choose **DAWproject** in the export dialog to save a `.dawproject` archive that Bitwig Studio, Studio One, and Cubase can open. It includes tracks, groups, returns, sends, audio and note clips, tempo and time signature changes, and markers.
 
+- Tick **Also as sound** to render each instrument track to a 32-bit float recording that sits beside its notes on a second, muted track. Tick **Replace notes** to put that recording in place of the notes instead.
+- Frozen tracks use their frozen sound. Clips that follow the tempo or change pitch are written as they sound.
+- Bloodline writes one track at a time with progress, so large songs stay within memory. Click **Stop** to cancel.
+- Anything that cannot be taken along (such as missing recordings, outdated frozen tracks, or unrendered instruments) is named in the message when the export finishes.
