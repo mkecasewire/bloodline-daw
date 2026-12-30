@@ -164,3 +164,26 @@ priv fn Job.finish(mut j: Job) {
 
 /// Whether the audio is complete.
 pub fn Job.ready(j: Job) -> bool { j.done }
+
+/// Starts a drum loop. Style zero uses the supplied grid. A one-based style replaces it.
+/// Rows contain all bars of a pad. Swing delays odd steps by up to half an interval.
+@export("lab_steps")
+pub fn lab_steps(steps: u32, bars: u32, meter: u32, swing: f64, bpm: f64, rate: f64,
+    style: u32, seed: u32, mut grid: [f64]) -> u64 {
+    if (steps != 16 && steps != 32) || bars == 0 || bars > 4 || meter == 0 || meter > 16 ||
+        !(swing >= 0.0 && swing <= 0.5) { return 0 }
+    let columns = (steps * bars).to_u64()
+    if grid.len != columns * 8 { return 0 }
+    let t = Timing { rate, bpm, beats: (bars * meter).to_f64() }
+    let .Some(frames) = t.frames() else { return 0 }
+    if style > 0 && !fill_style(mut grid, steps, bars, style - 1, seed) { return 0 }
+    let .Some(notes) = patterns.step_notes(steps, bars, meter, swing, grid) else { return 0 }
+    let .Some(events) = schedule(notes, t, frames) else { return 0 }
+    let .Some(kit) = synth.Instrument.new(synth.DRUMS, rate.to_f32()) else { return 0 }
+    for (key, pitch) in patterns.TOM_TUNING {
+        kit.set((key - synth.DRUM_FIRST) * synth.PAD_PARAMS + 1, pitch)
+    }
+    let players: Vec<synth.Instrument> = []
+    players.push(move kit)
+    keep(.Some(Job.new(frames, rate, move events, move players, [])))
+}

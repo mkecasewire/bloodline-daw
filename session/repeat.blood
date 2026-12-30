@@ -1,0 +1,90 @@
+/// Repeat a clip or a pattern, with the same overwrite and undo rules as paste.
+namespace session
+
+/// Make this many additional copies or stop at an absolute beat, cutting the last copy there.
+@derive(Copy)
+pub enum Repeat { Copies { count: u64 }, Until { beat: f64 } }
+
+/// Repeat the selected clips as one pattern. Returns the new clip ids, or none if the edit did not fit.
+pub fn Session.repeat_clips(mut s: Session, ids: [u32], how: Repeat) -> Vec<u32> {
+    let group = picked(s.p, ids)
+    let from = MAX_BEATS
+    let to = 0.0f64
+    for c in group {
+        from = std.f64.min(from, c.start)
+        to = std.f64.max(to, c.end(s.p.bpm))
+    }
+    repeat_pattern(mut s, group, from, to, how)
+}
+
+/// Repeat the parts of clips in the range, including the space before and after them in each step.
+pub fn Session.repeat_range(mut s: Session, tracks: [u32], from: f64, to: f64, how: Repeat) -> Vec<u32> {
+    if !is_range(from, to) { return [] }
+    let group = pieces(s.p, tracks, from, to)
+    repeat_pattern(mut s, group, from, to, how)
+}
+
+priv fn repeat_pattern(mut s: Session, group: [Clip], from: f64, to: f64, how: Repeat) -> Vec<u32> {
+    if group.is_empty() { return [] }
+    let span = to - from
+    let whole = std.f64.round(span)
+    // Allow for roundoff in the difference of two late beat positions.
+    let step = if whole > 0.0 && (whole - span).abs() <= 0.01 + 1.0e-10 { whole } else { span }
+    let count = match how {
+        .Copies { count } => {
+            if count == 0 || count > MAX_CLIPS / group.len() { return [] }
+            count
+        }
+        .Until { beat } => {
+            if !within(beat, to, MAX_BEATS) || beat <= to { return [] }
+            // Only the final pattern may omit some clips. Bound the count before converting it.
+            let copies = std.f64.ceil((beat - from) / step) - 1.0
+            if !within(copies, 1.0, (MAX_CLIPS / group.len() + 1).to_f64()) { return [] }
+            copies.to_u64()
+        }
+    }
+    let project = s.p.clone()
+    let made: Vec<u32> = []
+    let placed: Vec<Clip> = []
+    let pairs: Vec<(Clip, Clip)> = []
+    let separate = group.len() > 1 && step < span - TOUCH
+    for n in 1..=count {
+        // Always measure from the original, including when the period is fractional.
+        let by = step * n.to_f64()
+        for source in group {
+            let c = source.clone()
+            c.start = source.start + by
+            if how is .Until { beat } {
+                if c.start >= beat { continue }
+                if c.end(project.bpm) > beat + TOUCH {
+                    keep_head(mut c, beat, project.bpm)
+                    if c.dur < MIN_CLIP_S { continue }
+                }
+            }
+            if c.start > MAX_BEATS || made.len() == MAX_CLIPS { return [] }
+            // For one clip, cut each overhang as soon as the next copy fits.
+            // This lets a long drag paste all its copies in one batch.
+            if group.len() == 1 && !placed.is_empty() {
+                let last = placed.len() - 1
+                if placed[last].end(project.bpm) > c.start + TOUCH { keep_head(mut placed[last], c.start, project.bpm) }
+            }
+            c.id = new_id(mut project)
+            made.push(c.id)
+            if s.carries() { pairs.push((source.clone(), c.clone())) }
+            placed.push(move c)
+        }
+        // In a pattern, the next copy may cover only some tracks.
+        if separate || n == count {
+            place(mut project, move placed)
+            placed = []
+        }
+    }
+    if made.is_empty() { return [] }
+    let before = std.mem.replace(mut s.p, move project)
+    carry_along(mut s, before, pairs, false)
+    if !finish(mut s, move before) { return [] }
+    if separate {
+        made.retain { id => clip_index(s.p, id).is_some() }
+    }
+    made
+}

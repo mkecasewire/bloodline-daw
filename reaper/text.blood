@@ -1,0 +1,52 @@
+/// REAPER project lines. See https://fileformats.org/audio/music-project/rpp/syntax/
+namespace reaper
+
+// Limit fields, not bytes per field. A plug-in state can be a long single base64 value.
+priv const MAX_WORDS: u64 = 4096
+
+priv fn space(b: u8) -> bool { b == ' ' || b == '\t' }
+
+priv fn field(bytes: [u8]) -> str fails { Refused } {
+    std.text.from_utf8_slice(bytes) catch { std.Malformed => fail refuse("the project text is not UTF-8") }
+}
+
+priv fn words(line: [u8]) -> Vec<str> fails { Refused } {
+    let end = line.len()
+    if end > 0 && line[end - 1] == '\n' { end -= 1 }
+    if end > 0 && line[end - 1] == '\r' { end -= 1 }
+    for b in line[..end] {
+        if b < 32 && b != '\t' { fail refuse("the project contains a control character") }
+    }
+    let at = if end >= 3 && line[0] == 239 && line[1] == 187 && line[2] == 191 { 3u64 } else { 0u64 }
+    let out: Vec<str> = []
+    while at < end {
+        if space(line[at]) { at += 1; continue }
+        if out.is_empty() {
+            if line[at] == ';' || line[at] == '#' || (line[at] == '/' && at + 1 < end && line[at + 1] == '/') {
+                let _ = field(line[at..end])?
+                return []
+            }
+            // A note is literal text. Keep the pipe so a note cannot close a block.
+            if line[at] == '|' { return [field(line[at..end])?] }
+        }
+        if out.len() == MAX_WORDS { fail refuse("a project line has too many fields") }
+        let quote = line[at]
+        if quote == '"' || quote == '\'' || quote == '`' {
+            at += 1
+            let start = at
+            while at < end && line[at] != quote { at += 1 }
+            if at == end { fail refuse("a quoted field has no closing quote") }
+            if out.is_empty() && (line[start] == '<' || line[start] == '>') {
+                fail refuse("a project block marker is quoted")
+            }
+            out.push(field(line[start..at])?)
+            at += 1
+            if at < end && !space(line[at]) { fail refuse("a space is missing after a quoted field") }
+        } else {
+            let start = at
+            while at < end && !space(line[at]) { at += 1 }
+            out.push(field(line[start..at])?)
+        }
+    }
+    out
+}

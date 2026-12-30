@@ -3,9 +3,17 @@ namespace app;
 
 /// Below these widths the bar leaves out, in turn: the program's name, the buttons for import and export (both are in
 /// the project menu too), and "Saved" with the Follow button.
-pub const BAR_FULL: f64 = 1240.0
-priv const BAR_FILES: f64 = 1120.0
-priv const BAR_EXTRAS: f64 = 930.0
+pub const BAR_FULL: f64 = 1405.0
+priv const BAR_FILES: f64 = 1335.0
+priv const BAR_EXTRAS: f64 = 1035.0
+/// Below this width the mixer is only in the project menu and on the M key.
+priv const BAR_MIXER: f64 = 1090.0
+/// Below this width the launcher is only in the project menu and on the G key.
+priv const BAR_LAUNCH: f64 = 1150.0
+/// Below this width the preferences and playing by hand are only in the project menu.
+priv const BAR_PREFERENCES: f64 = 905.0
+// Below this width a long project name is cut sooner.
+priv const BAR_NAME: f64 = 1465.0
 
 priv fn mono(size: f32, face: u8) -> ui.Font { ui.Font.aligned(size, face, .Center) }
 
@@ -58,8 +66,15 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
             } else {
                 let text = std.text.fmt_f64_fixed(p.bpm, 2)
                 v.stack("bpm", ui.Box { w: px(62.0), h: px(24.0) }) { mut v =>
-                    value_button(mut v, "value", "Tempo, beats per minute", text, .Field, 62.0, 24.0, mono(13.0, ui.FACE_MONO), Msg.Edit { what: .Tempo })
+                    // The button that takes the press must also handle the drag.
+                    let style = button_style(mut v, .Field, true, ui.Font.sized(0.0, 0))
+                    v.button_box("press", "Tempo, beats per minute", .Fill, .Fill, style, Msg.Edit { what: .Tempo })
+                    v.describe(0, text)
+                    v.on_key(.Space, ui.Mods {}, Msg.Edit { what: .Tempo })
                     v.on_input(|move e| { pointer(m, e, .Tempo) })
+                    let ink = v.style(ui.Style { color: .Some(rgb(TEXT)), font: mono(13.0, ui.FACE_MONO), pad: ui.Insets.zero() })
+                    v.text_box("text", text, .Fill, .Fill, ink)
+                    v.decorative()
                 }
             }
             button(mut v, "tap", "Tap", .Plain, 34.0, 24.0, true, Msg.Tap)
@@ -74,6 +89,7 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
             icon_button(mut v, "play", if playing { "Pause (Space)" } else { "Play (Space)" }, if playing { .Pause } else { .Play }, if playing { .Record } else { .Plain }, 34.0, 24.0, true, Msg.PlayStop)
             icon_button(mut v, "stop", "Stop and return to the start marker", .Stop, .Plain, 29.0, 24.0, true, Msg.Stop)
             icon_button(mut v, "loop", "Loop (Ctrl+L)", .Loop, if p.loop_on { .On } else { .Plain }, 29.0, 24.0, true, Msg.ToggleLoop)
+            icon_button(mut v, "record", if m.taking() { "Stop recording" } else { "Record" }, .Record, if m.taking() { .Record } else { .Plain }, 29.0, 24.0, true, Msg.Record)
         }
         let edge = fill(mut v, BUTTON_EDGE)
         v.stack("position", ui.Box { w: px(155.0), h: px(26.0), style: edge }) { mut v =>
@@ -83,25 +99,40 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
             write(mut v, clock_text(m.position(), 1), 86.0, 5.0, 68.0, 16.0, DIM_TEXT, mono(12.0, ui.FACE_MONO))
         }
         if m.w >= BAR_EXTRAS {
-            icon_button(mut v, "follow", "Follow the playhead", .Follow, if m.follow { .On } else { .Plain }, 30.0, 26.0, false, Msg.ToggleFollow)
+            icon_button(mut v, "follow", "Follow the playhead", .Follow, if m.follow { .On } else { .Plain }, 30.0, 26.0, false, Msg.Open { menu: .Follow })
+            v.describe(if m.menu is .Follow { ui.EXPANDED } else { 0 }, if !m.follow { "Off" } else if m.centre_playhead { "Centred" } else { "By pages" })
         }
     }
 }
 
 priv fn bar_tools(mut v: ui.View<Msg>, m: Model) {
     v.row("tools", ui.Box { w: .Hug, h: px(26.0), gap: 10.0, align: .Center }) { mut v =>
-        group(mut v, "grid") { mut v =>
+        if m.launch.open { draw_start(mut v, m) } else { group(mut v, "grid") { mut v =>
             v.stack("size", ui.Box { w: px(98.0), h: px(22.0) }) { mut v =>
                 menu_button(mut v, "menu", "Grid", grid_name(m.grid), 98.0, .Grid, m.menu)
             }
             button(mut v, "snap", "Snap", if m.snapping { .On } else { .Plain }, 45.0, 22.0, true, Msg.ToggleSnap)
             if m.snapping { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
-        }
+        } }
         if m.w >= BAR_FILES {
             button(mut v, "import", "Import audio", .Plain, 85.0, 24.0, false, Msg.Import)
-            button(mut v, "export", "Export WAV", .Plain, 80.0, 24.0, false, Msg.Export)
+            button(mut v, "export", "Export\u{2026}", .Plain, 80.0, 24.0, false, Msg.Export)
+        }
+        if m.w >= BAR_LAUNCH {
+            button(mut v, "launcher", "Launch", if m.launch.open { .On } else { .Plain }, 50.0, 24.0, false, Msg.Launcher { act: .Toggle })
+            v.describe(if m.launch.open { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        }
+        if m.w >= BAR_PREFERENCES {
+            icon_button(mut v, "live", "Keyboard: play an instrument", .Keyboard, if m.live_play.on { .On } else { .Plain }, 30.0, 24.0, false, Msg.Live { msg: .Toggle })
+        }
+        if m.w >= BAR_MIXER {
+            button(mut v, "mixer", "Mixer", if m.mixer { .On } else { .Plain }, 45.0, 24.0, false, Msg.ToggleMixer)
+            v.describe(if m.mixer { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         }
         button(mut v, "keys", "?", .Plain, 24.0, 24.0, false, Msg.Open { menu: .Keys })
+        if m.w >= BAR_PREFERENCES {
+            icon_button(mut v, "preferences", "Open preferences", .Gear, .Plain, 24.0, 24.0, false, Msg.Preferences { page: .Audio })
+        }
     }
 }
 
@@ -109,17 +140,19 @@ priv fn bar_tools(mut v: ui.View<Msg>, m: Model) {
 priv fn shows_saved(m: Model) -> bool { m.w >= BAR_EXTRAS || m.host.save > 1 }
 
 priv fn name_w(mut v: ui.View<Msg>, m: Model) -> f64 {
-    let most = if m.w >= BAR_FULL { 180.0 } else { 120.0 }
+    let most = if m.w >= BAR_NAME { 180.0 } else if m.w >= BAR_EXTRAS { 120.0 } else { 90.0 }
     std.f64.clamp(v.measure_text(m.song.project().name, ui.Font.sized(11.0, 0)).to_f64() * 0.9 + 32.0, 80.0, most)
 }
 
 /// The width of the group on the right.
-pub fn tools_w(m: Model) -> f64 { if m.w >= BAR_FILES { 366.0 } else { 181.0 } }
+pub fn tools_w(m: Model) -> f64 {
+    (if m.w >= BAR_FILES { 366.0 } else { 181.0 }) + if m.w >= BAR_MIXER { 55.0 } else { 0.0 } + if m.w >= BAR_LAUNCH { 60.0 } else { 0.0 } + if m.w >= BAR_PREFERENCES { 74.0 } else { 0.0 }
+}
 
 /// Where the button for beats per bar begins.
 pub fn signature_x(mut v: ui.View<Msg>, m: Model) -> f64 {
     let project = name_w(mut v, m) + 63.0 + if m.w >= BAR_FULL { 68.0 } else { 0.0 } + if shows_saved(m) { 58.0 } else { 0.0 }
-    let transport = if m.w >= BAR_EXTRAS { 482.0 } else { 442.0 }
+    let transport = if m.w >= BAR_EXTRAS { 512.0 } else { 472.0 }
     // The transport lies halfway between its neighbours; tempo and Tap come first in it.
     12.0 + project + (m.w - 20.0 - project - transport - tools_w(m)) / 2.0 + 98.0
 }

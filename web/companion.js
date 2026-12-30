@@ -1,0 +1,159 @@
+// The page's side of the companion app that runs VST3 plugins. The protocol is in docs/design/companion.md.
+
+export const COMPANION_URL = 'ws://127.0.0.1:47813/'
+
+const HEAD = 48
+const NOTE = 16
+const [AUDIO, STATE, VST2_STATE] = [1, 2, 3]
+const GONE = 'The companion app has stopped.'
+
+/**
+ * Connects to the companion. Resolves to null if it is not running, or if the browser blocks it: the two look the same.
+ * `key` is what an earlier `enterCode` returned. `onEvent` gets the events of the protocol, `onClose` is called once at the end.
+ */
+export async function connectCompanion({ key, onEvent = () => {}, onClose = () => {}, Socket = WebSocket } = {}) {
+  let socket
+  try {
+    socket = new Socket(COMPANION_URL)
+  } catch {
+    return null
+  }
+  socket.binaryType = 'arraybuffer'
+  const opened = await new Promise((resolve) => {
+    socket.onopen = () => resolve(true)
+    socket.onerror = socket.onclose = () => resolve(false)
+  })
+  if (!opened) return null
+
+  const waiting = new Map()
+  let last = 0
+  let closed = false
+  const settle = (re, action) => {
+    const promise = waiting.get(re)
+    waiting.delete(re)
+    if (promise) action(promise)
+  }
+  /** Nobody will answer what one plugin, or all of them, had still to do. */
+  const drop = (plugin, why) => {
+    for (const [re, promise] of waiting) {
+      if (plugin === undefined || promise.plugin === plugin) settle(re, ({ reject }) => reject(new Error(why)))
+    }
+  }
+  socket.onmessage = ({ data }) => {
+    if (typeof data !== 'string') return settle(new DataView(data).getUint32(4, true), ({ resolve }) => resolve(data))
+    const message = JSON.parse(data)
+    if (!('re' in message)) {
+      if (message.event === 'gone') drop(message.plugin, 'The plugin crashed.')
+      return onEvent(message)
+    }
+    settle(message.re, ({ resolve, reject }) => ('error' in message ? reject(new Error(message.error)) : resolve(message)))
+  }
+  socket.onerror = null
+  socket.onclose = () => {
+    closed = true
+    drop(undefined, GONE)
+    onClose()
+  }
+
+  const send = (make, plugin) =>
+    new Promise((resolve, reject) => {
+      if (closed) return reject(new Error(GONE))
+      last = (last % 999_999_999) + 1
+      waiting.set(last, { resolve, reject, plugin })
+      socket.send(make(last))
+    })
+  const ask = (words, plugin) => send((re) => `${re} ${words}`, plugin)
+  const message = (kind, re, plugin, size) => {
+    const view = new DataView(new ArrayBuffer(HEAD + size))
+    view.setUint32(0, kind, true)
+    view.setUint32(4, re, true)
+    view.setUint32(8, plugin, true)
+    return view
+  }
+
+  const hello = await ask(`hello ${/^[0-9a-f]{64}$/.test(key) ? key : '-'}`).catch(() => null)
+  if (!hello) return null
+  if (hello.version !== 1) {
+    socket.close()
+    throw new Error('The companion app and Bloodline do not fit together. Update the companion app.')
+  }
+
+  return {
+    paired: hello.paired,
+    /** Whether it runs instruments. Its first version does not. */
+    notes: !!hello.notes,
+    /** The companion shows a code for the user to type into the page. */
+    async showCode() {
+      await ask('pair')
+    },
+    /** Pairs this page. Returns the key to connect with from now on. */
+    async enterCode(code) {
+      const digits = String(code).replace(/\D/g, '')
+      const { key: made } = await ask(`code ${digits || '-'}`)
+      this.paired = true
+      return made
+    },
+    list: () => ask('list'),
+    async scan() {
+      await ask('scan')
+    },
+    /** Opens a plugin of the list. The answer's `plugin` is its number in every other call. */
+    open: (id, sampleRate) => ask(`open ${id} ${sampleRate}`),
+    async show(plugin) {
+      await ask(`show ${plugin}`, plugin)
+    },
+    async hide(plugin) {
+      await ask(`hide ${plugin}`, plugin)
+    },
+    /** Forgets reverb tails and the like, before audio from another place in the song. */
+    async reset(plugin) {
+      await ask(`reset ${plugin}`, plugin)
+    },
+    async close(plugin) {
+      await ask(`close ${plugin}`)
+      drop(plugin, 'The plugin was closed.')
+    },
+    /** The plugin's settings, to keep in the project. */
+    state: async (plugin) => new Uint8Array(await ask(`state ${plugin}`, plugin), HEAD).slice(),
+    /** `vst2` is the plugin's VST2 id, if its VST2 version saved these settings. */
+    async setState(plugin, bytes, vst2) {
+      await send((re) => {
+        const view = message(vst2 === undefined ? STATE : VST2_STATE, re, plugin, bytes.length)
+        if (vst2 !== undefined) view.setUint32(44, vst2, true)
+        new Uint8Array(view.buffer, HEAD).set(bytes)
+        return view.buffer
+      }, plugin)
+    },
+    /**
+     * Processes stereo audio, at most 65,536 frames at once. `at` is its place in the song in frames. `count` in the answer is
+     * the number of the newest edit that the audio already includes. `notes` are the keys that an instrument presses and lets
+     * go, in order: `{ at, key, velocity }` with the frame in this audio, and velocity 0 to let go.
+     */
+    async process(plugin, { left, right, at, bpm, beatsPerBar, notes = [] }) {
+      const frames = left.length
+      const data = await send((re) => {
+        const view = message(AUDIO, re, plugin, frames * 8 + notes.length * NOTE)
+        view.setUint32(12, frames, true)
+        view.setFloat64(16, at, true)
+        view.setFloat64(24, bpm, true)
+        view.setFloat64(32, beatsPerBar, true)
+        view.setUint32(44, notes.length, true)
+        new Float32Array(view.buffer, HEAD, frames).set(left)
+        new Float32Array(view.buffer, HEAD + frames * 4, frames).set(right)
+        for (const [i, note] of notes.entries()) {
+          const place = HEAD + frames * 8 + i * NOTE
+          view.setUint32(place, note.at, true)
+          view.setUint32(place + 4, note.key, true)
+          view.setFloat32(place + 8, note.velocity, true)
+        }
+        return view.buffer
+      }, plugin)
+      return {
+        left: new Float32Array(data, HEAD, frames),
+        right: new Float32Array(data, HEAD + frames * 4, frames),
+        count: new DataView(data).getUint32(40, true),
+      }
+    },
+    end: () => socket.close(),
+  }
+}

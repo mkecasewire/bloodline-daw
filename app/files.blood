@@ -1,4 +1,4 @@
-/// The list of the project's audio files.
+/// The column on the left: the project's audio files or the built-in sounds, and the player.
 namespace app;
 
 /// The height of one file in the list.
@@ -11,6 +11,8 @@ priv const FOOT_H: f64 = 116.0
 pub struct Preview {
     pub sample: u32 = 0
     pub clip: u32 = 0
+    /// A built-in sound, by its place in `sounds.SOUNDS`. Never together with a file.
+    pub sound: Option<u64> = .None
     pub playing: bool = false
     pub auto: bool = false
     pub position: f64 = 0.0
@@ -29,9 +31,11 @@ pub fn Model.select_file(mut m: Model, id: u32, direct: bool) {
 
 /// Starts or stops the independent file player.
 pub fn Model.preview_play(mut m: Model, play: bool) {
-    if m.preview.sample == 0 { m.notice = "Select an audio file first."; return }
+    if m.preview.sample == 0 && m.preview.sound.is_none() { m.notice = if m.builtin.shown { "Select a sound first." } else { "Select an audio file first." }; return }
+    if play { quiet_idea(mut m) }
     m.preview.playing = play
     m.preview.position = 0.0
+    if m.preview.sound.is_some() { m.hear_builtin(play); return }
     m.ask(if play { 20 } else { 21 }, m.preview.sample.to_f64())
 }
 
@@ -52,7 +56,7 @@ pub fn Model.step_file(mut m: Model, down: bool, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn in_song(m: Model, id: u32) -> bool {
-    m.song.project().clips.view_of().any({ c => c.sample == id })
+    m.song.project().clips.view_of().any({ c => c.sample == id }) || in_cells(m, id) || in_sampled(m, id)
 }
 
 /// Removes complete unused files only. Session also protects both directions of history.
@@ -72,9 +76,9 @@ pub fn Model.remove_unused(mut m: Model) {
 /// Brings the list up to date with the project and the filter.
 pub fn Model.list_files(mut m: Model) {
     let clip = if m.picked.is_empty() { 0u32 } else { m.picked[m.picked.len() - 1] }
-    if m.preview.clip != clip {
+    if m.preview.clip != clip && !m.builtin.shown {
         m.preview.clip = clip
-        if m.song.clip(clip) is .Some(c) { m.select_file(c.sample, false) }
+        if m.song.clip(clip) is .Some(c) { m.select_file(if m.song.sample(c.sample).is_some() { c.sample } else { 0 }, false) }
     }
     let stamp = m.song.revision()
     if m.files_of == .Some(stamp) { return }
@@ -83,14 +87,16 @@ pub fn Model.list_files(mut m: Model) {
     let found: Vec<(str, u32)> = []
     for s in m.song.samples() {
         let name = std.text.lower(s.name)
-        if s.complete() && name.contains(wanted) { found.push((name, s.id)) }
+        if s.complete() && name.contains(wanted) && !in_sampled(m, s.id) { found.push((name, s.id)) }
     }
     found.sort_by { a, b => std.text.cmp(a.0, b.0) }
     m.files = [id for (_, id) in found]
     m.scroll_files(0)
 }
 
-priv fn Model.files_h(m: Model) -> f64 { std.f64.max(0.0, m.lanes_h() + MAIN_H - FILTER_H - FOOT_H) }
+pub fn Model.files_h(m: Model) -> f64 {
+    std.f64.max(0.0, if m.launch.open { m.launcher_h() - RULER_H } else { m.lanes_h() + m.main_autos_h() + MAIN_H } - FILTER_H - FOOT_H)
+}
 
 /// Scrolls the list by whole rows.
 pub fn Model.scroll_files(mut m: Model, rows: i64) {
@@ -106,18 +112,20 @@ pub fn draw_files(mut v: ui.View<Msg>, m: Model) {
         block(mut v, 0.0, RULER_H - 1.0, FILES_W, 1.0, rgb(SOFT_RULE))
         let pad = ui.Insets { left: 10.0, top: 0.0, right: 3.0, bottom: 0.0 }
         v.row("title", ui.Box { h: px(RULER_H), align: .Center, justify: .SpaceBetween, pad }) { mut v =>
-            let title = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
-            v.text("text", "Project audio", title)
+            v.row("tabs", ui.Box { w: .Hug, h: px(RULER_H), gap: 4.0, align: .Center }) { mut v =>
+                draw_tab(mut v, "project", "Project audio", 88.0, !m.builtin.shown, Msg.Builtin { msg: .Show { on: false } })
+                draw_tab(mut v, "sounds", "Sounds", 56.0, m.builtin.shown, Msg.Builtin { msg: .Show { on: true } })
+            }
             icon_button(mut v, "import", "Import audio files", .Plus, .Bare, 26.0, 24.0, false, Msg.Import)
         }
         v.stack("filter", ui.Box { h: px(FILTER_H), pad: ui.Insets { left: 8.0, top: 5.0, right: 9.0, bottom: 5.0 } }) { mut v =>
             let style = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(BUTTON_EDGE)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
             let spec = ui.FieldSpec { h: px(24.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
-            v.text_field("text", "Filter files by name", m.filter, spec, |move change| Msg.Filter { change })
+            v.text_field("text", if m.builtin.shown { "Find built-in sounds" } else { "Filter files by name" }, m.filter, spec, |move change| Msg.Filter { change })
             if m.filter.value.is_empty() {
                 v.stack("hint", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     v.decorative()
-                    write(mut v, "Filter by name", 7.0, 5.0, 150.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+                    write(mut v, if m.builtin.shown { "Find by name or style" } else { "Filter by name" }, 7.0, 5.0, 150.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
                 }
             }
         }
@@ -125,6 +133,7 @@ pub fn draw_files(mut v: ui.View<Msg>, m: Model) {
         v.col("list", ui.Box { h: .Fill, style: clip }) { mut v =>
             let chosen = m.preview.sample
             let shown = std.f64.ceil(m.files_h() / FILE_H).to_u64()
+            if m.builtin.shown { draw_builtin(mut v, m, shown); return }
             for i in m.files_top..std.num.min(m.files.len(), m.files_top + shown) {
                 if m.song.sample(m.files[i]) is .Some(s) { draw_file(mut v, m, s, chosen == s.id) }
             }
@@ -134,6 +143,16 @@ pub fn draw_files(mut v: ui.View<Msg>, m: Model) {
         }
         draw_player(mut v, m)
         draw_total(mut v, m)
+    }
+}
+
+priv fn draw_tab(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, move msg: Msg) {
+    v.stack(key, ui.Box { w: px(w), h: px(RULER_H) }) { mut v =>
+        if on { block(mut v, 0.0, RULER_H - 4.0, w, 3.0, rgb(ON)) }
+        write(mut v, label, 0.0, 7.0, w, 16.0, if on { TEXT } else { DIM_TEXT }, ui.Font.aligned(12.0, if on { ui.FACE_SEMIBOLD } else { 0 }, .Center))
+        let clear = invisible(mut v)
+        v.button_box("press", label, .Fill, .Fill, clear, move msg)
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
     }
 }
 
@@ -161,6 +180,10 @@ priv fn draw_file(mut v: ui.View<Msg>, m: Model, s: session.Sample, chosen: bool
 priv fn draw_total(mut v: ui.View<Msg>, m: Model) {
     v.stack("total", ui.Box { h: px(24.0) }) { mut v =>
         block(mut v, 0.0, 0.0, FILES_W, 1.0, rgb(SOFT_RULE))
+        if m.builtin.shown {
+            write(mut v, "${sounds.SOUNDS.len()} sounds, made when you use them", 10.0, 7.0, FILES_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(10.5, 0))
+            return
+        }
         let count: u64 = 0
         let bytes: f64 = 0.0
         for s in m.song.samples() {
@@ -195,8 +218,10 @@ priv fn draw_player(mut v: ui.View<Msg>, m: Model) {
                     }
                     let x = std.f64.min(159.0, p.position / s.seconds() * 160.0)
                     block(mut v, x, 1.0, 1.0, 22.0, rgb(RED))
+                } else if p.sound is .Some(index) {
+                    draw_chosen_builtin(mut v, m, index)
                 } else {
-                    write(mut v, "Select a file to preview", 0.0, 5.0, 160.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+                    write(mut v, if m.builtin.shown { "Select a sound to hear" } else { "Select a file to preview" }, 0.0, 5.0, 160.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
                 }
             }
         }
@@ -207,6 +232,7 @@ priv fn draw_player(mut v: ui.View<Msg>, m: Model) {
             slider(mut v, m, "gain", "Preview volume", .Preview, 80.0)
         }
         v.row("clean", ui.Box { h: px(22.0), align: .Center, justify: .SpaceBetween }) { mut v =>
+            if m.builtin.shown { draw_builtin_key(mut v, m); return }
             let text = v.style(ui.Style { color: .Some(rgb(ON)), font: ui.Font.sized(10.5, 0) })
             v.text("key", "Blue bar = used", text)
             button(mut v, "remove", "Remove unused", .Link, 98.0, 22.0, false, Msg.Open { menu: .RemoveUnused })

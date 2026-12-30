@@ -1,0 +1,190 @@
+namespace synth
+
+/// Two keys and two loudnesses, four recordings of a steady value each: 0.1 and 0.2 below key 60, 0.3 and 0.4 above.
+priv fn four() -> Instrument {
+    let zones: Vec<multisample.Zone> = []
+    for i in 0..4u64 {
+        zones.push(multisample.Zone {
+            recording: i, key_low: if i < 2 { 0 } else { 60 }, key_high: if i < 2 { 59 } else { 127 }
+            velocity_low: if i % 2 == 0 { 0 } else { 64 }, velocity_high: if i % 2 == 0 { 63 } else { 127 }
+            root: if i < 2 { 48.0 } else { 72.0 }, velocity_depth: 0.0, loop_kind: .Always
+        })
+    }
+    with_zones(zones)
+}
+
+priv fn with_zones(zones: [multisample.Zone]) -> Instrument {
+    let i = make(SAMPLED, 48_000.0)
+    assert i.set(SAMPLED_LEVEL, 1.0)
+    assert i.set_zones(words_of(zones))
+    i
+}
+
+priv fn both(recordings: [Vec<f32>], k: u64) -> DrumSample { DrumSample { left: recordings[k], right: recordings[k] } }
+
+priv fn play_block(mut i: Instrument, recordings: [Vec<f32>], mut left: [f32], mut right: [f32]) {
+    let bank = [DrumSample { left: [], right: [] }; 128]
+    for v in 0..128u64 {
+        let .Some(r) = i.recording_of(v) else { continue }
+        bank[v] = both(recordings, r)
+    }
+    assert i.render_voices(mut left, mut right, bank)
+}
+
+/// Plays with one recording per zone, in both sides, and returns the left.
+priv fn play_bank(mut i: Instrument, recordings: [Vec<f32>], frames: u64, block: u64) -> Vec<f32> {
+    let left: Vec<f32> = Vec.filled(frames, 0.0)
+    let right: Vec<f32> = Vec.filled(frames, 0.0)
+    let at: u64 = 0
+    while at < frames {
+        let to = std.num.min(at + block, frames)
+        play_block(mut i, recordings, mut left[at..to], mut right[at..to])
+        at = to
+    }
+    left
+}
+
+priv fn steady() -> Vec<Vec<f32>> { Vec.from_fn(4) { i => Vec.filled(4800, 0.1f32 * (i + 1).to_f32()) } }
+
+test "a key and its loudness choose the recording" {
+    let bank = steady()
+    for (key, velocity, want) in [(48u32, 0.2f64, 0.1f32), (48, 0.9, 0.2), (72, 0.2, 0.3), (72, 0.9, 0.4), (59, 0.5, 0.2), (60, 0.1, 0.3)] {
+        let i = four()
+        assert i.note_on(key, velocity)
+        let out = play_bank(mut i, bank, 2000, 128)
+        assert (out[1500] - want).abs() < 0.0005
+    }
+}
+
+test "a missing recording ends its voice and wrong banks are refused" {
+    let i = four()
+    assert i.note_on(48, 0.5)
+    let l = [0.0f32; 64]
+    let r = [0.0f32; 64]
+    assert !i.render_voices(mut l, mut r, [])
+    let other = pure(SYNTH)
+    assert !other.render_voices(mut l, mut r, [])
+    assert i.render_voices(mut l, mut r, [DrumSample { left: [], right: [] }; 128])
+    assert !i.active()
+    assert !other.set_zones([])
+    assert !i.set_zones([1.0])
+    let bad = words_of([multisample.Zone {}])
+    bad[8] = std.f64.NAN
+    assert !i.set_zones(bad)
+}
+
+test "a zone plays at its pitch, with its tuning and the instrument's" {
+    let i = with_zones([multisample.Zone { root: 45.0, tune: 100.0, loop_kind: .Always, velocity_depth: 0.0 }])
+    assert i.set(SAMPLED_TUNE, -200.0)
+    assert i.note_on(57, 0.5)
+    let out = play(mut i, tape(), 40_000)
+    // An octave up, a semitone up and two down.
+    assert cents_off(out[7232..], 220.0 * std.f64.exp2(-1.0 / 12.0), 48_000.0).abs() < 1.0
+}
+
+test "a loop between frames is clean and goes on or ends with the key" {
+    let sample = tape()
+    // Twenty cycles of 110 Hz from the tenth on: 436.36 frames each.
+    for kind in [multisample.LoopKind.Always, .UntilRelease] {
+        let i = with_zones([multisample.Zone {
+            root: 45.0, loop_kind: kind, loop_start: .Some(4364), loop_end: .Some(13_091), velocity_depth: 0.0
+            amp: multisample.Envelope { release: 1.0 }
+        }])
+        assert i.note_on(45, 1.0)
+        let out = play(mut i, sample, 96_000)
+        assert largest_step(out) < 0.016
+        assert peak(out[90_000..]) > 0.63
+        i.note_off(45)
+        let _ = play(mut i, sample, 45_000)
+        assert i.active() == (kind == .Always)
+    }
+}
+
+test "each zone has its own envelope and the release setting stretches it" {
+    // A recording for both sides plays at -3 dB on each.
+    let flat = Vec.filled(48_000, 0.70710677f32)
+    let z = multisample.Zone {
+        loop_kind: .Always, velocity_depth: 0.0
+        amp: multisample.Envelope { delay: 0.01, attack: 0.01, hold: 0.01, decay: 0.05, sustain: 0.5, release: 0.1 }
+    }
+    let i = with_zones([z.clone()])
+    assert i.note_on(60, 1.0)
+    let out = play(mut i, flat, 9600)
+    assert peak(out[0..470]) == 0.0
+    assert (out[720] - 0.25).abs() < 0.01
+    assert (out[1200] - 0.5).abs() < 0.001
+    assert (out[9000] - 0.25).abs() < 0.001
+    i.note_off(60)
+    // 60 dB in 0.1 s.
+    assert (play(mut i, flat, 2401)[2400] / 0.25 - 0.0316).abs() < 0.003
+    let slow = with_zones([z])
+    assert slow.set(SAMPLED_RELEASE, 2.0)
+    assert slow.note_on(60, 1.0)
+    let _ = play(mut slow, flat, 9600)
+    slow.note_off(60)
+    assert (play(mut slow, flat, 4801)[4800] / 0.25 - 0.0316).abs() < 0.003
+}
+
+test "a one-shot plays to its end, groups cut each other and zones take turns" {
+    let bank = steady()
+    let shot = with_zones([multisample.Zone { loop_kind: .OneShot, velocity_depth: 0.0, end: .Some(3000) }])
+    assert shot.note_on(60, 1.0)
+    shot.note_off(60)
+    let out = play_bank(mut shot, bank, 3100, 128)
+    assert out[2900] > 0.09 && out[3001] == 0.0 && !shot.active()
+    let hats = with_zones([
+        multisample.Zone { recording: 0, key_high: 59, loop_kind: .Always, velocity_depth: 0.0, group: 1 }
+        multisample.Zone { recording: 1, key_low: 60, loop_kind: .Always, velocity_depth: 0.0, stopped_by: 1, group: 2 }
+    ])
+    assert hats.note_on(60, 1.0)
+    assert play_bank(mut hats, bank, 500, 128)[499] > 0.19
+    assert hats.note_on(59, 1.0)
+    let after = play_bank(mut hats, bank, 1000, 128)
+    assert (after[999] - 0.1).abs() < 0.001 && largest_step(after) < 0.02
+    let turns = with_zones([
+        multisample.Zone { recording: 0, loop_kind: .Always, velocity_depth: 0.0, round_length: 2, round_place: 0 }
+        multisample.Zone { recording: 3, loop_kind: .Always, velocity_depth: 0.0, round_length: 2, round_place: 1 }
+    ])
+    for want in [0.1f32, 0.4, 0.1] {
+        assert turns.note_on(60, 1.0)
+        assert (play_bank(mut turns, bank, 3000, 128)[2900] - want).abs() < 0.001
+    }
+}
+
+test "a low-pass filter dulls a zone" {
+    let bright = sine(8000.0, 48_000.0, 48_000, 0.5)
+    let z = multisample.Zone { loop_kind: .Always, velocity_depth: 0.0 }
+    let open = with_zones([z.clone()])
+    let dull = with_zones([multisample.Zone { filter: .Some(multisample.Filter { cutoff: 1000.0 }), ..z }])
+    assert open.note_on(60, 1.0) && dull.note_on(60, 1.0)
+    assert peak(play(mut open, bright, 4000)[2000..]) > 0.3
+    // Three octaves above, at 12 dB each.
+    assert peak(play(mut dull, bright, 4000)[2000..]) < 0.01
+}
+
+test "sixty-four voices sound, more fade the oldest without a click" {
+    let flat = Vec.filled(48_000, 0.014142135f32)
+    let i = with_zones([multisample.Zone { key_track: 0.0, loop_kind: .Always, velocity_depth: 0.0 }])
+    for key in 0..64u32 { assert i.note_on(key, 1.0) }
+    assert (play(mut i, flat, 1000)[999] - 0.64).abs() < 0.001
+    for key in 64..100u32 {
+        assert i.note_on(key, 1.0)
+        assert largest_step(play(mut i, flat, 300)) < 0.02
+    }
+    assert (play(mut i, flat, 1000)[999] - 0.64).abs() < 0.001
+}
+
+test "sampled voices sound the same at every block size" {
+    let bank = Vec.from_fn(4) { i => sine(110.0 * (i + 1).to_f64(), 48_000.0, 9000, 0.4) }
+    let want: Vec<f32> = []
+    for block in [128u64, 1, 7, 64, 4096] {
+        let i = four()
+        let out: Vec<f32> = []
+        for k in 0..6u32 {
+            assert i.note_on(45 + 7 * k, 0.15 * (k + 1).to_f64())
+            out.append_copy(play_bank(mut i, bank, 1111, block))
+            if k > 1 { i.note_off(31 + 7 * k) }
+        }
+        if block == 128 { want = move out } else { assert out == want }
+    }
+}
