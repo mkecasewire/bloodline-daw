@@ -42,6 +42,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Repeat => repeat_menu(mut v, m)
         .Lane { x, y } => lane_menu(mut v, m, x, y)
         .Track { id } => track_menu(mut v, m, id)
+        .Instrument { menu } => instrument_menu(mut v, m, menu)
         .AddEffect => panel(mut v, m, 145.0, m.h - STATUS_H - m.dock_h(), 150.0, (catalog.EFFECTS.len() + if m.takes_plugins() { 1 } else { 0 }).to_f64() * ITEM_H) { mut v =>
             if m.takes_plugins() { item(mut v, "plugin", "VST3 plugin…", 150.0, false, Msg.Plugin { msg: .Choose }) }
             draw_add_effect(mut v, |mut v, label, on, move msg| { item(mut v, "kind", label, 150.0, on, move msg) })
@@ -281,8 +282,9 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
     let (x, y) = if m.mixer { (m.strip_x(row), TITLE_END) } else { (m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under) }
     let group = t.kind == session.GROUP
     let sends = t.kind != session.RETURN && m.song.project().tracks.view_of().any({ track => track.kind == session.RETURN })
-    let rows: f64 = 4.0 + if t.kind == session.TRACK { 2.0 } else if group { 1.0 } else { 0.0 } + if sends { 1.0 } else { 0.0 } + if noted { 1.0 } else { 0.0 }
+    let rows: f64 = 5.0 + if t.kind == session.TRACK { 2.0 } else if group { 1.0 } else { 0.0 } + if sends { 1.0 } else { 0.0 } + if noted { 1.0 } else { 0.0 }
     panel(mut v, m, x, y, w, rows * ITEM_H + 66.0) { mut v =>
+        item(mut v, "instrument", "Instrument", w, false, Msg.Instrument { msg: .Open { track: id } })
         shortcut_item(mut v, "Rename", "F2", w, Msg.Edit { what: .Track { id } })
         shortcut_item(mut v, "Duplicate", "Ctrl+D", w, Msg.DuplicateTrack { id })
         shortcut_item(mut v, "Delete", "Delete", w, Msg.DeleteTrack { id })

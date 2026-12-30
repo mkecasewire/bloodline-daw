@@ -5,6 +5,36 @@
 [Loop](time.md) a section where the parts play together. Start by turning down whichever
 part makes the others hard to hear.
 
+## Choose a sound for notes
+
+Open the track menu and choose **Instrument**. You can also open **FX** and select the
+**Instrument** tab. Pick **Synth**, **Sampler**, **Drum machine**, **FM synth** or
+**Wavetable**. The instrument plays the track’s notes. Its sound and any recorded
+audio on that track pass through the same effects. Groups and returns mix other tracks.
+
+Click the sound name to pick a preset or use **Previous** and **Next**. Drag a slider
+or double-click a value to type it. **Earlier** and **More** show other settings.
+From the keyboard use **Tab** to reach a control, **Enter** to choose or type, and
+the arrow keys to adjust it. **Undo** takes back a whole drag or preset change.
+
+- **Synth** has separate envelopes for the filter and the loudness. Pulse width
+  changes the tone only when at least one oscillator uses a pulse wave.
+- **Sampler** plays a recording pitched from its **Root** key. Type a name such as
+  `C4` or a MIDI number such as `60`. Drag **Start** and **End** on the waveform.
+  Turn **Loop** on to repeat from the loop point. Arrow keys on a handle move it one
+  frame at a time. Hold **Shift** for ten. Changes take effect on the next note.
+- **Drum machine** plays pads 1 to 16 on MIDI keys 36 to 51. Choose a pad and a layer
+  before choosing a recording. Drop a file on a layer or on the selected pad to fill
+  that layer. A drop on a different pad fills its first layer.
+
+Drag a file from **Project audio** onto the sampler or a pad. You can also use
+**Choose file** or **Replace**. **Reveal file** finds it in the list. The original
+recording stays intact. If a file is missing, replace it with an available recording.
+
+Click **On** to silence the instrument and keep its settings. To change instruments,
+click the kind and confirm the replacement. **Remove instrument** leaves the notes
+and effects in place.
+
 ## Balance the tracks
 
 Under each track name on the right, drag the long **volume** slider left to turn the
