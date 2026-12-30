@@ -308,9 +308,9 @@ const HELD_CURSORS = { grab: 'grabbing' }
 
 // Bloodline: the keys the app uses that the stock host drops. Everything else stays with the browser.
 // Ctrl also matches Cmd on a Mac.
-const NAMED_KEYS = { ' ': 32, Home: 63273, Delete: 63272, Backspace: 127, ArrowUp: 63232, ArrowDown: 63233, ArrowLeft: 63234, ArrowRight: 63235 }
+const NAMED_KEYS = { ' ': 32, Home: 63273, End: 63275, Delete: 63272, Backspace: 127, ArrowUp: 63232, ArrowDown: 63233, ArrowLeft: 63234, ArrowRight: 63235 }
 const PLAIN_KEYS = new Set(Object.keys(NAMED_KEYS))
-const PLAIN_LETTERS = new Set(['w', 'd', 'v'])
+const PLAIN_LETTERS = new Set(['w', 'd', 'v', 'g', 'm'])
 const COMMAND_KEYS = new Set(['l', 'e', 'd', 'z', 'y', 'a', 'c', 'x', 'v', 'j'])
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 export const modBits = e => (e.metaKey ? (isMac ? 1 : 8) : 0) | (e.ctrlKey ? (isMac ? 8 : 1) : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0)
@@ -895,11 +895,13 @@ export async function start(opts = {}) {
       startupLoss ??= err
       return
     }
-    failRuntime(err, true)
+    // Bloodline: the graphics watcher has already started saving the project.
+    if (opts.problems) teardown()
+    else failRuntime(err, true)
   }
   const [wasmRes, renRes] = await Promise.allSettled([
-    load(opts.wasmUrl).then /* Bloodline */(r => r.arrayBuffer()),
-    renderer(back, onDeviceLost, overlayBack),
+    opts.wasmBytes ?? load(opts.wasmUrl).then(r => r.arrayBuffer()), // Bloodline: reuse the bytes hashed for reports.
+    renderer(back, onDeviceLost, overlayBack, opts.problems), // Bloodline
   ])
   let destroyRenderer = renRes.status === 'fulfilled' ? renRes.value[2] : () => {}
   if (wasmRes.status === 'rejected') { destroyRenderer(); removeCreatedOverlays(); throw wasmRes.reason }
@@ -938,6 +940,8 @@ export async function start(opts = {}) {
   try {
     ui = await openWindow(bytes, posFinite(surface.clientWidth), height, matchMedia('(prefers-reduced-motion: reduce)').matches)
   } catch (err) {
+    // Bloodline: openWindow can replace a RuntimeError with a decoded Blood trap.
+    if (err instanceof WebAssembly.RuntimeError || err.message?.startsWith('Blood Wasm trap ')) opts.onAppError?.(err)
     destroyRenderer()
     removeCreatedOverlays()
     throw err
@@ -996,11 +1000,14 @@ export async function start(opts = {}) {
   }
 
   function failRuntime(err, forceTeardown = false) {
+    // Bloodline: rescue before teardown. The window marks itself dead on a decoded trap.
+    const trapped = ui?.dead || err instanceof WebAssembly.RuntimeError
+    if (trapped) opts.onAppError?.(err)
     lastFrame = null
     lastInterleaved = false
-    if (forceTeardown || ui?.dead) teardown()
+    if (forceTeardown || trapped) teardown()
     else clearSchedule()
-    fail(err)
+    if (!trapped || !opts.onAppError) fail(err)
   }
 
   // Bloodline: the latest pointer move, until the next animation frame. A move draws the whole page, so it takes
@@ -1050,14 +1057,15 @@ export async function start(opts = {}) {
       const waitMs = clampTimeoutMs(frame.wakeup.deadline - performance.now())
       timer = setTimeout(() => { timer = 0; send() }, waitMs)
     }
-    // Bloodline: the app says which mouse cursor fits.
-    const cursor = CURSORS[ui.exports.app_cursor(ui.handle)] ?? ''
-    surface.style.cursor = (pointer !== null && HELD_CURSORS[cursor]) || cursor
-    // Bloodline: the page drains effects after every step. It comes after scheduling so that `wake` works in it.
+    // Bloodline: the page drains effects after scheduling so that `wake` works in it.
+    // The cursor also calls the app directly, outside openWindow's trap guard.
     try {
+      const cursor = CURSORS[ui.exports.app_cursor(ui.handle)] ?? ''
+      surface.style.cursor = (pointer !== null && HELD_CURSORS[cursor]) || cursor
       opts.onFrame?.()
     } catch (err) {
-      console.error(err)
+      failRuntime(err)
+      return null
     }
     return frame
   }
@@ -1346,7 +1354,8 @@ export async function start(opts = {}) {
     if (!showLabels) applyLabelsVis()
     resize()
     // Bloodline: what the page needs. `wake` steps and draws again on the next animation frame.
-    return { exports: ui.exports, handle: ui.handle, wake: nextFrame }
+    // Bloodline: `close` is for a trap in a host call, outside the UI step.
+    return { exports: ui.exports, handle: ui.handle, close: teardown, wake: nextFrame }
   } catch (err) {
     teardown()
     throw err

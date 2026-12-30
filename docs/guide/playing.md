@@ -44,5 +44,6 @@ the wheels it controls. Bloodline does not save wheel movements in a note clip.
 - If another track has **S** on, only that one is heard.
 
 If the sound comes late, use speakers or headphones with a cable: Bluetooth adds a delay
-that Bloodline can't remove. What you play isn't written down yet. To keep a part, see
-[Writing notes](notes.md).
+that Bloodline can't remove.
+
+To keep what you play, see [Record notes and sound](recording.md).
