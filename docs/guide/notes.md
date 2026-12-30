@@ -193,7 +193,7 @@ selected, only those change.
 
 1. Select notes, or none for all notes of the clip, and choose **Change notes…**.
 2. Pick a change. On the left are the plain ones, such as **Octave up**, **Twice as slow**, **Reverse**
-   and **Strum**. On the right are effects such as **Arpeggiator**, **Chord** and **Note echo**.
+   and **Strum**. In the middle are effects such as **Arpeggiator**, **Chord** and **Note echo**.
 3. The new notes show at once. Press **Space** to hear them with the song.
 4. Drag the settings on the left, or press the arrow keys on them. Double-click one to reset it.
 5. Choose **Apply** or press **Enter** to keep the notes, or **Cancel** or **Esc** to bring back the
