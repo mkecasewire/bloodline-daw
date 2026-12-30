@@ -1189,6 +1189,7 @@ function pluginCalls() {
   return {
     list: () => JSON.parse(text(read('app_plugin_list', Uint8Array)) || '[]'),
     input: (device) => read('app_plugin_input', Float64Array, device),
+    keyInput: (device) => read('app_plugin_key_input', Float64Array, device),
     state: (device) => text(read('app_plugin_state', Uint8Array, device)),
     keep: (device, state) =>
       woken(lend(ui.exports, [new TextEncoder().encode(state)], (ptr, length) => ui.exports.app_plugin_keep(ui.handle, device, ptr, length))),

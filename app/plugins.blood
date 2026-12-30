@@ -265,6 +265,16 @@ pub fn app_plugin_input(handle: u64, device: u32, mut out: [f64]) -> u32 {
     s.model.song.plugin_input(device, mut out[0..len]).to_u32()
 }
 
+/// Writes the engine plan of the track that a plugin listens to if `out` is long enough; returns the words it needs, 0 if it
+/// listens to none.
+@export("app_plugin_key_input")
+pub fn app_plugin_key_input(handle: u64, device: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.model.song.plugin_key_input(device, mut out[0..len]).to_u32()
+}
+
 /// Writes the settings of a plugin in base64 if `out` is long enough; returns the bytes it needs, 0 while they are
 /// untouched.
 @export("app_plugin_state")

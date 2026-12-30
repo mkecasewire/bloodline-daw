@@ -439,6 +439,7 @@ const CALLS = {
     app_sound_place: ['h', 'id', 'ids'],
     app_plugin_list: ['h', 'out8'],
     app_plugin_input: ['h', 'id', 'out64'],
+    app_plugin_key_input: ['h', 'id', 'out64'],
     app_plugin_state: ['h', 'id', 'out8'],
     app_plugin_keep: ['h', 'id', 'text'],
     app_plugin_sound: ['h', 'id', 'id', 'time'],
