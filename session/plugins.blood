@@ -9,13 +9,14 @@ pub const FIRST_RENDER: u32 = ID_CAP
 /// How long a track may ring on after its last clip, in seconds.
 pub const RENDER_TAIL_S: f64 = 10.0
 /// Maximum bytes of base64 plugin settings in a project, including VST2 originals and VST3 replacements.
-pub const MAX_PLUGIN_TEXT: u64 = 4194304
+pub const MAX_PLUGIN_TEXT: u64 = 41943040
 priv const MAX_PLUGIN_ID: u64 = 64
 // The numbers that a companion takes for the wheels in place of a setting: 2³¹ and that of the MIDI controller.
 priv const MODULATION: u32 = 2147483649
 priv const BEND: u32 = 2147483777
 
-/// Which plugin a device of kind `PLUGIN` is. `state` holds its settings in base64, empty while they are untouched.
+/// Which plugin a device of kind `PLUGIN` is. `state` holds its settings in base64, empty while they are untouched. In the
+/// project of a session, read it with `Session.settings`.
 @derive(Eq, std.Json)
 pub struct Plugin {
     pub id: str
@@ -36,7 +37,7 @@ pub fn Plugin.active_id(x: Plugin) -> str {
     if x.instrument { "" } else if x.vst2 { x.replacement.clone() } else { x.id.clone() }
 }
 
-/// Settings for the companion. A VST2 chunk must never be passed as VST3 settings.
+/// Settings for the companion, to be read with `Session.settings`. A VST2 chunk must never be passed as VST3 settings.
 pub fn Plugin.active_state(x: Plugin) -> str {
     if x.active_id().is_empty() { return "" }
     if x.vst2 { x.replacement_state.clone() } else { x.state.clone() }
@@ -117,19 +118,6 @@ priv fn valid_state(text: str) -> bool {
     if text.len() > MAX_PLUGIN_TEXT { return false }
     let _ = std.enc.base64_decode_vec(text, .Standard) catch { std.Malformed { .. } => return false }
     true
-}
-
-// Count both the archived settings and the settings of any replacement.
-priv fn chain_text(chain: [Device]) -> u64 {
-    let size: u64 = 0
-    for d in chain { if d.plugin is .Some(x) { size += x.state.len() + x.replacement_state.len() } }
-    size
-}
-
-priv fn plugin_text(p: Project) -> u64 {
-    let size = chain_text(p.main_effects)
-    for t in p.tracks { size += chain_text(track_devices(t)) }
-    size
 }
 
 /// Adds a VST3 effect to a track, group or return, or to the main track for 0, at place `at` or last. `.None` for an
@@ -282,13 +270,13 @@ pub fn Session.cell_input(s: Session, cell: u32, device: u32, mut out: [f64]) ->
     if after is .Some(id) {
         alone.tracks = [plain_track(FIRST_RENDER, TRACK, move effects)]
         let seconds = x.seconds(s.p.bpm) * rounds.to_f64() + RENDER_TAIL_S
-        return write_plan(alone, s.samples, s.lists, s.stretches, [Render { device: id, sample: FIRST_RENDER, seconds }], 1.0, true, Take {}, mut out)
+        return write_plan(alone, s.samples, s.lists, s.stretches, [Render { device: id, sample: FIRST_RENDER, seconds }], 1.0, true, Take {}, false, mut out)
     }
     alone.tracks = [plain_track(c.track, TRACK, move effects)]
     for k in 0..rounds {
         alone.clips.push(clip_of(x, c.track, x.beats(s.p.bpm) * k.to_f64()))
     }
-    write_plan(alone, s.samples, s.lists, s.stretches, [], 1.0, true, Take {}, mut out)
+    write_plan(alone, s.samples, s.lists, s.stretches, [], 1.0, true, Take {}, false, mut out)
 }
 
 // The place of the last plugin in use before place `at` and its id, or the start of the chain.
@@ -393,7 +381,7 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
         t.lanes = move lanes
         alone.tracks = [t]
         prune_lanes(mut alone)
-        return write_plan(alone, s.samples, s.lists, s.stretches, [Render { device: id, sample: FIRST_RENDER, seconds }], 1.0, true, Take {}, mut out)
+        return write_plan(alone, s.samples, s.lists, s.stretches, [Render { device: id, sample: FIRST_RENDER, seconds }], 1.0, true, Take {}, false, mut out)
     }
     if kind_of(s.p, track) == .Some(TRACK) {
         // An instrument in front of the plugin is the first of these devices, which is all the plan asks for.
@@ -402,7 +390,7 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
         alone.tracks = [t]
         alone.clips = [c.clone() for c in s.p.clips if c.track == track]
         prune_lanes(mut alone)
-        return write_plan(alone, s.samples, s.lists, s.stretches, [], 1.0, true, Take {}, mut out)
+        return write_plan(alone, s.samples, s.lists, s.stretches, [], 1.0, true, Take {}, false, mut out)
     }
     // The sounds of plugins before it are as long as they can get, so that only a change of the song changes the plan.
     let renders = [Render { seconds, ..r } for r in s.renders if !has([d.id for d in chain], r.device)]
@@ -432,7 +420,7 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
         alone.tracks.push(Track { lanes: move lanes, ..plain_track(track, RETURN, move effects) })
     }
     prune_lanes(mut alone)
-    write_plan(alone, s.samples, s.lists, s.stretches, renders, 1.0, true, s.take ?? Take {}, mut out)
+    write_plan(alone, s.samples, s.lists, s.stretches, renders, 1.0, true, s.take.clone() ?? Take {}, false, mut out)
 }
 
 priv fn plain_track(id: u32, kind: u32, move effects: Vec<Device>) -> Track {
@@ -449,8 +437,16 @@ priv fn render_of(chain: Vec<Device>, renders: Vec<Render>) -> Option<(Render, u
     found
 }
 
-// The devices that the engine runs: those after the last plugin with a sound, without the effects on notes.
-priv fn live_devices(chain: Vec<Device>, render: Option<(Render, u64)>) -> Vec<Device> {
+// The devices that the engine runs: those after the last plugin with a sound, without the effects on notes. With `outer` also
+// those before, each plugin as the place where sound leaves for the companion.
+priv fn chain_devices(chain: Vec<Device>, render: Option<(Render, u64)>, outer: bool) -> Vec<Device> {
     let first = if render is .Some((_, k)) { k } else { 0u64 }
-    [d.clone() for d in chain[first..] if d.on && d.kind != PLUGIN && !catalog.is_note_effect(d.kind)]
+    let made: Vec<Device> = []
+    for k in 0..chain.len() {
+        let d = chain[k].clone()
+        if !d.on || catalog.is_note_effect(d.kind) || (k < first && !outer) { continue }
+        if d.kind != PLUGIN { made.push(move d) }
+        else if k < first && runs(d) { made.push(Device { id: d.id, kind: PLUGIN, on: true, params: [] }) }
+    }
+    made
 }

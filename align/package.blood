@@ -3,4 +3,5 @@ Package {
     name: "align"
     caps: [.Fs]
     deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+    ffi: Ffi { symbols: ["align_*"] }
 }

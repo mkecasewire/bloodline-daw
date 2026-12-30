@@ -93,7 +93,7 @@ priv fn range_in(chain: Vec<Device>, id: Control) -> Option<ControlRange> {
 
 priv fn setting_range(kind: u32, index: u32) -> Option<ControlRange> {
     // The notes of a plan have been through these already.
-    if catalog.is_note_effect(kind) { return .None }
+    if catalog.is_note_effect(kind) || (kind == catalog.ROOM && !catalog.room_moves(index)) { return .None }
     if kind == PLUGIN { return .Some(ControlRange { min: 0.0, max: 1.0, whole: false }) }
     let .Some(x) = catalog.param(kind, index) else { return .None }
     .Some(ControlRange { min: x.min, max: x.max, whole: x.whole })
@@ -629,6 +629,8 @@ priv fn lane_rows(p: Project, devices: [Device]) -> Vec<([f64; 3], [Point])> {
             let (what, index): (f64, u64) = if l.target == 0 {
                 (0.0, i)
             } else if device is .Some(k) {
+                // The companion moves the settings of a plugin.
+                if devices[k].kind == PLUGIN { continue }
                 (1.0, k)
             } else if send is .Some(k) {
                 (2.0, sends + k)

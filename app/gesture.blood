@@ -19,8 +19,10 @@ pub const UNITY: f64 = catalog.UNITY
 /// What is under a point of the lanes.
 pub fn Model.grab_lane(m: Model, x: f64, y: f64) -> Grab {
     let .Some(track) = m.track_at(y) else { return .Lane }
+    let below = y - LANES_Y - m.row_y(m.row_at(y).to_u64()) - m.height(track)
+    if below >= 0.0 && m.shows_takes(track) && below < m.takes_h(track) { return m.grab_take(track, x, below) }
     // The automation lanes below the clips have gestures of their own.
-    if y >= LANES_Y + m.row_y(m.row_at(y).to_u64()) + m.height(track) { return .Lane }
+    if below >= 0.0 { return .Lane }
     let bpm = m.bpm()
     let beat = m.beat_at(x)
     let p = m.song.project()
@@ -184,6 +186,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if area is .Steps && m.draws_points() { m.drop_point(t); return }
         if area is .Lanes | .Detail && m.clip_under(grab) is .Some(id) { m.open_notes(id); return }
         if area is .Lanes && grab is .Lane && m.notes_at(t.x, t.y) { return }
+        if grab is .TakeLane { track, take } { fill_take(mut m, track, take, m.beat_at(t.x)); return }
         if grab is .Level { clip, point } { let _ = m.song.remove_level_point(clip, point); return }
         if grab is .File { sample } { m.add_file(sample); return }
         if grab is .Builtin { index } { m.add_builtin(index); return }
@@ -277,6 +280,8 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         }
         .Level { clip, point } => if clip_of(d, clip) is .Some(c) { drag_level(mut m, c, .Some(point), d.beat, by, t.y - d.y, t.alt) }
         .AddLevel { clip } => if clip_of(d, clip) is .Some(c) { drag_level(mut m, c, .None, d.beat, by, t.y - d.y, t.alt) }
+        .TakeLane { track, take } => drag_take(mut m, d, track, take, t)
+        .Seam { left } => drag_seam(mut m, d, left, t)
         .Fade { clip, right } => {
             let .Some(c) = clip_of(d, clip) else { return }
             if drag_blend(mut m, c, right, d.bpm.between(if right { c.end(d.bpm) } else { c.start }, (if right { c.end(d.bpm) } else { c.start }) + by)) { return }
@@ -377,7 +382,7 @@ priv fn drop_row(m: Model, id: u32, from: i64, y: f64) -> i64 {
     let at = y - LANES_Y
     while row != from {
         let top = m.row_y(row.to_u64())
-        let bottom = top + m.height(tracks[row.to_u64()].id) + m.autos_h(tracks[row.to_u64()].id)
+        let bottom = top + m.height(tracks[row.to_u64()].id) + m.takes_h(tracks[row.to_u64()].id) + m.autos_h(tracks[row.to_u64()].id)
         if row > from {
             if at >= bottom - own { break }
             row -= 1
@@ -401,7 +406,7 @@ priv fn Model.drag_scrolled(m: Model, s: f64) -> (f64, f64) {
     if !d.moved || !d.entered || m.launch.open || clip_to_sampler(m, d, d.at) { return (m.left, m.top) }
     let (sideways, updown) = match d.grab {
         .Header { .. } | .Body { .. } | .Lane | .File { .. } | .Builtin { .. } | .Cell { .. } => (true, true)
-        .Edge { .. } | .Fade { .. } | .LoopBar | .LoopEnd { .. } | .Part { .. } => (true, false)
+        .Edge { .. } | .Fade { .. } | .LoopBar | .LoopEnd { .. } | .Part { .. } | .TakeLane { .. } | .Seam { .. } => (true, false)
         .Head { .. } => (false, true)
         _ => (false, false)
     }
@@ -548,6 +553,7 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
             }
         }
         .Body { clip: _ } => place_marker(mut m, d, t)
+        .TakeLane { track, take: _ } => pick_piece(mut m, track, d.beat)
         .AddLevel { clip } => if clip_of(d, clip) is .Some(c) { let _ = add_dot(mut m, c, d.beat) }
         .Lane => place_marker(mut m, d, t)
         .Ruler => seek(mut m, d, t)

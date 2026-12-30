@@ -10,13 +10,16 @@ priv const MAX_SPLITS: u32 = 4
 priv const MAX_COPIED: u64 = 400000
 priv const SHOWN: u64 = 3
 
-priv struct Rebuild {
+struct Rebuild {
     // How many more tracks, groups and returns fit.
     room: u64
     copied: u64 = 0
     // The settings of all plugins, in characters.
     state: u64 = 0
     groups: Vec<str> = []
+    drums: Vec<str> = []
+    // Pads that no longer cut each other off.
+    uncut: u64 = 0
     sends: Vec<str> = []
     silent: Vec<str> = []
     unplayed: Vec<str> = []
@@ -48,8 +51,10 @@ pub fn Set.unpack_racks(mut s: Set, most: u64) {
     }
     for (names, before, after) in [
         (b.groups, "Racks with chains side by side became groups with a track for each chain: ", ".")
+        (b.drums, "Drum racks became groups, with a track for each pad that has effects, or a second kit for more than 16 pads: ", ".")
         (b.sends, "Racks with chains beside the plain sound became sends to returns: ", ".")
     ] { if !names.is_empty() { s.changed.push("$before${some(names)}$after") } }
+    if b.uncut > 0 { s.left_out.push("${count(b.uncut, "pad")} of drum racks cut off by a pad that is on another track now.") }
     for (names, before, after) in [
         (b.silent, "Chains of racks that are switched off: ", ".")
         (b.unplayed, "Chains of racks that no note reaches: ", ".")
@@ -66,10 +71,10 @@ priv fn some(names: [str]) -> str {
 
 priv fn rack_name(d: Device) -> str {
     if d.name != d.kind { return "“${d.name}”" }
-    if d.kind == "InstrumentGroupDevice" { "an instrument rack" } else { "an effect rack" }
+    if d.kind == "DrumGroupDevice" { "a drum rack" } else if d.kind == "InstrumentGroupDevice" { "an instrument rack" } else { "an effect rack" }
 }
 
-priv fn is_splittable(d: Device) -> bool { d.on && d.chains.len() > 1 && (d.kind == "InstrumentGroupDevice" || d.kind == "AudioEffectGroupDevice") }
+priv fn is_splittable(d: Device) -> bool { is_parted(d) || d.on && d.chains.len() > 1 && (d.kind == "InstrumentGroupDevice" || d.kind == "AudioEffectGroupDevice") }
 
 fn Rebuild.tidy_strip(mut b: Rebuild, mut s: Strip) {
     b.tidy(mut s.devices, s.name, 0)
@@ -240,10 +245,10 @@ fn Rebuild.split(mut b: Rebuild, mut s: Set, i: u64) -> bool {
         b.full.push("${rack_name(s.tracks[i].strip.devices[at])} on ${s.tracks[i].name}")
         return false
     }
+    if s.tracks[i].strip.devices[at].kind == "DrumGroupDevice" { return b.part_drums(mut s, i, at) }
     let whole = s.tracks[i].clone()
     let rack = whole.strip.devices[at].clone()
     let layered = rack.kind == "InstrumentGroupDevice"
-    let place = whole.strip.place
     whole.strip.devices[at].chains = []
     let (heavy, state) = (weight(whole), state_size(whole.strip.devices[0..at]))
     let played = note_count(whole) > 0
@@ -279,15 +284,20 @@ fn Rebuild.split(mut b: Rebuild, mut s: Set, i: u64) -> bool {
             name, colour: whole.strip.colour, group: .Some(s.groups.len()), gain: c.gain, pan: c.pan
             devices, zones, volume: c.volume.clone(), position: c.position.clone(), macros: whole.strip.macros.clone()
         }
-        // The curves of clips for the mixer mean that of the whole track, which only factors can follow.
-        for m in mut t.clip_moves { for e in mut m.envelopes { leave_mixer(mut e) } }
-        for x in mut t.note_clips { for e in mut x.envelopes { leave_mixer(mut e) } }
+        leave_mixers(mut t)
         members.push(move t)
     }
     if members.is_empty() { return false }
+    b.groups.push("${rack_name(rack)} on ${whole.name} (${count(members.len(), "track")})")
+    b.enclose(mut s, i, at, whole, move members)
+    true
+}
+
+// Puts tracks into a group that takes the place of track `i`, with what stands behind its rack.
+fn Rebuild.enclose(mut b: Rebuild, mut s: Set, i: u64, at: u64, whole: Track, move members: Vec<Track>) {
+    let place = whole.strip.place
     s.move_down(place, members.len())
     s.groups.push(Strip { devices: whole.strip.devices.slice(at + 1, whole.strip.devices.len()), zones: [], ..whole.strip.clone() })
-    b.groups.push("${rack_name(rack)} on ${whole.name} (${count(members.len(), "track")})")
     b.room = std.u64.saturating_sub(b.room, members.len())
     let first = true
     let next = place
@@ -298,7 +308,12 @@ fn Rebuild.split(mut b: Rebuild, mut s: Set, i: u64) -> bool {
         if first { s.tracks[i] = x } else { s.tracks.push(x) }
         first = false
     }
-    true
+}
+
+// The curves of clips for the mixer mean that of the whole track, which only factors can follow.
+priv fn leave_mixers(mut t: Track) {
+    for m in mut t.clip_moves { for e in mut m.envelopes { leave_mixer(mut e) } }
+    for x in mut t.note_clips { for e in mut x.envelopes { leave_mixer(mut e) } }
 }
 
 priv fn leave_mixer(mut e: Envelope) {

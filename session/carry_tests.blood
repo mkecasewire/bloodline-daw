@@ -133,3 +133,33 @@ test "the automation of a macro goes to another track only if that has the same 
     assert s.move_by(GAIN_2, .None, .None) == .Some(there)
     assert s.move_clips([a], 0.0, 1) && !s.take_left_behind() && std.f64.abs(level(s, there, 6.0) - 0.55) < 0.000001
 }
+
+test "trimming a clip takes the automation of the piece away, and only that" {
+    let s = fixture()
+    let a = put_clip(mut s, 1, 4.0, 11.0)
+    assert s.set_lane_points(GAIN, [Point { beat: 0.0, value: 0.0 }, Point { beat: 6.0, value: 1.0 }, Point { beat: 10.0, value: 0.5 }, Point { beat: 16.0, value: 0.5 }])
+    // From the start: the point at 6 goes. At 8 the curve is at 0.75, and at 4 it was at 2/3.
+    assert s.trim_start(a, 8.0)
+    let xs = points_of(s, GAIN)
+    assert xs.len() == 5 && xs[1].beat == 4.0 && std.f64.abs(xs[1].value - 2.0 / 3.0) < 0.000001 && xs[2] == Point { beat: 8.0, value: 0.75 }
+    assert s.undo() && points_of(s, GAIN).len() == 4 && s.project().clips[0].start == 4.0
+    // From the end: the point at 10 goes.
+    assert s.trim_end(a, 8.0)
+    assert shown(s, GAIN) == "0.0:0.0 6.0:1.0 8.0:0.75 11.0:0.5 16.0:0.5" && s.undo()
+    // Longer again, or with the switch off, nothing changes in the lane.
+    s.set_carries(false)
+    assert s.trim_end(a, 8.0) && points_of(s, GAIN).len() == 4
+    s.set_carries(true)
+    let had = points_of(s, GAIN)
+    assert s.trim_end(a, 11.0) && points_of(s, GAIN) == had
+}
+
+test "the parts of a split clip each take their own automation" {
+    let s = fixture()
+    let a = put_clip(mut s, 1, 0.0, 8.0)
+    assert s.set_lane_points(GAIN, [Point { beat: 0.0, value: 0.0 }, Point { beat: 8.0, value: 1.0 }])
+    let right = s.split(a, 4.0) ?? 0
+    assert shown(s, GAIN) == "0.0:0.0 8.0:1.0"
+    assert s.move_clips([right], 8.0, 0)
+    for (beat, value) in [(1.0f64, 0.125f64), (3.0, 0.375), (13.0, 0.625), (15.0, 0.875)] { assert std.f64.abs(level(s, GAIN, beat) - value) < 0.000001 }
+}

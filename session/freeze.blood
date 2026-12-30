@@ -49,7 +49,7 @@ pub fn Session.can_freeze(s: Session, id: u32) -> Vec<u32> {
 }
 
 priv fn freezes(s: Session, t: Track) -> bool {
-    t.kind == TRACK && s.recording() != .Some(t.id) && !t.plays_frozen(s.p.bpm) && uses_devices(t)
+    t.kind == TRACK && !s.recording().contains(t.id) && !t.plays_frozen(s.p.bpm) && uses_devices(t)
         && s.p.clips.view_of().any({ c => c.track == t.id }) && !s.p.cells.view_of().any({ c => c.track == t.id })
 }
 
@@ -149,7 +149,7 @@ pub fn Session.render_input(s: Session, part: Part, mut out: [f64]) -> u64 {
         for x in keys.tracks { made.tracks.push(Track { group: if x.group == 0 && x.kind != RETURN { FIRST_RENDER } else { x.group }, ..x.clone() }) }
         for x in mut made.tracks { if x.kind == RETURN { x.gain = 0.0; x.lanes.retain { l => l.target != 0 } } }
     }
-    write_plan(made, s.samples, s.lists, s.stretches, renders, 1.0, true, Take {}, mut out)
+    write_plan(made, s.samples, s.lists, s.stretches, renders, 1.0, true, Take {}, false, mut out)
 }
 
 // Automation of volume, pan and sends is not among them. It stays live.
