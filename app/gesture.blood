@@ -464,9 +464,12 @@ priv fn place_marker(mut m: Model, d: Drag, t: Touch) {
     if m.track_at(d.y) is .Some(id) { m.track = .Some(id) }
 }
 
-priv fn seek(mut m: Model, d: Drag, t: Touch) {
+priv fn seek(mut m: Model, d: Drag, t: Touch) { m.mark(std.f64.min(session.MAX_BEATS, m.snapped(d.beat, t.alt))) }
+
+/// Puts the start marker at a beat, and during playback the playhead too.
+pub fn Model.mark(mut m: Model, beat: f64) {
     if m.taking() { m.notice = stop_first("move the playhead"); return }
-    m.marker = std.f64.min(session.MAX_BEATS, m.snapped(d.beat, t.alt))
+    m.marker = beat
     if m.clock.playing {
         let at = session.beats_to_seconds(m.marker, m.bpm())
         m.place(at, true)
