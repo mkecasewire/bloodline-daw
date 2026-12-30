@@ -20,6 +20,7 @@ priv const FADES: u64 = 8
 /// ordinary settings. Only the order matters.
 priv fn effect_cost(kind: u32) -> u32 {
     match kind {
+        catalog.AMP => 43
         catalog.SATURATOR => 42
         catalog.PHASER => 24
         catalog.DYNAMIC_EQ => 17
@@ -27,11 +28,13 @@ priv fn effect_cost(kind: u32) -> u32 {
         catalog.REVERB => 13
         catalog.CHORUS => 10
         catalog.DE_ESSER => 9
-        catalog.COMPRESSOR => 4
+        catalog.COMPRESSOR => 5
+        catalog.MULTIBAND => 4
         catalog.GATE => 4
         catalog.EQUALISER => 4
         catalog.DELAY => 3
         catalog.GLITCH => 3
+        catalog.DUCKER => 3
         catalog.BITCRUSHER => 3
         catalog.LIMITER => 2
         catalog.TRANSIENT_SHAPER => 2
@@ -79,7 +82,9 @@ priv fn Engine.ordinary_effects(e: Engine) -> u64 {
     let count = 0u64
     for i in 0..e.current.strips.len() {
         let c = e.current.strips[i].chain
-        if e.current.plan.tracks[i].kind == 0 { count += c.limit - c.first }
+        if e.current.plan.tracks[i].kind != 0 { continue }
+        // Effects that are left out while an input is heard cost nothing.
+        for k in c.first..c.limit { if e.current.slots[k] != NO_UNIT { count += 1 } }
     }
     count
 }
@@ -101,7 +106,7 @@ fn Engine.choose_effects(mut e: Engine) {
             let c = e.current.strips[i].chain
             for k in c.first..c.limit {
                 let slot = e.current.slots[k]
-                if left == 0 || effect_cost(e.units[slot].kind) != cost { continue }
+                if left == 0 || slot == NO_UNIT || effect_cost(e.units[slot].kind) != cost { continue }
                 e.units[slot].chosen = true
                 left -= 1
             }

@@ -26,6 +26,9 @@ class Player extends AudioWorkletProcessor {
     this.load = createLoad(sampleRate)
     // How much gives way because the computer is too slow. It goes back to 0 only at rest, so it cannot flutter.
     this.level = 0
+    // Whether the engine takes the input, and whether the page asked for that.
+    this.taking = false
+    this.hearing = false
     this.port.onmessage = ({ data }) => {
       if (this.failed) return
       try {
@@ -68,10 +71,28 @@ class Player extends AudioWorkletProcessor {
         this.measuring = !!x.bl_measure(handle, message.action) && !!message.action
         this.report()
         return
+      case 'hear':
+        this.hearing = message.track > 0
+        // Turned off, the engine takes the input until that has faded out.
+        this.taking = true
+        x.bl_hear(handle, message.track)
+        this.quiet = false
+        return
+      case 'skipLate':
+        x.bl_skip_late(handle, message.on)
+        return
       case 'live':
         // Heard in the block that comes next.
         if (x.bl_live(handle, message.track, message.pitch, message.velocity, message.on)) this.quiet = false
         return
+      case 'wheels': {
+        const { track, bend, modulation } = message
+        // Do not let a bad id wrap to another track at the u32 boundary.
+        if (Number.isInteger(track) && track > 0 && track <= 0xffffffff && Number.isFinite(bend) && Number.isFinite(modulation)) {
+          x.bl_wheels(handle, track, bend, modulation)
+        }
+        return
+      }
       case 'launch':
         this.launches.push(message)
         return
@@ -117,7 +138,7 @@ class Player extends AudioWorkletProcessor {
   }
 
   answerLaunch(code, frame = -1, beat = 0) {
-    this.port.postMessage({ type: 'launch', seq: this.launches.shift().seq, code, frame, beat })
+    this.port.postMessage({ type: 'launch', seq: this.launches.shift().seq, code, frame, beat, asked: currentFrame })
   }
 
   dropLaunches() {
@@ -179,12 +200,13 @@ class Player extends AudioWorkletProcessor {
     if (this.quiet) this.rest()
     const state = { type: 'state', seq: this.seq, position: x.bl_position(handle), made: this.made(), playing, peaks }
     const launches = pull(x, Float64Array, (ptr, length) => x.bl_launches(handle, ptr, length))
+    if (this.hearing) state.latency = x.bl_latency(handle)
     if (launches.length) state.launches = launches
     if (this.measuring) state.measured = pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
     this.port.postMessage(state, [peaks.buffer])
   }
 
-  process(_inputs, outputs) {
+  process([input], outputs) {
     const [left, right] = outputs[0]
     if (this.failed) return false
     try {
@@ -199,6 +221,8 @@ class Player extends AudioWorkletProcessor {
         this.report()
       }
       if (this.launches.length) this.launch()
+      // Without channels, nothing is connected or the input has gone, and silence follows.
+      if (this.taking && input?.length) this.taking = this.engine.hear(input[0], input[1] ?? input[0]) || this.hearing
       const busy = this.load.overloaded(() => this.engine.render(left.length), left.length)
       if (busy && !this.quiet) this.shed()
       left.set(this.engine.left)

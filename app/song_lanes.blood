@@ -51,7 +51,7 @@ pub fn Model.main_autos_h(m: Model) -> f64 {
 /// The control that a slider or fader sets, if it can be automated.
 pub fn Model.control_of(m: Model, knob: Knob) -> Option<session.Control> {
     match knob {
-        .Preview | .Cell { .. } => .None
+        .Preview | .Cell => .None
         .Master => .Some(session.Control { track: 0, target: 0, param: session.VOLUME })
         .Volume { id } => .Some(session.Control { track: id, target: 0, param: session.VOLUME })
         .Pan { id } => .Some(session.Control { track: id, target: 0, param: session.PAN })
@@ -110,7 +110,7 @@ priv fn base_value(m: Model, of: session.Control) -> f64 {
 }
 
 // The devices of a track, the instrument first.
-priv fn devices_of(m: Model, track: u32) -> Vec<session.Device> {
+priv fn lane_devices(m: Model, track: u32) -> Vec<session.Device> {
     let out: Vec<session.Device> = []
     if m.song.track(track) is .Some(t) && t.instrument is .Some(x) { out.push(x.clone()) }
     for x in m.chain(track) { out.push(x.clone()) }
@@ -126,7 +126,7 @@ priv fn device_label(all: Vec<session.Device>, i: u64) -> str {
 // The group and the name of a control, as in the menu of a lane.
 priv fn control_name(m: Model, of: session.Control) -> (str, str) {
     if of.target == 0 { return (if of.track == 0 { "Main" } else { "Track" }, if of.param == session.PAN { "Pan" } else { "Volume" }) }
-    let all = devices_of(m, of.track)
+    let all = lane_devices(m, of.track)
     if all.find_index({ x => x.id == of.target }) is .Some(i) {
         return (device_label(all, i), if catalog.param(all[i].kind, of.param) is .Some(p) { p.name } else { "" })
     }
@@ -145,7 +145,7 @@ priv fn knob_name(m: Model, of: session.Control) -> str {
 priv fn controls_of(m: Model, track: u32) -> Vec<session.Control> {
     let out: Vec<session.Control> = [session.Control { track, target: 0, param: session.VOLUME }]
     if track != 0 { out.push(session.Control { track, target: 0, param: session.PAN }) }
-    for x in devices_of(m, track) { for i in 0..catalog.param_count(x.kind) { out.push(session.Control { track, target: x.id, param: i }) } }
+    for x in lane_devices(m, track) { for i in 0..catalog.param_count(x.kind) { out.push(session.Control { track, target: x.id, param: i }) } }
     if m.song.track(track) is .Some(t) { for x in t.sends { out.push(session.Control { track, target: x.id, param: session.VOLUME }) } }
     out
 }
@@ -187,6 +187,7 @@ priv fn open_lane(mut m: Model, of: session.Control, after: Option<u64>) {
 pub fn Model.show_lane(mut m: Model, of: session.Control, mut cmds: ui.Cmds<Msg>) {
     if m.song.control_range(of).is_none() { return }
     m.mixer = false
+    m.launch.open = false
     m.autos.on = true
     let after: Option<u64> = .None
     open_lane(mut m, of, after)
@@ -243,6 +244,7 @@ pub fn Model.toggle_track_autos(mut m: Model, track: u32) {
         return
     }
     m.mixer = false
+    m.launch.open = false
     m.autos.on = true
     if m.is_folded(track) { m.fold(track, false) }
     if !mine.is_empty() { return }
@@ -334,7 +336,7 @@ pub fn Model.sync_autos(mut m: Model) {
 
 /// The lane that the pointer is on or that is being dragged, for the status bar and the mouse cursor.
 pub fn Model.auto_touched(m: Model) -> Option<u64> {
-    if m.drag.is_some() || m.mixer { return .None }
+    if m.drag.is_some() || m.mixer || m.launch.open { return .None }
     m.autos.open.find_index { o => m.autos.visible(o) && o.auto.touched() }
 }
 

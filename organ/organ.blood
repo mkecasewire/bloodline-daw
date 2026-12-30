@@ -40,6 +40,7 @@ priv const BEND: f64 = 6.266893
 
 priv struct Voice {
     used: bool = false
+    live: bool = false
     held: bool = false
     stolen: bool = false
     age: u64 = 0
@@ -61,6 +62,7 @@ priv struct Voice {
 /// Prepared voice slots, lookup table and shared modulation. Rendering borrows all storage.
 pub struct Instrument {
     priv kind: Kind
+    priv live_ratio: f64 = 1.0
     priv rate: f64
     priv voices: Vec<Voice>
     priv table: Vec<f64>
@@ -116,6 +118,11 @@ priv fn band(cycles: f64) -> f64 { std.f64.clamp((0.46 - cycles) / 0.05, 0.0, 1.
 
 /// Starts a key, releasing any previous note on it. Velocity zero acts as note off.
 pub fn Instrument.note_on(mut i: Instrument, pitch: u32, velocity: f64) -> bool {
+    i.press(pitch, velocity, false)
+}
+
+/// Starts a key with its origin, so written notes stay at their original pitch.
+pub fn Instrument.press(mut i: Instrument, pitch: u32, velocity: f64, live: bool) -> bool {
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
     i.note_off(pitch)
     if velocity == 0.0 { return true }
@@ -137,14 +144,42 @@ pub fn Instrument.note_on(mut i: Instrument, pitch: u32, velocity: f64) -> bool 
     // If a second full chord arrives within the fade, keep the fades intact.
     if free == i.voices.len() { return true }
     let step = 440.0 * std.f64.exp2((pitch.to_f64() - 69.0) / 12.0) / i.rate
-    let v = Voice { used: true, held: true, age: i.next, key: pitch, velocity, step, bending: band(BEND * step) }
+    let v = Voice { used: true, held: true, age: i.next, key: pitch, velocity, live }
+    v.tune(if live { step * i.live_ratio } else { step })
     i.next = i.next.wrapping_add(1)
+    i.voices[free] = move v
+    true
+}
+
+/// Retunes sounding hand-played voices, keeping their phases and band limits.
+pub fn Instrument.tune_live(mut i: Instrument, semitones: f64) {
+    if !(semitones >= -2.5 && semitones <= 2.5) { return }
+    let ratio = std.f64.exp2(semitones / 12.0)
+    if i.live_ratio == ratio { return }
+    i.live_ratio = ratio
+    for v in mut i.voices {
+        if v.used && v.live { v.tune(440.0 * std.f64.exp2((v.key.to_f64() - 69.0) / 12.0) / i.rate * ratio) }
+    }
+}
+
+priv fn Voice.tune(mut v: Voice, step: f64) {
+    v.step = step
+    v.bending = band(BEND * step)
     for k in 0..9u64 {
         v.wheels[k] = band(step * RATIOS[k])
         v.thirds[k] = band(step * RATIOS[k] * 3.0)
     }
-    i.voices[free] = move v
-    true
+}
+
+/// Transfers a shared key to its remaining holder without starting another attack.
+pub fn Instrument.hold_as(mut i: Instrument, pitch: u32, live: bool) {
+    for v in mut i.voices {
+        if v.used && v.held && v.live != live && v.key == pitch {
+            v.live = live
+            let step = 440.0 * std.f64.exp2((pitch.to_f64() - 69.0) / 12.0) / i.rate
+            v.tune(if live { step * i.live_ratio } else { step })
+        }
+    }
 }
 
 /// Releases the held note on this MIDI key.
