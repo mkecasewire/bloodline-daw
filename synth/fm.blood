@@ -65,7 +65,7 @@ fn Fm.set_times(mut f: Fm, values: Values) {
 // Higher keys need less modulation for the same brightness. Also taper the index as the first
 // sidebands approach Nyquist. The underlying voice oversamples twice and rolls off high operators.
 priv fn fm_levels(n: Note, values: Values, rate: f64, route: audio.FmAlgo, depth: f64) -> [f32; 4] {
-    let hz = 440.0 * std.f64.exp2((n.place - 69.0) / 12.0)
+    let hz = 440.0 * std.f64.exp2((n.place + n.finger.offset - 69.0) / 12.0)
     let scale = std.f64.exp2(-values.now(FM_KEY_SCALE) * std.f64.max(0.0, n.place - 60.0) / 12.0)
     // More modulation sounds brighter, as an open filter does.
     let pressed = std.f64.exp2(n.brighter(values))

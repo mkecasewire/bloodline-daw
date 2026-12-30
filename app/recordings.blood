@@ -1,0 +1,108 @@
+/// A new instrument from loose recordings. Their names say which key and layer they are, or else their sound does.
+namespace app;
+
+/// Request to the host for recordings to make an instrument of; see docs/architecture.md.
+priv const CHOOSE_RECORDINGS: u32 = 240
+/// Named recordings that are listened to as well, in case their names count octaves in another way.
+priv const COMPARED: u64 = 3
+
+/// Recordings on their way into an instrument, while the host listens to some of them.
+pub struct Gathering { names: Vec<str>, list: Vec<multisample.Recorded>, unsure: Vec<u64> }
+
+/// Whether recordings that are dropped now are meant for a new instrument.
+pub fn Model.wants_recordings(m: Model) -> bool { m.menu is .Sampled && m.sampled.loading.is_none() && m.gathering.is_none() }
+
+/// Takes the names of the recordings. False, after a notice, if there can be no instrument of them.
+pub fn Model.open_recordings(mut m: Model, names: Vec<str>) -> bool {
+    m.stale = true
+    if !m.wants_recordings() || names.is_empty() { return false }
+    if m.taking() { m.notice = stop_first("add an instrument"); return false }
+    if names.len() > multisample.MAX_RECORDINGS { m.notice = "These are ${names.len()} recordings. An instrument can have ${multisample.MAX_RECORDINGS}."; return false }
+    m.notice = ""
+    m.sampled.set = .None
+    let short = [last_part(x) for x in names]
+    let list = [multisample.Recorded { named } for named in multisample.read_names(short)]
+    let unsure = [i for i in 0..list.len() if list[i].named.key.is_none()]
+    // From the middle, where a pitch is found best.
+    let named = [i for i in 0..list.len() if list[i].named.key.is_some()]
+    named.sort_by { a, b => far(list[a]).cmp(far(list[b])) }
+    for i in named[..std.num.min(COMPARED, named.len())] { unsure.push(i) }
+    m.gathering = .Some(Gathering { names: names.clone(), list, unsure })
+    true
+}
+
+priv fn far(x: multisample.Recorded) -> i64 { ((x.named.key ?? 60).to_i64() - 60).abs() }
+
+/// Takes the pitches of one recording, as rows of a length in seconds, a key and the cents above it. None if nothing was
+/// heard. False if no recordings are waiting.
+pub fn Model.hear_recording(mut m: Model, index: u64, dur: f64, rows: [f64]) -> bool {
+    let .Some(g) = m.gathering else { return false }
+    if !(m.menu is .Sampled) || index >= g.list.len() || !(dur > 0.0) { return false }
+    let pitch = clear_pitch(rows, dur)
+    m.gathering = .Some(Gathering { names: g.names.clone(), list: [if i == index { multisample.Recorded { pitch, ..g.list[i] } } else { g.list[i] } for i in 0..g.list.len()], unsure: g.unsure.clone() })
+    true
+}
+
+/// Spreads the recordings over the keys and asks the host to load them. False if none are waiting.
+pub fn Model.place_recordings(mut m: Model) -> bool {
+    let .Some(g) = std.mem.replace(mut m.gathering, .None) else { return false }
+    if !(m.menu is .Sampled) { return false }
+    let octaves = multisample.octaves_off(g.list)
+    let list = [r for r in g.list]
+    for r in mut list { if r.named.key is .Some(k) { r.named.key = .Some(std.num.clamp(k.to_i64() + 12 * octaves, 0, 127).to_u8()) } }
+    let zones = multisample.spread(list)
+    let short = [last_part(x) for x in g.names]
+    let recordings = [multisample.Recording { name: short[i].clone(), source: .File { path: g.names[i].clone() } } for i in 0..short.len()]
+    let common = multisample.common_name(short)
+    let name = if common.is_empty() { "My instrument" } else { common }
+    let loaded = multisample.Loaded { instrument: multisample.Instrument { zones, recordings }, left_out: [] }
+    m.sampled.loading = .Some(Loading { name: name.clone(), sounds: [LoadingSound { name, loaded }], own: true })
+    m.stale = true
+    m.ask(LOAD_SAMPLED, 0.0)
+    true
+}
+
+// Exports
+
+/// Whether files that are dropped now are recordings for a new instrument.
+@export("app_recordings_wanted")
+pub fn app_recordings_wanted(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.wants_recordings()
+}
+
+/// Begins an instrument from the recordings with these names, a JSON list. False changes nothing.
+@export("app_recordings_open")
+pub fn app_recordings_open(handle: u64, names: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let list = std.json.decode_bytes<Vec<str>>(names) catch { std.json.Bad { .. } => return false }
+    s.model.open_recordings(list)
+}
+
+/// Writes the places in that list of the recordings to listen to, if `out` has room; returns how many there are.
+@export("app_recordings_unsure")
+pub fn app_recordings_unsure(handle: u64, mut out: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let .Some(g) = s.model.gathering else { return 0 }
+    if out.len() >= g.unsure.len() { for i in 0..g.unsure.len() { out[i] = g.unsure[i].to_u32() } }
+    g.unsure.len().to_u32()
+}
+
+/// Takes what was heard in one of them, as `Model.hear_recording` describes.
+@export("app_recordings_heard")
+pub fn app_recordings_heard(handle: u64, index: u32, dur: f64, rows: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.hear_recording(index.to_u64(), dur, rows)
+}
+
+/// Asks for the loading of all of them, once the host has listened. False if they are not wanted any more.
+@export("app_recordings_place")
+pub fn app_recordings_place(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.place_recordings()
+}

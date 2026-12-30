@@ -93,6 +93,44 @@ function project(song, tracks) {
     loop_on: true, loop_start: 0, loop_end: 0.25 } }
 }
 
+function mixedProject(song, tracks, groups, returns) {
+  const p = song.project
+  const base = p.tracks[0]
+  let id = 1
+  const rows = []
+  const groupIds = Array.from({ length: groups }, () => {
+    const gid = id++
+    rows.push({ ...base, id: gid, name: 'G' + gid, kind: 1, group: 0, sends: [], effects: [], lanes: [] })
+    return gid
+  })
+  const returnIds = Array.from({ length: returns }, (_, i) => id + tracks + i)
+  const clips = []
+  for (let i = 0; i < tracks; i++) {
+    const tid = id++
+    rows.push({
+      ...base, id: tid, name: 'T' + i, kind: 0, group: groupIds[i % groups], gain: 0.05,
+      sends: [{ id: 0, to: returnIds[i % returns], gain: 0.25, before: false }],
+      effects: [
+        { id: 0, kind: 13, on: true, params: [100, 0, 0, 0, 0] },
+        { id: 0, kind: 10, on: true, params: [12, 12000, 100] },
+      ],
+      lanes: [{ target: 0, param: 0, points: [{ beat: 0, value: 0.04 }, { beat: 0.5, value: 0.06 }] }],
+    })
+    clips.push({ ...p.clips[0], id: 0, track: tid, start: 0, dur: 1 })
+  }
+  for (let i = 0; i < returns; i++) {
+    const rid = id++
+    rows.push({ ...base, id: rid, name: 'R' + i, kind: 2, group: 0, sends: [], effects: [], lanes: [] })
+  }
+  for (const row of rows) {
+    for (const s of row.sends) s.id = id++
+    for (const d of row.effects) d.id = id++
+  }
+  for (const c of clips) c.id = id++
+  return { ...song, project: { ...p, bpm: 120, tracks: rows, clips, next_id: id,
+    loop_on: true, loop_start: 0, loop_end: 0.25 } }
+}
+
 function audioCase(module, rate, sample, plans) {
   const engine = new Engine(module, rate)
   const { x, handle } = engine
@@ -194,6 +232,16 @@ export function prepare(dir, distributions) {
       const run = audioCase(module, rate, saved.project.clips[0].sample, plans)
       cases.push({ run, label: tracks + ' tracks / 5,000 clips / ' + rate / 1000 + ' kHz' })
     }
+  }
+  const mixed = mixedProject(song, 128, 16, 8)
+  const mixedPlans = [0.8, 1].map((gain) => {
+    mixed.project.master_gain = gain
+    app.load(encode(mixed))
+    return plan(app.x, app.h)
+  })
+  for (const rate of [48000, 96000]) {
+    const run = audioCase(module, rate, mixed.project.clips[0].sample, mixedPlans)
+    cases.push({ run, label: '128 tracks / 16 groups / 8 returns / sends + auto + 2 fx / ' + rate / 1000 + ' kHz' })
   }
   const sizes = {
     'engine.wasm (bytes)': engine.length,

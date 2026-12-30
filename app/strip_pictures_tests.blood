@@ -1,0 +1,206 @@
+/// The strips of the mixer, driven with real events.
+namespace app;
+
+// Tracks A and B with clips and the return Room, in the mixer. A has an equaliser, a compressor and a delay.
+priv fn strips() -> (Rig, u32) {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    for (i, kind) in [(0u64, catalog.EQUALISER), (1, catalog.COMPRESSOR), (2, catalog.DELAY)] { assert r.m.song.add_effect(a, kind, i).is_some() }
+    assert r.m.song.add_return("Room").is_some()
+    r.key(0, 109.0)
+    (move r, a)
+}
+
+priv fn row_kinds(r: Rig, track: u32) -> Vec<u32> { [d.kind for d in r.m.chain(track)] }
+
+// The middle of the only control with this name.
+priv fn middle(mut r: Rig, name: str) -> (f64, f64) {
+    let (x, y, w, h) = r.control(name)
+    (x + w / 2.0, y + h / 2.0)
+}
+
+priv fn push(mut r: Rig, name: str) {
+    let (x, y) = middle(mut r, name)
+    r.click(0, x, y)
+}
+
+test "the picture is what all equalisers of the strip do together" {
+    let e = session.Session.new()
+    let id = e.add_effect(0, catalog.EQUALISER, 0) ?? 0
+    for (i, value) in [(catalog.BAND_ON, 1.0f64), (catalog.BAND_FREQ, 200.0), (catalog.BAND_GAIN, -9.0)] { let _ = e.set_device_param(id, i.to_u32(), value) }
+    let one = if e.device(id) is .Some(x) { x.params.clone() } else { [] }
+    let two = one.clone()
+    two[catalog.BAND_FREQ] = 5000.0
+    two[catalog.BAND_GAIN] = 6.0
+    for rate in [44100.0f64, 96000.0] {
+        let line = picture_line([one.clone(), two.clone()], rate)
+        assert line.len() == 33
+        for i in 0..line.len() {
+            let hz = 20.0 * std.f64.pow(1000.0, i.to_f64() / 32.0)
+            assert std.f64.abs(line[i] - equaliser_db(one, hz, rate) - equaliser_db(two, hz, rate)) < 0.0001
+        }
+    }
+    assert picture_line([], 48000.0).all({ db => db == 0.0 })
+}
+
+test "a click on the picture opens the equaliser, and without one that is on there is no picture" {
+    let (r, a) = strips()
+    let tall = r.control("A level").3
+    push(mut r, "Equaliser curve of A")
+    assert r.m.dock is .Some(d) && d.track == a && d.row == 0
+    r.key(0, 27.0)
+    push(mut r, "Equaliser of A on or off")
+    assert !r.m.chain(a)[0].on && r.controls("Equaliser curve of A").is_empty()
+    assert r.control("A level").3 == tall + PICTURE_H && r.m.dock.is_none()
+    r.key(CTRL, 122.0)
+    assert r.m.chain(a)[0].on && r.controls("Equaliser curve of A").len() == 1
+}
+
+test "what effects turn down shows while the song plays, and bad numbers are refused" {
+    let (r, a) = strips()
+    let id = r.m.chain(a)[1].id
+    r.m.transport(0.0, true)
+    assert r.m.effect_cuts([id.to_f64(), 7.5]) && r.m.looks.cut(id) == 7.5
+    assert !r.m.effect_cuts([1.0])
+    for bad in [[id.to_f64(), std.f64.NAN], [-1.0, 2.0], [std.f64.INFINITY, 2.0], [1.0, -3.0]] { assert !r.m.effect_cuts(bad) }
+    assert r.m.looks.cut(id) == 7.5
+    r.m.transport(1.0, false)
+    assert r.m.effect_cuts([id.to_f64(), 7.5]) && r.m.looks.cut(id) == 0.0
+}
+
+test "an effect is dragged within a strip, to another and copied, one undo step each" {
+    let (r, a) = strips()
+    let b = r.m.song.project().tracks[1].id
+    let before = r.m.song.save()
+    let from = middle(mut r, "Delay of A")
+    let top = middle(mut r, "Equaliser of A")
+    r.drag(0, from, (top.0, top.1 - 8.0))
+    assert row_kinds(r, a) == [catalog.DELAY, catalog.EQUALISER, catalog.COMPRESSOR] && r.m.dock.is_none()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    let to = (r.m.strip_x(1) + 30.0, top.1)
+    r.drag(0, from, to)
+    assert row_kinds(r, a) == [catalog.EQUALISER, catalog.COMPRESSOR] && row_kinds(r, b) == [catalog.DELAY]
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    r.drag(CTRL, from, (1430.0, top.1))
+    assert row_kinds(r, a).len() == 3 && row_kinds(r, 0) == [catalog.DELAY]
+    r.key(CTRL, 122.0)
+    // Let go below the list of its own strip, it stays.
+    r.drag(0, from, (from.0, 700.0))
+    assert r.m.song.save() == before
+}
+
+test "the keyboard moves, switches and removes effects in the strips" {
+    let (r, a) = strips()
+    let b = r.m.song.project().tracks[1].id
+    r.tab_to("Delay of A")
+    r.key(ALT, 63232.0)
+    assert row_kinds(r, a) == [catalog.EQUALISER, catalog.DELAY, catalog.COMPRESSOR]
+    r.key(ALT, 63233.0)
+    assert row_kinds(r, a) == [catalog.EQUALISER, catalog.COMPRESSOR, catalog.DELAY]
+    // The focus goes along.
+    r.key(ALT, 63235.0)
+    assert row_kinds(r, a).len() == 2 && row_kinds(r, b) == [catalog.DELAY]
+    r.key(0, DELETE)
+    assert row_kinds(r, b).is_empty() && r.m.song.project().tracks.len() == 3
+    r.tab_to("Compressor of A on or off")
+    r.key(0, 13.0)
+    assert !r.m.chain(a)[1].on
+}
+
+test "narrow strips: all, one of them, and forty on a wide screen" {
+    let r = Rig.empty()
+    for i in 0..60 { assert r.m.song.add_track("T$i").is_some() }
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.w = 1920.0
+    r.m.on_strips(.Narrow, mut cmds)
+    let spots = r.m.spots()
+    assert spots.len() >= 40 && spots[39].x + spots[39].w <= 1920.0 - 140.0
+    // One wide strip among them takes the place of others.
+    let id = r.m.song.project().tracks[1].id
+    r.m.on_strips(.NarrowOne { id }, mut cmds)
+    let mixed = r.m.spots()
+    assert mixed.len() < spots.len() && mixed[1].w >= 110.0 && mixed[2].x == mixed[1].x + mixed[1].w && r.m.strip_at(mixed[2].x + 1.0) == .Some(r.m.song.project().tracks[2].id)
+    // The last strip can be reached.
+    r.m.track = .Some(r.m.song.project().tracks[59].id)
+    r.m.reveal_strip()
+    let end = r.m.spots()
+    assert end[end.len() - 1].ix == 59
+}
+
+test "a narrow strip keeps its controls, and its button makes it wide again" {
+    let (r, a) = strips()
+    push(mut r, "Make the strip of A narrow")
+    for name in ["A level", "Mute A", "Solo A", "A pan", "A to Room", "Compressor of A", "Type the A level"] { assert r.controls(name).len() == 1 }
+    push(mut r, "Mute A")
+    assert r.m.song.track(a) is .Some(t) && t.mute
+    push(mut r, "Make the strip of A wide")
+    assert r.controls("Arm A for recording").len() == 1
+}
+
+test "a folded group hides the strips of its tracks" {
+    let (r, a) = strips()
+    r.m.track = .Some(a)
+    r.redraw()
+    push(mut r, "+ Group")
+    assert r.controls("Mute A").len() == 1
+    push(mut r, "Fold Group 1")
+    assert r.controls("Mute A").is_empty() && r.controls("Mute B").len() == 1
+    // The arrows leave out what is hidden.
+    r.click(0, 40.0, RULER_Y + 45.0)
+    r.key(0, 63235.0)
+    assert r.m.track == .Some(r.m.song.project().tracks[2].id)
+    push(mut r, "Open Group 1")
+    assert r.controls("Mute A").len() == 1
+}
+
+test "the parts of the strips can be left out, and the fader takes their room" {
+    let (r, _) = strips()
+    let tall = r.control("A level").3
+    push(mut r, "Show")
+    push(mut r, "Effects")
+    r.key(0, 27.0)
+    assert r.controls("Delay of A").is_empty() && r.control("A level").3 > tall + 100.0
+    push(mut r, "Show")
+    push(mut r, "Sends")
+    r.key(0, 27.0)
+    assert r.controls("A to Room").is_empty()
+    push(mut r, "Show")
+    push(mut r, "Effects")
+    r.key(0, 27.0)
+    assert r.controls("Delay of A").len() == 1 && r.controls("Compressor of A").len() == 1
+}
+
+test "the highest peak stays until a click resets all" {
+    let (r, a) = strips()
+    r.m.meters([0.5, 0.5, 0.2, 1.5, 0.1, 0.1])
+    r.m.meters([0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    assert r.m.looks.held.get_cloned(a) == .Some(1.5) && r.m.overs == [a]
+    r.redraw()
+    push(mut r, "Highest peak, Main")
+    assert r.m.looks.held.is_empty() && r.m.overs.is_empty()
+}
+
+test "a dropped file goes to the track of the strip, into a group, or says why not" {
+    let (r, _) = strips()
+    let id = r.m.song.samples()[0].id
+    let b = r.m.song.project().tracks[1].id
+    r.m.marker = 20.0
+    assert r.m.import_end(id, r.m.strip_x(1) + 20.0, 400.0)
+    let made = r.m.song.project().clips
+    assert made[made.len() - 1].track == b && made[made.len() - 1].start == 20.0
+    // Several files dropped together lie one after the other.
+    assert r.m.import_end(id, r.m.strip_x(1) + 20.0, 400.0)
+    let more = r.m.song.project().clips
+    assert more[more.len() - 1].track == b && more[more.len() - 1].start == 24.0
+    let before = r.m.song.save()
+    for x in [r.m.strip_x(2) + 20.0, 1430.0] {
+        assert r.m.import_end(id, x, 400.0) && r.m.song.save() == before && r.m.notice.contains("Audio needs a track")
+    }
+    let group = r.m.song.add_group("G") ?? 0
+    r.redraw()
+    let row = r.m.song.project().tracks.find_index({ t => t.id == group }) ?? 0
+    assert r.m.import_end(id, r.m.strip_x(row) + 20.0, 400.0)
+    assert r.m.song.project().tracks.view_of().any({ t => t.name == "loop" && t.group == group })
+}

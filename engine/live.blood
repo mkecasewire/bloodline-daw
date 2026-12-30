@@ -33,7 +33,7 @@ fn Engine.ring(mut e: Engine) {
 
 priv fn Player.strike(mut p: Player, key: u64, velocity: f64) {
     if p.stale { p.drain() }
-    let _ = p.instrument.live_note(key.to_u32(), velocity)
+    let _ = p.instrument.touch_on(key.to_u32(), velocity, true, p.hand[key])
     if !p.live[key] { p.live_keys += 1 }
     p.live[key] = true
 }
@@ -43,13 +43,22 @@ priv fn Player.lift(mut p: Player, key: u64) {
     if !p.live[key] { return }
     p.live[key] = false
     p.live_keys -= 1
-    if p.kind == synth.DRUMS { return }
+    p.hand[key] = synth.Finger {}
+    if catalog.is_drums(p.kind) { return }
     if p.ends[key] == 0 { p.instrument.note_off(key.to_u32()) }
-    else { p.instrument.hold_as(key.to_u32(), false) }
+    else {
+        p.instrument.hold_as(key.to_u32(), false)
+        // If it has curves, they take over with the next step.
+        if p.own[key] == 0 { let _ = p.instrument.touch(key.to_u32(), false, synth.Finger {}) }
+    }
+    // With one voice, the instrument can have slid back to a key that is still down.
+    if p.live_keys == 0 { return }
+    for k in 0..128u64 { if p.live[k] && !p.hand[k].is_resting() { let _ = p.instrument.touch(k.to_u32(), true, p.hand[k]) } }
 }
 
 fn Player.forget_live(mut p: Player) {
     p.live = [false; 128]
+    p.hand = [synth.Finger {}; 128]
     p.live_keys = 0
     let _ = p.instrument.wheels(0.0, 0.0, 0.0)
 }
