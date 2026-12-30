@@ -180,6 +180,11 @@ priv fn command(mut m: Model, move msg: Msg) {
                 m.notice = "Select two continuous pieces of one file on the same track, with matching gain and no fades at the join."
             }
         }
+        .Crossfade => {
+            if m.picked.len() != 2 { return }
+            let length = if m.blends_picked() { 0.0 } else { session.CROSSFADE_S }
+            m.notice = blend_notice(m.song.crossfade(m.picked[0], m.picked[1], length))
+        }
         .Rename => {
             if m.picked.len() == 1 {
                 m.start_edit(.ClipName { id: m.picked[0] })

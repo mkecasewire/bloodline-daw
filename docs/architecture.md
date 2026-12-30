@@ -87,7 +87,8 @@ only when its number, tempo, ordered track ids, kinds and outputs, ordered devic
 samples may differ.
 
 `speed` is how many seconds of the named sample one second of the song plays. `offset_s` counts in that sample; `dur_s` and
-the fades count in the song. `bl_plan` still refuses a speed other than 1 with code 6.
+the fades count in the song. A fade below 0 has the length of its absolute value and
+follows a sine instead of a straight line, for crossfades. Clips of one track may overlap; both sound. `bl_plan` still refuses a speed other than 1 with code 6.
 
 Up to 2,048 lanes share 100,000 points in lane order. Each targets a different parameter.
 For `what = 0`, `index` names a track (`param` 0 volume or 1 pan) or the main track at `track_count` (volume only).
@@ -126,7 +127,7 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
   track. The plan then leaves out the loop and that track's clips.
 - `begin_takes(audio, keys, beat)` starts a take of sound, notes or both, and `end_takes(sample, offset, played)` places
   both as one undo step. A take of notes alone keeps the loop.
-- Saved files have version 8, and versions 1 to 7 still open. The number must rise with every new stored field, because
+- Saved files have version 11, and versions 1 to 10 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -153,6 +154,17 @@ compact saved indices to the controls of the shared keyboard model. The engine p
 when loading a plan. Each effect chain receives the actual frame of its first sample, including any
 leading silence it skipped, and the song tempo. Glitch uses the session tempo range of 20–400 BPM.
 A seek, a wrap or a stop clears its captured audio. Other devices keep their normal release and tail rules.
+
+## Crossfades in `session`
+
+- `crossfade(a, b, seconds)` blends two audio clips that touch, and `crossfades` lists the blends. The clips keep their places
+  and do not overlap in the project. The left one stores the length as `cross_out`, the right one as `cross_in`, in seconds of
+  the song. Only the plan makes them longer: each plays on beyond the edge, half the length or as far as its recording goes,
+  and the other one makes up for what is missing.
+- Every edit ends in `finish`, which clears both values unless the two clips still touch, and shortens them if the recordings,
+  the clips or their other fades leave less room. A fade at the edge ends the crossfade.
+- The fades have equal power. Where the right clip goes straight on in the same recording they are straight lines, because
+  equal sounds would get louder.
 
 ## Note clips in `session`
 
