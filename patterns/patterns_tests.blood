@@ -1,0 +1,270 @@
+namespace patterns
+
+priv fn in_scale(pitch: i32, s: Settings) -> bool {
+    // Pitch-class masks with the tonic at bit zero, independent of the generator.
+    let mask: u64 = match s.mode {
+        .Major => 0xab5
+        .Minor => 0x5ad
+        .Dorian => 0x6ad
+        .Mixolydian => 0x6b5
+    }
+    let step = (pitch - s.tonic + 12) % 12
+    (mask & (1u64 << step.to_u64())) != 0
+}
+
+priv fn check_line(xs: [Note], s: Settings, end: f64, low: i32, high: i32, pitched: bool) {
+    let off: [f64; 128] = [0.0; 128]
+    let last: f64 = 0.0
+    assert !xs.is_empty()
+    for n in xs {
+        assert n.start >= last && n.length >= 1.0 / 960.0 && n.start + n.length <= end
+        assert n.velocity > 0.0 && n.velocity <= 1.0 && !n.mute
+        assert n.pitch >= low && n.pitch <= high
+        assert !pitched || in_scale(n.pitch, s)
+        let key = n.pitch.to_u64()
+        assert n.start >= off[key]
+        off[key] = n.start + n.length
+        last = n.start
+    }
+}
+
+priv fn check_pattern(p: Pattern, s: Settings, beats: f64) -> u64 {
+    let end = beats * s.bars.to_f64()
+    assert p.degrees.len() == s.bars.to_u64()
+    check_line(p.drums, s, end, 36, 50, false)
+    check_line(p.bass, s, end, 36, 47, true)
+    check_line(p.chords, s, end, 48, 71, true)
+    check_line(p.melody, s, end, s.melody_low, s.melody_high, true)
+    let kicks: u64 = 0
+    let chord: u64 = 0
+    for n in p.drums {
+        if n.pitch != 36 { continue }
+        assert kicks < p.bass.len()
+        let bass = p.bass[kicks]
+        assert bass.start == n.start
+        let bar = (n.start / beats).to_u64()
+        while chord < p.chords.len() && (p.chords[chord].start / beats).to_u64() < bar { chord += 3 }
+        assert chord + 2 < p.chords.len()
+        assert (p.chords[chord].start / beats).to_u64() == bar
+        let pc = bass.pitch % 12
+        assert pc == p.chords[chord].pitch % 12 || pc == p.chords[chord + 1].pitch % 12 || pc == p.chords[chord + 2].pitch % 12
+        kicks += 1
+    }
+    assert p.bass.len() == kicks && kicks >= s.bars.to_u64()
+    kicks
+}
+
+@timeout(ms: 180000)
+test "ten thousand seeds per style stay in bounds and in key with exactly one bass attack per kick" {
+    let kicks: u64 = 0
+    let modes = [Mode.Major, Mode.Minor, Mode.Dorian, Mode.Mixolydian]
+    for index in 0..STYLE_COUNT {
+        let .Some(g) = style(index) else { assert false; return }
+        let beats = 4.0 * g.numerator.to_f64() / g.denominator.to_f64()
+        let extra: [u64; 4] = [0; 4]
+        for seed in 0..10_000u64 {
+            let low = (seed % 99).to_i32()
+            let s = Settings {
+                style: index, mode: modes[(seed / 13) % 4], tonic: (seed % 12).to_i32()
+                bars: 1 + (seed % 16).to_u32(), density: (seed % 51).to_u32()
+                complexity: (seed % 101).to_u32(), humanise: ((seed / 7) % 101).to_u32()
+                melody_low: low, melody_high: low + 11 + (seed % 19).to_i32()
+            }
+            let richer = Settings { density: s.density + 50, ..s }
+            let .Some(a) = generate(s, seed) else { assert false; return }
+            let .Some(b) = generate(richer, seed) else { assert false; return }
+            kicks += check_pattern(a, s, beats)
+            kicks += check_pattern(b, richer, beats)
+            let sparse = [a.drums.len(), a.chords.len(), a.bass.len(), a.melody.len()]
+            let dense = [b.drums.len(), b.chords.len(), b.bass.len(), b.melody.len()]
+            for part in 0..4u64 {
+                assert dense[part] >= sparse[part]
+                extra[part] += dense[part] - sparse[part]
+            }
+        }
+        for count in extra { assert count > 10000 }
+    }
+    assert kicks == 6_338_055
+}
+
+test "styles have four-four, three-four, six-eight and seven-eight with phrase-ending toms" {
+    let common: u32 = 0
+    let others: Vec<(u32, u32)> = []
+    for index in 0..STYLE_COUNT {
+        let .Some(g) = style(index) else { assert false; return }
+        let meter = (g.numerator, g.denominator)
+        if meter == (4, 4) { common += 1 } else { others.push(meter) }
+        let bar = 4.0 * g.numerator.to_f64() / g.denominator.to_f64()
+        let s = Settings { style: index, bars: 6, density: 100, complexity: 100, humanise: 0 }
+        let .Some(p) = generate(s, 101) else { assert false; return }
+        let fills: Vec<u64> = []
+        for n in p.drums {
+            let i = (n.start / bar).to_u64()
+            if n.pitch == 45 { fills.push(i) }
+            if n.pitch >= 45 { assert n.start >= (i + 1).to_f64() * bar - 1.0 }
+        }
+        assert fills.len() == 2 && fills[0] == 3 && fills[1] == 5
+    }
+    assert common >= 10
+    assert others.contains((3, 4)) && others.contains((6, 8)) && others.contains((7, 8))
+}
+
+test "Euclidean hits have the specified count, even spacing and circular rotations" {
+    let .Some(a) = euclidean(8, 3, 0) else { assert false; return }
+    let expected: Vec<bool> = [true, false, false, true, false, false, true, false]
+    assert a == expected
+    assert euclidean(8, 3, -1) == euclidean(8, 3, 7)
+    assert euclidean(8, 3, std.i32.MIN) == .Some(a)
+    for n in 1..=32u32 {
+        for k in 0..=n {
+            let .Some(xs) = euclidean(n, k, 0) else { assert false; return }
+            let .Some(rotated) = euclidean(n, k, 3) else { assert false; return }
+            assert xs.len() == n.to_u64()
+            let count: u32 = 0
+            let last: u32 = 0
+            for i in 0..n {
+                assert rotated[((i + 3) % n).to_u64()] == xs[i.to_u64()]
+                if xs[i.to_u64()] {
+                    if count > 0 { assert i - last >= n / k && i - last <= (n + k - 1) / k }
+                    last = i
+                    count += 1
+                }
+            }
+            assert count == k
+            if k > 0 { assert n - last >= n / k && n - last <= (n + k - 1) / k }
+        }
+    }
+}
+
+test "every part can change on its own without disturbing kick timing or harmony" {
+    for density in [0u32, 55, 100] {
+        let s = Settings { density, bars: 5 }
+        let .Some(a) = generate(s, 8) else { assert false; return }
+        for part in [Part.Drums, Part.Bass, Part.Chords, Part.Melody] {
+            let b = a.another(part, 99)
+            assert b == a.another(part, 99)
+            assert (a.drums != b.drums) == (part == .Drums)
+            assert (a.chords != b.chords) == (part == .Chords)
+            assert (a.bass != b.bass) == (part == .Bass)
+            assert (a.melody != b.melody) == (part == .Melody)
+            assert a.degrees == b.degrees
+            let _ = check_pattern(b, s, 4.0)
+        }
+    }
+}
+
+test "a motif repeats its opening and changes its answer in the second half" {
+    let s = Settings { bars: 1, density: 0, humanise: 0 }
+    let .Some(p) = generate(s, 36) else { assert false; return }
+    assert p.melody.len() == 4
+    for i in 0..4u64 { assert p.melody[i].start == i.to_f64() }
+    assert p.melody[0].pitch == p.melody[2].pitch
+    assert p.melody[1].pitch != p.melody[3].pitch
+}
+
+test "bad settings are refused before arithmetic" {
+    assert style(STYLE_COUNT).is_none()
+    assert euclidean(0, 0, 0).is_none()
+    assert euclidean(1025, 1, 0).is_none()
+    assert euclidean(7, 8, 0).is_none()
+    for s in [
+        Settings { bars: 0 }, Settings { bars: 17 }, Settings { style: std.u32.MAX },
+        Settings { tonic: -1 }, Settings { tonic: 12 }, Settings { density: 101 },
+        Settings { complexity: 101 }, Settings { humanise: std.u32.MAX },
+        Settings { melody_low: -1 }, Settings { melody_high: 128 },
+        Settings { melody_low: std.i32.MAX, melody_high: std.i32.MIN },
+        Settings { melody_low: 50, melody_high: 60 },
+    ] { assert generate(s, 0).is_none() }
+}
+
+// Verify the chosen voicing against every other closed voicing in the register.
+priv fn distance(a: [i32; 3], b: [i32; 3]) -> i32 {
+    (a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs()
+}
+
+test "each bar plays its declared triad with the least movement of the three voices" {
+    for mode in [Mode.Major, Mode.Minor, Mode.Dorian, Mode.Mixolydian] {
+        for tonic in 0..12i32 {
+            let s = Settings { mode, tonic, density: 0, bars: 16 }
+            let .Some(p) = generate(s, 5) else { assert false; return }
+            assert p.chords.len() == 48
+            let previous = [53i32, 60, 65]
+            let scale: Vec<i32> = []
+            for pc in 0..12i32 {
+                let pitch = (tonic + pc) % 12
+                if in_scale(pitch, s) { scale.push(pitch) }
+            }
+            for bar in 0..16u64 {
+                let notes = p.chords[bar * 3..]
+                let chord = [notes[0].pitch, notes[1].pitch, notes[2].pitch]
+                assert chord[0] < chord[1] && chord[1] < chord[2] && chord[2] - chord[0] < 12
+                let d = p.degrees[bar].to_u64()
+                assert d < 7
+                for offset in [0u64, 2, 4] {
+                    let pc = scale[(d + offset) % 7]
+                    assert pc == chord[0] % 12 || pc == chord[1] % 12 || pc == chord[2] % 12
+                }
+                for lo in 48..=64i32 {
+                    for mid in lo + 1..=70 {
+                        for hi in mid + 1..=71 {
+                            if hi - lo >= 12 { break }
+                            let candidate = [lo, mid, hi]
+                            if candidate.any({ x => x % 12 != chord[0] % 12 && x % 12 != chord[1] % 12 && x % 12 != chord[2] % 12 }) {
+                                continue
+                            }
+                            assert distance(chord, previous) <= distance(candidate, previous)
+                        }
+                    }
+                }
+                previous = chord
+            }
+        }
+    }
+}
+
+// Compact snapshots include every note field on the exact grids used by the generator.
+priv fn snapshot(xs: [Note]) -> u64 {
+    let h = xs.len()
+    for n in xs {
+        let values = [
+            (n.start * 256.0).to_u64(), (n.length * 256.0).to_u64(),
+            n.pitch.to_u64(), (n.velocity * 128.0).to_u64(), if n.mute { 1u64 } else { 0u64 },
+        ]
+        for v in values { h = h.wrapping_mul(65537).wrapping_add(v) }
+    }
+    h
+}
+
+test "the same seeds always give the same notes" {
+    let odd = Settings { style: 12, mode: .Dorian, tonic: 9, humanise: 100, complexity: 100 }
+    for (s, seed, expected) in [
+        (Settings {}, 0u64, [5303804477411805628u64, 7511530835340339185, 10899931804606233122, 7007130223805274047]),
+        (odd, std.u64.MAX, [12244373636391908348u64, 9845808996062507354, 9676059565604700481, 17798215990882202656]),
+    ] {
+        let .Some(p) = generate(s, seed) else { assert false; return }
+        let values = [snapshot(p.drums), snapshot(p.chords), snapshot(p.bass), snapshot(p.melody)]
+        for i in 0..4u64 { assert values[i] == expected[i] }
+        assert generate(s, seed) == .Some(p)
+    }
+}
+
+test "swing is part of the style, and humanise keeps its accents and never reorders hits" {
+    let s = Settings { style: 9, bars: 1, complexity: 75, density: 95, humanise: 0 }
+    let .Some(grid) = generate(s, 22) else { assert false; return }
+    let .Some(loose) = generate(Settings { humanise: 100, ..s }, 22) else { assert false; return }
+    // A strong hi-hat on step three, delayed by 3/256 beat.
+    assert grid.drums.contains(Note { start: 195.0 / 256.0, length: 20.0 / 256.0, velocity: 92.0 / 128.0, pitch: 42 })
+    assert grid.drums.len() == loose.drums.len()
+    let moved: u64 = 0
+    let changed: u64 = 0
+    for i in 0..grid.drums.len() {
+        let a = grid.drums[i]
+        let b = loose.drums[i]
+        assert a.pitch == b.pitch
+        assert (a.start - b.start).abs() <= 5.0 / 256.0
+        assert (a.velocity - b.velocity).abs() <= 12.0 / 128.0
+        if a.start != b.start { moved += 1 }
+        if a.velocity != b.velocity { changed += 1 }
+    }
+    assert moved > 0 && changed > 0
+}

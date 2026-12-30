@@ -1,0 +1,126 @@
+namespace convolve
+
+priv fn ref_noise(n: u64, seed: u64, scale: f32) -> Vec<f32> {
+    let state = seed
+    let samples: Vec<f32> = Vec.with_capacity(n)
+    for _ in 0..n { samples.push(scale * audio.rng_bipolar(mut state)) }
+    samples
+}
+
+// Direct convolution in double precision. Put the sparser operand first to
+// check long responses in full without doing millions of zero multiplies.
+priv fn ref_add(mut expected: [f64], a: [f32], b: [f32]) {
+    for i in 0..a.len() {
+        if a[i] == 0.0 { continue }
+        let n = std.num.min(b.len(), expected.len() - i)
+        for j in 0..n { expected[i + j] += a[i].to_f64() * b[j].to_f64() }
+    }
+}
+
+priv fn ref_check(actual: [f32], expected: [f64]) {
+    assert actual.len() == expected.len()
+    for i in 0..actual.len() {
+        assert (actual[i].to_f64() - expected[i]).abs() < 0.00001
+    }
+}
+
+// A block of zero requests the sequence 1, 2, ... 1024.
+@budget(max_heap_allocs: 0)
+priv fn ref_play(mut c: Core, mut l: [f32], mut r: [f32], block: u64) {
+    let at: u64 = 0
+    let size = block
+    while at < l.len() {
+        if block == 0 { size += 1 }
+        let end = std.num.min(l.len(), at + size)
+        run_core(mut c, mut l[at..end], mut r[at..end])
+        at = end
+    }
+    if block == 0 { assert size == 1024 }
+}
+
+@timeout(ms: 60000)
+test "all block sizes from 1 to 1024 agree with direct convolution of a three second response" {
+    let n: u64 = 1024 * 1025 / 2
+    let response = ref_noise(3 * 48_000, 91, 0.25)
+    let c = make_core([response.clone()])
+    let l: Vec<f32> = Vec.filled(n, 0.0)
+    let r: Vec<f32> = Vec.filled(n, 0.0)
+    // Overlap full tails at different offsets, then let both channels fall silent.
+    for i in [0u64, 63, 8191, 57_011, 160_313, 274_505, 369_017] {
+        l[i] = 1.0
+        r[i + 11] = -0.375
+    }
+    let a: Vec<f64> = Vec.filled(n, 0.0)
+    let b: Vec<f64> = Vec.filled(n, 0.0)
+    ref_add(mut a, l, response)
+    ref_add(mut b, r, response)
+    let before = std.perf.heap_allocs()
+    ref_play(mut c, mut l, mut r, 0)
+    assert std.perf.heap_allocs() == before
+    ref_check(l, a)
+    ref_check(r, b)
+}
+
+@timeout(ms: 30000)
+test "an impulse returns every tap even when the response ends at a partition boundary" {
+    for n in [1u64, 63, 64, 65, 127, 128, 129, 1023, 1024, 1025, 8191, 8192, 8193, 32767, 32768, 32769] {
+        let response = ref_noise(n, n, 0.5)
+        let c = make_core([response.clone()])
+        let l: Vec<f32> = Vec.filled(n + 512, 0.0)
+        let r: Vec<f32> = Vec.filled(l.len(), 0.0)
+        l[0] = 1.0
+        ref_play(mut c, mut l, mut r, 127)
+        for i in 0..l.len() {
+            let expected = if i < n { response[i] } else { 0.0 }
+            assert (l[i] - expected).abs() < 0.00001
+            assert r[i].abs() < 0.00001
+        }
+    }
+}
+
+@timeout(ms: 30000)
+test "true stereo mixes all four paths and reset removes the previous tail" {
+    let ir = [
+        ref_noise(33_131, 1, 0.025), ref_noise(33_131, 2, 0.025),
+        ref_noise(33_131, 3, 0.025), ref_noise(33_131, 4, 0.025),
+    ]
+    let c = make_core(ir)
+    let old_l = ref_noise(38_005, 5, 0.1)
+    let old_r = ref_noise(old_l.len(), 6, 0.1)
+    ref_play(mut c, mut old_l, mut old_r, 128)
+    reset_core(mut c)
+    let l: Vec<f32> = Vec.filled(35_000, 0.0)
+    let r: Vec<f32> = Vec.filled(l.len(), 0.0)
+    let x = ref_noise(53, 7, 0.5)
+    let y = ref_noise(67, 8, 0.5)
+    for i in 0..x.len() { l[i] = x[i] }
+    for i in 0..y.len() { r[i] = y[i] }
+    let a: Vec<f64> = Vec.filled(l.len(), 0.0)
+    let b: Vec<f64> = Vec.filled(r.len(), 0.0)
+    ref_add(mut a, x, ir[0])
+    ref_add(mut a, y, ir[2])
+    ref_add(mut b, x, ir[1])
+    ref_add(mut b, y, ir[3])
+    ref_play(mut c, mut l, mut r, 37)
+    ref_check(l, a)
+    ref_check(r, b)
+}
+
+@timeout(ms: 30000)
+test "two independent stereo responses filter a continuous stream without crossfeed" {
+    let ir: Vec<Vec<f32>> = [Vec.filled(48_000, 0.0), Vec.filled(48_000, 0.0)]
+    for i in [0u64, 127, 128, 1023, 1024, 8191, 8192, 32767, 32768, 47_999] {
+        ir[0][i] = 0.25
+        ir[1][i] = -0.125
+    }
+    let c = make_core(ir)
+    let l = ref_noise(105_123, 10, 0.5)
+    let r = ref_noise(l.len(), 11, 0.5)
+    let a: Vec<f64> = Vec.filled(l.len(), 0.0)
+    let b: Vec<f64> = Vec.filled(r.len(), 0.0)
+    ref_add(mut a, ir[0], l)
+    ref_add(mut b, ir[1], r)
+    ref_play(mut c, mut l, mut r, 1024)
+    ref_check(l, a)
+    ref_check(r, b)
+}

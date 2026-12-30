@@ -1,0 +1,487 @@
+namespace meter
+
+priv fn mt_test_open(rate: f32) -> Meter {
+    Meter.new(rate) ?? mt_test_panic_meter()
+}
+
+priv fn mt_test_panic_meter() -> Meter {
+    assert false
+    mt_test_open(48_000.0)
+}
+
+priv fn mt_test_near(a: f32, b: f32, tol: f32) -> bool {
+    std.f32.is_finite(a) && std.f32.is_finite(b) && std.f32.abs(a - b) <= tol
+}
+
+priv fn mt_test_all_finite(r: Reading) -> bool {
+    if !std.f32.is_finite(r.momentary_lufs) { return false }
+    if !std.f32.is_finite(r.max_momentary_lufs) { return false }
+    if !std.f32.is_finite(r.short_term_lufs) { return false }
+    if !std.f32.is_finite(r.max_short_term_lufs) { return false }
+    if !std.f32.is_finite(r.integrated_lufs) { return false }
+    if !std.f32.is_finite(r.loudness_range_lu) { return false }
+    if !std.f32.is_finite(r.true_peak_left_dbtp) { return false }
+    if !std.f32.is_finite(r.true_peak_right_dbtp) { return false }
+    if !std.f32.is_finite(r.true_peak_dbtp) { return false }
+    if !std.f32.is_finite(r.correlation) { return false }
+    if !std.f32.is_finite(r.level_left_db) { return false }
+    if !std.f32.is_finite(r.level_right_db) { return false }
+    for b in r.spectrum {
+        if !std.f32.is_finite(b) { return false }
+    }
+    true
+}
+
+priv fn mt_test_readings_near(a: Reading, b: Reading, tol: f32) -> bool {
+    if !mt_test_near(a.momentary_lufs, b.momentary_lufs, tol) { return false }
+    if !mt_test_near(a.max_momentary_lufs, b.max_momentary_lufs, tol) { return false }
+    if !mt_test_near(a.short_term_lufs, b.short_term_lufs, tol) { return false }
+    if !mt_test_near(a.max_short_term_lufs, b.max_short_term_lufs, tol) { return false }
+    if !mt_test_near(a.integrated_lufs, b.integrated_lufs, tol) { return false }
+    if !mt_test_near(a.loudness_range_lu, b.loudness_range_lu, tol) { return false }
+    if !mt_test_near(a.true_peak_left_dbtp, b.true_peak_left_dbtp, tol) { return false }
+    if !mt_test_near(a.true_peak_right_dbtp, b.true_peak_right_dbtp, tol) { return false }
+    if !mt_test_near(a.true_peak_dbtp, b.true_peak_dbtp, tol) { return false }
+    if !mt_test_near(a.correlation, b.correlation, tol) { return false }
+    if !mt_test_near(a.level_left_db, b.level_left_db, tol) { return false }
+    if !mt_test_near(a.level_right_db, b.level_right_db, tol) { return false }
+    for i in 0..SPECTRUM_BANDS {
+        if !mt_test_near(a.spectrum[i], b.spectrum[i], tol) { return false }
+    }
+    true
+}
+
+priv fn mt_test_is_silent(r: Reading) -> bool {
+    if r.momentary_lufs != FLOOR_DB { return false }
+    if r.max_momentary_lufs != FLOOR_DB { return false }
+    if r.short_term_lufs != FLOOR_DB { return false }
+    if r.max_short_term_lufs != FLOOR_DB { return false }
+    if r.integrated_lufs != FLOOR_DB { return false }
+    if r.loudness_range_lu != 0.0 { return false }
+    if r.true_peak_left_dbtp != FLOOR_DB { return false }
+    if r.true_peak_right_dbtp != FLOOR_DB { return false }
+    if r.true_peak_dbtp != FLOOR_DB { return false }
+    if r.correlation != 0.0 { return false }
+    if r.level_left_db != FLOOR_DB { return false }
+    if r.level_right_db != FLOOR_DB { return false }
+    for b in r.spectrum {
+        if b != FLOOR_DB { return false }
+    }
+    true
+}
+
+priv fn mt_test_feed_all(mut m: Meter, left: [f32], right: [f32], block: u64) {
+    let at: u64 = 0
+    let total = left.len()
+    while at < total {
+        let take = std.num.min(block, total - at)
+        assert m.feed(left[at..at + take], right[at..at + take])
+        at += take
+    }
+}
+
+priv fn mt_test_feed_sine(
+    mut m: Meter,
+    freq_l: f64,
+    amp_l: f64,
+    phase_l: f64,
+    freq_r: f64,
+    amp_r: f64,
+    phase_r: f64,
+    frames: u64,
+) {
+    let rate = m.rate().to_f64()
+    let buf_l: [f32; 1024] = [0.0; 1024]
+    let buf_r: [f32; 1024] = [0.0; 1024]
+    let at: u64 = 0
+    while at < frames {
+        let take = std.num.min(1024u64, frames - at)
+        for i in 0..take {
+            let t = (at + i).to_f64() / rate
+            buf_l[i] = (amp_l * std.f64.sin(std.f64.TAU * freq_l * t + phase_l)).to_f32()
+            buf_r[i] = (amp_r * std.f64.sin(std.f64.TAU * freq_r * t + phase_r)).to_f32()
+        }
+        assert m.feed(buf_l[0..take], buf_r[0..take])
+        at += take
+    }
+}
+
+priv fn mt_test_next_u64(mut state: u64) -> u64 {
+    let x = state
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    state = x
+    x
+}
+
+priv fn mt_test_unit_noise(mut state: u64) -> f32 {
+    let bits = mt_test_next_u64(mut state) >> 40
+    (bits.to_f64() / 16_777_216.0 - 0.5).to_f32()
+}
+
+/// Deterministic two-segment stereo signal exercising loudness, LRA, true peak, stereo and spectrum.
+priv fn mt_test_complex_signal(rate: f64, frames: u64) -> (Vec<f32>, Vec<f32>) {
+    let left: Vec<f32> = Vec.with_capacity(frames)
+    let right: Vec<f32> = Vec.with_capacity(frames)
+    let split = frames / 2
+    for i in 0..frames {
+        let t = i.to_f64() / rate
+        if i < split {
+            let c = std.f64.sin(std.f64.TAU * 440.0 * t)
+            let l = 0.45 * c + 0.25 * std.f64.sin(std.f64.TAU * 1200.0 * t)
+            let r = 0.30 * c + 0.20 * std.f64.sin(std.f64.TAU * 2100.0 * t)
+            left.push(l.to_f32())
+            right.push(r.to_f32())
+        } else {
+            let c = std.f64.sin(std.f64.TAU * 300.0 * t)
+            let l = 0.08 * c + 0.05 * std.f64.sin(std.f64.TAU * 900.0 * t)
+            let r = 0.06 * c + 0.04 * std.f64.sin(std.f64.TAU * 1600.0 * t)
+            left.push(l.to_f32())
+            right.push(r.to_f32())
+        }
+    }
+    (left, right)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mt_test_hot_loop(mut m: Meter, left: [f32], right: [f32], blocks: u64) -> Reading {
+    let half = blocks / 2
+    for i in 0..blocks {
+        assert m.feed(left, right)
+        if i % 16 == 0 {
+            let _ = m.read()
+        }
+        if i == half {
+            m.reset()
+        }
+    }
+    m.read()
+}
+
+test "meter rejects invalid sample rates and accepts 8000 to 192000 Hz" {
+    let bad = [0.0f32, -48_000.0, 7999.0, 192_001.0, std.f32.NAN, std.f32.INFINITY, std.f32.NEG_INFINITY]
+    for rate in bad {
+        assert Meter.new(rate) is .None
+    }
+    for rate in [8000.0f32, 44_100.0, 48_000.0, 96_000.0, 192_000.0] {
+        let .Some(m) = Meter.new(rate) else {
+            assert false
+            return
+        }
+        assert m.rate() == rate
+        assert mt_test_is_silent(m.read())
+    }
+    assert mt_test_near(spectrum_band_hz(0), 20.0, 0.01)
+    assert mt_test_near(spectrum_band_hz(10), 200.0, 0.05)
+    assert mt_test_near(spectrum_band_hz(20), 2000.0, 0.5)
+    assert mt_test_near(spectrum_band_hz(30), 20_000.0, 2.0)
+    for b in 1..SPECTRUM_BANDS {
+        assert spectrum_band_hz(b) > spectrum_band_hz(b - 1)
+    }
+    assert spectrum_band_hz(SPECTRUM_BANDS) == 0.0
+    assert spectrum_band_hz(100) == 0.0
+}
+
+test "meter feed validates block lengths" {
+    let m = mt_test_open(48_000.0)
+    let big_l: Vec<f32> = Vec.filled<f32>(MAX_BLOCK + 1, 0.1)
+    let big_r: Vec<f32> = Vec.filled<f32>(MAX_BLOCK + 1, 0.1)
+    assert !m.feed(big_l[0..128], big_r[0..127])
+    assert !m.feed(big_l[0..0], big_r[0..1])
+    assert !m.feed(big_l[0..16], big_r[0..0])
+    assert !m.feed(big_l, big_r)
+    assert mt_test_is_silent(m.read())
+    assert m.feed(big_l[0..0], big_r[0..0])
+    assert mt_test_is_silent(m.read())
+    assert m.feed(big_l[0..MAX_BLOCK], big_r[0..MAX_BLOCK])
+    let r = m.read()
+    assert mt_test_all_finite(r)
+    assert mt_test_near(r.level_left_db, -20.0, 0.01)
+    assert mt_test_near(r.level_right_db, -20.0, 0.01)
+}
+
+test "stereo correlation and levels for equal, inverted, panned and DC signals" {
+    // DC reference: 1.0 -> 0.0 dBFS, 0.5 -> -6.0206 dBFS, correlation +1.0.
+    let m = mt_test_open(48_000.0)
+    let dc_l: [f32; 128] = [1.0; 128]
+    let dc_r: [f32; 128] = [0.5; 128]
+    assert m.feed(dc_l, dc_r)
+    let dc = m.read()
+    assert mt_test_near(dc.correlation, 1.0, 1.0e-5)
+    assert mt_test_near(dc.level_left_db, 0.0, 0.01)
+    assert mt_test_near(dc.level_right_db, -6.0206, 0.01)
+
+    // Equal signals (L == R): +1.0 correlation from sample 1, -3.0103 dB for 0 dBFS sine.
+    m.reset()
+    assert mt_test_is_silent(m.read())
+    assert m.feed([0.5f32], [0.5f32])
+    assert mt_test_near(m.read().correlation, 1.0, 1.0e-5)
+    m.reset()
+    mt_test_feed_sine(mut m, 1000.0, 1.0, 0.0, 1000.0, 1.0, 0.0, 96_000)
+    let same = m.read()
+    assert mt_test_near(same.correlation, 1.0, 1.0e-4)
+    assert mt_test_near(same.level_left_db, -3.0103, 0.02)
+    assert mt_test_near(same.level_right_db, -3.0103, 0.02)
+    assert mt_test_near(same.level_left_db, same.level_right_db, 1.0e-5)
+
+    // Opposite signals (L == -R): -1.0 correlation from sample 1, identical -3.0103 dB levels.
+    m.reset()
+    assert m.feed([0.5f32], [-0.5f32])
+    assert mt_test_near(m.read().correlation, -1.0, 1.0e-5)
+    m.reset()
+    mt_test_feed_sine(mut m, 1000.0, 1.0, 0.0, 1000.0, 1.0, std.f64.PI, 96_000)
+    let inv = m.read()
+    assert mt_test_near(inv.correlation, -1.0, 1.0e-4)
+    assert mt_test_near(inv.level_left_db, -3.0103, 0.02)
+    assert mt_test_near(inv.level_right_db, -3.0103, 0.02)
+    assert mt_test_near(inv.level_left_db, inv.level_right_db, 1.0e-5)
+
+    // Hard-panned left-only: correlation 0.0, right silent at FLOOR_DB.
+    m.reset()
+    mt_test_feed_sine(mut m, 1000.0, 0.5, 0.0, 1000.0, 0.0, 0.0, 96_000)
+    let left_only = m.read()
+    assert left_only.correlation == 0.0
+    assert mt_test_near(left_only.level_left_db, -9.0309, 0.03)
+    assert left_only.level_right_db == FLOOR_DB
+
+    // Hard-panned right-only: correlation 0.0, left silent at FLOOR_DB.
+    m.reset()
+    mt_test_feed_sine(mut m, 1000.0, 0.0, 0.0, 1000.0, 0.25, 0.0, 96_000)
+    let right_only = m.read()
+    assert right_only.correlation == 0.0
+    assert right_only.level_left_db == FLOOR_DB
+    assert mt_test_near(right_only.level_right_db, -15.0515, 0.03)
+
+    // Reset clears everything back to silent defaults.
+    m.reset()
+    assert mt_test_is_silent(m.read())
+}
+
+test "stereo correlation is near zero for unrelated signals" {
+    // Orthogonal sines (400 Hz on left, 900 Hz on right).
+    let m = mt_test_open(48_000.0)
+    mt_test_feed_sine(mut m, 400.0, 0.5, 0.0, 900.0, 0.5, 0.0, 96_000)
+    let orth = m.read()
+    assert mt_test_near(orth.correlation, 0.0, 0.01)
+    assert mt_test_near(orth.level_left_db, -9.0309, 0.05)
+    assert mt_test_near(orth.level_right_db, -9.0309, 0.05)
+
+    // Independent deterministic PRNG noise on left and right over 3 s.
+    m.reset()
+    let s1: u64 = 0x9E37_79B9_7F4A_7C15
+    let s2: u64 = 0xD1B5_4A32_D192_ED03
+    let buf_l: [f32; 1024] = [0.0; 1024]
+    let buf_r: [f32; 1024] = [0.0; 1024]
+    let frames: u64 = 144_000
+    let at: u64 = 0
+    while at < frames {
+        let take = std.num.min(1024u64, frames - at)
+        for i in 0..take {
+            buf_l[i] = mt_test_unit_noise(mut s1)
+            buf_r[i] = mt_test_unit_noise(mut s2)
+        }
+        assert m.feed(buf_l[0..take], buf_r[0..take])
+        at += take
+    }
+    let noise = m.read()
+    assert mt_test_near(noise.correlation, 0.0, 0.03)
+    // Uniform [-0.5, 0.5) has variance 1/12 -> -10.7918 dBFS.
+    assert mt_test_near(noise.level_left_db, -10.7918, 0.3)
+    assert mt_test_near(noise.level_right_db, -10.7918, 0.3)
+}
+
+test "all meter readings are independent of feed block size" {
+    // 5.0 s at 8 kHz exercises every sub-meter across block sizes 1, 128, 333 and 4096.
+    let (l8, r8) = mt_test_complex_signal(8000.0, 40_000)
+    let m_ref = mt_test_open(8000.0)
+    mt_test_feed_all(mut m_ref, l8, r8, 4096)
+    let want = m_ref.read()
+    assert mt_test_all_finite(want)
+    assert want.momentary_lufs > -45.0
+    assert want.max_momentary_lufs > want.momentary_lufs + 3.0
+    assert want.short_term_lufs > -45.0
+    assert want.max_short_term_lufs > want.short_term_lufs + 1.0
+    assert want.integrated_lufs > -40.0
+    assert want.loudness_range_lu > 0.5
+    assert want.true_peak_left_dbtp > -10.0
+    assert want.true_peak_right_dbtp > -10.0
+    assert want.true_peak_dbtp >= want.true_peak_left_dbtp
+    assert want.true_peak_dbtp >= want.true_peak_right_dbtp
+    assert want.correlation > 0.05 && want.correlation < 0.95
+    assert want.level_left_db > -35.0
+    assert want.level_right_db > -35.0
+    assert want.spectrum[12] > -60.0
+    assert want.spectrum[30] == FLOOR_DB
+    for block in [1u64, 128, 333] {
+        let m = mt_test_open(8000.0)
+        mt_test_feed_all(mut m, l8, r8, block)
+        assert mt_test_readings_near(m.read(), want, 1.0e-5)
+    }
+
+    // Also verify 4.0 s at 48 kHz across block sizes 128, 333 and 4096.
+    let (l48, r48) = mt_test_complex_signal(48_000.0, 192_000)
+    let m48_ref = mt_test_open(48_000.0)
+    mt_test_feed_all(mut m48_ref, l48, r48, 4096)
+    let want48 = m48_ref.read()
+    assert mt_test_all_finite(want48)
+    for block in [128u64, 333] {
+        let m48 = mt_test_open(48_000.0)
+        mt_test_feed_all(mut m48, l48, r48, block)
+        assert mt_test_readings_near(m48.read(), want48, 1.0e-5)
+    }
+}
+
+test "non-finite inputs do not poison any meter reading" {
+    let m = mt_test_open(48_000.0)
+    let amp = std.f64.pow(10.0, -23.0 / 20.0)
+    // Establish valid state with 0.5 s of -23 dBFS 1 kHz stereo sine.
+    mt_test_feed_sine(mut m, 1000.0, amp, 0.0, 1000.0, amp, 0.0, 24_000)
+
+    // Inject NaN, +Inf, -Inf and mixed finite/non-finite blocks.
+    let nans: [f32; 128] = [std.f32.NAN; 128]
+    let pos_inf: [f32; 128] = [std.f32.INFINITY; 128]
+    let neg_inf: [f32; 128] = [std.f32.NEG_INFINITY; 128]
+    let mixed_l: [f32; 8] = [std.f32.NAN, 0.02, std.f32.INFINITY, -0.02, std.f32.NEG_INFINITY, 0.01, std.f32.NAN, 0.0]
+    let mixed_r: [f32; 8] = [std.f32.INFINITY, 0.02, std.f32.NAN, -0.02, 0.01, std.f32.NEG_INFINITY, 0.0, std.f32.NAN]
+    assert m.feed(nans, nans)
+    assert m.feed(pos_inf, neg_inf)
+    assert m.feed(neg_inf, pos_inf)
+    assert m.feed(mixed_l, mixed_r)
+    assert mt_test_all_finite(m.read())
+
+    // Feed 3.5 s of clean -23 dBFS 1 kHz sine and verify every reading recovers accurately.
+    mt_test_feed_sine(mut m, 1000.0, amp, 0.0, 1000.0, amp, 0.0, 168_000)
+    let r = m.read()
+    assert mt_test_all_finite(r)
+    assert mt_test_near(r.momentary_lufs, -23.0, 0.2)
+    assert mt_test_near(r.short_term_lufs, -23.0, 0.2)
+    assert mt_test_near(r.correlation, 1.0, 0.01)
+    assert mt_test_near(r.level_left_db, -26.01, 0.1)
+    assert mt_test_near(r.level_right_db, -26.01, 0.1)
+    assert mt_test_near(r.true_peak_dbtp, -23.0, 0.5)
+    assert mt_test_near(r.spectrum[17], -23.0, 1.0)
+}
+
+test "extreme finite inputs stay finite and never trap" {
+    // Exercise ±std.f32.MAX for > 3.4 s at 8 kHz so M, Max M, S, Max S, I, LRA,
+    // true peak, stereo and spectrum all run on maximum-magnitude finite inputs.
+    let m8 = mt_test_open(8000.0)
+    let max_pos: [f32; 1024] = [std.f32.MAX; 1024]
+    let max_neg: [f32; 1024] = [-std.f32.MAX; 1024]
+    let max_alt: [f32; 1024] = [0.0; 1024]
+    for i in 0..1024u64 {
+        max_alt[i] = if i % 2 == 0 { std.f32.MAX } else { -std.f32.MAX }
+    }
+    // 9 * 3 * 1024 = 27,648 frames = 3.456 s at 8 kHz (> 3.1 s for S and LRA).
+    for _ in 0..9u64 {
+        assert m8.feed(max_pos, max_pos)
+        assert m8.feed(max_pos, max_neg)
+        assert m8.feed(max_alt, max_neg)
+    }
+    let r8 = m8.read()
+    assert mt_test_all_finite(r8)
+    assert r8.momentary_lufs > FLOOR_DB
+    assert r8.short_term_lufs > FLOOR_DB
+    assert r8.integrated_lufs > FLOOR_DB
+    assert r8.true_peak_dbtp > FLOOR_DB
+    assert r8.correlation >= -1.0 && r8.correlation <= 1.0
+    assert r8.loudness_range_lu >= 0.0
+
+    // After reset, normal metering recovers cleanly.
+    m8.reset()
+    assert mt_test_is_silent(m8.read())
+    let amp = std.f64.pow(10.0, -23.0 / 20.0)
+    mt_test_feed_sine(mut m8, 1000.0, amp, 0.0, 1000.0, amp, 0.0, 8000)
+    let clean8 = m8.read()
+    assert mt_test_all_finite(clean8)
+    assert mt_test_near(clean8.momentary_lufs, -23.2, 0.25)
+    assert mt_test_near(clean8.correlation, 1.0, 0.01)
+    assert mt_test_near(clean8.level_left_db, -26.01, 0.1)
+    assert mt_test_near(clean8.true_peak_dbtp, -23.0, 0.5)
+
+    // Also verify ±1.0e30 and ±std.f32.MAX at 48 kHz with full reset recovery.
+    let m48 = mt_test_open(48_000.0)
+    let huge_pos: [f32; 1024] = [1.0e30; 1024]
+    let huge_neg: [f32; 1024] = [-1.0e30; 1024]
+    for _ in 0..8u64 {
+        assert m48.feed(huge_pos, huge_pos)
+        assert m48.feed(max_pos, max_neg)
+        assert m48.feed(max_alt, huge_neg)
+    }
+    let r48 = m48.read()
+    assert mt_test_all_finite(r48)
+    assert r48.correlation >= -1.0 && r48.correlation <= 1.0
+    assert r48.loudness_range_lu >= 0.0
+
+    m48.reset()
+    assert mt_test_is_silent(m48.read())
+    mt_test_feed_sine(mut m48, 1000.0, amp, 0.0, 1000.0, amp, 0.0, 48_000)
+    let clean48 = m48.read()
+    assert mt_test_all_finite(clean48)
+    assert mt_test_near(clean48.momentary_lufs, -23.0, 0.2)
+    assert mt_test_near(clean48.correlation, 1.0, 0.01)
+    assert mt_test_near(clean48.true_peak_dbtp, -23.0, 0.5)
+}
+
+test "feed, read and reset allocate zero heap memory" {
+    let m = mt_test_open(8000.0)
+    let left: [f32; 128] = [0.0; 128]
+    let right: [f32; 128] = [0.0; 128]
+    for i in 0..128u64 {
+        let t = i.to_f64() / 8000.0
+        left[i] = (0.3 * std.f64.sin(std.f64.TAU * 440.0 * t)).to_f32()
+        right[i] = (0.2 * std.f64.sin(std.f64.TAU * 660.0 * t)).to_f32()
+    }
+    // 520 blocks of 128 frames at 8 kHz (260 before reset = 4.16 s, 260 after = 4.16 s)
+    // exercises loudness 10 ms/100 ms/3 s paths, LRA scan, true peak, stereo and FFT hops.
+    let before = std.perf.heap_allocs()
+    let snap = mt_test_hot_loop(mut m, left, right, 520)
+    assert std.perf.heap_allocs() == before
+    assert mt_test_all_finite(snap)
+    assert snap.momentary_lufs > FLOOR_DB
+    assert snap.short_term_lufs > FLOOR_DB
+}
+
+test "meter throughput over 2000 blocks of 128 frames at 48 kHz" {
+    let m = mt_test_open(48_000.0)
+    let left: [f32; 128] = [0.0; 128]
+    let right: [f32; 128] = [0.0; 128]
+    for i in 0..128u64 {
+        let t = i.to_f64() / 48_000.0
+        left[i] = (0.25 * std.f64.sin(std.f64.TAU * 1000.0 * t)).to_f32()
+        right[i] = (0.25 * std.f64.sin(std.f64.TAU * 1000.0 * t)).to_f32()
+    }
+    let before = std.perf.heap_allocs()
+    let t0 = std.perf.now_ns()
+    let last = m.read()
+    for block in 0..2000u64 {
+        assert m.feed(left, right)
+        if block % 100 == 99 {
+            last = m.read()
+        }
+    }
+    let elapsed_ns = std.perf.now_ns() - t0
+    assert std.perf.heap_allocs() == before
+    assert elapsed_ns > 0
+    assert mt_test_all_finite(last)
+    assert last.integrated_lufs > -40.0
+    let _ = std.f32.black_box(last.momentary_lufs)
+}
+
+/// Benchmarks `Meter.feed` on one 128-frame stereo block at 48 kHz (`blood bench meter/`).
+pub fn bench_meter_feed_128(mut b: std.perf.Bencher) -> u64 {
+    let .Some(m) = Meter.new(48_000.0) else { return 0 }
+    let left: [f32; 128] = [0.0; 128]
+    let right: [f32; 128] = [0.0; 128]
+    for i in 0..128u64 {
+        let t = i.to_f64() / 48_000.0
+        left[i] = (0.25 * std.f64.sin(std.f64.TAU * 1000.0 * t)).to_f32()
+        right[i] = (0.25 * std.f64.sin(std.f64.TAU * 1000.0 * t)).to_f32()
+    }
+    let acc: u64 = 0
+    while b.step() {
+        if m.feed(left, right) { acc += 1 }
+    }
+    acc
+}

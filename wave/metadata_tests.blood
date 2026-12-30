@@ -1,0 +1,112 @@
+namespace wave
+
+// Mono PCM with four frames. Metadata follows the data chunk.
+priv fn wav_tags() -> Vec<u8> {
+    let file: Vec<u8> = [
+        82,73,70,70, 0,0,0,0, 87,65,86,69,
+        102,109,116,32, 16,0,0,0, 1,0, 1,0, 0x40,0x1f,0,0, 0x40,0x1f,0,0, 1,0, 8,0,
+        100,97,116,97, 4,0,0,0, 0,64,128,192,
+        // ACID with 8 beats at 120.5 BPM.
+        97,99,105,100, 24,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0, 8,0,0,0, 4,0,4,0, 0,0,241,66,
+        // smpl has a loop over frames 1, 2 and 3.
+        115,109,112,108, 60,0,0,0, 0,0,0,0, 0,0,0,0, 72,232,1,0, 61,0,0,0,
+        0,0,0,0, 0,0,0,0, 0,0,0,0, 1,0,0,0, 0,0,0,0,
+        7,0,0,0, 1,0,0,0, 1,0,0,0, 3,0,0,0, 0,0,0,0, 5,0,0,0,
+        // LIST adtl labels in reverse order. The first has a pad byte.
+        76,73,83,84, 36,0,0,0, 97,100,116,108,
+        108,97,98,108, 7,0,0,0, 8,0,0,0, 72,105,0,0,
+        108,97,98,108, 8,0,0,0, 7,0,0,0, 79,110,101,0,
+        99,117,101,32, 52,0,0,0, 2,0,0,0,
+        7,0,0,0, 0,0,0,0, 100,97,116,97, 0,0,0,0, 0,0,0,0, 1,0,0,0,
+        8,0,0,0, 0,0,0,0, 100,97,116,97, 0,0,0,0, 0,0,0,0, 3,0,0,0,
+        98,101,120,116, 90,2,0,0,
+    ]
+    for _ in 0..320 { file.push(0) }
+    file.append_move([
+        50,48,50,53,45,48,54,45,48,50, 49,50,58,48,51,58,48,52, // 2025-06-02 12:03:04
+        0x78,0x56,0x34,0x12, 1,0,0,0,
+    ])
+    for _ in 0..256 { file.push(0) }
+    let n = file.len().to_u32() - 8
+    std.bytes.store_u32_le_slice(mut file, 4, n)
+    file
+}
+
+priv fn aiff_tags() -> Vec<u8> {
+    let file: Vec<u8> = [
+        70,79,82,77, 0,0,0,0, 65,73,70,70,
+        67,79,77,77, 0,0,0,18, 0,1, 0,0,0,4, 0,8, 0x40,0x0e,0xac,0x44,0,0,0,0,0,0,
+        // INST before the markers it refers to.
+        73,78,83,84, 0,0,0,20, 63,0,0,127,1,127,0,0,
+        0,1, 0,9, 0,3, 0,2, 0,3, 0,7,
+        // MARK with both even and odd name lengths and an empty name.
+        77,65,82,75, 0,0,0,30, 0,3,
+        0,3, 0,0,0,2, 2,72,105,0,
+        0,9, 0,0,0,0, 3,79,110,101,
+        0,7, 0,0,0,4, 0,0,
+        83,83,78,68, 0,0,0,12, 0,0,0,0, 0,0,0,0, 0,1,2,3,
+    ]
+    let n = file.len().to_u32() - 8
+    std.bytes.store_u32_be_slice(mut file, 4, n)
+    file
+}
+
+test "WAV sampler, ACID, labelled cues and a 64-bit broadcast timestamp" {
+    let .Ok(info) = open(wav_tags()) else { assert false; return }
+    assert info.frames == 4 && info.ignored.is_empty() && !info.recovered
+    let m = info.metadata
+    assert m.tempo == .Some(120.5)
+    assert m.beats == .Some(8)
+    assert m.root_key == .Some(61)
+    assert m.loops == [Loop { start: 1, end: 4, direction: .Alternating, count: 5 }]
+    assert m.cues == [Cue { id: 7, frame: 1, name: "One" }, Cue { id: 8, frame: 3, name: "Hi" }]
+    assert m.time_reference == .Some(0x1_1234_5678)
+    assert m.origination_date == "2025-06-02"
+    assert m.origination_time == "12:03:04"
+}
+
+test "AIFF sustain and release loops resolve marker ids to frame boundaries" {
+    let .Ok(info) = open(aiff_tags()) else { assert false; return }
+    assert info.frames == 4 && info.ignored.is_empty() && !info.recovered
+    assert info.metadata.root_key == .Some(63)
+    assert info.metadata.cues == [
+        Cue { id: 3, frame: 2, name: "Hi" }, Cue { id: 9, frame: 0, name: "One" }, Cue { id: 7, frame: 4 },
+    ]
+    assert info.metadata.loops == [
+        Loop { start: 0, end: 2 },
+        Loop { start: 2, end: 4, direction: .Alternating, release: true },
+    ]
+}
+
+test "WAV inst supplies the root key when no sampler chunk is present" {
+    let file = wav_tags().slice(0, 48)
+    file.append_move([105,110,115,116, 7,0,0,0, 53,0,0,0,127,1,127,0])
+    file[4] = 56
+    let .Ok(info) = open(file) else { assert false; return }
+    assert info.metadata.root_key == .Some(53)
+    assert info.ignored.is_empty()
+}
+
+test "WAV rejects nonfinite tempo, out-of-range loops and oversized nested chunks without losing audio" {
+    let file = wav_tags()
+    std.bytes.store_u32_le_slice(mut file, 76, 0x7fc00000) // ACID NaN
+    std.bytes.store_u32_le_slice(mut file, 136, 0xffffffff) // smpl inclusive end
+    std.bytes.store_u32_le_slice(mut file, 164, 0xffffffff) // labl size
+    std.bytes.store_u32_le_slice(mut file, 200, 0xffffffff) // cue count
+    let .Ok(info) = open(file) else { assert false; return }
+    assert info.frames == 4
+    assert info.metadata.tempo is .None
+    assert info.metadata.loops.is_empty()
+    assert info.metadata.cues.len() == 2 && info.metadata.cues[0].name == ""
+    assert info.ignored.contains(0x61636964) && info.ignored.contains(0x736d706c)
+    assert info.ignored.contains(0x4c495354) && info.ignored.contains(0x63756520)
+}
+
+test "AIFF ignores broken loop references and a truncated marker name" {
+    let file = aiff_tags()
+    file[82] = 255 // First marker's name extends beyond MARK.
+    let .Ok(info) = open(file) else { assert false; return }
+    assert info.frames == 4 && info.metadata.root_key == .Some(63)
+    assert info.metadata.loops.is_empty() && info.metadata.cues.is_empty()
+    assert info.ignored.contains(0x4d41524b) && info.ignored.contains(0x494e5354)
+}
