@@ -25,10 +25,10 @@ priv fn times(a: Pair, b: Pair) -> Pair {
     Pair { x: a.x * b.x - a.y * b.y, y: a.y * b.x + a.x * b.y }
 }
 
-// Unlike a whole-buffer FFT, a stage can pause after any butterfly. Forward
-// decimation in frequency leaves bins in bit-reversed order. The inverse reads
-// that order directly, so neither pass needs a separate permutation.
-priv fn butterflies(mut buf: Vec<Pair>, roots: [Pair], half: u64, first: u64, end: u64, inverse: bool) {
+/// Runs the butterflies from `first` to `end` of one stage of a Fourier transform, with the table of `roots_of`. `half` goes
+/// from half the size down to 1, or up again for the inverse, which is not scaled. A stage can pause after any butterfly.
+/// The forward transform leaves bins in bit-reversed order, and the inverse reads that order, so neither needs a permutation.
+pub fn butterflies(mut buf: Vec<Pair>, roots: [Pair], half: u64, first: u64, end: u64, inverse: bool) {
     let i = first
     while i < end {
         let k = i % half
@@ -51,9 +51,24 @@ priv fn butterflies(mut buf: Vec<Pair>, roots: [Pair], half: u64, first: u64, en
     }
 }
 
-priv fn reverse_bits(value: u64, bits: u64) -> u64 {
+/// The lowest `bits` bits of a number in reverse order.
+pub fn reverse_bits(value: u64, bits: u64) -> u64 {
     let out: u64 = 0
     for i in 0..bits { out = (out << 1) | ((value >> i) & 1) }
+    out
+}
+
+/// The factors for `butterflies` of every size up to `n`, a power of two.
+pub fn roots_of(n: u64) -> Vec<Pair> {
+    let out: Vec<Pair> = [Pair {}]
+    let half = 1u64
+    while half < n {
+        for i in 0..half {
+            let angle = -std.f64.PI * i.to_f64() / half.to_f64()
+            out.push(Pair { x: std.f64.cos(angle).to_f32(), y: std.f64.sin(angle).to_f32() })
+        }
+        half *= 2
+    }
     out
 }
 
