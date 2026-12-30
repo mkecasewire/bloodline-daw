@@ -128,6 +128,7 @@ const EFFECT = {
   stopHearing: 164,
   clipPitch: 192,
   keepKeys: 230,
+  copyImport: 228,
   findHits: 133,
   stopHits: 134,
   hearIdea: 55,
@@ -235,6 +236,8 @@ let jobs = Promise.resolve()
 // How much audio the tracks that are exported at once may hold. Only Chrome tells how much memory there is.
 const STEMS_BYTES = Math.min(2, (navigator.deviceMemory ?? 4) / 4) * 2 ** 30
 let activeExport = null
+// Then an export takes time from the sound of a song that plays. With more there is room for both.
+const fewCores = navigator.hardwareConcurrency <= 4
 let restoring = false
 let forceWhole = false
 
@@ -1202,6 +1205,13 @@ function perform(effect, argument) {
     case EFFECT.keepKeys:
       settings.set('shortcuts', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_key_changes(ui.handle, ptr, length))))
       return listenForKeys()
+    case EFFECT.copyImport: {
+      const list = new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_import_text(ui.handle, ptr, length)))
+      return navigator.clipboard.writeText(list).then(
+        () => status('The list is copied. Paste it into a message.'),
+        () => { download(new Blob([list], { type: 'text/plain' }), 'Import.txt'); status('The browser did not allow copying, so the list is in your downloads.') },
+      )
+    }
     case EFFECT.saveFile:
       return saveCopy()
     case EFFECT.chooseFile:
@@ -1353,6 +1363,8 @@ function perform(effect, argument) {
 /** Passes the app's oldest launch to the engine and the engine's answer to the app. */
 async function launch() {
   const { exports, handle } = ui
+  // A frozen track plays live for its cells, and the engine has to know before they start.
+  audio.planChanged()
   const request = pull(exports, Float64Array, (ptr, length) => exports.app_launch(handle, ptr, length))
   if (!request.length) return
   const [action, id, grid, expected, at] = request
@@ -1680,6 +1692,7 @@ let heardPlaying = false
 function onState(state) {
   const { position, time, playing, mixing = false, peaks, measured, effect, latency, launches = new Float64Array(0), switches } = state
   if (!ui || appFailed) return
+  if (playing !== songPlaying) activeExport?.worker?.postMessage({ type: 'playing', playing: playing && fewCores })
   songPlaying = playing
   refreshReload()
   songPosition = position
@@ -2994,6 +3007,7 @@ async function startExport(settings) {
 
     const worker = new Worker(new URL('./export-worker.js', import.meta.url), { type: 'module' })
     job.worker = worker
+    worker.postMessage({ type: 'playing', playing: songPlaying && fewCores })
     const onAbort = () => {
       try {
         worker.postMessage({ type: 'cancel' })

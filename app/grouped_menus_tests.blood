@@ -10,6 +10,7 @@ priv fn menu_rig(w: f64, h: f64, which: u64) -> Rig {
     let track = r.m.song.project().tracks[0].id
     let last = r.m.song.project().tracks[r.m.song.project().tracks.len() - 1].id
     let clip = r.m.song.project().clips[0].id
+    r.m.song.keep_import("Set", [])
     match which {
         0 => r.m.menu = .Project
         // At the corner that leaves the least room.
@@ -113,6 +114,7 @@ test "an entry that is not possible stays in its place, says why and does nothin
 test "every line of the table is in its menu, names a command, and the search says where it stands" {
     let r = Rig.new()
     assert r.m.song.add_row("Row 1").is_some()
+    r.m.song.keep_import("Set", [])
     let names = [c.name.clone() for c in commands(r.m)]
     for (_, _, _, name) in menu_places() { assert names.contains(name) }
     for (kind, count) in [(MenuKind.Project, 0u64), (.Clip, 1), (.Empty, 2), (.Track, 3), (.Cell, 4)] {

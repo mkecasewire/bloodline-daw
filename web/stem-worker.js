@@ -1,5 +1,6 @@
 // Renders one stem after another for `web/stem-pool.js`, on a core of its own.
 import { createRenderer } from './stems.js'
+import { rest } from './wasm.js'
 
 // Pieces of a file on their way to the ZIP. The next one waits, so that a slow disk does not fill the memory.
 const AHEAD = 4
@@ -31,6 +32,8 @@ globalThis.onmessage = async ({ data }) => {
   } else if (data.type === 'written') {
     ahead--
     written?.()
+  } else if (data.type === 'playing') {
+    rest(data.playing)
   } else {
     try {
       renderer ??= createRenderer({ ...data.song, sample, lean: true })

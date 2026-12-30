@@ -37,6 +37,8 @@ pub const BUTTON: u32 = 0xDCDDDE
 pub const BUTTON_HOVER: u32 = 0xE8E9EA
 pub const BUTTON_EDGE: u32 = 0x8E9092
 pub const TEXT: u32 = 0x161616
+/// Text of what cannot be used now.
+pub const OFF_TEXT: u32 = 0x6B6D6F
 pub const DIM_TEXT: u32 = 0x3A3B3C
 pub const DARK: u32 = 0x2B2C2D
 pub const WHITE: u32 = 0xFFFFFF

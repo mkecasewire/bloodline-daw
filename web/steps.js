@@ -43,32 +43,33 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
 const markup = `
 <style>
 #drum-steps {
-  box-sizing:border-box; position:fixed; inset:60px 0 0; width:min(950px,96vw); max-height:calc(100dvh - 76px);
-  padding:0; border:1px solid #858889; border-radius:5px; background:#eceeee; color:#222526;
-  font:13px system-ui,sans-serif; box-shadow:0 8px 36px #0004; z-index:10; user-select:none; accent-color:#2457a6
+  box-sizing:border-box; position:fixed; inset:60px 0 0; zoom:var(--size,1);
+  width:min(950px,calc(96vw / var(--size,1))); max-height:calc(100dvh / var(--size,1) - 76px);
+  padding:0; border:1px solid var(--rule); border-radius:5px; background:var(--field); color:var(--text);
+  font:13px system-ui,sans-serif; box-shadow:0 8px 36px #0004; z-index:10; user-select:none; accent-color:var(--on)
 }
 #drum-steps header,#drum-steps footer,#drum-steps .row {display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:9px 14px}
-#drum-steps header {background:#d3d6d7; border-bottom:1px solid #bbb; font-size:14px}
-#drum-steps footer {border-top:1px solid #bec2c3; margin-top:14px}
+#drum-steps header {background:var(--base); border-bottom:1px solid var(--soft-rule); font-size:14px}
+#drum-steps footer {border-top:1px solid var(--soft-rule); margin-top:14px}
 #drum-steps label {display:flex; align-items:center; gap:5px}
 #drum-steps [data-swing] {width:108px}
 #drum-steps output {font-variant-numeric:tabular-nums; min-width:33px}
-#drum-steps small {font-size:12px; color:#484c4d}
-#drum-steps button,#drum-steps select {font:inherit; color:inherit; padding:4px 9px; background:#fafbfb; border:1px solid #a8acad; border-radius:3px}
+#drum-steps small {font-size:12px; color:var(--dim-text-ink)}
+#drum-steps button,#drum-steps select {font:inherit; color:inherit; padding:4px 9px; background:var(--button); border:1px solid var(--button-edge); border-radius:3px}
 #drum-steps button:enabled {cursor:pointer}
-#drum-steps button:disabled {opacity:.52}
-#drum-steps button:enabled:hover {border-color:#2457a6}
+#drum-steps button:enabled:hover {background:var(--button-hover)}
 #drum-steps .end {margin-left:auto}
-#drum-steps [data-add],#drum-steps [aria-pressed=true] {background:#2457a6; border-color:#1e498d; color:white}
+#drum-steps [data-add]:enabled,#drum-steps [aria-pressed=true] {background:var(--on); border-color:var(--on-edge); color:var(--white-ink)}
+#drum-steps button:disabled {color:var(--off-text)}
 #drum-steps .scroll {overflow:auto; margin:0 14px}
 #drum-steps .grid {display:grid; gap:3px; align-items:center}
-#drum-steps .grid b {font-size:12px; font-weight:600; position:sticky; left:0; background:#eceeee; line-height:28px; z-index:1}
+#drum-steps .grid b {font-size:12px; font-weight:600; position:sticky; left:0; background:var(--field); line-height:28px; z-index:1}
 #drum-steps .grid span {font:12px/22px system-ui; text-align:center; border-radius:2px}
-#drum-steps .grid button {padding:0; height:30px; cursor:ns-resize; touch-action:none; background:#d9ddde}
-#drum-steps .grid button.shade {background:#cbd0d1}
-#drum-steps .grid button[aria-pressed=true] {background:linear-gradient(to top,#2457a6 var(--level),#a0b9de var(--level))}
+#drum-steps .grid button {padding:0; height:30px; cursor:ns-resize; touch-action:none; background:var(--button)}
+#drum-steps .grid button.shade {background:var(--base)}
+#drum-steps .grid button[aria-pressed=true] {background:linear-gradient(to top,var(--on) var(--level),color-mix(in srgb,var(--on) 40%,var(--field)) var(--level))}
 #drum-steps .grid .now {box-shadow:inset 0 0 0 2px #dd8126}
-#drum-steps .grid span.now {background:#ffbd6a}
+#drum-steps .grid span.now {background:#ffbd6a; color:#161616}
 </style>
 <header><strong>Drum steps</strong><output data-tempo></output>
 <button class="end" data-play>Stop loop</button><button data-close>Close</button></header>

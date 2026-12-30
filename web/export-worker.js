@@ -1,5 +1,6 @@
 // Renders and encodes audio exports off the main thread so the interface stays responsive and can cancel cleanly.
 import { exportStems } from './stems.js'
+import { rest } from './wasm.js'
 import { exportFiles } from './wav.js'
 
 let active = null
@@ -7,6 +8,16 @@ let active = null
 const asked = []
 // How many stems to make at once. The page says so again when the song starts or stops.
 let room = 1
+// Whether to leave time to the song that plays, and the workers that must know it too.
+let playing = false
+const helpers = []
+
+function startHelper() {
+  const worker = new Worker(new URL('./stem-worker.js', import.meta.url), { type: 'module' })
+  worker.postMessage({ type: 'playing', playing })
+  helpers.push(worker)
+  return worker
+}
 
 function ask(id) {
   return new Promise((resolve) => {
@@ -26,6 +37,7 @@ function stems({ wasm, plan, saved, projectRate, settings, budget }, onProgress,
       sample: ask,
       room: () => room,
       budget,
+      start: startHelper,
       bits: settings.bits,
       range: settings.range === 'song' ? 'song' : [settings.start_s, settings.end_s],
       effects: settings.effects,
@@ -39,6 +51,12 @@ function stems({ wasm, plan, saved, projectRate, settings, budget }, onProgress,
 globalThis.onmessage = async ({ data }) => {
   if (data?.type === 'cancel') {
     active?.abort()
+    return
+  }
+  if (data?.type === 'playing') {
+    playing = data.playing
+    rest(playing)
+    for (const worker of helpers) worker.postMessage(data)
     return
   }
   if (data?.type === 'sample') {

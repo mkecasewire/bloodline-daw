@@ -267,7 +267,7 @@ priv fn beat_panel(mut v: ui.View<Msg>, m: Model) {
             v.on_click(Msg.Beat { msg: .Ignore })
             v.decorative()
             v.col("beat", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
-                line(mut v, "title", "New beat from “${c.name}”", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                whole_line(mut v, "title", "New beat from “${c.name}”", 14.0, ui.FACE_SEMIBOLD, TEXT)
                 v.stack("wave", ui.Box { w: px(wave), h: px(BEAT_WAVE_H) }) { mut v => paint_slices(mut v, m, c, slices_of_clip(m), wave, BEAT_WAVE_H) }
                 v.stack("result", ui.Box { w: px(wave), h: px(BEAT_WAVE_H) }) { mut v => paint_beat(mut v, m, c, pieces, wave) }
                 cut_choices(mut v, m.slicing)

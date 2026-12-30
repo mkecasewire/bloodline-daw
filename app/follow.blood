@@ -220,7 +220,7 @@ pub fn Model.type_row_tempo(mut m: Model, id: u32, text: str) {
 /// Says that a row has brought its tempo.
 pub fn Model.pace_hint(m: Model) -> Option<str> {
     if m.launch.tempo == 0.0 { return .None }
-    .Some("A row plays at ${tempo_text(m.launch.tempo)}. Back or All back returns to the song and its ${tempo_text(m.bpm().start())}.")
+    .Some("A row plays at ${tempo_text(m.launch.tempo)}. Back or All back returns to the song and its ${if m.bpm().is_steady() { tempo_text(m.bpm().start()) } else { "own tempo" }}.")
 }
 
 /// Takes the engine's report: the tempo of a row or 0, and for each switch that came by itself the track, what it plays

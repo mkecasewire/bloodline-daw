@@ -1,0 +1,62 @@
+/// What an import from another program brought, changed and left out. It stays with the song, and undo does not change it.
+namespace session
+
+/// Most bytes that the sentences of an import may take in the song.
+pub const MAX_IMPORT_TEXT: u64 = 65536
+/// Most sentences kept.
+pub const MAX_IMPORT_LINES: u64 = 2000
+/// Most tracks kept for a sentence.
+pub const MAX_LINE_TRACKS: u64 = 3
+
+/// What a sentence tells of.
+@derive(Copy, Eq, std.Json)
+pub enum ImportPart { Came, Changed, LeftOut }
+
+/// One sentence, with the ids of the first tracks that it names. Some of them may be gone from the song.
+@derive(Eq, std.Json)
+pub struct ImportLine {
+    pub part: ImportPart
+    pub text: str
+    @std.Json(omit_empty)
+    pub tracks: Vec<u32> = []
+}
+
+/// The list of one import. `cut` sentences found no room.
+@derive(Eq, std.Json)
+pub struct ImportList {
+    pub name: str
+    pub lines: Vec<ImportLine>
+    pub cut: u32 = 0
+}
+
+/// The list of the import that made this song.
+pub fn Session.imported(s: Session) -> Option<ImportList> { s.imported.clone() }
+
+/// Whether the song was imported with a list.
+pub fn Session.is_imported(s: Session) -> bool { s.imported.is_some() }
+
+/// Keeps the list of an import with the song, as much of it as fits.
+pub fn Session.keep_import(mut s: Session, name: str, move lines: Vec<ImportLine>) {
+    let list = ImportList { name: clean_name(name) ?? "Untitled", lines: [] }
+    let size: u64 = 0
+    for x in lines {
+        if x.text.is_empty() { continue }
+        if list.lines.len() == MAX_IMPORT_LINES || size + x.text.len() > MAX_IMPORT_TEXT { list.cut += 1; continue }
+        size += x.text.len()
+        let line = x.clone()
+        line.tracks.truncate(MAX_LINE_TRACKS)
+        list.lines.push(move line)
+    }
+    s.imported = .Some(move list)
+    s.rev += 1
+}
+
+priv fn check_imported(list: Option<ImportList>) fails { LoadError } {
+    let .Some(x) = list else { return }
+    let size: u64 = 0
+    for line in x.lines {
+        size += line.text.len()
+        check(!line.text.is_empty() && line.tracks.len() <= MAX_LINE_TRACKS, "invalid list of an import")?
+    }
+    check(valid_name(x.name) && x.lines.len() <= MAX_IMPORT_LINES && size <= MAX_IMPORT_TEXT, "the list of the import is too long")?
+}

@@ -1,0 +1,51 @@
+/// The list of an import after saving and opening the song.
+namespace app;
+
+// A set with a plugin that is missing, on two tracks of the same name, a master and nothing else.
+priv fn twin_set() -> str {
+    let one = "<AudioTrack Id=\"3\"><Name><UserName Value=\"Keys\"/></Name><DeviceChain><DeviceChain><Devices><Looper Id=\"1\"><On><Manual Value=\"true\"/></On></Looper></Devices></DeviceChain></DeviceChain></AudioTrack>"
+    let two = one.replace("Id=\"3\"", "Id=\"4\"").replace("Looper", "Resonator")
+    "<Ableton><LiveSet><Tracks>$one$two</Tracks></LiveSet></Ableton>"
+}
+
+priv fn rows_with(m: Model, text: str) -> Vec<session.ImportLine> {
+    let .Some(x) = m.song.imported() else { return [] }
+    [l.clone() for l in x.lines if l.text.contains(text)]
+}
+
+test "the list of an import opens again in the saved song, and its lines go to their tracks" {
+    let first = Model.new(1440.0, 900.0)
+    assert [c.name.clone() for c in commands(first) if c.name == "What the import changed…"].is_empty() && first.import_text() == ""
+    assert first.open_live("Room", std.bytes.of_str(twin_set())) && first.build_live([])
+    let r = Rig.empty()
+    assert r.m.load(first.song.save()) && r.m.song.imported() == first.song.imported()
+    let ids = [t.id for t in r.m.song.project().tracks]
+    // Both tracks have the same name, and each line has its own.
+    assert rows_with(r.m, "The effect Looper")[0].tracks == [ids[0]] && rows_with(r.m, "The effect Resonator")[0].tracks == [ids[1]]
+    assert r.m.song.rename_track(ids[1], "Strings") && r.m.song.imported() == first.song.imported()
+    r.redraw()
+    r.click_on(0, "Project menu")
+    r.click_on(0, "What the import changed…")
+    assert r.m.menu is .LeftOut
+    r.redraw()
+    r.press_button("Keys: The effect Resonator. Go to Strings")
+    assert r.m.menu is .None && r.m.track == .Some(ids[1])
+
+    // A line whose track is gone stays as text.
+    assert r.m.song.delete_track(ids[1])
+    r.m.on_imported(.Go { track: ids[1] })
+    r.m.on_imported(.Open)
+    r.redraw()
+    assert r.controls("Keys: The effect Resonator. Go to Strings").is_empty() && r.controls("Keys: The effect Looper. Go to Keys").len() == 1
+    r.press_button("Copy as text")
+    let text = r.m.import_text()
+    assert r.m.menu is .LeftOut && text.starts_with("“Room” is imported\n\nImported\n- 2 tracks") && text.contains("\nLeft out\n- Keys: The effect Looper.\n- Keys: The effect Resonator.\n")
+}
+
+test "a new song has no list, and the next import has its own" {
+    let m = Model.new(1440.0, 900.0)
+    assert m.open_live("Room", std.bytes.of_str(twin_set())) && m.build_live([])
+    assert m.open_live("Other", std.bytes.of_str(twin_set())) && m.build_live([])
+    assert m.song.imported() is .Some(x) && x.name == "Other"
+    assert m.song.reset([]) && !m.song.is_imported()
+}

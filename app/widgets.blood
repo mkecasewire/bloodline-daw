@@ -37,7 +37,7 @@ priv fn colours(look: Look) -> (u32, u32, u32) {
         .Muted => (MUTE, TEXT, TEXT)
         .Bare => (BASE, BASE, TEXT)
         .Link => (PANEL, PANEL, LINK)
-        .Off => (BUTTON, BUTTON_EDGE, BUTTON_EDGE)
+        .Off => (BUTTON, BUTTON_EDGE, OFF_TEXT)
     }
 }
 

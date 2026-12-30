@@ -7,6 +7,18 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Hear a whole Sampler from Ableton.** A piano or a string section with many recordings now plays the right one on every key.
+  [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
+- **Open the list of an Ableton import again.** The song keeps what came in, what changed and what was left out. Click a line to go to
+  its track, or copy the list as text. It is there for songs imported from now on. [What the import changed…](app) Read more in
+  [From Ableton Live](ableton.md).
+- **Freeze tracks that have launcher clips.** The clips in the song become audio, and those in the launcher still play and can be
+  changed. Good for songs from Ableton's Session View. Right-click a track and choose **Freeze and flatten**. Read more in
+  [Mixing](mixing.md).
+- **Start a song from a friend's tracks.** A song without clips can take over their tempo and bars, and you see which plugins you lack before
+  you add anything. [Add tracks from a file…](app) Read more in [Swap tracks with a friend](sharing.md).
+- **Launch loops while the tempo changes.** Loops in the launcher now follow every change of the song's tempo, and Ableton sets
+  with tempo changes keep their Session View. Read more in [Launching loops](launcher.md).
 - **Know why there is no sound.** Bloodline says whether the page needs a click, the computer has no output, or the tracks are
   muted, and what to do. Plug in headphones and the sound starts. Read more in [Sound](sound.md).
 - **Draw automation with the keyboard.** Press A on a track or L on an audio clip, then N adds a point and the arrow keys move it.
@@ -21,8 +33,6 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   Read more in [Launching loops](launcher.md).
 - **Press a key harder for more.** The aftertouch of your keyboard adds vibrato, opens the filter or raises the level, and is recorded
   with the notes. Open a note clip first. [Show pressure under the notes](app) Read more in [Play and record](playing.md).
-- **Start a song from a friend's tracks.** A song without clips can take over their tempo and bars, and you see which plugins you lack before
-  you add anything. [Add tracks from a file…](app) Read more in [Swap tracks with a friend](sharing.md).
 - **Drop a whole Ableton project.** The set opens with its recordings, and its locators become the parts of the song.
   [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Move loops across a change of tempo.** One that follows the tempo is cut there, so each piece plays at its own speed.

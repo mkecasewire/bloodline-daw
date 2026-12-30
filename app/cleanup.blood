@@ -132,7 +132,7 @@ priv fn cleanup_panel(mut v: ui.View<Msg>, m: Model) {
     let c = m.cleanup
     let noise = c.fault is .Noise
     let ready = m.tool.progress == 1.0 && !m.tool.applying
-    tool_panel(mut v, m, "Clean up", if noise { 157.0 } else { 105.0 }) { mut v =>
+    tool_panel(mut v, m, "Clean up", if noise { 165.0 } else { 113.0 }) { mut v =>
         v.row("faults", ui.Box { h: px(26.0) }) { mut v => group(mut v, "box") { mut v =>
             for i in 0..FAULTS.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
                 let (fault, name) = FAULTS[i]

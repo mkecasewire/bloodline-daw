@@ -14,6 +14,8 @@ you have open, and you cannot undo it, so [keep a copy](storage.md) first.
    **Add folder…** for the next, until nothing is missing. The next set looks in the same folders by itself, until you
    close or reload the page.
 3. Click **Import**. A list then says what came in, what changed and what was left out. **More** shows the rest of a long one.
+   Click a line that names a track to go to it. The song keeps the list: open it again at any time with
+   **What the import changed…** under **Import** in the project menu. **Copy as text** puts it on the clipboard, to send it to somebody.
 
 Locators become the parts of the song above the ruler.
 
@@ -44,6 +46,7 @@ project first, so that one folder is enough.
 | Note clips | Note clips |
 | Drum Rack, Simpler, Sampler | Drum machine or sampler with your recordings |
 | Filter, loop, one voice, glide, one-shot and reverse of Simpler | The same in the sampler |
+| A Sampler with several recordings, or several Simplers in a rack | One instrument with all of them, each on its keys and strengths of the notes, with tuning, level, pan, loop, filter and envelopes |
 | A pad of a Drum Rack with effects of its own | A track in a group, with these effects |
 | More than 16 pads that are played | A second kit in the same group |
 | A Simpler that plays slices | Drum machine with a pad for each slice that is played |
@@ -110,9 +113,8 @@ Jumps of the tempo come across as they are, and so do slow changes, as slides. A
 tempo, so a warped clip is cut where the tempo changes. Where the tempo slides under warped clips, it goes in small steps
 instead, with every beat within 5 ms of its place. The list after the import says so.
 
-- The launcher needs one tempo for the whole song. If the tempo changes and the set has an
-  arrangement, that comes in and the Session View stays behind. If only the time signature changes, or the arrangement is
-  empty, the Session View comes in without the changes.
+- The Session View comes in too, and its clips follow the tempo of the song as they do in Live. One that would play more
+  than four times faster or slower than its recording somewhere in the song is left out.
 - Bars here hold whole quarter notes. In place of 7/8 the signature before it goes on.
 - A part of a warped clip more than four times faster or slower than its recording is left out.
 
@@ -154,7 +156,8 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - The time signature of scenes, and follow actions that jump to a chosen clip. Launch modes and quantisation of single clips become
   what you choose at the top of the launcher.
 - Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
-- The LFO, the envelopes of filter and pitch, and the drive of Simpler and Sampler.
+- The LFO and the drive of Simpler and Sampler, and with a single recording the envelopes of filter and pitch. With several
+  recordings also reverse, glide and the crossfade of loops.
 - Other envelopes inside clips: a pitch that moves, other MIDI controllers, and those of devices and plugins.
 - Bends of more than two semitones stop there.
 - Automation of a VST2 plugin whose VST3 version has no setting with the same name and value.

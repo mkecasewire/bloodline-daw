@@ -165,7 +165,7 @@ async function blocks(dist, { samples, plan }) {
 }
 
 // Runs in the page before its own code: notes the time of every call that this tool asks about.
-function watch() {
+export function watch() {
   const seen = (window.seen = { step: [], app_save: [], app_plan: [], app_load: [], sound: 0 })
   const { instantiate } = WebAssembly
   WebAssembly.instantiate = async (...args) => {
