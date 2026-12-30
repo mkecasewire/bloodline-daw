@@ -163,6 +163,8 @@ pub struct Session {
     priv stretches: Vec<Stretch> = []
     // What the host is stretching at the moment.
     priv making: Option<Stretch> = .None
+    // Notes that a clip plays for now; see `try_notes`. Neither saved nor undone.
+    priv tried: Option<(u32, Vec<notes.Note>)> = .None
     // Controls held by hand while the song plays; see `hold`. Neither saved nor undone.
     priv held: Vec<(Control, f64)> = []
     // The pass whose moves are the last undo step; see `write_moves`.
@@ -211,6 +213,7 @@ priv fn replace_project(mut s: Session, move p: Project) {
     s.renders.clear()
     s.stretches.clear()
     s.making = .None
+    s.tried = .None
     s.held.clear()
     s.wrote = 0
     sweep(mut s)
@@ -531,8 +534,9 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 /// During a take it leaves out the clips and cells of the tracks being recorded.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
     let whole = posted != s.material.to_f64()
-    if s.held.is_empty() { return write_plan(s.p, s.samples, s.lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take ?? Take {}, mut out) }
-    write_plan(with_held(s.p, s.held), s.samples, s.lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take ?? Take {}, mut out)
+    if s.held.is_empty() && s.tried.is_none() { return write_plan(s.p, s.samples, s.lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take ?? Take {}, mut out) }
+    let (p, lists) = with_tried(with_held(s.p, s.held), s.lists, s.tried)
+    write_plan(p, s.samples, lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take ?? Take {}, mut out)
 }
 
 priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stretches: Vec<Stretch>, ready: Vec<Render>, material: f64, whole: bool, take: Take, mut out: [f64]) -> u64 {

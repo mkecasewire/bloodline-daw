@@ -38,7 +38,8 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `listen/` | Blood package for clip analysis in a worker | key, chords and separated parts |
 | `lab/` | Blood package, builds `lab.wasm` | notes and step grids turned into audio for Ideas and Drum steps |
 | `granular/` | Blood package, not connected yet | another sound maker |
-| `align/`, `reference/`, `notefx/`, `strings/`, `remix/` | Blood packages, not connected yet | fitting recordings together, matching a reference, live note effects, plucked instruments, rearranged loops |
+| `notefx/` | Blood package, used by the note editor | arpeggios, chords, echoes and other effects on notes |
+| `align/`, `reference/`, `strings/`, `remix/` | Blood packages, not connected yet | fitting recordings together, matching a reference, plucked instruments, rearranged loops |
 | `advice/` | Blood package, builds `advice.wasm` | offline checks of individual tracks and the mix |
 | `play/` | Blood package, builds `play.wasm`, not connected yet | playing an instrument live from keys |
 | `process/` | Blood package, builds `process.wasm` | one effect on a whole recording, piece by piece |
@@ -797,6 +798,9 @@ the right recordings again, including any whose sample ids were reused.
 - `Roll.behind` holds the notes of other tracks and `Roll.parts` the tracks that have some; `app/other_parts.blood` fills both in
   `lay_parts`. They take no input. `Model.parts` keeps the choice of tracks. The grid's lines and these notes are drawn
   apart from the clip's own notes, so a drag of notes does not draw them again.
+- `Roll.changing` is a change of notes that shows but is not applied, from `app/note_tools.blood`: `NoteTool.run` turns one
+  list into another with `notes/` or, block by block, with an effect of `notefx/`. `sync_notes` hands the shown list to
+  `Session.try_notes`, which puts it in the engine's plan and leaves the project, its file and its undo history alone.
 - `Roll.copied` holds the copied notes; `Model.copied_notes` keeps them while the panel is closed.
 - `Roll.scroll_drag` scrolls while a drag is past the edge of the grid. `tick` calls it for every frame.
 - `Roll.sounding` is the note that is held: a piano key, or a note being drawn or dragged. `sound_written` asks the host for

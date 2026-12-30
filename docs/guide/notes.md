@@ -61,6 +61,21 @@ Switch on **Scale** to keep new notes in the key you choose.
 You hear a note while you draw, hold or drag it. Switch off **Hear** to write in silence. The
 piano keys on the left always play, and you can slide along them.
 
+## Arpeggiate, strum and vary
+
+1. Select notes, or none for all notes of the clip, and choose **Change notes…**.
+2. Pick a change. On the left are the plain ones, such as **Octave up**, **Twice as slow**, **Reverse**
+   and **Strum**. On the right are effects such as **Arpeggiator**, **Chord** and **Note echo**.
+3. The new notes show at once. Press **Space** to hear them with the song.
+4. Drag the settings on the left, or press the arrow keys on them. Double-click one to reset it.
+5. Choose **Apply** or press **Enter** to keep the notes, or **Cancel** or **Esc** to bring back the
+   old ones. **Undo** takes back an applied change in one step.
+
+Notes that would lie outside the clip or the keyboard are left out, and the panel says how many.
+**Vary a little** uses the same chances for the same **Seed**; change it for another version.
+
+## Reach what is out of view
+
 Drag past the edge of the grid to reach what is out of view: the grid scrolls along.
 
 ## Copy and paste
