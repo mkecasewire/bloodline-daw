@@ -330,6 +330,7 @@ const CALLS = {
     app_import_end: ['h', 'id', 'px', 'px'],
     app_import_cancel: ['h', 'id'],
     app_clip_source: ['h', 'id', 'out64'],
+    app_spectrum: ['h', 'out64'],
     app_clip_replace: ['h', 'id', 'id', 'time', 'time'],
     app_clip_trim: ['h', 'id', 'time', 'time'],
     app_job: ['h', 'time'],

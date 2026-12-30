@@ -5,6 +5,7 @@ pub const ITEM_H: f64 = 24.0
 
 /// Draws the open menu, if any.
 pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
+    draw_spectrum_view(mut v, m)
     match m.menu {
         .Follow => follow_menu(mut v, m)
         .None => ()

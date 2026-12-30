@@ -127,6 +127,7 @@ pub struct Edit {
 
 /// What a control or a key asks for.
 pub enum Msg {
+    Spectrum { on: bool }
     Touch { area: Area, t: Touch }
     Hover { grab: Grab }
     Typed { change: ui.FieldChange }
@@ -279,6 +280,7 @@ pub struct Range { pub from: f64, pub to: f64, pub tracks: Vec<u32> }
 
 /// Everything the interface draws from.
 pub struct Model {
+    pub spectrum: bool = false
     pub song: session.Session
     pub w: f64
     pub h: f64
