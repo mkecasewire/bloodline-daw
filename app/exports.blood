@@ -218,12 +218,12 @@ pub fn app_live_build(handle: u64, ids: [u32]) -> bool {
     s.model.build_live(ids)
 }
 
-/// Reports the state of the recording input: 0 closed, 1 open, 2 refused.
+/// Reports the state of the recording input: 0 closed, 1 open, 2 refused; `channels` is how many inputs an open one has.
 @export("app_input")
-pub fn app_input(handle: u64, state: u32) {
+pub fn app_input(handle: u64, state: u32, channels: u32) {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.input_state(state)
+    s.model.input_state(state, channels)
 }
 
 /// Lists the names of the inputs, one per line; `device` is the place of the one in use.
@@ -235,31 +235,32 @@ pub fn app_inputs(handle: u64, names: [u8], device: u32) {
     s.model.input_names(text, device)
 }
 
-/// Reports the highest level of the input since the last report.
-@export("app_input_level")
-pub fn app_input_level(handle: u64, level: f32) {
+/// Reports the highest level of each input since the last report.
+@export("app_input_levels")
+pub fn app_input_levels(handle: u64, levels: [f32]) {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.input_level(level)
+    s.model.input_levels(levels)
 }
 
-/// Ends a take with a complete sample, or with id 0 when nothing was recorded. `offset` is the second in it that was
+/// Ends a take with a complete sample for each armed track, in the order of `app_input_routes`, or with none when nothing was
+/// recorded. `offset` is the second in them that was
 /// played where the take starts. A recording that went round the loop has `takes` rounds of `pass` seconds, and the clip plays
-/// round `take`, counted from 0. True if a clip was placed.
+/// round `take`, counted from 0. True if each has become a clip.
 @export("app_take")
-pub fn app_take(handle: u64, id: u32, offset: f64, pass: f64, takes: u32, take: u32) -> bool {
+pub fn app_take(handle: u64, ids: [u32], offset: f64, pass: f64, takes: u32, take: u32) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.take(id, offset, pass, takes, take)
+    s.model.take(ids, offset, pass, takes, take)
 }
 
-/// Places a complete sample, whose recording was cut off, on a new track. It began at second `at` of the song; the rest is
+/// Places complete samples of one take that was cut off, each on a new track. It began at second `at` of the song; the rest is
 /// as for `app_take`. False if nothing was placed.
 @export("app_rescue")
-pub fn app_rescue(handle: u64, id: u32, at: f64, offset: f64, pass: f64, takes: u32, take: u32) -> bool {
+pub fn app_rescue(handle: u64, ids: [u32], at: f64, offset: f64, pass: f64, takes: u32, take: u32) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.rescue(id, at, offset, pass, takes, take)
+    s.model.rescue(ids, at, offset, pass, takes, take)
 }
 
 /// Adds the parts of a MIDI file as tracks, where it was dropped or at the start marker for a negative x. The status bar

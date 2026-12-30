@@ -378,10 +378,11 @@ priv fn command(mut m: Model, move msg: Msg) {
         .CloseRecorder => m.rec.open = false
         .OpenInput => m.open_input()
         .ChooseInput { device } => m.choose_input(device)
-        .ChooseChannel { channel } => {
-            m.rec.channel = channel
-            m.open_input()
+        .PickInput { track, pick } => {
+            m.menu = .None
+            m.pick_input(track, pick)
         }
+        .MoreArmed => m.more_armed()
         .CountIn { bars } => m.rec.bars = bars
         .MeasureDelay => m.measure_delay()
         .HearInput => m.hear(!m.rec.hear.on)

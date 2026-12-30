@@ -44,13 +44,13 @@ export class Engine {
     })
   }
 
-  /** Gives the next `render` the sound of the input. False while no track hears it. See `bl_input`. */
-  hear(left, right) {
+  /** Gives the next `render` the sound of input `number`. False while no track hears it. See `bl_input`. */
+  hear(number, left, right) {
     const { length } = left
     const view = new Float32Array(this.x.memory.buffer, this.inputPtr, 2 * length)
     view.set(left)
     view.set(right, length)
-    return !!this.x.bl_input(this.handle, this.inputPtr, length, this.inputPtr + 4 * length, length)
+    return !!this.x.bl_input(this.handle, number, this.inputPtr, length, this.inputPtr + 4 * length, length)
   }
 
   /** Gives the next `render` sound for a track that is played by hand outside the engine. See `bl_played`. */

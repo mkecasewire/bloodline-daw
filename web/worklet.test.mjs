@@ -233,12 +233,21 @@ test('a count gives the context frame where the song starts, even inside a block
 test('invalid counts return -1 without wrapping the beat count or starting playback', () => {
   const p = loaded()
   globalThis.currentFrame = BLOCK
-  for (const [at, beats] of [[NaN, 1], [-1, 1], [0, 0], [0, 1.5], [0, 2 ** 32 + 1]]) {
+  for (const [at, beats] of [[NaN, 1], [-1, 1], [0, -1], [0, 1.5], [0, 2 ** 32 + 1]]) {
     p.send({ type: 'count', at, beats, seq: 8 })
     assert.ok(p.render(1)[0].every((x) => x === 0))
     assert.deepEqual(posted[0], { type: 'count', seq: 8, frame: -1, latency: 0 })
     posted = []
   }
+})
+
+test('without a count-in the song begins at the next frame', () => {
+  const p = loaded()
+  globalThis.currentFrame = 3 * BLOCK
+  p.send({ type: 'count', at: 0, beats: 0, seq: 8 })
+  const [left] = p.render(1)
+  assert.deepEqual(posted[0], { type: 'count', seq: 8, frame: 3 * BLOCK + 1, latency: 0 })
+  assert.deepEqual([...left.subarray(0, 3)], [0, 0.5, 0.5])
 })
 
 test('a stop before the next process cancels the pending count', () => {
@@ -434,7 +443,7 @@ test('the input is heard through its track only when asked, and silence follows 
   const voice = () => [new Float32Array(BLOCK).fill(0.25)]
   assert.equal(p.render(10, voice)[0][BLOCK - 1], 0)
   assert.deepEqual(posted, [])
-  p.send({ type: 'hear', track: 1 })
+  p.send({ type: 'hear', inputs: [{ track: 1, left: 0, right: 1 }] })
   // Mono is heard on both sides, stereo as it is.
   assert.deepEqual(p.render(10, voice).map((side) => side[BLOCK - 1]), [0.25, 0.25])
   const stereo = () => [new Float32Array(BLOCK).fill(0.25), new Float32Array(BLOCK).fill(-0.5)]
@@ -445,7 +454,7 @@ test('the input is heard through its track only when asked, and silence follows 
   // The input goes and comes back.
   assert.deepEqual([...p.render(1)[0]], Array(BLOCK).fill(0))
   assert.equal(p.render(1, voice)[0][0], 0.25)
-  p.send({ type: 'hear', track: 0 })
+  p.send({ type: 'hear', inputs: [] })
   p.render(10, voice)
   assert.deepEqual([...p.render(1, voice)[0]], Array(BLOCK).fill(0))
   p.render(100, voice)
