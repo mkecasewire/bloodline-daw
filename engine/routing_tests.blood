@@ -205,3 +205,43 @@ test "reposting a waiting route does not prolong the dip" {
     let (l, _) = render(mut e, 36, 36)
     assert near(l[35], 33.0 / 128.0)
 }
+
+// The routed plan with sample 1, at a level of `gain`, for all that reaches the bus of row `at`.
+priv fn covered_plan(at: f64, gain: f64) -> Vec<f64> {
+    let words = routed_plan()
+    words[15] = 3.0
+    let end = words.len() - 6
+    let out = words[0..end].to_vec()
+    for x in [at, 1.0, 0.0, 0.0, 1.0, gain, 0.0, 0.0, 1.0] { out.push(x) }
+    for x in words[end..] { out.push(x) }
+    out
+}
+
+test "a clip on a group, a return or the main track stands in for all that reaches it" {
+    // Without the member tracks the outer group brings 0.1875 and return B 0.078125, both at half the main level.
+    let group = routed_engine(covered_plan(0.0, 1.0))
+    let (a, _) = render(mut group, 200, 64)
+    // The group's own fader is at 0.5, and it still feeds B at 0.25, in place of 0.1875 of its members.
+    let before = 0.2265625f32
+    let gained = (0.5f32 * 0.5 - 0.1875) * 0.5 + (0.5f32 * 0.5 - 0.1875) * 0.25 * 0.5
+    assert near(a[0], before + gained) && near(a[199], a[0])
+    let back = routed_engine(covered_plan(5.0, 1.0))
+    let (b, _) = render(mut back, 200, 64)
+    assert near(b[0], before + (0.5f32 * 0.25 - 0.078125) * 0.5) && near(b[199], b[0])
+    let main = routed_engine(covered_plan(6.0, 0.5))
+    let (c, d) = render(mut main, 200, 64)
+    assert near(c[0], 0.125) && near(d[0], -0.25) && near(c[199], 0.125)
+    // The members are still measured.
+    let peaks = [0.0f32; 14]
+    main.read_meters(mut peaks)
+    assert peaks[8] == 0.25 && peaks[2] == 0.1875
+    // It takes over and leaves without a gap.
+    assert main.set_plan(routed_plan()) == PLAN_OK
+    let (e, _) = render(mut main, 200, 64)
+    for i in 1..e.len() { assert (e[i] - e[i - 1]).abs() < 0.01 }
+    assert near(e[199], before)
+    // After the end of the clip there is silence, not the members.
+    assert main.set_plan(covered_plan(6.0, 0.5)) == PLAN_OK && main.play(1.5)
+    let (f, _) = render(mut main, 400, 64)
+    assert f[399] == 0.0
+}

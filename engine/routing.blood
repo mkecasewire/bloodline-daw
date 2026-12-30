@@ -7,6 +7,8 @@ priv const STEP: u64 = 64
 priv struct Bus {
     left: [f32; 64] = [0.0; 64]
     right: [f32; 64] = [0.0; 64]
+    /// Frames until its latest input arrives.
+    wait: u64 = 0
 }
 
 @derive(Copy)
@@ -34,6 +36,38 @@ priv fn same_material(a: Plan, b: Plan) -> bool {
     true
 }
 
+/// Tracks and groups from last to first, then returns, except that a track waits for those its keys come from.
+/// `.None` if that goes round in a circle.
+priv fn run_order(tracks: [TrackSpec], sends: [Send], devices: [DeviceSpec]) -> Option<Vec<u64>> {
+    let n = tracks.len()
+    let usual: Vec<u64> = Vec.with_capacity(n)
+    for i in 0..n { if tracks[n - 1 - i].kind != 2 { usual.push(n - 1 - i) } }
+    for i in 0..n { if tracks[i].kind == 2 { usual.push(i) } }
+    // The main track comes after everything, so its keys change nothing.
+    let keys = [d for d in devices if d.key != NO_UNIT && d.owner < n]
+    if keys.is_empty() { return .Some(move usual) }
+    // How many each track still waits for.
+    let waits = Vec.filled(n, 0u64)
+    for t in tracks { if t.out < n { waits[t.out] += 1 } }
+    for s in sends { waits[s.to] += 1 }
+    for d in keys { waits[d.owner] += 1 }
+    let order: Vec<u64> = Vec.with_capacity(n)
+    let done = Vec.filled(n, false)
+    while order.len() < n {
+        let before = order.len()
+        for i in usual {
+            if done[i] || waits[i] > 0 { continue }
+            done[i] = true
+            order.push(i)
+            if tracks[i].out < n { waits[tracks[i].out] -= 1 }
+            for s in sends { if s.from == i { waits[s.to] -= 1 } }
+            for d in keys { if d.key == i { waits[d.owner] -= 1 } }
+        }
+        if order.len() == before { return .None }
+    }
+    .Some(move order)
+}
+
 priv fn target(plan: Plan, i: u64) -> Option<u64> {
     let out = plan.tracks[i].out
     if out == plan.tracks.len() { .None } else { .Some(plan.tracks[out].id) }
@@ -55,12 +89,8 @@ priv fn prepare_routes(mut m: Mix, old: Mix) {
             let out = m.strips[t.out].bus
             m.strips[i].out = out
         }
-        let j = n - 1 - i
-        if m.plan.tracks[j].kind != 2 { m.order.push(j) }
     }
-    for i in 0..n {
-        if m.plan.tracks[i].kind == 2 { m.order.push(i) }
-    }
+    m.order = m.plan.order.clone()
 
     let kept = Vec.filled(old.strips.len(), false)
     for i in 0..n {
