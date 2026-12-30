@@ -1,0 +1,77 @@
+/// Notes that bend on their own.
+namespace synth
+
+priv fn touched_sound(kind: u32, keys: [(u32, Finger)], choice: f64) -> Vec<f32> {
+    let i = Instrument.new(kind, 48000.0) ?? return []
+    if catalog.pressure_setting(kind) is .Some(setting) { assert i.set(setting, choice) }
+    for (pitch, f) in keys { assert i.touch_on(pitch, 0.8, false, f) }
+    let (l, r) = (Vec.filled(9600, 0.0f32), Vec.filled(9600, 0.0f32))
+    for k in 0..75u64 { assert i.render(mut l[k * 128..k * 128 + 128], mut r[k * 128..k * 128 + 128], [], []) }
+    l
+}
+
+// The strength of one frequency in the last 8,000 frames.
+priv fn strength(xs: [f32], hz: f64) -> f64 {
+    let (a, b) = (0.0f64, 0.0f64)
+    for k in 1600..xs.len() {
+        let t = std.f64.TAU * hz * k.to_f64() / 48000.0
+        a += xs[k].to_f64() * std.f64.cos(t)
+        b += xs[k].to_f64() * std.f64.sin(t)
+    }
+    std.f64.sqrt(a * a + b * b) / 4000.0
+}
+
+test "one of two notes bends and the other stays in tune" {
+    for kind in [SYNTH, FM, WAVETABLE] {
+        // A3 goes up a fourth to D4; the E3 beside it does not move.
+        let l = touched_sound(kind, [(57, Finger { bend: 5.0 }), (52, Finger {})], 0.0)
+        for hz in [293.66477f64, 164.81378] { assert strength(l, hz) > 0.01 }
+        assert strength(l, 220.0) < 0.1 * strength(l, 293.66477)
+    }
+}
+
+test "a finger at rest changes nothing" {
+    for kind in KINDS {
+        let i = Instrument.new(kind, 48000.0) ?? return
+        assert i.note_on(57, 0.8)
+        let (l, r) = (Vec.filled(9600, 0.0f32), Vec.filled(9600, 0.0f32))
+        for k in 0..75u64 { assert i.render(mut l[k * 128..k * 128 + 128], mut r[k * 128..k * 128 + 128], [], []) }
+        assert l == touched_sound(kind, [(57, Finger {})], 0.0)
+    }
+}
+
+test "brightness and pressure change the sound of one note as chosen for the instrument" {
+    for kind in [SYNTH, FM, WAVETABLE] {
+        let rest = touched_sound(kind, [(57, Finger {})], 2.0)
+        let loud = touched_sound(kind, [(57, Finger { pressure: 1.0 })], 2.0)
+        for k in 0..rest.len() { assert (loud[k] - 2.0 * rest[k]).abs() < 0.0001 }
+        assert touched_sound(kind, [(57, Finger { pressure: 1.0 })], 3.0) == rest
+        assert touched_sound(kind, [(57, Finger { brightness: -1.0 })], 2.0) != rest
+    }
+}
+
+test "a moving finger reaches its place in 10 ms, for the hand or the song only" {
+    let i = Instrument.new(SYNTH, 48000.0) ?? return
+    assert i.live_note(57, 0.8) && i.touch(57, true, Finger { bend: 48.0 })
+    let slot = i.notes.slots.find_index({ n => n.used }) ?? return
+    let (l, r) = ([0.0f32; 240], [0.0f32; 240])
+    assert i.render(mut l, mut r, [], [])
+    let half = i.notes.slots[slot].bend(i.values)
+    assert half > 12.0 && half < 36.0
+    for _ in 0..2 { assert i.render(mut l, mut r, [], []) }
+    assert i.notes.slots[slot].bend(i.values) == 48.0
+    assert i.touch(57, false, Finger {}) && i.touch(58, true, Finger {})
+    for _ in 0..3 { assert i.render(mut l, mut r, [], []) }
+    assert i.notes.slots[slot].bend(i.values) == 48.0
+}
+
+test "a finger out of range is refused, and so is one on an instrument that bends all notes together" {
+    let i = Instrument.new(FM, 48000.0) ?? return
+    assert i.touch(57, true, Finger { bend: -48.0, brightness: -1.0, pressure: 1.0 })
+    let nan = std.f64.NAN
+    for bad in [Finger { bend: 48.1 }, Finger { bend: nan }, Finger { brightness: -1.1 }, Finger { pressure: -0.1 }, Finger { pressure: nan }] {
+        assert !i.touch(57, true, bad) && !i.touch_on(57, 0.8, true, bad)
+    }
+    let drums = Instrument.new(DRUMS, 48000.0) ?? return
+    assert !drums.touch(DRUM_FIRST, true, Finger {})
+}
