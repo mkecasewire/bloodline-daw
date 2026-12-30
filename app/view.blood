@@ -8,8 +8,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: base }) { mut v =>
         v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             draw_bar(mut v, m)
-            let map = fill(mut v, MAP)
-            v.rect("map", ui.Box { h: px(MAP_H), style: map })
+            draw_map(mut v, m)
             v.row("middle", ui.Box { h: .Fill }) { mut v =>
                 let files = fill(mut v, PANEL)
                 v.rect("files", ui.Box { w: px(FILES_W), h: .Fill, style: files })
@@ -45,6 +44,7 @@ priv fn shortcuts(mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'z' }, ctrl, Msg.Undo)
     v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, Msg.Redo)
     v.key(.Char { ch: 'y' }, ctrl, Msg.Redo)
+    v.key(.Char { ch: 'w' }, ui.Mods {}, Msg.FitSong)
     v.key(.Char { ch: 't' }, ui.Mods { opt: true }, Msg.AddTrack)
 }
 
@@ -58,6 +58,9 @@ priv fn draw_lines(mut v: ui.View<Msg>, m: Model) {
         block(mut v, 0.0, BAR_H + MAP_H - 1.0, m.w, 1.0, rgb(RULE))
         block(mut v, FILES_W - 1.0, RULER_Y, 1.0, end - RULER_Y, rgb(RULE))
         block(mut v, m.w - HEADS_W, RULER_Y, 1.0, end - RULER_Y, rgb(RULE))
+        if !m.song.project().clips.is_empty() {
+            block(mut v, std.f64.floor(m.playhead() * m.map_zoom()), BAR_H, 2.0, MAP_H - 1.0, rgb(RED))
+        }
         let x = m.x_of(m.playhead())
         if x < 0.0 || x > m.timeline_w() { return }
         let at = TIMELINE_X + std.f64.round(x)
@@ -98,6 +101,8 @@ priv fn sound_text(h: Host) -> str {
 pub fn status_text(m: Model) -> str {
     if !m.notice.is_empty() { return m.notice.clone() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
+        .MapBox => "Drag to move around the song. Double-click or press W to see all of it."
+        .MapEnd { .. } => "Drag to show more or less of the song."
         .Header { .. } => "Drag to move, Ctrl+drag to copy. Shift+click selects more clips. Alt ignores the grid."
         .Edge { .. } => "Drag to trim. Alt ignores the grid."
         .Fade { .. } => "Drag to set the length of the fade."

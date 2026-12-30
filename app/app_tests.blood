@@ -209,6 +209,36 @@ test "the loop bar moves and its ends resize it" {
     assert r.m.song.project().loop_start == 2.0 && r.m.song.project().loop_end == 10.0
 }
 
+test "the song map scrolls, resizes and fits the view" {
+    let r = Rig.new()
+    // 100 beats on the map, 41 of them in view.
+    r.m.song.set_loop(0.0, 100.0)
+    r.redraw()
+    let beat = r.m.w / 100.0
+    let y = BAR_H + 14.0
+    r.drag(0, (10.0 * beat, y), (30.0 * beat, y))
+    assert std.f64.abs(r.m.left - 20.0) < 0.05 && r.m.zoom == 24.0
+    r.drag(0, (30.0 * beat, y), (400.0 * beat, y))
+    assert std.f64.abs(r.m.left - 59.0) < 0.05
+    // A press beside the box brings it there.
+    r.click(0, 25.0 * beat, y)
+    assert std.f64.abs(r.m.left - 4.5) < 0.05
+    let end = r.m.map_box().1
+    r.drag(0, (end, y), (end - 20.5 * beat, y))
+    assert std.f64.abs(r.m.zoom - 48.0) < 0.05 && std.f64.abs(r.m.left - 4.5) < 0.05
+    r.drag(0, (4.5 * beat, y), (14.75 * beat, y))
+    assert std.f64.abs(r.m.zoom - 96.0) < 0.05 && std.f64.abs(r.m.left - 14.75) < 0.05
+    r.key(0, 119.0)
+    assert r.m.left == 0.0 && std.f64.abs(r.m.zoom - r.m.timeline_w() / 12.48) < 0.05
+    r.m.zoom = 24.0
+    r.redraw()
+    r.press(0, 10.0, y)
+    r.send(5, 0, 10.0, y)
+    r.press(0, 10.0, y)
+    r.lift(0, 10.0, y)
+    assert r.m.zoom != 24.0
+}
+
 test "the wheel scrolls, and zooms around the pointer" {
     let r = Rig.new()
     let x = at(9.0)

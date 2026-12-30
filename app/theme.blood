@@ -38,6 +38,7 @@ pub const RED: u32 = 0xA3152A
 pub const RED_EDGE: u32 = 0x6E101B
 pub const MUTE: u32 = 0xE9A820
 pub const MAP: u32 = 0x9FA1A3
+pub const MAP_VIEW: u32 = 0xC4C6C7
 pub const LANE: u32 = 0xB3B5B7
 pub const LANE_LOOP: u32 = 0xC0C2C4
 pub const GRID_MINOR: u32 = 0xA7A9AB

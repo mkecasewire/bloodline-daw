@@ -306,6 +306,7 @@ const isNavKey = key => typeof key === 'string' && (
 // Ctrl also matches Cmd on a Mac.
 const NAMED_KEYS = { ' ': 32, Home: 63273, Delete: 63272, Backspace: 127, ArrowUp: 63232, ArrowDown: 63233, ArrowLeft: 63234, ArrowRight: 63235 }
 const PLAIN_KEYS = new Set([' ', 'Home', 'Delete', 'Backspace'])
+const PLAIN_LETTERS = new Set(['w'])
 const COMMAND_KEYS = new Set(['l', 'e', 'd', 'z', 'y'])
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 export const modBits = e => (e.metaKey ? (isMac ? 1 : 8) : 0) | (e.ctrlKey ? (isMac ? 8 : 1) : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0)
@@ -313,6 +314,7 @@ export const modBits = e => (e.metaKey ? (isMac ? 1 : 8) : 0) | (e.ctrlKey ? (is
 export function shortcutCode(e, onControl) {
   const mods = modBits(e)
   const letter = /^Key[A-Z]$/.test(e.code ?? '') && !/^[a-z]$/i.test(e.key) ? e.code[3].toLowerCase() : e.key.toLowerCase()
+  if (mods === 0 && PLAIN_LETTERS.has(letter)) return letter.codePointAt(0)
   if ((mods & ~2) === 0) {
     return PLAIN_KEYS.has(e.key) || (onControl && e.key.startsWith('Arrow')) ? NAMED_KEYS[e.key] : 0
   }

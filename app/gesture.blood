@@ -6,7 +6,8 @@ namespace app;
 
 // A press that moves less than this is a click.
 priv const CLICK_PX: f64 = 4.0
-priv const EDGE_PX: f64 = 5.0
+/// How close to an edge a press takes hold of it.
+pub const EDGE_PX: f64 = 5.0
 priv const CORNER_PX: f64 = 9.0
 priv const MAGNET_PX: f64 = 8.0
 /// Slider position of 0 dB. The scale is the square root of the gain, which ends at +6 dB.
@@ -84,6 +85,7 @@ pub fn Model.touch(mut m: Model, area: Area, t: Touch) {
 priv fn press(mut m: Model, area: Area, t: Touch) {
     m.cancel_drag()
     let grab: Grab = match area {
+        .Map => m.grab_map(t.x)
         .Lanes => m.grab_lane(t.x, t.y)
         .Ruler => m.grab_ruler(t.x, t.y)
         .Head { id } => .Head { id }
@@ -92,11 +94,13 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     }
     if t.clicks == 2 {
         if grab is .Head { id } { m.start_edit(.Track { id }); return }
+        if area is .Map { m.fit(); return }
         if grab is .Knob { knob } { m.set_knob(knob, reset_value(knob)); return }
     }
+    if grab is .MapBox { m.jump_map(t.x) }
     let was_picked = if grab.clip() is .Some(id) { m.is_picked(id) } else { false }
     m.drag = .Some(Drag {
-        grab, x: t.x, y: t.y, beat: m.beat_at(t.x), row: m.row_at(t.y), zoom: m.zoom, bpm: m.bpm()
+        grab, x: t.x, y: t.y, beat: m.beat_at(t.x), row: m.row_at(t.y), left: m.left, zoom: m.zoom, bpm: m.bpm()
         copy: t.cmd && grab is .Header { .. }, shift: t.shift, was_picked
         clips: m.song.project().clips.clone(), picked: m.picked.clone()
     })
@@ -156,6 +160,8 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
             let s = session.beats_to_seconds(by, d.bpm)
             let _ = if right { m.song.set_fade_out(clip, c.fade_out - s) } else { m.song.set_fade_in(clip, c.fade_in + s) }
         }
+        .MapBox => m.drag_map(d, t.x - d.x)
+        .MapEnd { right } => m.drag_map_end(d, right, t.x - d.x)
         .Ruler => {
             // Pulling down zooms in. The first pixels are ignored so that a sideways drag only pans.
             let dy = t.y - d.y

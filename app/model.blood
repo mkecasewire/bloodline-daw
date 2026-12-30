@@ -9,6 +9,7 @@ priv const START_ZOOM: f64 = 12.0
 /// Where a pointer event landed.
 @derive(Copy, Eq)
 pub enum Area {
+    Map
     Lanes
     Ruler
     Head { id: u32 }
@@ -24,6 +25,8 @@ pub enum Knob { Master, Volume { id: u32 }, Pan { id: u32 } }
 @derive(Copy, Eq)
 pub enum Grab {
     None
+    MapBox
+    MapEnd { right: bool }
     Header { clip: u32 }
     Edge { clip: u32, right: bool }
     Fade { clip: u32, right: bool }
@@ -62,6 +65,7 @@ pub struct Drag {
     pub y: f64
     pub beat: f64
     pub row: i64
+    pub left: f64
     pub zoom: f64
     pub bpm: f64
     pub copy: bool
@@ -105,6 +109,7 @@ pub enum Msg {
     LoopSelection
     ToggleMetronome
     ToggleFollow
+    FitSong
     ToggleSnap
     SetGrid { grid: session.Grid }
     SetBeats { n: u32 }

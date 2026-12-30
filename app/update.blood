@@ -70,6 +70,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.follow = !m.follow
             m.follow_paused = false
         }
+        .FitSong => m.fit()
         .ToggleSnap => m.snapping = !m.snapping
         .SetGrid { grid } => m.grid = grid
         .SetBeats { n } => { let _ = m.song.set_beats_per_bar(n) }
