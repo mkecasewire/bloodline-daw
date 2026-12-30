@@ -249,3 +249,19 @@ test "only the levels of a room can move, because its other settings make it ane
         assert s.control_range(Control { track, target: id, param }).is_some() == moves
     }
 }
+
+test "a song with vowels opens as it was saved, with the automation, and refuses one that is damaged" {
+    let s = fixture()
+    let id = s.add_effect(1, catalog.VOWEL, 0) ?? 0
+    assert s.device(id) is .Some(d) && d.params == [p.default for p in catalog.params(catalog.VOWEL)]
+    let patch = catalog.preset(catalog.VOWEL, 0) ?? catalog.Preset { name: "", values: [] }
+    for i in 0..patch.values.len() { assert s.set_device_param(id, i.to_u32(), patch.values[i]) }
+    let vowel = Control { track: 1, target: id, param: catalog.VOW_VOWEL }
+    assert s.add_point(vowel, 0.0, 0.0) && s.add_point(vowel, 4.0, 9.0)
+    let saved = s.save()
+    let t = Session.new()
+    t.load(std.bytes.of_str(saved)) catch { LoadError { .. } => { assert false; return } }
+    assert t.project() == s.project() && t.save() == saved
+    assert t.device(id) is .Some(d) && d.kind == 43 && d.params == patch.values
+    assert t.lane(vowel) is .Some(l) && l.value_at(2.0) == 2.0 && l.value_at(4.0) == 4.0
+}

@@ -117,6 +117,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.VOCODER => [(0, 24.0), (3, 2.5), (5, 1.0), (9, 80.0)]
         catalog.FILTER => [(catalog.FLT_CUTOFF, 800.0), (catalog.FLT_RESONANCE, 35.0), (catalog.FLT_DRIVE, 25.0), (catalog.FLT_LFO_AMOUNT, 1.5), (catalog.FLT_LFO_RATE, 2.0), (catalog.FLT_STEREO, 60.0), (catalog.FLT_MIX, 80.0)]
         catalog.TREMOLO => [(catalog.TRM_DEPTH.to_u64(), 80.0), (catalog.TRM_RATE.to_u64(), 5.0), (catalog.TRM_OFFSET.to_u64(), 90.0), (catalog.TRM_HARMONIC.to_u64(), 40.0)]
+        catalog.VOWEL => [(catalog.VOW_MOVEMENT.to_u64(), 1.0), (catalog.VOW_TIME.to_u64(), 4.0), (catalog.VOW_DRIVE.to_u64(), 30.0), (catalog.VOW_MIX.to_u64(), 80.0)]
         catalog.ROTARY => [(ROTARY_SPEED, 1.0), (ROTARY_MIX, 80.0), (ROTARY_DRIVE, 40.0), (ROTARY_MIC_ANGLE, 140.0), (ROTARY_MIC_DIST, 50.0)]
         _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
     }
@@ -160,6 +161,7 @@ test "the kinds and their parameters keep their numbers" {
         "22 Filter: Type, Slope, Cutoff Hz, Resonance %, Morph %, Drive %, LFO amount oct, LFO shape, LFO sync, Mix %, LFO rate Hz, LFO time, Stereo phase °, Env amount oct, Env attack ms, Env release ms",
         "28 Tremolo and pan: Mode, Depth %, Sync, Rate Hz, Division, Shape, Hardness %, Offset °, Harmonic %, Dynamics %, Mix %",
         "36 Rotating speaker: Speed, Mix %, Drive %, Balance %, Mic angle °, Mic distance %, Horn slow Hz, Horn fast Hz, Drum slow Hz, Drum fast Hz, Horn time s, Drum time s",
+        "43 Vowels: Vowel vowel, Voice, Movement, From, To, Time, Sharpness %, Head size %, Drive %, Mix %, Path, Loud at dB, Attack ms, Release ms, Output dB",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {
@@ -346,7 +348,7 @@ test "neutral settings return the input unchanged" {
     let cases: Vec<(u32, u32)> = [
         (COMPRESSOR, COMP_MIX.to_u32()), (DELAY, DELAY_MIX.to_u32()), (REVERB, REVERB_MIX.to_u32()),
         (CHORUS, CHORUS_MIX.to_u32()), (FLANGER, FLANGER_MIX.to_u32()), (PHASER, PHASER_MIX.to_u32()),
-        (BITCRUSHER, CRUSH_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX),
+        (BITCRUSHER, CRUSH_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX), (VOWEL, catalog.VOW_MIX),
     ]
     for c in cases {
         let d = device(c.0, RATE, lively(c.0))
@@ -498,6 +500,8 @@ priv fn bound(kind: u32) -> f32 {
         catalog.STEREO_TOOL => 6.0
         // Equal-power pan (sqrt 2) times harmonic crossover overshoot on step input.
         catalog.TREMOLO => 4.0
+        // Three resonances side by side at their sharpest, with +12 dB of output.
+        catalog.VOWEL => 100.0
         // +18 dB maximum attack/sustain boost.
         _ => 8.0
     }
@@ -519,6 +523,8 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         catalog.COMPRESSOR => 0.3
         catalog.STEREO_TOOL => 0.5
         catalog.TREMOLO => 0.1
+        // The first resonance of the biggest head at its sharpest is 19 Hz wide.
+        catalog.VOWEL => 0.4
         _ => 0.01
     }
 }
@@ -590,6 +596,7 @@ test "long random movement stays bounded: stereo tool" (seed: u64) { wander(STER
 test "long random movement stays bounded: transient shaper" (seed: u64) { wander(TRANSIENT_SHAPER, seed) }
 test "long random movement stays bounded: ducker" (seed: u64) { wander(DUCKER, seed) }
 test "long random movement stays bounded: tremolo" (seed: u64) { wander(TREMOLO, seed) }
+test "long random movement stays bounded: vowels" (seed: u64) { wander(VOWEL, seed) }
 
 /// The sharpest corner: the largest second difference. A smooth low tone has almost none; a jump has its own height.
 priv fn sharpest(xs: [f32]) -> f32 {
@@ -602,7 +609,7 @@ test "no parameter clicks when it jumps across its range while a tone plays" {
     let tone = sine(48_000, 110.0, 0.5, 48_000.0)
     let smooth_kinds = [
         EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
-        CHORUS, FLANGER, PHASER, GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER,
+        CHORUS, FLANGER, PHASER, GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, VOWEL,
     ]
     for kind in smooth_kinds {
         let list = params(kind)

@@ -186,9 +186,24 @@ In a narrow window some of the numbers are left out.
 | **Filter** | Sweep, wobble or morph the tone with an LFO, envelope follower and drive. |
 | **Tremolo and pan** | Move level or stereo position in time with the song or at a free rate, with harmonic split and dynamic speed. |
 | **Rotating speaker** | Spin the sound through a horn and drum. Switch **Speed** between **Slow**, **Fast** and **Stop**, or adjust **Drive**, **Balance** and microphone placement. |
+| **Vowels** | Make a synth, a bass or a drum say "ah" or "yoy", by hand, in time with the song or by its loudness. |
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.
+
+## Make a sound speak
+
+**Vowels** gives a sound the resonances of a mouth. It needs something to work on: a bright synth, a distorted guitar or a
+noisy drum speaks clearly, a soft sine hardly at all. A little **Drive** helps a dull sound.
+
+- With **Movement** on **By hand**, drag **Vowel** from U through O, A and E to I, or draw its automation.
+- **In time** goes from the vowel in **From** to the one in **To** and back once in every **Time**. From I to O says "yoy".
+  **Path** makes it go one way only, or jump.
+- **By loudness** opens the mouth with each hit. A sound that reaches **Loud at** arrives at **To**. One that is 24 dB quieter stays
+  at **From**.
+
+**Voice** chooses a low, middle, high or child's voice. **Head size** changes it further, and **Sharpness** makes the vowel
+clearer and more electric. If it is too much, turn down **Mix**.
 
 ## Shape the tone
 

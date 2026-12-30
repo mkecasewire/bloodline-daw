@@ -24,6 +24,11 @@ const songs = [
   })) },
   { name: '44.1 kHz', rate: 44100, tracks: [{ clips: [{ start: 0.125 }] }] },
   { name: '96 kHz', rate: 96000, stereo: true },
+  // Vowels back and forth in time, with the head growing by automation, through a change of tempo.
+  { name: 'Vowels', project: { bpm: [{ beat: 0, bpm: 120 }, { beat: 1, bpm: 90 }] }, tracks: [{
+    effects: [{ id: 9, kind: 43, on: true, params: [2, 0, 1, 4, 1, 7, 60, 100, 30, 100, 0, -12, 10, 150, 0] }],
+    lanes: [{ target: 9, param: 7, points: [{ beat: 0, value: 80 }, { beat: 2, value: 130 }] }],
+  }] },
   { name: 'Loop', live: true, project: { loop_on: true, loop_start: 0.25, loop_end: 0.75 } },
   { name: 'Metronome', live: true, project: { metronome: true }, tracks: [{ mute: true }] },
   { name: 'Tempo and signature changes', live: true, project: {

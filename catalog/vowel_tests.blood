@@ -1,0 +1,24 @@
+namespace catalog
+
+test "a vowel is written as a letter or a way between two, and read back" {
+    assert vowel_text(0.0) == "U" && vowel_text(2.0) == "A" && vowel_text(4.0) == "I"
+    assert vowel_text(2.3) == "A 30% E" && vowel_text(3.999) == "I" && vowel_text(-1.0) == "U" && vowel_text(9.0) == "I"
+    for i in 0..=400u64 {
+        let x = i.to_f64() / 100.0
+        assert vowel_place(vowel_text(x)) == .Some(x)
+    }
+    assert vowel_place(" e ") == .Some(3.0) && vowel_place("a 30% e") == .Some(2.3)
+    for wrong in ["", "y", "A 130% E", "A 30% I", "2"] { assert vowel_place(wrong) is .None }
+}
+
+test "every choice of the vowel effect has a name, and only sliders without a use rest" {
+    for i in 0..param_count(VOWEL) {
+        let .Some(p) = param(VOWEL, i) else { assert false; return }
+        assert vowel_choices(i).len() == (if p.whole { p.max.to_u64() + 1 } else { 0 })
+    }
+    for (movement, idle) in [(0.0f64, [VOW_LOUD, VOW_ATTACK, VOW_RELEASE].to_vec()), (1.0, [VOW_VOWEL, VOW_LOUD, VOW_ATTACK, VOW_RELEASE].to_vec()), (2.0, [VOW_VOWEL].to_vec())] {
+        let values = [p.default for p in params(VOWEL)]
+        values[VOW_MOVEMENT.to_u64()] = movement
+        for i in 0..param_count(VOWEL) { assert vowel_idle(i, values) == idle.contains(i) }
+    }
+}

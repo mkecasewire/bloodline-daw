@@ -281,6 +281,7 @@ pub fn setting_text(p: catalog.Param, value: f64) -> str {
     if sample_position(p) { return "${short_number(value * 100.0, 2)}%" }
     if p.unit == "or none" { return if value == p.min { "None" } else { "${value.to_u32()}" } }
     if p.unit == "key" { return "${pitch_text(value.to_i32())} / ${value.to_u32()}" }
+    if p.unit == "vowel" { return catalog.vowel_text(value) }
     let thousands = p.unit == "Hz" && value >= 1000.0
     let x = if thousands { value / 1000.0 } else { value }
     let size = std.f64.abs(x)
@@ -298,6 +299,7 @@ pub fn parse_setting(p: catalog.Param, text: str) -> Option<f64> {
         return .None
     }
     if p.unit == "key" && parse_pitch(text) is .Some(pitch) { return .Some(pitch.to_f64()) }
+    if p.unit == "vowel" { return catalog.vowel_place(text) }
     let value: Option<f64> = if p.unit == "Hz" {
         let plain = std.text.lower(text.trim()).replace("hz", "")
         if plain.trim().ends_with("k") {
@@ -349,6 +351,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.TREMOLO && index == catalog.TRM_SHAPE { [x.clone() for x in catalog.TREMOLO_SHAPES] }
         else if kind == catalog.PHASER && index.to_u64() == catalog.PHASER_STAGES { ["4", "6", "8", "12"] }
         else if kind == catalog.ROTARY && index == catalog.ROTARY_SPEED { ["Slow", "Fast", "Stop"] }
+        else if kind == catalog.VOWEL { catalog.vowel_choices(index) }
         else if kind == catalog.STRINGS && index == 0 { ["String", "Struck bar", "Electric piano"] }
         else if kind == catalog.FILTER && index.to_u64() == catalog.FLT_TYPE { [x.clone() for x in catalog.FLT_TYPES] }
         else if kind == catalog.FILTER && index.to_u64() == catalog.FLT_SLOPE { [x.clone() for x in catalog.FLT_SLOPES] }
@@ -850,6 +853,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         || x.kind == catalog.SAMPLER && x.params[catalog.SAMPLER_FILTER.to_u64()] == 0.0
         && index >= catalog.SAMPLER_STEEP && index <= catalog.SAMPLER_FILTER_RELEASE
         || synth_idle(x.kind, index, x.params)
+        || x.kind == catalog.VOWEL && catalog.vowel_idle(index, x.params)
         || x.kind == catalog.EQUALISER && index.to_u64() % catalog.BAND_PARAMS == catalog.BAND_GAIN
         && x.params[index.to_u64() - 2].to_u32() >= catalog.LOW_CUT
         || x.kind == catalog.HARDWARE && index >= catalog.HARDWARE_VALUES && index < catalog.HARDWARE_NUMBERS

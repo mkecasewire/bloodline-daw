@@ -55,8 +55,10 @@ pub const FILTER: u32 = catalog.FILTER
 pub const TREMOLO: u32 = catalog.TREMOLO
 /// Rotating speaker cabinet with independent horn and drum rotors.
 pub const ROTARY: u32 = catalog.ROTARY
+/// Shapes the sound like the vowels of a voice, by hand, in time or by loudness.
+pub const VOWEL: u32 = catalog.VOWEL
 /// Every kind, in menu order.
-pub const KINDS: [u32; 24] = catalog.EFFECTS
+pub const KINDS: [u32; 25] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -98,6 +100,7 @@ priv enum Unit {
     Filter(Filter)
     Tremolo(Tremolo)
     Rotary(Rotary)
+    Vowel(Vowel)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -155,6 +158,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.FILTER => .Filter(new_filter(hz))
         catalog.TREMOLO => .Tremolo(new_tremolo(hz))
         catalog.ROTARY => .Rotary(new_rotary(hz))
+        catalog.VOWEL => .Vowel(new_vowel(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -286,6 +290,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             tremolo_set(mut u, i, value, snap)
             d.unit = .Tremolo(move u)
         }
+        .Vowel(u) => {
+            vowel_set(mut u, i, value, snap)
+            d.unit = .Vowel(move u)
+        }
     }
     true
 }
@@ -320,6 +328,10 @@ pub fn Device.set_tempo(mut d: Device, bpm: f64) -> bool {
             tremolo_set_tempo(mut u, bpm, snap)
             d.unit = .Tremolo(move u)
         }
+        .Vowel(u) => {
+            vowel_set_tempo(mut u, bpm)
+            d.unit = .Vowel(move u)
+        }
         other => {
             d.unit = move other
         }
@@ -335,6 +347,7 @@ pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32]) {
         .Ducker(u) => ducker_place(u)
         .Filter(u) => filter_place(u)
         .Tremolo(u) => tremolo_place(u)
+        .Vowel(u) => vowel_beat(u)
         _ => (0.0f64, DEFAULT_BPM)
     }
     d.process_at(mut left, mut right, beat, bpm)
@@ -443,6 +456,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
         .Rotary(u) => {
             rotary_process(mut u, mut left, mut right)
             d.unit = .Rotary(move u)
+        }
+        .Vowel(u) => {
+            vowel_process(mut u, mut left, mut right, beat, bpm)
+            d.unit = .Vowel(move u)
         }
     }
 }
@@ -573,6 +590,10 @@ pub fn Device.reset(mut d: Device) {
         .Rotary(u) => {
             rotary_reset(mut u)
             d.unit = .Rotary(move u)
+        }
+        .Vowel(u) => {
+            vowel_reset(mut u)
+            d.unit = .Vowel(move u)
         }
     }
 }
