@@ -1,0 +1,98 @@
+/// Loop takes: choosing, cutting, trimming, saving and rescuing them.
+namespace session
+
+// A project at 120 bpm whose clip on track 1, beats 2 to 6, plays the third of four takes of two seconds. The recording
+// began half a second early and has 9 seconds: the last take ends half a second before it.
+priv fn looped() -> (Session, u32) {
+    let s = Session.new()
+    let track = s.add_track("Voice") ?? 0
+    let sample = add_sample(mut s, 72000)
+    assert s.begin_take(track, 2.0)
+    let none = PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
+    let made = s.end_takes(sample, 0.5, none, .Some(Takes { count: 4, take: 2, pass: 2.0 }))
+    assert made.len() == 1 && layout(s, track) == "${made[0]}:2.0-6.0@4.5"
+    (s, made[0])
+}
+
+test "takes are chosen piece by piece after a split, and undone one by one" {
+    let (s, left) = looped()
+    let right = s.split(left, 4.0) ?? 0
+    assert s.choose_take(left, 0) && s.choose_take(right, 3)
+    assert layout(s, 1) == "$left:2.0-4.0@0.5 $right:4.0-6.0@7.5"
+    assert !s.choose_take(right, 4) && !s.choose_take(99, 0) && s.join_clips(left, right).is_none()
+    assert s.undo() && layout(s, 1) == "$left:2.0-4.0@0.5 $right:4.0-6.0@5.5"
+    assert s.undo() && s.choose_take(left, 2) && s.join_clips(left, right) == .Some(left)
+    assert layout(s, 1) == "$left:2.0-6.0@4.5"
+    // Saved and opened again, the takes are still there.
+    let t = Session.new()
+    t.load(std.bytes.of_str(s.save())) catch { LoadError { reason } => assert reason == "" }
+    assert t.project() == s.project() && t.choose_take(left, 1) && layout(t, 1) == "$left:2.0-6.0@2.5"
+}
+
+test "an edge stops where one of the takes has no more sound" {
+    let (s, id) = looped()
+    assert s.trim_start(id, 0.0) && s.trim_end(id, 20.0)
+    assert layout(s, 1) == "$id:1.0-7.0@4.0"
+    for take in 0..4u32 { assert s.choose_take(id, take) }
+    assert layout(s, 1) == "$id:1.0-7.0@6.0"
+    // Other audio has no takes.
+    let other = add_sample(mut s, 80000)
+    assert s.replace_audio(id, other, 0.0, 1.0) && !s.choose_take(id, 0)
+}
+
+test "twenty rounds of an odd length lie on their frames" {
+    let s = Session.new()
+    let track = s.add_track("Voice") ?? 0
+    let pass = 7001u64
+    let sample = add_sample(mut s, 123 + 20 * pass)
+    assert s.begin_take(track, 0.0)
+    let none = PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
+    let id = s.end_takes(sample, 123.0 / 8000.0, none, .Some(Takes { count: 20, take: 19, pass: pass.to_f64() / 8000.0 }))[0]
+    for take in 0..20u32 {
+        assert s.choose_take(id, take)
+        let .Some(c) = s.clip(id) else { return }
+        assert (c.offset * 8000.0 - (123 + take.to_u64() * pass).to_f64()).abs() < 0.000001
+        assert (c.dur * 8000.0 - pass.to_f64()).abs() < 0.000001
+    }
+}
+
+priv fn first_key(s: Session, id: u32) -> i32 { if s.clip(id) is .Some(c) { s.placed_notes(c)[0].pitch } else { 0 } }
+
+test "takes of notes are rounds of one list" {
+    let s = Session.new()
+    let track = s.add_track("Keys") ?? 0
+    let xs: Vec<notes.Note> = [notes.Note { start: 1.0, length: 1.0, pitch: 60, velocity: 0.5 }, notes.Note { start: 5.0, length: 1.0, pitch: 62, velocity: 0.5 }]
+    assert s.begin_takes(0, track, 8.0)
+    let id = s.end_takes(0, 0.0, PlayedNotes { start: 8.0, dur: 4.0, notes: xs, takes: .Some(Takes { count: 2, take: 1, pass: 4.0 }) })[0]
+    assert first_key(s, id) == 62 && s.choose_take(id, 0) && first_key(s, id) == 60
+    assert s.trim_end(id, 20.0) && s.trim_start(id, 0.0) && layout(s, 1) == "$id:8.0-12.0@0.0"
+}
+
+test "damaged takes are refused, and a recording without all of its takes becomes one long clip" {
+    let (s, _) = looped()
+    let saved = s.save()
+    for (from, to) in [("\"count\":4", "\"count\":5"), ("\"count\":4", "\"count\":1"), ("\"take\":2", "\"take\":4"), ("\"pass\":2.0", "\"pass\":-2.0"), ("\"pass\":2.0", "\"pass\":1e300")] {
+        assert saved.contains(from)
+        assert load_reason(mut s, saved.replace(from, to)) == "invalid takes"
+    }
+    let t = Session.new()
+    let track = t.add_track("Voice") ?? 0
+    let sample = add_sample(mut t, 24000)
+    let none = PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
+    assert t.begin_take(track, 0.0)
+    let id = t.end_takes(sample, 0.5, none, .Some(Takes { count: 4, take: 2, pass: 2.0 }))[0]
+    assert layout(t, track) == "$id:0.0-5.0@0.5"
+}
+
+test "a rescued recording lands on a track of its own in one undo step" {
+    let (s, _) = looped()
+    let before = s.project().to_owned()
+    let sample = add_sample(mut s, 40000)
+    let id = s.rescue_take(sample, 4.0, 0.5, .Some(Takes { count: 2, take: 0, pass: 2.0 })) ?? 0
+    let .Some(c) = s.clip(id) else { assert false; return }
+    let track = c.track
+    assert layout(s, track) == "$id:4.0-8.0@0.5" && s.project().tracks.len() == 2
+    assert s.undo() && s.project() == before
+    assert s.rescue_take(99, 0.0, 0.0, .None).is_none() && s.rescue_take(sample, 0.0, 90.0, .None).is_none()
+    assert s.rescue_take(sample, std.f64.NAN, 0.0, .None).is_none() && s.project() == before
+}

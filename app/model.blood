@@ -172,6 +172,8 @@ pub enum Msg {
     Follow { clip: u32 }
     /// Corrects the tempo recognised in an audio file.
     ScaleTempo { sample: u32, by: f64 }
+    /// Plays another take of a clip.
+    ChooseTake { clip: u32, take: u32 }
     Delete
     AddTrack
     AddInstrument

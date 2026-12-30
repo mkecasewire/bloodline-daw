@@ -94,6 +94,8 @@ pub struct Clip {
     pub tempo: f64 = 0.0
     /// How many semitones higher than its source audio sounds.
     pub pitch: f64 = 0.0
+    /// Set if its source holds several takes.
+    pub takes: Option<Takes> = .None
 }
 
 /// Everything undo covers. Tracks are in display order; clips are in no particular order.
@@ -487,7 +489,7 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 }
 
 /// Writes a v2 plan if the buffer fits, omitting material already posted. Returns the length it needs.
-/// During a take it leaves out the clips and cells of the tracks being recorded, and the loop if one of them records audio.
+/// During a take it leaves out the clips and cells of the tracks being recorded.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
     write_plan(s.p, s.lists, s.stretches, s.renders, s.material.to_f64(), posted != s.material.to_f64(), s.take ?? Take {}, mut out)
 }
@@ -525,7 +527,7 @@ priv fn write_plan(p: Project, lists: Vec<NoteList>, stretches: Vec<Stretch>, re
     let need = 20 + 6 * tracks + 6 * devices.len() + params + slots + 4 * sends + 9 * clips + rows.len() + 4 * placed + 4 * lanes.len() + 2 * points + 10 * cells
     if out.len() < need { return need }
     let head: [f64; 20] = [
-        2.0, p.bpm, p.beats_per_bar.to_f64(), flag(p.metronome), flag(p.loop_on && take.audio == 0),
+        2.0, p.bpm, p.beats_per_bar.to_f64(), flag(p.metronome), flag(p.loop_on),
         beats_to_seconds(p.loop_start, p.bpm), beats_to_seconds(p.loop_end, p.bpm), p.master_gain,
         tracks.to_f64(), devices.len().to_f64(), params.to_f64(), slots.to_f64(), sends.to_f64(), material, flag(whole),
         clips.to_f64(), placed.to_f64(), lanes.len().to_f64(), points.to_f64(), cells.to_f64(),

@@ -124,10 +124,14 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
 - A project holds up to 1,024 sends, one from a track or group to each return. Deleting a return removes its sends.
 - `begin_take(track, beat)` starts a take and `end_take(sample, offset)` places the recording as one undo step.
   In between, `session` refuses undo, redo, tempo and loop changes, loading, replacing the project and deleting the
-  track. The plan then leaves out the loop and that track's clips.
+  track. The plan then leaves out that track's clips.
 - `begin_takes(audio, keys, beat)` starts a take of sound, notes or both, and `end_takes(sample, offset, played)` places
-  both as one undo step. A take of notes alone keeps the loop.
-- Saved files have version 8, and versions 1 to 7 still open. The number must rise with every new stored field, because
+  both as one undo step.
+- A take that goes round the loop starts at its beginning, and each round is a take. All of them are in one sample or list
+  of notes, `Takes.pass` apart, so `choose_take` only moves the clip's `offset`; after a split each part chooses for itself.
+  A trimmed edge stops where one of the takes would leave the source. Joining needs the same take on both sides, and
+  other audio in the clip ends its takes.
+- Saved files have version 9, and versions 1 to 8 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -296,6 +300,16 @@ and `latency` of `count`) and calls `app_take_note`. Notes of the count-in have 
 the keys and decides where they land: which round of the loop, the grid, and the length of the clip. Request `171` says
 before `9` that the take has notes. A take of notes alone ends at once in the app; the answer to `2` is only for audio.
 
+### Recording a loop, and rescue
+
+`172` comes before `9` when audio is recorded round the loop; `9` then names the loop's start. `findTakes` in
+`web/recorder.js` rounds a pass to the frames the engine plays, and has the last round filled up with silence. The last round
+that was played to its end is heard first; a rest of less than a quarter of a second is dropped.
+
+While it records, `web/recorder.js` hands over a copy of the sound every 4 seconds, and `rescue` in `web/store.js` keeps it
+among the samples, where the clean-up leaves it alone. It is deleted once the project is saved with the recording. If the
+page finds one when it starts, it imports it and calls `app_rescue`. The notes of a take are not rescued.
+
 ### Launching cells
 
 `launch/` decides what each track plays and when, and `engine/launches.blood` mixes it: the song, one cell or nothing for
@@ -399,7 +413,8 @@ app_storage(h, used: f64, room: f64, kept: u32) -> bool          bytes, negative
 app_input(h, state: u32)                         the recording input: 0 closed, 1 open, 2 refused
 app_inputs(h, names: [u8], device: u32)          names of the inputs, one per line, and the place of the one in use
 app_input_level(h, peak: f32)                    the input's peak since the last call
-app_take(h, id: u32, offset_s: f64, pass_s: f64, takes: u32) -> bool    ends a take; id 0 when nothing was recorded; takes must be 1
+app_take(h, id: u32, offset_s: f64, pass_s: f64, takes: u32, take: u32) -> bool    ends a take; id 0 when nothing was recorded; `takes` rounds of `pass_s`, of which `take` (from 0) plays
+app_rescue(h, id: u32, at_s: f64, offset_s: f64, pass_s: f64, takes: u32, take: u32) -> bool    the same for a recording that was cut off, on a new track from second `at_s` of the song
 app_take_note(h, at_s: f64, pitch: u32, velocity: f64, on: bool) -> bool     a key played during a take, from its first beat; negative in the count-in
 app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll, Ctrl+wheel zoom, Alt+wheel over the track headers for their height; true if handled
 app_launch(h, mut out: [f64]) -> u32             takes the oldest launch: action, id, grid and expected of bl_launch, and at_s; 0 when there is none
@@ -434,7 +449,7 @@ choose the folder with its audio, `13` convert that audio and build the project,
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
 storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `90` open the tuner,
-`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2). `10` is kept for the
+`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds. `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
 REAPER import uses `151` to pick a project, `152` to add recordings (0 for files, 1 for a folder,

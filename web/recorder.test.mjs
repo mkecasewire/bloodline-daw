@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { beforeEach, test } from 'node:test'
-import { createRecorder, explain, findDelay, startTake, Take, testSound } from './recorder.js'
+import { createRecorder, explain, findDelay, findTakes, startTake, Take, testSound } from './recorder.js'
 
 const RATE = 48000
 const BLOCK = 128
@@ -689,13 +689,13 @@ const CLICKS = Float64Array.from([2, 137, 4, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1,
 const FROM = 60 / 137
 
 /** The engine as the page sees it: `count` for a take, and `block()` for the next frames of its output. */
-function engine(rate) {
+function engine(rate, words = CLICKS) {
   globalThis.sampleRate = rate
   let answer
   globalThis.nextPort = { postMessage: (message) => message.type === 'count' && answer(message) }
   const player = new Player({ processorOptions: { wasm } })
   const send = (data) => player.port.onmessage({ data })
-  send({ type: 'plan', words: CLICKS })
+  send({ type: 'plan', words })
   return {
     send,
     count: () => new Promise((resolve) => {
@@ -754,4 +754,56 @@ test('a song that does not start is no take', async () => {
   await assert.rejects(take.started, /could not start/)
   render(BLOCK)
   assert.equal((await take.stop()).offset, Infinity)
+})
+
+test('twenty rounds of a loop lie a whole number of frames apart, and pieces hold the same sound', async (t) => {
+  const rate = 44100
+  t.after(() => (globalThis.sampleRate = RATE))
+  context.sampleRate = rate
+  // A loop of one beat, which is 19313.87 frames, begins at beat 1. The loop of the engine has whole frames.
+  const loop = { start: FROM, end: 2 * FROM }
+  const words = CLICKS.slice()
+  words.set([1, loop.start, loop.end], 4)
+  const song = engine(rate, words)
+  recorder = createRecorder({ context, onLevel() {}, onProblem: (...problem) => problems.push(problem) })
+  await recorder.open('', 1)
+  const back = () => {
+    globalThis.currentFrame = context.frame
+    return [song.block()]
+  }
+  const infos = []
+  const pieces = []
+  const keep = { begin: (info) => infos.push(info), piece: (at, channels) => pieces.push([at, channels[0]]) }
+  const take = startTake(recorder, rate, song.count, () => 0, { loop, keep })
+  render(rate * 9.6, back)
+  await take.started
+  const { channels, offset, pass, takes, take: heard } = await take.stop()
+  // 9.6 s less the count-in of two beats: 19 whole rounds and most of the next, which silence fills up.
+  assert.deepEqual([takes, heard], [20, 18])
+  const first = Math.round(offset * rate)
+  const step = Math.round(pass * rate)
+  assert.ok(Math.abs(pass * rate - step) < 1e-6 && Math.abs(channels[0].length - first - 20 * step) <= 1)
+  const click = channels[0].findIndex((x, i) => i >= first && x) - first
+  for (let n = 0; n < 20; n++) {
+    const at = first + n * step
+    assert.equal(channels[0].subarray(at, at + step).findIndex(Boolean), click, `round ${n}`)
+  }
+  assert.equal(infos.length, 1)
+  assert.equal(pieces.length, 2)
+  for (const [at, sound] of pieces) assertSame(sound, channels[0].subarray(at - infos[0].played + first, at - infos[0].played + first + sound.length))
+})
+
+test('takes are counted by whole rounds and what is worth keeping after them', () => {
+  const loop = { start: 1, end: 3 }
+  const find = (seconds) => {
+    const { offset, pass, takes, take, end } = findTakes({ from: 1000, end: 1500 + seconds * 1000, played: 1500, loop, rate: 1000 })
+    return [offset, pass, takes, take, end]
+  }
+  assert.deepEqual(find(1.9), [0.5, 0, 1, 0, 3400])
+  // A stop just after the turn is not a take of its own.
+  assert.deepEqual(find(2.2), [0.5, 0, 1, 0, 3500])
+  assert.deepEqual(find(2.5), [0.5, 2, 2, 0, 5500])
+  assert.deepEqual(find(4), [0.5, 2, 2, 1, 5500])
+  // Of more than a clip can have, the last ones stay.
+  assert.deepEqual(find(2000), [2.5, 2, 999, 998, 2001500])
 })

@@ -18,7 +18,6 @@ It replaces what the track had there. One undo takes the whole recording back.
 - Notes land where you heard them, so a slow sound output does not make them late.
 - A note played just before the start belongs to the first beat. Keys you still hold end with the recording.
 - Turn on **On the grid** before you record to move the start of each note to the nearest grid line.
-- With the **loop** on, the song goes round while you play, and the last round in which you played is kept.
 
 Pitch and modulation wheels aren't recorded yet. While the computer keys play notes, use the buttons
 instead of shortcuts; **Esc** gives the shortcuts back.
@@ -30,7 +29,19 @@ instead of shortcuts; **Esc** gives the shortcuts back.
 3. Press **Record**, wait for the count-in, and press it again to stop.
 
 If recordings come late against the song, use the panel's button to measure the delay.
-The loop is off while sound is recorded.
+
+If the browser crashes or the page is reloaded while you record sound, the recording comes back on a new track
+when you open Bloodline again. The last few seconds can be missing.
+
+## Record several takes
+
+1. Set the **loop** around the part and turn it on.
+2. Press **Record**. The recording starts where the loop starts, and goes round until you stop it. If the start marker
+   is behind the loop, it starts there and does not go round.
+3. You get one clip as long as the loop. It plays the last take that you finished.
+
+To hear another take, right-click the clip and choose **Play take 2 of 5**, or press **−** and **+** beside the take
+at the bottom left. To mix takes, **split** the clip and choose a take for each part.
 
 ## Both at once
 

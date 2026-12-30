@@ -1,0 +1,61 @@
+/// Several takes in one clip: a loop was recorded without a stop, and each round is a take. Choosing one only moves the
+/// clip's window by whole rounds, so a piece of a split clip chooses for itself.
+namespace session
+
+/// Most takes in a clip.
+pub const MAX_TAKES: u32 = 999
+
+/// The takes in the source of a clip. They follow each other without gaps, and the clip plays one of them.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Takes {
+    /// 2 to `MAX_TAKES`.
+    pub count: u32
+    /// The one that plays, from 0.
+    pub take: u32
+    /// From one to the next, in the unit of the source.
+    pub pass: f64
+}
+
+// How far a clip's window is from the first take, and how far the last take is from it.
+priv fn before_take(c: Clip) -> f64 { if c.takes is .Some(x) { x.take.to_f64() * x.pass } else { 0.0 } }
+
+priv fn after_take(c: Clip) -> f64 { if c.takes is .Some(x) { (x.count - 1 - x.take).to_f64() * x.pass } else { 0.0 } }
+
+// Where the source ends for a clip. Notes have no end of their own, so their last take ends with its round.
+priv fn reach(c: Clip, length: f64) -> f64 {
+    if c.takes is .Some(x) && c.tempo == NOTE_TEMPO { std.f64.min(length, x.count.to_f64() * x.pass) } else { length }
+}
+
+// Whether the clip's window fits into its source in every take.
+priv fn takes_fit(c: Clip, length: f64) -> bool {
+    let .Some(x) = c.takes else { return true }
+    x.count >= 2 && x.count <= MAX_TAKES && x.take < x.count && within(x.pass, MIN_CLIP_S, length)
+        && c.offset - before_take(c) >= -SLACK_S && c.offset + c.dur + after_take(c) <= reach(c, length) + SLACK_S
+}
+
+/// Plays another take in the place of this one, counted from 0. False if the clip has no such take.
+pub fn Session.choose_take(mut s: Session, id: u32, take: u32) -> bool {
+    let .Some(c) = s.clip(id) else { return false }
+    let .Some(x) = c.takes else { return false }
+    if take >= x.count { return false }
+    let .Some(length) = source_length(s.samples, s.lists, c.sample) else { return false }
+    let first = c.offset - before_take(c)
+    // Rounding must not carry it over an end.
+    let offset = std.f64.clamp(first + take.to_f64() * x.pass, 0.0, std.f64.max(0.0, length - c.dur))
+    edit_clip(mut s, id) { mut y =>
+        y.offset = offset
+        y.takes = .Some(Takes { take, ..x })
+    }
+}
+
+/// Places a recording that was cut off, for example by a crash, on a new track, as `end_takes` would have placed it.
+/// `.None` if there is nothing in it, during a take, and when the project is full.
+pub fn Session.rescue_take(mut s: Session, sample: u32, beat: f64, offset: f64, takes: Option<Takes>) -> Option<u32> {
+    if s.take.is_some() || !within(beat, 0.0, MAX_BEATS) { return .None }
+    s.begin()
+    let made: Option<u32> = if s.add_track("Rescued recording") is .Some(track) {
+        place_take(mut s, Take { audio: track, beat }, sample, offset, takes)
+    } else { .None }
+    if made.is_some() { s.commit() } else { s.cancel() }
+    made
+}
