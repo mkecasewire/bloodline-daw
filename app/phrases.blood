@@ -127,6 +127,7 @@ pub fn Model.wish_phrase(mut m: Model, index: u64, goal: BuiltinGoal) {
     if m.song.song_key().is_none() && !m.builtin.phrases.asked && !(p.kind is .Drums) {
         m.builtin.phrases.asked = true
         on_song_key(mut m, .Open)
+        m.notice = "Choose the key for “${p.name}”, or close this to add it in C."
     }
 }
 

@@ -425,10 +425,11 @@ priv fn draw_sound(mut v: ui.View<Msg>, m: Model, index: u64, part: Option<u64>)
     let indent = if part.is_some() { 0.0 } else { m.sound_indent(index) }
     // The key in short, such as Am, or the mood of a phrase.
     let key = if written_key(index) is .Some((root, mode)) { "${KEYS[(m.builtin.tonic ?? root).to_u64()]}${if mode == " minor" { "m" } else { "" }}" } else if phrase_of(index) is .Some(p) { mood_word(p.mood) } else { "" }
+    let wide: f64 = if phrase_of(index).is_some() { 50.0 } else { 35.0 }
     let row = if part is .Some(p) { if p == STARS { "starred" } else { "recent" } } else { "sound" }
     v.stack_at(row, index, ui.Box { h: px(FILE_H), style: bg }) { mut v =>
-        write(mut v, name, 30.0 + indent, 5.0, FILES_W - indent - if key.is_empty() { 34.0 } else { 80.0 }, 14.0, ink, ui.Font.sized(11.0, 0))
-        write(mut v, key, FILES_W - 46.0, 5.0, 35.0, 14.0, ink, ui.Font.aligned(10.5, ui.FACE_MONO, .Right))
+        write(mut v, name, 30.0 + indent, 5.0, FILES_W - indent - if key.is_empty() { 34.0 } else { 45.0 + wide }, 14.0, ink, ui.Font.sized(11.0, 0))
+        write(mut v, key, FILES_W - 11.0 - wide, 5.0, wide, 14.0, ink, ui.Font.aligned(10.5, ui.FACE_MONO, .Right))
         let clear = invisible(mut v)
         v.button_box("press", name, .Fill, .Fill, clear, Msg.Builtin { msg: .Place { index } })
         v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, m.builtin_details(index, m.builtin.tonic))
