@@ -5,8 +5,8 @@
 Bloodline opens a Live set (`.als`) and rebuilds its arrangement and its Session View. This replaces the song
 you have open, and you cannot undo it, so [keep a copy](storage.md) first.
 
-1. Click the project name at the top left and choose **Import from Ableton…**, or drop
-   the `.als` file on the page.
+1. Click the project name at the top left and choose **Import from Ableton…**, then
+   **Open one set…**. Or drop the `.als` file on the page.
 2. A set names its recordings but does not hold them. If the Bloodline Companion is connected (see Plugins below), it fetches
    those that are still where the set says, also when their drive has another letter now. For the rest, the window
    shows the folder they are in, or one for each drive. Click **Choose folder…** and pick the first one. Then click
@@ -47,7 +47,7 @@ Those that you can hear come first, then those on muted tracks.
 
 ## Look through all your sets
 
-If you have many sets, choose **Look through Ableton sets…** in the project menu. Click **Choose folder…** and pick the
+If you have many sets, choose **Import from Ableton…** in the project menu. Click **Choose folder…** and pick the
 folder that holds them. Folders inside are searched too. Nothing on your computer is changed.
 
 The list fills while Bloodline reads. For each set it shows when it was changed, its tempo, length and tracks, how many

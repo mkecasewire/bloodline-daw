@@ -347,6 +347,7 @@ pub fn draw_live_sets(mut v: ui.View<Msg>, m: Model) {
             v.row("foot", ui.Box { h: px(SETS_FOOT), gap: 8.0, pad: ui.Insets.xy(14.0, 8.0), align: .Center }) { mut v =>
                 let busy = x.looking || x.waiting > 0
                 button(mut v, "folder", if x.places == 0 { "Choose folder…" } else { "Add folder…" }, if x.places == 0 { .On } else { .Plain }, 116.0, 26.0, false, Msg.LiveSets { msg: .Look { computer: false } })
+                button(mut v, "one", "Open one set…", .Plain, 110.0, 26.0, false, Msg.OpenLiveSet)
                 if m.prefs.companion is .Ready | .Scanning {
                     button(mut v, "computer", "Look on this computer", .Plain, 150.0, 26.0, false, Msg.LiveSets { msg: .Look { computer: true } })
                 }
@@ -363,8 +364,8 @@ priv fn empty_text(m: Model) -> str {
     let x = m.live_sets
     if !x.rows.is_empty() { return "No set matches this." }
     if x.looking || x.places > 0 { return "" }
-    if m.prefs.companion is .Ready | .Scanning { return "Choose the folder with your sets, or let the companion look on all drives. Nothing on your computer is changed." }
-    "Choose the folder with your sets. Folders inside are searched too. Nothing on your computer is changed."
+    if m.prefs.companion is .Ready | .Scanning { return "Choose the folder with your sets, let the companion look on all drives, or open one set. Nothing on your computer is changed." }
+    "Choose the folder with your sets, and folders inside are searched too. Or open one set. Nothing on your computer is changed."
 }
 
 priv fn set_row(mut v: ui.View<Msg>, r: LiveRow, at: u64, w: f64) {
