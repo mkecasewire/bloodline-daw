@@ -1,0 +1,201 @@
+// The panel for backing up all songs and bringing them back. What it does is in backup.js and main.js.
+
+const size = (bytes) => (bytes < 1e6 ? 'under 1 MB' : bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1)} GB`)
+const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
+const length = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
+const date = (time) => (time ? new Date(time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'unknown date')
+
+/** The line about the last backup. */
+export const lastBackup = (last) => (last ? `Last backup: ${new Date(last).toLocaleDateString([], { dateStyle: 'long' })}` : 'No backup yet')
+
+const markup = `
+<style>
+  #backup { width: min(560px, 92vw); max-height: 88dvh; overflow: auto; box-sizing: border-box; padding: 18px;
+    color: var(--text); background: var(--field); border: 1px solid var(--detail-rule); font: 13px/1.45 system-ui, sans-serif }
+  #backup::backdrop { background: #16161630 }
+  #backup h2 { margin: 0; font-size: 16px }
+  #backup p { margin: 10px 0 }
+  #backup small { color: var(--dim-text-ink); font-size: 12px }
+  #backup [data-buttons] { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px }
+  #backup :is(button, select) { border: 1px solid var(--button-edge); border-radius: 0; padding: 5px 10px; color: inherit;
+    background: var(--button); font: inherit; cursor: pointer }
+  #backup button:hover { background: var(--button-hover) }
+  #backup button[data-main] { background: var(--on); border-color: var(--on-edge); color: var(--white-ink) }
+  #backup button:disabled { opacity: .5; cursor: default }
+  #backup :focus-visible { outline: 2px solid var(--outline); outline-offset: 2px }
+  #backup ul { list-style: none; margin: 10px 0; padding: 0; max-height: 40dvh; overflow: auto; border-block: 1px solid var(--soft-rule) }
+  #backup li { display: flex; align-items: center; gap: 10px; padding: 6px 2px }
+  #backup li label { flex: 1; min-width: 0; overflow-wrap: anywhere }
+  #backup li small { display: block }
+  #backup progress { width: 100%; accent-color: var(--on) }
+</style>
+<h2 id="backup-title"></h2>
+<div data-body></div>
+<p data-status role="status"></p>
+<div data-buttons></div>`
+
+/**
+ * Opens the panel. `songs` are the rows of the store, `last` the time of the last backup, `remind` whether to offer one.
+ * `save(progress, signal)` makes a backup and resolves to what to say, or to null if the person changed their mind;
+ * `read(files)` resolves to `{ songs, sounds, settings, note }`; `bring(choice, progress)` brings the chosen parts in and
+ * resolves to what to say. `choice` is `{ songs: [{ song, replace }], sounds, settings }` with `replace` the id of a song.
+ */
+export function openBackup({ songs, last, remind, onRemind, manyFiles, save, read, bring }) {
+  if (document.getElementById('backup')) return
+  const panel = document.createElement('dialog')
+  panel.id = 'backup'
+  panel.setAttribute('aria-labelledby', 'backup-title')
+  panel.innerHTML = markup
+  const [title, body, status, buttons] = ['h2', '[data-body]', '[data-status]', '[data-buttons]'].map((name) => panel.querySelector(name))
+  const picker = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: '.bloodbackup' })
+  let busy = null
+
+  function add(parent, tag, text = '', fields = {}) {
+    const node = Object.assign(document.createElement(tag), { textContent: text }, fields)
+    parent.append(node)
+    return node
+  }
+  function button(text, action, main = false) {
+    const node = add(buttons, 'button', text, { type: 'button', onclick: action })
+    if (main) node.dataset.main = ''
+    return node
+  }
+  function tick(parent, text, checked, fields = {}) {
+    const label = add(parent, 'label')
+    const box = add(label, 'input', '', { type: 'checkbox', checked, ...fields })
+    label.append(` ${text}`)
+    return { label, box }
+  }
+
+  /** Runs `work(progress, signal)` with a bar, and then shows the first page with what it says. */
+  async function run(text, work) {
+    busy = new AbortController()
+    body.replaceChildren()
+    buttons.replaceChildren()
+    const bar = add(body, 'progress', '', { ariaLabel: text })
+    status.textContent = text
+    button('Cancel', () => {
+      busy.abort()
+      status.textContent = 'Stopping…'
+    }).focus()
+    let said = ''
+    try {
+      said = (await work((done, total, name) => {
+        bar.max = total
+        bar.value = done
+        status.textContent = `${text} ${done + 1} of ${total}: ${name}`
+      }, busy.signal)) ?? ''
+    } catch (error) {
+      said = busy.signal.aborted ? 'Stopped. The backup is not finished.' : error.message
+    }
+    busy = null
+    return said
+  }
+
+  function first(said = '') {
+    title.textContent = 'Back up all songs'
+    body.replaceChildren()
+    buttons.replaceChildren()
+    status.textContent = said
+    const total = songs.reduce((sum, song) => sum + song.bytes, 0)
+    add(body, 'p', `Saves ${count(songs.length, 'song')} with their recordings (${size(total)}), your own sounds and your settings. Keep the backup on another disk or online.`)
+    if (manyFiles) add(body, 'p', 'This browser saves it as a download. More than 1 GB comes as several files, and all of them belong to the backup.')
+    add(add(body, 'p'), 'small', 'Earlier versions of songs stay out. So does sound that VST3 plugins have processed: the Bloodline Companion makes it again. On a computer without it, those tracks play without their plugins.')
+    add(body, 'p', lastBackup(last))
+    const { box } = tick(add(body, 'p'), 'Remind me after two weeks with changes', remind)
+    box.onchange = () => onRemind((remind = box.checked))
+    const go = button('Back up', async () => {
+      const said = await run('Backing up song', save)
+      if (said.time) last = said.time
+      first(said.text ?? said)
+    }, true)
+    go.disabled = !songs.length
+    button('Bring songs back…', () => picker.click())
+    button('Close', () => {
+      panel.close()
+      // The event for that comes later, perhaps after a file that should open the panel again.
+      panel.remove()
+    })
+    ;(go.disabled ? buttons.children[1] : go).focus()
+  }
+
+  function choose(found) {
+    title.textContent = 'Bring songs back'
+    body.replaceChildren()
+    buttons.replaceChildren()
+    status.textContent = found.note
+    add(body, 'p', 'The songs are added to the ones here. Choose which.')
+    const list = add(body, 'ul')
+    const rows = found.songs.map((song) => {
+      const here = songs.find((mine) => mine.name === song.name && mine.seconds > 0)
+      const row = add(list, 'li')
+      const { label, box } = tick(row, song.name, !here)
+      add(label, 'small', `${date(song.changed)}, ${length(song.seconds)}, ${size(song.bytes)}${here ? `. A song of that name is here, last changed ${date(here.changed)}.` : ''}`)
+      const how = here && add(row, 'select', '', { ariaLabel: `What to do with ${song.name}` })
+      if (how) for (const text of ['Keep both', 'Replace the one here']) how.add(new Option(text))
+      return { song, here, box, how }
+    })
+    const more = add(body, 'p')
+    const sounds = found.sounds && tick(more, 'Your own sounds, added to the ones here', true).box
+    if (sounds) add(more, 'br')
+    const settings = Object.keys(found.settings).length > 0 && tick(more, 'Your settings, such as theme and size', !songs.some(({ seconds }) => seconds > 0)).box
+    const go = button('Bring back', async () => {
+      const choice = {
+        songs: rows.filter(({ box }) => box.checked).map(({ song, here, how }) => ({ song, replace: how?.selectedIndex === 1 ? here.id : 0 })),
+        sounds: sounds?.checked ? found.sounds : null,
+        settings: settings?.checked ? found.settings : null,
+      }
+      if (!choice.songs.length && !choice.sounds && !choice.settings) {
+        status.textContent = 'Choose what to bring back.'
+        return
+      }
+      const replaced = choice.songs.filter(({ replace }) => replace)
+      if (replaced.length && !go.dataset.sure) {
+        go.dataset.sure = '1'
+        go.textContent = `Yes, replace ${count(replaced.length, 'song')}`
+        status.textContent = `This deletes ${replaced.map(({ song }) => `“${song.name}”`).join(', ')} here, with all earlier versions. You cannot undo that.`
+        return
+      }
+      const said = await run('Bringing back song', (progress, signal) => bring(choice, progress, signal))
+      songs = said.now ?? songs
+      first(said.text ?? said)
+    }, true)
+    list.onchange = () => {
+      delete go.dataset.sure
+      go.textContent = 'Bring back'
+      status.textContent = found.note
+    }
+    button('Back', () => first())
+    go.focus()
+  }
+
+  picker.onchange = async () => {
+    const files = [...picker.files]
+    picker.value = ''
+    if (!files.length) return
+    status.textContent = 'Reading the backup…'
+    try {
+      choose(await read(files))
+    } catch (error) {
+      status.textContent = error.message
+    }
+  }
+  // Esc must not leave work behind that nobody sees.
+  panel.oncancel = (event) => {
+    if (busy) event.preventDefault()
+  }
+  panel.onclose = () => panel.remove()
+  document.body.append(panel)
+  panel.showModal()
+  first()
+  return {
+    /** Shows the songs of files that were dropped or opened elsewhere. */
+    async open(files) {
+      try {
+        choose(await read(files))
+      } catch (error) {
+        status.textContent = error.message
+      }
+    },
+  }
+}

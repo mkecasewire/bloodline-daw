@@ -1,41 +1,74 @@
-// The autosaved project and its decoded samples in IndexedDB. Only JSON and links go into a version.
+// The songs and their decoded samples in IndexedDB. Only JSON and links go into a version.
+//
+// The project store holds the list of songs, and for each one its JSON and its history. The first song has the keys from
+// before there were several, so that nothing had to move.
 import { expiredVersions, summary } from './history.js'
 
 const PROJECT_KEY = 'current'
 const HISTORY_KEY = 'history'
+const SONGS_KEY = 'songs'
+const FIRST = 1
+// The song as the update to several songs found it: its JSON, history and versions. Its audio is kept as well.
+const BACKUP_KEY = 'before-songs'
 // The recording under way, among the samples: what it belongs to under this key, its sound under `[key, frame]` and what
 // was played under `[key, 'notes', number]`.
 const RESCUE_KEY = 'rescue'
-// In localStorage: the project of a page that closed before the database had it.
+// In localStorage, for each song: the project of a page that closed before the database had it.
 const LEFT_KEY = 'bloodline.left'
 const INTERVAL = 10 * 60 * 1000
 // Longer samples are stored in pieces of this many frames. Chromium refuses values over 127 MB.
 const PIECE = 1 << 19
 
-/** Whether this page is the only one that may write; other tabs would overwrite each other's samples. */
-async function claimStorage() {
-  if (!navigator.locks) return true
+/**
+ * Whether this page is the only one that may write a song; another tab would overwrite its samples. Returns
+ * `{ mine, release }`.
+ */
+async function claimSong(id) {
+  if (!navigator.locks) return { mine: true, release() {} }
   return new Promise((resolve) => {
     // The wait covers a reload, where the old page lets go of the lock a moment after the new one starts.
     navigator.locks
-      .request('bloodline-storage', { signal: AbortSignal.timeout(1000) }, () => {
-        resolve(true)
-        return new Promise(() => {})
-      })
+      .request(`bloodline-song:${id}`, { signal: AbortSignal.timeout(1000) }, () =>
+        new Promise((release) => resolve({ mine: true, release })))
       // Where locks are refused, so is the database, and that gets its own message.
-      .catch((error) => resolve(error.name === 'SecurityError'))
+      .catch((error) => resolve({ mine: error.name === 'SecurityError', release() {} }))
   })
+}
+
+/** Part of the update itself: if this copy cannot be made, the old database stays as it is. */
+function backUp(tx) {
+  const projects = tx.objectStore('project')
+  const versions = tx.objectStore('versions')
+  const json = projects.get(PROJECT_KEY)
+  const history = projects.get(HISTORY_KEY)
+  history.onsuccess = () => {
+    if (!json.result) return
+    const copy = { json: json.result, history: history.result, versions: new Map() }
+    const ids = (copy.history?.versions ?? []).map(({ id }) => id)
+    const next = () => {
+      const id = ids.pop()
+      if (id === undefined) return projects.put(copy, BACKUP_KEY)
+      versions.get(id).onsuccess = ({ target }) => {
+        copy.versions.set(id, target.result)
+        next()
+      }
+    }
+    next()
+  }
 }
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('bloodline', 2)
-    request.onupgradeneeded = ({ oldVersion }) => {
+    const request = indexedDB.open('bloodline', 3)
+    // Version 3 changed no store. It keeps out pages from before there were several songs, which would delete the audio
+    // of every song but theirs.
+    request.onupgradeneeded = ({ target: { transaction }, oldVersion }) => {
       if (!oldVersion) {
         request.result.createObjectStore('project')
         request.result.createObjectStore('samples')
       }
-      request.result.createObjectStore('versions')
+      if (oldVersion < 2) request.result.createObjectStore('versions')
+      if (oldVersion) backUp(transaction)
     }
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
@@ -113,28 +146,88 @@ function getSample(samples, key) {
   return found
 }
 
-function collect(samples, history) {
+const blankHistory = () => ({ revision: 0, links: new Map(), staged: new Map(), versions: [] })
+
+const songKey = (key, song) => (song === FIRST ? key : `${key}:${song}`)
+const versionKey = (id, song) => (song === FIRST ? id : `${song}:${id}`)
+
+function usedKeys(history) {
   const used = new Set([...history.links.values(), ...history.staged.values()])
   for (const version of history.versions) {
     for (const key of version.links.values()) used.add(key)
   }
-  const keys = samples.getAllKeys()
-  keys.onsuccess = () => {
-    for (const key of keys.result) {
-      const owner = Array.isArray(key) ? key[0] : key
-      if (owner !== RESCUE_KEY && !used.has(owner)) samples.delete(key)
+  return used
+}
+
+/** Deletes every sample that is not in `used` and that none of the songs `others` has. Cut off recordings stay, except `gone`. */
+function collect(projects, samples, others, used, gone) {
+  let legacy = false
+  projects.get(BACKUP_KEY).onsuccess = ({ target: { result } }) => {
+    if (result?.history) for (const key of usedKeys(result.history)) used.add(key)
+    // From before versions. What it uses is not known without reading it.
+    else if (result) legacy = true
+    next()
+  }
+  function next() {
+    if (others.length) {
+      const song = others.pop()
+      projects.get(songKey(HISTORY_KEY, song)).onsuccess = ({ target: { result } }) => {
+        if (result) for (const key of usedKeys(result)) used.add(key)
+        // From before versions, and never opened since because it cannot be read. What it uses is unknown.
+        else if (song === FIRST) projects.get(PROJECT_KEY).onsuccess = ({ target }) => (legacy ||= !!target.result)
+        next()
+      }
+      return
+    }
+    const keys = samples.getAllKeys()
+    keys.onsuccess = () => {
+      for (const key of keys.result) {
+        const whole = Array.isArray(key) ? key[0] : key
+        if (whole !== gone && String(whole).startsWith(RESCUE_KEY)) continue
+        if (!used.has(whole) && !(legacy && typeof whole === 'number')) samples.delete(key)
+      }
     }
   }
 }
 
-function remove(history, versions, ids) {
-  for (const id of ids) versions.delete(id)
+const otherSongs = (list, song) => [...new Set([FIRST, ...list.songs.map(({ id }) => id)])].filter((id) => id !== song)
+
+/** What the list of songs says about a saved one. */
+function describe(json) {
+  try {
+    const { project, samples } = JSON.parse(new TextDecoder().decode(json))
+    const bytes = samples.reduce((sum, { frames, channels }) => sum + (frames * channels * 4 || 0), json.length)
+    return { name: project.name, seconds: summary(json).seconds, bytes }
+  } catch {
+    return { name: 'Untitled', seconds: 0, bytes: json?.length ?? 0 }
+  }
+}
+
+function renamed(json, name) {
+  const saved = JSON.parse(new TextDecoder().decode(json))
+  saved.project.name = name
+  return new TextEncoder().encode(JSON.stringify(saved))
+}
+
+/** Whether nobody would miss a saved project: it has no tracks and no audio. */
+function isBlank(json) {
+  if (!json) return true
+  try {
+    const { project, samples } = JSON.parse(new TextDecoder().decode(json))
+    return !project.tracks.length && !samples.length
+  } catch {
+    return false
+  }
+}
+
+function remove(history, versions, ids, song) {
+  for (const id of ids) versions.delete(versionKey(id, song))
   history.versions = history.versions.filter((v) => !ids.includes(v.id))
   if (ids.includes(history.snapshot)) history.snapshot = undefined
 }
 
 // The snapshot id stays valid across unchanged autosaves. Naming one pins it in place.
-function keep(history, versions, json, time, match, name = '') {
+function keep(history, versions, song, json, time, match, name = '') {
   if (!json) return false
   const existing = history.versions.find((v) => v.id === match)
   if (existing) {
@@ -144,7 +237,7 @@ function keep(history, versions, json, time, match, name = '') {
   }
   const id = history.revision
   history.versions.unshift({ id, time, name, ...summary(json), links: history.links })
-  versions.put(json, id)
+  versions.put(json, versionKey(id, song))
   history.snapshot = id
   return id
 }
@@ -159,45 +252,68 @@ function transaction(db, mode, run) {
   })
 }
 
-function readLeft() {
+const leftKey = (song) => (song === FIRST ? LEFT_KEY : `${LEFT_KEY}:${song}`)
+
+function readLeft(song) {
   try {
-    const text = localStorage.getItem(LEFT_KEY)
+    const text = localStorage.getItem(leftKey(song))
     return text && new TextEncoder().encode(text)
   } catch {
     return null
   }
 }
 
-function dropLeft() {
-  try { localStorage.removeItem(LEFT_KEY) } catch {}
+function dropLeft(song) {
+  try { localStorage.removeItem(leftKey(song)) } catch {}
 }
 
-/** Opens storage. The optional clock returns milliseconds since the epoch. */
-export async function openStore(report, now = Date.now) {
-  const owner = await claimStorage()
-  let db, current, history
-  try {
-    db = await openDatabase()
-    db.onversionchange = () => db.close()
-    await transaction(db, 'readonly', (projects) => {
-      const saved = projects.get(PROJECT_KEY)
-      saved.onsuccess = () => { current = saved.result }
-      const index = projects.get(HISTORY_KEY)
-      index.onsuccess = () => { history = index.result }
-    })
-  } catch (error) {
-    db = null
-    report(`This project cannot be saved in the browser: ${explain(error)}. It will be lost when you close the page.`, error)
-  }
-  let writable = !!db && owner
-  let asked = false
-  if (!owner) report('Bloodline is already open in another tab. Changes made in this one are not saved.')
-  // The original store used numeric ids directly. Leave its PCM in place and do
-  // not collect anything if we cannot tell which files the old project needs.
+/**
+ * Opens storage with the song `wanted`, or else the one used last. The optional clock returns milliseconds since the
+ * epoch.
+ */
+export async function openStore(report, now = Date.now, wanted) {
+  let db
+  // The open song: its number, last saved JSON and history, and whether this tab may write it.
+  let song = FIRST
+  let current
+  let history = blankHistory()
+  let writable = false
   let unreadable = false
-  if (!history) {
-    history = { revision: 0, links: new Map(), staged: new Map(), versions: [] }
-    if (current) {
+  let last = now()
+  let release = () => {}
+  const unsaved = new Map()
+  let asked = false
+
+  const readList = async () =>
+    (await transaction(db, 'readonly', (projects) => projects.get(SONGS_KEY))) ?? { next: FIRST + 1, last: FIRST, songs: [] }
+
+  /** Everything about the open song, to go back to it when opening another one fails. */
+  const state = () => ({ song, current, history, writable, unreadable, last, release, waiting: [...unsaved] })
+  function resume(old) {
+    ;({ song, current, history, writable, unreadable, last, release } = old)
+    unsaved.clear()
+    for (const [id, sample] of old.waiting) unsaved.set(id, sample)
+  }
+
+  /** Makes a song the open one, without letting go of the one before. */
+  async function load(id) {
+    let json, found
+    await transaction(db, 'readonly', (projects) => {
+      projects.get(songKey(PROJECT_KEY, id)).onsuccess = ({ target }) => (json = target.result)
+      projects.get(songKey(HISTORY_KEY, id)).onsuccess = ({ target }) => (found = target.result)
+    })
+    const { mine, release: free } = await claimSong(id)
+    song = id
+    current = json
+    history = found ?? blankHistory()
+    writable = mine
+    unreadable = false
+    release = free
+    unsaved.clear()
+    if (!mine) report('This song is already open in another tab. Changes made in this one are not saved.')
+    // The original store used numeric ids directly. Leave its PCM in place and do
+    // not collect anything if we cannot tell which files the old project needs.
+    if (!found && current) {
       try {
         const ids = savedAudioIds(current)
         if (!ids) throw Error('Invalid sample list')
@@ -208,28 +324,70 @@ export async function openStore(report, now = Date.now) {
         writable = false
       }
     }
+    last = now()
+    // What the last page left goes first, because it may need audio that was only staged. Without locks, another tab may
+    // have saved something newer.
+    const left = writable && navigator.locks && readLeft(id)
+    if (left) {
+      // Not the moment to ask for lasting storage.
+      const before = asked
+      asked = true
+      await save(left)
+      asked = before
+    }
+    // With an exclusive lock we can reclaim unfinished imports. Otherwise another
+    // writer may still need them, so wait for an actual edit to check the revision.
+    const staged = history.staged.size
+    history.staged.clear()
+    const needsOpeningSave = staged || (current && !history.snapshot) || expiredVersions(history.versions, last).length
+    if (writable && needsOpeningSave && (!staged || navigator.locks)) await checkpoint('')
+  }
+
+  /** Makes a new song the open one. It is not in the list until something is saved in it. */
+  async function loadBlank() {
+    let id = 0
+    await transaction(db, 'readwrite', (projects) => {
+      projects.get(SONGS_KEY).onsuccess = ({ target }) => {
+        const list = target.result ?? { next: FIRST + 1, last: FIRST, songs: [] }
+        id = list.next++
+        // One that could never be saved is not in the list yet.
+        if (current && !list.songs.some((x) => x.id === song)) {
+          list.songs.push({ id: song, changed: now(), ...describe(current) })
+        }
+        projects.put(list, SONGS_KEY)
+      }
+    })
+    await load(id)
   }
 
   // A transaction sees either the entire change or none of it. Check the revision
   // under the write lock too, for browsers without Web Locks and stale tabs.
-  async function commit(change) {
+  async function commit(change, json = current) {
     let next, result, failure
     try {
       await transaction(db, 'readwrite', (projects, samples, versions, tx) => {
-        const index = projects.get(HISTORY_KEY)
-        index.onsuccess = () => {
+        const index = projects.get(songKey(HISTORY_KEY, song))
+        projects.get(SONGS_KEY).onsuccess = ({ target }) => {
           try {
             if ((index.result?.revision ?? 0) !== history.revision) {
               writable = false
               throw Error('Another tab changed this project. Reload before saving.')
             }
+            const before = index.result && usedKeys(index.result)
             next = index.result ?? structuredClone(history)
             // Staging belongs to the importing page, never to a subsequent session.
             next.staged = new Map(history.staged)
             next.revision++
             result = change(next, versions, projects, samples)
-            projects.put(next, HISTORY_KEY)
-            collect(samples, next)
+            projects.put(next, songKey(HISTORY_KEY, song))
+            const list = target.result ?? { next: FIRST + 1, last: FIRST, songs: [] }
+            const old = list.songs.find(({ id }) => id === song)
+            const changed = json === current && old ? old.changed : now()
+            list.songs = [...list.songs.filter((x) => x !== old), { id: song, changed, ...describe(json) }]
+            list.last = song
+            projects.put(list, SONGS_KEY)
+            const used = usedKeys(next)
+            if (!before || [...before].some((key) => !used.has(key))) collect(projects, samples, otherSongs(list, song), used)
           } catch (error) {
             failure = error
             tx.abort()
@@ -245,15 +403,15 @@ export async function openStore(report, now = Date.now) {
 
   // Space from an aborted transaction is not reclaimed. Commit each eviction
   // separately before retrying, always keeping the current audio and restore target.
-  async function write(change, target) {
+  async function write(change, target, json) {
     for (;;) {
       try {
-        return await commit(change)
+        return await commit(change, json)
       } catch (error) {
         if (error?.name !== 'QuotaExceededError') throw error
         const oldest = history.versions.findLast((v) => !v.name && v.id !== target)
         if (!oldest) throw error
-        await commit((next, versions) => remove(next, versions, [oldest.id]))
+        await commit((next, versions) => remove(next, versions, [oldest.id], song))
         report('Storage is running low. Removed the oldest unnamed project version.')
       }
     }
@@ -269,14 +427,13 @@ export async function openStore(report, now = Date.now) {
     if (sameBytes(await readVersion(latest.id), current)) return latest.id
   }
 
-  let last = now()
   async function checkpoint(name) {
     const time = now()
     try {
       const match = await matchingSnapshot()
       const id = await write((next, versions) => {
-        remove(next, versions, expiredVersions(next.versions, time))
-        return keep(next, versions, current, time, match, name)
+        remove(next, versions, expiredVersions(next.versions, time), song)
+        return keep(next, versions, song, current, time, match, name)
       })
       last = time
       return id
@@ -285,24 +442,20 @@ export async function openStore(report, now = Date.now) {
       return false
     }
   }
-  const unsaved = new Map()
-  // What the last page left goes first, because it may need audio that was only staged. Without locks, another tab may
-  // have saved something newer.
-  if (writable && navigator.locks) {
-    const left = readLeft()
-    // Not the moment to ask for lasting storage.
-    asked = true
-    if (left) await save(left)
-    asked = false
+  try {
+    db = await openDatabase()
+    db.onversionchange = () => db.close()
+    const list = await readList()
+    // A new song may be only in what its page left.
+    const known = (id) => list.songs.some((x) => x.id === id) || (id && readLeft(id))
+    await load([wanted, list.last, list.songs[0]?.id].find(known) ?? FIRST)
+  } catch (error) {
+    db = null
+    writable = false
+    report(`This project cannot be saved in the browser: ${explain(error)}. It will be lost when you close the page.`, error)
   }
-  // With an exclusive lock we can reclaim unfinished imports. Otherwise another
-  // writer may still need them, so wait for an actual edit to check the revision.
-  const staged = history.staged.size
-  history.staged.clear()
-  const needsOpeningSave = staged || (current && !history.snapshot) || expiredVersions(history.versions, last).length
-  if (writable && needsOpeningSave && (!staged || navigator.locks)) await checkpoint('')
 
-  // The host can call putSample, saveProject and clear without awaiting them.
+  // The host can call putSample and saveProject without awaiting them.
   // Keep their order even when a write needs a second transaction to recover space.
   let jobs = Promise.resolve()
   function enqueue(job) {
@@ -310,10 +463,33 @@ export async function openStore(report, now = Date.now) {
     jobs = result.catch(() => {})
     return result
   }
+  const audioKey = ({ revision }, id) => (song === FIRST ? `audio:${revision}:${id}` : `audio:${song}:${revision}:${id}`)
   function stage(next, samples, id, sample) {
-    const key = `audio:${next.revision}:${id}`
+    const key = audioKey(next, id)
     putSample(samples, key, sample)
     next.staged.set(id, key)
+  }
+
+  /** Lets go of the song from before the update, once what was just saved can be read back with all its audio. */
+  async function dropBackup() {
+    const kept = await transaction(db, 'readonly', (projects) => projects.get(BACKUP_KEY))
+    if (!kept) return
+    let saved, index, keys
+    await transaction(db, 'readonly', (projects, samples) => {
+      projects.get(PROJECT_KEY).onsuccess = ({ target }) => (saved = target.result)
+      projects.get(HISTORY_KEY).onsuccess = ({ target }) => (index = target.result)
+      samples.getAllKeys().onsuccess = ({ target }) => (keys = new Set(target.result))
+    })
+    // Every sample had its audio before, unless it was already lost then.
+    const old = kept.history ?? { links: new Map([...(savedSampleIds(kept.json) ?? [])].map((id) => [id, id])) }
+    const lost = (id) => old.links.has(id) && !keys.has(old.links.get(id))
+    const whole = [...savedSampleIds(saved)].every((id) => keys.has(index.links.get(id)) || lost(id))
+    if (!whole || !sameBytes(saved, current)) return
+    await transaction(db, 'readwrite', (projects, samples) => {
+      projects.delete(BACKUP_KEY)
+      projects.get(SONGS_KEY).onsuccess = ({ target }) =>
+        collect(projects, samples, otherSongs(target.result, FIRST), usedKeys(index))
+    })
   }
 
   async function save(json) {
@@ -337,12 +513,13 @@ export async function openStore(report, now = Date.now) {
           next.links = links
           next.staged.clear()
           if (changed) next.snapshot = undefined
-          projects.put(json, PROJECT_KEY)
-        })
+          projects.put(json, songKey(PROJECT_KEY, song))
+        }, undefined, json)
         current = json
         unsaved.clear()
+        if (changed && song === FIRST) await dropBackup().catch((error) => console.warn('The copy from before the update stays', error))
       }
-      dropLeft()
+      dropLeft(song)
       // Saving the live project must still succeed if there is no room for a copy.
       if (first) last = now()
       if (now() - last >= INTERVAL && !history.snapshot) await checkpoint('')
@@ -361,25 +538,22 @@ export async function openStore(report, now = Date.now) {
   }
 
   // Save the outgoing project, then replace the bytes and links together.
-  async function replace(id) {
+  async function restore(id) {
     if (!writable) return false
-    const restoring = id !== undefined
     try {
-      const json = restoring ? await readVersion(id) : undefined
-      if (restoring && !json) return false
+      const json = await readVersion(id)
+      if (!json) return false
       const time = now()
       const match = await matchingSnapshot()
       await write((next, versions, projects) => {
-        if (!unreadable) keep(next, versions, current, time, match)
+        keep(next, versions, song, current, time, match)
         next.staged.clear()
-        next.links = restoring ? next.versions.find((v) => v.id === id).links : new Map()
+        next.links = next.versions.find((v) => v.id === id).links
         next.snapshot = id
-        if (restoring) projects.put(json, PROJECT_KEY)
-        else projects.delete(PROJECT_KEY)
-      }, id)
+        projects.put(json, songKey(PROJECT_KEY, song))
+      }, id, json)
       current = json
-      dropLeft()
-      unreadable = false
+      dropLeft(song)
       unsaved.clear()
       last = time
       return true
@@ -389,11 +563,65 @@ export async function openStore(report, now = Date.now) {
     }
   }
 
-  function readVersion(id) {
-    if (!history?.versions.some((v) => v.id === id)) return
-    return transaction(db, 'readonly', (_, samples, versions) => versions.get(id))
+  /** Opens another song with `enter`. If that fails, the one before stays open. */
+  async function change(enter) {
+    const before = state()
+    try {
+      await enter()
+    } catch (error) {
+      if (release !== before.release) release()
+      resume(before)
+      throw error
+    }
+    if (release !== before.release) before.release()
   }
 
+  /** The next project gets a song of its own, unless the open one has nothing in it. */
+  async function startSong() {
+    if (writable && isBlank(current) && !history.versions.length && !history.staged.size && !unsaved.size) return
+    await loadBlank()
+  }
+
+  /** Large audio takes seconds, and people go on working meanwhile: that stays in the song before, or in a version of this one. */
+  async function keepLate(from, before, late) {
+    if (!late || isBlank(late) || (before && sameBytes(late, before))) return
+    if (from === song) return write((next, versions) => { keep(next, versions, song, late, now()); next.snapshot = undefined }, undefined, current)
+    await transaction(db, 'readwrite', (projects) => {
+      projects.put(late, songKey(PROJECT_KEY, from))
+      projects.get(SONGS_KEY).onsuccess = ({ target }) => {
+        const row = target.result?.songs.find((x) => x.id === from)
+        if (!row) return
+        Object.assign(row, { changed: now(), ...describe(late) })
+        projects.put(target.result, SONGS_KEY)
+      }
+    })
+  }
+
+  /** Changes a song that is not open here, in one transaction. False if another tab has it open. */
+  async function changeOther(id, work) {
+    const { mine, release: free } = await claimSong(id)
+    if (!mine) return false
+    try {
+      await transaction(db, 'readwrite', (projects, samples, versions) => {
+        projects.get(SONGS_KEY).onsuccess = ({ target }) => {
+          const list = target.result
+          const row = list?.songs.find((x) => x.id === id)
+          if (row) work(row, list, projects, samples, versions)
+        }
+      })
+      return true
+    } finally {
+      free()
+    }
+  }
+
+  function readVersion(id) {
+    if (!history?.versions.some((v) => v.id === id)) return
+    return transaction(db, 'readonly', (_, samples, versions) => versions.get(versionKey(id, song)))
+  }
+
+  // Each song has its own, because another tab may be recording into another one.
+  const rescueKey = () => songKey(RESCUE_KEY, song)
   // The recording under way. Each write stands alone, because the project does not know about it yet.
   let keeping = false
   async function keepPieces(pieces) {
@@ -409,10 +637,11 @@ export async function openStore(report, now = Date.now) {
   function dropRescue() {
     keeping = false
     if (!writable) return
+    const mine = rescueKey()
     return transaction(db, 'readwrite', (_, samples) => {
       const keys = samples.getAllKeys()
       keys.onsuccess = () => {
-        for (const key of keys.result) if (key === RESCUE_KEY || key[0] === RESCUE_KEY) samples.delete(key)
+        for (const key of keys.result) if (key === mine || key[0] === mine) samples.delete(key)
       }
     }).catch((error) => console.warn('An old recording was not cleared.', error))
   }
@@ -425,14 +654,15 @@ export async function openStore(report, now = Date.now) {
   async function readRescue() {
     if (!writable) return
     let info
+    const mine = rescueKey()
     const pieces = []
     const played = []
     await transaction(db, 'readonly', (_, samples) => {
-      samples.get(RESCUE_KEY).onsuccess = ({ target }) => (info = target.result)
+      samples.get(mine).onsuccess = ({ target }) => (info = target.result)
       const keys = samples.getAllKeys()
       keys.onsuccess = () => {
         for (const key of keys.result) {
-          if (!Array.isArray(key) || key[0] !== RESCUE_KEY) continue
+          if (!Array.isArray(key) || key[0] !== mine) continue
           if (key[1] === 'notes') samples.get(key).onsuccess = ({ target }) => played.push([key[2], target.result])
           else pieces.push(key)
         }
@@ -478,10 +708,10 @@ export async function openStore(report, now = Date.now) {
       begin: (info) => enqueue(async () => {
         await dropRescue()
         keeping = true
-        await keepPieces([[info, RESCUE_KEY]])
+        await keepPieces([[info, rescueKey()]])
       }),
-      piece: (frame, channels) => enqueue(() => keepPieces(channels.map((data, i) => [data, [RESCUE_KEY, frame, i]]))),
-      notes: (number, part) => enqueue(() => keepPieces([[part, [RESCUE_KEY, 'notes', number]]])),
+      piece: (frame, channels) => enqueue(() => keepPieces(channels.map((data, i) => [data, [rescueKey(), frame, i]]))),
+      notes: (number, part) => enqueue(() => keepPieces([[part, [rescueKey(), 'notes', number]]])),
       end: () => enqueue(dropRescue),
       read: () => enqueue(readRescue),
       sound: (channel) => enqueue(() => readSound(channel)),
@@ -500,9 +730,9 @@ export async function openStore(report, now = Date.now) {
     leave(json) {
       if (!writable || !navigator.locks || swaps || sameBytes(current, json)) return
       try {
-        localStorage.setItem(LEFT_KEY, new TextDecoder().decode(json))
+        localStorage.setItem(leftKey(song), new TextDecoder().decode(json))
       } catch {
-        dropLeft()
+        dropLeft(song)
       }
     },
 
@@ -533,69 +763,145 @@ export async function openStore(report, now = Date.now) {
 
     writable: () => writable,
     protect() { writable = false },
-    clear: () => swap(async () => {
-      writable = !!db && owner
-      if (!writable) unsaved.clear()
-      // The host has already switched to a blank project. If the backup fails,
-      // do not let its next automatic save overwrite the old song.
-      writable = await replace()
-      return writable
+
+    /** The number of the open song. */
+    song: () => song,
+
+    /** The songs, the last changed first: `{ id, name, changed, seconds, bytes }`. */
+    songs: () => enqueue(async () => {
+      if (!db) return []
+      const { songs } = await readList()
+      return songs.sort((a, b) => b.changed - a.changed || b.id - a.id)
     }),
 
     /**
-     * Replaces the project and all its audio in one transaction: closing the page or running out of space leaves the old
-     * project. `progress(done, total)` counts audio files. `latest()` gives the old project as it is once
-     * the audio is stored, so that changes made meanwhile are kept as a version. In a page that cannot save, it all stays in
-     * memory.
+     * Any song as it was last saved, `{ json, samples, missing }` with the number of recordings that are not there. Read at
+     * once, so that another tab cannot change it halfway. Undefined if there is no such song.
+     */
+    wholeSong: (id) => enqueue(async () => {
+      let json, history
+      const reads = new Map()
+      await transaction(db, 'readonly', (projects, samples) => {
+        projects.get(songKey(PROJECT_KEY, id)).onsuccess = ({ target }) => (json = target.result)
+        projects.get(songKey(HISTORY_KEY, id)).onsuccess = ({ target }) => {
+          if (!json) return
+          for (const sample of savedSampleIds(json) ?? []) reads.set(sample, getSample(samples, target.result?.links.get(sample) ?? sample))
+        }
+      })
+      if (!json) return
+      const samples = new Map([...reads].flatMap(([key, read]) => (read.result ? [[key, read.result]] : [])))
+      return { json, samples, missing: reads.size - samples.size }
+    }),
+
+    /** The saved JSON of any song. */
+    readSong: (id) => enqueue(() => transaction(db, 'readonly', (projects) => projects.get(songKey(PROJECT_KEY, id)))),
+
+    /** Leaves the open song as it was last saved and starts an empty one. */
+    newSong: () => swap(async () => {
+      if (db) return change(startSong)
+      current = undefined
+      history = blankHistory()
+      unsaved.clear()
+    }),
+
+    /** Leaves the open song as it was last saved and opens another one. */
+    openSong: (id) => swap(async () => {
+      if (id === song) return
+      await change(() => load(id))
+      // Not worth failing for when the disk is full.
+      await transaction(db, 'readwrite', (projects) => {
+        projects.get(SONGS_KEY).onsuccess = ({ target }) => projects.put({ ...target.result, last: id }, SONGS_KEY)
+      }).catch((error) => console.warn('The song is not remembered as the last one', error))
+    }),
+
+    /** Adds a copy as it was last saved, without its versions. Both share their audio. */
+    copySong: (id) => enqueue(() =>
+      transaction(db, 'readwrite', (projects) => {
+        projects.get(SONGS_KEY).onsuccess = ({ target }) => {
+          const list = target.result
+          const row = list?.songs.find((x) => x.id === id)
+          if (!row) return
+          const saved = projects.get(songKey(PROJECT_KEY, id))
+          projects.get(songKey(HISTORY_KEY, id)).onsuccess = ({ target }) => {
+            if (!saved.result || !target.result) return
+            const to = list.next++
+            const json = renamed(saved.result, `${row.name} copy`)
+            projects.put(json, songKey(PROJECT_KEY, to))
+            projects.put({ ...blankHistory(), links: target.result.links }, songKey(HISTORY_KEY, to))
+            list.songs.push({ id: to, changed: now(), ...describe(json) })
+            projects.put(list, SONGS_KEY)
+          }
+        }
+      })),
+
+    /** Renames a song that is not open here. False if another tab has it open. */
+    renameSong: (id, name) => enqueue(() => id !== song && changeOther(id, (row, list, projects) => {
+      projects.get(songKey(PROJECT_KEY, id)).onsuccess = ({ target }) => {
+        if (!target.result) return
+        projects.put(renamed(target.result, name), songKey(PROJECT_KEY, id))
+        row.name = name
+        projects.put(list, SONGS_KEY)
+      }
+    })),
+
+    /** Deletes a song that is not open here, with its versions and the audio no other song has. False as above. */
+    deleteSong: (id) => enqueue(() => id !== song && changeOther(id, (row, list, projects, samples, versions) => {
+      projects.get(songKey(HISTORY_KEY, id)).onsuccess = ({ target }) => {
+        for (const version of target.result?.versions ?? []) versions.delete(versionKey(version.id, id))
+        projects.delete(songKey(PROJECT_KEY, id))
+        projects.delete(songKey(HISTORY_KEY, id))
+        if (id === FIRST) projects.delete(BACKUP_KEY)
+        dropLeft(id)
+        list.songs = list.songs.filter((x) => x !== row)
+        projects.put(list, SONGS_KEY)
+        collect(projects, samples, otherSongs(list, id), new Set(), songKey(RESCUE_KEY, id))
+      }
+    })),
+
+    /**
+     * Puts a project and all its audio in a song of its own, in one transaction: closing the page or running out of space
+     * leaves nothing of it, and the song before stays open. `progress(done, total)` counts audio files. `latest()` gives the
+     * song before as it is once the audio is stored, so that it keeps what was changed meanwhile. In a page that cannot
+     * save, it all stays in memory.
      */
     openProject: (json, samples, progress = () => {}, latest = () => null) => swap(async () => {
-      const before = writable
-      writable = !!db && owner
-      if (!writable) {
-        history.links = new Map()
-        history.staged = new Map()
+      if (!db) {
+        history = blankHistory()
         unsaved.clear()
         for (const [id, sample] of samples) unsaved.set(id, sample)
         return true
       }
       try {
-        const time = now()
-        const match = await matchingSnapshot()
-        const audio = [...samples]
-        await write((next, versions, projects, stored) => {
-          if (!unreadable) keep(next, versions, current, time, match)
-          const { links } = next
-          next.staged.clear()
-          next.snapshot = undefined
-          // New keys, because the old project may use the same ids.
-          next.links = new Map(audio.map(([id]) => [id, `audio:${next.revision}:${id}`]))
-          projects.put(json, PROJECT_KEY)
-          // Large audio takes seconds, and people go on working meanwhile.
-          function keepLate() {
-            const late = !unreadable && latest()
-            if (!late || sameBytes(late, current)) return
-            const id = next.revision
-            next.versions = [{ id, time, name: '', ...summary(late), links }, ...next.versions.filter((v) => v.id !== id)]
-            versions.put(late, id)
-            projects.put(next, HISTORY_KEY)
+        const [from, before] = [song, current]
+        await change(async () => {
+          await startSong()
+          const audio = [...samples]
+          if (!writable) {
+            for (const [id, sample] of audio) unsaved.set(id, sample)
+            return
           }
-          // One after another, so that the browser copies only one at a time.
-          function put(done) {
-            progress(done, audio.length)
-            if (done === audio.length) return keepLate()
-            const [id, sample] = audio[done]
-            putSample(stored, next.links.get(id), sample, () => put(done + 1))
-          }
-          put(0)
+          await write((next, versions, projects, stored) => {
+            next.staged.clear()
+            next.snapshot = undefined
+            next.links = new Map(audio.map(([id]) => [id, audioKey(next, id)]))
+            projects.put(json, songKey(PROJECT_KEY, song))
+            // One after another, so that the browser copies only one at a time.
+            function put(done) {
+              progress(done, audio.length)
+              if (done === audio.length) return
+              const [id, sample] = audio[done]
+              putSample(stored, next.links.get(id), sample, () => put(done + 1))
+            }
+            put(0)
+          }, undefined, json)
+          current = json
+          unsaved.clear()
+          last = now()
+          await keepLate(from, before, latest())
         })
-        current = json
-        dropLeft()
-        unreadable = false
-        unsaved.clear()
-        last = time
+        dropLeft(song)
         return true
       } catch (error) {
-        writable &&= before
         report(`The project file was not opened: ${explain(error)}. Your project has not changed.`)
         return false
       }
@@ -605,11 +911,11 @@ export async function openStore(report, now = Date.now) {
     versions: () => enqueue(() => history?.versions.map(({ links, ...info }) => info) ?? []),
     keepVersion: (name = '') => enqueue(() => writable && checkpoint(name.trim())),
     readVersion: (id) => enqueue(() => readVersion(id)),
-    restoreVersion: (id) => swap(() => id !== undefined && replace(id)),
+    restoreVersion: (id) => swap(() => id !== undefined && restore(id)),
     deleteVersion: (id) => enqueue(async () => {
       if (!writable || !history.versions.some((v) => v.id === id)) return false
       try {
-        await commit((next, versions) => remove(next, versions, [id]))
+        await commit((next, versions) => remove(next, versions, [id], song))
         return true
       } catch (error) {
         report(`Could not delete the project version: ${explain(error)}.`, error)
