@@ -1,0 +1,38 @@
+# The arrangement
+
+[First song and guide index](README.md) · [Time and tempo](time.md) · [Shortcuts](shortcuts.md)
+
+Time runs from left to right. Each row is a **track**. A **clip** plays part or all of a file
+on that track. You can use the same file in several clips and trim each one differently.
+
+## Grab the right part
+
+| Grab here | What happens |
+| --- | --- |
+| Name strip across the top of a clip | Click to select the clip. Drag to move it along the track or to another row. Shift-click another strip to add or remove that clip. |
+| Waveform (the picture of the sound) | Click to place the start marker and clear the selection. Drag across the sound to select a stretch of time. Drag across rows to include more tracks. |
+| Left or right edge, halfway down | Drag inward to trim. Drag back out to reveal more of the original recording, up to the end of the file. |
+| Small square just under the name strip | Pull the left one to the right to fade in, or the right one to the left to fade out. Zoom in if you can't see the handles. |
+
+**Watch where you drop.** Moving a clip over another on the same track replaces the covered
+part. Use **Undo** if you lose a phrase. To hear both at once, put them on separate tracks.
+
+## Make a cut
+
+Select a name strip, then click the numbered ruler above the tracks where you want the cut.
+Choose **Split** at the bottom. Both pieces stay selected. Click just one name strip before
+moving or deleting that piece.
+
+For a break in the middle, drag across the waveform and press **Delete**. The music after
+the gap stays in time. To repeat a section instead, select it and use the
+[duplicate shortcut](shortcuts.md).
+
+## Fine adjustments
+
+Select a clip to see its details at the bottom. If they're missing, make the browser window
+taller. Click a value, type and press **Enter**. **Start** moves the clip. **End** and
+**Length** trim its right edge. In 4/4, `3.1.1` means the start of bar 3, while a length of
+`2.0.0` means two whole bars. Enter fades in seconds.
+
+On the right, drag a track name up or down to change the order. Double-click the name to
+rename the track. Its triangle opens a menu with colours, **Duplicate** and **Delete**.
