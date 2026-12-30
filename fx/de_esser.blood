@@ -6,10 +6,10 @@
 /// split for `Listen` mode.
 namespace fx
 
-priv const DE_ESS_FREQ: u64 = 0
-priv const DE_ESS_THRESHOLD: u64 = 1
-priv const DE_ESS_RANGE: u64 = 2
-priv const DE_ESS_LISTEN: u64 = 3
+priv const DE_ESS_FREQ: u64 = catalog.DE_ESS_FREQ
+priv const DE_ESS_THRESHOLD: u64 = catalog.DE_ESS_THRESHOLD
+priv const DE_ESS_RANGE: u64 = catalog.DE_ESS_RANGE
+priv const DE_ESS_LISTEN: u64 = catalog.DE_ESS_LISTEN
 
 priv const DE_ESS_Q: f64 = 1.5
 priv const DE_ESS_DET_ATT_MS: f64 = 1.0
@@ -18,16 +18,6 @@ priv const DE_ESS_RED_ATT_MS: f64 = 1.0
 priv const DE_ESS_RED_REL_MS: f64 = 50.0
 /// `-ln(10) / 20`, to turn positive attenuation in dB into linear gain via `exp`.
 priv const DE_ESS_DB_TO_LN: f64 = -0.11512925464970229
-
-priv fn de_esser_param(index: u32) -> Option<Param> {
-    match index.to_u64() {
-        DE_ESS_FREQ => .Some(knob("Frequency", "Hz", 2000.0, 12_000.0, 6500.0))
-        DE_ESS_THRESHOLD => .Some(knob("Threshold", "dB", -60.0, 0.0, -24.0))
-        DE_ESS_RANGE => .Some(knob("Range", "dB", 0.0, 24.0, 12.0))
-        DE_ESS_LISTEN => .Some(choice("Listen", 1.0, 0.0))
-        _ => .None
-    }
-}
 
 priv struct DeEsser {
     rate: f64
@@ -85,12 +75,12 @@ priv fn de_ess_tune(mut u: DeEsser) {
 priv fn de_esser_set(mut u: DeEsser, index: u64, value: f64, snap: bool) {
     let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
     match index {
-        DE_ESS_FREQ => {
+        catalog.DE_ESS_FREQ => {
             exp_glide_to(mut u.freq, value, n)
             if n == 0 { de_ess_tune(mut u) }
         }
-        DE_ESS_THRESHOLD => glide_to(mut u.threshold, value, n)
-        DE_ESS_RANGE => glide_to(mut u.range, value, n)
+        catalog.DE_ESS_THRESHOLD => glide_to(mut u.threshold, value, n)
+        catalog.DE_ESS_RANGE => glide_to(mut u.range, value, n)
         _ => glide_to(mut u.listen, value, n)
     }
 }

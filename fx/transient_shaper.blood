@@ -10,8 +10,8 @@
 /// inputs, has a narrow gain range and uses a non-zero neutral point.
 namespace fx
 
-priv const TS_ATTACK: u64 = 0
-priv const TS_SUSTAIN: u64 = 1
+priv const TS_ATTACK: u64 = catalog.TS_ATTACK
+priv const TS_SUSTAIN: u64 = catalog.TS_SUSTAIN
 
 priv const TS_FAST_ATTACK_MS: f64 = 1.0
 priv const TS_FAST_RELEASE_MS: f64 = 35.0
@@ -24,14 +24,6 @@ priv const TS_DIFF_MAX_DB: f64 = 24.0
 priv const TS_SENSITIVITY: f64 = 0.75
 priv const TS_GAIN_MIN_DB: f64 = -24.0
 priv const TS_GAIN_MAX_DB: f64 = 18.0
-
-priv fn transient_shaper_param(index: u32) -> Option<Param> {
-    match index.to_u64() {
-        TS_ATTACK => .Some(knob("Attack", "%", -100.0, 100.0, 0.0))
-        TS_SUSTAIN => .Some(knob("Sustain", "%", -100.0, 100.0, 0.0))
-        _ => .None
-    }
-}
 
 priv struct TransientShaper {
     rate: f64
@@ -80,7 +72,7 @@ priv fn new_transient_shaper(rate: f64) -> TransientShaper {
 priv fn transient_shaper_set(mut u: TransientShaper, index: u64, value: f64, snap: bool) {
     let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
     match index {
-        TS_ATTACK => glide_to(mut u.attack, value / 100.0, n)
+        catalog.TS_ATTACK => glide_to(mut u.attack, value / 100.0, n)
         _ => glide_to(mut u.sustain, value / 100.0, n)
     }
 }

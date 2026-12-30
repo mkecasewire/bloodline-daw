@@ -2,20 +2,20 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { needsConversion } from './audio.js'
+import { needsConversion, planSender } from './audio.js'
 import { Engine } from './engine.js'
 import { savedSampleIds } from './store.js'
-import { CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, planSamples, planSeconds, pull } from './wasm.js'
+import { CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, planSamples, planSeconds, pull, warp } from './wasm.js'
 import { encodeWav, renderMix } from './wav.js'
 
 const RATE = 48000
 const module = new WebAssembly.Module(await readFile(new URL('../dist/engine.wasm', import.meta.url)))
 
-const track = (id) => [id, 1, 0, 1, 0, 0]
-const clip = (sample, start, seconds, gain = 1) => [0, sample, start, 0, seconds, gain, 0, 0, 0]
+const track = (id) => [id, 1, 0, 1, 0, 1]
+const clip = (sample, start, seconds, gain = 1) => [0, sample, start, 0, seconds, gain, 0, 0, 1]
 /** One track, with the metronome and a one-second loop on. */
 const plan = (...clips) =>
-  Float64Array.from([1, 120, 4, 1, 1, 0, 1, 1, 1, clips.length, 0, 0, ...track(1), ...clips.flat()])
+  Float64Array.from([2, 120, 4, 1, 1, 0, 1, 1, 1, 0, 0, 0, 0, 1, 1, clips.length, 0, 0, 0, 0, ...track(1), ...clips.flat(), 0])
 
 test('chunks cover every frame once, in order', () => {
   for (const [frames, sizes] of [
@@ -146,4 +146,55 @@ test('a demo loop is stereo and audible', () => {
   assert.deepEqual([left.length, right.length], [205714, 205714])
   assert.ok(left.some((value) => Math.abs(value) > 0.05))
   assert.throws(() => demoLoop(x, 9, 112, RATE), /no demo loop/)
+})
+
+test('audio is stretched and transposed to its map', () => {
+  const x = instantiate(module)
+  const tone = Float32Array.from({ length: RATE }, (_, i) => Math.sin((i * 2 * Math.PI * 440) / RATE) / 2)
+  const [left, right] = warp(x, { map: [0, 0, 1, 0.8], semitones: 0 }, { rate: RATE, channels: [tone] })
+  assert.deepEqual([left.length, right.length], [38400, 38400])
+  let crossings = 0
+  for (let i = 9600; i < 28800; i++) if (left[i] < 0 && left[i + 1] >= 0) crossings++
+  assert(Math.abs(crossings - 440 * 0.4) <= 1)
+  assert.throws(() => warp(x, { map: [0, 0, 1, 90], semitones: 0 }, { rate: RATE, channels: [tone] }), /beyond/)
+})
+
+test('a whole plan paces the next read, keeping only the newest edit', () => {
+  let now = 0
+  let wake
+  let gain = 1
+  const reads = []
+  const sent = []
+  const sender = planSender(
+    (material) => {
+      reads.push(material)
+      const words = plan(...Array(8885).fill(clip(1, 0, 1)))
+      words[21] = gain
+      if (!material) return words
+      words[14] = words[15] = 0
+      return words.slice(0, 26)
+    },
+    (words) => sent.push(words),
+    () => now,
+    (callback, ms) => {
+      assert.equal(wake, undefined)
+      wake = { callback, ms }
+    },
+  )
+  sender.update()
+  assert.deepEqual(reads, [0])
+  assert.equal(sent[0].length, 79992)
+  now = 10
+  sender.update()
+  now = 39
+  gain = 0.25
+  sender.update()
+  assert.equal(wake.ms, 30)
+  assert.deepEqual(reads, [0])
+  now = 40
+  wake.callback()
+  assert.equal(sent[1].length, 26)
+  assert.equal(sent[1][21], 0.25)
+  sender.update()
+  assert.deepEqual(reads, [0, 1, 1])
 })

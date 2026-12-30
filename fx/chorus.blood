@@ -8,13 +8,13 @@
 /// stereo bleed, a fixed 8 Hz rate ceiling, and unclamped f32 Hermite math that overflows on extreme inputs.
 namespace fx
 
-priv const CHORUS_SYNC: u64 = 0
-priv const CHORUS_RATE: u64 = 1
-priv const CHORUS_BEATS: u64 = 2
-priv const CHORUS_DEPTH: u64 = 3
-priv const CHORUS_FEEDBACK: u64 = 4
-priv const CHORUS_SPREAD: u64 = 5
-priv const CHORUS_MIX: u64 = 6
+priv const CHORUS_SYNC: u64 = catalog.CHORUS_SYNC
+priv const CHORUS_RATE: u64 = catalog.CHORUS_RATE
+priv const CHORUS_BEATS: u64 = catalog.CHORUS_BEATS
+priv const CHORUS_DEPTH: u64 = catalog.CHORUS_DEPTH
+priv const CHORUS_FEEDBACK: u64 = catalog.CHORUS_FEEDBACK
+priv const CHORUS_SPREAD: u64 = catalog.CHORUS_SPREAD
+priv const CHORUS_MIX: u64 = catalog.CHORUS_MIX
 
 priv const CHORUS_CENTER_S: f64 = 0.012
 priv const CHORUS_SWEEP_S: f64 = 0.005
@@ -23,19 +23,6 @@ priv const CHORUS_BUF_S: f64 = 0.030
 priv const CHORUS_DEPTH_GLIDE_S: f64 = 0.04
 priv const CHORUS_FB_GLIDE_S: f64 = 0.04
 priv const CHORUS_SPREAD_GLIDE_S: f64 = 0.08
-
-priv fn chorus_param(index: u32) -> Option<Param> {
-    match index.to_u64() {
-        CHORUS_SYNC => .Some(choice("Sync", 1.0, 0.0))
-        CHORUS_RATE => .Some(knob("Rate", "Hz", 0.05, 10.0, 0.8))
-        CHORUS_BEATS => .Some(knob("Beats", "beats", 0.25, 32.0, 2.0))
-        CHORUS_DEPTH => .Some(knob("Depth", "%", 0.0, 100.0, 50.0))
-        CHORUS_FEEDBACK => .Some(knob("Feedback", "%", -90.0, 90.0, 15.0))
-        CHORUS_SPREAD => .Some(knob("Spread", "%", 0.0, 100.0, 75.0))
-        CHORUS_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 50.0))
-        _ => .None
-    }
-}
 
 priv struct Chorus {
     rate: f64
@@ -75,27 +62,27 @@ priv fn new_chorus(rate: f64) -> Chorus {
 priv fn chorus_set(mut c: Chorus, index: u64, value: f64, snap: bool) {
     let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, c.rate) }
     match index {
-        CHORUS_SYNC => {
+        catalog.CHORUS_SYNC => {
             c.sync = value >= 0.5
             exp_glide_to(mut c.lfo_rate, mod_rate_hz(c.sync, c.rate_hz, c.beats, c.bpm), n)
         }
-        CHORUS_RATE => {
+        catalog.CHORUS_RATE => {
             c.rate_hz = value
             exp_glide_to(mut c.lfo_rate, mod_rate_hz(c.sync, c.rate_hz, c.beats, c.bpm), n)
         }
-        CHORUS_BEATS => {
+        catalog.CHORUS_BEATS => {
             c.beats = value
             exp_glide_to(mut c.lfo_rate, mod_rate_hz(c.sync, c.rate_hz, c.beats, c.bpm), n)
         }
-        CHORUS_DEPTH => {
+        catalog.CHORUS_DEPTH => {
             let n_depth: u64 = if snap { 0 } else { frames_in(CHORUS_DEPTH_GLIDE_S, c.rate) }
             glide_to(mut c.depth, value / 100.0, n_depth)
         }
-        CHORUS_FEEDBACK => {
+        catalog.CHORUS_FEEDBACK => {
             let n_fb: u64 = if snap { 0 } else { frames_in(CHORUS_FB_GLIDE_S, c.rate) }
             glide_to(mut c.feedback, value / 100.0, n_fb)
         }
-        CHORUS_SPREAD => {
+        catalog.CHORUS_SPREAD => {
             let n_spread: u64 = if snap { 0 } else { frames_in(CHORUS_SPREAD_GLIDE_S, c.rate) }
             glide_to(mut c.spread, value / 200.0, n_spread)
         }

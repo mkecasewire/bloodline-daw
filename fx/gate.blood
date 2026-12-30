@@ -6,31 +6,18 @@
 /// smooth decoupled attack/release in dB prevents clicks when opening or closing.
 namespace fx
 
-priv const GATE_THRESHOLD: u64 = 0
-priv const GATE_RATIO: u64 = 1
-priv const GATE_FLOOR: u64 = 2
-priv const GATE_ATTACK: u64 = 3
-priv const GATE_HOLD: u64 = 4
-priv const GATE_RELEASE: u64 = 5
-priv const GATE_HYSTERESIS: u64 = 6
+priv const GATE_THRESHOLD: u64 = catalog.GATE_THRESHOLD
+priv const GATE_RATIO: u64 = catalog.GATE_RATIO
+priv const GATE_FLOOR: u64 = catalog.GATE_FLOOR
+priv const GATE_ATTACK: u64 = catalog.GATE_ATTACK
+priv const GATE_HOLD: u64 = catalog.GATE_HOLD
+priv const GATE_RELEASE: u64 = catalog.GATE_RELEASE
+priv const GATE_HYSTERESIS: u64 = catalog.GATE_HYSTERESIS
 
 /// Sliding peak window in seconds: one half-cycle of a 100 Hz tone.
 priv const GATE_WIN_S: f64 = 0.005
 /// `-ln(10) / 20`, to turn positive attenuation in dB into linear gain via `exp`.
 priv const GATE_DB_TO_LN: f64 = -0.11512925464970229
-
-priv fn gate_param(index: u32) -> Option<Param> {
-    match index.to_u64() {
-        GATE_THRESHOLD => .Some(knob("Threshold", "dB", -80.0, 0.0, -40.0))
-        GATE_RATIO => .Some(knob("Ratio", "", 1.0, 100.0, 10.0))
-        GATE_FLOOR => .Some(knob("Floor", "dB", -80.0, 0.0, -80.0))
-        GATE_ATTACK => .Some(knob("Attack", "ms", 0.1, 200.0, 1.0))
-        GATE_HOLD => .Some(knob("Hold", "ms", 0.0, 1000.0, 50.0))
-        GATE_RELEASE => .Some(knob("Release", "ms", 5.0, 2000.0, 150.0))
-        GATE_HYSTERESIS => .Some(knob("Hysteresis", "dB", 0.0, 12.0, 3.0))
-        _ => .None
-    }
-}
 
 /// One candidate peak still inside the sliding detector window.
 @derive(Copy)
@@ -84,16 +71,16 @@ priv fn gate_rem_hold(g: Gate) -> u64 {
 priv fn gate_set(mut g: Gate, index: u64, value: f64, snap: bool) {
     let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, g.rate) }
     match index {
-        GATE_THRESHOLD => glide_to(mut g.threshold, value, n)
-        GATE_RATIO => exp_glide_to(mut g.ratio, value, n)
-        GATE_FLOOR => glide_to(mut g.floor_cut, -value, n)
-        GATE_ATTACK => { g.attack = decay_of(value, g.rate) }
-        GATE_HOLD => {
+        catalog.GATE_THRESHOLD => glide_to(mut g.threshold, value, n)
+        catalog.GATE_RATIO => exp_glide_to(mut g.ratio, value, n)
+        catalog.GATE_FLOOR => glide_to(mut g.floor_cut, -value, n)
+        catalog.GATE_ATTACK => { g.attack = decay_of(value, g.rate) }
+        catalog.GATE_HOLD => {
             g.hold_frames = frames_in(value * 0.001, g.rate)
             let rem = gate_rem_hold(g)
             if g.hold_left > rem { g.hold_left = rem }
         }
-        GATE_RELEASE => { g.release = decay_of(value, g.rate) }
+        catalog.GATE_RELEASE => { g.release = decay_of(value, g.rate) }
         _ => glide_to(mut g.hysteresis, value, n)
     }
 }

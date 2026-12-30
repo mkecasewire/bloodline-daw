@@ -1,0 +1,7 @@
+/// Changes the sample rate of finished audio, and turns it into 16 or 24-bit numbers with dither.
+Package {
+    name: "convert"
+    // `audio` 0.0.24 declares `.Fs` (dropped after that release); nothing here touches files.
+    caps: [.Fs]
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+}

@@ -1,0 +1,428 @@
+/// Tests for the decoder: files from other tools, the examples in the specification, and damage.
+namespace flac_stream
+
+priv struct Decoded {
+    info: Info
+    audio: Vec<i32>
+}
+
+/// Decodes a file handed over `piece` bytes at a time.
+priv fn decode_pieces(file: [u8], piece: u64) -> Decoded fails { flac.Error } {
+    let d = Decoder.new()
+    let audio: Vec<i32> = []
+    let block: Vec<i32> = []
+    let at: u64 = 0
+    loop {
+        match d.next(mut block)? {
+            .Audio => audio.append_copy(block)
+            .End => {
+                let .Some(info) = d.info() else { fail .Malformed }
+                return Decoded { info, audio }
+            }
+            .More => {
+                if at == file.len() { d.finish() } else {
+                    let end = std.num.min(at + piece, file.len())
+                    d.push(file[at..end])
+                    at = end
+                }
+            }
+        }
+    }
+}
+
+priv fn decode_all(file: [u8]) -> Decoded fails { flac.Error } { decode_pieces(file, std.num.max(file.len(), 1))? }
+
+/// Where the first block starts in a fixture, which has at most one block of metadata after its STREAMINFO.
+priv fn audio_start(file: [u8]) -> u64 {
+    if file[4] >= 0x80 { 42 } else { 46 + std.bytes.load_u24_be(file, 43).to_u64() }
+}
+
+/// The error a file gives; `.None` if it decodes.
+priv fn error_of(file: [u8]) -> Option<flac.Error> {
+    match try decode_all(file) { .Ok(_) => .None, .Err(e) => .Some(e) }
+}
+
+test "files from the reference encoder decode to the audio they were made from" {
+    for f in fixtures() {
+        let got = decode_all(from_hex(f.hex))?
+        assert got.info == Info { rate: f.rate, channels: f.channels, bits: f.bits, frames: .Some(f.frames) }
+        assert got.audio == signal(f.signal, f.channels, f.bits, f.frames)
+    }
+}
+
+// RFC 9639, D.1 to D.3. D.1.4, D.2.9 and D.3.4 print the samples.
+test "the example files in the specification decode to the printed samples" {
+    let first = decode_all(from_hex("""
+        664c6143800000221000100000000f00000f0ac442f0000000013e84b41807dc690307586a3dad1a2e0ffff869180000
+        bf0358fd03128baa9a
+    """))?
+    assert first.info == Info { rate: 44100, channels: 2, bits: 16, frames: .Some(1) }
+    assert first.audio == [25588, 10416]
+    let second = decode_all(from_hex("""
+        664c6143000000220010001000001700004 40ac442f000000013d5b0564975e98b8d8b930422757b810303000012000000000000
+        0000000000000000000000100400003a200000007265666572656e6365206c6962464c414320312e332e33203230313930383034
+        010000000e0000005449544c453dd7a9d79cd795d79d81000006000000000000fff86998000f9912086701623d1442998f5df70d
+        6fe00c17caeb21000ee7a77a24a1590c1217b603097b784faa9a33d285e070ad5b1b4851b4010d99d2cd1a68f1e6b810fff86918
+        0102a402c382c40bc14a03ee48dd03b67c1330
+    """))?
+    assert second.info == Info { rate: 44100, channels: 2, bits: 16, frames: .Some(19) }
+    // D.2.9 prints these as the bytes the MD5 is made of.
+    let bytes = from_hex("""
+        8428b617794631295e3a2722d445d1280b3db723eb45df28723f1e259d464929b8417026574 7b8298f438127aec714df
+        9fc441dd54c7e4dea5c440dd1ec633de82c390dc0bc402dd4ac13edb
+    """)
+    assert second.audio == [std.bytes.load_i16_le(bytes, 2 * i).to_i32() for i in 0..38u64]
+    let third = decode_all(from_hex("""
+        664c614380000022100010000000 1f00001f07d0007000000018f8f9e396f5cbcfc6dc807f9977906b32fff868020017e944004f
+        6f313d1047d227cb6d090831452bdc282222 8057a3
+    """))?
+    assert third.info == Info { rate: 32000, channels: 1, bits: 8, frames: .Some(24) }
+    assert third.audio == [
+        0, 79, 111, 78, 8, -61, -90, -68, -13, 42, 67, 53, 13, -27, -46, -38, -12, 14, 24, 19, 6, -4, -5, 0
+    ]
+}
+
+test "input can arrive in pieces of any size" {
+    for name in ["stereo_16", "variable", "silence"] {
+        let file = fixture_file(name)
+        let whole = decode_all(file)?
+        for piece in [1u64, 2, 3, 7, 41, 100, 999] { assert decode_pieces(file, piece)?.audio == whole.audio }
+    }
+}
+
+test "the format is known before the audio" {
+    let file = fixture_file("channels_6")
+    let d = Decoder.new()
+    let block: Vec<i32> = []
+    d.push(file[..41])
+    assert d.next(mut block)? == .More && d.info().is_none()
+    d.push(file[41..42])
+    assert d.next(mut block)? == .More
+    assert d.info() == .Some(Info { rate: 22050, channels: 6, bits: 16, frames: .Some(40) })
+}
+
+// The metadata from byte 42 on is replaced; bytes 4 to 7 say that the first block is not the last.
+priv fn with_metadata(file: [u8], blocks: [u8]) -> Vec<u8> {
+    let out = file[..42].to_vec()
+    out[4] = 0
+    for b in blocks { out.push(b) }
+    for b in file[audio_start(file)..] { out.push(b) }
+    out
+}
+
+test "metadata it does not know is skipped, whatever it holds" {
+    let file = fixture_file("mono_8")
+    let whole = decode_all(file)?.audio
+    // A reserved type, an application block that looks like audio, an empty picture and a last block of padding.
+    let blocks: Vec<u8> = [77, 0, 0, 3, 1, 2, 3, 2, 0, 0, 4, 0xff, 0xf8, 0x69, 0x18, 6, 0, 0, 0, 0x81, 0x01, 0x00, 0x00]
+    for _ in 0..65536 { blocks.push(0) }
+    let changed = with_metadata(file, blocks)
+    assert decode_all(changed)?.audio == whole
+    assert decode_pieces(changed, 1000)?.audio == whole
+    // Type 127 is forbidden, and so is a second STREAMINFO.
+    assert error_of(with_metadata(file, [0xff, 0, 0, 0])) == .Some(.Malformed)
+    assert error_of(with_metadata(file, [0x80, 0, 0, 0])) == .Some(.Malformed)
+}
+
+test "an unknown length and a missing MD5 are allowed" {
+    let file = fixture_file("stereo_16")
+    let whole = decode_all(file)?.audio
+    // RFC 9639, 8.2: the length is 36 bits from the middle of byte 21; the MD5 is bytes 26 to 41.
+    file[21] = file[21] & 0xf0
+    for i in 22u64..26 { file[i] = 0 }
+    let got = decode_all(file)?
+    assert got.info.frames.is_none() && got.audio == whole
+    for i in 26u64..42 { file[i] = 0 }
+    assert decode_all(file)?.audio == whole
+}
+
+test "the MD5 is checked" {
+    let file = fixture_file("stereo_16")
+    file[41] = file[41] ^ 1
+    assert error_of(file) == .Some(.ChecksumMismatch)
+}
+
+test "a declared length that is too long or too short is an error" {
+    let file = fixture_file("stereo_16")
+    file[25] = file[25] + 1
+    assert error_of(file) == .Some(.Malformed)
+    // Two full blocks more.
+    file[24] = file[24] + 1
+    assert error_of(file) is .Some(.Malformed | .Truncated)
+    file[24] = file[24] - 1
+    file[25] = file[25] - 2
+    assert error_of(file) == .Some(.Malformed)
+    // 256 frames end exactly at the second of three blocks.
+    file[24] = 1
+    file[25] = 0
+    assert error_of(file) == .Some(.Malformed)
+}
+
+test "data after the declared end is ignored unless it is more audio" {
+    let file = fixture_file("stereo_16")
+    let whole = decode_all(file)?.audio
+    let d = Decoder.new()
+    let block: Vec<i32> = []
+    // The last block waits for a sign of what follows it.
+    file.push('T')
+    d.push(file)
+    while d.next(mut block)? == .Audio {}
+    // An ID3v1 tag, as some taggers add. What looks like the start of a block further on means nothing.
+    for part in [b"AG", b"\xff\xf8"] {
+        d.push(part)
+        assert d.next(mut block)? == .More
+        for b in part { file.push(b) }
+    }
+    d.finish()
+    assert d.next(mut block)? == .End
+    assert decode_all(file)?.audio == whole
+}
+
+test "every truncation is an error" {
+    for name in ["channels_3", "variable", "silence"] {
+        let file = fixture_file(name)
+        for n in 0..file.len() { assert error_of(file[..n]) is .Some(.Truncated) }
+    }
+}
+
+test "any single damaged bit gives an error or leaves the audio alone" {
+    for name in ["left_side", "variable", "extremes", "partitions"] {
+        let file = fixture_file(name)
+        let whole = decode_all(file)?.audio
+        for bit in 0..file.len() * 8 {
+            let mask = 1u8 << (bit % 8).to_u8()
+            file[bit / 8] = file[bit / 8] ^ mask
+            let harmless = bit / 8 < audio_start(file)
+            assert match try decode_all(file) { .Ok(got) => harmless && got.audio == whole, .Err(_) => true }
+            file[bit / 8] = file[bit / 8] ^ mask
+        }
+    }
+}
+
+// Damage behind a correct checksum reaches the code that a checksum normally protects.
+test "random damage under valid checksums never traps" (seed: u64) {
+    let rng = seed * 7919 + 1
+    let files = [fixture_file(name) for name in ["left_side", "variable", "order_32", "wide_rice"]]
+    for round in 0u64..2000 {
+        let file: Vec<u8> = files[round % 4].clone()
+        let start = audio_start(file)
+        // The first block of the hand-made file is 41 bytes long.
+        let end = if round % 4 == 1 { start + 41 } else { file.len() }
+        for _ in 0..1 + round % 3 {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            let at = start + 7 + (rng >> 33) % (end - start - 9)
+            file[at] = (rng >> 25).to_u8()
+        }
+        let sum = crc16(file[start..end - 2])
+        file[end - 2] = (sum >> 8).to_u8()
+        file[end - 1] = (sum & 255).to_u8()
+        let whole = decode_all(files[round % 4])?.audio
+        assert match try decode_all(file) { .Ok(got) => got.audio == whole, .Err(_) => true }
+    }
+}
+
+/// The file with the block that starts at `start` and runs to the end given a correct checksum, and without an MD5 or
+/// the sizes of its blocks in bytes.
+priv fn resealed(file: [u8], start: u64) -> Vec<u8> {
+    let out = file.to_vec()
+    for i in 26u64..42 { out[i] = 0 }
+    for i in 12u64..18 { out[i] = 0 }
+    let end = out.len() - 2
+    let sum = crc16(out[start..end])
+    out[end] = (sum >> 8).to_u8()
+    out[end + 1] = (sum & 255).to_u8()
+    out
+}
+
+test "the checksum of a block header is checked by itself" {
+    let file = fixture_file("verbatim")
+    let start = audio_start(file)
+    assert error_of(resealed(file, start)).is_none()
+    // The header is 6 bytes and its checksum.
+    file[start + 6] = file[start + 6] ^ 1
+    assert error_of(resealed(file, start)) == .Some(.ChecksumMismatch)
+}
+
+test "a missing or repeated block is noticed without a length or MD5" {
+    let file = fixture_file("stereo_16")
+    file[21] = file[21] & 0xf0
+    for i in 22u64..42 { file[i] = 0 }
+    // `flac -a` gives the first two blocks 367 and 368 bytes.
+    let first = audio_start(file)
+    let second = first + 367
+    let third = second + 368
+    let missing = file[..second].to_vec()
+    for b in file[third..] { missing.push(b) }
+    assert error_of(missing) == .Some(.Malformed)
+    let repeated = file[..second].to_vec()
+    for b in file[first..] { repeated.push(b) }
+    assert error_of(repeated) == .Some(.Malformed)
+}
+
+test "samples that leave the range of the file are refused without an MD5" {
+    // Put together by hand from RFC 9639, 9.2, to follow a block header of 7 bytes. The first two are 40 samples
+    // starting with 32767, each the one before it plus a residual: always 0, or 1 the first time. The last two are a
+    // left channel of 32767 and a difference, left - right, of 0 or -1.
+    let cases = [
+        ("verbatim", "127fff003fffffffff80", true), ("verbatim", "127fff000fffffffffe0", false)
+        ("left_side", "007fff00000000", true), ("left_side", "007fff00ffff80", false)
+    ]
+    for c in cases {
+        let file = fixture_file(c.0)
+        let start = audio_start(file)
+        let made = file[..start + 7].to_vec()
+        for b in from_hex(c.1) { made.push(b) }
+        // Room for the checksum.
+        made.push(0)
+        made.push(0)
+        assert error_of(resealed(made, start)).is_none() == c.2
+    }
+}
+
+test "a prediction or residual the specification forbids is refused behind valid checksums" {
+    let file = fixture_file("verbatim")
+    let start = audio_start(file)
+    // Put together by hand like the ones above: 40 samples from one weight and residuals of 0, first as it should be,
+    // then with a shift of -1 and with a precision of 16 bits. The last has no prediction, and a first residual of
+    // 2^32, whose low 32 bits are a harmless zero.
+    let cases = [
+        ("400001102007fffffffff0", true)
+        ("4000011fa007fffffffff0", false)
+        ("400001f00000801fffffffffc0", false)
+        ("""
+            1043c01000000020000000400000008000000100000002000000040000000800000010000000200000004000000080000001
+            0000000200000004000000080000001000000020000000400000008000000100000002000000040000000800000010000000
+            2000000040000000800000010000000200000004000000080000001000000020000000400000008000000100000002000000
+            040000000800000000
+        """, false)
+    ]
+    for c in cases {
+        let made = file[..start + 7].to_vec()
+        for b in from_hex(c.0) { made.push(b) }
+        // Room for the checksum.
+        made.push(0)
+        made.push(0)
+        assert error_of(resealed(made, start)) == (if c.1 { .None } else { .Some(.Malformed) })
+    }
+}
+
+test "an error repeats and gives no more audio" {
+    let file = fixture_file("stereo_16")
+    // Inside the second of three blocks.
+    file[500] = file[500] ^ 1
+    let d = Decoder.new()
+    let block: Vec<i32> = []
+    d.push(file)
+    d.finish()
+    assert d.next(mut block)? == .Audio
+    for _ in 0..3 {
+        assert (try d.next(mut block)) is .Err(.ChecksumMismatch | .Malformed | .Truncated)
+        assert block.is_empty()
+    }
+}
+
+test "files that are not FLAC, or whose blocks differ from the header, are refused" {
+    assert error_of(b"RIFF....WAVEfmt ") == .Some(.Malformed)
+    assert error_of(b"fLaX") == .Some(.Malformed)
+    // The first block must be STREAMINFO and 34 bytes long.
+    assert error_of(b"fLaC\x04\x00\x00\x22") == .Some(.Malformed)
+    assert error_of(b"fLaC\x00\x00\x00\x21") == .Some(.Malformed)
+    let file = fixture_file("mono_8")
+    // RFC 9639, 8.2: bits per sample less one are the last bit of byte 20 and the first four of byte 21. 8 becomes 16.
+    let wide = file.clone()
+    wide[21] = wide[21] | 0xf0
+    assert error_of(wide) == .Some(.Unsupported)
+    // The rate is bytes 18, 19 and half of 20.
+    let rate = file.clone()
+    rate[19] = rate[19] ^ 1
+    assert error_of(rate) == .Some(.Unsupported)
+    // Two channels: bits 4 to 6 of byte 20.
+    let stereo = file.clone()
+    stereo[20] = stereo[20] | 2
+    assert error_of(stereo) == .Some(.Unsupported)
+}
+
+test "sizes in a damaged file are not trusted" {
+    let file = fixture_file("silence")
+    // The largest block is said to be 16 frames, but the frames hold 4096.
+    let small = file.clone()
+    for i in [8u64, 10] {
+        small[i] = 0
+        small[i + 1] = 16
+    }
+    assert error_of(small) == .Some(.Malformed)
+    // 2^36 - 1 frames and 16 MB of metadata are announced; almost nothing follows.
+    let huge = file[..46].to_vec()
+    huge[21] = huge[21] | 0x0f
+    for i in 22u64..26 { huge[i] = 0xff }
+    for i in 43u64..46 { huge[i] = 0xff }
+    let before = std.perf.heap_bytes()
+    assert error_of(huge) == .Some(.Truncated)
+    assert std.perf.heap_bytes() - before < 100000
+}
+
+test "a block that never ends is given up, and costs no more in small pieces" {
+    let file = fixture_file("verbatim")
+    let start = audio_start(file)
+    let d = Decoder.new()
+    let block: Vec<i32> = []
+    // A block header, then a channel without prediction whose first value is an endless row of zeros.
+    d.push(file[..start + 7])
+    d.push([0x10])
+    let zeros = Vec.filled<u8>(1000, 0)
+    let pushed: u64 = 0
+    while (try d.next(mut block)) is .Ok(.More) {
+        d.push(zeros)
+        pushed += 1000
+        assert pushed < 30000000
+    }
+    assert (try d.next(mut block)) is .Err(.Malformed)
+}
+
+test "a run of zeros behind a checksum of 0 does not hide the end of a block" {
+    let file = fixture_file("verbatim")
+    let start = audio_start(file)
+    // A plain channel of 40 samples: the first brings the checksum to 0, where the zeros after it keep it.
+    let made = file[..start + 7].to_vec()
+    made.push(0x02)
+    let sum = crc16(made[start..])
+    made.push((sum >> 8).to_u8())
+    made.push((sum & 255).to_u8())
+    for _ in 0..80 { made.push(0) }
+    let got = decode_all(resealed(made, start))?.audio
+    assert got.len() == 40 && got[0] == sum.to_i16().to_i32() && got[1..].all({ x => x == 0 })
+}
+
+test "a file full of false block ends is given up early" {
+    let file = fixture_file("verbatim")
+    let start = audio_start(file)
+    for i in 12u64..18 { file[i] = 0 }
+    let d = Decoder.new()
+    let block: Vec<i32> = []
+    d.push(file[..start + 7])
+    let crc = crc16(file[start..start + 7])
+    let pushed: u64 = 0
+    while (try d.next(mut block)) is .Ok(.More) {
+        // A byte, then the two that bring the checksum back to 0.
+        crc = crc16_add(crc, 0x10)
+        d.push([0x10, (crc >> 8).to_u8(), (crc & 255).to_u8()])
+        crc = 0
+        pushed += 3
+        assert pushed < 1000
+    }
+    assert (try d.next(mut block)) is .Err(_)
+}
+
+test "only the last block may be shorter than the header allows" {
+    let file = fixture_file("variable")
+    for i in 22u64..42 { file[i] = 0 }
+    assert decode_all(file)?.audio == signal(.Step, 1, 16, 141)
+    // The first block has 16 frames; now 17 is the least.
+    file[9] = 17
+    assert error_of(file) == .Some(.Malformed)
+}
+
+test "samples become floats between -1 and 1" {
+    assert to_float(-32768, 16) == -1.0 && to_float(16384, 16) == 0.5 && to_float(0, 24) == 0.0
+    assert to_float(-8388608, 24) == -1.0 && to_float(1, 24) == 0.00000011920928955078125
+}

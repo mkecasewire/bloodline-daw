@@ -10,24 +10,24 @@
 namespace fx
 
 /// Smooth symmetric hyperbolic-tangent soft clipping.
-pub const SAT_SOFT: u32 = 0
+pub const SAT_SOFT: u32 = catalog.SAT_SOFT
 /// Asymmetric warm tube saturation with 10 Hz DC removal.
-pub const SAT_TUBE: u32 = 1
+pub const SAT_TUBE: u32 = catalog.SAT_TUBE
 /// Tight hard clipping with a smooth C2 knee near full scale.
-pub const SAT_HARD: u32 = 2
+pub const SAT_HARD: u32 = catalog.SAT_HARD
 /// Sine wavefolder producing bright folded harmonics.
-pub const SAT_FOLD: u32 = 3
+pub const SAT_FOLD: u32 = catalog.SAT_FOLD
 
-priv const SAT_CURVE: u64 = 0
-priv const SAT_DRIVE: u64 = 1
-priv const SAT_TONE: u64 = 2
-priv const SAT_OUTPUT: u64 = 3
-priv const SAT_MIX: u64 = 4
+priv const SAT_CURVE: u64 = catalog.SAT_CURVE
+priv const SAT_DRIVE: u64 = catalog.SAT_DRIVE
+priv const SAT_TONE: u64 = catalog.SAT_TONE
+priv const SAT_OUTPUT: u64 = catalog.SAT_OUTPUT
+priv const SAT_MIX: u64 = catalog.SAT_MIX
 
 /// Constant group delay of the 4x linear-phase FIR oversampler: 7.5 + 1.75 + 1.75 + 0.5 + 7.5 = 19 frames.
 priv const SAT_LATENCY: u32 = 19
 priv const SAT_DRY_LEN: u64 = 19
-priv const SAT_TONE_OFF: f64 = 20_000.0
+priv const SAT_TONE_OFF: f64 = catalog.SAT_TONE_OFF
 priv const SAT_TONE_Q: f64 = 0.7071067811865476
 priv const SAT_DC_HZ: f64 = 10.0
 
@@ -56,17 +56,6 @@ priv const SAT_H15_HALF: [f64; 4] = [
     -6.82679492421641998e-02,
     3.03468132667439661e-01,
 ]
-
-priv fn saturator_param(index: u32) -> Option<Param> {
-    match index.to_u64() {
-        SAT_CURVE => .Some(choice("Curve", 3.0, 0.0))
-        SAT_DRIVE => .Some(knob("Drive", "dB", 0.0, 36.0, 12.0))
-        SAT_TONE => .Some(knob("Tone", "Hz", 500.0, SAT_TONE_OFF, SAT_TONE_OFF))
-        SAT_OUTPUT => .Some(knob("Output", "dB", -24.0, 12.0, 0.0))
-        SAT_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
-        _ => .None
-    }
-}
 
 priv struct Saturator {
     rate: f64
@@ -140,12 +129,12 @@ priv fn new_saturator(rate: f64) -> Saturator {
 priv fn saturator_set(mut u: Saturator, index: u64, value: f64, snap: bool) {
     let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
     match index {
-        SAT_CURVE => {
+        catalog.SAT_CURVE => {
             let c = std.f64.round(std.num.clamp(value, 0.0, 3.0)).to_u64()
             for k in 0..4u64 { glide_to(mut u.curve_w[k], if k == c { 1.0 } else { 0.0 }, n) }
         }
-        SAT_DRIVE => exp_glide_to(mut u.drive, db_to_gain(value), n)
-        SAT_TONE => {
+        catalog.SAT_DRIVE => exp_glide_to(mut u.drive, db_to_gain(value), n)
+        catalog.SAT_TONE => {
             exp_glide_to(mut u.tone_freq, value, n)
             glide_to(mut u.tone_bypass, if value >= SAT_TONE_OFF { 1.0 } else { 0.0 }, n)
             if snap {
@@ -153,7 +142,7 @@ priv fn saturator_set(mut u: Saturator, index: u64, value: f64, snap: bool) {
                 svf64_tune(mut u.tone_r, u.rate, u.tone_freq.now, SAT_TONE_Q)
             }
         }
-        SAT_OUTPUT => exp_glide_to(mut u.output, db_to_gain(value), n)
+        catalog.SAT_OUTPUT => exp_glide_to(mut u.output, db_to_gain(value), n)
         _ => glide_to(mut u.mix, value / 100.0, n)
     }
 }

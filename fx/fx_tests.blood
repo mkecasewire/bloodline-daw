@@ -89,19 +89,19 @@ priv fn spectrum_at(xs: [f32], hz: f64, rate: f64) -> f64 {
 /// Settings that make a kind do a lot, and let a low tone through.
 priv fn lively(kind: u32) -> Vec<(u64, f64)> {
     match kind {
-        EQUALISER => [(BAND_GAIN, 12.0), (5 + BAND_GAIN, -9.0), (5 + BAND_Q, 6.0), (10 + BAND_SHAPE, 4.0), (15 + BAND_GAIN, 7.0)]
-        COMPRESSOR => [(COMP_THRESHOLD, -30.0), (COMP_ATTACK, 1.0), (COMP_MAKEUP, 6.0), (COMP_MIX, 80.0)]
-        DELAY => [(DELAY_TIME, 0.013), (DELAY_FEEDBACK, 80.0), (DELAY_PING_PONG, 1.0), (DELAY_MIX, 50.0)]
-        REVERB => [(REVERB_SIZE, 50.0), (REVERB_DECAY, 3.0), (REVERB_MIX, 60.0)]
-        LIMITER => [(LIMIT_CEILING, -12.0), (LIMIT_RELEASE, 20.0)]
-        SATURATOR => [(SAT_CURVE, SAT_TUBE.to_f64()), (SAT_DRIVE, 18.0), (SAT_TONE, 6000.0), (SAT_OUTPUT, -3.0), (SAT_MIX, 80.0)]
-        CHORUS => [(CHORUS_RATE, 2.0), (CHORUS_DEPTH, 80.0), (CHORUS_FEEDBACK, 60.0), (CHORUS_SPREAD, 80.0), (CHORUS_MIX, 50.0)]
-        FLANGER => [(FLANGER_RATE, 1.5), (FLANGER_DEPTH, 85.0), (FLANGER_FEEDBACK, 75.0), (FLANGER_SPREAD, 75.0), (FLANGER_MIX, 50.0)]
-        PHASER => [(PHASER_RATE, 1.5), (PHASER_DEPTH, 80.0), (PHASER_FEEDBACK, 65.0), (PHASER_SPREAD, 75.0), (PHASER_CENTER, 800.0), (PHASER_STAGES, PHASER_6.to_f64()), (PHASER_MIX, 50.0)]
-        BITCRUSHER => [(CRUSH_BITS, 6.0), (CRUSH_RATE, 4000.0), (CRUSH_MIX, 80.0)]
-        GATE => [(GATE_THRESHOLD, -5.0), (GATE_RATIO, 3.0), (GATE_FLOOR, -18.0), (GATE_ATTACK, 1.0), (GATE_HOLD, 20.0), (GATE_RELEASE, 80.0), (GATE_HYSTERESIS, 3.0)]
-        DE_ESSER => [(DE_ESS_FREQ, 5000.0), (DE_ESS_THRESHOLD, -24.0), (DE_ESS_RANGE, 12.0)]
-        STEREO_TOOL => [(ST_WIDTH, 140.0), (ST_BALANCE, -20.0), (ST_MONO_BELOW, 200.0)]
+        catalog.EQUALISER => [(BAND_GAIN, 12.0), (5 + BAND_GAIN, -9.0), (5 + BAND_Q, 6.0), (10 + BAND_SHAPE, 4.0), (15 + BAND_GAIN, 7.0)]
+        catalog.COMPRESSOR => [(COMP_THRESHOLD, -30.0), (COMP_ATTACK, 1.0), (COMP_MAKEUP, 6.0), (COMP_MIX, 80.0)]
+        catalog.DELAY => [(DELAY_TIME, 0.013), (DELAY_FEEDBACK, 80.0), (DELAY_PING_PONG, 1.0), (DELAY_MIX, 50.0)]
+        catalog.REVERB => [(REVERB_SIZE, 50.0), (REVERB_DECAY, 3.0), (REVERB_MIX, 60.0)]
+        catalog.LIMITER => [(LIMIT_CEILING, -12.0), (LIMIT_RELEASE, 20.0)]
+        catalog.SATURATOR => [(SAT_CURVE, SAT_TUBE.to_f64()), (SAT_DRIVE, 18.0), (SAT_TONE, 6000.0), (SAT_OUTPUT, -3.0), (SAT_MIX, 80.0)]
+        catalog.CHORUS => [(CHORUS_RATE, 2.0), (CHORUS_DEPTH, 80.0), (CHORUS_FEEDBACK, 60.0), (CHORUS_SPREAD, 80.0), (CHORUS_MIX, 50.0)]
+        catalog.FLANGER => [(FLANGER_RATE, 1.5), (FLANGER_DEPTH, 85.0), (FLANGER_FEEDBACK, 75.0), (FLANGER_SPREAD, 75.0), (FLANGER_MIX, 50.0)]
+        catalog.PHASER => [(PHASER_RATE, 1.5), (PHASER_DEPTH, 80.0), (PHASER_FEEDBACK, 65.0), (PHASER_SPREAD, 75.0), (PHASER_CENTER, 800.0), (PHASER_STAGES, PHASER_6.to_f64()), (PHASER_MIX, 50.0)]
+        catalog.BITCRUSHER => [(CRUSH_BITS, 6.0), (CRUSH_RATE, 4000.0), (CRUSH_MIX, 80.0)]
+        catalog.GATE => [(GATE_THRESHOLD, -5.0), (GATE_RATIO, 3.0), (GATE_FLOOR, -18.0), (GATE_ATTACK, 1.0), (GATE_HOLD, 20.0), (GATE_RELEASE, 80.0), (GATE_HYSTERESIS, 3.0)]
+        catalog.DE_ESSER => [(DE_ESS_FREQ, 5000.0), (DE_ESS_THRESHOLD, -24.0), (DE_ESS_RANGE, 12.0)]
+        catalog.STEREO_TOOL => [(ST_WIDTH, 140.0), (ST_BALANCE, -20.0), (ST_MONO_BELOW, 200.0)]
         _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
     }
 }
@@ -232,7 +232,7 @@ test "the result does not depend on the block size" {
 
 /// Traps if anything in it allocates.
 @budget(max_heap_allocs: 0)
-priv fn work_without_heap(mut d: Device, list: [Param], mut left: [f32], mut right: [f32]) {
+priv fn work_without_heap(mut d: Device, list: [catalog.Param], mut left: [f32], mut right: [f32]) {
     for round in 0..3u64 {
         assert d.set_tempo(if round == 0 { MIN_BPM } else if round == 1 { MAX_BPM } else { DEFAULT_BPM })
         assert !d.set_tempo(std.f64.NAN)
@@ -402,22 +402,22 @@ test "the largest finite input never turns into NaN or infinity" {
 priv fn bound(kind: u32) -> f32 {
     match kind {
         // Four resonant bands of +24 dB on the same frequency.
-        EQUALISER => 70_000.0
+        catalog.EQUALISER => 70_000.0
         // +24 dB of makeup.
-        COMPRESSOR => 15.9
+        catalog.COMPRESSOR => 15.9
         // 1 / (1 - 0.95) if every echo adds up in step.
-        DELAY => 20.0
-        REVERB => 8.0
-        LIMITER => 1.0
+        catalog.DELAY => 20.0
+        catalog.REVERB => 8.0
+        catalog.LIMITER => 1.0
         // +12 dB output (3.98x) with oversampling overshoot.
-        SATURATOR => 8.0
-        CHORUS => 20.0
-        FLANGER => 30.0
-        PHASER => 50.0
-        BITCRUSHER => 2.0
-        GATE => 1.0
-        DE_ESSER => 4.0
-        STEREO_TOOL => 6.0
+        catalog.SATURATOR => 8.0
+        catalog.CHORUS => 20.0
+        catalog.FLANGER => 30.0
+        catalog.PHASER => 50.0
+        catalog.BITCRUSHER => 2.0
+        catalog.GATE => 1.0
+        catalog.DE_ESSER => 4.0
+        catalog.STEREO_TOOL => 6.0
         // +18 dB maximum attack/sustain boost.
         _ => 8.0
     }
@@ -427,15 +427,15 @@ priv fn bound(kind: u32) -> f32 {
 priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
     match kind {
         // A bell of +24 dB with Q 18 at 20 Hz.
-        EQUALISER => 20.0
-        DELAY => 0.5 + values[DELAY_TIME] * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[DELAY_FEEDBACK] / 100.0)))
-        REVERB => 0.6 + 2.0 * values[REVERB_DECAY]
-        SATURATOR => 0.35
-        CHORUS => 0.5 + 0.017 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, std.f64.abs(values[CHORUS_FEEDBACK]) / 100.0)))
-        FLANGER => 0.5 + 0.007 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, std.f64.abs(values[FLANGER_FEEDBACK]) / 100.0)))
-        PHASER => 0.6 + 20.0 * std.f64.abs(values[PHASER_FEEDBACK]) / 90.0
-        DE_ESSER => 0.1
-        STEREO_TOOL => 0.5
+        catalog.EQUALISER => 20.0
+        catalog.DELAY => 0.5 + values[DELAY_TIME] * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[DELAY_FEEDBACK] / 100.0)))
+        catalog.REVERB => 0.6 + 2.0 * values[REVERB_DECAY]
+        catalog.SATURATOR => 0.35
+        catalog.CHORUS => 0.5 + 0.017 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, std.f64.abs(values[CHORUS_FEEDBACK]) / 100.0)))
+        catalog.FLANGER => 0.5 + 0.007 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, std.f64.abs(values[FLANGER_FEEDBACK]) / 100.0)))
+        catalog.PHASER => 0.6 + 20.0 * std.f64.abs(values[PHASER_FEEDBACK]) / 90.0
+        catalog.DE_ESSER => 0.1
+        catalog.STEREO_TOOL => 0.5
         _ => 0.01
     }
 }
@@ -728,7 +728,35 @@ test "a compressor with the fastest attack does not click when its curve jumps" 
         }
     }
 }
-priv fn panic_param() -> Param {
+priv fn panic_param() -> catalog.Param {
     assert false
     panic_param()
+}
+
+test "catalog effect limits and defaults agree with what the device accepts and plays" {
+    let input = noise(24000, 0.8, 17)
+    for kind in catalog.EFFECTS {
+        assert catalog.is_effect(kind) && !catalog.is_instrument(kind)
+        assert catalog.sample_count(kind) == 0
+        let list = catalog.params(kind)
+        assert list.len() == catalog.param_count(kind).to_u64()
+        let fresh = device(kind, RATE, [])
+        let explicit = device(kind, RATE, [])
+        for i in 0..list.len() {
+            let p = list[i]
+            let index = i.to_u32()
+            assert explicit.set(index, p.min)
+            assert explicit.set(index, p.max)
+            // The adjacent f64 on each side. All these maxima are non-negative.
+            let below = if p.min > 0.0 { std.f64.from_bits(p.min.to_bits() - 1) }
+                else { -std.f64.from_bits(p.min.abs().to_bits() + 1) }
+            assert !explicit.set(index, below)
+            assert !explicit.set(index, std.f64.from_bits(p.max.to_bits() + 1))
+            assert explicit.set(index, p.default)
+        }
+        let (a, b) = both(mut fresh, input)
+        let (c, d) = both(mut explicit, input)
+        assert a == c && b == d && peak(a) > 0.0
+    }
+    for kind in catalog.INSTRUMENTS { assert Device.new(kind, RATE) is .None }
 }

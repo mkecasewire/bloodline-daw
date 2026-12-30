@@ -8,25 +8,15 @@
 /// clips at +-1.5, and bundles unrelated effects.
 namespace fx
 
-priv const CRUSH_BITS: u64 = 0
-priv const CRUSH_RATE: u64 = 1
-priv const CRUSH_MIX: u64 = 2
+priv const CRUSH_BITS: u64 = catalog.CRUSH_BITS
+priv const CRUSH_RATE: u64 = catalog.CRUSH_RATE
+priv const CRUSH_MIX: u64 = catalog.CRUSH_MIX
 
-priv const CRUSH_MIN_RATE: f64 = 500.0
-priv const CRUSH_MAX_RATE: f64 = 192_000.0
+priv const CRUSH_MIN_RATE: f64 = catalog.CRUSH_MIN_RATE
 priv const CRUSH_BYPASS_BITS: f64 = 23.999
 priv const CRUSH_MAX_LEVELS: f64 = 8_388_608.0
 /// Small tolerance so exact integer ratios like 1/6 or 1/10 wrap on the exact frame without IEEE-754 drift.
 priv const CRUSH_WRAP_EPS: f64 = 1.0e-12
-
-priv fn bitcrusher_param(index: u32) -> Option<Param> {
-    match index.to_u64() {
-        CRUSH_BITS => .Some(knob("Bits", "bits", 1.0, 24.0, 12.0))
-        CRUSH_RATE => .Some(knob("Sample rate", "Hz", CRUSH_MIN_RATE, CRUSH_MAX_RATE, 12_000.0))
-        CRUSH_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
-        _ => .None
-    }
-}
 
 priv struct Bitcrusher {
     rate: f64
@@ -54,8 +44,8 @@ priv fn new_bitcrusher(rate: f64) -> Bitcrusher {
 priv fn bitcrusher_set(mut u: Bitcrusher, index: u64, value: f64, snap: bool) {
     let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
     match index {
-        CRUSH_BITS => glide_to(mut u.bits, value, n)
-        CRUSH_RATE => {
+        catalog.CRUSH_BITS => glide_to(mut u.bits, value, n)
+        catalog.CRUSH_RATE => {
             let step = std.num.min(1.0, std.num.max(value, CRUSH_MIN_RATE) / u.rate)
             exp_glide_to(mut u.hold_step, step, n)
         }

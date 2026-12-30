@@ -29,9 +29,9 @@ priv fn sat_test_worst_alias_db(xs: [f32], base_hz: u64, rate: f64) -> f64 {
 /// Evaluates the non-oversampled 1x waveshaper for baseline alias comparison.
 priv fn sat_test_1x_curve(curve: u32, x: f64) -> f64 {
     match curve {
-        SAT_SOFT => std.f64.tanh(x)
-        SAT_TUBE => std.f64.tanh(SAT_TUBE_GAIN * x + SAT_TUBE_BIAS) - std.f64.tanh(SAT_TUBE_BIAS)
-        SAT_HARD => sat_hard(x)
+        catalog.SAT_SOFT => std.f64.tanh(x)
+        catalog.SAT_TUBE => std.f64.tanh(SAT_TUBE_GAIN * x + SAT_TUBE_BIAS) - std.f64.tanh(SAT_TUBE_BIAS)
+        catalog.SAT_HARD => sat_hard(x)
         _ => std.f64.sin(1.5 * x)
     }
 }
