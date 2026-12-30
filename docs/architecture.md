@@ -19,13 +19,14 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `ableton/`, `reaper/` | pure Blood packages | reading an Ableton Live set or REAPER project into plain data |
 | `stretch/` | pure Blood package | tempo of a recording, time and pitch |
 | `fx/`, `glitch/`, `dyneq/` | pure Blood packages | effects, including beat-based processing and dynamic EQ |
+| `multisample/` | pure Blood package | reads SF2 and SFZ instruments into zones, and says which zones a key plays |
 | `synth/`, `organ/` | pure Blood packages | instruments, including drawbar organ and electric piano |
 | `midi/` | pure Blood package | reading and writing MIDI files |
 | `catalog/` | pure Blood package | the kinds of devices with their settings, ranges and sample slots |
 | `meter/` | pure Blood package | loudness, true peak, correlation and spectrum, in the engine |
 | `flac/`, `notes/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, clean-up, built-in sounds |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `spectro/`, `patterns/`, `convolve/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, spectrograms, pattern ideas, impulse responses |
-| `convert/`, `multisample/`, `amp/`, `multiband/`, `score/` | pure Blood packages, not connected yet | sample rate and dither, sampled instruments, guitar amplifiers, compression in bands, sheet music |
+| `convert/`, `amp/`, `multiband/`, `score/` | pure Blood packages, not connected yet | sample rate and dither, guitar amplifiers, compression in bands, sheet music |
 | `master/` | Blood package, builds `master.wasm` | tone, width and loudness of a finished mix |
 | `edits/` | Blood package, builds `edits.wasm` | edits that make a new recording: reverse, normalise, mono, silence at the ends |
 | `lab/`, `listen/`, `granular/`, `vocoder/` | Blood packages, not connected yet | notes turned into audio, analysis of recordings, two more sound makers |
@@ -110,7 +111,8 @@ groups to returns, one per pair. Send ids are positive and unique across tracks 
 A device is an effect (`role` 0) or an instrument (1). `owner` is a track index, or `track_count` for the main track.
 Devices are sorted by owner, the instrument first, then in chain order; one that is switched off is left out. Settings
 and sample ids follow in device order. Their number and ranges come from `catalog/`. Up to 512 devices, 16 effects in a
-chain, and one instrument on an ordinary track. Device ids are unique across tracks, sends and devices.
+chain, and one instrument on an ordinary track. In a whole plan the settings of an SF2 or SFZ instrument (110) are followed
+by its zones, 38 numbers each, and it has as many samples as it needs. Device ids are unique across tracks, sends and devices.
 
 ## Groups, returns, sends and takes in `session`
 
@@ -361,6 +363,10 @@ app_launched(h, code: u32)                       the engine's answer to it
 app_launches(h, values: [f64]) -> bool           layout of bl_launches, empty while all tracks follow the song
 app_touch(h, on: bool)                           larger targets in the launcher, for fingers
 app_cursor(h) -> u32                             the mouse cursor for where the pointer is or what it drags
+app_sampled_open(h, kind, name: [u8], file: [u8], frames) -> bool  sounds of an SF2 file without its recordings (0) or of SFZ texts as JSON (1)
+app_sampled_needs(h, mut out: [u8]) -> u32       recordings of the sound being loaded as JSON; bytes needed, 0 once cancelled
+app_sampled_twin(h, id, after) -> u32            the next sample above `after` that looks like this one, or 0
+app_sampled_add(h, ids: [u32], about: [f64]) -> bool  makes the instrument; rate and loop of each recording's own file in `about`
 app_reaper_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 RPP without changing the song
 app_reaper_needs(h, mut out: [u8]) -> u32        requested path strings as JSON, same size convention as app_live_needs
 app_reaper_found(h, found: [u8]) -> bool         one flag per requested recording
@@ -390,6 +396,9 @@ devices, `42` play through device arg (0 is the default), `43` ask the browser t
 storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `90` open the tuner,
 `138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards. `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
+
+SF2 and SFZ instruments use `177` to choose a file (0) or a folder (1) and `178` to load the recordings of the chosen sound;
+`179` is kept for them. See the [design](design/sampled-instruments.md).
 
 REAPER import uses `151` to pick a project, `152` to add recordings (0 for files, 1 for a folder,
 −1 to release the selection on cancel), and `153` to decode and import. The host matches only supplied

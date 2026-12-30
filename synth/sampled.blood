@@ -38,7 +38,6 @@ priv struct LowPass {
     right: [f32; 2] = [0.0; 2]
 }
 
-@derive(Copy)
 priv struct Voice {
     used: bool = false
     /// The key is down.

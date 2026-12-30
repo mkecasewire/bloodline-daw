@@ -11,6 +11,7 @@ on its own for a bar. You'll have a 12-second WAV to share.
 | Try loops against the song | [Launching loops](launcher.md) |
 | Write a melody or a beat | [Writing notes](notes.md) |
 | Play an instrument by hand | [Play an instrument](playing.md) |
+| Play an SF2 or SFZ instrument | [SF2 and SFZ instruments](instruments.md) |
 | Balance the tracks | [Mixing](mixing.md) |
 | Make a WAV | [Export](export.md) |
 | Make a mix even and loud enough to publish | [Finish for release](finish.md) |
