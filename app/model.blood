@@ -291,6 +291,8 @@ pub enum Msg {
     /// For the panel that matches a song; see `on_match`.
     Match { action: MatchAction }
     Guide
+    /// Opens the page What is new, or only takes its line away.
+    News { read: bool }
     /// Opens the preferences at a page.
     Preferences { page: Page }
     /// For MIDI clock sync; see `on_sync`.
@@ -490,6 +492,8 @@ pub struct Model {
     pub copied_motion: Option<session.Motion> = .None
     pub notice: str
     pub import_progress: str = ""
+    /// What an update added, until it is read or closed.
+    pub news: str = ""
     /// The revision that is also in a project file.
     pub filed: Option<u64> = .None
     /// The Live set being imported, or imported last.
