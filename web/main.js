@@ -15,6 +15,7 @@ import { readCover } from './cover.js'
 import { collection as webEffects } from './effects/collection.js'
 import { registerEdits } from './edits-worker.js'
 import { clipSpectrum } from './clip-spectrum.js'
+import { paintView } from './paint-view.js'
 import { addTracks, packTracks, unpackTracks } from './exchange.js'
 import { available, encode } from './encode.js'
 import { connectFolders } from './folders.js'
@@ -418,6 +419,7 @@ const hearNotes = createHearNotes({ ui: () => ui, store, report: show })
 const findPitch = createClipPitch({ ui: () => ui, store })
 const slicing = createSlicing({ ui: () => ui, store })
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
+const painting = paintView(surface, store, () => clipJobs.after, show)
 for (const effect of webEffects) clipJobs.register(effect.name, new URL('./effects/worker.js', import.meta.url))
 const ideas = createIdeas({
   ui: () => ui,
@@ -668,6 +670,7 @@ async function startAlign() {
   }
 }
 clipJobs.register('cleanup', new URL('./repair-worker.js', import.meta.url))
+clipJobs.register('paint', new URL('./paint-worker.js', import.meta.url))
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
 clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url))
 let songPosition = 0
@@ -1060,6 +1063,7 @@ function update() {
   if (restoring) return
   selectPreview()
   spectrum(ui)
+  painting(ui)
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
   const track = ui.exports.app_live_track(ui.handle)
   // The notes on the track before end first, through its own effects.

@@ -202,6 +202,7 @@ Right-click the clip and look under **Sound**, **Time** or **Notes** for these. 
 | Command | What it does |
 | --- | --- |
 | **Clean up…** | Takes out **Noise**, **Hum** or **Clicks**, or makes pauses silent with **Silence**. Set **Strength** and listen. **Hear what was removed** tells you whether you take too much. For noise you can drag over a place that holds nothing else. |
+| **Remove a sound…** | Takes one cough, chair or phone out of a good take. See **Remove a sound from a take** below. |
 | **Correct pitch…** | Brings a sung line in tune. See [Mixing](mixing.md). |
 | **Add backing voices…** | Sings along with a voice. See below. |
 | **Beats…** | Makes a live recording keep time. See [Time and tempo](time.md). |
@@ -232,6 +233,24 @@ delete the group and add the voices again.
 
 This works for one voice at a time. Speech, two voices at once and a lot of echo go wrong: the voices then
 wobble, sing odd notes or are not found at all. Put reverb on the track instead of recording it.
+
+## Remove a sound from a take
+
+**Edit audio › Remove a sound…** shows the spectrum of an audio clip: time from left to right, low sounds at the bottom, louder ones
+darker. [Remove a sound…](app)
+
+1. Zoom in on the noise with Ctrl and the wheel, or with **+** beside **Time**. The wheel alone moves through time. With Alt it
+   does the same for the pitch.
+2. Choose **Box** or **Free shape** and draw over the noise. For a phone or a whistle choose **Tone** and click on its lowest line.
+   Its overtones go with it.
+3. **Fill from around** brings the place to the level of what sounds before and after it, and held notes go on through it.
+   **Turn down** makes everything in the shape quieter by as much as you set.
+4. **Before** and **After** play a second on both sides of the last shape. **Hear what was removed** plays only what is taken away. If
+   you hear music in it, draw a smaller shape.
+5. Draw more shapes if you need to. **Undo** takes back one at a time. **Apply** puts a new recording in the clip, as one step.
+
+Everything more than a few milliseconds before or after a shape stays exactly as it was. The original recording stays in the project. A note
+that begins or ends under the noise cannot be brought back, so keep shapes as short and as low as the noise.
 
 ## Work with tracks
 
