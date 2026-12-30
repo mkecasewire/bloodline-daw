@@ -53,6 +53,8 @@ pub fn list_phrases(words: [str], opened: [bool], mut rows: Vec<BuiltinRow>) {
 /// Shows the list from the first heading of the phrases on, with the chords open.
 pub fn Model.show_phrases(mut m: Model) {
     m.mixer = false
+    // A narrow window folds the list away.
+    m.fingers.files = true
     m.show_builtin(true)
     m.filter = ui.TextField {}
     m.builtin.opened[GROUPS.len()] = true

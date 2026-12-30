@@ -30,6 +30,16 @@ test "a command goes to the phrases, also from the mixer" {
     assert !r.m.mixer && r.m.filter.value.is_empty() && r.controls("Phrases: chords").len() == 1 && r.controls("Open window").len() == 1
 }
 
+test "a command opens the list for the phrases in a narrow window" {
+    let r = Rig.new()
+    r.m.w = 768.0
+    r.redraw()
+    assert r.controls("Phrases: chords").is_empty()
+    r.m.show_phrases()
+    r.redraw()
+    assert r.controls("Phrases: chords").len() == 1
+}
+
 test "a dropped phrase becomes notes in the key of the song, on a new track with an instrument, in one undo step" {
     let r = Rig.new()
     assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 9, scale: 1 }))

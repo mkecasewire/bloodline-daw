@@ -420,7 +420,7 @@ priv fn draw_sound(mut v: ui.View<Msg>, m: Model, index: u64, part: Option<u64>)
     if !m.is_sound(index) { return }
     let chosen = m.preview.sound == .Some(index)
     let ink = if chosen { WHITE } else { TEXT }
-    let bg = fill(mut v, if chosen { DIM_TEXT } else { PANEL })
+    let bg = fill(mut v, if chosen { CHOSEN } else { PANEL })
     let name = m.sound_title(index)
     let indent = if part.is_some() { 0.0 } else { m.sound_indent(index) }
     // The key in short, such as Am, or the mood of a phrase.
