@@ -7,6 +7,9 @@ export const COMPANION = { looking: 0, missing: 1, unpaired: 2, asking: 3, ready
 // How often a page looks for a companion that is not running, in milliseconds.
 const LOOK_MS = 3000
 
+/** Where to download the companion. The page says what Windows asks about it. */
+export const COMPANION_PAGE = 'https://github.com/mkecasewire/bloodline-daw/releases/tag/companion'
+
 /**
  * Has the browser start the companion, by the address that it registered with Windows. The page is not told whether there is
  * one. The frame keeps an address that nobody knows from replacing the song with an error page.
