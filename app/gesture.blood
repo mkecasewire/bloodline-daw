@@ -523,6 +523,27 @@ pub fn Model.snapped(m: Model, beat: f64, free: bool) -> f64 {
     if m.seconds_snap_on() { snap_to_second(beat, m.bpm()) } else { m.lines().near(beat) }
 }
 
+priv fn try_snap(to: f64, raw: f64, reach: f64, mut gap: f64, mut best: f64) {
+    let off = std.f64.abs(to - raw)
+    if off <= reach && off < gap && to >= 0.0 {
+        gap = off
+        best = to
+    }
+}
+
+priv fn has_dragged_id(ids: [u32], sorted: [u32], id: u32) -> bool {
+    if sorted.is_empty() { return ids.any({ x => x == id }) }
+    let lo: u64 = 0
+    let hi = sorted.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let v = sorted[mid]
+        if v == id { return true }
+        if v < id { lo = mid + 1 } else { hi = mid }
+    }
+    false
+}
+
 // Where a dragged edge or clip of `length` lands: on the nearest grid line, or on a clip edge, a part's beginning, the start marker or
 // its own old place (`home`) if one of those is closer or within reach.
 priv fn magnet(m: Model, d: Drag, ids: [u32], raw: f64, length: f64, home: f64, free: bool) -> f64 {
@@ -531,19 +552,35 @@ priv fn magnet(m: Model, d: Drag, ids: [u32], raw: f64, length: f64, home: f64, 
     let best = grid
     let gap = if !m.seconds_snap_on() && m.grid is .Off { std.f64.INFINITY } else { std.f64.abs(grid - raw) }
     let reach = MAGNET_PX / m.zoom
-    let places: Vec<f64> = [home, m.marker, m.marker - length]
-    if !(d.grab is .Part { .. }) { for x in m.song.project().markers { places.push(x.beat); places.push(x.beat - length) } }
-    for c in d.clips {
-        if ids.any({ x => x == c.id }) { continue }
-        let end = c.end(d.bpm)
-        for to in [c.start, end, c.start - length, end - length] { places.push(to) }
-    }
-    for to in places {
-        let off = std.f64.abs(to - raw)
-        if off <= reach && off < gap && to >= 0.0 {
-            gap = off
-            best = to
+    let hi = raw + length + reach
+    let lo_start = raw - reach
+    try_snap(home, raw, reach, mut gap, mut best)
+    try_snap(m.marker, raw, reach, mut gap, mut best)
+    try_snap(m.marker - length, raw, reach, mut gap, mut best)
+    if !(d.grab is .Part { .. }) {
+        for x in m.song.project().markers {
+            if x.beat > hi { break }
+            try_snap(x.beat, raw, reach, mut gap, mut best)
+            try_snap(x.beat - length, raw, reach, mut gap, mut best)
         }
+    }
+    let sorted: Vec<u32> = if ids.len() > 8 {
+        let copy = ids.to_vec()
+        copy.sort_unstable()
+        copy
+    } else { [] }
+    for c in d.clips {
+        // Any snap target from `c` lies at `c.start`, `c.end`, `c.start - length`, or `c.end - length`.
+        if c.start > hi { continue }
+        let start_near = std.f64.abs(c.start - raw) <= reach || std.f64.abs(c.start - length - raw) <= reach
+        let end = c.end(d.bpm)
+        let end_near = end >= lo_start && (std.f64.abs(end - raw) <= reach || std.f64.abs(end - length - raw) <= reach)
+        if !start_near && !end_near { continue }
+        if has_dragged_id(ids, sorted, c.id) { continue }
+        if start_near { try_snap(c.start, raw, reach, mut gap, mut best) }
+        if end_near { try_snap(end, raw, reach, mut gap, mut best) }
+        if start_near { try_snap(c.start - length, raw, reach, mut gap, mut best) }
+        if end_near { try_snap(end - length, raw, reach, mut gap, mut best) }
     }
     best
 }
