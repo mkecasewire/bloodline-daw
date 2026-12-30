@@ -8,9 +8,13 @@ on its own for a bar. You'll have a 12-second WAV to share.
 | Bring in a recording or use it again | [Files and formats](files.md) |
 | Move, trim or cut clips | [The arrangement](arrangement.md) |
 | Set the beat, snap to the grid or loop a section | [Time and tempo](time.md) |
+| Try loops against the song | [Launching loops](launcher.md) |
+| Write a melody or a beat | [Writing notes](notes.md) |
 | Balance the tracks | [Mixing](mixing.md) |
 | Make a WAV | [Export](export.md) |
+| Make a mix even and loud enough to publish | [Finish for release](finish.md) |
 | Keep a song safe | [Saving and backups](storage.md) |
+| Swap tracks with a friend | [Swap tracks](sharing.md) |
 | Find out why a part is silent | [Sound problems](sound.md) |
 | Work faster | [Keyboard and mouse shortcuts](shortcuts.md) |
 
@@ -81,5 +85,5 @@ You can't reopen it as separate editable clips.
 
 ## What you can do today
 
-You can arrange and mix recorded audio. You can't record a microphone directly, edit MIDI
-notes, add instrument or effect plugins, or download the editable project yet.
+You can arrange and mix recorded audio, record a microphone, and write notes for the built-in
+instruments. You can't use instrument or effect plugins yet.

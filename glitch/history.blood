@@ -1,0 +1,82 @@
+/// Rolling dry input and a snapshot for repeat and reverse.
+namespace glitch
+
+priv struct History {
+    left: Vec<f32>
+    right: Vec<f32>
+    next: u64 = 0
+    valid: u64 = 0
+}
+
+priv fn new_history(rate: f64) -> History {
+    // Two beats at 20 BPM, with room for interpolation and the tape fades.
+    let size = std.f64.ceil(rate * 6.1).to_u64()
+    History { left: Vec.filled(size, 0.0), right: Vec.filled(size, 0.0) }
+}
+
+priv fn remember(mut h: History, l: f32, r: f32) {
+    h.left[h.next] = l
+    h.right[h.next] = r
+    h.next += 1
+    if h.next == h.left.len() { h.next = 0 }
+    if h.valid < h.left.len() { h.valid += 1 }
+}
+
+priv fn past(h: History, age: u64) -> (f32, f32) {
+    if age >= h.valid { return (0.0, 0.0) }
+    let i = if h.next > age { h.next - age - 1 } else { h.left.len() + h.next - age - 1 }
+    (h.left[i], h.right[i])
+}
+
+priv fn blend(a: (f32, f32), b: (f32, f32), mix: f64) -> (f32, f32) {
+    if mix == 0.0 { return a }
+    if mix == 1.0 { return b }
+    let m = mix.to_f32()
+    (a.0 + (b.0 - a.0) * m, a.1 + (b.1 - a.1) * m)
+}
+
+priv fn read_back(h: History, delay: f64) -> (f32, f32) {
+    if !(delay >= 0.0 && delay < h.valid.to_f64()) { return (0.0, 0.0) }
+    let age = delay.to_u64()
+    blend(past(h, age), past(h, age + 1), delay - age.to_f64())
+}
+
+priv struct Loop {
+    // Newest frame first. Stop reading the ring once the snapshot is complete.
+    samples: Vec<(f32, f32)>
+    lead: (f32, f32)
+    copied: u64 = 0
+    length: f64 = 0.0
+    beats: f64 = 1.0
+    phase: f64 = 0.0
+}
+
+priv fn capture(mut s: Loop, h: History, beats: f64, delta: f64) {
+    s.copied = 0
+    s.length = beats / delta
+    s.lead = read_back(h, s.length)
+    s.beats = beats
+    s.phase = 0.0
+}
+
+priv fn loop_sample(mut s: Loop, h: History, reverse: bool, delta: f64) -> (f32, f32) {
+    // Saving one frame per input frame avoids copying up to three seconds of audio
+    // on the trigger frame. Even the oldest frame survives in the two-beat ring.
+    let copying = s.copied.to_f64() < s.length
+    if copying {
+        s.samples[s.copied] = past(h, 2 * s.copied + 1)
+        s.copied += 1
+    }
+    let position = if reverse { s.phase * s.length } else { (1.0 - s.phase) * s.length - 1.0 }
+    let age = std.f64.clamp(position, 0.0, std.f64.ceil(s.length) - 1.0)
+    let output = if copying {
+        read_back(h, s.copied.to_f64() + age)
+    } else {
+        let k = age.to_u64()
+        blend(s.samples[k], s.samples[std.num.min(k + 1, s.copied - 1)], age - k.to_f64())
+    }
+    // Keep the fractional remainder. Rounding the slice length drifts on every wrap.
+    s.phase += delta / s.beats
+    if s.phase >= 1.0 - 1.0e-10 { s.phase = std.num.max(0.0, s.phase - 1.0) }
+    output
+}

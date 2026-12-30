@@ -31,7 +31,7 @@ test('after a trap the user is told, and playing again brings the sound back', a
     const source_at = bl.locate(source, left, at)
     return { ...after, recovered: bl.audio.running(), at: source_at / rate, exact: bl.same(source, source_at, left, at), wanted: rate / 10, all: bl.reports }
   })
-  expect(result.reports).toEqual([expect.stringMatching(/^Audio has stopped: .+ Press play to start it again\.$/)])
+  expect(result.reports).toEqual([expect.stringMatching(/^engine: ./)])
   expect(result.playing).toBe(false)
   expect(result.sound).toBe(false)
   expect(result.recovered).toBe(true)

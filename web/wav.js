@@ -7,10 +7,12 @@ const BLOCKS_PER_SLICE = 16
 // As much for copying a file.
 const FRAMES_PER_SLICE = 1 << 20
 const HEADER_BYTES = 44
+// -100 dB. What rings on below this is cut from the end of an export.
+const SILENCE = 1e-5
 const FRAME_BYTES = 6
 const MAX_FRAMES = Math.floor((0xffffffff - HEADER_BYTES) / FRAME_BYTES)
 
-/** Renders a whole arrangement. The engine must already hold its samples. */
+/** Renders a whole arrangement and lets its effects ring out. The engine must already hold its samples. */
 export async function renderMix(engine, plan, rate) {
   const frames = Math.round(planSeconds(plan) * rate)
   if (!frames) throw Error('There is nothing to export yet')
@@ -20,14 +22,35 @@ export async function renderMix(engine, plan, rate) {
   engine.x.bl_play(engine.handle, 0)
   const blocks = []
   let peak = 0
-  for (let at = 0; at < frames; at += BLOCK) {
-    engine.render(Math.min(BLOCK, frames - at))
+  let length = 0
+  // The end of the clips, or of the last sound after them.
+  let end = frames
+  async function add(size) {
+    engine.render(size)
     const block = [engine.left.slice(), engine.right.slice()]
-    for (const data of block) for (const value of data) peak = Math.max(peak, Math.abs(value))
+    for (const data of block) {
+      for (let i = 0; i < size; i++) {
+        const level = Math.abs(data[i])
+        peak = Math.max(peak, level)
+        if (level > SILENCE) end = Math.max(end, length + i + 1)
+      }
+    }
     blocks.push(block)
+    length += size
     if (blocks.length % BLOCKS_PER_SLICE === 0) await breathe()
   }
-  return { blocks, frames, peak }
+  while (length < frames) await add(Math.min(BLOCK, frames - length))
+  engine.x.bl_stop(engine.handle)
+  while (engine.x.bl_ringing(engine.handle) && length < MAX_FRAMES) await add(Math.min(BLOCK, MAX_FRAMES - length))
+  while (length > end) {
+    const last = blocks.pop()
+    length -= last[0].length
+    if (length < end) {
+      blocks.push(last.map((data) => data.slice(0, end - length)))
+      break
+    }
+  }
+  return { blocks, frames: end, peak }
 }
 
 /** The parts of a 24-bit stereo WAV file, scaled down only if the mix would clip. */

@@ -1,0 +1,162 @@
+/// Measure broad energy bands, then adjust the centre and the stereo difference separately.
+namespace master
+
+/// Input RMS levels and the planned changes. The middle band keeps its gain and width.
+@derive(Copy, Eq)
+pub struct Balance {
+    /// Stereo RMS below 160 Hz in dBFS, with a floor of -120.
+    pub low_db: f64
+    /// Stereo RMS from 160 to 3200 Hz in dBFS.
+    pub mid_db: f64
+    /// Stereo RMS above 3200 Hz in dBFS.
+    pub high_db: f64
+    /// Bass correction in dB.
+    pub low_gain_db: f64
+    /// Treble correction in dB.
+    pub high_gain_db: f64
+    /// Low frequency side gain after EQ. Zero centres the bass.
+    pub low_width: f64
+    /// High frequency side gain after EQ. One leaves the width unchanged.
+    pub high_width: f64
+}
+
+priv const BASS_HZ: f64 = 160.0
+priv const TREBLE_HZ: f64 = 3200.0
+
+@derive(Copy)
+priv struct Shelf {
+    b0: f64
+    b1: f64
+    b2: f64
+    a1: f64
+    a2: f64
+    dc: f64
+}
+
+// Butterworth denominator. With low and high set to 1 and 0 (or 0 and 1),
+// these are complementary low- and high-pass filters in power. In general
+// |H(jw)|² = (low + high * w⁴) / (1 + w⁴) at the prewarped frequency ratio w.
+// Passing through this section forwards and backwards gives that gain with no phase shift.
+priv fn shelf(rate: f64, hz: f64, low: f64, high: f64) -> Shelf {
+    let k = std.f64.tan(std.f64.PI * hz / rate)
+    let d = 1.0 + std.f64.sqrt(2.0) * k + k * k
+    let a = std.f64.sqrt(high)
+    let b = std.f64.sqrt(low) * k * k
+    let c = std.f64.sqrt(2.0 * a * b)
+    Shelf {
+        b0: (a + c + b) / d
+        b1: 2.0 * (b - a) / d
+        b2: (a - c + b) / d
+        a1: 2.0 * (k * k - 1.0) / d
+        a2: (1.0 - std.f64.sqrt(2.0) * k + k * k) / d
+        dc: std.f64.sqrt(low)
+    }
+}
+
+@derive(Copy)
+priv struct Memory {
+    z1: f64 = 0.0
+    z2: f64 = 0.0
+}
+
+@inline
+priv fn filtered(mut m: Memory, f: Shelf, x: f64) -> f64 {
+    let y = f.b0 * x + m.z1
+    m.z1 = f.b1 * x - f.a1 * y + m.z2
+    m.z2 = f.b2 * x - f.a2 * y
+    y
+}
+
+priv fn band_energy(xs: [f32], rate: f64, piece: u64, mut power: [f64; 3]) {
+    let lp = shelf(rate, BASS_HZ, 1.0, 0.0)
+    let hp = shelf(rate, BASS_HZ, 0.0, 1.0)
+    let mid = shelf(rate, TREBLE_HZ, 1.0, 0.0)
+    let top = shelf(rate, TREBLE_HZ, 0.0, 1.0)
+    let state = [Memory {}; 4]
+    let at: u64 = 0
+    while at < xs.len() {
+        let end = std.num.min(at + piece, xs.len())
+        for x in xs[at..end] {
+            let bass = filtered(mut state[0], lp, x.to_f64())
+            let rest = filtered(mut state[1], hp, x.to_f64())
+            let middle = filtered(mut state[2], mid, rest)
+            let treble = filtered(mut state[3], top, rest)
+            power[0] += bass * bass
+            power[1] += middle * middle
+            power[2] += treble * treble
+        }
+        at = end
+    }
+}
+
+// Meet the chosen balance halfway at most. Do not chase missing bands or silence.
+priv fn correction(db: f64, middle: f64, target: f64, amount: f64) -> f64 {
+    if db <= -120.0 || middle <= -120.0 { return 0.0 }
+    amount * std.f64.clamp(0.5 * (target + middle - db), -3.0, 3.0)
+}
+
+priv fn balance_plan(left: [f32], right: [f32], rate: f64, low_db: f64, high_db: f64, amount: f64, piece: u64) -> Balance {
+    // Add powers, so a sound panned out of phase still counts.
+    let levels: [f64; 3] = [0.0; 3]
+    band_energy(left, rate, piece, mut levels)
+    band_energy(right, rate, piece, mut levels)
+    let count = std.num.max(1.0, 2.0 * left.len().to_f64())
+    for db in mut levels { db = 10.0 * std.f64.log10(std.num.max(1.0e-12, db / count)) }
+    Balance {
+        low_db: levels[0]
+        mid_db: levels[1]
+        high_db: levels[2]
+        low_gain_db: correction(levels[0], levels[1], low_db, amount)
+        high_gain_db: correction(levels[2], levels[1], high_db, amount)
+        low_width: 1.0 - amount
+        high_width: 1.0 + 0.08 * amount
+    }
+}
+
+// Extend the first and last sample as constants so a cut through a sustained
+// note does not make the filters ring as if the recording started at silence.
+priv fn steady(f: Shelf, x: f64) -> Memory {
+    Memory { z1: (f.dc - f.b0) * x, z2: (f.b2 - f.a2 * f.dc) * x }
+}
+
+priv fn shape(mut xs: [f32], rate: f64, low: f64, high: f64, piece: u64) {
+    let bass = shelf(rate, BASS_HZ, low, 1.0)
+    let treble = shelf(rate, TREBLE_HZ, 1.0, high)
+    for reverse in [false, true] {
+        let x = xs[if reverse { xs.len() - 1 } else { 0 }].to_f64()
+        let first = steady(bass, x)
+        let second = steady(treble, x * bass.dc)
+        let at: u64 = 0
+        while at < xs.len() {
+            let end = std.num.min(at + piece, xs.len())
+            for k in at..end {
+                let i = if reverse { xs.len() - 1 - k } else { k }
+                let y = filtered(mut first, bass, xs[i].to_f64())
+                xs[i] = filtered(mut second, treble, y).to_f32()
+            }
+            at = end
+        }
+    }
+}
+
+priv fn apply_balance(mut left: [f32], mut right: [f32], rate: f64, plan: Balance, piece: u64) {
+    if left.len() == 0 { return }
+    if plan.low_width == 1.0 && plan.high_width == 1.0 && plan.low_gain_db == 0.0 && plan.high_gain_db == 0.0 { return }
+    let low = std.f64.pow(10.0, plan.low_gain_db / 20.0)
+    let high = std.f64.pow(10.0, plan.high_gain_db / 20.0)
+    // Reuse the channels as mid and side, so no working buffer scales with the recording.
+    for i in 0..left.len() {
+        // Keep the same input headroom as the multiband compressor.
+        let l = std.f32.clamp(left[i], -1.0e5, 1.0e5) * 0.5
+        let r = std.f32.clamp(right[i], -1.0e5, 1.0e5) * 0.5
+        left[i] = l + r
+        right[i] = l - r
+    }
+    shape(mut left, rate, low, high, piece)
+    shape(mut right, rate, low * plan.low_width, high * plan.high_width, piece)
+    for i in 0..left.len() {
+        let mid = left[i]
+        left[i] = mid + right[i]
+        right[i] = mid - right[i]
+    }
+}

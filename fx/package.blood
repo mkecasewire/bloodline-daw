@@ -1,10 +1,12 @@
-/// Track effects: equaliser, compressor, delay, reverb and limiter.
+/// Track effects: equaliser, dynamics, delay, reverb, saturation, modulation, bitcrusher and stereo utility.
 Package {
     name: "fx"
     // `audio` 0.0.24 declares `.Fs` (dropped after that release); nothing here touches files.
     caps: [.Fs]
     deps: [
         Dep { name: "catalog", caps: [] },
+        Dep { name: "glitch", caps: [.Fs] },
+        Dep { name: "dyneq", caps: [.Fs] },
         Dep { name: "audio", source: .Blood, caps: [.Fs] },
     ]
 }

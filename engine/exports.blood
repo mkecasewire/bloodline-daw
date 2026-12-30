@@ -52,7 +52,19 @@ pub fn bl_play(handle: u64, at_s: f64) -> bool {
     e.play(at_s)
 }
 
-/// Stops after a short fade.
+/// Click before playback and return the number of frames to wait, or zero on failure.
+@export("bl_count_in")
+pub fn bl_count_in(handle: u64, at_s: f64, beats: u32) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.count_in(at_s, beats)
+}
+
+/// Frames from the timeline to output. The delay of a limiter is not made up for yet.
+@export("bl_latency")
+pub fn bl_latency(_handle: u64) -> u32 { 0 }
+
+/// Stops: clips fade out and effects ring on. A second stop silences those too.
 @export("bl_stop")
 pub fn bl_stop(handle: u64) -> bool {
     let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
@@ -67,6 +79,26 @@ pub fn bl_seek(handle: u64, at_s: f64) -> bool {
     let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
     defer { std.hot.box_put<Engine>(handle, move e) }
     e.seek(at_s)
+}
+
+/// Launches, stops or returns a track; 0 or a `LAUNCH_*` code. On 0 it writes the frames until the switch and the beat of
+/// the song on which it comes.
+@export("bl_launch")
+pub fn bl_launch(
+    handle: u64, seq: u32, action: u32, id: u32, expected: u32, grid: u32, at_s: f64, mut out: [f64],
+) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return LAUNCH_NO_ENGINE }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.launch(seq, action, id, expected, grid, at_s, mut out)
+}
+
+/// What each track plays and waits for, six values each. Returns the values needed, 0 while all of them follow the song,
+/// and writes only if `out` holds them.
+@export("bl_launches")
+pub fn bl_launches(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.read_launches(mut out).to_u32()
 }
 
 /// Renders the next block; returns the frames written.
@@ -93,6 +125,14 @@ pub fn bl_playing(handle: u64) -> bool {
     e.is_playing()
 }
 
+/// Whether effects still sound after a stop.
+@export("bl_ringing")
+pub fn bl_ringing(handle: u64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.is_ringing()
+}
+
 /// Peaks since the last call. Returns the values needed; reads and clears only if `out` holds them.
 @export("bl_meters")
 pub fn bl_meters(handle: u64, mut out: [f32]) -> u32 {
@@ -100,6 +140,31 @@ pub fn bl_meters(handle: u64, mut out: [f32]) -> u32 {
     defer { std.hot.box_put<Engine>(handle, move e) }
     e.read_meters(mut out)
     e.meter_count().to_u32()
+}
+
+/// Starts measuring the main track, from nothing if it already was, or stops.
+@export("bl_measure")
+pub fn bl_measure(handle: u64, on: bool) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.set_measuring(on)
+    true
+}
+
+/// Measures up to 4096 frames that do not come from the timeline.
+@export("bl_measure_audio")
+pub fn bl_measure_audio(handle: u64, left: [f32], right: [f32]) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.measure_audio(left, right)
+}
+
+/// Writes the measurements if `out` holds them; returns the values needed, 0 when not measuring.
+@export("bl_measured")
+pub fn bl_measured(handle: u64, mut out: [f32]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.read_measured(mut out).to_u32()
 }
 
 /// Synthesises a demo loop; returns the frames needed and writes only if both slices hold them.

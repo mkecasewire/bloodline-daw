@@ -1,0 +1,129 @@
+namespace engine
+
+priv const NEW_DEVICES: [u32; 4] = [catalog.ORGAN, catalog.PIANO, catalog.GLITCH, catalog.DYNAMIC_EQ]
+
+// One second of a single held note or a 100 Hz tone. Turn on the gate or the first EQ band.
+priv fn device_plan(kind: u32) -> Vec<f64> {
+    let source = if catalog.is_instrument(kind) {
+        with_notes(plan([1.0], []), [note(0, 8000, 60)])
+    } else {
+        plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0)])
+    }
+    let words = with_devices(source, [(2.0, 0.0, kind)])
+    words[1] = 100.0
+    if kind == catalog.GLITCH { words[settings_at(1) + catalog.GLITCH_MODE.to_u64()] = 4.0 }
+    if kind == catalog.DYNAMIC_EQ { words[settings_at(1) + catalog.BAND_ON] = 1.0 }
+    words
+}
+
+priv fn eq_tone(rate: u64) -> Vec<f32> {
+    Vec.from_fn(rate) { i => (0.5 * std.f64.sin(std.f64.TAU * 100.0 * i.to_f64() / rate.to_f64())).to_f32() }
+}
+
+priv fn device_audio(kind: u32, block: u64) -> Vec<f32> {
+    let e = open()
+    if catalog.is_effect(kind) {
+        assert e.begin_sample(1, 1, 8000) && e.write_sample(1, 0, 0, eq_tone(8000))
+    }
+    assert e.set_plan(device_plan(kind)) == PLAN_OK && e.play(0.0)
+    let (left, right) = render(mut e, 3113, block)
+    assert loudest(left) > 0.01 && loudest(right) > 0.01
+    if kind == catalog.DYNAMIC_EQ {
+        // The 100 Hz band should cut the loud tone by about 6 dB after the attack.
+        let peak = loudest(left[2400..])
+        assert peak > 0.23 && peak < 0.27
+    }
+    e.stop()
+    let (tail_l, tail_r) = render(mut e, 4800, block)
+    assert silent(tail_l[4000..]) && silent(tail_r[4000..])
+    left.append_copy(right)
+    left.append_copy(tail_l)
+    left.append_copy(tail_r)
+    assert left.all({ x => x.is_finite() })
+    left
+}
+
+test "organ, piano, gate and dynamic EQ sound and fall silent identically at every block size" {
+    for kind in NEW_DEVICES {
+        let want = device_audio(kind, 128)
+        for block in [7u64, 64, 4096] { assert device_audio(kind, block) == want }
+    }
+}
+
+priv fn gated_loop(block: u64) -> Vec<f32> {
+    let e = open()
+    add_constant(mut e, 1, 8000, 0.5)
+    let words = device_plan(catalog.GLITCH)
+    // Alternating sixteenths at 100 bpm last 1200 frames each.
+    words[4] = 1.0
+    words[5] = 1297.0 / RATE
+    words[6] = 2623.0 / RATE
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    assert sounds_for(mut e, 500)
+    assert e.seek(1500.0 / RATE)
+    // After the 40-frame seek fade, the gate opens 900 frames later. Wrapping
+    // into the closed step makes the next opening exactly 1326 frames later.
+    let (l, r) = render(mut e, 3200, block)
+    assert l == r
+    // The click guard limits the slope, so distinguish the onset from the steady level.
+    assert silent(l[80..940]) && l[940] > 0.0 && near(l[1080], 0.5)
+    assert silent(l[1200..2266]) && l[2266] > 0.0 && near(l[2406], 0.5)
+    l
+}
+
+test "the glitch gate follows the song beat through a seek and a loop inside a block" {
+    let expected = gated_loop(4096)
+    for block in [7u64, 64, 128] { assert gated_loop(block) == expected }
+}
+
+test "Glitch accepts tempos from 20 through 400 bpm without restricting older plans" {
+    let e = open()
+    let words = device_plan(catalog.GLITCH)
+    for bpm in [20.0f64, 400.0] {
+        words[1] = bpm
+        assert e.set_plan(words) == PLAN_OK
+    }
+    let dry = plan([1.0], [])
+    for bpm in [10.0f64, 401.0] {
+        words[1] = bpm
+        dry[1] = bpm
+        assert e.set_plan(words) == PLAN_DEVICE && e.set_plan(dry) == PLAN_OK
+    }
+}
+
+test "stopping a held glitch repeat clears its captured sound" {
+    let e = open()
+    add_constant(mut e, 1, 8000, 0.5)
+    let words = device_plan(catalog.GLITCH)
+    words[settings_at(1) + catalog.GLITCH_MODE.to_u64()] = 0.0
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let _ = render(mut e, 7600, 128)
+    words[settings_at(1) + catalog.GLITCH_MODE.to_u64()] = 1.0
+    assert e.set_plan(words) == PLAN_OK
+    let (held, _) = render(mut e, 1600, 128)
+    assert near(held[1500], 0.5)
+    e.stop()
+    let (l, r) = render(mut e, 1600, 128)
+    assert silent(l[80..]) && silent(r[80..])
+}
+
+test "time each new device in bl_render at 48 kHz with no allocations" {
+    for kind in NEW_DEVICES {
+        let h = bl_open(48_000.0)
+        if catalog.is_effect(kind) {
+            assert bl_sample_begin(h, 1, 1, 48_000) && bl_sample_write(h, 1, 0, 0, eq_tone(48_000))
+        }
+        assert bl_plan(h, device_plan(kind)) == PLAN_OK && bl_play(h, 0.0)
+        let l = [0.0f32; 128]
+        let r = [0.0f32; 128]
+        let before = std.perf.heap_allocs()
+        let start = std.perf.now_ns()
+        for _ in 0..256 { assert bl_render(h, mut l, mut r) == 128 }
+        let ns = (std.perf.now_ns() - start) / 256
+        assert bl_seek(h, 0.0) && bl_render(h, mut l, mut r) == 128
+        assert bl_stop(h) && bl_render(h, mut l, mut r) == 128
+        assert std.perf.heap_allocs() == before
+        let _ = dbg("Device $kind averaged $ns ns per 128-frame block")
+        assert bl_close(h)
+    }
+}

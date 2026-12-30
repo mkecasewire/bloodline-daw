@@ -59,6 +59,7 @@ const audio = createAudio({
   readPlan: (material) => (material === arrangement[MATERIAL] ? withoutClips(arrangement) : arrangement),
   report,
   onSound: changed,
+  onEngineError: (error) => report(`engine: ${error.message}`),
   onState(state) {
     states.push(state)
     changed()

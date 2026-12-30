@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { needsConversion, planSender } from './audio.js'
 import { Engine } from './engine.js'
 import { savedSampleIds } from './store.js'
-import { CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, planSamples, planSeconds, pull, warp } from './wasm.js'
+import { CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, mixPlan, planSamples, planSeconds, pull, warp } from './wasm.js'
 import { encodeWav, monoFiles, renderMix } from './wav.js'
 
 const RATE = 48000
@@ -37,6 +37,44 @@ test('a plan tells which samples it uses and where it ends', () => {
   assert.deepEqual(planSamples(words), [7, 3])
   assert.equal(planSeconds(words), 3.5)
   assert.deepEqual([planSamples(plan()), planSeconds(plan())], [[], 0])
+})
+
+/** `plan` with device rows of `[id, owner, role, kind]`, their settings and their samples. */
+function withDevices(words, rows, settings, samples = []) {
+  const at = 20 + 6 * words[8]
+  const each = rows.map((row, i) => [...row, settings[i].length, samples[i]?.length ?? 0])
+  const all = [...words.slice(0, at), ...each.flat(), ...settings.flat(), ...samples.flat(), ...words.slice(at)]
+  all[9] = rows.length
+  all[10] = settings.flat().length
+  all[11] = samples.flat().length
+  return Float64Array.from(all)
+}
+
+test('devices and sends do not hide the clips, and the samples of devices count', () => {
+  const words = withDevices(plan(clip(7, 2, 1.5)), [[5, 0, 1, 102], [6, 0, 0, 3]], [[1, 2, 3], [4]], [[9, 0], []])
+  assert.deepEqual(planSamples(words), [9, 7])
+  assert.equal(planSeconds(words), 3.5)
+  const sends = Float64Array.from([...words.slice(0, 44), 8, 0, 0, 1, ...words.slice(44)])
+  sends[12] = 1
+  assert.deepEqual([planSamples(sends), planSeconds(sends)], [[9, 7], 3.5])
+})
+
+test('the last note counts for the length, but not in a plan without material', () => {
+  const words = [...plan(clip(7, 2, 1.5)), 1, 9.25, 60, 0.8, 2, 4, 62, 0.8]
+  words[16] = 2
+  words[words.length - 9] = 2
+  assert.equal(planSeconds(Float64Array.from(words)), 9.25)
+  const small = words.slice(0, 26)
+  small[14] = small[15] = small[16] = 0
+  assert.equal(planSeconds(Float64Array.from(small)), 0)
+})
+
+test('the recordings of cells are loaded for playing, but an export leaves the cells out', () => {
+  const song = plan(clip(7, 2, 1.5))
+  const words = Float64Array.from([...song, 0, 10, 20, 9, 0, 1, 1, 0, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0])
+  words[19] = 2
+  assert.deepEqual([planSamples(words), planSeconds(words)], [[7, 9], 3.5])
+  assert.deepEqual(mixPlan(words), mixPlan(song))
 })
 
 test('effects are drained in order with their arguments', () => {
@@ -115,6 +153,34 @@ test('an export is the clips alone, from 0 to the end of the last one', async ()
     return Math.abs(value - expected) > 1e-6 || Math.abs(right[i] - expected) > 1e-6
   })
   assert.equal(wrong, -1)
+})
+
+test('an export holds the echoes after the last clip, cuts the silence and equals playback', async () => {
+  const load = () => {
+    const engine = new Engine(module, RATE)
+    engine.begin(1, 1, 4800)
+    engine.write(1, 0, [new Float32Array(4800).fill(0.5)])
+    return engine
+  }
+  // One echo after half a second and none after it: time, feedback, low cut, high cut, ping-pong, mix.
+  const words = withDevices(plan(clip(1, 0, 0.1)), [[5, 0, 0, 3]], [[0.5, 0, 20, 20000, 0, 50]])
+  const mix = await renderMix(load(), words, RATE)
+  assert.equal(mix.frames, RATE * 0.6)
+  assert.equal(mix.blocks.reduce((sum, [left]) => sum + left.length, 0), mix.frames)
+  const heard = mix.blocks.flatMap(([left]) => [...left])
+  assert.ok(Math.abs(heard.at(-1) - 0.25) < 1e-6)
+
+  words[3] = words[4] = 0
+  const live = load()
+  assert.equal(live.plan(words), 0)
+  live.x.bl_play(live.handle, 0)
+  for (let at = 0; at < mix.frames; at += 128) {
+    live.render(128)
+    assert.deepEqual([...live.left], heard.slice(at, at + 128))
+  }
+  // Silence at the end is kept up to the end of the last clip.
+  const quiet = withDevices(plan(clip(1, 0, 0.1), clip(2, 0, 1)), [[5, 0, 0, 3]], [[0.5, 0, 20, 20000, 0, 50]])
+  assert.equal((await renderMix(load(), quiet, RATE)).frames, RATE)
 })
 
 test('a mix is scaled only when it would clip', async () => {

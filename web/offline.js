@@ -1,4 +1,4 @@
-/** Offer the page a function to call after the user agrees to reload. Never interrupt startup. */
+/** Offer update(canReload). Check again just before reloading, since activating a worker takes time. */
 export async function startOffline(onUpdate, report) {
   try {
     const workers = navigator.serviceWorker
@@ -7,24 +7,45 @@ export async function startOffline(onUpdate, report) {
       type: 'module',
       updateViaCache: 'none',
     })
-    let offered
+    let offered, cancel
     function offer() {
       const next = registration.waiting
       if (!registration.active || !next || next === offered) return
+      cancel?.()
       offered = next
-      onUpdate(() => {
+      onUpdate((canReload) => {
+        if (next !== offered || cancel) return
+        function reload() {
+          if (typeof canReload === 'function' && !canReload()) return
+          offered = undefined
+          location.reload()
+        }
+        // A previous click may have switched workers just as playback started.
+        if (workers.controller === next) return reload()
         if (registration.waiting !== next) return
         const channel = new MessageChannel()
-        function reload() {
-          if (workers.controller === next) location.reload()
+        function changed() {
+          if (workers.controller !== next) return
+          finish()
+          reload()
         }
-        workers.addEventListener('controllerchange', reload)
-        channel.port1.onmessage = () => {
-          workers.removeEventListener('controllerchange', reload)
+        function finish() {
+          workers.removeEventListener('controllerchange', changed)
           channel.port1.close()
+          cancel = undefined
+        }
+        cancel = finish
+        workers.addEventListener('controllerchange', changed)
+        channel.port1.onmessage = () => {
+          finish()
           report('Close the other Bloodline tabs before switching versions.')
         }
-        next.postMessage('switch', [channel.port2])
+        try {
+          next.postMessage('switch', [channel.port2])
+        } catch {
+          // The waiting worker can be replaced as the user clicks.
+          finish()
+        }
       })
     }
     function watch() {
