@@ -526,6 +526,10 @@ const trying = new Map()
 const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
 const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? beats.sample(id) ?? mySounds.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({
+  onMidiKey(track, pitch, velocity, on) {
+    midiOut.play(track, pitch, velocity, on)
+    for (const note of layerKeys.key(pitch, velocity, on)) midiOut.play(...note)
+  },
   store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => cellTake.sample(id) ?? stretches.sample(id) ?? pluginTracks.sample(id),
   onPlayed: (track) => pluginTracks.played(track),
   onLate: (device, times) => pluginTracks.late(device, times),
@@ -834,11 +838,27 @@ const midiOut = createMidiOut({
   missing: (text) => trouble('hardware', text),
 })
 const layerKeys = createLayerKeys()
+
+function releaseHardware() {
+  const track = ui && !appFailed ? ui.exports.app_live_track(ui.handle) : 0
+  if (midiOut.has(track)) livePlay.releaseAll()
+  audio.clearMidi(midiOut.has(track) ? track : 0)
+  midiOut.releaseHands()
+}
+
+addEventListener('blur', releaseHardware)
+document.addEventListener('visibilitychange', () => { if (document.hidden) releaseHardware() })
+
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const playChord = createChordSound(audio.context)
 const livePlay = createLivePlay({
   context: audio.context,
+  pedal(track, down) {
+    midiOut.pedal(track, down)
+    for (const layer of layerKeys.tracks()) midiOut.pedal(layer, down)
+  },
   play(track, pitch, velocity, on) {
+    if (noteEffects && midiOut.has(track)) return audio.live(track, pitch, velocity, on, true)
     const outside = midiOut.play(track, pitch, velocity, on)
     // The engine plays the layers of what it plays. Hardware synths are not in it.
     for (const note of layerKeys.key(pitch, velocity, on)) midiOut.play(...note) || (outside && audio.live(...note))
@@ -1177,6 +1197,7 @@ function changeNotes(track) {
   const words = pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_note_effects(ui.handle, ptr, length))
   const key = words.length ? `${track}:${words}` : ''
   if (key === noteEffects) return
+  if (!!key !== !!noteEffects && midiOut.has(track)) releaseHardware()
   noteEffects = key
   audio.noteEffects(track, words)
 }
@@ -1206,6 +1227,7 @@ function perform(effect, argument) {
       if (stretches.busy()) stretches.sync()
       return playSong(argument)
     case EFFECT.stop:
+      releaseHardware()
       problems.step('stop')
       problems.playing(false)
       audio.stop()
@@ -1507,7 +1529,9 @@ function perform(effect, argument) {
       return syncPanel.disable()
     case EFFECT.findOutputs:
       return settle(Promise.resolve(midiOut.find()))
-    case EFFECT.endNotes: return midiOut.endNotes()
+    case EFFECT.endNotes:
+      releaseHardware()
+      return midiOut.endNotes()
     case EFFECT.syncOn:
       return settle(syncPanel.enable())
     case EFFECT.syncApply:
@@ -3633,6 +3657,8 @@ async function switchSong(enter) {
   try {
     if (store.writable()) await saveCurrent()
     if (store.writable()) session.close()
+    releaseHardware()
+    midiOut.close()
     audio.stop()
     audio.seek(0)
     beats.adapt(-1)

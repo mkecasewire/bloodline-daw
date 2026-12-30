@@ -126,13 +126,41 @@ export function createMidiOut({
     track.sounding.set(pitch, { from, until: Infinity })
   }
 
+  // A note-off or a pedal lift reaches every track on this channel.
+  function shares(track, holds) {
+    for (const other of tracks.values()) {
+      if (other !== track && track.port === other.port && track.channel === other.channel && holds(other)) return true
+    }
+    return false
+  }
+
+  function heldElsewhere(track, pitch, at) {
+    return shares(track, (other) => {
+      const key = other.sounding.get(pitch)
+      return key && key.from <= at && key.until > at
+    })
+  }
+
+  function pedal(track, down, at = now(), source = 'handPedal') {
+    const was = track.handPedal || track.songPedal
+    track[source] = down
+    const pressed = track.handPedal || track.songPedal
+    if (!!was === !!pressed || shares(track, (other) => other.handPedal || other.songPedal)) return
+    send(track, [CONTROL | track.channel, 64, pressed ? 127 : 0], at)
+  }
+
+  function lift(track) {
+    track.hands.clear()
+    pedal(track, false)
+  }
+
   function release(track, pitch, at) {
     // A key that is held by hand goes on.
     if (track.hands.has(pitch)) return
     // Never before its start, which may have been sent already.
     const from = track.sounding.get(pitch)?.from ?? 0
     const until = Math.max(at, now(), from)
-    send(track, [NOTE_OFF | track.channel, pitch, 0], until)
+    if (!heldElsewhere(track, pitch, until)) send(track, [NOTE_OFF | track.channel, pitch, 0], until)
     track.sounding.set(pitch, { from, until })
   }
 
@@ -143,10 +171,16 @@ export function createMidiOut({
   function silence(track) {
     const time = now()
     const after = Math.max(track.last, time) + 1
+    if (track.songPedal) {
+      pedal(track, false, time, 'songPedal')
+      if (after > time + 1 && !track.handPedal && !shares(track, (other) => other.handPedal || other.songPedal)) {
+        send(track, [CONTROL | track.channel, 64, 0], after)
+      }
+    }
     const pitches = [...track.sounding].filter(([pitch, { until }]) => until >= time && !track.hands.has(pitch)).map(([pitch]) => pitch)
     for (const pitch of pitches) {
-      send(track, [NOTE_OFF | track.channel, pitch, 0], time)
-      if (after > time + 1) send(track, [NOTE_OFF | track.channel, pitch, 0], after)
+      if (!heldElsewhere(track, pitch, time)) send(track, [NOTE_OFF | track.channel, pitch, 0], time)
+      if (after > time + 1 && !heldElsewhere(track, pitch, after)) send(track, [NOTE_OFF | track.channel, pitch, 0], after)
       track.sounding.delete(pitch)
       track.floors.set(pitch, after + 1)
     }
@@ -159,7 +193,7 @@ export function createMidiOut({
     if (now() < at) return
     track.again = null
     try {
-      for (const pitch of pitches) if (!(track.sounding.get(pitch)?.until >= now())) port?.send([NOTE_OFF | channel, pitch, 0])
+      for (const pitch of pitches) if (!(track.sounding.get(pitch)?.until >= now()) && !heldElsewhere(track, pitch, now())) port?.send([NOTE_OFF | channel, pitch, 0])
     } catch {
       // Unplugged devices hold no notes that could be ended.
     }
@@ -180,6 +214,10 @@ export function createMidiOut({
     }
     const number = what === 1 ? 1 : track.settings[NUMBERS + what - 2]
     const amount = byte(what === 1 ? value * 127 : value)
+    if (number === 64) {
+      if (track.playing && track.heard) pedal(track, amount >= 64, at, 'songPedal')
+      return
+    }
     if (track.sent.get(what) === amount) return
     track.sent.set(what, amount)
     send(track, [CONTROL | track.channel, number, amount], at)
@@ -396,7 +434,7 @@ export function createMidiOut({
       let track = tracks.get(row.device)
       const place = `${row.port}\n${row.settings[CHANNEL]}`
       if (track && track.place !== place) {
-        track.hands.clear()
+        lift(track)
         silence(track)
         track = null
       }
@@ -404,6 +442,11 @@ export function createMidiOut({
         track = { place, port: null, sounding: new Map(), floors: new Map(), hands: new Set(), sent: new Map(), last: 0, wheels: false, playing: null, controls: null, next: null, again: tracks.get(row.device)?.again ?? null }
         tracks.set(row.device, track)
       }
+      if (track.heard && !row.heard) {
+        lift(track)
+        silence(track)
+      }
+      if (track.songPedal && !row.settings.slice(NUMBERS, NUMBERS + CONTROLLERS).includes(64)) pedal(track, false, now(), 'songPedal')
       const cells = new Map(row.cells.map((cell) => [cell.cell, { ...piece(cell, bpm / 60000, cell.once ? null : { start: 0, end: cell.beats }), length: cell.beats }]))
       if (track.settings) for (let i = 0; i < CONTROLLERS; i++) if (track.settings[NUMBERS + i] !== row.settings[NUMBERS + i]) track.sent.delete(i + 2)
       Object.assign(track, { id: row.track, name: row.name, wanted: row.port, channel: byte(row.settings[CHANNEL] - 1) & 15, settings: row.settings, heard: row.heard, song: piece(row, 0.001, loop) })
@@ -421,7 +464,7 @@ export function createMidiOut({
     }
     for (const [device, track] of tracks) {
       if (seen.has(device)) continue
-      track.hands.clear()
+      lift(track)
       silence(track)
       tracks.delete(device)
     }
@@ -441,7 +484,10 @@ export function createMidiOut({
       const port = ports.find(({ name }) => name === track.wanted) ?? null
       if (port !== track.port) {
         // Nothing can be sent to a device that is gone, and one that comes back knows nothing.
-        if (track.port && port) silence(track)
+        if (track.port) {
+          lift(track)
+          silence(track)
+        }
         Object.assign(track, { port, playing: null, controls: null, next: null, again: null, last: 0, program: '' })
         track.sounding.clear()
         track.floors.clear()
@@ -521,15 +567,35 @@ export function createMidiOut({
       if (playing || before) tick()
     },
 
+    has: (id) => !!trackOf(id),
+
+    /** Sustain from a keyboard, including the release when it disappears. */
+    pedal(id, down) {
+      const track = trackOf(id)
+      if (track && (!down || (track.heard && track.port))) pedal(track, down)
+    },
+
+    /** End live notes without interrupting a written note on the same channel. */
+    releaseHands() {
+      for (const track of tracks.values()) {
+        pedal(track, false)
+        for (const pitch of track.hands) {
+          track.hands.delete(pitch)
+          if (!track.playing?.held.has(pitch) && !track.next?.run?.held.has(pitch)) release(track, pitch, now())
+        }
+      }
+    },
+
     /** A note played by hand. False if the track has no hardware synth. */
     play(id, pitch, velocity, on) {
       const track = trackOf(id)
       if (!track) return false
       if (!key(pitch)) return true
       if (on) {
-        if (!track.heard) return true
+        if (!track.heard || !track.port) return true
         track.hands.add(pitch)
-        press(track, pitch, velocity, now())
+        if (heldElsewhere(track, pitch, now())) track.sounding.set(pitch, { from: now(), until: Infinity })
+        else press(track, pitch, velocity, now())
       } else if (track.hands.delete(pitch) && !track.playing?.held.has(pitch) && !track.next?.run?.held.has(pitch)) release(track, pitch, now())
       return true
     },
@@ -548,7 +614,7 @@ export function createMidiOut({
     /** Ends every note on every device, also those that nobody here knows of. */
     endNotes() {
       for (const track of tracks.values()) {
-        track.hands.clear()
+        lift(track)
         silence(track)
         for (let pitch = 0; pitch < 128; pitch++) send(track, [NOTE_OFF | track.channel, pitch, 0], now())
         send(track, [CONTROL | track.channel, ALL_NOTES_OFF, 0], now())
@@ -558,7 +624,7 @@ export function createMidiOut({
     /** The page goes away. */
     close() {
       for (const track of tracks.values()) {
-        track.hands.clear()
+        lift(track)
         silence(track)
       }
       last = { ...last, playing: false }

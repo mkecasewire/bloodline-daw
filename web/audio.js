@@ -151,7 +151,7 @@ export function planSender(read, post, now = () => performance.now(), later = se
  * `onLate(device, times)` that a stream of `openBus` came too late, and `onCells(any)` whether the song has launcher cells. `onRenew()` hears that
  * there is a new AudioContext, perhaps with another sample rate: whatever used the old one has to start again.
  */
-export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onPlayed = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {} }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onPlayed = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {} }) {
   let context = null
   // Another sample rate than the output's own, if `renew` got one.
   let rate
@@ -179,6 +179,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let played = null
   // The last message about effects on notes, for the next engine.
   let turning = null
+  let midi = 1
   let layering = null
   let streams = 0
   let lead = 0
@@ -313,7 +314,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   }
 
   function receive(node, message) {
-    if (message.type === 'played') {
+    if (message.type === 'midiKey') {
+      if (message.midi === midi) onMidiKey(message.track, message.pitch, message.velocity, message.on)
+    } else if (message.type === 'played') {
       lead = message.lead - 1
       if (message.id === played?.id) endPlayed()
     } else if (message.type === 'late') onLate(message.device, message.times)
@@ -386,7 +389,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (failed) return endPlayed()
     if (port) return port.postMessage(message, transfer)
     open()
-      .then(() => failed || port.postMessage(message, transfer))
+      .then(() => failed || (message.midi && message.midi !== midi) || port.postMessage(message, transfer))
       .catch((error) => {
         endPlayed()
         report(error.message)
@@ -571,8 +574,17 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     },
 
     /** Starts or ends a note played by hand, in the next block of the engine. See `bl_live`. */
-    live(track, pitch, velocity, on) {
-      sendLive({ type: 'live', track, pitch, velocity, on })
+    live(track, pitch, velocity, on, outside = false) {
+      sendLive({ type: 'live', track, pitch, velocity, on, midi: outside ? midi : 0 })
+    },
+
+    /** Forget pending hardware keys, including the notes held by an arpeggiator. */
+    clearMidi(track) {
+      midi++
+      if (port && track && turning?.track === track && turning.words.length) {
+        port.postMessage({ type: 'noteEffects', track, words: new Float64Array(0) })
+        port.postMessage(turning)
+      }
     },
 
     /** Has the keys for a track go through effects on notes, as `bl_note_effects` takes them. */

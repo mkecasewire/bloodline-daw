@@ -271,8 +271,8 @@ Choose **Hardware synth** in the list of kinds to play a device that is connecte
 whether Bloodline may use MIDI; choose **Allow MIDI** in the panel if you said no before. Then:
 
 1. Choose the device under **Choose an output** and its **Channel**.
-2. Draw or record notes as for any other instrument. Clips, launcher clips, bends, modulation and
-   the notes you play live all go to the device.
+2. Draw or record notes as for any other instrument. Clips, launcher clips, bends, modulation,
+   pressure and the notes you play live all go to the device.
 3. To pick a sound, set **Program** from 1 to 128. Some devices also need **Bank** (controller 0) and
    **Fine bank** (controller 32). At **None**, Bloodline sends nothing and the device keeps the sound you chose on it.
 
@@ -290,8 +290,12 @@ An export, a freeze and a bounce cannot reach the device. Record it first: with 
 play once, then mute the hardware track. The export window names the tracks that would be silent.
 
 The song keeps the name of the output. On a computer without it, the panel says so and the rest of the song plays.
-Bends reach as far as the device is set to, often two semitones. Settings of a hardware synth cannot move by themselves,
-and keys you play live skip the effects on notes.
+Bends reach as far as the device is set to, often two semitones. Try an arpeggiator
+before **Hardware synth** and hold a chord. The outgoing notes follow the effect.
+
+The sustain pedal sends controller 64. Recorded notes keep their held lengths. To draw a pedal
+change, set a controller to 64 and use values of 64 or more for down, less for up. Two tracks
+on one channel share the pedal and wheels. Use separate channels for independent control.
 
 ## Keep a sound you made
 

@@ -17,7 +17,7 @@ const SHORTEST_MS = 150
  * and `report(text)` about problems. `taken(deviceId, data)` says that a press is not a note but for a control.
  * Create it before the UI host, so that a key that is a note never becomes a shortcut.
  */
-export function createLivePlay({ context, play, wheels, express = () => {}, onNote, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, report, taken }) {
+export function createLivePlay({ context, play, wheels, pedal = () => {}, express = () => {}, onNote, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, report, taken }) {
   let track = 0
   // Whether its instrument bends each note on its own. For the others the wheels do what all fingers have in common.
   let separate = false
@@ -63,7 +63,18 @@ export function createLivePlay({ context, play, wheels, express = () => {}, onNo
     onFinger({ pitch, ...finger, time })
   }
 
-  function control({ type, value, time, deviceId }) {
+  // One pedal can hold a note after another keyboard has lifted its own.
+  const pedals = new Set()
+  function control({ type, value, time, deviceId, channel, down }) {
+    if (type === 'sustain') {
+      if (!track) return
+      const id = `${deviceId}:${channel}`
+      const was = pedals.size > 0
+      if (down) pedals.add(id)
+      else pedals.delete(id)
+      if (was !== (pedals.size > 0)) pedal(track, !was)
+      return
+    }
     const wheel = { pitchBend: bend, modulation, pressure }[type]
     if (!track || !wheel) return
     wheel.device = deviceId
@@ -182,7 +193,7 @@ export function createLivePlay({ context, play, wheels, express = () => {}, onNo
     /** Asks the browser for MIDI keyboards. Resolves to whether it allowed them. */
     useMidi: () => input.connectMidi(),
 
-    releaseAll: input.releaseAll,
+    releaseAll() { input.releaseAll(); endWritten() },
     close: input.close,
   }
 }
