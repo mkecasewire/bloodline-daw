@@ -49,8 +49,26 @@ pub const ROOM: u32 = catalog.ROOM
 pub const DUCKER: u32 = catalog.DUCKER
 /// Gives the sound the shape of a voice, its key. Without one the sound passes through.
 pub const VOCODER: u32 = catalog.VOCODER
+/// Moving filter with LFO, envelope follower, drive and morphing response.
+pub const FILTER: u32 = catalog.FILTER
+/// Reverb for huge, shimmering and frozen places.
+pub const SPACE: u32 = catalog.SPACE
+/// Moves all frequencies by the same number of Hz, or multiplies the sound with a wave.
+pub const SHIFTER: u32 = catalog.SHIFTER
+/// Level tremolo, equal-power stereo pan, harmonic crossover and beat-synced shapes.
+pub const TREMOLO: u32 = catalog.TREMOLO
+/// Rotating speaker cabinet with independent horn and drum rotors.
+pub const ROTARY: u32 = catalog.ROTARY
+/// Compressor, drive, sharper beginnings and a tuned low ring for drums.
+pub const DRUM_BUS: u32 = catalog.DRUM_BUS
+/// A cloud of short grains from the last seconds.
+pub const GRAINS: u32 = catalog.GRAINS
+/// Bends the sound in up to three bands, from warm to destroyed.
+pub const DISTORTION: u32 = catalog.DISTORTION
+/// Oversampled stereo peak clipper with variable soft knee and true-peak ceiling guard.
+pub const CLIPPER: u32 = catalog.CLIPPER
 /// Every kind, in menu order.
-pub const KINDS: [u32; 21] = catalog.EFFECTS
+pub const KINDS: [u32; 30] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -89,6 +107,15 @@ priv enum Unit {
     Multiband(multiband.Device)
     Ducker(Ducker)
     Vocoder(vocoder.Device)
+    Filter(Filter)
+    Space(Space)
+    Shifter(Shifter)
+    Tremolo(Tremolo)
+    Rotary(Rotary)
+    DrumBus(DrumBus)
+    GrainCloud(GrainCloud)
+    Distortion(Distortion)
+    Clipper(Clipper)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -139,10 +166,19 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
             .Multiband(move u)
         }
         catalog.DUCKER => .Ducker(new_ducker(hz))
+        catalog.GRAINS => .GrainCloud(new_grain_cloud(hz))
         catalog.VOCODER => {
             let .Some(u) = move vocoder.Device.new(rate) else { return .None }
             .Vocoder(move u)
         }
+        catalog.FILTER => .Filter(new_filter(hz))
+        catalog.SPACE => .Space(new_space(hz))
+        catalog.SHIFTER => .Shifter(new_shifter(hz))
+        catalog.TREMOLO => .Tremolo(new_tremolo(hz))
+        catalog.ROTARY => .Rotary(new_rotary(hz))
+        catalog.DRUM_BUS => .DrumBus(new_drum_bus(hz))
+        catalog.DISTORTION => .Distortion(new_distortion(hz))
+        catalog.CLIPPER => .Clipper(new_clipper(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -253,6 +289,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             d.unit = .Multiband(move u)
             return accepted
         }
+        .GrainCloud(u) => {
+            grain_cloud_set(mut u, i, value, snap)
+            d.unit = .GrainCloud(move u)
+        }
         .Ducker(u) => {
             ducker_set(mut u, i, value)
             d.unit = .Ducker(move u)
@@ -261,6 +301,38 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             let accepted = u.set(index, value)
             d.unit = .Vocoder(move u)
             return accepted
+        }
+        .Rotary(u) => {
+            rotary_set(mut u, i, value, snap)
+            d.unit = .Rotary(move u)
+        }
+        .Filter(u) => {
+            filter_set(mut u, i, value, snap)
+            d.unit = .Filter(move u)
+        }
+        .Space(u) => {
+            space_set(mut u, i, value, snap)
+            d.unit = .Space(move u)
+        }
+        .Shifter(u) => {
+            shifter_set(mut u, i, value, snap)
+            d.unit = .Shifter(move u)
+        }
+        .Tremolo(u) => {
+            tremolo_set(mut u, i, value, snap)
+            d.unit = .Tremolo(move u)
+        }
+        .DrumBus(u) => {
+            drum_bus_set(mut u, i, value, snap)
+            d.unit = .DrumBus(move u)
+        }
+        .Distortion(u) => {
+            distortion_set(mut u, i, value, snap)
+            d.unit = .Distortion(move u)
+        }
+        .Clipper(u) => {
+            clipper_set(mut u, i, value, snap)
+            d.unit = .Clipper(move u)
         }
     }
     true
@@ -284,9 +356,29 @@ pub fn Device.set_tempo(mut d: Device, bpm: f64) -> bool {
             d.unit = .Phaser(move u)
         }
         .Glitch(u, _) => d.unit = .Glitch(move u, bpm)
+        .GrainCloud(u) => {
+            u.bpm = bpm
+            d.unit = .GrainCloud(move u)
+        }
         .Ducker(u) => {
             ducker_set_tempo(mut u, bpm)
             d.unit = .Ducker(move u)
+        }
+        .Filter(u) => {
+            filter_set_tempo(mut u, bpm)
+            d.unit = .Filter(move u)
+        }
+        .Space(u) => {
+            space_set_tempo(mut u, bpm, snap)
+            d.unit = .Space(move u)
+        }
+        .Shifter(u) => {
+            shifter_set_tempo(mut u, bpm)
+            d.unit = .Shifter(move u)
+        }
+        .Tremolo(u) => {
+            tremolo_set_tempo(mut u, bpm, snap)
+            d.unit = .Tremolo(move u)
         }
         other => {
             d.unit = move other
@@ -301,12 +393,17 @@ pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32]) {
     let (beat, bpm) = match d.unit {
         .Glitch(u, tempo) => (u.next_beat(), tempo)
         .Ducker(u) => ducker_place(u)
+        .Filter(u) => filter_place(u)
+        .Space(u) => (0.0f64, u.bpm)
+        .Shifter(u) => shifter_place(u)
+        .Tremolo(u) => tremolo_place(u)
+        .GrainCloud(u) => grain_cloud_place(u)
         _ => (0.0f64, DEFAULT_BPM)
     }
     d.process_at(mut left, mut right, beat, bpm)
 }
 
-/// Like `process`, with the first frame's beat and tempo for Glitch and the ducker, including on seeks and loop wraps.
+/// Like `process`, with the first frame's beat and tempo for Glitch, what keeps to the beat, the ducker and Space, including on seeks and loop wraps.
 pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat: f64, bpm: f64) {
     let n = left.len()
     if right.len() != n || n > MAX_BLOCK || n == 0 { return }
@@ -393,11 +490,48 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             u.process(mut left, mut right)
             d.unit = .Multiband(move u)
         }
+        .GrainCloud(u) => {
+            grain_cloud_process(mut u, mut left, mut right, beat, bpm, fresh)
+            d.unit = .GrainCloud(move u)
+        }
         .Ducker(u) => {
             ducker_process(mut u, mut left, mut right, beat, bpm, fresh)
             d.unit = .Ducker(move u)
         }
         .Vocoder(u) => { d.unit = .Vocoder(move u) }
+        .Filter(u) => {
+            filter_process(mut u, mut left, mut right, beat, bpm)
+            d.unit = .Filter(move u)
+        }
+        .Space(u) => {
+            space_set_tempo(mut u, bpm, fresh)
+            space_process(mut u, mut left, mut right)
+            d.unit = .Space(move u)
+        }
+        .Shifter(u) => {
+            shifter_process(mut u, mut left, mut right, beat, bpm)
+            d.unit = .Shifter(move u)
+        }
+        .Tremolo(u) => {
+            tremolo_process_at(mut u, mut left, mut right, beat, bpm)
+            d.unit = .Tremolo(move u)
+        }
+        .Rotary(u) => {
+            rotary_process(mut u, mut left, mut right)
+            d.unit = .Rotary(move u)
+        }
+        .DrumBus(u) => {
+            drum_bus_process(mut u, mut left, mut right)
+            d.unit = .DrumBus(move u)
+        }
+        .Distortion(u) => {
+            distortion_process(mut u, mut left, mut right)
+            d.unit = .Distortion(move u)
+        }
+        .Clipper(u) => {
+            clipper_process(mut u, mut left, mut right)
+            d.unit = .Clipper(move u)
+        }
     }
 }
 
@@ -508,6 +642,10 @@ pub fn Device.reset(mut d: Device) {
             u.reset()
             d.unit = .Multiband(move u)
         }
+        .GrainCloud(u) => {
+            grain_cloud_reset(mut u)
+            d.unit = .GrainCloud(move u)
+        }
         .Ducker(u) => {
             u.next = 0.0
             d.unit = .Ducker(move u)
@@ -515,6 +653,38 @@ pub fn Device.reset(mut d: Device) {
         .Vocoder(u) => {
             u.reset()
             d.unit = .Vocoder(move u)
+        }
+        .Filter(u) => {
+            filter_reset(mut u)
+            d.unit = .Filter(move u)
+        }
+        .Space(u) => {
+            space_reset(mut u)
+            d.unit = .Space(move u)
+        }
+        .Shifter(u) => {
+            shifter_reset(mut u)
+            d.unit = .Shifter(move u)
+        }
+        .Tremolo(u) => {
+            tremolo_reset(mut u)
+            d.unit = .Tremolo(move u)
+        }
+        .Rotary(u) => {
+            rotary_reset(mut u)
+            d.unit = .Rotary(move u)
+        }
+        .DrumBus(u) => {
+            drum_bus_reset(mut u)
+            d.unit = .DrumBus(move u)
+        }
+        .Distortion(u) => {
+            distortion_reset(mut u)
+            d.unit = .Distortion(move u)
+        }
+        .Clipper(u) => {
+            clipper_reset(mut u)
+            d.unit = .Clipper(move u)
         }
     }
 }
@@ -524,8 +694,10 @@ pub fn Device.latency(d: Device) -> u32 {
     match d.unit {
         .Limiter(u) => limiter_latency(u)
         .Saturator(u) => saturator_latency(u)
+        .Distortion(u) => distortion_latency(u)
         .Amp(u) => u.latency()
         .Multiband(u) => u.latency()
+        .Clipper(u) => clipper_latency(u)
         _ => 0
     }
 }
@@ -545,6 +717,8 @@ pub fn Device.reduction(d: Device) -> f32 {
             most
         }
         .Ducker(u) => ducker_reduction(u)
+        .DrumBus(u) => drum_bus_reduction(u)
+        .Clipper(u) => clipper_reduction(u)
         _ => 0.0
     }
 }

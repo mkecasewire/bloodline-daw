@@ -152,7 +152,7 @@ pub fn draw_outputs(mut v: ui.View<Msg>, m: Model) {
     let chosen = if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) { port_of(x.to_owned()) } else { "" }
     let names = m.midi_out.ports
     let rows = std.num.max(1, names.len()).to_f64()
-    let y = m.h - STATUS_H - m.dock_h() + TABS_H + TITLE_H
+    let y = m.h - m.status_h() - m.dock_h() + TABS_H + TITLE_H
     panel(mut v, m, FILES_W + 184.0, y, OUTPUTS_W, rows * ITEM_H) { mut v =>
         if names.is_empty() {
             item(mut v, "none", if m.midi_out.access is .Allowed { "No MIDI output is connected" } else { "Allow MIDI in the browser first" }, OUTPUTS_W, false, Msg.Escape)
