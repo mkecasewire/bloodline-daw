@@ -117,6 +117,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.VOCODER => [(0, 24.0), (3, 2.5), (5, 1.0), (9, 80.0)]
         catalog.FILTER => [(catalog.FLT_CUTOFF, 800.0), (catalog.FLT_RESONANCE, 35.0), (catalog.FLT_DRIVE, 25.0), (catalog.FLT_LFO_AMOUNT, 1.5), (catalog.FLT_LFO_RATE, 2.0), (catalog.FLT_STEREO, 60.0), (catalog.FLT_MIX, 80.0)]
         catalog.TREMOLO => [(catalog.TRM_DEPTH.to_u64(), 80.0), (catalog.TRM_RATE.to_u64(), 5.0), (catalog.TRM_OFFSET.to_u64(), 90.0), (catalog.TRM_HARMONIC.to_u64(), 40.0)]
+        catalog.LIVE_CLEAN => [(catalog.CLEAN_AMOUNT.to_u64(), 30.0), (catalog.CLEAN_CARE.to_u64(), 20.0), (catalog.CLEAN_HUM.to_u64(), 1.0), (catalog.CLEAN_MIX.to_u64(), 90.0)]
         _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
     }
 }
@@ -158,6 +159,7 @@ test "the kinds and their parameters keep their numbers" {
         "21 Vocoder: Bands, Attack ms, Release ms, Shift semitones, Sibilance %, Built-in synth, Root key, Chord, Hold, Mix %, Output dB",
         "22 Filter: Type, Slope, Cutoff Hz, Resonance %, Morph %, Drive %, LFO amount oct, LFO shape, LFO sync, Mix %, LFO rate Hz, LFO time, Stereo phase °, Env amount oct, Env attack ms, Env release ms",
         "28 Tremolo and pan: Mode, Depth %, Sync, Rate Hz, Division, Shape, Hardness %, Offset °, Harmonic %, Dynamics %, Mix %",
+        "41 Noise remover: Follow, Amount dB, Care %, Floor dB, Hum, Overtones, Quick, Mix %, 25 Hz dB, 40 Hz dB, 63 Hz dB, 100 Hz dB, 160 Hz dB, 250 Hz dB, 400 Hz dB, 630 Hz dB, 1 kHz dB, 1.6 kHz dB, 2.5 kHz dB, 4 kHz dB, 6.3 kHz dB, 10 kHz dB, 16 kHz dB",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {
@@ -398,6 +400,8 @@ test "neutral settings return the input unchanged" {
             assert d.latency() > 0
         } else if kind == SATURATOR {
             assert d.latency() == 19
+        } else if kind == LIVE_CLEAN {
+            assert d.latency() == 767
         } else {
             assert d.latency() == 0
         }
@@ -517,6 +521,8 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         catalog.COMPRESSOR => 0.3
         catalog.STEREO_TOOL => 0.5
         catalog.TREMOLO => 0.1
+        // Its window, and the end of the hum.
+        catalog.LIVE_CLEAN => 0.4
         _ => 0.01
     }
 }
@@ -588,6 +594,7 @@ test "long random movement stays bounded: stereo tool" (seed: u64) { wander(STER
 test "long random movement stays bounded: transient shaper" (seed: u64) { wander(TRANSIENT_SHAPER, seed) }
 test "long random movement stays bounded: ducker" (seed: u64) { wander(DUCKER, seed) }
 test "long random movement stays bounded: tremolo" (seed: u64) { wander(TREMOLO, seed) }
+test "long random movement stays bounded: noise remover" (seed: u64) { wander(LIVE_CLEAN, seed) }
 
 /// The sharpest corner: the largest second difference. A smooth low tone has almost none; a jump has its own height.
 priv fn sharpest(xs: [f32]) -> f32 {

@@ -30,6 +30,13 @@ const songs = [
     metronome: true, bpm: [{ beat: 0, bpm: 120 }, { beat: 0.5, bpm: 240 }, { beat: 1.5, bpm: 90, ramp: true }], beats_per_bar: [{ bar: 0, beats: 1 }, { bar: 1, beats: 2 }],
   } },
   { name: 'Seek', live: true, seek: 0.5 },
+  { name: 'Noise remover with automation', live: true, stereo: true, project: { next_id: 100 }, tracks: [{
+    effects: [{ id: 50, kind: 41, on: true, params: [1, 18, 60, -80, 1, 7, 0, 100, ...Array(15).fill(-120)] }],
+    lanes: [{ target: 50, param: 1, points: [{ beat: 0, value: 0 }, { beat: 1.5, value: 40 }] }],
+  }] },
+  { name: 'Noise remover, quick and taught', stereo: true, project: { next_id: 100 }, tracks: [{
+    effects: [{ id: 50, kind: 41, on: true, params: [0, 30, 20, -90, 0, 7, 1, 80, ...Array(15).fill(-50)] }],
+  }] },
   { name: 'New plan', live: true, edit: { gain: 0.2 } },
 ]
 

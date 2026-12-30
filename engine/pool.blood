@@ -84,7 +84,8 @@ priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, sk
             m.slots.push(NO_UNIT)
             continue
         }
-        if units.find_index({ u => u.id == d.id && u.kind == d.kind }) is .Some(slot) {
+        let values = m.plan.params[d.first..d.first + d.count].to_vec()
+        if units.find_index({ u => u.id == d.id && u.kind == d.kind && as_late(d.kind, u.values, values) }) is .Some(slot) {
             m.slots.push(if skips_late && units[slot].device.latency() > 0 { NO_UNIT } else { slot })
             continue
         }
@@ -92,12 +93,11 @@ priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, sk
             m.slots.push(NO_UNIT)
             continue
         }
+        for i in 0..d.count { let _ = device.set(i.to_u32(), values[i]) }
         if skips_late && device.latency() > 0 {
             m.slots.push(NO_UNIT)
             continue
         }
-        let values = m.plan.params[d.first..d.first + d.count].to_vec()
-        for i in 0..d.count { let _ = device.set(i.to_u32(), values[i]) }
         m.slots.push(units.len())
         let line = new_line(device.latency().to_u64())
         units.push(Unit { id: d.id, kind: d.kind, values: move values, line: move line, device: move device })
@@ -136,6 +136,12 @@ priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, sk
         if (no_effects(old.strips[j].chain) && no_effects(old.strips[j].front)) || m.dips.contains(j) { continue }
         if !m.strips.any({ s => s.previous == .Some(j) }) { m.dips.push(j) }
     }
+}
+
+/// Whether an effect is as late with some settings as with others.
+priv fn as_late(kind: u32, a: [f64], b: [f64]) -> bool {
+    for i in 0..a.len() { if a[i] != b[i] && catalog.sets_delay(kind, i.to_u32()) { return false } }
+    true
 }
 
 /// Whether both mixes run the same units in the same order there, as late as before.

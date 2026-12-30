@@ -1,0 +1,662 @@
+/// Takes away steady noise and the hum of the mains while the sound plays.
+///
+/// Noise: a short-time Fourier transform with overlapping windows. Each bin is turned down by power subtraction
+/// (Boll 1979, Berouti et al. 1979) from its level smoothed over time and neighbours, which keeps lone bins from
+/// ringing. The noise is a curve through `BANDS` levels, either taught or followed by its least level over two seconds
+/// (after Martin 2001). The windows for listening and for playing differ, so that the delay is shorter than the window
+/// (after Mauler and Martin 2007). The quick way has no delay: it makes a short minimum-phase filter from the same gains,
+/// by folding the cepstrum (Oppenheim and Schafer).
+///
+/// Hum: an adaptive canceller (Widrow et al. 1975) for each harmonic. It never takes away more than the level
+/// that was there for some seconds, so a note on the same frequency stays.
+namespace fx
+
+priv const CLEAN_BANDS: u64 = 15
+priv const CLEAN_OVERTONES_MAX: u64 = 15
+/// Hops between two looks at the noise, looks in one slot, and slots over which the least level counts: two seconds.
+priv const CLEAN_LOOK_HOPS: u64 = 4
+priv const CLEAN_LOOK_S: f64 = 0.25
+priv const CLEAN_SLOTS: u64 = 8
+/// Looks before the first guess, and the seconds in which that may still rise at once.
+priv const CLEAN_FIRST_LOOKS: u64 = 6
+priv const CLEAN_FIRST_S: f64 = 2.0
+/// How far the least level lies below the mean, in dB, and what is added for a band of few bins. Measured with white noise.
+priv const CLEAN_BIAS: f64 = 0.4
+priv const CLEAN_BIAS_BINS: f64 = 3.8
+/// How fast the followed noise may rise afterwards, in dB per second.
+priv const CLEAN_RISE: f64 = 4.0
+/// Zeros in a row that are a gap in the recording, not part of the noise.
+priv const CLEAN_GAP: u64 = 16
+/// What the least gain is, whatever the settings: the filter of the quick way cannot fall any further.
+priv const CLEAN_LEAST: f64 = 0.01
+/// Frames between two decisions about the hum.
+priv const HUM_STEP: u64 = 64
+/// A level in dB that is as good as none.
+priv const CLEAN_SILENT: f64 = -200.0
+priv const DB_PER_LN: f64 = 4.342944819032518
+/// The width of a third of an octave as a part of its middle.
+priv const CLEAN_THIRD: f64 = 0.23077
+
+/// Tables for transforms of one size.
+priv struct Roots {
+    cos: Vec<f32>
+    sin: Vec<f32>
+    /// Pairs of places that change over, one after the other.
+    swaps: Vec<u64>
+}
+
+priv fn new_roots(n: u64) -> Roots {
+    let r = Roots { cos: [], sin: [], swaps: [] }
+    for k in 0..n / 2 {
+        let (s, c) = std.f64.sin_cos(-TAU_F64 * k.to_f64() / n.to_f64())
+        r.cos.push(c.to_f32())
+        r.sin.push(s.to_f32())
+    }
+    let j = 0u64
+    for i in 1..n {
+        let bit = n / 2
+        while j & bit != 0 { j ^= bit; bit /= 2 }
+        j ^= bit
+        if i < j { r.swaps.push(i); r.swaps.push(j) }
+    }
+    r
+}
+
+/// A transform in place. With `im` and `re` changed over it is the way back, `n` times too loud.
+priv fn transform(r: Roots, mut re: [f32], mut im: [f32]) {
+    let n = re.len()
+    let s = 0u64
+    while s < r.swaps.len() {
+        let (a, b) = (r.swaps[s], r.swaps[s + 1])
+        let (x, y) = (re[a], im[a])
+        re[a] = re[b]
+        im[a] = im[b]
+        re[b] = x
+        im[b] = y
+        s += 2
+    }
+    let half = 1u64
+    while half < n {
+        let step = n / 2 / half
+        let start = 0u64
+        while start < n {
+            for k in 0..half {
+                let c = r.cos[k * step]
+                let s = r.sin[k * step]
+                let a = start + k
+                let b = a + half
+                let x = re[b] * c - im[b] * s
+                let y = re[b] * s + im[b] * c
+                re[b] = re[a] - x
+                im[b] = im[a] - y
+                re[a] += x
+                im[a] += y
+            }
+            start += 2 * half
+        }
+        half *= 2
+    }
+}
+
+/// One harmonic of the hum: a wave that turns with it, and how much of that is in each channel.
+@derive(Copy)
+priv struct Harmonic {
+    c: f64 = 1.0
+    s: f64 = 0.0
+    dc: f64 = 1.0
+    ds: f64 = 0.0
+    /// How fast it follows.
+    pace: f64 = 0.0
+    lc: f64 = 0.0
+    ls: f64 = 0.0
+    rc: f64 = 0.0
+    rs: f64 = 0.0
+    /// The size it has had for some seconds.
+    size: f64 = 0.0
+    /// On or off, and what part of it is taken away, which moves there in a line.
+    weight: f64 = 0.0
+    part: f64 = 0.0
+    step: f64 = 0.0
+}
+
+priv struct LiveClean {
+    rate: f64
+    n: u64
+    hop: u64
+    /// Frames of the window for playing. The delay is one less.
+    span: u64
+    taps: u64
+    roots: Roots
+    small: Roots
+    hear: Vec<f32>
+    play: Vec<f32>
+    /// The last `n` frames without hum, and the next `span` frames of the result.
+    in_l: Vec<f32>
+    in_r: Vec<f32>
+    out_l: Vec<f32>
+    out_r: Vec<f32>
+    /// The sound as it came, for the mix.
+    dry_l: Vec<f32>
+    dry_r: Vec<f32>
+    re: Vec<f32>
+    im: Vec<f32>
+    /// By bin: the power, how far that is above the noise, the power smoothed for `follow`, the noise, the smoothed ratio and the gain.
+    power: Vec<f32>
+    ratio: Vec<f32>
+    calm: Vec<f32>
+    noise: Vec<f32>
+    above: Vec<f32>
+    gain: Vec<f32>
+    /// Where each bin lies between two levels of the noise, and what turns that level into the power of the bin.
+    band_of: Vec<u64>
+    band_part: Vec<f64>
+    band_db: Vec<f64>
+    /// The first bin and one past the last of each band.
+    bins: [(u64, u64); 15]
+    /// The filter of the quick way, twice over, and its past, newest first and mirrored.
+    fir: Vec<f32>
+    fir_next: Vec<f32>
+    past_l: Vec<f32>
+    past_r: Vec<f32>
+    fir_re: Vec<f32>
+    fir_im: Vec<f32>
+    /// Whether the filter is up to date.
+    fir_runs: bool = false
+
+    follow: bool = true
+    taught: [f64; 15] = [CLEAN_SILENT; 15]
+    /// The noise it follows, and the one in use, which moves to that or to the taught one.
+    found: [f64; 15] = [CLEAN_SILENT; 15]
+    used: [f64; 15] = [CLEAN_SILENT; 15]
+    noise_db: f64 = CLEAN_SILENT
+    /// The sum of the squares of `hear`.
+    total: f64
+    least: Vec<f64>
+    slot: u64 = 0
+    looks: u64 = 0
+    /// Hops in which it listened to the noise.
+    heard: u64 = 0
+    looks_in_slot: u64
+    /// Hops since the start.
+    hops: u64 = 0
+    amount: Glide = Glide {}
+    care: Glide = Glide {}
+    floor: Glide = Glide {}
+    mix: Glide = Glide {}
+    quick: Glide = Glide {}
+
+    harmonics: [Harmonic; 16] = [Harmonic {}; 16]
+    /// The hum it works on, the one it should, both in Hz or 0, and how many overtones.
+    hum: f64 = 0.0
+    hum_want: f64 = 0.0
+    overtones: u64 = 0
+    /// How many harmonics run, and for how many steps they have heard something.
+    humming: u64 = 0
+    hum_time: u64 = 0
+    peak: f64 = 0.0
+    peak_fall: f64
+
+    frame: u64 = 0
+    /// Zeros in a row, and frames since the last gap.
+    zeros: u64 = 0
+    whole: u64 = 0
+}
+
+priv fn new_live_clean(rate: f64) -> LiveClean {
+    let n = 64u64
+    // The window for playing is three quarters as long, and stays below 25 ms. At 192 kHz a shorter one saves work.
+    while 1.5 * n.to_f64() <= 0.0247 * rate && n < 2048 { n *= 2 }
+    let hop = n / 4
+    let span = 3 * hop
+    let half = n / 2
+    let taps = n / 8
+    // Both windows end alike. The one for listening rises more slowly, which tells low tones apart.
+    let hear: Vec<f32> = Vec.with_capacity(n)
+    let play: Vec<f32> = Vec.with_capacity(span)
+    let total: f64 = 0.0
+    let rise = n - span / 2
+    for i in 0..n {
+        let w = if i < rise { std.f64.sin(0.5 * PI_F64 * (i.to_f64() + 0.5) / rise.to_f64()) } else { std.f64.cos(0.5 * PI_F64 * ((i - rise).to_f64() + 0.5) / (span / 2).to_f64()) }
+        hear.push(w.to_f32())
+        total += w * w
+        if i >= n - span {
+            // Together a Hann window. Three of them overlap and add up to 1.5; the transform adds `n`.
+            let s = std.f64.sin(PI_F64 * ((i + span - n).to_f64() + 0.5) / span.to_f64())
+            play.push((s * s / w / (1.5 * n.to_f64())).to_f32())
+        }
+    }
+    let band_of: Vec<u64> = Vec.with_capacity(half + 1)
+    let band_part: Vec<f64> = Vec.with_capacity(half + 1)
+    let band_db: Vec<f64> = Vec.with_capacity(half + 1)
+    let each = rate / n.to_f64()
+    let bins: [(u64, u64); 15] = [(0, 0); 15]
+    for k in 0..=half {
+        let hz = std.f64.max(0.5, k.to_f64()) * each
+        // Bands are a fifth of a decade apart, from `clean_band_hz(0)`.
+        let at = std.f64.clamp(5.0 * std.f64.log10(hz / catalog.clean_band_hz(0)), 0.0, (CLEAN_BANDS - 1).to_f64())
+        let b = std.num.min(at.to_u64(), CLEAN_BANDS - 2)
+        band_of.push(b)
+        band_part.push(at - b.to_f64())
+        // From the level of a third of an octave there to the power of a bin.
+        let middle = catalog.clean_band_hz(0) * std.f64.pow(10.0, at / 5.0)
+        band_db.push(10.0 * std.f64.log10(0.5 * rate * total / (CLEAN_THIRD * middle)))
+    }
+    for b in 0..CLEAN_BANDS {
+        let middle = catalog.clean_band_hz(b.to_u32()) / each
+        let first = std.num.clamp(std.f64.round(middle * 0.8).to_u64(), 1, half - 1)
+        bins[b] = (first, std.num.clamp(std.f64.round(middle * 1.25).to_u64(), first + 1, half))
+    }
+    let looks_in_slot = std.num.max(1, frames_in(CLEAN_LOOK_S, rate) / (hop * CLEAN_LOOK_HOPS))
+    let u = LiveClean {
+        rate, n, hop, span, taps, roots: new_roots(n), small: new_roots(2 * taps), hear: move hear, play: move play
+        in_l: Vec.filled(n, 0.0), in_r: Vec.filled(n, 0.0), out_l: Vec.filled(span, 0.0), out_r: Vec.filled(span, 0.0)
+        dry_l: Vec.filled(span, 0.0), dry_r: Vec.filled(span, 0.0), re: Vec.filled(n, 0.0), im: Vec.filled(n, 0.0)
+        power: Vec.filled(half + 1, 0.0), ratio: Vec.filled(half + 1, 0.0), calm: Vec.filled(half + 1, 0.0), noise: Vec.filled(half + 1, 0.0)
+        above: Vec.filled(half + 1, 0.0), gain: Vec.filled(half + 1, 1.0)
+        band_of: move band_of, band_part: move band_part, band_db: move band_db, bins
+        fir: Vec.filled(taps, 0.0), fir_next: Vec.filled(taps, 0.0), past_l: Vec.filled(2 * taps, 0.0), past_r: Vec.filled(2 * taps, 0.0)
+        fir_re: Vec.filled(2 * taps, 0.0), fir_im: Vec.filled(2 * taps, 0.0)
+        total, peak_fall: decay_of(20.0, rate), least: Vec.filled(CLEAN_BANDS * CLEAN_SLOTS, 0.0), looks_in_slot
+    }
+    live_clean_reset(mut u)
+    u
+}
+
+priv fn live_clean_latency(u: LiveClean) -> u32 { if u.quick.target > 0.0 { 0 } else { (u.span - 1).to_u32() } }
+
+@budget(max_heap_allocs: 0)
+priv fn live_clean_set(mut u: LiveClean, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    // Those that are read once a hop.
+    let hops = if snap { 0u64 } else { n / u.hop + 1 }
+    match index.to_u32() {
+        catalog.CLEAN_FOLLOW => {
+            let on = value >= 0.5
+            if on && !u.follow { forget_noise(mut u) }
+            u.follow = on
+        }
+        catalog.CLEAN_AMOUNT => glide_to(mut u.amount, value, hops)
+        catalog.CLEAN_CARE => glide_to(mut u.care, value / 100.0, hops)
+        catalog.CLEAN_FLOOR => glide_to(mut u.floor, value, hops)
+        catalog.CLEAN_HUM => { u.hum_want = [0.0f64, 50.0, 60.0][value.to_u64()] }
+        catalog.CLEAN_OVERTONES => { u.overtones = value.to_u64() }
+        catalog.CLEAN_QUICK => glide_to(mut u.quick, value, n)
+        catalog.CLEAN_MIX => glide_to(mut u.mix, value / 100.0, n)
+        _ => { u.taught[index - catalog.CLEAN_NOISE.to_u64()] = if value <= catalog.CLEAN_NONE { CLEAN_SILENT } else { value } }
+    }
+}
+
+/// Follows the noise anew, from the taught one if there is any.
+@budget(max_heap_allocs: 0)
+priv fn forget_noise(mut u: LiveClean) {
+    u.found = u.taught
+    u.looks = 0
+    u.heard = 0
+    u.slot = 0
+    std.slice.fill(mut u.least, std.f64.INFINITY)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn live_clean_reset(mut u: LiveClean) {
+    std.slice.fill(mut u.in_l, 0.0)
+    std.slice.fill(mut u.in_r, 0.0)
+    std.slice.fill(mut u.out_l, 0.0)
+    std.slice.fill(mut u.out_r, 0.0)
+    std.slice.fill(mut u.dry_l, 0.0)
+    std.slice.fill(mut u.dry_r, 0.0)
+    std.slice.fill(mut u.past_l, 0.0)
+    std.slice.fill(mut u.past_r, 0.0)
+    std.slice.fill(mut u.calm, 0.0)
+    std.slice.fill(mut u.above, 0.0)
+    u.fir_runs = false
+    forget_noise(mut u)
+    u.used = [CLEAN_SILENT; 15]
+    u.hops = 0
+    glide_to(mut u.amount, u.amount.target, 0)
+    glide_to(mut u.care, u.care.target, 0)
+    glide_to(mut u.floor, u.floor.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    glide_to(mut u.quick, u.quick.target, 0)
+    u.harmonics = [Harmonic {}; 16]
+    u.hum = 0.0
+    u.humming = 0
+    u.hum_time = 0
+    u.peak = 0.0
+    u.frame = 0
+    u.zeros = 0
+    u.whole = 0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn live_clean_process(mut u: LiveClean, mut left: [f32], mut right: [f32]) {
+    for i in 0..left.len() {
+        let l = finite(left[i])
+        let r = finite(right[i])
+        let mix = glide_next(mut u.mix).to_f32()
+        let quick = glide_next(mut u.quick).to_f32()
+        if l == 0.0 && r == 0.0 { u.zeros += 1 } else { u.zeros = 0 }
+        u.whole = if u.zeros >= CLEAN_GAP { 0 } else { u.whole + 1 }
+
+        let x = within(l, LOUDEST)
+        let y = within(r, LOUDEST)
+        if u.frame % HUM_STEP == 0 && (u.humming > 0 || u.hum_want > 0.0) { choose_hum(mut u) }
+        if u.humming > 0 {
+            let (a, b) = without_hum(mut u, x, y)
+            x = a
+            y = b
+        }
+
+        let at = u.frame % u.n
+        u.in_l[at] = x
+        u.in_r[at] = y
+        let place = u.taps - 1 - u.frame % u.taps
+        u.past_l[place] = x
+        u.past_l[place + u.taps] = x
+        u.past_r[place] = y
+        u.past_r[place + u.taps] = y
+        let now = u.frame % u.span
+        u.dry_l[now] = l
+        u.dry_r[now] = r
+        u.frame += 1
+        if u.frame % u.hop == 0 { clean_hop(mut u) }
+
+        let old = u.frame % u.span
+        let wet_l = u.out_l[old]
+        let wet_r = u.out_r[old]
+        u.out_l[old] = 0.0
+        u.out_r[old] = 0.0
+        let dry_l = u.dry_l[old]
+        let dry_r = u.dry_r[old]
+        if quick > 0.0 {
+            let (a, b) = filtered(u, place)
+            wet_l = mixed(wet_l, a, quick)
+            wet_r = mixed(wet_r, b, quick)
+            dry_l = mixed(dry_l, l, quick)
+            dry_r = mixed(dry_r, r, quick)
+        }
+        left[i] = finite(mixed(dry_l, wet_l, mix))
+        right[i] = finite(mixed(dry_r, wet_r, mix))
+    }
+}
+
+/// What the filter of the quick way makes of the newest frame. It moves from one filter to the next within a hop.
+@inline
+priv fn filtered(u: LiveClean, place: u64) -> (f32, f32) {
+    if !u.fir_runs { return (u.past_l[place], u.past_r[place]) }
+    let along = (u.frame % u.hop).to_f32() / u.hop.to_f32()
+    let a: f32 = 0.0
+    let b: f32 = 0.0
+    let c: f32 = 0.0
+    let d: f32 = 0.0
+    let taps = u.taps
+    let left = u.past_l[place..place + taps]
+    let right = u.past_r[place..place + taps]
+    let old = u.fir[0..taps]
+    let new = u.fir_next[0..taps]
+    for k in 0..taps {
+        a += left[k] * old[k]
+        b += right[k] * old[k]
+        c += left[k] * new[k]
+        d += right[k] * new[k]
+    }
+    (mixed(a, c, along), mixed(b, d, along))
+}
+
+/// Listens to the last `n` frames and cleans them.
+@budget(max_heap_allocs: 0)
+priv fn clean_hop(mut u: LiveClean) {
+    let n = u.n
+    let half = n / 2
+    let from = u.frame % n
+    for j in 0..n - from {
+        u.re[j] = u.in_l[from + j] * u.hear[j]
+        u.im[j] = u.in_r[from + j] * u.hear[j]
+    }
+    for j in n - from..n {
+        u.re[j] = u.in_l[j + from - n] * u.hear[j]
+        u.im[j] = u.in_r[j + from - n] * u.hear[j]
+    }
+    // Both channels at once: the sum of their powers is in the two places of a bin.
+    transform(u.roots, mut u.re, mut u.im)
+    let sum: f64 = 0.0
+    for k in 0..=half {
+        let m = if k == 0 { 0 } else { n - k }
+        let p = 0.5 * (u.re[k] * u.re[k] + u.im[k] * u.im[k] + u.re[m] * u.re[m] + u.im[m] * u.im[m])
+        u.power[k] = if p > 1.0e-25 { p } else { 0.0 }
+        sum += u.power[k].to_f64()
+    }
+    // What is not whole would make the noise look smaller than it is. Below -140 dB there is nothing to learn.
+    if u.follow && u.whole >= n && sum > 1.0e-14 * n.to_f64() * u.total { follow_noise(mut u) }
+    use_noise(mut u)
+    choose_gains(mut u)
+    u.hops += 1
+
+    if u.quick.now > 0.0 || u.quick.target > 0.0 { make_filter(mut u) } else { u.fir_runs = false }
+    if u.quick.now == 1.0 && u.quick.target == 1.0 { return }
+    for k in 0..=half {
+        let g = u.gain[k]
+        u.re[k] *= g
+        u.im[k] *= g
+        if k > 0 && k < half {
+            u.re[n - k] *= g
+            u.im[n - k] *= g
+        }
+    }
+    transform(u.roots, mut u.im, mut u.re)
+    let to = u.frame % u.span
+    let skip = n - u.span
+    for j in 0..u.span {
+        u.out_l[to] += u.re[skip + j] * u.play[j]
+        u.out_r[to] += u.im[skip + j] * u.play[j]
+        to = if to + 1 == u.span { 0 } else { to + 1 }
+    }
+}
+
+/// Smooths the power of each bin, and now and then looks for the least level of each band.
+priv fn follow_noise(mut u: LiveClean) {
+    let half = u.n / 2
+    let first = u.heard == 0
+    let share = (1.0 - std.f64.exp(-u.hop.to_f64() / (0.06 * u.rate))).to_f32()
+    for k in 0..=half { u.calm[k] = if first { u.power[k] } else { u.calm[k] + share * (u.power[k] - u.calm[k]) } }
+    u.heard += 1
+    if u.heard % CLEAN_LOOK_HOPS != 0 { return }
+    u.looks += 1
+    let each = (CLEAN_LOOK_HOPS * u.hop).to_f64() / u.rate
+    let starts = u.looks.to_f64() * each < CLEAN_FIRST_S
+    for b in 0..CLEAN_BANDS {
+        // The mean of the levels, not of the powers: a few loud tones in the band hardly move it.
+        let (from, to) = u.bins[b]
+        let level: f64 = 0.0
+        for k in from..to { level += DB_PER_LN * std.f64.ln(std.f64.max(1.0e-25, u.calm[k].to_f64())) - u.band_db[k] }
+        level /= (to - from).to_f64()
+        let place = u.slot * CLEAN_BANDS + b
+        u.least[place] = std.f64.min(u.least[place], level)
+        if u.looks < CLEAN_FIRST_LOOKS { continue }
+        let low = std.f64.INFINITY
+        for s in 0..CLEAN_SLOTS { low = std.f64.min(low, u.least[s * CLEAN_BANDS + b]) }
+        // The least of many looks lies below the mean, the more the fewer bins there are.
+        low += CLEAN_BIAS + CLEAN_BIAS_BINS / std.f64.sqrt((to - from).to_f64())
+        if starts && u.taught[b] == CLEAN_SILENT { u.found[b] = low }
+        else if low > u.found[b] { u.found[b] = std.f64.min(low, u.found[b] + CLEAN_RISE * each) }
+        else { u.found[b] += 0.2 * (low - u.found[b]) }
+    }
+    if u.looks % u.looks_in_slot == 0 {
+        u.slot = (u.slot + 1) % CLEAN_SLOTS
+        std.slice.fill(mut u.least[u.slot * CLEAN_BANDS..(u.slot + 1) * CLEAN_BANDS], std.f64.INFINITY)
+    }
+}
+
+/// Moves the noise in use to the one it should be, and draws the curve through its levels.
+priv fn use_noise(mut u: LiveClean) {
+    let moved = u.hops == 0
+    for b in 0..CLEAN_BANDS {
+        let to = if u.follow { u.found[b] } else { u.taught[b] }
+        if u.used[b] == to { continue }
+        moved = true
+        u.used[b] = if u.hops == 0 || (to - u.used[b]).abs() < 0.01 { to } else { u.used[b] + 0.3 * (to - u.used[b]) }
+    }
+    if !moved { return }
+    let sum: f64 = 0.0
+    for k in 0..u.noise.len() {
+        let b = u.band_of[k]
+        let level = u.used[b] + u.band_part[k] * (u.used[b + 1] - u.used[b])
+        let p = if level < -150.0 { 0.0 } else { std.f64.exp((level + u.band_db[k]) / DB_PER_LN) }
+        u.noise[k] = p.to_f32()
+        sum += p
+    }
+    u.noise_db = 10.0 * std.f64.log10(std.f64.max(1.0e-20, sum / (u.n.to_f64() * u.total)))
+}
+
+priv fn choose_gains(mut u: LiveClean) {
+    let half = u.n / 2
+    let amount = glide_next(mut u.amount)
+    let floor = glide_next(mut u.floor)
+    // With less care more than the noise is taken away.
+    let much = (3.0 - 1.3 * glide_next(mut u.care)).to_f32()
+    let least = std.f64.clamp(std.f64.max(db_to_gain(-amount), db_to_gain(std.f64.min(0.0, floor - u.noise_db))), CLEAN_LEAST, 1.0).to_f32()
+    for k in 0..=half { u.ratio[k] = if u.noise[k] > 0.0 && u.power[k] < 300.0 * u.noise[k] { u.power[k] / u.noise[k] } else if u.noise[k] > 0.0 || u.power[k] > 0.0 { 300.0 } else { 0.0 } }
+    let share = (1.0 - std.f64.exp(-u.hop.to_f64() / (0.04 * u.rate))).to_f32()
+    for k in 0..=half {
+        let a = u.ratio[if k >= 1 { k - 1 } else { 1 }]
+        let b = u.ratio[if k >= 2 { k - 2 } else { 2 - k }]
+        let c = u.ratio[if k + 1 <= half { k + 1 } else { half - 1 }]
+        let d = u.ratio[if k + 2 <= half { k + 2 } else { 2 * half - k - 2 }]
+        let here = (3.0 * u.ratio[k] + 2.0 * (a + c) + b + d) / 9.0
+        let smooth = u.above[k] + share * (here - u.above[k])
+        u.above[k] = if smooth > 1.0e-20 { smooth } else { 0.0 }
+        u.gain[k] = if u.noise[k] == 0.0 || least == 1.0 { 1.0 } else if smooth * (1.0 - least) <= much { least } else { 1.0 - much / smooth }
+    }
+}
+
+/// Makes the filter of the quick way: the shortest that has these gains, with its strength at the beginning.
+priv fn make_filter(mut u: LiveClean) {
+    let size = 2 * u.taps
+    let half = size / 2
+    let each = u.n / size
+    if !u.fir_runs {
+        std.slice.fill(mut u.fir_next, 0.0)
+        u.fir_next[0] = 1.0
+        u.fir_runs = true
+    }
+    std.mem.swap(mut u.fir, mut u.fir_next)
+    for k in 0..=half {
+        let middle = k * each
+        let sum: f32 = 0.0
+        let count: f32 = 0.0
+        for j in std.u64.saturating_sub(middle, each / 2)..std.num.min(middle + each / 2, u.n / 2) + 1 {
+            sum += u.gain[j]
+            count += 1.0
+        }
+        let level = std.f32.ln(sum / count)
+        u.fir_re[k] = level
+        if k > 0 { u.fir_re[size - k] = level }
+    }
+    std.slice.fill(mut u.fir_im, 0.0)
+    transform(u.small, mut u.fir_re, mut u.fir_im)
+    // Fold what lies before the beginning over to the other side.
+    let scale = 1.0 / size.to_f32()
+    for k in 0..size {
+        u.fir_re[k] *= if k == 0 || k == half { scale } else if k < half { 2.0 * scale } else { 0.0 }
+        u.fir_im[k] = 0.0
+    }
+    transform(u.small, mut u.fir_re, mut u.fir_im)
+    for k in 0..size {
+        let g = std.f32.exp(u.fir_re[k])
+        let (s, c) = std.f32.sin_cos(u.fir_im[k])
+        u.fir_re[k] = g * c
+        u.fir_im[k] = g * s
+    }
+    transform(u.small, mut u.fir_im, mut u.fir_re)
+    let fade = u.taps / 2
+    for k in 0..u.taps {
+        let w = if k < fade { 1.0f32 } else { 1.0 - (k - fade).to_f32() / fade.to_f32() }
+        u.fir_next[k] = u.fir_re[k] * scale * w
+    }
+}
+
+/// Turns the harmonics on and off, and decides how much of each is hum.
+priv fn choose_hum(mut u: LiveClean) {
+    if u.humming == 0 {
+        u.hum = u.hum_want
+        u.hum_time = 0
+        u.peak = 0.0
+        u.harmonics = [Harmonic {}; 16]
+        for h in 0..16u64 {
+            let turn = TAU_F64 * u.hum * (h + 1).to_f64() / u.rate
+            u.harmonics[h].dc = std.f64.cos(turn)
+            u.harmonics[h].ds = std.f64.sin(turn)
+            u.harmonics[h].pace = 0.04 * turn
+        }
+    }
+    if u.hum == u.hum_want { u.humming = std.num.max(u.humming, u.overtones + 1) }
+    u.peak = settle_f64(u.peak)
+    if u.peak > 0.0 { u.hum_time += 1 }
+    let each = HUM_STEP.to_f64() / u.rate
+    let power: f64 = 0.0
+    for h in 0..u.humming { power += u.harmonics[h].size * u.harmonics[h].size }
+    // Where the sound is much smaller than the hum was, the hum has ended. Between two of its peaks it falls to 0.6.
+    let there = if power > 0.0 { std.f64.clamp(6.0 * u.peak / std.f64.sqrt(0.5 * power) - 1.0, 0.0, 1.0) } else { 0.0 }
+    // It learns fast at first, then only what stays for some seconds.
+    let since = u.hum_time.to_f64() * each
+    let rise = 1.0 - std.f64.exp(-each / std.f64.clamp(since * since, 0.1, 5.0))
+    // Slowly down too: at a cut in the recording the hum is only lost for a moment.
+    let fall = 1.0 - std.f64.exp(-each / 2.0)
+    let last = 0u64
+    for h in 0..u.humming {
+        let x = u.harmonics[h]
+        let runs = u.hum == u.hum_want && h <= u.overtones && u.hum * (h + 1).to_f64() < 0.45 * u.rate
+        x.weight = std.f64.clamp(x.weight + (if runs { each } else { -each }) / GLIDE_S, 0.0, 1.0)
+        x.lc = settle_f64(x.lc)
+        x.ls = settle_f64(x.ls)
+        x.rc = settle_f64(x.rc)
+        x.rs = settle_f64(x.rs)
+        let size = std.f64.sqrt(x.lc * x.lc + x.ls * x.ls + x.rc * x.rc + x.rs * x.rs)
+        // In silence it stays as it was.
+        if u.peak > 0.0 { x.size += (if size > x.size { rise } else { fall }) * (size - x.size) }
+        let to = if size > 0.0 { x.weight * there * std.f64.min(1.0, 1.1 * x.size / size) } else { 0.0 }
+        if to == 0.0 && x.part.abs() < 1.0e-9 { x.part = 0.0 }
+        x.step = (to - x.part) / HUM_STEP.to_f64()
+        // Rounding would make the wave grow or shrink over hours.
+        let long = 1.0 / std.f64.sqrt(x.c * x.c + x.s * x.s)
+        x.c *= long
+        x.s *= long
+        u.harmonics[h] = x
+        if runs || x.weight > 0.0 || x.part > 0.0 { last = h + 1 }
+    }
+    u.humming = last
+}
+
+@inline
+priv fn without_hum(mut u: LiveClean, x: f32, y: f32) -> (f32, f32) {
+    let l = x.to_f64()
+    let r = y.to_f64()
+    let level = std.f64.max(l.abs(), r.abs())
+    u.peak = std.f64.max(level, u.peak * u.peak_fall)
+    let rest_l = l
+    let rest_r = r
+    let hum_l: f64 = 0.0
+    let hum_r: f64 = 0.0
+    for h in 0..u.humming {
+        let w = u.harmonics[h]
+        let a = w.lc * w.c + w.ls * w.s
+        let b = w.rc * w.c + w.rs * w.s
+        u.harmonics[h].part += w.step
+        rest_l -= a
+        rest_r -= b
+        hum_l += w.part * a
+        hum_r += w.part * b
+    }
+    for h in 0..u.humming {
+        let w = u.harmonics[h]
+        // As wide as the mains may drift: a fiftieth of the frequency on either side.
+        w.lc += w.pace * rest_l * w.c
+        w.ls += w.pace * rest_l * w.s
+        w.rc += w.pace * rest_r * w.c
+        w.rs += w.pace * rest_r * w.s
+        let c = w.c * w.dc - w.s * w.ds
+        w.s = w.s * w.dc + w.c * w.ds
+        w.c = c
+        u.harmonics[h] = w
+    }
+    ((l - hum_l).to_f32(), (r - hum_r).to_f32())
+}

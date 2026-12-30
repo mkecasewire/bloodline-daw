@@ -285,6 +285,7 @@ without new project fields or a new plan version.
 | 19 | Room | Pre-delay, length, fade-out, low cut, high cut, match level, dry, wet, response. One recording slot |
 | 20 | Duck to the beat | Every, depth, hold, recover, shape |
 | 21 | Vocoder | Bands, attack, release, shift, sibilance, built-in synth, root, chord, hold, mix, output |
+| 41 | Noise remover | Follow, amount, care, floor, hum, overtones, quick, mix, then the learned noise in 15 bands from 25 Hz to 16 kHz |
 | 106 | Organ | Nine drawbars, percussion, click, drive, rotor depth, speed, spin time, level |
 | 107 | Electric piano | Hardness, pickup, tremolo depth, tremolo rate, level |
 | 108 | Strings | Model, hardness, sharpness, pluck position, brightness, ring, release, pickup position, material, body, level |
@@ -715,7 +716,8 @@ keeps the number until the sound has faded out. While it hears,
 its reports carry `latency`. You hear yourself after the delay from playing a sound to having it recorded plus `bl_latency`.
 
 `catalog.looks_ahead` names the effects that `bl_skip_late` leaves out, on every track, because all tracks wait for the
-latest. The page sends a whole plan after it. The app never changes it during a take, whose timing would move.
+latest. A Noise remover with **Quick** on has no delay and stays. `catalog.sets_delay` names that setting: a change of it needs a whole plan,
+which makes the effect anew, and nothing can move it in a song. The page sends a whole plan after it. The app never changes it during a take, whose timing would move.
 
 ### Recording several inputs
 

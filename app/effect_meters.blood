@@ -43,6 +43,7 @@ pub fn Model.check_watch(mut m: Model) {
     let open = if m.dock is .Some(d) && !d.instrument && m.song.device(d.device) is .Some(x) && x.on && catalog.is_effect(x.kind) { x.id } else { 0u32 }
     if open == m.effect_meters.device { return }
     m.effect_meters = EffectMeters { device: open }
+    m.learning = NoiseLearning {}
     m.ask(WATCH, open.to_f64())
 }
 
@@ -79,6 +80,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     if !quiet { recent.push(values[CUT]) }
     m.effect_meters.recent = move recent
     m.effect_meters.values = [v for v in values]
+    m.hear_noise(device, values)
     m.stale = true
     true
 }

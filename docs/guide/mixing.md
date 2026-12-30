@@ -185,6 +185,7 @@ In a narrow window some of the numbers are left out.
 | **Vocoder** | Make a synth speak with the voice from another track. |
 | **Filter** | Sweep, wobble or morph the tone with an LFO, envelope follower and drive. |
 | **Tremolo and pan** | Move level or stereo position in time with the song or at a free rate, with harmonic split and dynamic speed. |
+| **Noise remover** | Take steady noise and hum out of a voice or a guitar while it plays or while you record. |
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.
@@ -200,6 +201,20 @@ For a boomy voice, try **Dynamic EQ**. Turn on one of the six bands, choose
 some bass. A **Gain limit** of `-6` caps the cut at 6 dB. A positive limit boosts
 the band. **Attack** sets how quickly it changes. **Release** sets how long
 it takes to recover.
+
+## Take away noise and hum
+
+Put a **Noise remover** first on the track. With **Follow** on it finds the noise by itself in the pauses between words,
+which takes a moment after you press Play. That suits a voice. For music with long notes, teach it instead: press
+**Learn noise** and let one second of the noise alone be heard. It saves the noise with the song and turns **Follow** off.
+
+- **Amount** is how far down the noise goes. **Care** keeps quiet parts of the voice, and with less of it more noise goes.
+- **Floor** is the level below which nothing is taken away, so that the pauses do not sound dead.
+- **Hum** takes away the hum of the mains: **50 Hz** in Europe and most of the world, **60 Hz** in North America.
+  **Overtones** says how many of its higher tones go too.
+- **Quick** has no delay at all, for hearing yourself while you record. It is less exact. Turn it off for the mix.
+
+A recording stays as it came in, so you can change all of this later.
 
 ## Make a rhythm with Glitch
 

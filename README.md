@@ -308,7 +308,7 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 | **Loudness** | Gate, Transient shaper, Dynamic EQ, Multiband compressor, Duck to the beat |
 | **Colour** | Saturator, Bitcrusher, Glitch, Amp |
 | **Movement** | Chorus, Flanger, Phaser |
-| **Space and voice** | De-esser, Stereo tool, Room, Vocoder |
+| **Space and voice** | De-esser, Stereo tool, Room, Vocoder, Noise remover |
 | **Notes** | Arpeggiator, Chord, Scale, Note echo, Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |
 
 - **On** switches an effect off for a moment, so you can compare. **A** and **B** hold two versions of its settings.

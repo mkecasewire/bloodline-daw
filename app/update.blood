@@ -436,6 +436,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .RestartLoudness => m.restart_loudness()
         .MeasureFile => m.measure_file()
         .MatchLevel => m.match_level()
+        .LearnNoise => m.learn_noise()
         .Finish { action } => m.on_finish(action)
         .Match { action } => m.on_match(action)
         .NewProject => replace(mut m, false)
