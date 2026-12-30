@@ -2241,6 +2241,22 @@ test "the loudness panel asks for measurements, shows them and drops those of an
     assert r.m.effects == [(MEASURE, 1.0), (MEASURE_FILE, 0.0), (MEASURE, 1.0), (MEASURE, 0.0)]
 }
 
+test "a loop chosen or heard while the demo loads stays so when the demo song arrives, and another file does not" {
+    for plays in [false, true] {
+        let r = Rig.new()
+        let ids = [sample(mut r.m, name, 1.0) for name in ["Drums", "Bass", "Chords", "Lead"]]
+        r.m.select_file(ids[0], false)
+        if plays { r.m.preview_play(true) }
+        assert r.m.demo(ids)
+        assert r.m.preview.sample == ids[0] && r.m.preview.playing == plays
+    }
+    let r = Rig.new()
+    let old = sample(mut r.m, "Old", 1.0)
+    let ids = [sample(mut r.m, name, 1.0) for name in ["Drums", "Bass", "Chords", "Lead"]]
+    r.m.select_file(old, false)
+    assert r.m.demo(ids) && r.m.preview.sample == 0
+}
+
 test "file player selects by click and arrow, previews independently, and Enter still places" {
     let r = Rig.new()
     let other = sample(mut r.m, "Bass", 1.0)

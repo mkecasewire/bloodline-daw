@@ -140,8 +140,11 @@ pub fn Model.load(mut m: Model, json: str) -> bool {
 pub fn Model.demo(mut m: Model, ids: [u32]) -> bool {
     if ids.len() != 4 || m.taking() { return false }
     for id in ids { if !(m.song.sample(id) is .Some(s) && s.complete()) { return false } }
+    let heard = m.preview
     m.song.reset(ids)
     m.reset_view()
+    // A loop can be chosen and heard while the others are still being made.
+    if ids.any({ id => id == heard.sample }) { m.preview = heard }
     m.song.begin()
     m.song.set_name("Demo song")
     m.song.set_bpm(DEMO_BPM)
