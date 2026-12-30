@@ -89,6 +89,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     for x in lists { next = std.num.max(next, x.id + 1) }
     for x in stretches { next = std.num.max(next, x.id + 1) }
     let project = f.project.clone()
+    fit_crossfades(samples, mut project)
     if project.next_id > ID_CAP {
         let next_id: u32 = 1
         for t in project.tracks {
@@ -209,8 +210,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         check(unique([x.to for x in t.sends]), "invalid send")?
         if t.instrument is .Some(d) {
             check(t.kind == TRACK, "an instrument is on a group or return")?
-            check(catalog.is_instrument(d.kind), "unknown instrument")?
-            check(d.plugin.is_none(), "unknown instrument")?
+            check_kind(d, catalog.is_instrument(d.kind), "unknown instrument")?
             check_device(d, samples)?
         }
         check_effects(t.effects, samples)?
@@ -236,6 +236,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         check(valid_name(c.name) && within(c.start, 0.0, MAX_BEATS) && within(c.gain, 0.0, MAX_GAIN), "invalid clip")?
         check(within(c.offset, 0.0, length) && within(c.dur, MIN_CLIP_S - SLACK_S, length - c.offset), "invalid clip length")?
         check(within(c.fade_in, 0.0, c.dur) && within(c.fade_out, 0.0, c.dur), "invalid fade")?
+        check(within(c.cross_in, 0.0, MAX_BEATS) && within(c.cross_out, 0.0, MAX_BEATS), "invalid crossfade")?
         check(c.fade_in + c.fade_out <= c.dur + SLACK_S, "invalid fade")?
     }
     check(notes_fit(lists, p), "too many notes")?

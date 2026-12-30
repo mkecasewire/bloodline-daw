@@ -43,7 +43,7 @@ Motion { param: u32, shape: u32, beats: f64, depth: f64 }
 `param` is the setting's place in `catalog/`. `shape` is 0 sine, 1 triangle, 2 rising, 3 falling, 4 square. `beats` is the
 length of one round, from a sixteenth (0.25) to 128. `depth` is the most it moves the slider either way, from 0 to 1.
 
-Saved files get version 13 (11 is taken by loop takes and by crossfades, one of which becomes 12), because older versions would drop the field without a word. A file is refused when a motion
+Saved files get version 13 (11 is crossfades, 12 is left for loop takes), because older versions would drop the field without a word. A file is refused when a motion
 names an unknown setting, two move one setting, or a number is out of range. A project holds up to 512.
 
 In the plan the motions of a device follow its settings, four numbers each: `param, shape, beats, depth`. The device row's

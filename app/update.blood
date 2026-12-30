@@ -28,6 +28,7 @@ priv const SHOW_CODE: u32 = 45
 priv const ENTER_CODE: u32 = 46
 priv const SCAN_PLUGINS: u32 = 47
 priv const PLUGIN_WINDOW: u32 = 48
+priv const CANCEL_EXPORT: u32 = 16
 
 /// Handles one message.
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -58,6 +59,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .OpenRepeat => if m.drag.is_none() { open_repeat(mut m, mut cmds) }
         .RepeatCount { change } => if m.menu is .Repeat { let _ = m.repeat_count.apply_change(change) }
         .EditDone => m.finish_edit()
+        .Listen { action } => listen_action(mut m, action)
         .OpenTempoPitch { fit } => if m.drag.is_none() { open_tempo_pitch(mut m, fit) }
         .TempoPitch { index, change } => type_tempo_pitch(mut m, index, change)
         .Tool { action } => if action is .Retry && m.menu is .TempoPitch && m.tool.request.is_empty() { open_tempo_pitch(mut m, false) } else { tool_action(mut m, action) }
@@ -69,6 +71,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.launch.focus = m.launch.open && m.drag.is_none()
             if m.menu is .Reaper { m.reaper = .None; m.ask(152, -1.0) }
             if m.drag.is_some() { m.cancel_drag() }
+            else if m.menu is .Export && m.export_ui.is_running() { () }
             else if m.edit.is_some() || !(m.menu is .None) { m.edit = .None; m.menu = .None }
             else if m.rec.stage is .CountIn { m.finish_take() }
             else if m.live_play.on { m.use_keys(false) }
@@ -124,6 +127,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.track != track { m.reveal_strip() }
         }
     }
+    if m.listening.source.is_some() && !listen_valid(m) { close_listen(mut m) }
     m.explain_frozen(outdated)
     check_tool(mut m)
     check_hearing(mut m)
@@ -203,6 +207,11 @@ priv fn command(mut m: Model, move msg: Msg) {
                 m.notice = "Select two continuous pieces of one file on the same track, with matching gain and no fades at the join."
             }
         }
+        .Crossfade => {
+            if m.picked.len() != 2 { return }
+            let length = if m.blends_picked() { 0.0 } else { session.CROSSFADE_S }
+            m.notice = blend_notice(m.song.crossfade(m.picked[0], m.picked[1], length))
+        }
         .Rename => {
             if m.picked.len() == 1 {
                 m.start_edit(.ClipName { id: m.picked[0] })
@@ -280,13 +289,15 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Nudge { knob, up } => m.nudge(knob, up)
         .ResetKnob { knob } => m.set_knob(knob, if knob is .Pan { .. } { 0.0 } else { 1.0 })
         .Import => m.ask(CHOOSE_FILES, 0.0)
-        .Export => if m.song.project().clips.is_empty() { m.notice = "There is nothing to export yet." } else { m.ask(EXPORT_WAV, 0.0) }
+        .Export => m.open_export()
+        .ExportAct { act } => m.on_export(act)
         .ToggleLoudness => m.toggle_loudness()
         .RestartLoudness => m.restart_loudness()
         .MeasureFile => m.measure_file()
         .Finish { action } => m.on_finish(action)
         .NewProject => replace(mut m, false)
         .Demo => replace(mut m, true)
+        .Template { msg: asked } => m.on_template(asked)
         .ReplaceNow { demo } => replace_now(mut m, demo)
         .Reaper { msg: action } => reaper_command(mut m, action)
         .ImportMidi => m.ask(CHOOSE_MIDI, 0.0)
@@ -321,6 +332,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .CountIn { bars } => m.rec.bars = bars
         .MeasureDelay => m.measure_delay()
+        .HearInput => m.hear(!m.rec.hear.on)
+        .LeaveLate => m.leave_late()
         .ToggleMixer => {
             m.mixer = !m.mixer
             m.launch.open = false
@@ -430,12 +443,18 @@ priv fn replace(mut m: Model, demo: bool) {
 }
 
 priv fn replace_now(mut m: Model, demo: bool) {
-    stop(mut m, 0.0)
     if demo {
+        stop(mut m, 0.0)
         // The project stays until the demo's loops are ready; see `app_demo`.
         m.ask(LOAD_DEMO, 0.0)
         return
     }
+    clear_project(mut m)
+}
+
+// The host drops the stored audio.
+priv fn clear_project(mut m: Model) {
+    stop(mut m, 0.0)
     m.song.reset([])
     m.reset_view()
     m.ask(NEW_PROJECT, 0.0)
