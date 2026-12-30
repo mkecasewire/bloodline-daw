@@ -1,0 +1,6 @@
+/// Lets one sound speak with the voice of another.
+Package {
+    name: "vocoder"
+    caps: [.Fs]
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+}

@@ -1,0 +1,6 @@
+/// Finds keys, chords, notes and parts in recordings, away from the page. Builds `listen.wasm`.
+Package {
+    name: "listen"
+    caps: [.Fs]
+    deps: [Dep { name: "harmony", caps: [.Fs] }, Dep { name: "transcribe", caps: [.Fs] }, Dep { name: "separate", caps: [.Fs] }]
+}
