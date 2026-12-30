@@ -5,7 +5,7 @@ autoplay rule, decoding, storage, export, and what happens when something breaks
 whole built app. The product itself has no dependencies; Playwright is only installed here.
 
 GitHub runs all of them in Firefox and in Chromium for a pull request with the label `round`, and on main. Look for the jobs
-`browser-tests`. A failed one keeps a picture of the page and what was in it for a week.
+`browser-tests`; two machines share the tests in Firefox. A failed one keeps a picture of the page and what was in it for a week.
 
 ## Run everything
 
