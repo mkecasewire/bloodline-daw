@@ -1,0 +1,92 @@
+/// Track edits.
+namespace session
+
+/// Adds a track at the bottom with the next palette colour. `.None` for a blank name or a full project.
+pub fn Session.add_track(mut s: Session, name: str) -> Option<u32> {
+    let .Some(clean) = clean_name(name) else { return .None }
+    let before = s.p.clone()
+    let id = new_id(mut s.p)
+    let colour = (s.p.tracks.len() % PALETTE_SIZE.to_u64()).to_u32()
+    s.p.tracks.push(Track { id, name: clean, colour, gain: 1.0, pan: 0.0, mute: false, solo: false })
+    if finish(mut s, move before) { .Some(id) } else { .None }
+}
+
+/// Copies a track and its clips to a new track just below it.
+pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
+    let .Some(i) = track_index(s.p, id) else { return .None }
+    let before = s.p.clone()
+    let new_track = new_id(mut s.p)
+    s.p.tracks.insert(i + 1, Track { id: new_track, ..s.p.tracks[i].clone() }) catch { NotFound { .. } => return .None }
+    let copies = [c.clone() for c in s.p.clips if c.track == id]
+    for c in mut copies {
+        c.id = new_id(mut s.p)
+        c.track = new_track
+    }
+    s.p.clips.append_move(move copies)
+    if finish(mut s, move before) { .Some(new_track) } else { .None }
+}
+
+/// Deletes a track and its clips.
+pub fn Session.delete_track(mut s: Session, id: u32) -> bool {
+    if track_index(s.p, id).is_none() { return false }
+    let before = s.p.clone()
+    s.p.tracks.retain { t => t.id != id }
+    s.p.clips.retain { c => c.track != id }
+    finish(mut s, move before)
+}
+
+/// Moves a track to position `to` in the list, clamped to the last one.
+pub fn Session.reorder_track(mut s: Session, id: u32, to: u64) -> bool {
+    let .Some(i) = track_index(s.p, id) else { return false }
+    let before = s.p.clone()
+    let end = std.num.min(to, s.p.tracks.len() - 1)
+    // Neighbour swaps keep the order of the others.
+    let at = i
+    while at < end {
+        s.p.tracks.swap(at, at + 1)
+        at += 1
+    }
+    while at > end {
+        s.p.tracks.swap(at, at - 1)
+        at -= 1
+    }
+    finish(mut s, move before)
+}
+
+priv fn edit_track(mut s: Session, id: u32, f: (mut Track) -> ()) -> bool {
+    let .Some(i) = track_index(s.p, id) else { return false }
+    let before = s.p.clone()
+    f(mut s.p.tracks[i])
+    finish(mut s, move before)
+}
+
+/// Renames a track. False for a blank name.
+pub fn Session.rename_track(mut s: Session, id: u32, name: str) -> bool {
+    let .Some(n) = clean_name(name) else { return false }
+    edit_track(mut s, id) { mut t => t.name = n.clone() }
+}
+
+/// Sets a track's palette index. False when it is not below `PALETTE_SIZE`.
+pub fn Session.set_track_colour(mut s: Session, id: u32, colour: u32) -> bool {
+    colour < PALETTE_SIZE && edit_track(mut s, id, { mut t => t.colour = colour })
+}
+
+/// Sets a track's gain, clamped to 0 to `MAX_GAIN`.
+pub fn Session.set_track_gain(mut s: Session, id: u32, gain: f64) -> bool {
+    gain.is_finite() && edit_track(mut s, id, { mut t => t.gain = std.f64.clamp(gain, 0.0, MAX_GAIN) })
+}
+
+/// Sets a track's pan, clamped to -1 (left) to 1 (right).
+pub fn Session.set_track_pan(mut s: Session, id: u32, pan: f64) -> bool {
+    pan.is_finite() && edit_track(mut s, id, { mut t => t.pan = std.f64.clamp(pan, -1.0, 1.0) })
+}
+
+/// Mutes or unmutes a track.
+pub fn Session.set_track_mute(mut s: Session, id: u32, on: bool) -> bool {
+    edit_track(mut s, id) { mut t => t.mute = on }
+}
+
+/// Solos or unsolos a track. Other tracks keep their solo state.
+pub fn Session.set_track_solo(mut s: Session, id: u32, on: bool) -> bool {
+    edit_track(mut s, id) { mut t => t.solo = on }
+}

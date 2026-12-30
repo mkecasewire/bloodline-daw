@@ -1,0 +1,178 @@
+/// Samples and their waveform peaks. The audio itself is never kept here.
+namespace session
+
+/// Most samples in a project.
+pub const MAX_SAMPLES: u64 = 1000
+/// Longest sample, in frames.
+pub const MAX_FRAMES: u64 = 2147483648
+/// Frames per peak at the finest level.
+pub const PEAK_FRAMES: u64 = 256
+// Each coarser level covers this many peaks of the one below.
+priv const LEVEL_STEP: u64 = 4
+
+/// Lowest and highest value of a stretch of audio, over all channels.
+@derive(Copy, Eq, Show)
+pub struct Peak {
+    pub min: f32
+    pub max: f32
+}
+
+/// An imported sound. `frames` counts per channel, `rate` is in frames per second.
+pub struct Sample {
+    pub id: u32
+    pub name: str
+    pub channels: u32
+    pub frames: u64
+    pub rate: f64
+    priv fed: u64
+    // Range of the peak being built.
+    priv lo: f32
+    priv hi: f32
+    // Finest level first; each peak is two bytes, min then max, as signed 1/127ths.
+    priv levels: Vec<Vec<u8>>
+}
+
+/// Length in seconds.
+pub fn Sample.seconds(x: Sample) -> f64 { x.frames.to_f64() / x.rate }
+
+/// Whether all its audio has been fed. Clips can only use complete samples, and only those are saved.
+pub fn Sample.complete(x: Sample) -> bool { x.fed == x.frames }
+
+priv fn sample_index(samples: Vec<Sample>, id: u32) -> Option<u64> { samples.find_index { x => x.id == id } }
+
+/// All samples in import order.
+pub fn Session.samples(s: Session) -> [Sample] { s.samples.view_of() }
+
+/// The sample with this id.
+pub fn Session.sample(s: Session, id: u32) -> Option<view Sample> {
+    s.samples.get_view(sample_index(s.samples, id) ?? std.u64.MAX)
+}
+
+priv fn valid_format(channels: u32, frames: u64, rate: f64) -> bool {
+    (channels == 1 || channels == 2) && within(rate, 8000.0, 192000.0) && frames <= MAX_FRAMES
+        && frames.to_f64() / rate >= MIN_CLIP_S
+}
+
+/// Registers new audio and returns its id. Then call `feed_sample` until all `frames` have arrived.
+/// `.None` unless it has 1 or 2 channels, a rate of 8000 to 192000 and `MIN_CLIP_S` to `MAX_FRAMES` of audio.
+pub fn Session.begin_sample(mut s: Session, name: str, rate: f64, channels: u32, frames: u64) -> Option<u32> {
+    if !valid_format(channels, frames, rate) || s.samples.len() >= MAX_SAMPLES { return .None }
+    let id = s.next_sample
+    s.next_sample += 1
+    s.samples.push(Sample {
+        id, name: clean_name(name) ?? "Audio", channels, frames, rate, fed: 0
+        lo: std.f32.INFINITY, hi: std.f32.NEG_INFINITY, levels: [[]]
+    })
+    .Some(id)
+}
+
+/// Adds the next frames of a sample, in order. A mono sample ignores `right`. The revision changes when the last
+/// frame arrives. False, changing nothing, for an unknown sample, too many frames or channels of unequal length.
+pub fn Session.feed_sample(mut s: Session, id: u32, left: [f32], right: [f32]) -> bool {
+    let .Some(k) = sample_index(s.samples, id) else { return false }
+    let stereo = s.samples[k].channels == 2
+    if left.is_empty() || left.len() > s.samples[k].frames - s.samples[k].fed { return false }
+    if stereo && right.len() != left.len() { return false }
+    for i in 0..left.len() {
+        widen(mut s.samples[k], left[i])
+        if stereo { widen(mut s.samples[k], right[i]) }
+        s.samples[k].fed += 1
+        if s.samples[k].fed % PEAK_FRAMES == 0 { flush_peak(mut s.samples[k]) }
+    }
+    if s.samples[k].complete() {
+        if s.samples[k].frames % PEAK_FRAMES != 0 { flush_peak(mut s.samples[k]) }
+        build_levels(mut s.samples[k].levels)
+        s.rev += 1
+    }
+    true
+}
+
+/// Forgets a sample, for a cancelled or failed import. False if a clip, now or in the undo history, uses it.
+pub fn Session.drop_sample(mut s: Session, id: u32) -> bool {
+    let .Some(k) = sample_index(s.samples, id) else { return false }
+    if uses(s.p, id) || s.undos.view_of().any({ p => uses(p, id) }) || s.redos.view_of().any({ p => uses(p, id) }) {
+        return false
+    }
+    if s.base is .Some(b) && uses(b, id) { return false }
+    if s.samples[k].complete() { s.rev += 1 }
+    s.samples.retain { x => x.id != id }
+    true
+}
+
+priv fn uses(p: Project, sample: u32) -> bool { p.clips.view_of().any { c => c.sample == sample } }
+
+// NaN compares false, so it never reaches a peak.
+priv fn widen(mut x: Sample, v: f32) {
+    if v < x.lo { x.lo = v }
+    if v > x.hi { x.hi = v }
+}
+
+priv fn flush_peak(mut x: Sample) {
+    let ok = x.lo <= x.hi
+    // Rounded outwards so quiet audio still shows.
+    let lo = if ok { std.f32.floor(std.f32.clamp(x.lo, -1.0, 1.0) * 127.0) } else { 0.0 }
+    let hi = if ok { std.f32.ceil(std.f32.clamp(x.hi, -1.0, 1.0) * 127.0) } else { 0.0 }
+    x.levels[0].push(lo.to_i8().to_u8())
+    x.levels[0].push(hi.to_i8().to_u8())
+    x.lo = std.f32.INFINITY
+    x.hi = std.f32.NEG_INFINITY
+}
+
+// Adds every coarser level, down to a single peak.
+priv fn build_levels(mut levels: Vec<Vec<u8>>) {
+    while levels[levels.len() - 1].len() > 2 {
+        let fine = levels[levels.len() - 1].view_of()
+        let count = fine.len() / 2
+        let coarse: Vec<u8> = []
+        let at: u64 = 0
+        while at < count {
+            let (lo, hi) = range_of(fine, at, std.num.min(at + LEVEL_STEP, count))
+            coarse.push(lo.to_u8())
+            coarse.push(hi.to_u8())
+            at += LEVEL_STEP
+        }
+        levels.push(move coarse)
+    }
+}
+
+// Range of peaks `from..to` of a level; `from < to`.
+priv fn range_of(level: [u8], from: u64, to: u64) -> (i8, i8) {
+    let lo: i8 = 127
+    let hi: i8 = -127
+    for i in from..to {
+        lo = std.num.min(lo, level[2 * i].to_i8())
+        hi = std.num.max(hi, level[2 * i + 1].to_i8())
+    }
+    (lo, hi)
+}
+
+/// Fills one peak per column for the source seconds `from` to `to`, split evenly over `out`. Columns outside the
+/// audio, or not fed yet, are 0. The cost depends on the number of columns, not the length of the range.
+/// False (all 0) for an unknown sample or an empty or non-finite range.
+pub fn Session.peaks(s: Session, id: u32, from: f64, to: f64, mut out: [Peak]) -> bool {
+    for x in mut out { x = Peak { min: 0.0, max: 0.0 } }
+    let .Some(k) = sample_index(s.samples, id) else { return false }
+    if out.is_empty() || !from.is_finite() || !to.is_finite() || from >= to { return false }
+    let x: view Sample = s.samples[k]
+    // Frames per column; pick the coarsest level that still has a peak for each one.
+    let width = (to - from) * x.rate / out.len().to_f64()
+    let level: u64 = 0
+    let size = PEAK_FRAMES.to_f64()
+    while level + 1 < x.levels.len() && size * LEVEL_STEP.to_f64() <= width {
+        level += 1
+        size *= LEVEL_STEP.to_f64()
+    }
+    let peaks = x.levels[level].view_of()
+    let count = (peaks.len() / 2).to_f64()
+    let end = std.f64.min(count, x.frames.to_f64() / size)
+    for i in 0..out.len() {
+        let a = (from * x.rate + width * i.to_f64()) / size
+        let b = a + width / size
+        if b <= 0.0 || a >= end { continue }
+        let first = std.f64.floor(std.f64.max(a, 0.0)).to_u64()
+        let last = std.f64.ceil(std.f64.min(b, count)).to_u64()
+        let (lo, hi) = range_of(peaks, first, std.num.max(last, first + 1))
+        out[i] = Peak { min: lo.to_f32() / 127.0, max: hi.to_f32() / 127.0 }
+    }
+    true
+}
