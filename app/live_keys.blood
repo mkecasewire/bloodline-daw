@@ -4,6 +4,7 @@ namespace app;
 /// Tells the host that the next take has notes: 1 beside audio, 2 without.
 priv const TAKE_NOTES: u32 = 171
 priv const MOST_PLAYED: u64 = 50000
+priv const MOST_TURNED: u64 = 200000
 /// Notes that start up to this many beats before the take belong to its first beat.
 priv const EARLY_START: f64 = 0.5
 /// The same for the next round of a loop.
@@ -14,6 +15,10 @@ const LONGEST_TAKE: f64 = 1000000.0
 /// A key that was played, in seconds from the start of the take. Without an end, it is still down.
 @derive(Copy)
 pub struct Played { pub from: f64, pub to: Option<f64> = .None, pub pitch: i32, pub velocity: f64 }
+
+/// Where both wheels were from a second of the take on.
+@derive(Copy)
+pub struct Turned { pub at: f64, pub bend: f64, pub modulation: f64 }
 
 /// Arms an instrument track for notes, or disarms it. It needs no input.
 pub fn Model.arm_keys(mut m: Model, id: u32) {
@@ -30,6 +35,7 @@ pub fn Model.arm_keys(mut m: Model, id: u32) {
 pub fn Model.drop_keys(mut m: Model) {
     m.rec.keys = .None
     m.rec.played.clear()
+    m.rec.turned.clear()
     if m.rec.armed.is_none() { m.rec.open = false }
 }
 
@@ -41,6 +47,7 @@ pub fn Model.check_keys(mut m: Model) {
 /// Tells the host about the notes of a take that begins.
 pub fn Model.ask_notes(mut m: Model) {
     m.rec.played.clear()
+    m.rec.turned.clear()
     m.rec.notes = .None
     if m.rec.keys.is_some() { m.ask(TAKE_NOTES, if m.rec.armed.is_some() { 1.0 } else { 2.0 }) }
 }
@@ -56,6 +63,30 @@ pub fn Model.take_note(mut m: Model, at: f64, pitch: u32, velocity: f64, on: boo
     if m.rec.played.len() >= MOST_PLAYED { return false }
     m.rec.played.push(Played { from: at, pitch: key, velocity })
     true
+}
+
+/// The wheels moved at a second of the take, bend from −1 to 1 and modulation from 0 to 1. The last position before the
+/// take counts from its start.
+pub fn Model.take_wheels(mut m: Model, at: f64, bend: f64, modulation: f64) -> bool {
+    if m.rec.keys.is_none() || !(m.rec.stage is .CountIn | .Running) || m.rec.turned.len() >= MOST_TURNED { return false }
+    if !(at.abs() <= LONGEST_TAKE) || !(bend.abs() <= 1.0) || !(modulation >= 0.0 && modulation <= 1.0) { return false }
+    m.rec.turned.push(Turned { at, bend, modulation })
+    true
+}
+
+// How the wheels moved in the round of the loop that is kept, for its clip.
+priv fn kept_wheels(m: Model, round: u64, dur: f64) -> session.Wheels {
+    let from = 0.0f64
+    if round > 0 && loop_of(m) is .Some((a, b)) { from = b - m.rec.from + (round - 1).to_f64() * (b - a) }
+    let bend: Vec<session.Point> = []
+    let modulation: Vec<session.Point> = []
+    for x in m.rec.turned {
+        let beat = session.seconds_to_beats(x.at, m.bpm()) - from
+        if beat >= dur { break }
+        bend.push(session.Point { beat, value: x.bend })
+        modulation.push(session.Point { beat, value: x.modulation })
+    }
+    session.Wheels { bend: session.wheel_curve(bend), modulation: session.wheel_curve(modulation) }
 }
 
 // A take of notes alone goes round the loop.
@@ -91,7 +122,10 @@ priv fn loop_spot(m: Model, t: f64, whole: f64) -> (u64, f64) {
 }
 
 /// The notes of the last round that has any, `whole` beats into the take, and the clip they make.
-pub fn Model.kept_notes(m: Model, whole: f64) -> session.PlayedNotes {
+pub fn Model.kept_notes(m: Model, whole: f64) -> session.PlayedNotes { kept_round(m, whole).0 }
+
+// The same, and which round it is.
+priv fn kept_round(m: Model, whole: f64) -> (session.PlayedNotes, u64) {
     let bpm = m.bpm()
     let step = if !m.rec.on_grid { 0.0 } else if m.step() > 0.0 { m.step() } else { 0.25 }
     let last = 0u64
@@ -122,7 +156,7 @@ pub fn Model.kept_notes(m: Model, whole: f64) -> session.PlayedNotes {
         let at = std.f64.max(0.0, if n.start >= end { if last > 0 { 0.0 } else { std.f64.max(0.0, end - step - start) } } else { n.start - start })
         kept.push(notes.Note { start: at, length: std.f64.max(notes.MIN_LENGTH, std.f64.min(n.length, end - start - at)), ..n })
     }
-    session.PlayedNotes { start, dur: end - start, notes: kept }
+    (session.PlayedNotes { start, dur: end - start, notes: kept }, last)
 }
 
 // A clip ends on a bar line, so that it can be repeated, but it does not reach over the next clip.
@@ -139,8 +173,13 @@ priv fn linear_end(m: Model, stop: f64) -> f64 {
 /// Fixes the notes of the take as it ends. Held keys end with it. Stopped during the count-in, there are none.
 pub fn Model.close_notes(mut m: Model) {
     if m.rec.keys.is_none() { return }
-    m.rec.notes = .Some(if m.rec.stage is .Running { m.kept_notes(elapsed(m)) } else { session.PlayedNotes { start: 0.0, dur: 0.0, notes: [] } })
+    if m.rec.stage is .Running {
+        let (x, round) = kept_round(m, elapsed(m))
+        x.wheels = kept_wheels(m, round, x.dur)
+        m.rec.notes = .Some(move x)
+    } else { m.rec.notes = .Some(session.PlayedNotes { start: 0.0, dur: 0.0, notes: [] }) }
     m.rec.played.clear()
+    m.rec.turned.clear()
     if m.rec.stage is .Running && m.rec.armed.is_none() && m.rec.notes is .Some(x) && x.notes.is_empty() { m.notice = "No notes were played." }
 }
 
@@ -194,4 +233,12 @@ pub fn app_take_note(handle: u64, at: f64, pitch: u32, velocity: f64, on: bool) 
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.take_note(at, pitch, velocity, on)
+}
+
+/// The wheels moved during a take; see `Model.take_wheels`.
+@export("app_take_wheels")
+pub fn app_take_wheels(handle: u64, at: f64, bend: f64, modulation: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.take_wheels(at, bend, modulation)
 }

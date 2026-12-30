@@ -204,6 +204,7 @@ priv fn paint_clip(mut v: ui.View<Msg>, m: Model, c: session.Clip, inks: ClipInk
     let column = c.inside(c.start + 1.0 / m.zoom, bpm)
     paint_wave(mut v, m, c, from, n, into, column, y + CLIP_HEAD_H + std.f64.floor(body / 2.0), body / 2.0 - 2.0, inks.wave, mut peaks)
     paint_notes(mut v, m, c, (from, to), m.left, m.zoom, y + CLIP_HEAD_H + 2.0, body - 5.0, inks.wave)
+    paint_wheels(mut v, m, c, (from, to), y + CLIP_HEAD_H + 2.0, body - 5.0, inks.wave.with_alpha(0.5))
     block(mut v, from, y, to - from, 1.0, inks.edge)
     block(mut v, from, y + CLIP_HEAD_H - 1.0, to - from, 1.0, inks.edge)
     // Dashes under the name until the stretched sound is ready.

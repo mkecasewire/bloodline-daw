@@ -2555,7 +2555,7 @@ test "a file becomes tracks with instruments, in one step, and comes out the sam
         tempos: [midi.Tempo { beat: 0.0, bpm: 96.0 }, midi.Tempo { beat: 8.0, bpm: 150.0 }]
         signatures: [midi.Signature { beat: 0.0, numerator: 6, denominator: 8 }]
     }
-    song.tracks[0].controls.push(midi.Control { beat: 1.0, number: 64, value: 127 })
+    song.tracks[0].controls.push(midi.Control { beat: 7.5, number: 1, value: 0 })
     let r = Rig.empty()
     let before = r.m.song.project().to_owned()
     assert r.m.import_midi("song", file_of(song), -1.0, -1.0)
@@ -2568,7 +2568,7 @@ test "a file becomes tracks with instruments, in one step, and comes out the sam
     // Whole bars, from the first note's to the last one's.
     assert clips(r) == "0:0+9 1:12+6 2:0+3"
     assert r.m.picked.len() == 3
-    assert r.m.notice == "Imported 3 parts from song at 96 BPM. Left out: tempo changes, the sound of 1 drum note that no pad plays, pedals and controllers."
+    assert r.m.notice == "Imported 3 parts from song at 96 BPM. Left out: tempo changes, the sound of 1 drum note that no pad plays."
 
     on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
     assert r.m.effects[r.m.effects.len() - 1] == (139, 0.0)

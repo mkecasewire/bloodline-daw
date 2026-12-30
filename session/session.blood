@@ -324,7 +324,7 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     prune_keys(mut s.p)
     if locked || s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
         || device_count(s.p) > MAX_DEVICES || plugin_text(s.p) > MAX_PLUGIN_TEXT
-        || lane_count(s.p) > MAX_LANES || point_count(s.p) > MAX_POINTS || !notes_fit(s.lists, s.p) || !cells_fit(s.p) || !keys_fit(s.p)
+        || lane_count(s.p) > MAX_LANES || point_count(s.p) > MAX_POINTS || !notes_fit(s.lists, s.p) || !wheels_fit(s.lists, s.p) || !cells_fit(s.p) || !keys_fit(s.p)
         || !speeds_fit(s.lists, s.p) {
         s.p = before
         sweep(mut s)
@@ -530,6 +530,8 @@ priv fn write_plan(p: Project, lists: Vec<NoteList>, stretches: Vec<Stretch>, re
         slots += d.samples.len()
     }
     let lanes = if whole { lane_rows(p, devices) } else { [] }
+    let wheels = if whole { wheel_rows(lists, p, take) } else { [] }
+    for w in wheels { if renders[w.track].is_none() { lanes.push(([3.0, w.track.to_f64(), w.param.to_f64()], w.points.view_of())) } }
     let points: u64 = 0
     for (_, xs) in lanes { points += xs.len() }
     let need = 20 + 6 * tracks + 6 * devices.len() + params + slots + 4 * sends + 9 * clips + rows.len() + 4 * placed + 4 * lanes.len() + 2 * points + 10 * cells

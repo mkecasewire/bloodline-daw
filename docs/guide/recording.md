@@ -20,7 +20,7 @@ It replaces what the track had there. One undo takes the whole recording back.
 - Turn on **On the grid** before you record to move the start of each note to the nearest grid line.
 - With the **loop** on, the song goes round while you play, and the last round in which you played is kept.
 
-Pitch and modulation wheels aren't recorded yet. While the computer keys play notes, use the buttons
+The sustain pedal and the pitch and modulation wheels are recorded too. While the computer keys play notes, use the buttons
 instead of shortcuts; **Esc** gives the shortcuts back.
 
 ## Record sound

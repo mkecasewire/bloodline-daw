@@ -149,6 +149,13 @@ pub fn Instrument.wheels(mut i: Instrument, bend: f64, modulation: f64) -> bool 
     true
 }
 
+/// The same for written voices.
+pub fn Instrument.song_wheels(mut i: Instrument, bend: f64, modulation: f64) -> bool {
+    if !(bend >= -1.0 && bend <= 1.0 && modulation >= 0.0 && modulation <= 1.0) { return false }
+    i.values.written.set(bend, modulation, i.active())
+    true
+}
+
 priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live: bool) -> bool {
     for k in mut i.keys { return k.press(pitch, velocity, live) }
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
@@ -235,11 +242,14 @@ pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32], s
             if i.at == TICK {
                 i.at = 0
                 if i.values.wheels.moving() { i.values.wheels.advance() }
+                if i.values.written.moving() { i.values.written.advance() }
             }
             k.tune_live(i.values.wheels.offset)
-            let end = if i.values.wheels.moving() { std.num.min(left.len(), done + TICK - i.at) } else { left.len() }
+            k.tune_written(i.values.written.offset)
+            let moving = i.values.wheels.moving() || i.values.written.moving()
+            let end = if moving { std.num.min(left.len(), done + TICK - i.at) } else { left.len() }
             let _ = k.render(mut left[done..end], mut right[done..end], [], [])
-            i.at = if i.values.wheels.moving() { i.at + (end - done) } else { 0 }
+            i.at = if moving { i.at + (end - done) } else { 0 }
             done = end
         }
         return true
@@ -286,6 +296,7 @@ priv fn Instrument.tick(mut i: Instrument) {
     i.at = 0
     i.values.tick()
     if i.values.wheels.moving() { i.values.wheels.advance() }
+    if i.values.written.moving() { i.values.written.advance() }
     for w in mut i.tables { wavetable_tick(mut w, i.notes, i.values) }
     let (sensitivity, level) = i.loudness()
     for f in mut i.fm {

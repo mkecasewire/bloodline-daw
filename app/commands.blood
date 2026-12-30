@@ -16,7 +16,7 @@ pub struct Command {
 
 /// What a command works on. Without it, the search says what to do first.
 @derive(Copy, Eq)
-pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Notes, Time, Track, Plain, Group, NoteTrack, Sender, Launcher, Clips, Fits }
+pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Wheels, Notes, Time, Track, Plain, Group, NoteTrack, Sender, Launcher, Clips, Fits }
 
 /// What the search finds.
 @derive(Eq)
@@ -168,6 +168,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Open the right-click menu", keys: "Shift+F10", msg: .MenuKey, lanes: true },
         Command { name: "New note clip", msg: .NewNotes { track: 0 }, lanes: true },
         Command { name: "Edit notes", keys: "Enter", msg: .EditNotes { clip: 0 }, needs: .NoteClip, lanes: true },
+        Command { name: "Remove bends and modulation", msg: .DropWheels, needs: .Wheels, lanes: true },
         Command { name: "Export MIDI of the selected clips", msg: .ExportMidi { scope: .Clips }, needs: .NoteClip },
         Command { name: "Edit audio: Reverse", msg: .EditSound { edit: .Reverse }, needs: .Audio, lanes: true },
         Command { name: "Edit audio: Normalise…", msg: .EditSound { edit: .Normalise }, needs: .Audio, lanes: true },
@@ -235,6 +236,7 @@ priv fn missing(m: Model, needs: Need) -> str {
         .Clip => (m.picked.len() == 1, "Select one clip first.")
         .Audio => (m.picked.len() == 1 && m.song.clip(m.picked[0]) is .Some(c) && m.song.sample(c.sample).is_some(), "Select one audio clip first.")
         .NoteClip => (m.picked.view_of().any({ x => m.song.clip_notes(x).is_some() }), "Select a note clip first.")
+        .Wheels => (m.picks_wheels(), "Select a note clip with bends or modulation first.")
         .Notes => (m.notes.is_some(), "Open the notes of a clip first.")
         .Time => (m.range.is_some(), "Drag across the tracks to select time first.")
         .Track => (kind.is_some(), "Select a track first.")

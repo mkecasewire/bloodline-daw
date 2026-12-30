@@ -85,8 +85,8 @@ struct Note {
     gain_step: f64 = 0.0
 }
 
-// A key can have a written and a live holder. Only the current live attack follows the wheels.
-fn Note.bend(n: Note, values: Values) -> f64 { if n.live { values.wheels.offset } else { 0.0 } }
+// A key can have a written and a live holder. The latest attack decides whose wheels it follows.
+fn Note.bend(n: Note, values: Values) -> f64 { if n.live { values.wheels.offset } else { values.written.offset } }
 
 /// The next value of everything that shapes the note's level, except `gain`. Frees the note at its end.
 @inline

@@ -13,7 +13,7 @@ function rig(t) {
   names.forEach((name, i) => Object.defineProperty(globalThis, name, { configurable: true, value: globals[i] }))
   const played = []
   const notes = []
-  const seen = { keys: [], devices: [], problems: [], wheels: [] }
+  const seen = { keys: [], devices: [], problems: [], wheels: [], moves: [] }
   // The context's clock is a second behind that of the page.
   const context = { state: 'running', currentTime: 0, getOutputTimestamp: () => ({ contextTime: 1, performanceTime: 2000 }) }
   const live = createLivePlay({
@@ -21,6 +21,7 @@ function rig(t) {
     play: (...note) => played.push(note.join(' ')),
     wheels: (...values) => seen.wheels.push(values),
     onNote: (note) => notes.push(note),
+    onWheels: (move) => seen.moves.push(move),
     onKeys: (keys) => seen.keys.push(keys),
     onDevices: (devices) => seen.devices.push(devices),
     report: (text) => seen.problems.push(text),
@@ -108,6 +109,7 @@ test('the wheels work before the first note, stay independent and reset on blur 
   midi([0xd9, 100])
   live.setTrack(3)
   assert.deepEqual(seen.wheels, [[3, -1, 0], [3, -1, 64 / 127], [3, 0, 64 / 127], [3, 1, 64 / 127]])
+  assert.deepEqual(seen.moves[1], { bend: -1, modulation: 64 / 127, time: 1.5 })
   window.dispatchEvent(new Event('blur'))
   assert.deepEqual(seen.wheels.at(-1), [3, 0, 0])
   midi([0xb0, 1, 127])

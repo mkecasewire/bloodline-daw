@@ -31,12 +31,17 @@ semitones. Return it to the centre to play in tune. Raise the modulation wheel f
 At the top it moves the pitch half a semitone either way, five times a second.
 
 Both wheels affect the notes you play on the selected track, including the computer keys.
-Written notes keep their pitch. If you play the same key as a written note, the most recent
+Notes that are already in the song keep their own bends. If you play the same key as a written note, the most recent
 attack takes over until one lets go. On drums, the wheel changes the sound of the hit on
 that pad. It does not select another pad.
 
 Switching tracks or leaving the window resets both wheels. Unplugging a keyboard resets
-the wheels it controls. Bloodline does not save wheel movements in a note clip.
+the wheels it controls. When you record, both wheels
+are kept with the notes. A clip that has them shows two thin curves over its notes: bend around
+the middle, vibrato from the bottom up. To take them out, right-click the clip and choose
+**Remove bends and modulation**. They can't be drawn or changed by hand yet.
+
+The sustain pedal needs no curve: a recorded note is as long as you heard it.
 
 ## If you hear nothing
 

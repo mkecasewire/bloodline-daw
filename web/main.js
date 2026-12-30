@@ -362,6 +362,7 @@ let companionTried = false
 const liveTake = createLiveTake({
   rate: audio.sampleRate,
   send: (...note) => ui.exports.app_take_note(ui.handle, ...note),
+  turn: (...wheels) => ui.exports.app_take_wheels(ui.handle, ...wheels),
 })
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const livePlay = createLivePlay({
@@ -373,6 +374,7 @@ const livePlay = createLivePlay({
     liveTake.note(note)
     ui.wake()
   },
+  onWheels: liveTake.wheels,
   onKeys({ octave, velocity }) {
     ui.exports.app_live_keys(ui.handle, octave, velocity)
     ui.wake()

@@ -180,7 +180,7 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
         write(mut v, c.name, 10.0, 5.0, w, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         write(mut v, track, 10.0, 35.0, w, 14.0, TEXT, ui.Font.sized(11.0, 0))
         if m.song.sample(c.sample) is .Some(s) { write(mut v, s.name, 10.0, 54.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
-        let about = if m.song.clip_notes(c.id) is .Some(xs) { counted(xs.len(), "note") } else if m.song.clip_waits(c) { "Stretching its sound…" } else { "Starts ${clock_text(c.offset, 1)} into the file" }
+        let about = if m.song.clip_notes(c.id) is .Some(xs) { "${counted(xs.len(), "note")}${if m.song.has_wheels(c.id) { ", with wheels" } else { "" }}" } else if m.song.clip_waits(c) { "Stretching its sound…" } else { "Starts ${clock_text(c.offset, 1)} into the file" }
         write(mut v, about, 10.0, 73.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
         if m.song.sample(c.sample) is .Some(s) && s.bpm > 0.0 {
             let bpm = s.bpm

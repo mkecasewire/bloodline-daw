@@ -1,0 +1,46 @@
+/// The bends and the modulation of note clips: how a clip shows them, and taking them out.
+namespace app;
+
+/// Whether a selected note clip has any.
+pub fn Model.picks_wheels(m: Model) -> bool { m.picked.view_of().any({ id => m.song.has_wheels(id) }) }
+
+/// Takes them out of the selected clips, as one undo step. Copies of those clips keep theirs.
+pub fn Model.drop_wheels(mut m: Model) {
+    if m.taking() { m.notice = stop_first("change clips"); return }
+    let ids = [id for id in m.picked if m.song.has_wheels(id)]
+    if ids.is_empty() { return }
+    m.stale = true
+    m.song.begin()
+    for id in ids { let _ = m.song.set_clip_wheels(id, session.Wheels {}) }
+    m.song.commit()
+    m.notice = "Removed the bends and modulation."
+}
+
+// Paints both curves over the notes between two x: bend around the middle, modulation from the bottom up.
+priv fn paint_wheels(mut v: ui.View<Msg>, m: Model, c: session.Clip, span: (f64, f64), top: f64, tall: f64, ink: ui.Color) {
+    if tall < 8.0 || !m.song.has_wheels(c.id) { return }
+    let w = m.song.placed_wheels(c)
+    paint_turns(mut v, m, move w.bend, span, top + tall / 2.0, tall / 2.0 - 1.0, ink)
+    paint_turns(mut v, m, move w.modulation, span, top + tall - 1.0, tall - 2.0, ink)
+}
+
+priv fn paint_turns(mut v: ui.View<Msg>, m: Model, move points: Vec<session.Point>, span: (f64, f64), rest: f64, reach: f64, ink: ui.Color) {
+    if points.is_empty() { return }
+    let curve = session.Lane { target: 0, param: 0, points }
+    let x = span.0
+    let start = x
+    let y = std.f64.NAN
+    // Columns of the same height become one rectangle.
+    while x < span.1 {
+        let next = std.f64.round(rest - reach * curve.value_at(m.beat_at(x + 1.0 + TIMELINE_X)))
+        if next != y {
+            if x > start { block(mut v, start, y, x - start, 1.0, ink) }
+            // The upright part of a steep move.
+            if y.is_finite() && (next - y).abs() > 1.0 { block(mut v, x, std.f64.min(y, next), 1.0, (next - y).abs(), ink) }
+            start = x
+            y = next
+        }
+        x += 2.0
+    }
+    if span.1 > start { block(mut v, start, y, span.1 - start, 1.0, ink) }
+}
