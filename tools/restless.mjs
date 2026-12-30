@@ -88,9 +88,9 @@ async function wander(seed, count, end) {
     }
     await act({ do: 'check' })
   })
-  const { project } = (await robot.song().catch(() => null)) ?? {}
+  const { project } = (await robot?.song().catch(() => null)) ?? {}
   const size = project ? `${project.tracks.length} tracks, ${project.clips.length} clips, ${project.tracks.reduce((sum, track) => sum + track.effects.length, 0)} effects` : ''
-  for (const [line, count] of robot.said) messages.set(line, (messages.get(line) ?? 0) + count)
+  for (const [line, count] of robot?.said ?? []) messages.set(line, (messages.get(line) ?? 0) + count)
   return { steps, fault, size }
 }
 
@@ -103,7 +103,7 @@ async function report(seed, steps, fault) {
   await mkdir(OUT, { recursive: true })
   await writeFile(file, JSON.stringify({ seed, fault: fault.message, steps }, null, 1))
   await writeFile(join(OUT, name + '.md'), `${fault.message}\n\n${list}\n\n${fault.detail}\n`)
-  await writeFile(join(OUT, name + '.png'), await robot.page.picture()).catch(() => {})
+  if (robot) await writeFile(join(OUT, name + '.png'), await robot.page.picture()).catch(() => {})
   console.error(`\n${fault.message}\n${list}\nRepeat it with: node tools/restless.mjs ${relative('.', file)}`)
 }
 
