@@ -1,7 +1,7 @@
-/// Track effects: equaliser, compressor, delay, reverb and limiter.
+/// Track effects: equaliser, dynamics, delay, reverb, saturation, modulation, bitcrusher and stereo utility.
 ///
 /// Every effect is a `Device`: made from a kind and a sample rate, set by parameter number, and run in place on
-/// stereo blocks. All memory is taken in `Device.new`; `set`, `process` and `reset` allocate nothing.
+/// stereo blocks. All memory is taken in `Device.new`; `set`, `set_tempo`, `process` and `reset` allocate nothing.
 namespace fx
 
 /// The most frames one `Device.process` call takes.
@@ -17,10 +17,28 @@ pub const DELAY: u32 = catalog.DELAY
 pub const REVERB: u32 = catalog.REVERB
 /// Look-ahead peak limiter for the main track.
 pub const LIMITER: u32 = catalog.LIMITER
+/// Oversampled waveshaper with four curves and a tone control.
+pub const SATURATOR: u32 = catalog.SATURATOR
+/// Modulated stereo delay chorus.
+pub const CHORUS: u32 = catalog.CHORUS
+/// Short swept comb-filter flanger.
+pub const FLANGER: u32 = catalog.FLANGER
+/// Cascaded all-pass stereo phaser.
+pub const PHASER: u32 = catalog.PHASER
+/// Bit-depth and sample-rate reducer.
+pub const BITCRUSHER: u32 = catalog.BITCRUSHER
+/// Stereo-linked noise gate and downward expander.
+pub const GATE: u32 = catalog.GATE
+/// Dynamic sibilance reducer with listen mode.
+pub const DE_ESSER: u32 = catalog.DE_ESSER
+/// Stereo width, balance, low-end mono and channel polarity utility.
+pub const STEREO_TOOL: u32 = catalog.STEREO_TOOL
+/// Stereo-linked attack and sustain transient shaper.
+pub const TRANSIENT_SHAPER: u32 = catalog.TRANSIENT_SHAPER
 /// Every kind, in menu order.
-pub const KINDS: [u32; 5] = catalog.EFFECTS
+pub const KINDS: [u32; 14] = catalog.EFFECTS
 
-/// The name of an effect, or .None for any other kind.
+/// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
     if catalog.is_effect(kind) { catalog.kind_name(kind) } else { .None }
 }
@@ -41,6 +59,15 @@ priv enum Unit {
     Delay(Delay)
     Reverb(Reverb)
     Limiter(Limiter)
+    Saturator(Saturator)
+    Chorus(Chorus)
+    Flanger(Flanger)
+    Phaser(Phaser)
+    Bitcrusher(Bitcrusher)
+    Gate(Gate)
+    DeEsser(DeEsser)
+    StereoTool(StereoTool)
+    TransientShaper(TransientShaper)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -61,6 +88,15 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.DELAY => .Delay(new_delay(hz))
         catalog.REVERB => .Reverb(new_reverb(hz))
         catalog.LIMITER => .Limiter(new_limiter(hz))
+        catalog.SATURATOR => .Saturator(new_saturator(hz))
+        catalog.CHORUS => .Chorus(new_chorus(hz))
+        catalog.FLANGER => .Flanger(new_flanger(hz))
+        catalog.PHASER => .Phaser(new_phaser(hz))
+        catalog.BITCRUSHER => .Bitcrusher(new_bitcrusher(hz))
+        catalog.GATE => .Gate(new_gate(hz))
+        catalog.DE_ESSER => .DeEsser(new_de_esser(hz))
+        catalog.STEREO_TOOL => .StereoTool(new_stereo_tool(hz))
+        catalog.TRANSIENT_SHAPER => .TransientShaper(new_transient_shaper(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -103,6 +139,66 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             limiter_set(mut u, i, value, snap)
             d.unit = .Limiter(move u)
         }
+        .Saturator(u) => {
+            saturator_set(mut u, i, value, snap)
+            d.unit = .Saturator(move u)
+        }
+        .Chorus(u) => {
+            chorus_set(mut u, i, value, snap)
+            d.unit = .Chorus(move u)
+        }
+        .Flanger(u) => {
+            flanger_set(mut u, i, value, snap)
+            d.unit = .Flanger(move u)
+        }
+        .Phaser(u) => {
+            phaser_set(mut u, i, value, snap)
+            d.unit = .Phaser(move u)
+        }
+        .Bitcrusher(u) => {
+            bitcrusher_set(mut u, i, value, snap)
+            d.unit = .Bitcrusher(move u)
+        }
+        .Gate(u) => {
+            gate_set(mut u, i, value, snap)
+            d.unit = .Gate(move u)
+        }
+        .DeEsser(u) => {
+            de_esser_set(mut u, i, value, snap)
+            d.unit = .DeEsser(move u)
+        }
+        .StereoTool(u) => {
+            stereo_tool_set(mut u, i, value, snap)
+            d.unit = .StereoTool(move u)
+        }
+        .TransientShaper(u) => {
+            transient_shaper_set(mut u, i, value, snap)
+            d.unit = .TransientShaper(move u)
+        }
+    }
+    true
+}
+
+/// Sets the tempo in beats per minute (20..=400) for beat-synced modulation; false with nothing changed if out of range.
+pub fn Device.set_tempo(mut d: Device, bpm: f64) -> bool {
+    if !(bpm >= MIN_BPM && bpm <= MAX_BPM) { return false }
+    let snap = d.fresh
+    match move d.unit {
+        .Chorus(u) => {
+            chorus_set_tempo(mut u, bpm, snap)
+            d.unit = .Chorus(move u)
+        }
+        .Flanger(u) => {
+            flanger_set_tempo(mut u, bpm, snap)
+            d.unit = .Flanger(move u)
+        }
+        .Phaser(u) => {
+            phaser_set_tempo(mut u, bpm, snap)
+            d.unit = .Phaser(move u)
+        }
+        other => {
+            d.unit = move other
+        }
     }
     true
 }
@@ -138,6 +234,42 @@ pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32]) {
             limiter_process(mut u, mut left, mut right)
             d.unit = .Limiter(move u)
         }
+        .Saturator(u) => {
+            saturator_process(mut u, mut left, mut right)
+            d.unit = .Saturator(move u)
+        }
+        .Chorus(u) => {
+            chorus_process(mut u, mut left, mut right)
+            d.unit = .Chorus(move u)
+        }
+        .Flanger(u) => {
+            flanger_process(mut u, mut left, mut right)
+            d.unit = .Flanger(move u)
+        }
+        .Phaser(u) => {
+            phaser_process(mut u, mut left, mut right)
+            d.unit = .Phaser(move u)
+        }
+        .Bitcrusher(u) => {
+            bitcrusher_process(mut u, mut left, mut right)
+            d.unit = .Bitcrusher(move u)
+        }
+        .Gate(u) => {
+            gate_process(mut u, mut left, mut right)
+            d.unit = .Gate(move u)
+        }
+        .DeEsser(u) => {
+            de_esser_process(mut u, mut left, mut right)
+            d.unit = .DeEsser(move u)
+        }
+        .StereoTool(u) => {
+            stereo_tool_process(mut u, mut left, mut right)
+            d.unit = .StereoTool(move u)
+        }
+        .TransientShaper(u) => {
+            transient_shaper_process(mut u, mut left, mut right)
+            d.unit = .TransientShaper(move u)
+        }
     }
 }
 
@@ -165,6 +297,42 @@ pub fn Device.reset(mut d: Device) {
             limiter_reset(mut u)
             d.unit = .Limiter(move u)
         }
+        .Saturator(u) => {
+            saturator_reset(mut u)
+            d.unit = .Saturator(move u)
+        }
+        .Chorus(u) => {
+            chorus_reset(mut u)
+            d.unit = .Chorus(move u)
+        }
+        .Flanger(u) => {
+            flanger_reset(mut u)
+            d.unit = .Flanger(move u)
+        }
+        .Phaser(u) => {
+            phaser_reset(mut u)
+            d.unit = .Phaser(move u)
+        }
+        .Bitcrusher(u) => {
+            bitcrusher_reset(mut u)
+            d.unit = .Bitcrusher(move u)
+        }
+        .Gate(u) => {
+            gate_reset(mut u)
+            d.unit = .Gate(move u)
+        }
+        .DeEsser(u) => {
+            de_esser_reset(mut u)
+            d.unit = .DeEsser(move u)
+        }
+        .StereoTool(u) => {
+            stereo_tool_reset(mut u)
+            d.unit = .StereoTool(move u)
+        }
+        .TransientShaper(u) => {
+            transient_shaper_reset(mut u)
+            d.unit = .TransientShaper(move u)
+        }
     }
 }
 
@@ -172,15 +340,18 @@ pub fn Device.reset(mut d: Device) {
 pub fn Device.latency(d: Device) -> u32 {
     match d.unit {
         .Limiter(u) => limiter_latency(u)
+        .Saturator(u) => saturator_latency(u)
         _ => 0
     }
 }
 
-/// How far the compressor or limiter is turning the sound down right now, in dB, 0 or more; 0 for other kinds.
+/// How far the dynamics device is turning the sound down right now, in dB, 0 or more; 0 for other kinds.
 pub fn Device.reduction(d: Device) -> f32 {
     match d.unit {
         .Compressor(u) => compressor_reduction(u)
         .Limiter(u) => limiter_reduction(u)
+        .Gate(u) => gate_reduction(u)
+        .DeEsser(u) => de_esser_reduction(u)
         _ => 0.0
     }
 }

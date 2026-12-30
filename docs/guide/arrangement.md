@@ -27,6 +27,21 @@ For a break in the middle, drag across the waveform and press **Delete**. The mu
 the gap stays in time. To repeat a section instead, select it and use the
 [duplicate shortcut](shortcuts.md).
 
+## Repeat a clip
+
+Hold **Alt+Shift** and drag the right edge of a clip. The copies appear as you drag.
+Drag back to remove copies before you let go. The edge snaps like a trim. Turn off
+**Snap** to stop between grid lines. The last copy is cut where you stop.
+
+For a set number of copies, right-click a selected clip or time range and choose **Repeat…**.
+Type the number of **extra copies** and press **Enter**, or choose **To the end of the song**
+or **To the end of the loop**. The song ends at the last clip. A group of clips repeats as a
+pattern, keeping the gaps between clips.
+
+If the pattern length is within a hundredth of a beat of a whole number of beats, each
+copy starts on that spacing so the timing stays steady. Copies replace audio in their way,
+just like pasting. One **Undo** restores everything.
+
 ## Fine adjustments
 
 Select a clip to see its details at the bottom. If they're missing, make the browser window

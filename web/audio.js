@@ -1,5 +1,6 @@
 // Audio output, decoding and export. Owns the AudioContext and the worklet that runs engine.wasm.
 import { Engine } from './engine.js'
+import { createPreview } from './preview.js'
 import { breathe, chunks, planMaterial, planSamples, wholePlan } from './wasm.js'
 import { encodeWav, renderMix } from './wav.js'
 
@@ -90,7 +91,7 @@ export function planSender(read, post, now = () => performance.now(), later = se
  * `store` holds the samples, `onState({ position, playing, peaks })` hears from the engine, `onSound()` hears when output
  * starts or stops and `report(text)` tells the user about problems.
  */
-export function createAudio({ store, readPlan, onState, onSound, report }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview }) {
   let context = null
   let opening = null
   let port = null
@@ -103,6 +104,8 @@ export function createAudio({ store, readPlan, onState, onSound, report }) {
   const sent = new Map()
   let uploads = Promise.resolve()
   const waiting = []
+  // Count-ins that wait for an answer, by their transport number.
+  const counts = new Map()
 
   function ensureContext() {
     if (context) return context
@@ -153,6 +156,10 @@ export function createAudio({ store, readPlan, onState, onSound, report }) {
   function receive(message) {
     if (message.type === 'answer') waiting.shift()?.(message.ok)
     else if (message.type === 'failed') fail(message.message)
+    else if (message.type === 'count') {
+      counts.get(message.seq)?.(message)
+      counts.delete(message.seq)
+    }
     else if (message.type === 'refused') {
       if (message.code === 11 && sender.recover(message.serial)) return
       report(`The audio engine refused the arrangement (code ${message.code}). You are hearing an older version.`)
@@ -166,6 +173,8 @@ export function createAudio({ store, readPlan, onState, onSound, report }) {
     if (failed) return
     failed = true
     for (const resolve of waiting.splice(0)) resolve(false)
+    for (const resolve of counts.values()) resolve({ frame: -1, latency: 0 })
+    counts.clear()
     report(`Audio has stopped: ${reason}. Your project is safe; reload the page to hear it again.`)
     silence()
     onSound()
@@ -233,7 +242,10 @@ export function createAudio({ store, readPlan, onState, onSound, report }) {
     return sample && convert(sample, rate)
   }
 
+  const preview = createPreview({ context: ensureContext, store, report, onState: onPreview })
+
   return {
+    preview,
     /** Call on every user gesture: browsers allow sound only after one. */
     gesture() {
       open().catch((error) => report(error.message))
@@ -241,14 +253,50 @@ export function createAudio({ store, readPlan, onState, onSound, report }) {
     },
     resume,
 
-    play: (at) => command('play', at),
+    play(at) {
+      preview.stop()
+      command('play', at)
+    },
     stop: () => command('stop'),
+
+    /**
+     * Plays from `at` seconds after a count-in. Resolves to `{ frame, latency }`: the context's frame at which the song
+     * starts, or -1 if it will not, and the frames from there until it leaves the engine.
+     */
+    async count(at, beats) {
+      preview.stop()
+      const mine = ++seq
+      position = at
+      await open()
+      resume()
+      if (failed) return { frame: -1, latency: 0 }
+      return new Promise((resolve) => {
+        counts.set(mine, resolve)
+        port.postMessage({ type: 'count', at, beats, seq: mine })
+      })
+    },
+
+    /** The AudioContext, for the recorder. */
+    context: ensureContext,
+
     seek: (at) => command('seek', at),
+
+    /** Starts (1) or ends (0) the measurement of what plays. See `bl_measure`. */
+    measure(action) {
+      open()
+        .then(() => port.postMessage({ type: 'measure', action }))
+        .catch((error) => report(error.message))
+    },
 
     /** Replaces the arrangement and loads the samples it is the first to use. */
     planChanged() {
       changed = true
       if (!failed) sender?.update()
+    },
+
+    /** Release any copy already sent to the engine and cancel an upload still in progress. */
+    dropSample(id) {
+      if (sent.delete(id) && port && !failed) port.postMessage({ type: 'drop', id })
     },
 
     /** Forgets every sample, for a new project. */
@@ -258,6 +306,8 @@ export function createAudio({ store, readPlan, onState, onSound, report }) {
     },
 
     running: () => context?.state === 'running' && !failed,
+
+    context: ensureContext,
 
     sampleRate: () => ensureContext().sampleRate,
 

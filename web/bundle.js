@@ -40,9 +40,13 @@ const YIELD_BYTES = 2 * 1024 * 1024
 const YIELD_ITEMS = 32
 
 // Where packProject builds large files, in the browser's private storage. web/store.js keeps nothing there.
-const PACK_FOLDER = 'bloodline-packs'
+export const PACK_FOLDER = 'bloodline-packs'
 // An older pack may still be downloading, here or in another tab, and no browser reports when that ends.
 const PACK_KEEP_MS = 60 * 60 * 1000
+
+/** The entries that hold the JSON of a whole project and of some tracks. A file has one of them. */
+export const PROJECT_ENTRY = 'project.json'
+export const TRACKS_ENTRY = 'tracks.json'
 
 const NOT_PROJECT_ERROR = 'This file is not a Bloodline project.'
 const ZIP64_ERROR = 'This project file is too large or uses ZIP64, which Bloodline cannot open.'
@@ -179,7 +183,7 @@ function* wavChunks({ rate, channels }) {
 }
 
 /** Writes the archive with `put(data, position)`. A local header follows its data, when the checksum is known. */
-async function writeArchive(entries, totalSize, put) {
+export async function writeArchive(entries, totalSize, put) {
   const directory = []
   let offset = 0
   let workBytes = 0
@@ -208,7 +212,7 @@ async function writeArchive(entries, totalSize, put) {
 }
 
 /** Deletes packs that a closed page or an earlier download left behind. */
-async function deleteOldPacks(folder) {
+export async function deleteOldPacks(folder) {
   for await (const [name, handle] of folder.entries()) {
     try {
       if ((await handle.getFile()).lastModified < Date.now() - PACK_KEEP_MS) await folder.removeEntry(name)
@@ -251,7 +255,10 @@ async function packToBlob(entries, totalSize) {
 }
 
 /** Packs project JSON bytes and a Map of `id -> { rate, channels: [Float32Array] }` into a `.bloodline` Blob. */
-export async function packProject(json, samples) {
+export const packProject = (json, samples) => pack(PROJECT_ENTRY, json, samples)
+
+/** Packs tracks in the same way. The name of the JSON entry says what a file holds. */
+export async function pack(jsonName, json, samples) {
   if (!(json instanceof Uint8Array)) throw Error('Project data must be a Uint8Array.')
   if (!(samples instanceof Map)) throw Error('Samples must be provided as a Map.')
 
@@ -271,7 +278,7 @@ export async function packProject(json, samples) {
   const manifestBytes = encoder.encode(JSON.stringify(manifest))
   const entries = [
     { name: 'bloodline.json', size: manifestBytes.length, chunks: () => byteChunks(manifestBytes) },
-    { name: 'project.json', size: json.length, chunks: () => byteChunks(json) },
+    { name: jsonName, size: json.length, chunks: () => byteChunks(json) },
     ...audio,
   ]
 
@@ -610,6 +617,11 @@ async function parseWavHeader(blob, entry) {
 
 /** Unpacks a `.bloodline` Blob into `{ json: Uint8Array, samples: Map }`. Throws a user-facing Error on refusal. */
 export async function unpackProject(blob) {
+  return unpack(PROJECT_ENTRY, blob, TRACKS_ENTRY, 'This file holds tracks, not a whole song. Add them to a song instead.')
+}
+
+/** Unpacks a file whose JSON is in the entry `jsonName`. One with the entry `otherName` is refused with `otherError`. */
+export async function unpack(jsonName, blob, otherName, otherError) {
   if (!blob || typeof blob.size !== 'number' || !Number.isInteger(blob.size) || blob.size < 0 || typeof blob.slice !== 'function') {
     throw Error('No project file was provided.')
   }
@@ -640,6 +652,7 @@ export async function unpackProject(blob) {
   }
 
   const entries = await readCentralDirectory(blob, eocd.cdOffset, eocd.cdSize, eocd.totalEntries)
+  if (entries.has(otherName)) throw Error(otherError)
   await verifyEntries(blob, entries, eocd.cdOffset)
 
   const manifestEntry = entries.get('bloodline.json')
@@ -647,8 +660,8 @@ export async function unpackProject(blob) {
   if (manifestEntry.size > MAX_MANIFEST_BYTES) {
     throw Error('This project file is damaged (bloodline.json is too large).')
   }
-  const projectEntry = entries.get('project.json')
-  if (!projectEntry) throw Error('This file is not a Bloodline project (missing project.json).')
+  const projectEntry = entries.get(jsonName)
+  if (!projectEntry) throw Error(`This file is not a Bloodline project (missing ${jsonName}).`)
 
   const manifestBytes = new Uint8Array(await readSlice(blob, manifestEntry.dataOffset, manifestEntry.size))
   const sampleSpecs = parseManifest(manifestBytes, entries)

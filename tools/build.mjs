@@ -6,7 +6,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, wri
 import { delimiter, join, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const PACKAGES = ['engine', 'app']
+export const PACKAGES = ['engine', 'app', 'lab', 'listen']
 const root = fileURLToPath(new URL('..', import.meta.url))
 
 function stop(message) {
@@ -28,6 +28,99 @@ function findTool(name, variable) {
 
 const hash = (bytes) => createHash('sha256').update(bytes)
 
+const escape = (text) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
+
+// Only the Markdown used by docs/guide. Never pass markup or arbitrary URL schemes through.
+function guidePage(folder, file, pages) {
+  function invalid(text) {
+    throw Error(`${file}: unsupported guide markup or link: ${text}`)
+  }
+
+  function plain(text) {
+    if (/[*_~`\\<>[\]|#]/.test(text) || !text.trim()) invalid(text)
+    return escape(text)
+  }
+
+  function inline(text) {
+    if (text.includes('![')) invalid(text)
+    const token = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^[\]]+)\]\(([^()\s]+)\)|([^*_~`\\<>[\]|#]+)/y
+    let html = ''
+    while (token.lastIndex < text.length) {
+      const match = token.exec(text)
+      if (!match) invalid(text)
+      const [, strong, code, label, href, words] = match
+      if (words) html += escape(words)
+      else if (strong) html += `<strong>${plain(strong)}</strong>`
+      else if (code) html += `<code>${escape(code)}</code>`
+      else if (pages.includes(href)) html += `<a href="#guide-${href.slice(0, -3)}">${plain(label)}</a>`
+      else if (/^https?:\/\/[^<>"\\]+$/.test(href) && URL.canParse(href)) {
+        html += `<a href="${escape(href)}" target="_blank" rel="noopener noreferrer">${plain(label)}</a>`
+      } else invalid(href)
+    }
+    return html
+  }
+
+  function block(text, index) {
+    const heading = /^(#{1,2}) (.+)$/.exec(text)
+    if (index === 0) {
+      if (heading?.[1] !== '#') invalid(text)
+      return `<h1>${plain(heading[2])}</h1>`
+    }
+    if (heading?.[1] === '##') return `<h2>${plain(heading[2])}</h2>`
+
+    const image = /^!\[([^[\]\n]+)\]\(([a-zA-Z0-9-]+\.png)\)$/.exec(text)
+    if (image) {
+      const png = readFileSync(join(folder, image[2]))
+      if (png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') invalid(image[2])
+      return `<img alt="${plain(image[1])}" src="data:image/png;base64,${png.toString('base64')}">`
+    }
+
+    const lines = text.split('\n')
+    if (text.startsWith('|')) {
+      const [header, rule, ...rows] = lines
+      if (rule !== '| --- | --- |' || !rows.length) invalid(text)
+      function row(line, tag) {
+        const cells = /^\| ([^|]+) \| ([^|]+) \|$/.exec(line)
+        if (!cells) invalid(line)
+        // Separate words in the row's textContent for search.
+        return '<tr>' + cells.slice(1).map(c => `<${tag}>${inline(c)}</${tag}>`).join(' ') + '</tr>'
+      }
+      return `<table><thead>${row(header, 'th')}</thead><tbody>${rows.map(r => row(r, 'td')).join('')}</tbody></table>`
+    }
+
+    if (lines.some(line => /\s$/.test(line))) invalid(text)
+    const unsupported = /^(?:\s|[-+=]|\d+[.)] )/
+    const ordered = text.startsWith('1. ')
+    if (ordered || text.startsWith('- ')) {
+      const tag = ordered ? 'ol' : 'ul'
+      const items = []
+      for (const line of lines) {
+        const marker = ordered ? `${items.length + 1}. ` : '- '
+        const indent = ordered ? '   ' : '  '
+        const start = line.startsWith(marker)
+        if (!start && (!items.length || !line.startsWith(indent))) invalid(line)
+        const words = line.slice(start ? marker.length : indent.length)
+        if (unsupported.test(words)) invalid(line)
+        if (start) items.push(words)
+        else items[items.length - 1] += ' ' + words
+      }
+      return `<${tag}>${items.map(item => `<li>${inline(item)}</li>`).join('')}</${tag}>`
+    }
+    if (lines.some(line => unsupported.test(line))) invalid(text)
+    return `<p>${inline(lines.join(' '))}</p>`
+  }
+
+  if (!/^[a-zA-Z0-9-]+\.md$/.test(file)) invalid(file)
+  const text = readFileSync(join(folder, file), 'utf8').replaceAll('\r\n', '\n').replace(/\n+$/, '')
+  return `<article id="guide-${file.slice(0, -3)}" hidden>${text.split(/\n{2,}/).map(block).join('\n')}</article>`
+}
+
+function guidePages(folder) {
+  const others = readdirSync(folder).filter(file => file.endsWith('.md') && file !== 'README.md')
+  const pages = ['README.md', ...others.sort()]
+  return pages.map(file => guidePage(folder, file, pages)).join('\n')
+}
+
 /** List only this build's files. dist/ can also contain leftovers from earlier builds. */
 export function collectSite(folder) {
   const web = join(folder, 'web')
@@ -37,8 +130,18 @@ export function collectSite(folder) {
     const file = path.split(sep).join('/')
     if (file === 'sw.js' || file.endsWith('.test.mjs') || file === 'package.json') continue
     if (!statSync(join(web, path)).isFile()) continue
-    cpSync(join(web, path), join(dist, path))
+    if (file === 'index.html') {
+      const html = readFileSync(join(web, path), 'utf8')
+      writeFileSync(join(dist, path), html.replace('<!-- guide-pages -->', () => guidePages(join(folder, 'docs', 'guide'))))
+    } else cpSync(join(web, path), join(dist, path))
     paths.push(file)
+  }
+
+  if (existsSync(join(folder, 'player'))) {
+    for (const name of ['index.html', 'style.css', 'player.js', 'sound.js', 'source.js']) {
+      cpSync(join(folder, 'player', name), join(dist, 'player', name))
+      paths.push('player/' + name)
+    }
   }
 
   // A clean, single-package build cannot be installed as a complete app.
