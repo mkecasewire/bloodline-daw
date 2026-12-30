@@ -1,0 +1,74 @@
+/// Settings and factory sounds of the effect that makes a sound old, in saved order.
+namespace catalog
+
+/// What it was played from: one of the kinds below. Each has its own curve, noise and faults.
+pub const WORN_KIND: u64 = 0
+/// Scales all faults together. At 100 % they are as strong as their own settings say.
+pub const WORN_WEAR: u64 = 1
+/// How far the pitch drifts slowly to each side.
+pub const WORN_WOW: u64 = 2
+/// How far the pitch trembles to each side.
+pub const WORN_FLUTTER: u64 = 3
+/// How far loud moments are bent. The cheap sampler loses steps of its numbers as well.
+pub const WORN_SATURATION: u64 = 4
+/// How much of the treble is gone.
+pub const WORN_HIGHS: u64 = 5
+/// How many clicks there are, and how loud.
+pub const WORN_CRACKLE: u64 = 6
+/// Level of the hiss.
+pub const WORN_HISS: u64 = 7
+/// Slows the sound to a halt while it is on, and starts it again.
+pub const WORN_STOP: u64 = 8
+/// How long it takes to halt and to start.
+pub const WORN_STOP_TIME: u64 = 9
+/// Level of the hum of the mains.
+pub const WORN_HUM: u64 = 10
+/// How often the sound fades for a moment, and how far.
+pub const WORN_DROPOUTS: u64 = 11
+/// How close left and right are.
+pub const WORN_NARROW: u64 = 12
+/// Noise is silent when nothing plays. When off, it goes on from the first sound to the end of playback.
+pub const WORN_FOLLOW: u64 = 13
+/// How much of the result is heard.
+pub const WORN_MIX: u64 = 14
+
+/// The kinds by number.
+pub const WORN_KINDS: [str; 5] = ["Studio tape", "Cassette", "Vinyl", "Old radio", "Cheap sampler"]
+
+priv fn worn_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        WORN_KIND => .Some(choice("Kind", 4.0, 1.0))
+        WORN_WEAR => .Some(knob("Wear", "%", 0.0, 200.0, 100.0))
+        WORN_WOW => .Some(knob("Wow", "cents", 0.0, 50.0, 8.0))
+        WORN_FLUTTER => .Some(knob("Flutter", "cents", 0.0, 30.0, 4.0))
+        WORN_SATURATION => .Some(knob("Saturation", "%", 0.0, 100.0, 40.0))
+        WORN_HIGHS => .Some(knob("Loss of highs", "%", 0.0, 100.0, 40.0))
+        WORN_CRACKLE => .Some(knob("Crackle", "%", 0.0, 100.0, 0.0))
+        WORN_HISS => .Some(knob("Hiss", "%", 0.0, 100.0, 30.0))
+        WORN_STOP => .Some(choice("Stop", 1.0, 0.0))
+        WORN_STOP_TIME => .Some(knob("Stop time", "s", 0.1, 4.0, 1.0))
+        WORN_HUM => .Some(knob("Hum", "%", 0.0, 100.0, 0.0))
+        WORN_DROPOUTS => .Some(knob("Dropouts", "%", 0.0, 100.0, 0.0))
+        WORN_NARROW => .Some(knob("Narrowing", "%", 0.0, 100.0, 20.0))
+        WORN_FOLLOW => .Some(choice("Noise follows", 1.0, 1.0))
+        WORN_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        _ => .None
+    }
+}
+
+/// A name and a value for every setting, in index order.
+pub struct WornSound {
+    pub name: str
+    pub values: [f64; 15]
+}
+
+/// Six starting points, named after what they are for.
+pub const WORN_SOUNDS: [WornSound; 6] = [
+    //                 kind, wear, wow, flutter, saturation, highs, crackle, hiss, stop, time, hum, dropouts, narrowing, follows, mix
+    WornSound { name: "Lo-fi chords", values: [1.0, 100.0, 14.0, 5.0, 45.0, 55.0, 0.0, 35.0, 0.0, 1.0, 0.0, 15.0, 30.0, 1.0, 100.0] }
+    WornSound { name: "Glue for drums", values: [0.0, 100.0, 1.0, 1.0, 60.0, 15.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 1.0, 100.0] }
+    WornSound { name: "Sampled from a record", values: [2.0, 100.0, 7.0, 1.0, 30.0, 35.0, 55.0, 30.0, 0.0, 1.2, 10.0, 0.0, 40.0, 1.0, 100.0] }
+    WornSound { name: "Voice on the radio", values: [3.0, 100.0, 2.0, 0.0, 65.0, 45.0, 20.0, 40.0, 0.0, 0.6, 20.0, 15.0, 100.0, 1.0, 100.0] }
+    WornSound { name: "Gritty drum loop", values: [4.0, 100.0, 0.0, 0.0, 45.0, 45.0, 0.0, 10.0, 0.0, 0.4, 0.0, 0.0, 60.0, 1.0, 100.0] }
+    WornSound { name: "Forgotten in the attic", values: [1.0, 150.0, 22.0, 12.0, 60.0, 55.0, 20.0, 50.0, 0.0, 2.5, 25.0, 45.0, 60.0, 1.0, 100.0] }
+]
