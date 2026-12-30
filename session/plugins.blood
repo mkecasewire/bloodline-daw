@@ -11,6 +11,9 @@ pub const RENDER_TAIL_S: f64 = 10.0
 /// Maximum bytes of base64 plugin settings in a project, including VST2 originals and VST3 replacements.
 pub const MAX_PLUGIN_TEXT: u64 = 4194304
 priv const MAX_PLUGIN_ID: u64 = 64
+// The numbers that a companion takes for the wheels in place of a setting: 2³¹ and that of the MIDI controller.
+priv const MODULATION: u32 = 2147483649
+priv const BEND: u32 = 2147483777
 
 /// Which plugin a device of kind `PLUGIN` is. `state` holds its settings in base64, empty while they are untouched.
 @derive(Eq, std.Json)
@@ -51,13 +54,15 @@ priv struct Render {
     ready: bool = true
 }
 
-@derive(Copy, std.Json)
+@derive(std.Json)
 priv struct CellRow {
     cell: u32
     track: u32
     // The length of one cycle.
     seconds: f64
     once: bool
+    // The wheels of its notes, for the second time round too.
+    moves: Vec<MoveRow>
     // The sample that holds its sound, 0 for none.
     sound: u32
 }
@@ -75,7 +80,7 @@ priv struct PluginRow {
     name: str
     // Changes with the settings.
     stamp: str
-    // Its automated settings.
+    // Its automated settings, and the wheels of an instrument.
     moves: Vec<MoveRow>
     // Where the last clip that reaches it ends, in seconds.
     end: f64
@@ -85,7 +90,7 @@ priv struct PluginRow {
 
 @derive(std.Json)
 priv struct MoveRow {
-    // The plugin's number for the setting.
+    // The plugin's number for the setting, or that of a wheel.
     setting: u32
     // Seconds and value from 0 to 1, by turns.
     points: Vec<f64>
@@ -221,7 +226,16 @@ pub fn Session.plugin_cells(s: Session) -> str {
         let .Some(x) = c.clip else { continue }
         if last_plugin(s.p, c.track).is_none() { continue }
         let sound = if cell_render(s.p, s.renders, c) is .Some(r) { r.sample } else { 0u32 }
-        rows.push(CellRow { cell: x.id, track: c.track, seconds: x.seconds(s.p.bpm), once: x.once, sound })
+        let moves: Vec<MoveRow> = []
+        if s.track(c.track) is .Some(t) && t.instrument is .Some(d) && runs(d) && list_index(s.lists, x.sample) is .Some(k) {
+            for param in 0..2u64 {
+                let turns = placed_turns(if param == 0 { s.lists[k].wheels.bend } else { s.lists[k].wheels.modulation }, as_clip(x), s.p.bpm)
+                if turns.is_empty() { continue }
+                let curves: Vec<Vec<Point>> = if x.once { [turns] } else { [turns.clone(), turns] }
+                moves.push(wheel_moves(param, curves, x.seconds(s.p.bpm), s.p.bpm))
+            }
+        }
+        rows.push(CellRow { cell: x.id, track: c.track, seconds: x.seconds(s.p.bpm), once: x.once, moves, sound })
     }
     std.json.encode(rows)
 }
@@ -292,6 +306,11 @@ pub fn Session.plugin_list(s: Session) -> str {
     let rows: Vec<PluginRow> = []
     for t in s.p.tracks { if !t.plays_frozen(s.p.bpm) { list_plugins(s, t.id, track_devices(t), mut rows) } }
     list_plugins(s, 0, s.p.main_effects, mut rows)
+    if !rows.view_of().any({ r => r.instrument }) { return std.json.encode(rows) }
+    for w in wheel_rows(s.lists, s.p, Take {}) {
+        let id = s.p.tracks[w.track].id
+        for i in 0..rows.len() { if rows[i].instrument && rows[i].track == id { rows[i].moves.push(wheel_moves(w.param, [w.points], 0.0, s.p.bpm)) } }
+    }
     std.json.encode(rows)
 }
 
@@ -317,6 +336,18 @@ priv fn list_plugins(s: Session, track: u32, chain: Vec<Device>, mut rows: Vec<P
             rows.push(PluginRow { device: d.id, track, level, plugin: x.active_id(), instrument, name: x.name.clone(), stamp, moves, end, sound })
         }
     }
+}
+
+// A wheel's lane for the companion: the curves one after the other, each `length` seconds after the one before.
+priv fn wheel_moves(param: u64, curves: [Vec<Point>], length: f64, bpm: f64) -> MoveRow {
+    let points: Vec<f64> = []
+    for k in 0..curves.len() {
+        for x in curves[k] {
+            points.push(length * k.to_f64() + beats_to_seconds(x.beat, bpm))
+            points.push(if param == 0 { (x.value + 1.0) / 2.0 } else { x.value })
+        }
+    }
+    MoveRow { setting: if param == 0 { BEND } else { MODULATION }, points }
 }
 
 priv fn runs(d: Device) -> bool { d.on && d.plugin is .Some(x) && !x.active_id().is_empty() }
