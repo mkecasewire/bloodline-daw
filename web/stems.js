@@ -323,9 +323,9 @@ function span(plan, range) {
   return [from, to]
 }
 
-// What the lanes of a plan move, by their first number: 3 is the wheels of a track and 5 the level of a clip. Those of the
-// launcher's cells, 4, are not in a mix.
-const laneLists = (tracks, devices, sends, clips) => [tracks, devices, sends, tracks, [], clips]
+// What the lanes of a plan move, by their first number: 3 is the wheels of a track, 5 the level of a clip and
+// 6 what a note does on its own. Those of the launcher's cells, 4 and 7, are not in a mix.
+const laneLists = (tracks, devices, sends, clips, notes) => [tracks, devices, sends, tracks, [], clips, notes]
 
 /** Takes a plan apart, so that parts can be left out. Every track holds what belongs to it; the main track is dropped. */
 function readSong(plan, named) {
@@ -355,7 +355,8 @@ function readSong(plan, named) {
   for (const clip of clips) tracks[clip[0]]?.clips.push(clip)
   const counts = take(tracks.length)
   for (const [i, track] of tracks.entries()) track.notes = rows(counts[i], 4)
-  const lanes = rows(words[17], 4).map((row) => ({ row, target: laneLists(tracks, devices, sends, clips)[row[0]][row[1]] }))
+  const listed = laneLists(tracks, devices, sends, clips, tracks.flatMap((track) => track.notes))
+  const lanes = rows(words[17], 4).map((row) => ({ row, target: listed[row[0]][row[1]] }))
   for (const lane of lanes) lane.points = take(2 * lane.row[3])
   const motions = []
   // The changes of the tempo and signature come last, with the tuning.
@@ -401,7 +402,7 @@ function writeSong({ head, tracks: listed, lanes, motions, changes }, playing, o
   const known = ({ row, target }) => places[row[0]].has(target)
   const heard = having.flatMap((track) => track.clips)
   const clips = having.flatMap((track, i) => track.clips.map((clip) => [i, ...clip.subarray(1)]))
-  const rowsOf = laneLists(tracks, devices, sends, heard).map((list) => new Map(list.map((x, i) => [x, i])))
+  const rowsOf = laneLists(tracks, devices, sends, heard, having.flatMap((track) => track.notes)).map((list) => new Map(list.map((x, i) => [x, i])))
   // A clip that is left out takes its line along.
   const kept = lanes.filter(({ row, target }) => rowsOf[row[0]].has(target))
   const notes = having.map((track) => track.notes)

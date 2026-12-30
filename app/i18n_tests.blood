@@ -1,7 +1,7 @@
 /// Tests for translations, fallback, plurals, word order, locale formatting/parsing, layout fit, and live switching.
 namespace app;
 
-test "every key in English has an entry in German and Spanish" {
+test "every key in English has an entry in German, Spanish and Dutch" {
     let keys = all_text_keys()
     assert !keys.is_empty()
     let missing: Vec<str> = []
@@ -9,23 +9,33 @@ test "every key in English has an entry in German and Spanish" {
         if !tr_has(.En, key) { missing.push("en:$key") }
         if !tr_has(.De, key) { missing.push("de:$key") }
         if !tr_has(.Es, key) { missing.push("es:$key") }
+        if !tr_has(.Nl, key) { missing.push("nl:$key") }
     }
     for m in missing { dbg(m.clone()) }
     assert missing.is_empty()
 }
 
-test "German and Spanish are marked as unreviewed until a native speaker checks them" {
+test "Dutch has the same placeholders as English" {
+    for key in all_text_keys() {
+        for token in ["{0}", "{1}"] { assert tr(.Nl, key).contains(token) == tr(.En, key).contains(token) }
+    }
+}
+
+test "German, Spanish and Dutch are marked as unreviewed until a native speaker checks them" {
     assert language_reviewed(.En)
     assert !language_reviewed(.De)
     assert !language_reviewed(.Es)
+    assert !language_reviewed(.Nl)
     assert language_label(.En) == "English"
     assert language_label(.De).contains("ungeprüft")
     assert language_label(.Es).contains("sin revisar")
+    assert language_label(.Nl).contains("niet nagekeken")
 }
 
 test "missing keys fall back to English, and unknown keys return the key" {
     assert tr(.De, "bar.play") == "Abspielen"
     assert tr(.Es, "bar.play") == "Reproducir"
+    assert tr(.Nl, "bar.play") == "Afspelen"
     assert tr(.De, "no.such.key") == "no.such.key"
     assert tr(.En, "no.such.key") == "no.such.key"
     assert tr1(.De, "menu.not_now", "Reason") == "Jetzt nicht. Reason"
@@ -39,11 +49,16 @@ test "plural rules and reordered placeholders follow the active language" {
     assert tr_count(.De, 0, "menu.track_count_one", "menu.track_count_other") == "0 Spuren"
     assert tr_count(.Es, 1, "menu.track_count_one", "menu.track_count_other") == "1 pista"
     assert tr_count(.Es, 5, "menu.track_count_one", "menu.track_count_other") == "5 pistas"
+    assert tr_count(.Nl, 0, "menu.track_count_one", "menu.track_count_other") == "0 tracks"
+    assert tr_count(.Nl, 1, "menu.track_count_one", "menu.track_count_other") == "1 track"
+    assert tr_count(.Nl, 0, "prefs.plugins.found_one", "prefs.plugins.found_other") == "0 plugins gevonden."
+    assert tr_count(.Nl, 1, "prefs.plugins.found_one", "prefs.plugins.found_other") == "1 plugin gevonden."
 
     // Placeholder order differs between English ({0} of {1}) and German/Spanish ({1}: {0}).
     assert tr2(.En, "fmt.order_pair", "3", "8") == "3 of 8"
     assert tr2(.De, "fmt.order_pair", "3", "8") == "8: 3"
     assert tr2(.Es, "fmt.order_pair", "3", "8") == "8: 3"
+    assert tr2(.Nl, "fmt.order_pair", "3", "8") == "3 van 8"
     assert tr2(.De, "prefs.files.used_of", "2,5 MB", "10 MB") == "Von etwa 10 MB erlaubtem Speicher sind 2,5 MB belegt."
 }
 
@@ -54,6 +69,7 @@ test "numbers and dates format per language, and typed values accept both dot an
     assert fmt_decimal(.En, 120.5, 2) == "120.50"
     assert fmt_decimal(.De, 120.5, 2) == "120,50"
     assert fmt_decimal(.Es, 120.5, 2) == "120,50"
+    assert fmt_decimal(.Nl, 120.5, 2) == "120,50"
     assert fmt_decimal_trimmed(.De, 2.5, 1) == "2,5"
     assert size_text_in(.En, 2500000.0) == "2.5 MB"
     assert size_text_in(.De, 2500000.0) == "2,5 MB"
@@ -62,6 +78,7 @@ test "numbers and dates format per language, and typed values accept both dot an
     assert fmt_date(.En, 2026, 4, 9) == "2026-04-09"
     assert fmt_date(.De, 2026, 4, 9) == "09.04.2026"
     assert fmt_date(.Es, 2026, 4, 9) == "09/04/2026"
+    assert fmt_date(.Nl, 2026, 4, 9) == "09-04-2026"
 
     assert parse_locale_f64("120.5") == .Some(120.5)
     assert parse_locale_f64("120,5") == .Some(120.5)
@@ -89,6 +106,7 @@ test "switching language in Preferences happens live without changing the song" 
     assert !r.m.set_language(99)
     assert r.m.prefs.lang == .De
     assert r.m.set_language(2) && r.m.prefs.lang == .Es
+    assert r.m.set_language(6) && r.m.prefs.lang == .Nl
     assert r.m.song.save() == before && r.m.song.revision() == revision
 }
 
@@ -104,6 +122,10 @@ test "Preferences and bar fit at 1280 by 720 even when labels are 40 percent lon
         assert preferences_h(r.m) <= 720.0
         // Bar tools + project name leave room for the transport at 1280px.
         assert tools_w(r.m) < 620.0
+        // The languages take two columns, so that this page also fits a small screen.
+        r.m.h = 640.0
+        assert preferences_h(r.m) <= 640.0
+        r.m.h = 720.0
         // Check that translated button labels stay well within their widened panel budget at 1.4x length.
         let button_keys = ["prefs.close", "prefs.audio.show_devices", "prefs.files.keep_button", "prefs.plugins.launch", "prefs.plugins.download", "prefs.plugins.look_again", "prefs.plugins.show_code", "prefs.plugins.pair", "prefs.plugins.new_code", "prefs.plugins.scan", "prefs.plugins.missing_plugins", "prefs.plugins.earlier_choices"]
         for key in button_keys {

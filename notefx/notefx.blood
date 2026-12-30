@@ -60,6 +60,8 @@ struct Voice {
     lag: f64 = 0.0
     pitch: u32 = 0
     velocity: f64 = 0.0
+    /// What `Pass` thinks of it.
+    place: Place = .Through
     start: f64 = 0.0
     end: f64 = std.f64.INFINITY
 }
@@ -89,6 +91,8 @@ pub struct Effect {
     priv count: u64 = 0
     /// Notes that `Random` has moved since then.
     priv turn: u64 = 0
+    /// When the last chord of `Pass` began, or NaN before the first.
+    priv chord: f64 = std.f64.NAN
     priv playing: bool = false
     /// Where the song will be if it does not jump.
     priv expected: f64 = 0.0
@@ -145,10 +149,10 @@ pub fn Effect.follow(mut e: Effect, all: [(u32, Vec<(f64, f64)>)]) -> bool {
     true
 }
 
-priv fn Effect.course(e: Effect, param: u32) -> Option<u64> { e.courses.find_index { c => c.param == param } }
+fn Effect.course(e: Effect, param: u32) -> Option<u64> { e.courses.find_index { c => c.param == param } }
 
 // The value of a course at a time on the clock.
-priv fn Effect.value_of(e: Effect, course: u64, time: f64) -> f64 {
+fn Effect.value_of(e: Effect, course: u64, time: f64) -> f64 {
     let c: view Course = e.courses[course]
     let xs = c.points.view_of()
     let p: view catalog.Param = e.table[c.param.to_u64()]
@@ -168,7 +172,7 @@ priv fn Effect.value_of(e: Effect, course: u64, time: f64) -> f64 {
 }
 
 // Takes the settings that hold at a time on the clock.
-priv fn Effect.refresh(mut e: Effect, time: f64) {
+fn Effect.refresh(mut e: Effect, time: f64) {
     for i in 0..e.courses.len() {
         let value = e.value_of(i, time)
         e.values[e.courses[i].param.to_u64()] = value
@@ -216,8 +220,8 @@ pub fn Effect.process(mut e: Effect, input: [Event], time: Time, frames: u64) ->
     e.origin = time.beat - e.clock
     let jumped = false
     if e.ending || (e.playing && !time.playing) {
-        e.end_all(0)
-        e.forget_keys()
+        // A stop ends what `Pass` holds, but not the keys that are down.
+        if e.kind == .Pass && !e.ending { e.let_go() } else { e.end_all(0); e.forget_keys() }
         e.begin_again()
     } else if time.playing && (!e.playing || (time.beat - e.expected).abs() > JUMP) {
         e.end_timed()
@@ -230,6 +234,7 @@ pub fn Effect.process(mut e: Effect, input: [Event], time: Time, frames: u64) ->
     // Where the next step is depends on the settings here, not on those before the jump.
     if jumped && e.kind == .Arpeggiator { e.refresh(e.clock) }
     e.drop_released_keys(0)
+    e.time_held()
 
     e.run(input, frames)
 
@@ -242,6 +247,7 @@ pub fn Effect.process(mut e: Effect, input: [Event], time: Time, frames: u64) ->
 priv fn Effect.begin_again(mut e: Effect) {
     e.count = 0
     e.turn = 0
+    e.chord = std.f64.NAN
     e.part = std.f64.NAN
     e.faded = std.f64.NAN
 }
@@ -275,6 +281,8 @@ priv fn Effect.run(mut e: Effect, input: [Event], frames: u64) {
         if now >= frames { return }
         if end_at == now {
             e.stop_voice(ends, now)
+        } else if key_at == now && e.kind == .Pass {
+            next = e.pass_keys(input, next)
         } else if key_at == now {
             let x = input[next]
             next += 1
@@ -299,7 +307,7 @@ priv fn Effect.frame_of(e: Effect, time: f64, frames: u64) -> u64 {
     if x < 0.0 { 0 } else if x >= frames.to_f64() { frames } else { x.to_u64() }
 }
 
-priv fn Effect.value(e: Effect, param: u32) -> f64 { e.values[param.to_u64()] }
+fn Effect.value(e: Effect, param: u32) -> f64 { e.values[param.to_u64()] }
 
 priv fn draw(seed: f64, index: u64) -> u64 {
     let z = seed.to_u64().wrapping_add((index + 1).wrapping_mul(0x9e3779b97f4a7c15))
@@ -324,7 +332,7 @@ priv fn Effect.start_voice(mut e: Effect, i: u64, frame: u64) {
     e.out.push(Event { frame, pitch: v.pitch, velocity: v.velocity, on: true })
 }
 
-priv fn Effect.stop_voice(mut e: Effect, i: u64, frame: u64) {
+fn Effect.stop_voice(mut e: Effect, i: u64, frame: u64) {
     let v = e.voices[i]
     e.voices[i].used = false
     if !v.sounding { return }
@@ -349,7 +357,7 @@ priv fn Effect.end_timed(mut e: Effect) {
 }
 
 // Adds a voice, which starts at once unless it lags behind its key.
-priv fn Effect.add(mut e: Effect, v: Voice, frame: u64) {
+fn Effect.add(mut e: Effect, v: Voice, frame: u64) {
     for i in 0..VOICES {
         if e.voices[i].used { continue }
         e.voices[i] = Voice { used: true, sounding: false, ..v }
@@ -371,7 +379,7 @@ priv fn Effect.press(mut e: Effect, x: Event) {
     let v = Voice { key: x.pitch, pitch: x.pitch, velocity: x.velocity, start }
     let pitch = x.pitch.to_i64()
     match e.kind {
-        .Arpeggiator => {}
+        .Arpeggiator | .Pass => {}
         .Chord => e.press_chord(v, x.frame)
         .Scale => {
             if e.scaled(pitch) is .Some(to) && to >= 0 && to <= 127 { e.add(Voice { pitch: to.to_u32(), ..v }, x.frame) }

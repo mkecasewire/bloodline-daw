@@ -107,6 +107,21 @@ sounds. Firefox cannot keep a folder. The names and stars stay, but click **Choo
 before you listen. With the Bloodline Companion app running, Firefox uses that instead: you choose the folder
 once, in the companion's window. **Forget sound folders…** there takes it back.
 
+## Hear loops in the key of the song
+
+Once the song has a [key](notes.md), your loops sound in it, both when you listen and when you place one. They move by
+the fewest semitones and keep their length. A major loop in a minor song goes to the major key with the same notes.
+
+- The key stands at the right of a file, such as **Am**. It comes from the name (`Loop_Am_120.wav`, `F#min`, or `8A` of the
+  Camelot wheel) or the tags of the file. Otherwise Bloodline looks for it in the sound when you first listen. A question mark
+  means that it is not sure.
+- Files with a drum in the name or in that of the folder, sounds without a clear pitch and files longer than a minute never move.
+- A moved clip says so below the tracks, such as **+2, was D minor**. **Go back** gives it its own key again.
+- The button beside **Loops at … in** below the player has two switches. **Fit my files to the song** turns all this off, and **Best
+  fitting files first** sorts each folder: the same key, its relative, the neighbours, then the others.
+- Files that you drop on the tracks or take from **Project audio** follow as well, if their name has a key.
+- When you change the key of the song, **Move the loops too…** in the same window takes them along.
+
 ## Import MIDI
 
 Choose **Import › Import MIDI** or drop a `.mid` or `.midi` file on the arrangement. Each part
@@ -122,7 +137,8 @@ instrument changes within a track, the notes from there get a track of their own
 Volume and pan set the mixer, and become [automation](automation.md) where they move. The sustain
 pedal, modulation, pressure (aftertouch) and pitch bends of up to two semitones carry over. Markers become named parts of
 the song, and lyrics go to the notes beside the song. Other controllers do not
-carry over. A song holds up to 200,000 notes.
+carry over. Files in the MPE form, where each note bends on its own, come in as one part with the bends on their notes, and
+tracks with such notes are exported that way. A song holds up to 200,000 notes.
 
 If you use a SoundFont (`.sf2`), its panel opens after the import. Choose the file if it is not
 open, then **Use it for all parts of your MIDI file**. You can also do that later: [open the

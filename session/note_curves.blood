@@ -1,0 +1,230 @@
+/// Notes that bend on their own. The curves lie in a table beside the lists of notes, and a note names its own by a number. They never
+/// change once made and no number is used twice, so a note takes its curves along wherever it is copied to.
+namespace session
+
+/// Most points in the curves of all notes: of those the song's clips use, and also as placed in the song.
+pub const MAX_CURVE_POINTS: u64 = 200000
+/// The furthest a note bends, in semitones either way.
+pub const MAX_NOTE_BEND: f64 = 48.0
+// The table is swept, and then old undo steps dropped, beyond this.
+priv const MAX_HISTORY_POINTS: u64 = 1000000
+// What thinning may change: two cents of pitch, and a hundredth of the others.
+priv const THIN_BEND: f64 = 0.02
+priv const THIN_REST: f64 = 0.01
+// Numbers in a saved file before the points of a note: its place in the list and how many points each curve has.
+priv const CURVE_HEAD: u64 = 4
+
+/// What one note does while it sounds, in beats from its beginning: its pitch in semitones from −48 to 48, its brightness from −1 to 1 and
+/// the pressure on its key from 0 to 1. An empty curve is a finger at rest.
+@derive(Eq)
+pub struct NoteCurves {
+    pub bend: Vec<Point> = []
+    pub brightness: Vec<Point> = []
+    pub pressure: Vec<Point> = []
+}
+
+// Sorted by id.
+priv struct KeptCurves { id: u32, curves: NoteCurves }
+
+pub fn NoteCurves.is_empty(c: NoteCurves) -> bool { c.size() == 0 }
+
+fn NoteCurves.size(c: NoteCurves) -> u64 { c.bend.len() + c.brightness.len() + c.pressure.len() }
+
+fn NoteCurves.curve(c: NoteCurves, param: u64) -> [Point] {
+    if param == 0 { c.bend.view_of() } else if param == 1 { c.brightness.view_of() } else { c.pressure.view_of() }
+}
+
+/// The curves of a finger that sent these positions, in order of time, without what nobody hears. A position holds until the next one,
+/// unless they are close together.
+pub fn finger_curves(bend: [Point], brightness: [Point], pressure: [Point]) -> NoteCurves {
+    NoteCurves { bend: finger_curve(bend, THIN_BEND), brightness: finger_curve(brightness, THIN_REST), pressure: finger_curve(pressure, THIN_REST) }
+}
+
+priv fn finger_curve(moves: [Point], share: f64) -> Vec<Point> {
+    let out: Vec<Point> = []
+    for m in moves {
+        if !m.beat.is_finite() || !m.value.is_finite() { continue }
+        let beat = std.f64.max(0.0, m.beat)
+        if out.is_empty() {
+            // It was at rest until it moved for the first time.
+            if beat > 0.0 { out.push(Point { beat: 0.0, value: 0.0 }) }
+        }
+        if !out.is_empty() {
+            let last = out[out.len() - 1]
+            beat = std.f64.max(last.beat, beat)
+            if beat == last.beat && m.value == last.value { continue }
+            if beat - last.beat > STEP_BEATS && (m.value - last.value).abs() > share { push_turn(mut out, Point { beat, value: last.value }) }
+        }
+        push_turn(mut out, Point { beat, value: m.value })
+    }
+    if out.all({ x => x.value.abs() < share }) { return [] }
+    thin_points(out, share)
+}
+
+// The same curve in numbers that are short in a file. `.None` if it is out of order or range.
+priv fn clean_curve(xs: [Point], low: f64, high: f64) -> Option<Vec<Point>> {
+    if xs.len() > MAX_CURVE_POINTS || !in_order(xs) || xs.any({ x => !within(x.beat, 0.0, MAX_BEATS) || !within(x.value, low, high) }) { return .None }
+    let out = Vec.with_capacity<Point>(xs.len())
+    for x in xs { push_turn(mut out, Point { beat: std.f64.round(x.beat * 100000.0) / 100000.0, value: std.f64.round(x.value * 10000.0) / 10000.0 }) }
+    .Some(out)
+}
+
+/// Keeps the curves for a note, which names them with the number this returns in its field `curve`; 0 for empty ones. `.None` for points
+/// out of order or range. Nothing changes until a clip has such a note.
+pub fn Session.keep_curves(mut s: Session, c: NoteCurves) -> Option<u32> {
+    let bend = clean_curve(c.bend, -MAX_NOTE_BEND, MAX_NOTE_BEND) ?? return .None
+    let brightness = clean_curve(c.brightness, -1.0, 1.0) ?? return .None
+    let pressure = clean_curve(c.pressure, 0.0, 1.0) ?? return .None
+    let clean = NoteCurves { bend, brightness, pressure }
+    if clean.is_empty() || s.next_curve == std.u32.MAX { return .Some(0) }
+    let id = s.next_curve
+    s.next_curve += 1
+    s.curves.push(KeptCurves { id, curves: clean })
+    .Some(id)
+}
+
+/// The curves that a note names. `.None` for a note without any.
+pub fn Session.curves_of(s: Session, n: notes.Note) -> Option<view NoteCurves> {
+    let k = kept_index(s.curves, n.curve) ?? return .None
+    .Some(s.curves[k].curves)
+}
+
+priv fn kept_index(table: Vec<KeptCurves>, id: u32) -> Option<u64> {
+    if id == 0 { return .None }
+    let k = std.slice.partition_point(table.view_of()) { x => x.id < id }
+    if k < table.len() && table[k].id == id { .Some(k) } else { .None }
+}
+
+// The notes of a list from another session, with its curves.
+priv fn brought_notes(mut s: Session, from: Session, xs: [notes.Note]) -> Vec<notes.Note> {
+    let out = Vec.with_capacity<notes.Note>(xs.len())
+    for n in xs {
+        let curve: u32 = 0
+        if kept_index(from.curves, n.curve) is .Some(k) { curve = s.keep_curves(from.curves[k].curves) ?? 0 }
+        out.push(notes.Note { curve, ..n })
+    }
+    out
+}
+
+/// The same notes for this session, if their `curve` is one more than a place in a list of curves, or 0.
+pub fn Session.own_curves(mut s: Session, xs: [notes.Note], curves: [NoteCurves]) -> Vec<notes.Note> {
+    let out = Vec.with_capacity<notes.Note>(xs.len())
+    for n in xs {
+        let i = n.curve.to_u64()
+        out.push(notes.Note { curve: if i > 0 && i <= curves.len { s.keep_curves(curves[i - 1]) ?? 0 } else { 0 }, ..n })
+    }
+    out
+}
+
+/// Whether the instrument of a track bends each of its notes on its own. Effects on notes, plugins and hardware synths do not.
+pub fn bends_each(t: Track) -> bool {
+    t.instrument is .Some(d) && !throws_once(t) && (d.kind == catalog.SYNTH || d.kind == catalog.FM || d.kind == catalog.WAVETABLE || d.kind == catalog.SAMPLER)
+}
+
+priv fn count_points(table: Vec<KeptCurves>, xs: [notes.Note]) -> u64 {
+    let n: u64 = 0
+    for x in xs { if x.curve != 0 && kept_index(table, x.curve) is .Some(k) { n += table[k].curves.size() } }
+    n
+}
+
+// Whether a project stays within `MAX_CURVE_POINTS`, both stored and as placed.
+priv fn curves_fit(table: Vec<KeptCurves>, lists: Vec<NoteList>, p: Project) -> bool {
+    if table.is_empty() { return true }
+    let used = Vec.filled(lists.len(), false)
+    let placed: u64 = 0
+    for c in p.clips {
+        let .Some(k) = list_index(lists, c.sample) else { continue }
+        used[k] = true
+        let (from, to) = window(lists[k].notes, c)
+        placed += count_points(table, lists[k].notes[from..to])
+    }
+    for c in p.cells {
+        let .Some(x) = c.clip else { continue }
+        let .Some(k) = list_index(lists, x.sample) else { continue }
+        used[k] = true
+        let (from, to) = part(lists[k].notes, x.offset, x.dur)
+        placed += count_points(table, lists[k].notes[from..to])
+    }
+    let stored: u64 = 0
+    for k in 0..lists.len() { if used[k] { stored += count_points(table, lists[k].notes) } }
+    placed <= MAX_CURVE_POINTS && stored <= MAX_CURVE_POINTS
+}
+
+// Whether the table takes too much memory after the curves are gone that no list names.
+priv fn curves_overflow(mut s: Session) -> bool {
+    if held_points(s.curves) <= MAX_HISTORY_POINTS { return false }
+    let used = Set.new<u32>()
+    for l in s.lists { for n in l.notes { if n.curve != 0 { used.insert(n.curve) } } }
+    if s.tried is .Some(t) { for n in t.1 { if n.curve != 0 { used.insert(n.curve) } } }
+    s.curves.retain { x => used.contains(x.id) }
+    held_points(s.curves) > MAX_HISTORY_POINTS
+}
+
+priv fn held_points(table: Vec<KeptCurves>) -> u64 {
+    let n: u64 = 0
+    for x in table { n += x.curves.size() }
+    n
+}
+
+// The lanes of the plan for notes in rows of `note_rows`, in seconds from the beginning of each note, or for those of cells in beats.
+// `place` is that of the first row.
+priv fn curve_lanes(table: Vec<KeptCurves>, rows: [[f64; 6]], place: u64, bpm: Option<Tempo>, mut out: Vec<(u64, u64, Vec<(f64, f64)>)>) {
+    if table.is_empty() { return }
+    for i in 0..rows.len {
+        let (start, end, id, beat) = (rows[i][0], rows[i][1], rows[i][4], rows[i][5])
+        if id == 0.0 { continue }
+        let .Some(k) = kept_index(table, id.to_u32()) else { continue }
+        for param in 0..3u64 {
+            let points: Vec<(f64, f64)> = []
+            for x in table[k].curves.curve(param) {
+                let at = if bpm is .Some(t) { std.f64.max(0.0, beats_to_seconds(beat + x.beat, t) - start) } else { x.beat }
+                points.push((at, x.value))
+                // Nobody hears what comes after the end.
+                if at > end - start { break }
+            }
+            if !points.is_empty() { out.push((place + i, param, points)) }
+        }
+    }
+}
+
+// The curves of a list for its file.
+priv fn save_curves(table: Vec<KeptCurves>, xs: [notes.Note]) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 0..xs.len {
+        let .Some(k) = kept_index(table, xs[i].curve) else { continue }
+        let c: view NoteCurves = table[k].curves
+        for x in [i, c.bend.len(), c.brightness.len(), c.pressure.len()] { out.push(x.to_f64()) }
+        for param in 0..3u64 { for x in c.curve(param) { out.push(x.beat); out.push(x.value) } }
+    }
+    out
+}
+
+// Reads them back into a table that no session has yet.
+priv fn load_curves(words: [f64], mut xs: Vec<notes.Note>, mut table: Vec<KeptCurves>) fails { LoadError } {
+    let at: u64 = 0
+    let next: u64 = 0
+    while at < words.len {
+        check(words.len - at >= CURVE_HEAD, "invalid note curves")?
+        let head = words[at..at + CURVE_HEAD]
+        check(head.all({ x => within(x, 0.0, MAX_CURVE_POINTS.to_f64()) && std.f64.floor(x) == x }), "invalid note curves")?
+        let place = head[0].to_u64()
+        check(place >= next && place < xs.len(), "invalid note curves")?
+        next = place + 1
+        at += CURVE_HEAD
+        let runs: Vec<Vec<Point>> = []
+        for k in 1..CURVE_HEAD {
+            let n = 2 * head[k].to_u64()
+            check(words.len - at >= n, "invalid note curves")?
+            let (low, high): (f64, f64) = if k == 1 { (-MAX_NOTE_BEND, MAX_NOTE_BEND) } else if k == 2 { (-1.0, 1.0) } else { (0.0, 1.0) }
+            let clean = clean_curve(points_in(words[at..at + n]), low, high)
+            check(clean.is_some(), "invalid note curves")?
+            runs.push(clean ?? [])
+            at += n
+        }
+        let curves = NoteCurves { bend: runs[0].clone(), brightness: runs[1].clone(), pressure: runs[2].clone() }
+        check(!curves.is_empty(), "invalid note curves")?
+        let id = (table.len() + 1).to_u32()
+        table.push(KeptCurves { id, curves })
+        xs[place].curve = id
+    }
+}
