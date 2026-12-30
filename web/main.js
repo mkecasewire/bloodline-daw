@@ -9,6 +9,7 @@ import { addTracks, packTracks, unpackTracks } from './exchange.js'
 import { createGuide } from './help.js'
 import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
 import { createIdeas } from './ideas.js'
+import { createLivePlay } from './live-play.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { createFinish } from './master.js'
 import { startOffline } from './offline.js'
@@ -77,7 +78,11 @@ const EFFECT = {
   tryTracks: 145,
   addTracks: 146,
   reload: 147,
+  useKeys: 169,
+  useMidi: 170,
 }
+// The setting that says MIDI keyboards were asked for.
+const MIDI_KEY = 'midiKeyboard'
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
 const DEMO_BPM = 112
@@ -270,6 +275,7 @@ const problems = createProblems({
 
 function disableApp() {
   appFailed = true
+  livePlay.close()
   ui?.close()
   clearTimeout(saveTimer)
   cancelAnimationFrame(planFrame)
@@ -304,6 +310,24 @@ const settings = openSettings()
 const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: openRenders() })
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
 let companionTried = false
+// Before the UI host, whose shortcuts must not see the keys that are notes.
+const livePlay = createLivePlay({
+  context: audio.context,
+  play: audio.live,
+  onNote({ type, pitch }) {
+    ui.exports.app_live_note(ui.handle, pitch, type === 'on')
+    ui.wake()
+  },
+  onKeys({ octave, velocity }) {
+    ui.exports.app_live_keys(ui.handle, octave, velocity)
+    ui.wake()
+  },
+  onDevices(names) {
+    lend(ui.exports, [new TextEncoder().encode(names.map((name) => name.replaceAll('\n', ' ')).join('\n'))], (...slice) => ui.exports.app_live_midi(ui.handle, ...slice))
+    ui.wake()
+  },
+  report: show,
+})
 const output = createOutput({
   media: navigator.mediaDevices,
   context: audio.context,
@@ -355,6 +379,7 @@ try {
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
   settle(output.refresh())
   startOffline(offerUpdate, updateNotice)
+  settle(resumeMidi())
 } catch (error) {
   if (error instanceof WebAssembly.RuntimeError) onAppError(error)
   show(`Bloodline could not start: ${error.message}`)
@@ -389,6 +414,7 @@ function selectPreview() {
 function update() {
   selectPreview()
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
+  livePlay.setTrack(ui.exports.app_live_track(ui.handle))
   const now = ui.exports.app_revision(ui.handle)
   if (now === revision) return
   problems.step('edit')
@@ -488,6 +514,8 @@ function perform(effect, argument) {
       audio.dropSamples()
       return store.clear()
     case EFFECT.tuner: return openTuner(audio.context(), settings)
+    case EFFECT.useKeys: return livePlay.useKeys(!!argument)
+    case EFFECT.useMidi: return settle(useMidi())
     case EFFECT.guide: return openGuide()
     case EFFECT.launch:
       return settle(launch())
@@ -555,6 +583,17 @@ function settle(work) {
     if (error instanceof WebAssembly.RuntimeError) onAppError(error)
     else show(error.message)
   })
+}
+
+async function useMidi() {
+  if (await livePlay.useMidi()) settings.set(MIDI_KEY, true)
+}
+
+/** Uses MIDI keyboards again after a reload, if that needs no question. */
+async function resumeMidi() {
+  if (!settings.get(MIDI_KEY)) return
+  const answer = await navigator.permissions?.query({ name: 'midi' }).catch(() => null)
+  if (answer?.state === 'granted') await livePlay.useMidi()
 }
 
 function sendOutputs({ state, chosen, names }) {
