@@ -33,8 +33,7 @@ project first, so that one folder is enough.
 
 Press **G** to see the launcher. If the arrangement of the set is empty, it opens by itself. As in Live, starting a
 scene silences a track whose slot is empty. Tracks without any clip in the Session View go on with the song.
-Recordings in the launcher are stretched to the tempo of the set once, so choose the tempo in Live before you import.
-Clips with notes follow a new tempo.
+Warped clips and clips with notes follow the tempo there too.
 
 Colours are the nearest that Bloodline has. All clips are stretched in one way, which is
 closest to **Complex** in Live. Clips in **Beats**, **Tones** or **Texture** can sound

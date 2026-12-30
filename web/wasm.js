@@ -10,7 +10,7 @@ const CLIP_WORDS = 9
 const NOTE_WORDS = 4
 const POINT_WORDS = 2
 const LANE_WORDS = 4
-const CELL_WORDS = 10
+const CELL_WORDS = 12
 const HEADER_WORDS = 20
 
 export function alloc(x, bytes) {

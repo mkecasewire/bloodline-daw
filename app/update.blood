@@ -134,7 +134,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.finish_edit()
             // The list of sends stays open while they change.
             let stays = m.menu is .Sends { .. } && other is .Nudge { .. } | .ResetKnob { .. } | .RemoveSend { .. }
-                || m.menu is .CellDetails && other is .Nudge { .. } | .ResetKnob { .. } | .Launcher { .. }
+                || m.menu is .CellDetails && other is .Nudge { .. } | .Follow { .. } | .Edit { what: .Clip { .. } } | .ResetKnob { .. } | .Launcher { .. }
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
             if !stays { m.menu = .None }
             let track = m.track
@@ -591,7 +591,8 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .ClipName { id } => if m.song.clip(id) is .Some(c) { c.name.clone() } else { return }
         .Track { id } => if m.song.track(id) is .Some(t) { t.name.clone() } else { return }
         .Part { id } => if m.song.marker(id) is .Some(x) { x.name.clone() } else { return }
-        .Clip { id, field } => if m.song.clip(id) is .Some(c) { m.clip_text(c, field) } else { return }
+        .Clip { id, field } => if m.song.clip(id) is .Some(c) { m.clip_text(c, field) }
+            else if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { clip_sound_text(field, x.tempo, x.pitch) } else { return }
         .Level { knob } => gain_text(m.knob(knob))
         .Setting { id, index } => if m.setting(id, index) is .Some((p, value)) { setting_text(p, value) } else { return }
     }

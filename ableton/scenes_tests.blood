@@ -36,17 +36,17 @@ test "scenes and the clips in their slots" {
     assert s.scenes == ["Verse & hook", ""] && s.tracks[0].slots.len() == 7 && s.files.len() == 3
     assert [x.stops for x in s.tracks[0].slots] == [true, true, false, false, true, true, true]
     let (a, once, plain) = heard(s, 0)
-    assert a.offset == 0.5 && a.dur == 1.0 && a.gain == 0.5 && a.name == "Kick & <snare>" && a.tempo == 0.0 && !once && plain.map.is_empty()
+    assert a.offset == 0.5 && a.dur == 1.0 && a.gain == 0.5 && a.name == "Kick & <snare>" && a.tempo == 120.0 && !once && plain.map.is_empty()
     assert s.tracks[0].slots[1].held is .Nothing && s.tracks[0].slots[6].held is .Nothing
-    // It is stretched for good, because the launcher plays recordings as they are.
+    // It plays the recording itself and follows the song.
     let (b, _, moved) = heard(s, 2)
-    assert b.dur == 2.0 && moved.map.len() == 4 && (moved.map[3] - 2.0).abs() < 0.000001
+    assert (b.dur - 2.4).abs() < 0.000001 && b.tempo == 100.0 && moved.map.is_empty()
     // Silence fills a loop up, so that it stays in time.
     let (c, _, filled) = heard(s, 4)
     assert c.dur == 2.0 && filled.map.len() == 4 && (filled.map[2] - 2.0).abs() < 0.000001 && (filled.map[3] - 2.0).abs() < 0.000001
     let (d, end, _) = heard(s, 5)
     assert end && (d.dur - 1.9).abs() < 0.000001
-    for text in ["1 clip with a launch mode", "1 clip of the Session View that Live starts", "4 clips of the Session View, now stretched to 120 bpm"] {
+    for text in ["1 clip with a launch mode", "1 clip of the Session View that Live starts"] {
         assert s.changed.view_of().any({ x => x.contains(text) })
     }
     for text in ["tempo or time signature of 1 scene", "2 clips or scenes", "1 audio clip that is switched off"] { assert says(s, text) }
