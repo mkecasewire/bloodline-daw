@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Edit the notes of several clips at once.** Select a chord part and its bass line, on one track or on several, and open them together. Select,
+  move, copy, delete, quantise and play harder across all of them, with one step to undo. [Edit notes](app) Read more in
+  [Writing notes](notes.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the

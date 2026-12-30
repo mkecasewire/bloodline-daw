@@ -541,6 +541,7 @@ pub struct Model {
     pub clipboard: Option<session.Clipboard> = .None
     /// The notes copied in the note editor.
     pub copied_notes: Vec<notes.Note> = []
+    pub copied_from: Vec<u32> = []
     /// Whether the note editor lets written notes be heard, and the one that sounds, as `sound_written` asked for it.
     pub hear_written: bool = true
     /// The height given to the note editor; 0 leaves it to the window.
