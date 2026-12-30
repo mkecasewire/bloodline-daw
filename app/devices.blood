@@ -142,7 +142,15 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
     match msg {
         .Add { kind } => {
             let at = if d.device == 0 { 0 } else { d.row + 1 }
-            if m.song.add_effect(d.track, kind, at) is .Some(id) {
+            m.song.begin()
+            let made = m.song.add_effect(d.track, kind, at)
+            // The track itself is heard beside a return, so a return holds only what the effect makes of it.
+            if made is .Some(id) && m.song.track(d.track) is .Some(t) && t.kind == session.RETURN {
+                let params = catalog.params(kind)
+                for i in 0..params.len() { if params[i].name == "Mix" { m.song.set_device_param(id, i.to_u32(), params[i].max) } }
+            }
+            m.song.commit()
+            if made is .Some(id) {
                 m.pick_device(id)
                 focus_row(m, mut cmds)
             } else {
