@@ -311,7 +311,8 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
             if !first || !plays || !catalog.is_instrument(kind) { return .Err(PLAN_DEVICE) }
         } else {
             in_chain += 1
-            if in_chain > MAX_CHAIN || !catalog.is_effect(kind) { return .Err(PLAN_DEVICE) }
+            let leaves = kind == OUTSIDE && role == 0 && (owner == track_count || tracks[owner].kind != 0)
+            if in_chain > MAX_CHAIN || !(leaves || catalog.is_effect(kind)) { return .Err(PLAN_DEVICE) }
             if key != NO_UNIT && !catalog.takes_key(kind) { return .Err(PLAN_DEVICE) }
         }
         let count = catalog.param_count(kind).to_u64()

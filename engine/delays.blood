@@ -74,23 +74,20 @@ fn Line.add(l: Line, delay: u64, n: u64, move gate: Ramp, mut level: Ramp, mut t
     }
 }
 
-// None for an effect that is left out.
-priv fn latency_of(slot: u64, units: [Unit]) -> u64 { if slot == NO_UNIT { 0 } else { units[slot].device.latency().to_u64() } }
-
-priv fn chain_latency(c: Chain, slots: [u64], units: [Unit]) -> u64 {
+priv fn chain_latency(c: Chain, lags: [u64]) -> u64 {
     let sum = 0u64
-    for i in c.first..c.limit { sum += latency_of(slots[i], units) }
+    for i in c.first..c.limit { sum += lags[i] }
     sum
 }
 
 /// When a chain begins whose sound could be there at `at`: later if a key would otherwise come after the sound it controls.
 /// `begins` and `done` say when the strips before it begin and end theirs. Sets the delay of each key.
-priv fn begin_chain(mut m: Mix, c: Chain, at: u64, begins: [u64], done: [u64], units: [Unit]) -> u64 {
+priv fn begin_chain(mut m: Mix, c: Chain, at: u64, begins: [u64], done: [u64]) -> u64 {
     let start = at
     let before = 0u64
     for i in c.first..c.limit {
         if m.key_of[i] != NO_UNIT { start = std.num.max(start, std.num.max(0, m.keys[m.key_of[i]].comes(begins, done) - before.to_i64()).to_u64()) }
-        before += latency_of(m.slots[i], units)
+        before += m.lags[i]
     }
     start = std.num.min(start, at + MAX_DELAY)
     let here = start
@@ -101,14 +98,14 @@ priv fn begin_chain(mut m: Mix, c: Chain, at: u64, begins: [u64], done: [u64], u
             let comes = m.keys[k].comes(begins, done)
             m.keys[k].delay = std.num.clamp(here.to_i64() - comes, 0, MAX_DELAY.to_i64()).to_u64()
         }
-        here += latency_of(m.slots[i], units)
+        here += m.lags[i]
     }
     start
 }
 
 /// Works out the delay of every path of a new mix. Strips whose delays differ from those in `old` dip and start with an
 /// empty line; the others go on with the line they have. Call it after everything else that lets strips dip.
-priv fn prepare_delays(mut m: Mix, old: Mix, units: [Unit]) {
+priv fn prepare_delays(mut m: Mix, old: Mix) {
     let n = m.strips.len()
     // When the latest input of each bus arrives, and when each strip is done. The order puts inputs first.
     let ready = Vec.filled(m.buses.len(), 0u64)
@@ -120,14 +117,17 @@ priv fn prepare_delays(mut m: Mix, old: Mix, units: [Unit]) {
         let at = ready[s.bus]
         // Bus 0 is the main track; ordinary tracks name it too, but have no inputs.
         if s.bus == 0 { at = 0 }
+        // With what a stand-in takes the place of.
         let chain = s.chain
+        let first = chain_latency(s.front, m.lags)
+        if !no_effects(s.front) { chain.first = s.front.first }
         let bus = s.bus
-        let begin = begin_chain(mut m, chain, at, begins, done, units)
+        let begin = begin_chain(mut m, chain, at, begins, done)
         // A group or return begins later when its members come later. A track has to hold back its own sound.
-        if bus == 0 { m.strips[i].start = begin } else { ready[bus] = begin }
+        if bus == 0 { m.strips[i].start = begin } else { ready[bus] = begin + first }
         s = m.strips[i]
-        let own = chain_latency(s.chain, m.slots, units)
-        begins[i] = begin
+        let own = chain_latency(chain, m.lags)
+        begins[i] = begin + first
         done[i] = begin + own
         // The others wait for a track that is to be heard earlier.
         let due = done[i] + std.num.max(0, -m.plan.tracks[i].delay).to_u64()
@@ -135,17 +135,22 @@ priv fn prepare_delays(mut m: Mix, old: Mix, units: [Unit]) {
         for k in s.send_start..s.send_end { ready[m.taps[k].bus] = std.num.max(ready[m.taps[k].bus], due) }
         if !s.chain.same || s.start > 0 { m.strips[i].hold = s.start + own }
     }
-    let main_delay = chain_latency(m.main, m.slots, units)
     let main = m.main
-    let begin = begin_chain(mut m, main, ready[0], begins, done, units)
-    ready[0] = begin
+    if !no_effects(m.main_front) { main.first = m.main_front.first }
+    let main_delay = chain_latency(main, m.lags)
+    let main_first = chain_latency(m.main_front, m.lags)
+    let begin = begin_chain(mut m, main, ready[0], begins, done)
+    ready[0] = begin + main_first
     m.latency = begin + main_delay
     for i in 0..ready.len() { m.buses[i].wait = ready[i] }
+    // What goes there comes before those devices.
+    ready[0] = begin
+    for s in m.strips { if s.bus != 0 { ready[s.bus] = std.u64.saturating_sub(ready[s.bus], chain_latency(s.front, m.lags)) } }
     if !m.main.same { m.main_hold = main_delay }
     let clicks = std.num.min(m.latency, MAX_DELAY)
     m.click_delay = clicks
     m.clicks = new_line(clicks)
-    if m.plan.tracks.any({ t => t.delay != 0 }) { wait_first(mut m, ready, mut done, units) }
+    if m.plan.tracks.any({ t => t.delay != 0 }) { wait_first(mut m, ready, mut done) }
     for i in 0..n {
         let delay = way(m, i, ready[m.strips[i].out], done[i])
         let longest = delay
@@ -187,7 +192,7 @@ priv fn way(m: Mix, i: u64, ready: u64, done: u64) -> u64 {
 
 /// Where a track is heard earlier or later than others, ordinary tracks do as much of their waiting as they can before
 /// their effects. What is played live joins after that wait, so nobody hears themselves late because of it.
-priv fn wait_first(mut m: Mix, ready: [u64], mut done: [u64], units: [Unit]) {
+priv fn wait_first(mut m: Mix, ready: [u64], mut done: [u64]) {
     for i in 0..m.strips.len() {
         if m.strips[i].bus != 0 { continue }
         let (first, limit, out, chain) = (m.strips[i].send_start, m.strips[i].send_end, m.strips[i].out, m.strips[i].chain)
@@ -203,7 +208,7 @@ priv fn wait_first(mut m: Mix, ready: [u64], mut done: [u64], units: [Unit]) {
             if m.key_of[k] != NO_UNIT { m.keys[m.key_of[k]].delay = std.num.min(m.keys[m.key_of[k]].delay + wait, MAX_DELAY) }
         }
         for k in mut m.keys { if k.from == i { k.delay -= wait } }
-        m.strips[i].hold = m.strips[i].start + chain_latency(chain, m.slots, units)
+        m.strips[i].hold = m.strips[i].start + chain_latency(chain, m.lags)
     }
 }
 
@@ -217,6 +222,9 @@ priv fn swap_lines(mut m: Mix, mut old: Mix) {
         }
     }
     for k in mut m.keys { if k.previous is .Some(i) { std.mem.swap(mut k.line, mut old.keys[i].line) } }
+    for o in mut m.outsides {
+        if old.outsides.view_of().find_index({ x => x.id == o.id && x.delay == o.delay }) is .Some(i) { std.mem.swap(mut o, mut old.outsides[i]) }
+    }
     if m.latency == old.latency { std.mem.swap(mut m.clicks, mut old.clicks) }
 }
 

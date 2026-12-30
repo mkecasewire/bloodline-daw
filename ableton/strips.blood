@@ -67,6 +67,16 @@ pub struct Chain {
     pub mute: bool
     pub devices: Vec<Device>
     pub key: Option<u32> = .None
+    /// The automation of `gain` and `pan`.
+    pub volume: Vec<Point> = []
+    pub position: Vec<Point> = []
+    /// The keys and velocities that reach it, ends included, and its zones without the levels around it: for the chains of an
+    /// instrument rack that has several.
+    pub low_key: u32 = 0
+    pub high_key: u32 = 127
+    pub soft: u32 = 0
+    pub loud: u32 = 127
+    pub zones: Vec<Zone> = []
 }
 
 pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
@@ -76,7 +86,7 @@ pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
         let id = r.doc.text(e, "EnvelopeTarget/PointeeId")
         if !id.is_empty() && !r.curves.contains(id) { r.curves.insert(id, e) }
     }
-    if r.curve(r.doc.child(mixer, "Speaker")) is .Some(e) && r.moving(e) { r.switched += 1 }
+    if r.shifts(r.doc.child(mixer, "Speaker")) { r.switched += 1 }
     let sends: Vec<f64> = []
     let send_moves: Vec<Vec<Point>> = []
     for s in r.doc.all(r.doc.child(mixer, "Sends"), "TrackSendHolder") {
@@ -90,6 +100,7 @@ pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
     }
     r.strips += 1
     let list = r.doc.find(node, "DeviceChain/DeviceChain/Devices")
+    r.follow_macros(list, 0)
     let zones: Vec<Zone> = []
     r.zones(list, EVERY_KEY, mut zones)
     Strip {
@@ -142,16 +153,28 @@ pub fn Reader.device_list(mut r: Reader, list: u32, depth: u64) -> Vec<Device> {
         // 0 for stereo, 1 for left and right apart, 2 for middle and sides. Unlike a setting it has no `Manual`.
         if kind == "Eq8" && r.doc.num(d, "Mode") is .Some(value) { params.push(Param { name: "Mode", value }) }
         let chains: Vec<Chain> = []
-        for b in r.branches(d) {
+        let branches = r.branches(d)
+        for b in branches {
             let (gain, pan, mute) = r.branch_mixer(b)
-            chains.push(Chain { name: r.track_name(b), gain, pan, mute, devices: r.device_list(r.branch_devices(b), depth + 1), key: r.pad_key(b) })
+            let chain = Chain { name: r.track_name(b), gain, pan, mute, devices: r.device_list(r.branch_devices(b), depth + 1), key: r.pad_key(b) }
+            chain.volume = r.moves(r.doc.find(b, "MixerDevice/Volume"), 0.0, 2.0)
+            chain.position = r.moves(r.doc.find(b, "MixerDevice/Panorama"), -1.0, 1.0)
+            if kind == "InstrumentGroupDevice" && branches.len() > 1 {
+                let ranges = r.doc.child(b, "ZoneSettings")
+                chain.low_key = r.whole(ranges, "KeyRange/Min", 0.0).to_u32()
+                chain.high_key = r.whole(ranges, "KeyRange/Max", 127.0).to_u32()
+                chain.soft = r.whole(ranges, "VelocityRange/Min", 0.0).to_u32()
+                chain.loud = r.whole(ranges, "VelocityRange/Max", 127.0).to_u32()
+                if !mute && r.narrow(ranges, EVERY_KEY) is .Some(reach) { r.zones(r.branch_devices(b), reach, mut chain.zones) }
+            }
+            chains.push(move chain)
         }
         let name = r.doc.text(d, "UserName")
         if name.is_empty() { name = r.device_name(d) }
         let plugin: Option<Plugin> = if kind == "PluginDevice" { read_plugin(mut r, d) } else { .None }
         if plugin.is_some() { name = plugin_name(name) }
         let (side, side_before) = r.side(d)
-        let switched = r.curve(r.doc.child(d, "On")) is .Some(e) && r.moving(e)
+        let switched = r.shifts(r.doc.child(d, "On"))
         made.push(Device { kind, name, on: r.doc.text(d, "On/Manual") != "false", params, chains, plugin, switched, side, side_before })
         d = r.doc.next(d)
     }
@@ -203,7 +226,7 @@ pub fn Reader.params(mut r: Reader, node: u32, before: str, mut found: Vec<Param
         if r.doc.child(c, "Manual") != 0 {
             if name != "On" && setting(r.doc.text(c, "Manual")) is .Some(value) {
                 let range = r.doc.child(c, "MidiControllerRange")
-                let moves: Vec<Point> = if r.curve(c) is .Some(e) { r.points(e, 0.0) } else { [] }
+                let moves = r.course(c)
                 found.push(Param { name, value, low: r.doc.num(range, "Min") ?? 0.0, high: r.doc.num(range, "Max") ?? 0.0, moves })
             }
         } else if std.text.split(name, ".").len() < 8 {

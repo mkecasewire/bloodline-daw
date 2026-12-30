@@ -75,6 +75,45 @@ pub const SAMPLER_RELEASE: u32 = 10
 pub const SAMPLER_VELOCITY: u32 = 11
 /// Sampler level parameter.
 pub const SAMPLER_LEVEL: u32 = 12
+/// 0 none, 1 low pass, 2 band pass, 3 high pass, 4 notch.
+pub const SAMPLER_FILTER: u32 = 13
+/// 1 makes the filter cut 24 dB per octave instead of 12.
+pub const SAMPLER_STEEP: u32 = 14
+/// Sampler cutoff parameter.
+pub const SAMPLER_CUTOFF: u32 = 15
+/// Sampler resonance parameter.
+pub const SAMPLER_RESONANCE: u32 = 16
+/// How much of the distance from key 60 the cutoff follows.
+pub const SAMPLER_FILTER_KEY: u32 = 17
+/// How far the filter envelope moves the cutoff at its peak.
+pub const SAMPLER_FILTER_AMOUNT: u32 = 18
+/// Attack of the filter envelope; decay, sustain and release follow.
+pub const SAMPLER_FILTER_ATTACK: u32 = 19
+/// Sampler filter decay parameter.
+pub const SAMPLER_FILTER_DECAY: u32 = 20
+/// Sampler filter sustain parameter.
+pub const SAMPLER_FILTER_SUSTAIN: u32 = 21
+/// Sampler filter release parameter.
+pub const SAMPLER_FILTER_RELEASE: u32 = 22
+/// How far the pitch envelope moves the pitch at its peak.
+pub const SAMPLER_PITCH_AMOUNT: u32 = 23
+/// Attack of the pitch envelope; decay, sustain and release follow.
+pub const SAMPLER_PITCH_ATTACK: u32 = 24
+/// Sampler pitch decay parameter.
+pub const SAMPLER_PITCH_DECAY: u32 = 25
+/// Sampler pitch sustain parameter.
+pub const SAMPLER_PITCH_SUSTAIN: u32 = 26
+/// Sampler pitch release parameter.
+pub const SAMPLER_PITCH_RELEASE: u32 = 27
+/// Time to slide from the previous note's pitch, whatever the distance. With one voice only a key pressed while another is
+/// down slides, without a new start, and back when it is let go.
+pub const SAMPLER_GLIDE: u32 = 28
+/// 1 ends the note that sounds when another starts.
+pub const SAMPLER_ONE_VOICE: u32 = 29
+/// 1 plays to the end however short the note is, without the loop. The release is then a fade at the end. Read when a note starts.
+pub const SAMPLER_ONE_SHOT: u32 = 30
+/// 1 plays from the end to the start. Read when a note starts.
+pub const SAMPLER_REVERSE: u32 = 31
 
 /// Tuning of all zones of a sampled instrument, in cents.
 pub const SAMPLED_TUNE: u32 = 0
@@ -112,7 +151,7 @@ priv const SYNTH_PARAMS: [Param; 23] = [
     Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.2 },
 ]
 
-priv const SAMPLER_PARAMS: [Param; 13] = [
+priv const SAMPLER_PARAMS: [Param; 32] = [
     Param { name: "Root", unit: "key", min: 0.0, max: 127.0, default: 60.0, whole: true },
     Param { name: "Tune", unit: "cents", min: -2400.0, max: 2400.0, default: 0.0 },
     Param { name: "Start", unit: "", min: 0.0, max: 1.0, default: 0.0 },
@@ -126,6 +165,25 @@ priv const SAMPLER_PARAMS: [Param; 13] = [
     Param { name: "Release", unit: "s", min: 0.005, max: 20.0, default: 0.05 },
     Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 1.0 },
     Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+    Param { name: "Filter", unit: "", min: 0.0, max: 4.0, default: 0.0, whole: true },
+    Param { name: "Steep filter", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
+    Param { name: "Cutoff", unit: "Hz", min: 20.0, max: 20_000.0, default: 4000.0 },
+    Param { name: "Resonance", unit: "", min: 0.0, max: 1.0, default: 0.1 },
+    Param { name: "Filter follows key", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Filter envelope", unit: "octaves", min: -8.0, max: 8.0, default: 0.0 },
+    Param { name: "Filter attack", unit: "s", min: 0.0, max: 10.0, default: 0.0 },
+    Param { name: "Filter decay", unit: "s", min: 0.005, max: 20.0, default: 0.5 },
+    Param { name: "Filter sustain", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Filter release", unit: "s", min: 0.005, max: 20.0, default: 0.3 },
+    Param { name: "Pitch envelope", unit: "semitones", min: -48.0, max: 48.0, default: 0.0 },
+    Param { name: "Pitch attack", unit: "s", min: 0.0, max: 10.0, default: 0.0 },
+    Param { name: "Pitch decay", unit: "s", min: 0.005, max: 20.0, default: 0.5 },
+    Param { name: "Pitch sustain", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Pitch release", unit: "s", min: 0.005, max: 20.0, default: 0.3 },
+    Param { name: "Glide", unit: "s", min: 0.0, max: 5.0, default: 0.0 },
+    Param { name: "One voice", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
+    Param { name: "One-shot", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
+    Param { name: "Reverse", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
 ]
 
 priv const SAMPLED_PARAMS: [Param; 4] = [

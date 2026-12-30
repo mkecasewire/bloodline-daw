@@ -148,7 +148,7 @@ pub fn Session.render_input(s: Session, part: Part, mut out: [f64]) -> u64 {
         made.tracks.push(Track { gain: 0.0, ..plain_track(FIRST_RENDER, GROUP, []) })
         for x in keys.tracks { made.tracks.push(Track { group: if x.group == 0 { FIRST_RENDER } else { x.group }, ..x.clone() }) }
     }
-    write_plan(made, s.samples, s.lists, s.stretches, renders, 1.0, true, Take {}, mut out)
+    write_plan(made, s.samples, s.lists, s.stretches, renders, 1.0, true, Take {}, false, mut out)
 }
 
 // Automation of volume, pan and sends is not among them. It stays live.

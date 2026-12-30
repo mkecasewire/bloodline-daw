@@ -7,8 +7,14 @@ priv const STEP: u64 = 64
 priv struct Bus {
     left: [f32; 64] = [0.0; 64]
     right: [f32; 64] = [0.0; 64]
-    /// Frames until its latest input arrives.
+    /// Frames until its latest input arrives, and has gone through the devices whose place a stand-in takes.
     wait: u64 = 0
+    /// How much of its stand-in is heard, and the frames before that changes.
+    stand: Ramp = Ramp { now: 1.0, target: 1.0 }
+    hold: u64 = 0
+    /// Its `front` runs, and the frames since that last sounded.
+    awake: bool = false
+    quiet: u64 = 0
 }
 
 @derive(Copy)
