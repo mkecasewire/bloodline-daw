@@ -402,6 +402,78 @@ test('full disk (QuotaExceededError) in render-store and stretches is handled cl
   assertSameAudio(kept.get(31).channels[0], whole, 'job still finishes sample-exact when cache disk is full')
 })
 
+test('concurrent jobs both recover sample-exact when one hits QuotaExceededError and wipes shared cache', async () => {
+  const seconds = 20
+  const data = Float32Array.from({ length: seconds * RATE }, (_, i) => 0.3 * Math.sin((2 * Math.PI * 220 * i) / RATE))
+  const sample = { rate: RATE, channels: [data] }
+  let puts = 0
+  const progress = new Map()
+  const chunks = new Map()
+  const cache = {
+    getProgress: async (k) => progress.get(k),
+    putProgress: async (k, m) => (progress.set(k, structuredClone(m)), true),
+    getChunk: async (k, idx) => chunks.get(`${k}#${idx}`)?.map((ch) => ch.slice()),
+    putChunk: async (k, idx, ch) => {
+      puts++
+      if (puts === 3) {
+        // Simulate render-store clearAll() wiping all jobs' chunks on QuotaExceededError
+        progress.clear()
+        chunks.clear()
+        return false
+      }
+      chunks.set(`${k}#${idx}`, ch.map((c) => c.slice()))
+      return true
+    },
+    dropChunks: async () => {},
+  }
+  const kept = new Map()
+  const rows = [
+    { id: 32, sample: 1, speed: 1.25, semitones: 0, from: 0, dur: 0, part: false, at: 0, wait: 0, covered: false, heard: 2, silent: 0 },
+    { id: 33, sample: 1, speed: 1.25, semitones: 2, from: 0, dur: 0, part: false, at: 0, wait: 0, covered: false, heard: 2, silent: 0 },
+  ]
+  const stretches = createStretches({
+    app: {
+      ready: () => [],
+      next: () => rows,
+      started() {},
+      done: (id) => {
+        const idx = rows.findIndex((r) => r.id === id)
+        if (idx >= 0) rows.splice(idx, 1)
+        return true
+      },
+      drop() {},
+    },
+    store: { has: () => true, sample: async () => sample, putSample: async (id, made) => { kept.set(id, made) } },
+    cache,
+    maxBytes: 128 * 1024, // Forces eviction of early chunks so clearAll() actually drops them
+    room: () => 2,
+    audio: { sampleRate: () => RATE, provide: async () => {}, dropSample() {}, patch() {} },
+    wasm: async () => stretchModule,
+    report: assert.fail,
+    later: (fn) => fn(),
+    work: (question) => {
+      const step = openStretch(question)
+      return { step: async (channels) => step(channels), stop() {} }
+    },
+  })
+  await stretches.settled()
+  const whole0 = stretch(instantiate(engineModule), { speed: 1.25, semitones: 0 }, sample)[0]
+  const whole2 = stretch(instantiate(engineModule), { speed: 1.25, semitones: 2 }, sample)[0]
+  for (const [id, expected] of [[32, whole0], [33, whole2]]) {
+    const got = kept.get(id).channels[0]
+    assert.equal(got.length, expected.length, `job ${id} length matches`)
+    for (let at = 4000; at < got.length - 4000; at += 400) {
+      let sum = 0
+      for (let i = 0; i < 400; i++) sum += got[at + i] * got[at + i]
+      const rms = Math.sqrt(sum / 400)
+      assert.ok(rms > 0.12 && rms < 0.35, `job ${id} RMS ${rms.toFixed(3)} at ${at} (no silence/holes)`)
+    }
+    for (let i = 4001; i < got.length - 4000; i++) {
+      assert.ok(Math.abs(got[i] - got[i - 1]) < 0.15, `job ${id} discontinuity at ${i}`)
+    }
+  }
+})
+
 test('short fade where playhead catches up avoids a hard jump while keeping final sound exact', async () => {
   const seconds = 40
   const data = Float32Array.from({ length: seconds * RATE }, (_, i) => 0.4 * Math.sin((2 * Math.PI * 220 * i) / RATE))

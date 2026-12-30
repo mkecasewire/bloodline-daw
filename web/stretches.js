@@ -174,12 +174,14 @@ export function createStretches({
     job.done = next
   }
 
-  function handlePersistFailure(job) {
-    job.persistFailed = true
-    // Earlier chunks that were already evicted from RAM may have been wiped by QuotaExceededError.
-    const evicted = new Set([...job.persistedChunks].filter((idx) => !chunkLru.has(chunkKey(job, idx))))
-    job.persistedChunks.clear()
-    trimDone(job, evicted)
+  function handlePersistFailure() {
+    // QuotaExceededError clears the entire processed cache, so every active job must drop evicted persisted ranges.
+    for (const active of jobs.values()) {
+      active.persistFailed = true
+      const evicted = new Set([...active.persistedChunks].filter((idx) => !chunkLru.has(chunkKey(active, idx))))
+      active.persistedChunks.clear()
+      trimDone(active, evicted)
+    }
   }
 
   async function saveChunk(job, index, data, protect) {
@@ -187,9 +189,10 @@ export function createStretches({
     if (!cache || job.persistFailed) return
     const ok = await cache.putChunk(job.key, index, data)
     if (!ok) {
-      handlePersistFailure(job)
+      handlePersistFailure()
       return
     }
+    if (job.persistFailed) return
     job.persistedChunks.add(index)
     evictChunks(protect)
   }
@@ -208,7 +211,7 @@ export function createStretches({
       tails: [...job.tails.entries()],
     }
     const ok = await cache.putProgress(job.key, meta)
-    if (!ok) handlePersistFailure(job)
+    if (!ok) handlePersistFailure()
   }
 
   async function readOutput(job, from, count) {
@@ -559,9 +562,19 @@ export function createStretches({
       const oldEnd = await readOutput(job, end, overlap)
       put(blend(cut(end - at, length), oldEnd), end - at)
     }
+    const wasFailed = job.persistFailed
     await writeOutput(job, at, piece)
     job.run.at = at + length
-    add(job, at, at + length)
+    if (wasFailed || !job.persistFailed) {
+      add(job, at, at + length)
+    } else {
+      for (let pos = at; pos < at + length;) {
+        const idx = Math.floor(pos / CHUNK_FRAMES)
+        const segEnd = Math.min(at + length, (idx + 1) * CHUNK_FRAMES)
+        if (chunkLru.has(chunkKey(job, idx))) add(job, pos, segEnd)
+        pos = segEnd
+      }
+    }
     await saveProgress(job)
     if (job.started) {
       if (job.catchupTail && job.catchupAt !== undefined) {

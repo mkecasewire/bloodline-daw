@@ -16,7 +16,7 @@ export function stretchClip(engine, { settings: { ratio, semitones }, rate, chan
 
   const start = Math.round(offset * rate)
   const end = start + Math.round(dur * rate)
-  if (start < 0 || end < start || end > channels[0].length) throw Error('The selected range is outside the recording')
+  if (!(start >= 0 && end >= start && end <= channels[0].length)) throw Error('The selected range is outside the recording')
   const input = channels.map((channel) => channel.slice(start, end))
   // Keep both endpoints in seconds until bl_warp rounds the final frame.
   const output = warp(engine, { map: [0, 0, dur, target], semitones }, { rate, channels: input })
