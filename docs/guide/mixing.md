@@ -21,11 +21,26 @@ The short slider pans the sound between speakers. **C** is centre.
 Press **M** on the keyboard or choose **Mixer** from the project menu to see
 the tracks side by side. Use the wheel to reach more tracks. Drag a fader up
 or down, or click the number below it to type a level. **Main** controls the
-combined mix. If a meter hits red, lower the level. Click the overload mark
-to clear it and play the passage again. Click **Arrangement** to go back.
+combined mix. Click **Arrangement** to go back.
+
+The line in a meter stays at the highest peak, and the number above the fader
+says how high that was. If a meter hits red, lower the level. Click the number of any
+strip to reset the peaks of all, and play the passage again.
 
 You can change levels while listening. To keep those moves, click **Write** at the top of
 the mixer, or draw them in a lane. See [Automation](automation.md).
+
+## See more of the mixer
+
+- **Narrow** at the top makes all strips narrow, so that about 40 fit on a wide screen. To change just one, click
+  the number in its title, or **↔** when it is narrow. Point at anything in a narrow strip to read its full name.
+  A narrow strip has no **R** button.
+- Click the triangle of a group to hide its tracks, here and in the arrangement.
+- **Show** chooses what the strips show: **Effects**, **Effects on notes**, **Sends** and **Track delay**. What you leave out gives its
+  room to the faders, and still sounds. These choices last until you close the page.
+
+Drop audio files on the strip of a track to add them at the start marker, or where the song is playing. On a group, they become a new track
+in it. A return and **Main** take no clips: the files go to the project audio, and the line at the bottom says so.
 
 ## Control several tracks together
 
@@ -119,6 +134,15 @@ With a row selected, the up and down arrow keys select other effects.
 Hold **Alt** and use the arrows to move the selected effect. **Delete**
 removes it. In a short window the mixer hides the effects list.
 Use **FX** in the arrangement to reach it.
+
+In the mixer, the strip itself lists the effects:
+
+- The small picture is the curve of all its equalisers together, from low notes on the left to high on the right. Click it to
+  open the equaliser.
+- While the song plays, the bar under a compressor, limiter, gate or similar effect shows how much it turns down now. A full
+  bar is 24 dB. Point at the effect to read the number.
+- The square before a name switches the effect off and on. Click the name to open it. Drag the name to another place or another
+  strip, with **Ctrl** to copy it. With the keyboard, hold **Alt** and use the up and down arrows.
 
 ## Use an effect on another track
 

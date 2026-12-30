@@ -12,6 +12,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Make a sound metallic, robotic or hovering.** The new effect **Shifter** moves all frequencies by the same number of Hertz, for slow
   swirls and tunnels that rise without end, or rings like a bell. It can follow the beat or how loud the sound is.
   Read more in [Mixing](mixing.md).
+- **See what every strip of the mixer does.** Strips show the curve of their equalisers and how much compressors turn down now. Switch effects
+  there, or drag them to another strip. Peaks stay until you click their number. Make strips narrow to see about 40 at once.
+  [Narrow or wide strips in the mixer](app) Read more in [Mixing](mixing.md).
 - **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
   shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
   [Mixing](mixing.md).
