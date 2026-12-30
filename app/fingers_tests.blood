@@ -64,6 +64,19 @@ test "a finger takes hold of a fade wherever its handle shows" {
     assert !(r.m.grab_lane(r.m.timeline_x() + 4.0, LANES_Y + CLIP_HEAD_H + 4.0) is .Fade { .. })
 }
 
+test "a pen holds down piano keys and takes hold of everything else" {
+    let r = Rig.new()
+    r.finger(1440.0, 900.0)
+    r.m.marker = 4.0
+    r.m.new_notes(r.m.song.project().tracks[0].id)
+    r.redraw()
+    assert r.m.notes.is_some()
+    let (key, grid) = (FILES_W + 20.0, FILES_W + KEYS_W + 200.0)
+    let y = 900.0 - r.m.status_h() - r.m.notes_h() / 2.0
+    for kind in [1u32, 2] { assert r.m.zone_for(kind, key, y) == ZONE_PRESS && r.m.zone_for(kind, grid, y) != ZONE_PRESS }
+    assert r.m.zone_for(2, grid, LANES_Y + 45.0) == ZONE_HOLD && r.m.zone_for(1, grid, LANES_Y + 45.0) == ZONE_SCROLL
+}
+
 test "the place of a clip shows beside the finger that drags it, and not beside the mouse" {
     let r = Rig.new()
     r.finger(1440.0, 900.0)

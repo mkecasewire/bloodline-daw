@@ -22,7 +22,7 @@ pub const ZONE_SCROLL: u32 = 1
 /// Sideways it takes hold, up and down it scrolls.
 pub const ZONE_SIDEWAYS: u32 = 2
 /// Takes hold at once, for keys that sound.
-priv const ZONE_PRESS: u32 = 4
+pub const ZONE_PRESS: u32 = 4
 
 @derive(Copy)
 pub struct Fingers {
@@ -113,6 +113,12 @@ pub fn Model.zone(m: Model, x: f64, y: f64) -> u32 {
     }
     if m.lane_at(x, y) is .Some(held) { return if held { ZONE_HOLD } else { ZONE_SCROLL } }
     if m.grab_lane(x, y) is .Lane | .Body { .. } | .TakeLane { .. } | .AddLevel { .. } { ZONE_SCROLL } else { ZONE_HOLD }
+}
+
+/// The same for each kind of pointer of `app_pointer`. A pen takes hold of everything, and like a finger holds down the keys that sound.
+pub fn Model.zone_for(m: Model, kind: u32, x: f64, y: f64) -> u32 {
+    let zone = if kind == 1 || kind == 2 { m.zone(x, y) } else { ZONE_HOLD }
+    if kind == 2 && zone != ZONE_PRESS { ZONE_HOLD } else { zone }
 }
 
 priv fn Model.notes_zone(m: Model, x: f64, y: f64) -> u32 {
@@ -220,7 +226,7 @@ pub fn draw_rail(mut v: ui.View<Msg>, m: Model) -> bool {
 }
 
 /// Tells which pointer is used now, 0 the mouse, 1 a finger and 2 a pen, and where it is on the surface. Returns what a
-/// finger that sets off there does: 0 it takes hold, 1 it scrolls, 2 it takes hold sideways and scrolls up and down, 4 it presses at once.
+/// finger or a pen that sets off there does: 0 it takes hold, 1 it scrolls, 2 it takes hold sideways and scrolls up and down, 4 it presses at once.
 @export("app_pointer")
 pub fn app_pointer(handle: u64, kind: u32, x: f32, y: f32) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
@@ -242,7 +248,7 @@ pub fn app_pointer(handle: u64, kind: u32, x: f32, y: f32) -> u32 {
     }
     s.model.fingers.x = x.to_f64()
     s.model.fingers.y = y.to_f64()
-    if now { s.model.zone(x.to_f64(), y.to_f64()) } else { 0 }
+    s.model.zone_for(kind, x.to_f64(), y.to_f64())
 }
 
 /// The keys that the buttons at the bottom hold down: 1 Ctrl, or Cmd on a Mac, 2 Shift, 4 Alt.

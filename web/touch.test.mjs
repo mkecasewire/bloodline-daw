@@ -64,6 +64,10 @@ const cases = {
     [['down', 1, 10, 10, 0, { ...pen, zone: scroll }], ['move', 1, 12, 10, 20, pen], ['up', 1, 12, 10, 40, pen]],
     [['down', 10, 10], ['move', 12, 10], ['up', 12, 10]],
   ],
+  'a pen holds down a piano key as long as a finger does': [
+    [['down', 1, 10, 10, 0, { pen: true, zone: press }], ['time', 0, 0, 0, HOLD_MS], ['up', 1, 10, 10, 900, pen]],
+    [['down', 10, 10], ['up', 10, 10]],
+  ],
   'a pen held still opens the menu': [
     [['down', 1, 10, 10, 0, pen], ['time', 0, 0, 0, HOLD_MS], ['up', 1, 10, 10, 700, pen]],
     [['down', 10, 10], ['cancel'], ['menu', 10, 10]],

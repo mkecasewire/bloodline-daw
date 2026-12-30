@@ -109,6 +109,31 @@ test.describe('beside what holds a clip', () => {
   })
 })
 
+test.describe('piano keys', () => {
+  test.use({ viewport: { width: 1200, height: 900 } })
+
+  test('a key sounds as long as a pen is on it', async ({ page }) => {
+    await tap(page, named(page, 'Instrument track'))
+    // A double tap on its empty lane begins a clip and opens its notes.
+    const track = await named(page, 'Mute Instrument 1').boundingBox()
+    for (let i = 0; i < 2; i++) await page.touchscreen.tap(600, track.y + 40)
+    const keys = await page.getByRole('button', { name: 'Piano keys', exact: true }).or(page.getByLabel('Piano keys')).first().boundingBox()
+    const [x, y] = [keys.x + 20, keys.y + keys.height / 2]
+    const pen = (type, buttons) => cdp.send('Input.dispatchMouseEvent', { type, x, y, button: buttons ? 'left' : 'none', buttons, clickCount: 1, pointerType: 'pen' })
+    // A key that sounds is lit.
+    const shown = () => page.screenshot({ clip: { x: keys.x, y: y - 40, width: keys.width, height: 80 } })
+    await pen('mouseMoved', 0)
+    const quiet = await shown()
+    await pen('mousePressed', 1)
+    await expect.poll(async () => (await shown()).equals(quiet)).toBe(false)
+    const lit = await shown()
+    await page.waitForTimeout(900)
+    expect((await shown()).equals(lit)).toBe(true)
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1, pointerType: 'pen' })
+    await expect.poll(async () => (await shown()).equals(lit)).toBe(false)
+  })
+})
+
 for (const [width, height] of [[768, 1024], [1024, 768]]) {
   test.describe(`tablet, ${width} by ${height}`, () => {
     test.use({ viewport: { width, height } })

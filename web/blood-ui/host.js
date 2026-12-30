@@ -1347,8 +1347,7 @@ export async function start(opts = {}) {
       // Another finger or a palm beside one that holds something says nothing about the pointer in use.
       if (type === 'down' && (pen || !held)) {
         stopGlide()
-        if (pen) tell('pen', pt.x, pt.y)
-        event.zone = pen ? ZONE.hold : zoneAt(pt.x, pt.y)
+        event.zone = pen ? tell('pen', pt.x, pt.y) : zoneAt(pt.x, pt.y)
         clearTimeout(holding)
         holding = setTimeout(() => act(gesture({ type: 'time', t: e.timeStamp + HOLD_MS + 1 }), e), HOLD_MS)
         try { surface.setPointerCapture(e.pointerId) } catch {}
