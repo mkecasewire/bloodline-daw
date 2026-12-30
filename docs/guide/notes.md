@@ -50,6 +50,7 @@ less background sound.
 | Make it longer or shorter | Drag its right end. |
 | Copy it | Hold **Ctrl** and drag it, or see Copy and paste below. |
 | Make it louder or softer | Drag its column in the **Velocity** strip up or down. |
+| Make several louder bit by bit | Drag across the **Velocity** strip, starting beside a column. The columns follow the line. |
 | Remove it | Click it with **Select** on and press **Delete**. |
 | Select several | Choose **Select** and drag a box around them, or **Shift+click** each one. |
 | Type exact values | Select a note and click **Pitch**, **Start**, **Length** or **Velocity** on the left. |
@@ -57,6 +58,23 @@ less background sound.
 Notes snap to the grid shown beside **Draw**. Hold **Alt** to ignore it. **Quantise** pulls
 notes that are off the grid towards it, and shows the result before you choose **Apply**.
 Switch on **Scale** to keep new notes in the key you choose.
+
+With **Draw** on, dragging across the **Velocity** strip draws the columns by hand. If two or more notes are
+selected, only those change.
+
+## Bend notes and add vibrato
+
+1. Click **Velocity** at the left of the strip under the notes. Choose **Pitch bend** or **Modulation**.
+2. Click to add points and drag them. The middle of **Pitch bend** is in tune, the top is two semitones
+   up and the bottom two down. More **Modulation** means more vibrato.
+3. To correct a bend that went too far, drag its point back, or select it and type a value at the lower left.
+   **Delete** removes the selected points.
+
+Press **D** to draw freely and **V** to go back to points. **Shift+drag** selects time, and **Alt** ignores the
+grid. What you recorded with the wheels of a keyboard shows here too. The curves stay with the clip when you
+move, cut or copy it, and clips in the launcher play theirs as well.
+
+Instruments that run in the VST companion do not follow these curves yet.
 
 Drag past the edge of the grid to reach what is out of view: the grid scrolls along.
 

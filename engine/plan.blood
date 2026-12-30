@@ -356,7 +356,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         return .Err(PLAN_NOTE)
     }
 
-    let .Some((lanes, points)) = read_automation(words[lanes_at..points_at], words[points_at..cell_notes_at], track_count, devices, sends)
+    let .Some((lanes, points)) = read_automation(words[lanes_at..points_at], words[points_at..cell_notes_at], track_count, devices, sends, cell_count)
         else { return .Err(PLAN_AUTOMATION) }
 
     let loop_start = to_frame(words[5], rate)

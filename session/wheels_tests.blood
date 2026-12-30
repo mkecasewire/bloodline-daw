@@ -52,13 +52,22 @@ test "the wheels go with a clip that is cut in the middle of a bend, moved, copi
     assert s.set_bpm(60.0) && heard_wheel(s, 0.0).starts_with("4.0=0.0 8.0=0.5")
 }
 
-test "wheels stay with a clip that goes through a cell, and the cell sends none to the song" {
+test "wheels stay with a clip that goes through a cell, which plays them on its own time" {
     let (s, id) = bent()
     let track = s.project().tracks[0].id
     let row = s.add_row("Verse") ?? 0
     let cell = s.set_cell_clip(row, track, id) ?? 0
-    assert s.delete_clips([id]) && read_words(s, 0.0)[17] == 0.0
+    assert s.delete_clips([id])
     assert s.set_clip_notes(cell, tune([(1.0, 1.0, 70)]))
+    // The launcher gets both curves of it, from its own beginning.
+    let sent = read_words(s, 0.0)
+    assert sent[17] == 2.0 && sent[18] == 6.0
+    let lane = sent.len() - 10 - 4 - 2 * 6 - 4 * 2
+    assert sent.slice(lane, lane + 8) == [4.0, 0.0, 0.0, 2.0, 4.0, 0.0, 1.0, 4.0]
+    // Its curves can be changed there as well.
+    let w = Wheels { bend: turns([(0.0, 1.0)]), modulation: [] }
+    assert s.set_clip_wheels(cell, Wheels {}) && !s.has_wheels(cell) && s.set_clip_wheels(cell, w) && s.has_wheels(cell)
+    assert s.undo() && s.undo()
     let file = s.save()
     assert load_reason(mut s, file) == ""
     let back = s.add_cell_clip(row, track, track, 4.0) ?? 0

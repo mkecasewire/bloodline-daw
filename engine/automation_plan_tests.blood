@@ -62,7 +62,7 @@ test "refuse bad lane headers, targets, counts, duplicates and invalid points" {
         bad[at] = std.f64.NAN
         assert e.set_plan(bad) == PLAN_AUTOMATION
     }
-    for (at, value) in [(17u64, 2561.0f64), (18, 200_001.0), (17, 0.5), (18, std.f64.INFINITY)] {
+    for (at, value) in [(17u64, 35_329.0f64), (18, 200_001.0), (17, 0.5), (18, std.f64.INFINITY)] {
         let bad = w.clone()
         bad[at] = value
         assert e.set_plan(bad) == PLAN_AUTOMATION

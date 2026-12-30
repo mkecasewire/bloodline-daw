@@ -100,12 +100,14 @@ follows a sine instead of a straight line, for crossfades. Clips of one track ma
 A speed from 1/16 to 16 is accepted.
 Other speeds than 1 read between the frames of the sample, so the sound is higher or lower but in time.
 
-Up to 2,560 lanes share 200,000 points in lane order: 2,048 and 100,000 of automation, the rest for wheels.
+Up to 35,328 lanes share 200,000 points in lane order: 2,048 and 100,000 of automation, the rest for wheels.
 Each targets a different parameter.
 For `what = 0`, `index` names a track (`param` 0 volume or 1 pan) or the main track at `track_count` (volume only).
 For `what = 1`, `index` names a device row and `param` its catalog parameter. For `what = 2`, `index` names a send
 row in the original send order and `param` is 0 for level. For `what = 3`, `index` names an ordinary track and `param` is 0
-for the bend of its written notes, −1 to 1, or 1 for their modulation, 0 to 1. Lane edits require a whole plan with a new material number.
+for the bend of its written notes, −1 to 1, or 1 for their modulation, 0 to 1.
+`what = 4` is the same for the notes of a cell: `index` is its place among the cells, and times count from its beginning, again in every cycle.
+Lane edits require a whole plan with a new material number.
 A device that is switched off has no lanes. Every lane has at least one point. Times increase, with two equal times allowed for a jump. The first value
 ends the incoming line and the second applies from that time on. Outside the points the endpoint values hold.
 
@@ -230,7 +232,8 @@ session edit, so undo and save need no separate preset field.
   of the clip needs nothing more. `set_clip_wheels` replaces them, `placed_wheels` gives them in beats of the song and
   `wheel_curve` makes a thin curve of the positions a wheel sent. New notes leave them alone. A project holds up to 100,000
   points of wheels, stored and as placed. A wheel stays where one clip leaves it until the next clip of the track starts.
-  A cell keeps the wheels of its list for a copy back to the song, but the launcher plays its notes without them.
+  The notes of a cell follow the wheels of its own list, not those of the song below it. `clip_wheels` and
+  `set_clip_wheels` take the clip of a cell too.
 
 ## Automation in `session`
 
@@ -767,6 +770,11 @@ it. `on_notes` hands what `take` returns to `Session.set_clip_notes`. `sync_note
 every frame: it shows the clip again when the project changed in any other way, follows the selection to another note clip,
 shows the other selected note clips behind it, and closes the panel when its clip is gone or another panel has opened.
 `new_notes` makes a clip, and a synth if the track has no instrument, as one undo step.
+
+`app/note_lanes.blood` holds the strip under the notes: their velocities, or the bend or modulation wheel. `Roll.curve` is an
+`AutoLane` with the id `NOTE_LANE`, whose messages go to `on_note_lane`. It shows the part of the curve inside the clip
+(`window`), and `joined` puts a change back into the whole one, so what a trimmed clip hides is still there. The result goes
+to `Session.set_clip_wheels`. Call `Roll.place_curve` after every change of the view.
 
 Its keys work only while the grid or the velocity lane has the focus, so the arrows and Delete still act on clips
 elsewhere. Quantising, scales, transposing, chord names and cutting overlaps come from `notes/`. With **Scale** on, drawn

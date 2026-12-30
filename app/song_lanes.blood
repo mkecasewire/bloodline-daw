@@ -244,6 +244,7 @@ pub fn Model.toggle_track_autos(mut m: Model, track: u32) {
 
 /// Handles a message of a lane.
 pub fn Model.on_auto(mut m: Model, id: u32, move msg: LaneMsg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if id == NOTE_LANE { return m.on_note_lane(move msg, move cmds) }
     if !(msg is .Hover { .. }) {
         if m.drag.is_some() { return cmds }
         m.finish_edit()

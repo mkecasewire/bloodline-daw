@@ -1,0 +1,212 @@
+/// The strip under the notes of the note editor: their velocities, or the curve of the bend or modulation wheel. The curves
+/// are automation lanes on a copy of the clip's wheels.
+namespace app;
+
+/// Height of the strip while it shows a curve.
+priv const CURVE_H: f64 = 84.0
+/// The lane of the note editor, among those of the song, which count from 1.
+pub const NOTE_LANE: u32 = 0
+
+/// What the strip under the notes shows.
+@derive(Copy, Eq)
+pub enum RollLane { Velocity, Bend, Modulation }
+
+/// The strips to choose from, with the short name beside them.
+pub const ROLL_LANES: [(str, str, RollLane); 3] = [("Velocity", "Velocity", .Velocity), ("Pitch bend", "Bend", .Bend), ("Modulation", "Mod.", .Modulation)]
+
+/// The curve of a new note editor in the element `home`.
+pub fn new_curve(home: ui.Id) -> AutoLane {
+    let parts = home.child("roll").child("parts")
+    let l = AutoLane.new(NOTE_LANE, parts.child("work").child("bottom").child("curve"), parts.child("side"), "Pitch bend", .Bend, 0.0)
+    l.fixed = true
+    l.h = CURVE_H
+    l
+}
+
+/// Height of the strip under the notes.
+pub fn Roll.lane_h(r: Roll) -> f64 { if r.lane is .Velocity { VELOCITY_H } else { CURVE_H } }
+
+pub fn Roll.on_curve(r: Roll) -> bool { !(r.lane is .Velocity) }
+
+priv fn Roll.turns(r: Roll) -> [session.Point] { if r.lane is .Bend { r.wheels.bend.view_of() } else { r.wheels.modulation.view_of() } }
+
+/// Chooses what the strip shows.
+pub fn Roll.show_lane(mut r: Roll, lane: RollLane) {
+    if r.lane == lane { return }
+    r.lane = lane
+    r.curve.knob = if lane is .Bend { .Bend } else { .Modulation }
+    r.curve.name = if lane is .Bend { "Pitch bend" } else { "Modulation" }
+    let _ = r.curve.show([])
+    r.curve.notice = ""
+    r.fit_curve()
+    // The grid has another height now.
+    r.settle()
+}
+
+/// Shows the wheels of the clip that `show` was called with last. A selection stays if the curve is the same.
+pub fn Roll.show_wheels(mut r: Roll, w: session.Wheels) {
+    r.wheels = w.clone()
+    r.fit_curve()
+}
+
+priv fn Roll.fit_curve(mut r: Roll) {
+    if !r.on_curve() { return }
+    let xs = window(r.turns(), r.from - r.origin, r.to - r.origin, r.origin)
+    let same = if r.curve.drag is .Some(d) { same_curve(d.before, xs) } else { same_curve(r.curve.list, xs) }
+    if !same { let _ = r.curve.show(xs) }
+}
+
+// Whether they are the same but for rounding.
+priv fn same_curve(a: [session.Point], b: [session.Point]) -> bool {
+    if a.len != b.len { return false }
+    for i in 0..a.len { if std.f64.abs(a[i].beat - b[i].beat) > SAME || a[i].value != b[i].value { return false } }
+    true
+}
+
+/// Puts the curve under the part of the grid in view. Call it before drawing.
+pub fn Roll.place_curve(mut r: Roll) {
+    if !r.on_curve() || r.zoom <= 0.0 { return }
+    r.curve.colour = r.colour
+    r.curve.drawing = r.drawing
+    r.curve.place(r.grid_w(), r.zoom, r.left, r.beats_per_bar, r.unit(false), r.playhead ?? r.marker)
+}
+
+/// Handles a message to the curve. The wheels to store, if it changed them.
+pub fn on_curve(mut r: Roll, move msg: LaneMsg, move cmds: ui.Cmds<Msg>) -> (ui.Cmds<Msg>, Option<session.Wheels>) {
+    if !r.on_curve() || r.zoom <= 0.0 { return (cmds, .None) }
+    if !(msg is .Hover { .. }) {
+        cancel_roll(mut r)
+        finish_typing(mut r)
+        drop_quantise(mut r)
+        r.menu = .None
+        r.notice = ""
+        r.revision += 1
+    }
+    let out = on_lane(mut r.curve, move msg, move cmds)
+    // One tool for the notes and what is under them.
+    r.drawing = r.curve.drawing
+    let made = r.curve.take() ?? return (out, .None)
+    let xs = joined(r.turns(), made, r.from - r.origin, r.to - r.origin, r.origin)
+    let w = r.wheels.clone()
+    if r.lane is .Bend { w.bend = xs } else { w.modulation = xs }
+    (out, .Some(w))
+}
+
+// The part of a curve between two beats of its list, moved by `by`, with points at a cut that show what is left there.
+priv fn window(xs: [session.Point], from: f64, to: f64, by: f64) -> Vec<session.Point> {
+    if xs.len == 0 { return [] }
+    let (before, after) = (xs[0].beat < from - SAME, xs[xs.len - 1].beat > to + SAME)
+    let out: Vec<session.Point> = if before { [session.Point { beat: from, value: curve_at(xs, from, true) }] } else { [] }
+    for p in xs { if p.beat > (if before { from + SAME } else { from - SAME }) && p.beat < (if after { to - SAME } else { to + SAME }) { out.push(p) } }
+    if after { out.push(session.Point { beat: to, value: curve_at(xs, to, false) }) }
+    [session.Point { beat: std.f64.clamp(p.beat + by, 0.0, session.MAX_BEATS), ..p } for p in out]
+}
+
+// The reverse of `window`: `made` takes the place of the curve between two beats, and what the clip does not show stays as it
+// was, for when its edges are pulled out again.
+priv fn joined(xs: [session.Point], made: [session.Point], from: f64, to: f64, by: f64) -> Vec<session.Point> {
+    let (before, after) = (xs.len > 0 && xs[0].beat < from - SAME, xs.len > 0 && xs[xs.len - 1].beat > to + SAME)
+    let mine = [session.Point { beat: p.beat - by, ..p } for p in made]
+    // Without points a wheel is at rest.
+    if mine.is_empty() && !before && !after { return [] }
+    if mine.is_empty() { mine.push(session.Point { beat: from, value: 0.0 }) }
+    let inside = [session.Point { beat: std.f64.clamp(p.beat, from, to), ..p } for p in mine if p.beat > from - SAME && p.beat < to + SAME]
+    // Points beyond the clip count as far as they are heard in it.
+    let (first, last) = (mine[0].beat, mine[mine.len() - 1].beat)
+    if (before || first < from - SAME) && (inside.is_empty() || inside[0].beat > from) {
+        let rest = std.mem.replace(mut inside, [session.Point { beat: from, value: curve_at(mine, from, true) }])
+        for p in rest { inside.push(p) }
+    }
+    if (after || last > to + SAME) && inside[inside.len() - 1].beat < to { inside.push(session.Point { beat: to, value: curve_at(mine, to, false) }) }
+    // At a cut there is room for one point on each side.
+    if before && inside.len() > 1 && inside[1].beat == from { let _ = inside.drop_front(1) }
+    if after && inside.len() > 1 && inside[inside.len() - 2].beat == to { inside.truncate(inside.len() - 1) }
+    let out = [p for p in xs if p.beat < from - SAME]
+    if before && curve_at(xs, from, false) != inside[0].value { out.push(session.Point { beat: from, value: curve_at(xs, from, false) }) }
+    for p in inside { out.push(p) }
+    if after && curve_at(xs, to, true) != inside[inside.len() - 1].value { out.push(session.Point { beat: to, value: curve_at(xs, to, true) }) }
+    for p in xs { if p.beat > to + SAME { out.push(p) } }
+    out
+}
+
+// Velocities
+
+/// The velocity at a height in the strip.
+priv fn velocity_at(y: f64) -> f64 { std.f64.clamp((VELOCITY_H - y) / COLUMN_H, SOFTEST, 1.0) }
+
+// Sets the velocities between two places to the line from one to the other: of the selected notes if there
+// are several, or of all. A single one is often only the note drawn last.
+priv fn draw_velocities(mut r: Roll, picked: [bool], a: (f64, f64), b: (f64, f64)) {
+    let (low, high) = if a.0 <= b.0 { (a, b) } else { (b, a) }
+    let all = [x for x in picked if x].len() < 2
+    for i in 0..r.list.len() {
+        // The middle of its column.
+        let x = r.x_of(r.list[i].start + r.origin) + 3.0
+        if !(all || picked[i]) || x < low.0 - 3.0 || x > high.0 + 3.0 { continue }
+        let part = if high.0 - low.0 < 1.0 { 1.0 } else { std.f64.clamp((x - low.0) / (high.0 - low.0), 0.0, 1.0) }
+        r.list[i].velocity = velocity_at(low.1) + (velocity_at(high.1) - velocity_at(low.1)) * part
+    }
+}
+
+// Drawing
+
+/// Draws the strip with its name in the row it is called in.
+pub fn draw_note_lane(mut v: ui.View<Msg>, r: Roll) {
+    let h = r.lane_h()
+    v.col("name", ui.Box { w: px(KEYS_W), h: .Fill, pad: ui.Insets { left: 3.0, top: 4.0, right: 4.0, bottom: 0.0 } }) { mut v =>
+        block(mut v, KEYS_W - 1.0, 0.0, 1.0, h, rgb(RULE))
+        for (name, short, lane) in ROLL_LANES { if lane == r.lane {
+            value_button(mut v, "lane", "$name, choose what shows under the notes", short, .Field, KEYS_W - 8.0, 21.0, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center), ask(.Open { menu: .Lane }))
+        } }
+    }
+    if !r.on_curve() { return draw_velocity(mut v, r) }
+    v.stack("curve", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        draw_lane(mut v, r.curve)
+        v.stack("outside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            paint_outside(mut v, r, h)
+            block(mut v, 0.0, 0.0, r.grid_w(), 1.0, rgb(RULE))
+        }
+    }
+}
+
+/// The selected point of the curve in numbers, beside the grid.
+pub fn draw_curve_values(mut v: ui.View<Msg>, r: Roll) {
+    if !r.on_curve() { return }
+    v.col("auto-head", ui.Box { w: .Fill, h: px(26.0) }) { mut v =>
+        v.row("point", ui.Box { h: px(19.0), gap: 6.0, align: .Center }) { mut v => draw_lane_values(mut v, r.curve, FILES_W - 21.0) }
+    }
+}
+
+// The line a drag puts the velocities on.
+priv fn paint_ramp(mut v: ui.View<Msg>, r: Roll) {
+    let .Some(d) = r.drag else { return }
+    if !(d.grab is .Ramp) || r.drawing || !d.moved { return }
+    let (a, b) = ((r.x_of(d.beat), VELOCITY_H - velocity_at(d.from.y) * COLUMN_H), (d.at.x, VELOCITY_H - velocity_at(d.at.y) * COLUMN_H))
+    v.canvas_static("ramp", ui.Size { w: r.grid_w().to_f32(), h: VELOCITY_H.to_f32() }, |mut c| {
+        c.line(ui.canvas.Pt.new(a.0.to_f32(), a.1.to_f32()), ui.canvas.Pt.new(b.0.to_f32(), b.1.to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ON) })
+    })
+}
+
+// The panel
+
+/// Handles a message of the curve under the notes.
+pub fn Model.on_note_lane(mut m: Model, move msg: LaneMsg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if !(msg is .Hover { .. }) {
+        if m.drag.is_some() { return cmds }
+        m.finish_edit()
+        m.notice = ""
+    }
+    let held = std.mem.replace(mut m.notes, .None)
+    let .Some(n) = move held else { return cmds }
+    let (out, wheels) = on_curve(mut n.roll, move msg, move cmds)
+    // A value typed for the notes ends with the press.
+    if n.roll.take() is .Some(xs) { let _ = m.song.set_clip_notes(n.clip, xs) }
+    if wheels is .Some(w) && !m.song.set_clip_wheels(n.clip, w) {
+        n.roll.notice = "A project holds up to ${session.MAX_TURNS} points of bends and modulation."
+        // Shows the stored curve again.
+        n.seen = 0
+    }
+    m.notes = .Some(move n)
+    out
+}

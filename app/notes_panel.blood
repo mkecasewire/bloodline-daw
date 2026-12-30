@@ -29,7 +29,7 @@ pub fn Model.notes_h(m: Model) -> f64 {
     if !shows { 0.0 } else if m.h < LOW_H { NOTES_LOW_H } else { NOTES_H }
 }
 
-priv fn Model.with_notes(mut m: Model, change: |mut NotesPanel| -> ()) {
+fn Model.with_notes(mut m: Model, change: |mut NotesPanel| -> ()) {
     let held = std.mem.replace(mut m.notes, .None)
     let .Some(n) = move held else { return }
     change(mut n)
@@ -202,12 +202,14 @@ pub fn Model.sync_notes(mut m: Model) {
         n.shown = move shown
         // Showing drops the selection and a drag, so changes elsewhere in the project must not.
         if !n.roll.shows(xs, c.start, c.offset, c.dur) && !n.roll.show(xs, c.start, c.offset, c.dur) { return }
+        if m.song.clip_wheels(n.clip) is .Some(w) { n.roll.show_wheels(w) }
         n.roll.settle()
         n.seen = m.song.revision()
     }
     n.roll.playhead = .Some(m.playhead())
     n.roll.marker = m.marker
     n.roll.playing = m.clock.playing
+    n.roll.place_curve()
     m.notes = .Some(move n)
 }
 
@@ -226,6 +228,7 @@ priv fn Model.sync_cell(m: Model, mut n: NotesPanel) -> bool {
         n.roll.clips = []
         n.shown = []
         if !n.roll.shows(xs, 0.0, x.offset, x.dur) && !n.roll.show(xs, 0.0, x.offset, x.dur) { return false }
+        if m.song.clip_wheels(n.clip) is .Some(w) { n.roll.show_wheels(w) }
         n.roll.settle()
         n.seen = m.song.revision()
     }
@@ -234,6 +237,7 @@ priv fn Model.sync_cell(m: Model, mut n: NotesPanel) -> bool {
     n.roll.playhead = if on { .Some(p.progress * x.dur) } else { .None }
     n.roll.marker = n.marker
     n.roll.playing = on && m.clock.playing
+    n.roll.place_curve()
     true
 }
 
@@ -254,7 +258,7 @@ pub fn Model.notes_scroll(m: Model) -> bool { if m.notes is .Some(n) { n.roll.dr
 /// Scrolls the note grid for `s` seconds if a drag has left it.
 pub fn Model.scroll_notes(mut m: Model, s: f64) {
     if !m.notes_scroll() { return }
-    m.with_notes { mut n => let _ = n.roll.scroll_drag(s) }
+    m.with_notes { mut n => let _ = n.roll.scroll_drag(s); n.roll.place_curve() }
     m.stale = true
 }
 
@@ -271,7 +275,7 @@ pub fn Model.wheel_notes(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u
     let end = m.h - STATUS_H
     let top = end - m.notes_h()
     if y < top || y >= end { return false }
-    m.with_notes { mut n => let _ = n.roll.wheel(x, y - top - 1.0 - TABS_H, dx, dy, mods) }
+    m.with_notes { mut n => let _ = n.roll.wheel(x, y - top - 1.0 - TABS_H, dx, dy, mods); n.roll.place_curve() }
     m.stale = true
     true
 }

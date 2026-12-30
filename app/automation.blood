@@ -30,6 +30,9 @@ pub enum LaneKnob {
     /// The volume of a track or the level of a send.
     Gain
     Pan
+    /// The pitch wheel under notes, from −1 to 1 for two semitones either way, and the modulation wheel from 0 to 1.
+    Bend
+    Modulation
     /// A setting of a kind of device in `catalog`.
     Setting { kind: u32, index: u32 }
 }
@@ -136,6 +139,8 @@ pub struct AutoLane {
     pub choices: Vec<LaneChoice> = []
     /// Its height, which dragging the bottom edge changes.
     pub h: f64 = 104.0
+    /// Its height stays as it is.
+    pub fixed: bool = false
     pub drawing: bool = false
     /// Why the last action did nothing.
     pub notice: str = ""
@@ -274,7 +279,8 @@ pub fn LaneKnob.param(k: LaneKnob) -> Option<catalog.Param> {
 pub fn LaneKnob.accepts(k: LaneKnob, value: f64) -> bool {
     match k {
         .Gain => value >= 0.0 && value <= session.MAX_GAIN
-        .Pan => value >= -1.0 && value <= 1.0
+        .Pan | .Bend => value >= -1.0 && value <= 1.0
+        .Modulation => value >= 0.0 && value <= 1.0
         .Setting { .. } => if k.param() is .Some(p) { p.accepts(value) } else { false }
     }
 }
@@ -283,7 +289,8 @@ pub fn LaneKnob.accepts(k: LaneKnob, value: f64) -> bool {
 pub fn LaneKnob.up(k: LaneKnob, p: Option<catalog.Param>, value: f64) -> f64 {
     match k {
         .Gain => fader_at(value)
-        .Pan => (value + 1.0) / 2.0
+        .Pan | .Bend => (value + 1.0) / 2.0
+        .Modulation => value
         .Setting { .. } => if p is .Some(x) { std.f64.clamp(travel_of(x, value), 0.0, 1.0) } else { 0.0 }
     }
 }
@@ -292,7 +299,8 @@ pub fn LaneKnob.up(k: LaneKnob, p: Option<catalog.Param>, value: f64) -> f64 {
 pub fn LaneKnob.value(k: LaneKnob, p: Option<catalog.Param>, up: f64) -> f64 {
     match k {
         .Gain => fader_gain(up)
-        .Pan => std.f64.clamp(up, 0.0, 1.0) * 2.0 - 1.0
+        .Pan | .Bend => std.f64.clamp(up, 0.0, 1.0) * 2.0 - 1.0
+        .Modulation => std.f64.clamp(up, 0.0, 1.0)
         .Setting { .. } => if p is .Some(x) { if x.whole { std.f64.round(value_at(x, up)) } else { value_at(x, up) } } else { 0.0 }
     }
 }
@@ -304,7 +312,7 @@ priv fn LaneKnob.settle(k: LaneKnob, value: f64) -> f64 { if k.param() is .Some(
 priv fn LaneKnob.straight(k: LaneKnob, p: Option<catalog.Param>) -> bool {
     match k {
         .Gain => false
-        .Pan => true
+        .Pan | .Bend | .Modulation => true
         .Setting { .. } => if p is .Some(x) { !x.whole && std.f64.abs(travel_of(x, (x.min + x.max) / 2.0) - 0.5) < 0.01 } else { true }
     }
 }
@@ -316,6 +324,8 @@ pub fn LaneKnob.text(k: LaneKnob, value: f64) -> str {
     match k {
         .Gain => gain_text(value)
         .Pan => pan_text(value)
+        .Bend => "${if value > 0.0 { "+" } else { "" }}${short_number(value * 2.0, 2)} st"
+        .Modulation => "${short_number(value * 100.0, 0)}%"
         .Setting { kind, index } => {
             let .Some(p) = k.param() else { return "" }
             if is_switch(p) { if value >= 0.5 { "On" } else { "Off" } } else if p.whole { choice_text(kind, index, value) } else { setting_text(p, value) }
@@ -331,6 +341,8 @@ pub fn LaneKnob.parse(k: LaneKnob, text: str) -> Option<f64> {
         .Pan => if plain == "c" { .Some(0.0) }
             else if plain.ends_with("l") { if parse_number(plain, "l") is .Some(x) { .Some(-x / 50.0) } else { .None } }
             else if parse_number(plain, "r") is .Some(x) { .Some(x / 50.0) } else { .None }
+        .Bend => if parse_number(plain, "st") is .Some(x) { .Some(x / 2.0) } else { .None }
+        .Modulation => if parse_number(plain, "%") is .Some(x) { .Some(x / 100.0) } else { .None }
         .Setting { .. } => {
             let .Some(p) = k.param() else { return .None }
             if is_switch(p) && plain == "on" { .Some(1.0) } else if is_switch(p) && plain == "off" { .Some(0.0) } else { parse_setting(p, plain) }
@@ -343,6 +355,8 @@ priv fn LaneKnob.help(k: LaneKnob) -> str {
     match k {
         .Gain => "Type a level in decibels, up to 12, or off."
         .Pan => "Type a position from 50L to 50R, or C."
+        .Bend => "Type a bend from -2 to 2 semitones."
+        .Modulation => "Type a strength from 0 to 100%."
         .Setting { .. } => {
             let .Some(p) = k.param() else { return "" }
             if is_switch(p) { "Type on or off." } else if p.whole { "Type a number from ${short_number(p.min, 0)} to ${short_number(p.max, 0)}." }
@@ -435,7 +449,11 @@ priv fn AutoLane.plot_h(l: AutoLane) -> f64 { l.h - 1.0 - 2.0 * AUTO_PAD }
 
 priv fn AutoLane.y_of(l: AutoLane, p: Option<catalog.Param>, value: f64) -> f64 { AUTO_PAD + (1.0 - l.knob.up(p, value)) * l.plot_h() }
 
-priv fn AutoLane.value_of(l: AutoLane, y: f64) -> f64 { l.knob.value(l.knob.param(), 1.0 - (y - AUTO_PAD) / l.plot_h()) }
+priv fn AutoLane.value_of(l: AutoLane, y: f64) -> f64 {
+    let value = l.knob.value(l.knob.param(), 1.0 - (y - AUTO_PAD) / l.plot_h())
+    // A pixel beside the middle would leave the notes a little out of tune.
+    if l.knob is .Bend && std.f64.abs(value) * l.plot_h() < 5.0 { 0.0 } else { value }
+}
 
 priv fn AutoLane.some_step(l: AutoLane) -> f64 { if l.step > 0.0 { l.step } else { 0.25 } }
 
@@ -454,7 +472,7 @@ priv fn lane_hit(l: AutoLane, x: f64, y: f64) -> LaneGrab {
         }
     }
     if best is .Some(ix) { return .Point { ix } }
-    if y >= l.h - EDGE_PX { return .Edge }
+    if !l.fixed && y >= l.h - EDGE_PX { return .Edge }
     let beat = l.beat_at(x)
     if !l.drawing && l.span is .Some(s) && beat >= s.0 && beat < s.1 { .Span } else { .Empty }
 }
@@ -1112,7 +1130,7 @@ pub fn draw_lane_head(mut v: ui.View<Msg>, l: AutoLane) {
             v.describe(0, "Chooses the parameter of this lane")
             button(mut v, "hide", "Hide", .Plain, 60.0, 23.0, false, l.ask(.Hide))
         }
-        v.row("point", ui.Box { h: px(19.0), gap: 6.0, align: .Center }) { mut v => draw_lane_values(mut v, l) }
+        v.row("point", ui.Box { h: px(19.0), gap: 6.0, align: .Center }) { mut v => draw_lane_values(mut v, l, 224.0) }
         v.row("tools", ui.Box { h: px(22.0), gap: 6.0 }) { mut v =>
             if l.asking {
                 button(mut v, "delete-now", "Delete ${count_text(l.list.len())}", .Record, 146.0, 22.0, false, l.ask(.ClearNow))
@@ -1129,24 +1147,24 @@ pub fn draw_lane_head(mut v: ui.View<Msg>, l: AutoLane) {
 }
 
 // The value at the playhead, or those of the selected point.
-priv fn draw_lane_values(mut v: ui.View<Msg>, l: AutoLane) {
+priv fn draw_lane_values(mut v: ui.View<Msg>, l: AutoLane, w: f64) {
     let mine = l.chosen_count
     let .Some(ix) = l.shown() else {
         write(mut v, l.knob.text(l.now()), 2.0, 2.0, 120.0, 15.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
-        write(mut v, if mine > 0 { "$mine selected" } else { count_text(l.list.len()) }, 124.0, 2.0, 98.0, 15.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
+        write(mut v, if mine > 0 { "$mine selected" } else { count_text(l.list.len()) }, w - 100.0, 2.0, 98.0, 15.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
         return
     }
     for (key, name, field) in [("beat", "Position", PointField.Beat), ("value", "Value", .Value)] {
         if l.typing is .Some(x) && x.field == field {
             let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
-            let spec = ui.FieldSpec { w: px(109.0), h: px(19.0), style, font: .Some(ui.Font.sized(11.0, ui.FACE_MONO)) }
+            let spec = ui.FieldSpec { w: px((w - 6.0) / 2.0), h: px(19.0), style, font: .Some(ui.Font.sized(11.0, ui.FACE_MONO)) }
             v.text_field("edit", name, x.text, spec, |move change| l.ask(.Typed { change }))
             v.on_key(.Enter, ui.Mods {}, l.ask(.EditDone))
             v.on_key(.Tab, ui.Mods {}, l.ask(.TypedTab))
             v.on_key(.Escape, ui.Mods {}, l.ask(.Escape))
         } else {
             group(mut v, key) { mut v =>
-                value_button(mut v, "press", name, l.field_text(l.list[ix], field), .Field, 107.0, 17.0, ui.Font.aligned(11.0, ui.FACE_MONO, .Center), l.ask(.Edit { field }))
+                value_button(mut v, "press", name, l.field_text(l.list[ix], field), .Field, (w - 10.0) / 2.0, 17.0, ui.Font.aligned(11.0, ui.FACE_MONO, .Center), l.ask(.Edit { field }))
             }
         }
     }
