@@ -48,14 +48,14 @@ pub const VOCODER: u32 = 21
 pub const WARMTH: u32 = 31
 /// Moving filter with LFO, envelope follower, drive and morphing response.
 pub const FILTER: u32 = 22
+/// Strings, tubes, plates and bars that ring with the sound.
+pub const RESONATORS: u32 = 27
 /// Reverb for huge, shimmering and frozen places.
 pub const SPACE: u32 = 24
 /// Two voices at other pitches beside the sound.
 pub const PITCHER: u32 = 25
 /// Moves all frequencies by the same number of Hz, or multiplies the sound with a wave.
 pub const SHIFTER: u32 = 26
-/// Strings, tubes, plates and bars that ring with the sound.
-pub const RESONATORS: u32 = 27
 /// Modulates level, stereo pan or both, free or in time with the song.
 pub const TREMOLO: u32 = 28
 /// Rotating speaker cabinet with horn, drum and tube drive.
@@ -81,7 +81,8 @@ pub const EFFECTS: [u32; 36] = [
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
     AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, SPACE,
     PITCHER, SHIFTER, RESONATORS, TREMOLO, WORN, STEP_FX, WARMTH, DRUM_BUS,
-    GRAINS, DISTORTION, ROTARY, SPECTRAL, CLIPPER,
+    GRAINS, DISTORTION, ROTARY, SPECTRAL,
+    CLIPPER,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -158,10 +159,10 @@ pub fn kind_name(kind: u32) -> Option<str> {
         DUCKER => .Some("Duck to the beat")
         VOCODER => .Some("Vocoder")
         FILTER => .Some("Filter")
+        RESONATORS => .Some("Resonators")
         SPACE => .Some("Space")
         PITCHER => .Some("Pitch and harmony")
         SHIFTER => .Some("Shifter")
-        RESONATORS => .Some("Resonators")
         TREMOLO => .Some("Tremolo and pan")
         ROTARY => .Some("Rotating speaker")
         DRUM_BUS => .Some("Drum bus")
@@ -180,6 +181,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         NOTE_LENGTH => .Some("Note length")
         NOTE_PITCH => .Some("Pitch")
         NOTE_RANDOM => .Some("Random")
+        NOTE_PASS => .Some("Which notes")
         ORGAN => .Some("Organ")
         PIANO => .Some("Electric piano")
         SYNTH => .Some("Synth")
@@ -222,10 +224,10 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         DUCKER => ducker_param(index)
         VOCODER => vocoder_param(index)
         FILTER => filter_param(index)
+        RESONATORS => resonators_param(index)
         SPACE => space_param(index)
         PITCHER => pitcher_param(index)
         SHIFTER => shifter_param(index)
-        RESONATORS => resonators_param(index)
         TREMOLO => tremolo_param(index)
         ROTARY => rotary_param(index)
         DRUM_BUS => drum_bus_param(index)
@@ -236,7 +238,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         STEP_FX => step_param(index)
         WARMTH => warmth_param(index)
         SPECTRAL => spectral_param(index)
-        NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM => note_effect_param(kind, index)
+        NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM | NOTE_PASS => note_effect_param(kind, index)
         ORGAN | PIANO => keys_param(kind, index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
         DRUMS => if index < DRUM_PADS * PAD_PARAMS { .Some(pad_param(index)) } else { .None }

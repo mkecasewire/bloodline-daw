@@ -377,7 +377,7 @@ pub enum Msg {
     /// The theme by its number in `app_appearance`, and the size of the interface in percent.
     UseTheme { theme: u32 }
     UseSize { percent: u32 }
-    /// The interface language code for `app_language` (0 English, 1 German, 2 Spanish).
+    /// The interface language code for `app_language` (0 English, 1 German, 2 Spanish, 6 Dutch).
     UseLanguage { lang: u32 }
     /// Sends the sound to a device of the list, counted from 1; 0 is the computer's own choice.
     UseOutput { place: u32 }
@@ -716,6 +716,8 @@ pub fn Model.reset_view(mut m: Model) {
     m.disarm()
     m.capture = Capture {}
     m.forget_played()
+    // Another song has other curves of notes.
+    for n in mut m.copied_notes { n.curve = 0 }
     close_listen(mut m)
     cancel_tool(mut m)
     cancel_align(mut m)
@@ -731,6 +733,9 @@ pub fn Model.reset_view(mut m: Model) {
     m.sampled.players = []
     if m.preview.playing && m.preview.sound.is_some() { m.hear_builtin(false) }
     m.builtin.wishes.clear()
+    m.builtin.parked.clear()
+    m.builtin.known.clear()
+    m.builtin.fit.forget()
     m.render = .None
     clear_check(mut m)
     m.preview = Preview { gain: m.preview.gain, auto: m.preview.auto }

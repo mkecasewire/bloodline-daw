@@ -53,14 +53,14 @@ pub const VOCODER: u32 = catalog.VOCODER
 pub const WARMTH: u32 = catalog.WARMTH
 /// Moving filter with LFO, envelope follower, drive and morphing response.
 pub const FILTER: u32 = catalog.FILTER
+/// Strings, tubes, plates and bars that ring with the sound.
+pub const RESONATORS: u32 = catalog.RESONATORS
 /// Reverb for huge, shimmering and frozen places.
 pub const SPACE: u32 = catalog.SPACE
 /// Two voices at other pitches beside the sound.
 pub const PITCHER: u32 = catalog.PITCHER
 /// Moves all frequencies by the same number of Hz, or multiplies the sound with a wave.
 pub const SHIFTER: u32 = catalog.SHIFTER
-/// Strings, tubes, plates and bars that ring with the sound.
-pub const RESONATORS: u32 = catalog.RESONATORS
 /// Level tremolo, equal-power stereo pan, harmonic crossover and beat-synced shapes.
 pub const TREMOLO: u32 = catalog.TREMOLO
 /// Rotating speaker cabinet with independent horn and drum rotors.
@@ -120,10 +120,10 @@ priv enum Unit {
     Ducker(Ducker)
     Vocoder(vocoder.Device)
     Filter(Filter)
+    Resonators(Resonators)
     Space(Space)
     Pitcher(Pitcher)
     Shifter(Shifter)
-    Resonators(Resonators)
     Tremolo(Tremolo)
     Rotary(Rotary)
     DrumBus(DrumBus)
@@ -191,9 +191,9 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
             .Vocoder(move u)
         }
         catalog.FILTER => .Filter(new_filter(hz))
+        catalog.RESONATORS => .Resonators(new_resonators(hz))
         catalog.SPACE => .Space(new_space(hz))
         catalog.SHIFTER => .Shifter(new_shifter(hz))
-        catalog.RESONATORS => .Resonators(new_resonators(hz))
         catalog.TREMOLO => .Tremolo(new_tremolo(hz))
         catalog.ROTARY => .Rotary(new_rotary(hz))
         catalog.DRUM_BUS => .DrumBus(new_drum_bus(hz))
@@ -338,6 +338,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             filter_set(mut u, i, value, snap)
             d.unit = .Filter(move u)
         }
+        .Resonators(u) => {
+            resonators_set(mut u, i, value, snap)
+            d.unit = .Resonators(move u)
+        }
         .Space(u) => {
             space_set(mut u, i, value, snap)
             d.unit = .Space(move u)
@@ -345,10 +349,6 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .Shifter(u) => {
             shifter_set(mut u, i, value, snap)
             d.unit = .Shifter(move u)
-        }
-        .Resonators(u) => {
-            resonators_set(mut u, i, value, snap)
-            d.unit = .Resonators(move u)
         }
         .Tremolo(u) => {
             tremolo_set(mut u, i, value, snap)
@@ -573,6 +573,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             filter_process(mut u, mut left, mut right, beat, bpm)
             d.unit = .Filter(move u)
         }
+        .Resonators(u) => {
+            resonators_process(mut u, mut left, mut right)
+            d.unit = .Resonators(move u)
+        }
         .Space(u) => {
             space_set_tempo(mut u, bpm, fresh)
             space_process(mut u, mut left, mut right)
@@ -581,10 +585,6 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
         .Shifter(u) => {
             shifter_process(mut u, mut left, mut right, beat, bpm)
             d.unit = .Shifter(move u)
-        }
-        .Resonators(u) => {
-            resonators_process(mut u, mut left, mut right)
-            d.unit = .Resonators(move u)
         }
         .Tremolo(u) => {
             tremolo_process_at(mut u, mut left, mut right, beat, bpm)
@@ -752,6 +752,10 @@ pub fn Device.reset(mut d: Device) {
             filter_reset(mut u)
             d.unit = .Filter(move u)
         }
+        .Resonators(u) => {
+            resonators_reset(mut u)
+            d.unit = .Resonators(move u)
+        }
         .Space(u) => {
             space_reset(mut u)
             d.unit = .Space(move u)
@@ -759,10 +763,6 @@ pub fn Device.reset(mut d: Device) {
         .Shifter(u) => {
             shifter_reset(mut u)
             d.unit = .Shifter(move u)
-        }
-        .Resonators(u) => {
-            resonators_reset(mut u)
-            d.unit = .Resonators(move u)
         }
         .Tremolo(u) => {
             tremolo_reset(mut u)

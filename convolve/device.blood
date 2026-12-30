@@ -247,8 +247,22 @@ pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32]) {
         right[i] = input_sample(right[i])
     }
     if d.active.core is .None { return }
-    if fading == 0 && d.dry.left == 0 && d.wet.left == 0 && d.dry.now == 0.0 && d.wet.now == 1.0 {
+    if fading == 0 && d.dry.left == 0 && d.wet.left == 0 {
+        let dry = d.dry.now
+        let wet = d.wet.now
+        if dry == 0.0 && wet == 1.0 {
+            d.active.run(mut left, mut right)
+            return
+        }
+        for i in 0..n {
+            d.dry_l[i] = left[i]
+            d.dry_r[i] = right[i]
+        }
         d.active.run(mut left, mut right)
+        for i in 0..n {
+            left[i] = dry * d.dry_l[i] + wet * left[i]
+            right[i] = dry * d.dry_r[i] + wet * right[i]
+        }
         return
     }
     for i in 0..n {

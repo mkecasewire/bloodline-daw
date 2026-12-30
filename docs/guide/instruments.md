@@ -39,6 +39,9 @@ silent until you choose an instrument again.
 - **FM synth** uses four oscillators called operators. **Two pairs**, **Three mods**
   and **Stack** change which operators alter the pitch of others. **Additive**
   mixes the four directly. Try changing one operator’s ratio for a different tone.
+  It has 51 sounds. The last forty go by kind: keys, basses, bells and mallets, plucks, pads, leads, a drum and
+  two effects. A harder key makes them brighter as well as louder. Try **Barking reed keys**, **Snarling bass**,
+  **Island steel pan** and **Frosty pad**. The basses and leads play one note at a time: turn **One voice** off for chords.
 - **Wavetable** moves through a set of wave shapes. Try a preset, then change
   the position in a table or the mix between the two oscillators.
 - **Organ** mixes nine drawbars. Raise the shorter stops for brightness.
@@ -144,6 +147,16 @@ use **Replace** to choose an available one.
 **Drum machine** has 16 pads on MIDI keys 36 to 51. Choose a pad to edit it.
 Pick **Kick**, **Snare**, **Hat**, **Clap**, **Tom** or **Cymbal** as the source
 for a built-in sound. **Tight kit** has shorter hits than **Studio kit**.
+
+Click the name of the kit for sixteen more: House, Deep house, Techno, Hard techno, Trap, Drill, Boom bap, Lo-fi,
+Drum and bass, Breaks, Garage, Disco, Eighties, Rock, Brushes and Percussion. Each has its own sounds with the
+same drums on the same pads, so a beat works on all of them. Percussion has hand drums, shakers and bells there.
+
+- The kit is there at once, and one undo takes it back. Its sounds are made on your computer and join the pads
+  one after another; no connection is needed. Below the pads you see how many are still being made.
+- The sounds become files in **Project audio** and are saved with the song. Replace or change any pad as you like.
+- If some could not be made, or the song was closed too early, press **Make them** below the pads.
+- **Ctrl+K** finds the kits too: type **Use drum kit** and a name.
 
 Choose a pad and layer, then assign a recording as for the sampler.
 This sets the source to **Sample**. A drop on another pad fills its first

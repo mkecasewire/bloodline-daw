@@ -572,6 +572,16 @@ test('cancelling stops at once, before or during writing, and leaves no file', a
   }
 })
 
+test('notes that bend on their own do so in the files, too', async () => {
+  const lanes = [[6, 1, 0, 0, 0, 0.5, 7], [6, 2, 0, 0, -3]]
+  const song = (lanes) => planOf([track(1), track(2), track(3)], [clip(0, 1, 0, 0.6)],
+    { devices: [[1, ...SYNTH], [2, ...SYNTH]], notes: [[1, 0.1, 1.2, 60], [1, 0.3, 1.2, 64], [2, 0.2, 1, 50]], lanes })
+  const whole = mix(song(lanes), 0, 2 * RATE)
+  assert.ok(difference([mix(song([]), 0, 2 * RATE)], whole) > 0.05)
+  const { stems } = await run({ plan: song(lanes), saved: savedOf('Song', ['Drums', 'Keys', 'Bass']), bits: 32, range: [0, 2] })
+  assert.ok(difference(stems, whole) < 1e-6)
+})
+
 test('wheels in the notes and lines in the clips are in the files as they are in the mix', async () => {
   const wheels = [[3, 1, 0, 0, 0, 0.8, 1], [3, 1, 1, 0, 0.7]]
   const lines = [[5, 1, 0, 0.6, 0, 1.7, 1.5], [5, 2, 0, 0, 1, 1.5, 0]]

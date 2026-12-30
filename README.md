@@ -221,7 +221,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Organ**, **Electric piano**, **Strings** | Keys, and plucked or struck sounds |
 | **Winds and brass** | Flutes, reeds and brass, alone with slurs or as a section |
 | **Sampler** | One recording across the keyboard |
-| **Drum machine** | 16 pads with built-in drums or your own recordings, up to eight layers each |
+| **Drum machine** | 18 kits for styles from trap to brushes, or your own recordings on 16 pads, up to eight layers each |
 | **Granular** | Clouds of sound made from a recording |
 | **Voices** | A choir or a singing robot, from one to eight singers for each note |
 | **SF2 / SFZ** | Recorded pianos, strings and kits from a file. Drop the `.sf2` file, or the whole folder of an `.sfz`. |
@@ -308,10 +308,10 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 | --- | --- |
 | At the top | Equaliser, Compressor, Delay, Reverb, Limiter, and **VST3 plugin…** |
 | **Loudness** | Gate, Transient shaper, Dynamic EQ, Multiband compressor, Duck to the beat, Drum bus |
-| **Colour** | Saturator, Distortion, Bitcrusher, Glitch, Amp, Shifter, Resonators, Worn tape and vinyl, Bass and air |
+| **Colour** | Saturator, Distortion, Bitcrusher, Glitch, Amp, Resonators, Shifter, Worn tape and vinyl, Bass and air |
 | **Movement** | Chorus, Flanger, Phaser, Step effect |
 | **Space and voice** | Grain cloud, De-esser, Stereo tool, Room, Vocoder, Space, Freeze and blur, Pitch and harmony |
-| **Notes** | Arpeggiator, Chord, Scale, Note echo, Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |
+| **Notes** | Arpeggiator, Chord, Scale, Note echo, Velocity, Note length, Pitch, Random, Which notes. These change notes before the instrument plays them. |
 
 - **On** switches an effect off for a moment, so you can compare. **A** and **B** hold two versions of its settings.
 - **Match level** makes the effect as loud as the sound without it, for a fair comparison.

@@ -11,7 +11,7 @@ test "instrument names and recording slots follow the saved codes" {
     assert param(DRUMS, 208) is .None && param(FM, 60) is .None
     assert param(STRINGS, 11) is .None && param(GRANULAR, 23) is .None
     assert param(DRUMS, std.u32.MAX) is .None
-    assert preset_count(DRUMS) == 0 && preset_count(FM) == 11
+    assert preset_count(DRUMS) == 0 && preset_count(FM) == 51
     assert preset_count(STRINGS) == 10 && preset_count(GRANULAR) == 8
     // 111 and 112 are not free: songs keep these numbers.
     assert CHOIR == 113 && kind_name(CHOIR) == .Some("Voices") && sample_count(CHOIR) == 0

@@ -230,10 +230,10 @@ In a narrow window some of the numbers are left out.
 | **Vocoder** | Make a synth speak with the voice from another track. |
 | **Worn tape and vinyl** | Make a clean sound old, like a tape, a record, a radio or an early sampler, and stop it like a record. |
 | **Filter** | Sweep, wobble or morph the tone with an LFO, envelope follower and drive. |
+| **Resonators** | Let drums or noise ring in a chord, like strings, tubes, plates or bars. |
 | **Space** | Make a sound huge, let it shimmer, or hold it for ever. |
 | **Pitch and harmony** | Add an octave, a harmony in the key of the song or wide doubles. |
 | **Shifter** | Move all frequencies by the same number of Hertz for swirls, tunnels and metal, or switch on **Ring** for robots and bells. |
-| **Resonators** | Let drums or noise ring in a chord, like strings, tubes, plates or bars. |
 | **Tremolo and pan** | Move level or stereo position in time with the song or at a free rate, with harmonic split and dynamic speed. |
 | **Rotating speaker** | Spin the sound through a horn and drum. Switch **Speed** between **Slow**, **Fast** and **Stop**, or adjust **Drive**, **Balance** and microphone placement. |
 | **Drum bus** | Make drums hit harder with one effect. |
@@ -391,22 +391,6 @@ In key needs one note at a time, such as a singer, a bass or a lead.
 Each voice also has fine tuning in cents, a place between left and right, and up to 100 ms of delay. Automation can move
 everything but **Smooth**.
 
-## Make drums hit
-
-Put **Drum bus** on a drum track, or on a group that holds all the drums. **Choose sound** has six places to start, such as
-**Glue a whole kit** and **Heavier kick**. Then turn one slider at a time:
-
-- **Drive** makes the drums denser. **Character** changes how: **Soft**, **Warm** or **Hard**. **Crunch** does it for the
-  middles and highs only and leaves the kick alone.
-- **Hit** above 0 brings out the stick and the beater. Below 0 it softens them.
-- **Boom** adds a low note to every kick. **Boom note** is its pitch and **Boom decay** how long it rings. **Boom in A**, or
-  whatever the [key of the song](notes.md) is, picks the nearest note that fits. Without a key, the button asks for one.
-- **Damp** takes off the highs. All the way right it is off.
-- **Squeeze** evens out loud and quiet hits.
-
-**Drive**, **Crunch**, **Hit** and **Squeeze** keep the drums about as loud as they were, so that you hear the sound and not the
-level. **Boom** adds to it. Lower **Mix** to put the result under the original drums.
-
 ## Let drums and noise sing
 
 **Resonators** are six strings, tubes, plates or bars that ring with whatever you play into them. A drum loop then rings
@@ -423,6 +407,22 @@ Each of the six has its own **Level** and **Pan**, and **Fine** tunes it by up t
 
 For a melody, put the effect on noise with **Melody from noise** and draw the notes as automation of **Root**. A limiter inside
 keeps the ringing below the maximum level when a sound hits the notes exactly.
+
+## Make drums hit
+
+Put **Drum bus** on a drum track, or on a group that holds all the drums. **Choose sound** has six places to start, such as
+**Glue a whole kit** and **Heavier kick**. Then turn one slider at a time:
+
+- **Drive** makes the drums denser. **Character** changes how: **Soft**, **Warm** or **Hard**. **Crunch** does it for the
+  middles and highs only and leaves the kick alone.
+- **Hit** above 0 brings out the stick and the beater. Below 0 it softens them.
+- **Boom** adds a low note to every kick. **Boom note** is its pitch and **Boom decay** how long it rings. **Boom in A**, or
+  whatever the [key of the song](notes.md) is, picks the nearest note that fits. Without a key, the button asks for one.
+- **Damp** takes off the highs. All the way right it is off.
+- **Squeeze** evens out loud and quiet hits.
+
+**Drive**, **Crunch**, **Hit** and **Squeeze** keep the drums about as loud as they were, so that you hear the sound and not the
+level. **Boom** adds to it. Lower **Mix** to put the result under the original drums.
 
 ## Make it sound old
 

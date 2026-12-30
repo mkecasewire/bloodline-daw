@@ -131,7 +131,6 @@ priv fn filled(kind: u32, name: str, first: [f64], more: [(u32, f64)]) -> Preset
 }
 
 priv const SYNTH_NEW: u32 = 10
-priv const FM_NEW: u32 = 5
 
 /// Sounds with unison, one voice and movement. The first list reads as in `PRESETS`.
 priv fn new_synth_preset(index: u32) -> Preset {
@@ -203,10 +202,10 @@ pub fn preset_count(kind: u32) -> u32 {
         MULTIBAND => MULTIBAND_PRESET_COUNT
         VOCODER => VOCODER_SOUNDS.len().to_u32()
         FILTER => FILTER_SOUNDS.len().to_u32()
+        RESONATORS => RESONATORS_SOUNDS.len().to_u32()
         SPACE => SPACE_SOUNDS.len().to_u32()
         PITCHER => PITCHER_SOUNDS.len().to_u32()
         SHIFTER => SHIFTER_SOUNDS.len().to_u32()
-        RESONATORS => RESONATORS_SOUNDS.len().to_u32()
         TREMOLO => TREMOLO_SOUNDS.len().to_u32()
         ROTARY => ROTARY_SOUNDS.len().to_u32()
         DRUM_BUS => DRUM_BUS_SOUNDS.len().to_u32()
@@ -218,7 +217,7 @@ pub fn preset_count(kind: u32) -> u32 {
         WARMTH => WARMTH_SOUNDS.len().to_u32()
         SPECTRAL => SPECTRAL_SOUNDS.len().to_u32()
         SYNTH => PRESETS.len().to_u32() + SYNTH_NEW
-        FM => FM_PRESETS.len().to_u32() + FM_NEW
+        FM => FM_EARLIER + FM_MORE
         WAVETABLE => WT_PRESET_COUNT
         ORGAN | PIANO => keys_count(kind)
         STRINGS => STRINGS_PRESETS.len().to_u32()
@@ -306,6 +305,7 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     if kind == FM {
+        if index >= FM_EARLIER { return .Some(more_fm_preset(index - FM_EARLIER)) }
         if i >= FM_PRESETS.len() { return .Some(new_fm_preset(index - FM_PRESETS.len().to_u32())) }
         return .Some(filled(FM, FM_PRESETS[i].name, FM_PRESETS[i].values, []))
     }
