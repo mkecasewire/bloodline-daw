@@ -142,6 +142,22 @@ same again. Switching is no undo step. Settings that are automated follow their 
 Only the one you hear is saved with the song. Before you close the page, switch to the one you want to keep.
 **Reset settings** brings back the settings that the effect or instrument began with.
 
+## See what an effect does
+
+Play the song and open an effect. The line above its controls shows what it does to the sound:
+
+- **Turns down** shows how much a compressor, limiter, gate, de-esser, multiband compressor, dynamic EQ or **Duck to the
+  beat** lowers the sound now. The mark, and the number after **most**, show the most of the last three seconds.
+- **In** and **Out** are the levels before and after the effect. After three seconds you also read how much louder or
+  quieter the effect makes the sound.
+- **Match level** changes the output of the effect by that difference. Louder often seems better, so match the level first
+  and then use **On** and **Off** to judge the effect itself. It is there for effects with a **Makeup** or **Output** setting and
+  for the multiband compressor. **Makeup** only goes up, so it cannot make a sound quieter.
+
+**Compressor** and **Gate** also draw level in against level out. The square is the sound now. Drag sideways in the drawing to
+move the threshold. Behind the curve of the **Equaliser** you see the sound itself: areas for before, a line for after.
+In a narrow window some of the numbers are left out.
+
 ## Choose a built-in effect
 
 | Effect | What to try |

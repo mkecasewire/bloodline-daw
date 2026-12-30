@@ -485,6 +485,8 @@ bl_skip_late(h, on: bool) -> bool                whole plans from now on leave o
 bl_latency(h) -> u32                             frames from timeline to output, for the newest plan
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
 bl_measure(h, on: bool) -> bool                  measures the main track, from nothing if it already did, or stops
+bl_watch(h, device: u32) -> bool                 measures what one effect does, from nothing, or none for 0
+bl_watched(h, mut out: [f32]) -> u32             what it did since the last call; 0 when not watching
 bl_measure_audio(h, left: [f32], right: [f32]) -> bool    up to 4096 frames that do not come from the timeline
 bl_measured(h, mut out: [f32]) -> u32            the measurements; 0 when not measuring
 bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32
@@ -733,6 +735,13 @@ dB; and 31 bands of the spectrum from 20 Hz to 20 kHz in dB. −120 is silence. 
 after it are measured, after the main fader and without the metronome. Playing from 0 s starts again, by a play, a seek or a count-in; loops and other seeks
 continue. `bl_measure` allocates, `bl_render` does not. Without a measurement there is only a check in each render step.
 
+`bl_watched` writes 68 numbers about the effect that is open in the app: the most it turned down since the last call, in dB,
+and the peak of the sound it goes by, which is another track's if it follows one; the level before and after it over 300 ms, and the
+loudness before and after over three seconds, −120 until those have passed; then 31 bands from 20 Hz to 20 kHz before it
+and 31 after it. Levels are in dB, −120 for silence. Only one effect is watched; the app asks the host for it with request 227 when
+another effect is opened, and with 0 when none is. `bl_watch` allocates, `bl_render` does not. At rest every level
+goes to −120. `web/worklet.js` sends the numbers with its reports, about 30 times a second.
+
 `bl_plan` codes: 1 bad handle, 2 wrong length, 3 version, 4 header, 5 track, 6 clip (including speed),
 7 device, 8 send or group, 9 note, 10 automation, 11 material mismatch, 12 cell. Limits: 256 tracks, 10,000 clips, gain
 0..100, times 0..1,000,000 s. There is no limiter, so output can pass ±1.0. Send at most one plan per animation frame.
@@ -774,6 +783,7 @@ app_effect(h) -> u32                             next request to the host, 0 whe
 app_effect_arg(h) -> f64                         argument of the effect just returned
 app_transport(h, position_s: f64, playing: bool)
 app_meters(h, peaks: [f32])                      layout of bl_meters
+app_effect_meters(h, device: u32, values: [f32]) -> bool    layout of bl_watched; empty for device 0 when none is watched
 app_measured(h, kind: u32, values: [f32]) -> bool    layout of bl_measured; 0 what plays, 1 the exported file, empty if that failed
 app_preview_sample(h) -> u32                     selected audio file, 0 for none
 app_preview_state(h, id: u32, position_s: f64, playing: bool)     file player status
@@ -989,8 +999,11 @@ held overload marks. The arrangement's view waits unchanged. The effects panel o
 
 The effects panel (`app/devices.blood`) takes the place of the clip detail. It shows the chain of one track, or of the
 main track, and the settings of one effect in it. Which track and effect it shows is part of the view. Names, units and
-ranges come from `catalog`, so a new kind of effect appears without new code; only the equaliser has a drawing of its
+ranges come from `catalog`, so a new kind of effect appears without new code; a few have a drawing of their
 own, which repeats the formula of `fx/equaliser.blood`.
+
+`app/effect_meters.blood` draws what the open effect does and matches its level. The difference in loudness counts only once three
+seconds were heard with the settings as they are, so that an old sound never sets a new level.
 
 The instrument tab (`app/instrument.blood`) targets the same track before its effects. It shares the setting
 controls and edit gestures in `app/devices.blood`. Only the tab, settings page, pad and layer selection belong

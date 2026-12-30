@@ -256,6 +256,8 @@ pub struct Engine {
     priv mix_r: Vec<f32>
     /// One while the loudness panel is open, otherwise none.
     priv measured: Vec<meter.Meter> = []
+    /// The effect someone looks at, otherwise none.
+    priv watch: Vec<Watch> = []
     priv inputs: Vec<Input>
     /// The sound of an instrument outside the engine that is played by hand.
     priv played: Input
@@ -863,6 +865,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
             for x in mut e.inputs { x.at = done }
             e.played.at = done
             e.render_run(mut left[done..done + take], mut right[done..done + take])
+            if !e.watch.is_empty() { settle_watch(mut e.watch[0], take) }
             // Before the metronome, which is not part of the song.
             if !e.measured.is_empty() { let _ = e.measured[0].feed(left[done..done + take], right[done..done + take]) }
         }
@@ -913,6 +916,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
             if dipping { e.activate() } else { e.begin_change() }
         }
     }
+    if !e.watch.is_empty() && !e.live() { rest_watch(mut e.watch[0]) }
     for x in mut e.inputs { x.frames = 0 }
     e.played.frames = 0
     for o in mut e.current.outsides { o.frames = 0 }
@@ -998,7 +1002,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
         feed_keys(mut e.current.keys, i, false, e.mix_l[0..n], e.mix_r[0..n])
         hear_track(mut e.current.plan.followers, i, false, e.mix_l[0..n], e.mix_r[0..n])
         read_keys(mut e.current.keys, e.current.key_of, e.current.strips[i].chain, n)
-        let heard = run_chain(mut e.current.strips[i].chain, e.current.slots, mut e.units, rest, clock, e.current.plan.paces,
+        let heard = run_chain(mut e.current.strips[i].chain, e.current.slots, mut e.units, mut e.watch, rest, clock, e.current.plan.paces,
                               e.current.keys, e.current.key_of, e.current.late, mut e.mix_l[0..n], mut e.mix_r[0..n])
         feed_keys(mut e.current.keys, i, true, e.mix_l[0..n], e.mix_r[0..n])
         hear_track(mut e.current.plan.followers, i, true, e.mix_l[0..n], e.mix_r[0..n])
@@ -1032,7 +1036,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
         if b.stand.left > 0 { for _ in 0..n { let _ = held_ramp(mut b.hold, mut b.stand) } }
     }
     read_keys(mut e.current.keys, e.current.key_of, e.current.main, n)
-    let _ = run_chain(mut e.current.main, e.current.slots, mut e.units, rest, clock, e.current.plan.paces,
+    let _ = run_chain(mut e.current.main, e.current.slots, mut e.units, mut e.watch, rest, clock, e.current.plan.paces,
                       e.current.keys, e.current.key_of, e.current.late,
                       mut e.current.buses[0].left[0..n], mut e.current.buses[0].right[0..n])
     for i in 0..n {

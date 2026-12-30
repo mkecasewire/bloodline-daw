@@ -30,6 +30,8 @@ class Player extends AudioWorkletProcessor {
     // Messages about samples that still have to be carried out, in order.
     this.incoming = []
     this.measuring = false
+    // The effect the page looks at, or 0.
+    this.watching = 0
     this.load = createLoad(sampleRate)
     // How much gives way because the computer is too slow. It goes back to 0 only at rest, so it cannot flutter.
     this.level = 0
@@ -93,6 +95,10 @@ class Player extends AudioWorkletProcessor {
         return
       case 'measure':
         this.measuring = !!x.bl_measure(handle, message.action) && !!message.action
+        this.report()
+        return
+      case 'watch':
+        this.watching = x.bl_watch(handle, message.device) ? message.device >>> 0 : 0
         this.report()
         return
       case 'hear':
@@ -312,6 +318,7 @@ class Player extends AudioWorkletProcessor {
       state.switches = switches
     }
     if (this.measuring) state.measured = pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
+    if (this.watching) state.effect = { device: this.watching, values: pull(x, Float32Array, (ptr, length) => x.bl_watched(handle, ptr, length)) }
     this.port.postMessage(state, [peaks.buffer])
   }
 

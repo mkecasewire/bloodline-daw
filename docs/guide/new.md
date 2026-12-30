@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **See what an effect does to the sound.** Read how much a compressor turns down, watch the sound behind the equaliser's curve,
+  and press **Match level** to compare fairly. [Effects of the track](app) Read more in [Mixing](mixing.md).
 - **See only the keys you use while writing notes.** Fold hides the other rows, and shows a drum machine as its pads by name.
   Open the notes of a clip first. [Fold: only the keys that are used, on or off](app) Read more in [Writing notes](notes.md).
 - **Export each part of the song as its own file.** Get several formats at once, with artist, title and a cover picture in the files.

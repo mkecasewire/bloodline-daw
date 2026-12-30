@@ -239,12 +239,21 @@ pub fn effect_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     }
 }
 
+// From which width of the window there is room for the line about the setting that is not saved.
+priv const NOTE_FROM: f64 = 1600.0
+
+/// How wide `draw_compare` is, with the gap after it.
+pub fn Model.compare_w(m: Model, device: u64) -> f64 {
+    let (has_b, _) = m.song.compared(device)
+    170.0 + if has_b { 90.0 + if m.w >= NOTE_FROM { 190.0 } else { 0.0 } } else { 0.0 }
+}
+
 /// A and B of the open device, beside the tabs.
 pub fn draw_compare(mut v: ui.View<Msg>, m: Model, d: Dock) {
     if m.song.device(d.device).is_none() { return }
     let (has_b, b) = m.song.compared(d.device)
     v.row("compare", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-        if has_b && m.w >= 1100.0 { line(mut v, "note", "${if b { "A" } else { "B" }} is not saved with the song", 11.0, 0, DIM_TEXT) }
+        if has_b && m.w >= NOTE_FROM { line(mut v, "note", "${if b { "A" } else { "B" }} is not saved with the song", 11.0, 0, DIM_TEXT) }
         group(mut v, "sides") { mut v =>
             for side in [false, true] {
                 let name = if side { "B" } else { "A" }
