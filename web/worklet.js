@@ -1,10 +1,11 @@
 // The audio thread: runs engine.wasm and reports position and meters.
+import { createEars } from './ears.js'
 import { Engine } from './engine.js'
 import { HeardInputs } from './heard-inputs.js'
 import { createLoad } from './load.js'
 import { BusStream, PlayedStream } from './played-stream.js'
 import { warmUp } from './warm.js'
-import { alloc, pull } from './wasm.js'
+import { alloc, lend, pull } from './wasm.js'
 
 const REPORTS_PER_SECOND = 30
 // Of `bl_launch`: ask again before the next block.
@@ -32,6 +33,9 @@ class Player extends AudioWorkletProcessor {
     this.measuring = false
     // The effect the page looks at, or 0.
     this.watching = 0
+    // How many sources the Meters panel looks at, and how the person listens.
+    this.views = 0
+    this.ears = createEars()
     this.load = createLoad(sampleRate)
     // How much gives way because the computer is too slow. It goes back to 0 only at rest, so it cannot flutter.
     this.level = 0
@@ -102,6 +106,14 @@ class Player extends AudioWorkletProcessor {
       case 'watch':
         this.watching = x.bl_watch(handle, message.device) ? message.device >>> 0 : 0
         this.report()
+        return
+      case 'view':
+        if (message.anew) lend(x, [new Uint32Array(0)], (ptr, length) => x.bl_view(handle, ptr, length))
+        this.views = lend(x, [Uint32Array.from(message.sources)], (ptr, length) => x.bl_view(handle, ptr, length)) ? message.sources.length : 0
+        this.report()
+        return
+      case 'ears':
+        this.ears.set(message.way)
         return
       case 'hear':
         this.heard.set(message.inputs)
@@ -327,6 +339,7 @@ class Player extends AudioWorkletProcessor {
     }
     if (this.measuring) state.measured = pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
     if (this.watching) state.effect = { device: this.watching, values: pull(x, Float32Array, (ptr, length) => x.bl_watched(handle, ptr, length)) }
+    if (this.views) state.views = Array.from({ length: this.views }, (_, i) => pull(x, Float32Array, (ptr, length) => x.bl_viewed(handle, i, ptr, length)))
     this.port.postMessage(state, [peaks.buffer])
   }
 
@@ -364,6 +377,7 @@ class Player extends AudioWorkletProcessor {
       const song = outputs[1]
       for (let i = 0; i < this.outlets; i++) this.engine.outlet(i, song[2 * i], song[2 * i + 1])
       for (const bus of this.buses.values()) bus.after(this.engine, left.length)
+      this.ears.apply(left, right)
       if (this.incoming.length) this.takeIn()
       this.elapsed += left.length
       // Once stopped, one last report shows the meters at zero and then the page can rest.
