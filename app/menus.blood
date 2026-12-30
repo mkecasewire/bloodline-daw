@@ -90,7 +90,8 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
     let .Some(t) = m.song.track(id) else { return }
     let row = m.song.project().tracks.find_index({ x => x.id == id }) ?? 0
     let w = 6.0 * 26.0 + 14.0
-    panel(mut v, m, m.w - HEADS_W + 10.0, LANES_Y + m.row_y(row) + 32.0, w, 3.0 * ITEM_H + 66.0) { mut v =>
+    let under = if m.is_folded(id) { FOLD_H - 1.0 } else { 32.0 }
+    panel(mut v, m, m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under, w, 3.0 * ITEM_H + 66.0) { mut v =>
         item(mut v, "rename", "Rename", w, false, Msg.Edit { what: .Track { id } })
         item(mut v, "duplicate", "Duplicate", w, false, Msg.DuplicateTrack { id })
         item(mut v, "delete", "Delete", w, false, Msg.DeleteTrack { id })
@@ -110,7 +111,7 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
 }
 
 priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
-    let rows: [(str, str); 20] = [
+    let rows: [(str, str); 23] = [
         ("Space", "Play from the start marker, or stop"),
         ("Shift+Space", "Continue from where playback stopped"),
         ("Home", "Move the start marker to the beginning"),
@@ -131,8 +132,11 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
         ("W", "Show the whole song"),
         ("Drag the ruler", "Sideways to scroll, up or down to zoom"),
         ("Double-click a slider", "Reset it"),
+        ("Drag a track's edge", "Change its height, by the lower edge of its header"),
+        ("Alt+click a triangle", "Fold or open all tracks"),
+        ("Alt+wheel on tracks", "Change the height of all of them"),
     ]
-    panel(mut v, m, (m.w - 420.0) / 2.0, 80.0, 420.0, 20.0 * 20.0 + 74.0) { mut v =>
+    panel(mut v, m, (m.w - 420.0) / 2.0, 80.0, 420.0, 20.0 * rows.len().to_f64() + 74.0) { mut v =>
         v.stack("list", ui.Box { h: .Fill }) { mut v =>
             write(mut v, "Keyboard and mouse", 16.0, 12.0, 300.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
             for i in 0..rows.len() {
@@ -140,7 +144,7 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
                 write(mut v, rows[i].0, 16.0, y, 130.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
                 write(mut v, rows[i].1, 150.0, y, 260.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             }
-            let pad = ui.Insets { left: 330.0, top: 442.0, right: 0.0, bottom: 0.0 }
+            let pad = ui.Insets { left: 330.0, top: (20.0 * rows.len().to_f64() + 42.0).to_f32(), right: 0.0, bottom: 0.0 }
             v.col("place", ui.Box { h: .Fill, pad }) { mut v => button(mut v, "close", "Close", .Plain, 74.0, 24.0, false, Msg.Escape) }
         }
     }
