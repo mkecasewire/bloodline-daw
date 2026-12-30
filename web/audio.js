@@ -317,6 +317,16 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       })
     },
 
+    /** Starts or ends a note played by hand, in the next block of the engine. See `bl_live`. */
+    live(track, pitch, velocity, on) {
+      const note = { type: 'live', track, pitch, velocity, on }
+      if (failed) return
+      if (port) return port.postMessage(note)
+      open()
+        .then(() => failed || port.postMessage(note))
+        .catch((error) => report(error.message))
+    },
+
     /** The AudioContext, for the recorder. */
     context: ensureContext,
 

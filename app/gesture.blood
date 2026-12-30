@@ -118,6 +118,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if grab is .Band { id, band } { m.start_edit(.Setting { id, index: (band * catalog.BAND_PARAMS + catalog.BAND_FREQ).to_u32() }); return }
         if area is .Map { m.fit(); return }
         if area is .Lanes | .Detail && m.clip_under(grab) is .Some(id) { m.open_notes(id); return }
+        if area is .Lanes && grab is .Lane && m.notes_at(t.x, t.y) { return }
         if grab is .File { sample } { m.add_file(sample); return }
         if grab is .Knob { knob } | .Fader { knob } { m.set_knob(knob, reset_value(knob)); return }
     }
@@ -464,9 +465,12 @@ priv fn place_marker(mut m: Model, d: Drag, t: Touch) {
     if m.track_at(d.y) is .Some(id) { m.track = .Some(id) }
 }
 
-priv fn seek(mut m: Model, d: Drag, t: Touch) {
+priv fn seek(mut m: Model, d: Drag, t: Touch) { m.mark(std.f64.min(session.MAX_BEATS, m.snapped(d.beat, t.alt))) }
+
+/// Puts the start marker at a beat, and during playback the playhead too.
+pub fn Model.mark(mut m: Model, beat: f64) {
     if m.taking() { m.notice = stop_first("move the playhead"); return }
-    m.marker = std.f64.min(session.MAX_BEATS, m.snapped(d.beat, t.alt))
+    m.marker = beat
     if m.clock.playing {
         let at = session.beats_to_seconds(m.marker, m.bpm())
         m.place(at, true)
