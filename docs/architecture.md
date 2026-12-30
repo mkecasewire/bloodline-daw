@@ -374,3 +374,28 @@ times a second. While the loudness panel is
 open the reports carry `measured` too; the page sends `{ type: 'measure', action }` with the argument of effect 14. "Measure
 the song" exports to memory and measures those bytes on the main thread. Audio data is copied to the worklet in small chunks so loading a file does not interrupt playback.
 Projects and decoded samples are kept in IndexedDB.
+
+## Listening without the editor
+
+Serve `dist/` over HTTPS or localhost. Open `/player/` and drop or select a file, or put a project on
+the same site and share `/player/?file=/music/song.bloodline`. The file address is relative to the player.
+For example, a page can embed two independent mixes by including this twice.
+
+```html
+<iframe title="Song player" src="/player/?file=/music/song.bloodline" width="360" height="560"></iframe>
+```
+
+Each frame loads the project into its own in-memory `app.wasm` session. Only the session validates
+edits and produces plans. The overview combines the saved peaks at each clip's time and offset, before
+mixing. Play starts the normal worklet and `engine.wasm` after the samples are ready. The player's copy
+of the mix lasts until the file is replaced or the page closes. There is no editor storage, analytics or
+third-party code. Names appear as text. Only the page address can choose a download, with no credentials
+or redirects. The player limits archives and converted audio to 128 MiB each and project JSON to 8 MiB.
+
+The current ZIP reader needs the directory at the end, checks every entry's CRC and returns all the samples
+together. Even a server with byte ranges cannot start playback early through this API. Progressive playback
+would need an early index of which audio is needed when, independently verifiable audio chunks in playback
+order or available by range, and a reader that releases each verified chunk as it arrives.
+
+After building, run `node player/check.mjs` with Playwright available to Node. Set `CHROMIUM` to a local
+Chromium executable to use it. The check creates a song with `web/bundle.js` and uses a loopback server.
