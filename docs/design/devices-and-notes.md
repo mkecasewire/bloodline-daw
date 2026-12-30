@@ -21,8 +21,8 @@ group or return in the engine. A *step* is up to 64 frames, the unit the engine 
 
 ### What is stored
 
-New fields are marked `+`. Tracks, clips, devices and sends share one id sequence. Samples, renders and note lists share
-the sample sequence.
+New fields are marked `+`. Tracks, clips, devices and sends share one id sequence (`load` must count all four when it
+resets `next_id`). Samples, renders and note lists share the sample sequence.
 
 ```
 Project   ...  + main_effects: [Device]   + main_lanes: [Lane]
@@ -66,9 +66,9 @@ Render    id sample speed pitch frames   stretched audio, made by the host
 | Stretched audio | the source's tempo | `dur * tempo / 60`, whatever the song's tempo |
 | Notes | always 60 | `dur * 60 / 60`: **one unit is one beat** |
 
-So `session/clips.blood` needs one pair of helpers (timeline beat to source position and back) where it now calls
-`beats_to_seconds`. Move, trim, split, duplicate and "the dropped clip wins" then work for every kind. Note clips follow
-the tempo; plain audio does not, as now. Splitting a note clip copies no notes.
+So one pair of helpers (timeline beat to source position and back) replaces `beats_to_seconds` in `session/clips.blood`
+and where `app/` draws or drags the inside of a clip. Move, trim, split, duplicate and "the dropped clip wins" then work
+for every kind. Note clips follow the tempo; plain audio does not, as now. Splitting a note clip copies no notes.
 
 - A note sounds if its **start** lies in the clip's window. It ends at its own end or the clip's, whichever is first.
 - Two notes on one key never overlap: the later one cuts the earlier. `session` applies this on every edit.
@@ -95,7 +95,7 @@ gets `audible`.
 | | Limit | Refused when loading |
 |---|---|---|
 | Tracks, groups and returns | 256 | a group that is missing, not a group, or later in the list; clips on a group or return; a return with a group, sends, solo or an instrument |
-| Devices | 512, and 16 effects in a chain | unknown kind (the whole file, so nothing is lost); wrong number of values or samples; a value outside its range |
+| Devices | 512, and 16 effects in a chain | unknown kind (the whole file, so nothing is lost); wrong number of values or samples; a value out of range, or a fraction where only whole numbers count |
 | Sends | 1,024, one per pair | a target that is not a return |
 | Notes | 200,000, counted as placed in clips | not finite, out of order, pitch outside 0 to 127, velocity outside 0 to 1, a clip with neither sample nor list |
 | Automation | 2,048 lanes, 100,000 points | unknown target or parameter; two lanes for one parameter; out of order; three points on a beat |
@@ -163,8 +163,8 @@ point  (2)   at_s, value                                                        
 
 **Notes are sent placed, not as clips and lists.** The engine needs no windows, and beats are converted in one place.
 That also fits the coming [tempo map](https://github.com/mkecasewire/bloodline/pull/19): under a changing tempo one list
-has different times in each place it is used, so shared lists in seconds could not work. The price: repeated clips
-repeat their notes.
+has different times in each place it is used, so shared lists in seconds could not work. Repeated clips do repeat their
+notes.
 
 ### What it costs
 
@@ -192,8 +192,7 @@ plan per frame is too costly for a knob.**
 
 *Material* is what the last five tables hold. `session` keeps a number for it, `material`, and raises it whenever any
 word of those tables would change. The host asks `app_plan(h, material_it_sent_last, out)`. If the number still holds,
-it gets a plan with `whole = 0`, else a whole one. This covers volume, pan, mute, sends, loop, main volume and every
-knob.
+it gets a plan with `whole = 0`, else a whole one. This covers every fader, knob, send, mute and the loop.
 
 It cannot disagree with the plan, for four reasons:
 
@@ -242,7 +241,7 @@ that way, against 66 µs.
 
 The engine already prepares three mixes (`current`, `old`, `next`) and swaps them without allocating. Devices do not go
 into a mix. They stay in a pool, and mixes name them by slot. An id already there with the same kind keeps its state,
-wherever it moved. Creating one costs 0.4 to 80 µs (measured, first time 0.5 ms).
+wherever it moved. Creating an effect takes 2 to 180 µs, the first of its kind up to 0.6 ms (measured).
 
 **Crossfade or state?** Clips have no state, so the 3 ms crossfade of old and new clips stays, now at the *start* of the
 chain, which then runs once. A chain cannot be crossfaded without running its devices twice. So when a strip's chain,
@@ -276,10 +275,11 @@ blocks of 64 and 7 frames. Without the comparison after any one of them, notes d
 ### Automation
 
 Read once per step, at its end. Volume, pan and send level move there in a straight line. Device parameters get one
-`set` per step (750 a second at 48 kHz). Between points values run straight in time; before the first and after the last
-they hold. Two points on one beat are a jump: the first counts before it, the second from it on. A jump is spread over
-one step (1.3 ms). While a parameter has a lane, its stored value is not used; it returns when the lane is deleted.
-Automation is also read while stopped, at the playhead. Rejected: once per block, since exports would differ.
+`set` per step (750 a second at 48 kHz), rounded for switches and choices, and trail by the device's own glide, 20 ms in
+`fx/`. Between points values run straight in time; before the first and after the last they hold. Two points on one beat
+are a jump: the first counts before it, the second from it on. A jump is spread over one step (1.3 ms). While a
+parameter has a lane, its stored value is not used; it returns when the lane is deleted. Automation is also read while
+stopped, at the playhead. Rejected: once per block, since exports would differ.
 
 ### Delay compensation
 
@@ -322,17 +322,18 @@ One level up after a second above 85% load; back to 0 only when stopped, so it c
 main track keep their effects. The app says "Playing with fewer voices" or "12 effects are off to keep up. Exports are
 not affected." Rejected: only a warning, because dropouts are worse than a simpler sound.
 
-**Budget.** 200 devices and 64 voices should fit in half a block, 1.3 ms. That is about 5 µs per effect and 5 µs per
-voice. Measured for 128 frames in the `audio` package: compressor 2 µs, reverb 39 µs, **its synth 190 µs per voice**.
-Sixteen of those voices take longer than the block. `synth/` cannot be built on it.
+**Budget.** Measured per block in steps of 64, the effects of [pull request
+25](https://github.com/mkecasewire/bloodline/pull/25) take 4 µs (equaliser, delay), 6 (compressor), 8 (limiter) and 12
+(reverb). 200 of them, mixed, need about 1.3 ms of 2.67, so a voice should stay near 5 µs. **The synth in the `audio`
+package takes 190 µs per voice**: sixteen take longer than the block. `synth/` cannot be built on it.
 
 ### What devices must provide
 
-For the people building `fx/`, `synth/` and later devices now:
+The effects in `fx/` already do all of this. It matters for `synth/` and every later device:
 
 1. Take the sample rate when created. Much of `audio` is fixed at 48 kHz and would be out of tune at 44.1.
 2. Process 1 to 4096 frames, with the same result however they are divided. The engine will ask for 1 to 64.
-3. Accept `set` every 64 frames and smooth it. Keep latency constant after creation.
+3. Accept `set` every 64 frames and glide; before the first block, apply it at once. Keep latency constant.
 4. Offer `reset`; for instruments also `note_on(key, velocity)`, `note_off(key)` and a voice limit. None allocates.
 5. Read samples from views passed to each `process` call. The engine owns the audio, and may drop a sample at any time.
 6. Never be silent for 4 s inside a tail (limits delay times), and never return a value that is not finite.
@@ -387,8 +388,7 @@ seconds after the first, so takes need no list. The host fills up the last pass 
 only `offset`, so choosing takes piece by piece is: split, then pick. The last full pass is heard first.
 
 **Until the take ends**, `session` refuses undo, redo, tempo and loop changes, loading, and deleting the armed track.
-Everything else can be edited. The recorder writes pieces to storage every few seconds. After a crash they become a clip
-on a new track.
+All else can be edited. The recorder stores pieces every few seconds; after a crash they become a clip on a new track.
 
 ## 6. New exports and effects
 
@@ -416,15 +416,15 @@ also ends a recording. `bl_meters` keeps its layout; groups and returns are plan
 
 ## 7. Order of work
 
-Pull requests with the same letter touch different files and can be built at the same time. Interface work follows each
-model step once `app/` is on `main`, and is not listed. Files: S is `session/`, E is `engine/`. Steps 1, 5, 14 and 15
-also need a few `app_*` functions in `app/`. The tempo map can start after 3 and 4: it replaces two header words by
-tables, and `session` alone converts times.
+Pull requests with the same letter touch different files and can be built at the same time. Panels and gestures in
+`app/` follow each model step and are not listed. Files: S is `session/`, E is `engine/`. Steps 1, 5, 14 and 15 also
+change `app/exports.blood`, and 1 `tools/*_smoke.mjs`. The tempo map can start after 3 and 4: it replaces two header
+words by tables, and `session` alone converts times.
 
 | # | | Pull request | Useful because | Files | Needs | Main tests |
 |---|---|---|---|---|---|---|
-| 1 | | Plan 2 with today's tables; plans without material | faders stay smooth in large projects | S, E, `web/{wasm,audio,worklet,main}.js`, contract | the interface | random edits: equal number, equal words; recovery from code 11; pacing |
-| 2 | A | Kinds and ranges in one place | one list for all | `catalog/`, `fx/`, `synth/` | first `fx/`, `synth/` | every range against its device |
+| 1 | | Plan 2 with today's tables; plans without material | faders stay smooth in large projects | S, E, `web/{wasm,audio,worklet,main}.js`, contract | | random edits: equal number, equal words; recovery from code 11; pacing |
+| 2 | A | Kinds and ranges in one place | one list for all | `catalog/`, `fx/`, `synth/` | pull request 25 | every range against its device |
 | 3 | A | Groups, returns, sends: model, file version 2 | saved and undone safely | S | 1 | old and damaged files; random edits |
 | 4 | A | Groups, returns, sends: engine, 64-frame steps | submixes | E | 1 | exact sums; order; block sizes |
 | 5 | | Record one take | songs with vocals | S, E (count-in), `web/recorder.js`, `web/main.js` | 3, 4, the recorder | clicks looped back land on the beat; undo refused |
@@ -444,11 +444,10 @@ tables, and `session` alone converts times.
 
 | Now | Problem | When |
 |---|---|---|
-| `fx/` and `synth/` are being written without knowing the engine's needs | The six rules above, the rate and the cost per voice most of all | today |
+| `synth/` is being written without knowing the engine's needs | The six rules above, the rate and the cost per voice most of all | today |
 | A stop fades the whole mix; stopped means silent | No tails | 7, but nobody should build on it |
 | The plan's layout is known to `web/wasm.js`, `web/main.js` (`readPlan()[1]`) and hand-made test plans | Every new table breaks them | 1 |
 | `drop_sample` and `planSamples` look at clips only | A sampler's audio would not be protected or loaded | 6, 7 |
-| `web/store.js` deletes samples the project does not list | Renders must be listed as well | 12 |
 | `session` allows 256 tracks and 10,000 clips, the engine 512 and 16,384 | Two sets of limits to keep in step | 1: use the first in both |
 
 ## Attacking the design
@@ -467,7 +466,7 @@ Entries marked **fixed** changed the design above.
 | 8 | A knob moves while a new whole plan waits for a dip | The small plan names the waiting plan's material, so it changes that one. **Fixed:** comparing with the playing plan would have refused it and sent another whole plan |
 | 9 | The song's tempo is dragged with 50 stretched clips | In time throughout, off pitch until rendered, about 7 plans a second in the largest project. A render for an old tempo is thrown away |
 | 10 | A limiter with latency is added during playback | All other tracks need a new delay, so everything dips once for 6 ms. Accepted: adding a limiter is rare |
-| 11 | A delay with full feedback is exported | It would never end. The tail stops after 30 s with a fade |
+| 11 | A 2 s delay at 95% feedback is exported | It would ring for over four minutes. The tail stops after 30 s with a fade |
 | 12 | The microphone is unplugged, or the page closes, during a take | What was recorded becomes the clip. After a crash the stored pieces do |
 | 13 | A file claims a group inside itself, a value of 1e300, or a billion notes | Refused by the order of tracks, the range, and the file size, the last **before** decoding. **Fixed:** decoding came first |
 | 14 | An old copy of the app opens a new project | Refused, and the saved project is protected. With the same version number it would have lost its devices |
@@ -483,7 +482,7 @@ Blood 0.0.24 (checksum verified), Node 22 and Chromium without sound hardware, i
 | Equal `material` means equal words | 60 random runs of 60 edits; two sabotaged versions fail | Prototype structs |
 | Note rules; order of strips and delay compensation | JavaScript models, 4,000 and 5,000 random cases | No real devices |
 | Dip, crossfade, offset | Energy above 8 kHz with sines and a chord | Nobody has listened |
-| Device costs | Devices of `audio` in wasm | `fx/`, `synth/`, `stretch/` were still empty |
+| Device costs | The effects of pull request 25 and the synth of `audio`, in wasm | `synth/` and `stretch/` were still empty |
 | Old files, unknown fields, capabilities | Blood tests and compiler | |
 | Shared frame counter, no `performance`, load by `Date.now()` | Chromium | Not Firefox or Safari |
 
@@ -493,7 +492,8 @@ and how stretched audio sounds.
 ## Left out
 
 Plugins. Modulation. Side-chain inputs. Sends before the volume. Sends from returns. Curved automation. Automation that
-moves with clips. Switching devices on and off by automation. Pitch bend and controllers. Recording notes from a
-keyboard and playing an instrument by hand (a later `bl_note` can use the same held keys). Hearing the input through
-effects. Several inputs at once. Adding takes to an older set. Freezing tracks. Stretching that follows a tempo within
-one clip. The clip launcher, which has [its own design to come](https://github.com/mkecasewire/bloodline/pull/24).
+moves with clips. Switching devices on and off by automation. Pitch bend and controllers. Showing how far a compressor
+turns down. Recording notes from a keyboard and playing an instrument by hand (a later `bl_note` can use the same held
+keys). Hearing the input through effects. Several inputs at once. Adding takes to an older set. Freezing tracks.
+Stretching that follows a tempo within one clip. The clip launcher, which has [its own design to
+come](https://github.com/mkecasewire/bloodline/pull/24).
