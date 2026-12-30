@@ -22,7 +22,7 @@ pub fn draw_rhythm_steps(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             let control = m.setting_control(x.id, index)
             let moved = m.song.lane(control).is_some() || m.song.mover(control).is_some()
             write(mut v, "${i + 1}", 0.0, 0.0, w, 12.0, if moved { LINK } else { DIM_TEXT }, ui.Font.aligned(10.0, 0, .Center))
-            let text = note_choice(x, index, value) ?? ""
+            let text = choice_text(x.kind, index, value)
             let look: Look = if value == 0.0 { .Field } else { .On }
             v.stack("place", ui.Box { w: px(w), h: px(34.0), pad: ui.Insets { left: 0.0, top: 13.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                 let style = button_style(mut v, look, true, ui.Font.sized(0.0, 0))

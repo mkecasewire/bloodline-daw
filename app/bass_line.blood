@@ -1,0 +1,361 @@
+/// The step editor of the Bass line: sixteen steps that are the notes of the selected clip. A clip holds nothing but notes, so
+/// the steps are read from them each time and written back as notes. A clip that steps cannot show is left alone.
+namespace app;
+
+/// The settings that matter most come first on the panel.
+priv const BASS_FIRST: [u32; 7] = [
+    catalog.ACID_CUTOFF, catalog.ACID_RESONANCE, catalog.ACID_AMOUNT, catalog.ACID_DECAY, catalog.ACID_ACCENT, catalog.ACID_SLIDE
+    catalog.ACID_SQUARE
+]
+
+/// `Dock.page` while the steps show instead of the settings.
+priv const BASS_STEPS_PAGE: u32 = 99
+
+priv const BASS_STEPS: u64 = 16
+priv const STEP_BEATS: f64 = 0.25
+/// How long a step sounds, and how far one that slides reaches into the next.
+priv const STEP_SOUNDS: f64 = 0.125
+priv const STEP_OVERLAP: f64 = 0.0625
+/// A note may be this far off its step, in beats.
+priv const STEP_TOUCH: f64 = 0.00001
+priv const PLAIN_VELOCITY: f64 = 100.0
+
+/// Changes of the open clip from the panel.
+@derive(Copy, Eq)
+pub enum BassMsg {
+    /// A tone from C = 0 for a step, which stays in its octave.
+    Tone { step: u64, tone: i32 }
+    Octave { step: u64, octave: i32 }
+    Accent { step: u64 }
+    Slide { step: u64 }
+    Rest { step: u64 }
+    /// Throws new steps.
+    Another
+}
+
+/// One step. A step that slides into one of the same pitch holds its note through it.
+@derive(Copy, Eq, Show)
+pub struct BassStep {
+    pub on: bool = false
+    pub pitch: i32 = 36
+    pub velocity: f64 = 0.0
+    pub slide: bool = false
+    // The length of the note that begins here, 0 for one that has none yet.
+    priv length: f64 = 0.0
+}
+
+/// How many steps after its first a note of this length is held through, and whether it slides into the next note, which is
+/// `gap` steps away. Without a next note that is the end of the clip.
+priv fn step_reach(length: f64, gap: u64, next: bool) -> (u64, bool) {
+    if next && length > gap.to_f64() * STEP_BEATS + notes.MIN_LENGTH / 2.0 { return (gap - 1, true) }
+    let steps = std.f64.clamp(std.f64.ceil(length / STEP_BEATS - 0.01), 1.0, gap.to_f64()).to_u64()
+    (steps - 1, false)
+}
+
+/// Whether a note starts in a window of a list of notes.
+priv fn starts_in(n: notes.Note, offset: f64, dur: f64) -> bool { n.start >= offset - STEP_TOUCH && n.start < offset + dur - STEP_TOUCH }
+
+/// The steps of a window on a list of notes. `.None` if they cannot say all that is there: another length than 1 to 16 steps,
+/// notes beside the steps or at the same time, a note that goes on under the next one, and notes that are muted or left to chance.
+pub fn bass_steps(xs: [notes.Note], offset: f64, dur: f64) -> Option<Vec<BassStep>> {
+    let long = std.f64.round(dur / STEP_BEATS)
+    if long < 1.0 || long > BASS_STEPS.to_f64() || (dur - long * STEP_BEATS).abs() > STEP_TOUCH { return .None }
+    let count = long.to_u64()
+    let found: Vec<Option<notes.Note>> = Vec.filled(count, .None)
+    for n in xs {
+        if !starts_in(n, offset, dur) { continue }
+        let place = std.f64.round((n.start - offset) / STEP_BEATS)
+        if (n.start - offset - place * STEP_BEATS).abs() > STEP_TOUCH || place < 0.0 || place >= long { return .None }
+        if n.mute || n.chance != 1.0 || n.range != 0.0 || n.group != 0 || found[place.to_u64()].is_some() { return .None }
+        found[place.to_u64()] = .Some(n)
+    }
+    let out = Vec.filled(count, BassStep {})
+    for i in 0..count {
+        let .Some(n) = found[i] else { continue }
+        let j = i + 1
+        while j < count && found[j].is_none() { j += 1 }
+        let (held, slides) = step_reach(n.length, j - i, j < count)
+        if slides && found[j] is .Some(next) && n.start + n.length >= next.start + next.length { return .None }
+        for k in i..=i + held { out[k] = BassStep { on: true, pitch: n.pitch, velocity: n.velocity, slide: k < i + held || slides } }
+        out[i].length = n.length
+    }
+    .Some(out)
+}
+
+/// The list of notes with these steps in its window. Notes outside of it stay, and so does the length of each note that still
+/// does what its steps say.
+pub fn with_bass_steps(xs: [notes.Note], offset: f64, dur: f64, steps: [BassStep]) -> Vec<notes.Note> {
+    let out = [n for n in xs if !starts_in(n, offset, dur)]
+    let i: u64 = 0
+    while i < steps.len {
+        let s = steps[i]
+        if !s.on { i += 1; continue }
+        let last = i
+        while held_through(steps, last + 1) { last += 1 }
+        let j = last + 1
+        while j < steps.len && !steps[j].on { j += 1 }
+        let next = j < steps.len
+        let slides = steps[last].slide && next && j == last + 1
+        let length = s.length
+        if length == 0.0 || step_reach(length, j - i, next) != (last - i, slides) {
+            length = (last - i).to_f64() * STEP_BEATS + (if slides { STEP_BEATS + STEP_OVERLAP } else { STEP_SOUNDS })
+        }
+        out.push(notes.Note { start: offset + i.to_f64() * STEP_BEATS, length, pitch: s.pitch, velocity: s.velocity })
+        i = last + 1
+    }
+    out.sort_by { a, b => a.start.cmp(b.start) }
+    out
+}
+
+/// Whether the note before goes on through a step.
+priv fn held_through(steps: [BassStep], i: u64) -> bool {
+    i > 0 && i < steps.len && steps[i].on && steps[i - 1].on && steps[i - 1].slide && steps[i - 1].pitch == steps[i].pitch
+}
+
+/// Changes one step. `over` is the velocity that accents are above. False if there is nothing to change.
+pub fn change_bass_step(mut steps: Vec<BassStep>, msg: BassMsg, over: f64) -> bool {
+    let done = change_one(mut steps, msg, over)
+    even_out(mut steps)
+    done
+}
+
+priv fn change_one(mut steps: Vec<BassStep>, msg: BassMsg, over: f64) -> bool {
+    let (step, pitch): (u64, Option<i32>) = match msg {
+        .Tone { step, tone } => (step, .Some(tone + near_pitch(steps, step) / 12 * 12))
+        .Octave { step, octave } => (step, .Some(near_pitch(steps, step) % 12 + 12 * octave + 12))
+        .Accent { step } | .Slide { step } | .Rest { step } => (step, .None)
+        .Another => return false
+    }
+    if step >= steps.len() { return false }
+    let plain = BassStep { on: true, pitch: near_pitch(steps, step), velocity: std.f64.min(PLAIN_VELOCITY, over) / 127.0 }
+    if pitch is .Some(p) {
+        if p < 0 || p > 127 { return false }
+        if steps[step].on { steps[step].pitch = p } else { steps[step] = BassStep { pitch: p, ..plain } }
+        return true
+    }
+    if msg is .Rest { .. } {
+        if steps[step].on {
+            steps[step] = BassStep {}
+            if step > 0 { steps[step - 1].slide = false }
+        } else { steps[step] = plain }
+        return true
+    }
+    if !steps[step].on { return false }
+    if msg is .Slide { .. } {
+        if step + 1 == steps.len() { return false }
+        steps[step].slide = !steps[step].slide
+        // Into a rest the note is held.
+        if steps[step].slide && !steps[step + 1].on { steps[step + 1] = plain }
+        return true
+    }
+    // An accent is that of the whole note.
+    let first = step
+    while held_through(steps, first) { first -= 1 }
+    steps[first].velocity = if is_accent(steps[step], over) { plain.velocity } else { 1.0 }
+    true
+}
+
+// Gives held steps the velocity of the note they belong to.
+priv fn even_out(mut steps: Vec<BassStep>) { for i in 1..steps.len() { if held_through(steps, i) { steps[i].velocity = steps[i - 1].velocity } } }
+
+priv fn is_accent(s: BassStep, over: f64) -> bool { s.on && s.velocity * 127.0 > over + 0.01 }
+
+// The pitch of a step, or for a rest that of the last note before it, or else of the first one after it.
+priv fn near_pitch(steps: [BassStep], step: u64) -> i32 {
+    let i = std.num.min(step + 1, steps.len)
+    while i > 0 { i -= 1; if steps[i].on { return steps[i].pitch } }
+    for s in steps { if s.on { return s.pitch } }
+    36
+}
+
+priv fn bass_chance(seed: u32, i: u64) -> f64 { (catalog.chance(seed, i) + 1.0) / 2.0 }
+
+/// Random steps in a key, always the same for one seed: mostly the tonic and its octaves, with rests, accents and slides.
+pub fn random_bass(count: u64, tonic: i32, scale: notes.Scale, seed: u32, over: f64) -> Vec<BassStep> {
+    let tones = scale.intervals()
+    // From G1 to F#2.
+    let root = if tonic < 7 { 36 + tonic } else { 24 + tonic }
+    let out: Vec<BassStep> = []
+    for i in 0..count {
+        let at = i * 8
+        if i > 0 && bass_chance(seed, at) < 0.22 { out.push(BassStep {}); continue }
+        let tone = if i == 0 || bass_chance(seed, at + 1) < 0.45 { 0 } else { tones[(bass_chance(seed, at + 2) * tones.len().to_f64()).to_u64()] }
+        let jump = bass_chance(seed, at + 3)
+        let octave = if i == 0 { 0 } else if jump < 0.22 { 12 } else if jump > 0.92 { -12 } else { 0 }
+        let loud = bass_chance(seed, at + 4) < 0.3
+        out.push(BassStep { on: true, pitch: root + tone + octave, velocity: if loud { 1.0 } else { std.f64.min(PLAIN_VELOCITY, over) / 127.0 } })
+    }
+    for i in 1..count { out[i - 1].slide = out[i - 1].on && out[i].on && bass_chance(seed, i * 8 + 5) < 0.28 }
+    even_out(mut out)
+    out
+}
+
+/// The clip that the panel edits: its id, its name and its window on the notes.
+priv struct BassClip { id: u32, name: str, offset: f64, dur: f64 }
+
+// The note clip of a track that was selected last, or in the launcher the cell with the cursor.
+priv fn bass_clip(m: Model, track: u32) -> Option<BassClip> {
+    if m.launch.open {
+        let .Some(id) = m.clip_at(m.cursor_place()) else { return .None }
+        let .Some(cell) = m.song.cell_of(id) else { return .None }
+        if cell.track != track || m.song.clip_notes(id).is_none() { return .None }
+        let .Some(c) = cell.clip else { return .None }
+        return .Some(BassClip { id, name: c.name.clone(), offset: c.offset, dur: c.dur })
+    }
+    let out: Option<BassClip> = .None
+    for id in m.picked {
+        if m.song.clip(id) is .Some(c) && c.track == track && m.song.clip_notes(id).is_some() {
+            out = .Some(BassClip { id, name: c.name.clone(), offset: c.offset, dur: c.dur })
+        }
+    }
+    out
+}
+
+// The Bass line that the panel shows, or that of the chosen track.
+priv fn bass_track(m: Model) -> Option<(u32, session.Device)> {
+    let id = if m.dock is .Some(d) && d.instrument { d.track } else { chosen_track(m) ?? 0 }
+    if m.song.track(id) is .Some(t) && t.instrument is .Some(x) && x.kind == catalog.ACID { .Some((id, x.clone())) } else { .None }
+}
+
+priv const NOT_STEPS: str = "This clip does not fit into 16 steps and stays as it is. Change it under Notes."
+
+/// Handles a message of the step editor. Each is one undo step.
+priv fn on_bass(mut m: Model, msg: BassMsg) {
+    let .Some((track, x)) = bass_track(m) else {
+        m.notice = "Select a track with the instrument Bass line first."
+        return
+    }
+    let over = x.params[catalog.ACID_ACCENT_OVER.to_u64()]
+    let .Some(c) = bass_clip(m, track) else {
+        if msg is .Another { new_bass_clip(mut m, track, over) }
+        return
+    }
+    let .Some(found) = m.song.clip_notes(c.id) else { return }
+    let xs = found.to_vec()
+    let .Some(steps) = bass_steps(xs, c.offset, c.dur) else { m.notice = NOT_STEPS; return }
+    if msg is .Another { steps = throw_bass(m, steps.len(), over) }
+    else if !change_bass_step(mut steps, msg, over) { return }
+    if !m.song.set_clip_notes(c.id, with_bass_steps(xs, c.offset, c.dur, steps)) { m.notice = "The notes of this clip cannot be changed now." }
+}
+
+// In the key of the song, or in C minor without one. The number of changes so far makes each one different.
+priv fn throw_bass(m: Model, count: u64, over: f64) -> Vec<BassStep> {
+    let key = m.song.song_key() ?? session.SongKey { tonic: 0, scale: 1 }
+    let seed = (m.clock.now / 1000 + m.song.revision() * 7919) % 4_000_000_000
+    random_bass(count, key.tonic.to_i32(), session.SONG_SCALES[key.scale.to_u64()], seed.to_u32(), over)
+}
+
+priv fn new_bass_clip(mut m: Model, track: u32, over: f64) {
+    if m.launch.open { m.notice = "Choose a cell with notes on this track first."; return }
+    let (from, dur) = (m.marker, BASS_STEPS.to_f64() * STEP_BEATS)
+    if m.song.project().clips.view_of().any({ c => c.track == track && c.start < from + dur && c.end(m.bpm()) > from }) {
+        m.notice = "Select a note clip, or move the start marker to an empty place for a new one."
+        return
+    }
+    let xs = with_bass_steps([], 0.0, dur, throw_bass(m, BASS_STEPS, over))
+    let .Some(id) = m.song.add_note_clip(track, "Bass line", from, dur, xs) else { m.notice = "There is no room for a note clip here."; return }
+    m.picked = [id]
+    m.range = .None
+    m.track = .Some(track)
+    m.on_track = false
+}
+
+/// The part of the panel on the left: settings or steps, and the clip.
+priv fn bass_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
+    let steps = d.page == BASS_STEPS_PAGE
+    v.col("bass", ui.Box { pad: ui.Insets.all(8.0), h: .Fill, gap: 6.0 }) { mut v =>
+        v.row("pages", ui.Box { h: px(23.0), gap: 4.0 }) { mut v =>
+            for (key, name, page, on) in [("settings", "Settings", 0u64, !steps), ("steps", "Steps", BASS_STEPS_PAGE.to_u64(), steps)] {
+                button(mut v, key, name, if on { .On } else { .Plain }, 94.0, 23.0, false, Msg.Instrument { msg: .Page { page } })
+                v.describe(if on { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, name)
+            }
+        }
+        button(mut v, "another", "Another pattern", .Plain, 192.0, 23.0, false, Msg.Bass { msg: .Another })
+        v.stack("clip", ui.Box { h: px(16.0) }) { mut v =>
+            let name = if bass_clip(m, d.track) is .Some(c) { c.name } else { "No note clip selected" }
+            write(mut v, name, 0.0, 1.0, 192.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        }
+    }
+}
+
+priv const STEP_LABEL_W: f64 = 56.0
+priv const STEP_HEAD_H: f64 = 18.0
+priv const BASS_ROWS: [str; 5] = ["Note", "Octave", "Accent", "Slide", "Rest"]
+
+// How wide a step and how high a row is.
+priv fn step_size(m: Model) -> (f64, f64) {
+    let w = std.f64.floor((m.w - FILES_W - 24.0 - STEP_LABEL_W) / BASS_STEPS.to_f64())
+    let h = std.f64.floor((m.editor_h() - 1.0 - TABS_H - TITLE_H - STEP_HEAD_H) / BASS_ROWS.len.to_f64())
+    (std.f64.clamp(w, 28.0, 72.0), std.f64.clamp(h, 25.0, 34.0))
+}
+
+/// The steps in place of the settings.
+priv fn draw_bass_steps(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
+    let steps: Option<Vec<BassStep>> = .None
+    let why = "Select a note clip on this track, or press Another pattern for a new one."
+    if bass_clip(m, d.track) is .Some(c) && m.song.clip_notes(c.id) is .Some(xs) {
+        steps = bass_steps(xs, c.offset, c.dur)
+        why = NOT_STEPS
+    }
+    let .Some(shown) = steps else {
+        v.stack("none", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            write(mut v, why, 12.0, 14.0, m.w - FILES_W - 24.0, 16.0, DIM_TEXT, ui.Font.sized(12.0, 0))
+        }
+        return
+    }
+    let over = x.params[catalog.ACID_ACCENT_OVER.to_u64()]
+    let (w, h) = step_size(m)
+    v.col("steps", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        v.stack("numbers", ui.Box { h: px(STEP_HEAD_H) }) { mut v =>
+            for i in 0..shown.len() {
+                let face = if i % 4 == 0 { ui.FACE_SEMIBOLD } else { 0 }
+                write(mut v, "${i + 1}", STEP_LABEL_W + i.to_f64() * w, 2.0, w - 4.0, 14.0, TEXT, ui.Font.aligned(11.0, face, .Center))
+            }
+        }
+        for row in 0..BASS_ROWS.len { v.row_at("line", row, ui.Box { h: px(h) }) { mut v =>
+            v.stack("name", ui.Box { w: px(STEP_LABEL_W), h: .Fill }) { mut v =>
+                write(mut v, BASS_ROWS[row], 0.0, 5.0, STEP_LABEL_W, 14.0, TEXT, ui.Font.sized(11.0, 0))
+            }
+            for i in 0..shown.len() { v.stack_at("step", i, ui.Box { w: px(w), h: .Fill }) { mut v => step_button(mut v, m, shown, i, row, over) } }
+        } }
+    }
+}
+
+priv fn step_button(mut v: ui.View<Msg>, m: Model, steps: [BassStep], i: u64, row: u64, over: f64) {
+    let (w, h) = step_size(m)
+    let s = steps[i]
+    let label = "${BASS_ROWS[row]} of step ${i + 1}"
+    if row < 2 {
+        let text = if !s.on { "–" } else if row == 0 { PITCH_NAMES[(s.pitch % 12).to_u64()].clone() } else { "${s.pitch / 12 - 1}" }
+        let (x, y) = (FILES_W + 12.0 + STEP_LABEL_W + i.to_f64() * w, m.dock_top() + 1.0 + TABS_H + TITLE_H + STEP_HEAD_H + row.to_f64() * h + 24.0)
+        value_button(mut v, "value", label, text, .Field, w - 4.0, 23.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .BassStep { step: i, octave: row == 1, x, y } })
+        return
+    }
+    let (on, letter, msg): (bool, str, BassMsg) = match row {
+        2 => (is_accent(s, over), "A", .Accent { step: i })
+        3 => (s.slide, "S", .Slide { step: i })
+        _ => (!s.on, "R", .Rest { step: i })
+    }
+    // A rest has nothing to change, and after the last step comes nothing that it could slide into.
+    if row < 4 && (!s.on || (row == 3 && i + 1 == steps.len)) { return }
+    letter_button(mut v, "press", label, letter, if on { .On } else { .Plain }, w - 4.0, 23.0, Msg.Bass { msg })
+}
+
+/// The menu of tones or octaves of a step.
+pub fn bass_step_menu(mut v: ui.View<Msg>, m: Model, step: u64, octave: bool, x: f64, y: f64) {
+    let .Some((track, _)) = bass_track(m) else { return }
+    let .Some(c) = bass_clip(m, track) else { return }
+    let .Some(xs) = m.song.clip_notes(c.id) else { return }
+    let .Some(steps) = bass_steps(xs, c.offset, c.dur) else { return }
+    if step >= steps.len() { return }
+    let now = near_pitch(steps, step)
+    // The octaves that a bass can use.
+    let count: u64 = if octave { 7 } else { 12 }
+    panel(mut v, m, x, y, 60.0, count.to_f64() * ITEM_H) { mut v =>
+        for i in 0..count { v.col_ix(i, ui.Box {}) { mut v =>
+            let n = i.to_i32()
+            if octave { item(mut v, "octave", "$n", 60.0, steps[step].on && now / 12 - 1 == n, Msg.Bass { msg: .Octave { step, octave: n } }) }
+            else { item(mut v, "tone", PITCH_NAMES[i], 60.0, steps[step].on && now % 12 == n, Msg.Bass { msg: .Tone { step, tone: n } }) }
+        } }
+    }
+}
