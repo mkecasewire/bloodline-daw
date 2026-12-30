@@ -1,0 +1,2 @@
+/// Follows the beats and bars of a recording whose tempo moves.
+namespace beats

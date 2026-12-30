@@ -23,6 +23,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `spectro/`, `patterns/`, `convolve/`, `catalog/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, spectrograms, pattern ideas, impulse responses, the list of devices |
 | `convert/`, `multisample/`, `amp/`, `multiband/`, `score/` | pure Blood packages, not connected yet | sample rate and dither, sampled instruments, guitar amplifiers, compression in bands, sheet music |
 | `lab/`, `listen/`, `edits/`, `granular/`, `vocoder/` | Blood packages, not connected yet | notes turned into audio, analysis of recordings, edits that make a new recording, two more sound makers |
+| `align/`, `beats/`, `reference/`, `notefx/`, `strings/`, `remix/` | Blood packages, not connected yet | fitting recordings together, beats of live playing, matching a reference, live note effects, plucked instruments, rearranged loops |
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
 | `tools/` | Node scripts | build and dev server |
@@ -41,14 +42,15 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 ## Plan format, version 2
 
 A flat `f64` array. Every integer is an exact `f64` and flags are 0 or 1.
-The current subset of [the design](design/devices-and-notes.md#2-plan-version-2) supports audio clips and direct
-routing to the main track. Device, parameter, device sample, send, note, lane and point counts must be zero.
+The current subset of [the design](design/devices-and-notes.md#2-plan-version-2) supports audio clips, groups,
+returns and sends. Device, parameter, device sample, note, lane and point counts must be zero.
 
 ```
 header (20)  version=2, bpm, beats_per_bar, metronome, loop_on, loop_start_s, loop_end_s, main_gain,
              track_count, device_count, param_count, device_sample_count, send_count,
              material, whole, clip_count, note_count, lane_count, point_count, 0
-track  (6)   id, gain, pan (-1..1), audible, kind=0, out=track_count        × track_count
+track  (6)   id, gain, pan (-1..1), audible, kind, out                      × track_count
+send   (4)   id, from, to, gain                                            × send_count
 ------------ only when whole = 1 ------------
 clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, fade_out_s, speed=1   × clip_count
 note count (1)  0                                                          × track_count
@@ -59,7 +61,11 @@ note count (1)  0                                                          × tr
 across edits, undo, redo, gesture restarts, resets and loads. A difference advances the number.
 It is never saved. With `whole = 0`, the clip count is zero and neither clips nor per-track note counts follow.
 Such a plan can reuse the newest accepted material, including material waiting for the current crossfade to end,
-only when its number and ordered track ids match.
+only when its number, ordered track ids, kinds and outputs, and ordered send ids and endpoints match. Send gains may differ.
+
+Kinds are 0 track, 1 group and 2 return. `out` is the index of an earlier group, or `track_count` for the main track.
+Returns go straight to the main track. Only ordinary tracks have clips. Up to 1,024 post-fader sends connect tracks or
+groups to returns, one per pair. Send ids are positive and unique across tracks and sends.
 
 ## `engine.wasm`
 
@@ -80,6 +86,8 @@ bl_seek(h, at_s: f64) -> bool                    keeps playing if it was
 bl_render(h, mut left: [f32], mut right: [f32]) -> u32              frames written (equal lengths, up to 4096)
 bl_position(h) -> f64                            seconds
 bl_playing(h) -> bool
+bl_count_in(h, at_s: f64, beats: u32) -> u32     frames until playback starts at at_s, 0 on failure
+bl_latency(h) -> u32                             frames from timeline to output, 0 for now
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
 bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32
 bl_warp(map: [f64], semitones: f64, sample_rate: f32, left: [f32], right: [f32], mut out_l: [f32], mut out_r: [f32]) -> u32
@@ -93,6 +101,14 @@ worker, like `bl_tempo`, which the page asks about every imported file.
 `bl_warp` plays a recording along a map of time, at another pitch if asked. `map` holds pairs of seconds, in the recording
 and in the result, from 0 and rising. It returns the frames needed, 0 if it refuses the map, and writes only if both outputs
 hold exactly those. It needs no handle, allocates, and takes seconds for a long recording, so it runs in a worker.
+
+Render steps end at multiples of 64 timeline frames, or sooner for a loop, jump or change of plan. Tracks and groups run
+last to first, then returns, then the main track. The metronome comes after the main fader, so the main volume does not
+change it.
+
+During a count-in `bl_playing` is true, `bl_position` stays at the requested time, and the beat clicks even with the
+metronome off. The worklet receives `{ type: 'count', at, beats, seq }` and answers `{ type: 'count', seq, frame, latency }`,
+where `frame` is `currentFrame` plus the wait, or −1 for a request that failed or was replaced before it was handled.
 
 `bl_plan` codes: 1 bad handle, 2 wrong length, 3 version, 4 header, 5 track, 6 clip (including speed),
 7 device, 8 send or group, 9 note, 10 automation, 11 material mismatch. Limits: 256 tracks, 10,000 clips, gain

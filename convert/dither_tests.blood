@@ -1,0 +1,155 @@
+/// Tests of level, noise and continuity at the integer output.
+namespace convert
+
+test "rounding uses the positive peak and sends both half steps towards positive infinity" {
+    let x: Vec<f32> = [-2.0, -1.0, -0.5, 0.0, 0.5, 1.0, std.f32.MAX, std.f32.NAN, std.f32.INFINITY, std.f32.NEG_INFINITY]
+    for bits in [16u32, 24] {
+        let d = Dither.new(8000, bits, .Round, 0).get()?
+        let peak = if bits == 16 { 32767i32 } else { 8388607i32 }
+        let out = Vec.filled(x.len(), 0i32)
+        let none: Vec<i32> = []
+        assert d.process(x, [], mut out, mut none) == .Some(2)
+        assert out == [-peak, -peak, -(peak / 2), 0, peak / 2 + 1, peak, peak, 0, 0, 0]
+    }
+}
+
+test "bad lengths consume nothing and clipping counts frames not channels" {
+    for bad in [(7999u32, 16u32), (192001, 24), (48000, 20)] {
+        assert Dither.new(bad.0, bad.1, .Round, 0).is_none()
+    }
+    let d = Dither.new(192000, 24, .Triangular, 123).get()?
+    let l = [2.0f32, 0.3, -2.0, 0.7]
+    let r = [-2.0f32, 2.0, 0.6, 0.8]
+    let a = Vec.filled(4, 9i32)
+    let b = a.clone()
+    assert d.process(l, r[..2], mut a, mut b[..2]).is_none()
+    assert d.process(l, r, mut a[..3], mut b).is_none()
+    assert d.process(l, r, mut a, mut b[..3]).is_none()
+    assert a == [9, 9, 9, 9] && b == a
+    assert d.process(l, r, mut a, mut b) == .Some(3)
+    let fresh = Dither.new(192000, 24, .Triangular, 123).get()?
+    let x = Vec.filled(4, 0i32)
+    let y = x.clone()
+    assert fresh.process(l, r, mut x, mut y) == .Some(3)
+    assert a == x && b == y
+}
+
+priv fn dither_pieces(move d: Dither, signal: [f32], size: u64) -> (Vec<i32>, Vec<i32>) {
+    let a = Vec.filled(signal.len(), 0i32)
+    let b = a.clone()
+    let start = 0u64
+    while start < signal.len() {
+        let end = std.num.min(start + size, signal.len())
+        let x = signal[start..end]
+        assert d.process(x, x, mut a[start..end], mut b[start..end]) == .Some(0)
+        start = end
+    }
+    (a, b)
+}
+
+test "dither is repeatable across pieces and falls back to triangular for other formats" {
+    let x = Vec.filled(8311, 0.12345f32)
+    for config in [(16u32, 48000u32), (16, 96000), (24, 44100)] {
+        let (bits, rate) = config
+        // The two supported rates use the same curve. Elsewhere shaping means plain triangular.
+        let expected = if rate == 48000 {
+            dither_pieces(Dither.new(44100, bits, .Shaped, 0).get()?, x, x.len())
+        } else {
+            dither_pieces(Dither.new(rate, bits, .Triangular, 0).get()?, x, x.len())
+        }
+        assert dither_pieces(Dither.new(rate, bits, .Shaped, 1).get()?, x, x.len()) != expected
+        for size in [1u64, 7, 128, 4096] {
+            assert dither_pieces(Dither.new(rate, bits, .Shaped, 0).get()?, x, size) == expected
+        }
+    }
+}
+
+test "noise shaping stays bounded on the rails and never leaves noise in silence" {
+    for rate in [44100u32, 48000] {
+        let input = Vec.filled(rate.to_u64() * 2 + 2, 0.0f32)
+        for i in 0..rate.to_u64() {
+            input[i] = if i < 8192 { 1.0 } else if i < 16384 || i % 2 == 1 { -1.0 } else { 1.0 }
+        }
+        input[rate.to_u64()] = std.f32.NAN
+        input[rate.to_u64() + 1] = std.f32.INFINITY
+        let (l, r) = dither_pieces(Dither.new(rate, 16, .Shaped, std.u64.MAX).get()?, input, 128)
+        for samples in [l, r] {
+            for i in 0..rate.to_u64() {
+                let y = samples[i]
+                assert y >= -32767 && y <= 32767 && (y.to_f32() - 32767.0 * input[i]).abs() <= 3.0
+            }
+            assert samples[rate.to_u64()..].all { v => v == 0 }
+        }
+    }
+}
+
+// Power in each positive-frequency bin, in integer steps squared per bin before FFT normalisation.
+priv fn dither_power(move re: Vec<f32>) -> Vec<f64> {
+    let n = re.len()
+    let im = Vec.filled(n, 0.0f32)
+    audio.fft_radix2_inplace(mut re, mut im, n)
+    [(re[k] * re[k] + im[k] * im[k]).to_f64() for k in 0..n / 2]
+}
+
+test "a -100 dBFS sine survives triangular dither without harmonic lines or correlated channels" {
+    let n = 65536u64
+    let bin = 1361u64
+    let x = [(0.00001 * std.f64.sin(std.f64.TAU * (bin * i).to_f64() / n.to_f64())).to_f32() for i in 0..n]
+    let (plain, _) = dither_pieces(Dither.new(48000, 16, .Round, 0).get()?, x, n)
+    assert plain.all { v => v == 0 }
+    let (l, r) = dither_pieces(Dither.new(48000, 16, .Triangular, 0).get()?, x, n)
+    let sum = 0.0f64
+    let energy = 0.0f64
+    let other = 0.0f64
+    let cross = 0.0f64
+    let plain_energy = 0.0f64
+    let adjacent = 0.0f64
+    let previous = 0.0f64
+    for i in 0..n {
+        let expected = 32767.0 * x[i].to_f64()
+        let a = l[i].to_f64() - expected
+        let b = r[i].to_f64() - expected
+        sum += a
+        energy += a * a
+        other += b * b
+        cross += a * b
+        plain_energy += expected * expected
+        adjacent += previous * a
+        previous = a
+    }
+    let mean = sum / n.to_f64()
+    let spread = std.f64.sqrt(energy / n.to_f64() - mean * mean)
+    let correlation = cross / std.f64.sqrt(energy * other)
+    let _ = dbg((mean, spread, correlation, std.f64.sqrt(plain_energy / n.to_f64())))
+    assert mean.abs() < 0.01 && (spread - 0.5).abs() < 0.01
+    assert correlation.abs() < 0.02 && (adjacent / energy).abs() < 0.02
+    assert (std.f64.sqrt(plain_energy / n.to_f64()) - 0.231698).abs() < 0.00001
+    let power = dither_power([v.to_f32() for v in l])
+    let tone = 2.0 * std.f64.sqrt(power[bin]) / n.to_f64()
+    let worst = 0.0f64
+    for harmonic in 2..((power.len() - 1) / bin + 1) {
+        worst = std.f64.max(worst, 2.0 * std.f64.sqrt(power[harmonic * bin]) / n.to_f64())
+    }
+    let _ = dbg((tone, worst))
+    assert (tone - 0.32767).abs() < 0.015 && worst < 0.015
+}
+
+test "shaped error power follows the first difference curve in eight bands" {
+    let n = 65536u64
+    let input = Vec.filled(n, 0.5f32)
+    let (l, _) = dither_pieces(Dither.new(44100, 16, .Shaped, 42).get()?, input, n)
+    let power = dither_power([v.to_f32() - 16383.5 for v in l])
+    let width = power.len() / 8
+    for band in 0..8u64 {
+        let got = 0.0f64
+        let want = 0.0f64
+        for k in band * width..(band + 1) * width {
+            let s = std.f64.sin(std.f64.PI * k.to_f64() / n.to_f64())
+            // TPDF output error has variance 0.25. The shaper multiplies its power by 4 sin².
+            want += n.to_f64() * s * s
+            got += power[k]
+        }
+        let _ = dbg(got / want)
+        assert (got / want - 1.0).abs() < 0.1
+    }
+}
