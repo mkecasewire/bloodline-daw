@@ -1,0 +1,133 @@
+/// Drum onsets from the change in energy in frequency bands.
+namespace transcribe
+
+/// Snare includes claps. Other covers percussion such as rim hits.
+@derive(Copy, Eq, Show)
+pub enum Drum { Kick, Snare, ClosedHat, OpenHat, Other }
+
+/// Time in seconds or beats. Strength is relative to the peak amplitude of the defining band.
+@derive(Copy, Eq, Show)
+pub struct Hit { pub kind: Drum, pub time: f64, pub strength: f32 }
+
+@derive(Copy)
+priv struct Bands {
+    low: f32 = 0.0
+    body: f32 = 0.0
+    mid: f32 = 0.0
+    high: f32 = 0.0
+    air: f32 = 0.0
+}
+
+priv fn drum_bands(r: Recording, hop: u64) -> Vec<Bands> {
+    let n: u64 = 128
+    while n.to_f64() < r.rate * 0.009 { n *= 2 }
+    let window: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        window.push((0.5 - 0.5 * std.f64.cos(std.f64.TAU * i.to_f64() / n.to_f64())).to_f32())
+    }
+    let re: Vec<f32> = Vec.filled(n, 0.0)
+    let im: Vec<f32> = Vec.filled(n, 0.0)
+    let bands: Vec<Bands> = []
+    let at: u64 = 0
+    let split = std.num.min(5000.0, r.rate * 0.32)
+    while at < r.samples.len() {
+        for j in 0..n {
+            let index = at + j
+            re[j] = if index >= n / 2 && index - n / 2 < r.samples.len() {
+                window[j] * r.samples[index - n / 2]
+            } else { 0.0 }
+            im[j] = 0.0
+        }
+        audio.fft_radix2_inplace(mut re, mut im, n)
+        let b = Bands {}
+        for j in 1..n / 2 {
+            let hz = j.to_f64() * r.rate / n.to_f64()
+            let p = re[j] * re[j] + im[j] * im[j]
+            if hz < 250.0 { b.low += p }
+            else if hz < 900.0 { b.body += p }
+            else if hz < split { b.mid += p }
+            else {
+                b.high += p
+                if hz >= 2.0 * split { b.air += p }
+            }
+        }
+        bands.push(b)
+        at += hop
+    }
+    bands
+}
+
+priv fn peaks(bands: [Bands], start: u64, end: u64) -> Bands {
+    let peak = Bands {}
+    for i in start..std.num.min(end, bands.len()) {
+        let b = bands[i]
+        peak.low = std.num.max(peak.low, b.low)
+        peak.body = std.num.max(peak.body, b.body)
+        peak.mid = std.num.max(peak.mid, b.mid)
+        peak.air = std.num.max(peak.air, b.air)
+        peak.high = std.num.max(peak.high, b.high)
+    }
+    peak
+}
+
+// Require an attack above both the local background and the quietest useful
+// level in the recording. Compare power, so 9 means three times the amplitude.
+priv fn attack(now: f32, before: f32, most: f32) -> bool {
+    now > 9.0 * before && now > 0.0001 * most
+}
+
+priv fn hit(kind: Drum, time: f64, power: f32, peak: f32) -> Hit {
+    Hit { kind, time, strength: std.f32.sqrt(power / peak) }
+}
+
+priv fn power_sum(b: Bands) -> f32 { b.low + b.body + b.mid + b.high }
+
+/// Detect percussion attacks, retaining simultaneous hits in distinct bands.
+pub fn drums(r: Recording, bpm: Option<f64>) -> Vec<Hit> {
+    let hop = (0.003 * r.rate).to_u64()
+    let bands = drum_bands(r, hop)
+    let max = peaks(bands, 0, bands.len())
+    let out: Vec<Hit> = []
+    let i: u64 = 0
+    // Reject spurious high frequencies from the padded trailing edge.
+    while i + 2 < bands.len() {
+        let b = bands[i]
+        let prior = peaks(bands, std.u64.saturating_sub(i, 10), std.u64.saturating_sub(i, 1))
+        if !attack(b.low, prior.low, max.low) && !attack(b.body, prior.body, max.body)
+            && !attack(b.mid, prior.mid, max.mid) && !attack(b.high, prior.high, max.high) {
+            i += 1
+            continue
+        }
+        let p = peaks(bands, i, i + 7)
+        let tail = peaks(bands, i + 8, i + 14)
+        // A sustained noise bed can have a sharp leading edge too. Look
+        // for decay across the spectrum after the initial burst.
+        if power_sum(p) < 1.0e-6 * power_sum(max) || power_sum(peaks(bands, i + 14, i + 22)) > 0.45 * power_sum(p) {
+            i += 1
+            continue
+        }
+        let time = (i * hop).to_f64() / r.rate * time_scale(bpm)
+        let start = out.len()
+        // A kick settles in the bass after its initial pitch drop. A rim
+        // instead has a strong resonant body. Both may sound at once.
+        if attack(p.low, prior.low, max.low) && p.low > p.mid * 0.2
+            && (p.low > p.body || tail.low > 0.003 * p.body) {
+            out.push(hit(.Kick, time, p.low, max.low))
+        }
+        if attack(p.body, prior.body, max.body) && p.body > p.low && p.body > p.mid {
+            out.push(hit(.Other, time, p.body, max.body))
+        }
+        if attack(p.mid, prior.mid, max.mid) && p.mid > 0.08 * p.body && p.mid > 0.25 * p.high {
+            out.push(hit(.Snare, time, p.mid, max.mid))
+        }
+        // Allow high-frequency spill from the snare. Longer decays mark
+        // open hats, while closed hats lose most of their power in 20 ms.
+        if attack(p.high, prior.high, max.high) && p.high > 0.002 * p.body
+            && (p.high > 0.24 * p.mid || p.air > 0.065 * p.mid) {
+            let kind: Drum = if tail.high > 0.10 * p.high { .OpenHat } else { .ClosedHat }
+            out.push(hit(kind, time, p.high, max.high))
+        }
+        if out.len() > start { i += 12 } else { i += 1 }
+    }
+    out
+}

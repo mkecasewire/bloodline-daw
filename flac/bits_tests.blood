@@ -1,0 +1,109 @@
+/// Tests for bit reading and writing and the checksums, against published values.
+namespace flac
+
+// Bytes 18 to 25 of the first example file in RFC 9639, D.1.1; D.1.3 lists the fields.
+test "fields are read most significant bit first" {
+    let r = reader([0x0a, 0xc4, 0x42, 0xf0, 0x00, 0x00, 0x00, 0x01])
+    assert take(mut r, 20)? == 44100
+    assert take(mut r, 3)? == 1
+    assert take(mut r, 5)? == 15
+    assert take(mut r, 4)? == 0
+    assert take(mut r, 32)? == 1
+    assert (try take(mut r, 1)) is .Err(.Truncated)
+    assert take(mut r, 0)? == 0
+}
+
+test "signed fields are two's complement" {
+    let r = reader([0b1111_0110, 0b1000_0000, 0, 0, 0, 0b0000_0000])
+    assert take_signed(mut r, 3)? == -1
+    assert take_signed(mut r, 3)? == -3
+    take(mut r, 2)?
+    assert take_signed(mut r, 33)? == -4294967296
+    assert take_signed(mut r, 1)? == 0
+}
+
+test "zero runs are counted across bytes and end with the data" {
+    let r = reader([0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10, 0x00])
+    assert take_zeros(mut r)? == 75
+    assert (try take_zeros(mut r)) is .Err(.Truncated)
+}
+
+// RFC 9639, 9.2.7.2: 38 with Rice parameter 3 is 0b00001110. The folded value 38 stands for 19.
+test "Rice codes match the example in the specification" {
+    let w = writer([])
+    put_rice(mut w, 3, 38)
+    align(mut w)
+    assert w.bytes == [0b0000_1110]
+    // Longer than one machine word: 100 zeros, a one, then two bits of remainder.
+    put_rice(mut w, 2, 401)
+    align(mut w)
+    assert w.bytes == [0x0e, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0b0000_1010]
+}
+
+test "written fields are most significant bit first and padded with zeros" {
+    let w = writer([0x99])
+    for f in [(20u64, 44100u64), (3, 1), (5, 15), (4, 0), (32, 1), (3, 0b101)] { put(mut w, f.0, f.1) }
+    align(mut w)
+    assert w.bytes == [0x99, 0x0a, 0xc4, 0x42, 0xf0, 0x00, 0x00, 0x00, 0x01, 0xa0]
+}
+
+priv fn number_of(data: [u8]) -> u64 fails { Error } {
+    let r = reader(data)
+    take_number(mut r)?
+}
+
+// RFC 9639, 9.1.5 gives the code for 51 billion; the others follow its Table 18.
+test "coded numbers match the specification" {
+    let cases: Vec<(u64, Vec<u8>)> = [
+        (0, [0]), (127, [0x7f]), (128, [0xc2, 0x80]), (2047, [0xdf, 0xbf]), (65535, [0xef, 0xbf, 0xbf])
+        (0x1fffff, [0xf7, 0xbf, 0xbf, 0xbf]), (0x3ffffff, [0xfb, 0xbf, 0xbf, 0xbf, 0xbf])
+        (0x7fffffff, [0xfd, 0xbf, 0xbf, 0xbf, 0xbf, 0xbf])
+        (51000000000, [0xfe, 0xaf, 0x9f, 0xb5, 0xa3, 0xb8, 0x80])
+        (0xfffffffff, [0xfe, 0xbf, 0xbf, 0xbf, 0xbf, 0xbf, 0xbf])
+    ]
+    for c in cases {
+        let w = writer([])
+        put_number(mut w, c.0)
+        align(mut w)
+        assert w.bytes == c.1
+        assert number_of(c.1)? == c.0
+    }
+    // A continuation byte first, a missing continuation byte and 0xff are not codes.
+    for bad in [[0x80u8, 0x80], [0xc2, 0x00], [0xff, 0x80]] {
+        assert (try number_of(bad)) is .Err(.Invalid)
+    }
+}
+
+// Check values of CRC-8/SMBUS and CRC-16/UMTS, the same polynomials, in the CRC RevEng catalogue.
+test "checksums match the catalogue" {
+    assert crc8(b"123456789") == 0xf4
+    assert crc16(b"123456789") == 0xfee8
+    assert crc8([]) == 0 && crc16([]) == 0
+}
+
+// Test suite of RFC 1321, A.5, whole and in pieces of every size.
+test "MD5 matches its specification however the data is split" {
+    let cases = [
+        ("", "d41d8cd98f00b204e9800998ecf8427e"), ("a", "0cc175b9c0f1b6a831c399e269772661")
+        ("abc", "900150983cd24fb0d6963f7d28e17f72"), ("message digest", "f96b697d7cb7938d525a2f31aaf161d0")
+        ("abcdefghijklmnopqrstuvwxyz", "c3fcd3d76192e4007dfb496cca67e13b")
+        ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "d174ab98d277d9f5a5611c2c9f419d9f")
+        (
+            "12345678901234567890123456789012345678901234567890123456789012345678901234567890",
+            "57edf4a22be3c955ac49da2e2107b67a"
+        )
+    ]
+    for c in cases {
+        let data = std.bytes.of_str(c.0)
+        for size in 1..=data.len() + 1 {
+            let m = md5_new()
+            let at: u64 = 0
+            while at < data.len() {
+                let end = std.num.min(at + size, data.len())
+                md5_add(mut m, data[at..end])
+                at = end
+            }
+            assert std.enc.hex_str(md5_digest(m)) == c.1
+        }
+    }
+}
