@@ -190,7 +190,11 @@ async function importFiles(files, x, y) {
       const sample = await audio.decode(file).catch(() => {
         throw Error('the browser cannot read this kind of file')
       })
-      const id = await importSample(file.name.replace(/\.[^.]+$/, '') || file.name, sample)
+      const name = file.name.replace(/\.[^.]+$/, '') || file.name
+      const [id, bpm] = await Promise.all([importSample(name, sample), findTempo(sample)])
+      if (bpm) ui.exports.app_import_tempo(ui.handle, id, bpm)
+      // Before the app adds its own message about the tempo.
+      status('')
       if (!ui.exports.app_import_end(ui.handle, id, x, y)) {
         ui.exports.app_import_cancel(ui.handle, id)
         throw Error('there is no room for it in the project')
@@ -198,9 +202,8 @@ async function importFiles(files, x, y) {
       store.putSample(id, sample)
       ui.wake()
     } catch (error) {
-      show(`${file.name} was not imported: ${error.message}.`)
-    } finally {
       status('')
+      show(`${file.name} was not imported: ${error.message}.`)
     }
   }
 }
@@ -231,12 +234,34 @@ async function loadDemo() {
 
 async function synthesise(rate) {
   const wasm = await loadEngine()
-  const worker = new Worker(new URL('./demo-worker.js', import.meta.url), { type: 'module' })
+  const url = new URL('./demo-worker.js', import.meta.url)
+  return ask(url, { wasm, count: DEMO_LOOPS.length, bpm: DEMO_BPM, rate })
+}
+
+/** The tempo of decoded audio, or 0. An import never fails for lack of one. */
+async function findTempo({ rate, channels }) {
+  try {
+    // Two minutes from the middle tell as much as a whole recording, and are quicker to copy.
+    const most = 120 * rate
+    const from = Math.max(0, Math.floor((channels[0].length - most) / 2))
+    const parts = channels.map((data) => data.slice(from, from + most))
+    const wasm = await loadEngine()
+    const url = new URL('./tempo-worker.js', import.meta.url)
+    return await ask(url, { wasm, channels: parts, rate }, parts.map((data) => data.buffer))
+  } catch (error) {
+    console.warn('The tempo was not recognised.', error)
+    return 0
+  }
+}
+
+/** Starts a worker for one question and returns its answer. */
+async function ask(url, question, transfer = []) {
+  const worker = new Worker(url, { type: 'module' })
   try {
     return await new Promise((resolve, reject) => {
       worker.onmessage = ({ data }) => resolve(data)
-      worker.onerror = (event) => reject(Error(event.message || 'its loops could not be made'))
-      worker.postMessage({ wasm, count: DEMO_LOOPS.length, bpm: DEMO_BPM, rate })
+      worker.onerror = (event) => reject(Error(event.message || 'a background task failed'))
+      worker.postMessage(question, transfer)
     })
   } finally {
     worker.terminate()
