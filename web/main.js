@@ -476,6 +476,7 @@ const sampleFolders = createSampleFolders({
   playhead: () => audio.playhead(),
   report: show,
   inform,
+  takeBack,
 })
 // A friend's tracks while the app shows them, as `unpackTracks` gives them, and their audio by its id in the plan.
 let friend = null

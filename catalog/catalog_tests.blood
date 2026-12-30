@@ -37,7 +37,7 @@ test "the new effects and keyboards extend the saved numbers without changing ea
     assert STRINGS == 108 && GRANULAR == 109
     assert AMP == 17 && MULTIBAND == 18 && TREMOLO == 28 && ROTARY == 36
     for (kind, count) in [(GLITCH, 10u32), (DYNAMIC_EQ, 54), (AMP, 12), (MULTIBAND, 45), (VOCODER, 11), (TREMOLO, 11), (FILTER, 16), (ROTARY, 12), (ORGAN, 16), (PIANO, 5), (STRINGS, 11), (GRANULAR, 23)] {
-        assert is_instrument(kind) == (kind >= ORGAN) && is_effect(kind) == (kind <= FILTER || kind == TREMOLO || kind == ROTARY)
+        assert is_instrument(kind) == (kind >= ORGAN) && is_effect(kind) == (kind < ORGAN)
         assert sample_count(kind) == (if kind == GRANULAR { 1u32 } else { 0u32 }) && param_count(kind) == count
         assert param(kind, count) is .None && param(kind, std.u32.MAX) is .None
         for p in params(kind) { assert !p.name.is_empty() && p.accepts(p.default) }
