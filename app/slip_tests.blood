@@ -1,0 +1,68 @@
+/// Tests for sliding the sound inside clips with the pointer and from the search.
+namespace app;
+
+priv const HELD: u32 = CTRL | ALT
+
+// Trims the clips at 8 and 4 to their middle two beats, half a second in at 120 bpm.
+priv fn slid() -> (Rig, u32, u32) {
+    let r = Rig.new()
+    let ids: Vec<u32> = []
+    for start in [8.0f64, 4.0] {
+        for c in r.m.song.project().clips.clone() {
+            if c.start != start { continue }
+            assert r.m.song.trim_start(c.id, start + 1.0) && r.m.song.trim_end(c.id, start + 3.0)
+            ids.push(c.id)
+        }
+    }
+    r.redraw()
+    (r, ids[0], ids[1])
+}
+
+priv fn offset(r: Rig, id: u32) -> str { if r.m.song.clip(id) is .Some(c) { short_number(c.offset, 2) } else { "" } }
+
+test "Ctrl and Alt on a waveform slide the sound under the pointer, off the grid unless Shift is held" {
+    let (r, a, _) = slid()
+    let was = clips(r)
+    let y = wave(0.0)
+    r.press(HELD, at(10.0), y)
+    r.move_to(HELD, at(10.3), y)
+    assert offset(r, a) == "0.35" && clips(r) == was && r.m.picked == [a]
+    r.move_to(HELD | SHIFT, at(10.7), y)
+    assert offset(r, a) == "0"
+    // The keys only count at the press. Beyond the end of the recording it stays.
+    r.move_to(0, at(4.0), y)
+    assert offset(r, a) == "1"
+    r.move_to(HELD, at(9.5), y)
+    r.lift(HELD, at(9.5), y)
+    assert offset(r, a) == "0.75" && clips(r) == was && r.m.range.is_none()
+    r.key(CTRL, 122.0)
+    assert offset(r, a) == "0.5" && clips(r) == was
+    r.press(HELD, at(10.0), y)
+    r.move_to(HELD, at(10.5), y)
+    assert offset(r, a) == "0.25"
+    r.key(0, 27.0)
+    r.lift(HELD, at(10.5), y)
+    assert offset(r, a) == "0.5" && r.m.picked == [a]
+    // A clip that plays its whole recording has nothing to slide in, and says so.
+    r.drag(HELD, (at(2.0), y), (at(3.0), y))
+    assert clips(r) == was && r.m.notice == NO_ROOM
+    // Without them a drag selects time, as ever.
+    r.drag(0, (at(9.5), y), (at(10.5), y))
+    assert offset(r, a) == "0.5" && r.m.range.is_some()
+}
+
+test "all selected clips slide, by hand and by command" {
+    let (r, a, b) = slid()
+    r.m.picked = [a, b]
+    r.drag(HELD, (at(10.0), wave(0.0)), (at(10.4), wave(0.0)))
+    assert offset(r, a) == "0.3" && offset(r, b) == "0.3" && r.m.picked.len() == 2
+    // One that is not selected goes alone.
+    r.m.picked = [b]
+    r.drag(HELD, (at(10.0), wave(0.0)), (at(10.2), wave(0.0)))
+    assert offset(r, a) == "0.2" && offset(r, b) == "0.3" && r.m.picked == [a]
+    command(mut r.m, Msg.SlipSelection { later: false })
+    assert offset(r, a) == "0.7" && r.m.notice.is_empty()
+    command(mut r.m, Msg.SlipSelection { later: false })
+    command(mut r.m, Msg.SlipSelection { later: false })
+    assert offset(r, a) == "1" && r.m.notice.starts_with("There is no more sound")
+}
