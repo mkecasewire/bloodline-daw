@@ -3,7 +3,7 @@
 namespace app;
 
 /// Asks the host to begin (1), or to stop (0).
-priv const COPY_SOUND: u32 = 240
+priv const COPY_SOUND: u32 = 268
 /// How many notes the panel offers for a stretch of keys, and how many levels of velocity.
 priv const COPY_STEPS: [u32; 5] = [1, 2, 3, 4, 6]
 priv const COPY_LAYERS: [u32; 6] = [1, 2, 3, 4, 6, 8]

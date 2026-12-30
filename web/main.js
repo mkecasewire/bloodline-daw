@@ -151,7 +151,7 @@ const EFFECT = {
   keepKeys: 230,
   copyImport: 228,
   findHits: 133,
-  copySound: 240,
+  copySound: 268,
   stopHits: 134,
   makeVoices: 241,
   stopVoices: 242,

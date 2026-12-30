@@ -35,7 +35,7 @@ test "the panel offers the keys and the length that the track plays, and says ho
     let size = r.m.copy_size()
     assert size.notes == 10 && size.bytes == 10.0 * 3.25 * r.m.host.rate * 8.0
     r.press_button("Make the copy")
-    assert asked(mut r) == "240:1" && r.m.copy_request().contains("\"keys\":[48,52,56,60,64],\"velocities\":[32,96],\"hold\":1.25")
+    assert asked(mut r) == "268:1" && r.m.copy_request().contains("\"keys\":[48,52,56,60,64],\"velocities\":[32,96],\"hold\":1.25")
     r.redraw()
     assert r.controls("Stop").len() == 1 && r.m.copy_text() == "Sampled copy: 0 of 10"
 }
@@ -109,7 +109,7 @@ test "Stop at any moment leaves the song as it was" {
     let _ = asked(mut r)
     r.redraw()
     r.press_button("Stop")
-    assert asked(mut r) == "240:0" && r.m.copy_request().is_empty() && !r.m.copy_progress(1, 1.0) && !r.m.copy_notes([0.1, 1.0, 60.0, 100.0], 3.0)
+    assert asked(mut r) == "268:0" && r.m.copy_request().is_empty() && !r.m.copy_progress(1, 1.0) && !r.m.copy_notes([0.1, 1.0, 60.0, 100.0], 3.0)
     assert r.m.finish_copy([1], [48.0, 0.0, 0.5, 0.5]) == 0 && r.m.song.project() == before
     // A host that gives up, or that sends nonsense, changes nothing either.
     r.m.on_copy_sound(.Start)
@@ -133,7 +133,7 @@ test "a copy waits for a drag, and is of no use once its track or song is gone" 
     other.m.on_copy_sound(.Start)
     let _ = asked(mut other)
     other.m.reset_view()
-    assert asked(mut other).contains("240:0") && other.m.copying.run.is_none()
+    assert asked(mut other).contains("268:0") && other.m.copying.run.is_none()
 }
 
 test "what is too large is refused before anything is made" {
