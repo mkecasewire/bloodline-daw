@@ -49,7 +49,7 @@ bars when you change the tempo of the song, and its pitch stays the same.
 - A clip can play from a quarter of its speed to four times as fast. Bloodline refuses a
   song tempo beyond that.
 
-To change a clip just once, right-click it. **Tempo and pitch…** makes a new recording with
+To change a clip just once, right-click it. **Time › Tempo and pitch…** makes a new recording with
 the tempo, length or pitch you type. **Fit to the song** does this in one step if Bloodline
 knows the tempo of the recording. Neither follows later changes.
 
@@ -73,7 +73,7 @@ song. Bloodline tells you when one of them is in the way.
 ## Make a live recording keep time
 
 A recording played without a click speeds up and slows down. Right-click its clip and choose
-**Beats…**. After a moment the beats show as lines over the waveform. Red lines begin a bar.
+**Time › Beats…**. After a moment the beats show as lines over the waveform. Red lines begin a bar.
 
 - If the lines are twice too close or too far apart, click **Half as fast** or **Twice as fast**.
 - Drag a line that is off the beat to its place. The lines beside it follow, up to the next one
@@ -113,7 +113,7 @@ or hold **Alt** while moving or trimming a clip.
 
 ## Repeat a passage
 
-Drag across a waveform, right-click the selection and choose **Loop selection**.
+Drag across a waveform, right-click the selection and choose **Edit › Loop selection**.
 For whole clips, select their name strips first. The loop spans the selection
 and switches on. This plays the passage again without making copies.
 

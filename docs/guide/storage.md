@@ -7,7 +7,7 @@ in this browser. To come back to it, open the same address in the same browser p
 
 ## Keep an editable copy
 
-1. Open the project menu at the top left. Choose **Rename** to give the song a name.
+1. Open the project menu at the top left. Choose **Project › Rename** to give the song a name.
    Press **Enter**. Renaming alone does not make a copy.
 2. Choose **Save a copy** or press **Ctrl+S**. Wait for the `.bloodline` download.
    Keep it somewhere safe. Each download captures the song as it was when you saved it.
@@ -31,7 +31,7 @@ Bloodline can clear the remaining audio without asking.
 Bloodline keeps older versions of your work in this browser, about every ten minutes
 while you make changes, and before you replace the song.
 
-1. Open the project menu and choose **Earlier versions…**.
+1. Open the project menu and choose **Project › Earlier versions…**.
 2. Pick one by its time and size. **Restore** opens it. The song you have open is kept in the
    list too, so you can go back.
 3. To keep a version for longer, type a **Version name** and click **Keep this version**.

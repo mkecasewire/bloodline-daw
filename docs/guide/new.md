@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Find your way in shorter menus.** No menu has more than twelve lines. A line with **›** opens the rest beside it, and an entry
+  that is grey says at the bottom left what it needs. Ctrl+K also tells where a command stands.
+  [Find a command, track, clip or audio file](app) Read more in [First song](README.md).
 - **Play a song with many stretched clips almost at once.** Bloodline stretches what plays next first, several clips together, and
   only the parts you use. The bottom line counts what is left. Read more in [Time and tempo](time.md).
 - **Name launcher loops and choose which part of them plays.** Press **F2** for a name and **Enter** for the picture of the

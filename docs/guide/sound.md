@@ -50,7 +50,7 @@ sound of yours has the same name, the new one gets a number.
 
 ## Play a clip as an instrument
 
-Right-click an audio clip and choose **Play as instrument**. A new track below plays that part of
+Right-click an audio clip and choose **Sound › Play as instrument**. A new track below plays that part of
 the recording with the **Sampler**, and the computer keyboard plays it at once. **Esc** gives the
 keys back. If the clip holds one clear pitch, the keys are in tune with your song. If not, C4
 plays the clip as recorded and the panel says so. Turn **Root** and **Tune** to correct it by ear.
@@ -60,7 +60,7 @@ a clip by its name onto an open sampler or onto a pad.
 
 ## Turn a loop into a new beat
 
-Right-click an audio clip and choose **New beat from this loop…**. The upper waveform shows where
+Right-click an audio clip and choose **Sound › New beat from this loop…**. The upper waveform shows where
 the loop is cut, the lower one the new beat. Cut at the **Hits**, or on a grid for a loop without
 clear hits.
 

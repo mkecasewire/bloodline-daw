@@ -1152,6 +1152,19 @@ with the tracks, clips and audio files. The search hands the message to `on`, so
   shortcut also works while typing. Tests press each one and compare it with the search, and look up every entry of the project, clip and track menus.
 - What was used last comes first. That order belongs to the window and is not saved.
 
+### Menus with groups
+
+`app/grouped_menus.blood` draws the menus of the project, clips, tracks, launcher cells and effects.
+
+- **A new entry is one line in `menu_places`**: the menu, its group (or none for the menu itself), its words and the name of its
+  command. The command gives the message, the shortcut and, through `needs`, the reason why it is grey. What only one menu knows,
+  such as a changing label, goes in `clip_entry`, `track_entry` or `cell_entry`.
+- A menu or group has at most `MOST_LINES` lines, twelve; a test fails beyond that. Keep the order: what is used most, then Edit,
+  Sound, Time, Notes, Export.
+- An entry never disappears because it does not suit the selection. It stays in its place, grey, and gives its reason.
+- A new effect goes into `effect_group`. Without that it is under "More".
+- In tests, `click_on` opens the group by itself, and `listed` tells whether an entry can be used.
+
 ## Keyboard and screen readers
 
 `app/access.blood` is what the arrangement offers to those who do not see it or do not use a pointer.

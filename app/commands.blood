@@ -30,8 +30,8 @@ pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Wheels, Notes,
 @derive(Eq)
 pub enum Target { Command { name: str }, Track { id: u32 }, Clip { id: u32 }, File { id: u32 } }
 
-/// A line of the results. `side` is its shortcut, or what it is, and `why` says what it still needs.
-pub struct Found { pub target: Target, pub name: str, pub side: str, pub why: str }
+/// A line of the results. `side` is its shortcut, or what it is, `why` says what it still needs and `place` where it is in the menus.
+pub struct Found { pub target: Target, pub name: str, pub side: str, pub why: str, pub place: str = "" }
 
 /// The state of the search. What was used stays while the window is open, the last first.
 pub struct Finder {
@@ -55,17 +55,20 @@ pub enum FindMsg {
     UseInstrument { kind: u32 }
 }
 
-priv const FIND_W: f64 = 480.0
+priv const FIND_W: f64 = 540.0
 priv const FIND_ROWS: u64 = 12
-priv const SIDE_W: f64 = 150.0
+priv const SIDE_W: f64 = 220.0
 priv const USED_KEPT: u64 = 20
 
 /// The table. A new command is one line in it; a test names the menu entries that are missing here.
-pub fn commands(m: Model) -> Vec<Command> {
+pub fn commands(m: Model) -> Vec<Command> { commands_on(m, chosen_track(m) ?? 0) }
+
+/// The table with the commands for tracks aimed at one of them.
+pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     let all = song_commands()
     all.append_move(clip_commands())
     for (clip, take, name) in other_takes(m) { all.push(Command { name: name.clone(), msg: .ChooseTake { clip, take }, lanes: true }) }
-    all.append_move(track_commands(m))
+    all.append_move(track_commands(id))
     all.append_move(line_commands())
     all.append_move(range_commands())
     all
@@ -137,16 +140,21 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Launcher: All back to the song", msg: .Launcher { act: .Do { action: .BackAll } }, needs: .Launcher },
         Command { name: "Launcher: Details of the cell…", msg: .Launcher { act: .Details }, needs: .Launcher },
         Command { name: "Launcher: Start and length of the cell…", msg: .Launcher { act: .Details }, needs: .Launcher },
+        Command { name: "Launcher: Record into the cell", msg: .Launcher { act: .Record }, needs: .Launcher },
+        Command { name: "Launcher: Groove of the cell…", msg: .Groove { msg: .OpenCell }, needs: .Launcher },
         Command { name: "Launcher: Rename the cell", msg: .Launcher { act: .Do { action: .Rename } }, needs: .Launcher },
         Command { name: "Launcher: What follows the cell…", msg: .Launcher { act: .Follow { act: .Open { row: false } } }, needs: .Launcher },
         Command { name: "Launcher: Row: next and tempo…", msg: .Launcher { act: .Follow { act: .Open { row: true } } }, needs: .Launcher },
         Command { name: "Launcher: New notes in the cell", msg: .Launcher { act: .NewNotes }, needs: .Launcher },
         Command { name: "Launcher: Edit notes of the cell", msg: .Launcher { act: .Do { action: .Details } }, needs: .Launcher },
+        Command { name: "Launcher: Colour of the cell…", msg: .Open { menu: .ClipColour { x: 400.0, y: 200.0 } }, needs: .Launcher },
         Command { name: "Launcher: Copy to the song", msg: .Launcher { act: .ToSong }, needs: .Launcher },
         Command { name: "Launcher: Copy the cell", msg: .Launcher { act: .Do { action: .Copy } }, needs: .Launcher },
         Command { name: "Launcher: Paste into the cell", msg: .Launcher { act: .Do { action: .Paste } }, needs: .Launcher },
         Command { name: "Launcher: Clear the cell", msg: .Launcher { act: .Do { action: .Clear } }, needs: .Launcher },
         Command { name: "Launcher: Insert stop", msg: .Launcher { act: .Do { action: .InsertStop } }, needs: .Launcher },
+        Command { name: "Launcher: Mute the track", msg: .Launcher { act: .Do { action: .Mute } }, needs: .Launcher },
+        Command { name: "Launcher: Solo the track", msg: .Launcher { act: .Do { action: .Solo } }, needs: .Launcher },
         Command { name: "Launcher: Rename row", msg: .Launcher { act: .Do { action: .RenameRow } }, needs: .Launcher },
         Command { name: "Launcher: Add row", msg: .Launcher { act: .Do { action: .AddRow } }, needs: .Launcher },
         Command { name: "Launcher: Move row up", msg: .Launcher { act: .MoveRow { down: false } }, needs: .Launcher },
@@ -298,8 +306,7 @@ priv fn clip_commands() -> Vec<Command> {
     ]
 }
 
-priv fn track_commands(m: Model) -> Vec<Command> {
-    let id = chosen_track(m) ?? 0
+priv fn track_commands(id: u32) -> Vec<Command> {
     let all: Vec<Command> = [
         Command { name: "Rename track", msg: .Edit { what: .Track { id } }, needs: .Track, track: true },
         Command { name: "Duplicate track", msg: .DuplicateTrack { id }, needs: .Track, track: true },
@@ -348,8 +355,10 @@ priv fn track_commands(m: Model) -> Vec<Command> {
 }
 
 /// What must be done before a command can run, empty when nothing is missing.
-pub fn missing(m: Model, needs: Need) -> str {
-    let id = chosen_track(m) ?? 0
+pub fn missing(m: Model, needs: Need) -> str { missing_on(m, needs, chosen_track(m) ?? 0) }
+
+/// The same for a track that need not be the chosen one.
+pub fn missing_on(m: Model, needs: Need, id: u32) -> str {
     let kind = if m.song.track(id) is .Some(t) { Option<u32>.Some(t.kind) } else { Option<u32>.None }
     let some = m.range.is_some() || !m.picked.is_empty()
     let clips = m.song.project().clips.view_of()
@@ -529,11 +538,12 @@ pub fn Model.look_up(mut m: Model) {
 priv fn findable(m: Model) -> Vec<Found> {
     let p = m.song.project()
     let all: Vec<Found> = []
+    let paths = menu_paths()
     for c in commands(m) {
         let why = missing(m, c.needs)
         let keys = m.keys_of(c)
         let side = if !keys.is_empty() { keys } else if c.track && why.is_empty() { target_name(m) } else { "" }
-        all.push(Found { target: .Command { name: c.name.clone() }, name: c.name.clone(), side, why })
+        all.push(Found { target: .Command { name: c.name.clone() }, name: c.name.clone(), side, why, place: if paths.find_index({ x => x.0 == c.name }) is .Some(i) { paths[i].1.clone() } else { "" } })
     }
     for t in p.tracks {
         let side = if t.kind == session.GROUP { "Group" } else if t.kind == session.RETURN { "Return" } else { "Track" }
@@ -585,6 +595,7 @@ pub fn draw_find(mut v: ui.View<Msg>, m: Model) {
 }
 
 priv fn found_row(mut v: ui.View<Msg>, f: Found, at: u64, on: bool) {
+    let side = if f.place.is_empty() { f.side.clone() } else if f.side.is_empty() { f.place.clone() } else { "${f.place} · ${f.side}" }
     v.stack_ix(at, ui.Box { w: .Fill, h: px(ITEM_H) }) { mut v =>
         let ink = if on { WHITE } else if f.why.is_empty() { TEXT } else { FILL }
         let pad = ui.Insets { left: 10.0, top: 0.0, right: SIDE_W.to_f32(), bottom: 0.0 }
@@ -593,10 +604,10 @@ priv fn found_row(mut v: ui.View<Msg>, f: Found, at: u64, on: bool) {
             color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(11.0, 0), pad
         })
         v.button_box("run", f.name, .Fill, .Fill, style, Msg.Find { msg: .Run { at } })
-        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if f.why.is_empty() { f.side } else { f.why })
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if f.why.is_empty() { side } else { f.why })
         let place = ui.Insets { left: (FIND_W - SIDE_W).to_f32(), top: 0.0, right: 10.0, bottom: 0.0 }
         let dim = v.style(ui.Style { font: ui.Font.aligned(11.0, 0, .Right), color: .Some(rgb(if on { WHITE } else { DIM_TEXT })), pad: place })
-        v.text_box("side", f.side, .Fill, .Fill, dim)
+        v.text_box("side", side, .Fill, .Fill, dim)
         v.decorative()
     }
 }

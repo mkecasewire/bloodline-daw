@@ -95,7 +95,16 @@ pub fn Rig.controls(r: Rig, name: str) -> Vec<(f64, f64, f64, f64)> {
     out
 }
 
-pub fn Rig.control(r: Rig, name: str) -> (f64, f64, f64, f64) { r.controls(name)[0] }
+pub fn Rig.control(mut r: Rig, name: str) -> (f64, f64, f64, f64) {
+    r.reveal(name)
+    r.controls(name)[0]
+}
+
+/// Whether the open menu has this entry, in whichever group, and it can be used now.
+pub fn Rig.listed(r: Rig, name: str) -> bool {
+    let all = entries(r.m)
+    all.view_of().any({ e => e.label == name && e.why.is_empty() })
+}
 
 pub fn Rig.key(mut r: Rig, mods: u32, code: f64) {
     r.send(7, mods, code, 0.0)
@@ -752,7 +761,7 @@ test "the bar fits down to 830 pixels, and its menus open under their buttons" {
                 assert x >= end && x + cw <= w
                 end = x + cw
             }
-            for (button, first) in [("Project menu", "Rename"), ("Beats per bar", "2/4"), ("Grid", "Adaptive")] {
+            for (button, first) in [("Project menu", "New project"), ("Beats per bar", "2/4"), ("Grid", "Adaptive")] {
                 let (x, y, _, _) = r.control(button)
                 r.click(0, x + 4.0, y + 8.0)
                 assert std.f64.abs(r.control(first).0 - x) <= 3.0
@@ -1550,7 +1559,18 @@ priv fn heights(r: Rig) -> str {
     out
 }
 
+// Opens the group of the menu that has the entry.
+pub fn Rig.reveal(mut r: Rig, name: str) {
+    let all = entries(r.m)
+    if all.find_index({ e => e.label == name && !e.group.is_empty() && e.group != r.m.grouped.open }) is .Some(i) {
+        r.m.check_grouped()
+        r.m.on_grouped(.Open { name: all[i].group.clone() })
+        r.redraw()
+    }
+}
+
 pub fn Rig.click_on(mut r: Rig, mods: u32, name: str) {
+    r.reveal(name)
     let (x, y, w, h) = r.control(name)
     r.click(mods, x + w / 2.0, y + h / 2.0)
 }
@@ -2208,6 +2228,7 @@ test "export selection uses picked clips or a time range, and remembered choices
 }
 
 pub fn Rig.press_button(mut r: Rig, name: str) {
+    r.reveal(name)
     let (x, y, w, h) = r.control(name)
     r.click(0, x + w / 2.0, y + h / 2.0)
 }
@@ -2215,7 +2236,7 @@ pub fn Rig.press_button(mut r: Rig, name: str) {
 test "the project menu can import a folder and stop it from the status bar" {
     let r = Rig.empty()
     r.press_button("Project menu")
-    assert r.controls("Import a folder…").len() == 1
+    assert r.listed("Import a folder…")
     r.press_button("Import a folder…")
     assert r.m.effects == [(65u32, 0.0f64)]
     r.m.host_notice("\u{1f}Importing 1 of 4")
@@ -2320,7 +2341,7 @@ test "removing unused files asks first and protects the song and its history" {
 test "the project menu asks for earlier versions and Escape returns to the song" {
     let r = Rig.new()
     r.press_button("Project menu")
-    assert r.controls("Earlier versions…").len() == 1
+    assert r.listed("Earlier versions…")
     r.press_button("Earlier versions…")
     assert r.m.effects.len() == 1 && r.m.effects[0] == (50, 0.0)
     r.key(0, 27.0)
@@ -3106,7 +3127,7 @@ test "the arrangement and mixer share the same send and its undo history" {
     assert r.m.send(track, to).is_none()
     r.key(0, 109.0)
     r.click_on(0, "Return 1 menu")
-    assert r.controls("Group").is_empty() && r.controls("Send to…").is_empty()
+    assert !r.listed("Group") && !r.listed("Send to…")
 }
 
 test "a group's send menu scrolls to the last return without moving the arrangement" {
@@ -3406,11 +3427,13 @@ test "groups and returns explain why they cannot take an instrument" {
         r.press_button(menu)
         r.press_button("Instrument")
         assert r.m.notice.contains("instrument") && r.m.song.save() == before
+        r.key(0, 27.0)
     }
 }
 
 // Find the control by its accessible name, then reach it using only Tab.
 pub fn Rig.tab_to(mut r: Rig, name: str) {
+    r.reveal(name)
     let labels = Vec.filled<u8>(20000, 0)
     assert r.s.copy_names(mut labels).to_u64() <= labels.len()
     let id = 0u64
@@ -3489,7 +3512,7 @@ test "Turn into notes places the melody of a trimmed recording below it in one u
     assert xs[1].start == 0.9375 && xs[1].length == 0.375 && xs[1].velocity == 80.0 / 127.0
     r.redraw()
     r.click(RIGHT_BUTTON, at(9.5), wave(1.0))
-    assert r.controls("Turn into notes…").is_empty() && r.controls("Edit notes").len() == 1
+    assert !r.listed("Turn into notes…") && r.listed("Edit notes")
     r.key(0, 27.0)
     r.key(CTRL, 122.0)
     assert r.m.song.save() == before

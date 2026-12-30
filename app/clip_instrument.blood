@@ -245,11 +245,6 @@ priv fn clip_on_next_pad(mut m: Model, clip: u32, to: u32) {
 }
 
 /// The entries of the clip menu.
-priv fn clip_sound_items(mut v: ui.View<Msg>, w: f64, x: f64, y: f64) {
-    item(mut v, "as-instrument", "Play as instrument", w, false, Msg.ClipSound { msg: .Play })
-    item(mut v, "on-pad", "Put on a drum pad…", w, false, Msg.ClipSound { msg: .Pads { x, y } })
-}
-
 /// The drum machines a clip can go to.
 priv fn pads_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     let all = [(t.id, t.name.clone()) for t in m.song.project().tracks if is_drums(t)]

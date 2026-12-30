@@ -62,7 +62,7 @@ test "a track is frozen from its menu, says so when an edit has no effect, and i
     assert r.m.notice.starts_with("Frozen tracks play live")
     assert r.controls("Freeze again").is_empty()
     r.click_on(0, "A menu")
-    assert r.controls("Freeze again").len() == 1 && r.controls("Flatten to audio").is_empty()
+    assert r.listed("Freeze again") && !r.listed("Flatten to audio")
     r.click_on(0, "Unfreeze")
     assert r.m.song.frozen_tracks(id).is_empty() && r.m.song.project().clips == clips
 }

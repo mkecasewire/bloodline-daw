@@ -83,7 +83,7 @@ the set meanwhile.
 
 ## Look through all your sets
 
-If you have many sets, choose **Import from Ableton…** in the project menu. Click **Choose folder…** and pick the
+If you have many sets, choose **Import › Import from Ableton…** in the project menu. Click **Choose folder…** and pick the
 folder that holds them. Folders inside are searched too. Nothing on your computer is changed.
 
 The list fills while Bloodline reads. For each set it shows when it was changed, its tempo, length and tracks, how many

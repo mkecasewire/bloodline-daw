@@ -127,6 +127,9 @@ function difference(a, b) {
 
 const names = (app) => app.json().project.tracks.map((track) => track.name)
 
+// Where the menu keeps the effects that are not at its top.
+const GROUPS = { Chorus: 'Movement', Saturator: 'Colour' }
+
 /** The song of `song` in the app: devices come from its own menus, and the rest is written into the project. */
 function song(automated = true) {
   const app = openApp()
@@ -137,6 +140,7 @@ function song(automated = true) {
   app.press('Effects of Loop')
   for (const name of ['Limiter', 'Delay', 'Chorus', 'Reverb', 'Saturator']) {
     app.press('+ Add')
+    if (GROUPS[name]) app.press(GROUPS[name])
     app.press(name)
   }
   app.press('Loop menu')
@@ -180,6 +184,7 @@ test('without automation a frozen group sounds the same down to -85 dB', async (
   const live = await listen(app)
   await turnIntoAudio(app, () => {
     app.press('Group menu')
+    app.press('Freeze and flatten')
     app.press('Freeze its tracks')
   })
   const apart = difference(live, await listen(app))
@@ -195,6 +200,7 @@ test('a frozen group sounds as it did, and all of it comes back', async () => {
   assert(live.sides[0].some((x) => Math.abs(x) > 0.1))
   await turnIntoAudio(app, () => {
     app.press('Group menu')
+    app.press('Freeze and flatten')
     app.press('Freeze its tracks')
   })
   // Those of the group and the return.
@@ -217,12 +223,14 @@ test('a frozen group sounds as it did, and all of it comes back', async () => {
   assert.equal(devices(again), 6)
 
   app.press('Group menu')
+  app.press('Freeze and flatten')
   app.press('Unfreeze its tracks')
   assert.deepEqual(app.plan().subarray(14), plan.subarray(14))
   app.key(1, 122)
   assert.equal(devices(app), 2)
 
   app.press('Audio menu')
+  app.press('Freeze and flatten')
   app.press('Flatten to audio')
   assert(difference(live, await listen(app)) < AUTOMATED_DB)
   assert.deepEqual(app.json().project.tracks[1].effects, [])
@@ -235,6 +243,7 @@ test('bounced clips sound as they did', async () => {
     app.key(1, 97)
     app.step(7, 2, 63245)
     app.step()
+    app.press('Edit')
     app.press('Bounce in place')
   })
   assert.deepEqual(names(app), ['Group', 'Audio', 'Audio (bounced)', 'Notes', 'Notes (bounced)', 'Return'])
@@ -254,11 +263,13 @@ test('audio made from a track that changed meanwhile is not used, and leaves not
     app,
     () => {
       app.press('Audio menu')
+      app.press('Freeze and flatten')
       app.press('Freeze')
     },
     () => {
       app.press('Effects of Audio')
       app.press('+ Add')
+      app.press('Movement')
       app.press('Phaser')
     },
   )
@@ -276,6 +287,7 @@ function duckingSong(before) {
   app.press('Effects of Bass')
   for (const name of ['Compressor', 'Delay', 'Limiter']) {
     app.press('+ Add')
+    if (GROUPS[name]) app.press(GROUPS[name])
     app.press(name)
   }
   const json = app.json()
@@ -319,6 +331,7 @@ for (const before of [false, true]) {
     }
     await turnIntoAudio(app, () => {
       app.press('Bass menu')
+      app.press('Freeze and flatten')
       app.press('Freeze')
     })
     await close('frozen')
@@ -326,6 +339,7 @@ for (const before of [false, true]) {
     const { tracks } = app.json().project
     assert(tracks[0].frozen && !tracks[0].frozen.outdated && tracks[0].frozen.seconds < 5 + 30)
     app.press('Bass menu')
+    app.press('Freeze and flatten')
     app.press('Flatten to audio')
     await close('flattened')
     app.key(1, 122)
@@ -339,6 +353,7 @@ for (const before of [false, true]) {
       for (const kind of [3, 4, 5]) app.step(kind, 0, 414 * 16, lane.y * 16)
       app.step(7, 2, 63245)
       app.step()
+      app.press('Edit')
       app.press('Bounce in place')
     })
     assert.equal(names(app)[1], 'Bass (bounced)')
