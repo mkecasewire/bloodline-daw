@@ -36,10 +36,10 @@ fn pedal_ends(t: midi.Track) -> Vec<f64> {
     ends
 }
 
-// Each position of the bend wheel in semitones. Controllers 100 and 101 at 0 choose the range, which 6 and 38 then set.
-priv fn bend_moves(t: midi.Track) -> Vec<session.Point> {
+// Each position of the bend wheel in semitones, which reaches `range` where the file does not say. Controllers 100 and 101 at 0 choose the range, which 6 and 38 then set.
+fn bend_moves(t: midi.Track, range: f64) -> Vec<session.Point> {
     let (high, low) = (127u8, 127u8)
-    let (whole, cents) = (BEND_RANGE, 0.0f64)
+    let (whole, cents) = (range, 0.0f64)
     let k: u64 = 0
     let out = Vec.with_capacity<session.Point>(t.bends.len())
     for b in t.bends {
@@ -58,12 +58,12 @@ priv fn bend_moves(t: midi.Track) -> Vec<session.Point> {
     out
 }
 
-priv fn has_wide_bends(t: midi.Track) -> bool { bend_moves(t).any({ x => x.value.abs() > BEND_RANGE + 0.001 }) }
+priv fn has_wide_bends(t: midi.Track) -> bool { bend_moves(t, BEND_RANGE).any({ x => x.value.abs() > BEND_RANGE + 0.001 }) }
 
 // The curves of a part for a clip that starts at beat `shift` of the file.
 priv fn read_wheels(t: midi.Track, shift: f64) -> session.Wheels {
     let bend = [session.Point { beat: x.beat - shift, value: std.f64.clamp(x.value / BEND_RANGE, -1.0, 1.0) }
-                for x in bend_moves(t) if x.beat - shift <= session.MAX_BEATS]
+                for x in bend_moves(t, BEND_RANGE) if x.beat - shift <= session.MAX_BEATS]
     let modulation = [session.Point { beat: c.beat - shift, value: c.value.to_f64() / 127.0 }
                       for c in t.controls if c.number == MODULATION && c.beat - shift <= session.MAX_BEATS]
     let pressure = [session.Point { beat: p.beat - shift, value: p.value.to_f64() / 127.0 } for p in t.pressures if p.beat - shift <= session.MAX_BEATS]
@@ -100,7 +100,7 @@ priv fn write_wheels(s: session.Session, move clips: Vec<session.Clip>, from: f6
 }
 
 // A curve as positions close enough together to sound smooth. A clip without one brings the wheel back to rest.
-priv fn steps_of(xs: [session.Point], start: f64) -> Vec<session.Point> {
+fn steps_of(xs: [session.Point], start: f64) -> Vec<session.Point> {
     if xs.is_empty() { return [session.Point { beat: start, value: 0.0 }] }
     let out: Vec<session.Point> = [xs[0]]
     for i in 1..xs.len() {

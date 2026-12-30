@@ -1,0 +1,563 @@
+/// One effect that makes drums hit: compressor, drive, crunch, sharper or softer beginnings, a tuned ring and damping.
+///
+/// The signal goes through a compressor with one setting, the drive, a second drive for what lies above 500 Hz, a gain
+/// that follows beginnings, and a low-pass filter. The ring is added last, so nothing bends or detunes it. All detectors
+/// listen to the input, so the parts do not disturb each other.
+///
+/// The bends run at 176.4 kHz or more, so that their harmonics do not fold, and are averaged over the straight line
+/// between two samples there ("antiderivative antialiasing": Parker, Zavalishin and Le Bivic, DAFx 2016). The filters to
+/// that rate and back delay the middle of the range by a few frames and have no latency to make up for. The sound that
+/// `Mix` adds goes through the same filters, so the two never cancel each other; with a mix of 0 nothing is touched.
+///
+/// The ring is not a resonator, which would drift from its note and answer every low sound. A detector finds the start of
+/// a kick, and a sine wave of the exact note begins there with the kick's low level and direction.
+namespace fx
+
+priv const DB_FLOOR: f64 = 1.0e-5
+/// Up to this drive or crunch the bent sound fades in.
+priv const DB_FADE_IN: f64 = 0.05
+priv const DB_CRUNCH_HZ: f64 = 500.0
+priv const DB_WARM_BIAS: f64 = 0.35
+/// The gain at a beginning, at most, in dB.
+priv const DB_HIT_DB: f64 = 9.0
+/// How much louder and softer drums get by that as a whole, in dB.
+priv const DB_HIT_SHARPER_DB: f64 = 4.8
+priv const DB_HIT_SOFTER_DB: f64 = 2.7
+
+/// Under this frequency lies what counts as a kick.
+priv const DB_KICK_HZ: f64 = 80.0
+/// Quieter low sound does not start a ring.
+priv const DB_KICK_LEAST: f64 = 0.01
+/// The low part has to have this share of the whole level. The built-in kicks have more than 0.8 of it, and the snares,
+/// claps and hats, like noise, less than 0.15.
+priv const DB_KICK_SHARE: f64 = 0.3
+/// Time between two rings, and that in which the ring still grows with the kick.
+priv const DB_KICK_GAP_S: f64 = 0.045
+priv const DB_KICK_GROWS_S: f64 = 0.03
+priv const DB_BOOM_LEVEL: f64 = 2.0
+priv const DB_LOG2_TO_DB: f64 = 6.020599913279624
+
+/// Allpass sections of elliptic halfband filters by the formula of Valenzuela and Constantinides (IEE Proceedings G,
+/// 1983), as in `amp/oversample.blood`. The first pair is for the device's own rate, the second for twice that.
+priv const DB_EVEN: [f32; 4] = [0.07711508, 0.48207063, 0.79682047, 0.94125143]
+priv const DB_ODD: [f32; 4] = [0.26596853, 0.66510415, 0.88410151, 0.98200541]
+priv const DB_EVEN_WIDE: [f32; 2] = [0.07076595, 0.51316757]
+priv const DB_ODD_WIDE: [f32; 2] = [0.25785308, 0.81731735]
+
+/// Doubles or halves the rate. The lanes are left and right, then both once more without the bends.
+@derive(Copy)
+priv struct DbHalf {
+    even: [simd<f32, 4>; 5]
+    odd: [simd<f32, 4>; 5]
+    late: simd<f32, 4>
+}
+
+/// One sounding low ring.
+@derive(Copy)
+priv struct DbRing {
+    on: bool = false
+    phase: f64 = 0.0
+    /// The level of the kick with its direction, and the way there.
+    aim: f64 = 0.0
+    level: f64 = 0.0
+    direction: f64 = 1.0
+    /// 1 at the start, then falling with the decay.
+    env: f64 = 0.0
+}
+
+priv struct DrumBus {
+    rate: f64
+    frame: u64 = 0
+    character: [Glide; 3]
+    drive: Glide
+    crunch: Glide
+    hit: Glide
+    boom: Glide
+    hz: Glide
+    damp_hz: Glide
+    damp_off: Glide
+    squeeze: Glide
+    mix: Glide
+    output: Glide
+    /// Gains into and out of the drive, for each character, and of the crunch.
+    pre: f64 = 1.0
+    post: [f64; 3]
+    crunch_pre: f64 = 1.0
+    crunch_post: f64 = 1.0
+    /// What the squeeze sets: threshold in dB, dB taken off per dB above it, and the gain that makes up for it in dB.
+    threshold: f64 = 0.0
+    slope: f64 = 0.0
+    makeup: f64 = 0.0
+    held: f64 = 0.0
+    reduction: f64 = 0.0
+    /// Whether the bends run, faded over the time of a glide: 1 with a drive or a crunch and a mix above 0.
+    bends: Glide
+    bends_used: bool = false
+    up: [DbHalf; 2]
+    down: [DbHalf; 2]
+    /// What went into the drive and the crunch last, and what the crunch leaves alone.
+    before: simd<f32, 4>
+    crunch_before: simd<f32, 4>
+    lows: simd<f32, 4>
+    /// Four times the rate, or twice.
+    four: bool
+    c_lows: f32
+    dc: [f64; 2]
+    damp: [Svf64; 2]
+    env_fast: f64 = 0.0
+    env_slow: f64 = 0.0
+    hit_db: f64 = 0.0
+    low: [Svf64; 2]
+    low_env: f64 = 0.0
+    low_slow: f64 = 0.0
+    full_env: f64 = 0.0
+    armed: bool = true
+    since: u64 = 0
+    rings: [DbRing; 2]
+    ring: u64 = 0
+    /// What is left of each after one frame.
+    ring_decay: f64 = 0.0
+    c_ring_rise: f64
+    c_ring_out: f64
+    c_low_release: f64
+    c_low_rise: f64
+    c_low_fall: f64
+    c_full: f64
+    c_fast_rise: f64
+    c_fast_fall: f64
+    c_slow_rise: f64
+    c_hit: f64
+    c_attack: f64
+    c_release: f64
+    dc_g: f64
+    warm_bent: f64
+    warm_gain: f64
+    gap: u64
+    grows: u64
+}
+
+priv fn new_drum_bus(rate: f64) -> DrumBus {
+    let g = std.f64.tan(PI_F64 * SAT_DC_HZ / rate)
+    let zero = std.simd.f32x4.splat(0.0)
+    let half = db_half()
+    let four = rate <= 50_000.0
+    let low = svf64_new()
+    svf64_tune(mut low, rate, DB_KICK_HZ, SAT_TONE_Q)
+    let damp = svf64_new()
+    svf64_tune(mut damp, rate, catalog.DB_DAMP_OFF, SAT_TONE_Q)
+    let root = std.f64.sqrt(1.0 + DB_WARM_BIAS * DB_WARM_BIAS)
+    DrumBus {
+        rate
+        character: [Glide {}, Glide {}, Glide {}]
+        drive: Glide {}, crunch: Glide {}, hit: Glide {}, boom: Glide {}, hz: Glide {}
+        damp_hz: Glide {}, damp_off: Glide {}, squeeze: Glide {}, mix: Glide {}, output: Glide {}
+        post: [1.0; 3]
+        bends: Glide {}
+        up: [half; 2], down: [half; 2], before: zero, crunch_before: zero, lows: zero, four
+        c_lows: (1.0 - std.f64.exp(-TAU_F64 * DB_CRUNCH_HZ / (rate * if four { 4.0 } else { 2.0 }))).to_f32()
+        dc: [0.0; 2]
+        damp: [damp; 2], low: [low; 2]
+        since: frames_in(DB_KICK_GAP_S, rate)
+        rings: [DbRing {}; 2]
+        c_ring_rise: decay_of(2.0, rate)
+        c_ring_out: decay_of(4.0, rate)
+        c_low_release: decay_of(40.0, rate)
+        c_low_rise: decay_of(30.0, rate)
+        c_low_fall: decay_of(80.0, rate)
+        c_full: decay_of(35.0, rate)
+        c_fast_rise: decay_of(1.0, rate)
+        c_fast_fall: decay_of(35.0, rate)
+        c_slow_rise: decay_of(15.0, rate)
+        c_hit: decay_of(1.0, rate)
+        c_attack: decay_of(1.5, rate)
+        c_release: decay_of(120.0, rate)
+        dc_g: g / (1.0 + g)
+        // The bend of the bias itself, so that 0 stays 0, and what gives quiet sound a gain of 1.
+        warm_bent: DB_WARM_BIAS / root
+        warm_gain: root * root * root
+        gap: frames_in(DB_KICK_GAP_S, rate)
+        grows: frames_in(DB_KICK_GROWS_S, rate)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn drum_bus_set(mut u: DrumBus, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    match index.to_u32() {
+        catalog.DB_CHARACTER => for k in 0..3u64 { glide_to(mut u.character[k], if k == value.to_u64() { 1.0 } else { 0.0 }, n) }
+        catalog.DB_DRIVE => { glide_to(mut u.drive, value / 100.0, n); u.find_drive() }
+        catalog.DB_CRUNCH => { glide_to(mut u.crunch, value / 100.0, n); u.find_crunch() }
+        catalog.DB_HIT => glide_to(mut u.hit, value / 100.0, n)
+        catalog.DB_BOOM => glide_to(mut u.boom, value / 100.0, n)
+        catalog.DB_NOTE => exp_glide_to(mut u.hz, 440.0 * std.f64.pow(2.0, (value - 69.0) / 12.0), n)
+        // 6.907755 = ln(1000), which is 60 dB. The ring only changes how fast it falls, so nothing has to glide.
+        catalog.DB_DECAY => { u.ring_decay = std.f64.exp(-6.907755278982137 / (value * u.rate)) }
+        catalog.DB_DAMP => {
+            exp_glide_to(mut u.damp_hz, value, n)
+            glide_to(mut u.damp_off, if value >= catalog.DB_DAMP_OFF { 1.0 } else { 0.0 }, n)
+            if snap { u.tune_damp() }
+        }
+        catalog.DB_SQUEEZE => { glide_to(mut u.squeeze, value / 100.0, n); u.find_squeeze() }
+        catalog.DB_MIX => glide_to(mut u.mix, value / 100.0, n)
+        _ => exp_glide_to(mut u.output, db_to_gain(value), n)
+    }
+    let bends = (u.drive.target > 0.0 || u.crunch.target > 0.0) && u.mix.target > 0.0
+    glide_to(mut u.bends, if bends { 1.0 } else { 0.0 }, n)
+}
+
+/// Up to 36 dB into the drive. The gain out of it brings a typical level back to where it was.
+priv fn DrumBus.find_drive(mut u: DrumBus) {
+    let d = u.drive.now
+    // Up to 36 dB into the drive.
+    u.pre = 0.5 * db_to_gain(36.0 * d)
+    // The typical level lies between that of the built-in drum loops and that of one at full level. Far up, drums are
+    // dense, so it counts for less.
+    let post = db_level(u.pre, 0.23 - 0.07 * d * d * d * d)
+    u.post = [post, post * (1.0 - 0.1 * d), post * (1.0 - 0.12 * d)]
+}
+
+priv fn DrumBus.find_crunch(mut u: DrumBus) {
+    u.crunch_pre = db_to_gain(30.0 * u.crunch.now)
+    u.crunch_post = db_level(u.crunch_pre, 0.08)
+}
+
+/// The gain that gives a sound of `level` its own size again after `x / sqrt(1 + x * x)` with the gain `pre`.
+priv fn db_level(pre: f64, level: f64) -> f64 { std.f64.sqrt(1.0 + pre * pre * level * level) / pre }
+
+priv fn DrumBus.find_squeeze(mut u: DrumBus) {
+    let a = u.squeeze.now
+    u.threshold = -8.0 - 24.0 * a
+    u.slope = 0.8 * a * (2.0 - a)
+    u.makeup = u.slope * (3.0 + 14.5 * a)
+}
+
+priv fn DrumBus.tune_damp(mut u: DrumBus) {
+    svf64_tune(mut u.damp[0], u.rate, u.damp_hz.now, SAT_TONE_Q)
+    svf64_tune(mut u.damp[1], u.rate, u.damp_hz.now, SAT_TONE_Q)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn drum_bus_reset(mut u: DrumBus) {
+    for k in 0..3u64 { glide_to(mut u.character[k], u.character[k].target, 0) }
+    glide_to(mut u.drive, u.drive.target, 0)
+    glide_to(mut u.crunch, u.crunch.target, 0)
+    glide_to(mut u.hit, u.hit.target, 0)
+    glide_to(mut u.boom, u.boom.target, 0)
+    exp_glide_to(mut u.hz, u.hz.target, 0)
+    exp_glide_to(mut u.damp_hz, u.damp_hz.target, 0)
+    glide_to(mut u.damp_off, u.damp_off.target, 0)
+    glide_to(mut u.squeeze, u.squeeze.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    exp_glide_to(mut u.output, u.output.target, 0)
+    u.find_drive()
+    u.find_crunch()
+    u.find_squeeze()
+    u.tune_damp()
+    glide_to(mut u.bends, u.bends.target, 0)
+    u.forget_bends()
+    for c in 0..2u64 {
+        svf64_reset(mut u.damp[c])
+    }
+    u.held = 0.0
+    u.reduction = 0.0
+    u.env_fast = 0.0
+    u.env_slow = 0.0
+    u.hit_db = 0.0
+    u.forget_kicks()
+    u.frame = 0
+}
+
+priv fn DrumBus.forget_bends(mut u: DrumBus) {
+    let zero = std.simd.f32x4.splat(0.0)
+    let half = db_half()
+    u.up = [half; 2]
+    u.down = [half; 2]
+    u.before = zero
+    u.crunch_before = zero
+    u.lows = zero
+    u.dc = [0.0; 2]
+    u.bends_used = false
+}
+
+priv fn DrumBus.forget_kicks(mut u: DrumBus) {
+    for k in 0..2u64 {
+        svf64_reset(mut u.low[k])
+        u.rings[k] = DbRing {}
+    }
+    u.low_env = 0.0
+    u.low_slow = 0.0
+    u.full_env = 0.0
+    u.armed = true
+    u.since = u.gap
+}
+
+priv fn drum_bus_reduction(u: DrumBus) -> f32 { u.reduction.to_f32() }
+
+priv fn db_half() -> DbHalf {
+    let zero = std.simd.f32x4.splat(0.0)
+    DbHalf { even: [zero; 5], odd: [zero; 5], late: zero }
+}
+
+/// A row of allpass sections. Each keeps its last input; the output of the last one is kept behind them.
+@inline
+priv fn db_steep(c: [f32; 4], mut z: [simd<f32, 4>; 5], x: simd<f32, 4>) -> simd<f32, 4> {
+    let v = x
+    for i in 0..4u64 {
+        let y = z[i] + std.simd.f32x4.splat(c[i]) * (v - z[i + 1])
+        z[i] = v
+        v = y
+    }
+    z[4] = v
+    v
+}
+
+@inline
+priv fn db_wide(c: [f32; 2], mut z: [simd<f32, 4>; 5], x: simd<f32, 4>) -> simd<f32, 4> {
+    let v = x
+    for i in 0..2u64 {
+        let y = z[i] + std.simd.f32x4.splat(c[i]) * (v - z[i + 1])
+        z[i] = v
+        v = y
+    }
+    z[2] = v
+    v
+}
+
+/// The average of `x / sqrt(1 + x * x)` between `a` and `b`. Its antiderivative is a root, and the difference of two roots
+/// divided by `a - b` leaves no division by a small number.
+@inline
+priv fn db_soft(a: simd<f32, 4>, b: simd<f32, 4>) -> simd<f32, 4> {
+    let one = std.simd.f32x4.splat(1.0)
+    (a + b) / (std.simd.f32x4.sqrt(one + a * a) + std.simd.f32x4.sqrt(one + b * b))
+}
+
+/// The average of `x` cut off at 1 and -1 between `a` and `b`: what lies inside the limits and what lies outside.
+@inline
+priv fn db_hard(a: simd<f32, 4>, b: simd<f32, 4>) -> simd<f32, 4> {
+    let half = std.simd.f32x4.splat(0.5)
+    let (ca, cb) = (std.simd.f32x4.clamp(a, -1.0, 1.0), std.simd.f32x4.clamp(b, -1.0, 1.0))
+    let way = a - b
+    let close = std.simd.f32x4.abs(way) < std.simd.f32x4.splat(1.0e-4)
+    let sum = half * (ca - cb) * (ca + cb) + std.simd.f32x4.abs(a - ca) - std.simd.f32x4.abs(b - cb)
+    std.simd.f32x4.select(close, half * (ca + cb), sum / std.simd.f32x4.select(close, std.simd.f32x4.splat(1.0), way))
+}
+
+/// Drive and crunch for one sample at the higher rate. The last two lanes come out as they went in.
+@inline
+priv fn DrumBus.bent(mut u: DrumBus, x: simd<f32, 4>) -> simd<f32, 4> {
+    let y = x
+    let now = x * std.simd.f32x4.splat(u.pre.to_f32())
+    if u.drive.now > 0.0 {
+        let sum = std.simd.f32x4.splat(0.0)
+        if u.character[0].now > 0.0 { sum = sum + std.simd.f32x4.splat((u.character[0].now * u.post[0]).to_f32()) * db_soft(now, u.before) }
+        if u.character[1].now > 0.0 {
+            // Off the middle of the curve the two halves of a wave bend differently.
+            let off = std.simd.f32x4.splat(DB_WARM_BIAS.to_f32())
+            let gain = std.simd.f32x4.splat((u.character[1].now * u.post[1] * u.warm_gain).to_f32())
+            sum = sum + gain * (db_soft(now + off, u.before + off) - std.simd.f32x4.splat(u.warm_bent.to_f32()))
+        }
+        if u.character[2].now > 0.0 { sum = sum + std.simd.f32x4.splat((u.character[2].now * u.post[2]).to_f32()) * db_hard(now, u.before) }
+        y = y + db_first_two(u.drive.now / DB_FADE_IN) * (sum - y)
+    }
+    u.before = now
+    if u.crunch.now > 0.0 {
+        u.lows = u.lows + std.simd.f32x4.splat(u.c_lows) * (y - u.lows)
+        let high = y - u.lows
+        let into = high * std.simd.f32x4.splat(u.crunch_pre.to_f32())
+        let bent = std.simd.f32x4.splat(u.crunch_post.to_f32()) * db_soft(into, u.crunch_before)
+        u.crunch_before = into
+        y = y + db_first_two(u.crunch.now / DB_FADE_IN) * (bent - high)
+    } else {
+        u.lows = y
+        u.crunch_before = std.simd.f32x4.splat(0.0)
+    }
+    y
+}
+
+@inline
+priv fn db_first_two(share: f64) -> simd<f32, 4> {
+    let x = std.num.min(1.0, share).to_f32()
+    std.simd.f32x4.from_array([x, x, 0.0, 0.0])
+}
+
+/// Two samples at twice the rate through the bends, at four times the rate if there is room.
+@inline
+priv fn DrumBus.bent_twice(mut u: DrumBus, x: simd<f32, 4>) -> simd<f32, 4> {
+    if !u.four { return u.bent(x) }
+    let first = db_wide(DB_EVEN_WIDE, mut u.up[1].even, x)
+    let second = db_wide(DB_ODD_WIDE, mut u.up[1].odd, x)
+    let a = u.bent(first)
+    let b = u.bent(second)
+    let y = db_wide(DB_EVEN_WIDE, mut u.down[1].even, a) + db_wide(DB_ODD_WIDE, mut u.down[1].odd, u.down[1].late)
+    u.down[1].late = b
+    std.simd.f32x4.splat(0.5) * y
+}
+
+/// One frame through the bends: left and right bent, then `x` and `dry` as late as they are.
+@inline
+priv fn DrumBus.through_bends(mut u: DrumBus, x: [f64; 2], dry: [f64; 2]) -> [f32; 4] {
+    let v = std.simd.f32x4.from_array([x[0].to_f32(), x[1].to_f32(), dry[0].to_f32(), dry[1].to_f32()])
+    let first = db_steep(DB_EVEN, mut u.up[0].even, v)
+    let second = db_steep(DB_ODD, mut u.up[0].odd, v)
+    let a = u.bent_twice(first)
+    let b = u.bent_twice(second)
+    let late = u.down[0].late
+    let y = db_steep(DB_EVEN, mut u.down[0].even, a) + db_steep(DB_ODD, mut u.down[0].odd, late)
+    u.down[0].late = b
+    let out = std.simd.f32x4.to_array(std.simd.f32x4.splat(0.5) * y)
+    // The warm bend moves the middle, which has to go.
+    let warm = u.character[1].now * std.num.min(1.0, u.drive.now / DB_FADE_IN)
+    for c in 0..2u64 {
+        let middle = sat_dc_step(mut u.dc[c], warm * out[c].to_f64(), u.dc_g)
+        out[c] = (out[c].to_f64() - middle).to_f32()
+    }
+    out
+}
+
+/// Finds the start of a kick in one frame and returns the ring.
+@inline
+priv fn DrumBus.boomed(mut u: DrumBus, middle: f64) -> f64 {
+    let (once, _, _) = svf64_step(mut u.low[0], middle)
+    let (low, _, _) = svf64_step(mut u.low[1], once)
+    let size = std.f64.abs(low)
+    u.low_env = std.num.max(size, u.low_env * u.c_low_release)
+    u.low_slow = ts_follow(u.low_slow, u.low_env, u.c_low_rise, u.c_low_fall)
+    u.full_env = std.num.max(std.f64.abs(middle), u.full_env * u.c_full)
+    if u.since < u.gap { u.since += 1 }
+    if u.low_env < 1.4 * u.low_slow { u.armed = true }
+    if u.armed && u.since == u.gap && u.low_env > 1.8 * u.low_slow && u.low_env > DB_KICK_LEAST && u.low_env > DB_KICK_SHARE * u.full_env {
+        u.armed = false
+        u.since = 0
+        u.ring = 1 - u.ring
+        u.rings[u.ring] = DbRing { on: true, direction: if low < 0.0 { -1.0 } else { 1.0 }, env: 1.0 }
+    }
+    let turn = exp_glide_next(mut u.hz) / u.rate
+    let sum: f64 = 0.0
+    for k in 0..2u64 {
+        if !u.rings[k].on { continue }
+        let r = u.rings[k]
+        // A new kick takes over from the ring before it.
+        if k != u.ring { r.env *= u.c_ring_out } else if u.since < u.grows { r.aim = std.num.max(r.aim, u.low_env) }
+        r.level = r.aim + u.c_ring_rise * (r.level - r.aim)
+        sum += r.direction * r.level * r.env * std.f64.sin(TAU_F64 * r.phase)
+        r.phase += turn
+        if r.phase >= 1.0 { r.phase -= 1.0 }
+        r.env *= u.ring_decay
+        if r.env < 1.0e-7 { r = DbRing {} }
+        u.rings[k] = r
+    }
+    sum * DB_BOOM_LEVEL
+}
+
+/// The compressor's reduction in dB for a peak level, with a knee of 6 dB.
+@inline
+priv fn DrumBus.squeezed(mut u: DrumBus, peak: f64) {
+    let want: f64 = 0.0
+    if u.slope > 0.0 && peak > DB_FLOOR {
+        let over = DB_LOG2_TO_DB * std.f32.log2(peak.to_f32()).to_f64() - u.threshold
+        want = if over >= 3.0 { u.slope * over } else if over <= -3.0 { 0.0 } else { u.slope * (over + 3.0) * (over + 3.0) / 12.0 }
+    }
+    u.held = std.num.max(want, want + u.c_release * (u.held - want))
+    u.reduction = u.held + u.c_attack * (u.reduction - u.held)
+}
+
+/// The gain in dB for a beginning: how far a quick envelope is above a slow one.
+@inline
+priv fn DrumBus.hit_gain(mut u: DrumBus, peak: f64) -> f64 {
+    u.env_fast = ts_follow(u.env_fast, peak, u.c_fast_rise, u.c_fast_fall)
+    u.env_slow = ts_follow(u.env_slow, u.env_fast, u.c_slow_rise, u.c_fast_fall)
+    let ahead = DB_LOG2_TO_DB * std.f32.log2((std.num.max(u.env_fast, DB_FLOOR) / std.num.max(u.env_slow, DB_FLOOR)).to_f32()).to_f64()
+    // Drums are beginnings for a good part, so the whole goes the other way to stay as loud.
+    let want = u.hit.now * (std.num.clamp(0.75 * ahead, 0.0, DB_HIT_DB) - if u.hit.now > 0.0 { DB_HIT_SHARPER_DB } else { DB_HIT_SOFTER_DB })
+    u.hit_db = want + u.c_hit * (u.hit_db - want)
+    u.hit_db
+}
+
+@budget(max_heap_allocs: 0)
+priv fn drum_bus_process(mut u: DrumBus, mut left: [f32], mut right: [f32]) {
+    for i in 0..left.len() {
+        for k in 0..3u64 { let _ = glide_next(mut u.character[k]) }
+        if u.drive.left > 0 { let _ = glide_next(mut u.drive); u.find_drive() }
+        if u.crunch.left > 0 { let _ = glide_next(mut u.crunch); u.find_crunch() }
+        if u.squeeze.left > 0 { let _ = glide_next(mut u.squeeze); u.find_squeeze() }
+        if u.damp_hz.left > 0 { let _ = exp_glide_next(mut u.damp_hz); u.tune_damp() }
+        let hit = glide_next(mut u.hit)
+        let boom = glide_next(mut u.boom)
+        let open = glide_next(mut u.damp_off)
+        let mix = glide_next(mut u.mix).to_f32()
+        let bends = glide_next(mut u.bends)
+        if bends == 0.0 && u.bends_used { u.forget_bends() }
+        let output = exp_glide_next(mut u.output)
+
+        let dry = [left[i], right[i]]
+        let x = [within(dry[0], LOUDEST).to_f64(), within(dry[1], LOUDEST).to_f64()]
+        let peak = std.num.max(std.f64.abs(x[0]), std.f64.abs(x[1]))
+        u.squeezed(peak)
+        let beginning = u.hit_gain(peak)
+        let ring: f64 = 0.0
+        if boom > 0.0 { ring = boom * u.boomed(0.5 * (x[0] + x[1])) } else if u.full_env > 0.0 || u.hz.left > 0 {
+            exp_glide_to(mut u.hz, u.hz.target, 0)
+            u.forget_kicks()
+        }
+        // 0.16609640474 = log2(10) / 20
+        let first = if u.reduction == 0.0 && u.makeup == 0.0 { 1.0 } else { audio.fast_exp2(((u.makeup - u.reduction) * 0.16609640474).to_f32()).to_f64() }
+        let last = if hit == 0.0 && beginning == 0.0 { 1.0 } else { audio.fast_exp2((beginning * 0.16609640474).to_f32()).to_f64() }
+        let into = [x[0] * first, x[1] * first]
+        let beside = dry
+        if bends > 0.0 {
+            let y = u.through_bends(into, x)
+            for c in 0..2u64 {
+                into[c] += bends * (y[c].to_f64() - into[c])
+                beside[c] = mixed(dry[c], y[c + 2], bends.to_f32())
+            }
+            u.bends_used = true
+        }
+        let wet = [0.0f32; 2]
+        for c in 0..2u64 {
+            let y = into[c] * last
+            // While it is off it runs along, so that it can come in without a jump.
+            let (damped, _, _) = svf64_step(mut u.damp[c], y)
+            y = if open == 1.0 { y } else { damped + open * (y - damped) }
+            wet[c] = settle_f64((y + ring) * output).to_f32()
+        }
+        if mix > 0.0 {
+            left[i] = if mix == 1.0 { wet[0] } else { mixed(beside[0], wet[0], mix) }
+            right[i] = if mix == 1.0 { wet[1] } else { mixed(beside[1], wet[1], mix) }
+        }
+
+        u.frame += 1
+        if u.frame % 64 == 0 { u.settle() }
+    }
+}
+
+priv fn db_half_flush(mut h: DbHalf) {
+    for x in mut h.even { x = db_settled(x) }
+    for x in mut h.odd { x = db_settled(x) }
+    h.late = db_settled(h.late)
+}
+
+@inline
+priv fn db_settled(x: simd<f32, 4>) -> simd<f32, 4> {
+    std.simd.f32x4.select(std.simd.f32x4.abs(x) < std.simd.f32x4.splat(1.0e-20), std.simd.f32x4.splat(0.0), x)
+}
+
+/// Clears what is too small to hear.
+priv fn DrumBus.settle(mut u: DrumBus) {
+    for k in 0..2u64 {
+        db_half_flush(mut u.up[k])
+        db_half_flush(mut u.down[k])
+        svf64_flush(mut u.damp[k])
+        svf64_flush(mut u.low[k])
+        u.dc[k] = settle_f64(u.dc[k])
+    }
+    u.before = db_settled(u.before)
+    u.crunch_before = db_settled(u.crunch_before)
+    u.lows = db_settled(u.lows)
+    u.env_fast = settle_f64(u.env_fast)
+    u.env_slow = settle_f64(u.env_slow)
+    u.low_env = settle_f64(u.low_env)
+    u.low_slow = settle_f64(u.low_slow)
+    u.full_env = settle_f64(u.full_env)
+    if std.f64.abs(u.hit_db) < 1.0e-9 { u.hit_db = 0.0 }
+    if u.held < 1.0e-9 && u.reduction < 1.0e-9 { u.held = 0.0; u.reduction = 0.0 }
+}

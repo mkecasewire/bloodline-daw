@@ -143,7 +143,7 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
                 v.on_input(|move e| { if e.kind is .Down { button: .Left, .. } { .Send(.Tap) } else { .Pass } })
                 v.describe(0, tr(lang, "bar.tap_hint"))
             }
-            value_button(mut v, "signature", tr(lang, "bar.beats_per_bar"), "${m.bars().at(m.marker)}/4", .Field, 43.0, 24.0, mono(13.0, ui.FACE_MONO), Msg.Open { menu: .Signature })
+            value_button(mut v, "signature", tr(lang, "bar.beats_per_bar"), m.bars().change(m.marker).text(), .Field, 43.0, 24.0, mono(13.0, ui.FACE_MONO), Msg.Open { menu: .Signature })
             metronome_button(mut v, p.metronome)
         }
         group(mut v, "play") { mut v =>
@@ -232,7 +232,7 @@ pub fn tools_w(m: Model) -> f64 {
     (if m.tight() { 147.0 } else { 181.0 }) + if m.bar_w() >= BAR_IMPORT { 95.0 } else { 0.0 } + if m.w >= BAR_EXPORT { 90.0 } else { 0.0 } + if m.bar_w() >= BAR_MIXER { 55.0 } else { 0.0 } + if m.bar_w() >= BAR_LAUNCH { 60.0 } else { 0.0 } + if m.bar_w() >= BAR_PREFERENCES { 74.0 } else { 0.0 }
 }
 
-/// Where the button for beats per bar begins.
+/// Where the button for the time signature begins.
 pub fn signature_x(mut v: ui.View<Msg>, m: Model) -> f64 {
     let project = name_w(mut v, m) + 63.0 + if m.bar_w() >= BAR_FULL { 68.0 } else { 0.0 } + if shows_saved(m) { 62.0 } else { 0.0 }
     let transport = if m.shows_extras() { 512.0 } else if m.tight() { 366.0 } else { 472.0 }

@@ -264,7 +264,7 @@ priv fn Reader.slices(mut r: Reader, device: u32, part: u32, reach: Reach, pitch
     // Steps and parts leave out the beginning, which is a slice too.
     let cuts: Vec<f64> = if style == 1 || style == 2 { [whole.from] } else { [] }
     for p in r.doc.all(list, "SlicePoint") {
-        let at = number(r.doc.attr(p, "TimeInSeconds")) ?? -1.0
+        let at = r.doc.amount(p, "TimeInSeconds") ?? -1.0
         let last = if cuts.is_empty() { whole.from - 0.001 } else { cuts[cuts.len() - 1] }
         if at > last + 0.0001 && at < whole.to && cuts.len() < 92 { cuts.push(std.f64.max(at, whole.from)) }
     }
