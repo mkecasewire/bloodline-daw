@@ -581,7 +581,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     const [bpm, beatsPerBar] = stage.words.subarray(1, 3)
     const held = [...(stage.held ?? [])]
     stage.held = undefined
-    audio.play({ track: id, port: companion.stream(track.stages.filter(usable).map((one) => one.number)), bpm, beatsPerBar, held })
+    audio.playByHand({ track: id, port: companion.stream(track.stages.filter(usable).map((one) => one.number)), bpm, beatsPerBar, held })
   }
 
   function forget(track) {
