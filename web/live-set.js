@@ -71,7 +71,7 @@ const isSet = (file, set) => !!set && file.name === set.name && file.size === se
 
 /**
  * Looks for each wanted `{ path, size }` in a folder handle by the end of its path, longest first. `set` is the file of the set.
- * `onUnsure` gets a wanted file and the folder of one that has only its name, if none is sure.
+ * `onUnsure` gets a wanted file, the folder of one that has only its name and that file, if none is sure.
  */
 export async function findInFolder(folder, wanted, { set, onUnsure = () => {} } = {}) {
   const root = foldersOf(folder.name ?? '')
@@ -82,14 +82,15 @@ export async function findInFolder(folder, wanted, { set, onUnsure = () => {} } 
     const names = split(file.path)
     let hit
     let place
+    let other
     for (let i = 0; i < names.length && !hit; i++) {
       const inside = names.slice(i, -1)
       const one = await openPath(folder, names.slice(i))
       if (!one) continue
       if (fit([...root, ...foldersOf(inside.join('/'))], foldersOf(names.slice(0, -1).join('/')), home).sure || one.size === file.size) hit = one
-      else place ??= [folder.name, ...inside].filter(Boolean).join('/')
+      else if (!other) [other, place] = [one, [folder.name, ...inside].filter(Boolean).join('/')]
     }
-    if (!hit && place !== undefined) onUnsure(file, place)
+    if (!hit && other) onUnsure(file, place, other)
     found.push(hit)
   }
   return found
@@ -131,7 +132,7 @@ export function findInList(files, wanted, { set, onUnsure = () => {} } = {}) {
     const same = (byName.get(key) ?? []).map((one) => ({ ...one, ...fit(one.own, folders, home), right: one.file.size === file.size }))
     same.sort((a, b) => b.sure - a.sure || b.matched - a.matched || b.right - a.right || byFit(a, b))
     const best = same.find((one) => one.sure || one.right)
-    if (!best && same.length) onUnsure(file, same[0].place)
+    if (!best && same.length) onUnsure(file, same[0].place, same[0].file)
     return best?.file
   })
 }

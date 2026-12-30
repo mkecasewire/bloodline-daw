@@ -137,8 +137,8 @@ test('the folder of a neighbour does not give its recordings, and says so', asyn
   const project = treeOf({ [`B Project/${KICK}`]: 10, 'B Project/B.als': 5 }, 'B Project')
   const wanted = [{ path: `K:/Old/A Project/${KICK}`, size: 0 }]
   const unsure = []
-  assert.deepEqual(await findInFolder(project, wanted, { set: { name: 'A.als', size: 5 }, onUnsure: (_, place) => unsure.push(place) }), [undefined])
-  assert.deepEqual(unsure, ['B Project/Samples/Imported'])
+  assert.deepEqual(await findInFolder(project, wanted, { set: { name: 'A.als', size: 5 }, onUnsure: (_, place, file) => unsure.push(place, file.id) }), [undefined])
+  assert.deepEqual(unsure, ['B Project/Samples/Imported', `B Project/${KICK}`])
   assert.equal((await findInFolder(project, [{ ...wanted[0], size: 10 }]))[0].size, 10)
 })
 
