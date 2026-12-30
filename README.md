@@ -78,7 +78,7 @@ Other ways to begin, in the middle of an empty song:
 
 - **Load the demo song** gives you a finished arrangement to take apart.
 - A template: **Beat** has drums and bass, **Song** has 16 bars with groups and a reverb, **Voice** is one track ready to record, and
-  **Loops** opens an empty launcher grid. [More about templates](docs/guide/templates.md)
+  **Loops** opens an empty launcher grid. Eight more start a style, from house to a podcast, and can be heard before you choose. [More about templates](docs/guide/templates.md)
 - Drop audio, MIDI or Ableton files anywhere on the page.
 
 ## Find your way around
