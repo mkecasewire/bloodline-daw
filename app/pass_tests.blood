@@ -1,0 +1,17 @@
+/// Tests for the settings of Which notes as the app shows them.
+namespace app
+
+test "the choices of which notes have names in the panel and in its menu" {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(track, catalog.SYNTH)
+    let id = r.m.song.add_effect(track, catalog.NOTE_PASS, 0) ?? 0
+    r.m.dock = .Some(Dock { track, device: id })
+    r.redraw()
+    r.m.menu = .Choice { index: catalog.PASS_HOLD, x: 300.0, y: 300.0 }
+    r.redraw()
+    press_on(mut r, "To new keys", 0)
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.PASS_HOLD.to_u64()] == 2.0
+    assert choice_text(catalog.NOTE_PASS, catalog.PASS_ONLY, 1.0) == "Highest" && choice_text(catalog.NOTE_PASS, catalog.PASS_EVERY, 2.0) == "Every 2nd" && choice_text(catalog.NOTE_PASS, catalog.PASS_EVERY, 8.0) == "Every 8th"
+    assert choice_text(catalog.NOTE_PASS, catalog.PASS_MOST, 0.0) == "Any number" && choice_text(catalog.NOTE_PASS, catalog.PASS_MOST, 16.0) == "16" && choice_text(catalog.NOTE_PASS, catalog.PASS_HOLD, 0.0) == "Off"
+}

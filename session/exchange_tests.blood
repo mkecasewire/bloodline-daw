@@ -73,7 +73,7 @@ test "tracks go to another song and back as new tracks with new ids" {
     let seen = b.preview_tracks(std.bytes.of_str(file), [1])?
     assert seen.tracks == ["Outer", "A", "Inner", "B", "Room"] && seen.clips == 2 && seen.length == 12.0
     assert seen.missing == ["kick"] && seen.too_many.is_empty()
-    assert seen.other_bpm == .Some(60.0) && seen.other_beats_per_bar == .Some(4)
+    assert seen.other_bpm == .Some(60.0) && seen.other_signature == .Some(Signature { bar: 0, beats: 4 })
     assert b.project() == before
 
     // Sample 1 is the same recording in both songs. The other arrives under a new id.

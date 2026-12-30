@@ -1,0 +1,344 @@
+/// The grid of the step pattern: which keys each step plays, with rows for octave, velocity, length, tie, chance and roll
+/// below. `catalog.PatternStep` says what a step holds and `notefx/pattern.blood` plays it.
+namespace app;
+
+/// Height of the grid, for the height of the panel.
+pub const PATTERN_H: f64 = 304.0
+/// Width of the settings beside it.
+pub const PATTERN_FIELDS_W: f64 = 170.0
+priv const PATTERN_NAMES_W: f64 = 54.0
+priv const NOTE_ROWS: u64 = 10
+/// Every row from the top down, with its height. The first ten choose what a step plays.
+priv const PATTERN_ROWS: [(str, f64); 16] = [
+    ("All keys", 14.0), ("Next key", 14.0), ("8th", 14.0), ("7th", 14.0), ("6th", 14.0), ("5th", 14.0), ("4th", 14.0), ("3rd", 14.0), ("2nd", 14.0), ("Lowest", 14.0)
+    ("Octave", 28.0), ("Velocity", 40.0), ("Length", 26.0), ("Tie", 18.0), ("Chance", 26.0), ("Roll", 26.0)
+]
+priv const OCTAVE_ROW: u64 = 10
+priv const VELOCITY_ROW: u64 = 11
+priv const LENGTH_ROW: u64 = 12
+priv const TIE_ROW: u64 = 13
+priv const CHANCE_ROW: u64 = 14
+priv const ROLL_ROW: u64 = 15
+priv const DIRECTIONS: [str; 4] = ["Forwards", "Backwards", "There and back", "Random"]
+// What a drag keeps behind the steps: the row it began in, and whether it takes away.
+priv const DRAG_ROW: u64 = 32
+priv const DRAG_CLEARS: u64 = 33
+
+/// The cell that the keyboard is on.
+@derive(Copy)
+pub struct PatternCell { pub step: u8 = 0, pub row: u8 = 9 }
+
+priv fn cell_of(step: u64, row: u64) -> PatternCell { PatternCell { step: step.to_u8(), row: row.to_u8() } }
+
+/// What the keys of the grid and the buttons above it ask for.
+@derive(Copy, Eq)
+pub enum PatternMsg {
+    Move { over: i64, down: i64 }
+    /// Puts a note or a tie into the cell or takes it away, and gives any other row its usual value.
+    Press
+    Change { up: bool }
+    Rest
+    /// Spreads this many notes evenly over the steps.
+    Spread { hits: u32 }
+}
+
+/// The name of a direction of the pattern.
+pub fn pattern_direction(value: f64) -> str { DIRECTIONS[std.f64.clamp(value, 0.0, 3.0).to_u64()].clone() }
+
+// What a step plays in one of the first rows, and the row that shows what a step plays.
+priv fn note_in(row: u64) -> u32 { if row == 0 { catalog.STEP_ALL } else if row == 1 { catalog.STEP_NEXT } else { (NOTE_ROWS - row).to_u32() } }
+
+priv fn row_of_note(note: u32) -> u64 { if note == catalog.STEP_ALL { 0 } else if note == catalog.STEP_NEXT { 1 } else { NOTE_ROWS - note.to_u64() } }
+
+priv fn note_pattern_steps(x: session.Device) -> Vec<catalog.PatternStep> {
+    let from = catalog.PATTERN_STEP.to_u64()
+    [catalog.pattern_step(value) for value in x.params[from..from + x.params[catalog.PATTERN_COUNT.to_u64()].to_u64()]]
+}
+
+// The pattern of the open panel.
+priv fn Model.open_steps_of(m: Model) -> Option<(u32, Vec<catalog.PatternStep>)> {
+    let .Some(d) = m.dock else { return .None }
+    let .Some(x) = m.song.device(d.device) else { return .None }
+    if x.kind == catalog.NOTE_PATTERN { .Some((d.device, note_pattern_steps(x.to_owned()))) } else { .None }
+}
+
+priv fn put_step(mut m: Model, id: u32, step: u64, s: catalog.PatternStep) { let _ = m.song.set_device_param(id, catalog.PATTERN_STEP + step.to_u32(), s.packed()) }
+
+/// Handles a key of the grid or a button above it.
+pub fn Model.on_pattern(mut m: Model, msg: PatternMsg) {
+    let .Some(d) = m.dock else { return }
+    let .Some((id, steps)) = m.open_steps_of() else { return }
+    let step = std.num.min(d.cell.step.to_u64(), steps.len() - 1)
+    let row = d.cell.row.to_u64()
+    let s = steps[step]
+    match msg {
+        .Move { over, down } => {
+            let cell = cell_of(std.num.clamp(step.to_i64() + over, 0, steps.len().to_i64() - 1).to_u64(), std.num.clamp(row.to_i64() + down, 0, PATTERN_ROWS.len.to_i64() - 1).to_u64())
+            m.dock = .Some(Dock { cell, ..d })
+        }
+        .Press => {
+            let usual = catalog.PatternStep {}
+            if row < NOTE_ROWS {
+                let here = s.note == note_in(row) && !s.tie
+                s.note = if here { catalog.STEP_REST } else { note_in(row) }
+                s.tie = false
+            } else {
+                match row {
+                    OCTAVE_ROW => s.octave = usual.octave
+                    VELOCITY_ROW => s.velocity = usual.velocity
+                    LENGTH_ROW => s.length = usual.length
+                    TIE_ROW => s.tie = !s.tie
+                    CHANCE_ROW => s.chance = usual.chance
+                    _ => s.roll = usual.roll
+                }
+            }
+            put_step(mut m, id, step, s)
+        }
+        .Change { up } => {
+            if row < NOTE_ROWS {
+                // The note goes along with the cell.
+                let to = if up { std.u64.saturating_sub(row, 1) } else { std.num.min(row + 1, NOTE_ROWS - 1) }
+                if s.note != note_in(row) { return }
+                s.note = note_in(to)
+                m.dock = .Some(Dock { cell: cell_of(step, to), ..d })
+            } else {
+                let by: i32 = if up { 1 } else { -1 }
+                match row {
+                    OCTAVE_ROW => s.octave = std.num.clamp(s.octave + by, -3, 3)
+                    VELOCITY_ROW => s.velocity = next_five(s.velocity, by)
+                    LENGTH_ROW => s.length = std.num.clamp(s.length.to_i32() + by, 1, 20).to_u32()
+                    TIE_ROW => s.tie = up
+                    CHANCE_ROW => s.chance = next_five(s.chance, by)
+                    _ => s.roll = std.num.clamp(s.roll.to_i32() + by, 1, 4).to_u32()
+                }
+            }
+            put_step(mut m, id, step, s)
+        }
+        .Rest => put_step(mut m, id, step, catalog.PatternStep { note: catalog.STEP_REST, tie: false, ..s })
+        .Spread { hits } => {
+            let .Some(even) = patterns.euclidean(steps.len().to_u32(), hits, 0) else { return }
+            m.song.begin()
+            for i in 0..steps.len() { put_step(mut m, id, i, spread_step(steps, i, even[i])) }
+            m.song.commit()
+        }
+    }
+}
+
+// The next multiple of five percent, from 1 to 100.
+priv fn next_five(percent: u32, by: i32) -> u32 { std.num.clamp((percent / 5).to_i32() * 5 + 5 * by, 1, 100).to_u32() }
+
+// A step that gets a note plays what the last one before it played, also around the end, or else the lowest key.
+priv fn spread_step(steps: [catalog.PatternStep], i: u64, plays: bool) -> catalog.PatternStep {
+    let s = catalog.PatternStep { tie: false, ..steps[i] }
+    if !plays { return catalog.PatternStep { note: catalog.STEP_REST, ..s } }
+    let back: u64 = 0
+    while s.note == catalog.STEP_REST && back < steps.len {
+        back += 1
+        s.note = steps[(i + steps.len - back) % steps.len].note
+    }
+    if s.note == catalog.STEP_REST { s.note = 1 }
+    s
+}
+
+// Drawing with the pointer
+
+// The row under a point `y` below the top of the grid, where it begins, and its height.
+priv fn pattern_row(y: f64) -> (u64, f64, f64) {
+    let top = 0.0f64
+    for i in 0..PATTERN_ROWS.len {
+        let h = PATTERN_ROWS[i].1
+        if y < top + h || i + 1 == PATTERN_ROWS.len { return (i, top, h) }
+        top += h
+    }
+    (0, 0.0, 1.0)
+}
+
+/// What a press on the grid begins with: all 32 steps as their settings, the row, and whether it takes away what is there.
+pub fn Model.open_pattern(m: Model, t: Touch) -> Vec<f64> {
+    let .Some((id, steps)) = m.open_steps_of() else { return [] }
+    let .Some(x) = m.song.device(id) else { return [] }
+    let out = x.params[catalog.PATTERN_STEP.to_u64()..].to_vec()
+    let (row, _, _) = pattern_row(t.y - t.top)
+    let s = steps[step_under(steps.len(), t.x, t)]
+    let clears = if row < NOTE_ROWS { s.note == note_in(row) && !s.tie } else { row == TIE_ROW && s.tie }
+    out.push(row.to_f64())
+    out.push(if clears { 1.0 } else { 0.0 })
+    out
+}
+
+/// Draws into every step between two places of the pointer. Only notes follow it into other rows.
+pub fn Model.draw_pattern_path(m: Model, mut steps: Vec<f64>, from: Touch, to: Touch) {
+    let .Some((_, all)) = m.open_steps_of() else { return }
+    if steps.len() <= DRAG_CLEARS { return }
+    let row = steps[DRAG_ROW].to_u64()
+    let clears = steps[DRAG_CLEARS] == 1.0
+    let (a, b) = (step_under(all.len(), from.x, to), step_under(all.len(), to.x, to))
+    for i in std.num.min(a, b)..=std.num.max(a, b) {
+        let part = if a == b { 1.0 } else { (i.to_f64() - a.to_f64()) / (b.to_f64() - a.to_f64()) }
+        steps[i] = drawn_step(catalog.pattern_step(steps[i]), row, clears, from.y + (to.y - from.y) * part - to.top).packed()
+    }
+}
+
+priv fn drawn_step(old: catalog.PatternStep, row: u64, clears: bool, y: f64) -> catalog.PatternStep {
+    let s = old
+    if row < NOTE_ROWS {
+        let at = std.num.min(pattern_row(y).0, NOTE_ROWS - 1)
+        if clears { s.note = catalog.STEP_REST } else { s.note = note_in(at); s.tie = false }
+        return s
+    }
+    if row == TIE_ROW { s.tie = !clears; return s }
+    let top = 0.0f64
+    for i in 0..row { top += PATTERN_ROWS[i].1 }
+    // The ends are easy to reach.
+    let up = std.f64.clamp(1.0 - (y - top - 3.0) / (PATTERN_ROWS[row].1 - 6.0), 0.0, 1.0)
+    let percent = std.f64.max(1.0, std.f64.round(up * 100.0)).to_u32()
+    match row {
+        OCTAVE_ROW => s.octave = std.f64.round(up * 6.0).to_i32() - 3
+        VELOCITY_ROW => s.velocity = percent
+        LENGTH_ROW => s.length = std.f64.max(1.0, std.f64.round(up * 20.0)).to_u32()
+        CHANCE_ROW => s.chance = percent
+        _ => s.roll = std.f64.min(3.0, std.f64.floor(up * 4.0)).to_u32() + 1
+    }
+    s
+}
+
+/// Gives the pattern of the open panel the steps drawn so far, and takes the keyboard's cell along.
+pub fn Model.put_pattern(mut m: Model, drawn: [f64], t: Touch) {
+    let .Some(d) = m.dock else { return }
+    let .Some((id, steps)) = m.open_steps_of() else { return }
+    if drawn.len <= DRAG_CLEARS { return }
+    for i in 0..steps.len() { if catalog.pattern_step(drawn[i]) != steps[i] { let _ = m.song.set_device_param(id, catalog.PATTERN_STEP + i.to_u32(), drawn[i]) } }
+    let row = drawn[DRAG_ROW].to_u64()
+    if row < NOTE_ROWS { row = std.num.min(pattern_row(t.y - t.top).0, NOTE_ROWS - 1) }
+    m.dock = .Some(Dock { cell: cell_of(step_under(steps.len(), t.x, t), row), ..d })
+}
+
+// Drawing the panel
+
+// What a cell says: its step and the value of its row.
+priv fn cell_text(steps: [catalog.PatternStep], cell: PatternCell) -> str {
+    let i = std.num.min(cell.step.to_u64(), steps.len - 1)
+    let s = steps[i]
+    let what = match cell.row.to_u64() {
+        OCTAVE_ROW => "octave ${if s.octave > 0 { "+" } else if s.octave < 0 { "\u{2212}" } else { "" }}${std.num.max(s.octave, -s.octave)}"
+        VELOCITY_ROW => "velocity ${s.velocity}%"
+        LENGTH_ROW => "length ${s.length * 5}%"
+        TIE_ROW => if s.tie { "tied to the step before" } else { "not tied" }
+        CHANCE_ROW => "chance ${s.chance}%"
+        ROLL_ROW => if s.roll == 1 { "one hit" } else { "${s.roll} hits" }
+        _ => if s.tie { "tied to the step before" } else if s.note == catalog.STEP_REST { "rest" } else {
+            let name = PATTERN_ROWS[row_of_note(s.note)].0
+            if s.note > 1 && s.note <= catalog.STEP_KEYS { "$name key from the lowest" } else if s.note == 1 { "lowest key" } else { std.text.lower(name) }
+        }
+    }
+    "Step ${i + 1}: $what"
+}
+
+/// The chosen step in words and the buttons that spread notes evenly, in the title of the panel.
+pub fn draw_pattern_title(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
+    let steps = note_pattern_steps(x)
+    let left = if x.on { 116.0 } else { 220.0 }
+    write(mut v, cell_text(steps, d.cell), left, 10.0, std.f64.max(0.0, m.w - FILES_W - left - 460.0), 14.0, TEXT, ui.Font.sized(11.0, 0))
+    let hits = steps.count({ s => s.note != catalog.STEP_REST && !s.tie }).to_u32()
+    let n = steps.len().to_u32()
+    line(mut v, "even", "Even notes", 11.0, 0, TEXT)
+    group(mut v, "hits") { mut v =>
+        let font = ui.Font.aligned(11.0, 0, .Center)
+        value_button(mut v, "fewer", "Fewer notes, spread evenly", "\u{2212}", if hits > 0 { .Plain } else { .Off }, 24.0, 21.0, font, ask_pattern(.Spread { hits: std.u32.saturating_sub(hits, 1) }))
+        value_button(mut v, "spread", "Spread the notes evenly", "$hits of $n", .Plain, 62.0, 21.0, font, ask_pattern(.Spread { hits }))
+        value_button(mut v, "more", "More notes, spread evenly", "+", if hits < n { .Plain } else { .Off }, 24.0, 21.0, font, ask_pattern(.Spread { hits: std.num.min(hits + 1, n) }))
+    }
+}
+
+priv fn ask_pattern(msg: PatternMsg) -> Msg { Msg.Device { msg: .Pattern { msg } } }
+
+/// The grid beside the settings.
+pub fn draw_note_pattern(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
+    let steps = note_pattern_steps(x)
+    let n = steps.len()
+    let room = m.w - FILES_W - 12.0 - PATTERN_FIELDS_W - 22.0 - PATTERN_NAMES_W - 12.0
+    let each = std.f64.clamp(std.f64.floor(room / n.to_f64()), 6.0, 64.0)
+    let w = each * n.to_f64()
+    v.row("pattern", ui.Box { w: px(PATTERN_NAMES_W + w), h: px(PATTERN_H) }) { mut v =>
+        v.stack("names", ui.Box { w: px(PATTERN_NAMES_W), h: .Fill }) { mut v =>
+            let top = 0.0f64
+            for (name, h) in PATTERN_ROWS {
+                write(mut v, name, 0.0, top + (h - 14.0) / 2.0, PATTERN_NAMES_W - 4.0, 14.0, TEXT, ui.Font.sized(10.5, 0))
+                top += h
+            }
+        }
+        let clip = v.style(ui.Style { bg: .Some(rgb(TROUGH)), clip_children: true })
+        v.stack("steps", ui.Box { w: px(w), h: .Fill, style: clip }) { mut v =>
+            draw_pattern_paper(mut v, n, each)
+            for i in 0..n { draw_pattern_step(mut v, steps[i], each * i.to_f64(), each, x.on) }
+            draw_pattern_cell(mut v, std.num.min(d.cell.step.to_u64(), n - 1), d.cell.row.to_u64(), each)
+            let clear = invisible(mut v)
+            v.button_box("press", "Steps of the pattern", .Fill, .Fill, clear, ask_pattern(.Press))
+            v.describe(0, "${cell_text(steps, d.cell)}. Arrows move, Enter sets, Shift with up or down changes, Delete makes a rest.")
+            for (key, over, down) in [(ui.KeyIn.Left, -1i64, 0i64), (.Right, 1, 0), (.Up, 0, -1), (.Down, 0, 1), (.Home, -32, 0), (.End, 32, 0)] {
+                v.on_key(key, ui.Mods {}, ask_pattern(.Move { over, down }))
+            }
+            v.on_key(.Up, ui.Mods { shift: true }, ask_pattern(.Change { up: true }))
+            v.on_key(.Down, ui.Mods { shift: true }, ask_pattern(.Change { up: false }))
+            v.on_key(.Delete, ui.Mods {}, ask_pattern(.Rest))
+            v.on_key(.Backspace, ui.Mods {}, ask_pattern(.Rest))
+            v.on_input(|move e| { pointer(m, e, .NotePattern) })
+        }
+    }
+}
+
+// Rows by turns lighter, and a line in front of each step, stronger at every fourth.
+priv fn draw_pattern_paper(mut v: ui.View<Msg>, n: u64, each: f64) {
+    let w = each * n.to_f64()
+    let top = 0.0f64
+    for i in 0..PATTERN_ROWS.len {
+        let h = PATTERN_ROWS[i].1
+        if i % 2 == 0 { block(mut v, 0.0, top, w, h, rgb(FIELD)) }
+        if i >= NOTE_ROWS { block(mut v, 0.0, top, w, 1.0, rgb(SOFT_RULE)) }
+        top += h
+    }
+    for i in 0..n { block(mut v, each * i.to_f64(), 0.0, 1.0, PATTERN_H, rgb(if i % 4 == 0 { RULE } else { MAP_VIEW })) }
+}
+
+priv fn draw_pattern_step(mut v: ui.View<Msg>, s: catalog.PatternStep, left: f64, each: f64, on: bool) {
+    let sounds = on && s.note != catalog.STEP_REST && !s.tie
+    let ink = rgb(if sounds { ON } else { SOFT_RULE })
+    let (x, w) = (left + 2.0, each - 3.0)
+    let top = 0.0f64
+    for row in 0..PATTERN_ROWS.len {
+        let h = PATTERN_ROWS[row].1
+        // A bar from the bottom of its row, for a value from 0 to 1.
+        let long = h - 5.0
+        let part = match row {
+            VELOCITY_ROW => s.velocity.to_f64() / 100.0
+            LENGTH_ROW => s.length.to_f64() / 20.0
+            CHANCE_ROW => s.chance.to_f64() / 100.0
+            _ => 0.0
+        }
+        // The length counts for the last step of a tie too.
+        let shade = if row == LENGTH_ROW && on && s.tie { rgb(ON) } else { ink }
+        if row < NOTE_ROWS { if s.note != catalog.STEP_REST && row_of_note(s.note) == row { block(mut v, x, top + 2.0, w, h - 4.0, ink) } }
+        else if row == OCTAVE_ROW {
+            let middle = top + std.f64.round(h / 2.0)
+            let y = std.f64.round(s.octave.to_f64() * 4.0)
+            block(mut v, x, if y > 0.0 { middle - y } else { middle }, w, std.f64.max(2.0, std.f64.abs(y)), ink)
+        } else if row == TIE_ROW {
+            // It reaches back into the step before.
+            if s.tie { block(mut v, left - each / 2.0, top + 6.0, each * 1.5 - 2.0, h - 11.0, rgb(if on { ON } else { SOFT_RULE })) }
+        } else if row == ROLL_ROW {
+            for k in 0..s.roll { block(mut v, x, top + h - 7.0 - 5.0 * k.to_f64(), w, 4.0, ink) }
+        } else { block(mut v, x, top + 3.0 + long - std.f64.round(long * part), w, std.f64.max(1.0, std.f64.round(long * part)), shade) }
+        top += h
+    }
+}
+
+// A frame around the cell that the keyboard is on.
+priv fn draw_pattern_cell(mut v: ui.View<Msg>, step: u64, row: u64, each: f64) {
+    let top = 0.0f64
+    for i in 0..row { top += PATTERN_ROWS[i].1 }
+    let (left, h) = (each * step.to_f64(), PATTERN_ROWS[row].1)
+    block(mut v, left, top, each, 1.0, rgb(TEXT))
+    block(mut v, left, top + h - 1.0, each, 1.0, rgb(TEXT))
+    block(mut v, left, top, 1.0, h, rgb(TEXT))
+    block(mut v, left + each - 1.0, top, 1.0, h, rgb(TEXT))
+}
