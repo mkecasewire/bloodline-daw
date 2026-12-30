@@ -3,6 +3,10 @@
 
 const HEAD = 48
 const NOTE = 16
+const MOVE = 16
+/** The numbers of the wheels among the settings of a plugin. See docs/design/companion.md. */
+export const MODULATION = 2 ** 31 + 1
+export const BEND = 2 ** 31 + 129
 const SILENCE = 1e-5
 // The stream ends when it was silent for this long with no key down, or so long after the last key.
 const REST_S = 1
@@ -19,14 +23,19 @@ const silent = (data, frames) => !data || new Float32Array(data, HEAD, frames * 
 /**
  * Asks for one block of sound in each block and plays it `lead` blocks later. A block that is not there in time leaves a short
  * gap, and all later ones come one block later, until a silence takes that back. `port` leads to `companion-worker.js`; `held` are keys to let go first.
+ * `wheels` are those that the plugin has moved before, or undefined if the companion does not know them.
  */
 export class PlayedStream {
-  constructor({ port, rate, lead, bpm, beatsPerBar, held }) {
+  constructor({ port, rate, lead, bpm, beatsPerBar, held, wheels }) {
     Object.assign(this, { port, rate, bpm, beatsPerBar })
     this.wait = lead
     this.asked = this.next = this.at = 0
     this.notes = held.map((key) => ({ key, velocity: 0 }))
     this.held = new Set()
+    // Where the hand has each wheel, and where the plugin has it: unknown for those that something else has moved.
+    this.wheels = wheels && new Map([[BEND, 0.5], [MODULATION, 0]])
+    this.known = new Map([[BEND, 0.5], [MODULATION, 0]])
+    for (const setting of wheels ?? []) this.known.delete(setting)
     this.answers = new Map()
     this.resting = this.tail = this.stalled = 0
     this.watch()
@@ -48,6 +57,24 @@ export class PlayedStream {
     this.resting = this.tail = 0
   }
 
+  /** Bend from −1 to 1, modulation from 0 to 1. */
+  turn(bend, modulation) {
+    this.wheels?.set(BEND, Math.min(1, Math.max(0, (bend + 1) / 2))).set(MODULATION, Math.min(1, Math.max(0, modulation)))
+  }
+
+  /** The wheels that have moved, each in a straight line through the block. */
+  moves(frames) {
+    const list = []
+    for (const [setting, value] of this.wheels ?? []) {
+      const old = this.known.get(setting)
+      if (old === value) continue
+      if (old !== undefined && frames > 1) list.push({ at: 0, setting, value: old })
+      list.push({ at: old === undefined ? 0 : frames - 1, setting, value })
+      this.known.set(setting, value)
+    }
+    return list
+  }
+
   watch() {
     this.watched = 0
     this.spare = Infinity
@@ -67,17 +94,25 @@ export class PlayedStream {
 
   ask(frames) {
     const { notes } = this
-    const data = new ArrayBuffer(HEAD + frames * 8 + notes.length * NOTE)
+    const moves = this.moves(frames)
+    const data = new ArrayBuffer(HEAD + frames * 8 + notes.length * NOTE + moves.length * MOVE)
     const view = new DataView(data)
     view.setUint32(12, frames, true)
     view.setFloat64(16, this.at, true)
     view.setFloat64(24, this.bpm, true)
     view.setFloat64(32, this.beatsPerBar, true)
+    view.setUint32(40, moves.length, true)
     view.setUint32(44, notes.length, true)
     for (const [i, { key, velocity }] of notes.entries()) {
       const place = HEAD + frames * 8 + i * NOTE
       view.setUint32(place + 4, key, true)
       view.setFloat32(place + 8, velocity, true)
+    }
+    for (const [i, { at, setting, value }] of moves.entries()) {
+      const place = HEAD + frames * 8 + notes.length * NOTE + i * MOVE
+      view.setUint32(place, at, true)
+      view.setUint32(place + 4, setting, true)
+      view.setFloat64(place + 8, value, true)
     }
     this.notes = []
     this.port.postMessage({ serial: this.asked++, data }, [data])
@@ -125,10 +160,11 @@ export class PlayedStream {
     this.cut = !here
   }
 
-  /** Lets go of what is still down. */
+  /** Lets go of what is still down, wheels too. */
   end() {
     this.notes = [...this.held].map((key) => ({ key, velocity: 0 }))
-    if (this.notes.length) this.ask(1)
+    this.turn(0, 0)
+    if (this.notes.length || [...(this.wheels ?? [])].some(([setting, value]) => this.known.get(setting) !== value)) this.ask(1)
     this.port.close()
   }
 }
