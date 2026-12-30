@@ -94,34 +94,143 @@ pub fn Fft.analyse(mut f: Fft, left: [f32], right: [f32], window: [f32], mut out
         i += 4
     }
     f.transform()
-    for k in 0..=n / 2 {
+    let half = n / 2
+    out.lr[0] = f.re[0]
+    out.li[0] = 0.0
+    out.rr[0] = f.im[0]
+    out.ri[0] = 0.0
+    let k: u64 = 1
+    while k + 4 <= half {
+        let m = n - k - 3
+        let a = std.simd.f32x4.load_slice(f.re, k)
+        let b = std.simd.f32x4.load_slice(f.im, k)
+        let rc = std.simd.f32x4.to_array(std.simd.f32x4.load_slice(f.re, m))
+        let rd = std.simd.f32x4.to_array(std.simd.f32x4.load_slice(f.im, m))
+        let c = std.simd.f32x4.from_array([rc[3], rc[2], rc[1], rc[0]])
+        let d = std.simd.f32x4.from_array([rd[3], rd[2], rd[1], rd[0]])
+        let half_v = std.simd.f32x4.splat(0.5)
+        std.simd.f32x4.store_slice((a + c) * half_v, mut out.lr, k)
+        std.simd.f32x4.store_slice((b - d) * half_v, mut out.li, k)
+        std.simd.f32x4.store_slice((b + d) * half_v, mut out.rr, k)
+        std.simd.f32x4.store_slice((c - a) * half_v, mut out.ri, k)
+        k += 4
+    }
+    while k <= half {
         let m = (n - k) & (n - 1)
         let (a, b, c, d) = (f.re[k], f.im[k], f.re[m], f.im[m])
         out.lr[k] = 0.5 * (a + c)
         out.li[k] = 0.5 * (b - d)
         out.rr[k] = 0.5 * (b + d)
         out.ri[k] = 0.5 * (c - a)
+        k += 1
     }
 }
 
 /// The inverse: leaves the left channel in `f.re` and the right in `f.im`.
 pub fn Fft.synthesise(mut f: Fft, s: Spectrum) {
+    f.synthesise_neg(s)
+    let i: u64 = 0
+    while i + 4 <= f.n {
+        std.simd.f32x4.store_slice(std.simd.f32x4.neg(std.simd.f32x4.load_slice(f.im, i)), mut f.im, i)
+        i += 4
+    }
+    while i < f.n {
+        f.im[i] = -f.im[i]
+        i += 1
+    }
+}
+
+/// The inverse without negating `f.im`: leaves left in `f.re` and negated right in `f.im`.
+pub fn Fft.synthesise_neg(mut f: Fft, s: Spectrum) {
+    f.synthesise_range_neg(s, 0, f.n / 2 + 1)
+}
+
+/// The inverse of bins `low..high` only, without clearing a separate `Spectrum` or negating `f.im`.
+/// Leaves left in `f.re` and negated right in `f.im`.
+pub fn Fft.synthesise_range_neg(mut f: Fft, s: Spectrum, low: u64, high: u64) {
     let n = f.n
+    let half = n / 2
     let scale = 1.0 / n.to_f32()
+    let sv = std.simd.f32x4.splat(scale)
+    let zero = std.simd.f32x4.splat(0.0)
+    let lo = std.num.min(std.num.max(low, 1), half)
+    let hi = std.num.min(std.num.max(high, lo), half)
+    // Zero bins below `lo`.
+    let k: u64 = 1
+    while k + 4 <= lo {
+        std.simd.f32x4.store_slice(zero, mut f.re, k)
+        std.simd.f32x4.store_slice(zero, mut f.im, k)
+        let m = n - k - 3
+        std.simd.f32x4.store_slice(zero, mut f.re, m)
+        std.simd.f32x4.store_slice(zero, mut f.im, m)
+        k += 4
+    }
+    while k < lo {
+        f.re[k] = 0.0
+        f.im[k] = 0.0
+        f.re[n - k] = 0.0
+        f.im[n - k] = 0.0
+        k += 1
+    }
+    // Pack active bins `lo..hi`.
     // A forward transform of the conjugate gives the conjugate of the inverse.
-    for k in 1..n / 2 {
+    k = lo
+    while k + 4 <= hi {
+        let lr = std.simd.f32x4.load_slice(s.lr, k)
+        let li = std.simd.f32x4.load_slice(s.li, k)
+        let rr = std.simd.f32x4.load_slice(s.rr, k)
+        let ri = std.simd.f32x4.load_slice(s.ri, k)
+        let rk = (lr - ri) * sv
+        let ik = std.simd.f32x4.neg((li + rr) * sv)
+        let rm = std.simd.f32x4.to_array((lr + ri) * sv)
+        let im = std.simd.f32x4.to_array((li - rr) * sv)
+        std.simd.f32x4.store_slice(rk, mut f.re, k)
+        std.simd.f32x4.store_slice(ik, mut f.im, k)
+        let m = n - k - 3
+        std.simd.f32x4.store_slice(std.simd.f32x4.from_array([rm[3], rm[2], rm[1], rm[0]]), mut f.re, m)
+        std.simd.f32x4.store_slice(std.simd.f32x4.from_array([im[3], im[2], im[1], im[0]]), mut f.im, m)
+        k += 4
+    }
+    while k < hi {
         f.re[k] = (s.lr[k] - s.ri[k]) * scale
         f.im[k] = -(s.li[k] + s.rr[k]) * scale
         f.re[n - k] = (s.lr[k] + s.ri[k]) * scale
         f.im[n - k] = (s.li[k] - s.rr[k]) * scale
+        k += 1
+    }
+    // Zero bins from `hi` to `half`.
+    k = hi
+    while k + 4 <= half {
+        std.simd.f32x4.store_slice(zero, mut f.re, k)
+        std.simd.f32x4.store_slice(zero, mut f.im, k)
+        let m = n - k - 3
+        std.simd.f32x4.store_slice(zero, mut f.re, m)
+        std.simd.f32x4.store_slice(zero, mut f.im, m)
+        k += 4
+    }
+    while k < half {
+        f.re[k] = 0.0
+        f.im[k] = 0.0
+        f.re[n - k] = 0.0
+        f.im[n - k] = 0.0
+        k += 1
     }
     // Real signals have real first and last bins; an imaginary part would leak into the other channel.
-    for k in [0u64, n / 2] {
-        f.re[k] = s.lr[k] * scale
-        f.im[k] = -s.rr[k] * scale
+    if low == 0 {
+        f.re[0] = s.lr[0] * scale
+        f.im[0] = -s.rr[0] * scale
+    } else {
+        f.re[0] = 0.0
+        f.im[0] = 0.0
+    }
+    if high > half {
+        f.re[half] = s.lr[half] * scale
+        f.im[half] = -s.rr[half] * scale
+    } else {
+        f.re[half] = 0.0
+        f.im[half] = 0.0
     }
     f.transform()
-    for i in 0..n { f.im[i] = -f.im[i] }
 }
 
 /// Forward transform of `re + i im` in place.
@@ -143,12 +252,25 @@ pub fn Fft.transform(mut f: Fft) {
     }
     if len == 2 {
         let half = f.n / 2
-        for i in 0..half {
+        let i: u64 = 0
+        while i + 4 <= half {
+            let a = std.simd.f32x4.load_slice(f.re, i)
+            let b = std.simd.f32x4.load_slice(f.im, i)
+            let c = std.simd.f32x4.load_slice(f.re, i + half)
+            let d = std.simd.f32x4.load_slice(f.im, i + half)
+            std.simd.f32x4.store_slice(a + c, mut f.re, i)
+            std.simd.f32x4.store_slice(b + d, mut f.im, i)
+            std.simd.f32x4.store_slice(a - c, mut f.re, i + half)
+            std.simd.f32x4.store_slice(b - d, mut f.im, i + half)
+            i += 4
+        }
+        while i < half {
             let (a, b, c, d) = (f.re[i], f.im[i], f.re[i + half], f.im[i + half])
             f.re[i] = a + c
             f.im[i] = b + d
             f.re[i + half] = a - c
             f.im[i + half] = b - d
+            i += 1
         }
     }
 }

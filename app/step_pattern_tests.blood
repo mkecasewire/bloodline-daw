@@ -1,0 +1,126 @@
+/// Tests for the grid of the step pattern.
+namespace app
+
+// The effects of a track with a synth, open at a new step pattern.
+priv fn pattern_rig() -> Rig {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(track, catalog.SYNTH)
+    press_on(mut r, "Effects of A", 0)
+    add_named(mut r, "Step pattern")
+    assert kinds(r) == [catalog.NOTE_PATTERN]
+    r
+}
+
+priv fn step_at(r: Rig, i: u64) -> catalog.PatternStep {
+    if r.m.song.device(edited(r)) is .Some(d) { catalog.pattern_step(d.params[catalog.PATTERN_STEP.to_u64() + i]) } else { catalog.PatternStep {} }
+}
+
+priv fn eight(r: Rig) -> Vec<u32> { [step_at(r, i).note for i in 0..8u64] }
+
+// The middle of a cell of the grid, which has 16 steps.
+priv fn cell_middle(r: Rig, step: u64, row: u64) -> (f64, f64) {
+    let (x, y, w, _) = r.controls("Steps of the pattern")[0]
+    let top = 0.0f64
+    for i in 0..row { top += PATTERN_ROWS[i].1 }
+    (x + w / 16.0 * (step.to_f64() + 0.5), y + top + PATTERN_ROWS[row].1 / 2.0)
+}
+
+test "a click puts a note, another one takes it away, and each is one step to undo" {
+    let r = pattern_rig()
+    let before = step_at(r, 3)
+    let (x, y) = cell_middle(r, 3, 8)
+    r.click(0, x, y)
+    assert step_at(r, 3) == catalog.PatternStep { note: 2, ..before }
+    r.click(0, x, y)
+    assert step_at(r, 3).note == catalog.STEP_REST
+    r.key(CTRL, 122.0)
+    assert step_at(r, 3).note == 2
+    r.key(CTRL, 122.0)
+    assert step_at(r, 3) == before
+}
+
+test "a drag draws a line of notes, and a row of values" {
+    let r = pattern_rig()
+    r.drag(0, cell_middle(r, 0, 9), cell_middle(r, 6, 3))
+    assert [step_at(r, i).note for i in 0..7u64] == [1, 2, 3, 4, 5, 6, 7] && step_at(r, 8).note == catalog.STEP_NEXT
+    // The row of the press counts, however far down the pointer goes.
+    let (x, y) = cell_middle(r, 4, CHANCE_ROW)
+    r.drag(0, cell_middle(r, 2, CHANCE_ROW), (x, y + 60.0))
+    let low = [step_at(r, i).chance for i in 2..6u64]
+    assert low[0] <= 50 && low[1] < low[0] && low[2] == 1 && low[3] == 100
+    assert step_at(r, 4).roll == 1 && step_at(r, 4).note == 5
+    r.drag(0, cell_middle(r, 1, TIE_ROW), cell_middle(r, 2, TIE_ROW))
+    assert [step_at(r, i).tie for i in 0..4u64] == [false, true, true, false]
+    // A note on a tied step plays again.
+    let (nx, ny) = cell_middle(r, 1, 8)
+    r.click(0, nx, ny)
+    assert step_at(r, 1).note == 2 && !step_at(r, 1).tie
+}
+
+test "the keyboard reaches every cell" {
+    let r = pattern_rig()
+    r.tab_to("Steps of the pattern")
+    // From the lowest key of step 1 to the second key of step 2.
+    r.key(0, 63235.0)
+    r.key(0, 63232.0)
+    r.key(0, 13.0)
+    assert step_at(r, 1).note == 2
+    r.key(SHIFT, 63232.0)
+    assert step_at(r, 1).note == 3
+    r.key(0, DELETE)
+    assert step_at(r, 1).note == catalog.STEP_REST && r.m.song.project().clips.len() == 3
+    r.key(0, HOME)
+    assert r.m.dock is .Some(d) && d.cell.step == 0
+}
+
+test "every row changes with Shift and an arrow, and Enter gives the usual value" {
+    let r = pattern_rig()
+    for (row, less, more) in [
+        (OCTAVE_ROW, catalog.PatternStep { octave: -1 }, catalog.PatternStep { octave: 0 }), (VELOCITY_ROW, catalog.PatternStep { velocity: 95 }, catalog.PatternStep {})
+        (LENGTH_ROW, catalog.PatternStep { length: 9 }, catalog.PatternStep {}), (CHANCE_ROW, catalog.PatternStep { chance: 95 }, catalog.PatternStep {})
+        (ROLL_ROW, catalog.PatternStep {}, catalog.PatternStep { roll: 2 }), (TIE_ROW, catalog.PatternStep {}, catalog.PatternStep { tie: true })
+    ] {
+        if r.m.dock is .Some(d) { r.m.dock = .Some(Dock { cell: cell_of(5, row), ..d }) }
+        r.m.on_pattern(.Change { up: false })
+        assert step_at(r, 5) == catalog.PatternStep { note: catalog.STEP_NEXT, ..less }
+        r.m.on_pattern(.Change { up: true })
+        assert step_at(r, 5) == catalog.PatternStep { note: catalog.STEP_NEXT, ..more }
+        if row == TIE_ROW || row == ROLL_ROW { r.m.on_pattern(.Press) }
+        assert step_at(r, 5) == catalog.PatternStep { note: catalog.STEP_NEXT }
+    }
+}
+
+test "notes spread evenly over the steps, as one step to undo" {
+    let r = pattern_rig()
+    let id = edited(r)
+    r.m.song.set_device_param(id, catalog.PATTERN_COUNT, 8.0)
+    for (i, note) in [(0u32, 4u32), (3, 0)] { r.m.song.set_device_param(id, catalog.PATTERN_STEP + i, catalog.PatternStep { note }.packed()) }
+    r.redraw()
+    assert eight(r) == [4, 10, 10, 0, 10, 10, 10, 10]
+    r.m.on_pattern(.Spread { hits: 3 })
+    let .Some(even) = patterns.euclidean(8, 3, 0) else { assert false; return }
+    for i in 0..8u64 { assert (step_at(r, i).note != catalog.STEP_REST) == even[i] }
+    r.key(CTRL, 122.0)
+    assert eight(r) == [4, 10, 10, 0, 10, 10, 10, 10]
+    // The buttons go up and down by one, and from silence the lowest key comes back.
+    press_on(mut r, "Fewer notes, spread evenly", 0)
+    assert eight(r).count({ n => n != 0 }) == 6
+    r.m.on_pattern(.Spread { hits: 0 })
+    r.redraw()
+    assert eight(r).count({ n => n != 0 }) == 0
+    press_on(mut r, "More notes, spread evenly", 0)
+    assert eight(r).count({ n => n == 1 }) == 1
+}
+
+test "a pattern to start from changes the grid, and lanes leave the steps alone" {
+    let r = pattern_rig()
+    press_on(mut r, "Effect sound", 0)
+    press_on(mut r, "Acid line", 0)
+    let .Some(p) = catalog.preset(catalog.NOTE_PATTERN, 8) else { assert false; return }
+    assert r.m.song.device(edited(r)) is .Some(d) && d.params == p.values
+    let track = r.m.song.project().tracks[0].id
+    let mine = [c.param for c in controls_of(r.m, track) if c.target == edited(r) && r.m.song.control_range(c).is_some()]
+    assert mine == [i for i in 0..catalog.PATTERN_STEP]
+    assert choice_text(catalog.NOTE_PATTERN, catalog.PATTERN_DIRECTION, 2.0) == "There and back"
+}

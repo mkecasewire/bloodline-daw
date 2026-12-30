@@ -1,0 +1,181 @@
+/// Tests for the chords of the song, and for finding and following them.
+namespace session
+
+// The chords as `name@beat+length`.
+priv fn chord_line(xs: [SongChord]) -> str { std.text.join(["${c.text()}@${c.beat}+${c.length}" for c in xs], " ") }
+
+priv fn named(text: str, beat: f64, length: f64) -> SongChord {
+    let c = parse_chord(text) ?? SongChord { beat: 0.0, length: 1.0, root: 0, kind: 99, bass: 0 }
+    SongChord { beat, length, ..c }
+}
+
+priv fn with_chords(xs: [(str, f64, f64)]) -> Session {
+    let s = Session.new()
+    for (name, beat, length) in xs { assert s.put_chord(named(name, beat, length)) }
+    s
+}
+
+test "the name of every chord reads back as the same chord" {
+    let names: Vec<str> = []
+    for kind in 0..CHORD_KINDS.len {
+        for root in 0..12u32 {
+            for bass in 0..12u32 {
+                let c = SongChord { beat: 0.0, length: 1.0, root, kind: kind.to_u32(), bass }
+                assert parse_chord(c.text()) == .Some(c)
+                assert c.has(root.to_i32() + 60) && c.has(bass.to_i32())
+                let xs = c.pitches()
+                assert xs[0] % 12 == bass.to_i32() && xs.view_of().all({ p => c.has(p) }) && xs.len() >= 3
+            }
+            let name = SongChord { beat: 0.0, length: 1.0, root, kind: kind.to_u32(), bass: root }.text()
+            assert !names.contains(name)
+            names.push(name)
+        }
+    }
+    for (other, name) in [("Bb", "A#"), (" ebmin7/Gb ", "D#m7/F#"), ("Cb", "B"), ("Fsus", "Fsus4"), ("AM7", "Amaj7"), ("B-", "Bm"), ("bb", "A#"), ("G2", "Gadd9")] {
+        assert parse_chord(other) is .Some(c) && c.text() == name
+    }
+    for text in ["", "H", "Cx", "C/", "C/E/G", "C/Eb7", "/C", "m7", "C♯"] { assert parse_chord(text).is_none() }
+    assert named("C/E", 0.0, 1.0).pitches() == [40, 55, 60, 64]
+}
+
+test "a chord takes the place of what it covers, and every edit is one undo step" {
+    let s = with_chords([("C", 0.0, 8.0), ("G", 8.0, 4.0)])
+    assert s.put_chord(named("Am", 2.0, 2.0)) && chord_line(s.chords()) == "C@0.0+2.0 Am@2.0+2.0 C@4.0+4.0 G@8.0+4.0"
+    assert s.undo() && chord_line(s.chords()) == "C@0.0+8.0 G@8.0+4.0" && s.redo()
+    assert s.move_chords([2.0, 4.0], 4.0) && chord_line(s.chords()) == "C@0.0+2.0 Am@6.0+2.0 C@8.0+4.0"
+    assert s.undo() && s.resize_chord(2.0, 1.0, 9.0) && chord_line(s.chords()) == "C@0.0+1.0 Am@1.0+8.0 G@9.0+3.0"
+    assert s.rename_chord(5.0, 5, 6, 9) && s.chord_at(3.0) is .Some(c) && c.text() == "Fmaj7/A"
+    assert s.delete_chords([1.0]) && s.chord_at(3.0).is_none() && chord_line(s.chords()) == "C@0.0+1.0 G@9.0+3.0"
+    let kept = s.save()
+    assert !s.move_chords([0.0], -1.0) && !s.move_chords([5.0], 1.0) && !s.resize_chord(0.0, 0.0, 0.1) && !s.rename_chord(5.0, 0, 0, 0) && !s.rename_chord(0.0, 12, 0, 0)
+    for (beat, length) in [(-1.0f64, 1.0f64), (0.0, 0.0), (std.f64.NAN, 1.0), (0.0, std.f64.INFINITY), (MAX_BEATS, 1.0)] { assert !s.put_chord(named("C", beat, length)) }
+    assert !s.put_chord(SongChord { beat: 0.0, length: 1.0, root: 0, kind: 20, bass: 0 }) && s.save() == kept
+}
+
+test "chords go along when time is inserted, removed and repeated" {
+    let start = "C@0.0+4.0 F@4.0+4.0 G@8.0+4.0"
+    for (edit, from, to, wanted) in [
+        (Ripple.Insert, 4.0f64, 8.0f64, "C@0.0+4.0 F@8.0+4.0 G@12.0+4.0")
+        (Ripple.Insert, 6.0, 8.0, "C@0.0+4.0 F@4.0+2.0 F@8.0+2.0 G@10.0+4.0")
+        (Ripple.Remove, 4.0, 8.0, "C@0.0+4.0 G@4.0+4.0")
+        (Ripple.Remove, 5.0, 7.0, "C@0.0+4.0 F@4.0+2.0 G@6.0+4.0")
+        (Ripple.Remove, 2.0, 6.0, "C@0.0+2.0 F@2.0+2.0 G@4.0+4.0")
+        (Ripple.Repeat, 4.0, 8.0, "C@0.0+4.0 F@4.0+4.0 F@8.0+4.0 G@12.0+4.0")
+        (Ripple.Repeat, 5.0, 7.0, "C@0.0+4.0 F@4.0+6.0 G@10.0+4.0")
+        (Ripple.Repeat, 2.0, 6.0, "C@0.0+4.0 F@4.0+2.0 C@6.0+2.0 F@8.0+4.0 G@12.0+4.0")
+    ] {
+        let s = with_chords([("C", 0.0, 4.0), ("F", 4.0, 4.0), ("G", 8.0, 4.0)])
+        assert s.ripple(edit, from, to) && chord_line(s.chords()) == wanted
+        assert s.undo() && chord_line(s.chords()) == start
+    }
+    let s = with_chords([("C", MAX_BEATS - 4.0, 4.0)])
+    assert !s.ripple(.Insert, 0.0, 4.0) && s.chords()[0].beat == MAX_BEATS - 4.0
+}
+
+test "chords keep their beats when tempo and signature change" {
+    let s = with_chords([("C", 0.0, 4.0), ("F", 4.0, 4.0)])
+    assert s.set_tempo(4.0, 80.0, false) && s.set_signature(1, 3) && s.set_bpm(150.0)
+    assert chord_line(s.chords()) == "C@0.0+4.0 F@4.0+4.0"
+    assert s.chord_at(3.999) is .Some(a) && a.text() == "C" && s.chord_at(4.0) is .Some(b) && b.text() == "F" && s.chord_at(8.0).is_none() && s.chord_at(-1.0).is_none()
+}
+
+test "a song without chords does not grow, and damaged chords are refused" {
+    let s = Session.new()
+    let plain = s.save()
+    assert !plain.contains("chord")
+    assert s.put_chord(named("Dm7", 4.0, 4.0))
+    let saved = s.save()
+    let other = Session.new()
+    other.load(std.bytes.of_str(saved))?
+    assert chord_line(other.chords()) == "Dm7@4.0+4.0" && other.save() == saved
+    for (from, to) in [("\"length\":4.0", "\"length\":0.0"), ("\"kind\":7", "\"kind\":20"), ("\"root\":2", "\"root\":12"), ("\"bass\":2", "\"bass\":4294967295"), ("\"beat\":4.0", "\"beat\":-4.0"), ("\"beat\":4.0", "\"beat\":100000.0")] {
+        assert saved.contains(from) && load_reason(mut other, saved.replace(from, to)) == "invalid chord"
+    }
+    assert s.delete_chords([4.0]) && s.save() == plain
+}
+
+priv fn names_of(xs: [SongChord]) -> str { std.text.join([c.text() for c in xs], " ") }
+
+test "suggestions suit the key and what came before" {
+    let s = Session.new()
+    assert names_of(s.suggest_chords(0.0)) == "C F G Am Dm Em Bdim G7"
+    assert s.put_chord(named("G7", 0.0, 4.0))
+    assert names_of(s.suggest_chords(4.0)) == "C Am F Dm G7 Em Bdim G"
+    assert s.set_song_key(.Some(SongKey { tonic: 9, scale: 1 }))
+    assert names_of(s.suggest_chords(0.0)) == "Am F G Dm C Em Bdim E7"
+    assert s.set_song_key(.Some(SongKey { tonic: 2, scale: 9 }))
+    assert names_of(s.suggest_chords(0.0)) == "D G A Bm Em F#m C#dim A7"
+    // Without a key the chords themselves tell of one.
+    let t = with_chords([("Em", 0.0, 4.0), ("C", 4.0, 4.0), ("D", 8.0, 4.0), ("Em", 12.0, 4.0)])
+    assert t.chord_key() == SongKey { tonic: 4, scale: 1 }
+}
+
+// A song with these chords as notes of a clip, in blocks or one after the other.
+priv fn chord_song(names: [str], beats: f64, broken: bool) -> (Session, u32) {
+    let s = Session.new()
+    let track = s.add_track("Keys") ?? 0
+    s.set_instrument(track, catalog.SYNTH)
+    let xs: Vec<notes.Note> = []
+    for i in 0..names.len {
+        if names[i].is_empty() { continue }
+        let pitches = named(names[i], 0.0, beats).pitches()
+        for k in 0..pitches.len() {
+            let start = i.to_f64() * beats
+            if broken && k > 0 {
+                let step = beats / 4.0
+                xs.push(notes.Note { start: start + step * (k - 1).to_f64(), length: step, pitch: pitches[k], velocity: 0.7 })
+            } else { xs.push(notes.Note { start, length: beats, pitch: pitches[k], velocity: 0.7 }) }
+        }
+    }
+    let id = s.add_note_clip(track, "Keys", 0.0, names.len.to_f64() * beats, xs) ?? 0
+    (s, id)
+}
+
+test "chords are found in blocks and in broken chords" {
+    let wrong: Vec<str> = []
+    for names in [
+        ["C", "Am", "F", "G"].to_vec(), ["Em", "C", "G", "D"].to_vec(), ["Dm7", "G7", "Cmaj7", "Cmaj7"].to_vec(), ["C/E", "F", "G/B", "C"].to_vec()
+        ["Am", "F", "Dsus4", "D"].to_vec(), ["Bdim", "E", "Am", "F#m7b5"].to_vec()
+    ] {
+        for (beats, broken) in [(4.0f64, false), (2.0, false), (4.0, true)] {
+            let (s, id) = chord_song(names, beats, broken)
+            let (from, to, xs) = s.find_chords([id])
+            let wanted: Vec<str> = []
+            for n in names { if wanted.is_empty() || wanted[wanted.len() - 1] != n { wanted.push(n.clone()) } }
+            let found = [c.text() for c in xs]
+            if found != wanted { wrong.push("$beats $broken ${std.text.join(wanted, " ")}: ${chord_line(xs)}") }
+            assert from == 0.0 && to == names.len().to_f64() * beats
+            assert s.chords().is_empty()
+        }
+    }
+    assert std.text.join(wrong, "\n") == ""
+}
+
+test "bars of silence have no chord, and drums do not count" {
+    let (s, id) = chord_song(["C", "", "", "G"], 4.0, false)
+    assert s.rename_track(s.project().tracks[s.project().tracks.len() - 1].id, "Keys")
+    let (_, _, xs) = s.find_chords([])
+    assert chord_line(xs) == "C@0.0+4.0 G@12.0+4.0"
+    assert s.rename_track(s.project().tracks[s.project().tracks.len() - 1].id, "Drums")
+    assert s.find_chords([id]) == (0.0, 0.0, [])
+}
+
+priv fn chord_heights(s: Session, id: u32, keep_key: bool) -> Vec<i32> { [n.pitch for n in s.notes_to_chords(id, keep_key) ?? []] }
+
+test "notes move to the nearest one that suits the chord" {
+    let s = with_chords([("C", 0.0, 4.0), ("F", 4.0, 4.0)])
+    let track = s.add_track("Tune") ?? 0
+    s.set_instrument(track, catalog.SYNTH)
+    let tune = [(0.0f64, 60i32), (1.0, 62), (2.0, 66), (3.0, 69), (3.9, 69), (5.0, 67), (8.0, 61)]
+    let xs = [notes.Note { start: at, length: 0.5, pitch, velocity: 0.8 } for (at, pitch) in tune]
+    let id = s.add_note_clip(track, "Tune", 0.0, 9.0, xs) ?? 0
+    assert s.set_song_key(.Some(SongKey { tonic: 0, scale: 0 }))
+    // The A just before the F already belongs to it, and behind the last chord nothing changes.
+    assert chord_heights(s, id, false) == [60, 60, 67, 67, 69, 65, 61]
+    assert chord_heights(s, id, true) == [60, 62, 67, 69, 69, 67, 61]
+    // Notes of one stack stay apart.
+    let two = [notes.Note { start: 0.0, length: 1.0, pitch, velocity: 0.8 } for pitch in [60i32, 61, 62, 63]]
+    let stack = s.add_note_clip(track, "Stack", 0.0, 1.0, two) ?? 0
+    assert chord_heights(s, stack, false) == [60, 64, 67, 55]
+    assert s.notes_to_chords(999, false).is_none()
+}
