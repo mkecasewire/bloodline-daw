@@ -35,6 +35,7 @@ priv const CANCEL_EXPORT: u32 = 16
 /// Handles one message.
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if m.menu is .Versions && m.versions.busy { return cmds }
+    if m.end_trial(msg) { return cmds }
     let detail = m.detail_h()
     let outdated = m.song.outdated()
     let _ = m.song.take_refusal()
@@ -149,6 +150,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     check_tool(mut m)
     check_hearing(mut m)
     place_clip_sound(mut m)
+    check_beat(mut m)
     check_slices(mut m)
     check_idea(mut m)
     m.check_capture()
@@ -294,6 +296,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Colour { id, colour } => m.colour_tracks(id, colour)
         .ClipSound { msg: asked } => m.on_clip_sound(asked)
         .Slices { msg: asked } => m.on_slices(asked)
+        .Beat { msg: asked } => m.on_beat(asked)
         .Instrument { msg: choice } => instrument_command(mut m, choice)
         .ShowEffects { track } => m.show_effects(track)
         .NewNotes { track } => m.new_notes(track)

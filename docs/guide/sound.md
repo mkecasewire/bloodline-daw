@@ -52,6 +52,22 @@ plays the clip as recorded and the panel says so. Turn **Root** and **Tune** to 
 **Put on a drum pad…** puts the clip on the next free pad of a drum machine. You can also drag
 a clip by its name onto an open sampler or onto a pad.
 
+## Turn a loop into a new beat
+
+Right-click an audio clip and choose **New beat from this loop…**. The upper waveform shows where
+the loop is cut, the lower one the new beat. Cut at the **Hits**, or on a grid for a loop without
+clear hits.
+
+- **How far** says how much the beat may differ from the loop. **A little** leaves the hits on the beat alone.
+- **Density** leaves hits out or repeats some.
+- **Fill at the end** makes the last beats busier.
+- **Another one** makes a new beat, and **Previous** goes back. The same number with the same choices
+  always gives the same beat, so you can note the number down.
+
+**Hear before** and **Hear after** repeat the loop in your song. **Use this beat** puts it there as
+ordinary clips, in place of the loop or on a new track below. On a new track both play together.
+**Undo** takes it back.
+
 ## A recording is missing
 
 A waveform can still be visible when the recording is missing. If you have a

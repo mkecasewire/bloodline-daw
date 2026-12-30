@@ -21,6 +21,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `fx/`, `glitch/`, `dyneq/`, `amp/`, `multiband/`, `vocoder/` | pure Blood packages | effects, including beat-based processing, dynamic EQ, guitar and bass amps, multiband compression and a vocoder |
 | `multisample/` | pure Blood package | reads SF2 and SFZ instruments into zones, and says which zones a key plays |
 | `synth/`, `organ/`, `strings/` | pure Blood packages | instruments, including drawbar organ, electric piano and plucked or struck strings |
+| `remix/` | pure Blood package | a new order for the slices of a loop |
 | `midi/` | pure Blood package | reading and writing MIDI files |
 | `catalog/` | pure Blood package | the kinds of devices with their settings, ranges and sample slots |
 | `meter/` | pure Blood package | loudness, true peak, correlation and spectrum, in the engine |
@@ -40,7 +41,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `lab/` | Blood package, builds `lab.wasm` | notes and step grids turned into audio for Ideas and Drum steps |
 | `granular/` | pure Blood package | granular cloud instrument |
 | `notefx/` | Blood package, used by the note editor | arpeggios, chords, echoes and other effects on notes |
-| `align/`, `reference/`, `remix/` | Blood packages, not connected yet | fitting recordings together, matching a reference, rearranged loops |
+| `align/`, `reference/` | Blood packages, not connected yet | fitting recordings together, matching a reference |
 | `advice/` | Blood package, builds `advice.wasm` | offline checks of individual tracks and the mix |
 | `play/` | Blood package, builds `play.wasm`, not connected yet | playing an instrument live from keys |
 | `process/` | Blood package, builds `process.wasm` | one effect on a whole recording, piece by piece |
@@ -953,6 +954,20 @@ in seconds; none means that the recording could not be read. An edit of the clip
 
 `Session.slice_clip` makes the slices as one undo step. The first keeps the id. A cut at a hit gets a fade out of 2 ms and
 at most 1 ms in, other cuts a crossfade of 4 ms, so slices left in place add up to the recording outside those.
+
+## A new beat from a loop
+
+`app/remix_panel.blood` holds "New beat from this loop…". It opens the state of the panel above with `Slicing.beat` set, so the
+hits, the requests and the choice of cuts are the same. Each cut takes its nearest 1/16 line (1/32 if the cuts are 1/32), counted
+from the start of the loop; a second one on that line stays in the slice before it. `remix` shuffles the slices, then thins or
+repeats them, then puts its fill over the last beats. Its reversed and transposed steps play plainly, because clips cannot do that
+without a new recording. `Session.arrange_clip` makes the clips in one undo step.
+
+A slice that is too short for its slot goes on with its own end, so a beat has no holes and ends where the loop ended. Only
+"Sparser" leaves slots empty, never the last one.
+
+Before and After change the song itself, in a gesture that is always taken back: `end_trial` does so before any other message
+is handled. `app_save` gives the project from before the gesture meanwhile.
 
 ## Project files
 

@@ -49,13 +49,18 @@ priv struct Opened {
 }
 
 /// The project as JSON, with the peaks of every complete sample. An open gesture is saved as it stands.
-pub fn Session.save(s: Session) -> str {
+pub fn Session.save(s: Session) -> str { encoded(s, s.p) }
+
+/// Like `save`, but with the project as it was at `begin` if a gesture is open.
+pub fn Session.save_base(s: Session) -> str { if s.base is .Some(b) { encoded(s, b) } else { s.save() } }
+
+priv fn encoded(s: Session, p: Project) -> str {
     let samples = [SavedSample {
         id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm
         peaks: std.enc.base64_str(x.levels[0], .Standard)
     } for x in s.samples if x.complete()]
     let renders = [x for x in s.stretches if x.frames > 0]
-    std.json.encode(Saved { version: VERSION, notes: save_lists(s), renders, project: s.p.clone(), samples })
+    std.json.encode(Saved { version: VERSION, notes: save_lists(s), renders, project: p.clone(), samples })
 }
 
 /// Replaces everything with a saved project and forgets the undo history. On failure nothing changes.
