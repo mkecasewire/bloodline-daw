@@ -102,6 +102,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.menu is .MySounds { view: .Offer } { m.close_offer() }
             if m.menu is .Reaper { m.reaper = .None; m.ask(152, -1.0) }
             if m.menu is .Dawproject { m.dawproject = .None; m.ask(EFF_DAWPROJECT_OPEN, -1.0) }
+            if m.menu is .LoopSong { m.leave_loop_song() }
             if m.menu is .Align { cancel_align(mut m); return cmds }
             if m.controllers.state is .Learning { m.on_controllers(.CancelLearn) }
             else if m.drag.is_some() { m.cancel_drag() }
@@ -398,6 +399,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ClipSound { msg: asked } => m.on_clip_sound(asked)
         .Slices { msg: asked } => m.on_slices(asked)
         .Beat { msg: asked } => m.on_beat(asked)
+        .LoopSong { msg: asked } => m.on_loop_song(asked)
         .Instrument { msg: choice } => instrument_command(mut m, choice)
         .ShowEffects { track } => m.show_effects(track)
         .NewNotes { track } => m.new_notes(track)

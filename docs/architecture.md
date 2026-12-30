@@ -1405,6 +1405,18 @@ A slice that is too short for its slot goes on with its own end, so a beat has n
 Before and After change the song itself, in a gesture that is always taken back: `end_trial` does so before any other message
 is handled. `app_save` gives the project from before the gesture meanwhile.
 
+## A song from a loop
+
+`patterns/song_plans.blood` has the plans: the parts, how long each is beside the others, and which kinds of tracks play in it. It
+fits them to a tempo and guesses what a track does. `app/arrange_loop.blood` holds "Make a song from this…" and writes the song in one
+gesture: `Session.lay_out` repeats a stretch of the song, or `lay_out_row` a row of the launcher, over spans that must be empty, and the
+markers, fills and lanes come on top. A track that plays on through several parts is one span, so nothing is cut between them; a loop
+longer than a part goes on in the next short one. Behind the last clip the tempo and the bars become those of the loop. Elsewhere, audio
+at its own speed follows the tempo if that differs.
+
+The riser and the crash are wishes of the built-in sounds with the goal `Song`. The host makes them before anything is
+written, so that the song stays one undo step.
+
 ## Groove
 
 `app/groove.blood` holds "Groove…", for note clips, chosen notes, cells of notes and pieces of recordings. What is heard is an open gesture too.

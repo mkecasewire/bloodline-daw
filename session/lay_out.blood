@@ -1,0 +1,91 @@
+/// A loop laid out over an empty stretch of the song, as ordinary clips.
+namespace session
+
+/// A track plays a loop from beat `at` of the song up to `to`. It begins `into` beats inside the loop.
+@derive(Copy, Eq)
+pub struct LoopSpan {
+    pub track: u32
+    pub at: f64
+    pub to: f64
+    pub into: f64 = 0.0
+}
+
+// Audio that is cut off in the middle of a sound fades out this quickly, in seconds.
+priv const CUT_FADE_S: f64 = 0.005
+
+/// Repeats what lies between two beats through each of the spans, as one undo step, with its automation. Returns the new
+/// clips. `.None` changes nothing: during a take, for beats or tracks that do not exist, where a span has a clip already, and
+/// if the clips do not fit into the project. Audio at its own speed follows the tempo where that differs from the loop's.
+pub fn Session.lay_out(mut s: Session, from: f64, to: f64, spans: [LoopSpan]) -> Option<Vec<u32>> {
+    if !is_range(from, to) { return .None }
+    let tracks = [x.track for x in spans]
+    let loop_clips = pieces(s.p, tracks, from, to)
+    lay(mut s, loop_clips, from, to - from, s.p.bpm.clone(), spans, s.carries())
+}
+
+/// The same for a row of the launcher, whose cells repeat until the loop is `beats` long.
+pub fn Session.lay_out_row(mut s: Session, row: u32, beats: f64, spans: [LoopSpan]) -> Option<Vec<u32>> {
+    let .Some(r) = row_index(s.p, row) else { return .None }
+    if !is_range(0.0, beats) { return .None }
+    let bpm = Tempo.steady(if s.p.rows[r].tempo > 0.0 { s.p.rows[r].tempo } else { s.p.bpm.start() })
+    let loop_clips: Vec<Clip> = []
+    for cell in s.p.cells {
+        if cell.row != row { continue }
+        let .Some(x) = cell.clip else { continue }
+        let long = x.beats(bpm)
+        if !(long >= MIN_CELL_BEATS) { return .None }
+        let n: f64 = 0.0
+        while long * n < beats - TOUCH && !(x.once && n > 0.0) {
+            if loop_clips.len() == MAX_CLIPS { return .None }
+            let c = clip_of(x, cell.track, long * n)
+            if c.end(bpm) > beats + TOUCH { keep_head(mut c, beats, bpm) }
+            if c.dur >= MIN_CLIP_S { loop_clips.push(move c) }
+            n += 1.0
+        }
+    }
+    lay(mut s, loop_clips, 0.0, beats, bpm, spans, false)
+}
+
+priv fn lay(mut s: Session, clips: [Clip], from: f64, long: f64, bpm: Tempo, spans: [LoopSpan], carries: bool) -> Option<Vec<u32>> {
+    if s.take.is_some() { return .None }
+    let now = s.p.bpm.clone()
+    let made: Vec<Clip> = []
+    let pairs: Vec<(Clip, Clip)> = []
+    let id = s.p.next_id
+    for x in spans {
+        if kind_of(s.p, x.track) != .Some(TRACK) || !is_range(x.at, x.to) || !within(x.into, 0.0, long) { return .None }
+        if s.p.clips.view_of().any({ c => c.track == x.track && c.start < x.to - TOUCH && c.end(now) > x.at + TOUCH }) { return .None }
+        for source in clips {
+            if source.track != x.track { continue }
+            let beats = source.end(bpm) - source.start
+            // Counted from the first round, so that long songs do not drift.
+            let n: f64 = 0.0
+            while true {
+                let by = x.at - x.into - from + long * n
+                n += 1.0
+                let c = Clip { start: source.start + by, ..source.clone() }
+                if c.start >= x.to - TOUCH { break }
+                if c.start + beats <= x.at + TOUCH { continue }
+                if c.tempo == 0.0 && (c.start < 0.0 || std.f64.abs(c.end(now) - c.start - beats) > TOUCH) { c.tempo = beats * 60.0 / c.dur }
+                if c.start < x.at - TOUCH { keep_tail(mut c, x.at, now) }
+                if c.end(now) > x.to + TOUCH {
+                    keep_head(mut c, x.to, now)
+                    if !is_notes(s, c) { c.fade_out = std.f64.min(CUT_FADE_S, c.dur - c.fade_in) }
+                }
+                if c.dur < MIN_CLIP_S { continue }
+                if made.len() == MAX_CLIPS { return .None }
+                c.id = id
+                id += 1
+                if carries { pairs.push((Clip { start: c.start - by, ..c.clone() }, c.clone())) }
+                made.push(move c)
+            }
+        }
+    }
+    if made.is_empty() { return .None }
+    let ids = [c.id for c in made]
+    let before = s.p.clone()
+    s.p.next_id = id
+    s.p.clips.append_move(move made)
+    if carries { carry_along(mut s, before, pairs, false) }
+    if finish(mut s, move before) { .Some(ids) } else { .None }
+}

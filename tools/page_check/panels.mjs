@@ -57,6 +57,7 @@ export const PANELS = [
   panel('repeat', audio, 'Repeat the selection…'),
   panel('cut at hits', audio, 'Cut at hits…'),
   panel('new beat', audio, 'New beat from this loop…'),
+  panel('song from a loop', { press: 'a', modifiers: 2 }, 'Make a song from this…'),
   panel('groove', notes, 'Groove…'),
   panel('normalise', audio, 'Edit audio: Normalise…'),
   panel('correct pitch', audio, 'Correct pitch…'),
@@ -96,6 +97,7 @@ export const LEFT_OUT = {
   'Launcher: Details of the cell…': 'the panel of "Start and length of the cell…"',
   'Launcher: What follows the cell…': 'a menu',
   'Launcher: Row: next and tempo…': 'a menu',
+  'Launcher: Make a song from the row…': 'the panel of "Make a song from this…"',
   'Key of the built-in loops…': 'a menu',
   'Add effect: VST3 plugin…': 'needs the companion app',
 }
