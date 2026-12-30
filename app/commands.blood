@@ -223,6 +223,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Scroll to later in the song", keys: "Page Down", msg: .View { action: .Next }, lanes: true },
         Command { name: "Name this part", keys: "Shift+M", msg: .Part { msg: .Add }, lanes: true },
         Command { name: "Loop this part", msg: .Part { msg: .Loop { beat: .None } }, lanes: true },
+        Command { name: "Order of the parts…", msg: .PartOrder { msg: .Open }, lanes: true },
         Command { name: "Go to the previous part", keys: "Shift+Page Up", msg: .Part { msg: .Step { next: false } }, lanes: true },
         Command { name: "Go to the next part", keys: "Shift+Page Down", msg: .Part { msg: .Step { next: true } }, lanes: true },
         Command { name: "Follow the playhead by pages", msg: .View { action: .Pages } },
