@@ -400,7 +400,7 @@ priv fn voice_width(m: Model) -> f64 {
 }
 
 priv fn sample_position(p: catalog.Param) -> bool {
-    p.unit.is_empty() && (p.name == "Start" || p.name == "End" || p.name == "Loop start")
+    p.unit.is_empty() && (p.name == "Start" || p.name == "End" || p.name == "Loop start" || p.name == "Loop end" || p.name == "Position" || p.name == "Position spread")
 }
 
 priv const SYNTH_FILTER_BOX: Filter = Filter { kind: .Some(catalog.SYNTH_FILTER), cutoff: catalog.SYNTH_CUTOFF, resonance: catalog.SYNTH_RESONANCE, steep: .Some(catalog.SYNTH_STEEP) }

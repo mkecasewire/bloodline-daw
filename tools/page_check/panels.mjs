@@ -86,6 +86,10 @@ export const PANELS = [
   ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Hardware synth'].map(instrument),
   { name: 'sfz instrument', open: [notes, { drop: fileURLToPath(new URL('../fuzz/sample.sfz', import.meta.url)) }], after: [] },
   morePages('Strings'),
+  morePages('Sampler'),
+  morePages('Granular'),
+  { name: 'instrument Sampler with a recording', open: [...instrument('Sampler').open, { click: 'Choose file' }, { click: 'Lead' }] },
+  { name: 'instrument Granular with a recording', open: [...instrument('Granular').open, { click: 'Choose file' }, { click: 'Lead' }] },
   ...['Equaliser', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
     'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder'].map((name) => effect(name)),
 ]

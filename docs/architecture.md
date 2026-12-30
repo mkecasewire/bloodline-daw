@@ -539,7 +539,7 @@ bl_skip_late(h, on: bool) -> bool                whole plans from now on leave o
 bl_latency(h) -> u32                             frames from timeline to output, for the newest plan
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
 bl_measure(h, on: bool) -> bool                  measures the main track, from nothing if it already did, or stops
-bl_watch(h, device: u32) -> bool                 measures what one effect does, from nothing, or none for 0
+bl_watch(h, device: u32) -> bool                 measures what one effect does, or where a Sampler or Granular plays, from nothing, or none for 0
 bl_watched(h, mut out: [f32]) -> u32             what it did since the last call; 0 when not watching
 bl_measure_audio(h, left: [f32], right: [f32]) -> bool    up to 4096 frames that do not come from the timeline
 bl_measured(h, mut out: [f32]) -> u32            the measurements; 0 when not measuring
@@ -858,6 +858,8 @@ loudness before and after over three seconds, −120 until those have passed; th
 and 31 after it. Levels are in dB, −120 for silence. Only one effect is watched; the app asks the host for it with request 227 when
 another effect is opened, and with 0 when none is. `bl_watch` allocates, `bl_render` does not. At rest every level
 goes to −120. `web/worklet.js` sends the numbers with its reports, about 30 times a second.
+For a Sampler or Granular whose panel is open, `bl_watched` writes instead where each voice or grain is in the recording, from 0 to 1.
+Nothing is written while it is silent.
 
 `bl_plan` codes: 1 bad handle, 2 wrong length, 3 version, 4 header, 5 track, 6 clip (including speed),
 7 device, 8 send or group, 9 note, 10 automation, 11 material mismatch, 12 cell. Limits: 256 tracks, 10,000 clips, gain
@@ -910,6 +912,8 @@ app_effect_arg(h) -> f64                         argument of the effect just ret
 app_transport(h, position_s: f64, playing: bool)
 app_meters(h, peaks: [f32])                      layout of bl_meters
 app_effect_meters(h, device: u32, values: [f32]) -> bool    layout of bl_watched; empty for device 0 when none is watched
+app_sample_wanted(h, mut out: [f64]) -> u32      3: the recording, first frame and frames that request 232 asks for
+app_sample_lent(h, sample: u32, from: u32, left: [f32], right: [f32]) -> bool    its audio; right is empty for mono
 app_measured(h, kind: u32, values: [f32]) -> bool    layout of bl_measured; 0 what plays, 1 the exported file, empty if that failed
 app_preview_sample(h) -> u32                     selected audio file, 0 for none
 app_preview_state(h, id: u32, position_s: f64, playing: bool)     file player status
@@ -1090,7 +1094,7 @@ choose the folder with its audio (arg 0) or take the files that have only the ri
 `14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `225` look whether the song's video can be exported (answered with `app_export_film`), `226` choose the picture for exports (0) or remove it (1), `24` save a copy to a project file, `25`
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
-storage, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `231` use language arg (the codes of `app_language`), `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `90` open the tuner,
+storage, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `231` use language arg (the codes of `app_language`), `232` lend the piece of the recording with id arg that `app_sample_wanted` names, `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `90` open the tuner,
 `95` turn MIDI sync off, `96` turn MIDI sync on (asks the browser for MIDI devices), `97` apply the MIDI sync choices from `app_sync_config`,
 `138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg into the song, `176` save the marked own sounds to a file (0), choose a file of them (1), store those just added from it (2), play the one to listen to (3), stop it (4) or let go of the file (5). `200` look for Live sets in a folder (arg 0) or on the computer (1), or connect to a known companion (2), `201` stop that (1) or go on (0), `202` open the set at place arg of the list, `203` read the backups too. `181` make the audio that `app_render_request` names. `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
@@ -2142,6 +2146,9 @@ Host requests: 213 finds the outputs, which may ask the user, and 214 ends all n
 - `wave_box` is a picture of numbers. `choice_row` has two to six choices, with words or a small wave for each.
 - Every control goes through `Area.Handle`, which names what it changes sideways and upwards, and from there through `write_setting`.
 - A picture's handle is for the pointer only, so the same setting needs a `knob` or a `readout`, which have the keyboard and the name for a screen reader.
+- The Sampler and Granular draw their recording with one function, in `app/sampler_view.blood`: from the kept peaks, or from the audio when at most
+  131,072 frames show. The app has no audio of its own, so it asks the host for a piece with request 232, for a close look and for the zero
+  crossings beside a handle (at most 12,288 frames). `app_sample_wanted` says which; `app_sample_lent` takes it and refuses any other.
 - The panel is 250 to 480 pixels high (`Model.instrument_room`). The host keeps the height; the song does not have it.
 - Colours come from `app/theme.blood`. A new page of an instrument needs a line in `tools/page_check/panels.mjs`; see `morePages` there.
 
