@@ -1,2 +1,150 @@
 /// Loudness, true peak, stereo and spectrum measurement.
+// Public API for real-time stereo audio metering:
+// - ITU-R BS.1770-4/5 and EBU R128 loudness (Momentary, Max Momentary, Short-Term,
+//   Max Short-Term, Integrated in LUFS; Loudness Range in LU)
+// - ITU-R BS.1770-4/5 Annex 2 4x oversampled true peak (left, right, max in dBTP)
+// - Stereo phase correlation (-1..+1) and 300 ms RMS levels (left, right in dBFS)
+// - 31-band ISO 1/3-octave log spectrum from 20 Hz to 20 kHz (in dBFS)
+//
+// Silent readings and spectrum bands above Nyquist report `FLOOR_DB` (-120.0).
+// `Meter.new` allocates all working memory upfront; `Meter.feed`, `Meter.read`,
+// and `Meter.reset` allocate nothing and never trap on bad input.
 namespace meter
+
+/// Maximum frames accepted by a single `Meter.feed` call.
+pub const MAX_BLOCK: u64 = 4096
+/// Minimum supported sample rate, in Hz.
+pub const MIN_RATE: f32 = 8000.0
+/// Maximum supported sample rate, in Hz.
+pub const MAX_RATE: f32 = 192_000.0
+/// Floor reported for silent readings and spectrum bands above Nyquist, in dB / LUFS / dBTP.
+pub const FLOOR_DB: f32 = -120.0
+/// Number of log-spaced spectrum bands from 20 Hz to 20 kHz (ISO 1/3-octave, 10 bands/decade).
+pub const SPECTRUM_BANDS: u64 = 31
+/// Width of each integrated loudness and LRA histogram bin, in LU.
+pub const HIST_BIN_LU: f32 = 0.01
+
+/// Plain-number snapshot returned by `Meter.read`.
+@derive(Eq)
+pub struct Reading {
+    pub momentary_lufs: f32
+    pub max_momentary_lufs: f32
+    pub short_term_lufs: f32
+    pub max_short_term_lufs: f32
+    pub integrated_lufs: f32
+    pub loudness_range_lu: f32
+    pub true_peak_left_dbtp: f32
+    pub true_peak_right_dbtp: f32
+    pub true_peak_dbtp: f32
+    pub correlation: f32
+    pub level_left_db: f32
+    pub level_right_db: f32
+    pub spectrum: [f32; 31]
+}
+
+/// Combined stereo loudness, true peak, stereo correlation/level, and spectrum meter.
+pub struct Meter {
+    priv rate: f64
+    priv loudness: LoudnessMeter
+    priv true_peak: TruePeakMeter
+    priv stereo: StereoMeter
+    priv spectrum: SpectrumMeter
+    priv clean_l: Vec<f32>
+    priv clean_r: Vec<f32>
+}
+
+/// Centre frequency in Hz of spectrum band `0..SPECTRUM_BANDS` (`20 * 10^(band/10)`), or 0.0 out of range.
+pub fn spectrum_band_hz(band: u64) -> f32 {
+    if band >= SPECTRUM_BANDS { return 0.0 }
+    (20.0 * std.f64.pow(10.0, band.to_f64() / 10.0)).to_f32()
+}
+
+/// Creates a meter for `rate` Hz, or `.None` outside `8000..=192000` (or non-finite). Allocates all memory upfront.
+pub fn Meter.new(rate: f32) -> Option<Meter> {
+    if !std.f32.is_finite(rate) || rate < MIN_RATE || rate > MAX_RATE { return .None }
+    let r = rate.to_f64()
+    .Some(Meter {
+        rate: r
+        loudness: loud_new(r)
+        true_peak: tp_new(r)
+        stereo: stereo_new(r)
+        spectrum: spec_new(r)
+        clean_l: Vec.filled<f32>(MAX_BLOCK, 0.0)
+        clean_r: Vec.filled<f32>(MAX_BLOCK, 0.0)
+    })
+}
+
+/// Sample rate this meter was created with, in Hz.
+pub fn Meter.rate(m: Meter) -> f32 { m.rate.to_f32() }
+
+/// Clears all accumulated state without allocating.
+@budget(max_heap_allocs: 0)
+pub fn Meter.reset(mut m: Meter) {
+    loud_reset(mut m.loudness)
+    tp_reset(mut m.true_peak)
+    stereo_reset(mut m.stereo)
+    spec_reset(mut m.spectrum)
+}
+
+/// Feeds one stereo block of equal lengths up to `MAX_BLOCK`; false if rejected. Non-finite inputs become 0.0. Allocates nothing.
+@budget(max_heap_allocs: 0)
+pub fn Meter.feed(mut m: Meter, left: [f32], right: [f32]) -> bool {
+    let n = left.len()
+    if n != right.len() || n > MAX_BLOCK { return false }
+    if n == 0 { return true }
+    for i in 0..n {
+        m.clean_l[i] = sanitize_sample(left[i])
+        m.clean_r[i] = sanitize_sample(right[i])
+    }
+    loud_feed(mut m.loudness, m.clean_l[0..n], m.clean_r[0..n])
+    tp_feed(mut m.true_peak, m.clean_l[0..n], m.clean_r[0..n])
+    stereo_feed(mut m.stereo, m.clean_l[0..n], m.clean_r[0..n])
+    spec_feed(mut m.spectrum, m.clean_l[0..n], m.clean_r[0..n])
+    true
+}
+
+/// Reads current measurements without mutating state or allocating.
+@budget(max_heap_allocs: 0)
+pub fn Meter.read(m: Meter) -> Reading {
+    Reading {
+        momentary_lufs: loud_momentary_lufs(m.loudness)
+        max_momentary_lufs: loud_max_momentary_lufs(m.loudness)
+        short_term_lufs: loud_short_term_lufs(m.loudness)
+        max_short_term_lufs: loud_max_short_term_lufs(m.loudness)
+        integrated_lufs: loud_integrated_lufs(m.loudness)
+        loudness_range_lu: loud_loudness_range_lu(m.loudness)
+        true_peak_left_dbtp: tp_left_dbtp(m.true_peak)
+        true_peak_right_dbtp: tp_right_dbtp(m.true_peak)
+        true_peak_dbtp: tp_max_dbtp(m.true_peak)
+        correlation: stereo_correlation(m.stereo)
+        level_left_db: stereo_left_db(m.stereo)
+        level_right_db: stereo_right_db(m.stereo)
+        spectrum: spec_read_bands(m.spectrum)
+    }
+}
+
+/// Replaces NaN and +/-Inf with 0.0 so filters and accumulators cannot be poisoned.
+@inline
+priv fn sanitize_sample(x: f32) -> f32 {
+    if std.f32.is_finite(x) { x } else { 0.0 }
+}
+
+/// Converts linear power to dB, floored at `FLOOR_DB` (-120.0).
+priv fn power_to_db(p: f64) -> f32 {
+    if !std.f64.is_finite(p) || !(p > 1.0e-12) { return FLOOR_DB }
+    let db = 10.0 * std.f64.log10(p)
+    if !std.f64.is_finite(db) { return FLOOR_DB }
+    let db32 = db.to_f32()
+    if !std.f32.is_finite(db32) { return FLOOR_DB }
+    std.f32.max(FLOOR_DB, db32)
+}
+
+/// Converts linear amplitude to dB, floored at `FLOOR_DB` (-120.0).
+priv fn amp_to_db(a: f64) -> f32 {
+    if !std.f64.is_finite(a) || !(a > 1.0e-6) { return FLOOR_DB }
+    let db = 20.0 * std.f64.log10(a)
+    if !std.f64.is_finite(db) { return FLOOR_DB }
+    let db32 = db.to_f32()
+    if !std.f32.is_finite(db32) { return FLOOR_DB }
+    std.f32.max(FLOOR_DB, db32)
+}

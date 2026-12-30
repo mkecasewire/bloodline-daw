@@ -2,7 +2,7 @@
 namespace stretch
 
 /// Longest result, in frames.
-pub const MAX_FRAMES: f64 = 200000000.0
+priv const LONGEST: f64 = 200000000.0
 // Neighbouring stretches of the map overlap this long.
 priv const BLEND: u64 = 480
 // What the phase vocoder can do in one pass.
@@ -19,7 +19,7 @@ pub fn warped_frames(map: [f64], semitones: f64, rate: f64) -> u64 {
         let from = map[2 * i] - map[2 * i - 2]
         let to = map[2 * i + 1] - map[2 * i - 1]
         // Written so that NaN fails.
-        if !(from > 0.0 && to > 0.0 && map[2 * i] * rate <= MAX_FRAMES && map[2 * i + 1] * rate <= MAX_FRAMES) { return 0 }
+        if !(from > 0.0 && to > 0.0 && map[2 * i] * rate <= LONGEST && map[2 * i + 1] * rate <= LONGEST) { return 0 }
         let ratio = to / from * pitch
         if !(ratio >= MIN_RATIO && ratio <= MAX_RATIO) { return 0 }
     }
