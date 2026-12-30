@@ -52,7 +52,7 @@ const markup = `
 #drum-steps header {background:var(--base); border-bottom:1px solid var(--soft-rule); font-size:14px}
 #drum-steps footer {border-top:1px solid var(--soft-rule); margin-top:14px}
 #drum-steps label {display:flex; align-items:center; gap:5px}
-#drum-steps [data-swing] {width:108px}
+#drum-steps [data-swing] {width:108px; height:18px}
 #drum-steps output {font-variant-numeric:tabular-nums; min-width:33px}
 #drum-steps small {font-size:12px; color:var(--dim-text-ink)}
 #drum-steps button,#drum-steps select {font:inherit; color:inherit; padding:4px 9px; background:var(--button); border:1px solid var(--button-edge); border-radius:3px}

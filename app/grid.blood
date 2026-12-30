@@ -353,6 +353,9 @@ priv fn grid_input(e: ui.InputEvent) -> ui.Reply<GridMsg> {
     .Send(.Pointer { t, time: e.time_ns, right })
 }
 
+/// Whether a finger that sets off here carries a clip away. Elsewhere it scrolls.
+pub fn Grid.holds(g: Grid, x: f64, y: f64) -> bool { g.hit(x, y) is .Some(h) && h.part == .Handle }
+
 /// The caller consumes and clears action after dispatch. A progress update never posts a request.
 pub fn on_grid(mut g: Grid, move msg: GridMsg, move cmds: ui.Cmds<GridMsg>) -> ui.Cmds<GridMsg> {
     match move msg {

@@ -4,7 +4,7 @@
 
 Use a `.bloodtracks` file to share parts of a song. Your friend can try them with
 their own tracks before deciding what to add. A `.bloodline` file opens a whole project
-in place of the current song.
+as a new song.
 
 ## Send tracks
 
