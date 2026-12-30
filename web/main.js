@@ -2,6 +2,7 @@
 import { createAudio, loadEngine } from './audio.js'
 import { start } from './blood-ui/host.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
+import { startOffline } from './offline.js'
 import { createOutput } from './output.js'
 import { openSettings } from './settings.js'
 import { openStore } from './store.js'
@@ -15,6 +16,7 @@ const EFFECT = {
   exportWav: 5,
   demo: 6,
   newProject: 7,
+  record: 9,
   chooseLiveSet: 11,
   chooseAudioFolder: 12,
   buildLiveSet: 13,
@@ -26,6 +28,7 @@ const EFFECT = {
   allowOutputs: 41,
   useOutput: 42,
   keepStorage: 43,
+  reload: 147,
 }
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
@@ -46,14 +49,52 @@ let planFrame = 0
 let saveTimer = 0
 let jobs = Promise.resolve()
 
+// Keep one update offer in the existing notice, without stealing keyboard focus.
+let updateText = ''
+let switchVersion
+let songPlaying = false
+let previewPlaying = false
+let recording = false
+let pendingSaves = 0
+const reload = document.createElement('button')
+reload.type = 'button'
+reload.textContent = 'Reload'
+reload.hidden = true
+reload.onclick = () => perform(EFFECT.reload)
+notice.after(reload)
+
+function canReload() {
+  return !songPlaying && !previewPlaying && !recording && !saveTimer && !pendingSaves && saveState === SAVE.saved
+}
+
+function refreshReload() {
+  if (!updateText) return
+  const disabled = !canReload()
+  if (reload.disabled !== disabled) reload.disabled = disabled
+}
+
+function updateNotice(text) {
+  updateText = text
+  if (!text) switchVersion = undefined
+  reload.hidden = !text
+  refreshReload()
+  drawNotice()
+}
+
+function offerUpdate(update) {
+  switchVersion = update
+  updateNotice('A new version of Bloodline is ready.')
+}
+
 const lines = new Set()
 function show(text) {
   lines.add(text)
   drawNotice()
 }
 function drawNotice() {
-  notice.textContent = [...lines].join('\n')
-  notice.hidden = !lines.size
+  notice.setAttribute('role', lines.size ? 'alert' : 'status')
+  notice.textContent = [...lines, updateText].filter(Boolean).join('\n')
+  notice.hidden = !notice.textContent
 }
 /** Shows what the host is busy with in the app's status bar; empty clears it. */
 function status(text) {
@@ -67,6 +108,7 @@ const SAVE = { saved: 0, saving: 1, failed: 2 }
 let saveState = SAVE.saved
 function sendHostState(save = saveState) {
   saveState = save
+  refreshReload()
   if (!ui) return
   ui.exports.app_host_state(ui.handle, save, audio.running() ? 1 : 0, audio.sampleRate())
   ui.wake()
@@ -74,7 +116,7 @@ function sendHostState(save = saveState) {
 
 document.getElementById('dismiss').addEventListener('click', () => {
   lines.clear()
-  drawNotice()
+  updateNotice('')
 })
 
 const store = await openStore(show)
@@ -107,6 +149,7 @@ try {
   ui = opened
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
   settle(output.refresh())
+  startOffline(offerUpdate, updateNotice)
 } catch (error) {
   show(`Bloodline could not start: ${error.message}`)
 }
@@ -122,6 +165,8 @@ function onFrame() {
 }
 
 function onPreview(id, seconds, playing) {
+  previewPlaying = playing
+  refreshReload()
   ui.exports.app_preview_state(ui.handle, id, seconds, playing)
   ui.wake()
 }
@@ -153,8 +198,15 @@ function perform(effect, argument) {
     case EFFECT.dropFile:
       return audio.dropSample(argument)
     case EFFECT.play:
+      songPlaying = true
+      refreshReload()
       return audio.play(argument)
+    case EFFECT.record:
+      recording = true
+      return refreshReload()
     case EFFECT.stop:
+      recording = false
+      refreshReload()
       return audio.stop()
     case EFFECT.seek:
       return audio.seek(argument)
@@ -184,6 +236,10 @@ function perform(effect, argument) {
       return settle(output.use(argument))
     case EFFECT.keepStorage:
       return settle(keepStorage())
+    case EFFECT.reload:
+      // Playback or an autosave can start between the click and worker activation.
+      if (canReload()) switchVersion?.(canReload)
+      return
   }
 }
 
@@ -232,14 +288,18 @@ function saveNow() {
   const json = pull(exports, Uint8Array, (ptr, length) => exports.app_save(handle, ptr, length))
   // Empty when the app is already closed.
   if (!json.length) return
+  pendingSaves++
   store.saveProject(json).then((ok) => {
-    // A newer change is still waiting to be saved.
-    if (!saveTimer) sendHostState(ok ? SAVE.saved : SAVE.failed)
+    // A newer save can be queued in the store even after its timer fired.
+    pendingSaves--
+    if (!saveTimer && !pendingSaves) sendHostState(ok ? SAVE.saved : SAVE.failed)
   })
 }
 
 function onState({ position, playing, peaks }) {
   if (!ui) return
+  songPlaying = playing
+  refreshReload()
   const { exports, handle } = ui
   exports.app_transport(handle, position, playing)
   lend(exports, [peaks], (ptr, length) => exports.app_meters(handle, ptr, length))
