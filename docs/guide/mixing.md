@@ -94,6 +94,28 @@ There are two ways to turn a part down whenever the kick hits, so that both stay
 A track that gets sound from the bass, such as a group the bass is in, is not in the list, because the sound would go
 round in a circle.
 
+## Play through an amp
+
+Open **FX**, click **+ Add** and pick **Amp**. Click **Choose sound** above the controls.
+Try **Clear chords** for a clean guitar or **Growling bass** for a driven bass.
+Raise **Gain** for more distortion and trim **Output** to compare at the same volume.
+**Character** changes the amplifier. **Cabinet** changes the speaker sound. Pick **Off**
+to use another speaker effect later in the chain. If you hear hiss between notes,
+turn on **Gate** and raise **Gate level** until the hiss stops. Check that quiet notes
+still ring out.
+
+## Control the bass without turning down the whole mix
+
+Choose **+ Add** and **Multiband compressor**. Start with **Mix gentle** under
+**Choose sound**. Each column controls one band, from low on the left to high on the
+right. With **Mix** at 100%, turn on **Solo** in band 1 and adjust **Low border** to
+hear which notes it covers. Turn **Solo** off, then lower the band's **Threshold**
+until the loud bass notes sit in the mix. A **Ratio** of 1 leaves the level alone.
+
+**Bands** switches between two, three and four bands. The hidden bands keep their
+settings. **Upwards** brings up quieter sounds in a band and **Max lift** limits that
+boost. **Undo** restores all the settings from before a sound change.
+
 ## Two keyboard sounds
 
 **Organ** combines nine drawbars. Start with the 8-foot drawbar and raise the shorter
