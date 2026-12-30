@@ -59,6 +59,21 @@ test('a slow seek allows for decoding time only while playing', () => {
   assert.equal(videoStep(report(9.99), 1000, 0, video, { seekLead: lag }).seek, 9.99)
 })
 
+test('a short clock stall recovers within half a second without another seek', () => {
+  const clock = { ...video, currentTime: 0.881 }
+  for (let i = 0; i < 15; i++) {
+    const { rate, seek } = videoStep(report(1), 1000 + i * 1000 / 30, 0, clock)
+    assert.equal(seek, null)
+    clock.currentTime += rate / 30
+  }
+  assert.ok(Math.abs(clock.currentTime - 1.5) < 0.04)
+})
+
+test('a decoder still frozen after a jump gets more startup time on retry', () => {
+  const step = videoStep(report(1), 1250, 0, video, { ended: 1030, seekLead: 0.05 })
+  assert.equal(step.seek, 1.4)
+})
+
 test('a slow clock after a seek can catch up without restarting the decoder', () => {
   const clock = { ...video, currentTime: 0.9 }
   for (let i = 0; i < 15; i++) {

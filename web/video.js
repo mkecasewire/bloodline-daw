@@ -1,8 +1,9 @@
 // Only the picture follows the transport. All positions are seconds except for the two performance clock readings.
 
-// At 5% speed correction we can recover 25 ms in half a second, leaving at most 40 ms of drift.
+// Up to 40 ms is ordinary drift. Beyond that, a 20% correction can recover
+// another 80 ms in 400 ms without interrupting the decoder.
 // A seek can finish before the media clock starts. Give it time to run before seeking again.
-const SEEK_ERROR = 0.065
+const SEEK_ERROR = 0.12
 const REPORT_SECONDS = 1 / 30
 
 /** Decide what to do on this report. A seek in flight finishes before we act on the newest target. */
@@ -20,10 +21,12 @@ export function videoStep({ position, playing, at }, now, offset, video, lastSee
   if (seeking) return { play, rate: 1, seek: null }
   const settling = now - ended < 400
   if (Math.abs(error) > (settling ? 0.2 : SEEK_ERROR) || (paused && error !== 0)) {
-    return { play, rate: 1, seek: target + seekLead < duration ? target + seekLead : target }
+    // A second jump forward during recovery can mean the clock stayed frozen
+    // after decoding. Budget more startup time on that retry.
+    const lead = settling && error > 0.2 && error < 0.5 ? 0.15 : seekLead
+    return { play, rate: 1, seek: target + lead < duration ? target + lead : target }
   }
-  // Only use faster catch-up outside the tolerance while the first frames are decoding.
-  const limit = settling && Math.abs(error) > 0.04 ? 0.25 : 0.05
+  const limit = Math.abs(error) > 0.041 ? 0.2 : 0.05
   const correction = Math.abs(error) < 0.003 ? 0 : Math.max(-limit, Math.min(limit, 6 * error))
   return { play, rate: 1 + correction, seek: null }
 }
