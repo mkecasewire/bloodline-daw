@@ -305,6 +305,8 @@ const CALLS = {
     bl_play: ['h', 'time'],
     bl_stop: ['h'],
     bl_seek: ['h', 'time'],
+    bl_count_in: ['h', 'time', 'beats'],
+    bl_latency: ['h'],
     bl_render: ['h', 'out', 'same'],
     bl_position: ['h'],
     bl_playing: ['h'],
@@ -354,11 +356,11 @@ const LENGTHS = [0, 1, 2, 10, 128, 128, 512, 4096, 4097]
 const SANE = {
   h: ['h'], id: [1, 2, 3, 4, 5, 6, 7], channels: [1, 2], channel: [0, 1, 2], frames: [128, 512, 4096, 4096, 48000], at: [0, 0, 128, 512],
   rate: [8000, 44100, 48000, 192000], bpm: [20, 112, 120, 399.9, 400], time: [0, 0.001, 0.5, 2, 1e5, 1e6], px: [-1, 0, 300, 600, 1400],
-  semitones: [-12, 0, 0, 3.5, 12], delta: [0, 40, -40, 500, -500], mods: [0, 0, 1, 2, 4, 8, 10], kind: [0, 1, 3, 4, 5, 6, 7], command: [0, 1, 2, 3, 4, 5, 6, 7, 8],
+  semitones: [-12, 0, 0, 3.5, 12], delta: [0, 40, -40, 500, -500], mods: [0, 0, 1, 2, 4, 8, 10], kind: [0, 1, 3, 4, 5, 6, 7], beats: [1, 4, 8], command: [0, 1, 2, 3, 4, 5, 6, 7, 8],
   corner: [27, 32, 100, 101, 108, 122, 127, 63232, 63234, 1600, 4800, 6016, 9600, 14400],
 }
 const TEXT = ['a', '', ' ', '120', '-1', '1e999', 'nan', '0.0001', '99999999999999999999', '3/4', '\0', '\ud83d\ude00', '\u202e', 'é'.repeat(300)]
-const WHOLE = ['id', 'channels', 'channel', 'frames', 'at', 'mods', 'kind', 'command', 'corner']
+const WHOLE = ['beats', 'id', 'channels', 'channel', 'frames', 'at', 'mods', 'kind', 'command', 'corner']
 
 function argument(r, kind) {
   if (kind === 'text') return r.chance(0.1) ? '[255,192,128]' : JSON.stringify(r.pick(TEXT)).replaceAll(' ', '\\u0020')
