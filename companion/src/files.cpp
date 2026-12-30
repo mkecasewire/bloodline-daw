@@ -1,4 +1,4 @@
-// Hands a page the audio files that a song names. It never lists a folder and never writes.
+// Hands a page the audio files that a song names, and the Live sets that it finds. It lists nothing else and never writes.
 #include "files.h"
 #include <algorithm>
 #include <iterator>
@@ -10,6 +10,7 @@ static std::string endings (const unsigned char* b) {
 	if (is (0, "FORM") && (is (8, "AIFF") || is (8, "AIFC"))) return ".aif.aiff.aifc.";
 	if (is (0, "fLaC")) return ".flac.";
 	if (is (0, "OggS")) return ".ogg.oga.opus.";
+	if (b[0] == 0x1F && b[1] == 0x8B) return ".als.";
 	if (is (4, "ftyp")) return ".m4a.m4b.mp4.";
 	if (!memcmp (b, "ID3", 3) || (b[0] == 0xFF && (b[1] & 0xE6) == 0xE2)) return ".mp3.";
 	return "";
@@ -95,4 +96,56 @@ bool audio_part (const std::string& path, uint64_t at, Bytes& part) {
 	bool read = SetFilePointerEx (file, to, nullptr, FILE_BEGIN) && ReadFile (file, part.data (), static_cast<DWORD> (part.size ()), &done, nullptr) && done == part.size ();
 	CloseHandle (file);
 	return read;
+}
+
+/** Folders that belong to Windows or to programs. Songs are never there, and looking through them takes minutes. */
+static bool is_foreign (const std::wstring& parent, const WIN32_FIND_DATAW& entry) {
+	const DWORD hidden = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+	// A link could lead round in a circle or to another computer.
+	if (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT || (entry.dwFileAttributes & hidden) == hidden) return true;
+	auto among = [&] (std::initializer_list<const wchar_t*> names) {
+		return std::any_of (names.begin (), names.end (), [&] (const wchar_t* name) { return !_wcsicmp (name, entry.cFileName); });
+	};
+	return among ({L"AppData", L"node_modules", L".git"}) ||
+		(parent.size () == 2 && among ({L"Windows", L"Windows.old", L"Program Files", L"Program Files (x86)", L"ProgramData", L"$Recycle.Bin", L"System Volume Information"}));
+}
+
+void find_sets (const std::function<bool (const std::string&)>& give) {
+	SetThreadErrorMode (SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX, nullptr);
+	std::vector<std::wstring> open;
+	auto drives = GetLogicalDrives ();
+	for (int i = 25; i >= 0; i--) {
+		const wchar_t letter = static_cast<wchar_t> (L'A' + i), root[] {letter, L':', L'\\', 0};
+		auto kind = drives >> i & 1 ? GetDriveTypeW (root) : 0;
+		if (kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE) open.push_back (std::wstring (root, 2));
+	}
+	std::string found;
+	auto last = GetTickCount64 ();
+	while (!open.empty ()) {
+		auto folder = open.back ();
+		open.pop_back ();
+		WIN32_FIND_DATAW entry;
+		HANDLE list = FindFirstFileExW ((L"\\\\?\\" + folder + L"\\*").c_str (), FindExInfoBasic, &entry, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+		if (list == INVALID_HANDLE_VALUE) continue;
+		do {
+			std::wstring name = entry.cFileName;
+			if (name == L"." || name == L"..") continue;
+			auto path = folder + L"\\" + name;
+			if (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+				if (path.size () < 4000 && !is_foreign (folder, entry)) open.push_back (path);
+				continue;
+			}
+			if (name.size () < 5 || _wcsicmp (name.c_str () + name.size () - 4, L".als")) continue;
+			std::replace (path.begin (), path.end (), L'\\', L'/');
+			auto size = static_cast<uint64_t> (entry.nFileSizeHigh) << 32 | entry.nFileSizeLow;
+			// Windows counts from 1601, in steps of 100 ns.
+			auto time = static_cast<int64_t> (static_cast<uint64_t> (entry.ftLastWriteTime.dwHighDateTime) << 32 | entry.ftLastWriteTime.dwLowDateTime) / 10000 - 11644473600000;
+			found += (found.empty () ? "" : ",") + ("{\"path\":" + quoted (narrow (path))) + ",\"size\":" + std::to_string (size) + ",\"time\":" + std::to_string (time) + "}";
+		} while (FindNextFileW (list, &entry));
+		FindClose (list);
+		bool now = found.size () > 65536 || (!found.empty () && GetTickCount64 () - last > 250);
+		if (!give (now ? found : "")) return;
+		if (now) { found.clear (); last = GetTickCount64 (); }
+	}
+	give (found);
 }

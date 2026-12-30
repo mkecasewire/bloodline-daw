@@ -99,6 +99,30 @@ stranger.end()
 rmSync(folder, { recursive: true })
 step('audio files are read by their path, and nothing else is')
 
+// ---- Live sets. The search leaves out the folder for passing files, so these lie at the root of a drive.
+const [setsFolder, setsShown] = process.env.WINE ? [`${folder}-sets`, 'C:/bloodline-check-sets'] : ['C:/bloodline-check-sets', 'C:/bloodline-check-sets']
+const setPath = `${setsShown}/Söng Project/Söng {1}.als`
+const set = Buffer.concat([Buffer.from([0x1f, 0x8b]), Buffer.alloc(300_000, 'x')])
+rmSync(setsFolder, { recursive: true, force: true })
+for (const inside of ['Söng Project', 'AppData']) mkdirSync(join(setsFolder, inside), { recursive: true })
+for (const name of ['Söng Project/Söng {1}.als', 'Söng Project/notes.txt', 'AppData/Hidden.als']) writeFileSync(join(setsFolder, name), set)
+writeFileSync(join(setsFolder, 'fake.als'), 'a password, not a set')
+assert.ok(companion.sets)
+const sets = []
+const search = companion.findSets((files) => sets.push(...files))
+await until(() => sets.some((one) => one.path === setPath) && sets.some((one) => one.path.endsWith('/fake.als')), 240_000)
+await companion.stopSets()
+await search
+const mine = sets.filter((one) => one.path.startsWith(setsShown))
+assert.deepEqual(mine.map((one) => one.path).sort(), [setPath, `${setsShown}/fake.als`].sort())
+const first = mine.find((one) => one.path === setPath)
+assert.equal(first.size, set.length)
+assert.ok(Math.abs(first.time - Date.now()) < 600_000)
+assert.ok(set.equals(Buffer.from(await (await companion.file(setPath)).arrayBuffer())))
+await assert.rejects(companion.file(`${setsShown}/fake.als`), /no such audio file/)
+rmSync(setsFolder, { recursive: true })
+step('Live sets are found, and nothing else is listed')
+
 // ---- Plugins
 const list = await until(async () => {
   const now = await companion.list()
