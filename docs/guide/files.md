@@ -63,10 +63,19 @@ with notes gets its own track. Open a clip to [edit its notes](notes.md).
 A song without clips takes over the tempo and time signature of the file, with all their changes.
 In a song with clips, the new notes follow your tempo.
 
-Channel 10 plays the drum machine. Notes without a matching pad can be silent.
-Other parts start with a synth. The sustain pedal, modulation and pitch bends of up to two
-semitones carry over. The file's instrument choices, other controllers, aftertouch, lyrics
-and markers do not.
+Each part gets the instrument of ours that is nearest to the one the file names, and a track
+without a name is called after it. Channel 10 plays the drum machine, where notes without a
+matching pad can be silent. A part without an instrument in the file starts with a synth. If the
+instrument changes within a track, the notes from there get a track of their own.
+
+Volume and pan set the mixer, and become [automation](automation.md) where they move. The sustain
+pedal, modulation and pitch bends of up to two semitones carry over. Markers become named parts of
+the song, and lyrics go to the notes beside the song. Other controllers and aftertouch do not
+carry over. A song holds up to 200,000 notes.
+
+If you use a SoundFont (`.sf2`), its panel opens after the import. Choose the file if it is not
+open, then **Use it for all parts of your MIDI file**. You can also do that later: [open the
+file](soundfonts.md) and the same line is on top of its sounds.
 Check the status line for anything left out.
 
 ## Import from Ableton Live

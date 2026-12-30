@@ -566,6 +566,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.drop_match()
     m.match_song.added = [0; 3]
     m.own.goal = .None
+    m.sampled.players = []
     if m.preview.playing && m.preview.sound.is_some() { m.hear_builtin(false) }
     m.builtin.wishes.clear()
     m.render = .None

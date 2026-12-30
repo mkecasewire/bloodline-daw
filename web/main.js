@@ -1829,6 +1829,7 @@ async function loadInstrument() {
   if (!asked) return
   const needs = JSON.parse(asked)
   problems.step('import')
+  let finished = false
   try {
     await loadSampled(instrument, {
       // The user can cancel, and even choose another sound, while this one loads.
@@ -1840,7 +1841,12 @@ async function loadInstrument() {
       store: (id, sample) => store.putSample(id, sample),
       twin: (id, after) => exports.app_sampled_twin(handle, id, after),
       read: (id) => store.sample(id),
-      finish: (ids, about) => lend(exports, [ids, about], (...slices) => exports.app_sampled_add(handle, ...slices)),
+      finish(ids, about) {
+        // The app then says how it went, which must stay.
+        status('')
+        finished = true
+        return lend(exports, [ids, about], (...slices) => exports.app_sampled_add(handle, ...slices))
+      },
       progress: (done, total) => status(`Reading recording ${done + 1} of ${total}…`),
     })
   } catch (error) {
@@ -1848,7 +1854,7 @@ async function loadInstrument() {
     if (!(error instanceof WebAssembly.RuntimeError)) lend(exports, [], () => exports.app_sampled_add(handle, 0, 0, 0, 0))
     throw error
   } finally {
-    status('')
+    if (!finished) status('')
     if (!appFailed) ui.wake()
   }
 }

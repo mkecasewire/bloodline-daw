@@ -313,3 +313,27 @@ test('an instrument is told from audio and from a REAPER project', async () => {
   assert.equal(await openZip(loose), loose)
   await assert.rejects(readInstrument(files('a.sf2', 'b.sf2')), /one SF2 file/)
 })
+
+test('a MIDI file offers to play all its parts with the open SoundFont, in one undo step', async () => {
+  const app = await openApp()
+  const found = await readInstrument([named('test.sf2', sf2())])
+  assert(app.open(found))
+  // Parts with the programs 0, 1, 0 and 5, of which the file has the first two.
+  const bytes = (id, body) => [...text(id), 0, 0, 0, body.length, ...body]
+  const part = (program, channel) => bytes('MTrk', [0, 0xc0 + channel, program, 0, 0x90 + channel, 72, 100, 96, 0x80 + channel, 72, 0, 0, 0xff, 0x2f, 0])
+  const file = Uint8Array.from([...bytes('MThd', [0, 1, 0, 4, 0, 96]), ...part(0, 0), ...part(1, 1), ...part(0, 2), ...part(5, 3)])
+  assert(lend(app.x, [text('Four'), file], (...slices) => app.x.app_midi_import(app.handle, ...slices, -1, -1)))
+  const kinds = () => JSON.parse(new TextDecoder().decode(app.json())).project.tracks.map((t) => t.instrument.kind)
+  const before = kinds()
+  steps(app).click(720, (900 - (118 + 3 * 24)) / 2 + 74 + 12)
+  const needs = app.song.needs()
+  assert.deepEqual([needs.name, needs.recordings.length], ['test.sf2', 5])
+  await loadSampled(found.source, app.song)
+  assert.deepEqual(kinds(), [110, 110, 110, before[3]])
+  assert.equal(app.samples().length, 5)
+  // Ctrl+Z
+  const header = app.x.blood_alloc(128, 16) >>> 0
+  // A frame without the panel, the key, and the frame after it.
+  for (const [i, event] of [[0, 0, 0], [7, 1, 122], [0, 0, 0]].entries()) assert(app.x.step_surface(app.handle, 10n ** 12n + BigInt(i) * 10n ** 9n, ...event, 0, header, 32))
+  assert.deepEqual(kinds(), before)
+})
