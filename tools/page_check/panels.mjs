@@ -97,6 +97,7 @@ export const PANELS = [
   ...['velocity', 'how often notes play', 'the range of the velocities', 'pitch bend', 'modulation'].map((lane) =>
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
   ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Hardware synth'].map(instrument),
+  { name: 'tracker module', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.xm', import.meta.url)) }], after: ['Cancel'] },
   { name: 'sfz instrument', open: [notes, { drop: fileURLToPath(new URL('../fuzz/sample.sfz', import.meta.url)) }], after: [] },
   ...['Equaliser', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
     'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Space', 'Pitch and harmony', 'Shifter', 'Resonators', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Clipper', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur'].map((name) => effect(name)),
@@ -109,6 +110,7 @@ export const LEFT_OUT = {
   'Import from Ableton…': 'the file dialog of the browser',
   'Import REAPER project…': 'the file dialog of the browser',
   'Import DAWproject…': 'the file dialog of the browser',
+  'Import tracker module…': 'the file dialog of the browser',
   'What the import changed…': 'needs an imported song',
   'Add tracks from a file…': 'the file dialog of the browser',
   'Add a folder of sounds…': 'the file dialog of the browser',

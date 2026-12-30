@@ -21,6 +21,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `fx/`, `glitch/`, `dyneq/`, `amp/`, `multiband/`, `vocoder/` | pure Blood packages | effects, including beat-based processing, dynamic EQ, guitar and bass amps, multiband compression and a vocoder |
 | `multisample/` | pure Blood package | reads SF2 and SFZ instruments into zones, and says which zones a key plays |
 | `synth/`, `organ/`, `strings/` | pure Blood packages | instruments, including drawbar organ, electric piano, plucked or struck strings, and winds and brass |
+| `tracker/` | pure Blood package | reading MOD, S3M, XM and IT modules: plays them through once and gives notes, curves and samples |
 | `remix/` | pure Blood package | a new order for the slices of a loop |
 | `midi/` | pure Blood package | reading and writing MIDI files |
 | `catalog/` | pure Blood package | the kinds of devices with their settings, ranges and sample slots |
@@ -1150,6 +1151,10 @@ app_reaper_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 RPP without 
 app_reaper_needs(h, mut out: [u8]) -> u32        requested path strings as JSON, same size convention as app_live_needs
 app_reaper_found(h, found: [u8]) -> bool         one flag per requested recording
 app_reaper_build(h, ids: [u32]) -> bool          after Import only, one sample id per path, 0 to skip a recording
+app_tracker_open(h, name: [u8], data: [u8]) -> bool  preview a tracker module without changing the song
+app_tracker_needs(h, mut out: [u8]) -> u32       its samples as JSON: name, rate, channels and frames
+app_tracker_sound(h, index: u32, mut out: [f32]) -> u32  the audio of one of them, all of the left channel first; numbers needed
+app_tracker_build(h, ids: [u32]) -> bool         after Import only, one sample id for each of them
 app_dawproject_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 DAWproject `project.xml` without changing the song
 app_dawproject_needs(h, mut out: [u8]) -> u32    requested archive audio paths as JSON
 app_dawproject_found(h, found: [u8]) -> bool     one flag per requested archive audio path
@@ -1206,6 +1211,7 @@ storage, `44` find the companion app (0), start it (1) or open the page to downl
 SF2 and SFZ instruments use `177` to choose a file (0) or a folder (1) and `178` to load the recordings of the chosen sound;
 `179` is kept for them. See the [design](design/sampled-instruments.md).
 
+`266` chooses a tracker module (0), imports its samples and calls `app_tracker_build` (1), or forgets it (−1).
 `240` chooses recordings for a new instrument, `243` does the work of `app_zones_job` with the number arg, and `244` saves what
 `app_zones_sfz` says as a ZIP. `Session.set_zones` changes the zones of an instrument, which makes new material: the host then
 reads a whole plan and uploads the recordings.

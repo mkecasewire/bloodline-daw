@@ -14,11 +14,11 @@ import { damageBytes, damageJson, damageXml, HOSTILE_FLOATS, HOSTILE_INTS, rando
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 export const OUT = join(root, 'out/fuzz')
-export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'sampled', 'dawproject']
-const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], sampled: ['readers'], dawproject: ['readers'] }
+export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'sampled', 'dawproject', 'tracker']
+const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], sampled: ['readers'], dawproject: ['readers'], tracker: ['readers'] }
 
 // The packages behind tools/fuzz/readers.blood, by folder.
-const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper', dawproject: 'dawproject', multisample: 'multisample', synth: 'synth', catalog: 'catalog' }
+const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper', dawproject: 'dawproject', tracker: 'tracker', multisample: 'multisample', synth: 'synth', catalog: 'catalog' }
 const MB = 2 ** 20
 const RATE = 48000
 
@@ -434,6 +434,10 @@ const CALLS = {
     app_reaper_needs: ['h', 'out8'],
     app_reaper_found: ['h', 'out8'],
     app_reaper_build: ['h', 'ids'],
+    app_tracker_open: ['h', 'text', 'module'],
+    app_tracker_needs: ['h', 'out8'],
+    app_tracker_sound: ['h', 'channel', 'outf'],
+    app_tracker_build: ['h', 'ids'],
     app_dawproject_open: ['h', 'text', 'xml'],
     app_dawproject_needs: ['h', 'out8'],
     app_dawproject_found: ['h', 'out8'],
@@ -623,6 +627,7 @@ function argument(r, kind) {
   if (kind === 'json') return r.pick(['project', 'project', '"{}"', '"\\u0000"', '[255]'])
   if (kind === 'xml') return r.pick(['live', 'live', '"<a/>"', '[255]'])
   if (kind === 'midi') return r.pick(['notes', 'notes', '"MThd"', '[255]'])
+  if (kind === 'module') return r.pick(['module', 'module', '"IMPM"', '[255]'])
   if (kind === 'map') return r.pick(['[0,0,1,1]', '[0,0,0.5,1,1,1.5]', '[0,0,1,0]', '[1,1,0,0]', '[0,0,1]', '[0,0,1e-9,1e6]', '[]', '4*NaN'])
   if (kind === 'plan') return r.pick(['plan', 'plan', 'plan', '[1]', '[]', '12*0', '4096*NaN'])
   // The first is a scale that moves each key up by one.
@@ -639,8 +644,9 @@ function argument(r, kind) {
 }
 
 function slice(kind, token, seeds) {
-  const Type = { text: Uint8Array, scala: Uint8Array, xml: Uint8Array, midi: Uint8Array, map: Float64Array, words: Float64Array, json: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
+  const Type = { text: Uint8Array, scala: Uint8Array, xml: Uint8Array, midi: Uint8Array, module: Uint8Array, map: Float64Array, words: Float64Array, json: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
   if (token === 'notes') return new Uint8Array(readFileSync(join(root, 'tools/fuzz/sample.mid')))
+  if (token === 'module') return new Uint8Array(readFileSync(join(root, 'tools/fuzz/sample.it')))
   if (token === 'live') return new TextEncoder().encode(LIVE)
   if (token === 'project') return new TextEncoder().encode(seeds.projects[0])
   // One clip of sample 1 from the start, so that the calls in `useful` are heard.
@@ -770,6 +776,7 @@ export function open(target, files = {}) {
   if (target === 'sampled') return { ...reader('sampled', modules, 'sfz', randomSampled), modules }
   if (target === 'reaper') return { ...reader('reaper', modules, 'rpp'), modules }
   if (target === 'dawproject') return { ...reader('dawproject', modules, 'dawproject.xml'), modules }
+  if (target === 'tracker') return { ...reader('tracker', modules, 'it', (r) => new Uint8Array(readFileSync(join(root, `tools/fuzz/sample.${r.pick(['mod', 's3m', 'xm', 'it'])}`)))), modules }
   if (target === 'wave') return { ...reader('wave', modules, 'wav', randomWave, chunksOf), modules }
   return { ...{ project, plan, ableton, app: calls.bind(null, 'app'), engine: calls.bind(null, 'engine') }[target](modules, startingPoints(modules)), modules }
 }

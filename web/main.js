@@ -98,6 +98,7 @@ const EFFECT = {
   chooseDawproject: 222,
   buildDawproject: 223,
   exportDawproject: 224,
+  tracker: 266,
   chooseSampled: 177,
   chooseScala: 188,
   loadSampled: 178,
@@ -1276,6 +1277,15 @@ function perform(effect, argument) {
       const pending = dawprojectSet
       return enqueue(() => buildDawproject(pending))
     }
+    case EFFECT.tracker: {
+      if (argument < 0) {
+        trackerFile = null
+        return
+      }
+      if (!argument) return chooseTracker()
+      const file = trackerFile
+      return enqueue(() => buildTracker(file))
+    }
     case EFFECT.exportDawproject:
       return exportDawproject(!!argument)
     case EFFECT.chooseSampled:
@@ -1908,7 +1918,7 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: audio.decode, openOurFile, openLiveSet, openVideo: (file) => film.open(file), importMidi, importFile,
+  show, status, decode: audio.decode, openOurFile, openLiveSet, openTracker, openVideo: (file) => film.open(file), importMidi, importFile,
 })
 
 /** Feeding the last frame already fills Project audio. A point also places the sample on the lanes. */
@@ -2632,6 +2642,51 @@ async function buildDawproject(pending) {
     ui.wake()
   } finally {
     cancelStrays(samples)
+  }
+}
+
+// The tracker module in the preview. Another one, or Cancel, stops its import.
+let trackerFile = null
+
+function chooseTracker() {
+  const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.mod,.xm,.it,.s3m' })
+  input.onchange = () => {
+    const [file] = input.files
+    if (file) enqueue(() => openTracker(file))
+  }
+  input.click()
+}
+
+async function openTracker(file) {
+  const { exports, handle } = ui
+  // The app refuses larger ones; this only keeps a wrong choice out of the memory.
+  if (file.size > 64e6) throw Error('This module is too large.')
+  const data = new Uint8Array(await file.arrayBuffer())
+  trackerFile = null
+  if (lend(exports, [new TextEncoder().encode(file.name), data], (...slices) => exports.app_tracker_open(handle, ...slices))) trackerFile = file
+  ui.wake()
+}
+
+async function buildTracker(file) {
+  if (!file || file !== trackerFile) return
+  const { exports, handle } = ui
+  const samples = new Map()
+  try {
+    const wanted = JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (ptr, size) => exports.app_tracker_needs(handle, ptr, size))))
+    const ids = new Uint32Array(wanted.length)
+    for (const [i, { name, rate, channels, frames }] of wanted.entries()) {
+      if (file !== trackerFile) return
+      status(`Reading sample ${i + 1} of ${wanted.length}…`)
+      const all = pull(exports, Float32Array, (ptr, length) => exports.app_tracker_sound(handle, i, ptr, length))
+      ids[i] = await importStray(samples, name, { rate, channels: Array.from({ length: channels }, (_, k) => all.slice(k * frames, (k + 1) * frames)) })
+    }
+    if (file !== trackerFile) return
+    if (!(await buildSong(samples, () => lend(exports, [ids], (ptr, length) => exports.app_tracker_build(handle, ptr, length))))) throw Error('The module did not fit into a song.')
+    trackerFile = null
+  } finally {
+    status('')
+    cancelStrays(samples)
+    ui.wake()
   }
 }
 
