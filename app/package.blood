@@ -7,6 +7,7 @@ Package {
         Dep { name: "reaper", caps: [] },
         Dep { name: "ableton", caps: [] },
         Dep { name: "notes", caps: [] },
+        Dep { name: "notefx", caps: [] },
         Dep { name: "patterns", caps: [] },
         Dep { name: "catalog", caps: [] },
         Dep { name: "midi", caps: [] },

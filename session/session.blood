@@ -150,6 +150,8 @@ pub struct Session {
     priv stretches: Vec<Stretch> = []
     // What the host is stretching at the moment.
     priv making: Option<Stretch> = .None
+    // Notes that a clip plays for now; see `try_notes`. Neither saved nor undone.
+    priv tried: Option<(u32, Vec<notes.Note>)> = .None
 }
 
 priv fn empty_project() -> Project {
@@ -191,6 +193,7 @@ priv fn replace_project(mut s: Session, move p: Project) {
     s.renders.clear()
     s.stretches.clear()
     s.making = .None
+    s.tried = .None
     sweep(mut s)
 }
 
@@ -503,6 +506,10 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 /// Writes a v2 plan if the buffer fits, omitting material already posted. Returns the length it needs.
 /// During a take it leaves out the clips and cells of the tracks being recorded, and the loop if one of them records audio.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
+    if s.tried is .Some(t) {
+        let (p, lists) = with_tried(s.p, s.lists, t.0, t.1)
+        return write_plan(p, s.samples, lists, s.stretches, s.renders, s.material.to_f64(), posted != s.material.to_f64(), s.take ?? Take {}, mut out)
+    }
     write_plan(s.p, s.samples, s.lists, s.stretches, s.renders, s.material.to_f64(), posted != s.material.to_f64(), s.take ?? Take {}, mut out)
 }
 

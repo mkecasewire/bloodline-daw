@@ -163,6 +163,12 @@ priv fn Model.keep_notes(mut m: Model, mut n: NotesPanel) {
 /// Brings the editor up to date with the project, the window and the playhead. It follows the selection to another note
 /// clip, shows the other selected ones behind it, and closes when its clip is gone or another panel has opened.
 pub fn Model.sync_notes(mut m: Model) {
+    m.follow_clips()
+    // A change of notes is heard before it is applied.
+    let _ = if m.notes is .Some(n) && n.roll.changing.is_some() { m.song.try_notes(n.clip, .Some(n.roll.list)) } else { m.song.try_notes(0, .None) }
+}
+
+priv fn Model.follow_clips(mut m: Model) {
     let held = std.mem.replace(mut m.notes, .None)
     let .Some(n) = move held else { return }
     if m.dock.is_some() || m.rec.open { return }
