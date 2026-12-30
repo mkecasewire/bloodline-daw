@@ -60,6 +60,7 @@ them waits for the next. When the song stands still, the first key is heard at o
 
 - If your pads tell how hard you press them, press harder or softer while you hold one to make the hits louder or softer. Otherwise all are as
   loud as your first strike.
+- On a keyboard that tells your fingers apart, only their pressure counts while keys repeat. The hits don't bend.
 - The sustain pedal of a MIDI keyboard keeps the hits going after you let go.
 - To switch Repeat on or off or change the rate from a controller, right-click **Play** at the top and choose
   **Repeat held keys**, **Repeat slower** or **Repeat faster**. Then press the button or pad for it.
@@ -101,8 +102,8 @@ The sustain pedal needs no curve: a recorded note is as long as you heard it.
 
 ## Press harder for more
 
-If your keyboard has aftertouch, press a key harder after you struck it. **Pressure** in the **Synth**, the **FM synth** and the
-**Wavetable** says what that does:
+If your keyboard has aftertouch, press a key harder after you struck it. **Pressure** in the **Synth**, the **FM synth**, the
+**Wavetable** and the **Bass line** says what that does:
 
 - **Vibrato**, half as deep as the modulation wheel goes. This is the choice until you change it.
 - **Filter** opens it by up to two octaves. In the FM synth, **Brightness** does the same.
@@ -112,6 +113,16 @@ If your keyboard has aftertouch, press a key harder after you struck it. **Press
 In **Winds and brass** it is more breath, so a held note swells. Other instruments get a little vibrato, and drums ignore it. A breath
 controller (MIDI controller 2) does the same as pressure. If your keyboard tells the pressure of each key, the hardest one
 counts for all. Pressure is recorded with the notes, like the wheels.
+
+## Bend each finger on its own (MPE)
+
+On a keyboard that tells your fingers apart, such as a Seaboard, a LinnStrument or an Osmose, each note bends, brightens and gets louder by itself in the
+Synth, FM synth, Wavetable and Sampler. Bloodline usually notices such a keyboard by itself. If not, open the
+piano panel and set **Bend each note on its own (MPE)** to **Always**. Choose **Never** to bend all notes together.
+
+Recording into the song keeps what each finger did, and the note editor shows the pitch as [a line over the note](notes.md). Other instruments
+have one pitch for all their notes. They follow what your fingers do together, and the panel says so. A recording in the launcher keeps
+the notes but not the fingers.
 
 ## Play a VST3 instrument
 
@@ -164,6 +175,31 @@ top to bottom, and always before the effects on the sound.
 - **Note length** gives every note the same length.
 - **Pitch** moves all notes and leaves out those beyond **Lowest key** and **Highest key**.
 - **Random** moves some notes by chance. **Chance** says how many.
+- **Which notes** lets only some notes through and can hold them. See [Writing notes](notes.md).
+- **Human touch** strums chords and adds small differences, so that nothing sounds like a machine. See
+  [Writing notes](notes.md).
+- **Step pattern** plays the keys you hold in a rhythm or a melody of your own. The next part explains it.
+
+## Rhythms and melodies in steps
+
+Add **Notes: Step pattern** and hold a chord. It plays up to 32 steps in time with the song, over and over. Clips, the launcher
+and VST3 instruments play the same pattern.
+
+- **Start from a pattern.** The button at the top right has twelve, from bass lines to chords on the offbeat. Your own can be kept
+  there too.
+- **Choose what each step plays.** Click a cell to put a note there, and click again for a rest. **Lowest**, **2nd** and so on are the
+  keys you hold, counted from below; with fewer keys the count begins again. **All keys** plays the chord, **Next key** the
+  key above the last one. Drag to draw a line.
+- **Shape it below.** Drag across **Octave**, **Velocity**, **Length** and **Chance**. **Tie** lets the note before go on, and
+  **Roll** repeats a note two to four times within its step.
+- **Spread notes evenly.** The minus and plus beside **Even notes** take away or add a note and space them all as evenly as they
+  go. Three over eight steps is a well-known rhythm.
+- **Steps**, **Step** and **Feel** set how many there are and how long each is. **Swing** makes every second one late.
+  **Direction** plays them forwards, backwards, there and back or at random.
+- **Hold** goes on after you let go, until you play a new chord. A new chord keeps the rhythm going where it is.
+
+With the keyboard, go to the grid with Tab. The arrow keys move, Enter puts a note or takes it away, Shift with up or down changes
+a value, and Delete makes a rest. Automation can move the settings on the left, but not single steps.
 
 ## When a device goes away
 

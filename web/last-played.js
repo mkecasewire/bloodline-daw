@@ -7,6 +7,8 @@ export const REMEMBERED_S = 300
 export const PAUSE_S = 10
 /** The song is where it should be if it is no further off than this, in seconds. */
 const OFF_S = 0.08
+/** Moves of a finger closer together than this are one, in seconds. */
+const CLOSE_S = 0.02
 /** This long before the loop begins, a hand is early for it. */
 const EARLY_S = 0.05
 
@@ -80,12 +82,13 @@ export function createLastPlayed({ now, place, changed }) {
     const mine = stretch(time)
     const paused = current && !mine && !current.open.size && time - current.last > PAUSE_S
     if (!current || current.closed || current.track !== track || current.run !== mine || paused || time < current.events[0].time) {
-      current = { track, run: mine, events: [], open: new Set(), last: time, pressed: time, closed: false }
+      current = { track, run: mine, events: [], open: new Set(), fingers: new Map(), last: time, pressed: time, closed: false }
       for (const turn of wheels) current.events.push({ ...turn, time: Math.min(turn.time, time) })
       parts.push(current)
     }
     current.events.push({ what: 1, time, a: pitch, b: velocity })
     current.open.add(pitch)
+    current.fingers.delete(pitch)
     current.last = current.pressed = Math.max(current.last, time)
     forgetOld(track, time)
     tell()
@@ -123,6 +126,22 @@ export function createLastPlayed({ now, place, changed }) {
       if (pressed.a !== pressure) moves.push({ what: 3, time, a: pressure, b: 0 })
       wheels = [...wheels.filter(({ what }) => !moves.some((move) => move.what === what)), ...moves]
       if (current && !current.closed) current.events.push(...moves)
+    },
+
+    /** Hears every move of a finger, as `onFinger` of live-play.js gives it. */
+    finger({ pitch, bend, brightness, pressure, time }) {
+      if (!current?.open.has(pitch)) return
+      const before = current.fingers.get(pitch) ?? [null, null, null]
+      current.fingers.set(pitch, before)
+      for (const [k, value] of [bend, brightness, pressure].entries()) {
+        const last = before[k]
+        if (value === (last?.b ?? 0)) continue
+        if (last && time - last.time < CLOSE_S) last.b = value
+        else {
+          before[k] = { what: 4 + k, time, a: pitch, b: value }
+          current.events.push(before[k])
+        }
+      }
     },
 
     /**

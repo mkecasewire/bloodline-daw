@@ -126,7 +126,7 @@ pub fn Model.bind_keys(mut m: Model) {
     for chosen in [true, false] { for c in all {
         let changed = m.shortcuts.changed.view_of().any({ x => x.0 == c.name })
         if changed != chosen { continue }
-        let texts: Vec<str> = if changed { [m.keys_of(c)] } else { [c.keys.clone(), c.also.clone()] }
+        let texts: Vec<str> = if changed { [m.keys_of(c)] } else { c.own_keys() }
         for text in texts {
             let .Some((key, mods)) = parse_keys(text) else { continue }
             if out.view_of().any({ b => b.key == key && b.mods == mods && (b.reach is .Line) == (c.reach is .Line) }) { continue }
@@ -134,7 +134,7 @@ pub fn Model.bind_keys(mut m: Model) {
         }
     } }
     m.shortcuts.bound = out
-    m.shortcuts.line = line_keys({ c => if m.shortcuts.changed.view_of().any({ x => x.0 == c.name }) { [m.keys_of(c)] } else { [c.keys.clone(), c.also.clone()] } })
+    m.shortcuts.line = line_keys({ c => if m.shortcuts.changed.view_of().any({ x => x.0 == c.name }) { [m.keys_of(c)] } else { c.own_keys() } })
     // The lanes take them over.
     m.autos.seen = 0
     if std.mem.replace(mut m.notes, .None) is .Some(n) {

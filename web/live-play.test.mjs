@@ -224,3 +224,27 @@ test('held keys begin to repeat, follow the pressure of their own pad, and end w
   live.setTrack(4)
   assert.ok(take().includes('repeat 3 42 0 false'))
 })
+
+test('fingers that are told apart give only their pressure to keys that repeat', async (t) => {
+  const { live, midi, take, seen } = rig(t)
+  await live.useMidi()
+  live.setFingers('on')
+  live.setTrack(3)
+  midi([0x91, 60, 127])
+  midi([0xe1, 0, 96])
+  midi([0xd1, 127])
+  assert.ok(seen.wheels.at(-1)[1] > 0)
+  assert.equal(seen.wheels.at(-1)[3], 1)
+  take()
+  live.repeat(0.25)
+  // What the fingers did together is over.
+  assert.deepEqual(seen.wheels.at(-1), [3, 0, 0, 0])
+  assert.deepEqual(take(), ['3 60 0 false', 'step 0.25', 'repeat 3 60 1 true'])
+  const before = seen.wheels.length
+  midi([0xd1, 0])
+  midi([0xe1, 0, 32])
+  midi([0xd2, 127])
+  midi([0x92, 62, 127])
+  assert.deepEqual(take(), ['press 60 0', 'press 60 0', 'repeat 3 62 1 true', 'press 62 1'])
+  assert.equal(seen.wheels.length, before)
+})

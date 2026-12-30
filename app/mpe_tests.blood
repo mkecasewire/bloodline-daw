@@ -1,0 +1,40 @@
+/// Fingers of a keyboard that tells them apart, in recordings.
+namespace app
+
+// The pitch curve of each note in the only clip, as `pitch: beat=semitones`.
+priv fn finger_lines(r: Rig) -> Vec<str> {
+    let clip = r.m.song.project().clips[0].id
+    let out: Vec<str> = []
+    for n in r.m.song.clip_notes(clip) ?? return [] {
+        if r.m.song.curves_of(n) is .Some(c) {
+            out.push("${n.pitch}: ${std.text.join(["${short_number(x.beat, 2)}=${short_number(x.value, 2)}" for x in c.bend], " ")}")
+        }
+    }
+    out
+}
+
+test "each note keeps what its finger did, thinned out, and comes back after a sudden stop" {
+    let (r, id) = keyed(120.0)
+    run_from(mut r, 4.0)
+    begin_song(mut r)
+    assert r.m.follows_fingers(id) && r.m.live_track() == id
+    // Two keys at once: one slides up an octave in half a second, the other rests.
+    assert r.m.take_note(0.0, 60, 0.5, true) && r.m.take_note(0.0, 67, 0.5, true)
+    assert r.m.take_finger(0.0, 60, 0, 0.0) && r.m.take_finger(0.0, 67, 0, 0.0)
+    for i in 0..=500u64 { assert r.m.take_finger(i.to_f64() * 0.001, 60, 0, i.to_f64() * 0.024) }
+    assert r.m.take_note(1.0, 60, 0.5, false) && r.m.take_note(1.0, 67, 0.5, false)
+    // The same key again has a finger of its own.
+    assert r.m.take_note(1.0, 60, 0.5, true) && r.m.take_finger(1.0, 60, 0, -2.0) && r.m.take_note(1.5, 60, 0.5, false)
+    for (what, value) in [(0u32, 48.1f64), (1, -1.1), (2, -0.1), (3, 0.0), (0, std.f64.NAN)] { assert !r.m.take_finger(0.5, 60, what, value) }
+    assert !r.m.take_finger(0.5, 128, 0, 0.0) && !app_take_finger(0, 0.0, 60, 0, 0.0)
+    pass(mut r, 1.9)
+    r.m.record()
+    assert finger_lines(r) == ["60: 0=0 1=12", "60: 0=-2"]
+    r.m.effects.clear()
+    let (q, keys) = keyed(120.0)
+    assert q.m.rescue_notes(keys, 2.0, 2.0, false, [1.0, 0.0, 60.0, 0.8, 4.0, 0.0, 60.0, 0.0, 4.0, 0.5, 60.0, 3.0, 5.0, 0.5, 60.0, 0.5, 6.0, 0.5, 60.0, 0.25, 7.0, 0.5, 60.0, 1.0])
+    assert finger_lines(q) == ["60: 0=0 1=0 1=3"]
+    let n = (q.m.song.clip_notes(q.m.song.project().clips[0].id) ?? return)[0]
+    let c = q.m.song.curves_of(n) ?? return
+    assert c.brightness[c.brightness.len() - 1].value == 0.5 && c.pressure[c.pressure.len() - 1].value == 0.25
+}
