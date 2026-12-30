@@ -152,7 +152,7 @@ pub fn draw_detail(mut v: ui.View<Msg>, m: Model) {
 }
 
 priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hue: ui.Color) {
-    v.col("info", ui.Box { w: px(FILES_W), h: .Fill, justify: .End, pad: ui.Insets.all(10.0) }) { mut v =>
+    v.col("info", ui.Box { w: px(FILES_W), h: .Fill, justify: .End, gap: 6.0, pad: ui.Insets.all(10.0) }) { mut v =>
         block(mut v, 0.0, 0.0, FILES_W, 26.0, hue)
         block(mut v, FILES_W - 1.0, 26.0, 1.0, DETAIL_H - 27.0, rgb(SOFT_RULE))
         let w = FILES_W - 20.0
@@ -160,6 +160,15 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
         write(mut v, track, 10.0, 35.0, w, 14.0, TEXT, ui.Font.sized(11.0, 0))
         if m.song.sample(c.sample) is .Some(s) { write(mut v, s.name, 10.0, 54.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
         write(mut v, "Starts ${clock_text(c.offset, 1)} into the file", 10.0, 73.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        if m.song.sample(c.sample) is .Some(s) && s.bpm > 0.0 {
+            let bpm = s.bpm
+            let name = "${short_number(bpm, 2)} BPM"
+            if bpm == m.bpm() {
+                write(mut v, name, 10.0, 92.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            } else {
+                button(mut v, "tempo", "Set project to $name", .Plain, w - 1.0, 22.0, false, Msg.UseTempo { bpm })
+            }
+        }
         v.row("buttons", ui.Box { h: px(26.0), gap: 6.0 }) { mut v =>
             button(mut v, "split", "Split", .Plain, 58.0, 26.0, false, Msg.Split)
             button(mut v, "duplicate", "Duplicate", .Plain, 59.0, 26.0, false, Msg.Duplicate)

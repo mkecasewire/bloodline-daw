@@ -297,6 +297,33 @@ test "imported audio goes where it was dropped" {
     }
 }
 
+test "the first audio sets the tempo of a project that nobody has set" {
+    // The tempo before, the one recognised, and the one after.
+    for (before, found, after) in [(120.0f64, 98.5f64, 98.5f64), (120.0, 0.0, 120.0), (90.0, 98.5, 90.0), (120.0, 120.0, 120.0)] {
+        let r = Rig.empty()
+        r.m.song.set_bpm(before)
+        let id = sample(mut r.m, "loop", 2.0)
+        assert r.m.song.set_sample_bpm(id, found) == (found > 0.0)
+        assert r.m.import_end(id, -1.0, 0.0)
+        assert r.m.bpm() == after
+        assert r.m.notice.contains("Recognised") == (found > 0.0)
+        if before != after {
+            // Undo takes back the tempo and keeps the clip.
+            r.key(CTRL, 122.0)
+            assert r.m.bpm() == before && r.m.song.project().clips.len() == 1
+        }
+    }
+    // Later audio only says what it is, and the detail offers its tempo.
+    let r = Rig.new()
+    let id = sample(mut r.m, "new", 2.0)
+    assert r.m.song.set_sample_bpm(id, 98.5) && !r.m.song.set_sample_bpm(id, 500.0) && !r.m.song.set_sample_bpm(99, 90.0)
+    assert r.m.import_end(id, -1.0, 0.0) && r.m.bpm() == 120.0
+    r.redraw()
+    let (x, y, w, h) = r.control("Set project to 98.5 BPM")
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert r.m.bpm() == 98.5 && r.controls("Set project to 98.5 BPM").is_empty()
+}
+
 test "several files of one drop follow each other, and picked files get a track each" {
     let r = Rig.empty()
     for x in [300.0f64, -1.0] {

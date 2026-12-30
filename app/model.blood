@@ -124,6 +124,8 @@ pub enum Msg {
     Redo
     Split
     Duplicate
+    /// Sets the project to the tempo of an audio file.
+    UseTempo { bpm: f64 }
     Delete
     AddTrack
     AddFile { sample: u32 }
