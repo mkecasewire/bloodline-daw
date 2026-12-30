@@ -91,7 +91,7 @@ export function planSamples(plan) {
   const ids = new Set(plan.subarray(at, at + plan[11]))
   ids.delete(0) // an empty slot
   for (let i = clipsAt(plan), endClip = i + plan[15] * CLIP_WORDS; i < endClip; i += CLIP_WORDS) ids.add(plan[i + 1])
-  for (let i = cellsAt(plan); i < plan.length; i += CELL_WORDS) if (plan[i + 2]) ids.add(plan[i + 3]) // not a Stop
+  for (let i = cellsAt(plan); i < plan.length; i += CELL_WORDS) if (plan[i + 2] && plan[i + 3]) ids.add(plan[i + 3]) // no Stop, no notes
   return [...ids]
 }
 
@@ -131,7 +131,10 @@ export function planLanesEnd(plan) {
 
 /** The same arrangement without metronome, loop and clip launcher, for an export. */
 export function mixPlan(plan) {
-  const words = plan.slice(0, cellsAt(plan))
+  let end = cellsAt(plan)
+  // The notes of cells stand before them. A cell with an id but no sample holds as many as its fifth word says.
+  for (let i = end; i < plan.length; i += CELL_WORDS) if (plan[i + 2] && !plan[i + 3]) end -= plan[i + 4] * NOTE_WORDS
+  const words = plan.slice(0, end)
   words[19] = 0
   words[3] = 0
   words[4] = 0
@@ -165,6 +168,19 @@ export function warp(x, { map, semitones }, { rate, channels }) {
       x.blood_free(ptr, need * 4)
       return data
     })
+  })
+}
+
+/** A source of an imported song as audio. At one steady speed it is stretched, which keeps its hits closer to their places. */
+export function straighten(x, source, sample) {
+  const [, , from, to] = source.map
+  const speed = from / to
+  if (source.map.length !== 4 || Math.abs(source.semitones) > 24 || !(speed >= 0.25 && speed <= 4) || (speed === 1 && !source.semitones)) return warp(x, source, sample)
+  // The map may go on after the recording ends, with silence.
+  return stretch(x, { speed, semitones: source.semitones }, sample).map((made) => {
+    const data = new Float32Array(Math.round(to * sample.rate))
+    data.set(made.subarray(0, data.length))
+    return data
   })
 }
 

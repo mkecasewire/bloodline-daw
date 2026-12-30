@@ -47,7 +47,7 @@ test "frequency requests follow ten changes of selection and hide with the detai
     r.m.mixer = true
     assert r.m.spectrum_view(mut words) == 0
     r.m.mixer = false
-    r.m.h = 700.0
+    r.m.h = 590.0
     assert r.m.spectrum_view(mut words) == 0
     assert app_spectrum(0, mut words) == 0
 }

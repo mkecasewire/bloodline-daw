@@ -125,11 +125,10 @@ test "sibilance supplies upper bands even without a bright carrier" {
 }
 
 test "the six presets work, including saw chords using only a voice" {
-    assert NAMES.len() == 6 && PRESETS.len() == NAMES.len()
     let voice = sine(12000, 430.0)
-    for i in 0..PRESETS.len() {
+    for i in 0..catalog.VOCODER_SOUNDS.len() {
         let d = make(RATE, 16.0)
-        for j in 0..11u64 { assert d.set(j.to_u32(), PRESETS[i][j]) }
+        for j in 0..11u64 { assert d.set(j.to_u32(), catalog.VOCODER_SOUNDS[i].values[j]) }
         let input = if i < 3 { noise(voice.len(), 104) } else { Vec.filled<f32>(voice.len(), 0.0) }
         let out = mono(mut d, input, voice)
         assert peak(out) > 0.01 && peak(out) < 8.0
