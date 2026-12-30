@@ -23,6 +23,8 @@ priv struct Unit {
     wait: u64 = 0
     /// It stood still while it was off, so it must be reset before it runs again.
     worn: bool = false
+    /// The most it turned down since the last read, in dB.
+    cut: f32 = 0.0
     /// Scratch of `choose_effects`.
     chosen: bool = false
     /// Makes the plain sound as late as the effect.
@@ -222,7 +224,7 @@ priv fn run_chain(
             if key_of[i] != NO_UNIT {
                 let k = key_of[i]
                 units[slot].device.process_keyed(mut left[at..to], mut right[at..to], keys[k].now.left[at..to], keys[k].now.right[at..to])
-            } else if units[slot].kind == catalog.DUCKER || units[slot].kind == catalog.FILTER || units[slot].kind == catalog.TREMOLO {
+            } else if units[slot].kind is catalog.DUCKER | catalog.FILTER | catalog.TREMOLO | catalog.SHIFTER | catalog.GRAINS {
                 let from = at
                 while from < to {
                     let (frame, run) = clock.heard(late[i], from)
@@ -235,6 +237,7 @@ priv fn run_chain(
                 units[slot].device.process_at(mut left[at..to], mut right[at..to], beat, bpm)
             }
             leave_unit(mut units[slot], dry, mut left[at..to], mut right[at..to])
+            units[slot].cut = std.num.max(units[slot].cut, units[slot].device.reduction())
             if watched { leave_watch(mut watch[0], left[at..to], right[at..to], units[slot].device.reduction()) }
         }
         last = std.num.max(last, sound_end(left[at..to], right[at..to], QUIET))
