@@ -544,7 +544,7 @@ pub fn Model.curve_box(m: Model) -> Frame {
 // The drawing with its scales.
 priv fn Model.curve_frame(m: Model) -> Frame {
     let above = TABS_H + TITLE_H + 1.0
-    Frame { x: FILES_W + 10.0, y: m.dock_top() + above, w: std.f64.max(60.0, m.w - FILES_W - BAND_W - 32.0), h: m.editor_h() - above - 10.0 }
+    Frame { x: FILES_W + 10.0, y: m.dock_top() + above, w: std.f64.max(60.0, m.w - FILES_W - BAND_W - 32.0 - m.moving_meter_w()), h: m.editor_h() - above - 10.0 }
 }
 
 fn Model.rate(m: Model) -> f64 { if m.host.rate > 0.0 { m.host.rate } else { 48000.0 } }
@@ -787,6 +787,8 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
             if x.kind == catalog.STEP_FX { draw_pattern(mut v, m, x) }
         }
         if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else if has_drawing(x.kind) { draw_transfer(mut v, m, x) }
+        if has_drawing(x.kind) { v.space() }
+        draw_moving_meter(mut v, m, x)
     }
 }
 
@@ -837,7 +839,7 @@ pub fn key_menu(mut v: ui.View<Msg>, m: Model) {
 // Four beats of the level that the ducker leaves.
 priv fn draw_ducking(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let (columns, each) = m.columns(x)
-    let w = std.f64.min(480.0, m.w - FILES_W - 24.0 - columns.to_f64() * (each + CELL_GAP))
+    let w = std.f64.min(480.0, m.w - FILES_W - 24.0 - m.moving_meter_w() - columns.to_f64() * (each + CELL_GAP))
     if w < 120.0 { return }
     let h = m.editor_h() - TABS_H - TITLE_H - 11.0
     let p = x.params
@@ -908,8 +910,17 @@ priv fn rows_of(n: u64, columns: u64) -> u64 { (n + columns - 1) / columns }
 // How many columns of settings there are, and how wide one is.
 fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
     if x.kind == catalog.EQUALISER { return (1, BAND_W) }
+    let columns = m.column_count(x)
+    // A drawing beside the settings and the meter keep their places before the settings get wide.
+    let meter = m.moving_meter_w()
+    let taken = meter + if meter > 0.0 && has_drawing(x.kind) { METER_DRAWING_W } else { 0.0 }
+    let w = (m.w - FILES_W - 24.0 - taken + CELL_GAP) / columns.to_f64() - CELL_GAP
+    (columns, std.f64.clamp(std.f64.floor(w), 60.0, CELL_W))
+}
+
+fn Model.column_count(m: Model, x: session.Device) -> u64 {
     let rows = std.f64.floor((m.editor_h() - 1.0 - TABS_H - TITLE_H) / CELL_H).to_u64()
-    let columns = if x.kind == catalog.MULTIBAND { x.params[0].to_u64() + 1 }
+    if x.kind == catalog.MULTIBAND { x.params[0].to_u64() + 1 }
         else if x.kind == catalog.AMP { 3 }
         else if x.kind == catalog.RESONATORS { RESON_COLUMNS }
         else if x.kind == catalog.STEP_FX { step_columns(m) }
@@ -917,8 +928,6 @@ fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
         else if catalog.is_instrument(x.kind) { instrument_columns(m, x.kind) }
         else if x.kind == catalog.NOTE_SCALE { if x.params[catalog.SCALE_SCALE.to_u64()] == catalog.SCALE_OWN.to_f64() { rows_of(17, rows) } else { rows_of(6, rows) } }
         else { std.num.max(1, rows_of(x.params.len(), rows)) }
-    let w = (m.w - FILES_W - 24.0 + CELL_GAP) / columns.to_f64() - CELL_GAP
-    (columns, std.f64.clamp(std.f64.floor(w), 60.0, CELL_W))
 }
 
 /// Where the text field of a setting is, under the panel's `fields`.

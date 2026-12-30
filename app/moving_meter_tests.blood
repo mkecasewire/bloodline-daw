@@ -1,0 +1,66 @@
+/// The moving meter, driven like the panel: with real events, and reports as the host sends them.
+namespace app;
+
+priv fn meter_report(before: f64, after: f64, cut: f64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(70, -30.0)
+    out[0] = cut.to_f32()
+    out[68] = before.to_f32()
+    out[69] = after.to_f32()
+    out
+}
+
+test "the moving meter keeps the last three seconds, and starts empty for another effect" {
+    let r = effects_rig()
+    add_named(mut r, "Limiter")
+    let id = edited(r)
+    for i in 0..100u64 { assert r.m.measured_effect(id, meter_report(-6.0, -10.0, i.to_f64() / 10.0)) }
+    r.redraw()
+    let passed = r.m.effect_meters.passed.clone()
+    assert passed.len() == 90 && passed[89].before == -6.0 && passed[89].after == -10.0 && (passed[89].cut - 9.9).abs() < 1.0e-6
+    add_named(mut r, "Reverb")
+    assert r.m.effect_meters.passed.is_empty()
+}
+
+test "a bar of the moving meter jumps up and falls slowly" {
+    assert falling_level([]) == SILENT && falling_level([-40.0, -6.0]) == -6.0
+    let fading: Vec<f64> = Vec.filled(11, SILENT)
+    fading[0] = -6.0
+    let after_ten = falling_level(fading)
+    assert after_ten < -12.0 && after_ten > -24.0
+}
+
+test "the moving meter's line is the threshold or ceiling, unless the compressor follows another track" {
+    let r = effects_rig()
+    for (name, says) in [("Limiter", "Ceiling"), ("Clipper", "Ceiling"), ("Gate", "Threshold"), ("Compressor", "Threshold")] {
+        add_named(mut r, name)
+        let .Some(x) = r.m.song.device(edited(r)) else { assert false; return }
+        let device = x.to_owned()
+        let .Some((line, db)) = meter_line(device) else { assert false; return }
+        assert line == says && db == device.params[0]
+        if name == "Compressor" { device.key = 7; assert meter_line(device).is_none() }
+    }
+    add_named(mut r, "Reverb")
+    assert r.m.song.device(edited(r)) is .Some(x) && meter_line(x.to_owned()).is_none()
+}
+
+test "every effect has a moving meter in a usual window, and drawings keep their room" {
+    let tight: Vec<str> = []
+    for kind in catalog.EFFECTS {
+        let .Some(name) = catalog.kind_name(kind) else { continue }
+        let r = effects_rig()
+        add_named(mut r, name)
+        let .Some(found) = r.m.song.device(edited(r)) else { assert false; return }
+        assert found.kind == kind
+        let x = found.to_owned()
+        for w in [1024.0f64, 1280.0, 1440.0, 1920.0] {
+            r.m.w = w
+            let meter = r.m.moving_meter_w()
+            let (columns, each) = r.m.columns(x)
+            let used = columns.to_f64() * (each + CELL_GAP) + meter + if has_drawing(kind) { 120.0 } else { 0.0 }
+            if meter == 0.0 || (kind != catalog.EQUALISER && used > w - FILES_W) { tight.push("$name at $w") }
+        }
+        r.redraw()
+    }
+    // The six bands of the dynamic EQ need the whole of the smallest window.
+    assert tight == ["Dynamic EQ at 1024.0"]
+}

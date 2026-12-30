@@ -197,6 +197,12 @@ Play the song and open an effect. The line above its controls shows what it does
   and then use **On** and **Off** to judge the effect itself. It is there for effects with a **Makeup** or **Output** setting and
   for the multiband compressor. **Makeup** only goes up, so it cannot make a sound quieter.
 
+At the right of every effect a meter moves with the sound. **In** and **Out** are the sound before and after the effect; the white
+marks are the loudest of the last three seconds. Effects that turn the sound down also have **Cut**, which grows from the top. Where
+there is room you see the last three seconds as well: grey is before, the line is after, and blue is what was turned down. The red
+line is the **Ceiling** of a limiter or clipper, or the **Threshold** of a compressor or gate. A very narrow window leaves the
+meter out.
+
 **Compressor** and **Gate** also draw level in against level out. The square is the sound now. Drag sideways in the drawing to
 move the threshold. Behind the curve of the **Equaliser** you see the sound itself: areas for before, a line for after.
 In a narrow window some of the numbers are left out.
