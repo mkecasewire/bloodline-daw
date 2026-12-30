@@ -2030,8 +2030,8 @@ plugins do not keep wheels among their settings.
 
 A finished track plays from its sound, so its plugins get nothing while the song plays. While one of them shows its window, the
 track goes through them again just ahead of the playhead (`watch`), only for the meters in that window: what comes out is
-dropped. Any other work goes first. At the same pace the page moves the knobs in open windows to where the lanes have them at
-the playhead (`showLanes`).
+dropped. Other tracks may be processed meanwhile, and work on the track itself goes first. At the same pace the page moves the
+knobs in open windows to where the lanes have them at the playhead (`showLanes`).
 
 What a hand does in a window goes to `app_plugin_turned`. If **Write** is on and the song plays, the app keeps the course at
 the playhead, as for its own controls, and answers true. Until the hand lets go, `movesOf` gives the plugin the value of the hand in
