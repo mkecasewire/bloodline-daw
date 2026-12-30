@@ -9,6 +9,19 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 - **Hear your own loops in the key of the song.** Bloodline reads the key of a loop from its name or finds it in the sound, and moves the
   loop to the key of the song when you listen and when you place it. [Built-in sounds](app) Read more in [Files](files.md).
+- **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
+  shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
+  [Mixing](mixing.md).
+- **Sweep, wobble and wah with a filter that moves.** The new effect **Filter** follows the beat, the level of the sound or your
+  hand. Read more in [Mixing](mixing.md).
+- **Use a tablet, a pen or a phone.** One finger moves clips by their name strip and scrolls elsewhere, two fingers zoom, and holding
+  still opens the menu. Phones get a smaller view to listen and mix. Read more in [Tablets, pens and phones](touch.md).
+- **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
+  same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
+- **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the
+  one before stays in the list. [Songs…](app) Read more in [Saving and backups](storage.md).
+- **Back up all your songs in one file.** Bring them back here or on another computer, with your own sounds.
+  [Back up all songs…](app) Read more in [Saving and backups](storage.md).
 - **Open songs with many plugins sooner.** Several plugins now open at the same time, and each track is heard with its plugins as soon as
   its own are ready. Windows of plugins also keep moving while the song plays, which needs the newest companion. Read more in
   [Plugins](plugins.md).
