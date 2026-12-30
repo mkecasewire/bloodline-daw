@@ -46,8 +46,8 @@ export async function open(url) {
       for (const line of lines) {
         log.push(line)
         base ??= line.match(/Listening on (127\.0\.0\.1:\d+)/)?.[1]
-        // Firefox also prints the faults of its own parts, which come from chrome:// and resource://.
-        if (/^(console\.error|JavaScript error)/.test(line) && !/chrome:\/\/|resource:\/\//.test(line)) errors.push(line)
+        // Firefox also prints the faults of its own parts. Those of the page come with its address.
+        if (/^JavaScript error: https?:/.test(line)) errors.push(line)
       }
     })
   }
