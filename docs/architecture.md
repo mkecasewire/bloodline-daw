@@ -201,6 +201,11 @@ storage. `8` to `10` are kept for the
 Cursors: `0` plain, `1` move, `2` trim, `3` fade, `4` track height, `5` seek or select time, `6` scroll, `7` change a value
 up and down. `web/blood-ui/host.js` asks after every step and turns them into CSS cursors.
 
+The effects panel (`app/devices.blood`) takes the place of the clip detail. It shows the chain of one track, or of the
+main track, and the settings of one effect in it. Which track and effect it shows is part of the view. Names, units and
+ranges come from `catalog`, so a new kind of effect appears without new code; only the equaliser has a drawing of its
+own, which repeats the formula of `fx/equaliser.blood`.
+
 Track heights and folding are part of the view: they are neither saved nor undone. While a drag scrolls the lanes, the app
 asks for a frame at a time through the header of `step_surface`.
 
