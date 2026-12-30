@@ -1,7 +1,10 @@
 # Drawbar organ and electric piano
 
-These are standalone instruments. The caller owns the settings and stores them in the project
-when the instruments are connected. No project IDs have been assigned.
+Use these instruments directly or through `synth.Instrument` with `catalog.ORGAN` (106) or
+`catalog.PIANO` (107). Both use the same controls and presets from `catalog/keys.blood`.
+The table below gives the indices for direct use. A project stores only the controls for
+its instrument. Organ indices 0–14 stay the same, with level at 15. Piano indices 15–19
+become 0–4. Each instrument has four presets numbered from zero in the catalog.
 
 ## Playing
 
@@ -12,6 +15,7 @@ When all slots are busy, an extra note can be dropped to avoid a discontinuity.
 
 - Call `note_on(key, velocity)` with MIDI 0–127 and velocity 0–1. Zero means note off.
   Use `note_off(key)` or `release_all()` and keep rendering until `active()` is false.
+  For a quick stop, `silence()` fades all notes within 3 ms.
 - `render(mut left, mut right, [], [])` adds to equal-length stereo slices of at most 4096
   frames. The last two slices match the sampler interface and are unused. Bad dimensions
   return false without changing either channel. The output has no limiter.

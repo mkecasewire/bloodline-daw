@@ -425,6 +425,114 @@ test "several files of one drop follow each other, and picked files get a track 
     assert !r.m.import_end(half, -1.0, 0.0) && r.m.song.project().tracks.is_empty()
 }
 
+priv fn Rig.group_a(mut r: Rig) {
+    r.click_on(0, "A menu")
+    r.click_on(0, "Group")
+    let tracks = r.m.song.project().tracks.view_of()
+    assert tracks.len() == 3 && tracks[0].kind == session.GROUP && tracks[0].name == "Group 1"
+    assert tracks[1].name == "A" && tracks[1].group == tracks[0].id
+    assert tracks[2].name == "B" && tracks[2].group == 0
+    assert r.control("A").0 > r.control("Group 1").0
+}
+
+// The rectangles in the first row sent to the renderer, filtered by colour.
+priv fn Rig.group_shapes(r: Rig, ink: ui.Color) -> Vec<[f32; 4]> {
+    let shapes: Vec<[f32; 4]> = []
+    let bottom = LANES_Y + r.m.height(r.m.song.project().tracks[0].id)
+    for q in r.s.shell.core.fb.quads {
+        let rect = std.simd.f32x4.to_array(q.rect)
+        if rect[1] < LANES_Y.to_f32() || rect[1] >= bottom.to_f32() { continue }
+        let colour = std.simd.f16x4.to_array(q.fill)
+        if colour[0] == ink.r.to_f16() && colour[1] == ink.g.to_f16() && colour[2] == ink.b.to_f16() { shapes.push(rect) }
+    }
+    shapes
+}
+
+test "dragging a header into a group and back out takes one undo step each" {
+    let r = Rig.new()
+    let before = r.m.song.save()
+    r.group_a()
+    let grouped = r.m.song.save()
+    let x = r.m.w - HEADS_W + 60.0
+    r.drag(0, (x, head(2.0)), (x, head(0.0)))
+    let tracks = r.m.song.project().tracks.view_of()
+    assert tracks[2].name == "B" && tracks[2].group == tracks[0].id
+    let both = r.m.song.save()
+    r.drag(0, (x, head(2.0)), (x, head(3.0)))
+    assert r.m.song.save() == grouped
+    for want in [both, grouped, before] {
+        r.key(CTRL, 122.0)
+        assert r.m.song.save() == want
+    }
+}
+
+test "folding a group hides its members and keeps the next track in reach" {
+    let r = Rig.new()
+    r.group_a()
+    let before = r.m.song.save()
+    r.click_on(0, "Fold Group 1")
+    assert r.controls("A menu").is_empty() && r.controls("Open Group 1").len() == 1
+    let shapes = r.group_shapes(track_colour(r.m.song.project().tracks[1].colour))
+    assert [box[0] for box in shapes if box[0].to_f64() < r.m.w - HEADS_W] == [at(0.0).to_f32(), at(8.0).to_f32()]
+    let (_, y, _, h) = r.control("B")
+    assert y == LANES_Y + FOLD_H
+    r.click(0, at(5.0), y + h / 2.0)
+    assert r.m.track == .Some(r.m.song.project().tracks[2].id)
+    r.click_on(0, "Open Group 1")
+    assert r.controls("A menu").len() == 1 && r.m.song.save() == before
+}
+
+test "deleting a group removes its tracks and clips while Ungroup keeps them" {
+    let r = Rig.new()
+    r.group_a()
+    let before = r.m.song.save()
+    r.click(0, r.m.w - HEADS_W + 60.0, head(0.0))
+    r.key(0, DELETE)
+    assert r.m.menu is .DeleteGroup { .. } && r.m.song.save() == before
+    r.click_on(0, "Delete all")
+    assert r.m.song.project().tracks.len() == 1 && clips(r) == "0:4+4"
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    r.click_on(0, "Group 1 menu")
+    r.click_on(0, "Ungroup")
+    assert r.m.song.project().tracks.len() == 2 && r.m.song.project().tracks[0].group == 0
+    assert clips(r) == START
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "group meters draw the group's own stereo peaks above its member" {
+    let r = Rig.new()
+    r.group_a()
+    assert r.controls("Group 1 volume").len() == 1 && r.controls("Group 1 pan").len() == 1
+    // Only the group has signal. Inspect the actual two level bars sent to the renderer.
+    r.m.meters([0.0, 0.0, 1.0, 0.25, 0.0, 0.0, 0.0, 0.0])
+    r.redraw()
+    let bars = r.group_shapes(rgb(METER_LEVEL))
+    assert [box[3] for box in bars] == [40.0, 20.0]
+}
+
+test "a group stays foldable at the bottom of a hundred tracks and Add a return works there" {
+    let r = Rig.empty()
+    for i in 1..=100 { assert r.m.song.add_track("T${i}").is_some() }
+    r.redraw()
+    assert r.m.wheel(r.m.w - 40.0, head(0.0), 0.0, 10000.0, 0)
+    r.redraw()
+    r.click_on(0, "T100 menu")
+    r.click_on(0, "Group")
+    assert r.m.song.project().tracks.len() == 101
+    r.click_on(0, "Fold Group 1")
+    assert r.controls("T100 menu").is_empty() && r.controls("T99 menu").len() == 1
+    let before = r.m.song.save()
+    r.click_on(0, "Add a return")
+    let tracks = r.m.song.project().tracks.view_of()
+    assert tracks.len() == 102 && tracks[101].kind == session.RETURN && tracks[101].name == "Return 1"
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    r.click_on(0, "Audio track")
+    assert r.m.song.project().tracks.len() == 102 && r.m.song.project().tracks[101].kind == session.TRACK
+}
+
 test "track headers mute, solo, reorder, rename and delete" {
     let r = Rig.new()
     let left = r.m.w - HEADS_W
@@ -2413,4 +2521,299 @@ test "a browser view clamps to the loaded song and never changes the project" {
     assert !app_restore_view(h, 0.0, 0.0, 0.0)
     assert app_view(h, 0) == 72.25 && app_view(h, 1) == 3.5
     assert app_revision(h) == rev && close_surface(h)
+}
+
+test "the arrangement and mixer share the same send and its undo history" {
+    let r = Rig.new()
+    r.click_on(0, "Add a return")
+    let track = id_of(r, "A")
+    let to = id_of(r, "Return 1")
+    r.click_on(0, "A menu")
+    r.click_on(0, "Send to…")
+    r.click_on(0, "Off")
+    assert r.m.send(track, to) == .Some(1.0)
+    r.click_on(0, "A to Return 1")
+    let level = r.m.knob(.Send { track, to })
+    assert level > 0.0 && level < 1.0
+    r.click_on(0, gain_text(level))
+    assert r.m.send(track, to).is_none()
+    r.key(0, 27.0)
+    r.key(CTRL, 122.0)
+    r.key(0, 109.0)
+    assert r.m.mixer && r.controls("A to Return 1").len() == 1 && r.m.send(track, to) == .Some(level)
+    r.key(CTRL, 122.0)
+    assert r.m.send(track, to) == .Some(1.0)
+    r.key(CTRL, 122.0)
+    assert r.m.send(track, to).is_none()
+    r.key(0, 109.0)
+    r.click_on(0, "Return 1 menu")
+    assert r.controls("Group").is_empty() && r.controls("Send to…").is_empty()
+}
+
+test "a group's send menu scrolls to the last return without moving the arrangement" {
+    let r = Rig.new()
+    r.group_a()
+    for n in 1..=20 { assert r.m.song.add_return("Room $n").is_some() }
+    r.redraw()
+    r.click_on(0, "Group 1 menu")
+    r.click_on(0, "Send to…")
+    assert r.controls("Group 1 to Room 20").is_empty()
+    let (x, y, _, _) = r.control("Group 1 to Room 1")
+    let before = r.m.top
+    assert r.m.wheel(x + 4.0, y + 4.0, 0.0, 5000.0, 0)
+    r.redraw()
+    assert r.m.top == before && r.controls("Group 1 to Room 1").is_empty()
+    r.click_on(0, "Group 1 to Room 20")
+    assert r.m.send(id_of(r, "Group 1"), id_of(r, "Room 20")).is_some()
+}
+
+test "folds inside groups survive reopening and a group cannot be dragged into a child" {
+    let r = Rig.new()
+    r.group_a()
+    r.click_on(0, "A menu")
+    r.click_on(0, "Group")
+    let before = r.m.song.save()
+    let tracks = r.m.song.project().tracks.view_of()
+    assert tracks.len() == 4 && tracks[1].group == tracks[0].id && tracks[2].group == tracks[1].id
+    let x = r.m.w - HEADS_W + 60.0
+    r.drag(0, (x, head(0.0)), (x, head(1.0)))
+    assert r.m.song.save() == before
+    r.click_on(0, "Fold Group 2")
+    r.click_on(0, "Fold Group 1")
+    assert r.controls("Group 2 menu").is_empty() && r.controls("A menu").is_empty()
+    r.click_on(0, "Open Group 1")
+    assert r.controls("Open Group 2").len() == 1 && r.controls("A menu").is_empty()
+    r.click_on(0, "Open Group 2")
+    assert r.controls("A menu").len() == 1 && r.m.song.save() == before
+}
+
+// At 720 high the automatic detail is hidden. An explicit request for an instrument must still work.
+priv fn instrument_rig(kind: u32) -> Rig {
+    let r = Rig.new()
+    r.m.w = 1280.0
+    r.m.h = 720.0
+    r.s = ui.web.Surface.open<Msg>(1280.0, 720.0, false)
+    let track = id_of(r, "A")
+    assert r.m.song.add_effect(track, catalog.DELAY, 0).is_some()
+    r.redraw()
+    r.press_button("A menu")
+    r.press_button("Instrument")
+    r.press_button(catalog.kind_name(kind) ?? "")
+    assert r.m.song.project().tracks[0].instrument is .Some(x) && x.kind == kind
+    assert r.m.dock is .Some(d) && d.track == track && d.instrument && d.device != 0
+    r
+}
+
+test "each instrument takes a preset and a drag in one undo step each at 1280 by 720" {
+    for (kind, index) in [
+        (catalog.SYNTH, catalog.SYNTH_DETUNE), (catalog.SAMPLER, catalog.SAMPLER_TUNE), (catalog.DRUMS, 1),
+        (catalog.FM, catalog.FM_FEEDBACK), (catalog.WAVETABLE, catalog.WT_POSITION_A),
+    ] {
+        let r = instrument_rig(kind)
+        let id = edited(r)
+        let first = r.m.song.save()
+        r.press_button("Next")
+        let second = r.m.song.save()
+        assert second != first
+        if catalog.preset(kind, 1) is .Some(p) {
+            assert r.m.song.device(id) is .Some(x) && x.params == p.values
+        }
+        r.key(CTRL, 122.0)
+        assert r.m.song.save() == first
+        r.key(CTRL | SHIFT, 122.0)
+        assert r.m.song.save() == second
+        r.press_button("Previous")
+        assert r.m.song.save() == first
+
+        let .Some(p) = catalog.param(kind, index) else { assert false; return }
+        let (x, y, w, h) = r.control(p.name)
+        assert x >= 0.0 && x + w <= 1280.0 && y + h <= 720.0 - STATUS_H
+        r.drag(0, (x + w / 2.0, y + 23.0), (x + w + 200.0, y + 23.0))
+        assert r.m.song.device(id) is .Some(d) && d.params[index.to_u64()] == p.max
+        r.key(CTRL, 122.0)
+        assert r.m.song.save() == first
+        r.press_button("Remove instrument")
+        assert r.m.song.project().tracks[0].instrument.is_none() && kinds(r) == [catalog.DELAY]
+        r.key(CTRL, 122.0)
+        assert r.m.song.save() == first
+    }
+}
+
+test "the last wavetable setting is editable and paging the instrument adds no undo step" {
+    let r = instrument_rig(catalog.WAVETABLE)
+    let id = edited(r)
+    let before = r.m.song.save()
+    r.press_button("More")
+    r.press_button("More")
+    let (x, y, w, h) = r.control("Mod 6 amount")
+    assert x + w <= 1280.0 && y + h <= 720.0 - STATUS_H
+    r.drag(0, (x + w / 2.0, y + 23.0), (x - 50.0, y + 23.0))
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.WT_COUNT.to_u64() - 1] == -1.0
+    r.press_button("Earlier")
+    r.press_button("Earlier")
+    assert r.controls("Osc A position").len() == 1
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "changing the instrument or its sound asks before discarding edits" {
+    let r = instrument_rig(catalog.SYNTH)
+    let id = edited(r)
+    r.press_button("Bass")
+    r.press_button("Lead")
+    let .Some(p) = catalog.preset(catalog.SYNTH, 2) else { assert false; return }
+    assert r.m.song.device(id) is .Some(d) && d.params == p.values
+    let (x, y, w, _) = r.control("Detune")
+    r.drag(0, (x + w / 2.0, y + 23.0), (x + w * 0.75, y + 23.0))
+    let changed = r.m.song.save()
+    r.press_button("Next")
+    assert r.m.song.save() == changed
+    r.press_button("Replace sound")
+    assert r.m.song.save() != changed
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == changed
+    for action in ["Cancel", "Replace instrument"] {
+        r.press_button("Synth")
+        r.press_button("Sampler")
+        assert r.m.song.save() == changed
+        r.press_button(action)
+        if action == "Cancel" { assert r.m.song.save() == changed }
+    }
+    assert r.m.song.project().tracks[0].instrument is .Some(d) && d.kind == catalog.SAMPLER
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == changed
+}
+
+test "a file dropped onto an instrument pad changes the source and recording together" {
+    let r = instrument_rig(catalog.DRUMS)
+    let id = edited(r)
+    let before = r.m.song.save()
+    let (x, y, w, h) = r.control("Pad 3")
+    r.drag(0, (60.0, file(0.0)), (x + w / 2.0, y + h / 2.0))
+    assert r.m.dock is .Some(d) && d.pad == 2 && d.layer == 0
+    let .Some(d) = r.m.song.device(id) else { assert false; return }
+    assert d.samples[(2 * catalog.PAD_LAYERS).to_u64()] == 1
+    assert d.params[(2 * catalog.PAD_PARAMS).to_u64()] == catalog.PAD_SAMPLE.to_f64()
+    assert clips(r) == START && names(r) == "A B"
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    r.press_button("Pad 3")
+    r.press_button("2")
+    r.press_button("Choose file")
+    press_on(mut r, "loop", r.controls("loop").len() - 1)
+    let .Some(layered) = r.m.song.device(id) else { assert false; return }
+    assert layered.samples[16] == 0 && layered.samples[17] == 1
+    assert layered.params[(2 * catalog.PAD_PARAMS + 11).to_u64()] == 2.0
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "dropping on the same instrument pad keeps its selected layer and dropping on a layer targets it" {
+    let r = instrument_rig(catalog.DRUMS)
+    let id = edited(r)
+    let next = sample(mut r.m, "snap", 1.0)
+    r.redraw()
+    assert r.m.files == [1u32, next]
+    let (x, y, w, h) = r.control("Pad 3")
+    let pad = (x + w / 2.0, y + h / 2.0)
+    r.drag(0, (60.0, file(0.0)), pad)
+    let first = r.m.song.save()
+    r.press_button("2")
+    r.drag(0, (60.0, file(1.0)), pad)
+    assert r.m.song.device(id) is .Some(d) && d.samples[16] == 1 && d.samples[17] == next
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == first
+    let (left, top, wide, high) = r.control("3")
+    r.drag(0, (60.0, file(1.0)), (left + wide / 2.0, top + high / 2.0))
+    assert r.m.song.device(id) is .Some(d) && d.samples[16] == 1 && d.samples[17] == 0 && d.samples[18] == next
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == first
+}
+
+test "the sampler instrument takes a file by choice or by dropping it" {
+    let r = instrument_rig(catalog.SAMPLER)
+    let id = edited(r)
+    let before = r.m.song.save()
+    r.press_button("Choose file")
+    press_on(mut r, "loop", r.controls("loop").len() - 1)
+    assert r.m.song.device(id) is .Some(d) && d.samples == [1u32]
+    assert r.controls("Reveal file").len() == 1 && clips(r) == START
+    let assigned = r.m.song.save()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    r.drag(0, (60.0, file(0.0)), (420.0, 540.0))
+    assert r.m.song.save() == assigned
+    let (left, top, w, h) = r.control("Start handle")
+    let (right, _, end_w, _) = r.control("End handle")
+    let start = (left + w / 2.0, top + h / 2.0)
+    let quarter = (right + end_w - left) / 4.0
+    r.drag(0, start, (start.0 + quarter, start.1))
+    let .Some(d) = r.m.song.device(id) else { assert false; return }
+    let at = d.params[catalog.SAMPLER_START.to_u64()]
+    assert std.f64.abs(at - 0.25) < 0.01 && d.params[catalog.SAMPLER_LOOP_START.to_u64()] == at
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == assigned
+    r.tab_to("Start handle")
+    r.key(0, 63235.0)
+    assert r.m.song.device(id) is .Some(x) && x.params[catalog.SAMPLER_START.to_u64()] == 1.0 / 16000.0
+}
+
+test "the sampler instrument accepts a root by name or key number" {
+    let .Some(p) = catalog.param(catalog.SAMPLER, catalog.SAMPLER_ROOT) else { assert false; return }
+    assert parse_setting(p, "C#4") == .Some(61.0)
+    assert parse_setting(p, "61") == .Some(61.0)
+    assert parse_setting(p, "H4").is_none()
+}
+
+test "groups and returns explain why they cannot take an instrument" {
+    let r = Rig.new()
+    assert r.m.song.add_group("Bus").is_some() && r.m.song.add_return("Room").is_some()
+    r.redraw()
+    let before = r.m.song.save()
+    for menu in ["Bus menu", "Room menu"] {
+        r.press_button(menu)
+        r.press_button("Instrument")
+        assert r.m.notice.contains("instrument") && r.m.song.save() == before
+    }
+}
+
+// Find the control by its accessible name, then reach it using only Tab.
+priv fn Rig.tab_to(mut r: Rig, name: str) {
+    let labels = Vec.filled<u8>(20000, 0)
+    assert r.s.copy_names(mut labels).to_u64() <= labels.len()
+    let id = 0u64
+    for n in r.s.controls {
+        let at = n.label_at.to_u64()
+        if labels[at..at + n.label_len.to_u64()] == std.bytes.of_str(name) { id = n.id }
+    }
+    assert id != 0
+    for _ in 0..r.s.controls.len() {
+        if r.s.win.focused().bits == id { return }
+        r.send(7, 0, 9.0, 0.0)
+    }
+    assert r.s.win.focused().bits == id
+}
+
+test "the keyboard alone can choose, edit and remove an instrument" {
+    let r = Rig.new()
+    for name in ["A menu", "Instrument", "Synth", "Next"] {
+        r.tab_to(name)
+        r.key(0, 13.0)
+    }
+    let id = edited(r)
+    let .Some(p) = catalog.preset(catalog.SYNTH, 1) else { assert false; return }
+    assert r.m.song.device(id) is .Some(d) && d.params == p.values
+    r.tab_to("Detune")
+    r.key(0, HOME)
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.SYNTH_DETUNE.to_u64()] == -2400.0
+    r.key(CTRL, 122.0)
+    assert r.m.song.device(id) is .Some(d) && d.params == p.values
+    r.tab_to("Detune")
+    r.key(0, 13.0)
+    assert r.m.edit is .Some(e) && e.focused && r.s.win.focused() == edit_id(r.m, e.what)
+    r.key(0, 27.0)
+    assert r.m.edit.is_none() && r.m.dock.is_some()
+    r.tab_to("Remove instrument")
+    r.key(0, 13.0)
+    assert r.m.song.project().tracks[0].instrument.is_none()
 }
