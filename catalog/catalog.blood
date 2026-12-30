@@ -60,13 +60,15 @@ pub const DRUM_BUS: u32 = 32
 pub const GRAINS: u32 = 33
 /// Bends the sound in up to three bands, from warm to destroyed.
 pub const DISTORTION: u32 = 34
+/// Oversampled hard and soft peak clipper with true-peak option.
+pub const CLIPPER: u32 = 44
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 29] = [
+pub const EFFECTS: [u32; 30] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
     AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, SPACE,
-    SHIFTER, TREMOLO, DRUM_BUS, GRAINS, DISTORTION, ROTARY,
+    SHIFTER, TREMOLO, DRUM_BUS, GRAINS, DISTORTION, ROTARY, CLIPPER,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -146,6 +148,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         DRUM_BUS => .Some("Drum bus")
         GRAINS => .Some("Grain cloud")
         DISTORTION => .Some("Distortion")
+        CLIPPER => .Some("Clipper")
         NOTE_ARPEGGIATOR => .Some("Arpeggiator")
         NOTE_CHORD => .Some("Chord")
         NOTE_SCALE => .Some("Scale")
@@ -201,6 +204,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         DRUM_BUS => drum_bus_param(index)
         GRAINS => grains_param(index)
         DISTORTION => distortion_param(index)
+        CLIPPER => clipper_param(index)
         NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM => note_effect_param(kind, index)
         ORGAN | PIANO => keys_param(kind, index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
@@ -240,7 +244,7 @@ pub fn turns_down(kind: u32) -> bool {
 }
 
 /// Whether an effect hears a moment ahead, which makes everything that much later.
-pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR || kind == DISTORTION }
+pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR || kind == DISTORTION || kind == CLIPPER }
 
 /// Whether another track can control this effect.
 pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER }

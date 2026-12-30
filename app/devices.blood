@@ -362,6 +362,9 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.TREMOLO && index == catalog.TRM_SYNC { [x.clone() for x in catalog.TREMOLO_SYNCS] }
         else if kind == catalog.TREMOLO && index == catalog.TRM_DIVISION { [x.clone() for x in catalog.TRM_DIVISIONS] }
         else if kind == catalog.TREMOLO && index == catalog.TRM_SHAPE { [x.clone() for x in catalog.TREMOLO_SHAPES] }
+        else if kind == catalog.CLIPPER && index == catalog.CLIP_OVERSAMPLE { [x.clone() for x in catalog.CLIP_OVERSAMPLES] }
+        else if kind == catalog.CLIPPER && (index == catalog.CLIP_TRUE_PEAK || index == catalog.CLIP_DELTA) { [x.clone() for x in catalog.CLIP_SWITCH] }
+        else if kind == catalog.CLIPPER && index == catalog.CLIP_LINK { [x.clone() for x in catalog.CLIP_LINKS] }
         else if kind == catalog.PHASER && index.to_u64() == catalog.PHASER_STAGES { ["4", "6", "8", "12"] }
         else if kind == catalog.ROTARY && index == catalog.ROTARY_SPEED { ["Slow", "Fast", "Stop"] }
         else if kind == catalog.DRUM_BUS && index == catalog.DB_CHARACTER { [x.clone() for x in catalog.DB_CHARACTERS] }

@@ -65,8 +65,10 @@ pub const DRUM_BUS: u32 = catalog.DRUM_BUS
 pub const GRAINS: u32 = catalog.GRAINS
 /// Bends the sound in up to three bands, from warm to destroyed.
 pub const DISTORTION: u32 = catalog.DISTORTION
+/// Oversampled stereo peak clipper with variable soft knee and true-peak ceiling guard.
+pub const CLIPPER: u32 = catalog.CLIPPER
 /// Every kind, in menu order.
-pub const KINDS: [u32; 29] = catalog.EFFECTS
+pub const KINDS: [u32; 30] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -113,6 +115,7 @@ priv enum Unit {
     DrumBus(DrumBus)
     GrainCloud(GrainCloud)
     Distortion(Distortion)
+    Clipper(Clipper)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -175,6 +178,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.ROTARY => .Rotary(new_rotary(hz))
         catalog.DRUM_BUS => .DrumBus(new_drum_bus(hz))
         catalog.DISTORTION => .Distortion(new_distortion(hz))
+        catalog.CLIPPER => .Clipper(new_clipper(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -325,6 +329,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .Distortion(u) => {
             distortion_set(mut u, i, value, snap)
             d.unit = .Distortion(move u)
+        }
+        .Clipper(u) => {
+            clipper_set(mut u, i, value, snap)
+            d.unit = .Clipper(move u)
         }
     }
     true
@@ -520,6 +528,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             distortion_process(mut u, mut left, mut right)
             d.unit = .Distortion(move u)
         }
+        .Clipper(u) => {
+            clipper_process(mut u, mut left, mut right)
+            d.unit = .Clipper(move u)
+        }
     }
 }
 
@@ -670,6 +682,10 @@ pub fn Device.reset(mut d: Device) {
             distortion_reset(mut u)
             d.unit = .Distortion(move u)
         }
+        .Clipper(u) => {
+            clipper_reset(mut u)
+            d.unit = .Clipper(move u)
+        }
     }
 }
 
@@ -681,6 +697,7 @@ pub fn Device.latency(d: Device) -> u32 {
         .Distortion(u) => distortion_latency(u)
         .Amp(u) => u.latency()
         .Multiband(u) => u.latency()
+        .Clipper(u) => clipper_latency(u)
         _ => 0
     }
 }
@@ -701,6 +718,7 @@ pub fn Device.reduction(d: Device) -> f32 {
         }
         .Ducker(u) => ducker_reduction(u)
         .DrumBus(u) => drum_bus_reduction(u)
+        .Clipper(u) => clipper_reduction(u)
         _ => 0.0
     }
 }
