@@ -227,6 +227,7 @@ In a narrow window some of the numbers are left out.
 | **Multiband compressor** | Control the bass, middle and treble separately. |
 | **Duck to the beat** | Turn a track down on every beat. |
 | **Vocoder** | Make a synth speak with the voice from another track. |
+| **Worn tape and vinyl** | Make a clean sound old, like a tape, a record, a radio or an early sampler, and stop it like a record. |
 | **Filter** | Sweep, wobble or morph the tone with an LFO, envelope follower and drive. |
 | **Space** | Make a sound huge, let it shimmer, or hold it for ever. |
 | **Shifter** | Move all frequencies by the same number of Hertz for swirls, tunnels and metal, or switch on **Ring** for robots and bells. |
@@ -363,6 +364,20 @@ Each of the six has its own **Level** and **Pan**, and **Fine** tunes it by up t
 
 For a melody, put the effect on noise with **Melody from noise** and draw the notes as automation of **Root**. A limiter inside
 keeps the ringing below the maximum level when a sound hits the notes exactly.
+
+## Make it sound old
+
+1. Add **Worn tape and vinyl** and click **Choose sound**. **Lo-fi chords** suits keys and guitars, **Sampled from a record** a whole loop.
+2. Choose the **Kind**: studio tape, cassette, vinyl, old radio or cheap sampler. Each bends, hisses and fails in its own way.
+3. Turn **Wear** to make all of it weaker or stronger together. At 100% each fault is as strong as its own setting says.
+
+**Wow** is a slow drift of the pitch and **Flutter** a quick one; 100 cents are a semitone. **Crackle**, **Hiss** and
+**Hum** are heard only while the track plays. Turn **Noise follows** off to let them go on through the rests until you stop.
+The noise is the same in every export, and each track has its own.
+
+To stop the track like a record, turn **Stop** on. **Stop time** sets how long that takes. Turn it off and the track gets up to
+speed again, then crosses over to where the song is now. Draw **Stop** as automation to do it at the same place every time. Keep **Mix** at
+100% for this, or the plain sound plays on.
 
 ## Play through an amp
 

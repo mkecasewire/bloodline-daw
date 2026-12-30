@@ -100,6 +100,7 @@ priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, sk
         }
         let values = m.plan.params[d.first..d.first + d.count].to_vec()
         for i in 0..d.count { let _ = device.set(i.to_u32(), values[i]) }
+        device.set_seed(d.id)
         m.slots.push(units.len())
         let line = new_line(device.latency().to_u64())
         units.push(Unit { id: d.id, kind: d.kind, values: move values, line: move line, device: move device })

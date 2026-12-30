@@ -69,8 +69,10 @@ pub const GRAINS: u32 = catalog.GRAINS
 pub const DISTORTION: u32 = catalog.DISTORTION
 /// Oversampled stereo peak clipper with variable soft knee and true-peak ceiling guard.
 pub const CLIPPER: u32 = catalog.CLIPPER
+/// Wow, noise and other faults of tape, records, radios and early samplers, and a slow stop.
+pub const WORN: u32 = catalog.WORN
 /// Every kind, in menu order.
-pub const KINDS: [u32; 31] = catalog.EFFECTS
+pub const KINDS: [u32; 32] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -119,6 +121,7 @@ priv enum Unit {
     GrainCloud(GrainCloud)
     Distortion(Distortion)
     Clipper(Clipper)
+    Worn(Worn)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -183,6 +186,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.DRUM_BUS => .DrumBus(new_drum_bus(hz))
         catalog.DISTORTION => .Distortion(new_distortion(hz))
         catalog.CLIPPER => .Clipper(new_clipper(hz))
+        catalog.WORN => .Worn(new_worn(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -342,8 +346,25 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             clipper_set(mut u, i, value, snap)
             d.unit = .Clipper(move u)
         }
+        .Worn(u) => {
+            worn_set(mut u, i, value, snap)
+            d.unit = .Worn(move u)
+        }
     }
     true
+}
+
+/// Gives an effect that makes noise a noise of its own, so that two tracks do not hiss alike. The same seed gives the same
+/// noise after every reset. Other kinds ignore it.
+pub fn Device.set_seed(mut d: Device, seed: u64) {
+    let fresh = d.fresh
+    match move d.unit {
+        .Worn(u) => {
+            worn_seed(mut u, seed, fresh)
+            d.unit = .Worn(move u)
+        }
+        other => { d.unit = move other }
+    }
 }
 
 /// Sets the tempo in beats per minute (20..=400) for beat-synced modulation; false with nothing changed if out of range.
@@ -544,6 +565,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             clipper_process(mut u, mut left, mut right)
             d.unit = .Clipper(move u)
         }
+        .Worn(u) => {
+            worn_process(mut u, mut left, mut right)
+            d.unit = .Worn(move u)
+        }
     }
 }
 
@@ -701,6 +726,10 @@ pub fn Device.reset(mut d: Device) {
         .Clipper(u) => {
             clipper_reset(mut u)
             d.unit = .Clipper(move u)
+        }
+        .Worn(u) => {
+            worn_reset(mut u)
+            d.unit = .Worn(move u)
         }
     }
 }

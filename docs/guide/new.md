@@ -27,6 +27,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Let drums ring in the chord of your song.** The new effect **Resonators** turns a beat or noise into strings, tubes, plates or bars that
   ring on six notes, in the key of the song if it has one. Choose it under **+ Add**, **Colour** in the effects of a track. Read more in
   [Mixing](mixing.md).
+- **Make a clean sound old.** The new effect **Worn tape and vinyl** sounds like a studio tape, a cassette, a record, an old radio or a cheap
+  sampler, with drifting pitch, hiss, hum and crackle. Its **Stop** slows a track to a halt like a record. Click **FX** on a
+  track, then **+ Add**. Read more in [Mixing](mixing.md).
 - **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
   shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
   [Mixing](mixing.md).
