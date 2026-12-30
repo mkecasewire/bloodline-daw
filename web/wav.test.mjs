@@ -1010,3 +1010,29 @@ test('app.wasm export exports round-trip preferences and format availability cle
   assert.equal(fallback.format, 'wav')
   assert.equal(x.close_surface(h), 1)
 })
+
+test('pitch and harmony is exported in its place in time, at both of its ways, with its automation', async () => {
+  const sound = new Float32Array(RATE)
+  sound[1000] = 0.5
+  sound[RATE - 2] = 0.25
+  for (const way of [0, 1]) {
+    // One voice at its own pitch and nothing of the original. A lane holds its level at 50%.
+    const settings = [0, 100, 7, 0, 0, 2, 4, 0, 0, 0, 0, way, 0, 0, 0, 0, 0, 0, 100]
+    const plan = Float64Array.from([
+      2, 120, 4, 0, 0, 0, 8, 1, 1, 1, settings.length, 0, 0, 1, 1, 1, 0, 1, 1, 0,
+      ...track(1), 2, 0, 0, 25, settings.length, 0, ...settings, ...clip(1, 0, 1), 0,
+      1, 0, 1, 1, 0, 50,
+    ])
+    const engine = new Engine(engineModule, RATE)
+    assert.ok(engine.begin(1, 1, RATE))
+    for (const { at, parts } of chunks([sound])) assert.ok(engine.write(1, at, parts))
+    const heard = []
+    let at = 0
+    for (const [left] of (await renderMix(engine, plan, RATE)).blocks) {
+      left.forEach((x, i) => { if (x !== 0) heard.push([at + i, x]) })
+      at += left.length
+    }
+    engine.x.bl_close(engine.handle)
+    assert.deepEqual(heard, [[1000, 0.25], [RATE - 2, 0.125]])
+  }
+})
