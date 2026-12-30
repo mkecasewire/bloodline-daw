@@ -16,7 +16,7 @@ test "instrument names and recording slots follow the saved codes" {
     assert param(STRINGS, 11) is .None && param(GRANULAR, 23) is .None
     assert param(DRUMS, std.u32.MAX) is .None
     assert preset_count(DRUMS) == 0 && preset_count(FM) == 51
-    assert preset_count(STRINGS) == 10 && preset_count(GRANULAR) == 8
+    assert preset_count(STRINGS) == 26 && preset_count(GRANULAR) == 20
     // 111 is not free: songs keep this number.
     assert CHOIR == 113 && kind_name(CHOIR) == .Some("Voices") && sample_count(CHOIR) == 0
     assert param_count(CHOIR) == 36 && param(CHOIR, 36) is .None && preset_count(CHOIR) == 20
@@ -81,8 +81,8 @@ test "the new effects and keyboards extend the saved numbers without changing ea
     assert SURROUND_WIDTH == 46 && param_count(SURROUND_WIDTH) == 12 && preset_count(SURROUND_WIDTH) == 6 && kind_name(SURROUND_WIDTH) == .Some("Width")
     assert SPECTRAL == 37 && looks_ahead(SPECTRAL) && preset_count(SPECTRAL) == 6
     assert VOWEL == 43 && kind_name(VOWEL) == .Some("Vowels") && preset_count(VOWEL) == 6
-    assert preset_count(ORGAN) == 4 && preset_count(PIANO) == 4
-    assert preset_count(STRINGS) == 10 && preset_count(GRANULAR) == 8
+    assert preset_count(ORGAN) == 16 && preset_count(PIANO) == 14
+    assert preset_count(STRINGS) == 26 && preset_count(GRANULAR) == 20
 }
 
 test "tremolo divisions are sorted and its params and presets are valid" {

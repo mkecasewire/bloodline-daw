@@ -608,7 +608,8 @@ test "project keyboard presets play the original registrations in stereo" {
             let i = make(kind, 48_000.0)
             for k in 0..patch.values.len() { assert i.set(k.to_u32(), patch.values[k]) }
             let .Some(original) = organ.Instrument.new(keyboard, 48_000.0) else { assert false; return }
-            let slot = if kind == ORGAN { index } else { index + 4 }
+            // The first eight are four organs and four pianos, and then come ten pianos before the other organs.
+            let slot = if index >= 4 { index + if kind == ORGAN { 14 } else { 4 } } else if kind == ORGAN { index } else { index + 4 }
             assert original.load_preset(slot)
             assert i.note_on(57, 0.9) && original.note_on(57, 0.9)
             let l = [0.0f32; 1024]
@@ -625,7 +626,7 @@ test "project keyboard presets play the original registrations in stereo" {
 test "strings and granular params, presets, sound, release, silence and missing recording" {
     assert STRINGS == 108 && GRANULAR == 109
     assert params(STRINGS).len() == 11 && params(GRANULAR).len() == 23
-    assert catalog.preset_count(STRINGS) == 10 && catalog.preset_count(GRANULAR) == 8
+    assert catalog.preset_count(STRINGS) == 26 && catalog.preset_count(GRANULAR) == 20
     let sample = tape()
 
     // Strings presets sound, release to silence, and silence() stops within 10 ms.

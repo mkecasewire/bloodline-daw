@@ -365,10 +365,10 @@ exported and frozen. The steps of the vowel begin with each note and count in th
 one voice for `shed`. The setting for the wheel takes as much from its vibrato as it moves the vowel.
 The unit `vowel` shows 0 to 4 as A, E, I, O and U.
 
-The catalogue supplies defaults, ranges and four factory presets for each keyboard. The synth maps the
+The catalogue supplies defaults, ranges and the factory presets of each keyboard. The synth maps the
 compact saved indices to the controls of the shared keyboard model. Strings (108) needs no sample slot
-and supplies ten factory presets across plucked strings, struck bars and electric piano. Granular (109)
-takes one sample slot, like Sampler, stays silent until a recording is assigned, and supplies eight
+and supplies factory presets across plucked strings, struck bars and electric piano. Granular (109)
+takes one sample slot, like Sampler, stays silent until a recording is assigned, and supplies
 factory presets. The Bass line (112) has one voice: a note that begins while another is held slides there and keeps the envelope,
 and a velocity over its setting is an accent. `app/bass_line.blood` shows the selected note clip as up to 16 steps. They are read from
 its notes each time and written back as notes, so nothing more is saved; a clip that steps cannot say in full is refused and stays.
