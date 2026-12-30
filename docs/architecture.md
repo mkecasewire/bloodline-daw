@@ -1437,6 +1437,9 @@ the right recordings again, including any whose sample ids were reused.
 - `Roll.changing` is a change of notes that shows but is not applied, from `app/note_tools.blood`: `NoteTool.run` turns one
   list into another with `notes/` or, block by block, with an effect of `notefx/`. `sync_notes` hands the shown list to
   `Session.try_notes`, which puts it in the engine's plan and leaves the project, its file and its undo history alone.
+- `app/note_shapes.blood` draws the frame around the chosen notes. A drag of a handle is a `RollDrag` with the grab `.Shape`, and
+  `ShapeTool.run` makes the notes, for a handle as for the menu of changes. After a stretch `Roll.take_wheels` hands over the bends, the
+  modulation wheel and the pressure stretched along, and `keep_notes` stores them with the notes as one undo step.
 - `Roll.copied` holds the copied notes; `Model.copied_notes` keeps them while the panel is closed.
 - `Roll.scroll_drag` scrolls while a drag is past the edge of the grid. `tick` calls it for every frame.
 - `Roll.sounding` is the note that is held: a piano key, or a note being drawn or dragged. `sound_written` asks the host for

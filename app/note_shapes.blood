@@ -1,0 +1,325 @@
+/// Shaping the chosen notes by hand: a frame around them with handles to stretch them, to put their velocities on a line, a curve
+/// or a wave, and to split and join them. The same tools are in the menu "Change notes", with numbers and for the keyboard.
+namespace app;
+
+/// What a handle of the frame does.
+@derive(Copy, Eq)
+pub enum ShapeTool { Stretch, Line, Curve, Wave, Spread, Split, Meet, Join }
+
+/// Those with a handle above the frame, from the left. The one that stretches is its right edge.
+priv const SHAPE_PADS: [ShapeTool; 7] = [.Line, .Curve, .Wave, .Spread, .Split, .Meet, .Join]
+priv const SHAPE_PAD_W: f64 = 20.0
+priv const SHAPE_PAD_H: f64 = 18.0
+priv const SHAPE_GRIP_W: f64 = 7.0
+/// Pixels of a drag for one more part or wave.
+priv const PART_PX: f64 = 10.0
+priv const WAVE_PX: f64 = 40.0
+priv const MOST_PARTS: f64 = 32.0
+/// The softest velocity.
+priv const SHAPE_SOFTEST: f64 = 1.0 / 127.0
+
+/// The beats of a list between which its notes were stretched, and by how much, for the wheels to go along.
+@derive(Copy)
+pub struct Stretched { pub from: f64, pub to: f64, pub factor: f64 }
+
+pub fn ShapeTool.name(t: ShapeTool) -> str {
+    match t {
+        .Stretch => "Stretch", .Line => "Velocity line", .Curve => "Velocity curve", .Wave => "Velocity wave"
+        .Spread => "Velocity contrast", .Split => "Split", .Meet => "Make ends meet", .Join => "Join"
+    }
+}
+
+/// Its settings, in index order.
+pub fn ShapeTool.params(t: ShapeTool) -> Vec<catalog.Param> {
+    match t {
+        .Stretch => [
+            catalog.Param { name: "Length", unit: "%", min: 10.0, max: 400.0, default: 50.0, whole: true }
+            catalog.Param { name: "Keep lengths", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true },
+        ]
+        .Line | .Curve => [catalog.Param { name: "Louder", unit: "", min: -1.0, max: 1.0, default: 0.3 }]
+        .Wave => [
+            catalog.Param { name: "Depth", unit: "", min: -1.0, max: 1.0, default: 0.2 }
+            catalog.Param { name: "Waves", unit: "", min: 1.0, max: 16.0, default: 2.0, whole: true },
+        ]
+        .Spread => [catalog.Param { name: "Contrast", unit: "", min: -1.0, max: 1.0, default: -0.5 }]
+        .Split => [catalog.Param { name: "Parts", unit: "", min: 2.0, max: MOST_PARTS, default: 2.0, whole: true }]
+        .Meet => [catalog.Param { name: "Overlap", unit: "beats", min: -0.5, max: 0.5, default: 0.0 }]
+        .Join => []
+    }
+}
+
+/// The notes a tool makes of `xs`, whose list starts at beat `origin` of the song.
+pub fn ShapeTool.run(t: ShapeTool, xs: [notes.Note], values: [f64]) -> Vec<notes.Note> fails { notes.Invalid } {
+    if xs.len == 0 { return [] }
+    match t {
+        .Stretch => stretch_notes(xs, values[0] / 100.0, values[1] == 1.0)
+        .Line => velocities_bent(xs, { t => (2.0 * t - 1.0) * values[0] })
+        .Curve => velocities_bent(xs, { t => std.f64.sin(std.f64.PI * t) * values[0] })
+        .Wave => velocities_bent(xs, { t => std.f64.sin(2.0 * std.f64.PI * values[1] * t) * values[0] })
+        .Spread => {
+            let sum = 0.0f64
+            for n in xs { sum += n.velocity }
+            notes.strength(xs, notes.Strength { middle: sum / xs.len.to_f64(), factor: 1.0 + values[0], floor: SHAPE_SOFTEST })?
+        }
+        .Split => {
+            let out: Vec<notes.Note> = []
+            for n in xs {
+                // As many parts as there is room for.
+                let parts = std.f64.min(values[0], std.f64.floor(n.length / notes.MIN_LENGTH)).to_u32()
+                if parts < 2 { out.push(n) } else { for x in notes.repeat([n], notes.Roll { count: parts })? { out.push(x) } }
+            }
+            out
+        }
+        .Meet => [notes.Note { length: std.f64.max(notes.MIN_LENGTH, n.0.length + if n.1 { values[0] } else { 0.0 }), ..n.0 } for n in notes_met(notes.legato(xs)?)]
+        .Join => notes_joined(xs)
+    }
+}
+
+/// Stretches the places of notes from the first start on, and their lengths too unless `keep`.
+fn stretch_notes(xs: [notes.Note], factor: f64, keep: bool) -> Vec<notes.Note> {
+    let first = first_start(xs)
+    [notes.Note {
+        start: first + (n.start - first) * factor, length: if keep { n.length } else { std.f64.max(notes.MIN_LENGTH, n.length * factor) }, ..n
+    } for n in xs]
+}
+
+priv fn first_start(xs: [notes.Note]) -> f64 {
+    let first = std.f64.INFINITY
+    for n in xs { first = std.f64.min(first, n.start) }
+    first
+}
+
+priv fn last_end(xs: [notes.Note]) -> f64 {
+    let last = 0.0f64
+    for n in xs { last = std.f64.max(last, n.start + n.length) }
+    last
+}
+
+// Adds to each velocity what `by` gives for its place, from 0 for the first start to 1 for the last.
+priv fn velocities_bent(xs: [notes.Note], by: |f64| -> f64) -> Vec<notes.Note> {
+    let first = first_start(xs)
+    let last = first
+    for n in xs { last = std.f64.max(last, n.start) }
+    [notes.Note { velocity: std.f64.clamp(n.velocity + by(if last > first { (n.start - first) / (last - first) } else { 0.5 }), SHAPE_SOFTEST, 1.0), ..n } for n in xs]
+}
+
+// Whether each note has a chord after it, which it can overlap.
+priv fn notes_met(xs: [notes.Note]) -> Vec<(notes.Note, bool)> {
+    let last = 0.0f64
+    for n in xs { last = std.f64.max(last, n.start) }
+    [(n, last - n.start >= notes.MIN_LENGTH) for n in xs]
+}
+
+// Makes one note of those on a pitch that touch or overlap. It is as loud as the first.
+priv fn notes_joined(xs: [notes.Note]) -> Vec<notes.Note> {
+    let order = xs.to_vec()
+    order.sort_by { a, b => a.start.cmp(b.start) }
+    let out: Vec<notes.Note> = []
+    let open: Vec<Option<u64>> = Vec.filled(128, Option<u64>.None)
+    for n in order {
+        let key = n.pitch.to_u64()
+        if open[key] is .Some(i) && n.start <= out[i].start + out[i].length + notes.MIN_LENGTH && n.mute == out[i].mute {
+            out[i].length = std.f64.max(out[i].length, n.start + n.length - out[i].start)
+        } else {
+            open[key] = .Some(out.len())
+            out.push(n)
+        }
+    }
+    out
+}
+
+// The frame
+
+/// Where the frame around the chosen notes is, from the left and the top of the grid: its left, top, right and bottom. It shows
+/// with Select on and two notes or more.
+fn Roll.frame(r: Roll) -> Option<(f64, f64, f64, f64)> {
+    if r.drawing || r.quantising.is_some() || r.changing.is_some() { return .None }
+    let count: u64 = 0
+    let (left, right, low, high) = (std.f64.INFINITY, 0.0f64, 127i32, 0i32)
+    for i in 0..r.list.len() {
+        if !r.picked[i] { continue }
+        let n = r.list[i]
+        count += 1
+        left = std.f64.min(left, n.start)
+        right = std.f64.max(right, n.start + n.length)
+        low = std.num.min(low, n.pitch)
+        high = std.num.max(high, n.pitch)
+    }
+    let shaping = r.drag is .Some(d) && d.grab is .Shape { .. }
+    if count < (if shaping { 1 } else { 2 }) { return .None }
+    let (x0, x1) = (r.x_of(left + r.origin), r.x_of(right + r.origin))
+    let (y0, y1) = (r.y_of(high), r.y_of(low) + PITCH_H)
+    if x1 <= 0.0 || x0 >= r.grid_w() || y1 <= 0.0 || y0 >= r.grid_h() { .None } else { .Some((x0, y0, x1, y1)) }
+}
+
+// Where the first of the pads is: above the frame, or below it where there is no room.
+fn Roll.pads_at(r: Roll, frame: (f64, f64, f64, f64)) -> (f64, f64) {
+    let y = if frame.1 >= SHAPE_PAD_H + 2.0 { frame.1 - SHAPE_PAD_H - 2.0 } else if frame.3 + SHAPE_PAD_H + 2.0 <= r.grid_h() { frame.3 + 2.0 } else { 2.0 }
+    (std.f64.floor(std.f64.clamp(frame.0, 0.0, std.f64.max(0.0, r.grid_w() - SHAPE_PADS.len().to_f64() * SHAPE_PAD_W))), y)
+}
+
+// The left of the edge that stretches. At the end of the view it lies over the notes, and further on it is out of reach.
+fn Roll.grip_at(r: Roll, frame: (f64, f64, f64, f64)) -> Option<f64> {
+    if frame.2 > r.grid_w() + 1.0 { .None } else { .Some(std.f64.min(frame.2, r.grid_w() - SHAPE_GRIP_W)) }
+}
+
+/// The handle of the frame at a place in the grid.
+fn Roll.shape_at(r: Roll, x: f64, y: f64) -> Option<ShapeTool> {
+    let .Some(f) = r.frame() else { return .None }
+    let (left, top) = r.pads_at(f)
+    if y >= top && y < top + SHAPE_PAD_H && x >= left && x < left + SHAPE_PADS.len().to_f64() * SHAPE_PAD_W { return .Some(SHAPE_PADS[((x - left) / SHAPE_PAD_W).to_u64()]) }
+    let reach = if r.finger { 16.0 } else { SHAPE_GRIP_W }
+    if r.grip_at(f) is .Some(from) && x >= from && x < from + reach && y >= f.1 && y < f.3 { .Some(.Stretch) } else { .None }
+}
+
+/// Shows what a drag of a handle makes of the notes chosen when it began. False where letting go changes nothing.
+fn Roll.shape(mut r: Roll, tool: ShapeTool, d: RollDrag, t: Touch) -> bool {
+    let mine = [d.list[i] for i in 0..d.list.len() if d.picked[i]]
+    if mine.is_empty() { return false }
+    let up = (d.from.y - t.y) / COLUMN_H
+    let (first, last) = (first_start(mine), last_end(mine))
+    let values: Vec<f64> = match tool {
+        .Stretch => {
+            let end = std.f64.max(first + r.some_unit(), r.near(last + r.origin + r.beat_at(t.x) - d.beat, r.unit(t.alt)) - r.origin)
+            // No further than the clip, unless they are outside already.
+            end = std.f64.min(end, std.f64.max(last, r.to - r.origin))
+            // With the lengths kept, the note that ends last still ends at the pointer.
+            let held = 0.0f64
+            if t.shift { for n in mine { if n.start + n.length == last { held = std.f64.max(held, n.length) } } }
+            let span = last - held - first
+            [if span > notes.MIN_LENGTH { std.f64.max(0.0, end - held - first) / span * 100.0 } else { 100.0 }, if t.shift { 1.0 } else { 0.0 }]
+        }
+        .Line | .Curve | .Spread => [std.f64.max(-1.0, up)]
+        .Wave => [up, std.f64.clamp(2.0 + std.f64.round((t.x - d.from.x) / WAVE_PX), 1.0, 16.0)]
+        .Split => [std.f64.clamp(1.0 + std.f64.round((d.from.y - t.y) / PART_PX), 1.0, MOST_PARTS)]
+        .Meet => {
+            let by = (t.x - d.from.x) / r.zoom
+            // In steps of a 1/128 note.
+            [if t.alt { by } else { std.f64.round(by * 32.0) / 32.0 }]
+        }
+        .Join => []
+    }
+    let made = tool.run(mine, values) catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => return false }
+    r.stretched = if tool is .Stretch { .Some(Stretched { from: first, to: last, factor: values[0] / 100.0 }) } else { .None }
+    r.shape_text = tool.told(values)
+    let end = r.to - r.origin
+    let xs = [(d.list[i], false) for i in 0..d.list.len() if !d.picked[i]]
+    for n in made { xs.push((notes.Note { length: std.f64.min(n.length, std.f64.max(notes.MIN_LENGTH, std.f64.max(end, last) - n.start)), ..n }, true)) }
+    r.preview(move xs)
+}
+
+/// What a click on a handle does: the tools that need no number act at once.
+fn Roll.click_shape(mut r: Roll, tool: ShapeTool, d: RollDrag) {
+    if !(tool is .Meet | .Join) {
+        r.notice = tool.hint()
+        return
+    }
+    if !r.shape(tool, d, d.from) {
+        r.list = d.list.clone()
+        r.picked = d.picked.clone()
+        return
+    }
+    if r.list == d.list { r.notice = if tool is .Join { "No chosen notes of one pitch touch." } else { "Their ends meet already." } }
+    r.finish(d.list)
+}
+
+// The status line during a drag.
+priv fn ShapeTool.told(t: ShapeTool, values: [f64]) -> str {
+    match t {
+        .Stretch => "${short_number(values[0], 1)}% as long. ${if values[1] == 1.0 { "The notes keep their lengths." } else { "Shift keeps the lengths of the notes. Alt ignores the grid." }}"
+        .Line | .Curve | .Spread => "${t.name()}: ${percent_text(values[0])}"
+        .Wave => "${values[1].to_u32()} ${if values[1] == 1.0 { "wave" } else { "waves" }}, ${percent_text(values[0])}. Drag sideways for more or fewer."
+        .Split => "${values[0].to_u32()} ${if values[0] == 1.0 { "part" } else { "parts" }}"
+        .Meet => "Overlap: ${if values[0] < 0.0 { "\u{2212}" } else { "" }}${short_number(std.f64.abs(values[0]), 3)} beats"
+        .Join => t.hint()
+    }
+}
+
+priv fn percent_text(x: f64) -> str { "${if x < 0.0 { "\u{2212}" } else { "+" }}${std.f64.round(std.f64.abs(x) * 100.0).to_u32()}%" }
+
+/// What the status line says over a handle.
+fn ShapeTool.hint(t: ShapeTool) -> str {
+    match t {
+        .Stretch => "Drag to stretch or squeeze the notes. Shift keeps their lengths. Alt ignores the grid."
+        .Line => "Drag up to make the notes louder and louder, or down for softer and softer."
+        .Curve => "Drag up to make the notes swell in the middle, or down for the reverse."
+        .Wave => "Drag up or down for the depth of a wave in the velocities, and sideways for more waves."
+        .Spread => "Drag up to push soft and loud notes further apart, or down to bring them together."
+        .Split => "Drag up or down to split each note into equal parts."
+        .Meet => "Click to let each note last until the next. Drag sideways for an overlap or a gap."
+        .Join => "Click to join notes of one pitch that touch."
+    }
+}
+
+// The wheels
+
+/// The wheels of the clip with the part under stretched notes stretched along.
+fn Roll.wheels_along(r: Roll, s: Stretched) -> session.Wheels {
+    session.Wheels {
+        bend: stretch_curve(r.wheels.bend, s), modulation: stretch_curve(r.wheels.modulation, s), pressure: stretch_curve(r.wheels.pressure, s)
+    }
+}
+
+// What comes after the notes stays where it is, with what it was there.
+priv fn stretch_curve(xs: [session.Point], s: Stretched) -> Vec<session.Point> {
+    if xs.len == 0 || !(xs.any({ p => p.beat > s.from + SAME && p.beat < s.to - SAME })) && curve_at(xs, s.from, true) == curve_at(xs, s.to, false) { return xs.to_vec() }
+    let end = s.from + (s.to - s.from) * s.factor
+    let out = [p for p in xs if p.beat < s.from - SAME]
+    if out.len() > 0 && curve_at(xs, s.from, false) != curve_at(xs, s.from, true) { out.push(session.Point { beat: s.from, value: curve_at(xs, s.from, false) }) }
+    out.push(session.Point { beat: s.from, value: curve_at(xs, s.from, true) })
+    for p in xs { if p.beat > s.from + SAME && p.beat < s.to - SAME { out.push(session.Point { beat: s.from + (p.beat - s.from) * s.factor, ..p }) } }
+    if end > s.from + SAME { out.push(session.Point { beat: end, value: curve_at(xs, s.to, false) }) }
+    // A squeezed curve goes on as it ended until the old end.
+    let rest = std.f64.max(end, s.to)
+    if xs[xs.len - 1].beat > s.to + SAME {
+        if rest > end + SAME { out.push(session.Point { beat: rest, value: curve_at(xs, s.to, false) }) }
+        for p in xs { if p.beat > rest + SAME { out.push(p) } }
+    }
+    out
+}
+
+// Drawing
+
+/// Draws the frame and its handles over the notes.
+fn paint_shapes(mut v: ui.View<Msg>, r: Roll) {
+    let .Some(f) = r.frame() else { return }
+    let hand: Option<ShapeTool> = match if r.drag is .Some(d) { d.grab } else { r.hover } { .Shape { tool } => .Some(tool), _ => .None }
+    let moving = r.drag.is_some()
+    let (x0, y0) = (std.f64.max(-2.0, std.f64.floor(f.0) - 1.0), std.f64.max(-2.0, f.1 - 1.0))
+    let (x1, y1) = (std.f64.min(r.grid_w() + 2.0, std.f64.floor(f.2) + 1.0), std.f64.min(r.grid_h() + 2.0, f.3))
+    let _ = v.paint_rect(ui.PaintRect {
+        at: ui.Rect.new(x0.to_f32(), y0.to_f32(), (x1 - x0).to_f32(), (y1 - y0).to_f32()), fill: ui.Color.clear(), border_w: 1.0, border_color: rgb(ON_EDGE)
+    })
+    if r.grip_at(f) is .Some(from) { block(mut v, std.f64.floor(from) + 1.0, y0, SHAPE_GRIP_W - 1.0, y1 - y0, rgb(ON).with_alpha(if hand == .Some(.Stretch) { 1.0 } else { 0.55 })) }
+    // A drag of the notes themselves needs none.
+    if moving && hand.is_none() { return }
+    let (left, top) = r.pads_at(f)
+    let wide = SHAPE_PADS.len().to_f64() * SHAPE_PAD_W
+    block(mut v, left, top, wide, SHAPE_PAD_H, rgb(DETAIL_RULE))
+    for i in 0..SHAPE_PADS.len() { block(mut v, left + i.to_f64() * SHAPE_PAD_W + 1.0, top + 1.0, SHAPE_PAD_W - 2.0, SHAPE_PAD_H - 2.0, rgb(if hand == .Some(SHAPE_PADS[i]) { ON } else { BUTTON })) }
+    v.canvas_static("shapes", ui.Size { w: r.grid_w().to_f32(), h: r.grid_h().to_f32() }, |mut c| {
+        for i in 0..SHAPE_PADS.len() {
+            let pen = ui.canvas.StrokeStyle { width: 1.5, ink: rgb(if hand == .Some(SHAPE_PADS[i]) { WHITE } else { TEXT }) }
+            for line in SHAPE_PADS[i].picture() {
+                for k in 1..line.len() {
+                    let (a, b) = (line[k - 1], line[k])
+                    c.line(ui.canvas.Pt.new((left + i.to_f64() * SHAPE_PAD_W + a.0).to_f32(), (top + a.1).to_f32()), ui.canvas.Pt.new((left + i.to_f64() * SHAPE_PAD_W + b.0).to_f32(), (top + b.1).to_f32()), pen)
+                }
+            }
+        }
+    })
+}
+
+// The lines of the picture on a pad.
+priv fn ShapeTool.picture(t: ShapeTool) -> Vec<Vec<(f64, f64)>> {
+    match t {
+        .Line => [[(4.0, 13.0), (16.0, 5.0)]]
+        .Curve => [[(4.0 + i.to_f64() * 2.0, 13.0 - 8.0 * std.f64.sin(std.f64.PI * i.to_f64() / 6.0)) for i in 0..7u64]]
+        .Wave => [[(4.0 + i.to_f64(), 9.0 - 4.0 * std.f64.sin(2.0 * std.f64.PI * i.to_f64() / 12.0)) for i in 0..13u64]]
+        .Spread => [[(10.0, 3.0), (10.0, 15.0)], [(7.0, 6.0), (10.0, 3.0), (13.0, 6.0)], [(7.0, 12.0), (10.0, 15.0), (13.0, 12.0)]]
+        .Split => [[(4.0, 9.0), (8.0, 9.0)], [(12.0, 9.0), (16.0, 9.0)], [(10.0, 4.0), (10.0, 14.0)]]
+        .Meet => [[(4.0, 6.0), (10.0, 6.0)], [(10.0, 12.0), (16.0, 12.0)], [(10.0, 4.0), (10.0, 14.0)]]
+        .Join => [[(4.0, 6.0), (4.0, 12.0)], [(4.0, 9.0), (16.0, 9.0)], [(16.0, 6.0), (16.0, 12.0)]]
+        .Stretch => []
+    }
+}

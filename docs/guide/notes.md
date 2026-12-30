@@ -60,6 +60,25 @@ reaches the clip boundary or another note of the same pitch.
 You hear a note while you draw, hold or drag it. Switch off **Hear** to write in silence. The
 piano keys on the left always play, and you can slide along them.
 
+## Stretch and shape notes by hand
+
+Select two notes or more, with **Select** on. A frame appears around them, with a bar at its right
+edge and a row of small buttons above. Point at one and the line at the bottom says what it does.
+Esc during a drag puts everything back, and each drag is one step to undo.
+
+| To do this | Try this |
+| --- | --- |
+| Play a phrase in half or twice the time | Drag the bar at the right edge. Hold Shift to keep the notes as long as they are, or Alt to ignore the grid. Bends, the modulation wheel and pressure under the notes stretch along. |
+| Draw a crescendo | Drag the first button up, or down for softer and softer. |
+| Swell in the middle, or come and go | Drag the second button, a curve, or the third, a wave. Drag the wave sideways for more waves. |
+| Bring soft and loud notes together | Drag the fourth button down. Drag it up to push them further apart. |
+| Split notes into equal parts | Drag the fifth button up. |
+| Let each note last until the next | Click the sixth button. Drag it sideways for an overlap or a gap. |
+| Make one note of several | Click the last button. It joins notes of one pitch that touch. |
+
+The same tools are in the last column of **Change notes…**, with numbers to type. That is also the way with the keyboard,
+or for a single note. [Stretch notes…](app) [Split notes…](app)
+
 ## See only the keys you use
 
 **Fold** leaves out the keys that no open note clip uses, so a melody over four octaves fits in view. With

@@ -1,0 +1,128 @@
+/// Shapes chosen notes with the handles of their frame, and with numbers.
+namespace app;
+
+// Four steps of a scale, a beat each, from beat 0 of the clip.
+priv fn four_steps() -> Vec<notes.Note> { [notes.Note { start: i.to_f64(), length: 1.0, pitch: 60 + 2 * i.to_i32(), velocity: 0.5 } for i in 0..4u64] }
+
+priv fn shape_rig(xs: [notes.Note]) -> RollRig {
+    let r = RollRig.with(xs)
+    r.click(0, r.at(15.0, 70))
+    r.key(CTRL, 97.0)
+    r
+}
+
+// The middle of a handle on the screen.
+priv fn RollRig.handle(r: RollRig, tool: ShapeTool) -> (f64, f64) {
+    let f = r.d.roll.frame() ?? (0.0, 0.0, 0.0, 0.0)
+    let (left, top) = r.d.roll.pads_at(f)
+    let (x, y) = if [p for p in SHAPE_PADS].find_index({ x => x == tool }) is .Some(i) { (left + (i.to_f64() + 0.5) * SHAPE_PAD_W, top + 9.0) } else { ((r.d.roll.grip_at(f) ?? 0.0) + 3.0, (f.1 + f.3) / 2.0) }
+    (GRID_X + x, GRID_Y + y)
+}
+
+priv fn RollRig.pull_shape(mut r: RollRig, mods: u32, tool: ShapeTool, dx: f64, dy: f64) {
+    let at = r.handle(tool)
+    r.drag(mods, at, (at.0 + dx, at.1 + dy))
+}
+
+test "the right edge of the frame stretches notes, to half and back" {
+    let r = shape_rig(four_steps())
+    let before = r.d.now.clone()
+    // A beat is 64 pixels.
+    r.pull_shape(0, .Stretch, -128.0, 0.0)
+    assert listed(r.d.now) == "C4:0+0.5 D4:0.5+0.5 E4:1+0.5 F#4:1.5+0.5" && r.d.past.len() == 1 && r.d.roll.chosen().len() == 4
+    r.pull_shape(0, .Stretch, 128.0, 0.0)
+    assert r.d.now == before && r.d.past.len() == 2
+    // Shift keeps the lengths, and the last note still ends at the pointer.
+    r.pull_shape(SHIFT, .Stretch, 192.0, 0.0)
+    assert listed(r.d.now) == "C4:0+1 D4:2+1 E4:4+1 F#4:6+1"
+    r.pull_shape(SHIFT, .Stretch, -192.0, 0.0)
+    assert r.d.now == before
+    // On the grid of sixteenths, or free with Alt. No further than the clip.
+    r.pull_shape(ALT, .Stretch, 13.0, 0.0)
+    assert short_number(r.d.now[3].start + r.d.now[3].length, 3) == "4.203"
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 97.0)
+    r.pull_shape(0, .Stretch, 2000.0, 0.0)
+    assert listed(r.d.now) == "C4:0+4 D4:4+4 E4:8+4 F#4:12+4"
+    // Escape takes back what shows.
+    let (at, past) = (r.handle(.Stretch), r.d.past.len())
+    r.press(0, at)
+    r.send(3, 0, at.0 - 200.0, at.1)
+    assert r.d.roll.hint().contains("% as long")
+    r.key(0, 27.0)
+    r.lift(0, at)
+    assert r.d.past.len() == past
+}
+
+priv fn loudness_of(r: RollRig) -> str { std.text.join([short_number(n.velocity, 2) for n in r.d.now], " ") }
+
+test "the handles put velocities on a line, a curve and a wave, and push them apart and together" {
+    // Half the height of the strip is 27 pixels.
+    for (tool, dx, dy, want) in [
+        (ShapeTool.Line, 0.0f64, -13.5f64, "0.25 0.42 0.58 0.75"), (.Line, 0.0, 13.5, "0.75 0.58 0.42 0.25"), (.Curve, 0.0, -13.5, "0.5 0.72 0.72 0.5")
+        (.Wave, -40.0, -13.5, "0.5 0.72 0.28 0.5")
+    ] {
+        let r = shape_rig(four_steps())
+        r.pull_shape(0, tool, dx, dy)
+        assert loudness_of(r) == want
+        assert r.d.past.len() == 1 && r.d.roll.chosen().len() == 4
+    }
+    let uneven = four_steps()
+    uneven[0].velocity = 0.3
+    uneven[3].velocity = 0.7
+    let r = shape_rig(uneven)
+    r.pull_shape(0, .Spread, 0.0, 27.0)
+    assert loudness_of(r) == "0.4 0.5 0.5 0.6"
+    r.pull_shape(0, .Spread, 0.0, -54.0)
+    assert loudness_of(r) == "0.3 0.5 0.5 0.7" && r.d.past.len() == 2
+}
+
+test "notes are split and joined, and their ends meet" {
+    let r = shape_rig([roll_note(0.0, 1.0, 60), roll_note(1.5, 1.0, 64)])
+    r.pull_shape(0, .Split, 0.0, -30.0)
+    assert listed(r.d.now) == "C4:0+0.25 C4:0.25+0.25 C4:0.5+0.25 C4:0.75+0.25 E4:1.5+0.25 E4:1.75+0.25 E4:2+0.25 E4:2.25+0.25"
+    r.click(0, r.handle(.Join))
+    assert listed(r.d.now) == "C4:0+1 E4:1.5+1" && r.d.past.len() == 2
+    r.click(0, r.handle(.Join))
+    assert r.d.past.len() == 2 && r.d.roll.notice == "No chosen notes of one pitch touch."
+    r.click(0, r.handle(.Meet))
+    assert listed(r.d.now) == "C4:0+1.5 E4:1.5+1"
+    // An overlap of a quarter of a beat, and the last note stays.
+    r.pull_shape(0, .Meet, 16.0, 0.0)
+    assert listed(r.d.now) == "C4:0+1.75 E4:1.5+1" && r.d.past.len() == 4
+    // A handle that needs a drag says so and changes nothing.
+    r.click(0, r.handle(.Line))
+    assert r.d.past.len() == 4 && r.d.roll.notice.starts_with("Drag up") && r.d.roll.chosen().len() == 2
+}
+
+test "bends and pressure stretch with the notes in one undo step, with the pointer and by number" {
+    let (r, first, _) = two_clips()
+    let wheels = session.Wheels {
+        bend: [session.Point { beat: 0.0, value: 0.0 }, session.Point { beat: 1.0, value: 0.0 }, session.Point { beat: 2.0, value: 1.0 }, session.Point { beat: 3.5, value: 0.0 }]
+        pressure: [session.Point { beat: 1.5, value: 0.5 }]
+    }
+    assert r.m.song.set_clip_notes(first, [roll_note(1.0, 1.0, 60), roll_note(2.0, 1.0, 64)]) && r.m.song.set_clip_wheels(first, wheels)
+    r.redraw()
+    let empty = r.spot(4.1, 70)
+    r.click(0, empty.0, empty.1)
+    // To half the length, by number, which shows before Enter applies it.
+    r.run("Stretch notes…")
+    let length = r.control("Length")
+    assert length.2 > 0.0 && notes_of(r, first) == "C4:1+1 E4:2+1"
+    r.key(0, ENTER)
+    assert notes_of(r, first) == "C4:1+0.5 E4:1.5+0.5"
+    let half = r.m.song.clip_wheels(first) ?? wheels
+    assert half.pressure[1].beat == 1.25 && half.pressure[1].value == 0.5
+    assert half.bend.view_of().any({ p => p.beat == 1.5 && p.value == 1.0 }) && half.bend[half.bend.len() - 1].beat == 3.5
+    r.key(CTRL, 122.0)
+    assert notes_of(r, first) == "C4:1+1 E4:2+1" && r.m.song.clip_wheels(first) is .Some(w) && w == wheels
+    // With the pointer, a beat further.
+    r.key(CTRL, 97.0)
+    let end = r.spot(7.0, 62)
+    r.drag(0, (end.0 + 3.0, end.1), (r.spot(8.0, 62).0 + 3.0, end.1))
+    assert notes_of(r, first) == "C4:1+1.5 E4:2.5+1.5"
+    let long = r.m.song.clip_wheels(first) ?? wheels
+    assert long.bend.view_of().any({ p => p.beat == 2.5 && p.value == 1.0 }) && long.pressure.view_of().any({ p => p.beat == 1.75 })
+    r.key(CTRL, 122.0)
+    assert notes_of(r, first) == "C4:1+1 E4:2+1" && r.m.song.clip_wheels(first) is .Some(w) && w == wheels
+}
