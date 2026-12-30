@@ -361,6 +361,7 @@ priv fn compare_chain(a: [Device], b: [Device], of: str) -> Option<str> {
 priv fn device_change(a: Device, b: Device, of: str) -> str {
     let what = device_word(b)
     if a.on != b.on { return if b.on { "Switch $what of $of on" } else { "Switch $what of $of off" } }
+    if b.kind == catalog.SAMPLED && a.zones() != b.zones() { return "Change the zones of $what on $of" }
     if a.params.len() == b.params.len() {
         let changed = [i for i in 0..b.params.len() if a.params[i] != b.params[i]]
         if changed.len() == 1 && catalog.param(b.kind, changed[0].to_u32()) is .Some(x) { return "Change ${x.name} of $what on $of" }
