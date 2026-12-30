@@ -1,0 +1,157 @@
+/// Every entry. Ids are permanent: add new ones, but never rename or reuse one.
+namespace sounds
+
+/// The whole library: one-shots by category, then loops by set.
+pub const SOUNDS: [Sound; 79] = [
+    Sound { id: "kick-round", name: "Round Kick", category: .Kick, tags: "deep soft warm", stereo: false, recipe: .Shot(.KickRound) },
+    Sound { id: "kick-punch", name: "Punch Kick", category: .Kick, tags: "house club solid", stereo: false, recipe: .Shot(.KickPunch) },
+    Sound { id: "kick-dust", name: "Dusty Kick", category: .Kick, tags: "lofi hiphop vintage", stereo: false, recipe: .Shot(.KickDust) },
+    Sound { id: "kick-long", name: "Long Kick", category: .Kick, tags: "sub boom trap tuned", stereo: false, root: .Some(29), recipe: .Shot(.KickLong) },
+    Sound { id: "kick-hard", name: "Hard Kick", category: .Kick, tags: "techno distorted loud", stereo: false, recipe: .Shot(.KickHard) },
+    Sound { id: "kick-tight", name: "Tight Kick", category: .Kick, tags: "short fast breaks", stereo: false, recipe: .Shot(.KickTight) },
+    Sound { id: "kick-click", name: "Click Kick", category: .Kick, tags: "short clean minimal", stereo: false, recipe: .Shot(.KickRack) },
+    Sound { id: "snare-crisp", name: "Crisp Snare", category: .Snare, tags: "bright trap clean", stereo: false, recipe: .Shot(.SnareCrisp) },
+    Sound { id: "snare-fat", name: "Fat Snare", category: .Snare, tags: "heavy rock wide", stereo: false, recipe: .Shot(.SnareFat) },
+    Sound { id: "snare-dust", name: "Dusty Snare", category: .Snare, tags: "lofi hiphop vintage", stereo: false, recipe: .Shot(.SnareDust) },
+    Sound { id: "snare-crack", name: "Crack Snare", category: .Snare, tags: "sharp fast breaks", stereo: false, recipe: .Shot(.SnareCrack) },
+    Sound { id: "snare-gated", name: "Gated Snare", category: .Snare, tags: "room big eighties", stereo: true, recipe: .Shot(.SnareGated) },
+    Sound { id: "snare-brush", name: "Brush Snare", category: .Snare, tags: "soft jazz quiet", stereo: false, recipe: .Shot(.SnareBrush) },
+    Sound { id: "clap-room", name: "Room Clap", category: .Clap, tags: "house natural space", stereo: true, recipe: .Shot(.ClapRoom) },
+    Sound { id: "clap-tight", name: "Tight Clap", category: .Clap, tags: "short dry trap", stereo: false, recipe: .Shot(.ClapTight) },
+    Sound { id: "clap-wide", name: "Wide Clap", category: .Clap, tags: "big stereo layered", stereo: true, recipe: .Shot(.ClapWide) },
+    Sound { id: "snap", name: "Finger Snap", category: .Clap, tags: "click soft pop", stereo: true, recipe: .Shot(.Snap) },
+    Sound { id: "hat-closed", name: "Closed Hat", category: .Hat, tags: "clean bright cymbal", stereo: false, recipe: .Shot(.HatClosed) },
+    Sound { id: "hat-tight", name: "Tight Hat", category: .Hat, tags: "short thin cymbal", stereo: false, recipe: .Shot(.HatTight) },
+    Sound { id: "hat-dust", name: "Dusty Hat", category: .Hat, tags: "lofi hiphop vintage cymbal", stereo: false, recipe: .Shot(.HatDust) },
+    Sound { id: "hat-pedal", name: "Pedal Hat", category: .Hat, tags: "soft foot cymbal", stereo: false, recipe: .Shot(.HatPedal) },
+    Sound { id: "hat-open", name: "Open Hat", category: .Hat, tags: "house bright cymbal", stereo: true, recipe: .Shot(.HatOpen) },
+    Sound { id: "hat-sizzle", name: "Sizzle Hat", category: .Hat, tags: "long airy cymbal", stereo: true, recipe: .Shot(.HatSizzle) },
+    Sound { id: "ride", name: "Ride", category: .Hat, tags: "long metal cymbal", stereo: true, recipe: .Shot(.Ride) },
+    Sound { id: "tom-low", name: "Low Tom", category: .Tom, tags: "deep fill", stereo: false, recipe: .Shot(.TomLow) },
+    Sound { id: "tom-mid", name: "Mid Tom", category: .Tom, tags: "fill", stereo: false, recipe: .Shot(.TomMid) },
+    Sound { id: "tom-high", name: "High Tom", category: .Tom, tags: "fill", stereo: false, recipe: .Shot(.TomHigh) },
+    Sound { id: "tom-drop", name: "Drop Tom", category: .Tom, tags: "electronic falling synth", stereo: false, recipe: .Shot(.TomDrop) },
+    Sound { id: "rim", name: "Rim", category: .Percussion, tags: "stick dry click", stereo: false, recipe: .Shot(.Rim) },
+    Sound { id: "shaker", name: "Shaker", category: .Percussion, tags: "soft groove hand", stereo: false, recipe: .Shot(.Shaker) },
+    Sound { id: "tambourine", name: "Tambourine", category: .Percussion, tags: "jingle bright hand", stereo: true, recipe: .Shot(.Tambourine) },
+    Sound { id: "conga-low", name: "Low Conga", category: .Percussion, tags: "hand skin latin", stereo: false, recipe: .Shot(.CongaLow) },
+    Sound { id: "conga-high", name: "High Conga", category: .Percussion, tags: "hand skin latin", stereo: false, recipe: .Shot(.CongaHigh) },
+    Sound { id: "woodblock", name: "Woodblock", category: .Percussion, tags: "wood dry", stereo: false, recipe: .Shot(.Woodblock) },
+    Sound { id: "clave", name: "Clave", category: .Percussion, tags: "wood bright latin", stereo: false, recipe: .Shot(.Clave) },
+    Sound { id: "bell-block", name: "Bell Block", category: .Percussion, tags: "metal cowbell synth", stereo: false, recipe: .Shot(.BellBlock) },
+    Sound { id: "triangle", name: "Triangle", category: .Percussion, tags: "metal ringing high", stereo: false, recipe: .Shot(.Triangle) },
+    Sound { id: "bass-sub", name: "Sub Bass", category: .Bass, tags: "deep sine clean", stereo: false, root: .Some(36), recipe: .Shot(.BassSub) },
+    Sound { id: "bass-growl", name: "Growl Bass", category: .Bass, tags: "dark detuned buzzing", stereo: false, root: .Some(36), recipe: .Shot(.BassReese) },
+    Sound { id: "bass-round", name: "Round Bass", category: .Bass, tags: "analogue short house", stereo: false, root: .Some(36), recipe: .Shot(.BassRound) },
+    Sound { id: "bass-upright", name: "Upright Bass", category: .Bass, tags: "plucked acoustic jazz", stereo: false, root: .Some(36), recipe: .Shot(.BassUpright) },
+    Sound { id: "bass-squelch", name: "Squelch Bass", category: .Bass, tags: "resonant acid filter", stereo: false, root: .Some(36), recipe: .Shot(.BassSquelch) },
+    Sound { id: "stab-minor", name: "Minor Stab", category: .Stab, tags: "chord house saw", stereo: true, root: .Some(48), recipe: .Shot(.StabMinor) },
+    Sound { id: "stab-organ", name: "Organ Stab", category: .Stab, tags: "chord house short", stereo: true, root: .Some(48), recipe: .Shot(.StabOrgan) },
+    Sound { id: "stab-brass", name: "Brass Stab", category: .Stab, tags: "chord bold horns", stereo: true, root: .Some(48), recipe: .Shot(.StabBrass) },
+    Sound { id: "stab-glass", name: "Glass Stab", category: .Stab, tags: "chord bell ringing", stereo: true, root: .Some(60), recipe: .Shot(.StabGlass) },
+    Sound { id: "stab-strings", name: "String Stab", category: .Stab, tags: "chord orchestral swell", stereo: true, root: .Some(48), recipe: .Shot(.StabStrings) },
+    Sound { id: "riser-noise", name: "Noise Riser", category: .Riser, tags: "sweep build tension", stereo: true, recipe: .Shot(.RiserNoise) },
+    Sound { id: "riser-tone", name: "Tone Riser", category: .Riser, tags: "pitch build tension", stereo: true, recipe: .Shot(.RiserTone) },
+    Sound { id: "riser-reverse", name: "Reverse Crash", category: .Riser, tags: "cymbal backwards swell", stereo: true, recipe: .Shot(.RiserReverse) },
+    Sound { id: "impact-boom", name: "Boom", category: .Impact, tags: "deep cinematic hit", stereo: true, root: .Some(29), recipe: .Shot(.ImpactBoom) },
+    Sound { id: "impact-crash", name: "Crash", category: .Impact, tags: "cymbal bright long", stereo: true, recipe: .Shot(.ImpactCrash) },
+    Sound { id: "impact-fall", name: "Falling Hit", category: .Impact, tags: "sweep down drop", stereo: true, recipe: .Shot(.ImpactFall) },
+    Sound { id: "impact-metal", name: "Metal Hit", category: .Impact, tags: "dark bell cinematic", stereo: true, recipe: .Shot(.ImpactMetal) },
+    Sound { id: "impact-horn", name: "Horn Hit", category: .Impact, tags: "brass cinematic heavy", stereo: true, root: .Some(48), recipe: .Shot(.ImpactHorn) },
+    Sound {
+        id: "attic-drums", name: "Attic Drums", category: .DrumLoop, tags: "lofi hiphop dusty swing boom vintage", stereo: true
+        timing: .Some(Loop { set: "Attic", tempo: 84.0, beats: 8, key: "D minor" }), recipe: .Loop(.Attic, .Drums)
+    },
+    Sound {
+        id: "attic-bass", name: "Attic Bass", category: .BassLoop, tags: "lofi hiphop dusty upright plucked walking", stereo: false, root: .Some(38)
+        timing: .Some(Loop { set: "Attic", tempo: 84.0, beats: 16, key: "D minor" }), recipe: .Loop(.Attic, .Bass)
+    },
+    Sound {
+        id: "attic-chords", name: "Attic Chords", category: .ChordLoop, tags: "lofi hiphop dusty electric keys jazzy warm", stereo: true, root: .Some(38)
+        timing: .Some(Loop { set: "Attic", tempo: 84.0, beats: 16, key: "D minor" }), recipe: .Loop(.Attic, .Chords)
+    },
+    Sound {
+        id: "attic-texture", name: "Attic Texture", category: .Texture, tags: "lofi hiphop dusty crackle vinyl pad", stereo: true, root: .Some(38)
+        timing: .Some(Loop { set: "Attic", tempo: 84.0, beats: 16, key: "D minor" }), recipe: .Loop(.Attic, .Texture)
+    },
+    Sound {
+        id: "harbour-drums", name: "Harbour Drums", category: .DrumLoop, tags: "house club groove fourfloor swing clap", stereo: true
+        timing: .Some(Loop { set: "Harbour", tempo: 122.0, beats: 8, key: "G minor" }), recipe: .Loop(.Harbour, .Drums)
+    },
+    Sound {
+        id: "harbour-bass", name: "Harbour Bass", category: .BassLoop, tags: "house club groove round offbeat analogue", stereo: false, root: .Some(31)
+        timing: .Some(Loop { set: "Harbour", tempo: 122.0, beats: 16, key: "G minor" }), recipe: .Loop(.Harbour, .Bass)
+    },
+    Sound {
+        id: "harbour-chords", name: "Harbour Chords", category: .ChordLoop, tags: "house club groove stab echo saw", stereo: true, root: .Some(31)
+        timing: .Some(Loop { set: "Harbour", tempo: 122.0, beats: 16, key: "G minor" }), recipe: .Loop(.Harbour, .Chords)
+    },
+    Sound {
+        id: "harbour-texture", name: "Harbour Texture", category: .Texture, tags: "house club groove pumping noise air", stereo: true, root: .Some(31)
+        timing: .Some(Loop { set: "Harbour", tempo: 122.0, beats: 16, key: "G minor" }), recipe: .Loop(.Harbour, .Texture)
+    },
+    Sound {
+        id: "undertow-drums", name: "Undertow Drums", category: .DrumLoop, tags: "trap dark halftime rolls hats sparse", stereo: true
+        timing: .Some(Loop { set: "Undertow", tempo: 140.0, beats: 8, key: "F minor" }), recipe: .Loop(.Undertow, .Drums)
+    },
+    Sound {
+        id: "undertow-bass", name: "Undertow Bass", category: .BassLoop, tags: "trap dark halftime sub slide heavy", stereo: false, root: .Some(29)
+        timing: .Some(Loop { set: "Undertow", tempo: 140.0, beats: 16, key: "F minor" }), recipe: .Loop(.Undertow, .Bass)
+    },
+    Sound {
+        id: "undertow-chords", name: "Undertow Chords", category: .ChordLoop, tags: "trap dark halftime bells glass sad", stereo: true, root: .Some(29)
+        timing: .Some(Loop { set: "Undertow", tempo: 140.0, beats: 16, key: "F minor" }), recipe: .Loop(.Undertow, .Chords)
+    },
+    Sound {
+        id: "undertow-texture", name: "Undertow Texture", category: .Texture, tags: "trap dark halftime drone wind low", stereo: true, root: .Some(29)
+        timing: .Some(Loop { set: "Undertow", tempo: 140.0, beats: 16, key: "F minor" }), recipe: .Loop(.Undertow, .Texture)
+    },
+    Sound {
+        id: "slipstream-drums", name: "Slipstream Drums", category: .DrumLoop, tags: "breaks fast drumandbass breakbeat ghost", stereo: true
+        timing: .Some(Loop { set: "Slipstream", tempo: 174.0, beats: 8, key: "E minor" }), recipe: .Loop(.Slipstream, .Drums)
+    },
+    Sound {
+        id: "slipstream-bass", name: "Slipstream Bass", category: .BassLoop, tags: "breaks fast drumandbass growl dark detuned", stereo: false, root: .Some(28)
+        timing: .Some(Loop { set: "Slipstream", tempo: 174.0, beats: 16, key: "E minor" }), recipe: .Loop(.Slipstream, .Bass)
+    },
+    Sound {
+        id: "slipstream-chords", name: "Slipstream Chords", category: .ChordLoop, tags: "breaks fast drumandbass pad wide lush", stereo: true, root: .Some(28)
+        timing: .Some(Loop { set: "Slipstream", tempo: 174.0, beats: 16, key: "E minor" }), recipe: .Loop(.Slipstream, .Chords)
+    },
+    Sound {
+        id: "slipstream-texture", name: "Slipstream Texture", category: .Texture, tags: "breaks fast drumandbass glass echo shimmer", stereo: true, root: .Some(28)
+        timing: .Some(Loop { set: "Slipstream", tempo: 174.0, beats: 16, key: "E minor" }), recipe: .Loop(.Slipstream, .Texture)
+    },
+    Sound {
+        id: "boulevard-drums", name: "Boulevard Drums", category: .DrumLoop, tags: "synthwave retro night gated toms fill", stereo: true
+        timing: .Some(Loop { set: "Boulevard", tempo: 104.0, beats: 8, key: "C minor" }), recipe: .Loop(.Boulevard, .Drums)
+    },
+    Sound {
+        id: "boulevard-bass", name: "Boulevard Bass", category: .BassLoop, tags: "synthwave retro night pulsing eighths analogue", stereo: false, root: .Some(36)
+        timing: .Some(Loop { set: "Boulevard", tempo: 104.0, beats: 16, key: "C minor" }), recipe: .Loop(.Boulevard, .Bass)
+    },
+    Sound {
+        id: "boulevard-chords", name: "Boulevard Chords", category: .ChordLoop, tags: "synthwave retro night arpeggio saw bright", stereo: true, root: .Some(36)
+        timing: .Some(Loop { set: "Boulevard", tempo: 104.0, beats: 16, key: "C minor" }), recipe: .Loop(.Boulevard, .Chords)
+    },
+    Sound {
+        id: "boulevard-texture", name: "Boulevard Texture", category: .Texture, tags: "synthwave retro night strings high wide", stereo: true, root: .Some(36)
+        timing: .Some(Loop { set: "Boulevard", tempo: 104.0, beats: 16, key: "C minor" }), recipe: .Loop(.Boulevard, .Texture)
+    },
+    Sound {
+        id: "courtyard-drums", name: "Courtyard Drums", category: .DrumLoop, tags: "afro latin sunny hand percussion conga", stereo: true
+        timing: .Some(Loop { set: "Courtyard", tempo: 100.0, beats: 8, key: "F major" }), recipe: .Loop(.Courtyard, .Drums)
+    },
+    Sound {
+        id: "courtyard-bass", name: "Courtyard Bass", category: .BassLoop, tags: "afro latin sunny round warm sub", stereo: false, root: .Some(41)
+        timing: .Some(Loop { set: "Courtyard", tempo: 100.0, beats: 16, key: "F major" }), recipe: .Loop(.Courtyard, .Bass)
+    },
+    Sound {
+        id: "courtyard-chords", name: "Courtyard Chords", category: .ChordLoop, tags: "afro latin sunny guitar plucked mallet", stereo: true, root: .Some(41)
+        timing: .Some(Loop { set: "Courtyard", tempo: 100.0, beats: 16, key: "F major" }), recipe: .Loop(.Courtyard, .Chords)
+    },
+    Sound {
+        id: "courtyard-texture", name: "Courtyard Texture", category: .Texture, tags: "afro latin sunny mallet rain soft", stereo: true, root: .Some(41)
+        timing: .Some(Loop { set: "Courtyard", tempo: 100.0, beats: 16, key: "F major" }), recipe: .Loop(.Courtyard, .Texture)
+    },
+]
