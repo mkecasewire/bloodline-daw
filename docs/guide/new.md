@@ -9,6 +9,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
+- **Zoom with Ctrl and + or -.** They zoom the song in and out, as **+** and **-** alone do. The browser no longer makes the whole page
+  larger with them; choose the size of the interface in the preferences instead. [Preferences: Appearance](app)
+  Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make a synth or a drum speak.** The new effect **Vowels** says "ah" or "yoy", moved by hand, in time with the song or by the

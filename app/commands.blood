@@ -7,7 +7,7 @@ pub struct Command {
     pub msg: Msg
     /// The shortcut as people read it, unless they chose another one. `parse_keys` in shortcuts.blood reads it.
     pub keys: str = ""
-    /// A second one, such as Backspace beside Delete.
+    /// Others that do the same, such as Backspace beside Delete, with ", " between them.
     pub also: str = ""
     pub reach: Reach = .Song
     pub needs: Need = .Nothing
@@ -15,6 +15,13 @@ pub struct Command {
     pub lanes: bool = false
     /// It works on the chosen track, whose row comes into view.
     pub track: bool = false
+}
+
+/// All shortcuts that the table gives a command, the one that people read first.
+pub fn Command.own_keys(c: Command) -> Vec<str> {
+    let out = [c.keys.clone()]
+    for x in c.also.split(", ") { out.push(x.clone()) }
+    out
 }
 
 /// Where a shortcut works: not while typing, also in the text fields of the app, or also in the panels that the page itself shows.
@@ -210,8 +217,8 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Show the whole song", keys: "W", msg: .FitSong, lanes: true },
         Command { name: "Zoom to the selection", keys: "Z", msg: .View { action: .FitSelection }, lanes: true },
         Command { name: "Zoom back", keys: "Shift+Z", msg: .View { action: .Back }, lanes: true },
-        Command { name: "Zoom in", keys: "+", also: "Shift++", msg: .View { action: .In }, lanes: true },
-        Command { name: "Zoom out", keys: "-", msg: .View { action: .Out }, lanes: true },
+        Command { name: "Zoom in", keys: "+", also: "Shift++, Ctrl++, Ctrl+Shift++, Ctrl+=", msg: .View { action: .In }, lanes: true },
+        Command { name: "Zoom out", keys: "-", also: "Ctrl+-", msg: .View { action: .Out }, lanes: true },
         Command { name: "Scroll to earlier in the song", keys: "Page Up", msg: .View { action: .Previous }, lanes: true },
         Command { name: "Scroll to later in the song", keys: "Page Down", msg: .View { action: .Next }, lanes: true },
         Command { name: "Name this part", keys: "Shift+M", msg: .Part { msg: .Add }, lanes: true },
