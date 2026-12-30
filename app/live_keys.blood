@@ -1,0 +1,197 @@
+/// Recording what is played by hand as a clip of notes: arming the track, the notes of the take and where they land.
+namespace app;
+
+/// Tells the host that the next take has notes: 1 beside audio, 2 without.
+priv const TAKE_NOTES: u32 = 171
+priv const MOST_PLAYED: u64 = 50000
+/// Notes that start up to this many beats before the take belong to its first beat.
+priv const EARLY_START: f64 = 0.5
+/// The same for the next round of a loop.
+priv const EARLY_ROUND: f64 = 0.1
+/// Longer than any take, in seconds.
+const LONGEST_TAKE: f64 = 1000000.0
+
+/// A key that was played, in seconds from the start of the take. Without an end, it is still down.
+@derive(Copy)
+pub struct Played { pub from: f64, pub to: Option<f64> = .None, pub pitch: i32, pub velocity: f64 }
+
+/// Arms an instrument track for notes, or disarms it. It needs no input.
+pub fn Model.arm_keys(mut m: Model, id: u32) {
+    if m.rec.keys == .Some(id) {
+        if m.rec.open { m.drop_keys() } else { m.show_recorder() }
+        return
+    }
+    m.rec.keys = .Some(id)
+    m.show_recorder()
+    choose_track(mut m, id)
+}
+
+/// Lets go of the instrument track. The panel closes unless audio is still armed.
+pub fn Model.drop_keys(mut m: Model) {
+    m.rec.keys = .None
+    m.rec.played.clear()
+    if m.rec.armed.is_none() { m.rec.open = false }
+}
+
+/// Disarms a track that has gone or has lost its instrument.
+pub fn Model.check_keys(mut m: Model) {
+    if m.rec.keys is .Some(id) && !m.taking() && !(m.song.track(id) is .Some(t) && t.instrument.is_some()) { m.drop_keys() }
+}
+
+/// Tells the host about the notes of a take that begins.
+pub fn Model.ask_notes(mut m: Model) {
+    m.rec.played.clear()
+    m.rec.notes = .None
+    if m.rec.keys.is_some() { m.ask(TAKE_NOTES, if m.rec.armed.is_some() { 1.0 } else { 2.0 }) }
+}
+
+/// A key went down or up at a second of the take, as the player heard the song. Before its start it is negative.
+pub fn Model.take_note(mut m: Model, at: f64, pitch: u32, velocity: f64, on: bool) -> bool {
+    if m.rec.keys.is_none() || !(m.rec.stage is .CountIn | .Running) { return false }
+    if !(at.abs() <= LONGEST_TAKE) || pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
+    let key = pitch.to_i32()
+    for p in mut m.rec.played { if p.pitch == key && p.to.is_none() { p.to = .Some(std.f64.max(at, p.from)) } }
+    m.stale = true
+    if !on { return true }
+    if m.rec.played.len() >= MOST_PLAYED { return false }
+    m.rec.played.push(Played { from: at, pitch: key, velocity })
+    true
+}
+
+// A take of notes alone goes round the loop.
+priv fn loop_of(m: Model) -> Option<(f64, f64)> {
+    let p = m.song.project()
+    if m.rec.armed.is_none() && p.loop_on && m.rec.from < p.loop_end { .Some((p.loop_start, p.loop_end)) } else { .None }
+}
+
+/// The beats since the take began, over all rounds of the loop.
+priv fn elapsed(m: Model) -> f64 {
+    let here = m.playhead() - m.rec.from
+    let .Some((a, b)) = loop_of(m) else { return here }
+    // The clock says how often the playhead went round, the playhead where exactly it is.
+    let clock = session.seconds_to_beats((m.clock.now - std.num.min(m.clock.now, m.rec.began)).to_f64() / 1000000000.0, m.bpm())
+    here + std.f64.max(0.0, std.f64.round((clock - here) / (b - a))) * (b - a)
+}
+
+// The round of the loop and the beat of the song, `t` beats into a take that has lasted `whole`.
+priv fn loop_spot(m: Model, t: f64, whole: f64) -> (u64, f64) {
+    let at = m.rec.from + t
+    let .Some((a, b)) = loop_of(m) else { return (0, at) }
+    let round = 0u64
+    let edge = b
+    let beat = at
+    if at >= b {
+        let k = std.f64.floor((at - b) / (b - a))
+        round = k.to_u64() + 1
+        edge = b + (k + 1.0) * (b - a)
+        beat = a + (at - b - k * (b - a))
+    }
+    // Just before the turn, a hand is early for the next round.
+    if at >= edge - EARLY_ROUND && m.rec.from + whole >= edge { (round + 1, a) } else { (round, beat) }
+}
+
+/// The notes of the last round that has any, `whole` beats into the take, and the clip they make.
+pub fn Model.kept_notes(m: Model, whole: f64) -> session.PlayedNotes {
+    let bpm = m.bpm()
+    let step = if !m.rec.on_grid { 0.0 } else if m.step() > 0.0 { m.step() } else { 0.25 }
+    let last = 0u64
+    let xs: Vec<(u64, notes.Note)> = []
+    for p in m.rec.played {
+        let from = session.seconds_to_beats(p.from, bpm)
+        let to = if p.to is .Some(t) { session.seconds_to_beats(t, bpm) } else { whole }
+        if from < 0.0 {
+            // Played in the count-in: only what was meant for the first beat, or is still held there, counts.
+            if from < -EARLY_START && to <= 0.0 { continue }
+            if to <= 0.0 { to -= from }
+            from = 0.0
+        }
+        if from >= whole { continue }
+        let (round, beat) = loop_spot(m, from, whole)
+        let start = if step > 0.0 { std.f64.round(beat / step) * step } else { beat }
+        xs.push((round, notes.Note { start, length: std.f64.max(notes.MIN_LENGTH, to - from), pitch: p.pitch, velocity: p.velocity }))
+        last = std.num.max(last, round)
+    }
+    let turns = loop_of(m)
+    let (now, _) = loop_spot(m, whole, whole)
+    let start = if last > 0 && turns is .Some((a, _)) { a } else { m.rec.from }
+    let end = if turns is .Some((_, b)) && now > 0 { b } else { linear_end(m, m.rec.from + whole) }
+    let kept: Vec<notes.Note> = []
+    for (round, n) in xs {
+        if round != last { continue }
+        // The grid can pull a note over either end.
+        let at = std.f64.max(0.0, if n.start >= end { if last > 0 { 0.0 } else { std.f64.max(0.0, end - step - start) } } else { n.start - start })
+        kept.push(notes.Note { start: at, length: std.f64.max(notes.MIN_LENGTH, std.f64.min(n.length, end - start - at)), ..n })
+    }
+    session.PlayedNotes { start, dur: end - start, notes: kept }
+}
+
+// A clip ends on a bar line, so that it can be repeated, but it does not reach over the next clip.
+priv fn linear_end(m: Model, stop: f64) -> f64 {
+    let bar = m.song.project().beats_per_bar.to_f64()
+    let end = std.f64.max(m.rec.from + 0.25, std.f64.ceil((stop - 0.000001) / bar) * bar)
+    let track = m.rec.keys ?? 0
+    for c in m.song.project().clips {
+        if c.track == track && c.start >= stop { end = std.f64.min(end, c.start) }
+    }
+    std.f64.min(std.f64.max(end, m.rec.from + 0.25), session.MAX_BEATS + bar)
+}
+
+/// Fixes the notes of the take as it ends. Held keys end with it. Stopped during the count-in, there are none.
+pub fn Model.close_notes(mut m: Model) {
+    if m.rec.keys.is_none() { return }
+    m.rec.notes = .Some(if m.rec.stage is .Running { m.kept_notes(elapsed(m)) } else { session.PlayedNotes { start: 0.0, dur: 0.0, notes: [] } })
+    m.rec.played.clear()
+    if m.rec.stage is .Running && m.rec.armed.is_none() && m.rec.notes is .Some(x) && x.notes.is_empty() { m.notice = "No notes were played." }
+}
+
+/// Draws the notes of the take on their lane. The caller's container covers the lanes.
+priv fn draw_played(mut v: ui.View<Msg>, m: Model) {
+    let .Some(id) = m.rec.keys else { return }
+    if !(m.rec.stage is .Running) { return }
+    let whole = elapsed(m)
+    let (now, here) = loop_spot(m, whole, whole)
+    let left = if now > 0 && loop_of(m) is .Some((a, _)) { a } else { m.rec.from }
+    let from = std.f64.max(0.0, std.f64.floor(m.x_of(left)))
+    let to = std.f64.min(std.f64.floor(m.x_of(here)), m.timeline_w())
+    if to <= from { return }
+    let y = m.row_y(m.song.project().tracks.find_index({ t => t.id == id }) ?? 0)
+    let tall = m.height(id) - 1.0
+    block(mut v, from, y, to - from, tall, ui.Color.mix_srgb(rgb(RED), rgb(WHITE), 0.8))
+    block(mut v, from, y, to - from, CLIP_HEAD_H, rgb(RED))
+    let x = m.kept_notes(whole)
+    // The round before stays in view until the first key of this one, up to the playhead.
+    let (low, high) = (127i32, 0i32)
+    for n in x.notes {
+        low = std.num.min(low, n.pitch)
+        high = std.num.max(high, n.pitch)
+    }
+    let room = tall - CLIP_HEAD_H - 4.0
+    let each = std.f64.min(6.0, room / std.num.max(1, high - low + 1).to_f64())
+    let top = y + CLIP_HEAD_H + 2.0 + (room - each * (high - low + 1).to_f64()) / 2.0
+    for n in x.notes {
+        let a = std.f64.max(from, std.f64.floor(m.x_of(x.start + n.start)))
+        let b = std.f64.min(to, std.f64.max(a + 1.0, std.f64.floor(m.x_of(x.start + n.start + n.length)) - 1.0))
+        block(mut v, a, std.f64.floor(top + (high - n.pitch).to_f64() * each), b - a, std.f64.max(1.0, std.f64.floor(each) - 1.0), rgb(RED))
+    }
+    write(mut v, "Recording", from + 5.0, y + 1.0, to - from - 7.0, 13.0, WHITE, ui.Font.sized(10.5, ui.FACE_BOLD))
+}
+
+/// Whether the recording panel is about the notes of an instrument track.
+pub fn Model.shows_keys(m: Model) -> bool { m.rec.keys.is_some() && (m.rec.armed.is_none() || m.track == m.rec.keys) }
+
+/// Draws the choices for notes in the place of the input.
+priv fn draw_key_choices(mut v: ui.View<Msg>, m: Model, w: f64) {
+    write(mut v, "Records notes, not sound", 10.0, 34.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+    button(mut v, "grid", "On the grid", if m.rec.on_grid { .On } else { .Plain }, w, 24.0, false, Msg.Live { msg: .ToggleGrid })
+    v.describe(if m.rec.on_grid { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Moves the start of each note to the nearest grid line")
+    button(mut v, "keys", "Play with the computer keys", if m.live_play.on { .On } else { .Plain }, w, 24.0, false, Msg.Live { msg: .Toggle })
+    v.describe(if m.live_play.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+/// A key played during a take; see `Model.take_note`.
+@export("app_take_note")
+pub fn app_take_note(handle: u64, at: f64, pitch: u32, velocity: f64, on: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.take_note(at, pitch, velocity, on)
+}

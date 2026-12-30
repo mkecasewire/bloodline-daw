@@ -4,7 +4,7 @@ const messages = {
   promise: ['A task on the page failed', 'Continue and try the last action again.'],
   worker: ['A background task stopped', 'Continue and try the task again.'],
   app: ['The editor stopped responding', 'Reload the page to restart the editor.'],
-  engine: ['The audio engine stopped', 'Reload the page to restart the audio engine.'],
+  engine: ['The audio engine stopped', 'Press play to start it again.'],
   graphics: ['The graphics connection was lost', 'Reload the page to reconnect the display.'],
   full: ['Browser storage is full', 'Free up space on your device. Keep this site’s data.'],
   denied: ['The browser blocked storage', 'Allow this site to store data before you continue editing.'],

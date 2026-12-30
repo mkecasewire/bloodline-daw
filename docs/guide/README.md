@@ -11,6 +11,7 @@ on its own for a bar. You'll have a 12-second WAV to share.
 | Try loops against the song | [Launching loops](launcher.md) |
 | Write a melody or a beat | [Writing notes](notes.md) |
 | Play an instrument by hand | [Play an instrument](playing.md) |
+| Record what you play or sing | [Record notes and sound](recording.md) |
 | Balance the tracks | [Mixing](mixing.md) |
 | Fade a track, or make an effect change over time | [Automation](automation.md) |
 | Make a WAV | [Export](export.md) |
@@ -87,5 +88,5 @@ You can't reopen it as separate editable clips.
 
 ## What you can do today
 
-You can arrange and mix recorded audio, record a microphone, and write notes for the built-in
-instruments. You can't use instrument or effect plugins yet.
+You can arrange and mix recorded audio, record a microphone, and write, play and record notes for
+the built-in instruments. You can't use instrument or effect plugins yet.
