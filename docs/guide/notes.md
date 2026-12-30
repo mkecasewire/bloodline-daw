@@ -92,6 +92,11 @@ to choose it first.
 
 **+ New note clip** adds a clip on the same track, at the start marker.
 
+## Make it taller
+
+Drag the strip with **Notes** and **Close** up or down. Double-click a free place on it to make the
+note editor as tall as it gets, and again for the normal height. The browser remembers it.
+
 ## Close and open it again
 
 Press **Esc** or choose **Close**. To open the notes again, double-click the clip, or select it
