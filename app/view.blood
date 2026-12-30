@@ -65,6 +65,7 @@ priv fn shortcuts(mut v: ui.View<Msg>, m: Model) {
     v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, Msg.Redo)
     v.key(.Char { ch: 'y' }, ctrl, Msg.Redo)
     v.key(.Char { ch: 't' }, ui.Mods { opt: true }, Msg.AddTrack)
+    v.key(.Char { ch: 't' }, ui.Mods { opt: true, shift: true }, Msg.AddInstrument)
     if m.rec.open { v.key(.Char { ch: 'r' }, ui.Mods {}, Msg.Record) }
     if m.mixer {
         // Clips are out of sight, so the keys act on the track.
@@ -145,6 +146,8 @@ priv fn draw_empty(mut v: ui.View<Msg>) {
         v.text("title", "Drop audio or MIDI files here to start", title)
         v.row("buttons", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
             button(mut v, "import", "Import audio", .On, 110.0, 28.0, false, Msg.Import)
+            button(mut v, "audio", "Add audio track", .Plain, 110.0, 28.0, false, Msg.AddTrack)
+            button(mut v, "instrument", "Add instrument track", .Plain, 134.0, 28.0, false, Msg.AddInstrument)
             button(mut v, "demo", "Load the demo song", .Plain, 140.0, 28.0, false, Msg.Demo)
         }
     }
