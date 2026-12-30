@@ -1,0 +1,353 @@
+/// The drum synth: sixteen pads on the keys of the drum machine, whose sounds are calculated from sines, square waves and noise.
+///
+/// Every model is one set of numbers for the same voice, which `pad_recipe` works out when a pad is hit. The voice adds two
+/// sines, up to six square waves and filtered noise, and sends the sum through a low pass and a saturator. Pitch, level and pan
+/// can move while a hit sounds; the other settings count from the next hit on.
+namespace synth
+
+// A new hit on a pad fades the one before, so each pad has one voice.
+priv const PAD_VOICES: u64 = 16
+// The square waves of the metal model lie at the square roots of 1, 2, 3, 5, 7 and 10, so no two share a harmonic.
+priv const METAL_RATIOS: [f64; 6] = [1.0, 1.41421, 1.73205, 2.23607, 2.64575, 3.16228]
+// The noise of each clap ends after this many hands.
+priv const HANDS: u32 = 3
+// Below hearing: takes out what the saturator and a fall in pitch leave beside zero.
+priv const STILL_HZ: f64 = 10.0
+
+/// What a model makes of the settings of a pad.
+@derive(Copy)
+priv struct Recipe {
+    /// Pitch of the first sine or square wave, and where the second one lies above it.
+    hz: f64 = 100.0
+    ratio: f64 = 1.0
+    /// Levels of the first and second sine, and how many times faster than the hit they end. The second turns the phase of the
+    /// first by `bend` cycles too.
+    body: f64 = 0.0
+    second: f64 = 0.0
+    body_end: f64 = 0.0
+    second_end: f64 = 0.0
+    bend: f64 = 0.0
+    /// How many square waves, how far their ratios are stretched, and their level.
+    squares: u64 = 0
+    stretch: f64 = 1.0
+    metal: f64 = 0.0
+    /// Noise, which the first sine can chop up as the wires of a snare are.
+    hiss: f64 = 0.0
+    hiss_end: f64 = 0.0
+    rattle: f64 = 0.0
+    /// The filter of noise and square waves. `follows` moves it with the pitch.
+    centre: f64 = 1000.0
+    q: f64 = 0.7
+    band: bool = false
+    follows: bool = false
+    /// The low pass for everything.
+    top: f64 = 20_000.0
+    /// How far the pitch falls, in octaves, and the time to three eighths of that.
+    fall: f64 = 0.0
+    fall_s: f64 = 0.03
+    attack_s: f64 = 0.0005
+    /// Seconds between the hands of a clap.
+    spread: f64 = 0.0
+    gain: f64 = 1.0
+}
+
+/// One hit, beside its `Note`.
+@derive(Copy)
+priv struct PadHit {
+    group: u32 = 0
+    rates: Rates
+    recipe: Recipe = Recipe {}
+    random: u64 = 0
+    /// Of the first and second sine, or of the square waves; and cycles per frame before the pitch moves.
+    phase: [f64; 6] = [0.0; 6]
+    speed: [f64; 6] = [0.0; 6]
+    /// The pitch as a factor, which goes in a straight line for `TICK` frames, those to go, and the octaves it still has to fall.
+    /// Each hit counts from its own start, so it sounds the same whatever else the instrument plays.
+    turn: f64 = 1.0
+    turn_step: f64 = 0.0
+    left: u64 = 0
+    above: f64 = 0.0
+    above_rate: f64 = 0.0
+    tune: f64 = 0.0
+    /// Levels of the parts that end before the hit does, and what they are multiplied by for each frame.
+    body: f32 = 1.0
+    second: f32 = 1.0
+    hiss: f32 = 1.0
+    body_rate: f32 = 1.0
+    second_rate: f32 = 1.0
+    hiss_rate: f32 = 1.0
+    click: f32 = 0.0
+    click_rate: f32 = 0.0
+    /// Frames between the hands of a clap and to the next one, and the hands to come.
+    every: u32 = 0
+    wait: u32 = 0
+    hands: u32 = 0
+    filter: audio.CytomicSvf = audio.CytomicSvf {}
+    low: f32 = 0.0
+    low_step: f32 = 1.0
+    still: f32 = 0.0
+    push: f32 = 1.0
+    gain: f32 = 1.0
+}
+
+priv struct DrumSynth {
+    rate: f64
+    hits: Vec<PadHit>
+    /// How often each pad was hit, which picks what is different about the next hit.
+    count: [u64; 16] = [0; 16]
+}
+
+priv fn new_drum_synth(rate: f64) -> DrumSynth {
+    DrumSynth { rate, hits: Vec.filled(2 * PAD_VOICES, PadHit { rates: Rates.new(0.001, 0.3, 0.04, rate) }) }
+}
+
+/// Works out a model. All numbers but `hz` go from 0 to 1.
+priv fn pad_recipe(model: u32, tone: f64, noise: f64, fall: f64, character: f64) -> Recipe {
+    let dark = 200.0 * std.f64.exp2(6.6 * tone)
+    match model {
+        // A long sine. Character adds the octave above.
+        0 => Recipe {
+            hz: 48.0, ratio: 2.0, body: 1.0, second: 0.5 * character, second_end: 2.0, hiss: 0.5 * noise, hiss_end: 5.0
+            centre: 300.0, top: dark, fall: 3.0 * fall, fall_s: 0.03, gain: 1.0
+        }
+        // A deeper and faster fall. Character adds a knock a fifth above the octave.
+        1 => Recipe {
+            hz: 58.0, ratio: 3.0, body: 1.0, second: 0.2 + 0.6 * character, second_end: 6.0, hiss: 0.8 * noise, hiss_end: 8.0
+            centre: 900.0, top: 1.5 * dark, fall: 4.5 * fall, fall_s: 0.014, gain: 0.95
+        }
+        // Two tones of the skin and noise. Character moves the upper tone away.
+        2 => Recipe {
+            hz: 180.0, ratio: 1.45 + 0.7 * character, body: 0.8, second: 0.5, body_end: 0.8, second_end: 1.5, hiss: 1.7 * noise
+            centre: 900.0 + 2500.0 * tone, q: 0.8, top: 6.0 * dark, fall: 1.2 * fall, fall_s: 0.02, gain: 0.7
+        }
+        // Short skin, more wires. Character lets the skin chop up the noise.
+        3 => Recipe {
+            hz: 235.0, ratio: 2.3, body: 0.6, second: 0.3, body_end: 3.0, second_end: 4.0, hiss: 3.4 * noise, rattle: character
+            centre: 1500.0 + 5000.0 * tone, q: 0.75, band: true, top: 10.0 * dark, fall: 1.5 * fall, fall_s: 0.012, gain: 0.95
+        }
+        // Noise in a band, clapped by three hands and then the room. Character sets the time between the hands.
+        4 => Recipe {
+            hz: 1000.0, hiss: 1.5 + 3.5 * noise, centre: 700.0 * std.f64.exp2(1.6 * tone), q: 1.6, band: true, follows: true
+            top: 12.0 * dark, fall: fall, fall_s: 0.03, spread: 0.005 + 0.012 * character, gain: 1.0
+        }
+        // Six square waves without a common pitch. Character spreads them further.
+        5 => Recipe {
+            hz: 330.0, squares: 6, stretch: 0.75 + 0.6 * character, metal: 0.8 * (1.0 - 0.6 * noise), hiss: 1.1 * noise
+            centre: 2200.0 * std.f64.exp2(2.0 * tone), q: 0.9, top: 20_000.0, fall: fall, fall_s: 0.05, gain: 1.6
+        }
+        // A sine with the second mode of a round skin. Character sets how much of that.
+        6 => Recipe {
+            hz: 130.0, ratio: 1.594, body: 1.0, second: 0.8 * character, second_end: 1.2, hiss: 0.6 * noise, hiss_end: 3.0
+            centre: 500.0, top: 2.0 * dark, fall: 1.4 * fall, fall_s: 0.05, gain: 0.9
+        }
+        // Two short tones. Character moves the upper one away, from a hollow to a hard block.
+        7 => Recipe {
+            hz: 780.0, ratio: 1.35 + 1.5 * character, body: 0.8, second: 0.6, second_end: 1.0, hiss: noise, hiss_end: 4.0
+            centre: 1500.0, top: 6.0 * dark, fall: fall, fall_s: 0.008, gain: 0.85
+        }
+        // Two square waves through a band. Character sets the interval.
+        8 => Recipe {
+            hz: 545.0, ratio: 1.25 + 0.5 * character, squares: 2, metal: 1.3, hiss: noise, hiss_end: 3.0
+            centre: 700.0 * std.f64.exp2(2.0 * tone), q: 1.2, band: true, top: 20_000.0, fall: fall, fall_s: 0.02, gain: 0.7
+        }
+        // Noise alone, high and clean or through a narrow band. Character makes it swell, as beads do that move together.
+        9 => Recipe {
+            hz: 1000.0, hiss: 1.0 + 1.6 * noise, centre: 1200.0 * std.f64.exp2(2.7 * tone), q: 3.2 - 2.2 * noise, band: true, follows: true
+            top: 20_000.0, fall: 2.0 * fall, fall_s: 0.05, attack_s: 0.0005 + 0.04 * character, gain: 0.5
+        }
+        // One sine turns the phase of another. Tone sets how far and character where it lies.
+        _ => Recipe {
+            hz: 220.0, ratio: 0.5 * std.f64.exp2(4.0 * character), body: 1.0, bend: 1.3 * tone * tone, second_end: 1.5, hiss: 0.9 * noise
+            hiss_end: 1.5, centre: 1500.0, top: 20_000.0, fall: 4.0 * fall, fall_s: 0.04, gain: 0.7
+        }
+    }
+}
+
+/// Fades the hits that a new one on this key cuts off: those of its own pad and of its choke group, in five milliseconds.
+priv fn pads_choke(d: DrumSynth, mut notes: Notes, key: u32, v: Values) {
+    let group = v.target((key - DRUM_FIRST) * catalog.SYNTH_PAD_PARAMS + catalog.PAD_CHOKE).to_u32()
+    for k in 0..notes.slots.len() {
+        if notes.slots[k].used && (notes.slots[k].pitch == key || (group != 0 && d.hits[k].group == group)) { notes.slots[k].fade_out() }
+    }
+}
+
+// The factor per frame of a part that ends `times` faster than a hit whose time to fall by 60 dB is `frames`.
+priv fn sooner(times: f64, frames: f64) -> f32 { if times == 0.0 { 1.0 } else { fall(frames / times).to_f32() } }
+
+priv fn pad_start(mut d: DrumSynth, slot: u64, n: Note, v: Values) {
+    let pad = n.pitch - DRUM_FIRST
+    let base = pad * catalog.SYNTH_PAD_PARAMS
+    // The same hits in the same order differ in the same way, in every export and on a track of their own.
+    d.count[pad.to_u64()] = d.count[pad.to_u64()].wrapping_add(1)
+    let random = d.count[pad.to_u64()].wrapping_mul(64).wrapping_add(pad.to_u64())
+    let chance: [f64; 4] = [0.0; 4]
+    for x in mut chance { x = audio.rng_bipolar(mut random).to_f64() }
+    // A harder hit is brighter, falls from further up, has a harder front and is driven more.
+    let hard = n.velocity
+    let tone = std.f64.clamp(v.target(base + catalog.PAD_TONE) * (0.75 + 0.25 * hard) + 0.01 * chance[0], 0.0, 1.0)
+    let r = pad_recipe(v.target(base + catalog.PAD_MODEL).to_u32(), tone, v.target(base + catalog.PAD_NOISE),
+                       v.target(base + catalog.PAD_FALL) * (0.6 + 0.4 * hard), v.target(base + catalog.PAD_CHARACTER))
+    let snap = v.target(base + catalog.PAD_SNAP) * (0.3 + 0.7 * hard)
+    let drive = v.target(base + catalog.PAD_DRIVE) * (0.6 + 0.4 * hard)
+    let decay = v.target(base + catalog.PAD_DECAY) * (1.0 + 0.02 * chance[1])
+    let frames = decay * d.rate
+    let push = 0.25 + 9.0 * drive * drive
+    let h = PadHit {
+        group: v.target(base + catalog.PAD_CHOKE).to_u32()
+        rates: Rates.new(r.attack_s, decay, 0.04, d.rate)
+        recipe: r
+        random
+        above: r.fall
+        above_rate: std.f64.exp(-TICK.to_f64() / (r.fall_s * d.rate))
+        tune: chance[2] * 0.03 / 12.0
+        body_rate: sooner(r.body_end, frames)
+        hiss: if r.hiss == 0.0 { 0.0 } else { 1.0 }
+        second_rate: sooner(r.second_end, frames)
+        hiss_rate: sooner(r.hiss_end, frames)
+        click: (0.8 * snap).to_f32()
+        click_rate: std.f64.exp(-1.0 / (0.0015 * d.rate)).to_f32()
+        low_step: (1.0 - std.f64.exp(-std.f64.TAU * r.top / d.rate)).to_f32()
+        push: push.to_f32()
+        // A driven sound keeps its peaks and gains in between, so it is turned down.
+        gain: (r.gain * (1.0 - 0.45 * drive) * (1.0 + 0.02 * chance[3]) / audio.tanh7(push.to_f32()).to_f64()).to_f32()
+    }
+    if r.squares > 0 {
+        for k in 0..r.squares {
+            h.speed[k] = r.hz * (if r.squares == 2 { if k == 0 { 1.0 } else { r.ratio } } else { std.f64.pow(METAL_RATIOS[k], r.stretch) }) / d.rate
+            h.phase[k] = 0.13 * k.to_f64()
+        }
+    } else {
+        h.speed[0] = r.hz / d.rate
+        h.speed[1] = r.hz * r.ratio / d.rate
+    }
+    if r.spread > 0.0 {
+        h.hands = HANDS
+        h.every = std.num.max(1, (r.spread * d.rate).to_u32())
+        h.wait = h.every
+        h.hiss_rate = std.f64.exp(-3.0 / (r.spread * d.rate)).to_f32()
+    }
+    h.turn = std.f64.exp2((v.now(base + catalog.PAD_PITCH) + n.bend(v)) / 12.0 + h.tune + h.above)
+    h.aim_filter(d.rate)
+    d.hits[slot] = h
+}
+
+priv fn PadHit.aim_filter(mut h: PadHit, rate: f64) {
+    let hz = h.recipe.centre * if h.recipe.follows { h.turn } else { 1.0 }
+    h.filter.set_params_at_sr(std.f64.min(hz, 0.42 * rate).to_f32(), h.recipe.q.to_f32(), rate.to_f32())
+}
+
+/// Aims at the pitch in `TICK` frames.
+priv fn PadHit.aim(mut h: PadHit, semitones: f64, rate: f64) {
+    h.above *= h.above_rate
+    // A thousandth of a semitone is not heard.
+    if h.above < 0.0001 { h.above = 0.0 }
+    let to = std.f64.exp2(semitones / 12.0 + h.tune + h.above)
+    if h.recipe.follows && to != h.turn { h.aim_filter(rate) }
+    h.turn_step = (to - h.turn) / TICK.to_f64()
+    h.left = TICK
+}
+
+/// Turns one oscillator and returns where it is and how far it went. Nothing goes above what the rate can hold.
+@inline
+priv fn PadHit.go(mut h: PadHit, k: u64) -> (f32, f32) {
+    let step = h.speed[k] * h.turn
+    if step > 0.45 { step = 0.45 }
+    let at = h.phase[k]
+    let next = at + step
+    h.phase[k] = if next >= 1.0 { next - 1.0 } else { next }
+    (at.to_f32(), step.to_f32())
+}
+
+@inline
+priv fn PadHit.metal(mut h: PadHit) -> f32 {
+    let sum = 0.0f32
+    for k in 0..h.recipe.squares {
+        let (at, step) = h.go(k)
+        let half = audio.wrap01(at + 0.5)
+        sum += (if at < 0.5 { 1.0f32 } else { -1.0 }) + audio.poly_blep(at, step) - audio.poly_blep(half, step)
+    }
+    sum * h.recipe.metal.to_f32() / h.recipe.squares.to_f32()
+}
+
+// A part that has fallen this far is over. Numbers that shrink for ever would make the processor slow.
+priv const PART_FLOOR: f32 = 0.000001
+
+@inline
+priv fn dying(level: f32, rate: f32) -> f32 { if level > PART_FLOOR { level * rate } else { 0.0 } }
+
+/// The next value of a hit before its envelope.
+@inline
+priv fn PadHit.next(mut h: PadHit, loud: f32) -> f32 {
+    let white = audio.rng_bipolar(mut h.random) * loud
+    if h.hands > 0 {
+        h.wait -= 1
+        if h.wait == 0 {
+            h.hands -= 1
+            h.wait = h.every
+            h.hiss = 1.0
+            // After the last hand the room rings for as long as the hit does.
+            if h.hands == 0 { h.hiss = 0.7; h.hiss_rate = 1.0 }
+        }
+    }
+    let x = 0.0f32
+    let noise = white * h.hiss * h.recipe.hiss.to_f32()
+    if h.recipe.squares > 0 {
+        noise += h.metal()
+    } else if h.recipe.body > 0.0 {
+        let (a, _) = h.go(0)
+        let upper = 0.0f32
+        if h.second > 0.0 {
+            let (b, _) = h.go(1)
+            upper = audio.fast_sin01(b) * h.second
+            h.second = dying(h.second, h.second_rate)
+        }
+        let first = audio.fast_sin01(a + upper * h.recipe.bend.to_f32())
+        x = (first * h.recipe.body.to_f32() + upper * h.recipe.second.to_f32()) * h.body
+        noise *= 1.0 - h.recipe.rattle.to_f32() * (0.5 + 0.5 * first)
+        h.body = dying(h.body, h.body_rate)
+    }
+    // Without noise there is nothing to filter.
+    if h.recipe.squares > 0 || h.hiss > 0.0 {
+        x += h.filter.step(if h.recipe.band { .BandPass } else { .HighPass }, noise)
+        h.hiss = dying(h.hiss, h.hiss_rate)
+    }
+    if h.click > 0.0 {
+        x += white * h.click
+        h.click = dying(h.click, h.click_rate)
+    }
+    h.turn += h.turn_step
+    h.low += h.low_step * (x - h.low)
+    h.low
+}
+
+priv fn pads_render(mut d: DrumSynth, mut notes: Notes, v: Values, mut left: [f32], mut right: [f32]) {
+    // White noise is as strong below 20 kHz at every rate.
+    let loud = std.f64.sqrt(d.rate / 48_000.0).to_f32()
+    let still = (std.f64.TAU * STILL_HZ / d.rate).to_f32()
+    for k in 0..d.hits.len() {
+        if notes.slots[k].used {
+            pad_render(mut d.hits[k], mut notes.slots[k], v, d.rate, notes.fade_step, loud, still, mut left, mut right)
+        }
+    }
+}
+
+priv fn pad_render(mut h: PadHit, mut n: Note, v: Values, rate: f64, fade: f64, loud: f32, still: f32, mut left: [f32], mut right: [f32]) {
+    let base = (n.pitch - DRUM_FIRST) * catalog.SYNTH_PAD_PARAMS
+    let semitones = v.now(base + catalog.PAD_PITCH) + n.bend(v)
+    let gain = n.target_gain(1.0, v.now(base + catalog.PAD_LEVEL)) * h.gain.to_f64()
+    let pan = v.now(base + catalog.PAD_PAN)
+    let (l, r) = ((gain * std.f64.min(1.0, 1.0 - pan)).to_f32(), (gain * std.f64.min(1.0, 1.0 + pan)).to_f32())
+    for j in 0..left.len() {
+        if h.left == 0 { h.aim(semitones, rate) }
+        h.left -= 1
+        let _ = n.step(h.rates, 0.0, fade)
+        // The saturator hears the hit fall, so a driven hit begins rough and ends clean. A fade comes after it.
+        let faded = n.fade.to_f32()
+        let x = audio.tanh7(h.push * h.next(loud) * n.envelope.level.to_f32()) * faded
+        h.still += still * (x - h.still)
+        let y = if n.used { x - h.still * faded } else { 0.0 }
+        left[j] += y * l
+        right[j] += y * r
+        if !n.used { break }
+    }
+}
