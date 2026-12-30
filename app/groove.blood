@@ -354,7 +354,7 @@ priv fn groove_panel(mut v: ui.View<Msg>, m: Model) {
             v.on_click(ask_groove(.Ignore))
             v.decorative()
             v.col("groove", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0), gap: 7.0 }) { mut v =>
-                line(mut v, "title", "Groove", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                v.text_box("title", "Groove", .Fill, px(17.0), v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) }))
                 v.row("ready", ui.Box { h: px(7.0 * 23.0), gap: 6.0 }) { mut v =>
                     for side in 0..2u64 { v.col_ix(side, ui.Box { w: px(131.0), gap: 1.0 }) { mut v =>
                         for i in side * 7..side * 7 + 7 {
@@ -369,7 +369,7 @@ priv fn groove_panel(mut v: ui.View<Msg>, m: Model) {
                     else { "Or click a clip to take its feel." }
                 line(mut v, "source", text, 11.0, if g.source.is_some() { ui.FACE_SEMIBOLD } else { 0 }, if g.source.is_some() { TEXT } else { DIM_TEXT })
                 v.row("grid", ui.Box { h: px(22.0), gap: 6.0, align: .Center }) { mut v =>
-                    line(mut v, "steps", "Moves every", 11.0, 0, TEXT)
+                    write(mut v, "Moves every", 0.0, 4.0, 110.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
                     v.space()
                     group(mut v, "sizes") { mut v =>
                         for (label, steps) in [("1/8", 2u32), ("1/16", 4)] {

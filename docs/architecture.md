@@ -1022,6 +1022,21 @@ A slice that is too short for its slot goes on with its own end, so a beat has n
 Before and After change the song itself, in a gesture that is always taken back: `end_trial` does so before any other message
 is handled. `app_save` gives the project from before the gesture meanwhile.
 
+## Groove
+
+`app/groove.blood` holds "Groove…", for whole note clips and for pieces of recordings. What is heard is an open gesture too.
+`end_groove` runs before every message: playing and the panel's own messages leave it open, a press on a clip learns from that
+clip, and anything else takes it back. `Grooving.kept_lists` and `kept_pieces` remember what was there before the last groove
+that was kept, so that a second one replaces it. Notes near the middle between two steps move with the steps beside them.
+The hits of a recording come from effect `133`; `take_hits` passes the answer on while this panel is open.
+
+`Session.shift_clips` moves pieces and sets their gain. They keep their order: a clip that the next one reaches ends there, and
+edges that no longer touch get short fades. Gaps stay silent. Automation does not move.
+
+`ableton/groove.blood` works a set's grooves into the notes while it reads a clip. A step is the nearest line of the groove's
+base: first Quantize, then Timing times the set's global amount, then Velocity. The numbers of the base follow the order of
+Live's menu; only 1/16 was seen in a set.
+
 ## Project files
 
 `web/bundle.js` reads and writes `.bloodline` files. The host handles Ctrl+S and Ctrl+O itself, so they also work while

@@ -2,7 +2,7 @@
 namespace ableton
 
 priv const MAX_GROOVES: u64 = 200
-/// Beats between the lines a groove is measured from, by the number that the set stores for its base: 1/4, 1/8, 1/8 triplets,
+// Beats between the lines a groove is measured from, by the number that the set stores for its base: 1/4, 1/8, 1/8 triplets,
 /// 1/16, 1/16 triplets and 1/32. Seen in a set: 3 with a groove of sixteenths. The others follow the order of Live's menu.
 priv const BASES: [f64; 6] = [1.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125]
 priv const GROOVE_EDGE: f64 = 0.001

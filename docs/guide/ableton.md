@@ -72,6 +72,8 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 ## What stays behind
 
 - Other MIDI effects, the groove, offset and repeats of Arpeggiator, and a Velocity or Note Length that reacts to keys you let go.
+- The groove of audio clips, and the random part of a groove. Clips of notes get the timing and strength of their groove,
+  worked into the notes. It can differ a little from Live.
 - Follow actions, and the tempo and time signature of scenes. Launch modes and quantisation of single clips become
   what you choose at the top of the launcher.
 - Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
