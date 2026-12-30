@@ -34,7 +34,7 @@ priv fn template_text(t: Template) -> str {
 /// Handles what the list, the buttons of an empty song and the question ask for.
 pub fn Model.on_template(mut m: Model, msg: TemplateMsg) {
     match msg {
-        .Choose => m.menu = .Templates
+        .Choose => { m.menu = .Templates; m.templates.asking = .Nothing }
         .Ask { which } => if m.song.project().tracks.is_empty() || m.kept() { m.use_template(which) } else { m.menu = .UseTemplate { which } }
         .Make { which } => m.use_template(which)
     }
@@ -220,15 +220,18 @@ priv fn drum_bars(bars: [[(u32, str)]], swing: f64) -> Vec<notes.Note> {
 
 /// The list in the middle of the screen.
 priv fn draw_templates(mut v: ui.View<Msg>, m: Model) {
-    let h = 88.0 + TEMPLATE_H * TEMPLATES.len().to_f64()
+    let own_w = TEMPLATE_W - 28.0
+    let h = 88.0 + TEMPLATE_H * TEMPLATES.len().to_f64() + m.own_templates_h(own_w)
     panel(mut v, m, (m.w - TEMPLATE_W) / 2.0, m.h / 4.0, TEMPLATE_W, h) { mut v =>
         v.col("templates", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 6.0 }) { mut v =>
             line(mut v, "title", "New song from a template", 13.0, ui.FACE_SEMIBOLD, TEXT)
             v.col("list", ui.Box { w: .Fill }) { mut v =>
                 for i in 0..TEMPLATES.len() { v.col_ix(i, ui.Box {}) { mut v => template_row(mut v, TEMPLATES[i]) } }
             }
+            draw_own_templates(mut v, m, own_w)
             v.space()
-            v.row("bottom", ui.Box { h: px(26.0) }) { mut v =>
+            v.row("bottom", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                own_template_buttons(mut v)
                 v.space()
                 button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
             }

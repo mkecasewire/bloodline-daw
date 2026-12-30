@@ -1,0 +1,29 @@
+/// A song as a template for others.
+namespace session
+
+/// Makes the song a template with this name and forgets the undo history. Without `clips`, only what is set up stays: tracks,
+/// devices, routes, groups, tempo, time signatures, key, tuning, named parts and empty rows of the launcher. Clips, cells,
+/// automation, frozen audio, the notepad, the video and the list of an import go. So does audio that nothing uses. False during
+/// a take and for a blank name.
+pub fn Session.make_template(mut s: Session, name: str, clips: bool) -> bool {
+    let whole = Session.new()
+    whole.load(std.bytes.of_str(s.save())) catch { LoadError { .. } => return false }
+    if s.take.is_some() || !whole.set_name(name) { return false }
+    if !clips {
+        whole.p.clips.clear()
+        whole.p.cells.clear()
+        whole.p.main_lanes.clear()
+        for t in mut whole.p.tracks {
+            t.lanes.clear()
+            t.frozen = .None
+        }
+        whole.p.video = .None
+        whole.notepad = ""
+        whole.imported = .None
+    }
+    // Opened again, it has no history that needs the audio.
+    let json = whole.save()
+    s.load(std.bytes.of_str(json)) catch { LoadError { .. } => return false }
+    for id in [x.id for x in s.samples] { let _ = s.drop_sample(id) }
+    true
+}

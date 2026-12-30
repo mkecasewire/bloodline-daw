@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Start from your own template.** Keep the tracks, effects and routes of a song under a name, with or without its clips, and start new
+  songs from it. One of them can open for every new song. [Keep as a template…](app) Read more in
+  [Start from a template](templates.md).
 - **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
   shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
   [Mixing](mixing.md).

@@ -18,7 +18,7 @@ start a new song. The one you had open stays in the list.
 ## Back up all songs
 
 Open the project menu and choose **Back up all songs…**, then **Back up**. You get one
-`.bloodbackup` file with all songs, their recordings, your own sounds, and your theme and size.
+`.bloodbackup` file with all songs, their recordings, your own templates and sounds, and your theme and size.
 Put it on another disk or online. Chrome and Edge ask where to save it. Firefox and Safari
 download it, and more than 1 GB comes as several files. Keep all of them.
 

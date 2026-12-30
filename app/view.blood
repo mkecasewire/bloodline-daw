@@ -140,6 +140,7 @@ priv fn draw_empty(mut v: ui.View<Msg>, m: Model) {
             button(mut v, "songs", "Songs…", .Plain, 70.0, 28.0, false, Msg.Song { action: .Show })
         }
         draw_template_buttons(mut v)
+        draw_own_line(mut v, m)
         v.row("backup", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
             line(mut v, "last", m.backup, 12.0, 0, DIM_TEXT)
             button(mut v, "open", "Back up all songs…", .Plain, 130.0, 24.0, false, Msg.Song { action: .BackUp })

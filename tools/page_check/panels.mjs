@@ -53,6 +53,7 @@ export const PANELS = [
   panel('tuning', 'Tuning of the song…'),
   panel('match a song', 'Match a song…'),
   panel('templates', 'New from template…'),
+  panel('keep as a template', 'Keep as a template…'),
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
   panel('guide', 'Guide'),
   panel('what is new', 'What is new'),

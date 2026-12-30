@@ -1,0 +1,51 @@
+/// Tests for songs that become templates.
+namespace session
+
+// Two tracks in a group, one of them ducked by the other, with a plugin, a sampled instrument, a send, and things in time.
+priv fn studio() -> Session {
+    let s = fixture()
+    let _ = put_clip(mut s, 1, 0.0, 4.0)
+    assert add_sample(mut s, 32_000) == 2 && add_sample(mut s, 8_000) == 3
+    let group = s.add_group("Band") ?? 0
+    let lead = s.add_track("Lead") ?? 0
+    let room = s.add_return("Room") ?? 0
+    assert s.set_sampled(lead, sampled_zones(), [2, 2]).is_some()
+    assert s.set_track_group(1, group) && s.set_track_group(lead, group) && s.set_send(lead, room, 0.5)
+    let plugin = s.add_plugin(lead, ID, "Echo", "Maker", 0) ?? 0
+    assert s.set_plugin_state(plugin, "c3RhdGU=")
+    let duck = s.add_effect(lead, catalog.COMPRESSOR, 1) ?? 0
+    assert s.set_device_key(duck, 1, true)
+    assert s.set_bpm(98.0) && s.set_song_key(.Some(SongKey { tonic: 9, scale: 1 }))
+    assert s.draw_points(Control { track: lead, target: 0, param: 0 }, [Point { beat: 4.0, value: 0.5 }], 0.0)
+    let row = s.add_row("Verse") ?? 0
+    assert s.set_cell_stop(row, lead) && s.set_notepad("Words")
+    s
+}
+
+test "a template without clips keeps everything that is set up, and only its audio" {
+    let s = studio()
+    let song = s.project().to_owned()
+    assert !song.clips.is_empty() && s.make_template(" Band night ", false)
+    let p = s.project()
+    assert p.name == "Band night" && p.clips.is_empty() && p.cells.is_empty() && s.notepad() == ""
+    assert p.bpm == song.bpm && p.key == song.key && p.rows == song.rows && p.tracks.len() == song.tracks.len()
+    for i in 0..p.tracks.len() {
+        let (a, b) = (p.tracks[i].clone(), song.tracks[i].clone())
+        assert a.lanes.is_empty() && a == Track { lanes: [], ..b }
+    }
+    // The recording of the clip and the one that nothing used are gone; that of the instrument stays.
+    assert [x.id for x in s.samples()] == [2] && !s.undo()
+    let again = Session.new()
+    again.load(std.bytes.of_str(s.save()))?
+    assert again.save() == s.save()
+}
+
+test "a template with clips is the whole song, and a refused one changes nothing" {
+    let s = studio()
+    let before = s.save()
+    assert !s.make_template("  ", true) && s.save() == before
+    let song = s.project().to_owned()
+    assert s.make_template("All", true)
+    assert s.project().clips == song.clips && s.project().tracks == song.tracks && s.project().cells == song.cells
+    assert [x.id for x in s.samples()] == [1, 2] && s.notepad() == "Words"
+}
