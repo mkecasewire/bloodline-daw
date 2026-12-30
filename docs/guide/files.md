@@ -87,6 +87,10 @@ to open it, or type a name or a style, such as "house", above the list.
 The last six also have **Calm Drums** and **Calm Bass**. Use them for a verse or a quiet part, and the others for the chorus.
 Single sounds for these styles are in the other groups: try "afro", "vocal", "build" or "cinematic" in the search.
 
+Try "djembe" for a bass stroke and a slap, or "noise" for clicks, crackle and room sounds.
+Search for "thunder" to find a swell and its matching impact. Place the end of the swell
+and the start of the impact on the same beat.
+
 A sound you place becomes a file in **Project audio**. If you change the tempo later, drag the
 loop in again to get it at the new tempo.
 

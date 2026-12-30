@@ -11,6 +11,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   three seconds, and how much a limiter, compressor or gate turns down. Open an effect and press Play. Read more in [Mixing](mixing.md).
 - **Start from a ready chain of effects.** Twenty-two chains for voices, drums, bass, guitar, keys and Main put the right effects in the
   right order. [Ready chains of effects…](app) Read more in [Mixing](mixing.md).
+- **Try 150 new sounds.** Open **Sounds** for kicks, snares, claps, cymbals, hand drums,
+  impacts, swells and small noises. See [Files and formats](files.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Zoom with Ctrl and + or -.** They zoom the song in and out, as **+** and **-** alone do. The browser no longer makes the whole page
