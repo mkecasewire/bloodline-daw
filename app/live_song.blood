@@ -27,6 +27,8 @@ priv struct Builder {
     muted_notes: u64 = 0
     muted_clips: u64 = 0
     chances: u64 = 0
+    // Clips whose envelopes are worked in, and those with some that are not.
+    drawn_clips: u64 = 0
     envelopes: u64 = 0
     // What does not fit in a project.
     full_clips: u64 = 0
@@ -65,22 +67,24 @@ pub fn live_song(name: str, set: ableton.Set, ids: [u32]) -> (session.Arrangemen
     for (_, is_group, i) in rows {
         if is_group {
             groups += 1
-            b.strip(set, set.groups[i], session.GROUP, returns)
+            b.strip(set, set.groups[i], session.GROUP, returns, [])
             b.devices(set, set.groups[i], set.groups[i].name, [], ids)
             continue
         }
         tracks += 1
         let t: view ableton.Track = set.tracks[i]
-        b.strip(set, t.strip, session.TRACK, returns)
+        let drawn = b.drawn(t)
+        b.strip(set, t.strip, session.TRACK, returns, drawn.courses)
         let devices = b.devices(set, t.strip, t.name, t.note_clips, ids)
-        b.contents(t, devices, ids)
+        b.contents(t, devices, drawn.steady, ids)
     }
     for i in 0..returns {
-        b.strip(set, set.returns[i], session.RETURN, returns)
+        b.strip(set, set.returns[i], session.RETURN, returns, [])
         b.devices(set, set.returns[i], set.returns[i].name, [], ids)
     }
     b.main(set.main)
     b.devices(set, set.main, "Main", [], ids)
+    b.main_pan(set.main)
     b.tell(tracks, groups, returns)
     (move b.song, move b.report)
 }
@@ -92,10 +96,10 @@ fn Builder.new_id(mut b: Builder) -> u32 {
     b.next
 }
 
-fn Builder.strip(mut b: Builder, set: ableton.Set, s: ableton.Strip, kind: u32, returns: u64) {
+fn Builder.strip(mut b: Builder, set: ableton.Set, s: ableton.Strip, kind: u32, returns: u64, drawn: [Course]) {
     let lanes: Vec<session.Lane> = []
-    let gain = b.course(s.volume, s.gain, 0, session.VOLUME, mut lanes)
-    let pan = b.course(s.position, s.pan, 0, session.PAN, mut lanes)
+    let gain = b.course(b.with_drawn(s.volume, s.gain, drawn, "volume"), s.gain, 0, session.VOLUME, mut lanes)
+    let pan = b.course(b.with_drawn(s.position, s.pan, drawn, "pan"), s.pan, 0, session.PAN, mut lanes)
     let sends: Vec<session.Send> = []
     for i in 0..std.num.min(s.sends.len(), returns) {
         let moves: Vec<ableton.Point> = if i < s.send_moves.len() { s.send_moves[i].clone() } else { [] }
@@ -110,7 +114,7 @@ fn Builder.strip(mut b: Builder, set: ableton.Set, s: ableton.Strip, kind: u32, 
         }
         b.sends += 1
         let id = b.new_id()
-        let level = b.course(moves, s.sends[i], id, session.VOLUME, mut lanes)
+        let level = b.course(b.with_drawn(moves, s.sends[i], drawn, "send ${i + 1}"), s.sends[i], id, session.VOLUME, mut lanes)
         sends.push(session.Send { id, to: strip_id(set.returns[i]), gain: level })
     }
     let group = if s.group is .Some(g) { strip_id(set.groups[g]) } else { 0 }
@@ -123,7 +127,24 @@ fn Builder.main(mut b: Builder, s: ableton.Strip) {
     let lanes: Vec<session.Lane> = []
     b.song.master_gain = b.course(s.volume, b.song.master_gain, 0, session.VOLUME, mut lanes)
     b.song.main_lanes = lanes
-    if s.pan != 0.0 || s.position.view_of().any({ p => p.value != 0.0 }) { b.report.left_out.push("The pan of Main.") }
+}
+
+// Main has no pan here, so an effect at its end does it.
+fn Builder.main_pan(mut b: Builder, s: ableton.Strip) {
+    if s.position.is_empty() && s.pan == 0.0 || !s.position.is_empty() && !s.position.view_of().any({ p => p.value != 0.0 }) { return }
+    let id = if b.song.main_effects.len() < session.MAX_EFFECTS { b.place_device() } else { 0 }
+    if id == 0 {
+        b.report.left_out.push("The pan of Main.")
+        return
+    }
+    let d = new_device(catalog.STEREO_TOOL)
+    let moves = [ableton.Point { time: p.time, value: 100.0 * p.value } for p in s.position]
+    d.id = id
+    let lanes: Vec<session.Lane> = []
+    d.params[catalog.ST_BALANCE] = b.course(moves, 100.0 * s.pan, id, catalog.ST_BALANCE.to_u32(), mut lanes)
+    b.song.main_lanes.append_move(move lanes)
+    b.song.main_effects.push(move d)
+    b.report.changed.push("The pan of Main: now the balance of a Stereo tool after its effects.")
 }
 
 // Adds a lane for automation that changes anything. Returns the value of the control without one.
@@ -209,15 +230,20 @@ priv fn tell_of(mut lines: Vec<(str, Vec<str>)>, text: str, on: str) {
 }
 
 // The clips of a track, which is the last one of the song.
-fn Builder.contents(mut b: Builder, t: ableton.Track, devices: LiveDevices, ids: [u32]) {
+fn Builder.contents(mut b: Builder, t: ableton.Track, devices: LiveDevices, steady: [Steady], ids: [u32]) {
     let track = strip_id(t.strip)
-    for c in t.clip_moves { if moves_any(c.envelopes) { b.envelopes += 1 } }
     for c in t.clips {
         if ids[c.source] == 0 { continue }
         if !b.fits(c.start) { continue }
+        let (gain, pitch) = (c.gain, c.pitch)
+        for x in steady {
+            if !inside(x.place, c) { continue }
+            gain *= x.gain
+            pitch += x.pitch
+        }
         b.song.clips.push(session.Clip {
             id: 0, track, sample: ids[c.source], name: c.name.clone(), start: c.start, offset: c.offset, dur: c.dur
-            gain: c.gain, fade_in: c.fade_in, fade_out: c.fade_out, tempo: c.tempo, pitch: c.pitch
+            gain, fade_in: c.fade_in, fade_out: c.fade_out, tempo: c.tempo, pitch
         })
     }
     for c in t.note_clips { b.note_clip(track, c, devices) }
@@ -235,7 +261,6 @@ fn Builder.note_clip(mut b: Builder, track: u32, c: ableton.NoteClip, devices: L
         b.muted_clips += 1
         return
     }
-    if moves_any(c.envelopes) { b.envelopes += 1 }
     let p = c.place
     // The list begins with the first beat that the clip can play.
     let first = if p.loop_on { std.f64.min(p.offset, p.loop_start) } else { p.offset }
@@ -298,10 +323,6 @@ priv fn notes_before(xs: Vec<notes.Note>, beat: f64) -> u64 {
     lo
 }
 
-priv fn moves_any(xs: Vec<ableton.Envelope>) -> bool {
-    xs.view_of().any({ e => e.points.len() > 0 && e.points.view_of().any({ p => p.value != e.points[0].value }) })
-}
-
 /// The track colour nearest to one of Live's, which are numbered in rows of 14 that each run through the hues.
 pub fn live_colour(ix: u32) -> u32 {
     let hues: [u32; 14] = [7, 1, 8, 2, 3, 3, 4, 4, 5, 10, 6, 6, 11, 9]
@@ -333,7 +354,7 @@ fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
     if clips > 0 { b.report.came.push("${ableton.count(clips, "note clip")} with ${ableton.count(b.notes, "note")}.") }
     if b.sends > 0 { b.report.came.push("${ableton.count(b.sends, "send")} to returns.") }
     if b.lanes > 0 { b.report.came.push("${ableton.count(b.lanes, "lane")} of automation.") }
-
+    if b.drawn_clips > 0 { b.report.came.push("The envelopes inside ${ableton.count(b.drawn_clips, "clip")}, as part of the automation or of the clip.") }
     if b.devices > 0 { b.report.came.push("Instruments and effects as the closest ones here: ${b.devices}.") }
     for (text, on) in b.device_changes { b.report.changed.push("${some_names(on)}: $text") }
     if b.chances > 0 { b.report.changed.push("${ableton.count(b.chances, "note")} that Live plays only sometimes: now always.") }
@@ -341,7 +362,7 @@ fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
     for (n, what) in [(b.muted_clips, "note clip"), (b.muted_notes, "note")] {
         if n > 0 { b.report.left_out.push("${ableton.count(n, what)} that ${if n == 1 { "is" } else { "are" }} switched off.") }
     }
-    if b.envelopes > 0 { b.report.left_out.push("The envelopes inside ${ableton.count(b.envelopes, "clip")}.") }
+    if b.envelopes > 0 { b.report.left_out.push("Envelopes inside ${ableton.count(b.envelopes, "clip")} that cannot be worked in.") }
     if b.silent_sends > 0 { b.report.left_out.push("${ableton.count(b.silent_sends, "send")} from one return to another.") }
     if b.full_clips > 0 { b.report.left_out.push("${ableton.count(b.full_clips, "clip")} or more, because the project is full.") }
     if b.full_sends > 0 { b.report.left_out.push("${ableton.count(b.full_sends, "send")}, because the project is full.") }

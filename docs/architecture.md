@@ -226,7 +226,7 @@ session edit, so undo and save need no separate preset field.
 - The host makes the stretched audio, always of the whole sample, and keeps it under an id from the sequence of the samples.
   Clips that need the same sample, speed and pitch share one. It is saved as `renders` and not undone. `stretches` lists what
   there is: the host keeps the audio of those ids and may throw away the rest.
-- `next_stretch(beat)` says what to make now, the clips that sound next after `beat` first. The host asks after every change.
+- `next_stretch(beat)` says what to make now: clips that are heard before those on silent tracks, the next after `beat` first. The host asks after every change.
   The same id means go on, and another or `.None` means stop. During a gesture nothing new is asked for. `end_stretch` hands
   the result in, with 0 frames if it failed; that one is not tried again until the project is loaded or `drop_stretch` is called.
   `drop_stretch` is also for audio that is no longer in storage.
@@ -889,8 +889,14 @@ opened or the page closes. For comparing, it turns down the louder one and plays
 
 Groups, returns, sends, notes, and the automation of volume, pan and sends come in. Each group keeps its own level, so use
 `Strip.gain` and not `Track.gain`. A looped clip becomes one clip for each time round; those of notes share one list. Fade
-lengths are read as beats, a send's level as linear, and automation as straight lines; these are guesses, because the format
-is not documented. `Builder.devices` places what `live_devices` makes of a strip, as below.
+lengths are read as beats, and a send's level as linear; these are guesses, because the format is not documented. A curve of
+automation is read as a Bezier curve whose control points stand in the event where it begins, and becomes straight pieces
+within a hundredth of its height. `Builder.devices` places what `live_devices` makes of a strip, as below.
+
+`app/live_envelopes.blood` works the envelopes inside clips into the lanes of the track, written out for each time round a
+loop, or into the gain and pitch of the clip. It takes 0 to 1 as the part that is left of a level, −1 to 1 as a pan that uses
+the room beside the fader's place, and semitones for a pitch. How they work is from Live's manual; the numbers are guesses,
+so an envelope with values outside these stays in the list of what was left out.
 
 ### Instruments and effects of a set
 
