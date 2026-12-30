@@ -300,10 +300,12 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
         let once = [i for i in 0..fixed.len() if fixed[i]]
         for i in 0..fixed.len() { fixed[i] = once.view_of().any({ k => x.root[k] == x.root[i] }); turned[i] = true }
     }
+    let last_clip = [0.0f64 for _ in p.tracks]
     for i in clips {
         let c: view Clip = p.clips[i]
         let .Some(k) = list_index(lists, c.sample) else { continue }
         let .Some(t) = track_index(p, c.track) else { continue }
+        last_clip[t] = std.f64.max(last_clip[t], ends[i])
         let xs: view Vec<notes.Note> = lists[k].notes
         let (from, to) = window(xs, c)
         let words = odds_of(p, c.id, xs[from..to])
@@ -342,7 +344,7 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
             rows[t].append_move(move more)
             if mixed { rows[t].sort_by { a, b => a[0].cmp(b[0]) } }
         }
-        let end = 0.0
+        let end = if holds_notes(p.tracks[t]) { last_clip[t] } else { 0.0 }
         for r in rows[t] { end = std.f64.max(end, r[1]) }
         let made = through_effects(p.tracks[t].effects, p.tracks[t].lanes, rows[t], end, true)
         rows[t] = [[beats_to_seconds(r[0], bpm), beats_to_seconds(r[1], bpm), r[2], r[3]] for r in made]

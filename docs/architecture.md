@@ -384,6 +384,11 @@ An echo or a fixed length may go on after the last note of a track; a launcher c
 Scale (203) moves each key to a named scale of `notefx/`, or by a map of twelve keys from its tonic up (`SCALE_OWN`). Keys
 outside its range stay as they are. For keys played by hand see [Playing by hand](#playing-by-hand).
 
+Which notes (211, `notefx/pass.blood`) decides about all keys of one frame together, from the lowest up, so their order does not matter.
+Its count begins with the song and, for a hand, again after each jump. What it holds goes on through a start and a jump, until the next
+chord or `Effect.let_go`, which `Engine.stop` calls also while nothing plays. In a plan, held notes end with the last clip of the track
+or with the cell, so that what a track plays, and its frozen sound, depend on that track alone.
+
 ## Crossfades in `session`
 
 - `crossfade(a, b, seconds)` blends two audio clips that touch, and `crossfades` lists the blends. The clips keep their places
