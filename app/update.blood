@@ -83,6 +83,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Groove { msg: asked } => if m.drag.is_none() { m.on_groove(asked) }
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
         .Cleanup { msg: act } => on_cleanup(mut m, act)
+        .Click { msg: x } => m.on_click(x)
         .EditSound { edit } => if m.drag.is_none() { edit_sound(mut m, edit) }
         .Tune { edit } => if m.drag.is_none() { edit_tune(mut m, edit) }
         .Escape => {
@@ -192,6 +193,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     if std.mem.replace(mut m.launch.focus, false) { cmds.focus(launcher_id()) }
     focus_notepad(mut m, mut cmds)
     m.sync_notes()
+    m.tell_clicks()
     m.tell_left_behind()
     m.sound_written()
     m.sync_autos()
@@ -241,7 +243,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             let done = m.song.new_throw()
             m.notice = if done { "Thrown anew: other notes play now. Undo brings the old throw back." } else { "No note in this song plays by chance. Choose Chance under the notes to change that." }
         }
-        .ToggleMetronome => { let _ = m.song.set_metronome(!m.song.project().metronome) }
+        .ToggleMetronome => m.toggle_metronome()
         .Tap => {
             let now = m.clock.now
             m.tap(now)

@@ -99,6 +99,9 @@ class Player extends AudioWorkletProcessor {
         this.heard.set(message.inputs)
         this.quiet = false
         return
+      case 'clicks':
+        x.bl_click(handle, message.level, message.sound, message.parts, message.song)
+        return
       case 'skipLate':
         x.bl_skip_late(handle, message.on)
         return

@@ -135,6 +135,7 @@ const EFFECT = {
   measureDelay: 87,
   hear: 190,
   leaveLate: 191,
+  clicks: 194,
   soundNote: 193,
   tuner: 90,
   video: 80,
@@ -847,6 +848,8 @@ try {
     )
   }
   if (settings.get('carryLanes') === false) opened.exports.app_carry(opened.handle, 0)
+  const clicks = settings.get('clicks')
+  if (clicks) opened.exports.app_use_clicks(opened.handle, clicks.level, clicks.sound, clicks.parts, clicks.time)
   const notesHeight = settings.get('notesHeight')
   if (Number.isFinite(notesHeight)) opened.exports.app_notes_height(opened.handle, notesHeight)
   const keys = settings.get('shortcuts')
@@ -1019,6 +1022,8 @@ function perform(effect, argument) {
       return audio.hear(argument > 0
         ? inputRoutes().map(({ track, channels }) => ({ track, left: channels[0], right: channels.at(-1) }))
         : [])
+    case EFFECT.clicks:
+      return useClicks()
     case EFFECT.leaveLate:
       audio.skipLate(argument > 0)
       forceWhole = true
@@ -1734,6 +1739,13 @@ async function openInput(wanted) {
   const names = new TextEncoder().encode(inputs.map((one) => one.label.replaceAll('\n', ' ')).join('\n'))
   lend(ui.exports, [names], (ptr, length) => ui.exports.app_inputs(ui.handle, ptr, length, Math.max(0, used)))
   inputState(state, channels)
+}
+
+/** Hands the choices for the metronome to the engine and keeps them. */
+function useClicks() {
+  const [level, sound, parts, time, song] = pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_clicks(ui.handle, ptr, length))
+  settings.set('clicks', { level, sound, parts, time })
+  audio.clicks({ level, sound, parts, song })
 }
 
 /** Opens the input again that went away by itself, once it is back. */

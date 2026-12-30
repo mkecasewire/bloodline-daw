@@ -249,7 +249,9 @@ pub struct Engine {
     /// Beats in a bar of the count-in.
     priv count_bar: u64 = 4
     priv click_left: u64 = 0
-    priv click_hz: f32 = 0.0
+    /// The click that sounds, and how the next ones do.
+    priv tick: Tick = Tick {}
+    priv ticking: Clicks = Clicks {}
     priv mix_l: Vec<f32>
     priv mix_r: Vec<f32>
     /// One while the loudness panel is open, otherwise none.
@@ -1310,28 +1312,32 @@ priv fn Engine.delay_clicks(mut e: Engine, clicking: bool, mut left: [f32], mut 
     }
 }
 
-/// Starts a click on each beat of this run and adds whatever is still ringing.
+/// Starts a click on each beat of this run, and between them if asked, and adds whatever is still ringing.
 priv fn Engine.render_clicks(mut e: Engine, mut left: [f32], mut right: [f32]) {
     let counting = e.count_left > 0
     let pos = if counting { e.count_pos } else { e.pos }
     let length = to_frame(CLICK_S, e.rate)
     // Rounding can put the beat before this one on or after `pos`, never two.
-    let beat = if counting { pos.to_f64() / e.count_period } else { beat_at(e.current.plan.paces, pos.to_f64(), e.rate).0 }.to_u64()
-    if e.click_frame(beat) < pos { beat += 1 }
-    let next = e.click_frame(beat)
+    let beats = if counting { pos.to_f64() / e.count_period } else { beat_at(e.current.plan.paces, pos.to_f64(), e.rate).0 }
+    let parts = e.ticking.parts
+    let part = (beats * parts.to_f64()).to_u64()
+    if e.click_frame(part) < pos { part += 1 }
+    let next = e.click_frame(part)
     for i in 0..left.len() {
-        if (counting || e.current.plan.metronome) && pos + i == next {
-            let first = if counting { beat % e.count_bar == 0 } else { is_first(e.current.plan.bars, beat) }
-            e.click_hz = if first { 1600.0 } else { 1000.0 }
+        if (counting || (e.current.plan.metronome && e.ticking.song)) && pos + i == next {
+            let beat = part / parts
+            let between = part % parts != 0
+            let first = !between && if counting { beat % e.count_bar == 0 } else { is_first(e.current.plan.bars, beat) }
+            e.tick = tick_of(e.ticking, first, between)
             e.click_left = length
-            beat += 1
-            next = e.click_frame(beat)
+            part += 1
+            next = e.click_frame(part)
         }
         if e.click_left > 0 {
             let t = (length - e.click_left).to_f32() / e.rate.to_f32()
             let tail = e.click_left.to_f32() / length.to_f32()
             let fade: f32 = if e.jump is .Some(_) { (e.jump_left - i).to_f32() / e.jump_frames().to_f32() } else { 1.0 }
-            let x = fade * CLICK_LEVEL * audio.fast_sin01(audio.wrap01(e.click_hz * t)) * std.f32.exp(-90.0 * t) * tail
+            let x = e.tick.at(fade, t, tail)
             left[i] += x
             right[i] += x
             e.click_left -= 1
@@ -1339,9 +1345,10 @@ priv fn Engine.render_clicks(mut e: Engine, mut left: [f32], mut right: [f32]) {
     }
 }
 
-/// The frame of a beat, of the count-in or of the song.
-priv fn Engine.click_frame(e: Engine, beat: u64) -> u64 {
-    if e.count_left > 0 { beat_frame(beat, e.count_period) } else { song_beat_frame(e.current.plan.paces, beat, e.rate) }
+/// The frame of a click of the count-in or of the song, counted in parts of a beat.
+priv fn Engine.click_frame(e: Engine, part: u64) -> u64 {
+    let beat = part.to_f64() / e.ticking.parts.to_f64()
+    if e.count_left > 0 { (beat * e.count_period + 0.5).to_u64() } else { song_beat_frame(e.current.plan.paces, beat, e.rate) }
 }
 
 priv fn beat_frame(beat: u64, per_beat: f64) -> u64 { (beat.to_f64() * per_beat + 0.5).to_u64() }

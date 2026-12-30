@@ -480,6 +480,7 @@ bl_outside(h, device: u32, frames: u32, on: bool) -> bool   how late sound comes
 bl_outside_give(h, device: u32, left: [f32], right: [f32]) -> bool   what came back, for the next render
 bl_outside_take(h, device: u32, mut left: [f32], mut right: [f32]) -> f64   what left in the last render, and its place in the song, or -1
 bl_mixes_live(h) -> bool                        whether cells or live notes have taken the place of the stand-ins
+bl_click(h, level: f64, sound: u32, parts: u32, song: bool) -> bool   how the metronome sounds, from the next click on
 bl_skip_late(h, on: bool) -> bool                whole plans from now on leave out the effects that look ahead
 bl_latency(h) -> u32                             frames from timeline to output, for the newest plan
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
@@ -534,6 +535,11 @@ A key moves with the track it is taken from. Where tracks have delays, ordinary 
 before their effects (`wait_first`). Audio input and plugins played by hand join after it, so nobody hears themselves late.
 Notes played by hand on built-in instruments do wait, because the instrument plays the clips too. With an earlier track,
 what it plays in that time before the song begins is cut from an export.
+
+`engine/clicks.blood` makes the metronome's three sounds: 0 click, 1 wood, 2 beep. `level` of `bl_click` is linear beside the
+usual one, `parts` counts the clicks in a beat, and without `song` only a count-in has them. The app keeps the choices
+(`app/metronome.blood`), sends `194` when they or the start or end of a take change what the engine should do, and the page then
+reads `app_clicks`, keeps it as the setting `clicks` and tells the engine. None of it is in the project or a plan.
 
 During a count-in `bl_playing` is true, `bl_position` stays at the requested time, and the beat clicks even with the
 metronome off. The worklet receives `{ type: 'count', at, beats, seq }` and answers `{ type: 'count', seq, frame, latency }`,
@@ -828,6 +834,8 @@ app_plugin_texts(h, device: u32, setting: u32, json: [u8]) -> bool    how the pl
 app_plugin_moved(h, device: u32, setting: u32) -> bool     the user turned this knob in the plugin's window
 app_plugin_writes(h) -> bool                      whether a knob turned in a plugin's window writes its lane now
 app_plugin_turned(h, device: u32, setting: u32, phase: u32, value: f64) -> bool    a hand touches (0), moves (1) or releases (2) that knob; true while it writes, and for 2 if there is a lane now
+app_clicks(h, mut out: [f64]) -> u32             the metronome: level in dB, sound, clicks in a beat, when, whether the song has them now; 5
+app_use_clicks(h, level: f64, sound: u32, parts: u32, time: u32) -> bool   restores the first four; false for bad values
 app_carry(h, set: u32) -> bool                   whether automation goes along with clips; 1 and 0 set it, others only ask
 app_notes_height(h, set: f64) -> f64             the height given to the note editor, 0 for the window's; a negative `set` only asks
 app_sounds(h, mut out: [u8]) -> u32              JSON of the person's own sounds; bytes needed, writes only if `out` is large enough
