@@ -378,6 +378,7 @@ const CALLS = {
     app_import_feed: ['h', 'id', 'f32', 'same'],
     app_import_tempo: ['h', 'id', 'bpm'],
     app_stretch_next: ['h', 'out64'],
+    app_stretch_map: ['h', 'id', 'out64'],
     app_stretch_started: ['h', 'id', 'frames'],
     app_stretch_done: ['h', 'id', 'frames'],
     app_stretch_drop: ['h', 'id'],

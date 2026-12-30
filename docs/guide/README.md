@@ -113,7 +113,6 @@ It has **Light**, **Dark**, **High contrast** and **The same as this computer**,
 - VST3 plugins need the companion app on a Windows computer. VST2 plugins and plugins on macOS or Linux are not supported. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
 - How far a pitch bend goes on a VST3 plugin is set in the plugin itself.
 - While you play by hand or a launcher cell plays, a VST3 plugin does not hear its sidechain track. A plugin can listen to one track only.
-- Audio clips that follow the tempo cannot play while the tempo slides, and are cut at tempo jumps. Loops in the launcher do follow slides.
 - Time signatures only cover **2/4** to **7/4** (whole quarter notes in each bar).
 - Hardware MIDI synths cannot be exported, frozen or bounced directly. Record their audio return first.
 - Compressed SoundFonts (SF3), encrypted instruments, comb or shelf filters, and editing zones in SF2/SFZ files are not supported.

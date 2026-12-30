@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Let clips follow a gradual change of tempo.** Audio that follows the tempo now plays through slides and jumps in one piece, on
+  the beat and at its own pitch. Right-click the ruler and choose **Glide to…**. Read more in [Tempo and time](time.md).
 - **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
   same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
 - **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the

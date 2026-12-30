@@ -107,7 +107,7 @@ priv const MAX_SPEED: f64 = 16.0
 
 /// One clip in frames. `offset` counts from the start of the sample. `track` is the number of tracks for the main track.
 /// On a group, a return or the main track it stands in for all that reaches it.
-@derive(Copy, Eq)
+@derive(Eq)
 priv struct Clip {
     track: u64
     sample: u32

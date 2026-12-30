@@ -244,3 +244,17 @@ test "all tempos and signatures at once, as one step, or none of them" {
     assert !s.arrange(move a)
     assert s.undo() && s.project().bpm.is_steady() && !s.can_undo()
 }
+
+test "audio is made for tempos along a slide, besides those that hold" {
+    let still = Tempo.of([TempoPoint { beat: 0.0, bpm: 100.0 }, TempoPoint { beat: 8.0, bpm: 120.0 }, TempoPoint { beat: 12.0, bpm: 90.0 }, TempoPoint { beat: 30.0, bpm: 100.0 }])
+    assert still.others(3) == [90.0, 120.0]
+    let slide = Tempo.of([TempoPoint { beat: 0.0, bpm: 80.0 }, TempoPoint { beat: 8.0, bpm: 160.0, ramp: true }, TempoPoint { beat: 16.0, bpm: 80.0, ramp: true }])
+    let made = slide.others(3)
+    made.push(80.0)
+    made.sort_by { a, b => a.cmp(b) }
+    // No tempo on the way is further than a quarter from one of the four.
+    assert made.len() == 4 && made[3] > 159.9
+    for i in 1..4u64 { assert made[i] / made[i - 1] < 1.45 && made[i] / made[i - 1] > 1.06 }
+    // Tempos next to each other need no audio of their own.
+    assert Tempo.of([TempoPoint { beat: 0.0, bpm: 100.0 }, TempoPoint { beat: 8.0, bpm: 103.0, ramp: true }]).others(3).len() <= 1
+}

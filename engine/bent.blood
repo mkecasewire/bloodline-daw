@@ -22,7 +22,6 @@ priv const BEFORE_HIT_S: f64 = 0.008
 priv const SOFTEST: f32 = 0.003
 
 /// A cell that plays at the speed of its recording while the tempo slides.
-@derive(Copy)
 priv struct Bent {
     /// It as it would play at an even tempo, for its level and fades.
     clip: Clip
@@ -99,11 +98,11 @@ priv fn place_head(c: Clip, head: f64, now: u64, end: u64, began: f64) -> Clip {
 priv fn Engine.hop(mut e: Engine, k: u64, b: Bent, began: f64, end: u64) {
     let now = e.grid.launcher.frame()
     let .Cell(c, .Some(v)) = e.grid.decks[k].now else {
-        e.grid.decks[k].bent = .Some(Bent { hop: now + std.num.max(1, to_frame(LONGEST_HOP_S, e.rate)), ..b })
+        e.grid.decks[k].bent = .Some(Bent { hop: now + std.num.max(1, to_frame(LONGEST_HOP_S, e.rate)), ..b.clone() })
         return
     }
     if e.grid.decks[k].left > 0 {
-        e.grid.decks[k].bent = .Some(Bent { hop: now + e.grid.decks[k].left, ..b })
+        e.grid.decks[k].bent = .Some(Bent { hop: now + e.grid.decks[k].left, ..b.clone() })
         return
     }
     let ms = e.rate / 1000.0
@@ -119,14 +118,14 @@ priv fn Engine.hop(mut e: Engine, k: u64, b: Bent, began: f64, end: u64) {
     let next = now + std.num.max(1, long.to_u64())
     let off = (head - want).abs()
     if last && (left <= fade || off < 1.0) || !last && off < 0.5 * ms {
-        e.grid.decks[k].bent = .Some(Bent { hop: if last { end } else { next }, ..b })
+        e.grid.decks[k].bent = .Some(Bent { hop: if last { end } else { next }, ..b.clone() })
         return
     }
     let count = e.samples[v.slot].channels.len()
     let l: [f32] = e.samples[v.slot].channels[0]
     let r: [f32] = e.samples[v.slot].channels[count - 1]
     if (head - place).abs() < FURTHEST_S * e.rate && has_hit(l, r, std.f64.min(head, want) - ms, std.f64.max(head, want) + fade, ms) {
-        e.grid.decks[k].bent = .Some(Bent { hop: now + std.num.max(1, to_frame(AGAIN_S, e.rate)), ..b })
+        e.grid.decks[k].bent = .Some(Bent { hop: now + std.num.max(1, to_frame(AGAIN_S, e.rate)), ..b.clone() })
         return
     }
     let free = FREE_S * e.rate
@@ -134,7 +133,7 @@ priv fn Engine.hop(mut e: Engine, k: u64, b: Bent, began: f64, end: u64) {
     let to = best_fit(l, r, head, want, reach, fade.to_u64(), std.num.max(1, (e.rate / 8000.0).to_u64()))
     let moved = place_head(b.clip, to, now, end, began)
     turn(mut e.grid.decks[k], .Cell(moved, voice_of(moved, e.samples, to_frame(DECLICK_S, e.rate))), fade.to_u64(), true)
-    e.grid.decks[k].bent = .Some(Bent { hop: if last { end } else { next }, ..b })
+    e.grid.decks[k].bent = .Some(Bent { hop: if last { end } else { next }, ..b.clone() })
 }
 
 /// Whether a hit starts between two frames of a sample.

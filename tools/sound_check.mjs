@@ -29,6 +29,10 @@ const songs = [
   { name: 'Tempo and signature changes', live: true, project: {
     metronome: true, bpm: [{ beat: 0, bpm: 120 }, { beat: 0.5, bpm: 240 }, { beat: 1.5, bpm: 90, ramp: true }], beats_per_bar: [{ bar: 0, beats: 1 }, { bar: 1, beats: 2 }],
   } },
+  { name: 'Clips cut at a jump of the tempo', seconds: 2, project: { bpm: [{ beat: 0, bpm: 120 }, { beat: 2, bpm: 160 }] }, tracks: [{ clips: [
+    { dur: 1, tempo: 120 }, { start: 2, offset: 1, dur: 1, tempo: 120 },
+  ] }] },
+  { name: 'A clip through a slide of the tempo', seconds: 2, project: { bpm: [{ beat: 0, bpm: 120 }, { beat: 3, bpm: 160, ramp: true }] }, tracks: [{ clips: [{ tempo: 120, fade_out: 0.5 }] }] },
   { name: 'Seek', live: true, seek: 0.5 },
   { name: 'New plan', live: true, edit: { gain: 0.2 } },
 ]
