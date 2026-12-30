@@ -507,6 +507,22 @@ pub fn Session.set_bpm(mut s: Session, bpm: f64) -> bool {
     s.set_tempo(0.0, bpm, false)
 }
 
+/// Sets the tempo for an outside clock, without adding an undo step. Same clamps and checks as `set_bpm`; false also for a
+/// song whose tempo changes.
+pub fn Session.follow_bpm(mut s: Session, bpm: f64) -> bool {
+    if !bpm.is_finite() || s.take.is_some() || !s.p.bpm.is_steady() { return false }
+    let next = std.f64.clamp(bpm, MIN_BPM, MAX_BPM)
+    if s.p.bpm.start() == next { return true }
+    let before = s.p.clone()
+    s.p.bpm = Tempo.steady(next)
+    if !keeps_frozen(s.p, before) || !cells_fit(s.p) || !speeds_fit(s.lists, s.p) {
+        s.p = before
+        return false
+    }
+    changed(mut s, before)
+    true
+}
+
 /// Sets the beats in a bar that the song begins with, clamped to 1 to 16.
 pub fn Session.set_beats_per_bar(mut s: Session, n: u32) -> bool { s.set_signature(0, n) }
 
@@ -602,6 +618,8 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     let lanes = if whole { lane_rows(p, devices) } else { [] }
     let wheels = if whole { wheel_rows(lists, p, take) } else { [] }
     for w in wheels { if renders[w.track].is_none() { lanes.push(([3.0, w.track.to_f64(), w.param.to_f64()], w.points.view_of())) } }
+    let turned = if whole { cell_wheel_rows(lists, p, take) } else { [] }
+    for (place, param, xs) in turned { lanes.push(([4.0, place.to_f64(), param.to_f64()], xs.view_of())) }
     let points: u64 = 0
     for (_, xs) in lanes { points += xs.len() }
     // Where the tempo and the time signature change; nothing at all if they do not.
@@ -684,7 +702,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     for r in rows { put(mut out, mut at, [r.len().to_f64()]) }
     for r in rows { for n in r { put(mut out, mut at, n) } }
     for (row, xs) in lanes { put(mut out, mut at, [row[0], row[1], row[2], xs.len().to_f64()]) }
-    for (clip, xs) in lines { put(mut out, mut at, [4.0, clip, 0.0, xs.len().to_f64()]) }
+    for (clip, xs) in lines { put(mut out, mut at, [5.0, clip, 0.0, xs.len().to_f64()]) }
     for (_, xs) in lanes { for x in xs { put(mut out, mut at, [beats_to_seconds(x.beat, p.bpm), x.value]) } }
     for (_, xs) in lines { for x in xs { put(mut out, mut at, [x.0, x.1]) } }
     put(mut out, mut at, motions)

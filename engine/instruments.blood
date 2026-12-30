@@ -143,7 +143,7 @@ priv fn apply_players(m: Mix, mut players: Vec<Player>, pool: [Sample]) {
         if !d.instrument || m.players[d.owner] == NO_UNIT { continue }
         let slot = m.players[d.owner]
         // Without its curves the song plays in tune.
-        if players[slot].led && !m.plan.lanes.any({ l => l.what == WHEELS && l.index == d.owner }) {
+        if players[slot].led && !m.plan.lanes.any({ l => l.what >= WHEELS }) {
             players[slot].led = false
             let _ = players[slot].instrument.song_wheels(0.0, 0.0)
         }

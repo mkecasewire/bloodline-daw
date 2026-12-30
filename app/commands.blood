@@ -130,6 +130,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Preferences: Appearance", msg: .Preferences { page: .Appearance } },
         Command { name: "Preferences: Files", msg: .Preferences { page: .Files } },
         Command { name: "Preferences: Plugins", msg: .Preferences { page: .Plugins } },
+        Command { name: "Preferences: Sync", msg: .Preferences { page: .Sync } },
         Command { name: "Guide", msg: .Guide },
         Command { name: "Keyboard and mouse shortcuts", msg: .Open { menu: .Keys } },
         Command { name: "Show the whole song", keys: "W", msg: .FitSong, lanes: true },
@@ -159,6 +160,9 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Other parts behind the notes, on or off", msg: .Parts { msg: .Toggle }, needs: .Notes, lanes: true },
         Command { name: "Change notes…", msg: .Roll { msg: .Open { menu: .Change } }, needs: .Notes, lanes: true },
         Command { name: "Quantise notes", msg: .Roll { msg: .Quantise }, needs: .Notes, lanes: true },
+        Command { name: "Show velocity under the notes", msg: .Roll { msg: .Lane { lane: .Velocity } }, needs: .Notes, lanes: true },
+        Command { name: "Show pitch bend under the notes", msg: .Roll { msg: .Lane { lane: .Bend } }, needs: .Notes, lanes: true },
+        Command { name: "Show modulation under the notes", msg: .Roll { msg: .Lane { lane: .Modulation } }, needs: .Notes, lanes: true },
         Command { name: "Keep notes on the scale, on or off", msg: .Roll { msg: .ToggleLock }, needs: .Notes, lanes: true },
     ]
     for grid in [session.Grid.Adaptive, .Bar, .Half, .Quarter, .Eighth, .Sixteenth, .Off] {

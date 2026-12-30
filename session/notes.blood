@@ -54,6 +54,15 @@ priv fn list_of(s: Session, id: u32) -> Option<u64> {
     if s.cell_of(id) is .Some(c) && c.clip is .Some(x) { list_index(s.lists, x.sample) } else { .None }
 }
 
+// Gives a note clip of the song or of a cell another list.
+priv fn use_list(mut p: Project, id: u32, list: u32) {
+    if clip_index(p, id) is .Some(i) {
+        p.clips[i].sample = list
+    } else if cell_of(p, id) is .Some(i) && p.cells[i].clip is .Some(x) {
+        p.cells[i].clip = .Some(CellClip { sample: list, ..x.clone() })
+    }
+}
+
 priv fn is_notes(s: Session, c: Clip) -> bool { list_index(s.lists, c.sample).is_some() }
 
 priv fn add_list(mut s: Session, move xs: Vec<notes.Note>, move wheels: Wheels) -> u32 {
@@ -111,11 +120,7 @@ pub fn Session.set_clip_notes(mut s: Session, id: u32, xs: [notes.Note]) -> bool
     if s.lists[k].notes == clean { return true }
     let before = s.p.clone()
     let list = add_list(mut s, move clean, s.lists[k].wheels.clone())
-    if clip_index(s.p, id) is .Some(i) {
-        s.p.clips[i].sample = list
-    } else if cell_of(s.p, id) is .Some(i) && s.p.cells[i].clip is .Some(x) {
-        s.p.cells[i].clip = .Some(CellClip { sample: list, ..x.clone() })
-    }
+    use_list(mut s.p, id, list)
     finish(mut s, move before)
 }
 
