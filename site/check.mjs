@@ -5,7 +5,7 @@ import { readFileSync, statSync } from 'node:fs'
 const local = (path) => new URL(path, import.meta.url)
 const html = readFileSync(local('index.html'), 'utf8')
 const css = readFileSync(local('style.css'), 'utf8')
-const repo = 'https://github.com/mkecasewire/bloodline'
+const repo = 'https://github.com/mkecasewire/bloodline-daw'
 
 // This page uses quoted attributes. Check GitHub routes offline and resolve
 // references to repository files against this checkout.
@@ -25,7 +25,7 @@ for (const [tag, kind] of links) {
     const path = url.slice(repo.length)
     if (path.startsWith('/blob/main/')) {
       const file = path.slice('/blob/main/'.length)
-      assert.match(file, /^[\w.-]+$/)
+      assert.match(file, /^(?:[\w-]+\/)*[\w.-]+$/)
       assert.ok(statSync(local('../' + file)).isFile(), url)
     } else {
       assert.match(path, /^(?:\/(?:issues|pulls|pull\/[1-9]\d*)?)?$/, url)
