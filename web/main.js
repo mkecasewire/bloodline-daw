@@ -4,6 +4,7 @@ import { start } from './blood-ui/host.js'
 import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
 import { connectClipJobs } from './clip-job.js'
+import { registerEdits } from './edits-worker.js'
 import { createGuide } from './help.js'
 import { createIdeas } from './ideas.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
@@ -55,6 +56,7 @@ const EFFECT = {
   chooseInput: 85,
   countIn: 86,
   measureDelay: 87,
+  trimClip: 100,
   guide: 136,
   chooseMidi: 138,
   saveMidi: 139,
@@ -141,6 +143,8 @@ const ideas = createIdeas({
 })
 const audioStore = { sample: (id) => ideas.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({ store: audioStore, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show })
+registerEdits(clipJobs)
+const audio = createAudio({ store: clipJobs.audioStore, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show })
 const settings = openSettings()
 const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: openRenders() })
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
@@ -217,6 +221,11 @@ function update() {
 function perform(effect, argument) {
   if (effect >= 67 && effect <= 69) return clipJobs.perform(effect, argument, audio.preview)
   switch (effect) {
+    case EFFECT.trimClip: {
+      const { clip, after } = clipJobs
+      if (after && !ui.exports.app_clip_trim(ui.handle, clip, after.offset, after.dur)) show('The clip could not be trimmed')
+      return ui.wake()
+    }
     case EFFECT.preview:
       return audio.preview.play()
     case EFFECT.stopPreview:
