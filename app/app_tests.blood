@@ -2197,6 +2197,28 @@ test "a file dropped onto an instrument pad changes the source and recording tog
     assert r.m.song.save() == before
 }
 
+test "dropping on the same instrument pad keeps its selected layer and dropping on a layer targets it" {
+    let r = instrument_rig(catalog.DRUMS)
+    let id = edited(r)
+    let next = sample(mut r.m, "snap", 1.0)
+    r.redraw()
+    assert r.m.files == [1u32, next]
+    let (x, y, w, h) = r.control("Pad 3")
+    let pad = (x + w / 2.0, y + h / 2.0)
+    r.drag(0, (60.0, file(0.0)), pad)
+    let first = r.m.song.save()
+    r.press_button("2")
+    r.drag(0, (60.0, file(1.0)), pad)
+    assert r.m.song.device(id) is .Some(d) && d.samples[16] == 1 && d.samples[17] == next
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == first
+    let (left, top, wide, high) = r.control("3")
+    r.drag(0, (60.0, file(1.0)), (left + wide / 2.0, top + high / 2.0))
+    assert r.m.song.device(id) is .Some(d) && d.samples[16] == 1 && d.samples[17] == 0 && d.samples[18] == next
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == first
+}
+
 test "the sampler instrument takes a file by choice or by dropping it" {
     let r = instrument_rig(catalog.SAMPLER)
     let id = edited(r)

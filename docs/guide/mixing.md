@@ -24,7 +24,8 @@ the arrow keys to adjust it. **Undo** takes back a whole drag or preset change.
   Turn **Loop** on to repeat from the loop point. Arrow keys on a handle move it one
   frame at a time. Hold **Shift** for ten. Changes take effect on the next note.
 - **Drum machine** plays pads 1 to 16 on MIDI keys 36 to 51. Choose a pad and a layer
-  before choosing a recording. Dropping a file on a pad puts it on the first layer.
+  before choosing a recording. Drop a file on a layer or on the selected pad to fill
+  that layer. A drop on a different pad fills its first layer.
 
 Drag a file from **Project audio** onto the sampler or a pad. You can also use
 **Choose file** or **Replace**. **Reveal file** finds it in the list. The original

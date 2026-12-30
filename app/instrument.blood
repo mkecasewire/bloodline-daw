@@ -140,7 +140,7 @@ priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
         .Confirm { kind: new_kind, index } => {
             let replacing = kind != new_kind
             let title = if replacing { "Replace instrument" } else { "Replace sound" }
-            let detail = if replacing { "Settings and automation will be lost." } else { "Discard your edits to this sound?" }
+            let detail = if replacing { "Settings and assigned files will be lost." } else { "Discard your edits to this sound?" }
             panel(mut v, m, left, y, 260.0, ITEM_H * 3.0) { mut v =>
                 v.stack("loss", ui.Box { h: px(ITEM_H) }) { mut v =>
                     write(mut v, detail, 10.0, 5.0, 240.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
@@ -438,12 +438,24 @@ priv fn sample_touch(mut m: Model, t: Touch) -> bool {
     let sample = if m.drag is .Some(drag) && drag.grab is .File { sample } { sample } else { return false }
     let kind = if m.song.device(d.device) is .Some(dev) { dev.kind } else { return false }
     if kind != catalog.SAMPLER && kind != catalog.DRUMS { return false }
-    if t.x >= FILES_W && !(voice_grid(m, kind) && t.x < FILES_W + wave_width(m) + 16.0 && y < 26.0 + voice_row(m) * 4.0) { return false }
     m.cancel_drag()
-    if kind == catalog.DRUMS && y >= PAD_TOP && y < PAD_TOP + 4.0 * PAD_H && t.x >= 8.0 && t.x < FILES_W - 8.0 {
-        let row = ((y - PAD_TOP) / PAD_H).to_u32()
-        let col = ((t.x - 8.0) / PAD_W).to_u32()
-        select_pad(mut m, row * 4 + col)
+    let left = t.x >= 8.0 && t.x < FILES_W - 8.0
+    let file = left && t.y >= m.h - STATUS_H - 58.0
+    if kind == catalog.DRUMS {
+        let layers = PAD_TOP + 4.0 * PAD_H + 21.0
+        if left && y >= PAD_TOP && y < PAD_TOP + 4.0 * PAD_H {
+            let row = ((y - PAD_TOP) / PAD_H).to_u32()
+            let col = ((t.x - 8.0) / PAD_W).to_u32()
+            let pad = row * 4 + col
+            if pad != d.pad { select_pad(mut m, pad) }
+        } else if left && y >= layers && y < layers + 23.0 {
+            select_layer(mut m, ((t.x - 8.0) / 24.0).to_u32())
+        } else if !file { return true }
+    } else {
+        let wave = if voice_grid(m, kind) {
+            t.x >= FILES_W + 8.0 && t.x < FILES_W + 8.0 + wave_width(m) && y < 26.0 + voice_row(m) * 4.0
+        } else { left }
+        if !wave && !file { return true }
     }
     assign_sample(mut m, sample)
     true
