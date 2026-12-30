@@ -81,6 +81,7 @@ pub fn Session.switch_settings(mut s: Session, id: u32) -> bool {
             s.history_weight = std.u64.saturating_sub(s.history_weight, s.undos[k].weight) + w
             s.undos[k].deltas = [move d]
             s.undos[k].weight = w
+            s.undos[k].material = project_material_changed(undo_states[i], undo_states[i + 1])
         }
     }
     let redo_states: Vec<Project> = [before.clone()]
@@ -108,6 +109,7 @@ pub fn Session.switch_settings(mut s: Session, id: u32) -> bool {
             let w = delta_weight(d)
             s.redos[k].deltas = [move d]
             s.redos[k].weight = w
+            s.redos[k].material = project_material_changed(redo_states[i + 1], redo_states[i])
         }
     }
     changed(mut s, before)
