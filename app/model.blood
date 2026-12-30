@@ -307,6 +307,8 @@ pub enum Msg {
     /// Ends the search for recordings in a folder.
     StopLooking
     BuildLiveSet
+    /// Moves the report of an import by lines.
+    ScrollReport { by: i64 }
     Tuner
     Video
     DrumSteps
@@ -563,6 +565,8 @@ pub struct Model {
     pub filed: Option<u64> = .None
     /// The Live set being imported, or imported last.
     pub live: Option<LiveImport>
+    /// The first line of the report of the last import that shows.
+    pub report_top: u64 = 0
     /// The Live sets found on the computer.
     pub live_sets: LiveSets = LiveSets {}
     pub reaper: Option<ReaperImport> = .None

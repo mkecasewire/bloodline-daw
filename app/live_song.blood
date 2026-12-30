@@ -36,8 +36,6 @@ priv struct Builder {
     turns: u64 = 0
     wide: u64 = 0
     still: u64 = 0
-    // Clips with wheels that play a plugin, which does not hear them yet.
-    unheard: u64 = 0
     // Clips in the rows of the launcher.
     cells: u64 = 0
     short: u64 = 0
@@ -77,7 +75,7 @@ pub fn live_song(name: str, set: ableton.Set, ids: [u32], vst: Vst, conversions:
     let b = Builder {
         song: session.Arrangement {
             name: name.clone(), bpm: set.bpm, beats_per_bar: set.beats_per_bar
-            loop_on: set.loop_on, loop_start: set.loop_start, loop_end: set.loop_end, master_gain: set.master_gain
+            loop_on: set.loop_on, loop_start: set.loop_start, loop_end: set.loop_end, master_gain: set.master_gain, parts: set.locators.clone()
         }
         report: LiveReport { changed: set.changed.clone(), left_out: set.left_out.clone() }, next: strips.to_u32() + 2
         vst: Vst { known: vst.known.clone() }, conversions: conversions.to_vec()
@@ -473,7 +471,6 @@ fn Builder.note_clip(mut b: Builder, track: u32, colour: Option<u32>, c: ableton
         at = p.loop_start
     }
     if placed {
-        if !wheels.is_empty() && b.song.tracks[b.song.tracks.len() - 1].instrument is .Some(d) && d.kind == session.PLUGIN { b.unheard += 1 }
         b.notes += list.len()
         b.song.notes.push(list)
         b.song.wheels.push(move wheels)
@@ -692,6 +689,7 @@ fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
     let clips = b.song.note_clips.len()
     if clips > 0 { b.report.came.push("${ableton.count(clips, "note clip")} with ${ableton.count(b.notes, "note")}.") }
     if b.cells > 0 { b.report.came.push("The Session View, as ${ableton.count(b.song.rows.len(), "row")} of the launcher with ${ableton.count(b.cells, "clip")}. Press G to see it.") }
+    if !b.song.parts.is_empty() { b.report.came.push("${ableton.count(b.song.parts.len(), "locator")} as the parts of the song, above the ruler.") }
     if b.sends > 0 { b.report.came.push("${ableton.count(b.sends, "send")} to returns.") }
     let delayed = [t.id for t in b.song.tracks if t.delay != 0.0].len()
     if delayed > 0 { b.report.came.push("The track delay of ${ableton.count(delayed, "track")}.") }
@@ -710,7 +708,6 @@ fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
     }
     if b.envelopes > 0 { b.report.left_out.push("Envelopes inside ${ableton.count(b.envelopes, "clip")} that cannot be worked in.") }
     if b.wide > 0 { b.report.left_out.push("Bends of more than two semitones, inside ${ableton.count(b.wide, "clip")}. They stop there.") }
-    if b.unheard > 0 { b.report.left_out.push("Bend and modulation of ${ableton.count(b.unheard, "clip")} played by plugins, which cannot follow them yet. The notes keep them.") }
     if b.still > 0 { b.report.left_out.push("Bend and modulation inside ${ableton.count(b.still, "clip")}, because the project is full.") }
     if b.fast > 0 { b.report.left_out.push("${ableton.count(b.fast, "piece")} of warped clips, at a tempo more than four times faster or slower than the recording.") }
     if b.short > 0 { b.report.left_out.push("${ableton.count(b.short, "clip")} of the Session View, too short for the launcher.") }

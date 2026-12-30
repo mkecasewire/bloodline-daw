@@ -712,6 +712,9 @@ pub fn Model.launcher_hint(m: Model) -> str {
     if m.clip_at(m.cursor_place()) is .Some(id) && m.song.cell_stretches(id) { return "Stretching this cell. Until then it stays on the beat, but higher or lower than it should be." }
     if m.launch.grid.rows.is_empty() { return "Drop a loop into the grid, or drag a clip of the song over the Launch button and into a cell." }
     let when = match m.launch.start { .Now => "at once", .Beat => "on the next beat", .Bar => "on the next bar" }
+    let g = m.launch.grid
+    let shown = g.visible_cols()
+    if shown < g.tracks.len() { return "Tracks ${g.first_col + 1} to ${g.first_col + shown} of ${g.tracks.len()}: Shift+wheel or the arrow keys show the others. Go starts a cell or a row $when." }
     "Go starts a cell or a row $when. Back returns a track to the song. G goes to the arrangement."
 }
 

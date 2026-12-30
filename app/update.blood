@@ -171,6 +171,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .Following && other is .Launcher { .. } | .Edit { what: .RowTempo { .. } }
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
                 || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
+                 || other is .ScrollReport { .. }
                 || m.trying_groove()
             if !stays { m.menu = .None }
             let track = m.track
@@ -441,6 +442,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             // The project stays until the audio is ready; see `app_live_build`.
             m.ask(BUILD_LIVE_SET, 0.0)
         }
+        .ScrollReport { by } => m.scroll_report(by)
         .Tuner => m.ask(OPEN_TUNER, 0.0)
         .Video => m.ask(SHOW_VIDEO, 0.0)
         .DrumSteps => m.ask(OPEN_STEPS, m.marker)
@@ -785,7 +787,7 @@ priv fn move_selection(mut m: Model, direction: ui.KeyIn, fine: bool) {
     let rows: i64 = match direction { .Up => -1, .Down => 1, _ => 0 }
     let rev = m.song.revision()
     if !m.song.move_clips(m.picked, beats, rows) || rev == m.song.revision() {
-        m.notice = "There is no room to move the selection that way."
+        m.notice = if slides_under(m, m.picked, beats) { SLIDES } else { "There is no room to move the selection that way." }
         return
     }
     if m.song.clip(m.picked[m.picked.len() - 1]) is .Some(c) {

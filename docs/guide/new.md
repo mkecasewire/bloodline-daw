@@ -7,6 +7,10 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Drop a whole Ableton project.** The set opens with its recordings, and its locators become the parts of the song.
+  [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
+- **Move loops across a change of tempo.** One that follows the tempo is cut there, so each piece plays at its own speed.
+  Read more in [Time and tempo](time.md).
 - **Hear the automation of old plugins.** When an Ableton set automates a VST2 plugin, its VST3 version now follows, if both call the
   setting the same. Read more in [From Ableton Live](ableton.md).
 - **Duck with your own compressor.** A VST3 plugin with a sidechain can listen to another track, and Ableton sets bring that along.

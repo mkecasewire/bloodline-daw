@@ -256,6 +256,25 @@ test "a delay in beats keeps time where the tempo of the set changes" {
     assert steps(t.lanes[0].points) == "0.0:0.375 8.0:0.375 8.0:0.75"
 }
 
+test "the report of an import can be read to its end, long sentences too" {
+    let r = Rig.empty()
+    let long = std.text.join(["word$i" for i in 0..60u32], " ")
+    let report = LiveReport { came: ["Line $i" for i in 0..80u32], changed: [], left_out: [long.clone()] }
+    let lines = report_lines(report)
+    assert lines[0].0 && lines[0].1 == "Imported" && lines[82].0 && lines[82].1 == "Left out"
+    let told = std.text.join([x.1.trim().clone() for x in lines[83..]], " ")
+    assert told == long && !lines.view_of().any({ x => x.1.len() > 104 })
+    r.m.live = .Some(LiveImport { name: "Song", set: ableton.Set {}, found: [], report })
+    r.m.menu = .LeftOut
+    r.redraw()
+    assert r.controls("Close").len() == 1
+    assert r.controls("More").len() == 1 && report_fit(r.m) < 60
+    for _ in 0..9 { if r.m.report_top + report_fit(r.m) < lines.len() { r.press_button("More") } }
+    assert r.m.report_top + report_fit(r.m) == lines.len() && r.m.wheel(500.0, 300.0, 0.0, -1.0e9, 0) && r.m.report_top < lines.len() - report_fit(r.m)
+    r.press_button("Close")
+    assert r.m.menu is .None
+}
+
 priv fn painted(start: str, end: str, tag: str, colour: str) -> str {
     riff(start, end, "4", event("0", "")).replace("<Notes><KeyTracks>", "${val(tag, colour)}<Notes><KeyTracks>")
 }
