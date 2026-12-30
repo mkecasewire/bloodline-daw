@@ -420,12 +420,13 @@ try {
   }
 } catch (error) {
   await mkdir(output, { recursive: true })
-  await writeFile(join(output, 'failure.log'), page.log.join('\n'))
-  await writeFile(join(output, 'failure.png'), await page.picture().catch(() => ''))
-  await writeFile(join(output, 'failure.log'), page.log.join('\n'))
   console.error(`${step?.name}: ${error.message}. See ${output}`)
-  console.error(page.log.slice(-14).map(l => l.slice(0, 700)).join('\n'))
+  console.error(page.log.slice(-15).join('\n'))
   process.exitCode = 1
+  await writeFile(join(output, 'failure.log'), page.log.join('\n'))
+  // A page that has frozen gives no picture.
+  const picture = await page.picture().catch(() => null)
+  if (picture) await writeFile(join(output, 'failure.png'), picture)
 } finally {
   await page.close()
   server.close()
