@@ -146,7 +146,7 @@ This includes both stereo copies. It excludes setup, browser output, GUI and any
 The page uses the known pinned binary layout. It does not implement general admission or a full WAM host.
 
 Headless Chromium 156 on Debian x86-64. The first three runs used plan 1 while simultaneous builds saturated the four available CPUs.
-I repeated the experiment using the plan 2 engine built for [#44](https://github.com/mkecasewire/bloodline/pull/44)
+I repeated the experiment using a plan 2 engine
 after the load fell. This is a compatibility check. The load difference prevents a speed comparison between versions.
 Times are wall-clock microseconds per stereo block. The 48 kHz deadline is 2,667 µs.
 

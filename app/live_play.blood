@@ -46,7 +46,7 @@ priv fn chosen_track(m: Model) -> Option<u32> {
 
 /// The track whose instrument is played by hand, 0 for none.
 pub fn Model.live_track(m: Model) -> u32 {
-    if m.taking() && m.rec.keys is .Some(id) { return id }
+    if (m.taking() || m.cell_taking()) && m.rec.keys is .Some(id) { return id }
     if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.instrument.is_some() && t.frozen.is_none() { id } else { 0 }
 }
 
@@ -85,7 +85,7 @@ pub fn draw_live(mut v: ui.View<Msg>, m: Model) {
     let y = std.f64.max(BAR_H, m.h - STATUS_H - m.detail_h() - PLAY_H - 8.0)
     let pad = ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
     v.stack("live", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
-        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DARK)), corners: .Sharp, overlay: true, blocks_input: true })
+        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, overlay: true, blocks_input: true })
         v.stack("box", ui.Box { w: px(PLAY_W), h: px(PLAY_H), style: frame }) { mut v => draw_play(mut v, m, m.live_play) }
     }
 }

@@ -8,13 +8,13 @@ priv const MAX_DEFINES: u64 = 10_000
 priv const MAX_PATH: u64 = 1024
 priv const MAX_CONDITIONS: u64 = 64
 
-/// What sounds the zone. Only `Key` is supported.
-@derive(Copy, Eq)
-priv enum Trigger { Key, Other }
-
-/// The zone only plays while a controller is in this range.
+/// How a zone depends on a controller of the file. The numbers of sliders are not known before the end of the text.
 @derive(Copy)
-priv struct Condition { controller: u64, low: f64 = 0.0, high: f64 = 127.0 }
+priv struct Condition { controller: u64, kind: GateKind = .Within, low: f64 = 0.0, high: f64 = 127.0 }
+
+/// A controller that moves a setting.
+@derive(Copy)
+priv struct Move { controller: u64, target: Target, lfo: u8, amount: f64 }
 
 /// The settings of one header. A lower header starts as a copy of the one above it.
 priv struct Level {
@@ -30,17 +30,22 @@ priv struct Level {
     amplitude: f64 = 100.0
     silent: bool = false
     round_place: u64 = 1
-    trigger: Trigger = .Key
+    /// What it needs that is not known here.
+    unknown: str = ""
     conditions: Vec<Condition> = []
-    held_switch: bool = false
-    last_switch: Option<i64> = .None
+    moves: Vec<Move> = []
+    /// The names of the LFOs in the zone: their number, or 1000 and more for the three of the first version.
+    lfos: Vec<u64> = []
+    held_key: Option<i64> = .None
+    last_switch: Option<(i64, i64)> = .None
+    switch_label: str = ""
     cutoff: Option<f64> = .None
-    low_pass: bool = true
+    known_filter: bool = true
     filter: Filter = Filter { cutoff: 0.0 }
 }
 
 /// A finished zone whose recording has no number yet.
-priv struct Pending { zone: Zone, path: str, switch: Option<i64> }
+priv struct Pending { zone: Zone, path: str, conditions: Vec<Condition>, moves: Vec<Move> }
 
 @derive(Copy, Eq)
 priv enum Header { Control, Global, Master, Group, Zone, Other }
@@ -59,6 +64,9 @@ priv struct Sfz {
     key_offset: i64 = 0
     octave_offset: i64 = 0
     default_switch: Option<i64> = .None
+    styles: Vec<Style> = []
+    /// The names of controllers.
+    labels: Map<u64, str> = Map.new<u64, str>()
     controllers: [f64; 128] = [0.0; 128]
     /// Files being read, to find circles.
     open: Vec<str> = []
@@ -66,8 +74,7 @@ priv struct Sfz {
 
 /// Reads an SFZ instrument. `include` returns the file at a path below the instrument's folder, or `None`.
 ///
-/// Zones that need a release, a pedal, a legato note or a key switch other than the first choice are left out,
-/// because they would otherwise sound with every note.
+/// Zones that need something unknown, such as the pedal, are left out, because they would otherwise sound with every note.
 pub fn read_sfz(text: [u8], include: |str| -> Option<Vec<u8>>) -> Result<Loaded, Error> { try load_sfz("", text, include) }
 
 /// Reads an SFZ file that lies in `folder` of a larger one. All paths then count from the larger one, and `..` may go up
@@ -83,30 +90,78 @@ priv fn load_sfz(home: str, text: [u8], include: |str| -> Option<Vec<u8>>) -> Lo
     r.file(text, include)?
     r.finish_zone()?
 
-    // Play one articulation: the one the author chose, or else the one on the lowest key.
-    let wanted = r.default_switch
-    if !r.pending.any({ p => p.switch.is_some() && p.switch == wanted }) {
-        wanted = .None
-        for p in r.pending {
-            if p.switch is .Some(k) { wanted = .Some(std.num.min(k, wanted ?? k)) }
-        }
-    }
-    let instrument = Instrument {}
+    let (sources, sliders) = r.sliders()
+    r.styles.sort_by { a, b => a.key.cmp(b.key) }
+    let style = if r.default_switch is .Some(k) { r.styles.find_index({ x => x.key.to_i64() == k }) ?? 0 } else { 0 }
+    let instrument = Instrument { choices: Choices { whole: true, styles: r.styles.clone(), style, sliders } }
     let numbers = Map.new<str, u64>()
-    for p in move r.pending {
-        if p.switch.is_some() && p.switch != wanted {
-            r.left_out.add("sw_last")
-            continue
-        }
+    for p in std.mem.replace(mut r.pending, []) {
+        let zone = p.zone.clone()
+        if !r.connect(mut zone, p, sources) { r.left_out.add("zone for a controller"); continue }
         let n = numbers.lookup(p.path) ?? instrument.recordings.len()
         if n == instrument.recordings.len() {
             numbers.insert(p.path.clone(), n)
             instrument.recordings.push(Recording { name: file_name(p.path), source: .File { path: p.path.clone() } })
         }
-        instrument.zones.push(Zone { recording: n, ..p.zone })
+        zone.recording = n
+        instrument.zones.push(move zone)
     }
     if instrument.zones.is_empty() { fail .Empty }
     Loaded { instrument: move instrument, left_out: r.left_out.list() }
+}
+
+/// The sustain pedal lengthens notes before they get here, so that it can not be followed.
+priv const PEDAL: u64 = 64
+priv const WHEEL: u64 = 1
+
+/// The number of the slider for each controller, 0 for the modulation wheel, and the sliders. Named ones come first.
+/// `.None` is a controller that stays where the file puts it.
+priv fn Sfz.sliders(r: Sfz) -> ([Option<u8>; 128], Vec<Slider>) {
+    let used = [false; 128]
+    for p in r.pending {
+        for c in p.conditions { used[c.controller] = true }
+        for m in p.moves { used[m.controller] = true }
+    }
+    let sources: [Option<u8>; 128] = [.None; 128]
+    let sliders: Vec<Slider> = []
+    for named in [true, false] {
+        for n in 0..128u64 {
+            if !used[n] || n == PEDAL || r.labels.contains(n) != named { continue }
+            // A wheel that rests at the bottom needs no slider.
+            if n == WHEEL && r.controllers[n] == 0.0 { sources[n] = .Some(0); continue }
+            if sliders.len() == MAX_SLIDERS { continue }
+            let name = if named { r.labels.lookup(n) ?? "" } else if n == WHEEL { "Modulation" } else { "Controller $n" }
+            sliders.push(Slider { name, start: r.controllers[n] / 127.0, wheel: n == WHEEL })
+            sources[n] = .Some(sliders.len().to_u8())
+        }
+    }
+    (sources, sliders)
+}
+
+/// Gives a zone its controllers. False if one that stays put keeps it silent.
+priv fn Sfz.connect(mut r: Sfz, mut z: Zone, p: Pending, sources: [Option<u8>; 128]) -> bool {
+    for c in p.conditions {
+        if sources[c.controller] is .Some(source) && z.gates.len() < MAX_ROUTES {
+            z.gates.push(Gate { source, kind: c.kind, low: limit(c.low, 0.0, 127.0), high: limit(c.high, 0.0, 127.0) })
+            continue
+        }
+        let x = r.controllers[c.controller]
+        let level = Gate { kind: c.kind, low: c.low, high: c.high }.level(x / 127.0)
+        if (c.kind == .Within && (x < c.low || x > c.high)) || level == 0.0 { return false }
+        z.gain *= level
+    }
+    for m in p.moves {
+        if sources[m.controller] is .Some(source) && z.routes.len() < MAX_ROUTES {
+            z.routes.push(Route { source, target: m.target, lfo: m.lfo, amount: m.amount })
+        } else { r.left_out.add("controller N") }
+    }
+    // An LFO that nothing hears only costs time.
+    let heard = z.routes.any({ x => x.target is .LfoPitch | .LfoCutoff | .LfoVolume }) || z.lfos.any({ l => l.pitch != 0.0 || l.cutoff != 0.0 || l.volume != 0.0 })
+    if !heard {
+        z.lfos.clear()
+        z.routes.retain { x => x.target != .LfoRate }
+    }
+    true
 }
 
 priv fn file_name(path: str) -> str {
@@ -297,7 +352,7 @@ priv fn Sfz.settings(mut r: Sfz, s: str) fails { Error } {
             continue
         }
         let end = value_end(s, equals + 1)
-        r.setting(s[at..equals], s[equals + 1..end].trim())
+        r.setting(s[at..equals].clone(), s[equals + 1..end].trim().clone())
         at = skip_space(s, end)
     }
 }
@@ -356,10 +411,15 @@ priv fn Sfz.control(mut r: Sfz, name: str, value: str) -> bool {
         r.folder = if value.len() <= MAX_PATH { value.clone() } else { "" }
         return value.len() <= MAX_PATH
     }
+    if controller(name, "label_cc") is .Some(n) {
+        if !value.is_empty() { r.labels.insert(n, value.clone()) }
+        return true
+    }
     let .Some(x) = number(value) else { return false }
     if name == "note_offset" { r.key_offset = limit(x, -127.0, 127.0).to_i64(); return true }
     if name == "octave_offset" { r.octave_offset = limit(x, -10.0, 10.0).to_i64(); return true }
-    if controller(name, "set_cc") is .Some(n) { r.controllers[n] = x; return true }
+    if controller(name, "set_cc") is .Some(n) { r.controllers[n] = limit(x, 0.0, 127.0); return true }
+    if controller(name, "set_hdcc") is .Some(n) { r.controllers[n] = limit(x, 0.0, 1.0) * 127.0; return true }
     false
 }
 
@@ -400,13 +460,22 @@ priv fn Level.set(mut l: Level, name: str, value: str, key: Option<i64>) -> bool
             l.sample = value.clone()
             return true
         }
-        "lokey" | "hikey" | "key" | "pitch_keycenter" | "sw_last" | "sw_down" => {
+        "sw_label" => {
+            l.switch_label = value.clone()
+            return true
+        }
+        // The keys that choose a style are those the zones name.
+        "sw_lokey" | "sw_hikey" => return key.is_some()
+        "lokey" | "hikey" | "key" | "pitch_keycenter" | "sw_last" | "sw_lolast" | "sw_hilast" | "sw_down" | "fil_keycenter" => {
             let .Some(k) = key else { return false }
             if name == "lokey" || name == "key" { l.key_low = k }
             if name == "hikey" || name == "key" { l.key_high = k }
             if (name == "pitch_keycenter" || name == "key") && k >= 0 { l.root = k }
-            if name == "sw_last" { l.last_switch = .Some(k) }
-            if name == "sw_down" { l.held_switch = true }
+            if name == "sw_last" { l.last_switch = .Some((k, k)) }
+            if name == "sw_lolast" { l.last_switch = .Some((k, if l.last_switch is .Some(old) { old.1 } else { 127 })) }
+            if name == "sw_hilast" { l.last_switch = .Some((if l.last_switch is .Some(old) { old.0 } else { 0 }, k)) }
+            if name == "sw_down" { l.held_key = .Some(k) }
+            if name == "fil_keycenter" { l.filter.key_center = limit(k.to_f64(), 0.0, 127.0) }
             return true
         }
         "loop_mode" | "loopmode" => {
@@ -420,22 +489,45 @@ priv fn Level.set(mut l: Level, name: str, value: str, key: Option<i64>) -> bool
             return true
         }
         "trigger" => {
-            l.trigger = if value == "attack" || value == "first" { .Key } else { .Other }
-            // "first" also plays for a note that joins others.
-            return value != "first"
+            l.unknown = ""
+            match value {
+                "attack" => { l.zone.trigger = .Attack }
+                "first" => { l.zone.trigger = .First }
+                "legato" => { l.zone.trigger = .Legato }
+                "release" | "release_key" => { l.zone.trigger = .Release }
+                _ => { l.unknown = "trigger other than a key" }
+            }
+            return true
         }
+        // Without these it would sound with every note.
+        "sw_previous" => { l.unknown = name.clone(); return true }
         "fil_type" => {
-            l.low_pass = value.starts_with("lpf_")
-            return value == "lpf_2p"
+            let kinds: [(str, FilterKind); 10] = [
+                ("lpf_1p", .Low1), ("lpf_2p", .Low2), ("lpf_4p", .Low4), ("lpf_6p", .Low6), ("hpf_1p", .High1)
+                ("hpf_2p", .High2), ("hpf_4p", .High4), ("hpf_6p", .High6), ("bpf_2p", .Band2), ("brf_2p", .Notch2)
+            ]
+            let found = kinds.find_index({ k => k.0 == value })
+            l.known_filter = found.is_some()
+            if found is .Some(i) { l.filter.kind = kinds[i].1 }
+            return l.known_filter
         }
         _ => {}
     }
     let .Some(x) = number(value) else { return false }
     if controller(name, "locc") is .Some(n) { return l.condition(n, x, true) }
     if controller(name, "hicc") is .Some(n) { return l.condition(n, x, false) }
+    if controller(name, "xfin_locc") is .Some(n) { return l.fade(n, .FadeIn, x, true) }
+    if controller(name, "xfin_hicc") is .Some(n) { return l.fade(n, .FadeIn, x, false) }
+    if controller(name, "xfout_locc") is .Some(n) { return l.fade(n, .FadeOut, x, true) }
+    if controller(name, "xfout_hicc") is .Some(n) { return l.fade(n, .FadeOut, x, false) }
     if name.starts_with("on_locc") || name.starts_with("on_hicc") {
-        l.trigger = .Other
+        l.unknown = "trigger other than a key"
         return true
+    }
+    for end in ["_oncc", "_cc", "cc"] {
+        let at = name.rfind(end) catch { NotFound => continue }
+        let .Some(n) = controller(name[at..], end) else { continue }
+        return l.moved(name[0..at], n, x)
     }
     match name {
         "lovel" => { l.zone.velocity_low = limit(x, 0.0, 127.0).to_u8() }
@@ -465,10 +557,18 @@ priv fn Level.set(mut l: Level, name: str, value: str, key: Option<i64>) -> bool
         "amp_veltrack" => { l.zone.velocity_depth = limit(x, -100.0, 100.0) / 100.0 }
         "cutoff" => { l.cutoff = .Some(limit(x, 1.0, 100000.0)) }
         "resonance" => { l.filter.resonance = limit(x, 0.0, 96.0) }
+        "fil_keytrack" => { l.filter.key_track = limit(x, -1200.0, 1200.0) }
+        "fil_veltrack" => { l.filter.velocity = limit(x, -9600.0, 9600.0) }
+        "pitcheg_depth" => { l.zone.pitch_depth = limit(x, -12000.0, 12000.0) }
+        "bend_up" | "bendup" => { l.zone.bend_up = limit(x, -9600.0, 9600.0) }
+        "bend_down" | "benddown" => { l.zone.bend_down = limit(x, -9600.0, 9600.0) }
+        "rt_decay" => { l.zone.release_loss = limit(x, 0.0, 200.0) }
         "fileg_depth" => { l.filter.depth = limit(x, -12000.0, 12000.0) }
         _ => {
             if name.starts_with("ampeg_") { return l.zone.amp.set(name[6..], x) }
             if name.starts_with("fileg_") { return l.filter.envelope.set(name[6..], x) }
+            if name.starts_with("pitcheg_") { return l.zone.pitch_envelope.set(name[8..], x) }
+            if lfo_name(name) is .Some((id, part)) { return l.lfo(id, part, x) }
             return false
         }
     }
@@ -489,11 +589,83 @@ priv fn Envelope.set(mut e: Envelope, name: str, x: f64) -> bool {
     true
 }
 
-priv fn Level.condition(mut l: Level, controller: u64, x: f64, low: bool) -> bool {
-    let i = l.conditions.find_index({ c => c.controller == controller }) ?? l.conditions.len()
+/// The LFO that a setting belongs to and what it sets: `lfo01_pitch` is 1 and `pitch`. Those of the first version of the
+/// format have a depth instead, which is the pitch, cutoff or volume.
+priv fn lfo_name(name: str) -> Option<(u64, str)> {
+    let olds: [(str, str); 3] = [("pitchlfo_", "pitch"), ("fillfo_", "cutoff"), ("amplfo_", "volume")]
+    for i in 0..3u64 {
+        if !name.starts_with(olds[i].0) { continue }
+        let part = name[olds[i].0.len()..].clone()
+        return .Some((1000 + i, if part == "depth" { olds[i].1.clone() } else { part }))
+    }
+    if !name.starts_with("lfo") { return .None }
+    let at = name.find("_") catch { NotFound => return .None }
+    if at < 4 { return .None }
+    let id = std.num.parse_u8(name[3..at].clone()) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+    .Some((id.to_u64(), name[at + 1..].clone()))
+}
+
+/// The place of an LFO in the zone. `.None` if there are too many.
+priv fn Level.lfo_place(mut l: Level, id: u64) -> Option<u64> {
+    if l.lfos.find_index({ x => x == id }) is .Some(i) { return .Some(i) }
+    if l.lfos.len() == MAX_LFOS { return .None }
+    l.lfos.push(id)
+    l.zone.lfos.push(Lfo {})
+    .Some(l.lfos.len() - 1)
+}
+
+priv fn Level.lfo(mut l: Level, id: u64, part: str, x: f64) -> bool {
+    if !["freq", "delay", "fade", "wave", "pitch", "cutoff", "volume"].any({ p => p == part }) { return false }
+    let .Some(i) = l.lfo_place(id) else { return false }
+    let o = l.zone.lfos[i]
+    match part {
+        "freq" => { o.rate = limit(x, 0.0, 1000.0) }
+        "delay" => { o.delay = limit(x, 0.0, 100.0) }
+        "fade" => { o.fade = limit(x, 0.0, 100.0) }
+        "pitch" => { o.pitch = limit(x, -9600.0, 9600.0) }
+        "cutoff" => { o.cutoff = limit(x, -9600.0, 9600.0) }
+        "volume" => { o.volume = limit(x, -100.0, 100.0) }
+        _ => { o.shape = match limit(x, -1.0, 100.0).to_i64() { 0 => .Triangle, 1 => .Sine, 3 => .Square, 6 => .Rise, 7 => .Fall, _ => return false } }
+    }
+    l.zone.lfos[i] = o
+    true
+}
+
+/// A setting that a controller moves, such as `volume_oncc7`.
+priv fn Level.moved(mut l: Level, name: str, controller: u64, x: f64) -> bool {
+    let lfo: u8 = 0
+    let amount = limit(x, -9600.0, 9600.0)
+    let target: Target = match name {
+        "tune" | "pitch" => .Pitch
+        "volume" | "gain" => .Volume
+        "amplitude" => { amount /= 100.0; .Amplitude }
+        "pan" => { amount /= 100.0; .Pan }
+        "cutoff" => .Cutoff
+        "ampeg_attack" => .Attack
+        "ampeg_decay" => .Decay
+        "ampeg_release" => .Release
+        _ => {
+            let .Some((id, part)) = lfo_name(name) else { return false }
+            let found: Target = match part { "pitch" => .LfoPitch, "cutoff" => .LfoCutoff, "volume" => .LfoVolume, "freq" => .LfoRate, _ => return false }
+            let .Some(i) = l.lfo_place(id) else { return false }
+            lfo = i.to_u8()
+            found
+        }
+    }
+    let new = Move { controller, target, lfo, amount }
+    if l.moves.find_index({ m => m.controller == controller && m.target == target && m.lfo == lfo }) is .Some(i) { l.moves[i] = new; return true }
+    if l.moves.len() == MAX_ROUTES { return false }
+    l.moves.push(new)
+    true
+}
+
+priv fn Level.condition(mut l: Level, controller: u64, x: f64, low: bool) -> bool { l.fade(controller, .Within, x, low) }
+
+priv fn Level.fade(mut l: Level, controller: u64, kind: GateKind, x: f64, low: bool) -> bool {
+    let i = l.conditions.find_index({ c => c.controller == controller && c.kind == kind }) ?? l.conditions.len()
     if i == l.conditions.len() {
         if i == MAX_CONDITIONS { return false }
-        l.conditions.push(Condition { controller })
+        l.conditions.push(Condition { controller, kind })
     }
     if low { l.conditions[i].low = x } else { l.conditions[i].high = x }
     true
@@ -505,12 +677,7 @@ priv fn Sfz.finish_zone(mut r: Sfz) fails { Error } {
     r.header = .Other
     let l = r.levels[3].clone()
     if l.silent { return }
-    if l.trigger == .Other { r.left_out.add("trigger other than a key"); return }
-    if l.held_switch { r.left_out.add("sw_down"); return }
-    for c in l.conditions {
-        let x = r.controllers[c.controller]
-        if x < c.low || x > c.high { r.left_out.add("zone for a controller"); return }
-    }
+    if !l.unknown.is_empty() { r.left_out.add(l.unknown); return }
     if l.sample.starts_with("*") { r.left_out.add("sample=*"); return }
     let .Some(path) = safe_path(r.home, "${r.folder}${l.sample}") else {
         r.left_out.add(if l.sample.is_empty() { "zone without sample" } else { "sample outside the folder" })
@@ -532,6 +699,20 @@ priv fn Sfz.finish_zone(mut r: Sfz) fails { Error } {
     z.round_place = place
     let db = l.volumes[0] + l.volumes[1] + l.volumes[2] + l.volumes[3]
     z.gain = from_db(limit(db, -144.0, 48.0)) * l.amplitude / 100.0
-    if l.low_pass && l.cutoff is .Some(cutoff) { z.filter = .Some(Filter { cutoff, ..l.filter }) }
-    r.pending.push(Pending { zone: z, path: move path, switch: l.last_switch })
+    if l.known_filter && l.cutoff is .Some(cutoff) { z.filter = .Some(Filter { cutoff, ..l.filter }) }
+    // Nobody would let go of a loop.
+    if z.trigger == .Release { z.loop_kind = .OneShot }
+    if l.held_key is .Some(k) {
+        if k < 0 || k > 127 { r.left_out.add("zone that never plays"); return }
+        z.held_key = .Some(k.to_u8())
+    }
+    if l.last_switch is .Some((from, to)) {
+        if from > to || from > 127 || to < 0 { r.left_out.add("zone that never plays"); return }
+        let first = std.num.max(from, 0).to_u8()
+        z.style = .Some((first, std.num.min(to, 127).to_u8()))
+        if r.styles.find_index({ x => x.key == first }) is .Some(i) {
+            if r.styles[i].name.is_empty() { r.styles[i].name = l.switch_label.clone() }
+        } else { r.styles.push(Style { key: first, name: l.switch_label.clone() }) }
+    }
+    r.pending.push(Pending { zone: move z, path: move path, conditions: l.conditions.clone(), moves: l.moves.clone() })
 }

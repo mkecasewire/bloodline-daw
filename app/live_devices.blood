@@ -5,7 +5,9 @@ namespace app;
 pub struct LiveDevices {
     pub instrument: Option<session.Device> = .None
     pub effects: Vec<session.Device> = []
+    /// With those of what `macros` move, for when a macro finds no room.
     pub lanes: Vec<LiveLane> = []
+    pub macros: Vec<LiveMacro> = []
     pub sides: Vec<LiveSide> = []
     pub plugins: Vec<LivePlugin> = []
     /// What `changed` says about an instrument of ours that stands in for one we cannot see, if there is one.
@@ -19,10 +21,24 @@ pub struct LiveDevices {
     /// What sounds different and what did not come across, one sentence each, without the name of the track.
     pub changed: Vec<str> = []
     pub left_out: Vec<str> = []
+    // What the macros of the set move, as far as it came across.
+    turns: Vec<Steered> = []
 }
+
+// A setting of ours moved by a macro of the set: the macro's key and the number of Live's setting. `bent` if ours is not quite
+// where Live has it.
+@derive(Copy)
+struct Steered { key: u64, setting: u32, to: LiveMove, bent: bool }
 
 /// Automation of a setting of one of `effects`, or of the instrument for `.None`, in units of `catalog`.
 pub struct LiveLane { pub effect: Option<u64>, pub param: u32, pub points: Vec<session.Point> }
+
+/// A macro of a rack of which everything that it moves came across. `points` is its automation, from 0 to 1.
+pub struct LiveMacro { pub name: str, pub value: f64, pub points: Vec<session.Point>, pub moves: Vec<LiveMove> }
+
+/// A setting of one of `effects`, or of the instrument for `.None`, and where its slider stands at the ends of the macro.
+@derive(Copy)
+pub struct LiveMove { pub effect: Option<u64>, pub param: u32, pub low: f64, pub high: f64 }
 
 /// One of `effects` that follows a track, named by its `Strip.id`, and whether it takes that before the effects there.
 @derive(Eq)
@@ -30,7 +46,7 @@ pub struct LiveSide { pub effect: u64, pub track: str, pub before: bool }
 
 /// A plugin of another maker, with `at` effects in front of it. `rack` for one in a rack whose chains run side by side.
 @derive(Eq)
-pub struct LivePlugin { pub name: str, pub on: bool, pub at: u64, pub rack: bool = false, pub plugin: Option<ableton.Plugin> = .None }
+pub struct LivePlugin { pub name: str, pub on: bool, pub at: u64, pub rack: bool = false, pub plugin: Option<ableton.Plugin> = .None, pub side: str = "", pub side_before: bool = false }
 
 /// The key that a note plays now.
 pub fn LiveDevices.key(x: LiveDevices, key: u32) -> u32 {
@@ -42,6 +58,7 @@ pub fn LiveDevices.key(x: LiveDevices, key: u32) -> u32 {
 struct Draft {
     device: session.Device
     lanes: Vec<LiveLane> = []
+    turns: Vec<Steered> = []
     // Settings that the set has no value for, and those beyond our range.
     missing: Vec<str> = []
     cut: Vec<str> = []
@@ -80,9 +97,32 @@ pub fn live_devices(set: ableton.Set, strip: ableton.Strip, notes: [ableton.Note
     add_note_effects(mut out, strip.devices, true, set.bpm, mut over)
     add_instrument(mut out, set, strip, notes, ids)
     add_chain(mut out, strip.devices, true, set.bpm, mut ours, mut over)
+    keep_macros(mut out, strip.macros)
     if !ours.is_empty() { out.changed.push("Live's ${std.text.join(ours, ", ")} became the closest effect here, with its settings.") }
     if over > 0 { out.left_out.push("${many(over, "effect")} after the first ${session.MAX_EFFECTS}.") }
     out
+}
+
+// Keeps the macros of the set that still move all they moved in Live. What the others move stays where they had it.
+priv fn keep_macros(mut out: LiveDevices, macros: [ableton.RackMacro]) {
+    let (bent, lost): (Vec<str>, u64) = ([], 0)
+    for m in macros {
+        if m.settings == 0 { continue }
+        let mine = [x for x in out.turns if x.key == m.key]
+        let found: Vec<u32> = []
+        for x in mine { if !found.contains(x.setting) { found.push(x.setting) } }
+        if found.len() != m.settings || mine.len() > session.MAX_MOVED || out.macros.len() == session.MAX_MACROS.to_u64() {
+            lost += 1
+            continue
+        }
+        if mine.any({ x => x.bent }) { bent.push("“${m.name}”") }
+        out.macros.push(LiveMacro {
+            name: m.name.clone(), value: m.value, moves: [x.to for x in mine]
+            points: if m.moves.len() > 1 { [session.Point { beat: p.time, value: p.value } for p in m.moves] } else { [] }
+        })
+    }
+    if !bent.is_empty() { out.changed.push("Macros moving their settings a little differently between their ends: ${std.text.join(bent, ", ")}.") }
+    if lost > 0 { out.changed.push("${many(lost, "macro")} of racks left out. What they moved stays as they had it.") }
 }
 
 // Instruments
@@ -172,6 +212,8 @@ priv fn used_zones(strip: ableton.Strip, notes: [ableton.NoteClip]) -> Vec<u64> 
         for p in pads { for z in p.zones { made.push(z) } }
         return made
     }
+    let several = layered_zones(strip)
+    if several.len() > 1 { return several }
     if main_zone(strip, notes) is .Some(z) { [z] } else { [] }
 }
 
@@ -244,6 +286,7 @@ priv fn add_instrument(mut out: LiveDevices, set: ableton.Set, strip: ableton.St
     let found = find_instrument(strip.devices)
     if found is .Some(d) && d.bend is .Some(range) { out.bend = .Some(std.f64.clamp(range, 0.0, 48.0)) }
     if kit_of(strip, notes) is .Some(d) { return add_drums(mut out, set, strip, d, notes, ids) }
+    if add_zones(mut out, set, strip, found, notes, ids) { return }
     if main_zone(strip, notes) is .Some(z) { return add_sampler(mut out, set, strip, z, found, notes, ids) }
     if found.is_none() && sounding(notes).is_empty() { return }
     if found is .Some(d) && add_synth(mut out, d) { return }
@@ -429,6 +472,7 @@ priv fn add_sampler(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip
         leave_automation(mut out, x, draft.used)
     }
     for l in draft.lanes { out.lanes.push(l.clone()) }
+    for t in draft.turns { out.turns.push(t) }
     out.instrument = .Some(draft.device.clone())
     add_boost(mut out, boost)
     let lost: Vec<str> = []
@@ -443,7 +487,7 @@ priv fn add_sampler(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip
         set_value(mut tool, catalog.ST_BALANCE, z.pan * 100.0)
         out.effects.push(tool)
     }
-    if others > 0 { out.left_out.push("${many(others, "more recording")} of the sampler. The one that plays most notes came across.") }
+    if others > 0 { out.left_out.push("${many(others, "more recording")} of the sampler. None of the files was found.") }
     if !lost.is_empty() { out.left_out.push("Of the sampler: ${std.text.join(lost, ", ")}.") }
 }
 
@@ -457,7 +501,7 @@ priv fn add_chain(mut out: LiveDevices, devices: [ableton.Device], on: bool, bpm
         let active = on && d.on
         let name = live_name(d)
         if d.kind.contains("PluginDevice") {
-            out.plugins.push(LivePlugin { name: d.name.replace(" (plugin)", ""), on: active, at: out.effects.len(), plugin: d.plugin.clone() })
+            out.plugins.push(LivePlugin { name: d.name.replace(" (plugin)", ""), on: active, at: out.effects.len(), plugin: d.plugin.clone(), side: d.side.clone(), side_before: d.side_before })
             continue
         }
         let switched = !d.switches.is_empty()
@@ -808,6 +852,7 @@ priv fn add_draft(mut out: LiveDevices, mut over: u64, move x: Draft) -> bool {
     }
     let at = out.effects.len()
     for l in x.lanes { out.lanes.push(LiveLane { effect: .Some(at), param: l.param, points: l.points.clone() }) }
+    for t in x.turns { out.turns.push(Steered { to: LiveMove { effect: .Some(at), ..t.to }, ..t }) }
     out.effects.push(x.device.clone())
     true
 }
@@ -1445,11 +1490,18 @@ fn Draft.take(mut x: Draft, d: ableton.Device, index: u64, names: str, f: f64 ->
     x.follow(d, index, names, f)
 }
 
-// Takes only the automation.
-priv fn Draft.follow(mut x: Draft, d: ableton.Device, index: u64, names: str, f: f64 -> f64) {
+// Takes only the automation and the macro.
+fn Draft.follow(mut x: Draft, d: ableton.Device, index: u64, names: str, f: f64 -> f64) {
     let .Some(p) = param_of(d, names) else { return }
     x.used.push(p.name.clone())
     let .Some(ours) = catalog.param(x.device.kind, index.to_u32()) else { return }
+    if p.by is .Some(t) {
+        let slider = ours.slider()
+        let (low, high) = (slider.travel(our_value(ours, f(t.low))), slider.travel(our_value(ours, f(t.high))))
+        // What the setting has now, where the macro stands.
+        let bent = (slider.travel(our_value(ours, f(first_value(p)))) - low - (high - low) * t.value).abs() > 0.02
+        x.turns.push(Steered { key: t.key, setting: t.setting, to: LiveMove { effect: .None, param: index.to_u32(), low, high }, bent })
+    }
     if p.moves.len() < 2 { return }
     x.lanes.push(LiveLane { effect: .None, param: index.to_u32(), points: converted(p.moves, ours, f) })
 }

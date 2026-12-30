@@ -1,0 +1,122 @@
+/// What the panel makes of the engine's values, driven with real events. The test plays the host's part.
+namespace app;
+
+// A report: how much was turned down, the level it goes by, and the levels and loudness on both sides.
+priv fn report_of(cut: f64, followed: f64, before: f64, after: f64) -> Vec<f32> {
+    let out: Vec<f32> = [cut.to_f32(), followed.to_f32(), before.to_f32(), after.to_f32(), before.to_f32(), after.to_f32()]
+    for i in 0..62u64 { out.push(if i == 17 { -20.0 } else { -60.0 }) }
+    out
+}
+
+priv fn metered(name: str) -> (Rig, u32) {
+    let r = effects_rig()
+    add_named(mut r, name)
+    let id = edited(r)
+    (move r, id)
+}
+
+priv fn hear_reports(mut r: Rig, id: u32, values: Vec<f32>, times: u64) {
+    for _ in 0..times { assert r.m.measured_effect(id, values) }
+    r.redraw()
+}
+
+test "only the open effect is measured, and none once the panel is closed or shows something else" {
+    let (r, id) = metered("Compressor")
+    assert r.m.effect_meters.device == id && r.m.effects.contains((WATCH, id.to_f64()))
+    r.m.effects.clear()
+    add_named(mut r, "Limiter")
+    let second = edited(r)
+    assert second != id && r.m.effects == [(WATCH, second.to_f64())]
+    // What was on its way for the first one is not shown for the second.
+    assert !r.m.measured_effect(id, report_of(9.0, -6.0, -6.0, -15.0)) && r.m.effect_meters.values.is_empty()
+    r.m.effects.clear()
+    press_on(mut r, "On", 0)
+    press_on(mut r, "On", 0)
+    assert r.m.effects.contains((WATCH, 0.0))
+    press_on(mut r, "Off", 1)
+    r.m.effects.clear()
+    press_on(mut r, "Close", 0)
+    assert r.m.effects == [(WATCH, 0.0)] && r.m.effect_meters.device == 0
+}
+
+test "numbers that make no sense are refused" {
+    let (r, id) = metered("Compressor")
+    let good = report_of(9.0, -6.0, -6.0, -15.0)
+    for bad in [std.f32.NAN, std.f32.INFINITY, 1.0e9] {
+        let values = good.clone()
+        values[3] = bad
+        assert !r.m.measured_effect(id, values)
+    }
+    assert !r.m.measured_effect(id, good[1..]) && !r.m.measured_effect(0, good) && !r.m.measured_effect(id, [])
+    assert r.m.effect_meters.values.is_empty()
+}
+
+test "the most of the last three seconds stays, then goes, and rest clears it" {
+    let (r, id) = metered("Compressor")
+    hear_reports(mut r, id, report_of(12.0, -3.0, -6.0, -15.0), 1)
+    hear_reports(mut r, id, report_of(4.0, -10.0, -10.0, -14.0), 89)
+    assert r.m.effect_meters.recent.view_of().any({ x => x == 12.0 })
+    hear_reports(mut r, id, report_of(4.0, -10.0, -10.0, -14.0), 1)
+    assert !r.m.effect_meters.recent.view_of().any({ x => x == 12.0 })
+    hear_reports(mut r, id, report_of(0.0, -120.0, -120.0, -120.0), 1)
+    assert r.m.effect_meters.recent.is_empty() && r.m.effect_meters.louder().is_none()
+    assert r.m.measured_effect(0, []) && r.m.effect_meters.values.is_empty()
+}
+
+test "the level is matched once three seconds were heard, as one undo step" {
+    let (r, id) = metered("Compressor")
+    hear_reports(mut r, id, report_of(9.0, -6.0, -6.0, -15.0), 50)
+    press_on(mut r, "Match level", 0)
+    assert r.m.notice == "Play the song for three seconds first."
+    hear_reports(mut r, id, report_of(9.0, -6.0, -6.0, -15.0), 60)
+    assert r.m.effect_meters.louder() == .Some(-9.0)
+    press_on(mut r, "Match level", 0)
+    assert makeup_of(r, id) == 9.0
+    // The old sound must not count for the new setting.
+    assert r.m.effect_meters.louder().is_none()
+    assert r.m.song.undo() && makeup_of(r, id) == 0.0
+    // It only goes up, so a louder result stays louder.
+    hear_reports(mut r, id, report_of(0.0, -15.0, -15.0, -12.0), 110)
+    press_on(mut r, "Match level", 0)
+    assert makeup_of(r, id) == 0.0 && r.m.notice.starts_with("The output cannot go any further")
+}
+
+priv fn makeup_of(r: Rig, id: u32) -> f64 { if r.m.setting(id, catalog.COMP_MAKEUP.to_u32()) is .Some((_, x)) { x } else { -1.0 } }
+
+test "the curve says what the settings do, and its threshold can be dragged" {
+    let comp = [p.default for p in catalog.params(catalog.COMPRESSOR)]
+    // -18 dB, 4 to 1 and a knee of 6 dB.
+    assert (steady_cut(catalog.COMPRESSOR, comp, -6.0) - 9.0).abs() < 1.0e-9 && steady_cut(catalog.COMPRESSOR, comp, -21.0) == 0.0
+    assert (steady_cut(catalog.COMPRESSOR, comp, -18.0) - 0.5625).abs() < 1.0e-9
+    let gate = [p.default for p in catalog.params(catalog.GATE)]
+    assert steady_cut(catalog.GATE, gate, -40.0) == 0.0 && steady_cut(catalog.GATE, gate, -45.0) == 45.0 && steady_cut(catalog.GATE, gate, -70.0) == 80.0
+    for name in ["Compressor", "Gate"] {
+        let (r, id) = metered(name)
+        hear_reports(mut r, id, report_of(4.0, -10.0, -10.0, -14.0), 3)
+        let (x, y, w, h) = transfer_spot(r)
+        r.drag(0, (x + 0.7 * w, y + h / 2.0), (x + 0.6 * w, y + h / 2.0))
+        let .Some((p, value)) = r.m.setting(id, 0) else { assert false; return }
+        assert (value - p.min * 0.4).abs() < 1.0
+        assert r.m.song.undo()
+        assert r.m.setting(id, 0) is .Some((q, old)) && old == q.default
+    }
+}
+
+// Where the drawing is, right of the settings.
+priv fn transfer_spot(r: Rig) -> (f64, f64, f64, f64) {
+    let .Some(d) = r.m.dock else { return (0.0, 0.0, 1.0, 1.0) }
+    let .Some(x) = r.m.song.device(d.device) else { return (0.0, 0.0, 1.0, 1.0) }
+    let (columns, each) = r.m.columns(x)
+    let left = FILES_W + 12.0 + columns.to_f64() * (each + CELL_GAP)
+    let w = std.f64.min(TRANSFER_W, r.m.w - FILES_W - 24.0 - columns.to_f64() * (each + CELL_GAP))
+    (left + 30.0, r.m.dock_top() + 1.0 + TABS_H + TITLE_H + 6.0, w - 38.0, r.m.dock_h() - TABS_H - TITLE_H - 37.0)
+}
+
+test "the equaliser and every other effect draw their values" {
+    for name in ["Equaliser", "Dynamic EQ", "Multiband compressor", "Duck to the beat", "Reverb", "Saturator"] {
+        let (r, id) = metered(name)
+        hear_reports(mut r, id, report_of(3.0, -10.0, -10.0, -14.0), 3)
+        assert r.m.effect_meters.device == id && r.m.effect_meters.values.len() == 68
+        assert r.controls("Match level").is_empty() == !(name == "Multiband compressor" || name == "Saturator")
+    }
+}

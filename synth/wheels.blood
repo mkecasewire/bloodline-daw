@@ -1,8 +1,17 @@
 /// Live pitch controls advance with the existing eight-frame instrument clock.
 namespace synth
 
+// How much of the wheel's vibrato, how many octaves of the filter and how much more level full pressure adds.
+priv const PRESSED_VIBRATO: f64 = 0.5
+priv const PRESSED_OCTAVES: f64 = 2.0
+priv const PRESSED_LEVEL: f64 = 1.0
+
+/// What the pressure of the keyboard does.
+@derive(Copy, Eq)
+priv enum Press { Vibrato, Filter, Level, Nothing }
+
 // A wheel can move before the first note. While the instrument sounds, interpolate
-// both controls for 10 ms without resetting the vibrato or oscillator phases.
+// all controls for 10 ms without resetting the vibrato or oscillator phases.
 @derive(Copy)
 struct Wheels {
     seconds: f64
@@ -13,14 +22,37 @@ struct Wheels {
     modulation: f64 = 0.0
     phase: f64 = 0.0
     offset: f64 = 0.0
+    pressure: f64 = 0.0
+    press: Press = .Vibrato
+    /// The pressure as vibrato, filter and level: where each is, and at most one that is not 0 where they go.
+    pressed: [f64; 3] = [0.0; 3]
+    aims: [f64; 3] = [0.0; 3]
 }
 
-fn Wheels.moving(w: Wheels) -> bool { w.remaining != 0 || w.depth != 0.0 }
+fn Wheels.moving(w: Wheels) -> bool { w.remaining != 0 || w.depth != 0.0 || w.pressed[0] != 0.0 }
 
-fn Wheels.set(mut w: Wheels, bend: f64, modulation: f64, playing: bool) {
-    if bend == w.target && modulation == w.modulation { return }
+fn Wheels.set(mut w: Wheels, bend: f64, modulation: f64, pressure: f64, playing: bool) {
+    if bend == w.target && modulation == w.modulation && pressure == w.pressure { return }
     w.target = bend
     w.modulation = modulation
+    w.pressure = pressure
+    w.aim(playing)
+}
+
+// Chooses what the pressure does, also while a key is pressed.
+fn Wheels.press_for(mut w: Wheels, press: Press, playing: bool) {
+    if press == w.press { return }
+    w.press = press
+    if w.pressure != 0.0 { w.aim(playing) }
+}
+
+priv fn Wheels.aim(mut w: Wheels, playing: bool) {
+    w.aims = match w.press {
+        .Vibrato => [w.pressure, 0.0, 0.0]
+        .Filter => [0.0, w.pressure, 0.0]
+        .Level => [0.0, 0.0, w.pressure]
+        .Nothing => [0.0; 3]
+    }
     w.remaining = if playing { std.f64.ceil(0.01 / w.seconds).to_u64() } else { 1 }
     if !playing { w.advance() }
 }
@@ -29,11 +61,26 @@ fn Wheels.advance(mut w: Wheels) {
     if w.remaining > 0 {
         w.bend += (w.target - w.bend) / w.remaining.to_f64()
         w.depth += (w.modulation - w.depth) / w.remaining.to_f64()
+        for i in 0..3 { w.pressed[i] += (w.aims[i] - w.pressed[i]) / w.remaining.to_f64() }
         w.remaining -= 1
     }
     w.offset = 2.0 * w.bend
-    if w.depth != 0.0 {
-        w.offset += 0.5 * w.depth * std.f64.sin(std.f64.TAU * w.phase)
+    // Together they reach no further than the wheel alone.
+    let depth = if w.pressed[0] == 0.0 { w.depth } else { std.f64.min(1.0, w.depth + PRESSED_VIBRATO * w.pressed[0]) }
+    if depth != 0.0 {
+        w.offset += 0.5 * depth * std.f64.sin(std.f64.TAU * w.phase)
         w.phase = std.f64.fract(w.phase + 5.0 * w.seconds)
     }
+}
+
+/// Octaves that the pressure opens the filter by.
+fn Wheels.brighter(w: Wheels) -> f64 { PRESSED_OCTAVES * w.pressed[1] }
+
+/// The gain that the pressure gives, 1 at rest.
+fn Wheels.louder(w: Wheels) -> f64 { 1.0 + PRESSED_LEVEL * w.pressed[2] }
+
+// What the pressure does in a kind of instrument, by the value of its setting.
+priv fn press_of(kind: u32, value: f64) -> Press {
+    if kind == DRUMS { return .Nothing }
+    match value.to_u32() { 0 => .Vibrato, 1 => .Filter, 2 => .Level, _ => .Nothing }
 }

@@ -24,6 +24,42 @@ even if the download succeeded. **Stop** ends an export without a file.
 
 For more control over loudness, choose [Finish for release…](finish.md).
 
+## Each part of the song
+
+[Name the parts of the song](arrangement.md) first, then choose **Each part** as the range. You get one ZIP with a file for each
+part, such as **01 Intro** and **02 Verse**. What plays before the first named part becomes **Start**.
+
+- **Cut without a gap** ends each file exactly where the next begins. Played one after the other, they are the whole song.
+- **Let it ring** plays each part alone and lets its effects die away.
+
+If a part would be too loud, all are turned down by the same amount.
+
+## Several formats at once
+
+Choose the main format, then add others beside **Also as**. All come from one mix and arrive in one ZIP.
+If you need only one format, leave **Also as** off and you get a plain file.
+
+## A video with your music
+
+If the song [has a video](files.md), turn on **With the video**. You get one file with the finished music under the picture.
+
+- The picture is copied as it is, so it loses nothing and the export is quick. The old sound of the video is left out. To keep it,
+  use **Sound on a track** in the window of the video and mix it with the rest.
+- **AAC** gives an MP4, which plays almost everywhere. **Uncompressed** gives a MOV for further editing. Some browsers, such as
+  Firefox on some systems, cannot make AAC and offer only the second.
+- **Whole song** keeps the picture to its end, even if the music stops earlier. **Loop** and **Selection** start and end the
+  picture with the sound. If the music is longer, most players keep showing the last picture.
+- MP4 and MOV videos in H.264, H.265, AV1 or VP9 work. Convert a WebM video to MP4 first.
+
+## Artist, title and picture
+
+Click **Title, artist, picture…** to say whose song it is. Music players and most DAWs show this. You can fill in the title,
+artist, album, year and key, and choose a cover picture. A large picture is made smaller for the files.
+
+Bloodline remembers the artist and the album. The picture stays until you close or reload the page and isn't kept in the song.
+The tempo is written by itself if it doesn't change during the song. This works for the whole mix, not for
+**Every track on its own**.
+
 ## Every track on its own
 
 Choose **Every track on its own** to mix the song in another program or to work on it with someone else.

@@ -1,0 +1,28 @@
+/// Says why a song that starts to play will not be heard. What is wrong with the device is found out in web/no-sound.js.
+/// The guide has the same sentences in docs/guide/sound.md.
+namespace app;
+
+const NO_CLIPS: str = "The song is empty. Add a clip to hear something."
+const MAIN_OFF: str = "The Main slider is at Off. Raise it to hear the song."
+const PAST_CLIPS: str = "Nothing plays after this place. Click the ruler above a clip, then press Play."
+const EMPTY_LOOP: str = "The loop has no clips in it. Move it over a clip, or press Ctrl+L to turn it off."
+const SOLO_EMPTY: str = "Only soloed tracks are heard, and none of them plays from here. Click Clear solo above the tracks."
+const ALL_MUTED: str = "The tracks that play from here are muted. Click a highlighted M to hear one."
+
+/// The reason why playback from `at` seconds is silent and what to do, or an empty text. The metronome and launched
+/// cells sound without clips.
+pub fn Model.silent_song(m: Model, at: f64) -> str {
+    let p = m.song.project()
+    if p.metronome || m.launched() { return "" }
+    if p.clips.is_empty() { return NO_CLIPS }
+    if p.master_gain == 0.0 { return MAIN_OFF }
+    let from = session.seconds_to_beats(at, p.bpm)
+    let looping = p.loop_on && from < p.loop_end
+    let first = if looping { std.f64.min(from, p.loop_start) } else { from }
+    // The tracks of the clips that are still to come.
+    let ahead = [c.track for c in p.clips if c.end(p.bpm) > first && (!looping || c.start < p.loop_end)]
+    if ahead.is_empty() { return if looping { EMPTY_LOOP } else { PAST_CLIPS } }
+    if ahead.view_of().any({ id => m.song.track(id) is .Some(t) && p.audible(t) }) { return "" }
+    // Solo helps nothing if these tracks are muted too.
+    if ahead.view_of().any({ id => m.song.track(id) is .Some(t) && !t.mute }) && p.tracks.view_of().any({ t => t.solo }) { SOLO_EMPTY } else { ALL_MUTED }
+}

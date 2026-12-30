@@ -39,7 +39,7 @@ priv fn beats_shown(m: Model) -> str {
 
 // The place of a second of the clip on the waveform.
 priv fn wave_at(r: Rig, seconds: f64) -> (f64, f64) {
-    let press = r.control("Beats of the clip")
+    let press = r.controls("Beats of the clip")[0]
     (press.0 + (seconds - r.m.beating.left) * beats_zoom(r.m), press.1 + 40.0)
 }
 

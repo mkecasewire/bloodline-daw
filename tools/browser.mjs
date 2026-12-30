@@ -40,7 +40,7 @@ function connect(child, log, errors, downloads) {
     const lines = (buffer + data).split('\0')
     buffer = lines.pop()
     for (const line of lines) {
-      const { id, result, error, method, params } = JSON.parse(line)
+      const { id, result, error, method, params, sessionId } = JSON.parse(line)
       const call = pending.get(id)
       if (call) {
         pending.delete(id)
@@ -49,6 +49,9 @@ function connect(child, log, errors, downloads) {
       } else if (method === 'Browser.downloadProgress') {
         if (params.state === 'completed') downloads.push(params.guid)
         if (params.state === 'canceled') errors.push('Chrome canceled the download')
+      } else if (method === 'Page.javascriptDialogOpening') {
+        // "Leave this page?" holds everything up until it is answered.
+        send('Page.handleJavaScriptDialog', { accept: true }, sessionId).catch(() => {})
       } else if (method === 'Runtime.consoleAPICalled') {
         const text = params.args.map(arg => arg.description ?? arg.value).join(' ')
         log.push(`${params.type}: ${text}`)
@@ -66,7 +69,7 @@ function connect(child, log, errors, downloads) {
       }
     }
   })
-  return (method, params = {}, sessionId, timeout = 8000) => {
+  function send(method, params = {}, sessionId, timeout = 8000) {
     if (closed) return Promise.reject(closed)
     const request = ++id
     let timer
@@ -79,6 +82,7 @@ function connect(child, log, errors, downloads) {
       pending.delete(request)
     })
   }
+  return send
 }
 
 /** Open a fresh browser profile, with more switches for Chrome if needed. Always await page.close() in a finally block. */
@@ -87,8 +91,8 @@ export async function open(url, switches = []) {
   const profile = await mkdtemp(join(tmpdir(), 'bloodline-'))
   const child = spawn(browser, [
     '--remote-debugging-pipe', '--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-    '--disable-background-networking', '--disable-dev-shm-usage', '--disable-extensions', '--mute-audio',
-    ...switches, '--user-data-dir=' + profile, 'about:blank',
+    '--disable-background-networking', '--disable-dev-shm-usage', '--disable-extensions',
+    ...(switches.includes('--sound') ? [] : ['--mute-audio']), ...switches, '--user-data-dir=' + profile, 'about:blank',
   ], { detached: process.platform !== 'win32', stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] })
   let stderr = ''
   child.stderr.on('data', data => { stderr = (stderr + data).slice(-3000) })

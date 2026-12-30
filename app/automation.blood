@@ -18,6 +18,8 @@ priv const REACH_PX: f64 = 7.0
 priv const THIN: f64 = 0.008
 // Beats closer than this are the same beat.
 priv const SAME: f64 = 0.000000001
+// The song puts points closer than this on one beat.
+priv const POINTS_MEET: f64 = 0.000001
 // Between the values whose texts the lane has.
 priv const PLUGIN_STEPS: f64 = 1000.0
 priv const MENU_ROWS: u64 = 16
@@ -83,7 +85,11 @@ pub enum LaneMsg {
     ClearNow
     Escape
     Enter
-    Nudge { later: bool }
+    /// Goes to the point after or before the selected one, or the marker.
+    Step { later: bool }
+    /// Adds a point at the marker.
+    Add
+    Nudge { later: bool, fine: bool }
     Shift { up: bool, fine: bool }
     Delete
     SelectAll
@@ -164,6 +170,10 @@ pub struct AutoLane {
     pub round: u32 = 0
     /// The courses of a move that is being written now, drawn over the curve.
     pub live: Vec<Vec<session.Point>> = []
+    /// Where the keys add a point: the start marker, or the playhead during playback.
+    pub here: f64 = 0.0
+    /// Its keys, from the table of commands.
+    pub keys: Vec<LineKey> = []
     // The part of the song in view, as in the lanes above.
     priv w: f64 = 1.0
     priv zoom: f64 = 24.0
@@ -196,7 +206,7 @@ pub struct AutoLane {
 
 /// An empty lane.
 pub fn AutoLane.new(id: u32, home: ui.Id, head: ui.Id, name: str, knob: LaneKnob, base: f64) -> AutoLane {
-    AutoLane { id, home, head, name: name.clone(), knob, base }
+    AutoLane { id, home, head, name: name.clone(), knob, base, keys: line_keys({ c => [c.keys.clone(), c.also.clone()] }) }
 }
 
 /// Shows these points. False, changing nothing, if they are out of order, off the song, outside the parameter's range or
@@ -238,6 +248,7 @@ pub fn AutoLane.place(mut l: AutoLane, w: f64, zoom: f64, left: f64, move lines:
     l.left = left
     l.lines = move lines
     l.playhead = playhead
+    l.here = playhead
     if !same && l.drag is .Some(d) {
         let at = d.at
         drag_lane(mut l, at)
@@ -574,6 +585,7 @@ priv fn AutoLane.raised(l: AutoLane, xs: [session.Point], up: f64) -> Vec<sessio
     let places = [l.knob.up(p, x.value) for x in xs]
     let (low, high) = (0.0f64 - places.fold(1.0, |a, x| std.f64.min(a, x)), 1.0 - places.fold(0.0, |a, x| std.f64.max(a, x)))
     let by = std.f64.clamp(up, low, high)
+    if by == 0.0 { return xs.to_vec() }
     [session.Point { beat: xs[i].beat, value: l.knob.value(p, places[i] + by) } for i in 0..xs.len]
 }
 
@@ -587,6 +599,8 @@ priv fn AutoLane.moved(mut l: AutoLane, xs: [session.Point], picked: [bool], by:
         if !picked[i] { continue }
         // Rounding must not carry it past its neighbour.
         let beat = std.f64.clamp(xs[i].beat + shift, if i == 0 { 0.0 } else { out[i - 1].beat }, if i + 1 < xs.len && !picked[i + 1] { xs[i + 1].beat } else { session.MAX_BEATS })
+        // The song puts points this close on one beat, and the lane has to show the same.
+        if i > 0 && beat - out[i - 1].beat < POINTS_MEET { beat = out[i - 1].beat } else if i + 1 < xs.len && !picked[i + 1] && xs[i + 1].beat - beat < POINTS_MEET { beat = xs[i + 1].beat }
         out[i] = session.Point { beat, value: mine[k].value }
         k += 1
     }
@@ -774,7 +788,7 @@ priv fn cancel_lane(mut l: AutoLane) {
 // Typing
 
 priv fn AutoLane.field_text(l: AutoLane, p: session.Point, field: PointField) -> str {
-    if field is .Beat { session.position_text(p.beat, l.lines.meter) } else { l.text(p.value) }
+    if field is .Beat { place_text(p.beat, l.lines.meter) } else { l.text(p.value) }
 }
 
 priv fn start_point(mut l: AutoLane, field: PointField) {
@@ -796,13 +810,13 @@ priv fn finish_point(mut l: AutoLane) {
     let before = l.list.clone()
     if x.field is .Value {
         if l.parse(text) is .Some(value) { l.list[ix] = session.Point { value, ..old } } else { l.notice = l.knob.help() }
-    } else if session.parse_position(text, l.lines.meter) is .Some(beat) {
+    } else if parse_place(text, l.lines.meter) is .Some(beat) {
         let rest = [before[i] for i in 0..before.len() if i != ix]
         let (list, at) = inserted(rest, session.Point { beat, ..old }, false)
         l.list = list
         l.pick_run(at, 1)
     } else {
-        l.notice = "Type a position as bar.beat.sixteenth, such as 17.3.1."
+        l.notice = PLACE_HELP
     }
     l.finish(before)
 }
@@ -888,14 +902,13 @@ priv fn command_lane(mut l: AutoLane, move msg: LaneMsg) {
                 l.menu = .Point { x, y }
             }
         }
-        .Enter => if l.lead().is_some() { start_point(mut l, .Beat) } else if l.chosen().is_empty() {
-            let (list, ix) = inserted(l.list, session.Point { beat: std.f64.clamp(l.playhead, 0.0, session.MAX_BEATS), value: l.now() }, false)
-            l.list = list
-            l.pick_run(ix, 1)
-        }
-        .Edit { field } => start_point(mut l, field)
-        .Nudge { later } => if !l.chosen().is_empty() {
-            let by = sideways(l.list, l.picked, if later { l.some_step() } else { -l.some_step() })
+        .Enter => if l.lead().is_some() { start_point(mut l, .Beat) } else if l.chosen().is_empty() { l.add_here() }
+        .Add => l.add_here()
+        .Step { later } => l.step_point(later)
+        .Edit { field } => if l.lead().is_some() { start_point(mut l, field) } else { l.notice = NO_POINT }
+        .Nudge { later, fine } => if !l.chosen().is_empty() {
+            let step = l.some_step() * if fine { FINE } else { 1.0 }
+            let by = sideways(l.list, l.picked, if later { step } else { -step })
             if l.moved(before, l.picked.clone(), by, 0.0) && l.span is .Some(s) { l.span = .Some((std.f64.max(0.0, s.0 + by), std.f64.min(session.MAX_BEATS, s.1 + by))) }
         }
         .Shift { up, fine } => {
@@ -934,6 +947,31 @@ priv fn command_lane(mut l: AutoLane, move msg: LaneMsg) {
         _ => ()
     }
     l.finish(before)
+}
+
+// Adds a point at the marker without changing the curve, or goes to the one that is there.
+priv fn AutoLane.add_here(mut l: AutoLane) {
+    let beat = std.f64.clamp(l.here, 0.0, session.MAX_BEATS)
+    let ix = std.slice.partition_point(l.list.view_of()) { p => p.beat <= beat + SAME }
+    l.pick_none()
+    if ix > 0 && beat - l.list[ix - 1].beat <= SAME { l.pick_run(ix - 1, 1); return }
+    let (list, at) = inserted(l.list, session.Point { beat, value: l.value_from(beat) }, false)
+    l.list = list
+    l.pick_run(at, 1)
+}
+
+// Selects the next or the previous point.
+priv fn AutoLane.step_point(mut l: AutoLane, later: bool) {
+    let xs = l.list.view_of()
+    // How many points lie before the next one, and before those that the previous one is the last of.
+    let (after, before) = if l.picked.view_of().find_index({ x => x }) is .Some(first) {
+        let last = first
+        for i in first..xs.len { if l.picked[i] { last = i } }
+        (last + 1, first)
+    } else { (std.slice.partition_point(xs) { p => p.beat < l.here - SAME }, std.slice.partition_point(xs) { p => p.beat <= l.here + SAME }) }
+    if later && after >= xs.len || !later && before == 0 { l.notice = no_step(xs.len, later); return }
+    l.pick_none()
+    l.pick_run(if later { after } else { before - 1 }, 1)
 }
 
 // The other point on the same beat.
@@ -989,20 +1027,16 @@ priv fn count_text(n: u64) -> str { if n == 0 { "No points" } else if n == 1 { "
 
 priv fn lane_keys(mut v: ui.View<Msg>, l: AutoLane) {
     let plain = ui.Mods {}
-    v.on_key(.Left, plain, l.ask(.Nudge { later: false }))
-    v.on_key(.Right, plain, l.ask(.Nudge { later: true }))
-    for fine in [false, true] {
-        v.on_key(.Up, ui.Mods { shift: fine }, l.ask(.Shift { up: true, fine }))
-        v.on_key(.Down, ui.Mods { shift: fine }, l.ask(.Shift { up: false, fine }))
+    for x in l.keys {
+        if x.needs is .AutoRange && !l.has_part() || x.msg is .Range { act: .Paste } && !l.can_paste { continue }
+        v.on_key(x.key, x.mods, l.ask(x.msg.clone()))
     }
-    v.on_key(.Delete, plain, l.ask(.Delete))
-    v.on_key(.Backspace, plain, l.ask(.Delete))
-    v.on_key(.Char { ch: 'd' }, plain, l.ask(.Draw { on: true }))
-    v.on_key(.Char { ch: 'v' }, plain, l.ask(.Draw { on: false }))
-    v.on_key(.Char { ch: 'a' }, ui.Mods { cmd: true }, l.ask(.SelectAll))
     // From the first point of a jump to the second, and on from there to the next control.
     if l.shown() is .Some(ix) && l.pair(ix) == .Some(ix + 1) { v.on_key(.Tab, plain, l.ask(.Other)) }
-    range_keys(mut v, l)
+    if l.has_part() {
+        v.on_key(.F { n: 10 }, ui.Mods { shift: true }, l.ask(.RangeMenu))
+        v.on_key(.Char { ch: 63285 }, plain, l.ask(.RangeMenu))
+    }
     // Otherwise it is left to whatever the lane is in.
     if l.busy() { v.on_key(.Escape, plain, l.ask(.Escape)) }
 }
@@ -1294,7 +1328,7 @@ priv fn lane_popup(mut v: ui.View<Msg>, l: AutoLane, x: f64, y: f64, w: f64, h: 
             right: 0.0, bottom: 0.0
         }
         v.col("place", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
-            let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DARK)), corners: .Sharp, pad: ui.Insets.all(1.0) })
+            let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, pad: ui.Insets.all(1.0) })
             v.col("box", ui.Box { w: px(wide + 2.0), h: px(tall + 2.0), style: frame }, body)
         }
     }

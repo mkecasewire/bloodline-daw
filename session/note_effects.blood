@@ -26,14 +26,14 @@ priv fn words_for_hand(p: Project, track: u32) -> Vec<f64> {
     let out: Vec<f64> = []
     let .Some(i) = track_index(p, track) else { return out }
     let t: view Track = p.tracks[i]
+    let lanes = track_heard_lanes(t)
     for d in t.effects {
         if !d.on || !catalog.is_note_effect(d.kind) { continue }
         out.push(d.kind.to_f64())
         out.push(d.params.len().to_f64())
         for x in d.params { out.push(x) }
-        let lanes = t.lanes.count({ l => l.target == d.id })
-        out.push(lanes.to_f64())
-        for l in t.lanes {
+        out.push(lanes.count({ l => l.target == d.id }).to_f64())
+        for l in lanes {
             if l.target != d.id { continue }
             out.push(l.param.to_f64())
             out.push(l.points.len().to_f64())

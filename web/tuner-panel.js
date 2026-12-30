@@ -28,7 +28,7 @@ export function openTuner(context, settings) {
   panel.setAttribute('aria-labelledby', 'tuner-title')
   panel.innerHTML = `
     <style>
-      #tuner { width: min(360px, 92vw); padding: 16px; box-sizing: border-box; color: var(--text);
+      #tuner { zoom: var(--size, 1); width: min(360px, 92vw); padding: 16px; box-sizing: border-box; color: var(--text);
         background: var(--field); border: 1px solid var(--detail-rule); font: 13px/1.45 system-ui, sans-serif }
       #tuner::backdrop { background: #16161630 }
       #tuner header, #tuner .controls, #tuner .scale, #tuner-strings {

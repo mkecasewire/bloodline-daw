@@ -62,7 +62,7 @@ test "a track is frozen from its menu, says so when an edit has no effect, and i
     assert r.m.notice.starts_with("Frozen tracks play live")
     assert r.controls("Freeze again").is_empty()
     r.click_on(0, "A menu")
-    assert r.controls("Freeze again").len() == 1 && r.controls("Flatten to audio").is_empty()
+    assert r.listed("Freeze again") && !r.listed("Flatten to audio")
     r.click_on(0, "Unfreeze")
     assert r.m.song.frozen_tracks(id).is_empty() && r.m.song.project().clips == clips
 }
@@ -103,7 +103,7 @@ test "a track is not frozen or bounced while its audio is being stretched" {
     r.m.on_render(.Bounce)
     assert r.m.render.is_none() && r.m.notice.contains("still stretching")
     // Audio that cannot be stretched does not hold it up for ever.
-    let id = if r.m.song.next_stretch(0.0) is .Some(x) { x.id } else { 0 }
+    let id = r.m.song.next_stretches(0.0, 1).list[0].what.id
     let _ = r.m.song.end_stretch(id, 0)
     r.m.on_render(.Bounce)
     assert r.m.render.is_some()
@@ -132,4 +132,48 @@ test "a frozen track says so when a track it follows changes, and is frozen agai
     assert r.controls("Flatten to audio").is_empty()
     r.click_on(0, "Freeze again")
     assert make_audio(mut r) == 1 && r.m.song.outdated() == 0
+}
+
+test "a frozen track with launcher clips plays live from a launch until Back, and says what flattening does to them" {
+    let r = Rig.new()
+    press_on(mut r, "Effects of A", 0)
+    add_named(mut r, "Delay")
+    let id = r.m.song.project().tracks[0].id
+    let row = r.m.song.add_row("One") ?? 0
+    let source = r.m.song.project().clips[0].sample
+    let clip = r.m.song.set_cell_sample(row, id, source) ?? 0
+    assert clip != 0
+    r.redraw()
+    r.click_on(0, "A menu")
+    r.click_on(0, "Freeze")
+    assert make_audio(mut r) == 1 && r.m.song.frozen_tracks(id) == [id]
+
+    // From the launch on, before the engine has said anything, and through a report from before it.
+    assert r.m.send_launch(0.0, clip.to_f64(), 0.0) && r.m.song.is_awake(id)
+    assert r.m.set_playing([]) && r.m.song.is_awake(id)
+    r.m.launch_answer(0)
+    let t = id.to_f64()
+    assert r.m.set_playing([t, 0.0, 0.0, 1.0, clip.to_f64(), 4.0]) && r.m.song.is_awake(id)
+    assert r.m.set_playing([t, clip.to_f64(), 0.5, 0.0, 0.0, 0.0]) && r.m.song.is_awake(id)
+    // A stopped cell rings out. Back brings the render.
+    assert r.m.set_playing([t, -1.0, 0.0, 0.0, 0.0, 0.0]) && r.m.song.is_awake(id)
+    assert r.m.set_playing([t, 0.0, 0.0, 0.0, 0.0, 0.0]) && !r.m.song.is_awake(id)
+    assert r.m.set_playing([t, -1.0, 0.0, 0.0, 0.0, 0.0]) && !r.m.song.is_awake(id)
+    // One that is refused changes nothing, and neither do wild numbers.
+    assert r.m.set_playing([]) && r.m.send_launch(1.0, row.to_f64(), 0.0) && r.m.song.is_awake(id)
+    r.m.launch_answer(5)
+    assert !r.m.song.is_awake(id) && r.m.set_playing([-1.0e300, 1.0e300, 0.0, 0.0, 0.0, 0.0]) && r.m.set_playing([])
+
+    // What was captured waits until the track can take it.
+    r.m.capture = Capture { played: [session.Played { track: id, from: 0.0, to: 4.0, clip: .None }] }
+    r.m.on_capture(.Add)
+    assert r.m.notice.contains("Unfreeze it") && !r.m.capture.played.is_empty()
+    r.m.on_capture(.Discard)
+
+    r.click_on(0, "A menu")
+    r.click_on(0, "Flatten to audio")
+    assert r.m.menu is .FlattenCells { .. } && r.m.song.frozen_tracks(id) == [id]
+    r.click_on(0, "Flatten")
+    assert r.m.menu is .None && r.m.song.frozen_tracks(id).is_empty() && r.m.song.project().tracks[1].name == "A (audio)"
+    assert r.m.song.cell(row, id).is_some() && r.m.song.track(id) is .Some(x) && x.effects.len() == 1
 }

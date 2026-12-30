@@ -126,6 +126,8 @@ pub fn Fft.synthesise(mut f: Fft, s: Spectrum) {
 
 /// Forward transform of `re + i im` in place.
 pub fn Fft.transform(mut f: Fft) {
+    // Much of a stem is silent, and so is its spectrum.
+    if !f.re.view_of().any({ x => x != 0.0 }) && !f.im.view_of().any({ x => x != 0.0 }) { return }
     let len = f.n
     let stride: u64 = 1
     while len >= 4 {

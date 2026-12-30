@@ -64,6 +64,7 @@ pub struct Instrument {
     priv grains_inst: Vec<granular.Instrument>
     /// Frames of the current tick that have been rendered.
     priv at: u64 = 0
+    priv lead: Lead = Lead {}
     /// See `tune_keys`.
     priv tuning: Option<[f64; 128]> = .None
 }
@@ -98,6 +99,8 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
         drums.push(new_drums(hz))
         voices = DRUM_VOICES
     } else if kind == FM {
+        let cutoff = smoothed(kind, catalog.FM_CUTOFF, values.target(catalog.FM_CUTOFF))
+        values.all[catalog.FM_CUTOFF.to_u64()] = Smooth { now: cutoff, target: cutoff }
         fm.push(new_fm(hz, values))
         voices = FM_VOICES
     } else if kind == WAVETABLE {
@@ -158,9 +161,15 @@ pub fn Instrument.set(mut i: Instrument, param: u32, value: f64) -> bool {
     let .Some(p) = synth.param(i.kind, param) else { return false }
     if !p.accepts(value) { return false }
     i.values.move_to(param, smoothed(i.kind, param, value))
+    if catalog.pressure_setting(i.kind) == .Some(param) {
+        let (press, playing) = (press_of(i.kind, value), i.active())
+        i.values.wheels.press_for(press, playing)
+        i.values.written.press_for(press, playing)
+    }
+    if i.kind == SAMPLED && param == SAMPLED_STYLE { for s in mut i.sampled { s.choose_style(value) } }
     for a in mut i.analogs { a.set_times(i.values) }
     for s in mut i.samplers { s.set_times(i.values) }
-    for f in mut i.fm { f.amp = Rates.new(0.001, 0.1, i.values.target(FM_RELEASE), f.rate) }
+    for f in mut i.fm { f.set_times(i.values) }
     true
 }
 
@@ -180,18 +189,22 @@ pub fn Instrument.live_note(mut i: Instrument, pitch: u32, velocity: f64) -> boo
     i.start_note(pitch, velocity, true)
 }
 
-/// Sets the two wheels for live voices. The pitch wheel is bipolar and modulation is unipolar.
-pub fn Instrument.wheels(mut i: Instrument, bend: f64, modulation: f64) -> bool {
-    if !(bend >= -1.0 && bend <= 1.0 && modulation >= 0.0 && modulation <= 1.0) { return false }
-    i.values.wheels.set(bend, modulation, i.active())
+/// Sets the two wheels and the pressure of the keyboard for live voices. The pitch wheel is bipolar, the others are unipolar.
+pub fn Instrument.wheels(mut i: Instrument, bend: f64, modulation: f64, pressure: f64) -> bool {
+    if !turnable(bend, modulation, pressure) { return false }
+    i.values.wheels.set(bend, modulation, pressure, i.active())
     true
 }
 
 /// The same for written voices.
-pub fn Instrument.song_wheels(mut i: Instrument, bend: f64, modulation: f64) -> bool {
-    if !(bend >= -1.0 && bend <= 1.0 && modulation >= 0.0 && modulation <= 1.0) { return false }
-    i.values.written.set(bend, modulation, i.active())
+pub fn Instrument.song_wheels(mut i: Instrument, bend: f64, modulation: f64, pressure: f64) -> bool {
+    if !turnable(bend, modulation, pressure) { return false }
+    i.values.written.set(bend, modulation, pressure, i.active())
     true
+}
+
+priv fn turnable(bend: f64, modulation: f64, pressure: f64) -> bool {
+    bend >= -1.0 && bend <= 1.0 && modulation >= 0.0 && modulation <= 1.0 && pressure >= 0.0 && pressure <= 1.0
 }
 
 /// Sets where each key sounds from its next note on, in semitones with 440 Hz at 69; below 0 it is silent. `.None` is equal
@@ -225,24 +238,46 @@ priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live
         return true
     }
     for d in i.drums { drum_choke(d, mut i.notes, pitch, i.values) }
-    for s in mut i.samplers { if s.slide_to(mut i.notes, pitch, place, i.values) { return true } }
+    let (one, glide) = i.leading()
+    if one && glide > 0.0 && i.lead.slide_to(mut i.notes, pitch, place) is .Some(way) {
+        i.slide_by(way)
+        return true
+    }
     let .Some(slot) = i.notes.start(pitch, place, velocity) else { return true }
     i.values.enter(i.kind, pitch, 0)
     let (sensitivity, level) = i.loudness()
     let n = i.notes.slots[slot]
     n.live = live
-    n.gain = n.target_gain(sensitivity, level)
+    n.gain = n.target_gain(sensitivity, level) * n.louder(i.values)
     i.notes.slots[slot] = n
-    for a in mut i.analogs { a.start(slot, n, i.values) }
-    for s in mut i.samplers {
-        s.start(slot, n, i.values)
-        if i.values.target(catalog.SAMPLER_ONE_VOICE) == 1.0 { i.notes.leave_alone(slot) }
-    }
+    let slide = i.lead.start(n, one, glide)
+    for a in mut i.analogs { a.start(slot, n, i.values, slide) }
+    for s in mut i.samplers { s.start(slot, n, i.values, slide) }
     for d in mut i.drums { drum_start(mut d, slot, n, i.values) }
-    for w in mut i.tables { wavetable_start(mut w, slot, n, i.values) }
-    for f in mut i.fm { fm_start(mut f, slot, n, i.values) }
+    for w in mut i.tables { wavetable_start(mut w, slot, n, i.values, slide) }
+    for f in mut i.fm { fm_start(mut f, slot, n, i.values, slide) }
+    if one { i.notes.leave_alone(slot) }
     i.values.leave()
     true
+}
+
+/// Whether one voice plays all notes, and how long it slides from one to the next.
+priv fn Instrument.leading(i: Instrument) -> (bool, f64) {
+    let (one, glide) = if i.kind == SYNTH { (catalog.SYNTH_ONE_VOICE, SYNTH_GLIDE) }
+        else if i.kind == SAMPLER { (catalog.SAMPLER_ONE_VOICE, catalog.SAMPLER_GLIDE) }
+        else if i.kind == FM { (catalog.FM_ONE_VOICE, catalog.FM_GLIDE) }
+        else if i.kind == WAVETABLE { (catalog.WT_ONE_VOICE, catalog.WT_GLIDE) }
+        else { return (false, 0.0) }
+    (i.values.target(one) == 1.0, i.values.target(glide))
+}
+
+/// Has the voice in a slot slide to the key that `lead` has moved it to.
+priv fn Instrument.slide_by(mut i: Instrument, way: (u64, f64)) {
+    let (slot, semitones) = way
+    for a in mut i.analogs { a.tones[slot].motion.slide_by(semitones, a.slide_ticks(i.values)) }
+    for s in mut i.samplers { s.slide_by(slot, semitones, i.values) }
+    for f in mut i.fm { f.tones[slot].motion.slide_by(semitones, i.values.target(catalog.FM_GLIDE) * f.rate / TICK.to_f64()) }
+    for w in mut i.tables { w.voices[slot].motion.slide_by(semitones, i.values.target(catalog.WT_GLIDE) * w.rate / TICK.to_f64()) }
 }
 
 /// When one holder lets go, the remaining holder determines whether the key follows the wheels.
@@ -259,14 +294,16 @@ pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
     for k in mut i.keys { k.note_off(pitch) }
     for s in mut i.strings_inst { s.note_off(pitch); return }
     for g in mut i.grains_inst { g.note_off(pitch); return }
-    for s in mut i.sampled { s.lift(pitch, i.values) }
+    for s in mut i.sampled { s.lift(pitch, mut i.values) }
     if i.kind == DRUMS {
         for n in mut i.notes.slots { if n.used && n.pitch == pitch { n.release() } }
     } else {
-        for s in mut i.samplers {
-            if s.slide_back(mut i.notes, pitch, i.values) { return }
-            s.let_ring(mut i.notes, pitch)
+        let (one, glide) = i.leading()
+        if one && glide > 0.0 && i.lead.slide_back(mut i.notes, pitch) is .Some(way) {
+            i.slide_by(way)
+            return
         }
+        for s in mut i.samplers { s.let_ring(mut i.notes, pitch) }
         i.notes.release(pitch)
     }
 }
@@ -276,7 +313,7 @@ pub fn Instrument.release_all(mut i: Instrument) {
     for k in mut i.keys { k.release_all() }
     for s in mut i.strings_inst { s.release_all(); return }
     for g in mut i.grains_inst { g.release_all(); return }
-    for s in mut i.sampled { s.release_all(i.values) }
+    for s in mut i.sampled { s.release_all(mut i.values) }
     if i.kind == DRUMS || i.kind == SAMPLER {
         for n in mut i.notes.slots { if n.used { n.release() } }
     } else { i.notes.release_all() }
@@ -303,6 +340,7 @@ priv fn Instrument.settle(mut i: Instrument) {
     i.values.settle()
     i.at = 0
     for a in mut i.analogs { a.settle(i.values) }
+    for f in mut i.fm { f.sub.aim(i.values.now(catalog.FM_SUB).to_f32(), TICK.to_f32(), true) }
     for s in mut i.samplers { s.settle(i.values) }
     for s in mut i.sampled { s.settle(i.values) }
 }
@@ -392,9 +430,22 @@ pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32], s
 /// Gives a sampled instrument its zones, as `multisample.zone_words` writes them, and allocates. False, and no change,
 /// for another kind or for zones that are not valid. Nothing may sound.
 pub fn Instrument.set_zones(mut i: Instrument, words: [f64]) -> bool {
-    for s in mut i.sampled { return s.set_zones(words) }
+    for s in mut i.sampled {
+        if !s.set_zones(words) { return false }
+        s.choose_style(i.values.target(SAMPLED_STYLE))
+        return true
+    }
     false
 }
+
+/// Whether keys choose playing styles.
+pub fn Instrument.has_styles(i: Instrument) -> bool { i.sampled.any({ s => s.style.is_some() }) }
+
+/// Whether a key chooses a playing style of a sampled instrument.
+pub fn Instrument.is_switch(i: Instrument, pitch: u32) -> bool { i.sampled.any({ s => s.is_switch(pitch) }) }
+
+/// Chooses the playing style of a key without playing it.
+pub fn Instrument.switch_to(mut i: Instrument, pitch: u32) { for s in mut i.sampled { s.switch_to(pitch) } }
 
 /// The recording that a voice of a sampled instrument reads, for `voice` below `SAMPLED_SLOTS`.
 pub fn Instrument.recording_of(i: Instrument, voice: u64) -> Option<u64> {

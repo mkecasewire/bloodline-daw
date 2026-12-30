@@ -26,7 +26,7 @@ part is a recording that you can cut, repeat and mix.
 
 ## Build a beat in steps
 
-Choose **Drum steps** in the project menu. Each row is a drum and each square a short moment
+Choose **Play and write › Drum steps** in the project menu. Each row is a drum and each square a short moment
 in the bar.
 
 1. Click a square to place a hit. Drag up or down to make it louder or softer, and right-click to

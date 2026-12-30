@@ -129,6 +129,10 @@ fn Reader.held_audio(mut r: Reader, clip: u32, place: Place, targets: Vec<Target
         r.broken += 1
         return .Nothing
     }
+    if r.stands_still(clip, place.length) {
+        r.tiny += 1
+        return .Nothing
+    }
     let .Some(h) = r.heard(clip, file) else {
         r.broken += 1
         return .Nothing

@@ -2,7 +2,7 @@
 // It needs Firefox and geckodriver on PATH.
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { readdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -25,8 +25,8 @@ const PREFS = {
   'browser.download.always_ask_before_handling_new_types': false,
 }
 
-/** Opens a page in a fresh profile, 1440 by 900. Always await page.close() in a finally block. */
-export async function open(url) {
+/** Opens a page in a fresh profile, 1440 by 900, with more preferences if needed. Always await page.close() in a finally block. */
+export async function open(url, _switches = [], more = {}) {
   const profile = await mkdtemp(join(tmpdir(), 'bloodline-'))
   const folder = join(profile, 'downloads')
   await mkdir(folder)
@@ -116,7 +116,7 @@ export async function open(url) {
       await delay(50)
     }
     const made = await call('POST', '', { capabilities: { alwaysMatch: {
-      'moz:firefoxOptions': { args: ['-headless'], prefs: { ...PREFS, 'browser.download.dir': folder } },
+      'moz:firefoxOptions': { args: ['-headless'], prefs: { ...PREFS, ...more, 'browser.download.dir': folder } },
     } } })
     session = made.sessionId
     log.push(`Firefox ${made.capabilities.browserVersion}`)
@@ -146,8 +146,9 @@ export async function open(url) {
       up: (x, y, modifiers) => act('pointer', [to(x, y), UP], modifiers),
       press: (key, modifiers) => act('key', ['keyDown', 'keyUp'].map(type => ({ type, value: KEYS[key] ?? key })), modifiers),
       reload: () => ask('POST', '/refresh', {}),
-      /** Drops a file on a point. A page cannot be given a real one here, so it gets events with its bytes. */
+      /** Drops a file or a folder on a point. A page cannot be given a real one here, so it gets events with its bytes. */
       async drop(path, x, y) {
+        if (statSync(path).isDirectory()) return run(folderDrop(await tree(path), x, y))
         const data = (await readFile(path)).toString('base64')
         await run(`(() => {
           const bytes = Uint8Array.from(atob(${JSON.stringify(data)}), c => c.charCodeAt(0))
@@ -165,3 +166,28 @@ export async function open(url) {
     throw Error(`${error.message}\n${log.slice(-20).join('\n')}`)
   }
 }
+
+/** A file as its name and bytes, a folder as its name and what is in it. */
+async function tree(path) {
+  const name = basename(path)
+  if (!statSync(path).isDirectory()) return { name, data: (await readFile(path)).toString('base64') }
+  return { name, inside: await Promise.all((await readdir(path)).map(inner => tree(join(path, inner)))) }
+}
+
+/** The script that drops a folder as a browser gives it to a page: by entries, which list what is inside a part at a time. */
+export const folderDrop = (folder, x, y) => `(() => {
+  const entry = ({ name, data, inside }) => inside
+    ? { name, isDirectory: true, isFile: false, createReader() {
+        const parts = [inside.map(entry), []]
+        return { readEntries: done => done(parts.shift() ?? []) }
+      } }
+    : { name, isDirectory: false, isFile: true, file: done => done(new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], name)) }
+  const item = { kind: 'file', type: '', webkitGetAsEntry: () => entry(${JSON.stringify(folder)}) }
+  const dataTransfer = { types: ['Files'], items: [item], files: [], dropEffect: 'copy', effectAllowed: 'all', getData: () => '' }
+  const target = document.elementFromPoint(${x}, ${y})
+  for (const type of ['dragenter', 'dragover', 'drop']) {
+    const event = new DragEvent(type, { clientX: ${x}, clientY: ${y}, bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'dataTransfer', { value: dataTransfer })
+    target.dispatchEvent(event)
+  }
+})()`

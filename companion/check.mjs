@@ -6,8 +6,9 @@ import { spawn } from 'node:child_process'
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { userInfo } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { connectCompanion } from '../web/companion.js'
+import { clockIn, clockOf } from '../web/plugin-clock.js'
 
 const [exe, wanted = 'Rude'] = process.argv.slice(2)
 const { WINE } = process.env
@@ -375,8 +376,68 @@ if (keys) {
   // They stay there until the next move.
   assert.equal((await press([])).left[1999], 0.75)
   assert.equal((await turn([[bend, 0, 0.5], [modulation, 0, 0]])).left[1999], 0.25)
+  // Pressure is controller 128, and goes the same way. The test instrument takes it away.
+  const pressure = 2 ** 31 + 128
+  const pressed = await turn([[pressure, 0, 0], [pressure, 1000, 0.125]])
+  assert.deepEqual([0, 500, 1000, 1999].map((i) => pressed.left[i]), [0.25, 0.1875, 0.125, 0.125])
   await companion.close(number)
-  step('it follows the bend and modulation wheels exactly')
+  step('it follows the bend and modulation wheels and the pressure of the keyboard exactly')
+}
+
+// One plugin takes its second input away from its first, and says -1 while that is off.
+for (const name of ['Listener', 'Mono Listener']) {
+  const listener = list.plugins.find((p) => p.name === name)
+  if (!listener) continue
+  assert.ok(companion.sides && !plugin.side)
+  const { plugin: number, side } = await companion.open(listener.id, 48000)
+  assert.equal(side, true)
+  const [main, left, right] = [noise.subarray(0, 3000), noise.subarray(5000, 8000), noise.subarray(9000, 12000)]
+  const hear = (more) => companion.process(number, { left: main, right: main, at: 0, ...place, ...more })
+  assert.ok((await hear({ side: [left, right] })).left.every((x) => x === -1))
+  await companion.listen(number, true)
+  const heard = await hear({ side: [left, right], moves: [{ at: 0, setting: 1, value: 0.5 }], notes: [{ at: 5, key: 1, velocity: 1 }] })
+  const mono = name !== 'Listener'
+  for (let i = 0; i < 3000; i++) {
+    const [a, b] = mono ? [(left[i] + right[i]) / 2, (left[i] + right[i]) / 2] : [left[i], right[i]]
+    assert.ok(Math.abs(heard.left[i] - main[i] + a) < 1e-6 && Math.abs(heard.right[i] - main[i] + b) < 1e-6, `frame ${i}`)
+  }
+  assert.deepEqual((await hear({})).left, main.slice(), 'silence without a second input')
+  await companion.listen(number, false)
+  assert.ok((await hear({})).left.every((x) => x === -1))
+  await companion.close(number)
+}
+await assert.rejects(companion.listen(plugin.plugin, true), /no second input/)
+step('a second input arrives on its exact frames')
+
+const clock = list.plugins.find((p) => p.name === 'Clock')
+if (clock) {
+  const { plugin: number } = await companion.open(clock.id, 48000)
+  // 120, at beat 2 in 90, and from beat 4 on up to 180 at beat 8. In 4, and in 3 from beat 4 on.
+  const head = Array(20).fill(0)
+  Object.assign(head, { 1: 120, 2: 4 })
+  const words = [3, 1, 2, 90, 0, 4, 90, 0, 8, 180, 1, 4, 3]
+  head[14] = 1 + words.length
+  const song = clockOf(Float64Array.from([...head, ...words]))
+  const blank = new Float32Array(60000)
+  let worst = 0
+  for (const at of [0, 60000, 120000, 180000]) {
+    const { left, right } = await companion.process(number, { left: blank, right: blank, at, ...place, moves: clockIn(song, at, blank.length, 48000) })
+    for (let i = 0; i < blank.length; i++) {
+      const now = (at + i) / 48000
+      const glide = 1 + (2 * 60) / 90
+      const top = glide + (60 / 22.5) * Math.log(2)
+      const [tempo, beat] = now < 1 ? [120, now * 2] : now < glide ? [90, 2 + (now - 1) * 1.5] : now < top ? [90 * Math.exp((22.5 * (now - glide)) / 60), 4 * Math.exp((22.5 * (now - glide)) / 60)] : [180, 8 + (now - top) * 3]
+      const inBar = beat < 4 ? beat : (beat - 4) % 3
+      const off = Math.abs(right[i] * 100 - inBar)
+      worst = Math.max(worst, Math.min(off, 3 - off))
+      // A gliding tempo is steady within 512 frames.
+      assert.ok(Math.abs(left[i] * 1000 - tempo) < 0.8, `frame ${at + i}: ${left[i] * 1000}, not ${tempo}`)
+    }
+  }
+  assert.ok(worst < 0.0005, `${worst} beats`)
+  await assert.rejects(companion.process(number, { left: blank, right: blank, at: 0, ...place, moves: clockIn(song, 0, 100, 48000).slice(1) }), /not right/)
+  await companion.close(number)
+  step(`the tempo, the beat and the bar are right on every frame, to ${worst.toFixed(6)} beats`)
 }
 
 await companion.close(second.plugin)
@@ -393,4 +454,18 @@ await assert.rejects(guesser.enterCode(right), /not right/)
 await assert.rejects(guesser.showCode(), /minute/)
 guesser.end()
 step('five wrong codes end pairing for a while')
+
+// ---- Started by its address, as the page does it, with words behind it that must not matter
+const windows = (...words) => new Promise((resolve) => spawn(...run(...words), { stdio: 'ignore' }).on('exit', resolve))
+const quit = () => windows('taskkill', '/f', '/im', basename(exe))
+await quit()
+await until(async () => !(await connectCompanion({ Socket: page })))
+// Wine does not look at addresses that are registered for one user.
+const address = 'Software\\Classes\\bloodline-companion'
+if (WINE) await windows('reg', 'copy', `HKCU\\${address}`, `HKLM\\${address}`, '/s', '/f')
+await windows('cmd', '/c', 'start', 'bloodline-companion:--helper')
+const again = await until(() => connectCompanion({ Socket: page }))
+again.end()
+await quit()
+step('the address that it registers starts it')
 process.exit()

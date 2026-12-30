@@ -70,7 +70,7 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
 
 /// The panel grows with the number of devices, so that all of them are in it.
 pub fn preferences_h(m: Model) -> f64 {
-    if m.menu is .Preferences { page: .Keyboard } { return keys_page_h() }
+    if m.menu is .Preferences { page: .Keyboard } { return keys_page_h(m) }
     std.f64.max(std.f64.max(std.f64.max(H, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()), controllers_page_h(m)), sync_h(m.sync))
 }
 
@@ -175,8 +175,15 @@ priv fn plugins_page(mut v: ui.View<Msg>, p: Prefs) {
         .Missing => {
             note(mut v, "The Bloodline Companion was not found. It is a small Windows program", 38.0)
             note(mut v, "that runs your plugins for Bloodline. It shows up here once it runs.", 56.0)
-            note(mut v, "Your browser may ask to let Bloodline reach apps on this computer.", 82.0)
-            placed(mut v, "look", TEXT_X, 108.0) { mut v => button(mut v, "press", "Look again", .On, 100.0, 26.0, false, Msg.Preferences { page: .Plugins }) }
+            note(mut v, "Download it and open it yourself once. After that, start it here.", 82.0)
+            note(mut v, "If your browser asks about opening or reaching apps, allow it.", 100.0)
+            placed(mut v, "look", TEXT_X, 126.0) { mut v =>
+                v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                    button(mut v, "start", "Start the companion", .On, 150.0, 26.0, false, Msg.StartCompanion)
+                    button(mut v, "get", "Download…", .Plain, 100.0, 26.0, false, Msg.GetCompanion)
+                    button(mut v, "press", "Look again", .Plain, 100.0, 26.0, false, Msg.Preferences { page: .Plugins })
+                }
+            }
         }
         .Unpaired => {
             note(mut v, "The companion is running. Pair it once, so that only Bloodline can use it.", 38.0)
@@ -210,6 +217,12 @@ priv fn plugins_page(mut v: ui.View<Msg>, p: Prefs) {
             if p.companion is .Ready {
                 placed(mut v, "scan", TEXT_X, 78.0) { mut v => button(mut v, "press", "Look for new plugins", .Plain, 150.0, 24.0, false, Msg.ScanPlugins) }
             }
+        }
+    }
+    placed(mut v, "stands", TEXT_X, 234.0) { mut v =>
+        v.row("row", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
+            button(mut v, "lost", "Missing plugins…", .Plain, 120.0, 24.0, false, Msg.Plugin { msg: .Stand { msg: .List } })
+            button(mut v, "memory", "Earlier choices…", .Plain, 120.0, 24.0, false, Msg.Plugin { msg: .Stand { msg: .Remembered } })
         }
     }
 }

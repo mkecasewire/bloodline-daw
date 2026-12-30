@@ -2,14 +2,15 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { Engine } from './engine.js'
-import { stretchPart } from './stretch-loop.js'
-import { createStretches } from './stretches.js'
+import { openStretch } from './stretch-loop.js'
+import { createStretches, stretchRows } from './stretches.js'
 import { chunks, instantiate, lend, planSamples, planSeconds, pull, straighten } from './wasm.js'
 
 const RATE = 8000
 const BEATS = 16
 const wasm = async (name) => new WebAssembly.Module(await readFile(new URL(`../dist/${name}.wasm`, import.meta.url)))
 const engineModule = await wasm('engine')
+const stretchModule = new WebAssembly.Module(await readFile(new URL('../dist/stretch.wasm', import.meta.url)))
 const x = instantiate(await wasm('app'))
 const encode = (value) => new TextEncoder().encode(value)
 const v = (name, value) => `<${name} Value="${value}" />`
@@ -51,23 +52,19 @@ function importSet(xml, recording) {
   assert.ok(lend(x, [Uint32Array.from(ids)], (ptr, length) => x.app_live_build(h, ptr, length)))
   const app = {
     ready: () => read('app_stretches', Uint32Array),
-    next() {
-      const [id, sample, speed, semitones, from, dur] = read('app_stretch_next', Float64Array)
-      return id && { id, sample, speed, semitones, from, dur }
-    },
+    next: () => stretchRows(read('app_stretch_next', Float64Array)),
     done: (id, frames) => !!x.app_stretch_done(h, id, frames),
     drop: (id) => !!x.app_stretch_drop(h, id),
   }
   const store = { has: (id) => samples.has(id), sample: async (id) => samples.get(id), putSample: async (id, sample) => void samples.set(id, sample) }
-  const one = instantiate(engineModule)
   const stretches = createStretches({
-    app, store, audio: { provide: async () => {}, dropSample() {} }, wasm: async () => {}, report: assert.fail, later: (run) => run(),
-    work: ({ change, sample }) => ({ answer: Promise.resolve(stretchPart(one, change, sample)), stop() {} }),
+    app, store, audio: { provide: async () => {}, dropSample() {} }, wasm: async () => stretchModule, report: assert.fail, later: (run) => run(),
+    work: (question) => ({ step: async (channels) => (question.run ??= openStretch(question))(channels), stop() {} }),
   })
   return {
     sources,
     project: () => json('app_save').project,
-    /** Changes the tempo and returns the plan once all audio is stretched for it. */
+    /** Changes the tempo, which can be a list, and returns the plan once all audio is stretched for it. */
     async at(bpm) {
       const saved = json('app_save')
       saved.project.bpm = bpm
@@ -102,10 +99,10 @@ function render(plan, samples, seconds = planSeconds(plan), row = 0) {
 }
 
 /** How far the click of each beat of the clip is from its place at this tempo, at most, in seconds. */
-function lateness(heard, bpm, first = 5) {
+function lateness(heard, bpm, first = 5, beats = BEATS) {
   const beat = 60 / bpm
   let worst = 0
-  for (let n = first; n < first + BEATS - 1; n++) {
+  for (let n = first; n < first + beats - 1; n++) {
     const from = Math.round((n - 0.5) * beat * RATE)
     let peak = 0
     let place = 0
@@ -155,6 +152,10 @@ test('a scene of an imported set plays its loop in time, round after round', asy
     const late = lateness(heard.subarray((RATE * 30) / bpm), bpm, 1)
     assert.ok(late < 0.004, `${late} s off at ${bpm} bpm`)
   }
+  // Through a change of tempo in the middle of the loop, which it follows as the song does.
+  const heard = render(await song.at([{ beat: 0, bpm: 120, ramp: false }, { beat: 6, bpm: 80, ramp: false }]), song.samples, 3 + (11 * 60) / 80, rows[0].id)
+  const late = [lateness(heard.subarray(RATE / 4), 120, 1, 5), lateness(heard.subarray(RATE * (3 + 30 / 80)), 80, 1, 9)]
+  assert.ok(Math.max(...late) < 0.004, `${late} s off around the change`)
 })
 
 test('racks with chains side by side sound as loud as the sum of their chains', async () => {

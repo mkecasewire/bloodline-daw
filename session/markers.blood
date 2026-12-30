@@ -17,14 +17,19 @@ pub struct Marker {
 /// Adds a marker, in a colour of its own while there are enough. `.None` for a blank name, an invalid beat or one that has
 /// a marker, and beyond `MAX_MARKERS`.
 pub fn Session.add_marker(mut s: Session, beat: f64, name: str) -> Option<u32> {
-    let .Some(clean) = clean_name(name) else { return .None }
-    if !is_free(s.p, beat, 0) { return .None }
     let before = s.p.clone()
-    let colour = s.p.markers.len().to_u32() % PALETTE_SIZE
-    let id = new_id(mut s.p)
-    s.p.markers.push(Marker { id, beat, name: clean, colour })
-    sort_markers(mut s.p)
+    let .Some(id) = put_marker(mut s.p, beat, name) else { return .None }
     if finish(mut s, move before) { .Some(id) } else { .None }
+}
+
+priv fn put_marker(mut p: Project, beat: f64, name: str) -> Option<u32> {
+    let .Some(clean) = clean_name(name) else { return .None }
+    if !is_free(p, beat, 0) { return .None }
+    let colour = p.markers.len().to_u32() % PALETTE_SIZE
+    let id = new_id(mut p)
+    p.markers.push(Marker { id, beat, name: clean, colour })
+    sort_markers(mut p)
+    .Some(id)
 }
 
 /// Renames a marker. False for a blank name.
