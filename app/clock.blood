@@ -61,6 +61,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.scroll_notes(passed)
     m.list_files()
     m.sync_notes()
+    m.check_tracks()
     if !m.clock.playing { return }
     m.stale = true
     let reached = m.position()

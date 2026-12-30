@@ -68,7 +68,7 @@ function rig({ rows, kept = memory(), playhead = { position: 0, playing: false }
     load: async () => ({ rate: RATE, channels: [noise] }),
     playhead: () => playhead,
     provide: async () => {},
-    patch: (id, at, parts) => log.patches.push([id, at, parts[0].length]),
+    patch: async (id, at, parts) => void log.patches.push([id, at, parts[0].length]),
     dropSample: (id) => log.dropped.push(id),
   }
   const tracks = createPluginTracks({ app, audio, newEngine: async () => new Engine(module, RATE), kept, report: (text) => log.reports.push(text), later: (run) => setTimeout(run, 5) })
@@ -184,4 +184,29 @@ test('a stored result plays without the companion, until the track changes', asy
   tracks.sync()
   await tracks.settled()
   assert.deepEqual([log.status.get(5), log.sounds.size], [STATUS.offline, 0])
+})
+
+test('every step of a turn is heard, although the plugin is slow to start afresh', async () => {
+  const start = performance.now()
+  const playhead = { playing: true, get position() { return 0.3 + (performance.now() - start) / 1000 } }
+  const { tracks, heard } = rig({ rows: [{ device: 5 }], playhead })
+  const companion = fakeCompanion()
+  tracks.sync()
+  tracks.use(companion, list)
+  await tracks.settled()
+  const { reset } = companion
+  companion.reset = async (n) => (await new Promise((resolve) => setTimeout(resolve, 60)), reset(n))
+  const plugin = companion.open_.get(1)
+  const steps = new Set()
+  for (let turn = 1; turn <= 40; turn++) {
+    plugin.gain = 1 + turn / 10
+    tracks.onEvent({ event: 'edit', plugin: 1, count: turn })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    let i = Math.floor(playhead.position * RATE)
+    while (Math.abs(noise[i]) < 0.2) i++
+    steps.add(Math.round((heard(5)[i] / noise[i]) * 10))
+  }
+  assert.ok(steps.size > 6, `${steps.size} of 40 steps were heard`)
+  await tracks.settled()
+  for (const i of [100, 12000]) close(heard(5)[i], noise[i] * 5)
 })

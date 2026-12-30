@@ -233,6 +233,7 @@ pub fn draw_notes(mut v: ui.View<Msg>, m: Model) {
             write(mut v, name, 10.0, 8.0, FILES_W - 20.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
             group(mut v, "views") { mut v =>
                 button(mut v, "clip", "Clip", .Plain, 90.0, 21.0, true, Msg.ShowClip)
+                button(mut v, "instrument", "Instrument", .Plain, 100.0, 21.0, true, Msg.Instrument { msg: .Open { track } })
                 button(mut v, "effects", "Effects", .Plain, 90.0, 21.0, true, Msg.ShowEffects { track })
                 button(mut v, "notes", "Notes", .On, 90.0, 21.0, true, Msg.Hover { grab: .None })
                 v.describe(ui.SELECTABLE | ui.SELECTED, "")

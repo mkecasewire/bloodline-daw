@@ -2,79 +2,40 @@
 namespace dyneq
 
 /// Maximum simultaneous bands.
-pub const BANDS: u64 = 6
+pub const BANDS: u64 = catalog.DYNEQ_BANDS
 /// Number of controls per band.
-pub const BAND_PARAMS: u64 = 9
+pub const BAND_PARAMS: u64 = catalog.DYNEQ_BAND_PARAMS
 /// Enable this band.
-pub const ON: u64 = 0
+pub const ON: u64 = catalog.BAND_ON
 /// Shape of the filter and detector.
-pub const SHAPE: u64 = 1
+pub const SHAPE: u64 = catalog.BAND_SHAPE
 /// Centre or shelf frequency, in Hz.
-pub const FREQ: u64 = 2
+pub const FREQ: u64 = catalog.BAND_FREQ
 /// Signed maximum change in dB.
-pub const GAIN: u64 = 3
+pub const GAIN: u64 = catalog.BAND_GAIN
 /// Width as quality factor.
-pub const Q: u64 = 4
+pub const Q: u64 = catalog.BAND_Q
 /// Detector threshold in dBFS.
-pub const THRESHOLD: u64 = 5
+pub const THRESHOLD: u64 = catalog.DYNEQ_THRESHOLD
 /// Compression or expansion ratio.
-pub const RATIO: u64 = 6
+pub const RATIO: u64 = catalog.DYNEQ_RATIO
 /// Time to move 63% towards a larger change, in ms.
-pub const ATTACK: u64 = 7
+pub const ATTACK: u64 = catalog.DYNEQ_ATTACK
 /// Time to return 63% towards rest, in ms.
-pub const RELEASE: u64 = 8
+pub const RELEASE: u64 = catalog.DYNEQ_RELEASE
 
 /// Act below the frequency.
-pub const LOW_SHELF: u32 = 0
+pub const LOW_SHELF: u32 = catalog.LOW_SHELF
 /// Act around the frequency.
-pub const BELL: u32 = 1
+pub const BELL: u32 = catalog.BELL
 /// Act above the frequency.
-pub const HIGH_SHELF: u32 = 2
-
-/// Description for the future catalogue. Indices are zero-based.
-pub struct Param {
-    pub name: str
-    pub unit: str = ""
-    pub min: f64 = 0.0
-    pub max: f64
-    pub default: f64 = 0.0
-    pub whole: bool = false
-}
-
-/// Checks a parameter without clamping or rounding.
-pub fn Param.accepts(p: Param, value: f64) -> bool {
-    value >= p.min && value <= p.max && (!p.whole || std.f64.floor(value) == value)
-}
-
-priv const CENTRES: [f64; 6] = [100.0, 250.0, 700.0, 2000.0, 4000.0, 7500.0]
+pub const HIGH_SHELF: u32 = catalog.HIGH_SHELF
 
 /// Describes a control, or returns none for an unknown index.
-pub fn param(index: u32) -> Option<Param> {
-    let i = index.to_u64()
-    if i >= BANDS * BAND_PARAMS { return .None }
-    .Some(match i % BAND_PARAMS {
-        ON => Param { name: "On", max: 1.0, whole: true }
-        SHAPE => Param { name: "Shape", max: 2.0, default: 1.0, whole: true }
-        FREQ => Param { name: "Frequency", unit: "Hz", min: 20.0, max: 20000.0, default: CENTRES[i / BAND_PARAMS] }
-        GAIN => Param { name: "Gain limit", unit: "dB", min: -24.0, max: 24.0, default: -6.0 }
-        Q => Param { name: "Q", min: 0.1, max: 18.0, default: 1.0 }
-        THRESHOLD => Param { name: "Threshold", unit: "dB", min: -80.0, max: 0.0, default: -24.0 }
-        RATIO => Param { name: "Ratio", min: 1.0, max: 20.0, default: 4.0 }
-        ATTACK => Param { name: "Attack", unit: "ms", min: 0.1, max: 200.0, default: 10.0 }
-        _ => Param { name: "Release", unit: "ms", min: 5.0, max: 2000.0, default: 150.0 }
-    })
-}
+pub fn param(index: u32) -> Option<catalog.Param> { catalog.dynamic_eq_param(index) }
 
 /// All 54 controls in index order. Names include the one-based band number.
-pub fn params() -> Vec<Param> {
-    let all: Vec<Param> = []
-    for i in 0..BANDS * BAND_PARAMS {
-        if param(i.to_u32()) is .Some(p) {
-            all.push(Param { name: "Band ${i / BAND_PARAMS + 1} ${p.name}", ..p.clone() })
-        }
-    }
-    all
-}
+pub fn params() -> Vec<catalog.Param> { catalog.params(catalog.DYNAMIC_EQ) }
 
 /// One complete set of controls for Device.set, including the unused bands.
 pub struct Preset {

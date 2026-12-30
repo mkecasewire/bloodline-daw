@@ -48,7 +48,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 m.finish_edit()
                 m.notice = ""
             }
-            m.touch(area, t)
+            if !sample_touch(mut m, t) { track_touch(mut m, area, t) }
         }
         .StepFile { down } => if m.drag.is_none() { m.step_file(down, mut cmds) }
         .OpenRepeat => if m.drag.is_none() { open_repeat(mut m, mut cmds) }
@@ -98,6 +98,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     }
     check_tool(mut m)
     check_idea(mut m)
+    m.hush_finish()
+    m.check_tracks()
     m.list_files()
     m.sync_notes()
     m.focus_notes(mut cmds)
@@ -219,6 +221,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .DuplicateTrack { id } => duplicate_track(mut m, id)
         .DeleteTrack { id } => delete_track(mut m, id)
         .Colour { id, colour } => { let _ = m.song.set_track_colour(id, colour) }
+        .Instrument { msg: choice } => instrument_command(mut m, choice)
         .ShowEffects { track } => m.show_effects(track)
         .NewNotes { track } => m.new_notes(track)
         .EditNotes { clip } => m.open_notes(clip)
@@ -245,6 +248,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ToggleLoudness => m.toggle_loudness()
         .RestartLoudness => m.restart_loudness()
         .MeasureFile => m.measure_file()
+        .Finish { action } => m.on_finish(action)
         .NewProject => replace(mut m, false)
         .Demo => replace(mut m, true)
         .ReplaceNow { demo } => replace_now(mut m, demo)
@@ -256,6 +260,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .OpenFileNow => m.ask(OPEN_FILE, 0.0)
         .Guide => m.ask(136, 0.0)
         .Idea { action } => on_idea(mut m, action)
+        .Tracks { msg: asked } => m.on_tracks(asked)
         .FindAudio => {
             m.menu = .LiveSet
             m.ask(CHOOSE_AUDIO_FOLDER, 0.0)
@@ -290,6 +295,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.target_effects(track)
             m.menu = .AddEffect
         }
+        .Group { id } => group_track(mut m, id)
         .AddGroup => m.add_group()
         .AddReturn => {
             let n = [t.id for t in m.song.project().tracks if t.kind == session.RETURN].len() + 1
