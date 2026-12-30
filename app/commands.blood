@@ -123,6 +123,8 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Send tracks as a file…", msg: .Tracks { msg: .Send } },
         Command { name: "Open file", keys: "Ctrl+O", msg: .OpenFile, reach: .Page },
         Command { name: "Earlier versions…", msg: .Version { action: .Open } },
+        Command { name: "Songs…", msg: .Song { action: .Show } },
+        Command { name: "Back up all songs…", msg: .Song { action: .BackUp } },
         Command { name: "Save a copy", keys: "Ctrl+S", msg: .SaveFile, reach: .Page },
         Command { name: "Export song or tracks as WAV…", msg: .Export },
         Command { name: "Export each part of the song…", msg: .ExportAct { act: .EachPart } },
