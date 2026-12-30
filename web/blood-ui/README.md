@@ -11,6 +11,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `host.js` | `start({ wasmUrl, onFrame })` returns `{ exports, handle, wake }` and does not run by itself | same |
 | `host.js` | pointer events carry Shift, Ctrl, Alt, Cmd and the right button (1 in bits 16–17). Suppress the native context menu outside text fields | let the app show its own menus |
 | `host.js` | send app shortcuts (`shortcutCode`), including clip commands, arrows, F2, Menu and Shift+F10, except in text fields | the stock host drops keys with Ctrl or Alt, Home, Delete and the arrows |
+| `host.js` | in text fields, Ctrl+K reaches the app, and in those of a menu also Up, Down and the page keys (`worksWhileTyping`) | the search opens from anywhere, and its list is chosen from while typing |
 | `host.js` | Enter in a text field reaches the app | it finishes a rename |
 | `host.js` | a pointer move waits for the next animation frame and takes the place of its step | a step draws the whole page; stock, every move draws once more |
 | `host.js` | after every step the surface gets the mouse cursor that `app_cursor` names | it tells what a drag will do |
