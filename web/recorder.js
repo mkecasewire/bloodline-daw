@@ -699,9 +699,10 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     },
 
     /** A copy of what has arrived of the recording so far, as `{ startTime, channels }`. */
-    soFar() {
+    soFar(since = 0) {
       const { audio } = take
-      return { startTime: audio.from / rate, channels: audio.copy(audio.from, audio.next) }
+      const from = Math.min(audio.next, Math.max(audio.from, since))
+      return { startTime: from / rate, channels: audio.copy(from, audio.next) }
     },
 
     /** Whether sound is being recorded or waiting for its start time. */

@@ -81,7 +81,8 @@ pub fn Model.press_pad(mut m: Model, kind: u32, row: u32, col: f64) -> bool {
             if line >= rows.len() || over >= tracks.len() { return false }
             let at = Place { row: rows[line], track: tracks[over] }
             if m.clip_at(.Some(at)) is .Some(id) { return m.launch_cell(id) }
-            // An empty cell does nothing, a Stop cell stops.
+            if m.cell_mark(at.row, at.track, m.song.cell(at.row, at.track).is_none()) != .None { m.record_cell(line); return true }
+            // A Stop cell stops.
             if m.song.cell(at.row, at.track).is_none() || !m.stop_track(at.track) { return false }
             m.mark_stop(at.track, at.row, true)
         }
@@ -147,6 +148,15 @@ pub fn Model.pad_lamps(m: Model) -> str {
             let id = x.id.to_f64()
             if playing[col].seq > 0.0 && playing[col].next == id { 2 } else if playing[col].now == id { 3 } else { 1 }
         } else { 1 }
+    }
+    if m.cell_taking() {
+        for row in 0..tall {
+            for col in 0..wide {
+                if m.cell_mark(p.rows[top + row].id, ids[left + col], false) is .Waiting | .On {
+                    lamps[row * wide + col] = if m.clock.now / 250000000 % 2 == 0 { 2 } else { 0 }
+                }
+            }
+        }
     }
     let lines = [std.text.join(["${lamps[row * wide + col]}" for col in 0..wide], "") for row in 0..tall]
     "\nG\t${if m.capture.on { "1" } else { "0" }}\t${std.text.join(lines, ",")}"

@@ -131,3 +131,38 @@ test "while a cell is recorded, what would disturb it has to wait, and a wrong c
     r.m.record_cell(0)
     assert !r.m.cell_taking() && r.m.notice.starts_with("Arm a track") && r.m.rec.open
 }
+
+test "a pad starts a cell and blinks while the held note, wheels and pressure arrive" {
+    let r = armed_grid()
+    let track = track_id(r, 0)
+    let _ = cell_asks(mut r)
+    assert r.m.press_pad(0, 0, 0.0) && cell_asks(mut r) == [0.0]
+    let lamps = r.m.pad_lamps()
+    r.m.tick(r.m.clock.now + 250000000)
+    assert lamps != r.m.pad_lamps() && r.m.cell_began(false)
+    assert r.m.take_note(0.0, 60, 0.8, true) && r.m.take_wheels(0.1, 0.5, 0.6, 0.7)
+    r.redraw()
+    assert r.m.shows_cell_keys() && r.m.launch.grid.cells[0].heard == "C4"
+    assert r.m.press_pad(0, 0, 0.0) && cell_asks(mut r) == [1.0]
+    // Key-up arrives at pedal-up.
+    assert r.m.take_note(0.75, 60, 0.0, false)
+    let ids = r.m.cell_loop([], 2.0)
+    assert ids.len() == 1 && r.m.cell_done()
+    assert r.m.song.clip_notes(ids[0]) is .Some(xs) && xs[0].length > 1.0
+    assert r.m.song.clip_wheels(ids[0]) is .Some(w) && !w.bend.is_empty() && !w.modulation.is_empty() && !w.pressure.is_empty()
+    r.m.record_cell(0)
+    assert r.m.cell_began(false) && r.m.take_wheels(0.0, -0.5, 0.0, 0.0)
+    assert r.m.undo_cell_take() && !r.m.take_note(0.2, 61, 0.5, true) && r.m.cell_done()
+    assert r.m.song.clip_wheels(ids[0]) is .Some(w) && w.bend[0].value == 0.0
+    assert r.m.song.cell(row_id(r, 0), track).is_some()
+}
+
+test "a growing recording is shortened to the chosen bar before the last piece" {
+    let r = armed_grid()
+    let .Some(id) = r.m.song.begin_sample("Loop", 48000.0, 2, 48000) else { assert false; return }
+    let piece = Vec.filled<f32>(24000, 0.2)
+    assert r.m.song.feed_sample(id, piece, piece)
+    assert r.m.song.resize_recording(id, 96000) && !r.m.song.resize_recording(id, 24000)
+    assert r.m.song.resize_recording(id, 48000) && r.m.song.feed_sample(id, piece, piece)
+    assert !r.m.song.resize_recording(id, 96000)
+}

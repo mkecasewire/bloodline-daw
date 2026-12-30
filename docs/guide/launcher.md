@@ -105,7 +105,9 @@ without the launcher.
 - If you stop the song, the recording stays, filled up to the next bar with silence.
 - If the page closes in the middle, the recording comes back on a track of the song when you open it again.
 
-The pedal and the wheels are not recorded into cells. Clips launched while you record can be kept with **Capture** afterwards.
+The cell shows the last keys you played. Watch the notes grow in the editor below the launcher. The sustain pedal
+extends each note until you lift your foot. Bend, modulation and pressure stay with the notes. When adding notes,
+a new movement replaces the curve for that control. You can keep clips launched while you record with **Capture** afterwards.
 
 ## Launch with pads and number keys
 
@@ -116,6 +118,9 @@ A box with pads works too, and it goes on working while the launcher is closed.
 1. Right-click a cell, choose **Assign to a controller…**, then **A whole box of pads: press its two corners**. The browser
    may ask whether it may use MIDI devices.
 2. Press the lowest pad on the left, then the highest pad on the right. The pads now stand for a block of the grid.
+
+Press the pad of an empty cell on an armed track to record on the next bar or beat. It blinks while waiting and
+recording. Press again to cancel before the start or finish on the next bar or beat.
 
 To assign one pad or button, choose something else from that list: this cell, this row, stopping this track, **Stop grid**,
 **All back**, **Capture**, the buttons of the transport, or moving the pads. Then press the pad. A right click on **Capture**

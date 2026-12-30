@@ -589,6 +589,7 @@ const CALLS = {
     app_cell_loop: ['h', 'ids', 'time'],
     app_cell_ids: ['h', 'ids'],
     app_cell_done: ['h'],
+    app_cell_frames: ['h', 'id', 'frames'],
     app_import_again: ['h', 'id'],
     app_take: ['h', 'ids', 'time', 'time', 'channels', 'channel'],
     app_last_played: ['h', 'channel'],

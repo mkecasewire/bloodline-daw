@@ -907,6 +907,12 @@ const livePlay = createLivePlay({
   report: show,
 })
 // Made before `watchSound`, whose timer asks it while a slow computer still starts the editor.
+function feedCell(id, channels) {
+  for (const { parts } of chunks(channels)) {
+    if (!lend(ui.exports, [parts[0], parts[1] ?? parts[0]], (...args) => ui.exports.app_import_feed(ui.handle, id, ...args))) throw Error('The recording was interrupted.')
+  }
+}
+
 const cellTake = createCellTake({
   audio,
   recorder: () => recorder,
@@ -930,11 +936,14 @@ const cellTake = createCellTake({
     accepted: (action, id, { frame, asked, beat }) => ui.exports.app_capture(ui.handle, LAUNCHES[action], id, frame, asked, beat),
   },
   importSample,
+  stream: {
+    begin: (name, rate, count, frames) => lend(ui.exports, [new TextEncoder().encode(name)], (ptr, n) => ui.exports.app_import_begin(ui.handle, ptr, n, rate, count, frames)),
+    resize: (id, frames) => ui.exports.app_cell_frames(ui.handle, id, frames),
+    cancel: (id) => ui.exports.app_import_cancel(ui.handle, id),
+    feed: feedCell,
+  },
   again(id, { channels }) {
-    if (!ui.exports.app_import_again(ui.handle, id)) return
-    for (const { parts } of chunks(channels)) {
-      lend(ui.exports, [parts[0], parts[1] ?? parts[0]], (left, n, right, m) => ui.exports.app_import_feed(ui.handle, id, left, n, right, m))
-    }
+    if (ui.exports.app_import_again(ui.handle, id)) feedCell(id, channels)
   },
   // Not at the next frame of the page, which may be hidden.
   plan() {
