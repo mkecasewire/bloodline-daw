@@ -1,20 +1,21 @@
 namespace app
 
+priv fn volume_shape_params(r: Rig) -> Vec<f64> { if r.m.song.device(edited(r)) is .Some(d) { d.params.clone() } else { [] } }
+
 test "own points begin with those of the curve before, and one undo brings that curve back" {
     let r = effects_rig()
     add_named(mut r, "Volume shape")
     press_on(mut r, "Curve", 0)
     press_on(mut r, "Stairs", 0)
-    let .Some(d) = r.m.dock else { assert false; return }
-    let before = r.m.song.device(d.device)!.params.clone()
+    let before = volume_shape_params(r)
     press_on(mut r, "Curve", 0)
     press_on(mut r, "Own points", 0)
-    let now = r.m.song.device(d.device)!.params.clone()
+    let now = volume_shape_params(r)
     let curve = catalog.VSHAPE_CURVES[11]
     assert now[catalog.VSHAPE_CURVE.to_u64()] == catalog.VSHAPE_OWN.to_f64() && now[catalog.VSHAPE_COUNT.to_u64()] == curve.count.to_f64()
     for i in 0..curve.points.len() { assert now[catalog.VSHAPE_POINTS.to_u64() + i] == curve.points[i] }
     r.key(CTRL, 122.0)
-    assert r.m.song.device(d.device)!.params == before
+    assert volume_shape_params(r) == before
 }
 
 test "the choices of Volume shape are shown in words" {

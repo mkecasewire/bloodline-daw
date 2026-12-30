@@ -119,3 +119,28 @@ test "volume shape: loud noise stays within its level with every setting at its 
         }
     }
 }
+
+test "volume shape: the time per 128 frames beside the reverb" {
+    let times: Vec<u64> = []
+    for kind in 0..3u64 {
+        let d = if kind == 2 { device(REVERB, RATE, lively(REVERB)) } else { device(VOLUME_SHAPE, RATE, [(4, kind.to_f64())]) }
+        let input = noise(128, 0.5, 1)
+        let l = input.clone()
+        let r = input.clone()
+        let best = std.u64.MAX
+        for _ in 0..20u64 {
+            let from = std.perf.now_ns()
+            for _ in 0..200u64 {
+                for i in 0..128u64 {
+                    l[i] = input[i]
+                    r[i] = input[i]
+                }
+                d.process(mut l, mut r)
+            }
+            best = std.num.min(best, (std.perf.now_ns() - from) / 200)
+        }
+        assert std.f32.is_finite(peak(l))
+        times.push(best)
+    }
+    let _ = dbg("TIMING 128 frames at 48 kHz: volume shape ${times[0]} ns, only the lows ${times[1]} ns, reverb ${times[2]} ns")
+}
