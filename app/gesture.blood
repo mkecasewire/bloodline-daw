@@ -147,6 +147,10 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Setting { id, index, strip } => .Setting { id, index, strip }
         .Curve => m.grab_band(t.x, t.y)
     }
+    if grab is .Head { id } | .Strip { id } && (t.shift || t.cmd) {
+        m.choose_more(id, t.shift)
+        return
+    }
     if t.clicks == 2 {
         if grab is .Head { id } {
             // Unlike the FX button, a second double click leaves the panel open.
@@ -184,12 +188,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Header { clip } => pick_clip(mut m, clip, t.shift || t.cmd, was_picked)
         .Edge { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
         .Fade { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
-        .Head { id } | .Strip { id } => {
-            m.picked.clear()
-            m.range = .None
-            m.track = .Some(id)
-            m.on_track = true
-        }
+        .Head { id } | .Strip { id } => choose_track(mut m, id)
         .Knob { .. } | .Fader { .. } | .Setting { .. } => drag_to(mut m, t)
         .Band { id: _, band } => if m.dock is .Some(d) { m.dock = .Some(Dock { band, ..d }) }
         _ => ()

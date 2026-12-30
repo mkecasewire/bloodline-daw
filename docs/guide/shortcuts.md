@@ -24,7 +24,9 @@ Click **?** at the top right for a quick reminder. On a Mac, use **Command** for
 | Ctrl+Shift+Z or Ctrl+Y | Redo. |
 | Esc | Cancel a clip drag before releasing the mouse, close a menu or discard a name or value you're typing. |
 
-Click a track name on the right to select the track. Click a clip's name strip to select
+Click a track name on the right to select the track. **Shift+click** another to select all from
+one to the other, or **Ctrl+click** to add or remove one. Mute, solo, colour, group, duplicate and
+delete then act on all of them. Click a clip's name strip to select
 the clip. **Shift+click** or **Ctrl+click** a strip to add or remove it from the selection. **Ctrl+drag** a strip to copy.
 Drag across waveforms to select time on one or more tracks. Hold **Alt** while dragging
 a clip to ignore snapping.
