@@ -82,7 +82,7 @@ test "every instrument starts and ends its notes on the exact frame, together wi
         let want_r = Vec.filled(3000, 0.0f32)
         assert i.note_on(key, 0.8f32.to_f64())
         assert i.render(mut want_l[1003..2005], mut want_r[1003..2005], tone, [])
-        i.note_off(key)
+        if kind != catalog.DRUMS { i.note_off(key) }
         assert i.render(mut want_l[2005..3000], mut want_r[2005..3000], tone, [])
         assert loudest(want_l) > 0.01
         for k in 1003..1013u64 { want_l[k] += 0.5 }
@@ -91,6 +91,20 @@ test "every instrument starts and ends its notes on the exact frame, together wi
         assert silent(l[0..1003]) && l[1003] >= 0.4
         for k in 0..3000u64 { assert near(l[k], want_l[k]) }
     }
+}
+
+test "a drum hit rings out after a short note, but not after a stop" {
+    let e = open()
+    let words = with_devices(with_notes(plan([1.0], []), [note(0, 10, 36)]), [(9.0, 0.0, catalog.DRUMS)])
+    words[settings_at(1) + 4] = 8.0 // decay
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let _ = render(mut e, 3000, 64)
+    assert sounds_for(mut e, 500)
+    // Without its note, too.
+    assert e.set_plan(with_devices(plan([1.0], []), [(9.0, 0.0, catalog.DRUMS)])) == PLAN_OK
+    e.stop()
+    let _ = render(mut e, 1000, 64)
+    assert !e.is_ringing()
 }
 
 test "a new plan ends a held note, or gives it another end, but starts none late" {
