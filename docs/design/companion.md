@@ -28,6 +28,9 @@ The companion itself never loads a plugin. A plugin that crashes or hangs takes 
 is told. A file that crashes or takes over 30 s while scanning is remembered as failed, and is tried again only when
 the file changes or the user asks.
 
+It runs on Windows. Everything that belongs to one system is behind `companion/src/platform.h`, with a folder for each system beside it.
+Those for Linux and macOS are still empty shells.
+
 ## Starting it
 
 At every start the companion registers the address `bloodline-companion:` with Windows for this user, so **Launch Bloodline
