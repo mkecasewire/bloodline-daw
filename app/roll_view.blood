@@ -52,6 +52,9 @@ priv fn draw_side(mut v: ui.View<Msg>, r: Roll, more: bool) {
         draw_values(mut v, r)
         v.space()
         draw_curve_values(mut v, r)
+        if r.chords_fit(down) {
+            v.stack("chords", ui.Box { h: px(27.0) }) { mut v => value_button(mut v, "keep", "Keep these chords as a line of text", "Keep chords as text", .Plain, FILES_W - 21.0, 23.0, ui.Font.aligned(11.0, 0, .Center), Msg.KeepChords) }
+        }
         if more { button(mut v, "new", "+ New note clip", .Plain, FILES_W - 21.0, 23.0, false, Msg.NewNotes { track: 0 }) }
     }
 }
@@ -76,10 +79,7 @@ priv fn draw_titles(mut v: ui.View<Msg>, r: Roll, down: f64) {
     let mine = r.chosen()
     let title = if mine.is_empty() { "${r.list.len()} ${if r.list.len() == 1 { "note" } else { "notes" }}" } else if mine.len() == 1 { "Selected note" } else { "${mine.len()} notes selected" }
     write(mut v, title, 10.0, 42.0 + down, FILES_W - 20.0, 16.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
-    if mine.len() > 2 {
-        let chord = notes.name_chord(mine) catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => .None }
-        if chord is .Some(c) { write(mut v, "Chord: ${c.text()}", 10.0, 178.0 + down, FILES_W - 20.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
-    }
+    if r.chord() is .Some(c) { draw_chord_line(mut v, c, if mine.is_empty() { 62.0 } else { 178.0 } + down) }
 }
 
 // The values of the selected notes.

@@ -213,6 +213,11 @@ pub fn Model.name_keys(m: Model, mut r: Roll, track: u32) {
     r.fold_to(to)
 }
 
+/// Whether the keys of a track play drums, as on a drum machine or a sampled kit.
+pub fn Model.plays_drums(m: Model, track: u32) -> bool {
+    m.song.track(track) is .Some(t) && t.instrument is .Some(x) && (x.kind == catalog.DRUMS || (x.kind == catalog.SAMPLED && !m.kit_names(x).1.is_empty()))
+}
+
 // The first key of a sampled kit and the names from there on. An instrument with a zone over several keys is none.
 priv fn Model.kit_names(m: Model, x: session.Device) -> (i32, Vec<str>) {
     let names = Vec.filled(PITCHES.to_u64(), "")

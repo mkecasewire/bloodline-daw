@@ -129,6 +129,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Notes", "Edit notes", "Edit notes")
     (.Clip, "Notes", "New note clip", "New note clip")
     (.Clip, "Notes", "Turn into notes…", "Turn into notes…")
+    (.Clip, "Notes", "Keep chords as text", "Keep these chords as a line of text")
     (.Clip, "Notes", "Remove bends and modulation", "Remove bends, modulation and pressure")
     (.Clip, "Notes", "Export MIDI", "Export MIDI of the selected clips")
     (.Clip, "Notes", "Export sheet music", "Export sheet music of the selected clips")

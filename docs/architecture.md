@@ -1365,8 +1365,12 @@ shows the other selected note clips behind it, and closes the panel when its cli
 to `Session.set_clip_wheels`. Call `Roll.place_curve` after every change of the view.
 
 Its keys work only while the grid or the velocity lane has the focus, so the arrows and Delete still act on clips
-elsewhere. Quantising, scales, transposing, chord names and cutting overlaps come from `notes/`. With **Scale** on, drawn
+elsewhere. Quantising, scales, transposing and cutting overlaps come from `notes/`. With **Scale** on, drawn
 and moved notes land on the scale; notes already there keep their pitch until they are moved up or down.
+
+`app/chord_name.blood` names chords for the editor and the panel to play. The kinds of `notes.Quality` come from there, and
+`MORE_CHORDS` adds the others. `name_held` tries every held key as the root and takes the cheapest reading in the key of the song.
+Notes are spelled by their place in the row of fifths, the bass by its place in the chord.
 
 ## Automation lanes
 
