@@ -27,6 +27,7 @@ pub struct Arrangement {
     pub note_cells: Vec<Cell> = []
     pub main_effects: Vec<Device> = []
     pub main_lanes: Vec<Lane> = []
+    pub main_macros: Vec<Macro> = []
 }
 
 /// A device with the default settings, for an `Arrangement`.
@@ -55,13 +56,14 @@ pub fn Session.arrange(mut s: Session, move a: Arrangement) -> bool {
     let old = [t.id for t in a.tracks]
     place_tracks(mut s.p, a.tracks)
     let main = Track {
-        id: 0, name: "", colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false, effects: a.main_effects, lanes: a.main_lanes
+        id: 0, name: "", colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false, effects: a.main_effects, lanes: a.main_lanes, macros: a.main_macros
     }
     keep_known(mut main)
     renew_parts(mut s.p, mut main)
     s.p.main_effects = main.effects.clone()
     place_followed(mut s.p, old)
     place_keys(mut s.p, old)
+    s.p.main_macros = fitted_macros(s.p, 0, main.macros)
     s.p.main_lanes = fitted_lanes(s.p, 0, main.lanes)
 
     let kept: Vec<Clip> = []
@@ -135,6 +137,7 @@ priv fn place_tracks(mut p: Project, tracks: Vec<Track>) {
         keep_known(mut made)
         renew_parts(mut p, mut made)
         p.tracks.push(move made)
+        p.tracks[i].macros = fitted_macros(p, p.tracks[i].id, p.tracks[i].macros)
         p.tracks[i].lanes = fitted_lanes(p, p.tracks[i].id, p.tracks[i].lanes)
     }
 }

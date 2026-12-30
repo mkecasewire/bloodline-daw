@@ -315,7 +315,7 @@ pub fn Session.plugin_list(s: Session) -> str {
 priv fn list_plugins(s: Session, track: u32, chain: Vec<Device>, mut rows: Vec<PluginRow>) {
     if !chain.view_of().any({ d => runs(d) }) { return }
     let end = chain_end(s.p, track)
-    let lanes: view Vec<Lane> = if track_index(s.p, track) is .Some(i) { s.p.tracks[i].lanes } else { s.p.main_lanes }
+    let lanes = if track_index(s.p, track) is .Some(i) { track_heard_lanes(s.p.tracks[i]) } else { heard_lanes(s.p.main_lanes, s.p.main_macros, s.p.main_effects) }
     // Members stand below their group.
     let level: u32 = match kind_of(s.p, track) { .Some(TRACK) => 0, .Some(GROUP) => 1000 - (track_index(s.p, track) ?? 0).to_u32(), .Some(_) => 1001, .None => 1002 }
     for d in chain {
@@ -382,7 +382,7 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
     let (from, after) = plugin_before(chain, at)
     let effects = [d.clone() for d in chain[from..at]]
     // Its own fader comes after the plugin.
-    let own: view Vec<Lane> = if track == 0 { s.p.main_lanes } else { s.p.tracks[track_index(s.p, track) ?? return 0].lanes }
+    let own = if track == 0 { heard_lanes(s.p.main_lanes, s.p.main_macros, s.p.main_effects) } else { track_heard_lanes(s.p.tracks[track_index(s.p, track) ?? return 0]) }
     let lanes = [l.clone() for l in own if l.target != 0]
     let alone = empty_project()
     alone.bpm = s.p.bpm.clone()

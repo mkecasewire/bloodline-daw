@@ -78,6 +78,7 @@ priv fn renew_parts(mut p: Project, mut t: Track) {
         d.id = ids[ids.len() - 1].1
     }
     for l in mut t.lanes { l.target = renamed(ids, l.target) }
+    for m in mut t.macros { for x in mut m.moves { x.target = renamed(ids, x.target) } }
 }
 
 /// The device with this id, on any track or the main track.
