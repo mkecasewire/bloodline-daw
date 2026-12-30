@@ -1,0 +1,124 @@
+/// Motions: controls that move by themselves, in time with the song.
+namespace session
+
+/// Most motions in a project.
+pub const MAX_MOTIONS: u64 = 512
+
+/// Swings one control around its own value, or around that of its lane. It is stored with what it moves: a device, a send,
+/// a track or the main track.
+@derive(Eq, Show, std.Json)
+pub struct Motion {
+    /// As in `Lane.param`.
+    pub param: u32
+    /// 0 sine, 1 triangle, 2 rising, 3 falling, 4 square, 5 steps, 6 random.
+    pub shape: u32
+    /// The length of one round, counted from the start of the song. Random holds each of its values this long.
+    pub beats: f64
+    /// The most it moves the slider either way, as a share of its length.
+    pub depth: f64
+    /// Picks the random values.
+    pub seed: u32 = 0
+    /// The values of the steps, from -1 to 1. Another shape keeps them for later.
+    pub steps: Vec<f64> = []
+}
+
+/// The motion of a control. `.None` if it has none.
+pub fn Session.motion(s: Session, id: Control) -> Option<view Motion> {
+    if s.device(id.target) is .Some(d) { return motion_in(d.motions, id.param) }
+    if id.track == 0 { return if id.target == 0 { motion_in(s.p.main_motions, id.param) } else { .None } }
+    let t: view Track = s.p.tracks[track_index(s.p, id.track) ?? return .None]
+    if id.target == 0 { return motion_in(t.motions, id.param) }
+    motion_in(t.sends[t.sends.find_index({ x => x.id == id.target }) ?? return .None].motions, id.param)
+}
+
+priv fn motion_in(all: Vec<Motion>, param: u32) -> Option<view Motion> {
+    all.get_view(all.find_index({ x => x.param == param }) ?? std.u64.MAX)
+}
+
+/// Has a control move by itself, or changes how. `param` is taken from the control; beats, depth and steps are clamped.
+/// False for an unknown control or shape, a number that is not finite, no steps for that shape or more than 32, beyond
+/// `MAX_MOTIONS`, and for a device on a frozen track.
+pub fn Session.set_motion(mut s: Session, id: Control, motion: Motion) -> bool {
+    if limits_of(s.p, id).is_none() || !motion.beats.is_finite() || !motion.depth.is_finite() || !motion.steps.all({ x => x.is_finite() }) { return false }
+    let x = Motion {
+        param: id.param, beats: std.f64.clamp(motion.beats, catalog.MIN_ROUND, catalog.MAX_ROUND), depth: std.f64.clamp(motion.depth, 0.0, 1.0)
+        steps: [std.f64.clamp(y, -1.0, 1.0) for y in motion.steps], ..motion.clone()
+    }
+    catalog.is_motion(x.shape, x.beats, x.depth, x.steps) && change_motion(mut s, id, .Some(x))
+}
+
+/// Lets a control rest at its own value again. False if it has no motion, and for a device on a frozen track.
+pub fn Session.clear_motion(mut s: Session, id: Control) -> bool { s.motion(id).is_some() && change_motion(mut s, id, .None) }
+
+priv fn change_motion(mut s: Session, id: Control, to: Option<Motion>) -> bool {
+    if s.device(id.target).is_some() { return edit_device(mut s, id.target, { mut d => put_motion(mut d.motions, id.param, to) }) }
+    let before = s.p.clone()
+    if id.track == 0 { put_motion(mut s.p.main_motions, id.param, to) } else if track_index(s.p, id.track) is .Some(i) {
+        if id.target == 0 { put_motion(mut s.p.tracks[i].motions, id.param, to) }
+        for x in mut s.p.tracks[i].sends { if x.id == id.target { put_motion(mut x.motions, id.param, to) } }
+    }
+    finish(mut s, move before)
+}
+
+priv fn put_motion(mut all: Vec<Motion>, param: u32, to: Option<Motion>) {
+    all.retain { x => x.param != param }
+    if to is .Some(x) { all.push(x.clone()) }
+    all.sort_by { a, b => a.param.cmp(b.param) }
+}
+
+// Every list of motions with the control it belongs to, except for its `param`.
+priv fn each_motions(p: Project, f: (Control, Vec<Motion>) -> ()) {
+    for t in p.tracks {
+        f(Control { track: t.id, target: 0, param: 0 }, t.motions)
+        for x in t.sends { f(Control { track: t.id, target: x.id, param: 0 }, x.motions) }
+        if t.instrument is .Some(d) { f(Control { track: t.id, target: d.id, param: 0 }, d.motions) }
+        for d in t.effects { f(Control { track: t.id, target: d.id, param: 0 }, d.motions) }
+    }
+    f(Control { track: 0, target: 0, param: 0 }, p.main_motions)
+    for d in p.main_effects { f(Control { track: 0, target: d.id, param: 0 }, d.motions) }
+}
+
+priv fn motion_count(p: Project) -> u64 {
+    let n: u64 = 0
+    each_motions(p, { _, all => n += all.len() })
+    n
+}
+
+priv fn check_motions(p: Project) fails { LoadError } {
+    let known = true
+    let single = true
+    each_motions(p) { of, all =>
+        for i in 0..all.len() {
+            let x: view Motion = all[i]
+            if limits_of(p, Control { param: x.param, ..of }).is_none() || !catalog.is_motion(x.shape, x.beats, x.depth, x.steps) { known = false }
+            if i > 0 && x.param <= all[i - 1].param { single = false }
+        }
+    }
+    check(known, "invalid motion of a setting")?
+    check(single, "two motions move one setting")?
+    check(motion_count(p) <= MAX_MOTIONS, "too many moving settings")?
+}
+
+// The plan's table of motions. `devices` are the rows of the device table; what a device that is not there does is left out.
+priv fn motion_words(p: Project, devices: [Device]) -> Vec<f64> {
+    let words: Vec<f64> = []
+    let sends: u64 = 0
+    for i in 0..p.tracks.len() {
+        put_motions(mut words, 0.0, i, p.tracks[i].motions)
+        for x in p.tracks[i].sends {
+            put_motions(mut words, 2.0, sends, x.motions)
+            sends += 1
+        }
+    }
+    put_motions(mut words, 0.0, p.tracks.len(), p.main_motions)
+    for i in 0..devices.len() { put_motions(mut words, 1.0, i, devices[i].motions) }
+    words
+}
+
+priv fn put_motions(mut words: Vec<f64>, what: f64, index: u64, all: Vec<Motion>) {
+    for x in all {
+        let count = if x.shape == catalog.STEPS { x.steps.len() } else { 0u64 }
+        words.append_copy([what, index.to_f64(), x.param.to_f64(), x.shape.to_f64(), x.beats, x.depth, x.seed.to_f64(), count.to_f64()])
+        for y in x.steps[0..count] { words.push(y) }
+    }
+}

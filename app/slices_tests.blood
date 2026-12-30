@@ -1,0 +1,96 @@
+/// Tests for "Cut at hits…", driven through the menu and the panel, with the test in the place of the host.
+namespace app
+
+priv const LOOP_ROWS: [f64; 12] = [0.0, 2.0, 0.0, 0.52, 0.3, 0.001, 0.98, 0.5, 0.001, 1.5, 0.85, 0.001]
+
+// The two-second loop over beats 8 to 12 of A, with the panel open.
+priv fn cutting() -> (Rig, u32) {
+    let r = Rig.new()
+    let id = [c.id for c in r.m.song.project().clips if c.start == 8.0][0]
+    r.m.picked = [id]
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    r.press_button("Cut at hits…")
+    assert asked(mut r) == "133:$id" && r.m.menu is .Slices
+    (r, id)
+}
+
+// The starts of the slices that would be made, in beats.
+priv fn starts(m: Model) -> str { std.text.join([short_number(s.start, 3) for s in slices_of_clip(m)], " ") }
+
+test "cuts at the hits in place, as one undo step" {
+    let (r, id) = cutting()
+    let before = r.m.song.save()
+    r.press_button("Cut")
+    assert r.m.song.save() == before
+    assert take_hits(mut r.m, id, LOOP_ROWS) && starts(r.m) == "8 9.04 9.96"
+    r.redraw()
+    r.press_button("Fewer hits")
+    assert starts(r.m) == "8 9.04"
+    for _ in 0..5 { r.press_button("More hits") }
+    assert starts(r.m) == "8 9.04 9.96 11" && r.m.song.save() == before
+    r.press_button("Cut")
+    assert r.m.picked.len() == 4 && r.m.menu is .None && r.m.notice.contains("now 4 clips")
+    for x in r.m.picked {
+        let .Some(c) = r.m.song.clip(x) else { assert false; return }
+        // Each plays the place of the recording that the loop played there.
+        assert std.f64.abs(c.offset - (c.start - 8.0) / 2.0) < 0.000001
+    }
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "a grid cuts at a hit near its line, and hits move to the grid" {
+    let (r, id) = cutting()
+    assert take_hits(mut r.m, id, LOOP_ROWS)
+    r.redraw()
+    r.press_button("1/4")
+    assert starts(r.m) == "8 9.04 9.96 11"
+    r.press_button("1/8")
+    assert starts(r.m) == "8 8.5 9.04 9.5 9.96 10.5 11 11.5"
+    r.press_button("Move hits to the grid")
+    assert starts(r.m) == "8 8.5 9 9.5 10 10.5 11 11.5"
+    r.press_button("Hits")
+    assert starts(r.m) == "8 9 10"
+    r.press_button("1/32")
+    assert slices_of_clip(r.m).len() == 32
+    r.press_button("Hits")
+    r.press_button("Cut")
+    assert r.m.picked.len() == 3 && r.m.song.clip(r.m.picked[1]) is .Some(c) && c.start == 9.0 && std.f64.abs(c.offset - 0.52) < 0.000001
+}
+
+test "two hits at one line keep their distance, and one at the end stays inside" {
+    let (r, id) = cutting()
+    r.m.slicing.sensitivity = 10
+    r.m.slicing.to_grid = true
+    assert take_hits(mut r.m, id, [0.0, 2.0, 0.0, 0.5, 0.0, 0.0, 0.52, 0.0, 0.0, 1.97, 0.0, 0.0])
+    assert starts(r.m) == "8 9 9.04 11.94"
+}
+
+test "a loop without hits can only be cut on a grid" {
+    let (r, id) = cutting()
+    let before = r.m.song.save()
+    assert take_hits(mut r.m, id, [0.0, 2.0, 0.0])
+    r.redraw()
+    r.press_button("Cut")
+    assert r.m.menu is .Slices && r.m.song.save() == before
+    r.press_button("1/4")
+    r.press_button("Cut")
+    assert r.m.picked.len() == 4
+}
+
+test "closing the panel or changing the clip stops the listening, and bad or late answers change nothing" {
+    let (r, id) = cutting()
+    r.press_button("Cancel")
+    assert asked(mut r) == "134:0" && !take_hits(mut r.m, id, LOOP_ROWS)
+    let bad: Vec<Vec<f64>> = [[], [0.0, 2.0], [0.1, 2.0, 0.0], [0.0, 2.0, 0.0, 0.0, 1.0, 0.0], [0.0, 2.0, 0.0, std.f64.NAN, 1.0, 0.0]]
+    for rows in bad {
+        let (q, clip) = cutting()
+        let before = q.m.song.save()
+        assert !take_hits(mut q.m, clip + 1, LOOP_ROWS) && q.m.menu is .Slices
+        assert !take_hits(mut q.m, clip, rows) && q.m.menu is .None && q.m.notice.contains("Could not listen")
+        assert q.m.song.save() == before
+    }
+    let (p, clip) = cutting()
+    assert p.m.song.trim_end(clip, 10.0) && !take_hits(mut p.m, clip, LOOP_ROWS) && p.m.menu is .None
+}

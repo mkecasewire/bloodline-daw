@@ -81,14 +81,14 @@ function connect(child, log, errors, downloads) {
   }
 }
 
-/** Open a fresh browser profile. Always await page.close() in a finally block. */
-export async function open(url) {
+/** Open a fresh browser profile, with more switches for Chrome if needed. Always await page.close() in a finally block. */
+export async function open(url, switches = []) {
   const browser = await executable()
   const profile = await mkdtemp(join(tmpdir(), 'bloodline-'))
   const child = spawn(browser, [
     '--remote-debugging-pipe', '--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
     '--disable-background-networking', '--disable-dev-shm-usage', '--disable-extensions', '--mute-audio',
-    '--user-data-dir=' + profile, 'about:blank',
+    ...switches, '--user-data-dir=' + profile, 'about:blank',
   ], { detached: process.platform !== 'win32', stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] })
   let stderr = ''
   child.stderr.on('data', data => { stderr = (stderr + data).slice(-3000) })
@@ -120,7 +120,8 @@ export async function open(url) {
   }
 
   try {
-    const { targetId } = await sendBrowser('Target.createTarget', { url: 'about:blank' })
+    // The first answer waits for Chrome to start, which can take longer than 8 seconds on a busy CI machine.
+    const { targetId } = await sendBrowser('Target.createTarget', { url: 'about:blank' }, undefined, 60_000)
     const { sessionId } = await sendBrowser('Target.attachToTarget', { targetId, flatten: true })
     const send = (method, params) => sendBrowser(method, params, sessionId)
     const resize = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })

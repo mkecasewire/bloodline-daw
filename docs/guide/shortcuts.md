@@ -9,6 +9,7 @@ Click **?** at the top right for a quick reminder. On a Mac, use **Command** for
 
 | Keys | What happens |
 | --- | --- |
+| Ctrl+K | Find any command, track, clip or audio file by typing parts of its name. Also works while you type elsewhere. |
 | Space | Play from the start marker. Press again to pause. |
 | Shift+Space | Resume where you paused, or pause if playing. |
 | Home | Move the start marker to the beginning. During playback, jump there too. |
@@ -23,8 +24,11 @@ Click **?** at the top right for a quick reminder. On a Mac, use **Command** for
 | Ctrl+Shift+Z or Ctrl+Y | Redo. |
 | Esc | Cancel a clip drag before releasing the mouse, close a menu or discard a name or value you're typing. |
 
-Click a track name on the right to select the track. Click a clip's name strip to select
+Click a track name on the right to select the track. **Shift+click** another to select all from
+one to the other, or **Ctrl+click** to add or remove one. Mute, solo, colour, group, duplicate and
+delete then act on all of them. Click a clip's name strip to select
 the clip. **Shift+click** or **Ctrl+click** a strip to add or remove it from the selection. **Ctrl+drag** a strip to copy.
+**Ctrl+Alt+drag** a waveform to slide the sound inside its clip. Add **Shift** to move it by whole grid steps.
 Drag across waveforms to select time on one or more tracks. Hold **Alt** while dragging
 a clip to ignore snapping.
 
@@ -66,6 +70,9 @@ These work after you click in the note grid. See [Writing notes](notes.md).
 | Shift+Z | Return to the zoom and position you had before pressing Z. |
 | `+` or `-` | Zoom in or out around the start marker, or around the playhead during playback. |
 | Page Up or Page Down | Move one screen earlier or later in the song. |
+| Shift+M | Name the part of the song that begins at the start marker. |
+| Shift+Page Up or Shift+Page Down | Go to the previous or next part. During playback, jump there. |
+| Double-click the numbered ruler | Loop the part of the song there. |
 | Wheel over the tracks | Scroll up or down through the tracks. |
 | Alt+wheel over the track headers | Make all tracks taller or shorter. |
 | Shift+wheel over the timeline | Scroll sideways. |
@@ -77,6 +84,21 @@ off. Zooming or scrolling sideways pauses following until you start playback aga
 This browser remembers the zoom and scroll position when you reload the page. They stay out
 of the saved project.
 
+## Launch loops
+
+These work in the [clip launcher](launcher.md).
+
+| Keys | What happens |
+| --- | --- |
+| G | Open the launcher, or go back to the arrangement. |
+| Arrows, Home, End | Choose a cell. |
+| L, Shift+L | Launch the cell, or its whole row. |
+| Esc | Cancel the cell that is waiting to start. |
+| X | Stop the track. |
+| B, Shift+B | Return the track, or all tracks, to the song. |
+| Enter | Open the details of the cell. |
+| Ctrl+C, Ctrl+V, Delete | Copy, paste or clear the cell. |
+
 ## Work with controls
 
 Use **Tab** and **Shift+Tab** to move forward and back through controls. Press **Enter**
@@ -86,6 +108,7 @@ double-click do the same for these controls too.
 | Control | Enter or double-click |
 | --- | --- |
 | File in Project audio | Add the file at the start marker. |
+| Sound in Sounds | Add the sound at the start marker. |
 | Track name | Enter renames the track. Double-click opens its effects. |
 | Song map | Fit the song in the window. |
 | Volume slider | Reset to 0 dB (no boost or cut). |

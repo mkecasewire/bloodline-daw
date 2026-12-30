@@ -14,6 +14,9 @@ of the instrument as audio first.
   separate tracks. The **+** beside **Project audio** opens the same file picker.
 - To put one sound at a particular spot, drag the file from your computer onto a track.
   Drop it below the tracks to make a new one.
+- To collect sounds first, drop a whole folder, or choose **Import a folder…** in the menu beside
+  the project name. Its audio, and the sound of its videos, goes to **Project audio** and not into the
+  arrangement. The same happens when you drop or choose five or more files. **Stop import** keeps what has come in.
 
 Watch **Importing** at the bottom left. Wait for all the clips to appear and check
 the tempo after the first import.
@@ -28,3 +31,45 @@ Drag a name from the list into the arrangement to place another clip.
 Double-click a name to place it at the start marker.
 A clip tells Bloodline when to play a file and which part to use. Even if you trimmed the
 first clip, dragging from the list gives you the whole file again.
+
+## Import an Ableton Live set
+
+See [Bring in a song from Ableton Live](ableton.md), which also says what happens to plugins.
+
+## Use the built-in sounds
+
+Click **Sounds** beside **Project audio**. Click a group, such as **Kicks** or **Drum loops**,
+to open it, or type a name or a style, such as "house", above the list.
+
+- Click a sound and press **Play preview** to hear it. With **Auto** on, it plays when you click it.
+- Drag it to a track, below the tracks, to a cell of the clip launcher or onto a sampler or
+  drum pad. Double-click it to place it at the start marker.
+- Loops are made at the tempo of the song. Choose a key with **Key of the loops** below the
+  list. Loops in minor stay minor, and drums have no key.
+
+A sound you place becomes a file in **Project audio**. If you change the tempo later, drag the
+loop in again to get it at the new tempo.
+
+## Import a REAPER project
+
+**Save a copy of the current song first.** Import replaces it and clears the old undo history.
+
+1. Open the project menu and choose **Import REAPER project…**. Select one `.rpp`
+   file, optionally with its recordings, or a ZIP containing the project. You can also
+   drop the project and audio together or drop the folder that holds them.
+2. Check the list of recordings and import notes. Use **Add recordings** or
+   **Choose folder…** to supply missing files. Bloodline only looks among files you
+   provide. When two files match equally well, choose the right one separately.
+3. Click **Import** to replace your song or **Cancel** to keep it. Missing recordings
+   leave their clips out. If a file cannot be read, the preview returns so you can
+   replace it or choose to skip it.
+
+Folders become groups. A folder’s own clips go on a separate track in that group.
+Bloodline uses the chosen take, the initial tempo and the closest track colours.
+It trims overlapping clips and clips that run past the end of a recording.
+Playback rate, pitch changes, effects, MIDI and automation do not transfer.
+Render those parts to audio in REAPER first if you need their exact sound.
+
+Projects can be up to 32 MiB. Use a regular, unencrypted ZIP with stored or
+deflated files and up to 512 MiB of expanded contents. For a larger collection,
+choose the project and then its audio folder.

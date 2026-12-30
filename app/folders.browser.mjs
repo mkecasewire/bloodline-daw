@@ -59,9 +59,30 @@ try {
   await drop(page, project)
   await page.click(...await until('the Open file confirmation', () => button('Open file')))
   await until('the empty project', async () => (await button('Project menu')) && !(await button('Drum')))
+
+  // A REAPER project in a folder opens with its audio.
+  const reaper = join(page.profile, 'Session')
+  await mkdir(join(reaper, 'Media'), { recursive: true })
+  await copyFile('tools/fuzz/sample.wav', join(reaper, 'Media', 'Take.wav'))
+  await writeFile(join(reaper, 'Mix.rpp'), `<REAPER_PROJECT 0.1 "7.0" 1
+  TEMPO 120 4 4
+  <TRACK
+    NAME "Voice"
+    <ITEM
+      POSITION 0
+      LENGTH 0.5
+      <SOURCE WAVE
+        FILE "Media/Take.wav"
+      >
+    >
+  >
+>
+`)
+  await drop(page, reaper)
+  await until('the REAPER import', () => button('Import'))
   assert.equal(await page.run('document.querySelector("#error").textContent'), '')
   assert.deepEqual(page.errors, [])
-  console.log('Folder and loose project drops passed')
+  console.log('Folder, REAPER and loose project drops passed')
 } finally {
   await page?.close()
   server.close()

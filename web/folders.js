@@ -17,12 +17,14 @@ export function connectFolders({ picker, enqueue, show, status, decode, openOurF
     }
   }
 
-  function start(source, point) {
+  /** `openWhole` opens what is more than its files, such as a REAPER project with its audio, and answers whether it did. */
+  function start(source, point, openWhole) {
     const controller = new AbortController()
     const { signal } = controller
     pending.add(controller)
     // Read drop entries now, while the data transfer is available. Queue changes to the project.
     const scan = gather(source, { signal })
+    let crash
     enqueue(async () => {
       progress('Looking for audio and video…')
       try {
@@ -30,11 +32,13 @@ export function connectFolders({ picker, enqueue, show, status, decode, openOurF
         if (signal.aborted) return status('Stopped. Imported 0 files.')
         const folder = !point || files.some((f) => f.path.includes('/'))
         if (!folder) {
-          const ours = files.find((f) => f.kind === 'project' || /\.(bloodline|bloodtracks)$/i.test(f.file.name))
-          if (ours) return openOurFile(ours.file)
+          const ours = files.find((f) => f.kind === 'project' || /\.(bloodline|bloodtracks|bloodsounds)$/i.test(f.file.name))
           const live = files.find((f) => f.kind === 'live')
+          if (ours || live) progress('')
+          if (ours) return openOurFile(ours.file)
           if (live) return await openLiveSet(live.file)
         }
+        if (await openWhole?.()) return
         const place = !folder && files.length <= 4 ? point : null
         const messages = problems.map((p) => p.message)
         if (notice) messages.push(notice)
@@ -45,7 +49,7 @@ export function connectFolders({ picker, enqueue, show, status, decode, openOurF
           if (kind === 'audio' || kind === 'video') sounds.push(item)
           else if (!folder && kind === 'midi') midi.push(item)
           else {
-            const reason = { live: 'a Live set', project: 'a project', midi: 'a MIDI file' }[kind] || 'not audio or video'
+            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', project: 'a project', midi: 'a MIDI file' }[kind] || 'not audio or video'
             messages.push(`${path} was skipped: ${reason}.`)
           }
         }
@@ -55,6 +59,7 @@ export function connectFolders({ picker, enqueue, show, status, decode, openOurF
           try {
             await importMidi(file, ...point)
           } catch (error) {
+            if (error instanceof WebAssembly.RuntimeError) throw error
             messages.push(`${path} was not imported: ${error.message}.`)
           }
         }
@@ -65,11 +70,19 @@ export function connectFolders({ picker, enqueue, show, status, decode, openOurF
           signal, decode,
           progress: ({ finished, total }) => progress(`Importing audio · ${finished} of ${total}`),
           async each(item) {
-            const id = await importFile(item, place, ids.get(item.sameAs), signal)
+            const id = await importFile(item, place, ids.get(item.sameAs), signal).catch((error) => {
+              // The app stopped, so no other file can come in either.
+              if (error instanceof WebAssembly.RuntimeError) {
+                crash = error
+                controller.abort()
+              }
+              throw error
+            })
             if (item.sameAs !== undefined) duplicates++
             else if (id) ids.set(item.index, id)
           },
         })
+        if (crash) throw crash
         const count = ids.size
         const summary = `${result.stopped ? 'Stopped. ' : ''}Imported ${count} ${count === 1 ? 'file' : 'files'}.`
         const reused = duplicates ? ` Reused identical audio ${duplicates} ${duplicates === 1 ? 'time' : 'times'}.` : ''

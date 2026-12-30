@@ -21,9 +21,9 @@ pub struct TrackPreview {
     pub too_many: Vec<str>
 }
 
-/// A small project, as JSON, with these tracks and their clips, notes, instruments and effects, and the tempo. A group
+/// A small project, as JSON, with these tracks and their clips, notes, instruments, effects and automation, and the tempo. A group
 /// brings its members, and a track the groups around it without their other members. Sends to a return that is not
-/// among `ids` are left out, and so are the effects of the main track. `.None` if no track is known.
+/// among `ids` are left out, and so are the effects and automation of the main track. `.None` if no track is known.
 pub fn Session.export_tracks(s: Session, ids: [u32]) -> Option<str> {
     let sent: Vec<u32> = []
     for id in ids { sent.append_move(family(s.p, id)) }
@@ -40,6 +40,8 @@ pub fn Session.export_tracks(s: Session, ids: [u32]) -> Option<str> {
         name: s.p.name.clone(), bpm: s.p.bpm, beats_per_bar: s.p.beats_per_bar, tracks
         clips: [c.clone() for c in s.p.clips if has(sent, c.track)], next_id: s.p.next_id, ..empty_project()
     }
+    prune_lanes(mut small.p)
+    prune_keys(mut small.p)
     small.samples = [x.clone() for x in s.samples if uses(small.p, x.id)]
     small.lists = [x.clone() for x in s.lists if uses(small.p, x.id)]
     .Some(small.save())
@@ -92,7 +94,7 @@ pub fn Session.add_tracks(mut s: Session, file: [u8], samples: [(u32, u32)]) -> 
         s.next_sample += 1
     }
     for x in other.lists {
-        if uses(other.p, x.id) { sources.push((x.id, add_list(mut s, x.notes.clone()))) }
+        if uses(other.p, x.id) { sources.push((x.id, add_list(mut s, x.notes.clone(), x.wheels.clone()))) }
     }
     let rows = [(t.id, new_id(mut s.p)) for t in other.p.tracks]
     for t in other.p.tracks {
@@ -100,17 +102,26 @@ pub fn Session.add_tracks(mut s: Session, file: [u8], samples: [(u32, u32)]) -> 
         made.id = renamed(rows, t.id)
         made.group = renamed(rows, t.group)
         made.solo = false
-        for x in mut made.sends { x = Send { id: new_id(mut s.p), to: renamed(rows, x.to), gain: x.gain } }
-        renew_devices(mut s.p, mut made)
+        for x in mut made.sends { x.to = renamed(rows, x.to) }
+        renew_parts(mut s.p, mut made)
         if made.instrument is .Some(d) {
             made.instrument = .Some(Device { samples: [renamed(sources, id) for id in d.samples], ..d.clone() })
         }
-        for d in mut made.effects { d.samples = [renamed(sources, id) for id in d.samples] }
+        if made.frozen is .Some(f) { made.frozen = .Some(Frozen { sample: renamed(sources, f.sample), ..f }) }
+        for d in mut made.effects {
+            d.samples = [renamed(sources, id) for id in d.samples]
+            d.key = renamed(rows, d.key)
+        }
         s.p.tracks.push(move made)
     }
     for c in other.p.clips {
         let id = new_id(mut s.p)
         s.p.clips.push(Clip { id, track: renamed(rows, c.track), sample: renamed(sources, c.sample), ..c.clone() })
+    }
+    // The renders are right, even if a followed track did not come along or its audio has another id.
+    for row in rows {
+        let .Some(i) = track_index(s.p, row.1) else { continue }
+        if s.p.tracks[i].frozen is .Some(f) && !f.outdated { s.p.tracks[i].frozen = .Some(Frozen { key: key_mark(s.p, row.1), ..f }) }
     }
     check(finish(mut s, move before), "the tracks do not fit in the song")?
     [row.1 for row in rows]
@@ -125,7 +136,7 @@ priv fn read_tracks(file: [u8]) -> Session fails { LoadError } {
     other
 }
 
-// 0, for no group and for an empty slot, stays 0.
+// 0, for no group, an empty slot and the track itself, stays 0.
 priv fn renamed(ids: [(u32, u32)], id: u32) -> u32 {
     if ids.find_index({ pair => pair.0 == id }) is .Some(k) { ids[k].1 } else { 0 }
 }
@@ -145,8 +156,12 @@ priv fn too_many(s: Session, other: Session, new: [u32]) -> Vec<str> {
     if s.p.tracks.len() + other.p.tracks.len() > MAX_TRACKS { over.push("tracks") }
     if s.p.clips.len() + other.p.clips.len() > MAX_CLIPS { over.push("clips") }
     if send_count(s.p) + send_count(other.p) > MAX_SENDS { over.push("sends") }
-    // The main track's effects stay behind.
+    // The main track's effects and automation stay behind.
     if device_count(s.p) + device_count(other.p) - other.p.main_effects.len() > MAX_DEVICES { over.push("effects and instruments") }
+    let points = point_count(s.p) + point_count(other.p)
+    let main_points: u64 = 0
+    for l in other.p.main_lanes { main_points += l.points.len() }
+    if lane_count(s.p) + lane_count(other.p) - other.p.main_lanes.len() > MAX_LANES || points - main_points > MAX_POINTS { over.push("points of automation") }
     if stored + more_stored > MAX_NOTES || placed + more_placed > MAX_NOTES { over.push("notes") }
     if s.samples.len() + new.len() > MAX_SAMPLES || peaks > MAX_PEAK_TEXT { over.push("recordings") }
     over
@@ -160,6 +175,12 @@ priv fn count_notes(s: Session) -> (u64, u64) {
     for c in s.p.clips {
         let .Some(k) = list_index(s.lists, c.sample) else { continue }
         let (from, to) = window(s.lists[k].notes, c)
+        placed += to - from
+    }
+    for c in s.p.cells {
+        let .Some(x) = c.clip else { continue }
+        let .Some(k) = list_index(s.lists, x.sample) else { continue }
+        let (from, to) = part(s.lists[k].notes, x.offset, x.dur)
         placed += to - from
     }
     (stored, placed)

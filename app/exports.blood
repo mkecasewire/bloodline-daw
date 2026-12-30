@@ -87,6 +87,53 @@ pub fn app_import_tempo(handle: u64, id: u32, bpm: f64) -> bool {
     s.model.song.set_sample_bpm(id, bpm)
 }
 
+/// Writes the stretched audio to make now: its id, the sample, the speed, the semitones, and the beginning and the length of a
+/// window that is to repeat, in seconds; length 0 means the whole sample. 0 when there is none, 6 otherwise.
+@export("app_stretch_next")
+pub fn app_stretch_next(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let beat = s.model.playhead()
+    let .Some(x) = s.model.song.next_stretch(beat) else { return 0 }
+    if out.len() >= 6 {
+        out[0] = x.id.to_f64()
+        out[1] = x.sample.to_f64()
+        out[2] = x.speed
+        out[3] = x.pitch
+        out[4] = x.from
+        out[5] = x.dur
+    }
+    6
+}
+
+/// Says that stretched audio of this many frames is ready to play, or with 0 that it cannot be made. False if nobody wants it now.
+@export("app_stretch_done")
+pub fn app_stretch_done(handle: u64, id: u32, frames: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.stale = true
+    s.model.song.end_stretch(id, frames.to_u64())
+}
+
+/// Forgets stretched audio that is no longer in storage. It is asked for again if a clip needs it.
+@export("app_stretch_drop")
+pub fn app_stretch_drop(handle: u64, id: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.stale = true
+    s.model.song.drop_stretch(id)
+}
+
+/// Writes the ids of the stretched audio that is ready, if `out` holds them; returns how many there are.
+@export("app_stretches")
+pub fn app_stretches(handle: u64, mut out: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let ids = [x.id for x in s.model.song.stretches() if x.frames > 0]
+    if out.len() >= ids.len() { for i in 0..ids.len() { out[i] = ids[i] } }
+    ids.len().to_u32()
+}
+
 /// Places a complete sample where it was dropped; a negative x means wherever fits best.
 @export("app_import_end")
 pub fn app_import_end(handle: u64, id: u32, x: f32, y: f32) -> bool {
@@ -197,12 +244,22 @@ pub fn app_input_level(handle: u64, level: f32) {
 }
 
 /// Ends a take with a complete sample, or with id 0 when nothing was recorded. `offset` is the second in it that was
-/// played where the take starts. Only one take is accepted for now, so `pass` has no effect. True if a clip was placed.
+/// played where the take starts. A recording that went round the loop has `takes` rounds of `pass` seconds, and the clip plays
+/// round `take`, counted from 0. True if a clip was placed.
 @export("app_take")
-pub fn app_take(handle: u64, id: u32, offset: f64, pass: f64, takes: u32) -> bool {
+pub fn app_take(handle: u64, id: u32, offset: f64, pass: f64, takes: u32, take: u32) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.take(id, offset, pass, takes)
+    s.model.take(id, offset, pass, takes, take)
+}
+
+/// Places a complete sample, whose recording was cut off, on a new track. It began at second `at` of the song; the rest is
+/// as for `app_take`. False if nothing was placed.
+@export("app_rescue")
+pub fn app_rescue(handle: u64, id: u32, at: f64, offset: f64, pass: f64, takes: u32, take: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.rescue(id, at, offset, pass, takes, take)
 }
 
 /// Adds the parts of a MIDI file as tracks, where it was dropped or at the start marker for a negative x. The status bar
@@ -254,6 +311,18 @@ pub fn app_storage(handle: u64, used: f64, room: f64, kept: u32) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.set_storage(used, room, kept)
+}
+
+/// Shows the interface in a theme: 0 light, 1 dark, 2 high contrast. `wanted` is the user's choice, one of those or 3 for
+/// the computer's, and `percent` the size of the interface; both are only shown in the preferences. False changes nothing.
+@export("app_appearance")
+pub fn app_appearance(handle: u64, wanted: u32, theme: u32, percent: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let look: Theme = match theme { 0 => .Light, 1 => .Dark, 2 => .Contrast, _ => return false }
+    if !s.model.set_appearance(wanted, percent) { return false }
+    s.repaint = Repaint.of(look)
+    true
 }
 
 /// Tells the preferences about the companion app: state 0 looking for it, 1 not found, 2 not paired, 3 it shows a code,
@@ -335,7 +404,10 @@ pub fn app_clip_source(handle: u64, clip: u32, mut out: [f64]) -> u32 {
 pub fn app_clip_replace(handle: u64, clip: u32, sample: u32, offset_s: f64, dur_s: f64) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    if s.model.drag.is_some() || !s.model.song.replace_audio(clip, sample, offset_s, dur_s) { return false }
+    if s.model.drag.is_some() { return false }
+    let done = if s.model.menu is .Beats { place_straight(mut s.model, clip, sample, offset_s, dur_s) }
+        else { take_result(mut s.model, clip, sample, offset_s, dur_s) }
+    if !done { return false }
     close_tool(mut s.model)
     s.model.prune()
     s.model.preview.clip = 0
@@ -364,4 +436,44 @@ pub fn app_job_request(handle: u64, mut out: [u8]) -> u32 {
         for i in 0..json.len() { out[i] = json.byte(i) }
     }
     json.len().to_u32()
+}
+
+/// Tells the export dialog which compressed formats this browser can write: bit 0 Opus, bit 1 AAC.
+@export("app_export_formats")
+pub fn app_export_formats(handle: u64, mask: u32) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.set_export_formats(mask)
+}
+
+/// Restores remembered export choices from JSON; false leaves the current choices untouched.
+@export("app_export_load")
+pub fn app_export_load(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.load_export_prefs(json)
+}
+
+/// Writes the current export settings and resolved range as JSON if `out` is long enough; returns the bytes needed.
+@export("app_export_settings")
+pub fn app_export_settings(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.export_settings_json()
+    let need = json.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = json.byte(i) }
+    }
+    need.to_u32()
+}
+
+/// Reports export state (0 idle, 1 running, 2 finished, 3 failed), progress 0..1, peak dBFS, loudness LUFS, bytes and note.
+@export("app_export_state")
+pub fn app_export_state(
+    handle: u64, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: u32, note: [u8],
+) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(note)? } catch { std.Malformed => return }
+    s.model.set_export_state(state, progress.to_f64(), peak_db.to_f64(), lufs.to_f64(), bytes, text)
 }

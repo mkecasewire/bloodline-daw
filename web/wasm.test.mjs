@@ -6,7 +6,7 @@ import { needsConversion, planSender } from './audio.js'
 import { Engine } from './engine.js'
 import { savedSampleIds } from './store.js'
 import { CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, mixPlan, planSamples, planSeconds, pull, warp } from './wasm.js'
-import { encodeWav, renderMix } from './wav.js'
+import { encodeWav, monoFiles, renderMix } from './wav.js'
 
 const RATE = 48000
 const module = new WebAssembly.Module(await readFile(new URL('../dist/engine.wasm', import.meta.url)))
@@ -71,10 +71,15 @@ test('the last note counts for the length, but not in a plan without material', 
 
 test('the recordings of cells are loaded for playing, but an export leaves the cells out', () => {
   const song = plan(clip(7, 2, 1.5))
-  const words = Float64Array.from([...song, 0, 10, 20, 9, 0, 1, 1, 0, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0])
+  const words = Float64Array.from([...song, 0, 10, 20, 9, 0, 1, 1, 0, 0, 0, 1, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0])
   words[19] = 2
   assert.deepEqual([planSamples(words), planSeconds(words)], [[7, 9], 3.5])
   assert.deepEqual(mixPlan(words), mixPlan(song))
+  // A cell with two notes, which stand before the cells. It needs no recording.
+  const notes = Float64Array.from([...song, 0, 1, 60, 0.8, 1, 2, 62, 0.8, 0, 10, 20, 0, 2, 4, 1, 0, 0, 0, 1, 1, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0])
+  notes[19] = 2
+  assert.deepEqual([planSamples(notes), planSeconds(notes)], [[7], 3.5])
+  assert.deepEqual(mixPlan(notes), mixPlan(song))
 })
 
 test('effects are drained in order with their arguments', () => {
@@ -183,6 +188,22 @@ test('an export holds the echoes after the last clip, cuts the silence and equal
   assert.equal((await renderMix(load(), quiet, RATE)).frames, RATE)
 })
 
+test('an export with delayed effects starts on the first frame, like one without', async () => {
+  const engine = new Engine(module, RATE)
+  const wave = Float32Array.from({ length: RATE / 2 }, (_, i) => Math.sin(i / 5) / 8)
+  engine.begin(1, 1, wave.length)
+  engine.write(1, 0, [wave])
+  const words = plan(clip(1, 0, 0.5))
+  const dry = await renderMix(engine, words, RATE)
+  // Two limiters on the main track: ceiling and release.
+  const wet = await renderMix(engine, withDevices(words, [[5, 1, 0, 5], [6, 1, 0, 5]], [[0, 100], [0, 100]]), RATE)
+  assert.ok(engine.x.bl_latency(engine.handle) > 0)
+  assert.equal(wet.frames, dry.frames)
+  const [a, b] = [dry, wet].map(({ blocks }) => blocks.flatMap(([left]) => [...left]))
+  assert.equal(b.length, wet.frames)
+  assert.ok(a.every((value, i) => Math.abs(value - b[i]) < 1e-6))
+})
+
 test('a mix is scaled only when it would clip', async () => {
   for (const [level, peak, highest] of [
     [2, 2, 1],
@@ -204,6 +225,47 @@ test('exports that cannot work are refused with a reason', async () => {
   await assert.rejects(renderMix(engine, plan(), RATE), /nothing to export/)
   await assert.rejects(renderMix(engine, plan(clip(1, 900000, 1)), RATE), /too long/)
   await assert.rejects(renderMix(engine, plan(clip(1, -1, 2)), RATE), /refused/)
+})
+
+test('a WAV file with many channels comes apart into mono files, and others stay as they are', async () => {
+  const apart = async (bytes) => {
+    const files = []
+    for await (const file of monoFiles(bytes)) files.push(file)
+    return files
+  }
+  /** 24-bit, in the long header, after a chunk of odd length. Channel 1 holds 1, 2, 3...; channel 2 holds 101... */
+  const file = (channels, frames) => {
+    const bytes = Buffer.alloc(82 + frames * channels * 3)
+    bytes.write('RIFF')
+    bytes.write('WAVEjunk', 8)
+    bytes.writeUInt32LE(5, 16)
+    bytes.write('fmt ', 26)
+    bytes.writeUInt32LE(40, 30)
+    for (const [at, value] of [[34, 0xfffe], [36, channels], [46, channels * 3], [48, 24], [58, 1]]) bytes.writeUInt16LE(value, at)
+    bytes.writeUInt32LE(RATE, 38)
+    bytes.write('data', 74)
+    bytes.writeUInt32LE(frames * channels * 3, 78)
+    for (let i = 0; i < frames * channels; i++) {
+      bytes.writeIntLE((i % channels) * 100 + Math.floor(i / channels) + 1, 82 + i * 3, 3)
+    }
+    return new Uint8Array(bytes).buffer
+  }
+  const mono = (await apart(file(5, 4))).map((bytes) => Buffer.from(bytes))
+  assert.equal(mono.length, 5)
+  for (const [channel, bytes] of mono.entries()) {
+    assert.deepEqual([bytes.length, bytes.readUInt32LE(4), bytes.readUInt32LE(40)], [56, 48, 12])
+    assert.deepEqual([20, 22, 32, 34].map((at) => bytes.readUInt16LE(at)), [1, 1, 3, 24])
+    assert.deepEqual([24, 28].map((at) => bytes.readUInt32LE(at)), [RATE, RATE * 3])
+    assert.deepEqual([0, 1, 2, 3].map((i) => bytes.readIntLE(44 + i * 3, 3)), [1, 2, 3, 4].map((n) => channel * 100 + n))
+  }
+  // Cut in the middle of the third frame.
+  assert.equal((await apart(file(5, 4).slice(0, 82 + 40)))[4].byteLength, 44 + 2 * 3)
+
+  const packed = file(3, 2)
+  new DataView(packed).setUint16(58, 7, true)
+  for (const other of [file(2, 4), new ArrayBuffer(0), new ArrayBuffer(3), file(5, 4).slice(0, 60), packed]) {
+    assert.deepEqual(await apart(other), [other])
+  }
 })
 
 test('a demo loop is stereo and audible', () => {

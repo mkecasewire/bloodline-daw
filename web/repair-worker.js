@@ -1,0 +1,74 @@
+// The "Clean up…" tool of a clip: `cleanClip` repairs the part of a recording that a clip plays, and its worker.
+import { CHUNK, alloc, instantiate, lend } from './wasm.js'
+
+/** In the order `repair_start` numbers them, with what to say if there is nothing to repair. */
+const KINDS = {
+  noise: 'No steady noise was found in this clip. Drag over a place that holds only the noise, or remove hum first if there is any',
+  hum: 'No mains hum was found in this clip',
+  clicks: 'No clicks were found in this clip',
+  pauses: 'Nothing in this clip is quiet enough. More strength also silences louder pauses',
+}
+const STEP = 65536
+
+/**
+ * Repairs `{ settings, rate, channels, offset, dur }`, with times in seconds. `settings` holds the `kind`, the `amount` from 0
+ * to 1 and, for noise, the place to learn it from: `from` and `to` in seconds of the clip, equal to search for one. The
+ * result holds only the part the clip plays and lasts as long. It is written over `channels`, so that a long recording fits.
+ */
+export function cleanClip(x, { settings, rate, channels, offset, dur }, progress = () => {}) {
+  const { kind, amount, from, to } = settings
+  const nothing = kind === 'noise' && to > from ? 'The marked place is silent. Drag over a place that holds only the noise' : KINDS[kind]
+  const first = Math.round(offset * rate)
+  // A frame more rather than less, without one for a rounding error.
+  const last = Math.min(channels[0].length, first + Math.ceil(dur * rate - 1e-6))
+  const input = channels.map((data) => data.subarray(first, last))
+  const frames = last - first
+  const frame = (seconds) => Math.min(frames, Math.max(0, Math.round(seconds * rate)))
+  const handle = nothing && x.repair_new(rate, input.length === 2, frames)
+  if (!handle) throw Error('This clip cannot be cleaned up')
+  const none = new Float32Array(0)
+  const ptrs = []
+  try {
+    for (let at = 0; at < frames; at += CHUNK) {
+      const [left, right = none] = input.map((data) => data.subarray(at, at + CHUNK))
+      if (!lend(x, [left, right], (l, n, r, m) => x.repair_feed(handle, l, n, r, m))) throw Error('This clip cannot be cleaned up')
+    }
+    if (!x.repair_start(handle, Object.keys(KINDS).indexOf(kind), amount, frame(from), frame(to))) throw Error(nothing)
+    for (let done = 0; done < 1; ) {
+      done = x.repair_step(handle, STEP)
+      if (done < 0) throw Error('This clip could not be cleaned up')
+      progress(done)
+    }
+    let changed = false
+    for (const _ of input) ptrs.push(alloc(x, CHUNK * 4))
+    for (let at = 0; at < frames; at += CHUNK) {
+      const n = Math.min(CHUNK, frames - at)
+      if (!x.repair_read(handle, at, ptrs[0], n, ptrs[1] ?? 0, ptrs[1] ? n : 0)) throw Error('This clip could not be cleaned up')
+      for (const [c, data] of input.entries()) {
+        const part = new Float32Array(x.memory.buffer, ptrs[c], n)
+        changed ||= part.some((v, i) => v !== data[at + i])
+        data.set(part, at)
+      }
+    }
+    if (!changed) throw Error(nothing)
+    // A clip that plays the whole recording needs no other copy of it.
+    return { channels: input.map((data) => data.byteLength === data.buffer.byteLength ? data : data.slice()), offset: 0, dur: Math.min(dur, frames / rate) }
+  } finally {
+    for (const ptr of ptrs) x.blood_free(ptr, CHUNK * 4)
+    x.repair_close(handle)
+  }
+}
+
+if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
+  onmessage = async ({ data }) => {
+    try {
+      const response = await fetch(new URL('./repair.wasm', import.meta.url))
+      if (!response.ok) throw Error(`repair.wasm could not be loaded (${response.status})`)
+      const x = instantiate(new WebAssembly.Module(await response.arrayBuffer()))
+      const result = cleanClip(x, data, (progress) => postMessage({ progress }))
+      postMessage(result, result.channels.map((c) => c.buffer))
+    } catch (error) {
+      postMessage({ error: error.message })
+    }
+  }
+}

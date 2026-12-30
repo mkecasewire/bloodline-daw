@@ -1,0 +1,73 @@
+/// Tests for the level line in the lanes.
+namespace app;
+
+// The line of a clip as beats of the song and levels. At 120 bpm.
+priv fn dots(r: Rig, id: u32) -> str {
+    let .Some(c) = r.m.song.clip(id) else { return "" }
+    std.text.join(["${short_number(c.beat_at(p.at - c.offset, 120.0), 2)}:${short_number(p.level, 2)}" for p in c.line], " ")
+}
+
+// The y of a level on the first track.
+priv fn line_y(r: Rig, level: f64) -> f64 { LANES_Y + CLIP_HEAD_H + level_y(level, wave_h(r.m, r.m.song.project().tracks[0].id)) }
+
+test "a click on the line adds a point, a drag moves it, and a double click removes it" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    let id = r.m.picked[0]
+    // While it is off, the middle of the waveform selects time.
+    r.drag(0, (at(1.0), line_y(r, 1.0)), (at(3.0), line_y(r, 1.0)))
+    assert r.m.range.is_some() && dots(r, id) == ""
+    r.click(0, at(1.0), strip(0.0))
+    let (x, y, w, h) = r.control("Level line")
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert r.m.level_lines && r.m.picked == [id]
+    r.click(0, at(1.0), line_y(r, 1.0))
+    assert dots(r, id) == "1:1"
+    r.drag(0, (at(3.0), line_y(r, 1.0)), (at(3.5), line_y(r, 0.0) + 30.0))
+    assert dots(r, id) == "1:1 3.5:0" && r.m.picked == [id]
+    r.drag(0, (at(1.0), line_y(r, 1.0)), (at(2.0), line_y(r, 2.0)))
+    assert dots(r, id) == "2:2 3.5:0"
+    // Close to 0 dB it stops there.
+    r.drag(0, (at(2.0), line_y(r, 2.0)), (at(2.0), line_y(r, 1.0) + 1.5))
+    assert dots(r, id) == "2:1 3.5:0"
+    r.key(CTRL, 122.0)
+    assert dots(r, id) == "2:2 3.5:0"
+    r.press(0, at(2.0), line_y(r, 2.0))
+    r.move_to(0, at(1.0), line_y(r, 0.5))
+    r.key(0, 27.0)
+    r.lift(0, at(1.0), line_y(r, 0.5))
+    assert dots(r, id) == "2:2 3.5:0"
+    r.press(0, at(3.5), line_y(r, 0.0))
+    r.send(5, 0, at(3.5), line_y(r, 0.0))
+    r.press(0, at(3.5), line_y(r, 0.0))
+    r.lift(0, at(3.5), line_y(r, 0.0))
+    assert dots(r, id) == "2:2"
+    // Away from the line a drag still selects time.
+    r.drag(0, (at(1.0), line_y(r, 0.4)), (at(3.0), line_y(r, 0.4)))
+    assert r.m.range.is_some() && dots(r, id) == "2:2"
+}
+
+test "Reverse turns the line with the sound, in one step" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    let id = r.m.picked[0]
+    assert r.m.song.add_level_point(id, 0.5, 0.0).is_some() && r.m.song.add_level_point(id, 2.0, 2.0).is_some()
+    let made = sample(mut r.m, "backwards", 2.0)
+    edit_sound(mut r.m, .Reverse)
+    assert take_result(mut r.m, id, made, 0.0, 2.0)
+    assert dots(r, id) == "0:2 3:0"
+    assert r.m.song.undo() && dots(r, id) == "1:0 4:2"
+}
+
+test "Ctrl and Alt on the line slide the sound, and the points go with it" {
+    let (r, a, _) = slid()
+    r.click(0, at(10.0), strip(0.0))
+    let (x, y, w, h) = r.control("Level line")
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    r.click(0, at(10.0), line_y(r, 1.0))
+    let before = dots(r, a)
+    // On the point, then on the line beside it.
+    r.drag(HELD, (at(10.0), line_y(r, 1.0)), (at(10.3), line_y(r, 0.2)))
+    r.drag(HELD, (at(10.6), line_y(r, 1.0)), (at(10.9), line_y(r, 0.2)))
+    assert offset(r, a) == "0.2" && before == "10:1" && dots(r, a) == "10.6:1"
+}

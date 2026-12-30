@@ -7,6 +7,8 @@ priv const STEP: u64 = 64
 priv struct Bus {
     left: [f32; 64] = [0.0; 64]
     right: [f32; 64] = [0.0; 64]
+    /// Frames until its latest input arrives.
+    wait: u64 = 0
 }
 
 @derive(Copy)
@@ -14,6 +16,7 @@ priv struct Tap {
     bus: u64
     gain: Ramp
     previous: Option<u64>
+    delay: u64 = 0
 }
 
 // Short plans carry all the controls but may not change the routing graph.
@@ -31,6 +34,38 @@ priv fn same_material(a: Plan, b: Plan) -> bool {
         if x.id != y.id || x.from != y.from || x.to != y.to || x.row != y.row { return false }
     }
     true
+}
+
+/// Tracks and groups from last to first, then returns, except that a track waits for those its keys come from.
+/// `.None` if that goes round in a circle.
+priv fn run_order(tracks: [TrackSpec], sends: [Send], devices: [DeviceSpec]) -> Option<Vec<u64>> {
+    let n = tracks.len()
+    let usual: Vec<u64> = Vec.with_capacity(n)
+    for i in 0..n { if tracks[n - 1 - i].kind != 2 { usual.push(n - 1 - i) } }
+    for i in 0..n { if tracks[i].kind == 2 { usual.push(i) } }
+    // The main track comes after everything, so its keys change nothing.
+    let keys = [d for d in devices if d.key != NO_UNIT && d.owner < n]
+    if keys.is_empty() { return .Some(move usual) }
+    // How many each track still waits for.
+    let waits = Vec.filled(n, 0u64)
+    for t in tracks { if t.out < n { waits[t.out] += 1 } }
+    for s in sends { waits[s.to] += 1 }
+    for d in keys { waits[d.owner] += 1 }
+    let order: Vec<u64> = Vec.with_capacity(n)
+    let done = Vec.filled(n, false)
+    while order.len() < n {
+        let before = order.len()
+        for i in usual {
+            if done[i] || waits[i] > 0 { continue }
+            done[i] = true
+            order.push(i)
+            if tracks[i].out < n { waits[tracks[i].out] -= 1 }
+            for s in sends { if s.from == i { waits[s.to] -= 1 } }
+            for d in keys { if d.key == i { waits[d.owner] -= 1 } }
+        }
+        if order.len() == before { return .None }
+    }
+    .Some(move order)
 }
 
 priv fn target(plan: Plan, i: u64) -> Option<u64> {
@@ -54,12 +89,8 @@ priv fn prepare_routes(mut m: Mix, old: Mix) {
             let out = m.strips[t.out].bus
             m.strips[i].out = out
         }
-        let j = n - 1 - i
-        if m.plan.tracks[j].kind != 2 { m.order.push(j) }
     }
-    for i in 0..n {
-        if m.plan.tracks[i].kind == 2 { m.order.push(i) }
-    }
+    m.order = m.plan.order.clone()
 
     let kept = Vec.filled(old.strips.len(), false)
     for i in 0..n {
@@ -139,28 +170,43 @@ priv fn route(mut s: Strip, mut taps: [Tap], mut buses: [Bus], mut left: [f32], 
     let n = left.len()
     let dest = s.out
     // No per-sample control work or intermediate writes for a steady dry strip.
-    if s.send_start == s.send_end && s.left.left == 0 && s.right.left == 0 && s.dip.left == 0 {
-        let l = add_fixed(left, s.left.now * s.dip.now, mut buses[dest].left[0..n])
-        let r = add_fixed(right, s.right.now * s.dip.now, mut buses[dest].right[0..n])
+    if s.send_start == s.send_end && s.left.left == 0 && s.right.left == 0 && s.dip.left == 0 &&
+        s.gate.left == 0 && !s.line.is_used() {
+        let l = add_fixed(left, s.left.now * s.dip.now * s.gate.now, mut buses[dest].left[0..n])
+        let r = add_fixed(right, s.right.now * s.dip.now * s.gate.now, mut buses[dest].right[0..n])
         s.peak_l = std.num.max(s.peak_l, l)
         s.peak_r = std.num.max(s.peak_r, r)
         return
     }
     let peak_l = s.peak_l
     let peak_r = s.peak_r
+    // With a line, the gate comes after it.
+    let late = s.line.is_used()
+    let gate = s.gate
     for i in 0..n {
-        let dip = ramp_next(mut s.dip)
+        let open = ramp_next(mut s.gate)
+        let dip = held_ramp(mut s.hold, mut s.dip) * if late { 1.0 } else { open }
         let l = finite_level(left[i] * ramp_next(mut s.left) * dip)
         let r = finite_level(right[i] * ramp_next(mut s.right) * dip)
         peak_l = std.num.max(peak_l, l.abs())
         peak_r = std.num.max(peak_r, r.abs())
-        buses[dest].left[i] += l
-        buses[dest].right[i] += r
+        if !late {
+            buses[dest].left[i] += l
+            buses[dest].right[i] += r
+        }
         left[i] = l
         right[i] = r
     }
     s.peak_l = peak_l
     s.peak_r = peak_r
+    if late {
+        s.line.write(left, right)
+        s.line.add(s.delay, n, gate, mut ramp_at(1.0), mut buses[dest])
+        for j in s.send_start..s.send_end {
+            s.line.add(taps[j].delay, n, gate, mut taps[j].gain, mut buses[taps[j].bus])
+        }
+        return
+    }
     for j in s.send_start..s.send_end {
         let bus = taps[j].bus
         for i in 0..n {

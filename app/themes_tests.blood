@@ -1,0 +1,134 @@
+namespace app;
+
+priv fn channel(c: u32) -> f64 { let x = c.to_f64() / 255.0; if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) } }
+
+priv fn luminance(c: u32) -> f64 { 0.2126 * channel((c >> 16) & 255) + 0.7152 * channel((c >> 8) & 255) + 0.0722 * channel(c & 255) }
+
+// The contrast of WCAG 2.2, 1 to 21.
+priv fn contrast(a: u32, b: u32) -> f64 {
+    let (x, y) = (luminance(a), luminance(b))
+    (std.f64.max(x, y) + 0.05) / (std.f64.min(x, y) + 0.05)
+}
+
+// A colour as people write it.
+priv fn six(c: u32) -> str {
+    let digits: str = ""
+    for i in 0..6 { let d = ((c >> (20 - 4 * i.to_u32())) & 15).to_u64(); digits = "${digits}${"0123456789ABCDEF"[d..d + 1]}" }
+    digits
+}
+
+// What lies under a point when the text of its layer is painted.
+priv fn under(quads: [ui.engine.QuadInst], x: f32, y: f32, overlay: bool) -> u32 {
+    let base = ui.Color.srgb(0, 0, 0, 1.0)
+    for q in quads {
+        let r = std.simd.f32x4.to_array(q.rect)
+        let c = std.simd.f32x4.to_array(q.clip)
+        if (q.flags & ui.engine.QUAD_OVERLAY != 0) && !overlay { continue }
+        if x < r[0] || x >= r[0] + r[2] || y < r[1] || y >= r[1] + r[3] { continue }
+        if (c[2] > 0.0 || c[3] > 0.0) && (x < c[0] || x >= c[0] + c[2] || y < c[1] || y >= c[1] + c[3]) { continue }
+        let f = std.simd.f16x4.to_array(q.fill)
+        let a = f[3].to_f32()
+        if a <= 0.0 { continue }
+        base = ui.Color.mix_srgb(base, ui.Color { r: f[0].to_f32() / a, g: f[1].to_f32() / a, b: f[2].to_f32() / a, a: 1.0 }, a)
+    }
+    hex(base)
+}
+
+// Every text on the screen that is too close to what is under it.
+priv fn faint(r: Rig, theme: Theme, need: f64) -> Vec<str> {
+    let quads = r.s.shell.core.fb.quads.clone()
+    let runs = r.s.shell.core.fb.runs.clone()
+    let words = r.s.shell.core.fb.runs.view_of()
+    if Repaint.of(theme) is .Some(p) { p.quads(mut quads); p.runs(mut runs) }
+    let out: Vec<str> = []
+    for i in 0..runs.len() {
+        let at = std.simd.f32x4.to_array(runs[i].rect)
+        let c = runs[i].rgba
+        let was = words[i].rgba
+        let old = (was[0].to_u32() << 16) | (was[1].to_u32() << 8) | was[2].to_u32()
+        // What cannot be used may be faint.
+        if old == BUTTON_EDGE || at[2] <= 0.0 { continue }
+        let ink = (c[0].to_u32() << 16) | (c[1].to_u32() << 8) | c[2].to_u32()
+        let side = runs[i].align & 3
+        let best = 0.0f64
+        let on: u32 = 0
+        // A line may cross the text, so the best of three points counts.
+        for k in 0..3 {
+            let step = 3.0 + 5.0 * k.to_f32()
+            let x = if side == 0 { at[0] + step } else if side == 1 { at[0] + at[2] / 2.0 + step - 8.0 } else { at[0] + at[2] - step }
+            let back = under(quads, x, at[1] + at[3] / 2.0, runs[i].align & 128 != 0)
+            let ratio = contrast(ink, back)
+            if ratio > best { best = ratio; on = back }
+        }
+        if best < need { out.push("${six(old)} is ${six(ink)} on ${six(on)} ${std.text.fmt_f64_fixed(best, 2)}") }
+    }
+    out
+}
+
+test "text stands out from what is under it in every theme" {
+    let bad: Vec<str> = []
+    for screen in 0..9 {
+        let r = Rig.new()
+        match screen {
+            1 => r.key(0, 109.0)
+            2 => r.key(0, 103.0)
+            3 => { r.m.picked = [r.m.song.project().clips[0].id] }
+            4 => r.click_on(0, "Project menu")
+            5 => { r.m.menu = .Preferences { page: .Appearance }; let _ = r.m.song.set_loop(0.0, 16.0); let _ = r.m.song.set_loop_on(false) }
+            6 => { on(mut r.m, .ToggleLoudness, ui.Cmds.new()) }
+            7 => { on(mut r.m, .Find { msg: .Toggle }, ui.Cmds.new()) }
+            8 => { on(mut r.m, .AddInstrument, ui.Cmds.new()) }
+            _ => ()
+        }
+        r.redraw()
+        for (theme, need) in [(Theme.Light, 4.5f64), (.Dark, 4.5), (.Contrast, 7.0)] {
+            for x in faint(r, theme, need) { let line = "$screen $x"; if !bad.contains(line) { bad.push(line) } }
+        }
+    }
+    // The names of tracks and clips on every track colour, also while the track is not heard.
+    for (theme, need) in [(Theme.Light, 4.5f64), (.Dark, 4.5), (.Contrast, 7.0)] {
+        let p = Repaint.of(theme)
+        for i in 0..12 {
+            for quiet in [false, true] {
+                let head = hex(ClipInks.of(track_colour(i.to_u32()), quiet).head)
+                let back = if p is .Some(x) { x.area(head) } else { head }
+                for ink in [TEXT, DARK] {
+                    if ink == DARK && !quiet { continue }
+                    if contrast(theme_ink(theme, ink), back) < need { bad.push("track $i") }
+                }
+            }
+        }
+    }
+    for b in bad { dbg(b.clone()) }
+    assert bad.is_empty()
+}
+
+test "the appearance page asks for a theme and a size, and neither is a change of the song" {
+    let r = Rig.new()
+    let (before, revision) = (r.m.song.save(), r.m.song.revision())
+    r.click_on(0, "Open preferences")
+    r.click_on(0, "Appearance")
+    r.click_on(0, "High contrast")
+    r.click_on(0, "150%")
+    assert r.m.menu == (Menu.Preferences { page: .Appearance })
+    assert [e for e in r.m.effects if e.0 == 88 || e.0 == 89] == [(88, 2.0), (89, 150.0)]
+    assert r.m.set_appearance(2, 150) && r.m.prefs.theme == 2 && r.m.prefs.size == 150
+    assert !r.m.set_appearance(4, 100) && !r.m.set_appearance(0, 95) && r.m.prefs.theme == 2 && r.m.prefs.size == 150
+    assert r.m.song.save() == before && r.m.song.revision() == revision
+}
+
+test "a theme repaints areas and text by their own tables, and keeps how see-through they are" {
+    assert Repaint.of(.Light).is_none()
+    let .Some(p) = Repaint.of(.Dark) else { assert false
+ return }
+    let half = rgb(ON).with_alpha(0.35)
+    let q = [ui.engine.quad(ui.Rect.new(0.0, 0.0, 9.0, 9.0), ui.Rect.zero(), 0, 0, 0.0, 1.0, half, rgb(TEXT), 0.0, 0.0, 0.0, 1.0)]
+    p.quads(mut q)
+    let c = std.simd.f16x4.to_array(q[0].fill)
+    let want = rgb(theme_colour(.Dark, ON))
+    assert c[3].to_f32() == 0.35f32.to_f16().to_f32() && std.f32.abs(c[2].to_f32() - want.b * 0.35) < 0.001
+    // White is paper behind text, and the text on a strong colour.
+    assert p.area(WHITE) == theme_colour(.Dark, WHITE) && p.ink(WHITE) == 0xFFFFFF && p.area(WHITE) != 0xFFFFFF
+    // A colour nobody listed still turns from light to dark.
+    assert p.area(0xF0F0F0) == 0x0F0F0F
+}
