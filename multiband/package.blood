@@ -1,0 +1,4 @@
+/// A compressor that works on several frequency bands on their own.
+Package {
+    name: "multiband"
+}
