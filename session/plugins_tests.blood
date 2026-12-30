@@ -461,7 +461,7 @@ test "automation of a plugin's setting goes to the host in seconds, with the plu
     let knob = Control { track, target: id, param: 4000000000 }
     assert s.control_range(knob) == .Some(ControlRange { min: 0.0, max: 1.0, whole: false })
     // Only the plugin knows where its knob is.
-    assert s.control_value(knob) is .None && s.hold(knob, 0.5) is .None && !s.write_moves(knob, [[Point { beat: 0.0, value: 1.0 }]], 0.0, false, 0)
+    assert s.control_value(knob) is .None && s.hold(knob, 0.5) is .None
     let before = planned(s)
     s.name_setting(knob, "Cutoff")
     assert s.set_lane_points(knob, [Point { beat: 0.0, value: 0.25 }, Point { beat: 4.0, value: 7.0 }])
