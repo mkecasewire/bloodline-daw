@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Start in a style.** Eight more templates: house, techno, trap, drum and bass, lo-fi, ambient, a band to play along to and a
+  podcast. Click **Listen** to hear one first. [New from template…](app) Read more in [Start from a template](templates.md).
 - **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
   same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
 - **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the

@@ -214,6 +214,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     check_builtin(mut m)
     m.check_watch()
     m.hush_finish()
+    m.check_template()
     m.hush_match()
     m.check_tracks()
     m.list_files()

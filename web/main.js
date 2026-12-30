@@ -60,6 +60,7 @@ import { openStore, savedSampleIds, whyRefused } from './store.js'
 import { createSteps } from './steps.js'
 import { createStretches, stretchRows, workersFor } from './stretches.js'
 import { createSyncPanel } from './sync-panel.js'
+import { createTemplateSound } from './template-sound.js'
 import { openTuner } from './tuner-panel.js'
 import { createMidiOut } from './midi-out.js'
 import { breathe, chunks, drainEffects, lend, planBpm, planSamples, pull } from './wasm.js'
@@ -109,6 +110,7 @@ const EFFECT = {
   useTheme: 88,
   useSize: 89,
   useLanguage: 231,
+  hearTemplate: 238,
   allowOutputs: 41,
   useOutput: 42,
   keepStorage: 43,
@@ -424,6 +426,17 @@ const ideas = createIdeas({
   importSample,
   cancel: (id) => ui.exports.app_import_cancel(ui.handle, id),
   keep: store.putSample,
+  report: show,
+})
+const templateSound = createTemplateSound({
+  ui: () => ui,
+  hidden: withHiddenApp,
+  context: () => audio.context(),
+  loadEngine,
+  ended() {
+    ui.exports.app_template_heard(ui.handle)
+    ui.wake()
+  },
   report: show,
 })
 const makeBuiltin = createMaker(loadEngine)
@@ -1314,6 +1327,7 @@ function perform(effect, argument) {
     case EFFECT.clipPitch: return findPitch(argument)
     case EFFECT.findHits: return slicing.start(argument)
     case EFFECT.stopHits: return slicing.stop()
+    case EFFECT.hearTemplate: return templateSound.hear(argument)
     case EFFECT.hearIdea: return ideas.hear()
     case EFFECT.stopIdea: return ideas.stop()
     case EFFECT.hearBuiltin: return builtin.hear()

@@ -1,0 +1,555 @@
+/// Templates by style. Each fills an empty song as those in `templates.blood` do, with patterns and chords of its own.
+namespace app;
+
+// Sounds by their place in the lists in catalog/presets.blood, wavetable_presets.blood, strings.blood and keys.blood.
+priv const SYNTH_BASS: u32 = 0
+priv const SYNTH_SUB: u32 = 1
+priv const SYNTH_PLUCK: u32 = 5
+priv const SYNTH_WOBBLE: u32 = 12
+priv const SYNTH_DROP: u32 = 13
+priv const SYNTH_STAGE: u32 = 17
+priv const FM_FELT: u32 = 1
+priv const FM_BELL: u32 = 2
+priv const FM_DROPS: u32 = 3
+priv const FM_CRYSTAL: u32 = 10
+priv const WT_KEYS: u32 = 6
+priv const WT_STRINGS: u32 = 18
+priv const WT_CHOIR: u32 = 19
+priv const WT_DUSK: u32 = 23
+priv const WT_DRIFT: u32 = 32
+priv const WT_HOLLOW: u32 = 33
+priv const STRINGS_NYLON: u32 = 0
+priv const STRINGS_BASS: u32 = 2
+priv const ORGAN_REED: u32 = 0
+priv const PIANO_FELT: u32 = 0
+priv const PIANO_SHIMMER: u32 = 2
+
+// The settings of a drum pad that change here.
+priv const PAD_PITCH: u32 = 1
+priv const PAD_DECAY: u32 = 4
+priv const PAD_LEVEL: u32 = 6
+
+// Notes in sixteenths of a bar: where one starts, how long it is and its key.
+priv fn in_steps(xs: [(u32, u32, i32)], velocity: f64) -> Vec<notes.Note> {
+    [notes.Note { start: 0.25 * at.to_f64(), length: 0.25 * n.to_f64() - 0.02, pitch, velocity: if at % 4 == 0 { velocity } else { 0.88 * velocity } } for (at, n, pitch) in xs]
+}
+
+// The same rhythm for every chord, each of which lasts `bars`.
+priv fn chord_steps(chords: [[i32; 4]], bars: u32, rhythm: [(u32, u32)], velocity: f64) -> Vec<notes.Note> {
+    let xs: Vec<(u32, u32, i32)> = []
+    for i in 0..chords.len() {
+        for (at, n) in rhythm { for pitch in chords[i] { xs.push((16 * bars * i.to_u32() + at, n, pitch)) } }
+    }
+    in_steps(xs, velocity)
+}
+
+// The same line for every root, each of which lasts `bars`. Its keys count from the root.
+priv fn root_steps(roots: [i32], bars: u32, line: [(u32, u32, i32)], velocity: f64) -> Vec<notes.Note> {
+    let xs: Vec<(u32, u32, i32)> = []
+    for i in 0..roots.len() { for (at, n, up) in line { xs.push((16 * bars * i.to_u32() + at, n, roots[i] + up)) } }
+    in_steps(xs, velocity)
+}
+
+// Puts a clip of so many bars at a bar, and again after itself.
+priv fn put_clips(mut m: Model, track: u32, name: str, bar: u32, bars: u32, times: u32, xs: [notes.Note]) {
+    for i in 0..times { m.song.add_note_clip(track, name, 4.0 * (bar + i * bars).to_f64(), 4.0 * bars.to_f64(), xs) }
+}
+
+// A track in a group that plays one of the sounds of an instrument. Of the copies of each note at most two stay: more of
+// them under long chords are too much for a slow computer.
+priv fn add_member(mut m: Model, group: u32, name: str, colour: u32, gain: f64, kind: u32, index: u32) -> u32 {
+    let id = add_part(mut m, name, colour, gain, kind, index)
+    let copies = match kind { catalog.SYNTH => catalog.SYNTH_UNISON, catalog.FM => catalog.FM_UNISON, catalog.WAVETABLE => catalog.WT_UNISON, _ => 0 }
+    if copies != 0 && m.song.track(id) is .Some(t) && t.instrument is .Some(d) && d.params[copies.to_u64()] > 2.0 { tune_part(mut m, id, [(copies, 2.0)]) }
+    m.song.set_track_group(id, group)
+    id
+}
+
+priv fn add_bus(mut m: Model, name: str, colour: u32) -> u32 {
+    let id = m.song.add_group(name) ?? 0
+    m.song.set_track_colour(id, colour)
+    id
+}
+
+// A return with echoes in time with the song.
+priv fn add_echo(mut m: Model, beats: f64, feedback: f64) -> u32 {
+    let id = m.song.add_return("Echo") ?? 0
+    m.song.set_track_colour(id, 9)
+    let seconds = beats * 60.0 / m.tempo_here().bpm
+    add_device(mut m, id, catalog.DELAY, [(catalog.DELAY_TIME, seconds), (catalog.DELAY_FEEDBACK, feedback), (catalog.DELAY_LOW_CUT, 300.0), (catalog.DELAY_HIGH_CUT, 5000.0), (catalog.DELAY_PING_PONG, 1.0), (catalog.DELAY_MIX, 100.0)])
+    id
+}
+
+priv fn player_of(m: Model, track: u32) -> u32 { if m.song.track(track) is .Some(t) && t.instrument is .Some(d) { d.id } else { 0 } }
+
+priv fn tune_part(mut m: Model, track: u32, settings: [(u32, f64)]) {
+    let id = player_of(m, track)
+    for (index, value) in settings { m.song.set_device_param(id, index, value) }
+}
+
+// Settings of drums: the key, which setting and its value.
+priv fn tune_pads(mut m: Model, track: u32, settings: [(u32, u32, f64)]) {
+    tune_part(mut m, track, [((key - catalog.DRUM_FIRST) * catalog.PAD_PARAMS + index, value) for (key, index, value) in settings])
+}
+
+// The kit's hats are quiet beside a loud kick.
+priv fn bright_hats(mut m: Model, track: u32, open: f64) {
+    tune_pads(mut m, track, [(42, PAD_LEVEL, 0.5), (46, PAD_LEVEL, 0.5), (46, PAD_DECAY, open), (51, PAD_LEVEL, 0.35)])
+}
+
+// A line of automation, from bars and values.
+priv fn move_over(mut m: Model, track: u32, target: u32, param: u32, points: [(u32, f64)]) {
+    let _ = m.song.set_lane_points(session.Control { track, target, param }, [session.Point { beat: 4.0 * bar.to_f64(), value } for (bar, value) in points])
+}
+
+// Turns a track or group down on every beat, as the kick does in dance music.
+priv fn add_pump(mut m: Model, track: u32, depth: f64) {
+    let _ = add_device(mut m, track, catalog.DUCKER, [(catalog.DUCK_DEPTH, depth), (catalog.DUCK_HOLD, 8.0), (catalog.DUCK_RECOVER, 55.0)])
+}
+
+// Names the parts of the song by the bar they start at, and sets the loop to one of them.
+priv fn name_parts(mut m: Model, parts: [(u32, str)], main: (u32, u32)) {
+    for (bar, name) in parts { m.song.add_marker(4.0 * bar.to_f64(), name) }
+    let _ = m.song.set_loop(4.0 * main.0.to_f64(), 4.0 * main.1.to_f64())
+}
+
+priv fn start_style(mut m: Model, name: str, bpm: f64, tonic: u32, scale: notes.Scale) {
+    m.song.set_name(name)
+    m.song.set_bpm(bpm)
+    let _ = m.song.set_song_key(.Some(session.SongKey { tonic, scale: (session.SONG_SCALES.find_index({ s => s == scale }) ?? 0).to_u32() }))
+}
+
+priv fn house_song(mut m: Model) {
+    start_style(mut m, "New house song", 122.0, 0, .NaturalMinor)
+    let rhythm = add_bus(mut m, "Drums", 1)
+    let kick = add_member(mut m, rhythm, "Kick", 0, 0.95, catalog.DRUMS, 0)
+    let clap = add_member(mut m, rhythm, "Clap", 1, 0.8, catalog.DRUMS, 0)
+    let hats = add_member(mut m, rhythm, "Hats", 10, 0.5, catalog.DRUMS, 0)
+    let toms = add_member(mut m, rhythm, "Percussion", 2, 0.6, catalog.DRUMS, 0)
+    let music = add_bus(mut m, "Music", 7)
+    let bass = add_member(mut m, music, "Bass", 5, 0.5, catalog.SYNTH, SYNTH_BASS)
+    let chords = add_member(mut m, music, "Chords", 8, 0.4, catalog.SYNTH, SYNTH_STAGE)
+    let pad = add_member(mut m, music, "Strings", 7, 0.47, catalog.WAVETABLE, WT_STRINGS)
+    let lead = add_member(mut m, music, "Pluck", 3, 0.75, catalog.SYNTH, SYNTH_PLUCK)
+    let room = add_reverb(mut m)
+    let echo = add_echo(mut m, 0.75, 35.0)
+    for (track, gain) in [(clap, 0.15f64), (toms, 0.12), (chords, 0.2), (pad, 0.25), (lead, 0.2)] { m.song.set_send(track, room, gain) }
+    for (track, gain) in [(chords, 0.12f64), (lead, 0.25)] { m.song.set_send(track, echo, gain) }
+    m.song.set_track_pan(toms, 0.25)
+    m.song.set_track_pan(lead, -0.2)
+    add_pump(mut m, music, 55.0)
+    bright_hats(mut m, hats, 0.2)
+    tune_pads(mut m, clap, [(39, PAD_LEVEL, 0.4)])
+
+    let four = [(36u32, "X---X---X---X---")]
+    put_clips(mut m, kick, "Kick", 0, 4, 3, drum_bars([four, four, four, four], 0.0))
+    put_clips(mut m, kick, "Kick", 16, 4, 2, drum_bars([four, four, four, four], 0.0))
+    let clap_bar = [(39u32, "----X-------X---")]
+    let clap_end = [(39u32, "----X-------X--x"), (38, "-------o-------o")]
+    let claps = drum_bars([clap_bar, clap_bar, clap_bar, clap_end], 0.03)
+    put_clips(mut m, clap, "Clap", 4, 4, 2, claps)
+    put_clips(mut m, clap, "Clap", 16, 4, 2, claps)
+    // The roll that leads out of the break.
+    put_clips(mut m, clap, "Roll", 14, 2, 1, drum_bars([[(38u32, "o---o---o---o---")], [(38, "x-x-x-x-xxxx2222")]], 0.0))
+    let hat_bar = [(42u32, "o--oo--oo--oo--o"), (46, "--x---x---x---x-")]
+    let hat_end = [(42u32, "o--oo--oo--oo-oo"), (46, "--x---x---x---x-")]
+    let hat_bars = drum_bars([hat_bar, hat_end, hat_bar, hat_end], 0.03)
+    put_clips(mut m, hats, "Hats", 0, 4, 3, hat_bars)
+    put_clips(mut m, hats, "Hats", 16, 4, 2, hat_bars)
+    let tom_1 = [(45u32, "---x--x----x----"), (48, "--------------x-"), (37, "x--o---x--o---x-")]
+    let tom_2 = [(45u32, "---x--x---------"), (48, "----------x--x--"), (37, "x--o---x--o---x-")]
+    let tom_bars = drum_bars([tom_1, tom_2, tom_1, tom_2], 0.03)
+    put_clips(mut m, toms, "Percussion", 8, 4, 1, tom_bars)
+    put_clips(mut m, toms, "Percussion", 16, 4, 2, tom_bars)
+
+    // A flat major 7, B flat 6, C minor 7 and G minor 7.
+    let four_chords = [[56i32, 60, 63, 67], [58, 62, 65, 67], [58, 60, 63, 67], [55, 58, 62, 65]]
+    let stabs = chord_steps(four_chords, 1, [(0, 2), (3, 2), (6, 3), (11, 2), (14, 1)], 0.8)
+    put_clips(mut m, chords, "Chords", 0, 4, 6, stabs)
+    // The filter opens over the intro and again in the break.
+    move_over(mut m, chords, player_of(m, chords), catalog.SYNTH_CUTOFF, [(0, 350.0), (4, 1100.0), (12, 1100.0), (12, 500.0), (16, 2600.0), (16, 1300.0)])
+    let low = root_steps([44, 46, 48, 43], 1, [(2, 2, 0), (5, 1, 0), (6, 2, 0), (10, 2, 0), (13, 1, 12), (14, 2, 7)], 0.85)
+    put_clips(mut m, bass, "Bass line", 4, 4, 2, low)
+    put_clips(mut m, bass, "Bass line", 16, 4, 2, low)
+    put_clips(mut m, pad, "Strings", 12, 4, 3, chord_steps([[56, 63, 67, 72], [58, 65, 70, 74], [60, 63, 67, 75], [55, 62, 67, 70]], 1, [(0, 16)], 0.6))
+    let tune = in_steps([
+        (0, 2, 79), (3, 2, 75), (6, 3, 72), (14, 2, 74), (18, 2, 77), (22, 4, 74), (30, 2, 70),
+        (32, 2, 72), (35, 2, 75), (38, 3, 79), (46, 2, 77), (48, 2, 74), (51, 2, 70), (54, 4, 67),
+    ], 0.75)
+    put_clips(mut m, lead, "Melody", 16, 4, 2, tune)
+    name_parts(mut m, [(0, "Intro"), (4, "Groove"), (12, "Break"), (16, "Main part")], (16, 24))
+    choose_track(mut m, kick)
+}
+
+priv fn techno_song(mut m: Model) {
+    start_style(mut m, "New techno song", 134.0, 5, .Phrygian)
+    let rhythm = add_bus(mut m, "Drums", 1)
+    let kick = add_member(mut m, rhythm, "Kick", 0, 0.9, catalog.DRUMS, 0)
+    let clap = add_member(mut m, rhythm, "Clap", 1, 0.8, catalog.DRUMS, 0)
+    let hats = add_member(mut m, rhythm, "Hats", 10, 0.4, catalog.DRUMS, 0)
+    let toms = add_member(mut m, rhythm, "Toms", 2, 0.7, catalog.DRUMS, 0)
+    let machines = add_bus(mut m, "Synths", 6)
+    let rumble = add_member(mut m, machines, "Rumble", 5, 0.75, catalog.SYNTH, SYNTH_SUB)
+    let acid = add_member(mut m, machines, "Acid line", 3, 0.3, catalog.SYNTH, SYNTH_BASS)
+    let stab = add_member(mut m, machines, "Stab", 8, 0.5, catalog.WAVETABLE, WT_HOLLOW)
+    let drone = add_member(mut m, machines, "Drone", 7, 0.6, catalog.WAVETABLE, WT_DUSK)
+    let room = add_reverb(mut m)
+    let echo = add_echo(mut m, 0.75, 50.0)
+    for (track, gain) in [(clap, 0.2f64), (toms, 0.2), (stab, 0.25), (acid, 0.08)] { m.song.set_send(track, room, gain) }
+    for (track, gain) in [(stab, 0.35f64), (acid, 0.1)] { m.song.set_send(track, echo, gain) }
+    m.song.set_track_pan(toms, -0.25)
+    m.song.set_track_pan(stab, 0.15)
+    tune_pads(mut m, kick, [(36, PAD_PITCH, -2.0), (36, PAD_DECAY, 0.36)])
+    bright_hats(mut m, hats, 0.16)
+    tune_pads(mut m, clap, [(39, PAD_LEVEL, 0.45), (39, PAD_DECAY, 0.15)])
+    tune_pads(mut m, toms, [(41, PAD_DECAY, 0.2), (45, PAD_DECAY, 0.2)])
+    add_device(mut m, kick, catalog.SATURATOR, [(catalog.SAT_DRIVE, 6.0), (catalog.SAT_OUTPUT, -3.0), (catalog.SAT_TONE, 9000.0)])
+    // One gliding voice whose filter whistles.
+    tune_part(mut m, acid, [
+        (catalog.SYNTH_CUTOFF, 260.0), (catalog.SYNTH_RESONANCE, 0.72), (catalog.SYNTH_ONE_VOICE, 1.0), (catalog.SYNTH_GLIDE, 0.04), (catalog.SYNTH_STEEP, 1.0)
+    ])
+    add_device(mut m, acid, catalog.SATURATOR, [(catalog.SAT_CURVE, catalog.SAT_TUBE.to_f64()), (catalog.SAT_DRIVE, 8.0), (catalog.SAT_OUTPUT, -4.0)])
+    add_pump(mut m, machines, 70.0)
+    for bus in [rhythm, machines] { m.song.set_track_gain(bus, 0.85) }
+
+    let four = [(36u32, "X---X---X---X---")]
+    let kicks = drum_bars([four, four, four, four], 0.0)
+    put_clips(mut m, kick, "Kick", 0, 4, 4, kicks)
+    put_clips(mut m, kick, "Kick", 20, 4, 3, kicks)
+    let hat_bar = [(46u32, "--X---X---X---X-"), (42, "oo-ooo-ooo-ooo-o")]
+    let ride_bar = [(46u32, "--X---X---X---X-"), (42, "oo-ooo-ooo-ooo-o"), (51, "x-x-x-x-x-x-x-x-")]
+    put_clips(mut m, hats, "Hats", 4, 4, 3, drum_bars([hat_bar, hat_bar, hat_bar, hat_bar], 0.0))
+    put_clips(mut m, hats, "Hats and ride", 20, 4, 3, drum_bars([ride_bar, ride_bar, ride_bar, ride_bar], 0.0))
+    let clap_bar = [(39u32, "----X-------X---")]
+    let clap_end = [(39u32, "----X-------X-xo")]
+    put_clips(mut m, clap, "Clap", 8, 4, 2, drum_bars([clap_bar, clap_bar, clap_bar, clap_end], 0.0))
+    put_clips(mut m, clap, "Clap", 20, 4, 3, drum_bars([clap_bar, clap_bar, clap_bar, clap_end], 0.0))
+    put_clips(mut m, clap, "Roll", 19, 1, 1, drum_bars([[(38u32, "o-o-x-x-xxxxX222")]], 0.0))
+    // Every third step, so that it falls elsewhere in each of the three bars.
+    let tom_bars = drum_bars([[(41u32, "x--x--x--x--x--x"), (45, "----------o-----")], [(41, "--x--x--x--x--x-")], [(41, "-x--x--x--x--x--"), (45, "------o-----o---")], [(41, "x--x--x-----x---")]], 0.0)
+    put_clips(mut m, toms, "Toms", 4, 4, 3, tom_bars)
+    put_clips(mut m, toms, "Toms", 20, 4, 3, tom_bars)
+
+    let low = root_steps([29, 29, 29, 29], 1, [(1, 1, 0), (2, 1, 0), (3, 1, 0), (5, 1, 0), (6, 1, 0), (7, 1, 0), (9, 1, 0), (10, 1, 0), (11, 1, 0), (13, 1, 0), (14, 1, 0), (15, 1, 1)], 0.85)
+    put_clips(mut m, rumble, "Rumble", 0, 4, 4, low)
+    put_clips(mut m, rumble, "Rumble", 20, 4, 3, low)
+    // Notes that overlap the next one slide into it.
+    let line = in_steps([
+        (0, 1, 41), (2, 2, 41), (3, 1, 53), (5, 1, 41), (6, 2, 44), (7, 1, 42), (10, 1, 41), (11, 2, 51), (12, 1, 53), (14, 1, 39),
+        (16, 1, 41), (18, 2, 41), (19, 1, 53), (21, 1, 41), (22, 2, 46), (23, 1, 44), (26, 1, 42), (28, 2, 48), (29, 1, 49), (31, 1, 42),
+    ], 0.85)
+    put_clips(mut m, acid, "Acid line", 8, 2, 12, line)
+    move_over(mut m, acid, player_of(m, acid), catalog.SYNTH_CUTOFF, [(8, 160.0), (16, 420.0), (20, 1500.0), (20, 500.0), (28, 1100.0), (32, 300.0)])
+    let hits = chord_steps([[53, 56, 60, 65], [53, 56, 60, 65], [54, 58, 61, 66], [53, 56, 60, 65]], 1, [(3, 1), (10, 1)], 0.8)
+    put_clips(mut m, stab, "Stab", 12, 4, 5, hits)
+    put_clips(mut m, drone, "Drone", 0, 8, 4, in_steps([(0, 64, 41), (0, 64, 48), (64, 64, 41), (64, 32, 49), (96, 32, 48)], 0.6))
+    name_parts(mut m, [(0, "Intro"), (8, "Drive"), (16, "Break"), (20, "Main part")], (20, 32))
+    choose_track(mut m, kick)
+}
+
+priv fn trap_song(mut m: Model) {
+    start_style(mut m, "New trap beat", 140.0, 7, .HarmonicMinor)
+    let rhythm = add_bus(mut m, "Drums", 1)
+    let kick = add_member(mut m, rhythm, "Kick", 0, 0.8, catalog.DRUMS, 0)
+    let snare = add_member(mut m, rhythm, "Snare", 1, 0.9, catalog.DRUMS, 0)
+    let hats = add_member(mut m, rhythm, "Hats", 10, 0.65, catalog.DRUMS, 0)
+    let sub = add_part(mut m, "808", 5, 0.52, catalog.SYNTH, SYNTH_DROP)
+    let melody = add_bus(mut m, "Melody", 7)
+    let bells = add_member(mut m, melody, "Bells", 3, 0.28, catalog.FM, FM_BELL)
+    let pad = add_member(mut m, melody, "Choir", 7, 0.34, catalog.WAVETABLE, WT_CHOIR)
+    let pluck = add_member(mut m, melody, "Pluck", 8, 0.62, catalog.WAVETABLE, WT_HOLLOW)
+    let room = add_reverb(mut m)
+    let echo = add_echo(mut m, 0.75, 35.0)
+    for (track, gain) in [(snare, 0.12f64), (bells, 0.3), (pad, 0.25), (pluck, 0.2)] { m.song.set_send(track, room, gain) }
+    for (track, gain) in [(bells, 0.2f64), (pluck, 0.25)] { m.song.set_send(track, echo, gain) }
+    m.song.set_track_pan(hats, 0.1)
+    m.song.set_track_pan(pluck, -0.25)
+    bright_hats(mut m, hats, 0.3)
+    tune_pads(mut m, hats, [(42, PAD_DECAY, 0.05)])
+    tune_pads(mut m, snare, [(38, PAD_LEVEL, 0.5)])
+    // Some bite, so that small speakers play the low notes too.
+    add_device(mut m, sub, catalog.SATURATOR, [(catalog.SAT_CURVE, catalog.SAT_TUBE.to_f64()), (catalog.SAT_DRIVE, 9.0), (catalog.SAT_TONE, 3000.0), (catalog.SAT_OUTPUT, -4.0)])
+    // The low notes make room for the kick.
+    let duck = add_device(mut m, sub, catalog.COMPRESSOR, [(catalog.COMP_THRESHOLD, -30.0), (catalog.COMP_RATIO, 4.0), (catalog.COMP_ATTACK, 1.0), (catalog.COMP_RELEASE, 90.0)])
+    m.song.set_device_key(duck, kick, false)
+
+    let kicks = drum_bars([[(36u32, "X-----x---x-----")], [(36, "X-------------x-")], [(36, "X-----x---x-----")], [(36, "X--x------x-----")]], 0.0)
+    let snare_bar = [(38u32, "--------X-------"), (39, "--------x-------")]
+    let snare_end = [(38u32, "--------X-----oo"), (39, "--------x-------")]
+    let snares = drum_bars([snare_bar, snare_bar, snare_bar, snare_end], 0.0)
+    let rolls = drum_bars([
+        [(42u32, "x-x-x-x-x-x-3-x-")], [(42, "x-x-x-22x-x-x-x-")], [(42, "x-x-3-x-x-x-x-x-"), (46, "--------------x-")], [(42, "x-x-x-x-x-3-2222")]
+    ], 0.0)
+    let plain = drum_bars([[(42u32, "x-o-x-o-x-o-x-o-")], [(42, "x-o-x-o-x-o-3-o-")], [(42, "x-o-x-o-x-o-x-o-")], [(42, "x-o-x-22x-o-x-o-")]], 0.0)
+    put_clips(mut m, kick, "Kick", 4, 4, 4, kicks)
+    put_clips(mut m, snare, "Snare", 4, 4, 4, snares)
+    put_clips(mut m, hats, "Hats with rolls", 4, 4, 2, rolls)
+    put_clips(mut m, hats, "Hats", 12, 4, 2, plain)
+    // G for a bar and a half, a slide up, then E flat, C and D.
+    let low = in_steps([
+        (0, 6, 31), (6, 4, 31), (10, 4, 31), (16, 10, 31), (30, 2, 43),
+        (32, 6, 39), (38, 4, 39), (42, 6, 36), (48, 3, 38), (51, 7, 38), (58, 6, 38),
+    ], 0.9)
+    put_clips(mut m, sub, "808", 4, 4, 4, low)
+    let bell_line = in_steps([
+        (0, 6, 74), (6, 6, 75), (12, 4, 74), (16, 6, 70), (22, 6, 67), (28, 4, 66),
+        (32, 6, 67), (38, 6, 75), (44, 4, 74), (48, 6, 72), (54, 6, 69), (60, 4, 66),
+    ], 0.75)
+    put_clips(mut m, bells, "Bells", 0, 4, 3, bell_line)
+    put_clips(mut m, bells, "Bells", 20, 4, 1, bell_line)
+    let held = in_steps([
+        (0, 32, 55), (0, 32, 58), (0, 32, 62), (32, 10, 55), (32, 10, 58), (32, 10, 63), (42, 6, 55), (42, 6, 60), (42, 6, 63), (48, 16, 54), (48, 16, 57), (48, 16, 62),
+    ], 0.6)
+    put_clips(mut m, pad, "Choir", 0, 4, 6, held)
+    put_clips(mut m, pluck, "Pluck", 12, 4, 2, in_steps([
+        (2, 2, 70), (6, 2, 67), (14, 2, 62), (18, 2, 70), (22, 2, 74), (26, 2, 70), (34, 2, 67), (38, 2, 70), (44, 2, 72), (50, 2, 69), (54, 2, 66), (58, 2, 62),
+    ], 0.8))
+    name_parts(mut m, [(0, "Intro"), (4, "Hook"), (12, "Verse"), (20, "Ending")], (4, 12))
+    choose_track(mut m, sub)
+}
+
+priv fn drum_and_bass_song(mut m: Model) {
+    start_style(mut m, "New drum and bass song", 174.0, 4, .NaturalMinor)
+    let rhythm = add_bus(mut m, "Drums", 1)
+    let drums = add_member(mut m, rhythm, "Breakbeat", 0, 0.78, catalog.DRUMS, 0)
+    let hats = add_member(mut m, rhythm, "Hats", 10, 0.65, catalog.DRUMS, 0)
+    let low = add_bus(mut m, "Low end", 5)
+    let sub = add_member(mut m, low, "Sub bass", 5, 0.6, catalog.SYNTH, SYNTH_SUB)
+    let growl = add_member(mut m, low, "Growl", 4, 0.5, catalog.SYNTH, SYNTH_WOBBLE)
+    let air = add_bus(mut m, "Atmosphere", 7)
+    let pad = add_member(mut m, air, "Pad", 7, 0.4, catalog.WAVETABLE, WT_DRIFT)
+    let keys = add_member(mut m, air, "Keys", 8, 0.46, catalog.FM, FM_CRYSTAL)
+    let room = add_reverb(mut m)
+    let echo = add_echo(mut m, 0.75, 40.0)
+    for (track, gain) in [(drums, 0.06f64), (pad, 0.3), (keys, 0.25)] { m.song.set_send(track, room, gain) }
+    m.song.set_send(keys, echo, 0.3)
+    m.song.set_track_pan(keys, 0.2)
+    tune_pads(mut m, drums, [(38, PAD_PITCH, 3.0), (36, PAD_DECAY, 0.22)])
+    add_device(mut m, drums, catalog.COMPRESSOR, [(catalog.COMP_THRESHOLD, -16.0), (catalog.COMP_RATIO, 3.0), (catalog.COMP_ATTACK, 20.0), (catalog.COMP_RELEASE, 80.0), (catalog.COMP_MAKEUP, 5.0)])
+    bright_hats(mut m, hats, 0.25)
+    tune_part(mut m, sub, [(catalog.SYNTH_LEVEL, 0.55)])
+    tune_part(mut m, growl, [(catalog.SYNTH_LEVEL, 0.38)])
+    // Takes the points off the drums, so that the whole can be louder.
+    add_device(mut m, drums, catalog.SATURATOR, [(catalog.SAT_DRIVE, 6.0), (catalog.SAT_OUTPUT, -4.0)])
+    // The growl leaves the lowest notes to the sub.
+    add_device(mut m, growl, catalog.EQUALISER, [(catalog.BAND_SHAPE, catalog.LOW_CUT.to_f64()), (catalog.BAND_FREQ, 110.0)])
+    let duck = add_device(mut m, low, catalog.COMPRESSOR, [(catalog.COMP_THRESHOLD, -28.0), (catalog.COMP_RATIO, 3.0), (catalog.COMP_ATTACK, 1.0), (catalog.COMP_RELEASE, 70.0)])
+    m.song.set_device_key(duck, drums, false)
+
+    let bar_1 = [(36u32, "X---------X-----"), (38, "----X--o-o--X---")]
+    let bar_2 = [(36u32, "X-x-------X-----"), (38, "----X--o-o--X--o")]
+    let fill = [(36u32, "X---------X--x--"), (38, "----X--o-oX-X-22")]
+    let beat = drum_bars([bar_1, bar_2, bar_1, fill], 0.0)
+    put_clips(mut m, drums, "Beat", 8, 4, 4, beat)
+    let soft = [(36u32, "X---------x-----"), (37, "----x-------x---")]
+    put_clips(mut m, drums, "Half the beat", 24, 4, 1, drum_bars([soft, soft, soft, soft], 0.0))
+    let hat_bar = [(42u32, "x-xox-xox-xox-xo")]
+    let hat_end = [(42u32, "x-xox-xox-xox---"), (46, "--------------x-")]
+    let ride_bar = [(42u32, "x-xox-xox-xox-xo"), (51, "x---x---x---x---")]
+    put_clips(mut m, hats, "Hats", 4, 4, 3, drum_bars([hat_bar, hat_bar, hat_bar, hat_end], 0.0))
+    put_clips(mut m, hats, "Hats and ride", 16, 4, 2, drum_bars([ride_bar, ride_bar, ride_bar, ride_bar], 0.0))
+    put_clips(mut m, hats, "Hats", 24, 4, 1, drum_bars([hat_bar, hat_bar, hat_bar, hat_end], 0.0))
+    // E minor 9, C major 7, G and D, two bars each.
+    let four_chords = [[52i32, 59, 62, 66], [52, 55, 59, 64], [50, 55, 59, 66], [50, 57, 62, 66]]
+    put_clips(mut m, pad, "Pad", 0, 8, 4, chord_steps(four_chords, 2, [(0, 32)], 0.65))
+    let line = [(0u32, 5u32, 0i32), (6, 3, 0), (10, 8, 0), (22, 3, 0), (26, 4, 7)]
+    put_clips(mut m, sub, "Sub bass", 8, 8, 2, root_steps([28, 36, 31, 38], 2, line, 0.85))
+    put_clips(mut m, growl, "Growl", 16, 4, 2, in_steps([
+        (0, 6, 40), (10, 6, 40), (20, 4, 43), (26, 6, 38), (32, 6, 40), (42, 6, 43), (52, 4, 45), (58, 6, 47),
+    ], 0.85))
+    let sparkle: Vec<(u32, u32, i32)> = []
+    for (i, chord) in [(0u32, [71i32, 76, 78, 83]), (1, [71, 76, 79, 83]), (2, [71, 74, 78, 79]), (3, [69, 74, 78, 81])] {
+        for (at, k) in [(0u32, 0u64), (3, 1), (6, 2), (10, 3), (16, 2), (19, 1), (22, 0), (28, 1)] { sparkle.push((32 * i + at, 2, chord[k])) }
+    }
+    put_clips(mut m, keys, "Keys", 0, 8, 1, in_steps(sparkle, 0.7))
+    put_clips(mut m, keys, "Keys", 16, 8, 2, in_steps(sparkle, 0.7))
+    name_parts(mut m, [(0, "Intro"), (8, "Drop"), (16, "Second drop"), (24, "Ending")], (8, 24))
+    choose_track(mut m, drums)
+}
+
+priv fn lofi_song(mut m: Model) {
+    start_style(mut m, "New lo-fi beat", 76.0, 3, .Major)
+    let drums = add_part(mut m, "Drums", 0, 0.9, catalog.DRUMS, 1)
+    let bass = add_part(mut m, "Bass", 5, 0.95, catalog.STRINGS, STRINGS_BASS)
+    let band = add_bus(mut m, "Tape", 7)
+    let keys = add_member(mut m, band, "Electric piano", 8, 0.43, catalog.PIANO, PIANO_SHIMMER)
+    let guitar = add_member(mut m, band, "Guitar", 3, 0.85, catalog.STRINGS, STRINGS_NYLON)
+    let hiss = add_member(mut m, band, "Hiss", 10, 0.09, catalog.SYNTH, SYNTH_SUB)
+    let room = add_reverb(mut m)
+    for (track, gain) in [(drums, 0.08f64), (keys, 0.12), (guitar, 0.25)] { m.song.set_send(track, room, gain) }
+    m.song.set_track_pan(guitar, 0.2)
+    m.song.set_track_pan(keys, -0.1)
+    // Soft drums without much treble.
+    tune_pads(mut m, drums, [(36, PAD_DECAY, 0.2), (38, PAD_PITCH, -3.0), (38, PAD_DECAY, 0.12), (42, PAD_LEVEL, 0.17)])
+    add_device(mut m, drums, catalog.SATURATOR, [(catalog.SAT_CURVE, catalog.SAT_TUBE.to_f64()), (catalog.SAT_DRIVE, 6.0), (catalog.SAT_TONE, 6500.0), (catalog.SAT_OUTPUT, -2.0)])
+    // Nothing but noise, very low, as from an old tape: the filter takes out the note, which is too deep to hear.
+    tune_part(mut m, hiss, [
+        (catalog.SYNTH_NOISE, 1.0), (catalog.SYNTH_FILTER, 2.0), (catalog.SYNTH_CUTOFF, 900.0), (catalog.SYNTH_FILTER_AMOUNT, 0.0), (catalog.SYNTH_SUSTAIN, 1.0)
+    ])
+    // The pitch wavers slowly and the top is gone.
+    add_device(mut m, band, catalog.CHORUS, [(catalog.CHORUS_RATE, 0.45), (catalog.CHORUS_DEPTH, 35.0), (catalog.CHORUS_FEEDBACK, 0.0), (catalog.CHORUS_MIX, 45.0)])
+    add_device(mut m, band, catalog.EQUALISER, [
+        (catalog.BAND_SHAPE, catalog.LOW_CUT.to_f64()), (catalog.BAND_FREQ, 130.0)
+        (3 * catalog.BAND_PARAMS + catalog.BAND_SHAPE, catalog.HIGH_CUT.to_f64()), (3 * catalog.BAND_PARAMS + catalog.BAND_FREQ, 4500.0),
+    ])
+
+    let bar_1 = [(36u32, "X------x--x-----"), (38, "----X-------X---"), (42, "x-o-x-o-x-o-x-oo")]
+    let bar_2 = [(36u32, "X--------xx-----"), (38, "----X--o----X---"), (42, "x-o-x-o-x-o-x-o-")]
+    let turn = [(36u32, "X------x--x-----"), (38, "----X-------X-o-"), (42, "x-o-x-o-x-o-x---"), (46, "--------------o-")]
+    put_clips(mut m, drums, "Beat", 4, 4, 4, drum_bars([bar_1, bar_2, bar_1, turn], 0.07))
+    // F minor 9, B flat 13, E flat major 9 and C minor 9.
+    let four_chords = [[56i32, 60, 63, 67], [56, 60, 62, 67], [55, 58, 62, 65], [58, 62, 63, 67]]
+    put_clips(mut m, keys, "Chords", 0, 4, 5, chord_steps(four_chords, 1, [(0, 7), (10, 5)], 0.6))
+    let low = in_steps([
+        (0, 6, 41), (8, 3, 48), (14, 2, 44), (16, 6, 46), (24, 3, 41), (30, 2, 38), (32, 6, 39), (40, 3, 46), (46, 2, 38), (48, 6, 36), (56, 3, 43), (62, 2, 39),
+    ], 0.8)
+    put_clips(mut m, bass, "Bass line", 4, 4, 4, low)
+    let tune = in_steps([
+        (4, 2, 75), (6, 4, 72), (12, 4, 70), (18, 2, 67), (20, 6, 70), (34, 2, 74), (36, 2, 75), (38, 6, 70), (50, 2, 67), (52, 4, 70), (58, 4, 63),
+    ], 0.65)
+    put_clips(mut m, guitar, "Melody", 8, 4, 2, tune)
+    put_clips(mut m, hiss, "Hiss", 0, 20, 1, in_steps([(0, 320, 3)], 0.5))
+    name_parts(mut m, [(0, "Intro"), (4, "Beat"), (8, "Melody"), (16, "Ending")], (4, 16))
+    choose_track(mut m, keys)
+}
+
+priv fn ambient_song(mut m: Model) {
+    start_style(mut m, "New ambient song", 72.0, 2, .Major)
+    let beds = add_bus(mut m, "Beds", 7)
+    let pad = add_member(mut m, beds, "Pad", 7, 0.69, catalog.WAVETABLE, WT_DRIFT)
+    let choir = add_member(mut m, beds, "Choir", 6, 0.66, catalog.WAVETABLE, WT_CHOIR)
+    let ground = add_member(mut m, beds, "Low drone", 5, 0.65, catalog.WAVETABLE, WT_DUSK)
+    let drops = add_bus(mut m, "Sparks", 8)
+    let bells = add_member(mut m, drops, "Glass", 3, 0.84, catalog.FM, FM_DROPS)
+    let keys = add_member(mut m, drops, "Felt piano", 8, 0.77, catalog.FM, FM_FELT)
+    let hall = m.song.add_return("Hall") ?? 0
+    m.song.set_track_colour(hall, 6)
+    add_device(mut m, hall, catalog.REVERB, [(catalog.REVERB_SIZE, 170.0), (catalog.REVERB_DECAY, 7.0), (catalog.REVERB_PRE_DELAY, 40.0), (catalog.REVERB_LOW_CUT, 220.0), (catalog.REVERB_MIX, 100.0)])
+    let echo = add_echo(mut m, 1.5, 55.0)
+    for (track, gain) in [(pad, 0.3f64), (choir, 0.4), (bells, 0.5), (keys, 0.4)] { m.song.set_send(track, hall, gain) }
+    for (track, gain) in [(bells, 0.4f64), (keys, 0.25)] { m.song.set_send(track, echo, gain) }
+    m.song.set_track_pan(bells, 0.3)
+    m.song.set_track_pan(keys, -0.2)
+    tune_part(mut m, ground, [(catalog.WT_LEVEL, 0.8)])
+    // D major 9, B minor 11, G major 7 and an A that stays open, two bars each.
+    put_clips(mut m, pad, "Pad", 0, 8, 3, chord_steps([[57, 61, 64, 66], [57, 62, 64, 66], [54, 59, 62, 67], [57, 59, 64, 69]], 2, [(0, 32)], 0.6))
+    put_clips(mut m, ground, "Low drone", 0, 8, 3, root_steps([38, 47, 43, 45], 2, [(0, 32, 0)], 0.6))
+    put_clips(mut m, choir, "Choir", 8, 8, 2, in_steps([(8, 24, 73), (32, 28, 74), (68, 28, 71), (100, 28, 69)], 0.55))
+    put_clips(mut m, bells, "Glass", 4, 4, 1, in_steps([(2, 4, 81), (13, 4, 85), (22, 4, 76), (37, 4, 78), (50, 4, 74), (59, 4, 83)], 0.6))
+    put_clips(mut m, bells, "Glass", 16, 8, 1, in_steps([(5, 4, 85), (19, 4, 81), (30, 4, 88), (46, 4, 86), (55, 4, 78), (70, 4, 83), (83, 4, 79), (98, 4, 76), (109, 4, 81), (118, 4, 83)], 0.6))
+    let slow = in_steps([(0, 6, 66), (6, 8, 69), (20, 10, 64), (32, 6, 66), (38, 10, 74), (64, 6, 67), (70, 8, 71), (84, 10, 66), (96, 6, 64), (102, 16, 69)], 0.55)
+    put_clips(mut m, keys, "Felt piano", 8, 8, 2, slow)
+    // It comes from nothing and goes back there.
+    move_over(mut m, beds, 0, session.VOLUME, [(0, 0.3), (4, 0.85), (22, 0.85), (24, 0.45)])
+    name_parts(mut m, [(0, "Opening"), (8, "Middle"), (16, "Last part")], (8, 24))
+    choose_track(mut m, pad)
+}
+
+priv fn band_song(mut m: Model) {
+    start_style(mut m, "New band song", 112.0, 7, .Major)
+    let backing = add_bus(mut m, "Backing", 1)
+    let drums = add_member(mut m, backing, "Drums", 0, 0.75, catalog.DRUMS, 0)
+    let bass = add_member(mut m, backing, "Bass", 5, 0.53, catalog.STRINGS, STRINGS_BASS)
+    let organ = add_member(mut m, backing, "Organ", 8, 0.3, catalog.ORGAN, ORGAN_REED)
+    let live = add_bus(mut m, "Live", 3)
+    let guitar = m.song.add_track("Guitar") ?? 0
+    m.song.set_track_colour(guitar, 2)
+    m.song.set_track_group(guitar, live)
+    let voice = add_voice(mut m)
+    m.song.set_track_group(voice, live)
+    let room = add_reverb(mut m)
+    for (track, gain) in [(drums, 0.08f64), (organ, 0.12), (guitar, 0.12), (voice, 0.2)] { m.song.set_send(track, room, gain) }
+    m.song.set_track_pan(organ, -0.25)
+    m.song.set_track_pan(guitar, 0.25)
+    add_device(mut m, drums, catalog.COMPRESSOR, [(catalog.COMP_THRESHOLD, -14.0), (catalog.COMP_RATIO, 3.0), (catalog.COMP_ATTACK, 5.0), (catalog.COMP_MAKEUP, 5.0)])
+    tune_part(mut m, organ, [(catalog.ORGAN_LEVEL, 0.065)])
+    add_amp(mut m, bass, "Round bass")
+    add_amp(mut m, guitar, "Rhythm crunch")
+
+    let count = [(37u32, "X---X---X---X---")]
+    let verse = [(36u32, "X-----x-X-------"), (38, "----X-------X---"), (42, "x-o-x-o-x-o-x-o-")]
+    let verse_2 = [(36u32, "X-----x-X-x-----"), (38, "----X-------X--o"), (42, "x-o-x-o-x-o-x-o-")]
+    let fill = [(36u32, "X-----x-X-------"), (38, "----X-------x-xx"), (42, "x-o-x-o-x-------"), (48, "----------xx----"), (45, "------------x---")]
+    let loud = [(36u32, "X-----x-X-x-----"), (38, "----X-------X---"), (51, "x-x-x-x-x-x-x-x-")]
+    let loud_1 = [(36u32, "X-----x-X-x-----"), (38, "----X-------X---"), (49, "X---------------"), (51, "--x-x-x-x-x-x-x-")]
+    put_clips(mut m, drums, "Count and intro", 0, 4, 1, drum_bars([count, verse, verse_2, fill], 0.0))
+    put_clips(mut m, drums, "Verse", 4, 4, 2, drum_bars([verse, verse_2, verse, fill], 0.0))
+    put_clips(mut m, drums, "Chorus", 12, 4, 2, drum_bars([loud_1, loud, loud, fill], 0.0))
+    put_clips(mut m, drums, "Ending", 20, 4, 1, drum_bars([verse, verse_2, fill, [(36u32, "X---------------"), (49, "X---------------")]], 0.0))
+    // G, E minor, C and D in the verse. C, D, B minor and E minor in the chorus.
+    let verse_line = root_steps([43, 40, 36, 38], 1, [(0, 3, 0), (4, 2, 0), (6, 2, 0), (8, 3, 0), (12, 2, 7), (14, 2, 0)], 0.8)
+    let chorus_line = root_steps([36, 38, 35, 40], 1, [(0, 2, 0), (2, 2, 0), (4, 2, 0), (6, 2, 0), (8, 2, 0), (10, 2, 0), (12, 2, 0), (14, 2, 0)], 0.85)
+    put_clips(mut m, bass, "Verse", 1, 3, 1, root_steps([40, 36, 38], 1, [(0, 3, 0), (4, 2, 0), (6, 2, 0), (8, 3, 0), (12, 2, 7), (14, 2, 0)], 0.8))
+    put_clips(mut m, bass, "Verse", 4, 4, 2, verse_line)
+    put_clips(mut m, bass, "Chorus", 12, 4, 2, chorus_line)
+    put_clips(mut m, bass, "Ending", 20, 4, 1, in_steps([(0, 12, 36), (16, 12, 38), (32, 12, 38), (48, 16, 43)], 0.85))
+    let verse_chords = [[55i32, 59, 62, 67], [55, 59, 64, 67], [55, 60, 64, 67], [57, 62, 66, 69]]
+    put_clips(mut m, organ, "Verse", 1, 3, 1, chord_steps(verse_chords[1..4], 1, [(0, 14)], 0.6))
+    put_clips(mut m, organ, "Verse", 4, 4, 2, chord_steps(verse_chords, 1, [(0, 14)], 0.6))
+    put_clips(mut m, organ, "Chorus", 12, 4, 2, chord_steps([[60, 64, 67, 72], [57, 62, 66, 74], [59, 62, 66, 74], [59, 64, 67, 71]], 1, [(0, 6), (6, 9)], 0.7))
+    put_clips(mut m, organ, "Ending", 20, 4, 1, chord_steps([[55, 60, 64, 67], [57, 62, 66, 69], [57, 62, 66, 69], [55, 59, 62, 67]], 1, [(0, 15)], 0.7))
+    name_parts(mut m, [(0, "Intro"), (4, "Verse"), (12, "Chorus"), (20, "Ending")], (4, 20))
+    // Leaves room for what is recorded.
+    m.song.set_track_gain(backing, 0.85)
+    // One input each, so that a singer who plays can start at once.
+    m.arm(guitar)
+    m.arm(voice)
+}
+
+// An amplifier with one of its sounds.
+priv fn add_amp(mut m: Model, track: u32, name: str) {
+    for x in catalog.AMP_SOUNDS { if x.name == name { add_device(mut m, track, catalog.AMP, [(i, x.values[i]) for i in 0..x.values.len()]) } }
+}
+
+priv fn podcast_song(mut m: Model) {
+    start_style(mut m, "New podcast", 88.0, 5, .Major)
+    let voices = add_bus(mut m, "Voices", 3)
+    // Brings speech that was recorded with some room to about -16 LUFS.
+    m.song.set_track_gain(voices, 1.5)
+    let host = add_speaker(mut m, voices, "Host", 3)
+    let guest = add_speaker(mut m, voices, "Guest", 2)
+    m.song.set_track_pan(host, -0.08)
+    m.song.set_track_pan(guest, 0.08)
+    let music = add_bus(mut m, "Music", 7)
+    let keys = add_member(mut m, music, "Keys", 8, 0.8, catalog.WAVETABLE, WT_KEYS)
+    let bass = add_member(mut m, music, "Bass", 5, 1.0, catalog.STRINGS, STRINGS_BASS)
+    let drums = add_member(mut m, music, "Beat", 0, 0.65, catalog.DRUMS, 0)
+    bright_hats(mut m, drums, 0.3)
+    tune_pads(mut m, drums, [(37, PAD_LEVEL, 0.4)])
+    let room = add_reverb(mut m)
+    m.song.set_send(keys, room, 0.2)
+    // The music goes down as soon as somebody speaks, and comes back slowly.
+    let duck = add_device(mut m, music, catalog.COMPRESSOR, [
+        (catalog.COMP_THRESHOLD, -42.0), (catalog.COMP_RATIO, 3.0), (catalog.COMP_ATTACK, 60.0), (catalog.COMP_RELEASE, 900.0), (catalog.COMP_KNEE, 12.0)
+    ])
+    m.song.set_device_key(duck, voices, false)
+    // Keeps laughter and plosives below full scale.
+    add_device(mut m, 0, catalog.LIMITER, [(catalog.LIMIT_CEILING, -1.5), (catalog.LIMIT_RELEASE, 150.0)])
+
+    // F major 9, D minor 9, B flat major 7 and C.
+    let four_chords = [[57i32, 60, 64, 67], [57, 60, 64, 65], [57, 58, 62, 65], [55, 60, 62, 64]]
+    put_clips(mut m, keys, "Chords", 0, 4, 4, chord_steps(four_chords, 1, [(0, 5), (6, 4), (11, 4)], 0.7))
+    put_clips(mut m, bass, "Bass line", 0, 4, 4, root_steps([41, 38, 34, 36], 1, [(0, 5, 0), (6, 3, 0), (10, 2, 7), (12, 3, 0)], 0.8))
+    let bar = [(36u32, "X-----x-x-------"), (37, "----x-------x---"), (42, "x-o-x-o-x-o-x-o-")]
+    put_clips(mut m, drums, "Beat", 0, 4, 4, drum_bars([bar, bar, bar, bar], 0.04))
+    move_over(mut m, music, 0, session.VOLUME, [(0, 1.0), (12, 1.0), (16, 0.0)])
+    name_parts(mut m, [(0, "Opening music"), (4, "Welcome"), (16, "Talk")], (0, 4))
+    choose_track(mut m, host)
+}
+
+// A track for speech: no rumble, an even level, softer S sounds, and as loud as podcasts usually are.
+priv fn add_speaker(mut m: Model, group: u32, name: str, colour: u32) -> u32 {
+    let id = m.song.add_track(name) ?? 0
+    m.song.set_track_colour(id, colour)
+    m.song.set_track_group(id, group)
+    let (box, presence) = (catalog.BAND_PARAMS, 2 * catalog.BAND_PARAMS)
+    add_device(mut m, id, catalog.EQUALISER, [
+        (catalog.BAND_SHAPE, catalog.LOW_CUT.to_f64()), (catalog.BAND_FREQ, 80.0), (box + catalog.BAND_FREQ, 300.0), (box + catalog.BAND_GAIN, -2.0)
+        (presence + catalog.BAND_FREQ, 3800.0), (presence + catalog.BAND_GAIN, 2.0),
+    ])
+    // The compressor lifts the noise of the room too, so the pauses are made quieter first.
+    add_device(mut m, id, catalog.GATE, [(catalog.GATE_THRESHOLD, -48.0), (catalog.GATE_RATIO, 2.0), (catalog.GATE_FLOOR, -12.0), (catalog.GATE_RELEASE, 300.0)])
+    add_device(mut m, id, catalog.COMPRESSOR, [(catalog.COMP_THRESHOLD, -34.0), (catalog.COMP_RATIO, 3.5), (catalog.COMP_ATTACK, 8.0), (catalog.COMP_RELEASE, 200.0), (catalog.COMP_MAKEUP, 18.0)])
+    add_device(mut m, id, catalog.DE_ESSER, [(catalog.DE_ESS_RANGE, 6.0)])
+    id
+}

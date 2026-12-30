@@ -616,6 +616,8 @@ pub struct Model {
     pub song_key: SongKeyPanel = SongKeyPanel {}
     pub notepad: Notepad = Notepad {}
     pub finish: Finish = Finish {}
+    /// The template that plays in the list of templates.
+    pub template_heard: Option<Template> = .None
     pub match_song: MatchSong = MatchSong {}
     /// Audio being made to freeze or bounce.
     pub render: Option<Rendering> = .None
