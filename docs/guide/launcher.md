@@ -34,7 +34,14 @@ Bloodline asks before it replaces a cell. **Undo** works here too.
 Double-click the cell to open its notes again. It plays through the instrument and effects of its
 track. When it stops or changes, held notes are let go.
 
-A VST3 instrument cannot play notes in a cell yet. Copy the cell to the song to hear it.
+## Plugins
+
+Cells play through the VST3 plugins of their track, instruments included. Bloodline prepares them
+ahead, so a cell launches without a wait. Until then it says **Not ready**: a recording plays without
+the plugins, and notes for a VST3 instrument are silent. Changing a knob prepares the cells again.
+Prepared cells are kept in this browser and also play without the companion app.
+
+Plugins on groups, returns and the main track are not heard while a cell plays.
 
 ## Play
 

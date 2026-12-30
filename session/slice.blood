@@ -1,0 +1,71 @@
+/// Cutting an audio clip into slices, which may each move.
+namespace session
+
+/// Fades of a slice's cut edges, in seconds of the song.
+priv const SLICE_FADE_IN_S: f64 = 0.001
+priv const SLICE_FADE_OUT_S: f64 = 0.002
+/// Crossfade at a cut in the middle of a sound, which keeps its level.
+priv const SLICE_BLEND_S: f64 = 0.004
+
+/// A slice of a clip. It ends where the next one begins.
+@derive(Copy)
+pub struct Slice {
+    /// Where it begins in the clip, counted in its source from its left edge.
+    pub inside: f64
+    /// The beat it starts on.
+    pub start: f64
+    /// It begins with a hit. The slice before then fades out and this one fades in over `fade_in` seconds of the source.
+    pub hit: bool = false
+    pub fade_in: f64 = 0.0
+}
+
+/// Replaces an audio clip by slices of it, as one undo step, and returns their ids. The first one, which begins at 0, keeps
+/// the clip's id. A slice stops early where the next one starts, and none plays beyond the clip's old end. A cut that is no
+/// hit and where nothing moved gets a short crossfade, so the sound goes on there. Returns none, changing nothing, for
+/// another clip, slices out of order or outside the clip, a frozen track, or too many clips.
+pub fn Session.slice_clip(mut s: Session, id: u32, slices: [Slice]) -> Vec<u32> {
+    let .Some(i) = clip_index(s.p, id) else { return [] }
+    let c = s.p.clips[i].clone()
+    if is_notes(s, c) || slices.is_empty() || slices.len() > MAX_CLIPS || slices[0].inside != 0.0 { return [] }
+    let bpm = s.p.bpm
+    let old_end = c.end(bpm)
+    for k in 0..slices.len() {
+        let x = slices[k]
+        if !within(x.start, 0.0, MAX_BEATS) || !(x.inside < c.dur) || !within(x.fade_in, 0.0, c.dur) { return [] }
+        if k > 0 && !(x.inside > slices[k - 1].inside && x.start > slices[k - 1].start) { return [] }
+    }
+    let before = s.p.clone()
+    let speed = c.speed(bpm)
+    let parts: Vec<Clip> = []
+    for k in 0..slices.len() {
+        let x = slices[k]
+        let last = k + 1 == slices.len()
+        let part = Clip { start: x.start, offset: c.offset + x.inside, dur: (if last { c.dur } else { slices[k + 1].inside }) - x.inside, ..c.clone() }
+        let room = part.inside(if last { std.f64.max(old_end, x.start) } else { slices[k + 1].start }, bpm)
+        // A rounding error is no overlap.
+        if part.dur > room + 0.000001 { part.dur = room }
+        if part.dur < MIN_CLIP_S { continue }
+        if !parts.is_empty() {
+            let prev = parts.len() - 1
+            part.id = new_id(mut s.p)
+            part.fade_in = if x.hit { x.fade_in } else { SLICE_FADE_IN_S * speed }
+            part.cross_in = 0.0
+            if !x.hit && touch(s.p, parts[prev], part) {
+                part.fade_in = 0.0
+                part.cross_in = SLICE_BLEND_S
+                parts[prev].cross_out = SLICE_BLEND_S
+            } else { parts[prev].fade_out = SLICE_FADE_OUT_S * speed }
+        }
+        if !last {
+            part.fade_out = 0.0
+            part.cross_out = 0.0
+        }
+        parts.push(move part)
+    }
+    if parts.is_empty() { return [] }
+    for part in mut parts { fit_fades(mut part) }
+    let made = [part.id for part in parts]
+    s.p.clips.remove(i) catch { NotFound { .. } => return [] }
+    place(mut s.p, move parts)
+    if finish(mut s, move before) { made } else { [] }
+}
