@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **See only the keys you use while writing notes.** Fold hides the other rows, and shows a drum machine as its pads by name.
+  Open the notes of a clip first. [Fold: only the keys that are used, on or off](app) Read more in [Writing notes](notes.md).
 - **Export each part of the song as its own file.** Get several formats at once, with artist, title and a cover picture in the files.
   [Export each part of the song…](app) Read more in [Export](export.md).
 - **Hear the metronome over loud drums.** Right-click it for its level, three sounds, clicks between the beats, and clicks only

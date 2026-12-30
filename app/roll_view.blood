@@ -124,10 +124,11 @@ priv fn draw_roll_tools(mut v: ui.View<Msg>, r: Roll) {
         }
         button(mut v, "key", "${PITCH_NAMES[r.tonic.to_u64()]} ${ROLL_SCALES[r.scale].0}", .Plain, 112.0, 23.0, false, ask(.Open { menu: .Scale }))
         button(mut v, "scale", "Scale", if r.lock { .On } else { .Plain }, 57.0, 23.0, false, ask(.ToggleLock))
+        draw_fold_button(mut v, r)
         button(mut v, "quantise", "Quantise", .Plain, 60.0, 23.0, false, ask(.Quantise))
         value_button(mut v, "hear", "Hear notes while writing", "Hear", if r.hear { .On } else { .Plain }, 48.0, 23.0, ui.Font.aligned(11.0, 0, .Center), ask(.ToggleHear))
-        button(mut v, "out", "Zoom \u{2212}", .Plain, 46.0, 23.0, false, ask(.Zoom { closer: false }))
-        button(mut v, "in", "Zoom +", .Plain, 46.0, 23.0, false, ask(.Zoom { closer: true }))
+        value_button(mut v, "out", "Zoom \u{2212}", "\u{2212}", .Plain, 22.0, 23.0, ui.Font.aligned(13.0, 0, .Center), ask(.Zoom { closer: false }))
+        value_button(mut v, "in", "Zoom +", "+", .Plain, 22.0, 23.0, ui.Font.aligned(13.0, 0, .Center), ask(.Zoom { closer: true }))
         draw_parts_tools(mut v, r, r.parts_on)
         draw_change_button(mut v, r)
     }
@@ -162,8 +163,9 @@ priv fn is_black(pitch: i32) -> bool { match pitch % 12 { 1 | 3 | 6 | 8 | 10 => 
 priv fn draw_keys(mut v: ui.View<Msg>, r: Roll) {
     let bg = v.style(ui.Style { bg: .Some(rgb(PAPER)), clip_children: true })
     v.stack("keys", ui.Box { w: px(KEYS_W), h: .Fill, style: bg }) { mut v =>
-        let (low, high) = (r.pitch_at(r.grid_h()), r.pitch_at(0.0))
-        for p in low..high + 1 {
+        // Folded, black keys need a name too, because their neighbours may be missing.
+        let folded = !(r.fold is .Off)
+        for p in r.in_view() {
             let y = r.y_of(p)
             let pressed = r.key == .Some(p)
             if pressed || (r.drums.is_empty() && is_black(p)) { block(mut v, 0.0, y, KEYS_W - 1.0, PITCH_H - 1.0, rgb(if pressed { ON } else { EBONY })) }
@@ -171,22 +173,23 @@ priv fn draw_keys(mut v: ui.View<Msg>, r: Roll) {
             block(mut v, 0.0, y + PITCH_H - 1.0, KEYS_W, 1.0, rgb(SOFT_RULE))
         }
         block(mut v, KEYS_W - 1.0, 0.0, 1.0, r.grid_h(), rgb(RULE))
-        for p in low..high + 1 {
-            if !r.drums.is_empty() {
-                let key = p - catalog.DRUM_FIRST.to_i32()
-                if key >= 0 && key.to_u64() < r.drums.len() { write(mut v, r.drums[key.to_u64()], 6.0, r.y_of(p) + 1.0, KEYS_W - 8.0, 13.0, TEXT, ui.Font.sized(10.5, 0)) }
+        for p in r.in_view() {
+            let name = r.key_name(p)
+            let dark = r.key == .Some(p) || (r.drums.is_empty() && is_black(p))
+            if !name.is_empty() {
+                write(mut v, name, 6.0, r.y_of(p) + 1.0, KEYS_W - 8.0, 13.0, if dark { WHITE } else { TEXT }, ui.Font.sized(10.5, 0))
                 continue
             }
-            if is_black(p) { continue }
+            if !folded && (!r.drums.is_empty() || is_black(p)) { continue }
             let font = ui.Font.aligned(10.5, if p % 12 == 0 { ui.FACE_BOLD } else { 0 }, .Right)
-            write(mut v, pitch_text(p), 4.0, r.y_of(p) + 1.0, KEYS_W - 20.0, 13.0, if r.key == .Some(p) { WHITE } else if r.is_silent(p) { DIM_TEXT } else { TEXT }, font)
+            write(mut v, pitch_text(p), 4.0, r.y_of(p) + 1.0, KEYS_W - 20.0, 13.0, if dark { WHITE } else if r.is_silent(p) { DIM_TEXT } else { TEXT }, font)
         }
         let clear = invisible(mut v)
         v.button_box("press", "Piano keys", .Fill, .Fill, clear, ask(.Key { pitch: .None }))
         v.on_input(|move e| {
             let pitch = r.pitch_at(std.f64.clamp(e.y.to_f64(), 0.0, r.grid_h() - 1.0))
             match e.kind {
-                .Down { button: .Left, .. } => .Send(ask(.Key { pitch: .Some(pitch) }))
+                .Down { button: .Left, .. } => if r.on_row(e.y.to_f64()) { .Send(ask(.Key { pitch: .Some(pitch) })) } else { .Pass }
                 .Move => if r.key.is_some() && r.key != .Some(pitch) { .Send(ask(.Key { pitch: .Some(pitch) })) } else { .Pass }
                 .Up { .. } | .Cancel => .Send(ask(.Key { pitch: .None }))
                 _ => .Pass
@@ -306,9 +309,10 @@ priv fn Roll.paper_key(r: Roll) -> u64 {
 
 priv fn paint_paper(mut v: ui.View<Msg>, r: Roll) {
     let (w, h) = (r.grid_w(), r.grid_h())
-    let (low, high) = (r.pitch_at(h), r.pitch_at(0.0))
     let tones = r.in_scale()
-    for p in low..high + 1 {
+    // What lies above and below folded rows.
+    if r.rows_h() < h { block(mut v, 0.0, 0.0, w, h, rgb(LANE)) }
+    for p in r.in_view() {
         let ink = if r.lock { if tones[(p % 12).to_u64()] { PAPER_SCALE } else { PAPER_DARK } } else if is_black(p) { PAPER_DARK } else { PAPER }
         block(mut v, 0.0, r.y_of(p), w, PITCH_H - 1.0, rgb(ink))
         // Struck out, to look different from the row of a black key.
@@ -369,7 +373,7 @@ priv fn paint_behind(mut v: ui.View<Msg>, r: Roll, c: RollClip, strength: f64, b
         let x0 = std.f64.floor(r.x_of(from))
         let x1 = std.f64.max(x0 + 3.0, std.f64.floor(r.x_of(std.f64.min(c.to, from + n.length))))
         let y = r.y_of(n.pitch)
-        if x1 <= 0.0 || x0 >= w || y <= -PITCH_H || y >= h { continue }
+        if r.hides(n.pitch) || x1 <= 0.0 || x0 >= w || y <= -PITCH_H || y >= h { continue }
         let _ = v.paint_rect(ui.PaintRect {
             at: ui.Rect.new(x0.to_f32(), y.to_f32(), (x1 - x0).to_f32(), (PITCH_H - 1.0).to_f32())
             fill: hue.with_alpha(strength.to_f32()), border_w: border.to_f32(), border_color: edge.with_alpha(0.6)

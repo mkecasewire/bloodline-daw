@@ -60,6 +60,17 @@ reaches the clip boundary or another note of the same pitch.
 You hear a note while you draw, hold or drag it. Switch off **Hear** to write in silence. The
 piano keys on the left always play, and you can slide along them.
 
+## See only the keys you use
+
+**Fold** leaves out the keys that no open note clip uses, so a melody over four octaves fits in view. With
+**Scale** on, a second click on it shows all keys of the scale. The next click shows every key again.
+
+- A drum machine opens folded, with a row for each pad that has a sound. A sampled kit shows the names of its sounds.
+- Notes move up and down from row to row. To write on a key without a row, switch **Fold** off,
+  or type its name in **Pitch**.
+- A row whose last note is gone stays until you click on another row.
+- Bloodline remembers the choice for each track until you close the page or open another song.
+
 ## Enter exact values
 
 Click a selected note's value on the left. Press **Enter** to accept it or **Esc** to
