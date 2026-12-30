@@ -30,6 +30,7 @@ using namespace Steinberg::Vst;
 namespace {
 
 constexpr int BLOCK = 512;
+constexpr int METERS_MS = 33;
 
 struct Host : HostApplication {
 	tresult PLUGIN_API getName (String128 name) override {
@@ -95,6 +96,8 @@ private:
 	std::mutex edits_lock;
 	std::map<ParamID, ParamValue> edits, meters;
 	uint32_t edit_count {0};
+	// Whether the window will soon be told what is in `meters`.
+	bool telling {false};
 	// The knobs that the user holds in the window.
 	std::set<ParamID> held;
 	// The knobs that have moved in the window since the last audio. In some plugins that is heard, so their lanes speak again.
@@ -104,6 +107,10 @@ private:
 	// The audio thread uses these while it holds `audio`: the settings that a lane may move, and where lanes have them.
 	std::set<ParamID> movable;
 	std::map<ParamID, ParamValue> led;
+	// The plugin has moved its settings by itself, so its lanes speak again.
+	std::atomic<bool> relead {false};
+	// What `restartComponent` said since the main thread last looked.
+	std::atomic<int32> restarts {0};
 	// Which setting each MIDI controller moves, for plugins that have keys. The audio thread uses this too while it holds `audio`.
 	std::map<uint32_t, ParamID> wheels;
 
@@ -119,7 +126,8 @@ private:
 	void follow (std::stringstream& words);
 	std::string settings ();
 	std::string texts (std::stringstream& words);
-	void restart ();
+	void restart (int32 flags);
+	void tell_window (const std::map<ParamID, ParamValue>& values);
 	void tell_latency ();
 	void listen (bool on);
 	void send_event (const std::string& name, const std::string& more = "") {
@@ -134,8 +142,10 @@ private:
 	tresult PLUGIN_API performEdit (ParamID id, ParamValue value) override { if (!showing) edited ({{id, value}}); return kResultOk; }
 	tresult PLUGIN_API endEdit (ParamID id) override { hold (id, false); return kResultOk; }
 	tresult PLUGIN_API restartComponent (int32 flags) override {
-		post_to_main ([this] { restart (); });
-		if (flags & kParamValuesChanged) edited ({});
+		if (flags & kParamValuesChanged) { relead = true; edited ({}); }
+		// Being switched off and on interrupts the sound, and a plugin may say every moment that a value has changed.
+		flags &= kReloadComponent | kIoChanged | kLatencyChanged | kMidiCCAssignmentChanged;
+		if (flags && !restarts.fetch_or (flags)) post_to_main ([this] { restart (restarts.exchange (0)); });
 		return kResultOk;
 	}
 	tresult PLUGIN_API setDirty (TBool state) override { if (state) edited ({}); return kResultOk; }
@@ -285,13 +295,27 @@ void Plugin::hold (ParamID id, bool on) {
 
 /** Shows where lanes have their settings, soon and without holding up the audio. */
 void Plugin::follow (std::stringstream& words) {
-	std::lock_guard<std::mutex> guard (edits_lock);
+	std::map<ParamID, ParamValue> values;
 	ParamID id;
-	for (double value; words >> id >> value;) if (value >= 0 && value <= 1) meters[id] = value;
-	post_to_main ([this] { show_meters (); });
+	for (double value; words >> id >> value;) if (value >= 0 && value <= 1) values[id] = value;
+	tell_window (values);
 }
 
-void Plugin::restart () {
+/** Any thread. Values come with every piece of audio, and showing them all would leave the window no time to draw, so they are collected. */
+void Plugin::tell_window (const std::map<ParamID, ParamValue>& values) {
+	std::lock_guard<std::mutex> guard (edits_lock);
+	for (auto& v : values) meters[v.first] = v.second;
+	if (telling || meters.empty ()) return;
+	telling = true;
+	post_to_main_after_drawing (METERS_MS, [this] { show_meters (); });
+}
+
+void Plugin::restart (int32 flags) {
+	if (flags == kMidiCCAssignmentChanged) {
+		std::lock_guard<std::mutex> guard (audio);
+		find_wheels ();
+		return;
+	}
 	{
 		std::lock_guard<std::mutex> guard (audio);
 		switch_on (false);
@@ -405,6 +429,7 @@ void Plugin::process (Bytes& message) {
 	std::map<ParamID, ParamValue> moved;
 	{
 		std::lock_guard<std::mutex> guard (audio);
+		if (relead.exchange (false)) led.clear ();
 		// A setting that the plugin no longer has does nothing.
 		lines.erase (std::remove_if (lines.begin (), lines.end (), [&] (Line& l) {
 			if (l.setting < CONTROLLER) return !movable.count (l.setting);
@@ -493,10 +518,7 @@ void Plugin::process (Bytes& message) {
 	for (uint32_t i = 0; i < head.frames * 2; i++) if (!std::isfinite (samples[i])) samples[i] = 0;
 	memcpy (message.data (), &head, sizeof head);
 	pipe.send (Pipe::BINARY, message.data (), message.size ());
-	if (!moved.empty ()) {
-		{ std::lock_guard<std::mutex> guard (edits_lock); for (auto& m : moved) meters[m.first] = m.second; }
-		post_to_main ([this] { show_meters (); });
-	}
+	if (!moved.empty ()) tell_window (moved);
 }
 
 void Plugin::serve () {
@@ -688,6 +710,7 @@ void Plugin::show_meters () {
 	{
 		std::lock_guard<std::mutex> guard (edits_lock);
 		now.swap (meters);
+		telling = false;
 		for (auto id : held) now.erase (id);
 	}
 	showing = true;
