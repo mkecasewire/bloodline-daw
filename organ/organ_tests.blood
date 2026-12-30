@@ -1,0 +1,264 @@
+/// Measurements use rendered samples, independent of the oscillator state.
+namespace organ
+
+priv fn make_keys(kind: Kind, rate: f32) -> Instrument {
+    let .Some(i) = Instrument.new(kind, rate) else { assert false; return make_keys(kind, rate) }
+    i
+}
+
+priv fn frames(mut i: Instrument, count: u64, block: u64) -> (Vec<f32>, Vec<f32>) {
+    let l = Vec.filled(count, 0.0f32)
+    let r = Vec.filled(count, 0.0f32)
+    let at = 0u64
+    while at < count {
+        let end = std.num.min(count, at + block)
+        assert i.render(mut l[at..end], mut r[at..end], [], [])
+        at = end
+    }
+    (l, r)
+}
+
+priv fn piano_hz(key: u32) -> f64 { 440.0 * std.f64.pow(2.0, (key.to_f64() - 69.0) / 12.0) }
+
+// Measure phase against a reference sine with a four-term Blackman-Harris window.
+// The phase difference of adjacent windows gives the fine tuning error.
+priv fn phase_error(xs: [f32], step: f64, offset: u64) -> f64 {
+    let real = 0.0f64
+    let imag = 0.0f64
+    let (s, c) = std.f64.sin_cos(std.f64.TAU * step)
+    let (sin_ref, cos_ref) = std.f64.sin_cos(std.f64.TAU * step * offset.to_f64())
+    let (sw, cw) = std.f64.sin_cos(std.f64.TAU / xs.len.to_f64())
+    let u = 1.0f64
+    let v = 0.0f64
+    for x in xs {
+        let w = 0.35875 - 0.48829 * u + 0.14128 * (2.0 * u * u - 1.0) - 0.01168 * u * (4.0 * u * u - 3.0)
+        real += w * x.to_f64() * cos_ref
+        imag -= w * x.to_f64() * sin_ref
+        let a = cos_ref * c - sin_ref * s
+        sin_ref = sin_ref * c + cos_ref * s
+        cos_ref = a
+        let b = u * cw - v * sw
+        v = v * cw + u * sw
+        u = b
+    }
+    // A missing fundamental or an octave error must not pass by a phase coincidence.
+    assert std.f64.hypot(real, imag) > xs.len.to_f64() * 0.01
+    std.f64.atan2(imag, real)
+}
+
+@timeout(ms: 120000)
+test "all MIDI keys stay within two hundredths of a cent at 44100 and 48000 Hz" {
+    for kind in [Kind.Organ, Kind.Piano] {
+        let worst = 0.0f64
+        for rate in [44100.0f32, 48000.0] {
+            for key in 0..128u32 {
+                let i = make_keys(kind, rate)
+                assert i.note_on(key, 0.9)
+                let step = piano_hz(key) / rate.to_f64()
+                let n = std.num.max(1024u64, std.f64.ceil(6.0 / step).to_u64())
+                let (l, _) = frames(mut i, 256 + 2 * n, 4096)
+                let a = phase_error(l[256..256 + n], step, 0)
+                let b = phase_error(l[256 + n..256 + 2 * n], step, n)
+                let cycles = (b - a) / std.f64.TAU
+                let drift = cycles - std.f64.round(cycles)
+                let cents = 1200.0 * std.f64.log2(1.0 + drift / (step * n.to_f64()))
+                worst = std.f64.max(worst, cents.abs())
+                assert cents.abs() < 0.02
+            }
+        }
+        let _ = dbg(worst)
+    }
+}
+
+// The rotary speaker and tremolo are deliberately bypassed here. Their sidebands are wanted.
+// Inspect every FFT bin except six bins either side of each intended, in-band partial.
+priv fn spur_db(xs: [f32], hz: f64, rate: f64, kind: Kind) -> f64 {
+    let re = Vec.filled(xs.len, 0.0f32)
+    let im = Vec.filled(xs.len, 0.0f32)
+    for j in 0..xs.len {
+        let a = std.f64.TAU * j.to_f64() / xs.len.to_f64()
+        let w = 0.35875 - 0.48829 * std.f64.cos(a) + 0.14128 * std.f64.cos(2.0 * a) - 0.01168 * std.f64.cos(3.0 * a)
+        re[j] = xs[j] * w.to_f32()
+    }
+    audio.fft_radix2_inplace(mut re, mut im, xs.len)
+    let loud = 0.0f64
+    let stray = 0.0f64
+    for j in 0..xs.len / 2 {
+        let f = rate * j.to_f64() / xs.len.to_f64()
+        let bin = rate / xs.len.to_f64()
+        let power = re[j].to_f64() * re[j].to_f64() + im[j].to_f64() * im[j].to_f64()
+        let expected = false
+        if kind == .Organ {
+            for ratio in [0.5f64, 1.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0] {
+                if (f - ratio * hz).abs() < 6.0 * bin || (f - 3.0 * ratio * hz).abs() < 6.0 * bin { expected = true }
+            }
+        } else {
+            for ratio in [1.0f64, 2.0, 3.0, 6.266893] {
+                if (f - ratio * hz).abs() < 6.0 * bin { expected = true }
+            }
+        }
+        if expected { loud = std.f64.max(loud, power) } else { stray = std.f64.max(stray, power) }
+    }
+    assert loud > 1.0
+    10.0 * std.f64.log10(std.f64.max(1.0e-20, stray / loud))
+}
+
+@timeout(ms: 120000)
+test "no folded partial above minus 60 dBc at full drive and pickup" {
+    for kind in [Kind.Organ, Kind.Piano] {
+        let worst = -200.0f64
+        for sr in [44100.0f32, 48000.0] {
+            for key in [60u32, 72, 83, 91, 100, 105, 110, 115, 119, 124, 127] {
+                let i = make_keys(kind, sr)
+                if kind == .Organ {
+                    for bar in 0..9u32 { assert i.set(bar, 8.0) }
+                    assert i.set(DRIVE, 1.0)
+                } else {
+                    assert i.set(HARDNESS, 1.0)
+                    assert i.set(PICKUP, 1.0)
+                }
+                assert i.note_on(key, 1.0)
+                let (l, _) = frames(mut i, 32768, 4096)
+                let db = spur_db(l[16384..32768], piano_hz(key), sr.to_f64(), kind)
+                worst = std.f64.max(worst, db)
+                assert db < -60.0
+            }
+        }
+        let _ = dbg(worst)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn exercise(mut i: Instrument, kind: Kind) {
+    let rng = std.rand.seeded(913)
+    let l = [0.0f32; 16]
+    let r = [0.0f32; 16]
+    for event in 0..10000u64 {
+        let key = rng.below(128).to_u32()
+        assert i.note_on(key, rng.unit())
+        if event % 3 == 0 { i.note_off(key) }
+        if event % 10 == 0 { i.note_off(rng.below(128).to_u32()) }
+        if event % 17 == 0 { assert i.set(if kind == .Organ { DRIVE } else { PICKUP }, rng.unit()) }
+        if event % 119 == 0 { assert i.load_preset(if kind == .Organ { 2 } else { 6 }) }
+        l = [0.0; 16]
+        r = [0.0; 16]
+        assert i.render(mut l, mut r, [], [])
+        for j in 0..16 { assert l[j].is_finite() && r[j].is_finite() }
+    }
+    i.release_all()
+    for _ in 0..1000 { assert i.render(mut l, mut r, [], []) }
+    assert !i.active()
+}
+
+@timeout(ms: 120000)
+test "10000 random notes per instrument leave none stuck and allocate nothing" {
+    for kind in [Kind.Organ, Kind.Piano] {
+        let i = make_keys(kind, 48000.0)
+        exercise(mut i, kind)
+    }
+}
+
+test "all presets make sound and give identical output split into blocks" {
+    assert preset_count() >= 8 && preset(preset_count()) is .None
+    for p in 0..preset_count() {
+        let .Some(patch) = preset(p) else { assert false; return }
+        let a = make_keys(patch.kind, 48000.0)
+        let b = make_keys(patch.kind, 48000.0)
+        assert a.load_preset(p) && b.load_preset(p)
+        assert a.note_on(57, 0.9) && b.note_on(57, 0.9)
+        let (l, r) = frames(mut a, 4096, 4096)
+        let (u, v) = frames(mut b, 4096, 17)
+        assert l == u && r == v
+        assert l.any({ x => x.abs() > 0.05 })
+        assert r.all({ x => x.abs() < 1.0 })
+        if patch.kind == .Organ && patch.values[12] > 0.0 { assert l != r }
+    }
+}
+
+test "bad input is refused and invalid buffers stay untouched" {
+    assert Instrument.new(.Organ, std.f32.NAN) is .None
+    assert Instrument.new(.Piano, 192001.0) is .None
+    let i = make_keys(.Organ, 8000.0)
+    assert !i.load_preset(7) && !i.load_preset(8)
+    assert !i.set(FAST, 0.5) && !i.set(DRAWBAR, 8.01)
+    assert !i.set(HARDNESS, 0.5) && !i.set(std.u32.MAX, 0.0)
+    assert !i.note_on(128, 0.5)
+    for bad in [std.f64.NAN, std.f64.INFINITY, -0.01, 1.01] {
+        assert !i.note_on(60, bad) && !i.set(CLICK, bad)
+    }
+    let a = Vec.filled(4097, 1.0f32)
+    let b = a.clone()
+    assert !i.render(mut a, mut b, [], [])
+    assert !i.render(mut a[0..128], mut b[0..129], [], [])
+    assert !i.render(mut a[0..128], mut b[0..128], [], [0.0])
+    assert a == b
+}
+
+priv fn at_frequency(xs: [f32], hz: f64) -> f64 {
+    let re = 0.0f64
+    let im = 0.0f64
+    for j in 0..xs.len {
+        let phase = std.f64.TAU * hz * j.to_f64() / 48000.0
+        re += xs[j].to_f64() * std.f64.cos(phase)
+        im += xs[j].to_f64() * std.f64.sin(phase)
+    }
+    2.0 * std.f64.hypot(re, im) / xs.len.to_f64()
+}
+
+test "each stop contributes its own frequency and drive adds a third" {
+    let ratios = [0.5f64, 1.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0]
+    for k in 0..9u32 {
+        let i = make_keys(.Organ, 48000.0)
+        assert i.set(2, 0.0) && i.set(k, 8.0) && i.note_on(69, 1.0)
+        let (clean, _) = frames(mut i, 4900, 128)
+        let hz = ratios[k.to_u64()] * 440.0
+        assert at_frequency(clean[100..4900], hz) > 0.29
+        assert at_frequency(clean[100..4900], 3.0 * hz) < 0.0001
+        assert i.set(DRIVE, 1.0)
+        let (driven, _) = frames(mut i, 5300, 128)
+        assert at_frequency(driven[500..5300], 3.0 * hz) > 0.09
+    }
+}
+
+test "hammer velocity changes the harmonic balance and tremolo adds the chosen sidebands" {
+    let ratios: Vec<f64> = []
+    for velocity in [0.2f64, 1.0] {
+        let i = make_keys(.Piano, 48000.0)
+        assert i.set(HARDNESS, 0.0) && i.set(PICKUP, 1.0) && i.note_on(69, velocity)
+        let (xs, _) = frames(mut i, 4900, 128)
+        ratios.push(at_frequency(xs[100..4900], 880.0) / at_frequency(xs[100..4900], 440.0))
+    }
+    assert ratios[1] > 4.0 * ratios[0]
+    let i = make_keys(.Piano, 48000.0)
+    assert i.set(TREMOLO, 1.0) && i.set(TREMOLO_HZ, 8.0) && i.note_on(69, 1.0)
+    let (xs, _) = frames(mut i, 24000, 256)
+    assert at_frequency(xs, 448.0) > 0.04 && at_frequency(xs, 432.0) > 0.04
+}
+
+test "the rotor accelerates over the requested time then stays at fast speed" {
+    let i = make_keys(.Organ, 48000.0)
+    assert i.set(ROTOR, 1.0) && i.set(FAST, 1.0) && i.set(SPIN_TIME, 0.5)
+    assert i.note_on(69, 1.0)
+    let (l, r) = frames(mut i, 48001, 128)
+    for k in [12000u64, 24000, 36000, 48000] {
+        // At these whole cycles of A4 only the rotor's phase offset contributes.
+        let t = k.to_f64() / 48000.0
+        let ramp = std.f64.min(0.5, t)
+        let angle = 0.8 * ramp + 5.6 * ramp * ramp + 6.4 * (t - ramp)
+        let wave = std.f64.sin(std.f64.TAU * angle)
+        let expected = 0.3 * std.f64.sin(std.f64.TAU * 440.0 * 0.105 / 343.0 * wave)
+        assert (l[k].to_f64() - expected * (1.0 + 0.3 * wave)).abs() < 0.0003
+        assert (r[k].to_f64() + expected * (1.0 - 0.3 * wave)).abs() < 0.0003
+    }
+}
+
+test "contact click and percussion die away independently" {
+    let i = make_keys(.Organ, 48000.0)
+    assert i.set(2, 0.0) && i.set(CLICK, 1.0) && i.set(PERCUSSION, 1.0)
+    assert i.note_on(69, 1.0)
+    let (xs, _) = frames(mut i, 24000, 64)
+    assert at_frequency(xs[0..1200], 2640.0) > 0.003
+    assert at_frequency(xs[2400..4800], 2640.0) < 0.001
+    assert at_frequency(xs[2400..4800], 1320.0) > 0.1
+    assert at_frequency(xs[21600..24000], 1320.0) < 0.003
+}
