@@ -195,12 +195,13 @@ test "the handle of the filter moves cutoff and resonance together, as one undo 
     let r = instrument_rig(catalog.SYNTH)
     let before = r.m.song.save()
     let (cutoff, resonance) = (turned_to(r, catalog.SYNTH_CUTOFF), turned_to(r, catalog.SYNTH_RESONANCE))
-    // The picture is below the resonance and the kind of the filter, in the second column.
-    let (x, y, w, _) = r.control("Resonance")
+    // The picture is on the left of the cutoff, above the kinds of the filter.
+    let (x, y, _, _) = r.control("Cutoff")
+    let left = r.control("Low pass").0 - 1.0
     let .Some(p) = catalog.param(catalog.SYNTH, catalog.SYNTH_CUTOFF) else { assert false; return }
-    let high = voice_row(r.m) * 2.0 - 6.0
-    let at = (x + 10.0 + (w - 20.0) * travel_of(p, cutoff), y + 3.0 * voice_row(r.m) + 10.0 + (high - 20.0) * (1.0 - resonance))
-    r.drag(0, at, (at.0 - 40.0, at.1 - 25.0))
+    let (w, high) = (x - 8.0 - left, r.m.section_room() - CHOICE_H - 6.0)
+    let at = (left + 10.0 + (w - 20.0) * travel_of(p, cutoff), y + 10.0 + (high - 20.0) * (1.0 - resonance))
+    r.drag(0, at, (at.0 - 40.0, at.1 - 0.5 * (high - 20.0)))
     assert turned_to(r, catalog.SYNTH_CUTOFF) < cutoff && turned_to(r, catalog.SYNTH_RESONANCE) > resonance + 0.4
     one_step(mut r, before)
     r.drag(0, at, (at.0 + 900.0, at.1 + 900.0))

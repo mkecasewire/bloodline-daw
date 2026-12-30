@@ -59,7 +59,7 @@ priv fn synth_choices(kind: u32, index: u32) -> Vec<str> {
 
 /// Whether a setting of a synth changes nothing because another one is at rest.
 priv fn synth_idle(kind: u32, index: u32, p: [f64]) -> bool {
-    if kind == catalog.SYNTH { return p[catalog.SYNTH_UNISON.to_u64()] == 1.0 && (index == catalog.SYNTH_SPREAD || index == catalog.SYNTH_STEREO) }
+    if kind == catalog.SYNTH { return synth_rests(index, p) }
     if kind == catalog.FM {
         return p[catalog.FM_UNISON.to_u64()] == 1.0 && (index == catalog.FM_SPREAD || index == catalog.FM_STEREO)
             || p[catalog.FM_FILTER.to_u64()] == 0.0 && index > catalog.FM_FILTER && index <= catalog.FM_RESONANCE
