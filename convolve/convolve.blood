@@ -1,0 +1,2 @@
+/// Plays sound through recorded or calculated impulse responses.
+namespace convolve
