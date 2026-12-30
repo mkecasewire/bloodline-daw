@@ -279,7 +279,8 @@ priv fn pedal_end(pedal: [ableton.Point], end: f64, last: f64) -> f64 {
         if pedal[i].value >= 64.0 { continue }
         if i == 0 { return std.f64.min(pedal[i].time, last) }
         let (a, b) = (pedal[i - 1], pedal[i])
-        let from = std.f64.max(a.time, end)
+        // The point before it can lie beyond `last` too.
+        let from = std.f64.min(std.f64.max(a.time, end), last)
         return std.f64.clamp(if a.value > b.value { a.time + (b.time - a.time) * ((a.value - 64.0) / (a.value - b.value)) } else { b.time }, from, last)
     }
     last

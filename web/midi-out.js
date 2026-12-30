@@ -97,7 +97,7 @@ export function createMidiOut({
   function heardAt(time) {
     const audio = context()
     if (!audio || !Number.isFinite(time)) return now()
-    const stamp = outputTimestamp(audio)
+    const stamp = audio.getOutputTimestamp && outputTimestamp(audio)
     if (stamp?.performanceTime > 0) return stamp.performanceTime + (time - stamp.contextTime) * 1000
     return now() + (time - audio.currentTime + (outputDelay(audio) || audio.baseLatency || 0)) * 1000
   }

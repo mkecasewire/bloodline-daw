@@ -25,6 +25,11 @@ Build with `-DTEST_PLUGIN=ON`, copy `Rude.vst3` into a folder `VST3` next to the
 `node companion/check.mjs <path to BloodlineCompanion.exe>` with Node 22. `node --test web/companion.test.mjs` tests the page's
 side alone.
 
+## The search for Live sets
+
+It lists folders and opens no files. The music, documents and desktop folders come first, with all that is in them. Then come the
+drives, the one with Windows last, each level of folders before the next, so that one full folder does not hold up the others.
+
 ## Files
 
 The list of plugins, the paired pages and whether they may find Live sets are in `%LOCALAPPDATA%\Bloodline Companion`. Nothing else is written, and nothing is
