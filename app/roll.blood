@@ -286,6 +286,18 @@ pub fn Roll.turn_to(mut r: Roll, id: u32) {
     r.clamp()
 }
 
+/// Selects only the note that starts at a place in the list, and brings it into view.
+pub fn Roll.go_to(mut r: Roll, start: f64, pitch: i32) {
+    if r.zoom <= 0.0 { return }
+    for i in 0..r.list.len() { r.picked[i] = r.list[i].start == start && r.list[i].pitch == pitch }
+    let x = r.x_of(start + r.origin)
+    if x < 0.0 || x > r.grid_w() - 20.0 { r.left = start + r.origin - r.grid_w() / 4.0 / r.zoom }
+    let y = r.y_of(pitch)
+    if y < 0.0 || y + PITCH_H > r.grid_h() { r.top += y - (r.grid_h() - PITCH_H) / 2.0 }
+    r.clamp()
+    r.revision += 1
+}
+
 /// Puts the notes in the middle between the top and the bottom.
 pub fn Roll.centre(mut r: Roll) {
     let (low, high) = if r.list.is_empty() && !r.drums.is_empty() { (r.first_key, r.first_key + 9) } else if r.list.is_empty() { (66i32, 66i32) } else { reach(r.list) }

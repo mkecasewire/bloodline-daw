@@ -296,7 +296,7 @@ priv fn Model.follow_clips(mut m: Model) {
 }
 
 // The keys that the tuning of the song leaves out on a track; none for drums, which do not follow it.
-priv fn Model.silent_keys(m: Model, track: u32) -> Vec<bool> {
+fn Model.silent_keys(m: Model, track: u32) -> Vec<bool> {
     let p = m.song.project()
     let drums = m.song.track(track) is .Some(t) && t.instrument is .Some(x) && x.kind == catalog.DRUMS
     if drums || p.tuning.is_none() { return [] }
@@ -351,6 +351,8 @@ priv fn Model.roll_clips(m: Model, ids: Vec<u32>) -> Vec<RollClip> {
 /// Asks the host for the note that is held in the editor, once for each change. A recording hears only what is played.
 pub fn Model.sound_written(mut m: Model) {
     let now = if m.notes is .Some(n) && n.roll.sounding() is .Some((pitch, velocity)) && !m.taking() && m.live_track() != 0 {
+        pitch.to_f64() * 128.0 + std.f64.round(velocity * 127.0)
+    } else if m.checked_sound() is .Some((pitch, velocity)) && !m.taking() && m.live_track() != 0 {
         pitch.to_f64() * 128.0 + std.f64.round(velocity * 127.0)
     } else if m.zone_sound() is .Some((key, velocity)) && !m.taking() { key.to_f64() * 128.0 + velocity.to_f64() } else { -1.0 }
     if now == m.written { return }

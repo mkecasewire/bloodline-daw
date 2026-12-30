@@ -132,6 +132,26 @@ cancel. Double-clicking a note opens **Pitch**.
 With several notes selected, changing pitch or start moves them together.
 Typing a length or velocity gives them all that value.
 
+## Find wrong notes
+
+Imported and recorded notes often hold mistakes that are hard to see. Right-click a note clip and choose
+**Notes › Check the notes…**, or find it with **Ctrl+K**. Choose **Clip**, **Track** or **Song** at the top.
+
+| Kind | What it lists |
+| --- | --- |
+| Doubles | Two notes on one key at almost the same time |
+| Overlaps on one key | A note that still sounds when the next one on its key begins |
+| Tiny notes | Notes shorter than 15 ms, but not drums |
+| Without a sound | Notes on keys that the instrument, or the tuning of the song, leaves silent |
+| Nearly silent | A velocity of 5 or less |
+| Off the beat | A few notes beside the beat, where nearly all others are on it |
+| Outside key or chord | Notes outside the key of the song, or long ones that rub against its [chord](chords.md) |
+
+Click a kind, then a note. The note editor opens at that note and plays it.
+
+**Repair** takes out doubles and tiny notes and ends overlaps, all in one undo step. The other kinds are only
+shown, because they can be right. Choose **Is meant so** for those, and they stay out of the list while the clip is open.
+
 ## Set the timing and key
 
 Open the grid menu beside **Draw**. Choose quarters, eighths, sixteenths or
