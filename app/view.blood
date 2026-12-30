@@ -181,6 +181,7 @@ pub fn status_text(m: Model) -> str {
         .Device { .. } => "Drag a name to reorder or onto a track, with Ctrl to copy. Right-click for more."
         .Setting { .. } => "Drag to change; hold Shift first for fine changes. Double-click a value to type it."
         .Band { .. } => "Drag sideways for the frequency, up or down for the gain. Hold Shift first for fine changes."
+        .Handle { index, .. } => m.handle_hint(index)
         .Steps => if m.draws_points() { "Drag a point, or press beside the line to add one. Double-click a point to remove it." } else { "Drag across the steps to draw them." }
         .None => if m.launch.open { m.launcher_hint() } else if m.launched() { "The launcher plays instead of the song on some tracks. Press ${m.key_or("G", "Launch")}, then All back, to return." } else if m.mixer { "Click a strip to select its track. ${m.key_or("M", "The Mixer button")} goes back to the arrangement." } else { "${m.key_or("Space", "Play")} plays from the start marker. ${m.key_or("Ctrl+K", "The search")} finds any command. Press ? for all shortcuts." }
     }
@@ -191,7 +192,7 @@ pub fn Model.cursor(m: Model) -> u32 {
     if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) { return n.roll.cursor() }
     if m.auto_touched() is .Some(i) { return m.autos.open[i].auto.cursor() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
-        .Header { .. } | .LoopBar | .Part { .. } | .File { .. } | .Builtin { .. } | .Cell { .. } | .Head { .. } | .Device { .. } | .Band { .. } => 1
+        .Header { .. } | .LoopBar | .Part { .. } | .File { .. } | .Builtin { .. } | .Cell { .. } | .Head { .. } | .Device { .. } | .Band { .. } | .Handle { .. } => 1
         .Slip { .. } | .Edge { .. } | .Seam { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
         .Fade { .. } | .DetailFade { .. } => 3
         .Level { .. } | .AddLevel { .. } => 1

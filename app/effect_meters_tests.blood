@@ -106,10 +106,8 @@ test "the curve says what the settings do, and its threshold can be dragged" {
 priv fn transfer_spot(r: Rig) -> (f64, f64, f64, f64) {
     let .Some(d) = r.m.dock else { return (0.0, 0.0, 1.0, 1.0) }
     let .Some(x) = r.m.song.device(d.device) else { return (0.0, 0.0, 1.0, 1.0) }
-    let (columns, each) = r.m.columns(x)
-    let left = FILES_W + 12.0 + columns.to_f64() * (each + CELL_GAP)
-    let w = std.f64.min(TRANSFER_W, r.m.w - FILES_W - 24.0 - columns.to_f64() * (each + CELL_GAP))
-    (left + 30.0, r.m.dock_top() + 1.0 + TABS_H + TITLE_H + 6.0, w - 38.0, r.m.dock_h() - TABS_H - TITLE_H - 37.0)
+    let .Some(c) = r.m.picture_plot(x.to_owned()) else { return (0.0, 0.0, 1.0, 1.0) }
+    (c.x, c.y, c.w, c.h)
 }
 
 test "the equaliser and every other effect draw their values" {

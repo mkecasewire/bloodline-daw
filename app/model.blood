@@ -83,6 +83,8 @@ pub enum Grab {
     Device { id: u32 }
     Setting { id: u32, index: u32, strip: bool }
     Band { id: u32, band: u64 }
+    /// A handle in the picture of an effect.
+    Handle { id: u32, index: u32 }
     Steps
 }
 
