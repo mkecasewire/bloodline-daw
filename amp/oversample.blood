@@ -1,0 +1,84 @@
+/// The filters that bring the sound to a higher rate and back, so that the harmonics of a bend do not fold.
+///
+/// Both channels go through together: the left one is lane 0 of each vector and the right one lane 1. The other two
+/// lanes stay at zero.
+namespace amp
+
+/// A halfband filter that doubles or halves the rate: two branches of allpass sections. Two sections per branch are
+/// enough between the higher rates, where nothing audible is near the edge. Next to the device's own rate it takes
+/// four: harmonics just above the audible range would fold back into it through a softer edge, `audio.HalfbandPoly`
+/// included. The coefficients are from the formula for elliptic halfband filters by Valenzuela and Constantinides (IEE
+/// Proceedings G, 1983).
+@derive(Copy)
+priv struct Halfband {
+    a: [simd<f32, 4>; 5]
+    b: [simd<f32, 4>; 5]
+    late: simd<f32, 4>
+}
+
+/// Transition 0.01 of the higher rate: 69 dB from 0.26 of it up.
+priv const EVEN: [f32; 4] = [0.07711508, 0.48207063, 0.79682047, 0.94125143]
+priv const ODD: [f32; 4] = [0.26596853, 0.66510415, 0.88410151, 0.98200541]
+/// Transition 0.12: 76 dB from 0.37 up.
+priv const EVEN_WIDE: [f32; 2] = [0.07076595, 0.51316757]
+priv const ODD_WIDE: [f32; 2] = [0.25785308, 0.81731735]
+
+priv fn new_halfband() -> Halfband {
+    let zero = std.simd.f32x4.splat(0.0)
+    Halfband { a: [zero; 5], b: [zero; 5], late: zero }
+}
+
+/// One allpass section, whose output goes where the next one keeps its last input.
+@inline
+priv fn section_step(c: f32, mut z: [simd<f32, 4>; 5], i: u64, x: simd<f32, 4>) -> simd<f32, 4> {
+    let y = z[i] + std.simd.f32x4.splat(c) * (x - z[i + 1])
+    z[i] = x
+    y
+}
+
+@inline
+priv fn steep(c: [f32; 4], mut z: [simd<f32, 4>; 5], x: simd<f32, 4>) -> simd<f32, 4> {
+    let a = section_step(c[0], mut z, 0, x)
+    let b = section_step(c[1], mut z, 1, a)
+    let d = section_step(c[2], mut z, 2, b)
+    let y = section_step(c[3], mut z, 3, d)
+    z[4] = y
+    y
+}
+
+@inline
+priv fn wide(c: [f32; 2], mut z: [simd<f32, 4>; 5], x: simd<f32, 4>) -> simd<f32, 4> {
+    let a = section_step(c[0], mut z, 0, x)
+    let y = section_step(c[1], mut z, 1, a)
+    z[2] = y
+    y
+}
+
+@inline
+priv fn halve_steep(mut h: Halfband, x0: simd<f32, 4>, x1: simd<f32, 4>) -> simd<f32, 4> {
+    let y = steep(EVEN, mut h.a, x0) + steep(ODD, mut h.b, h.late)
+    h.late = x1
+    std.simd.f32x4.splat(0.5) * y
+}
+
+@inline
+priv fn halve_wide(mut h: Halfband, x0: simd<f32, 4>, x1: simd<f32, 4>) -> simd<f32, 4> {
+    let y = wide(EVEN_WIDE, mut h.a, x0) + wide(ODD_WIDE, mut h.b, h.late)
+    h.late = x1
+    std.simd.f32x4.splat(0.5) * y
+}
+
+/// `settled` for a vector.
+@inline
+priv fn settled4(x: simd<f32, 4>) -> simd<f32, 4> {
+    std.simd.f32x4.select(std.simd.f32x4.abs(x) < std.simd.f32x4.splat(1.0e-20), std.simd.f32x4.splat(0.0), x)
+}
+
+priv fn settle_halfband(mut h: Halfband) {
+    for x in mut h.a { x = settled4(x) }
+    for x in mut h.b { x = settled4(x) }
+    h.late = settled4(h.late)
+}
+
+/// How many times the device's rate the stages run at: 352.8 kHz or more for the usual rates.
+priv fn oversampling(rate: f64) -> u64 { if rate <= 50_000.0 { 8 } else if rate <= 100_000.0 { 4 } else { 2 } }
