@@ -575,6 +575,9 @@ try {
 
 if (openingError) storageProblem(openingError)
 
+// The effects on notes that the audio engine knows, as text.
+let noteEffects = ''
+
 /** Runs after every step of the interface. */
 function onFrame() {
   if (!ui || appFailed) return
@@ -605,7 +608,10 @@ function update() {
   selectPreview()
   spectrum(ui)
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
-  livePlay.setTrack(ui.exports.app_live_track(ui.handle))
+  const track = ui.exports.app_live_track(ui.handle)
+  // The notes on the track before end first, through its own effects.
+  livePlay.setTrack(track)
+  changeNotes(track)
   const now = ui.exports.app_revision(ui.handle)
   if (now === revision) return
   problems.step('edit')
@@ -622,6 +628,15 @@ function update() {
   saveTimer = setTimeout(saveNow, SAVE_DELAY_MS)
   // Telling the app draws it again, which a drag must not pay for on every move.
   if (saveState !== SAVE.saving) sendHostState(SAVE.saving)
+}
+
+/** Tells the audio engine which effects change the notes that are played by hand, if that is new. */
+function changeNotes(track) {
+  const words = pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_note_effects(ui.handle, ptr, length))
+  const key = words.length ? `${track}:${words}` : ''
+  if (key === noteEffects) return
+  noteEffects = key
+  audio.noteEffects(track, words)
 }
 
 function perform(effect, argument) {

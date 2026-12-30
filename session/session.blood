@@ -367,7 +367,7 @@ priv fn same_routes(a: Track, b: Track) -> bool {
     for i in 0..a.sends.len() {
         if a.sends[i].id != b.sends[i].id || a.sends[i].to != b.sends[i].to { return false }
     }
-    a.lanes == b.lanes && a.frozen == b.frozen && same_chain(track_devices(a), track_devices(b))
+    a.lanes == b.lanes && a.frozen == b.frozen && same_notes(a.effects, b.effects) && same_chain(track_devices(a), track_devices(b))
 }
 
 // Ends an edit that began from `before`: records the undo step unless a gesture is open.

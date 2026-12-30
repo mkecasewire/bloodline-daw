@@ -189,7 +189,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             }
             m.song.commit()
         }
-        .Set { index, value } => { let _ = write_setting(mut m, d.device, index, value) }
+        .Set { index, value } => if !start_own_scale(mut m, d.device, index, value) { let _ = write_setting(mut m, d.device, index, value) }
         .Follow { track } => {
             let before = if m.song.device(d.device) is .Some(x) { x.key_before } else { false }
             let _ = m.song.set_device_key(d.device, track, before)
@@ -206,6 +206,32 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             let _ = write_setting(mut m, d.device, index, value_at(p, travel_of(p, value) + if up { by } else { -by }))
         }
     }
+}
+
+// A scale of one's own begins with the notes of the scale before it, so that nothing changes yet.
+priv fn start_own_scale(mut m: Model, id: u32, index: u32, value: f64) -> bool {
+    if index != catalog.SCALE_SCALE || value != catalog.SCALE_OWN.to_f64() { return false }
+    let old = if m.song.device(id) is .Some(x) && x.kind == catalog.NOTE_SCALE { x.params[index.to_u64()] } else { return false }
+    if old == value { return true }
+    let map = notefx.scale_map(old.to_u32())
+    m.song.begin()
+    for i in 0..12u32 { m.song.set_device_param(id, catalog.SCALE_MAP + i, map[i.to_u64()]) }
+    m.song.set_device_param(id, index, value)
+    m.song.commit()
+    true
+}
+
+// The note `step` semitones above the tonic of a scale.
+priv fn scale_note(tonic: f64, step: u64) -> str { "${PITCH_NAMES[(tonic.to_u64() + step) % 12]}" }
+
+// What a setting of an effect on notes shows. `.None` for any other.
+priv fn note_choice(x: session.Device, index: u32, value: f64) -> Option<str> {
+    if x.kind != catalog.NOTE_SCALE { return .None }
+    let tonic = x.params[catalog.SCALE_TONIC.to_u64()]
+    let i = value.to_u64()
+    if index == catalog.SCALE_TONIC { return .Some(scale_note(value, 0)) }
+    if index == catalog.SCALE_SCALE { return .Some(if i < notefx.SCALE_NAMES.len { notefx.SCALE_NAMES[i].clone() } else { "Own notes" }) }
+    .Some(if i == 0 { "No note" } else if i == 13 { "${scale_note(tonic, 0)} above" } else { scale_note(tonic, i - 1) })
 }
 
 priv fn focus_row(m: Model, mut cmds: ui.Cmds<Msg>) {
@@ -677,6 +703,11 @@ priv fn Model.shown_settings(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
         let bands = catalog.DYNEQ_BANDS
         return [((i % bands) * catalog.DYNEQ_BAND_PARAMS + i / bands).to_u32() for i in 0..x.params.len()]
     }
+    if x.kind == catalog.NOTE_SCALE {
+        // Only a scale of one's own has a note for each key, and then no key is outside of it.
+        if x.params[catalog.SCALE_SCALE.to_u64()] != catalog.SCALE_OWN.to_f64() { return [i for i in 0..catalog.SCALE_MAP] }
+        return [i for i in 0..catalog.param_count(x.kind) if i != catalog.SCALE_DROP]
+    }
     if d.instrument { return instrument_indices(m, d, x) }
     if x.kind != catalog.EQUALISER { return [i.to_u32() for i in 0..x.params.len()] }
     let first = (d.band * catalog.BAND_PARAMS).to_u32()
@@ -692,6 +723,7 @@ priv fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
     let columns = if x.kind == catalog.MULTIBAND { x.params[0].to_u64() + 1 }
         else if x.kind == catalog.AMP { 3 }
         else if catalog.is_instrument(x.kind) { instrument_columns(m, x.kind) }
+        else if x.kind == catalog.NOTE_SCALE { if x.params[catalog.SCALE_SCALE.to_u64()] == catalog.SCALE_OWN.to_f64() { rows_of(17, rows) } else { rows_of(6, rows) } }
         else { std.num.max(1, rows_of(x.params.len(), rows)) }
     let w = (m.w - FILES_W - 24.0 + CELL_GAP) / columns.to_f64() - CELL_GAP
     (columns, std.f64.clamp(std.f64.floor(w), 60.0, CELL_W))
@@ -722,6 +754,8 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         let band = index.to_u64() / catalog.DYNEQ_BAND_PARAMS + 1
         if index.to_u64() % catalog.DYNEQ_BAND_PARAMS == catalog.BAND_ON { "Band $band" }
         else { p.name.replace("Band $band ", "") }
+    } else if x.kind == catalog.NOTE_SCALE && index >= catalog.SCALE_MAP {
+        "${scale_note(x.params[catalog.SCALE_TONIC.to_u64()], (index - catalog.SCALE_MAP).to_u64())} plays"
     } else { p.name.clone() }
     // Cuts have no gain. A sampler uses the loop points only when looping.
     let idle = x.kind == catalog.SAMPLER && x.params[catalog.SAMPLER_LOOP.to_u64()] == 0.0
@@ -747,7 +781,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
                     let left = fields + (place % columns).to_f64() * (w + CELL_GAP) + w - choice_w - 2.0
                     let top = m.dock_top() + 1.0 + TABS_H + (if voice_grid(m, x.kind) { 26.0 } else { TITLE_H }) + row.to_f64() * height + 27.0
                     group(mut v, "box") { mut v =>
-                        value_button(mut v, "value", p.name, choice_text(x.kind, index, value), .Field, choice_w, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Choice { index, x: left, y: top } })
+                        value_button(mut v, "value", name, note_choice(x, index, value) ?? choice_text(x.kind, index, value), .Field, choice_w, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Choice { index, x: left, y: top } })
                     }
                 }
             }
@@ -791,8 +825,16 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     }
 }
 
+/// How many effects on notes the open track can have.
+pub fn Model.note_kinds(m: Model) -> u64 {
+    if m.dock is .Some(d) && m.song.track(d.track) is .Some(t) && t.kind == session.TRACK { catalog.NOTE_EFFECTS.len() } else { 0 }
+}
+
 /// The menu of kinds to add.
-pub fn draw_add_effect(mut v: ui.View<Msg>, item: |mut ui.View<Msg>, str, bool, move Msg| -> ()) {
+pub fn draw_add_effect(mut v: ui.View<Msg>, m: Model, item: |mut ui.View<Msg>, str, bool, move Msg| -> ()) {
+    for i in 0..m.note_kinds() { let kind = catalog.NOTE_EFFECTS[i]; v.col_ix(kind.to_u64(), ui.Box {}) { mut v =>
+        item(mut v, "Notes: ${catalog.kind_name(kind) ?? ""}", false, Msg.Device { msg: .Add { kind } })
+    } }
     for kind in catalog.EFFECTS { v.col_ix(kind.to_u64(), ui.Box {}) { mut v =>
         item(mut v, catalog.kind_name(kind) ?? "", false, Msg.Device { msg: .Add { kind } })
     } }
@@ -802,10 +844,11 @@ pub fn draw_add_effect(mut v: ui.View<Msg>, item: |mut ui.View<Msg>, str, bool, 
 pub fn draw_choices(mut v: ui.View<Msg>, m: Model, index: u32, item: |mut ui.View<Msg>, str, bool, move Msg| -> ()) {
     let .Some(d) = m.dock else { return }
     let .Some((p, value)) = m.setting(d.device, index) else { return }
-    let kind = if m.song.device(d.device) is .Some(x) { x.kind } else { return }
+    let .Some(found) = m.song.device(d.device) else { return }
+    let device = found.to_owned()
     for i in p.min.to_u64()..p.max.to_u64() + 1 { v.col_ix(i, ui.Box {}) { mut v =>
         let x = i.to_f64()
-        item(mut v, choice_text(kind, index, x), x == value, Msg.Device { msg: .Set { index, value: x } })
+        item(mut v, note_choice(device, index, x) ?? choice_text(device.kind, index, x), x == value, Msg.Device { msg: .Set { index, value: x } })
     } }
 }
 

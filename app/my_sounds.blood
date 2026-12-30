@@ -649,7 +649,7 @@ priv fn valid_saved(mut scratch: session.Session, track: u32, d: session.Device,
         scratch.remove_device(id)
         return ok
     }
-    if !(catalog.is_effect(d.kind) || (!chain && catalog.is_instrument(d.kind))) { return false }
+    if !(catalog.is_effect(d.kind) || catalog.is_note_effect(d.kind) || (!chain && catalog.is_instrument(d.kind))) { return false }
     let settings = catalog.params(d.kind)
     if d.kind == catalog.SAMPLED {
         if d.params.len() <= settings.len() || !multisample.valid_zones(d.zones(), d.samples.len()) { return false }

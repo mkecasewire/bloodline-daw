@@ -310,6 +310,9 @@ const CALLS = {
     bl_launches: ['h', 'out64'],
     bl_live: ['h', 'id', 'id', 'time', 'channel'],
     bl_wheels: ['h', 'id', 'time', 'time'],
+    bl_note_effects: ['h', 'words', 'out64'],
+    bl_note_key: ['h', 'id', 'time', 'channel'],
+    bl_note_keys: ['h', 'id', 'out64'],
     bl_latency: ['h'],
     bl_shed: ['h', 'level'],
     bl_hear: ['h', 'id'],
@@ -423,6 +426,7 @@ const CALLS = {
     app_render_input: ['h', 'channel', 'out64'],
     app_render_done: ['h', 'ids'],
     app_live_track: ['h'],
+    app_note_effects: ['h', 'out64'],
     app_live_keys: ['h', 'channel', 'time'],
     app_live_note: ['h', 'id', 'channel'],
     app_live_midi: ['h', 'text'],
@@ -482,6 +486,8 @@ function argument(r, kind) {
   if (kind === 'midi') return r.pick(['notes', 'notes', '"MThd"', '[255]'])
   if (kind === 'map') return r.pick(['[0,0,1,1]', '[0,0,0.5,1,1,1.5]', '[0,0,1,0]', '[1,1,0,0]', '[0,0,1]', '[0,0,1e-9,1e6]', '[]', '4*NaN'])
   if (kind === 'plan') return r.pick(['plan', 'plan', 'plan', '[1]', '[]', '12*0', '4096*NaN'])
+  // The first is a scale that moves each key up by one.
+  if (kind === 'words') return r.pick(['[203,18,0,13,0,0,0,127,2,3,4,5,6,7,8,9,10,11,12,13]', '[]', '[203,18]', '[1,0]', '[203,18,99,99,9,99,-1,200,14,3,4,5,6,7,8,9,10,11,12,13]', '20*NaN', '20*1e300'])
   if (kind === 'ids') return r.pick(['[1,2,3,4]', '[1,1,1,1]', '[4,3,2,1]', '[1]', '[]', '[0,0,0,0]', '9*1'])
   if (kind === 'revision') return String(r.pick([0, 1, 2, 5, 10, 2 ** 53]))
   if (kind.startsWith('out')) return `${r.pick([...LENGTHS, 100000])}*0`
@@ -494,7 +500,7 @@ function argument(r, kind) {
 }
 
 function slice(kind, token, seeds) {
-  const Type = { text: Uint8Array, xml: Uint8Array, midi: Uint8Array, map: Float64Array, json: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
+  const Type = { text: Uint8Array, xml: Uint8Array, midi: Uint8Array, map: Float64Array, words: Float64Array, json: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
   if (token === 'notes') return new Uint8Array(readFileSync(join(root, 'tools/fuzz/sample.mid')))
   if (token === 'live') return new TextEncoder().encode(LIVE)
   if (token === 'project') return new TextEncoder().encode(seeds.projects[0])
@@ -556,7 +562,7 @@ function calls(name, modules, seeds) {
         const args = tokens.map((token, i) => {
           const kind = kinds[i] === 'same' ? before : (before = kinds[i])
           if (kind === 'h' || kind === 'revision') return token === 'h' ? it.handle : BigInt(token)
-          return /^(f32|out|text|xml|midi|map|json|plan|ids)/.test(kind) ? slice(kind, token, seeds) : Number(token)
+          return /^(f32|out|text|xml|midi|map|json|plan|ids|words)/.test(kind) ? slice(kind, token, seeds) : Number(token)
         })
         if (call === 'step_surface') args.splice(1, 0, (it.time += 16_666_667n)) && args.push(it.header)
         if (call === 'edit_surface') {

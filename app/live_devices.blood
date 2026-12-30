@@ -64,9 +64,11 @@ pub fn add_live_recordings(mut set: ableton.Set) {
 /// The devices of a strip. `notes` are those of its track, and `ids` the samples of the set's sources, 0 for a missing one.
 pub fn live_devices(set: ableton.Set, strip: ableton.Strip, notes: [ableton.NoteClip], ids: [u32]) -> LiveDevices {
     let out = LiveDevices {}
-    add_instrument(mut out, set, strip, notes, ids)
     let ours: Vec<str> = []
     let over: u64 = 0
+    // First, because effects on notes stand in front of all others.
+    add_note_effects(mut out, strip.devices, true, mut over)
+    add_instrument(mut out, set, strip, notes, ids)
     add_chain(mut out, strip.devices, true, set.bpm, mut ours, mut over)
     if !ours.is_empty() { out.changed.push("Live's ${std.text.join(ours, ", ")} became the closest effect here, with its settings.") }
     if over > 0 { out.left_out.push("${many(over, "effect")} after the first ${session.MAX_EFFECTS}.") }
@@ -415,10 +417,8 @@ priv fn add_chain(mut out: LiveDevices, devices: [ableton.Device], on: bool, bpm
             }
             continue
         }
-        if d.kind.starts_with("Midi") {
-            if active { out.left_out.push("The MIDI effect $name.") }
-            continue
-        }
+        // Those are in `add_note_effects`.
+        if d.kind.starts_with("Midi") { continue }
         let drafts = match d.kind {
             "Eq8" => equaliser_from(mut out, d)
             "Compressor2" => compressor_from(mut out, d)
@@ -461,6 +461,48 @@ priv fn add_chain(mut out: LiveDevices, devices: [ableton.Device], on: bool, bpm
             }
         }
     }
+}
+
+// Adds the effects on notes of a chain and of the racks in it that have a single chain.
+priv fn add_note_effects(mut out: LiveDevices, devices: [ableton.Device], on: bool, mut over: u64) {
+    for d in devices {
+        let active = on && d.on
+        if d.kind.contains("GroupDevice") {
+            if d.kind == "DrumGroupDevice" || d.chains.len() != 1 { continue }
+            let c: view ableton.Chain = d.chains[0]
+            add_note_effects(mut out, c.devices, active && !(c.mute && d.kind != "AudioEffectGroupDevice"), mut over)
+        } else if d.kind == "MidiScale" {
+            let x = scale_from(mut out, d)
+            x.device.on = active
+            add_draft(mut out, mut over, move x)
+        } else if d.kind.starts_with("Midi") && active { out.left_out.push("The MIDI effect ${live_name(d)}.") }
+    }
+}
+
+// Live's Scale names no scale. It has a key to play for each of the twelve from its base up, −1 for none.
+priv fn scale_from(mut out: LiveDevices, d: ableton.Device) -> Draft {
+    let x = Draft { device: new_device(catalog.NOTE_SCALE) }
+    let put = [(catalog.SCALE_TONIC, "Base"), (catalog.SCALE_TRANSPOSE, "Transpose"), (catalog.SCALE_LOW, "Lowest")]
+    for (index, name) in put { set_value(mut x.device, index.to_u64(), setting_of(d, name) ?? 0.0) }
+    // The range counts keys, so with none of them nothing changes.
+    let low = setting_of(d, "Lowest") ?? 0.0
+    let count = setting_of(d, "Range") ?? 128.0
+    set_value(mut x.device, catalog.SCALE_HIGH.to_u64(), low + count - 1.0)
+    let folds = is_on(d, "Fold")
+    let map = [i.to_f64() + 1.0 for i in 0..12u64]
+    for i in 0..12u64 {
+        let to = setting_of(d, "Mapping.$i") ?? i.to_f64()
+        // What would jump up by more than half an octave goes down instead, which our map cannot say.
+        if folds && to - i.to_f64() > 6.0 { x.cut.push(PITCH_NAMES[i].clone()) }
+        map[i] = to + 1.0
+    }
+    for i in 0..12u64 { set_value(mut x.device, catalog.SCALE_MAP.to_u64() + i, map[i]) }
+    let named: Option<u32> = .None
+    for s in 0..notefx.SCALE_NAMES.len { if notefx.scale_map(s.to_u32()) == map { named = .Some(s.to_u32()); break } }
+    set_value(mut x.device, catalog.SCALE_SCALE.to_u64(), (named ?? catalog.SCALE_OWN).to_f64())
+    leave_automation(mut out, d, [])
+    if !x.cut.is_empty() { out.changed.push("Scale: “Fold” has no equal here, so some notes play an octave higher.") }
+    x
 }
 
 priv fn is_mapped(kind: str) -> bool {

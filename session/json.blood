@@ -228,14 +228,14 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
             check_kind(d, catalog.is_instrument(d.kind), "unknown instrument")?
             check_device(d, samples)?
         }
-        check_effects(t.effects, samples)?
+        check_effects(t.effects, samples, t.kind == TRACK)?
         if t.frozen is .Some(f) {
             check(t.kind == TRACK && f.bpm.is_valid() && !p.cells.view_of().any({ c => c.track == t.id }), "invalid frozen track")?
             let .Some(k) = sample_index(samples, f.sample) else { fail LoadError { reason: "a frozen track lacks its audio" } }
             check(within(f.seconds, MIN_CLIP_S, samples[k].seconds() + SLACK_S), "invalid frozen track")?
         }
     }
-    check_effects(p.main_effects, samples)?
+    check_effects(p.main_effects, samples, false)?
     for d in all_devices(p) { check(d.key == 0 || track_index(p, d.key).is_some(), "an effect follows a missing track")? }
     check(keys_fit(p), "a track follows itself")?
     check(plugin_text(p) <= MAX_PLUGIN_TEXT, "the plugins have too many settings")?

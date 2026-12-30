@@ -230,6 +230,8 @@ pub struct Engine {
     priv input: Input
     /// The sound of an instrument outside the engine that is played by hand.
     priv played: Input
+    /// Effects between keys played by hand and the instrument.
+    priv hand: Hand
     /// Something played by hand or an input would be lost in a stand-in, so everything is mixed live until playback starts again.
     priv by_hand: bool = false
     /// Plans leave out effects that look ahead.
@@ -253,6 +255,7 @@ pub fn Engine.new(rate: f32) -> Option<Engine> {
         mix_r: Vec.filled(STEP, 0.0)
         input: new_input()
         played: new_input()
+        hand: new_hand()
     })
 }
 

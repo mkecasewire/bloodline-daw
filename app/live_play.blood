@@ -160,6 +160,16 @@ pub fn app_live_track(handle: u64) -> u32 {
     s.model.live_track()
 }
 
+/// Writes the effects on notes of that track if `out` is long enough, as `bl_note_effects` takes them; returns the words it needs.
+@export("app_note_effects")
+pub fn app_note_effects(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let words = s.model.song.note_effect_words(s.model.live_track())
+    if out.len >= words.len() { for i in 0..words.len() { out[i] = words[i] } }
+    words.len().to_u32()
+}
+
 /// The octave and loudness of the computer keys. False for values they cannot have.
 @export("app_live_keys")
 pub fn app_live_keys(handle: u64, octave: i32, velocity: f64) -> bool {

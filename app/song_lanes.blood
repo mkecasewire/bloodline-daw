@@ -98,11 +98,11 @@ priv fn lane_knob(m: Model, of: session.Control) -> LaneKnob {
     if m.song.device(of.target) is .Some(x) { .Setting { kind: x.kind, index: of.param } } else { .Gain }
 }
 
-// The devices of a track, the instrument first.
+// The devices of a track that lanes can move, the instrument first.
 priv fn lane_devices(m: Model, track: u32) -> Vec<session.Device> {
     let out: Vec<session.Device> = []
     if m.song.track(track) is .Some(t) && t.instrument is .Some(x) { out.push(x.clone()) }
-    for x in m.chain(track) { out.push(x.clone()) }
+    for x in m.chain(track) { if !catalog.is_note_effect(x.kind) { out.push(x.clone()) } }
     out
 }
 
