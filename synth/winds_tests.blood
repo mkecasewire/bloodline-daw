@@ -15,7 +15,7 @@ priv fn tuned(xs: [f32], hz: f64, rate: f64) -> f64 {
     cents_off(xs[from..from + frames], hz, rate)
 }
 
-priv fn power(xs: [f32]) -> f64 {
+priv fn winds_power(xs: [f32]) -> f64 {
     let sum = 0.0f64
     for x in xs { sum += x.to_f64() * x.to_f64() }
     std.f64.sqrt(sum / xs.len().to_f64())
@@ -45,7 +45,7 @@ test "every starting sound is heard within 60 ms and is as loud as those of the 
         let chord = [57u32, 60, 64, 69]
         for key in (if many { chord[..] } else { chord[2..3] }) { assert i.note_on(key, 0.8) }
         let (l, r) = play_stereo(mut i, [], 96_000)
-        assert power(l[2400..2880]) > 0.1 * power(l[48_000..])
+        assert winds_power(l[2400..2880]) > 0.1 * winds_power(l[48_000..])
         let both: Vec<f32> = Vec.with_capacity(192_000)
         for k in 0..l.len() { both.push(l[k]); both.push(r[k]) }
         let loud = audio.measure_lufs(both, 48_000).integrated_lufs
@@ -69,7 +69,7 @@ priv fn corners(rate: f64) {
                 assert i.note_on(key, 0.5)
                 let xs = play(mut i, [], (0.8 * rate).to_u64())
                 assert tuned(xs[(0.2 * rate).to_u64()..], hertz(key.to_f64()), rate).abs() < 5.0
-                assert power(xs[(0.05 * rate).to_u64()..(0.06 * rate).to_u64()]) > 0.1 * power(xs[(0.6 * rate).to_u64()..])
+                assert winds_power(xs[(0.05 * rate).to_u64()..(0.06 * rate).to_u64()]) > 0.1 * winds_power(xs[(0.6 * rate).to_u64()..])
                 i.silence()
                 let _ = play(mut i, [], 1000)
             }
@@ -91,10 +91,10 @@ priv fn hold_ends(model: u32) {
             let i = wind(48_000.0, model, [(index, if high { p.max } else { p.min })])
             assert i.note_on(50, 0.8)
             let (l, r) = play_stereo(mut i, [], 480_000)
-            assert peak(l) < 1.0 && peak(r) < 1.0 && power(l).is_finite() && power(r).is_finite()
+            assert peak(l) < 1.0 && peak(r) < 1.0 && winds_power(l).is_finite() && winds_power(r).is_finite()
             // Without a level it is silent, and the vibrato moves the pitch.
             if index == catalog.WINDS_LEVEL && !high { assert peak(l) == 0.0; continue }
-            assert power(l[432_000..]) > 0.003
+            assert winds_power(l[432_000..]) > 0.003
             if index != catalog.WINDS_VIBRATO { assert tuned(l[432_000..], hertz(50.0), 48_000.0).abs() < 3.0 }
         }
     }
@@ -118,7 +118,7 @@ test "one voice slurs between any two keys and lands in tune" {
                 let slid = play(mut i, [], 38_400)
                 assert tuned(slid[14_400..], hertz(to.to_f64()), 48_000.0).abs() < 5.0
                 // The breath goes on: no gap and no new start.
-                for k in 1..8u64 { assert power(slid[k * 1200..k * 1200 + 1200]) > 0.25 * power(before[4800..]) }
+                for k in 1..8u64 { assert winds_power(slid[k * 1200..k * 1200 + 1200]) > 0.25 * winds_power(before[4800..]) }
                 // Back to the key that is still down.
                 i.note_off(to)
                 assert i.voices() == 1
@@ -138,7 +138,7 @@ test "a held note swells with pressure or the wheel, from the hand or from the s
             for live in [false, true] {
                 let i = wind(48_000.0, model, [(catalog.WINDS_BREATH, 0.3), (catalog.WINDS_WHEEL, if wheel { 1.0 } else { 0.0 })])
                 assert if live { i.live_note(57, 0.6) } else { i.note_on(57, 0.6) }
-                let soft = power(play(mut i, [], 24_000)[12_000..])
+                let soft = winds_power(play(mut i, [], 24_000)[12_000..])
                 let last = soft
                 for amount in [0.5f64, 1.0] {
                     let (turned, pressed) = if wheel { (amount, 0.0f64) } else { (0.0f64, amount) }
@@ -146,7 +146,7 @@ test "a held note swells with pressure or the wheel, from the hand or from the s
                     assert if live { i.song_wheels(0.0, 1.0 - turned, 1.0 - pressed) } else { i.wheels(0.0, 1.0 - turned, 1.0 - pressed) }
                     assert if live { i.wheels(0.0, turned, pressed) } else { i.song_wheels(0.0, turned, pressed) }
                     let xs = play(mut i, [], 24_000)
-                    let now = power(xs[12_000..])
+                    let now = winds_power(xs[12_000..])
                     assert now > 1.3 * last
                     // More breath is no vibrato.
                     assert tuned(xs, hertz(57.0), 48_000.0).abs() < 5.0
@@ -154,7 +154,7 @@ test "a held note swells with pressure or the wheel, from the hand or from the s
                 }
                 assert last > 2.5 * soft
                 assert if live { i.wheels(0.0, 0.0, 0.0) } else { i.song_wheels(0.0, 0.0, 0.0) }
-                let end = power(play(mut i, [], 24_000)[12_000..])
+                let end = winds_power(play(mut i, [], 24_000)[12_000..])
                 assert end > 0.9 * soft && end < 1.1 * soft
             }
         }
@@ -177,7 +177,7 @@ test "vibrato waits, and velocity is breath" {
         for k in 0..2u64 {
             let i = wind(48_000.0, model, [])
             assert i.note_on(60, [0.2f64, 1.0][k])
-            levels[k] = power(play(mut i, [], 24_000)[12_000..])
+            levels[k] = winds_power(play(mut i, [], 24_000)[12_000..])
         }
         assert levels[1] > 1.6 * levels[0]
     }
@@ -238,7 +238,7 @@ test "no sudden change of settings, keys or breath throws a voice into an overto
             assert i.wheels(0.0, 0.0, 0.0) && i.song_wheels(0.0, 0.0, random(mut state, 11).to_f64() / 10.0)
             let xs = play(mut i, [], 36_000)
             assert tuned(xs[12_000..], hertz(key.to_f64()), 48_000.0).abs() < 5.0
-            assert level_at(xs[24_000..], hertz(key.to_f64()), 48_000.0) > 0.4 * power(xs[24_000..])
+            assert level_at(xs[24_000..], hertz(key.to_f64()), 48_000.0) > 0.4 * winds_power(xs[24_000..])
         }
     }
 }

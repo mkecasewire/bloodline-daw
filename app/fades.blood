@@ -186,7 +186,7 @@ pub fn draw_fade_curves(mut v: ui.View<Msg>, m: Model, clip: u32, right: bool) {
     let x = FILES_W + 12.0 + if right { 109.0 } else { 0.0 }
     let now = chosen_curve(m, c, right)
     panel(mut v, m, x, m.h - m.status_h() - 104.0, CURVES_W, CURVES.len().to_f64() * ITEM_H) { mut v =>
-        for i in 0..CURVES.len() { v.col_ix(i, ui.Box {}) { mut v =>
+        for i in 0..CURVES.len() { v.stack_ix(i, ui.Box { w: px(CURVES_W), h: px(ITEM_H) }) { mut v =>
             let name = curve_name(CURVES[i], blended_with(m, c, right))
             item(mut v, "curve", name, CURVES_W, CURVES[i] == now, Msg.Fade { msg: .Choose { clip, right, curve: CURVES[i] } })
             curve_picture(mut v, CURVES_W - CURVE_W, ITEM_H, CURVES[i], right, if CURVES[i] == now { WHITE } else { TEXT })
