@@ -1,0 +1,359 @@
+namespace fx
+
+priv fn trm_device(rate: f32, settings: [(u32, f64)]) -> Device {
+    let d = Device.new(TREMOLO, rate) ?? panic_device()
+    for s in settings { assert d.set(s.0, s.1) }
+    d
+}
+
+/// Counts rising crossings through `level` in `xs`.
+priv fn rising_crossings(xs: [f32], level: f32) -> u64 {
+    let count: u64 = 0
+    for i in 1..xs.len() {
+        if xs[i - 1] < level && xs[i] >= level { count += 1 }
+    }
+    count
+}
+
+priv fn min_val(xs: [f32]) -> f32 {
+    let low = xs[0]
+    for x in xs { if x < low { low = x } }
+    low
+}
+
+priv fn max_val(xs: [f32]) -> f32 {
+    let high = xs[0]
+    for x in xs { if x > high { high = x } }
+    high
+}
+
+test "tremolo depth and free rate match the output envelope" {
+    let rate = 48_000.0f32
+    let d = trm_device(rate, [
+        (catalog.TRM_MODE, 0.0),
+        (catalog.TRM_DEPTH, 60.0),
+        (catalog.TRM_SYNC, 0.0),
+        (catalog.TRM_RATE, 5.0),
+        (catalog.TRM_SHAPE, 0.0),
+        (catalog.TRM_MIX, 100.0),
+    ])
+    // DC input of 1.0 reads the modulation gain directly.
+    let input: Vec<f32> = Vec.filled(96_000, 1.0)
+    let (l, r) = both(mut d, input)
+    // After 1 ms slew settles, sine with depth 0.6 spans [0.4, 1.0].
+    let settled = l[200..]
+    assert min_val(settled) > 0.39 && min_val(settled) < 0.41
+    assert max_val(settled) > 0.99 && max_val(settled) < 1.01
+    // 5 Hz over 2 seconds ≈ 10 rising crossings through the midpoint (0.7).
+    let crossings = rising_crossings(settled, 0.7)
+    assert crossings >= 9 && crossings <= 11
+    // Offset = 0° keeps left and right identical.
+    assert l == r
+}
+
+test "tremolo synced division follows the song beat and repeats identically after a seek or loop wrap" {
+    let rate = 48_000.0f32
+    let bpm = 120.0
+    // Division 7 = 1/8 note (0.5 beats). At 120 BPM that is 4 Hz (0.25 s = 12000 frames per cycle).
+    let d1 = trm_device(rate, [
+        (catalog.TRM_MODE, 0.0),
+        (catalog.TRM_DEPTH, 100.0),
+        (catalog.TRM_SYNC, 1.0),
+        (catalog.TRM_DIVISION, 7.0),
+        (catalog.TRM_SHAPE, 1.0),
+        (catalog.TRM_MIX, 100.0),
+    ])
+    let d2 = trm_device(rate, [
+        (catalog.TRM_MODE, 0.0),
+        (catalog.TRM_DEPTH, 100.0),
+        (catalog.TRM_SYNC, 1.0),
+        (catalog.TRM_DIVISION, 7.0),
+        (catalog.TRM_SHAPE, 1.0),
+        (catalog.TRM_MIX, 100.0),
+    ])
+    // Count cycles over 1 second (2 beats = 4 eighths = 4 cycles).
+    let l1: Vec<f32> = Vec.filled(48_000, 1.0)
+    let r1 = l1.clone()
+    d1.process_at(mut l1[0..4096], mut r1[0..4096], 0.0, bpm)
+    let at: u64 = 4096
+    while at < 48_000 {
+        let n = std.num.min(128u64, 48_000 - at)
+        let beat = at.to_f64() * bpm / (60.0 * rate.to_f64())
+        d1.process_at(mut l1[at..at + n], mut r1[at..at + n], beat, bpm)
+        at += n
+    }
+    let cyc = rising_crossings(l1[200..], 0.5)
+    assert cyc >= 3 && cyc <= 5
+
+    // Jump forward to beat 17.37 and back to beat 1.37 (difference = 16 beats = 32 full cycles).
+    // After the 1 ms slew settles, both runs must produce the exact same samples.
+    let seek_l1: Vec<f32> = Vec.filled(2048, 1.0)
+    let seek_r1 = seek_l1.clone()
+    d1.process_at(mut seek_l1, mut seek_r1, 17.37, bpm)
+
+    let seek_l2: Vec<f32> = Vec.filled(2048, 1.0)
+    let seek_r2 = seek_l2.clone()
+    d2.process_at(mut seek_l2, mut seek_r2, 1.37, bpm)
+
+    for i in 200..2048u64 {
+        assert (seek_l1[i] - seek_l2[i]).abs() < 1.0e-5
+        assert (seek_r1[i] - seek_r2[i]).abs() < 1.0e-5
+    }
+
+    // Loop wrap: negative beat wrapping cleanly stays finite and matches beat + 16.
+    let neg_l: Vec<f32> = Vec.filled(1024, 1.0)
+    let neg_r = neg_l.clone()
+    d2.process_at(mut neg_l, mut neg_r, -1.63, bpm)
+    let pos_l: Vec<f32> = Vec.filled(1024, 1.0)
+    let pos_r = pos_l.clone()
+    d1.process_at(mut pos_l, mut pos_r, 14.37, bpm)
+    for i in 200..1024u64 {
+        assert (neg_l[i] - pos_l[i]).abs() < 1.0e-5
+    }
+}
+
+test "tremolo pan mode preserves equal power and offset 0 keeps level mode mono" {
+    let rate = 48_000.0f32
+    let mono_d = trm_device(rate, [
+        (catalog.TRM_MODE, 0.0),
+        (catalog.TRM_DEPTH, 100.0),
+        (catalog.TRM_RATE, 6.0),
+        (catalog.TRM_OFFSET, 0.0),
+        (catalog.TRM_MIX, 100.0),
+    ])
+    let src = sine(24_000, 440.0, 0.5, rate.to_f64())
+    let (ml, mr) = both(mut mono_d, src)
+    assert ml == mr
+
+    // Equal-power pan: L^2 + R^2 == 2 * x^2 at every settled frame.
+    let pan_d = trm_device(rate, [
+        (catalog.TRM_MODE, 1.0),
+        (catalog.TRM_DEPTH, 100.0),
+        (catalog.TRM_RATE, 4.0),
+        (catalog.TRM_OFFSET, 0.0),
+        (catalog.TRM_MIX, 100.0),
+    ])
+    let dc: Vec<f32> = Vec.filled(24_000, 0.5)
+    let (pl, pr) = both(mut pan_d, dc)
+    let swung_left = false
+    let swung_right = false
+    for i in 200..24_000u64 {
+        let p = pl[i].to_f64() * pl[i].to_f64() + pr[i].to_f64() * pr[i].to_f64()
+        assert std.f64.abs(p - 0.5) < 1.0e-4
+        if pl[i] > 0.65 && pr[i] < 0.1 { swung_left = true }
+        if pr[i] > 0.65 && pl[i] < 0.1 { swung_right = true }
+    }
+    assert swung_left && swung_right
+
+    // Stereo offset 180° in level mode drives left and right in opposite phase.
+    let wide_d = trm_device(rate, [
+        (catalog.TRM_MODE, 0.0),
+        (catalog.TRM_DEPTH, 100.0),
+        (catalog.TRM_RATE, 4.0),
+        (catalog.TRM_OFFSET, 180.0),
+        (catalog.TRM_MIX, 100.0),
+    ])
+    let wide_dc: Vec<f32> = Vec.filled(24_000, 1.0)
+    let (wl, wr) = both(mut wide_d, wide_dc)
+    for i in 200..24_000u64 {
+        assert (wl[i] + wr[i] - 1.0).abs() < 0.05
+    }
+}
+
+test "tremolo square wave at 1/32 division and 180 BPM stays click-free" {
+    let rate = 48_000.0f32
+    let d = trm_device(rate, [
+        (catalog.TRM_MODE, 0.0),
+        (catalog.TRM_DEPTH, 100.0),
+        (catalog.TRM_SYNC, 1.0),
+        (catalog.TRM_DIVISION, 1.0),
+        (catalog.TRM_SHAPE, 4.0),
+        (catalog.TRM_MIX, 100.0),
+    ])
+    let dc: Vec<f32> = Vec.filled(48_000, 1.0)
+    let dr = dc.clone()
+    d.process_at(mut dc[0..4096], mut dr[0..4096], 0.0, 180.0)
+    let at: u64 = 4096
+    while at < 48_000 {
+        let n = std.num.min(128u64, 48_000 - at)
+        let beat = at.to_f64() * 180.0 / (60.0 * rate.to_f64())
+        d.process_at(mut dc[at..at + n], mut dr[at..at + n], beat, 180.0)
+        at += n
+    }
+    // 1 ms slew at 48 kHz limits each step to 1/48 ≈ 0.02083.
+    let max_step: f32 = 0.0
+    for i in 1..dc.len() {
+        max_step = std.num.max(max_step, (dc[i] - dc[i - 1]).abs())
+    }
+    assert max_step < 0.022
+    // Still reaches both full on and full off.
+    assert max_val(dc[200..]) > 0.99
+    assert min_val(dc[200..]) < 0.01
+}
+
+test "tremolo harmonic mode modulates lows and highs in anti-phase and dynamics shifts the rate" {
+    let rate = 48_000.0f32
+    // Harmonic tremolo at 100%: a low sine (120 Hz) and high sine (4000 Hz) peak at opposite times.
+    let hd = trm_device(rate, [
+        (catalog.TRM_MODE, 0.0),
+        (catalog.TRM_DEPTH, 100.0),
+        (catalog.TRM_RATE, 4.0),
+        (catalog.TRM_HARMONIC, 100.0),
+        (catalog.TRM_MIX, 100.0),
+    ])
+    let low_in = sine(12_000, 120.0, 0.8, rate.to_f64())
+    let (low_out, _) = both(mut hd, low_in)
+    hd.reset()
+    let high_in = sine(12_000, 4000.0, 0.8, rate.to_f64())
+    let (high_out, _) = both(mut hd, high_in)
+    // Compare RMS at quarter-cycle (sample 3000, LFO peak) vs three-quarter-cycle (sample 9000, LFO trough).
+    let low_at_peak = power(low_out[2500..3500])
+    let low_at_trough = power(low_out[8500..9500])
+    let high_at_peak = power(high_out[2500..3500])
+    let high_at_trough = power(high_out[8500..9500])
+    assert low_at_peak > 4.0 * low_at_trough
+    assert high_at_trough > 4.0 * high_at_peak
+
+    // Dynamics +100% speeds up the free LFO on louder input.
+    let dyn_up = trm_device(rate, [
+        (catalog.TRM_MODE, 0.0),
+        (catalog.TRM_DEPTH, 100.0),
+        (catalog.TRM_RATE, 4.0),
+        (catalog.TRM_DYNAMICS, 100.0),
+        (catalog.TRM_MIX, 100.0),
+    ])
+    let dyn_down = trm_device(rate, [
+        (catalog.TRM_MODE, 0.0),
+        (catalog.TRM_DEPTH, 100.0),
+        (catalog.TRM_RATE, 4.0),
+        (catalog.TRM_DYNAMICS, -100.0),
+        (catalog.TRM_MIX, 100.0),
+    ])
+    let loud_dc: Vec<f32> = Vec.filled(48_000, 0.9)
+    let (up_l, _) = both(mut dyn_up, loud_dc)
+    let (dn_l, _) = both(mut dyn_down, loud_dc)
+    assert rising_crossings(up_l[2000..], 0.45) > 2 * rising_crossings(dn_l[2000..], 0.45)
+}
+
+test "tremolo mix 0 returns bit-exact dry input including extreme floats" {
+    let rate = 48_000.0f32
+    let d = trm_device(rate, [
+        (catalog.TRM_MODE, 2.0),
+        (catalog.TRM_DEPTH, 100.0),
+        (catalog.TRM_RATE, 12.0),
+        (catalog.TRM_SHAPE, 4.0),
+        (catalog.TRM_OFFSET, 180.0),
+        (catalog.TRM_HARMONIC, 100.0),
+        (catalog.TRM_MIX, 0.0),
+    ])
+    let src = noise(2048, 0.7, 99)
+    src[0] = std.f32.MAX
+    src[1] = -std.f32.MAX
+    src[2] = 1.0e-30
+    src[3] = -1.0e-30
+    let (l, r) = both(mut d, src)
+    assert l == src
+    assert r == src
+}
+
+test "tremolo stays finite and bounded across 10 seconds of full-level noise at parameter extremes" {
+    let rate = 48_000.0f32
+    let d = trm_device(rate, [])
+    let list = params(TREMOLO)
+    // 10 seconds = 480,000 frames in 128-frame blocks = 3750 blocks.
+    let state: u64 = 12345
+    let most: f32 = 0.0
+    for b in 0..3750u64 {
+        if b % 125 == 0 {
+            let phase = b / 125
+            for i in 0..list.len() {
+                let p = list[i]
+                let v = if (phase + i) % 2 == 0 { p.min } else { p.max }
+                assert d.set(i.to_u32(), v)
+            }
+        }
+        let l = noise(128, 1.0, state + b * 2)
+        let r = noise(128, 1.0, state + b * 2 + 1)
+        let beat = (b * 128).to_f64() * 140.0 / (60.0 * rate.to_f64())
+        d.process_at(mut l, mut r, beat, 140.0)
+        most = std.num.max(most, std.num.max(peak(l), peak(r)))
+    }
+    assert std.f32.is_finite(most)
+    assert most <= 2.0
+}
+
+test "tremolo custom shape morphs smoothly from sine to square" {
+    let rate = 48_000.0f32
+    let sine_d = trm_device(rate, [
+        (catalog.TRM_DEPTH, 100.0),
+        (catalog.TRM_RATE, 4.0),
+        (catalog.TRM_SHAPE, 0.0),
+        (catalog.TRM_MIX, 100.0),
+    ])
+    let custom_soft = trm_device(rate, [
+        (catalog.TRM_DEPTH, 100.0),
+        (catalog.TRM_RATE, 4.0),
+        (catalog.TRM_SHAPE, 5.0),
+        (catalog.TRM_HARDNESS, 0.0),
+        (catalog.TRM_MIX, 100.0),
+    ])
+    let sq_d = trm_device(rate, [
+        (catalog.TRM_DEPTH, 100.0),
+        (catalog.TRM_RATE, 4.0),
+        (catalog.TRM_SHAPE, 4.0),
+        (catalog.TRM_MIX, 100.0),
+    ])
+    let custom_hard = trm_device(rate, [
+        (catalog.TRM_DEPTH, 100.0),
+        (catalog.TRM_RATE, 4.0),
+        (catalog.TRM_SHAPE, 5.0),
+        (catalog.TRM_HARDNESS, 100.0),
+        (catalog.TRM_MIX, 100.0),
+    ])
+    let dc: Vec<f32> = Vec.filled(24_000, 1.0)
+    let (s, _) = both(mut sine_d, dc)
+    let (cs, _) = both(mut custom_soft, dc)
+    let (q, _) = both(mut sq_d, dc)
+    let (ch, _) = both(mut custom_hard, dc)
+    assert s == cs
+    assert q == ch
+}
+
+test "tremolo 128-frame timing beside reverb" {
+    let rate = 48_000.0f32
+    let trm = trm_device(rate, [
+        (catalog.TRM_MODE, 2.0),
+        (catalog.TRM_DEPTH, 80.0),
+        (catalog.TRM_RATE, 5.0),
+        (catalog.TRM_OFFSET, 90.0),
+        (catalog.TRM_HARMONIC, 50.0),
+        (catalog.TRM_DYNAMICS, 40.0),
+        (catalog.TRM_MIX, 100.0),
+    ])
+    let trm_plain = trm_device(rate, [
+        (catalog.TRM_MODE, 0.0),
+        (catalog.TRM_DEPTH, 80.0),
+        (catalog.TRM_RATE, 5.0),
+        (catalog.TRM_MIX, 100.0),
+    ])
+    let rev = device(REVERB, rate, lively(REVERB))
+    let l1 = noise(128, 0.5, 1)
+    let r1 = noise(128, 0.5, 2)
+    let l2 = l1.clone()
+    let r2 = r1.clone()
+    let l3 = l1.clone()
+    let r3 = r1.clone()
+    let blocks: u64 = 4000
+    let t0 = std.perf.now_ns()
+    for _ in 0..blocks { trm_plain.process(mut l1, mut r1) }
+    let t1 = std.perf.now_ns()
+    for _ in 0..blocks { trm.process(mut l2, mut r2) }
+    let t2 = std.perf.now_ns()
+    for _ in 0..blocks { rev.process(mut l3, mut r3) }
+    let t3 = std.perf.now_ns()
+    let plain_ns = (t1 - t0) / blocks
+    let full_ns = (t2 - t1) / blocks
+    let rev_ns = (t3 - t2) / blocks
+    let _ = dbg("TIMING 128fr@48k: tremolo_plain=${plain_ns}ns tremolo_full=${full_ns}ns reverb=${rev_ns}ns")
+    assert std.f32.is_finite(peak(l1)) && std.f32.is_finite(peak(l2)) && std.f32.is_finite(peak(l3))
+}

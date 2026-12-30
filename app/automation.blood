@@ -171,6 +171,8 @@ pub struct AutoLane {
     /// Its height stays as it is.
     pub fixed: bool = false
     pub drawing: bool = false
+    /// The pointer is a finger, which reaches further.
+    pub finger: bool = false
     /// Why the last action did nothing.
     pub notice: str = ""
     /// The range copied last. The caller hands it from lane to lane.
@@ -536,13 +538,24 @@ priv fn AutoLane.some_step(l: AutoLane) -> f64 {
     if step > 0.0 { step } else { 0.25 }
 }
 
+/// Whether a finger that sets off here moves something. Elsewhere it scrolls.
+pub fn AutoLane.holds(l: AutoLane, x: f64, y: f64) -> bool { l.drawing || !(lane_hit(l, x, y) is .Empty | .None) }
+
+/// The point that is being dragged, for the finger that covers it.
+pub fn AutoLane.held_text(l: AutoLane) -> Option<str> {
+    if l.drag.is_none() { return .None }
+    let .Some(ix) = l.lead() else { return .None }
+    .Some("${l.field_text(l.list[ix], .Beat)}  ${l.field_text(l.list[ix], .Value)}")
+}
+
 priv fn lane_hit(l: AutoLane, x: f64, y: f64) -> LaneGrab {
     let p = l.knob.param()
     let best: Option<u64> = .None
-    let gap: f64 = REACH_PX
-    let first = std.slice.partition_point(l.list.view_of()) { q => l.x_of(q.beat) < x - REACH_PX }
+    let reach: f64 = if l.finger { 20.0 } else { REACH_PX }
+    let gap = reach
+    let first = std.slice.partition_point(l.list.view_of()) { q => l.x_of(q.beat) < x - reach }
     for i in first..l.list.len() {
-        if l.x_of(l.list[i].beat) > x + REACH_PX { break }
+        if l.x_of(l.list[i].beat) > x + reach { break }
         // Of points in one place the selected one is in front.
         let off = std.f64.max(std.f64.abs(l.x_of(l.list[i].beat) - x), std.f64.abs(l.y_of(p, l.list[i].value) - y)) - if l.picked[i] { 0.5 } else { 0.0 }
         if off <= gap {
@@ -551,8 +564,8 @@ priv fn lane_hit(l: AutoLane, x: f64, y: f64) -> LaneGrab {
         }
     }
     if best is .Some(ix) { return .Point { ix } }
-    if !l.drawing && l.handle_near(p, x, y, REACH_PX) is .Some(ix) { return .Bend { ix } }
-    if !l.fixed && y >= l.h - EDGE_PX { return .Edge }
+    if !l.drawing && l.handle_near(p, x, y, reach) is .Some(ix) { return .Bend { ix } }
+    if !l.fixed && y >= l.h - if l.finger { 12.0 } else { EDGE_PX } { return .Edge }
     let beat = l.beat_at(x)
     if !l.drawing && l.span is .Some(s) && beat >= s.0 && beat < s.1 { .Span } else { .Empty }
 }
@@ -1311,29 +1324,32 @@ priv fn paint_flag(mut v: ui.View<Msg>, l: AutoLane) {
     write(mut v, "${l.field_text(q, .Beat)}  ${l.field_text(q, .Value)}", left + 6.0, top + 2.0, w - 8.0, 14.0, WHITE, ui.Font.sized(11.0, ui.FACE_BOLD))
 }
 
-/// Draws the controls beside the curve, as wide as the track headers, inside the element `AutoLane.head`.
-pub fn draw_lane_head(mut v: ui.View<Msg>, l: AutoLane) {
+/// Draws the controls beside the curve, `w` pixels wide as the track headers, inside the element `AutoLane.head`.
+pub fn draw_lane_head(mut v: ui.View<Msg>, l: AutoLane, w: f64) {
     let low = l.h < 96.0
+    // In a narrow window the names of lanes and the buttons are shorter.
+    let less = HEADS_W - w
+    let third = std.f64.floor(less / 3.0)
     let bg = v.style(ui.Style { bg: .Some(rgb(PANEL)), clip_children: true })
     let pad = ui.Insets { left: 14.0, top: if low { 4.0 } else { 7.0 }, right: 10.0, bottom: if low { 3.0 } else { 7.0 } }
-    v.col("auto-head", ui.Box { w: px(HEADS_W), h: px(l.h), style: bg, pad, justify: .SpaceBetween }) { mut v =>
+    v.col("auto-head", ui.Box { w: px(w), h: px(l.h), style: bg, pad, justify: .SpaceBetween }) { mut v =>
         block(mut v, 0.0, 0.0, 7.0, l.h - 1.0, track_colour(l.colour))
-        block(mut v, 0.0, l.h - 1.0, HEADS_W, 1.0, rgb(ROW_RULE))
+        block(mut v, 0.0, l.h - 1.0, w, 1.0, rgb(ROW_RULE))
         v.row("target", ui.Box { h: px(23.0), gap: 6.0 }) { mut v =>
-            button(mut v, "choose", l.name, .Field, 158.0, 23.0, false, l.ask(.Open { menu: .Choose { add: false, group: l.group_now() } }))
+            button(mut v, "choose", l.name, .Field, 158.0 - less, 23.0, false, l.ask(.Open { menu: .Choose { add: false, group: l.group_now() } }))
             v.describe(0, "Chooses the parameter of this lane")
             button(mut v, "hide", "Hide", .Plain, 60.0, 23.0, false, l.ask(.Hide))
         }
-        v.row("point", ui.Box { h: px(19.0), gap: 6.0, align: .Center }) { mut v => draw_lane_values(mut v, l, 224.0) }
+        v.row("point", ui.Box { h: px(19.0), gap: 6.0, align: .Center }) { mut v => draw_lane_values(mut v, l, 224.0 - less) }
         v.row("tools", ui.Box { h: px(22.0), gap: 6.0 }) { mut v =>
             if l.asking {
-                button(mut v, "delete-now", "Delete ${count_text(l.list.len())}", .Record, 146.0, 22.0, false, l.ask(.ClearNow))
+                button(mut v, "delete-now", "Delete ${count_text(l.list.len())}", .Record, 146.0 - less, 22.0, false, l.ask(.ClearNow))
                 button(mut v, "keep", "Keep", .Plain, 72.0, 22.0, false, l.ask(.Escape))
             } else {
-                button(mut v, "add", "+ Lane", .Plain, 72.0, 22.0, false, l.ask(.Open { menu: .Choose { add: true, group: l.group_now() } }))
-                button(mut v, "draw", "Draw", if l.drawing { .On } else { .Plain }, 68.0, 22.0, false, l.ask(.Draw { on: !l.drawing }))
+                button(mut v, "add", "+ Lane", .Plain, 72.0 - third, 22.0, false, l.ask(.Open { menu: .Choose { add: true, group: l.group_now() } }))
+                button(mut v, "draw", "Draw", if l.drawing { .On } else { .Plain }, 68.0 - third, 22.0, false, l.ask(.Draw { on: !l.drawing }))
                 v.describe(if l.drawing { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Draws the curve by hand")
-                button(mut v, "delete", "Delete", .Plain, 72.0, 22.0, false, l.ask(.Clear))
+                button(mut v, "delete", "Delete", .Plain, 72.0 - third, 22.0, false, l.ask(.Clear))
                 v.describe(0, "Deletes the lane")
             }
         }

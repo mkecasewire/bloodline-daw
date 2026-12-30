@@ -4,7 +4,7 @@
 namespace app;
 
 /// The width a picture asks for, and the least it can do with. Below that it goes, before any setting does.
-priv const PICTURE_W: f64 = 300.0
+priv const PICTURE_WISH: f64 = 300.0
 priv const PICTURE_LEAST: f64 = 170.0
 priv const PICTURE_MOST: f64 = 480.0
 /// How narrow a column of settings may get to make room for one.
@@ -38,7 +38,7 @@ pub fn Model.beside_picture(m: Model, kind: u32, columns: u64) -> Option<f64> {
     if !has_drawing(kind) { return .None }
     let room = m.w - FILES_W - 24.0
     let n = columns.to_f64()
-    let each = std.f64.clamp(std.f64.floor((room - PICTURE_W) / n) - CELL_GAP, PICTURE_CELL, CELL_W)
+    let each = std.f64.clamp(std.f64.floor((room - PICTURE_WISH) / n) - CELL_GAP, PICTURE_CELL, CELL_W)
     if room - n * (each + CELL_GAP) < PICTURE_LEAST { .None } else { .Some(each) }
 }
 
@@ -48,7 +48,7 @@ pub fn Model.picture_plot(m: Model, x: session.Device) -> Option<Frame> {
     let (columns, _) = m.columns(x)
     let .Some(each) = m.beside_picture(x.kind, columns) else { return .None }
     let used = columns.to_f64() * (each + CELL_GAP)
-    let w = std.f64.min(if has_levels(x.kind) || x.kind == catalog.STEREO_TOOL { PICTURE_W } else { PICTURE_MOST }, m.w - FILES_W - 24.0 - used)
+    let w = std.f64.min(if has_levels(x.kind) || x.kind == catalog.STEREO_TOOL { PICTURE_WISH } else { PICTURE_MOST }, m.w - FILES_W - 24.0 - used)
     let top = m.dock_top() + 1.0 + TABS_H + TITLE_H
     .Some(Frame { x: FILES_W + 12.0 + used + PLOT_X, y: top + PLOT_Y, w: w - PLOT_X - 8.0, h: m.editor_h() - TABS_H - TITLE_H - 11.0 - PLOT_Y - 20.0 })
 }
