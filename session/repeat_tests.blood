@@ -1,0 +1,102 @@
+/// Repeat the same source material without accumulating timing error.
+namespace session
+
+test "500 repeats stay within one frame with and without whole-beat correction" {
+    let bpm = 137.25f64
+    // A late start exposes rounding error at both ends of the one-hundredth tolerance.
+    let start = 4096.125f64
+    for (length, step) in [
+        (3.991f64, 4.0f64), (4.009, 4.0), (3.99, 4.0), (4.01, 4.0),
+        (3.989, 3.989), (4.011, 4.011), (3.7, 3.7),
+    ] {
+        let s = fixture()
+        assert s.set_bpm(bpm)
+        let id = s.add_clip(1, 1, start) ?? 0
+        assert s.trim_end(id, start + length)
+        let before = s.project().to_owned()
+        let made = s.repeat_clips([id], .Copies { count: 500 })
+        assert made.len() == 500 && s.project().clips.len() == 501
+        for i in 0..made.len() {
+            let .Some(c) = s.clip(made[i]) else { fail NotFound {} }
+            let expected = start + (i + 1).to_f64() * step
+            assert beats_to_seconds(c.start - expected, bpm).abs() * 192000.0 < 1.0
+            // The next paste cuts any excess. Only the last copy can ring past the next beat.
+            let span = if i + 1 == made.len() { length } else { std.f64.min(length, step) }
+            assert (c.end(bpm) - c.start - span).abs() < 1.0e-9
+        }
+        assert s.undo() && s.project() == before
+    }
+}
+
+test "repeating to a beat cuts only the last copy and fits the fades" {
+    let s = fixture()
+    let id = put_clip(mut s, 1, 2.0, 4.0)
+    assert s.set_clip_gain(id, 0.75) && s.set_fade_in(id, 0.5) && s.set_fade_out(id, 0.25)
+    assert s.set_bpm(120.0)
+    // The original now ends at beat 6. A half beat of the second copy is 250 ms.
+    let before = s.project().to_owned()
+    let made = s.repeat_clips([id], .Until { beat: 10.5 })
+    assert made.len() == 2
+    let .Some(full) = s.clip(made[0]) else { fail NotFound {} }
+    let .Some(tail) = s.clip(made[1]) else { fail NotFound {} }
+    assert (full.start, full.dur, full.fade_in, full.fade_out) == (6.0, 2.0, 0.5, 0.25)
+    assert (tail.start, tail.dur, tail.fade_in, tail.fade_out) == (10.0, 0.25, 0.25, 0.0)
+    assert tail.sample == 1 && tail.offset == 1.0 && tail.gain == 0.75
+    assert s.undo() && s.project() == before
+    assert s.repeat_clips([id], .Until { beat: 10.0 }).len() == 1
+}
+
+test "repeating a selection across tracks splits clips underneath just like paste" {
+    let s = fixture()
+    let a = put_clip(mut s, 1, 2.0, 3.0)
+    let b = put_clip(mut s, 3, 4.0, 6.0)
+    put_clip(mut s, 1, 5.0, 10.0)
+    let before = s.project().to_owned()
+    let .Some(copy) = move s.copy_selection([b, a]) else { fail NotFound {} }
+    assert s.paste(copy, .Some(1), 6.0).0.len() == 2
+    let pasted = s.project().to_owned()
+    assert s.undo()
+    assert s.repeat_clips([b, a], .Copies { count: 1 }).len() == 2
+    assert s.project() == pasted
+    assert s.undo() && s.project() == before
+    assert s.redo() && s.project() == pasted
+}
+
+test "a repeated range keeps empty space and copies only audio inside it" {
+    let s = fixture()
+    let a = put_clip(mut s, 1, 3.0, 4.0)
+    let b = put_clip(mut s, 2, 1.0, 5.0)
+    let before = s.project().to_owned()
+    let made = s.repeat_range([1, 2], 2.0, 6.0, .Until { beat: 11.5 })
+    assert made.len() == 4
+    assert layout(s, 1) == "$a:3.0-4.0@1.0 ${made[0]}:7.0-8.0@1.0 ${made[2]}:11.0-11.5@1.0"
+    assert layout(s, 2) == "$b:1.0-5.0@1.0 ${made[1]}:6.0-9.0@2.0 ${made[3]}:10.0-11.5@2.0"
+    assert s.undo() && s.project() == before
+}
+
+test "repeat reaches the clip limit exactly and rejects excess without a partial edit" {
+    let s = fixture()
+    let id = put_clip(mut s, 1, 0.0, 1.0)
+    let before = s.project().to_owned()
+    let rev = s.revision()
+    assert s.repeat_clips([id], .Copies { count: MAX_CLIPS }).is_empty()
+    assert s.repeat_clips([id], .Copies { count: std.u64.MAX }).is_empty()
+    assert s.repeat_clips([id], .Until { beat: std.f64.NAN }).is_empty()
+    assert s.repeat_clips([id], .Until { beat: 1.0 }).is_empty()
+    assert s.project() == before && s.revision() == rev
+    let made = s.repeat_clips([id], .Copies { count: MAX_CLIPS - 1 })
+    assert made.len() == MAX_CLIPS - 1 && s.project().clips.len() == MAX_CLIPS
+    assert s.undo() && s.project() == before
+}
+
+test "repeat trims each overhang up to the clip limit but leaves the last one" {
+    let s = fixture()
+    let id = s.add_clip(1, 1, 0.0) ?? 0
+    assert s.trim_end(id, 1.009)
+    let made = s.repeat_clips([id], .Copies { count: MAX_CLIPS - 1 })
+    assert made.len() == MAX_CLIPS - 1
+    for c in s.project().clips {
+        assert c.dur == if c.id == made[made.len() - 1] { 1.009 } else { 1.0 }
+    }
+    assert s.undo() && s.clip(id) is .Some(c) && c.dur == 1.009
+}

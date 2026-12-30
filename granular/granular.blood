@@ -1,0 +1,339 @@
+/// An instrument that plays a recording as a cloud of short grains.
+namespace granular
+
+/// Most stereo frames accepted by one render call.
+pub const MAX_BLOCK: u64 = 4096
+/// Eight keys share a budget of 64 sounding grains.
+pub const MAX_KEYS: u64 = 8
+/// Total grains playing across all keys.
+pub const MAX_GRAINS: u64 = 64
+
+priv struct Values { all: [f64; 23] }
+
+@inline
+priv fn Values.get(v: Values, index: u32) -> f64 { v.all[index.to_u64()] }
+
+@derive(Copy)
+priv struct Grain {
+    pos: f64
+    step: f64
+    bank: u64
+    age: u64 = 0
+    frames: u64
+    edge: f32
+    left: f32
+    right: f32
+}
+
+@derive(Copy)
+priv struct Envelope {
+    level: f64 = 0.0
+    falling: bool = false
+    release: f64 = 0.0
+}
+
+priv fn Envelope.advance(mut e: Envelope, params: Values, rate: f64) {
+    if e.release > 0.0 {
+        e.level = std.num.max(0.0, e.level - e.release)
+    } else if e.falling {
+        let sustain = params.get(SUSTAIN)
+        let step = (1.0 - sustain) / (params.get(DECAY) * rate)
+        e.level = std.num.max(sustain, e.level - step)
+    } else {
+        e.level = std.num.min(1.0, e.level + 1.0 / (params.get(ATTACK) * rate))
+        e.falling = e.level == 1.0
+    }
+}
+
+@derive(Copy)
+priv struct Pair { l: f32 = 0.0, r: f32 = 0.0 }
+
+priv struct Voice {
+    order: u64 = 0
+    pitch: u32 = 0
+    velocity: f64 = 0.0
+    env: Envelope = Envelope {}
+    // Position of the scan head relative to the position knob, in sample frames.
+    offset: f64 = 0.0
+    wait: f64 = 0.0
+    grains: Vec<Grain>
+    input_power: f32 = 0.0
+    mix_power: f32 = 0.0
+    filtered: Pair = Pair {}
+    last: Pair = Pair {}
+    carry: Pair = Pair {}
+    fade: f32 = 0.0
+}
+
+/// A seeded, eight-key instrument. All storage is allocated by new.
+pub struct Instrument {
+    priv rate: f64
+    priv values: Values
+    priv voices: Vec<Voice>
+    priv kernels: Vec<f32>
+    priv seed: u64
+    priv order: u64 = 0
+    priv filter: f32 = 1.0
+}
+
+/// Prepare for recordings at the output rate, 8000 to 192000 Hz.
+pub fn Instrument.new(rate: f32) -> Option<Instrument> {
+    if !(rate >= 8000.0 && rate <= 192_000.0) { return .None }
+    let values = Values { all: [0.0; 23] }
+    for j in 0..PARAMS.len() { values.all[j] = PARAMS[j].default }
+    .Some(Instrument {
+        rate: rate.to_f64(), seed: values.get(SEED).to_u64(), values: move values
+        voices: Vec.from_fn(MAX_KEYS) { _ => Voice { grains: Vec.with_capacity(MAX_GRAINS) } }
+        kernels: make_kernels()
+    })
+}
+
+/// Set a control. New grains take the new settings. Invalid values leave everything unchanged.
+pub fn Instrument.set(mut i: Instrument, index: u32, value: f64) -> bool {
+    let k = index.to_u64()
+    if k >= PARAMS.len() || !PARAMS[k].accepts(value) { return false }
+    i.values.all[k] = value
+    if index == SEED { i.seed = value.to_u64() }
+    if index == CUTOFF {
+        i.filter = if value == 0.0 { 1.0 } else { (1.0 - std.f64.exp(-std.f64.TAU * value / i.rate)).to_f32() }
+    }
+    true
+}
+
+priv fn Voice.stop(mut v: Voice) {
+    v.order = 0
+    v.grains.clear()
+    v.last = Pair {}
+}
+
+priv fn Voice.release(mut v: Voice, frames: f64) {
+    if v.order == 0 || v.env.release > 0.0 { return }
+    v.env.release = v.env.level / frames
+    // Dividing a subnormal sustain level can also round the step to zero.
+    if v.env.release == 0.0 { v.stop() }
+}
+
+/// Release this key, if held.
+pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
+    for v in mut i.voices {
+        if v.pitch == pitch { v.release(i.values.get(RELEASE) * i.rate) }
+    }
+}
+
+/// Release all held keys at the current release time.
+pub fn Instrument.release_all(mut i: Instrument) {
+    for v in mut i.voices { v.release(i.values.get(RELEASE) * i.rate) }
+}
+
+/// Clear all histories immediately and restart the seed for an identical take.
+pub fn Instrument.silence(mut i: Instrument) {
+    for v in mut i.voices { v.stop() }
+    i.order = 0
+    i.seed = i.values.get(SEED).to_u64()
+}
+
+/// Whether a held or releasing voice is sounding.
+pub fn Instrument.active(i: Instrument) -> bool { i.voices.any({ v => v.order != 0 }) }
+
+// Retrigger the same key or take an empty slot. Prefer the oldest released
+// voice over the oldest held voice when all slots are occupied.
+priv fn Instrument.slot(i: Instrument, pitch: u32) -> u64 {
+    let best: u64 = 0
+    for k in 0..i.voices.len() {
+        let v = i.voices[k]
+        if v.order > 0 && v.pitch == pitch { return k }
+        let b = i.voices[best]
+        let old = v.env.release > 0.0
+        let prior = b.env.release > 0.0
+        if v.order == 0 || (b.order != 0 && (old && !prior || old == prior && v.order < b.order)) {
+            best = k
+        }
+    }
+    best
+}
+
+/// Start a MIDI pitch with velocity in 0..1. A stolen voice fades over 2 ms.
+pub fn Instrument.note_on(mut i: Instrument, pitch: u32, velocity: f64) -> bool {
+    if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
+    let slot = i.slot(pitch)
+    i.order = i.order.wrapping_add(1)
+    if i.order == 0 { i.order = 1 }
+    let carry = i.voices[slot].last
+    let fade = if i.voices[slot].order == 0 { 0.0f32 } else { 1.0f32 }
+    let grains = std.mem.take(mut i.voices[slot].grains)
+    grains.clear()
+    i.voices[slot] = Voice { pitch, velocity, order: i.order, grains: move grains, carry, fade }
+    true
+}
+
+priv fn draw(mut seed: u64) -> f64 { audio.rng_bipolar(mut seed).to_f64() }
+
+priv fn wrap(pos: f64, frames: f64) -> f64 {
+    let x = pos - frames * std.f64.floor(pos / frames)
+    if x >= 0.0 && x < frames { x } else { 0.0 }
+}
+
+priv fn Voice.launch(mut v: Voice, head: f64, size: f64, target: u64, rate: f64, p: Values, mut seed: u64) {
+    let frames = std.f64.round(p.get(LENGTH) * rate / 1000.0)
+    let semitones = v.pitch.to_f64() - p.get(ROOT) + (p.get(TUNE) + draw(mut seed) * p.get(PITCH_SPREAD)) / 100.0
+    let speed = std.f64.exp2(semitones / 12.0)
+    let band = std.f64.clamp(std.f64.ceil(semitones / 3.0), 0.0, BANDS.to_f64()).to_u64()
+    let pos = wrap(head + draw(mut seed) * p.get(POSITION_SPREAD) * size, size)
+    let gain = (1.0 - 0.5 * (1.0 + draw(mut seed)) * p.get(LEVEL_SPREAD)).to_f32()
+    let (l, r) = audio.equal_power_pan((draw(mut seed) * p.get(PAN_SPREAD)).to_f32())
+    v.grains.push(Grain {
+        pos, step: if p.get(REVERSE) == 1.0 { -speed } else { speed }
+        bank: band * (PHASES + 1) * TAPS
+        frames: frames.to_u64(), edge: (p.get(EDGE) * frames).to_f32()
+        left: l * gain, right: r * gain
+    })
+    v.wait += frames / target.to_f64() * (1.0 + 0.9 * draw(mut seed) * p.get(TIME_SPREAD))
+}
+
+// A flat middle and cubic edges. Both endpoints and their slopes are zero.
+@inline
+priv fn window(g: Grain) -> f32 {
+    let t = std.num.min(g.age, g.frames - 1 - g.age).to_f32() / g.edge
+    if t >= 1.0 { 1.0 } else { t * t * (3.0 - 2.0 * t) }
+}
+
+@derive(Copy)
+priv struct Source {
+    l: [f32]
+    r: [f32]
+    kernels: [f32]
+    rate: f64
+    repeat: bool
+}
+
+@inline
+priv fn Source.read(s: Source, g: Grain) -> Pair {
+    let at = g.pos.to_u64()
+    let phase = ((g.pos - at.to_f64()) * PHASES.to_f64() + 0.5).to_u64()
+    let offset = g.bank + phase * TAPS
+    let weights = s.kernels[offset..offset + TAPS]
+    let l = read_at(s.l, at, weights)
+    let r = if s.r.is_empty() { l } else { read_at(s.r, at, weights) }
+    // A grain may itself cross the cut at the ends of the recording.
+    let room = std.num.min(g.pos, s.l.len().to_f64() - g.pos)
+    let seam = std.num.min(1.0, room / (0.0005 * s.rate * g.step.abs())).to_f32()
+    Pair { l: l * g.left * seam, r: r * g.right * seam }
+}
+
+// Average overlapping windows for coherent grains. For scattered grains, recover
+// the loss due to cancellation using the last 30 ms of input and output power.
+priv fn Voice.mix(mut v: Voice, s: Source) -> Pair {
+    let l: f32 = 0.0
+    let r: f32 = 0.0
+    let power: f32 = 0.0
+    let weight: f32 = 0.0
+    let keep: u64 = 0
+    let size = s.l.len().to_f64()
+    for j in 0..v.grains.len() {
+        let g = v.grains[j]
+        if g.pos < 0.0 || g.pos >= size {
+            if !s.repeat { continue }
+            g.pos = wrap(g.pos, size)
+        }
+        let x = s.read(g)
+        let w = window(g)
+        weight += w
+        l += w * x.l
+        r += w * x.r
+        power += w * (x.l * x.l + x.r * x.r)
+        g.pos += g.step
+        g.age += 1
+        if g.age < g.frames {
+            v.grains[keep] = g
+            keep += 1
+        }
+    }
+    v.grains.truncate(keep)
+    let scale = 1.0f32 / std.num.max(1.0f32, weight)
+    l *= scale
+    r *= scale
+    let alpha = (1.0 / (0.03 * s.rate)).to_f32()
+    v.input_power += alpha * (power * scale - v.input_power)
+    v.mix_power += alpha * (l * l + r * r - v.mix_power)
+    let boost = std.f32.sqrt(std.f32.clamp(v.input_power / (v.mix_power + 1.0e-12), 1.0, std.num.max(1.0f32, weight)))
+    Pair { l: l * boost, r: r * boost }
+}
+
+priv fn Voice.frame(mut v: Voice, s: Source, p: Values, target: u64, filter: f32, mut seed: u64) -> Pair {
+    let size = s.l.len().to_f64()
+    let head = p.get(POSITION) * (size - 1.0) + v.offset
+    if v.grains.len() > target {
+        // Keep the newest grain of each evenly spaced group. Dropping all
+        // the oldest grains together would leave a hole at the next launch.
+        let count = v.grains.len()
+        for j in 0..target {
+            let keep = v.grains[(j + 1) * count / target - 1]
+            v.grains[j] = keep
+        }
+        v.grains.truncate(target)
+        v.carry = v.last
+        v.fade = 1.0
+    }
+    if s.repeat || (head >= 0.0 && head < size) {
+        while v.wait <= 0.0 && v.grains.len() < target { v.launch(head, size, target, s.rate, p, mut seed) }
+        // Carry fractional spacing across launches, even for intervals below one frame.
+        v.wait = std.num.max(-1.0, v.wait - 1.0)
+        v.offset += p.get(SPEED)
+        if s.repeat { v.offset = wrap(v.offset, size) }
+    } else if v.grains.is_empty() {
+        v.stop()
+        return Pair {}
+    }
+    let x = v.mix(s)
+    v.filtered.l += filter * (x.l - v.filtered.l)
+    v.filtered.r += filter * (x.r - v.filtered.r)
+    v.env.advance(p, s.rate)
+    if v.env.level <= 0.0 {
+        v.stop()
+        return Pair {}
+    }
+    let amp = (v.env.level * v.velocity * p.get(LEVEL)).to_f32() * (1.0 - v.fade)
+    v.last = Pair {
+        l: bounded(v.filtered.l * amp + v.fade * v.carry.l)
+        r: bounded(v.filtered.r * amp + v.fade * v.carry.r)
+    }
+    v.fade = std.num.max(0.0f32, v.fade - (1.0 / (0.002 * s.rate)).to_f32())
+    v.last
+}
+
+/// Add to stereo buffers using the recording lent for this block. An empty right
+/// input means mono. Missing or shorter-than-three-frame regions are silent.
+/// Clear with silence before changing recordings. Invalid block shapes return false.
+pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32], sample_l: [f32], sample_r: [f32]) -> bool {
+    if left.len() != right.len() || left.len() > MAX_BLOCK { return false }
+    if !sample_r.is_empty() && sample_r.len() != sample_l.len() { return false }
+    if left.is_empty() { return true }
+    let repeat = i.values.get(LOOP) == 1.0
+    let size = sample_l.len()
+    let from = if repeat { (i.values.get(LOOP_START) * size.to_f64()).to_u64() } else { 0 }
+    let end = if repeat { (i.values.get(LOOP_END) * size.to_f64()).to_u64() } else { size }
+    if end < from + 3 {
+        i.silence()
+        return true
+    }
+    let source = Source {
+        l: sample_l[from..end]
+        r: if sample_r.is_empty() { sample_r } else { sample_r[from..end] }
+        kernels: i.kernels.view_of()
+        rate: i.rate
+        repeat
+    }
+    for k in 0..left.len() {
+        let playing: u64 = 0
+        for v in i.voices { if v.order != 0 { playing += 1 } }
+        if playing == 0 { break }
+        let target = std.num.min(i.values.get(DENSITY).to_u64(), MAX_GRAINS / playing)
+        for v in mut i.voices {
+            if v.order == 0 { continue }
+            let sample = v.frame(source, i.values, target, i.filter, mut i.seed)
+            left[k] += sample.l
+            right[k] += sample.r
+        }
+    }
+    true
+}

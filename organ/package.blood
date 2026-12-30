@@ -1,0 +1,6 @@
+/// Drawbar organ and electric piano.
+Package {
+    name: "organ"
+    caps: [.Fs]
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+}

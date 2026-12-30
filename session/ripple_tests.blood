@@ -1,0 +1,105 @@
+/// All-track time edits.
+namespace session
+
+test "ripple maps points at both boundaries and inside the cut" {
+    let beats = [1.0f64, 2.0, 3.0, 4.0, 5.0]
+    assert [Ripple.Insert.map_beat(b, 2.0, 4.0) for b in beats] == [1.0, 4.0, 5.0, 6.0, 7.0]
+    assert [Ripple.Remove.map_beat(b, 2.0, 4.0) for b in beats] == [1.0, 2.0, 2.0, 2.0, 3.0]
+    assert [Ripple.Repeat.map_beat(b, 2.0, 4.0) for b in beats] == [1.0, 2.0, 3.0, 6.0, 7.0]
+}
+
+test "ripple cuts both edges in seconds, moves the loop and undoes the entire edit" {
+    for (edit, end, count, offset) in [
+        (Ripple.Insert, 14.0f64, 2u64, 1.0f64),
+        (Ripple.Remove, 6.0, 2, 3.0),
+        (Ripple.Repeat, 14.0, 3, 3.0),
+    ] {
+        let s = fixture()
+        s.set_bpm(120.0)
+        let id = s.add_clip(1, 1, 0.0) ?? 0
+        s.set_fade_in(id, 0.5)
+        s.set_fade_out(id, 0.75)
+        s.set_loop(1.0, 10.0)
+        s.set_loop_on(true)
+        let before = s.project().to_owned()
+        assert s.ripple(edit, 2.0, 6.0)
+        let after = s.project().to_owned()
+        assert after.loop_on && after.loop_start == 1.0 && after.loop_end == end
+        assert after.clips.len() == count && overlaps(after) == 0
+        for c in after.clips {
+            if c.id == id {
+                assert c.fade_in == 0.5 && c.fade_out == 0.0
+            } else if c.fade_out > 0.0 {
+                assert c.fade_in == 0.0 && c.fade_out == 0.75 && c.offset == offset
+            } else {
+                assert edit == .Repeat && c.start == 6.0 && c.offset == 1.0 && c.dur == 2.0
+            }
+        }
+        assert s.undo() && s.project() == before
+        assert s.redo() && s.project() == after
+    }
+}
+
+test "ripple removes a whole loop and refuses a take or a shift beyond the last beat atomically" {
+    let s = fixture()
+    s.set_loop(2.0, 4.0)
+    s.set_loop_on(true)
+    assert s.ripple(.Remove, 1.0, 5.0)
+    assert !s.project().loop_on && s.project().loop_start == 1.0 && s.project().loop_end == 1.0 + MIN_LOOP
+    s.add_clip(1, 1, 0.0)
+    let last = s.add_clip(2, 1, MAX_BEATS - 1.0) ?? 0
+    assert s.ripple(.Insert, 1.0, 2.0)
+    let .Some(c) = s.clip(last) else { fail NotFound {} }
+    assert c.start == MAX_BEATS
+    let before = s.project().to_owned()
+    let rev = s.revision()
+    assert !s.ripple(.Insert, 3.0, 4.0)
+    assert !s.ripple(.Repeat, MAX_BEATS - 1.0, MAX_BEATS)
+    assert !s.ripple(.Remove, 3.0, 3.0)
+    assert s.project() == before && s.revision() == rev
+    assert s.begin_take(1, 0.0)
+    assert !s.ripple(.Remove, 0.0, 1.0)
+}
+
+// Read one cell of an integer-beat song as a sample position, with -1 for silence.
+priv fn source_at(p: Project, track: u32, beat: f64) -> f64 {
+    for c in p.clips {
+        if c.track == track && c.start <= beat && beat < c.end(p.bpm) {
+            return c.offset + beats_to_seconds(beat - c.start, p.bpm)
+        }
+    }
+    -1.0
+}
+
+test "ripple matches a slow beat by beat splice of random songs" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let s = fixture()
+    for _ in 0..18 {
+        let start = t.pick(24).to_f64()
+        put_clip(mut s, 1 + t.pick(3).to_u32(), start, start + 1.0 + t.pick(6).to_f64())
+    }
+    let from = t.pick(24).to_f64()
+    let width = t.pick(8).to_f64() + 1.0
+    let to = from + width
+    let before = s.project().to_owned()
+    for edit in [Ripple.Insert, Ripple.Remove, Ripple.Repeat] {
+        assert s.ripple(edit, from, to)
+        let p = s.project()
+        assert overlaps(p) == 0
+        for track in before.tracks {
+            for i in 0..40 {
+                let beat = i.to_f64() + 0.5
+                let old = match edit {
+                    .Insert => if beat < from { beat } else if beat < to { -1.0 } else { beat - width }
+                    .Remove => if beat < from { beat } else { beat + width }
+                    .Repeat => if beat < to { beat } else { beat - width }
+                }
+                assert source_at(p, track.id, beat) == source_at(before, track.id, old)
+            }
+        }
+        let copy = Session.new()
+        copy.load(std.bytes.of_str(s.save()))?
+        assert copy.project() == p
+        if p != before { assert s.undo() && s.project() == before }
+    }
+}

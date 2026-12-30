@@ -1,0 +1,147 @@
+/// Hand-written REAPER projects. All positions in the original lines are seconds.
+namespace reaper
+
+test "selection and marker times in beats use the project tempo even when it comes last" {
+    let text = """
+<REAPER_PROJECT 0.1 "7.0" 0
+  LOOP 1
+  SELECTION 1.25 4.5
+  SELECTION2 3 4
+  MASTER_VOLUME 0.625 0 -1 -1 1
+  MARKER 7 2.5 "First break" 0 16777225 1 R
+  MARKER 3 4.5 "" 0 0 1 R
+  TEMPO 90 6 8
+>
+"""
+    let s = read(std.bytes.of_str(text))?
+    assert s.bpm == 90.0 && s.numerator == 6 && s.denominator == 8
+    assert s.beats_per_bar == 3 && s.master_gain == 0.625
+    assert s.loop_on && s.loop_start == 1.875 && s.loop_end == 6.75
+    assert s.markers.len() == 2
+    assert s.markers[0].id == 7 && s.markers[0].name == "First break" && s.markers[0].start == 3.75
+    assert s.markers[0].flags == 0 && s.markers[0].colour == 16777225
+    assert s.markers[1].name == "" && s.markers[1].start == 6.75
+}
+
+test "a fractional meter and both boundaries of a region survive" {
+    let text = "\u{FEFF}<REAPER_PROJECT 0.1 7.0 0\r\nTEMPO 120 7 8\r\nLOOP 0\r\nSELECTION2 2 4\r\n"
+    let marks = "MARKER 4 2 Bridge 1 0 1 R\r\nMARKER 4 4 \"\" 1 0 1 R\r\n>"
+    let s = read(std.bytes.of_str("$text$marks"))?
+    assert s.numerator == 7 && s.denominator == 8
+    assert s.left_out.view_of().any { message => message.contains("Meter") }
+    assert !s.loop_on && s.loop_start == 4.0 && s.loop_end == 8.0
+    assert s.markers.len() == 2 && s.markers[0].id == s.markers[1].id
+    assert s.markers[0].flags == 1 && s.markers[0].start == 4.0 && s.markers[1].start == 8.0
+}
+
+test "quoted track names, both solo modes and closing two folders at once" {
+    let text = """
+<REAPER_PROJECT 0.1 "7.0" 0
+  <TRACK
+    NAME "Rhythm section"
+    ISBUS 1 1
+    VOLPAN 0.75 -0.125 -1 -1 1
+    MUTESOLO 1 0 0
+    PEAKCOL 16777219
+  >
+  <TRACK
+    NAME 'Kit "B"'
+    ISBUS 1 1
+  >
+  <TRACK
+    NAME `Al's "kick"`
+    MUTESOLO 0 2 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME Snare
+    MUTESOLO 0 1 0
+    ISBUS 2 -2
+  >
+  <TRACK
+    NAME Bass
+  >
+>
+"""
+    let s = read(std.bytes.of_str(text))?
+    assert s.tracks.len() == 5
+    let t = s.tracks
+    assert t[0].name == "Rhythm section" && t[0].folder && t[0].parent.is_none()
+    assert t[0].gain == 0.75 && t[0].pan == -0.125 && t[0].colour == 16777219
+    assert t[0].mute && !t[0].solo
+    assert t[1].name == "Kit \"B\"" && t[1].folder && t[1].parent == .Some(0)
+    assert t[2].name == "Al's \"kick\"" && !t[2].folder && t[2].parent == .Some(1)
+    assert !t[2].mute && t[2].solo && t[3].solo
+    assert t[3].parent == .Some(1) && t[3].name == "Snare"
+    assert t[4].parent.is_none() && t[4].name == "Bass" && !t[4].folder
+}
+
+test "ignored blocks cannot replace project or track fields, and omissions are reported once" {
+    let text = """
+<REAPER_PROJECT 0.1 "7.0" 0
+  TEMPO 96 4 4
+  <EXTENSIONS
+    TEMPO 300 7 4
+    <TRACK
+      NAME Hidden
+    >
+  >
+  <TRACK
+    NAME Voice
+    <FXCHAIN
+      <VST "VST: Echo"
+        QWJjZA==
+      >
+      <VST "VST: Room"
+        ZGVmZw==
+      >
+    >
+    <VOLENV2
+      PT 0 1 0
+    >
+    <PANENV2
+      PT 0 0 0
+    >
+    <OTHER
+      NAME Intruder
+      VOLPAN 0 1
+      <ITEM
+        POSITION 32
+      >
+    >
+    MUTESOLO 1 0 0
+  >
+>
+"""
+    let s = read(std.bytes.of_str(text))?
+    assert s.bpm == 96.0 && s.tracks.len() == 1 && s.tracks[0].clips.is_empty()
+    assert s.tracks[0].name == "Voice" && s.tracks[0].gain == 1.0 && s.tracks[0].mute
+    assert (s.left_out.count { line => line == "Plug-ins." }) == 1
+    assert (s.left_out.count { line => line == "Envelopes." }) == 1
+}
+
+test "invalid project and track fields return reasons" {
+    for bad in ["TEMPO nan 4 4", "TEMPO 120 4 0", "SELECTION 3", "SELECTION 4 2", "MASTER_VOLUME inf",
+                "MARKER 2 invalid Beat 0 0", "LOOP maybe", "<TRACK\nVOLPAN 1 nan\n>",
+                "<TRACK\nMUTESOLO 0 invalid\n>", "<TRACK\nPEAKCOL 18446744073709551616\n>",
+                "<TRACK\nISBUS 1 1\n>", "<TRACK\nISBUS 2 -2\n>", "<TRACK\nNAME 'unfinished\n>"] {
+        let text = "<REAPER_PROJECT 0.1 \"7.0\" 0\n$bad\n>\n"
+        let error = (try read(std.bytes.of_str(text))).err().get()?
+        assert !error.reason.is_empty()
+    }
+}
+
+test "an empty time selection cannot erase a nonempty loop range in either order" {
+    for ranges in ["SELECTION 0 0\nSELECTION2 1 2", "SELECTION2 1 2\nSELECTION 0 0"] {
+        let s = read(std.bytes.of_str("<REAPER_PROJECT\n$ranges\n>"))?
+        assert s.loop_start == 2.0 && s.loop_end == 4.0
+    }
+}
+
+test "empty effects lists and unrelated extension names produce no warnings" {
+    let text = "<REAPER_PROJECT\n<ENVIRONMENT\n>\n<TRACK\n<FXCHAIN\nSHOW 0\n>\n>\n>"
+    assert read(std.bytes.of_str(text))?.left_out.is_empty()
+    let fx = "<REAPER_PROJECT\n<MASTERFXLIST\n<JS Echo\n>\n>\n<TEMPOENVEX\n>\n>"
+    let s = read(std.bytes.of_str(fx))?
+    assert s.left_out.contains("Plug-ins.") && s.left_out.contains("Envelopes.")
+}

@@ -1,0 +1,2 @@
+/// Plays instruments live from keys, on the audio thread. Builds `play.wasm`.
+namespace play
