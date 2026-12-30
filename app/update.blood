@@ -298,6 +298,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Reaper { msg: action } => reaper_command(mut m, action)
         .ImportMidi => m.ask(CHOOSE_MIDI, 0.0)
         .ExportMidi { scope } => m.export_midi(scope)
+        .ExportSheet { scope } => m.export_sheet(scope)
         .OpenLiveSet => m.ask(CHOOSE_LIVE_SET, 0.0)
         .SaveFile => m.ask(SAVE_FILE, 0.0)
         .OpenFile => m.ask(CHOOSE_FILE, 0.0)

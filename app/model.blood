@@ -221,6 +221,7 @@ pub enum Msg {
     OpenFileNow
     ImportMidi
     ExportMidi { scope: MidiScope }
+    ExportSheet { scope: MidiScope }
     FindAudio
     BuildLiveSet
     Tuner
@@ -402,6 +403,8 @@ pub struct Model {
     pub reaper: Option<ReaperImport> = .None
     /// The MIDI file made last, for the host to save.
     pub midi_file: Vec<u8> = []
+    /// The MusicXML file made last, for the host to save.
+    pub sheet_file: str = ""
     pub swap: Swap = Swap {}
     /// The export dialog choices and progress.
     pub export_ui: ExportState

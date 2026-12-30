@@ -367,6 +367,7 @@ const CALLS = {
     app_file_saved: ['h', 'revision'],
     app_midi_import: ['h', 'text', 'midi', 'px', 'px'],
     app_midi_file: ['h', 'out8'],
+    app_sheet_file: ['h', 'out8'],
     app_tracks_json: ['h', 'out8'],
     app_tracks_open: ['h', 'text', 'json', 'ids'],
     app_tracks_audio: ['h', 'ids'],
