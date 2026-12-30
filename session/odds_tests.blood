@@ -1,0 +1,58 @@
+/// Notes that play by chance: saving, undo, and what reaches the plan.
+namespace session
+
+priv fn chance_note(start: f64, pitch: i32, chance: f64) -> notes.Note { notes.Note { start, length: 0.5, pitch, chance } }
+
+// Track 1 has two copies of a clip with a plain note, one with a chance and a group of two.
+priv fn by_chance() -> (Session, Vec<notes.Note>) {
+    let s = fixture()
+    let xs: Vec<notes.Note> = [chance_note(0.0, 50, 1.0), notes.Note { range: -0.25, ..chance_note(1.0, 60, 0.5) }
+        notes.Note { group: 1, ..chance_note(2.0, 42, 1.0) }, notes.Note { group: 1, ..chance_note(2.0, 46, 0.5) }]
+    let id = s.add_note_clip(1, "Hats", 20.0, 4.0, xs) ?? 0
+    assert s.duplicate_clips([id]).len() == 1
+    (s, xs)
+}
+
+// The words for the pitches of all notes in the plan.
+priv fn keys_of(s: Session) -> Vec<u64> {
+    let w = read_words(s, 0.0)
+    let at = w.len() - 4 * w[16].to_u64()
+    [w[at + 4 * i + 2].to_u64() for i in 0..w[16].to_u64()]
+}
+
+test "a file keeps what notes do by chance, and the same song throws the same" {
+    let (s, xs) = by_chance()
+    let t = Session.new()
+    t.load(std.bytes.of_str(s.save()))?
+    assert t.project() == s.project() && keys_of(t) == keys_of(s)
+    for c in t.project().clips { if t.clip_notes(c.id) is .Some(ys) { assert ys == xs.view_of() } }
+    // A song without it has nothing about it in its lists.
+    let plain = fixture()
+    plain.add_note_clip(1, "", 20.0, 4.0, [chance_note(0.0, 50, 1.0)])
+    assert !plain.save().contains("odds")
+    for (good, bad) in [("\"odds\":[1.0,0.5", "\"odds\":[9.0,0.5"), ("\"odds\":[1.0,0.5", "\"odds\":[1.0,1.5"), ("\"odds\":[1.0,0.5,-0.25", "\"odds\":[1.0,0.5,-2"), ("\"odds\":[1.0,", "\"odds\":[")] {
+        let made = s.save().replace(good, bad)
+        assert made != s.save() && load_reason(mut t, made) == "invalid notes"
+    }
+}
+
+test "copies of a clip throw apart, and a new throw can be undone" {
+    let (s, _) = by_chance()
+    let old = keys_of(s)
+    assert old.len() == 8 && old[0] == 50 && old[4] == 50 && notes.odds_key(old[1]) == 60 && old[1] != old[5]
+    for r in 0..100u64 { assert notes.plays(old[2], r) != notes.plays(old[3], r) }
+    assert s.new_throw()
+    let new = keys_of(s)
+    assert new != old && new[0] == 50
+    assert s.undo() && keys_of(s) == old && s.redo() && keys_of(s) == new
+    let plain = fixture()
+    assert !plain.new_throw()
+}
+
+test "behind effects on notes and for plugins the notes are thrown once" {
+    let (s, _) = by_chance()
+    s.add_effect(1, catalog.NOTE_SCALE, 0)
+    let keys = keys_of(s)
+    // Of each clip the plain one, one of the group, and perhaps the one with a chance.
+    assert keys.len() >= 4 && keys.len() <= 6 && keys.all({ k => k < 128 })
+}

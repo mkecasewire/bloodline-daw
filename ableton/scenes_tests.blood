@@ -68,3 +68,10 @@ test "damaged slots never stop the program" {
     }
     assert checked > 0
 }
+
+test "up to Live 10, scenes and colours have other names" {
+    let named = "<SceneNames><Scene Id=\"0\" Value=\"Verse\" /><Scene Id=\"1\" Value=\"2\" /></SceneNames>"
+    let xml = live(audio_track("", ""), "", named).replace("<Color Value=\"17\" />", "<ColorIndex Value=\"154\" />")
+    let s = read(std.bytes.of_str(xml))?
+    assert s.scenes == ["Verse", ""] && s.tracks[0].colour == 14 && s.tracks[0].strip.colour == 14
+}

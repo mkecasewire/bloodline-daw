@@ -35,7 +35,7 @@ priv const CANCEL_EXPORT: u32 = 16
 /// Handles one message.
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if m.menu is .Versions && m.versions.busy { return cmds }
-    if m.end_trial(msg) { return cmds }
+    if m.end_trial(msg) || m.end_groove(msg) { return cmds }
     let detail = m.detail_h()
     let outdated = m.song.outdated()
     let _ = m.song.take_refusal()
@@ -77,6 +77,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Beats { action } => if m.drag.is_none() { on_beats(mut m, action) }
         .Align { action } => if m.drag.is_none() { on_align(mut m, action) }
         .Hear { action } => if m.drag.is_none() { hear_action(mut m, action) }
+        .Groove { msg: asked } => if m.drag.is_none() { m.on_groove(asked) }
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
         .Cleanup { msg: act } => on_cleanup(mut m, act)
         .EditSound { edit } => if m.drag.is_none() { edit_sound(mut m, edit) }
@@ -145,6 +146,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             let stays = m.menu is .Sends { .. } && other is .Nudge { .. } | .ResetKnob { .. } | .RemoveSend { .. }
                 || m.menu is .CellDetails && other is .Nudge { .. } | .Follow { .. } | .Edit { what: .Clip { .. } } | .ResetKnob { .. } | .Launcher { .. }
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
+                || m.trying_groove()
             if !stays { m.menu = .None }
             let track = m.track
             command(mut m, move other)
@@ -159,6 +161,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     check_hearing(mut m)
     place_clip_sound(mut m)
     check_beat(mut m)
+    m.check_groove()
     check_slices(mut m)
     check_idea(mut m)
     m.check_capture()
@@ -215,6 +218,10 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .ToggleLoop => { let _ = m.song.set_loop_on(!m.song.project().loop_on) }
         .LoopSelection => loop_selection(mut m)
+        .NewThrow => {
+            let done = m.song.new_throw()
+            m.notice = if done { "Thrown anew: other notes play now. Undo brings the old throw back." } else { "No note in this song plays by chance. Choose Chance under the notes to change that." }
+        }
         .ToggleMetronome => { let _ = m.song.set_metronome(!m.song.project().metronome) }
         .Tap => {
             let now = m.clock.now
@@ -387,6 +394,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.ask(BUILD_LIVE_SET, 0.0)
         }
         .Tuner => m.ask(OPEN_TUNER, 0.0)
+        .Video => m.ask(SHOW_VIDEO, 0.0)
         .DrumSteps => m.ask(OPEN_STEPS, m.marker)
         .Arm { id } => m.arm(id)
         .Record => m.record()

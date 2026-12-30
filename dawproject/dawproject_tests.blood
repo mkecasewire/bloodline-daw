@@ -1,0 +1,306 @@
+namespace dawproject
+
+priv fn make_sample_project() -> Project {
+    let p = Project {
+        app_name: "Bloodline"
+        app_version: "1.0"
+        title: "Roundtrip & Demo <Test>"
+        bpm: 128.0
+        numerator: 3
+        denominator: 4
+        tempos: [
+            TempoChange { beat: 0.0, bpm: 128.0, ramp: false }
+            TempoChange { beat: 8.0, bpm: 140.0, ramp: true }
+        ]
+        signatures: [
+            TimeSigChange { beat: 0.0, numerator: 3, denominator: 4 }
+            TimeSigChange { beat: 12.0, numerator: 4, denominator: 4 }
+        ]
+        tracks: [
+            Track { id: "g0", name: "Drums", colour: "#ff6600", kind: GROUP, gain: 0.85, pan: -0.25 }
+            Track {
+                id: "t1"
+                name: "Kick & \"Sub\""
+                colour: "#00aa88"
+                kind: TRACK
+                parent: .Some(0)
+                gain: 0.75
+                pan: 0.5
+                mute: true
+                solo: true
+                sends: [Send { to: 3, gain: 0.4, pre: true }]
+                audio_clips: [
+                    AudioClip {
+                        name: "Kick Loop"
+                        file: "audio/kick.wav"
+                        start: 4.0
+                        offset: 0.5
+                        dur: 2.0
+                        gain: 0.5
+                        fade_in: 0.05
+                        fade_out: 0.1
+                        sample_rate: 48000
+                        channels: 2
+                        file_dur: 4.0
+                    }
+                    AudioClip {
+                        name: "Unity Clip"
+                        file: "audio/clap.wav"
+                        start: 8.0
+                        offset: 0.0
+                        dur: 1.0
+                        gain: 1.0
+                        fade_in: 0.0
+                        fade_out: 0.0
+                        sample_rate: 44100
+                        channels: 1
+                        file_dur: 1.0
+                    }
+                ]
+            }
+            Track {
+                id: "t2"
+                name: "Keys"
+                colour: "#2457a6"
+                kind: TRACK
+                gain: 1.0
+                pan: 0.0
+                note_clips: [
+                    NoteClip {
+                        name: "Chords"
+                        start: 0.0
+                        offset: 0.0
+                        dur: 4.0
+                        notes: [
+                            Note { time: 0.0, duration: 2.0, channel: 0, key: 60, vel: 0.75 }
+                            Note { time: 0.0, duration: 2.0, channel: 0, key: 64, vel: 0.65 }
+                        ]
+                    }
+                ]
+            }
+            Track { id: "r3", name: "Reverb", colour: "#8844cc", kind: RETURN, gain: 0.6, pan: 0.0 }
+        ]
+        markers: [
+            Marker { beat: 0.0, name: "Intro", colour: "#aaaaaa" }
+            Marker { beat: 16.0, name: "Chorus & Drop", colour: "#ff0000" }
+        ]
+    }
+    p
+}
+
+priv fn near(a: f64, b: f64, eps: f64) -> bool { std.f64.abs(a - b) <= eps }
+
+test "round trips tracks, groups, sends, clips, gain points, notes, tempo, meter, markers" {
+    let orig = make_sample_project()
+    let xml = write_project(orig)
+    let loaded = read_project(std.bytes.of_str(xml))?
+
+    assert loaded.version == "1.0"
+    assert loaded.app_name == "Bloodline"
+    assert near(loaded.bpm, 128.0, 0.001)
+    assert loaded.numerator == 3
+    assert loaded.denominator == 4
+    assert loaded.left_out.is_empty()
+
+    assert loaded.tempos.len() == 2
+    assert near(loaded.tempos[1].beat, 8.0, 0.001)
+    assert near(loaded.tempos[1].bpm, 140.0, 0.001)
+    assert loaded.tempos[1].ramp
+
+    assert loaded.signatures.len() == 2
+    assert loaded.signatures[1].numerator == 4
+    assert loaded.signatures[1].denominator == 4
+
+    assert loaded.markers.len() == 2
+    assert loaded.markers[0].name == "Intro"
+    assert loaded.markers[1].name == "Chorus & Drop"
+    assert near(loaded.markers[1].beat, 16.0, 0.001)
+
+    let ki = loaded.tracks.find_index({ t => t.name == "Kick & \"Sub\"" }).get()?
+    let kick = loaded.tracks[ki]
+    assert kick.kind == TRACK
+    assert kick.mute
+    assert kick.solo
+    assert near(kick.gain, 0.75, 0.001)
+    assert near(kick.pan, 0.5, 0.001)
+    assert kick.colour == "#00aa88"
+    assert kick.sends.len() == 1
+    assert kick.sends[0].pre
+    assert near(kick.sends[0].gain, 0.4, 0.001)
+
+    let pi = kick.parent.get()?
+    assert loaded.tracks[pi].name == "Drums"
+    assert loaded.tracks[pi].kind == GROUP
+    assert near(loaded.tracks[pi].gain, 0.85, 0.001)
+    assert near(loaded.tracks[pi].pan, -0.25, 0.001)
+
+    assert kick.audio_clips.len() == 2
+    let c0 = kick.audio_clips[0]
+    assert c0.name == "Kick Loop"
+    assert c0.file == "audio/kick.wav"
+    assert near(c0.start, 4.0, 0.001)
+    assert near(c0.offset, 0.5, 0.001)
+    assert near(c0.dur, 2.0, 0.001)
+    assert near(c0.gain, 0.5, 0.001)
+    assert near(c0.fade_in, 0.05, 0.001)
+    assert near(c0.fade_out, 0.1, 0.001)
+    assert c0.sample_rate == 48000
+    assert c0.channels == 2
+
+    let c1 = kick.audio_clips[1]
+    assert near(c1.gain, 1.0, 0.001)
+    assert c1.sample_rate == 44100
+    assert c1.channels == 1
+
+    let kyi = loaded.tracks.find_index({ t => t.name == "Keys" }).get()?
+    let keys = loaded.tracks[kyi]
+    assert keys.note_clips.len() == 1
+    assert keys.note_clips[0].notes.len() == 2
+    assert keys.note_clips[0].notes[0].key == 60
+    assert keys.note_clips[0].notes[1].key == 64
+    assert near(keys.note_clips[0].notes[0].vel, 0.75, 0.001)
+}
+
+test "round trips metadata XML with escaped characters" {
+    let md = write_metadata("Song & <Title>", "Made in Bloodline")
+    assert read_metadata_title(std.bytes.of_str(md))? == "Song & <Title>"
+}
+
+test "reports plugins, unknown automation, warped audio, video, varying clip gain, and external audio" {
+    let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<Project version=\"1.0\">
+  <Application name=\"Bitwig Studio\" version=\"5.1\"/>
+  <Transport>
+    <Tempo unit=\"bpm\" value=\"100\"/>
+    <TimeSignature numerator=\"4\" denominator=\"4\"/>
+  </Transport>
+  <Structure>
+    <Channel id=\"m1\" name=\"Master\" role=\"master\" audioChannels=\"2\">
+      <Volume unit=\"decibel\" value=\"-6.0206\"/>
+    </Channel>
+    <Channel id=\"v1\" name=\"VCA\" role=\"vca\"/>
+    <Track id=\"t1\" name=\"Lead\" contentType=\"audio\">
+      <Channel id=\"c1\" name=\"Lead\" role=\"regular\" destination=\"m1\">
+        <Devices>
+          <Vst3Plugin deviceName=\"Synth\" deviceRole=\"instrument\"/>
+          <Equalizer deviceName=\"EQ\" deviceRole=\"audioFX\"/>
+        </Devices>
+        <Pan min=\"-1\" max=\"1\" unit=\"linear\" value=\"-0.5\"/>
+        <Volume unit=\"decibel\" value=\"-6.0206\"/>
+      </Channel>
+    </Track>
+  </Structure>
+  <Arrangement>
+    <Lanes timeUnit=\"beats\">
+      <Clips track=\"t1\" timeUnit=\"beats\">
+        <Clip name=\"Warped\" time=\"0\" duration=\"4\" contentTimeUnit=\"seconds\">
+          <Warps contentTimeUnit=\"seconds\">
+            <Audio channels=\"2\" sampleRate=\"48000\" duration=\"2.4\">
+              <File path=\"audio/loop.wav\" external=\"false\"/>
+            </Audio>
+            <Warp time=\"0\" contentTime=\"0\"/>
+          </Warps>
+        </Clip>
+        <Clip name=\"GainAuto\" time=\"4\" duration=\"2\" contentTimeUnit=\"seconds\">
+          <Lanes timeUnit=\"seconds\">
+            <Audio channels=\"2\" sampleRate=\"48000\" duration=\"1.2\">
+              <File path=\"audio/vox.wav\" external=\"false\"/>
+            </Audio>
+            <Points unit=\"decibel\">
+              <Target expression=\"gain\"/>
+              <RealPoint time=\"0\" value=\"-6.0206\"/>
+              <RealPoint time=\"1\" value=\"0\"/>
+            </Points>
+            <Points unit=\"semitones\">
+              <Target expression=\"transpose\"/>
+              <RealPoint time=\"0\" value=\"2\"/>
+            </Points>
+          </Lanes>
+        </Clip>
+        <Clip name=\"VideoClip\" time=\"8\" duration=\"4\">
+          <Video channels=\"2\" sampleRate=\"48000\" duration=\"2.0\">
+            <File path=\"video/clip.mp4\" external=\"false\"/>
+          </Video>
+        </Clip>
+        <Clip name=\"External\" time=\"12\" duration=\"4\">
+          <Audio channels=\"2\" sampleRate=\"48000\" duration=\"2.0\">
+            <File path=\"/abs/ext.wav\" external=\"true\"/>
+          </Audio>
+        </Clip>
+        <Clip name=\"BadPath\" time=\"16\" duration=\"4\">
+          <Audio channels=\"2\" sampleRate=\"48000\" duration=\"2.0\">
+            <File path=\"../evil.wav\" external=\"false\"/>
+          </Audio>
+        </Clip>
+        <Clip name=\"MutedClip\" time=\"20\" duration=\"4\" enable=\"false\">
+          <Audio channels=\"2\" sampleRate=\"48000\" duration=\"2.0\">
+            <File path=\"audio/muted.wav\" external=\"false\"/>
+          </Audio>
+        </Clip>
+      </Clips>
+    </Lanes>
+  </Arrangement>
+  <Scenes>
+    <Scene id=\"s1\"><Lanes/></Scene>
+  </Scenes>
+</Project>"
+
+    let p = read_project(std.bytes.of_str(xml))?
+    let li = p.tracks.find_index({ t => t.name == "Lead" }).get()?
+    let lead = p.tracks[li]
+    assert near(lead.gain, 0.5, 0.01)
+    assert near(lead.pan, -0.5, 0.001)
+    assert lead.audio_clips.len() == 2
+    assert near(lead.audio_clips[1].gain, 0.5, 0.01)
+
+    let report = std.text.join(p.left_out, " | ")
+    assert report.contains("plugin")
+    assert report.contains("warped")
+    assert report.contains("varying gain")
+    assert report.contains("automation")
+    assert report.contains("video")
+    assert report.contains("external")
+    assert report.contains("unsafe")
+    assert report.contains("disabled")
+    assert report.contains("scene")
+    assert report.contains("VCA")
+}
+
+test "refuses hostile and damaged XML files" {
+    let cases = [
+        ""
+        "not xml at all"
+        "<?xml version=\"1.0\"?><!DOCTYPE Project [<!ENTITY xxe \"boom\">]><Project version=\"1.0\"/>"
+        "<!ENTITY a \"b\"><Project version=\"1.0\"/>"
+        "<Project version=\"1.0\"><![CDATA[x]]></Project>"
+        "<Project version=\"1.0\" name=\"&unknown;\"/>"
+        "<Project version=\"2.0\"/>"
+        "<WrongRoot version=\"1.0\"/>"
+        "<Project version=\"1.0\"><Open></Project>"
+        "<Project version=\"1.0\"><Unclosed"
+    ]
+    for s in cases {
+        let res = try read_project(std.bytes.of_str(s))
+        assert res.is_err()
+    }
+
+    // Deeply nested XML must be refused.
+    let deep = "${std.text.repeat("<a>", 150)}${std.text.repeat("</a>", 150)}"
+    assert (try read_project(std.bytes.of_str(deep))).is_err()
+
+    // Invalid UTF-8 and control bytes must be refused.
+    assert (try read_project([60, 80, 195])).is_err()
+    assert (try read_project([60, 80, 0, 62])).is_err()
+}
+
+test "rejects unsafe archive paths" {
+    assert is_safe_archive_path("audio/kick.wav")
+    assert is_safe_archive_path("kick.wav")
+    assert !is_safe_archive_path("")
+    assert !is_safe_archive_path("../kick.wav")
+    assert !is_safe_archive_path("audio/../../kick.wav")
+    assert !is_safe_archive_path("/etc/passwd")
+    assert !is_safe_archive_path("audio\\kick.wav")
+    assert !is_safe_archive_path("C:/kick.wav")
+    assert !is_safe_archive_path("audio/bad\0name.wav")
+}
