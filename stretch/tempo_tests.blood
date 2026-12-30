@@ -1,0 +1,185 @@
+namespace stretch
+
+/// Repeatable noise in -1..1.
+@derive(Copy)
+priv struct Noise {
+    state: u64
+}
+
+pub fn Noise.next(mut n: Noise) -> f64 {
+    n.state = (n.state * 1_103_515_245 + 12_345) % 2_147_483_648
+    n.state.to_f64() / 1_073_741_824.0 - 1.0
+}
+
+/// How a drum pattern is played.
+@derive(Copy)
+priv struct Beat {
+    rate: f64
+    bpm: f64
+    beats: u64
+    /// How late the second half of each beat comes, 0 to 1; 1 is a triplet.
+    swing: f64 = 0.0
+    kick_on_one: bool = true
+    sixteenths: bool = false
+}
+
+/// Adds a decaying hit at `at` seconds, going round at the end as the tail in a loop does.
+priv fn hit(mut x: Vec<f32>, rate: f64, at: f64, hz: f64, noise: f64, fade: f64, level: f64, mut n: Noise) {
+    let start = std.f64.round(at * rate).to_u64()
+    for i in 0..(5.0 / fade * rate).to_u64() {
+        let t = i.to_f64() / rate
+        let sound = (1.0 - noise) * std.f64.sin(std.f64.TAU * hz * t) + noise * Noise.next(mut n)
+        x[(start + i) % x.len()] += (level * sound * std.f64.exp(-fade * t)).to_f32()
+    }
+}
+
+/// Kick, snare on the second and fourth beat, and hi-hats, as a loop that repeats without a gap.
+priv fn drums(b: Beat) -> Vec<f32> {
+    let second = 60.0 / b.bpm
+    let x: Vec<f32> = Vec.filled(std.f64.round(b.beats.to_f64() * second * b.rate).to_u64(), 0.0)
+    let n = Noise { state: 1 }
+    for k in 0..b.beats {
+        let at = k.to_f64() * second
+        if k % 2 == 1 {
+            hit(mut x, b.rate, at, 190.0, 0.5, 25.0, 0.5, mut n)
+        } else if k % 4 == 2 || b.kick_on_one {
+            hit(mut x, b.rate, at, 52.0, 0.02, 10.0, 0.9, mut n)
+        } else {
+            hit(mut x, b.rate, at + 1.5 * second, 52.0, 0.02, 10.0, 0.9, mut n)
+        }
+        hit(mut x, b.rate, at, 9000.0, 0.9, 90.0, 0.2, mut n)
+        hit(mut x, b.rate, at + (0.5 + b.swing / 6.0) * second, 9000.0, 0.9, 90.0, 0.2, mut n)
+        if b.sixteenths {
+            hit(mut x, b.rate, at + 0.25 * second, 9000.0, 0.9, 90.0, 0.12, mut n)
+            hit(mut x, b.rate, at + 0.75 * second, 9000.0, 0.9, 90.0, 0.12, mut n)
+        }
+    }
+    x
+}
+
+/// Whether a loop is found to have the right number of beats, at exactly the tempo that makes it repeat in time.
+priv fn is_found(b: Beat) -> bool {
+    let x = drums(b)
+    let .Some(t) = detect_tempo(x, x, b.rate) else { return false }
+    // The file holds a whole number of frames, which moves its tempo a hair.
+    let exact = 60.0 * b.beats.to_f64() * b.rate / x.len().to_f64()
+    (t.bpm - exact).abs() < 1.0e-9 && (exact - b.bpm).abs() < 0.005 && t.loop_beats == b.beats && t.confidence >= 0.5 && t.confidence <= 1.0
+}
+
+test "drum loops get their exact tempo and length" {
+    for bpm in [75.0f64, 90.0, 100.0, 120.0, 128.0, 140.0, 150.0] {
+        assert is_found(Beat { rate: 44_100.0, bpm, beats: 8 })
+    }
+    assert is_found(Beat { rate: 48_000.0, bpm: 112.0, beats: 16 })
+    assert is_found(Beat { rate: 48_000.0, bpm: 97.3, beats: 8 })
+    assert is_found(Beat { rate: 48_000.0, bpm: 124.0, beats: 4 })
+}
+
+test "swing, a missing first kick and sixteenth notes do not change the tempo" {
+    for bpm in [90.0f64, 112.0, 126.0] {
+        assert is_found(Beat { rate: 48_000.0, bpm, beats: 8, swing: 1.0 })
+        assert is_found(Beat { rate: 48_000.0, bpm, beats: 8, kick_on_one: false })
+        assert is_found(Beat { rate: 44_100.0, bpm, beats: 8, sixteenths: true })
+    }
+}
+
+test "very slow and very fast loops are at worst half or double, and still repeat in time" {
+    for bpm in [60.0f64, 66.0, 165.0, 174.0, 185.0, 200.0] {
+        let x = drums(Beat { rate: 44_100.0, bpm, beats: 16 })
+        let .Some(t) = detect_tempo(x, [], 44_100.0) else {
+            assert false
+            continue
+        }
+        let times = t.bpm / bpm
+        assert (times - 0.5).abs() < 1.0e-4 || (times - 1.0).abs() < 1.0e-4 || (times - 2.0).abs() < 1.0e-4
+        assert (t.loop_beats.to_f64() - 16.0 * times).abs() < 0.01
+    }
+}
+
+test "the sample rate does not matter" {
+    for rate in [8000.0f64, 22_050.0, 96_000.0, 192_000.0] {
+        assert is_found(Beat { rate, bpm: 110.0, beats: 4 })
+    }
+}
+
+test "music that is not cut to whole beats has a tempo but no length" {
+    let x = drums(Beat { rate: 44_100.0, bpm: 117.0, beats: 32 })
+    // From 0.37 beats in to 0.6 beats past the 24th.
+    let beat: f64 = 44_100.0 * 60.0 / 117.0
+    let cut = x.view_of()[(0.37 * beat).to_u64()..(24.6 * beat).to_u64()]
+    let .Some(t) = detect_tempo(cut, [], 44_100.0) else {
+        assert false
+        return
+    }
+    assert (t.bpm - 117.0).abs() < 0.2
+    assert t.loop_beats == 0
+}
+
+test "mono, one side only and quiet files give the same answer" {
+    let b = Beat { rate: 44_100.0, bpm: 105.0, beats: 8 }
+    let x = drums(b)
+    let quiet: Vec<f32> = x.map({ v => v * 0.01 })
+    let silence: Vec<f32> = Vec.filled(x.len(), 0.0)
+    for (left, right) in [(x.view_of(), silence.view_of()[0..0]), (silence.view_of(), x.view_of()), (quiet.view_of(), quiet.view_of())] {
+        let .Some(t) = detect_tempo(left, right, b.rate) else {
+            assert false
+            continue
+        }
+        assert (t.bpm - 105.0).abs() < 0.002 && t.loop_beats == 8
+    }
+}
+
+test "sound without a beat gets no answer" {
+    let rate = 44_100.0
+    let count: u64 = 220_500
+    let silence: Vec<f32> = Vec.filled(count, 0.0)
+    assert detect_tempo(silence, silence, rate) is .None
+
+    for seed in 1..5u64 {
+        let n = Noise { state: seed }
+        let hiss: Vec<f32> = Vec.from_fn(count) { _ => (0.3 * Noise.next(mut n)).to_f32() }
+        assert detect_tempo(hiss, [], rate) is .None
+
+        // One hit, short and long.
+        let single: Vec<f32> = Vec.filled(count / (seed * 2), 0.0)
+        hit(mut single, rate, 0.0, 60.0 * seed.to_f64(), 0.3, 5.0 * seed.to_f64(), 0.9, mut n)
+        assert detect_tempo(single, [], rate) is .None
+
+        // Bursts of uneven length, loudness and spacing, like syllables.
+        let speech: Vec<f32> = Vec.filled(count, 0.0)
+        let at: f64 = 0.1
+        while at < 4.5 {
+            let level = 0.5 + 0.4 * Noise.next(mut n)
+            let hz = 160.0 + 60.0 * Noise.next(mut n)
+            hit(mut speech, rate, at, hz, 0.3, 14.0 + 6.0 * Noise.next(mut n), level, mut n)
+            at += 0.27 + 0.19 * Noise.next(mut n)
+        }
+        assert detect_tempo(speech, [], rate) is .None
+    }
+    let chord: Vec<f32> = Vec.from_fn(count) { i =>
+        let t = std.f64.TAU * i.to_f64() / rate
+        (0.2 * (std.f64.sin(220.0 * t) + std.f64.sin(277.2 * t) + std.f64.sin(329.6 * t))).to_f32()
+    }
+    assert detect_tempo(chord, [], rate) is .None
+}
+
+test "bad input gets no answer and never traps" {
+    let rate = 44_100.0
+    let x = drums(Beat { rate, bpm: 120.0, beats: 4 })
+    for wrong in [0.0f64, -1.0, 7999.0, 192_001.0, std.f64.NAN, std.f64.INFINITY] {
+        assert detect_tempo(x, x, wrong) is .None
+    }
+    assert detect_tempo(x, x.view_of()[1..], rate) is .None
+    assert detect_tempo([], [], rate) is .None
+    for n in [1u64, 2, 100, 13_000, 13_300] {
+        assert detect_tempo(x.view_of()[0..n], [], rate) is .None
+    }
+    let broken: Vec<f32> = Vec.from_fn(100_000) { i =>
+        if i % 3 == 0 { std.f32.NAN } else if i % 3 == 1 { std.f32.INFINITY } else { 3.0e38 }
+    }
+    assert detect_tempo(broken, broken, rate) is .None
+    // A few bad samples do not spoil the rest.
+    let dented = x.clone()
+    for i in 0..20u64 { dented[i * 4001] = std.f32.NAN }
+    assert detect_tempo(dented, [], rate) is .Some(_)
+}

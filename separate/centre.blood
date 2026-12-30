@@ -1,0 +1,18 @@
+namespace separate
+
+priv const CENTRE_DEFAULT: f32 = 0.75
+
+// At the widest setting the gain is twice the real cross power divided by
+// total power. Penalise L-R more heavily to narrow the centre. Equal channels
+// always pass, while a one-sided or opposite-phase bin contributes nothing.
+priv fn centre(lr: [f32], li: [f32], rr: [f32], ri: [f32], amount: f32, mut mask: [f32]) {
+    let selectivity = 1.0 + 9.0 * amount
+    let penalty = selectivity * selectivity
+    for i in 0..mask.len() {
+        let common = 2.0 * (lr[i] * rr[i] + li[i] * ri[i])
+        let dr = lr[i] - rr[i]
+        let di = li[i] - ri[i]
+        let difference = dr * dr + di * di
+        mask[i] = if common > 0.0 { common / (common + penalty * difference) } else { 0.0 }
+    }
+}

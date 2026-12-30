@@ -1,2 +1,43 @@
-/// Lossless audio compression.
+/// Lossless audio compression, written from the FLAC specification (RFC 9639).
 namespace flac
+
+/// Why a stream was refused. No audio follows an error.
+@derive(Copy, Eq, Show)
+pub enum Error {
+    /// Not a FLAC file.
+    NotFlac,
+    /// The input ended before the audio did.
+    Truncated,
+    /// Breaks a rule of the format.
+    Invalid,
+    /// A frame or the finished audio does not match its checksum.
+    Checksum,
+    /// Has more than 24 bits per sample.
+    TooManyBits,
+    /// The rate, channels or bits per sample change on the way.
+    FormatChange,
+}
+
+/// Most bits per sample, for reading and writing.
+pub const MAX_BITS: u32 = 24
+
+// The layouts of a block with two channels stored as one channel and the difference left - right.
+priv const LEFT_SIDE: u64 = 8
+priv const SIDE_RIGHT: u64 = 9
+priv const MID_SIDE: u64 = 10
+
+// Rates and bits per sample with a code of their own in a block header, by code. 0 stands for no rate.
+priv const RATES: [u64; 12] = [0, 88200, 176400, 192000, 8000, 16000, 22050, 24000, 32000, 44100, 48000, 96000]
+priv const BITS: [u64; 8] = [0, 8, 12, 0, 16, 20, 24, 32]
+
+// The fixed predictors of order 0 to 4: weights of the last samples, oldest first, at the end of each row.
+priv const FIXED: [[i32; 4]; 5] = [[0, 0, 0, 0], [0, 0, 0, 1], [0, 0, -1, 2], [0, 1, -3, 3], [-1, 4, -6, 4]]
+
+/// Adds interleaved samples to an MD5 as the format wants: little-endian, in as few whole bytes as they need.
+priv fn md5_samples(mut sum: Md5, samples: [i32], bits: u32, mut bytes: Vec<u8>) {
+    bytes.clear()
+    let width = (bits + 7) / 8
+    bytes.reserve(samples.len() * width.to_u64())
+    for x in samples { for i in 0..width { bytes.push(((x >> (8 * i).to_i32()) & 0xff).to_u8()) } }
+    md5_add(mut sum, bytes)
+}
