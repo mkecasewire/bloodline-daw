@@ -113,8 +113,10 @@ export async function open(url) {
     await ask('POST', '/url', { url })
     const [w, h] = await run('[outerWidth - innerWidth, outerHeight - innerHeight]')
     await ask('POST', '/window/rect', { width: 1440 + w, height: 900 + h })
+    const drag = (x, y, endX, endY) => act('pointer', [to(x, y), DOWN, to(endX, endY), UP])
     return {
-      profile, log, errors, run, close,
+      profile, log, errors, run, close, drag,
+      click: (x, y) => drag(x, y, x, y),
       /** The finished downloads, as paths from `profile`. */
       get downloads() {
         const names = readdirSync(folder)
@@ -129,7 +131,6 @@ export async function open(url) {
       move: (x, y, modifiers) => act('pointer', [to(x, y)], modifiers),
       down: (x, y, modifiers) => act('pointer', [to(x, y), DOWN], modifiers),
       up: (x, y, modifiers) => act('pointer', [to(x, y), UP], modifiers),
-      drag: (x, y, endX, endY) => act('pointer', [to(x, y), DOWN, to(endX, endY), UP]),
       press: (key, modifiers) => act('key', ['keyDown', 'keyUp'].map(type => ({ type, value: KEYS[key] ?? key })), modifiers),
       reload: () => ask('POST', '/refresh', {}),
       /** Drops a file on a point. A page cannot be given a real one here, so it gets events with its bytes. */
