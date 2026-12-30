@@ -13,6 +13,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   one before stays in the list. [Songs…](app) Read more in [Saving and backups](storage.md).
 - **Back up all your songs in one file.** Bring them back here or on another computer, with your own sounds.
   [Back up all songs…](app) Read more in [Saving and backups](storage.md).
+- **See how the FM synth works.** Its four operators are boxes now, with a line to each one that they change. Turn a ratio and watch the
+  wave and its overtones follow. [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Turn knobs on Strings.** The instrument has knobs, a picture of how the sound dies away, and its three models side by side. In the
   Synth, drag the square in the picture of the filter. Drag the strip above any instrument up for more room.
   [Instrument of the track](app) Read more in [Instruments](instruments.md).

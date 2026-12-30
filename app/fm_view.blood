@@ -4,7 +4,7 @@ namespace app;
 // Sizes, for a window of 1024 by 640 and up.
 priv const OP_GAP: f64 = 10.0
 priv const LOOP_W: f64 = 14.0
-priv const ORDER_W: f64 = 64.0
+priv const ORDER_W: f64 = 66.0
 priv const HEARD_H: f64 = 22.0
 priv const OP_FIELDS_W: f64 = 272.0
 priv const FM_KNOB_W: f64 = 64.0
@@ -71,13 +71,22 @@ priv fn fm_tone(p: [f64]) -> Tone {
     voice.envs = std.simd.f32x4.splat(1.0)
     voice.op_sus = std.simd.f32x4.splat(1.0)
     voice.op_stage = [3u8; 4]
+    let sound: Vec<f64> = Vec.with_capacity(TONE_FRAMES)
+    for _ in 0..TONE_FRAMES {
+        let (l, r) = voice.step()
+        sound.push((l + r).to_f64() / 2.0)
+    }
+    tone_of(sound)
+}
+
+/// The pictures of `TONE_FRAMES` of a sound whose cycle is `TONE_CYCLE` frames.
+priv fn tone_of(sound: [f64]) -> Tone {
     let re: Vec<f32> = Vec.with_capacity(TONE_FRAMES)
     let im = Vec.filled<f32>(TONE_FRAMES, 0.0)
     let wave: Vec<f64> = []
     let peak = 0.0f64
     for i in 0..TONE_FRAMES {
-        let (l, r) = voice.step()
-        let x = (l + r).to_f64() / 2.0
+        let x = sound[i]
         if i < 2 * TONE_CYCLE {
             peak = std.f64.max(peak, x.abs())
             if i % 2 == 0 { wave.push(x) }
@@ -187,11 +196,11 @@ priv fn order_choices(mut v: ui.View<Msg>, m: Model, x: session.Device, h: f64) 
                 v.stack("picture", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     v.decorative()
                     let ink = if on { CHALK } else { TEXT }
+                    write(mut v, names[order], 0.0, tall - 18.0, ORDER_W, 14.0, ink, ui.Font.aligned(11.0, 0, .Center))
                     let (w, high) = (9.0f64, 7.0f64)
                     let at = [(8.0 + 13.0 * column, 7.0 + std.f64.round((tall - 24.0 - 14.0) * down)) for (column, down) in fm_places(order)]
                     v.canvas_static("lines", ui.Size { w: ORDER_W.to_f32(), h: tall.to_f32() }, |mut c| { draw_links(mut c, order, at, w, high, { _ => (1.5, ink) }) })
                     v.stack("boxes", ui.Box { w: .Fill, h: .Fill }) { mut v => for (left, top) in at { block(mut v, left, top, w, high, rgb(ink)) } }
-                    write(mut v, names[order], 0.0, tall - 18.0, ORDER_W, 14.0, ink, ui.Font.aligned(11.0, 0, .Center))
                 }
             } }
         } }
@@ -370,14 +379,21 @@ priv fn sync_choice(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32
     v.stack_at("sync", index.to_u64(), ui.Box { w: px(w), h: px(KNOB_H) }) { mut v =>
         write(mut v, "Sync", 0.0, 0.0, w, 14.0, choice_ink(m, x, index), ui.Font.aligned(11.0, 0, .Center))
         v.col("place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 1.0, top: 23.0, right: 1.0, bottom: 0.0 } }) { mut v =>
-            group(mut v, "box") { mut v =>
-                let top = m.dock_top() + 1.0 + TABS_H + TITLE_H + SECTION_TITLE_H + 46.0
-                value_button(mut v, "value", p.name, choice_text(x.kind, index, x.params[index.to_u64()]), .Field, w - 4.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Choice { index, x: left, y: top } })
+            let text = choice_text(x.kind, index, x.params[index.to_u64()])
+            let top = m.dock_top() + 1.0 + TABS_H + TITLE_H + SECTION_TITLE_H + 46.0
+            let style = button_style(mut v, .Field, false, ui.Font.sized(0.0, 0))
+            v.stack("box", ui.Box { w: .Fill, h: px(CHOICE_H) }) { mut v =>
+                v.button_box("press", p.name, .Fill, .Fill, style, Msg.Open { menu: .Choice { index, x: left, y: top } })
+                v.describe(0, text)
+                v.on_input(|move e| {
+                    if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
+                })
+                v.stack("value", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.decorative()
+                    write(mut v, text, 0.0, 5.0, w - 2.0, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center))
+                }
             }
         }
-        v.on_input(|move e| {
-            if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
-        })
     }
 }
 
