@@ -96,6 +96,7 @@ priv struct Voice {
     gain: f32
     fade_in: u64
     fade_out: u64
+    speed: f64
 }
 
 /// Where playback goes once the current fade-out is over.
@@ -460,7 +461,8 @@ priv fn voice_of(c: Clip, samples: [Sample], declick: u64) -> Option<Voice> {
     for slot in 0..samples.len() {
         if samples[slot].id != c.sample || c.offset >= samples[slot].frames { continue }
         let length = c.end - c.start
-        let rest = samples[slot].frames - c.offset
+        let left = samples[slot].frames - c.offset
+        let rest = if c.speed == 1.0 { left } else { (left.to_f64() / c.speed.to_f64()).to_u64() }
         // A clip as long as its sample can round to one frame more or less than it. One more
         // repeats the last value, one less is not a cut.
         let audio_len = if length == rest + 1 { length } else { std.num.min(length, rest) }
@@ -476,6 +478,7 @@ priv fn voice_of(c: Clip, samples: [Sample], declick: u64) -> Option<Voice> {
             gain: c.gain
             fade_in: if c.fade_in == 0 && cut_in { declick } else { c.fade_in }
             fade_out: if c.fade_out == 0 && cut_out { declick } else { c.fade_out }
+            speed: c.speed.to_f64()
         })
     }
     .None
@@ -897,12 +900,17 @@ priv fn mix_strip(m: Mix, index: u64, samples: [Sample], edge: Edge, mut left: [
 priv fn mix_channel(v: Voice, source: [f32], edge: Edge, mut out: [f32]) {
     if v.offset >= source.len() { return }
     let from = std.num.max(edge.pos, v.start)
-    let stop = std.num.min(v.stop, v.start + (source.len() - v.offset))
+    let stop = if v.speed == 1.0 { std.num.min(v.stop, v.start + (source.len() - v.offset)) } else { v.stop }
     let to = std.num.min(edge.pos + out.len(), stop)
     if from >= to { return }
     let n = to - from
     let at = from - edge.pos
-    let src = source[v.offset + (from - v.start)..][0..n]
+    // As long as `STEP`.
+    let bent = [0.0f32; 64]
+    if v.speed != 1.0 {
+        for i in 0..n { bent[i] = between(source, v.offset.to_f64() + (from - v.start + i).to_f64() * v.speed) }
+    }
+    let src = if v.speed == 1.0 { source[v.offset + (from - v.start)..][0..n] } else { bent[0..n] }
     let late = v.start < edge.origin && edge.since < edge.jump
     let wrap_in = v.start < edge.loop_start && from >= edge.loop_start && from < edge.loop_start + edge.fade
     let wrap_out = to <= edge.loop_end && stop > edge.loop_end && to + edge.fade > edge.loop_end
@@ -933,6 +941,18 @@ priv fn mix_channel(v: Voice, source: [f32], edge: Edge, mut out: [f32]) {
         }
         out[at + i] += src[i] * g
     }
+}
+
+/// The value at a place between two frames, on a smooth curve through the two on either side of it (Catmull and Rom).
+priv fn between(source: [f32], at: f64) -> f32 {
+    let last = source.len() - 1
+    let i = std.num.min(at.to_u64(), last)
+    let t = (at - i.to_f64()).to_f32()
+    let a = source[if i > 0 { i - 1 } else { 0 }]
+    let b = source[i]
+    let c = source[std.num.min(i + 1, last)]
+    let d = source[std.num.min(i + 2, last)]
+    b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
 }
 
 /// Starts a click on each beat of this run and adds whatever is still ringing.

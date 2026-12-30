@@ -236,7 +236,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
         }
         .ClipName { .. } => page.child("middle").child("timeline").child("lanes-box").child("clip-name")
         .Clip { id: _, field } => {
-            let (row, i): (u64, u64) = match field { .Start => (0, 0), .End => (0, 1), .Length => (1, 0), .Gain => (1, 1), .FadeIn => (2, 0), .FadeOut => (2, 1) }
+            let (row, i): (u64, u64) = match field { .Start => (0, 0), .End => (0, 1), .Length => (1, 0), .Gain => (1, 1), .FadeIn => (2, 0), .FadeOut => (2, 1), .Tempo => (1, 2), .Pitch => (2, 2) }
             page.child("detail").child("parts").child("fields").child("row").index(row).child("field").index(i)
         }
     }
