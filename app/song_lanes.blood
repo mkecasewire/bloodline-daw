@@ -102,7 +102,7 @@ priv fn lane_knob(m: Model, of: session.Control) -> LaneKnob {
 priv fn lane_devices(m: Model, track: u32) -> Vec<session.Device> {
     let out: Vec<session.Device> = []
     if m.song.track(track) is .Some(t) && t.instrument is .Some(x) { out.push(x.clone()) }
-    for x in m.chain(track) { if !catalog.is_note_effect(x.kind) { out.push(x.clone()) } }
+    for x in m.chain(track) { out.push(x.clone()) }
     out
 }
 

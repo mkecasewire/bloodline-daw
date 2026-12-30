@@ -91,8 +91,6 @@ priv fn range_in(chain: Vec<Device>, id: Control) -> Option<ControlRange> {
 }
 
 priv fn setting_range(kind: u32, index: u32) -> Option<ControlRange> {
-    // The notes of a plan have been through these already.
-    if catalog.is_note_effect(kind) { return .None }
     if kind == PLUGIN { return .Some(ControlRange { min: 0.0, max: 1.0, whole: false }) }
     let .Some(x) = catalog.param(kind, index) else { return .None }
     .Some(ControlRange { min: x.min, max: x.max, whole: x.whole })
@@ -269,20 +267,26 @@ pub fn Session.hold(mut s: Session, id: Control, value: f64) -> Option<f64> {
     if s.held.find_index({ h => h.0 == id }) is .Some(i) {
         if s.held[i].1 == v { return .Some(v) }
         s.held[i] = (id, v)
+        if on_notes(s.p, id) { new_material(mut s) }
     } else {
         s.held.push((id, v))
         // The engine hears the hand only without the lane.
-        if s.lane(id).is_some() { new_material(mut s) }
+        if s.lane(id).is_some() || on_notes(s.p, id) { new_material(mut s) }
     }
     s.rev += 1
     .Some(v)
+}
+
+// Whether the control is a setting of an effect on notes. It changes the notes of the plan, which only a whole one has.
+priv fn on_notes(p: Project, id: Control) -> bool {
+    track_index(p, id.track) is .Some(i) && p.tracks[i].effects.view_of().any({ d => d.id == id.target && catalog.is_note_effect(d.kind) })
 }
 
 /// Ends `hold`: the lane has the say again.
 pub fn Session.let_go(mut s: Session, id: Control) {
     if !s.held.view_of().any({ h => h.0 == id }) { return }
     s.held.retain { h => h.0 != id }
-    if s.lane(id).is_some() { new_material(mut s) }
+    if s.lane(id).is_some() || on_notes(s.p, id) { new_material(mut s) }
     s.rev += 1
 }
 

@@ -721,8 +721,7 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
     }
     let of: Option<session.Control> = match area {
         .Knob { knob } | .Fader { knob } => m.control_of(knob)
-        // Effects on notes follow no lanes.
-        .Setting { id, index, .. } => if m.song.device(id) is .Some(d) && catalog.is_note_effect(d.kind) { .None } else { .Some(m.setting_control(id, index)) }
+        .Setting { id, index, .. } => .Some(m.setting_control(id, index))
         _ => .None
     }
     if of is .Some(c) && m.song.control_range(c).is_some() {

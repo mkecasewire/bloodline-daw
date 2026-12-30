@@ -655,6 +655,7 @@ if (openingError) storageProblem(openingError)
 
 // The effects on notes that the audio engine knows, as text.
 let noteEffects = ''
+let notesTrack = 0
 
 /** Runs after every step of the interface. */
 function onFrame() {
@@ -690,8 +691,9 @@ function update() {
   const track = ui.exports.app_live_track(ui.handle)
   // The notes on the track before end first, through its own effects.
   livePlay.setTrack(track)
-  changeNotes(track)
   const now = ui.exports.app_revision(ui.handle)
+  // Their lanes can be long, so they are read only when they may have changed.
+  if (now !== revision || track !== notesTrack) changeNotes(track)
   if (now === revision) return
   problems.step('edit')
   revision = now
@@ -712,6 +714,7 @@ function update() {
 
 /** Tells the audio engine which effects change the notes that are played by hand, if that is new. */
 function changeNotes(track) {
+  notesTrack = track
   const words = pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_note_effects(ui.handle, ptr, length))
   const key = words.length ? `${track}:${words}` : ''
   if (key === noteEffects) return

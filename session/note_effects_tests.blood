@@ -21,7 +21,7 @@ test "a scale changes what plays and not the clip" {
     assert s.clip_notes(s.project().clips[0].id) is .Some(xs) && [n.pitch for n in xs] == [60, 61, 66]
     assert pitches(s, 1) == "60 60 65"
     assert s.set_device_param(id, catalog.SCALE_TRANSPOSE, 12.0) && pitches(s, 1) == "72 72 77"
-    assert s.note_effect_words(1).len() == 20 && s.note_effect_words(1)[5] == 12.0 && s.note_effect_words(2).is_empty()
+    assert s.note_effect_words(1).len() == 21 && s.note_effect_words(1)[5] == 12.0 && s.note_effect_words(2).is_empty()
     assert s.set_device_on(id, false) && pitches(s, 1) == "60 61 66" && s.note_effect_words(1).is_empty()
     assert s.undo() && s.undo() && pitches(s, 1) == "60 60 65"
 }
@@ -90,4 +90,77 @@ test "effects never make more notes than a plan may have" {
     let chord = s.add_effect(1, catalog.NOTE_CHORD, 0) ?? 0
     for i in 0..6u32 { s.set_device_param(chord, i, i.to_f64() + 1.0) }
     assert read_words(s, 0.0)[16] == MAX_NOTES.to_f64()
+}
+
+// Track 1 with a chord of C, E and G from beat 0 to 4 behind an arpeggiator.
+priv fn held_chord() -> (Session, u32) {
+    let s = fixture()
+    s.set_instrument(1, catalog.SYNTH)
+    s.add_note_clip(1, "", 0.0, 4.0, tune([(0.0, 4.0, 60), (0.0, 4.0, 64), (0.0, 4.0, 67)]))
+    let id = s.add_effect(1, catalog.NOTE_ARPEGGIATOR, 0) ?? 0
+    (s, id)
+}
+
+test "lanes move the settings of effects on notes, and a hand moves them until it lets go" {
+    let (s, id) = held_chord()
+    let step = Control { track: 1, target: id, param: notefx.ARP_STEP }
+    let still = heard_notes(s, 1)
+    // A beat each, then half a beat each from beat 2 on.
+    assert s.set_lane_points(step, curve([(0.0, 2.0), (2.0, 2.0), (2.0, 3.0)]))
+    let moving = "60:0.0-0.5 64:1.0-1.5 67:2.0-2.25 60:2.5-2.75 64:3.0-3.25 67:3.5-3.75"
+    assert heard_notes(s, 1) == moving
+    let words = s.note_effect_words(1)
+    assert words[words.len() - 9..] == [1.0, notefx.ARP_STEP.to_f64(), 3.0, 0.0, 2.0, 2.0, 2.0, 2.0, 3.0]
+    // The hand has the say while it holds, in clips and for the keys.
+    let posted = s.material
+    assert s.hold(step, 1.0) == .Some(1.0) && heard_notes(s, 1) == "60:0.0-1.0 64:2.0-3.0" && s.material != posted
+    assert s.note_effect_words(1)[2 + notefx.ARP_STEP.to_u64()] == 1.0 && s.note_effect_words(1).len() == words.len() - 8
+    posted = s.material
+    assert s.hold(step, 2.0) == .Some(2.0) && s.material != posted
+    s.let_go(step)
+    assert heard_notes(s, 1) == moving
+    assert s.undo() && heard_notes(s, 1) == still
+    // Without a lane too.
+    posted = s.material
+    assert s.hold(step, 2.0).is_some() && s.material != posted && heard_notes(s, 1) == "60:0.0-0.5 64:1.0-1.5 67:2.0-2.5 60:3.0-3.5"
+    s.let_go(step)
+    assert heard_notes(s, 1) == still
+}
+
+test "lanes of effects on notes are saved, frozen with their track, and end late enough" {
+    let (s, id) = held_chord()
+    s.set_device_on(id, false)
+    let echo = s.add_effect(1, catalog.NOTE_ECHO, 9) ?? 0
+    // Three repeats at the start and eight at the end, half a beat apart.
+    assert s.set_lane_points(Control { track: 1, target: echo, param: notefx.ECHO_REPEATS }, curve([(0.0, 8.0), (1.0, 3.0)]))
+    assert s.set_device_param(echo, notefx.ECHO_FALL, 1.0) && heard_notes(s, 1).split(" ").len() == 27
+    let t = Session.new()
+    t.load(std.bytes.of_str(s.save()))?
+    assert t.project() == s.project() && heard_notes(t, 1) == heard_notes(s, 1)
+    // The input of the render has the same notes.
+    let part = part_plan(s, Part.Track { id: 1 })
+    assert part[16] == 27.0
+    assert !s.set_motion(Control { track: 1, target: echo, param: notefx.ECHO_FALL }, swing_of(notefx.ECHO_FALL, 0.5)) && !s.can_swing(Control { track: 1, target: echo, param: 0 })
+}
+
+test "a VST3 instrument gets the notes that the lanes make" {
+    let s = fixture()
+    let plugin = s.set_plugin_instrument(1, ID, "Serum", "Xfer") ?? 0
+    s.add_note_clip(1, "", 0.0, 2.0, tune([(0.0, 1.0, 60), (1.0, 1.0, 60)]))
+    let id = s.add_effect(1, catalog.NOTE_PITCH, 0) ?? 0
+    assert plugin != 0 && s.set_lane_points(Control { track: 1, target: id, param: notefx.RANGE_TRANSPOSE }, curve([(0.0, 0.0), (1.0, 0.0), (1.0, 12.0)]))
+    assert heard_notes(s, 1) == "60:0.0-1.0 72:1.0-2.0"
+    // One plugin list, of the same notes.
+    let input = part_plan(s, Part.Track { id: 1 })
+    assert input.is_empty() || input[16] == 2.0
+}
+
+test "an arpeggiator of an older file gets the settings that are new" {
+    let (s, id) = held_chord()
+    let new = std.text.join(["${x.default}" for x in catalog.params(catalog.NOTE_ARPEGGIATOR)[9..]], ",")
+    let old = s.save().replace("\"version\":29", "\"version\":25").replace(",$new]", "]")
+    assert old.len() < s.save().len() - 20
+    let t = Session.new()
+    t.load(std.bytes.of_str(old))?
+    assert t.project() == s.project() && id != 0
 }

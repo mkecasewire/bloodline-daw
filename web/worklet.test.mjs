@@ -478,8 +478,8 @@ test('an instrument in the companion is heard through its track until it falls s
 })
 
 test('keys played by hand go through the effects on notes, and end when those go', () => {
-  // Scale: C major, all keys. 18 settings.
-  const scale = Float64Array.from([203, 18, 0, 0, 0, 0, 0, 127, ...Array.from({ length: 12 }, (_, i) => i + 1)])
+  // Scale: C major, all keys. 18 settings, and no lanes.
+  const scale = Float64Array.from([203, 18, 0, 0, 0, 0, 0, 127, ...Array.from({ length: 12 }, (_, i) => i + 1), 0])
   const press = (p, pitch, on = true) => p.send({ type: 'live', track: 1, pitch, velocity: on ? 0.8 : 0, on })
   const turned = withSynth()
   const plain = withSynth()
