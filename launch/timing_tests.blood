@@ -1,0 +1,181 @@
+/// Frame examples from docs/design/clip-launcher.md.
+namespace launch
+
+// The Verse and Break rows. Keys holds its current source in both rows.
+priv fn stage() -> Launcher fails { std.NotFound } {
+    Launcher.new(48000, 1, [10, 20, 30], [100, 200], [
+        Cell { id: 1, track: 10, row: 100, duration: .Beats(4.0) },
+        Cell { id: 2, track: 20, row: 100, duration: .Beats(6.0) },
+        Cell { id: 3, track: 10, row: 200, duration: .Beats(4.0), once: true },
+        Cell { track: 20, row: 200 }
+    ]).get()?
+}
+
+priv fn schedule(mut l: Launcher, seq: u64, grid: Grid, action: Action) -> u64 fails { Refused } {
+    l.command(Command { generation: l.generation(), material: 1, seq, grid, action })?
+}
+
+priv fn advance(mut l: Launcher, frames: u64) -> Vec<Event> {
+    let events: Vec<Event> = []
+    let left = frames
+    while left > 0 {
+        let n = std.num.min(left, 4096)
+        let ok = l.process(n.to_u32()) { e => events.push(e) }
+        assert ok
+        left -= n
+    }
+    events
+}
+
+test "a 128-frame block starting at 95950 plays 50 frames of Song and 78 of the cell" {
+    let l = stage()?
+    l.seek(95950)
+    l.start()
+    assert schedule(mut l, 1, .Bar, .Go(1))? == 96000
+    let events = advance(mut l, 128)
+    assert events == [Event {
+        frame: 96000, song_frame: 96000, track: 10, before: .Song, after: .Cell(1), seq: 1, phase: 0.0
+    }]
+    assert (l.phase(10).get()? * 24000.0 - 78.0).abs() < 0.00001
+}
+
+test "Break requested at 7.3.1 changes drums and bass together at 8.1.1 and leaves Keys on Song" {
+    let l = stage()?
+    assert l.set_clock(Clock { bpm: 122.0 })
+    assert schedule(mut l, 1, .Now, .Row(100))? == 0
+    // Beats 26 and 28 from zero, rounded at 48000 Hz.
+    let _ = advance(mut l, 613770)
+    assert schedule(mut l, 2, .Bar, .Row(200))? == 660984
+    let events = advance(mut l, 660984 - 613770 + 1)
+    // The drum loop was due to repeat here too. Only the explicit change fires.
+    assert events.len() == 2
+    for e in events { assert e.frame == 660984 && e.seq == 2 }
+    assert events[0].track == 10 && events[0].before == .Cell(1) && events[0].after == .Cell(3)
+    assert events[1].track == 20 && events[1].before == .Cell(2) && events[1].after == .Stopped
+    assert l.source(30) == .Some(.Song)
+}
+
+test "the beat and bar include their rounded frame and reject the next frame" {
+    let l = Launcher.new(44100, 1, [10], [], []).get()?
+    l.start()
+    // At 137 bpm four beats take 77255.474 frames. At 128 bpm they take exactly 82687.5.
+    let cases = [(137.0f64, 77255u64, 96569u64, 154511u64), (128.0, 82688, 103359, 165375)]
+    for (tempo, bar, next_beat, next_bar) in cases {
+        assert l.set_clock(Clock { bpm: tempo })
+        for (grid, next) in [(Grid.Beat, next_beat), (.Bar, next_bar)] {
+            for at in [bar - 1, bar, bar + 1] {
+                l.seek(at)
+                let expected = if at > bar { next } else { bar }
+                assert schedule(mut l, 1, grid, .Stop(10))? == expected
+                assert advance(mut l, expected - at).is_empty()
+                let events = advance(mut l, 1)
+                assert events.len() == 1 && events[0].frame == expected
+            }
+        }
+    }
+}
+
+test "four and six beats meet after twelve beats even across four-beat wraps" {
+    let l = stage()?
+    assert l.set_clock(Clock { loop_end: 96000 })
+    assert schedule(mut l, 1, .Now, .Row(100))? == 0
+    let _ = advance(mut l, 96000)
+    assert l.frame() == 96000 && l.song_frame() == 0
+    assert (l.phase(20).get()? - 4.0).abs() < 0.000001
+    let events = advance(mut l, 192001)
+    assert [e.frame for e in events] == [96000, 144000, 192000, 288000, 288000]
+    assert [e.song_frame for e in events] == [0, 48000, 0, 0, 0]
+    assert [e.track for e in events] == [10, 20, 10, 10, 20]
+    for e in events { assert e.seq == 0 && e.before == e.after }
+}
+
+test "an off-grid loop added during a wait brings both targets forward to the wrap" {
+    let l = stage()?
+    l.seek(49027)
+    l.start()
+    assert schedule(mut l, 1, .Bar, .Go(1))? == 96000
+    assert schedule(mut l, 2, .Beat, .Go(2))? == 72000
+    assert advance(mut l, 10).is_empty()
+    assert l.set_clock(Clock { loop_start: 48990, loop_end: 49100 })
+    assert l.pending(10) == .Some((1, 49100)) && l.pending(20) == .Some((2, 49100))
+    let events = advance(mut l, 128)
+    assert events.len() == 2
+    for e in events { assert e.frame == 49100 && e.song_frame == 48990 }
+    assert l.song_frame() == 49055
+    // The second wrap is at the same song frame but 110 performance frames later.
+    assert schedule(mut l, 3, .Bar, .Back(10))? == 49210
+    let back = advance(mut l, 46)
+    assert back.len() == 1 && back[0].frame == 49210 && back[0].song_frame == 48990
+    assert back[0].after == .Song && (back[0].phase * 24000.0 - 110.0).abs() < 0.00001
+}
+
+test "seek and transport stop clear live and waiting choices and a fresh launch starts from rest" {
+    let l = stage()?
+    l.seek(1234)
+    let generation = l.generation()
+    assert schedule(mut l, 1, .Bar, .Row(100))? == 1234
+    let started = advance(mut l, 64)
+    assert started.len() == 2 && started[0].frame == 1234 && started[1].frame == 1234
+    assert schedule(mut l, 2, .Bar, .Row(200))? == 96000
+    l.seek(95999)
+    assert l.generation() != generation
+    let stale = Command { generation, material: 1, seq: 3, action: .Go(1) }
+    assert (l.command(stale) ?? std.u64.MAX) == std.u64.MAX
+    for track in [10u32, 20] { assert l.source(track) == .Some(.Song) && l.pending(track).is_none() }
+    assert advance(mut l, 3).is_empty()
+    assert schedule(mut l, 3, .Now, .Go(1))? == 96002
+    assert advance(mut l, 1).len() == 1
+    assert schedule(mut l, 4, .Beat, .Go(2))? == 120000
+    l.stop()
+    assert l.source(10) == .Some(.Song) && l.pending(20).is_none()
+    assert schedule(mut l, 5, .Beat, .Go(3))? == 96003
+    let restarted = advance(mut l, 24000)
+    assert restarted.len() == 1 && restarted[0].frame == 96003 && restarted[0].after == .Cell(3)
+}
+
+test "tempo changes retime waiting launches and beat windows while plain audio lasts two seconds" {
+    let l = Launcher.new(48000, 1, [10, 20, 30], [100], [
+        Cell { id: 1, track: 10, row: 100, duration: .Beats(4.0), once: true },
+        Cell { id: 2, track: 20, row: 100, duration: .Seconds(2.0), once: true }
+    ]).get()?
+    assert schedule(mut l, 1, .Now, .Row(100))? == 0
+    let _ = advance(mut l, 23999)
+    assert schedule(mut l, 2, .Beat, .Stop(30))? == 24000
+    let _ = advance(mut l, 1)
+    assert l.set_clock(Clock { bpm: 90.0 })
+    assert l.pending(30) == .Some((2, 32000))
+    // One beat at the old tempo plus three at the new tempo is 24000 + 3 * 32000 frames.
+    let events = advance(mut l, 96001)
+    assert [e.frame for e in events] == [32000, 96000, 120000]
+    assert [e.track for e in events] == [30, 20, 10]
+    for e in events { assert e.after == .Stopped }
+    assert (events[1].phase - 2.0).abs() < 0.000001 && (events[2].phase - 4.0).abs() < 0.000001
+}
+
+test "a meter change starts a new bar at the edit and counts three beats to the next one" {
+    let l = stage()?
+    l.seek(1234)
+    l.start()
+    assert schedule(mut l, 1, .Bar, .Go(1))? == 96000
+    assert advance(mut l, 100).is_empty()
+    assert l.set_clock(Clock { beats_per_bar: 3, origin: 1334 })
+    assert l.pending(10) == .Some((1, 1334))
+    let events = advance(mut l, 1)
+    assert events.len() == 1 && events[0].frame == 1334
+    assert schedule(mut l, 2, .Bar, .Back(10))? == 73334
+}
+
+test "137 one-beat cycles at 137 bpm take one minute without per-cycle rounding drift" {
+    let l = Launcher.new(44100, 1, [10, 20], [100], [
+        Cell { id: 1, track: 10, row: 100, duration: .Beats(1.0) },
+        Cell { id: 2, track: 20, row: 100, duration: .Seconds(60.0 / 137.0) }
+    ]).get()?
+    assert l.set_clock(Clock { bpm: 137.0 })
+    assert schedule(mut l, 1, .Now, .Row(100))? == 0
+    let events = advance(mut l, 2646001)
+    assert events.len() == 276
+    for i in 0..138u64 {
+        let expected = (2646000 * i + 68) / 137
+        assert events[2 * i].frame == expected && events[2 * i + 1].frame == expected
+    }
+}

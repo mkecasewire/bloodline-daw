@@ -1,0 +1,46 @@
+/// Linked three-band compression with the tone analysis crossovers.
+namespace master
+
+// Let peaks two dB above each band's corrected RMS start the gentle knee.
+// Keep quiet or missing bands from acquiring an extremely low threshold.
+priv fn thresholds(b: Balance) -> [f64; 3] {
+    let db = [b.low_db + b.low_gain_db, b.mid_db, b.high_db + b.high_gain_db]
+    for x in mut db { x = std.f64.clamp(x + 2.0, -60.0, 0.0) }
+    db
+}
+
+priv fn run_bands(mut device: multiband.Device, mut l: [f32], mut r: [f32], block: u64) {
+    let at: u64 = 0
+    while at < l.len() {
+        let end = at + std.num.min(block, l.len() - at)
+        device.process(mut l[at..end], mut r[at..end])
+        at = end
+    }
+}
+
+priv fn tail_frames(rate: f32) -> u64 { std.f64.ceil(rate.to_f64() * 0.04).to_u64() }
+
+priv fn compress(mut l: Vec<f32>, mut r: Vec<f32>, rate: f32, db: [f64; 3], ratio: f64, block: u64) -> bool {
+    let .Some(d) = move multiband.Device.new(rate) else { return false }
+    if !d.set(1, BASS_HZ) || !d.set(2, TREBLE_HZ) { return false }
+    for i in 0..3u32 {
+        let base = 5 + 10 * i
+        if !d.set(base, db[i.to_u64()]) || !d.set(base + 1, ratio) { return false }
+        if !d.set(base + 2, 25.0) || !d.set(base + 3, 180.0) { return false }
+    }
+    // The crossover sum is an all-pass. Keep its tail and undo the phase
+    // rotation by running the same crossovers backwards with unity ratios.
+    let frames = l.len()
+    for _ in 0..tail_frames(rate) { l.push(0.0); r.push(0.0) }
+    run_bands(mut d, mut l, mut r, block)
+    d.reset()
+    for i in 0..3u32 { if !d.set(6 + 10 * i, 1.0) { return false } }
+    l.reverse()
+    r.reverse()
+    run_bands(mut d, mut l, mut r, block)
+    l.reverse()
+    r.reverse()
+    l.truncate(frames)
+    r.truncate(frames)
+    true
+}

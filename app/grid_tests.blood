@@ -1,0 +1,212 @@
+/// Exercise the launcher through the same surface events as the web host.
+namespace app
+
+priv struct GridRig {
+    g: Grid
+    s: ui.web.Surface<GridMsg>
+    now: u64 = 0
+}
+
+// In a 1280 by 720 window the host reserves the file list, transport and status bar.
+priv fn GridRig.new(touch: bool) -> GridRig {
+    let g = Grid { w: 1072.0, h: 658.0, touch }
+    for col in 0..32u32 { g.tracks.push(GridTrack { id: col + 1, name: "Track $col" }) }
+    for row in 0..64u32 {
+        g.rows.push(GridRow { id: row + 100, name: "Row $row" })
+        for col in 0..32u32 {
+            g.cells.push(GridCell { kind: .Audio, name: "Loop $row-$col" })
+        }
+    }
+    g.tracks[0].state = .Live
+    g.tracks[3].state = .Stopped
+    g.cells[32].state = .Live
+    g.cells[64].state = .Next
+    g.cells[64].target = "8.1.1"
+    g.cells[1].kind = .Empty
+    g.cells[2].kind = .Missing
+    g.cells[3].kind = .Stop
+    let r = GridRig { g: move g, s: ui.web.Surface.open<GridMsg>(1072.0, 658.0, false) }
+    r.send(0, 0, 0, 0)
+    r
+}
+
+priv fn GridRig.send(mut r: GridRig, kind: u32, mods: u32, a: i32, b: i32) {
+    r.now += 16000000
+    let scale = if kind == 7 { 1i32 } else { 16i32 }
+    let _ = r.s.step_with(mut r.g, r.now, kind, mods, a * scale, b * scale, draw_grid, on_grid)
+}
+
+priv fn GridRig.press(mut r: GridRig, x: i32, y: i32, mods: u32) {
+    r.g.action = .None
+    r.send(3, mods, x, y)
+    r.send(4, mods, x, y)
+}
+
+priv fn GridRig.click(mut r: GridRig, x: i32, y: i32) -> GridAction {
+    r.press(x, y, 0)
+    r.send(5, 0, x, y)
+    r.now += 1000000000
+    r.g.action
+}
+
+priv fn GridRig.key(mut r: GridRig, mods: u32, code: i32) -> GridAction {
+    r.g.action = .None
+    r.send(7, mods, code, 0)
+    r.g.action
+}
+
+test "grid body selects, Go fires only on release, Next cancels and a row fires together" {
+    let r = GridRig.new(false)
+    assert r.click(224, 96) == .Select && r.g.selected == .Some(GridPos { row: 0, col: 0 })
+    r.press(166, 96, 0)
+    assert r.g.action == .None
+    r.send(5, 0, 166, 96)
+    assert r.g.action == .Launch && r.g.from == GridPos { row: 0, col: 0 }
+    assert r.click(166, 192) == .Cancel && r.g.from == GridPos { row: 2, col: 0 }
+    assert r.click(122, 144) == .LaunchRow && r.g.from.row == 1
+    assert r.click(302, 96) != .Launch && r.click(438, 96) != .Launch
+    assert r.click(574, 96) == .Stop
+}
+
+test "grid track buttons and global buttons address different sources" {
+    let r = GridRig.new(false)
+    assert r.click(310, 50) == .Back && r.g.from.col == 1
+    assert r.click(384, 50) == .Stop && r.g.from.col == 1
+    assert r.click(36, 50) == .BackAll
+    assert r.click(108, 50) == .StopAll
+    assert r.click(214, 636) == .Mute && r.g.from.col == 0
+    assert r.click(258, 636) == .Solo && r.g.from.col == 0
+}
+
+test "dragging a grid name moves or copies and replacing an occupied cell asks first" {
+    for (mods, action) in [(0u32, GridAction.Move), (1, .Copy), (4, .Copy)] {
+        let r = GridRig.new(false)
+        r.press(224, 96, mods)
+        r.send(3, mods, 360, 96)
+        r.send(5, mods, 360, 96)
+        assert r.g.action == action && !r.g.confirm
+        assert r.g.from == GridPos { row: 0, col: 0 } && r.g.to == GridPos { row: 0, col: 1 }
+        r.now += 1000000000
+        r.press(224, 96, mods)
+        r.send(3, mods, 360, 144)
+        r.send(5, mods, 360, 144)
+        assert r.g.action == action && r.g.confirm && r.g.to == GridPos { row: 1, col: 1 }
+    }
+}
+
+test "grid wheel motion on either axis and cancelled presses never launch" {
+    let r = GridRig.new(false)
+    r.press(166, 96, 0)
+    r.send(6, 0, 0, -96)
+    r.send(5, 0, 166, 96)
+    assert r.g.action == .None && r.g.first_row > 0 && r.g.first_col == 0
+    let row = r.g.first_row
+    r.send(6, 0, -272, 0)
+    assert r.g.first_col > 0 && r.g.first_row == row && r.g.action == .None
+    let col = r.g.first_col
+    assert r.click(224, 96) == .Select && r.g.selected == .Some(GridPos { row, col })
+    assert r.click(122, 96) == .LaunchRow && r.g.from.row == row
+    assert r.click(180, 50) == .Back && r.g.from.col == col
+    r.press(166, 96, 0)
+    r.send(12, 0, 0, 0)
+    r.send(5, 0, 166, 96)
+    assert r.g.action == .None
+}
+
+test "grid touch taps, long presses and scrolling have separate effects" {
+    let r = GridRig.new(true)
+    assert r.click(166, 102) == .Launch
+    assert r.click(224, 102) == .Select
+    r.press(258, 102, 0)
+    r.send(3, 0, 360, 102)
+    r.send(5, 0, 360, 102)
+    assert r.g.action == .Move && r.g.to == GridPos { row: 0, col: 1 }
+    r.press(224, 162, 0)
+    r.now += 700000000
+    r.send(5, 0, 224, 162)
+    assert r.g.action == .Menu
+    r.press(166, 342, 0)
+    r.send(3, 0, 166, 222)
+    r.send(5, 0, 166, 222)
+    assert r.g.first_row > 0 && r.g.action == .None
+}
+
+test "grid keyboard shortcuts follow focus and bring both ends of a long row into view" {
+    let r = GridRig.new(false)
+    assert r.key(0, 'l') == .None
+    assert r.click(224, 96) == .Select && r.g.focused
+    assert r.key(0, 'l') == .Launch
+    assert r.key(2, 'L') == .LaunchRow
+    assert r.key(0, 'x') == .Stop && r.key(0, 'b') == .Back
+    assert r.key(2, 'B') == .BackAll
+    assert r.key(0, 63237) == .Rename && r.key(0, 13) == .Details
+    assert r.key(1, 'c') == .Copy && r.key(1, 'v') == .Paste
+    assert r.key(0, 63272) == .Clear
+    assert r.key(0, 32) == .Transport
+    let _ = r.key(0, 63275) // End
+    assert r.g.cursor.col == 31 && r.g.first_col == 26
+    let _ = r.key(0, 63273) // Home
+    assert r.g.cursor.col == 0 && r.g.first_col == 0
+    for key in [63235i32, 63234, 63233, 63233] { let _ = r.key(0, key) }
+    assert r.g.cursor == GridPos { row: 2, col: 0 } && r.key(0, 27) == .Cancel
+    r.g.details = true
+    assert r.key(0, 27) == .CloseDetails
+    r.g.typing = true
+    r.s.win.invalidate()
+    r.send(0, 0, 0, 0)
+    assert r.key(0, 'l') == .None
+}
+
+test "grid labels show the visible tracks and cells and describe the focused target" {
+    let r = GridRig.new(false)
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    assert n <= bytes.len()
+    let painted = std.text.from_utf8_slice(bytes[..n])?
+    for text in ["Song", "Live", "Next", "Stopped", "Missing", "Loop 10-5", "8.1.1"] {
+        assert painted.contains(text)
+    }
+    assert !painted.contains("Loop 10-6") && !painted.contains("Loop 11-0")
+    assert r.click(224, 192) == .Select
+    let size = r.s.copy_names(mut bytes).to_u64()
+    assert size <= bytes.len()
+    let label = std.text.from_utf8_slice(bytes[..size])?
+    assert label.contains("Clip launcher") && label.contains("8.1.1")
+}
+
+test "time a 64 by 32 grid at 1280 by 720 while a live loop advances" {
+    let r = GridRig.new(false)
+    let start = std.perf.now_ns()
+    for i in 0..120u64 {
+        r.g.cells[32].progress = i.to_f64() / 120.0
+        r.s.win.invalidate()
+        r.send(0, 0, 0, 0)
+    }
+    let ns_per_frame = (std.perf.now_ns() - start) / 120
+    let _ = dbg(ns_per_frame)
+    assert ns_per_frame > 0 && r.g.action == .None
+}
+
+test "grid drops distinguish files and song clips and ask before replacing" {
+    let r = GridRig.new(false)
+    assert r.g.drop_source(360.0, 96.0, 8, false)
+    assert r.g.action == .DropFile && r.g.to == GridPos { row: 0, col: 1 }
+    assert r.g.source_id == 8 && !r.g.confirm
+    assert r.g.drop_source(224.0, 96.0, 9, true)
+    assert r.g.action == .DropClip && r.g.to == GridPos { row: 0, col: 0 }
+    assert r.g.source_id == 9 && r.g.confirm
+    assert !r.g.drop_source(122.0, 96.0, 8, false)
+}
+
+test "a grid name double click identifies the row or track to rename" {
+    let r = GridRig.new(false)
+    for (x, y, action) in [(50i32, 144i32, GridAction.RenameRow), (340, 16, .RenameTrack)] {
+        for _ in 0..2 {
+            r.press(x, y, 0)
+            r.send(5, 0, x, y)
+        }
+        assert r.g.action == action
+        if action == .RenameRow { assert r.g.from.row == 1 } else { assert r.g.from.col == 1 }
+        r.now += 1000000000
+    }
+}

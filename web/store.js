@@ -337,6 +337,52 @@ export async function openStore(report, now = Date.now) {
       return writable
     }),
 
+    /**
+     * Replaces the project and all its audio in one transaction: closing the page or running out of space leaves the old
+     * project. `progress(done, total)` counts audio files. In a page that cannot save, it all stays in memory.
+     */
+    openProject: (json, samples, progress = () => {}) => enqueue(async () => {
+      const before = writable
+      writable = !!db && owner
+      if (!writable) {
+        history.links = new Map()
+        history.staged = new Map()
+        unsaved.clear()
+        for (const [id, sample] of samples) unsaved.set(id, sample)
+        return true
+      }
+      try {
+        const time = now()
+        const match = await matchingSnapshot()
+        const audio = [...samples]
+        await write((next, versions, projects, stored) => {
+          if (!unreadable) keep(next, versions, current, time, match)
+          next.staged.clear()
+          next.snapshot = undefined
+          // New keys, because the old project may use the same ids.
+          next.links = new Map(audio.map(([id]) => [id, `audio:${next.revision}:${id}`]))
+          projects.put(json, PROJECT_KEY)
+          // One after another, so that the browser copies only one at a time.
+          function put(done) {
+            progress(done, audio.length)
+            if (done === audio.length) return
+            const [id, sample] = audio[done]
+            stored.put(sample, next.links.get(id)).onsuccess = () => put(done + 1)
+          }
+          put(0)
+        })
+        current = json
+        unreadable = false
+        unsaved.clear()
+        last = time
+        return true
+      } catch (error) {
+        writable &&= before
+        report(`The project file was not opened: ${explain(error)}. Your project has not changed.`)
+        return false
+      }
+    }),
+
     /** Newest first. Metadata only, without loading project JSON or audio. */
     versions: () => enqueue(() => history?.versions.map(({ links, ...info }) => info) ?? []),
     keepVersion: (name = '') => enqueue(() => writable && checkpoint(name.trim())),

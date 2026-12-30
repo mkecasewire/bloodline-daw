@@ -7,8 +7,8 @@ pub const MAX_SAMPLES: u64 = 1000
 pub const MAX_FRAMES: u64 = 2147483648
 /// Frames per peak at the finest level.
 pub const PEAK_FRAMES: u64 = 256
-// Most bytes all waveforms may take in a saved file, 32 hours at 48 kHz. The rest of `MAX_FILE` is for everything else.
-priv const MAX_PEAK_TEXT: u64 = 58720256
+// Most bytes all waveforms may take in a saved file, 27 hours at 48 kHz. The rest of `MAX_FILE` is for everything else.
+priv const MAX_PEAK_TEXT: u64 = 50331648
 // Each coarser level covers this many peaks of the one below.
 priv const LEVEL_STEP: u64 = 4
 
@@ -109,7 +109,7 @@ pub fn Session.set_sample_bpm(mut s: Session, id: u32, bpm: f64) -> bool {
     true
 }
 
-/// Forgets a sample, for a cancelled or failed import. False if a clip, now or in the undo history, uses it.
+/// Forgets a sample, for a cancelled or failed import. False if a clip, cell or device, now or in the undo history, uses it.
 pub fn Session.drop_sample(mut s: Session, id: u32) -> bool {
     let .Some(k) = sample_index(s.samples, id) else { return false }
     if uses(s.p, id) || s.undos.view_of().any({ p => uses(p, id) }) || s.redos.view_of().any({ p => uses(p, id) }) {
@@ -121,7 +121,13 @@ pub fn Session.drop_sample(mut s: Session, id: u32) -> bool {
     true
 }
 
-priv fn uses(p: Project, sample: u32) -> bool { p.clips.view_of().any { c => c.sample == sample } }
+priv fn uses(p: Project, sample: u32) -> bool {
+    // An empty slot holds 0, which is no sample's id.
+    p.clips.view_of().any({ c => c.sample == sample }) || cells_use(p, sample) || for t in p.tracks {
+        if t.instrument is .Some(d) && has(d.samples, sample) { break true }
+        if t.effects.view_of().any({ d => has(d.samples, sample) }) { break true }
+    } else { p.main_effects.view_of().any({ d => has(d.samples, sample) }) }
+}
 
 // NaN compares false, so it never reaches a peak.
 priv fn widen(mut x: Sample, v: f32) {
