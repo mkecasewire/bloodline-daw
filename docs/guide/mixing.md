@@ -63,7 +63,7 @@ its sends. In a short window, open the sends with the button showing their count
 ## Move a track a little earlier or later
 
 Choose **Track delay…** in the menu of a track, group or return. Type
-milliseconds or use the buttons, from −100 to 100. Below 0 it is heard earlier:
+milliseconds or use the buttons, from −200 to 200. Below 0 it is heard earlier:
 all other tracks wait for it. Exports, single tracks and frozen tracks have
 the same timing. The mixer shows a delay beside where the track goes.
 

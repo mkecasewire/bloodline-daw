@@ -24,7 +24,7 @@ pub const MAX_TRACKS: u64 = 256
 /// Most sends in a project.
 pub const MAX_SENDS: u64 = 1024
 /// The longest delay of a track, in seconds, either way.
-pub const MAX_TRACK_DELAY: f64 = 0.1
+pub const MAX_TRACK_DELAY: f64 = 0.2
 /// Most clips in a project, counting those in cells.
 pub const MAX_CLIPS: u64 = 10000
 /// Longest name, in bytes; longer ones are cut.

@@ -91,6 +91,12 @@ pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
     let send_moves: Vec<Vec<Point>> = []
     for s in r.doc.all(r.doc.child(mixer, "Sends"), "TrackSendHolder") {
         if sends.len() == MAX_TRACKS { break }
+        // Live 9 to 11 write the first, Live 12 the second. Returns have a send to each other that is off until asked for.
+        if r.doc.text(s, "Active") == "false" || r.doc.text(s, "EnabledByUser") == "false" {
+            sends.push(0.0)
+            if sends.len() <= MAX_SEND_MOVES { send_moves.push([]) }
+            continue
+        }
         let level = std.f64.clamp(r.doc.num(s, "Send/Manual") ?? 0.0, 0.0, 1.0)
         sends.push(if level > SEND_OFF { level } else { 0.0 })
         if sends.len() > MAX_SEND_MOVES { continue }
@@ -115,8 +121,8 @@ pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
     }
 }
 
-// Seen in a real set, where every track has one, but only with the value 0. That it counts in milliseconds, or in samples
-// with the switch on, is a guess from what Live shows. The set does not say its sample rate, so 44.1 kHz stands in.
+// Sets of Live 9 to 12 have milliseconds here. Samples, with the switch on, were not seen in any. A set does not say its
+// sample rate, so 44.1 kHz stands in.
 priv fn Reader.track_delay(r: Reader, node: u32) -> f64 {
     let value = std.f64.clamp(r.doc.num(node, "Value") ?? 0.0, -1000000.0, 1000000.0)
     value / if r.doc.on(node, "IsValueSampleBased") { 44100.0 } else { 1000.0 }

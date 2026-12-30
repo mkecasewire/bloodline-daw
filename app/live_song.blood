@@ -541,7 +541,7 @@ fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
     if b.sends > 0 { b.report.came.push("${ableton.count(b.sends, "send")} to returns.") }
     let delayed = [t.id for t in b.song.tracks if t.delay != 0.0].len()
     if delayed > 0 { b.report.came.push("The track delay of ${ableton.count(delayed, "track")}.") }
-    if b.long_delays > 0 { b.report.changed.push("The delay of ${ableton.count(b.long_delays, "track")}: shortened to 100 ms.") }
+    if b.long_delays > 0 { b.report.changed.push("The delay of ${ableton.count(b.long_delays, "track")}: shortened to 200 ms.") }
     if b.lanes > 0 { b.report.came.push("${ableton.count(b.lanes, "lane")} of automation.") }
     let ours = b.devices - b.kept_plugins
     if ours > 0 { b.report.came.push("Instruments and effects as the closest ones here: $ours.") }

@@ -35,7 +35,7 @@ pub fn Model.type_delay(mut m: Model, id: u32, text: str) {
     let number = text.trim().replace("\u{2212}", "-").replace("ms", "").replace("+", "").replace(",", ".")
     let ms = try { std.num.parse_f64(number.trim())? } catch { std.Malformed => std.f64.NAN }
     if ms >= -1000.0 * session.MAX_TRACK_DELAY && ms <= 1000.0 * session.MAX_TRACK_DELAY { m.on_routes(.Delay { id, ms }) }
-    else { m.notice = "The delay is a number of milliseconds from -100 to 100." }
+    else { m.notice = "The delay is a number of milliseconds from -200 to 200." }
 }
 
 /// Why a send is refused, in words.

@@ -41,7 +41,7 @@ test "the three survive saving, a copy and undo, and damaged ones are refused" {
     assert s.track(hall) is .Some(t) && t.sends[0].to == 5
     assert s.undo() && s.undo() && s.project() == copy.project()
     for (from, to, reason) in [
-        ("\"to\":5", "\"to\":4", "a return feeds itself"), ("\"delay\":-0.025", "\"delay\":0.11", "invalid track"), ("\"delay\":-0.025", "\"delay\":-9.0", "invalid track"),
+        ("\"to\":5", "\"to\":4", "a return feeds itself"), ("\"delay\":-0.025", "\"delay\":0.21", "invalid track"), ("\"delay\":-0.025", "\"delay\":-9.0", "invalid track"),
     ] { assert text.contains(from) && load_reason(mut copy, text.replace(from, to)) == reason }
 }
 

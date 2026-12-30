@@ -65,14 +65,22 @@ priv fn routed(tag: str, id: u32, name: str, sends: [str], more: str) -> str {
 
 test "sends before the fader, sends between returns and track delays of a Live set" {
     // Echo goes into Hall. Hall going back into Echo, and Echo into itself, would go round.
-    let tracks = "${routed("AudioTrack", 1, "Vox", ["0.5", "0.25"], late("-12.5", "false"))}${routed("MidiTrack", 2, "Keys", ["0", "1"], late("441", "true"))}${routed("AudioTrack", 3, "Far", [], late("250", "false"))}${routed("ReturnTrack", 5, "Echo", ["1", "0.5"], "")}${routed("ReturnTrack", 6, "Hall", ["0.5", "0"], "")}"
+    let tracks = "${routed("AudioTrack", 1, "Vox", ["0.5", "0.25"], late("-12.5", "false"))}${routed("MidiTrack", 2, "Keys", ["0", "1"], late("441", "true"))}${routed("AudioTrack", 3, "Far", [], late("-250", "false"))}${routed("ReturnTrack", 5, "Echo", ["1", "0.5"], "")}${routed("ReturnTrack", 6, "Hall", ["0.5", "0"], "")}"
     let set = ableton.read(std.bytes.of_str("<Ableton><LiveSet><Tracks>$tracks</Tracks><SendsPre><SendPreBool Id=\"0\" Value=\"true\" /><SendPreBool Id=\"1\" Value=\"false\" /></SendsPre></LiveSet></Ableton>")) catch { ableton.Refused { .. } => ableton.Set {} }
     let (s, report) = imported(set)?
     let t = s.project().tracks.clone()
-    assert [x.delay for x in t] == [-0.0125, 0.01, 0.1, 0.0, 0.0]
+    assert [x.delay for x in t] == [-0.0125, 0.01, -0.2, 0.0, 0.0]
     assert [(x.to == t[3].id, x.gain, x.before) for x in t[0].sends] == [(true, 0.5, true), (false, 0.25, false)]
     assert t[3].sends.len() == 1 && t[3].sends[0].to == t[4].id && t[3].sends[0].gain == 0.5 && !t[3].sends[0].before && t[4].sends.is_empty()
     assert says(report.came, "4 sends") && says(report.came, "delay of 3 tracks") && says(report.changed, "delay of 1 track:") && says(report.left_out, "2 sends of a return")
+    // A send that is switched off stays silent, however high it is and whatever moves it.
+    for tag in ["Active", "EnabledByUser"] {
+        let off = tracks.replace("<TrackSendHolder>", "<TrackSendHolder>${val(tag, "false")}")
+        let (quiet, _) = imported(set_from(off))?
+        assert !quiet.project().tracks.view_of().any({ x => !x.sends.is_empty() })
+        let (loud, _) = imported(set_from(off.replace(val(tag, "false"), val(tag, "true"))))?
+        assert loud.project().tracks[0].sends.len() == 2
+    }
 }
 
 test "looped note clips are written out and share their notes" {

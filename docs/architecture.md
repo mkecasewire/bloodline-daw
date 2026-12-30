@@ -185,7 +185,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   copying or deleting it includes its members; `ungroup` keeps them. `set_track_group` alone changes who is in a group.
 - A project holds up to 1,024 sends, one from a track, group or return to each return. `Send.before` takes one before the fader.
   `can_send` says whether one would go round in a circle through sends, groups and keys; such an edit or file is refused.
-  `Track.delay` is in seconds, up to 0.1 either way. Deleting a return removes its sends.
+  `Track.delay` is in seconds, up to 0.2 either way. Deleting a return removes its sends.
 - `begin_take(track, beat)` starts a take and `end_take(sample, offset)` places the recording as one undo step.
   In between, `session` refuses undo, redo, tempo and loop changes, loading, replacing the project and deleting the
   track. The plan then leaves out that track's clips.

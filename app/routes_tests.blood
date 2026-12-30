@@ -44,9 +44,9 @@ test "a delay is set in steps and typed, stays in its limits and shows in the st
         r.m.finish_edit()
         r.m.type_delay(a, " 12,5 ms")
         assert shift_text(r.m.delay_of(a)) == "+12.5 ms"
-        for bad in ["101", "-101", "soon", ""] {
+        for bad in ["201", "-101", "soon", ""] {
             r.m.type_delay(a, bad)
-            assert shift_text(r.m.delay_of(a)) == "+12.5 ms" && r.m.notice.contains("-100 to 100")
+            assert shift_text(r.m.delay_of(a)) == "+12.5 ms" && r.m.notice.contains("-200 to 200")
         }
         r.m.menu = .None
         r.redraw()

@@ -20,7 +20,7 @@ project first, so that one folder is enough.
 | In Live | In Bloodline |
 | --- | --- |
 | Tracks, groups, returns | The same, with names, colours, volume, pan, mute, solo and sends, also before the fader and from one return to another |
-| Track delay | The same, up to 100 ms. In samples it is worked out for 44.1 kHz |
+| Track delay | The same, up to 200 ms. In samples it is worked out for 44.1 kHz |
 | Warped clips | Follow the tempo, also when you change it later |
 | Changes of tempo and time signature | The same, above the ruler. See below |
 | Clips that are not warped | Keep their speed |
