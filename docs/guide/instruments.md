@@ -53,8 +53,26 @@ silent until you choose an instrument again.
 - **Strings** plays plucked strings, struck bars or an electric piano. Choose under **Model**.
   Drag a knob up or down, or turn the wheel over it. Hold Shift for fine changes, double-click to
   reset, and click the number to type one. Under **Ring**, drag the squares in the picture.
+- **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips. **Play winds and brass** below has more.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
   an audio file on the left of the panel.
+- **Voices** sings, from a quiet choir to a talking robot. See below.
+
+## Play winds and brass
+
+Click the name of the sound for flutes, a clarinet, saxophones, a trumpet, a trombone and more. The last two are whole sections.
+The sounds are calculated, not recorded.
+
+- **Breath** is how hard the player blows. Harder is louder and brighter. How hard you strike a key adds to it, by as much as
+  **Velocity** says.
+- **Let a held note swell.** Press the key harder, or use a breath controller. With **Wheel** on **Breath** the modulation wheel
+  does it too. Otherwise the wheel adds vibrato. You can also draw a curve for **Breath** in [automation](automation.md).
+- **Play a line with slurs.** Set **Voices** to 1 and hold each key until the next one sounds. The player then goes to the new pitch
+  without a new start, in the time of **Slur**. With more voices you can play chords.
+- **Tension** is how firmly the lips hold. **Bore** changes the shape of the tube: from open to stopped for the flute, straight to conical
+  for the reed, and narrow to wide for the brass. **Breath noise** adds the hiss of the air.
+- **Vibrato** begins after **Vibrato delay**, so short notes stay plain.
+- **Width** spreads the players of a section from side to side.
 
 ## Make a synth wide or let it move
 
@@ -72,6 +90,32 @@ The Synth, FM synth and Wavetable share some settings. In the Synth they are und
   the song. In Wavetable, use its connections.
 
 Try the presets **Sliding bass**, **Wide saw lead**, **Glass pad** and **Drifting pad**.
+
+## Let voices sing
+
+Choose **Voices** in the list of kinds. It sings vowels, not words, and needs no recording.
+
+1. Start with a sound such as **Choir ah**, **Low men**, **One singer** or **Robot choir**.
+2. Set **Vowel** from **A** over **E**, **I** and **O** to **U**. Between two letters the mouth is in between.
+   Double-click the value to type a letter.
+3. **Deep to high** makes the throat shorter: 0 is a deep bass, 1 a man, 2 a woman and 3 a child. The notes stay the same.
+4. **Singers** puts up to eight on every note. Under **More**, **Detune**, **Timing spread** and **Timbre spread** set how much they
+   differ, and **Width** how far apart they stand. A new number of singers is heard from the next note on.
+5. **Natural to robotic** takes away vibrato, drift and late starts and makes the voice buzz.
+
+**Breath** goes from a clear voice to a whisper. Each singer’s **Vibrato** begins after **Vibrato delay**. **Soft to sharp start** below
+zero begins with breath a little under the note, and above zero with a hard front.
+With **One voice** on and **Glide** above zero, notes that overlap slide from one to the next.
+
+There are four ways to move the vowel:
+
+- Draw it: right-click **Vowel** and choose **Show automation lane**.
+- With your touch: **Velocity to vowel** says how many letters a hard note goes further. At 4, a soft note sings A and the hardest U.
+- With the modulation wheel: **Wheel to vowel** does the same. The wheel then adds less vibrato.
+- In time with the song: choose the length of a step under **Vowel steps**, then the **Number of steps** and the vowel of each. The
+  steps begin again with every note. Try **Marching vowels** and **Talking machine**.
+
+**Vowel slide** sets how slowly the mouth moves. Many singers on many notes take more work, as with **Unison** in a synth.
 
 ## Play a recording
 
@@ -119,9 +163,35 @@ one hit cut off the other, as with a closed and open hi-hat.
 ## Give a drum its own track
 
 To put an effect on one drum, choose its pad and press **Own track**. To do this for every
-drum that is played, open the menu of the track and choose **Split all drums**. The song sounds as before:
+drum that is played, open the menu of the track and choose **Layers and drums**, **Split all drums**. The song sounds as before:
 the effects, volume and automation of the track are now on a group around the new tracks. Pads with the
 same **Choke group** stay together on one track. Remove effects on notes, such as Scale, first.
+
+## Layer instruments on the same notes
+
+Press **Add a layer** in the instrument panel, choose a second instrument, and both play the same notes. The new track
+stands in a group with the first one, so one fader moves the whole sound. A track can have any number of layers.
+
+A layer is an ordinary track that takes notes from another one. To set this yourself, or to change it, right-click a track and
+choose **Layers and drums**, **Notes from…**. Notes that you draw on a layer play besides those it takes.
+
+- **Lowest key** and **Highest key** choose a part of the keyboard. Give the bass the keys up to B3 and the piano those from C4 to
+  split the keyboard between two sounds.
+- **Softest** and **Loudest** go from 1 to 127. A layer from 100 up joins in only when you play hard.
+- **Transpose** plays the layer higher or lower, for example 12 semitones for the octave above. The limits count for the keys before that.
+
+A layer gets the notes as they come out of the effects on notes of its source, and its own effects on notes come after that. It also
+gets bends, modulation and pressure, unless it has its own. Notes with a chance play on all layers or on none. A muted source still
+gives its notes. Two tracks cannot play each other's notes.
+
+Layers play in the song, with what you play live, with launcher cells of the source, and in frozen and exported tracks. A few things differ:
+
+- While you play live, effects on notes that stand on the layer itself do nothing, and a VST3 plugin or a frozen track as a layer is silent.
+- In the launcher, a layer with a cell of its own in a row plays that one. VST3 plugins and frozen tracks do not play the cells of their
+  source, and a cell that goes on by chance does not take its layers along.
+- MIDI, sheet music and DAWproject files contain only the notes on the track itself.
+
+If you delete the source, the line at the bottom names the tracks that lose its notes. **Undo** brings them back.
 
 ## Load an SF2 or SFZ instrument
 
