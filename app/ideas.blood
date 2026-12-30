@@ -81,7 +81,7 @@ pub struct Ideas {
     pub asked: str = ""
 }
 
-@derive(std.Json)
+@derive(Copy, std.Json)
 priv struct IdeaNote { start: f64, length: f64, pitch: i32, velocity: f64 }
 
 // Over the chords of the song a part comes as its notes, with a name and the values of its sound.

@@ -8,11 +8,11 @@ Bloodline suggests some, plays them, and can find those your song already has.
 
 ## Show the line and write chords
 
-1. Click the project name and choose **Play and write › Chord track**, or press **Ctrl+K** and type *chord*.
+1. Click the project name and choose **Play and write › Chord track**, or press **Ctrl+K** and type chord.
 2. Double-click in the line. A small panel opens for a chord that lasts to the end of the bar.
 3. Under **Suits**, click a few suggestions. Each one plays. They fit the [key of the song](notes.md), and those that often
    follow the chord before come first.
-4. For something else choose a **Root**, a **Kind** and a **Bass** note, or type a name such as Am, F#m7 or C/E and press **Enter**.
+4. For something else choose a **Root**, a **Kind** and a **Bass** note, or type a name such as Am, Gm7 or C/E and press **Enter**.
 
 A click on a chord plays it. Drag it to move it, or drag an edge to make it longer. Chords stay on the grid unless you hold
 **Alt**. Hold **Shift** and click to choose several, then copy, paste, duplicate or delete them like clips. They move along when you
@@ -40,7 +40,7 @@ writes the chord at the start marker into the clip and moves the marker on. Pres
 2. Right-click one and choose **Notes › Move notes to the chords…**.
 3. Press **Space** to listen. Notes that don't suit their chord lie on the nearest one that does. Turn on **Keep notes of the
    key** to leave passing notes where they are.
-4. Choose **Move** to keep it. Anything else puts the notes back.
+4. Choose **Move notes** to keep it. Anything else puts the notes back.
 
 ## Ideas over your chords
 
