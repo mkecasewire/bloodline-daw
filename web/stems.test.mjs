@@ -218,7 +218,7 @@ test('names keep their script, lose forbidden characters and stay apart', async 
 })
 
 // The settings of `catalog/` in saved order.
-const SYNTH = [101, [0, 0, 8, 0.5, 0.5, 0, 4000, 0.1, 0, 0.005, 0.5, 0.5, 0.3, 0.005, 0.5, 0.8, 0.3, 5, 0, 0, 0, 0.7, 0.2]]
+const SYNTH = [101, [0, 0, 8, 0.5, 0.5, 0, 4000, 0.1, 0, 0.005, 0.5, 0.5, 0.3, 0.005, 0.5, 0.8, 0.3, 5, 0, 0, 0, 0.7, 0.2, 0]]
 const EFFECT = {
   equaliser: [1, [0, 1, 2, 3].flatMap((shape) => [1, shape, [100, 400, 2500, 8000][shape], 6, 0.71])],
   compressor: [2, [-30, 8, 5, 100, 6, 0, 100, 20, 20000, 0]],

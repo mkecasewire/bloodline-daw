@@ -119,14 +119,15 @@ that would start past the end stay out. Editing a copied clip leaves the origina
 
 ## Bend notes and add vibrato
 
-1. Click **Velocity** at the left of the strip under the notes. Choose **Pitch bend** or **Modulation**.
+1. Click **Velocity** at the left of the strip under the notes. Choose **Pitch bend**, **Modulation** or **Pressure**.
 2. Click to add points and drag them. The middle of **Pitch bend** is in tune, the top is two semitones
-   up and the bottom two down. More **Modulation** means more vibrato.
+   up and the bottom two down. More **Modulation** means more vibrato, and what
+   **Pressure** does is [up to the instrument](playing.md).
 3. To correct a bend that went too far, drag its point back, or select it and type a value at the lower left.
    **Delete** removes the selected points.
 
 Press **D** to draw freely and **V** to go back to points. **Shift+drag** selects time, and **Alt** ignores the
-grid. What you recorded with the wheels of a keyboard shows here too. The curves stay with the clip when you
+grid. What you recorded with the wheels or the pressure of a keyboard shows here too. The curves stay with the clip when you
 move, cut or copy it, and clips in the launcher play theirs as well.
 
 ## See the other parts

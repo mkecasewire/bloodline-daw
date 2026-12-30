@@ -132,7 +132,7 @@ test "pressure goes with its clip, is heard, saved, thinned with the wheels and 
     let .Some(found) = s.clip_wheels(id) else { assert false; return }
     let w = Wheels { bend: found.bend.clone(), modulation: found.modulation.clone() }
     w.pressure = turns([(0.0, 0.0), (4.0, 1.0), (4.0, 0.0)])
-    assert s.set_clip_wheels(id, w.clone()) && heard_wheel(s, 2.0) == "4.0=0.0 8.0=1.0 8.0=0.0 12.0=0.0"
+    assert s.set_clip_wheels(id, w) && heard_wheel(s, 2.0) == "4.0=0.0 8.0=1.0 8.0=0.0 12.0=0.0"
     assert s.split(id, 6.0).is_some() && heard_wheel(s, 2.0) == "4.0=0.0 6.0=0.5 6.0=0.5 8.0=1.0 8.0=0.0 12.0=0.0"
     assert s.undo()
     let file = s.save()
@@ -145,6 +145,6 @@ test "pressure goes with its clip, is heard, saved, thinned with the wheels and 
     assert other.save() == file
     // Pressure below nothing is not taken, and a song that has none says nothing about it.
     w.pressure = turns([(0.0, -0.5)])
-    assert !s.set_clip_wheels(id, w.clone()) && s.save() == file
+    assert !s.set_clip_wheels(id, w) && s.save() == file
     assert !before.contains("\"pressure\"")
 }

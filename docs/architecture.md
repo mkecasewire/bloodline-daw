@@ -122,7 +122,7 @@ makes clips overlap in the project, `session` ends the earlier one in the plan (
 A speed from 1/16 to 16 is accepted.
 Other speeds than 1 read between the frames of the sample, so the sound is higher or lower but in time.
 
-Up to 35,328 lanes share 200,000 points in lane order: 2,048 and 100,000 of automation, the rest for wheels.
+Up to 51,968 lanes share 200,000 points in lane order: 2,048 and 100,000 of automation, the rest for wheels.
 Each targets a different parameter.
 For `what = 0`, `index` names a track (`param` 0 volume or 1 pan) or the main track at `track_count` (volume only).
 For `what = 1`, `index` names a device row and `param` its catalog parameter. For `what = 2`, `index` names a send
@@ -130,7 +130,7 @@ row in the original send order and `param` is 0 for level.
 For `what = 5`, `index` names a clip row and `param` is 0: a line that is multiplied with the clip, frame by frame, with
 values from 0 to 2 in the session's plans. These lines count apart from the 2,048 lanes. Songs without them have the plan they
 always had. For `what = 3`, `index` names an ordinary track and `param` is 0
-for the bend of its written notes, −1 to 1, or 1 for their modulation, 0 to 1.
+for the bend of its written notes, −1 to 1, 1 for their modulation, 0 to 1, or 2 for the pressure of the keyboard, 0 to 1.
 `what = 4` is the same for the notes of a cell: `index` is its place among the cells, and times count from its beginning, again in every cycle.
 Lane edits require a whole plan with a new material number.
 A device that is switched off has no lanes. Every lane has at least one point. Times increase, with two equal times allowed for a jump. The first value
@@ -197,7 +197,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   piece. `keep_takes` makes ordinary clips of the pieces. `hear_take` changes the plan only, for listening.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
-- Saved files have version 26, and versions 1 to 25 still open. The number must rise with every new stored field, because
+- Saved files have version 32, and versions 1 to 31 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - `Session` keeps the plain-text song `notepad` (up to 16,384 bytes) outside `Project` so text undo and song undo stay separate.
 
@@ -319,7 +319,7 @@ launcher have no line. In the app, `app/level.blood` finds, drags and draws it, 
   steps while all lists hold more than a million notes. A project holds up to 200,000 notes, both in its lists and as
   placed in clips.
 - A file keeps only the lists in use, with five numbers for each note: start, length, pitch, velocity, mute.
-- A list also holds how the bend and modulation wheels move (`Wheels`), as points in its own beats, so a cut, a move or a copy
+- A list also holds how the bend and modulation wheels and the pressure of the keyboard move (`Wheels`), as points in its own beats, so a cut, a move or a copy
   of the clip needs nothing more. `set_clip_wheels` replaces them, `placed_wheels` gives them in beats of the song and
   `wheel_curve` makes a thin curve of the positions a wheel sent. New notes leave them alone. A project holds up to 100,000
   points of wheels, stored and as placed. A wheel stays where one clip leaves it until the next clip of the track starts.
@@ -427,7 +427,7 @@ bl_count_in(h, at_s: f64, beats: u32) -> u32     frames until playback starts at
 bl_launch(h, seq: u32, action: u32, id: u32, expected: u32, grid: u32, at_s: f64, mut out: [f64]) -> u32    0 accepted, see below
 bl_launches(h, mut out: [f64]) -> u32            what each track plays and waits for, 0 while all follow the song
 bl_played(h, track: u32, left: [f32], right: [f32]) -> bool     the next block of an instrument that the companion plays by hand
-bl_wheels(h, track: u32, bend: f64, modulation: f64) -> bool     live pitch bend from −1 to 1 and vibrato depth from 0 to 1
+bl_wheels(h, track: u32, bend: f64, modulation: f64, pressure: f64) -> bool     live pitch bend from −1 to 1, vibrato depth and pressure from 0 to 1
 bl_live(h, track: u32, key: u32, velocity: f64, on: bool) -> bool     starts or ends a note played by hand, see below
 bl_note_effects(h, words: [f64], mut out: [f64]) -> u32     the effects on notes for keys played by hand; the number of keys to end, 4294967295 if refused
 bl_note_key(h, key: u32, velocity: f64, on: bool) -> bool   a key for those effects
@@ -513,15 +513,18 @@ passes `onNote` once, with its track and its time on the audio clock. The sustai
 The page sends the effects on notes of that track (`app_note_effects`) as `{ type: 'noteEffects', track, words }` when they change.
 Its keys then go through `bl_note_key` and `bl_note_keys`, block by block, before they reach `bl_live` or the companion. `bl_note_effects`
 keeps held keys while only settings change, and otherwise names those that have to end. `out` needs room for 2,048 numbers.
-The worklet forwards `{ type: 'live', track, pitch, velocity, on }` and `{ type: 'wheels', track, bend, modulation }`
-in arrival order. MIDI pitch bend uses all 14 bits, with 8192 for centre. CC1 sets modulation. The most recent
+The worklet forwards `{ type: 'live', track, pitch, velocity, on }` and `{ type: 'wheels', track, bend, modulation, pressure }`
+in arrival order. MIDI pitch bend uses all 14 bits, with 8192 for centre. CC1 sets modulation. Pressure is that of the whole
+keyboard, or of the hardest key where a keyboard sends one for each (`web/note-input.js`). The most recent
 keyboard to move each wheel owns it. Disconnecting that keyboard resets its controls. Losing focus or changing
-tracks resets both.
+tracks resets them all.
 
-`bl_wheels` rejects non-finite and out-of-range input without changing either control. Live attacks share a
+`bl_wheels` rejects non-finite and out-of-range input without changing any control. Live attacks share a
 pitch offset per instrument. A move takes 10 ms on the eight-frame control clock. Bend covers two semitones
 either way. Modulation adds a 5 Hz sine vibrato up to half a semitone deep. Existing phases, envelopes and
-sample positions continue. Written attacks follow a second pair of
+sample positions continue. What pressure does is a setting of the synth, the FM synth and the wavetable synth
+(`catalog.pressure_setting`): vibrato half as deep as that of the wheel, a filter up to two octaves further open (the brightness of the FM synth), a level up to
+6 dB higher, or nothing. The other instruments take it as vibrato, and drums ignore it. Without pressure every sample is as it was. Written attacks follow a second pair of
 wheels, which the lanes with `what = 3` move in the same way. When the hand and the song hold one pitched key,
 the latest attack sets the origin until either holder lets go. The remaining holder then controls that voice.
 Drum hits keep their origin for their lifetime. The hand's wheels are transient and do not enter the plan.
@@ -537,7 +540,7 @@ A VST3 instrument plays through the companion instead, together with the plugins
   the plugins there as below.
 - After a second of silence, ten seconds after the last key at most, the stream ends and the plugin goes back to
   processing ahead of playback.
-- The wheels go along as moves of the settings `BEND` and `MODULATION` (`web/played-stream.js`), in a straight line through each block.
+- The wheels go along as moves of the settings `BEND`, `MODULATION` and `PRESSURE` (`web/played-stream.js`), in a straight line through each block.
   They rest again when the stream ends.
 
 ### Plugins while something plays live
@@ -773,9 +776,9 @@ app_input_routes(h, mut out: [u32]) -> u32       three words for each armed audi
 app_input_delay(h, trip_s: f64, late_s: f64, measured: bool) -> bool     how late you hear yourself: from playing a sound to having it recorded, and what effects add
 app_take(h, ids: [u32], offset_s: f64, pass_s: f64, takes: u32, take: u32) -> bool    ends a take, with a sample for each of `app_input_routes`; none when nothing was recorded; `takes` rounds of `pass_s`, of which `take` (from 0) plays
 app_rescue(h, ids: [u32], at_s: f64, offset_s: f64, pass_s: f64, takes: u32, take: u32) -> bool    the same for recordings that were cut off, each on a new track from second `at_s` of the song
-app_rescue_notes(h, track: u32, at_s: f64, whole_s: f64, loops: bool, events: [f64]) -> bool    the notes of a take that was cut off; four numbers an event: 0 key up, 1 key down, 2 wheels, then the second of the take and pitch and velocity or bend and modulation
+app_rescue_notes(h, track: u32, at_s: f64, whole_s: f64, loops: bool, events: [f64]) -> bool    the notes of a take that was cut off; four numbers an event: 0 key up, 1 key down, 2 wheels, 3 pressure, then the second of the take and pitch and velocity, bend and modulation, or pressure and 0
 app_take_note(h, at_s: f64, pitch: u32, velocity: f64, on: bool) -> bool     a key played during a take, from its first beat; negative in the count-in
-app_take_wheels(h, at_s: f64, bend: f64, modulation: f64) -> bool     where both wheels are from a second of the take on
+app_take_wheels(h, at_s: f64, bend: f64, modulation: f64, pressure: f64) -> bool     where both wheels and the pressure are from a second of the take on
 app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll, Ctrl+wheel zoom, Alt+wheel over the track headers for their height; true if handled
 app_launch(h, mut out: [f64]) -> u32             takes the oldest launch: action, id, grid and expected of bl_launch, and at_s; 0 when there is none
 app_launched(h, code: u32)                       the engine's answer to it
@@ -996,7 +999,7 @@ every frame: it shows the clip again when the project changed in any other way, 
 shows the other selected note clips behind it, and closes the panel when its clip is gone or another panel has opened.
 `new_notes` makes a clip, and a synth if the track has no instrument, as one undo step.
 
-`app/note_lanes.blood` holds the strip under the notes: their velocities, or the bend or modulation wheel. `Roll.curve` is an
+`app/note_lanes.blood` holds the strip under the notes: their velocities, the bend or modulation wheel, or the pressure. `Roll.curve` is an
 `AutoLane` with the id `NOTE_LANE`, whose messages go to `on_note_lane`. It shows the part of the curve inside the clip
 (`window`), and `put_back` puts a change back into the whole one, so what a trimmed clip hides is still there. The result goes
 to `Session.set_clip_wheels`. Call `Roll.place_curve` after every change of the view.
@@ -1621,7 +1624,7 @@ the middle and an export all give the plugin the same values on the same frames.
 playhead. When a lane goes, the plugin gets the settings of the project again. An older companion leaves lanes out; the page
 says so and does not store the result.
 
-The wheels of an instrument's clips are in `moves` too, as the settings `BEND` and `MODULATION` of `web/played-stream.js`, and take the
+The wheels of an instrument's clips are in `moves` too, as the settings `BEND`, `MODULATION` and `PRESSURE` of `web/played-stream.js`, and take the
 same way. A wheel that the plugin has seen before gets its rest where the song no longer moves it (`movesOf`), because
 plugins do not keep wheels among their settings.
 
@@ -1687,9 +1690,9 @@ track keeps its clips, instrument, devices and lanes, so unfreezing brings back 
   channel 10 and the other tracks share the remaining 15.
 - `midi/` takes 200,000 events, so a file holds just under 100,000 notes, half of what a project may have.
 
-`app/midi_wheels.blood` reads controller 64 as longer notes, not for drums, and bends and controller 1 as wheels. A file's own
+`app/midi_wheels.blood` reads controller 64 as longer notes, not for drums, and bends, controller 1 and the pressure of the channel as wheels. A file's own
 bend range counts, and what goes beyond two semitones is cut and named. Export writes bends for the usual range of two
-semitones and controller 1; notes have their full length, so it writes no pedal.
+semitones, controller 1 and pressure; notes have their full length, so it writes no pedal.
 
 ## Settings
 

@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Press a key harder for more.** The aftertouch of your keyboard adds vibrato, opens the filter or raises the level, and is recorded
+  with the notes. Open a note clip first. [Show pressure under the notes](app) Read more in [Play and record](playing.md).
 - **Line up recordings of the same moment.** Select two or more, for example a microphone and a pickup, and they move to where they fit
   the first. [Line up](app)
 - **Give each drum its own track.** Put a reverb on the snare alone, for example, and the song sounds as before until you do.

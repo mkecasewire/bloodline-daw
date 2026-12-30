@@ -64,8 +64,8 @@ A song without clips takes over the tempo and time signature of the file, with a
 In a song with clips, the new notes follow your tempo.
 
 Channel 10 plays the drum machine. Notes without a matching pad can be silent.
-Other parts start with a synth. The sustain pedal, modulation and pitch bends of up to two
-semitones carry over. The file's instrument choices, other controllers, aftertouch, lyrics
+Other parts start with a synth. The sustain pedal, modulation, pressure (aftertouch) and pitch bends of up to two
+semitones carry over. The file's instrument choices, other controllers, lyrics
 and markers do not.
 Check the status line for anything left out.
 
