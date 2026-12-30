@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Use your own sample folders.** Add a folder under **Sounds**, search it together with the built-in sounds, hear loops at the
+  tempo of the song and give the best ones a star. [Add a folder of sounds…](app) Read more in [Files and formats](files.md).
 - **Hear MIDI files with fitting instruments.** Each part gets the nearest of our sounds, with its volume, pan and name, and a
   SoundFont of yours can play them all. [Import MIDI](app) Read more in [Files and formats](files.md).
 - **Write music for a video.** Drop a video on the page. It plays in a small window, in step with the song. [Video](app)

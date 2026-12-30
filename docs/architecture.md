@@ -732,6 +732,11 @@ app_idea(h, progress: f64)                       0 to 1 while an idea is made, 1
 app_builtin_request(h, wish: u32, mut out: [u8]) -> u32     JSON bytes needed, 0 when nothing is wanted; wish 0 is the sound to be heard
 app_builtin_state(h, position_s: f64, playing: bool)      the built-in sound in the file player
 app_builtin_place(h, wish: u32, sample: u32) -> bool      hands over the sample of a wish, 0 gives it up; false if it is not wanted
+app_samples(h, json: [u8]) -> bool               news of the person's sample folders; false and no change if it is damaged
+app_samples_marks(h, mut out: [u8]) -> u32       JSON of the stars and the sounds used last; bytes needed, writes only if `out` is large enough
+app_samples_marks_load(h, json: [u8]) -> bool    takes it back; false and no change if it is damaged
+app_samples_heard(h, file: u32, bpm: f64, seconds: f64) -> f64    tempo (or 0) and length of a file to be heard; the tempo to play it at, 0 for its own
+app_samples_beat(h, at_s: f64) -> f64            the beat of the song at a time
 app_idea_place(h, samples: [u32]) -> bool        one sample for each part of the request, on new tracks, as one undo step
 app_save(h, mut out: [u8]) -> u32                bytes needed; writes only if `out` is large enough
 app_load(h, json: [u8]) -> bool                  false leaves the project untouched
@@ -882,6 +887,7 @@ Clip tool effects use **67** with argument **0** to start a job or **1** to appl
 Idea effects: `55` make the idea and loop it, `56` stop that or an addition under way, `57` add the idea to the song.
 
 Built-in sounds: `75` play the chosen one, `76` stop it, `77` make the one of wish arg and place it.
+Own sample folders: `216` show what is kept (−1), choose a new folder (0) or open the one with id arg again, `217` forget the one with id arg, `218` keep the stars and the sounds used last (`app_samples_marks`).
 
 Finishing effects: `148` starts, with 1000 × target (0 streaming, 1 loud, 2 quiet, 3 keep the level) + percent, `149` plays
 the result (0 stop, 1 before, 2 after), `150` gives up the work or the result (0) or saves it to a WAV file (1).
@@ -1348,7 +1354,27 @@ in one worker. Which list shows, the open groups and the key belong to the windo
   `web/exchange.js`), also after a reload. Otherwise it is imported like a file.
 - The app places finished wishes in order, each as one undo step, and waits while there is a drag, an open menu or a take.
   Another project forgets all wishes.
-- New lists, such as a person's own sounds, fit in as more groups of `BuiltinRow`.
+- New lists fit in as more groups of `BuiltinRow`.
+
+### Own sample folders
+
+`web/sample-folders.js` reads the names in folders that the person chose and `app/sample_folders.blood` lists them below the
+built-in groups, with stars, the last fifty sounds used, and the sounds of `app/my_sounds.blood`. Nothing goes into the project
+until a sound is placed.
+
+- News go to `app_samples` a few times a second, at most about 5,000 names at once: `{ roots: [{ id, name, state }], again,
+  folders: [{ at, root, parent, name }], files: [{ folder, first, names }] }`. `at` and `first` count on from all that came
+  before, so both sides give a folder and a file the same number for good. `again` lists the roots whose contents come anew.
+  The states are 0 ready, 1 being read, 2 needs a click, 3 has to be chosen again, 4 not found, 5 needs the companion app.
+- A file is a sound with the number `sounds.SOUNDS.len()` plus its own, so listening, dragging and wishes are those of the
+  built-in sounds. Its request holds `{ file, name, bpm, place }`: with `place` the host hands over the audio as it is, with
+  its tempo. For listening it reads the tags, tells `app_samples_heard`, and stretches the audio to the tempo that this
+  returns (`web/stretch-job.js`, up to 60 seconds). One of whole beats repeats, and starts where the playing song is.
+- The browser keeps the folders with their names, and the stars, in the database `bloodline-samples`; none of it is in songs or
+  backups. Chrome also keeps a handle, for which it may ask again after a click. Other browsers have none: there the companion
+  app keeps the folder (`folder`, `samples`, `sample` and `piece` in [its design](design/companion.md)), or the names stay and
+  the person chooses the folder again. A folder is read again at each start and compared with what was kept.
+- Stars and the sounds used last are kept by path, such as `Packs/Kicks/Boom.wav`, or `built-in:` and the id.
 
 ### Edit audio
 
