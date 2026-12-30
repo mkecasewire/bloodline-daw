@@ -56,6 +56,8 @@ pub fn Scale.targets(s: Scale, notes: [Note]) -> Vec<f64> {
 
 /// Farthest a note can be moved, in semitones.
 pub const FARTHEST_TARGET: f64 = 12.0
+/// A target that keeps a note exactly as it was sung, with all its movement.
+pub const AS_SUNG: f64 = std.f64.INFINITY
 
 /// Corrects one sample. The output does not depend on the sizes of the pieces fed and read.
 pub struct Tuner {
@@ -84,7 +86,7 @@ pub fn Tuner.new(voice: Voice, targets: [f64], tuning: Tuning) -> Option<Tuner> 
         && targets.len() == voice.notes.len()
     if !ok { return .None }
     for i in 0..targets.len() {
-        if !((targets[i] - voice.notes[i].pitch).abs() <= FARTHEST_TARGET) { return .None }
+        if targets[i] != AS_SUNG && !((targets[i] - voice.notes[i].pitch).abs() <= FARTHEST_TARGET) { return .None }
     }
     let shift = shifts(voice, targets, tuning)
     let hop = voice.step * voice.rate
@@ -126,6 +128,7 @@ priv fn shifts(voice: Voice, targets: [f64], tuning: Tuning) -> Vec<f64> {
         if from > end { way = 0.0 }
         end = from
         while end < out.len() && end.to_f64() * voice.step < note.end - 1.0e-9 && voice.readings[end].hz > 0.0 { end += 1 }
+        if targets[k] == AS_SUNG { way = 0.0; continue }
         let n = end - from
         let line: Vec<f64> = Vec.from_fn(n) { i =>
             note.pitch + note.drift * ((i.to_f64() + 0.5) / n.to_f64() - 0.5)

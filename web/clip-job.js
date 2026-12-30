@@ -1,4 +1,4 @@
-import { pull } from './wasm.js'
+import { lend, pull } from './wasm.js'
 
 // The built-in phase tool also uses this module as its worker entry point.
 // postMessage copied the input, so the original is still available for Before.
@@ -19,7 +19,7 @@ function validAudio({ channels, offset, dur, rate }) {
 }
 
 /** Run one clip tool at a time. Only Apply creates a sample in the project. */
-export function createClipJobs({ read, importSample, replace, progress, report }) {
+export function createClipJobs({ read, importSample, replace, progress, report, notes }) {
   const tools = new Map([['invert', new URL(import.meta.url)]])
   let current = null
 
@@ -60,6 +60,7 @@ export function createClipJobs({ read, importSample, replace, progress, report }
       job.after = { ...job.before, channels: data.channels, offset: data.offset, dur: data.dur }
       worker.terminate()
       job.worker = null
+      if (data.notes) notes(job.clip, data.notes)
       job.resolve(true)
       progress(1)
     }
@@ -160,6 +161,11 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
       if (!x.app_job_request(handle, 0, 0) || !x.app_clip_replace(handle, clip, id, offset, dur)) return false
       store.putSample(id, sample)
       return true
+    },
+    // What "Correct pitch" heard, for its panel.
+    notes(clip, rows) {
+      const { exports: x, handle } = ui()
+      lend(x, [rows], (ptr, n) => x.app_tune_notes(handle, clip, ptr, n))
     },
     progress(value) {
       const { exports: x, handle, wake } = ui()
