@@ -1,0 +1,268 @@
+/// The words of the song as files: LRC, SubRip subtitles, and plain text with the chords above the words. A file is text from
+/// anywhere: its lines are kept as they stand, and tags inside them mean nothing.
+namespace session
+
+/// Largest file with lyrics, in bytes.
+pub const MAX_LYRICS_FILE: u64 = 1048576
+// A few lines of the file for each line of the words.
+priv const MAX_FILE_LINES: u64 = 40000
+// Two lines closer than this follow each other without a pause.
+priv const PAUSE_S: f64 = 0.05
+
+/// The kinds of files.
+@derive(Copy, Eq, Show)
+pub enum LyricsKind { Lrc, Srt, Text }
+
+/// What came of a file: how many lines, and how many of them were cut or lie after the end of the timeline.
+@derive(Copy, Eq, Show)
+pub struct LyricsNews { pub lines: u64, pub timed: u64, pub cut: u64, pub late: u64 }
+
+// A line of a file, with its second.
+priv struct FileLine { at: Option<f64>, text: str }
+
+/// Replaces the words with those of a file, in one undo step. Its times count from second `start` of the song.
+pub fn Session.read_lyrics(mut s: Session, bytes: [u8], kind: LyricsKind, start: f64) -> LyricsNews fails { LoadError } {
+    check(bytes.len <= MAX_LYRICS_FILE, "it is too large")?
+    let text = std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => fail LoadError { reason: "it is not text in UTF-8" } }
+    let clean = text.replace("\u{feff}", "").replace("\r\n", "\n").replace("\r", "\n")
+    let rows: Vec<view str> = clean.split_views("\n")
+    check(rows.len() <= MAX_FILE_LINES, "it has too many lines")?
+    // The last line of a file ends with a break, too.
+    let used = rows.len()
+    while used > 0 && rows[used - 1].trim().is_empty() { used -= 1 }
+    rows.truncate(used)
+    let found = match kind { .Lrc => lrc_lines(rows), .Srt => srt_lines(rows), .Text => [FileLine { at: .None, text: x[0..].clone() } for x in rows] }
+    // Those that begin together keep their order, and one without a time stays behind the one before it.
+    let last = -1.0
+    let keyed: Vec<(f64, FileLine)> = []
+    for x in move found { last = x.at ?? last; keyed.push((last, move x)) }
+    keyed.sort_by { a, b => a.0.cmp(b.0) }
+
+    let news = LyricsNews { lines: 0, timed: 0, cut: 0, late: 0 }
+    let out: Vec<LyricLine> = []
+    for (_, x) in keyed {
+        let words = lyric_words(x.text)
+        if words.trim().is_empty() { words = "" }
+        let beat: Option<f64> = .None
+        if x.at is .Some(second) {
+            let b = seconds_to_beats(std.f64.max(0.0, second + start), s.p.bpm)
+            if !within(b, 0.0, MAX_BEATS) { news.late += 1; continue }
+            beat = .Some(b)
+        }
+        // A gap between verses is one empty line.
+        if words.is_empty() && beat.is_none() && (out.is_empty() || out[out.len() - 1].text.is_empty()) { continue }
+        if x.text.len() > MAX_LYRIC { news.cut += 1 }
+        if !words.is_empty() { news.lines += 1; if beat.is_some() { news.timed += 1 } }
+        out.push(LyricLine { text: words, beat })
+        check(out.len() <= MAX_LYRICS + 1, "it has more than $MAX_LYRICS lines of lyrics")?
+    }
+    if !out.is_empty() && out[out.len() - 1] == (LyricLine { text: "" }) { out.truncate(out.len() - 1) }
+    check(news.lines > 0, if news.late > 0 { "its lines lie after the end of the timeline" } else { "it has no lyrics" })?
+    check(s.set_lyrics(out), "it has more than $MAX_LYRICS lines of lyrics")?
+    news
+}
+
+priv fn find_in(text: str, what: str) -> Option<u64> { .Some(try { std.text.find(text, what)? } catch { NotFound { .. } => return .None }) }
+
+// A number of at most six digits.
+priv fn digits(text: str) -> Option<f64> {
+    if text.is_empty() || text.len() > 6 { return .None }
+    let n = 0u64
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < 48 || b > 57 { return .None }
+        n = n * 10 + (b - 48).to_u64()
+    }
+    .Some(n.to_f64())
+}
+
+// Digits after the point.
+priv fn fraction(text: str) -> Option<f64> {
+    let .Some(n) = digits(text) else { return .None }
+    .Some(n / std.f64.pow(10.0, text.len().to_f64()))
+}
+
+// `1:02`, `01:02.34`, `00:01:02,340`. With `hundredths`, a third number after a colon is not a second but hundredths.
+priv fn file_time(text: str, hundredths: bool) -> Option<f64> {
+    let parts = text.trim().replace(",", ".").split(":")
+    if parts.len() < 2 || parts.len() > 3 { return .None }
+    if hundredths && parts.len() == 3 { parts = [parts[0].clone(), "${parts[1]}.${parts[2]}"] }
+    let ends = parts[parts.len() - 1].split(".")
+    if ends.len() > 2 { return .None }
+    let .Some(total) = digits(ends[0]) else { return .None }
+    if total >= 60.0 { return .None }
+    if ends.len() == 2 { let .Some(x) = fraction(ends[1]) else { return .None }; total += x }
+    let unit = 60.0
+    for k in 1..parts.len() {
+        let .Some(x) = digits(parts[parts.len() - 1 - k]) else { return .None }
+        total += x * unit
+        unit *= 60.0
+    }
+    .Some(total)
+}
+
+priv fn lrc_lines(rows: Vec<view str>) -> Vec<FileLine> {
+    let out: Vec<FileLine> = []
+    let offset = 0.0f64
+    for row in rows {
+        let at = 0u64
+        let times: Vec<f64> = []
+        let about = false
+        // One line may stand in several places: `[00:10.00][00:50.00]words`.
+        while at < row.len() && row.byte(at) == 91 && times.len() < 100 {
+            let .Some(size) = find_in(row[at..], "]") else { break }
+            let inside = row[at + 1..at + size]
+            if file_time(inside, true) is .Some(x) { times.push(x); at += size + 1; continue }
+            // `[ar:Somebody]` tells about the song. `[Chorus]` is a line.
+            if times.is_empty() && is_lrc_note(inside) {
+                about = true
+                if inside.starts_with("offset:") { offset = lrc_offset(inside[7..]) ?? offset }
+            }
+            break
+        }
+        if about { continue }
+        // Many write a space after the time.
+        if !times.is_empty() && at < row.len() && row.byte(at) == 32 { at += 1 }
+        if times.is_empty() { out.push(FileLine { at: .None, text: row[0..].clone() }) }
+        for x in times { out.push(FileLine { at: .Some(x), text: row[at..].clone() }) }
+        if out.len() > MAX_FILE_LINES { break }
+    }
+    // It says how many milliseconds too late the times are.
+    if offset != 0.0 { for x in mut out { if x.at is .Some(t) { x.at = .Some(std.f64.max(0.0, t - offset)) } } }
+    out
+}
+
+priv fn is_lrc_note(inside: str) -> bool {
+    let .Some(colon) = find_in(inside, ":") else { return false }
+    if colon == 0 || colon > 10 { return false }
+    for i in 0..colon { let b = inside.byte(i); if !(b >= 97 && b <= 122 || b >= 65 && b <= 90 || b == 35) { return false } }
+    true
+}
+
+priv fn lrc_offset(text: str) -> Option<f64> {
+    let plain = text.trim()
+    let back = plain.starts_with("-")
+    let .Some(ms) = digits(if back || plain.starts_with("+") { plain[1..] } else { plain[0..] }) else { return .None }
+    .Some(if back { -ms / 1000.0 } else { ms / 1000.0 })
+}
+
+// The two times of `00:00:01,000 --> 00:00:04,000`, after which some files say where the words go.
+priv fn srt_times(row: str) -> Option<(f64, f64)> {
+    let .Some(arrow) = find_in(row, "-->") else { return .None }
+    let .Some(from) = file_time(row[0..arrow], false) else { return .None }
+    let rest = row[arrow + 3..].trim()
+    let words = rest.split(" ")
+    let .Some(to) = file_time(words[0], false) else { return .None }
+    .Some((from, to))
+}
+
+priv fn srt_lines(rows: Vec<view str>) -> Vec<FileLine> {
+    let cues: Vec<(f64, f64, str)> = []
+    let i = 0u64
+    while i < rows.len() {
+        let .Some((from, to)) = srt_times(rows[i]) else { i += 1; continue }
+        i += 1
+        let words: Vec<str> = []
+        while i < rows.len() && !rows[i].trim().is_empty() && srt_times(rows[i]).is_none() {
+            words.push(rows[i].trim())
+            i += 1
+        }
+        // Without an empty line between, the number of the next one is no words.
+        if i < rows.len() && srt_times(rows[i]).is_some() && !words.is_empty() && digits(words[words.len() - 1]).is_some() { words.truncate(words.len() - 1) }
+        if !words.is_empty() { cues.push((from, to, std.text.join(words, " "))) }
+    }
+    cues.sort_by { a, b => a.0.cmp(b.0) }
+    let out: Vec<FileLine> = []
+    for k in 0..cues.len() {
+        let (from, to) = (cues[k].0, cues[k].1)
+        out.push(FileLine { at: .Some(from), text: cues[k].2.clone() })
+        let next = if k + 1 < cues.len() { cues[k + 1].0 } else { from + LAST_LYRIC_S }
+        // The last line has its usual length unless the file says another.
+        let pause = if k + 1 < cues.len() { next - to > PAUSE_S } else { (next - to).abs() > PAUSE_S }
+        if pause && to > from { out.push(FileLine { at: .Some(to), text: "" }) }
+    }
+    out
+}
+
+/// The words as a file, with times from second `start` of the song. Lines before that are left out of subtitles.
+pub fn Session.write_lyrics(s: Session, kind: LyricsKind, start: f64) -> str {
+    match kind { .Lrc => write_lrc(s, start), .Srt => write_srt(s, start), .Text => write_words(s) }
+}
+
+// `n` as at least `width` digits.
+priv fn padded(n: u64, width: u64) -> str {
+    let text = "$n"
+    if text.len() >= width { text } else { "${"0".repeat(width - text.len())}$text" }
+}
+
+priv fn write_lrc(s: Session, start: f64) -> str {
+    let out = std.text.Builder.new()
+    for x in s.p.lyrics {
+        if x.beat is .Some(b) {
+            let n = std.f64.round(std.f64.max(0.0, beats_to_seconds(b, s.p.bpm) - start) * 100.0).to_u64()
+            out.push_str("[${padded(n / 6000, 2)}:${padded(n / 100 % 60, 2)}.${padded(n % 100, 2)}]")
+            // The space keeps words that begin with a bracket or a space from being read as something else.
+            if x.text.starts_with("[") || x.text.starts_with(" ") { out.push_str(" ") }
+        }
+        out.push_str(x.text)
+        out.push_str("\n")
+    }
+    out.to_str()
+}
+
+priv fn srt_time(second: f64) -> str {
+    let n = std.f64.round(second * 1000.0).to_u64()
+    "${padded(n / 3600000, 2)}:${padded(n / 60000 % 60, 2)}:${padded(n / 1000 % 60, 2)},${padded(n % 1000, 3)}"
+}
+
+priv fn write_srt(s: Session, start: f64) -> str {
+    let out = std.text.Builder.new()
+    let n = 0u64
+    for (i, from, to) in s.lyric_spans() {
+        let a = std.f64.max(0.0, beats_to_seconds(from, s.p.bpm) - start)
+        let b = beats_to_seconds(to, s.p.bpm) - start
+        if b <= a { continue }
+        n += 1
+        out.push_str("$n\n${srt_time(a)} --> ${srt_time(b)}\n${s.p.lyrics[i].text.trim()}\n\n")
+    }
+    out.to_str()
+}
+
+// Each chord stands above the words that are sung to it, as far as the time inside the line tells.
+priv fn write_words(s: Session) -> str {
+    let out = std.text.Builder.new()
+    let first = true
+    for i in 0..s.p.lyrics.len() {
+        let x: view LyricLine = s.p.lyrics[i]
+        if x.beat is .Some(b) {
+            if first {
+                let intro = [c.text() for c in s.p.chords if c.beat < b - TOUCH]
+                if !intro.is_empty() { out.push_str("${std.text.join(intro, " ")}\n") }
+                first = false
+            }
+            let to = for k in i + 1..s.p.lyrics.len() { if s.p.lyrics[k].beat is .Some(y) { break y } } else { if x.text.is_empty() { MAX_BEATS } else { s.p.bpm.after(b, LAST_LYRIC_S) } }
+            let row = chord_row(s.p.chords, b, to, x.text)
+            if !row.is_empty() { out.push_str("$row\n") }
+        }
+        out.push_str(x.text)
+        out.push_str("\n")
+    }
+    out.to_str()
+}
+
+priv fn chord_row(chords: [SongChord], from: f64, to: f64, words: str) -> str {
+    let long = 0u64
+    for _ in words.chars() { long += 1 }
+    let row = ""
+    let used = 0u64
+    for c in chords {
+        if c.end() <= from + TOUCH || c.beat >= to - TOUCH { continue }
+        let at = std.f64.floor(std.f64.max(0.0, c.beat - from) / (to - from) * long.to_f64()).to_u64()
+        let gap = std.num.max(at, if used == 0 { 0 } else { used + 1 }) - used
+        row.push(" ".repeat(gap))
+        let name = c.text()
+        row.push(name)
+        used += gap + name.len()
+    }
+    row
+}

@@ -172,6 +172,9 @@ pub struct Project {
     /// See `chords.blood`.
     @std.Json(omit_empty)
     pub chords: Vec<SongChord> = []
+    /// See `lyrics.blood`.
+    @std.Json(omit_empty)
+    pub lyrics: Vec<LyricLine> = []
     // See `mixes.blood`.
     @std.Json(omit_empty)
     priv mixes: Vec<Mix> = []
@@ -509,7 +512,7 @@ priv fn weight(p: Project) -> u64 {
     for d in p.main_effects { settings += d.params.len() }
     for x in p.others { settings += x.kept.params.len() + x.kept.samples.len() }
     for d in p.mix_devices { settings += d.params.len() }
-    p.clips.len() + p.cells.len() + p.markers.len() + p.chords.len() / 4 + (settings + point_count(p)) / 8
+    p.clips.len() + p.cells.len() + p.markers.len() + (p.chords.len() + p.lyrics.len()) / 4 + (settings + point_count(p)) / 8
 }
 
 /// Opens a gesture: every edit until `commit` becomes one undo step. Commits a gesture that is still open.

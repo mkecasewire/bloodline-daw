@@ -1,0 +1,142 @@
+/// Tests for the words of the song and their files. All words are made up.
+namespace session
+
+priv const WORDS: str = "Paper boats on a copper sea\nCounting the lights we pass\n\nالقمر فوق البيت\n雨の歌を歌う"
+
+// Every line as `words@beat`, with a line between two.
+priv fn lyric_text(s: Session) -> str {
+    std.text.join(["${x.text}@${if x.beat is .Some(b) { "${std.f64.round(b * 100.0) / 100.0}" } else { "-" }}" for x in s.lyrics()], "|")
+}
+
+priv fn timed_lines(beats: [f64]) -> Session {
+    let s = Session.new()
+    let lines = [LyricLine { text: "Line ${i + 1}", beat: .Some(beats[i]) } for i in 0..beats.len]
+    assert s.set_lyrics(lines)
+    s
+}
+
+priv fn chord_from(name: str, beat: f64, length: f64) -> SongChord {
+    SongChord { beat, length, ..(parse_chord(name) ?? SongChord { beat: 0.0, length: 1.0, root: 0, kind: 0, bass: 0 }) }
+}
+
+priv fn read_reason(mut s: Session, bytes: [u8], kind: LyricsKind) -> str {
+    try { let _ = s.read_lyrics(bytes, kind, 0.0)?; "" } catch { LoadError { reason } => reason }
+}
+
+test "lines are pasted, timed, moved and deleted, each as one undo step" {
+    let s = Session.new()
+    let lines = lyric_lines("\r\n\r\n${WORDS.replace("\n", "\r\n")}\r\n \r\n")
+    assert lines.len() == 5 && std.text.join(lines, "\n") == WORDS
+    assert s.insert_lyrics(0, lines)
+    assert s.time_lyric(0, .Some(4.0)) && s.time_lyric(1, .Some(8.0)) && s.time_lyric(3, .Some(16.0))
+    assert s.lyric_at(3.9).is_none() && s.lyric_at(4.0) == .Some(0) && s.lyric_at(20.0) == .Some(3) && s.lyric_after(.Some(1)) == .Some(3)
+    // A pause takes the gap between the verses.
+    assert s.end_lyric(12.0) && s.lyrics().len == 5 && s.lyrics()[2].beat == .Some(12.0) && !s.end_lyric(13.0)
+    assert s.lyric_spans()[1] == (1, 8.0, 12.0)
+    // A line stays between its neighbours, but a new time takes away those it contradicts.
+    assert s.move_lyric(1, 100.0) && s.lyrics()[1].beat == .Some(12.0) && s.undo()
+    assert s.time_lyric(0, .Some(9.0)) && s.lyrics()[1].beat.is_none() && s.lyrics()[2].beat == .Some(12.0)
+    assert s.undo() && s.lyrics()[1].beat == .Some(8.0)
+    assert !s.time_lyric(0, .Some(-1.0)) && !s.time_lyric(0, .Some(std.f64.NAN)) && !s.time_lyric(9, .None) && !s.move_lyric(4, 3.0)
+    assert s.delete_lyric(0) && s.lyrics()[0].text == "Counting the lights we pass"
+    assert s.next_step(true) is .Some(x) && x.name == "Delete a line of lyrics"
+    for _ in 0..6 { assert s.undo() }
+    assert s.lyrics().is_empty() && !s.can_undo()
+}
+
+test "lines go along when time is inserted, removed and repeated" {
+    let s = timed_lines([0.0, 4.0, 6.0, 8.0])
+    assert s.ripple(.Insert, 4.0, 8.0) && lyric_text(s) == "Line 1@0.0|Line 2@8.0|Line 3@10.0|Line 4@12.0" && s.undo()
+    assert s.ripple(.Remove, 4.0, 8.0) && lyric_text(s) == "Line 1@0.0|Line 4@4.0" && s.undo()
+    assert s.ripple(.Repeat, 4.0, 8.0) && lyric_text(s) == "Line 1@0.0|Line 2@4.0|Line 3@6.0|Line 2@8.0|Line 3@10.0|Line 4@12.0" && s.undo()
+    assert lyric_text(s) == "Line 1@0.0|Line 2@4.0|Line 3@6.0|Line 4@8.0"
+    let full = Session.new()
+    assert full.set_lyrics([LyricLine { text: "x", beat: .Some(1.0) } for _ in 0..MAX_LYRICS])
+    assert !full.ripple(.Repeat, 0.0, 4.0) && full.lyrics().len == MAX_LYRICS
+}
+
+test "times follow the tempo and its changes" {
+    let s = timed_lines([0.0, 4.0, 8.0])
+    // 120 for a bar, then 60.
+    assert s.set_tempo(4.0, 60.0, false)
+    assert s.write_lyrics(.Lrc, 0.0) == "[00:00.00]Line 1\n[00:02.00]Line 2\n[00:06.00]Line 3\n"
+    assert s.write_lyrics(.Srt, 2.0) == "1\n00:00:00,000 --> 00:00:04,000\nLine 2\n\n2\n00:00:04,000 --> 00:00:09,000\nLine 3\n\n"
+    let other = Session.new()
+    assert other.set_tempo(4.0, 60.0, false)
+    let news = other.read_lyrics(std.bytes.of_str(s.write_lyrics(.Lrc, 0.0)), .Lrc, 0.0)?
+    assert news == LyricsNews { lines: 3, timed: 3, cut: 0, late: 0 } && lyric_text(other) == lyric_text(s)
+}
+
+test "files bring back what was written, in any script and with signs that look like markup" {
+    let s = Session.new()
+    let words = ["القمر فوق البيت", "雨の歌を歌う", "", "<b>not bold</b> & \"quoted\" {\\an8}", "[00:01.00] is no time", " [Chorus]", "一".repeat(333)]
+    assert s.set_lyrics([LyricLine { text: words[i].clone(), beat: .Some(i.to_f64() * 4.0) } for i in 0..words.len()])
+    let lrc = Session.new()
+    let _ = lrc.read_lyrics(std.bytes.of_str(s.write_lyrics(.Lrc, 0.0)), .Lrc, 0.0)?
+    assert lyric_text(lrc) == lyric_text(s)
+    let srt = Session.new()
+    let _ = srt.read_lyrics(std.bytes.of_str(s.write_lyrics(.Srt, 0.0)), .Srt, 0.0)?
+    assert lyric_text(srt) == lyric_text(s).replace(" [Chorus]", "[Chorus]")
+    // Without times too.
+    let plain = Session.new()
+    assert plain.insert_lyrics(0, lyric_lines("[Chorus]\n$WORDS"))
+    for kind in [LyricsKind.Lrc, .Text] {
+        let copy = Session.new()
+        let _ = copy.read_lyrics(std.bytes.of_str(plain.write_lyrics(kind, 0.0)), kind, 0.0)?
+        assert lyric_text(copy) == lyric_text(plain)
+    }
+}
+
+test "files of other programs are read" {
+    let s = Session.new()
+    let lrc = "\u{feff}[ti:Copper sea]\r\n[offset:+500]\r\n[00:10.50][00:02.5]Again and again\r\n[1:00:25] After a minute\r\n[00:04.500]\r\nNo time\r\n"
+    let _ = s.read_lyrics(std.bytes.of_str(lrc), .Lrc, 0.0)?
+    assert lyric_text(s) == "Again and again@4.0|@8.0|No time@-|Again and again@20.0|After a minute@119.5"
+    let srt = "1\n00:00:01,000 --> 00:00:02,000 X1:10\nTwo\nrows\n2\n0:00:02.000 --> 0:00:03.000\n<i>Next</i>\n\n3\n00:00:05,000 --> 00:00:06,000\n12\n"
+    let news = s.read_lyrics(std.bytes.of_str(srt), .Srt, 1.0)?
+    assert news.lines == 3 && lyric_text(s) == "Two rows@4.0|<i>Next</i>@6.0|@8.0|12@12.0|@14.0"
+}
+
+test "damaged files change nothing and stop nothing" {
+    let s = timed_lines([1.0])
+    let before = s.save()
+    assert read_reason(mut s, [0xff, 0xfe, 0x41, 0x00], .Lrc) == "it is not text in UTF-8"
+    assert read_reason(mut s, [], .Srt) == "it has no lyrics"
+    assert read_reason(mut s, Vec.filled<u8>(MAX_LYRICS_FILE + 1, 65), .Text) == "it is too large"
+    assert read_reason(mut s, Vec.filled<u8>(MAX_LYRICS_FILE, 10), .Text) == "it has too many lines"
+    assert read_reason(mut s, std.bytes.of_str("x\n".repeat(MAX_LYRICS + 1)), .Text).contains("more than 2000")
+    assert read_reason(mut s, std.bytes.of_str("[00:01]x\n".repeat(MAX_LYRICS + 5)), .Lrc).contains("more than 2000")
+    assert read_reason(mut s, std.bytes.of_str("[999999:00.00]Late"), .Lrc) == "its lines lie after the end of the timeline"
+    for text in ["00:00 --> 99:99:99,999\nx", "--> ", "1\n-->\n2", "9999999:9 --> 1", "00:00:99,000 --> 00:00:00\nx"] { assert read_reason(mut s, std.bytes.of_str(text), .Srt) == "it has no lyrics" }
+    assert s.save() == before
+    // Tags that are broken are words, and a long line is cut between two letters.
+    let news = s.read_lyrics(std.bytes.of_str("[00:0x]a\n[\n[]b\n[:]\n[00:01.00\n${"語".repeat(400)}"), .Lrc, 0.0)?
+    assert news.lines == 6 && news.cut == 1 && s.lyrics()[5].text == "語".repeat(333) && s.lyrics()[0].text == "[00:0x]a"
+}
+
+test "text has the chords above the words" {
+    let s = timed_lines([4.0, 8.0])
+    assert s.write_lyrics(.Text, 0.0) == "Line 1\nLine 2\n"
+    assert s.fill_chords(0.0, 0.0, [chord_from("Am", 0.0, 4.0), chord_from("C", 4.0, 2.0), chord_from("G/B", 6.0, 6.0)])
+    assert s.write_lyrics(.Text, 0.0) == "Am\nC  G/B\nLine 1\nG/B\nLine 2\n"
+}
+
+test "a song keeps its lyrics, one without them does not grow, and damaged ones are refused" {
+    let s = Session.new()
+    s.load(std.bytes.of_str(saved_song()))?
+    let empty = s.save()
+    assert !empty.contains("lyrics")
+    assert s.insert_lyrics(0, lyric_lines(WORDS)) && s.time_lyric(1, .Some(3.5))
+    let saved = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(saved))?
+    assert copy.save() == saved && lyric_text(copy) == lyric_text(s)
+    copy.load(std.bytes.of_str(empty.replace("\"version\":$VERSION", "\"version\":66")))?
+    assert copy.lyrics().is_empty() && copy.save() == empty
+    for (from, to) in [("\"beat\":3.5", "\"beat\":-1.0"), ("\"beat\":3.5", "\"beat\":1e99"), ("Paper boats", "Paper\\nboats"), ("Paper boats", "x".repeat(MAX_LYRIC + 1))] {
+        let bad = saved.replace(from, to)
+        assert bad != saved && load_reason(mut copy, bad) == "invalid lyrics" && copy.save() == empty
+    }
+    // Words are not sound: a frozen track stays as it is.
+    assert s.undo() && s.undo() && s.save() == empty
+}
