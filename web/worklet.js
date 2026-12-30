@@ -277,7 +277,8 @@ class Player extends AudioWorkletProcessor {
     return x.bl_position(handle) + x.bl_latency(handle) / sampleRate
   }
 
-  report() {
+  /** `ahead` is how many frames were made since `currentFrame`. */
+  report(ahead = 0) {
     const { x, handle } = this.engine
     const playing = !!x.bl_playing(handle)
     const peaks = this.engine.meters()
@@ -285,7 +286,7 @@ class Player extends AudioWorkletProcessor {
     // Echoes can be further apart than reports, so silent meters alone do not mean it is over.
     this.quiet = !playing && !x.bl_ringing(handle) && peaks.every((peak) => peak === 0)
     if (this.quiet) this.rest()
-    const state = { type: 'state', seq: this.seq, position: x.bl_position(handle), made: this.made(), playing, mixing: !!x.bl_mixes_live(handle), peaks }
+    const state = { type: 'state', seq: this.seq, position: x.bl_position(handle), time: (currentFrame + ahead) / sampleRate, made: this.made(), playing, mixing: !!x.bl_mixes_live(handle), peaks }
     const launches = pull(x, Float64Array, (ptr, length) => x.bl_launches(handle, ptr, length))
     if (this.hearing) state.latency = x.bl_latency(handle)
     if (launches.length) state.launches = launches
@@ -326,7 +327,7 @@ class Player extends AudioWorkletProcessor {
       if (this.incoming.length) this.takeIn()
       this.elapsed += left.length
       // Once stopped, one last report shows the meters at zero and then the page can rest.
-      if (!this.quiet && this.elapsed >= sampleRate / REPORTS_PER_SECOND) this.report()
+      if (!this.quiet && this.elapsed >= sampleRate / REPORTS_PER_SECOND) this.report(left.length)
     } catch (error) {
       left.fill(0)
       right.fill(0)

@@ -1,0 +1,306 @@
+/// Keeping what was just played by hand, although nothing was recording. The host remembers the notes; see
+/// `web/last-played.js`.
+namespace app;
+
+/// Asks the host for the notes that were played last (0), or has it forget those (1) or all (2).
+priv const LAST_PLAYED: u32 = 215
+/// Fewest keys that can say something about a tempo.
+priv const FEWEST_KEYS: u64 = 8
+/// How clear the beat has to be for a tempo to be offered, from 0 to 1.
+priv const CLEAR_BEAT: f64 = 0.75
+/// Later playing does not count for the tempo, in seconds.
+priv const LISTENED_S: f64 = 60.0
+/// No host remembers as much, in seconds.
+priv const LONGEST_KEPT: f64 = 10000.0
+/// A note this many beats before a bar line is early for it.
+priv const EARLY_BAR: f64 = 0.1
+
+/// What the button, the shortcut and the questions ask for.
+@derive(Copy)
+pub enum KeepAct { Ask, Replace, SongTempo, OwnTempo, Forget }
+
+/// Where the song was at second 0 of the events: the beat, the tempo then, and the end of the loop it went round, or 0.
+@derive(Copy)
+priv struct SongRun { beat: f64, bpm: f64, end: f64 }
+
+/// Notes that were played, with events as `Model.rescue_notes` takes them. With the song stopped, `run` is `.None`.
+priv struct PlayedPart { track: u32, run: Option<SongRun>, events: Vec<f64> }
+
+/// What the host remembers. None of it is saved.
+pub struct LastPlayed {
+    /// Whether it remembers any notes.
+    pub some: bool = false
+    /// The notes that wait for an answer, and the tempo they suggest for a song without clips.
+    priv part: Option<PlayedPart> = .None
+    priv tempo: Option<f64> = .None
+}
+
+/// Handles the button and the answers to its questions.
+pub fn Model.on_keep(mut m: Model, act: KeepAct) {
+    m.menu = .None
+    if m.taking() { m.notice = stop_first("keep what you played"); return }
+    match act {
+        .Ask => if m.last.some { m.ask(LAST_PLAYED, 0.0) } else { m.notice = NOTHING_PLAYED }
+        .Replace => m.put_played(true, .None)
+        .SongTempo => m.put_played(false, .None)
+        .OwnTempo => {
+            let bpm = m.last.tempo
+            m.put_played(false, bpm)
+        }
+        .Forget => m.drop_played()
+    }
+}
+
+priv const NOTHING_PLAYED: str = "There is nothing to keep yet. Play an instrument first."
+
+/// Forgets everything that was played, for another song.
+pub fn Model.forget_played(mut m: Model) {
+    if m.last.some { m.ask(LAST_PLAYED, 2.0) }
+    m.last = LastPlayed {}
+}
+
+// Forgets the notes that are in the song now, or that nobody wants.
+priv fn Model.drop_played(mut m: Model) {
+    if m.last.part.is_none() { return }
+    m.last.part = .None
+    m.last.tempo = .None
+    m.ask(LAST_PLAYED, 1.0)
+}
+
+/// Takes the notes that the host remembers; see `app_keep_played`. Asks if the place is taken, or if they suggest a tempo
+/// for a song without clips. False for numbers that make no sense, and during a take.
+pub fn Model.keep_played(mut m: Model, track: u32, playing: bool, beat: f64, end: f64, bpm: f64, events: [f64]) -> bool {
+    if m.taking() || events.len() % 4 != 0 { return false }
+    for x in events { if !(x.abs() <= LONGEST_KEPT) { return false } }
+    if playing && (!(beat >= 0.0 && beat <= session.MAX_BEATS) || !(bpm >= 1.0 && bpm <= 1000.0)) { return false }
+    if playing && end != 0.0 && !(end >= beat + 0.01 && end <= 2.0 * session.MAX_BEATS) { return false }
+    if first_key(events).is_none() { return false }
+    let run: Option<SongRun> = if playing { .Some(SongRun { beat, bpm, end }) } else { .None }
+    m.cancel_drag()
+    m.stale = true
+    m.last.tempo = if playing || m.has_clips() { .None } else { suggested_tempo(events, m.bpm().start()) }
+    m.last.part = .Some(PlayedPart { track, run, events: events.to_vec() })
+    if m.last.tempo.is_some() { m.menu = .KeepPlayed } else { m.put_played(false, .None) }
+    true
+}
+
+priv fn Model.has_clips(m: Model) -> bool {
+    let p = m.song.project()
+    !p.clips.is_empty() || p.cells.view_of().any({ c => c.clip.is_some() })
+}
+
+// Places the notes, in one undo step with a new tempo for the song if there is one.
+priv fn Model.put_played(mut m: Model, replace: bool, bpm: Option<f64>) {
+    let .Some(part) = m.last.part else { return }
+    let track = part.track
+    let name = if m.song.track(track) is .Some(t) { t.name.clone() } else { "" }
+    if name.is_empty() {
+        m.notice = "The track these notes were played on is gone. Undo that to keep them."
+        return
+    }
+    if !m.song.frozen_tracks(track).is_empty() { m.notice = "$name is frozen. Unfreeze it in its menu to keep the notes on it."; return }
+    let events = part.events.clone()
+    let run = part.run
+    if bpm is .Some(b) {
+        m.song.begin()
+        let _ = m.song.set_bpm(b)
+    }
+    let x = m.played_clip(track, run, events)
+    if bpm.is_none() && !replace && m.covers(track, x) { m.menu = .KeepPlayed; return }
+    let made: Vec<u32> = []
+    if bpm.is_some() {
+        if m.song.add_note_clip(track, name, x.start, x.dur, x.notes) is .Some(id) {
+            // Without room for the wheels the notes still count.
+            let _ = m.song.set_clip_wheels(id, x.wheels)
+            made.push(id)
+        }
+        m.song.commit()
+    } else if m.song.begin_takes(0, track, x.start) { made = m.song.end_takes(0, 0.0, x) }
+    m.stale = true
+    if made.is_empty() { m.notice = "The notes did not fit in the project."; return }
+    m.picked = move made
+    m.range = .None
+    m.on_track = false
+    m.track = .Some(track)
+    m.reveal_picked()
+    m.drop_played()
+    m.notice = if x.takes is .Some(t) { "What you played is on $name, with ${t.count} takes to choose from." } else { "What you played is on $name." }
+}
+
+// The clip that the notes make in the song as it is now.
+priv fn Model.played_clip(mut m: Model, track: u32, run: Option<SongRun>, move events: Vec<f64>) -> session.PlayedNotes {
+    let count = events.len() / 4
+    if run is .Some(r) && m.bpm().is_steady() {
+        // Notes that were heard at a beat stay there if the tempo was changed since.
+        let by = r.bpm / m.bpm().start()
+        for i in 0..count { events[4 * i + 1] *= by }
+    }
+    let first = first_key(events) ?? 0.0
+    let last = first
+    for i in 0..count { if events[4 * i] != 2.0 { last = std.f64.max(last, events[4 * i + 1]) } }
+    let from = m.marker
+    let round: Option<(f64, f64)> = .None
+    // The clip begins this many seconds after second 0.
+    let begin = first
+    if run is .Some(r) {
+        from = r.beat
+        begin = 0.0
+        if r.end > 0.0 {
+            // From the round of the first note on.
+            round = .Some((r.beat, r.end))
+            let long = m.bpm().between(r.beat, r.end)
+            begin = std.f64.max(0.0, std.f64.floor((first + 0.05) / long)) * long
+        } else {
+            let heard = m.bpm().after(r.beat, std.f64.max(0.0, first))
+            let start = m.bars().beat_of(std.f64.floor(m.bars().bars(heard + EARLY_BAR)))
+            // Not over the end of the clip before.
+            for c in m.song.project().clips {
+                let end = c.end(m.bpm())
+                if c.track == track && c.start < heard && end <= heard + EARLY_BAR { start = std.f64.max(start, end) }
+            }
+            begin = if start >= from { m.bpm().between(from, start) } else { -m.bpm().between(start, from) }
+            from = start
+        }
+    }
+    for i in 0..count { events[4 * i + 1] -= begin }
+    m.notes_of(track, from, round, last - begin, events)
+}
+
+priv fn Model.covers(m: Model, track: u32, x: session.PlayedNotes) -> bool {
+    let bpm = m.bpm()
+    m.song.project().clips.view_of().any({ c => c.track == track && c.start < x.start + x.dur - 0.000001 && c.end(bpm) > x.start + 0.000001 })
+}
+
+// The second of the first key.
+priv fn first_key(events: [f64]) -> Option<f64> {
+    let first: Option<f64> = .None
+    for i in 0..events.len() / 4 {
+        if events[4 * i] == 1.0 { first = .Some(std.f64.min(first ?? events[4 * i + 1], events[4 * i + 1])) }
+    }
+    first
+}
+
+/// The tempo that notes suggest, in whole beats a minute, if their beat is clear and it is another one than `song` has.
+priv fn suggested_tempo(events: [f64], song: f64) -> Option<f64> {
+    let from = first_key(events)?
+    // `beats` listens to sound, so each key becomes a short click.
+    let rate = 8000.0
+    let quiet = 0.5
+    let hits: Vec<(f64, f64)> = []
+    let last = 0.0
+    for i in 0..events.len() / 4 {
+        let at = events[4 * i + 1] - from
+        if events[4 * i] != 1.0 || at > LISTENED_S { continue }
+        hits.push((at + quiet, 0.3 + 0.7 * std.f64.clamp(events[4 * i + 3], 0.0, 1.0)))
+        last = std.f64.max(last, at)
+    }
+    if hits.len() < FEWEST_KEYS { return .None }
+    let sound: Vec<f32> = Vec.filled(((last + 2.0 * quiet) * rate).to_u64(), 0.0f32)
+    for (at, loud) in hits {
+        let start = (at * rate).to_u64()
+        for k in 0..400u64 {
+            if start + k >= sound.len() { break }
+            let t = k.to_f64()
+            let wave = std.f64.sin(t * 0.12) + std.f64.sin(t * 0.9) + std.f64.sin(t * 1.7)
+            sound[start + k] += (0.1 * loud * wave * std.f64.exp(-t / 80.0)).to_f32()
+        }
+    }
+    let .Some(ear) = move beats.Follower.new(rate.to_f32()) else { return .None }
+    if !ear.feed(sound, []) { return .None }
+    let found = ear.finish(beats.Hints {})?
+    let steps: Vec<f64> = []
+    let held = 0.0
+    for s in found.stretches {
+        if s.confidence < CLEAR_BEAT { continue }
+        for i in s.from + 1..s.from + s.count {
+            steps.push(found.times[i] - found.times[i - 1])
+            held += found.times[i] - found.times[i - 1]
+        }
+    }
+    if steps.len() < FEWEST_KEYS || held < 0.7 * last { return .None }
+    // The beats before the first key and after the last are guesses, so steps unlike the usual one do not count.
+    steps.sort()
+    let usual = steps[steps.len() / 2]
+    steps.retain { x => (x / usual - 1.0).abs() < 0.1 }
+    let sum = 0.0
+    for x in steps { sum += x }
+    let bpm = std.f64.round(60.0 * steps.len().to_f64() / sum)
+    // Half or twice as fast is the same playing.
+    for by in [0.5f64, 1.0, 2.0] { if std.f64.abs(bpm / (song * by) - 1.0) < 0.02 { return .None } }
+    .Some(bpm)
+}
+
+/// The button in the Recording panel.
+fn draw_keep(mut v: ui.View<Msg>, m: Model, w: f64) {
+    let on = m.last.some && !m.taking()
+    button(mut v, "keep", "Keep what I just played", if on { .Plain } else { .Off }, w, 24.0, false, Msg.KeepPlayed { act: .Ask })
+    let why = if m.taking() { stop_first("keep what you played") } else if on { "Makes a clip of the notes you played while nothing was recording." } else { NOTHING_PLAYED }
+    v.describe(if on { 0 } else { ui.DISABLED }, why)
+}
+
+/// Asks for the tempo of a song without clips, or before the notes replace something.
+pub fn ask_keep(mut v: ui.View<Msg>, m: Model) {
+    let w: f64 = 400.0
+    panel(mut v, m, (m.w - w) / 2.0, m.h / 3.0, w, if m.last.tempo.is_some() { 146.0 } else { 124.0 }) { mut v =>
+        v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            if m.last.tempo is .Some(bpm) {
+                let song = short_number(m.bpm().start(), 2)
+                line(mut v, "text", "You played at about ${short_number(bpm, 0)} beats a minute. Use that for the song?", 12.0, ui.FACE_SEMIBOLD, TEXT)
+                line(mut v, "more", "The song is at $song. The notes sound the same either way, but only", 11.0, 0, DIM_TEXT)
+                line(mut v, "rest", "with their own tempo do they fit the bars. You can undo it.", 11.0, 0, DIM_TEXT)
+                v.space()
+                v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                    button(mut v, "forget", "Forget them", .Plain, 86.0, 26.0, false, Msg.KeepPlayed { act: .Forget })
+                    v.space()
+                    button(mut v, "song", "Stay at $song", .Plain, 100.0, 26.0, false, Msg.KeepPlayed { act: .SongTempo })
+                    button(mut v, "own", "Use ${short_number(bpm, 0)}", .On, 90.0, 26.0, false, Msg.KeepPlayed { act: .OwnTempo })
+                }
+                return
+            }
+            line(mut v, "text", "Put the notes you played over what is there?", 12.0, ui.FACE_SEMIBOLD, TEXT)
+            line(mut v, "more", "They replace that part of the clips on their track. You can undo it.", 11.0, 0, DIM_TEXT)
+            v.space()
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                button(mut v, "forget", "Forget them", .Plain, 86.0, 26.0, false, Msg.KeepPlayed { act: .Forget })
+                v.space()
+                button(mut v, "no", "Not now", .Plain, 80.0, 26.0, false, Msg.Escape)
+                button(mut v, "yes", "Replace", .On, 90.0, 26.0, false, Msg.KeepPlayed { act: .Replace })
+            }
+        }
+    }
+}
+
+/// Whether the host remembers notes that are in no recording.
+@export("app_last_played")
+pub fn app_last_played(handle: u64, some: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.last.some = some
+    s.model.stale = true
+    true
+}
+
+/// What is at a second of the song, if `out` is long enough: its beat and the tempo there, then with the loop on, the beats
+/// and the seconds where that begins and ends. Returns how many numbers there are.
+@export("app_song_place")
+pub fn app_song_place(handle: u64, second: f64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !(second >= 0.0 && second <= LONGEST_TAKE) { return 0 }
+    let p = s.model.song.project()
+    let beat = session.seconds_to_beats(second, p.bpm)
+    let words: Vec<f64> = [beat, p.bpm.at(beat)]
+    if p.loop_on && p.loop_end > p.loop_start {
+        for x in [p.loop_start, p.loop_end, session.beats_to_seconds(p.loop_start, p.bpm), session.beats_to_seconds(p.loop_end, p.bpm)] { words.push(x) }
+    }
+    if out.len >= words.len() { for i in 0..words.len() { out[i] = words[i] } }
+    words.len().to_u32()
+}
+
+/// The notes that request 215 asked for; see `Model.keep_played`. With the song stopped, `playing` is false.
+@export("app_keep_played")
+pub fn app_keep_played(handle: u64, track: u32, playing: bool, beat: f64, end: f64, bpm: f64, events: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.keep_played(track, playing, beat, end, bpm, events)
+}

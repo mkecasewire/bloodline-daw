@@ -20,6 +20,7 @@ Some keys change with the panel or control you're using.
 | Home | Move the start marker to the beginning. During playback, jump there too. |
 | Ctrl+L | Loop the selected clips or time range. With neither selected, switch looping on or off. |
 | R | Start or stop a take on an armed track with the [recording panel](recording.md) open. |
+| Shift+R | [Keep what you just played](recording.md), though nothing was recording. |
 | M | Switch between the arrangement and the mixer. |
 | G | Open the clip launcher or go back to the arrangement. |
 | Alt+T or Alt+Shift+T | Add an audio track or an instrument track. |

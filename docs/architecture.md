@@ -555,6 +555,16 @@ the wheels goes to `app_take_wheels` in the same way, first the position they ha
 the keys and decides where they land: which round of the loop, the grid, and the length of the clip. Request `171` says
 before `9` that the take has notes. A take of notes alone ends at once in the app; the answer to `2` is only for audio.
 
+### Keeping what was just played
+
+`web/last-played.js` remembers the notes and wheels of the last five minutes for each track, in memory only and without those
+of a take. It keeps them in parts: one for each stretch the song ran without a jump, found from the `time` on the audio clock
+that each report of the worklet has, and with the song stopped one until a pause of ten seconds. `app_song_place` tells it
+the beat, tempo and loop at a second, and it says with `app_last_played` whether it has any notes. Request `215` asks for
+the part that was played last (0), which it hands to `app_keep_played`, or has it forget that part (1) or all (2).
+`app/last_played.blood` makes the clip with the code of a take (`notes_of`), asks if a clip is in the way, and in a song
+without clips has `beats/` listen to a click for each key to offer a tempo.
+
 ### Recording a loop, and rescue
 
 `172` comes before `9` when audio is recorded round the loop; `9` then names the loop's start. `findTakes` in

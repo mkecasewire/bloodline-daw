@@ -329,6 +329,7 @@ export function shortcutCode(e) {
     if (e.key === '+') return 43
     if (letter === 'z') return 122
     if (letter === 'm') return 109
+    if (letter === 'r') return 114
     if (e.key === 'PageUp') return 63276
     if (e.key === 'PageDown') return 63277
     return PLAIN_KEYS.has(e.key) ? NAMED_KEYS[e.key] : 0

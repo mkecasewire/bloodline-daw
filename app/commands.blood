@@ -68,6 +68,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Stop and return to the start marker", msg: .Stop },
         Command { name: "Move the start marker to the beginning", keys: "Home", msg: .MarkerHome },
         Command { name: "Record or stop recording", msg: .Record },
+        Command { name: "Keep what I just played", keys: "Shift+R", msg: .KeepPlayed { act: .Ask }, lanes: true },
         Command { name: "Undo", keys: "Ctrl+Z", msg: .Undo },
         Command { name: "Redo", keys: "Ctrl+Shift+Z", msg: .Redo },
         Command { name: "Loop on or off", msg: .ToggleLoop },

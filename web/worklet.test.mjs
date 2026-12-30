@@ -11,6 +11,7 @@ const wasm = await readFile(new URL('../dist/engine.wasm', import.meta.url))
 let posted
 let Player
 globalThis.sampleRate = RATE
+globalThis.currentFrame = 0
 globalThis.AudioWorkletProcessor = class {
   port = { postMessage: (message) => posted.push(message) }
 }

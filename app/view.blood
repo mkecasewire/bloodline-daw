@@ -83,6 +83,7 @@ priv fn shortcuts(mut v: ui.View<Msg>, m: Model) {
     v.key(.Char { ch: 'y' }, ctrl, Msg.Redo)
     v.key(.Char { ch: 't' }, ui.Mods { opt: true }, Msg.AddTrack)
     v.key(.Char { ch: 't' }, ui.Mods { opt: true, shift: true }, Msg.AddInstrument)
+    v.key(.Char { ch: 'r' }, ui.Mods { shift: true }, Msg.KeepPlayed { act: .Ask })
     if m.rec.open { v.key(.Char { ch: 'r' }, ui.Mods {}, Msg.Record) }
     if m.launch.open { return }
     if m.mixer {
