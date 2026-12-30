@@ -5,6 +5,8 @@ const PROJECT_KEY = 'current'
 const HISTORY_KEY = 'history'
 // The recording under way, among the samples: what it belongs to under this key, its sound under `[key, frame]`.
 const RESCUE_KEY = 'rescue'
+// In localStorage: the project of a page that closed before the database had it.
+const LEFT_KEY = 'bloodline.left'
 const INTERVAL = 10 * 60 * 1000
 // Longer samples are stored in pieces of this many frames. Chromium refuses values over 127 MB.
 const PIECE = 1 << 19
@@ -144,6 +146,19 @@ function transaction(db, mode, run) {
   })
 }
 
+function readLeft() {
+  try {
+    const text = localStorage.getItem(LEFT_KEY)
+    return text && new TextEncoder().encode(text)
+  } catch {
+    return null
+  }
+}
+
+function dropLeft() {
+  try { localStorage.removeItem(LEFT_KEY) } catch {}
+}
+
 /** Opens storage. The optional clock returns milliseconds since the epoch. */
 export async function openStore(report, now = Date.now) {
   const owner = await claimStorage()
@@ -257,6 +272,16 @@ export async function openStore(report, now = Date.now) {
       return false
     }
   }
+  const unsaved = new Map()
+  // What the last page left goes first, because it may need audio that was only staged. Without locks, another tab may
+  // have saved something newer.
+  if (writable && navigator.locks) {
+    const left = readLeft()
+    // Not the moment to ask for lasting storage.
+    asked = true
+    if (left) await save(left)
+    asked = false
+  }
   // With an exclusive lock we can reclaim unfinished imports. Otherwise another
   // writer may still need them, so wait for an actual edit to check the revision.
   const staged = history.staged.size
@@ -272,7 +297,6 @@ export async function openStore(report, now = Date.now) {
     jobs = result.catch(() => {})
     return result
   }
-  const unsaved = new Map()
   function stage(next, samples, id, sample) {
     const key = `audio:${next.revision}:${id}`
     putSample(samples, key, sample)
@@ -305,6 +329,7 @@ export async function openStore(report, now = Date.now) {
         current = json
         unsaved.clear()
       }
+      dropLeft()
       // Saving the live project must still succeed if there is no room for a copy.
       if (first) last = now()
       if (now() - last >= INTERVAL && !history.snapshot) await checkpoint('')
@@ -313,6 +338,13 @@ export async function openStore(report, now = Date.now) {
       report(`Your last changes could not be saved: ${explain(error)}. Keep this page open, or export your mix.`, error)
       return false
     }
+  }
+
+  // While another project takes the place of this one, a closing page must not put this one back.
+  let swaps = 0
+  function swap(job) {
+    swaps++
+    return enqueue(job).finally(() => { swaps-- })
   }
 
   // Save the outgoing project, then replace the bytes and links together.
@@ -333,6 +365,7 @@ export async function openStore(report, now = Date.now) {
         else projects.delete(PROJECT_KEY)
       }, id)
       current = json
+      dropLeft()
       unreadable = false
       unsaved.clear()
       last = time
@@ -417,6 +450,19 @@ export async function openStore(report, now = Date.now) {
       return enqueue(() => save(bytes))
     },
 
+    /**
+     * Keeps what the database may not get any more when the page closes, which ends its writes. Waits for nothing. The next
+     * page stores it. A song that is too large for this is saved as before.
+     */
+    leave(json) {
+      if (!writable || !navigator.locks || swaps || sameBytes(current, json)) return
+      try {
+        localStorage.setItem(LEFT_KEY, new TextDecoder().decode(json))
+      } catch {
+        dropLeft()
+      }
+    },
+
     /** Read a sample from the active project or preview a version without restoring it. */
     sample: (id, version) => enqueue(() => {
       if (version === undefined && unsaved.has(id)) return unsaved.get(id)
@@ -444,7 +490,7 @@ export async function openStore(report, now = Date.now) {
 
     writable: () => writable,
     protect() { writable = false },
-    clear: () => enqueue(async () => {
+    clear: () => swap(async () => {
       writable = !!db && owner
       if (!writable) unsaved.clear()
       // The host has already switched to a blank project. If the backup fails,
@@ -457,7 +503,7 @@ export async function openStore(report, now = Date.now) {
      * Replaces the project and all its audio in one transaction: closing the page or running out of space leaves the old
      * project. `progress(done, total)` counts audio files. In a page that cannot save, it all stays in memory.
      */
-    openProject: (json, samples, progress = () => {}) => enqueue(async () => {
+    openProject: (json, samples, progress = () => {}) => swap(async () => {
       const before = writable
       writable = !!db && owner
       if (!writable) {
@@ -488,6 +534,7 @@ export async function openStore(report, now = Date.now) {
           put(0)
         })
         current = json
+        dropLeft()
         unreadable = false
         unsaved.clear()
         last = time
@@ -503,7 +550,7 @@ export async function openStore(report, now = Date.now) {
     versions: () => enqueue(() => history?.versions.map(({ links, ...info }) => info) ?? []),
     keepVersion: (name = '') => enqueue(() => writable && checkpoint(name.trim())),
     readVersion: (id) => enqueue(() => readVersion(id)),
-    restoreVersion: (id) => enqueue(() => id !== undefined && replace(id)),
+    restoreVersion: (id) => swap(() => id !== undefined && replace(id)),
     deleteVersion: (id) => enqueue(async () => {
       if (!writable || !history.versions.some((v) => v.id === id)) return false
       try {

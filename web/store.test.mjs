@@ -478,3 +478,51 @@ test('no room for the copy of a recording is told once, and the project is still
   assert.match(env.messages[0], /a crash would lose it/)
   assert.equal(await s.saveProject(song('one')), true)
 })
+
+test('a page that closes before its last change is stored loses nothing, and never brings back an older song', async () => {
+  const kept = new Map()
+  globalThis.localStorage = { getItem: (key) => kept.get(key) ?? null, setItem: (key, text) => kept.set(key, text), removeItem: (key) => kept.delete(key) }
+  const env = browser()
+  let s = await env.open()
+  await s.saveProject(song('first'))
+  // The browser ends the writes of a page that goes away.
+  await s.putSample(1, audio(1))
+  s.leave(song('Käse 🎹', [{ id: 1 }]))
+  s = await env.open()
+  assert.deepEqual(await s.project(), song('Käse 🎹', [{ id: 1 }]))
+  assert.deepEqual(await s.sample(1), audio(1))
+  assert.equal(kept.size, 0)
+
+  // What is stored already needs no second copy.
+  s.leave(await s.project())
+  assert.equal(kept.size, 0)
+  // The page was only hidden, and went on.
+  s.leave(song('hidden'))
+  await s.saveProject(song('later'))
+  s = await env.open()
+  assert.deepEqual(await s.project(), song('later'))
+
+  // Another project is on its way in: neither the empty page nor the old song may replace what the database decides.
+  s.leave(song('hidden'))
+  const cleared = s.clear()
+  s.leave(song('empty'))
+  await cleared
+  s = await env.open()
+  assert.equal(await s.project(), undefined)
+  assert.deepEqual(await s.readVersion((await s.versions())[0].id), song('later'))
+
+  // A second tab saves nothing.
+  env.owner = false
+  s = await env.open()
+  s.leave(song('second tab'))
+  assert.equal(kept.size, 0)
+  assert.deepEqual(env.messages, ['Bloodline is already open in another tab. Changes made in this one are not saved.'])
+
+  // No room for the copy, or no storage at all.
+  env.owner = true
+  globalThis.localStorage = { getItem() { throw Error('no') }, setItem() { throw Error('full') }, removeItem() { throw Error('no') } }
+  s = await env.open()
+  s.leave(song('too large'))
+  assert.equal(await s.saveProject(song('still works')), true)
+  delete globalThis.localStorage
+})
