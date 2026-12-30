@@ -673,6 +673,8 @@ app_run(h, name: [u8]) -> bool                   runs the command with this name
 app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, one name a line; state 0 fixed by the browser, 1 names hidden, 2 listed; chosen from 1, 0 the default
 app_appearance(h, wanted: u32, theme: u32, percent: u32) -> bool   the theme to draw in: 0 light, 1 dark, 2 high contrast; the user's choice (3 is the computer's) and size, for the preferences
 app_companion(h, state: u32, plugins: u32, text: [u8]) -> bool  the companion app: 0 looking, 1 not found, 2 not paired, 3 shows a code, 4 ready, 5 scanning; text has failed files, one a line, or in state 3 why a code was refused
+app_live_sets(h, json: [u8]) -> bool             news of the list of Live sets; false and no change if it is damaged
+app_live_summary(xml: [u8], plugins: [u8], mut out: [u8]) -> u32    JSON of what a Live set holds, without opening it; writes only if `out` holds it
 app_plugin_names(h, json: [u8]) -> bool          the companion's plugins, a list of { id, name, vendor, instrument }
 app_plugin_list(h, mut out: [u8]) -> u32         JSON of the plugins in use: { device, track (0 main), level, plugin, instrument, name, stamp, moves, end, sound }, moves with { setting, points } in seconds and values by turns, track by track in chain order; the sound of a track goes only into those of a higher level
 app_plugin_input(h, device: u32, mut out: [f64]) -> u32     the engine plan of what goes into a plugin
@@ -758,7 +760,7 @@ choose a project file, `26` open the chosen project file, `40` the preferences w
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
 storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `90` open the tuner,
 `95` turn MIDI sync off, `96` turn MIDI sync on (asks the browser for MIDI devices), `97` apply the MIDI sync choices from `app_sync_config`,
-`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg into the song, `176` save the marked own sounds to a file (0), choose a file of them (1), store those just added from it (2), play the one to listen to (3), stop it (4) or let go of the file (5). `181` make the audio that `app_render_request` names. `10` is kept for the
+`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg into the song, `176` save the marked own sounds to a file (0), choose a file of them (1), store those just added from it (2), play the one to listen to (3), stop it (4) or let go of the file (5). `200` look for Live sets in a folder (arg 0) or on the computer (1), or connect to a known companion (2), `201` stop that (1) or go on (0), `202` open the set at place arg of the list, `203` read the backups too. `181` make the audio that `app_render_request` names. `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
 `92` manages MIDI controllers (`0` connect, `1` disconnect, `2` refresh, `3` cancel learn, `100 + index` remove assignment), `93` starts learn mode for the key returned by `app_controller_learn`, `94` pairs a Mackie Control desk (`0` clears, otherwise `input + 1024 * output` counted from 1).
@@ -1398,6 +1400,19 @@ Host requests are `165` (start: `goal * 1000 + percent`), `166` (listen: `1` bef
 4. `app_live_build` calls `live_song` (`app/live_song.blood`), which makes a `session.Arrangement` within the limits of a
    project, and a report. `Session.arrange` takes all of it as one edit or refuses it and changes nothing. Then
    `start_over` forgets the old song, and the app shows what came in, what changed and what was left out.
+
+### Looking through many sets
+
+`web/live-sets.js` walks a chosen folder, or takes the list of the [companion app](design/companion.md) (`sets`). Up to three
+`web/live-sets-worker.js` read one set after the other with `app_live_summary`, each in its own copy of `app.wasm`, which is
+thrown away after a trap or a very large set. A set that takes a minute is given up. The unpacked set never reaches the
+page: only names, sizes and handles of files stay there. News goes to `app_live_sets` a few times a second, as
+`{ rows: [{ at, row }], waiting, looking, stopped, places }`; `app/live_sets.blood` sorts, filters and draws, and only the rows
+that can be seen. All audio files of the folders are kept by name, which answers thousands of questions without reading a
+folder again. A file counts as found if its folder fits; every project has a `Samples/Imported`, so a match in such
+folders alone must be in the folder of the set or have the right size.
+
+### What comes in
 
 Groups, returns, sends, notes, and the automation of volume, pan and sends come in. Each group keeps its own level, so use
 `Strip.gain` and not `Track.gain`. A looped clip becomes one clip for each time round; those of notes share one list. Fade

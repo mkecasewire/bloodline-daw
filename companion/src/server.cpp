@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <thread>
 
 /** Published addresses of Bloodline. Pages on this computer are always allowed to ask. */
 static const std::vector<std::string> ADDRESSES {};
@@ -145,6 +146,8 @@ private:
 	std::string origin;
 	std::mutex sending, lock;
 	std::map<uint32_t, std::shared_ptr<Child>> children;
+	/** True ends the search for Live sets that runs. */
+	std::shared_ptr<std::atomic<bool>> search;
 
 	bool give (const void* data, size_t size);
 	bool take (void* data, size_t size);
@@ -154,6 +157,8 @@ private:
 	bool greet ();
 	void request (const std::string& message);
 	void open (const std::string& re, const std::string& id, const std::string& rate);
+	void look_for_sets (const std::string& re, bool stop);
+	std::weak_ptr<Page> self ();
 	std::shared_ptr<Child> child (uint32_t number) {
 		std::lock_guard<std::mutex> guard (lock);
 		auto found = children.find (number);
@@ -309,6 +314,30 @@ void Page::run () {
 	shutdown (socket, SD_BOTH);
 }
 
+std::weak_ptr<Page> Page::self () {
+	std::lock_guard<std::mutex> guard (pages_lock);
+	for (auto& p : pages) if (p.get () == this) return p;
+	return {};
+}
+
+/** The search has a thread of its own, because sound shares the connection. Only the thread of the page calls this. */
+void Page::look_for_sets (const std::string& re, bool stop) {
+	if (search) *search = true;
+	search = nullptr;
+	text ("{\"re\":" + re + "}");
+	if (stop) return;
+	auto ended = search = std::make_shared<std::atomic<bool>> (false);
+	std::thread ([weak = self (), ended, re] {
+		auto send = [&] (const std::string& files, bool done) {
+			auto page = weak.lock ();
+			if (page) page->text ("{\"event\":\"sets\",\"search\":" + re + ",\"files\":[" + files + "],\"done\":" + (done ? "true}" : "false}"));
+			return page != nullptr;
+		};
+		find_sets ([&] (const std::string& files) { return !*ended && !weak.expired () && (files.empty () || send (files, false)); });
+		send ("", true);
+	}).detach ();
+}
+
 void Page::open (const std::string& re, const std::string& id, const std::string& rate_text) {
 	Found found;
 	char* end;
@@ -320,11 +349,7 @@ void Page::open (const std::string& re, const std::string& id, const std::string
 	uint32_t number = ++last_plugin;
 	std::wstring arguments = L"plugin " + std::to_wstring (number) + L" " + widen (re) + L" " + widen (id) + L" " + std::to_wstring (rate) + L" \"" + found.path + L"\"";
 	// The process may answer before this function returns, so it has to find itself in the list.
-	std::weak_ptr<Page> weak;
-	{
-		std::lock_guard<std::mutex> guard (pages_lock);
-		for (auto& p : pages) if (p.get () == this) weak = p;
-	}
+	auto weak = self ();
 	std::lock_guard<std::mutex> guard (lock);
 	auto child = Child::start (arguments,
 		[weak, number] (Pipe::Type type, const Bytes& data) {
@@ -364,7 +389,7 @@ void Page::request (const std::string& message) {
 
 	if (word == "hello") {
 		if (pairing.knows (first, origin)) paired = true;
-		text (ok + ",\"version\":1,\"notes\":true,\"settings\":true,\"files\":true,\"wheels\":true,\"paired\":" + (paired ? "true}" : "false}"));
+		text (ok + ",\"version\":1,\"notes\":true,\"settings\":true,\"files\":true,\"sets\":true,\"wheels\":true,\"paired\":" + (paired ? "true}" : "false}"));
 	} else if (word == "pair") {
 		text (pairing.ask (this) ? ok + "}" : failure (re, "Too many wrong codes. Try again in a minute"));
 	} else if (word == "code") {
@@ -378,6 +403,8 @@ void Page::request (const std::string& message) {
 	} else if (word == "scan") {
 		scanner->scan (true);
 		text (ok + "}");
+	} else if (word == "sets") {
+		look_for_sets (re, first == "stop");
 	} else if (word == "look") {
 		uint64_t size;
 		bool there = audio_size (rest (message, 2), size);
