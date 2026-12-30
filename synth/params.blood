@@ -93,14 +93,14 @@ priv const SMOOTH_S: f64 = 0.01
 
 /// A value that moves to its target in a straight line, one step per tick.
 @derive(Copy)
-priv struct Smooth {
+struct Smooth {
     now: f64 = 0.0
     target: f64 = 0.0
     step: f64 = 0.0
     left: u32 = 0
 }
 
-priv fn Smooth.tick(mut s: Smooth) {
+fn Smooth.tick(mut s: Smooth) {
     if s.left > 0 {
         s.left -= 1
         s.now = if s.left == 0 { s.target } else { s.now + s.step }

@@ -182,6 +182,9 @@ class Player extends AudioWorkletProcessor {
         this.turnPlayed()
         this.quiet = false
         return
+      case 'express':
+        x.bl_express(handle, message.track, message.pitch, message.bend, message.brightness, message.pressure)
+        return
       case 'wheels': {
         const { track, bend, modulation, pressure } = message
         // Do not let a bad id wrap to another track at the u32 boundary.
@@ -191,6 +194,11 @@ class Player extends AudioWorkletProcessor {
           this.wheels = message
           this.turnPlayed()
         }
+        return
+      }
+      case 'pedal': {
+        const { track, value } = message
+        if (Number.isInteger(track) && track > 0 && track <= 0xffffffff && x.bl_pedal(handle, track, value)) this.quiet = false
         return
       }
       case 'launch':

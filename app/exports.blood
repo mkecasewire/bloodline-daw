@@ -15,6 +15,32 @@ pub fn app_plan(handle: u64, material: f64, mut out: [f64]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
+    let rev = s.model.song.revision()
+    if len == 0 && s.model.swap.open.is_none() {
+        let cap = s.plan_cache.len()
+        let need = s.model.plan(material, mut s.plan_cache[0..cap])
+        if need > cap {
+            s.plan_cache = Vec.filled<f64>(need, 0.0)
+            let actual = s.model.plan(material, mut s.plan_cache[0..need])
+            if actual != need {
+                s.plan_cache_valid = false
+                return actual.to_u32()
+            }
+        }
+        s.plan_cache_len = need
+        s.plan_cache_rev = rev
+        s.plan_cache_material = material
+        s.plan_cache_valid = true
+        return need.to_u32()
+    }
+    if s.plan_cache_valid && s.plan_cache_rev == rev && s.plan_cache_material == material && len >= s.plan_cache_len && s.model.swap.open.is_none() {
+        let need = s.plan_cache_len
+        for i in 0..need { out[i] = s.plan_cache[i] }
+        s.plan_cache_valid = false
+        s.model.tell_full(out[0..need])
+        return need.to_u32()
+    }
+    s.plan_cache_valid = false
     let need = s.model.plan(material, mut out[0..len])
     if need <= len { s.model.tell_full(out[0..need]) }
     need.to_u32()
@@ -165,7 +191,7 @@ pub fn app_import_end(handle: u64, id: u32, x: f32, y: f32) -> bool {
 pub fn app_import_cancel(handle: u64, id: u32) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.song.drop_sample(id)
+    s.model.drop_file(id)
 }
 
 /// Writes the project as JSON if `out` is long enough; returns the bytes it needs.
@@ -453,6 +479,19 @@ pub fn app_wheel(handle: u64, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bo
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.wheel(x.to_f64(), y.to_f64(), dx.to_f64(), dy.to_f64(), mods)
+}
+
+/// The height given to the panel of an instrument, for the host to keep with the person's settings; 0 leaves it to the
+/// window. A negative `set` only asks. Negative for an unknown handle.
+@export("app_instrument_height")
+pub fn app_instrument_height(handle: u64, set: f64) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return -1.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if set >= 0.0 && set <= 100000.0 {
+        s.model.instrument_size = set
+        s.model.stale = true
+    }
+    s.model.instrument_size
 }
 
 /// The mouse cursor to show: 0 plain, 1 move, 2 trim, 3 fade, 4 track height, 5 seek or select time, 6 scroll, 7 change a

@@ -65,6 +65,23 @@ test "level and pitch inside audio clips go to the clip" {
     }
 }
 
+test "each of many clips gets the level of its own envelope" {
+    // A long loop in ten rounds, and after it clips of one beat that alternate: half the level, a slope, and none.
+    let clips = drawn_clip("AudioClip", "0", "40", "0", "4", drawn_in("31", [("0", "-0.5")]))
+    for i in 0..30u64 {
+        let inside = match i % 3 { 0 => drawn_in("31", [("0", "0")]), 1 => drawn_in("31", [("0", "1"), ("1", "-1")]), _ => "" }
+        clips.push(drawn_clip("AudioClip", "${40 + i}", "${41 + i}", "0", "0", inside))
+    }
+    let set = drawn_set("AudioTrack", "", clips, "")
+    let (song, _) = live_song("Song", set, [1], Vst {}, [])
+    assert song.clips.len() == 40
+    for i in 0..40u64 {
+        let c: view session.Clip = song.clips[i]
+        let gain = if i < 10 { 0.2 } else if i % 3 == 1 { 0.4 } else { 0.8 }
+        assert (c.gain - gain).abs() < 0.000001 && (line_text(c.line) == "0.0:1.0 0.5:0.0") == (i >= 10 && i % 3 == 2)
+    }
+}
+
 priv fn line_text(xs: Vec<session.LevelPoint>) -> str { steps([session.Point { beat: p.at, value: p.level } for p in xs]) }
 
 test "a level with more corners than a line can hold keeps its shape" {
