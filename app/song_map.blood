@@ -25,9 +25,10 @@ pub fn Model.map_box(m: Model) -> (f64, f64) {
 /// What is under a point of the map.
 pub fn Model.grab_map(m: Model, x: f64) -> Grab {
     let (from, to) = m.map_box()
-    let edge = std.f64.min(EDGE_PX, (to - from) / 4.0)
-    if x >= from - EDGE_PX && x < from + edge { return .MapEnd { right: false } }
-    if x > to - edge && x <= to + EDGE_PX { return .MapEnd { right: true } }
+    let reach = m.reach(EDGE_PX, 14.0)
+    let edge = std.f64.min(reach, (to - from) / 4.0)
+    if x >= from - reach && x < from + edge { return .MapEnd { right: false } }
+    if x > to - edge && x <= to + reach { return .MapEnd { right: true } }
     .MapBox
 }
 
