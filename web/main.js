@@ -24,6 +24,7 @@ import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
 import { createIdeas } from './ideas.js'
 import { createLivePlay } from './live-play.js'
 import { convertPluginSettings, findInFolder, findInList, findOnComputer, unpackSet } from './live-set.js'
+import { createLiveSets, listed, walk } from './live-sets.js'
 import { createMySounds } from './my-sounds.js'
 import { createLiveTake } from './live-take.js'
 import { createFinish } from './master.js'
@@ -62,6 +63,10 @@ const EFFECT = {
   chooseLiveSet: 11,
   chooseAudioFolder: 12,
   buildLiveSet: 13,
+  lookForSets: 200,
+  stopSets: 201,
+  openFoundSet: 202,
+  readSetCopies: 203,
   chooseReaper: 151,
   addReaperAudio: 152,
   buildReaper: 153,
@@ -374,6 +379,8 @@ const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? built
 const audio = createAudio({
   store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => stretches.sample(id) ?? pluginTracks.sample(id),
   onPlayed: (track) => pluginTracks.played(track),
+  onLate: (device, times) => pluginTracks.late(device, times),
+  onCells: (any) => pluginTracks.launcher(any),
   onSound() {
     if (!audio.running()) problems.playing(false)
     sendHostState()
@@ -694,7 +701,7 @@ if (openingError) storageProblem(openingError)
 
 // The effects on notes that the audio engine knows, as text.
 let noteEffects = ''
-let notesTrack = 0
+let notesSeen = ''
 
 /** Runs after every step of the interface. */
 function onFrame() {
@@ -732,7 +739,8 @@ function update() {
   livePlay.setTrack(track)
   const now = ui.exports.app_revision(ui.handle)
   // Their lanes can be long, so they are read only when they may have changed.
-  if (now !== revision || track !== notesTrack) changeNotes(track)
+  if (notesSeen !== `${track}:${now}`) changeNotes(track)
+  notesSeen = `${track}:${now}`
   if (now === revision) return
   problems.step('edit')
   revision = now
@@ -753,7 +761,6 @@ function update() {
 
 /** Tells the audio engine which effects change the notes that are played by hand, if that is new. */
 function changeNotes(track) {
-  notesTrack = track
   const words = pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_note_effects(ui.handle, ptr, length))
   const key = words.length ? `${track}:${words}` : ''
   if (key === noteEffects) return
@@ -856,6 +863,20 @@ function perform(effect, argument) {
       return setPicker.click()
     case EFFECT.chooseAudioFolder:
       return chooseAudioFolder()
+    case EFFECT.lookForSets:
+      if (argument === 2) return plugins.known() && !liveCompanion ? settle(plugins.find()) : undefined
+      if (!argument) return chooseSetsFolder()
+      if (!liveCompanion?.sets) return show('This needs a newer version of the Bloodline Companion app. Choose a folder instead.')
+      return settle(liveSets.lookOnComputer())
+    case EFFECT.stopSets:
+      return settle(liveSets.stop(!!argument))
+    case EFFECT.openFoundSet:
+      return enqueue(async () => {
+        const found = await liveSets.open(argument)
+        if (found) await openLiveSet(found.file, found.search)
+      })
+    case EFFECT.readSetCopies:
+      return liveSets.readCopies()
     case EFFECT.buildLiveSet:
       return enqueue(buildLiveSet)
     case EFFECT.measure:
@@ -1150,6 +1171,7 @@ function useCompanion(companion, list = []) {
   else if (had && pluginTracks.sync()) trouble('companion', 'The Bloodline Companion app has stopped. Plugins go on when you start it again.')
   const names = list.map(({ id, name, vendor, instrument }) => ({ id, name, vendor, instrument }))
   const json = new TextEncoder().encode(JSON.stringify(names))
+  pluginNames = list.length ? json : new Uint8Array(0)
   lend(ui.exports, [json], (ptr, length) => ui.exports.app_plugin_names(ui.handle, ptr, length))
   ui.wake()
 }
@@ -1307,7 +1329,7 @@ async function saveNow(force = false) {
   return ok
 }
 
-function onState({ position, playing, peaks, measured, latency, launches = new Float64Array(0) }) {
+function onState({ position, playing, mixing = false, peaks, measured, latency, launches = new Float64Array(0) }) {
   if (!ui || appFailed) return
   songPlaying = playing
   refreshReload()
@@ -1322,6 +1344,7 @@ function onState({ position, playing, peaks, measured, latency, launches = new F
   lend(exports, [launches], (ptr, length) => exports.app_launches(handle, ptr, length))
   // Six numbers for each track. The second is what it plays and the fifth what comes next.
   if (playing) pluginTracks.watch()
+  pluginTracks.mix(mixing)
   pluginTracks.playCells([...launches].filter((id, i) => (i % 6 === 1 || i % 6 === 4) && id > 0))
   if (measured) showMeasured(0, measured)
   if (latency !== undefined) sendDelay(latency)
@@ -1899,7 +1922,39 @@ let liveSet = null
 // How to look in each folder chosen since the page opened, newest first. The next set looks there by itself.
 let audioFolders = []
 
-async function openLiveSet(file) {
+// The list of all sets in a folder or on the computer. Its folders are searched for recordings as well.
+let pluginNames = new Uint8Array(0)
+const liveSets = createLiveSets({
+  onAsk: () => inform('The Bloodline Companion asks in its own window whether it may look for Ableton Live sets.'),
+  companion: () => liveCompanion,
+  plugins: () => pluginNames,
+  send(news) {
+    if (!ui || appFailed) return
+    try {
+      lend(ui.exports, [new TextEncoder().encode(JSON.stringify(news))], (ptr, length) => ui.exports.app_live_sets(ui.handle, ptr, length))
+      ui.wake()
+    } catch (error) {
+      onAppError(error)
+    }
+  },
+})
+
+async function chooseSetsFolder() {
+  if (!window.showDirectoryPicker) {
+    const input = Object.assign(document.createElement('input'), { type: 'file', webkitdirectory: true })
+    input.addEventListener('change', () => input.files.length && settle(liveSets.look(listed([...input.files]))))
+    return input.click()
+  }
+  try {
+    const folder = await window.showDirectoryPicker({ id: 'live-sets' })
+    await liveSets.look(walk(folder))
+  } catch (error) {
+    if (error.name !== 'AbortError') show(`The folder could not be looked through: ${error.message}.`)
+  }
+}
+
+/** `beside` looks where the list of sets found the set. */
+async function openLiveSet(file, beside) {
   status(`Reading ${file.name}…`)
   const { exports, handle } = ui
   let opened = false
@@ -1922,7 +1977,7 @@ async function openLiveSet(file) {
     liveSet = { needs: JSON.parse(new TextDecoder().decode(json)), found: new Map() }
     // Without the user: at the paths themselves, and in the folders of earlier sets.
     if (liveCompanion?.files) await findAudio((files) => findOnComputer(liveCompanion, files), false)
-    for (const search of audioFolders) await findAudio(search, false)
+    for (const search of [beside ?? liveSets.search, ...audioFolders]) await findAudio(search, false)
   }
   ui.wake()
 }

@@ -311,3 +311,124 @@ test "a recording that changes its length under a note is harmless" {
         assert !i.active()
     }
 }
+
+/// The level of a sine of `hz` after a while, against 0.5, in dB. `shift` is how far from the root it is played.
+priv fn heard_db(hz: f64, shift: i32, settings: [(u32, f64)]) -> f64 {
+    let i = bare()
+    set_all(mut i, settings)
+    assert i.note_on((60 + shift).to_u32(), 1.0)
+    let sample = sine(hz, RATE, 80_000, 0.5)
+    let _ = play(mut i, sample, 4800)
+    20.0 * std.f64.log10(std.num.max(0.000001, peak(play(mut i, sample, 4800)).to_f64()) / 0.5)
+}
+
+priv fn filtered_db(kind: f64, steep: f64, hz: f64) -> f64 {
+    heard_db(hz, 0, [
+        (catalog.SAMPLER_FILTER, kind), (catalog.SAMPLER_STEEP, steep), (catalog.SAMPLER_CUTOFF, 1000.0), (catalog.SAMPLER_RESONANCE, 0.0)
+    ])
+}
+
+test "the filter of the sampler cuts as its name says" {
+    // Two octaves beyond the cutoff: 12 dB per octave, or 24.
+    assert filtered_db(1.0, 0.0, 4000.0) < -23.0 && filtered_db(1.0, 0.0, 4000.0) > -27.0
+    assert filtered_db(1.0, 1.0, 4000.0) < -46.0 && filtered_db(1.0, 1.0, 100.0).abs() < 0.1
+    assert filtered_db(3.0, 0.0, 250.0) < -23.0 && filtered_db(3.0, 1.0, 250.0) < -46.0 && filtered_db(3.0, 1.0, 10_000.0).abs() < 0.2
+    assert filtered_db(2.0, 0.0, 250.0) < -8.0 && filtered_db(2.0, 0.0, 4000.0) < -8.0
+    assert filtered_db(4.0, 0.0, 1000.0) < -40.0 && filtered_db(4.0, 0.0, 50.0).abs() < 0.1
+    // Butterworth: 3 dB at the cutoff, steep or not.
+    for steep in [0.0f64, 1.0] { assert (filtered_db(1.0, steep, 1000.0) + 3.01).abs() < 0.2 }
+}
+
+test "the cutoff of the sampler follows the key and its envelope" {
+    let base = [(catalog.SAMPLER_FILTER, 1.0f64), (catalog.SAMPLER_CUTOFF, 1000.0), (catalog.SAMPLER_RESONANCE, 0.0)]
+    // An octave up, the 500 Hz sound at 1000 Hz and the cutoff at 2000.
+    let still = heard_db(500.0, 12, base)
+    let follows = heard_db(500.0, 12, [base[0], base[1], base[2], (catalog.SAMPLER_FILTER_KEY, 1.0)])
+    assert (still + 3.01).abs() < 0.2 && follows > -0.4
+    let swept = heard_db(4000.0, 0, [base[0], base[1], base[2], (catalog.SAMPLER_FILTER_AMOUNT, 4.0), (catalog.SAMPLER_FILTER_SUSTAIN, 1.0)])
+    assert swept.abs() < 0.3
+}
+
+test "the pitch envelope and glide of the sampler end where they should" {
+    let sample = sine(440.0, RATE, 200_000, 0.5)
+    let i = bare()
+    set_all(mut i, [(catalog.SAMPLER_PITCH_AMOUNT, 12.0), (catalog.SAMPLER_PITCH_SUSTAIN, 0.5)])
+    assert i.note_on(60, 1.0)
+    let _ = play(mut i, sample, 60_000)
+    assert cents_off(play(mut i, sample, 9600), 440.0 * std.f64.exp2(0.5), RATE).abs() < 0.5
+    let g = bare()
+    set_all(mut g, [(catalog.SAMPLER_GLIDE, 1.0), (catalog.SAMPLER_ONE_VOICE, 1.0)])
+    assert g.note_on(60, 1.0)
+    let _ = play(mut g, sample, 1000)
+    assert g.note_on(72, 1.0)
+    // The recording runs on under the new pitch: nothing starts again.
+    assert g.voices() == 1
+    // Half a second into a slide of one second and twelve semitones.
+    let _ = play(mut g, sample, 23_000)
+    let middle = cents_off(play(mut g, sample, 2000), 440.0 * std.f64.exp2(0.5), RATE)
+    assert middle.abs() < 30.0
+    let _ = play(mut g, sample, 25_000)
+    assert cents_off(play(mut g, sample, 4800), 880.0, RATE).abs() < 0.5
+    // The first key is still down, so letting go of the second slides back, and then the note ends.
+    g.note_off(72)
+    let _ = play(mut g, sample, 49_000)
+    assert cents_off(play(mut g, sample, 4800), 440.0, RATE).abs() < 0.5
+    g.note_off(60)
+    let _ = play(mut g, sample, 1000)
+    assert !g.active()
+    // A key pressed after that starts at its own pitch, and the next one ends it.
+    set_all(mut g, [(catalog.SAMPLER_GLIDE, 0.0)])
+    assert g.note_on(60, 1.0)
+    let _ = play(mut g, sample, 1000)
+    assert g.note_on(64, 1.0) && g.voices() == 1
+}
+
+test "a one-shot note plays on without its key and fades at its end" {
+    let sample = Vec.filled<f32>(9600, 0.5)
+    let i = bare()
+    set_all(mut i, [(catalog.SAMPLER_ONE_SHOT, 1.0), (SAMPLER_LOOP, 1.0), (SAMPLER_RELEASE, 0.1)])
+    assert i.note_on(60, 1.0)
+    let first = play(mut i, sample, 100)
+    i.note_off(60)
+    let rest = play(mut i, sample, 10_000)
+    assert first[99] == 0.5 && rest[4000] == 0.5
+    // The fade of 4800 frames is half way 2400 before the end.
+    assert std.f32.abs(rest[7100] - 0.25) < 0.001 && rest[9500] == 0.0 && !i.active()
+    // Stopping the song ends it.
+    assert i.note_on(60, 1.0)
+    let _ = play(mut i, sample, 100)
+    i.release_all()
+    assert peak(play(mut i, sample, 9000)[8000..]) < 0.0001
+}
+
+test "a reversed sampler plays from its end to its start" {
+    let sample = hiss(5000)
+    let i = bare()
+    set_all(mut i, [(catalog.SAMPLER_REVERSE, 1.0), (SAMPLER_END, 0.8)])
+    assert i.note_on(60, 1.0)
+    let xs = play(mut i, sample, 4100)
+    for k in 100..3900 { assert xs[k] == sample[3999 - k] }
+    assert xs[4050] == 0.0
+    // A loop goes round at the place it would without: 1000 frames.
+    let l = bare()
+    set_all(mut l, [(catalog.SAMPLER_REVERSE, 1.0), (SAMPLER_LOOP, 1.0), (SAMPLER_LOOP_START, 0.8), (SAMPLER_CROSSFADE, 0.0)])
+    assert l.note_on(60, 1.0)
+    let ys = play(mut l, sample, 7000)
+    assert ys[4100] == sample[899] && ys[5100] == sample[899] && ys[6100] == sample[899]
+}
+
+test "the new settings of the sampler give the same for every block size" {
+    let left = hiss(20_000)
+    let once: Vec<f32> = []
+    for block in [512u64, 128, 7] {
+        let i = bare()
+        set_all(mut i, [
+            (catalog.SAMPLER_FILTER, 2.0), (catalog.SAMPLER_STEEP, 1.0), (catalog.SAMPLER_FILTER_AMOUNT, 3.0), (catalog.SAMPLER_PITCH_AMOUNT, -7.0)
+            (catalog.SAMPLER_GLIDE, 0.05), (catalog.SAMPLER_FILTER_KEY, 1.0), (SAMPLER_LOOP, 1.0)
+        ])
+        assert i.note_on(60, 1.0) && i.note_on(67, 1.0)
+        let all: Vec<f32> = []
+        while all.len() < 7168 { for x in play(mut i, left, std.num.min(block, 7168 - all.len())) { all.push(x) } }
+        if once.is_empty() { once = all } else { assert once == all }
+    }
+}
