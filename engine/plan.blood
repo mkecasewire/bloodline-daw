@@ -144,6 +144,15 @@ priv struct Plan {
     /// Sorted by what, index and parameter, with the points left in plan order.
     lanes: Vec<Lane> = []
     points: Vec<Point> = []
+    /// Tempos and time signatures, at least one of each and the first on beat 0.
+    paces: Vec<Pace> = [Pace { beat: 0.0, second: 0.0, bpm: 120.0 }]
+    bars: Vec<Bars> = [Bars { beat: 0, beats: 4 }]
+}
+
+/// After taking the material of another plan: a song without changes keeps them in the head, which every plan has.
+priv fn settle(mut p: Plan) {
+    if p.paces.len() == 1 { p.paces[0].bpm = p.bpm }
+    if p.bars.len() == 1 { p.bars[0].beats = p.beats_per_bar }
 }
 
 priv fn in_range(x: f64, lo: f64, hi: f64) -> bool { x >= lo && x <= hi }
@@ -202,7 +211,9 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let lanes_at = notes_at + note_count * NOTE_WORDS
     let points_at = lanes_at + lane_count * LANE_WORDS
     let cells_at = points_at + point_count * POINT_WORDS
-    if words.len() != cells_at + cell_count * CELL_WORDS {
+    let changes_at = cells_at + cell_count * CELL_WORDS
+    // Changes of the tempo or the signature may follow, but the launcher needs one of each.
+    if words.len() < changes_at || (words.len() > changes_at && (!full || cell_count > 0)) {
         return .Err(PLAN_LENGTH)
     }
     let .Some(beats_per_bar) = whole(words[2], 64) else { return .Err(PLAN_HEADER) }
@@ -215,6 +226,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         return .Err(PLAN_HEADER)
     }
     if looping && words[6] < words[5] { return .Err(PLAN_HEADER) }
+    let (paces, bars) = match read_changes(words[changes_at..], words[1], beats_per_bar) { .Ok(x) => x, .Err(why) => return .Err(why) }
 
     let ids = std.Set.with_capacity<u64>(track_count + device_count + send_count)
     let tracks: Vec<TrackSpec> = Vec.with_capacity(track_count)
@@ -358,6 +370,8 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         note_rows: move note_rows
         lanes: move lanes
         points: move points
+        paces: move paces
+        bars: move bars
     })
 }
 

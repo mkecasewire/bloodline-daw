@@ -173,9 +173,9 @@ test "a tempo at which a cell would be too short is refused with a reason" {
     r.drag(0, list_row(1.0), body(0.0, 0.0))
     let (x, y, _, _) = r.control("Tempo, beats per minute")
     r.drag(0, (x + 10.0, y + 8.0), (x + 10.0, y + 60.0))
-    assert r.m.bpm() == 120.0 && r.m.notice.contains("120 BPM") && r.m.notice.contains("tiny")
+    assert r.m.bpm().start() == 120.0 && r.m.notice.contains("120 BPM") && r.m.notice.contains("tiny")
     r.drag(0, (x + 10.0, y + 22.0), (x + 10.0, y + 2.0))
-    assert r.m.bpm() == 130.0 && r.m.notice.is_empty()
+    assert r.m.bpm().start() == 130.0 && r.m.notice.is_empty()
     r.m.start_edit(.Tempo)
     if r.m.edit is .Some(e) {
         let field = e.field.clone()
@@ -184,7 +184,7 @@ test "a tempo at which a cell would be too short is refused with a reason" {
     }
     // Leaving the field by a click elsewhere must not hide the reason.
     r.click(0, list_row(0.0).0, list_row(0.0).1)
-    assert r.m.bpm() == 130.0 && r.m.notice.contains("120 BPM")
+    assert r.m.bpm().start() == 130.0 && r.m.notice.contains("120 BPM")
 }
 
 test "names are typed in place, details change a cell and the wheel scrolls the grid" {

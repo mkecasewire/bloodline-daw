@@ -413,25 +413,25 @@ test "the first audio sets the tempo of a project that nobody has set" {
         let id = sample(mut r.m, "loop", 2.0)
         assert r.m.song.set_sample_bpm(id, found) == (found > 0.0)
         assert r.m.import_end(id, -1.0, 0.0)
-        assert r.m.bpm() == after
+        assert r.m.bpm().start() == after
         assert r.m.notice.contains("Recognised") == (found > 0.0)
         if before != after {
             // Undo takes back the tempo and keeps the clip.
             r.key(CTRL, 122.0)
-            assert r.m.bpm() == before && r.m.song.project().clips.len() == 1
+            assert r.m.bpm().start() == before && r.m.song.project().clips.len() == 1
         }
     }
     // Later audio only says what it is, and the detail offers its tempo.
     let r = Rig.new()
     let id = sample(mut r.m, "new", 2.0)
     assert r.m.song.set_sample_bpm(id, 98.5) && !r.m.song.set_sample_bpm(id, 500.0) && !r.m.song.set_sample_bpm(99, 90.0)
-    assert r.m.import_end(id, -1.0, 0.0) && r.m.bpm() == 120.0
+    assert r.m.import_end(id, -1.0, 0.0) && r.m.bpm().start() == 120.0
     r.redraw()
     // The button, then the tempo of the project and the file.
     for (name, project, file) in [("\u{00d7}2", 120.0f64, 197.0f64), ("\u{00f7}2", 120.0, 98.5), ("Use 98.5 BPM", 98.5, 98.5), ("\u{00d7}2", 197.0, 197.0), ("\u{00d7}2", 394.0, 394.0), ("\u{00d7}2", 394.0, 394.0)] {
         let (x, y, w, h) = r.control(name)
         r.click(0, x + w / 2.0, y + h / 2.0)
-        assert r.m.bpm() == project
+        assert r.m.bpm().start() == project
         assert r.m.song.sample(id) is .Some(s) && s.bpm == file
     }
     assert r.controls("Use 98.5 BPM").is_empty()
@@ -639,10 +639,10 @@ test "dragging the tempo up or down is one undo step and respects both limits" {
         let r = Rig.empty()
         let (x, y, w, h) = r.control("Tempo, beats per minute")
         r.drag(0, (x + w / 2.0, y + h / 2.0), (x + w / 2.0, y + h / 2.0 + dy))
-        assert r.m.bpm() == want
+        assert r.m.bpm().start() == want
         assert r.m.edit is .None && !r.m.song.in_gesture()
         r.key(CTRL, 122.0)
-        assert r.m.bpm() == 120.0 && !r.m.song.can_undo()
+        assert r.m.bpm().start() == 120.0 && !r.m.song.can_undo()
     }
 }
 
@@ -650,7 +650,7 @@ test "clicking the tempo opens the field for typing" {
     let r = Rig.empty()
     r.press_button("Tempo, beats per minute")
     assert r.m.edit is .Some(e) && e.what is .Tempo
-    assert r.m.bpm() == 120.0 && !r.m.song.can_undo()
+    assert r.m.bpm().start() == 120.0 && !r.m.song.can_undo()
 }
 
 test "Enter and Space on the focused tempo open the field without starting playback" {
@@ -688,7 +688,7 @@ test "taps set the tempo from the time between them" {
             now += gap * 1000000
             m.tap(now)
         }
-        assert m.bpm() == want
+        assert m.bpm().start() == want
     }
 }
 
@@ -699,17 +699,17 @@ test "pressing Tap counts once, and a series is one undo step" {
         r.t = 5000000000 + i * 400000000
         r.press(0, x + w / 2.0, y + h / 2.0)
         r.send(5, 0, x + w / 2.0, y + h / 2.0)
-        assert r.m.bpm() == if i == 0 { 120.0 } else { 150.0 }
+        assert r.m.bpm().start() == if i == 0 { 120.0 } else { 150.0 }
     }
     r.key(CTRL, 122.0)
-    assert r.m.bpm() == 120.0 && r.m.song.can_undo()
+    assert r.m.bpm().start() == 120.0 && r.m.song.can_undo()
     // An edit between two taps is not undone by the second.
     let now: u64 = 20000000000
     r.m.tap(now)
     r.m.tap(now + 400000000)
     assert r.m.song.add_track("C").is_some()
     r.m.tap(now + 800000000)
-    assert r.m.song.project().tracks.len() == 3 && r.m.bpm() == 150.0
+    assert r.m.song.project().tracks.len() == 3 && r.m.bpm().start() == 150.0
 }
 
 test "the bar fits down to 830 pixels, and its menus open under their buttons" {
@@ -812,7 +812,7 @@ test "following turns the page and pauses after a scroll" {
     let r = Rig.new()
     let page = r.m.timeline_w() / r.m.zoom
     r.m.song.add_clip(r.m.song.project().tracks[0].id, 1, page + 40.0)
-    let later = session.beats_to_seconds(page + 1.0, 120.0)
+    let later = session.beats_to_seconds(page + 1.0, session.Tempo.steady(120.0))
     r.m.place(later, true)
     r.m.tick(r.t)
     assert std.f64.abs(r.m.left - page - 1.0) < 0.1
@@ -1017,7 +1017,7 @@ test "ruler labels get finer with the zoom" {
     for (zoom, label, tick) in [(6.0f64, 8.0f64, 4.0f64), (0.05, 1024.0, 512.0), (31.25, 4.0, 1.0), (100.0, 1.0, 0.25), (800.0, 0.25, 0.25)] {
         assert ruler_steps(4, zoom) == (label, tick)
     }
-    for (beat, text) in [(0.0f64, "1"), (64.0, "17"), (65.0, "17.2"), (64.25, "17.1.2"), (40.0, "11")] { assert ruler_label(beat, 4) == text }
+    for (beat, text) in [(0.0f64, "1"), (64.0, "17"), (65.0, "17.2"), (64.25, "17.1.2"), (40.0, "11")] { assert ruler_label(beat, session.Meter.steady(4)) == text }
 }
 
 // A row of the audio list.
@@ -1806,7 +1806,7 @@ test "REAPER shows the selected take and missing recording before replacing the 
     let id = sample(mut r.m, "lead", 2.0)
     assert r.m.build_reaper([id, 0])
     let p = r.m.song.project()
-    assert p.name == "Session" && p.bpm == 90.0 && p.beats_per_bar == 3
+    assert p.name == "Session" && p.bpm.start() == 90.0 && p.beats_per_bar.at(0.0) == 3
     assert p.tracks.len() == 3 && p.clips.len() == 1
     let group = p.tracks[0]
     let lead = p.tracks[1]
@@ -2751,7 +2751,7 @@ test "a file becomes tracks with instruments, in one step, and comes out the sam
     assert r.m.import_midi("song", file_of(song), -1.0, -1.0)
     r.redraw()
     let p = r.m.song.project()
-    assert p.bpm == 96.0 && p.beats_per_bar == 3
+    assert p.bpm.start() == 96.0 && p.beats_per_bar.at(0.0) == 3
     assert [t.name.clone() for t in p.tracks] == ["Piano", "Bass", "Kit"]
     assert [if t.instrument is .Some(d) && d.on { d.kind } else { 0u32 } for t in p.tracks] == [catalog.SYNTH, catalog.SYNTH, catalog.DRUMS]
     assert p.tracks.view_of().all({ t => t.gain == 0.5 })
@@ -2769,7 +2769,7 @@ test "a file becomes tracks with instruments, in one step, and comes out the sam
 
     // A second file joins the song at its tempo, and one undo takes each away.
     assert r.m.import_midi("song", file_of(song), at(0.0), 400.0)
-    assert r.m.song.project().tracks.len() == 6 && r.m.bpm() == 96.0
+    assert r.m.song.project().tracks.len() == 6 && r.m.bpm().start() == 96.0
     assert r.m.song.undo() && r.m.song.project().tracks.len() == 3
     assert r.m.song.undo() && r.m.song.project() == before && !r.m.song.can_undo()
 }
@@ -2778,7 +2778,7 @@ test "a track or selected clips alone, as they are cut and heard" {
     let r = Rig.new()
     assert r.m.import_midi("two", file_of(midi.Song { tracks: [part("One", 0, run(16)), part("Two", 0, [(1.0, 2.0, 50)])] }), at(4.0), 400.0)
     let p = r.m.song.project()
-    assert p.bpm == 120.0 && clips(r) == "$START 2:4+4 3:4+4"
+    assert p.bpm.start() == 120.0 && clips(r) == "$START 2:4+4 3:4+4"
     assert r.m.notice == "Imported 2 parts from two at 120 BPM."
     let (one, two) = (r.m.picked[0], r.m.picked[1])
     on(mut r.m, .ExportMidi { scope: .Track { id: r.m.song.project().tracks[3].id } }, ui.Cmds.new())
@@ -2843,7 +2843,7 @@ test "files without a tempo or an end, with several channels in a track, and wit
     r.m.song.set_bpm(140.0)
     assert r.m.import_midi("raw", file, -1.0, -1.0)
     let p = r.m.song.project()
-    assert p.bpm == 140.0 && [t.name.clone() for t in p.tracks] == ["raw 1", "raw drums"] && clips(r) == "0:0+4 1:0+4"
+    assert p.bpm.start() == 140.0 && [t.name.clone() for t in p.tracks] == ["raw 1", "raw drums"] && clips(r) == "0:0+4 1:0+4"
     assert (r.m.song.clip_notes(p.clips[0].id) ?? [])[0].length == 1.0
 
     let before = r.m.song.revision()

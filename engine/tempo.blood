@@ -1,0 +1,119 @@
+/// The metronome's own copy of the song's tempo map. The app converts everything else with session/tempo.blood.
+namespace engine
+
+priv const TEMPO_WORDS: u64 = 3
+priv const BAR_WORDS: u64 = 2
+/// Most changes of each kind in a plan.
+priv const MAX_CHANGES: u64 = 1000
+priv const MAX_BEATS: f64 = 1_000_000.0
+
+/// The tempo from `beat` on: `bpm`, and `rise` more with each beat.
+@derive(Copy, Eq)
+priv struct Pace {
+    beat: f64
+    second: f64
+    bpm: f64
+    rise: f64 = 0.0
+}
+
+/// Bars of `beats` from this beat on.
+@derive(Copy, Eq)
+priv struct Bars { beat: u64, beats: u64 }
+
+priv fn Pace.seconds(p: Pace, beat: f64) -> f64 {
+    let x = beat - p.beat
+    p.second + if p.rise == 0.0 { x * 60.0 / p.bpm } else { 60.0 / p.rise * std.f64.log1p(p.rise * x / p.bpm) }
+}
+
+priv fn Pace.beats(p: Pace, second: f64) -> f64 {
+    let s = second - p.second
+    p.beat + if p.rise == 0.0 { s * p.bpm / 60.0 } else { p.bpm / p.rise * std.f64.expm1(p.rise * s / 60.0) }
+}
+
+/// The piece in force at a second of the song.
+priv fn pace_at(paces: Vec<Pace>, second: f64) -> Pace {
+    let low: u64 = 1
+    let high = paces.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if paces[mid].second <= second { low = mid + 1 } else { high = mid }
+    }
+    paces[low - 1]
+}
+
+/// The beat at a frame of the song, and the tempo there.
+priv fn beat_at(paces: Vec<Pace>, frame: f64, rate: f64) -> (f64, f64) {
+    let p = pace_at(paces, frame / rate)
+    if p.beat == 0.0 && p.rise == 0.0 { return (frame * p.bpm / (60.0 * rate), p.bpm) }
+    let beat = p.beats(frame / rate)
+    (beat, p.bpm + p.rise * (beat - p.beat))
+}
+
+/// The tempo and the beats of the bar at a second of the song, for a count-in.
+priv fn pulse(p: Plan, second: f64) -> (f64, u64) {
+    let (beat, bpm) = beat_at(p.paces, second, 1.0)
+    // A marker on a bar line may come out just before it.
+    (bpm, p.bars[bar_at(p.bars, (beat + 1.0e-6).to_u64())].beats)
+}
+
+/// The frame a beat of the song starts on.
+priv fn song_beat_frame(paces: Vec<Pace>, beat: u64, rate: f64) -> u64 {
+    let b = beat.to_f64()
+    let low: u64 = 1
+    let high = paces.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if paces[mid].beat <= b { low = mid + 1 } else { high = mid }
+    }
+    let p = paces[low - 1]
+    // Rounded once, as the clips are.
+    let at = if low == 1 && p.rise == 0.0 { b * (60.0 * rate / p.bpm) } else { p.seconds(b) * rate }
+    (at + 0.5).to_u64()
+}
+
+/// The signature in force at a beat.
+priv fn bar_at(bars: Vec<Bars>, beat: u64) -> u64 {
+    let low: u64 = 1
+    let high = bars.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if bars[mid].beat <= beat { low = mid + 1 } else { high = mid }
+    }
+    low - 1
+}
+
+/// Whether a bar starts on a beat.
+priv fn is_first(bars: Vec<Bars>, beat: u64) -> bool {
+    let b = bars[bar_at(bars, beat)]
+    (beat - b.beat) % b.beats == 0
+}
+
+/// Reads what follows the last cell of a whole plan: the changes after the first tempo and signature, or
+/// nothing. Otherwise says which error code refuses it.
+priv fn read_changes(words: [f64], bpm: f64, beats: u64) -> Result<(Vec<Pace>, Vec<Bars>), u32> {
+    let paces: Vec<Pace> = [Pace { beat: 0.0, second: 0.0, bpm }]
+    let bars: Vec<Bars> = [Bars { beat: 0, beats }]
+    if words.is_empty() { return .Ok((paces, bars)) }
+    if words.len() < 2 { return .Err(PLAN_LENGTH) }
+    let .Some(tempos) = whole(words[0], MAX_CHANGES) else { return .Err(PLAN_LENGTH) }
+    let .Some(signatures) = whole(words[1], MAX_CHANGES) else { return .Err(PLAN_LENGTH) }
+    if tempos + signatures == 0 || words.len() != 2 + tempos * TEMPO_WORDS + signatures * BAR_WORDS { return .Err(PLAN_LENGTH) }
+    for i in 0..tempos {
+        let row = words[2 + i * TEMPO_WORDS..]
+        let .Some(ramp) = flag(row[2]) else { return .Err(PLAN_HEADER) }
+        let last = paces[i]
+        // Closer together than this, a ramp could get steeper than its formula bears.
+        if !in_range(row[0], last.beat + 1.0e-6, MAX_BEATS) || !in_range(row[1], 1.0, 1000.0) { return .Err(PLAN_HEADER) }
+        if ramp { paces[i].rise = (row[1] - last.bpm) / (row[0] - last.beat) }
+        let second = paces[i].seconds(row[0])
+        paces.push(Pace { beat: row[0], second, bpm: row[1] })
+    }
+    for i in 0..signatures {
+        let row = words[2 + tempos * TEMPO_WORDS + i * BAR_WORDS..]
+        let .Some(beat) = whole(row[0], MAX_BEATS.to_u64()) else { return .Err(PLAN_HEADER) }
+        let .Some(count) = whole(row[1], 64) else { return .Err(PLAN_HEADER) }
+        if beat <= bars[i].beat || count == 0 { return .Err(PLAN_HEADER) }
+        bars.push(Bars { beat, beats: count })
+    }
+    .Ok((paces, bars))
+}

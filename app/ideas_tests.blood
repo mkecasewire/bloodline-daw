@@ -69,7 +69,7 @@ test "a tempo changed while listening is asked for again, and what is added has 
     r.redraw()
     let (x, y, w, h) = r.control("Tempo, beats per minute")
     r.drag(0, (x + w / 2.0, y + h / 2.0), (x + w / 2.0, y + h / 2.0 - 20.0))
-    let bpm = r.m.bpm()
+    let bpm = r.m.bpm().start()
     assert bpm != 120.0 && idea_asks(r) == [55, 55] && r.m.idea_request().contains("\"bpm\":${std.json.encode(bpm)}")
     r.press_button("Add to song")
     assert idea_asks(r) == [55, 55, 57] && deliver(mut r, 4)

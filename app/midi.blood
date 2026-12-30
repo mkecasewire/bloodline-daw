@@ -58,7 +58,7 @@ pub fn Model.import_midi(mut m: Model, name: str, bytes: [u8], x: f64, y: f64) -
     if silent > 0 { left_out.push("the sound of ${counted(silent, "drum note")} that no pad plays") }
     list_expression(song, mut left_out)
     m.track = if m.song.clip(made[0]) is .Some(c) { .Some(c.track) } else { .None }
-    m.notice = "Imported ${counted(made.len(), "part")} from $name at ${tempo_text(m.bpm())}."
+    m.notice = "Imported ${counted(made.len(), "part")} from $name at ${tempo_text(m.bpm().start())}."
     if !left_out.is_empty() { m.notice.push(" Left out: ${std.text.join(left_out, ", ")}.") }
     m.picked = made
     m.range = .None
@@ -82,11 +82,11 @@ priv fn take_time(mut m: Model, song: midi.Song, first: f64, empty: bool, mut le
         if bar is .Some(n) { m.song.set_beats_per_bar(n) }
     }
     // The reader rounds tempos to microseconds.
-    let now = m.bpm()
+    let now = m.bpm().start()
     if song.tempos.view_of().any({ t => std.f64.abs(t.bpm - now) > 0.01 }) {
         left_out.push(if song.tempos.len() > 1 { "tempo changes" } else { "its tempo of ${tempo_text(song.tempos[0].bpm)}" })
     }
-    let beats = m.song.project().beats_per_bar
+    let beats = m.bars().at(0.0)
     if song.signatures.view_of().any({ s => beats_in_bar(s) != .Some(beats) }) {
         left_out.push(if song.signatures.len() > 1 { "meter changes" } else { "its meter of ${song.signatures[0].numerator}/${song.signatures[0].denominator}" })
     }
@@ -113,7 +113,7 @@ priv fn part_name(parts: [midi.Track], i: u64, file: str) -> str {
 // Adds a track for one part, with a clip from the bar of its first note to the end of the bar of its last. Returns the
 // clip, how many notes lie beyond the timeline and how many no drum pad plays. `.None`, adding nothing, without room.
 priv fn place_part(mut m: Model, t: midi.Track, name: str, at: f64) -> Option<(u32, u64, u64)> {
-    let bar = m.song.project().beats_per_bar.to_f64()
+    let bar = m.bars().at(at).to_f64()
     let drums = t.channel == DRUM_CHANNEL
     let first = std.f64.INFINITY
     for n in t.notes { first = std.f64.min(first, n.start) }
@@ -177,16 +177,40 @@ priv fn list_expression(song: midi.Song, mut left_out: Vec<str>) {
     if !song.lyrics.is_empty() { left_out.push("lyrics") }
 }
 
+// The tempos and time signatures from a beat on, which becomes beat 0. A MIDI file has no ramps, so on those every beat has
+// the tempo that makes it as long as it is.
+priv fn write_time(p: session.Project, from: f64, mut song: midi.Song) {
+    let points = p.bpm.points()
+    let length = p.length()
+    for i in 0..points.len() {
+        let end = if i + 1 < points.len() { points[i + 1].beat } else { std.f64.INFINITY }
+        if end <= from { continue }
+        let at = std.f64.max(from, points[i].beat)
+        if p.bpm.holds(at, end) { song.tempos.push(midi.Tempo { beat: at - from, bpm: p.bpm.at(at) }); continue }
+        while at < end && (at == from || at < length) {
+            let to = std.f64.min(end, at + 1.0)
+            song.tempos.push(midi.Tempo { beat: at - from, bpm: (to - at) * 60.0 / p.bpm.between(at, to) })
+            at = to
+        }
+    }
+    for x in p.beats_per_bar.signatures() {
+        let at = p.beats_per_bar.beat_of(x.bar.to_f64())
+        let sign = midi.Signature { beat: std.f64.max(0.0, at - from), numerator: x.beats.to_u8(), denominator: 4 }
+        if at <= from { song.signatures = [sign] } else { song.signatures.push(sign) }
+    }
+}
+
 /// Makes a MIDI file of notes as they are placed and heard, and asks the host to save it. Selected clips begin at beat 0,
 /// tracks and songs keep their place. The status bar says why there is none.
 pub fn Model.export_midi(mut m: Model, scope: MidiScope) {
     let p = m.song.project()
     let song = midi.Song {
-        tempos: [midi.Tempo { beat: 0.0, bpm: p.bpm }]
-        signatures: [midi.Signature { beat: 0.0, numerator: p.beats_per_bar.to_u8(), denominator: 4 }]
+        tempos: []
+        signatures: []
     }
     let from = if scope is .Clips { session.MAX_BEATS } else { 0.0 }
     if scope is .Clips { for c in p.clips { if m.is_picked(c.id) { from = std.f64.min(from, c.start) } } }
+    write_time(p, from, mut song)
     let voices: u8 = 0
     for t in p.tracks {
         if scope is .Track { id } && id != t.id { continue }

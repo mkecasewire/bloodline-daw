@@ -117,7 +117,7 @@ pub struct Roll {
     pub name: str
     /// Index of the track's colour.
     pub colour: u32
-    pub beats_per_bar: u32
+    pub meter: session.Meter
     pub playhead: Option<f64> = .None
     /// The start marker, and whether the song plays.
     pub marker: f64 = 0.0
@@ -164,7 +164,7 @@ pub struct Roll {
 }
 
 /// An editor inside the element `home`.
-pub fn Roll.new(home: ui.Id, w: f64, h: f64) -> Roll { Roll { home, w, h, name: "", colour: 0, beats_per_bar: 4 } }
+pub fn Roll.new(home: ui.Id, w: f64, h: f64) -> Roll { Roll { home, w, h, name: "", colour: 0, meter: session.Meter.steady(4) } }
 
 pub fn Roll.grid_w(r: Roll) -> f64 { std.f64.max(1.0, r.w - FILES_W - KEYS_W) }
 
@@ -761,8 +761,8 @@ pub fn Roll.lead(r: Roll) -> Option<notes.Note> {
 pub fn Roll.field_text(r: Roll, n: notes.Note, field: NoteField) -> str {
     match field {
         .Pitch => pitch_text(n.pitch)
-        .Start => session.position_text(n.start + r.origin, r.beats_per_bar)
-        .Length => session.length_text(n.length, r.beats_per_bar)
+        .Start => session.position_text(n.start + r.origin, r.meter)
+        .Length => session.length_text(n.length, r.meter.at(n.start + r.origin))
         .Velocity => "${std.f64.round(n.velocity * 127.0).to_u32()}"
     }
 }
@@ -785,8 +785,8 @@ priv fn finish_typing(mut r: Roll) {
     let xs = r.chosen()
     let done: Option<Vec<notes.Note>> = match x.field {
         .Pitch => if parse_pitch(text) is .Some(p) { .Some(typed_pitch(xs, p - n.pitch)) } else { .None }
-        .Start => if session.parse_position(text, r.beats_per_bar) is .Some(at) { .Some(shifted(xs, r.within(xs, at - r.origin - n.start))) } else { .None }
-        .Length => if session.parse_length(text, r.beats_per_bar) is .Some(by) && by >= notes.MIN_LENGTH {
+        .Start => if session.parse_position(text, r.meter) is .Some(at) { .Some(shifted(xs, r.within(xs, at - r.origin - n.start))) } else { .None }
+        .Length => if session.parse_length(text, r.meter.at(n.start + r.origin)) is .Some(by) && by >= notes.MIN_LENGTH {
             .Some([r.stretched([m], by - m.length)[0] for m in xs])
         } else { .None }
         .Velocity => if parse_velocity(text) is .Some(v) { .Some([notes.Note { velocity: v, ..m } for m in xs]) } else { .None }

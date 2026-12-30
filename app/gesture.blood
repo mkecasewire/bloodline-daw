@@ -20,8 +20,12 @@ pub fn Model.grab_lane(m: Model, x: f64, y: f64) -> Grab {
     if y >= LANES_Y + m.row_y(m.row_at(y).to_u64()) + m.height(track) { return .Lane }
     let bpm = m.bpm()
     let beat = m.beat_at(x)
-    for c in m.song.project().clips {
+    let p = m.song.project()
+    for i in 0..p.clips.len() {
+        let c: view session.Clip = p.clips[i]
         if c.track != track || beat < c.start || beat >= c.end(bpm) { continue }
+        // Where clips overlap, the later one is heard and lies on top.
+        if p.clips.view_of().any({ x => x.track == track && x.start > c.start && x.start <= beat }) { continue }
         return grab_clip(m, c, x - TIMELINE_X, y - LANES_Y - m.row_y(m.row_at(y).to_u64()), m.is_folded(track))
     }
     .Lane
@@ -56,8 +60,8 @@ pub fn fade_ends(m: Model, c: session.Clip, blends: [session.Crossfade]) -> (f64
     let into = c.beat_at(c.fade_in, bpm)
     let out = c.beat_at(c.dur - c.fade_out, bpm)
     // Fades count in the recording, crossfades in the song.
-    if c.cross_in > 0.0 { for x in blends { if x.right == c.id { into = c.start + session.seconds_to_beats(x.after, bpm) } } }
-    if c.cross_out > 0.0 { for x in blends { if x.left == c.id { out = c.end(bpm) - session.seconds_to_beats(x.before, bpm) } } }
+    if c.cross_in > 0.0 { for x in blends { if x.right == c.id { into = bpm.after(c.start, x.after) } } }
+    if c.cross_out > 0.0 { for x in blends { if x.left == c.id { out = bpm.after(c.end(bpm), -x.before) } } }
     (m.x_of(into), m.x_of(out))
 }
 
@@ -170,7 +174,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     if grab.clip().is_some() { m.preview.clip = 0 }
     let was_picked = if grab.clip() is .Some(id) { m.is_picked(id) } else { false }
     m.drag = .Some(Drag {
-        grab, x: t.x, y: t.y, beat: if area is .Detail { m.detail_beat(t.x) } else { m.beat_at(t.x) }, row: m.row_at(t.y), left: m.left, zoom: m.zoom, bpm: m.bpm()
+        grab, x: t.x, y: t.y, beat: if area is .Detail { m.detail_beat(t.x) } else { m.beat_at(t.x) }, row: m.row_at(t.y), left: m.left, zoom: m.zoom, bpm: m.bpm().to_owned()
         copy: t.cmd && grab is .Header { .. }, shift: t.shift, was_picked
         repeat: t.alt && t.shift && grab is .Edge { right: true, .. }
         at: t, entered: !(grab is .File { .. })
@@ -240,19 +244,21 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         }
         .Fade { clip, right } => {
             let .Some(c) = clip_of(d, clip) else { return }
-            if drag_blend(mut m, c, right, session.beats_to_seconds(by, d.bpm)) { return }
-            let s = c.inside(c.start + by, d.bpm)
+            if drag_blend(mut m, c, right, d.bpm.between(if right { c.end(d.bpm) } else { c.start }, (if right { c.end(d.bpm) } else { c.start }) + by)) { return }
+            let edge = if right { c.beat_at(c.dur - c.fade_out, d.bpm) } else { c.beat_at(c.fade_in, d.bpm) }
+            let s = c.inside(edge + by, d.bpm) - c.inside(edge, d.bpm)
             let _ = if right { m.song.set_fade_out(clip, c.fade_out - s) } else { m.song.set_fade_in(clip, c.fade_in + s) }
         }
         .DetailFade { clip, right } => {
             let .Some(c) = clip_of(d, clip) else { return }
-            let s = c.inside(c.start + (t.x - d.x) / m.detail_zoom(c), d.bpm)
+            let edge = if right { c.beat_at(c.dur - c.fade_out, d.bpm) } else { c.beat_at(c.fade_in, d.bpm) }
+            let s = c.inside(edge + (t.x - d.x) / m.detail_zoom(c), d.bpm) - c.inside(edge, d.bpm)
             let _ = if right { m.song.set_fade_out(clip, c.fade_out - s) } else { m.song.set_fade_in(clip, c.fade_in + s) }
         }
         .File { sample } => {
             m.picked = d.picked.clone()
             if !m.on_lanes(t.x, t.y) { return }
-            let long = if m.song.sample(sample) is .Some(s) { session.seconds_to_beats(s.seconds(), d.bpm) } else { return }
+            let long = if m.song.sample(sample) is .Some(s) { d.bpm.after(m.beat_at(t.x), s.seconds()) - m.beat_at(t.x) } else { return }
             let beat = magnet(m, d, [], m.beat_at(t.x), long, m.marker, t.alt)
             if !m.place_clip(sample, m.track_at(t.y), beat) {
                 m.song.restart()
@@ -314,7 +320,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .Device { .. } => m.drag_device(t.y)
         .Lane => select_range(mut m, d, t)
         .Body { clip: _ } => select_range(mut m, d, t)
-        .Tempo => if m.change_bpm(d.bpm + std.f64.round((d.y - t.y) / 2.0)) { m.notice = "" }
+        .Tempo => if m.change_bpm(d.bpm.change(m.marker).bpm + std.f64.round((d.y - t.y) / 2.0)) { m.notice = "" }
         _ => ()
     }
 }
@@ -432,7 +438,7 @@ priv fn ids_at_press(d: Drag, clip: u32) -> Vec<u32> {
 
 /// A beat on the grid, unless the grid is off or `free` ignores it.
 pub fn Model.snapped(m: Model, beat: f64, free: bool) -> f64 {
-    session.snap(beat, if free || !m.snapping { 0.0 } else { m.step() })
+    if free || !m.snapping { std.f64.max(0.0, beat) } else { m.lines().near(beat) }
 }
 
 // Where a dragged edge or clip of `length` lands: on the nearest grid line, or on a clip edge, the start marker or
@@ -441,7 +447,7 @@ priv fn magnet(m: Model, d: Drag, ids: [u32], raw: f64, length: f64, home: f64, 
     if free || !m.snapping { return std.f64.max(0.0, raw) }
     let grid = m.snapped(raw, false)
     let best = grid
-    let gap = if m.step() > 0.0 { std.f64.abs(grid - raw) } else { std.f64.INFINITY }
+    let gap = if m.grid is .Off { std.f64.INFINITY } else { std.f64.abs(grid - raw) }
     let reach = MAGNET_PX / m.zoom
     let places: Vec<f64> = [home, m.marker, m.marker - length]
     for c in d.clips {

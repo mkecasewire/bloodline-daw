@@ -94,7 +94,7 @@ pub struct Drag {
     pub row: i64
     pub left: f64
     pub zoom: f64
-    pub bpm: f64
+    pub bpm: session.Tempo
     pub copy: bool
     pub repeat: bool = false
     pub shift: bool
@@ -113,7 +113,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export }
+pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, Row { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
@@ -215,6 +215,7 @@ pub enum Msg {
     Demo
     OpenLiveSet
     Reaper { msg: ReaperMsg }
+    Time { msg: TimeMsg }
     SaveFile
     OpenFile
     /// Opens the chosen project file without asking.
@@ -432,7 +433,13 @@ pub fn Model.new(w: f64, h: f64) -> Model {
 /// Queues a request to the host; the numbers are in docs/architecture.md.
 pub fn Model.ask(mut m: Model, effect: u32, arg: f64) { m.effects.push((effect, arg)) }
 
-pub fn Model.bpm(m: Model) -> f64 { m.song.project().bpm }
+pub fn Model.bpm(m: Model) -> view session.Tempo { m.song.project().bpm }
+
+/// The tempo change in force at the start marker, which the tempo field shows and edits.
+pub fn Model.tempo_here(m: Model) -> session.TempoPoint { m.bpm().change(m.marker) }
+
+/// The time signatures of the song.
+pub fn Model.bars(m: Model) -> view session.Meter { m.song.project().beats_per_bar }
 
 pub fn Model.is_picked(m: Model, clip: u32) -> bool { m.picked.view_of().any({ x => x == clip }) }
 

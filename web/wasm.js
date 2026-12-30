@@ -8,6 +8,7 @@ const DEVICE_WORDS = 6
 const SEND_WORDS = 4
 const CLIP_WORDS = 9
 const NOTE_WORDS = 4
+const LANE_WORDS = 4
 const POINT_WORDS = 2
 const CELL_WORDS = 10
 const HEADER_WORDS = 20
@@ -82,8 +83,9 @@ function clipsAt(plan) {
   return deviceSamplesAt(plan) + plan[11] + plan[12] * SEND_WORDS
 }
 
-/** Where the cells of the clip launcher begin. They come last. */
-const cellsAt = (plan) => plan.length - plan[19] * CELL_WORDS
+/** Where the cells of the clip launcher begin. Only changes of tempo and signature follow, in a song without cells. */
+const cellsAt = (plan) =>
+  notesAt(plan) + plan[16] * NOTE_WORDS + plan[17] * LANE_WORDS + plan[18] * POINT_WORDS
 
 /** The ids of the samples that devices, clips and cells use, each once. */
 export function planSamples(plan) {
@@ -91,7 +93,7 @@ export function planSamples(plan) {
   const ids = new Set(plan.subarray(at, at + plan[11]))
   ids.delete(0) // an empty slot
   for (let i = clipsAt(plan), endClip = i + plan[15] * CLIP_WORDS; i < endClip; i += CLIP_WORDS) ids.add(plan[i + 1])
-  for (let i = cellsAt(plan); i < plan.length; i += CELL_WORDS) if (plan[i + 2]) ids.add(plan[i + 3]) // not a Stop
+  for (let i = cellsAt(plan), endCell = i + plan[19] * CELL_WORDS; i < endCell; i += CELL_WORDS) if (plan[i + 2]) ids.add(plan[i + 3]) // not a Stop
   return [...ids]
 }
 
@@ -102,8 +104,8 @@ export function renameClips(plan, name) {
   return words
 }
 
-/** Where the notes of a whole plan begin. */
-const notesAt = (plan) => clipsAt(plan) + plan[15] * CLIP_WORDS + plan[8]
+/** Where the notes begin. A short plan has none and no counts of them. */
+const notesAt = (plan) => clipsAt(plan) + plan[15] * CLIP_WORDS + (wholePlan(plan) ? plan[8] : 0)
 
 /** The notes of a whole plan, each as start and end in seconds, key and velocity. */
 export function planNotes(plan) {
@@ -131,7 +133,7 @@ export function planLanesEnd(plan) {
 
 /** The same arrangement without metronome, loop and clip launcher, for an export. */
 export function mixPlan(plan) {
-  const words = plan.slice(0, cellsAt(plan))
+  const words = plan[19] ? plan.slice(0, cellsAt(plan)) : plan.slice()
   words[19] = 0
   words[3] = 0
   words[4] = 0

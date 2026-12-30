@@ -147,8 +147,18 @@ pub fn Model.end(m: Model) -> f64 {
     std.f64.max(std.f64.max(p.length(), p.loop_end), std.f64.max(m.marker, m.playhead()))
 }
 
-/// Beats between grid lines; 0 when the grid is off.
-pub fn Model.step(m: Model) -> f64 { m.grid.step(m.song.project().beats_per_bar, m.zoom) }
+/// Beats between grid lines at the start marker; 0 when the grid is off.
+pub fn Model.step(m: Model) -> f64 { m.lines().step(m.marker) }
+
+/// The grid as it lies over the song.
+pub fn Model.lines(m: Model) -> session.Lines { session.Lines { grid: m.grid, meter: m.bars().to_owned(), px_per_beat: m.zoom } }
+
+/// The same grid, or sixteenths while it is off.
+pub fn Model.fine_lines(m: Model) -> session.Lines {
+    let l = m.lines()
+    if l.grid is .Off { l.grid = .Sixteenth }
+    l
+}
 
 /// Whether a surface point lies on the lanes.
 pub fn Model.on_lanes(m: Model, x: f64, y: f64) -> bool {

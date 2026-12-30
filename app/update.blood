@@ -187,7 +187,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .FitSong => m.fit()
         .ToggleSnap => m.snapping = !m.snapping
         .SetGrid { grid } => m.grid = grid
-        .SetBeats { n } => { let _ = m.song.set_beats_per_bar(n) }
+        .SetBeats { n } => m.change_signature(n)
         .Undo => { let _ = m.song.undo() }
         .Redo => { let _ = m.song.redo() }
         .Split => split(mut m)
@@ -296,6 +296,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Template { msg: asked } => m.on_template(asked)
         .ReplaceNow { demo } => replace_now(mut m, demo)
         .Reaper { msg: action } => reaper_command(mut m, action)
+        .Time { msg: action } => on_time(mut m, action)
         .ImportMidi => m.ask(CHOOSE_MIDI, 0.0)
         .ExportMidi { scope } => m.export_midi(scope)
         .OpenLiveSet => m.ask(CHOOSE_LIVE_SET, 0.0)
@@ -535,7 +536,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
     let text = match what {
         .Name => m.song.project().name.clone()
         .Row { id } => if m.song.project().rows.find_index({ r => r.id == id }) is .Some(i) { m.song.project().rows[i].name.clone() } else { return }
-        .Tempo => std.text.fmt_f64_fixed(m.bpm(), 2)
+        .Tempo => std.text.fmt_f64_fixed(m.tempo_here().bpm, 2)
         .ClipName { id } => if m.song.clip(id) is .Some(c) { c.name.clone() } else { return }
         .Track { id } => if m.song.track(id) is .Some(t) { t.name.clone() } else { return }
         .Clip { id, field } => if m.song.clip(id) is .Some(c) { m.clip_text(c, field) } else { return }
@@ -639,6 +640,11 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
     if area is .Head { id } | .Strip { id } {
         choose_track(mut m, id)
         m.menu = .Track { id }
+        return
+    }
+    if area is .Ruler | .Tempo {
+        if area is .Ruler { m.marker = std.f64.min(session.MAX_BEATS, m.snapped(m.beat_at(x), false)) }
+        m.menu = .Time { x, y }
         return
     }
     if !(area is .Lanes) { return }

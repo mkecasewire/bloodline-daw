@@ -153,7 +153,7 @@ pub fn Model.record(mut m: Model) {
     m.follow_paused = false
     let x = m.x_of(m.marker)
     if x < 0.0 || x >= m.timeline_w() { m.left = m.marker }
-    m.ask(COUNT_IN, (m.rec.bars * m.song.project().beats_per_bar).to_f64())
+    m.ask(COUNT_IN, (m.rec.bars * m.bars().at(m.rec.from)).to_f64())
     m.ask_notes()
     m.ask(RECORD, at)
 }
@@ -265,8 +265,8 @@ pub fn Model.take_text(m: Model) -> str {
     match m.rec.stage {
         .Idle => ""
         .CountIn => {
-            let beats = (m.rec.bars * m.song.project().beats_per_bar).to_f64()
-            let gone = session.seconds_to_beats((m.clock.now - m.rec.since).to_f64() / 1000000000.0, m.bpm())
+            let beats = (m.rec.bars * m.bars().at(m.rec.from)).to_f64()
+            let gone = (m.clock.now - m.rec.since).to_f64() / 1000000000.0 * m.bpm().at(m.rec.from) / 60.0
             let left = std.f64.clamp(std.f64.ceil(beats - gone), 1.0, beats).to_u32()
             "Recording to $name in $left ${if left == 1 { "beat" } else { "beats" }}. Escape cancels."
         }
@@ -400,7 +400,7 @@ priv fn draw_level(mut v: ui.View<Msg>, m: Model) {
         let w = m.w - DETAIL_X - 24.0
         if w <= 0.0 { return }
         let (title, ink): (str, u32) = match m.rec.stage {
-            .Idle => ("Ready to record at ${session.position_text(m.marker, m.song.project().beats_per_bar)}", TEXT)
+            .Idle => ("Ready to record at ${session.position_text(m.marker, m.bars())}", TEXT)
             .CountIn => ("Count-in", RED)
             .Running => ("Recording", RED)
             .Saving => ("Saving", RED)
