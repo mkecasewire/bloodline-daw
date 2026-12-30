@@ -348,7 +348,7 @@ priv fn groove_panel(mut v: ui.View<Msg>, m: Model) {
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
     let pad = ui.Insets { left: std.f64.max(0.0, m.w - GROOVE_W - 14.0).to_f32(), top: std.f64.clamp(m.h - STATUS_H - GROOVE_H - 14.0, 0.0, LANES_Y + 6.0).to_f32(), right: 0.0, bottom: 0.0 }
     v.col("menu", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
-        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DARK)), corners: .Sharp, pad: ui.Insets.all(1.0), overlay: true, blocks_input: true })
+        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, pad: ui.Insets.all(1.0), overlay: true, blocks_input: true })
         v.stack("box", ui.Box { w: px(GROOVE_W), h: px(GROOVE_H), style: frame }) { mut v =>
             v.rect("inside", ui.Box { w: .Fill, h: .Fill })
             v.on_click(ask_groove(.Ignore))

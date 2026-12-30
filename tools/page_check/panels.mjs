@@ -26,6 +26,7 @@ export const PANELS = [
   toggled('mixer', 'Mixer or arrangement'),
   toggled('launcher', 'Clip launcher or arrangement'),
   { name: 'launcher cell', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Details of the cell…'], after: ['Clip launcher or arrangement'] },
+  { name: 'launcher controller', open: ['Clip launcher or arrangement', 'Launcher: Assign to a controller…'], after: ['Clip launcher or arrangement'] },
   toggled('loudness', 'Loudness'),
   toggled('ideas', 'Ideas'),
   toggled('notepad', 'Notes'),
@@ -38,6 +39,8 @@ export const PANELS = [
   panel('live sets', 'Look through Ableton sets…'),
   panel('earlier versions', 'Earlier versions…'),
   panel('export', 'Export song or tracks as WAV…'),
+  panel('key of the song', 'Key of the song…'),
+  panel('missing plugins', 'Missing plugins…'),
   panel('finish for release', 'Finish for release…'),
   panel('tuning', 'Tuning of the song…'),
   panel('match a song', 'Match a song…'),
@@ -83,6 +86,8 @@ export const LEFT_OUT = {
   'Import REAPER project…': 'the file dialog of the browser',
   'Add tracks from a file…': 'the file dialog of the browser',
   'Add a folder of sounds…': 'the file dialog of the browser',
+  'Export the video with the music…': 'needs a video',
+  'Export each part of the song…': 'needs named parts, and is the export panel then',
   'Launcher: What follows the cell…': 'a menu',
   'Launcher: Row: next and tempo…': 'a menu',
   'Key of the built-in loops…': 'a menu',
@@ -204,16 +209,29 @@ export async function panelFaults(open, { theme, size, folder, readPng, only = P
         await page.run("document.querySelector('#notice #error:not([hidden]) ~ #dismiss')?.click()")
         for (const what of steps) await step(page, what)
         await settled(page)
-        await repaint(page, [width, height], false)
-        const runs = await page.run('watchedText.all()')
-        const seen = await page.picture()
-        await repaint(page, [width, height], true)
-        const faults = textFaults(runs, readPng(await page.picture()), theme === 'contrast' ? 7 : 4.5, FAINT[theme])
+        const look = async () => {
+          await repaint(page, [width, height], false)
+          const runs = await page.run('watchedText.all()')
+          const seen = await page.picture()
+          await repaint(page, [width, height], true)
+          const faults = textFaults(runs, readPng(await page.picture()), theme === 'contrast' ? 7 : 4.5, FAINT[theme])
+          return [faults.filter((fault) => !known.has(fault) && !ACCEPTED.some(([pattern]) => pattern.test(`${name}: ${fault}`))), seen]
+        }
+        let [faults, seen] = await look()
+        // Something that changed in between, such as a waveform that arrived, is no fault.
+        if (faults.length) {
+          const [again, later] = await look()
+          faults = faults.filter((fault) => again.includes(fault))
+          seen = later
+        }
         if (folder) {
           await mkdir(folder, { recursive: true })
           await writeFile(join(folder, name.replace(/\W+/g, '-') + '.png'), seen)
         }
-        for (const fault of faults) if (!ACCEPTED.some(([pattern]) => pattern.test(`${name}: ${fault}`))) if (!known.has(fault)) { known.add(fault); out.push([name, fault]) }
+        for (const fault of faults) {
+          known.add(fault)
+          out.push([name, fault])
+        }
         await page.press('Escape')
         await page.press('Escape')
         for (const what of after) await step(page, what)

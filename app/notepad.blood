@@ -319,7 +319,7 @@ pub fn draw_notepad(mut v: ui.View<Msg>, m: Model) {
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
     let pad = ui.Insets { left: notepad_x(m).to_f32(), top: notepad_y(m).to_f32(), right: 0.0, bottom: 0.0 }
     v.stack("notepad", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
-        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DARK)), corners: .Sharp, overlay: true, blocks_input: true })
+        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, overlay: true, blocks_input: true })
         v.col("box", ui.Box { w: px(NOTEPAD_W), h: px(NOTEPAD_H), style: frame }) { mut v =>
             draw_notepad_body(mut v, m)
         }
