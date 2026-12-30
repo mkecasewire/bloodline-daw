@@ -417,7 +417,7 @@ async function follow() {
   await click('Effects of Bass')
   await click('+ Add')
   await click('Compressor')
-  await click('Track to follow')
+  await click('Sidechain track')
   await click('Drums')
   await stored('a bass that ducks under the drums', p => {
     const [drums, bass] = ['Drums', 'Bass'].map(name => p.tracks.find(t => t.name === name))

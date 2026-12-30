@@ -1,0 +1,171 @@
+/// Settings and starting sounds of Voices, a choir by calculation, in saved parameter order.
+namespace catalog
+
+/// A, E, I, O and U are 0 to 4, with every vowel between two of them.
+pub const VOICES_VOWEL: u32 = 0
+/// 0 is the longest throat and 3 a child's. 1 is an average man and 2 an average woman.
+pub const VOICES_SIZE: u32 = 1
+/// Singers of a note, read when it starts.
+pub const VOICES_SINGERS: u32 = 2
+/// 0 is natural. At 1 the pitch stands still, all start together and the tone buzzes.
+pub const VOICES_ROBOT: u32 = 3
+/// 0 is only the vocal cords, 1 a whisper.
+pub const VOICES_BREATH: u32 = 4
+/// How hard the vocal cords close.
+pub const VOICES_BRIGHTNESS: u32 = 5
+/// Depth of the vibrato, either way.
+pub const VOICES_VIBRATO: u32 = 6
+/// Amplitude attack.
+pub const VOICES_ATTACK: u32 = 7
+/// Amplitude release.
+pub const VOICES_RELEASE: u32 = 8
+/// Linear gain.
+pub const VOICES_LEVEL: u32 = 9
+/// How far the outer singers are out of tune.
+pub const VOICES_DETUNE: u32 = 10
+/// How late the last singer of a note may begin.
+pub const VOICES_TIMING: u32 = 11
+/// How much the throats of the singers differ.
+pub const VOICES_TIMBRE: u32 = 12
+/// How far the singers stand apart.
+pub const VOICES_WIDTH: u32 = 13
+/// Speed of the vibrato.
+pub const VOICES_RATE: u32 = 14
+/// Time before the vibrato begins.
+pub const VOICES_DELAY: u32 = 15
+/// How far the pitch wanders by itself.
+pub const VOICES_DRIFT: u32 = 16
+/// -1 is a breath that finds its note, 1 a hard front.
+pub const VOICES_START: u32 = 17
+/// One voice plays all notes.
+pub const VOICES_ONE_VOICE: u32 = 18
+/// Time to slide from the pitch before.
+pub const VOICES_GLIDE: u32 = 19
+/// Amplitude decay.
+pub const VOICES_DECAY: u32 = 20
+/// Amplitude sustain.
+pub const VOICES_SUSTAIN: u32 = 21
+/// 0 plays every note at full level, 1 makes the level follow velocity.
+pub const VOICES_VELOCITY: u32 = 22
+/// Vowels that full velocity moves by.
+pub const VOICES_VELOCITY_VOWEL: u32 = 23
+/// Vowels that the modulation wheel moves by. It then adds that much less vibrato.
+pub const VOICES_WHEEL_VOWEL: u32 = 24
+/// Time that the mouth takes from one vowel to the next.
+pub const VOICES_SLIDE: u32 = 25
+/// Length of a step in beats, as the LFO sync of the synths. 0 is off.
+pub const VOICES_STEP: u32 = 26
+/// Steps in a round.
+pub const VOICES_STEPS: u32 = 27
+/// The first of eight vowels to step through.
+pub const VOICES_STEP_1: u32 = 28
+
+/// All thirty-six parameters of Voices in saved index order.
+pub const VOICES_PARAMS: [Param; 36] = [
+    Param { name: "Vowel", unit: "sung vowel", min: 0.0, max: 4.0, default: 0.0 },
+    Param { name: "Deep to high", unit: "", min: 0.0, max: 3.0, default: 1.6 },
+    Param { name: "Singers", unit: "", min: 1.0, max: 8.0, default: 4.0, whole: true },
+    Param { name: "Natural to robotic", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Breath", unit: "", min: 0.0, max: 1.0, default: 0.15 },
+    Param { name: "Brightness", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+    Param { name: "Vibrato", unit: "cents", min: 0.0, max: 100.0, default: 22.0 },
+    Param { name: "Attack", unit: "s", min: 0.001, max: 5.0, default: 0.08 },
+    Param { name: "Release", unit: "s", min: 0.005, max: 8.0, default: 0.3 },
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.1 },
+    Param { name: "Detune", unit: "cents", min: 0.0, max: 50.0, default: 12.0 },
+    Param { name: "Timing spread", unit: "ms", min: 0.0, max: 200.0, default: 30.0 },
+    Param { name: "Timbre spread", unit: "", min: 0.0, max: 1.0, default: 0.4 },
+    Param { name: "Width", unit: "", min: 0.0, max: 1.0, default: 0.7 },
+    Param { name: "Vibrato rate", unit: "Hz", min: 1.0, max: 10.0, default: 5.3 },
+    Param { name: "Vibrato delay", unit: "s", min: 0.0, max: 5.0, default: 0.4 },
+    Param { name: "Drift", unit: "cents", min: 0.0, max: 50.0, default: 7.0 },
+    Param { name: "Soft to sharp start", unit: "", min: -1.0, max: 1.0, default: 0.0 },
+    Param { name: "One voice", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true },
+    Param { name: "Glide", unit: "s", min: 0.0, max: 5.0, default: 0.0 },
+    Param { name: "Decay", unit: "s", min: 0.005, max: 10.0, default: 0.5 },
+    Param { name: "Sustain", unit: "", min: 0.0, max: 1.0, default: 0.9 },
+    Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+    Param { name: "Velocity to vowel", unit: "", min: -4.0, max: 4.0, default: 0.0 },
+    Param { name: "Wheel to vowel", unit: "", min: -4.0, max: 4.0, default: 0.0 },
+    Param { name: "Vowel slide", unit: "s", min: 0.0, max: 2.0, default: 0.08 },
+    Param { name: "Vowel steps", unit: "", min: 0.0, max: 7.0, default: 0.0, whole: true },
+    Param { name: "Number of steps", unit: "", min: 1.0, max: 8.0, default: 4.0, whole: true },
+    Param { name: "Step 1", unit: "sung vowel", min: 0.0, max: 4.0, default: 0.0 },
+    Param { name: "Step 2", unit: "sung vowel", min: 0.0, max: 4.0, default: 1.0 },
+    Param { name: "Step 3", unit: "sung vowel", min: 0.0, max: 4.0, default: 3.0 },
+    Param { name: "Step 4", unit: "sung vowel", min: 0.0, max: 4.0, default: 4.0 },
+    Param { name: "Step 5", unit: "sung vowel", min: 0.0, max: 4.0, default: 0.0 },
+    Param { name: "Step 6", unit: "sung vowel", min: 0.0, max: 4.0, default: 2.0 },
+    Param { name: "Step 7", unit: "sung vowel", min: 0.0, max: 4.0, default: 3.0 },
+    Param { name: "Step 8", unit: "sung vowel", min: 0.0, max: 4.0, default: 4.0 },
+]
+
+/// How many starting sounds Voices has.
+priv const VOICES_SOUNDS: u32 = 20
+
+/// A starting sound. The first list has the settings up to Glide: vowel, deep to high, singers, robotic, breath, brightness;
+/// vibrato, attack, release, level; detune, timing, timbre, width; vibrato rate and delay, drift, start; one voice, glide.
+priv fn voices_preset(index: u32) -> Preset {
+    match index {
+        0 => filled(CHOIR, "Choir ah", [
+            0.0, 1.6, 6.0, 0.0, 0.18, 0.5,   22.0, 0.18, 0.7, 0.087,   14.0, 45.0, 0.45, 0.85,   5.3, 0.5, 8.0, -0.2,   0.0, 0.0,
+        ], [])
+        1 => filled(CHOIR, "Choir oh", [
+            3.0, 1.4, 6.0, 0.0, 0.15, 0.45,   20.0, 0.22, 0.8, 0.093,   14.0, 50.0, 0.45, 0.85,   5.1, 0.6, 8.0, -0.2,   0.0, 0.0,
+        ], [])
+        2 => filled(CHOIR, "Low men", [
+            3.3, 0.4, 5.0, 0.0, 0.12, 0.45,   14.0, 0.15, 0.6, 0.113,   12.0, 40.0, 0.4, 0.7,   4.8, 0.7, 7.0, 0.0,   0.0, 0.0,
+        ], [])
+        3 => filled(CHOIR, "High women", [
+            0.4, 2.1, 6.0, 0.0, 0.2, 0.5,   26.0, 0.2, 0.8, 0.103,   13.0, 45.0, 0.4, 0.9,   5.7, 0.45, 8.0, -0.2,   0.0, 0.0,
+        ], [])
+        4 => filled(CHOIR, "Children", [
+            3.6, 2.9, 7.0, 0.0, 0.22, 0.5,   8.0, 0.1, 0.5, 0.112,   16.0, 45.0, 0.5, 0.9,   5.9, 0.8, 9.0, 0.0,   0.0, 0.0,
+        ], [])
+        5 => filled(CHOIR, "One singer", [
+            0.0, 1.9, 1.0, 0.0, 0.14, 0.55,   32.0, 0.05, 0.2, 0.168,   0.0, 0.0, 0.0, 0.0,   5.5, 0.35, 8.0, -0.1,   1.0, 0.07,
+        ], [])
+        6 => filled(CHOIR, "Quiet hum", [
+            4.0, 1.3, 6.0, 0.0, 0.1, 0.12,   14.0, 0.3, 1.0, 0.111,   12.0, 60.0, 0.4, 0.8,   5.0, 0.8, 7.0, -0.3,   0.0, 0.0,
+        ], [])
+        7 => filled(CHOIR, "Whispers", [
+            0.6, 1.7, 5.0, 0.0, 0.92, 0.6,   10.0, 0.12, 0.6, 0.246,   14.0, 90.0, 0.7, 1.0,   5.0, 0.6, 12.0, 0.0,   0.0, 0.0,
+        ], [])
+        8 => filled(CHOIR, "Slow cathedral", [
+            0.0, 1.5, 8.0, 0.0, 0.25, 0.4,   20.0, 1.2, 2.6, 0.109,   16.0, 160.0, 0.5, 1.0,   5.0, 1.2, 10.0, -0.6,   0.0, 0.0,
+        ], [(VOICES_SUSTAIN, 1.0), (VOICES_WHEEL_VOWEL, 3.0), (VOICES_SLIDE, 0.4)])
+        9 => filled(CHOIR, "Robot choir", [
+            0.0, 1.2, 4.0, 1.0, 0.0, 0.75,   0.0, 0.01, 0.15, 0.073,   9.0, 0.0, 0.0, 0.7,   5.0, 0.0, 0.0, 0.3,   0.0, 0.0,
+        ], [])
+        10 => filled(CHOIR, "Talking machine", [
+            0.0, 1.0, 1.0, 1.0, 0.0, 0.85,   0.0, 0.004, 0.08, 0.111,   0.0, 0.0, 0.0, 0.0,   5.0, 0.0, 0.0, 0.4,   0.0, 0.0,
+        ], [(VOICES_STEP, 3.0), (VOICES_STEPS, 8.0), (VOICES_SLIDE, 0.05)])
+        11 => filled(CHOIR, "Chopped vowels", [
+            0.0, 1.8, 3.0, 0.3, 0.08, 0.7,   0.0, 0.003, 0.06, 0.465,   10.0, 0.0, 0.3, 0.6,   5.5, 0.0, 3.0, 0.8,   0.0, 0.0,
+        ], [(VOICES_DECAY, 0.35), (VOICES_SUSTAIN, 0.25), (VOICES_VELOCITY_VOWEL, 3.0)])
+        12 => filled(CHOIR, "Marching vowels", [
+            0.0, 1.5, 6.0, 0.0, 0.15, 0.55,   8.0, 0.06, 0.4, 0.098,   13.0, 15.0, 0.4, 0.9,   5.2, 0.8, 6.0, 0.0,   0.0, 0.0,
+        ], [(VOICES_STEP, 4.0), (VOICES_SLIDE, 0.12)])
+        13 => filled(CHOIR, "Touch of vowels", [
+            4.0, 1.4, 4.0, 0.0, 0.1, 0.6,   10.0, 0.02, 0.25, 0.084,   11.0, 10.0, 0.3, 0.7,   5.4, 0.5, 5.0, 0.3,   0.0, 0.0,
+        ], [(VOICES_VELOCITY_VOWEL, -4.0), (VOICES_SLIDE, 0.25)])
+        14 => filled(CHOIR, "Wheel of vowels", [
+            0.0, 1.7, 5.0, 0.0, 0.15, 0.5,   18.0, 0.12, 0.6, 0.079,   12.0, 30.0, 0.4, 0.85,   5.2, 0.5, 7.0, 0.0,   0.0, 0.0,
+        ], [(VOICES_WHEEL_VOWEL, 4.0), (VOICES_SLIDE, 0.1)])
+        15 => filled(CHOIR, "Sung bass", [
+            3.4, 0.1, 2.0, 0.2, 0.05, 0.6,   0.0, 0.008, 0.12, 0.168,   7.0, 0.0, 0.2, 0.2,   5.0, 0.6, 4.0, 0.3,   1.0, 0.06,
+        ], [])
+        16 => filled(CHOIR, "Vocal lead", [
+            0.7, 2.2, 2.0, 0.35, 0.1, 0.75,   28.0, 0.015, 0.18, 0.141,   8.0, 0.0, 0.2, 0.5,   5.8, 0.3, 4.0, 0.2,   1.0, 0.09,
+        ], [])
+        17 => filled(CHOIR, "Doo stabs", [
+            4.0, 1.6, 4.0, 0.0, 0.06, 0.6,   0.0, 0.004, 0.15, 0.35,   11.0, 8.0, 0.4, 0.8,   5.4, 0.5, 5.0, 0.7,   0.0, 0.0,
+        ], [(VOICES_DECAY, 0.7), (VOICES_SUSTAIN, 0.3)])
+        18 => filled(CHOIR, "Airy pad", [
+            3.7, 2.3, 8.0, 0.0, 0.55, 0.4,   12.0, 0.9, 2.2, 0.216,   18.0, 120.0, 0.7, 1.0,   4.9, 1.0, 10.0, -0.8,   0.0, 0.0,
+        ], [])
+        _ => filled(CHOIR, "Glass android", [
+            2.0, 2.7, 5.0, 0.85, 0.05, 0.65,   0.0, 0.05, 0.9, 0.181,   14.0, 20.0, 0.6, 1.0,   6.0, 0.0, 2.0, 0.0,   0.0, 0.0,
+        ], [(VOICES_WHEEL_VOWEL, -2.0)])
+    }
+}

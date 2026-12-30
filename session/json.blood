@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 66
+priv const VERSION: u64 = 67
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Slack for rounding when checking clip lengths, sample bounds and fades.
@@ -89,9 +89,10 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     if version < 53 { for t in mut f.project.tracks { if t.instrument is .Some(d) { t.instrument = .Some(fill_instrument(d.clone())) } } }
     if version < 40 { for t in mut f.project.tracks { for d in mut t.effects { extend_arpeggiator(mut d) } } }
     let samples = load_samples(f.samples)?
+    let curves: Vec<KeptCurves> = []
     let lists = load_lists(read_notes(json) catch {
         std.json.Bad { at, .. } => fail LoadError { reason: "damaged project file (byte $at)" }
-    })?
+    }, mut curves)?
     let stretches = read_stretches(json) catch {
         std.json.Bad { at, .. } => fail LoadError { reason: "damaged project file (byte $at)" }
     }
@@ -101,6 +102,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     for x in stretches { ids.push(x.id) }
     check(unique(move ids), "two samples or lists of notes share an id")?
     check_project(f.project, samples, lists)?
+    check(curves_fit(curves, lists, f.project), "too many points in the curves of notes")?
     let next = s.next_sample
     for x in samples { next = std.num.max(next, x.id + 1) }
     for x in lists { next = std.num.max(next, x.id + 1) }
@@ -128,6 +130,8 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     }
     s.samples = samples
     s.lists = lists
+    s.next_curve = (curves.len() + 1).to_u32()
+    s.curves = curves
     s.next_sample = next
     replace_project(mut s, move project)
     s.notepad = f.notepad
