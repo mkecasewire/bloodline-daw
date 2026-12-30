@@ -4,6 +4,7 @@ Package {
     caps: []
     deps: [
         Dep { name: "session", caps: [] },
+        Dep { name: "reaper", caps: [] },
         Dep { name: "ableton", caps: [] },
         Dep { name: "notes", caps: [] },
         Dep { name: "catalog", caps: [] },

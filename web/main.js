@@ -5,6 +5,7 @@ import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
 import { connectClipJobs } from './clip-job.js'
 import { createGuide } from './help.js'
+import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { createOutput } from './output.js'
 import { createPlugins } from './plugins.js'
@@ -29,6 +30,9 @@ const EFFECT = {
   chooseLiveSet: 11,
   chooseAudioFolder: 12,
   buildLiveSet: 13,
+  chooseReaper: 151,
+  addReaperAudio: 152,
+  buildReaper: 153,
   measure: 14,
   measureFile: 15,
   preview: 20,
@@ -220,6 +224,18 @@ function perform(effect, argument) {
       return enqueue(async () => exportWav(await finishedPlan()))
     case EFFECT.demo:
       return enqueue(loadDemo)
+    case EFFECT.chooseReaper:
+      return chooseReaperFiles(false, false)
+    case EFFECT.addReaperAudio:
+      if (argument < 0) {
+        reaperSet = null
+        return
+      }
+      return chooseReaperFiles(true, !!argument)
+    case EFFECT.buildReaper: {
+      const pending = reaperSet
+      return enqueue(() => buildReaper(pending))
+    }
     case EFFECT.chooseLiveSet:
       return setPicker.click()
     case EFFECT.chooseAudioFolder:
@@ -602,6 +618,57 @@ async function loadDemo() {
   }
 }
 
+// A local selection is the only source of media. Project paths never become URLs or filesystem requests.
+let reaperSet = null
+
+function chooseReaperFiles(add, folder) {
+  const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, webkitdirectory: folder })
+  input.onchange = () => {
+    const files = [...input.files]
+    if (files.length) enqueue(() => add ? addReaperAudio(files) : openReaper(files))
+  }
+  input.click()
+}
+
+async function openReaper(selection) {
+  status('Reading REAPER project…')
+  const { exports, handle } = ui
+  try {
+    const { name, bytes, files } = await reaperProject(selection)
+    status('')
+    if (!lend(exports, [new TextEncoder().encode(name), bytes], (...slices) => exports.app_reaper_open(handle, ...slices))) {
+      ui.wake()
+      return
+    }
+    const json = pull(exports, Uint8Array, (ptr, size) => exports.app_reaper_needs(handle, ptr, size))
+    const paths = JSON.parse(new TextDecoder().decode(json))
+    const sources = paths.map((_, file) => ({ file, map: [] }))
+    reaperSet = { needs: { files: paths, sources }, found: new Map() }
+    addReaperAudio(files)
+  } catch (error) {
+    status('')
+    throw error
+  }
+}
+
+function addReaperAudio(files) {
+  if (!reaperSet) return
+  const { needs, found } = reaperSet
+  const matches = matchReaper(files, needs.files)
+  matches.forEach((file, i) => {
+    if (file && !found.has(i)) found.set(i, file)
+  })
+  const flags = Uint8Array.from(needs.files, (_, i) => found.has(i) ? 1 : 0)
+  lend(ui.exports, [flags], (p, n) => ui.exports.app_reaper_found(ui.handle, p, n))
+  ui.wake()
+}
+
+async function buildReaper(pending) {
+  if (!pending || pending !== reaperSet) return
+  await buildSet(pending, ui.exports.app_reaper_build, 'The REAPER project did not fit.', () => pending !== reaperSet)
+  if (pending === reaperSet) reaperSet = null
+}
+
 // The Live set being imported: `needs` is what `app_live_needs` says, `found` maps the number of a file to the file.
 let liveSet = null
 
@@ -656,16 +723,20 @@ async function findAudio(search) {
 }
 
 /** Decodes and converts the audio that was found, then replaces the project with the set. */
-async function buildLiveSet() {
+function buildLiveSet() {
+  return buildSet(liveSet, ui.exports.app_live_build, 'The Live set was not imported: it does not fit in a project.')
+}
+
+async function buildSet({ needs, found }, build, problem, cancelled = () => false) {
   const { exports, handle } = ui
-  const { needs, found } = liveSet
   const ids = new Uint32Array(needs.sources.length)
   const samples = new Map()
   const worker = new URL('./warp-worker.js', import.meta.url)
   try {
-    const wasm = await loadEngine()
+    const wasm = needs.sources.some(source => source.map.length) ? await loadEngine() : null
     let count = 0
     for (const [index, file] of found) {
+      if (cancelled()) break
       status(`Importing ${file.name} (${++count} of ${found.size})…`)
       try {
         // The file may have moved since it was found.
@@ -685,14 +756,14 @@ async function buildLiveSet() {
         show(`${file.name} was not imported: ${error.message}.`)
       }
     }
-    if (!lend(exports, [ids], (ptr, length) => exports.app_live_build(handle, ptr, length))) {
-      throw Error('The Live set was not imported: it does not fit in a project.')
+    if (cancelled() || handle !== ui.handle || !lend(exports, [ids], (ptr, length) => build(handle, ptr, length))) {
+      throw Error(problem)
     }
     for (const [id, sample] of samples) store.putSample(id, sample)
     ui.wake()
   } catch (error) {
     for (const id of samples.keys()) exports.app_import_cancel(handle, id)
-    throw error
+    if (!cancelled()) throw error
   } finally {
     status('')
   }
@@ -952,7 +1023,14 @@ addEventListener('drop', (event) => {
   const project = files.find((file) => /\.bloodline$/i.test(file.name))
   if (project) return offerProjectFile(project)
   const set = files.find((file) => /\.als$/i.test(file.name))
-  enqueue(() => (set ? openLiveSet(set) : importFiles(files, ...point)))
+  if (set) return enqueue(() => openLiveSet(set))
+  const entries = [...(event.dataTransfer.items ?? [])].map(item => item.webkitGetAsEntry?.()).filter(Boolean)
+  const folders = entries.some(entry => entry.isDirectory)
+  enqueue(async () => {
+    const selection = folders ? await reaperDrop(entries) : files
+    if (selection.some(file => /\.(rpp|zip)$/i.test(file.name))) return openReaper(selection)
+    return importFiles(selection, ...point)
+  })
 })
 
 // Captured on the window, so the app decides before the UI host scrolls or the browser zooms.

@@ -28,3 +28,26 @@ Drag a name from the list into the arrangement to place another clip.
 Double-click a name to place it at the start marker.
 A clip tells Bloodline when to play a file and which part to use. Even if you trimmed the
 first clip, dragging from the list gives you the whole file again.
+
+## Import a REAPER project
+
+**Save a copy of the current song first.** Import replaces it and clears the old undo history.
+
+1. Open the project menu and choose **Import REAPER project…**. Select one `.rpp`
+   file, optionally with its recordings, or a ZIP containing the project. You can also
+   drop the project and audio together or drop the folder that holds them.
+2. Check the list of recordings and import notes. Use **Add recordings** or
+   **Choose folder…** to supply missing files. Bloodline only looks among files you
+   provide. When two files match equally well, choose the right one separately.
+3. Click **Import** to replace your song or **Cancel** to keep it. Missing or
+   unreadable recordings leave their clips out of the new song.
+
+Folders become groups. A folder’s own clips go on a separate track in that group.
+Bloodline uses the chosen take, the initial tempo and the closest track colours.
+It trims overlapping clips and clips that run past the end of a recording.
+Playback rate, pitch changes, effects, MIDI and automation do not transfer.
+Render those parts to audio in REAPER first if you need their exact sound.
+
+Projects can be up to 32 MiB. Use a regular, unencrypted ZIP with stored or
+deflated files and up to 512 MiB of expanded contents. For a larger collection,
+choose the project and then its audio folder.
