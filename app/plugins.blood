@@ -275,3 +275,163 @@ pub fn app_plugin_status(handle: u64, device: u32, status: u32) -> bool {
     s.model.stale = true
     true
 }
+
+// Web effects process one copy of an audio clip, independently of VST3 and the live device chain.
+priv const WEB_EFFECTS: [(str, str); 5] = [
+    ("Tremolo", "Ben Sergentanis"),
+    ("Auto-wah", "Ben Sergentanis / Paul Batchelor"),
+    ("Band isolate / reject", "Brian Tice / Tom Erbe"),
+    ("Modal resonator", "Emilie Gillet / Ben Sergentanis"),
+    ("DC removal", "Electrosmith, Corp."),
+]
+
+priv struct WebSetting {
+    label: str
+    low: f64
+    high: f64
+    value: f64
+    field: ui.TextField
+}
+
+/// Temporary controls for the selected clip. Only the rendered recording is saved.
+pub struct WebPanel {
+    index: u64 = 0
+    rows: Vec<WebSetting> = []
+    held: Option<u64> = .None
+}
+
+/// Messages of the Web effect panel.
+pub enum WebAction {
+    Choose { index: u64 }
+    Slide { i: u64, at: f64, done: bool }
+    Type { i: u64, change: ui.FieldChange }
+    Commit { i: u64 }
+    Step { i: u64, up: bool }
+}
+
+priv fn can_web(m: Model) -> bool {
+    m.picked.len() == 1 && m.song.clip(m.picked[0]) is .Some(c) && m.song.sample(c.sample).is_some() && !m.taking()
+}
+
+priv fn web_setting(label: str, low: f64, high: f64, value: f64) -> WebSetting {
+    let field = ui.TextField {}
+    field.set(short_number(value, 3))
+    WebSetting { label: label.clone(), low, high, value, field }
+}
+
+priv fn web_settings(index: u64) -> Vec<WebSetting> {
+    match index {
+        0 => [web_setting("Rate (Hz)", 0.1, 15.0, 4.0), web_setting("Depth", 0.0, 1.0, 0.6), web_setting("Shape", 0.0, 1.0, 0.0)]
+        1 => [web_setting("Wah", 0.0, 1.0, 0.7), web_setting("Wet (%)", 0.0, 100.0, 100.0), web_setting("Level", 0.0, 1.0, 0.1)]
+        2 => [web_setting("Centre (Hz)", 80.0, 8000.0, 900.0), web_setting("Bandwidth (Hz)", 20.0, 2000.0, 120.0), web_setting("Output", 0.0, 1.0, 0.0)]
+        3 => [web_setting("Pitch (Hz)", 55.0, 880.0, 220.0), web_setting("Structure", 0.0, 1.0, 0.4),
+              web_setting("Brightness", 0.0, 1.0, 0.55), web_setting("Damping", 0.0, 1.0, 0.3)]
+        _ => []
+    }
+}
+
+priv fn render_web(mut m: Model) {
+    let index = m.web.index
+    let values = std.json.encode([row.value for row in m.web.rows])
+    start_tool(mut m, .WebEffect, WEB_EFFECTS[index].0, "{\"effect\":$index,\"values\":$values}")
+}
+
+priv fn web_value(mut m: Model, i: u64, value: f64) {
+    let row = m.web.rows[i]
+    let step = if i == 2 && (m.web.index == 0 || m.web.index == 2) { 1.0 } else { 0.001 }
+    let v = std.f64.round(std.f64.clamp(value, row.low, row.high) / step) * step
+    m.web.rows[i].value = v
+    m.web.rows[i].field.set(short_number(v, 3))
+}
+
+priv fn web_action(mut m: Model, move action: WebAction) {
+    if m.tool.applying || !can_web(m) { return }
+    if action is .Choose { index } {
+        if index >= WEB_EFFECTS.len() { return }
+        m.web = WebPanel { index, rows: web_settings(index) }
+        render_web(mut m)
+        return
+    }
+    if !(m.menu is .WebEffect) { return }
+    let n = m.web.rows.len()
+    match move action {
+        .Type { i, change } if i < n => { let _ = m.web.rows[i].field.apply_change(change) }
+        .Commit { i } if i < n => {
+            let row = m.web.rows[i]
+            let old = row.value
+            let v = std.num.parse_f64(row.field.value.trim().replace(",", ".")) catch { std.Malformed => old }
+            web_value(mut m, i, if v.is_finite() { v } else { old })
+            if m.web.rows[i].value != old { render_web(mut m) }
+        }
+        .Step { i, up } if i < n => {
+            let row = m.web.rows[i]
+            let amount: f64 = if row.high > 15.0 { 1.0 } else if i == 2 && (m.web.index == 0 || m.web.index == 2) { 1.0 } else { 0.01 }
+            let value = row.value + if up { amount } else { -amount }
+            web_value(mut m, i, value)
+            render_web(mut m)
+        }
+        .Slide { i, at, done } if i < n && at.is_finite() => {
+            let row = m.web.rows[i]
+            let value = row.low + std.f64.clamp(at, 0.0, 1.0) * (row.high - row.low)
+            web_value(mut m, i, value)
+            m.web.held = if done { .None } else { .Some(i) }
+            if done { render_web(mut m) }
+        }
+        _ => ()
+    }
+}
+
+priv fn web_slider(mut v: ui.View<Msg>, m: Model, i: u64) {
+    let row = m.web.rows[i]
+    let w = 170.0f64
+    let at = (row.value - row.low) / (row.high - row.low)
+    v.stack("slider", ui.Box { w: px(w), h: px(22.0) }) { mut v =>
+        block(mut v, 0.0, 8.0, w, 6.0, rgb(TROUGH))
+        block(mut v, 0.0, 8.0, w * at, 6.0, rgb(FILL))
+        block(mut v, (w - 3.0) * at, 5.0, 3.0, 12.0, rgb(TEXT))
+        let clear = invisible(mut v)
+        v.button_box("input", "${row.label} slider", .Fill, .Fill, clear, Msg.Tool { action: .Ignore })
+        v.describe(0, short_number(row.value, 3))
+        v.on_key(.Right, ui.Mods {}, Msg.Web { action: .Step { i, up: true } })
+        v.on_key(.Left, ui.Mods {}, Msg.Web { action: .Step { i, up: false } })
+        v.on_input(|move e| {
+            let pos = e.x.to_f64() / w
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(.Web { action: .Slide { i, at: pos, done: false } })
+                .Move if m.web.held == .Some(i) => .Send(.Web { action: .Slide { i, at: pos, done: false } })
+                .Up { .. } | .Cancel if m.web.held == .Some(i) => .Send(.Web { action: .Slide { i, at: pos, done: true } })
+                _ => .Pass
+            }
+        })
+    }
+}
+
+priv fn web_panel(mut v: ui.View<Msg>, m: Model) {
+    let index = m.web.index
+    tool_panel(mut v, m, "Web effect", 278.0) { mut v =>
+        let credit = v.style(ui.Style { font: ui.Font.sized(10.5, 0), color: .Some(rgb(DIM_TEXT)) })
+        let caption = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) })
+        for i in 0..WEB_EFFECTS.len() { v.row_at("effect", i, ui.Box { h: px(24.0), align: .Center, gap: 8.0 }) { mut v =>
+            button(mut v, "pick", WEB_EFFECTS[i].0, if i == index { .On } else { .Plain }, 158.0, 24.0, false, Msg.Web { action: .Choose { index: i } })
+            v.text_box("credit", "${WEB_EFFECTS[i].1} · MIT", .Fill, px(20.0), credit)
+        } }
+        let help = match index {
+            0 => "Shape: 0 sine, 1 triangle."
+            2 => "Output: 0 isolate, 1 reject."
+            3 => "The ring ends at the clip boundary."
+            4 => "Removes a constant offset. No settings needed."
+            _ => "Wah and level range from 0 to 1."
+        }
+        v.text_box("hint", help, .Fill, px(14.0), credit)
+        for i in 0..m.web.rows.len() { v.row_at("setting", i, ui.Box { h: px(25.0), align: .Center, gap: 8.0 }) { mut v =>
+            let row = m.web.rows[i]
+            v.text_box("label", row.label, .Fill, px(20.0), caption)
+            web_slider(mut v, m, i)
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(5.0, 0.0) })
+            let spec = ui.FieldSpec { w: px(74.0), h: px(23.0), style, font: .Some(ui.Font.sized(12.0, ui.FACE_MONO)) }
+            v.text_field("value", row.label, row.field, spec, |move change| Msg.Web { action: .Type { i, change } })
+            v.on_key(.Enter, ui.Mods {}, Msg.Web { action: .Commit { i } })
+            v.on_input(|move e| { if e.kind is .Blur { .Send(.Web { action: .Commit { i } }) } else { .Pass } })
+        } }
+    }
+}
