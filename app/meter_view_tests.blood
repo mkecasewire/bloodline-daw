@@ -75,6 +75,17 @@ test "the loudness keeps one value a second, for the last minutes" {
     assert r.m.mix_view.loud.len() == LOUD_SECONDS
 }
 
+test "the slow average counts short hits, and waits while nothing plays" {
+    let r = Rig.new()
+    on(mut r.m, .MixView { msg: .Toggle }, ui.Cmds.new())
+    // One report in ten is loud: a tenth of the power is 10 dB less.
+    for i in 0..60 { assert r.m.viewed(0, if i % 10 == 0 { view_report(0, 1.0, 1.0, 0.0, 10, 20) } else { view_report(0, 1.0, 1.0, 0.0, 200, 200) }) }
+    assert (r.m.mix_view.seen[0].slow[15] + 34.0).abs() < 0.1 && r.m.mix_view.seen[0].peaks[15] == -24.0
+    let silence: Vec<f32> = [if i == 8 || i == 9 { -120.0f32 } else { 0.0 } for i in 0..VIEWED]
+    let before = r.m.mix_view.seen[0].slow.clone()
+    assert r.m.viewed(0, silence) && r.m.mix_view.seen[0].slow == before
+}
+
 test "two tracks are marked where both are loud" {
     let r = Rig.new()
     on(mut r.m, .MixView { msg: .Toggle }, ui.Cmds.new())

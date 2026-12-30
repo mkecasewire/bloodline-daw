@@ -59,6 +59,7 @@ priv const LOUD_SECONDS: u64 = 416
 priv const GOALS: [f64; 4] = [-14.0, -10.0, -20.0, -23.0]
 
 /// Commands of the panel.
+@derive(Copy)
 pub enum MixViewMsg {
     Toggle
     Main
@@ -202,10 +203,11 @@ pub fn Model.viewed(mut m: Model, number: u32, values: [f32]) -> bool {
     }
     if values[V_LEFT] > PAUSE_DB || values[V_RIGHT] > PAUSE_DB {
         m.mix_view.seen[i].counted += 1
-        let part = std.f64.max(1.0 / (RATE * SLOW_S), 1.0 / m.mix_view.seen[i].counted.to_f64()).to_f32()
+        let part = std.f64.max(1.0 / (RATE * SLOW_S), 1.0 / m.mix_view.seen[i].counted.to_f64())
         for b in 0..V_BANDS {
-            let was = m.mix_view.seen[i].slow[b]
-            m.mix_view.seen[i].slow[b] = was + part * (fine[b] - was)
+            // Of the power, so that short hits count for what they are.
+            let was = power_of(m.mix_view.seen[i].slow[b])
+            m.mix_view.seen[i].slow[b] = (10.0 * std.f64.log10(std.f64.max(1.0e-12, was + part * (power_of(fine[b]) - was)))).to_f32()
             m.mix_view.seen[i].peaks[b] = std.num.max(m.mix_view.seen[i].peaks[b], fine[b])
         }
     }
@@ -225,6 +227,8 @@ pub fn Model.viewed(mut m: Model, number: u32, values: [f32]) -> bool {
     m.stale = true
     true
 }
+
+priv fn power_of(db: f32) -> f64 { std.f64.pow(10.0, std.f64.clamp(db.to_f64(), SILENT, 60.0) / 10.0) }
 
 // Keeps the readout still: a tone has to last a moment, and one that has gone stays readable.
 priv fn Model.hear_tone(mut m: Model, hz: f64, db: f64) {
@@ -272,8 +276,8 @@ pub fn Model.clash_text(m: Model) -> str {
     let runs = clashes(seen[0].slow, seen[1].slow)
     if runs.is_empty() { return "Nowhere are both loud." }
     runs.sort_by_key { r => 1000 - (r.1 - r.0) }
-    let names = ["${hz_text(band_hz(r.0.to_f64() - 0.5))} to ${hz_text(band_hz(r.1.to_f64() + 0.5))}" for r in runs[0..std.num.min(3, runs.len())]]
-    "Both are loud from ${std.text.join(names, ", ")}."
+    let names = ["from ${hz_text(band_hz(r.0.to_f64() - 0.5))} to ${hz_text(band_hz(r.1.to_f64() + 0.5))}" for r in runs[0..std.num.min(3, runs.len())]]
+    "Both are loud ${std.text.join(names, ", ")}."
 }
 
 /// The correlation in words.
@@ -424,7 +428,7 @@ priv fn draw_fine(mut v: ui.View<Msg>, m: Model) {
     }
     let small = ui.Font.sized(10.0, 0)
     for db in [-20.0f64, -40.0, -60.0, -80.0] {
-        block(mut v, FINE_X, fine_y(db), FINE_W, 1.0, rgb(FILL))
+        block(mut v, FINE_X, fine_y(db), FINE_W, 1.0, rgb(METER_LINE))
         write(mut v, signed_whole(db), FINE_X + 4.0, fine_y(db) - 13.0, 30.0, 13.0, METER_PEAK, small)
     }
     if seen.len() > 1 && !seen[0].slow.is_empty() && !seen[1].slow.is_empty() {
@@ -483,7 +487,7 @@ priv fn draw_loud(mut v: ui.View<Msg>, m: Model) {
         block(mut v, FINE_X + FINE_W - (all.len() - i).to_f64(), y, 1.0, LOUD_Y + LOUD_H - y, rgb(METER_LEVEL))
     }
     // A line for each minute.
-    for i in 1..7 { block(mut v, FINE_X + FINE_W - 60.0 * i.to_f64(), LOUD_Y, 1.0, LOUD_H, rgb(FILL)) }
+    for i in 1..7 { block(mut v, FINE_X + FINE_W - 60.0 * i.to_f64(), LOUD_Y, 1.0, LOUD_H, rgb(METER_LINE)) }
     block(mut v, left, loud_y(goal), LOUD_SECONDS.to_f64(), 2.0, rgb(METER_OTHER))
     write(mut v, "Loudness, a line a minute", left + 4.0, LOUD_Y + 2.0, 160.0, 13.0, METER_PEAK, small)
     write(mut v, signed_whole(goal), FINE_X, loud_y(goal) - 6.0, 30.0, 13.0, DIM_TEXT, small)

@@ -31,8 +31,11 @@ pub fn Engine.set_views(mut e: Engine, sources: [u32]) -> bool {
     let old = std.mem.replace(mut e.views, [])
     for i in 0..sources.len() {
         let source = sources[i]
-        if old.find_index({ x => x.source == source }) is .Some(at) {
-            try { e.views.push(old.remove(at)?) } catch { std.NotFound { .. } => () }
+        let kept: Option<Viewed> = if old.find_index({ x => x.source == source }) is .Some(at) {
+            try { .Some(old.remove(at)?) } catch { std.NotFound { .. } => .None }
+        } else { .None }
+        if move kept is .Some(x) {
+            e.views.push(x)
         } else if meter.Meter.new(e.rate.to_f32()) is .Some(m) {
             e.views.push(Viewed { source, meter: move m, every: std.num.max(1, (e.rate / 30.0 / VIEW_POINTS.to_f64()).to_u64()) })
         }
