@@ -1,13 +1,23 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { findBeats, straightenClip } from './beats-worker.js'
+import { connectBeats, withClicks } from './beats.js'
+import { findBeats, hearBeats, straightenClip } from './beats-worker.js'
 import { instantiate } from './wasm.js'
 
 const load = async (name) => instantiate(await WebAssembly.compile(await readFile(new URL(`../dist/${name}.wasm`, import.meta.url))))
 const x = await load('beats')
 const engine = await load('engine')
 const rate = 44100
+
+function search(audio, ...hints) {
+  const job = hearBeats(x, audio)
+  try {
+    return hints.map((words) => findBeats(x, job, words)).at(-1)
+  } finally {
+    x.beats_close(job)
+  }
+}
 
 // Clicks at these seconds, the first of every four an octave higher and louder.
 function clicks(times, seconds) {
@@ -46,7 +56,7 @@ test('a click track that speeds up by 6% is straight to within 5 ms afterwards',
   const data = new Float32Array(61.5 * rate)
   data.set(clicks(times, 60), rate)
   const clip = { rate, channels: [data], offset: 1, dur: 60 }
-  const words = findBeats(x, { rate, bar: 4, channels: [data.subarray(rate, 61 * rate)] })
+  const words = search({ rate, channels: [data.subarray(rate, 61 * rate)] }, [4, 0])
   assert.equal(words[0], 4)
   // One more before the first click and one after the last go on in the silence.
   assert.ok(Math.abs(words[1] - times.length) <= 2, `${words[1]} of ${times.length} beats`)
@@ -66,11 +76,90 @@ test('a click track that speeds up by 6% is straight to within 5 ms afterwards',
 test('music without a beat has none, and the map refuses nonsense', () => {
   const chord = Float32Array.from({ length: 12 * rate }, (_, i) =>
     0.2 * (Math.sin(2 * Math.PI * 220 * i / rate) + Math.sin(2 * Math.PI * 277.2 * i / rate)) * Math.min(1, i / rate))
-  const words = findBeats(x, { rate, bar: 0, channels: [chord, chord] })
+  const words = search({ rate, channels: [chord, chord] }, [0, 0])
   assert.equal(words[1], 0)
   const clip = { rate, channels: [chord], offset: 0, dur: 12 }
   for (const beats of [Array.from(words), [4, 2, 1], [4, 2, 1, 2, 0, 1, 2, NaN]]) {
     assert.throws(() => straightenClip(x, engine, { ...clip, settings: { bpm: 120, beats } }), /cannot be made even/)
   }
-  assert.throws(() => findBeats(x, { rate: 100, bar: 0, channels: [chord] }), /cannot be searched/)
+  assert.throws(() => hearBeats(x, { rate: 100, channels: [chord] }), /cannot be searched/)
+})
+
+test('a second search takes the beats that a person set, and nonsense is refused', () => {
+  // Every other click is louder, so both 75 and 150 beats a minute fit.
+  const times = Array.from({ length: 50 }, (_, k) => 0.5 + 0.4 * k)
+  const audio = { rate, channels: [clicks(times, 21)] }
+  const slow = search(audio, [0, 0], [0, 0.8, 0.9, 1.7])
+  assert.ok(Math.abs((slow[3] - slow[2]) - 0.8) < 0.02, `${slow[3] - slow[2]} s`)
+  const fast = search(audio, [0, 0.8, 0.9, 1.7], [0, 0.4])
+  assert.ok(Math.abs((fast[3] - fast[2]) - 0.4) < 0.02, `${fast[3] - fast[2]} s`)
+  assert.throws(() => search(audio, [0]), /do not fit/)
+  assert.throws(() => search(audio, [0, 0, 3, 2]), /could not be found/)
+})
+
+test('clicks lie on the beats, louder than nothing and never above the recording', () => {
+  const quiet = new Float32Array(4 * rate).fill(0.2)
+  const heard = withClicks({ rate, channels: [quiet, quiet] }, [0.5, 1, 1.5, 0, 2, 1], 1)
+  assert.equal(heard.channels.length, 2)
+  assert.equal(heard.channels[1].length, 3 * rate)
+  const without = heard.channels[0].map((v) => v - 0.1)
+  const at = [...without.keys()].filter((i) => Math.abs(without[i]) > 0.005)
+  assert.ok(Math.abs(at[0] / rate - 0.5) < 0.002)
+  assert.ok(at.some((i) => Math.abs(i / rate - 1) < 0.002) && !at.some((i) => i / rate > 0.6 && i / rate < 0.99))
+  assert.ok(heard.channels[0].every((v) => Math.abs(v) <= 0.2 + 1e-6))
+  assert.equal(quiet[0], Math.fround(0.2))
+})
+
+test('one worker serves all searches of a clip, only the last answer counts, and closing ends it', async () => {
+  const memory = new WebAssembly.Memory({ initial: 4 })
+  let top = 1024
+  const told = []
+  const heard = []
+  const words = (ptr, n, list) => {
+    if (n >= list.length) new Float64Array(memory.buffer, ptr, list.length).set(list)
+    return list.length
+  }
+  const app = {
+    memory,
+    blood_alloc: (n) => (top += Math.ceil(n / 8) * 8 + 8) - Math.ceil(n / 8) * 8 - 8,
+    blood_free() {},
+    app_clip_source: (h, clip, ptr, n) => words(ptr, n, [7, 0.5, 1, 0, 0, 1]),
+    app_beats_hints: (h, ptr, n) => words(ptr, n, [0, 0]),
+    app_beats_clicks: (h, ptr, n) => words(ptr, n, [0.2, 1]),
+    app_beats: (h, clip, progress, ptr, n) => { told.push([clip, progress, ...new Float64Array(memory.buffer, ptr, n)]); return 1 },
+    app_beats_heard: (h, seconds) => heard.push(seconds),
+  }
+  const workers = []
+  const start = () => {
+    const worker = { sent: [], postMessage(m) { this.sent.push(m) }, terminate() { this.ended = true } }
+    workers.push(worker)
+    return worker
+  }
+  const played = []
+  const preview = { select: (id) => played.push(id), play: () => played.push('play'), stop: () => played.push('stop') }
+  const beats = connectBeats({
+    ui: () => ({ exports: app, handle: 1n, wake() {} }), store: { sample: async () => ({ rate: 1000, channels: [new Float32Array(2000)] }) },
+    jobs: { register() {} }, report: assert.fail, preview: () => preview, select: () => played.push('select'), start,
+  })
+  await beats.find(5)
+  const [worker] = workers
+  assert.equal(worker.sent[0].channels[0].length, 1000)
+  worker.onmessage({ data: { words: [4, 0], turn: worker.sent[1].turn } })
+  await beats.adapt(5)
+  await beats.adapt(5)
+  assert.equal(workers.length, 1)
+  worker.onmessage({ data: { words: [4, 1], turn: worker.sent[2].turn } })
+  worker.onmessage({ data: { words: [4, 2], turn: worker.sent[3].turn } })
+  assert.deepEqual(told, [[5, 1, 4, 0], [5, 1, 4, 2]])
+
+  await beats.hear(0.1)
+  const id = beats.playing()
+  assert.equal(beats.sample(id).channels[0].length, 900)
+  assert.ok(beats.onPreview(id, 0.3, true) && !beats.onPreview(3, 0.3, true) && !beats.onPreview(-3, 0, true))
+  assert.deepEqual(heard, [0.4])
+  beats.adapt(-1)
+  assert.ok(worker.ended && beats.playing() === 0)
+  assert.deepEqual(played, [id, 'play', 'stop', 'select'])
+  await beats.find(5)
+  assert.equal(workers.length, 2)
 })

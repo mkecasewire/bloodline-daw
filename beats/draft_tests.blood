@@ -1,0 +1,144 @@
+/// Tests of beats corrected by hand.
+namespace beats
+
+priv fn drums(times: Vec<f64>, end: f64) -> Follower {
+    let sound = Vec.filled((end * RATE).to_u64(), 0.0f32)
+    for i in 0..times.len() {
+        let seed = 7 + i
+        drum(mut sound, times[i], if i % 2 == 0 { 60.0 } else { 190.0 }, 0.7, 0.2, 0.08, mut seed)
+        drum(mut sound, times[i], 5000.0, 0.0, 0.15, 0.01, mut seed)
+    }
+    let f = Follower.new(RATE.to_f32())
+    let .Some(f) = move f else { fail_here(); return drums([], 0.0) }
+    assert f.feed(sound, [])
+    f
+}
+
+priv fn even(n: u64, step: f64) -> Vec<f64> { [0.5 + i.to_f64() * step for i in 0..n] }
+
+priv fn draft(times: Vec<f64>) -> Draft {
+    let n = times.len()
+    Draft.of(Beats { times: times.clone(), place: [(i % 4).to_u32() for i in 0..n], beats_per_bar: 4, stretches: [Stretch { from: 0, count: n, confidence: 1.0 }] })
+}
+
+priv fn times_of(d: Draft) -> Vec<f64> { [x.time for x in d.marks] }
+
+priv fn worst(want: [f64], got: [f64]) -> f64 {
+    if want.len() != got.len() { return 99.0 }
+    let most = 0.0
+    for i in 0..want.len() { most = std.f64.max(most, (want[i] - got[i]).abs()) }
+    most
+}
+
+priv fn bar_text(d: Draft) -> str { std.text.join(["${p + 1}" for (p, _) in d.places()], "") }
+
+test "three wrong beats are put right, and what was right stays" {
+    let times = even(40, 0.5)
+    let f = drums(times, 21.0)
+    let d = draft(times)
+    // One is off by itself, one is missing with its neighbour late, and a run of five lies between the hits.
+    d.marks[6].time += 0.17
+    d.marks[14].time += 0.2
+    d.marks[15].time += 0.22
+    for i in 25..30u64 { d.marks[i].time += 0.25 }
+    for wrong in [6u64, 14, 27] {
+        assert d.move_to(wrong, times[wrong] + 0.004, 21.0)
+        let .Some(b) = f.finish(d.hints(wrong)) else { fail_here(); return }
+        assert d.adapt(wrong, b.times)
+    }
+    assert worst(times, times_of(d)) < 0.02
+    assert [i for i in 0..d.marks.len() if d.marks[i].set] == [6, 14, 27]
+    assert bar_text(d) == "1234123412341234123412341234123412341234"
+}
+
+test "a set beat stops the beats beyond it from changing" {
+    let d = draft(even(10, 0.5))
+    d.marks[2].set = true
+    d.marks[7].set = true
+    // The search has everything 0.1 seconds later.
+    assert d.move_to(5, 3.1, 6.0)
+    assert d.adapt(5, [x + 0.1 for x in even(10, 0.5)])
+    assert worst([0.5, 1.0, 1.5, 2.1, 2.6, 3.1, 3.6, 4.0, 4.5, 5.0], times_of(d)) < 1e-9
+    assert !d.adapt(5, [0.0, 9.0]) && !d.adapt(99, [3.1])
+}
+
+test "beats come and go, also at the ends" {
+    let d = draft(even(5, 0.5))
+    assert d.add(0.2, 3.0) == Option.Some(0u64) && d.add(2.9, 3.0) == Option.Some(6u64)
+    assert d.add(3.1, 3.0).is_none() && d.add(-0.1, 3.0).is_none() && d.add(0.52, 3.0).is_none() && d.add(std.f64.NAN, 3.0).is_none()
+    assert bar_text(d) == "4123412" && d.beats().stretches.len() == 1
+    assert d.move_to(0, -5.0, 3.0) && d.marks[0].time == 0.0
+    assert d.move_to(6, 9.0, 3.0) && d.marks[6].time == 3.0
+    assert d.move_to(1, 9.0, 3.0) && (d.marks[1].time - 0.94).abs() < 1e-9
+    assert d.remove(6) && d.remove(0) && d.remove(0) && !d.remove(4)
+    // The bar that began with the beat that went begins with the next.
+    assert bar_text(d) == "1234" && d.marks[0].begins
+    while d.remove(0) {}
+    assert d.marks.is_empty() && d.beats().times.is_empty() && !d.set_bar(.None, 3)
+    assert d.add(1.0, 3.0) == Option.Some(0u64) && bar_text(d) == "1"
+}
+
+test "a bar of three stands among fours" {
+    let d = draft(even(16, 0.5))
+    assert d.set_bar(.Some(5), 3) && bar_text(d) == "1234123123123123"
+    assert d.set_bar(.Some(7), 4) && bar_text(d) == "1234123123412341"
+    assert d.bars() == [4, 3] && d.beats().beats_per_bar == 4
+    // The count from the start leaves alone what was chosen.
+    assert d.set_bar(.None, 2) && bar_text(d) == "1212123123412341"
+    assert !d.set_bar(.Some(0), 1) && !d.set_bar(.Some(0), 8) && !d.set_bar(.Some(16), 3)
+}
+
+test "the first beat of a bar moves the whole count unless a bar was chosen before" {
+    let d = draft(even(8, 0.5))
+    assert d.start_bar(2) && bar_text(d) == "34123412"
+    assert d.start_bar(5) && bar_text(d) == "34123123"
+    assert !d.start_bar(8)
+}
+
+test "half and double keep the bars and the pauses" {
+    let d = draft(even(8, 0.5))
+    assert d.start_bar(1)
+    d.half()
+    assert times_of(d) == [1.0, 2.0, 3.0, 4.0] && bar_text(d) == "1234"
+    assert d.double() && times_of(d) == [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0] && bar_text(d) == "1234123"
+    let p = Draft.of(Beats {
+        times: [0.0, 0.5, 1.0, 5.0, 5.5, 6.0], place: [0, 1, 2, 3, 0, 1], beats_per_bar: 4
+        stretches: [Stretch { from: 0, count: 3, confidence: 1.0 }, Stretch { from: 3, count: 3, confidence: 1.0 }]
+    })
+    assert bar_text(p) == "123412" && p.double() && p.marks.len() == 10 && p.beats().stretches.len() == 2
+    p.half()
+    p.half()
+    assert times_of(p) == [0.0, 1.0, 5.5] && p.beats().stretches.len() == 2
+    let tight = draft([1.0, 1.1])
+    assert !tight.double()
+}
+
+test "hand-made changes in any order keep the rules" {
+    let state = 5u64
+    for _ in 0..40 {
+        let d = draft(even(12, 0.5))
+        for _ in 0..60 {
+            let i = (random(mut state).abs() * 13.0).to_u64()
+            let t = random(mut state).abs() * 7.0
+            match (random(mut state).abs() * 8.0).to_u64() {
+                0 => { let _ = d.move_to(i, t, 7.0) }
+                1 | 2 => { let _ = d.add(t, 7.0) }
+                3 => { let _ = d.remove(i) }
+                4 => { let _ = d.start_bar(i) }
+                5 => { let _ = d.set_bar(.Some(i), 2 + (t.to_u64() % 6).to_u32()) }
+                6 => if d.marks.len() > 14 { d.half() }
+                _ => { let _ = d.adapt(i, [0.1 + k.to_f64() * 0.43 for k in 0..15]) }
+            }
+            for k in 1..std.num.max(1, d.marks.len()) { assert d.marks[k].time > d.marks[k - 1].time }
+            assert d.marks.is_empty() || d.marks[0].begins
+            let b = d.beats()
+            assert Beats.from_words(b.to_words()) == Option.Some(b)
+        }
+    }
+}
+
+test "beats found before the first one of a stretch join it" {
+    let d = Draft { marks: [] }
+    assert d.add(1.0, 9.0) == Option.Some(0) && d.adapt(0, [0.2, 0.6, 1.0, 1.4, 1.8])
+    assert times_of(d) == [0.2, 0.6, 1.0, 1.4, 1.8] && bar_text(d) == "34123"
+}

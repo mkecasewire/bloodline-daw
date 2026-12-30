@@ -133,8 +133,8 @@ export async function open(url, switches = []) {
       if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
       return result.value
     }
-    const mouse = (type, x, y) => send('Input.dispatchMouseEvent', {
-      type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: type === 'mouseMoved' ? 0 : 1,
+    const mouse = (type, x, y, modifiers = 0, clickCount = 1) => send('Input.dispatchMouseEvent', {
+      type, x, y, modifiers, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: type === 'mouseMoved' ? 0 : clickCount,
     })
     async function drag(x, y, endX, endY) {
       await mouse('mousePressed', x, y)
@@ -147,6 +147,14 @@ export async function open(url, switches = []) {
         behavior: 'allowAndName', eventsEnabled: true, downloadPath,
       }),
       click: (x, y) => drag(x, y, x, y),
+      move: (x, y, modifiers = 0) => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers }),
+      down: (x, y, modifiers, count) => mouse('mousePressed', x, y, modifiers, count),
+      up: (x, y, modifiers, count) => mouse('mouseReleased', x, y, modifiers, count),
+      reload: () => send('Page.reload'),
+      async drop(path, x, y) {
+        const data = { items: [], files: [path], dragOperationsMask: 1 }
+        for (const type of ['dragEnter', 'dragOver', 'drop']) await send('Input.dispatchDragEvent', { type, x, y, data })
+      },
       type: text => send('Input.insertText', { text }),
       async press(key, modifiers = 0) {
         const codes = { Tab: 9, Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }

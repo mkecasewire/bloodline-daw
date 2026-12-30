@@ -90,7 +90,7 @@ pub fn Model.idea_request(m: Model) -> str {
     let parts = [IdeaPart { part: std.text.lower(PARTS[i]), variation: x.seeds[i] } for i in 0..4 if x.parts[i]]
     std.json.encode(IdeaRequest {
         style: x.style, mode: std.text.lower(MODES[x.mode.to_u64()]), tonic: x.tonic, bars: x.bars, density, complexity
-        seed: x.seed, bpm: m.bpm(), gain: PART_GAIN, parts
+        seed: x.seed, bpm: m.tempo_here().bpm, gain: PART_GAIN, parts
     })
 }
 
@@ -320,7 +320,7 @@ pub fn draw_ideas(mut v: ui.View<Msg>, m: Model) {
 priv fn draw_idea(mut v: ui.View<Msg>, m: Model, x: Ideas) {
     let small = ui.Font.sized(11.0, 0)
     write(mut v, "Ideas", 16.0, 10.0, 100.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-    write(mut v, "at ${tempo_text(m.bpm())}, the tempo of the song", FIELD_X, 12.0, IDEAS_W - FIELD_X - 16.0, 14.0, DIM_TEXT, small)
+    write(mut v, "at ${tempo_text(m.tempo_here().bpm)}, the tempo of the song", FIELD_X, 12.0, IDEAS_W - FIELD_X - 16.0, 14.0, DIM_TEXT, small)
     let labels: [(str, f64); 6] = [("Style", 41.0), ("Key", 71.0), ("Bars", 101.0), ("Feel", 131.0), ("Parts", 161.0), ("Add as", 279.0)]
     for (label, y) in labels { write(mut v, label, 16.0, y, 56.0, 14.0, TEXT, small) }
     let percent = (x.progress * 100.0).to_u32()

@@ -1,0 +1,280 @@
+/// The tempo of a song and its changes. This is the one place that converts between beats and seconds.
+namespace session
+
+/// Most tempos, and most time signatures, in a project.
+pub const MAX_CHANGES: u64 = 1000
+
+// How many beats before a jump a ramp arrives, if an edit makes the two meet.
+priv const JUMP: f64 = 0.001
+
+/// A tempo that holds from its beat until the next one.
+@derive(Copy, Eq, Show, std.Json)
+pub struct TempoPoint {
+    pub beat: f64
+    pub bpm: f64
+    /// The tempo gets here in a straight line over the beats since the one before, instead of all at once.
+    pub ramp: bool = false
+}
+
+/// All tempos of a song, the first of them on beat 0. In a file it is just a number while there is only one.
+@derive(Eq)
+pub struct Tempo {
+    priv points: Vec<TempoPoint>
+    // The second each of them comes on.
+    priv seconds: Vec<f64>
+}
+
+impl std.Json for Tempo {
+    fn to_json(x: Tempo, mut out: [u8], mut at: u64) {
+        if x.points.len() == 1 { std.Json.to_json(x.points[0].bpm, mut out, mut at) } else { std.Json.to_json(x.points, mut out, mut at) }
+    }
+    fn absent() -> Tempo fails { std.json.Bad } { Tempo.steady(std.Json.absent<f64>()?) }
+    fn from_json(bytes: [u8], mut at: u64) -> Tempo fails { std.json.Bad } { Tempo.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Tempo fails { std.json.Bad } {
+        if is_list(bytes, at) { Tempo.of(std.Json.from_json_at<Vec<TempoPoint>>(bytes, mut at, depth)?) } else {
+            Tempo.steady(std.Json.from_json_at<f64>(bytes, mut at, depth)?)
+        }
+    }
+}
+
+// Whether the value there begins with a bracket, after any spaces.
+priv fn is_list(bytes: [u8], at: u64) -> bool {
+    for b in bytes[std.num.min(at, bytes.len())..] {
+        if b != 32 && b != 10 && b != 13 && b != 9 { return b == 91 }
+    }
+    false
+}
+
+// Seconds from tempo `a` until `x` beats later, on the way to tempo `b` after `n` beats. Its own small copy is in engine/tempo.blood.
+priv fn ramp_seconds(a: f64, b: f64, n: f64, x: f64) -> f64 {
+    let rise = (b - a) / n
+    if rise == 0.0 { x * 60.0 / a } else { 60.0 / rise * std.f64.log1p(rise * x / a) }
+}
+
+// The reverse of `ramp_seconds`.
+priv fn ramp_beats(a: f64, b: f64, n: f64, s: f64) -> f64 {
+    let rise = (b - a) / n
+    if rise == 0.0 { s * a / 60.0 } else { a / rise * std.f64.expm1(rise * s / 60.0) }
+}
+
+// How many of the numbers, which rise, are not above `x`; at least one.
+priv fn reached(n: u64, x: f64, at: |u64| -> f64) -> u64 {
+    let low: u64 = 1
+    let high = n
+    while low < high {
+        let mid = (low + high) / 2
+        if at(mid) <= x { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+/// One tempo all through.
+pub fn Tempo.steady(bpm: f64) -> Tempo { Tempo { points: [TempoPoint { beat: 0.0, bpm }], seconds: [0.0] } }
+
+/// Tempos in order, the first of them on beat 0. `.None` if they cannot be those of a song.
+pub fn Tempo.new(move points: Vec<TempoPoint>) -> Option<Tempo> {
+    let made = Tempo.of(move points)
+    if made.is_valid() { .Some(move made) } else { .None }
+}
+
+// `points` may come from a file; `is_valid` tells whether the result can be used.
+fn Tempo.of(move points: Vec<TempoPoint>) -> Tempo {
+    let seconds: Vec<f64> = Vec.with_capacity(points.len())
+    let now: f64 = 0.0
+    for i in 0..points.len() {
+        if i > 0 {
+            let (a, b) = (points[i - 1], points[i])
+            now += ramp_seconds(a.bpm, if b.ramp { b.bpm } else { a.bpm }, b.beat - a.beat, b.beat - a.beat)
+        }
+        seconds.push(now)
+    }
+    Tempo { points, seconds }
+}
+
+fn Tempo.is_valid(t: Tempo) -> bool {
+    if t.points.is_empty() || t.points.len() > MAX_CHANGES || t.points[0].beat != 0.0 || t.points[0].ramp { return false }
+    for i in 0..t.points.len() {
+        let p = t.points[i]
+        if !within(p.bpm, MIN_BPM, MAX_BPM) || !within(p.beat, 0.0, MAX_BEATS) { return false }
+        if i > 0 && p.beat - t.points[i - 1].beat <= TOUCH { return false }
+    }
+    true
+}
+
+/// Every tempo in order, the first on beat 0.
+pub fn Tempo.points(t: Tempo) -> [TempoPoint] { t.points.view_of() }
+
+/// The tempo the song begins with.
+pub fn Tempo.start(t: Tempo) -> f64 { t.points[0].bpm }
+
+/// Whether the song keeps its first tempo.
+pub fn Tempo.is_steady(t: Tempo) -> bool { t.points.len() == 1 }
+
+// The last point at or before a beat, or the first one.
+fn Tempo.index(t: Tempo, beat: f64) -> u64 { reached(t.points.len(), beat) { i => t.points[i].beat } - 1 }
+
+// Whether the tempo moves from point `i` to the next.
+priv fn Tempo.moves(t: Tempo, i: u64) -> bool { i + 1 < t.points.len() && t.points[i + 1].ramp && t.points[i + 1].bpm != t.points[i].bpm }
+
+/// The change in force at a beat: the last one at or before it.
+pub fn Tempo.change(t: Tempo, beat: f64) -> TempoPoint { t.points[t.index(beat + TOUCH)] }
+
+/// How fast the song plays at a beat.
+pub fn Tempo.at(t: Tempo, beat: f64) -> f64 {
+    let i = t.index(beat)
+    let a = t.points[i]
+    if !t.moves(i) || beat <= a.beat { return a.bpm }
+    let b = t.points[i + 1]
+    a.bpm + (b.bpm - a.bpm) * (beat - a.beat) / (b.beat - a.beat)
+}
+
+/// Whether the song keeps one tempo between two beats.
+pub fn Tempo.holds(t: Tempo, from: f64, to: f64) -> bool {
+    let i = t.index(from + TOUCH)
+    let bpm = t.points[i].bpm
+    if t.moves(i) { return false }
+    for p in t.points[i + 1..] {
+        if p.beat >= to - TOUCH { break }
+        if p.bpm != bpm { return false }
+        i += 1
+        if t.moves(i) { return false }
+    }
+    true
+}
+
+/// The second of the song a beat falls on. Before beat 0 the first tempo goes on.
+pub fn beats_to_seconds(beat: f64, tempo: Tempo) -> f64 {
+    let i = tempo.index(beat)
+    let a = tempo.points[i]
+    let x = beat - a.beat
+    if x <= 0.0 || !tempo.moves(i) { return tempo.seconds[i] + x * 60.0 / a.bpm }
+    let b = tempo.points[i + 1]
+    tempo.seconds[i] + ramp_seconds(a.bpm, b.bpm, b.beat - a.beat, x)
+}
+
+/// The beat at a second of the song. The reverse of `beats_to_seconds`.
+pub fn seconds_to_beats(second: f64, tempo: Tempo) -> f64 {
+    let i = reached(tempo.points.len(), second) { i => tempo.seconds[i] } - 1
+    let a = tempo.points[i]
+    let s = second - tempo.seconds[i]
+    if s <= 0.0 || !tempo.moves(i) { return a.beat + s * a.bpm / 60.0 }
+    let b = tempo.points[i + 1]
+    a.beat + ramp_beats(a.bpm, b.bpm, b.beat - a.beat, s)
+}
+
+/// Seconds between two beats.
+pub fn Tempo.between(t: Tempo, from: f64, to: f64) -> f64 {
+    let i = t.index(from)
+    // Within one tempo, without the rounding of two long times.
+    if t.index(to) == i && !t.moves(i) { return (to - from) * 60.0 / t.points[i].bpm }
+    beats_to_seconds(to, t) - beats_to_seconds(from, t)
+}
+
+/// The beat `seconds` after a beat, or before it if negative.
+pub fn Tempo.after(t: Tempo, from: f64, seconds: f64) -> f64 {
+    let i = t.index(from)
+    if !t.moves(i) {
+        let to = from + seconds * t.points[i].bpm / 60.0
+        if t.index(to) == i { return to }
+    }
+    seconds_to_beats(beats_to_seconds(from, t) + seconds, t)
+}
+
+// With this point, in place of one on the same beat.
+fn Tempo.with(t: Tempo, p: TempoPoint) -> Tempo {
+    let points = [x for x in t.points if (x.beat - p.beat).abs() > TOUCH]
+    points.push(p)
+    points.sort_by { a, b => a.beat.cmp(b.beat) }
+    Tempo.of(move points)
+}
+
+// The tempo just before a beat.
+priv fn Tempo.before(t: Tempo, beat: f64) -> f64 {
+    let i = t.index(beat - TOUCH)
+    if !t.moves(i) { return t.points[i].bpm }
+    let b = t.points[i + 1]
+    if b.beat <= beat + TOUCH { b.bpm } else { t.at(beat) }
+}
+
+// Adds the tempo between two beats to `out`, moved by `by`. `arrives` is where a ramp in what is there gets to, and the
+// answer the same for what comes next: its last tempo and that just before.
+priv fn Tempo.lay(t: Tempo, mut out: Vec<TempoPoint>, from: f64, to: f64, by: f64, arrives: Option<(f64, f64)>) -> Option<(f64, f64)> {
+    if to <= from { return arrives }
+    let i = t.index(from + TOUCH)
+    let first = if t.moves(i) { t.at(from) } else { t.points[i].bpm }
+    let slides = arrives is .Some((bpm, _)) && bpm == first
+    // A ramp cannot end in a jump, so it arrives just before.
+    if !slides && arrives is .Some((_, bpm)) { out.push(TempoPoint { beat: from + by - JUMP, bpm, ramp: true }) }
+    out.push(TempoPoint { beat: from + by, bpm: first, ramp: slides })
+    for p in t.points { if p.beat > from + TOUCH && p.beat < to - TOUCH { out.push(TempoPoint { beat: p.beat + by, ..p }) } }
+    if t.moves(t.index(to - TOUCH)) { .Some((t.before(to), t.at(to - JUMP))) } else { .None }
+}
+
+// Follows an edit of the whole song. A gap goes on with the tempo before it.
+fn Tempo.rippled(t: Tempo, edit: Ripple, from: f64, to: f64) -> Tempo {
+    if t.is_steady() { return t.clone() }
+    let end = std.f64.INFINITY
+    let long = to - from
+    let out: Vec<TempoPoint> = []
+    match edit {
+        .Insert => {
+            let arrives = t.lay(mut out, 0.0, from, 0.0, .None)
+            out.push(TempoPoint { beat: from, bpm: t.before(from), ramp: arrives.is_some() })
+            t.lay(mut out, from, end, long, .None)
+        }
+        .Remove => {
+            let arrives = t.lay(mut out, 0.0, from, 0.0, .None)
+            t.lay(mut out, to, end, -long, arrives)
+        }
+        .Repeat => {
+            let arrives = t.lay(mut out, 0.0, to, 0.0, .None)
+            arrives = t.lay(mut out, from, to, long, arrives)
+            t.lay(mut out, to, end, long, arrives)
+        }
+    }
+    // Without the points that change nothing.
+    let kept: Vec<TempoPoint> = [out[0]]
+    for i in 1..out.len() {
+        let leads = i + 1 < out.len() && out[i + 1].ramp && out[i + 1].bpm != out[i].bpm
+        if out[i].bpm != kept[kept.len() - 1].bpm || leads { kept.push(out[i]) }
+    }
+    Tempo.of(move kept)
+}
+
+/// Changes the tempo from a beat on, until the next change; one that is there already on that beat is replaced. `bpm` is
+/// clamped to 20 to 400. With `ramp` the tempo moves there in a straight line from the change before; that on beat 0 never
+/// does. False beyond `MAX_CHANGES`, during a take, for a beat outside 0 to `MAX_BEATS`, and if something cannot follow: a
+/// cell of the clip launcher, or a clip that follows the tempo, which needs one tempo from its start to its end.
+pub fn Session.set_tempo(mut s: Session, beat: f64, bpm: f64, ramp: bool) -> bool {
+    if !bpm.is_finite() || !within(beat, 0.0, MAX_BEATS) || s.take.is_some() { return false }
+    // Close to a change means that change.
+    let near = s.p.bpm.change(beat).beat
+    let at = if (near - beat).abs() <= TOUCH { near } else { beat }
+    let tempo = s.p.bpm.with(TempoPoint { beat: at, bpm: std.f64.clamp(bpm, MIN_BPM, MAX_BPM), ramp: ramp && at > 0.0 })
+    if !tempo.is_valid() { return false }
+    let before = s.p.clone()
+    s.p.bpm = move tempo
+    finish(mut s, move before)
+}
+
+/// Takes away the tempo change on a beat, so that the one before goes on. False if there is none, for beat 0 and as in
+/// `set_tempo`.
+pub fn Session.delete_tempo(mut s: Session, beat: f64) -> bool {
+    let p = s.p.bpm.change(beat)
+    if s.take.is_some() || p.beat == 0.0 || (p.beat - beat).abs() > TOUCH { return false }
+    let before = s.p.clone()
+    s.p.bpm = Tempo.of([x for x in s.p.bpm.points if x.beat != p.beat])
+    finish(mut s, move before)
+}
+
+/// Replaces all tempos and time signatures as one edit. Both lists are in order, the first on beat 0 and in bar 0. False for
+/// lists that a song cannot have, during a take, and if something cannot follow, as in `set_tempo`.
+pub fn Session.set_time(mut s: Session, move tempos: Vec<TempoPoint>, move signatures: Vec<Signature>) -> bool {
+    let .Some(tempo) = Tempo.new(move tempos) else { return false }
+    let meter = Meter.of(move signatures)
+    if s.take.is_some() || !meter.is_valid() { return false }
+    let before = s.p.clone()
+    s.p.bpm = tempo
+    s.p.beats_per_bar = move meter
+    finish(mut s, move before)
+}

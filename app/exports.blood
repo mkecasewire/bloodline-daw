@@ -155,7 +155,7 @@ pub fn app_import_cancel(handle: u64, id: u32) -> bool {
 pub fn app_save(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    let json = s.model.song.save()
+    let json = s.model.saved()
     let need = json.len()
     if out.len() >= need {
         for i in 0..need { out[i] = json.byte(i) }

@@ -7,6 +7,9 @@ pub struct Arrangement {
     pub name: str = ""
     pub bpm: f64 = DEFAULT_BPM
     pub beats_per_bar: u32 = 4
+    /// Every tempo and every time signature, the first on beat 0, if one of them changes. They take the place of the two above.
+    pub tempos: Vec<TempoPoint> = []
+    pub signatures: Vec<Signature> = []
     pub loop_on: bool = false
     pub loop_start: f64 = 0.0
     pub loop_end: f64 = 16.0
@@ -35,14 +38,17 @@ pub fn new_device(id: u32, kind: u32) -> Device {
 /// Values out of range are clamped and clips are cut to their sample. Left out are clips without a complete sample or
 /// a known track, and what a later clip on the same track covers; groups that are not above their members, sends to
 /// anything but a return, lanes without a control, and what an effect follows if that is unknown or goes in a circle. False, changing nothing, beyond the project's limits, for an
-/// invalid device, note, tempo or pitch of a clip, and during a take.
+/// invalid device, note, tempo or pitch of a clip, for tempos or signatures that a song cannot have, and during a take.
 pub fn Session.arrange(mut s: Session, move a: Arrangement) -> bool {
     if s.take.is_some() || a.tracks.len() > MAX_TRACKS || a.clips.len() + a.note_clips.len() > MAX_CLIPS || a.rows.len() > MAX_ROWS { return false }
+    let tempo = if a.tempos.is_empty() { Tempo.steady(finite(a.bpm, MIN_BPM, MAX_BPM)) } else { Tempo.new(a.tempos.clone()) ?? return false }
+    let meter = if a.signatures.is_empty() { Meter.steady(std.num.clamp(a.beats_per_bar, 1, MAX_BEATS_PER_BAR)) } else { Meter.of(a.signatures.clone()) }
+    if !meter.is_valid() { return false }
     let before = s.p.clone()
     let start = finite(a.loop_start, 0.0, MAX_BEATS - MIN_LOOP)
     s.p = Project {
-        name: clean_name(a.name) ?? "Untitled", bpm: finite(a.bpm, MIN_BPM, MAX_BPM)
-        beats_per_bar: std.num.clamp(a.beats_per_bar, 1, MAX_BEATS_PER_BAR), loop_on: a.loop_on, loop_start: start
+        name: clean_name(a.name) ?? "Untitled", bpm: tempo
+        beats_per_bar: meter, loop_on: a.loop_on, loop_start: start
         loop_end: finite(a.loop_end, start + MIN_LOOP, MAX_BEATS), master_gain: finite(a.master_gain, 0.0, MAX_GAIN)
         metronome: before.metronome, next_id: before.next_id, ..empty_project()
     }
@@ -54,6 +60,7 @@ pub fn Session.arrange(mut s: Session, move a: Arrangement) -> bool {
     keep_known(mut main)
     renew_parts(mut s.p, mut main)
     s.p.main_effects = main.effects.clone()
+    place_followed(mut s.p, old)
     place_keys(mut s.p, old)
     s.p.main_lanes = fitted_lanes(s.p, 0, main.lanes)
 
@@ -74,7 +81,7 @@ pub fn Session.arrange(mut s: Session, move a: Arrangement) -> bool {
     kept.sort_by { a, b =>
         if a.track != b.track { a.track.cmp(b.track) } else if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal }
     }
-    let bpm = s.p.bpm
+    let bpm = s.p.bpm.clone()
     for i in 1..kept.len() {
         let start = kept[i].start
         if kept[i - 1].track == kept[i].track && kept[i - 1].end(bpm) > start + TOUCH { keep_head(mut kept[i - 1], start, bpm) }
@@ -187,6 +194,18 @@ priv fn place_keys(mut p: Project, old: [u32]) {
         set_key(mut p, i, k, key, before)
         if !keys_fit(p) { set_key(mut p, i, k, 0, false) }
     }
+}
+
+// Gives the motions the new ids of the tracks they follow. If any would go round in a circle, all that follow end.
+priv fn place_followed(mut p: Project, old: [u32]) {
+    let ids = [(old[i], p.tracks[i].id) for i in 0..std.num.min(old.len(), p.tracks.len())]
+    for t in mut p.tracks { rename_followed(mut t, ids) }
+    for d in mut p.main_effects { for x in mut d.motions { x.track = renamed(ids, x.track) } }
+    for t in p.tracks { if heard_by(t).view_of().any({ id => has(fed_by(p, t.id), id) }) { drop_followed(mut p); return } }
+}
+
+priv fn drop_followed(mut p: Project) {
+    for t in mut p.tracks { edit_motions(mut t) { mut all => all.retain { x => x.shape != catalog.FOLLOW } } }
 }
 
 // `row` is that of a track, or the number of tracks for the main track.

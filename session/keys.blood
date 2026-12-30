@@ -1,4 +1,4 @@
-/// Keys: a track whose sound an effect on another track, or on the main track, follows.
+/// Keys: a track whose sound an effect or a motion on another track, or on the main track, follows.
 namespace session
 
 /// Lets an effect follow another track instead of its own sound, or its own again with 0. `before` takes that track
@@ -21,6 +21,42 @@ pub fn Session.key_choices(s: Session, id: u32) -> Vec<u32> {
     choices
 }
 
+/// The tracks, groups and returns whose sound can move a control. An effect, a level and a pan can also follow their own
+/// track, but an instrument would hear itself.
+pub fn Session.follow_choices(s: Session, id: Control) -> Vec<u32> {
+    if limits_of(s.p, id).is_none() { return [] }
+    let owner = if id.target != 0 && s.device(id.target).is_some() { owner_of(s.p, id.target) } else { id.track }
+    if owner == 0 { return [t.id for t in s.p.tracks] }
+    let after = fed_by(s.p, owner)
+    [t.id for t in s.p.tracks if !has(after, t.id) || (t.id == owner && !is_player(s.p, owner, id.target))]
+}
+
+// The track that holds a device, or 0 for the main track.
+priv fn owner_of(p: Project, device: u32) -> u32 {
+    for t in p.tracks { if track_devices(t).any({ d => d.id == device }) { return t.id } }
+    0
+}
+
+// Whether this device is the instrument of the track.
+priv fn is_player(p: Project, track: u32, device: u32) -> bool {
+    if track_index(p, track) is .Some(i) && p.tracks[i].instrument is .Some(d) { d.id == device } else { false }
+}
+
+// The tracks that the motions of a track follow, apart from itself.
+priv fn heard_by(t: Track) -> Vec<u32> {
+    let found: Vec<u32> = []
+    add_followed(mut found, t.motions)
+    for x in t.sends { add_followed(mut found, x.motions) }
+    if t.instrument is .Some(d) { add_followed(mut found, d.motions) }
+    for d in t.effects { add_followed(mut found, d.motions) }
+    found.retain { id => id != t.id }
+    found
+}
+
+priv fn add_followed(mut found: Vec<u32>, all: Vec<Motion>) { for x in all { if x.track != 0 { found.push(x.track) } } }
+
+priv fn goes_on(x: Motion, ids: [u32]) -> bool { x.shape != catalog.FOLLOW || has(ids, x.track) }
+
 // Every track that gets sound or a key from this one, through any number of others, and the track itself.
 priv fn fed_by(p: Project, id: u32) -> Vec<u32> {
     let found: Vec<u32> = [id]
@@ -34,7 +70,7 @@ priv fn fed_by(p: Project, id: u32) -> Vec<u32> {
                 if t.group != 0 { to.push(t.group) }
                 for x in t.sends { to.push(x.to) }
             }
-            if t.effects.view_of().any({ d => d.key == from }) { to.push(t.id) }
+            if t.effects.view_of().any({ d => d.key == from }) || has(heard_by(t), from) { to.push(t.id) }
         }
         for x in to { if !has(found, x) { found.push(x) } }
     }
@@ -44,16 +80,20 @@ priv fn fed_by(p: Project, id: u32) -> Vec<u32> {
 // Whether no key makes sound go round in a circle. Groups and sends alone cannot.
 priv fn keys_fit(p: Project) -> bool {
     for t in p.tracks {
-        if !t.effects.view_of().any({ d => d.key != 0 }) { continue }
+        let moved = heard_by(t)
+        if moved.is_empty() && !t.effects.view_of().any({ d => d.key != 0 }) { continue }
         let after = fed_by(p, t.id)
-        if t.effects.view_of().any({ d => d.key != 0 && has(after, d.key) }) { return false }
+        if moved.any({ id => has(after, id) }) || t.effects.view_of().any({ d => d.key != 0 && has(after, d.key) }) { return false }
     }
     true
 }
 
-// An effect whose key track is gone follows its own sound again.
+// An effect whose key track is gone follows its own sound again, and a motion that has nothing to follow ends.
 priv fn prune_keys(mut p: Project) {
     let ids = [t.id for t in p.tracks]
+    for t in mut p.tracks { edit_motions(mut t) { mut all => all.retain { x => goes_on(x, ids) } } }
+    p.main_motions.retain { x => goes_on(x, ids) }
+    for d in mut p.main_effects { d.motions.retain { x => goes_on(x, ids) } }
     for t in mut p.tracks { for d in mut t.effects { prune_key(mut d, ids) } }
     for d in mut p.main_effects { prune_key(mut d, ids) }
 }

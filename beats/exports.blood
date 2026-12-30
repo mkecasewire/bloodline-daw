@@ -6,10 +6,10 @@ namespace beats
 pub fn beats_open(rate: f32, bar: u32) -> u64 {
     if !(bar is 0 | 3 | 4 | 6) { return 0 }
     let .Some(f) = move Follower.new(rate) else { return 0 }
-    std.hot.box_new<Job>(Job { bar, follower: move f, words: [] })
+    std.hot.box_new<Job>(Job { hints: Hints { beats_per_bar: bar }, follower: move f, words: [] })
 }
 
-priv struct Job { bar: u32, follower: Follower, words: Vec<f64> }
+priv struct Job { hints: Hints, follower: Follower, words: Vec<f64> }
 
 /// Takes the next piece, with an empty right channel for mono.
 @export("beats_feed")
@@ -19,14 +19,26 @@ pub fn beats_feed(h: u64, left: [f32], right: [f32]) -> bool {
     job.words.is_empty() && job.follower.feed(left, right)
 }
 
+/// Says what a person knows before `beats_finish`, also to search again: beats in a bar and seconds from beat to beat, or 0
+/// to find out, then the rising seconds of known beats. False, changing nothing, if there are fewer than two numbers.
+@export("beats_hint")
+pub fn beats_hint(h: u64, words: [f64]) -> bool {
+    let .Some(job) = std.hot.try_box_take<Job>(h) else { return false }
+    defer { std.hot.box_put<Job>(h, move job) }
+    if words.len() < 2 || !whole(words[0], 0.0, 6.0) { return false }
+    job.hints = Hints { beats_per_bar: words[0].to_u32(), step: words[1], set: [SetBeat { time: t } for t in words[2..]] }
+    job.words = []
+    true
+}
+
 /// Returns the words needed and writes them if they fit: beats in a bar, the number of beats, their seconds, their places
-/// in the bar, and for each stretch its beats and how clear they are. Nothing can be fed afterwards.
+/// in the bar, and for each stretch its beats and how clear they are. 0 if the hints make no sense. Nothing can be fed until the next hint.
 @export("beats_finish")
 pub fn beats_finish(h: u64, mut out: [f64]) -> u32 {
     let .Some(job) = std.hot.try_box_take<Job>(h) else { return 0 }
     defer { std.hot.box_put<Job>(h, move job) }
     if job.words.is_empty() {
-        let .Some(b) = job.follower.finish(Hints { beats_per_bar: job.bar }) else { return 0 }
+        let .Some(b) = job.follower.finish(job.hints) else { return 0 }
         job.words = b.to_words()
     }
     give(job.words, mut out)

@@ -11,10 +11,11 @@ const SHORTEST_MS = 150
  * every note that was sent, with its time in seconds on the audio clock of `context`; `type` is `on` or `off`. A pitch held
  * on several keyboards is one note, which ends with the last of them. `onWheels({ bend, modulation, time })` hears every
  * move of the wheels in the same way. `onKeys({ octave, velocity })` hears
- * about the computer keys, `onDevices(names)` about MIDI keyboards and `report(text)` about problems.
+ * about the computer keys, `onDevices(names)` about MIDI keyboards, `onGone(names)` about those that were just unplugged, none once all are back,
+ * and `report(text)` about problems.
  * Create it before the UI host, so that a key that is a note never becomes a shortcut.
  */
-export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys, onDevices, report }) {
+export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys, onDevices, onGone = () => {}, report }) {
   let track = 0
   // Pitch to the keyboards that hold it, for the notes that sound.
   const held = new Map()
@@ -74,13 +75,24 @@ export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys
     play(track, written, 0, false)
   }
 
+  // The names of the MIDI keyboards, and of those that were here before.
+  let names = []
+  let gone = []
+
   const input = createNoteInput({
     context,
     onNote: receive,
     onControl: control,
     onRelease: release,
     onKeyboard: ({ octave, velocity }) => onKeys({ octave, velocity }),
-    onDevices: (devices) => onDevices(devices.map(({ name }) => name)),
+    onDevices(devices) {
+      const now = devices.map(({ name }) => name)
+      const missing = [...new Set([...gone, ...names])].filter((name) => !now.includes(name))
+      if (missing.join('\n') !== gone.join('\n')) onGone(missing)
+      gone = missing
+      names = now
+      onDevices(now)
+    },
     onProblem: report,
   })
 

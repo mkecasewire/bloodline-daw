@@ -59,7 +59,7 @@ priv fn control_as(t: Track, role: Role) -> Option<Control> {
 }
 
 // The spans of clips and where they go. `pairs` holds each clip as it was and as it is now.
-priv fn spans_of(pairs: [(Clip, Clip)], bpm: f64) -> Vec<Span> {
+priv fn spans_of(pairs: [(Clip, Clip)], bpm: Tempo) -> Vec<Span> {
     let all = [Span { track: a.track, from: a.start, to: a.start + b.end(bpm) - b.start, onto: b.track, by: b.start - a.start } for (a, b) in pairs]
     all.sort_by { x, y =>
         if x.track != y.track { x.track.cmp(y.track) } else if x.onto != y.onto { x.onto.cmp(y.onto) } else { (x.from + x.by).cmp(y.from + y.by) }

@@ -1,0 +1,172 @@
+/// Changes of the tempo and the time signature within the song: their menu, and their flags in the Main row.
+namespace app
+
+/// What the menu and the flags ask for. All of it is about the place of the start marker.
+@derive(Copy)
+pub enum TimeMsg {
+    Open
+    /// Moves the start marker to a change and opens the menu there.
+    Go { beat: f64 }
+    /// A new tempo from the marker on, typed in the tempo field.
+    Tempo
+    Signature { beats: u32 }
+    /// Turns a jump to the tempo in force into a slide from the one before, or back.
+    Glide
+    DeleteTempo
+    DeleteSignature
+}
+
+/// Why the launcher and changes exclude each other.
+pub const ONE_TEMPO: str = "The clip launcher needs one tempo and one time signature for the whole song, so it works only without changes of them."
+// Beats closer than this are the same place.
+priv const SAME_BEAT: f64 = 0.000001
+priv const TIME_W: f64 = 230.0
+// Room for a character of a flag.
+priv const CHAR_W: f64 = 6.5
+
+/// Handles a message of the menu or of a flag.
+pub fn on_time(mut m: Model, msg: TimeMsg) {
+    let here = m.tempo_here()
+    let bar = m.bars().change(m.marker).bar
+    match msg {
+        .Open => open_time(mut m, m.x_of(m.marker))
+        .Go { beat } => { m.marker = beat; open_time(mut m, m.x_of(beat)) }
+        .Tempo => {
+            m.menu = .None
+            if (here.beat - m.marker).abs() > SAME_BEAT {
+                // On a slide the new point lies on its line until another tempo is typed.
+                let next = m.bpm().points().find_index({ p => p.beat > m.marker })
+                let sliding = next is .Some(i) && m.bpm().points()[i].ramp
+                let bpm = m.bpm().at(m.marker)
+                if !m.song.set_tempo(m.marker, bpm, sliding) { m.notice = refused(m, m.marker, bpm); return }
+            }
+            m.start_edit(.Tempo)
+        }
+        .Signature { beats } => {
+            m.menu = .None
+            let from = std.f64.floor(m.bars().bars(m.marker) + 0.000001).to_u32()
+            if !m.song.set_signature(from, beats) { m.notice = refused(m, m.marker, here.bpm) }
+        }
+        .Glide => if !m.song.set_tempo(here.beat, here.bpm, !here.ramp) { m.notice = refused(m, here.beat, here.bpm) }
+        .DeleteTempo => {
+            m.menu = .None
+            if !m.song.delete_tempo(here.beat) { m.notice = refused(m, here.beat, here.bpm) }
+        }
+        .DeleteSignature => {
+            m.menu = .None
+            if !m.song.delete_signature(bar) { m.notice = refused(m, m.marker, here.bpm) }
+        }
+    }
+}
+
+priv fn open_time(mut m: Model, x: f64) { m.menu = .Time { x: TIMELINE_X + std.f64.max(0.0, x), y: m.h - STATUS_H } }
+
+/// Changes the tempo in force at the start marker, up to the next change, and says why if that cannot be.
+pub fn Model.change_bpm(mut m: Model, bpm: f64) -> bool {
+    let here = m.tempo_here()
+    if m.song.set_tempo(here.beat, bpm, here.ramp) { return true }
+    if bpm.is_finite() { m.notice = refused(m, here.beat, bpm) }
+    false
+}
+
+/// Changes the time signature in force at the start marker.
+pub fn Model.change_signature(mut m: Model, beats: u32) {
+    let bar = m.bars().change(m.marker).bar
+    if !m.song.set_signature(bar, beats) { m.notice = refused(m, m.marker, 0.0) }
+}
+
+// Why the song did not take this tempo from this beat on, or a time signature.
+priv fn refused(m: Model, beat: f64, bpm: f64) -> str {
+    if m.taking() { return stop_first("change the tempo or time signature") }
+    let p = m.song.project()
+    if !p.cells.is_empty() && beat > SAME_BEAT {
+        return ONE_TEMPO
+    }
+    let least = std.f64.INFINITY
+    let short: str = ""
+    for c in p.cells {
+        if c.clip is .Some(x) && x.tempo == 0.0 && x.dur < least {
+            least = x.dur
+            short = x.name.clone()
+        }
+    }
+    if least * bpm / 60.0 < session.MIN_CELL_BEATS {
+        let slowest = std.f64.ceil(session.MIN_CELL_BEATS * 60.0 / least * 100.0) / 100.0
+        return "The tempo cannot go below ${tempo_text(slowest)}: the cell “$short” would be shorter than a sixteenth of a beat."
+    }
+    for c in p.clips {
+        if c.tempo != 0.0 && c.end(p.bpm) > beat && (beat > c.start || !p.bpm.is_steady()) {
+            return "“${c.name}” follows the tempo, so the tempo cannot change while it plays or leave its range. Switch off Follow tempo for it first."
+        }
+    }
+    if p.clips.view_of().any({ c => c.tempo != 0.0 }) { return "A clip that follows the tempo cannot play that fast or slow." }
+    "The song cannot take that change."
+}
+
+/// The menu for the place of the start marker.
+pub fn time_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
+    let here = m.tempo_here()
+    let sign = m.bars().change(m.marker)
+    let start = m.bars().beat_of(std.f64.floor(m.bars().bars(m.marker) + 0.000001))
+    let count = 3.0f64 + if here.beat > 0.0 { 2.0 } else { 0.0 } + if sign.bar > 0 { 1.0 } else { 0.0 }
+    let (at, last) = (session.position_text(m.marker, m.bars()), session.position_text(here.beat, m.bars()))
+    let w = TIME_W
+    panel(mut v, m, x, y, w, count * ITEM_H) { mut v =>
+        item(mut v, "tempo", "Change the tempo at $at…", w, false, Msg.Time { msg: .Tempo })
+        if here.beat > 0.0 {
+            item(mut v, "glide", "Glide to ${tempo_text(here.bpm)} at $last", w, here.ramp, Msg.Time { msg: .Glide })
+            item(mut v, "delete-tempo", "Remove the tempo at $last", w, false, Msg.Time { msg: .DeleteTempo })
+        }
+        v.stack("label", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
+            write(mut v, "Time signature from bar ${ruler_label(start, m.bars())}", 10.0, 6.0, w - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        }
+        v.row("signatures", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
+            for n in 2u32..8 { v.row_ix(n.to_u64(), ui.Box { w: px(w / 6.0) }) { mut v =>
+                item(mut v, "signature", "$n/4", w / 6.0, sign.beats == n, Msg.Time { msg: .Signature { beats: n } })
+            } }
+        }
+        if sign.bar > 0 {
+            item(mut v, "delete-signature", "Remove the time signature at bar ${sign.bar + 1}", w, false, Msg.Time { msg: .DeleteSignature })
+        }
+    }
+}
+
+// Every beat where something changes, with what its flag says. None in a song that keeps its tempo and signature.
+priv fn changes(m: Model) -> Vec<(f64, str)> {
+    let out: Vec<(f64, str)> = []
+    if !m.bpm().is_steady() {
+        for p in m.bpm().points() { out.push((p.beat, "${if p.ramp { "to " } else { "" }}${short_number(p.bpm, 2)}")) }
+    }
+    if m.bars().is_steady() { return out }
+    for s in m.bars().signatures() {
+        let beat = m.bars().beat_of(s.bar.to_f64())
+        if out.view_of().find_index({ x => (x.0 - beat).abs() <= SAME_BEAT }) is .Some(i) { out[i].1 = "${out[i].1}  ${s.beats}/4" } else {
+            out.push((beat, "${s.beats}/4"))
+        }
+    }
+    out.sort_by { a, b => a.0.cmp(b.0) }
+    out
+}
+
+/// Draws a flag for each change in view, up to the next one.
+pub fn draw_changes(mut v: ui.View<Msg>, m: Model) {
+    let all = changes(m)
+    if all.is_empty() { return }
+    let w = m.timeline_w()
+    v.row("changes", ui.Box { w: px(w), h: px(21.0), pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let at: f64 = 0.0
+        for i in 0..all.len() {
+            let x = std.f64.floor(m.x_of(all[i].0))
+            let next = if i + 1 < all.len() { std.f64.floor(m.x_of(all[i + 1].0)) } else { std.f64.INFINITY }
+            let wide = std.f64.min(all[i].1.len().to_f64() * CHAR_W + 8.0, next - x - 1.0)
+            if x < at || x >= w || wide < 5.0 { continue }
+            let beat = all[i].0
+            v.row_ix(i, ui.Box { w: px(x - at + wide), h: px(17.0) }) { mut v =>
+                if x > at { v.stack("gap", ui.Box { w: px(x - at), h: px(17.0) }) { mut v => v.decorative() } }
+                let label = "${all[i].1} from ${session.position_text(beat, m.bars())}"
+                value_button(mut v, "flag", label, all[i].1, .Field, wide, 17.0, ui.Font.aligned(10.5, 0, .Center), Msg.Time { msg: .Go { beat } })
+            }
+            at = x + wide
+        }
+    }
+}

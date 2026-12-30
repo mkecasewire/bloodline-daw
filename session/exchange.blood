@@ -12,10 +12,10 @@ pub struct TrackPreview {
     pub length: f64
     /// The names of the recordings whose audio is not in the file. Their clips would be silent.
     pub missing: Vec<str>
-    /// The tempo the tracks were made at, if it is not that of this song. Clips keep their beats and recordings their
+    /// The tempo that the song of the tracks begins with, if its tempo is not that of this song. Clips keep their beats and recordings their
     /// speed, so a recording may then end early or run into the next clip.
     pub other_bpm: Option<f64>
-    /// The beats in a bar where the tracks were made, if this song has another number.
+    /// The beats in its first bar, if its time signatures are not those of this song.
     pub other_beats_per_bar: Option<u32>
     /// What there would be too many of. `add_tracks` refuses the file unless this is empty.
     pub too_many: Vec<str>
@@ -37,7 +37,7 @@ pub fn Session.export_tracks(s: Session, ids: [u32]) -> Option<str> {
     for t in mut tracks { t.sends.retain { x => has(sent, x.to) } }
     let small = Session.new()
     small.p = Project {
-        name: s.p.name.clone(), bpm: s.p.bpm, beats_per_bar: s.p.beats_per_bar, tracks
+        name: s.p.name.clone(), bpm: s.p.bpm.clone(), beats_per_bar: s.p.beats_per_bar.clone(), tracks
         clips: [c.clone() for c in s.p.clips if has(sent, c.track)], next_id: s.p.next_id, ..empty_project()
     }
     prune_lanes(mut small.p)
@@ -59,8 +59,8 @@ pub fn Session.preview_tracks(s: Session, file: [u8], audio: [u32]) -> TrackPrev
         clips: other.p.clips.len()
         length
         missing: [x.name.clone() for x in other.samples if !has(audio, x.id)]
-        other_bpm: if other.p.bpm == s.p.bpm { .None } else { .Some(other.p.bpm) }
-        other_beats_per_bar: if other.p.beats_per_bar == s.p.beats_per_bar { .None } else { .Some(other.p.beats_per_bar) }
+        other_bpm: if other.p.bpm == s.p.bpm { .None } else { .Some(other.p.bpm.start()) }
+        other_beats_per_bar: if other.p.beats_per_bar == s.p.beats_per_bar { .None } else { .Some(other.p.beats_per_bar.at(0.0)) }
         too_many: too_many(s, other, new)
     }
 }
@@ -107,11 +107,12 @@ pub fn Session.add_tracks(mut s: Session, file: [u8], samples: [(u32, u32)]) -> 
         if made.instrument is .Some(d) {
             made.instrument = .Some(Device { samples: [renamed(sources, id) for id in d.samples], ..d.clone() })
         }
-        if made.frozen is .Some(f) { made.frozen = .Some(Frozen { sample: renamed(sources, f.sample), ..f }) }
+        if made.frozen is .Some(f) { made.frozen = .Some(Frozen { sample: renamed(sources, f.sample), ..f.clone() }) }
         for d in mut made.effects {
             d.samples = [renamed(sources, id) for id in d.samples]
             d.key = renamed(rows, d.key)
         }
+        rename_followed(mut made, rows)
         s.p.tracks.push(move made)
     }
     for c in other.p.clips {
@@ -121,7 +122,7 @@ pub fn Session.add_tracks(mut s: Session, file: [u8], samples: [(u32, u32)]) -> 
     // The renders are right, even if a followed track did not come along or its audio has another id.
     for row in rows {
         let .Some(i) = track_index(s.p, row.1) else { continue }
-        if s.p.tracks[i].frozen is .Some(f) && !f.outdated { s.p.tracks[i].frozen = .Some(Frozen { key: key_mark(s.p, row.1), ..f }) }
+        if s.p.tracks[i].frozen.clone() is .Some(f) && !f.outdated { s.p.tracks[i].frozen = .Some(Frozen { key: key_mark(s.p, row.1), ..f }) }
     }
     check(finish(mut s, move before), "the tracks do not fit in the song")?
     [row.1 for row in rows]
