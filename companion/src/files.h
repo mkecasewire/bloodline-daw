@@ -12,7 +12,7 @@ bool audio_size (const std::string& path, uint64_t& size);
 bool audio_part (const std::string& path, uint64_t at, Bytes& part);
 /** Whether sets may be read. Off until this is called with true. */
 void allow_sets (bool on);
-/** Looks for `.als` files on the drives of this computer. `give` gets them as JSON objects with commas between, often none, and
+/** Looks for `.als` files on the drives of this computer, in the music, documents and desktop folders first. `give` gets them as JSON objects with commas between, often none, and
  *  ends the search by returning false. */
 void find_sets (const std::function<bool (const std::string&)>& give);
 
