@@ -127,11 +127,6 @@ pub fn Model.match_level(mut m: Model) {
 
 // Drawing
 
-priv fn turns_down(kind: u32) -> bool {
-    kind == catalog.COMPRESSOR || kind == catalog.LIMITER || kind == catalog.GATE || kind == catalog.DE_ESSER
-        || kind == catalog.MULTIBAND || kind == catalog.DYNAMIC_EQ || kind == catalog.DUCKER || kind == catalog.MAKE_ROOM
-}
-
 /// Whether a drawing stands right of the settings.
 priv fn has_drawing(kind: u32) -> bool { kind == catalog.DUCKER || kind == catalog.COMPRESSOR || kind == catalog.GATE }
 
@@ -146,7 +141,7 @@ pub fn draw_effect_meters(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let (has_b, _) = m.song.compared(d.device)
     let compare: f64 = 178.0 + (if has_b { 90.0 } else { 0.0 }) + (if has_b && m.w >= 1100.0 { 160.0 } else { 0.0 })
     let room = m.w - FILES_W - 370.0 - 64.0 - 40.0 - compare
-    let cuts = turns_down(x.kind)
+    let cuts = catalog.turns_down(x.kind)
     let matches = !output_settings(x).is_empty()
     let button_w: f64 = if matches && room >= 84.0 { 84.0 } else { 0.0 }
     let needle: f64 = if !cuts || room - button_w < 186.0 { 0.0 } else if room >= 566.0 { 256.0 } else { 186.0 }

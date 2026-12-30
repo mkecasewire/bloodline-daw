@@ -95,6 +95,10 @@ test "every setting of every effect reaches both ends" {
             press_on(mut r, "Bands", 0)
             press_on(mut r, "4", 0)
         }
+        if kind == catalog.DISTORTION {
+            press_on(mut r, "Bands", 0)
+            press_on(mut r, "Three", 0)
+        }
         for i in 0..catalog.param_count(kind) {
             let .Some(p) = catalog.param(kind, i) else { continue }
             assert value_at(p, 0.0) == p.min && value_at(p, 1.0) == p.max
@@ -328,7 +332,7 @@ test "make room asks for the track that needs it, and shows how far it turns dow
     assert !std.text.from_utf8_slice(bytes[..left])?.contains("Choose the track")
     press_on(mut r, "Effect sound", 0)
     press_on(mut r, "Only the consonants", 0)
-    assert r.m.song.device(id) is .Some(d) && d.params[catalog.MAKE_FROM] == 2000.0 && turns_down(d.kind)
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.MAKE_FROM] == 2000.0 && catalog.turns_down(d.kind)
 }
 
 test "a scale goes in front, and one of one's own begins with the notes of the scale before it" {
@@ -363,6 +367,8 @@ test "the offset of an arpeggiator has a menu with numbers below zero" {
     r.redraw()
     assert r.m.choices(notefx.ARP_OFFSET) == 17.0
     assert choice_text(catalog.NOTE_ARPEGGIATOR, notefx.ARP_OFFSET, -3.0) == "\u{2212}3" && choice_text(catalog.NOTE_ARPEGGIATOR, notefx.ARP_REPEATS, 0.0) == "Endless"
+    assert choice_text(catalog.SPACE, catalog.SPACE_SHAPE.to_u32(), 1.0) == "Cut off" && choice_text(catalog.SPACE, catalog.SPACE_START_IN.to_u32(), 0.0) == "ms"
+    assert choice_text(catalog.SPACE, catalog.SPACE_INTERVAL.to_u32(), 2.0) == "Fifth down"
     assert choice_text(catalog.NOTE_ARPEGGIATOR, notefx.ARP_STEP, 4.0) == "1/16" && choice_text(catalog.NOTE_SCALE, catalog.SCALE_SCALE, 13.0) == "Own notes"
 }
 

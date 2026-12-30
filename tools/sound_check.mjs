@@ -36,6 +36,33 @@ const songs = [
     effects: [{ id: 50, kind: 40, on: true, key: 102, key_before: true, params: [12, -45, 10, 150, 20, 12000, 0, 0, 100] }],
     lanes: [{ target: 50, param: 0, points: [{ beat: 0, value: 0 }, { beat: 1, value: 18 }] }],
   }, { mute: true, clips: [{ start: 0.5, dur: 0.4 }] }] },
+  // Effect 24 with its shimmer. Lanes move the decay and the size, freeze the space and make its tail swell.
+  { name: 'Space', live: true, project: { next_id: 100 }, tracks: [{
+    clips: [{ dur: 0.2 }, { start: 1, dur: 0.3 }],
+    effects: [{ id: 50, kind: 24, on: true, params: [2, 150, 5, 60, 1, 0, 0, 80, 40, 60, 20, 100, 30, 85, 60, 0, 40, 0] }],
+    lanes: [
+      { target: 50, param: 0, points: [{ beat: 0, value: 2 }, { beat: 1, value: 0.5 }] },
+      { target: 50, param: 1, points: [{ beat: 0, value: 150 }, { beat: 0.3, value: 60 }] },
+      { target: 50, param: 5, points: [{ beat: 0.4, value: 0 }, { beat: 0.4, value: 1 }, { beat: 0.7, value: 1 }, { beat: 0.7, value: 0 }] },
+      { target: 50, param: 6, points: [{ beat: 0.9, value: 0 }, { beat: 0.9, value: 2 }] },
+    ],
+  }] },
+  { name: 'Shifter with automation', live: true, stereo: true, project: { next_id: 100 }, tracks: [{
+    effects: [{ id: 50, kind: 26, on: true, params: [0, 100, 0, 440, 0, 0, 50, 60, 20, 80, 2, 50, 0.5, 0, 0] }],
+    lanes: [{ target: 50, param: 1, points: [{ beat: 0, value: -300 }, { beat: 1, value: 300 }] }],
+  }] },
+  { name: 'Shifter in time with a loop', live: true, project: { next_id: 100, loop_on: true, loop_start: 0.25, loop_end: 0.75 }, tracks: [{
+    effects: [{ id: 50, kind: 26, on: true, params: [0, 200, 0, 440, 0, 0, 0, 0, 20, 100, 1, 100, 0.5, 4, 1] }],
+  }] },
+  // Effect 34 with two bands. Lanes move the drive, the kind and the mix, and add the third band.
+  { name: 'Distortion', live: true, project: { next_id: 100 }, tracks: [{ clips: [{ dur: 1 }],
+    effects: [{ id: 50, kind: 34, on: true, params: [1, 2, 12, 0, 0, 9000, -90, 1, 0, 100, 0, 1, 20, 20, 110, 150, 5, 20, 0, 1, 2500, 9, 18, -3, 1] }],
+    lanes: [
+      { target: 50, param: 0, points: [{ beat: 0, value: 1 }, { beat: 1, value: 1 }, { beat: 1, value: 2 }] },
+      { target: 50, param: 1, points: [{ beat: 0, value: 2 }, { beat: 0.5, value: 2 }, { beat: 0.5, value: 11 }] },
+      { target: 50, param: 9, points: [{ beat: 0, value: 100 }, { beat: 1.5, value: 0 }] },
+      { target: 50, param: 17, points: [{ beat: 0, value: 0 }, { beat: 1, value: 48 }] },
+    ] }] },
 ]
 
 export const db = (value) => 20 * Math.log10(value)
