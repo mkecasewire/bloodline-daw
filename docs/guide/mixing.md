@@ -184,6 +184,7 @@ In a narrow window some of the numbers are left out.
 | **Duck to the beat** | Turn a track down on every beat. |
 | **Vocoder** | Make a synth speak with the voice from another track. |
 | **Filter** | Sweep, wobble or morph the tone with an LFO, envelope follower and drive. |
+| **Space** | Make a sound huge, let it shimmer, or hold it for ever. |
 | **Tremolo and pan** | Move level or stereo position in time with the song or at a free rate, with harmonic split and dynamic speed. |
 | **Rotating speaker** | Spin the sound through a horn and drum. Switch **Speed** between **Slow**, **Fast** and **Stop**, or adjust **Drive**, **Balance** and microphone placement. |
 
@@ -217,6 +218,26 @@ it takes to recover.
 - **Low-pass sweep** changes how much treble passes through. **High-pass sweep**
   changes how much bass passes through. Both move between the two cutoff
   frequencies and back over the sweep period.
+
+## Put a sound in a huge space
+
+**Space** is a reverb for ambient music, film and big ends of a phrase. Open **FX**, click **+ Add**, pick **Space** under
+**Space and voice** and choose a starting point with **Choose sound**.
+
+- **Decay** goes up to 60 seconds. **Size** sets how far the walls are apart.
+- **Shimmer** brings a part of the tail back at another pitch, and moves it again each time it goes round. Choose an octave or a
+  fifth, up or down, with **Pitch**.
+- **Freeze** holds what sounds in the space now, without end. Automate it to catch one chord. Turn on **Add sound** to
+  let new sound join in while it is frozen. It replaces old sound, so the space does not get louder.
+- **Tail** ends the space in another way. **Cut off** gives the big, short drums of the eighties. **Swells** rises and then
+  stops: put it on the last hit before a new part. **Tail length** sets how long both take, and does nothing for a tail that
+  **Fades out**. **Decay**, **Size** and **Shimmer** do not change these two.
+- **Damp highs** and **Damp lows** make one end of the sound die sooner. **Low cut** keeps the bass out of the space.
+- **Pre-delay** waits before the space starts. **Delay in** gives that time in notes instead, in time with the song.
+- **Duck** turns the space down while the sound plays, so words stay clear.
+- **Early sound** adds the first single echoes, **Density** smears the echoes together and **Movement** keeps them changing.
+
+After you stop, the last of a long tail fades out within 30 seconds.
 
 ## Make a synth speak
 
