@@ -959,6 +959,7 @@ The host formats the local date and time. A read-only tab shows the list without
 
 In a writable tab, save pending edits and keep a version before naming, loading the demo or importing a Live set.
 Do so right before the project is replaced, not when the demo or import starts: changes made meanwhile belong in it.
+While a project file is stored, `store.openProject` asks for the old project again at the end for the same reason.
 If saving fails, stop. In read-only tabs the demo and Live sets still open in memory without saving.
 Refuse restoration during a take. Otherwise, validate the saved bytes on a temporary surface, save the current
 project, stop playback, cancel the clip tool and drop cached samples. The store keeps the outgoing version while switching the project and its audio links together.

@@ -2391,7 +2391,7 @@ async function openProjectFile(file) {
     const mine = (opening = {})
     const stored = await store.openProject(json, samples, (count, total) => {
       status(`Storing the audio of ${file.name}: ${count} of ${total}…`)
-    })
+    }, () => projectJson(ui.handle))
     // The user started a new project in the meantime.
     if (opening !== mine) return
     opening = null
