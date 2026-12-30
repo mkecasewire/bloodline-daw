@@ -63,7 +63,7 @@ Run only what your change can break, once, when the work is finished. This table
 - **After a failure,** repeat only what failed: `blood test --failed`, `page_check --only`, `song_check --song`,
   `old_songs check 22`. Do not run a check again if nothing it reads has changed since it
   passed. After taking in `main` without conflicts, `blood check` is enough.
-- **Leave Blood's cache on.** It runs again only the tests that a change can reach. Never set `BLOOD_NO_VERDICT_CACHE` or delete the cache.
+- **Leave Blood's cache on.** It runs again only the tests that a change can reach, except in `app/`, where `-k` picks those you need. Never set `BLOOD_NO_VERDICT_CACHE` or delete the cache.
 - **Tests in a brief** say what to prove. One short test for each is enough, and each measurement is made once unless the brief says
   how often. If it takes over five minutes in all, leave the rest out and say so in the Result.
 - **Build** only for a check that needs `dist/`: `node tools/build.mjs engine` or `app` builds one part. Most tests in `web/` need both.
@@ -119,6 +119,10 @@ CI fails only for a reported increase of at least 25% at the median and at least
 - Tests sit beside the code in `*_tests.blood`. A test may not have the same name as a function.
 - One package that does not compile stops every command in the workspace.
 - Arithmetic traps on overflow, and so does converting an out-of-range float to an integer.
+- Names are shared by all files of a package, also those of tests. A new effect or instrument puts its own name into the names of its
+  functions, messages and tests (`shifter_reset`, not `reset_it`), or it clashes with another pull request.
+- An effect or instrument adds itself to lists that others extend too. If `main` conflicts only there, leave it: the maintainer joins
+  those lists with a script.
 - `pub` on exported items, `priv` on hidden ones, a one-line `///` comment on public items. No `unsafe`.
 
 ## Check the sound
