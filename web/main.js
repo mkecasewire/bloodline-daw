@@ -1060,6 +1060,8 @@ try {
   if (Number.isFinite(notesHeight)) opened.exports.app_notes_height(opened.handle, notesHeight)
   const ruler = settings.get('ruler')
   if (ruler === 0 || ruler === 1 || ruler === 2) opened.exports.app_ruler_mode(opened.handle, ruler)
+  const tours = settings.get('tours')
+  if (Number.isInteger(tours) && tours >= 0) opened.exports.app_tours(opened.handle, tours)
   const keys = settings.get('shortcuts')
   if (typeof keys === 'string') lend(opened.exports, [new TextEncoder().encode(keys)], (ptr, length) => opened.exports.app_set_key_changes(opened.handle, ptr, length))
   listenForKeys()
@@ -1842,6 +1844,7 @@ function saveBeforeLeaving() {
   settings.set('carryLanes', !!exports.app_carry(handle, 2))
   settings.set('notesHeight', exports.app_notes_height(handle, -1))
   settings.set('ruler', exports.app_ruler_mode(handle, 3))
+  settings.set('tours', exports.app_tours(handle, 32))
   const view = { zoom: exports.app_view(handle, 0), left: exports.app_view(handle, 1), top: exports.app_view(handle, 2) }
   if (validView(view)) settings.set('arrangement', view)
 }

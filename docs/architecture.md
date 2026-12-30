@@ -1233,6 +1233,7 @@ app_export_picture(h, name: [u8])                name of the picture chosen for 
 app_sync(h, state: u32, json: [u8]) -> bool      state 0 off, 1 unavailable, 2 on; JSON with ports, following name and problem
 app_sync_config(h, mut out: [u8]) -> u32         JSON of chosen input and outputs with offsets in ms; writes only if `out` holds it
 app_follow_tempo(h, bpm: f64) -> bool            sets song tempo from an outside clock without adding an undo step
+app_tours(h, set: u32) -> u32                    the first steps done, a bit each, and 16 when their button is hidden; up to 31 sets them, others only ask
 app_transport_state(h, mut out: [f64]) -> u32    [playing, bpm, loop_on, loop_start_beats, loop_end_beats, beat_at_0]; bpm at the playhead, a beat is beat_at_0 + seconds × bpm / 60; writes only if `out` holds 6
 ```
 
@@ -1774,6 +1775,14 @@ is longer, it clears space like `trim_end`. Other clips can still play the origi
 `app/templates.blood` holds the four templates. Each is a function that fills an empty song through `session`, in one undo step
 after a reset, so the host treats it as a new project (effect 7) and needs no part of its own. They hold no audio. Levels are
 set so that the mix stays below full scale, which `tools/templates.test.mjs` checks with the built engine.
+
+### First steps
+
+`app/first_steps.blood` holds the four tours, with every text in `tour_words`. `Model.check_tour` runs after each message and before each
+frame. It reads from the song which steps are done, so an undone step comes back; only steps such as playing are remembered. Values
+are compared with those that the tour first saw for the same id. After a frame, `Model.point_tour` looks for the next thing to use
+among the controls by its name, so renaming a control needs its name changed in `Model.tour_step` too. A step can name several controls:
+the first one on the screen gets the frame, and the project menu comes last. The page keeps `app_tours` in the setting `tours`.
 
 ### Key, chords and parts
 

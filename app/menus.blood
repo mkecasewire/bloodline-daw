@@ -12,6 +12,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .None => ()
         .Project | .Lane { .. } | .Track { .. } | .Cell | .AddEffect => draw_grouped(mut v, m)
         .Versions => draw_versions(mut v, m)
+        .FirstSteps => draw_tours(mut v, m)
         .Songs => draw_songs(mut v, m)
         .Part { id, x } => part_menu(mut v, m, id, x)
         .Ruler { x } => ruler_menu(mut v, m, x)

@@ -74,6 +74,7 @@ pub fn commands(m: Model) -> Vec<Command> { commands_on(m, chosen_track(m) ?? 0)
 /// The table with the commands for tracks aimed at one of them.
 pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     let all = song_commands()
+    all.append_move(tour_commands())
     if m.song.is_imported() { all.push(Command { name: "What the import changed…", msg: .Imported { msg: .Open } }) }
     all.append_move(clip_commands())
     for (clip, take, name) in other_takes(m) { all.push(Command { name: name.clone(), msg: .ChooseTake { clip, take }, lanes: true }) }
@@ -153,6 +154,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "New project", msg: .NewProject },
         Command { name: "New from template…", msg: .Template { msg: .Choose } },
         Command { name: "Load the demo song", msg: .Demo },
+        Command { name: "First steps…", msg: .FirstSteps { msg: .Choose } },
         Command { name: "Mixer or arrangement", keys: "M", msg: .ToggleMixer },
         Command { name: "Mixes of the song", msg: .Mixes { msg: .Toggle } },
         Command { name: "Keep this mix", msg: .Mixes { msg: .Keep } },
