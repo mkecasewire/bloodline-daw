@@ -89,6 +89,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if m.dock.is_some() { m.dock = .None }
             else if m.rec.open { m.rec.open = false }
             else if m.ideas.open { close_ideas(mut m) }
+            else if m.notepad.open { close_notepad(mut m) }
             else { m.mixer = false }
         }
         .Device { msg: asked } => if m.drag.is_none() {
@@ -120,6 +121,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .Roll { msg: asked } => cmds = m.on_notes(asked, move cmds)
         .Find { msg: asked } => if m.drag.is_none() { cmds = on_find(mut m, move asked, move cmds) }
+        .Notepad { msg: asked } => cmds = on_notepad(mut m, move asked, move cmds)
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
         .Launcher { act: .Toggle } if m.carries() => m.carry_over()
         // Everything else waits for a drag to end.
@@ -150,6 +152,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.list_files()
     m.list_grid()
     if std.mem.replace(mut m.launch.focus, false) { cmds.focus(launcher_id()) }
+    focus_notepad(mut m, mut cmds)
     m.sync_notes()
     m.tell_left_behind()
     m.sync_autos()

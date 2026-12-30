@@ -28,6 +28,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             item(mut v, "reaper", "Import REAPER project…", 170.0, false, Msg.Reaper { msg: .Choose })
             item(mut v, "tuner", "Tuner", 170.0, false, Msg.Tuner)
             item(mut v, "ideas", "Ideas", 170.0, m.ideas.open, Msg.Idea { action: .Toggle })
+            item(mut v, "notes", "Notes", 170.0, m.notepad.open, Msg.Notepad { msg: .Toggle })
             item(mut v, "play", "Play an instrument", 170.0, m.live_play.on, Msg.Live { msg: .Toggle })
             item(mut v, "mixer", "Mixer", 170.0, m.mixer, Msg.ToggleMixer)
             item(mut v, "launcher", "Clip launcher", 170.0, m.launch.open, Msg.Launcher { act: .Toggle })

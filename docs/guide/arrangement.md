@@ -79,3 +79,19 @@ On the right, drag a track name up or down to change the order. Double-click it 
 open the track's effects at the bottom. **Clip** there shows the track's clip at the start marker,
 or else its first one. To rename the track, click its name and press **F2**, or right-click it.
 Its triangle opens a menu with colours, **Duplicate** and **Delete**.
+
+## Keep notes with the song
+
+Open **Notes** from the **Project** menu or by pressing **Ctrl+K** and typing `Notes`.
+The panel stays open beside the arrangement while you play or record. Everything you write
+is plain text saved with the project, including line breaks, accents, right-to-left text
+and emoji.
+
+- Write a bar number such as `bar 12` to get a clickable **Bar 12** button that jumps the
+  start marker (and the playhead while playing) to the start of that bar.
+- Press **Enter** to start a new line, **Backspace** at the start of a line to join it with
+  the line above, and **Up** / **Down** to move between lines.
+- **Ctrl+Z** inside the Notes text field undoes your typing without undoing changes to the
+  song, and song undo never erases your notes.
+- Notes hold up to 16,384 bytes. A warning appears once you reach 75% of the limit.
+

@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 15
+priv const VERSION: u64 = 16
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 67108864
 // Slack for rounding when checking clip lengths, sample bounds and fades.
@@ -38,6 +38,8 @@ priv struct Saved {
     renders: Vec<Stretch>
     project: Project
     samples: Vec<SavedSample>
+    @std.Json(omit_empty)
+    notepad: str = ""
 }
 
 // `Saved` without the notes and renders, which are read on their own: with them, Blood 0.0.24 decodes every clip a quarter slower.
@@ -46,6 +48,8 @@ priv struct Opened {
     version: u64
     project: Project
     samples: Vec<SavedSample>
+    @std.Json(omit_empty)
+    notepad: str = ""
 }
 
 /// The project as JSON, with the peaks of every complete sample. An open gesture is saved as it stands.
@@ -55,7 +59,7 @@ pub fn Session.save(s: Session) -> str {
         peaks: std.enc.base64_str(x.levels[0], .Standard)
     } for x in s.samples if x.complete()]
     let renders = [x for x in s.stretches if x.frames > 0]
-    std.json.encode(Saved { version: VERSION, notes: save_lists(s), renders, project: s.p.clone(), samples })
+    std.json.encode(Saved { version: VERSION, notes: save_lists(s), renders, project: s.p.clone(), samples, notepad: s.notepad.clone() })
 }
 
 /// Replaces everything with a saved project and forgets the undo history. On failure nothing changes.
@@ -70,6 +74,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     let f = std.json.decode_bytes<Opened>(json) catch {
         std.json.Bad { at, .. } => fail LoadError { reason: "damaged project file (byte $at)" }
     }
+    check_notepad(f.notepad)?
     if version < 9 { add_key_settings(mut f.project) }
     let samples = load_samples(f.samples)?
     let lists = load_lists(read_notes(json) catch {
@@ -107,6 +112,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     s.lists = lists
     s.next_sample = next
     replace_project(mut s, move project)
+    s.notepad = f.notepad
     s.stretches = stretches
     sweep_stretches(mut s)
 }

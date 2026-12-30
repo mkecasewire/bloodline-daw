@@ -162,6 +162,8 @@ pub struct Session {
     // See `carries` and `take_left_behind`.
     priv lanes_stay: bool = false
     priv left_behind: bool = false
+    // Plain-text song notepad; saved with the project, not part of song undo.
+    priv notepad: str = ""
 }
 
 priv fn empty_project() -> Project {
@@ -205,6 +207,7 @@ priv fn replace_project(mut s: Session, move p: Project) {
     s.making = .None
     s.held.clear()
     s.wrote = 0
+    s.notepad = ""
     sweep(mut s)
 }
 
