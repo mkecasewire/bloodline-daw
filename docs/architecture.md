@@ -609,7 +609,9 @@ app_clip_trim(h, clip: u32, offset_s: f64, dur_s: f64) -> bool   narrows a clip 
 app_job(h, progress: f64)                                 0 to 1, negative when idle
 app_job_request(h, mut out: [u8]) -> u32                   JSON bytes needed, 0 without an active request
 app_beats(h, clip: u32, progress: f64, data: [f64]) -> bool     the search for beats: 0 to 1, −1 on failure, at 1 with what `beats_finish` wrote; false when nobody waits for it
-app_beats_bar(h) -> u32                          the beats in a bar to look for, 0 to find out
+app_beats_hints(h, mut out: [f64]) -> u32       what a person has set, for `beats_hint`
+app_beats_clicks(h, mut out: [f64]) -> u32      seconds in the clip, and 1 on the first beat of a bar, else 0, for each beat
+app_beats_heard(h, seconds: f64)                where the clip is heard with clicks, negative when it has ended
 app_hear_mode(h) -> u32                           1 melody, 2 drums, 0 if inactive or stale
 app_hear_progress(h, value: f64)                 fraction complete, −1 on failure
 app_hear_place(h, data: [f64]) -> bool           rows of start seconds, duration seconds, MIDI pitch and velocity
@@ -736,7 +738,8 @@ delay from playing a sound to recording it, `190` hear the input through the tra
 Effect `154` launches cells: the host takes one request with `app_launch`, passes it to the engine and answers with
 `app_launched`. 155 to 157 are kept for the launcher.
 
-Beats: `112` finds the beats of the clip with id arg; see [The Beats panel](#the-beats-panel).
+Beats: `112` finds the beats of the clip with id arg, `113` plays it with clicks from second arg on (negative stops),
+`114` looks again with `app_beats_hints` (−1 when the panel is closed); see [The Beats panel](#the-beats-panel).
 
 Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
 **100** trims the clip to the range of the prepared result.
@@ -1095,8 +1098,19 @@ plays to `web/beats-worker.js`, which feeds it to `beats.wasm`, and hands the an
 (0 for the first), and for each stretch with a beat its number of beats and how clear they are (0 to 1). `Beats.from_words`
 checks them. The bar has as many beats as the song's if that is 3, 4 or 6.
 
+`beats/draft.blood` holds the rules for correcting them: a `Draft` is the list of beats, with those that a person set, and
+the places where the length of the bars changes (2 to 7 beats). `Beating` in the panel keeps the draft and its own steps to
+undo. Nothing of it is saved. After a drag the app sends `114`; the worker has kept what it heard, takes the numbers of
+`app_beats_hints` through `beats_hint` (beats in a bar, seconds from beat to beat near the one that moved, seconds of the
+beats that a person set) and answers through `app_beats` as before. `Draft.adapt` then takes only the neighbours of the
+beat that moved, up to the next one that a person set or that both agree on, as part of the same step. If the search does
+not know the beat, only that beat moves. The host drops all answers but the last.
+
+For **Hear clicks**, `web/beats.js` mixes the clip from the left edge of the view on with a click on each beat of
+`app_beats_clicks`, two minutes at most, for the preview player.
+
 **Use this tempo** gives the song the average tempo, to two decimals, and moves the clip to the nearest place where its first
-bar line falls on a bar. The clip then plays as recorded, also if it followed the tempo before.
+bar line falls on a bar. If a person chose the bars and all have one length, the song gets that too. The clip then plays as recorded, also if it followed the tempo before.
 
 **Straighten** is the clip tool of that name. Its settings are `{ bpm, beats }`, with the song's tempo and the words above.
 The worker turns them into a map with `beats_map` and plays the recording along it with `bl_warp`. The sound before the first

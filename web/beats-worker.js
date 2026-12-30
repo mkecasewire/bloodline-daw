@@ -1,27 +1,33 @@
-// Finds the beats of a recording, and makes them even, away from the page. Settings with a tempo ask for the second.
+// Finds the beats of a recording, and makes them even, away from the page. A message with
+// `settings` asks for the second; the others bring the recording once and then `hints` for each search.
 import { loadEngine } from './audio.js'
 import { CHUNK, instantiate, lend, pull, warp } from './wasm.js'
 
-/**
- * The beats of a recording as the numbers that `beats_finish` writes, in seconds from its start. `bar` is 3, 4 or 6 beats,
- * or 0 to find out.
- */
-export function findBeats(x, { rate, channels, bar }, progress = () => {}) {
+/** Listens to a recording and returns the job, which `findBeats` takes. `beats_close` frees it. */
+export function hearBeats(x, { rate, channels }, progress = () => {}) {
   const [left, right = new Float32Array(0)] = channels
-  const job = x.beats_open(rate, bar)
+  const job = x.beats_open(rate, 0)
   if (!job) throw Error('This recording cannot be searched for beats')
-  try {
-    for (let at = 0; at < left.length; at += CHUNK) {
-      const parts = [left.subarray(at, at + CHUNK), right.subarray(at, at + CHUNK)]
-      if (!lend(x, parts, (...args) => x.beats_feed(job, ...args))) throw Error('This recording is too long or damaged')
-      progress(0.8 * Math.min(1, (at + CHUNK) / left.length))
+  for (let at = 0; at < left.length; at += CHUNK) {
+    const parts = [left.subarray(at, at + CHUNK), right.subarray(at, at + CHUNK)]
+    if (!lend(x, parts, (...args) => x.beats_feed(job, ...args))) {
+      x.beats_close(job)
+      throw Error('This recording is too long or damaged')
     }
-    const words = pull(x, Float64Array, (ptr, n) => x.beats_finish(job, ptr, n))
-    if (!words.length) throw Error('The beats could not be found')
-    return words
-  } finally {
-    x.beats_close(job)
+    progress(0.8 * Math.min(1, (at + CHUNK) / left.length))
   }
+  return job
+}
+
+/**
+ * The beats of a recording as the numbers that `beats_finish` writes, in seconds from its start. `hints` is what
+ * `app_beats_hints` writes: beats in a bar, seconds from beat to beat (0 to find out) and the seconds of known beats.
+ */
+export function findBeats(x, job, hints) {
+  if (!lend(x, [Float64Array.from(hints)], (ptr, n) => x.beats_hint(job, ptr, n))) throw Error('These beats do not fit the recording')
+  const words = pull(x, Float64Array, (ptr, n) => x.beats_finish(job, ptr, n))
+  if (!words.length) throw Error('The beats could not be found')
+  return words
 }
 
 /** Puts the beats of the range a clip plays on a grid of `settings.bpm`. Times are in seconds. */
@@ -47,19 +53,27 @@ async function beatsWasm() {
 }
 
 if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
-  onmessage = async ({ data }) => {
+  let beats
+  let job
+  let last = Promise.resolve()
+
+  async function run(data) {
     try {
-      const x = await load(beatsWasm())
-      if (!data.settings) {
-        postMessage({ words: findBeats(x, data, (progress) => postMessage({ progress })) })
-        return
+      beats ??= await load(beatsWasm())
+      if (data.hints) {
+        postMessage({ words: findBeats(beats, job, data.hints), turn: data.turn })
+      } else if (data.settings) {
+        const engine = await load(loadEngine())
+        postMessage({ progress: 0.1 })
+        const result = straightenClip(beats, engine, data)
+        postMessage(result, result.channels.map((c) => c.buffer))
+      } else {
+        job = hearBeats(beats, data, (progress) => postMessage({ progress }))
       }
-      const engine = await load(loadEngine())
-      postMessage({ progress: 0.1 })
-      const result = straightenClip(x, engine, data)
-      postMessage(result, result.channels.map((c) => c.buffer))
     } catch (error) {
       postMessage({ error: error.message })
     }
   }
+  // One after another: a search waits until the recording is heard.
+  onmessage = ({ data }) => { last = last.then(() => run(data)) }
 }

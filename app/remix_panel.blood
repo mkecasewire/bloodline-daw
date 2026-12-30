@@ -188,7 +188,7 @@ priv fn beat_steps(m: Model, cuts: [remix.Cut], total: u64) -> Vec<(u64, remix.S
     if x.fill && remix.make(cuts, total, seed + 2, remix.Settings { mode: .Fill, amount: 100 }) is .Some(steps) {
         // The last two beats, or one in a loop of up to a bar. Clips play forwards at one pitch, so of a fill they take the
         // order and the repeats.
-        let long = total.to_f64() > (m.song.project().beats_per_bar.at(c.start).to_f64() + 0.5) * UNITS
+        let long = total.to_f64() > (m.bars().at(if m.slicing.source is .Some(c) { c.start } else { 0.0 }).to_f64() + 0.5) * UNITS
         let from = std.u64.saturating_sub(total, (if long { 2.0 } else { 1.0 } * UNITS).to_u64())
         let fill = with_starts(steps)
         for i in 1..out.len() { if cuts[i].grid >= from && !cuts[i].downbeat { out[i] = fill[i] } }

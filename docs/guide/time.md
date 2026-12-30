@@ -61,11 +61,18 @@ launcher, for the whole song. Bloodline tells you when one of them is in the way
 A recording played without a click speeds up and slows down. Right-click its clip and choose
 **Beats…**. After a moment the beats show as lines over the waveform. Red lines begin a bar.
 
-- If the lines are twice too close or too far apart, click **Half** or **Double**.
-- If a bar begins on another line, click that line.
+- If the lines are twice too close or too far apart, click **Half as fast** or **Twice as fast**.
+- Drag a line that is off the beat to its place. The lines beside it follow, up to the next one
+  you have set yourself. Click an empty place to add a beat, and double-click a line to remove it.
+  Click **+** to see closer.
+- If a bar begins on another line, click that line and then **A bar begins here**.
+- **Beats in a bar** takes 2 to 7. Click a line first to change it only from that bar on.
+- **Hear clicks** plays the recording with a click on every beat, a higher one where a bar begins.
+- **Undo** and **Redo** in the panel take back your corrections. The song stays as it is until
+  **Use this tempo** or **Apply**.
 - **Use this tempo** sets the song to the average tempo and moves the clip onto a bar.
 - **Straighten** makes a new recording whose beats keep the song’s tempo. The pitch stays.
-  Compare **Before** and **After**, then click **Apply**. **Undo** brings the old one back.
+  Compare **Before** and **After**, then click **Apply**. **Undo** in the bar at the top brings the old one back.
 
 For a live take, click **Use this tempo** first and then **Straighten**: that changes the sound least.
 

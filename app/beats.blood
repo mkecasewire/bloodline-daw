@@ -1,49 +1,250 @@
-/// The Beats panel: the beats of one recording over its waveform, to set the song's tempo by them or to make them even.
+/// The Beats panel: the beats of one recording over its waveform, to correct them by hand, set the song's tempo by them or
+/// make them even. All of it is a try until "Apply" or "Use this tempo".
 namespace app
 
-// Request to the host: find the beats of the clip with id arg.
+// Requests to the host: find the beats of the clip with id arg; play the clip with clicks on its beats from second arg on,
+// or be silent for a negative arg; look again with `app_beats_hints`, or -1 when the panel is closed.
 priv const FIND_BEATS: u32 = 112
+priv const HEAR_BEATS: u32 = 113
+priv const ADAPT_BEATS: u32 = 114
 priv const BEATS_W: f64 = 648.0
 priv const BEATS_WAVE_H: f64 = 96.0
-/// Seconds of the recording in view at once.
+/// Most and fewest seconds of the recording in view.
 priv const BEATS_PAGE_S: f64 = 12.0
+priv const NARROWEST_S: f64 = 1.5
+/// A press this near to a beat takes it, and one that moves less is a click, in pixels.
+priv const BEAT_REACH: f64 = 7.0
+priv const BEAT_STILL: f64 = 3.0
+/// One press of an arrow key with Shift.
+priv const BEAT_NUDGE_S: f64 = 0.005
+priv const BEAT_STEPS_KEPT: u64 = 200
 
 /// Commands of the panel.
 @derive(Copy)
-pub enum BeatsAction { Open, Half, Double, StartBar { beat: u64 }, UseTempo, Straighten, Earlier, Later }
+pub enum BeatsAction {
+    Open, Half, Double, StartBar, Bar { count: u32 }, UseTempo, Straighten, Earlier, Later, Zoom { closer: bool }, Hear
+    Undo, Redo, Remove, Step { later: bool }, Nudge { later: bool }, Touch { t: Touch }
+}
+
+/// A state to go back to, and whether the song took the tempo between it and the next one.
+priv struct PastBeats { draft: beats.Draft, picked: Option<u64>, song: bool = false }
+
+/// A beat under the pointer, and all beats before the press.
+priv struct HeldBeat { beat: u64, x: f64, before: beats.Draft, moved: bool }
 
 /// What the panel knows about the clip in `Model.tool`.
 pub struct Beating {
     /// The beats, in seconds from the start of the clip, once they are found.
-    found: Option<beats.Beats> = .None
+    found: Option<beats.Draft> = .None
+    picked: Option<u64> = .None
     progress: f64 = 0.0
-    page: u64 = 0
+    /// The part of the clip in view, in seconds.
+    left: f64 = 0.0
+    span: f64 = BEATS_PAGE_S
     note: str = ""
+    undos: Vec<PastBeats> = []
+    redos: Vec<PastBeats> = []
+    held: Option<HeldBeat> = .None
+    /// The last press added a beat, so a double click does not take it away again.
+    added: bool = false
+    /// The time of the beat whose neighbours the host is looking for.
+    adapting: Option<f64> = .None
+    /// Seconds into the clip while it is heard with clicks.
+    heard: Option<f64> = .None
 }
 
 priv fn on_beats(mut m: Model, action: BeatsAction) {
     if action is .Open { open_beats(mut m); return }
     if !(m.menu is .Beats) || !tool_valid(m) || m.tool.applying { return }
-    let .Some(b) = m.beating.found else { return }
+    if action is .Touch { t } { touch_beats(mut m, t); return }
+    if m.beating.held.is_some() { return }
+    let .Some(found) = m.beating.found else { return }
+    let d = found.clone()
+    let picked = m.beating.picked
+    let (left, span) = (m.beating.left, m.beating.span)
     match action {
-        .Open => ()
-        .Earlier => m.beating.page = m.beating.page.saturating_sub(1)
-        .Later => if (m.beating.page + 1).to_f64() * BEATS_PAGE_S < m.tool.dur { m.beating.page += 1 }
-        .Straighten => if b.average() > 0.0 { straighten(mut m, b) }
-        .UseTempo => if b.average() > 0.0 { use_beat_tempo(mut m, b) }
-        // The beats change, so a prepared result is out of date.
-        .Half => if b.average() / 2.0 >= session.MIN_BPM { set_beats(mut m, b.half()) }
-        .Double => if b.average() > 0.0 && b.average() * 2.0 <= session.MAX_BPM { set_beats(mut m, b.double()) }
-        .StartBar { beat } => {
-            let x = b.clone()
-            if x.start_bar(beat) { set_beats(mut m, move x) }
+        .Open | .Touch { .. } => ()
+        .Earlier => show_beats(mut m, left - span)
+        .Later => show_beats(mut m, left + span)
+        .Zoom { closer } => zoom_beats(mut m, closer)
+        .Hear => if m.beating.heard.is_some() { hush_beats(mut m) } else if !d.marks.is_empty() {
+            if m.preview.playing { m.preview_play(false) }
+            m.beating.heard = .Some(left)
+            m.ask(HEAR_BEATS, left)
+        }
+        .Undo => step_back(mut m)
+        .Redo => step_on(mut m)
+        .Straighten => {
+            let b = d.beats()
+            if b.average() > 0.0 { straighten(mut m, b) }
+        }
+        .UseTempo => {
+            let b = d.beats()
+            if b.average() > 0.0 { use_beat_tempo(mut m, b, whole_bar(d)) }
+        }
+        .Half => if d.beats().average() / 2.0 >= session.MIN_BPM {
+            d.half()
+            change_beats(mut m, move d, .None)
+        }
+        .Double => {
+            let bpm = d.beats().average()
+            if bpm > 0.0 && bpm * 2.0 <= session.MAX_BPM && d.double() { change_beats(mut m, move d, .None) }
+        }
+        .StartBar => if picked is .Some(i) && d.start_bar(i) { change_beats(mut m, move d, picked) }
+        .Bar { count } => if d.set_bar(picked, count) { change_beats(mut m, move d, picked) }
+        .Remove => if picked is .Some(i) && d.remove(i) { change_beats(mut m, move d, .None) }
+        .Step { later } => if !d.marks.is_empty() {
+            let to = if picked is .Some(i) { if later { std.num.min(i + 1, d.marks.len() - 1) } else { i.saturating_sub(1) } }
+                else { d.nearest(left) ?? 0 }
+            m.beating.picked = .Some(to)
+            view_beat(mut m, d.marks[to].time)
+        }
+        .Nudge { later } => if picked is .Some(i) && i < d.marks.len() {
+            let time = d.marks[i].time + (if later { BEAT_NUDGE_S } else { -BEAT_NUDGE_S })
+            if d.move_to(i, time, m.tool.dur) { change_beats(mut m, move d, picked) }
         }
     }
 }
 
-priv fn set_beats(mut m: Model, move b: beats.Beats) {
-    m.beating.found = .Some(b)
+// Presses and drags on the waveform: a beat is chosen, moved or taken away, and an empty place gets one.
+priv fn touch_beats(mut m: Model, t: Touch) {
+    let .Some(found) = m.beating.found else { return }
+    let d = found.clone()
+    let zoom = beats_zoom(m)
+    m.stale = true
+    match t.phase {
+        .Down => {
+            let time = m.beating.left + t.x / zoom
+            let added = std.mem.replace(mut m.beating.added, false)
+            let near = d.nearest(time)
+            if near is .Some(i) && (d.marks[i].time - time).abs() * zoom <= BEAT_REACH {
+                if t.clicks == 2 {
+                    if !added && d.remove(i) { change_beats(mut m, move d, .None) }
+                    return
+                }
+                m.beating.picked = near
+                m.beating.held = .Some(HeldBeat { beat: i, x: t.x, before: move d, moved: false })
+            } else if t.clicks == 1 && d.add(time, m.tool.dur) is .Some(i) {
+                // Without found beats, two that a person set are enough to look for the rest.
+                let alone = d.marks.len() > 1 && !d.marks.view_of().any({ x => !x.set })
+                change_beats(mut m, move d, .Some(i))
+                m.beating.added = true
+                if alone { ask_neighbours(mut m, i) }
+            }
+        }
+        .Move | .Up => {
+            let held = std.mem.replace(mut m.beating.held, .None)
+            let .Some(h) = held else { return }
+            let moved = h.moved || (t.x - h.x).abs() >= BEAT_STILL
+            let next = h.before.clone()
+            let done = moved && next.move_to(h.beat, h.before.marks[h.beat].time + (t.x - h.x) / zoom, m.tool.dur)
+            if t.phase is .Move {
+                if done { m.beating.found = .Some(next) }
+                m.beating.held = .Some(HeldBeat { beat: h.beat, x: h.x, before: h.before.clone(), moved })
+            } else if done {
+                m.beating.found = .Some(h.before.clone())
+                change_beats(mut m, move next, .Some(h.beat))
+                ask_neighbours(mut m, h.beat)
+            }
+        }
+        .Cancel => {
+            let held = std.mem.replace(mut m.beating.held, .None)
+            if held is .Some(h) { m.beating.found = .Some(h.before.clone()) }
+        }
+    }
+}
+
+// Every change of the beats goes through here: it is one step to undo, and what was made from the old ones is out of date.
+priv fn change_beats(mut m: Model, move d: beats.Draft, picked: Option<u64>) {
+    let .Some(found) = m.beating.found else { return }
+    let old = found.clone()
+    if old == d { return }
+    remember_beats(mut m, move old, false)
+    show_draft(mut m, move d, picked)
+}
+
+priv fn remember_beats(mut m: Model, move draft: beats.Draft, song: bool) {
+    let picked = m.beating.picked
+    m.beating.undos.push(PastBeats { draft, picked, song })
+    if m.beating.undos.len() > BEAT_STEPS_KEPT { m.beating.undos = [x.clone() for x in m.beating.undos[1..]] }
+    m.beating.redos = []
+}
+
+priv fn show_draft(mut m: Model, move d: beats.Draft, picked: Option<u64>) {
+    m.beating.found = .Some(d)
+    m.beating.picked = picked
+    m.beating.adapting = .None
+    m.beating.added = false
+    hush_beats(mut m)
     rest_tool(mut m)
+    m.stale = true
+}
+
+priv fn step_back(mut m: Model) {
+    let .Some(found) = m.beating.found else { return }
+    let now = found.clone()
+    let x = m.beating.undos.pop() catch { std.NotFound { .. } => return }
+    if x.song { let _ = m.song.undo() }
+    let picked = m.beating.picked
+    m.beating.redos.push(PastBeats { draft: now, picked, song: x.song })
+    show_draft(mut m, x.draft.clone(), x.picked)
+}
+
+priv fn step_on(mut m: Model) {
+    let .Some(found) = m.beating.found else { return }
+    let now = found.clone()
+    let x = m.beating.redos.pop() catch { std.NotFound { .. } => return }
+    if x.song { let _ = m.song.redo() }
+    let picked = m.beating.picked
+    m.beating.undos.push(PastBeats { draft: now, picked, song: x.song })
+    show_draft(mut m, x.draft.clone(), x.picked)
+}
+
+priv fn ask_neighbours(mut m: Model, beat: u64) {
+    let .Some(d) = m.beating.found else { return }
+    if beat >= d.marks.len() { return }
+    let time = d.marks[beat].time
+    m.beating.adapting = .Some(time)
+    m.ask(ADAPT_BEATS, m.tool.clip.to_f64())
+}
+
+priv fn hush_beats(mut m: Model) {
+    if m.beating.heard.is_none() { return }
+    m.beating.heard = .None
+    m.ask(HEAR_BEATS, -1.0)
+}
+
+priv fn beats_zoom(m: Model) -> f64 { (BEATS_W - 32.0) / m.beating.span }
+
+priv fn show_beats(mut m: Model, left: f64) {
+    m.beating.left = std.f64.clamp(left, 0.0, std.f64.max(0.0, m.tool.dur - m.beating.span))
+}
+
+// Brings a time into view if it is not.
+priv fn view_beat(mut m: Model, time: f64) {
+    let span = m.beating.span
+    if time < m.beating.left || time > m.beating.left + span { show_beats(mut m, time - span / 2.0) }
+}
+
+priv fn widest_beats(m: Model) -> f64 { std.f64.min(BEATS_PAGE_S, m.tool.dur) }
+
+priv fn zoom_beats(mut m: Model, closer: bool) {
+    let (left, old) = (m.beating.left, m.beating.span)
+    let middle = left + old / 2.0
+    if m.beating.picked is .Some(i) && m.beating.found is .Some(d) && i < d.marks.len() {
+        let time = d.marks[i].time
+        if time >= left && time <= left + old { middle = time }
+    }
+    let most = widest_beats(m)
+    let span = std.f64.clamp(if closer { old / 2.0 } else { old * 2.0 }, std.f64.min(most, NARROWEST_S), most)
+    m.beating.span = span
+    show_beats(mut m, middle - span / 2.0)
+}
+
+// The beats in a bar for the song: only if a person chose them and all bars are alike, else 0.
+priv fn whole_bar(d: beats.Draft) -> u32 {
+    let bars = d.bars()
+    if bars.len() == 1 && d.marks.view_of().any({ x => x.chosen }) { bars[0] } else { 0 }
 }
 
 // Forgets a result or stops the work on it, and keeps the panel open.
@@ -63,10 +264,11 @@ priv fn open_beats(mut m: Model) {
     if !one_recording(m) { m.notice = "Select one audio clip first."; return }
     cancel_tool(mut m)
     let .Some(c) = m.song.clip(m.picked[0]) else { return }
-    m.beating = Beating {}
+    let (id, sample, offset, dur) = (c.id, c.sample, c.offset, c.dur)
+    m.beating = Beating { span: std.f64.min(BEATS_PAGE_S, dur) }
     m.menu = .Beats
-    m.tool = ToolPanel { menu: .Beats, clip: c.id, sample: c.sample, offset: c.offset, dur: c.dur, progress: 0.0, w: BEATS_W, idle: true }
-    m.ask(FIND_BEATS, c.id.to_f64())
+    m.tool = ToolPanel { menu: .Beats, clip: id, sample, offset, dur, progress: 0.0, w: BEATS_W, idle: true }
+    m.ask(FIND_BEATS, id.to_f64())
 }
 
 // Where a clip must start for a bar line `seconds` after its start to fall on a bar, as near to `start` as it can.
@@ -88,23 +290,33 @@ priv fn put_on_bar(mut m: Model, clip: u32, seconds: f64) -> bool {
     to == c.start || m.song.move_clips([clip], to - c.start, 0)
 }
 
-priv fn use_beat_tempo(mut m: Model, b: beats.Beats) {
+// What "Use this tempo" can change.
+priv fn tempo_state(m: Model, clip: u32) -> (f64, u32, f64, f64) {
+    let .Some(c) = m.song.clip(clip) else { return (0.0, 0, 0.0, 0.0) }
+    (m.bpm().change(c.start).bpm, m.bars().at(c.start), c.start, c.tempo)
+}
+
+priv fn use_beat_tempo(mut m: Model, b: beats.Beats, bar: u32) {
     let bpm = std.f64.round(b.average() * 100.0) / 100.0
     if bpm < session.MIN_BPM || bpm > session.MAX_BPM {
-        m.beating.note = "A song can have ${short_number(session.MIN_BPM, 0)} to ${short_number(session.MAX_BPM, 0)} bpm. Try Half or Double."
+        m.beating.note = "A song can have ${short_number(session.MIN_BPM, 0)} to ${short_number(session.MAX_BPM, 0)} bpm. Try half or twice as fast."
         return
     }
     let clip = m.tool.clip
-    let .Some(c) = m.song.clip(clip) else { return }
-    let tempo = c.tempo
+    let was = tempo_state(m, clip)
     m.song.begin()
     let here = tempo_there(m)
     let done = here.bpm == bpm || m.song.set_tempo(here.beat, bpm, here.ramp)
+    if done && bar != 0 && bar != was.1 { done = m.song.set_signature(m.bars().change(was.2).bar, bar) }
     // The clip plays as it was recorded, or its beats would not have this tempo.
-    if done && tempo > 0.0 { done = m.song.set_clip_tempo(clip, 0.0) }
+    if done && was.3 > 0.0 { done = m.song.set_clip_tempo(clip, 0.0) }
     if done && put_on_bar(mut m, clip, b.times[first_bar(b)]) && m.bpm().change(here.beat).bpm == bpm {
         m.song.commit()
         rest_tool(mut m)
+        if tempo_state(m, clip) != was && m.beating.found is .Some(d) {
+            let now = d.clone()
+            remember_beats(mut m, move now, true)
+        }
         m.beating.note = "The song has ${short_number(bpm, 2)} bpm now, and the clip lies on its bars."
     } else {
         m.song.cancel()
@@ -119,19 +331,22 @@ priv struct StraightSettings { bpm: f64, beats: Vec<f64> }
 
 priv fn straighten(mut m: Model, b: beats.Beats) {
     let bpm = tempo_there(m).bpm
+    hush_beats(mut m)
+    rest_tool(mut m)
     if b.straighten(m.tool.dur, bpm).is_none() {
-        rest_tool(mut m)
-        m.beating.note = "This is too far from the song's tempo. Try Half or Double, or use its tempo first."
+        m.beating.note = "This is too far from the song's tempo. Try half or twice as fast, or use its tempo first."
         return
     }
+    // The panel stays open, so starting the tool must not count as closing it.
+    m.tool.clip = 0
     start_tool(mut m, .Beats, "Straighten", std.json.encode(StraightSettings { bpm, beats: b.to_words() }))
     m.tool.w = BEATS_W
-    m.beating.note = ""
 }
 
 // Puts the straightened recording in the place of the clip, with its first bar line on a bar, as one undo step.
 priv fn place_straight(mut m: Model, clip: u32, sample: u32, offset: f64, dur: f64) -> bool {
-    let .Some(b) = m.beating.found else { return false }
+    let .Some(d) = m.beating.found else { return false }
+    let b = d.beats()
     let bpm = tempo_there(m).bpm
     let .Some(s) = b.straighten(m.tool.dur, bpm) else { return false }
     let .Some(c) = m.song.clip(clip) else { return false }
@@ -147,15 +362,44 @@ priv fn place_straight(mut m: Model, clip: u32, sample: u32, offset: f64, dur: f
 }
 
 priv fn beats_reply(mut m: Model, clip: u32, progress: f64, words: [f64]) -> bool {
-    if !(m.menu is .Beats) || !tool_valid(m) || m.tool.clip != clip || m.beating.found.is_some() || !(progress <= 1.0) { return false }
+    if !(m.menu is .Beats) || !tool_valid(m) || m.tool.clip != clip || !(progress <= 1.0) { return false }
+    if m.beating.found.is_some() {
+        if m.beating.adapting.is_none() { return false }
+        if progress < 0.0 { m.beating.adapting = .None; return true }
+        return progress < 1.0 || adapt_beats(mut m, words)
+    }
     if progress < 0.0 { cancel_tool(mut m); return true }
     if progress == 1.0 {
-        let .Some(b) = beats.Beats.from_words(words) else { return false }
-        if !b.times.is_empty() && b.times[b.times.len() - 1] > m.tool.dur + 0.01 { return false }
-        m.beating.found = .Some(b)
+        let .Some(b) = heard_beats(m, words) else { return false }
+        m.beating.found = .Some(beats.Draft.of(b))
     }
     m.beating.progress = progress
     m.stale = true
+    true
+}
+
+priv fn heard_beats(m: Model, words: [f64]) -> Option<beats.Beats> {
+    let .Some(b) = beats.Beats.from_words(words) else { return .None }
+    if !b.times.is_empty() && b.times[b.times.len() - 1] > m.tool.dur + 0.01 { return .None }
+    .Some(b)
+}
+
+// Lets the neighbours of a beat that was set follow it. It belongs to the same step as the beat.
+priv fn adapt_beats(mut m: Model, words: [f64]) -> bool {
+    let .Some(time) = m.beating.adapting else { return false }
+    // Another beat is in hand by now. The host asks again when it is let go.
+    if m.beating.held.is_some() { m.beating.adapting = .None; return false }
+    let .Some(b) = heard_beats(m, words) else { return false }
+    let .Some(found) = m.beating.found else { return false }
+    let d = found.clone()
+    m.beating.adapting = .None
+    let .Some(i) = d.nearest(time) else { return false }
+    // Where a person set all of the beats, the others can be missing on every side of each of them.
+    let by_hand: Vec<f64> = if d.marks.view_of().any({ x => !x.set }) { [] } else { [x.time for x in d.marks] }
+    if !d.adapt(i, b.times) { return true }
+    for t in by_hand { if d.nearest(t) is .Some(k) { let _ = d.adapt(k, b.times) } }
+    let picked = d.nearest(time)
+    show_draft(mut m, move d, picked)
     true
 }
 
@@ -168,82 +412,199 @@ pub fn app_beats(handle: u64, clip: u32, progress: f64, data: [f64]) -> bool {
     beats_reply(mut s.model, clip, progress, data)
 }
 
-/// The beats in a bar to look for: the song's, or 0 if beats cannot be counted that way.
-@export("app_beats_bar")
-pub fn app_beats_bar(handle: u64) -> u32 {
+/// What to know before a search: the beats in a bar or 0 to find out, the seconds from beat to beat or 0, and the seconds
+/// of the beats that a person has set. Returns the numbers needed and writes them if they fit.
+@export("app_beats_hints")
+pub fn app_beats_hints(handle: u64, mut out: [f64]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    let bar = s.model.bars().at(if s.model.song.clip(s.model.tool.clip) is .Some(c) { c.start } else { 0.0 })
-    if bar is 3 | 4 | 6 { bar } else { 0 }
+    give_words(beat_hints(s.model), mut out)
+}
+
+priv fn beat_hints(m: Model) -> Vec<f64> {
+    let bar = m.bars().at(if m.song.clip(m.tool.clip) is .Some(c) { c.start } else { 0.0 })
+    let words: Vec<f64> = [if bar is 3 | 4 | 6 { bar.to_f64() } else { 0.0 }, 0.0]
+    if m.beating.found is .Some(d) && m.beating.adapting is .Some(time) {
+        let hints = d.hints(d.nearest(time) ?? 0)
+        words[1] = hints.step
+        for x in hints.set { words.push(x.time) }
+    }
+    words
+}
+
+/// The clicks to hear with the clip: for each its second from the start of the clip, and 1 if it begins a bar, else 0.
+/// Returns the numbers needed and writes them if they fit.
+@export("app_beats_clicks")
+pub fn app_beats_clicks(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    give_words(beat_clicks(s.model), mut out)
+}
+
+priv fn beat_clicks(m: Model) -> Vec<f64> {
+    let words: Vec<f64> = []
+    if m.menu is .Beats && m.beating.found is .Some(d) {
+        let places = d.places()
+        for i in 0..d.marks.len() {
+            words.push(d.marks[i].time)
+            words.push(if places[i].0 == 0 { 1.0 } else { 0.0 })
+        }
+    }
+    words
+}
+
+/// Reports where in the clip it is heard with clicks, in seconds, or a negative number when it has ended.
+@export("app_beats_heard")
+pub fn app_beats_heard(handle: u64, seconds: f64) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    beats_heard(mut s.model, seconds)
+}
+
+priv fn beats_heard(mut m: Model, seconds: f64) {
+    if m.beating.heard.is_none() || !seconds.is_finite() || !(m.menu is .Beats) { return }
+    m.beating.heard = if seconds < 0.0 { .None } else { .Some(seconds) }
+    // The view goes on by pages, but not under a beat in hand.
+    if seconds > m.beating.left + m.beating.span && m.beating.held.is_none() { show_beats(mut m, seconds) }
+    m.stale = true
+}
+
+priv fn give_words(words: [f64], mut out: [f64]) -> u32 {
+    if out.len() >= words.len() { for i in 0..words.len() { out[i] = words[i] } }
+    words.len().to_u32()
 }
 
 priv fn beats_text(m: Model) -> str {
-    let .Some(b) = m.beating.found else { return "Listening for the beat… ${(m.beating.progress * 100.0).to_u32()}%" }
-    if b.average() <= 0.0 { return "No clear beat was found in this clip." }
+    let .Some(d) = m.beating.found else { return "Listening for the beat… ${(m.beating.progress * 100.0).to_u32()}%" }
     if !m.beating.note.is_empty() { return m.beating.note.clone() }
-    "${short_number(b.average(), 2)} bpm on average, in bars of ${b.beats_per_bar}. The song has ${short_number(tempo_there(m).bpm, 2)} bpm."
+    let bpm = d.beats().average()
+    if bpm <= 0.0 { return "No clear beat was found in this clip. Click on two beats in a row to show where it is." }
+    let bars = std.text.join(["$x" for x in d.bars()], " and ")
+    "${short_number(bpm, 2)} bpm on average, in bars of $bars. The song has ${short_number(tempo_there(m).bpm, 2)} bpm."
+}
+
+priv fn beats_hint(m: Model) -> str {
+    let .Some(d) = m.beating.found else { return "" }
+    if m.beating.picked is .Some(i) && i < d.marks.len() {
+        let place = d.places()[i]
+        return "Beat ${place.0 + 1} of ${place.1}, at ${short_number(d.marks[i].time, 3)} s. Drag to move it, double-click to remove it."
+    }
+    "Red lines begin a bar. Click to add a beat, drag one to move it, double-click one to remove it."
 }
 
 priv fn beats_panel(mut v: ui.View<Msg>, m: Model) {
-    let .Some(c) = m.song.clip(m.tool.clip) else { return }
-    let known = m.beating.found.is_some()
-    let clear = m.beating.found is .Some(b) && b.average() > 0.0
-    let w = BEATS_W - 32.0
-    let from = m.beating.page.to_f64() * BEATS_PAGE_S
-    let shown = std.f64.min(BEATS_PAGE_S, c.dur)
-    let zoom = w / shown
-    tool_panel(mut v, m, "Beats", BEATS_WAVE_H + 76.0) { mut v =>
+    let x = m.beating
+    let any = x.found is .Some(d) && !d.marks.is_empty()
+    let clear = x.found is .Some(d) && d.beats().average() > 0.0
+    let free = !m.tool.applying
+    tool_panel(mut v, m, "Beats", BEATS_WAVE_H + 106.0) { mut v =>
+        let ctrl = ui.Mods { cmd: true }
+        v.key(.Char { ch: 'z' }, ctrl, Msg.Beats { action: .Undo })
+        v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, Msg.Beats { action: .Redo })
+        v.key(.Char { ch: 'y' }, ctrl, Msg.Beats { action: .Redo })
         line(mut v, "tempo", beats_text(m), 12.0, 0, TEXT)
-        v.stack("wave", ui.Box { w: .Fill, h: px(BEATS_WAVE_H) }) { mut v =>
-            block(mut v, 0.0, 0.0, w, BEATS_WAVE_H, rgb(WHITE))
-            let peaks: Vec<session.Peak> = []
-            let columns = std.f64.max(0.0, std.f64.min(w, (c.dur - from) * zoom)).to_u64()
-            paint_wave(mut v, m, c, 0.0, columns, from, 1.0 / zoom, BEATS_WAVE_H / 2.0, BEATS_WAVE_H / 2.0 - 6.0, rgb(DIM_TEXT), mut peaks)
-            if m.beating.found is .Some(b) {
-                for i in 0..b.times.len() {
-                    let x = std.f64.floor((b.times[i] - from) * zoom)
-                    if x < 0.0 || x >= w { continue }
-                    let first = b.place[i] == 0
-                    block(mut v, x, if first { 0.0 } else { 14.0 }, if first { 2.0 } else { 1.0 }, BEATS_WAVE_H - (if first { 0.0 } else { 28.0 }), rgb(if first { RED } else { TEXT }))
-                }
-                draw_beat_presses(mut v, b, from, zoom, w)
-            }
-        }
-        line(mut v, "hint", if clear { "Red lines begin a bar. Press another line if a bar begins there." } else { "" }, 11.0, 0, DIM_TEXT)
-        v.row("choices", ui.Box { w: .Fill, h: px(24.0), gap: 6.0 }) { mut v =>
-            let look: Look = if clear && !m.tool.applying { .Plain } else { .Off }
-            for (label, width, action) in [
-                ("Half", 52.0f64, BeatsAction.Half), ("Double", 58.0, .Double), ("Use this tempo", 104.0, .UseTempo), ("Straighten", 84.0, .Straighten),
-            ] {
-                button(mut v, label, label, look, width, 24.0, false, Msg.Beats { action })
-                if look is .Off { v.describe(ui.DISABLED, "") }
-            }
+        draw_beat_wave(mut v, m)
+        line(mut v, "hint", beats_hint(m), 11.0, 0, DIM_TEXT)
+        v.row("edit", ui.Box { w: .Fill, h: px(24.0), gap: 6.0 }) { mut v =>
+            beats_button(mut v, "Half as fast", "Half as fast", 80.0, clear && free, .Half)
+            beats_button(mut v, "Twice as fast", "Twice as fast", 84.0, clear && free, .Double)
+            button(mut v, "hear", "Hear clicks", if x.heard.is_some() { .On } else if any && free { .Plain } else { .Off }, 76.0, 24.0, false, Msg.Beats { action: .Hear })
             v.space()
-            if known && c.dur > BEATS_PAGE_S {
-                button(mut v, "earlier", "Earlier", if m.beating.page > 0 { .Plain } else { .Off }, 58.0, 24.0, false, Msg.Beats { action: .Earlier })
-                button(mut v, "later", "Later", if from + shown < c.dur { .Plain } else { .Off }, 52.0, 24.0, false, Msg.Beats { action: .Later })
+            beats_button(mut v, "Undo beats", "Undo", 44.0, !x.undos.is_empty() && free, .Undo)
+            beats_button(mut v, "Redo beats", "Redo", 44.0, !x.redos.is_empty() && free, .Redo)
+            beats_button(mut v, "See more", "\u{2212}", 24.0, x.span < widest_beats(m), .Zoom { closer: false })
+            beats_button(mut v, "See closer", "+", 24.0, any && x.span > NARROWEST_S, .Zoom { closer: true })
+            beats_button(mut v, "Earlier", "Earlier", 52.0, x.left > 0.0, .Earlier)
+            beats_button(mut v, "Later", "Later", 44.0, x.left + x.span < m.tool.dur - 0.001, .Later)
+        }
+        v.row("bars", ui.Box { w: .Fill, h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
+            line(mut v, "label", "Beats in a bar", 11.0, 0, DIM_TEXT)
+            let now = shown_bar(m)
+            v.row("counts", ui.Box { h: px(24.0), gap: 2.0 }) { mut v =>
+                for n in beats.LEAST_BAR..beats.MOST_BAR + 1 {
+                    v.row_at("count", n.to_u64(), ui.Box { h: px(24.0) }) { mut v =>
+                        let look: Look = if now == n { .On } else if any && free { .Plain } else { .Off }
+                        value_button(mut v, "set", "$n beats in a bar", "$n", look, 22.0, 24.0, ui.Font.aligned(11.0, 0, .Center), Msg.Beats { action: .Bar { count: n } })
+                    }
+                }
             }
+            beats_button(mut v, "A bar begins here", "A bar begins here", 108.0, x.picked.is_some() && free, .StartBar)
+            v.space()
+            beats_button(mut v, "Use this tempo", "Use this tempo", 98.0, clear && free, .UseTempo)
+            beats_button(mut v, "Straighten", "Straighten", 74.0, clear && free, .Straighten)
         }
     }
 }
 
-// A clear button around each beat in view, up to halfway to the next.
-priv fn draw_beat_presses(mut v: ui.View<Msg>, b: beats.Beats, from: f64, zoom: f64, w: f64) {
-    let clear = invisible(mut v)
-    v.row("beats", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        let at = 0.0
-        for i in 0..b.times.len() {
-            let x = (b.times[i] - from) * zoom
-            if x < 0.0 || x >= w { continue }
-            let next = if i + 1 < b.times.len() { (b.times[i + 1] - from) * zoom } else { x + 20.0 }
-            let end = std.f64.min(w, std.f64.min((x + next) / 2.0, x + 20.0))
-            let start = std.f64.max(at, x - 20.0)
-            v.row_at("beat", i, ui.Box { w: px(end - at), h: .Fill }) { mut v =>
-                v.row("gap", ui.Box { w: px(start - at), h: .Fill }) { _ => () }
-                v.button_box("press", "A bar begins at ${short_number(b.times[i], 2)} seconds", px(end - start), .Fill, clear, Msg.Beats { action: .StartBar { beat: i } })
-                if b.place[i] == 0 { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+// The beats in the bar of the chosen beat, else those that all bars have, else 0.
+priv fn shown_bar(m: Model) -> u32 {
+    let .Some(d) = m.beating.found else { return 0 }
+    if d.marks.is_empty() { return 0 }
+    if m.beating.picked is .Some(i) && i < d.marks.len() { return d.places()[i].1 }
+    let bars = d.bars()
+    if bars.len() == 1 { bars[0] } else { 0 }
+}
+
+priv fn beats_button(mut v: ui.View<Msg>, name: str, label: str, w: f64, on: bool, action: BeatsAction) {
+    let look: Look = if on { .Plain } else { .Off }
+    v.stack(name, ui.Box { w: px(w), h: px(24.0) }) { mut v =>
+        let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
+        v.button_box("press", name, .Fill, .Fill, style, Msg.Beats { action })
+        if !on { v.describe(ui.DISABLED, "") }
+        let ink = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font: ui.Font.aligned(11.0, 0, .Center) })
+        v.text_box("text", label, .Fill, .Fill, ink)
+        v.decorative()
+    }
+}
+
+priv fn draw_beat_wave(mut v: ui.View<Msg>, m: Model) {
+    let .Some(c) = m.song.clip(m.tool.clip) else { return }
+    let w = BEATS_W - 32.0
+    let from = m.beating.left
+    let zoom = beats_zoom(m)
+    v.stack("wave", ui.Box { w: .Fill, h: px(BEATS_WAVE_H) }) { mut v =>
+        block(mut v, 0.0, 0.0, w, BEATS_WAVE_H, rgb(WHITE))
+        let peaks: Vec<session.Peak> = []
+        let columns = std.f64.max(0.0, std.f64.min(w, (c.dur - from) * zoom)).to_u64()
+        paint_wave(mut v, m, c, 0.0, columns, from, 1.0 / zoom, BEATS_WAVE_H / 2.0, BEATS_WAVE_H / 2.0 - 6.0, rgb(DIM_TEXT), mut peaks)
+        if m.beating.found is .Some(d) {
+            let places = d.places()
+            for i in 0..d.marks.len() {
+                let x = std.f64.floor((d.marks[i].time - from) * zoom)
+                if x < 0.0 || x >= w { continue }
+                let first = places[i].0 == 0
+                let ink = rgb(if first { RED } else { ON })
+                let edge = if first { 0.0 } else { 14.0 }
+                if m.beating.picked == Option.Some(i) { block(mut v, x - 4.0, 0.0, 9.0, BEATS_WAVE_H, rgb(ON).with_alpha(0.3)) }
+                block(mut v, x, edge, if first { 2.0 } else { 1.0 }, BEATS_WAVE_H - 2.0 * edge, ink)
+                // A beat that a person set has a head.
+                if d.marks[i].set { block(mut v, x - 2.0, edge, if first { 6.0 } else { 5.0 }, 5.0, ink) }
             }
-            at = end
         }
+        if m.beating.heard is .Some(at) && at <= from + m.beating.span { block(mut v, std.f64.floor((at - from) * zoom), 0.0, 2.0, BEATS_WAVE_H, rgb(TEXT)) }
+        if m.beating.found.is_some() {
+            let clear = invisible(mut v)
+            v.button_box("press", "Beats of the clip", .Fill, .Fill, clear, Msg.Beats { action: .Hear })
+            v.describe(0, beats_hint(m))
+            for later in [false, true] {
+                let key: ui.KeyIn = if later { .Right } else { .Left }
+                v.on_key(key, ui.Mods {}, Msg.Beats { action: .Step { later } })
+                v.on_key(key, ui.Mods { shift: true }, Msg.Beats { action: .Nudge { later } })
+            }
+            v.on_key(.Delete, ui.Mods {}, Msg.Beats { action: .Remove })
+            v.on_key(.Backspace, ui.Mods {}, Msg.Beats { action: .Remove })
+            v.on_input(|move e| { beats_pointer(m, e) })
+        }
+    }
+}
+
+priv fn beats_pointer(m: Model, e: ui.InputEvent) -> ui.Reply<Msg> {
+    let t = Touch { phase: .Move, x: e.x.to_f64(), y: e.y.to_f64() }
+    match e.kind {
+        .Down { button: .Left, clicks } => .Send(Msg.Beats { action: .Touch { t: Touch { phase: .Down, clicks, ..t } } })
+        .Move => if m.beating.held.is_some() { .Send(Msg.Beats { action: .Touch { t } }) } else { .Pass }
+        .Up { .. } => .Send(Msg.Beats { action: .Touch { t: Touch { phase: .Up, ..t } } })
+        .Cancel => .Send(Msg.Beats { action: .Touch { t: Touch { phase: .Cancel, ..t } } })
+        _ => .Pass
     }
 }

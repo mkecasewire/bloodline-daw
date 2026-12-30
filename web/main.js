@@ -83,6 +83,8 @@ const EFFECT = {
   scanPlugins: 47,
   pluginWindow: 48,
   findBeats: 112,
+  hearBeats: 113,
+  adaptBeats: 114,
   pluginSettings: 195,
   pluginTexts: 196,
   syncOff: 95,
@@ -317,7 +319,7 @@ let friend = null
 const trying = new Map()
 // Keeps the engine from waiting for audio that was not in the file.
 const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
-const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? clipJobs.audioStore.sample(id) }
+const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? beats.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({
   store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => stretches.sample(id) ?? pluginTracks.sample(id),
   onPlayed: (track) => pluginTracks.played(track),
@@ -388,7 +390,7 @@ function storageProblem(error) {
 const steps = createSteps({ audio, readPlan, add: addSteps })
 registerEdits(clipJobs)
 clipJobs.register('effect', new URL('./process-worker.js', import.meta.url))
-const findBeats = connectBeats({ ui: () => ui, store, jobs: clipJobs, report: show })
+const beats = connectBeats({ ui: () => ui, store, jobs: clipJobs, report: show, preview: () => audio.preview, select: selectPreview })
 clipJobs.register('cleanup', new URL('./repair-worker.js', import.meta.url))
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
 clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url))
@@ -567,7 +569,7 @@ function onFrame() {
 
 function onPreview(id, seconds, playing) {
   if (appFailed) return
-  if (builtin.onPreview(id, seconds, playing)) return
+  if (beats.onPreview(id, seconds, playing) || builtin.onPreview(id, seconds, playing)) return
   if (id < 0) return playing || ideas.ended(id) // Temporary audio has no file row.
   previewPlaying = playing
   refreshReload()
@@ -576,7 +578,7 @@ function onPreview(id, seconds, playing) {
 }
 
 function selectPreview() {
-  clipJobs.select(audio.preview, ideas.playing() || builtin.playing() || ui.exports.app_preview_sample(ui.handle))
+  clipJobs.select(audio.preview, ideas.playing() || builtin.playing() || beats.playing() || ui.exports.app_preview_sample(ui.handle))
 }
 
 function update() {
@@ -726,7 +728,9 @@ function perform(effect, argument) {
     case EFFECT.soundFile: return argument ? mySounds.choose() : mySounds.save()
     case EFFECT.launch:
       return settle(launch())
-    case EFFECT.findBeats: return findBeats(argument)
+    case EFFECT.findBeats: return beats.find(argument)
+    case EFFECT.hearBeats: return beats.hear(argument)
+    case EFFECT.adaptBeats: return beats.adapt(argument)
     case EFFECT.hearNotes: return hearNotes.start(argument)
     case EFFECT.stopHearing: return hearNotes.stop()
     case EFFECT.clipPitch: return findPitch(argument)
@@ -2284,6 +2288,7 @@ async function restore(id) {
   try {
     audio.stop()
     audio.seek(0)
+    beats.adapt(-1)
     clipJobs.perform(68, 0, audio.preview) // Cancel prepared audio before sample IDs change.
     audio.preview.select(0)
     stretches.forget()
