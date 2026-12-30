@@ -5,8 +5,10 @@ import { breathe } from './wasm.js'
 const BLOCK = 1 << 19
 // Blocks copied between pauses when a recording is put together.
 const BLOCKS_PER_SLICE = 4
-// How long the audio thread may take to hand over the end of a recording before the page goes on without it.
-const GRACE_MS = 1000
+// The page goes on without the end of a recording once this many checks in a row, this far apart, saw nothing arrive.
+// One long wait would not do: after a freeze its timer can run before the sound that is waiting for the page.
+const QUIET_CHECKS = 4
+const QUIET_MS = 250
 
 // A dropout is at least this many exactly silent frames directly after sound of at least this level. Real inputs
 // always carry some noise, and a noise gate fades out first.
@@ -29,6 +31,8 @@ const MATCH_RATIO = 8
 const AGREE_SECONDS = 0.001
 
 const NOT_SECURE = 'Recording needs a secure address: use https or localhost.'
+const NOT_LOADED = 'The recorder could not be loaded. Check your internet connection, then try again.'
+const MUTED = 'The system muted the input. Until it comes back, you are recording silence.'
 const NOT_HEARD =
   'The test sound was not heard clearly, so the delay is still unknown. Turn the speakers up, or connect the output ' +
   'to the input with a cable, and try again when it is quiet.'
@@ -62,7 +66,9 @@ function seconds(value) {
 export class Take {
   constructor(from, channels, rate) {
     this.rate = rate
-    this.begin(from)
+    this.from = from
+    this.next = from
+    this.begun = false
     // A list of blocks for each channel, or its finished array once `join` has made it. Skipped blocks are silent.
     this.channels = Array.from({ length: channels }, () => [])
     this.level = 0
@@ -72,8 +78,9 @@ export class Take {
     this.lag = Infinity
   }
 
-  /** Sets the first frame, before any chunk. */
+  /** The audio thread has begun, at this frame. Until then, nothing is missing. */
   begin(from) {
+    this.begun = true
     this.from = from
     // The frame after the last one so far.
     this.next = from
@@ -85,6 +92,7 @@ export class Take {
    * silent, which can be intended when it is not a microphone; `frames` is Infinity while that goes on.
    */
   add(at, parts, clock) {
+    this.begun = true
     const lost = this.skip(at)
     let done = 0
     while (done < parts[0].length) {
@@ -103,7 +111,7 @@ export class Take {
 
   /** Ends the recording exactly at `frame`, with silence for whatever is missing there. */
   end(frame) {
-    const lost = this.skip(frame)
+    const lost = this.begun ? this.skip(frame) : []
     this.next = Math.max(this.from, Math.min(this.next, frame))
     return lost
   }
@@ -307,8 +315,10 @@ export function createRecorder({ context, onLevel, onProblem }) {
   const recording = () => !!take && !take.over
 
   function loadWorklet() {
-    worklet ??= context.audioWorklet.addModule(new URL('./recorder-worklet.js', import.meta.url))
-    worklet.catch(() => (worklet = null))
+    worklet ??= context.audioWorklet.addModule(new URL('./recorder-worklet.js', import.meta.url)).catch((error) => {
+      worklet = null
+      throw Error(NOT_LOADED, { cause: error })
+    })
     return worklet
   }
 
@@ -317,9 +327,9 @@ export function createRecorder({ context, onLevel, onProblem }) {
     close()
     const mine = (request = {})
     if (!navigator.mediaDevices || !context.audioWorklet) throw Error(NOT_SECURE)
+    await loadWorklet()
     let stream
     try {
-      await loadWorklet()
       stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           ...(deviceId && { deviceId: { exact: deviceId } }),
@@ -369,13 +379,14 @@ export function createRecorder({ context, onLevel, onProblem }) {
       else source.connect(target)
       target.connect(context.destination)
     }
-    const opened = { track, source, node, monitor, channels }
+    const nodes = [source, node, monitor, ...(splitter ? [splitter] : [])]
+    const opened = { track, node, monitor, nodes, channels }
     node.port.onmessage = ({ data }) => receive(opened, data)
     node.onprocessorerror = () => lose(opened, 'Recording stopped because of an unexpected error.')
     track.onended = () =>
       lose(opened, 'The input stopped: it was unplugged, or permission to use it was withdrawn.')
     track.onmute = () => {
-      if (recording()) onProblem('The system muted the input. Until it comes back, you are recording silence.', false)
+      if (recording()) onProblem(MUTED, false)
     }
     return opened
   }
@@ -391,24 +402,28 @@ export function createRecorder({ context, onLevel, onProblem }) {
   function close() {
     request = null
     if (!input) return
-    const { track, source, node, monitor } = input
+    const { track, node, nodes } = input
     input = null
     track.stop()
     if (recording()) cut()
     node.port.postMessage({ type: 'close' })
-    for (const part of [source, node, monitor]) part.disconnect()
+    for (const part of nodes) part.disconnect()
     onLevel(new Float32Array(0))
   }
 
   function receive(from, message) {
     if (message.type === 'level') {
       if (from === input) onLevel(message.peaks)
-    } else if (message.id !== take?.id || take.over) {
       return
-    } else if (message.type === 'begin') {
+    }
+    if (message.id !== take?.id || take.over) return
+    take.quiet = 0
+    if (message.type === 'begin') {
       take.audio.begin(message.at)
     } else if (message.type === 'audio') {
-      for (const lost of take.audio.add(message.at, message.parts, message.clock)) reportLoss(lost)
+      // The time it was sent, on a clock that nobody sets. A frozen page may receive it much later.
+      const clock = performance.now() - (Date.now() - message.clock)
+      for (const lost of take.audio.add(message.at, message.parts, clock)) reportLoss(lost)
     } else {
       finish(take, true)
     }
@@ -446,6 +461,7 @@ export function createRecorder({ context, onLevel, onProblem }) {
       losses: 0,
       lost: 0,
       longest: 0,
+      quiet: 0,
       timer: 0,
       result: null,
     }
@@ -469,9 +485,10 @@ export function createRecorder({ context, onLevel, onProblem }) {
     const wait = Math.max(0, mine.to / rate - context.currentTime) * 1000
     mine.timer = setTimeout(() => {
       // Audio time can stand still for seconds, for example while Firefox opens an input.
-      if (frameOf(context.currentTime) < mine.to) expectEnd(mine)
+      if (frameOf(context.currentTime) >= mine.to) mine.quiet++
+      if (mine.quiet < QUIET_CHECKS) expectEnd(mine)
       else finish(mine, false)
-    }, wait + GRACE_MS)
+    }, wait + QUIET_MS)
   }
 
   /** Ends the recording with what the audio thread has now. */
@@ -493,6 +510,11 @@ export function createRecorder({ context, onLevel, onProblem }) {
     clearTimeout(mine.timer)
     // Only an ordinary end is filled up to the time asked for.
     const whole = answered && !mine.interrupted
+    const missing = mine.to - mine.audio.next
+    if (!answered && !mine.interrupted && !measuring && missing > 0) {
+      const part = mine.audio.begun ? `The last ${seconds(missing / rate)} of the recording` : 'The recording'
+      onProblem(`${part} did not arrive.`, false)
+    }
     for (const lost of mine.audio.end(whole ? mine.to : Math.min(mine.to, mine.audio.next))) reportLoss(lost)
     mine.resolve()
   }
@@ -565,6 +587,7 @@ export function createRecorder({ context, onLevel, onProblem }) {
     start(at = context.currentTime) {
       requireReady()
       begin(frameOf(at))
+      if (input.track.muted) onProblem(MUTED, false)
     },
 
     /**

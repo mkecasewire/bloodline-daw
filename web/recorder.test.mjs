@@ -196,29 +196,56 @@ globalThis.registerProcessor = (_, type) => (Processor = type)
 await import('./recorder-worklet.js')
 
 class FakeNode {
-  gain = {
-    value: 0,
-    setTargetAtTime(value) {
-      this.value = value
-    },
+  // Each node this one feeds, with the output it is connected to.
+  targets = new Map()
+  constructor() {
+    nodes.push(this)
   }
-  connect() {}
-  disconnect() {}
+  connect(target, output = 0) {
+    this.targets.set(target, output)
+    return target
+  }
+  disconnect() {
+    this.targets.clear()
+  }
 }
-globalThis.GainNode = FakeNode
-globalThis.ChannelSplitterNode = FakeNode
+globalThis.GainNode = class extends FakeNode {
+  constructor(_, { gain }) {
+    super()
+    this.gain = { value: gain, setTargetAtTime: (value) => (this.gain.value = value) }
+  }
+}
+globalThis.ChannelSplitterNode = class extends FakeNode {}
+globalThis.AudioBuffer = class {
+  copyToChannel(data) {
+    this.data = data
+  }
+}
+globalThis.AudioBufferSourceNode = class extends FakeNode {
+  constructor(_, { buffer }) {
+    super()
+    this.buffer = buffer
+  }
+  start(at) {
+    this.from = Math.round(at * RATE)
+  }
+}
 globalThis.AudioWorkletNode = class extends FakeNode {
   constructor(context, _, options) {
     super()
-    // Messages arrive at once, but nothing gets through once the audio thread is dead.
+    // Messages arrive at once, or after `thaw` if the page is frozen. None get through once the audio thread is dead.
     this.port = { postMessage: (data) => context.alive && processor.port.onmessage({ data }) }
-    const post = (data) => context.alive && this.port.onmessage({ data: structuredClone(data) })
+    const post = (message) => {
+      const data = structuredClone(message)
+      if (context.alive) context.frozen ? context.frozen.push([this.port, data]) : this.port.onmessage({ data })
+    }
     globalThis.nextPort = { postMessage: post }
     const processor = new Processor(options)
     context.processor = processor
   }
 }
 
+let nodes
 let context
 let page
 let track
@@ -231,6 +258,7 @@ let recorder
 beforeEach(() => {
   page = Object.assign(new EventTarget(), { hidden: false })
   globalThis.document = page
+  nodes = []
   settings = { channelCount: 2 }
   refuse = null
   track = { label: 'Input 1', stopped: false, getSettings: () => settings, stop: () => (track.stopped = true) }
@@ -256,6 +284,9 @@ beforeEach(() => {
     state: 'running',
     frame: 0,
     alive: true,
+    // The messages that wait for the page while it is frozen.
+    frozen: null,
+    destination: {},
     audioWorklet: { addModule: async () => {} },
     createMediaStreamSource: () => new FakeNode(),
   })
@@ -271,10 +302,28 @@ beforeEach(() => {
 
 /** Runs the audio thread over the next frames. `input(at, frames)` gives the channels, none for a dead source. */
 function render(frames, input = (at, count) => [signal(at, count)]) {
+  const splitter = nodes.findLast((node) => node instanceof ChannelSplitterNode)
+  const recorderNode = nodes.findLast((node) => node instanceof AudioWorkletNode)
   for (const end = context.frame + frames; context.frame < end; context.frame += BLOCK) {
     globalThis.currentFrame = context.frame
-    context.processor.process([input(context.frame, BLOCK)], [[new Float32Array(BLOCK)]])
+    const channels = input(context.frame, BLOCK)
+    const chosen = splitter ? [channels[splitter.targets.get(recorderNode)]] : channels
+    context.processor.process([chosen], [[new Float32Array(BLOCK)]])
   }
+}
+
+/** Lets the page go on after a freeze: what the audio thread sent meanwhile arrives now, or only the first messages. */
+function thaw(count = Infinity) {
+  const waiting = context.frozen.splice(0, count)
+  if (count === Infinity) context.frozen = null
+  for (const [port, data] of waiting) port.onmessage({ data })
+}
+
+/** How loud the input is in the speakers. */
+function monitored() {
+  const monitor = nodes.findLast((node) => node instanceof GainNode)
+  assert.ok(monitor.targets.has(context.destination))
+  return monitor.gain.value
 }
 
 function setState(state) {
@@ -337,6 +386,76 @@ test('stopping during the count-in gives an empty recording, and the next one wo
   recorder.start()
   render(BLOCK)
   assert.equal((await recorder.stop()).channels[0].length, BLOCK)
+  assert.deepEqual(problems, [])
+})
+
+test('a start and a stop that have both passed give an empty recording, not silence', async () => {
+  await recorder.open()
+  render(RATE)
+  recorder.start(0)
+  assert.equal((await recorder.stop()).channels[0].length, 0)
+  recorder.start(0.25)
+  assert.equal((await recorder.stop(0.5)).channels[0].length, 0)
+  assert.deepEqual(problems, [])
+})
+
+test('records the one channel that was chosen', async () => {
+  for (const channel of [1, 2]) {
+    assert.equal((await recorder.open('', channel)).channels, 1)
+    recorder.start(context.currentTime)
+    render(BLOCK, (_, count) => [new Float32Array(count).fill(0.25), new Float32Array(count).fill(0.5)])
+    assert.deepEqual((await recorder.stop()).channels, [new Float32Array(BLOCK).fill(channel / 4)])
+  }
+})
+
+test('the input is heard in the speakers only when asked', async () => {
+  await recorder.open()
+  assert.equal(monitored(), 0)
+  recorder.monitor(true)
+  assert.equal(monitored(), 1)
+  await recorder.open()
+  assert.equal(monitored(), 1)
+  recorder.monitor(false)
+  assert.equal(monitored(), 0)
+})
+
+test('closing the input takes everything apart', async () => {
+  await recorder.open('', 2)
+  recorder.close()
+  assert.deepEqual(nodes.map((node) => node.targets.size), [0, 0, 0, 0])
+  assert.equal(context.processor.process([[]], [[new Float32Array(BLOCK)]]), false)
+})
+
+test('adds up the delay the browser reports', async () => {
+  Object.assign(context, { baseLatency: 0.25, outputLatency: 0.5 })
+  settings = { latency: 0.125 }
+  assert.deepEqual(recorder.latency(), { total: 0.75, output: 0.75, input: null })
+  await recorder.open()
+  assert.deepEqual(recorder.latency(), { total: 0.875, output: 0.75, input: 0.125 })
+})
+
+/** Runs a latency test; `loop(at, count, played)` is what comes back from the speakers. */
+async function measure(loop) {
+  const result = recorder.measureLatency()
+  // The input would come back through the speakers as well.
+  assert.equal(monitored(), 0)
+  assert.throws(() => recorder.start(), /Wait until the delay is measured/)
+  const played = nodes.findLast((node) => node instanceof AudioBufferSourceNode)
+  assert.ok(played.targets.has(context.destination))
+  render(RATE * 3, (at, count) => [loop(at, count, played)])
+  return result
+}
+
+test('measures the delay, with monitoring off meanwhile', async () => {
+  await recorder.open()
+  recorder.monitor(true)
+  const delay = await measure((at, count, { from, buffer }) =>
+    Float32Array.from({ length: count }, (_, i) => buffer.data[at + i - from - 3000] ?? 0),
+  )
+  assert.equal(delay, 3000 / RATE)
+  assert.equal(monitored(), 1)
+  await assert.rejects(measure((_, count) => new Float32Array(count)), /not heard clearly/)
+  assert.equal(monitored(), 1)
   assert.deepEqual(problems, [])
 })
 
@@ -425,10 +544,60 @@ test('an audio thread that no longer answers costs only its last chunk', async (
   recorder.start(0)
   render(BLOCK * 20)
   context.alive = false
-  context.processor.take = null
   const result = recorder.stop()
-  t.mock.timers.tick(1000)
+  for (let i = 0; i < 4; i++) t.mock.timers.tick(250)
   assertSame((await result).channels[0], signal(0, 2048))
+  assert.deepEqual(problems, [['The last 11 milliseconds of the recording did not arrive.', false]])
+})
+
+for (const [freezes, between] of [[1, 0], [2, 0], [9, 1]]) {
+  test(`a page that freezes ${freezes} times around a stop, ${between} messages apart, loses nothing`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    await recorder.open()
+    recorder.start(0)
+    render(BLOCK * 20)
+    const result = recorder.stop((BLOCK * 200) / RATE)
+    context.frozen = []
+    render(BLOCK * 1000)
+    // When the page wakes, the timer may run before the messages that are waiting.
+    for (let i = 0; i < freezes; i++) {
+      t.mock.timers.tick(3000)
+      thaw(between)
+    }
+    thaw()
+    assertSame((await result).channels[0], signal(0, BLOCK * 200))
+    assert.deepEqual(problems, [])
+  })
+}
+
+/** Makes the clocks follow the audio, `slow()` ms behind, and the computer's clock be set forward by `set()` ms. */
+function followClock(t, { set = () => 0, slow = () => 0 }) {
+  const now = () => (context.frame / RATE) * 1000 + slow()
+  t.mock.method(performance, 'now', now)
+  t.mock.method(Date, 'now', () => 1e12 + now() + set())
+}
+
+test('setting the clock or a frozen page is not lost sound; falling behind is', async (t) => {
+  const after = (ms) => () => (context.frame > RATE * 2 ? ms : 0)
+  followClock(t, { set: after(100) })
+  await recorder.open()
+  recorder.start(0)
+  render(RATE * 4)
+  context.frozen = []
+  render(RATE * 3)
+  thaw()
+  render(RATE)
+  await recorder.stop()
+  assert.deepEqual(problems, [])
+
+  t.mock.restoreAll()
+  context.frame = 0
+  followClock(t, { slow: after(250) })
+  recorder.start(0)
+  render(RATE * 5)
+  await recorder.stop()
+  assert.equal(problems.length, 1)
+  assert.match(problems[0][0], /too busy and lost about 0.3 seconds/)
 })
 
 test('audio time that stands still for seconds does not end the recording early', async (t) => {
@@ -449,6 +618,28 @@ test('a hidden page keeps recording and warns', async () => {
   assert.deepEqual([problems.length, problems[0][1], recorder.recording()], [1, false, true])
   render(BLOCK)
   await recorder.stop()
+})
+
+test('a muted input is reported, also when it was muted before the recording', async () => {
+  await recorder.open()
+  track.muted = true
+  track.onmute()
+  assert.deepEqual(problems, [])
+  recorder.start(0)
+  assert.match(problems[0][0], /system muted the input/)
+  track.onmute()
+  assert.equal(problems.length, 2)
+  await recorder.stop()
+})
+
+test('a recorder that cannot be loaded is not blamed on the input', async () => {
+  const { addModule } = context.audioWorklet
+  context.audioWorklet.addModule = async () => {
+    throw new DOMException('Unable to load a worklet', 'AbortError')
+  }
+  await assert.rejects(recorder.open(), /recorder could not be loaded/)
+  context.audioWorklet.addModule = addModule
+  await recorder.open()
 })
 
 test('refuses to record when it cannot', async () => {
