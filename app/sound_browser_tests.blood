@@ -31,7 +31,8 @@ test "the search finds names and groups, in one instrument or in all" {
     assert shown_names(r.m) == ["Marimba"]
     search_for(mut r, "")
     r.press_button("Group Voice")
-    assert shown_names(r.m) == ["Choir"]
+    // From more than one instrument.
+    assert shown_names(r.m).len() == 12 && shown_names(r.m)[0] == "Choir" && shown_names(r.m).contains("One singer")
     r.press_button("Group Drums")
     assert shown_names(r.m) == ["Studio kit", "Tight kit"]
     search_for(mut r, "organ")

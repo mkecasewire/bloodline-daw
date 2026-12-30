@@ -14,7 +14,7 @@ priv const ALL_SOUNDS: u64 = 0
 priv const FAVOURITES: u64 = 1
 priv const USED_LAST: u64 = 2
 priv const OWN_SOUNDS: u64 = 3
-priv const GROUP_COUNT: u64 = 17
+priv const GROUP_COUNT: u64 = 18
 
 priv const MOST_STARS: u64 = 1000
 priv const MOST_USED: u64 = 30
@@ -54,7 +54,7 @@ pub struct SoundBrowser {
     pub rows: Vec<ListedSound> = []
     /// Places in `rows` that fit the group and the search, and how many fit the search in each group.
     pub found: Vec<u64> = []
-    pub counts: [u64; 17] = [0; 17]
+    pub counts: [u64; 18] = [0; 18]
     pub at: Option<u64> = .None
     pub top: u64 = 0
     /// How it was before: the panel below, the kind of instrument, and what a sound of the same or another kind destroys.
@@ -285,7 +285,7 @@ priv fn SoundBrowser.shows_all(b: SoundBrowser) -> bool { b.all || !b.rows.view_
 pub fn Model.find_sounds(mut m: Model) {
     let words = [w.clone() for w in std.text.lower(m.browse.field.value).split(" ") if !w.is_empty()]
     let all = m.browse.shows_all()
-    let counts: [u64; 17] = [0; 17]
+    let counts: [u64; 18] = [0; 18]
     let ranked: Vec<(u64, u64)> = []
     let group = m.browse.group
     for i in 0..m.browse.rows.len() {
@@ -444,7 +444,7 @@ priv fn Model.hush_phrase(mut m: Model) { m.ask(HEAR_PHRASE, 0.0) }
 priv fn phrase_of(group: str) -> Vec<(f64, f64, f64, f64)> {
     match group {
         "Bass" => [(0.0, 0.35, 36.0, 0.85), (0.45, 0.15, 36.0, 0.6), (0.65, 0.35, 48.0, 0.8), (1.05, 0.3, 43.0, 0.75), (1.4, 0.7, 36.0, 0.9)]
-        "Lead" | "Voice" => [(0.0, 0.35, 67.0, 0.8), (0.4, 0.35, 70.0, 0.8), (0.8, 0.2, 72.0, 0.75), (1.05, 0.2, 70.0, 0.7), (1.3, 0.9, 75.0, 0.9)]
+        "Lead" | "Voice" | "Winds" => [(0.0, 0.35, 67.0, 0.8), (0.4, 0.35, 70.0, 0.8), (0.8, 0.2, 72.0, 0.75), (1.05, 0.2, 70.0, 0.7), (1.3, 0.9, 75.0, 0.9)]
         "Pluck" => [(0.0, 0.2, 60.0, 0.85), (0.2, 0.2, 67.0, 0.7), (0.4, 0.2, 72.0, 0.75), (0.6, 0.2, 75.0, 0.8), (0.8, 0.2, 72.0, 0.7), (1.0, 0.2, 67.0, 0.7), (1.2, 0.6, 79.0, 0.9)]
         "Bells" => [(0.0, 0.5, 72.0, 0.8), (0.35, 0.5, 79.0, 0.7), (0.7, 0.5, 75.0, 0.7), (1.05, 1.2, 84.0, 0.85)]
         "Pad" | "Strings" | "Moving" => [(0.0, 3.5, 48.0, 0.7), (0.0, 3.5, 60.0, 0.7), (0.0, 3.5, 63.0, 0.7), (0.0, 3.5, 67.0, 0.7)]

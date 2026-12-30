@@ -3384,7 +3384,7 @@ priv fn instrument_rig(kind: u32) -> Rig {
 test "each instrument takes a preset and a drag in one undo step each at 1280 by 720" {
     for (kind, index) in [
         (catalog.SYNTH, catalog.SYNTH_DETUNE), (catalog.SAMPLER, catalog.SAMPLER_TUNE), (catalog.DRUMS, 1),
-        (catalog.FM, catalog.FM_FEEDBACK), (catalog.WAVETABLE, catalog.WT_POSITION_A),
+        (catalog.FM, catalog.FM_FEEDBACK), (catalog.WAVETABLE, catalog.WT_POSITION_A), (catalog.CHOIR, catalog.VOICES_BREATH),
     ] {
         let r = instrument_rig(kind)
         let id = edited(r)
@@ -3571,6 +3571,24 @@ test "the sampler instrument accepts a root by name or key number" {
     assert parse_setting(p, "C#4") == .Some(61.0)
     assert parse_setting(p, "61") == .Some(61.0)
     assert parse_setting(p, "H4").is_none()
+}
+
+test "the voices show their vowels by letter, and say what waits for the steps" {
+    let .Some(p) = catalog.param(catalog.CHOIR, catalog.VOICES_VOWEL) else { assert false; return }
+    assert setting_text(p, 0.0) == "A" && setting_text(p, 1.4) == "E\u{2013}I 40%" && setting_text(p, 3.999) == "U" && setting_text(p, 4.0) == "U"
+    assert parse_setting(p, "o") == .Some(3.0) && parse_setting(p, "2.5") == .Some(2.5) && parse_setting(p, "5").is_none() && parse_setting(p, "x").is_none()
+    let r = instrument_rig(catalog.CHOIR)
+    let id = edited(r)
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    assert synth_idle(x.kind, catalog.VOICES_STEPS, x.params) && !synth_idle(x.kind, catalog.VOICES_VOWEL, x.params)
+    while r.controls("Vowel steps").is_empty() { r.press_button("More") }
+    r.press_button("Vowel steps")
+    r.press_button("1/2 beat")
+    let .Some(d) = r.m.song.device(id) else { assert false; return }
+    assert d.params[catalog.VOICES_STEP.to_u64()] == 3.0
+    assert !synth_idle(d.kind, catalog.VOICES_STEPS, d.params) && synth_idle(d.kind, catalog.VOICES_VOWEL, d.params)
+    // Four of the eight vowels take part.
+    assert !synth_idle(d.kind, catalog.VOICES_STEP_1 + 3, d.params) && synth_idle(d.kind, catalog.VOICES_STEP_1 + 4, d.params)
 }
 
 test "the strings instrument names its three models" {
