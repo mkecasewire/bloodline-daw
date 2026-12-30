@@ -15,8 +15,12 @@ pub const WAVETABLE: u32 = catalog.WAVETABLE
 pub const ORGAN: u32 = catalog.ORGAN
 /// Struck electric piano.
 pub const PIANO: u32 = catalog.PIANO
+/// Plucked and struck instruments made by calculation.
+pub const STRINGS: u32 = catalog.STRINGS
+/// Plays a recording as a cloud of short grains.
+pub const GRANULAR: u32 = catalog.GRANULAR
 /// Every kind of instrument.
-pub const KINDS: [u32; 7] = catalog.INSTRUMENTS
+pub const KINDS: [u32; 9] = catalog.INSTRUMENTS
 
 /// The most frames one `Instrument.render` call may ask for.
 pub const MAX_BLOCK: u64 = 4096
@@ -41,6 +45,7 @@ pub fn params(kind: u32) -> Vec<catalog.Param> {
 /// One instrument. After `new` it allocates nothing.
 pub struct Instrument {
     priv kind: u32
+    priv rate: f32
     priv values: Values
     priv notes: Notes
     /// One of these holds the instrument's voices, and the others are empty.
@@ -51,6 +56,8 @@ pub struct Instrument {
     priv tables: Vec<Wavetable>
     /// The keyboards handle their own note slots, smoothing and rendering.
     priv keys: Vec<organ.Instrument>
+    priv strings_inst: Vec<strings.Instrument>
+    priv grains_inst: Vec<granular.Instrument>
     /// Frames of the current tick that have been rendered.
     priv at: u64 = 0
 }
@@ -67,6 +74,8 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     let fm: Vec<Fm> = []
     let tables: Vec<Wavetable> = []
     let keys: Vec<organ.Instrument> = []
+    let strings_inst: Vec<strings.Instrument> = []
+    let grains_inst: Vec<granular.Instrument> = []
     let voices: u64 = 0
     if kind == SYNTH {
         let cutoff = smoothed(kind, SYNTH_CUTOFF, values.target(SYNTH_CUTOFF))
@@ -89,11 +98,18 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
         let keyboard: organ.Kind = if kind == ORGAN { .Organ } else { .Piano }
         let .Some(k) = organ.Instrument.new(keyboard, rate) else { return .None }
         keys.push(move k)
+    } else if kind == STRINGS {
+        let .Some(s) = strings.Instrument.new(rate) else { return .None }
+        strings_inst.push(move s)
+    } else if kind == GRANULAR {
+        let .Some(g) = granular.Instrument.new(rate) else { return .None }
+        grains_inst.push(move g)
     } else {
         return .None
     }
     .Some(Instrument {
         kind
+        rate
         values: move values
         notes: Notes.new(voices, hz)
         analogs: move analogs
@@ -102,7 +118,15 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
         fm: move fm
         tables: move tables
         keys: move keys
+        strings_inst: move strings_inst
+        grains_inst: move grains_inst
     })
+}
+
+/// Returns a fresh copy of a kit instrument, preserving preallocated voice buffers.
+pub fn Instrument.duplicate(i: Instrument) -> Instrument {
+    if i.kind == GRANULAR { return Instrument.new(GRANULAR, i.rate) ?? i.clone() }
+    i.clone()
 }
 
 /// Cutoff moves by octaves, everything else by its plain value.
@@ -117,6 +141,8 @@ pub fn Instrument.set(mut i: Instrument, param: u32, value: f64) -> bool {
         let .Some(control) = catalog.keys_control(i.kind, param) else { return false }
         return k.set(control, value)
     }
+    for s in mut i.strings_inst { return s.set(param, value) }
+    for g in mut i.grains_inst { return g.set(param, value) }
     let .Some(p) = synth.param(i.kind, param) else { return false }
     if !p.accepts(value) { return false }
     i.values.move_to(param, smoothed(i.kind, param, value))
@@ -151,6 +177,15 @@ pub fn Instrument.wheels(mut i: Instrument, bend: f64, modulation: f64) -> bool 
 
 priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live: bool) -> bool {
     for k in mut i.keys { return k.press(pitch, velocity, live) }
+    for s in mut i.strings_inst { return s.press(pitch, velocity, live) }
+    for g in mut i.grains_inst {
+        if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
+        if velocity == 0.0 {
+            g.note_off(pitch)
+            return true
+        }
+        return g.press(pitch, velocity, live)
+    }
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
     if i.kind == DRUMS && (pitch < DRUM_FIRST || pitch >= DRUM_FIRST + catalog.DRUM_PADS) { return true }
     if !i.active() { i.settle() }
@@ -172,12 +207,16 @@ priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live
 /// When one holder lets go, the remaining holder determines whether the key follows the wheels.
 pub fn Instrument.hold_as(mut i: Instrument, pitch: u32, live: bool) {
     for k in mut i.keys { k.hold_as(pitch, live) }
+    for s in mut i.strings_inst { s.hold_as(pitch, live) }
+    for g in mut i.grains_inst { g.hold_as(pitch, live) }
     for n in mut i.notes.slots { if n.held && n.pitch == pitch { n.live = live } }
 }
 
 /// Releases this key, including earlier overlapping hits on a drum pad.
 pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
     for k in mut i.keys { k.note_off(pitch) }
+    for s in mut i.strings_inst { s.note_off(pitch); return }
+    for g in mut i.grains_inst { g.note_off(pitch); return }
     if i.kind == DRUMS {
         for n in mut i.notes.slots { if n.used && n.pitch == pitch { n.release() } }
     } else { i.notes.release(pitch) }
@@ -186,6 +225,8 @@ pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
 /// Releases every held note.
 pub fn Instrument.release_all(mut i: Instrument) {
     for k in mut i.keys { k.release_all() }
+    for s in mut i.strings_inst { s.release_all(); return }
+    for g in mut i.grains_inst { g.release_all(); return }
     if i.kind == DRUMS {
         for n in mut i.notes.slots { if n.used { n.release() } }
     } else { i.notes.release_all() }
@@ -194,12 +235,15 @@ pub fn Instrument.release_all(mut i: Instrument) {
 /// Fades everything out in 5 ms (3 ms for the keyboards).
 pub fn Instrument.silence(mut i: Instrument) {
     for k in mut i.keys { k.silence() }
+    for s in mut i.strings_inst { s.silence(); return }
+    for g in mut i.grains_inst { g.silence(); return }
     i.notes.silence()
 }
 
 /// Whether anything still sounds. Rendering an instrument that is not active changes nothing.
 pub fn Instrument.active(i: Instrument) -> bool {
-    i.notes.active() || i.analogs.any({ a => a.tail > 0 }) || i.keys.any({ k => k.active() })
+    i.notes.active() || i.analogs.any({ a => a.tail > 0 }) || i.keys.any({ k => k.active() }) ||
+        i.strings_inst.any({ s => s.active() }) || i.grains_inst.any({ g => g.active() })
 }
 
 /// While nothing sounds, parameters arrive at once and the next note starts a new tick.
@@ -239,6 +283,38 @@ pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32], s
             k.tune_live(i.values.wheels.offset)
             let end = if i.values.wheels.moving() { std.num.min(left.len(), done + TICK - i.at) } else { left.len() }
             let _ = k.render(mut left[done..end], mut right[done..end], [], [])
+            i.at = if i.values.wheels.moving() { i.at + (end - done) } else { 0 }
+            done = end
+        }
+        return true
+    }
+    for s in mut i.strings_inst {
+        if left.len() != right.len() || left.len() > MAX_BLOCK || (sample_r.len() != 0 && sample_r.len() != sample_l.len()) { return false }
+        let done = 0u64
+        while done < left.len() {
+            if i.at == TICK {
+                i.at = 0
+                if i.values.wheels.moving() { i.values.wheels.advance() }
+            }
+            s.tune_live(i.values.wheels.offset)
+            let end = if i.values.wheels.moving() { std.num.min(left.len(), done + TICK - i.at) } else { left.len() }
+            let _ = s.render(mut left[done..end], mut right[done..end])
+            i.at = if i.values.wheels.moving() { i.at + (end - done) } else { 0 }
+            done = end
+        }
+        return true
+    }
+    for g in mut i.grains_inst {
+        if left.len() != right.len() || left.len() > MAX_BLOCK || (sample_r.len() != 0 && sample_r.len() != sample_l.len()) { return false }
+        let done = 0u64
+        while done < left.len() {
+            if i.at == TICK {
+                i.at = 0
+                if i.values.wheels.moving() { i.values.wheels.advance() }
+            }
+            g.tune_live(i.values.wheels.offset)
+            let end = if i.values.wheels.moving() { std.num.min(left.len(), done + TICK - i.at) } else { left.len() }
+            let _ = g.render(mut left[done..end], mut right[done..end], sample_l, sample_r)
             i.at = if i.values.wheels.moving() { i.at + (end - done) } else { 0 }
             done = end
         }

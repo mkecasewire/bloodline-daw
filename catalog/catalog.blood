@@ -62,8 +62,12 @@ pub const WAVETABLE: u32 = 105
 pub const ORGAN: u32 = 106
 /// Struck electric piano with tremolo.
 pub const PIANO: u32 = 107
+/// Plucked and struck instruments made by calculation.
+pub const STRINGS: u32 = 108
+/// Plays a recording as a cloud of short grains.
+pub const GRANULAR: u32 = 109
 /// Every kind of instrument.
-pub const INSTRUMENTS: [u32; 7] = [SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO]
+pub const INSTRUMENTS: [u32; 9] = [SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO, STRINGS, GRANULAR]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
 pub struct Param {
@@ -114,6 +118,8 @@ pub fn kind_name(kind: u32) -> Option<str> {
         DRUMS => .Some("Drum machine")
         FM => .Some("FM synth")
         WAVETABLE => .Some("Wavetable")
+        STRINGS => .Some("Strings")
+        GRANULAR => .Some("Granular")
         _ => .None
     }
 }
@@ -146,6 +152,8 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         WAVETABLE => if index < WT_COUNT { .Some(WT_PARAMS[index.to_u64()].clone()) } else { .None }
         FM => if index.to_u64() < FM_PARAMS.len() { .Some(FM_PARAMS[index.to_u64()].clone()) } else { .None }
         SAMPLER => if index.to_u64() < SAMPLER_PARAMS.len() { .Some(SAMPLER_PARAMS[index.to_u64()].clone()) } else { .None }
+        STRINGS => if index.to_u64() < STRINGS_PARAMS.len() { .Some(STRINGS_PARAMS[index.to_u64()].clone()) } else { .None }
+        GRANULAR => if index.to_u64() < GRANULAR_PARAMS.len() { .Some(GRANULAR_PARAMS[index.to_u64()].clone()) } else { .None }
         _ => .None
     }
 }
@@ -183,7 +191,7 @@ pub fn is_instrument(kind: u32) -> bool {
 /// Sample slots in the project, zero for unknown kinds. Check the kind before loading a device.
 pub fn sample_count(kind: u32) -> u32 {
     match kind {
-        SAMPLER => 1
+        SAMPLER | GRANULAR => 1
         DRUMS => DRUM_PADS * PAD_LAYERS
         _ => 0
     }

@@ -38,9 +38,16 @@ that pad. It does not select another pad.
 Switching tracks or leaving the window resets both wheels. Unplugging a keyboard resets
 the wheels it controls. Bloodline does not save wheel movements in a note clip.
 
+## Choosing an instrument
+
+Bloodline includes **Strings** (plucked strings, struck bars and electric piano, chosen with **Model**)
+and **Granular** (turns a recording into a cloud of grains). **Granular** needs an audio file on the
+left side of the **Instrument** tab and stays silent until one is assigned.
+
 ## If you hear nothing
 
-- Look at the panel. It says when the track is muted or has no instrument.
+- Look at the panel. It says when the track is muted, has no instrument, or is a **Sampler** or
+  **Granular** track without a recording yet.
 - If another track has **S** on, only that one is heard.
 
 If the sound comes late, use speakers or headphones with a cable: Bluetooth adds a delay
