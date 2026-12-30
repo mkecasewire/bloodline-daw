@@ -57,7 +57,9 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .OpenRepeat => if m.drag.is_none() { open_repeat(mut m, mut cmds) }
         .RepeatCount { change } => if m.menu is .Repeat { let _ = m.repeat_count.apply_change(change) }
         .EditDone => m.finish_edit()
-        .Tool { action } => tool_action(mut m, action)
+        .OpenTempoPitch { fit } => if m.drag.is_none() { open_tempo_pitch(mut m, fit) }
+        .TempoPitch { index, change } => type_tempo_pitch(mut m, index, change)
+        .Tool { action } => if action is .Retry && m.menu is .TempoPitch && m.tool.request.is_empty() { open_tempo_pitch(mut m, false) } else { tool_action(mut m, action) }
         .EditSound { edit } => if m.drag.is_none() { edit_sound(mut m, edit) }
         .Escape => {
             m.notice = ""
@@ -128,6 +130,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         if refusal(msg) is .Some(why) { m.notice = why; return }
     }
     match move msg {
+        .Spectrum { on } => m.spectrum = on
         .Edit { what } => m.start_edit(what)
         .Open { menu } => {
             if menu is .Track { id } { choose_track(mut m, id) }

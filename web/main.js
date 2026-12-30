@@ -5,11 +5,13 @@ import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
 import { connectClipJobs } from './clip-job.js'
 import { registerEdits } from './edits-worker.js'
+import { clipSpectrum } from './clip-spectrum.js'
 import { addTracks, packTracks, unpackTracks } from './exchange.js'
 import { createGuide } from './help.js'
 import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
 import { createIdeas } from './ideas.js'
 import { createLivePlay } from './live-play.js'
+import { createLiveTake } from './live-take.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { createFinish } from './master.js'
 import { startOffline } from './offline.js'
@@ -78,6 +80,7 @@ const EFFECT = {
   tryTracks: 145,
   addTracks: 146,
   reload: 147,
+  takeNotes: 171,
   useKeys: 169,
   useMidi: 170,
 }
@@ -235,6 +238,7 @@ const store = await openStore((text, error) => {
 }, Date.now, tab.song)
 tab.song = store.song()
 const binary = await loading
+const spectrum = clipSpectrum(surface, store, show)
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
 const ideas = createIdeas({
   ui: () => ui,
@@ -318,6 +322,7 @@ function storageProblem(error) {
 }
 
 registerEdits(clipJobs)
+clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
 let songPosition = 0
 const finish = createFinish({
   context: audio.context,
@@ -334,12 +339,17 @@ const settings = openSettings()
 const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: openRenders() })
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
 let companionTried = false
+const liveTake = createLiveTake({
+  rate: audio.sampleRate,
+  send: (...note) => ui.exports.app_take_note(ui.handle, ...note),
+})
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const livePlay = createLivePlay({
   context: audio.context,
   play: audio.live,
-  onNote({ type, pitch }) {
-    ui.exports.app_live_note(ui.handle, pitch, type === 'on')
+  onNote(note) {
+    ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
+    liveTake.note(note)
     ui.wake()
   },
   onKeys({ octave, velocity }) {
@@ -438,6 +448,7 @@ function selectPreview() {
 function update() {
   if (restoring) return
   selectPreview()
+  spectrum(ui)
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
   livePlay.setTrack(ui.exports.app_live_track(ui.handle))
   const now = ui.exports.app_revision(ui.handle)
@@ -483,6 +494,7 @@ function perform(effect, argument) {
       problems.step('stop')
       problems.playing(false)
       audio.stop()
+      liveTake.end()
       return keepTake()
     case EFFECT.input:
       return openInput(argument)
@@ -490,6 +502,8 @@ function perform(effect, argument) {
       return rememberInput({ id: inputs[argument]?.id })
     case EFFECT.countIn:
       return void (countIn = argument)
+    case EFFECT.takeNotes:
+      return void (takeNotes = argument)
     case EFFECT.record:
       return record(argument)
     case EFFECT.measureDelay:
@@ -863,6 +877,8 @@ let inputName = ''
 let inputRequest = 0
 let countIn = 4
 let take = null
+// What the next take has of played notes: 0 none, 1 beside audio, 2 nothing else.
+let takeNotes = 0
 
 /** The input used last and the measured delays by name. They belong to this computer, not to the project. */
 function inputSettings() {
@@ -941,8 +957,26 @@ async function measureDelay() {
 }
 
 function record(at) {
+  const notes = takeNotes
+  takeNotes = 0
+  const count = () => audio.count(at, countIn)
+  if (notes === 2) {
+    liveTake.begin(count()).catch((error) => {
+      show(error.message)
+      audio.stop()
+      liveTake.end()
+      endTake(0, 0)
+    })
+    return
+  }
+  const both = () => {
+    const counted = count()
+    // A song that does not start is reported once, by the recording.
+    if (notes) liveTake.begin(counted).catch(() => {})
+    return counted
+  }
   try {
-    take = startTake(recorder, audio.sampleRate(), () => audio.count(at, countIn), recordingDelay)
+    take = startTake(recorder, audio.sampleRate(), both, recordingDelay)
     refreshReload()
   } catch (error) {
     show(error.message)

@@ -113,7 +113,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Invert, Project, Versions, Songs, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper }
+pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Songs }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, Row { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
@@ -127,6 +127,7 @@ pub struct Edit {
 
 /// What a control or a key asks for.
 pub enum Msg {
+    Spectrum { on: bool }
     Touch { area: Area, t: Touch }
     Hover { grab: Grab }
     Typed { change: ui.FieldChange }
@@ -178,6 +179,8 @@ pub enum Msg {
     StepFile { down: bool }
     TogglePreview
     Tool { action: ToolAction }
+    OpenTempoPitch { fit: bool }
+    TempoPitch { index: u64, change: ui.FieldChange }
     EditSound { edit: SoundEdit }
     ToggleAuto
     RemoveUnused
@@ -249,6 +252,8 @@ pub enum Msg {
     Tracks { msg: TracksMsg }
     /// For the note editor; see `on_roll`.
     Roll { msg: RollMsg }
+    /// For an automation lane; see `on_lane`.
+    Lane { id: u32, msg: LaneMsg }
     ToggleMixer
     /// For the clip launcher; see `on_launcher` and `launcher_act`.
     Grid { msg: GridMsg }
@@ -292,6 +297,7 @@ pub struct Range { pub from: f64, pub to: f64, pub tracks: Vec<u32> }
 
 /// Everything the interface draws from.
 pub struct Model {
+    pub spectrum: bool = false
     pub song: session.Session
     pub w: f64
     pub h: f64
@@ -351,6 +357,7 @@ pub struct Model {
     pub notes: Option<NotesPanel> = .None
     pub menu: Menu
     pub tool: ToolPanel = ToolPanel {}
+    pub tempo_pitch: TempoPitch = TempoPitch {}
     /// The targets last used to normalise a clip.
     pub normal: Normal = Normal {}
     pub repeat_count: ui.TextField = ui.TextField {}
@@ -443,4 +450,5 @@ pub fn Model.prune(mut m: Model) {
         m.on_track = false
     }
     if m.rec.armed is .Some(id) && m.song.track(id).is_none() { m.disarm() }
+    m.check_keys()
 }
