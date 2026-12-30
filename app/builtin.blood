@@ -321,7 +321,7 @@ pub fn Model.place_builtins(mut m: Model) {
         let ok = match goal {
             .Lane { track, beat, empty } => {
                 let lane: Option<u32> = if track is .Some(t) && m.song.track(t).is_some() && !(empty && has_clips(m, t)) { track } else { .None }
-                m.add_clip(sample, lane, beat)
+                m.add_loop(sample, lane, beat, m.loop_tempo(index))
             }
             .Cell { row, track } => {
                 let line: Option<u32> = if row is .Some(r) && m.song.project().rows.view_of().any({ x => x.id == r }) { row } else { .None }

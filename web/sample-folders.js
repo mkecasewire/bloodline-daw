@@ -363,10 +363,10 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
     /** What a request of `app_builtin_request` with a `file` asks for: audio with its `bpm`, or made ready for listening. */
     async make({ file, place }) {
       const { sample, tags } = await sound(file)
-      if (place) return { ...sample, bpm: tags.bpm || (await findTempo(sample)) }
       const seconds = sample.channels[0].length / sample.rate
       const own = tags.bpm ?? 0
       const bpm = app.heard(file, own, seconds)
+      if (place) return { ...sample, bpm: own || (await findTempo(sample)) }
       if (!bpm || seconds > LONGEST_LOOP_S) return sample
       const ratio = own / bpm
       if (!(ratio >= 0.25 && ratio <= 4)) return sample

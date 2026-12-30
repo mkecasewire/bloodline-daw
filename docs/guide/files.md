@@ -65,7 +65,8 @@ song until you place a sound.
 - Listen, drag and double-click as with the built-in sounds. With **Auto** on, the up and down arrows play one
   sound after the other.
 - If a file says its tempo, in its tags or in a name such as `Break 95 BPM.wav`, you hear it at the tempo of the
-  song, and in time with it while the song plays. Files over a minute play at their own tempo.
+  song, and in time with it while the song plays. A loop placed on a track
+  follows the tempo of the song too. Files over a minute play at their own tempo.
 - The field above the list searches the built-in sounds, your folders and **My sounds** at once. The names of folders
   count too, so `packs kick` finds the kicks in **Packs**.
 - Click the star at the left of a chosen sound to find it under **Favourites**. **Used last** has the last fifty sounds
