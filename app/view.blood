@@ -35,6 +35,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
                 hold_pointer(mut v, m)
                 v.col("timeline", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     draw_ruler(mut v, m)
+                    draw_video_strip(mut v, m)
                     draw_chords(mut v, m)
                     v.stack("lanes-box", ui.Box { h: .Fill }) { mut v =>
                         draw_lanes(mut v, m)
@@ -83,6 +84,7 @@ priv fn draw_lines(mut v: ui.View<Msg>, m: Model) {
             return
         }
         if !m.reduced() { block(mut v, m.files_w() - 1.0, RULER_Y, 1.0, end - RULER_Y, rgb(RULE)) }
+        draw_video_lines(mut v, m)
         draw_builtin_drop(mut v, m)
         block(mut v, m.w - m.heads_w(), RULER_Y, 1.0, end - RULER_Y, rgb(RULE))
         if !m.song.project().clips.is_empty() {

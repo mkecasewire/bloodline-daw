@@ -2277,6 +2277,11 @@ is imported. `web/video.js` follows each report of the engine, plus the output l
 three files in a database of their own, by name and size, and only if at least as much room is left. Without the file the
 window asks for it by name. A closed window and its place are settings of the browser.
 
+For the arrangement, `app_video_strip` gives the rectangle, frame rate, current time, file start x and file seconds
+at each 72-pixel boundary. A second video element reads thumbnails on idle callbacks. The page returns up to 8192 sorted
+cut times in file seconds through `app_video_cuts`. The app maps them through the current tempo and video start when drawing
+or snapping. Neither pictures nor cut times are saved in the song.
+
 With `film` ("aac" or "wav") in the export settings, the page puts the finished sound under the picture. `web/mp4.js` reads where the
 samples of an MP4 or MOV file are, fragmented files included, and writes a new file from pieces of the old ones. A piece is a slice
 of a `Blob`, so a large video never has to fit in memory. `web/film-export.js` takes the picture from the last sync sample before

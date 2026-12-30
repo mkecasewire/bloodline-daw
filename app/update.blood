@@ -513,6 +513,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Imported { msg: asked } => m.on_imported(asked)
         .Tuner => m.ask(OPEN_TUNER, 0.0)
         .Video => m.ask(SHOW_VIDEO, 0.0)
+        .Picture { action } => m.on_picture(action)
         .DrumSteps => m.ask(OPEN_STEPS, m.marker)
         .Arm { id } => m.arm(id)
         .Record => m.record()

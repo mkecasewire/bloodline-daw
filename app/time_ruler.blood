@@ -321,3 +321,12 @@ priv fn parse_seconds_unit(s: str) -> Option<f64> {
     let val = try { std.num.parse_f64(norm)? } catch { std.Malformed => return .None }
     if val.is_finite() && val >= 0.0 { .Some(val) } else { .None }
 }
+
+/// Non-drop timecode, counting pictures at the nominal rate even for 23.976, 29.97 and 59.94.
+pub fn frame_clock(seconds: f64, fps: f64) -> str {
+    if !seconds.is_finite() || !(fps >= 23.0 && fps <= 60.0) { return "" }
+    let frames = std.f64.round(std.f64.clamp(seconds, 0.0, 100000000.0) * fps).to_u64()
+    let rate = std.f64.round(fps).to_u64()
+    let whole = frames / rate
+    "${two_digits(whole / 3600)}:${two_digits(whole / 60 % 60)}:${two_digits(whole % 60)}:${two_digits(frames % rate)}"
+}

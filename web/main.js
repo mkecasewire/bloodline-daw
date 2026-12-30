@@ -44,6 +44,7 @@ import { createLastPlayed } from './last-played.js'
 import { createStrays } from './strays.js'
 import { createLiveTake } from './live-take.js'
 import { createFilm } from './film.js'
+import { videoStrip } from './video.js'
 import { createFinish } from './master.js'
 import { createMatch } from './match.js'
 import { startOffline } from './offline.js'
@@ -625,6 +626,7 @@ const film = createFilm({
     sound: (id) => ui.exports.app_video_sound(ui.handle, id),
   },
   files: openVideos(),
+  onFile: () => ui.wake(),
   settings,
   enqueue,
   async importSound(name, sample, place) {
@@ -640,6 +642,18 @@ const film = createFilm({
   status,
   onDone: () => surface.focus({ preventScroll: true }),
 })
+
+const pictures = videoStrip(surface, (cuts) => {
+  lend(ui.exports, [cuts], (ptr, n) => ui.exports.app_video_cuts(ui.handle, ptr, n))
+  ui.wake()
+}, show)
+
+function updatePictures() {
+  const file = film.file()
+  const words = file ? pull(ui.exports, Float64Array, (ptr, n) => ui.exports.app_video_strip(ui.handle, ptr, n)) : []
+  pictures(file, words)
+  if (words.length && !songPlaying) film.follow({ position: words[5], playing: false, at: performance.now() }, () => 0)
+}
 
 function changeVideo(name, text, ...rest) {
   const changed = lend(ui.exports, [new TextEncoder().encode(text)], (ptr, length) => ui.exports[name](ui.handle, ptr, length, ...rest))
@@ -1100,6 +1114,7 @@ function onFrame() {
   try {
     announce()
     update()
+    updatePictures()
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) onAppError(error)
     else show(`Something went wrong: ${error.message}`)
@@ -1877,7 +1892,7 @@ function onState(state) {
   refreshReload()
   songPosition = position
   // The sound is heard a little after it is made.
-  film.follow({ position, playing, at: performance.now() }, () => (audio.opened() ? outputDelay(audio.opened()) : 0))
+  if (playing || heardPlaying || !film.file()) film.follow({ position, playing, at: performance.now() }, () => (audio.opened() ? outputDelay(audio.opened()) : 0))
   lastPlayed.song({ time, position, playing })
   const { exports, handle } = ui
   // Wait for real playback. Starting the worklet and loading samples can take seconds.

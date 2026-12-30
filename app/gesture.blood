@@ -117,6 +117,7 @@ pub fn Model.blends_picked(m: Model) -> bool {
 pub fn Model.grab_ruler(m: Model, x: f64, y: f64) -> Grab {
     if m.reduced() { return .Ruler }
     let p = m.song.project()
+    if y >= LANES_Y { return .Ruler }
     if y - RULER_Y >= m.reach(LOOP_H, 20.0) { return if m.part_under(x) is .Some(id) { .Part { id } } else { .Ruler } }
     let from = m.x_of(p.loop_start) + m.timeline_x()
     let to = m.x_of(p.loop_end) + m.timeline_x()
@@ -526,6 +527,7 @@ priv fn ids_at_press(d: Drag, clip: u32) -> Vec<u32> {
 /// A beat on the grid, unless the grid is off or `free` ignores it.
 pub fn Model.snapped(m: Model, beat: f64, free: bool) -> f64 {
     if free || !m.snapping { return std.f64.max(0.0, beat) }
+    if m.near_cut(beat) is .Some(cut) { return cut }
     if m.seconds_snap_on() { snap_to_second(beat, m.bpm()) } else { m.lines().near(beat) }
 }
 
@@ -538,6 +540,7 @@ priv fn magnet(m: Model, d: Drag, ids: [u32], raw: f64, length: f64, home: f64, 
     let gap = if !m.seconds_snap_on() && m.grid is .Off { std.f64.INFINITY } else { std.f64.abs(grid - raw) }
     let reach = MAGNET_PX / m.zoom
     let places: Vec<f64> = [home, m.marker, m.marker - length]
+    if m.near_cut(raw + length) is .Some(cut) { places.push(cut - length) }
     if !(d.grab is .Part { .. }) { for x in m.song.project().markers { places.push(x.beat); places.push(x.beat - length) } }
     for c in d.clips {
         if ids.any({ x => x == c.id }) { continue }
