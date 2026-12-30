@@ -1,0 +1,2 @@
+/// Cleans up recordings: noise, hum, clicks and silence.
+namespace repair

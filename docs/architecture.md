@@ -17,6 +17,8 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `session/` | pure Blood package, no UI or host access | the project: tracks, clips, tempo, loop, undo, JSON, and the plan sent to the engine |
 | `engine/` | Blood package, builds `engine.wasm` | turning a plan plus samples into audio |
 | `fx/`, `synth/`, `stretch/` | pure Blood packages, not connected to the engine yet | effects, instruments, time and pitch |
+| `flac/`, `midi/`, `notes/`, `meter/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, metering, clean-up, built-in sounds |
+| `wave/`, `harmony/`, `transcribe/`, `separate/`, `spectro/`, `patterns/`, `convolve/`, `catalog/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, spectrograms, pattern ideas, impulse responses, the list of devices |
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
 | `tools/` | Node scripts | build and dev server |
@@ -75,7 +77,9 @@ the frames needed and writes only if both slices are long enough. It needs no ha
 0..100, times 0..1,000,000 s. There is no limiter, so output can pass ±1.0. Send at most one plan per animation frame.
 
 Samples are already at the engine's rate; the browser resamples when it decodes. Clips whose sample is missing are silent.
-Gain, pan, mute and seeks are smoothed so they do not click. A loop wraps sample-accurately inside a block.
+Gain, pan, mute and seeks are smoothed so they do not click. A loop wraps sample-accurately inside a block;
+a clip that crosses a loop edge gets a 1 ms fade there. A plan sent during the 3 ms crossfade of the one before it waits for
+that to end, and only the newest waits.
 Exporting a mix uses a second engine instance on the main thread and the same exports, so a bounce matches playback.
 
 ## `app.wasm`
@@ -91,7 +95,7 @@ app_transport(h, position_s: f64, playing: bool)
 app_meters(h, peaks: [f32])                      layout of bl_meters
 app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) -> u32     sample id, 0 on failure
 app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; updates waveform peaks
-app_import_end(h, id: u32, x: f32, y: f32) -> bool  places a clip where it was dropped; negative x adds it at the playhead
+app_import_end(h, id: u32, x: f32, y: f32) -> bool  places a clip where it was dropped; negative x adds it at the start marker, or at the playhead while playing
 app_import_cancel(h, id: u32) -> bool
 app_save(h, mut out: [u8]) -> u32                bytes needed; writes only if `out` is large enough
 app_load(h, json: [u8]) -> bool                  false leaves the project untouched

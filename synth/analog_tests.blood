@@ -1,0 +1,237 @@
+namespace synth;
+
+test "the synth is within 1 cent across the keyboard" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for key in [0u32, 21, 45, 60, 69, 90, 108, 120, 127] {
+            let i = plain(3.0, rate)
+            assert i.note_on(key, 1.0)
+            let hz = hertz(key.to_f64())
+            let _ = play(mut i, [], 1000)
+            let xs = play(mut i, [], 2 * (std.num.max(0.05, 8.0 / hz) * rate).to_u64())
+            assert cents_off(xs, hz, rate).abs() < 0.1
+        }
+    }
+}
+
+test "every wave has the right harmonics" {
+    // Peak levels of harmonics 1 to 3 of waves that swing from -1 to 1.
+    let a = 2.0 / std.f64.PI
+    let wanted = [[a, a / 2.0, a / 3.0], [2.0 * a, 0.0, 2.0 * a / 3.0], [a * a * 2.0, 0.0, a * a * 2.0 / 9.0], [1.0, 0.0, 0.0]]
+    for wave in 0..4u64 {
+        let i = plain(wave.to_f64(), 48_000.0)
+        assert i.note_on(57, 1.0)
+        let _ = play(mut i, [], 1000)
+        let xs = play(mut i, [], 9600)
+        for h in 0..3u64 {
+            assert (level_at(xs, 220.0 * (h + 1).to_f64(), 48_000.0) - wanted[wave][h]).abs() < 0.005
+        }
+    }
+}
+
+test "pulse width moves the harmonics and leaves no offset" {
+    let i = plain(1.0, 48_000.0)
+    assert i.set(SYNTH_WIDTH, 0.25)
+    assert i.note_on(57, 1.0)
+    let _ = play(mut i, [], 1000)
+    let xs = play(mut i, [], 9600)
+    // Harmonic n of a pulse is 4/(pi n) sin(pi n width): the fourth vanishes at a quarter.
+    let a = 4.0 / std.f64.PI
+    assert (level_at(xs, 220.0, 48_000.0) - a * std.f64.sin(std.f64.PI * 0.25)).abs() < 0.005
+    assert (level_at(xs, 440.0, 48_000.0) - a / 2.0).abs() < 0.005
+    assert level_at(xs, 880.0, 48_000.0) < 0.005
+    let sum: f64 = 0.0
+    for x in xs { sum += x.to_f64() }
+    assert (sum / 9600.0).abs() < 0.001
+}
+
+/// The strongest alias below 20 kHz, against the note's strongest harmonic.
+priv fn alias(wave: f64, key: u32, rate: f64) -> f64 {
+    let i = plain(wave, rate)
+    assert i.note_on(key, 1.0)
+    let _ = play(mut i, [], 2000)
+    worst_stray(play(mut i, [], 16_384), hertz(key.to_f64()), rate, 20_000.0)
+}
+
+test "aliases stay 50 dB down to key 120 and 45 dB to the top at 44.1 kHz" {
+    for wave in [0.0f64, 1.0, 2.0, 3.0] {
+        for key in [84u32, 96, 108, 120] { assert alias(wave, key, 44_100.0) < -50.0 }
+        assert alias(wave, 127, 44_100.0) < -45.0
+    }
+}
+
+test "aliases stay 50 dB down on every key at 48 and 96 kHz" {
+    for rate in [48_000.0f64, 96_000.0] {
+        for wave in [0.0f64, 1.0, 2.0, 3.0] {
+            for key in [84u32, 96, 108, 120, 127] { assert alias(wave, key, rate) < -50.0 }
+        }
+    }
+}
+
+/// Peak level of a sine note at `key` after the filter, once it is steady.
+priv fn filtered(key: u32, rate: f64, sets: [(u32, f64)]) -> f64 {
+    let i = plain(3.0, rate)
+    set_all(mut i, sets)
+    assert i.note_on(key, 1.0)
+    let _ = play(mut i, [], (0.2 * rate).to_u64())
+    level_at(play(mut i, [], (0.1 * rate).to_u64()), hertz(key.to_f64()), rate)
+}
+
+test "the filter is 3 dB down at its cutoff and falls 12 dB per octave" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for key in [45u32, 69, 93] {
+            let cutoff = (SYNTH_CUTOFF, hertz(key.to_f64()))
+            // A second-order Butterworth: 1 / sqrt(1 + (f / cutoff)^4).
+            assert (decibels(filtered(key, rate, [cutoff])) + 3.01).abs() < 0.2
+            assert (decibels(filtered(key - 24, rate, [cutoff])) + 0.02).abs() < 0.1
+            assert (decibels(filtered(key + 24, rate, [cutoff])) + 24.1).abs() < 0.5
+        }
+    }
+}
+
+test "resonance lifts the cutoff by its Q" {
+    // The tenth harmonic of a saw is quiet enough to stay clear of the limiter.
+    let level: [f64; 2] = [0.0, 0.0]
+    for k in 0..2u64 {
+        let i = plain(0.0, 48_000.0)
+        set_all(mut i, [(SYNTH_CUTOFF, 2200.0), (SYNTH_RESONANCE, 0.5 * k.to_f64())])
+        assert i.note_on(57, 1.0)
+        let _ = play(mut i, [], 9600)
+        level[k] = level_at(play(mut i, [], 9600), 2200.0, 48_000.0)
+    }
+    // Q goes from 2^-0.5 to 2^1.75.
+    assert (decibels(level[1] / level[0]) - decibels(std.f64.exp2(2.25))).abs() < 0.7
+}
+
+test "the filter envelope moves the cutoff by octaves and takes its time" {
+    let base = [(SYNTH_CUTOFF, 440.0f64), (SYNTH_FILTER_AMOUNT, 2.0), (SYNTH_FILTER_SUSTAIN, 1.0)]
+    // Cutoff at 1760 Hz for 1760 Hz.
+    assert (decibels(filtered(93, 48_000.0, base)) + 3.01).abs() < 0.2
+    // Falling, a third of the time to -60 dB leaves a tenth of the envelope.
+    let i = plain(3.0, 48_000.0)
+    set_all(mut i, base)
+    set_all(mut i, [(SYNTH_FILTER_ATTACK, 0.001), (SYNTH_FILTER_DECAY, 1.5), (SYNTH_FILTER_SUSTAIN, 0.0)])
+    assert i.note_on(93, 1.0)
+    let _ = play(mut i, [], 48 + 24_000 - 480)
+    let ratio = 1760.0 / (440.0 * std.f64.exp2(0.2))
+    let wanted = decibels(1.0 / std.f64.sqrt(1.0 + ratio * ratio * ratio * ratio))
+    assert (decibels(level_at(play(mut i, [], 960), 1760.0, 48_000.0)) - wanted).abs() < 0.3
+}
+
+/// Level of a 1760 Hz tone in the 10 ms around frame `at`.
+priv fn level_around(xs: [f32], at: u64) -> f64 { level_at(xs[at - 240..at + 240], 1760.0, 48_000.0) }
+
+test "attack, decay and release of the synth take their time" {
+    let i = plain(3.0, 48_000.0)
+    set_all(mut i, [(SYNTH_ATTACK, 0.2), (SYNTH_DECAY, 0.3), (SYNTH_SUSTAIN, 0.5), (SYNTH_RELEASE, 0.6)])
+    assert i.note_on(93, 1.0)
+    let xs = play(mut i, [], 38_400)
+    i.note_off(93)
+    let tail = play(mut i, [], 57_600)
+    assert (level_around(xs, 4800) - 0.5).abs() < 0.01
+    assert (level_around(xs, 9600) - 1.0).abs() < 0.02
+    // A third of the way to -60 dB is -20 dB: 0.5 + 0.5 / 10.
+    assert (level_around(xs, 9600 + 4800) - 0.55).abs() < 0.01
+    assert (level_around(xs, 38_000) - 0.5).abs() < 0.005
+    assert (decibels(level_around(tail, 9600) / 0.5) + 20.0).abs() < 0.3
+    assert (decibels(level_around(tail, 28_800) / 0.5) + 60.0).abs() < 0.5
+    assert !i.active()
+}
+
+test "detune moves only the second oscillator" {
+    for mix in [0.0f64, 1.0] {
+        let i = plain(3.0, 48_000.0)
+        set_all(mut i, [(SYNTH_WAVE_2, 3.0), (SYNTH_DETUNE, 700.0), (SYNTH_MIX, mix)])
+        assert i.note_on(69, 1.0)
+        let _ = play(mut i, [], 1000)
+        assert cents_off(play(mut i, [], 9600), hertz(69.0 + 7.0 * mix), 48_000.0).abs() < 0.1
+    }
+}
+
+test "glide slides in a straight line and arrives on time" {
+    let i = plain(3.0, 48_000.0)
+    assert i.set(SYNTH_GLIDE, 0.2)
+    assert i.note_on(96, 1.0)
+    // The first note has nothing to slide from.
+    assert cents_off(play(mut i, [], 4800), hertz(96.0), 48_000.0).abs() < 0.5
+    i.note_off(96)
+    let _ = play(mut i, [], 4800)
+    assert i.note_on(108, 1.0)
+    let _ = play(mut i, [], 4800 - 240)
+    assert cents_off(play(mut i, [], 480), hertz(102.0), 48_000.0).abs() < 3.0
+    let _ = play(mut i, [], 4800)
+    assert cents_off(play(mut i, [], 4800), hertz(108.0), 48_000.0).abs() < 0.1
+}
+
+test "the LFO moves pitch by its depth at its rate" {
+    let i = plain(3.0, 48_000.0)
+    set_all(mut i, [(SYNTH_LFO_RATE, 5.0), (SYNTH_LFO_PITCH, 100.0)])
+    assert i.note_on(96, 1.0)
+    // Highest a quarter of the way through its 0.2 s, lowest after three quarters.
+    let _ = play(mut i, [], 2400 - 240)
+    assert cents_off(play(mut i, [], 480), hertz(97.0), 48_000.0).abs() < 3.0
+    let _ = play(mut i, [], 4800 - 480)
+    assert cents_off(play(mut i, [], 480), hertz(95.0), 48_000.0).abs() < 3.0
+}
+
+test "the LFO moves the cutoff by its depth" {
+    let i = plain(3.0, 48_000.0)
+    set_all(mut i, [(SYNTH_CUTOFF, 1760.0), (SYNTH_LFO_RATE, 1.0), (SYNTH_LFO_FILTER, 1.0)])
+    assert i.note_on(93, 1.0)
+    let _ = play(mut i, [], 12_000 - 480)
+    // An octave up at a quarter of a second, an octave down at three quarters.
+    assert (decibels(level_at(play(mut i, [], 960), 1760.0, 48_000.0)) + 0.26).abs() < 0.1
+    let _ = play(mut i, [], 24_000 - 960)
+    assert (decibels(level_at(play(mut i, [], 960), 1760.0, 48_000.0)) + 12.3).abs() < 0.3
+}
+
+test "the last note rings out instead of being cut" {
+    let i = plain(3.0, 48_000.0)
+    assert i.note_on(93, 1.0)
+    let _ = play(mut i, [], 1000)
+    i.silence()
+    let last: f32 = 1.0
+    for x in play(mut i, [], 480) { if x != 0.0 { last = x.abs() } }
+    assert last < 0.000001
+}
+
+test "noise has the right power and differs between notes" {
+    let i = plain(3.0, 48_000.0)
+    let quiet = plain(3.0, 48_000.0)
+    assert i.set(SYNTH_NOISE, 1.0)
+    for key in [60u32, 72] {
+        assert i.note_on(key, 1.0)
+        assert quiet.note_on(key, 1.0)
+        let xs = play(mut i, [], 24_000)
+        let tone = play(mut quiet, [], 24_000)
+        let power: f64 = 0.0
+        for k in 12_000..24_000u64 {
+            let d = (xs[k] - tone[k]).to_f64()
+            power += d * d / 12_000.0
+        }
+        // Uniform noise has a power of 1/3 per note. A bit less than half of it lies in the audible half
+        // of the doubled rate.
+        let notes = if key == 60 { 1.0 } else { 2.0 }
+        assert power > 0.09 * notes && power < 0.17 * notes
+    }
+}
+
+test "every preset is complete and has a sensible level" {
+    assert preset(preset_count()) is .None
+    for p in 0..preset_count() {
+        let q = preset(p) ?? Preset { name: "", values: [-1.0; 23] }
+        let i = make(SYNTH, 48_000.0)
+        for k in 0..param_count(SYNTH) { assert i.set(k, q.values[k.to_u64()]) }
+        let bass = p < 2
+        let chord: [u32; 4] = [57, 60, 64, 69]
+        if bass { assert i.note_on(36, 0.8) } else { for key in chord { assert i.note_on(key, 0.8) } }
+        let xs = play(mut i, [], 96_000)
+        let both: Vec<f32> = Vec.with_capacity(192_000)
+        for x in xs { both.push(x); both.push(x) }
+        let loud = audio.measure_lufs(both, 48_000).integrated_lufs
+        assert loud > -24.0 && loud < -16.0
+        assert peak(xs) < 0.8
+        i.release_all()
+        let _ = play(mut i, [], 4 * 48_000)
+        assert !i.active()
+    }
+}

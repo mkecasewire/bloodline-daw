@@ -219,7 +219,7 @@ test "the output does not depend on the block size" {
     }
 }
 
-test "a loop wraps on the exact frame, also several times in one block" {
+test "a loop wraps on the exact frame and fades what it cuts" {
     // (loop start, loop end, block)
     let cases = [(100u64, 400u64, 128u64), (100, 400, 4096), (0, 40, 1000), (60, 101, 7)]
     for c in cases {
@@ -234,12 +234,42 @@ test "a loop wraps on the exact frame, also several times in one block" {
         assert e.play(0.0)
         let (l, _) = render(mut e, 4000, block)
         let pos: u64 = 0
+        let wrapped = false
         for i in 0..4000u64 {
-            assert l[i] == (pos + 1).to_f32() / 1024.0
+            let want = (pos + 1).to_f32() / 1024.0
+            // 1 ms is 8 frames here. The clip runs past the loop end, and starts before every loop but the third.
+            if to - pos < 8 { want *= (to - pos).to_f32() / 8.0 }
+            if wrapped && from > 0 && pos - from < 8 { want *= (pos - from).to_f32() / 8.0 }
+            assert near(l[i], want)
             pos += 1
-            if pos == to { pos = from }
+            if pos == to {
+                pos = from
+                wrapped = true
+            }
         }
         assert e.position() == pos.to_f64() / RATE
+    }
+}
+
+test "material cut to the loop is untouched by the wrap" {
+    for block in [7u64, 128, 4096] {
+        let e = open()
+        add_steps(mut e, 1, 1000)
+        // Split at both ends of the loop, so only the middle part sounds inside it.
+        let parts = [
+            clip(0.0, 1.0, 0.0, 0.0, 100.0), clip(0.0, 1.0, 100.0, 100.0, 300.0), clip(0.0, 1.0, 400.0, 400.0, 600.0),
+        ]
+        let words = plan([1.0], parts)
+        words[4] = 1.0
+        words[5] = 100.0 / RATE
+        words[6] = 400.0 / RATE
+        assert e.set_plan(words) == PLAN_OK
+        assert e.play(0.0)
+        let (l, _) = render(mut e, 4000, block)
+        for i in 0..4000u64 {
+            let pos = if i < 100 { i } else { 100 + (i - 100) % 300 }
+            assert l[i] == (pos + 1).to_f32() / 1024.0
+        }
     }
 }
 
@@ -596,4 +626,122 @@ test "exports answer dead handles without trapping" {
         assert !bl_playing(dead)
         assert bl_meters(dead, mut out) == 0
     }
+}
+
+test "half frame beat splits stay joined at 44100 Hz" {
+    let cases = [(72.0f64, 11.0f64, 12.25f64), (168.0, 2.0, 3.75), (120.0, 4.54054054054054, 6.25)]
+    for (bpm, start, cut) in cases {
+        let e = Engine.new(44_100.0) ?? panic_engine()
+        add_constant(mut e, 1, 88_200, 0.5)
+        let part = clip(0.0, 1.0, 0.0, 0.0, 0.0)
+        let words = plan([1.0], [part, part])
+        let duration = (cut - start) * 60.0 / bpm
+        words[1] = bpm
+        words[20] = start * 60.0 / bpm
+        words[22] = duration
+        words[29] = cut * 60.0 / bpm
+        words[30] = duration
+        words[31] = 2.0 - duration
+        assert e.set_plan(words) == PLAN_OK
+        assert e.play(words[29] - 0.01)
+        let (l, _) = render(mut e, 600, 128)
+        for x in l[300..] { assert x == 0.5 }
+    }
+    for rate in [44_100.0f64, 192_000.0] {
+        for frame in [0u64, 1, 44_099, 44_099_999_999] {
+            assert to_frame(frame.to_f64() / rate, rate) == frame
+        }
+    }
+    assert to_frame(MAX_SECONDS, 192_000.0) == 192_000_000_000
+}
+
+test "rapid edits finish the audible fade and play the newest plan" {
+    for delay in [0u64, 10] {
+        let e = open()
+        add_constant(mut e, 1, 8000, 0.5)
+        let one = clip(0.0, 1.0, 0.0, 0.0, 8000.0)
+        assert e.set_plan(plan([1.0], [one])) == PLAN_OK
+        assert e.play(0.0)
+        let (all, _) = render(mut e, 100, 64)
+        assert e.set_plan(plan([1.0], [clip(0.0, 1.0, 4000.0, 0.0, 8000.0)])) == PLAN_OK
+        let (part, _) = render(mut e, delay, 10)
+        all.append_copy(part)
+        assert e.set_plan(plan([], [])) == PLAN_OK
+        assert e.position() == (100 + delay).to_f64() / RATE
+        let (rest, _) = render(mut e, 64, 64)
+        all.append_copy(rest)
+        for i in 0..24u64 { assert near(all[100 + i], 0.5 * (24 - i).to_f32() / 24.0) }
+        assert silent(all[124..])
+        assert e.meter_count() == 2
+    }
+}
+
+test "held edits follow sample changes and switch meters at the fade boundary" {
+    let e = open()
+    add_constant(mut e, 1, 8000, 0.5)
+    let one = clip(0.0, 1.0, 0.0, 0.0, 8000.0)
+    assert e.set_plan(plan([1.0], [one])) == PLAN_OK
+    assert e.play(0.0)
+    let _ = render(mut e, 128, 128)
+    assert e.set_plan(plan([1.0], [])) == PLAN_OK
+    let _ = render(mut e, 10, 10)
+    assert e.set_plan(plan([], [])) == PLAN_OK
+    assert e.set_plan(plan([4.0, 1.0], [one, clip(1.0, 2.0, 0.0, 0.0, 8000.0)])) == PLAN_OK
+    add_constant(mut e, 2, 8000, 0.25)
+    assert e.drop_sample(1)
+    assert e.meter_count() == 4
+    let _ = render(mut e, 13, 7)
+    assert e.meter_count() == 4
+    let _ = render(mut e, 1, 1)
+    assert e.meter_count() == 6
+    assert render_without_heap(mut e, 1) == 128
+    let (out, _) = render(mut e, 1, 1)
+    assert out[0] == 0.25
+}
+
+test "a stop during a swap lands on the held plan without allocating" {
+    let e = open()
+    add_constant(mut e, 1, 8000, 0.5)
+    assert e.play(0.0)
+    e.stop()
+    let _ = render(mut e, 30, 30)
+    assert e.set_plan(plan([1.0], [])) == PLAN_OK
+    let _ = render(mut e, 2, 2)
+    assert e.set_plan(plan([2.0, 3.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0)])) == PLAN_OK
+    assert e.meter_count() == 4
+    assert render_without_heap(mut e, 1) == 128
+    assert !e.is_playing()
+    assert e.meter_count() == 6
+    assert e.play(0.0)
+    let (l, _) = render(mut e, 1, 1)
+    assert l[0] == 0.5
+}
+
+test "moving the loop ahead after a wrap does not fade the first pass" {
+    let e = open()
+    add_constant(mut e, 1, 1000, 0.5)
+    let words = plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 1000.0)])
+    words[4] = 1.0
+    words[5] = 100.0 / RATE
+    words[6] = 200.0 / RATE
+    assert e.set_plan(words) == PLAN_OK
+    assert e.play(0.0)
+    let _ = render(mut e, 220, 128)
+    words[5] = 150.0 / RATE
+    assert e.set_plan(words) == PLAN_OK
+    let (l, _) = render(mut e, 50, 10)
+    for x in l { assert x == 0.5 }
+}
+
+test "a held swap starts inside a block without allocating or restarting the playhead" {
+    let e = open()
+    add_steps(mut e, 1, 1000)
+    assert e.play(0.0)
+    assert e.set_plan(plan([1.0], [])) == PLAN_OK
+    let _ = render(mut e, 8, 8)
+    assert e.set_plan(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 1000.0)])) == PLAN_OK
+    assert render_without_heap(mut e, 1) == 128
+    assert e.position() == 136.0 / RATE
+    let (out, _) = render(mut e, 1, 1)
+    assert out[0] == 137.0 / 1024.0
 }

@@ -1,0 +1,5 @@
+/// Reads and writes Standard MIDI Files.
+Package {
+    name: "midi"
+    caps: []
+}

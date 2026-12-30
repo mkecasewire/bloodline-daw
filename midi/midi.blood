@@ -1,0 +1,2 @@
+/// Reads and writes Standard MIDI Files.
+namespace midi
