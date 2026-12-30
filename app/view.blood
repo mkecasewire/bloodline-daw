@@ -31,13 +31,26 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
                 draw_heads(mut v, m)
             }
             draw_detail(mut v, m)
+            draw_notes(mut v, m)
             draw_effects(mut v, m)
             draw_status(mut v, m)
         }
         draw_lines(mut v, m)
-        if !m.mixer { draw_loudness(mut v, m) }
+        if !m.mixer { draw_loudness(mut v, m); draw_ideas(mut v, m) }
         draw_menu(mut v, m)
     }
+}
+
+priv fn view_keys(mut v: ui.View<Msg>) {
+    let plain = ui.Mods {}
+    let shift = ui.Mods { shift: true }
+    v.key(.Char { ch: 'z' }, plain, Msg.View { action: .FitSelection })
+    v.key(.Char { ch: 'z' }, shift, Msg.View { action: .Back })
+    v.key(.Char { ch: '+' }, plain, Msg.View { action: .In })
+    v.key(.Char { ch: '+' }, shift, Msg.View { action: .In })
+    v.key(.Char { ch: '-' }, plain, Msg.View { action: .Out })
+    v.key(.PageUp, plain, Msg.View { action: .Previous })
+    v.key(.PageDown, plain, Msg.View { action: .Next })
 }
 
 priv fn shortcuts(mut v: ui.View<Msg>, m: Model) {
@@ -64,6 +77,7 @@ priv fn shortcuts(mut v: ui.View<Msg>, m: Model) {
         }
         return
     }
+    if m.edit.is_none() { view_keys(mut v) }
     v.key(.Delete, ui.Mods {}, Msg.Delete)
     v.key(.Backspace, ui.Mods {}, Msg.Delete)
     v.key(.Char { ch: 'c' }, ctrl, Msg.Copy { cut: false })
@@ -72,6 +86,7 @@ priv fn shortcuts(mut v: ui.View<Msg>, m: Model) {
     v.key(.Char { ch: 'a' }, ctrl, Msg.SelectAll)
     v.key(.Char { ch: 'j' }, ctrl, Msg.Join)
     v.key(.F { n: 2 }, ui.Mods {}, Msg.Rename)
+    if m.picked.len() == 1 && m.song.clip_notes(m.picked[0]).is_some() { v.key(.Enter, ui.Mods {}, Msg.EditNotes { clip: 0 }) }
     v.key(.F { n: 10 }, ui.Mods { shift: true }, Msg.MenuKey)
     v.key(.Char { ch: 63285 }, ui.Mods {}, Msg.MenuKey)
     for direction in [ui.KeyIn.Left, .Right, .Up, .Down] {
@@ -126,7 +141,7 @@ priv fn arrow(mut v: ui.View<Msg>, x: f64, y: f64) {
 priv fn draw_empty(mut v: ui.View<Msg>) {
     v.col("empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 14.0 }) { mut v =>
         let title = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
-        v.text("title", "Drop audio files here to start", title)
+        v.text("title", "Drop audio or MIDI files here to start", title)
         v.row("buttons", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
             button(mut v, "import", "Import audio", .On, 110.0, 28.0, false, Msg.Import)
             button(mut v, "demo", "Load the demo song", .Plain, 140.0, 28.0, false, Msg.Demo)
@@ -152,6 +167,7 @@ priv fn sound_text(h: Host) -> str {
 pub fn status_text(m: Model) -> str {
     if !m.notice.is_empty() { return m.notice.clone() }
     if m.taking() { return m.take_text() }
+    if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) { return n.roll.hint() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
         .MapBox => "Drag to move around the song. Double-click or press W to see all of it."
         .MapEnd { .. } => "Drag to show more or less of the song."
@@ -181,6 +197,7 @@ pub fn status_text(m: Model) -> str {
 
 /// Which mouse cursor tells what a drag does here; see `app_cursor`.
 pub fn Model.cursor(m: Model) -> u32 {
+    if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) { return n.roll.cursor() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
         .Header { .. } | .LoopBar | .File { .. } | .Head { .. } | .Device { .. } | .Band { .. } => 1
         .Edge { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2

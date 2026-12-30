@@ -121,6 +121,7 @@ pub fn Model.record(mut m: Model) {
     }
     if !m.song.begin_take(track, m.marker) { return }
     if m.preview.playing { m.preview_play(false) }
+    quiet_idea(mut m)
     m.rec.stage = .CountIn
     m.rec.from = m.marker
     m.rec.since = m.clock.now
