@@ -436,7 +436,7 @@ priv fn draw_roll_menu(mut v: ui.View<Msg>, r: Roll) {
                 for i in 0..ROLL_STEPS.len() { roll_choice(mut v, i, ROLL_STEPS[i].0, 124.0, r.step == i, ask(.Step { ix: i })) }
             }
         }
-        .Scale => roll_menu(mut v, 216.0, ROLL_TOOLS_H - 4.0, 270.0, 12) { mut v =>
+        .Scale => roll_menu(mut v, 216.0, ROLL_TOOLS_H - 4.0, 310.0, 12) { mut v =>
             v.row("both", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("tonics", ui.Box { w: px(50.0) }) { mut v =>
                     for i in 0..12u64 { roll_choice(mut v, i, PITCH_NAMES[i], 50.0, r.tonic.to_u64() == i, ask(.Tonic { tonic: i.to_i32() })) }
@@ -444,7 +444,10 @@ priv fn draw_roll_menu(mut v: ui.View<Msg>, r: Roll) {
                 v.col("scales", ui.Box { w: px(140.0) }) { mut v =>
                     for i in 0..ROLL_SCALES.len() { roll_choice(mut v, i, ROLL_SCALES[i].0, 140.0, r.scale == i, ask(.Scale { ix: i })) }
                 }
-                v.col("more", ui.Box { w: px(80.0) }) { mut v => roll_choice(mut v, 0, "Tuning…", 80.0, false, Msg.Tuning { msg: .Open }) }
+                v.col("more", ui.Box { w: px(120.0) }) { mut v =>
+                    roll_choice(mut v, 0, "Tuning…", 120.0, false, Msg.Tuning { msg: .Open })
+                    roll_choice(mut v, 1, "Key of the song…", 120.0, false, Msg.SongKey { msg: .Open })
+                }
             }
         }
     }

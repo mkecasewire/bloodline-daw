@@ -220,7 +220,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   piece. `keep_takes` makes ordinary clips of the pieces. `hear_take` changes the plan only, for listening.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
-- Saved files have version 41, and versions 1 to 40 still open. The number must rise with every new stored field, because
+- Saved files have version 51, and versions 1 to 50 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Since version 35 `Project.tuning` holds the name, the root and the 128 places of the plan, not the Scala text. `set_tuning` is
   one undo step and checks the table. A song without it is saved as before.
@@ -366,6 +366,15 @@ launcher have no line. In the app, `app/level.blood` finds, drags and draws it, 
   points of wheels, stored and as placed. A wheel stays where one clip leaves it until the next clip of the track starts.
   The notes of a cell follow the wheels of its own list, not those of the song below it. `clip_wheels` and
   `set_clip_wheels` take the clip of a cell too.
+
+## Key of the song in `session`
+
+- `Project.key` is a tonic and a place in `SONG_SCALES`, whose order must not change because files hold the number. No note
+  depends on it. `set_song_key` sets it, and `likely_keys` suggests three from the notes, without the drum tracks.
+- `move_to_key(from, to)` moves the notes of clips and cells but those of drum tracks, with note effects that keep to the old
+  key. A list that several clips share stays shared. `notes_to_move` counts beforehand.
+- In `app`, `start_in_key` gives the key to Ideas, the note editor, "Correct pitch…" and the built-in loops, when the key of the
+  song changes and when a song is opened. In between, each keeps its own choice. `Model.song_key_text` gives the key in words.
 
 ## Automation in `session`
 

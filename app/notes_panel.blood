@@ -114,7 +114,9 @@ pub fn Model.draw_notes_next(mut m: Model) { m.with_notes { mut n => n.roll.draw
 priv fn Model.turn_notes(mut m: Model, id: u32, cell: bool) {
     if m.notes.is_none() {
         let home = ui.Id.root().child("root").child("page").child("notes").child("body")
-        m.notes = .Some(NotesPanel { clip: id, roll: Roll.new(home, m.w, 0.0) })
+        let roll = Roll.new(home, m.w, 0.0)
+        roll.start_in(m.song.song_key(), .None)
+        m.notes = .Some(NotesPanel { clip: id, roll })
     }
     m.with_notes { mut n =>
         n.turn_to(id)
