@@ -409,6 +409,7 @@ const CALLS = {
     app_live_unsure: ['h', 'json'],
     app_live_looking: ['h', 'id'],
     app_live_converted: ['h', 'id', 'text'],
+    app_live_settings: ['h', 'id', 'text'],
     app_live_build: ['h', 'ids'],
     app_file_ready: ['h'],
     app_file_saved: ['h', 'revision'],

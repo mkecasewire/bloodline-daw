@@ -2389,9 +2389,10 @@ async function buildLiveSet() {
   if (liveCompanion && set.needs.conversions.length) {
     status('Checking VST2 settings…')
     try {
-      await convertPluginSettings(liveCompanion, set.needs.conversions, audio.sampleRate(), (source, state) => {
+      await convertPluginSettings(liveCompanion, set.needs.conversions, audio.sampleRate(), (source, state, settings) => {
         if (handle !== ui.handle || set !== liveSet) return
         lend(exports, [new TextEncoder().encode(state)], (ptr, n) => exports.app_live_converted(handle, source, ptr, n))
+        if (settings) lend(exports, [new TextEncoder().encode(JSON.stringify(settings))], (ptr, n) => exports.app_live_settings(handle, source, ptr, n))
       })
     } finally {
       status('')

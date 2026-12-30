@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Hear the automation of old plugins.** When an Ableton set automates a VST2 plugin, its VST3 version now follows, if both call the
+  setting the same. Read more in [From Ableton Live](ableton.md).
 - **Duck with your own compressor.** A VST3 plugin with a sidechain can listen to another track, and Ableton sets bring that along.
   Select the plugin on a track and choose the track beside **Listens to**. Plugins also follow every tempo change now. This needs the
   newest companion. Read more in [Plugins](plugins.md).

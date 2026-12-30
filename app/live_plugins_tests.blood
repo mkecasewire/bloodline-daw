@@ -186,3 +186,34 @@ test "automation of a VST3 plugin is kept by the plugin's own numbers, also with
         assert copy.project() == m.song.project()
     }
 }
+
+priv fn automated_row(name: str, id: str, value: str, target: str) -> str {
+    "<PluginFloatParameter><ParameterName Value=\"$name\"/><ParameterId Value=\"$id\"/><ParameterValue><Manual Value=\"$value\"/><AutomationTarget Id=\"$target\"/></ParameterValue></PluginFloatParameter>"
+}
+
+test "automation of a VST2 plugin goes to the setting of its VST3 version with the same name and value" {
+    let m = with_companion()
+    let rows = "${automated_row("Fil Cutoff", "45", "0.62", "61")}${automated_row("Mix", "3", "0.2", "62")}${automated_row("Gone", "4", "0.5", "63")}${automated_row("Twin", "5", "0.5", "64")}"
+    let device = old_rude().replace("<PluginDesc>", "<ParameterList>$rows</ParameterList><PluginDesc>")
+    let bends = ""
+    for id in ["61", "62", "63", "64"] { bends.push(curve(id, [("0", "0"), ("4", "0.5")])) }
+    let xml = "<Ableton><LiveSet><Tracks>${live_strip("AudioTrack", 3, -1, "Keys", [], bends, "", device)}</Tracks></LiveSet></Ableton>"
+    assert m.open_live("Old", std.bytes.of_str(xml))
+    let .Some(x) = std.mem.replace(mut m.live, .None) else { assert false; return }
+    assert x.conversions.len() == 1 && x.conversions[0].automated
+    let source = x.conversions[0].source
+    let settings = [
+        PluginSetting { id: 9, name: "Fil  cutoff", value: 0.6201 }, PluginSetting { id: 10, name: "Mix", value: 0.8 }
+        PluginSetting { id: 11, name: "Twin", value: 0.5 }, PluginSetting { id: 12, name: "TWIN", value: 0.5 }
+    ]
+    // Before the settings of the set are in it, its values say nothing.
+    assert !x.told_settings(source, settings.to_vec()) && x.converted(source, "AQI=")
+    assert x.told_settings(source, settings.to_vec()) && !x.told_settings(source, settings.to_vec())
+    m.live = .Some(move x)
+    assert m.build_live([])
+    let t = m.song.project().tracks[0].clone()
+    assert [(l.target, l.param, l.name.clone()) for l in t.lanes] == [(t.effects[0].id, 9, "Fil  cutoff")]
+    assert [(p.beat, p.value) for p in t.lanes[0].points] == [(0.0, 0.0), (4.0, 0.5)]
+    let .Some(info) = m.live else { assert false; return }
+    assert says(info.report.left_out, "Automation of 3 settings of Rude (VST2).")
+}

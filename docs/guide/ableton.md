@@ -58,6 +58,7 @@ project first, so that one folder is enough.
 | Automation of volume, pan, sends and those devices | The same; a curve becomes a few straight lines close to it |
 | Automation that switches tracks and effects on and off | Silence in the volume; bands or mix of the effect |
 | Automation of VST3 plugins | The same, also while the plugin is not there |
+| Automation of VST2 plugins | The same in the VST3 version, if it takes over the settings and calls this one the same |
 | Envelopes inside clips for volume, pan and sends | Part of the automation of the track |
 | Envelopes inside audio clips for gain | The [level line](arrangement.md) of the clip |
 | Envelopes inside audio clips for a pitch that stays the same | The pitch of the clip |
@@ -152,7 +153,7 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - The LFO, the envelopes of filter and pitch, and the drive of Simpler and Sampler.
 - Other envelopes inside clips: a pitch that moves, other MIDI controllers, and those of devices and plugins.
 - Bends of more than two semitones stop there. Plugins do not follow bend and modulation yet.
-- Automation of VST2 plugins, because the VST3 version numbers its settings in another way.
+- Automation of a VST2 plugin whose VST3 version has no setting with the same name and value.
 - A send of a return that would feed itself, directly or through others.
 - Automation of the chain selector, and of macros that move settings of plugins.
 - Notes and clips that are switched off.
