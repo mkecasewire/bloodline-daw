@@ -129,7 +129,7 @@ export const ACCEPTED = [
   [/^notes from: Cut off: "(Instrument \d|Melody layers)"$/, 'the names of tracks in a group end where their header does'],
   [/^(guide|what is new): (Cut off: "Drop audio or MIDI|Hard to read: "Loop 8 bars")/, 'the guide takes a part of the width while it is open'],
   [/^effect Multiband compressor: .*"(Blue bar = used|Remove unused)"/, 'the tall panel covers the end of the list of files in a low window'],
-  [/^effect (Dynamic EQ|Multiband compressor|Resonators): Control too small: "(Chords|Lead|Return 1)"/, 'the tall panel covers the lower edge of the track list'],
+  [/^effect (Dynamic EQ|Multiband compressor): Control too small: "(Chords|Lead)"/, 'the tall panel covers the lower edge of the track list'],
   [/^(effect|instrument) .+: Control too small: "Lead" \(312x12 px/, 'the open panel covers the lower edge of the track list at large scale'],
   [/^effect Dynamic EQ: Control too small: "(Auto|Preview volume)"/, 'the tall panel covers the lower edge of the files bar at large scale'],
   [/^launcher cell groove: Control too small: "Drums"/, 'the bottom panel covers the lower edge of the clip launcher'],
