@@ -1,0 +1,48 @@
+namespace app;
+
+priv fn reson_params(r: Rig) -> Vec<f64> { if r.m.song.device(edited(r)) is .Some(d) { d.params.clone() } else { [] } }
+
+test "resonators show the settings that count, and own notes begin with those of the chord" {
+    let r = effects_rig()
+    add_named(mut r, "Resonators")
+    // Nothing says "Use C major" in a song without a key.
+    assert reson_params(r) == [p.default for p in catalog.params(catalog.RESONATORS)]
+    assert r.controls("Root").len() == 1 && r.controls("Note 1").is_empty()
+    let (a, y, w, _) = r.control("Level 1")
+    let (b, same, _, _) = r.control("Level 2")
+    assert a + w <= b && y == same
+    press_on(mut r, "Chord", 0)
+    press_on(mut r, "Minor 7", 0)
+    press_on(mut r, "Kind", 0)
+    press_on(mut r, "Bars", 0)
+    let before = reson_params(r)
+    assert before[0] == 3.0 && before[1] == 6.0
+    press_on(mut r, "Chord", 0)
+    press_on(mut r, "Own notes", 0)
+    let now = reson_params(r)
+    assert [now[8 + 4 * i] for i in 0..6u64] == [48.0, 51.0, 55.0, 58.0, 60.0, 63.0] && now[1] == 0.0
+    assert r.controls("Note 1").len() == 1 && r.controls("Root").is_empty()
+    r.key(CTRL, 122.0)
+    assert reson_params(r) == before
+}
+
+test "resonators begin in the key of the song and offer it again after a sound in another key" {
+    let r = effects_rig()
+    // F minor.
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 5, scale: 1 }))
+    add_named(mut r, "Resonators")
+    let first = reson_params(r)
+    assert first[2] == 53.0 && first[1] == 2.0 && r.controls("Use F minor").is_empty()
+    press_on(mut r, "Effect sound", 0)
+    press_on(mut r, "Strings behind a voice", 0)
+    assert reson_params(r)[1] == 1.0 && reson_params(r)[2] == 48.0
+    press_on(mut r, "Use F minor", 0)
+    assert reson_params(r)[1] == 2.0 && reson_params(r)[2] == 53.0 && r.controls("Use F minor").is_empty()
+    r.key(CTRL, 122.0)
+    assert reson_params(r)[1] == 1.0 && reson_params(r)[2] == 48.0
+    // A chord that belongs to the key stays: F, A flat, C, E flat.
+    assert r.m.song.set_device_param(edited(r), 1, 6.0)
+    r.redraw()
+    press_on(mut r, "Use F minor", 0)
+    assert reson_params(r)[1] == 6.0 && reson_params(r)[2] == 53.0
+}
