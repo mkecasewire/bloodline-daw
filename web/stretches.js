@@ -11,6 +11,9 @@ function startWorker(question) {
   return { answer, stop: () => worker.terminate() }
 }
 
+// How long the engine keeps audio that the project no longer uses: a cell of the launcher plays its old window to the end.
+const KEEP_MS = 30000
+
 /**
  * `app` has `ready()`, the ids of the stretched audio in the project, `next()`, what to make now as
  * `{ id, sample, speed, semitones, from, dur }` or a false value, where `dur` seconds from `from` are to repeat without
@@ -80,7 +83,7 @@ export function createStretches({ app, store, audio, wasm, report, work = startW
       else app.drop(id)
     }
     // The engine may still be fading out what used them.
-    for (const id of known) if (!ready.has(id)) later(() => audio.dropSample(id), 1000)
+    for (const id of known) if (!ready.has(id)) later(() => audio.dropSample(id), KEEP_MS)
     known = ready
     const next = app.next()
     if (job && job.id === next?.id) return

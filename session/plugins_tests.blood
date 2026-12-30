@@ -401,7 +401,7 @@ test "a cell goes through the plugins of its track, twice in a row, and then pla
     assert cell_words(s, plain, a).is_empty() && cell_words(s, id, 77).is_empty()
     // Not of the last plugin, another length, a missing cell, an id of a recording.
     let dry = planned(s)
-    let seconds = dry[dry.len() - 19]
+    let seconds = dry[dry.len() - 21]
     let sample = FIRST_RENDER + 5
     assert !s.set_cell_render(77, b, sample, seconds, true) && !s.set_cell_render(plain, b, sample, seconds, true) && !s.set_cell_render(id, b, 5, seconds, true)
     assert s.set_cell_render(id, a, sample, seconds, true) && s.set_cell_render(id, b, sample, seconds / 2.0, true)
@@ -409,7 +409,7 @@ test "a cell goes through the plugins of its track, twice in a row, and then pla
     // The song keeps its own sound, and only the reverb is left to play live.
     assert s.set_cell_render(id, b, sample, seconds, false) && s.cell_waits(id)
     let wet = planned(s)
-    assert plan_kinds(wet) == [reverb] && wet[wet.len() - 21] == sample.to_f64() && wet[wet.len() - 9] == 1.0
+    assert plan_kinds(wet) == [reverb] && wet[wet.len() - 23] == sample.to_f64() && wet[wet.len() - 10] == 1.0
     assert plan_clips(wet) == plan_clips(dry) && wet[13] != dry[13]
     assert s.set_cell_render(id, b, sample, seconds, true) && !s.cell_waits(id)
     assert s.set_cell_render(id, b, 0, 0.0, false) && planned(s)[20..] == dry[20..]
@@ -427,7 +427,7 @@ test "a cell of notes for a VST3 instrument becomes audio of the same length" {
     let dry = planned(s)
     assert s.set_cell_render(cell, id, FIRST_RENDER + 1, seconds, true)
     let wet = planned(s)
-    assert wet.len() == dry.len() - 4 && wet[wet.len() - 9..wet.len() - 6] == [FIRST_RENDER.to_f64() + 1.0, 0.0, 4.0]
+    assert wet.len() == dry.len() - 4 && wet[wet.len() - 10..wet.len() - 7] == [FIRST_RENDER.to_f64() + 1.0, 0.0, 4.0]
     // At another tempo it no longer fits, and one that plays once is not repeated.
     assert s.set_bpm(90.0) && planned(s).len() == dry.len() && s.cell_waits(cell)
     assert s.set_cell_once(row, 1, true) && cell_words(s, cell, id)[16] == 1.0

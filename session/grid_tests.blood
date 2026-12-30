@@ -217,9 +217,9 @@ test "the plan holds the cells by track, and leaves out those of a track being r
     assert s.set_cell_stop(4, 3)
     let words = read_words(s, 0.0)
     assert words[19] == 2.0 && words[13] != before[13]
-    assert words[words.len() - 24..] == [
-        1.0, 5.0, id.to_f64(), 1.0, 1.0, 2.0, 0.5, 0.0, 0.0, 1.0, 1.0, 0.0,
-        2.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+    assert words[words.len() - 26..] == [
+        1.0, 5.0, id.to_f64(), 1.0, 1.0, 2.0, 0.5, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0,
+        2.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
     ]
     // A row's name is not sound, so nothing new is sent.
     assert s.rename_row(4, "Outro") && read_words(s, words[13])[14] == 0.0 && read_words(s, words[13])[19] == 0.0
@@ -267,10 +267,10 @@ test "notes in cells are saved, planned in beats and counted with those of the s
     let words = read_words(s, 0.0)
     assert words[16] == 0.0 && words[19] == 2.0
     // One note begins in the window, which cuts its end. Then the cells.
-    assert words[words.len() - 28..] == [
+    assert words[words.len() - 30..] == [
         2.5, 3.0, 64.0, 0.5
-        1.0, 5.0, id.to_f64(), 0.0, 1.0, 3.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0
-        0.0, 4.0, clip.to_f64(), 1.0, 0.0, 8.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0
+        1.0, 5.0, id.to_f64(), 0.0, 1.0, 3.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0
+        0.0, 4.0, clip.to_f64(), 1.0, 0.0, 8.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0
     ]
     let text = s.save()
     let other = Session.new()
