@@ -133,7 +133,7 @@ priv fn draw_piano(mut v: ui.View<Msg>, x: LivePlay) {
     for i in 0..WHITE_KEYS.len() {
         let (step, _) = WHITE_KEYS[i]
         let held = is_held(x, base, step)
-        block(mut v, left + i.to_f64() * KEY_W + 1.0, PIANO_Y + 1.0, KEY_W - 1.0, KEY_H - 2.0, rgb(if held { ON } else { WHITE }))
+        block(mut v, left + i.to_f64() * KEY_W + 1.0, PIANO_Y + 1.0, KEY_W - 1.0, KEY_H - 2.0, rgb(if held { ON } else { IVORY }))
     }
     for i in 0..WHITE_KEYS.len() {
         let (step, name) = WHITE_KEYS[i]
@@ -142,7 +142,7 @@ priv fn draw_piano(mut v: ui.View<Msg>, x: LivePlay) {
     for (step, name, after) in BLACK_KEYS {
         let held = is_held(x, base, step)
         let at = left + after * KEY_W - 10.0
-        block(mut v, at, PIANO_Y, 21.0, 42.0, rgb(if held { ON } else { DARK }))
+        block(mut v, at, PIANO_Y, 21.0, 42.0, rgb(if held { ON } else { EBONY }))
         write(mut v, name, at, PIANO_Y + 24.0, 21.0, 14.0, WHITE, label)
     }
 }

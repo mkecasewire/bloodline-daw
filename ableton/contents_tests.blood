@@ -64,15 +64,50 @@ test "track automation starts with the song" {
     assert strip.gain == 0.8 && strip.pan == 0.25 && s.left_out.is_empty() && s.changed.is_empty()
 }
 
-test "automation of sends, and curves" {
+// The height of the pieces at a time.
+priv fn height(xs: Vec<Point>, time: f64) -> f64 {
+    for i in 1..xs.len() {
+        let (a, b) = (xs[i - 1], xs[i])
+        if time <= b.time { return a.value + (b.value - a.value) * (time - a.time) / (b.time - a.time) }
+    }
+    xs[xs.len() - 1].value
+}
+
+test "a curve becomes a few straight pieces close to it" {
+    // Control points, and the most pieces that it may take.
+    let cases: [((f64, f64, f64, f64), u64); 4] = [((0.5, 0.0, 0.5, 0.0), 12), ((0.0, 0.5, 0.5, 1.0), 12), ((1.0, 0.0, 1.0, 0.0), 20), ((0.5, 0.0, 0.5, 1.0), 12)]
+    for ((x1, y1, x2, y2), most) in cases {
+        let bent = float("4", "-10").replace(" />", " CurveControl1X=\"$x1\" CurveControl1Y=\"$y1\" CurveControl2X=\"$x2\" CurveControl2Y=\"$y2\" />")
+        let made = set_of(midi(note_clip("", envelope("ClipEnvelope", "71", "${float("0", "-10")}$bent${float("12", "30")}${float("16", "0")}")), "", ""))
+        let xs = made.tracks[0].note_clips[0].envelopes[0].points.clone()
+        assert xs[0] == Point { time: 0.0, value: -10.0 } && xs[1] == Point { time: 4.0, value: -10.0 }
+        assert xs[xs.len() - 2] == Point { time: 12.0, value: 30.0 } && xs[xs.len() - 1] == Point { time: 16.0, value: 0.0 }
+        assert xs.len() > 6 && xs.len() <= 3 + most
+        let largest: f64 = 0.0
+        for i in 0..1001 {
+            let t = i.to_f64() / 1000.0
+            let (one, two, end) = (3.0 * t * (1.0 - t) * (1.0 - t), 3.0 * t * t * (1.0 - t), t * t * t)
+            largest = std.f64.max(largest, (height(xs, 4.0 + 8.0 * (one * x1 + two * x2 + end)) - (-10.0 + 40.0 * (one * y1 + two * y2 + end))).abs())
+        }
+        // A hundredth of the height, which is 40, and a little for what lies between the places looked at.
+        assert largest <= 0.42
+    }
+    // Damaged control points stay between the two events. A curve between equal values, or in no time, is nothing.
+    for (at, value) in [("8", "1"), ("8", "0"), ("0", "1")] {
+        let odd = float("0", "0").replace(" />", " CurveControl1X=\"9e99\" CurveControl1Y=\"-7\" CurveControl2X=\"nan\" CurveControl2Y=\"\" />")
+        let xs = set_of(midi(note_clip("", envelope("ClipEnvelope", "71", "$odd${float(at, value)}")), "", "")).tracks[0].note_clips[0].envelopes[0].points.clone()
+        assert !xs.view_of().any({ p => !(p.value >= 0.0 && p.value <= 1.0 && p.time >= 0.0 && p.time <= 8.0) }) && (at == "8" && value == "1" || xs.len() == 2)
+    }
+}
+
+test "automation of sends" {
     let send = "<Send>${v("Manual", "0.5")}<AutomationTarget Id=\"60\" /></Send>"
     let sends = "<Sends><TrackSendHolder>$send</TrackSendHolder></Sends>"
-    let bent = float("4", "1").replace(" />", " CurveControl1X=\"0.5\" CurveControl1Y=\"0.9\" CurveControl2X=\"0.5\" CurveControl2Y=\"0.5\" />")
-    let level = envelope("AutomationEnvelope", "60", "${float("-63072000", "0.0003162277571")}$bent")
+    let level = envelope("AutomationEnvelope", "60", "${float("-63072000", "0.0003162277571")}${float("4", "1")}")
     let s = set_of(midi("", "<AutomationEnvelopes><Envelopes>$level</Envelopes></AutomationEnvelopes>", "").replace("</Mixer>", "$sends</Mixer>"))
     let moves = s.tracks[0].strip.send_moves.clone()
     assert moves.len() == 1 && moves[0].len() == 2 && moves[0][1] == Point { time: 4.0, value: 1.0 } && moves[0][0].value > 0.9
-    assert says(s, "1 curve in the automation") && s.left_out.is_empty()
+    assert s.changed.is_empty() && s.left_out.is_empty()
 }
 
 test "clip envelopes name what they control" {
@@ -87,6 +122,19 @@ test "clip envelopes name what they control" {
     let track = audio_track(c, "").replace("<MainSequencer>", "<MainSequencer><VolumeModulationTarget Id=\"80\" />")
     let moves = set_of(track).tracks[0].clip_moves.clone()
     assert moves.len() == 1 && moves[0].place.start == 4.0 && moves[0].envelopes[0].target == "clip volume"
+
+    // Where it is not clear when or how an envelope works, it has no name: moving, in a clip counted in seconds; the
+    // pitch of such a clip; and one with a loop of its own.
+    let bend = "${envelope("ClipEnvelope", "80", "${float("0", "0.5")}${float("1", "1")}")}${envelope("ClipEnvelope", "81", float("0", "3"))}"
+    let own = bend.replace("</ClipEnvelope>", "<LoopSlot><Value><ClipLoop /></Value></LoopSlot></ClipEnvelope>")
+    let re_pitch = "${v("WarpMode", "3")}"
+    for (warped, inside, more, want) in [
+        ("true", bend.clone(), "", "clip volume, clip transposition"), ("false", bend.clone(), "", ", "), ("true", bend, re_pitch, "clip volume, "), ("true", own, "", ", ")
+    ] {
+        let c = clip(("4", "8"), ("0", "4", "0"), "false", warped, "$more<Envelopes><Envelopes>$inside</Envelopes></Envelopes>${sample("a.wav", "441000")}")
+        let xml = audio_track(c, "").replace("<MainSequencer>", "<MainSequencer><VolumeModulationTarget Id=\"80\" /><TranspositionModulationTarget Id=\"81\" />")
+        assert std.text.join([e.target.clone() for e in set_of(xml).tracks[0].clip_moves[0].envelopes], ", ") == want
+    }
 }
 
 test "pads of a drum rack play their recordings" {

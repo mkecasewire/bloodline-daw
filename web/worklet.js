@@ -177,14 +177,6 @@ class Player extends AudioWorkletProcessor {
     if (changed) this.report()
   }
 
-  endPlayed() {
-    if (!this.played) return
-    const { id, stream } = this.played
-    this.port.postMessage({ type: 'played', id, lead: stream.lead })
-    stream.end()
-    this.played = null
-  }
-
   /** Goes to the next level that takes something away, and says what it was. */
   shed() {
     const { x, handle } = this.engine
@@ -204,6 +196,14 @@ class Player extends AudioWorkletProcessor {
     this.level = 0
     this.engine.x.bl_shed(this.engine.handle, 0)
     this.port.postMessage({ type: 'shed', what: '' })
+  }
+
+  endPlayed() {
+    if (!this.played) return
+    const { id, stream } = this.played
+    this.port.postMessage({ type: 'played', id, lead: stream.lead })
+    stream.end()
+    this.played = null
   }
 
   /** Where the engine makes sound, in seconds, which is ahead of what is heard by the delay of the effects. */

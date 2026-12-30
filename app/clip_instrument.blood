@@ -1,0 +1,287 @@
+/// Playing a piece of a recording: a clip becomes a sampler on a new track, or goes to a sampler or drum pad that is there.
+/// `web/clip-pitch.js` listens for its pitch.
+namespace app
+
+/// From the clip menu.
+@derive(Copy)
+pub enum ClipSoundMsg {
+    Play
+    /// Opens the list of drum machines.
+    Pads { x: f64, y: f64 }
+    /// Puts the clip on the next free pad of a track, or with 0 on a new drum machine.
+    Pad { track: u32 }
+}
+
+/// A clip on its way into a sampler, while the host listens for its pitch.
+pub struct ClipSound {
+    clip: u32 = 0
+    sample: u32 = 0
+    offset: f64 = 0.0
+    dur: f64 = 0.0
+    /// The sampler it goes to, or 0 for a new track.
+    device: u32 = 0
+    /// What the host heard, once it has answered.
+    heard: Option<Vec<f64>> = .None
+    /// The last sampler that got a recording without a clear pitch.
+    unsure: u32 = 0
+}
+
+priv const FIND_PITCH: u32 = 192
+/// How much of a clip the host listens to, in seconds. The same as in `web/clip-pitch.js`.
+priv const PITCH_S: f64 = 6.0
+/// The key that plays a recording without a clear pitch as it is.
+priv const PLAIN_KEY: f64 = 60.0
+priv const PADS_W: f64 = 200.0
+priv const PADS_SHOWN: u64 = 16
+
+/// Handles a choice from the clip menu.
+pub fn Model.on_clip_sound(mut m: Model, msg: ClipSoundMsg) {
+    if m.taking() { m.notice = stop_first("turn a clip into an instrument"); return }
+    if !one_recording(m) { m.notice = "Select one audio clip first."; return }
+    let clip = m.picked[0]
+    match msg {
+        .Play => find_pitch(mut m, clip, 0)
+        .Pads { x, y } => m.menu = .Pads { x, y }
+        .Pad { track } => clip_on_next_pad(mut m, clip, track)
+    }
+}
+
+/// Puts a dragged clip into the sampler or on the pad that the panel shows.
+priv fn drop_clip_sound(mut m: Model, clip: u32) {
+    if m.taking() { m.notice = stop_first("turn a clip into an instrument"); return }
+    let .Some(d) = m.dock else { return }
+    let .Some(x) = m.song.device(d.device) else { return }
+    if x.kind == catalog.SAMPLER { find_pitch(mut m, clip, d.device); return }
+    m.song.begin()
+    if fill_pad(mut m, clip, d.device, d.pad) {
+        m.song.commit()
+        m.dock = .Some(Dock { layer: 0, ..d })
+    } else {
+        m.song.cancel()
+        m.notice = "This clip cannot go on the pad."
+    }
+}
+
+priv fn find_pitch(mut m: Model, clip: u32, device: u32) {
+    let .Some(c) = m.song.clip(clip) else { return }
+    m.clip_sound = ClipSound { clip, sample: c.sample, offset: c.offset, dur: c.dur, device, unsure: m.clip_sound.unsure }
+    m.notice = "Listening for the pitch of “${c.name}”…"
+    m.ask(FIND_PITCH, clip.to_f64())
+}
+
+// The pitch that sounds for most of the time, as a key with a fraction. The rows hold a length in seconds, a key and how
+// many cents the note is above it. `.None` if the notes differ, or are too short to be the pitch of the whole.
+priv fn clear_pitch(rows: [f64], dur: f64) -> Option<f64> {
+    if rows.len() % 3 != 0 { return .None }
+    for x in rows { if !x.is_finite() { return .None } }
+    let all: f64 = 0.0
+    let most: f64 = 0.0
+    let pitch: f64 = 0.0
+    for i in 0..rows.len() / 3 {
+        if rows[3 * i] <= 0.0 { return .None }
+        all += rows[3 * i]
+        let near = rows[3 * i + 1] + rows[3 * i + 2] / 100.0
+        let time: f64 = 0.0
+        let sum: f64 = 0.0
+        for k in 0..rows.len() / 3 {
+            let key = rows[3 * k + 1] + rows[3 * k + 2] / 100.0
+            if std.f64.abs(key - near) > 0.6 { continue }
+            time += rows[3 * k]
+            sum += rows[3 * k] * key
+        }
+        if time > most {
+            most = time
+            pitch = sum / time
+        }
+    }
+    if most < 0.7 * all || most < 0.1 * std.f64.min(dur, PITCH_S) || !(pitch >= 0.0 && pitch <= 127.0) { return .None }
+    .Some(pitch)
+}
+
+/// Finishes what `find_pitch` began, once the host has answered and no drag is under way.
+priv fn place_clip_sound(mut m: Model) {
+    if m.clip_sound.heard.is_none() || m.drag.is_some() { return }
+    let x = std.mem.replace(mut m.clip_sound, ClipSound { unsure: m.clip_sound.unsure })
+    m.notice = ""
+    m.stale = true
+    if m.taking() { m.notice = stop_first("turn a clip into an instrument"); return }
+    let .Some(found) = m.song.clip(x.clip) else { return }
+    let c = found.to_owned()
+    if c.sample != x.sample || c.offset != x.offset || c.dur != x.dur { return }
+    let pitch = if x.heard is .Some(rows) { clear_pitch(rows, c.dur) } else { Option<f64>.None }
+    m.song.begin()
+    let made: Option<u32> = if x.device == 0 { sampler_below(mut m, c) } else { .Some(x.device) }
+    if !(made is .Some(id) && fill_sampler(mut m, c, id, pitch)) {
+        m.song.cancel()
+        m.notice = if x.device == 0 { "No room for another instrument. Remove a device first." } else { "This clip cannot go into the sampler." }
+        return
+    }
+    m.song.commit()
+    let device = made ?? 0
+    m.clip_sound.unsure = if pitch.is_none() { device } else { 0 }
+    let key = pitch_text(if pitch is .Some(p) { std.f64.round(p).to_i32() } else { PLAIN_KEY.to_i32() })
+    m.notice = if pitch.is_some() { "“${c.name}” is in tune with the keys. Its own pitch is $key." }
+        else { "No clear pitch found. “${c.name}” plays as recorded on $key." }
+    if x.device != 0 { return }
+    for t in m.song.project().tracks {
+        if !(t.instrument is .Some(d) && d.id == device) { continue }
+        let id = t.id
+        // An undone track may have had the same id.
+        m.heights.remove(id)
+        show_instrument(mut m, id)
+        if !m.live_play.on { m.use_keys(true) }
+        break
+    }
+}
+
+priv fn show_instrument(mut m: Model, track: u32) {
+    m.notes = .None
+    choose_track(mut m, track)
+    open_instrument(mut m, track)
+    if m.song.project().tracks.find_index({ t => t.id == track }) is .Some(row) { m.reveal_row(row) }
+}
+
+// A track below that of the clip, in the same group.
+priv fn track_below(mut m: Model, c: session.Clip, name: str, kind: u32) -> Option<u32> {
+    let row = m.song.project().tracks.find_index({ t => t.id == c.track }) ?? return .None
+    let parent = m.song.project().tracks[row].group
+    let id = m.song.add_track(name) ?? return .None
+    if parent != 0 && !m.song.set_track_group(id, parent) { return .None }
+    if !m.song.reorder_track(id, row + 1) { return .None }
+    m.song.set_instrument(id, kind)
+}
+
+priv fn sampler_below(mut m: Model, c: session.Clip) -> Option<u32> {
+    let id = track_below(mut m, c, "${c.name} keys", catalog.SAMPLER) ?? return .None
+    let .Some(p) = catalog.param(catalog.SAMPLER, catalog.SAMPLER_LEVEL) else { return .None }
+    if m.song.set_device_param(id, catalog.SAMPLER_LEVEL, p.default * c.gain) { .Some(id) } else { .None }
+}
+
+// Where the clip starts and ends in its recording, from 0 to 1.
+priv fn clip_part(m: Model, c: session.Clip) -> Option<(f64, f64)> {
+    let .Some(s) = m.song.sample(c.sample) else { return .None }
+    if !s.complete() { return .None }
+    .Some((std.f64.clamp(c.offset / s.seconds(), 0.0, 1.0), std.f64.clamp((c.offset + c.dur) / s.seconds(), 0.0, 1.0)))
+}
+
+priv fn fill_sampler(mut m: Model, c: session.Clip, id: u32, pitch: Option<f64>) -> bool {
+    let .Some((start, end)) = clip_part(m, c) else { return false }
+    let fade = if m.setting(id, catalog.SAMPLER_CROSSFADE) is .Some((_, x)) { x } else { return false }
+    // Without a clear pitch the plain key sounds like the clip, which may be transposed.
+    let root = if pitch is .Some(p) { std.f64.round(p) } else { PLAIN_KEY }
+    let tune = if pitch is .Some(p) { (root - p) * 100.0 } else { c.pitch * 100.0 }
+    let values: [(u32, f64); 6] = [
+        (catalog.SAMPLER_ROOT, root), (catalog.SAMPLER_TUNE, tune), (catalog.SAMPLER_START, start), (catalog.SAMPLER_END, end)
+        (catalog.SAMPLER_LOOP_START, start), (catalog.SAMPLER_CROSSFADE, std.f64.min(fade, c.dur))
+    ]
+    if !m.song.set_device_sample(id, 0, c.sample) { return false }
+    for (index, value) in values { if !m.song.set_device_param(id, index, value) { return false } }
+    true
+}
+
+// Sets everything about a pad, so that the clip sounds as it does in the song and not like the drum that was there.
+priv fn fill_pad(mut m: Model, clip: u32, id: u32, pad: u32) -> bool {
+    let .Some(found) = m.song.clip(clip) else { return false }
+    let c = found.to_owned()
+    let .Some((start, end)) = clip_part(m, c) else { return false }
+    let first = pad * catalog.PAD_PARAMS
+    if !m.song.set_device_sample(id, pad * catalog.PAD_LAYERS, c.sample) { return false }
+    for i in 0..catalog.PAD_PARAMS {
+        let .Some(p) = catalog.param(catalog.DRUMS, first + i) else { return false }
+        let value = match i {
+            0 => catalog.PAD_SAMPLE.to_f64()
+            1 => c.pitch
+            2 => start
+            3 => end - start
+            // The longest, so that a hit keeps its own decay.
+            4 => p.max
+            5 => 0.0
+            6 => 0.7 * c.gain
+            9 => 0.0
+            _ => p.default
+        }
+        if !m.song.set_device_param(id, first + i, value) { return false }
+    }
+    true
+}
+
+priv fn is_drums(t: session.Track) -> bool { t.instrument is .Some(d) && d.kind == catalog.DRUMS }
+
+// The first pad without a recording whose drum no note on the track plays.
+priv fn next_pad(m: Model, track: u32) -> Option<u32> {
+    let .Some(t) = m.song.track(track) else { return .None }
+    let .Some(d) = t.instrument else { return .None }
+    if d.kind != catalog.DRUMS { return .None }
+    let used = [d.params[(pad * catalog.PAD_PARAMS).to_u64()] == catalog.PAD_SAMPLE.to_f64() for pad in 0..catalog.DRUM_PADS]
+    for c in m.song.project().clips {
+        if c.track != track { continue }
+        for n in m.song.clip_notes(c.id) ?? [] {
+            let pad = n.pitch - catalog.DRUM_FIRST.to_i32()
+            if pad >= 0 && pad < catalog.DRUM_PADS.to_i32() { used[pad.to_u64()] = true }
+        }
+    }
+    if used.find_index({ x => !x }) is .Some(i) { .Some(i.to_u32()) } else { .None }
+}
+
+priv fn clip_on_next_pad(mut m: Model, clip: u32, to: u32) {
+    let .Some(found) = m.song.clip(clip) else { return }
+    let c = found.to_owned()
+    let pad = if to == 0 { 0 } else { next_pad(m, to) ?? catalog.DRUM_PADS }
+    if pad == catalog.DRUM_PADS { m.notice = "All pads of this drum machine are in use. Choose another one."; return }
+    m.song.begin()
+    let id = if to == 0 { track_below(mut m, c, "Drums", catalog.DRUMS) ?? 0 }
+        else if m.song.track(to) is .Some(t) && t.instrument is .Some(d) { d.id } else { 0 }
+    if id == 0 || !fill_pad(mut m, clip, id, pad) {
+        m.song.cancel()
+        m.notice = if id == 0 { "No room for another instrument. Remove a device first." } else { "This clip cannot go on the pad." }
+        return
+    }
+    m.song.commit()
+    let track = [t.id for t in m.song.project().tracks if t.instrument is .Some(d) && d.id == id][0]
+    if to == 0 { m.heights.remove(track) }
+    show_instrument(mut m, track)
+    if m.dock is .Some(d) { m.dock = .Some(Dock { pad, layer: 0, ..d }) }
+    m.notice = "“${c.name}” is on pad ${pad + 1}, key ${pitch_text((catalog.DRUM_FIRST + pad).to_i32())}."
+}
+
+/// The entries of the clip menu.
+priv fn clip_sound_items(mut v: ui.View<Msg>, w: f64, x: f64, y: f64) {
+    item(mut v, "as-instrument", "Play as instrument", w, false, Msg.ClipSound { msg: .Play })
+    item(mut v, "on-pad", "Put on a drum pad…", w, false, Msg.ClipSound { msg: .Pads { x, y } })
+}
+
+/// The drum machines a clip can go to.
+priv fn pads_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
+    let all = [(t.id, t.name.clone()) for t in m.song.project().tracks if is_drums(t)]
+    let shown = std.num.min(all.len(), PADS_SHOWN)
+    panel(mut v, m, x, y, PADS_W, (shown + 1).to_f64() * ITEM_H) { mut v =>
+        for i in 0..shown { v.col_ix(i, ui.Box {}) { mut v =>
+            item(mut v, "drums", all[i].1, PADS_W, false, Msg.ClipSound { msg: .Pad { track: all[i].0 } })
+        } }
+        item(mut v, "new", "New drum machine", PADS_W, false, Msg.ClipSound { msg: .Pad { track: 0 } })
+    }
+}
+
+/// Whether a point is on the panel of a sampler or drum machine, which takes files and audio clips.
+priv fn on_sampler(m: Model, x: f64, y: f64) -> bool {
+    let .Some(d) = m.dock else { return false }
+    if !d.instrument || m.notes_h() > 0.0 || x < 0.0 || y < m.h - STATUS_H - m.dock_h() || y >= m.h - STATUS_H { return false }
+    m.song.device(d.device) is .Some(dev) && (dev.kind == catalog.SAMPLER || dev.kind == catalog.DRUMS)
+}
+
+/// Whether an audio clip is being dragged there. It then stays at its place in the song.
+priv fn clip_to_sampler(m: Model, d: Drag, t: Touch) -> bool {
+    d.grab is .Header { clip } && m.song.clip(clip) is .Some(c) && !m.has_notes(c) && on_sampler(m, t.x, t.y)
+}
+
+/// Takes the notes heard at the start of a clip: rows of a length in seconds, a key and cents above it. No rows if there
+/// is no pitch. False if nothing waits for this clip.
+@export("app_clip_pitch")
+pub fn app_clip_pitch(handle: u64, clip: u32, rows: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if clip == 0 || s.model.clip_sound.clip != clip { return false }
+    s.model.clip_sound.heard = .Some([x for x in rows])
+    place_clip_sound(mut s.model)
+    true
+}

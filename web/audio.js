@@ -117,7 +117,7 @@ export function planSender(read, post, now = () => performance.now(), later = se
 /**
  * `store` holds the samples, `onState({ position, playing, peaks, launches })` hears from the engine, `onSound()` hears when output
  * starts or stops. `onEngineError(error)` handles a broken engine, `report(text)` other problems. `processed(id)` returns the sound of a track that ran
- * through plugins, which is not in the store. `onPlayed(track)` hears that the sound of `playByHand` has ended.
+ * through plugins, which is not in the store. `onPlayed(track)` hears that the sound of `play` has ended.
  */
 export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onPlayed = () => {} }) {
   let context = null
@@ -128,7 +128,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let input = null
   let hearing = 0
   let skipping = false
-  // The stream of `playByHand`, and how many blocks after a key its sound came last time.
+  // The stream of `play`, and how many blocks after a key its sound came last time.
   let played = null
   let streams = 0
   let lead = 0
@@ -261,8 +261,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     port = opening = engineNode = null
     failed = true
     sent.clear()
-    endPlayed()
     gave.clear()
+    endPlayed()
     for (const resolve of waiting.splice(0)) resolve({ ok: false })
     for (const resolve of counts.values()) resolve({ frame: -1, latency: 0 })
     counts.clear()
@@ -280,7 +280,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   }
 
   // Send keys and wheels in order, including those played while the worklet starts.
-  function sendLive(message, transfer = []) {
+  function sendLive(message, transfer) {
     if (failed) return endPlayed()
     if (port) return port.postMessage(message, transfer)
     open()
@@ -429,7 +429,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
      * Until `onPlayed`, `live` plays this track through a stream of the companion: `{ track, port, bpm, beatsPerBar, held }`, as in
      * `PlayedStream`. There is one at a time.
      */
-    playByHand(stream) {
+    playStream(stream) {
       endPlayed()
       played = { id: ++streams, track: stream.track }
       // The browser asks for as many blocks at once as its buffer holds, and none of those can wait for the companion.

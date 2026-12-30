@@ -24,7 +24,7 @@ test "a track is frozen from its menu, says so when an edit has no effect, and i
     add_named(mut r, "Delay")
     r.click_on(0, "A menu")
     r.click_on(0, "Freeze")
-    assert r.m.render_request() == "[{\"name\":\"A\",\"start\":0.0}]"
+    assert r.m.render_request() == "[{\"name\":\"A\",\"start\":0.0,\"end\":6.0}]"
     assert make_audio(mut r) == 1 && r.m.render.is_none()
     let id = r.m.song.project().tracks[0].id
     assert r.m.song.frozen_tracks(id) == [id]
@@ -107,4 +107,29 @@ test "a track is not frozen or bounced while its audio is being stretched" {
     let _ = r.m.song.end_stretch(id, 0)
     r.m.on_render(.Bounce)
     assert r.m.render.is_some()
+}
+
+test "a frozen track says so when a track it follows changes, and is frozen again from its menu" {
+    let r = Rig.new()
+    let bass = r.m.song.project().tracks[0].id
+    let kick = r.m.song.project().tracks[1].id
+    let d = r.m.song.add_effect(bass, catalog.COMPRESSOR, 0) ?? 0
+    assert r.m.song.set_device_key(d, kick, false)
+    let plugin = r.m.song.add_plugin(kick, "AB12", "Pro-Q 3", "FabFilter", 0) ?? 0
+    r.m.effects.clear()
+    r.click_on(0, "A menu")
+    r.click_on(0, "Freeze")
+    // The key needs the plugin of the followed track.
+    let none: [f64; 0] = []
+    assert r.m.render_input(0, mut none[..]) == 0 && r.m.notice.contains("on B the plugin Pro-Q 3 is not running")
+    r.m.vst.status.insert(plugin, 2)
+    assert make_audio(mut r) == 1 && r.m.song.outdated() == 0
+
+    r.m.picked = [c.id for c in r.m.song.project().clips if c.track == kick]
+    r.key(0, 127.0)
+    assert r.m.notice.starts_with("A frozen track follows what you changed") && r.m.song.outdated() == 1
+    r.click_on(0, "A menu")
+    assert r.controls("Flatten to audio").is_empty()
+    r.click_on(0, "Freeze again")
+    assert make_audio(mut r) == 1 && r.m.song.outdated() == 0
 }

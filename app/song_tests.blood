@@ -82,7 +82,7 @@ test "an empty clip of a drum machine opens on its keys, which carry the drums' 
     r.tap_on("Synth")
     r.tap_on("Drum machine")
     assert r.m.song.project().tracks[0].instrument is .Some(d) && r.m.pad_names(d)
-        == ["Kick", "Kick 2", "Snare", "Clap", "Snare 2", "Tom", "Hat", "Tom 2", "Hat 2", "Tom 3", "Open", "Tom 4", "Tom 5", "Cym", "Tom 6", "Cym 2"]
+        == ["Kick", "Stick", "Snare", "Clap", "Snare 2", "Tom", "Hat", "Tom 2", "Hat 2", "Tom 3", "Open", "Tom 4", "Tom 5", "Cym", "Tom 6", "Cym 2"]
     r.doubled(TIMELINE_X + 20.0, LANES_Y + 40.0)
     let .Some(n) = r.m.notes else { assert false; return }
     let h = n.roll.grid_h()

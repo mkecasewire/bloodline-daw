@@ -8,7 +8,7 @@ const DRAG_MS = 200
  * track with plugins is processed. `importSample` gives the app audio and `store` keeps it.
  */
 export function createFreezer({ app, audio, make, ready, importSample, store, status, report, later = setTimeout }) {
-  async function render(place, start) {
+  async function render(place, start, end) {
     const plan = app.input(place)
     // The app has said why.
     if (!plan.length) return
@@ -22,7 +22,7 @@ export function createFreezer({ app, audio, make, ready, importSample, store, st
     }
     // `Session.bounce` counts on the last whole frame before the part.
     const first = Math.floor(start * rate)
-    const { channels, error } = await make({ rate, plan, samples, first }, samples.flatMap(([, sides]) => sides.map((data) => data.buffer)))
+    const { channels, error } = await make({ rate, plan, samples, first, end }, samples.flatMap(([, sides]) => sides.map((data) => data.buffer)))
     if (error) throw Error(error)
     return { rate, channels }
   }
@@ -36,9 +36,9 @@ export function createFreezer({ app, audio, make, ready, importSample, store, st
       let used = 0
       try {
         await ready()
-        for (const [i, { name, start }] of rows.entries()) {
+        for (const [i, { name, start, end }] of rows.entries()) {
           status(`Turning ${name} into audio${rows.length > 1 ? ` (${i + 1} of ${rows.length})` : ''}…`)
-          const sample = await render(i, start)
+          const sample = await render(i, start, end)
           if (!sample) return
           const id = await importSample(`${name} (audio)`, sample)
           made.set(id, sample)
