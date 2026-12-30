@@ -246,3 +246,18 @@ priv fn paint_detail(mut v: ui.View<Msg>, m: Model, c: session.Clip, hue: ui.Col
         }
     }
 }
+
+/// Selects the chosen track's clip at the start marker, or else its first one.
+pub fn Model.pick_track_clip(mut m: Model) {
+    let first: Option<(u32, f64)> = .None
+    for c in m.song.project().clips {
+        if m.track != .Some(c.track) { continue }
+        if c.start <= m.marker && m.marker < c.end(m.bpm()) { first = .Some((c.id, c.start)); break }
+        if first is .Some(f) && f.1 <= c.start { continue }
+        first = .Some((c.id, c.start))
+    }
+    let .Some(found) = first else { return }
+    m.picked = [found.0]
+    m.range = .None
+    m.on_track = false
+}

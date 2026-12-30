@@ -16,6 +16,7 @@ pub fn Model.import_midi(mut m: Model, name: str, bytes: [u8], x: f64, y: f64) -
     m.finish_edit()
     m.cancel_drag()
     m.stale = true
+    if m.taking() { m.notice = stop_first("import MIDI"); return false }
     let song = match midi.read(bytes) {
         .Ok(d) => move d.song
         .Err(e) => { m.notice = "$name was not imported. ${midi.Error.reason(e)}"; return false }
