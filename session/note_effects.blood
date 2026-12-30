@@ -30,12 +30,16 @@ pub fn Session.note_effect_words(s: Session, track: u32) -> Vec<f64> {
 }
 
 // Runs rows of the plan, `[start, end, pitch, velocity]` in beats, through the effects of a chain. Nothing sounds from beat
-// `to` on.
-priv fn through_effects(chain: Vec<Device>, rows: Vec<[f64; 4]>, to: f64) -> Vec<[f64; 4]> {
+// `to` on, or later if the effects have `tails` that go on after it.
+priv fn through_effects(chain: Vec<Device>, rows: Vec<[f64; 4]>, to: f64, tails: bool) -> Vec<[f64; 4]> {
     if rows.is_empty() || !changes_notes(chain) { return rows.clone() }
+    let end = to
     let xs = [notes.Note { start: r[0], length: r[1] - r[0], pitch: r[2].to_i32(), velocity: r[3] } for r in rows]
     for d in chain[0..note_effects(chain)] {
-        if d.on && notefx.kind_of(d.kind) is .Some(kind) { xs = play_notes(kind, xs, d.params, 0.0, to) }
+        if d.on && notefx.kind_of(d.kind) is .Some(kind) {
+            if tails { end += kind.tail(d.params) }
+            xs = play_notes(kind, xs, d.params, 0.0, end)
+        }
     }
     let made = [[n.start, n.start + n.length, n.pitch.to_f64(), n.velocity] for n in xs]
     made.sort_by { a, b => a[0].cmp(b[0]) }

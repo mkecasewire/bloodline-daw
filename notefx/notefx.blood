@@ -79,6 +79,8 @@ pub struct Effect {
     priv grid: f64 = 0.0
     /// Steps or random values used since the pattern began.
     priv count: u64 = 0
+    /// Notes that `Random` has moved since then.
+    priv turn: u64 = 0
     priv playing: bool = false
     /// Where the song will be if it does not jump.
     priv expected: f64 = 0.0
@@ -123,6 +125,7 @@ pub fn Effect.reset(mut e: Effect) {
     e.forget_keys()
     e.clock = 0.0
     e.count = 0
+    e.turn = 0
     e.playing = false
     e.ending = false
 }
@@ -155,9 +158,11 @@ pub fn Effect.process(mut e: Effect, input: [Event], time: Time, frames: u64) ->
         e.end_all(0)
         e.forget_keys()
         e.count = 0
+        e.turn = 0
     } else if time.playing && (!e.playing || (time.beat - e.expected).abs() > JUMP) {
         e.end_timed()
         e.count = 0
+        e.turn = 0
     }
     e.ending = false
     e.playing = time.playing
@@ -311,12 +316,20 @@ priv fn Effect.press(mut e: Effect, x: Event) {
             }
         }
         .Strength => {
+            let low = e.value(STRENGTH_IN_FROM)
+            let high = e.value(STRENGTH_IN_TO)
+            if e.value(STRENGTH_DROP) == 1.0 && !(x.velocity >= low && x.velocity <= high) { return }
+            let inside = if high > low { std.f64.clamp((x.velocity - low) / (high - low), 0.0, 1.0) } else if x.velocity < low { 0.0 } else { 1.0 }
+            let steep = std.f64.pow(4.0, e.value(STRENGTH_CONTRAST))
+            if steep != 1.0 { inside = if inside < 0.5 { 0.5 * std.f64.pow(2.0 * inside, steep) } else { 1.0 - 0.5 * std.f64.pow(2.0 - 2.0 * inside, steep) } }
             // Curve 1 is a fourth root, -1 a fourth power.
             let velocity = if e.value(STRENGTH_FIXED) == 1.0 { e.value(STRENGTH_VALUE) } else {
-                std.f64.pow(x.velocity, std.f64.pow(4.0, -e.value(STRENGTH_CURVE)))
+                std.f64.pow(inside, std.f64.pow(4.0, -e.value(STRENGTH_CURVE)))
             }
             let chance = (draw(e.value(STRENGTH_SEED), e.count) % 20_001).to_f64() / 10_000.0 - 1.0
             e.count += 1
+            let from = e.value(STRENGTH_OUT_FROM)
+            velocity = from + velocity * (e.value(STRENGTH_OUT_TO) - from)
             velocity = std.f64.clamp(velocity + chance * e.value(STRENGTH_RANDOM), 0.0, 1.0)
             e.add(Voice { velocity, ..v }, x.frame)
         }
@@ -327,7 +340,27 @@ priv fn Effect.press(mut e: Effect, x: Event) {
             let high = e.value(RANGE_HIGH).to_i64()
             if to >= low && to <= high { e.add(Voice { pitch: to.to_u32(), ..v }, x.frame) }
         }
+        .Random => {
+            let to = pitch + e.random_move()
+            if to >= 0 && to <= 127 { e.add(Voice { pitch: to.to_u32(), ..v }, x.frame) }
+        }
     }
+}
+
+// How far chance moves the next note.
+priv fn Effect.random_move(mut e: Effect) -> i64 {
+    let seed = e.value(RANDOM_SEED)
+    let n = e.count
+    e.count += 1
+    // Two numbers for each note, one for whether and one for where.
+    if (draw(seed, 2 * n) % 10_000).to_f64() / 100.0 >= e.value(RANDOM_CHANCE) { return 0 }
+    let choices = e.value(RANDOM_CHOICES).to_u64()
+    let moves = e.value(RANDOM_MOVES)
+    let total = if moves == 2.0 { 2 * choices } else { choices }
+    let i = if e.value(RANDOM_TURNS) == 1.0 { e.turn % total } else { draw(seed, 2 * n + 1) % total }
+    e.turn += 1
+    let far = (i % choices + 1).to_i64() * e.value(RANDOM_INTERVAL).to_i64()
+    if moves == 1.0 || i >= choices { -far } else { far }
 }
 
 // Where the scale takes a key, maybe off the keyboard. `.None` if it drops it.
@@ -359,7 +392,8 @@ priv fn Effect.press_chord(mut e: Effect, v: Voice, frame: u64) {
         for other in chord { if other == to { repeated = true } }
         if repeated || to < 0 || to > 127 { continue }
         chord[i.to_u64() + 1] = to
-        e.add(Voice { pitch: to.to_u32(), ..v }, frame)
+        let velocity = std.f64.min(1.0, v.velocity * e.value(CHORD_STRENGTH + i) / 100.0)
+        e.add(Voice { pitch: to.to_u32(), velocity, ..v }, frame)
     }
 }
 
@@ -436,18 +470,27 @@ priv fn Effect.play_step(mut e: Effect, step: f64, frame: u64) {
     let total = keys * e.value(ARP_OCTAVES).to_u64()
     let order = e.value(ARP_ORDER)
     let at = count % total
-    if order == 1.0 { at = total - 1 - at }
-    if order == 2.0 && total > 1 {
+    if (order == 2.0 || order == 5.0) && total > 1 {
         at = count % (2 * total - 2)
         if at >= total { at = 2 * total - 2 - at }
     }
+    if order == 1.0 || order == 5.0 || order == 7.0 { at = total - 1 - at }
+    if order == 6.0 || order == 7.0 { at = if at % 2 == 0 { at / 2 } else { total - 1 - at / 2 } }
     if order == 4.0 { at = draw(e.value(ARP_SEED), count) % total }
-    let key = if order == 3.0 { e.keys[at % keys] } else { e.nth_key(at % keys) }
-    let pitch = key + 12 * (at / keys).to_u32()
-    if pitch > 127 { return }
     let gate = e.value(ARP_GATE) * step_beats(e.value(ARP_STEP), e.value(ARP_FEEL))
     let start = e.step_time(step)
-    e.add(Voice { pitch, velocity: e.strength[key.to_u64()], start, end: start + gate }, frame)
+    if order == 8.0 {
+        let round = count % e.value(ARP_OCTAVES).to_u64()
+        for i in 0..keys { e.play_key(e.keys[i], round, start, start + gate, frame) }
+        return
+    }
+    e.play_key(if order == 3.0 { e.keys[at % keys] } else { e.nth_key(at % keys) }, at / keys, start, start + gate, frame)
+}
+
+priv fn Effect.play_key(mut e: Effect, key: u32, round: u64, start: f64, end: f64, frame: u64) {
+    let pitch = key.to_i64() + e.value(ARP_SIZE).to_i64() * round.to_i64()
+    if pitch < 0 || pitch > 127 { return }
+    e.add(Voice { pitch: pitch.to_u32(), velocity: e.strength[key.to_u64()], start, end }, frame)
 }
 
 // The arpeggiator's key with `n` lower ones.

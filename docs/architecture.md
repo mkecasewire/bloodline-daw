@@ -250,6 +250,9 @@ runs the notes of the song and of launcher cells through them, so the plan, expo
 comes out, and the plan names no such device. Clips, copies, recordings and MIDI files keep the notes as written.
 They have no automation or motion yet.
 
+An echo or a fixed length may go on after the last note of a track; a launcher cell is cut at its end. A plan keeps the first
+200,000 notes. Live arpeggios follow the beat of the song while it plays and end with it.
+
 Scale (203) moves each key to a named scale of `notefx/`, or by a map of twelve keys from its tonic up (`SCALE_OWN`). Keys
 outside its range stay as they are. For keys played by hand see [Playing by hand](#playing-by-hand).
 
@@ -1421,7 +1424,9 @@ note plays now, because pads of a drum rack outside our sixteen keys move to fre
 - A line of automation that our units bend, such as a factor in decibels, is cut into eight.
 
 Live's Scale becomes ours, also from a rack with one chain. It holds a key to play for each of the twelve from its base up, so it
-gets the name of a scale if the map is the same, and is a map of its own otherwise. Other MIDI effects are listed as left out.
+gets the name of a scale if the map is the same, and is a map of its own otherwise. Arpeggiator, Chord, Pitch, Random, Velocity and Note Length become ours of the same kind. Times
+in milliseconds become beats at the tempo of the set. The report names a style that is only close, settings that ours do not
+have and the MIDI effects that are left out.
 
 ### Plugins of a set
 
