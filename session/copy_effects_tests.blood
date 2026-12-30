@@ -180,3 +180,15 @@ test "long settings of a plugin stay with A, B and a copy" {
     assert s.switch_settings(copy) && s.device(copy) is .Some(e) && e.plugin is .Some(y) && s.settings(y.state) == one
     assert s.save().contains(one) && !s.save().contains(two)
 }
+
+test "a setting with automation follows its lane in A and in B" {
+    let s = rack()
+    let of = Control { track: 1, target: 8, param: 1 }
+    assert s.set_device_param(8, 1, 20.0) && s.set_lane_points(of, curve([(0.0, 10.0), (4.0, 60.0)]))
+    let lanes = s.project().tracks[0].lanes.clone()
+    assert !lanes.is_empty() && s.switch_settings(8) && s.set_device_param(8, 1, 70.0)
+    assert s.project().tracks[0].lanes == lanes
+    assert s.switch_settings(8) && feedback(s) == 20.0 && s.project().tracks[0].lanes == lanes
+    // Without the lane each has its own value again.
+    assert s.set_lane_points(of, []) && s.switch_settings(8) && feedback(s) == 70.0
+}
