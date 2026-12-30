@@ -1,0 +1,2 @@
+/// Finds keys, chords, notes and parts in recordings, away from the page. Builds `listen.wasm`.
+namespace listen
