@@ -61,6 +61,19 @@ test "curved fades of REAPER as lines of level, and the pan of an item as automa
     assert tells_of(report.came, "curved fades of 1 item")
 }
 
+test "curved fades keep their seconds after a tempo change, and across one" {
+    let env = "<TEMPOENVEX\nPT 0 60 1\nPT 4 120 1\nPT 9 60 1\n>"
+    let faded = "LENGTH 2\nFADEIN 1 0.5 0 1 0 0 0\nFADEOUT 2 1 0 1 0 1 0"
+    let (s, _) = from_reaper("TEMPO 60 4 4\n$env\n<TRACK\n${wave_item("POSITION 5\n$faded")}${wave_item("POSITION 8.25\n$faded")}>", Vst {})?
+    let c = s.project().clips
+    assert c.len() == 2 && near_to(c[0].start, 6.0) && near_to(c[0].dur, 2.0) && near_to(c[1].start, 12.5)
+    for x in c {
+        assert (x.level_at(0.25) - 0.75).abs() < 0.01 && near_to(x.level_at(0.6), 1.0) && near_to(x.level_at(0.95), 1.0)
+        assert x.level_at(1.75) < 0.6 && x.level_at(2.0) < 0.001
+    }
+    assert (c[0].level_at(1.5) - 0.75).abs() < 0.01
+}
+
 test "tempo changes, meters, markers and regions of REAPER, and a stretched item under them" {
     let env = "<TEMPOENVEX\nPT 0 60 1\nPT 4 120 1 262147 0 1\nPT 7 120 0\nPT 11 60 1\n>"
     let marks = "MARKER 1 1 Start\nMARKER 2 4 Verse 1\nMARKER 2 7 \"\" 1\nMARKER 3 7 \"\" 1\nMARKER 3 9 \"\" 1\n"
@@ -92,7 +105,7 @@ test "volume, pan and mute lanes, sends and returns of REAPER" {
     assert t[0].lanes[0].points[0] == session.Point { beat: 0.0, value: 0.5, bend: 0.267 }
     assert t[0].lanes[1].param == session.PAN && t[0].lanes[1].points[0].value == -1.0
     assert t[0].sends.len() == 1 && t[0].sends[0].to == t[5].id && !t[0].sends[0].before
-    assert t[0].lanes[2].target == t[0].sends[0].id && values_of(t[0].lanes[2].points) == [(0.0, 0.5), (4.0, 1.0)]
+    assert t[0].lanes[2].target == t[0].sends[0].id && values_of(t[0].lanes[2].points) == [(0.0, 0.25), (4.0, 0.5)]
     // Heard through its send alone: that leaves before the fader, which is closed.
     assert t[1].gain == 0.0 && t[1].sends[0].before && t[1].sends[0].gain == 0.25 && !t[1].mute && t[2].mute
     assert t[3].sends[0].before && values_of(t[3].lanes[0].points) == [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (2.0, 0.0), (2.0, 1.0)]

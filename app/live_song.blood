@@ -439,8 +439,16 @@ fn Builder.contents(mut b: Builder, t: ableton.Track, devices: LiveDevices, draw
             gain, fade_in: c.fade_in, fade_out: c.fade_out, tempo: c.tempo, pitch, colour: b.own_colour(t.strip, c.colour)
         }
         if drawn.lines.find_index({ x => inside(x.0, c) }) is .Some(i) {
-            let beats = if c.tempo != 0.0 { c.dur * c.tempo / 60.0 } else { c.dur * b.song.bpm / 60.0 }
-            made.line = level_line(drawn.lines[i].1, c.start, c.start + beats, made)
+            let course = drawn.lines[i].1.clone()
+            if c.tempo == 0.0 && b.tempo is .Some(tempo) {
+                // It plays by the seconds, so the course is laid along those of its place.
+                let place = through_changes(made, c.window, tempo, mut b.fast)[0].clone()
+                for p in mut course { p.time = if p.time < place.start { 0.0 - tempo.between(p.time, place.start) } else { tempo.between(place.start, p.time) } }
+                made.line = level_line(course, 0.0, place.dur, session.Clip { dur: place.dur, ..made.clone() })
+            } else {
+                let beats = c.dur * (if c.tempo != 0.0 { c.tempo } else { b.song.bpm }) / 60.0
+                made.line = level_line(course, c.start, c.start + beats, made)
+            }
         }
         let pieces = if b.tempo is .Some(tempo) { through_changes(made, c.window, tempo, mut b.fast) } else {
             let one: Vec<session.Clip> = [made.clone()]

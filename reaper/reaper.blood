@@ -84,7 +84,7 @@ pub struct Moves { pub volume: Vec<Point> = [], pub pan: Vec<Point> = [], pub mu
 pub struct Send { pub to: u64, pub gain: f64, pub pan: f64, pub before: bool, pub moves: Moves }
 
 // The same, as the track that receives it says it.
-struct Receive { from: u64, mode: u32, gain: f64, pan: f64, mute: bool, envelopes: Vec<(str, Envelope)> }
+struct Receive { from: u64, mode: u32, gain: f64, pan: f64, mute: bool, automode: str, envelopes: Vec<(str, Envelope)> }
 
 /// The chosen take. File indexes Set.files. Start is in beats, offset in source seconds and durations in project seconds.
 /// The offset counts in the `section` if there is one, and in what is left of the file when it is played backwards.
@@ -253,7 +253,7 @@ priv fn track_line(mut r: Reader, f: [str]) fails { Refused } {
             }
             r.set.tracks[i].receives.push(Receive {
                 from: from.to_u64(), mode: whole(f, 2)?, gain: if f.len() > 8 && f[8] == "-1" { 0.0 } else { gain }
-                pan: std.f64.clamp(number(f, 4)?, -1.0, 1.0), mute: f.len() > 5 && f[5] != "0", envelopes: []
+                pan: std.f64.clamp(number(f, 4)?, -1.0, 1.0), mute: f.len() > 5 && f[5] != "0", automode: if f.len() > 12 { f[12].clone() } else { "-1" }, envelopes: []
             })
         }
         "PEAKCOL" => r.set.tracks[i].colour = whole(f, 1)?

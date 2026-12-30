@@ -58,7 +58,16 @@ test "sends are listed where they leave, with their envelopes" {
     let t = s.tracks
     assert !t[0].to_main && t[1].to_main && t[0].delay == 0.05 && t[1].delay == 0.0
     let a: view Send = t[0].sends[0]
-    assert t[0].sends.len() == 1 && a.to == 1 && a.gain == 0.5 && a.pan == -0.25 && !a.before && a.moves.volume == [Point { time: 1.0, value: 1.0 }]
+    assert t[0].sends.len() == 1 && a.to == 1 && a.gain == 0.5 && a.pan == -0.25 && !a.before && a.moves.volume == [Point { time: 1.0, value: 0.5 }]
     assert t[1].sends.is_empty() && t[2].sends.len() == 1 && t[2].sends[0].before && s.left_out == ["Sends of MIDI between tracks."]
     assert (try read(std.bytes.of_str("<REAPER_PROJECT\n<TRACK\nAUXRECV 4 0 1 0\n>\n>"))).is_err()
+}
+
+test "the level and pan of a send count beside its envelopes in Trim/Read only" {
+    let send = "AUXRECV 0 0 0.25 0.5 0 0 0 0 0 -1 0 MODE\n<AUXVOLENV\nPT 0 1 0\n>\n<AUXPANENV\nPT 0 0.25 0\n>"
+    for (track, own, gain, pan) in [("0", "-1", 0.25f64, 0.25f64), ("1", "-1", 1.0, -0.25), ("1", "0", 0.25, 0.25), ("0", "1", 1.0, -0.25)] {
+        let text = "<REAPER_PROJECT\nTEMPO 60 4 4\n<TRACK\nAUTOMODE $track\n>\n<TRACK\n${send.replace("MODE", own)}\n>\n>"
+        let s = read(std.bytes.of_str(text))?
+        assert s.tracks[0].sends[0].moves.volume[0].value == gain && s.tracks[0].sends[0].moves.pan[0].value == pan
+    }
 }

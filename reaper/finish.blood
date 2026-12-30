@@ -38,18 +38,19 @@ priv fn finish(move r: Reader) -> Set fails { Refused } {
             if x.gain == 0.0 && x.envelopes.is_empty() { continue }
             if x.from >= sends.len() || x.from == i { lost += 1; continue }
             let moves = Moves {}
+            // A mode of its own, or -1 for that of the track it leaves. In Trim/Read its level and pan count beside an envelope.
+            let trims = if x.automode == "-1" { set.tracks[x.from].trims } else { x.automode == "0" }
             for (tag, e) in x.envelopes {
                 if !e.counts() { continue }
                 if e.items { omit(mut set, "Automation items.") }
                 match tag {
-                    "<AUXVOLENV" => moves.volume = t.curve(e.points, 0.0, MAX_GAIN)
-                    "<AUXPANENV" => moves.pan = turned(t.curve(e.points, -1.0, 1.0))
+                    "<AUXVOLENV" => moves.volume = by_fader(t.curve(e.points, 0.0, MAX_GAIN), if trims { x.gain } else { 1.0 })
+                    "<AUXPANENV" => moves.pan = shifted(turned(t.curve(e.points, -1.0, 1.0)), if trims { x.pan } else { 0.0 })
                     "<AUXMUTEENV" => moves.mute = silent(t, e.points)
                     _ => ()
                 }
             }
             if x.mute { continue }
-            // The mode of its automation says what its level does beside an envelope: by itself -1, as that of the track.
             sends[x.from].push(Send { to: i, gain: x.gain, pan: x.pan, before: x.mode != 0, moves })
             if x.mode == 1 { omit(mut set, "Sends in front of the effects. They leave after them here.") }
         }
