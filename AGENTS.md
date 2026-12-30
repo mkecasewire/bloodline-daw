@@ -58,6 +58,16 @@ Everything must pass before you hand work back. Say in the pull request what you
 - Arithmetic traps on overflow, and so does converting an out-of-range float to an integer.
 - `pub` on exported items, `priv` on hidden ones, a one-line `///` comment on public items. No `unsafe`.
 
+## Check the sound
+
+After building, run `node tools/sound_check.mjs` for finite samples, repeatability and agreement
+within −120 dBFS across 64, 128 and 4096 frames. Run `node tools/sound_check.mjs --compare ../other`
+with a second built checkout to compare songs. Add `--save folder` for 24-bit WAVs of both mixes and
+their difference. The report gives the first changed frame, peak and average errors in dBFS, and
+the frame count change (current minus other). CI compares with main. Explain intentional changes
+in the pull request. Non-finite values and length changes fail the comparison. Add new cases to
+`songs` in the script using saved project fields.
+
 ## Rules
 
 - **Stay in your lane.** Change only the files your task names. If the contract is wrong, say so in the pull request

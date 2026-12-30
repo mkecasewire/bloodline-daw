@@ -9,15 +9,15 @@
 /// 8192 frames per line, and jumps when size or pre-delay changes.
 namespace fx
 
-priv const REVERB_SIZE: u64 = 0
-priv const REVERB_DECAY: u64 = 1
-priv const REVERB_PRE_DELAY: u64 = 2
-priv const REVERB_DAMPING: u64 = 3
-priv const REVERB_LOW_CUT: u64 = 4
-priv const REVERB_MIX: u64 = 5
+priv const REVERB_SIZE: u64 = catalog.REVERB_SIZE
+priv const REVERB_DECAY: u64 = catalog.REVERB_DECAY
+priv const REVERB_PRE_DELAY: u64 = catalog.REVERB_PRE_DELAY
+priv const REVERB_DAMPING: u64 = catalog.REVERB_DAMPING
+priv const REVERB_LOW_CUT: u64 = catalog.REVERB_LOW_CUT
+priv const REVERB_MIX: u64 = catalog.REVERB_MIX
 
-priv const SIZE_MAX: f64 = 2.0
-priv const PRE_DELAY_MAX_MS: f64 = 250.0
+priv const SIZE_MAX: f64 = catalog.REVERB_SIZE_MAX
+priv const PRE_DELAY_MAX_MS: f64 = catalog.PRE_DELAY_MAX_MS
 /// The share of the decay time that full damping leaves at `DAMPING_HZ`. A large room with a short decay keeps more,
 /// because one pass through a line can take away about 15 dB at most.
 priv const DAMPED_SHARE: f64 = 0.1
@@ -38,18 +38,6 @@ priv const SIGNS_R: [[f32; 4]; 4] = [[1.0, -1.0, 1.0, -1.0], [1.0, 1.0, -1.0, -1
 /// Diffuser lengths in milliseconds: left, left, right, right.
 priv const DIFFUSER_MS: [f64; 4] = [4.77, 1.73, 4.31, 1.97]
 priv const DIFFUSER_GAIN: f32 = 0.6
-
-priv fn reverb_param(index: u32) -> Option<Param> {
-    match index.to_u64() {
-        REVERB_SIZE => .Some(knob("Size", "%", 25.0, 100.0 * SIZE_MAX, 100.0))
-        REVERB_DECAY => .Some(knob("Decay", "s", 0.1, 20.0, 1.8))
-        REVERB_PRE_DELAY => .Some(knob("Pre-delay", "ms", 0.0, PRE_DELAY_MAX_MS, 10.0))
-        REVERB_DAMPING => .Some(knob("Damping", "%", 0.0, 100.0, 50.0))
-        REVERB_LOW_CUT => .Some(knob("Low cut", "Hz", 20.0, 1000.0, 120.0))
-        REVERB_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 25.0))
-        _ => .None
-    }
-}
 
 /// What each line does to the sound on every pass: 16 gains, 16 shares of the highs to take away, and the
 /// level going in.
@@ -171,24 +159,24 @@ priv fn Reverb.find_losses(r: Reverb) -> Losses {
 priv fn reverb_set(mut r: Reverb, index: u64, value: f64, snap: bool) {
     let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, r.rate) }
     match index {
-        REVERB_SIZE => {
+        catalog.REVERB_SIZE => {
             r.size = value / 100.0
             for i in 0..16u64 { r.want_length[i] = line_frames(i, r.size, r.rate) }
             r.resize_wanted = true
             if snap { r.finish_resize() }
             r.glide_losses(n)
         }
-        REVERB_DECAY => {
+        catalog.REVERB_DECAY => {
             r.decay = value
             r.glide_losses(n)
         }
         // At least 1 frame: the ring is read before it is written.
-        REVERB_PRE_DELAY => tap_to(mut r.pre_delay, std.num.max(1, frames_in(value / 1000.0, r.rate)), snap)
-        REVERB_DAMPING => {
+        catalog.REVERB_PRE_DELAY => tap_to(mut r.pre_delay, std.num.max(1, frames_in(value / 1000.0, r.rate)), snap)
+        catalog.REVERB_DAMPING => {
             r.damping = value / 100.0
             r.glide_losses(n)
         }
-        REVERB_LOW_CUT => {
+        catalog.REVERB_LOW_CUT => {
             glide_to(mut r.low_cut, value, n)
             r.tune()
         }

@@ -1,0 +1,270 @@
+// After building, run node tools/sound_check.mjs [--compare ../other [--save folder]].
+import assert from 'node:assert/strict'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parseArgs } from 'node:util'
+
+// Track and clip overrides are fields in the saved project. At 120 bpm a beat is half a second.
+// Live cases play 256 worklet blocks. Change or seek halfway, also a boundary for blocks of 4096.
+const songs = [
+  { name: 'Demo', demo: true },
+  { name: 'Touching clips', seconds: 0.5, tracks: [{ clips: [{}, { start: 1 }] }] },
+  { name: 'Crossing fades', tracks: [{ clips: [{ fade_out: 0.5 }, { start: 1, fade_in: 0.5 }] }] },
+  { name: 'Clip gain', tracks: [{ clips: [{ gain: 0.37 }] }] },
+  { name: 'Pan', tracks: [{ pan: -0.6, clips: [{ start: 0.25 }] }] },
+  { name: 'Mute', tracks: [{ mute: true }, { gain: 0.2 }] },
+  { name: 'Solo', tracks: [{ gain: 0.3, solo: true }, {}] },
+  { name: 'Mono' },
+  { name: 'Stereo', stereo: true },
+  { name: 'Very short clips', tracks: [{ clips: [{ dur: 0.001 }, { start: 0.01, dur: 0.002 }] }] },
+  { name: 'Cut in the middle', tracks: [{ clips: [{ start: 0.5, offset: 0.25, dur: 0.5 }] }] },
+  { name: '128 tracks', seconds: 0.25, tracks: Array.from({ length: 128 }, (_, i) => ({
+    gain: 1 / 128, clips: [{ start: i / 256 }],
+  })) },
+  { name: '44.1 kHz', rate: 44100, tracks: [{ clips: [{ start: 0.125 }] }] },
+  { name: '96 kHz', rate: 96000, stereo: true },
+  { name: 'Loop', live: true, project: { loop_on: true, loop_start: 0.25, loop_end: 0.75 } },
+  { name: 'Metronome', live: true, project: { metronome: true }, tracks: [{ mute: true }] },
+  { name: 'Seek', live: true, seek: 0.5 },
+  { name: 'New plan', live: true, edit: { gain: 0.2 } },
+]
+
+export const db = (value) => 20 * Math.log10(value)
+
+/** Compare stereo Float32 channels, zero-padding unequal tails for the error measurements. */
+export function compare(before, after) {
+  const frames = Math.max(before[0].length, after[0].length)
+  const length = after[0].length - before[0].length
+  let first = null, invalid = null, peak = 0, sum = 0, squares = 0
+  for (let i = 0; i < frames; i++) {
+    for (let ch = 0; ch < 2; ch++) {
+      const a = before[ch][i], b = after[ch][i]
+      const delta = Math.abs((b ?? 0) - (a ?? 0))
+      if (!Number.isFinite(delta)) invalid ??= i
+      if (!Object.is(a, b) || invalid !== null) first ??= i
+      peak = Math.max(peak, delta)
+      sum += delta
+      squares += delta * delta
+    }
+  }
+  const count = 2 * frames || 1
+  return { equal: first === null, first, invalid, peak, mean: sum / count, rms: Math.sqrt(squares / count), length }
+}
+
+async function build(root) {
+  const load = (file) => import(pathToFileURL(join(root, 'web', file)))
+  const compile = async (file) => WebAssembly.compile(await readFile(join(root, 'dist', file)))
+  const [app, engine, wasm, { Engine }, wav] = await Promise.all([
+    compile('app.wasm'), compile('engine.wasm'), load('wasm.js'), load('engine.js'), load('wav.js'),
+  ])
+  return { app, engine, wasm, Engine, wav }
+}
+
+class Unsupported extends Error {}
+
+function audio(song, rate) {
+  const frames = Math.round(rate * (song.seconds ?? 1))
+  const tone = (hz) => Float32Array.from({ length: frames }, (_, i) => 0.4 * Math.cos(2 * Math.PI * hz * i / rate))
+  return song.stereo ? [tone(173), tone(311)] : [tone(173)]
+}
+
+function arrange(project, song) {
+  if (song.demo) {
+    // Four bars where all four voices play. The full demo would exceed ten seconds.
+    project.clips = project.clips.filter((c) => c.start >= 32 && c.start < 48)
+    for (const c of project.clips) c.start -= 32
+    return
+  }
+  const [track] = project.tracks, [clip] = project.clips
+  Object.assign(project, { bpm: 120, tracks: [], clips: [] }, song.project)
+  for (const { clips = [{}], ...settings } of song.tracks ?? [{}]) {
+    const id = project.next_id++
+    project.tracks.push({ ...track, ...settings, id })
+    for (const edits of clips) project.clips.push({ ...clip, ...edits, id: project.next_id++, track: id })
+  }
+}
+
+function prepare({ app, engine, wasm }, song) {
+  const x = wasm.instantiate(app)
+  if (!x.app_load || !x.app_plan || (song.demo && !x.app_demo)) throw new Unsupported('missing app export')
+  const h = x.open_surface(1440, 900, 0)
+  assert(h, 'cannot open the app')
+  const rate = song.rate
+  const samples = new Map()
+  const text = new TextEncoder()
+
+  function add(name, channels) {
+    const id = wasm.lend(x, [text.encode(name)], (p, n) =>
+      x.app_import_begin(h, p, n, rate, channels.length, channels[0].length))
+    if (!id) throw new Unsupported('sample refused')
+    for (const { parts } of wasm.chunks(channels)) {
+      const [l, r = l] = parts
+      if (!wasm.lend(x, [l, r], (...args) => x.app_import_feed(h, id, ...args))) throw new Unsupported('feed refused')
+    }
+    samples.set(id, channels)
+    return id
+  }
+
+  function load(saved) {
+    const json = text.encode(JSON.stringify(saved))
+    if (!wasm.lend(x, [json], (p, n) => x.app_load(h, p, n))) throw new Unsupported('app_load refused the song')
+    // A material of zero asks for a whole plan in the newer API.
+    const plan = wasm.pull(x, Float64Array, (p, n) => x.app_plan.length === 4
+      ? x.app_plan(h, 0, p, n) : x.app_plan(h, p, n))
+    if (!plan.length) throw new Unsupported('no plan')
+    return plan
+  }
+
+  try {
+    if (song.demo) {
+      const source = wasm.instantiate(engine)
+      const ids = ['Drums', 'Bass', 'Chords', 'Lead'].map((name, i) => add(name, wasm.demoLoop(source, i, 112, rate)))
+      if (!wasm.lend(x, [Uint32Array.from(ids)], (p, n) => x.app_demo(h, p, n))) throw new Unsupported('demo refused')
+    } else if (!x.app_import_end(h, add(song.name, audio(song, rate)), -1, -1)) {
+      throw new Unsupported('import refused')
+    }
+    const bytes = wasm.pull(x, Uint8Array, (p, n) => x.app_save(h, p, n))
+    const saved = JSON.parse(new TextDecoder().decode(bytes))
+    arrange(saved.project, song)
+    const plan = load(saved)
+    let edit
+    if (song.edit) {
+      Object.assign(saved.project.clips[0], song.edit)
+      edit = load(saved)
+    }
+    return { plan, edit, samples }
+  } finally {
+    x.close_surface(h)
+  }
+}
+
+function stereo(frames) {
+  return [new Float32Array(frames), new Float32Array(frames)]
+}
+
+// The default is the actual export, or 128-frame worklet playback for transport cases.
+// For the block-size test, drive the same engine directly with the corresponding plan.
+async function render(build, song, { plan, edit, samples }, block) {
+  const { engine, wasm, Engine, wav } = build
+  const e = new Engine(engine, song.rate)
+  try {
+    for (const [id, channels] of samples) {
+      assert(e.begin(id, channels.length, channels[0].length))
+      for (const { at, parts } of wasm.chunks(channels)) assert(e.write(id, at, parts))
+    }
+    const frames = song.live ? 32768 : Math.round(wasm.planSeconds(plan) * song.rate)
+    assert(frames > 0 && frames <= 10 * song.rate, 'song outside the ten-second limit')
+    if (!song.live && !block) {
+      const mix = await wav.renderMix(e, plan, song.rate)
+      const out = stereo(mix.frames)
+      let at = 0
+      for (const [left, right] of mix.blocks) {
+        out[0].set(left, at)
+        out[1].set(right, at)
+        at += left.length
+      }
+      assert.equal(at, mix.frames)
+      return out
+    }
+
+    assert.equal(e.plan(song.live ? plan : wasm.mixPlan(plan)), 0)
+    assert(e.x.bl_play(e.handle, 0))
+    const out = stereo(frames)
+    for (let at = 0; at < frames;) {
+      if (at === 16384) {
+        if (song.seek !== undefined) assert(e.x.bl_seek(e.handle, song.seek))
+        if (edit) assert.equal(e.plan(edit), 0)
+      }
+      const count = Math.min(block ?? 128, frames - at)
+      e.render(count)
+      out[0].set(e.left, at)
+      out[1].set(e.right, at)
+      at += count
+    }
+    return out
+  } finally {
+    e.x.bl_close(e.handle)
+  }
+}
+
+async function save(folder, name, rate, before, after, oldWav, newWav) {
+  const frames = Math.max(before[0].length, after[0].length)
+  const diff = stereo(frames)
+  let peak = 1
+  for (let ch = 0; ch < 2; ch++) {
+    for (let i = 0; i < frames; i++) {
+      const a = before[ch][i] ?? 0, b = after[ch][i] ?? 0
+      diff[ch][i] = b - a
+      peak = Math.max(peak, Math.abs(a), Math.abs(b), Math.abs(b - a))
+    }
+  }
+  // A common scale preserves relative levels even if one mix exceeds full scale.
+  for (const [label, pair, wav] of [['other', before, oldWav], ['current', after, newWav], ['difference', diff, newWav]]) {
+    const parts = await wav.encodeWav({ blocks: [pair], frames: pair[0].length, peak }, rate)
+    await writeFile(join(folder, `${name}-${label}.wav`), Buffer.concat(parts))
+  }
+}
+
+function row(song, result, status) {
+  const { first } = result
+  if (result.invalid !== null) status = `Non-finite at frame ${result.invalid}`
+  const when = first === null ? '—' : `${(first / song.rate).toFixed(7)} s (frame ${first})`
+  const level = (x) => x === 0 ? '−∞' : db(x).toFixed(3)
+  const levels = result.invalid === null ? [result.peak, result.mean, result.rms].map(level) : ['—', '—', '—']
+  console.log(`| ${song.name} | ${status} | ${when} | ${levels.join(' | ')} | ${result.length} |`)
+}
+
+async function main() {
+  const { values } = parseArgs({ options: { compare: { type: 'string' }, save: { type: 'string' } } })
+  if (values.save && !values.compare) throw Error('--save requires --compare')
+  const current = await build(fileURLToPath(new URL('..', import.meta.url)))
+  const other = values.compare && await build(values.compare)
+  if (values.save) await mkdir(values.save, { recursive: true })
+  let skipped = 0
+  console.log('| Song | Result | First change | Peak dBFS | Mean absolute dBFS | RMS dBFS | Δ frames |')
+  console.log('|---|---|---|---:|---:|---:|---:|')
+  for (const song of songs.map((data) => ({ rate: 48000, ...data }))) {
+    const prepared = prepare(current, song)
+    const after = await render(current, song, prepared)
+    if (other) {
+      let old
+      try {
+        old = prepare(other, song)
+      } catch (err) {
+        if (!(err instanceof Unsupported)) throw err
+        skipped++
+        if (!after.every((channel) => channel.every(Number.isFinite))) {
+          process.exitCode = 1
+          console.error(`${song.name}: current build produced non-finite audio`)
+        }
+        console.log(`| ${song.name} | Skipped: ${err.message} | | | | | |`)
+        continue
+      }
+      const before = await render(other, song, old)
+      const result = compare(before, after)
+      row(song, result, result.equal ? 'Bit-identical' : 'Changed')
+      if (result.invalid !== null || result.length) process.exitCode = 1
+      if (values.save && result.invalid === null) await save(values.save, song.name, song.rate, before, after, other.wav, current.wav)
+    } else {
+      const repeat = compare(after, await render(current, song, prepare(current, song)))
+      let equal = repeat.equal
+      if (!equal) {
+        process.exitCode = 1
+        row(song, repeat, 'Repeat failed')
+      }
+      for (const block of [64, 128, 4096]) {
+        const result = compare(after, await render(current, song, prepared, block))
+        if (result.equal) continue
+        equal = false
+        const failed = result.invalid !== null || result.length || result.peak > 1e-6
+        if (failed) process.exitCode = 1
+        row(song, result, `${block} frames ${failed ? 'failed' : 'within limit'}`)
+      }
+      if (equal) row(song, repeat, 'Bit-identical')
+    }
+  }
+  console.log(`\n${songs.length - skipped} songs checked, ${skipped} skipped.`)
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main()

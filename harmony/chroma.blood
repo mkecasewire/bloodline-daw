@@ -1,0 +1,341 @@
+/// Tuning estimation (Dressler & Streich 2007) and NNLS Chroma transcription (Mauch & Dixon 2010).
+namespace harmony
+
+// Harmonic intervals in semitones for partials h = 1..6: 0, +12, +19, +24, +28, +31.
+priv const HARM_OFFSETS: [u64; 6] = [0, 12, 19, 24, 28, 31]
+// Normal harmonic decay weights s^(h-1) with s = 0.72 (Mauch & Dixon 2010 harmonic dictionary).
+priv const HARM_WEIGHTS: [f64; 6] = [1.0, 0.72, 0.5184, 0.373248, 0.26873856, 0.1934917632]
+// Secondary weak-fundamental atom enabled only when harmonic 2 strongly exceeds harmonic 1 and harmonics 2..5 co-occur.
+priv const WEAK_FUND_WEIGHTS: [f64; 6] = [0.25, 1.0, 0.78, 0.58, 0.42, 0.30]
+
+// Candidate transcribed notes: MIDI 28 (E1) to MIDI 99 (D#7).
+priv const NNLS_NOTES: u64 = 72
+priv const NNLS_ITERS: u64 = 15
+priv const LOG_GAMMA: f64 = 15.0
+
+// Bass register ceiling for tie-breaking ambiguous pitch-class sets (e.g. sus2 vs sus4): MIDI 64 (E4).
+priv const BASS_MAX_IDX: u64 = 36
+
+/// Estimated tuning offset and circular concentration diagnostics.
+@derive(Copy)
+priv struct TuningResult {
+    cents: f64
+    valid: bool
+    concentration: f64
+    peak_ratio: f64
+}
+
+/// Estimates tuning deviation in [-50, +50) cents via circularly smoothed peak histogram.
+priv fn estimate_tuning(t: TuningStats) -> TuningResult {
+    if t.weight_sum <= 1e-9 {
+        return TuningResult { cents: 0.0, valid: false, concentration: 0.0, peak_ratio: 0.0 }
+    }
+
+    // Circular resultant length R in [0, 1] (Dressler & Streich 2007).
+    let r = std.f64.clamp(std.f64.hypot(t.cos_sum, t.sin_sum) / t.weight_sum, 0.0, 1.0)
+
+    // Circular Gaussian smoothing (sigma = 4 cents) over the 100-bin 1-cent histogram.
+    let smooth = Vec.filled(TUNING_BINS, 0.0f64)
+    let sigma = 4.0f64
+    let inv_2s2 = 1.0 / (2.0 * sigma * sigma)
+    let mean = 0.0f64
+    for i in 0..TUNING_BINS {
+        let acc = 0.0f64
+        for d in 0..25u64 {
+            let offset = d.to_i64() - 12
+            let idx = ((i.to_i64() + offset + TUNING_BINS.to_i64()) % TUNING_BINS.to_i64()).to_u64()
+            let g = std.f64.exp(-(offset.to_f64() * offset.to_f64()) * inv_2s2)
+            acc += t.hist[idx] * g
+        }
+        smooth[i] = acc
+        mean += acc
+    }
+    mean /= TUNING_BINS.to_f64()
+
+    let best_i: u64 = 0
+    let best_v = -1.0f64
+    for i in 0..TUNING_BINS {
+        if smooth[i] > best_v {
+            best_v = smooth[i]
+            best_i = i
+        }
+    }
+
+    // Parabolic refinement around the circular histogram mode.
+    let prev_i = (best_i + TUNING_BINS - 1) % TUNING_BINS
+    let next_i = (best_i + 1) % TUNING_BINS
+    let y0 = smooth[prev_i]
+    let y1 = smooth[best_i]
+    let y2 = smooth[next_i]
+    let denom = y0 - 2.0 * y1 + y2
+    let delta = if denom < -1e-12 {
+        std.f64.clamp(0.5 * (y0 - y2) / denom, -0.5, 0.5)
+    } else {
+        0.0
+    }
+
+    let raw_cents = (best_i.to_f64() + delta) - 50.0
+    let cents = std.f64.rem_euclid(raw_cents + 50.0, 100.0) - 50.0
+    let peak_ratio = if mean > 1e-12 { best_v / mean } else { 0.0 }
+
+    // Tonal chromatic audio shows both clear circular concentration and a sharp histogram mode.
+    let valid = t.weight_sum >= 0.05 && r >= 0.35 && peak_ratio >= 2.5
+    TuningResult { cents, valid, concentration: r, peak_ratio }
+}
+
+/// Per-frame extracted 12-bin chroma and dominant bass pitch class.
+priv struct ChromaFrame {
+    time_s: f64
+    rms: f64
+    harm_ratio: f32
+    flatness: f32
+    peak_sharpness: f32
+    tonal: bool
+    chroma: [f64; 12]
+    bass_pc: Option<u8>
+}
+
+// Precomputes squared L2 norm of each dictionary atom column for coordinate-descent NNLS.
+priv fn build_atom_norms(weights: [f64; 6]) -> Vec<f64> {
+    let norms = Vec.filled(NNLS_NOTES, 1.0f64)
+    for j in 0..NNLS_NOTES {
+        let s = 0.0f64
+        for h in 0..6u64 {
+            if j + HARM_OFFSETS[h] < NUM_SEMITONES {
+                s += weights[h] * weights[h]
+            }
+        }
+        norms[j] = if s > 1e-12 { s } else { 1.0 }
+    }
+    norms
+}
+
+// Shifts the 252-bin log-frequency spectrum by -tuning_cents and projects to 84 semitones.
+priv fn project_tuned_semitones(
+    spec_pool: Vec<f32>,
+    extra_specs: Vec<f32>,
+    pool_frames: u64,
+    spec_index: u64,
+    tuning_cents: f64,
+    mut y: Vec<f64>,
+) -> f64 {
+    let in_extra = spec_index >= pool_frames
+    let base = if in_extra { (spec_index - pool_frames) * SPEC_BINS } else { spec_index * SPEC_BINS }
+    let shift_bins = tuning_cents * (BINS_PER_SEMITONE.to_f64() / 100.0)
+    let ymax = 0.0f64
+
+    for m in 0..NUM_SEMITONES {
+        // Integrate with a 3-point triangular kernel (+/- 1 bin = +/- 33 cents) centered on the tuned semitone.
+        let center = m.to_f64() * BINS_PER_SEMITONE.to_f64() + shift_bins
+        let sum = 0.0f64
+        let lo_f = std.f64.floor(center - 1.0)
+        let hi_f = std.f64.ceil(center + 1.0)
+        let lo_i = clamp_u64(lo_f, 0, SPEC_BINS - 1).to_i64()
+        let hi_i = clamp_u64(hi_f, 0, SPEC_BINS - 1).to_i64()
+        let k = lo_i
+        while k <= hi_i {
+            let dist = std.f64.abs(k.to_f64() - center)
+            if dist < 1.25 {
+                let w = 1.0 - dist / 1.25
+                let val = if in_extra {
+                    extra_specs[base + k.to_u64()].to_f64()
+                } else {
+                    spec_pool[base + k.to_u64()].to_f64()
+                }
+                sum += val * w
+            }
+            k += 1
+        }
+        y[m] = sum
+        if sum > ymax { ymax = sum }
+    }
+    ymax
+}
+
+// Runs support-gated dual-atom coordinate-descent NNLS (Mauch & Dixon 2010) to strip harmonic overtones.
+priv fn transcribe_chroma(
+    y: Vec<f64>,
+    ymax: f64,
+    norms_n: Vec<f64>,
+    norms_w: Vec<f64>,
+    mut log_y: Vec<f64>,
+    mut act_n: Vec<f64>,
+    mut act_w: Vec<f64>,
+    mut res: Vec<f64>,
+    mut en_n: Vec<bool>,
+    mut en_w: Vec<bool>,
+) -> ([f64; 12], Option<u8>) {
+    if ymax <= 1e-12 {
+        return ([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], .None)
+    }
+
+    // Log-magnitude compression lifts weak fundamentals without amplifying noise.
+    let inv_max = 1.0 / ymax
+    for m in 0..NUM_SEMITONES {
+        let v = std.f64.ln(1.0 + LOG_GAMMA * (y[m] * inv_max))
+        log_y[m] = v
+        res[m] = v
+    }
+
+    // Support gates: normal atom requires fundamental activity; weak-fundamental atom requires
+    // harmonic 2 > 1.35 * fundamental plus co-occurring harmonics 2, 3, 4, and 5.
+    for j in 0..NNLS_NOTES {
+        act_n[j] = 0.0
+        act_w[j] = 0.0
+        en_n[j] = log_y[j] > 0.05
+        en_w[j] = j + 28 < NUM_SEMITONES
+            && log_y[j + 12] > log_y[j] * 1.35
+            && log_y[j + 12] > 0.40
+            && log_y[j + 19] > 0.40
+            && log_y[j + 24] > 0.40
+            && log_y[j + 28] > 0.30
+            && log_y[j + 19] >= 0.65 * log_y[j + 12]
+    }
+
+    // Gauss-Seidel coordinate descent for min_{x >= 0} ||E x - log_y||^2.
+    for _ in 0..NNLS_ITERS {
+        for j in 0..NNLS_NOTES {
+            if en_n[j] {
+                let grad = 0.0f64
+                for h in 0..6u64 {
+                    let idx = j + HARM_OFFSETS[h]
+                    if idx < NUM_SEMITONES { grad += HARM_WEIGHTS[h] * res[idx] }
+                }
+                let delta = grad / norms_n[j]
+                if act_n[j] + delta < 0.0 { delta = -act_n[j] }
+                if delta != 0.0 {
+                    act_n[j] += delta
+                    for h in 0..6u64 {
+                        let idx = j + HARM_OFFSETS[h]
+                        if idx < NUM_SEMITONES { res[idx] -= delta * HARM_WEIGHTS[h] }
+                    }
+                }
+            }
+            if en_w[j] {
+                let grad = 0.0f64
+                for h in 0..6u64 {
+                    let idx = j + HARM_OFFSETS[h]
+                    if idx < NUM_SEMITONES { grad += WEAK_FUND_WEIGHTS[h] * res[idx] }
+                }
+                let delta = grad / norms_w[j]
+                if act_w[j] + delta < 0.0 { delta = -act_w[j] }
+                if delta != 0.0 {
+                    act_w[j] += delta
+                    for h in 0..6u64 {
+                        let idx = j + HARM_OFFSETS[h]
+                        if idx < NUM_SEMITONES { res[idx] -= delta * WEAK_FUND_WEIGHTS[h] }
+                    }
+                }
+            }
+        }
+    }
+
+    // Fold note activations into 12-bin chroma and identify the lowest strong bass pitch class.
+    let chroma: [f64; 12] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let max_act = 0.0f64
+    for j in 0..NNLS_NOTES {
+        let a = act_n[j] + act_w[j]
+        if a > max_act { max_act = a }
+        if a > 0.0 {
+            let reg_w = if j <= 56 { 1.0 } else { 0.65 }
+            let pc = (MIDI_MIN.to_u64() + j) % 12
+            chroma[pc] += a * reg_w
+        }
+    }
+
+    let bass_pc: Option<u8> = .None
+    if max_act > 1e-9 {
+        let bass_thresh = max_act * 0.28
+        for j in 0..BASS_MAX_IDX {
+            if act_n[j] + act_w[j] >= bass_thresh {
+                let pc = ((MIDI_MIN.to_u64() + j) % 12).to_u8()
+                bass_pc = .Some(pc)
+                break
+            }
+        }
+    }
+
+    (chroma, bass_pc)
+}
+
+/// Converts all stored frames (main + flushed tail) into tuning-aligned NNLS chroma frames.
+priv fn extract_all_chroma(
+    main_frames: Vec<FrameMeta>,
+    extra_frames: Vec<FrameMeta>,
+    spec_pool: Vec<f32>,
+    extra_specs: Vec<f32>,
+    tuning_cents: f64,
+    tuning_valid: bool,
+) -> Vec<ChromaFrame> {
+    let total_frames = main_frames.len() + extra_frames.len()
+    let out = Vec.with_capacity<ChromaFrame>(total_frames)
+    if total_frames == 0 { return out }
+
+    // Find peak RMS across the recording to gate quiet noise floors relative to program level.
+    let peak_rms = 0.0f64
+    for f in main_frames { if f.rms > peak_rms { peak_rms = f.rms } }
+    for f in extra_frames { if f.rms > peak_rms { peak_rms = f.rms } }
+    let rel_rms_floor = std.f64.max(SILENCE_RMS, peak_rms * 0.02)
+
+    let norms_n = build_atom_norms(HARM_WEIGHTS)
+    let norms_w = build_atom_norms(WEAK_FUND_WEIGHTS)
+    let y = Vec.filled(NUM_SEMITONES, 0.0f64)
+    let log_y = Vec.filled(NUM_SEMITONES, 0.0f64)
+    let act_n = Vec.filled(NNLS_NOTES, 0.0f64)
+    let act_w = Vec.filled(NNLS_NOTES, 0.0f64)
+    let res = Vec.filled(NUM_SEMITONES, 0.0f64)
+    let en_n = Vec.filled(NNLS_NOTES, false)
+    let en_w = Vec.filled(NNLS_NOTES, false)
+    let pool_frames = spec_pool.len() / SPEC_BINS
+
+    for idx in 0..total_frames {
+        let f = if idx < main_frames.len() { main_frames[idx] } else { extra_frames[idx - main_frames.len()] }
+        let is_tonal = tuning_valid
+            && f.spec_index != NO_SPEC
+            && f.rms >= rel_rms_floor
+            && f.harm_ratio >= 0.22
+            && f.flatness <= 0.35
+            && f.peak_sharpness >= 0.35
+
+        if !is_tonal {
+            out.push(ChromaFrame {
+                time_s: f.time_s
+                rms: f.rms
+                harm_ratio: f.harm_ratio
+                flatness: f.flatness
+                peak_sharpness: f.peak_sharpness
+                tonal: false
+                chroma: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+                bass_pc: .None
+            })
+            continue
+        }
+
+        let ymax = project_tuned_semitones(spec_pool, extra_specs, pool_frames, f.spec_index, tuning_cents, mut y)
+        let (chroma, bass_pc) = transcribe_chroma(
+            y,
+            ymax,
+            norms_n,
+            norms_w,
+            mut log_y,
+            mut act_n,
+            mut act_w,
+            mut res,
+            mut en_n,
+            mut en_w,
+        )
+        let c_sum = 0.0f64
+        for p in 0..12u64 { c_sum += chroma[p] }
+        out.push(ChromaFrame {
+            time_s: f.time_s
+            rms: f.rms
+            harm_ratio: f.harm_ratio
+            flatness: f.flatness
+            peak_sharpness: f.peak_sharpness
+            tonal: c_sum > 1e-9
+            chroma
+            bass_pc
+        })
+    }
+    out
+}
