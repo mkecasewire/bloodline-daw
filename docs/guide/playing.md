@@ -43,10 +43,21 @@ the middle, vibrato from the bottom up. To take them out, right-click the clip a
 
 The sustain pedal needs no curve: a recorded note is as long as you heard it.
 
+## Play a VST3 instrument
+
+Select a track with a VST3 instrument and play. The Bloodline Companion app must be running and connected. The
+sound comes about 15 ms later than that of a built-in instrument, and the first note a little later still. Each VST3
+effect on the track adds a little more.
+
+- Effects on the track work as usual, VST3 effects too. VST3 effects on a group, a return or the main track are
+  left out while you play, and come back when you start the song again.
+- The pitch and modulation wheels don't reach VST3 instruments yet. The sustain pedal works.
+
 ## If you hear nothing
 
 - Look at the panel. It says when the track is muted or has no instrument.
 - If another track has **S** on, only that one is heard.
+- For a VST3 instrument, check that the Bloodline Companion app is open.
 
 If the sound comes late, use speakers or headphones with a cable: Bluetooth adds a delay
 that Bloodline can't remove.

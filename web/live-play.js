@@ -1,6 +1,8 @@
 // Playing the instrument of a track by hand. See "Playing by hand" in docs/architecture.md.
 import { createNoteInput, toAudioTime } from './note-input.js'
 
+const SHORTEST_MS = 150
+
 /**
  * Sends the notes of MIDI keyboards and computer keys to one track.
  *
@@ -59,6 +61,19 @@ export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys
     onNote({ type, pitch, velocity, time, track, source })
   }
 
+  // The note that is held in the note editor.
+  let written = null
+  let started = 0
+  let ending = 0
+
+  function endWritten() {
+    clearTimeout(ending)
+    const holders = held.get(written)
+    if (!holders?.delete('editor') || holders.size) return
+    held.delete(written)
+    play(track, written, 0, false)
+  }
+
   const input = createNoteInput({
     context,
     onNote: receive,
@@ -74,7 +89,27 @@ export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys
     setTrack(id) {
       if (id === track) return
       input.releaseAll()
+      endWritten()
       track = id
+    },
+
+    /**
+     * Plays the note being written in the editor in place of the one before, or ends it for the pitch `null`. It is not
+     * a played note, so `onNote` does not hear it. A short click is heard for `SHORTEST_MS`.
+     */
+    sound(pitch, velocity) {
+      if (pitch === null) {
+        clearTimeout(ending)
+        ending = setTimeout(endWritten, SHORTEST_MS - (performance.now() - started))
+        return
+      }
+      endWritten()
+      if (!track) return
+      written = pitch
+      started = performance.now()
+      if (held.has(pitch)) held.get(pitch).add('editor')
+      else held.set(pitch, new Set(['editor']))
+      play(track, pitch, velocity, true)
     },
 
     /** Turns the computer keys into notes, or back into shortcuts. */

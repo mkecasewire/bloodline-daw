@@ -52,6 +52,12 @@ test "the wheels go with a clip that is cut in the middle of a bend, moved, copi
     assert s.set_bpm(60.0) && heard_wheel(s, 0.0).starts_with("4.0=0.0 8.0=0.5")
 }
 
+test "wheels slide with the notes inside a clip" {
+    let (s, id) = bent()
+    assert s.slip_clips([id], 2.0) && heard_wheel(s, 0.0) == "4.0=0.0 6.0=0.0 12.0=0.75"
+    assert heard_wheel(s, 1.0) == "4.0=0.0 6.0=0.0 8.0=0.0 8.0=0.5 12.0=0.5"
+}
+
 test "wheels stay with a clip that goes through a cell, and the cell sends none to the song" {
     let (s, id) = bent()
     let track = s.project().tracks[0].id
@@ -80,7 +86,7 @@ test "wheels come back from a file, one without them still opens, and damaged on
     assert s.set_clip_wheels(id, Wheels {})
     let plain = s.save()
     assert !plain.contains("\"bend\"") && !plain.contains("\"modulation\"")
-    assert load_reason(mut other, plain.replace("\"version\":16", "\"version\":10")) == ""
+    assert load_reason(mut other, plain.replace("\"version\":18", "\"version\":10")) == ""
     assert !other.has_wheels(id)
 }
 
