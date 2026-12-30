@@ -201,8 +201,20 @@ if (keys) {
   assert.equal((await press([])).left[0], 0)
   for (const wrong of [[{ at: 2000, key: 1, velocity: 1 }], [{ at: 0, key: 128, velocity: 1 }], [{ at: 5, key: 1, velocity: 1 }, { at: 4, key: 1, velocity: 0 }], [{ at: 0, key: 1, velocity: NaN }]])
     await assert.rejects(press(wrong), /not right/)
-  await companion.close(number)
   step('an instrument plays notes on their exact frames')
+  assert.ok(companion.wheels)
+  const [modulation, bend] = [2 ** 31 + 1, 2 ** 31 + 129]
+  const turn = (moves, notes = []) => companion.process(number, { left: silence, right: silence, at: 0, ...place, notes, moves: moves.map(([setting, at, value]) => ({ at, setting, value })) })
+  // The test instrument multiplies by twice the bend and adds the modulation. Controller 7 means nothing to it.
+  const turned = await turn([[modulation, 0, 0], [modulation, 999, 0], [modulation, 1000, 0.25], [bend, 0, 0.5], [bend, 1500, 1], [2 ** 31 + 7, 0, 1]], [{ at: 0, key: 64, velocity: 0.5 }])
+  const heard = (i) => 0.25 * (i < 1500 ? 1 + i / 1500 : 2) + (i < 1000 ? 0 : 0.25)
+  const off = turned.left.findIndex((x, i) => Math.abs(x - heard(i)) > 1e-5)
+  assert.equal(off, -1, `frame ${off}: ${turned.left[off]}, not ${heard(off)}`)
+  // They stay there until the next move.
+  assert.equal((await press([])).left[1999], 0.75)
+  assert.equal((await turn([[bend, 0, 0.5], [modulation, 0, 0]])).left[1999], 0.25)
+  await companion.close(number)
+  step('it follows the bend and modulation wheels exactly')
 }
 
 await companion.close(second.plugin)
