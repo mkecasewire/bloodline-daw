@@ -9,6 +9,8 @@ namespace app;
 pub const WIDE_W: f64 = 1000.0
 /// Below this width there is only the view for listening and small changes.
 pub const REDUCED_W: f64 = 768.0
+/// Says why the smaller view does not do something.
+pub const WIDER: str = "This needs a wider window."
 priv const RAIL_W: f64 = 26.0
 priv const TOUCH_STATUS_H: f64 = 40.0
 priv const FINGER_KEY_W: f64 = 46.0
@@ -22,7 +24,7 @@ pub const ZONE_SCROLL: u32 = 1
 /// Sideways it takes hold, up and down it scrolls.
 pub const ZONE_SIDEWAYS: u32 = 2
 /// Takes hold at once, for keys that sound.
-priv const ZONE_PRESS: u32 = 4
+pub const ZONE_PRESS: u32 = 4
 
 @derive(Copy)
 pub struct Fingers {
@@ -85,8 +87,28 @@ pub fn Model.reduce(mut m: Model) {
         m.dock = .None
         m.notes = .None
         m.rec.open = m.taking()
-        m.notice = "This needs a wider window."
+        m.notice = WIDER
         m.clamp_view()
+    }
+}
+
+/// Whether a message would change clips where the reduced view shows none of it. Undo and new recordings still work.
+pub fn Model.refuses(m: Model, msg: Msg) -> bool {
+    if !m.reduced() { return false }
+    match msg {
+        .Delete | .Duplicate | .Copy { cut: true } | .Paste | .Split | .Join | .Crossfade | .SlipSelection { .. } | .TrimStep { .. } | .FadeStep { .. } => true
+        .Ripple { .. } | .OpenRepeat | .Repeat { .. } | .OpenTempoPitch { .. } | .TempoPitch { .. } | .ScaleTempo { .. } | .Follow { .. } => true
+        // Without clips these name or move the chosen track.
+        .Rename | .MoveSelection { .. } => !m.picked.is_empty()
+        .Edit { what: .ClipName { .. } } | .Edit { what: .Clip { .. } } | .Edit { what: .Point { .. } } | .LevelLine { .. } | .LinePoint { .. } => true
+        .Tool { .. } | .EditSound { .. } | .Tune { .. } | .ClipEffect { .. } | .Cleanup { .. } | .Web { .. } | .Beats { .. } | .Hear { .. } | .Slices { .. } | .Beat { .. } => true
+        .Groove { .. } | .Align { .. } | .Listen { action: .Choose } | .ClipSound { .. } | .ClipColour { .. } | .Open { menu: .ClipColour { .. } } => true
+        .ChooseTake { .. } | .Takes { msg: .Keep } | .NewNotes { .. } | .DropWheels | .Launcher { act: .CopyClips } => true
+        .Render { msg: .Bounce } | .Render { msg: .Flatten { .. } } | .Render { msg: .FlattenNow { .. } } => true
+        .Linked { msg: .Duplicate } | .Linked { msg: .Free } | .PaintOut { .. } | .Harmony { .. } | .LoopSong { .. } => true
+        // These take the clips of the track along.
+        .DuplicateTrack { .. } | .DeleteTrack { .. } | .DeleteGroup { .. } | .SplitDrums { .. } => true
+        _ => false
     }
 }
 
@@ -113,6 +135,12 @@ pub fn Model.zone(m: Model, x: f64, y: f64) -> u32 {
     }
     if m.lane_at(x, y) is .Some(held) { return if held { ZONE_HOLD } else { ZONE_SCROLL } }
     if m.grab_lane(x, y) is .Lane | .Body { .. } | .TakeLane { .. } | .AddLevel { .. } { ZONE_SCROLL } else { ZONE_HOLD }
+}
+
+/// The same for each kind of pointer of `app_pointer`. A pen takes hold of everything, and like a finger holds down the keys that sound.
+pub fn Model.zone_for(m: Model, kind: u32, x: f64, y: f64) -> u32 {
+    let zone = if kind == 1 || kind == 2 { m.zone(x, y) } else { ZONE_HOLD }
+    if kind == 2 && zone != ZONE_PRESS { ZONE_HOLD } else { zone }
 }
 
 priv fn Model.notes_zone(m: Model, x: f64, y: f64) -> u32 {
@@ -219,15 +247,16 @@ pub fn draw_rail(mut v: ui.View<Msg>, m: Model) -> bool {
     true
 }
 
-/// Tells which pointer is used now, 0 the mouse, 1 a finger and 2 a pen, and where it is on the surface. Returns what a
-/// finger that sets off there does: 0 it takes hold, 1 it scrolls, 2 it takes hold sideways and scrolls up and down, 4 it presses at once.
+/// Tells which pointer is used now, 0 the mouse, 1 a finger, 2 a pen and 3 a finger that was just lifted, and where it is on the surface. Returns what a
+/// finger or a pen that sets off there does: 0 it takes hold, 1 it scrolls, 2 it takes hold sideways and scrolls up and down, 4 it presses at once.
 @export("app_pointer")
 pub fn app_pointer(handle: u64, kind: u32, x: f32, y: f32) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     if !x.is_finite() || !y.is_finite() || x.abs() > 100000.0 || y.abs() > 100000.0 { return 0 }
-    let now = kind == 1
-    if now && !s.model.fingers.on {
+    let now = kind == 1 || kind == 3
+    // The buttons move what is above them, so they wait until nothing is being pressed.
+    if kind == 3 && !s.model.fingers.on {
         s.model.fingers.on = true
         s.model.launch.grid.touch = true
         s.model.launch.shown = .None
@@ -242,7 +271,7 @@ pub fn app_pointer(handle: u64, kind: u32, x: f32, y: f32) -> u32 {
     }
     s.model.fingers.x = x.to_f64()
     s.model.fingers.y = y.to_f64()
-    if now { s.model.zone(x.to_f64(), y.to_f64()) } else { 0 }
+    s.model.zone_for(kind, x.to_f64(), y.to_f64())
 }
 
 /// The keys that the buttons at the bottom hold down: 1 Ctrl, or Cmd on a Mac, 2 Shift, 4 Alt.
