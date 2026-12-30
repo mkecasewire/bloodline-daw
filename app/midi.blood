@@ -7,9 +7,11 @@ pub enum MidiScope { Song, Track { id: u32 }, Clips }
 
 // The channel that General MIDI keeps for drums, counted from 0.
 priv const DRUM_CHANNEL: u8 = 9
+// Two tempos closer than this, in beats, are on one beat.
+priv const ONE_BEAT: f64 = 0.0001
 
 /// Adds a track with a note clip for every part of a MIDI file, as one undo step: where it was dropped, or at the start
-/// marker for a negative x. A project without clips takes over the file's tempo and meter. The status bar says what came
+/// marker for a negative x. A project without clips takes over the file's tempos and meters. The status bar says what came
 /// in and what did not. False, changing nothing, for a file that cannot be read, has no notes or does not fit.
 pub fn Model.import_midi(mut m: Model, name: str, bytes: [u8], x: f64, y: f64) -> bool {
     if !x.is_finite() || !y.is_finite() { return false }
@@ -21,19 +23,15 @@ pub fn Model.import_midi(mut m: Model, name: str, bytes: [u8], x: f64, y: f64) -
         .Ok(d) => move d.song
         .Err(e) => { m.notice = "$name was not imported. ${midi.Error.reason(e)}"; return false }
     }
-    let first = std.f64.INFINITY
     let parts: u64 = 0
-    for t in song.tracks {
-        if !t.notes.is_empty() { parts += 1 }
-        for n in t.notes { first = std.f64.min(first, n.start) }
-    }
+    for t in song.tracks { if !t.notes.is_empty() { parts += 1 } }
     if parts == 0 { m.notice = "$name was not imported: it has no notes."; return false }
 
     let at = if m.on_lanes(x, y) { m.snapped(m.beat_at(x), false) } else { m.marker }
     let empty = m.song.project().clips.is_empty()
     let left_out: Vec<str> = []
     m.song.begin()
-    take_time(mut m, song, first, empty, mut left_out)
+    take_time(mut m, song, at, empty, mut left_out)
     let made: Vec<u32> = []
     let lost: u64 = 0
     let silent: u64 = 0
@@ -74,26 +72,62 @@ pub fn Model.import_midi(mut m: Model, name: str, bytes: [u8], x: f64, y: f64) -
 
 priv fn counted(n: u64, what: str) -> str { "$n $what${if n == 1 { "" } else { "s" }}" }
 
-// Gives an empty project the tempo and meter at the first note, and lists what of the file's timing is not kept.
-priv fn take_time(mut m: Model, song: midi.Song, first: f64, empty: bool, mut left_out: Vec<str>) {
-    let bpm: Option<f64> = .None
-    for t in song.tempos { if t.beat <= first { bpm = .Some(t.bpm) } }
-    let bar: Option<u32> = .None
-    for s in song.signatures { if s.beat <= first { bar = beats_in_bar(s) } }
+// Gives an empty project the tempos and meters of the file, whose beat 0 comes on beat `at`, and lists what of the file's
+// timing is not kept.
+priv fn take_time(mut m: Model, song: midi.Song, at: f64, empty: bool, mut left_out: Vec<str>) {
+    let off: u64 = 0
+    let joined = false
     if empty {
-        if bpm is .Some(x) { let _ = m.change_bpm(x) }
-        if bar is .Some(n) { m.song.set_beats_per_bar(n) }
+        let tempos: Vec<session.TempoPoint> = [session.TempoPoint { beat: 0.0, bpm: m.bpm().start() }]
+        for t in song.tempos {
+            let p = session.TempoPoint { beat: place_of(t.beat, at, empty), bpm: std.f64.clamp(t.bpm, session.MIN_BPM, session.MAX_BPM) }
+            let last = tempos.len() - 1
+            if p.beat > session.MAX_BEATS { break }
+            if p.beat - tempos[last].beat <= ONE_BEAT { tempos[last].bpm = p.bpm } else if p.bpm != tempos[last].bpm { tempos.push(p) }
+        }
+        if tempos.len() > session.MAX_CHANGES { tempos = fewer_tempos(tempos).points; joined = true }
+        let first = m.bars().at(0.0)
+        let changes: Vec<(f64, u32)> = []
+        for s in song.signatures {
+            let .Some(n) = beats_in_bar(s) else { continue }
+            if s.beat > 0.0 { changes.push((at + s.beat, n)) } else { first = n }
+        }
+        let (signatures, moved) = import_meter(first, changes)
+        // The clip launcher may need the song to keep one tempo.
+        let start = tempos[0].bpm
+        if m.song.set_time(tempos, signatures) { off = moved } else {
+            joined = false
+            let _ = m.change_bpm(start)
+            m.song.set_beats_per_bar(first)
+        }
     }
     // The reader rounds tempos to microseconds.
-    let now = m.bpm().start()
-    if song.tempos.view_of().any({ t => std.f64.abs(t.bpm - now) > 0.01 }) {
+    let lost = false
+    for i in 0..song.tempos.len() {
+        let t = song.tempos[i]
+        // Of several on one beat, the last one counts.
+        if i + 1 < song.tempos.len() && song.tempos[i + 1].beat - t.beat <= ONE_BEAT || at + t.beat > session.MAX_BEATS { continue }
+        if std.f64.abs(t.bpm - m.bpm().change(place_of(t.beat, at, empty)).bpm) > 0.01 { lost = true }
+    }
+    if joined { left_out.push("some of its ${song.tempos.len()} tempo changes") } else if lost {
         left_out.push(if song.tempos.len() > 1 { "tempo changes" } else { "its tempo of ${tempo_text(song.tempos[0].bpm)}" })
     }
-    let beats = m.bars().at(0.0)
-    if song.signatures.view_of().any({ s => beats_in_bar(s) != .Some(beats) }) {
-        left_out.push(if song.signatures.len() > 1 { "meter changes" } else { "its meter of ${song.signatures[0].numerator}/${song.signatures[0].denominator}" })
+    let odd: Vec<str> = []
+    let other = false
+    for s in song.signatures {
+        let text = "${s.numerator}/${s.denominator}"
+        if beats_in_bar(s) is .Some(n) { if !empty && n != m.bars().at(place_of(s.beat, at, empty)) { other = true } } else if !odd.contains(text) { odd.push(text) }
+    }
+    if off > 0 { left_out.push("the place of ${counted(off, "meter change")} within a bar") }
+    if other && song.signatures.len() > 1 { left_out.push("meter changes") } else {
+        if other { left_out.push("its meter of ${song.signatures[0].numerator}/${song.signatures[0].denominator}") }
+        if !odd.is_empty() { left_out.push("its meter of ${some_names(odd)}") }
     }
 }
+
+// The beat of the project for one of the file. In an empty one, what the file begins with holds from
+// the start.
+priv fn place_of(beat: f64, at: f64, empty: bool) -> f64 { if beat > 0.0 || !empty { at + beat } else { 0.0 } }
 
 // Our bars hold whole quarter notes. `.None` for any other meter.
 priv fn beats_in_bar(s: midi.Signature) -> Option<u32> {
@@ -117,11 +151,13 @@ priv fn part_name(parts: [midi.Track], i: u64, file: str) -> str {
 // clip, how many notes lie beyond the timeline, how many no drum pad plays and whether there was no room for the wheels.
 // `.None`, adding nothing, without room.
 priv fn place_part(mut m: Model, t: midi.Track, name: str, at: f64) -> Option<(u32, u64, u64, bool)> {
-    let bar = m.bars().at(at).to_f64()
+    // Bars count from where the file goes.
+    let bars = m.bars().bars(at)
     let drums = t.channel == DRUM_CHANNEL
     let first = std.f64.INFINITY
     for n in t.notes { first = std.f64.min(first, n.start) }
-    let shift = std.f64.floor(first / bar) * bar
+    let bar = std.f64.floor(m.bars().bars(at + first) - bars + 0.000000001)
+    let shift = std.f64.min(first, m.bars().beat_of(bars + bar) - at)
     let end: f64 = 0.0
     let silent: u64 = 0
     let xs = Vec.with_capacity<notes.Note>(t.notes.len())
@@ -138,7 +174,8 @@ priv fn place_part(mut m: Model, t: midi.Track, name: str, at: f64) -> Option<(u
     if xs.is_empty() { return .None }
     let lost = t.notes.len() - xs.len()
     // A length that is a rounding error over a bar does not need another one.
-    let dur = std.f64.min(session.MAX_BEATS, std.f64.max(1.0, std.f64.ceil(end / bar - 0.0001)) * bar)
+    let count = std.f64.max(bar + 1.0, std.f64.ceil(m.bars().bars(at + shift + end) - bars - 0.0001))
+    let dur = std.f64.min(session.MAX_BEATS, m.bars().beat_of(bars + count) - at - shift)
     let track = m.song.add_track(name) ?? m.song.add_track("MIDI") ?? return .None
     m.heights.remove(track)
     // Room for a whole band: eight parts at 0 dB came out 5.5 dB over full scale.

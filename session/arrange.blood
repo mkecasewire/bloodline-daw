@@ -7,6 +7,9 @@ pub struct Arrangement {
     pub name: str = ""
     pub bpm: f64 = DEFAULT_BPM
     pub beats_per_bar: u32 = 4
+    /// Every tempo and every time signature, the first on beat 0, if one of them changes. They take the place of the two above.
+    pub tempos: Vec<TempoPoint> = []
+    pub signatures: Vec<Signature> = []
     pub loop_on: bool = false
     pub loop_start: f64 = 0.0
     pub loop_end: f64 = 16.0
@@ -35,14 +38,17 @@ pub fn new_device(id: u32, kind: u32) -> Device {
 /// Values out of range are clamped and clips are cut to their sample. Left out are clips without a complete sample or
 /// a known track, and what a later clip on the same track covers; groups that are not above their members, sends to
 /// anything but a return, lanes without a control, and what an effect follows if that is unknown or goes in a circle. False, changing nothing, beyond the project's limits, for an
-/// invalid device, note, tempo or pitch of a clip, and during a take.
+/// invalid device, note, tempo or pitch of a clip, for tempos or signatures that a song cannot have, and during a take.
 pub fn Session.arrange(mut s: Session, move a: Arrangement) -> bool {
     if s.take.is_some() || a.tracks.len() > MAX_TRACKS || a.clips.len() + a.note_clips.len() > MAX_CLIPS || a.rows.len() > MAX_ROWS { return false }
+    let tempo = if a.tempos.is_empty() { Tempo.steady(finite(a.bpm, MIN_BPM, MAX_BPM)) } else { Tempo.new(a.tempos.clone()) ?? return false }
+    let meter = if a.signatures.is_empty() { Meter.steady(std.num.clamp(a.beats_per_bar, 1, MAX_BEATS_PER_BAR)) } else { Meter.of(a.signatures.clone()) }
+    if !meter.is_valid() { return false }
     let before = s.p.clone()
     let start = finite(a.loop_start, 0.0, MAX_BEATS - MIN_LOOP)
     s.p = Project {
-        name: clean_name(a.name) ?? "Untitled", bpm: Tempo.steady(finite(a.bpm, MIN_BPM, MAX_BPM))
-        beats_per_bar: Meter.steady(std.num.clamp(a.beats_per_bar, 1, MAX_BEATS_PER_BAR)), loop_on: a.loop_on, loop_start: start
+        name: clean_name(a.name) ?? "Untitled", bpm: tempo
+        beats_per_bar: meter, loop_on: a.loop_on, loop_start: start
         loop_end: finite(a.loop_end, start + MIN_LOOP, MAX_BEATS), master_gain: finite(a.master_gain, 0.0, MAX_GAIN)
         metronome: before.metronome, next_id: before.next_id, ..empty_project()
     }

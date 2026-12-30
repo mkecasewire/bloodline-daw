@@ -71,6 +71,12 @@ priv fn reached(n: u64, x: f64, at: |u64| -> f64) -> u64 {
 /// One tempo all through.
 pub fn Tempo.steady(bpm: f64) -> Tempo { Tempo { points: [TempoPoint { beat: 0.0, bpm }], seconds: [0.0] } }
 
+/// Tempos in order, the first of them on beat 0. `.None` if they cannot be those of a song.
+pub fn Tempo.new(move points: Vec<TempoPoint>) -> Option<Tempo> {
+    let made = Tempo.of(move points)
+    if made.is_valid() { .Some(move made) } else { .None }
+}
+
 // `points` may come from a file; `is_valid` tells whether the result can be used.
 fn Tempo.of(move points: Vec<TempoPoint>) -> Tempo {
     let seconds: Vec<f64> = Vec.with_capacity(points.len())
@@ -258,5 +264,17 @@ pub fn Session.delete_tempo(mut s: Session, beat: f64) -> bool {
     if s.take.is_some() || p.beat == 0.0 || (p.beat - beat).abs() > TOUCH { return false }
     let before = s.p.clone()
     s.p.bpm = Tempo.of([x for x in s.p.bpm.points if x.beat != p.beat])
+    finish(mut s, move before)
+}
+
+/// Replaces all tempos and time signatures as one edit. Both lists are in order, the first on beat 0 and in bar 0. False for
+/// lists that a song cannot have, during a take, and if something cannot follow, as in `set_tempo`.
+pub fn Session.set_time(mut s: Session, move tempos: Vec<TempoPoint>, move signatures: Vec<Signature>) -> bool {
+    let .Some(tempo) = Tempo.new(move tempos) else { return false }
+    let meter = Meter.of(move signatures)
+    if s.take.is_some() || !meter.is_valid() { return false }
+    let before = s.p.clone()
+    s.p.bpm = tempo
+    s.p.beats_per_bar = move meter
     finish(mut s, move before)
 }

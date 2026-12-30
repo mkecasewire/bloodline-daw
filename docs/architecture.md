@@ -1481,8 +1481,10 @@ track keeps its clips, instrument, devices and lanes, so unfreezing brings back 
 `app/midi.blood` joins `midi/`, which reads and writes the files, to the note clips of `session`.
 
 - Every part with notes becomes a track with a synth, or the drum machine for channel 10, and one clip in whole bars, at −6 dB. A
-  project without clips takes over the tempo and meter at the first note. Otherwise the notes follow the song's tempo. All of it
-  is one undo step, and the status bar lists what was left out: tempo changes, other controllers and so on.
+  project without clips takes over all tempos and meters. Otherwise the notes follow the song's tempo. All of it is one undo
+  step, and the status bar lists what was left out: tempo changes of such a second file, other controllers and so on.
+- `app/import_time.blood` fits tempos and signatures from MIDI files and Live sets into a song: more than `MAX_CHANGES` are
+  drawn together, and slides under clips that follow the tempo become steps with every beat within 5 ms.
 - The drum machine has the keys 36 to 51. The second kick, crash and ride of General MIDI go to the first ones; other drums
   keep their note but are silent.
 - An export holds the notes as they are heard: cut at the end of their clip and without muted notes. Drum machines use

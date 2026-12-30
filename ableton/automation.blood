@@ -152,6 +152,33 @@ pub fn Reader.moves(mut r: Reader, track: u32, setting: u32, low: f64, high: f64
     []
 }
 
+// The values of a setting that only jumps, such as one from a list: each holds until the next. The first is at beat 0.
+pub fn Reader.jumps(mut r: Reader, track: u32, setting: u32) -> Vec<Point> {
+    let made: Vec<Point> = []
+    let id = r.doc.attr(r.doc.child(setting, "AutomationTarget"), "Id")
+    if id.is_empty() { return made }
+    for e in r.doc.all(r.doc.find(track, "AutomationEnvelopes/Envelopes"), "AutomationEnvelope") {
+        if r.doc.text(e, "EnvelopeTarget/PointeeId") != id { continue }
+        let events = r.doc.find(e, "Automation/Events")
+        let node = if events == 0 { 0 } else { r.doc.first(events) }
+        while node != 0 {
+            let (time, value) = (number(r.doc.attr(node, "Time")), number(r.doc.attr(node, "Value")))
+            node = r.doc.next(node)
+            let (.Some(t), .Some(v)) = (time, value) else { continue }
+            let p = Point { time: if made.is_empty() { 0.0 } else { std.f64.max(0.0, t) }, value: v }
+            if t > FAR || (made.len() > 0 && p.time < made[made.len() - 1].time) { continue }
+            if r.points_read >= MAX_POINTS {
+                r.set.cut_short = true
+                return made
+            }
+            r.points_read += 1
+            if made.len() > 0 && made[made.len() - 1].time == p.time { made[made.len() - 1] = p } else { made.push(p) }
+        }
+        return made
+    }
+    made
+}
+
 // What the envelopes of a track's clips can control, as far as it has a name here.
 pub fn Reader.targets(r: Reader, track: u32) -> Vec<Target> {
     let found: Vec<Target> = []

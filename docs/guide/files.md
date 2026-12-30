@@ -57,14 +57,14 @@ loop in again to get it at the new tempo.
 
 Choose **Import MIDI** or drop a `.mid` or `.midi` file on the arrangement. Each part
 with notes gets its own track. Open a clip to [edit its notes](notes.md).
-An empty song can take the tempo and meter at the first note. In a song with clips,
-the new notes follow your tempo.
+A song without clips takes over the tempo and time signature of the file, with all their changes.
+In a song with clips, the new notes follow your tempo.
 
 Channel 10 plays the drum machine. Notes without a matching pad can be silent.
 Other parts start with a synth. The sustain pedal, modulation and pitch bends of up to two
 semitones carry over. The file's instrument choices, other controllers, aftertouch, lyrics
 and markers do not.
-Check the status line for anything left out, including changes of tempo or meter.
+Check the status line for anything left out.
 
 ## Import from Ableton Live
 

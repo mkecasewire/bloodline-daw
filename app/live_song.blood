@@ -49,6 +49,9 @@ priv struct Builder {
     plugins_came: Vec<(str, Vec<str>)> = []
     plugins_changed: Vec<(str, Vec<str>)> = []
     kept_plugins: u64 = 0
+    // The tempos of the song if they change, and the pieces of clips that would play too fast or too slow for stretching.
+    tempo: Option<session.Tempo> = .None
+    fast: u64 = 0
     vst: Vst
     conversions: Vec<LiveConversion>
 }
@@ -65,6 +68,7 @@ pub fn live_song(name: str, set: ableton.Set, ids: [u32], vst: Vst, conversions:
         report: LiveReport { changed: set.changed.clone(), left_out: set.left_out.clone() }, next: strips.to_u32() + 2
         vst: Vst { known: vst.known.clone() }, conversions: conversions.to_vec()
     }
+    let launches = b.time(set)
     let returns = std.num.min(set.returns.len(), session.MAX_TRACKS)
     // Groups and tracks in the order of the set, a group above its members.
     let rows = [(set.groups[i].place, true, i) for i in 0..set.groups.len()]
@@ -95,7 +99,7 @@ pub fn live_song(name: str, set: ableton.Set, ids: [u32], vst: Vst, conversions:
         b.strip(set, set.returns[i], session.RETURN, returns, [])
         b.devices(set, set.returns[i], set.returns[i].name, [], ids)
     }
-    b.launcher(set, placed, ids)
+    if launches { b.launcher(set, placed, ids) }
     b.main(set.main)
     b.devices(set, set.main, "Main", [], ids)
     b.main_pan(set.main)
@@ -305,10 +309,15 @@ fn Builder.contents(mut b: Builder, t: ableton.Track, devices: LiveDevices, stea
             gain *= x.gain
             pitch += x.pitch
         }
-        b.song.clips.push(session.Clip {
+        let made = session.Clip {
             id: 0, track, sample: ids[c.source], name: c.name.clone(), start: c.start, offset: c.offset, dur: c.dur
             gain, fade_in: c.fade_in, fade_out: c.fade_out, tempo: c.tempo, pitch
-        })
+        }
+        let pieces = if b.tempo is .Some(tempo) { through_changes(made, c.window, tempo, mut b.fast) } else {
+            let one: Vec<session.Clip> = [made.clone()]
+            one
+        }
+        for i in 0..pieces.len() { if i == 0 || b.fits(pieces[i].start) { b.song.clips.push(pieces[i].clone()) } }
     }
     for c in t.note_clips { b.note_clip(track, c, devices) }
 }
@@ -525,6 +534,7 @@ fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
         if n > 0 { b.report.left_out.push("${ableton.count(n, what)} that ${if n == 1 { "is" } else { "are" }} switched off.") }
     }
     if b.envelopes > 0 { b.report.left_out.push("Envelopes inside ${ableton.count(b.envelopes, "clip")} that cannot be worked in.") }
+    if b.fast > 0 { b.report.left_out.push("${ableton.count(b.fast, "piece")} of warped clips, at a tempo more than four times faster or slower than the recording.") }
     if b.short > 0 { b.report.left_out.push("${ableton.count(b.short, "clip")} of the Session View, too short for the launcher.") }
     if b.silent_sends > 0 { b.report.left_out.push("${ableton.count(b.silent_sends, "send")} from one return to another.") }
     if b.full_clips > 0 { b.report.left_out.push("${ableton.count(b.full_clips, "clip")} or more, because the project is full.") }

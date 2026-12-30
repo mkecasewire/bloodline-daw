@@ -2786,13 +2786,14 @@ test "a file becomes tracks with instruments, in one step, and comes out the sam
     // Whole bars, from the first note's to the last one's.
     assert clips(r) == "0:0+9 1:12+6 2:0+3"
     assert r.m.picked.len() == 3
-    assert r.m.notice == "Imported 3 parts from song at 96 BPM. Left out: tempo changes, the sound of 1 drum note that no pad plays."
+    assert r.m.notice == "Imported 3 parts from song at 96 BPM. Left out: the sound of 1 drum note that no pad plays."
 
     on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
     assert r.m.effects[r.m.effects.len() - 1] == (139, 0.0)
     let piano = "60:0+1.5@100 64:0.5+0.25@100 67:7+1@100"
     assert exported(r.m) == ["Piano 0 $piano", "Bass 1 36:13+3@100", "Kit 9 36:0+0.1@100 38:1+0.1@100 80:2+0.1@100"]
     let .Ok(got) = midi.read(r.m.midi_file) else { assert false; return }
+    assert got.song.tempos.len() == 2 && got.song.tempos[1].beat == 8.0 && got.song.tempos[1].bpm == 150.0
     assert got.song.tempos[0].bpm == 96.0 && got.song.signatures[0].numerator == 3 && got.song.signatures[0].denominator == 4
 
     // A second file joins the song at its tempo, and one undo takes each away.
