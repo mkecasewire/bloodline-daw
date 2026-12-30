@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { collectSite } from '../tools/build.mjs'
+import { collectSite, PACKAGES } from '../tools/build.mjs'
 import { serve } from '../tools/serve.mjs'
 import { startOffline } from './offline.js'
 import { asset, cachePrefix, oldCaches, onlyTab } from './sw.js'
@@ -92,7 +92,9 @@ test('copies in different folders are different installed apps', () => {
 
 test('the worker covers only shipped files and changes when any of their contents change', (t) => {
   const root = site(t)
-  const files = ['index.html', 'main.js', 'icons/one #.png', 'engine.wasm', 'app.wasm']
+  const modules = PACKAGES.map((name) => name + '.wasm')
+  assert.ok(modules.includes('engine.wasm') && modules.includes('app.wasm') && modules.includes('listen.wasm'))
+  const files = ['index.html', 'main.js', 'icons/one #.png', ...modules]
   const path = (file) => join(root, file.endsWith('.wasm') ? 'dist' : 'web', file)
   for (const file of [...files, 'sw.js', 'package.json', 'offline.test.mjs']) writeFileSync(path(file), file)
   writeFileSync(join(root, 'dist', 'obsolete.js'), 'unused')
@@ -102,7 +104,7 @@ test('the worker covers only shipped files and changes when any of their content
     return JSON.parse(source.split('\n')[0].slice('const build = '.length))
   }
   const first = build()
-  assert.deepEqual(Object.keys(first.files), ['app.wasm', 'engine.wasm', 'icons/one%20%23.png', 'index.html', 'main.js'])
+  assert.deepEqual(Object.keys(first.files), [...modules, 'icons/one%20%23.png', 'index.html', 'main.js'].sort())
   for (const file of files) {
     const url = file.split('/').map(encodeURIComponent).join('/')
     assert.equal(first.files[url], 'sha256-' + createHash('sha256').update(file).digest('base64'))
