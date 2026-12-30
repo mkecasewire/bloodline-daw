@@ -6,6 +6,7 @@ import { packProject, unpackProject } from './bundle.js'
 import { connectClipJobs } from './clip-job.js'
 import { registerEdits } from './edits-worker.js'
 import { addTracks, packTracks, unpackTracks } from './exchange.js'
+import { available, encode } from './encode.js'
 import { createGuide } from './help.js'
 import { createIdeas } from './ideas.js'
 import { createLivePlay } from './live-play.js'
@@ -19,14 +20,15 @@ import { openRenders } from './render-store.js'
 import { openSettings } from './settings.js'
 import { openStore, savedSampleIds } from './store.js'
 import { openTuner } from './tuner-panel.js'
-import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
+import { breathe, chunks, drainEffects, lend, planBpm, planSamples, pull } from './wasm.js'
+import { exportFilename, loadExportPrefs, saveExportPrefs } from './wav.js'
 
 const EFFECT = {
   play: 1,
   stop: 2,
   seek: 3,
   chooseFiles: 4,
-  exportWav: 5,
+  exportAudio: 5,
   demo: 6,
   newProject: 7,
   input: 8,
@@ -36,6 +38,7 @@ const EFFECT = {
   buildLiveSet: 13,
   measure: 14,
   measureFile: 15,
+  cancelExport: 16,
   preview: 20,
   stopPreview: 21,
   previewVolume: 22,
@@ -109,6 +112,7 @@ let saveTimer = 0
 let projectFile = null
 let opening = null
 let jobs = Promise.resolve()
+let activeExport = null
 
 const lines = new Set()
 function show(text) {
@@ -224,10 +228,24 @@ try {
     const view = settings.get('arrangement')
     if (validView(view)) opened.exports.app_restore_view(opened.handle, view.zoom, view.left, view.top)
   }
+  const savedExport = loadExportPrefs()
+  if (savedExport) {
+    lend(opened.exports, [new TextEncoder().encode(savedExport)], (ptr, length) =>
+      opened.exports.app_export_load(opened.handle, ptr, length),
+    )
+  }
   ui = opened
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
   settle(output.refresh())
   settle(resumeMidi())
+  available()
+    .then((formats) => {
+      if (!ui) return
+      const mask = (formats.includes('opus') ? 1 : 0) | (formats.includes('aac') ? 2 : 0)
+      ui.exports.app_export_formats(ui.handle, mask)
+      ui.wake()
+    })
+    .catch(() => {})
 } catch (error) {
   show(`Bloodline could not start: ${error.message}`)
 }
@@ -306,8 +324,15 @@ function perform(effect, argument) {
       return audio.seek(argument)
     case EFFECT.chooseFiles:
       return picker.click()
-    case EFFECT.exportWav:
-      return enqueue(async () => exportWav(await finishedPlan()))
+    case EFFECT.exportAudio: {
+      const raw = readExportSettings()
+      if (!raw.length) return
+      saveExportPrefs(raw)
+      const settings = JSON.parse(new TextDecoder().decode(raw))
+      return startExport(settings)
+    }
+    case EFFECT.cancelExport:
+      return cancelExport()
     case EFFECT.demo:
       return enqueue(loadDemo)
     case EFFECT.chooseLiveSet:
@@ -502,6 +527,7 @@ function validView(view) {
 
 function saveBeforeLeaving() {
   saveNow()
+  saveExportSettings()
   // Moving the view alone doesn't change the project revision or start the save timer.
   if (!ui || opening || !store.writable()) return
   const { exports, handle } = ui
@@ -901,6 +927,36 @@ async function ask(url, question, transfer = []) {
   }
 }
 
+function readExportSettings() {
+  if (!ui) return new Uint8Array(0)
+  const { exports, handle } = ui
+  return pull(exports, Uint8Array, (ptr, length) => exports.app_export_settings(handle, ptr, length))
+}
+
+function saveExportSettings() {
+  const bytes = readExportSettings()
+  if (bytes.length) saveExportPrefs(bytes)
+}
+
+function sendExportState(state, progress, peakDb, lufs, bytes, note = '') {
+  if (!ui) return
+  const { exports, handle } = ui
+  const pDb = Number.isFinite(peakDb) ? peakDb : -200
+  const l = Number.isFinite(lufs) ? lufs : -200
+  lend(exports, [new TextEncoder().encode(note)], (ptr, length) =>
+    exports.app_export_state(handle, state, progress, pDb, l, Math.min(bytes, 0xffffffff) >>> 0, ptr, length),
+  )
+  ui.wake()
+}
+
+function cancelExport() {
+  if (!activeExport) {
+    sendExportState(0, 0, -200, -200, 0, 'Export stopped.')
+    return
+  }
+  activeExport.controller.abort()
+}
+
 function download(blob, name) {
   const link = document.createElement('a')
   link.href = URL.createObjectURL(blob)
@@ -1101,19 +1157,106 @@ async function addFriendsTracks(tracks) {
   }
 }
 
-async function exportWav(plan) {
-  const progress = 'Exporting the mix…'
-  status(progress)
+function exportNote(clippedDb, missing) {
+  const notes = []
+  if (clippedDb > 0) notes.push(`Turned down ${clippedDb.toFixed(1)} dB to avoid clipping.`)
+  if (missing) notes.push(`${missing} missing audio ${missing === 1 ? 'file was' : 'files were'} silent.`)
+  return notes.join(' ')
+}
+
+async function startExport(settings) {
+  activeExport?.controller.abort()
+  const controller = new AbortController()
+  const job = { controller, worker: null }
+  activeExport = job
   try {
-    const { wav, peak, missing } = await audio.bounce(plan)
-    download(wav, 'Bloodline mix.wav')
-    if (peak > 1) {
-      const over = (20 * Math.log10(peak)).toFixed(1)
-      show(`The mix was ${over} dB too loud, so the exported file was turned down by that much to avoid distortion.`)
+    sendExportState(1, 0.02, -200, -200, 0, 'Preparing…')
+    const plan = await finishedPlan()
+    controller.signal.throwIfAborted()
+    const projectRate = audio.sampleRate()
+    const wasm = await loadEngine()
+    controller.signal.throwIfAborted()
+    const samples = []
+    const transfer = []
+    for (const id of planSamples(plan)) {
+      controller.signal.throwIfAborted()
+      const sample = pluginTracks.sample(id) ?? (await store.sample(id))
+      if (!sample) continue
+      // Copy so `store`'s in-memory unsaved samples are never detached by transfer.
+      const channels = sample.channels.map((data) => data.slice())
+      for (const data of channels) transfer.push(data.buffer)
+      samples.push({ id, rate: sample.rate, channels })
     }
+    controller.signal.throwIfAborted()
+
+    const worker = new Worker(new URL('./export-worker.js', import.meta.url), { type: 'module' })
+    job.worker = worker
+    const onAbort = () => {
+      try {
+        worker.postMessage({ type: 'cancel' })
+      } finally {
+        worker.terminate()
+      }
+    }
+    controller.signal.addEventListener('abort', onAbort, { once: true })
+
+    const answer = await new Promise((resolve, reject) => {
+      const stop = () => reject(new DOMException('Export stopped.', 'AbortError'))
+      controller.signal.addEventListener('abort', stop, { once: true })
+      worker.onmessage = ({ data }) => {
+        if (data.type === 'progress') {
+          sendExportState(1, data.value, -200, -200, 0, data.stage || 'Exporting…')
+        } else if (data.type === 'done' || data.type === 'encode-main') {
+          resolve(data)
+        } else if (data.type === 'cancelled') {
+          reject(new DOMException('Export stopped.', 'AbortError'))
+        } else if (data.type === 'error') {
+          reject(Error(data.message || 'Export failed'))
+        }
+      }
+      worker.onerror = (event) => {
+        if (controller.signal.aborted) stop()
+        else reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'Export failed'))
+      }
+      worker.postMessage({ wasm, plan, samples, projectRate, settings }, transfer)
+    })
+
+    worker.terminate()
+    job.worker = null
+    controller.signal.throwIfAborted()
+
+    let blob, peakDb, lufs, clippedDb, missing
+    if (answer.type === 'encode-main') {
+      const { result } = answer
+      const stage = result.format === 'opus' ? 'Encoding Opus…' : 'Encoding AAC…'
+      sendExportState(1, 0.65, -200, -200, 0, stage)
+      blob = await encode(
+        result.mix,
+        result.rate,
+        { format: result.format, bitrate: result.bitrate, title: result.title },
+        (p) => sendExportState(1, 0.65 + p * 0.35, -200, -200, 0, stage),
+        controller.signal,
+      )
+      ;({ peakDb, lufs, clippedDb, missing } = result)
+    } else {
+      blob = new Blob(answer.buffers, { type: answer.mime })
+      ;({ peakDb, lufs, clippedDb, missing } = answer)
+    }
+
+    controller.signal.throwIfAborted()
+    download(blob, exportFilename(settings.name, settings.format))
+    const note = exportNote(clippedDb, missing)
+    sendExportState(2, 1, peakDb, lufs, blob.size, note)
     if (missing) show(`${missing} audio files are missing from storage and are silent in the export.`)
+  } catch (error) {
+    if (error?.name === 'AbortError' || controller.signal.aborted) {
+      sendExportState(0, 0, -200, -200, 0, 'Export stopped.')
+    } else {
+      sendExportState(3, 0, -200, -200, 0, error?.message || 'Export failed.')
+    }
   } finally {
-    status('')
+    job.worker?.terminate()
+    if (activeExport === job) activeExport = null
   }
 }
 
