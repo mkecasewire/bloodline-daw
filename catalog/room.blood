@@ -1,12 +1,17 @@
 /// The room controls shared by the interface and the convolver.
 namespace catalog
 
+/// Makes a recording as loud as the sound that goes in.
+pub const ROOM_MATCH: u32 = 5
+/// The levels of the original sound and of the room.
+pub const ROOM_DRY: u32 = 6
+pub const ROOM_WET: u32 = 7
 /// The response selector follows the eight controls of the convolver.
 pub const ROOM_SOURCE: u32 = 8
 /// The last choice plays through the recording in slot zero.
 pub const ROOM_RECORDING: u32 = 3
 /// Warn about the cost of running more than this many rooms together.
-pub const ROOM_LIMIT: u64 = 1
+pub const ROOM_LIMIT: u64 = 8
 
 /// The calculated rooms in saved order, then the user's recording.
 pub fn room_name(index: u32) -> Option<str> {
@@ -19,6 +24,9 @@ pub fn room_name(index: u32) -> Option<str> {
     }
 }
 
+/// Whether a setting can change while it sounds. The others make the room anew, which takes longer than a movement would wait.
+pub fn room_moves(index: u32) -> bool { index == ROOM_DRY || index == ROOM_WET }
+
 priv fn room_param(index: u32) -> Option<Param> {
     match index {
         0 => .Some(knob("Pre-delay", "ms", 0.0, 250.0, 0.0))
@@ -27,8 +35,8 @@ priv fn room_param(index: u32) -> Option<Param> {
         3 => .Some(knob("Low cut", "Hz", 0.0, 20_000.0, 0.0))
         4 => .Some(knob("High cut", "Hz", 0.0, 20_000.0, 0.0))
         5 => .Some(choice("Match level", 1.0, 0.0))
-        6 => .Some(knob("Dry", "%", 0.0, 100.0, 0.0))
-        7 => .Some(knob("Wet", "%", 0.0, 100.0, 100.0))
+        6 => .Some(knob("Dry", "%", 0.0, 100.0, 100.0))
+        7 => .Some(knob("Wet", "%", 0.0, 100.0, 25.0))
         ROOM_SOURCE => .Some(choice("Response", ROOM_RECORDING.to_f64(), 0.0))
         _ => .None
     }

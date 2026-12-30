@@ -96,6 +96,22 @@ test "a phrase is corrected without jumps, clicks or changes to the breath" {
     }
 }
 
+test "a note left as sung stays while its neighbours move" {
+    let x = sing(48_000.0, 2.4, { t => phrase(t) })
+    let v = listen(x, [], 48_000.0)
+    let targets = A_MAJOR.targets(v.notes())
+    targets[1] = AS_SUNG
+    let y: Vec<f32> = Vec.filled(x.len(), 0.0)
+    let none: Vec<f32> = []
+    assert retune(v, targets, Tuning { vibrato: 0.0 }, x, [], mut y, mut none)
+    let w = listen(y, [], 48_000.0)
+    assert w.notes().len() == 3
+    assert (w.notes()[1].pitch - v.notes()[1].pitch).abs() < 0.03
+    assert (w.notes()[0].pitch - targets[0]).abs() < 0.05 && (w.notes()[2].pitch - targets[2]).abs() < 0.05
+    // With nothing else to do, not a sample changes.
+    assert retune(v, [AS_SUNG; 3], Tuning { vibrato: 0.0 }, x, [], mut y, mut none) && y == x
+}
+
 test "vibrato is kept or flattened, and strength goes part of the way" {
     let x = sing(48_000.0, 1.5, { t => 56.7 + 0.4 * std.f64.sin(std.f64.TAU * 5.5 * t) })
     let kept = pitch_errors(listen(tuned(x, Tuning {}), [], 48_000.0), 1.5, { t => 57.0 + 0.4 * std.f64.sin(std.f64.TAU * 5.5 * t) })

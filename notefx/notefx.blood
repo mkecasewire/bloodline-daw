@@ -297,10 +297,7 @@ priv fn Effect.press(mut e: Effect, x: Event) {
         .Arpeggiator => {}
         .Chord => e.press_chord(v, x.frame)
         .Scale => {
-            let tonic = e.value(SCALE_TONIC)
-            let scale = e.value(SCALE_SCALE)
-            if e.value(SCALE_DROP) == 1.0 && !in_scale(pitch, tonic, scale) { return }
-            e.add(Voice { pitch: snap(pitch, tonic, scale).to_u32(), ..v }, x.frame)
+            if e.scaled(pitch) is .Some(to) && to >= 0 && to <= 127 { e.add(Voice { pitch: to.to_u32(), ..v }, x.frame) }
         }
         .Echo => {
             e.add(v, x.frame)
@@ -331,6 +328,21 @@ priv fn Effect.press(mut e: Effect, x: Event) {
             if to >= low && to <= high { e.add(Voice { pitch: to.to_u32(), ..v }, x.frame) }
         }
     }
+}
+
+// Where the scale takes a key, maybe off the keyboard. `.None` if it drops it.
+priv fn Effect.scaled(e: Effect, pitch: i64) -> Option<i64> {
+    if pitch < e.value(catalog.SCALE_LOW).to_i64() || pitch > e.value(catalog.SCALE_HIGH).to_i64() { return .Some(pitch) }
+    let tonic = e.value(catalog.SCALE_TONIC)
+    let scale = e.value(catalog.SCALE_SCALE)
+    let up = e.value(catalog.SCALE_TRANSPOSE).to_i64()
+    if scale.to_u32() == catalog.SCALE_OWN {
+        let step = (pitch + 12 - tonic.to_i64()) % 12
+        let to = e.value(catalog.SCALE_MAP + step.to_u32()).to_i64()
+        return if to == 0 { .None } else { .Some(pitch - step + to - 1 + up) }
+    }
+    if e.value(catalog.SCALE_DROP) == 1.0 && !in_scale(pitch, tonic, scale) { return .None }
+    .Some(snap(pitch, tonic, scale) + up)
 }
 
 priv fn Effect.press_chord(mut e: Effect, v: Voice, frame: u64) {

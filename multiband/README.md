@@ -1,7 +1,9 @@
 # Multiband compressor
 
 Call `multiband.Device.new(rate)` with 8000–192000 Hz. Use `params()` for the menu
-and apply controls with `d.set(index, value)`. The device has no kind number yet.
+and apply controls with `d.set(index, value)`. Projects save it as effect 18.
+For playback, `Device.for_plan(rate)` retains the requested borders and fits
+them from low to high so loading a plan gives the same result in any order.
 Its histories and both filter banks are in the device. Setting controls, resetting,
 reading meters and processing audio do not allocate.
 
@@ -22,7 +24,7 @@ moves. Controls set before the first non-empty block take effect immediately.
   Off bypasses compression and gain in that band. Solo listens to the selected
   bands together on the wet path. Use 100% wet to hear just those bands.
 - `d.set` refuses invalid numbers, indices, fractions on choices and settings
-  outside their listed ranges. A border request within 40–16000 Hz stops at
+  outside their listed ranges. With `Device.new`, a border request within 40–16000 Hz stops at
   45% of the sample rate and at a frequency ratio of 1.25 to its active
   neighbours. The neighbours stay put. Changing the band count fits borders
   from low to high, reserving space for higher ones. Inactive controls keep

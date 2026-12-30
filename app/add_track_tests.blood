@@ -79,12 +79,12 @@ test "a double click writes notes on an instrument track only, beside the clips 
     assert r.m.song.project().clips.is_empty()
     double(mut r, 7.8, 1.0)
     let c = r.m.song.project().clips[0].clone()
-    assert c.start == 4.0 && c.end(120.0) == 8.0 && r.m.notes is .Some(n) && n.clip == c.id
+    assert c.start == 4.0 && c.end(session.Tempo.steady(120.0)) == 8.0 && r.m.notes is .Some(n) && n.clip == c.id
     r.key(0, 27.0)
     // Shorter, so that it ends inside its bar.
     assert r.m.song.trim_end(c.id, 6.0)
     r.redraw()
     double(mut r, 7.0, 1.0)
     let p = r.m.song.project()
-    assert p.clips.len() == 2 && p.clips[1].start == 6.0 && p.clips[1].end(120.0) == 10.0
+    assert p.clips.len() == 2 && p.clips[1].start == 6.0 && p.clips[1].end(session.Tempo.steady(120.0)) == 10.0
 }

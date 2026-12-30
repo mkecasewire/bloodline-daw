@@ -1,0 +1,73 @@
+/// Tests for motions that follow the sound of a track.
+namespace session
+
+priv fn after(track: u32) -> Motion { Motion { param: 0, shape: catalog.FOLLOW, beats: 4.0, depth: -0.5, track, attack: 0.02, release: 0.3 } }
+
+test "circles through motions are refused, but an effect or a level can follow its own track" {
+    // Track 1 feeds group 4 and return 5; compressors 6 to 9 are on tracks 1 and 2, the group and the return.
+    let s = keyed_rack()
+    let effect = Control { track: 1, target: 6, param: 0 }
+    assert has(s.follow_choices(effect), 1) && !has(s.follow_choices(effect), 4) && !has(s.follow_choices(effect), 5) && s.follow_choices(effect).len() == 3
+    for track in [0u32, 4, 5, 99] { assert !s.set_motion(effect, after(track)) }
+    assert s.set_motion(effect, after(1)) && s.set_motion(effect, after(2))
+    // Now track 2 may not follow anything that track 1 feeds, by a motion or by a key.
+    assert !s.set_motion(at_level(2, 0), after(4)) && !s.set_device_key(7, 1, false) && s.set_motion(at_level(2, 0), after(2))
+    assert !has(s.key_choices(7), 1) && s.follow_choices(at_level(0, 0)).len() == 5 && s.set_motion(at_level(0, 0), after(5))
+    // An instrument would hear itself.
+    let synth = s.set_instrument(2, catalog.SYNTH) ?? 0
+    assert synth != 0 && !s.set_motion(Control { track: 2, target: synth, param: 0 }, after(2))
+    assert s.set_motion(Control { track: 2, target: synth, param: 0 }, after(3))
+    // Another shape follows nothing.
+    assert s.set_motion(effect, Motion { shape: 0, depth: -0.5, ..after(2) }) && moving(s, effect) is .Some(x) && x.track == 0 && x.depth == 0.0
+}
+
+test "the plan names the track before or after its effects, without a whole plan" {
+    let s = keyed_rack()
+    let still = read_words(s, 0.0)
+    let effect = Control { track: 1, target: 6, param: 0 }
+    let one = (track_index(s.project(), 1) ?? 99).to_f64()
+    let two = (track_index(s.project(), 2) ?? 99).to_f64()
+    assert s.set_motion(effect, after(2)) && s.set_motion(at_level(1, 0), after(1))
+    let words = read_words(s, still[13])
+    assert words[14] == 0.0
+    let all = words[words.len() - 20..]
+    assert all[0..2] == [0.0, one] && all[2..10] == [0.0, 7.0, 4.0, -0.5, 2.0 * one + 1.0, 2.0, 0.02, 0.3]
+    assert all[12..20] == [0.0, 7.0, 4.0, -0.5, 2.0 * two + 1.0, 2.0, 0.02, 0.3]
+    assert s.set_motion(effect, after(1))
+    let own = read_words(s, still[13])
+    assert own[own.len() - 4] == 2.0 * one
+}
+
+test "a motion ends with the track it follows, copies follow their copies, and files keep it" {
+    let s = keyed_rack()
+    let effect = Control { track: 1, target: 6, param: 0 }
+    assert s.set_motion(effect, after(2)) && s.set_motion(at_level(0, 0), after(2)) && s.delete_track(2)
+    assert s.motion(effect).is_none() && s.motion(at_level(0, 0)).is_none() && s.undo() && s.motion(effect).is_some()
+    assert s.set_track_group(2, 4)
+    let copy = s.duplicate_track(4) ?? 0
+    let inside = [t.clone() for t in s.project().tracks if t.group == copy]
+    assert inside.len() == 2 && inside.view_of().any({ t => t.effects[0].motions.len() == 1 && inside.view_of().any({ x => x.id == t.effects[0].motions[0].track }) })
+    let other = Session.new()
+    other.load(std.bytes.of_str(s.save()))?
+    assert other.project() == s.project()
+    for (from, to) in [("\"track\":2,\"attack\":0.02", "\"track\":77,\"attack\":0.02"), ("\"track\":2,\"attack\":0.02", "\"track\":4,\"attack\":0.02"), ("\"attack\":0.02", "\"attack\":7.0"), ("\"shape\":7", "\"shape\":0")] {
+        assert s.save().contains(from) && load_reason(mut other, s.save().replace(from, to)) != ""
+    }
+    let file = s.export_tracks([1, 2]) ?? ""
+    let made = other.add_tracks(std.bytes.of_str(file), [])?
+    let last = [t.clone() for t in other.project().tracks if has(made, t.id)]
+    assert last.view_of().any({ t => !t.effects.is_empty() && !t.effects[0].motions.is_empty() && has(made, t.effects[0].motions[0].track) })
+}
+
+test "a frozen track plays live again once the track that its effects follow sounds different" {
+    let s = short_song()
+    s.add_clip(1, 1, 0.0)
+    let beat = s.add_track("Beat") ?? 0
+    s.add_clip(beat, 1, 0.0)
+    let id = effect_on(mut s, 1)
+    assert s.set_motion(knob_of(id, 0), after(beat)) && s.followed(1) == [beat]
+    let sound = tone(mut s, 6.0)
+    assert s.freeze([(1, sound)]) && s.track(1) is .Some(t) && t.frozen is .Some(f) && !f.outdated
+    let clip = [c.id for c in s.project().clips if c.track == beat][0]
+    assert s.delete_clips([clip]) && s.track(1) is .Some(u) && u.frozen is .Some(g) && g.outdated
+}

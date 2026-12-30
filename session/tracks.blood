@@ -21,6 +21,8 @@ pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
     let old = family(s.p, id)
     let new = [new_id(mut s.p) for _ in old]
     let last = top
+    let ids = [(t.id, t.id) for t in s.p.tracks if !has(old, t.id)]
+    for k in 0..old.len() { ids.push((old[k], new[k])) }
     let copies: Vec<Track> = []
     for i in top..s.p.tracks.len() {
         let .Some(k) = old.find_index({ x => x == s.p.tracks[i].id }) else { continue }
@@ -28,6 +30,8 @@ pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
         let t = s.p.tracks[i].clone()
         t.id = new[k]
         if old.find_index({ x => x == t.group }) is .Some(g) { t.group = new[g] }
+        for d in mut t.effects { if old.find_index({ x => x == d.key }) is .Some(g) { d.key = new[g] } }
+        rename_followed(mut t, ids)
         renew_parts(mut s.p, mut t)
         copies.push(move t)
     }

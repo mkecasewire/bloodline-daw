@@ -1,0 +1,116 @@
+/// Hearing yourself through the effects of the armed track while you play or sing.
+namespace app;
+
+// Requests to the host; see docs/architecture.md.
+priv const HEAR: u32 = 190
+priv const LEAVE_LATE: u32 = 191
+priv const HEAR_W: f64 = 104.0
+
+/// How the input is heard. None of it is saved.
+@derive(Copy)
+pub struct Hearing {
+    pub on: bool = false
+    /// Effects that look ahead are left out of the song while the input is heard, and whether the host was told so.
+    pub leave_late: bool = false
+    pub told: bool = false
+    /// Seconds from playing a sound to having it recorded, whether that was measured, and what the effects add.
+    pub trip: f64 = 0.0
+    pub measured: bool = false
+    pub late: f64 = 0.0
+}
+
+/// Turns hearing the input on or off. It is always off for an input that was just opened.
+pub fn Model.hear(mut m: Model, on: bool) {
+    if on && (m.rec.armed.is_none() || m.rec.input != INPUT_OPEN) { m.notice = "Open an input first."; return }
+    if on == m.rec.hear.on { return }
+    m.rec.hear.on = on
+    m.rec.hear.trip = 0.0
+    m.hear_armed()
+    if !on { m.ask(HEAR, 0.0) }
+    m.tell_late()
+    m.stale = true
+}
+
+/// The armed track is the one that is heard.
+fn Model.hear_armed(mut m: Model) {
+    if m.rec.hear.on && m.rec.armed is .Some(id) { m.ask(HEAR, id.to_f64()) }
+}
+
+/// Leaves effects that look ahead out, or not.
+pub fn Model.leave_late(mut m: Model) {
+    m.rec.hear.leave_late = !m.rec.hear.leave_late
+    m.tell_late()
+}
+
+/// Tells the host whether to leave them out. A take keeps its timing, so a change waits for its end.
+fn Model.tell_late(mut m: Model) {
+    let want = m.rec.hear.on && m.rec.hear.leave_late
+    if m.taking() || want == m.rec.hear.told { return }
+    m.rec.hear.told = want
+    m.ask(LEAVE_LATE, if want { 1.0 } else { 0.0 })
+}
+
+/// The delay the host reports, in seconds.
+pub fn Model.input_delay(mut m: Model, trip: f64, late: f64, measured: bool) -> bool {
+    if !(trip >= 0.0 && trip <= 10.0 && late >= 0.0 && late <= 10.0) { return false }
+    if !m.rec.hear.on { return true }
+    m.stale = m.stale || trip != m.rec.hear.trip || late != m.rec.hear.late || measured != m.rec.hear.measured
+    m.rec.hear.trip = trip
+    m.rec.hear.late = late
+    m.rec.hear.measured = measured
+    true
+}
+
+/// The effects that look ahead, as "Limiter on Main". All tracks wait for the latest one, so each of them counts.
+priv fn late_effects(m: Model) -> Vec<str> {
+    let out: Vec<str> = []
+    let p = m.song.project()
+    for t in p.tracks { if t.plays_frozen(p.bpm) { continue }; for d in t.effects { if d.on && catalog.looks_ahead(d.kind) { out.push("${catalog.kind_name(d.kind) ?? ""} on ${t.name}") } } }
+    for d in p.main_effects { if d.on && catalog.looks_ahead(d.kind) { out.push("${catalog.kind_name(d.kind) ?? ""} on Main") } }
+    out
+}
+
+priv fn effect_list(names: Vec<str>) -> str {
+    if names.len() <= 2 { std.text.join(names, " and ") } else { "${names[0]} and ${names.len() - 1} more" }
+}
+
+priv fn delay_text(h: Hearing) -> str {
+    if h.trip <= 0.0 { return "You hear yourself" }
+    let ms = (h.trip + h.late) * 1000.0
+    let whole = if h.measured { "Delay ${short_number(ms, 1)} ms, measured" } else { "Delay about ${short_number(ms, 0)} ms, not measured" }
+    if h.late > 0.0 { "$whole, ${short_number(h.late * 1000.0, 1)} ms of it from effects" } else { whole }
+}
+
+/// How much room the controls take at the bottom of the level.
+fn hear_h(m: Model) -> f64 { if m.rec.armed.is_none() { 0.0 } else if late_effects(m).is_empty() { 28.0 } else { 54.0 } }
+
+/// Draws the switch, the delay and the word about headphones, from `top` down.
+fn draw_hear(mut v: ui.View<Msg>, m: Model, top: f64, w: f64) {
+    if m.rec.armed.is_none() { return }
+    let h = m.rec.hear
+    let late = late_effects(m)
+    let x = 12.0 + HEAR_W + 10.0
+    let room = w - HEAR_W - 10.0
+    let font = ui.Font.sized(11.0, 0)
+    write(mut v, if h.on { "${delay_text(h)}. Headphones only: speakers can howl." } else { "Use headphones. Through speakers, a microphone hears itself and howls." }, x, top + 4.0, room, 14.0, if h.on { TEXT } else { DIM_TEXT }, font)
+    if !late.is_empty() {
+        let names = effect_list(late)
+        write(mut v, if h.on && h.told { "Left out while you listen: $names." } else if late.len() == 1 { "$names adds to the delay." } else { "$names add to the delay." }, x, top + 30.0, room, 14.0, DIM_TEXT, font)
+    }
+    v.col("hear", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets { left: 12.0, top: top.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+        button(mut v, "on", "Hear yourself", if h.on { .On } else { .Plain }, HEAR_W, 22.0, false, Msg.HearInput)
+        v.describe(if h.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Plays the input through the effects of the armed track. Use headphones. The recording stays without effects.")
+        if !late.is_empty() {
+            button(mut v, "late", "Leave out", if h.leave_late { .On } else { .Plain }, HEAR_W, 22.0, false, Msg.LeaveLate)
+            v.describe(if h.leave_late { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Plays the song without the effects that add delay while you hear yourself")
+        }
+    }
+}
+
+/// Reports the delay of the input: from playing a sound to having it recorded, and what the effects add, in seconds.
+@export("app_input_delay")
+pub fn app_input_delay(handle: u64, trip: f64, late: f64, measured: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.input_delay(trip, late, measured)
+}

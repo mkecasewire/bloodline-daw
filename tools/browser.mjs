@@ -81,14 +81,14 @@ function connect(child, log, errors, downloads) {
   }
 }
 
-/** Open a fresh browser profile. Always await page.close() in a finally block. */
-export async function open(url) {
+/** Open a fresh browser profile, with more switches for Chrome if needed. Always await page.close() in a finally block. */
+export async function open(url, switches = []) {
   const browser = await executable()
   const profile = await mkdtemp(join(tmpdir(), 'bloodline-'))
   const child = spawn(browser, [
     '--remote-debugging-pipe', '--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
     '--disable-background-networking', '--disable-dev-shm-usage', '--disable-extensions', '--mute-audio',
-    '--user-data-dir=' + profile, 'about:blank',
+    ...switches, '--user-data-dir=' + profile, 'about:blank',
   ], { detached: process.platform !== 'win32', stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] })
   let stderr = ''
   child.stderr.on('data', data => { stderr = (stderr + data).slice(-3000) })
@@ -133,8 +133,8 @@ export async function open(url) {
       if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
       return result.value
     }
-    const mouse = (type, x, y) => send('Input.dispatchMouseEvent', {
-      type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: type === 'mouseMoved' ? 0 : 1,
+    const mouse = (type, x, y, modifiers = 0, clickCount = 1) => send('Input.dispatchMouseEvent', {
+      type, x, y, modifiers, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: type === 'mouseMoved' ? 0 : clickCount,
     })
     async function drag(x, y, endX, endY) {
       await mouse('mousePressed', x, y)
@@ -147,6 +147,14 @@ export async function open(url) {
         behavior: 'allowAndName', eventsEnabled: true, downloadPath,
       }),
       click: (x, y) => drag(x, y, x, y),
+      move: (x, y, modifiers = 0) => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers }),
+      down: (x, y, modifiers, count) => mouse('mousePressed', x, y, modifiers, count),
+      up: (x, y, modifiers, count) => mouse('mouseReleased', x, y, modifiers, count),
+      reload: () => send('Page.reload'),
+      async drop(path, x, y) {
+        const data = { items: [], files: [path], dragOperationsMask: 1 }
+        for (const type of ['dragEnter', 'dragOver', 'drop']) await send('Input.dispatchDragEvent', { type, x, y, data })
+      },
       type: text => send('Input.insertText', { text }),
       async press(key, modifiers = 0) {
         const codes = { Tab: 9, Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }

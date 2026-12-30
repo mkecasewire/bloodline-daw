@@ -12,7 +12,7 @@ priv const BEAT: f64 = 64.0
 
 priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, Msg.Undo)
-    draw_roll(mut v, d.roll)
+    draw_roll(mut v, d.roll, true)
 }
 
 priv fn on_desk(mut d: Desk, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -233,6 +233,33 @@ test "velocity" {
     // Down to the softest, not to silence.
     r.drag(0, column(2.0, 20.0), column(2.0, -200.0))
     assert r.d.roll.field_text(r.d.now[2], .Velocity) == "1"
+}
+
+// The velocities of the kept list.
+priv fn velocities(r: RollRig) -> str { std.text.join([short_number(n.velocity, 1) for n in r.d.now], " ") }
+
+test "a drag puts the velocities of chords on a line or draws them, of the selected notes if there are several" {
+    let r = RollRig.with([roll_note(1.0 + 4.0 * (i / 2).to_f64(), 1.0, if i % 2 == 0 { 60 } else { 64 }) for i in 0..6u64])
+    r.click(0, r.at(1.5, 64))
+    // From the bottom before the first chord to half way up at the last.
+    let (from, to) = (column(0.5, 1.0), column(9.0, 27.0))
+    r.drag(0, from, to)
+    assert velocities(r) == "0 0 0.3 0.3 0.5 0.5" && r.d.past.len() == 1
+    r.key(CTRL, 122.0)
+    assert velocities(r) == "0.5 0.5 0.5 0.5 0.5 0.5"
+    // Only the upper notes of the first two chords.
+    r.click(0, r.at(1.5, 64))
+    r.click(2, r.at(5.5, 64))
+    r.drag(0, column(3.0, 53.9), column(11.0, 53.9))
+    assert velocities(r) == "0.5 0.5 0.5 1 0.5 0.5" && r.d.roll.chosen().len() == 2
+    // A click beside the columns selects nothing, and the pencil draws each column where it passes.
+    r.click(0, column(3.0, 20.0))
+    assert r.d.roll.chosen().is_empty()
+    r.push("Draw")
+    r.press(0, column(0.5, 53.9))
+    for (beat, up) in [(3.0f64, 53.9f64), (4.0, 27.0), (10.0, 27.0)] { r.send(3, 0, column(beat, up).0, column(beat, up).1) }
+    r.lift(0, column(10.0, 27.0))
+    assert velocities(r) == "1 1 0.5 0.5 0.5 0.5" && r.d.past.len() == 2
 }
 
 test "with the scale on, drawn and moved notes stay in it and others are left alone" {

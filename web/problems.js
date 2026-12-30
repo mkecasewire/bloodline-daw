@@ -170,6 +170,19 @@ export function createProblems({
   }
 }
 
+/**
+ * Notices when the page did not get to say goodbye. `lost` is when the song was last known to be stored in a page that
+ * ended without `close`, or undefined. Call `open` at the start and after each save.
+ */
+export function createSession({ storage = () => localStorage, now = Date.now } = {}) {
+  const key = 'bloodline-open'
+  return {
+    lost: safely(() => Number(storage().getItem(key))) || undefined,
+    open: () => safely(() => storage().setItem(key, now())),
+    close: () => safely(() => storage().removeItem(key)),
+  }
+}
+
 // A native modal keeps keyboard focus out of the app even if its renderer has stopped.
 function showProblem({ title, advice, status, bytes, report }, dismiss) {
   const dialog = document.createElement('dialog')
@@ -193,21 +206,21 @@ function showProblem({ title, advice, status, bytes, report }, dismiss) {
 
   add(dialog, 'style', `
     #bloodline-problem { width:min(440px,90vw); max-height:90dvh; box-sizing:border-box; overflow:auto;
-      margin:auto; padding:20px; border:1px solid #55575a; border-top:4px solid #a3152a; color-scheme:light;
-      color:#161616; background:#edeeee; font:14px/1.45 system-ui,sans-serif; overflow-wrap:anywhere }
+      margin:auto; padding:20px; border:1px solid var(--detail-rule); border-top:4px solid var(--red);
+      color:var(--text); background:var(--field); font:14px/1.45 system-ui,sans-serif; overflow-wrap:anywhere }
     #bloodline-problem::backdrop { background:#16161666 }
     #bloodline-problem h2 { margin:0; font:600 18px/1.25 system-ui,sans-serif }
     #bloodline-problem p { margin:10px 0 }
-    #bloodline-problem details { margin:16px 0; padding:10px 0; border-block:1px solid #a4a6a8 }
-    #bloodline-problem summary { color:#1f4c94; cursor:pointer }
+    #bloodline-problem details { margin:16px 0; padding:10px 0; border-block:1px solid var(--soft-rule) }
+    #bloodline-problem summary { color:var(--link-ink); cursor:pointer }
     #bloodline-problem textarea { display:block; width:100%; box-sizing:border-box; margin:10px 0;
-      padding:8px; font:13px/1.4 monospace; resize:vertical; color:#161616; background:white }
+      padding:8px; font:13px/1.4 monospace; resize:vertical; color:var(--text); background:var(--white) }
     #bloodline-problem div { display:flex; flex-wrap:wrap; gap:8px }
-    #bloodline-problem button { padding:7px 12px; border:1px solid #7e8082; background:#dcddde;
-      color:#161616; font:inherit; cursor:pointer }
-    #bloodline-problem button:hover { background:#e8e9ea }
-    #bloodline-problem button[autofocus] { background:#2457a6; border-color:#173b73; color:white }
-    #bloodline-problem :focus-visible { outline:2px solid #111; outline-offset:2px }
+    #bloodline-problem button { padding:7px 12px; border:1px solid var(--rule); background:var(--button);
+      color:var(--text); font:inherit; cursor:pointer }
+    #bloodline-problem button:hover { background:var(--button-hover) }
+    #bloodline-problem button[autofocus] { background:var(--on); border-color:var(--on-edge); color:var(--white-ink) }
+    #bloodline-problem :focus-visible { outline:2px solid var(--outline); outline-offset:2px }
   `)
   add(dialog, 'h2', title).id = 'problem-title'
   const outcome = {

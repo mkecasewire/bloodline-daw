@@ -30,7 +30,7 @@ test "Room passes a missing recording through and keeps the staged controls" {
 
 test "Room starts the newest waiting response exactly when the previous fade finishes" {
     for block in [1u64, 37, 128, 4096] {
-        let d = device(ROOM, 8000.0, [])
+        let d = device(ROOM, 8000.0, [(6, 0.0), (7, 100.0)])
         let _ = both(mut d, [1.0])
         assert d.install_room(room_tap(-0.5))
         assert d.install_room(room_tap(0.125))
@@ -48,7 +48,7 @@ test "Room starts the newest waiting response exactly when the previous fade fin
 }
 
 test "Room reset finishes a waiting change but a new request invalidates it" {
-    let d = device(ROOM, 8000.0, [])
+    let d = device(ROOM, 8000.0, [(6, 0.0), (7, 100.0)])
     let _ = both(mut d, [1.0])
     assert d.install_room(room_tap(-0.5)) && d.install_room(room_tap(0.25))
     d.reset()

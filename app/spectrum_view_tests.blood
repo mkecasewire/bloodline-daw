@@ -15,17 +15,18 @@ test "the frequency switch follows a trim and leaves fades and the start marker 
     assert r.m.spectrum_view(mut words) == 8
     let id = r.m.picked[0]
     assert words[0] == id.to_f64() && words[1] == 1.0 && words[2] == 0.0 && words[3] == 2.0
-    assert words[4] == DETAIL_X && words[6] == 1000.0 && words[5] + words[7] == r.m.h - STATUS_H
+    assert words[4] == DETAIL_X && words[6] == r.m.w - DETAIL_X && words[5] + words[7] == r.m.h - STATUS_H
     assert r.m.song.trim_start(id, 1.0)
     assert r.m.song.trim_end(id, 3.0)
     r.redraw()
     assert r.m.spectrum_view(mut words) == 8
     assert words[2] == 0.5 && words[3] == 1.0
     let top = words[5] + 5.0
-    r.drag(0, (DETAIL_X + 3.0, top), (DETAIL_X + 253.0, top))
+    let wide = r.m.w - DETAIL_X
+    r.drag(0, (DETAIL_X + 3.0, top), (DETAIL_X + 3.0 + wide / 4.0, top))
     let .Some(c) = r.m.song.clip(id) else { assert false; return }
     assert short_number(c.fade_in, 2) == "0.25"
-    r.click(0, DETAIL_X + 500.0, top + 60.0)
+    r.click(0, DETAIL_X + wide / 2.0, top + 60.0)
     assert r.m.marker == 2.0
     let (left, up, _, _) = r.control("Waveform")
     r.click(0, left + 16.0, up + 6.0)
@@ -46,7 +47,7 @@ test "frequency requests follow ten changes of selection and hide with the detai
     r.m.mixer = true
     assert r.m.spectrum_view(mut words) == 0
     r.m.mixer = false
-    r.m.h = 700.0
+    r.m.h = 590.0
     assert r.m.spectrum_view(mut words) == 0
     assert app_spectrum(0, mut words) == 0
 }

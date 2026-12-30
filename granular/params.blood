@@ -48,52 +48,10 @@ pub const LEVEL: u32 = 21
 /// Reproducible sequence for the random spreads.
 pub const SEED: u32 = 22
 
-/// A parameter in index order, as in catalog.
-pub struct Param {
-    pub name: str
-    pub unit: str = ""
-    pub min: f64 = 0.0
-    pub max: f64 = 1.0
-    pub default: f64 = 0.0
-    pub whole: bool = false
-}
-
-priv const PARAMS: [Param; 23] = [
-    Param { name: "Position" },
-    Param { name: "Speed", min: -4.0, max: 4.0, default: 1.0 },
-    Param { name: "Loop", whole: true, default: 1.0 },
-    Param { name: "Loop start" },
-    Param { name: "Loop end", default: 1.0 },
-    Param { name: "Reverse", whole: true },
-    Param { name: "Length", unit: "ms", min: 5.0, max: 500.0, default: 100.0 },
-    Param { name: "Grains", min: 1.0, max: 64.0, default: 8.0, whole: true },
-    Param { name: "Edge", min: 0.05, max: 0.5, default: 0.25 },
-    Param { name: "Position spread" },
-    Param { name: "Pitch spread", unit: "cents", max: 1200.0 },
-    Param { name: "Time spread" },
-    Param { name: "Level spread" },
-    Param { name: "Pan spread" },
-    Param { name: "Root", max: 127.0, default: 60.0, whole: true },
-    Param { name: "Tune", unit: "cents", min: -100.0, max: 100.0 },
-    Param { name: "Attack", unit: "s", min: 0.001, max: 5.0, default: 0.01 },
-    Param { name: "Decay", unit: "s", min: 0.001, max: 5.0, default: 0.2 },
-    Param { name: "Sustain", default: 1.0 },
-    Param { name: "Release", unit: "s", min: 0.005, max: 8.0, default: 0.15 },
-    Param { name: "Cutoff", unit: "Hz", max: 20_000.0 },
-    Param { name: "Level", default: 0.4 },
-    Param { name: "Seed", max: 4294967295.0, default: 42.0, whole: true },
-]
-
-/// Whether a setting can be applied.
-pub fn Param.accepts(p: Param, value: f64) -> bool {
-    value >= p.min && value <= p.max && (!p.whole || value == std.f64.floor(value))
-}
+priv const PARAMS: [catalog.Param; 23] = catalog.GRANULAR_PARAMS
 
 /// One parameter, or none for an unknown index.
-pub fn param(index: u32) -> Option<Param> {
-    if index.to_u64() >= PARAMS.len() { return .None }
-    .Some(PARAMS[index.to_u64()].clone())
-}
+pub fn param(index: u32) -> Option<catalog.Param> { catalog.param(catalog.GRANULAR, index) }
 
 /// All controls, for building the interface outside the audio thread.
-pub fn params() -> Vec<Param> { PARAMS.to_vec() }
+pub fn params() -> Vec<catalog.Param> { catalog.params(catalog.GRANULAR) }

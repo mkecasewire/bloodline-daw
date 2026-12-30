@@ -3,6 +3,8 @@ namespace engine
 priv fn room_plan(index: u32, sample: u32) -> Vec<f64> {
     let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0)]), [(2.0, 0.0, catalog.ROOM)])
     words[settings_at(1) + catalog.ROOM_SOURCE.to_u64()] = index.to_f64()
+    words[settings_at(1) + catalog.ROOM_DRY.to_u64()] = 0.0
+    words[settings_at(1) + catalog.ROOM_WET.to_u64()] = 100.0
     words[settings_at(1) + catalog.param_count(catalog.ROOM).to_u64()] = sample.to_f64()
     words
 }

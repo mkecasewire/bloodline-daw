@@ -20,6 +20,10 @@ struct Line {
 /// A line for delays up to `longest`, with room for the step being written.
 priv fn new_line(longest: u64) -> Line {
     if longest == 0 { return Line {} }
+    line_for(longest)
+}
+
+priv fn line_for(longest: u64) -> Line {
     Line { left: Vec.filled(longest + STEP, 0.0), right: Vec.filled(longest + STEP, 0.0) }
 }
 
@@ -28,6 +32,18 @@ fn Line.is_used(l: Line) -> bool { !l.left.is_empty() }
 fn Line.clear(mut l: Line) {
     l.filled = 0
     l.sounding = 0
+}
+
+/// Makes sound that comes from one place `delay` frames late.
+fn Line.pass(mut l: Line, delay: u64, mut left: [f32], mut right: [f32]) {
+    l.write(left, right)
+    let late = Bus {}
+    let n = left.len()
+    l.add(delay, n, ramp_at(1.0), mut ramp_at(1.0), mut late)
+    for i in 0..n {
+        left[i] = late.left[i]
+        right[i] = late.right[i]
+    }
 }
 
 /// Takes the next frames, at most `STEP`.
@@ -58,10 +74,36 @@ fn Line.add(l: Line, delay: u64, n: u64, move gate: Ramp, mut level: Ramp, mut t
     }
 }
 
+// None for an effect that is left out.
+priv fn latency_of(slot: u64, units: [Unit]) -> u64 { if slot == NO_UNIT { 0 } else { units[slot].device.latency().to_u64() } }
+
 priv fn chain_latency(c: Chain, slots: [u64], units: [Unit]) -> u64 {
     let sum = 0u64
-    for i in c.first..c.limit { sum += units[slots[i]].device.latency().to_u64() }
+    for i in c.first..c.limit { sum += latency_of(slots[i], units) }
     sum
+}
+
+/// When a chain begins whose sound could be there at `at`: later if a key would otherwise come after the sound it controls.
+/// `begins` and `done` say when the strips before it begin and end theirs. Sets the delay of each key.
+priv fn begin_chain(mut m: Mix, c: Chain, at: u64, begins: [u64], done: [u64], units: [Unit]) -> u64 {
+    let start = at
+    let before = 0u64
+    for i in c.first..c.limit {
+        if m.key_of[i] != NO_UNIT { start = std.num.max(start, std.u64.saturating_sub(m.keys[m.key_of[i]].comes(begins, done), before)) }
+        before += latency_of(m.slots[i], units)
+    }
+    start = std.num.min(start, at + MAX_DELAY)
+    let here = start
+    for i in c.first..c.limit {
+        m.late[i] = here
+        if m.key_of[i] != NO_UNIT {
+            let k = m.key_of[i]
+            let comes = m.keys[k].comes(begins, done)
+            m.keys[k].delay = std.num.min(std.u64.saturating_sub(here, comes), MAX_DELAY)
+        }
+        here += latency_of(m.slots[i], units)
+    }
+    start
 }
 
 /// Works out the delay of every path of a new mix. Strips whose delays differ from those in `old` dip and start with an
@@ -71,19 +113,32 @@ priv fn prepare_delays(mut m: Mix, old: Mix, units: [Unit]) {
     // When the latest input of each bus arrives, and when each strip is done. The order puts inputs first.
     let ready = Vec.filled(m.buses.len(), 0u64)
     let done = Vec.filled(n, 0u64)
+    let begins = Vec.filled(n, 0u64)
+    m.late = Vec.filled(m.slots.len(), 0u64)
     for i in m.order {
         let s = m.strips[i]
         let at = ready[s.bus]
         // Bus 0 is the main track; ordinary tracks name it too, but have no inputs.
         if s.bus == 0 { at = 0 }
+        let chain = s.chain
+        let bus = s.bus
+        let begin = begin_chain(mut m, chain, at, begins, done, units)
+        // A group or return begins later when its members come later. A track has to hold back its own sound.
+        if bus == 0 { m.strips[i].start = begin } else { ready[bus] = begin }
+        s = m.strips[i]
         let own = chain_latency(s.chain, m.slots, units)
-        done[i] = at + own
+        begins[i] = begin
+        done[i] = begin + own
         ready[s.out] = std.num.max(ready[s.out], done[i])
         for k in s.send_start..s.send_end { ready[m.taps[k].bus] = std.num.max(ready[m.taps[k].bus], done[i]) }
-        if !s.chain.same { m.strips[i].hold = own }
+        if !s.chain.same || s.start > 0 { m.strips[i].hold = s.start + own }
     }
     let main_delay = chain_latency(m.main, m.slots, units)
-    m.latency = ready[0] + main_delay
+    let main = m.main
+    let begin = begin_chain(mut m, main, ready[0], begins, done, units)
+    ready[0] = begin
+    m.latency = begin + main_delay
+    for i in 0..ready.len() { m.buses[i].wait = ready[i] }
     if !m.main.same { m.main_hold = main_delay }
     let clicks = std.num.min(m.latency, MAX_DELAY)
     m.click_delay = clicks
@@ -98,13 +153,19 @@ priv fn prepare_delays(mut m: Mix, old: Mix, units: [Unit]) {
             longest = std.num.max(longest, d)
         }
         m.strips[i].line = new_line(longest)
+        let start = m.strips[i].start
+        m.strips[i].intake = new_line(start)
         let .Some(j) = m.strips[i].previous else { continue }
-        let moved = old.strips[j].delay != delay
+        let moved = old.strips[j].delay != delay || old.strips[j].start != start
         for k in m.strips[i].send_start..m.strips[i].send_end {
             if m.taps[k].previous is .Some(p) && old.taps[p].delay != m.taps[k].delay { moved = true }
         }
         if moved && !m.dips.contains(j) { m.dips.push(j) }
         m.strips[i].goes_on = !m.dips.contains(j)
+    }
+    for k in mut m.keys {
+        k.line = line_for(k.delay)
+        k.previous = old.keys.find_index({ x => x.device == k.device && x.track == k.track && x.after == k.after && x.delay == k.delay })
     }
     // What is still on its way from a removed track would be cut off.
     for j in 0..old.strips.len() {
@@ -116,21 +177,29 @@ priv fn prepare_delays(mut m: Mix, old: Mix, units: [Unit]) {
 /// Exchanges the lines that go on from `old` to `m`. Doing it twice changes nothing.
 priv fn swap_lines(mut m: Mix, mut old: Mix) {
     for s in mut m.strips {
-        if s.goes_on && s.previous is .Some(i) { std.mem.swap(mut s.line, mut old.strips[i].line) }
+        if s.goes_on && s.previous is .Some(i) {
+            std.mem.swap(mut s.line, mut old.strips[i].line)
+            std.mem.swap(mut s.intake, mut old.strips[i].intake)
+        }
     }
+    for k in mut m.keys { if k.previous is .Some(i) { std.mem.swap(mut k.line, mut old.keys[i].line) } }
     if m.latency == old.latency { std.mem.swap(mut m.clicks, mut old.clicks) }
 }
 
 /// Whether anything is still on its way through the lines.
 fn Engine.lines_sound(e: Engine) -> bool {
     // During a count the clicks are not part of what rings.
-    (e.count_left == 0 && e.current.clicks.sounding > 0) || e.current.strips.any({ s => s.line.sounding > 0 })
+    (e.count_left == 0 && e.current.clicks.sounding > 0) || e.current.strips.any({ s => s.line.sounding > 0 || s.intake.sounding > 0 })
 }
 
 /// Empties the lines, once nothing is heard.
 fn Engine.clear_lines(mut e: Engine) {
     if e.count_left == 0 { e.current.clicks.clear() }
-    for s in mut e.current.strips { s.line.clear() }
+    for s in mut e.current.strips {
+        s.line.clear()
+        s.intake.clear()
+    }
+    for k in mut e.current.keys { k.line.clear() }
 }
 
 /// Frames from the timeline to the output, for the newest plan.

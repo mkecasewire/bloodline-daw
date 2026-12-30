@@ -2,7 +2,11 @@
 import { CHUNK, alloc, instantiate, lend } from './wasm.js'
 
 const MAX_BLOCK = 4096
+// `HAND_WORDS` in engine/hand.blood.
+const HAND_WORDS = 2048
 const MAX_METERS = 2 + 2 * 256
+
+const NO_KEYS = []
 
 export class Engine {
   /** Audio of the last `render`. Valid until the next call on this engine. */
@@ -18,6 +22,8 @@ export class Engine {
     this.rightPtr = alloc(x, MAX_BLOCK * 4)
     this.meterPtr = alloc(x, MAX_METERS * 4)
     this.chunkPtr = alloc(x, CHUNK * 4)
+    this.inputPtr = alloc(x, MAX_BLOCK * 8)
+    this.keysPtr = alloc(x, HAND_WORDS * 8)
   }
 
   /** Returns 0, or the engine's error code. */
@@ -36,6 +42,38 @@ export class Engine {
       new Float32Array(this.x.memory.buffer, this.chunkPtr, data.length).set(data)
       return !!this.x.bl_sample_write(this.handle, id, channel, at, this.chunkPtr, data.length)
     })
+  }
+
+  /** Gives the next `render` the sound of the input. False while no track hears it. See `bl_input`. */
+  hear(left, right) {
+    const { length } = left
+    const view = new Float32Array(this.x.memory.buffer, this.inputPtr, 2 * length)
+    view.set(left)
+    view.set(right, length)
+    return !!this.x.bl_input(this.handle, this.inputPtr, length, this.inputPtr + 4 * length, length)
+  }
+
+  /** Gives the next `render` sound for a track that is played by hand outside the engine. See `bl_played`. */
+  played(track, left, right) {
+    const { length } = left
+    const view = new Float32Array(this.x.memory.buffer, this.inputPtr, 2 * length)
+    view.set(left)
+    view.set(right, length)
+    this.x.bl_played(this.handle, track, this.inputPtr, length, this.inputPtr + 4 * length, length)
+  }
+
+  /** Puts effects between keys played by hand and the instrument. Returns the keys that have to end. See `bl_note_effects`. */
+  noteEffects(words) {
+    const count = lend(this.x, [words], (ptr, length) => this.x.bl_note_effects(this.handle, ptr, length, this.keysPtr, HAND_WORDS)) >>> 0
+    return count === 0xffffffff ? [] : [...new Float64Array(this.x.memory.buffer, this.keysPtr, count)]
+  }
+
+  /** What the effects make of the keys in the next `frames`, as `[key, velocity]`, with velocity 0 for a key that ends. */
+  keys(frames) {
+    const count = this.x.bl_note_keys(this.handle, frames, this.keysPtr, HAND_WORDS)
+    if (!count) return NO_KEYS
+    const words = new Float64Array(this.x.memory.buffer, this.keysPtr, 2 * count)
+    return Array.from({ length: count }, (_, i) => [words[2 * i], words[2 * i + 1]])
   }
 
   /** Renders the next `frames` (up to 4096) into `left` and `right`. */

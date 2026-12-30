@@ -1,0 +1,337 @@
+/// "Effect…" of one audio clip: choose an effect, a starting sound and its settings, compare, and apply. The work is done
+/// by `web/process-worker.js`. The kinds and their settings come from `catalog`, so a new effect there appears here too.
+namespace app
+
+/// The effect last used on a clip. It belongs to the window: neither saved nor undone.
+pub struct ClipEffect {
+    kind: u32 = 0
+    values: Vec<f64> = []
+    /// The text beside each setting. It stays as typed until the value changes some other way.
+    fields: Vec<ui.TextField> = []
+    page: u64 = 0
+    list: EffectList = .Closed
+    /// The setting whose slider is held.
+    held: Option<u32> = .None
+    problem: str = ""
+}
+
+/// The list that is open in place of the settings.
+@derive(Copy, Eq)
+pub enum EffectList { Closed, Effects, Sounds, Choices { index: u32 } }
+
+/// What the panel and its menu entry ask for.
+pub enum ClipEffectMsg {
+    Open
+    Ignore
+    Show { list: EffectList }
+    Choose { kind: u32 }
+    Sound { index: u32 }
+    Page { page: u64 }
+    Set { index: u32, value: f64 }
+    Slide { index: u32, travel: f64 }
+    LetGo
+    Nudge { index: u32, up: bool, fine: bool }
+    Type { index: u32, change: ui.FieldChange }
+}
+
+@derive(std.Json)
+priv struct ClipEffectSettings { name: str, kind: u32, values: Vec<f64>, bpm: f64, beat: f64, room: f64, fade: f64 }
+
+priv const TAIL_S: f64 = 10.0
+priv const EFFECT_ROW_H: f64 = 38.0
+priv const EFFECT_COLUMN: f64 = 184.0
+
+// One clip has no place for a recording of a room, so only the calculated ones are offered.
+priv fn clip_effect_param(kind: u32, index: u32) -> Option<catalog.Param> {
+    let .Some(p) = catalog.param(kind, index) else { return .None }
+    .Some(if kind == catalog.ROOM && index == catalog.ROOM_SOURCE { catalog.Param { max: catalog.ROOM_RECORDING.to_f64() - 1.0, ..p.clone() } } else { p.clone() })
+}
+
+// Effects with bands show the settings of one band at a time: how many come before the bands, and how many each has.
+priv fn effect_pages(e: ClipEffect) -> (u64, u64, u64) {
+    match e.kind {
+        catalog.EQUALISER => (0, catalog.BAND_PARAMS, catalog.BANDS)
+        catalog.DYNAMIC_EQ => (0, catalog.DYNEQ_BAND_PARAMS, catalog.DYNEQ_BANDS)
+        catalog.MULTIBAND => (catalog.MULTIBAND_GLOBALS, catalog.MULTIBAND_BAND_PARAMS, e.values[0].to_u64() + 1)
+        _ => (0, e.values.len(), 1)
+    }
+}
+
+// The settings on the page, from the first to the one after the last.
+priv fn shown_range(e: ClipEffect) -> (u64, u64) {
+    let (head, each, _) = effect_pages(e)
+    if head > 0 && e.page == 0 { return (0, head) }
+    let from = head + (e.page - if head > 0 { 1 } else { 0 }) * each
+    (from, from + each)
+}
+
+priv fn on_clip_effect(mut m: Model, move msg: ClipEffectMsg) {
+    if msg is .Open {
+        if m.drag.is_some() { return }
+        if !one_recording(m) { m.notice = "Select one audio clip first."; return }
+        m.notice = ""
+        m.clip_effect.list = .Closed
+        m.clip_effect.held = .None
+        if m.clip_effect.kind == 0 { choose_effect(mut m, catalog.REVERB) }
+        run_effect(mut m)
+        return
+    }
+    if !(m.menu is .ClipEffect) || m.tool.applying { return }
+    let kind = m.clip_effect.kind
+    match move msg {
+        .Open | .Ignore => ()
+        .Show { list } => m.clip_effect.list = if m.clip_effect.list == list { .Closed } else { list }
+        .Choose { kind } => {
+            if clip_effect_param(kind, 0).is_none() { return }
+            m.clip_effect.list = .Closed
+            if kind == m.clip_effect.kind { return }
+            choose_effect(mut m, kind)
+            run_effect(mut m)
+        }
+        .Sound { index } => {
+            let .Some(p) = catalog.preset(kind, index) else { return }
+            m.clip_effect.list = .Closed
+            use_values(mut m, p.values)
+            run_effect(mut m)
+        }
+        .Page { page } => m.clip_effect.page = std.num.min(page, effect_pages(m.clip_effect).2 - 1)
+        .Set { index, value } => {
+            m.clip_effect.list = .Closed
+            if set_effect(mut m, index, value) { run_effect(mut m) }
+        }
+        .Slide { index, travel } => {
+            let .Some(p) = clip_effect_param(kind, index) else { return }
+            m.clip_effect.held = .Some(index)
+            let value = value_at(p, travel)
+            let _ = set_effect(mut m, index, if p.whole { std.f64.round(value) } else { value })
+        }
+        // The work starts again once the slider is let go, not on the way.
+        .LetGo => if m.clip_effect.held.is_some() {
+            m.clip_effect.held = .None
+            run_effect(mut m)
+        }
+        .Nudge { index, up, fine } => {
+            let .Some(p) = clip_effect_param(kind, index) else { return }
+            let old = m.clip_effect.values[index.to_u64()]
+            let by: f64 = if fine { 0.002 } else { 0.02 }
+            let value = if p.whole { std.f64.clamp(old + if up { 1.0 } else { -1.0 }, p.min, p.max) }
+                else { value_at(p, travel_of(p, old) + if up { by } else { -by }) }
+            if set_effect(mut m, index, value) { run_effect(mut m) }
+        }
+        .Type { index, change } => type_effect(mut m, index, change)
+    }
+    m.stale = true
+}
+
+priv fn choose_effect(mut m: Model, kind: u32) {
+    let values: Vec<f64> = []
+    while clip_effect_param(kind, values.len().to_u32()) is .Some(p) { values.push(p.default) }
+    m.clip_effect = ClipEffect { kind }
+    use_values(mut m, values)
+}
+
+priv fn use_values(mut m: Model, values: [f64]) {
+    m.clip_effect.values = values.to_vec()
+    m.clip_effect.fields = Vec.filled(values.len(), ui.TextField {})
+    for i in 0..values.len() { show_value(mut m, i) }
+    m.clip_effect.problem = ""
+    m.clip_effect.page = std.num.min(m.clip_effect.page, effect_pages(m.clip_effect).2 - 1)
+}
+
+priv fn show_value(mut m: Model, i: u64) {
+    if clip_effect_param(m.clip_effect.kind, i.to_u32()) is .Some(p) { m.clip_effect.fields[i].set(setting_text(p, m.clip_effect.values[i])) }
+}
+
+// False if the value is not allowed or already there.
+priv fn set_effect(mut m: Model, index: u32, value: f64) -> bool {
+    let .Some(p) = clip_effect_param(m.clip_effect.kind, index) else { return false }
+    let i = index.to_u64()
+    if !p.accepts(value) { return false }
+    m.clip_effect.problem = ""
+    let changed = m.clip_effect.values[i] != value
+    m.clip_effect.values[i] = value
+    show_value(mut m, i)
+    changed
+}
+
+priv fn type_effect(mut m: Model, index: u32, change: ui.FieldChange) {
+    let i = index.to_u64()
+    if i >= m.clip_effect.fields.len() { return }
+    let before = m.clip_effect.fields[i].value.clone()
+    let _ = m.clip_effect.fields[i].apply_change(change)
+    let text = m.clip_effect.fields[i].value.clone()
+    if text != before { typed_effect(mut m, index, text) }
+}
+
+priv fn typed_effect(mut m: Model, index: u32, text: str) {
+    let i = index.to_u64()
+    let .Some(p) = clip_effect_param(m.clip_effect.kind, index) else { return }
+    let .Some(value) = parse_setting(p, text) else {
+        m.clip_effect.problem = "${p.name} goes from ${setting_text(p, p.min)} to ${setting_text(p, p.max)}. Still using ${setting_text(p, m.clip_effect.values[i])}."
+        return
+    }
+    m.clip_effect.problem = ""
+    if m.clip_effect.values[i] == value { return }
+    m.clip_effect.values[i] = value
+    run_effect(mut m)
+}
+
+// Seconds of the clip's own recording that fit between its end and the next clip on the track, up to ten.
+priv fn room_after(m: Model, c: session.Clip) -> f64 {
+    let room = TAIL_S
+    for other in m.song.project().clips {
+        if other.track != c.track || other.id == c.id || other.start < c.start { continue }
+        room = std.f64.min(room, c.inside(other.start, m.bpm()) - c.dur)
+    }
+    std.f64.max(0.0, room)
+}
+
+priv fn run_effect(mut m: Model) {
+    if m.picked.len() != 1 { return }
+    let .Some(c) = m.song.clip(m.picked[0]) else { return }
+    let e = m.clip_effect
+    let settings = ClipEffectSettings {
+        name: catalog.kind_name(e.kind) ?? "", kind: e.kind, values: e.values.clone()
+        bpm: std.f64.clamp(if c.tempo != 0.0 { c.tempo } else { m.bpm().at(c.start) }, 20.0, 400.0), beat: c.start, room: room_after(m, c), fade: c.fade_out
+    }
+    start_tool(mut m, .ClipEffect, "effect", std.json.encode(settings))
+}
+
+// Drawing
+
+priv fn effect_panel(mut v: ui.View<Msg>, m: Model) {
+    let e = m.clip_effect
+    let (from, to) = shown_range(e)
+    let (_, _, pages) = effect_pages(e)
+    let kinds = catalog.EFFECTS
+    let rows = match e.list {
+        .Closed => rows_of(to - from, 2).to_f64() * EFFECT_ROW_H
+        .Effects => rows_of(kinds.len(), 2).to_f64() * ITEM_H
+        .Sounds => rows_of(catalog.preset_count(e.kind).to_u64(), 2).to_f64() * ITEM_H
+        .Choices { index } => if clip_effect_param(e.kind, index) is .Some(p) { rows_of(p.max.to_u64() + 1, 2).to_f64() * ITEM_H } else { 0.0 }
+    }
+    let paged = e.list is .Closed && pages > 1
+    tool_panel(mut v, m, "Effect", 54.0 + rows + if paged { 31.0 } else { 0.0 }) { mut v =>
+        v.row("which", ui.Box { h: px(30.0), gap: 8.0, align: .Center }) { mut v =>
+            opener(mut v, e, "Choose effect", catalog.kind_name(e.kind) ?? "", .Effects)
+            if catalog.preset_count(e.kind) > 0 { opener(mut v, e, "Choose sound", effect_sound_name(e), .Sounds) }
+        }
+        if paged { page_buttons(mut v, e, pages) }
+        match e.list {
+            .Closed => effect_settings(mut v, e, from, to)
+            .Effects => list_of(mut v, [(catalog.kind_name(k) ?? "", k == e.kind) for k in kinds], |i| Msg.ClipEffect { msg: .Choose { kind: kinds[i] } })
+            .Sounds => {
+                let sounds = [p for i in 0..catalog.preset_count(e.kind) if catalog.preset(e.kind, i) is .Some(p)]
+                list_of(mut v, [(p.name.clone(), p.values == e.values) for p in sounds], |i| Msg.ClipEffect { msg: .Sound { index: i.to_u32() } })
+            }
+            .Choices { index } => if clip_effect_param(e.kind, index) is .Some(p) {
+                let names = [(choice_text(e.kind, index, i.to_f64()), e.values[index.to_u64()] == i.to_f64()) for i in p.min.to_u64()..p.max.to_u64() + 1]
+                list_of(mut v, names, |i| Msg.ClipEffect { msg: .Set { index, value: p.min + i.to_f64() } })
+            }
+        }
+        if e.problem.is_empty() { line(mut v, "hint", "What rings on is kept for up to 10 seconds, as far as there is room.", 11.0, 0, DIM_TEXT) }
+        else { line(mut v, "problem", e.problem, 11.0, ui.FACE_SEMIBOLD, RED) }
+    }
+}
+
+priv fn effect_sound_name(e: ClipEffect) -> str {
+    for i in 0..catalog.preset_count(e.kind) { if catalog.preset(e.kind, i) is .Some(p) && p.values == e.values { return p.name.clone() } }
+    "Choose sound"
+}
+
+priv fn opener(mut v: ui.View<Msg>, e: ClipEffect, label: str, text: str, list: EffectList) {
+    group(mut v, label) { mut v =>
+        value_button(mut v, "open", label, text, if e.list == list { .On } else { .Field }, EFFECT_COLUMN, 24.0, ui.Font.aligned(12.0, 0, .Center), Msg.ClipEffect { msg: .Show { list } })
+    }
+}
+
+priv fn page_buttons(mut v: ui.View<Msg>, e: ClipEffect, pages: u64) {
+    let (head, _, _) = effect_pages(e)
+    v.row("pages", ui.Box { h: px(28.0) }) { mut v => group(mut v, "bands") { mut v =>
+        for page in 0..pages { v.col_ix(page, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            let label = if head > 0 && page == 0 { "All" } else { "Band ${page + if head > 0 { 0 } else { 1 }}" }
+            button(mut v, "page", label, if page == e.page { .On } else { .Plain }, 56.0, 21.0, true, Msg.ClipEffect { msg: .Page { page } })
+            v.describe(if page == e.page { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        } }
+    } }
+}
+
+priv fn list_of(mut v: ui.View<Msg>, names: [(str, bool)], choose: |u64| -> Msg) {
+    let rows = rows_of(names.len(), 2)
+    v.row("list", ui.Box { h: px(rows.to_f64() * ITEM_H), gap: 8.0 }) { mut v =>
+        for c in 0..2u64 { v.col_ix(c, ui.Box { w: px(EFFECT_COLUMN) }) { mut v =>
+            for i in c * rows..std.num.min(names.len(), (c + 1) * rows) { v.col_ix(i, ui.Box {}) { mut v =>
+                item(mut v, "choice", names[i].0, EFFECT_COLUMN, names[i].1, choose(i))
+            } }
+        } }
+    }
+}
+
+priv fn effect_settings(mut v: ui.View<Msg>, e: ClipEffect, from: u64, to: u64) {
+    let rows = rows_of(to - from, 2)
+    v.col("settings", ui.Box { h: px(rows.to_f64() * EFFECT_ROW_H) }) { mut v =>
+        for row in 0..rows { v.row_ix(row, ui.Box { h: px(EFFECT_ROW_H), gap: 20.0 }) { mut v =>
+            for i in from + 2 * row..std.num.min(to, from + 2 * row + 2) {
+                if clip_effect_param(e.kind, i.to_u32()) is .Some(p) { clip_setting(mut v, e, i, p) }
+            }
+        } }
+    }
+}
+
+priv fn clip_setting(mut v: ui.View<Msg>, e: ClipEffect, i: u64, p: catalog.Param) {
+    let w = EFFECT_COLUMN
+    let index = i.to_u32()
+    let value = e.values[i]
+    v.stack_at("setting", i, ui.Box { w: px(w), h: px(EFFECT_ROW_H) }) { mut v =>
+        write(mut v, p.name, 0.0, 4.0, w - 78.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        let chosen = p.whole && p.max <= 20.0
+        if chosen {
+            v.row("choice", ui.Box { w: px(w), h: px(24.0), justify: .End }) { mut v => group(mut v, "box") { mut v =>
+                if p.max == 1.0 {
+                    let on = value != 0.0
+                    value_button(mut v, "press", p.name, if on { "On" } else { "Off" }, if on { .On } else { .Plain }, 44.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.ClipEffect { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
+                } else {
+                    value_button(mut v, "press", p.name, choice_text(e.kind, index, value), .Field, 88.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.ClipEffect { msg: .Show { list: .Choices { index } } })
+                }
+            } }
+            return
+        }
+        placed(mut v, "track", 0.0, 21.0) { mut v => v.stack("slider", ui.Box { w: px(w), h: px(14.0) }) { mut v =>
+            let at = std.f64.round(w * travel_of(p, value))
+            // A setting with a middle fills from there.
+            let zero = if p.min < 0.0 && p.max > 0.0 { std.f64.round(w * travel_of(p, 0.0)) } else { 0.0 }
+            block(mut v, 0.0, 4.0, w, 6.0, rgb(RULE))
+            block(mut v, 1.0, 5.0, w - 2.0, 4.0, rgb(TROUGH))
+            block(mut v, std.f64.min(at, zero), 4.0, std.f64.abs(at - zero), 6.0, rgb(FILL))
+            block(mut v, std.f64.clamp(at - 1.0, 0.0, w - 3.0), 2.0, 3.0, 10.0, rgb(TEXT))
+            let clear = invisible(mut v)
+            v.button_box("press", p.name, .Fill, .Fill, clear, Msg.ClipEffect { msg: .Ignore })
+            v.describe(0, setting_text(p, value))
+            for fine in [false, true] {
+                for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
+                    v.on_key(key, ui.Mods { shift: fine }, Msg.ClipEffect { msg: .Nudge { index, up, fine } })
+                }
+            }
+            let held = e.held == .Some(index)
+            let default = p.default
+            v.on_input(|move x| {
+                let slide = Msg.ClipEffect { msg: .Slide { index, travel: (x.x / std.f32.max(1.0, x.rect.w)).to_f64() } }
+                match x.kind {
+                    .Down { button: .Left, clicks } => .Send(if clicks == 2 { Msg.ClipEffect { msg: .Set { index, value: default } } } else { move slide })
+                    .Move if held => .Send(move slide)
+                    .Up { .. } | .Cancel if held => .Send(Msg.ClipEffect { msg: .LetGo })
+                    _ => .Pass
+                }
+            })
+        } }
+        placed(mut v, "typed", w - 74.0, 0.0) { mut v =>
+            let style = v.style(ui.Style {
+                bg: .Some(rgb(WHITE)), color: .Some(rgb(TEXT)), corners: .Sharp
+                border: .Some(rgb(BUTTON_EDGE)), border_w: 1.0, pad: ui.Insets.xy(5.0, 0.0)
+            })
+            let spec = ui.FieldSpec { w: px(74.0), h: px(20.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
+            v.text_field("value", p.name, e.fields[i], spec, |move change| Msg.ClipEffect { msg: .Type { index, change } })
+            v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+        }
+    }
+}

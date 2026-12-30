@@ -65,7 +65,7 @@ test "rates and numbered parameters are validated and refusals leave sound uncha
         let out = mono(mut d, carrier, voice)
         assert peak(out) > 0.01 && peak(out) < 10.0
     }
-    let names = ["Bands", "Attack", "Release", "Shift", "Sibilance", "Built-in carrier", "Root", "Chord", "Hold", "Mix", "Output"]
+    let names = ["Bands", "Attack", "Release", "Shift", "Sibilance", "Built-in synth", "Root", "Chord", "Hold", "Mix", "Output"]
     let list = params()
     assert list.len() == names.len()
     let plain = make(RATE, 16.0)
@@ -112,7 +112,7 @@ priv fn journey(block: u64) -> (Vec<f32>, Vec<f32>) {
     let points = [0u64, 2000, 2140, 2500, 3800, 4100, 5000, 10000]
     for i in 0..7u64 {
         if i > 0 {
-            for j in 0..11u64 { assert d.set(j.to_u32(), PRESETS[i - 1][j]) }
+            for j in 0..11u64 { assert d.set(j.to_u32(), catalog.VOCODER_SOUNDS[i - 1].values[j]) }
             assert d.set(8, if i == 2 { 1.0 } else { 0.0 })
         }
         let start = points[i]
@@ -132,7 +132,7 @@ test "playing through presets and rapid bank changes is independent of block siz
 }
 
 @budget(max_heap_allocs: 0)
-priv fn no_heap(mut d: Device, list: [Param], mut l: [f32], mut r: [f32], voice: [f32]) {
+priv fn no_heap(mut d: Device, list: [catalog.Param], mut l: [f32], mut r: [f32], voice: [f32]) {
     for round in 0..3 {
         for i in 0..list.len() {
             let p = list[i]
@@ -165,8 +165,8 @@ test "reset retains the settings and returns to the same sound as a fresh device
     let voice = noise(4096, 77)
     let _ = mono(mut d, carrier, voice)
     for i in 0..11u64 {
-        assert d.set(i.to_u32(), PRESETS[3][i])
-        assert fresh.set(i.to_u32(), PRESETS[3][i])
+        assert d.set(i.to_u32(), catalog.VOCODER_SOUNDS[3].values[i])
+        assert fresh.set(i.to_u32(), catalog.VOCODER_SOUNDS[3].values[i])
     }
     let _ = mono(mut d, carrier[0..100], voice[0..100])
     d.reset()

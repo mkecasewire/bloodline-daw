@@ -62,7 +62,7 @@ pub struct Offer {
 
 // The part of `Session.plugin_list` that says which sound stands in for a track.
 @derive(Copy, std.Json)
-priv struct Processed { device: u32, sound: u32, end: f64 }
+priv struct Processed { device: u32, track: u32, sound: u32, end: f64 }
 
 // What the file holds
 
@@ -161,9 +161,10 @@ priv fn make_trial(mut x: Offer, song: session.Session) {
         x.sources.push(trial.samples()[before + i].id)
         x.sources.push(x.file.samples()[i].id)
     }
-    // What the song's own plugins made is not in its JSON.
+    // What the song's own plugins made is not in its JSON. That of a group, a return or the main track lacks the new
+    // tracks, so those play without their plugins here.
     for r in std.json.decode<Vec<Processed>>(song.plugin_list()) catch { std.json.Bad { .. } => [] } {
-        if r.sound != 0 { trial.set_render(r.device, r.sound, r.end + session.RENDER_TAIL_S) }
+        if r.sound != 0 && song.track(r.track) is .Some(t) && t.kind == session.TRACK { trial.set_render(r.device, r.sound, r.end + session.RENDER_TAIL_S) }
     }
     // Never committed, so the trial keeps no history.
     trial.begin()
@@ -287,7 +288,7 @@ priv fn Model.send_tracks(mut m: Model) {
     let ids: Vec<u32> = []
     if m.range is .Some(r) { ids = r.tracks.clone() }
     else if !m.picked.is_empty() { for id in m.picked { if m.song.clip(id) is .Some(c) { ids.push(c.track) } } }
-    else if m.track is .Some(id) { ids.push(id) }
+    else if m.track is .Some(id) { ids = m.along(id) }
     if m.song.export_tracks(ids) is .Some(json) {
         m.swap.json = json
         m.ask(TRACK_FILE, 0.0)

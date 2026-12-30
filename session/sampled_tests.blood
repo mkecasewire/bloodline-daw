@@ -1,0 +1,90 @@
+/// Tests for sampled instruments.
+namespace session
+
+// Two keys and two loudnesses on recordings 1 and 2.
+priv fn sampled_zones() -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 0..4u64 {
+        let z = multisample.Zone {
+            recording: i % 2, key_low: if i < 2 { 0 } else { 60 }, key_high: if i < 2 { 59 } else { 127 }
+            velocity_low: if i % 2 == 0 { 0 } else { 64 }, velocity_high: if i % 2 == 0 { 63 } else { 127 }, start: 100, end: .Some(4000)
+        }
+        for x in multisample.zone_words(z, 8000.0, .None) { out.push(x) }
+    }
+    out
+}
+
+test "a sampled instrument is saved, opened, copied and undone with its zones" {
+    let s = fixture()
+    assert add_sample(mut s, 32_000) == 2
+    let before = s.project().to_owned()
+    let zones = sampled_zones()
+    let id = s.set_sampled(1, zones, [1, 2]) ?? 0
+    assert s.device(id) is .Some(d) && d.kind == catalog.SAMPLED && d.zones() == zones.view_of() && d.samples == [1, 2]
+    assert s.set_device_param(id, catalog.SAMPLED_LEVEL, 0.25) && !s.set_device_param(id, 4, 1.0)
+    let good = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(good))?
+    assert copy.save() == good && copy.project() == s.project()
+    // A copied track plays the same recordings.
+    assert s.duplicate_track(1).is_some()
+    let all = all_devices(s.project())
+    assert all.len() == 2 && all[0].params == all[1].params && all[1].samples == [1, 2] && s.samples().len() == 2
+    assert s.undo() && s.undo() && s.undo() && s.project() == before
+    assert s.redo() && s.device(id) is .Some(again) && again.zones() == zones.view_of()
+    assert !s.drop_sample(2)
+}
+
+test "zones go to the engine with a whole plan and stay out of a short one" {
+    let s = fixture()
+    let id = s.set_sampled(1, sampled_zones(), [1, 1]) ?? 0
+    let whole = read_words(s, 0.0)
+    assert whole[10] == 156.0 && whole[11] == 2.0
+    assert s.set_device_param(id, catalog.SAMPLED_TUNE, 50.0)
+    let short = read_words(s, whole[13])
+    assert short[14] == 0.0 && short[10] == 4.0 && short[11] == 2.0
+}
+
+test "damaged sampled instruments are refused and change nothing" {
+    let s = fixture()
+    let zones = sampled_zones()
+    let rev = s.revision()
+    assert s.set_sampled(1, zones, [1]).is_none() && s.set_sampled(1, zones, [1, 9]).is_none()
+    assert s.set_sampled(99, zones, [1, 1]).is_none() && s.set_sampled(1, zones[1..], [1, 1]).is_none()
+    assert s.revision() == rev
+    let _ = s.set_sampled(1, zones, [1, 1])
+    let good = s.save()
+    let list = "\"params\":[0.0,1.0,1.0,0.5,"
+    assert good.contains(list)
+    let copy = Session.new()
+    for (from, to, reason) in [
+        (list.clone(), "\"params\":[1.0,0.5,", "a sampled instrument has invalid zones")
+        (list.clone(), "\"params\":[0.0,1.0,1.0,0.5,7.0,", "a sampled instrument has invalid zones")
+        (list.clone(), "\"params\":[0.0,1.0,1.0,2.0,", "a device setting is out of range")
+        ("\"samples\":[1,1]", "\"samples\":[1]", "a sampled instrument has invalid zones")
+        ("\"samples\":[1,1]", "\"samples\":[1,7]", "a device uses a missing sample")
+        ("\"kind\":110", "\"kind\":101", "a device has the wrong number of settings")
+    ] { assert load_reason(mut copy, good.replace(from, to)) == reason }
+}
+
+test "a track with a sampled instrument moves to another song with its recordings" {
+    let s = fixture()
+    let _ = add_sample(mut s, 32_000)
+    let _ = s.set_sampled(1, sampled_zones(), [2, 1])
+    let file = s.export_tracks([1]) ?? ""
+    let other = Session.new()
+    let a = add_sample(mut other, 100)
+    let b = add_sample(mut other, 64_000)
+    let c = add_sample(mut other, 32_000)
+    let made = other.add_tracks(std.bytes.of_str(file), [(1, b), (2, c)])?
+    assert a == 1 && other.track(made[0]) is .Some(t) && t.instrument is .Some(d) && d.samples == [c, b] && d.zones() == sampled_zones().view_of()
+}
+
+test "a recording finds its twin" {
+    let s = fixture()
+    assert s.twin(1, 0).is_none()
+    let same = add_sample(mut s, 64_000)
+    assert s.twin(same, 0) == .Some(1) && s.twin(same, 1).is_none()
+    let short = add_sample(mut s, 100)
+    assert s.twin(short, 0).is_none()
+}

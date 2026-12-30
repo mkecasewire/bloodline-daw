@@ -1,43 +1,56 @@
 namespace catalog
 
 test "instrument names and recording slots follow the saved codes" {
-    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107]
+    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110]
     assert kind_name(DRUMS) == .Some("Drum machine") && kind_name(FM) == .Some("FM synth")
+    assert kind_name(STRINGS) == .Some("Strings") && kind_name(GRANULAR) == .Some("Granular")
     assert sample_count(DRUMS) == 128 && sample_count(FM) == 0
+    assert sample_count(STRINGS) == 0 && sample_count(GRANULAR) == 1
     assert param_count(DRUMS) == 208 && param_count(FM) == 30
+    assert param_count(STRINGS) == 11 && param_count(GRANULAR) == 23
     assert param(DRUMS, 208) is .None && param(FM, 30) is .None
+    assert param(STRINGS, 11) is .None && param(GRANULAR, 23) is .None
     assert param(DRUMS, std.u32.MAX) is .None
     assert preset_count(DRUMS) == 0 && preset_count(FM) == 6
+    assert preset_count(STRINGS) == 10 && preset_count(GRANULAR) == 8
 }
 
 test "factory patches have one accepted value per setting" {
-    for kind in INSTRUMENTS {
-        let settings = params(kind)
-        assert preset(kind, preset_count(kind)) is .None
-        for i in 0..preset_count(kind) {
-            let patch = preset(kind, i) ?? Preset { name: "", values: [] }
-            assert !patch.name.is_empty()
-            assert patch.values.len() == settings.len()
-            for j in 0..settings.len() { assert settings[j].accepts(patch.values[j]) }
-        }
+    for kind in INSTRUMENTS { check_patches(kind) }
+    for kind in EFFECTS { check_patches(kind) }
+}
+
+priv fn check_patches(kind: u32) {
+    let settings = params(kind)
+    assert preset(kind, preset_count(kind)) is .None
+    for i in 0..preset_count(kind) {
+        let patch = preset(kind, i) ?? Preset { name: "", values: [] }
+        assert !patch.name.is_empty()
+        assert patch.values.len() == settings.len()
+        for j in 0..settings.len() { assert settings[j].accepts(patch.values[j]) }
     }
 }
 
 test "the new effects and keyboards extend the saved numbers without changing earlier kinds" {
-    assert EFFECTS == [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19]
+    assert EFFECTS == [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
     assert GLITCH == 15 && DYNAMIC_EQ == 16 && ORGAN == 106 && PIANO == 107
-    for (kind, count) in [(GLITCH, 10u32), (DYNAMIC_EQ, 54), (ORGAN, 16), (PIANO, 5)] {
-        assert is_instrument(kind) == (kind >= ORGAN) && is_effect(kind) == (kind <= DYNAMIC_EQ)
-        assert sample_count(kind) == 0 && param_count(kind) == count
+    assert STRINGS == 108 && GRANULAR == 109
+    assert AMP == 17 && MULTIBAND == 18
+    for (kind, count) in [(GLITCH, 10u32), (DYNAMIC_EQ, 54), (AMP, 12), (MULTIBAND, 45), (VOCODER, 11), (ORGAN, 16), (PIANO, 5), (STRINGS, 11), (GRANULAR, 23)] {
+        assert is_instrument(kind) == (kind >= ORGAN) && is_effect(kind) == (kind <= VOCODER)
+        assert sample_count(kind) == (if kind == GRANULAR { 1u32 } else { 0u32 }) && param_count(kind) == count
         assert param(kind, count) is .None && param(kind, std.u32.MAX) is .None
         for p in params(kind) { assert !p.name.is_empty() && p.accepts(p.default) }
     }
+    assert preset_count(AMP) == 10 && preset_count(MULTIBAND) == 8
+    assert VOCODER == 21 && takes_key(VOCODER) && preset_count(VOCODER) == 6
     assert preset_count(ORGAN) == 4 && preset_count(PIANO) == 4
+    assert preset_count(STRINGS) == 10 && preset_count(GRANULAR) == 8
 }
 
 test "room keeps the convolver controls followed by its response and one recording slot" {
     assert ROOM == 19 && is_effect(ROOM) && sample_count(ROOM) == 1
-    assert [p.default for p in params(ROOM)] == [0.0, 100.0, 0.0, 0.0, 0.0, 0.0, 0.0, 100.0, 0.0]
+    assert [p.default for p in params(ROOM)] == [0.0, 100.0, 0.0, 0.0, 0.0, 0.0, 100.0, 25.0, 0.0]
     let .Some(p) = param(ROOM, ROOM_SOURCE) else { assert false; return }
     for i in 0..=ROOM_RECORDING { assert room_name(i).is_some() && p.accepts(i.to_f64()) }
     assert !p.accepts(1.5) && !p.accepts(4.0) && param(ROOM, 9).is_none()

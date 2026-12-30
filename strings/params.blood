@@ -24,62 +24,21 @@ pub const BODY: u32 = 9
 /// Linear output gain.
 pub const LEVEL: u32 = 10
 
-/// Description of one parameter in the order used by set and preset.
-pub struct Param {
-    pub name: str
-    pub unit: str = ""
-    pub min: f64 = 0.0
-    pub max: f64 = 1.0
-    pub default: f64
-    pub whole: bool = false
-}
-
 /// Description by parameter number.
-pub fn param(index: u32) -> Option<Param> {
-    match index {
-        MODEL => .Some(Param { name: "Model", max: 2.0, whole: true, default: 0.0 })
-        HARDNESS => .Some(Param { name: "Hardness", default: 0.6 })
-        SHARPNESS => .Some(Param { name: "Sharpness", default: 0.5 })
-        POSITION => .Some(Param { name: "Pluck position", min: 0.05, max: 0.95, default: 0.24 })
-        BRIGHTNESS => .Some(Param { name: "Brightness", default: 0.65 })
-        RING => .Some(Param { name: "Ring", unit: "s", min: 0.1, max: 15.0, default: 3.0 })
-        RELEASE => .Some(Param { name: "Release", unit: "s", min: 0.02, max: 3.0, default: 0.2 })
-        PICKUP => .Some(Param { name: "Pickup position", min: 0.05, max: 0.95, default: 0.15 })
-        MATERIAL => .Some(Param { name: "Material", default: 0.5 })
-        BODY => .Some(Param { name: "Body", default: 0.45 })
-        LEVEL => .Some(Param { name: "Level", default: 0.8 })
-        _ => .None
-    }
-}
+pub fn param(index: u32) -> Option<catalog.Param> { catalog.param(catalog.STRINGS, index) }
 
 /// All parameters in index order.
-pub fn params() -> Vec<Param> {
-    let list: Vec<Param> = []
-    for k in 0u32..11 {
-        if param(k) is .Some(p) { list.push(move p) }
-    }
-    list
-}
+pub fn params() -> Vec<catalog.Param> { catalog.params(catalog.STRINGS) }
 
 /// A starting sound, with one value per parameter.
 pub struct Preset { pub name: str, pub values: [f64; 11] }
 
 /// Number of starting sounds.
-pub fn preset_count() -> u32 { 10 }
+pub fn preset_count() -> u32 { catalog.STRINGS_PRESETS.len().to_u32() }
 
 /// A full setting in parameter order, or None past the end.
 pub fn preset(index: u32) -> Option<Preset> {
-    match index {
-        0 => .Some(Preset { name: "Nylon guitar", values: [0.0, 0.36, 0.3, 0.28, 0.48, 2.8, 0.16, 0.18, 0.2, 0.67, 0.85] })
-        1 => .Some(Preset { name: "Steel guitar", values: [0.0, 0.78, 0.8, 0.14, 0.88, 4.0, 0.23, 0.12, 0.5, 0.48, 0.76] })
-        2 => .Some(Preset { name: "Muted bass", values: [0.0, 0.52, 0.3, 0.32, 0.37, 1.3, 0.08, 0.22, 0.3, 0.86, 0.9] })
-        3 => .Some(Preset { name: "Harp", values: [0.0, 0.46, 0.6, 0.36, 0.7, 5.8, 1.8, 0.13, 0.4, 0.96, 0.72] })
-        4 => .Some(Preset { name: "Short pluck", values: [0.0, 0.85, 0.92, 0.1, 0.97, 0.58, 0.06, 0.08, 0.6, 0.12, 0.8] })
-        5 => .Some(Preset { name: "Wooden bars", values: [1.0, 0.66, 0.52, 0.2, 0.58, 0.9, 0.26, 0.2, 0.0, 0.64, 0.8] })
-        6 => .Some(Preset { name: "Metal bars", values: [1.0, 0.6, 0.7, 0.2, 0.75, 3.7, 0.48, 0.2, 0.5, 0.28, 0.8] })
-        7 => .Some(Preset { name: "Glass bell", values: [1.0, 0.9, 0.9, 0.2, 0.94, 6.4, 2.0, 0.2, 1.0, 0.1, 0.7] })
-        8 => .Some(Preset { name: "Soft electric piano", values: [2.0, 0.24, 0.35, 0.2, 0.42, 4.5, 0.22, 0.2, 0.4, 0.38, 0.88] })
-        9 => .Some(Preset { name: "Bright electric piano", values: [2.0, 0.9, 0.74, 0.2, 0.87, 3.6, 0.15, 0.2, 0.65, 0.16, 0.78] })
-        _ => .None
-    }
+    if index >= preset_count() { return .None }
+    let p = catalog.STRINGS_PRESETS[index.to_u64()]
+    .Some(Preset { name: p.name.clone(), values: p.values })
 }
