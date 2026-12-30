@@ -69,7 +69,28 @@ back when you open Bloodline again, each input on a new track. The last few seco
 3. Each armed track gets one clip as long as the loop. It plays the last take that you finished.
 
 To hear another take, right-click the clip and choose **Play take 2 of 5**, or close the
-Recording panel, select the clip and press **−** and **+** beside the take at the bottom left. To mix takes, **split** the clip and choose a take for each part.
+Recording panel, select the clip and press **−** and **+** beside the take at the bottom left.
+
+## Build one good take
+
+Pick the best part of each take and let them play as one.
+
+1. Select the clip and click **Take 5 of 5** at the bottom left, or right-click it and choose **Show takes**.
+   Each take gets a lane below the track. What plays is bright, the rest is pale.
+2. Drag over a part of a lane. This take now plays there. Bloodline cuts the clip and adds a short crossfade, so
+   that you hear no click.
+3. Drag the edge between two parts to move it. Hold **Alt** to ignore the grid.
+4. Click a part to select it and press **Up** or **Down** to go through its takes. Double-click a lane to play its
+   take in the whole part.
+
+**Listen** beside a lane plays that take from start to end, in time with the song. Click it again, or stop the song, to
+go back to your choice. It changes nothing in your song and is never part of an export.
+
+Neighbouring parts with the same take become one again when you next drag over the lanes. **Undo** takes back one drag at a time.
+A note that crosses an edge ends there, and a note that began before the part is not played.
+
+When you are happy, right-click the clip and choose **Keep only what plays**. The lanes go and the parts stay as ordinary
+clips. The recording stays in the project, so you can still pull out their edges.
 
 ## Hear yourself while you play
 

@@ -191,6 +191,12 @@ Groups, sends and keys together may not go round in a circle (code 8).
   of notes, `Takes.pass` apart, so `choose_take` only moves the clip's `offset`; after a split each part chooses for itself.
   A trimmed edge stops where one of the takes would leave the source. Joining needs the same take on both sides, and
   other audio in the clip ends its takes.
+- `session/takes.blood` builds one take from several. Pieces belong together if they touch and have the same takes, so
+  nothing more is saved. `play_take(track, take, from, to)` cuts, joins equal neighbours and sets crossfades of `TAKE_FADE_S`;
+  `move_seam` lets one piece grow over the next ones; `choose_take` never joins, so that one can go through the takes of a
+  piece. `keep_takes` makes ordinary clips of the pieces. `hear_take` changes the plan only, for listening.
+- `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
+  is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
 - Saved files have version 26, and versions 1 to 25 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - `Session` keeps the plain-text song `notepad` (up to 16,384 bytes) outside `Project` so text undo and song undo stay separate.
