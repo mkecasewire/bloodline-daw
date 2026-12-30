@@ -42,7 +42,13 @@ function fakeCompanion(latency = 0) {
   }
 }
 
-function rig({ rows, playhead = { position: 0, playing: false } }) {
+/** Stored results in memory. */
+function memory() {
+  const all = new Map()
+  return { all, get: async (key) => all.get(key), put: async (key, sound) => all.set(key, sound), drop: async (key) => all.delete(key) }
+}
+
+function rig({ rows, kept = memory(), playhead = { position: 0, playing: false } }) {
   const states = new Map()
   const log = { sounds: new Map(), status: new Map(), patches: [], dropped: [], reports: [], kept: [] }
   const stamp = (device) => states.get(device) ?? ''
@@ -65,7 +71,7 @@ function rig({ rows, playhead = { position: 0, playing: false } }) {
     patch: (id, at, parts) => log.patches.push([id, at, parts[0].length]),
     dropSample: (id) => log.dropped.push(id),
   }
-  const tracks = createPluginTracks({ app, audio, newEngine: async () => new Engine(module, RATE), report: (text) => log.reports.push(text), later: (run) => setTimeout(run, 5) })
+  const tracks = createPluginTracks({ app, audio, newEngine: async () => new Engine(module, RATE), kept, report: (text) => log.reports.push(text), later: (run) => setTimeout(run, 5) })
   const heard = (device) => tracks.sample(log.sounds.get(device)?.[0])?.channels[0]
   return { tracks, log, states, heard }
 }
@@ -144,4 +150,38 @@ test('missing and crashed plugins say so, and a removed one is closed', async ()
   rows.length = 0
   tracks.sync()
   assert.deepEqual([companion.open_.size, log.sounds.size], [0, 0])
+})
+
+test('a stored result plays without the companion, until the track changes', async () => {
+  const kept = memory()
+  const rows = [{ device: 5 }]
+  const first = rig({ rows, kept })
+  first.states.set(5, toBase64(Uint8Array.of(3)))
+  first.tracks.sync()
+  first.tracks.use(fakeCompanion(), list)
+  await first.tracks.settled()
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.equal(kept.all.size, 1)
+
+  const { tracks, log, states, heard } = rig({ rows, kept })
+  states.set(5, toBase64(Uint8Array.of(3)))
+  tracks.sync()
+  await tracks.settled()
+  assert.equal(log.status.get(5), STATUS.stored)
+  assert.deepEqual(tracks.unheard(), [])
+  close(heard(5)[500], noise[500] * 3)
+  // Connecting later uses it as well.
+  const companion = fakeCompanion()
+  let processed = 0
+  const { process } = companion
+  companion.process = (...args) => (processed++, process(...args))
+  tracks.use(companion, list)
+  await tracks.settled()
+  assert.deepEqual([log.status.get(5), processed], [STATUS.ready, 0])
+  tracks.use(null)
+  assert.equal(log.status.get(5), STATUS.stored)
+  states.set(5, toBase64(Uint8Array.of(9)))
+  tracks.sync()
+  await tracks.settled()
+  assert.deepEqual([log.status.get(5), log.sounds.size], [STATUS.offline, 0])
 })

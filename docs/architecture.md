@@ -222,7 +222,7 @@ app_plugin_input(h, device: u32, mut out: [f64]) -> u32     the engine plan of w
 app_plugin_state(h, device: u32, mut out: [u8]) -> u32      its settings in base64, empty while untouched
 app_plugin_keep(h, device: u32, state: [u8]) -> bool        new settings, one undo step; false during a drag
 app_plugin_sound(h, device: u32, sample: u32, seconds: f64) -> bool     the engine sample with its result; 0 seconds takes it back
-app_plugin_status(h, device: u32, status: u32) -> bool      0 no companion, 1 processing, 2 ready, 3 not on this computer, 4 stopped by itself, 5 cannot be used
+app_plugin_status(h, device: u32, status: u32) -> bool      0 no companion, 1 processing, 2 ready, 3 not on this computer, 4 stopped by itself, 5 cannot be used, 6 no companion but a stored result
 app_storage(h, used: f64, room: f64, kept: u32) -> bool          bytes, negative if unknown; kept 0 may be cleared, 1 kept, 2 refused, 3 unknown
 app_input(h, state: u32)                         the recording input: 0 closed, 1 open, 2 refused
 app_inputs(h, names: [u8], device: u32)          names of the inputs, one per line, and the place of the one in use
@@ -361,12 +361,17 @@ processes the track ahead of playback with the [companion app](design/companion.
    `FIRST_RENDER` (2^30).
 2. The first pass goes through the whole track. Then `app_plugin_sound` names the sample, with an id above 2^30, and
    `session` plans one clip of it in place of the track's clips and its devices up to that plugin. Later devices, level, pan
-   and sends stay live. Until then, and without a companion, the track plays without its plugins.
+   and sends stay live. Until then, and without a companion or a stored result, the track plays without its plugins.
 3. After a change it starts again 10 ms after the playhead, writes over the same sample, and does the part before the
    playhead last. Half a second after the last turn of a knob the plugin's settings go into the project.
 
-A plugin's delay is taken out. What rings on for more than 10 s after the last clip is cut. The result of a track is kept in
-memory only, twice, at 23 MB a minute each at 48 kHz.
+A plugin's delay is taken out. What rings on for more than 10 s after the last clip is cut. The result of a track is in memory
+twice, at 23 MB a minute each at 48 kHz.
+
+`web/render-store.js` keeps results in IndexedDB, up to 1 GB, by a digest of all that went into them: the plans, the audio,
+the plugins and their settings. Without the companion a track plays the stored result that fits. Once such a track is
+changed, it plays without its plugins until the companion runs. This is a cache: it is not in project files, and it is
+cleared when the browser runs out of space.
 
 ## Settings
 

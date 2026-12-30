@@ -13,10 +13,9 @@ processing from 10 ms ahead of the playhead gave no gaps.
 
 The page knows what comes next in the song, so it sends audio **ahead of the playhead** and keeps the result as a sample.
 Playback and export read that sample and never wait for the companion. A turned knob processes again from about 10 ms after
-the playhead. The plan is to store the results, so that a song sounds the same without the companion.
+the playhead. Results are stored in the browser, so a song sounds the same without the companion.
 
-How the page does this is in [Plugins on tracks](../architecture.md#plugins-on-tracks). Results are not stored yet: without the
-companion a track plays without its plugins.
+How the page does this is in [Plugins on tracks](../architecture.md#plugins-on-tracks).
 
 ## Processes
 

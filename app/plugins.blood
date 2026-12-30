@@ -151,6 +151,7 @@ pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         3 => "This plugin is not on this computer. The track plays without it."
         4 => "This plugin stopped unexpectedly. Open its window to start it again."
         5 => "This plugin could not be used. The track plays without it."
+        6 => "This track plays the stored sound of the plugin. Connect the companion to change it."
         _ => "The Bloodline Companion is not connected. The track plays without this plugin."
     }
     v.stack("plugin", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -158,7 +159,7 @@ pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         write(mut v, text, 12.0, 22.0, m.w - FILES_W - 24.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
         let pad = ui.Insets { left: 12.0, top: 48.0, right: 0.0, bottom: 0.0 }
         v.row("buttons", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
-            if status == 0 { button(mut v, "connect", "Connect", .On, 90.0, 26.0, false, Msg.Preferences { page: .Plugins }) }
+            if status == 0 || status == 6 { button(mut v, "connect", "Connect", .On, 90.0, 26.0, false, Msg.Preferences { page: .Plugins }) }
             else if status != 3 { button(mut v, "window", "Open its window", .On, 130.0, 26.0, false, Msg.Plugin { msg: .Window { device } }) }
         }
     }
@@ -230,12 +231,12 @@ pub fn app_plugin_sound(handle: u64, device: u32, sample: u32, seconds: f64) -> 
 }
 
 /// Tells the effects panel how a plugin is doing: 0 no companion, 1 processing, 2 ready, 3 not on this computer,
-/// 4 stopped by itself, 5 cannot be used. False for anything else.
+/// 4 stopped by itself, 5 cannot be used, 6 no companion but a stored result. False for anything else.
 @export("app_plugin_status")
 pub fn app_plugin_status(handle: u64, device: u32, status: u32) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    if status > 5 || s.model.song.device(device).is_none() { return false }
+    if status > 6 || s.model.song.device(device).is_none() { return false }
     s.model.vst.status.insert(device, status)
     s.model.stale = true
     true

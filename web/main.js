@@ -9,6 +9,7 @@ import { createOutput } from './output.js'
 import { createPlugins } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
 import { createRecorder, startTake } from './recorder.js'
+import { openRenders } from './render-store.js'
 import { openSettings } from './settings.js'
 import { openStore, savedSampleIds } from './store.js'
 import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
@@ -112,7 +113,7 @@ const store = await openStore(show)
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
 const audio = createAudio({ store: clipJobs.audioStore, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show, processed: (id) => pluginTracks.sample(id) })
 const settings = openSettings()
-const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show })
+const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: openRenders() })
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
 let companionTried = false
 const output = createOutput({

@@ -2,7 +2,7 @@
 import { breathe, chunks, planSamples } from './wasm.js'
 
 // The numbers of `app_plugin_status`.
-export const STATUS = { offline: 0, working: 1, ready: 2, missing: 3, stopped: 4, refused: 5 }
+export const STATUS = { offline: 0, working: 1, ready: 2, missing: 3, stopped: 4, refused: 5, stored: 6 }
 
 // `session.FIRST_RENDER` and `session.RENDER_TAIL_S`.
 const FIRST_RENDER = 2 ** 30
@@ -22,6 +22,8 @@ const SILENCE = 1e-5
 const KEEP_MS = 500
 // What plugins report right after they got settings is not the user's doing.
 const QUIET_MS = 1000
+// A result is stored once nothing has changed for this long.
+const STORE_MS = 2000
 
 export function toBase64(bytes) {
   let text = ''
@@ -29,21 +31,27 @@ export function toBase64(bytes) {
   return btoa(text)
 }
 
+const hex = (bytes) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('')
+const digest = async (bytes) => hex(await crypto.subtle.digest('SHA-256', bytes))
+
 const fromBase64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
 const sameWords = (a, b) => a?.length === b.length && a.every((x, i) => x === b[i])
 
 /**
  * `app` calls the `app_plugin_*` functions, `audio` is what `createAudio` returns, `newEngine()` resolves to an `Engine` at
- * the output's rate and `later` is `setTimeout`.
+ * the output's rate, `kept` is what `openRenders` returns and `later` is `setTimeout`.
  */
-export function createPluginTracks({ app, audio, newEngine, report, later = setTimeout }) {
+export function createPluginTracks({ app, audio, newEngine, report, kept, later = setTimeout }) {
   let companion = null
   let installed = new Set()
   let lastSound = FIRST_RENDER
-  // Track id to `{ stages, sound, again, busy }`; device id to its stage. `sound` is the newest finished result.
+  // Track id to `{ stages, sound, fits, again, busy }`; device id to its stage. `sound` is the newest finished
+  // result, and `fits` says that it came from storage and nothing has changed since.
   const tracks = new Map()
   const stages = new Map()
   const windows = new Set()
+  // Sample id to the digest of its audio, by which stored results are found again.
+  const prints = new Map()
 
   function setStatus(stage, status) {
     if (stage.status === status) return
@@ -68,7 +76,10 @@ export function createPluginTracks({ app, audio, newEngine, report, later = setT
       const using = companion
       try {
         for (const stage of track.stages) await prepare(stage)
-        await render(track)
+        if (track.gone) return
+        // A stored result that still fits saves the work.
+        if (track.fits || (!track.sound && (await recall(track)))) for (const stage of track.stages) setStatus(stage, usable(stage) ? STATUS.ready : STATUS.stored)
+        else await render(track)
       } catch (error) {
         if (using !== companion || blocked(track)) return
         report(`A track could not be played through its plugins: ${error.message}`)
@@ -79,6 +90,66 @@ export function createPluginTracks({ app, audio, newEngine, report, later = setT
   }
 
   const usable = (stage) => stage.number !== undefined
+
+  /** Names a result by all that goes into it: the plans, the audio in them, the plugins and their settings. */
+  async function keyOf(track) {
+    const parts = [audio.sampleRate(), track.end]
+    for (const { plugin, stamp, words } of track.stages) {
+      parts.push(plugin, stamp, await digest(words))
+      for (const id of planSamples(words)) {
+        if (id === FIRST_RENDER) continue
+        if (!prints.has(id)) {
+          const sample = await audio.load(id)
+          if (!sample) return
+          const sides = await Promise.all(sample.channels.map(digest))
+          prints.set(id, sides.join())
+        }
+        parts.push(prints.get(id))
+      }
+    }
+    return digest(new TextEncoder().encode(parts.join('\n')))
+  }
+
+  /** Uses the stored result of a track. False if there is none that fits. */
+  async function recall(track) {
+    const key = await keyOf(track)
+    const found = key && (await kept.get(key))
+    if (!found || track.gone || track.again) return false
+    const sound = { ...found, id: ++lastSound, device: track.stages.at(-1).device }
+    track.sound = sound
+    track.key = key
+    track.fits = true
+    await audio.provide(sound.id)
+    if (track.gone) return false
+    app.sound(sound.device, sound.id, sound.seconds)
+    return true
+  }
+
+  /** Stores the result of a track, unless it changes again or lacks a plugin. */
+  async function store(track) {
+    if (track.gone || track.busy || !track.sound || !track.stages.every((stage) => stage.status === STATUS.ready)) return
+    const { sound } = track
+    const key = await keyOf(track)
+    if (!key || key === track.key || track.gone || track.busy) return
+    const frames = Math.ceil(sound.seconds * sound.rate)
+    await kept.put(key, { rate: sound.rate, seconds: sound.seconds, channels: sound.channels.map((data) => data.slice(0, frames)) })
+    if (track.key) await kept.drop(track.key)
+    track.key = key
+  }
+
+  /** Looks for stored results while there is no companion to make them. */
+  async function recallAll(track) {
+    if (companion || track.sound || track.busy) return
+    track.again = false
+    track.busy = recall(track)
+      .then((found) => found && !companion && track.stages.forEach((stage) => setStatus(stage, STATUS.stored)))
+      .finally(() => {
+        track.busy = null
+        if (!track.again || track.gone) return
+        if (companion) wake(track)
+        else recallAll(track)
+      })
+  }
 
   /** Opens the plugin of a stage, unless it is open, and gives it the settings of the project. */
   async function prepare(stage) {
@@ -202,6 +273,8 @@ export function createPluginTracks({ app, audio, newEngine, report, later = setT
       later(() => audio.dropSample(old.id), 1000)
     }
     for (const stage of chain) if (usable(stage)) setStatus(stage, STATUS.ready)
+    clearTimeout(track.timer)
+    track.timer = later(() => store(track), STORE_MS)
   }
 
   /** Processes one stretch of a track. False if something changed on the way, once some of it is done. */
@@ -264,6 +337,16 @@ export function createPluginTracks({ app, audio, newEngine, report, later = setT
     if (!sound) return
     app.sound(sound.device, 0, 0)
     later(() => audio.dropSample(sound.id), 1000)
+  }
+
+  /** Something changed without a companion: the old result no longer belongs to the track. */
+  function changedOffline(track) {
+    track.again = true
+    if (track.sound) {
+      forget(track)
+      for (const stage of track.stages) setStatus(stage, STATUS.offline)
+    }
+    recallAll(track)
   }
 
   function closeStage(stage) {
@@ -329,7 +412,9 @@ export function createPluginTracks({ app, audio, newEngine, report, later = setT
         })
         track.stages = chain
         track.end = list[0].end
-        if (changed) wake(track)
+        if (changed) track.fits = false
+        if (changed && !companion) changedOffline(track)
+        else if (changed) wake(track)
         // Opening a project forgets which sounds there are.
         else if (track.sound && !track.busy && list.at(-1).sound !== track.sound.id) app.sound(track.sound.device, track.sound.id, track.sound.seconds)
       }
@@ -345,7 +430,7 @@ export function createPluginTracks({ app, audio, newEngine, report, later = setT
         if (other) {
           stage.number = undefined
           stage.crashed = stage.refused = false
-          if (!companion) setStatus(stage, STATUS.offline)
+          if (!companion) setStatus(stage, [...tracks.values()].some((track) => track.sound && track.stages.includes(stage)) ? STATUS.stored : STATUS.offline)
         }
       }
       if (companion) for (const track of tracks.values()) if (other || track.stages.some((stage) => !usable(stage))) wake(track)
@@ -363,7 +448,10 @@ export function createPluginTracks({ app, audio, newEngine, report, later = setT
       }
       if (event === 'changed') stage.latency = latency
       else if (event !== 'edit') return
-      if (track) wake(track)
+      if (track) {
+        track.fits = false
+        wake(track)
+      }
       if (event === 'edit' && Date.now() > (stage.quietUntil ?? 0)) {
         clearTimeout(stage.timer)
         stage.timer = later(() => settle(keep(stage)), KEEP_MS)
@@ -390,6 +478,6 @@ export function createPluginTracks({ app, audio, newEngine, report, later = setT
     },
 
     /** The names of plugins in use that tracks play without. */
-    unheard: () => [...stages.values()].filter((stage) => stage.status !== STATUS.ready).map((stage) => stage.name),
+    unheard: () => [...stages.values()].filter((stage) => stage.status !== STATUS.ready && stage.status !== STATUS.stored).map((stage) => stage.name),
   }
 }
