@@ -137,7 +137,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Songs, Dawproject, UndoSteps, SongKey, Macro { of: session.Control, x: f64 }, MoveWith { of: session.Control, x: f64, y: f64 }, StandIns, StandIn { device: u32 }, StandMemory, Assign, Clicks, Effect { x: f64, y: f64 }, ClipColour { x: f64, y: f64 }, HardwareOutputs, HardwareNames, Following, Delay { id: u32 }, Tuning, KeepPlayed, SampleFolder { root: u32 }, Align, Groove, LiveSets, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, PickInput { track: u32 }, FewInputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, FlattenCells { id: u32 }, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, NewBeat, Match, Followed { of: session.Control, x: f64, y: f64 } }
+pub enum Menu { None, Songs, Dawproject, UndoSteps, SongKey, Macro { of: session.Control, x: f64 }, MoveWith { of: session.Control, x: f64, y: f64 }, StandIns, StandIn { device: u32 }, StandMemory, Assign, Clicks, Effect { x: f64, y: f64 }, ClipColour { x: f64, y: f64 }, HardwareOutputs, HardwareNames, Following, Delay { id: u32 }, Tuning, KeepPlayed, SampleFolder { root: u32 }, Align, Groove, LiveSets, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, PickInput { track: u32 }, FewInputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, FlattenCells { id: u32 }, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, PaintOut, NewBeat, LoopSong, Harmonies, Match, Followed { of: session.Control, x: f64, y: f64 } }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Point { clip: u32, point: u64, field: PointField }, Tempo, Position, Part { id: u32 }, Row { id: u32 }, RowTempo { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob }, Delay { id: u32 }, Macro { of: session.Control } }
@@ -251,6 +251,10 @@ pub enum Msg {
     Tune { edit: TuneEdit }
     /// For the panel that turns a loop into a new beat; see `on_beat`.
     Beat { msg: BeatMsg }
+    /// For the panel that makes a song from a loop; see `on_loop_song`.
+    LoopSong { msg: LoopSongMsg }
+    /// For the panel that adds backing voices; see `on_harmony`.
+    Harmony { msg: HarmonyMsg }
     /// For the panel that gives clips a groove; see `on_groove`.
     Groove { msg: GrooveMsg }
     CheckMix { action: CheckAction }
@@ -258,6 +262,7 @@ pub enum Msg {
     /// Plays a clip as an instrument; see `on_clip_sound`.
     ClipSound { msg: ClipSoundMsg }
     Cleanup { msg: CleanupMsg }
+    PaintOut { msg: PaintMsg }
     ToggleAuto
     RemoveUnused
     DuplicateTrack { id: u32 }
@@ -378,6 +383,7 @@ pub enum Msg {
     EditNotes { clip: u32 }
     /// Takes the bends and the modulation out of the selected note clips.
     DropWheels
+    Linked { msg: LinkedMsg }
     CloseNotes
     /// Sends tracks as a file or adds a friend's; see `on_tracks`.
     Tracks { msg: TracksMsg }
@@ -443,6 +449,8 @@ pub enum Msg {
     Render { msg: RenderMsg }
     /// For the Ideas panel; see `on_idea`.
     Idea { action: IdeaAction }
+    /// For the Meters panel and listening in mono; see `on_mix_view`.
+    MixView { msg: MixViewMsg }
     /// For the Notes panel; see `on_notepad`.
     Notepad { msg: NotepadMsg }
     /// For playing by hand; see `on_live`.
@@ -451,6 +459,8 @@ pub enum Msg {
     Part { msg: PartMsg }
     /// For the search; see `on_find`.
     Find { msg: FindMsg }
+    /// A button for fingers; see `press_key`.
+    Finger { key: FingerKey }
 }
 
 /// The host's side: see `app_host_state`.
@@ -546,6 +556,7 @@ pub struct Model {
     pub capture: Capture = Capture {}
     pub last: LastPlayed = LastPlayed {}
     pub undo_steps: UndoSteps = UndoSteps {}
+    pub fingers: Fingers = Fingers {}
     pub drag: Option<Drag>
     pub hover: Grab
     /// The effects panel, when it is open.
@@ -567,7 +578,10 @@ pub struct Model {
     pub clip_sound: ClipSound = ClipSound {}
     pub slicing: Slicing = Slicing {}
     pub cleanup: Cleanup = Cleanup {}
+    pub paint: PaintOut = PaintOut {}
     pub beat: NewBeat = NewBeat {}
+    pub loop_song: LoopSong = LoopSong {}
+    pub harmony: Harmonies = Harmonies {}
     pub groove: Grooving = Grooving {}
     /// The targets last used to normalise a clip.
     pub normal: Normal = Normal {}
@@ -615,6 +629,7 @@ pub struct Model {
     pub ideas: Ideas = Ideas {}
     pub song_key: SongKeyPanel = SongKeyPanel {}
     pub notepad: Notepad = Notepad {}
+    pub mix_view: MixView = MixView {}
     pub finish: Finish = Finish {}
     /// The template that plays in the list of templates.
     pub template_heard: Option<Template> = .None
@@ -675,8 +690,10 @@ pub fn Model.reset_view(mut m: Model) {
     close_listen(mut m)
     cancel_tool(mut m)
     cancel_align(mut m)
+    m.forget_harmony()
     close_ideas(mut m)
     reset_notepad(mut m)
+    reset_mix_view(mut m)
     m.clip_sound = ClipSound {}
     m.drop_finish()
     m.drop_match()

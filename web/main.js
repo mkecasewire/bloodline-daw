@@ -15,12 +15,14 @@ import { readCover } from './cover.js'
 import { collection as webEffects } from './effects/collection.js'
 import { registerEdits } from './edits-worker.js'
 import { clipSpectrum } from './clip-spectrum.js'
+import { paintView } from './paint-view.js'
 import { addTracks, packTracks, unpackTracks } from './exchange.js'
 import { available, encode } from './encode.js'
 import { connectFolders } from './folders.js'
 import { createFlacStorage } from './flac-storage.js'
 import { createFreezer } from './freeze.js'
 import { createGuide, listNews, newsLine } from './help.js'
+import { createHarmonies } from './harmonies.js'
 import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
 import { createSlicing } from './slice-worker.js'
@@ -98,6 +100,8 @@ const EFFECT = {
   measure: 14,
   measureFile: 15,
   watch: 227,
+  viewMix: 232,
+  listenAs: 233,
   cancelExport: 16,
   preview: 20,
   stopPreview: 21,
@@ -143,6 +147,8 @@ const EFFECT = {
   copyImport: 228,
   findHits: 133,
   stopHits: 134,
+  makeVoices: 241,
+  stopVoices: 242,
   hearIdea: 55,
   stopIdea: 56,
   addIdea: 57,
@@ -417,6 +423,7 @@ const hearNotes = createHearNotes({ ui: () => ui, store, report: show })
 const findPitch = createClipPitch({ ui: () => ui, store })
 const slicing = createSlicing({ ui: () => ui, store })
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
+const painting = paintView(surface, store, () => clipJobs.after, show)
 for (const effect of webEffects) clipJobs.register(effect.name, new URL('./effects/worker.js', import.meta.url))
 const ideas = createIdeas({
   ui: () => ui,
@@ -500,6 +507,10 @@ const audio = createAudio({
   },
   onEngineError: error => problems.notice('engine', error),
   onRenew: renewed,
+})
+const harmonies = createHarmonies({
+  ui: () => ui, store, importSample, engine: loadEngine, readPlan: finishedPlan, report: show,
+  load: (id) => audio.load(id), rate: () => audio.sampleRate(),
 })
 let stretchModule
 const stretches = createStretches({
@@ -674,6 +685,7 @@ async function startAlign() {
   }
 }
 clipJobs.register('cleanup', new URL('./repair-worker.js', import.meta.url))
+clipJobs.register('paint', new URL('./paint-worker.js', import.meta.url))
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
 clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url))
 let songPosition = 0
@@ -1066,6 +1078,7 @@ function update() {
   if (restoring) return
   selectPreview()
   spectrum(ui)
+  painting(ui)
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
   const track = ui.exports.app_live_track(ui.handle)
   // The notes on the track before end first, through its own effects.
@@ -1266,6 +1279,10 @@ function perform(effect, argument) {
       return audio.measure(argument)
     case EFFECT.watch:
       return audio.watch(argument)
+    case EFFECT.viewMix:
+      return audio.view([...pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_view_sources(ui.handle, ptr, length))], argument === 1)
+    case EFFECT.listenAs:
+      return audio.listenAs(argument)
     case EFFECT.measureFile:
       return enqueue(async () => measureFile(await finishedPlan()))
     case EFFECT.keepKeys:
@@ -1328,6 +1345,8 @@ function perform(effect, argument) {
     case EFFECT.findHits: return slicing.start(argument)
     case EFFECT.stopHits: return slicing.stop()
     case EFFECT.hearTemplate: return templateSound.hear(argument)
+    case EFFECT.makeVoices: return harmonies.start()
+    case EFFECT.stopVoices: return harmonies.stop()
     case EFFECT.hearIdea: return ideas.hear()
     case EFFECT.stopIdea: return ideas.stop()
     case EFFECT.hearBuiltin: return builtin.hear()
@@ -1467,8 +1486,8 @@ async function resumeMidi() {
   if (answer?.state === 'granted') await livePlay.useMidi()
 }
 
-const SLEPT = 'The computer slept or paused the sound, so the song stopped where it was. Press Shift+Space to go on from there.'
-const AGAIN = 'The audio device stopped, so Bloodline opened it again. Press Shift+Space to go on from there.'
+const SLEPT = 'The computer slept or paused the sound, so the song stopped where it was. Press Shift+Space to go on from there, or Play to start at the marker.'
+const AGAIN = 'The audio device stopped, so Bloodline opened it again. Press Shift+Space to go on from there, or Play to start at the marker.'
 
 /** There is a new output. The recorder belongs to the old one. */
 function renewed() {
@@ -1776,7 +1795,7 @@ async function saveNow(force = false) {
 let heardPlaying = false
 
 function onState(state) {
-  const { position, time, playing, mixing = false, peaks, measured, effect, latency, launches = new Float64Array(0), switches } = state
+  const { position, time, playing, mixing = false, peaks, measured, effect, views = [], latency, launches = new Float64Array(0), switches } = state
   if (!ui || appFailed) return
   if (playing !== songPlaying) activeExport?.worker?.postMessage({ type: 'playing', playing: playing && fewCores })
   songPlaying = playing
@@ -1805,6 +1824,7 @@ function onState(state) {
   pluginTracks.playCells([...launches].filter((id, i) => (i % 6 === 1 || i % 6 === 4) && id > 0))
   if (measured) showMeasured(0, measured)
   lend(exports, [effect?.values ?? new Float32Array(0)], (ptr, length) => exports.app_effect_meters(handle, length ? effect.device : 0, ptr, length))
+  views.forEach((values, i) => lend(exports, [values], (ptr, length) => exports.app_viewed(handle, i, ptr, length)))
   if (latency !== undefined) sendDelay(latency)
   ui.wake()
 }
