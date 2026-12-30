@@ -15,7 +15,7 @@ export default defineConfig({
   retries: 0,
   fullyParallel: true,
   timeout: 60_000,
-  // GitHub's machines take longer than a desk computer, above all to make the demo song.
+  // GitHub's machines take longer than a desk computer.
   expect: { timeout: 15_000 },
   use: { baseURL: process.env.SITE, screenshot: 'only-on-failure' },
   projects: [

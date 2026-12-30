@@ -3,11 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
-import { expect, test } from './page.mjs'
+import { RATE, expect, test, wav } from './page.mjs'
 
 test.use({ viewport: { width: 1440, height: 900 } })
-
-const RATE = 48000
 
 /** Runs in the page before the app: a microphone that hums, and no folder dialog of Chromium's own, which no test can answer. */
 function standIns() {
@@ -74,26 +72,6 @@ async function stored(page, check) {
     return !!(found = project && check(project))
   }).toBe(true)
   return found
-}
-
-/** A mono WAV file of a quiet tone. */
-function wav(seconds) {
-  const frames = seconds * RATE
-  const file = Buffer.alloc(44 + 2 * frames)
-  file.write('RIFF', 0)
-  file.writeUInt32LE(36 + 2 * frames, 4)
-  file.write('WAVEfmt ', 8)
-  file.writeUInt32LE(16, 16)
-  file.writeUInt16LE(1, 20)
-  file.writeUInt16LE(1, 22)
-  file.writeUInt32LE(RATE, 24)
-  file.writeUInt32LE(2 * RATE, 28)
-  file.writeUInt16LE(2, 32)
-  file.writeUInt16LE(16, 34)
-  file.write('data', 36)
-  file.writeUInt32LE(2 * frames, 40)
-  for (let i = 0; i < frames; i++) file.writeInt16LE(Math.round(8000 * Math.sin((2 * Math.PI * 440 * i) / RATE)), 44 + 2 * i)
-  return file
 }
 
 /** Writes a folder with sounds in it and returns its path. */
@@ -210,9 +188,9 @@ test('the theme and the size are there again after a reload', async ({ page }) =
 })
 
 test('a project file is saved, and opens as the same song', async ({ page }) => {
-  await press(page, 'Load the demo song')
+  await choose(page, () => press(page, 'Import audio'), ['One', 'Two'].map((name, i) => ({ name: `${name}.wav`, mimeType: 'audio/wav', buffer: wav(1 + i) })))
   const outline = (p) => [p.tracks.map((t) => [t.name, t.gain, t.pan]), p.clips.map((c) => [c.name, c.start, c.dur])]
-  const before = await stored(page, (p) => p.clips.length > 10 && outline(p))
+  const before = await stored(page, (p) => p.clips.length === 2 && outline(p))
   const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')])
   expect(download.suggestedFilename()).toMatch(/\.bloodline$/)
   const file = { name: 'Song.bloodline', mimeType: 'application/zip', buffer: readFileSync(await download.path()) }
@@ -220,7 +198,7 @@ test('a project file is saved, and opens as the same song', async ({ page }) => 
   await press(page, 'New project')
   await stored(page, (p) => p.tracks.length === 0)
   await choose(page, () => page.keyboard.press('Control+o'), file)
-  expect(await stored(page, (p) => p.clips.length > 10 && outline(p))).toEqual(before)
+  expect(await stored(page, (p) => p.clips.length === 2 && outline(p))).toEqual(before)
 })
 
 test('What is new opens the guide at its page', async ({ page }) => {
