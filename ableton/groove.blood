@@ -1,0 +1,99 @@
+/// The grooves of a Live set, worked into the notes of the clips that use them.
+namespace ableton
+
+priv const MAX_GROOVES: u64 = 200
+/// Beats between the lines a groove is measured from, by the number that the set stores for its base: 1/4, 1/8, 1/8 triplets,
+/// 1/16, 1/16 triplets and 1/32. Seen in a set: 3 with a groove of sixteenths. The others follow the order of Live's menu.
+priv const BASES: [f64; 6] = [1.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125]
+priv const GROOVE_EDGE: f64 = 0.001
+
+// What a groove does at one line of its base: how much later a note comes and how hard it is played, from 0 to 127.
+@derive(Copy)
+struct GrooveStep { late: f64, velocity: f64 }
+
+// `steps` go round. The amounts are parts of 1, and `velocity` may be below 0, which turns loud and quiet around.
+struct SetGroove {
+    id: f64
+    base: f64
+    steps: Vec<Option<GrooveStep>>
+    quantise: f64
+    timing: f64
+    velocity: f64
+    random: f64
+}
+
+// The grooves in the pool of a set, with its global amount worked in.
+pub fn Reader.grooves(mut r: Reader, live: u32) {
+    let main = r.doc.child(live, "MasterTrack")
+    if main == 0 { main = r.doc.child(live, "MainTrack") }
+    let all = std.f64.clamp(r.doc.num(main, "DeviceChain/Mixer/GlobalGrooveAmount/Manual") ?? 100.0, 0.0, 131.25) / 100.0
+    for g in r.doc.all(r.doc.find(live, "GroovePool/Grooves"), "Groove") {
+        if r.pool.len() == MAX_GROOVES { return }
+        let .Some(id) = number(r.doc.attr(g, "Id")) else { continue }
+        let clip = r.doc.find(g, "Clip/Value/MidiClip")
+        let base = BASES[std.f64.clamp(r.doc.num(g, "Grid") ?? 3.0, 0.0, 5.0).to_u64()]
+        let from = r.doc.num(clip, "Loop/LoopStart") ?? 0.0
+        let length = (r.doc.num(clip, "Loop/LoopEnd") ?? 0.0) - from
+        let count = std.f64.round(std.f64.clamp(length / base, 0.0, 4096.0)).to_u64()
+        if count == 0 || !(from.abs() < FAR) { continue }
+        let steps: Vec<Option<GrooveStep>> = Vec.filled(count, .None)
+        for n in r.note_events(clip) {
+            if n.off || n.start < from - base / 2.0 || !(n.start < from + count.to_f64() * base - 0.000001) { continue }
+            let line = std.f64.round((n.start - from) / base)
+            let at = line.to_u64() % count
+            let late = n.start - from - line * base
+            // Of several notes at one line, the nearest tells its time and the loudest its strength.
+            steps[at] = .Some(if steps[at] is .Some(x) { GrooveStep { late: if late.abs() < x.late.abs() { late } else { x.late }, velocity: std.f64.max(x.velocity, n.velocity) } }
+                else { GrooveStep { late, velocity: n.velocity } })
+        }
+        r.pool.push(SetGroove {
+            id, base, steps, quantise: r.part(g, "QuantizationAmount", 0.0), timing: std.f64.min(1.0, r.part(g, "TimingAmount", 0.0) * all)
+            velocity: std.f64.clamp(r.part(g, "VelocityAmount", -1.0) * all, -1.0, 1.0), random: r.part(g, "RandomAmount", 0.0)
+        })
+    }
+}
+
+// An amount of a groove, from a number of percent.
+priv fn Reader.part(r: Reader, groove: u32, name: str, low: f64) -> f64 { std.f64.clamp((r.doc.num(groove, name) ?? 0.0) / 100.0, low, 1.0) }
+
+// Whether a clip uses a groove of the pool, and which.
+priv fn Reader.groove_of(r: Reader, clip: u32) -> Option<u64> {
+    let .Some(id) = r.doc.num(clip, "GrooveSettings/GrooveId") else { return .None }
+    r.pool.find_index({ g => g.id == id })
+}
+
+// Counts an audio clip whose groove stays behind.
+pub fn Reader.audio_groove(mut r: Reader, clip: u32) { if r.groove_of(clip).is_some() { r.stiff += 1 } }
+
+// Moves the notes of a clip as its groove does while Live plays them. No note leaves the part of the clip that plays it.
+pub fn Reader.with_groove(mut r: Reader, clip: u32, place: Place, mut notes: Vec<NoteEvent>) {
+    let .Some(k) = r.groove_of(clip) else { return }
+    let g = r.pool[k]
+    if g.random > 0.0 { r.chancy = true }
+    let edges = if place.loop_on { [place.offset, place.loop_start, place.loop_end] } else { [place.offset, place.offset, place.offset + place.length] }
+    for n in mut notes {
+        let was = n.start
+        let line = std.f64.round(was / g.base)
+        let count = g.steps.len().to_f64()
+        let step = g.steps[(line - std.f64.floor(line / count) * count).to_u64() % g.steps.len()]
+        let to = was + (line * g.base - was) * g.quantise
+        if step is .Some(x) {
+            to += x.late * g.timing
+            n.velocity = std.f64.clamp(n.velocity + (x.velocity - n.velocity) * g.velocity, 1.0, 127.0)
+        }
+        for edge in edges {
+            if was >= edge - 0.000001 { to = std.f64.max(to, std.f64.min(was, edge)) } else { to = std.f64.min(to, std.f64.max(was, edge - GROOVE_EDGE)) }
+        }
+        n.start = to
+    }
+    r.swung += 1
+}
+
+// What became of the grooves, for the lists after the import.
+pub fn Reader.groove_report(mut r: Reader) {
+    if r.swung > 0 {
+        let clips = "${r.swung} ${if r.swung == 1 { "clip" } else { "clips" }}"
+        r.change("The groove of $clips of notes: worked into the notes, with the amounts of the set${if r.chancy { ", without its random part" } else { "" }}.")
+    }
+    if r.stiff > 0 { r.leave("The groove of ${r.stiff} audio ${if r.stiff == 1 { "clip" } else { "clips" }}.") }
+}

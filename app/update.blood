@@ -35,7 +35,7 @@ priv const CANCEL_EXPORT: u32 = 16
 /// Handles one message.
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if m.menu is .Versions && m.versions.busy { return cmds }
-    if m.end_trial(msg) { return cmds }
+    if m.end_trial(msg) || m.end_groove(msg) { return cmds }
     let detail = m.detail_h()
     let outdated = m.song.outdated()
     let _ = m.song.take_refusal()
@@ -76,6 +76,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Tool { action } => if action is .Retry && m.menu is .TempoPitch && m.tool.request.is_empty() { open_tempo_pitch(mut m, false) } else { tool_action(mut m, action) }
         .Beats { action } => if m.drag.is_none() { on_beats(mut m, action) }
         .Hear { action } => if m.drag.is_none() { hear_action(mut m, action) }
+        .Groove { msg: asked } => if m.drag.is_none() { m.on_groove(asked) }
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
         .Cleanup { msg: act } => on_cleanup(mut m, act)
         .EditSound { edit } => if m.drag.is_none() { edit_sound(mut m, edit) }
@@ -140,6 +141,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             let stays = m.menu is .Sends { .. } && other is .Nudge { .. } | .ResetKnob { .. } | .RemoveSend { .. }
                 || m.menu is .CellDetails && other is .Nudge { .. } | .Follow { .. } | .Edit { what: .Clip { .. } } | .ResetKnob { .. } | .Launcher { .. }
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
+                || m.trying_groove()
             if !stays { m.menu = .None }
             let track = m.track
             command(mut m, move other)
@@ -154,6 +156,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     check_hearing(mut m)
     place_clip_sound(mut m)
     check_beat(mut m)
+    m.check_groove()
     check_slices(mut m)
     check_idea(mut m)
     m.check_capture()

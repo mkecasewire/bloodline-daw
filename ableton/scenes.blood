@@ -60,6 +60,7 @@ fn Reader.held(mut r: Reader, clip: u32, targets: Vec<Target>) -> Held {
 }
 
 fn Reader.held_audio(mut r: Reader, clip: u32, place: Place, targets: Vec<Target>) -> Held {
+    r.audio_groove(clip)
     let .Some(file) = r.file(r.doc.child(clip, "SampleRef")) else {
         r.broken += 1
         return .Nothing

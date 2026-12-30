@@ -317,10 +317,10 @@ priv fn cell_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64;
     rows
 }
 
-// The lists the project uses, for its file.
-priv fn save_lists(s: Session) -> Vec<SavedList> {
+// The lists a project uses, for its file.
+priv fn save_lists(s: Session, p: Project) -> Vec<SavedList> {
     let used = Vec.filled(s.lists.len(), false)
-    mark_lists(s.lists, s.p, mut used)
+    mark_lists(s.lists, p, mut used)
     let saved: Vec<SavedList> = []
     for k in 0..s.lists.len() {
         if !used[k] { continue }

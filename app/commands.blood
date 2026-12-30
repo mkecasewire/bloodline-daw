@@ -186,6 +186,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Split clips", keys: "Ctrl+E", msg: .Split, lanes: true },
         Command { name: "Cut at hits…", msg: .Slices { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "New beat from this loop…", msg: .Beat { msg: .Open }, needs: .Audio, lanes: true },
+        Command { name: "Groove…", msg: .Groove { msg: .Open }, needs: .Selected, lanes: true },
         Command { name: "Join clips", keys: "Ctrl+J", msg: .Join, lanes: true },
         Command { name: "Crossfade, or remove the crossfade", msg: .Crossfade, needs: .Clips, lanes: true },
         Command { name: "Rename clip", keys: "F2", msg: .Rename, needs: .Clip, lanes: true },
