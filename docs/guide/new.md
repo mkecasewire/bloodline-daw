@@ -10,6 +10,13 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Play rhythms and melodies in steps.** Hold a chord and **Step pattern** plays it in up to 32 steps with rests, ties, accents and
   rolls, before any instrument. Start from one of twelve patterns or draw your own. Open the effects of an instrument track first.
   [Add effect on notes: Step pattern](app) Read more in [Play and record](playing.md).
+- **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
+  shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
+  [Mixing](mixing.md).
+- **Sweep, wobble and wah with a filter that moves.** The new effect **Filter** follows the beat, the level of the sound or your
+  hand. Read more in [Mixing](mixing.md).
+- **Use a tablet, a pen or a phone.** One finger moves clips by their name strip and scrolls elsewhere, two fingers zoom, and holding
+  still opens the menu. Phones get a smaller view to listen and mix. Read more in [Tablets, pens and phones](touch.md).
 - **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
   same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
 - **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the

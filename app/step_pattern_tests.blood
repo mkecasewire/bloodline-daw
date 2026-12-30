@@ -81,7 +81,7 @@ test "every row changes with Shift and an arrow, and Enter gives the usual value
         (LENGTH_ROW, catalog.PatternStep { length: 9 }, catalog.PatternStep {}), (CHANCE_ROW, catalog.PatternStep { chance: 95 }, catalog.PatternStep {})
         (ROLL_ROW, catalog.PatternStep {}, catalog.PatternStep { roll: 2 }), (TIE_ROW, catalog.PatternStep {}, catalog.PatternStep { tie: true })
     ] {
-        if r.m.dock is .Some(d) { r.m.dock = .Some(Dock { cell: PatternCell { step: 5, row }, ..d }) }
+        if r.m.dock is .Some(d) { r.m.dock = .Some(Dock { cell: cell_of(5, row), ..d }) }
         r.m.on_pattern(.Change { up: false })
         assert step_at(r, 5) == catalog.PatternStep { note: catalog.STEP_NEXT, ..less }
         r.m.on_pattern(.Change { up: true })

@@ -26,7 +26,9 @@ priv const DRAG_CLEARS: u64 = 33
 
 /// The cell that the keyboard is on.
 @derive(Copy)
-pub struct PatternCell { pub step: u64 = 0, pub row: u64 = 9 }
+pub struct PatternCell { pub step: u8 = 0, pub row: u8 = 9 }
+
+priv fn cell_of(step: u64, row: u64) -> PatternCell { PatternCell { step: step.to_u8(), row: row.to_u8() } }
 
 /// What the keys of the grid and the buttons above it ask for.
 @derive(Copy, Eq)
@@ -66,15 +68,12 @@ priv fn put_step(mut m: Model, id: u32, step: u64, s: catalog.PatternStep) { let
 pub fn Model.on_pattern(mut m: Model, msg: PatternMsg) {
     let .Some(d) = m.dock else { return }
     let .Some((id, steps)) = m.open_steps_of() else { return }
-    let step = std.num.min(d.cell.step, steps.len() - 1)
-    let row = d.cell.row
+    let step = std.num.min(d.cell.step.to_u64(), steps.len() - 1)
+    let row = d.cell.row.to_u64()
     let s = steps[step]
     match msg {
         .Move { over, down } => {
-            let cell = PatternCell {
-                step: std.num.clamp(step.to_i64() + over, 0, steps.len().to_i64() - 1).to_u64()
-                row: std.num.clamp(row.to_i64() + down, 0, PATTERN_ROWS.len.to_i64() - 1).to_u64()
-            }
+            let cell = cell_of(std.num.clamp(step.to_i64() + over, 0, steps.len().to_i64() - 1).to_u64(), std.num.clamp(row.to_i64() + down, 0, PATTERN_ROWS.len.to_i64() - 1).to_u64())
             m.dock = .Some(Dock { cell, ..d })
         }
         .Press => {
@@ -101,7 +100,7 @@ pub fn Model.on_pattern(mut m: Model, msg: PatternMsg) {
                 let to = if up { std.u64.saturating_sub(row, 1) } else { std.num.min(row + 1, NOTE_ROWS - 1) }
                 if s.note != note_in(row) { return }
                 s.note = note_in(to)
-                m.dock = .Some(Dock { cell: PatternCell { step, row: to }, ..d })
+                m.dock = .Some(Dock { cell: cell_of(step, to), ..d })
             } else {
                 let by: i32 = if up { 1 } else { -1 }
                 match row {
@@ -211,16 +210,16 @@ pub fn Model.put_pattern(mut m: Model, drawn: [f64], t: Touch) {
     for i in 0..steps.len() { if catalog.pattern_step(drawn[i]) != steps[i] { let _ = m.song.set_device_param(id, catalog.PATTERN_STEP + i.to_u32(), drawn[i]) } }
     let row = drawn[DRAG_ROW].to_u64()
     if row < NOTE_ROWS { row = std.num.min(pattern_row(t.y - t.top).0, NOTE_ROWS - 1) }
-    m.dock = .Some(Dock { cell: PatternCell { step: step_under(steps.len(), t.x, t), row }, ..d })
+    m.dock = .Some(Dock { cell: cell_of(step_under(steps.len(), t.x, t), row), ..d })
 }
 
 // Drawing the panel
 
 // What a cell says: its step and the value of its row.
 priv fn cell_text(steps: [catalog.PatternStep], cell: PatternCell) -> str {
-    let i = std.num.min(cell.step, steps.len - 1)
+    let i = std.num.min(cell.step.to_u64(), steps.len - 1)
     let s = steps[i]
-    let what = match cell.row {
+    let what = match cell.row.to_u64() {
         OCTAVE_ROW => "octave ${if s.octave > 0 { "+" } else if s.octave < 0 { "\u{2212}" } else { "" }}${std.num.max(s.octave, -s.octave)}"
         VELOCITY_ROW => "velocity ${s.velocity}%"
         LENGTH_ROW => "length ${s.length * 5}%"
@@ -272,7 +271,7 @@ pub fn draw_pattern(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         v.stack("steps", ui.Box { w: px(w), h: .Fill, style: clip }) { mut v =>
             draw_pattern_paper(mut v, n, each)
             for i in 0..n { draw_pattern_step(mut v, steps[i], each * i.to_f64(), each, x.on) }
-            draw_pattern_cell(mut v, std.num.min(d.cell.step, n - 1), d.cell.row, each)
+            draw_pattern_cell(mut v, std.num.min(d.cell.step.to_u64(), n - 1), d.cell.row.to_u64(), each)
             let clear = invisible(mut v)
             v.button_box("press", "Steps of the pattern", .Fill, .Fill, clear, ask_pattern(.Press))
             v.describe(0, "${cell_text(steps, d.cell)}. Arrows move, Enter sets, Shift with up or down changes, Delete makes a rest.")
