@@ -1,0 +1,184 @@
+namespace master
+
+// Read the returned samples with a fresh meter, in pieces unrelated to the render.
+// Drain the peak detector's interpolation filter after taking the loudness reading.
+priv fn verify_levels(left: [f32], right: [f32], rate: f32) -> (f64, f64) {
+    let .Some(m) = move meter.Meter.new(rate) else { assert false; return (0.0, 0.0) }
+    let at: u64 = 0
+    while at < left.len() {
+        let end = std.num.min(at + 937, left.len())
+        if right.len() == 0 {
+            assert m.feed(left[at..end], left[at..end])
+        } else {
+            assert m.feed(left[at..end], right[at..end])
+        }
+        at = end
+    }
+    let loud = m.read().integrated_lufs
+    let pad: [f32; 12] = [0.0; 12]
+    assert m.feed(pad, pad)
+    (loud.to_f64(), m.read().true_peak_dbtp.to_f64())
+}
+
+priv fn test_mix(frames: u64, rate: f64, gain: f64) -> (Vec<f32>, Vec<f32>) {
+    let left: Vec<f32> = Vec.with_capacity(frames)
+    let right: Vec<f32> = Vec.with_capacity(frames)
+    for i in 0..frames {
+        let t = std.f64.TAU * i.to_f64() / rate
+        let centre = 0.36 * std.f64.sin(t * 85.0) + 0.53 * std.f64.sin(t * 730.0)
+        let side = 0.1 * std.f64.sin(t * 3400.0)
+        left.push(((centre + side) * gain).to_f32())
+        right.push(((centre - side) * gain).to_f32())
+    }
+    (move left, move right)
+}
+
+priv fn check_master(left: [f32], right: [f32], rate: f32, target: Target) {
+    let .Some(out) = render(left, right, rate, target, 1.0, 257) else { assert false; return }
+    assert out.left.len() == left.len() && out.right.len() == right.len()
+    for x in out.left { assert x.is_finite() }
+    for x in out.right { assert x.is_finite() }
+    let (before, peak_in) = verify_levels(left, right, rate)
+    let (after, peak_out) = verify_levels(out.left, out.right, rate)
+    assert (out.report.before.lufs - before).abs() < 0.01
+    assert (out.report.before.dbtp - peak_in).abs() < 0.01
+    assert (out.report.after.lufs - after).abs() < 0.01
+    assert (out.report.after.dbtp - peak_out).abs() < 0.01
+    let goal = if target.keep { before } else { target.lufs }
+    assert (out.report.goal_lufs - goal).abs() < 0.01
+    assert out.report.ceiling_dbtp == target.ceiling_dbtp
+    assert (after - goal).abs() <= 0.5
+    assert peak_out <= target.ceiling_dbtp
+    assert out.report.reached
+}
+
+test "quiet and loud recordings reach the selected loudness and respect the true peak ceiling" {
+    assert STREAMING.lufs == -14.0 && STREAMING.ceiling_dbtp == -1.0
+    assert LOUD.lufs > STREAMING.lufs && QUIET.lufs < STREAMING.lufs && KEEP.keep
+    for gain in [0.008f64, 1.2] {
+        let (left, right) = test_mix(28_659, 44_100.0, gain)
+        for target in [STREAMING, LOUD, QUIET] { check_master(left, right, 44_100.0, target) }
+    }
+}
+
+test "two short bursts with a long silence between them reach streaming level" {
+    let (left, right) = test_mix(72_000, 48_000.0, 0.18)
+    for i in 0..left.len() {
+        // Two 150 ms sounds, with a 5 ms fade at each edge.
+        let frame = i % 36_000
+        let window = std.f64.clamp((3600.0 - (frame.to_f64() - 9600.0).abs()) / 240.0, 0.0, 1.0)
+        left[i] *= window.to_f32()
+        right[i] *= window.to_f32()
+    }
+    check_master(left, right, 48_000.0, STREAMING)
+}
+
+test "limiting catches peaks between samples at the end of a recording" {
+    let (left, right) = test_mix(24_001, 48_000.0, 0.03)
+    // A quarter-rate sine shifted by 45 degrees peaks above full scale between samples.
+    for i in 0..4u64 { right[right.len() - 4 + i] = if i < 2 { 0.84 } else { -0.84 } }
+    let (_, peak) = verify_levels(left, right, 48_000.0)
+    assert peak > 0.0
+    check_master(left, right, 48_000.0, STREAMING)
+}
+
+test "mono stays mono at a chosen level and at its own level" {
+    let (left, _) = test_mix(16_100, 24_000.0, 0.13)
+    check_master(left, [], 24_000.0, STREAMING)
+    check_master(left, [], 24_000.0, KEEP)
+}
+
+test "zero amount preserves both channels bit for bit even above the ceiling" {
+    let left = [-0.0f32, 0.0, 1.25, -1.125, std.f32.from_bits(1)]
+    let right = [0.0f32, -0.0, 0.8, -0.2, -std.f32.from_bits(1)]
+    let .Some(out) = render(left, right, 48_000.0, STREAMING, 0.0, 3) else { assert false; return }
+    assert out.left.len() == left.len() && out.right.len() == right.len()
+    for i in 0..left.len() {
+        assert out.left[i].to_bits() == left[i].to_bits()
+        assert out.right[i].to_bits() == right[i].to_bits()
+    }
+}
+
+test "silence remains silent and reports the meter floor" {
+    let zero: Vec<f32> = Vec.filled(24_000, 0.0)
+    for target in [STREAMING, LOUD, QUIET, KEEP] {
+        let .Some(out) = render(zero, zero, 48_000.0, target, 1.0, 512) else { assert false; return }
+        assert out.left == zero && out.right == zero
+        assert !out.report.reached && out.report.shortfall_lu() is .None
+        assert out.report.after.lufs == meter.FLOOR_DB.to_f64()
+        assert out.report.after.dbtp == meter.FLOOR_DB.to_f64()
+    }
+}
+
+test "piece size makes no difference to the recording or its readings" {
+    let (left, right) = test_mix(16_033, 32_000.0, 0.08)
+    left[4095] = 1.0
+    right[4096] = -1.0
+    let .Some(one) = render(left, right, 32_000.0, STREAMING, 1.0, 1) else { assert false; return }
+    for piece in [7u64, 64, 257, 4096, 16384] {
+        let .Some(out) = render(left, right, 32_000.0, STREAMING, 1.0, piece) else { assert false; return }
+        assert out.left == one.left && out.right == one.right
+        assert out.report.after.lufs == one.report.after.lufs
+        assert out.report.after.dbtp == one.report.after.dbtp
+    }
+}
+
+test "a partial amount lands between the original and streaming loudness" {
+    let (left, right) = test_mix(12_007, 16_000.0, 0.03)
+    let .Some(out) = render(left, right, 16_000.0, STREAMING, 0.5, 63) else { assert false; return }
+    let (start, _) = verify_levels(left, right, 16_000.0)
+    let (end, _) = verify_levels(out.left, out.right, 16_000.0)
+    let halfway = (start + STREAMING.lufs) * 0.5
+    assert (out.report.goal_lufs - halfway).abs() < 0.01
+    assert (end - halfway).abs() <= 0.5
+    assert out.report.reached
+}
+
+test "empty input is silent and invalid settings or samples are refused" {
+    let .Some(out) = render([], [], 48_000.0, STREAMING, 1.0, 32) else { assert false; return }
+    assert out.left.len() == 0 && out.right.len() == 0
+    assert out.report.after.lufs == meter.FLOOR_DB.to_f64()
+    assert out.report.after.dbtp == meter.FLOOR_DB.to_f64()
+    let xs = [0.0f32, 0.1]
+    assert render(xs, [0.0], 48_000.0, STREAMING, 1.0, 1) is .None
+    assert render(xs, [], 48_000.0, STREAMING, 1.0, 0) is .None
+    assert render(xs, [], 48_000.0, Target { lufs: std.f64.NAN, ..STREAMING }, 1.0, 1) is .None
+    assert render(xs, [], 48_000.0, Target { ceiling_dbtp: 0.1, ..STREAMING }, 1.0, 1) is .None
+    for rate in [7999.0f32, 192_001.0, std.f32.NAN, std.f32.INFINITY] {
+        assert render(xs, [], rate, STREAMING, 1.0, 1) is .None
+    }
+    for amount in [-0.01f64, 1.01, std.f64.NAN, std.f64.INFINITY] {
+        assert render(xs, [], 48_000.0, STREAMING, amount, 1) is .None
+    }
+    for bad in [std.f32.NAN, std.f32.INFINITY, std.f32.NEG_INFINITY] {
+        assert render([bad], [], 48_000.0, STREAMING, 1.0, 1) is .None
+        assert render(xs, [0.0, bad], 48_000.0, STREAMING, 1.0, 1) is .None
+    }
+}
+
+test "a sound shorter than the loudness window still respects the peak ceiling" {
+    let hit = [0.0f32, 1.0, -1.0, -1.0, 1.0, 0.0]
+    let .Some(out) = render(hit, [], 8000.0, STREAMING, 1.0, 1) else { assert false; return }
+    assert out.left.len() == hit.len() && out.right.len() == 0
+    let (loud, peak) = verify_levels(out.left, [], 8000.0)
+    assert loud == meter.FLOOR_DB.to_f64() && !out.report.reached
+    assert peak > meter.FLOOR_DB.to_f64() && peak <= STREAMING.ceiling_dbtp
+}
+
+test "cuts through a transient do not restart any detector or reset the lookahead" {
+    let (l, r) = test_mix(24001, 48000.0, 0.05)
+    r[5001] = 1.5
+    let parts = [
+        Piece { left: l[0..5001], right: r[0..5001] },
+        Piece { left: l[5001..5002], right: r[5001..5002] },
+        Piece { left: [], right: [] },
+        Piece { left: l[5002..l.len()], right: r[5002..r.len()] },
+    ]
+    let .Some(a) = render_pieces(parts, 48000.0, STREAMING, 1.0, 137) else { assert false; return }
+    let .Some(b) = render(l, r, 48000.0, STREAMING, 1.0, 4096) else { assert false; return }
+    assert a.left == b.left && a.right == b.right
+    assert a.report.limited && a.report.after == b.report.after
+    assert r[5001] == 1.5
+    let mono = Piece { left: l, right: [] }
+    assert render_pieces([mono, parts[0]], 48000.0, KEEP, 0.5, 512) is .None
+}
