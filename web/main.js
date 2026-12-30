@@ -1674,8 +1674,8 @@ function pluginCalls() {
     listens: (device, has) => woken(ui.exports.app_plugin_listens(ui.handle, device, has ? 1 : 0)),
     status: (device, status) => woken(ui.exports.app_plugin_status(ui.handle, device, status)),
     cells: () => JSON.parse(text(read('app_plugin_cells', Uint8Array)) || '[]'),
-    cellInput: (cell, device) => read('app_plugin_cell_input', Float64Array, cell, device),
-    cellSound: (cell, device, sample, seconds, ready) => woken(ui.exports.app_plugin_cell_sound(ui.handle, cell, device, sample, seconds, ready ? 1 : 0)),
+    cellInput: (cell, device, bpm) => read('app_plugin_cell_input', Float64Array, cell, device, bpm),
+    cellSound: (cell, device, sample, seconds, ready, bpm) => woken(ui.exports.app_plugin_cell_sound(ui.handle, cell, device, sample, seconds, ready ? 1 : 0, bpm)),
   }
 }
 
@@ -1953,7 +1953,7 @@ function onState(state) {
   if (playing) pluginTracks.watch()
   midiOut.update({ position, time, playing, launches })
   pluginTracks.mix(mixing)
-  pluginTracks.playCells([...launches].filter((id, i) => (i % 6 === 1 || i % 6 === 4) && id > 0))
+  pluginTracks.playCells([...launches].filter((id, i) => i % 6 === 1 && id > 0), [...launches].filter((id, i) => i % 6 === 4 && id > 0))
   if (measured) showMeasured(0, measured)
   lend(exports, [effect?.values ?? new Float32Array(0)], (ptr, length) => exports.app_effect_meters(handle, length ? effect.device : 0, ptr, length))
   views.forEach((values, i) => lend(exports, [values], (ptr, length) => exports.app_viewed(handle, i, ptr, length)))
