@@ -309,6 +309,7 @@ pub enum Msg {
     TypeCode { change: ui.FieldChange }
     EnterCode
     ScanPlugins
+    Controllers { msg: ControllerMsg }
     /// Replaces the project without asking.
     ReplaceNow { demo: bool }
     /// Adds a note clip to a track, or with 0 where the selection or the start marker is.
@@ -485,6 +486,7 @@ pub struct Model {
     pub host: Host
     pub rec: Recorder = Recorder {}
     pub prefs: Prefs
+    pub controllers: Controllers = Controllers {}
     pub sync: Sync = Sync {}
     pub vst: Vst = Vst {}
     pub own: OwnSounds = OwnSounds {}

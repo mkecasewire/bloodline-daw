@@ -7,6 +7,12 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Put note effects before an instrument.** Arpeggiator, Chord, Pitch, Random, Velocity, Note length and Note echo change what
+  you play and what your clips hold. [Effects of the track](app) Read more in [Play an instrument](playing.md).
+- **Bring in a whole folder of sounds.** Drop a folder on the page, or a video for its sound.
+  [Import a folder…](app) Read more in [Files and formats](files.md).
+- **Mix with knobs and faders.** Connect a MIDI controller or a Mackie Control desk, then right-click a volume or pan slider.
+  [Preferences: Controllers](app)
 - **Match the sound of a song you like.** Compare your mix with a finished song and get settings for
   an equaliser, a compressor and a limiter that bring it closer. [Match a song…](app) Read more in [Mixing](mixing.md).
 - **Bring a sung line in tune.** Select a recording of one voice, choose a key and listen before you
