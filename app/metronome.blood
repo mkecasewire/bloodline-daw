@@ -4,7 +4,7 @@ namespace app;
 // A request to the host; see docs/architecture.md.
 priv const CLICKS: u32 = 194
 priv const CLICK_W: f64 = 260.0
-priv const CLICK_H: f64 = 214.0
+priv const CLICK_H: f64 = 198.0
 // The range of the level, in dB beside the usual one.
 priv const LOW_DB: f64 = -24.0
 priv const HIGH_DB: f64 = 12.0
@@ -97,15 +97,15 @@ pub fn clicks_menu(mut v: ui.View<Msg>, m: Model) {
             level_row(mut v, c)
             click_caption(mut v, "sound-label", "Sound")
             choice_row(mut v, "sound") { mut v =>
-                for (sound, name) in [(0u32, "Click"), (1, "Wood"), (2, "Beep")] { click_choice(mut v, sound, name, 80.0, c.sound == sound, .Sound { sound }) }
+                for (sound, name) in [(0u32, "Click"), (1, "Wood"), (2, "Beep")] { click_choice(mut v, sound, name, 78.0, c.sound == sound, .Sound { sound }) }
             }
             click_caption(mut v, "parts-label", "Between the beats, softer")
             choice_row(mut v, "parts") { mut v =>
-                for (parts, name) in [(1u32, "Off"), (2, "Eighths"), (3, "Triplets"), (4, "Sixteenths")] { click_choice(mut v, parts, name, if parts == 4 { 72.0 } else { 56.0 }, c.parts == parts, .Parts { parts }) }
+                for (parts, name) in [(1u32, "Off"), (2, "Eighths"), (3, "Triplets"), (4, "Sixteenths")] { click_choice(mut v, parts, name, if parts == 4 { 70.0 } else { 55.0 }, c.parts == parts, .Parts { parts }) }
             }
             click_caption(mut v, "time-label", "When it is on")
             choice_row(mut v, "time") { mut v =>
-                for (i, name, time) in [(0u32, "Always", ClickWhen.Always), (1, "Recording", ClickWhen.Recording), (2, "Count-in only", ClickWhen.CountIn)] { click_choice(mut v, i, name, if i == 2 { 92.0 } else { 74.0 }, c.time == time, .Time { time }) }
+                for (i, name, time) in [(0u32, "Always", ClickWhen.Always), (1, "Recording", ClickWhen.Recording), (2, "Count-in only", ClickWhen.CountIn)] { click_choice(mut v, i, name, if i == 2 { 88.0 } else { 74.0 }, c.time == time, .Time { time }) }
             }
         }
     }
