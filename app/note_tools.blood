@@ -87,9 +87,10 @@ pub fn note_choice_name(setting: str, value: f64) -> Option<str> {
         "Feel" => ["Straight", "Triplet", "Dotted"]
         "Tonic" => [x.clone() for x in PITCH_NAMES]
         "Scale" => [x.clone() for x in notefx.SCALE_NAMES]
-        _ => []
+        _ => if setting.starts_with("Step ") { ["Off", "Hit", "Hold", "Accent"] } else { [] }
     }
     let i = std.f64.max(0.0, value).to_u64()
+    if setting == "Rhythm" || setting == "Bass rhythm" { return .Some(catalog.rhythm_name(setting != "Rhythm", i.to_u32())) }
     if i < names.len() { .Some(names[i].clone()) } else { .None }
 }
 

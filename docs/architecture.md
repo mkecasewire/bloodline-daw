@@ -375,6 +375,10 @@ An echo or a fixed length may go on after the last note of a track; a launcher c
 Scale (203) moves each key to a named scale of `notefx/`, or by a map of twelve keys from its tonic up (`SCALE_OWN`). Keys
 outside its range stay as they are. For keys played by hand see [Playing by hand](#playing-by-hand).
 
+Rhythm (212, `notefx/rhythm_gate.blood`) plays the held keys on the steps of a rhythm, counted from beat 0 of the song. Its rhythms are in
+`catalog.RHYTHMS`, and songs save the place in that list. Each note ends with its hit or its key, whichever comes first. Played by hand it gets the
+transport, as the arpeggiator does; see `Engine.take_keys`.
+
 ## Crossfades in `session`
 
 - `crossfade(a, b, seconds)` blends two audio clips that touch, and `crossfades` lists the blends. The clips keep their places

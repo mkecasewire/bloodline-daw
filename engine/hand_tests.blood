@@ -111,3 +111,29 @@ test "an arpeggio stays on the beat and in its order when the tempo changes" {
     }
     assert starts == want
 }
+
+test "a chord held by hand plays the rhythm on the beat of the song" {
+    let e = open()
+    let out = Vec.filled<f64>(HAND_WORDS, 0.0)
+    assert e.set_plan(organ([])) == PLAN_OK
+    let words: Vec<f64> = [catalog.NOTE_RHYTHM.to_f64(), catalog.param_count(catalog.NOTE_RHYTHM).to_f64()]
+    for p in catalog.params(catalog.NOTE_RHYTHM) { words.push(p.default) }
+    words.push(0.0)
+    // Every beat.
+    words[2 + catalog.RHYTHM_PATTERN.to_u64()] = 3.0
+    assert e.set_note_effects(words, mut out) == .Some(0)
+    e.play(0.0)
+    let beat = 60.0 * e.rate / e.current.plan.paces[0].bpm
+    let starts: Vec<f64> = []
+    // The keys go down a third of a beat late and still join the first hit.
+    let press = (beat / 3.0 / 128.0).to_u64()
+    for block in 0..(3.2 * beat / 128.0).to_u64() {
+        if block == press { for key in [60u32, 64] { assert e.give_key(key, 0.5, true) } }
+        let got = taken(mut e)
+        for i in 0..got.len() / 2 { if got[2 * i] == 60.0 && got[2 * i + 1] > 0.0 { starts.push(block.to_f64() * 128.0 / beat) } }
+        let _ = render(mut e, 128, 128)
+    }
+    let near = 130.0 / beat
+    assert starts.len() == 4
+    for i in 0..4u64 { assert (starts[i] - [1.0f64 / 3.0, 1.0, 2.0, 3.0][i]).abs() <= near }
+}
