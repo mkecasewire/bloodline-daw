@@ -214,6 +214,7 @@ pub enum Msg {
     ToggleLoudness
     RestartLoudness
     MeasureFile
+    Guide
     /// Opens the preferences at a page.
     Preferences { page: Page }
     /// Sends the sound to a device of the list, counted from 1; 0 is the computer's own choice.

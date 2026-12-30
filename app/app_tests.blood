@@ -1511,6 +1511,17 @@ test "a Live set replaces the project once its audio is there" {
     r.redraw()
 }
 
+test "Guide asks the host once and closes the project menu without changing the song or stopping playback" {
+    let r = Rig.new()
+    let before = r.m.song.save()
+    r.key(0, 32.0)
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Guide")
+    assert r.m.menu is .None && r.m.clock.playing
+    assert r.m.effects.len() == 2 && r.m.effects[0].0 == 1 && r.m.effects[1] == (136, 0.0)
+    assert r.m.song.save() == before
+}
+
 test "preferences open from the project menu, change pages and pass on what is chosen" {
     let r = Rig.new()
     assert r.m.set_outputs(2, 1, "Speakers\nHeadphones")

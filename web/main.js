@@ -4,6 +4,7 @@ import { start } from './blood-ui/host.js'
 import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
 import { connectClipJobs } from './clip-job.js'
+import { createGuide } from './help.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { createOutput } from './output.js'
 import { createPlugins } from './plugins.js'
@@ -45,6 +46,7 @@ const EFFECT = {
   chooseInput: 85,
   countIn: 86,
   measureDelay: 87,
+  guide: 136,
 }
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
@@ -59,6 +61,7 @@ const MEASURE_FRAMES = 4096
 const READ_BYTES = 16 * MEASURE_FRAMES * WAV_FRAME
 
 const surface = document.getElementById('surface')
+const openGuide = createGuide(document.getElementById('guide'), surface)
 const overlay = document.getElementById('drop')
 const notice = document.getElementById('error')
 const picker = document.getElementById('files')
@@ -235,6 +238,7 @@ function perform(effect, argument) {
       opening = null
       audio.dropSamples()
       return store.clear()
+    case EFFECT.guide: return openGuide()
     case EFFECT.preferences:
       settle(output.refresh())
       return settle(sendStorage())
