@@ -1,0 +1,24 @@
+namespace catalog
+
+test "instrument names and recording slots follow the saved codes" {
+    assert INSTRUMENTS == [101u32, 102, 103, 104, 105]
+    assert kind_name(DRUMS) == .Some("Drum machine") && kind_name(FM) == .Some("FM synth")
+    assert sample_count(DRUMS) == 128 && sample_count(FM) == 0
+    assert param_count(DRUMS) == 208 && param_count(FM) == 30
+    assert param(DRUMS, 208) is .None && param(FM, 30) is .None
+    assert param(DRUMS, std.u32.MAX) is .None
+    assert preset_count(DRUMS) == 0 && preset_count(FM) == 6
+}
+
+test "factory patches have one accepted value per setting" {
+    for kind in INSTRUMENTS {
+        let settings = params(kind)
+        assert preset(kind, preset_count(kind)) is .None
+        for i in 0..preset_count(kind) {
+            let patch = preset(kind, i) ?? Preset { name: "", values: [] }
+            assert !patch.name.is_empty()
+            assert patch.values.len() == settings.len()
+            for j in 0..settings.len() { assert settings[j].accepts(patch.values[j]) }
+        }
+    }
+}

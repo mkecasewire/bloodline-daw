@@ -9,49 +9,27 @@
 namespace fx
 
 /// Band shapes, the values of a band's `Shape` parameter.
-pub const LOW_SHELF: u32 = 0
+pub const LOW_SHELF: u32 = catalog.LOW_SHELF
 /// Peak or dip around the frequency.
-pub const BELL: u32 = 1
+pub const BELL: u32 = catalog.BELL
 /// Gain above the frequency.
-pub const HIGH_SHELF: u32 = 2
+pub const HIGH_SHELF: u32 = catalog.HIGH_SHELF
 /// Removes what is below the frequency, 12 dB per octave; ignores the gain.
-pub const LOW_CUT: u32 = 3
+pub const LOW_CUT: u32 = catalog.LOW_CUT
 /// Removes what is above the frequency, 12 dB per octave; ignores the gain.
-pub const HIGH_CUT: u32 = 4
+pub const HIGH_CUT: u32 = catalog.HIGH_CUT
 
-priv const BANDS: u64 = 4
+priv const BANDS: u64 = catalog.BANDS
 /// Parameters of one band; band `b` starts at `b * BAND_PARAMS`.
-priv const BAND_PARAMS: u64 = 5
-priv const BAND_ON: u64 = 0
-priv const BAND_SHAPE: u64 = 1
-priv const BAND_FREQ: u64 = 2
-priv const BAND_GAIN: u64 = 3
-priv const BAND_Q: u64 = 4
+priv const BAND_PARAMS: u64 = catalog.BAND_PARAMS
+priv const BAND_ON: u64 = catalog.BAND_ON
+priv const BAND_SHAPE: u64 = catalog.BAND_SHAPE
+priv const BAND_FREQ: u64 = catalog.BAND_FREQ
+priv const BAND_GAIN: u64 = catalog.BAND_GAIN
+priv const BAND_Q: u64 = catalog.BAND_Q
 
 /// Frames handled together. State is checked for denormals at multiples of this, whatever the block size.
 priv const EQ_CHUNK: u64 = 64
-
-priv fn equaliser_param(index: u32) -> Option<Param> {
-    let names = [
-        "Band 1 on", "Band 1 shape", "Band 1 frequency", "Band 1 gain", "Band 1 Q",
-        "Band 2 on", "Band 2 shape", "Band 2 frequency", "Band 2 gain", "Band 2 Q",
-        "Band 3 on", "Band 3 shape", "Band 3 frequency", "Band 3 gain", "Band 3 Q",
-        "Band 4 on", "Band 4 shape", "Band 4 frequency", "Band 4 gain", "Band 4 Q",
-    ]
-    let shapes = [LOW_SHELF, BELL, BELL, HIGH_SHELF]
-    let freqs = [100.0f64, 400.0, 2500.0, 8000.0]
-    let i = index.to_u64()
-    if i >= BANDS * BAND_PARAMS { return .None }
-    let band = i / BAND_PARAMS
-    let name = names[i]
-    .Some(match i % BAND_PARAMS {
-        BAND_ON => choice(name, 1.0, 1.0)
-        BAND_SHAPE => choice(name, 4.0, shapes[band].to_f64())
-        BAND_FREQ => knob(name, "Hz", 20.0, 20_000.0, freqs[band])
-        BAND_GAIN => knob(name, "dB", -24.0, 24.0, 0.0)
-        _ => knob(name, "", 0.1, 18.0, 0.71)
-    })
-}
 
 /// Filter numbers: `g` and `k` set the poles; the output is `m0 * input + m1 * band-pass + m2 * low-pass`.
 @derive(Copy)
@@ -69,10 +47,10 @@ priv fn band_coefs(v: [f64], rate: f64) -> Coefs {
     let k = 1.0 / v[BAND_Q]
     let a = std.f64.pow(10.0, v[BAND_GAIN] / 40.0)
     let c: Coefs = match v[BAND_SHAPE].to_u32() {
-        LOW_SHELF => Coefs { g: w / std.f64.sqrt(a), k, m0: 1.0, m1: k * (a - 1.0), m2: a * a - 1.0 }
-        BELL => Coefs { g: w, k: k / a, m0: 1.0, m1: k / a * (a * a - 1.0), m2: 0.0 }
-        HIGH_SHELF => Coefs { g: w * std.f64.sqrt(a), k, m0: a * a, m1: k * (1.0 - a) * a, m2: 1.0 - a * a }
-        LOW_CUT => Coefs { g: w, k, m0: 1.0, m1: -k, m2: -1.0 }
+        catalog.LOW_SHELF => Coefs { g: w / std.f64.sqrt(a), k, m0: 1.0, m1: k * (a - 1.0), m2: a * a - 1.0 }
+        catalog.BELL => Coefs { g: w, k: k / a, m0: 1.0, m1: k / a * (a * a - 1.0), m2: 0.0 }
+        catalog.HIGH_SHELF => Coefs { g: w * std.f64.sqrt(a), k, m0: a * a, m1: k * (1.0 - a) * a, m2: 1.0 - a * a }
+        catalog.LOW_CUT => Coefs { g: w, k, m0: 1.0, m1: -k, m2: -1.0 }
         _ => Coefs { g: w, k, m0: 0.0, m1: 0.0, m2: 1.0 }
     }
     if v[BAND_ON] == 0.0 { Coefs { g: c.g, k: c.k } } else { c }
