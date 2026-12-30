@@ -92,7 +92,8 @@ pub fn Meter.lines(m: Meter, from: f64, to: f64, steps: |u32| -> (f64, f64)) -> 
         let (step, strong) = steps(m.list[i].beats)
         if !(step > 0.0) { continue }
         let n = std.f64.max(0.0, std.f64.floor((from - start) / step))
-        while start + n * step <= to && start + n * step < end - TOUCH {
+        // So far out that numbers have no room for single steps, counting on would never end.
+        while start + n * step <= to && start + n * step < end - TOUCH && start + (n + 1.0) * step > start + n * step {
             out.push((start + n * step, std.f64.rem_euclid(n * step, strong) == 0.0))
             n += 1.0
         }
