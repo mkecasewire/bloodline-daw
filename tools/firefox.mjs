@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
-import { readdirSync } from 'node:fs'
+import { readdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -121,7 +121,8 @@ export async function open(url) {
       get downloads() {
         const names = readdirSync(folder)
         for (const name of names) {
-          if (known.has(name) || name.endsWith('.part') || names.includes(name + '.part')) continue
+          // Firefox first takes the name with an empty file.
+          if (known.has(name) || name.endsWith('.part') || names.includes(name + '.part') || !statSync(join(folder, name), { throwIfNoEntry: false })?.size) continue
           known.add(name)
           downloads.push(join('downloads', name))
         }
