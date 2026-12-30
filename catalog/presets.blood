@@ -128,6 +128,7 @@ pub fn preset_count(kind: u32) -> u32 {
         SYNTH => PRESETS.len().to_u32()
         FM => FM_PRESETS.len().to_u32()
         WAVETABLE => WT_PRESET_COUNT
+        ORGAN | PIANO => keys_count(kind)
         _ => 0
     }
 }
@@ -135,6 +136,7 @@ pub fn preset_count(kind: u32) -> u32 {
 /// A complete factory preset for the interface, or .None for an unknown kind or index.
 pub fn preset(kind: u32, index: u32) -> Option<Preset> {
     if index >= preset_count(kind) { return .None }
+    if kind is ORGAN | PIANO { return keys_preset(kind, index) }
     if kind == WAVETABLE { return wavetable_preset(index) }
     let i = index.to_u64()
     if kind == FM {

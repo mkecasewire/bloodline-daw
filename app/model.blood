@@ -113,7 +113,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, WebEffect, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish }
+pub enum Menu { None, WebEffect, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu } }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
@@ -170,6 +170,7 @@ pub enum Msg {
     ScaleTempo { sample: u32, by: f64 }
     Delete
     AddTrack
+    AddInstrument
     Fold { id: u32 }
     AddFile { sample: u32 }
     StepFile { down: bool }
@@ -189,6 +190,7 @@ pub enum Msg {
     ShowClip
     Device { msg: DeviceMsg }
     Plugin { msg: PluginMsg }
+    Instrument { msg: InstrumentMsg }
     ToggleSolo { id: u32 }
     ClearSolo
     Nudge { knob: Knob, up: bool }
@@ -241,8 +243,12 @@ pub enum Msg {
     /// Opens the notes of a clip, or with 0 those of the selected one.
     EditNotes { clip: u32 }
     CloseNotes
+    /// Sends tracks as a file or adds a friend's; see `on_tracks`.
+    Tracks { msg: TracksMsg }
     /// For the note editor; see `on_roll`.
     Roll { msg: RollMsg }
+    /// For an automation lane; see `on_lane`.
+    Lane { id: u32, msg: LaneMsg }
     ToggleMixer
     /// Opens an effect of a track, or of the main track for 0, in the panel.
     OpenEffect { track: u32, id: u32 }
@@ -250,6 +256,7 @@ pub enum Msg {
     AddEffectTo { track: u32 }
     StepStrip { right: bool }
     AddGroup
+    Group { id: u32 }
     AddReturn
     Ungroup { id: u32 }
     /// Puts a track into a group, or with 0 into none.
@@ -261,6 +268,8 @@ pub enum Msg {
     ClearOver { id: u32 }
     /// For the Ideas panel; see `on_idea`.
     Idea { action: IdeaAction }
+    /// For playing by hand; see `on_live`.
+    Live { msg: LiveMsg }
 }
 
 /// The host's side: see `app_host_state`.
@@ -304,6 +313,8 @@ pub struct Model {
     pub marker: f64
     /// Local to this project and independent of undo.
     pub clipboard: Option<session.Clipboard> = .None
+    /// The notes copied in the note editor.
+    pub copied_notes: Vec<notes.Note> = []
     pub picked: Vec<u32>
     /// Never together with selected clips.
     pub range: Option<Range>
@@ -349,10 +360,12 @@ pub struct Model {
     pub live: Option<LiveImport>
     /// The MIDI file made last, for the host to save.
     pub midi_file: Vec<u8> = []
+    pub swap: Swap = Swap {}
     pub dropped: Option<Dropped>
     pub loudness: Option<Loudness> = .None
     pub ideas: Ideas = Ideas {}
     pub finish: Finish = Finish {}
+    pub live_play: LivePlay = LivePlay {}
     /// Something outside a UI message changed the picture.
     pub stale: bool
     pub effects: Vec<(u32, f64)>

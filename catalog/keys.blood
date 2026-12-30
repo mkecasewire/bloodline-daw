@@ -1,0 +1,109 @@
+/// The two keyboards share a bank of 20 controls. Each project keeps only
+/// the controls its instrument uses, ending with the common output level.
+namespace catalog
+
+/// Slow (0) or fast (1) rotating speaker.
+pub const ORGAN_SPEED: u32 = 13
+/// Organ output level in a project.
+pub const ORGAN_LEVEL: u32 = 15
+/// Electric piano output level in a project.
+pub const PIANO_LEVEL: u32 = 4
+
+/// Controls in the keyboard package's order, including the common level.
+pub const KEY_PARAMS: [Param; 20] = [
+    Param { name: "Drawbar 16′", unit: "", min: 0.0, max: 8.0, default: 0.0 },
+    Param { name: "Drawbar 5⅓′", unit: "", min: 0.0, max: 8.0, default: 0.0 },
+    Param { name: "Drawbar 8′", unit: "", min: 0.0, max: 8.0, default: 8.0 },
+    Param { name: "Drawbar 4′", unit: "", min: 0.0, max: 8.0, default: 0.0 },
+    Param { name: "Drawbar 2⅔′", unit: "", min: 0.0, max: 8.0, default: 0.0 },
+    Param { name: "Drawbar 2′", unit: "", min: 0.0, max: 8.0, default: 0.0 },
+    Param { name: "Drawbar 1⅗′", unit: "", min: 0.0, max: 8.0, default: 0.0 },
+    Param { name: "Drawbar 1⅓′", unit: "", min: 0.0, max: 8.0, default: 0.0 },
+    Param { name: "Drawbar 1′", unit: "", min: 0.0, max: 8.0, default: 0.0 },
+    Param { name: "Percussion", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Key click", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Overdrive", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Rotor depth", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Rotor speed", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true },
+    Param { name: "Spin time", unit: "s", min: 0.05, max: 10.0, default: 1.2 },
+    Param { name: "Hammer hardness", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+    Param { name: "Pickup colour", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+    Param { name: "Tremolo depth", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Tremolo rate", unit: "Hz", min: 0.1, max: 12.0, default: 4.0 },
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.3 },
+]
+
+/// Maps a saved parameter index to the control used by the keyboard.
+pub fn keys_control(kind: u32, index: u32) -> Option<u32> {
+    if kind == ORGAN && index <= ORGAN_LEVEL { return .Some(if index == ORGAN_LEVEL { 19 } else { index }) }
+    if kind == PIANO && index <= PIANO_LEVEL { return .Some(15 + index) }
+    .None
+}
+
+priv fn keys_param(kind: u32, index: u32) -> Option<Param> {
+    let .Some(k) = keys_control(kind, index) else { return .None }
+    .Some(KEY_PARAMS[k.to_u64()].clone())
+}
+
+/// One factory sound in the keyboard package's order.
+pub struct KeySound {
+    pub name: str
+    pub kind: u32
+    pub values: [f64; 20]
+}
+
+/// Original registrations and tine settings, also used directly by the standalone instruments.
+pub const KEY_SOUNDS: [KeySound; 8] = [
+    KeySound { name: "Soft reed", kind: ORGAN, values: [
+        2.0, 0.0, 8.0, 3.0, 2.0, 1.0, 0.0, 0.0, 0.0,
+        0.1, 0.15, 0.08, 0.4, 0.0, 1.6, 0.0, 0.0, 0.0, 4.0, 0.24,
+    ] },
+    KeySound { name: "Bright pop", kind: ORGAN, values: [
+        4.0, 2.0, 8.0, 7.0, 2.0, 0.0, 1.0, 0.0, 2.0,
+        0.85, 0.65, 0.2, 0.15, 0.0, 0.9, 0.0, 0.0, 0.0, 4.0, 0.15,
+    ] },
+    KeySound { name: "Spinning brass", kind: ORGAN, values: [
+        4.0, 6.0, 8.0, 6.0, 7.0, 2.0, 3.0, 1.0, 0.0,
+        0.3, 0.4, 0.72, 0.95, 1.0, 0.6, 0.0, 0.0, 0.0, 4.0, 0.12,
+    ] },
+    KeySound { name: "Open pipes", kind: ORGAN, values: [
+        6.0, 0.0, 8.0, 4.0, 0.0, 3.0, 0.0, 0.0, 3.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.0, 0.0, 0.0, 4.0, 0.17,
+    ] },
+    KeySound { name: "Felt hammers", kind: PIANO, values: [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.12, 0.25, 0.0, 4.0, 0.38,
+    ] },
+    KeySound { name: "Bell attack", kind: PIANO, values: [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.95, 0.6, 0.0, 4.0, 0.32,
+    ] },
+    KeySound { name: "Slow shimmer", kind: PIANO, values: [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.35, 0.4, 0.6, 2.7, 0.43,
+    ] },
+    KeySound { name: "Copper bite", kind: PIANO, values: [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.8, 1.0, 0.32, 5.6, 0.38,
+    ] },
+]
+
+priv fn keys_count(kind: u32) -> u32 {
+    let count = 0u32
+    for patch in KEY_SOUNDS { if patch.kind == kind { count += 1 } }
+    count
+}
+
+priv fn keys_preset(kind: u32, index: u32) -> Option<Preset> {
+    let at = 0u32
+    for patch in KEY_SOUNDS {
+        if patch.kind != kind { continue }
+        if at == index {
+            let values: Vec<f64> = []
+            while keys_control(kind, values.len().to_u32()) is .Some(k) { values.push(patch.values[k.to_u64()]) }
+            return .Some(Preset { name: patch.name.clone(), values })
+        }
+        at += 1
+    }
+    .None
+}

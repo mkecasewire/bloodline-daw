@@ -48,7 +48,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 m.finish_edit()
                 m.notice = ""
             }
-            m.touch(area, t)
+            if !sample_touch(mut m, t) { track_touch(mut m, area, t) }
         }
         .StepFile { down } => if m.drag.is_none() { m.step_file(down, mut cmds) }
         .OpenRepeat => if m.drag.is_none() { open_repeat(mut m, mut cmds) }
@@ -62,6 +62,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.drag.is_some() { m.cancel_drag() }
             else if m.edit.is_some() || !(m.menu is .None) { m.edit = .None; m.menu = .None }
             else if m.rec.stage is .CountIn { m.finish_take() }
+            else if m.live_play.on { m.use_keys(false) }
             else if m.notes_h() > 0.0 { m.notes = .None }
             else if m.dock.is_some() { m.dock = .None }
             else if m.rec.open { m.rec.open = false }
@@ -100,6 +101,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     check_tool(mut m)
     check_idea(mut m)
     m.hush_finish()
+    m.check_tracks()
     m.list_files()
     m.sync_notes()
     m.focus_notes(mut cmds)
@@ -203,16 +205,8 @@ priv fn command(mut m: Model, move msg: Msg) {
                 delete_track(mut m, id)
             }
         }
-        .AddTrack => {
-            let name = "Track ${m.song.project().tracks.len() + 1}"
-            if m.song.add_track(name) is .Some(id) {
-                // An undone track may have had the same id.
-                m.heights.remove(id)
-                choose_track(mut m, id)
-            } else {
-                m.notice = "The project is full."
-            }
-        }
+        .AddTrack => m.new_track(false)
+        .AddInstrument => m.new_track(true)
         .Fold { id } => m.fold(id, false)
         .AddFile { sample } => m.add_file(sample)
         .TogglePreview => m.preview_play(!m.preview.playing)
@@ -221,6 +215,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .DuplicateTrack { id } => duplicate_track(mut m, id)
         .DeleteTrack { id } => delete_track(mut m, id)
         .Colour { id, colour } => { let _ = m.song.set_track_colour(id, colour) }
+        .Instrument { msg: choice } => instrument_command(mut m, choice)
         .ShowEffects { track } => m.show_effects(track)
         .NewNotes { track } => m.new_notes(track)
         .EditNotes { clip } => m.open_notes(clip)
@@ -259,6 +254,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .OpenFileNow => m.ask(OPEN_FILE, 0.0)
         .Guide => m.ask(136, 0.0)
         .Idea { action } => on_idea(mut m, action)
+        .Live { msg: asked } => m.on_live(asked)
+        .Tracks { msg: asked } => m.on_tracks(asked)
         .FindAudio => {
             m.menu = .LiveSet
             m.ask(CHOOSE_AUDIO_FOLDER, 0.0)
@@ -293,6 +290,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.target_effects(track)
             m.menu = .AddEffect
         }
+        .Group { id } => group_track(mut m, id)
         .AddGroup => m.add_group()
         .AddReturn => {
             let n = [t.id for t in m.song.project().tracks if t.kind == session.RETURN].len() + 1

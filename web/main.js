@@ -6,8 +6,10 @@ import { packProject, unpackProject } from './bundle.js'
 import { connectClipJobs } from './clip-job.js'
 import { collection as webEffects } from './effects/collection.js'
 import { registerEdits } from './edits-worker.js'
+import { addTracks, packTracks, unpackTracks } from './exchange.js'
 import { createGuide } from './help.js'
 import { createIdeas } from './ideas.js'
+import { createLivePlay } from './live-play.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { createFinish } from './master.js'
 import { createOutput } from './output.js'
@@ -65,7 +67,14 @@ const EFFECT = {
   finish: 148,
   listenFinished: 149,
   finishedFile: 150,
+  trackFile: 144,
+  tryTracks: 145,
+  addTracks: 146,
+  useKeys: 169,
+  useMidi: 170,
 }
+// The setting that says MIDI keyboards were asked for.
+const MIDI_KEY = 'midiKeyboard'
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
 const DEMO_BPM = 112
@@ -90,7 +99,7 @@ const notice = document.getElementById('error')
 const picker = document.getElementById('files')
 const setPicker = document.getElementById('live-set')
 const folderPicker = document.getElementById('audio-folder')
-const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline' })
+const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
 
 let ui = null
@@ -146,7 +155,12 @@ const ideas = createIdeas({
   keep: store.putSample,
   report: show,
 })
-const audioStore = { sample: (id) => ideas.sample(id) ?? clipJobs.audioStore.sample(id) }
+// A friend's tracks while the app shows them, as `unpackTracks` gives them, and their audio by its id in the plan.
+let friend = null
+const trying = new Map()
+// Keeps the engine from waiting for audio that was not in the file.
+const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
+const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({ store: audioStore, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show, processed: (id) => pluginTracks.sample(id) })
 registerEdits(clipJobs)
 let songPosition = 0
@@ -165,6 +179,24 @@ const settings = openSettings()
 const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: openRenders() })
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
 let companionTried = false
+// Before the UI host, whose shortcuts must not see the keys that are notes.
+const livePlay = createLivePlay({
+  context: audio.context,
+  play: audio.live,
+  onNote({ type, pitch }) {
+    ui.exports.app_live_note(ui.handle, pitch, type === 'on')
+    ui.wake()
+  },
+  onKeys({ octave, velocity }) {
+    ui.exports.app_live_keys(ui.handle, octave, velocity)
+    ui.wake()
+  },
+  onDevices(names) {
+    lend(ui.exports, [new TextEncoder().encode(names.map((name) => name.replaceAll('\n', ' ')).join('\n'))], (...slice) => ui.exports.app_live_midi(ui.handle, ...slice))
+    ui.wake()
+  },
+  report: show,
+})
 const output = createOutput({
   media: navigator.mediaDevices,
   context: audio.context,
@@ -197,6 +229,7 @@ try {
   ui = opened
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
   settle(output.refresh())
+  settle(resumeMidi())
 } catch (error) {
   show(`Bloodline could not start: ${error.message}`)
 }
@@ -224,6 +257,7 @@ function selectPreview() {
 function update() {
   selectPreview()
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
+  livePlay.setTrack(ui.exports.app_live_track(ui.handle))
   const now = ui.exports.app_revision(ui.handle)
   if (now === revision) return
   revision = now
@@ -235,7 +269,8 @@ function update() {
   })
   clearTimeout(saveTimer)
   saveTimer = setTimeout(saveNow, SAVE_DELAY_MS)
-  sendHostState(SAVE.saving)
+  // Telling the app draws it again, which a drag must not pay for on every move.
+  if (saveState !== SAVE.saving) sendHostState(SAVE.saving)
 }
 
 function perform(effect, argument) {
@@ -304,6 +339,8 @@ function perform(effect, argument) {
       audio.dropSamples()
       return store.clear()
     case EFFECT.tuner: return openTuner(audio.context(), settings)
+    case EFFECT.useKeys: return livePlay.useKeys(!!argument)
+    case EFFECT.useMidi: return settle(useMidi())
     case EFFECT.guide: return openGuide()
     case EFFECT.hearIdea: return ideas.hear()
     case EFFECT.stopIdea: return ideas.stop()
@@ -315,6 +352,15 @@ function perform(effect, argument) {
     case EFFECT.listenFinished:
     case EFFECT.finishedFile:
       return finish.perform(effect, argument)
+    case EFFECT.trackFile:
+      return argument ? projectPicker.click() : sendTracks()
+    case EFFECT.tryTracks:
+      return tryTracks(argument)
+    case EFFECT.addTracks: {
+      const { samples } = friend
+      const json = tracksJson()
+      return enqueue(() => addFriendsTracks({ json, samples }))
+    }
     case EFFECT.preferences:
       settle(output.refresh())
       return settle(sendStorage())
@@ -341,6 +387,17 @@ function perform(effect, argument) {
 /** Reports what goes wrong in work that nothing waits for. */
 function settle(work) {
   work.catch((error) => show(error.message))
+}
+
+async function useMidi() {
+  if (await livePlay.useMidi()) settings.set(MIDI_KEY, true)
+}
+
+/** Uses MIDI keyboards again after a reload, if that needs no question. */
+async function resumeMidi() {
+  if (!settings.get(MIDI_KEY)) return
+  const answer = await navigator.permissions?.query({ name: 'midi' }).catch(() => null)
+  if (answer?.state === 'granted') await livePlay.useMidi()
 }
 
 function sendOutputs({ state, chosen, names }) {
@@ -868,9 +925,12 @@ function loadInto(handle, json) {
   return !!lend(ui.exports, [json], (ptr, length) => ui.exports.app_load(handle, ptr, length))
 }
 
+/** A name without what file systems refuse. */
+const fileTitle = (name) => name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
+
 /** The project's name, fit for a file. */
 function fileName(json) {
-  return JSON.parse(new TextDecoder().decode(json)).project.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
+  return fileTitle(JSON.parse(new TextDecoder().decode(json)).project.name)
 }
 
 function saveCopy() {
@@ -913,6 +973,12 @@ async function saveProjectFile(whole, saved) {
   }
 }
 
+/** Opens a file made by this app: a whole project, or tracks to add. */
+function openOurFile(file) {
+  if (/\.bloodtracks$/i.test(file.name)) enqueue(() => openTracks(file))
+  else offerProjectFile(file)
+}
+
 /** Lets the app ask before the file replaces the project. It answers with an effect. */
 function offerProjectFile(file) {
   projectFile = file
@@ -951,6 +1017,89 @@ async function openProjectFile(file) {
     if (missing) show(`${file.name} lacks ${files(missing)}, so the clips that use them are silent.`)
   } finally {
     status('')
+  }
+}
+
+/** The tracks the app wants in a file, or added. */
+function tracksJson() {
+  return pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_tracks_json(ui.handle, ptr, length))
+}
+
+function sendTracks() {
+  const json = tracksJson()
+  enqueue(async () => {
+    let done = ''
+    status('Saving the tracks…')
+    try {
+      const { file, missing } = await packTracks(json, (id) => store.sample(id))
+      const { name: song, tracks } = JSON.parse(new TextDecoder().decode(json)).project
+      const name = `${fileTitle(tracks.length === 1 ? tracks[0].name : `${song} tracks`)}.bloodtracks`
+      download(file, name)
+      if (missing.length) show(`${files(missing.length)} missing from storage could not be put into ${name}.`)
+      done = `Saved ${tracks.length === 1 ? '1 track' : `${tracks.length} tracks`} to ${name}. Your friend can add it with “Add tracks from a file…”.`
+    } finally {
+      status(done)
+    }
+  })
+}
+
+/** Reads a friend's tracks and has the app show them. */
+async function openTracks(file) {
+  const { exports, handle } = ui
+  let tracks
+  status(`Reading ${file.name}…`)
+  try {
+    tracks = await unpackTracks(file)
+  } catch (error) {
+    throw Error(`${file.name} was not opened. ${error.message}`)
+  } finally {
+    status('')
+  }
+  const slices = [new TextEncoder().encode(file.name), tracks.json, Uint32Array.from(tracks.samples.keys())]
+  // The app says what is wrong with tracks it refuses.
+  if (lend(exports, slices, (...args) => exports.app_tracks_open(handle, ...args))) friend = tracks
+  ui.wake()
+}
+
+/** The plan has become that of the song with a friend's tracks (1), or that of the song again (0). */
+function tryTracks(on) {
+  const ids = on ? pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_tracks_audio(ui.handle, ptr, length)) : []
+  const wanted = new Map()
+  for (let i = 0; i < ids.length; i += 2) wanted.set(ids[i], friend.samples.get(ids[i + 1]) ?? SILENCE)
+  if (wanted.size !== trying.size || [...wanted].some(([id, sample]) => trying.get(id) !== sample)) {
+    // The song may give these ids to recordings of its own later.
+    for (const id of [...trying.keys(), ...wanted.keys()]) audio.dropSample(id)
+    trying.clear()
+    for (const [id, sample] of wanted) trying.set(id, sample)
+  }
+  if (!on) friend = null
+  audio.planChanged()
+}
+
+async function addFriendsTracks(tracks) {
+  const { exports, handle } = ui
+  const mine = JSON.parse(new TextDecoder().decode(projectJson(handle))).samples
+  status('Adding the tracks…')
+  try {
+    await addTracks(tracks, {
+      samples: () => mine,
+      read: (id) => store.sample(id),
+      begin({ name, bpm, rate, channels, frames }) {
+        const id = lend(exports, [new TextEncoder().encode(name)], (ptr, length) =>
+          exports.app_import_begin(handle, ptr, length, rate, channels, frames),
+        )
+        if (id && bpm) exports.app_import_tempo(handle, id, bpm)
+        return id
+      },
+      feed: (id, left, right) => lend(exports, [left, right], (...args) => exports.app_import_feed(handle, id, ...args)),
+      drop: (id) => exports.app_import_cancel(handle, id),
+      add: (json, pairs) => lend(exports, [json, Uint32Array.from(pairs.flat())], (...args) => exports.app_tracks_add(handle, ...args)),
+      store: (id, sample) => store.putSample(id, sample),
+    })
+    ui.wake()
+  } catch (error) {
+    status('')
+    throw error
   }
 }
 
@@ -1020,7 +1169,7 @@ setPicker.addEventListener('change', () => {
 projectPicker.addEventListener('change', () => {
   const [file] = projectPicker.files
   projectPicker.value = ''
-  if (file) offerProjectFile(file)
+  if (file) openOurFile(file)
 })
 
 // Taken here, before the browser's own save and open dialogs, so that they also work while typing.
@@ -1067,8 +1216,8 @@ addEventListener('drop', (event) => {
   const files = [...event.dataTransfer.files]
   const point = surfacePoint(event)
   if (!ui) return
-  const project = files.find((file) => /\.bloodline$/i.test(file.name))
-  if (project) return offerProjectFile(project)
+  const ours = files.find((file) => /\.(bloodline|bloodtracks)$/i.test(file.name))
+  if (ours) return openOurFile(ours)
   const set = files.find((file) => /\.als$/i.test(file.name))
   enqueue(() => (set ? openLiveSet(set) : importFiles(files, ...point)))
 })

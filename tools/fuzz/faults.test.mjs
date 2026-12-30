@@ -19,10 +19,11 @@ test('faults built into copies of the code are found, made smaller and repeated'
     ['wave/metadata.blood', '        at += 8\n        if n > b.len() - at { return false }', '        at += 8\n        if n > b.len() - at { at -= 8; continue }'],
   ])
   const engine = join(folder, 'engine.wasm')
-// Keeps numbers that are not finite, both in samples and in the mix.
+  // Keep non-finite samples through both the scalar and four-sample mixing paths.
   buildCopy('engine', engine, [
     ['engine/engine.blood', 'if std.f32.is_finite(data[i]) { data[i] } else { 0.0 }', 'data[i]'],
     ['engine/routing.blood', 'if std.f32.is_finite(x) { x } else { 0.0 }', 'x'],
+    ['engine/routing.blood', 'std.simd.f32x4.select(std.simd.f32x4.abs(scaled) <= max, scaled, zero)', 'scaled'],
   ])
   for (const [name, files, expected, most] of [
     ['midi', { readers }, /^read_midi: trap/, 100],
