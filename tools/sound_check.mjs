@@ -44,6 +44,10 @@ const songs = [
     effects: [{ id: 900, kind: 31, on: true, params: [80, 40, 200, 80, 3000, 60, 50, 0, 100] }],
     lanes: [{ target: 900, param: 3, points: [{ beat: 0, value: 0 }, { beat: 1, value: 100 }] }],
   }] },
+  { name: 'Width', live: true, project: { next_id: 1000 }, tracks: [{
+    effects: [{ id: 900, kind: 46, on: true, params: [50, 40, 30, 60, 120, 150, 20, 50, 90, 8, 12, 20000] }],
+    lanes: [{ target: 900, param: 3, points: [{ beat: 0, value: 0 }, { beat: 1, value: 100 }] }],
+  }] },
   { name: 'Seek', live: true, seek: 0.5 },
   { name: 'New plan', live: true, edit: { gain: 0.2 } },
   // Kind 25: a fifth below that slides up an octave, a second voice and doubles, beside a dry track.

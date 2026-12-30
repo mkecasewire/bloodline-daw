@@ -35,7 +35,7 @@ priv fn check_patches(kind: u32) {
 }
 
 test "the new effects and keyboards extend the saved numbers without changing earlier kinds" {
-    assert EFFECTS == [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 36, 37, 44]
+    assert EFFECTS == [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 36, 37, 44, 46]
     assert GLITCH == 15 && DYNAMIC_EQ == 16 && ORGAN == 106 && PIANO == 107
     assert STRINGS == 108 && GRANULAR == 109
     assert AMP == 17 && MULTIBAND == 18 && TREMOLO == 28 && ROTARY == 36 && CLIPPER == 44
@@ -55,6 +55,7 @@ test "the new effects and keyboards extend the saved numbers without changing ea
     assert preset_count(TREMOLO) == 6 && kind_name(TREMOLO) == .Some("Tremolo and pan")
     assert ROTARY == 36 && kind_name(ROTARY) == .Some("Rotating speaker") && preset_count(ROTARY) == 6
     assert DRUM_BUS == 32 && !takes_key(DRUM_BUS) && !looks_ahead(DRUM_BUS) && preset_count(DRUM_BUS) == 6
+    assert SURROUND_WIDTH == 46 && param_count(SURROUND_WIDTH) == 12 && preset_count(SURROUND_WIDTH) == 6 && kind_name(SURROUND_WIDTH) == .Some("Width")
     assert SPECTRAL == 37 && looks_ahead(SPECTRAL) && preset_count(SPECTRAL) == 6
     assert preset_count(ORGAN) == 4 && preset_count(PIANO) == 4
     assert preset_count(STRINGS) == 10 && preset_count(GRANULAR) == 8

@@ -141,7 +141,8 @@ pub fn draw_effect_meters(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let (has_b, _) = m.song.compared(d.device)
     let compare: f64 = 178.0 + (if has_b { 90.0 } else { 0.0 }) + (if has_b && m.w >= 1100.0 { 160.0 } else { 0.0 })
     let room = m.w - FILES_W - 370.0 - 64.0 - 40.0 - compare
-    let cuts = catalog.turns_down(x.kind)
+    let mono = x.kind == catalog.SURROUND_WIDTH
+    let cuts = catalog.turns_down(x.kind) || mono
     let matches = !output_settings(x).is_empty()
     let button_w: f64 = if matches && room >= 84.0 { 84.0 } else { 0.0 }
     let needle: f64 = if !cuts || room - button_w < 186.0 { 0.0 } else if room >= 566.0 { 256.0 } else { 186.0 }
@@ -162,7 +163,7 @@ pub fn draw_effect_meters(mut v: ui.View<Msg>, m: Model, d: Dock) {
                 if most > 0.05 { block(mut v, 67.0 + std.f64.round(60.0 * std.f64.min(1.0, most / CUT_RANGE)), 8.0, 2.0, 16.0, rgb(TEXT)) }
             }
             if needle > 0.0 {
-                write(mut v, "Turns down", 0.0, 9.0, 64.0, 14.0, TEXT, small)
+                write(mut v, if mono { "Mono loses" } else { "Turns down" }, 0.0, 9.0, 64.0, 14.0, TEXT, small)
                 write(mut v, "${std.text.fmt_f64_fixed(now, 1)} dB, most ${std.text.fmt_f64_fixed(most, 1)}", if bar { 136.0 } else { 66.0 }, 9.0, 116.0, 14.0, TEXT, number)
             }
             if words == 0.0 { return }

@@ -23,6 +23,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **See what every strip of the mixer does.** Strips show the curve of their equalisers and how much compressors turn down now. Switch effects
   there, or drag them to another strip. Peaks stay until you click their number. Make strips narrow to see about 40 at once.
   [Narrow or wide strips in the mixer](app) Read more in [Mixing](mixing.md).
+- **Make a sound wide without losing it in mono.** The new effect **Width** spreads even a mono track, keeps the bass in the middle, and shows how
+  much would be lost on one speaker. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Cut off the peaks of drums cleanly with Clipper.** Shave peaks at the ceiling with a hard or soft knee, 4x or 8x oversampling,
   stereo linking, a true-peak option, and **Hear cut** to listen to what is removed. Find it under **Loudness** in **Effects**.
   Read more in [Mixing](mixing.md).

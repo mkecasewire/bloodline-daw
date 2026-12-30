@@ -358,3 +358,14 @@ test "pitch and harmony is saved, and all but its way can move, because that dec
     assert copy.project() == s.project() && copy.lane(level).is_some()
     assert copy.device(id) is .Some(d) && d.kind == 25 && d.params.len() == 19 && d.params[0] == -5.0 && d.params[11] == 1.0 && d.params[17] == 12.5
 }
+
+test "a saved song brings the width effect back with its settings and its lane" {
+    let s = rack()
+    let id = s.add_effect(1, catalog.SURROUND_WIDTH, 99) ?? 0
+    assert s.set_device_param(id, catalog.WIDE_PITCH.to_u32(), 70.0)
+    let lane = Control { track: 1, target: id, param: catalog.WIDE_MIX.to_u32() }
+    assert s.set_lane_points(lane, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 100.0 }])
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.lane(lane).is_some()
+}
