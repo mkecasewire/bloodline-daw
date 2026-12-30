@@ -173,6 +173,61 @@ test "a loop is as loud as an independent meter says" {
     }
 }
 
+/// The loudest 100 ms of a sound at 48 kHz, by `audio`'s meter instead of `Bus.loudness`.
+priv fn loudest_tenth(a: Audio) -> f32 {
+    let loudest: f32 = -200.0
+    let start: u64 = 0
+    while start == 0 || start + 4_800 <= a.left.len() {
+        // The meter averages 400 ms, so 100 ms after 300 ms of silence reads 6.02 dB low.
+        let block: Vec<f32> = Vec.filled(38_400, 0.0)
+        for i in 0..std.num.min(4_800, a.left.len() - start) {
+            let l = a.left[start + i]
+            block[28_800 + i * 2] = l
+            block[28_801 + i * 2] = if a.right.len() > 0 { a.right[start + i] } else { l }
+        }
+        loudest = std.num.max(loudest, audio.measure_lufs(block, 48_000).integrated_lufs + 6.02)
+        start += 480
+    }
+    loudest
+}
+
+test "short and long one-shots of a category are equally loud" {
+    // The levels are written out so that changing one by accident is noticed.
+    let cases = [
+        ("kick-tight", -13.0f32), ("kick-long", -13.0), ("snare-crack", -14.0), ("snare-fat", -14.0),
+        ("clap-tight", -15.0), ("clap-room", -15.0), ("hat-tight", -18.0), ("hat-sizzle", -18.0),
+        ("tom-high", -14.0), ("tom-drop", -14.0), ("clave", -18.0), ("triangle", -18.0),
+        ("bass-squelch", -15.0), ("bass-growl", -15.0), ("stab-organ", -16.0), ("stab-glass", -16.0),
+        ("riser-reverse", -16.0), ("riser-noise", -16.0), ("impact-crash", -13.0), ("impact-horn", -13.0),
+    ]
+    let wrong = ""
+    for c in cases {
+        let (id, level) = c
+        let .Some(a) = render(id, 120.0, 48_000.0) else { assert false; return }
+        let got = loudest_tenth(a)
+        if (got - level).abs() > 0.5 { wrong = "${wrong}${id}: ${got} instead of ${level}; " }
+    }
+    assert wrong == ""
+}
+
+test "converting a loop hears across its seam" {
+    let b = Bus.new(24_000, true)
+    let turn = 2.0 * std.f64.PI * 500.0
+    for i in 0..b.frames {
+        let x = turn * i.to_f64() / 24_000.0
+        b.add(i, (0.5 * std.f64.sin(x)).to_f32(), (0.5 * std.f64.cos(x)).to_f32())
+    }
+    let a = b.convert(22_050, 44_100.0, true)
+    assert a.left.len() == 22_050 && a.right.len() == 22_050
+    let worst: f64 = 0.0
+    for i in 0..a.left.len() {
+        let x = turn * i.to_f64() / 22_050.0
+        worst = std.num.max(worst, (a.left[i].to_f64() - 0.5 * std.f64.sin(x)).abs())
+        worst = std.num.max(worst, (a.right[i].to_f64() - 0.5 * std.f64.cos(x)).abs())
+    }
+    if worst > 0.001 { std.test.fail_msg("off by ${worst}") }
+}
+
 test "what outlasts a loop is folded onto its start" {
     let b = Bus.new(24_000, true)
     b.add(24_005, 0.25, 0.5)
