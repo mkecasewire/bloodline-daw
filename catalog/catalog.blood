@@ -124,8 +124,8 @@ pub const CHIP: u32 = 117
 /// Every kind of instrument that the engine runs.
 pub const INSTRUMENTS: [u32; 15] = [
     SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO,
-    STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS,
-, CHIP]
+    STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS, CHIP,
+]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
 pub struct Param {
