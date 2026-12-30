@@ -95,6 +95,7 @@ pub struct Clip {
     /// How many semitones higher than its source audio sounds.
     pub pitch: f64 = 0.0
     /// Set if its source holds several takes.
+    @std.Json(omit_empty)
     pub takes: Option<Takes> = .None
 }
 
