@@ -1,0 +1,353 @@
+/// Corrects the pitch of one sung or played line.
+///
+/// The voiced parts are cut into pieces of two periods and joined again at the new period (TD-PSOLA, Moulines and
+/// Charpentier 1990), which leaves the formants where they are. Everything else is copied.
+///
+/// ```
+/// let targets = scale.targets(voice.notes())     // or any pitch of your own for each note
+/// let .Some(t) = Tuner.new(voice, targets, Tuning { strength: 0.8 }) else { return }
+/// while !t.is_finished() {
+///     t.feed(left[at..to], right[at..to])        // the whole sample in order, in pieces of any size
+///     let n = t.read(mut out_left, mut out_right)
+/// }
+/// ```
+namespace stretch
+
+/// How to correct.
+@derive(Copy)
+pub struct Tuning {
+    /// 0 leaves the pitch alone, 1 goes all the way to the target.
+    pub strength: f64 = 1.0
+    /// Seconds in which most of the way to a new note is made, 0 to 2. 0 is the obvious effect.
+    pub glide: f64 = 0.0
+    /// How much of the vibrato and other quick movement stays, 0 to 1. `strength` limits what is taken away.
+    pub vibrato: f64 = 1.0
+    /// Moves the formants, -12 to 12 semitones: up sounds smaller, down larger.
+    pub formant: f64 = 0.0
+}
+
+/// The notes to correct to: `steps[0]` is the root and `steps[i]` lies `i` semitones above it, in every octave.
+@derive(Copy)
+pub struct Scale {
+    /// 0 for C to 11 for B.
+    pub root: u64
+    pub steps: [bool; 12]
+}
+
+/// The note of the scale nearest to a pitch, or the pitch itself if the scale is empty or the pitch no MIDI note.
+pub fn Scale.nearest(s: Scale, pitch: f64) -> f64 {
+    if !in_range(pitch, 0.0, 127.0) { return pitch }
+    let best = pitch
+    let least = std.f64.INFINITY
+    for note in 0u64..128 {
+        let away = (note.to_f64() - pitch).abs()
+        if s.steps[(note + 12 - s.root % 12) % 12] && away < least {
+            least = away
+            best = note.to_f64()
+        }
+    }
+    best
+}
+
+/// A target for each note: the nearest one in the scale.
+pub fn Scale.targets(s: Scale, notes: [Note]) -> Vec<f64> {
+    Vec.from_fn(notes.len()) { i => s.nearest(notes[i].pitch) }
+}
+
+/// Farthest a note can be moved, in semitones.
+pub const FARTHEST_TARGET: f64 = 12.0
+
+/// Corrects one sample. The output does not depend on the sizes of the pieces fed and read.
+pub struct Tuner {
+    priv rate: f64
+    priv frames: i64
+    priv formant: f64
+    /// Frames between readings.
+    priv hop: f64
+    /// Pitch found, in hertz, and what to change it by, in semitones, for every reading.
+    priv hz: Vec<f64>
+    priv shift: Vec<f64>
+    /// The frames of the voiced parts that change, and how many of them are done.
+    priv spans: Vec<(i64, i64)>
+    priv next: u64
+    priv kernel: Vec<f32>
+    priv source: Track
+    priv out: Track
+    priv sent: i64
+}
+
+/// Prepares to correct the sample `voice` was made from. `targets` holds a MIDI pitch for each note; its own pitch
+/// leaves a note where it is. None if a setting is out of range, or a target more than `FARTHEST_TARGET` from its note.
+pub fn Tuner.new(voice: Voice, targets: [f64], tuning: Tuning) -> Option<Tuner> {
+    let ok = in_range(tuning.strength, 0.0, 1.0) && in_range(tuning.glide, 0.0, 2.0)
+        && in_range(tuning.vibrato, 0.0, 1.0) && in_range(tuning.formant, -12.0, 12.0)
+        && targets.len() == voice.notes.len()
+    if !ok { return .None }
+    for i in 0..targets.len() {
+        if !((targets[i] - voice.notes[i].pitch).abs() <= FARTHEST_TARGET) { return .None }
+    }
+    let shift = shifts(voice, targets, tuning)
+    let hop = voice.step * voice.rate
+    let spans: Vec<(i64, i64)> = []
+    for run in voiced_runs(voice.readings) {
+        if tuning.formant == 0.0 && !shift[run.0..run.1].any({ s => s.abs() > 1.0e-6 }) { continue }
+        let from = std.f64.round(run.0.to_f64() * hop).to_i64()
+        let to = std.f64.round(run.1.to_f64() * hop).to_i64()
+        spans.push((from, std.num.min(to, voice.frames.to_i64())))
+    }
+    .Some(Tuner {
+        rate: voice.rate
+        frames: voice.frames.to_i64()
+        formant: std.f64.exp2(tuning.formant / 12.0)
+        hop
+        hz: voice.readings.map({ r => r.hz })
+        shift: move shift
+        spans: move spans
+        next: 0
+        kernel: Vec.from_fn(TAPS * FINE + 2) { i => sinc(i.to_f64() / FINE.to_f64()) }
+        source: Track.new(0)
+        out: Track.new(0)
+        sent: 0
+    })
+}
+
+/// The change at every reading, in semitones.
+priv fn shifts(voice: Voice, targets: [f64], tuning: Tuning) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled(voice.readings.len(), 0.0)
+    let keep = if tuning.glide > 0.0 { std.f64.exp(-voice.step / tuning.glide) } else { 0.0 }
+    // Longer than a cycle of vibrato, so that only slower movement is left.
+    let reach = std.f64.round(0.18 / voice.step).to_u64()
+    let way: f64 = 0.0
+    let end: u64 = 0
+    for k in 0..targets.len() {
+        let note = voice.notes[k]
+        let from = std.f64.round(note.start / voice.step).to_u64()
+        // Each voiced part starts as it was sung.
+        if from > end { way = 0.0 }
+        end = from
+        while end < out.len() && end.to_f64() * voice.step < note.end - 1.0e-9 && voice.readings[end].hz > 0.0 { end += 1 }
+        let n = end - from
+        let line: Vec<f64> = Vec.from_fn(n) { i =>
+            note.pitch + note.drift * ((i.to_f64() + 0.5) / n.to_f64() - 0.5)
+        }
+        let rest: Vec<f64> = Vec.from_fn(n) { i => midi_of(voice.readings[from + i].hz) - line[i] }
+        for i in 0..n {
+            let (sum, weight) = (0.0f64, 0.0f64)
+            for j in (if i > reach { i - reach } else { 0 })..std.num.min(n, i + reach + 1) {
+                let w = 1.0 + std.f64.cos(std.f64.PI * (j.to_f64() - i.to_f64()) / (reach + 1).to_f64())
+                sum += w * rest[j]
+                weight += w
+            }
+            let slow = sum / weight
+            way = keep * way + (1.0 - keep) * (targets[k] - line[i] - slow)
+            out[from + i] = tuning.strength * (way - (1.0 - tuning.vibrato) * (rest[i] - slow))
+        }
+    }
+    out
+}
+
+pub fn Tuner.is_finished(t: Tuner) -> bool { t.sent == t.frames }
+
+/// Takes the next frames and returns how many: fewer than given only at the end of the sample, or 0 if the lengths
+/// differ. For mono, `right` is empty.
+pub fn Tuner.feed(mut t: Tuner, left: [f32], right: [f32]) -> u64 {
+    let mono = right.len() == 0
+    if !mono && right.len() != left.len() { return 0 }
+    let n = std.num.min(left.len(), (t.frames - Track.end(t.source)).to_u64())
+    for i in 0..n {
+        let (l, r) = (t.clean(left[i]), if mono { 0.0 } else { t.clean(right[i]) })
+        Track.push(mut t.source, l, r)
+        Track.push(mut t.out, l, r)
+    }
+    while t.next < t.spans.len() {
+        let (from, to) = t.spans[t.next]
+        if Track.end(t.source) < std.num.min(t.frames, to + t.margin()) { break }
+        t.retune(from, to)
+        t.next += 1
+    }
+    if t.next < t.spans.len() {
+        Track.drop_before(mut t.source, t.spans[t.next].0 - 2 * t.margin())
+    } else {
+        Track.drop_before(mut t.source, Track.end(t.source) - 1)
+    }
+    n
+}
+
+priv fn Tuner.clean(t: Tuner, x: f32) -> f32 {
+    if t.spans.len() > 0 { return tame(x) }
+    if std.f32.is_finite(x) { x } else { 0.0 }
+}
+
+/// Frames around a voiced part that it may change or read: over two of the longest periods.
+priv fn Tuner.margin(t: Tuner) -> i64 { (0.05 * t.rate).to_i64() + 64 }
+
+/// Writes the next frames and returns how many: fewer than asked for if more must be fed first or at the end. A voiced
+/// part is held back until all of it has been fed. For mono, `right` may be empty.
+pub fn Tuner.read(mut t: Tuner, mut left: [f32], mut right: [f32]) -> u64 {
+    let mono = right.len() == 0
+    if !mono && right.len() != left.len() { return 0 }
+    let ready = Track.end(t.out)
+    if t.next < t.spans.len() { ready = std.num.min(ready, t.spans[t.next].0 - t.margin()) }
+    let n = std.num.min(left.len(), std.num.max(0, ready - t.sent).to_u64())
+    let at = Track.at(t.out, t.sent)
+    for i in 0..n {
+        left[i] = t.out.left[at + i]
+        if !mono { right[i] = t.out.right[at + i] }
+    }
+    t.sent += n.to_i64()
+    Track.drop_before(mut t.out, t.sent)
+    n
+}
+
+/// Corrects a whole sample at once. All four slices have the length of the sample; for mono, `right` and `out_right`
+/// are empty. False if anything does not fit.
+pub fn retune(voice: Voice, targets: [f64], tuning: Tuning, left: [f32], right: [f32], mut out_left: [f32], mut out_right: [f32]) -> bool {
+    let fits = left.len() == voice.frames && out_left.len() == left.len() && out_right.len() == right.len()
+        && (right.len() == 0 || right.len() == left.len())
+    if !fits { return false }
+    let .Some(t) = Tuner.new(voice, targets, tuning) else { return false }
+    t.feed(left, right)
+    t.read(mut out_left, mut out_right)
+    true
+}
+
+/// The value between the readings around `frame`, which lies in a voiced part. Rounding must not land before it.
+priv fn Tuner.between(t: Tuner, values: [f64], frame: f64) -> f64 {
+    let x = frame / t.hop + 1.0e-6
+    let i = std.num.min(x.to_u64(), values.len() - 1)
+    let j = i + 1
+    if j == values.len() || t.hz[j] == 0.0 { return values[i] }
+    // Never between two notes: their pitches change at once.
+    if (t.hz[j] / t.hz[i] - 1.0).abs() > 0.1 { return values[i] }
+    values[i] + (values[j] - values[i]) * (x - i.to_f64())
+}
+
+/// Replaces the voiced part `from..to` in the output.
+priv fn Tuner.retune(mut t: Tuner, from: i64, to: i64) {
+    let marks = t.marks(from, to)
+    if marks.len() < 3 { return }
+    let start = marks[0]
+    let stop = marks[marks.len() - 1]
+    let first_period = marks[1] - start
+    let last_period = stop - marks[marks.len() - 2]
+
+    // Where the new pieces go.
+    let places: Vec<f64> = []
+    let at = start
+    while at <= stop {
+        places.push(at)
+        at += t.rate / (t.between(t.hz, at) * std.f64.exp2(t.between(t.shift, at) / 12.0))
+    }
+    let end = places[places.len() - 1]
+    // The original fades out under the first piece and in under the last.
+    let fade_in = first_period / t.formant
+    let fade_out = last_period / t.formant
+    let begin = std.num.max(t.out.base, std.f64.ceil(start - fade_in).to_i64())
+    let finish = std.num.min(Track.end(t.out), std.f64.ceil(end + fade_out).to_i64())
+    for i in begin..finish {
+        let x = i.to_f64()
+        let keep = if x < start { 1.0 - bell((start - x) / fade_in) }
+            else if x > end { 1.0 - bell((x - end) / fade_out) } else { 0.0 }
+        let k = Track.at(t.out, i)
+        t.out.left[k] *= keep.to_f32()
+        t.out.right[k] *= keep.to_f32()
+    }
+    let k: u64 = 0
+    for place in places {
+        while k + 1 < marks.len() && (marks[k + 1] - place).abs() <= (marks[k] - place).abs() { k += 1 }
+        let before = if k > 0 { marks[k] - marks[k - 1] } else { first_period }
+        let after = if k + 1 < marks.len() { marks[k + 1] - marks[k] } else { last_period }
+        // Closer pieces add up to more, wider ones to less. This keeps the power.
+        let gain = std.f64.sqrt(t.formant * std.f64.exp2(-t.between(t.shift, place) / 12.0))
+        t.add_piece(marks[k], before, after, place, gain)
+    }
+}
+
+/// 1 at 0, falling smoothly to 0 at 1.
+@inline
+priv fn bell(x: f64) -> f64 { 0.5 + 0.5 * std.f64.cos(std.f64.PI * x) }
+
+/// Adds the source around `mark`, `before` frames to its left and `after` to its right, at `place` in the output.
+priv fn Tuner.add_piece(mut t: Tuner, mark: f64, before: f64, after: f64, place: f64, gain: f64) {
+    let low = std.num.max(t.out.base, std.f64.ceil(place - before / t.formant).to_i64())
+    let high = std.num.min(Track.end(t.out), std.f64.ceil(place + after / t.formant).to_i64())
+    // Played faster, the sound must lose what would go beyond the highest frequency there is.
+    let scale = std.f64.min(1.0, 1.0 / t.formant)
+    let wide = std.f64.ceil(TAPS.to_f64() / scale).to_i64()
+    for i in low..high {
+        let off = (i.to_f64() - place) * t.formant
+        let x = mark + off
+        let w = (gain * scale * bell(off.abs() / (if off < 0.0 { before } else { after }))).to_f32()
+        let near = std.f64.floor(x).to_i64()
+        let (l, r) = (0.0f32, 0.0f32)
+        for j in std.num.max(t.source.base, near - wide + 1)..std.num.min(Track.end(t.source), near + wide + 1) {
+            let far = (j.to_f64() - x).abs() * scale * FINE.to_f64()
+            let c = t.kernel[std.num.min((far + 0.5).to_u64(), t.kernel.len() - 1)]
+            let k = Track.at(t.source, j)
+            l += c * t.source.left[k]
+            r += c * t.source.right[k]
+        }
+        let k = Track.at(t.out, i)
+        t.out.left[k] += w * l
+        t.out.right[k] += w * r
+    }
+}
+
+/// Reach of the interpolation in frames, and entries of its table per frame.
+priv const TAPS: u64 = 8
+priv const FINE: u64 = 1024
+
+/// A sine cardinal under a Hann window of `TAPS` frames on each side.
+priv fn sinc(x: f64) -> f32 {
+    if x >= TAPS.to_f64() { return 0.0 }
+    if x < 1.0e-9 { return 1.0 }
+    let turn = std.f64.PI * x
+    (std.f64.sin(turn) / turn * bell(x / TAPS.to_f64())).to_f32()
+}
+
+/// One mark for each period of the voiced part, always at the same point of the wave.
+priv fn Tuner.marks(t: Tuner, from: i64, to: i64) -> Vec<f64> {
+    let marks: Vec<f64> = []
+    let period = t.rate / t.between(t.hz, from.to_f64())
+    // The first is where the wave is strongest, which is where cutting does the least harm to the formants.
+    let first = from
+    let most: f32 = -1.0
+    for i in from..std.num.min(to, from + std.f64.ceil(period).to_i64()) {
+        let k = Track.at(t.source, i)
+        let x = t.source.left[k].abs() + t.source.right[k].abs()
+        if x > most {
+            most = x
+            first = i
+        }
+    }
+    let mark = first.to_f64()
+    while mark < to.to_f64() {
+        marks.push(mark)
+        period = t.rate / t.between(t.hz, mark)
+        let here = std.f64.round(mark).to_i64()
+        let half = std.f64.ceil(0.5 * period).to_i64()
+        let near = std.f64.round(period).to_i64()
+        let around = std.num.max(2, std.f64.round(0.12 * period).to_i64())
+        if here - half < t.source.base || here + near + around + 1 + half > Track.end(t.source) {
+            mark += period
+            continue
+        }
+        let a = Track.at(t.source, here - half)
+        let n = 2 * half.to_u64()
+        // How well the next period fits at each distance. The ends of the range are only neighbours.
+        let fit: Vec<f32> = Vec.from_fn((2 * around + 3).to_u64()) { i =>
+            likeness(t.source, a, (a.to_i64() + near - around - 1 + i.to_i64()).to_u64(), n, 1)
+        }
+        let best: u64 = 1
+        for i in 1..fit.len() - 1 { if fit[i] > fit[best] { best = i } }
+        let step = period
+        if fit[best] > 0.5 && fit[best] >= fit[best - 1] && fit[best] >= fit[best + 1] {
+            let (x, y, z) = (fit[best - 1].to_f64(), fit[best].to_f64(), fit[best + 1].to_f64())
+            let curve = 2.0 * y - x - z
+            let part = if curve > 1.0e-9 { std.f64.clamp(0.5 * (z - x) / curve, -0.5, 0.5) } else { 0.0 }
+            step = (near - around - 1 + best.to_i64()).to_f64() + part
+        }
+        mark += step
+    }
+    marks
+}

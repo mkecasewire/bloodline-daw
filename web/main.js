@@ -18,6 +18,10 @@ const EFFECT = {
   chooseLiveSet: 11,
   chooseAudioFolder: 12,
   buildLiveSet: 13,
+  preview: 20,
+  stopPreview: 21,
+  previewVolume: 22,
+  dropFile: 23,
   preferences: 40,
   allowOutputs: 41,
   useOutput: 42,
@@ -74,7 +78,7 @@ document.getElementById('dismiss').addEventListener('click', () => {
 })
 
 const store = await openStore(show)
-const audio = createAudio({ store, readPlan, onState, onSound: () => sendHostState(), report: show })
+const audio = createAudio({ store, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show })
 const output = createOutput({
   media: navigator.mediaDevices,
   context: audio.context,
@@ -117,7 +121,13 @@ function onFrame() {
   }
 }
 
+function onPreview(id, seconds, playing) {
+  ui.exports.app_preview_state(ui.handle, id, seconds, playing)
+  ui.wake()
+}
+
 function update() {
+  audio.preview.select(ui.exports.app_preview_sample(ui.handle))
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
   const now = ui.exports.app_revision(ui.handle)
   if (now === revision) return
@@ -134,6 +144,14 @@ function update() {
 
 function perform(effect, argument) {
   switch (effect) {
+    case EFFECT.preview:
+      return audio.preview.play()
+    case EFFECT.stopPreview:
+      return audio.preview.stop()
+    case EFFECT.previewVolume:
+      return audio.preview.volume(argument)
+    case EFFECT.dropFile:
+      return audio.dropSample(argument)
     case EFFECT.play:
       return audio.play(argument)
     case EFFECT.stop:

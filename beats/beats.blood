@@ -1,0 +1,146 @@
+/// Follows the beats and bars of a recording whose tempo moves: a band without a click, a live take, a slowing end.
+///
+/// 1. `hear.blood`: how sharply the level rises in each band, 100 times a second (the onset strength of Ellis 2007,
+///    compared two frames apart as in SuperFlux, Böck and Widmer 2013).
+/// 2. `follow.blood`: a dynamic programme over the time of each beat and the length of the step to it. It extends
+///    Ellis, "Beat tracking by dynamic programming" (2007), where the tempo is fixed, with a tempo that may change at
+///    each beat, as in the bar pointer model (Whiteley, Cemgil and Godsill 2006; Krebs, Böck and Widmer 2015).
+///    Autocorrelation over ten seconds says which tempo is likely.
+/// 3. `bars.blood`: the bar length and first beats that best fit low hits and changes of harmony.
+/// 4. `curve.blood`: the fewest tempo steps that keep every beat within a stated error.
+///
+/// Memory: the audio is not kept. An hour leaves 6.4 MB of measurements in `Follower`. `finish` needs about 40 MB
+/// more for an hour while it runs.
+namespace beats
+
+/// Most seconds one `Follower` takes.
+pub const LONGEST_S: f64 = 7200.0
+/// Slowest and fastest tempo it follows, in beats a minute. Use `Beats.half` and `Beats.double` beyond them.
+pub const SLOWEST: f64 = 55.0
+pub const FASTEST: f64 = 214.0
+
+/// Listens to a recording piece by piece.
+pub struct Follower { priv ear: Ear }
+
+/// A beat that a person has put in place.
+@derive(Copy, Eq, Show)
+pub struct SetBeat {
+    pub time: f64
+    /// True if it is the first of a bar. False says nothing about the bar.
+    pub first: bool = false
+}
+
+/// What a person has said about the recording.
+pub struct Hints {
+    /// Rising times, at least 0.29 seconds apart. Two neighbours one beat apart also set the tempo.
+    pub set: Vec<SetBeat> = []
+    /// 3, 4 or 6 beats in a bar, or 0 to find out.
+    pub beats_per_bar: u32 = 0
+}
+
+/// A part of the recording that has a beat.
+@derive(Copy, Eq, Show)
+pub struct Stretch {
+    /// Index of its first beat, and how many it has.
+    pub from: u64
+    pub count: u64
+    /// How clear the beat is, 0 to 1.
+    pub confidence: f64
+}
+
+/// The beats of a recording.
+@derive(Eq)
+pub struct Beats {
+    /// Rising times in seconds, as `harmony.Analyzer.finish_on_beats` takes them. Parts without a beat have none.
+    pub times: Vec<f64>
+    /// The place of each beat in its bar, 0 for the first.
+    pub place: Vec<u32>
+    pub beats_per_bar: u32
+    pub stretches: Vec<Stretch>
+}
+
+/// Starts listening, or returns none if the rate is not in 8000 to 192,000 Hz.
+pub fn Follower.new(sample_rate: f32) -> Option<Follower> {
+    if !(sample_rate >= 8000.0 && sample_rate <= 192_000.0) { return .None }
+    .Some(Follower { ear: new_ear(sample_rate.to_f64()) })
+}
+
+/// Takes the next piece. For mono, `right` is empty. Refuses, and changes nothing, if the lengths differ, a sample is
+/// not finite or the recording gets longer than `LONGEST_S`.
+pub fn Follower.feed(mut f: Follower, left: [f32], right: [f32]) -> bool {
+    if right.len() != 0 && right.len() != left.len() { return false }
+    if (f.ear.heard + left.len()).to_f64() > LONGEST_S * f.ear.rate { return false }
+    for x in left { if !x.is_finite() { return false } }
+    for x in right { if !x.is_finite() { return false } }
+    for i in 0..left.len() {
+        hear(mut f.ear, if right.len() == 0 { left[i] } else { 0.5f32 * left[i] + 0.5f32 * right[i] })
+    }
+    true
+}
+
+/// Seconds heard so far.
+pub fn Follower.duration(f: Follower) -> f64 { f.ear.heard.to_f64() / f.ear.rate }
+
+/// Finds the beats in everything heard so far. Returns none if the hints make no sense: times that do not rise, are
+/// too close or lie outside the recording, or a bar length other than 0, 3, 4 and 6.
+pub fn Follower.finish(f: Follower, hints: Hints) -> Option<Beats> {
+    if !(hints.beats_per_bar is 0 | 3 | 4 | 6) { return .None }
+    let end = f.duration()
+    let last = -1.0
+    for s in hints.set {
+        if !(s.time >= 0.0 && s.time <= end && s.time - last >= 0.29) { return .None }
+        last = s.time
+    }
+    let ear = f.ear.clone()
+    close_ear(mut ear)
+    let found = follow(ear, hints.set, end)
+    let bars = find_bars(ear, found, hints)
+    .Some(Beats {
+        times: move found.times
+        place: move bars.place
+        beats_per_bar: bars.length
+        stretches: move found.stretches
+    })
+}
+
+/// The same beats in double time: one more halfway between each two of a stretch.
+pub fn Beats.double(b: Beats) -> Beats {
+    let out = Beats { times: [], place: [], beats_per_bar: b.beats_per_bar, stretches: [] }
+    for s in b.stretches {
+        let from = out.times.len()
+        for i in s.from..s.from + s.count {
+            out.times.push(b.times[i])
+            if i + 1 < s.from + s.count { out.times.push((b.times[i] + b.times[i + 1]) / 2.0) }
+        }
+        let first = 2 * first_bar(b, s)
+        out.close_stretch(from, first, s.confidence)
+    }
+    out
+}
+
+/// The same beats in half time: every other beat, keeping the first beat of the first bar of each stretch.
+pub fn Beats.half(b: Beats) -> Beats {
+    let out = Beats { times: [], place: [], beats_per_bar: b.beats_per_bar, stretches: [] }
+    for s in b.stretches {
+        let from = out.times.len()
+        let first = first_bar(b, s)
+        for i in 0..s.count {
+            if i % 2 == first % 2 { out.times.push(b.times[s.from + i]) }
+        }
+        if out.times.len() > from { out.close_stretch(from, first / 2, s.confidence) }
+    }
+    out
+}
+
+// Counts the bars of the beats from `from` on, where the beat `first` places later starts one.
+priv fn Beats.close_stretch(mut b: Beats, from: u64, first: u64, confidence: f64) {
+    let count = b.times.len() - from
+    let bar = b.beats_per_bar.to_u64()
+    for i in 0..count { b.place.push(((i + bar - first % bar) % bar).to_u32()) }
+    b.stretches.push(Stretch { from, count, confidence })
+}
+
+priv fn first_bar(b: Beats, s: Stretch) -> u64 {
+    for i in 0..s.count { if b.place[s.from + i] == 0 { return i } }
+    0
+}

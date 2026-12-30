@@ -1,0 +1,35 @@
+namespace strings
+
+// Measure one partial during 100 ms of the note, before the common amplitude envelope.
+priv fn struck_level(model: f64, material: f64, velocity: f64, hz: f64, delay: u64) -> f64 {
+    let v = [model, 1.0, 1.0, 0.5, 1.0, 4.0, 0.5, 0.5, material, 0.0, 1.0]
+    let p = Struck {}
+    start_struck(mut p, 48000.0, 500.0, velocity, v)
+    for _ in 0..delay { let _ = next_struck(mut p) }
+    let re = 0.0f64
+    let im = 0.0f64
+    for i in 0u64..4800 {
+        let x = next_struck(mut p)
+        let angle = std.f64.TAU * i.to_f64() * hz / 48000.0
+        re += x * std.f64.cos(angle)
+        im += x * std.f64.sin(angle)
+    }
+    std.f64.sqrt(re * re + im * im) / 2400.0
+}
+
+test "wood, metal and glass ring at different frequencies and lose their overtones at different rates" {
+    for (material, hz) in [(0.0f64, 1378.0f64), (0.5, 1000.0), (1.0, 1340.0)] {
+        assert struck_level(1.0, material, 1.0, hz, 0) > 0.09
+        let later = struck_level(1.0, material, 1.0, hz, 48000)
+        if material == 0.0 { assert later < 0.005 }
+        if material == 0.5 { assert later > 0.04 }
+        if material == 1.0 { assert later > 0.01 && later < 0.03 }
+    }
+}
+
+test "electric piano bark grows faster than key strength and fades to the fundamental" {
+    let hard = struck_level(2.0, 0.0, 1.0, 1500.0, 0)
+    assert hard > 0.08 && hard > 8.0 * struck_level(2.0, 0.0, 0.5, 1500.0, 0)
+    assert struck_level(2.0, 0.0, 1.0, 1500.0, 48000) < 0.001
+    assert struck_level(2.0, 0.0, 1.0, 500.0, 48000) > 0.51
+}
