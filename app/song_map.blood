@@ -84,16 +84,16 @@ priv fn paint_map(mut v: ui.View<Msg>, m: Model) {
     let (from, to) = m.map_box()
     block(mut v, from, 0.0, to - from, tall, rgb(DARK))
     block(mut v, from + 1.0, 1.0, to - from - 2.0, tall - 2.0, rgb(MAP_VIEW))
-    let pitch = std.f64.min(PITCH, (tall - 4.0) / p.tracks.len().to_f64())
+    let pitch = std.f64.min(PITCH, (tall - 2.0) / p.tracks.len().to_f64())
     let scale = m.map_zoom()
     for row in 0..p.tracks.len() {
         let t = p.tracks[row]
         let ink = ui.Color.mix_srgb(track_colour(t.colour), rgb(0), 0.5)
         for c in p.clips {
             if c.track != t.id { continue }
-            let x = std.f64.floor(c.start * scale)
-            let w = std.f64.floor(c.end(p.bpm) * scale) - x - 1.0
-            block(mut v, x, 2.0 + row.to_f64() * pitch, std.f64.max(1.0, w), std.f64.min(2.0, pitch), ink)
+            let x = std.f64.round(c.start * scale)
+            let w = std.f64.round(c.end(p.bpm) * scale) - x - 1.0
+            block(mut v, x, 2.0 + std.f64.floor(row.to_f64() * pitch), std.f64.max(1.0, w), if pitch < 2.0 { 1.0 } else { 2.0 }, ink)
         }
     }
 }

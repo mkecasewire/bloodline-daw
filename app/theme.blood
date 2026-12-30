@@ -51,6 +51,10 @@ pub const GRID_MAJOR: u32 = 0x94969A
 pub const ROW_RULE: u32 = 0x8A8C8E
 pub const ROW_PICKED: u32 = 0xE2E3E4
 pub const MAIN: u32 = 0xBFC1C2
+/// Semibold digits of one width; see web/blood-ui/README.md.
+pub const FACE_DIGITS: u8 = ui.FACE_TABULAR_MONO
+/// How strongly the block over a time range covers what is under it.
+pub const RANGE_ALPHA: f32 = 0.35
 pub const OUTLINE: u32 = 0x111111
 pub const TROUGH: u32 = 0xE4E5E6
 pub const FILL: u32 = 0x55585B

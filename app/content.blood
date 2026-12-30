@@ -25,7 +25,12 @@ pub fn Model.import_end(mut m: Model, sample: u32, x: f64, y: f64) -> bool {
 
 /// Adds a file of the project at the start marker: to the selected track if that is empty, otherwise to a new one.
 pub fn Model.add_file(mut m: Model, sample: u32) {
-    if !m.add_clip(sample, empty_track(m), m.marker) { m.notice = "The project is full." }
+    if !m.add_clip(sample, empty_track(m), m.marker) {
+        m.notice = "The project is full."
+        return
+    }
+    let x = m.x_of(m.marker)
+    if x < 0.0 || x >= m.timeline_w() { m.left = m.marker }
 }
 
 // One undo step. The first clip of a project also brings the view to its length.
@@ -39,6 +44,7 @@ priv fn Model.add_clip(mut m: Model, sample: u32, target: Option<u32>, beat: f64
     m.song.commit()
     if first && m.song.project().length() * m.zoom > m.timeline_w() { m.fit() }
     m.clamp_view()
+    m.reveal_picked()
     true
 }
 
@@ -49,6 +55,7 @@ pub fn Model.place_clip(mut m: Model, sample: u32, target: Option<u32>, beat: f6
     let track = target ?? m.song.add_track(name) ?? 0
     let .Some(id) = m.song.add_clip(track, sample, std.f64.clamp(beat, 0.0, session.MAX_BEATS)) else { return false }
     m.picked = [id]
+    m.range = .None
     m.track = .Some(track)
     m.on_track = false
     true
