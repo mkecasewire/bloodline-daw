@@ -21,11 +21,26 @@ The short slider pans the sound between speakers. **C** is centre.
 Press **M** on the keyboard or choose **Mixer** from the project menu to see
 the tracks side by side. Use the wheel to reach more tracks. Drag a fader up
 or down, or click the number below it to type a level. **Main** controls the
-combined mix. If a meter hits red, lower the level. Click the overload mark
-to clear it and play the passage again. Click **Arrangement** to go back.
+combined mix. Click **Arrangement** to go back.
+
+The line in a meter stays at the highest peak, and the number above the fader
+says how high that was. If a meter hits red, lower the level. Click the number of any
+strip to reset the peaks of all, and play the passage again.
 
 You can change levels while listening. To keep those moves, click **Write** at the top of
 the mixer, or draw them in a lane. See [Automation](automation.md).
+
+## See more of the mixer
+
+- **Narrow** at the top makes all strips narrow, so that about 40 fit on a wide screen. To change just one, click
+  the number in its title, or **↔** when it is narrow. Point at anything in a narrow strip to read its full name.
+  A narrow strip has no **R** button.
+- Click the triangle of a group to hide its tracks, here and in the arrangement.
+- **Show** chooses what the strips show: **Effects**, **Effects on notes**, **Sends** and **Track delay**. What you leave out gives its
+  room to the faders, and still sounds. These choices last until you close the page.
+
+Drop audio files on the strip of a track to add them at the start marker, or where the song is playing. On a group, they become a new track
+in it. A return and **Main** take no clips: the files go to the project audio, and the line at the bottom says so.
 
 ## Control several tracks together
 
@@ -120,6 +135,15 @@ Hold **Alt** and use the arrows to move the selected effect. **Delete**
 removes it. In a short window the mixer hides the effects list.
 Use **FX** in the arrangement to reach it.
 
+In the mixer, the strip itself lists the effects:
+
+- The small picture is the curve of all its equalisers together, from low notes on the left to high on the right. Click it to
+  open the equaliser.
+- While the song plays, the bar under a compressor, limiter, gate or similar effect shows how much it turns down now. A full
+  bar is 24 dB. Point at the effect to read the number.
+- The square before a name switches the effect off and on. Click the name to open it. Drag the name to another place or another
+  strip, with **Ctrl** to copy it. With the keyboard, hold **Alt** and use the up and down arrows.
+
 ## Use an effect on another track
 
 Drag the name of an effect onto another track, in the arrangement or the mixer, or onto **Main**. It moves there.
@@ -203,6 +227,8 @@ In a narrow window some of the numbers are left out.
 | **Duck to the beat** | Turn a track down on every beat. |
 | **Vocoder** | Make a synth speak with the voice from another track. |
 | **Filter** | Sweep, wobble or morph the tone with an LFO, envelope follower and drive. |
+| **Space** | Make a sound huge, let it shimmer, or hold it for ever. |
+| **Shifter** | Move all frequencies by the same number of Hertz for swirls, tunnels and metal, or switch on **Ring** for robots and bells. |
 | **Tremolo and pan** | Move level or stereo position in time with the song or at a free rate, with harmonic split and dynamic speed. |
 | **Rotating speaker** | Spin the sound through a horn and drum. Switch **Speed** between **Slow**, **Fast** and **Stop**, or adjust **Drive**, **Balance** and microphone placement. |
 
@@ -236,6 +262,26 @@ it takes to recover.
 - **Low-pass sweep** changes how much treble passes through. **High-pass sweep**
   changes how much bass passes through. Both move between the two cutoff
   frequencies and back over the sweep period.
+
+## Put a sound in a huge space
+
+**Space** is a reverb for ambient music, film and big ends of a phrase. Open **FX**, click **+ Add**, pick **Space** under
+**Space and voice** and choose a starting point with **Choose sound**.
+
+- **Decay** goes up to 60 seconds. **Size** sets how far the walls are apart.
+- **Shimmer** brings a part of the tail back at another pitch, and moves it again each time it goes round. Choose an octave or a
+  fifth, up or down, with **Pitch**.
+- **Freeze** holds what sounds in the space now, without end. Automate it to catch one chord. Turn on **Add sound** to
+  let new sound join in while it is frozen. It replaces old sound, so the space does not get louder.
+- **Tail** ends the space in another way. **Cut off** gives the big, short drums of the eighties. **Swells** rises and then
+  stops: put it on the last hit before a new part. **Tail length** sets how long both take, and does nothing for a tail that
+  **Fades out**. **Decay**, **Size** and **Shimmer** do not change these two.
+- **Damp highs** and **Damp lows** make one end of the sound die sooner. **Low cut** keeps the bass out of the space.
+- **Pre-delay** waits before the space starts. **Delay in** gives that time in notes instead, in time with the song.
+- **Duck** turns the space down while the sound plays, so words stay clear.
+- **Early sound** adds the first single echoes, **Density** smears the echoes together and **Movement** keeps them changing.
+
+After you stop, the last of a long tail fades out within 30 seconds.
 
 ## Make a synth speak
 

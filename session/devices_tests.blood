@@ -197,6 +197,19 @@ test "amp and multiband settings round trip alongside older devices" {
     assert copy.device(10) is .Some(b) && b.kind == 18 && b.params.len() == 45 && b.params[26] == 3.5
 }
 
+test "a space keeps its settings and lanes in a saved file" {
+    let s = rack()
+    let id = s.add_effect(1, catalog.SPACE, 99) ?? 0
+    assert s.set_device_param(id, catalog.SPACE_FREEZE.to_u32(), 1.0) && s.set_device_param(id, catalog.SPACE_DECAY.to_u32(), 60.0)
+    assert !s.set_device_param(id, catalog.SPACE_PARAMS.to_u32(), 0.0)
+    let points = [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 100.0 }]
+    assert s.set_lane_points(Control { track: 1, target: id, param: catalog.SPACE_SHIMMER.to_u32() }, points)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert copy.device(id) is .Some(d) && d.kind == 24 && d.params.len() == 18 && d.params[0] == 60.0 && d.params[5] == 1.0
+}
+
 test "a vocoder keeps its settings and its voice in a saved file, and loses a deleted voice" {
     let s = rack()
     let id = s.add_effect(1, catalog.VOCODER, 99) ?? 0

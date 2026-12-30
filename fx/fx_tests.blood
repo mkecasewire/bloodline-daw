@@ -116,6 +116,8 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.DUCKER => [(catalog.DUCK_EVERY, 0.0), (catalog.DUCK_DEPTH, 90.0), (catalog.DUCK_RECOVER, 80.0), (catalog.DUCK_SHAPE, 40.0)]
         catalog.VOCODER => [(0, 24.0), (3, 2.5), (5, 1.0), (9, 80.0)]
         catalog.FILTER => [(catalog.FLT_CUTOFF, 800.0), (catalog.FLT_RESONANCE, 35.0), (catalog.FLT_DRIVE, 25.0), (catalog.FLT_LFO_AMOUNT, 1.5), (catalog.FLT_LFO_RATE, 2.0), (catalog.FLT_STEREO, 60.0), (catalog.FLT_MIX, 80.0)]
+        catalog.SPACE => [(SPACE_DECAY, 3.0), (SPACE_SHIMMER, 60.0), (SPACE_LOW_CUT, 20.0), (SPACE_EARLY, 60.0), (SPACE_MOVEMENT, 80.0), (SPACE_MIX, 60.0)]
+        catalog.SHIFTER => [(catalog.SHIFT_BY, 150.0), (catalog.SHIFT_WIDTH, 40.0), (catalog.SHIFT_FEEDBACK, 60.0), (catalog.SHIFT_DELAY, 10.0), (catalog.SHIFT_MOVE, 1.0), (catalog.SHIFT_MIX, 80.0)]
         catalog.TREMOLO => [(catalog.TRM_DEPTH.to_u64(), 80.0), (catalog.TRM_RATE.to_u64(), 5.0), (catalog.TRM_OFFSET.to_u64(), 90.0), (catalog.TRM_HARMONIC.to_u64(), 40.0)]
         catalog.ROTARY => [(ROTARY_SPEED, 1.0), (ROTARY_MIX, 80.0), (ROTARY_DRIVE, 40.0), (ROTARY_MIC_ANGLE, 140.0), (ROTARY_MIC_DIST, 50.0)]
         _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
@@ -158,6 +160,8 @@ test "the kinds and their parameters keep their numbers" {
         "20 Duck to the beat: Every, Depth %, Hold %, Recover %, Shape %",
         "21 Vocoder: Bands, Attack ms, Release ms, Shift semitones, Sibilance %, Built-in synth, Root key, Chord, Hold, Mix %, Output dB",
         "22 Filter: Type, Slope, Cutoff Hz, Resonance %, Morph %, Drive %, LFO amount oct, LFO shape, LFO sync, Mix %, LFO rate Hz, LFO time, Stereo phase °, Env amount oct, Env attack ms, Env release ms",
+        "24 Space: Decay s, Size %, Pre-delay ms, Shimmer %, Pitch, Freeze, Tail, Tail length ms, Damp highs %, Mix %, Damp lows %, Low cut Hz, Early sound %, Density %, Movement %, Delay in, Duck %, Add sound",
+        "26 Shifter: Ring, Shift Hz, Fine Hz, Ring at Hz, Ring wave, Direction, Width %, Feedback %, Delay ms, Mix %, Follow, Amount %, LFO rate Hz, Sync, Rhythm",
         "28 Tremolo and pan: Mode, Depth %, Sync, Rate Hz, Division, Shape, Hardness %, Offset °, Harmonic %, Dynamics %, Mix %",
         "36 Rotating speaker: Speed, Mix %, Drive %, Balance %, Mic angle °, Mic distance %, Horn slow Hz, Horn fast Hz, Drum slow Hz, Drum fast Hz, Horn time s, Drum time s",
     ]
@@ -176,7 +180,7 @@ test "the kinds and their parameters keep their numbers" {
         assert param(kind, parts.len().to_u32()) is .None
         assert device(kind, RATE, []).kind() == kind
     }
-    for unknown in [0u32, 23, std.u32.MAX] {
+    for unknown in [0u32, 38, std.u32.MAX] {
         assert kind_name(unknown) is .None
         assert param(unknown, 0) is .None
         assert params(unknown).is_empty()
@@ -346,7 +350,7 @@ test "neutral settings return the input unchanged" {
     let cases: Vec<(u32, u32)> = [
         (COMPRESSOR, COMP_MIX.to_u32()), (DELAY, DELAY_MIX.to_u32()), (REVERB, REVERB_MIX.to_u32()),
         (CHORUS, CHORUS_MIX.to_u32()), (FLANGER, FLANGER_MIX.to_u32()), (PHASER, PHASER_MIX.to_u32()),
-        (BITCRUSHER, CRUSH_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX),
+        (BITCRUSHER, CRUSH_MIX.to_u32()), (SPACE, SPACE_MIX.to_u32()), (SHIFTER, catalog.SHIFT_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX),
     ]
     for c in cases {
         let d = device(c.0, RATE, lively(c.0))
@@ -408,10 +412,10 @@ test "neutral settings return the input unchanged" {
 
 test "a mix turned to 0 while playing ends up exactly dry" {
     let input = noise(4000, 0.5, 4)
-    for kind in [COMPRESSOR, DELAY, REVERB, CHORUS, FLANGER, PHASER, BITCRUSHER, TREMOLO] {
+    for kind in [COMPRESSOR, DELAY, REVERB, CHORUS, FLANGER, PHASER, BITCRUSHER, SHIFTER, TREMOLO] {
         let d = device(kind, RATE, lively(kind))
         let _ = both(mut d, input)
-        let mix = if kind == COMPRESSOR { COMP_MIX.to_u32() } else { params(kind).len().to_u32() - 1 }
+        let mix = if kind == COMPRESSOR { COMP_MIX.to_u32() } else if kind == SHIFTER { catalog.SHIFT_MIX.to_u32() } else { params(kind).len().to_u32() - 1 }
         assert d.set(mix, 0.0)
         let (l, r) = both(mut d, input)
         assert l[0..500] != input[0..500]
@@ -497,6 +501,8 @@ priv fn bound(kind: u32) -> f32 {
         catalog.DE_ESSER => 4.0
         catalog.STEREO_TOOL => 6.0
         // Equal-power pan (sqrt 2) times harmonic crossover overshoot on step input.
+        // 1 / (1 - 0.95), and a little more where the split of the phases ends.
+        catalog.SHIFTER => 40.0
         catalog.TREMOLO => 4.0
         // +18 dB maximum attack/sustain boost.
         _ => 8.0
@@ -518,6 +524,7 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         // Listening to the key brings its cuts, down to 20 Hz.
         catalog.COMPRESSOR => 0.3
         catalog.STEREO_TOOL => 0.5
+        catalog.SHIFTER => 0.8 + values[catalog.SHIFT_DELAY] / 1000.0 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[catalog.SHIFT_FEEDBACK] / 100.0)))
         catalog.TREMOLO => 0.1
         _ => 0.01
     }
@@ -589,6 +596,7 @@ test "long random movement stays bounded: de-esser" (seed: u64) { wander(DE_ESSE
 test "long random movement stays bounded: stereo tool" (seed: u64) { wander(STEREO_TOOL, seed) }
 test "long random movement stays bounded: transient shaper" (seed: u64) { wander(TRANSIENT_SHAPER, seed) }
 test "long random movement stays bounded: ducker" (seed: u64) { wander(DUCKER, seed) }
+test "long random movement stays bounded: shifter" (seed: u64) { wander(SHIFTER, seed) }
 test "long random movement stays bounded: tremolo" (seed: u64) { wander(TREMOLO, seed) }
 
 /// The sharpest corner: the largest second difference. A smooth low tone has almost none; a jump has its own height.
@@ -602,7 +610,7 @@ test "no parameter clicks when it jumps across its range while a tone plays" {
     let tone = sine(48_000, 110.0, 0.5, 48_000.0)
     let smooth_kinds = [
         EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
-        CHORUS, FLANGER, PHASER, GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER,
+        CHORUS, FLANGER, PHASER, GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, SPACE,
     ]
     for kind in smooth_kinds {
         let list = params(kind)

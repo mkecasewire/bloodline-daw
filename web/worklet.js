@@ -357,6 +357,8 @@ class Player extends AudioWorkletProcessor {
     if (this.measuring) state.measured = pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
     if (this.watching) state.effect = { device: this.watching, values: pull(x, Float32Array, (ptr, length) => x.bl_watched(handle, ptr, length)) }
     if (this.views) state.views = Array.from({ length: this.views }, (_, i) => pull(x, Float32Array, (ptr, length) => x.bl_viewed(handle, i, ptr, length)))
+    const cuts = pull(x, Float64Array, (ptr, length) => x.bl_cuts(handle, ptr, length))
+    if (cuts.length) state.cuts = cuts
     this.port.postMessage(state, [peaks.buffer])
   }
 

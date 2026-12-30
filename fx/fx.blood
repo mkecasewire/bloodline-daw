@@ -51,12 +51,16 @@ pub const DUCKER: u32 = catalog.DUCKER
 pub const VOCODER: u32 = catalog.VOCODER
 /// Moving filter with LFO, envelope follower, drive and morphing response.
 pub const FILTER: u32 = catalog.FILTER
+/// Reverb for huge, shimmering and frozen places.
+pub const SPACE: u32 = catalog.SPACE
+/// Moves all frequencies by the same number of Hz, or multiplies the sound with a wave.
+pub const SHIFTER: u32 = catalog.SHIFTER
 /// Level tremolo, equal-power stereo pan, harmonic crossover and beat-synced shapes.
 pub const TREMOLO: u32 = catalog.TREMOLO
 /// Rotating speaker cabinet with independent horn and drum rotors.
 pub const ROTARY: u32 = catalog.ROTARY
 /// Every kind, in menu order.
-pub const KINDS: [u32; 24] = catalog.EFFECTS
+pub const KINDS: [u32; 26] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -96,6 +100,8 @@ priv enum Unit {
     Ducker(Ducker)
     Vocoder(vocoder.Device)
     Filter(Filter)
+    Space(Space)
+    Shifter(Shifter)
     Tremolo(Tremolo)
     Rotary(Rotary)
 }
@@ -153,6 +159,8 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
             .Vocoder(move u)
         }
         catalog.FILTER => .Filter(new_filter(hz))
+        catalog.SPACE => .Space(new_space(hz))
+        catalog.SHIFTER => .Shifter(new_shifter(hz))
         catalog.TREMOLO => .Tremolo(new_tremolo(hz))
         catalog.ROTARY => .Rotary(new_rotary(hz))
         _ => { return .None }
@@ -282,6 +290,14 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             filter_set(mut u, i, value, snap)
             d.unit = .Filter(move u)
         }
+        .Space(u) => {
+            space_set(mut u, i, value, snap)
+            d.unit = .Space(move u)
+        }
+        .Shifter(u) => {
+            shifter_set(mut u, i, value, snap)
+            d.unit = .Shifter(move u)
+        }
         .Tremolo(u) => {
             tremolo_set(mut u, i, value, snap)
             d.unit = .Tremolo(move u)
@@ -316,6 +332,14 @@ pub fn Device.set_tempo(mut d: Device, bpm: f64) -> bool {
             filter_set_tempo(mut u, bpm)
             d.unit = .Filter(move u)
         }
+        .Space(u) => {
+            space_set_tempo(mut u, bpm, snap)
+            d.unit = .Space(move u)
+        }
+        .Shifter(u) => {
+            shifter_set_tempo(mut u, bpm)
+            d.unit = .Shifter(move u)
+        }
         .Tremolo(u) => {
             tremolo_set_tempo(mut u, bpm, snap)
             d.unit = .Tremolo(move u)
@@ -334,13 +358,15 @@ pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32]) {
         .Glitch(u, tempo) => (u.next_beat(), tempo)
         .Ducker(u) => ducker_place(u)
         .Filter(u) => filter_place(u)
+        .Space(u) => (0.0f64, u.bpm)
+        .Shifter(u) => shifter_place(u)
         .Tremolo(u) => tremolo_place(u)
         _ => (0.0f64, DEFAULT_BPM)
     }
     d.process_at(mut left, mut right, beat, bpm)
 }
 
-/// Like `process`, with the first frame's beat and tempo for Glitch and the ducker, including on seeks and loop wraps.
+/// Like `process`, with the first frame's beat and tempo for Glitch, what keeps to the beat and Space, including on seeks and loop wraps.
 pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat: f64, bpm: f64) {
     let n = left.len()
     if right.len() != n || n > MAX_BLOCK || n == 0 { return }
@@ -435,6 +461,15 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
         .Filter(u) => {
             filter_process(mut u, mut left, mut right, beat, bpm)
             d.unit = .Filter(move u)
+        }
+        .Space(u) => {
+            space_set_tempo(mut u, bpm, fresh)
+            space_process(mut u, mut left, mut right)
+            d.unit = .Space(move u)
+        }
+        .Shifter(u) => {
+            shifter_process(mut u, mut left, mut right, beat, bpm)
+            d.unit = .Shifter(move u)
         }
         .Tremolo(u) => {
             tremolo_process_at(mut u, mut left, mut right, beat, bpm)
@@ -565,6 +600,14 @@ pub fn Device.reset(mut d: Device) {
         .Filter(u) => {
             filter_reset(mut u)
             d.unit = .Filter(move u)
+        }
+        .Space(u) => {
+            space_reset(mut u)
+            d.unit = .Space(move u)
+        }
+        .Shifter(u) => {
+            shifter_reset(mut u)
+            d.unit = .Shifter(move u)
         }
         .Tremolo(u) => {
             tremolo_reset(mut u)
