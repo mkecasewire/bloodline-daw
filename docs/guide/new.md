@@ -19,8 +19,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   the effect. Choose the kick there to duck the bass. [Sidechain: listen to another track…](app) Read more in [Mixing](mixing.md).
 - **Play from the clip you click.** Clicking the name of a clip now also moves the start marker to its beginning, so **Space** plays from
   there. To split a clip, click it first and then place the marker inside it. Read more in [The arrangement](arrangement.md).
-- **See the sound in more plugins.** Windows of plugins whose analyser stood still now show what they hear. This needs the newest companion.
-  On Windows, **Space** plays and pauses the song from a plugin's window too. While its window is open, a plugin stays with the playhead, also right after you turned a knob.
+- **See the sound in more plugins.** Windows of plugins whose analyser stood still or moved slowly now show what they hear, and
+  smoothly. This needs the newest companion. On Windows, **Space** plays and pauses the song from a plugin's window too. While its window
+  is open, a plugin stays with the playhead, also right after you turned a knob.
   Read more in [VST3 plugins](plugins.md).
 - **Strum chords and play like a person.** The new effect on notes **Human touch** spreads the notes of a chord up, down or in turn, and
   makes small differences in time, strength and length, the same each time the song plays.
