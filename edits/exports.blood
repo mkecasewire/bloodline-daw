@@ -21,7 +21,7 @@ pub fn edits_render(kind: u32, target: f64, rate: f32, left: [f32], right: [f32]
     }
     let a = recording(rate, left, right)
     let plan = prepare(a, edit) catch {
-        .Empty | .Rate | .Channels | .Sample | .Range | .Level | .NoLoudness | .TooLong => return 0
+        Invalid.Empty | Invalid.Rate | Invalid.Channels | Invalid.Sample | Invalid.Range | Invalid.Level | Invalid.NoLoudness | Invalid.TooLong => return 0
     }
     if plan.stereo() {
         if plan.render(0, mut out_left, mut out_right) && out_left.len() == plan.frames() { 2 } else { 0 }
@@ -36,13 +36,13 @@ pub fn edits_sound(rate: f32, left: [f32], right: [f32], mut out: [f64]) -> u32 
     if out.len() != 2 { return 0 }
     let a = recording(rate, left, right)
     validate(a) catch {
-        .Empty | .Rate | .Channels | .Sample | .Range | .Level | .NoLoudness | .TooLong => return 0
+        Invalid.Empty | Invalid.Rate | Invalid.Channels | Invalid.Sample | Invalid.Range | Invalid.Level | Invalid.NoLoudness | Invalid.TooLong => return 0
     }
     let settings = Silence {
         dbfs: QUIET_DBFS, minimum: (QUIET_S * rate.to_f64()).to_u64(), room: (ROOM_S * rate.to_f64()).to_u64()
     }
     let cuts = silence(a, settings) catch {
-        .Empty | .Rate | .Channels | .Sample | .Range | .Level | .NoLoudness | .TooLong => return 0
+        Invalid.Empty | Invalid.Rate | Invalid.Channels | Invalid.Sample | Invalid.Range | Invalid.Level | Invalid.NoLoudness | Invalid.TooLong => return 0
     }
     let .Some(keep) = cuts.keep else { return 0 }
     out[0] = keep.start.to_f64()
