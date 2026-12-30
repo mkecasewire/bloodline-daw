@@ -2,7 +2,7 @@
 
 [First song and guide index](README.md) · [Time and tempo](time.md) · [Shortcuts](shortcuts.md)
 
-The launcher is a grid of loops you can start and stop while the song plays. Try a different
+The launcher is a grid of loops, recorded or written as notes, that you can start and stop while the song plays. Try a different
 drum loop on one track while the others follow the song. Click **Launch** at the top right or
 press **G** to open it, and again to go back.
 
@@ -14,9 +14,27 @@ Each column is a track. Each row is a set of loops that belong together, such as
   cells, it gets a new track or row.
 - In the arrangement, right-click a clip and choose **Copy to launcher**. The copy goes to the
   first free row of its track.
+- Drag a clip from the arrangement onto the **Launch** button, or press **G** while you drag. The
+  launcher opens, and you can drop the clip on a cell. This copies it, and works for audio and notes.
+- To bring a cell into the song, drag it onto the **Launch** button and on to a track. You can also
+  right-click it and choose **Copy to the song**, which puts it at the start marker.
 - Drag a cell by its name to move it. Hold **Ctrl** to copy it.
 
 Bloodline asks before it replaces a cell. **Undo** works here too.
+
+## Write notes in a cell
+
+1. Double-click an empty cell on a track with an instrument. On any other track, right-click the
+   cell and choose **New notes**; the track gets a synth if it has no instrument.
+2. The note editor opens below the grid. Draw notes as you do for a [clip in the song](notes.md).
+   You can go on while the cell plays.
+3. A new cell lasts one bar. To make it longer, right-click it, choose **Details…** and then
+   **1 bar**, **2 bars**, **4 bars** or **8 bars**.
+
+Double-click the cell to open its notes again. It plays through the instrument and effects of its
+track. When it stops or changes, held notes are let go.
+
+A VST3 instrument cannot play notes in a cell yet. Copy the cell to the song to hear it.
 
 ## Play
 
@@ -54,8 +72,9 @@ replaced; the rest stays. **Undo** takes the whole performance out again.
 
 ## Change a cell
 
-Double-click a cell to set its volume, or to play it once instead of repeating it. Double-click
-a row or track name to rename it. Right-click for more.
+Double-click a recorded loop, or right-click a cell and choose **Details…**, to set its volume or to
+play it once instead of repeating it. Notes have a length there instead of a volume. Double-click a
+row or track name to rename it. Right-click for more.
 
 A loop must last at least a sixteenth of a beat. If a slower tempo would make one shorter,
 the tempo stays as it is and the bottom line tells you which loop is in the way.

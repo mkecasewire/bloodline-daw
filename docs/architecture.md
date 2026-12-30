@@ -18,7 +18,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `engine/` | Blood package, builds `engine.wasm` | turning a plan plus samples into audio |
 | `ableton/`, `reaper/` | pure Blood packages | reading an Ableton Live set or REAPER project into plain data |
 | `stretch/` | pure Blood package | tempo of a recording, time and pitch |
-| `fx/`, `glitch/`, `dyneq/`, `amp/`, `multiband/` | pure Blood packages | effects, including beat-based processing, dynamic EQ, guitar and bass amps and multiband compression |
+| `fx/`, `glitch/`, `dyneq/`, `amp/`, `multiband/`, `vocoder/` | pure Blood packages | effects, including beat-based processing, dynamic EQ, guitar and bass amps, multiband compression and a vocoder |
 | `multisample/` | pure Blood package | reads SF2 and SFZ instruments into zones, and says which zones a key plays |
 | `synth/`, `organ/` | pure Blood packages | instruments, including drawbar organ and electric piano |
 | `midi/` | pure Blood package | reading and writing MIDI files |
@@ -35,11 +35,12 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `edits/` | Blood package, builds `edits.wasm` | edits that make a new recording: reverse, normalise, mono, silence at the ends |
 | `listen/` | Blood package for clip analysis in a worker | key, chords and separated parts |
 | `lab/` | Blood package, builds `lab.wasm` | notes and step grids turned into audio for Ideas and Drum steps |
-| `granular/`, `vocoder/` | Blood packages, not connected yet | two more sound makers |
+| `granular/` | Blood package, not connected yet | another sound maker |
 | `align/`, `beats/`, `reference/`, `notefx/`, `strings/`, `remix/` | Blood packages, not connected yet | fitting recordings together, beats of live playing, matching a reference, live note effects, plucked instruments, rearranged loops |
 | `advice/` | Blood package, builds `advice.wasm` | offline checks of individual tracks and the mix |
 | `play/` | Blood package, builds `play.wasm`, not connected yet | playing an instrument live from keys |
-| `process/`, `tuning/` | Blood packages, empty for now | effects on whole recordings, tunings |
+| `process/` | Blood package, builds `process.wasm` | one effect on a whole recording, piece by piece |
+| `tuning/` | Blood package, empty for now | tunings |
 | `launch/` | pure Blood package, in the engine | when the clips of the launcher start and end |
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
@@ -80,6 +81,7 @@ note count (1)  notes of each track, in track order                        × tr
 note   (4)   start_s, end_s, pitch, velocity                               × note_count
 lane   (4)   what, index, param, point_count                               × lane_count
 point  (2)   at_s, value                                                   × point_count
+cell note (4)  start_beat, end_beat, pitch, velocity                       × notes of all cells
 cell   (10)  track_index, row_id, id, sample_id, offset_s, dur_s, gain, fade_in_s, fade_out_s, once   × cell_count
 ```
 
@@ -114,13 +116,22 @@ by start within a track.
 
 Cells are those of the clip launcher, on ordinary tracks, at most one for each row and track. An id of 0 is a Stop, whose
 other values are 0. Track, row and cell ids share one id space. A window lasts at least 20 ms and a sixteenth of a beat.
-An export leaves the cells out (`mixPlan`).
+A cell with an id and `sample_id` 0 holds notes: `offset_s` is their number, `dur_s` its length in beats, `gain` 1 and both
+fades 0. Its notes stand in the table before the cells, in the order of the cells, cut to the window and without muted ones,
+sorted by start. `note_count` leaves them out, but they count towards the most notes that a plan holds.
+An export leaves the cells and their notes out (`mixPlan`).
 
 Kinds are 0 track, 1 group and 2 return. `out` is the index of an earlier group, or `track_count` for the main track.
 Returns go straight to the main track. Only ordinary tracks have clips of the song. A clip on a group, a return or the
 main track (`track_index` = `track_count`) stands in for all that reaches it, before its devices; that is how sounds of
 plugins get there. While any cell plays, they give way to the live mix, which has no such plugins. Up to 1,024 post-fader sends connect tracks or
 groups to returns, one per pair. Send ids are positive and unique across tracks and sends.
+
+The settings of a device are followed by its motions, four numbers each: `param, shape, beats, depth`, sorted by `param`, one
+for each setting at most. `param_count` includes them. A motion moves the setting along its slider by `depth` times its
+shape, around the setting's value or that of its lane, in every step that reads lanes. Its place in a round is that of the
+song, and in a stopped song it runs on from the playhead. The formulas are in `catalog/motion.blood`, for the app too. A plan
+without material may have other motions than the one before. [The design](design/modulators.md) has the reasons.
 
 A device is an effect (`role` 0) or an instrument (1). An effect that follows the sound of track row `k` has role `2 + 2k`
 to take it before the effects of that track and `3 + 2k` after them. Only kinds with `catalog.takes_key` may. `owner` is a track index, or `track_count` for the main track.
@@ -144,7 +155,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   of notes, `Takes.pass` apart, so `choose_take` only moves the clip's `offset`; after a split each part chooses for itself.
   A trimmed edge stops where one of the takes would leave the source. Joining needs the same take on both sides, and
   other audio in the clip ends its takes.
-- Saved files have version 12, and versions 1 to 11 still open. The number must rise with every new stored field, because
+- Saved files have version 15, and versions 1 to 14 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -156,9 +167,12 @@ Groups, sends and keys together may not go round in a circle (code 8).
 - A sample in a slot of a device cannot be dropped while the project or its undo history uses it.
 - One unknown or damaged device refuses the whole file, so that nothing is lost by saving it again.
 
-- `set_device_key` lets a compressor follow another track (`Device.key`), before or after the effects there. An edit that
+- `set_device_key` lets a compressor or a vocoder follow another track (`Device.key`), before or after the effects there. An edit that
   would send sound round in a circle through groups, sends and keys is refused, and so is such a file. `key_choices` lists
-  the tracks that fit. An effect whose key track is deleted follows its own sound again.
+  the tracks that fit. An effect whose key track is deleted follows its own sound again; a vocoder then lets the sound through.
+
+- `Device.motions` are settings that move by themselves (not those of a sampled instrument), sorted by setting. `set_motion` starts or changes one and
+  `clear_motion` ends it. They go with their device when it is copied, moved, frozen or deleted. A project holds up to 512.
 
 The saved kind numbers and parameter order are permanent. These devices use the existing device records
 and need no sample slots, new project fields or plan version.
@@ -170,6 +184,7 @@ and need no sample slots, new project fields or plan version.
 | 17 | Amp | Character, input, gate, gate level, gain, bass, middle, treble, sag, cabinet, microphone, output |
 | 18 | Multiband compressor | Band count, low, mid and high borders, mix, then four bands of threshold, ratio, attack, release, knee, gain, on, solo, upwards and max lift |
 | 20 | Duck to the beat | Every, depth, hold, recover, shape |
+| 21 | Vocoder | Bands, attack, release, shift, sibilance, built-in synth, root, chord, hold, mix, output |
 | 106 | Organ | Nine drawbars, percussion, click, drive, rotor depth, speed, spin time, level |
 | 107 | Electric piano | Hardness, pickup, tremolo depth, tremolo rate, level |
 
@@ -234,6 +249,15 @@ session edit, so undo and save need no separate preset field.
   `thin_moves` has left out what nobody would hear. Writes of one `pass` in a row share one undo step.
 - Up to 2,048 lanes and 100,000 points. In the undo history eight points count as one clip.
 
+## Named parts of a song in `session`
+
+- `Project.markers` holds where the parts begin, in order, at most 1,000 and one to a beat. A marker has an id from the
+  sequence of the tracks and clips, a beat, a name and a track colour. A part lasts until the next marker.
+- `add_marker`, `rename_marker`, `move_marker`, `set_marker_colour` and `delete_marker` are one undo step each. `ripple` moves
+  markers with the bars: removed time takes its markers along and repeated time brings copies. Moving clips does not.
+- `app/parts.blood` draws the names on the ruler, where they take the place of the numbers under them, and holds their menus
+  and commands. The interface says "part", because "start marker" already means something else.
+
 ## Stretched clips in `session`
 
 - An audio clip with a `tempo`, that of its audio, follows the song: it lasts `dur * tempo / 60` beats and plays at
@@ -259,7 +283,11 @@ session edit, so undo and save need no separate preset field.
 - `Project.rows` holds up to 64 rows in order. `Project.cells` holds at most one cell for each row and ordinary track, and
   calls name a cell by those two ids. No cell means that the row leaves the track alone. A cell without a clip is an explicit Stop.
 - A cell's clip is a window on a sample, in seconds, with gain and fades. It repeats, or stops at its end with `once`. It has
-  an id of its own: a move keeps it and a copy gets a new one. Cells hold audio only, for now.
+  an id of its own: a move keeps it and a copy gets a new one.
+- A cell of notes has `tempo` 60, as a note clip does, and its window counts in beats. `sample` names a list of notes, shared
+  with the clips it was copied to or from until one of them is edited. `clip_notes` and `set_clip_notes` take the id of a
+  cell's clip too, `set_cell_notes` makes one, and `add_cell_clip` copies a cell into the song. The limits on notes count
+  clips and cells together. Saved files have `tempo` in a cell from version 15 on.
 - A window lasts at least 20 ms and a sixteenth of a beat, as in `launch/`. A tempo at which a cell would be shorter is refused.
 - Clips in cells count towards the 10,000 clips of a project. Deleting or copying a track includes its column, and a sample
   that a cell uses, now or in the undo history, cannot be dropped.
@@ -343,8 +371,9 @@ where `frame` is `currentFrame` plus the wait, or −1 for a request that failed
 
 A key is taken before the fader, so a muted track, or one silenced by a solo, still controls the effect and keeps running.
 Delay compensation brings the key in time with the sound it controls. If the key comes later, the track holds its own
-sound back. A device before a plugin on the same track follows its own sound, because the page renders that track alone.
+sound back. A device before a plugin on the same track follows its own sound (a vocoder does nothing), because the page renders that track alone.
 The ducker takes the beat of the sound that reaches it, also when that is late.
+A vowel held by the vocoder fades after a stop and is gone at the next start.
 
 ### Playing by hand
 
@@ -423,7 +452,11 @@ cell), how far that is from 0 to 1, the `seq` it waits for or 0, what comes then
 - A cell starts at full level on its frame while the source before it fades out in 3 ms. A cut at either end of its
   window gets a 1 ms fade, as for a clip; a whole recording repeats without one. Back fades the song in in 3 ms, and Stop
   fades out in 5 ms. A switch in the middle of a fade lets the last value die away, so there is never a third source.
-- The notes of a track are silent while a cell plays there. Back starts long ones late, as a seek does.
+- A cell of notes plays through the track's instrument, and counts its cycles in beats. Every switch, and every end of a
+  cycle, lets go of the notes that sound; drum hits ring out. Notes played live go on.
+- An edit of its notes and a change of tempo keep such a cell playing at the same beat of its cycle. Another length starts it
+  again.
+- The notes that a track has in the song are silent while a cell plays there. Back starts long ones late, as a seek does.
 - A play, a seek and a stop return every track to the song. A loop wraps the song only, and the cells run on.
 - A new plan keeps what is playing, by id. A cell with another recording or window starts again at the swap, one that is gone
   gives way to the song, and one that waits and is gone is dropped.
@@ -682,6 +715,10 @@ arrangement, by its button or the G key, and closes the mixer.
 - `app/capture.blood` writes down the launches that the engine accepted, with the frame and the beat of the switch. A launch
   drops what its tracks still waited for from the frame it was asked on, as in the engine. At the end the rest becomes
   spans for `Session.capture`. A performance that would replace something waits in `Model.capture` for an answer.
+- `open_cell` shows a cell of notes in the note editor, below the grid. `NotesPanel.cell` tells it from a clip of the song: its
+  beats start at 0 and its playhead is that of the cell.
+- A drag goes from one view to the other when it reaches the Launch button, or with G. `carry_over` switches the view and
+  `hold_pointer` keeps an empty element with the id of the one that was pressed, since that one has the pointer.
 - Set the tempo with `change_bpm`, not `set_bpm`: it says why a tempo is refused when a cell would become too short.
 
 ## Earlier versions
@@ -748,6 +785,9 @@ Curves with more than 192 corners in view are painted by pixel columns, because 
 undone. `Model.sync_autos` runs before each frame and after each message. It shows the points of the project when its revision
 changed, hides the lanes of controls that are gone and adds up the heights, which `Row.lanes` hands to everything that finds
 a track by its place. The lanes of the main track lie above its row and take room from the others.
+
+`app/motions.blood` has the panel of a setting that moves by itself, opened from the same menu as its lane. The slider keeps the
+setting's own value, and `Model.swung` is where it is at the playhead.
 
 `Model.led` is the value a lane gives a control at the playhead. `Model.knob` and `Model.heard` use it, so every slider,
 fader and setting follows. `Model.refuse_led` keeps them from being set by hand: `set_knob` and `write_setting` ask it first.
@@ -916,6 +956,9 @@ and a `variation` for each part. `web/lab.js` makes every part in a worker of it
   makes the app ask again, and the old loop goes on until the new one is ready. Playing the song or a file ends it.
 - Before adding, the host compares the request with that of the audio it made, and makes it again if the song's tempo changed.
 - `gain` in the request is the level of each part in the loop, and of the new tracks: together they stay below full scale.
+- Parts are added as notes unless the panel is set to audio. The app then makes the notes itself with `patterns`, from the
+  same settings, and the host is not asked. The chords, bass and melody use the synth sounds that `lab_part` uses, the drums
+  the drum machine, whose sounds differ from those in the loop.
 
 ## Built-in sounds
 
@@ -945,6 +988,29 @@ edits_sound(rate: f32, left: [f32], right: [f32], mut out: [f64]) -> u32    firs
 clip plays is edited, and the new recording holds nothing else. Normalise has a panel. The others set `ToolPanel.at_once`:
 no panel, and the result applies itself. Remove silence makes no recording: the worker answers with a shorter range of the
 same one, and request 100 trims the clip to it.
+
+### Effect on a clip
+
+`app/clip_effect.blood` holds the "Effect…" panel, `web/process-worker.js` its worker, and `process.wasm` the effects:
+
+```
+process_new(kind: u32, rate: f32, bpm: f64, beat: f64) -> u64    0 if refused; close every other handle
+process_set(handle: u64, index: u32, value: f64) -> bool         only before the first piece
+process_latency(handle: u64) -> u32                              frames that the output is late
+process_run(handle: u64, mut left: [f32], mut right: [f32]) -> bool    the next piece of up to 4096 frames, in place
+process_close(handle: u64) -> bool
+```
+
+The kinds are those of `catalog.EFFECTS`, which appear by themselves, and 19 for the room of `convolve/`. An effect that is not in
+`fx/` needs a case in `Unit` of `process/process.blood` and its settings in `clip_effect_param`. The size of the pieces does not change the result.
+
+The settings of the job hold the name of the new recording, the kind, a value for each setting, the tempo and beat at the start
+of the clip, its fade-out, and the room: the seconds up to the next clip on the track, at most 10. The worker processes the part
+that the clip plays and 10 seconds after it. It keeps what rings on above −80 dBFS as far as there is room, and fades
+it where it is cut. Under 50 ms counts as nothing, so a loop keeps its length. If the clip gets longer, its fade-out is applied
+before the effect as well, because the clip's own then lies at the new end.
+
+### Tempo and pitch
 
 “Tempo and pitch” uses the `stretch` job. In `app/tempo_pitch.blood`, the output/input duration ratio is
 the original BPM divided by the new BPM. Bars use the song tempo and time signature. “Fit to the song”
@@ -992,13 +1058,13 @@ opened or the page closes. For comparing, it turns down the louder one and plays
 
 ## Importing an Ableton Live set
 
-1. The host unpacks the `.als` file (gzip) and hands the XML to `app_live_open`. `ableton.read` turns the arrangement and
-   the mixer into plain data, and says in words what it changes and leaves out.
+1. The host unpacks the `.als` file (gzip) and hands the XML to `app_live_open`. `ableton.read` turns the arrangement,
+   the Session View and the mixer into plain data, and says in words what it changes and leaves out.
 2. `app_live_needs` answers `{ files: [{ path, size, seconds }], sources: [{ file, map, semitones }] }`. A page cannot open
    those paths, so the user picks a folder and `web/live-set.js` matches files by the end of their path.
 3. A *source* is one file at one map of time and pitch; each becomes a sample. A warped clip of one steady tempo uses the
    file itself, with `Clip.tempo` and `Clip.pitch`. Uneven markers, and speeds and pitches beyond those of a clip, are
-   straightened once by `bl_warp` in `web/warp-worker.js`; the result has the tempo of the set, so it follows later changes
+   straightened once in `web/warp-worker.js`, by `bl_warp` or, at one speed, by `bl_stretch`; the result has the tempo of the set, so it follows later changes
    too. Clips that are not warped keep their speed.
 4. `app_live_build` calls `live_song` (`app/live_song.blood`), which makes a `session.Arrangement` within the limits of a
    project, and a report. `Session.arrange` takes all of it as one edit or refuses it and changes nothing. Then
@@ -1008,6 +1074,12 @@ Groups, returns, sends, notes, and the automation of volume, pan and sends come 
 `Strip.gain` and not `Track.gain`. A looped clip becomes one clip for each time round; those of notes share one list. Fade
 lengths are read as beats, a send's level as linear, and automation as straight lines; these are guesses, because the format
 is not documented. `Builder.devices` places what `live_devices` makes of a strip, as below.
+
+Scenes become the rows of the launcher, and the clips in `Track.slots` its cells (`ableton/scenes.blood`, `Builder.launcher`).
+A cell plays its recording as it is, so a warped one gets a source at the tempo of the set, with silence after the recording
+where the loop goes on. An empty slot becomes a Stop, only on tracks that have a clip in some scene and in scenes that hold
+one. A song without clips in the arrangement opens with the launcher. That clips in slots have the form of those in the
+arrangement is a guess.
 
 ### Instruments and effects of a set
 

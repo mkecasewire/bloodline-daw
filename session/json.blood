@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 12
+priv const VERSION: u64 = 15
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 67108864
 // Slack for rounding when checking clip lengths, sample bounds and fades.
@@ -99,6 +99,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
         for d in all_devices(project) { next_id = std.num.max(next_id, d.id + 1) }
         for c in project.clips { next_id = std.num.max(next_id, c.id + 1) }
         for r in project.rows { next_id = std.num.max(next_id, r.id + 1) }
+        for x in project.markers { next_id = std.num.max(next_id, x.id + 1) }
         for c in project.cells { if c.clip is .Some(x) { next_id = std.num.max(next_id, x.id + 1) } }
         project.next_id = next_id
     }
@@ -189,11 +190,13 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check(p.clips.len() <= MAX_CLIPS, "too many clips")?
     check(send_count(p) <= MAX_SENDS, "too many sends")?
     check(device_count(p) <= MAX_DEVICES, "too many effects and instruments")?
+    check(motion_count(p) <= MAX_MOTIONS, "too many moving settings")?
     let ids = [t.id for t in p.tracks]
     for c in p.clips { ids.push(c.id) }
     for t in p.tracks { for x in t.sends { ids.push(x.id) } }
     for d in all_devices(p) { ids.push(d.id) }
     for r in p.rows { ids.push(r.id) }
+    for x in p.markers { ids.push(x.id) }
     for c in p.cells { if c.clip is .Some(x) { ids.push(x.id) } }
     for id in ids { check(valid_item_id(id) && id < p.next_id, "invalid id")? }
     check(valid_id(p.next_id), "invalid id")?
@@ -244,5 +247,6 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     }
     check(notes_fit(lists, p), "too many notes")?
     check_automation(p)?
-    check_grid(p, samples)?
+    check_grid(p, samples, lists)?
+    check_markers(p)?
 }
