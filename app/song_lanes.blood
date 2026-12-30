@@ -98,7 +98,7 @@ priv fn lane_knob(m: Model, of: session.Control) -> LaneKnob {
 }
 
 // The devices of a track, the instrument first.
-priv fn devices_of(m: Model, track: u32) -> Vec<session.Device> {
+priv fn lane_devices(m: Model, track: u32) -> Vec<session.Device> {
     let out: Vec<session.Device> = []
     if m.song.track(track) is .Some(t) && t.instrument is .Some(x) { out.push(x.clone()) }
     for x in m.chain(track) { out.push(x.clone()) }
@@ -114,7 +114,7 @@ priv fn device_label(all: Vec<session.Device>, i: u64) -> str {
 // The group and the name of a control, as in the menu of a lane.
 priv fn control_name(m: Model, of: session.Control) -> (str, str) {
     if of.target == 0 { return (if of.track == 0 { "Main" } else { "Track" }, if of.param == session.PAN { "Pan" } else { "Volume" }) }
-    let all = devices_of(m, of.track)
+    let all = lane_devices(m, of.track)
     if all.find_index({ x => x.id == of.target }) is .Some(i) {
         return (device_label(all, i), if catalog.param(all[i].kind, of.param) is .Some(p) { p.name } else { "" })
     }
@@ -133,7 +133,7 @@ priv fn knob_name(m: Model, of: session.Control) -> str {
 priv fn controls_of(m: Model, track: u32) -> Vec<session.Control> {
     let out: Vec<session.Control> = [session.Control { track, target: 0, param: session.VOLUME }]
     if track != 0 { out.push(session.Control { track, target: 0, param: session.PAN }) }
-    for x in devices_of(m, track) { for i in 0..catalog.param_count(x.kind) { out.push(session.Control { track, target: x.id, param: i }) } }
+    for x in lane_devices(m, track) { for i in 0..catalog.param_count(x.kind) { out.push(session.Control { track, target: x.id, param: i }) } }
     if m.song.track(track) is .Some(t) { for x in t.sends { out.push(session.Control { track, target: x.id, param: session.VOLUME }) } }
     out
 }

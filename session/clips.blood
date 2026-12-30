@@ -10,6 +10,7 @@ priv fn fit_fades(mut c: Clip) {
 priv fn keep_head(mut c: Clip, beat: f64, bpm: f64) {
     c.dur = c.inside(beat, bpm)
     c.fade_out = 0.0
+    c.cross_out = 0.0
     fit_fades(mut c)
 }
 
@@ -20,6 +21,7 @@ priv fn keep_tail(mut c: Clip, beat: f64, bpm: f64) {
     c.offset += skip
     c.dur -= skip
     c.fade_in = 0.0
+    c.cross_in = 0.0
     fit_fades(mut c)
 }
 
@@ -408,12 +410,12 @@ pub fn Session.join_clips(mut s: Session, a: u32, b: u32) -> Option<u32> {
     let right = s.p.clips[last]
     if left.track != right.track || left.sample != right.sample || left.gain != right.gain
         || left.tempo != right.tempo || left.pitch != right.pitch
-        || left.fade_out != 0.0 || right.fade_in != 0.0
+        || left.cross_out != 0.0 || left.fade_out != 0.0 || right.fade_in != 0.0
         || (left.end(s.p.bpm) - right.start).abs() > TOUCH
         || (left.offset + left.dur - right.offset).abs() > TOUCH { return .None }
     let before = s.p.clone()
     let id = left.id
-    let joined = Clip { dur: left.dur + right.dur, fade_out: right.fade_out, ..left.clone() }
+    let joined = Clip { dur: left.dur + right.dur, fade_out: right.fade_out, cross_out: right.cross_out, ..left.clone() }
     s.p.clips[first] = move joined
     s.p.clips.remove(last) catch { NotFound { .. } => return .None }
     if finish(mut s, move before) { .Some(id) } else { .None }
