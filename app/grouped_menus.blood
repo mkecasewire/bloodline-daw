@@ -148,6 +148,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "", "Show automation", "Show or hide automation")
     (.Track, "Send and delay", "Send to…", "Send track to…")
     (.Track, "Send and delay", "Track delay…", "Track delay…")
+    (.Track, "Send and delay", "Even spread", "Even spread")
     (.Track, "", "Group", "Group track")
     (.Track, "", "Ungroup", "Ungroup")
     (.Track, "Freeze and flatten", "Freeze", "Freeze track or its tracks")

@@ -341,6 +341,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Delete track", msg: .DeleteTrack { id }, needs: .Track, track: true },
         Command { name: "Mute track on or off", msg: .ToggleMute { id }, needs: .Track, track: true },
         Command { name: "Solo track on or off", msg: .ToggleSolo { id }, needs: .Track, track: true },
+        Command { name: "Even spread", msg: .SpreadTracks, needs: .Track, track: true },
         Command { name: "Fold or open track", msg: .Fold { id }, needs: .Track, lanes: true, track: true },
         Command { name: "Show or hide automation", msg: .ToggleTrackAutos { id }, needs: .Track, lanes: true, track: true },
         Command { name: "Choose track to record", msg: .Arm { id }, needs: .Plain, track: true },

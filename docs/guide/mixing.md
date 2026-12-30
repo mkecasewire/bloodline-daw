@@ -27,6 +27,11 @@ to clear it and play the passage again. Click **Arrangement** to go back.
 You can change levels while listening. To keep those moves, click **Write** at the top of
 the mixer, or draw them in a lane. See [Automation](automation.md).
 
+Select several tracks with **Shift-click**, **Ctrl-click**, or **Shift+Left** and **Shift+Right** in the mixer.
+Dragging a volume, pan, send or header moves all of them together, keeping their distances even if one hits an end.
+Hold **Alt** to move one alone. Press **R** to arm all chosen tracks that have a free input. Choose
+**Send and delay › Even spread** (or search **Even spread**) to fan their pans from left to right.
+
 ## Control several tracks together
 
 Choose **Group** in a track menu. The new group sits above its members.
