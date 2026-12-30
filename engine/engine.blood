@@ -837,7 +837,13 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
     let rest = to_frame(REST_S, e.rate)
     // A held slice belongs to the passage that captured it. Discard it on jumps, wraps and stop.
     if e.landed || (e.tailing && e.tail == 0) {
-        for u in mut e.units { if u.kind == catalog.GLITCH { u.stale = true } }
+        for u in mut e.units {
+            if u.kind == catalog.GLITCH { u.stale = true }
+            // A held vowel fades after a stop instead of droning on.
+            if u.kind == catalog.VOCODER {
+                let _ = u.device.set(catalog.VOC_HOLD, if e.tailing { 0.0 } else { u.values[catalog.VOC_HOLD.to_u64()] })
+            }
+        }
     }
     let clock = EffectClock { frame: if e.playing { e.pos } else { e.pos + e.tail }, rate: e.rate, bpm: e.current.plan.bpm,
         last_wrap: e.last_wrap, wrapped_at: if e.playing { e.wrapped_at } else { 0 } }
