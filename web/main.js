@@ -116,6 +116,7 @@ document.getElementById('dismiss').addEventListener('click', () => {
 
 const store = await openStore(show)
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
+clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
 const audio = createAudio({ store: clipJobs.audioStore, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show, processed: (id) => pluginTracks.sample(id) })
 const settings = openSettings()
 const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: openRenders() })
