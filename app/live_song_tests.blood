@@ -199,3 +199,14 @@ test "an import names a folder for each place that holds missing files" {
     x.found[3] = true
     assert x.folders()[0] == ("D:\\Samples\\Drums", 2)
 }
+
+test "a delay in beats keeps time where the tempo of the set changes" {
+    // Three sixteenths: 0.375 s at 120 bpm, 0.75 s at 60.
+    let delay = "<Delay>${set_val("DelayLine_SyncL", "true")}${set_val("DelayLine_SyncedSixteenthL", "2")}</Delay>"
+    let set = set_from(live_strip("MidiTrack", 3, -1, "Keys", [], "", "", delay))
+    set.tempos = [ableton.Point { time: 0.0, value: 120.0 }, ableton.Point { time: 8.0, value: 120.0 }, ableton.Point { time: 8.0, value: 60.0 }]
+    let (s, _) = imported(set)?
+    let t = s.project().tracks[0].clone()
+    assert t.lanes.len() == 1 && t.lanes[0].target == t.effects[0].id && t.lanes[0].param == catalog.DELAY_TIME.to_u32()
+    assert steps(t.lanes[0].points) == "0.0:0.375 8.0:0.375 8.0:0.75"
+}

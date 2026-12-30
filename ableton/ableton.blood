@@ -114,7 +114,6 @@ struct Reader {
     late: u64 = 0
     early: u64 = 0
     // Tracks that automation switches on and off.
-    switched: u64 = 0
     muted: u64 = 0
     rerouted: u64 = 0
     // Clips that sound different, by the kind of stretching in Live.
@@ -306,7 +305,6 @@ pub fn Reader.report(mut r: Reader) {
     if !warps.is_empty() { r.change("Stretched clips that sound different, because Live uses ${std.text.join(warps, ", ")}.") }
     if r.pitch_warp > 0 { r.change("${count(r.pitch_warp, "clip")} in Re-Pitch: a new tempo no longer changes the pitch.") }
     if r.rerouted > 0 { r.change("${count(r.rerouted, "track")} that Live plays through another track or output: now through the group or Main.") }
-    if r.switched > 0 { r.leave("Automation that switches ${count(r.switched, "track")} on and off.") }
     if r.foreign_moves > 0 { r.leave("Automation of macros, for ${count(r.foreign_moves, "setting")} of plugins or Max devices.") }
     if r.muted > 0 { r.leave("${count(r.muted, "audio clip")} that ${if r.muted == 1 { "is" } else { "are" }} switched off.") }
     if r.launched > 0 { r.change("${count(r.launched, "clip")} with a launch mode, legato or quantisation of ${if r.launched == 1 { "its" } else { "their" }} own: now as chosen at the top of the launcher.") }

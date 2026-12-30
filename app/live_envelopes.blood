@@ -8,7 +8,8 @@ priv struct Course { target: str, points: Vec<ableton.Point> }
 @derive(Copy)
 priv struct Steady { place: ableton.Place, gain: f64, pitch: f64 }
 
-priv struct Drawn { courses: Vec<Course> = [], steady: Vec<Steady> = [] }
+// `lines` are the levels that move inside audio clips, in beats of the song, each with the place of its clip.
+priv struct Drawn { courses: Vec<Course> = [], steady: Vec<Steady> = [], lines: Vec<(ableton.Place, Vec<ableton.Point>)> = [] }
 
 // Live's manual says that the envelopes of levels take away a part of what is set, and that others add to it. A set stores
 // a level from -1 for silence to 1 for all of it, a pitch in semitones, and a pan, as far as we know, from -1 to 1.
@@ -32,12 +33,16 @@ priv fn inside(place: ableton.Place, c: ableton.Clip) -> bool { c.start > place.
 
 fn Builder.drawn(mut b: Builder, t: ableton.Track) -> Drawn {
     let made = Drawn {}
-    let rows = [(c.place, c.envelopes.clone()) for c in t.clip_moves if !c.envelopes.is_empty()]
-    for c in t.note_clips { if !c.off && !c.envelopes.is_empty() { rows.push((c.place, c.envelopes.clone())) } }
+    let rows = [(c.place, c.envelopes.clone(), false) for c in t.clip_moves if !c.envelopes.is_empty()]
+    for c in t.note_clips { if !c.off && !c.envelopes.is_empty() { rows.push((c.place, c.envelopes.clone(), true)) } }
     rows.sort_by { x, y => if x.0.start < y.0.start { .Less } else if x.0.start > y.0.start { .Greater } else { .Equal } }
-    for (place, envelopes) in rows {
+    for (place, envelopes, noted) in rows {
         let (some, lost) = (false, false)
         for e in envelopes {
+            if noted && is_wheel(e, place) {
+                if e.moves() || e.points[0].value != 0.0 { some = true }
+                continue
+            }
             // One that never moves counts only for a setting that we know.
             if e.points.is_empty() || (!e.moves() && (!is_clear(e) || e.points[0].value == neutral_of(e.target))) { continue }
             // Controller 88 is the finer part of velocities that some keyboards send with each note.
@@ -51,6 +56,7 @@ fn Builder.drawn(mut b: Builder, t: ableton.Track) -> Drawn {
 
 // False if the envelope cannot be worked in.
 fn Drawn.take(mut d: Drawn, t: ableton.Track, place: ableton.Place, e: ableton.Envelope) -> bool {
+    let runs = e.own ?? place
     if e.target == "clip transposition" {
         let semitones = e.points[0].value
         if e.moves() || t.clips.view_of().any({ c => inside(place, c) && (c.pitch + semitones).abs() > session.MAX_PITCH }) { return false }
@@ -62,12 +68,14 @@ fn Drawn.take(mut d: Drawn, t: ableton.Track, place: ableton.Place, e: ableton.E
             d.steady.push(Steady { place, gain: e.points[0].value, pitch: 0.0 })
             return true
         }
-        // The level of the clip comes before the effects, that of the track after them.
-        if !t.strip.devices.is_empty() { return false }
+        let line: Vec<ableton.Point> = []
+        if !write_out(runs, e.points, 1.0, mut line) { return false }
+        d.lines.push((place, line))
+        return true
     }
     let i = d.courses.find_index({ c => c.target == e.target }) ?? d.courses.len()
     if i == d.courses.len() { d.courses.push(Course { target: e.target.clone(), points: [] }) }
-    write_out(place, e.points, neutral_of(e.target), mut d.courses[i].points)
+    write_out(runs, e.points, neutral_of(e.target), mut d.courses[i].points)
 }
 
 // Adds an envelope to the end of a course, as often as the clip goes round its loop. False, with nothing added, if the clip
@@ -129,7 +137,7 @@ priv fn value_on(xs: [ableton.Point], time: f64, after: bool) -> f64 {
 fn Builder.with_drawn(mut b: Builder, moves: Vec<ableton.Point>, value: f64, drawn: [Course], target: str) -> Vec<ableton.Point> {
     let made = moves.clone()
     for c in drawn {
-        if c.points.is_empty() || (c.target != target && !(target == "volume" && c.target == "clip volume")) { continue }
+        if c.points.is_empty() || c.target != target { continue }
         if made.is_empty() { made.push(ableton.Point { time: 0.0, value }) }
         if joined(made, c.points, target == "pan") is .Some(both) { made = both } else { b.full_lanes += 1 }
     }
@@ -182,4 +190,97 @@ priv fn add_step(mut xs: Vec<ableton.Point>, time: f64, value: f64) {
         return
     }
     xs.push(ableton.Point { time, value })
+}
+
+// The level line of a clip that plays the beats from `start` to `end`, from a course over its whole place. Empty if the level
+// stays at 1.
+priv fn level_line(course: [ableton.Point], start: f64, end: f64, c: session.Clip) -> Vec<session.LevelPoint> {
+    let way: Vec<session.Point> = [session.Point { beat: start, value: value_on(course, start, true) }]
+    for i in points_until(course, start, true)..points_until(course, end, false) { way.push(session.Point { beat: course[i].time, value: course[i].value }) }
+    way.push(session.Point { beat: end, value: value_on(course, end, false) })
+    if way.view_of().all({ p => p.value == 1.0 }) { return [] }
+    // A line holds few points: as many go as it takes.
+    let most = 0.002
+    let kept = session.thin_points(way, most)
+    while kept.len() > session.MAX_LEVEL_POINTS && most < 4.0 {
+        most *= 1.5
+        kept = session.thin_points(way, most)
+    }
+    let made: Vec<session.LevelPoint> = []
+    for p in kept {
+        let at = c.offset + (p.beat - start) / (end - start) * c.dur
+        // A jump takes the shortest time that a line can show.
+        if made.len() > 0 { at = std.f64.max(at, made[made.len() - 1].at + session.LEVEL_GAP_S) }
+        if at > c.offset + c.dur || made.len() == session.MAX_LEVEL_POINTS { break }
+        made.push(session.LevelPoint { at, level: p.value })
+    }
+    made
+}
+
+// Live numbers a controller two higher than MIDI does, after the pitch wheel and the pressure.
+priv const BEND_WHEEL: str = "controller 0"
+priv const MODULATION_WHEEL: str = "controller 3"
+priv const SUSTAIN_PEDAL: str = "controller 66"
+// Semitones that our wheel bends either way.
+priv const OUR_BEND: f64 = 2.0
+
+// Whether a clip plays its content only once.
+priv fn is_single(p: ableton.Place) -> bool { !p.loop_on || p.offset + p.length <= p.loop_end + NEAR }
+
+// Whether the envelope moves a wheel or the pedal in a way that the notes of the clip can keep. All rounds of a loop share
+// their notes, so a loop of its own fits only in a clip that goes round once.
+priv fn is_wheel(e: ableton.Envelope, p: ableton.Place) -> bool {
+    let (low, high) = if e.target == BEND_WHEEL { (-8192.0f64, 8192.0f64) } else if e.target == MODULATION_WHEEL || e.target == SUSTAIN_PEDAL { (0.0f64, 127.0f64) } else { return false }
+    !e.points.is_empty() && !e.points.view_of().any({ x => !(x.value >= low && x.value <= high) }) && (e.own.is_none() || is_single(p))
+}
+
+// How a wheel or the pedal moves in the list of notes of a clip, which begins with beat `first` of its content. Empty if it rests.
+priv fn wheel_way(c: ableton.NoteClip, target: str, first: f64) -> Vec<ableton.Point> {
+    let .Some(k) = c.envelopes.find_index({ e => e.target == target }) else { return [] }
+    let e: view ableton.Envelope = c.envelopes[k]
+    if !is_wheel(e, c.place) || !e.points.view_of().any({ p => p.value != 0.0 }) { return [] }
+    let made: Vec<ableton.Point> = []
+    if e.own is .Some(own) {
+        if !write_out(ableton.Place { start: c.place.offset - first, ..own }, e.points, 0.0, mut made) { return [] }
+        return made
+    }
+    made.push(ableton.Point { time: 0.0, value: value_on(e.points, first, true) })
+    for i in points_until(e.points, first, true)..e.points.len() {
+        let time = e.points[i].time - first
+        if time > session.MAX_BEATS { break }
+        made.push(ableton.Point { time, value: e.points[i].value })
+    }
+    made
+}
+
+// The wheels of a clip for its list of notes. `range` is how many semitones the instrument bends in Live.
+priv fn wheels_of(c: ableton.NoteClip, first: f64, range: f64) -> session.Wheels {
+    let w = session.Wheels {}
+    let last: Option<ableton.Point> = .None
+    for p in wheel_way(c, BEND_WHEEL, first) {
+        let to = p.value / (if p.value > 0.0 { 8191.0 } else { 8192.0 }) * range / OUR_BEND
+        if last is .Some(a) {
+            // Where it goes beyond ours, or comes back.
+            for end in if to > a.value { [-1.0f64, 1.0] } else { [1.0f64, -1.0] } {
+                if (a.value - end) * (to - end) < 0.0 { put_point(mut w.bend, a.time + (p.time - a.time) * ((end - a.value) / (to - a.value)), end) }
+            }
+        }
+        put_point(mut w.bend, p.time, std.f64.clamp(to, -1.0, 1.0))
+        last = .Some(ableton.Point { time: p.time, value: to })
+    }
+    for p in wheel_way(c, MODULATION_WHEEL, first) { put_point(mut w.modulation, p.time, p.value / 127.0) }
+    w
+}
+
+// When a key that goes up at `end` stops sounding: when the pedal, down at 64 and above, goes up. It lets go at `last`.
+priv fn pedal_end(pedal: [ableton.Point], end: f64, last: f64) -> f64 {
+    if pedal.is_empty() || end >= last || value_on(pedal, end, false) < 64.0 { return end }
+    for i in points_until(pedal, end, false)..pedal.len() {
+        if pedal[i].value >= 64.0 { continue }
+        if i == 0 { return std.f64.min(pedal[i].time, last) }
+        let (a, b) = (pedal[i - 1], pedal[i])
+        let from = std.f64.max(a.time, end)
+        return std.f64.clamp(if a.value > b.value { a.time + (b.time - a.time) * ((a.value - 64.0) / (a.value - b.value)) } else { b.time }, from, last)
+    }
+    last
 }
