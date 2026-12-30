@@ -47,10 +47,10 @@ pub fn Model.chain(m: Model, track: u32) -> Vec<session.Device> {
     if m.song.track(track) is .Some(t) { t.effects.clone() } else { [] }
 }
 
-/// The height of the open effects panel, with the macros below.
-pub fn Model.dock_h(m: Model) -> f64 { m.editor_h() + m.macros_h() }
+/// The height of the open effects panel, with the keys of an instrument and the macros below.
+pub fn Model.dock_h(m: Model) -> f64 { m.editor_h() + m.panel_keys_h() + m.macros_h() }
 
-/// Its height without the macros.
+/// Its height without what is below.
 pub fn Model.editor_h(m: Model) -> f64 {
     // Keep the controls for each frequency band in one column.
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.MULTIBAND {
@@ -254,7 +254,10 @@ priv fn focus_row(m: Model, mut cmds: ui.Cmds<Msg>) {
 pub fn Model.setting(m: Model, id: u32, index: u32) -> Option<(catalog.Param, f64)> {
     let .Some(d) = m.song.device(id) else { return .None }
     if index.to_u64() >= d.params.len() { return .None }
-    if catalog.param(d.kind, index) is .Some(p) { .Some((p, d.params[index.to_u64()])) } else { .None }
+    let .Some(p) = catalog.param(d.kind, index) else { return .None }
+    // A slider of a file has the name that the file gives it.
+    if d.kind == catalog.SAMPLED && index >= catalog.SAMPLED_SLIDER && slider_name(d, index) is .Some(name) { p.name = name }
+    .Some((p, d.params[index.to_u64()]))
 }
 
 // Sliders. `catalog` has their scale.
@@ -494,6 +497,7 @@ pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
                     }
                     draw_effect_meters(mut v, m, d)
                     v.row("end", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 14.0 }) { mut v =>
+                        if d.instrument { panel_keys_button(mut v, m) }
                         draw_compare(mut v, m, d)
                         button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseEffects)
                     }
@@ -506,6 +510,7 @@ pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
                 }
             }
         }
+        draw_panel_keys(mut v, m)
         draw_macros(mut v, m, d.track)
     }
 }

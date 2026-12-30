@@ -14,7 +14,7 @@ priv const TALL_INSTRUMENT_H: f64 = 480.0
 
 // One track stays in view above it.
 priv fn Model.tallest_instrument(m: Model) -> f64 {
-    std.f64.max(m.normal_dock(), std.f64.min(TALL_INSTRUMENT_H, m.h - LANES_Y - ROW_H - MAIN_H - STATUS_H - m.macros_h()))
+    std.f64.max(m.normal_dock(), std.f64.min(TALL_INSTRUMENT_H, m.h - LANES_Y - ROW_H - MAIN_H - STATUS_H - m.panel_keys_h() - m.macros_h()))
 }
 
 /// The height of an instrument's panel, without the macros.
@@ -237,7 +237,7 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
     }
     if m.wheel_notes(x, y, dx, dy, mods) { return true }
     if m.dock.is_some() && y >= m.h - STATUS_H - m.dock_h() && y < m.h - STATUS_H {
-        if x >= FILES_W && mods & 9 == 0 && m.wheel_handle(if dy == 0.0 { dx } else { dy }, mods & 2 != 0) {
+        if x >= FILES_W && mods & 9 == 0 && (m.wheel_handle(if dy == 0.0 { dx } else { dy }, mods & 2 != 0) || m.wheel_drawbar(if dy == 0.0 { dx } else { dy }, mods & 2 != 0)) {
             m.stale = true
             return true
         }

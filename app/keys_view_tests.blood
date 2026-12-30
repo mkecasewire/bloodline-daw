@@ -1,0 +1,269 @@
+/// Plays the panels of the Organ, the Electric piano and SF2 or SFZ instruments with pointer, wheel and keys.
+namespace app;
+
+// An organ or electric piano with every setting at its default.
+priv fn keys_rig(kind: u32) -> Rig {
+    let r = instrument_rig(kind)
+    for i in 0..16u32 { if catalog.param(kind, i) is .Some(p) { r.m.song.set_device_param(edited(r), i, p.default) } }
+    r.redraw()
+    r
+}
+
+// The middle of the cap of a bar at 0, and how far it goes to 8.
+priv fn bar_at(mut r: Rig, name: str) -> (f64, f64, f64) {
+    let b = r.control("Drawbar $name")
+    (b.0 + b.2 / 2.0, b.1 + BAR_TOP + CAP_H / 2.0, bar_way(b.3))
+}
+
+priv fn write_in(mut r: Rig, text: str) {
+    let field = ui.TextField {}
+    field.set(text)
+    if r.m.edit is .Some(e) { r.m.edit = .Some(Edit { what: e.what, field: move field, focused: true }) } else { assert false }
+    r.key(0, 13.0)
+}
+
+test "a drawbar follows the pointer down in whole steps, each pull one undo step" {
+    let r = keys_rig(catalog.ORGAN)
+    let before = r.m.song.save()
+    let (x, y, way) = bar_at(mut r, "4′")
+    r.drag(0, (x, y), (x, y + way * 0.6))
+    assert turned_to(r, 3) == 5.0
+    one_step(mut r, before)
+    // Up is less, and the ends hold.
+    let (x8, y8, _) = bar_at(mut r, "8′")
+    r.drag(0, (x8, y8 + way), (x8, y8 + way * 0.75))
+    assert turned_to(r, 2) == 6.0
+    r.drag(0, (x8, y8 + way), (x8, y8 - 400.0))
+    assert turned_to(r, 2) == 0.0
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    r.drag(SHIFT, (x, y), (x, y + way * 0.5))
+    assert std.f64.abs(turned_to(r, 3) - 0.4) < 0.02
+    one_step(mut r, before)
+    // Sideways does nothing.
+    r.drag(0, (x, y), (x + 60.0, y))
+    assert r.m.song.save() == before
+}
+
+test "a drawbar takes the keys, the wheel, a double click and a typed number" {
+    let r = keys_rig(catalog.ORGAN)
+    let before = r.m.song.save()
+    for (mods, code, to) in [(0u32, UP_KEY, 1.0f64), (SHIFT, UP_KEY, 0.1), (0, END_KEY, 8.0)] {
+        r.tab_to("Drawbar 2′")
+        r.key(mods, code)
+        assert turned_to(r, 5) == to
+        one_step(mut r, before)
+    }
+    r.tab_to("Drawbar 8′")
+    r.key(0, DOWN_KEY)
+    assert turned_to(r, 2) == 7.0
+    one_step(mut r, before)
+    let (x, y, _) = bar_at(mut r, "1′")
+    r.move_to(0, x, y)
+    assert r.m.wheel(x, y, 0.0, -100.0, 0) && turned_to(r, 8) == 1.0
+    r.redraw()
+    one_step(mut r, before)
+    r.m.song.set_device_param(edited(r), 2, 3.0)
+    r.redraw()
+    let (x8, y8, way) = bar_at(mut r, "8′")
+    r.twice((x8, y8 + way * 3.0 / 8.0))
+    assert turned_to(r, 2) == 8.0
+    let b = r.control("Drawbar 16′")
+    r.click(0, b.0 + b.2 / 2.0, b.1 + b.3 - 8.0)
+    write_in(mut r, "4.5")
+    assert turned_to(r, 0) == 4.5 && r.has_control_value("Drawbar 16′", "\u{1}slider\u{1}56\u{1}4.5")
+}
+
+test "a registration is written as numbers, and typing one sets all nine bars in one undo step" {
+    let r = keys_rig(catalog.ORGAN)
+    let before = r.m.song.save()
+    let id = edited(r)
+    assert r.m.registration(id) == "00 8000 000"
+    for text in ["88 8000 000", "888000000"] {
+        r.press_button("Registration")
+        assert r.m.edit is .Some(e) && e.focused
+        write_in(mut r, text)
+        assert r.m.registration(id) == "88 8000 000" && turned_to(r, 0) == 8.0 && turned_to(r, 1) == 8.0
+        one_step(mut r, before)
+    }
+    for text in ["", "88 8000 00", "88 8000 009", "88 8000 0000", "88 80a0 000", "88 80₂0 000"] {
+        r.press_button("Registration")
+        write_in(mut r, text)
+        assert r.m.song.save() == before && r.m.notice.contains("88 8000 000")
+        r.m.notice = ""
+    }
+    // Leaving it as it is adds no step, also with a bar between two numbers.
+    r.m.song.set_device_param(id, 0, 2.4)
+    let between = r.m.song.save()
+    r.redraw()
+    r.press_button("Registration")
+    r.key(0, 13.0)
+    assert r.m.song.save() == between
+}
+
+test "the speaker has one switch, and its picture turns only while the organ sounds" {
+    let r = keys_rig(catalog.ORGAN)
+    let before = r.m.song.save()
+    r.press_button("Fast")
+    assert turned_to(r, catalog.ORGAN_SPEED) == 1.0
+    one_step(mut r, before)
+    r.m.song.set_device_param(edited(r), 12, 0.5)
+    r.m.turn_rotor(0.1)
+    let still = r.m.rotor
+    r.m.turn_rotor(0.1)
+    assert r.m.rotor.at == still.at && !r.m.rotor.turns && r.m.rotor.speed == ROTOR_SLOW
+    let .Some(d) = r.m.dock else { assert false; return }
+    r.m.picked = []
+    r.m.track = .Some(d.track)
+    r.m.live_play.held[60] = true
+    assert r.m.live_track() == d.track
+    r.m.turn_rotor(0.1)
+    assert std.f64.abs(r.m.rotor.at - 0.08) < 1.0e-9 && r.m.rotor.turns
+    // It takes the spin time to reach the other speed.
+    r.m.song.set_device_param(edited(r), catalog.ORGAN_SPEED, 1.0)
+    r.m.turn_rotor(0.6)
+    assert std.f64.abs(r.m.rotor.speed - 3.6) < 1.0e-9
+    r.m.turn_rotor(0.7)
+    assert std.f64.abs(r.m.rotor.speed - ROTOR_FAST) < 1.0e-9
+    // Less movement, as the computer says.
+    let at = r.m.rotor.at
+    r.m.rotor.still = true
+    r.m.turn_rotor(0.1)
+    assert r.m.rotor.at == at && !r.m.rotor.turns
+    r.m.rotor.still = false
+    r.m.live_play.held[60] = false
+    r.m.turn_rotor(0.1)
+    assert !r.m.rotor.turns
+}
+
+test "every setting of both keyboards is there at every size, in the window, and takes both ends" {
+    for kind in [catalog.ORGAN, catalog.PIANO] { for keys in [false, true] { for (w, h) in [(1600.0f64, 1000.0f64), (1280.0, 720.0), (1024.0, 640.0), (800.0, 600.0)] {
+        let r = keys_rig(kind)
+        r.m.panel_keys.on = keys
+        r.m.w = w
+        r.m.h = h
+        r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+        r.redraw()
+        let seen: Vec<u32> = []
+        for page in 0..r.m.section_count(keys_sections(kind)) {
+            instrument_command(mut r.m, .Page { page })
+            r.redraw()
+            for i in 0..16u32 {
+                let .Some(p) = catalog.param(kind, i) else { continue }
+                if kind == catalog.ORGAN && i == catalog.ORGAN_SPEED {
+                    if !r.controls("Fast").is_empty() { seen.push(i) }
+                    continue
+                }
+                let all = r.controls(p.name)
+                if all.is_empty() { continue }
+                seen.push(i)
+                let (x, y, cw, ch) = all[0]
+                assert x >= FILES_W && x + cw <= w && y > r.m.dock_top() && y + ch <= r.m.dock_top() + r.m.editor_h()
+                r.tab_to(p.name)
+                r.key(0, END_KEY)
+                assert turned_to(r, i) == p.max
+                r.tab_to(p.name)
+                r.key(0, HOME)
+                assert turned_to(r, i) == p.min
+            }
+        }
+        assert seen.len() == if kind == catalog.ORGAN { 16 } else { 5 }
+    } } }
+}
+
+test "a drawbar with a lane follows it and refuses the hand, and its menu is that of the setting" {
+    let r = keys_rig(catalog.ORGAN)
+    let of = r.m.setting_control(edited(r), 3)
+    assert r.m.song.set_lane_points(of, [session.Point { beat: 0.0, value: 4.0 }])
+    r.redraw()
+    assert r.has_control_value("Drawbar 4′", "\u{1}slider\u{1}50\u{1}4") && r.m.registration(edited(r)) == "00 8400 000"
+    let before = r.m.song.save()
+    let (x, y, way) = bar_at(mut r, "4′")
+    r.drag(0, (x, y + way / 2.0), (x, y + way))
+    assert r.m.song.save() == before && r.m.notice.contains("follows its automation lane")
+    on(mut r.m, .Context { area: .Drawbar { id: edited(r), index: 3 }, x, y }, ui.Cmds.new())
+    assert r.m.menu is .Control { of: a, .. } && a == of
+}
+
+test "a macro moves a drawbar, which shows where it is" {
+    let r = keys_rig(catalog.ORGAN)
+    let of = r.m.setting_control(edited(r), 3)
+    let .Some(macro) = r.m.song.move_by(of, .None, .None) else { assert false; return }
+    assert r.m.song.set_macro(macro, 0.75)
+    r.redraw()
+    assert turned_to(r, 3) == 6.0 && r.has_control_value("Drawbar 4′", "\u{1}slider\u{1}75\u{1}6")
+    assert r.m.registration(edited(r)) == "00 8600 000"
+}
+
+test "the pictures of the electric piano follow its settings" {
+    // Soft and in line with the pickup is a plain tone; hard adds a short bell, beside the pickup an octave.
+    let plain = tine_wave(0.0, 0.0)
+    assert std.f64.abs(plain[10] - 0.62) < 1.0e-9 && std.f64.abs(plain[30] + 0.62) < 1.0e-9
+    assert std.f64.abs(tine_wave(1.0, 0.0)[3] - plain[3]) > 0.02 && std.f64.abs(tine_wave(0.0, 1.0)[5] - plain[5]) > 0.05
+    let flat = tremolo_line(0.0, 4.0)
+    assert !flat.view_of().any({ x => x != flat[0] })
+    let deep = tremolo_line(1.0, 1.0)
+    assert std.f64.abs(deep[50] + 1.0) < 1.0e-9 && std.f64.abs(deep[150] - 0.9) < 1.0e-9
+    for (a, b) in [(0.0f64, 0.1f64), (1.0, 12.0), (0.5, 4.0)] { for x in tremolo_line(a, b) { assert x >= -1.0 && x <= 1.0 } }
+}
+
+priv const STYLES_FILE: str = "[{\"path\":\"b.sfz\",\"text\":\"<control> label_cc20=Bow <global> sample=low.wav cutoff_oncc20=100 cutoff=900\\n<region> sw_last=24 sw_label=Long lokey=36 hikey=59\\n<region> sw_last=25 sw_label=Short lokey=60 hikey=96 lovel=64\"}]"
+
+priv fn file_rig(w: f64, h: f64, text: str) -> Rig {
+    let r = Rig.new()
+    r.m.w = w
+    r.m.h = h
+    r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+    assert r.m.open_sampled(1, "Keys", std.bytes.of_str(text), 0)
+    let id = r.m.song.begin_sample("Keys: tone", 8000.0, 1, 4000) ?? 0
+    assert r.m.song.feed_sample(id, Vec.filled<f32>(4000, 0.5), [])
+    assert r.m.add_sampled([id], [0.0, -1.0, -1.0])
+    for t in r.m.song.project().tracks { if t.instrument is .Some(x) && x.kind == catalog.SAMPLED { open_instrument(mut r.m, t.id); break } }
+    r.redraw()
+    assert r.m.song.device(edited(r)) is .Some(x) && x.kind == catalog.SAMPLED
+    r
+}
+
+test "a file shows its zones, its styles as buttons and its sliders as knobs, by their names" {
+    for (w, h) in [(1600.0f64, 1000.0f64), (1024.0, 640.0)] {
+        let r = file_rig(w, h, STYLES_FILE)
+        let .Some(d) = r.m.song.device(edited(r)) else { assert false; return }
+        assert zone_boxes(d) == [(36i32, 59i32, 0.0f64, 127.0f64), (60, 96, 64.0, 127.0)] && zone_ends(d) == .Some((36, 96))
+        let before = r.m.song.save()
+        let shorts = r.controls("Short")
+        let (x, y, cw, ch) = shorts[shorts.len() - 1]
+        r.click(0, x + cw / 2.0, y + ch / 2.0)
+        assert turned_to(r, catalog.SAMPLED_STYLE) == 1.0
+        one_step(mut r, before)
+        r.tab_to("Bow")
+        r.key(0, END_KEY)
+        assert turned_to(r, catalog.SAMPLED_SLIDER) == 1.0
+        one_step(mut r, before)
+        for name in ["Tune", "Release length", "Velocity", "Level"] {
+            r.tab_to(name)
+            r.key(0, HOME)
+            assert r.m.song.save() != before
+            r.key(CTRL, 122.0)
+        }
+    }
+}
+
+test "many styles go on over columns and pages, and none is left out" {
+    let text = "[{\"path\":\"b.sfz\",\"text\":\"<global> sample=low.wav lokey=36"
+    for i in 0..40u64 { text.push("\\n<region> sw_last=$i sw_label=Way$i") }
+    text.push("\"}]")
+    let r = file_rig(1024.0, 640.0, text)
+    let .Some(d) = r.m.song.device(edited(r)) else { assert false; return }
+    let x = d.to_owned()
+    assert style_keys(x).len() == 40
+    let found = 0u64
+    for page in 0..r.m.section_count(sampled_sections(r.m, x)) {
+        instrument_command(mut r.m, .Page { page })
+        r.redraw()
+        for i in 0..40u64 { for (left, top, w, h) in r.controls("Way$i") {
+            assert left >= FILES_W && left + w <= 1024.0 && top + h <= r.m.dock_top() + r.m.editor_h()
+            found += 1
+        } }
+    }
+    assert found == 40
+}

@@ -159,6 +159,7 @@ const EFFECT = {
   leaveLate: 191,
   clicks: 194,
   soundNote: 193,
+  playKey: 232,
   tuner: 90,
   video: 80,
   drumSteps: 121,
@@ -983,6 +984,7 @@ try {
   if (Number.isFinite(notesHeight)) opened.exports.app_notes_height(opened.handle, notesHeight)
   const instrumentHeight = settings.get('instrumentHeight')
   if (Number.isFinite(instrumentHeight)) opened.exports.app_instrument_height(opened.handle, instrumentHeight)
+  opened.exports.app_panel_keys(opened.handle, settings.get('panelKeys') === false ? 0 : 1)
   const ruler = settings.get('ruler')
   if (ruler === 0 || ruler === 1 || ruler === 2) opened.exports.app_ruler_mode(opened.handle, ruler)
   const keys = settings.get('shortcuts')
@@ -1051,11 +1053,8 @@ function selectPreview() {
   clipJobs.select(audio.preview, ideas.playing() || builtin.playing() || beats.playing() || mySounds.playing() || ui.exports.app_preview_sample(ui.handle))
 }
 
-function update() {
-  if (restoring) return
-  selectPreview()
-  spectrum(ui)
-  for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
+/** Tells the keys which track they play, and returns the revision of the song. */
+function aimKeys() {
   const track = ui.exports.app_live_track(ui.handle)
   // The notes on the track before end first, through its own effects.
   livePlay.setTrack(track)
@@ -1063,6 +1062,15 @@ function update() {
   // Their lanes can be long, so they are read only when they may have changed.
   if (notesSeen !== `${track}:${now}`) changeNotes(track)
   notesSeen = `${track}:${now}`
+  return now
+}
+
+function update() {
+  if (restoring) return
+  selectPreview()
+  spectrum(ui)
+  for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
+  const now = aimKeys()
   if (now === revision) return
   problems.step('edit')
   revision = now
@@ -1292,6 +1300,9 @@ function perform(effect, argument) {
     case EFFECT.checkMix: return startCheck()
     case EFFECT.stopCheck: return stopCheck()
     case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
+    case EFFECT.playKey:
+      aimKeys()
+      return livePlay.press(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
     case EFFECT.useKeys: return livePlay.useKeys(!!argument)
     case EFFECT.useMidi: return settle(useMidi())
     case EFFECT.guide: return openGuide()
@@ -1728,6 +1739,7 @@ function saveBeforeLeaving() {
   settings.set('carryLanes', !!exports.app_carry(handle, 2))
   settings.set('notesHeight', exports.app_notes_height(handle, -1))
   settings.set('instrumentHeight', exports.app_instrument_height(handle, -1))
+  settings.set('panelKeys', !!exports.app_panel_keys(handle, 2))
   settings.set('ruler', exports.app_ruler_mode(handle, 3))
   const view = { zoom: exports.app_view(handle, 0), left: exports.app_view(handle, 1), top: exports.app_view(handle, 2) }
   if (validView(view)) settings.set('arrangement', view)

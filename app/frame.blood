@@ -25,7 +25,7 @@ priv fn size(x: f32) -> f64 { if x > 0.0 && x < 100000.0 { x.to_f64() } else { 0
 @export("open_surface")
 pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
     std.hot.box_new<State>(State {
-        model: Model.new(size(width), size(height))
+        model: Model { rotor: Rotor { still: reduced }, ..Model.new(size(width), size(height)) }
         surface: ui.web.Surface.open_with_capacity<app.Msg>(controls_for(size(width), size(height)), width, height, reduced)
         arg: 0.0
         repaint: .None
@@ -57,7 +57,7 @@ pub fn step_surface(
     }
     let h = s.surface.step_with(mut s.model, now_ns, kind, mods, a, b, draw, on)
     // The playhead moves on every frame, and so does the view while a drag scrolls it.
-    if s.model.clock.playing || s.model.drag_scrolls() || s.model.notes_scroll() { h.wakeup = .Now }
+    if s.model.clock.playing || s.model.drag_scrolls() || s.model.notes_scroll() || s.model.rotor.turns { h.wakeup = .Now }
     ui.web.write_header(h, mut header)
 }
 

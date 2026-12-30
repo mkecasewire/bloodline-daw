@@ -293,7 +293,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let name = m.sound_label(x)
     let total = if x.kind == catalog.DRUMS { catalog.PAD_PARAMS.to_u64() } else { x.params.len() }
     // Sections break into pages of their own.
-    let pages = if x.kind == catalog.STRINGS { m.section_count(strings_sections()) } else { rows_of(total, page_size(m, x.kind)) }
+    let pages = if x.kind == catalog.STRINGS { m.section_count(strings_sections()) } else if is_keys(x.kind) { m.section_count(keys_sections(x.kind)) } else { rows_of(total, page_size(m, x.kind)) }
     let page = std.num.min(d.page.to_u64(), pages - 1)
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         button(mut v, "kind", catalog.kind_name(x.kind) ?? "", .Field, 116.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
@@ -313,6 +313,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
             button(mut v, "more", "More", .Plain, 54.0, 23.0, false, Msg.Instrument { msg: .Page { page: (page + 1) % pages } })
         }
     }
+    if is_keys(x.kind) { draw_keyboards(mut v, m, d, m.heard(x)); return }
     if x.kind == catalog.STRINGS { draw_strings(mut v, m, d, x) } else { draw_fields(mut v, m, d, x) }
 }
 
@@ -516,14 +517,14 @@ priv fn sample_touch(mut m: Model, t: Touch) -> bool {
     let dropped = if drag.moved && clip_to_sampler(m, drag, t) { drag.grab.clip() } else { Option<u32>.None }
     if !d.instrument || t.x < 0.0 { return false }
     let y = t.y - (m.h - STATUS_H - m.dock_h() + 1.0 + TABS_H)
-    if t.y >= m.h - STATUS_H || (y < 0.0 && dropped.is_none()) { return false }
+    if t.y >= m.dock_top() + m.editor_h() || (y < 0.0 && dropped.is_none()) { return false }
     let grab = drag.grab
     if !(grab is .File { .. } | .Builtin { .. }) && dropped.is_none() { return false }
     let kind = if m.song.device(d.device) is .Some(dev) { dev.kind } else { return false }
     if kind != catalog.SAMPLER && kind != catalog.DRUMS && kind != catalog.GRANULAR { return false }
     m.cancel_drag()
     let left = t.x >= 8.0 && t.x < FILES_W - 8.0
-    let file = left && t.y >= m.h - STATUS_H - 58.0
+    let file = left && t.y >= m.dock_top() + m.editor_h() - 58.0
     if kind == catalog.DRUMS {
         let layers = PAD_TOP + 4.0 * PAD_H + 21.0
         if left && y >= PAD_TOP && y < PAD_TOP + 4.0 * PAD_H {
@@ -557,7 +558,7 @@ priv fn sample_menu(mut v: ui.View<Msg>, m: Model, page: u64) {
     let w = 260.0
     let h = rows.to_f64() * ITEM_H
     // An instrument has its files at the left edge, the room effect a button above its settings.
-    let (left, top): (f64, f64) = if d.instrument { (8.0, m.h - STATUS_H - 34.0 - h) } else { (m.w - 150.0 - w, std.f64.max(8.0, m.dock_top() + TABS_H - h)) }
+    let (left, top): (f64, f64) = if d.instrument { (8.0, m.dock_top() + m.editor_h() - 34.0 - h) } else { (m.w - 150.0 - w, std.f64.max(8.0, m.dock_top() + TABS_H - h)) }
     panel(mut v, m, left, top, w, h) { mut v =>
         if first > 0 { item(mut v, "prev", "Previous files", w, false, Msg.Open { menu: .Instrument { menu: .Samples { page: page - 1 } } }) }
         for i in first..end {

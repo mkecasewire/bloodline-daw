@@ -1,0 +1,218 @@
+/// Two octaves of keys below the panel of every instrument. They play it with the pointer and show the notes that sound.
+/// `Model.editor_h` stays the height that an instrument has for itself: the keys come below it, as the macros do.
+namespace app;
+
+/// Request to the host: play this key, or end it; see docs/architecture.md.
+priv const PLAY_KEY: u32 = 232
+
+/// What the keys take below an instrument, in pixels.
+pub const PANEL_KEYS_H: f64 = 56.0
+
+priv const KEYS_TOP: f64 = 5.0
+priv const WHITE_H: f64 = 47.0
+priv const BLACK_H: f64 = 28.0
+/// Semitones from the first key to the last, a C at both ends.
+priv const LAST_KEY: i32 = 24
+priv const WHITE_COUNT: f64 = 15.0
+priv const WHITE_STEPS: [i32; 7] = [0, 2, 4, 5, 7, 9, 11]
+/// The black keys of an octave, with the number of white ones to the left.
+priv const BLACK_STEPS: [(i32, f64); 5] = [(1, 1.0), (3, 2.0), (6, 4.0), (8, 5.0), (10, 6.0)]
+
+@derive(Copy, Eq)
+pub enum PanelKeysMsg { Toggle, Octave { up: bool } }
+
+/// The host keeps `on` with the person's settings. The song has none of it.
+@derive(Copy)
+pub struct PanelKeys {
+    pub on: bool = false
+    /// Octaves up or down from where the keys of an instrument begin.
+    pub shift: i32 = 0
+    /// What the host was last asked to play.
+    pub sent: f64 = -1.0
+}
+
+/// The height of the keys: 0 while they are switched off, and in a window too low for them and the whole instrument.
+pub fn Model.panel_keys_h(m: Model) -> f64 {
+    let shown = m.panel_keys.on && m.dock is .Some(d) && d.instrument && d.device != 0
+    if shown && m.panel_keys_fit() { PANEL_KEYS_H } else { 0.0 }
+}
+
+priv fn Model.panel_keys_fit(m: Model) -> bool {
+    m.h - LANES_Y - ROW_H - MAIN_H - STATUS_H - m.macros_h() >= m.normal_dock() + PANEL_KEYS_H
+}
+
+/// Handles a message of the keys.
+pub fn Model.on_panel_keys(mut m: Model, msg: PanelKeysMsg) {
+    match msg {
+        .Toggle => {
+            m.panel_keys.on = !m.panel_keys.on
+            if m.panel_keys.on && !m.panel_keys_fit() { m.notice = "The window is too low for the keys. They show once it is higher." }
+            m.list_grid()
+            m.clamp_view()
+        }
+        .Octave { up } => {
+            let by: i32 = if up { 1 } else { -1 }
+            let first = m.first_key()
+            m.panel_keys.shift += by
+            // At the ends of the range nothing moves, and the way back stays short.
+            if m.first_key() == first { m.panel_keys.shift -= by }
+        }
+    }
+}
+
+/// The track whose instrument is open.
+pub fn Model.panel_track(m: Model) -> Option<view session.Track> {
+    let .Some(d) = m.dock else { return .None }
+    if d.instrument { m.song.track(d.track) } else { .None }
+}
+
+// The lowest key: C3, or where the drums or the recordings of a file are.
+priv fn Model.first_key(m: Model) -> i32 {
+    let first: i32 = 48
+    if m.panel_track() is .Some(t) && t.instrument is .Some(x) {
+        if x.kind == catalog.DRUMS { first = 36 }
+        if x.kind == catalog.SAMPLED && zone_ends(x) is .Some((low, high)) && (high < 48 || low > 72) { first = low / 12 * 12 }
+    }
+    std.num.clamp(first + 12 * m.panel_keys.shift, 0, 96)
+}
+
+// Which keys make a sound. All do, except on drums and on a file that leaves some out.
+priv fn sounds(x: session.Device) -> [bool; 128] {
+    let out = [x.kind != catalog.DRUMS && x.kind != catalog.SAMPLED; 128]
+    if x.kind == catalog.DRUMS { for i in 36..52u64 { out[i] = true } }
+    if x.kind == catalog.SAMPLED {
+        for z in zone_boxes(x) { for i in z.0..z.1 + 1 { out[i.to_u64()] = true } }
+        // These choose how the others play.
+        for (key, _) in style_keys(x) { if key >= 0 && key < 128 { out[key.to_u64()] = true } }
+    }
+    out
+}
+
+// Playing
+
+/// The width of a white key.
+pub fn Model.white_wide(m: Model) -> f64 { std.f64.clamp(std.f64.floor((m.w - FILES_W - 24.0) / WHITE_COUNT), 18.0, 56.0) }
+
+/// The key at a point of the surface.
+pub fn Model.key_here(m: Model, x: f64, y: f64) -> Option<i32> {
+    if m.panel_keys_h() == 0.0 { return .None }
+    let down = y - m.dock_top() - m.editor_h() - KEYS_TOP
+    let w = m.white_wide()
+    let along = (x - FILES_W - 12.0) / w
+    if down < 0.0 || down >= WHITE_H || !(along >= 0.0 && along < WHITE_COUNT) { return .None }
+    let place = along.to_i32()
+    let (octave, inside) = (place / 7, along - (place / 7 * 7).to_f64())
+    let step = WHITE_STEPS[(place % 7).to_u64()]
+    if down < BLACK_H && octave < 2 {
+        for (black, after) in BLACK_STEPS { if std.f64.abs(inside - after) * w <= black_w(w) / 2.0 { step = black } }
+    }
+    .Some(m.first_key() + 12 * octave + step)
+}
+
+priv fn black_w(white: f64) -> f64 { std.f64.floor(white * 0.6) }
+
+/// The key that the pointer holds. It comes from the press itself, so there is none once the press has ended, the pointer
+/// has left the keys, or the panel is closed.
+pub fn Model.panel_key(m: Model) -> Option<i32> {
+    if !(m.drag is .Some(d) && d.grab is .Key) { return .None }
+    let .Some(t) = m.panel_track() else { return .None }
+    if t.instrument.is_none() || t.frozen.is_some() { return .None }
+    if m.drag is .Some(d) { m.key_here(d.at.x, d.at.y) } else { .None }
+}
+
+/// Asks the host for the key that is held, once for each change.
+pub fn Model.sound_panel_key(mut m: Model) {
+    // A take of notes from another track has the say.
+    let here = m.dock is .Some(d) && d.track == m.live_track()
+    let now = if here && m.panel_key() is .Some(pitch) { pitch.to_f64() * 128.0 + std.f64.max(1.0, std.f64.round(m.live_play.velocity * 127.0)) } else { -1.0 }
+    if now == m.panel_keys.sent { return }
+    m.panel_keys.sent = now
+    m.ask(PLAY_KEY, now)
+}
+
+/// The keys that sound on the track of the open instrument: those held on any keyboard, and the notes of the song.
+pub fn Model.sounding_keys(m: Model) -> [bool; 128] {
+    let out = [false; 128]
+    let .Some(t) = m.panel_track() else { return out }
+    if m.live_track() == t.id { out = m.live_play.held }
+    let p = m.song.project()
+    if !m.clock.playing || m.playing(t.id).now != 0.0 || !p.audible(t) { return out }
+    let beat = m.playhead()
+    for c in p.clips {
+        if c.track != t.id || beat < c.start || beat >= c.start + c.dur { continue }
+        let at = beat - c.start + c.offset
+        for n in m.song.clip_notes(c.id) ?? [] {
+            if !n.mute && n.start <= at && at < n.start + n.length && n.pitch >= 0 && n.pitch < 128 { out[n.pitch.to_u64()] = true }
+        }
+    }
+    out
+}
+
+// Drawing
+
+/// The switch for the keys, beside **Close**.
+priv fn panel_keys_button(mut v: ui.View<Msg>, m: Model) {
+    let on = m.panel_keys.on
+    button(mut v, "keys", "Keyboard", if on { .On } else { .Plain }, 72.0, 23.0, false, Msg.PanelKeys { msg: .Toggle })
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if on && !m.panel_keys_fit() { "The window is too low for the keys." } else { "Two octaves of keys below the instrument" })
+}
+
+/// The keys, `panel_keys_h` high.
+priv fn draw_panel_keys(mut v: ui.View<Msg>, m: Model) {
+    if m.panel_keys_h() == 0.0 { return }
+    let .Some(t) = m.panel_track() else { return }
+    let .Some(x) = t.instrument else { return }
+    let first = m.first_key()
+    v.row("panel-keys", ui.Box { h: px(PANEL_KEYS_H) }) { mut v =>
+        let side = fill(mut v, FIELD)
+        v.stack("side", ui.Box { w: px(FILES_W), h: .Fill, style: side }) { mut v =>
+            block(mut v, 0.0, 0.0, FILES_W, 1.0, rgb(SOFT_RULE))
+            block(mut v, FILES_W - 1.0, 0.0, 1.0, PANEL_KEYS_H, rgb(RULE))
+            write(mut v, "${pitch_text(first)} to ${pitch_text(first + LAST_KEY)}", 10.0, 21.0, 74.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+            v.row("octaves", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 4.0, pad: ui.Insets { left: 86.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                button(mut v, "down", "Lower", if first > 0 { .Plain } else { .Off }, 52.0, 23.0, false, Msg.PanelKeys { msg: .Octave { up: false } })
+                v.describe(0, "The keys an octave lower")
+                button(mut v, "up", "Higher", if first < 96 { .Plain } else { .Off }, 52.0, 23.0, false, Msg.PanelKeys { msg: .Octave { up: true } })
+                v.describe(0, "The keys an octave higher")
+            }
+        }
+        v.stack("piano", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            block(mut v, 0.0, 0.0, m.w - FILES_W, 1.0, rgb(SOFT_RULE))
+            draw_two_octaves(mut v, first, m.white_wide(), sounds(x), m.sounding_keys())
+        }
+        v.on_input(|move e| { pointer(m, e, .Key) })
+    }
+}
+
+priv fn draw_two_octaves(mut v: ui.View<Msg>, first: i32, w: f64, has: [bool; 128], on: [bool; 128]) {
+    block(mut v, 12.0, KEYS_TOP, w * WHITE_COUNT + 1.0, WHITE_H, rgb(BUTTON_EDGE))
+    for i in 0..WHITE_COUNT.to_u64() {
+        let pitch = first + (i / 7).to_i32() * 12 + WHITE_STEPS[i % 7]
+        let at = 12.0 + w * i.to_f64()
+        let held = on[pitch.to_u64()]
+        block(mut v, at + 1.0, KEYS_TOP + 1.0, w - 1.0, WHITE_H - 2.0, rgb(if held { ON } else if has[pitch.to_u64()] { IVORY } else { BASE }))
+        if i % 7 == 0 { write(mut v, pitch_text(pitch), at, KEYS_TOP + WHITE_H - 17.0, w, 14.0, if held { WHITE } else { DIM_TEXT }, ui.Font.aligned(11.0, 0, .Center)) }
+    }
+    let wide = black_w(w)
+    for octave in 0..2i32 {
+        for (step, after) in BLACK_STEPS {
+            let pitch = (first + 12 * octave + step).to_u64()
+            let at = 12.0 + std.f64.round(w * (after + 7.0 * octave.to_f64()) - wide / 2.0)
+            block(mut v, at, KEYS_TOP, wide, BLACK_H, rgb(BUTTON_EDGE))
+            block(mut v, at + 1.0, KEYS_TOP, wide - 2.0, BLACK_H - 1.0, rgb(if on[pitch] { ON } else if has[pitch] { EBONY } else { SOFT_RULE }))
+        }
+    }
+}
+
+/// Whether the keys below an instrument are switched on, for the host to keep: 1 and 0 set it, others only ask.
+@export("app_panel_keys")
+pub fn app_panel_keys(handle: u64, set: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if set <= 1 {
+        s.model.panel_keys.on = set == 1
+        s.model.stale = true
+    }
+    s.model.panel_keys.on
+}

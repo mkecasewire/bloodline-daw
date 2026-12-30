@@ -47,6 +47,8 @@ priv fn chosen_track(m: Model) -> Option<u32> {
 /// The track whose instrument is played by hand, 0 for none.
 pub fn Model.live_track(m: Model) -> u32 {
     if (m.taking() || m.cell_taking()) && m.rec.keys is .Some(id) { return id }
+    // The keys below an instrument play that one, whatever is chosen.
+    if m.panel_key().is_some() && m.dock is .Some(d) { return d.track }
     if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.instrument.is_some() && t.frozen.is_none() { id } else { 0 }
 }
 
@@ -191,7 +193,7 @@ pub fn app_live_note(handle: u64, pitch: u32, on: bool) -> bool {
     defer { std.hot.box_put<State>(handle, move s) }
     if pitch > 127 { return false }
     s.model.live_play.held[pitch.to_u64()] = on
-    if s.model.live_play.on { s.model.stale = true }
+    if s.model.live_play.on || s.model.panel_keys_h() > 0.0 { s.model.stale = true }
     true
 }
 

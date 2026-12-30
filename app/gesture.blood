@@ -166,6 +166,8 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .NotesEdge => .NotesEdge
         .InstrumentEdge => .InstrumentEdge
         .Handle { id, across, up } => .Handle { id, across, up }
+        .Drawbar { id, index } => .Drawbar { id, index }
+        .Key => .Key
     }
     if grab is .Head { id } | .Strip { id } && (t.shift || t.cmd) {
         m.choose_more(id, t.shift)
@@ -176,6 +178,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if grab is .NotesEdge { m.toggle_tall_notes(); return }
         if grab is .InstrumentEdge { m.toggle_tall_instrument(); return }
         if grab is .Handle { id, across, up } { m.reset_handle(id, across, up); return }
+        if grab is .Drawbar { id, index } { m.reset_handle(id, .None, .Some(index)); return }
         if grab is .Head { id } {
             // Unlike the FX button, a second double click leaves the panel open.
             if m.dock is .Some(d) && d.track == id { return }
@@ -212,6 +215,8 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         clips: m.song.project().clips.clone(), picked: m.picked.clone(), heights: m.heights.clone(), notes_h: if grab is .InstrumentEdge { m.editor_h() } else { m.notes_h() }, end: m.end()
         steps: if grab is .Steps { m.open_steps() } else { [] }
     })
+    // A key of the panel changes nothing in the song.
+    if grab is .Key { return }
     m.song.begin()
     m.grasp(grab)
     match grab {
@@ -242,6 +247,7 @@ priv fn drag_to(mut m: Model, t: Touch) {
     if d.grab is .Steps && !m.draws_points() { draw_across(mut d.steps, d.at, t) }
     let reached = m.on_launch_button(t.x, t.y) && !m.on_launch_button(d.at.x, d.at.y)
     d.at = t
+    if d.grab is .Key { m.drag = .Some(move d); return }
     d.entered = d.entered || m.on_lanes(t.x, t.y)
     let far = std.f64.abs(t.x - d.x) >= CLICK_PX || std.f64.abs(t.y - d.y) >= CLICK_PX
     if !d.moved && !far && !(d.grab is .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .Steps) {
@@ -370,6 +376,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         }
         .Setting { id, index, strip } => m.drag_setting(id, index, strip, d, t)
         .Handle { id, across, up } => m.drag_handle(id, across, up, d, t)
+        .Drawbar { id, index } => m.pull_drawbar(id, index, d, t)
         .Band { id, band } => m.drag_band(id, band, d, t)
         .Device { .. } => if !m.drag_to_track(t) { m.drag_device(t.y) }
         .Steps => m.drag_steps(if m.draws_points() { bend(d.steps, d.x, d.y, t) } else { d.steps.clone() })

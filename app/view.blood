@@ -175,6 +175,8 @@ pub fn status_text(m: Model) -> str {
         .InstrumentEdge => "Drag up or down to change the height of the instrument. Double-click to switch between tall and normal."
         .Handle { up, .. } if up.is_some() => "Drag up or down to change, or turn the wheel; hold Shift first for fine changes. Double-click to reset. Click a number to type it."
         .Handle { .. } => "Drag sideways to change, or turn the wheel; hold Shift first for fine changes. Double-click to reset."
+        .Drawbar { .. } => "Pull down for more, push up for less; hold Shift first for fine changes. Double-click to reset. Click the number to type it."
+        .Key => "Press a key to hear the instrument, or drag along the keys."
         .NotesEdge => "Drag up or down to change the height of the note editor. Double-click to switch between tall and normal."
         .Fold { .. } => "Click to fold or open the track. Alt+click folds or opens all of them."
         .Knob { .. } => "Drag to change. Double-click to reset."
@@ -201,7 +203,7 @@ pub fn Model.cursor(m: Model) -> u32 {
         .HeadEdge { .. } | .NotesEdge | .InstrumentEdge => 4
         .Body { .. } | .Lane | .TakeLane { .. } | .Detail { .. } => 5
         .Ruler | .MapBox => 6
-        .Tempo | .Fader { .. } | .Handle { across: .None, .. } => 7
+        .Tempo | .Fader { .. } | .Drawbar { .. } | .Handle { across: .None, .. } => 7
         .Handle { .. } => 1
         _ => 0
     }
@@ -233,7 +235,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
             let (row, i) = m.setting_place(id, index)
             page.child("effects").child("parts").child("editor").child("body").child("fields").child("row").index(row).child("cell").index(i).child("typing")
         }
-        .Turned { home, .. } => home
+        .Turned { home, .. } | .Drawbars { home, .. } => home
         .Delay { .. } => ui.Id.root().child("root").child("menu").child("place").child("box").child("delay").child("value")
         .Part { id } => page.child("middle").child("timeline").child("ruler").child("part").index(id.to_u64())
         .ClipName { id } if m.song.cell_of(id).is_some() => if m.menu is .CellDetails { cell_settings_id().child("title") } else { page.child("middle").child("launcher").child("title") }

@@ -345,6 +345,7 @@ priv fn Model.roll_clips(m: Model, ids: Vec<u32>) -> Vec<RollClip> {
 
 /// Asks the host for the note that is held in the editor, once for each change. A recording hears only what is played.
 pub fn Model.sound_written(mut m: Model) {
+    m.sound_panel_key()
     let now = if m.notes is .Some(n) && n.roll.sounding() is .Some((pitch, velocity)) && !m.taking() && m.live_track() != 0 {
         pitch.to_f64() * 128.0 + std.f64.round(velocity * 127.0)
     } else { -1.0 }

@@ -1,0 +1,141 @@
+/// Plays the keys below an instrument with the pointer. A note that was started must always end.
+namespace app;
+
+priv fn with_keys(kind: u32) -> Rig {
+    let r = instrument_rig(kind)
+    r.m.panel_keys.on = true
+    r.redraw()
+    assert r.m.panel_keys_h() == PANEL_KEYS_H
+    r.m.effects = []
+    r
+}
+
+// What the host was asked to play since the last time: a key, or "-" for its end.
+priv fn played(mut r: Rig) -> str {
+    let out = [if x < 0.0 { "-" } else { pitch_text((x / 128.0).to_i32()) } for (e, x) in r.m.effects if e == PLAY_KEY]
+    r.m.effects = []
+    std.text.join(out, " ")
+}
+
+// A point on white key `i`, below the black ones.
+priv fn white(r: Rig, i: u64) -> (f64, f64) {
+    (FILES_W + 12.0 + r.m.white_wide() * (i.to_f64() + 0.5), r.m.dock_top() + r.m.editor_h() + 45.0)
+}
+
+test "a press plays a key, a slide goes to the next one, and letting go ends it" {
+    let r = with_keys(catalog.ORGAN)
+    let before = r.m.song.save()
+    let (c, e) = (white(r, 0), white(r, 2))
+    r.press(0, c.0, c.1)
+    assert played(mut r) == "C3" && r.m.panel_key() == .Some(48)
+    r.move_to(0, c.0 + 1.0, c.1)
+    assert played(mut r) == ""
+    r.move_to(0, e.0, e.1)
+    assert played(mut r) == "E3"
+    r.lift(0, e.0, e.1)
+    assert played(mut r) == "-" && r.m.panel_key().is_none()
+    // The black key between the first two, and the last C.
+    let between = c.0 + r.m.white_wide() / 2.0
+    r.click(0, between, c.1 - 30.0)
+    assert played(mut r) == "C#3 -"
+    let last = white(r, 14)
+    r.click(0, last.0, last.1)
+    assert played(mut r) == "C5 -"
+    assert r.m.song.save() == before
+}
+
+test "a held key ends when the pointer leaves the keys, the panel closes, or something else opens" {
+    let r = with_keys(catalog.PIANO)
+    let c = white(r, 0)
+    r.press(0, c.0, c.1)
+    r.move_to(0, c.0, c.1 - 300.0)
+    assert played(mut r) == "C3 -"
+    // Back on the keys the hand still plays.
+    r.move_to(0, c.0, c.1)
+    assert played(mut r) == "C3"
+    r.move_to(0, 20.0, 20.0)
+    r.lift(0, 20.0, 20.0)
+    assert played(mut r) == "-"
+    for way in 0..5u64 {
+        let r = with_keys(catalog.PIANO)
+        r.press(0, c.0, c.1)
+        assert played(mut r) == "C3"
+        let msg: Msg = match way {
+            0 => .CloseEffects
+            1 => .PanelKeys { msg: .Toggle }
+            2 => .Escape
+            3 => .Device { msg: .Remove }
+            _ => .Undo
+        }
+        on(mut r.m, move msg, ui.Cmds.new())
+        r.redraw()
+        if r.m.panel_key().is_some() { r.lift(0, c.0, c.1) }
+        assert played(mut r) == "-"
+    }
+}
+
+test "the keys take 56 pixels below every instrument, and no view loses height to them" {
+    for kind in catalog.INSTRUMENTS {
+        if kind == catalog.SAMPLED { continue }
+        let r = instrument_rig(kind)
+        let (room, high, all) = (r.m.section_room(), r.m.editor_h(), r.m.dock_h())
+        assert r.m.panel_keys_h() == 0.0
+        r.press_button("Keyboard")
+        assert r.m.panel_keys_h() == 56.0 && r.m.dock_h() == all + 56.0
+        assert r.m.section_room() == room && r.m.editor_h() == high
+        r.press_button("Keyboard")
+        assert r.m.dock_h() == all
+        // The effects have none.
+        r.press_button("Keyboard")
+        r.press_button("Effects")
+        assert r.m.panel_keys_h() == 0.0
+    }
+}
+
+test "in a low window the keys hide by themselves and come back" {
+    let r = with_keys(catalog.ORGAN)
+    r.m.h = 480.0
+    assert r.m.panel_keys_h() == 0.0 && r.m.panel_keys.on
+    r.m.h = 640.0
+    assert r.m.panel_keys_h() == 56.0
+    // A tall panel leaves room for one track.
+    r.m.set_instrument_h(480.0)
+    assert r.m.dock_top() >= LANES_Y + ROW_H
+}
+
+test "the octave goes up and down to the ends of the range and straight back" {
+    let r = with_keys(catalog.ORGAN)
+    r.press_button("Higher")
+    let c = white(r, 0)
+    r.click(0, c.0, c.1)
+    assert played(mut r) == "C4 -"
+    for _ in 0..20u32 { r.m.on_panel_keys(.Octave { up: true }) }
+    r.redraw()
+    let last = white(r, 14)
+    r.click(0, last.0, last.1)
+    assert played(mut r) == "C9 -"
+    for _ in 0..20u32 { r.m.on_panel_keys(.Octave { up: false }) }
+    r.click(0, c.0, c.1)
+    assert played(mut r) == "C-1 -"
+    r.m.on_panel_keys(.Octave { up: true })
+    r.click(0, c.0, c.1)
+    assert played(mut r) == "C0 -"
+}
+
+test "the keys show notes held anywhere and those of the song at the playhead" {
+    let r = with_keys(catalog.ORGAN)
+    let .Some(d) = r.m.dock else { assert false; return }
+    r.m.song.delete_clips([c.id for c in r.m.song.project().clips])
+    assert r.m.song.add_note_clip(d.track, "Notes", 0.0, 4.0, [
+        notes.Note { start: 0.0, length: 1.0, pitch: 60 }, notes.Note { start: 2.0, length: 1.0, pitch: 64 }, notes.Note { start: 0.0, length: 1.0, pitch: 67, mute: true },
+    ]).is_some()
+    assert !r.m.sounding_keys()[60]
+    r.m.place(0.0, true)
+    let on = r.m.sounding_keys()
+    assert on[60] && !on[64] && !on[67]
+}
+
+test "the host keeps whether the keys show" {
+    let h = open_surface(1280.0, 720.0, false)
+    assert !app_panel_keys(h, 2) && app_panel_keys(h, 1) && app_panel_keys(h, 9) && !app_panel_keys(h, 0) && !app_panel_keys(0, 1)
+}

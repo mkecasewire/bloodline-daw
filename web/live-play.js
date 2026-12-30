@@ -77,6 +77,27 @@ export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys
     play(track, written, 0, false)
   }
 
+  // The key that the pointer holds below an instrument. Once the window has lost the focus with it, only a new press counts.
+  let pressed = null
+  let lost = false
+  const pressing = (type, pitch, velocity) => receive({ type, pitch, velocity, time: toAudioTime(context), channel: 0, source: 'panel', deviceId: null })
+
+  function endPressed() {
+    const pitch = pressed
+    pressed = null
+    if (pitch !== null) pressing('off', pitch, 0)
+  }
+
+  function losePressed() {
+    if (pressed === null || (this === document && !document.hidden)) return
+    endPressed()
+    lost = true
+  }
+  const { window, document } = globalThis
+  window?.addEventListener('blur', losePressed)
+  window?.addEventListener('pagehide', losePressed)
+  document?.addEventListener('visibilitychange', losePressed)
+
   // The names of the MIDI keyboards, and of those that were here before.
   let names = []
   let gone = []
@@ -105,6 +126,7 @@ export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys
       if (id === track) return
       input.releaseAll()
       endWritten()
+      endPressed()
       track = id
     },
 
@@ -127,13 +149,31 @@ export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys
       play(track, pitch, velocity, true)
     },
 
+    /** Plays the key that the pointer holds in place of the one before, or ends it for the pitch `null`. It is a played note like any other. */
+    press(pitch, velocity) {
+      endPressed()
+      if (pitch === null) lost = false
+      if (pitch === null || lost || !track) return
+      pressed = pitch
+      pressing('on', pitch, velocity)
+    },
+
     /** Turns the computer keys into notes, or back into shortcuts. */
     useKeys: (on) => input.setKeyboardEnabled(on),
 
     /** Asks the browser for MIDI keyboards. Resolves to whether it allowed them. */
     useMidi: () => input.connectMidi(),
 
-    releaseAll: input.releaseAll,
-    close: input.close,
+    releaseAll() {
+      endPressed()
+      input.releaseAll()
+    },
+    close() {
+      endPressed()
+      window?.removeEventListener('blur', losePressed)
+      window?.removeEventListener('pagehide', losePressed)
+      document?.removeEventListener('visibilitychange', losePressed)
+      input.close()
+    },
   }
 }

@@ -457,6 +457,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .News { read } => m.on_news(read)
         .Idea { action } => on_idea(mut m, action)
         .Live { msg: asked } => m.on_live(asked)
+        .PanelKeys { msg: asked } => m.on_panel_keys(asked)
         .Part { msg: asked } => m.on_part(asked)
         .Tracks { msg: asked } => m.on_tracks(asked)
         .Render { msg: asked } => m.on_render(asked)
@@ -741,6 +742,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Macro { of } => if m.song.macro_at(of) is .Some(x) { x.name.clone() } else { return }
         .Delay { id } => shift_text(m.delay_of(id))
         .Setting { id, index } | .Turned { id, index, .. } => if m.setting(id, index) is .Some((p, value)) { setting_text(p, value) } else { return }
+        .Drawbars { id, .. } => m.registration(id)
     }
     let field = ui.TextField {}
     field.set(text)
@@ -780,6 +782,7 @@ pub fn Model.finish_edit(mut m: Model) {
         }
         .Macro { of } => if !m.song.name_macro(of, text) { m.notice = "Enter a name for this macro." }
         .Setting { id, index } | .Turned { id, index, .. } => m.set_setting_text(id, index, text)
+        .Drawbars { id, .. } => m.set_registration(id, text)
         .Clip { id, field } => if !m.set_clip_text(id, field, text) { m.notice = field.help() }
         .Level { knob } => if text.trim() != gain_text(m.knob(knob)) {
             if parse_gain(text) is .Some(gain) { m.set_knob(knob, gain) } else { m.notice = "Type a level in decibels, such as -6, or off." }
@@ -864,6 +867,7 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
         .Knob { knob } | .Fader { knob } => m.control_of(knob)
         .Setting { id, index, .. } => .Some(m.setting_control(id, index))
         .Handle { id, across, up } => (if up.is_some() { up } else { across }).map({ move index => m.setting_control(id, index) })
+        .Drawbar { id, index } => .Some(m.setting_control(id, index))
         _ => .None
     }
     if of is .Some(c) && m.song.control_range(c).is_some() {

@@ -181,3 +181,36 @@ test('a keyboard that goes with keys down leaves none sounding, is named once an
   again.onmidimessage({ data: [0x90, 60, 127], receivedTime: 2500 })
   assert.deepEqual(take(), ['7 60 1 true'])
 })
+
+test('a key below an instrument is a played note, and ends when the window or the track is left', (t) => {
+  const { live, window, notes, take } = rig(t)
+  live.press(60, 0.8)
+  assert.deepEqual(take(), [])
+  live.press(null)
+  live.setTrack(3)
+  live.press(60, 0.8)
+  live.press(62, 0.8)
+  assert.deepEqual(take(), ['3 60 0.8 true', '3 60 0 false', '3 62 0.8 true'])
+  assert.deepEqual({ ...notes[0], time: 0 }, { type: 'on', pitch: 60, velocity: 0.8, time: 0, track: 3, source: 'panel' })
+  live.press(null)
+  assert.deepEqual(take(), ['3 62 0 false'])
+  // After the window was left, the hand that is still down plays nothing until it presses again.
+  live.press(60, 0.8)
+  window.dispatchEvent(new Event('blur'))
+  live.press(64, 0.8)
+  assert.deepEqual(take(), ['3 60 0.8 true', '3 60 0 false'])
+  live.press(null)
+  live.press(64, 0.8)
+  globalThis.document.dispatchEvent(new Event('visibilitychange'))
+  assert.deepEqual(take(), ['3 64 0.8 true'])
+  globalThis.document.hidden = true
+  globalThis.document.dispatchEvent(new Event('visibilitychange'))
+  assert.deepEqual(take(), ['3 64 0 false'])
+  for (const end of [() => live.setTrack(4), () => live.releaseAll(), () => live.close()]) {
+    live.press(null)
+    live.press(65, 0.8)
+    assert.equal(take().length, 1)
+    end()
+    assert.equal(take().length, 1)
+  }
+})
