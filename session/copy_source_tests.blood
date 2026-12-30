@@ -1,0 +1,36 @@
+/// Tests for a track by itself.
+namespace session
+
+test "a source has the instrument of the track and plays only the notes it is given, in seconds" {
+    let (s, scale) = scaled()
+    assert s.set_bpm(90.0) && s.add_effect(1, catalog.DELAY, 99).is_some()
+    let song = s.project().to_owned()
+    let .Some(dry) = s.source_of(1, false) else { assert false; return }
+    let .Some(wet) = s.source_of(1, true) else { assert false; return }
+    assert s.project() == song
+    assert dry.project().tracks[0].effects.is_empty() && dry.project().tracks[0].instrument == song.tracks[0].instrument
+    // The scale would play other keys than those asked for.
+    assert [d.kind for d in wet.project().tracks[0].effects] == [catalog.DELAY] && wet.device(scale).is_none()
+    assert dry.part_start(.Track { id: 1 }).is_none()
+    assert dry.play_notes([notes.Note { start: 0.1, length: 1.0, pitch: 61, velocity: 0.5 }], 3.0) && heard_notes(dry, 1) == "61:0.15-1.65"
+    assert std.f64.abs(dry.part_end(.Track { id: 1 }) - 3.0) < 0.000001
+    let before = dry.revision()
+    assert dry.play_notes([notes.Note { start: 0.1, length: 1.0, pitch: 62 }], 3.0) && heard_notes(dry, 1) == "62:0.15-1.65" && dry.revision() != before
+    assert !dry.play_notes([notes.Note { start: 0.1, length: 1.0, pitch: 200 }], 3.0) && !dry.play_notes([], std.f64.NAN)
+}
+
+test "a source has the settings and sound of its plugin, and nothing of other tracks" {
+    let (s, a, b) = plugged()
+    assert s.source_of(1, true).is_none() && s.source_of(99, true).is_none()
+    s.set_instrument(1, catalog.SAMPLER)
+    let sampler = if s.track(1) is .Some(t) && t.instrument is .Some(d) { d.id } else { 0 }
+    assert s.set_device_sample(sampler, 0, 1) && s.set_plugin_state(a, "QUJD") && s.set_device_on(b, false)
+    let .Some(x) = s.source_of(1, true) else { assert false; return }
+    assert [y.id for y in x.samples()] == [1] && x.plugin_list().contains("Pro-Q 3") && !x.plugin_list().contains("Pro-C 2")
+    let state = if x.device(a) is .Some(d) && d.plugin is .Some(p) { x.settings(p.active_state()).to_owned() } else { "" }
+    assert state == "QUJD"
+    assert x.play_notes([notes.Note { start: 0.1, length: 1.0, pitch: 60 }], 3.0)
+    let none: [f64; 0] = []
+    assert x.plugin_input(a, mut none) > 0 && x.set_render(a, FIRST_RENDER + 1, 3.0)
+    assert plan_clips(part_plan(x, Part.Track { id: 1 })).len() == 1
+}
