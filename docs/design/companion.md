@@ -33,13 +33,14 @@ every piece of audio, so these are collected and shown 30 times a second. A plug
 need it, such as another delay, not each time that one of its values or names has changed.
 
 It runs on Windows. Everything that belongs to one system is behind `companion/src/platform.h`, with a folder for each system beside it.
-That for macOS finds plugins and plays through them, with their windows, and does not read files yet. That for Linux is still an empty shell.
+That for macOS does everything but read files yet. That for Linux is still an empty shell.
 
 ## Starting it
 
 At every start the companion registers the address `bloodline-companion:` with Windows for this user, so **Launch Bloodline
 Companion App** in the bar can open it later. A browser asks the user before it opens an address like this. Any website can use the address, so the
-companion ignores what stands after the colon: it only starts, or shows the window of the one that runs.
+companion ignores what stands after the colon: it only starts, or shows the window of the one that runs. On a Mac the address stands in the
+program's `Info.plist`, and macOS follows the program when it is moved.
 
 ## Who may connect
 
