@@ -1,0 +1,229 @@
+/// A stereo spectrum transform: left and right share one complex FFT.
+///
+/// `audio.fft_radix2_inplace` rebuilds its sine table on every call. This one keeps the table and uses SIMD, because
+/// the FFT is most of the cost of stretching.
+namespace stretch
+
+/// Radix-4 Stockham FFT of one power-of-two size, at least 16.
+priv struct Fft {
+    n: u64
+    turns: Twiddles
+    re: Vec<f32>
+    im: Vec<f32>
+    spare_re: Vec<f32>
+    spare_im: Vec<f32>
+}
+
+/// W^p, W^2p and W^3p for p < n/4, where W = exp(-2 pi i / n).
+priv struct Twiddles {
+    c1: Vec<f32>
+    s1: Vec<f32>
+    c2: Vec<f32>
+    s2: Vec<f32>
+    c3: Vec<f32>
+    s3: Vec<f32>
+}
+
+/// The spectra of a left and a right channel, bins `0..=n/2`.
+priv struct Spectrum {
+    lr: Vec<f32>
+    li: Vec<f32>
+    rr: Vec<f32>
+    ri: Vec<f32>
+}
+
+pub fn Spectrum.new(n: u64) -> Spectrum {
+    let bins = n / 2 + 1
+    Spectrum {
+        lr: Vec.filled(bins, 0.0)
+        li: Vec.filled(bins, 0.0)
+        rr: Vec.filled(bins, 0.0)
+        ri: Vec.filled(bins, 0.0)
+    }
+}
+
+/// Power of bin `k`, both channels together.
+@inline
+pub fn Spectrum.power(s: Spectrum, k: u64) -> f32 {
+    s.lr[k] * s.lr[k] + s.li[k] * s.li[k] + s.rr[k] * s.rr[k] + s.ri[k] * s.ri[k]
+}
+
+/// Silences bins `from..to`.
+pub fn Spectrum.clear(mut s: Spectrum, from: u64, to: u64) {
+    for k in from..to {
+        s.lr[k] = 0.0
+        s.li[k] = 0.0
+        s.rr[k] = 0.0
+        s.ri[k] = 0.0
+    }
+}
+
+/// Periodic Hann window.
+priv fn hann(n: u64) -> Vec<f32> {
+    Vec.from_fn(n) { i => (0.5 - 0.5 * std.f64.cos(std.f64.TAU * i.to_f64() / n.to_f64())).to_f32() }
+}
+
+pub fn Fft.new(n: u64) -> Fft {
+    let quarter = n / 4
+    let turn = std.f64.TAU / n.to_f64()
+    Fft {
+        n
+        turns: Twiddles {
+            c1: Vec.from_fn(quarter) { p => std.f64.cos(1.0 * p.to_f64() * turn).to_f32() }
+            s1: Vec.from_fn(quarter) { p => -std.f64.sin(1.0 * p.to_f64() * turn).to_f32() }
+            c2: Vec.from_fn(quarter) { p => std.f64.cos(2.0 * p.to_f64() * turn).to_f32() }
+            s2: Vec.from_fn(quarter) { p => -std.f64.sin(2.0 * p.to_f64() * turn).to_f32() }
+            c3: Vec.from_fn(quarter) { p => std.f64.cos(3.0 * p.to_f64() * turn).to_f32() }
+            s3: Vec.from_fn(quarter) { p => -std.f64.sin(3.0 * p.to_f64() * turn).to_f32() }
+        }
+        re: Vec.filled(n, 0.0)
+        im: Vec.filled(n, 0.0)
+        spare_re: Vec.filled(n, 0.0)
+        spare_im: Vec.filled(n, 0.0)
+    }
+}
+
+/// Spectra of `left` and `right`, each `n` samples times `window`.
+pub fn Fft.analyse(mut f: Fft, left: [f32], right: [f32], window: [f32], mut out: Spectrum) {
+    let n = f.n
+    let i: u64 = 0
+    while i < n {
+        let w = std.simd.f32x4.load_slice(window, i)
+        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(left, i) * w, mut f.re, i)
+        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(right, i) * w, mut f.im, i)
+        i += 4
+    }
+    f.transform()
+    for k in 0..=n / 2 {
+        let m = (n - k) & (n - 1)
+        let (a, b, c, d) = (f.re[k], f.im[k], f.re[m], f.im[m])
+        out.lr[k] = 0.5 * (a + c)
+        out.li[k] = 0.5 * (b - d)
+        out.rr[k] = 0.5 * (b + d)
+        out.ri[k] = 0.5 * (c - a)
+    }
+}
+
+/// The inverse: leaves the left channel in `f.re` and the right in `f.im`.
+pub fn Fft.synthesise(mut f: Fft, s: Spectrum) {
+    let n = f.n
+    let scale = 1.0 / n.to_f32()
+    // A forward transform of the conjugate gives the conjugate of the inverse.
+    for k in 1..n / 2 {
+        f.re[k] = (s.lr[k] - s.ri[k]) * scale
+        f.im[k] = -(s.li[k] + s.rr[k]) * scale
+        f.re[n - k] = (s.lr[k] + s.ri[k]) * scale
+        f.im[n - k] = (s.li[k] - s.rr[k]) * scale
+    }
+    // Real signals have real first and last bins; an imaginary part would leak into the other channel.
+    for k in [0u64, n / 2] {
+        f.re[k] = s.lr[k] * scale
+        f.im[k] = -s.rr[k] * scale
+    }
+    f.transform()
+    for i in 0..n { f.im[i] = -f.im[i] }
+}
+
+/// Forward transform of `re + i im` in place.
+pub fn Fft.transform(mut f: Fft) {
+    let len = f.n
+    let stride: u64 = 1
+    while len >= 4 {
+        if stride == 1 {
+            f.turns.first_pass(f.re, f.im, mut f.spare_re, mut f.spare_im)
+        } else {
+            f.turns.pass(f.re, f.im, mut f.spare_re, mut f.spare_im, stride)
+        }
+        std.mem.swap(mut f.re, mut f.spare_re)
+        std.mem.swap(mut f.im, mut f.spare_im)
+        len /= 4
+        stride *= 4
+    }
+    if len == 2 {
+        let half = f.n / 2
+        for i in 0..half {
+            let (a, b, c, d) = (f.re[i], f.im[i], f.re[i + half], f.im[i + half])
+            f.re[i] = a + c
+            f.im[i] = b + d
+            f.re[i + half] = a - c
+            f.im[i + half] = b - d
+        }
+    }
+}
+
+/// The pass with stride 1: vectors of four butterflies, whose outputs interleave.
+priv fn Twiddles.first_pass(t: Twiddles, xr: [f32], xi: [f32], mut yr: [f32], mut yi: [f32]) {
+    let m = xr.len() / 4
+    let p: u64 = 0
+    while p < m {
+        let ar = std.simd.f32x4.load_slice(xr, p)
+        let ai = std.simd.f32x4.load_slice(xi, p)
+        let br = std.simd.f32x4.load_slice(xr, p + m)
+        let bi = std.simd.f32x4.load_slice(xi, p + m)
+        let cr = std.simd.f32x4.load_slice(xr, p + 2 * m)
+        let ci = std.simd.f32x4.load_slice(xi, p + 2 * m)
+        let dr = std.simd.f32x4.load_slice(xr, p + 3 * m)
+        let di = std.simd.f32x4.load_slice(xi, p + 3 * m)
+        let (sr, si, tr, ti) = (ar + cr, ai + ci, ar - cr, ai - ci)
+        let (ur, ui, vr, vi) = (br + dr, bi + di, bi - di, dr - br)
+        let (c1, s1) = (std.simd.f32x4.load_slice(t.c1, p), std.simd.f32x4.load_slice(t.s1, p))
+        let (c2, s2) = (std.simd.f32x4.load_slice(t.c2, p), std.simd.f32x4.load_slice(t.s2, p))
+        let (c3, s3) = (std.simd.f32x4.load_slice(t.c3, p), std.simd.f32x4.load_slice(t.s3, p))
+        let (r1, i1) = (tr + vr, ti + vi)
+        let (r2, i2) = (sr - ur, si - ui)
+        let (r3, i3) = (tr - vr, ti - vi)
+        store_interleaved(mut yr, 4 * p, sr + ur, r1 * c1 - i1 * s1, r2 * c2 - i2 * s2, r3 * c3 - i3 * s3)
+        store_interleaved(mut yi, 4 * p, si + ui, r1 * s1 + i1 * c1, r2 * s2 + i2 * c2, r3 * s3 + i3 * c3)
+        p += 4
+    }
+}
+
+/// Writes `a[0], b[0], c[0], d[0], a[1], ...` at `at`.
+@inline
+priv fn store_interleaved(mut out: [f32], at: u64, a: simd<f32, 4>, b: simd<f32, 4>, c: simd<f32, 4>, d: simd<f32, 4>) {
+    let (p, q) = (std.simd.f32x4.to_array(a), std.simd.f32x4.to_array(b))
+    let (r, s) = (std.simd.f32x4.to_array(c), std.simd.f32x4.to_array(d))
+    std.simd.f32x4.store_slice(std.simd.f32x4.from_array([p[0], q[0], r[0], s[0]]), mut out, at)
+    std.simd.f32x4.store_slice(std.simd.f32x4.from_array([p[1], q[1], r[1], s[1]]), mut out, at + 4)
+    std.simd.f32x4.store_slice(std.simd.f32x4.from_array([p[2], q[2], r[2], s[2]]), mut out, at + 8)
+    std.simd.f32x4.store_slice(std.simd.f32x4.from_array([p[3], q[3], r[3], s[3]]), mut out, at + 12)
+}
+
+/// A later pass: `stride` is a multiple of four, so whole vectors share their twiddles.
+priv fn Twiddles.pass(t: Twiddles, xr: [f32], xi: [f32], mut yr: [f32], mut yi: [f32], stride: u64) {
+    let quarter = xr.len() / 4
+    let m = quarter / stride
+    for p in 0..m {
+        let k = p * stride
+        let (c1, s1) = (std.simd.f32x4.splat(t.c1[k]), std.simd.f32x4.splat(t.s1[k]))
+        let (c2, s2) = (std.simd.f32x4.splat(t.c2[k]), std.simd.f32x4.splat(t.s2[k]))
+        let (c3, s3) = (std.simd.f32x4.splat(t.c3[k]), std.simd.f32x4.splat(t.s3[k]))
+        let q: u64 = 0
+        while q < stride {
+            let i = k + q
+            let o = 4 * k + q
+            let ar = std.simd.f32x4.load_slice(xr, i)
+            let ai = std.simd.f32x4.load_slice(xi, i)
+            let br = std.simd.f32x4.load_slice(xr, i + quarter)
+            let bi = std.simd.f32x4.load_slice(xi, i + quarter)
+            let cr = std.simd.f32x4.load_slice(xr, i + 2 * quarter)
+            let ci = std.simd.f32x4.load_slice(xi, i + 2 * quarter)
+            let dr = std.simd.f32x4.load_slice(xr, i + 3 * quarter)
+            let di = std.simd.f32x4.load_slice(xi, i + 3 * quarter)
+            let (sr, si, tr, ti) = (ar + cr, ai + ci, ar - cr, ai - ci)
+            let (ur, ui, vr, vi) = (br + dr, bi + di, bi - di, dr - br)
+            let (r1, i1) = (tr + vr, ti + vi)
+            let (r2, i2) = (sr - ur, si - ui)
+            let (r3, i3) = (tr - vr, ti - vi)
+            std.simd.f32x4.store_slice(sr + ur, mut yr, o)
+            std.simd.f32x4.store_slice(si + ui, mut yi, o)
+            std.simd.f32x4.store_slice(r1 * c1 - i1 * s1, mut yr, o + stride)
+            std.simd.f32x4.store_slice(r1 * s1 + i1 * c1, mut yi, o + stride)
+            std.simd.f32x4.store_slice(r2 * c2 - i2 * s2, mut yr, o + 2 * stride)
+            std.simd.f32x4.store_slice(r2 * s2 + i2 * c2, mut yi, o + 2 * stride)
+            std.simd.f32x4.store_slice(r3 * c3 - i3 * s3, mut yr, o + 3 * stride)
+            std.simd.f32x4.store_slice(r3 * s3 + i3 * c3, mut yi, o + 3 * stride)
+            q += 4
+        }
+    }
+}

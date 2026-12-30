@@ -1,0 +1,192 @@
+/// Splits sound into what has just started and what is already sounding.
+///
+/// The start of a hit or a note must be copied untouched, while the rest of it is best smoothed. So each point of a
+/// spectrogram is given an age: 0 where the level jumps, one more than the age of the strongest neighbour in the frame
+/// before otherwise. Following the neighbour keeps a gliding tone in one piece, as in the partial tracking of McAulay
+/// and Quatieri, "Speech analysis/synthesis based on a sinusoidal representation", 1986. Stretching the two parts by
+/// different methods and adding them up follows Driedger, Mueller and Ewert, "Improving time-scale modification of
+/// music signals using harmonic-percussive separation", 2014; their median filters sent vibrato to the wrong part.
+namespace stretch
+
+/// How long a sound counts as new, in seconds.
+priv const FRESH_S: f64 = 0.065
+/// How many times stronger than the frame before a sound must be to count as a new one.
+priv const JUMP: f32 = 4.0
+/// How far a tone may glide from one frame to the next, relative to its frequency.
+priv const GLIDE: f64 = 0.02
+/// Where the sustained part is cut into bands, in hertz. Low tones lie close together and need long windows to tell
+/// them apart; high ones move faster and need short ones.
+priv const CUTS_HZ: [f64; 2] = [400.0, 1600.0]
+/// How far a cut may move from there to keep clear of a tone, as a factor.
+priv const CUT_ROOM: f64 = 1.25
+
+priv struct Splitter {
+    n: i64
+    grid: Grid
+    /// The next frame.
+    u: i64
+    fft: Fft
+    window: Vec<f32>
+    weights: Vec<f32>
+    /// Age in frames at which a sound is no longer new.
+    fresh: u32
+    spectrum: Spectrum
+    powers: Vec<f32>
+    ages: Vec<u32>
+    /// `powers` and `ages` of the frame before.
+    last_powers: Vec<f32>
+    last_ages: Vec<u32>
+    /// The first bin above each cut.
+    cuts: Vec<u64>
+    band: Spectrum
+    overlaps: Vec<Overlap>
+    /// Recent energy of the input and of the two parts, the gain that evens them out, and the frames it averages.
+    whole: f32
+    parts: f32
+    level: f32
+    settle: f32
+    rate: f64
+}
+
+pub fn Splitter.new(frames: i64, n: u64, rate: f64, from: i64) -> Splitter {
+    let hop = n / 4
+    let bins = n / 2 + 1
+    let fresh = std.num.max(1, std.f64.round(FRESH_S * rate / hop.to_f64()).to_u32())
+    let grid = Grid.new(frames, hop)
+    let half = (n / 2).to_i64()
+    // The first frame that touches `from`, after enough others to know every age.
+    let u = Grid.first_from(grid, from - half) - fresh.to_i64() - 4
+    let window = hann(n)
+    Splitter {
+        n: n.to_i64()
+        grid
+        u
+        fft: Fft.new(n)
+        weights: window.map({ w => w * w })
+        window: move window
+        fresh
+        spectrum: Spectrum.new(n)
+        powers: Vec.filled(bins, 0.0)
+        ages: Vec.filled(bins, 0)
+        last_powers: Vec.filled(bins, 0.0)
+        last_ages: Vec.filled(bins, 0)
+        cuts: Vec.from_fn(CUTS_HZ.len()) { i => cut_bin(CUTS_HZ[i], n, rate) }
+        band: Spectrum.new(n)
+        overlaps: Vec.from_fn(CUTS_HZ.len() + 1) { _ => Overlap.new(Grid.centre(grid, u, frames) - half) }
+        rate
+        whole: 0.0
+        parts: 0.0
+        level: 1.0
+        settle: (0.1 * rate).to_f32()
+    }
+}
+
+priv fn cut_bin(hz: f64, n: u64, rate: f64) -> u64 {
+    std.num.min(std.f64.round(hz * n.to_f64() / rate).to_u64(), n / 2 + 1)
+}
+
+/// First input frame the next step needs. Input is also read back when the new part is taken out.
+pub fn Splitter.first(s: Splitter) -> i64 {
+    std.num.min(s.overlaps[0].sum.base, Grid.centre(s.grid, s.u, s.grid.length) - s.n / 2)
+}
+
+/// The first frame both outputs hold.
+pub fn Splitter.output_start(s: Splitter) -> i64 { s.overlaps[0].sum.base }
+
+/// Splits one more frame if `input` holds enough. `held` gets the sustained part in bands, from low to high. All
+/// outputs always end at the same frame.
+pub fn Splitter.advance(mut s: Splitter, input: Track, mut held: Vec<Track>, mut struck: Track) -> bool {
+    let from = Grid.centre(s.grid, s.u, s.grid.length) - s.n / 2
+    if Track.end(input) < from + s.n { return false }
+    let a = Track.at(input, from)
+    let b = a + s.n.to_u64()
+    Fft.analyse(mut s.fft, input.left[a..b], input.right[a..b], s.window, mut s.spectrum)
+    s.take_out_new()
+    s.move_cuts()
+    s.u += 1
+    let next = Grid.centre(s.grid, s.u, s.grid.length) - s.n / 2
+    let done = Track.end(struck)
+    let bins = s.powers.len()
+    for i in 0..s.overlaps.len() {
+        let low = if i > 0 { s.cuts[i - 1] } else { 0 }
+        let high = if i < s.cuts.len() { s.cuts[i] } else { bins }
+        Spectrum.clear(mut s.band, 0, bins)
+        Spectrum.turn_into(s.spectrum, mut s.band, low, high, 1.0, 0.0)
+        Fft.synthesise(mut s.fft, s.band)
+        Overlap.add(mut s.overlaps[i], from, s.fft.re, s.fft.im, s.window, s.weights)
+        Overlap.take(mut s.overlaps[i], next, mut held[i])
+    }
+    s.take_struck(input, mut held, mut struck, done)
+    true
+}
+
+/// Moves each cut downhill to the nearest dip in the spectrum, so that no tone is cut in two.
+priv fn Splitter.move_cuts(mut s: Splitter) {
+    for i in 0..s.cuts.len() {
+        let low = cut_bin(CUTS_HZ[i] / CUT_ROOM, s.n.to_u64(), s.rate)
+        let high = std.num.min(cut_bin(CUTS_HZ[i] * CUT_ROOM, s.n.to_u64(), s.rate), s.powers.len() - 1)
+        let k = std.num.min(s.cuts[i], high)
+        while k > low && s.powers[k - 1] < s.powers[k] { k -= 1 }
+        while k < high && s.powers[k + 1] < s.powers[k] { k += 1 }
+        s.cuts[i] = k
+    }
+}
+
+/// Finds the age of every bin and clears those that are new.
+priv fn Splitter.take_out_new(mut s: Splitter) {
+    std.mem.swap(mut s.powers, mut s.last_powers)
+    std.mem.swap(mut s.ages, mut s.last_ages)
+    let bins = s.powers.len()
+    // The strongest neighbour of bin `k`, and one past the last bin compared with it.
+    let before: u64 = 0
+    let seen: u64 = 0
+    for k in 0..bins {
+        let power = Spectrum.power(s.spectrum, k)
+        let side = 2 + (k.to_f64() * GLIDE).to_u64()
+        let low = k - std.num.min(k, side)
+        if before < low {
+            before = low
+            seen = low + 1
+        }
+        while seen < std.num.min(k + side + 1, bins) {
+            if s.last_powers[seen] > s.last_powers[before] { before = seen }
+            seen += 1
+        }
+        let age: u32 = if power > JUMP * s.last_powers[before] { 0 } else { s.last_ages[before] + 1 }
+        s.powers[k] = power
+        s.ages[k] = std.num.min(age, s.fresh)
+        if s.ages[k] < s.fresh {
+            Spectrum.clear(mut s.spectrum, k, k + 1)
+        }
+    }
+}
+
+/// Fills `struck` with what is left of `input` from frame `done` on.
+///
+/// The parts are stretched separately, so where they share a sound they no longer add up in step and the sum would be
+/// quieter. Both are raised by the ratio of the energy of the whole to that of the parts.
+priv fn Splitter.take_struck(mut s: Splitter, input: Track, mut held: Vec<Track>, mut struck: Track, done: i64) {
+    let (whole, parts) = (0.0f32, 0.0f32)
+    let end = Track.end(held[0])
+    for i in done..end {
+        let x = Track.at(input, i)
+        let (xl, xr, hl, hr) = (input.left[x], input.right[x], 0.0f32, 0.0f32)
+        for band in held {
+            let h = Track.at(band, i)
+            hl += band.left[h]
+            hr += band.right[h]
+        }
+        let (pl, pr) = (xl - hl, xr - hr)
+        whole += xl * xl + xr * xr
+        parts += hl * hl + hr * hr + pl * pl + pr * pr
+        Track.push(mut struck, pl, pr)
+    }
+    let count = (end - done).to_f32()
+    let keep = std.f32.exp(-count / s.settle)
+    s.whole = s.whole * keep + whole * (1.0 - keep)
+    s.parts = s.parts * keep + parts * (1.0 - keep)
+    let level: f32 = if s.parts > 0.0 { std.f32.clamp(std.f32.sqrt(s.whole / s.parts), 1.0, 1.42) } else { 1.0 }
+    for band in mut held { Track.ramp(mut band, done, s.level, level) }
+    Track.ramp(mut struck, done, s.level, level)
+    s.level = level
+}
