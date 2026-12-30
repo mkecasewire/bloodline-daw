@@ -1,10 +1,13 @@
 /// Saving and loading.
 namespace session
 
-priv const VERSION: u64 = 1
+// Rises with every new stored field, because decoding skips unknown ones without a word.
+priv const VERSION: u64 = 2
+/// Largest project file, in bytes.
+pub const MAX_FILE: u64 = 67108864
 // Slack for rounding when checking clip lengths, sample bounds and fades.
 priv const SLACK_S: f64 = 0.000001
-// Saved track, clip and sample ids stay below this; a saved `next_id` above it is reset on load.
+// Saved track, clip, send and sample ids stay below this; a saved `next_id` above it is reset on load.
 priv const ID_CAP: u32 = 1073741824
 
 /// Why a project could not be loaded, in words for the user.
@@ -43,10 +46,14 @@ pub fn Session.save(s: Session) -> str {
 }
 
 /// Replaces everything with a saved project and forgets the undo history. On failure nothing changes.
+/// Refused during a take.
 pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
+    check(s.take.is_none(), "stop recording first")?
+    // Before decoding, which allocates everything the file asks for.
+    check(json.len() <= MAX_FILE, "the project file is too large")?
     // The version comes first, so a newer file gets that answer rather than a complaint about its fields.
     let version = read_version(json) catch { std.json.Bad { .. } => fail LoadError { reason: "not a Bloodline project" } }
-    check(version == VERSION, "made by a different version of Bloodline")?
+    check(version >= 1 && version <= VERSION, "made by a different version of Bloodline")?
     let f = std.json.decode_bytes<Saved>(json) catch {
         std.json.Bad { at, .. } => fail LoadError { reason: "damaged project file (byte $at)" }
     }
@@ -57,7 +64,10 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     let project = f.project.clone()
     if project.next_id > ID_CAP {
         let next_id: u32 = 1
-        for t in project.tracks { next_id = std.num.max(next_id, t.id + 1) }
+        for t in project.tracks {
+            next_id = std.num.max(next_id, t.id + 1)
+            for x in t.sends { next_id = std.num.max(next_id, x.id + 1) }
+        }
         for c in project.clips { next_id = std.num.max(next_id, c.id + 1) }
         project.next_id = next_id
     }
@@ -76,7 +86,7 @@ priv fn check(ok: bool, reason: str) fails { LoadError } {
 
 priv fn valid_name(name: str) -> bool { !name.is_empty() && name.len() <= MAX_NAME }
 
-// `next_id` stays in the lower half of `u32`; saved track, clip and sample ids stay below `ID_CAP`.
+// `next_id` stays in the lower half of `u32`; saved track, clip, send and sample ids stay below `ID_CAP`.
 priv fn valid_id(id: u32) -> bool { id >= 1 && id <= 2147483647 }
 
 priv fn valid_item_id(id: u32) -> bool { id >= 1 && id < ID_CAP }
@@ -125,17 +135,29 @@ priv fn check_project(p: Project, samples: Vec<Sample>) fails { LoadError } {
     check(within(p.master_gain, 0.0, MAX_GAIN), "invalid master gain")?
     check(p.tracks.len() <= MAX_TRACKS, "too many tracks")?
     check(p.clips.len() <= MAX_CLIPS, "too many clips")?
+    check(send_count(p) <= MAX_SENDS, "too many sends")?
     let ids = [t.id for t in p.tracks]
     for c in p.clips { ids.push(c.id) }
+    for t in p.tracks { for x in t.sends { ids.push(x.id) } }
     for id in ids { check(valid_item_id(id) && id < p.next_id, "invalid id")? }
     check(valid_id(p.next_id), "invalid id")?
-    check(unique(move ids), "two tracks or clips share an id")?
-    for t in p.tracks {
+    check(unique(move ids), "two tracks, clips or sends share an id")?
+    for i in 0..p.tracks.len() {
+        let t: view Track = p.tracks[i]
         check(valid_name(t.name) && t.colour < PALETTE_SIZE, "invalid track")?
         check(within(t.gain, 0.0, MAX_GAIN) && within(t.pan, -1.0, 1.0), "invalid track")?
+        check(t.kind <= RETURN, "invalid track")?
+        check(t.kind != RETURN || (t.group == 0 && t.sends.is_empty() && !t.solo), "invalid return")?
+        if t.group != 0 {
+            let .Some(g) = track_index(p, t.group) else { fail LoadError { reason: "a track is in a missing group" } }
+            check(g < i && p.tracks[g].kind == GROUP, "invalid group")?
+        }
+        for x in t.sends { check(kind_of(p, x.to) == .Some(RETURN) && within(x.gain, 0.0, MAX_GAIN), "invalid send")? }
+        check(unique([x.to for x in t.sends]), "invalid send")?
     }
     for c in p.clips {
-        check(track_index(p, c.track).is_some(), "a clip is on a missing track")?
+        let .Some(kind) = kind_of(p, c.track) else { fail LoadError { reason: "a clip is on a missing track" } }
+        check(kind == TRACK, "a clip is on a group or return")?
         let .Some(k) = sample_index(samples, c.sample) else { fail LoadError { reason: "a clip uses a missing sample" } }
         let length = samples[k].seconds() + SLACK_S
         check(valid_name(c.name) && within(c.start, 0.0, MAX_BEATS) && within(c.gain, 0.0, MAX_GAIN), "invalid clip")?

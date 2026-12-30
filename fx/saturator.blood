@@ -1,0 +1,381 @@
+/// Stereo saturator with 4x linear-phase polyphase halfband FIR oversampling and four selectable curves.
+///
+/// The wet path upsamples 1x -> 2x (31-tap equiripple halfband FIR) -> 4x (15-tap equiripple halfband FIR),
+/// applies a smooth blend of the four curves at 4x, then downsamples 4x -> 2x (15-tap) -> 1-sample alignment
+/// delay at 2x -> 1x (31-tap) for an exact constant linear-phase latency of 19 frames at every sample rate.
+/// A matching 19-frame dry delay line keeps parallel mixing phase-aligned and makes Mix 0 bit-exact.
+///
+/// `audio.TapeSaturator4x` uses minimum-phase IIR halfband filters and a permanent DC blocker (shifting phase at
+/// neutral and comb-filtering against dry), offers only one curve, has no tone filter, and clicks on changes.
+namespace fx
+
+/// Smooth symmetric hyperbolic-tangent soft clipping.
+pub const SAT_SOFT: u32 = catalog.SAT_SOFT
+/// Asymmetric warm tube saturation with 10 Hz DC removal.
+pub const SAT_TUBE: u32 = catalog.SAT_TUBE
+/// Tight hard clipping with a smooth C2 knee near full scale.
+pub const SAT_HARD: u32 = catalog.SAT_HARD
+/// Sine wavefolder producing bright folded harmonics.
+pub const SAT_FOLD: u32 = catalog.SAT_FOLD
+
+priv const SAT_CURVE: u64 = catalog.SAT_CURVE
+priv const SAT_DRIVE: u64 = catalog.SAT_DRIVE
+priv const SAT_TONE: u64 = catalog.SAT_TONE
+priv const SAT_OUTPUT: u64 = catalog.SAT_OUTPUT
+priv const SAT_MIX: u64 = catalog.SAT_MIX
+
+/// Constant group delay of the 4x linear-phase FIR oversampler: 7.5 + 1.75 + 1.75 + 0.5 + 7.5 = 19 frames.
+priv const SAT_LATENCY: u32 = 19
+priv const SAT_DRY_LEN: u64 = 19
+priv const SAT_TONE_OFF: f64 = catalog.SAT_TONE_OFF
+priv const SAT_TONE_Q: f64 = 0.7071067811865476
+priv const SAT_DC_HZ: f64 = 10.0
+
+/// Asymmetric bias for the tube curve; gain compensates `sech^2(bias)` so small signals pass at unity gain.
+priv const SAT_TUBE_BIAS: f64 = 0.28
+priv const SAT_TUBE_GAIN: f64 = 1.0805772377050516
+
+/// Symmetric half of the 16 even taps for the 31-tap exact-DC=1 equiripple halfband FIR (1x <-> 2x, fp = 0.1875).
+/// The center tap at index 15 is 0.5 (1.0 when zero-stuffed); the 16 even taps sum to 0.5.
+priv const SAT_H31_HALF: [f64; 8] = [
+    -8.47876982235720071e-04,
+    2.76947266925249612e-03,
+    -6.65113552480758700e-03,
+    1.38524965753069121e-02,
+    -2.62103307690611971e-02,
+    4.83917380008308112e-02,
+    -9.62249475681854899e-02,
+    3.14920583598899795e-01,
+]
+
+/// Symmetric half of the 8 even taps for the 15-tap exact-DC=1 equiripple halfband FIR (2x <-> 4x, fp = 0.105).
+/// The center tap at index 7 is 0.5 (1.0 when zero-stuffed); the 8 even taps sum to 0.5.
+priv const SAT_H15_HALF: [f64; 4] = [
+    -2.58646865016630033e-03,
+    1.73862852248908399e-02,
+    -6.82679492421641998e-02,
+    3.03468132667439661e-01,
+]
+
+priv struct Saturator {
+    rate: f64
+    /// Precomputed `tanh(SAT_TUBE_BIAS)` so `sat_tube(0.0)` is exact 0.0 without rounding drift.
+    tube_off: f64
+    /// Coefficient `g / (1 + g)` for the 10 Hz trapezoidal 1-pole DC estimator.
+    dc_g: f64
+    /// Four crossfade weights (Soft, Tube, Hard, Fold) that sum to 1.0.
+    curve_w: [Glide; 4]
+    drive: Glide
+    tone_freq: Glide
+    tone_bypass: Glide
+    output: Glide
+    mix: Glide
+    /// Stereo 4x polyphase FIR rings (lanes 0 = left, 1 = right).
+    up1: [simd<f64, 2>; 16]
+    up2: [simd<f64, 2>; 8]
+    dn2_even: [simd<f64, 2>; 8]
+    dn2_odd: [simd<f64, 2>; 4]
+    /// 1-sample alignment delay at 2x (= 0.5 frame at 1x) making total group delay exact integer 19 frames.
+    align2: simd<f64, 2>
+    dn1_even: [simd<f64, 2>; 16]
+    dn1_odd: [simd<f64, 2>; 8]
+    /// 10 Hz TPT 1-pole DC blocker integrator states (applied only to the Tube share).
+    dc_s_l: f64 = 0.0
+    dc_s_r: f64 = 0.0
+    /// 2-pole Butterworth Tone low-pass filters at 1x.
+    tone_l: Svf64
+    tone_r: Svf64
+    /// Raw dry delay rings of exact length 19 frames for bit-exact Mix 0 and phase-aligned parallel blend.
+    dry_l: [f32; 19]
+    dry_r: [f32; 19]
+    dry_pos: u64 = 0
+    frame: u64 = 0
+}
+
+priv fn new_saturator(rate: f64) -> Saturator {
+    let zero = std.simd.f64x2.splat(0.0)
+    let g = std.f64.tan(PI_F64 * SAT_DC_HZ / rate)
+    let dc_g = g / (1.0 + g)
+    let tone_l = svf64_new()
+    let tone_r = svf64_new()
+    svf64_tune(mut tone_l, rate, SAT_TONE_OFF, SAT_TONE_Q)
+    svf64_tune(mut tone_r, rate, SAT_TONE_OFF, SAT_TONE_Q)
+    let unit = Glide { now: 1.0, target: 1.0, step: 1.0, left: 0 }
+    Saturator {
+        rate
+        tube_off: std.f64.tanh(SAT_TUBE_BIAS)
+        dc_g
+        curve_w: [unit, Glide {}, Glide {}, Glide {}]
+        drive: unit
+        tone_freq: Glide { now: SAT_TONE_OFF, target: SAT_TONE_OFF, step: 1.0, left: 0 }
+        tone_bypass: unit
+        output: unit
+        mix: unit
+        up1: [zero; 16]
+        up2: [zero; 8]
+        dn2_even: [zero; 8]
+        dn2_odd: [zero; 4]
+        align2: zero
+        dn1_even: [zero; 16]
+        dn1_odd: [zero; 8]
+        tone_l
+        tone_r
+        dry_l: [0.0f32; 19]
+        dry_r: [0.0f32; 19]
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn saturator_set(mut u: Saturator, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    match index {
+        catalog.SAT_CURVE => {
+            let c = std.f64.round(std.num.clamp(value, 0.0, 3.0)).to_u64()
+            for k in 0..4u64 { glide_to(mut u.curve_w[k], if k == c { 1.0 } else { 0.0 }, n) }
+        }
+        catalog.SAT_DRIVE => exp_glide_to(mut u.drive, db_to_gain(value), n)
+        catalog.SAT_TONE => {
+            exp_glide_to(mut u.tone_freq, value, n)
+            glide_to(mut u.tone_bypass, if value >= SAT_TONE_OFF { 1.0 } else { 0.0 }, n)
+            if snap {
+                svf64_tune(mut u.tone_l, u.rate, u.tone_freq.now, SAT_TONE_Q)
+                svf64_tune(mut u.tone_r, u.rate, u.tone_freq.now, SAT_TONE_Q)
+            }
+        }
+        catalog.SAT_OUTPUT => exp_glide_to(mut u.output, db_to_gain(value), n)
+        _ => glide_to(mut u.mix, value / 100.0, n)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn saturator_reset(mut u: Saturator) {
+    for k in 0..4u64 { glide_to(mut u.curve_w[k], u.curve_w[k].target, 0) }
+    exp_glide_to(mut u.drive, u.drive.target, 0)
+    exp_glide_to(mut u.tone_freq, u.tone_freq.target, 0)
+    glide_to(mut u.tone_bypass, u.tone_bypass.target, 0)
+    exp_glide_to(mut u.output, u.output.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+
+    let zero = std.simd.f64x2.splat(0.0)
+    for i in 0..16u64 {
+        u.up1[i] = zero
+        u.dn1_even[i] = zero
+    }
+    for i in 0..8u64 {
+        u.up2[i] = zero
+        u.dn2_even[i] = zero
+        u.dn1_odd[i] = zero
+    }
+    for i in 0..4u64 { u.dn2_odd[i] = zero }
+    u.align2 = zero
+    u.dc_s_l = 0.0
+    u.dc_s_r = 0.0
+    svf64_reset(mut u.tone_l)
+    svf64_reset(mut u.tone_r)
+    svf64_tune(mut u.tone_l, u.rate, u.tone_freq.now, SAT_TONE_Q)
+    svf64_tune(mut u.tone_r, u.rate, u.tone_freq.now, SAT_TONE_Q)
+    for i in 0..SAT_DRY_LEN {
+        u.dry_l[i] = 0.0
+        u.dry_r[i] = 0.0
+    }
+    u.dry_pos = 0
+    u.frame = 0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn saturator_latency(u: Saturator) -> u32 {
+    let _ = u
+    SAT_LATENCY
+}
+
+@inline
+priv fn sat_soft(x: f64) -> f64 { std.f64.tanh(x) }
+
+@inline
+priv fn sat_tube(x: f64, off: f64) -> f64 {
+    if x == 0.0 { return 0.0 }
+    std.f64.tanh(SAT_TUBE_GAIN * x + SAT_TUBE_BIAS) - off
+}
+
+/// Hard clip with a C2 quartic knee over [0.85, 1.15] so high harmonics decay cleanly at 4x.
+@inline
+priv fn sat_hard(x: f64) -> f64 {
+    let ax = std.f64.abs(x)
+    if ax <= 0.85 { return x }
+    if ax >= 1.15 { return if x > 0.0 { 1.0 } else { -1.0 } }
+    let t = (ax - 0.85) / 0.30
+    let t3 = t * t * t
+    let y = 0.85 + 0.30 * (t - t3 + 0.5 * t3 * t)
+    if x > 0.0 { y } else { -y }
+}
+
+@inline
+priv fn sat_fold(x: f64) -> f64 { std.f64.sin(1.5 * x) }
+
+/// Evaluates the blended saturation curves for one scalar sample at 4x rate.
+@inline
+priv fn sat_eval(x: f64, drive: f64, w0: f64, w1: f64, w2: f64, w3: f64, tube_off: f64) -> f64 {
+    let d = std.num.clamp(x * drive, -1.0e6, 1.0e6)
+    let y: f64 = 0.0
+    if w0 > 0.0 { y += w0 * sat_soft(d) }
+    if w1 > 0.0 { y += w1 * sat_tube(d, tube_off) }
+    if w2 > 0.0 { y += w2 * sat_hard(d) }
+    if w3 > 0.0 { y += w3 * sat_fold(d) }
+    y
+}
+
+/// Evaluates the blended saturation curves on a stereo `f64x2` sample at 4x rate.
+@inline
+priv fn sat_eval_pair(v: simd<f64, 2>, drive: f64, w0: f64, w1: f64, w2: f64, w3: f64, tube_off: f64) -> simd<f64, 2> {
+    let a = std.simd.f64x2.to_array(v)
+    let yl = sat_eval(a[0], drive, w0, w1, w2, w3, tube_off)
+    let yr = sat_eval(a[1], drive, w0, w1, w2, w3, tube_off)
+    std.simd.f64x2.from_array([yl, yr])
+}
+
+/// Runs one 2x stereo sample through stage-2 upsample (2x -> 4x), waveshaper, and stage-2 downsample (4x -> 2x).
+@inline
+priv fn sat_stage2(
+    mut u: Saturator,
+    sample_2x: simd<f64, 2>,
+    w2: u64,
+    w2o: u64,
+    drive: f64,
+    w0: f64,
+    w1: f64,
+    w2_w: f64,
+    w3: f64,
+) -> simd<f64, 2> {
+    u.up2[w2] = sample_2x
+    let acc_up = std.simd.f64x2.splat(0.0)
+    for k in 0..4u64 {
+        let tap = std.simd.f64x2.splat(SAT_H15_HALF[k])
+        acc_up = acc_up + tap * (u.up2[(w2 + 8 - k) & 7] + u.up2[(w2 + 1 + k) & 7])
+    }
+    let q0 = sat_eval_pair(acc_up + acc_up, drive, w0, w1, w2_w, w3, u.tube_off)
+    let q1 = sat_eval_pair(u.up2[(w2 + 5) & 7], drive, w0, w1, w2_w, w3, u.tube_off)
+
+    let delayed_odd = u.dn2_odd[w2o]
+    u.dn2_odd[w2o] = q1
+    u.dn2_even[w2] = q0
+    let acc_dn = std.simd.f64x2.splat(0.5) * delayed_odd
+    for k in 0..4u64 {
+        let tap = std.simd.f64x2.splat(SAT_H15_HALF[k])
+        acc_dn = acc_dn + tap * (u.dn2_even[(w2 + 8 - k) & 7] + u.dn2_even[(w2 + 1 + k) & 7])
+    }
+    acc_dn
+}
+
+/// One sample of the 10 Hz TPT 1-pole DC estimator; returns the estimated DC to subtract.
+@inline
+priv fn sat_dc_step(mut state: f64, x: f64, dc_g: f64) -> f64 {
+    let v = (x - state) * dc_g
+    let lp = v + state
+    state = lp + v
+    lp
+}
+
+@budget(max_heap_allocs: 0)
+priv fn saturator_process(mut u: Saturator, mut left: [f32], mut right: [f32]) {
+    let half = std.simd.f64x2.splat(0.5)
+    for i in 0..left.len() {
+        let raw_l = left[i]
+        let raw_r = right[i]
+
+        // Exact 19-frame dry delay line stores raw f32 untouched.
+        let dry_l = u.dry_l[u.dry_pos]
+        let dry_r = u.dry_r[u.dry_pos]
+        u.dry_l[u.dry_pos] = raw_l
+        u.dry_r[u.dry_pos] = raw_r
+        u.dry_pos = if u.dry_pos + 1 == SAT_DRY_LEN { 0 } else { u.dry_pos + 1 }
+
+        // Advance parameter glides once per 1x frame.
+        let w0 = glide_next(mut u.curve_w[0])
+        let w1 = glide_next(mut u.curve_w[1])
+        let w2_w = glide_next(mut u.curve_w[2])
+        let w3 = glide_next(mut u.curve_w[3])
+        let drive = exp_glide_next(mut u.drive)
+        if u.tone_freq.left > 0 {
+            let freq = exp_glide_next(mut u.tone_freq)
+            svf64_tune(mut u.tone_l, u.rate, freq, SAT_TONE_Q)
+            svf64_tune(mut u.tone_r, u.rate, freq, SAT_TONE_Q)
+        }
+        let tone_bypass = glide_next(mut u.tone_bypass)
+        let out_gain = exp_glide_next(mut u.output)
+        let mix = glide_next(mut u.mix).to_f32()
+
+        // Clamp wet input so +-f32.MAX stays finite inside the FIR and curves.
+        let x_pair = std.simd.f64x2.from_array([
+            within(raw_l, LOUDEST).to_f64(),
+            within(raw_r, LOUDEST).to_f64(),
+        ])
+
+        // Stage-1 upsample (1x -> 2x, 31-tap symmetric halfband FIR).
+        let w1_idx = u.frame & 15
+        u.up1[w1_idx] = x_pair
+        let acc_u1 = std.simd.f64x2.splat(0.0)
+        for k in 0..8u64 {
+            let tap = std.simd.f64x2.splat(SAT_H31_HALF[k])
+            acc_u1 = acc_u1 + tap * (u.up1[(w1_idx + 16 - k) & 15] + u.up1[(w1_idx + 1 + k) & 15])
+        }
+        let u2_0 = acc_u1 + acc_u1
+        let u2_1 = u.up1[(w1_idx + 9) & 15]
+
+        // Stage-2 2x -> 4x -> waveshaper -> 2x for both 2x phases.
+        let base_w2 = (u.frame & 7) * 2
+        let base_w2o = (u.frame & 3) * 2
+        let y2_0 = sat_stage2(mut u, u2_0, base_w2 & 7, base_w2o & 3, drive, w0, w1, w2_w, w3)
+        let y2_1 = sat_stage2(mut u, u2_1, (base_w2 + 1) & 7, (base_w2o + 1) & 3, drive, w0, w1, w2_w, w3)
+
+        // 1-sample alignment delay at 2x (= 0.5 sample at 1x).
+        let v2_0 = u.align2
+        let v2_1 = y2_0
+        u.align2 = y2_1
+
+        // Stage-1 downsample (2x -> 1x, 31-tap symmetric halfband FIR).
+        let w1o = u.frame & 7
+        let delayed_o1 = u.dn1_odd[w1o]
+        u.dn1_odd[w1o] = v2_1
+        u.dn1_even[w1_idx] = v2_0
+        let acc_d1 = half * delayed_o1
+        for k in 0..8u64 {
+            let tap = std.simd.f64x2.splat(SAT_H31_HALF[k])
+            acc_d1 = acc_d1 + tap * (u.dn1_even[(w1_idx + 16 - k) & 15] + u.dn1_even[(w1_idx + 1 + k) & 15])
+        }
+        let down = std.simd.f64x2.to_array(acc_d1)
+
+        // 10 Hz DC removal applied strictly to the Tube share (exact bypass on other curves).
+        let dc_l = sat_dc_step(mut u.dc_s_l, w1 * down[0], u.dc_g)
+        let dc_r = sat_dc_step(mut u.dc_s_r, w1 * down[1], u.dc_g)
+        let clean_l = down[0] - dc_l
+        let clean_r = down[1] - dc_r
+
+        // 2-pole Butterworth Tone low-pass at 1x, smoothly bypassed at 20 kHz.
+        let (lp_l, _, _) = svf64_step(mut u.tone_l, clean_l)
+        let (lp_r, _, _) = svf64_step(mut u.tone_r, clean_r)
+        let shaped_l = lp_l + tone_bypass * (clean_l - lp_l)
+        let shaped_r = lp_r + tone_bypass * (clean_r - lp_r)
+
+        let wet_l = settle_f64(shaped_l * out_gain).to_f32()
+        let wet_r = settle_f64(shaped_r * out_gain).to_f32()
+
+        if mix == 0.0 {
+            left[i] = dry_l
+            right[i] = dry_r
+        } else if mix == 1.0 {
+            left[i] = wet_l
+            right[i] = wet_r
+        } else {
+            left[i] = mixed(dry_l, wet_l, mix)
+            right[i] = mixed(dry_r, wet_r, mix)
+        }
+
+        u.frame += 1
+        if u.frame % 64 == 0 {
+            u.dc_s_l = settle_f64(u.dc_s_l)
+            u.dc_s_r = settle_f64(u.dc_s_r)
+            svf64_flush(mut u.tone_l)
+            svf64_flush(mut u.tone_r)
+        }
+    }
+}

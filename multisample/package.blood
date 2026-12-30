@@ -1,4 +1,5 @@
 /// Reads sampled instruments from SFZ and SF2 files, and tells which recording a note plays.
 Package {
     name: "multisample"
+    caps: []
 }

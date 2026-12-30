@@ -23,6 +23,12 @@ pub struct Set {
     pub tracks: Vec<Track> = []
     /// What did not come across, one sentence each.
     pub left_out: Vec<str> = []
+    /// Read but not used yet, and so still named in `left_out`: these, and what a `Track` holds after its `clips`.
+    pub groups: Vec<Strip> = []
+    pub returns: Vec<Strip> = []
+    pub main: Strip = Strip {}
+    /// More notes, points, zones, devices or racks in racks than this reader keeps.
+    pub cut_short: bool = false
 }
 
 /// An audio file the set names. `size` is in bytes, 0 when the set does not say.
@@ -43,6 +49,9 @@ pub struct Track {
     pub mute: bool
     pub solo: bool
     pub clips: Vec<Clip>
+    pub note_clips: Vec<NoteClip> = []
+    pub clip_moves: Vec<ClipMoves> = []
+    pub strip: Strip = Strip {}
 }
 
 /// A piece of a source. `start` is in beats; the rest is in seconds of the source's result.
@@ -67,6 +76,11 @@ struct Reader {
     too_many: u64 = 0
     session: u64 = 0
     automated: u64 = 0
+    note_clips: u64 = 0
+    notes_read: u64 = 0
+    points_read: u64 = 0
+    zones_read: u64 = 0
+    devices_read: u64 = 0
 }
 
 // A group's own state together with that of the groups around it.
@@ -82,6 +96,7 @@ pub fn read(xml: [u8]) -> Set fails { Refused } {
     let r = Reader { doc: move doc, set: Set {} }
     r.song(live)
     r.tracks(live)
+    r.returns(live)
     r.report()
     move r.set
 }
@@ -109,6 +124,7 @@ pub fn Reader.song(mut r: Reader, live: u32) {
         r.leave("The time signature $upper/$lower. Bars are counted in 4/4 instead.")
     }
     if r.changes(main, r.doc.find(mixer, "TimeSignature/AutomationTarget")) { r.leave("Changes of the time signature.") }
+    r.set.main = r.strip(main, .None)
     let effects = r.devices(main)
     if !effects.is_empty() { r.leave("On the main track: ${std.text.join(effects, ", ")}.") }
 
@@ -176,9 +192,11 @@ pub fn Reader.tracks(mut r: Reader, live: u32) {
                 mute = mute || g.mute
             }
         }
+        let inside = groups.find_index({ g => g.id == parent })
         let name = r.track_name(node)
         if r.doc.is(node, "GroupTrack") {
             groups.push(Group { id: number(r.doc.attr(node, "Id")) ?? -2.0, gain, mute })
+            r.set.groups.push(r.strip(node, inside))
             let effects = r.devices(node)
             if !effects.is_empty() { r.leave("On the group “$name”: ${std.text.join(effects, ", ")}.") }
             continue
@@ -209,8 +227,9 @@ pub fn Reader.tracks(mut r: Reader, live: u32) {
             gain, mute
             pan: std.f64.clamp(r.doc.num(mixer, "Pan/Manual") ?? 0.0, -1.0, 1.0)
             solo: r.doc.on(mixer, "SoloSink")
-            clips: []
+            clips: [], strip: r.strip(node, inside)
         }
+        r.contents(mut track, node)
         let effects = r.devices(node)
         if notes {
             let events = r.doc.find(node, "DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events")
@@ -260,15 +279,21 @@ pub fn Reader.path(r: Reader, sample: u32) -> str {
     std.text.join(parts, "/")
 }
 
-// The number of the file a `SampleRef` names. `.None` when it has no path or length.
-pub fn Reader.file(mut r: Reader, sample: u32) -> Option<u64> {
+// The file a `SampleRef` names. `.None` when it has no path or length.
+pub fn Reader.file_of(r: Reader, sample: u32) -> Option<File> {
     let path = r.path(sample)
     let rate = r.doc.num(sample, "DefaultSampleRate") ?? 0.0
     let frames = r.doc.num(sample, "DefaultDuration") ?? 0.0
     if path.is_empty() || !(rate >= 1.0) || !(frames >= 1.0) { return .None }
-    if r.set.files.find_index({ f => f.path == path }) is .Some(i) { return .Some(i) }
     let size = std.f64.clamp(r.doc.num(sample, "FileRef/OriginalFileSize") ?? 0.0, 0.0, 1000000000000.0).to_u64()
-    r.set.files.push(File { path, size, seconds: std.f64.min(frames / rate, 1000000.0) })
+    .Some(File { path, size, seconds: std.f64.min(frames / rate, 1000000.0) })
+}
+
+// Its number among the files of the set.
+pub fn Reader.file(mut r: Reader, sample: u32) -> Option<u64> {
+    let file = r.file_of(sample)?
+    if r.set.files.find_index({ f => f.path == file.path }) is .Some(i) { return .Some(i) }
+    r.set.files.push(move file)
     .Some(r.set.files.len() - 1)
 }
 
