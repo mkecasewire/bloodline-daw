@@ -5,7 +5,8 @@ Bloodline keeps interface text in two meaning-keyed tables, with English (`en`) 
 - `app/i18n.blood` for the interface drawn in WebAssembly (bar, Preferences, grouped menu chrome, screen-reader names).
 - `web/i18n.js` for messages produced by the browser host (`web/`).
 
-German (`de`) and Spanish (`es`) are the first translations. Both are marked unreviewed until a native speaker has read them.
+German (`de`) and Spanish (`es`) are the first translations. Dutch (`nl`, code 6) has its tables in files of their own, `app/i18n_nl.blood` and
+`web/i18n-nl.js`. All are marked unreviewed until a native speaker has read them.
 
 ## Add a language to the app table
 
