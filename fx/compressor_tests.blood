@@ -91,3 +91,32 @@ test "makeup raises the wet sound and mix blends in the dry" {
     let want = 0.5 + 0.5 * std.f64.pow(10.0, -9.0 / 20.0)
     assert (peak(h[20_000..]).to_f64() - want).abs() < 0.0005
 }
+
+/// A steady 0.5 through a compressor that follows `key`.
+priv fn keyed(key: [f32], more: [(u64, f64)]) -> Vec<f32> {
+    let d = device(COMPRESSOR, RATE, [(COMP_THRESHOLD, -20.0), (COMP_RATIO, 4.0), (COMP_KNEE, 0.0), (COMP_ATTACK, 0.1)])
+    for (index, value) in more { assert d.set(index.to_u32(), value) }
+    let left = Vec.filled(key.len(), 0.5f32)
+    let right = left.clone()
+    let at = 0u64
+    while at < key.len() {
+        let to = std.num.min(at + 480, key.len())
+        d.process_keyed(mut left[at..to], mut right[at..to], key[at..to], key[at..to])
+        at = to
+    }
+    left
+}
+
+test "a key turns the sound down from its first frame, and can be cut and heard" {
+    let tone = sine(24_000, 100.0, 1.0, 48_000.0)
+    let key = silence(24_000)
+    for i in 1000..24_000 { key[i] = tone[i - 990] }
+    let ducked = keyed(key, [])
+    for x in ducked[0..1000] { assert x == 0.5 }
+    // The sound itself is far over the threshold, and the key is 15 dB over the line.
+    assert ducked[1000] < 0.5 && (db(peak(ducked[20_000..]).to_f64() / 0.5) + 15.0).abs() < 0.5
+    // A low cut far above the key leaves nothing to follow, and a high cut far above leaves all of it.
+    assert peak(keyed(key, [(COMP_KEY_LOW_CUT, 5000.0)])[20_000..]) == 0.5
+    assert (peak(keyed(key, [(COMP_KEY_HIGH_CUT, 5000.0)])[20_000..]) - peak(ducked[20_000..])).abs() < 0.001
+    assert keyed(key, [(COMP_KEY_LISTEN, 1.0)]) == key
+}

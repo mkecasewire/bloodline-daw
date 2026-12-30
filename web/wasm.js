@@ -94,6 +94,13 @@ export function planSamples(plan) {
   return [...ids]
 }
 
+/** The same plan with other sample ids in its clips. */
+export function renameClips(plan, name) {
+  const words = plan.slice()
+  for (let i = clipsAt(plan) + 1, k = 0; k < plan[15]; k++, i += CLIP_WORDS) words[i] = name(plan[i])
+  return words
+}
+
 /** Seconds from 0 to the end of the last clip or note. */
 export function planSeconds(plan) {
   let end = 0

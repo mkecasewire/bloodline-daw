@@ -81,18 +81,23 @@ priv struct DeviceSpec {
     id: u64
     owner: u64
     instrument: bool
+    /// Whether it follows its key after the effects there.
+    key_after: bool
     kind: u32
     first: u64
     count: u64
     first_slot: u64
     slots: u64
+    /// The track whose sound a compressor follows, or `NO_UNIT` for its own.
+    key: u64
 }
 
 /// Fastest a clip can play its sample; the slowest is one over it. A clip at a quarter to four times its own tempo can
 /// play audio that was stretched for another.
 priv const MAX_SPEED: f64 = 16.0
 
-/// One clip in frames. `offset` counts from the start of the sample.
+/// One clip in frames. `offset` counts from the start of the sample. `track` is the number of tracks for the main track.
+/// On a group, a return or the main track it stands in for all that reaches it.
 @derive(Copy, Eq)
 priv struct Clip {
     track: u64
@@ -126,6 +131,8 @@ priv struct Plan {
     params: Vec<f64> = []
     device_samples: Vec<u32> = []
     sends: Vec<Send> = []
+    /// Every track after those it gets sound or a key from.
+    order: Vec<u64> = []
     /// Sorted by track, then start.
     clips: Vec<Clip>
     /// Sorted by track, then start. Those of track `i` are rows `note_rows[i]..note_rows[i + 1]`.
@@ -236,7 +243,9 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         let d = words[devices_at + i * DEVICE_WORDS..]
         let .Some(id) = whole(d[0], 9_007_199_254_740_991) else { return .Err(PLAN_DEVICE) }
         let .Some(owner) = whole(d[1], track_count) else { return .Err(PLAN_DEVICE) }
-        let .Some(instrument) = flag(d[2]) else { return .Err(PLAN_DEVICE) }
+        let .Some(role) = whole(d[2], 1 + 2 * track_count) else { return .Err(PLAN_DEVICE) }
+        let instrument = role == 1
+        let key = if role > 1 { (role - 2) / 2 } else { NO_UNIT }
         let .Some(code) = whole(d[3], 4_294_967_295) else { return .Err(PLAN_DEVICE) }
         let kind = code.to_u32()
         if kind == catalog.GLITCH && !in_range(words[1], 20.0, 400.0) { return .Err(PLAN_DEVICE) }
@@ -250,6 +259,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         } else {
             in_chain += 1
             if in_chain > MAX_CHAIN || !catalog.is_effect(kind) { return .Err(PLAN_DEVICE) }
+            if key != NO_UNIT && !catalog.takes_key(kind) { return .Err(PLAN_DEVICE) }
         }
         let count = catalog.param_count(kind).to_u64()
         let slots = catalog.sample_count(kind).to_u64()
@@ -263,7 +273,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
             let .Some(s) = whole(words[device_samples_at + sample_at + k], 4_294_967_295) else { return .Err(PLAN_DEVICE) }
             device_samples.push(s.to_u32())
         }
-        devices.push(DeviceSpec { id, owner, instrument, kind, first: param_at, count, first_slot: sample_at, slots })
+        devices.push(DeviceSpec { id, owner, instrument, kind, first: param_at, count, first_slot: sample_at, slots, key, key_after: role > 1 && role % 2 == 1 })
         param_at += count
         sample_at += slots
     }
@@ -283,14 +293,14 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         sends.push(Send { id, from, to, gain: s[3].to_f32(), row })
     }
     sends.sort_by { a, b => a.from.cmp(b.from) }
+    let .Some(order) = run_order(tracks, sends, devices) else { return .Err(PLAN_ROUTING) }
 
     let clips: Vec<Clip> = Vec.with_capacity(clip_count)
     for i in 0..clip_count {
         let c = words[clips_at + i * CLIP_WORDS..]
         let .Some(track) = whole(c[0], MAX_TRACKS) else { return .Err(PLAN_CLIP) }
         let .Some(sample) = whole(c[1], 4_294_967_295) else { return .Err(PLAN_CLIP) }
-        if !in_range(c[8], 1.0 / MAX_SPEED, MAX_SPEED) || track >= track_count || !in_range(c[5], 0.0, MAX_GAIN) { return .Err(PLAN_CLIP) }
-        if tracks[track].kind != 0 { return .Err(PLAN_ROUTING) }
+        if !in_range(c[8], 1.0 / MAX_SPEED, MAX_SPEED) || track > track_count || !in_range(c[5], 0.0, MAX_GAIN) { return .Err(PLAN_CLIP) }
         for k in [2u64, 3, 4, 6, 7] {
             if !in_range(c[k], 0.0, MAX_SECONDS) { return .Err(PLAN_CLIP) }
         }
@@ -334,6 +344,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         params: params.to_vec()
         device_samples: move device_samples
         sends: move sends
+        order: move order
         clips: move clips
         notes: move notes
         note_rows: move note_rows
