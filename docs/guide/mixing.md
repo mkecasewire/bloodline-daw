@@ -142,6 +142,25 @@ same again. Switching is no undo step. Settings that are automated follow their 
 Only the one you hear is saved with the song. Before you close the page, switch to the one you want to keep.
 **Reset settings** brings back the settings that the effect or instrument began with.
 
+## Keep and compare mixes
+
+Before you try something else, keep the mix you have. Press **Mixes** at the top of the mixer, or press Ctrl+K and type "mixes".
+**Keep this mix** stores the volume, pan, mute, sends, effects and macros of all tracks, groups, returns and Main under a name. A song
+keeps up to 16.
+
+Click a name to have that mix back, also while the song plays. **Undo** takes it back. Clips, notes, instruments, automation, solo
+and track delay are not part of a mix and stay as they are. A setting that automation moves keeps following it.
+
+- **Everything** or **Only volumes**, and **All tracks** or **Selected tracks**, choose what you take over from the mix you click.
+- A track that came after the mix was kept stays as it is, and one that was deleted stays away. The line at the bottom names both.
+- A frozen track has its effects in its audio, so only its volume, pan, mute and sends change.
+
+**Compare** goes back and forth between the song now and a mix. Bloodline first measures up to 30 seconds from the playhead, or the
+loop, and turns the louder one down, because louder often seems better. What you compare is not kept: press **Stop** and click the
+name if you want it. Any other change ends comparing too, and your song is as before.
+
+**Export each as WAV** writes the whole song once for every mix, in one ZIP.
+
 ## See what an effect does
 
 Play the song and open an effect. The line above its controls shows what it does to the sound:

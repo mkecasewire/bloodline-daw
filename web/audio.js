@@ -702,7 +702,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     },
 
     /** Renders the arrangement as fast as it can. `missing` counts samples that could not be found. */
-    async bounce(words) {
+    async bounce(words, span) {
       try {
         const rate = ensureContext().sampleRate
         const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
@@ -721,7 +721,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
             await breathe()
           }
         }
-        const mix = await renderMix(engine, words, rate)
+        const mix = await renderMix(engine, words, rate, span)
         return { wav: new Blob(await encodeWav(mix, rate), { type: 'audio/wav' }), peak: mix.peak, missing }
       } catch (error) {
         // This engine is separate from playback. Keep the live worklet running.

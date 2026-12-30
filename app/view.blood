@@ -48,6 +48,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         }
         draw_lines(mut v, m)
         if !m.mixer && !m.launch.open { draw_loudness(mut v, m); draw_ideas(mut v, m); draw_notepad(mut v, m) }
+        draw_mixes(mut v, m)
         draw_live(mut v, m)
         if !m.mixer && !m.launch.open { draw_autos_menu(mut v, m) }
         draw_menu(mut v, m)
@@ -227,7 +228,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
         .Delay { .. } => ui.Id.root().child("root").child("menu").child("place").child("box").child("delay").child("value")
         .Part { id } => page.child("middle").child("timeline").child("ruler").child("part").index(id.to_u64())
         .ClipName { id } if m.song.cell_of(id).is_some() => if m.menu is .CellDetails { cell_settings_id().child("title") } else { page.child("middle").child("launcher").child("title") }
-        .ClipName { .. } => page.child("middle").child("timeline").child("lanes-box").child("clip-name")
+        .ClipName { .. } | .Mix { .. } => page.child("middle").child("timeline").child("lanes-box").child("clip-name")
         .Clip { id, field } if m.song.cell_of(id).is_some() => cell_settings_id().child(if field is .Tempo | .Pitch { "tempo" } else { "part" })
             .child("field").index(if field is .Pitch | .Length { 1 } else { 0 })
         .Clip { id: _, field } => {

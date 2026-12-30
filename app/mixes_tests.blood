@@ -1,0 +1,136 @@
+/// Tests for "Mixes", driven through the panel, with the test in the place of the host.
+namespace app;
+
+priv fn gain_at(m: Model, i: u64) -> f64 { m.song.project().tracks[i].gain }
+
+priv fn gain_to(mut r: Rig, i: u64, gain: f64) {
+    let id = r.m.song.project().tracks[i].id
+    assert r.m.song.set_track_gain(id, gain)
+}
+
+// Keeps the mix of now under the name that is offered, and returns its id.
+priv fn keep_one(mut r: Rig) -> u32 {
+    r.press_button("Keep this mix")
+    r.key(0, 13.0)
+    let all = r.m.song.mixes()
+    all[all.len() - 1].0
+}
+
+// Two clips, the panel open, a kept mix with the first track at 0.5, and the song now with it at 1.
+priv fn two_mixes() -> Rig {
+    let r = Rig.new()
+    let _ = on(mut r.m, ask_mix(.Toggle), ui.Cmds.new())
+    r.redraw()
+    gain_to(mut r, 0, 0.5)
+    let _ = keep_one(mut r)
+    gain_to(mut r, 0, 1.0)
+    r.redraw()
+    r
+}
+
+test "a click on a mix changes the song while it plays, and Undo takes it back" {
+    let r = two_mixes()
+    assert r.m.song.mixes()[0].1 == "Mix 1"
+    let _ = on(mut r.m, .PlayStop, ui.Cmds.new())
+    let before = r.m.song.save()
+    r.press_button("Use the mix Mix 1")
+    assert gain_at(r.m, 0) == 0.5 && r.m.clock.playing && r.m.notice.contains("Mix 1")
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before && r.m.clock.playing
+}
+
+test "a mix is renamed and deleted in the panel" {
+    let r = two_mixes()
+    r.press_button("Rename")
+    let typed = ui.TextField {}
+    typed.set("Loud vocal")
+    if r.m.edit is .Some(e) { r.m.edit = .Some(Edit { what: e.what, field: move typed, focused: true }) } else { assert false }
+    r.redraw()
+    r.key(0, 13.0)
+    assert r.m.song.mixes()[0].1 == "Loud vocal"
+    // The next one gets a name that is free.
+    let _ = keep_one(mut r)
+    assert r.m.song.mixes()[1].1 == "Mix 2"
+    r.press_button("Delete")
+    assert r.m.song.mixes().len() == 1 && r.m.song.mixes()[0].1 == "Mix 2"
+}
+
+test "comparing plays both equally loud and leaves the song and what is saved alone" {
+    let r = two_mixes()
+    let before = r.m.song.save()
+    r.press_button("Compare")
+    let id = r.m.mixing.other
+    assert r.m.mixing.stage is .Measuring && r.m.mix_job().contains("\"places\":[0,1]") && r.m.saved() == before
+    // The host has each play in turn, and says how loud they were.
+    assert r.m.show_mix(0) && gain_at(r.m, 0) == 1.0
+    assert r.m.show_mix(1) && gain_at(r.m, 0) == 0.5 && !r.m.show_mix(2)
+    assert r.m.show_mix(1) && r.m.end_mix_job([-10.0, -16.0])
+    assert r.m.mixing.stage is .Comparing && r.m.mix_job().is_empty() && !r.m.end_mix_job([])
+    let .Some((own, its)) = r.m.mixing.levels else { assert false; return }
+    assert std.f64.abs(own - 0.5012) < 0.0001 && its == 1.0 && r.m.mixing.other == id
+    r.redraw()
+    let _ = on(mut r.m, .PlayStop, ui.Cmds.new())
+    r.redraw()
+    r.press_button("Hear the song as it is")
+    assert gain_at(r.m, 0) == 1.0 && r.m.clock.playing && r.m.saved() == before
+    r.press_button("Hear Mix 1")
+    assert gain_at(r.m, 0) == 0.5 && r.m.clock.playing && r.m.saved() == before
+    r.press_button("Stop")
+    assert r.m.song.save() == before && !r.m.song.in_gesture() && r.m.clock.playing
+}
+
+test "anything else finds the song as it was, and a stopped job can do nothing more" {
+    let r = two_mixes()
+    let before = r.m.song.save()
+    r.press_button("Compare")
+    let _ = r.m.show_mix(1)
+    let _ = on(mut r.m, .Escape, ui.Cmds.new())
+    assert r.m.song.save() == before && r.m.mixing.open && !r.m.show_mix(1) && !r.m.end_mix_job([])
+    r.redraw()
+    r.press_button("Compare")
+    let _ = r.m.end_mix_job([])
+    // Nothing was heard, so nothing is turned down.
+    assert r.m.mixing.stage is .Comparing && r.m.mixing.levels.is_none()
+    let _ = on(mut r.m, .Rename, ui.Cmds.new())
+    assert r.m.song.save() == before && !r.m.trying_mix()
+    r.m.finish_edit()
+    // Undo ends it too, and takes back nothing else.
+    r.redraw()
+    r.press_button("Compare")
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before && !r.m.trying_mix()
+}
+
+test "only the selected tracks change, and those that came later or went are named" {
+    let r = two_mixes()
+    let before = r.m.song.save()
+    r.press_button("Selected tracks")
+    r.m.track = .None
+    r.press_button("Use the mix Mix 1")
+    assert r.m.song.save() == before && r.m.notice.contains("Select one or more tracks")
+    // The second track is as it was, so the first one keeps its new level.
+    r.m.track = .Some(r.m.song.project().tracks[1].id)
+    r.m.on_track = true
+    r.press_button("Use the mix Mix 1")
+    assert gain_at(r.m, 0) == 1.0 && r.m.notice.contains("Mix 1")
+    let _ = r.m.song.add_track("Choir")
+    let gone = r.m.song.project().tracks[1].id
+    assert r.m.song.delete_track(gone)
+    r.redraw()
+    r.press_button("All tracks")
+    r.press_button("Use the mix Mix 1")
+    assert r.m.notice.contains("stay as they are: Choir.") && r.m.notice.contains("No longer in the song: B.")
+}
+
+test "every mix is asked for at its place, whole, and the song is as before" {
+    let r = two_mixes()
+    gain_to(mut r, 0, 0.25)
+    r.redraw()
+    let _ = keep_one(mut r)
+    let before = r.m.song.save()
+    r.press_button("Export each as WAV")
+    let job = r.m.mix_job()
+    assert job.contains("\"export\":true") && job.contains("\"places\":[1,2]") && job.contains("Mix 2")
+    assert r.m.show_mix(1) && gain_at(r.m, 0) == 0.5 && r.m.show_mix(2) && gain_at(r.m, 0) == 0.25
+    assert r.m.end_mix_job([]) && r.m.song.save() == before && !r.m.trying_mix()
+}

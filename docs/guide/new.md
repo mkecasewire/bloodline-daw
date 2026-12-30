@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Keep several mixes of a song.** Store the volumes, sends and effects of all tracks under a name, go on trying, and have any of them
+  back with a click. **Compare** plays two of them equally loud. [Mixes of the song](app) Read more in [Mixing](mixing.md).
 - **Open songs with many plugins sooner.** Several plugins now open at the same time, and each track is heard with its plugins as soon as
   its own are ready. Windows of plugins also keep moving while the song plays, which needs the newest companion. Read more in
   [Plugins](plugins.md).
