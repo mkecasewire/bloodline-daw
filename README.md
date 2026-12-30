@@ -396,7 +396,7 @@ Then use your plugins:
 - **Plugins you do not have,** for example after an import: press **Ctrl+K**, choose **Missing plugins…** and pick a replacement.
 
 Next time, click **Launch Bloodline Companion App** at the top of the page, and keep the companion running while you work. It accepts Bloodline from `localhost`, `127.0.0.1` and
-the website `https://mkecasewire.github.io`. VST2 plugins do not run, and there is no companion for Mac or Linux. [More about plugins](docs/guide/plugins.md)
+the website `https://mkecasewire.github.io`. VST2 plugins do not run, and there is no download for Mac or Linux yet. [More about plugins](docs/guide/plugins.md)
 
 ## Preferences
 
