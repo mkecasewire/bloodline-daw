@@ -2120,6 +2120,9 @@ Host requests are `165` (start: `goal * 1000 + percent`), `166` (listen: `1` bef
 
 ## Importing an Ableton Live set
 
+`web/loading.js` shows a card with a turning wheel while the host reads a set and while it builds the song. The wheel moves only by
+`transform`, so it goes on turning while a call into the app holds up the page.
+
 1. The host unpacks the `.als` file (gzip) and hands the XML to `app_live_open`. `ableton.read` turns the arrangement,
    the Session View and the mixer into plain data, and says in words what it changes and leaves out.
 2. `app_live_needs` answers `{ files: [{ path, size, seconds }], sources: [{ file, map, semitones }], conversions }`. A page cannot open
