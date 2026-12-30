@@ -50,6 +50,14 @@ test "effects, notes and automation say what is different in them" {
     assert text.contains("Changed on “A”: 1 clip: “Tune” at 6.1.1 (notes).")
 }
 
+test "time signatures, chords and kept mixes are compared" {
+    let r = Rig.new()
+    let saved = r.m.song.save()
+    let .Some(sign) = session.Signature.parse("7/8") else { assert false; return }
+    assert r.m.song.put_signature(sign) && r.m.song.keep_mix("Loud").is_some()
+    assert since(r, saved) == "The time signature was 4/4, now 7/8.\nThe song has other kept mixes."
+}
+
 test "many clips are counted" {
     let r = Rig.new()
     let saved = r.m.song.save()

@@ -73,6 +73,9 @@ priv fn tell_track(mut out: Vec<str>, a: session.Project, b: session.Project, x:
     if x.frozen != y.frozen {
         out.push(if x.frozen.is_none() { "$name is now frozen." } else if y.frozen.is_none() { "$name is no longer frozen." } else { "$name was frozen anew." })
     }
+    if x.layer != y.layer {
+        out.push(if y.layer is .Some(l) { "$name now plays the notes of “${name_of_track(b, l.of)}”, or others of them." } else { "$name no longer plays the notes of another track." })
+    }
     if x.sends != y.sends { tell_sends(mut out, a, b, x, y) }
     if x.instrument is .Some(i) && y.instrument is .Some(k) {
         if i.id != k.id || device_name(i) != device_name(k) { out.push(was("The instrument of $name", device_name(i), device_name(k))) } else { tell_device(mut out, i, k, name) }
@@ -255,10 +258,12 @@ priv fn tell_settings(mut out: Vec<str>, then: session.Session, now: session.Ses
     }
     if a.beats_per_bar != b.beats_per_bar {
         let (x, y) = (a.beats_per_bar.signatures(), b.beats_per_bar.signatures())
-        out.push(if x.len() == 1 && y.len() == 1 { was("The time signature", "${x[0].beats}/4", "${y[0].beats}/4") } else { "The time signature changes at other places, or to others." })
+        out.push(if x.len() == 1 && y.len() == 1 { was("The time signature", x[0].full_text(), y[0].full_text()) } else { "The time signature changes at other places, or to others." })
     }
     if a.key != b.key { out.push(was("The key of the song", if a.key is .Some(k) { key_words(k) } else { "not set" }, if b.key is .Some(k) { key_words(k) } else { "not set" })) }
     if a.tuning != b.tuning { out.push(was("The tuning", if a.tuning is .Some(t) { t.name.clone() } else { "equal temperament" }, if b.tuning is .Some(t) { t.name.clone() } else { "equal temperament" })) }
+    if a.chords != b.chords { out.push("The chords of the song are different.") }
+    if then.mixes() != now.mixes() { out.push("The song has other kept mixes.") }
     if a.markers != b.markers {
         let new = ["“${x.name}”" for x in b.markers if !a.markers.view_of().any({ y => y.id == x.id })]
         let gone = ["“${x.name}”" for x in a.markers if !b.markers.view_of().any({ y => y.id == x.id })]

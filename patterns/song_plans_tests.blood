@@ -1,0 +1,48 @@
+/// Tests for the plans of whole songs.
+namespace patterns
+
+test "every plan comes near its length at any tempo, and no part is lost" {
+    for index in 0..SONG_PLAN_COUNT {
+        let .Some(p) = song_plan(index) else { assert false; return }
+        for bpm in [70.0f64, 96.0, 120.0, 128.0, 174.0] {
+            let bar = 240.0 / bpm
+            let lengths = p.lengths(bar)
+            let bars: u32 = 0
+            for n in lengths { assert n >= 1; bars += n }
+            assert lengths.len() == p.parts.len()
+            let seconds = bars.to_f64() * bar
+            assert (seconds - p.seconds).abs() <= p.unit.to_f64() * bar
+            if p.most { assert seconds <= p.seconds }
+        }
+        for x in p.parts { assert x.plays.len() == ROLES.len() }
+    }
+    assert song_plan(SONG_PLAN_COUNT).is_none()
+    let .Some(p) = song_plan(0) else { return }
+    assert p.lengths(0.0).is_empty() && p.lengths(std.f64.NAN).is_empty()
+    // A bar of a minute still leaves one for each part.
+    assert p.lengths(60.0) == [1u32 for _ in p.parts]
+}
+
+test "a longer loop goes on through shorter parts, and starts anew where it fits" {
+    assert loop_places([4, 4, 8, 4, 4, 4], 8) == [0u32, 4, 0, 0, 4, 0]
+    assert loop_places([16, 16, 32], 32) == [0u32, 16, 0]
+    assert loop_places([8, 8], 4) == [0u32, 0]
+}
+
+test "half of the tracks of a role are the first ones, and one track always counts" {
+    let p = part("Intro", 1, "102000")
+    assert p.has(.Drums, 0, 1) && p.has(.Drums, 0, 3) && p.has(.Drums, 1, 3) && !p.has(.Drums, 2, 3)
+    assert p.has(.Chords, 2, 3) && !p.has(.Bass, 0, 1)
+}
+
+test "tracks are known by name, by instrument and by notes" {
+    for (name, want) in [
+        ("Kick2", Role.Drums), ("bass drum", .Drums), ("Hi-Hats", .Drums), ("Sub", .Bass), ("BASSLINE", .Bass), ("Lead vocal", .Voice)
+        ("Synth lead", .Lead), ("Pads", .Chords), ("Grand Piano", .Chords),
+    ] { assert named_role(name) == .Some(want) }
+    for name in ["", "Track 3", "What", "Tomorrow", "A"] { assert named_role(name).is_none() }
+    assert likely_role("Keys", true, []) == .Drums && likely_role("A", false, []) == .Other
+    assert likely_role("A", false, [(0.0, 60), (0.01, 64), (0.02, 67), (4.0, 59), (4.0, 62), (4.0, 67)]) == .Chords
+    assert likely_role("A", false, [(0.0, 36), (1.0, 38), (2.0, 41)]) == .Bass
+    assert likely_role("A", false, [(0.0, 72), (1.0, 74), (1.0, 77)]) == .Lead
+}

@@ -1,0 +1,536 @@
+/// "Remove a sound…" of one audio clip: draw over a cough or a phone in the clip's spectrum, and it goes.
+/// `web/paint-worker.js` does the work and `web/paint-view.js` draws the spectrum and the shapes over this panel.
+namespace app
+
+/// What the pointer draws.
+@derive(Copy, Eq)
+pub enum PaintTool { Area, Free, Tone }
+
+/// One place to take out. Points are seconds of the clip and Hz.
+pub struct PaintStep {
+    points: Vec<(f64, f64)>
+    /// Which overtones go with a tone, as a sum of 2^(number - 1). 0 for an area, -1 for a tone that is still to be found.
+    partials: f64 = 0.0
+    /// What stays of the sound, or -1 to fill the place from what is around it.
+    gain: f64 = -1.0
+}
+
+/// What the panel holds. It belongs to the window: neither saved nor undone.
+pub struct PaintOut {
+    tool: PaintTool = .Area
+    fill: bool = true
+    /// How far "Turn down" goes, in dB.
+    down: f64 = 24.0
+    steps: Vec<PaintStep> = []
+    undone: Vec<PaintStep> = []
+    /// The shape in hand.
+    draft: Vec<(f64, f64)> = []
+    drawing: bool = false
+    sliding: bool = false
+    /// The part in view: from which second of the clip, how many seconds, and from which to which Hz.
+    left: f64 = 0.0
+    span: f64 = 1.0
+    low: f64 = 20.0
+    high: f64 = 20000.0
+    note: str = ""
+}
+
+/// What the panel and its menu entry ask for. Places are parts of the picture, from 0 to 1, from the left and the top.
+@derive(Copy)
+pub enum PaintMsg {
+    Open
+    Ignore
+    Tool { tool: PaintTool }
+    Fill { on: bool }
+    Slide { at: f64 }
+    LetGo
+    Nudge { up: bool }
+    Press { x: f64, y: f64 }
+    Drag { x: f64, y: f64 }
+    Lift
+    Drop
+    Undo
+    Redo
+    Time { closer: bool }
+    Pitch { closer: bool }
+    All
+    Go { right: f64, up: f64 }
+}
+
+priv const PAINT_TOP: f64 = 72.0
+priv const PAINT_GUTTER: f64 = 40.0
+// What is below the picture: its times, the hint and the buttons.
+priv const PAINT_FOOT: f64 = 98.0
+priv const MOST_DOWN: f64 = 60.0
+priv const LEAST_DOWN: f64 = 3.0
+priv const PAINT_LOW: f64 = 20.0
+// Seconds in view at the closest.
+priv const PAINT_CLOSEST: f64 = 0.05
+priv const PAINT_POINTS: u64 = 600
+priv const PAINT_STEPS: u64 = 200
+// Seconds on both sides of the last shape that Before and After play.
+priv const PAINT_HEAR: f64 = 1.0
+
+priv fn paint_w(m: Model) -> f64 { std.f64.floor(std.f64.min(m.w - 24.0, 1200.0)) }
+priv fn paint_h(m: Model) -> f64 { std.f64.floor(std.f64.min(m.h - 24.0, 720.0)) }
+
+// Where the picture is on the screen: left, top, width and height.
+priv fn paint_box(m: Model) -> (f64, f64, f64, f64) {
+    let (w, h) = (paint_w(m), paint_h(m))
+    (std.f64.floor((m.w - w) / 2.0) + 16.0 + PAINT_GUTTER, std.f64.floor((m.h - h) / 2.0) + PAINT_TOP, w - 32.0 - PAINT_GUTTER, std.f64.max(20.0, h - PAINT_TOP - PAINT_FOOT))
+}
+
+priv fn paint_top_hz(m: Model) -> f64 { if m.song.sample(m.tool.sample) is .Some(s) { s.rate / 2.0 } else { 20000.0 } }
+
+priv fn on_paint(mut m: Model, msg: PaintMsg) {
+    if msg is .Open { open_paint(mut m); return }
+    if !(m.menu is .PaintOut) || !tool_valid(m) || m.tool.applying { return }
+    let (tool_now, fill, down, sliding, drawing, count) = (m.paint.tool, m.paint.fill, m.paint.down, m.paint.sliding, m.paint.drawing, m.paint.steps.len())
+    match msg {
+        .Open | .Ignore => return
+        .Tool { tool } => { m.paint.tool = tool; m.paint.draft = []; m.paint.drawing = false }
+        .Fill { on } => if on != fill { m.paint.fill = on; use_paint_gain(mut m) }
+        .Slide { at } => { m.paint.sliding = true; set_down(mut m, LEAST_DOWN + std.f64.clamp(at, 0.0, 1.0) * (MOST_DOWN - LEAST_DOWN)) }
+        // The work starts again once the slider is let go, not on the way.
+        .LetGo => if sliding { m.paint.sliding = false; use_paint_gain(mut m) }
+        .Nudge { up } => {
+            let old = down
+            set_down(mut m, old + if up { 1.0 } else { -1.0 })
+            if m.paint.down != old { use_paint_gain(mut m) }
+        }
+        .Press { x, y } => {
+            let at = paint_place(m, x, y)
+            m.paint.note = ""
+            if count >= PAINT_STEPS { m.paint.note = "Apply these first. There is no room for more places at once."; m.stale = true; return }
+            if tool_now is .Tone { add_paint(mut m, PaintStep { points: [at], partials: -1.0 }) }
+            else { m.paint.drawing = true; m.paint.draft = [at] }
+        }
+        .Drag { x, y } => if drawing {
+            let at = paint_place(m, x, y)
+            if tool_now is .Area { m.paint.draft.truncate(1); m.paint.draft.push(at) }
+            else if m.paint.draft.len() < PAINT_POINTS && m.paint.draft[m.paint.draft.len() - 1] != at { m.paint.draft.push(at) }
+        }
+        .Lift => if drawing { finish_paint(mut m) }
+        .Drop => { m.paint.drawing = false; m.paint.draft = [] }
+        .Undo => if m.paint.steps.try_pop() is .Some(x) { m.paint.undone.push(move x); run_paint(mut m) }
+        .Redo => if m.paint.undone.try_pop() is .Some(x) { m.paint.steps.push(move x); run_paint(mut m) }
+        .Time { closer } => zoom_paint_time(mut m, 0.5, if closer { 0.5 } else { 2.0 })
+        .Pitch { closer } => zoom_paint_pitch(mut m, 0.5, if closer { 0.6 } else { 1.0 / 0.6 })
+        .All => { m.paint.left = 0.0; m.paint.span = m.tool.dur; m.paint.low = PAINT_LOW; m.paint.high = paint_top_hz(m) }
+        .Go { right, up } => go_paint(mut m, right, up)
+    }
+    m.stale = true
+}
+
+priv fn open_paint(mut m: Model) {
+    if m.drag.is_some() { return }
+    m.finish_edit()
+    m.menu = .None
+    m.notice = ""
+    if m.taking() { m.notice = stop_first("remove a sound"); return }
+    if !one_recording(m) { m.notice = "Select one audio clip first."; return }
+    cancel_tool(mut m)
+    let .Some(c) = m.song.clip(m.picked[0]) else { return }
+    let (clip, sample, offset, dur) = (c.id, c.sample, c.offset, c.dur)
+    let old = m.paint
+    m.paint = PaintOut { tool: old.tool, fill: old.fill, down: old.down, span: dur }
+    m.menu = .PaintOut
+    m.tool = ToolPanel { menu: .PaintOut, clip, sample, offset, dur, progress: 0.0, idle: true }
+    m.paint.high = paint_top_hz(m)
+    m.stale = true
+}
+
+// The second of the clip and the pitch at a place in the picture.
+priv fn paint_place(m: Model, x: f64, y: f64) -> (f64, f64) {
+    let p = m.paint
+    let time = p.left + std.f64.clamp(x, 0.0, 1.0) * p.span
+    (std.f64.clamp(time, 0.0, m.tool.dur), p.high * std.f64.pow(p.low / p.high, std.f64.clamp(y, 0.0, 1.0)))
+}
+
+priv fn set_down(mut m: Model, db: f64) { m.paint.down = std.f64.clamp(std.f64.round(db), LEAST_DOWN, MOST_DOWN) }
+
+priv fn paint_gain(p: PaintOut) -> f64 { if p.fill { -1.0 } else { std.f64.pow(10.0, -p.down / 20.0) } }
+
+// The choice counts for the last shape and those to come.
+priv fn use_paint_gain(mut m: Model) {
+    let n = m.paint.steps.len()
+    if n == 0 { return }
+    let gain = paint_gain(m.paint)
+    if m.paint.steps[n - 1].gain == gain { return }
+    m.paint.steps[n - 1].gain = gain
+    run_paint(mut m)
+}
+
+priv fn finish_paint(mut m: Model) {
+    let shape = m.paint.draft.clone()
+    m.paint.drawing = false
+    m.paint.draft = []
+    let (from, to, low, high) = (std.f64.INFINITY, 0.0f64, std.f64.INFINITY, 0.0f64)
+    for (t, hz) in shape {
+        from = std.f64.min(from, t)
+        to = std.f64.max(to, t)
+        low = std.f64.min(low, hz)
+        high = std.f64.max(high, hz)
+    }
+    let (_, _, w, h) = paint_box(m)
+    // Hardly more than a click draws nothing.
+    let wide = (to - from) / m.paint.span * w
+    let tall = if high > low { std.f64.ln(high / low) / std.f64.ln(m.paint.high / m.paint.low) * h } else { 0.0 }
+    if shape.len() < 2 || wide < 3.0 || tall < 3.0 || to - from < 0.001 {
+        m.paint.note = "Drag over the sound to draw around it."
+        return
+    }
+    // What touches the lower edge takes in everything below it.
+    if low <= PAINT_LOW * 1.02 { low = 0.0 }
+    if m.paint.tool is .Area { add_paint(mut m, PaintStep { points: [(from, low), (to, low), (to, high), (from, high)] }) }
+    else if shape.len() >= 3 { add_paint(mut m, PaintStep { points: move shape }) }
+}
+
+priv fn add_paint(mut m: Model, move step: PaintStep) {
+    step.gain = paint_gain(m.paint)
+    m.paint.steps.push(move step)
+    m.paint.undone = []
+    run_paint(mut m)
+}
+
+priv fn run_paint(mut m: Model) {
+    m.paint.note = ""
+    let steps = m.paint.steps.view_of()
+    if steps.is_empty() { rest_paint(mut m); return }
+    let list: Vec<str> = []
+    for s in steps {
+        let points = std.text.join(["$t,$hz" for (t, hz) in s.points], ",")
+        list.push("{\"partials\":${s.partials},\"gain\":${s.gain},\"points\":[$points]}")
+    }
+    let last = steps[steps.len() - 1]
+    let (from, to) = (last.points[0].0, last.points[0].0)
+    for (t, _) in last.points { from = std.f64.min(from, t); to = std.f64.max(to, t) }
+    let hear = "[${std.f64.max(0.0, from - PAINT_HEAR)},${std.f64.min(m.tool.dur, to + PAINT_HEAR)}]"
+    let settings = "{\"name\":\"Sound removed\",\"hear\":$hear,\"steps\":[${std.text.join(list, ",")}]}"
+    // The panel stays open, so starting the work must not count as closing it.
+    m.tool.clip = 0
+    start_tool(mut m, .PaintOut, "paint", settings)
+}
+
+// Without a shape there is nothing to work on, to hear or to apply.
+priv fn rest_paint(mut m: Model) {
+    if !m.tool.request.is_empty() { m.ask(68, 0.0) }
+    m.tool.request = ""
+    m.tool.progress = 0.0
+    m.tool.idle = true
+    m.stale = true
+}
+
+/// Takes what became of the last shape: the overtones and the way of a tone, as `repair_tone` writes them but in seconds of the
+/// clip. Or one number: 0 for no tone there, -1 for a shape that is too large and -2 for one that changed nothing; such a shape
+/// is forgotten. False, changing nothing, unless the panel is open on this clip and every number makes sense.
+@export("app_paint_found")
+pub fn app_paint_found(handle: u64, clip: u32, words: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    take_paint_found(mut s.model, clip, words)
+}
+
+priv fn take_paint_found(mut m: Model, clip: u32, words: [f64]) -> bool {
+    let n = m.paint.steps.len()
+    if !(m.menu is .PaintOut) || !tool_valid(m) || m.tool.clip != clip || n == 0 || m.tool.request.is_empty() { return false }
+    m.stale = true
+    if words.len() == 1 {
+        let note = if words[0] == 0.0 { "No steady tone was found there. Zoom in and click right on its lowest line." }
+            else if words[0] == -1.0 { "This shape is too large to work out at once. Draw it in parts, or less high." }
+            else if words[0] == -2.0 { "Nothing there is louder than what is around it. To make it quieter, choose Turn down." }
+            else { return false }
+        m.paint.steps.truncate(n - 1)
+        // The result holds the shapes before it.
+        if n == 1 { rest_paint(mut m) }
+        m.paint.note = note
+        return true
+    }
+    if m.paint.steps[n - 1].partials != -1.0 || words.len() < 5 || words.len() > 1003 || words.len() % 2 == 0 { return false }
+    if !(words[0] >= 1.0 && words[0] < 4294967296.0) || words[0] != std.f64.floor(words[0]) { return false }
+    let points: Vec<(f64, f64)> = []
+    for i in 0..words.len() / 2 {
+        let (t, hz) = (words[1 + 2 * i], words[2 + 2 * i])
+        if !(t >= 0.0 && t <= m.tool.dur + 0.1 && hz > 0.0 && hz <= 96000.0) { return false }
+        points.push((t, hz))
+    }
+    m.paint.steps[n - 1].points = move points
+    m.paint.steps[n - 1].partials = words[0]
+    true
+}
+
+// The view
+
+// Zooms around a place from the left, `at` from 0 to 1.
+priv fn zoom_paint_time(mut m: Model, at: f64, by: f64) {
+    let place = m.paint.left + at * m.paint.span
+    m.paint.span = std.f64.clamp(m.paint.span * by, std.f64.min(PAINT_CLOSEST, m.tool.dur), m.tool.dur)
+    m.paint.left = std.f64.clamp(place - at * m.paint.span, 0.0, m.tool.dur - m.paint.span)
+}
+
+// Zooms around a place from the top. At the closest, a fifth is in view.
+priv fn zoom_paint_pitch(mut m: Model, at: f64, by: f64) {
+    let all = std.f64.ln(paint_top_hz(m) / PAINT_LOW)
+    let now = std.f64.ln(m.paint.high / m.paint.low)
+    let next = std.f64.clamp(now * by, 0.4, all)
+    show_pitch(mut m, std.f64.ln(m.paint.high / PAINT_LOW) - at * (now - next), next)
+}
+
+// `top` and `tall` count in natural logarithms from the lowest pitch.
+priv fn show_pitch(mut m: Model, top: f64, tall: f64) {
+    let highest = paint_top_hz(m)
+    let up = std.f64.clamp(top, tall, std.f64.ln(highest / PAINT_LOW))
+    m.paint.high = std.f64.min(highest, PAINT_LOW * std.f64.exp(up))
+    m.paint.low = std.f64.max(PAINT_LOW, PAINT_LOW * std.f64.exp(up - tall))
+}
+
+// Moves by parts of the picture.
+priv fn go_paint(mut m: Model, right: f64, up: f64) {
+    m.paint.left = std.f64.clamp(m.paint.left + right * m.paint.span, 0.0, m.tool.dur - m.paint.span)
+    let tall = std.f64.ln(m.paint.high / m.paint.low)
+    if up != 0.0 { show_pitch(mut m, std.f64.ln(m.paint.high / PAINT_LOW) + up * tall, tall) }
+}
+
+/// The wheel moves through time, with Alt through pitch. Ctrl or Cmd zooms in time, with Alt too in pitch.
+pub fn Model.wheel_paint(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) -> bool {
+    if !tool_valid(m) || m.paint.drawing { return true }
+    let (left, top, w, h) = paint_box(m)
+    let turn = std.f64.clamp(dy, -400.0, 400.0)
+    let pitch = mods & 4 != 0
+    if mods & 9 != 0 {
+        let by = std.f64.pow(1.002, turn)
+        if pitch { zoom_paint_pitch(mut m, std.f64.clamp((y - top) / h, 0.0, 1.0), by) } else { zoom_paint_time(mut m, std.f64.clamp((x - left) / w, 0.0, 1.0), by) }
+    } else if pitch { go_paint(mut m, 0.0, -turn / h) }
+    else { go_paint(mut m, std.f64.clamp(if dx == 0.0 { dy } else { dx }, -2000.0, 2000.0) / w, 0.0) }
+    m.stale = true
+    true
+}
+
+/// What `web/paint-view.js` draws, or nothing: clip, sample, offset and duration, where the picture is on the screen as left,
+/// top, width and height, the first second in view, how many seconds, the lowest and highest Hz, and the number of shapes. Then
+/// for each line its kind (0 earlier shape, 1 last one, 2 in hand), whether it is closed, its number of points and the points
+/// as pixels in the picture. Returns the length and writes it only if it fits.
+@export("app_paint_view")
+pub fn app_paint_view(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    give_words(paint_words(s.model), mut out)
+}
+
+priv fn paint_words(m: Model) -> Vec<f64> {
+    if !(m.menu is .PaintOut) || !tool_valid(m) { return [] }
+    let p = m.paint
+    let (x, y, w, h) = paint_box(m)
+    let words: Vec<f64> = [m.tool.clip.to_f64(), m.tool.sample.to_f64(), m.tool.offset, m.tool.dur, x, y, w, h, p.left, p.span, p.low, p.high, p.steps.len().to_f64()]
+    for i in 0..p.steps.len() {
+        let s = p.steps[i]
+        let kind = if i + 1 == p.steps.len() { 1.0 } else { 0.0 }
+        if s.partials <= 0.0 { paint_line(m, mut words, kind, s.partials == 0.0, s.points, 1.0); continue }
+        let bits = s.partials.to_u32()
+        for k in 0..32u32 { if (bits >> k) & 1 == 1 { paint_line(m, mut words, kind, false, s.points, (k + 1).to_f64()) } }
+    }
+    if p.draft.len() == 2 && p.tool is .Area {
+        let ((a, f), (b, g)) = (p.draft[0], p.draft[1])
+        paint_line(m, mut words, 2.0, true, [(a, f), (b, f), (b, g), (a, g)], 1.0)
+    } else if !p.draft.is_empty() { paint_line(m, mut words, 2.0, false, p.draft, 1.0) }
+    words
+}
+
+priv fn paint_line(m: Model, mut words: Vec<f64>, kind: f64, closed: bool, points: [(f64, f64)], times: f64) {
+    let p = m.paint
+    let (_, _, w, h) = paint_box(m)
+    words.push(kind)
+    words.push(if closed { 1.0 } else { 0.0 })
+    words.push(points.len().to_f64())
+    for (t, hz) in points {
+        words.push((t - p.left) / p.span * w)
+        words.push(std.f64.ln(p.high / std.f64.max(1.0, hz * times)) / std.f64.ln(p.high / p.low) * h)
+    }
+}
+
+// Drawing
+
+priv fn paint_ask(msg: PaintMsg) -> Msg { .PaintOut { msg } }
+
+priv fn paint_button(mut v: ui.View<Msg>, name: str, label: str, w: f64, on: bool, msg: PaintMsg) {
+    v.stack(name, ui.Box { w: px(w), h: px(24.0) }) { mut v =>
+        let look: Look = if on { .Plain } else { .Off }
+        let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
+        v.button_box("press", name, .Fill, .Fill, style, paint_ask(msg))
+        if !on { v.describe(ui.DISABLED, "") }
+        let ink = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font: ui.Font.aligned(11.0, 0, .Center) })
+        v.text_box("text", label, .Fill, .Fill, ink)
+        v.decorative()
+    }
+}
+
+priv fn paint_choice(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, msg: PaintMsg) {
+    v.col(key, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+        button(mut v, "choice", label, if on { .On } else { .Plain }, w, 22.0, true, paint_ask(msg))
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    }
+}
+
+priv fn paint_hint(m: Model) -> str {
+    let p = m.paint
+    if !p.note.is_empty() { return p.note.clone() }
+    if m.tool.applying { return "Applying…" }
+    if !m.tool.request.is_empty() {
+        if m.tool.progress < 0.0 { return "This did not work. Undo the last shape, or try again." }
+        if m.tool.progress < 1.0 { return "Working… ${(m.tool.progress * 100.0).to_u32()}%" }
+        return "${counted(p.steps.len(), "place")} changed. Before and After play the surroundings of the last one. Draw more, or Apply."
+    }
+    match p.tool {
+        .Area => "Drag a box over the sound to remove. Ctrl and the wheel zoom in time, Ctrl, Alt and the wheel in pitch."
+        .Free => "Draw around the sound to remove. The shape closes by itself."
+        .Tone => "Click on the lowest line of a tone. Its overtones go with it."
+    }
+}
+
+priv fn paint_panel(mut v: ui.View<Msg>, m: Model) {
+    let .Some(c) = m.song.clip(m.tool.clip) else { return }
+    let p = m.paint
+    let (w, h) = (paint_w(m), paint_h(m))
+    let (_, _, pw, ph) = paint_box(m)
+    let working = !m.tool.request.is_empty()
+    let done = m.tool.progress
+    let ready = working && done == 1.0 && !m.tool.applying
+    let free = !m.tool.applying
+    let small = ui.Font.sized(12.0, 0)
+    panel(mut v, m, std.f64.floor((m.w - w) / 2.0), std.f64.floor((m.h - h) / 2.0), w, h) { mut v =>
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // Clicks inside the panel, even on a disabled button, must not dismiss it.
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(paint_ask(.Ignore))
+            v.decorative()
+            let ctrl = ui.Mods { cmd: true }
+            v.key(.Char { ch: 'z' }, ctrl, paint_ask(.Undo))
+            v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, paint_ask(.Redo))
+            v.key(.Char { ch: 'y' }, ctrl, paint_ask(.Redo))
+            // Painted text and marks belong to a box of their own, rectangles before texts.
+            v.stack("marks", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                paint_scales(mut v, p, pw, ph, false)
+                block(mut v, 16.0, h - 54.0, w - 32.0, 4.0, rgb(BASE))
+                if working && done > 0.0 { block(mut v, 16.0, h - 54.0, (w - 32.0) * done, 4.0, rgb(ON)) }
+                paint_scales(mut v, p, pw, ph, true)
+                write(mut v, "Remove a sound", 16.0, 12.0, 140.0, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
+                write(mut v, c.name, 160.0, 14.0, w - 176.0, 16.0, DIM_TEXT, ui.Font.aligned(12.0, 0, .Right))
+                write(mut v, paint_hint(m), 16.0, h - 74.0, w - 32.0, 16.0, if p.note.is_empty() { TEXT } else { RED }, small)
+            }
+            placed(mut v, "tools", 16.0, 38.0) { mut v => v.row("tools", ui.Box { w: px(w - 32.0), h: px(24.0), gap: 10.0, align: .Center }) { mut v =>
+                group(mut v, "draw") { mut v =>
+                    paint_choice(mut v, "area", "Box", 40.0, p.tool is .Area, .Tool { tool: .Area })
+                    paint_choice(mut v, "free", "Free shape", 72.0, p.tool is .Free, .Tool { tool: .Free })
+                    paint_choice(mut v, "tone", "Tone", 44.0, p.tool is .Tone, .Tool { tool: .Tone })
+                }
+                group(mut v, "how") { mut v =>
+                    paint_choice(mut v, "fill", "Fill from around", 104.0, p.fill, .Fill { on: true })
+                    paint_choice(mut v, "down", "Turn down", 70.0, !p.fill, .Fill { on: false })
+                }
+                if !p.fill { paint_slider(mut v, p) }
+                v.space()
+                v.row("steps", ui.Box { w: .Hug, h: px(24.0), gap: 4.0 }) { mut v =>
+                    paint_button(mut v, "Undo shape", "Undo", 44.0, !p.steps.is_empty() && free, .Undo)
+                    paint_button(mut v, "Redo shape", "Redo", 44.0, !p.undone.is_empty() && free, .Redo)
+                }
+                v.row("zoom", ui.Box { w: .Hug, h: px(24.0), gap: 4.0, align: .Center }) { mut v =>
+                    let dim = v.style(ui.Style { font: small, color: .Some(rgb(DIM_TEXT)) })
+                    v.text_box("time", "Time", px(30.0), px(16.0), dim)
+                    paint_button(mut v, "See more time", "\u{2212}", 24.0, p.span < m.tool.dur, .Time { closer: false })
+                    paint_button(mut v, "See time closer", "+", 24.0, p.span > PAINT_CLOSEST, .Time { closer: true })
+                    v.text_box("pitch", "Pitch", px(30.0), px(16.0), dim)
+                    paint_button(mut v, "See more pitch", "\u{2212}", 24.0, p.low > PAINT_LOW || p.high < paint_top_hz(m), .Pitch { closer: false })
+                    paint_button(mut v, "See pitch closer", "+", 24.0, true, .Pitch { closer: true })
+                    paint_button(mut v, "See the whole clip", "All", 34.0, true, .All)
+                }
+            } }
+            placed(mut v, "picture", 16.0 + PAINT_GUTTER, PAINT_TOP) { mut v => v.stack("picture", ui.Box { w: px(pw), h: px(ph) }) { mut v =>
+                block(mut v, 0.0, 0.0, pw, ph, rgb(FIELD))
+                let clear = invisible(mut v)
+                v.button_box("press", "Spectrum of the clip", .Fill, .Fill, clear, paint_ask(.Ignore))
+                v.describe(0, paint_hint(m))
+                for (key, right, up) in [(ui.KeyIn.Left, -0.2f64, 0.0f64), (.Right, 0.2, 0.0), (.Up, 0.0, 0.2), (.Down, 0.0, -0.2)] { v.on_key(key, ui.Mods {}, paint_ask(.Go { right, up })) }
+                let drawing = p.drawing
+                v.on_input(|move e| {
+                    let (x, y) = ((e.x / std.f32.max(1.0, e.rect.w)).to_f64(), (e.y / std.f32.max(1.0, e.rect.h)).to_f64())
+                    match e.kind {
+                        .Down { button: .Left, .. } => .Send(paint_ask(.Press { x, y }))
+                        .Move if drawing => .Send(paint_ask(.Drag { x, y }))
+                        .Up { .. } if drawing => .Send(paint_ask(.Lift))
+                        .Cancel if drawing => .Send(paint_ask(.Drop))
+                        _ => .Pass
+                    }
+                })
+            } }
+            placed(mut v, "controls", 16.0, h - 40.0) { mut v => v.row("controls", ui.Box { w: px(w - 32.0), h: px(26.0), gap: 6.0 }) { mut v =>
+                tool_button(mut v, "Before", ready, .Before)
+                tool_button(mut v, "After", ready, .After)
+                button(mut v, "removed", "Hear what was removed", if ready { .Plain } else { .Off }, 150.0, 26.0, false, Msg.Tool { action: .Removed })
+                if !ready { v.describe(ui.DISABLED, "") }
+                tool_button(mut v, "Stop", working && done >= 0.0 && free, .Stop)
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 68.0, 26.0, false, Msg.Escape)
+                if working && done < 0.0 { tool_button(mut v, "Retry", true, .Retry) }
+                else {
+                    button(mut v, "apply", "Apply", if ready { .On } else { .Off }, 68.0, 26.0, false, Msg.Tool { action: .Apply })
+                    if !ready { v.describe(ui.DISABLED, "") }
+                }
+            } }
+        }
+    }
+}
+
+priv fn paint_slider(mut v: ui.View<Msg>, p: PaintOut) {
+    let w = 110.0f64
+    let at = (p.down - LEAST_DOWN) / (MOST_DOWN - LEAST_DOWN)
+    let text = "\u{2212}${short_number(p.down, 0)} dB"
+    let held = p.sliding
+    v.row("amount", ui.Box { w: .Hug, h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+        v.stack("slider", ui.Box { w: px(w), h: px(22.0) }) { mut v =>
+            block(mut v, 0.0, 8.0, w, 6.0, rgb(TROUGH))
+            block(mut v, 0.0, 8.0, w * at, 6.0, rgb(FILL))
+            block(mut v, (w - 3.0) * at, 5.0, 3.0, 12.0, rgb(TEXT))
+            let clear = invisible(mut v)
+            v.button_box("press", "How far to turn down", .Fill, .Fill, clear, paint_ask(.Ignore))
+            describe_slider(mut v, at, text)
+            for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, paint_ask(.Nudge { up })) }
+            v.on_input(|move x| {
+                let slide = paint_ask(.Slide { at: (x.x / std.f32.max(1.0, x.rect.w)).to_f64() })
+                match x.kind {
+                    .Down { button: .Left, .. } => .Send(move slide)
+                    .Move if held => .Send(move slide)
+                    .Up { .. } | .Cancel if held => .Send(paint_ask(.LetGo))
+                    _ => .Pass
+                }
+            })
+        }
+        let caption = v.style(ui.Style { font: ui.Font.sized(12.0, 0), color: .Some(rgb(TEXT)) })
+        v.text_box("text", text, px(48.0), px(16.0), caption)
+    }
+}
+
+// Pitches to the left of the picture and seconds below it: the marks, or the texts beside them.
+priv fn paint_scales(mut v: ui.View<Msg>, p: PaintOut, w: f64, h: f64, texts: bool) {
+    let last = std.f64.INFINITY
+    for (hz, name) in [(20.0f64, "20"), (50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (5000.0, "5k"), (10000.0, "10k"), (20000.0, "20k"), (50000.0, "50k")] {
+        if hz < p.low * 0.999 || hz > p.high { continue }
+        let y = std.f64.ln(p.high / hz) / std.f64.ln(p.high / p.low) * h
+        if last - y < 14.0 { continue }
+        last = y
+        if !texts { block(mut v, 12.0 + PAINT_GUTTER, PAINT_TOP + std.f64.round(y), 4.0, 1.0, rgb(BUTTON_EDGE)) }
+        else { write(mut v, name, 10.0, PAINT_TOP + std.f64.clamp(y - 7.0, -2.0, h - 12.0), PAINT_GUTTER - 2.0, 14.0, DIM_TEXT, ui.Font.aligned(10.5, 0, .Right)) }
+    }
+    let step: f64 = 0.01
+    let turn: u64 = 0
+    // 0.01, 0.02, 0.05, 0.1 and so on, at least 80 pixels apart.
+    while step / p.span * w < 80.0 && turn < 24 { step *= if turn % 3 == 1 { 2.5 } else { 2.0 }; turn += 1 }
+    let decimals: u64 = if step < 0.099 { 2 } else if step < 0.99 { 1 } else { 0 }
+    let k = std.f64.ceil(p.left / step)
+    while k * step <= p.left + p.span {
+        let x = 16.0 + PAINT_GUTTER + (k * step - p.left) / p.span * w
+        if !texts { block(mut v, std.f64.round(x), PAINT_TOP + h, 1.0, 4.0, rgb(BUTTON_EDGE)) }
+        else if x + 50.0 < 16.0 + PAINT_GUTTER + w { write(mut v, "${std.text.fmt_f64_fixed(k * step, decimals)} s", x + 3.0, PAINT_TOP + h + 3.0, 50.0, 14.0, DIM_TEXT, ui.Font.sized(10.5, 0)) }
+        k += 1.0
+    }
+}
