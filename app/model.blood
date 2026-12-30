@@ -382,6 +382,9 @@ pub struct Model {
     pub clipboard: Option<session.Clipboard> = .None
     /// The notes copied in the note editor.
     pub copied_notes: Vec<notes.Note> = []
+    /// Whether the note editor lets written notes be heard, and the one that sounds, as `sound_written` asked for it.
+    pub hear_written: bool = true
+    pub written: f64 = -1.0
     pub picked: Vec<u32>
     /// Never together with selected clips.
     pub range: Option<Range>

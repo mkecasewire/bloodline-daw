@@ -639,7 +639,7 @@ a separate child for its clips. Like Live import, replacement clears the previou
 Recording effects: `8` close the input (0) or open it with channel 1, channel 2 or both in stereo (3), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the
 delay from playing a sound to recording it, `190` hear the input through the track with id arg (0 is off, as at first and after
-`8`), `191` leave out the effects that look ahead (1) or not (0). `2` also ends a recording.
+`8`), `191` leave out the effects that look ahead (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1). `2` also ends a recording.
 
 Effect `154` launches cells: the host takes one request with `app_launch`, passes it to the engine and answers with
 `app_launched`. 155 to 157 are kept for the launcher.
@@ -760,6 +760,8 @@ the right recordings again, including any whose sample ids were reused.
 - `Roll.clips` holds the clips shown over each other, with the one being edited. The others are only drawn.
 - `Roll.copied` holds the copied notes; `Model.copied_notes` keeps them while the panel is closed.
 - `Roll.scroll_drag` scrolls while a drag is past the edge of the grid. `tick` calls it for every frame.
+- `Roll.sounding` is the note that is held: a piano key, or a note being drawn or dragged. `sound_written` asks the host for
+  it. `LivePlay.sound` plays it on the live track, for at least a moment, and never passes it to `onNote`.
 - `Roll.wheel`, `Roll.hint` and `Roll.cursor` answer `app_wheel`, the status bar and `app_cursor`.
 
 `Model.notes` is the open panel; it takes the place of the detail, the effects and the recording panel, and the mixer hides

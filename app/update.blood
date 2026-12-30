@@ -154,6 +154,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     if std.mem.replace(mut m.launch.focus, false) { cmds.focus(launcher_id()) }
     m.sync_notes()
     m.tell_left_behind()
+    m.sound_written()
     m.sync_autos()
     m.focus_notes(mut cmds)
     if !m.mixer && m.detail_h() > detail { m.reveal_picked() }

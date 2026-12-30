@@ -93,6 +93,7 @@ const EFFECT = {
   measureDelay: 87,
   hear: 190,
   leaveLate: 191,
+  soundNote: 193,
   tuner: 90,
   drumSteps: 121,
   trimClip: 100,
@@ -666,6 +667,7 @@ function perform(effect, argument) {
     case EFFECT.tuner: return openTuner(audio.context(), settings)
     case EFFECT.checkMix: return startCheck()
     case EFFECT.stopCheck: return stopCheck()
+    case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
     case EFFECT.useKeys: return livePlay.useKeys(!!argument)
     case EFFECT.useMidi: return settle(useMidi())
     case EFFECT.guide: return openGuide()

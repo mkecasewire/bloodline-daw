@@ -58,6 +58,9 @@ Notes snap to the grid shown beside **Draw**. Hold **Alt** to ignore it. **Quant
 notes that are off the grid towards it, and shows the result before you choose **Apply**.
 Switch on **Scale** to keep new notes in the key you choose.
 
+You hear a note while you draw, hold or drag it. Switch off **Hear** to write in silence. The
+piano keys on the left always play, and you can slide along them.
+
 Drag past the edge of the grid to reach what is out of view: the grid scrolls along.
 
 ## Copy and paste
