@@ -168,6 +168,62 @@ test "dragging one of several selected clips moves them all" {
     assert clips(r) == "0:8+4 0:12+4 1:16+4"
 }
 
+test "Alt and Shift on a right edge repeat only that clip and undo the whole drag" {
+    let r = Rig.new()
+    let mods = ALT | SHIFT
+    let y = wave(0.0)
+    r.click(0, at(1.0), strip(0.0))
+    r.click(SHIFT, at(5.0), strip(1.0))
+    r.press(mods, at(4.0) - 2.0, y)
+    r.move_to(mods, at(14.2), y)
+    assert clips(r) == "0:0+4 0:4+4 0:8+4 0:12+2 1:4+4"
+    // Retract the preview into the clip it covered, then release the modifiers before the mouse.
+    r.move_to(0, at(10.2), y)
+    let want = "0:0+4 0:4+4 0:8+2 0:10+2 1:4+4"
+    assert clips(r) == want && r.m.picked.len() == 2
+    r.lift(0, at(10.2), y)
+    assert clips(r) == want && !r.m.song.in_gesture()
+    r.key(CTRL, 122.0)
+    assert clips(r) == START
+}
+
+test "a repeat can shrink to nothing or be cancelled, and works with snapping off" {
+    let r = Rig.new()
+    let mods = ALT | SHIFT
+    let y = strip(0.0)
+    let edge = at(4.0) - 2.0
+    r.m.snapping = false
+    r.press(mods, edge, y)
+    r.move_to(mods, at(7.25) - 2.0, y)
+    assert clips(r) == "0:0+4 0:4+3.25 0:8+4 1:4+4"
+    r.move_to(mods, at(3.0), y)
+    r.lift(mods, at(3.0), y)
+    assert clips(r) == START
+    r.press(mods, edge, y)
+    r.move_to(mods, at(16.0), y)
+    assert clips(r) != START
+    r.key(0, 27.0)
+    r.lift(0, at(16.0), y)
+    assert clips(r) == START && !r.m.song.in_gesture()
+}
+
+test "a repeat can scroll past the end of a short song to reach 32 bars" {
+    let r = Rig.new()
+    let mods = ALT | SHIFT
+    let y = wave(0.0)
+    r.press(mods, at(4.0) - 2.0, y)
+    r.move_to(mods, r.m.w - 5.0, y)
+    r.wait(50)
+    r.move_to(mods, r.m.w - HEADS_W - 10.0, y)
+    let x = TIMELINE_X + r.m.x_of(128.0) - 2.0
+    assert r.m.on_lanes(x, y)
+    r.move_to(mods, x, y)
+    r.lift(mods, x, y)
+    assert r.m.song.project().length() == 128.0 && r.m.picked.len() == 31
+    r.key(CTRL, 122.0)
+    assert clips(r) == START
+}
+
 test "edges trim and corners fade" {
     let r = Rig.new()
     r.drag(0, (at(4.0) - 2.0, wave(0.0)), (at(3.0) - 2.0, wave(0.0)))
@@ -1031,6 +1087,49 @@ test "right click selects the target, preserves groups and shares the keyboard m
     assert r.m.on_track && r.m.picked.is_empty()
 }
 
+test "Repeat uses an extra copy count or the end of the song or loop in one step" {
+    for (action, want) in [
+        ("Repeat", "0:0+4 0:4+4 0:8+4 0:12+4 0:16+4 1:4+4"),
+        ("To the end of the song", "0:0+4 0:4+4 0:8+4 1:4+4"),
+        ("To the end of the loop", "0:0+4 0:4+4 0:8+4 0:12+4 1:4+4"),
+    ] {
+        let r = Rig.new()
+        r.click(RIGHT_BUTTON, at(1.0), wave(0.0))
+        r.click_on(0, "Repeat…")
+        assert r.m.menu is .Repeat && !r.controls("Extra copies").is_empty()
+        r.m.repeat_count.set("4")
+        r.redraw()
+        r.click_on(0, action)
+        assert clips(r) == want && r.m.menu is .None
+        r.key(CTRL, 122.0)
+        assert clips(r) == START
+    }
+}
+
+test "Repeat accepts a time range and rejects a bad count without changing the song" {
+    let r = Rig.new()
+    r.drag(0, (at(1.0), wave(0.0)), (at(3.0), wave(0.0)))
+    for count in ["0", "-2", "1.3", "18446744073709551616"] {
+        r.key(SHIFT, 63245.0)
+        r.click_on(0, "Repeat…")
+        r.m.repeat_count.set(count)
+        r.redraw()
+        r.click_on(0, "Repeat")
+        assert clips(r) == START && !r.m.notice.is_empty()
+    }
+    r.key(SHIFT, 63245.0)
+    r.click_on(0, "Repeat…")
+    r.key(0, 27.0)
+    assert r.m.menu is .None && clips(r) == START
+    r.key(SHIFT, 63245.0)
+    r.click_on(0, "Repeat…")
+    r.key(0, 13.0)
+    assert clips(r) == "0:0+3 0:3+2 0:8+4 1:4+4"
+    assert r.m.range.is_none() && r.m.picked.len() == 1
+    r.key(CTRL, 122.0)
+    assert clips(r) == START
+}
+
 test "copy survives deleting the original but not opening a different project" {
     let r = Rig.new()
     let saved = r.m.song.save()
@@ -1410,6 +1509,17 @@ test "a Live set replaces the project once its audio is there" {
     assert r.m.song.project().clips.is_empty()
     if r.m.live is .Some(x) { assert x.set.left_out[0].contains("clap.wav") }
     r.redraw()
+}
+
+test "Guide asks the host once and closes the project menu without changing the song or stopping playback" {
+    let r = Rig.new()
+    let before = r.m.song.save()
+    r.key(0, 32.0)
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Guide")
+    assert r.m.menu is .None && r.m.clock.playing
+    assert r.m.effects.len() == 2 && r.m.effects[0].0 == 1 && r.m.effects[1] == (136, 0.0)
+    assert r.m.song.save() == before
 }
 
 test "preferences open from the project menu, change pages and pass on what is chosen" {
@@ -1945,4 +2055,23 @@ test "the mixer lists the effects of a track and opens them in the panel under t
     assert r.m.menu is .AddEffect
     hit(mut r, "Limiter", 0.5, 0.5)
     assert r.m.song.project().main_effects.len() == 1 && r.controls("Limiter of Main").len() == 1
+}
+test "ripple commands appear for a range and edit even the unselected track in one step" {
+    for (label, want) in [
+        ("Insert silence here", "0:0+1 0:3+3 0:10+4 1:6+4"),
+        ("Remove this time", "0:0+1 0:1+1 0:6+4 1:2+4"),
+        ("Repeat this time", "0:0+3 0:3+2 0:5+1 0:10+4 1:6+4"),
+    ] {
+        let r = Rig.new()
+        r.click(RIGHT_BUTTON, at(2.0), wave(0.0))
+        assert r.controls(label).is_empty()
+        r.key(0, 27.0)
+        r.drag(0, (at(1.0), wave(0.0)), (at(3.0), wave(0.0)))
+        r.click(RIGHT_BUTTON, at(2.0), wave(0.0))
+        assert range(r) == "1-3:1"
+        r.press_button(label)
+        assert clips(r) == want && r.m.range.is_none() && r.controls(label).is_empty()
+        r.key(CTRL, 122.0)
+        assert clips(r) == START
+    }
 }

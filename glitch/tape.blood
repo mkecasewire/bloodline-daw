@@ -1,0 +1,53 @@
+/// A moving playback head, measured in frames behind the incoming sound.
+namespace glitch
+
+@derive(Copy)
+priv struct Tape {
+    speed: f64 = 1.0
+    lag: f64 = 0.0
+    live: f64 = 0.0
+}
+
+priv fn tape_fade(x: f64) -> f64 {
+    let u = std.f64.clamp(x, 0.0, 1.0)
+    u * u * (3.0 - 2.0 * u)
+}
+
+priv fn tape_step(mut t: Tape, history: History, stop: bool, beats: f64, delta: f64) -> (f32, f32) {
+    let step = delta / beats
+    let was = t.speed
+    t.speed = if stop { was - step } else { was + step }
+    // Allow for rounding when an exact number of frames makes up the beat.
+    if t.speed <= 1.0e-9 {
+        t = Tape { speed: 0.0 }
+        return (0.0, 0.0)
+    }
+    if t.speed >= 1.0 - 1.0e-9 {
+        t = Tape {}
+        return read_back(history, 0.0)
+    }
+
+    // With linear acceleration, the distance travelled in a frame is the average speed.
+    t.lag += 1.0 - 0.5 * (was + t.speed)
+    // On restart, hand back to live sound over the last third of the climb.
+    // Reversing direction during a fade continues from the current mix.
+    if stop {
+        t.live = std.num.max(0.0, t.live - 3.0 * step)
+    } else if t.speed > 2.0 / 3.0 {
+        t.live += (1.0 - t.live) * step / (1.0 - was)
+    }
+
+    // Repeated partial stops can eventually exhaust the history. Fade to the
+    // incoming sound and pick it up there before the buffer wraps under the head.
+    let left = history.left.len().to_f64() - 2.0 - t.lag
+    let wet = (1.0 - tape_fade(t.live)) * tape_fade(left / 256.0)
+    if left <= 0.0 { t.lag = 0.0 }
+    let (l, r) = read_back(history, t.lag)
+    let (dry_l, dry_r) = read_back(history, 0.0)
+    // A motionless head must leave silence, not a constant sample.
+    let gain = tape_fade(3.0 * t.speed)
+    (
+        (gain * (wet * l.to_f64() + (1.0 - wet) * dry_l.to_f64())).to_f32(),
+        (gain * (wet * r.to_f64() + (1.0 - wet) * dry_r.to_f64())).to_f32(),
+    )
+}

@@ -1,0 +1,53 @@
+/// Song-locked sixteenths and stereo filter sweeps.
+namespace glitch
+
+/// Each pair lasts half a beat. Swing delays only the second step of the pair.
+@budget(max_heap_allocs: 0)
+priv fn gate_open(beat: f64, mask: u32, swing: f64) -> bool {
+    // Round small clock errors at a boundary towards the new step.
+    let pairs = (beat + 2.0e-9) * 2.0
+    let pair = std.f64.floor(pairs)
+    let index = (pair - 8.0 * std.f64.floor(pair / 8.0)).to_u32()
+    let step = index * 2 + if pairs - pair < 0.5 + 0.25 * swing { 0 } else { 1 }
+    (mask & (1u32 << step)) != 0
+}
+
+priv struct Sweep {
+    left: audio.CytomicSvf = audio.CytomicSvf {}
+    right: audio.CytomicSvf = audio.CytomicSvf {}
+    log_hz: f64 = 0.0
+    high_mix: f64 = 0.0
+}
+
+priv fn filter_sample(mut filter: audio.CytomicSvf, input: f32, hz: f32, rate: f32, mix: f32) -> f32 {
+    filter.set_params_at_sr(hz, 0.70710678, rate)
+    let (low, high) = filter.step_lp_hp(input)
+    filter.flush_denorm()
+    low * (1.0 - mix) + high * mix
+}
+
+/// One rise and fall per period. Ease both ends of the sweep in octaves.
+@budget(max_heap_allocs: 0)
+priv fn sweep_step(mut s: Sweep, left: f32, right: f32, beat: f64, rate: f64, high: bool, period: f64,
+                   low_hz: f64, high_hz: f64) -> (f32, f32) {
+    let cycles = beat / period
+    let u = 1.0 - (2.0 * (cycles - std.f64.floor(cycles)) - 1.0).abs()
+    let low = std.f64.log2(std.num.min(low_hz, rate * 0.42))
+    let top = std.f64.log2(std.num.min(high_hz, rate * 0.42))
+    let target = low + (top - low) * u * u * (3.0 - 2.0 * u)
+    let mode = if high { 1.0 } else { 0.0 }
+    if s.log_hz == 0.0 {
+        s.log_hz = target
+        s.high_mix = mode
+    } else {
+        // A seek can move the whole sweep at once. Limit such jumps to an octave
+        // per millisecond and crossfade changes of filter type over five milliseconds.
+        let octave = 1000.0 / rate
+        s.log_hz += std.f64.clamp(target - s.log_hz, -octave, octave)
+        let fade = 200.0 / rate
+        s.high_mix += std.f64.clamp(mode - s.high_mix, -fade, fade)
+    }
+    let hz = std.f64.exp2(s.log_hz).to_f32()
+    let mix = s.high_mix.to_f32()
+    (filter_sample(mut s.left, left, hz, rate.to_f32(), mix), filter_sample(mut s.right, right, hz, rate.to_f32(), mix))
+}

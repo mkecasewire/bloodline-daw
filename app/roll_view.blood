@@ -34,7 +34,7 @@ pub fn draw_roll(mut v: ui.View<Msg>, r: Roll) {
                 draw_roll_ruler(mut v, r)
                 v.row("middle", ui.Box { h: px(r.grid_h()) }) { mut v =>
                     draw_keys(mut v, r)
-                    draw_grid(mut v, r)
+                    draw_roll_grid(mut v, r)
                 }
                 v.row("bottom", ui.Box { h: px(VELOCITY_H) }) { mut v => draw_velocity(mut v, r) }
             }
@@ -164,7 +164,7 @@ priv fn roll_keys(mut v: ui.View<Msg>, r: Roll) {
     if r.busy() { v.on_key(.Escape, plain, ask(.Escape)) }
 }
 
-priv fn draw_grid(mut v: ui.View<Msg>, r: Roll) {
+priv fn draw_roll_grid(mut v: ui.View<Msg>, r: Roll) {
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("grid", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
         if v.begin_memo("notes", r.revision) is .Some(memo) {

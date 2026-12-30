@@ -7,7 +7,7 @@ pub const ITEM_H: f64 = 24.0
 pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
     match m.menu {
         .None => ()
-        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 10.0 * ITEM_H) { mut v =>
+        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 11.0 * ITEM_H) { mut v =>
             item(mut v, "rename", "Rename", 170.0, false, Msg.Edit { what: .Name })
             item(mut v, "new", "New project", 170.0, false, Msg.NewProject)
             shortcut_item(mut v, "Open file", "Ctrl+O", 170.0, Msg.OpenFile)
@@ -18,6 +18,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             item(mut v, "live", "Import from Ableton…", 170.0, false, Msg.OpenLiveSet)
             item(mut v, "mixer", "Mixer", 170.0, m.mixer, Msg.ToggleMixer)
             item(mut v, "preferences", "Preferences", 170.0, false, Msg.Preferences { page: .Audio })
+            item(mut v, "guide", "Guide", 170.0, false, Msg.Guide)
         }
         .Signature => panel(mut v, m, signature_x(mut v, m), BAR_H, 90.0, 6.0 * ITEM_H) { mut v =>
             for n in 2..8 { v.col_ix(n, ui.Box {}) { mut v =>
@@ -30,6 +31,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
                 item(mut v, "size", grid_name(sizes[i]), 110.0, m.grid == sizes[i], Msg.SetGrid { grid: sizes[i] })
             } }
         }
+        .Repeat => repeat_menu(mut v, m)
         .Lane { x, y } => lane_menu(mut v, m, x, y)
         .Track { id } => track_menu(mut v, m, id)
         .AddEffect => panel(mut v, m, 145.0, m.h - STATUS_H - m.dock_h(), 150.0, (catalog.EFFECTS.len() + if m.takes_plugins() { 1 } else { 0 }).to_f64() * ITEM_H) { mut v =>
@@ -152,11 +154,21 @@ priv fn shortcut_item(mut v: ui.View<Msg>, label: str, shortcut: str, w: f64, mo
     }
 }
 
+priv fn ripple_time(mut m: Model, edit: session.Ripple) {
+    let .Some(r) = m.range else { return }
+    if m.song.ripple(edit, r.from, r.to) {
+        m.range = .None
+    } else {
+        m.notice = "Cannot edit time while recording or beyond the project limits."
+    }
+}
+
 priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     let selected = m.range.is_some() || !m.picked.is_empty()
-    let count: f64 = if selected { 6.0 } else { 1.0 }
+    let count: f64 = if selected { 7.0 } else { 1.0 }
     if m.picked.len() == 1 || m.picked.len() == 2 { count += 1.0 }
     if m.picked.len() == 1 { count += 1.0 }
+    if m.range.is_some() { count += 3.0 }
     if m.clipboard.is_some() { count += 1.0 }
     if !m.song.project().clips.is_empty() { count += 1.0 }
     let w: f64 = 180.0
@@ -168,6 +180,7 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
         if m.clipboard.is_some() { shortcut_item(mut v, "Paste", "Ctrl+V", w, Msg.Paste) }
         if selected {
             shortcut_item(mut v, "Duplicate", "Ctrl+D", w, Msg.Duplicate)
+            item(mut v, "repeat", "Repeat…", w, false, Msg.OpenRepeat)
             shortcut_item(mut v, "Delete", "Delete", w, Msg.Delete)
             shortcut_item(mut v, "Split", "Ctrl+E", w, Msg.Split)
             if m.picked.len() == 1 { shortcut_item(mut v, "Rename", "F2", w, Msg.Rename) }
@@ -175,8 +188,66 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
             if m.picked.len() == 2 { shortcut_item(mut v, "Join", "Ctrl+J", w, Msg.Join) }
             shortcut_item(mut v, "Loop selection", "Ctrl+L", w, Msg.LoopSelection)
         } else { shortcut_item(mut v, "Add track", "Alt+T", w, Msg.AddTrack) }
+        if m.range.is_some() {
+            item(mut v, "insert-time", "Insert silence here", w, false, Msg.Ripple { edit: .Insert })
+            item(mut v, "remove-time", "Remove this time", w, false, Msg.Ripple { edit: .Remove })
+            item(mut v, "repeat-time", "Repeat this time", w, false, Msg.Ripple { edit: .Repeat })
+        }
         if !m.song.project().clips.is_empty() { shortcut_item(mut v, "Select all clips", "Ctrl+A", w, Msg.SelectAll) }
     }
+}
+
+priv fn repeat_menu(mut v: ui.View<Msg>, m: Model) {
+    let w = 312.0f64
+    let count = std.num.parse_u64(m.repeat_count.value.trim()) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+    let p = m.song.project()
+    panel(mut v, m, (m.w - w) / 2.0, m.h / 3.0, w, 188.0) { mut v =>
+        v.col("repeat", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
+            line(mut v, "title", "Repeat selection", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            v.row("times", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                line(mut v, "label", "Extra copies", 12.0, 0, TEXT)
+                v.space()
+                let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+                let spec = ui.FieldSpec { w: px(72.0), h: px(24.0), style, font: .Some(ui.Font.sized(12.0, ui.FACE_MONO)) }
+                v.text_field("count", "Extra copies", m.repeat_count, spec, |move change| Msg.RepeatCount { change })
+                v.on_key(.Enter, ui.Mods {}, Msg.Repeat { how: .Copies { count } })
+                v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+                button(mut v, "apply", "Repeat", .On, 80.0, 26.0, false, Msg.Repeat { how: .Copies { count } })
+            }
+            button(mut v, "song", "To the end of the song", .Plain, w - 28.0, 26.0, false, Msg.Repeat { how: .Until { beat: p.length() } })
+            button(mut v, "loop", "To the end of the loop", .Plain, w - 28.0, 26.0, false, Msg.Repeat { how: .Until { beat: p.loop_end } })
+            v.row("bottom", ui.Box { h: px(26.0) }) { mut v =>
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+            }
+        }
+    }
+}
+
+priv fn open_repeat(mut m: Model, mut cmds: ui.Cmds<Msg>) {
+    m.menu = .Repeat
+    m.repeat_count.set("1")
+    m.repeat_count.select_all()
+    let box = ui.Id.root().child("root").child("menu").child("place").child("box")
+    cmds.focus(box.child("repeat").child("times").child("count"))
+}
+
+priv fn apply_repeat(mut m: Model, how: session.Repeat) {
+    if how is .Copies { count } && (count == 0 || count > session.MAX_CLIPS) {
+        m.notice = "Enter a whole number of extra copies from 1 to ${session.MAX_CLIPS}."
+        return
+    }
+    let made = if m.range is .Some(r) {
+        m.song.repeat_range(r.tracks, r.from, r.to, how)
+    } else {
+        m.song.repeat_clips(m.picked, how)
+    }
+    if made.is_empty() {
+        m.notice = "No room to repeat the selection. Check the end point or try fewer copies."
+        return
+    }
+    m.range = .None
+    m.picked = move made
 }
 
 priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {

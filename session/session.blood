@@ -23,7 +23,7 @@ pub const MAX_BEATS_PER_BAR: u32 = 16
 pub const MAX_TRACKS: u64 = 256
 /// Most sends in a project.
 pub const MAX_SENDS: u64 = 1024
-/// Most clips in a project.
+/// Most clips in a project, counting those in cells.
 pub const MAX_CLIPS: u64 = 10000
 /// Longest name, in bytes; longer ones are cut.
 pub const MAX_NAME: u64 = 200
@@ -106,7 +106,11 @@ pub struct Project {
     pub clips: Vec<Clip>
     /// The effects of the main track, in order.
     pub main_effects: Vec<Device> = []
-    // Tracks, clips, sends and devices share one id sequence.
+    /// The rows of the clip launcher, in display order.
+    pub rows: Vec<Row> = []
+    /// At most one for each row and track, in no particular order.
+    pub cells: Vec<Cell> = []
+    // Tracks, clips, sends, devices, rows and the clips of cells share one id sequence.
     priv next_id: u32
 }
 
@@ -298,7 +302,7 @@ priv fn same_routes(a: Track, b: Track) -> bool {
 // An edit that outgrew the project limits is taken back and answers false.
 priv fn finish(mut s: Session, move before: Project) -> bool {
     if s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
-        || device_count(s.p) > MAX_DEVICES || plugin_text(s.p) > MAX_PLUGIN_TEXT || !notes_fit(s.lists, s.p) {
+        || device_count(s.p) > MAX_DEVICES || plugin_text(s.p) > MAX_PLUGIN_TEXT || !notes_fit(s.lists, s.p) || !cells_fit(s.p) {
         s.p = before
         sweep(mut s)
         return false
@@ -329,7 +333,7 @@ priv fn weight(p: Project) -> u64 {
         for d in t.effects { settings += d.params.len() }
     }
     for d in p.main_effects { settings += d.params.len() }
-    p.clips.len() + settings / 8 + plugin_text(p) / 128
+    p.clips.len() + p.cells.len() + settings / 8 + plugin_text(p) / 128
 }
 
 /// Opens a gesture: every edit until `commit` becomes one undo step. Commits a gesture that is still open.
@@ -408,7 +412,7 @@ pub fn Session.set_name(mut s: Session, name: str) -> bool {
 }
 
 /// Sets the tempo, clamped to 20 to 400. Clips keep their start beat. Audio keeps its length in seconds, so clips may
-/// overlap; notes keep theirs in beats. False during a take.
+/// overlap; notes keep theirs in beats. False during a take, and if a cell would last less than `MIN_CELL_BEATS`.
 pub fn Session.set_bpm(mut s: Session, bpm: f64) -> bool {
     if !bpm.is_finite() || s.take.is_some() { return false }
     let before = s.p.clone()

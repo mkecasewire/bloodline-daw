@@ -1,0 +1,92 @@
+namespace master
+
+priv fn balance_signal(bass: f64, mid: f64, high: f64) -> Vec<f32> {
+    let xs: Vec<f32> = Vec.with_capacity(48_000)
+    for i in 0..48_000u64 {
+        let a = std.f64.TAU * i.to_f64() / 48_000.0
+        xs.push((bass * std.f64.sin(40.0 * a) + mid * std.f64.sin(680.0 * a) + high * std.f64.sin(12_000.0 * a)).to_f32())
+    }
+    xs
+}
+
+// Projection onto the original sine in the middle half second, clear of the edges.
+priv fn in_phase(xs: [f32], hz: f64) -> f64 {
+    let sum = 0.0
+    for i in 12_000..36_000u64 { sum += xs[i].to_f64() * std.f64.sin(std.f64.TAU * i.to_f64() * hz / 48_000.0) }
+    sum / 12_000.0
+}
+
+test "balance measures the whole stereo mix and moves gently towards the chosen tone" {
+    let l = balance_signal(0.5, 0.25, 0.0625)
+    let r = balance_signal(0.5, 0.25, -0.0625)
+    let plan = balance_plan(l, r, 48_000.0, -3.0, -9.0, 1.0, 127)
+    assert (plan.low_db + 9.03).abs() < 0.15
+    assert (plan.mid_db + 15.05).abs() < 0.15
+    assert (plan.high_db + 27.09).abs() < 0.15
+    assert plan.low_gain_db == -3.0
+    assert (plan.high_gain_db - 1.52).abs() < 0.15
+    let half = balance_plan(l, r, 48_000.0, -3.0, -9.0, 0.5, 128)
+    assert half.low_gain_db == -1.5 && half.high_gain_db == 0.5 * plan.high_gain_db
+    apply_balance(mut l, mut r, 48_000.0, plan, 127)
+    assert (20.0 * std.f64.log10(in_phase(l, 40.0) / 0.5) - plan.low_gain_db).abs() < 0.03
+    assert (in_phase(l, 680.0) - 0.25).abs() < 0.001
+    assert (20.0 * std.f64.log10(in_phase(l, 12_000.0) / (0.0625 * plan.high_width)) - plan.high_gain_db).abs() < 0.03
+}
+
+test "width centres bass, keeps the middle and opens the top without changing the mono sum" {
+    let l = balance_signal(0.3, 0.3, 0.3)
+    let r = balance_signal(0.1, 0.1, 0.1)
+    let measured = balance_plan(l, r, 48_000.0, -3.0, -9.0, 1.0, 64)
+    let plan = Balance { low_gain_db: 0.0, high_gain_db: 0.0, ..measured }
+    apply_balance(mut l, mut r, 48_000.0, plan, 64)
+    let mono = balance_signal(0.2, 0.2, 0.2)
+    for i in 0..l.len() { assert (0.5 * (l[i] + r[i]) - mono[i]).abs() < 0.000001 }
+    assert (in_phase(l, 40.0) - in_phase(r, 40.0)).abs() < 0.001
+    assert (in_phase(l, 680.0) - 0.3).abs() < 0.001
+    assert (in_phase(l, 12_000.0) - 0.308).abs() < 0.001
+}
+
+test "balance does not depend on piece size and zero amount changes nothing" {
+    let left = balance_signal(0.1, 0.2, 0.25)
+    let right = balance_signal(-0.05, 0.17, 0.12)
+    let a = left.clone()
+    let b = right.clone()
+    let bypass = balance_plan(a, b, 48_000.0, -3.0, -9.0, 0.0, 1)
+    apply_balance(mut a, mut b, 48_000.0, bypass, 1)
+    assert a == left && b == right
+    let plan = balance_plan(left, right, 48_000.0, -3.0, -9.0, 1.0, 1)
+    apply_balance(mut a, mut b, 48_000.0, plan, 1)
+    assert a != left && b != right
+    for piece in [64u64, 4096] {
+        let l = left.clone()
+        let r = right.clone()
+        let same = balance_plan(l, r, 48_000.0, -3.0, -9.0, 1.0, piece)
+        assert same == plan
+        apply_balance(mut l, mut r, 48_000.0, same, piece)
+        assert l == a && r == b
+    }
+}
+
+test "balance leaves silence silent and mono centred at both rate limits" {
+    for rate in [8000.0f64, 192_000.0] {
+        let l = Vec.filled<f32>(1024, 0.0)
+        let r = l.clone()
+        let quiet = balance_plan(l, r, rate, -3.0, -9.0, 1.0, 7)
+        assert quiet.low_gain_db == 0.0 && quiet.high_gain_db == 0.0
+        apply_balance(mut l, mut r, rate, quiet, 7)
+        assert !l.any({ x => x != 0.0 }) && r == l
+        l[160] = 0.7
+        r[160] = 0.7
+        let plan = balance_plan(l, r, rate, -3.0, -9.0, 1.0, 7)
+        apply_balance(mut l, mut r, rate, plan, 7)
+        assert l == r && l[160] > 0.1
+    }
+}
+
+test "extreme inputs leave finite headroom for the filters" {
+    let l = [std.f32.MAX, -std.f32.MAX, 0.0f32]
+    let r = [std.f32.MAX, std.f32.MAX, 0.0f32]
+    let plan = balance_plan(l, r, 48_000.0, 10.0, 10.0, 1.0, 1)
+    apply_balance(mut l, mut r, 48_000.0, plan, 1)
+    for i in 0..l.len() { assert std.f32.is_finite(l[i]) && std.f32.is_finite(r[i]) }
+}

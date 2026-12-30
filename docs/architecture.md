@@ -97,7 +97,7 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
 - `begin_take(track, beat)` starts a take and `end_take(sample, offset)` places the recording as one undo step.
   In between, `session` refuses undo, redo, tempo and loop changes, loading, replacing the project and deleting the
   track. The plan then leaves out the loop and that track's clips.
-- Saved files have version 4, and versions 1 to 3 still open. The number must rise with every new stored field, because
+- Saved files have version 6, and versions 1 to 5 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -123,6 +123,17 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
   steps while all lists hold more than a million notes. A project holds up to 200,000 notes, both in its lists and as
   placed in clips.
 - A file keeps only the lists in use, with five numbers for each note: start, length, pitch, velocity, mute.
+
+## Clip launcher in `session`
+
+- `Project.rows` holds up to 64 rows in order. `Project.cells` holds at most one cell for each row and ordinary track, and
+  calls name a cell by those two ids. No cell means that the row leaves the track alone. A cell without a clip is an explicit Stop.
+- A cell's clip is a window on a sample, in seconds, with gain and fades. It repeats, or stops at its end with `once`. It has
+  an id of its own: a move keeps it and a copy gets a new one. Cells hold audio only, for now.
+- A window lasts at least 20 ms and a sixteenth of a beat, as in `launch/`. A tempo at which a cell would be shorter is refused.
+- Clips in cells count towards the 10,000 clips of a project. Deleting or copying a track includes its column, and a sample
+  that a cell uses, now or in the undo history, cannot be dropped.
+- What is playing is not part of the project. The plan does not contain the cells yet.
 
 ## `engine.wasm`
 
@@ -403,3 +414,28 @@ times a second. While the loudness panel is
 open the reports carry `measured` too; the page sends `{ type: 'measure', action }` with the argument of effect 14. "Measure
 the song" exports to memory and measures those bytes on the main thread. Audio data is copied to the worklet in small chunks so loading a file does not interrupt playback.
 Projects and decoded samples are kept in IndexedDB.
+
+## Listening without the editor
+
+Serve `dist/` over HTTPS or localhost. Open `/player/` and drop or select a file, or put a project on
+the same site and share `/player/?file=/music/song.bloodline`. The file address is relative to the player.
+For example, a page can embed two independent mixes by including this twice.
+
+```html
+<iframe title="Song player" src="/player/?file=/music/song.bloodline" width="360" height="560"></iframe>
+```
+
+Each frame loads the project into its own in-memory `app.wasm` session. Only the session validates
+edits and produces plans. The overview combines the saved peaks at each clip's time and offset, before
+mixing. Play starts the normal worklet and `engine.wasm` after the samples are ready. The player's copy
+of the mix lasts until the file is replaced or the page closes. There is no editor storage, analytics or
+third-party code. Names appear as text. Only the page address can choose a download, with no credentials
+or redirects. The player limits archives and converted audio to 128 MiB each and project JSON to 8 MiB.
+
+The current ZIP reader needs the directory at the end, checks every entry's CRC and returns all the samples
+together. Even a server with byte ranges cannot start playback early through this API. Progressive playback
+would need an early index of which audio is needed when, independently verifiable audio chunks in playback
+order or available by range, and a reader that releases each verified chunk as it arrives.
+
+After building, run `node player/check.mjs` with Playwright available to Node. Set `CHROMIUM` to a local
+Chromium executable to use it. The check creates a song with `web/bundle.js` and uses a loopback server.
