@@ -5,6 +5,7 @@ Package {
     caps: [.Fs]
     deps: [
         Dep { name: "catalog", caps: [] },
+        Dep { name: "organ", caps: [.Fs] },
         Dep { name: "audio", source: .Blood, caps: [.Fs] },
     ]
 }

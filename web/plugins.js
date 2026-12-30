@@ -4,13 +4,18 @@ import { connectCompanion } from './companion.js'
 // The numbers of `app_companion`.
 export const COMPANION = { looking: 0, missing: 1, unpaired: 2, asking: 3, ready: 4, scanning: 5 }
 
+// How often a page looks for a companion that is not running, in milliseconds.
+const LOOK_MS = 3000
+
 /**
  * `onChange` gets `{ state, count, text }`, the arguments of `app_companion`, after every change. `onReady` gets the paired
  * companion with its plugins after every list, and null when it is gone. `onEvent` gets the events of the protocol.
+ * Once it has looked for a companion, it keeps looking until there is one. `later` is `setTimeout`.
  */
-export function createPlugins({ settings, onChange, onReady = () => {}, onEvent = () => {}, connect = connectCompanion }) {
+export function createPlugins({ settings, onChange, onReady = () => {}, onEvent = () => {}, connect = connectCompanion, later = setTimeout }) {
   let companion
   let connecting
+  let waiting = false
 
   async function list() {
     const { plugins, failed, scanning } = await companion.list()
@@ -22,8 +27,28 @@ export function createPlugins({ settings, onChange, onReady = () => {}, onEvent 
     })
   }
 
+  /** Looks again in a while, without a word unless there is a companion. */
+  function lookLater() {
+    if (waiting) return
+    waiting = true
+    later(async () => {
+      waiting = false
+      if (companion) return
+      if (globalThis.document?.hidden) return lookLater()
+      await connected().catch(() => {})
+      if (companion) await report().catch(() => {})
+      else lookLater()
+    }, LOOK_MS)
+  }
+
+  const connected = () => (connecting ??= open().finally(() => (connecting = undefined)))
+
+  async function report() {
+    if (companion.paired) await list()
+    else onChange({ state: COMPANION.unpaired })
+  }
+
   async function open() {
-    onChange({ state: COMPANION.looking })
     companion = await connect({
       key: settings.get('companionKey'),
       onEvent: (message) => {
@@ -34,6 +59,7 @@ export function createPlugins({ settings, onChange, onReady = () => {}, onEvent 
         companion = undefined
         onReady(null)
         onChange({ state: COMPANION.missing })
+        lookLater()
       },
     })
   }
@@ -45,14 +71,17 @@ export function createPlugins({ settings, onChange, onReady = () => {}, onEvent 
     /** Connects if there is no connection yet, and shows what there is. */
     async find() {
       try {
-        if (!companion) await (connecting ??= open().finally(() => (connecting = undefined)))
+        if (!companion) {
+          onChange({ state: COMPANION.looking })
+          await connected()
+        }
       } catch (error) {
         onChange({ state: COMPANION.missing })
         throw error
       }
-      if (!companion) return onChange({ state: COMPANION.missing })
-      if (companion.paired) await list()
-      else onChange({ state: COMPANION.unpaired })
+      if (companion) return report()
+      onChange({ state: COMPANION.missing })
+      lookLater()
     },
 
     async showCode() {

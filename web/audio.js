@@ -8,8 +8,8 @@ import { encodeWav, renderMix } from './wav.js'
 const CHUNKS_IN_FLIGHT = 8
 
 // The numbers of `bl_launch`.
-const LAUNCHES = { go: 0, row: 1, stop: 2, back: 3, stopAll: 4, backAll: 5, cancel: 6 }
-const LAUNCH_GRIDS = { now: 0, beat: 1, bar: 2 }
+export const LAUNCHES = { go: 0, row: 1, stop: 2, back: 3, stopAll: 4, backAll: 5, cancel: 6 }
+export const LAUNCH_GRIDS = { now: 0, beat: 1, bar: 2 }
 const NO_ENGINE = { code: 1, frame: -1, beat: 0 }
 
 let engineBytes
@@ -94,10 +94,10 @@ export function planSender(read, post, now = () => performance.now(), later = se
 
 /**
  * `store` holds the samples, `onState({ position, playing, peaks, launches })` hears from the engine, `onSound()` hears when output
- * starts or stops and `report(text)` tells the user about problems. `processed(id)` returns the sound of a track that ran
+ * starts or stops. `onEngineError(error)` handles a broken engine, `report(text)` other problems. `processed(id)` returns the sound of a track that ran
  * through plugins, which is not in the store.
  */
-export function createAudio({ store, readPlan, onState, onSound, report, onPreview, processed = () => undefined }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined }) {
   let context = null
   let opening = null
   let port = null
@@ -157,7 +157,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       outputChannelCount: [2],
       processorOptions: { wasm },
     })
-    node.onprocessorerror = () => fail('unexpected error')
+    node.onprocessorerror = (event) => fail(event?.error ?? Error('The audio processor stopped'))
     node.port.onmessage = ({ data }) => receive(data)
     node.connect(target.destination)
     port = node.port
@@ -166,8 +166,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   }
 
   function receive(message) {
-    if (message.type === 'answer') waiting.shift()?.(message.ok)
-    else if (message.type === 'failed') fail(message.message)
+    if (failed) return
+    if (message.type === 'answer') waiting.shift()?.(message)
+    else if (message.type === 'failed') fail(Error(message.message))
     else if (message.type === 'count') {
       counts.get(message.seq)?.(message)
       counts.delete(message.seq)
@@ -187,15 +188,16 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     }
   }
 
-  function fail(reason) {
+  // Only the processor itself can declare a fatal error. Device changes may pause the context.
+  function fail(error) {
     if (failed) return
     failed = true
-    for (const resolve of waiting.splice(0)) resolve(false)
+    for (const resolve of waiting.splice(0)) resolve({ ok: false })
     for (const resolve of counts.values()) resolve({ frame: -1, latency: 0 })
     counts.clear()
     for (const resolve of launches.values()) resolve(NO_ENGINE)
     launches.clear()
-    report(`Audio has stopped: ${reason}. Your project is safe; reload the page to hear it again.`)
+    onEngineError(error)
     silence()
     onSound()
   }
@@ -220,7 +222,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   }
 
   function request(message, transfer = []) {
-    if (failed) return Promise.resolve(false)
+    if (failed) return Promise.resolve({ ok: false })
     return new Promise((resolve) => {
       waiting.push(resolve)
       port.postMessage(message, transfer)
@@ -246,8 +248,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (!current()) return
     if (!sample) throw Error('it is missing from storage, so its clips are silent')
     const { channels } = sample
-    const accepted = await request({ type: 'begin', id, channels: channels.length, frames: channels[0].length })
-    if (!accepted && current()) throw Error('the project holds too much audio')
+    const { ok } = await request({ type: 'begin', id, channels: channels.length, frames: channels[0].length })
+    if (!ok && current()) throw Error('the project holds too much audio')
     const flying = []
     for (const { at, parts } of chunks(channels)) {
       if (!current()) return
@@ -315,6 +317,16 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       })
     },
 
+    /** Starts or ends a note played by hand, in the next block of the engine. See `bl_live`. */
+    live(track, pitch, velocity, on) {
+      const note = { type: 'live', track, pitch, velocity, on }
+      if (failed) return
+      if (port) return port.postMessage(note)
+      open()
+        .then(() => failed || port.postMessage(note))
+        .catch((error) => report(error.message))
+    },
+
     /** The AudioContext, for the recorder. */
     context: ensureContext,
 
@@ -347,13 +359,15 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       if (context.state === 'running') await uploads
     },
 
-    /** Replaces a part of a sample that the engine has or is getting. */
-    patch(id, at, channels) {
+    /** Replaces a part of a sample that the engine has or is getting. Resolves to where the song was, in seconds, when it arrived. */
+    async patch(id, at, channels) {
       if (!port || failed || !sent.has(id)) return
+      let last
       for (const { at: into, parts } of chunks(channels)) {
         const copies = parts.map((data) => data.slice())
-        request({ type: 'write', id, at: at + into, parts: copies }, copies.map((data) => data.buffer))
+        last = request({ type: 'write', id, at: at + into, parts: copies }, copies.map((data) => data.buffer))
       }
+      return (await last)?.position
     },
 
     load: (id) => load(id, ensureContext().sampleRate),
@@ -383,25 +397,32 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /** Renders the arrangement as fast as it can. `missing` counts samples that could not be found. */
     async bounce(words) {
-      const rate = ensureContext().sampleRate
-      const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
-      let missing = 0
-      for (const id of planSamples(mixPlan(words))) {
-        const sample = await load(id, rate)
-        if (!sample) {
-          missing++
-          continue
+      try {
+        const rate = ensureContext().sampleRate
+        const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
+        let missing = 0
+        for (const id of planSamples(mixPlan(words))) {
+          const sample = await load(id, rate)
+          if (!sample) {
+            missing++
+            continue
+          }
+          if (!engine.begin(id, sample.channels.length, sample.channels[0].length)) {
+            throw Error('The project holds too much audio to export')
+          }
+          for (const { at, parts } of chunks(sample.channels)) {
+            engine.write(id, at, parts)
+            await breathe()
+          }
         }
-        if (!engine.begin(id, sample.channels.length, sample.channels[0].length)) {
-          throw Error('The project holds too much audio to export')
-        }
-        for (const { at, parts } of chunks(sample.channels)) {
-          engine.write(id, at, parts)
-          await breathe()
-        }
+        const mix = await renderMix(engine, words, rate)
+        return { wav: new Blob(await encodeWav(mix, rate), { type: 'audio/wav' }), peak: mix.peak, missing }
+      } catch (error) {
+        // This engine is separate from playback. Keep the live worklet running.
+        if (!(error instanceof WebAssembly.RuntimeError)) throw error
+        onEngineError(error)
+        throw Error('The audio engine stopped while exporting the mix.', { cause: error })
       }
-      const mix = await renderMix(engine, words, rate)
-      return { wav: new Blob(await encodeWav(mix, rate), { type: 'audio/wav' }), peak: mix.peak, missing }
     },
   }
 }

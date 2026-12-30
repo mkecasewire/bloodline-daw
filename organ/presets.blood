@@ -8,54 +8,20 @@ pub struct Preset {
     pub values: [f64; 20]
 }
 
-priv const SOUNDS: [Preset; 8] = [
-    Preset { name: "Soft reed", kind: .Organ, values: [
-        2.0, 0.0, 8.0, 3.0, 2.0, 1.0, 0.0, 0.0, 0.0,
-        0.1, 0.15, 0.08, 0.4, 0.0, 1.6, 0.0, 0.0, 0.0, 4.0, 0.24,
-    ] },
-    Preset { name: "Bright pop", kind: .Organ, values: [
-        4.0, 2.0, 8.0, 7.0, 2.0, 0.0, 1.0, 0.0, 2.0,
-        0.85, 0.65, 0.2, 0.15, 0.0, 0.9, 0.0, 0.0, 0.0, 4.0, 0.15,
-    ] },
-    Preset { name: "Spinning brass", kind: .Organ, values: [
-        4.0, 6.0, 8.0, 6.0, 7.0, 2.0, 3.0, 1.0, 0.0,
-        0.3, 0.4, 0.72, 0.95, 1.0, 0.6, 0.0, 0.0, 0.0, 4.0, 0.12,
-    ] },
-    Preset { name: "Open pipes", kind: .Organ, values: [
-        6.0, 0.0, 8.0, 4.0, 0.0, 3.0, 0.0, 0.0, 3.0,
-        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.0, 0.0, 0.0, 4.0, 0.17,
-    ] },
-    Preset { name: "Felt hammers", kind: .Piano, values: [
-        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.12, 0.25, 0.0, 4.0, 0.38,
-    ] },
-    Preset { name: "Bell attack", kind: .Piano, values: [
-        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.95, 0.6, 0.0, 4.0, 0.32,
-    ] },
-    Preset { name: "Slow shimmer", kind: .Piano, values: [
-        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.35, 0.4, 0.6, 2.7, 0.43,
-    ] },
-    Preset { name: "Copper bite", kind: .Piano, values: [
-        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-        0.0, 0.0, 0.0, 0.0, 0.0, 1.2, 0.8, 1.0, 0.32, 5.6, 0.38,
-    ] },
-]
-
 /// Number of entries in the preset menu.
-pub fn preset_count() -> u32 { SOUNDS.len().to_u32() }
+pub fn preset_count() -> u32 { catalog.KEY_SOUNDS.len().to_u32() }
 
 /// Returns a preset to inspect before construction.
 pub fn preset(index: u32) -> Option<Preset> {
     if index >= preset_count() { return .None }
-    .Some(SOUNDS[index.to_u64()].clone())
+    let p = catalog.KEY_SOUNDS[index.to_u64()]
+    let kind: Kind = if p.kind == catalog.ORGAN { .Organ } else { .Piano }
+    .Some(Preset { name: p.name.clone(), kind, values: p.values })
 }
 
 /// Applies a preset with the same glide as a knob change. Refuses the wrong instrument.
 pub fn Instrument.load_preset(mut i: Instrument, index: u32) -> bool {
-    if index >= preset_count() { return false }
-    let p = SOUNDS[index.to_u64()]
+    let .Some(p) = preset(index) else { return false }
     if p.kind != i.kind { return false }
     i.target = p.values
     if !i.active() { i.settings = i.target; i.glide = 0 }

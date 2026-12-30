@@ -134,7 +134,7 @@ pub fn draw_plugins(mut v: ui.View<Msg>, m: Model) {
 priv fn picker_note(m: Model) -> str {
     match m.prefs.companion {
         .Looking => "Looking for the Bloodline Companion..."
-        .Missing => "Start the Bloodline Companion on this computer, then press Connect."
+        .Missing => "Start the Bloodline Companion on this computer. This list then fills by itself."
         .Unpaired | .Asking => "Pair Bloodline with the companion first: press Connect."
         .Scanning => if m.vst.filter.value.is_empty() { "The companion is still looking for plugins." } else { "No plugin has this in its name." }
         .Ready => if m.vst.filter.value.is_empty() { "The companion found no effects on this computer." } else { "No plugin has this in its name." }
