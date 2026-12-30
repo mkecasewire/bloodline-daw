@@ -57,6 +57,7 @@ pub struct Recorder {
     pub peak: f64 = 0.0
     /// The levels during the take, evenly spread over it.
     pub wave: Vec<f32> = []
+    pub hear: Hearing = Hearing {}
 }
 
 /// Whether a take is under way or being saved.
@@ -78,6 +79,7 @@ pub fn Model.arm(mut m: Model, id: u32) {
     }
     if !(m.song.track(id) is .Some(t) && t.kind == session.TRACK) { return }
     m.rec.armed = .Some(id)
+    m.hear_armed()
     m.show_recorder()
     m.track = .Some(id)
     if m.rec.input != INPUT_OPEN && m.rec.input != INPUT_OPENING { m.open_input() }
@@ -93,6 +95,7 @@ pub fn Model.disarm(mut m: Model) {
 
 /// Lets go of the audio track and the input.
 pub fn Model.drop_input(mut m: Model) {
+    m.hear(false)
     if m.rec.armed.is_some() { m.ask(INPUT, 0.0) }
     m.rec.armed = .None
     m.rec.input = INPUT_CLOSED
@@ -103,6 +106,7 @@ pub fn Model.drop_input(mut m: Model) {
 /// Asks the host for the chosen input.
 pub fn Model.open_input(mut m: Model) {
     if m.rec.armed.is_none() { return }
+    m.hear(false)
     m.rec.input = INPUT_OPENING
     m.rec.level = 0.0
     m.rec.peak = 0.0
@@ -189,6 +193,7 @@ pub fn Model.take(mut m: Model, sample: u32, offset: f64, pass: f64, takes: u32)
     if takes != 1 || !offset.is_finite() || !pass.is_finite() || !m.taking() { return false }
     m.cancel_drag()
     m.rec.stage = .Idle
+    m.tell_late()
     m.stale = true
     let audio = m.rec.armed
     let held = std.mem.replace(mut m.rec.notes, .None)
@@ -210,6 +215,7 @@ pub fn Model.take(mut m: Model, sample: u32, offset: f64, pass: f64, takes: u32)
 /// The input's state from the host.
 pub fn Model.input_state(mut m: Model, state: u32) {
     if state > INPUT_REFUSED { return }
+    if state != INPUT_OPEN { m.hear(false) }
     m.stale = true
     m.rec.level = 0.0
     m.rec.input = if m.rec.armed.is_some() { state } else { INPUT_CLOSED }
@@ -241,6 +247,7 @@ pub fn refusal(msg: Msg) -> Option<str> {
         .MarkerHome => "move the playhead"
         .NewProject | .Template { .. } | .Demo | .ReplaceNow { .. } | .OpenLiveSet | .FindAudio | .BuildLiveSet | .OpenFile | .OpenFileNow => "open another project"
         .Export | .ExportAct { act: .Start } | .MeasureFile => "export"
+        .LeaveLate => "change which effects are left out"
         .Tracks { msg: .Choose } => "add tracks"
         .UseOutput { .. } => "change the output"
         .Arm { .. } | .OpenInput | .ChooseInput { .. } | .ChooseChannel { .. } | .CountIn { .. } | .MeasureDelay | .Open { menu: .Inputs } => "change the input or the count-in"
@@ -409,9 +416,10 @@ priv fn draw_level(mut v: ui.View<Msg>, m: Model) {
         let peak = std.f64.round(w * std.f64.min(1.0, level_at(m.rec.peak)))
         if peak >= 2.0 { block(mut v, 10.0 + peak, 30.0, 2.0, 8.0, rgb(if m.rec.peak >= 1.0 { RED } else { METER_PEAK })) }
         let top = 46.0
-        let h = DETAIL_H - 1.0 - top - 10.0
+        let h = DETAIL_H - 1.0 - top - 10.0 - hear_h(m)
         block(mut v, 12.0, top, w, h, rgb(FIELD))
         paint_levels(mut v, m.rec.wave, (12.0, 12.0 + w), (12.0, 12.0 + w), top + h / 2.0, h / 2.0 - 2.0)
+        draw_hear(mut v, m, top + h + 6.0, w)
         write(mut v, "Input peak ${gain_text(m.rec.peak)}", w - 150.0, 9.0, 162.0, 14.0, if m.rec.peak >= 1.0 { RED } else { TEXT }, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right))
     }
 }

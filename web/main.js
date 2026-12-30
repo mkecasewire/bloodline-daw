@@ -77,6 +77,8 @@ const EFFECT = {
   chooseInput: 85,
   countIn: 86,
   measureDelay: 87,
+  hear: 190,
+  leaveLate: 191,
   tuner: 90,
   trimClip: 100,
   guide: 136,
@@ -550,6 +552,14 @@ function perform(effect, argument) {
       return record(argument)
     case EFFECT.measureDelay:
       return measureDelay()
+    case EFFECT.hear:
+      delayTold = 0
+      recorder?.monitor(argument > 0)
+      return audio.hear(argument)
+    case EFFECT.leaveLate:
+      audio.skipLate(argument > 0)
+      forceWhole = true
+      return audio.planChanged()
     case EFFECT.seek:
       return audio.seek(argument)
     case EFFECT.chooseFiles:
@@ -874,7 +884,7 @@ async function saveNow(force = false) {
   return ok
 }
 
-function onState({ position, playing, peaks, measured, launches = new Float64Array(0) }) {
+function onState({ position, playing, peaks, measured, latency, launches = new Float64Array(0) }) {
   if (!ui || appFailed) return
   songPlaying = playing
   refreshReload()
@@ -887,6 +897,7 @@ function onState({ position, playing, peaks, measured, launches = new Float64Arr
   lend(exports, [peaks], (ptr, length) => exports.app_meters(handle, ptr, length))
   lend(exports, [launches], (ptr, length) => exports.app_launches(handle, ptr, length))
   if (measured) showMeasured(0, measured)
+  if (latency !== undefined) sendDelay(latency)
   ui.wake()
 }
 
@@ -1009,7 +1020,7 @@ async function openInput(channels) {
   if (!channels) return recorder?.close()
   let state = INPUT.refused
   try {
-    recorder ??= createRecorder({ context: audio.context(), onLevel, onProblem: onRecordingProblem })
+    recorder ??= createRecorder({ context: audio.context(), onLevel, onProblem: onRecordingProblem, listen: audio.connectInput })
     const { label } = await recorder.open(inputSettings().id, CHANNELS[channels])
     inputName = label
     state = INPUT.open
@@ -1030,6 +1041,17 @@ async function openInput(channels) {
 
 /** Seconds from playing a sound to having it recorded: measured, or else what the browser says. */
 const recordingDelay = () => inputSettings().delays[inputName] ?? recorder.latency().total
+
+/**
+ * Tells the app how late you hear yourself: a sound takes as long from the input to the output as from the output to the
+ * input, plus the `latency` of the effects in frames. Twice a second at most, as browsers correct their estimates.
+ */
+let delayTold = 0
+function sendDelay(latency) {
+  if (!recorder || performance.now() - delayTold < 500) return
+  delayTold = performance.now()
+  ui.exports.app_input_delay(ui.handle, recordingDelay(), latency / audio.sampleRate(), inputName in inputSettings().delays)
+}
 
 async function measureDelay() {
   status('Measuring the delay…')

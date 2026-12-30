@@ -36,11 +36,12 @@ function player(bytes = wasm) {
   return {
     made,
     send: (message) => made.port.onmessage({ data: message }),
-    render(blocks) {
+    // `input` gives the channels of each block, none while nothing is connected.
+    render(blocks, input = () => []) {
       let last
       for (let i = 0; i < blocks; i++) {
         last = [new Float32Array(BLOCK).fill(9), new Float32Array(BLOCK).fill(9)]
-        made.process([], [last])
+        made.process([input(i)], [last])
       }
       return last
     },
@@ -355,4 +356,29 @@ test('both wheels reach a live instrument, leave transport alone and refuse inva
   modulated.send({ type: 'wheels', track: 1, bend: 0, modulation: 1 })
   assert.notDeepEqual(modulated.render(40), reference.render(40))
   assert.ok(posted.every(message => message.type === 'state' && !message.playing))
+})
+
+test('the input is heard through its track only when asked, and silence follows when it goes', () => {
+  const p = loaded()
+  const voice = () => [new Float32Array(BLOCK).fill(0.25)]
+  assert.equal(p.render(10, voice)[0][BLOCK - 1], 0)
+  assert.deepEqual(posted, [])
+  p.send({ type: 'hear', track: 1 })
+  // Mono is heard on both sides, stereo as it is.
+  assert.deepEqual(p.render(10, voice).map((side) => side[BLOCK - 1]), [0.25, 0.25])
+  const stereo = () => [new Float32Array(BLOCK).fill(0.25), new Float32Array(BLOCK).fill(-0.5)]
+  assert.deepEqual(p.render(1, stereo).map((side) => side[5]), [0.25, -0.5])
+  p.render(20, voice)
+  assert.equal(posted.at(-1).latency, 0)
+  assert.equal(posted.at(-1).playing, false)
+  // The input goes and comes back.
+  assert.deepEqual([...p.render(1)[0]], Array(BLOCK).fill(0))
+  assert.equal(p.render(1, voice)[0][0], 0.25)
+  p.send({ type: 'hear', track: 0 })
+  p.render(10, voice)
+  assert.deepEqual([...p.render(1, voice)[0]], Array(BLOCK).fill(0))
+  p.render(100, voice)
+  posted = []
+  p.render(400, voice)
+  assert.deepEqual(posted, [])
 })

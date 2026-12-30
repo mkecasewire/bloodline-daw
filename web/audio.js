@@ -118,6 +118,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let context = null
   let opening = null
   let port = null
+  let engineNode = null
+  // The input of the recorder, the track that hears it, 0 for none, and whether effects that look ahead are left out.
+  let input = null
+  let hearing = 0
+  let skipping = false
   let failed = false
   let sender = null
   let changed = false
@@ -173,7 +178,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       target.audioWorklet.addModule(new URL('./worklet.js', import.meta.url)),
     ])
     const node = new AudioWorkletNode(target, 'bloodline-engine', {
-      numberOfInputs: 0,
+      // The input of the recorder, mono or stereo. The engine gets the channels as they are.
+      numberOfInputs: 1,
+      channelCount: 2,
+      channelCountMode: 'clamped-max',
       outputChannelCount: [2],
       processorOptions: { wasm },
     })
@@ -183,6 +191,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     }
     node.connect(target.destination)
     port = node.port
+    engineNode = node
+    input?.connect(node)
+    if (skipping) port.postMessage({ type: 'skipLate', on: true })
+    if (hearing) port.postMessage({ type: 'hear', track: hearing })
     if (failed) {
       failed = false
       onSound()
@@ -224,7 +236,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   function fail(node, error) {
     if (node.port !== port) return
     node.disconnect()
-    port = opening = null
+    input?.disconnect()
+    port = opening = engineNode = null
     failed = true
     sent.clear()
     for (const resolve of waiting.splice(0)) resolve({ ok: false })
@@ -377,6 +390,25 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     },
     wheels(track, bend, modulation) {
       sendLive({ type: 'wheels', track, bend, modulation })
+    },
+
+    /** Takes the node with the sound of an input that was just opened, which `hear` sends through a track. */
+    connectInput(node) {
+      input = node
+      if (engineNode) input.connect(engineNode)
+    },
+
+    /** Sends the input through the effects of a track, or nowhere for 0. */
+    hear(track) {
+      hearing = track
+      if (port) return port.postMessage({ type: 'hear', track })
+      open().catch((error) => report(error.message))
+    },
+
+    /** Leaves out the effects that look ahead, from the next whole plan on. */
+    skipLate(on) {
+      skipping = on
+      port?.postMessage({ type: 'skipLate', on })
     },
 
     /** The AudioContext, for the recorder. */

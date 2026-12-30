@@ -263,6 +263,9 @@ bl_launch(h, seq: u32, action: u32, id: u32, expected: u32, grid: u32, at_s: f64
 bl_launches(h, mut out: [f64]) -> u32            what each track plays and waits for, 0 while all follow the song
 bl_wheels(h, track: u32, bend: f64, modulation: f64) -> bool     live pitch bend from −1 to 1 and vibrato depth from 0 to 1
 bl_live(h, track: u32, key: u32, velocity: f64, on: bool) -> bool     starts or ends a note played by hand, see below
+bl_hear(h, track: u32) -> bool                   sends the input through a track, 0 for nowhere, as at first
+bl_input(h, left: [f32], right: [f32]) -> bool   the input for the next render; false while no track hears it
+bl_skip_late(h, on: bool) -> bool                whole plans from now on leave out the effects that look ahead
 bl_latency(h) -> u32                             frames from timeline to output, for the newest plan
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
 bl_measure(h, on: bool) -> bool                  measures the main track, from nothing if it already did, or stops
@@ -335,6 +338,20 @@ either way. Modulation adds a 5 Hz sine vibrato up to half a semitone deep. Exis
 sample positions continue. Written attacks ignore the offset. When the hand and the song hold one pitched key,
 the latest attack sets the origin until either holder lets go. The remaining holder then controls that voice.
 Drum hits keep their origin for their lifetime. Wheel state is transient and does not enter the plan or project.
+
+### Hearing the input
+
+`bl_input` gives the sound of a microphone or line input to the next `bl_render`, which adds it to the track of `bl_hear`
+before its effects. So it goes through the effects, level, pan and sends, playing or stopped, in the same block. Turning it
+on, off or to another track fades. A render without input is silent there, and nothing is heard twice. Exports have an
+engine of their own and never hold the input.
+
+The recorder's own node takes the input before any of this, so recordings stay dry. `web/audio.js` connects the input to the
+engine's node (`connectInput`), and the worklet gets `{ type: 'hear', track }` and `{ type: 'skipLate', on }`. While it hears,
+its reports carry `latency`. You hear yourself after the delay from playing a sound to having it recorded plus `bl_latency`.
+
+`catalog.looks_ahead` names the effects that `bl_skip_late` leaves out, on every track, because all tracks wait for the
+latest. The page sends a whole plan after it. The app never changes it during a take, whose timing would move.
 
 ### Recording notes
 
@@ -466,6 +483,7 @@ app_storage(h, used: f64, room: f64, kept: u32) -> bool          bytes, negative
 app_input(h, state: u32)                         the recording input: 0 closed, 1 open, 2 refused
 app_inputs(h, names: [u8], device: u32)          names of the inputs, one per line, and the place of the one in use
 app_input_level(h, peak: f32)                    the input's peak since the last call
+app_input_delay(h, trip_s: f64, late_s: f64, measured: bool) -> bool     how late you hear yourself: from playing a sound to having it recorded, and what effects add
 app_take(h, id: u32, offset_s: f64, pass_s: f64, takes: u32) -> bool    ends a take; id 0 when nothing was recorded; takes must be 1
 app_take_note(h, at_s: f64, pitch: u32, velocity: f64, on: bool) -> bool     a key played during a take, from its first beat; negative in the count-in
 app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll, Ctrl+wheel zoom, Alt+wheel over the track headers for their height; true if handled
@@ -519,7 +537,8 @@ a separate child for its clips. Like Live import, replacement clears the previou
 
 Recording effects: `8` close the input (0) or open it with channel 1, channel 2 or both in stereo (3), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the
-delay from playing a sound to recording it. `2` also ends a recording.
+delay from playing a sound to recording it, `190` hear the input through the track with id arg (0 is off, as at first and after
+`8`), `191` leave out the effects that look ahead (1) or not (0). `2` also ends a recording.
 
 Effect `154` launches cells: the host takes one request with `app_launch`, passes it to the engine and answers with
 `app_launched`. 155 to 157 are kept for the launcher.
