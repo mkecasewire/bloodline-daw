@@ -86,6 +86,9 @@ pub struct Track {
     pub delay: f64 = 0.0
     /// Its sound as audio, while it is frozen. Its clips and devices are then kept but locked.
     pub frozen: Option<Frozen> = .None
+    /// Its end of the crossfader; see `crossfader.blood`.
+    @std.Json(omit_empty)
+    pub side: Option<Side> = .None
 }
 
 /// A piece of a sample, or a window on a list of notes, on a track. `start` is in beats; `offset`, `dur` and the fades
@@ -163,6 +166,9 @@ pub struct Project {
     /// See `song_key.blood`.
     @std.Json(omit_empty)
     pub key: Option<SongKey> = .None
+    /// See `crossfader.blood`; none as long as it stands where a new one does.
+    @std.Json(omit_empty)
+    pub crossfader: Option<Crossfader> = .None
     // Tracks, clips, sends, devices, rows, markers and the clips of cells share one id sequence.
     priv next_id: u32
 }
@@ -412,7 +418,7 @@ priv fn changed(mut s: Session, other: Project) {
         && same_macro_lanes(p.main_lanes, p.main_macros, other.main_macros, p.main_effects)
     // One signature is in the head of every plan, several only in a whole one.
     let same_bars = p.beats_per_bar == other.beats_per_bar || (p.beats_per_bar.is_steady() && other.beats_per_bar.is_steady())
-    if !same_tracks || !same_bars || p.bpm != other.bpm || p.tuning != other.tuning || p.throws != other.throws || p.clips != other.clips || p.cells != other.cells || !same_rows(p.rows, other.rows) { new_material(mut s) }
+    if !same_tracks || !same_bars || p.bpm != other.bpm || p.tuning != other.tuning || p.throws != other.throws || p.clips != other.clips || p.cells != other.cells || !same_rows(p.rows, other.rows) || !same_fades(p, other) { new_material(mut s) }
 }
 
 priv fn new_material(mut s: Session) {
@@ -700,6 +706,8 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     // The delay of a track, as a third setting beside volume and pan, with one point.
     let waits: Vec<Vec<Point>> = [[Point { beat: 0.0, value: std.f64.clamp(t.delay, -1.0, 1.0) }] for t in p.tracks]
     if whole { for i in 0..tracks { if p.tracks[i].delay != 0.0 { lanes.push(([0.0, i.to_f64(), 2.0], waits[i].view_of())) } } }
+    let fades = fades_of(p)
+    if whole { for (i, xs) in fades.lanes { lanes.push(([0.0, i.to_f64(), FADE], xs.view_of())) } }
     let points: u64 = 0
     for (_, xs) in lanes { points += xs.len() }
     // What the launcher does by itself, and where the tempo and the time signature change; nothing at all if neither is so.
@@ -741,7 +749,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     let audible = heard(p, to)
     for i in 0..tracks {
         let t: view Track = p.tracks[i]
-        put(mut out, mut at, [t.id.to_f64(), t.gain, t.pan, flag(audible[i]), t.kind.to_f64(), to[i].to_f64()])
+        put(mut out, mut at, [t.id.to_f64(), t.gain * fades.gains[i], t.pan, flag(audible[i]), t.kind.to_f64(), to[i].to_f64()])
     }
     for i in 0..tracks + 1 {
         for d in chains[i] { put_device(mut out, mut at, d, sent_params(d, whole), i, role_of(p, d)) }

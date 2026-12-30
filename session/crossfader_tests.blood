@@ -1,0 +1,272 @@
+/// Tests for the crossfader.
+namespace session
+
+priv const CURVES: [FadeCurve; 3] = [.Even, .Cut, .Slow]
+
+// Gain and fade of a track in a plan. The fade is the lane that the engine multiplies with, as times and values.
+priv fn track_gain(w: [f64], row: u64) -> f64 { w[21 + 6 * row] }
+
+priv fn fade_lane(w: [f64], row: u64) -> Vec<(f64, f64)> {
+    if w[14] == 0.0 { return [] }
+    let lanes = 20 + 6 * w[8].to_u64() + 6 * w[9].to_u64() + w[10].to_u64() + w[11].to_u64() + 4 * w[12].to_u64() + 9 * w[15].to_u64() + w[8].to_u64() + 4 * w[16].to_u64()
+    let at = lanes + 4 * w[17].to_u64()
+    for i in 0..w[17].to_u64() {
+        let count = w[lanes + 4 * i + 3].to_u64()
+        if w[lanes + 4 * i] == 0.0 && w[lanes + 4 * i + 1] == row.to_f64() && w[lanes + 4 * i + 2] == 3.0 { return [(w[at + 2 * k], w[at + 2 * k + 1]) for k in 0..count] }
+        at += 2 * count
+    }
+    []
+}
+
+// A plan as it is after the host has posted the material of `before`.
+priv fn next_plan(s: Session, before: [f64]) -> Vec<f64> {
+    let none: [f64; 0] = []
+    let out = Vec.filled<f64>(s.plan(before[13], mut none[..]), 0.0)
+    let _ = s.plan(before[13], mut out)
+    out
+}
+
+// The first two tracks on A and B.
+priv fn sided() -> Session {
+    let s = fixture()
+    assert s.set_side(1, .Some(.A)) && s.set_side(2, .Some(.B))
+    s
+}
+
+// The gains of tracks in the plan of the song.
+priv fn gains(s: Session, ids: [u32]) -> Vec<f64> {
+    let w = planned(s)
+    [track_gain(w, s.project().tracks.find_index({ t => t.id == id }) ?? 0) for id in ids]
+}
+
+// The gain that a track has in what goes into a plugin.
+priv fn gain_into(s: Session, plugin: u32, track: u32) -> f64 {
+    let w = input_of(s, plugin)
+    [track_gain(w, i) for i in 0..w[8].to_u64() if w[20 + 6 * i] == track.to_f64()][0]
+}
+
+priv fn round4(x: f64) -> f64 { std.f64.round(x * 10000.0) / 10000.0 }
+
+test "each curve has its gains, is exact at the ends and mirrors the other side" {
+    for (curve, want) in [
+        (FadeCurve.Even, [1.0f64, 0.9239, 0.7071, 0.3827, 0.0]),
+        (.Cut, [1.0, 1.0, 1.0, 1.0, 0.0]),
+        (.Slow, [1.0, 0.75, 0.5, 0.25, 0.0]),
+    ] {
+        for i in 0..5 {
+            let place = i.to_f64() / 4.0
+            assert round4(curve.gain(.A, place)) == want[i] && round4(curve.gain(.B, 1.0 - place)) == want[i]
+        }
+        assert curve.gain(.A, 0.0) == 1.0 && curve.gain(.A, 1.0) == 0.0 && curve.gain(.B, 0.0) == 0.0 && curve.gain(.B, 1.0) == 1.0
+        assert curve.gain(.A, -1.0) == 1.0 && curve.gain(.A, 2.0) == 0.0
+    }
+    assert round4(FadeCurve.Cut.gain(.A, 0.95)) == 0.5
+    // Together as loud everywhere as at the ends.
+    for i in 0..21 {
+        let (a, b) = (FadeCurve.Even.gain(.A, i.to_f64() / 20.0), FadeCurve.Even.gain(.B, i.to_f64() / 20.0))
+        assert std.f64.abs(a * a + b * b - 1.0) < 0.000000001
+    }
+}
+
+test "sides fade the gains in the plan, and the third track, the project's levels and the lanes stay" {
+    let s = sided()
+    assert s.set_track_gain(1, 0.5)
+    let first = planned(s)
+    for curve in CURVES {
+        assert s.set_fade_curve(curve)
+        for place in [0.0f64, 0.3, 0.5, 0.97, 1.0] {
+            assert s.set_crossfader(place)
+            // The clips stay where they are, so moving it costs no whole plan.
+            let w = next_plan(s, first)
+            assert w[14] == 0.0 && w[17] == 0.0
+            assert track_gain(w, 0) == 0.5 * curve.gain(.A, place) && track_gain(w, 1) == curve.gain(.B, place) && track_gain(w, 2) == 1.0
+        }
+    }
+    assert s.project().tracks[0].gain == 0.5
+    assert !s.set_crossfader(std.f64.NAN) && s.set_crossfader(7.0) && s.project().fader().place == 1.0
+    assert !s.set_side(99, .Some(.A))
+}
+
+test "without a side the crossfader changes neither the plan nor the file" {
+    let s = fixture()
+    assert s.add_clip(1, 1, 0.0).is_some()
+    let plan = planned(s)
+    let file = s.save()
+    assert !file.contains("\"side\"") && !file.contains("crossfader")
+    assert s.set_crossfader(0.0) && s.set_fade_curve(.Cut) && s.set_lane_points(crossfader(), curve([(0.0, 0.0), (8.0, 1.0)]))
+    // Only the number of the material may differ.
+    let other = planned(s)
+    other[13] = plan[13]
+    assert other == plan
+    assert s.undo() && s.set_fade_curve(.Even) && s.set_crossfader(0.5) && s.save() == file
+}
+
+test "a group fades what is in it once, however deep, and the outermost has the say" {
+    let s = fixture()
+    let outer = s.add_group("Outer") ?? 0
+    let inner = s.add_group("Inner") ?? 0
+    assert s.set_track_group(inner, outer) && s.set_track_group(1, inner) && s.set_track_group(2, outer)
+    let ids = [outer, inner, 1u32, 2, 3]
+    assert s.set_crossfader(1.0) && s.set_side(1, .Some(.A)) && s.set_side(2, .Some(.B)) && s.set_side(3, .Some(.A))
+    assert gains(s, ids) == [1.0, 1.0, 0.0, 1.0, 0.0]
+    // The group in between takes over for track 1.
+    assert s.set_side(inner, .Some(.B)) && gains(s, ids) == [1.0, 1.0, 1.0, 1.0, 0.0]
+    assert s.project().side_of_group(1) == .Some(inner) && s.project().side_of_group(2).is_none()
+    assert s.set_crossfader(0.5) && s.set_side(outer, .Some(.A))
+    let half = FadeCurve.Even.gain(.A, 0.5)
+    assert gains(s, ids) == [half, 1.0, 1.0, 1.0, half]
+    assert s.project().side_of_group(1) == .Some(outer) && s.project().side_of_group(outer).is_none()
+}
+
+test "a volume that has a lane or a motion is multiplied by the engine, and the lane stays as it is" {
+    let s = sided()
+    assert s.set_lane_points(GAIN, curve([(0.0, 1.0), (4.0, 0.25)])) && s.set_crossfader(0.0) && s.set_fade_curve(.Slow)
+    let first = planned(s)
+    assert track_gain(first, 0) == 1.0 && fade_lane(first, 0) == [(0.0, 1.0)] && fade_lane(first, 1).is_empty()
+    // The lane is part of the material, so every place is a new one.
+    assert s.set_crossfader(0.75)
+    let w = next_plan(s, first)
+    assert w[14] > 0.0 && track_gain(w, 0) == 1.0 && fade_lane(w, 0) == [(0.0, 0.25)] && track_gain(w, 1) == 0.75
+    assert s.set_lane_points(GAIN, []) && fade_lane(planned(s), 0).is_empty()
+    let still = planned(s)
+    assert s.set_motion(GAIN, Motion { param: VOLUME, shape: 0, beats: 4.0, depth: 0.5 })
+    let moving = next_plan(s, still)
+    assert moving[14] > 0.0 && fade_lane(moving, 0) == [(0.0, 0.25)]
+}
+
+test "automation of the crossfader becomes a lane of every side, which follows the curve" {
+    let s = sided()
+    let of = crossfader()
+    assert s.control_range(of) == .Some(ControlRange { min: 0.0, max: 1.0, whole: false }) && s.control_value(of) == .Some(0.5)
+    assert s.set_lane_points(of, curve([(0.0, 0.0), (4.0, 0.0), (8.0, 1.0)]))
+    for curve in CURVES {
+        assert s.set_fade_curve(curve)
+        let w = planned(s)
+        assert track_gain(w, 0) == 1.0 && track_gain(w, 1) == 1.0 && fade_lane(w, 2).is_empty()
+        for (row, side) in [(0u64, Side.A), (1, .B)] {
+            let lane = [Point { beat: x.0, value: x.1 } for x in fade_lane(w, row)]
+            for i in 0..101 {
+                // 60 bpm, so that beats are seconds.
+                let at = i.to_f64() / 10.0
+                let place = std.f64.clamp((at - 4.0) / 4.0, 0.0, 1.0)
+                assert std.f64.abs(leaving(lane, at) - curve.gain(side, place)) < 0.0005
+            }
+        }
+    }
+    // A jump stays a jump.
+    assert s.set_lane_points(of, curve([(4.0, 0.0), (4.0, 1.0)])) && fade_lane(planned(s), 0) == [(4.0, 1.0), (4.0, 0.0)]
+    // A bend is heard too.
+    assert s.set_fade_curve(.Slow) && s.set_lane_points(of, [Point { beat: 0.0, value: 0.0, bend: 0.5 }, Point { beat: 8.0, value: 1.0 }])
+    let bent = [Point { beat: x.0, value: x.1 } for x in fade_lane(planned(s), 1)]
+    assert std.f64.abs(leaving(bent, 4.0) - bend_course(0.5, 0.5)) < 0.005
+}
+
+test "held by hand it is heard at once, and let go the stored place counts again" {
+    let s = sided()
+    let first = planned(s)
+    assert s.hold(crossfader(), 1.0) == .Some(1.0)
+    let w = next_plan(s, first)
+    assert w[14] == 0.0 && track_gain(w, 0) == 0.0 && track_gain(w, 1) == 1.0 && s.project().fader().place == 0.5
+    s.let_go(crossfader())
+    assert next_plan(s, first)[21] == first[21]
+    // Beside a lane of a volume, each place needs a whole plan.
+    assert s.set_lane_points(GAIN, curve([(0.0, 1.0)]))
+    let last = planned(s)
+    for place in [1.0f64, 0.0] {
+        assert s.hold(crossfader(), place).is_some()
+        let now = next_plan(s, last)
+        assert now[14] > 0.0 && fade_lane(now, 0) == [(0.0, 1.0 - place)]
+        last = now
+    }
+    s.let_go(crossfader())
+    assert next_plan(s, last)[14] > 0.0
+}
+
+test "moves are written into its lane, a macro moves it, and it cannot swing" {
+    let s = sided()
+    let of = crossfader()
+    assert s.write_moves(of, [curve([(2.0, 0.5), (4.0, 1.0)])], 0.5, true, 1)
+    assert points_of(s, of) == curve([(0.0, 0.5), (2.0, 0.5), (4.0, 1.0)])
+    assert s.undo() && s.lane(of).is_none()
+    let .Some(m) = s.move_by(of, .None, .None) else { assert false; return }
+    assert s.set_macro(m, 1.0) && s.project().fader().place == 1.0 && track_gain(planned(s), 0) == 0.0
+    assert s.set_lane_points(m, curve([(0.0, 0.0), (4.0, 1.0)])) && fade_lane(planned(s), 0)[0] == (0.0, 1.0)
+    assert !s.can_swing(of) && !s.set_motion(of, Motion { param: CROSSFADER, shape: 0, beats: 4.0, depth: 0.5 })
+}
+
+test "a side, the place and the curve are undone, saved and opened, and a damaged place is refused" {
+    let s = sided()
+    assert s.set_crossfader(0.25) && s.set_fade_curve(.Cut) && s.set_lane_points(crossfader(), curve([(0.0, 0.25), (4.0, 1.0)]))
+    let file = s.save()
+    let other = Session.new()
+    assert (try other.load(std.bytes.of_str(file))) is .Ok(_)
+    assert other.project() == s.project() && other.save() == file && fade_lane(planned(other), 0) == fade_lane(planned(s), 0)
+    let bad = std.text.replace(file, "\"place\":0.25", "\"place\":1.25")
+    assert bad != file && (try other.load(std.bytes.of_str(bad))) is .Err(_)
+    assert s.undo() && s.undo() && s.project().fader() == (Crossfader { place: 0.25, curve: .Even })
+    assert s.undo() && s.project().crossfader.is_none()
+    assert s.undo() && s.project().tracks[1].side.is_none()
+}
+
+test "a render to freeze a track has no crossfader in it, and the frozen track still fades" {
+    let s = short_song()
+    assert s.add_clip(1, 1, 0.0).is_some() && effect_on(mut s, 1) != 0
+    let plain = part_plan(s, Part.Track { id: 1 })
+    assert s.set_side(1, .Some(.A)) && s.set_crossfader(1.0) && part_plan(s, Part.Track { id: 1 }) == plain
+    assert s.set_lane_points(crossfader(), curve([(0.0, 0.0), (4.0, 1.0)])) && part_plan(s, Part.Track { id: 1 }) == plain
+    let id = tone(mut s, 12.0)
+    assert s.freeze([(1, id)]) && !fade_lane(planned(s), 0).is_empty()
+    assert s.undo() && s.undo() && s.freeze([(1, id)]) && track_gain(planned(s), 0) == 0.0
+    // Moving it leaves the render as it is.
+    assert s.set_crossfader(0.3) && s.outdated() == 0
+}
+
+test "what a frozen track follows through a group counts with the crossfader, and plays unheard" {
+    let s = short_song()
+    let group = s.add_group("Drums") ?? 0
+    for id in [1u32, 2, 3] { assert s.add_clip(id, 1, 0.0).is_some() }
+    assert s.set_track_group(2, group)
+    let comp = s.add_effect(1, catalog.COMPRESSOR, 0) ?? 0
+    assert s.set_device_key(comp, group, false) && s.set_side(2, .Some(.A)) && s.set_side(3, .Some(.A)) && s.set_crossfader(0.0)
+    let id = tone(mut s, 12.0)
+    assert s.freeze([(1, id)]) && s.outdated() == 0
+    // The member of the group is quieter now, which the compressor would hear.
+    assert s.set_crossfader(1.0) && s.outdated() == 1
+    let w = part_plan(s, Part.Track { id: 1 })
+    let quiet = [track_gain(w, i) for i in 0..w[8].to_u64() if w[20 + 6 * i] == 2.0]
+    assert quiet == [0.0]
+    // Its own side does not reach the keys, for they are taken before the volume.
+    assert s.set_crossfader(0.0) && s.set_side(2, .None) && s.outdated() == 1
+    let _ = s.undo()
+    assert s.outdated() == 0
+}
+
+test "what goes into a plugin of a group has the sides of its members, not its own" {
+    let (s, a, _) = plugged()
+    let group = s.add_group("Bus") ?? 0
+    assert s.set_track_group(2, group) && s.set_track_group(3, group)
+    let bus = s.add_plugin(group, ID, "Pro-L 2", "FabFilter", 0) ?? 0
+    assert s.set_side(2, .Some(.A)) && s.set_crossfader(1.0) && gain_into(s, bus, 2) == 0.0 && gain_into(s, bus, 3) == 1.0
+    assert s.set_lane_points(crossfader(), curve([(0.0, 0.0), (4.0, 1.0)])) && gain_into(s, bus, 2) == 1.0
+    let w = input_of(s, bus)
+    assert [i for i in 0..w[8].to_u64() if !fade_lane(w, i).is_empty()].len() == 1
+    assert s.undo() && s.set_side(group, .Some(.A)) && gain_into(s, bus, 2) == 1.0 && gain_into(s, bus, group) == 1.0
+    // One on a track hears the track before its fader.
+    assert s.set_side(1, .Some(.A)) && track_gain(input_of(s, a), 0) == 1.0
+}
+
+test "a course with too many points for the plan is refused, and so is a side that would need them" {
+    let s = fixture()
+    let xs = [Point { beat: i.to_f64() / 4.0, value: if i % 2 == 0 { 0.0 } else { 1.0 } } for i in 0..1200]
+    // 32 pieces for each of 1,199 lines, on each track with a side.
+    assert s.set_lane_points(crossfader(), xs) && s.set_side(1, .Some(.A)) && s.set_side(2, .Some(.A)) && !s.set_side(3, .Some(.B))
+    assert s.project().tracks[2].side.is_none() && s.set_fade_curve(.Slow) && s.set_side(3, .Some(.B)) && !s.set_fade_curve(.Even)
+}
+
+test "undo steps say what was done with the crossfader" {
+    let s = sided()
+    assert last_step(s).ends_with("side B")
+    assert s.set_crossfader(0.2) && last_step(s) == "Move the crossfader"
+    assert s.set_fade_curve(.Slow) && last_step(s) == "Change the curve of the crossfader"
+    assert s.set_side(2, .None) && last_step(s).starts_with("Take ") && last_step(s).ends_with("off the crossfader")
+}
