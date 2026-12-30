@@ -1,0 +1,61 @@
+namespace separate
+
+test "a one-sided or opposite-phase signal stays entirely in the sides" {
+    let left = [0.5f32; 64]
+    for level in [-0.5f32, 0.0] {
+        let right = [level; 64]
+        let parts = split(.Centre, 48000, CENTRE_DEFAULT, left, right)
+        assert parts.first.left.len() == 64 && parts.first.right.len() == 64
+        for i in 0u64..64 {
+            assert parts.first.left[i] == 0.0 && parts.first.right[i] == 0.0
+            assert parts.second.left[i] == left[i] && parts.second.right[i] == right[i]
+        }
+    }
+}
+
+test "a narrower centre admits less of a signal panned to the left" {
+    let left = [1.0f32; 64]
+    let right = [0.5f32; 64]
+    let wide = split(.Centre, 48000, 0.0, left, right)
+    let narrow = split(.Centre, 48000, 1.0, left, right)
+    assert (wide.first.left[32] - 0.6).abs() < 0.0001
+    assert narrow.first.left[32] < 0.05 && narrow.first.left[32] > 0.0
+    assert wide.first.left == wide.first.right && narrow.first.left == narrow.first.right
+}
+
+// The centre tone moves in pitch. Each side carries a different steady tone
+// plus noise, with 20% bleed to the other channel. For the hard case both
+// sources have identical stereo positions, so there is no spatial cue.
+priv fn centre_scores(amount: f32, hard: bool) -> (f64, f64) {
+    let common: Vec<f32> = []
+    let side_l: Vec<f32> = []
+    let side_r: Vec<f32> = []
+    let left: Vec<f32> = []
+    let right: Vec<f32> = []
+    let rng = std.rand.seeded(42)
+    for i in 0..96000u64 {
+        let phase = std.f32.TAU * i.to_f32() / 48000.0
+        let c = 0.3 * std.f32.sin(250.0 * phase + 3.0 * std.f32.sin(5.2 * phase))
+        let x = 0.24 * std.f32.sin(133.0 * phase) + rng.range_f32(-0.1, 0.1)
+        let y = 0.24 * std.f32.sin(712.0 * phase) + rng.range_f32(-0.1, 0.1)
+        let l = if hard { 0.3 * std.f32.sin(133.0 * phase) } else { x + 0.2 * y }
+        let r = if hard { l } else { y + 0.2 * x }
+        common.push(c)
+        side_l.push(l)
+        side_r.push(r)
+        left.push(c + l)
+        right.push(c + r)
+    }
+    let parts = split(.Centre, 48000, amount, left, right)
+    let mid = improvement(common, left, parts.first.left) + improvement(common, right, parts.first.right)
+    let sides = improvement(side_l, left, parts.second.left)
+        + improvement(side_r, right, parts.second.right)
+    (mid * 0.5, sides * 0.5)
+}
+
+test "centre and sides improve separately panned sources but cannot distinguish co-located ones" {
+    let (mid, sides) = centre_scores(CENTRE_DEFAULT, false)
+    assert mid > 24.0 && sides > 25.0
+    let (together, residual) = centre_scores(CENTRE_DEFAULT, true)
+    assert together.abs() < 0.1 && residual.abs() < 0.1
+}

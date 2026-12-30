@@ -1,0 +1,183 @@
+/// Finds the attacks in a signal: which moments a listener would tap to, and exactly where they start.
+///
+/// The strength of an attack is the rise in level, band by band, above the loudest of the last few frames, after the
+/// spectral flux of Bello et al., "A tutorial on onset detection in music signals", 2005, and the maximum filter of
+/// Boeck and Widmer, "Maximum filter vibrato suppression for onset detection", 2013. Comparing with a maximum keeps
+/// the slow waves of a bass note from counting as attacks.
+namespace stretch
+
+/// Bands per frame, evenly spaced on a logarithmic scale.
+priv const BANDS: u64 = 12
+/// Level in decibels below full scale at which a band counts as silent.
+priv const QUIET_DB: f32 = -75.0
+/// Time a rise is compared with.
+priv const RECENT_S: f64 = 0.025
+/// Root mean square rise over the bands, in decibels, that makes an attack.
+priv const ATTACK_DB: f32 = 2.5
+
+/// Band levels of frame after frame, and how much they rose.
+priv struct Flux {
+    n: i64
+    grid: Grid
+    /// The next frame.
+    u: i64
+    fft: Fft
+    window: Vec<f32>
+    spectrum: Spectrum
+    /// `BANDS + 1` bin numbers.
+    edges: Vec<u64>
+    /// Levels of the last `recent` frames.
+    levels: Vec<f32>
+    recent: u64
+}
+
+/// `spacing` is the distance between frames; the first is centred at or after `from`.
+pub fn Flux.new(frames: i64, n: u64, spacing: u64, rate: f64, from: i64) -> Flux {
+    // Frames repeat with a loop, except in sounds too short to hold an attack.
+    let grid = Grid.new(if frames < 4 * spacing.to_i64() { spacing.to_i64() } else { frames }, spacing)
+    let recent = std.num.max(1, std.f64.round(RECENT_S * rate / spacing.to_f64()).to_u64())
+    let bins = n / 2
+    let low = std.f64.max(1.0, 60.0 * n.to_f64() / rate)
+    let high = std.f64.min(bins.to_f64(), 16_000.0 * n.to_f64() / rate)
+    let edges: Vec<u64> = []
+    for b in 0..=BANDS {
+        let e = low * std.f64.pow(high / low, b.to_f64() / BANDS.to_f64())
+        let least = if b > 0 { edges[b - 1] + 1 } else { 1 }
+        edges.push(std.num.max(least, std.f64.round(e).to_u64()))
+    }
+    for e in mut edges { e = std.num.min(e, bins + 1) }
+    Flux {
+        n: n.to_i64()
+        grid
+        u: Grid.first_from(grid, from)
+        fft: Fft.new(n)
+        window: hann(n)
+        spectrum: Spectrum.new(n)
+        edges
+        levels: Vec.filled(recent * BANDS, 0.0)
+        recent
+    }
+}
+
+pub fn Flux.centre(f: Flux, u: i64) -> i64 { Grid.centre(f.grid, u, f.grid.length) }
+
+/// The attack strength of the next frame, or none until `input` holds it.
+pub fn Flux.advance(mut f: Flux, input: Track) -> Option<f32> {
+    let from = f.centre(f.u) - f.n / 2
+    if Track.end(input) < from + f.n { return .None }
+    let a = Track.at(input, from)
+    let b = a + f.n.to_u64()
+    Fft.analyse(mut f.fft, input.left[a..b], input.right[a..b], f.window, mut f.spectrum)
+    .Some(f.rise())
+}
+
+/// Compares the levels of the current spectrum with the recent ones and remembers them.
+pub fn Flux.rise(mut f: Flux) -> f32 {
+    let slot = std.i64.rem_floor(f.u, f.recent.to_i64()).to_u64()
+    // A full-scale sine is 0 dB.
+    let scale = 10.67 / (f.n.to_f32() * f.n.to_f32())
+    let floor = std.f32.pow(10.0, QUIET_DB / 10.0)
+    let total: f32 = 0.0
+    for b in 0..BANDS {
+        let power: f32 = 0.0
+        for k in f.edges[b]..f.edges[b + 1] { power += Spectrum.power(f.spectrum, k) }
+        let level = 10.0 * std.f32.log10(power * scale + floor) - QUIET_DB
+        let loudest: f32 = 0.0
+        for i in 0..f.recent { loudest = std.f32.max(loudest, f.levels[i * BANDS + b]) }
+        let rise = std.f32.max(0.0, level - loudest)
+        total += rise * rise
+        f.levels[slot * BANDS + b] = level
+    }
+    f.u += 1
+    std.f32.sqrt(total / BANDS.to_f32())
+}
+
+/// Turns attack strengths into exact positions.
+priv struct Onsets {
+    flux: Flux
+    /// Strengths of the last `2 * PEAK_SIDE + 1` frames, oldest first.
+    strengths: Vec<f32>
+    /// Frames in a millisecond.
+    ms: f64
+    last: i64
+}
+
+/// A peak is the strongest of this many frames on each side.
+priv const PEAK_SIDE: u64 = 4
+
+pub fn Onsets.new(frames: i64, rate: f64) -> Onsets {
+    let n: u64 = 16
+    while (n * 2).to_f64() <= rate * 0.0125 { n *= 2 }
+    let flux = Flux.new(frames, n, n / 4, rate, -(RECENT_S * 2.0 * rate).to_i64())
+    Onsets {
+        flux: move flux
+        strengths: Vec.filled(2 * PEAK_SIDE + 1, 0.0)
+        ms: rate / 1000.0
+        last: std.i64.MIN / 2
+    }
+}
+
+/// First input frame still needed.
+pub fn Onsets.first(o: Onsets) -> i64 {
+    Flux.centre(o.flux, o.flux.u - PEAK_SIDE.to_i64() - 1) - 2 * o.flux.n - 1
+}
+
+/// Every attack before this input frame has been reported.
+pub fn Onsets.known(o: Onsets) -> i64 { o.first() + o.flux.n / 2 }
+
+/// Looks at one more frame. Adds an attack to `found` if there was one.
+pub fn Onsets.advance(mut o: Onsets, input: Track, mut found: Vec<i64>) -> bool {
+    let .Some(strength) = Flux.advance(mut o.flux, input) else { return false }
+    o.strengths.drop_front(1)
+    o.strengths.push(strength)
+    let middle = o.strengths[PEAK_SIDE]
+    if middle < ATTACK_DB { return true }
+    for i in 0..o.strengths.len() {
+        if o.strengths[i] > middle || i < PEAK_SIDE && o.strengths[i] == middle { return true }
+    }
+    let at = o.locate(input, Flux.centre(o.flux, o.flux.u - 1 - PEAK_SIDE.to_i64()))
+    if at > o.last {
+        o.last = at
+        found.push(at)
+    }
+    true
+}
+
+/// Where the attack seen by the frame centred at `centre` starts: the point with the largest rise from the energy of
+/// the 4 ms before to that of the 2 ms after.
+priv fn Onsets.locate(o: Onsets, input: Track, centre: i64) -> i64 {
+    let step = std.num.max(1, std.f64.round(o.ms / 4.0).to_i64())
+    let from = centre - o.flux.n
+    let count = ((3 * o.flux.n / 2) / step).to_u64() + 8
+    // Running energy over the search range, in steps of a quarter of a millisecond.
+    let sums: Vec<f64> = Vec.with_capacity(count + 1)
+    let sum: f64 = 0.0
+    let most: f64 = 0.0
+    sums.push(0.0)
+    for b in 0..count {
+        let here: f64 = 0.0
+        for i in 0..step {
+            let k = Track.at(input, from + b.to_i64() * step + i)
+            // Differences favour high frequencies, where an attack stands out from a louder low tone.
+            let (l, r) = (input.left[k] - input.left[k - 1], input.right[k] - input.right[k - 1])
+            here += (l * l + r * r).to_f64()
+        }
+        most = std.f64.max(most, here)
+        sum += here
+        sums.push(sum)
+    }
+    let floor = most * 1.0e-3 + 1.0e-20
+    let best: f64 = 0.0
+    let at = count / 2
+    for b in 16..count - std.num.min(count, 8) {
+        let after = (sums[b + 8] - sums[b]) / 8.0
+        let before = (sums[b] - sums[b - 16]) / 16.0
+        let score = after / (before + floor)
+        // Silence before a click gives a run of equal scores that ends at the click.
+        if score >= best * 0.98 {
+            best = std.f64.max(best, score)
+            at = b
+        }
+    }
+    from + at.to_i64() * step
+}

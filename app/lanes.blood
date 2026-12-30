@@ -1,8 +1,6 @@
 /// The track lanes: grid, clips and waveforms.
 namespace app;
 
-// Half the height of a full-scale waveform.
-priv const WAVE_H: f64 = 23.0
 // Marks one canvas can hold: two lines per clip.
 priv const FADES: u64 = ui.canvas.CTX_STROKES / 2
 
@@ -32,7 +30,7 @@ pub fn mix(h: u64, x: u64) -> u64 { ((h ^ x) ^ ((h ^ x) >> 29)).wrapping_mul(0x9
 priv fn lanes_stamp(m: Model) -> u64 {
     let h = mix(1, m.song.revision())
     for x in [m.zoom, m.left, m.marker, m.w, m.lanes_h()] { h = mix(h, x.to_bits()) }
-    h = mix(h, m.top)
+    for row in m.rows() { h = mix(mix(h, row.y.to_bits()), row.h.to_bits()) }
     h = mix(h, if m.hover.clip() is .Some(id) { id.to_u64() + 1 } else { 0 })
     h = mix(h, if is_dragging(m) { 1 } else { 0 })
     for id in m.picked { h = mix(h, id.to_u64()) }
@@ -51,16 +49,18 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model) {
     paint_grid(mut v, m, w, h)
     let p = m.song.project()
     let end = m.left + w / m.zoom
-    let shown = std.f64.ceil(h / ROW_H).to_u64()
+    let rows = m.rows()
     let peaks: Vec<session.Peak> = []
     let names: Vec<(str, f64, f64, f64, bool, bool)> = []
     let fades: Vec<(f64, f64, f64, f64, bool)> = []
-    for row in m.top..std.num.min(p.tracks.len(), m.top + shown) {
-        let t = p.tracks[row]
+    for row in rows {
+        let t = p.tracks[row.ix]
         let quiet = !p.audible(t)
         let inks = ClipInks.of(track_colour(t.colour), quiet)
-        let y = m.row_y(row)
-        block(mut v, 0.0, y + CLIP_H, w, 1.0, rgb(ROW_RULE))
+        let y = row.y
+        // A clip leaves room for the line under its row.
+        let tall = row.h - 1.0
+        block(mut v, 0.0, y + tall, w, 1.0, rgb(ROW_RULE))
         // Selected clips come last, over what they cover.
         for picked in [false, true] {
             for c in p.clips {
@@ -68,16 +68,16 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model) {
                 let x0 = std.f64.floor(m.x_of(c.start))
                 let x1 = std.f64.max(x0 + 1.0, std.f64.floor(m.x_of(c.end(p.bpm))))
                 let held = picked && is_dragging(m)
-                if held { paint_covered(mut v, m, c, y, mut peaks) }
-                paint_clip(mut v, m, c, inks, y, (x0, x1), (x0, x1), if held { 0.5 } else { 1.0 }, mut peaks)
-                if picked { outline(mut v, x0 - 1.0, y - 1.0, x1 - x0 + 2.0, CLIP_H + 2.0) }
+                if held { paint_covered(mut v, m, c, y, tall, mut peaks) }
+                paint_clip(mut v, m, c, inks, y, tall, (x0, x1), (x0, x1), if held { 0.5 } else { 1.0 }, mut peaks)
+                if picked { outline(mut v, x0 - 1.0, y - 1.0, x1 - x0 + 2.0, tall + 2.0) }
                 let from = std.f64.max(x0, 0.0) + 5.0
                 names.push((c.name.clone(), from, y + 1.0, std.f64.min(x1, w) - from - 2.0, picked, quiet))
                 let active = picked || !is_dragging(m) && m.hover.clip() == .Some(c.id)
                 let (a, b) = fade_ends(m, c)
-                if c.fade_in > 0.0 { fades.push((x0, y + CLIP_H - 1.0, a, y + CLIP_HEAD_H + 1.0, false)) }
-                if c.fade_out > 0.0 { fades.push((b, y + CLIP_HEAD_H + 1.0, x1, y + CLIP_H - 1.0, false)) }
-                if active && x1 - x0 >= 36.0 {
+                if c.fade_in > 0.0 { fades.push((x0, y + tall - 1.0, a, y + CLIP_HEAD_H + 1.0, false)) }
+                if c.fade_out > 0.0 { fades.push((b, y + CLIP_HEAD_H + 1.0, x1, y + tall - 1.0, false)) }
+                if active && x1 - x0 >= 36.0 && !m.is_folded(t.id) {
                     handle(mut v, a, y)
                     handle(mut v, b - HANDLE, y)
                 }
@@ -87,8 +87,8 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model) {
     if m.range is .Some(r) {
         let from = std.f64.clamp(std.f64.floor(m.x_of(r.from)), 0.0, w)
         let to = std.f64.clamp(std.f64.floor(m.x_of(r.to)), 0.0, w)
-        for row in m.top..std.num.min(p.tracks.len(), m.top + shown) {
-            if r.tracks.view_of().any({ id => id == p.tracks[row].id }) { block(mut v, from, m.row_y(row), to - from, ROW_H, rgb(ON).with_alpha(RANGE_ALPHA)) }
+        for row in rows {
+            if r.tracks.view_of().any({ id => id == p.tracks[row.ix].id }) { block(mut v, from, row.y, to - from, row.h, rgb(ON).with_alpha(RANGE_ALPHA)) }
         }
     }
     paint_dashes(mut v, m.x_of(m.marker), w, 0.0, h)
@@ -154,24 +154,25 @@ pub fn paint_dashes(mut v: ui.View<Msg>, x: f64, w: f64, top: f64, bottom: f64) 
     for i in 0..std.f64.ceil((bottom - top) / 6.0).to_u64() { block(mut v, at, top + i.to_f64() * 6.0, 1.0, 3.0, rgb(TEXT)) }
 }
 
-// Draws the part of a clip between `span`, which lies inside the clip's own `(from, to)`.
-priv fn paint_clip(mut v: ui.View<Msg>, m: Model, c: session.Clip, inks: ClipInks, y: f64, own: (f64, f64), span: (f64, f64), alpha: f32, mut peaks: Vec<session.Peak>) {
+// Draws the part of a clip, `tall` pixels high, between `span`, which lies inside the clip's own `(from, to)`.
+priv fn paint_clip(mut v: ui.View<Msg>, m: Model, c: session.Clip, inks: ClipInks, y: f64, tall: f64, own: (f64, f64), span: (f64, f64), alpha: f32, mut peaks: Vec<session.Peak>) {
     let (x0, x1) = own
     let from = std.f64.max(span.0, 0.0)
     let to = std.f64.min(span.1, m.timeline_w())
     if to <= from { return }
+    let body = tall - CLIP_HEAD_H
     block(mut v, from, y, to - from, CLIP_HEAD_H, inks.head)
-    block(mut v, from, y + CLIP_HEAD_H, to - from, CLIP_H - CLIP_HEAD_H, inks.body.with_alpha(alpha))
+    block(mut v, from, y + CLIP_HEAD_H, to - from, body, inks.body.with_alpha(alpha))
     let bpm = m.bpm()
     let n = (to - from).to_u64()
     let into = session.beats_to_seconds(m.beat_at(from + TIMELINE_X) - c.start, bpm)
     let column = session.beats_to_seconds(1.0 / m.zoom, bpm)
-    paint_wave(mut v, m, c, from, n, into, column, y + CLIP_HEAD_H + 25.0, WAVE_H, inks.wave, mut peaks)
+    paint_wave(mut v, m, c, from, n, into, column, y + CLIP_HEAD_H + std.f64.floor(body / 2.0), body / 2.0 - 2.0, inks.wave, mut peaks)
     block(mut v, from, y, to - from, 1.0, inks.edge)
     block(mut v, from, y + CLIP_HEAD_H - 1.0, to - from, 1.0, inks.edge)
-    block(mut v, from, y + CLIP_H - 1.0, to - from, 1.0, inks.edge)
-    if x0 >= from { block(mut v, x0, y, 1.0, CLIP_H, inks.edge) }
-    if x1 <= to { block(mut v, x1 - 1.0, y, 1.0, CLIP_H, inks.edge) }
+    block(mut v, from, y + tall - 1.0, to - from, 1.0, inks.edge)
+    if x0 >= from { block(mut v, x0, y, 1.0, tall, inks.edge) }
+    if x1 <= to { block(mut v, x1 - 1.0, y, 1.0, tall, inks.edge) }
 }
 
 /// Paints `n` columns of a clip's waveform from `x`, as loud as it plays. The first column is `into` seconds after the
@@ -207,7 +208,7 @@ priv fn wave_height(x: f32, gain: f64, half: f64) -> f64 {
 }
 
 // While a clip is dragged, shows dimmed the audio of other clips that a drop would cut off.
-priv fn paint_covered(mut v: ui.View<Msg>, m: Model, over: session.Clip, y: f64, mut peaks: Vec<session.Peak>) {
+priv fn paint_covered(mut v: ui.View<Msg>, m: Model, over: session.Clip, y: f64, tall: f64, mut peaks: Vec<session.Peak>) {
     let .Some(d) = m.drag else { return }
     let .Some(t) = m.song.track(over.track) else { return }
     let bpm = m.bpm()
@@ -218,6 +219,6 @@ priv fn paint_covered(mut v: ui.View<Msg>, m: Model, over: session.Clip, y: f64,
         let to = std.f64.min(c.end(bpm), over.end(bpm))
         if to <= from { continue }
         let own = (std.f64.floor(m.x_of(c.start)), std.f64.floor(m.x_of(c.end(bpm))))
-        paint_clip(mut v, m, c, inks, y, own, (std.f64.floor(m.x_of(from)), std.f64.floor(m.x_of(to))), 1.0, mut peaks)
+        paint_clip(mut v, m, c, inks, y, tall, own, (std.f64.floor(m.x_of(from)), std.f64.floor(m.x_of(to))), 1.0, mut peaks)
     }
 }

@@ -468,17 +468,19 @@ test "the plan matches the contract" {
     s.set_fade_in(id, 0.25)
     s.set_fade_out(id, 0.75)
     let want: Vec<f64> = [
-        1.0, 120.0, 4.0, 0.0, 1.0, 2.0, 4.0, 1.0, 3.0, 1.0, 0.0, 0.0,
-        1.0, 1.0, 0.0, 0.0, 0.0, 0.0,
-        2.0, 1.0, 0.5, 1.0, 0.0, 0.0,
-        3.0, 1.0, 0.0, 1.0, 0.0, 0.0,
-        1.0, 1.0, 2.0, 0.5, 1.0, 0.5, 0.25, 0.75, 0.0,
+        2.0, 120.0, 4.0, 0.0, 1.0, 2.0, 4.0, 1.0, 3.0, 0.0, 0.0, 0.0, 0.0,
+        12.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0,
+        1.0, 1.0, 0.0, 0.0, 0.0, 3.0,
+        2.0, 1.0, 0.5, 1.0, 0.0, 3.0,
+        3.0, 1.0, 0.0, 1.0, 0.0, 3.0,
+        1.0, 1.0, 2.0, 0.5, 1.0, 0.5, 0.25, 0.75, 1.0,
+        0.0, 0.0, 0.0,
     ]
     let short = Vec.filled<f64>(want.len() - 1, 7.0)
-    assert s.plan(mut short) == want.len()
+    assert s.plan(0.0, mut short) == want.len()
     assert short[0] == 7.0
     let out = Vec.filled<f64>(want.len(), 7.0)
-    assert s.plan(mut out) == want.len()
+    assert s.plan(0.0, mut out) == want.len()
     assert out == want
 }
 
@@ -688,4 +690,58 @@ test "paste ignores deleted samples and keeps distances after the source tracks 
     assert s.paste(copy, .None, MAX_BEATS).0.is_empty()
     assert s.revision() == rev
     assert s.project().tracks.is_empty()
+}
+
+priv fn read_words(s: Session, posted: f64) -> Vec<f64> {
+    let words: Vec<f64> = []
+    let size = s.plan(posted, mut words)
+    words = Vec.filled(size, -1.0)
+    assert s.plan(posted, mut words) == size
+    words
+}
+
+test "equal material means identical omitted tables over 60 runs of 60 edits" {
+    for seed in 0..60u64 {
+        let s = fixture()
+        s.add_clip(2, 1, 3.0)
+        let saved = s.save()
+        let t = std.tape.fresh(seed)
+        let before = read_words(s, 0.0)
+        for step in 0..60u64 {
+            match step % 15 {
+                0 => s.begin()
+                2 => { assert s.restart() }
+                4 => s.commit()
+                6 => { let _ = s.undo() }
+                7 => { let _ = s.redo() }
+                14 => s.load(std.bytes.of_str(saved))?
+                _ => random_edit(mut s, mut t, true)
+            }
+            let full = read_words(s, 0.0)
+            let posted = read_words(s, before[13])
+            assert full[13] >= before[13] && full[14] == 1.0
+            if full[13] == before[13] {
+                assert full[8] == before[8]
+                let end = 20 + 6 * full[8].to_u64()
+                for i in 0..full[8].to_u64() { assert full[20 + 6 * i] == before[20 + 6 * i] }
+                assert full[end..] == before[end..]
+                assert posted.len() == end && posted[14] == 0.0 && posted[15] == 0.0
+                assert posted[0..14] == full[0..14] && posted[16..] == full[16..end]
+            } else { assert posted == full }
+            before = full
+        }
+    }
+}
+
+test "the loop and mixer keep the clip tables" {
+    let s = fixture()
+    s.add_clip(1, 1, 2.0)
+    let material = read_words(s, 0.0)[13]
+    s.set_master_gain(0.3)
+    s.set_track_solo(2, true)
+    s.set_track_gain(1, 0.7)
+    s.set_track_pan(3, 0.2)
+    s.set_loop(1.0, 12.0)
+    s.set_loop_on(true)
+    assert read_words(s, material)[14] == 0.0
 }
