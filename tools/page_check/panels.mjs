@@ -13,7 +13,7 @@ import { textFaults, watchText } from './text.mjs'
 const audio = { name: 'Drums', about: 'Clip at' }
 const notes = { name: 'Melody', about: 'Clip at' }
 const undo = { press: 'z', modifiers: 2 }
-// The empty clip of the song has no notes to find chords in.
+// This opens the chord track too. The song has no notes to find chords in.
 const chord = ['Chord at the start marker…', { click: 'Suggested: C' }]
 const effect = (name, on = '') => ({ name: `effect ${name}`, open: [audio, `Add effect${on}: ${name}`], after: [undo] })
 const instrument = (name) => ({ name: `instrument ${name}`, open: [notes, `Use instrument: ${name}`, 'Instrument of the track'] })
@@ -395,8 +395,7 @@ export function collectControls() {
     const inCanvas = !!el.closest('#access') || inOverlay
     const layer = panelEl ? 'dialog' : inOverlay ? 'overlay' : inCanvas ? 'canvas' : 'page'
     const container = inCanvas && (
-      label === 'Arrangement' ||
-      label === 'Chord track' ||
+      label === 'Arrangement' || label === 'Chord track' ||
       label === 'Start marker' ||
       label.startsWith('Clip launcher.') ||
       /^(Track|Return|Strip) \d+\./.test(desc) ||
