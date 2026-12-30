@@ -43,6 +43,7 @@ export const PANELS = [
   panel('backup', 'Back up all songs…'),
   panel('live sets', 'Look through Ableton sets…'),
   panel('earlier versions', 'Earlier versions…'),
+  panel('comparison with a version', 'Compare with an earlier version…', { click: 'Version name' }, { type: 'First mix' }, { click: 'Keep this version' }, { click: 'Compare' }),
   panel('export', 'Export song or tracks as WAV…'),
   { name: 'export parts', open: ['Name this part', 'Export each part of the song…'], after: [undo] },
   panel('undo steps', 'Undo steps…'),

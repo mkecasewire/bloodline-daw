@@ -219,10 +219,10 @@ priv fn tell_clips(mut out: Vec<str>, then: session.Session, now: session.Sessio
     for t in b.tracks {
         // A new track says itself how many it has.
         let known = a.tracks.view_of().any({ x => x.id == t.id })
-        if known && new.get_cloned(t.id) is .Some(x) { out.push("New on “${t.name}”: ${amount(x.count, "clip", x.names)}.") }
-        if known && gone.get_cloned(t.id) is .Some(x) { out.push("Deleted on “${t.name}”: ${amount(x.count, "clip", x.names)}.") }
-        if moved.get_cloned(t.id) is .Some(x) { out.push("Moved on “${t.name}”: ${amount(x.count, "clip", x.names)}.") }
-        if other.get_cloned(t.id) is .Some(x) { out.push("Changed on “${t.name}”: ${amount(x.count, "clip", x.names)}.") }
+        if known && new.get_view(t.id) is .Some(x) { out.push("New on “${t.name}”: ${amount(x.count, "clip", x.names)}.") }
+        if known && gone.get_view(t.id) is .Some(x) { out.push("Deleted on “${t.name}”: ${amount(x.count, "clip", x.names)}.") }
+        if moved.get_view(t.id) is .Some(x) { out.push("Moved on “${t.name}”: ${amount(x.count, "clip", x.names)}.") }
+        if other.get_view(t.id) is .Some(x) { out.push("Changed on “${t.name}”: ${amount(x.count, "clip", x.names)}.") }
     }
 }
 

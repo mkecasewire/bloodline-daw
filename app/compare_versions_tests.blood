@@ -40,7 +40,7 @@ test "effects, notes and automation say what is different in them" {
     let effect = r.m.song.add_effect(a, catalog.COMPRESSOR, 0) ?? 0
     let clip = r.m.song.add_note_clip(a, "Tune", 20.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]) ?? 0
     let saved = r.m.song.save()
-    let .Some(p) = catalog.param(catalog.COMPRESSOR, 0) else { return }
+    let .Some(p) = catalog.param(catalog.COMPRESSOR, 0) else { assert false; return }
     assert r.m.song.set_device_param(effect, 0, p.min)
     assert r.m.song.set_clip_notes(clip, [notes.Note { start: 1.0, length: 1.0, pitch: 62 }])
     let _ = r.m.song.add_effect(a, catalog.REVERB, 1)
