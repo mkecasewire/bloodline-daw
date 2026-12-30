@@ -1,0 +1,109 @@
+/// The list of the project's audio files.
+namespace app;
+
+/// The height of one file in the list.
+pub const FILE_H: f64 = 24.0
+priv const FILTER_H: f64 = 34.0
+priv const FOOT_H: f64 = 28.0
+
+/// Brings the list up to date with the project and the filter.
+pub fn Model.list_files(mut m: Model) {
+    let stamp = m.song.revision()
+    if m.files_of == .Some(stamp) { return }
+    m.files_of = .Some(stamp)
+    let wanted = std.text.lower(m.filter.value.trim())
+    let found: Vec<(str, u32)> = []
+    for s in m.song.samples() {
+        let name = std.text.lower(s.name)
+        if s.complete() && name.contains(wanted) { found.push((name, s.id)) }
+    }
+    found.sort_by { a, b => std.text.cmp(a.0, b.0) }
+    m.files = [id for (_, id) in found]
+    m.scroll_files(0)
+}
+
+priv fn Model.files_h(m: Model) -> f64 { std.f64.max(0.0, m.lanes_h() + MAIN_H - FILTER_H - FOOT_H) }
+
+/// Scrolls the list by whole rows.
+pub fn Model.scroll_files(mut m: Model, rows: i64) {
+    let fit = std.f64.floor(m.files_h() / FILE_H).to_i64()
+    let most = std.num.max(0, m.files.len().to_i64() - fit)
+    m.files_top = std.num.clamp(m.files_top.to_i64() + rows, 0, most).to_u64()
+}
+
+/// Draws the column on the left.
+pub fn draw_files(mut v: ui.View<Msg>, m: Model) {
+    let bg = v.style(ui.Style { bg: .Some(rgb(PANEL)), clip_children: true })
+    v.col("files", ui.Box { w: px(FILES_W), h: .Fill, style: bg }) { mut v =>
+        block(mut v, 0.0, RULER_H - 1.0, FILES_W, 1.0, rgb(SOFT_RULE))
+        let pad = ui.Insets { left: 10.0, top: 0.0, right: 3.0, bottom: 0.0 }
+        v.row("title", ui.Box { h: px(RULER_H), align: .Center, justify: .SpaceBetween, pad }) { mut v =>
+            let title = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
+            v.text("text", "Project audio", title)
+            icon_button(mut v, "import", "Import audio files", .Plus, .Bare, 26.0, 24.0, false, Msg.Import)
+        }
+        v.stack("filter", ui.Box { h: px(FILTER_H), pad: ui.Insets { left: 8.0, top: 5.0, right: 9.0, bottom: 5.0 } }) { mut v =>
+            let style = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(BUTTON_EDGE)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+            let spec = ui.FieldSpec { h: px(24.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
+            v.text_field("text", "Filter files by name", m.filter, spec, |move change| Msg.Filter { change })
+            if m.filter.value.is_empty() {
+                v.stack("hint", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.decorative()
+                    write(mut v, "Filter by name", 7.0, 5.0, 150.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+                }
+            }
+        }
+        v.col("list", ui.Box { h: .Fill }) { mut v =>
+            let chosen = picked_sample(m)
+            let shown = std.f64.ceil(m.files_h() / FILE_H).to_u64()
+            for i in m.files_top..std.num.min(m.files.len(), m.files_top + shown) {
+                if m.song.sample(m.files[i]) is .Some(s) { draw_file(mut v, m, s, chosen == .Some(s.id)) }
+            }
+            if m.files.is_empty() && !m.filter.value.is_empty() {
+                write(mut v, "No file has this in its name.", 10.0, 5.0, FILES_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            }
+        }
+        draw_total(mut v, m)
+    }
+}
+
+// The file of the clip selected last.
+priv fn picked_sample(m: Model) -> Option<u32> {
+    if m.picked.is_empty() { return .None }
+    if m.song.clip(m.picked[m.picked.len() - 1]) is .Some(c) { .Some(c.sample) } else { .None }
+}
+
+priv fn draw_file(mut v: ui.View<Msg>, m: Model, s: session.Sample, chosen: bool) {
+    let sample = s.id
+    let ink = if chosen { WHITE } else { TEXT }
+    let bg = fill(mut v, if chosen { DIM_TEXT } else { PANEL })
+    v.stack_at("file", sample.to_u64(), ui.Box { h: px(FILE_H), style: bg }) { mut v =>
+        // Half-heights of the icon's five bars.
+        let bars: [f64; 5] = [1.0, 3.0, 5.0, 2.0, 1.0]
+        for i in 0..5 { block(mut v, 10.0 + i.to_f64() * 2.5, 12.0 - bars[i], 1.0, bars[i] * 2.0, rgb(ink)) }
+        write(mut v, s.name, 30.0, 5.0, FILES_W - 88.0, 14.0, ink, ui.Font.sized(11.0, 0))
+        write(mut v, clock_text(s.seconds(), 1), FILES_W - 61.0, 5.0, 50.0, 14.0, ink, ui.Font.aligned(10.5, ui.FACE_MONO, .Right))
+        let clear = invisible(mut v)
+        v.button_box("press", s.name, .Fill, .Fill, clear, Msg.AddFile { sample })
+        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Enter adds it at the start marker.")
+        v.on_input(|move e| { pointer(m, e, .File { sample }) })
+    }
+}
+
+priv fn draw_total(mut v: ui.View<Msg>, m: Model) {
+    v.stack("total", ui.Box { h: px(FOOT_H) }) { mut v =>
+        block(mut v, 0.0, 0.0, FILES_W, 1.0, rgb(SOFT_RULE))
+        let count: u64 = 0
+        let bytes: f64 = 0.0
+        for s in m.song.samples() {
+            if !s.complete() { continue }
+            count += 1
+            // The browser keeps every frame as a 32-bit float.
+            bytes += s.frames.to_f64() * s.channels.to_f64() * 4.0
+        }
+        let text = if count == 0 { "No files yet" } else {
+            "${count} ${if count == 1 { "file" } else { "files" }}, ${short_number(bytes / 1000000.0, if bytes < 10000000.0 { 1 } else { 0 })} MB in this browser"
+        }
+        write(mut v, text, 10.0, 7.0, FILES_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(10.5, 0))
+    }
+}
