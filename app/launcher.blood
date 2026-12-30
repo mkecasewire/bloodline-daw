@@ -48,6 +48,9 @@ pub struct Launcher {
     pub copied: Copied = .Nothing
     /// The row whose Stop cell was launched last on a track. The engine knows only that the track is silent.
     pub stops: Map<u32, u32> = Map.new()
+    /// How many launches the host has not answered yet, and the tracks whose cells they start.
+    pub asked: u32 = 0
+    pub coming: Vec<u32> = []
     /// The project's revision that the grid shows.
     pub shown: Option<u64> = .None
     /// The grid takes the keyboard after the next message.
@@ -178,11 +181,31 @@ pub fn Model.set_playing(mut m: Model, values: [f64]) -> bool {
         seq: values[i * PLAYING_SIZE + 3], next: values[i * PLAYING_SIZE + 4], beat: values[i * PLAYING_SIZE + 5]
     } for i in 0..values.len() / PLAYING_SIZE]
     if had || !m.launch.playing.is_empty() { m.stale = true }
+    m.wake_frozen()
     true
+}
+
+// Has frozen tracks play live while a cell on them plays or is to come, so that it goes through their instrument and effects.
+// After a stop these ring out. When a whole row follows another one by itself, there is no knowing which tracks come next.
+priv fn Model.wake_frozen(mut m: Model) {
+    if m.song.project().tracks.all({ t => t.frozen.is_none() }) { return }
+    let ids = m.launch.coming.clone()
+    for t in m.song.project().tracks {
+        let p = m.playing(t.id)
+        if p.now > 0.0 || p.next > 0.0 || p.now < 0.0 && m.song.is_awake(t.id) { ids.push(t.id) }
+    }
+    if !ids.is_empty() && m.song.project().rows.view_of().any({ r => r.then.is_some() }) { ids = [t.id for t in m.song.project().tracks] }
+    m.song.wake(ids)
 }
 
 /// Says why the engine refused a launch; see `bl_launch` for the codes.
 pub fn Model.launch_answer(mut m: Model, code: u32) {
+    m.launch.asked = std.u32.saturating_sub(m.launch.asked, 1)
+    if m.launch.asked == 0 {
+        m.launch.coming.clear()
+        // What was accepted is in the next report.
+        if code != 0 { m.wake_frozen() }
+    }
     m.notice = match code {
         4 => "That is not ready to play yet. Try again."
         5 => "A recording is still loading, or missing from this browser. Try again in a moment."
@@ -348,6 +371,11 @@ fn Model.send_launch(mut m: Model, action: f64, id: f64, expected: f64) -> bool 
     }
     let start = match m.launch.start { .Now => 0.0, .Beat => 1.0, .Bar => 2.0 }
     m.launch.requests.push([action, id, start, expected, session.beats_to_seconds(m.marker, m.bpm())])
+    m.launch.asked += 1
+    for c in m.song.project().cells {
+        if action == GO_ROW && c.row.to_f64() == id || action == GO && c.clip is .Some(x) && x.id.to_f64() == id { m.launch.coming.push(c.track) }
+    }
+    m.wake_frozen()
     m.ask(LAUNCH, 0.0)
     true
 }

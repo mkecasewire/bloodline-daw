@@ -1351,6 +1351,8 @@ function perform(effect, argument) {
 /** Passes the app's oldest launch to the engine and the engine's answer to the app. */
 async function launch() {
   const { exports, handle } = ui
+  // A frozen track plays live for its cells, and the engine has to know before they start.
+  audio.planChanged()
   const request = pull(exports, Float64Array, (ptr, length) => exports.app_launch(handle, ptr, length))
   if (!request.length) return
   const [action, id, grid, expected, at] = request

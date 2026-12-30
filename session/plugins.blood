@@ -94,6 +94,8 @@ priv struct PluginRow {
     sound: u32
     // The track it listens to, 0 for none.
     key: u32
+    // Its track plays a render, so only cells need it.
+    frozen: bool
 }
 
 @derive(std.Json)
@@ -295,10 +297,11 @@ priv fn plugin_before(chain: Vec<Device>, at: u64) -> (u64, Option<u32>) {
     (from, after)
 }
 
-/// The plugins in use as JSON, track by track and then the main track, in chain order. A track that plays its render needs none.
+/// The plugins in use as JSON, track by track and then the main track, in chain order. A track that plays its render needs none but
+/// for its cells.
 pub fn Session.plugin_list(s: Session) -> str {
     let rows: Vec<PluginRow> = []
-    for t in s.p.tracks { if !t.plays_frozen(s.p.bpm) { list_plugins(s, t.id, track_devices(t), mut rows) } }
+    for t in s.p.tracks { if !t.plays_frozen(s.p.bpm) || has_cells(s.p, t.id) { list_plugins(s, t.id, track_devices(t), mut rows) } }
     list_plugins(s, 0, s.p.main_effects, mut rows)
     if !rows.view_of().any({ r => r.instrument }) { return std.json.encode(rows) }
     for w in wheel_rows(s.lists, s.p, Take {}) {
@@ -327,7 +330,7 @@ priv fn list_plugins(s: Session, track: u32, chain: Vec<Device>, mut rows: Vec<P
                 for q in l.points { points.push(beats_to_seconds(q.beat, s.p.bpm)); points.push(q.value) }
                 moves.push(MoveRow { setting: l.param, points })
             }
-            rows.push(PluginRow { device: d.id, track, level, bus, key: d.key, plugin: x.active_id(), instrument, name: x.name.clone(), stamp, moves, end, sound })
+            rows.push(PluginRow { device: d.id, track, level, bus, key: d.key, frozen: s.track(track) is .Some(t) && t.plays_frozen(s.p.bpm) && !has(s.awake, track), plugin: x.active_id(), instrument, name: x.name.clone(), stamp, moves, end, sound })
         }
     }
 }

@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Freeze tracks that have launcher clips.** The clips in the song become audio, and those in the launcher still play and can be
+  changed. Good for songs from Ableton's Session View. Right-click a track and choose **Freeze and flatten**. Read more in
+  [Mixing](mixing.md).
 - **Know why there is no sound.** Bloodline says whether the page needs a click, the computer has no output, or the tracks are
   muted, and what to do. Plug in headphones and the sound starts. Read more in [Sound](sound.md).
 - **Draw automation with the keyboard.** Press A on a track or L on an audio clip, then N adds a point and the arrow keys move it.

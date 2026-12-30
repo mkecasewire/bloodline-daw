@@ -160,6 +160,13 @@ priv fn Model.covered(m: Model) -> Vec<str> {
 }
 
 priv fn Model.add_performance(mut m: Model) {
+    for x in m.capture.played {
+        if m.song.track(x.track) is .Some(t) && t.frozen.is_some() {
+            m.menu = .None
+            m.notice = "${t.name} is frozen. Unfreeze it, then press Capture to add the performance."
+            return
+        }
+    }
     let old = std.mem.replace(mut m.capture, Capture {})
     if old.played.is_empty() { return }
     let .Some(made) = m.song.capture(old.played) else {
