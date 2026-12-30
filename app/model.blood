@@ -452,6 +452,8 @@ pub enum Msg {
     Part { msg: PartMsg }
     /// For the search; see `on_find`.
     Find { msg: FindMsg }
+    /// A button for fingers; see `press_key`.
+    Finger { key: FingerKey }
 }
 
 /// The host's side: see `app_host_state`.
@@ -548,6 +550,7 @@ pub struct Model {
     pub fade: FadeBar = FadeBar {}
     pub last: LastPlayed = LastPlayed {}
     pub undo_steps: UndoSteps = UndoSteps {}
+    pub fingers: Fingers = Fingers {}
     pub drag: Option<Drag>
     pub hover: Grab
     /// The effects panel, when it is open.

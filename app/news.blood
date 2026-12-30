@@ -47,8 +47,8 @@ pub fn Model.shows_news(m: Model) -> bool {
 }
 
 /// The buttons before the news in the status bar.
-pub fn news_buttons(mut v: ui.View<Msg>) {
-    v.row("news", ui.Box { w: px(NEWS_X), h: px(STATUS_H), pad: ui.Insets { left: 12.0, top: 1.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+pub fn news_buttons(mut v: ui.View<Msg>, h: f64) {
+    v.row("news", ui.Box { w: px(NEWS_X), h: px(h), pad: ui.Insets { left: 12.0, top: ((h - 20.0) / 2.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
         button(mut v, "read", "What is new", .Plain, LINK_W, 20.0, false, Msg.News { read: true })
         value_button(mut v, "close", "Close the news", "×", .Plain, CLOSE_W, 20.0, ui.Font.aligned(13.0, 0, .Center), Msg.News { read: false })
     }

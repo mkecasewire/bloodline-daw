@@ -34,7 +34,7 @@ test "the button of a strip goes from neither to A and B, and the bar shows only
     r.click_on(0, "Side of A on the crossfader")
     let (_, y, _, h) = r.control("Crossfader")
     let (_, my, _, mh) = r.control("Mute A")
-    assert y >= r.m.desk_end() && y + h <= 900.0 - STATUS_H && my + mh <= r.m.desk_end()
+    assert y >= r.m.desk_end() && y + h <= 900.0 - r.m.status_h() && my + mh <= r.m.desk_end()
 }
 
 test "a track in a group on a side goes with it, and its button says so" {
