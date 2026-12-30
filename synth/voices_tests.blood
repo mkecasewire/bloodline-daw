@@ -1,0 +1,228 @@
+/// The choir against published formants, its pitch, its singers and what moves its vowels.
+namespace synth
+
+// One singer whose pitch and tone stand still.
+priv fn one_singer(rate: f64) -> Instrument {
+    let i = make(CHOIR, rate)
+    set_all(mut i, [
+        (catalog.VOICES_SINGERS, 1.0), (catalog.VOICES_BREATH, 0.0), (catalog.VOICES_VIBRATO, 0.0), (catalog.VOICES_DRIFT, 0.0)
+        (catalog.VOICES_ATTACK, 0.001), (catalog.VOICES_SUSTAIN, 1.0), (catalog.VOICES_VELOCITY, 0.0), (catalog.VOICES_BRIGHTNESS, 0.3), (catalog.VOICES_LEVEL, 0.2)
+    ])
+    i
+}
+
+// Every formant of the table is a peak of the spectrum close to where Peterson and Barney measured it.
+test "each vowel has the formants that were published for men, women and children" {
+    let table: [[[f64; 3]; 5]; 3] = [
+        [[730.0, 1090.0, 2440.0], [530.0, 1840.0, 2480.0], [270.0, 2290.0, 3010.0], [570.0, 840.0, 2410.0], [300.0, 870.0, 2240.0]]
+        [[850.0, 1220.0, 2810.0], [610.0, 2330.0, 2990.0], [310.0, 2790.0, 3310.0], [590.0, 920.0, 2710.0], [370.0, 950.0, 2670.0]]
+        [[1030.0, 1370.0, 3170.0], [690.0, 2610.0, 3570.0], [370.0, 3200.0, 3730.0], [680.0, 1060.0, 3180.0], [430.0, 1170.0, 3260.0]]
+    ]
+    // A deep key, so that a harmonic lies near every place.
+    let f0 = hertz(19.0)
+    for (rate, frames) in [(44_100.0f64, 36_000u64), (48_000.0, 39_184), (96_000.0, 78_367)] { for size in 0..3u64 { for vowel in 0..5u64 {
+        let i = one_singer(rate)
+        set_all(mut i, [(catalog.VOICES_VOWEL, vowel.to_f64()), (catalog.VOICES_SIZE, 1.0 + size.to_f64())])
+        assert i.note_on(19, 1.0)
+        let xs = play(mut i, [], frames)
+        for want in table[size][vowel] {
+            let first = std.f64.floor(0.93 * want / f0).to_u64()
+            let last = std.f64.ceil(1.07 * want / f0).to_u64()
+            let best = first
+            let most = 0.0f64
+            for h in first..=last {
+                // Without the fall of the source, which is 6 dB in an octave.
+                let level = h.to_f64() * level_at(xs[frames / 4..], f0 * h.to_f64(), rate)
+                if level > most { most = level; best = h }
+            }
+            assert best > first && best < last && (f0 * best.to_f64() - want).abs() < f0
+        }
+    } } }
+}
+
+test "a singer is in tune at every rate, and eight are in tune on average" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] { for key in [36u32, 57, 72, 88] {
+        let i = one_singer(rate)
+        assert i.note_on(key, 0.9)
+        let xs = play(mut i, [], rate.to_u64())
+        assert cents_off(xs[rate.to_u64() / 4..], hertz(key.to_f64()), rate).abs() < 0.1
+    } }
+    let i = one_singer(48_000.0)
+    set_all(mut i, [(catalog.VOICES_SINGERS, 8.0), (catalog.VOICES_DETUNE, 20.0), (catalog.VOICES_WIDTH, 1.0)])
+    assert i.note_on(57, 0.9)
+    let (left, right) = play_stereo(mut i, [], 96_000)
+    assert left != right
+    // All of the tone lies within the spread and what a window of two seconds blurs.
+    let near = 0.0f64
+    let far = 0.0f64
+    for step in -60..=60i64 {
+        let cents = step.to_f64() * 5.0
+        let level = level_at(left, 220.0 * std.f64.exp2(cents / 1200.0), 48_000.0)
+        if cents.abs() <= 30.0 { near = std.f64.max(near, level) } else { far = std.f64.max(far, level) }
+    }
+    assert far < 0.02 * near
+}
+
+test "the tone does not fold back, and is the same at every rate" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] { for key in [60u32, 84, 96] {
+        let i = one_singer(rate)
+        assert i.set(catalog.VOICES_BRIGHTNESS, 1.0) && i.note_on(key, 0.9)
+        let _ = play(mut i, [], 8192)
+        assert worst_stray(play(mut i, [], 16_384), hertz(key.to_f64()), rate, 16_000.0) < -65.0
+    } }
+    let levels: Vec<f64> = []
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] { for breath in [0.0f64, 1.0] {
+        let i = one_singer(rate)
+        assert i.set(catalog.VOICES_BREATH, breath) && i.note_on(57, 0.9)
+        let xs = play(mut i, [], rate.to_u64())
+        let sum = 0.0f64
+        for x in xs[rate.to_u64() / 4..] { sum += (x * x).to_f64() }
+        levels.push(decibels(std.f64.sqrt(sum / (0.75 * rate))))
+    } }
+    for k in 2..6u64 { assert (levels[k] - levels[k % 2]).abs() < 1.0 }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn sing_without_heap(mut i: Instrument, blocks: u64) -> (f32, u64) {
+    let left: [f32; 128] = [0.0; 128]
+    let right: [f32; 128] = [0.0; 128]
+    let most = 0.0f32
+    for key in 0..8u32 { let _ = i.note_on(48 + 3 * key, 0.9) }
+    for _ in 0..blocks {
+        std.slice.fill(mut left, 0.0)
+        std.slice.fill(mut right, 0.0)
+        let _ = i.render(mut left, mut right, [], [])
+        for x in left { most = if std.f32.is_finite(x) { std.num.max(most, x.abs()) } else { 1000.0 } }
+    }
+    (most, i.voices())
+}
+
+test "eight notes of eight singers sound at once, allocate nothing and stop without a click" {
+    let i = make(CHOIR, 48_000.0)
+    set_all(mut i, [(catalog.VOICES_SINGERS, 8.0), (catalog.VOICES_LEVEL, 0.1), (catalog.VOICES_VIBRATO, 0.0), (catalog.VOICES_DRIFT, 0.0)])
+    let (most, voices) = sing_without_heap(mut i, 200)
+    assert voices == 8 && most > 0.02 && most < 1.0
+    let (left, _) = play_stereo(mut i, [], 48_000)
+    for key in 0..8u32 { assert level_at(left, hertz((48 + 3 * key).to_f64()), 48_000.0) > 0.0005 }
+    let steep = largest_step(left)
+    // One voice goes, as when the computer is too slow, and then all.
+    let .Some((voice, _)) = i.quietest() else { assert false; return }
+    i.fade_voice(voice)
+    assert i.voices() == 7
+    let (one, _) = play_stereo(mut i, [], 960)
+    assert largest_step(one) <= 1.2 * steep
+    i.silence()
+    let (rest, _) = play_stereo(mut i, [], 480)
+    assert largest_step(rest) <= 1.2 * steep && !i.active() && rest[479] == 0.0
+}
+
+// The level of the harmonic nearest to a place, in 0.1 s of a deep note.
+priv fn formant_level(xs: [f32], hz: f64) -> f64 {
+    let f0 = hertz(33.0)
+    level_at(xs, f0 * std.f64.round(hz / f0), 48_000.0)
+}
+
+// Whether the lowest formant is that of A and not that of U.
+priv fn is_open(xs: [f32]) -> bool { formant_level(xs, 730.0) > 3.0 * formant_level(xs, 300.0) }
+
+priv fn sings_ah(values: [(u32, f64)], velocity: f64, wheel: f64) -> bool {
+    let i = one_singer(48_000.0)
+    set_all(mut i, [(catalog.VOICES_SIZE, 1.0)])
+    set_all(mut i, values)
+    assert i.song_wheels(0.0, wheel, 0.0) && i.note_on(33, velocity)
+    is_open(play(mut i, [], 19_200)[9600..])
+}
+
+test "the setting, the touch, the wheel and the steps in time with the song move the vowel" {
+    assert sings_ah([(catalog.VOICES_VOWEL, 0.0)], 1.0, 0.0) && !sings_ah([(catalog.VOICES_VOWEL, 4.0)], 1.0, 0.0)
+    let touch: [(u32, f64)] = [(catalog.VOICES_VOWEL, 4.0), (catalog.VOICES_VELOCITY_VOWEL, -4.0)]
+    assert sings_ah(touch, 1.0, 0.0) && !sings_ah(touch, 0.1, 0.0)
+    let wheel: [(u32, f64)] = [(catalog.VOICES_VOWEL, 4.0), (catalog.VOICES_WHEEL_VOWEL, -4.0)]
+    assert sings_ah(wheel, 1.0, 1.0) && !sings_ah(wheel, 1.0, 0.0)
+
+    // Steps of half a beat at 150 bpm take 0.2 s.
+    let i = one_singer(48_000.0)
+    set_all(mut i, [
+        (catalog.VOICES_SIZE, 1.0), (catalog.VOICES_STEP, 3.0), (catalog.VOICES_STEPS, 3.0), (catalog.VOICES_SLIDE, 0.02)
+        (catalog.VOICES_STEP_1, 0.0), (catalog.VOICES_STEP_1 + 1, 4.0), (catalog.VOICES_STEP_1 + 2, 4.0)
+    ])
+    let none: Vec<NoteMove> = []
+    i.swap_moves(mut none, 150.0)
+    assert i.note_on(33, 1.0)
+    for step in 0..9u64 { assert is_open(play(mut i, [], 9600)[4800..]) == (step % 3 == 0) }
+}
+
+// How far the pitch moves within a part of a note, in cents: the widest of short pieces.
+priv fn unrest(xs: [f32], key: f64) -> f64 {
+    let most = 0.0f64
+    for k in 0..xs.len() / 1200 { most = std.f64.max(most, cents_off(xs[k * 1200..(k + 1) * 1200], hertz(key), 48_000.0).abs()) }
+    most
+}
+
+test "vibrato comes late, and a robot has none" {
+    let i = one_singer(48_000.0)
+    set_all(mut i, [(catalog.VOICES_VIBRATO, 60.0), (catalog.VOICES_DELAY, 0.4), (catalog.VOICES_VOWEL, 4.0), (catalog.VOICES_BRIGHTNESS, 0.0)])
+    let robot = i.clone()
+    assert robot.set(catalog.VOICES_ROBOT, 1.0) && robot.set(catalog.VOICES_DRIFT, 50.0)
+    assert i.note_on(72, 1.0) && robot.note_on(72, 1.0)
+    let xs = play(mut i, [], 96_000)
+    assert unrest(xs[2400..18_000], 72.0) < 2.0
+    assert unrest(xs[60_000..], 72.0) > 35.0
+    assert unrest(play(mut robot, [], 96_000)[2400..], 72.0) < 2.0
+}
+
+test "one voice slides to the next note and back" {
+    let i = one_singer(48_000.0)
+    set_all(mut i, [(catalog.VOICES_ONE_VOICE, 1.0), (catalog.VOICES_GLIDE, 0.05)])
+    assert i.note_on(57, 0.8)
+    let _ = play(mut i, [], 9600)
+    assert i.note_on(64, 0.8) && i.voices() == 1
+    let up = play(mut i, [], 24_000)
+    i.note_off(64)
+    let back = play(mut i, [], 24_000)
+    assert cents_off(up[6000..], hertz(64.0), 48_000.0).abs() < 0.5 && cents_off(back[6000..], hertz(57.0), 48_000.0).abs() < 0.5
+}
+
+// The peak of the first 25 ms, and how far off the pitch is in the next.
+priv fn beginning(start: f64) -> (f64, f64) {
+    let i = one_singer(48_000.0)
+    assert i.set(catalog.VOICES_START, start) && i.note_on(60, 0.9)
+    let xs = play(mut i, [], 4800)
+    (peak(xs[..1200]).to_f64(), cents_off(xs[1200..2400], hertz(60.0), 48_000.0))
+}
+
+test "a sharp start is louder at first and a soft one finds its pitch from below" {
+    let (plain, sharp, soft) = (beginning(0.0), beginning(1.0), beginning(-1.0))
+    assert sharp.0 > 1.2 * plain.0 && soft.1 < plain.1 - 15.0
+}
+
+test "every sound is about as loud as those of the Synth, stays below full scale and ends" {
+    assert catalog.preset_count(CHOIR) >= 16
+    for index in 0..catalog.preset_count(CHOIR) {
+        let .Some(sound) = catalog.preset(CHOIR, index) else { assert false; return }
+        let i = make(CHOIR, 48_000.0)
+        for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
+        let keys: Vec<u32> = if sound.values[catalog.VOICES_ONE_VOICE.to_u64()] == 1.0 { [57] } else { [57, 60, 64, 69] }
+        for key in keys { assert i.note_on(key, 0.8) }
+        let (left, right) = play_stereo(mut i, [], 96_000)
+        let both: Vec<f32> = Vec.with_capacity(192_000)
+        for k in 0..left.len() { both.push(left[k]); both.push(right[k]) }
+        let loud = audio.measure_lufs(both, 48_000).integrated_lufs
+        assert loud > -21.5 && loud < -18.0 && peak(both) < 0.95
+        i.release_all()
+        let _ = play_stereo(mut i, [], 6 * 48_000)
+        assert !i.active()
+    }
+}
+
+test "the time for a full chord beside the Synth" {
+    for (kind, singers, label) in [(SYNTH, 1u32, "Synth"), (SYNTH, 7, "Synth, unison of 7"), (CHOIR, 1, "Voices, 1 singer"), (CHOIR, 4, "Voices, 4"), (CHOIR, 8, "Voices, 8")] {
+        let i = make(kind, 48_000.0)
+        assert i.set(if kind == SYNTH { catalog.SYNTH_UNISON } else { catalog.VOICES_SINGERS }, singers.to_f64())
+        let start = std.perf.now_ns()
+        let (_, voices) = sing_without_heap(mut i, 400)
+        let each = (std.perf.now_ns() - start) / 400
+        assert voices == 8
+        let _ = dbg("$label: $each ns for 128 frames of 8 notes")
+    }
+}

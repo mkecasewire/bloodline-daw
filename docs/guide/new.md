@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Let a choir or a robot sing.** The new instrument **Voices** sings vowels, with up to eight singers on every note. Move the vowel with
+  your touch, the modulation wheel or in time with the song. Select a track, then choose **Voices** in the list of kinds.
+  [Instrument of the track](app) Read more in [Choose an instrument](instruments.md).
 - **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
   same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
 - **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the

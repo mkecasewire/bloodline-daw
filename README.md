@@ -222,6 +222,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Sampler** | One recording across the keyboard |
 | **Drum machine** | 16 pads with built-in drums or your own recordings, up to eight layers each |
 | **Granular** | Clouds of sound made from a recording |
+| **Voices** | A choir or a singing robot, from one to eight singers for each note |
 | **SF2 / SFZ** | Recorded pianos, strings and kits from a file. Drop the `.sf2` file, or the whole folder of an `.sfz`. |
 | **Hardware synth** | A device on your desk, played over MIDI |
 | **VST3 instrument…** | A plugin on your Windows computer. See [VST3 plugins](#vst3-plugins). |
