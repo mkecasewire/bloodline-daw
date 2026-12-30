@@ -39,6 +39,8 @@ priv const FAR: f32 = 1.0e30
 /// How far the map may be from the path, in seconds.
 priv const SLACK_S: f64 = 0.008
 priv const LEAST_LIKENESS: f64 = 0.35
+/// How much more alike two performances must be than when one is played backwards.
+priv const ABOVE_CHANCE: f64 = 0.1
 
 /// Finds the map that plays the second recording in time with the first, or none if they are not the same material.
 pub fn follow(left: [f32], right: [f32], second_left: [f32], second_right: [f32], rate: f64) -> Option<Follow> {
@@ -46,13 +48,13 @@ pub fn follow(left: [f32], right: [f32], second_left: [f32], second_right: [f32]
     let .Some(b) = mono(second_left, second_right, rate, LONGEST_FOLLOW_S) else { return .None }
     let .Some(x) = Moments.new(a, rate) else { return .None }
     let .Some(y) = Moments.new(b, rate) else { return .None }
-    let band = if x.count * y.count <= FEW { whole(x.count, y.count) } else {
-        let (cx, cy) = (x.coarser(), y.coarser())
-        near(best_path(cx, cy, whole(cx.count, cy.count)), x.count, y.count)
-    }
-    let path = best_path(x, y, band)
+    let path = matching(x, y)
     let confidence = likeness(x, y, path)
     if path.len() < 10 || !(confidence >= LEAST_LIKENESS) { return .None }
+    // Played backwards, the second is as alike by chance: hum, hiss and a held note fit both ways.
+    let back = y.reversed()
+    let chance = likeness(x, back, matching(x, back))
+    if confidence < chance + ABOVE_CHANCE { return .None }
     let knots = simplified(smoothed(path))
     let start = knots[0].0 - knots[0].1
     let map: Vec<f64> = [0.0, 0.0]
@@ -63,6 +65,15 @@ pub fn follow(left: [f32], right: [f32], second_left: [f32], second_right: [f32]
     extend(mut map, end, map[last + 1] + end - map[last])
     if map.len() < 4 { return .None }
     .Some(Follow { start, map: move map, confidence })
+}
+
+/// The path on which two recordings are most alike.
+priv fn matching(x: Moments, y: Moments) -> Vec<(u64, u64)> {
+    let band = if x.count * y.count <= FEW { whole(x.count, y.count) } else {
+        let (cx, cy) = (x.coarser(), y.coarser())
+        near(best_path(cx, cy, whole(cx.count, cy.count)), x.count, y.count)
+    }
+    best_path(x, y, band)
 }
 
 /// Adds a pair unless it is hardly later than the one before.
@@ -138,6 +149,18 @@ priv fn unit(mut v: [f32]) {
     if !(sum > 0.0) { return }
     let gain = 1.0 / std.f32.sqrt(sum)
     for i in 0..v.len() { v[i] *= gain }
+}
+
+/// The moments from last to first.
+priv fn Moments.reversed(m: Moments) -> Moments {
+    let values: Vec<f32> = Vec.with_capacity(m.values.len())
+    let active: Vec<bool> = Vec.with_capacity(m.count)
+    for t in 0..m.count {
+        let from = m.count - 1 - t
+        for k in 0..WIDTH { values.push(m.values[from * WIDTH + k]) }
+        active.push(m.active[from])
+    }
+    Moments { count: m.count, values: move values, active: move active }
 }
 
 /// Averages of eight moments.

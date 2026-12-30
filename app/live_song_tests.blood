@@ -173,7 +173,24 @@ test "a compressor listens to the track it names" {
     let t = s.project().tracks.clone()
     let heard = [d.clone() for d in t[0].effects if d.key != 0]
     assert heard.len() == 1 && heard[0].key == t[1].id && heard[0].key_before
-    assert says(report.left_out, "The track that 1 compressor should listen to.")
+    assert says(report.left_out, "The track that 1 effect should listen to.")
+}
+
+// Live writes a sidechain into every plugin, switched on also without a track.
+priv fn hearing(name: str, id: str, target: str) -> str {
+    let side = "<SideChain><OnOff>${val("Manual", "true")}</OnOff><RoutedInput><Routable>${val("Target", target)}</Routable></RoutedInput></SideChain>"
+    "<PluginDevice>$side<PluginDesc><Vst3PluginInfo>${val("Name", name)}<Uid><Fields.0 Value=\"$id\"/><Fields.1 Value=\"2\"/><Fields.2 Value=\"3\"/><Fields.3 Value=\"4\"/></Uid></Vst3PluginInfo></PluginDesc></PluginDevice>"
+}
+
+test "a plugin listens to the track it names, and a circle is left out" {
+    let plugins = "${hearing("Ducker", "1", "AudioIn/Track.4/PostFxOut")}${hearing("Plain", "2", "AudioIn/None")}${hearing("Lost", "3", "AudioIn/Track.99/TrackOut")}"
+    let bass = live_strip("MidiTrack", 3, -1, "Bass", [], "", "", plugins)
+    let kick = live_strip("MidiTrack", 4, -1, "Kick", [], "", "", hearing("Back", "4", "AudioIn/Track.3/PostFxOut"))
+    let (s, report) = imported(set_from("$bass$kick"))?
+    let t = s.project().tracks.clone()
+    assert [(d.kind, d.key, d.key_before) for d in t[0].effects] == [(session.PLUGIN, t[1].id, false), (session.PLUGIN, 0, false), (session.PLUGIN, 0, false)]
+    assert [d.key for d in t[1].effects] == [0]
+    assert says(report.left_out, "The track that 1 effect should listen to.")
 }
 
 priv fn slots_of(strip: str, slots: [str]) -> str {
@@ -237,6 +254,25 @@ test "a delay in beats keeps time where the tempo of the set changes" {
     let t = s.project().tracks[0].clone()
     assert t.lanes.len() == 1 && t.lanes[0].target == t.effects[0].id && t.lanes[0].param == catalog.DELAY_TIME.to_u32()
     assert steps(t.lanes[0].points) == "0.0:0.375 8.0:0.375 8.0:0.75"
+}
+
+test "the report of an import can be read to its end, long sentences too" {
+    let r = Rig.empty()
+    let long = std.text.join(["word$i" for i in 0..60u32], " ")
+    let report = LiveReport { came: ["Line $i" for i in 0..80u32], changed: [], left_out: [long.clone()] }
+    let lines = report_lines(report)
+    assert lines[0].0 && lines[0].1 == "Imported" && lines[82].0 && lines[82].1 == "Left out"
+    let told = std.text.join([x.1.trim().clone() for x in lines[83..]], " ")
+    assert told == long && !lines.view_of().any({ x => x.1.len() > 104 })
+    r.m.live = .Some(LiveImport { name: "Song", set: ableton.Set {}, found: [], report })
+    r.m.menu = .LeftOut
+    r.redraw()
+    assert r.controls("Close").len() == 1
+    assert r.controls("More").len() == 1 && report_fit(r.m) < 60
+    for _ in 0..9 { if r.m.report_top + report_fit(r.m) < lines.len() { r.press_button("More") } }
+    assert r.m.report_top + report_fit(r.m) == lines.len() && r.m.wheel(500.0, 300.0, 0.0, -1.0e9, 0) && r.m.report_top < lines.len() - report_fit(r.m)
+    r.press_button("Close")
+    assert r.m.menu is .None
 }
 
 priv fn painted(start: str, end: str, tag: str, colour: str) -> str {

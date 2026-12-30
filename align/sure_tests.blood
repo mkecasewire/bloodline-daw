@@ -1,0 +1,136 @@
+/// Pairs that belong together and pairs that do not.
+namespace align
+
+priv const LOW_RATE: f64 = 8000.0
+priv const SEEDS: u64 = 4
+
+/// A sine of `hz` with its first `partials` overtones, eased in and out like a clip.
+priv fn steady(hz: f64, partials: u64, seconds: f64, phase: f64) -> Vec<f32> {
+    let n = (seconds * LOW_RATE).to_u64()
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        let edge = std.f64.min(1.0, std.num.min(i, n - 1 - i).to_f64() / (0.25 * LOW_RATE))
+        let v = 0.0f64
+        for p in 1..=partials {
+            let f = hz * p.to_f64()
+            if f < 3600.0 { v += std.f64.sin(std.f64.TAU * f * i.to_f64() / LOW_RATE + phase * p.to_f64()) / p.to_f64() }
+        }
+        out.push((0.3 * edge * v).to_f32())
+    }
+    out
+}
+
+priv fn mixed(a: [f32], b: [f32]) -> Vec<f32> { [a[i] + (if i < b.len() { b[i] } else { 0.0 }) for i in 0..a.len()] }
+
+/// Only what is below about 700 Hz, as through a wall.
+priv fn dull(x: [f32]) -> Vec<f32> {
+    let kept: f32 = 0.0
+    let out: Vec<f32> = []
+    for v in x {
+        kept += 0.4 * (v - kept)
+        out.push(kept)
+    }
+    out
+}
+
+priv fn together() -> Vec<str> { ["same", "noise", "room", "room and noise", "dull, quiet, upside down", "1 s in common", "music on a grid", "grid, drums, noise", "with hum", "drift", "pauses"] }
+priv fn apart() -> Vec<str> { ["tones", "same tone", "hum", "hum and hiss", "hiss", "other notes", "same tempo", "same tempo and drums", "loop", "loop of drums", "tone and hiss", "chord held"] }
+
+priv fn belongs(kind: u64, seed: u64) -> (Vec<f32>, Vec<f32>, f64) {
+    let r = LOW_RATE
+    let s = scene(9.0, 77 * seed)
+    let offset = 9000.0 + 777.3 * seed.to_f64()
+    let a = heard(s, 0.0, 1.0, 64000, r)
+    let b = heard(s, offset, 1.0, 40000, r)
+    match kind {
+        0 => {}
+        1 => { add_noise(mut a, seed + 5); add_noise(mut b, seed + 95) }
+        2 => { b = across_room(b, r) }
+        3 => { b = across_room(b, r); add_noise(mut b, seed + 3) }
+        4 => { b = [-0.01 * x for x in dull(b)] }
+        5 => { offset = 56000.0 + 77.3 * seed.to_f64(); b = heard(scene(14.0, 77 * seed), offset, 1.0, 40000, r); a = heard(scene(14.0, 77 * seed), 0.0, 1.0, 64000, r) }
+        6 => { let g = on_grid(9.0, 91 * seed, false); a = heard(g, 0.0, 1.0, 64000, r); b = heard(g, offset, 1.0, 40000, r) }
+        7 => { let g = on_grid(9.0, 91 * seed, true); a = heard(g, 0.0, 1.0, 64000, r); b = heard(g, offset, 1.0, 40000, r); add_noise(mut b, seed + 8) }
+        8 => { a = mixed(a, steady(50.0, 20, 8.0, 0.3)); b = mixed(b, steady(50.0, 20, 5.0, 1.9)) }
+        9 => { b = heard(s, offset, 1.0001, 40000, r) }
+        _ => {
+            let words = [x for x in s if x.at < 2.0 || x.at > 6.5]
+            a = mixed(heard(words, 0.0, 1.0, 64000, r), hiss(8.0, seed, 0.01))
+            b = mixed(heard(words, offset, 1.0, 40000, r), hiss(5.0, seed + 40, 0.01))
+        }
+    }
+    (move a, move b, offset)
+}
+
+priv fn stranger(kind: u64, seed: u64) -> (Vec<f32>, Vec<f32>) {
+    let r = LOW_RATE
+    let f = seed.to_f64()
+    match kind {
+        0 => (steady(210.0 + 10.0 * f, 1, 3.0, 0.0), steady(320.0 + 10.0 * f, 1, 4.0, f))
+        1 => (steady(200.0 + 21.0 * f, 1, 3.0, 0.0), steady(200.0 + 21.0 * f, 1, 4.0, f))
+        2 => (steady(50.0, 20, 5.0 + 0.3 * f, 0.0), steady(50.0, 20, 4.0, f))
+        3 => (mixed(steady(50.0, 20, 5.0, 0.0), hiss(5.0, seed, 0.1)), mixed(steady(50.0, 20, 4.0, f), hiss(4.0, seed + 70, 0.1)))
+        4 => (hiss(8.0, seed, 0.0001), hiss(5.0, seed + 70, 0.0001))
+        5 => (heard(scene(9.0, 77 * seed), 0.0, 1.0, 64000, r), heard(scene(9.0, 12347 * seed + 5), 0.0, 1.0, 40000, r))
+        6 => (heard(on_grid(9.0, 91 * seed, false), 0.0, 1.0, 64000, r), heard(on_grid(9.0, 4321 * seed, false), 0.0, 1.0, 40000, r))
+        7 => (heard(on_grid(9.0, 91 * seed, true), 0.0, 1.0, 64000, r), heard(on_grid(9.0, 4321 * seed, true), 0.0, 1.0, 40000, r))
+        8 => {
+            let a = heard(scene(9.0, 33 * seed), 0.0, 1.0, 64000, r)
+            for i in 16000..a.len() { a[i] = a[i - 16000] }
+            let b = a[20000..52000].to_vec()
+            (move a, move b)
+        }
+        9 => {
+            let g = [r for r in on_grid(9.0, 1, true) if r.decay < 0.1]
+            (heard(g, 0.0, 1.0, 64000, r), heard(g, 1000.0 * f, 1.0, 30000, r))
+        }
+        10 => (mixed(steady(210.0 + 10.0 * f, 1, 5.0, 0.0), hiss(5.0, seed, 0.02)), mixed(steady(320.0 + 10.0 * f, 3, 4.0, f), hiss(4.0, seed + 9, 0.02)))
+        _ => {
+            let a = mixed(steady(220.0, 5, 6.0, f), steady(277.0, 5, 6.0, 0.4))
+            let b = mixed(steady(220.0, 5, 4.0, 0.1), steady(330.0, 5, 4.0, f))
+            (move a, move b)
+        }
+    }
+}
+
+test "recordings of the same moment are placed, whatever is between them" {
+    for kind in 0..together().len() {
+        let (right, wrong) = (0u64, 0u64)
+        for seed in 1..=SEEDS {
+            let (a, b, offset) = belongs(kind, seed)
+            if line_up(a, [], b, [], LOW_RATE) is .Fits(m) {
+                if (m.offset - offset).abs() < 8.0 { right += 1 } else { wrong += 1 }
+            }
+        }
+        // One in four may be refused, none misplaced.
+        let name = together()[kind].clone()
+        assert (name.clone(), wrong, right + 1 >= SEEDS) == (name, 0u64, true)
+    }
+}
+
+test "recordings that do not belong together, or fit in several places, are left alone" {
+    for kind in 0..apart().len() {
+        let (fits, several) = (0u64, 0u64)
+        for seed in 1..=SEEDS {
+            let (a, b) = stranger(kind, seed)
+            match line_up(a, [], b, [], LOW_RATE) {
+                .Fits(_) => { fits += 1 }
+                .Several => { several += 1 }
+                .Unlike => {}
+            }
+        }
+        // Only machine music in one tempo, whose notes are equal to the last sample, may slip through now and then.
+        let name = apart()[kind]
+        assert (name.clone(), fits <= (if name == "same tempo" { 1u64 } else { 0u64 })) == (name.clone(), true)
+        if name.starts_with("loop") { assert several == SEEDS }
+    }
+}
+
+test "steady sounds do not lead a take, and microphones on a steady tone stay where they are" {
+    for kind in [1u64, 2, 3, 4] {
+        let (a, b) = stranger(kind, 2)
+        assert follow(a, [], b, [], LOW_RATE) is .None
+    }
+    let (a, b) = (steady(200.0, 1, 3.0, 0.0), steady(200.0, 1, 3.0, 0.5))
+    assert phase(a, [], b, [], LOW_RATE, 20.0) is .Some(p) && p.shift.abs() <= 20.0 && p.likeness > 0.95
+}

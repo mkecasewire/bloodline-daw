@@ -80,8 +80,8 @@ test "what a plugin on a return hears comes through other returns too" {
         == [[FIRST_RENDER.to_f64(), 1.0, 4.0], [1.0, 0.0, 0.0], [4.0, 2.0, 0.0], [5.0, 2.0, 4.0]]
     assert words[12] == 2.0 && words[15] == 1.0
     // The echo is made first.
-    let list = s.plugin_list()
-    assert list.contains("\"device\":$echo,\"track\":4,\"level\":1001") && list.contains("\"device\":$device,\"track\":5,\"level\":1002")
+    let rows = rows_of(s)
+    assert rows[0].device == echo && rows[1].device == device && rows[0].level < rows[1].level && rows[0].bus && rows[1].bus
 }
 
 test "a render keeps the distance to what it follows, and one made before track delays is still good" {
@@ -98,4 +98,22 @@ test "a render keeps the distance to what it follows, and one made before track 
     let words = part_plan(s, Part.Track { id: 1 })
     let end = words.len()
     assert words[17] == 2.0 && words[end - 12..end - 4] == [0.0, 2.0, 2.0, 1.0, 0.0, 3.0, 2.0, 1.0] && std.f64.abs(words[end - 3] - 0.01) < 1.0e-12
+}
+
+test "a render made before synths followed pressure is still good" {
+    let s = ducked(false)
+    assert s.set_instrument(2, catalog.SYNTH) is .Some(_)
+    let mark = key_mark(s.p, 1)
+    let old = s.p.clone()
+    for t in mut old.tracks {
+        if t.instrument is .Some(d) {
+            let before = d.clone()
+            before.params.truncate(before.params.len() - 1)
+            t.instrument = .Some(before)
+        }
+    }
+    assert key_mark(old, 1) == mark
+    let synth = if s.p.tracks[1].instrument is .Some(d) { d.id } else { 0 }
+    assert s.set_device_param(synth, catalog.SYNTH_PRESSURE, 1.0)
+    assert key_mark(s.p, 1) != mark
 }

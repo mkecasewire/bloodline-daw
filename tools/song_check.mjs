@@ -7,6 +7,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { writeLiveSong } from './live_song.mjs'
 import { serve } from './serve.mjs'
 
 const firefox = process.env.BLOODLINE_BROWSER === 'firefox'
@@ -35,8 +36,10 @@ async function until(expected, probe) {
   do {
     try {
       const notice = await page.run('document.querySelector("#error")?.textContent')
-      // The test microphone is silent between its beeps, and the app rightly mentions it.
-      if (notice && !/completely silent/.test(notice)) throw Error('The app reported: ' + notice)
+      // The test microphone is silent between its beeps, and the app rightly mentions it. So it does if the computer that
+      // runs this has no sound output, which Chrome plays on without.
+      // The plugins of the imported set do not exist, and it says so too.
+      if (notice && !/completely silent|has no sound output|Lantern Synth, Tape Room/.test(notice)) throw Error('The app reported: ' + notice)
       if (page.errors.length) throw Error('The page reported: ' + page.errors[0])
       const value = await probe()
       if (value) return value
@@ -164,6 +167,7 @@ async function writeParts() {
 
 async function melody() {
   await click('Project menu')
+  await click('Play and write')
   await click('Ideas')
   for (const part of ['Drums', 'Chords', 'Bass']) await click(part)
   await click('Add to song')
@@ -173,17 +177,26 @@ async function melody() {
 
 async function recordTake() {
   await press(LANES_X + 4 * BAR, LANES_Y - 8)
-  await click('Audio track')
+  await record('Track 5', 4500)
+}
+
+/** Records the test microphone on a new track. */
+async function record(track, ms) {
+  await key('t', ALT)
   await click('Record')
-  await click('Arm Track 5')
+  await click(`Arm ${track}`)
   await until('the test microphone', () => page.run(`!document.querySelector('[aria-label="Choose the input"]')?.getAttribute('aria-description')?.includes("browser's input")`))
   await click('Start recording')
-  await delay(4500)
+  await delay(ms)
   await click('Stop recording')
-  await stored('the take on its track', p => count(p, 'Track 5') === 1)
+  await stored('the take on its track', p => count(p, track) === 1)
   // Chrome's test microphone beeps, and the app reports the silence between. Firefox's never falls silent.
-  if (await page.run(`!!document.querySelector('#dismiss')?.offsetParent`)) await click('Dismiss')
+  await dismiss()
   await click('Close panel')
+}
+
+async function dismiss() {
+  if (await page.run(`!!document.querySelector('#dismiss')?.offsetParent`)) await click('Dismiss')
 }
 
 /** Intro, verse and chorus: twelve bars, first without bass and melody, then without the melody, then with everything. */
@@ -260,9 +273,10 @@ async function saveAndOpen() {
   assert.deepEqual(outline(after), outline(before), 'Expected the same song after opening it')
 }
 
-async function exported(name) {
-  const path = await download(async () => { await click('Export…'); await click('Export') }, name)
+async function exported(name, choices = []) {
+  const path = await download(async () => { for (const choice of ['Export…', ...choices, 'Export']) await click(choice) }, name)
   await click('Close')
+  await dismiss()
   return readFile(path)
 }
 
@@ -270,7 +284,7 @@ async function exportMix() {
   const wav = await exported('Song.wav')
   assert.equal(wav.toString('latin1', 0, 4), 'RIFF')
   const rate = wav.readUInt32LE(24)
-  const frames = (wav.length - 44) / 6
+  const frames = wav.readUInt32LE(40) / 6
   // Twelve bars at 120 BPM, and what still rings after them.
   assert(frames >= 24 * rate && frames < 40 * rate, `Expected 24 seconds or a little more, got ${frames / rate}`)
   for (let bar = 0; bar < 12; bar++) {
@@ -293,11 +307,14 @@ async function reload() {
   assert.equal(await page.run(`JSON.parse(localStorage.getItem('bloodline-settings')).carryLanes`), true, 'Expected automation to go along with clips still')
 }
 
-/** What is done while the demo song is being made goes to the earlier versions with the rest. */
+/** What is done while the demo song is being made goes to the earlier versions with the rest, and its files play at once. */
 async function keepLateWork() {
   await startOver()
   await click('Load the demo song')
   await key('t', ALT | SHIFT)
+  await click('Drums')
+  await click('Play preview')
+  await box('Stop preview')
   await stored('the demo song', p => p.name === 'Demo song')
   const tracks = await page.run(`new Promise((resolve, reject) => {
     const request = indexedDB.open('bloodline')
@@ -337,6 +354,7 @@ async function drumSteps() {
   await click('Drums menu')
   await key('Escape')
   await click('Project menu')
+  await click('Play and write')
   await click('Drum steps')
   for (const step of [1, 5, 9, 13]) await click(`Kick step ${step} · 0%`)
   await click('Add to song')
@@ -378,6 +396,7 @@ async function captureCells() {
   // On the name strip of the first bass clip, in bars 5 to 8.
   await press(LANES_X + 300, lane.y + 2)
   await key('F10', SHIFT)
+  await click('Edit')
   await click('Copy to launcher')
   await key('Home')
   await key('g')
@@ -393,6 +412,7 @@ async function captureCells() {
 
 async function freeze() {
   await click('Keys menu')
+  await click('Freeze and flatten')
   await click('Freeze')
   await stored('a frozen track', p => p.tracks.find(t => t.name === 'Keys').frozen)
 }
@@ -410,11 +430,74 @@ async function sameSound() {
   assert(before.length > 1e6 && before.equals(after), 'Expected the same sound after saving and opening')
 }
 
+/** The third song comes from Ableton Live: a made-up set with 21 tracks, dropped as the folder of its project. */
+async function importSet() {
+  const folder = await writeLiveSong(page.profile)
+  await startOver()
+  await page.drop(folder, 700, 300)
+  // It has all its recordings beside it. With one missing, this button has another name.
+  await click('Import')
+  const p = await stored('the set', p => p.tracks.length === 29)
+  assert.deepEqual(p.markers.map(m => m.name), ['Intro', 'Verse', 'Hook'], 'Expected the locators as the parts of the song')
+  await click('Close')
+}
+
+// The whole song is in view after an import, and a bar is this wide.
+const SET_BAR = 59.2
+
+async function changeSet() {
+  // A loop that follows the tempo goes to where the tempo changes, and is cut there.
+  const { y } = await box('Congas menu')
+  const [from, to] = [14, 16].map(bar => LANES_X + SET_BAR * (bar - 1) + 20)
+  await drag(from, y + 2, to, y + 2)
+  await stored('a loop over the change of tempo', p => count(p, 'Congas') === 9)
+  // A pad without a sound gets one.
+  await click('Instrument of Kit')
+  await click('Pad 3')
+  await click('Choose file')
+  await click('snare')
+  await stored('a sound on a silent pad', p => p.tracks.some(t => t.name === 'Kit' && t.instrument?.params[2 * 13 + 6] === 0.7))
+  // Another hit in the fill, in bar 10.
+  await click('Close')
+  const kit = await box('Instrument of Kit')
+  await press(LANES_X + SET_BAR * 9 + 20, kit.y - 10, 0, 2)
+  const notes = await grid()
+  let before
+  await stored('the notes', (p, notes) => (before = notes))
+  await click('Draw')
+  await press(notes.x + notes.w * 0.2, notes.y + notes.h / 2)
+  await stored('another note', (p, notes) => notes === before + 1)
+  await click('Close')
+  await click('snare menu')
+  await click('Freeze and flatten')
+  await click('Freeze')
+  await stored('a frozen track', p => p.tracks.some(t => t.name === 'snare' && t.frozen))
+}
+
+async function recordOver() {
+  await press(LANES_X + SET_BAR * 10 + 2, LANES_Y - 8)
+  // A bar of count-in comes first.
+  await record('Track 30', 4000)
+}
+
+/** The imported song sounds the same once it is saved and opened again. Its parts come out one by one. */
+async function sameSet() {
+  const before = await exported('Before set.wav')
+  const path = await download(() => key('s', CTRL), 'Set.bloodline')
+  const parts = await exported('Set.zip', ['Every track on its own', 'Loop'])
+  assert(parts.includes('Verse.wav') && parts.includes('Bells.wav') && parts.length > 1e6, 'Expected a file for every track')
+  await startOver()
+  await page.drop(path, 700, 300)
+  await stored('the set again', p => p.tracks.length === 30)
+  const after = await exported('After set.wav', ['Whole mix', 'Whole song'])
+  assert(before.length > 1e6 && before.equals(after), 'Expected the same sound after saving and opening')
+}
+
 let step
 try {
   await page.allowDownloads(page.profile)
   for (step of [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, keepLateWork, openOldSong,
-    secondSong, drumSteps, follow, writePan, captureCells, freeze, sameSound]) {
+    secondSong, drumSteps, follow, writePan, captureCells, freeze, sameSound, importSet, changeSet, recordOver, sameSet]) {
     await step()
     console.log('Passed:', step.name)
   }

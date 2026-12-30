@@ -232,6 +232,9 @@ export function createFilm({ app, files, settings, enqueue, importSound, report,
 
   return {
     open, changed,
+    /** The file of the video, once it is there, and where the song has it, in seconds. */
+    file: () => file,
+    at: () => film?.at ?? 0,
     /** The command: shows or hides the window, or asks for a video. */
     toggle() {
       if (!film) return choose()
@@ -240,9 +243,12 @@ export function createFilm({ app, files, settings, enqueue, importSound, report,
       remember()
       draw()
     },
-    follow(report) {
+    /** `delay()` is how many seconds late the sound is heard. It is asked only for a video in view, as Firefox can hang on it. */
+    follow(report, delay) {
       last = report
-      if (shown) parts.player.follow(report)
+      if (!shown) return
+      last.at += delay() * 1000
+      parts.player.follow(last)
     },
   }
 }

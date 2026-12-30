@@ -81,8 +81,15 @@ test "a bend is drawn into a clip without one, dragged, typed, deleted and taken
     r.open_lane("Modulation")
     let c = r.under(6.0, 1.0)
     r.click(0, c.0, c.1 - 30.0)
-    let both = r.m.song.clip_wheels(id) ?? return
-    assert both.bend.len() == 2 && both.modulation.len() == 1 && both.modulation[0].value > 0.0
+    let .Some(both) = r.m.song.clip_wheels(id) else { return }
+    let kept = session.Wheels { bend: both.bend.clone(), modulation: both.modulation.clone() }
+    assert kept.bend.len() == 2 && kept.modulation.len() == 1 && kept.modulation[0].value > 0.0
+    r.open_lane("Pressure")
+    let d = r.under(5.0, 1.0)
+    r.click(0, d.0, d.1 - 30.0)
+    let three = r.m.song.clip_wheels(id) ?? return
+    assert three.bend == kept.bend && three.modulation == kept.modulation && three.pressure.len() == 1
+    assert three.pressure[0].value == kept.modulation[0].value
     r.open_lane("Velocity")
     assert r.m.notes is .Some(n) && n.roll.lane_h() == VELOCITY_H && r.controls("Modulation automation").is_empty()
 }

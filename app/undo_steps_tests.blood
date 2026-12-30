@@ -1,0 +1,85 @@
+namespace app;
+
+// Moves the pointer to the middle of a control.
+priv fn Rig.over(mut r: Rig, name: str) {
+    let (x, y, w, h) = r.control(name)
+    r.move_to(0, x + w / 2.0, y + h / 2.0)
+}
+
+priv fn begins(r: Rig, clip: u32) -> f64 { if r.m.song.clip(clip) is .Some(c) { c.start } else { -1.0 } }
+
+test "the line at the bottom says what Undo and Redo will do while the pointer is on them" {
+    let r = Rig.new()
+    let clip = r.m.song.project().clips[0].id
+    r.m.song.move_clips([clip], 1.0, 0)
+    r.over("Undo (Ctrl+Z)")
+    assert status_text(r.m) == "Undo: move clip “loop”"
+    // It keeps up when the keyboard takes a step, and the message names the step too.
+    r.key(CTRL, 122.0)
+    r.redraw()
+    assert begins(r, clip) == 0.0 && r.m.access.said == "Undone: move clip “loop”" && status_text(r.m) == "Undo: copy clip “loop”"
+    r.over("Redo (Ctrl+Shift+Z)")
+    assert status_text(r.m) == "Redo: move clip “loop”"
+    r.click_on(0, "Redo (Ctrl+Shift+Z)")
+    assert begins(r, clip) == 1.0 && !r.m.song.can_redo() && r.m.access.said == "Redone: move clip “loop”"
+    r.move_to(0, 700.0, 500.0)
+    r.redraw()
+    assert r.m.step_hint().is_none()
+}
+
+test "a click in the list goes to a step, back and forward, until something changes" {
+    let r = Rig.new()
+    let (a, clip) = (r.m.song.project().tracks[0].id, r.m.song.project().clips[0].id)
+    for _ in 0..30 { r.m.song.move_clips([clip], 32.0, 0); r.m.song.set_track_gain(a, 0.5); r.m.song.set_track_gain(a, 1.0) }
+    let after = r.m.song.save()
+    r.m.on_steps(.Open)
+    r.redraw()
+    // The newest are on top. The rest comes with the wheel or a button.
+    assert r.controls("Change the volume of “A”").len() > 8 && r.controls("The song before these steps").is_empty()
+    for _ in 0..8 { r.click_on(0, "Older") }
+    let first = r.m.song.revision()
+    r.click_on(0, "Add clip “loop”")
+    assert r.m.song.revision() == first + 1 && r.m.menu is .UndoSteps && r.m.access.said.ends_with(" steps undone")
+    assert begins(r, clip) == 0.0
+    // The later steps are still there.
+    assert r.m.song.can_redo()
+    for _ in 0..8 { r.click_on(0, "Newer") }
+    r.m.on_steps(.Go { done: r.m.song.step_counts().0 + r.m.song.step_counts().1 })
+    assert r.m.song.save() == after && r.m.access.said.ends_with(" steps redone")
+    // A change from elsewhere: the first click only shows the new list.
+    r.m.song.set_track_pan(a, 1.0)
+    r.m.on_steps(.Go { done: 1 })
+    assert r.m.song.project().tracks[0].pan == 1.0
+    r.redraw()
+    assert r.controls("Change the pan of “A”").len() == 1
+    r.click_on(0, "Close")
+    assert !(r.m.menu is .UndoSteps)
+}
+
+test "the pointer over a step shows where it was" {
+    let r = Rig.new()
+    r.m.song.move_clips([r.m.song.project().clips[0].id], 1.0, 0)
+    r.m.on_steps(.Open)
+    r.redraw()
+    r.over("Move clip “loop”")
+    assert r.m.undo_steps.over == .Some(r.m.song.step_counts().0)
+    // From one row to the next.
+    r.over("Add track “B”")
+    r.over("Add clip “loop”")
+    r.redraw()
+    assert r.m.undo_steps.over is .Some(at) && r.m.undo_steps.list[at - 1].place.is_some()
+    r.move_to(0, 5.0, 5.0)
+    assert r.m.undo_steps.over.is_none()
+}
+
+test "the list needs a step, and waits for the end of a recording" {
+    let r = Rig.empty()
+    r.m.on_steps(.Open)
+    assert !(r.m.menu is .UndoSteps) && r.m.notice == "There is nothing to undo yet."
+    let q = Rig.new()
+    let track = q.m.song.project().tracks[0].id
+    assert q.m.song.begin_take(track, 0.0)
+    q.m.rec.stage = .Running
+    q.m.on_steps(.Open)
+    assert !(q.m.menu is .UndoSteps) && !q.m.notice.is_empty()
+}

@@ -100,7 +100,9 @@ test "a later clip cuts off an earlier one in the plan, and a slower tempo bring
     let plan = read_words(s, 0.0)
     assert clip_row(plan, 0) == [0.0, 0.0, 2.0, 1.0, 0.0, 0.5]
     assert s.set_bpm(120.0) && clip_row(read_words(s, 0.0), 0) == [0.0, 0.0, 1.0, 1.0, 0.0, 0.0]
-    assert s.project().heard_ends() == [2.0, 6.0] && s.set_bpm(60.0)
+    assert s.project().heard_ends() == [2.0, 6.0]
+    assert s.project().heard_on(1, 9.0) == [(0, 2.0), (1, 6.0)] && s.project().heard_on(1, 2.0) == [(0, 4.0)] && s.project().heard_on(2, 9.0).is_empty()
+    assert s.set_bpm(60.0)
     let again = read_words(s, 0.0)
     assert clip_row(again, 0) == clip_row(plan, 0) && clip_row(again, 1) == clip_row(plan, 1)
 }
@@ -109,16 +111,29 @@ test "what needs a steady tempo refuses a change, and a change refuses it" {
     let s = fixture()
     let c = put_clip(mut s, 1, 2.0, 6.0)
     assert s.set_clip_tempo(c, 60.0)
-    // Anywhere but inside the clip is fine. It then plays at the tempo it lies in.
-    for (beat, ok) in [(1.0f64, true), (2.0, true), (4.0, false), (6.0, true)] {
-        assert s.set_tempo(beat, 120.0, false) == ok
-        if ok { assert s.undo() }
-    }
-    assert !s.set_tempo(8.0, 120.0, true) && s.set_tempo(8.0, 120.0, false) && !s.move_clips([c], 4.0, 0) && s.move_clips([c], 6.0, 0)
+    // It plays at the tempo it lies in, and cannot slide.
+    for beat in [1.0f64, 2.0, 6.0] { assert s.set_tempo(beat, 120.0, false) && s.project().clips.len() == 1 && s.undo() }
+    assert !s.set_tempo(8.0, 120.0, true) && s.set_tempo(8.0, 120.0, false) && s.move_clips([c], 6.0, 0)
     assert s.clip(c) is .Some(x) && x.start == 8.0 && x.speed(s.project().bpm) == 2.0
     let row = s.add_row("R") ?? 0
     assert s.set_cell_sample(row, 1, 1).is_none() && s.delete_tempo(8.0) && s.set_cell_sample(row, 1, 1).is_some()
     assert !s.set_tempo(8.0, 120.0, false) && !s.set_signature(2, 3) && s.set_signature(0, 3) && s.set_bpm(90.0)
+}
+
+test "audio that follows the tempo is cut where the tempo changes" {
+    let s = fixture()
+    let c = put_clip(mut s, 1, 2.0, 6.0)
+    assert s.set_clip_tempo(c, 60.0) && s.set_fade_in(c, 0.5) && s.set_fade_out(c, 0.25)
+    assert s.set_tempo(8.0, 120.0, false) && s.set_tempo(9.0, 90.0, false) && layout(s, 1) == "$c:2.0-6.0@1.0"
+    // The pieces go on where the one before ends, and each plays at its own speed.
+    assert s.move_clips([c], 4.0, 0)
+    let parts = [x.clone() for x in s.project().clips]
+    assert [(x.start, x.offset, x.speed(s.project().bpm)) for x in parts] == [(6.0, 1.0, 1.0), (8.0, 3.0, 2.0), (9.0, 4.0, 1.5)]
+    assert parts[0].id == c && [(x.fade_in, x.fade_out) for x in parts] == [(0.5, 0.0), (0.0, 0.0), (0.0, 0.25)]
+    // One step back it is whole again. A change of the tempo under a clip does the same, and one in a slide is refused.
+    assert s.undo() && layout(s, 1) == "$c:2.0-6.0@1.0"
+    assert s.set_tempo(4.0, 70.0, false) && s.project().clips.len() == 2 && s.undo()
+    assert s.set_tempo(12.0, 100.0, true) && !s.move_clips([c], 8.0, 0) && layout(s, 1) == "$c:2.0-6.0@1.0"
 }
 
 test "a frozen track plays its render only at the tempos it was made at" {

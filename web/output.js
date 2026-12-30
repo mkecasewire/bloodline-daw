@@ -14,6 +14,7 @@ const ALIASES = ['', 'default', 'communications']
 export function createOutput({ media, context, settings, onChange, report, missing = report }) {
   let devices = []
   let warned = false
+  let outputs = null
   const possible = () => !!media?.enumerateDevices && typeof context().setSinkId === 'function'
 
   async function send(id) {
@@ -24,6 +25,7 @@ export function createOutput({ media, context, settings, onChange, report, missi
   async function refresh() {
     if (!possible()) return onChange({ state: OUTPUTS.fixed, chosen: 0, names: [] })
     const all = (await media.enumerateDevices()).filter((device) => device.kind === 'audiooutput')
+    outputs = all.length
     // Without permission the browser gives no names, or only one nameless entry.
     const hidden = !all.some((device) => device.label)
     devices = all.filter((device) => device.label && !ALIASES.includes(device.deviceId)).slice(0, MOST)
@@ -37,11 +39,13 @@ export function createOutput({ media, context, settings, onChange, report, missi
       console.warn('The output was not changed.', error)
       at = -1
     }
-    if (wanted && at < 0 && !warned) {
+    // Without any output, web/no-sound.js says so.
+    const gone = !!wanted && at < 0 && outputs > 0
+    if (gone && !warned) {
       missing(`${wanted.name} is not available, so the sound goes to this computer's default output. It goes back when the device returns.`)
     }
-    if (warned && !(wanted && at < 0)) missing('')
-    warned = !!wanted && at < 0
+    if (warned && !gone) missing('')
+    warned = gone
     const names = devices.map((device) => device.label.replaceAll('\n', ' '))
     onChange({ state: hidden ? OUTPUTS.hidden : OUTPUTS.listed, chosen: at + 1, names })
   }
@@ -50,6 +54,9 @@ export function createOutput({ media, context, settings, onChange, report, missi
 
   return {
     refresh,
+
+    /** How many outputs there are, or null where the browser does not tell. */
+    count: () => outputs,
 
     /** Asks for permission to see the devices. Browsers tie their names to the permission for the microphone. */
     async allow() {

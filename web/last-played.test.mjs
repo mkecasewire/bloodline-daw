@@ -92,6 +92,15 @@ test('each track has its own notes, and only of the last five minutes', () => {
   assert.equal(x.last.offer().track, 1)
 })
 
+test('how hard the keys were pressed is kept, also from before the first note', () => {
+  const x = memory()
+  x.last.wheels({ bend: 0, modulation: 0, pressure: 0.4, time: 1 })
+  x.on(2)
+  x.last.wheels({ bend: 0, modulation: 0, pressure: 0, time: 3 })
+  x.time = 4
+  assert.deepEqual(x.last.offer().events, [[3, -1, 0.4, 0], [1, 0, 60, 0.8], [3, 1, 0, 0], [0, 2, 60, 0]])
+})
+
 test('keys that are down end when the notes are kept, and are not kept twice', () => {
   const x = memory()
   x.on(5)

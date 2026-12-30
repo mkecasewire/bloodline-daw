@@ -9,6 +9,10 @@ pub struct LiveConversion {
     pub replacement: str
     pub state: str
     pub converted: str = ""
+    /// Whether the set automates it, so that the settings of the replacement are worth knowing.
+    pub automated: bool = false
+    /// The settings of the replacement after the conversion.
+    pub settings: Vec<PluginSetting> = []
 }
 
 // A name without case, spaces, punctuation and the file endings of old plugins, so “FabFilter Pro-Q 3 (x64)” is “fabfilterproq3”.
@@ -83,7 +87,7 @@ priv fn prepare_chain(vst: Vst, devices: [ableton.Device], mut requests: Vec<Liv
         if !p.vst2 || p.damaged || p.id.is_empty() || p.state.is_empty() { continue }
         let id = vst.replacement(p.id, p.name, p.vendor, p.instrument)
         if !id.is_empty() {
-            requests.push(LiveConversion { source: p.source, original: p.id.clone(), replacement: id, state: p.state.clone() })
+            requests.push(LiveConversion { source: p.source, original: p.id.clone(), replacement: id, state: p.state.clone(), automated: !p.moved.is_empty() })
         }
     }
 }
@@ -113,6 +117,57 @@ pub fn app_live_converted(handle: u64, source: u32, data: [u8]) -> bool {
     let kept = x.converted(source, text)
     s.model.live = .Some(move x)
     kept
+}
+
+/// Keeps what the replacement calls its settings and where they stand, for a request whose settings it took over.
+pub fn LiveImport.told_settings(mut x: LiveImport, source: u32, move settings: Vec<PluginSetting>) -> bool {
+    for c in mut x.conversions {
+        if c.source == source && c.automated && !c.converted.is_empty() && c.settings.is_empty() {
+            c.settings = move settings
+            return true
+        }
+    }
+    false
+}
+
+/// Supplies the settings of a converted plugin as a JSON list of `{ id, name, value }`, for its automation.
+@export("app_live_settings")
+pub fn app_live_settings(handle: u64, source: u32, json: [u8]) -> bool {
+    if json.len() > 4000000 { return false }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let all = std.json.decode_bytes<Vec<PluginSetting>>(json) catch { std.json.Bad { .. } => return false }
+    if !all.view_of().all({ x => x.value >= 0.0 && x.value <= 1.0 && x.name.len() <= session.MAX_NAME }) { return false }
+    let .Some(x) = std.mem.replace(mut s.model.live, .None) else { return false }
+    let kept = x.told_settings(source, move all)
+    s.model.live = .Some(move x)
+    kept
+}
+
+// How far the same setting may differ between two versions of a plugin.
+priv const SAME_VALUE: f64 = 0.005
+
+priv fn letters(name: str) -> str {
+    let out = ""
+    for c in std.text.lower(name).chars() { if std.text.is_alphanumeric(c) { out.push_char(c) } }
+    out
+}
+
+/// The setting of the VST3 version that is `x` of the VST2 version. Their numbers have nothing to do with each other, so it needs the
+/// same name and, now that it has the settings of the set, the same value. `.None` if none or several fit.
+pub fn same_setting(conversions: [LiveConversion], source: u32, id: str, x: ableton.PluginSetting) -> Option<(u32, str)> {
+    let name = letters(x.name)
+    if name.is_empty() || x.value < 0.0 { return .None }
+    let found: Option<(u32, str)> = .None
+    for c in conversions {
+        if c.source != source || c.replacement != id { continue }
+        for s in c.settings {
+            if (s.value - x.value).abs() > SAME_VALUE || letters(s.name) != name { continue }
+            if found.is_some() { return .None }
+            found = .Some((s.id, s.name.clone()))
+        }
+    }
+    found
 }
 
 priv fn accepted_state(conversions: [LiveConversion], source: u32, id: str) -> str {

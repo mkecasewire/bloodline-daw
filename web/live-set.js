@@ -102,12 +102,14 @@ export const findOnComputer = (companion, wanted) => Promise.all(wanted.map(({ p
 
 /**
  * Only the matching VST3 effect can confirm that it understands the old settings.
- * Use a fresh instance per device. A refused chunk must never reach normal VST3 playback.
+ * Use a fresh instance per device. A refused chunk must never reach normal VST3 playback. `keep` gets the source, the new settings
+ * in base64 and, for a plugin with automation, the list of its settings.
  */
 export async function convertPluginSettings(companion, requests, rate, keep) {
-  for (const { source, original, replacement, state } of requests) {
+  for (const { source, original, replacement, state, automated } of requests) {
     let plugin
     let converted
+    let settings
     try {
       const bytes = Uint8Array.from(atob(state), c => c.charCodeAt(0))
       const opened = await companion.open(replacement, rate)
@@ -115,11 +117,12 @@ export async function convertPluginSettings(companion, requests, rate, keep) {
       await companion.setState(plugin, bytes, Number.parseInt(original, 16))
       const saved = await companion.state(plugin)
       if (saved.length && saved.length <= MAX_SETTINGS) converted = toBase64(saved)
+      if (converted && automated && companion.settings) settings = await companion.settingsOf(plugin)
     } catch {
       // The import report says this replacement uses its defaults. The project keeps the original.
     } finally {
       if (plugin !== undefined) await companion.close(plugin).catch(() => {})
     }
-    if (converted) keep(source, converted)
+    if (converted) keep(source, converted, settings)
   }
 }

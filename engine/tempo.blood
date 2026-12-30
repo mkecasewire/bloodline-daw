@@ -58,9 +58,8 @@ priv fn pulse(p: Plan, second: f64) -> (f64, u64) {
     (bpm, p.bars[bar_at(p.bars, (beat + 1.0e-6).to_u64())].beats)
 }
 
-/// The frame a beat of the song starts on.
-priv fn song_beat_frame(paces: Vec<Pace>, beat: u64, rate: f64) -> u64 {
-    let b = beat.to_f64()
+/// The frame of a beat of the song, or of a place between two.
+priv fn song_beat_frame(paces: Vec<Pace>, b: f64, rate: f64) -> u64 {
     let low: u64 = 1
     let high = paces.len()
     while low < high {
