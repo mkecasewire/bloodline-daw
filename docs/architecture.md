@@ -1,0 +1,96 @@
+# Architecture
+
+Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is glue and holds no project state.
+
+```
+ main thread                                   audio thread
+ ┌──────────────────────────────┐              ┌───────────────────────────┐
+ │ app.wasm                     │   plan,      │ AudioWorkletProcessor     │
+ │  session: tracks, clips, undo│   transport, │  engine.wasm              │
+ │  app: ui.App over ui.web     │──samples────▶│   sample pool, mixer,     │
+ │ web/*.js: canvas, files, IDB │◀─position,───│   transport, metronome    │
+ └──────────────────────────────┘   meters     └───────────────────────────┘
+```
+
+| Folder | What | Owns |
+|---|---|---|
+| `session/` | pure Blood package, no UI or host access | the project: tracks, clips, tempo, loop, undo, JSON, and the plan sent to the engine |
+| `engine/` | Blood package, builds `engine.wasm` | turning a plan plus samples into audio |
+| `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
+| `web/` | JavaScript | page, worklet, file decoding, storage |
+| `tools/` | Node scripts | build and dev server |
+
+## Rules
+
+- **`session` is the only source of truth.** Every change to tracks or clips goes through it. When its revision changes,
+  the host sends the engine a complete new plan. There are no incremental engine edits.
+- **Time:** clip and loop positions are **beats** (`f64`). A clip's source offset and duration are **seconds**, because
+  clips are not time-stretched yet. The plan is all seconds, so the engine never converts beats, except for the metronome.
+- **The audio thread does not allocate while rendering.** `bl_render` allocates nothing. `bl_plan` and
+  `bl_sample_begin` may.
+- **Every export checks its input.** Bad handles, lengths, NaN and out-of-range indices return a failure value. They never
+  trap: a trap in the worklet kills audio until reload.
+
+## Plan format, version 1
+
+A flat `f64` array. Every integer is an exact `f64`; flags are 0 or 1.
+
+```
+header (12)  version=1, bpm, beats_per_bar, metronome, loop_on, loop_start_s, loop_end_s, master_gain,
+             track_count, clip_count, 0, 0
+track  (6)   id, gain, pan (-1..1), audible, 0, 0            × track_count
+clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, fade_out_s, 0   × clip_count
+```
+
+`gain` is linear. `audible` already combines mute and solo. The length must match the counts exactly.
+
+## `engine.wasm`
+
+Slices cross as pointer and length; the host allocates with the built-in `blood_alloc` / `blood_free`. Handles are `u64`
+(BigInt in JavaScript); 0 is never valid.
+
+```
+bl_open(sample_rate: f32) -> u64                 0 if the rate is not in 8000..=192000
+bl_close(h) -> bool
+bl_plan(h, words: [f64]) -> u32                  0 accepted, otherwise an error code; the old plan stays
+bl_sample_begin(h, id: u32, channels: u32, frames: u32) -> bool     channels 1 or 2, silent until written
+bl_sample_write(h, id: u32, channel: u32, at: u32, data: [f32]) -> bool
+bl_sample_drop(h, id: u32) -> bool
+bl_play(h, at_s: f64) -> bool
+bl_stop(h) -> bool
+bl_seek(h, at_s: f64) -> bool                    keeps playing if it was
+bl_render(h, mut left: [f32], mut right: [f32]) -> u32              frames written (equal lengths, up to 4096)
+bl_position(h) -> f64                            seconds
+bl_playing(h) -> bool
+bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
+```
+
+Samples are already at the engine's rate; the browser resamples when it decodes. Clips whose sample is missing are silent.
+Gain, pan, mute and seeks are smoothed so they do not click. A loop wraps sample-accurately inside a block.
+Exporting a mix uses a second engine instance on the main thread and the same exports, so a bounce matches playback.
+
+## `app.wasm`
+
+The `ui.web` surface exports (`open_surface`, `step_surface`, `edit_surface`, `close_surface`, `read_surface_*`), plus:
+
+```
+app_revision(h) -> u64                           changes when the plan or anything saved changes
+app_plan(h, mut out: [f64]) -> u32               words needed; writes only if `out` is large enough
+app_effect(h) -> u32                             next request to the host, 0 when there are none
+app_effect_arg(h) -> f64                         argument of the effect just returned
+app_transport(h, position_s: f64, playing: bool)
+app_meters(h, peaks: [f32])                      layout of bl_meters
+app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) -> u32     sample id, 0 on failure
+app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; updates waveform peaks
+app_import_end(h, id: u32, x: f32, y: f32) -> bool  places a clip where it was dropped; negative x adds it at the playhead
+app_import_cancel(h, id: u32) -> bool
+app_save(h, mut out: [u8]) -> u32                bytes needed; writes only if `out` is large enough
+app_load(h, json: [u8]) -> bool                  false leaves the project untouched
+app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll and Ctrl+wheel zoom; true if handled
+```
+
+Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` export WAV,
+`6` load the demo project, `7` start a new project (the host clears stored samples).
+
+On load, samples keep the ids in the saved project, so the host can feed the engine from storage. The host calls
+`app_import_begin` only for new audio; peaks are saved inside the project.

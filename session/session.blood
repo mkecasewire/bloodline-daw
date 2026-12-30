@@ -1,0 +1,2 @@
+/// The project model.
+namespace session;

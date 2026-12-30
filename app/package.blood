@@ -1,0 +1,11 @@
+/// The interface. Builds `app.wasm`.
+Package {
+    name: "app"
+    caps: []
+    deps: [
+        Dep { name: "session", caps: [] },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"], caps: [] },
+        Dep { name: "ui.web", source: .Blood, caps: [] },
+    ]
+    ffi: Ffi { symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*", "app_*"] }
+}

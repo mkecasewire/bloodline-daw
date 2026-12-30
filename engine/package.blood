@@ -1,0 +1,8 @@
+/// The audio engine that runs in the AudioWorklet. Builds `engine.wasm`.
+Package {
+    name: "engine"
+    // `audio` 0.0.24 declares `.Fs` (dropped after that release); nothing here touches files.
+    caps: [.Fs]
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+    ffi: Ffi { symbols: ["bl_*"] }
+}

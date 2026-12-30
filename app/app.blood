@@ -1,0 +1,21 @@
+/// Probe UI.
+namespace app;
+
+@derive(Copy)
+pub enum Msg { Play }
+
+pub struct Model { pub on: bool = false }
+
+/// Draws.
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    v.key(.Char { ch: ' ' }, ui.Mods {}, Msg.Play)
+    v.col("root", ui.Box {}, |mut v| {
+        ui.kit.switch(mut v, "play", "Play", s.on, Msg.Play, .Dark)
+    })
+}
+
+/// Updates.
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg { Msg.Play => s.on = !s.on }
+    cmds
+}
