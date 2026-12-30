@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Make a sound metallic, robotic or hovering.** The new effect **Shifter** moves all frequencies by the same number of Hertz, for slow
+  swirls and tunnels that rise without end, or rings like a bell. It can follow the beat or how loud the sound is.
+  Read more in [Mixing](mixing.md).
 - **Open songs with many plugins sooner.** Several plugins now open at the same time, and each track is heard with its plugins as soon as
   its own are ready. Windows of plugins also keep moving while the song plays, which needs the newest companion. Read more in
   [Plugins](plugins.md).

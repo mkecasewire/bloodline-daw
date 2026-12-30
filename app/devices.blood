@@ -343,6 +343,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.SATURATOR && index.to_u64() == catalog.SAT_CURVE { ["Soft", "Tube", "Hard", "Fold"] }
         else if kind == catalog.DUCKER { ["1/4 beat", "1/2 beat", "1 beat", "2 beats", "4 beats"] }
         else if kind == catalog.VOCODER && index == catalog.VOC_CHORD { [x.clone() for x in catalog.VOC_CHORDS] }
+        else if kind == catalog.SHIFTER { catalog.shifter_choices(index) }
         else if kind == catalog.PHASER && index.to_u64() == catalog.PHASER_STAGES { ["4", "6", "8", "12"] }
         else if kind == catalog.STRINGS && index == 0 { ["String", "Struck bar", "Electric piano"] }
         else { [] }

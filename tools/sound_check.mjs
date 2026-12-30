@@ -31,6 +31,13 @@ const songs = [
   } },
   { name: 'Seek', live: true, seek: 0.5 },
   { name: 'New plan', live: true, edit: { gain: 0.2 } },
+  { name: 'Shifter with automation', live: true, stereo: true, project: { next_id: 100 }, tracks: [{
+    effects: [{ id: 50, kind: 26, on: true, params: [0, 100, 0, 440, 0, 0, 50, 60, 20, 80, 2, 50, 0.5, 0, 0] }],
+    lanes: [{ target: 50, param: 1, points: [{ beat: 0, value: -300 }, { beat: 1, value: 300 }] }],
+  }] },
+  { name: 'Shifter in time with a loop', live: true, project: { next_id: 100, loop_on: true, loop_start: 0.25, loop_end: 0.75 }, tracks: [{
+    effects: [{ id: 50, kind: 26, on: true, params: [0, 200, 0, 440, 0, 0, 0, 0, 20, 100, 1, 100, 0.5, 4, 1] }],
+  }] },
 ]
 
 export const db = (value) => 20 * Math.log10(value)

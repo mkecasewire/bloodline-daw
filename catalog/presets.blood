@@ -202,6 +202,7 @@ pub fn preset_count(kind: u32) -> u32 {
         AMP => AMP_SOUNDS.len().to_u32()
         MULTIBAND => MULTIBAND_PRESET_COUNT
         VOCODER => VOCODER_SOUNDS.len().to_u32()
+        SHIFTER => SHIFTER_SOUNDS.len().to_u32()
         SYNTH => PRESETS.len().to_u32() + SYNTH_NEW
         FM => FM_PRESETS.len().to_u32() + FM_NEW
         WAVETABLE => WT_PRESET_COUNT
@@ -228,6 +229,10 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
     }
     if kind == VOCODER {
         let p = VOCODER_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == SHIFTER {
+        let p = SHIFTER_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     if kind == FM {

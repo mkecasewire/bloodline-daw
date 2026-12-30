@@ -1,0 +1,90 @@
+/// Settings of the shifter, the names of its choices and sounds to start from.
+namespace catalog
+
+/// 0 moves all frequencies by the same number of Hz, 1 multiplies the sound with a wave.
+pub const SHIFT_MODE: u64 = 0
+/// How far the frequencies move.
+pub const SHIFT_BY: u64 = 1
+/// A little more or less than that.
+pub const SHIFT_FINE: u64 = 2
+/// Frequency of the wave that the sound is multiplied with.
+pub const SHIFT_RING: u64 = 3
+/// Its form: sine, triangle or pulse.
+pub const SHIFT_WAVE: u64 = 4
+/// Up, down or both at once.
+pub const SHIFT_WAY: u64 = 5
+/// How much left and right go against each other.
+pub const SHIFT_WIDTH: u64 = 6
+/// How much of the result goes round again.
+pub const SHIFT_FEEDBACK: u64 = 7
+/// How long one round takes.
+pub const SHIFT_DELAY: u64 = 8
+/// How much of the sound is changed.
+pub const SHIFT_MIX: u64 = 9
+/// What moves the frequency: nothing, an LFO or how loud the sound is.
+pub const SHIFT_MOVE: u64 = 10
+/// How far. Below 0 it goes the other way.
+pub const SHIFT_AMOUNT: u64 = 11
+/// Speed of the LFO when it is free.
+pub const SHIFT_RATE: u64 = 12
+/// Length of a round of the LFO in the song, or 0 for `SHIFT_RATE`.
+pub const SHIFT_TIME: u64 = 13
+/// Whether that length is straight, dotted or a triplet.
+pub const SHIFT_FEEL: u64 = 14
+/// Number of parameters.
+pub const SHIFT_PARAMS: u64 = 15
+
+/// The beats of a round for each choice of `SHIFT_TIME` after the first, with four beats in a bar.
+pub const SHIFT_BEATS: [f64; 9] = [0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0]
+/// What each choice of `SHIFT_FEEL` makes of that length.
+pub const SHIFT_FEELS: [f64; 3] = [1.0, 1.5, 2.0 / 3.0]
+
+priv fn shifter_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        SHIFT_MODE => .Some(choice("Mode", 1.0, 0.0))
+        SHIFT_BY => .Some(knob("Shift", "Hz", -2000.0, 2000.0, 100.0))
+        SHIFT_FINE => .Some(knob("Fine", "Hz", -10.0, 10.0, 0.0))
+        SHIFT_RING => .Some(knob("Ring", "Hz", 1.0, 8000.0, 440.0))
+        SHIFT_WAVE => .Some(choice("Ring wave", 2.0, 0.0))
+        SHIFT_WAY => .Some(choice("Direction", 2.0, 0.0))
+        SHIFT_WIDTH => .Some(knob("Width", "%", 0.0, 100.0, 0.0))
+        SHIFT_FEEDBACK => .Some(knob("Feedback", "%", 0.0, 95.0, 0.0))
+        SHIFT_DELAY => .Some(knob("Delay", "ms", 1.0, 250.0, 20.0))
+        SHIFT_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        SHIFT_MOVE => .Some(choice("Moves with", 2.0, 0.0))
+        SHIFT_AMOUNT => .Some(knob("Amount", "%", -100.0, 100.0, 50.0))
+        SHIFT_RATE => .Some(knob("LFO rate", "Hz", 0.01, 20.0, 0.5))
+        SHIFT_TIME => .Some(choice("LFO in time", 9.0, 0.0))
+        SHIFT_FEEL => .Some(choice("LFO rhythm", 2.0, 0.0))
+        _ => .None
+    }
+}
+
+/// What the choices of a setting are called, empty if it has none.
+pub fn shifter_choices(index: u32) -> Vec<str> {
+    match index.to_u64() {
+        SHIFT_MODE => ["Shift", "Ring"]
+        SHIFT_WAVE => ["Sine", "Triangle", "Pulse"]
+        SHIFT_WAY => ["Up", "Down", "Both"]
+        SHIFT_MOVE => ["Nothing", "LFO", "Loudness"]
+        SHIFT_TIME => ["Free", "1/32", "1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars", "4 bars", "8 bars"]
+        SHIFT_FEEL => ["Straight", "Dotted", "Triplet"]
+        _ => []
+    }
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct ShifterSound {
+    pub name: str
+    pub values: [f64; 15]
+}
+
+/// Six starting points: two slow and wide, two that go on without end, a robot and a movement in time.
+pub const SHIFTER_SOUNDS: [ShifterSound; 6] = [
+    ShifterSound { name: "Slow swirl", values: [0.0, 0.0, 0.4, 440.0, 0.0, 0.0, 100.0, 0.0, 20.0, 50.0, 0.0, 50.0, 0.5, 0.0, 0.0] }
+    ShifterSound { name: "Robot voice", values: [1.0, 0.0, 0.0, 70.0, 2.0, 0.0, 0.0, 0.0, 20.0, 100.0, 0.0, 50.0, 0.5, 0.0, 0.0] }
+    ShifterSound { name: "Bells from drums", values: [1.0, 0.0, 0.0, 830.0, 0.0, 0.0, 60.0, 45.0, 14.0, 60.0, 0.0, 50.0, 0.5, 0.0, 0.0] }
+    ShifterSound { name: "Rising tunnel", values: [0.0, 14.0, 0.0, 440.0, 0.0, 0.0, 0.0, 85.0, 60.0, 50.0, 0.0, 50.0, 0.5, 0.0, 0.0] }
+    ShifterSound { name: "Falling tunnel", values: [0.0, 14.0, 0.0, 440.0, 0.0, 1.0, 0.0, 85.0, 60.0, 50.0, 0.0, 50.0, 0.5, 0.0, 0.0] }
+    ShifterSound { name: "Wobble in time", values: [0.0, 90.0, 0.0, 440.0, 0.0, 0.0, 0.0, 20.0, 20.0, 100.0, 1.0, 100.0, 0.5, 4.0, 0.0] }
+]
