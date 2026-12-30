@@ -11,9 +11,6 @@ priv const HEAD: u64 = 128
 priv const QUANTUM: u64 = 32
 
 @derive(Copy)
-pub struct Pair { pub x: f32 = 0.0, pub y: f32 = 0.0 }
-
-@derive(Copy)
 priv struct Tap { ll: f32, lr: f32, rl: f32, rr: f32 }
 
 priv fn tap(ir: [Vec<f32>], i: u64) -> Tap {
@@ -23,14 +20,26 @@ priv fn tap(ir: [Vec<f32>], i: u64) -> Tap {
 }
 
 priv struct Core {
-    taps: Vec<Tap>
-    past: Vec<Pair>
+    taps_ll: Vec<f32>
+    taps_lr: Vec<f32>
+    taps_rl: Vec<f32>
+    taps_rr: Vec<f32>
+    tap_len: u64 = 0
+    mode: u32 = 0
+    past_x: Vec<f32>
+    past_y: Vec<f32>
     cursor: u64 = 0
+    ir_len: u64 = 0
+    quiet: u64 = 0
+    sleeping: bool = true
     tiers: Vec<Tier>
 }
 
 priv struct Builder {
-    core: Core = Core { taps: [], past: [], tiers: [] }
+    core: Core = Core {
+        taps_ll: [], taps_lr: [], taps_rl: [], taps_rr: []
+        past_x: [], past_y: [], tiers: []
+    }
     tier: u64 = 0
     half: u64 = 0
 }
@@ -38,9 +47,32 @@ priv struct Builder {
 // Each tier ends at the first tap handled by the next, or at the end of the response.
 priv fn build_step(mut b: Builder, ir: [Vec<f32>]) -> bool {
     let length = ir[0].len()
-    if b.core.past.is_empty() {
-        for i in 0..std.num.min(length, HEAD) { b.core.taps.push(tap(ir, i)) }
-        b.core.past = Vec.filled(2 * HEAD, Pair {})
+    let ch = ir.len()
+    if b.core.past_x.is_empty() {
+        let head_len = std.num.min(length, HEAD)
+        let mode: u32 = if ch == 1 { 0 } else if ch == 2 { 1 } else { 2 }
+        let ll: Vec<f32> = Vec.filled(head_len, 0.0f32)
+        let rr: Vec<f32> = if mode == 0 { [] } else { Vec.filled(head_len, 0.0f32) }
+        let lr: Vec<f32> = if mode == 2 { Vec.filled(head_len, 0.0f32) } else { [] }
+        let rl: Vec<f32> = if mode == 2 { Vec.filled(head_len, 0.0f32) } else { [] }
+        for i in 0..head_len {
+            let h = tap(ir, i)
+            ll[i] = h.ll
+            if mode >= 1 { rr[i] = h.rr }
+            if mode == 2 {
+                lr[i] = h.lr
+                rl[i] = h.rl
+            }
+        }
+        b.core.taps_ll = move ll
+        b.core.taps_lr = move lr
+        b.core.taps_rl = move rl
+        b.core.taps_rr = move rr
+        b.core.tap_len = head_len
+        b.core.mode = mode
+        b.core.ir_len = length
+        b.core.past_x = Vec.filled(2 * HEAD, 0.0f32)
+        b.core.past_y = Vec.filled(2 * HEAD, 0.0f32)
     }
     let hops = [64u64, 512, 4096, 16384]
     if b.tier == hops.len() { return true }
@@ -50,9 +82,13 @@ priv fn build_step(mut b: Builder, ir: [Vec<f32>]) -> bool {
     if b.tier == b.core.tiers.len() {
         let stages = 0u64
         while (1u64 << stages) < n { stages += 1 }
+        let hop_shift = stages - 1
         b.core.tiers.push(Tier {
-            hop, stages, twiddles: Vec.with_capacity(n), opposite: Vec.with_capacity(n)
-            filters: [], history: [], sum: [], ready: []
+            hop, hop_shift, hop_mask: hop - 1, stages, mono: ch == 1
+            twiddles_re: Vec.with_capacity(n), twiddles_im: Vec.with_capacity(n)
+            opposite: if ch == 1 { [] } else { Vec.with_capacity(n) }
+            filters: [], history_re: [], history_im: []
+            sum_re: [], sum_im: [], ready_re: [], ready_im: []
         })
     }
     let limit = if b.tier + 1 == hops.len() { length } else { std.num.min(length, 2 * hops[b.tier + 1]) }
@@ -62,7 +98,10 @@ priv fn build_step(mut b: Builder, ir: [Vec<f32>]) -> bool {
 
 priv fn reset_core(mut c: Core) {
     c.cursor = 0
-    std.slice.fill(mut c.past, Pair {})
+    c.quiet = 0
+    c.sleeping = true
+    std.slice.fill(mut c.past_x, 0.0f32)
+    std.slice.fill(mut c.past_y, 0.0f32)
     for t in mut c.tiers {
         t.pos = 0
         t.head = 0
@@ -71,32 +110,202 @@ priv fn reset_core(mut c: Core) {
     }
 }
 
+priv fn all_zero(xs: [f32]) -> bool {
+    for x in xs {
+        if x != 0.0 { return false }
+    }
+    true
+}
+
+priv fn first_nonzero(left: [f32], right: [f32], from: u64) -> u64 {
+    let n = left.len()
+    for i in from..n {
+        if left[i] != 0.0 || right[i] != 0.0 { return i }
+    }
+    n
+}
+
 priv fn run_core(mut c: Core, mut left: [f32], mut right: [f32]) {
-    let at: u64 = 0
-    while at < left.len() {
-        let n = std.num.min(left.len() - at, if c.cursor % QUANTUM == 0 { QUANTUM } else { c.cursor % QUANTUM })
-        // Save the dry signal for every tier before overwriting either channel.
-        let input: [Pair; 32] = [Pair {}; 32]
-        for j in 0..n {
-            let v = Pair { x: left[at + j], y: right[at + j] }
-            input[j] = v
-            // Mirror the ring to make the innermost loop contiguous.
-            c.past[c.cursor] = v
-            c.past[c.cursor + HEAD] = v
-            let l: f32 = 0.0
-            let r: f32 = 0.0
-            for i in 0..c.taps.len() {
-                let s = c.past[c.cursor + i]
-                let h = c.taps[i]
-                l += s.x * h.ll + s.y * h.rl
-                r += s.x * h.lr + s.y * h.rr
-            }
-            c.cursor = if c.cursor == 0 { HEAD - 1 } else { c.cursor - 1 }
-            left[at + j] = l
-            right[at + j] = r
+    let total = left.len()
+    if all_zero(left) && all_zero(right) {
+        if c.sleeping {
+            std.slice.fill(mut left, 0.0f32)
+            std.slice.fill(mut right, 0.0f32)
+            return
         }
+        if c.ir_len > 0 && c.quiet + total >= c.ir_len {
+            let end = c.ir_len - c.quiet
+            run_active(mut c, mut left[0..end], mut right[0..end])
+            reset_core(mut c)
+            std.slice.fill(mut left[end..total], 0.0f32)
+            std.slice.fill(mut right[end..total], 0.0f32)
+            return
+        }
+        run_active(mut c, mut left, mut right)
+        c.quiet += total
+        return
+    }
+    let at: u64 = 0
+    while at < total {
+        if c.sleeping {
+            let start = first_nonzero(left, right, at)
+            if start > at {
+                std.slice.fill(mut left[at..start], 0.0f32)
+                std.slice.fill(mut right[at..start], 0.0f32)
+            }
+            if start == total { return }
+            c.sleeping = false
+            c.quiet = 0
+            at = start
+        }
+        let q = c.quiet
+        let slept = false
+        let end = total
+        if c.ir_len > 0 {
+            for i in at..total {
+                if left[i] == 0.0 && right[i] == 0.0 {
+                    q += 1
+                    if q >= c.ir_len {
+                        end = i + 1
+                        slept = true
+                        break
+                    }
+                } else {
+                    q = 0
+                }
+            }
+        }
+        run_active(mut c, mut left[at..end], mut right[at..end])
+        if slept {
+            reset_core(mut c)
+            at = end
+        } else {
+            c.quiet = q
+            return
+        }
+    }
+}
+
+priv fn run_active(mut c: Core, mut left: [f32], mut right: [f32]) {
+    let total = left.len()
+    let at: u64 = 0
+    let mode = c.mode
+    while at < total {
+        let cur_rem = c.cursor & (QUANTUM - 1)
+        let n = std.num.min(total - at, if cur_rem == 0 { QUANTUM } else { cur_rem })
+        // Save the dry signal for every tier before overwriting either channel.
+        let in_x: [f32; 32] = [0.0f32; 32]
+        let in_y: [f32; 32] = [0.0f32; 32]
+        let cursor = c.cursor
+        if mode == 0 {
+            let len = c.tap_len
+            let tll: [f32] = c.taps_ll
+            for j in 0..n {
+                let x = left[at + j]
+                let y = right[at + j]
+                in_x[j] = x
+                in_y[j] = y
+                // Mirror the ring to make the innermost loop contiguous.
+                c.past_x[cursor] = x
+                c.past_x[cursor + HEAD] = x
+                c.past_y[cursor] = y
+                c.past_y[cursor + HEAD] = y
+                let l0: f32 = 0.0
+                let l1: f32 = 0.0
+                let r0: f32 = 0.0
+                let r1: f32 = 0.0
+                let i: u64 = 0
+                while i + 4 <= len {
+                    let h0 = tll[i]
+                    let h1 = tll[i + 1]
+                    let h2 = tll[i + 2]
+                    let h3 = tll[i + 3]
+                    let p = cursor + i
+                    l0 += c.past_x[p] * h0 + c.past_x[p + 1] * h1
+                    l1 += c.past_x[p + 2] * h2 + c.past_x[p + 3] * h3
+                    r0 += c.past_y[p] * h0 + c.past_y[p + 1] * h1
+                    r1 += c.past_y[p + 2] * h2 + c.past_y[p + 3] * h3
+                    i += 4
+                }
+                while i < len {
+                    let h = tll[i]
+                    l0 += c.past_x[cursor + i] * h
+                    r0 += c.past_y[cursor + i] * h
+                    i += 1
+                }
+                cursor = if cursor == 0 { HEAD - 1 } else { cursor - 1 }
+                left[at + j] = l0 + l1
+                right[at + j] = r0 + r1
+            }
+        } else if mode == 1 {
+            let len = c.tap_len
+            let tll: [f32] = c.taps_ll
+            let trr: [f32] = c.taps_rr
+            for j in 0..n {
+                let x = left[at + j]
+                let y = right[at + j]
+                in_x[j] = x
+                in_y[j] = y
+                c.past_x[cursor] = x
+                c.past_x[cursor + HEAD] = x
+                c.past_y[cursor] = y
+                c.past_y[cursor + HEAD] = y
+                let l0: f32 = 0.0
+                let l1: f32 = 0.0
+                let r0: f32 = 0.0
+                let r1: f32 = 0.0
+                let i: u64 = 0
+                while i + 4 <= len {
+                    let p = cursor + i
+                    l0 += c.past_x[p] * tll[i] + c.past_x[p + 1] * tll[i + 1]
+                    l1 += c.past_x[p + 2] * tll[i + 2] + c.past_x[p + 3] * tll[i + 3]
+                    r0 += c.past_y[p] * trr[i] + c.past_y[p + 1] * trr[i + 1]
+                    r1 += c.past_y[p + 2] * trr[i + 2] + c.past_y[p + 3] * trr[i + 3]
+                    i += 4
+                }
+                while i < len {
+                    l0 += c.past_x[cursor + i] * tll[i]
+                    r0 += c.past_y[cursor + i] * trr[i]
+                    i += 1
+                }
+                cursor = if cursor == 0 { HEAD - 1 } else { cursor - 1 }
+                left[at + j] = l0 + l1
+                right[at + j] = r0 + r1
+            }
+        } else {
+            let len = c.tap_len
+            let tll: [f32] = c.taps_ll
+            let trl: [f32] = c.taps_rl
+            let tlr: [f32] = c.taps_lr
+            let trr: [f32] = c.taps_rr
+            for j in 0..n {
+                let x = left[at + j]
+                let y = right[at + j]
+                in_x[j] = x
+                in_y[j] = y
+                c.past_x[cursor] = x
+                c.past_x[cursor + HEAD] = x
+                c.past_y[cursor] = y
+                c.past_y[cursor + HEAD] = y
+                let l: f32 = 0.0
+                let r: f32 = 0.0
+                let i: u64 = 0
+                while i < len {
+                    let p = cursor + i
+                    let sx = c.past_x[p]
+                    let sy = c.past_y[p]
+                    l += sx * tll[i] + sy * trl[i]
+                    r += sx * tlr[i] + sy * trr[i]
+                    i += 1
+                }
+                cursor = if cursor == 0 { HEAD - 1 } else { cursor - 1 }
+                left[at + j] = l
+                right[at + j] = r
+            }
+        }
+        c.cursor = cursor
         for t in mut c.tiers {
-            advance(mut t, input[0..n], mut left[at..at + n], mut right[at..at + n])
+            advance(mut t, in_x[0..n], in_y[0..n], mut left[at..at + n], mut right[at..at + n])
         }
         at += n
     }
