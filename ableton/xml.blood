@@ -22,12 +22,9 @@ priv fn refuse(reason: str) -> Refused { Refused { reason: reason.clone() } }
 
 // The position of the next `byte` at or after `at`.
 priv fn seek(data: [u8], at: u64, byte: u8) -> u64 fails { Refused } {
-    let i = at
-    while i < data.len() {
-        if data[i] == byte { return i }
-        i += 1
-    }
-    fail refuse("the file is damaged")
+    let i = if at < data.len() { std.bytes.find_byte(data, at, data.len(), byte) } else { data.len() }
+    if i == data.len() { fail refuse("the file is damaged") }
+    i
 }
 
 priv fn is_space(b: u8) -> bool { b == ' ' || b == '\n' || b == '\r' || b == '\t' }
@@ -38,9 +35,9 @@ priv fn same(a: [u8], b: [u8]) -> bool {
     true
 }
 
-priv fn starts(data: [u8], at: u64, word: str) -> bool {
-    let w = std.bytes.of_str(word)
-    at + w.len() <= data.len() && same(data[at..at + w.len()], w)
+// Texts arrive as views of their bytes. `std.bytes.of_str` would copy them, several times for each element.
+priv fn starts(data: [u8], at: u64, word: [u8]) -> bool {
+    at + word.len() <= data.len() && std.bytes.eq(data[at..at + word.len()], word)
 }
 
 priv fn parse(data: [u8]) -> Doc fails { Refused } {
@@ -50,7 +47,8 @@ priv fn parse(data: [u8]) -> Doc fails { Refused } {
     let at: u64 = 0
     while at < data.len() {
         if data[at] != '<' {
-            at += 1
+            // The settings of a plugin are megabytes between two elements.
+            at = std.bytes.find_byte(data, at, data.len(), '<')
             continue
         }
         at += 1
@@ -104,7 +102,7 @@ pub fn Doc.first(d: Doc, n: u32) -> u32 { d.nodes[n.to_u64()].child }
 
 pub fn Doc.next(d: Doc, n: u32) -> u32 { d.nodes[n.to_u64()].next }
 
-pub fn Doc.is(d: Doc, n: u32, name: str) -> bool {
+pub fn Doc.is(d: Doc, n: u32, name: [u8]) -> bool {
     let x = d.nodes[n.to_u64()]
     n != 0 && x.name_end - x.name == name.len().to_u32() && starts(d.data, x.name.to_u64(), name)
 }
@@ -115,7 +113,7 @@ pub fn Doc.name(d: Doc, n: u32) -> str {
 }
 
 // The first child with this name, 0 for none.
-pub fn Doc.child(d: Doc, n: u32, name: str) -> u32 {
+pub fn Doc.child(d: Doc, n: u32, name: [u8]) -> u32 {
     let c = d.first(n)
     while c != 0 && !d.is(c, name) { c = d.next(c) }
     c
@@ -123,10 +121,14 @@ pub fn Doc.child(d: Doc, n: u32, name: str) -> u32 {
 
 // Follows names separated by `/`, taking the first of each. 0 when a step is missing.
 pub fn Doc.find(d: Doc, n: u32, path: str) -> u32 {
+    let names: [u8] = path
     let c = n
-    for name in path.split("/") {
-        c = d.child(c, name)
+    let from: u64 = 0
+    while from <= names.len() {
+        let to = std.bytes.find_byte(names, from, names.len(), '/')
+        c = d.child(c, names[from..to])
         if c == 0 { return 0 }
+        from = to + 1
     }
     c
 }
@@ -143,9 +145,9 @@ pub fn Doc.all(d: Doc, n: u32, name: str) -> Vec<u32> {
     found
 }
 
-// An attribute with its entities replaced; empty when missing or not text.
-pub fn Doc.attr(d: Doc, n: u32, name: str) -> str {
-    if n == 0 { return "" }
+// An attribute as it stands in the file; empty when missing.
+fn Doc.written(d: Doc, n: u32, name: str) -> [u8] {
+    if n == 0 { return d.data[0..0] }
     let x = d.nodes[n.to_u64()]
     let at = x.name_end.to_u64()
     let end = x.end.to_u64()
@@ -155,19 +157,25 @@ pub fn Doc.attr(d: Doc, n: u32, name: str) -> str {
         while at < end && d.data[at] != '=' { at += 1 }
         let to = at
         while at < end && d.data[at] != '"' && d.data[at] != '\'' { at += 1 }
-        if at >= end { return "" }
+        if at >= end { break }
         let quote = d.data[at]
         let value = at + 1
         at += 1
         while at < end && d.data[at] != quote { at += 1 }
-        if to - from == name.len() && starts(d.data, from, name) {
-            let text = std.text.from_utf8_slice(d.data[value..at]) catch { std.Malformed => return "" }
-            return if text.contains("&") { unescape(text) } else { text }
-        }
+        if to - from == name.len() && starts(d.data, from, name) { return d.data[value..at] }
         at += 1
     }
-    ""
+    d.data[0..0]
 }
+
+// An attribute with its entities replaced; empty when missing or not text.
+pub fn Doc.attr(d: Doc, n: u32, name: str) -> str {
+    let text = std.text.from_utf8_slice(d.written(n, name)) catch { std.Malformed => return "" }
+    if text.contains("&") { unescape(text) } else { text }
+}
+
+// An attribute that is a number. Sets have millions of them, so none is copied first.
+pub fn Doc.amount(d: Doc, n: u32, name: str) -> Option<f64> { finite(d.written(n, name)) }
 
 // The words inside an element that holds them as hexadecimal UTF-16, up to the first zero. Empty for anything else.
 pub fn Doc.wide_text(d: Doc, n: u32) -> str {
@@ -224,11 +232,16 @@ pub fn Doc.text(d: Doc, n: u32, path: str) -> str {
     d.forced.get_cloned(x) ?? d.attr(x, "Value")
 }
 
-priv fn number(text: str) -> Option<f64> {
-    let x = std.num.parse_f64(text) catch { std.Malformed => return .None }
+priv fn number(text: str) -> Option<f64> { finite(text) }
+
+priv fn finite(text: [u8]) -> Option<f64> {
+    let x = std.num.parse_f64_bytes(text) catch { std.Malformed => return .None }
     if x.is_finite() { .Some(x) } else { .None }
 }
 
-pub fn Doc.num(d: Doc, n: u32, path: str) -> Option<f64> { number(d.text(n, path)) }
+pub fn Doc.num(d: Doc, n: u32, path: str) -> Option<f64> {
+    let x = d.find(n, path)
+    if d.forced.get_view(x) is .Some(text) { number(text) } else { d.amount(x, "Value") }
+}
 
 pub fn Doc.on(d: Doc, n: u32, path: str) -> bool { d.text(n, path) == "true" }

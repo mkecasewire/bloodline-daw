@@ -35,11 +35,43 @@ const tone = (hz, level, rate, frames) => Int16Array.from({ length: frames }, (_
 const TONES = [300, 500, 700, 900]
 const REGIONS = [[0, 59, 0, 63], [0, 59, 64, 127], [60, 127, 0, 63], [60, 127, 64, 127]]
 
+/** The checksum of an Ogg page, whose own place in the page counts as 0. */
+function pageSum(page) {
+  let sum = 0
+  page.forEach((byte, i) => {
+    sum ^= (i >= 22 && i < 26 ? 0 : byte) << 24
+    for (let bit = 0; bit < 8; bit++) sum = (sum << 1) ^ (sum < 0 ? 0x04c11db7 : 0)
+  })
+  return sum >>> 0
+}
+
+/** An Ogg page. `ends` is how many frames there are up to its end. */
+function oggPage(flags, number, ends, body) {
+  const sizes = [...Array(Math.floor(body.length / 255)).fill(255), body.length % 255]
+  const page = join(text('OggS'), Uint8Array.of(0, flags), Uint32Array.of(ends, 0, 7, number, 0), Uint8Array.of(sizes.length, ...sizes), body)
+  new DataView(page.buffer).setUint32(22, pageSum(page), true)
+  return page
+}
+
+/** Pages as in an SF3 file, except that they hold plain samples: Node cannot decode Vorbis. `EXTRA` frames fill the last block. */
+const EXTRA = 100
+function ogg(samples, rate) {
+  const head = join(Uint8Array.of(1), text('vorbis'), new Uint8Array(4), Uint8Array.of(1), Uint32Array.of(rate), new Uint8Array(14))
+  const all = join(samples, new Int16Array(EXTRA).fill(20000))
+  const pages = [oggPage(2, 0, 0, head)]
+  for (let at = 0; at < all.length; at += 60000) {
+    const last = at + 60000 >= all.length
+    pages.push(oggPage(last ? 4 : 0, pages.length, last ? samples.length : at / 2 + 30000, all.subarray(at, at + 60000)))
+  }
+  return join(...pages)
+}
+
 /** An SF2 file with two sounds. The first plays the four tones at 24 kHz, the second one that must not be loaded. */
-function sf2({ frames = LOW } = {}) {
-  const gap = 46
+function sf2({ frames = LOW, packed = false, own = 24000, late = 0 } = {}) {
+  const gap = packed ? 0 : 46
   const sounds = [...TONES, 1500].map((hz) => tone(hz, 0.5, 24000, frames))
-  const smpl = join(...sounds.flatMap((data) => [data, new Int16Array(gap)]))
+  const pages = packed ? sounds.map((data) => ogg(data, own)) : []
+  const smpl = packed ? join(...pages) : join(...sounds.flatMap((data) => [data, new Int16Array(gap)]))
   const presets = ['Test Keys', 'Other']
   const phdr = join(...[...presets, 'EOP'].map((name, i) => join(label(name), u16(i, 0, i), new Uint8Array(12))))
   const pbag = u16(0, 0, 1, 0, 2, 0)
@@ -57,13 +89,19 @@ function sf2({ frames = LOW } = {}) {
   ibag.push(igen.length / 2, 0)
   igen.push(0, 0)
   const shdr = [...sounds, null].map((_, i) => {
+    if (packed) {
+      // Places count in bytes, and the loop from the start of the recording.
+      const at = pages.slice(0, i).reduce((n, x) => n + x.length, 0)
+      const end = at + (pages[i]?.length ?? 0) - 1 + late
+      return join(label(`s${i}`), Uint32Array.of(at, end, 2400, 2400 + 12000, 24000), Uint8Array.of(60, 0), u16(0, 0x11))
+    }
     const at = i * (frames + gap)
     // Loops hold whole cycles of every tone.
     return join(label(`s${i}`), Uint32Array.of(at, at + frames, at + 2400, at + 2400 + 12000, 24000), Uint8Array.of(60, 0), u16(0, 1))
   })
   const body = join(
     text('sfbk'),
-    chunk('LIST', join(text('INFO'), chunk('ifil', u16(2, 1)))),
+    chunk('LIST', join(text('INFO'), chunk('ifil', u16(packed ? 3 : 2, 1)))),
     chunk('LIST', join(text('sdta'), chunk('smpl', smpl))),
     chunk('LIST', join(text('pdta'), chunk('phdr', phdr), chunk('pbag', pbag), chunk('pmod', new Uint8Array(10)), chunk('pgen', pgen),
       chunk('inst', inst), chunk('ibag', Uint16Array.from(ibag)), chunk('imod', new Uint8Array(10)), chunk('igen', Uint16Array.from(igen)), chunk('shdr', join(...shdr)))),
@@ -217,6 +255,90 @@ function steps({ x, handle }) {
   }
 }
 
+/** Stands for the decoder of a browser: it gives the whole last block, and checks what it got. */
+async function decodeOgg(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  const view = new DataView(bytes.buffer)
+  const found = []
+  for (let at = 0; at < bytes.length;) {
+    const parts = bytes[at + 26]
+    const body = at + 27 + parts
+    const next = bytes.subarray(at + 27, body).reduce((n, x) => n + x, body)
+    assert.equal(view.getUint32(at + 22, true), pageSum(bytes.subarray(at, next)), 'the checksum of a page')
+    // Chrome drops frames of short recordings at the mark for the end.
+    assert.equal(bytes[at + 5] & 4, 0)
+    if (at) found.push(bytes.slice(body, next))
+    at = next
+  }
+  const words = new Int16Array(join(...found).buffer)
+  const rate = view.getUint32(40, true)
+  return { rate, channels: [Float32Array.from(words, (x) => x / 32768)] }
+}
+
+test('the made-up Ogg pages have the checksums of real ones', async () => {
+  const file = await readFile(new URL('../tools/tone.sf3', import.meta.url))
+  const at = file.indexOf('OggS')
+  const end = at + 28 + file[at + 27]
+  assert.equal(file.readUInt32LE(at + 22), pageSum(file.subarray(at, end)))
+})
+
+test('an SF3 file plays like the SF2 file it was made from, with its loops', async () => {
+  const plain = await openApp()
+  const compressed = await openApp()
+  for (const [app, options] of [[plain, {}], [compressed, { packed: true }]]) {
+    const found = await readInstrument([named(options.packed ? 'test.sf3' : 'test.sf2', sf2(options))])
+    assert(app.open(found))
+    const step = steps(app)
+    step.click(720, step.top + 74 + 12)
+    await loadSampled(found.source, { ...app.song, decode: decodeOgg })
+  }
+  assert.deepEqual(compressed.samples().map((s) => [s.name, s.rate, s.frames]), TONES.map((_, i) => [`Test Keys: s${i}`, 24000, LOW]))
+  for (const [key, velocity] of [[48, 0.2], [72, 0.9]]) assert.deepEqual(await hear(compressed, key, velocity), await hear(plain, key, velocity))
+})
+
+test('an SF3 file counts in the rate of its tables, and its ends may lie a byte late', async () => {
+  const app = await openApp()
+  const found = await readInstrument([named('test.sf3', sf2({ packed: true, own: 48000, late: 1 }))])
+  assert(app.open(found))
+  const step = steps(app)
+  step.click(720, step.top + 74 + 12)
+  await loadSampled(found.source, { ...app.song, decode: decodeOgg })
+  assert.deepEqual(app.samples().map((s) => [s.rate, s.frames]), TONES.map(() => [24000, LOW]))
+  await checkTones(app)
+})
+
+test('an SF3 file that the browser cannot decode, or too large for memory, says so', async () => {
+  const app = await openApp()
+  const found = await readInstrument([named('test.sf3', sf2({ packed: true }))])
+  const choose = () => {
+    assert(app.open(found))
+    const step = steps(app)
+    step.click(720, step.top + 74 + 12)
+  }
+  choose()
+  await assert.rejects(loadSampled(found.source, { ...app.song, decode: async () => Promise.reject(Error('no')) }), /compressed \(Ogg Vorbis\), and this browser cannot read them/)
+  assert.deepEqual(app.samples(), [])
+  choose()
+  // The length is in the last page of each recording, so nothing is decoded to find out.
+  let decoded = 0
+  const huge = { ...app.song, rate: 1e9, decode: async () => decoded++ }
+  await assert.rejects(loadSampled(found.source, huge), /was not loaded: its recordings need about \d+ MB/)
+  assert.equal(decoded, 0)
+})
+
+test('a damaged recording of an SF3 file is left out, and the others play', async () => {
+  const app = await openApp()
+  const file = sf2({ packed: true })
+  // The first recording is no Ogg file any more.
+  file[Buffer.from(file).indexOf('OggS')] = 0
+  const found = await readInstrument([named('test.sf3', file)])
+  assert(app.open(found))
+  const step = steps(app)
+  step.click(720, step.top + 74 + 12)
+  await loadSampled(found.source, { ...app.song, decode: decodeOgg })
+  assert.deepEqual(app.samples().map((s) => s.name), [1, 2, 3].map((i) => `Test Keys: s${i}`))
+})
+
 test('an SFZ folder plays by key and loudness with the loops of its recordings', async () => {
   const app = await openApp()
   const found = await readInstrument(sfzFolder())
@@ -294,6 +416,24 @@ test('damaged files are refused without a trap', async () => {
     const found = await readInstrument([named('a/a.sfz', Uint8Array.from(broken, (c) => c.charCodeAt(0)))])
     app.open(found)
     assert.equal(app.song.needs(), null)
+  }
+  assert.deepEqual(app.samples(), [])
+})
+
+test('a damaged SF3 file is refused without a trap', async () => {
+  const app = await openApp()
+  const good = sf2({ frames: 2400, packed: true })
+  const step = steps(app)
+  for (let at = 20; at < good.length; at += at > good.length - 1200 ? 3 : 499) {
+    const bad = good.slice()
+    bad[at] = 255
+    try {
+      const found = await readInstrument([named('a.sf3', bad)])
+      if (app.open(found)) step.click(720, step.top + 74 + 12)
+      await loadSampled(found.source, { ...app.song, decode: async () => ({ rate: RATE, channels: [new Float32Array(4800)] }), finish: () => false })
+    } catch (error) {
+      assert.ok(!(error instanceof WebAssembly.RuntimeError) && !(error instanceof RangeError), error.stack)
+    }
   }
   assert.deepEqual(app.samples(), [])
 })

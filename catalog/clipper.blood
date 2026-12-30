@@ -1,0 +1,60 @@
+/// Clipper settings and factory presets in saved order.
+namespace catalog
+
+/// Highest peak level allowed through, in dB.
+pub const CLIP_CEILING: u32 = 0
+/// Softness of the curve approaching the ceiling, from hard (0) to soft (100), in percent.
+pub const CLIP_KNEE: u32 = 1
+/// Input gain pushed into the ceiling, in dB.
+pub const CLIP_DRIVE: u32 = 2
+/// Oversampling factor, a place in `CLIP_OVERSAMPLES`.
+pub const CLIP_OVERSAMPLE: u32 = 3
+/// Keep peaks between samples under the ceiling as well (0 off, 1 on).
+pub const CLIP_TRUE_PEAK: u32 = 4
+/// Clip left and right apart or together, a place in `CLIP_LINKS`.
+pub const CLIP_LINK: u32 = 5
+/// Play only what is cut off instead of the clipped sound (0 off, 1 on).
+pub const CLIP_DELTA: u32 = 6
+/// Dry and wet balance, in percent. Zero passes the delayed dry signal unchanged.
+pub const CLIP_MIX: u32 = 7
+/// Number of parameters.
+pub const CLIP_PARAMS: u32 = 8
+
+/// Oversampling choices by number.
+pub const CLIP_OVERSAMPLES: [str; 2] = ["4x", "8x"]
+/// Switch choices by number.
+pub const CLIP_SWITCH: [str; 2] = ["Off", "On"]
+/// Stereo linking choices by number.
+pub const CLIP_LINKS: [str; 2] = ["Apart", "Together"]
+
+/// One clipper setting in saved order.
+pub fn clipper_param(index: u32) -> Option<Param> {
+    match index {
+        CLIP_CEILING => .Some(knob("Ceiling", "dB", -24.0, 0.0, -0.3))
+        CLIP_KNEE => .Some(knob("Knee", "%", 0.0, 100.0, 20.0))
+        CLIP_DRIVE => .Some(knob("Drive", "dB", 0.0, 24.0, 0.0))
+        CLIP_OVERSAMPLE => .Some(choice("Oversampling", 1.0, 0.0))
+        CLIP_TRUE_PEAK => .Some(choice("True peak", 1.0, 0.0))
+        CLIP_LINK => .Some(choice("Stereo link", 1.0, 1.0))
+        CLIP_DELTA => .Some(choice("Hear cut", 1.0, 0.0))
+        CLIP_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        _ => .None
+    }
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct ClipperSound {
+    pub name: str
+    pub values: [f64; 8]
+}
+
+/// Six starting points for drum peaks, soft glue, parallel grit and true-peak safety.
+pub const CLIPPER_SOUNDS: [ClipperSound; 6] = [
+    //                                          ceil, knee, drive, os,  tp,  link, delta, mix
+    ClipperSound { name: "Drum bus punch",     values: [-0.3, 20.0,  3.0, 0.0, 0.0, 1.0, 0.0, 100.0] }
+    ClipperSound { name: "Hard snare peaks",   values: [-1.0,  0.0,  6.0, 1.0, 0.0, 1.0, 0.0, 100.0] }
+    ClipperSound { name: "Soft glue",          values: [-1.5, 80.0,  4.0, 0.0, 0.0, 1.0, 0.0,  80.0] }
+    ClipperSound { name: "True peak safety",   values: [-1.0, 15.0,  0.0, 1.0, 1.0, 1.0, 0.0, 100.0] }
+    ClipperSound { name: "Parallel grit",      values: [-3.0, 40.0, 12.0, 1.0, 0.0, 0.0, 0.0,  35.0] }
+    ClipperSound { name: "Gentle master trim", values: [-0.3, 30.0,  1.5, 1.0, 1.0, 1.0, 0.0, 100.0] }
+]

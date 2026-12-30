@@ -1,0 +1,179 @@
+/// Writing an instrument as an SFZ file, and its zones back as numbers.
+namespace multisample
+
+/// A recording of a written instrument: its path beside the SFZ file, and its frames per second.
+pub struct Written { pub path: str, pub rate: f64 }
+
+/// An SFZ file, and what the format has no place for.
+pub struct SfzFile { pub text: str, pub lost: Vec<str> }
+
+/// The first controller that a slider gets. The wheel is 1.
+priv const FIRST_SLIDER: u64 = 20
+/// The first number that the format leaves free for curves of a file.
+priv const FIRST_CURVE: u64 = 7
+
+/// The numbers of an instrument that `read_zones` gave.
+pub fn write_zones(zones: [Placed], choices: Choices) -> Vec<f64> {
+    let out = if choices.whole { choice_words(choices) } else { [] }
+    for p in zones {
+        let words = zone_words(p.zone, 1.0, .None)
+        let loops = words[10] >= 2.0
+        for (at, x) in [(8u64, p.start), (9, p.end), (11, if loops { p.loop_start } else { 0.0 }), (12, if loops { p.loop_end } else { 0.0 })] {
+            words[at] = if x.is_finite() { limit(x, 0.0, MAX_TIME) } else { 0.0 }
+        }
+        for x in words { out.push(x) }
+        push_more(mut out, p.zone)
+    }
+    out
+}
+
+/// A name that can stand in a path of an SFZ file and in a ZIP.
+pub fn safe_name(name: str) -> str {
+    let out = ""
+    for c in name.chars() {
+        // Letters that mean something in an SFZ file or a path.
+        let bad = c < 32 || [34u32, 36, 42, 47, 58, 60, 61, 62, 63, 92, 124].any({ x => x == c })
+        if bad { out.push("_") } else { out.push_scalar(c) }
+        if out.len() >= 100 { break }
+    }
+    let plain = out.trim().clone()
+    if plain.is_empty() || plain.starts_with(".") { "Sound $plain" } else { plain }
+}
+
+/// Writes the zones as SFZ. `recordings` has as many as the zones name.
+pub fn write_sfz(zones: [Placed], choices: Choices, recordings: [Written]) -> SfzFile {
+    let out = "// Made with Bloodline\n"
+    let lost: Vec<str> = []
+    // Controllers in the order in which the reader numbers them again.
+    let numbers = [if c == 0 { 1u64 } else { FIRST_SLIDER + c - 1 } for c in 0..MAX_SLIDERS + 1]
+    let wheel_taken = zones.any({ p => p.zone.gates.view_of().any({ g => g.source == 0 }) || p.zone.routes.view_of().any({ r => r.source == 0 }) || (p.zone.trigger == .Control && p.zone.turned.source == 0) })
+    if !choices.sliders.is_empty() { out.push("<control>\n") }
+    for i in 0..choices.sliders.len() {
+        let s: view Slider = choices.sliders[i]
+        if s.wheel && !wheel_taken { numbers[i + 1] = 1 }
+        if s.pedal { numbers[i + 1] = PEDAL }
+        out.push("set_hdcc${numbers[i + 1]}=${s.start}\n")
+        if !s.name.is_empty() { out.push("label_cc${numbers[i + 1]}=${safe_name(s.name)}\n") }
+    }
+    for i in 0..choices.curves.len() {
+        out.push("<curve>curve_index=${FIRST_CURVE + i}")
+        for k in 0..choices.curves[i].len() { out.push(" v$k=${choices.curves[i][k]}") }
+        out.push("\n")
+    }
+    if !choices.styles.is_empty() { out.push("<global>\nsw_default=${choices.styles[std.num.min(choices.style, choices.styles.len() - 1)].key}\n") }
+    for p in zones {
+        if p.zone.recording >= recordings.len() { continue }
+        write_zone(mut out, p, choices, recordings[p.zone.recording], numbers, mut lost)
+    }
+    SfzFile { text: out, lost }
+}
+
+priv fn frames(seconds: f64, rate: f64) -> u64 { std.f64.round(seconds * rate).to_u64() }
+
+priv fn push_setting(mut out: str, name: str, value: f64, usual: f64) { if value != usual { out.push(" $name=$value") } }
+
+priv fn write_zone(mut out: str, p: Placed, choices: Choices, to: Written, numbers: [u64], mut lost: Vec<str>) {
+    let z: view Zone = p.zone
+    out.push("<region> sample=${to.path}\n")
+    // Only whole keys can be a root, so the rest of it goes to the tuning.
+    let root = std.f64.clamp(std.f64.round(z.root), 0.0, 127.0)
+    let tune = z.tune + (root - z.root) * z.key_track
+    let steps = if std.f64.abs(tune) > 9600.0 { std.f64.clamp(std.f64.trunc(tune / 100.0), -127.0, 127.0) } else { 0.0 }
+    out.push(" lokey=${z.key_low} hikey=${z.key_high} pitch_keycenter=${root.to_u8()}")
+    push_setting(mut out, "lovel", z.velocity_low.to_f64(), 0.0)
+    push_setting(mut out, "hivel", z.velocity_high.to_f64(), 127.0)
+    push_setting(mut out, "transpose", steps, 0.0)
+    push_setting(mut out, "tune", tune - 100.0 * steps, 0.0)
+    push_setting(mut out, "pitch_keytrack", z.key_track, 100.0)
+    if p.start > 0.0 { out.push(" offset=${frames(p.start, to.rate)}") }
+    if p.end > 0.0 { out.push(" end=${std.u64.saturating_sub(frames(p.end, to.rate), 1)}") }
+    out.push(" loop_mode=${match z.loop_kind { .OneShot => "one_shot", .Always => "loop_continuous", .UntilRelease => "loop_sustain", .Off | .FromFile => "no_loop" }}")
+    if z.loop_kind == .Always || z.loop_kind == .UntilRelease {
+        out.push(" loop_start=${frames(p.loop_start, to.rate)}")
+        let end = if p.loop_end > 0.0 { p.loop_end } else { p.end }
+        if end > 0.0 { out.push(" loop_end=${std.u64.saturating_sub(frames(end, to.rate), 1)}") }
+    }
+    // The format allows an amplitude of 100 times.
+    let louder = if z.gain > 100.0 { 40.0 } else { 0.0 }
+    push_setting(mut out, "volume", louder, 0.0)
+    push_setting(mut out, "amplitude", if louder > 0.0 { z.gain } else { z.gain * 100.0 }, 100.0)
+    push_setting(mut out, "pan", z.pan * 100.0, 0.0)
+    push_setting(mut out, "amp_veltrack", z.velocity_depth * 100.0, 100.0)
+    if z.velocity_curve != 2.0 && z.velocity_depth != 0.0 && !lost.contains("the curve of the velocity") { lost.push("the curve of the velocity") }
+    write_envelope(mut out, "ampeg", z.amp)
+    if z.pitch_depth != 0.0 {
+        push_setting(mut out, "pitcheg_depth", z.pitch_depth, 0.0)
+        write_envelope(mut out, "pitcheg", z.pitch_envelope)
+    }
+    if z.filter is .Some(f) {
+        let kind = match f.kind { .Low1 => "lpf_1p", .Low2 => "lpf_2p", .Low4 => "lpf_4p", .Low6 => "lpf_6p", .High1 => "hpf_1p", .High2 => "hpf_2p", .High4 => "hpf_4p", .High6 => "hpf_6p", .Band2 => "bpf_2p", .Notch2 => "brf_2p"
+            .Band1 => "bpf_1p", .Notch1 => "brf_1p", .All1 => "apf_1p", .Comb => "comb", .LowShelf => "lsh", .HighShelf => "hsh" }
+        out.push(" fil_type=$kind cutoff=${f.cutoff} fil_keycenter=${std.f64.round(f.key_center).to_u8()}")
+        push_setting(mut out, "resonance", f.resonance, 0.0)
+        push_setting(mut out, "fil_gain", f.gain, 0.0)
+        push_setting(mut out, "fileg_depth", f.depth, 0.0)
+        push_setting(mut out, "fil_keytrack", f.key_track, 0.0)
+        push_setting(mut out, "fil_veltrack", f.velocity, 0.0)
+        write_envelope(mut out, "fileg", f.envelope)
+    }
+    push_setting(mut out, "group", z.group.to_f64(), 0.0)
+    push_setting(mut out, "off_by", z.stopped_by.to_f64(), 0.0)
+    if z.round_length > 1 { out.push(" seq_length=${z.round_length} seq_position=${z.round_place + 1}") }
+    push_setting(mut out, "lorand", z.random_low, 0.0)
+    push_setting(mut out, "hirand", z.random_high, 1.0)
+    for (name, fade) in [("vel", z.velocity_fade), ("key", z.key_fade)] {
+        let .Some(c) = fade else { continue }
+        out.push(" xfin_lo$name=${c.in_low} xfin_hi$name=${c.in_high} xfout_lo$name=${c.out_low} xfout_hi$name=${c.out_high}")
+        if c.linear { out.push(" xf_${name}curve=gain") }
+    }
+    if z.trigger == .Control {
+        let n = numbers[std.num.min(z.turned.source.to_u64(), MAX_SLIDERS)]
+        out.push(" on_locc$n=${z.turned.low} on_hicc$n=${z.turned.high}")
+    } else if z.trigger != .Attack { out.push(" trigger=${match z.trigger { .Release => "release", .First => "first", _ => "legato" }}") }
+    push_setting(mut out, "rt_decay", z.release_loss, 0.0)
+    if z.held_key is .Some(k) { out.push(" sw_down=$k") }
+    if z.style is .Some(keys) {
+        out.push(" sw_lolast=${keys.0} sw_hilast=${keys.1}")
+        if choices.styles.find_index({ s => s.key == keys.0 }) is .Some(i) && !choices.styles[i].name.is_empty() { out.push(" sw_label=${safe_name(choices.styles[i].name)}") }
+    }
+    push_setting(mut out, "bend_up", z.bend_up, 200.0)
+    push_setting(mut out, "bend_down", z.bend_down, -200.0)
+    for i in 0..z.lfos.len() {
+        let l = z.lfos[i]
+        let name = "lfo0${i + 1}"
+        out.push(" ${name}_freq=${l.rate}")
+        push_setting(mut out, "${name}_delay", l.delay, 0.0)
+        push_setting(mut out, "${name}_fade", l.fade, 0.0)
+        out.push(" ${name}_wave=${match l.shape { .Triangle => 0u8, .Sine => 1, .Square => 3, .Rise => 6, .Fall => 7 }}")
+        push_setting(mut out, "${name}_pitch", l.pitch, 0.0)
+        push_setting(mut out, "${name}_cutoff", l.cutoff, 0.0)
+        push_setting(mut out, "${name}_volume", l.volume, 0.0)
+    }
+    for r in z.routes {
+        let lfo = "lfo0${r.lfo + 1}"
+        let (name, scale): (str, f64) = match r.target {
+            .Pitch => ("pitch", 1.0), .Volume => ("volume", 1.0), .Amplitude => ("amplitude", 100.0), .Pan => ("pan", 100.0), .Cutoff => ("cutoff", 1.0)
+            .Attack => ("ampeg_attack", 1.0), .Decay => ("ampeg_decay", 1.0), .Release => ("ampeg_release", 1.0)
+            .LfoPitch => ("${lfo}_pitch", 1.0), .LfoCutoff => ("${lfo}_cutoff", 1.0), .LfoVolume => ("${lfo}_volume", 1.0), .LfoRate => ("${lfo}_freq", 1.0)
+        }
+        let n = numbers[std.num.min(r.source.to_u64(), MAX_SLIDERS)]
+        out.push(" ${name}_oncc$n=${r.amount * scale}")
+        if r.curve != 0 { out.push(" ${name}_curvecc$n=${FIRST_CURVE + r.curve.to_u64() - 1}") }
+    }
+    for g in z.gates {
+        let n = numbers[std.num.min(g.source.to_u64(), MAX_SLIDERS)]
+        let name = match g.kind { .Within => "", .FadeIn | .LineIn => "xfin_", .FadeOut | .LineOut => "xfout_" }
+        out.push(" ${name}locc$n=${g.low} ${name}hicc$n=${g.high}")
+    }
+    if z.gates.view_of().any({ g => g.kind == .LineIn || g.kind == .LineOut }) { out.push(" xf_cccurve=gain") }
+    out.push("\n")
+}
+
+priv fn write_envelope(mut out: str, name: str, e: Envelope) {
+    push_setting(mut out, "${name}_delay", e.delay, 0.0)
+    push_setting(mut out, "${name}_attack", e.attack, 0.0)
+    push_setting(mut out, "${name}_hold", e.hold, 0.0)
+    push_setting(mut out, "${name}_decay", e.decay, 0.0)
+    push_setting(mut out, "${name}_sustain", e.sustain * 100.0, 100.0)
+    push_setting(mut out, "${name}_release", e.release, 0.0)
+}

@@ -93,6 +93,7 @@ It has **Light**, **Dark**, **High contrast** and **The same as this computer**,
 | Set the beat, loop a section or fit a clip to the tempo | [Time and tempo](time.md) |
 | Try loops against the song | [Launching loops](launcher.md) |
 | Write a melody or a beat | [Writing notes](notes.md) |
+| Find the chords of a song, or write some without knowing theory | [Chords of the song](chords.md) |
 | Play with a computer keyboard or MIDI controller | [Play an instrument](playing.md) |
 | Pick a sound or load a sample | [Instruments](instruments.md) |
 | Play an SF2 or SFZ instrument | [SF2 and SFZ instruments](soundfonts.md) |
@@ -113,11 +114,10 @@ It has **Light**, **Dark**, **High contrast** and **The same as this computer**,
 - Your songs live in this browser only. [Back them up](storage.md) to a file.
 - VST3 plugins need the companion app on a Windows computer. VST2 plugins and plugins on macOS or Linux are not supported. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
 - How far a pitch bend goes on a VST3 plugin is set in the plugin itself.
-- While you play by hand or a launcher cell plays, a VST3 plugin does not hear its sidechain track. A plugin can listen to one track only.
+- While you play by hand or a launcher cell plays, a VST3 plugin, or a **Compressor** in front of one, does not hear its sidechain track. A plugin can listen to one track only.
 - Audio clips that follow the tempo cannot play while the tempo slides, and are cut at tempo jumps. Loops in the launcher do follow slides.
-- Time signatures only cover **2/4** to **7/4** (whole quarter notes in each bar).
 - Hardware MIDI synths cannot be exported, frozen or bounced directly. Record their audio return first.
-- Compressed SoundFonts (SF3), encrypted instruments, comb or shelf filters, and editing zones in SF2/SFZ files are not supported.
+- Encrypted instruments, equalisers, and effects set in the file in SF2/SFZ files are not supported.
 - Safari does not support Web MIDI. Firefox cannot keep added sample folders across restarts without the companion app.
 - Screen reader announcements have not been tested with a real screen reader yet.
 - Ableton Live imports leave out some devices, groove randomisation, and some clip envelopes. See [From Ableton Live](ableton.md).

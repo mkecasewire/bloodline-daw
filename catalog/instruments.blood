@@ -173,10 +173,10 @@ pub const SAMPLED_VELOCITY: u32 = 2
 pub const SAMPLED_LEVEL: u32 = 3
 /// The playing style until a key chooses another: its place in the list of the instrument.
 pub const SAMPLED_STYLE: u32 = 4
-/// The first of eight sliders for controllers that the file names. Those the instrument does not have do nothing.
+/// The first of the sliders for controllers that the file names. Those the instrument does not have do nothing.
 pub const SAMPLED_SLIDER: u32 = 5
 /// How many of them there are.
-pub const SAMPLED_SLIDERS: u32 = 8
+pub const SAMPLED_SLIDERS: u32 = 32
 
 /// Attack is a straight line to full level. Decay and release are the time to fall by 60 dB.
 priv const SYNTH_PARAMS: [Param; 47] = [
@@ -264,7 +264,7 @@ priv const SAMPLER_PARAMS: [Param; 32] = [
     Param { name: "Reverse", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
 ]
 
-priv const SAMPLED_PARAMS: [Param; 13] = [
+priv const SAMPLED_PARAMS: [Param; 37] = [
     Param { name: "Tune", unit: "cents", min: -2400.0, max: 2400.0, default: 0.0 },
     Param { name: "Release length", unit: "x", min: 0.1, max: 10.0, default: 1.0 },
     Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 1.0 },
@@ -278,6 +278,30 @@ priv const SAMPLED_PARAMS: [Param; 13] = [
     Param { name: "Slider 6", unit: "", min: 0.0, max: 1.0, default: 0.0 },
     Param { name: "Slider 7", unit: "", min: 0.0, max: 1.0, default: 0.0 },
     Param { name: "Slider 8", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 9", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 10", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 11", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 12", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 13", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 14", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 15", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 16", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 17", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 18", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 19", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 20", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 21", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 22", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 23", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 24", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 25", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 26", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 27", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 28", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 29", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 30", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 31", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 32", unit: "", min: 0.0, max: 1.0, default: 0.0 },
 ]
 
 /// The setting of a kind that says what pressing a held key harder does. The others always get a little vibrato, except
@@ -287,6 +311,7 @@ pub fn pressure_setting(kind: u32) -> Option<u32> {
         SYNTH => .Some(SYNTH_PRESSURE)
         FM => .Some(FM_PRESSURE)
         WAVETABLE => .Some(WT_PRESSURE)
+        ACID => .Some(ACID_PRESSURE)
         _ => .None
     }
 }
