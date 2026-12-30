@@ -30,6 +30,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Play rhythms and melodies in steps.** Hold a chord and **Step pattern** plays it in up to 32 steps with rests, ties, accents and
   rolls, before any instrument. Start from one of twelve patterns or draw your own: choose **+ Add**, then **Step pattern** under
   **Notes**. [Effects of the track](app) Read more in [Play and record](playing.md).
+- **Start every effect from ready settings.** Open a compressor, an equaliser, a reverb or any other effect, click **Default** above its
+  controls and choose what you need, such as **Even out a voice** or **Drums: hit harder**. Effects on notes have them too. Read
+  more in [Mixing](mixing.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make a synth or a drum speak.** The new effect **Vowels** says "ah" or "yoy", moved by hand, in time with the song or by the

@@ -159,6 +159,20 @@ Settings, movement, the track that a sidechain follows and the settings of a VST
 along while **Move automation with clips** is on. If following that track would send sound round in a circle, the effect
 goes back to its own sound, and the line at the bottom says so.
 
+## Start from ready settings
+
+Every built-in effect but **Room** has settings to start from, and so do the effects on notes. Open the effect and click the
+button at the right above its controls: it says **Default** until you choose something. The names say what each is for, such as **Even out a
+voice** for the compressor, **Drums: live room** for the reverb or **Slapback** for the delay. **Undo** brings back what you
+had. After a change of your own the button says **Modified**.
+
+- They are a start. How far **Threshold** should go depends on how loud your track is, so adjust that first.
+- Settings that you save with **Save sound…** stand first in the list.
+- **Eighths**, **Dotted eighth** and the other named echoes fit the tempo at the start of the song. Choose them again after you
+  change the tempo.
+- **Make room for a track** needs that track under **Follows**. It keeps the track that you chose before.
+- **For a return** plays only the room, for a reverb that several tracks share.
+
 ## Compare two settings
 
 Every effect and instrument has two settings, **A** and **B**, at the top right of its panel. Press **B** for a second

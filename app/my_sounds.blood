@@ -188,7 +188,7 @@ pub fn Model.sound_total(m: Model, x: session.Device) -> u32 { m.own_for(x).len(
 pub fn Model.sound_place(m: Model, x: session.Device) -> Option<u32> {
     let own = m.own_for(x)
     if own.find_index({ k => m.holds(x, m.own.book.sounds[k].devices[0]) }) is .Some(i) { return .Some(i.to_u32()) }
-    if current_sound(x) is .Some(i) && m.kit_holds(x, i) { .Some(own.len().to_u32() + i) } else { .None }
+    if m.start_now(x) is .Some(i) && m.kit_holds(x, i) { .Some(own.len().to_u32() + i) } else { .None }
 }
 
 /// The name of a sound in that list and the message that chooses it.
@@ -208,7 +208,8 @@ pub fn Model.sound_label(m: Model, x: session.Device) -> str {
     }
     for k in m.own_for(x) { if m.holds(x, m.own.book.sounds[k].devices[0]) { return m.own.book.sounds[k].name.clone() } }
     if x.plugin.is_some() { return "Sounds" }
-    if x.params == [p.default for p in catalog.params(x.kind)] { "Default" } else { "Modified" }
+    if x.params == [p.default for p in catalog.params(x.kind)] { return "Default" }
+    if m.start_now(x) is .Some(i) && catalog.preset(x.kind, i) is .Some(p) { p.name } else { "Modified" }
 }
 
 // Saving
@@ -566,8 +567,9 @@ pub fn sound_commands(mut v: ui.View<Msg>, label: str, chain: bool, w: f64) {
 /// The button of an effect that shows its sound and opens their list.
 pub fn effect_sound(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let name = m.sound_label(x)
+    let list: Menu = if catalog.preset_count(x.kind) > 0 { .Instrument { menu: .Sounds { first: 0 } } } else { .MySounds { view: .List { chain: false, first: 0 } } }
     group(mut v, "sound") { mut v =>
-        value_button(mut v, "list", "Sound of ${device_name(x)}", name, .Field, 128.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .MySounds { view: .List { chain: false, first: 0 } } })
+        value_button(mut v, "list", "Sound of ${device_name(x)}", name, .Field, 128.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: list })
     }
 }
 

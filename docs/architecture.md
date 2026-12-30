@@ -1332,7 +1332,8 @@ seconds were heard with the settings as they are, so that an old sound never set
 The instrument tab (`app/instrument.blood`) targets the same track before its effects. It shares the setting
 controls and edit gestures in `app/devices.blood`. Only the tab, settings page, pad and layer selection belong
 to the view. The session owns the instrument, its sample slots and parameter values. Matching those values
-to a preset restores its displayed name after load or undo. A preset, a file assignment with its pad source,
+to a preset restores its displayed name after load or undo. The settings that effects start from are in
+`catalog/effect_presets.blood`; `app/effect_sounds.blood` fits echoes named after a note length to the tempo at beat 0. A preset, a file assignment with its pad source,
 or a change to the sampler window and its dependent points is one session edit.
 
 Track heights and folding are part of the view: they are neither saved nor undone. While a drag scrolls the lanes, the app
