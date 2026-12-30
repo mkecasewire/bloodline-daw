@@ -49,5 +49,7 @@ taller. Click a value, type and press **Enter**. **Start** moves the clip. **End
 **Length** trim its right edge. In 4/4, `3.1.1` means the start of bar 3, while a length of
 `2.0.0` means two whole bars. Enter fades in seconds.
 
-On the right, drag a track name up or down to change the order. Double-click the name to
-rename the track. Its triangle opens a menu with colours, **Duplicate** and **Delete**.
+On the right, drag a track name up or down to change the order. Double-click it to
+open the track's effects at the bottom. **Clip** there shows the track's clip at the start marker,
+or else its first one. To rename the track, click its name and press **F2**, or right-click it.
+Its triangle opens a menu with colours, **Duplicate** and **Delete**.

@@ -319,9 +319,12 @@ fn Engine.play_strip(mut e: Engine, i: u64, n: u64) {
         return
     }
     let leaving = e.jump is .Some(_)
-    let notes = e.current.plan.notes[e.current.plan.note_rows[i]..e.current.plan.note_rows[i + 1]]
-    if e.moved || e.landed || woke {
-        let late = (e.landed || woke) && !leaving
+    // While a cell plays, the notes of the song are silent and its held keys are let go.
+    let turned = e.take_turned(i)
+    let last = if e.on_song(i) { e.current.plan.note_rows[i + 1] } else { e.current.plan.note_rows[i] }
+    let notes = e.current.plan.notes[e.current.plan.note_rows[i]..last]
+    if e.moved || e.landed || woke || turned {
+        let late = (e.landed || woke || turned) && !leaving
         e.players[slot].compare(notes, e.pos, late, to_frame(LATE_S, e.rate))
     }
     e.players[slot].play(notes, e.pos, leaving, e.samples, mut e.mix_l[0..n], mut e.mix_r[0..n])
