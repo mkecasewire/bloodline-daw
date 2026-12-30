@@ -1,0 +1,86 @@
+/// Stereo phase correlation and per-channel RMS level meter.
+namespace meter
+
+// Exponential moving average time constant in seconds (300 ms, standard broadcast/DAW ballistics).
+priv const STEREO_TAU_S: f64 = 0.300
+// Threshold below which tiny residuals are flushed to zero to avoid denormals and noise-floor drift.
+priv const STEREO_DENORM: f64 = 1.0e-30
+
+/// Running bias-corrected exponential moving average of stereo power and cross-product.
+@derive(Copy)
+priv struct StereoMeter {
+    alpha: f64
+    e_l: f64
+    e_r: f64
+    e_lr: f64
+    w: f64
+}
+
+/// Creates a stereo meter configured for `rate` Hz.
+priv fn stereo_new(rate: f64) -> StereoMeter {
+    let alpha = 1.0 - std.f64.exp(-1.0 / (STEREO_TAU_S * rate))
+    StereoMeter { alpha, e_l: 0.0, e_r: 0.0, e_lr: 0.0, w: 0.0 }
+}
+
+/// Clears accumulated stereo state without allocating.
+@budget(max_heap_allocs: 0)
+priv fn stereo_reset(mut m: StereoMeter) {
+    m.e_l = 0.0
+    m.e_r = 0.0
+    m.e_lr = 0.0
+    m.w = 0.0
+}
+
+/// Feeds sanitized left and right channels one sample at a time (block-size independent).
+@budget(max_heap_allocs: 0)
+priv fn stereo_feed(mut m: StereoMeter, left: [f32], right: [f32]) {
+    let n = std.num.min(left.len(), right.len())
+    let alpha = m.alpha
+    let e_l = m.e_l
+    let e_r = m.e_r
+    let e_lr = m.e_lr
+    let w = m.w
+    for i in 0..n {
+        let l = left[i].to_f64()
+        let r = right[i].to_f64()
+        e_l += alpha * (l * l - e_l)
+        e_r += alpha * (r * r - e_r)
+        e_lr += alpha * (l * r - e_lr)
+        w += alpha * (1.0 - w)
+        if e_l < STEREO_DENORM { e_l = 0.0 }
+        if e_r < STEREO_DENORM { e_r = 0.0 }
+        if std.f64.abs(e_lr) < STEREO_DENORM { e_lr = 0.0 }
+    }
+    m.e_l = e_l
+    m.e_r = e_r
+    m.e_lr = e_lr
+    m.w = w
+}
+
+/// Instantaneous stereo phase correlation in `[-1.0, 1.0]`, or `0.0` if either channel is silent.
+@budget(max_heap_allocs: 0)
+priv fn stereo_correlation(m: StereoMeter) -> f32 {
+    if m.e_l <= STEREO_DENORM || m.e_r <= STEREO_DENORM { return 0.0 }
+    // Take square roots separately so extreme finite inputs never overflow `e_l * e_r`.
+    let denom = std.f64.sqrt(m.e_l) * std.f64.sqrt(m.e_r)
+    if !(denom > STEREO_DENORM) || !std.f64.is_finite(denom) || !std.f64.is_finite(m.e_lr) {
+        return 0.0
+    }
+    let r = m.e_lr / denom
+    if !std.f64.is_finite(r) { return 0.0 }
+    std.f64.clamp(r, -1.0, 1.0).to_f32()
+}
+
+/// Bias-corrected left-channel RMS level in dBFS, floored at `FLOOR_DB`.
+@budget(max_heap_allocs: 0)
+priv fn stereo_left_db(m: StereoMeter) -> f32 {
+    if m.w <= STEREO_DENORM { return FLOOR_DB }
+    power_to_db(m.e_l / m.w)
+}
+
+/// Bias-corrected right-channel RMS level in dBFS, floored at `FLOOR_DB`.
+@budget(max_heap_allocs: 0)
+priv fn stereo_right_db(m: StereoMeter) -> f32 {
+    if m.w <= STEREO_DENORM { return FLOOR_DB }
+    power_to_db(m.e_r / m.w)
+}
