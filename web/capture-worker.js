@@ -16,9 +16,11 @@ export async function createPlayer({ wasm, rate }) {
 
     /** The first `frames` of a plan as two channels, without the delay of its effects. */
     play(plan, frames) {
-      // The second stop also forgets what still rings.
-      engine.x.bl_stop(engine.handle)
-      engine.x.bl_stop(engine.handle)
+      // The second stop also forgets what still rings. Each needs a moment, in which the sound fades out.
+      for (let stop = 0; stop < 2; stop++) {
+        engine.x.bl_stop(engine.handle)
+        engine.render(BLOCK)
+      }
       const code = engine.plan(plan)
       if (code) throw Error(`the engine refused the notes (code ${code})`)
       if (!engine.x.bl_play(engine.handle, 0)) throw Error('the engine could not play the notes')

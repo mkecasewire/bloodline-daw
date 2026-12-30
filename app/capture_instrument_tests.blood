@@ -28,14 +28,14 @@ priv fn Rig.recorded(mut r: Rig) -> (Vec<u32>, Vec<f64>) {
 test "the panel offers the keys and the length that the track plays, and says how large it gets" {
     let (r, _) = with_synth()
     let c = r.m.copying
-    assert (c.low, c.high, c.step, c.layers) == (48, 64, 3, 3) && c.hold == 1.0
+    assert (c.low, c.high, c.step, c.layers) == (48, 64, 3, 3) && c.hold == 1.25
     r.press_button("Record every 4 semitones")
     r.press_button("Velocities 2 velocities")
-    // 48, 52, 56, 60 and 64, at 2 velocities, each 1 s with a tail of 2 s.
+    // 48, 52, 56, 60 and 64, at 2 velocities, each 1.25 s with a tail of 2 s.
     let size = r.m.copy_size()
-    assert size.notes == 10 && size.bytes == 10.0 * 3.0 * r.m.host.rate * 8.0
+    assert size.notes == 10 && size.bytes == 10.0 * 3.25 * r.m.host.rate * 8.0
     r.press_button("Make the copy")
-    assert asked(mut r) == "240:1" && r.m.copy_request().contains("\"keys\":[48,52,56,60,64],\"velocities\":[32,96],\"hold\":1.0")
+    assert asked(mut r) == "240:1" && r.m.copy_request().contains("\"keys\":[48,52,56,60,64],\"velocities\":[32,96],\"hold\":1.25")
     r.redraw()
     assert r.controls("Stop").len() == 1 && r.m.copy_text() == "Sampled copy: 0 of 10"
 }
@@ -92,7 +92,7 @@ test "without its effects the copy keeps them, and a recording plays at its own 
     let .Some(run) = r.m.copying.run else { assert false; return }
     let zone = copy_zone(run, 0, 51, 0, 0.5, 0.25, false)
     let v = run.layers[0].to_f64() / 127.0
-    assert std.f64.abs(zone.gain * (1.0 - 0.5 * (1.0 - v * v)) - 1.0) < 0.000001 && zone.amp.release == 0.25
+    assert std.f64.abs(0.5 * zone.gain * (1.0 - 0.5 * (1.0 - v * v)) - 1.0) < 0.000001 && zone.amp.release == 0.25
     // The lowest recording serves all keys below it, the others only those around them.
     assert (zone.key_low, zone.key_high) == (50, 52) && copy_zone(run, 0, 48, 0, 0.5, 0.25, false).key_low == 0
     // One channel comes from both sides at equal power.

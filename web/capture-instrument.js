@@ -184,20 +184,23 @@ export function createCapture({ app, audio, wasm, player = workerPlayer, newEngi
       const long = []
       for (const velocity of ask.velocities) long.push(await note(key, velocity, ask.hold))
       const short = await note(key, ask.short_velocity, ask.short_hold)
-      const [soft, loud] = [long[0], long.at(-1)]
+      const loud = long.at(-1)
       if (peakOf(loud.channels) <= loud.silence) continue
       const off = Math.round(ask.short_hold * loud.rate)
       const release = releaseOf(short.channels, loud.channels, off, Math.round(Math.min(ask.hold, ask.short_hold + ask.tail) * loud.rate), loud.rate)
-      const depth =
-        long.length > 1
-          ? depthOf(loudness(soft.channels, 0, Math.round(ask.hold * loud.rate)) / loudness(loud.channels, 0, Math.round(ask.hold * loud.rate)), ask.velocities[0], ask.velocities.at(-1))
-          : depthOf(loudness(short.channels, 0, off) / loudness(loud.channels, 0, off), ask.short_velocity, ask.velocities[0])
+      const held = long.map(({ channels, rate }) => loudness(channels, 0, Math.round(ask.hold * rate)))
+      // Between two layers the level goes from one to the other. A single one is compared with the short note.
+      const depth = (layer) => {
+        if (long.length === 1) return depthOf(loudness(short.channels, 0, off) / loudness(loud.channels, 0, off), ask.short_velocity, ask.velocities[0])
+        const low = Math.min(layer, long.length - 2)
+        return depthOf(held[low] / held[low + 1], ask.velocities[low], ask.velocities[low + 1])
+      }
       for (const [layer, one] of long.entries()) {
         const channels = trimmed(one.channels, one.rate, one.silence)
         if (!channels) continue
         bytes += channels.length * channels[0].byteLength
         if (bytes > ask.most_bytes) throw Error(TOO_LARGE)
-        recordings.push({ name: `${ask.name}: ${keyName(key)}${long.length > 1 ? ` ${ask.velocities[layer]}` : ''}`, sample: { rate: one.rate, channels }, row: [key, layer, depth, release] })
+        recordings.push({ name: `${ask.name}: ${keyName(key)}${long.length > 1 ? ` ${ask.velocities[layer]}` : ''}`, sample: { rate: one.rate, channels }, row: [key, layer, depth(layer), release] })
       }
     }
     if (!recordings.length) throw Error('nothing was heard from the instrument')

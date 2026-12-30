@@ -222,7 +222,8 @@ priv fn Model.fit_copy(mut m: Model, track: u32) {
         if !known { c.low = catalog.DRUM_FIRST; c.high = catalog.DRUM_FIRST + catalog.DRUM_PADS - 1 }
         c.step = 1
     } else if c.step == 1 { c.step = 3 }
-    if longest > 0.0 { c.hold = tidy_hold(longest * 60.0 / m.tempo_here().bpm) }
+    // A little longer than the longest note, so that every one is let go before its recording is.
+    if longest > 0.0 { c.hold = tidy_hold(longest * 60.0 / m.tempo_here().bpm + 0.25) }
     if c.hold > 8.0 { c.hold = 8.0 }
     m.copying = c
 }
@@ -418,6 +419,7 @@ pub fn Model.finish_copy(mut m: Model, samples: [u32], rows: [f64]) -> u32 {
         return 0
     }
     m.song.commit()
+    if m.menu is .CopySound { m.menu = .None }
     m.heights.remove(made)
     m.set_height(made, m.height(r.track))
     m.notice = "The sampled copy of ${r.name} is on a new track below it. The original is muted."
@@ -439,8 +441,9 @@ priv fn copy_zone(r: CopyRun, recording: u64, key: u32, layer: u64, depth: f64, 
     // At its own velocity the recording is as loud as it was, whatever the level follows between the layers.
     let v = r.layers[layer].to_f64() / 127.0
     let follows = 1.0 - depth * (1.0 - std.f64.pow(v, zone.velocity_curve))
-    // The instrument plays one channel at equal power from both sides.
-    zone.gain = std.f64.min(1000.0, (if mono { std.f64.sqrt(2.0) } else { 1.0 }) / std.f64.max(0.001, follows))
+    // The instrument plays one channel at equal power from both sides, and starts at the usual level.
+    let level = if catalog.param(catalog.SAMPLED, catalog.SAMPLED_LEVEL) is .Some(p) { p.default } else { 1.0 }
+    zone.gain = std.f64.min(1000.0, (if mono { std.f64.sqrt(2.0) } else { 1.0 }) / level / std.f64.max(0.002, follows))
     zone.amp.release = std.f64.clamp(release, 0.01, 60.0)
     zone
 }
