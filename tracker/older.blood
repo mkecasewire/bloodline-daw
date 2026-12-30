@@ -31,14 +31,14 @@ priv fn read_mod(data: [u8]) -> Module fails { Refused } {
     let .Some(channels) = mod_channels(data) else { fail Refused { reason: "This is not a module of the kinds MOD, S3M, XM or IT that can be read." } }
     let m = Module { kind: "MOD", title: text(data, 0, 20)?, channels }
     let length = std.num.min(byte(data, 950)?, 128).to_u64()
+    // FLT8 has two patterns of four channels side by side, and names each pair by the first of them.
+    let pairs = starts(data, 1080, "FLT8")
     let count: u64 = 0
     for k in 0..128u64 {
-        let p = data[952 + k]
+        let p = if pairs { data[952 + k] / 2 } else { data[952 + k] }
         if k < length { m.order.push(p) }
         count = std.num.max(count, p.to_u64() + 1)
     }
-    // FLT8 has two patterns of four channels side by side.
-    let pairs = starts(data, 1080, "FLT8")
     let size = 64 * channels * 4
     let at: u64 = 1084
     for k in 0..count {

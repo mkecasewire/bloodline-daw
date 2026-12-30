@@ -31,13 +31,19 @@ priv struct Cell { note: u8 = 255, player: u8 = 0, volume: u8 = 255, what: Do = 
 priv struct Pattern { rows: u64 = 64, cells: Vec<Cell> = [] }
 
 // A note while it is written down. Curves are in semitones from its key, and in volume from 0 to 64.
-priv struct Sung { player: u64, channel: u64, start: f64, end: f64, key: u8, pitch: Vec<Turn>, volume: Vec<Turn> }
+priv struct Sung {
+    player: u64, channel: u64, start: f64, end: f64, key: u8, pitch: Vec<Turn>, volume: Vec<Turn>
+    // From when it fades, and until when it would.
+    fades: Option<(f64, f64)>
+}
 
 priv struct Channel {
     player: u32 = 0
     sound: u64 = 0
     // The note that sounds, and where its pitch is and wants to be.
     now: Option<u64> = .None
+    // One that still fades.
+    fading: Option<u64> = .None
     first: f64 = 0.0
     pitch: f64 = 0.0
     goal: f64 = 0.0
@@ -68,16 +74,38 @@ priv fn rows_per_beat(speed: u32, tempo: u32) -> f64 {
     rows
 }
 
+// The same, but more or fewer where the song would else leave the tempos that Bloodline has.
+priv fn within_reach(usual: f64, speed: u32, tempo: u32) -> f64 {
+    let rows = usual
+    let pace = 24.0 * tempo.to_f64() / speed.to_f64()
+    while pace / rows > 400.0 { rows *= 2.0 }
+    while pace / rows < 20.0 { rows /= 2.0 }
+    rows
+}
+
+priv fn set_pace(c: Cell, mut speed: u32, mut tempo: u32) {
+    if c.what == .Speed && c.value > 0 { speed = c.value.to_u32() }
+    if c.what == .Tempo && c.value >= 32 { tempo = c.value.to_u32() }
+}
+
 priv fn play(mut m: Module) {
     let patterns = std.mem.replace(mut m.patterns, [])
     let order = m.order.clone()
     let s = Stage {}
     let channels = Vec.from_fn(m.channels) { _ => Channel {} }
     let (speed, tempo) = (std.num.max(m.speed, 1), std.num.max(m.tempo, 32))
-    let per_beat = rows_per_beat(speed, tempo)
+    // Many songs set both in their first row.
+    for x in order {
+        if x.to_u64() >= patterns.len() { continue }
+        let p: view Pattern = patterns[x.to_u64()]
+        for c in p.cells[0..std.num.min(p.cells.len(), m.channels)] { set_pace(c, mut speed, mut tempo) }
+        break
+    }
+    let usual = rows_per_beat(speed, tempo)
     let seen: Vec<Vec<bool>> = [[] for _ in order]
     let (place, row, beat, played) = (0u64, 0u64, 0.0f64, 0u64)
     let bpm: f64 = 0.0
+    let per_beat = usual
     while place < order.len() && played < MAX_ROWS && s.notes.len() < MAX_NOTES {
         if order[place].to_u64() >= patterns.len() { place += 1; row = 0; continue }
         let p: view Pattern = patterns[order[place].to_u64()]
@@ -94,13 +122,13 @@ priv fn play(mut m: Module) {
         if !p.cells.is_empty() {
             let cells = p.cells[row * m.channels..(row + 1) * m.channels]
             for c in cells {
-                if c.what == .Speed && c.value > 0 { speed = c.value.to_u32() }
-                if c.what == .Tempo && c.value >= 32 { tempo = c.value.to_u32() }
+                set_pace(c, mut speed, mut tempo)
                 if c.what == .Tempo && c.value < 32 { s.miss("tempo slides") }
                 if c.what == .Wait { wait = std.num.max(wait, c.value.to_u32()) }
                 if c.what == .Jump { next = .Some((c.value.to_u64(), if next is .Some(x) { x.1 } else { 0 })) }
                 if c.what == .Break { next = .Some((if next is .Some(x) { x.0 } else { place + 1 }, c.value.to_u64())) }
             }
+            per_beat = within_reach(usual, speed, tempo)
             let long = (1 + wait).to_f64() / per_beat
             for k in 0..cells.len() {
                 let c = cells[k]
@@ -142,7 +170,20 @@ priv fn play(mut m: Module) {
 // Ends the note of a channel.
 priv fn stop(mut s: Stage, mut c: Channel, beat: f64) {
     if c.now is .Some(n) { s.notes[n].end = std.f64.max(beat, s.notes[n].start) }
+    if c.fading is .Some(n) { s.notes[n].end = std.f64.max(std.f64.min(beat, s.notes[n].end), s.notes[n].start) }
     c.now = .None
+    c.fading = .None
+}
+
+// Lets the key of a note go. It fades as its instrument says, until the next note of the channel.
+priv fn let_go(m: Module, mut s: Stage, mut c: Channel, beat: f64, tick: f64) {
+    let n = c.now ?? return
+    let tail = m.players[s.notes[n].player].tail * tick
+    stop(mut s, mut c, beat)
+    if tail <= 0.0 { return }
+    s.notes[n].end = beat + tail
+    s.notes[n].fades = .Some((beat, beat + tail))
+    c.fading = .Some(n)
 }
 
 priv fn write_pitch(mut s: Stage, c: Channel, beat: f64, pitch: f64) {
@@ -169,7 +210,9 @@ priv fn slid(m: Module, c: Channel, pitch: f64, steps: f64) -> f64 {
     if m.linear { return std.f64.clamp(pitch + steps / 16.0, -60.0, 180.0) }
     let rate = if c.sound < m.sounds.len() { m.sounds[c.sound].rate } else { 8363.0 }
     let period = 428.0 * 8363.0 / rate * std.f64.pow(2.0, (60.0 - pitch) / 12.0)
-    let to = std.f64.max(period - steps, 1.0)
+    // The players stop at the ends of what the chip can play, unless a note began beyond them.
+    let (low, high) = if m.kind == "MOD" { (113.0f64, 856.0f64) } else { (28.0f64, 27392.0f64) }
+    let to = std.f64.clamp(period - steps, std.f64.min(low, period), std.f64.max(high, period))
     std.f64.clamp(pitch + 12.0 * std.f64.log2(period / to), -60.0, 180.0)
 }
 
@@ -200,7 +243,7 @@ priv fn sing(m: Module, mut s: Stage, mut c: Channel, k: u64, cell: Cell, row: f
                     c.first = pitch
                     c.pitch = pitch
                     c.turn = 0.0
-                    s.notes.push(Sung { player: c.player.to_u64() - 1, channel: k, start: at, end: at, key: cell.note, pitch: [], volume: [] })
+                    s.notes.push(Sung { player: c.player.to_u64() - 1, channel: k, start: at, end: at, key: cell.note, pitch: [], volume: [], fades: .None })
                 }
             }
         }
@@ -209,7 +252,8 @@ priv fn sing(m: Module, mut s: Stage, mut c: Channel, k: u64, cell: Cell, row: f
     if cell.player > 0 && c.sound < m.sounds.len() { c.volume = m.sounds[c.sound].volume }
     if cell.volume != NO_VOLUME { c.volume = std.f64.min(cell.volume.to_f64(), 64.0) }
     if cell.what == .Volume { c.volume = std.f64.min(cell.value.to_f64(), 64.0) }
-    if cell.note == NOTE_OFF || cell.note == NOTE_CUT || cell.note == NOTE_FADE { stop(mut s, mut c, at) }
+    if cell.note == NOTE_CUT { stop(mut s, mut c, at) }
+    if cell.note == NOTE_OFF || cell.note == NOTE_FADE { let_go(m, mut s, mut c, at, tick) }
     write_volume(mut s, c, at)
     act(m, mut s, mut c, cell.what, cell.value, at, tick, speed)
     act(m, mut s, mut c, cell.also, cell.amount, at, tick, speed)
@@ -257,7 +301,7 @@ priv fn act(m: Module, mut s: Stage, mut c: Channel, what: Do, value: u8, at: f6
             if value.to_u32() < speed { c.volume = 0.0; write_volume(mut s, c, at + value.to_f64() * tick) }
             return
         }
-        .Off => { if value.to_u32() < speed { stop(mut s, mut c, at + value.to_f64() * tick) }; return }
+        .Off => { if value.to_u32() < speed { let_go(m, mut s, mut c, at + value.to_f64() * tick, tick) }; return }
         .FadeUpOnce => fade_once = value.to_f64()
         .FadeDownOnce => fade_once = -value.to_f64()
         .Fade | .GlideFade | .VibratoFade | .AnyFade => {
@@ -296,55 +340,76 @@ priv fn act(m: Module, mut s: Stage, mut c: Channel, what: Do, value: u8, at: f6
 priv fn write_lines(mut m: Module, notes: [Sung]) {
     let by_player: Vec<Vec<u64>> = [[] for _ in m.players]
     for k in 0..notes.len() { by_player[notes[k].player].push(k) }
-    let (bends, levels) = (0u64, 0u64)
+    let (bends, levels, fades) = (0u64, 0u64, 0u64)
     for i in 0..by_player.len() {
         let list = by_player[i].clone()
         list.sort_by { a, b => if notes[a].start < notes[b].start { .Less } else if notes[a].start > notes[b].start { .Greater } else { a.cmp(b) } }
         let line = Line { player: i }
         let (busy, side) = (0.0f64, 0.0f64)
+        // Where the wheel and the fader stand after the note before.
+        let (wheel, fader) = (0.0f64, 1.0f64)
         for k in 0..list.len() {
             let n: view Sung = notes[list[k]]
             let peak: f64 = 0.0
             for x in n.volume { peak = std.f64.max(peak, x.value) }
-            let length = n.end - n.start
-            if peak <= 0.0 || length <= 0.0 { continue }
-            let alone = n.start >= busy - 0.0001 && (k + 1 == list.len() || notes[list[k + 1]].start >= n.end - 0.0001)
-            busy = std.f64.max(busy, n.end)
             // Silence at the end needs no note.
             let last = n.volume[n.volume.len() - 1]
-            if last.value == 0.0 { length = std.f64.max(last.beat - n.start, 0.001) }
-            let fader = if n.channel < m.faders.len() { m.faders[n.channel] } else { 1.0 }
+            let end = if last.value == 0.0 { std.f64.min(n.end, last.beat) } else { n.end }
+            if peak <= 0.0 || end <= n.start { continue }
+            let next = if k + 1 < list.len() { notes[list[k + 1]].start } else { std.f64.INFINITY }
+            let alone = n.start >= busy - NEAR && next >= end - NEAR
+            // Without a fader of its own, a note ends where it would begin to fade.
+            let fade = if alone { n.fades } else { Option<(f64, f64)>.None }
+            if !alone && n.fades is .Some(f) && f.0 < end {
+                fades += 1
+                end = std.f64.max(f.0, n.start + 0.001)
+                alone = n.start >= busy - NEAR && next >= end - NEAR
+            }
+            busy = std.f64.max(busy, end)
             let sounding = n.volume.len() - if last.value == 0.0 { 1 } else { 0 }
-            let moves = false
+            let moves = fade.is_some()
             for x in n.volume[0..sounding] { if x.value != peak { moves = true } }
             let loud = if moves && !alone { n.volume[0].value } else { peak }
             if loud <= 0.0 { loud = peak }
-            line.notes.push(Key { start: n.start, length, key: n.key, velocity: std.f64.clamp(loud / 64.0 * fader * m.level, 0.01, 1.0) })
+            let share = if n.channel < m.faders.len() { m.faders[n.channel] } else { 1.0 }
+            line.notes.push(Key { start: n.start, length: end - n.start, key: n.key, velocity: std.f64.clamp(loud / 64.0 * share * m.level, 0.01, 1.0) })
             if n.channel < m.sides.len() { side += m.sides[n.channel] }
-            if moves {
-                if alone { write_steps(mut line.levels, n.volume, n.start, n.start + length, peak, 1.0) } else { levels += 1 }
+            if moves && !alone { levels += 1 }
+            let first = n.volume[0].value / peak
+            move_to(mut line.levels, mut fader, n.start, if moves && alone { first } else { 1.0 })
+            if moves && alone {
+                for x in n.volume { if x.beat > n.start && x.beat < end { move_to(mut line.levels, mut fader, x.beat, x.value / peak) } }
+                // A straight line down, as far as the note gets.
+                if fade is .Some((from, to)) && from < end {
+                    line.levels.push(Turn { beat: from, value: fader })
+                    fader *= std.f64.clamp((to - end) / (to - from), 0.0, 1.0)
+                    line.levels.push(Turn { beat: end, value: fader })
+                }
             }
-            if !n.pitch.is_empty() { if alone { write_steps(mut line.bends, n.pitch, n.start, n.end, 1.0, 0.0) } else { bends += 1 } }
+            if !n.pitch.is_empty() && !alone { bends += 1 }
+            move_to(mut line.bends, mut wheel, n.start, 0.0)
+            if alone { for x in n.pitch { if x.beat < end { move_to(mut line.bends, mut wheel, std.f64.max(x.beat, n.start), x.value) } } }
         }
         if line.notes.is_empty() { continue }
+        // Back to rest once all is over.
+        move_to(mut line.levels, mut fader, std.f64.max(busy, m.beats), 1.0)
+        move_to(mut line.bends, mut wheel, std.f64.max(busy, m.beats), 0.0)
         line.pan = std.f64.clamp(side / line.notes.len().to_f64(), -1.0, 1.0)
         m.lines.push(move line)
     }
     m.miss("slides and vibrato of notes that others overlap", bends)
     m.miss("moves of the volume of notes that others overlap", levels)
+    m.miss("slow fades after the key of notes that others overlap", fades)
 }
 
-// Each value holds until the next, and after the note comes `rest`.
-priv fn write_steps(mut out: Vec<Turn>, xs: [Turn], start: f64, end: f64, share: f64, rest: f64) {
-    let last = rest
-    let first = true
-    for x in xs {
-        let beat = std.f64.max(x.beat, start)
-        if beat >= end { break }
-        if x.beat > start || !first { out.push(Turn { beat, value: last }) }
-        last = x.value / share
-        out.push(Turn { beat, value: last })
-        first = false
-    }
-    if last != rest { out.push(Turn { beat: end, value: last }); out.push(Turn { beat: end, value: rest }) }
+// Beats closer than this are the same.
+priv const NEAR: f64 = 0.0001
+
+// A jump of a curve to a value, where it stays. It happens as a note begins, not as the one before ends, so nothing that dies away
+// is heard louder or bent.
+priv fn move_to(mut out: Vec<Turn>, mut now: f64, beat: f64, value: f64) {
+    if value == now { return }
+    out.push(Turn { beat, value: now })
+    out.push(Turn { beat, value })
+    now = value
 }

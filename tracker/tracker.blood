@@ -55,6 +55,8 @@ pub struct Player {
     priv keys: Vec<(u32, u8)> = []
     priv gain: f64 = 1.0
     priv amp: Option<multisample.Envelope> = .None
+    // How many ticks a note fades after its key is let go.
+    priv tail: f64 = 0.0
 }
 
 /// A note. Its loudness is a share of the loudest.
@@ -319,14 +321,17 @@ priv fn zones_of(m: Module, i: u64) -> Vec<multisample.Zone> {
             loop_kind: if s.loop_end > 0 { .Always } else { .Off }
             loop_start: if s.loop_end > 0 { .Some(s.loop_start) } else { .None }, loop_end: if s.loop_end > 0 { .Some(s.loop_end) } else { .None }
             gain: s.gain * p.gain, pan: s.pan ?? 0.0, velocity_curve: 1.0
-            amp: p.amp ?? multisample.Envelope { release: 0.005 }
+            amp: p.amp ?? multisample.Envelope { release: RELEASE }
         })
     }
     out
 }
 
-// Points of a volume envelope: when, in ticks, and how loud from 0 to 1.
-priv fn envelope(points: [(f64, f64)], holds: Option<u64>, fade: f64, tempo: u32) -> multisample.Envelope {
+// A new note or a cut ends a note at once. The slow fade after a key-off is a move of the volume, see `Sung.fades`.
+priv const RELEASE: f64 = 0.005
+
+// Gives an instrument its volume envelope from points: when, in ticks, and how loud from 0 to 1.
+pub fn Player.shape(mut p: Player, points: [(f64, f64)], holds: Option<u64>, fade: f64, tempo: u32) {
     let tick = 2.5 / std.num.max(tempo, 32).to_f64()
     let top: u64 = 0
     for k in 0..points.len() { if points[k].1 > points[top].1 { top = k } }
@@ -338,8 +343,6 @@ priv fn envelope(points: [(f64, f64)], holds: Option<u64>, fade: f64, tempo: u32
     // The sampler's decay is the time to fall by 60 dB; the file has the time to the level where it holds.
     let falls = (points[rest].0 - points[flat].0) * tick
     let decay = if level >= 1.0 || falls <= 0.0 { 0.0 } else { falls * 60.0 / std.f64.min(60.0, -20.0 * std.f64.log10(std.f64.max(level, 0.001))) }
-    multisample.Envelope {
-        attack: points[top].0 * tick, hold: (points[flat].0 - points[top].0) * tick, decay, sustain: level
-        release: std.f64.clamp(if fade > 0.0 { fade * tick } else { (points[points.len() - 1].0 - points[rest].0) * tick }, 0.005, 60.0)
-    }
+    p.amp = .Some(multisample.Envelope { attack: points[top].0 * tick, hold: (points[flat].0 - points[top].0) * tick, decay, sustain: level, release: RELEASE })
+    p.tail = if fade > 0.0 { fade } else { points[points.len() - 1].0 - points[rest].0 }
 }

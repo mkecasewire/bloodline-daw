@@ -3,7 +3,7 @@
 namespace app
 
 /// Asks the host for a module, at 0; for its samples and then `app_tracker_build`, at 1; and to forget it, below 0.
-pub const TRACKER_FILE: u32 = 266
+pub const TRACKER_FILE: u32 = 278
 
 // Recordings outside these rates are played faster or slower instead.
 priv const LOWEST_RATE: f64 = 8000.0

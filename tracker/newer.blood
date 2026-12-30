@@ -89,7 +89,7 @@ priv fn read_xm_player(data: [u8], mut m: Module, mut at: u64) fails { Refused }
     if kind & 1 != 0 && points > 0 {
         let xs = [(word(data, h + 129 + k * 4)?.to_f64(), std.f64.min(word(data, h + 131 + k * 4)?.to_f64() / 64.0, 1.0)) for k in 0..points]
         let fade = word(data, h + 239)?.to_f64()
-        p.amp = .Some(envelope(in_time(xs), if kind & 2 != 0 { .Some(data[h + 227].to_u64()) } else { Option<u64>.None }, if fade > 0.0 { 32768.0 / fade } else { 0.0 }, m.tempo))
+        p.shape(in_time(xs), if kind & 2 != 0 { .Some(data[h + 227].to_u64()) } else { Option<u64>.None }, if fade > 0.0 { 32768.0 / fade } else { 0.0 }, m.tempo)
         if kind & 4 != 0 { m.miss("loops of envelopes", 1) }
     }
     if data[h + 234] & 1 != 0 { m.miss("envelopes that move from left to right", 1) }
@@ -205,9 +205,9 @@ priv fn read_it_player(data: [u8], mut m: Module, h: u64, newer: bool) fails { R
         let ticks = if fade > 0.0 { 1024.0 / fade } else { 0.0 }
         if kind & 1 != 0 && points > 0 {
             let xs = [(word(data, h + 311 + k * 3)?.to_f64(), std.num.min(data[h + 310 + k * 3], 64).to_f64() / 64.0) for k in 0..points]
-            p.amp = .Some(envelope(in_time(xs), if kind & 4 != 0 { .Some(data[h + 309].to_u64()) } else { Option<u64>.None }, ticks, m.tempo))
+            p.shape(in_time(xs), if kind & 4 != 0 { .Some(data[h + 309].to_u64()) } else { Option<u64>.None }, ticks, m.tempo)
             if kind & 2 != 0 { m.miss("loops of envelopes", 1) }
-        } else if fade > 0.0 { p.amp = .Some(envelope([(0.0, 1.0)], .None, ticks, m.tempo)) }
+        } else if fade > 0.0 { p.tail = ticks }
         if data[h + 386] & 1 != 0 { m.miss("envelopes that move from left to right", 1) }
         if data[h + 468] & 1 != 0 { m.miss("envelopes of pitch or filter", 1) }
         if data[h + 17] != 0 { m.miss("notes that ring on below the next", 1) }

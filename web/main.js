@@ -101,7 +101,7 @@ const EFFECT = {
   chooseDawproject: 222,
   buildDawproject: 223,
   exportDawproject: 224,
-  tracker: 266,
+  tracker: 278,
   chooseSampled: 177,
   chooseScala: 188,
   loadSampled: 178,
@@ -2707,7 +2707,7 @@ async function openTracker(file) {
   // The app refuses larger ones; this only keeps a wrong choice out of the memory.
   if (file.size > 64e6) throw Error('This module is too large.')
   const data = new Uint8Array(await file.arrayBuffer())
-  trackerFile = null
+  // A file that is refused leaves the preview of the one before.
   if (lend(exports, [new TextEncoder().encode(file.name), data], (...slices) => exports.app_tracker_open(handle, ...slices))) trackerFile = file
   ui.wake()
 }

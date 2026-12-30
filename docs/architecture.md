@@ -396,6 +396,18 @@ Its count begins with the song and, for a hand, again after each jump. What it h
 chord or `Effect.let_go`, which `Engine.stop` calls also while nothing plays. In a plan, held notes end with the last clip of the track
 or with the cell, so that what a track plays, and its frozen sound, depend on that track alone.
 
+Human touch (210, `notefx/human.blood`) spreads chords and makes small differences. Notes that start on one frame are a chord, and so are
+keys within 30 ms of its first. When the next chord begins, notes that still wait start at once. What chance decides comes from
+the seed, the beat and the key, so it is the same each time; while the song stands still the notes are counted instead.
+A plan runs effects at 60 beats a minute whatever the tempo, so `notefx.Time.pace` says the real one, for settings in milliseconds: that
+of the song where the block begins, for a launcher cell that of its row or else the first one of the song.
+
+Step pattern (209) keeps held keys as the arpeggiator does and plays up to 32 steps (`notefx/pattern.blood`). Each step is one
+setting, a whole number that `catalog.PatternStep` packs and `catalog.pattern_step` reads; every number in range is a step. Lanes move
+only the settings before `PATTERN_STEP`, because the numbers between two steps mean something else. Step `n` lies at `n` times its length
+in the song, whichever key was pressed when, and chance and the random direction depend on `n` and the seed alone. That is why a
+clip, a cell and keys played by hand agree. `app/step_pattern.blood` draws the grid.
+
 ## Crossfades in `session`
 
 - `crossfade(a, b, seconds)` blends two audio clips that touch, and `crossfades` lists the blends. The clips keep their places
@@ -1248,7 +1260,7 @@ storage, `44` find the companion app (0), start it (1) or open the page to downl
 SF2 and SFZ instruments use `177` to choose a file (0) or a folder (1) and `178` to load the recordings of the chosen sound;
 `179` is kept for them. See the [design](design/sampled-instruments.md).
 
-`266` chooses a tracker module (0), imports its samples and calls `app_tracker_build` (1), or forgets it (−1).
+`278` chooses a tracker module (0), imports its samples and calls `app_tracker_build` (1), or forgets it (−1).
 `240` chooses recordings for a new instrument, `243` does the work of `app_zones_job` with the number arg, and `244` saves what
 `app_zones_sfz` says as a ZIP. `Session.set_zones` changes the zones of an instrument, which makes new material: the host then
 reads a whole plan and uploads the recordings.

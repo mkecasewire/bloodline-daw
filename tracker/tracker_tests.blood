@@ -66,6 +66,29 @@ test "slides, vibrato and volume moves become bends and levels" {
     assert m.left_out.clone() == [LeftOut { name: "tremolo", uses: 1 }]
 }
 
+test "a note that is cut, slid to silence or replaced stops there, and stays quiet until the next" {
+    // Cut in the tick 3 of its row, slid down from 48 by 15 in each of 5 ticks, and followed by another.
+    let data = mod_file([0], [(0, 0, 0, 428, 1, 14, 0xC3), (0, 8, 0, 428, 1, 10, 0x0F), (0, 16, 0, 428, 1, 0, 0), (0, 20, 0, 214, 1, 0, 0), (0, 24, 0, 0, 0, 13, 0)], 8, 0, 0)
+    let m = read(data)?
+    let l: view Line = m.lines[0]
+    assert m.players[0].zones[0].amp.release <= 0.01
+    assert [n.start for n in l.notes] == [0.0, 2.0, 4.0, 5.0]
+    assert std.f64.abs(l.notes[0].length - 0.125) < 0.0001 && std.f64.abs(l.notes[1].length - 4.0 / 24.0) < 0.0001 && l.notes[2].length == 1.0
+    // The volume does not come back while a note may still die away.
+    for x in l.levels { if x.value == 1.0 { assert (x.beat >= 2.0 && x.beat < 2.05) || x.beat >= 4.0 } }
+}
+
+test "slides stop at the highest note of the chip, and a speed in the first row counts for the beat" {
+    let slide = read(mod_file([0], [(0, 0, 0, 120, 1, 1, 9), (0, 1, 0, 0, 0, 13, 0)], 8, 0, 0))?
+    let top = 0.0f64
+    for x in slide.lines[0].bends { top = std.f64.max(top, x.value) }
+    assert std.f64.abs(top - 12.0 * std.f64.log2(428.0 / 113.0) + 22.0) < 0.0001
+    let fast = read(mod_file([0], [(0, 0, 0, 428, 1, 15, 1), (0, 63, 1, 428, 1, 0, 0)], 8, 0, 0))?
+    // 50 rows in a second.
+    assert std.f64.abs(fast.beats * 60.0 / fast.tempos[0].bpm - 64.0 / 50.0) < 0.0001
+    assert fast.tempos.len() == 1 && fast.tempos[0].bpm <= 400.0
+}
+
 test "a delayed note begins later" {
     let m = read(mod_file([0], [(0, 0, 0, 428, 1, 14, 0xD3), (0, 1, 0, 428, 1, 14, 0xD9)], 8, 0, 0))?
     assert m.lines[0].notes.len() == 1
@@ -199,12 +222,16 @@ test "an XM file gives an instrument of two samples with an envelope" {
     assert zones[1].tune == 1250.0
     let amp = zones[0].amp
     assert std.f64.abs(amp.attack - 10.0 * 2.5 / 120.0) < 0.0001 && std.f64.abs(amp.sustain - 0.5) < 0.0001
-    assert std.f64.abs(amp.release - 32.0 * 2.5 / 120.0) < 0.0001
+    assert amp.release <= 0.01
     // Half way down in the time that the file says: 6 dB in 20 ticks.
     assert std.f64.abs(amp.decay * 6.0206 / 60.0 - 20.0 * 2.5 / 120.0) < 0.001
     let keys = m.lines[0].notes.clone()
     assert keys.len() == 2
-    assert (keys[0].start, keys[0].length, keys[0].key) == (0.0, 0.5, 60)
+    assert (keys[0].start, keys[0].length, keys[0].key) == (0.0, 0.75, 60)
+    // The key goes up at 0.5 and it fades for 32 ticks, or 4/3 of a beat, but the next note ends it sooner.
+    let fades = m.lines[0].levels.clone()
+    assert fades[0] == Turn { beat: 0.5, value: 1.0 } && fades[1].beat == 0.75 && std.f64.abs(fades[1].value - 0.8125) < 0.0001
+    assert fades[2].beat == 0.75 && fades[3] == Turn { beat: 0.75, value: 1.0 }
     assert (keys[1].start, keys[1].length, keys[1].key) == (0.75, 1.25, 72)
     // Five ticks of a sixteenth of a semitone each, in steps of 16.
     let top = m.lines[0].bends.any({ x => std.f64.abs(x.value - 5.0) < 0.0001 })
@@ -262,7 +289,10 @@ test "an IT file gives notes that repeat what went before, and packed samples" {
         let keys = m.lines[0].notes.clone()
         assert keys.len() == 2
         assert (keys[0].start, keys[0].length, keys[0].key, keys[0].velocity) == (0.0, 0.25, 60, 0.5)
-        assert (keys[1].start, keys[1].length, keys[1].key, keys[1].velocity) == (0.25, 0.25, 60, 0.5)
+        // Off at 0.5, and then it fades for 4 ticks.
+        assert (keys[1].start, keys[1].key, keys[1].velocity) == (0.25, 60, 0.5) && std.f64.abs(keys[1].length - 0.25 - 1.0 / 6.0) < 0.0001
+        let end = m.lines[0].levels.any({ x => x.value == 0.0 && std.f64.abs(x.beat - 2.0 / 3.0) < 0.0001 })
+        assert end
         assert m.players[0].zones[0].root == 48.0
         assert m.players[0].name == "lead"
         let sound = m.sound(data, 0)
