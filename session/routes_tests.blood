@@ -80,8 +80,8 @@ test "what a plugin on a return hears comes through other returns too" {
         == [[FIRST_RENDER.to_f64(), 1.0, 4.0], [1.0, 0.0, 0.0], [4.0, 2.0, 0.0], [5.0, 2.0, 4.0]]
     assert words[12] == 2.0 && words[15] == 1.0
     // The echo is made first.
-    let list = s.plugin_list()
-    assert list.contains("\"device\":$echo,\"track\":4,\"level\":1001") && list.contains("\"device\":$device,\"track\":5,\"level\":1002")
+    let rows = rows_of(s)
+    assert rows[0].device == echo && rows[1].device == device && rows[0].level < rows[1].level && rows[0].bus && rows[1].bus
 }
 
 test "a render keeps the distance to what it follows, and one made before track delays is still good" {

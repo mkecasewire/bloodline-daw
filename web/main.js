@@ -8,8 +8,10 @@ import { connectListening } from './clip-listen.js'
 import { createBuiltin, createMaker } from './builtin.js'
 import { createSampleFolders } from './sample-folders.js'
 import { connectClipJobs } from './clip-job.js'
+import { resolveImportTempo } from './decode.js'
 import { DEMO_ORDER, startDemoPool } from './demo-worker.js'
 import { createControls } from './controls.js'
+import { readCover } from './cover.js'
 import { collection as webEffects } from './effects/collection.js'
 import { registerEdits } from './edits-worker.js'
 import { clipSpectrum } from './clip-spectrum.js'
@@ -41,7 +43,7 @@ import { openVideos } from './video-store.js'
 import { createOutput } from './output.js'
 import { createPlugins } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
-import { createRecorder, findTakes, startTake } from './recorder.js'
+import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
 import { createAppearance } from './appearance.js'
 import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled.js'
@@ -54,7 +56,9 @@ import { createSyncPanel } from './sync-panel.js'
 import { openTuner } from './tuner-panel.js'
 import { createMidiOut } from './midi-out.js'
 import { breathe, chunks, drainEffects, lend, planBpm, planSamples, pull } from './wasm.js'
-import { exportFilename, loadExportPrefs, saveExportPrefs } from './wav.js'
+import { pieceName, zipFiles } from './export-zip.js'
+import { filmFile, readFilm } from './film-export.js'
+import { exportFilename, loadExportPrefs, saveExportPrefs, tagsOf } from './wav.js'
 
 const EFFECT = {
   play: 1,
@@ -82,6 +86,7 @@ const EFFECT = {
   loadSampled: 178,
   measure: 14,
   measureFile: 15,
+  watch: 227,
   cancelExport: 16,
   preview: 20,
   stopPreview: 21,
@@ -136,6 +141,8 @@ const EFFECT = {
   countIn: 86,
   measureDelay: 87,
   hear: 190,
+  songSources: 211,
+  takeSound: 212,
   leaveLate: 191,
   clicks: 194,
   soundNote: 193,
@@ -147,6 +154,9 @@ const EFFECT = {
   stopCheck: 131,
   guide: 136,
   news: 206,
+  exportFilm: 225,
+  exportPicture: 226,
+  keepStandIns: 220,
   launch: 154,
   chooseMidi: 138,
   saveMidi: 139,
@@ -205,6 +215,7 @@ const picker = document.getElementById('files')
 const setPicker = document.getElementById('live-set')
 const folderPicker = document.getElementById('audio-folder')
 const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks' })
+const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
 
 let ui = null
@@ -739,6 +750,47 @@ const livePlay = createLivePlay({
   },
   report: show,
 })
+// Made before `watchSound`, whose timer asks it while a slow computer still starts the editor.
+const cellTake = createCellTake({
+  audio,
+  recorder: () => recorder,
+  delay: () => recordingDelay(),
+  liveTake,
+  app: {
+    request: () => pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_cell_take(ui.handle, ptr, length)),
+    routes: inputRoutes,
+    began: (joined) => ui.exports.app_cell_began(ui.handle, joined),
+    loop(ids, seconds) {
+      const made = lend(ui.exports, [Uint32Array.from(ids)], (ptr, length) => ui.exports.app_cell_loop(ui.handle, ptr, length, seconds))
+      ui.wake()
+      return made ? [...pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_cell_ids(ui.handle, ptr, length))] : []
+    },
+    done() {
+      ui.exports.app_cell_done(ui.handle)
+      refreshReload()
+      ui.wake()
+      settle(reopenInput())
+    },
+    accepted: (action, id, { frame, asked, beat }) => ui.exports.app_capture(ui.handle, LAUNCHES[action], id, frame, asked, beat),
+  },
+  importSample,
+  again(id, { channels }) {
+    if (!ui.exports.app_import_again(ui.handle, id)) return
+    for (const { parts } of chunks(channels)) {
+      lend(ui.exports, [parts[0], parts[1] ?? parts[0]], (left, n, right, m) => ui.exports.app_import_feed(ui.handle, id, left, n, right, m))
+    }
+  },
+  // Not at the next frame of the page, which may be hidden.
+  plan() {
+    stretches.sync()
+    syncPlugins()
+    audio.planChanged()
+  },
+  stop: () => audio.stop(),
+  keep: store.rescue,
+  store: keepRecordings,
+  report: show,
+})
 const output = createOutput({
   media: navigator.mediaDevices,
   context: audio.context,
@@ -853,6 +905,8 @@ try {
     )
   }
   if (settings.get('carryLanes') === false) opened.exports.app_carry(opened.handle, 0)
+  const standIns = settings.get('standIns')
+  if (standIns) lend(opened.exports, [new TextEncoder().encode(JSON.stringify(standIns))], (ptr, length) => opened.exports.app_use_stand_ins(opened.handle, ptr, length))
   const clicks = settings.get('clicks')
   if (clicks) opened.exports.app_use_clicks(opened.handle, clicks.level, clicks.sound, clicks.parts, clicks.time)
   const notesHeight = settings.get('notesHeight')
@@ -1018,6 +1072,10 @@ function perform(effect, argument) {
       return void (takeNotes = argument)
     case EFFECT.takeLoop:
       return void (loopEnd = argument)
+    case EFFECT.takeSound:
+      return void (takeSound = true)
+    case EFFECT.songSources:
+      return songSources()
     case EFFECT.cellTake:
       return argument === 0 ? cellTake.begin() : argument === 1 ? cellTake.finish() : cellTake.cancel()
     case EFFECT.record:
@@ -1028,7 +1086,7 @@ function perform(effect, argument) {
       delayTold = 0
       recorder?.monitor(argument > 0)
       return audio.hear(argument > 0
-        ? inputRoutes().map(({ track, channels }) => ({ track, left: channels[0], right: channels.at(-1) }))
+        ? inputRoutes().filter(({ song }) => !song).map(({ track, channels }) => ({ track, left: channels[0], right: channels.at(-1) }))
         : [])
     case EFFECT.clicks:
       return useClicks()
@@ -1049,6 +1107,10 @@ function perform(effect, argument) {
       const settings = JSON.parse(new TextDecoder().decode(raw))
       return startExport(settings)
     }
+    case EFFECT.exportFilm:
+      return checkFilm()
+    case EFFECT.exportPicture:
+      return argument ? setExportPicture(null) : picturePicker.click()
     case EFFECT.cancelExport:
       return cancelExport()
     case EFFECT.demo: {
@@ -1096,6 +1158,8 @@ function perform(effect, argument) {
       return enqueue(buildLiveSet)
     case EFFECT.measure:
       return audio.measure(argument)
+    case EFFECT.watch:
+      return audio.watch(argument)
     case EFFECT.measureFile:
       return enqueue(async () => measureFile(await finishedPlan()))
     case EFFECT.keepKeys:
@@ -1136,6 +1200,8 @@ function perform(effect, argument) {
     case EFFECT.news:
       settings.set('news', listNews(guide))
       return argument ? openGuide('new') : undefined
+    case EFFECT.keepStandIns:
+      return settings.set('standIns', JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_stand_ins(ui.handle, ptr, length)))))
     case EFFECT.storeSounds: return argument ? mySounds.use(argument) : mySounds.keep()
     case EFFECT.soundFile: return [mySounds.save, mySounds.choose, mySounds.keepChosen, mySounds.hear, mySounds.hush, mySounds.forget][argument]?.()
     case EFFECT.launch:
@@ -1285,12 +1351,14 @@ const AGAIN = 'The audio device stopped, so Bloodline opened it again. Press Shi
 /** There is a new output. The recorder belongs to the old one. */
 function renewed() {
   recorder?.interrupt('Recording stopped because the audio device stopped.')
+  recorder?.song(0)
   recorder?.close()
   recorder = null
   songPlaying = false
   trouble('sound', AGAIN, true)
   settle(output.refresh())
   if (inputWanted) settle(openInput(inputWanted))
+  songSources()
 }
 
 function sendOutputs({ state, chosen, names }) {
@@ -1342,6 +1410,7 @@ function pluginCalls() {
   return {
     list: () => JSON.parse(text(read('app_plugin_list', Uint8Array)) || '[]'),
     input: (device) => read('app_plugin_input', Float64Array, device),
+    keyInput: (device) => read('app_plugin_key_input', Float64Array, device),
     state: (device) => text(read('app_plugin_state', Uint8Array, device)),
     keep: (device, state) =>
       woken(lend(ui.exports, [new TextEncoder().encode(state)], (ptr, length) => ui.exports.app_plugin_keep(ui.handle, device, ptr, length))),
@@ -1353,6 +1422,7 @@ function pluginCalls() {
     writes: () => !!ui.exports.app_plugin_writes(ui.handle),
     turned: (device, setting, phase, value) => woken(ui.exports.app_plugin_turned(ui.handle, device, setting, phase, value)),
     moved: (device, setting) => woken(ui.exports.app_plugin_moved(ui.handle, device, setting)),
+    listens: (device, has) => woken(ui.exports.app_plugin_listens(ui.handle, device, has ? 1 : 0)),
     status: (device, status) => woken(ui.exports.app_plugin_status(ui.handle, device, status)),
     cells: () => JSON.parse(text(read('app_plugin_cells', Uint8Array)) || '[]'),
     cellInput: (cell, device) => read('app_plugin_cell_input', Float64Array, cell, device),
@@ -1565,7 +1635,7 @@ async function saveNow(force = false) {
 let heardPlaying = false
 
 function onState(state) {
-  const { position, time, playing, mixing = false, peaks, measured, latency, launches = new Float64Array(0), switches } = state
+  const { position, time, playing, mixing = false, peaks, measured, effect, latency, launches = new Float64Array(0), switches } = state
   if (!ui || appFailed) return
   songPlaying = playing
   refreshReload()
@@ -1592,6 +1662,7 @@ function onState(state) {
   pluginTracks.mix(mixing)
   pluginTracks.playCells([...launches].filter((id, i) => (i % 6 === 1 || i % 6 === 4) && id > 0))
   if (measured) showMeasured(0, measured)
+  lend(exports, [effect?.values ?? new Float32Array(0)], (ptr, length) => exports.app_effect_meters(handle, length ? effect.device : 0, ptr, length))
   if (latency !== undefined) sendDelay(latency)
   ui.wake()
 }
@@ -1644,7 +1715,7 @@ async function importFile({ file, tags, sample }, point, previous, signal) {
   let id = previous
   if (!id) {
     const name = tags.title || file.name.replace(/\.[^.]+$/, '') || file.name
-    const bpm = tags.bpm || await findTempo(sample)
+    const bpm = tags.bpm || await resolveImportTempo(file, sample, { findTempo })
     if (signal.aborted) return
     id = await importSample(name, sample)
     if (bpm) exports.app_import_tempo(handle, id, bpm)
@@ -1675,6 +1746,8 @@ let countIn = 4
 let takeNotes = 0
 // Where the loop ends that the next take goes round, in seconds; null if it does not.
 let loopEnd = null
+// Whether the next take leaves the song alone and starts with its first sound.
+let takeSound = false
 
 /** The input used last and the measured delays by name. They belong to this computer, not to the project. */
 function inputSettings() {
@@ -1698,18 +1771,32 @@ function inputState(state, channels = 0) {
   ui.wake()
 }
 
-function onLevel(peaks) {
+function onLevel(device, song = []) {
   // Empty once the input is closed.
-  if (!peaks.length) return inputState(INPUT.closed)
+  if (!device.length && !song.length) return inputState(INPUT.closed)
+  let peaks = device
+  if (song.length) {
+    peaks = new Float32Array(SONG + song.length)
+    peaks.set(device)
+    peaks.set(song, SONG)
+  }
   lend(ui.exports, [peaks], (ptr, length) => ui.exports.app_input_levels(ui.handle, ptr, length))
   ui.wake()
 }
 
-/** What each armed track records: `{ track, channels }`, with one or two channels of the input, from 0. */
+/**
+ * What each armed track records: `{ track, channels }`, with one or two channels of the input, from 0. For the sound of the
+ * song these begin at `SONG`, and `song` is its source for `audio.outlets`.
+ */
 function inputRoutes() {
   const words = pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_input_routes(ui.handle, ptr, length))
-  return Array.from({ length: words.length / 3 }, (_, i) => {
-    const [track, first, count] = words.slice(3 * i)
+  let songs = 0
+  return Array.from({ length: words.length / 4 }, (_, i) => {
+    const [track, first, count, after] = words.slice(4 * i)
+    if (!first) {
+      const at = SONG + 2 * songs++
+      return { track, channels: [at, at + 1], song: { track: count, after: !!after } }
+    }
     return { track, channels: Array.from({ length: count }, (_, k) => first - 1 + k) }
   })
 }
@@ -1725,6 +1812,23 @@ function onRecordingProblem(text, ended, passing) {
   keepTake()
 }
 
+function makeRecorder() {
+  recorder ??= createRecorder({
+    context: audio.context(), onLevel, onProblem: onRecordingProblem, listen: audio.connectInput, listenToSong: audio.connectSong,
+    onSolved: takeBack,
+    onLost: () => (inputLost = lastProblem),
+  })
+}
+
+/** Has the engine give what armed tracks record of the song. */
+function songSources() {
+  const sources = inputRoutes().flatMap(({ song }) => song ?? [])
+  if (!sources.length && !recorder) return
+  makeRecorder()
+  audio.outlets(sources)
+  recorder.song(2 * sources.length).catch((error) => show(error.message))
+}
+
 /** Opens the chosen input, or closes it. */
 async function openInput(wanted) {
   inputWanted = wanted
@@ -1734,11 +1838,7 @@ async function openInput(wanted) {
   let state = INPUT.refused
   let channels = 0
   try {
-    recorder ??= createRecorder({
-      context: audio.context(), onLevel, onProblem: onRecordingProblem, listen: audio.connectInput,
-      onSolved: takeBack,
-      onLost: () => (inputLost = lastProblem),
-    })
+    makeRecorder()
     const opened = await recorder.open(inputSettings().id)
     inputName = opened.label
     channels = opened.channels
@@ -1815,8 +1915,10 @@ function keepPlayed(what) {
 function record(at) {
   const notes = takeNotes
   const loop = loopEnd === null ? null : { start: at, end: loopEnd }
+  const sound = takeSound
   takeNotes = 0
   loopEnd = null
+  takeSound = false
   const count = () => audio.count(at, countIn)
   const track = notes ? ui.exports.app_live_track(ui.handle) : 0
   if (notes === 2) {
@@ -1841,13 +1943,24 @@ function record(at) {
     const routes = inputRoutes()
     const use = [...new Set(routes.flatMap(({ channels }) => channels))]
     const parts = routes.map(({ channels }) => channels.map((channel) => use.indexOf(channel)))
-    take = startTake(recorder, audio.sampleRate(), both, recordingDelay, {
+    const rate = audio.sampleRate()
+    const songs = routes.flatMap(({ song }) => song ?? [])
+    let delay = recordingDelay
+    if (songs.length) {
+      // The song is recorded without a way through the computer. Beside an input it waits for as long as that takes.
+      const later = songs.length < routes.length ? Math.min(Math.round(recordingDelay() * rate), rate) : 0
+      audio.outlets(songs, later)
+      delay = () => later / rate
+    }
+    take = startTake(recorder, rate, both, delay, {
       loop,
       use,
+      sound,
       keep: { begin: (info) => store.rescue.begin({ ...info, at, track, parts }), piece: store.rescue.piece },
     })
     take.parts = parts
-    take.names = routes.map(({ channels }) => (routes.length === 1 ? '' : `, ${channels.length === 1 ? 'input' : 'inputs'} ${channels.map((channel) => channel + 1).join(' + ')}`))
+    take.sound = sound
+    take.names = routes.map(({ channels, song }) => (routes.length === 1 ? '' : song ? `, ${song.track ? 'a track' : 'Main'}` : `, ${channels.length === 1 ? 'input' : 'inputs'} ${channels.map((channel) => channel + 1).join(' + ')}`))
     refreshReload()
   } catch (error) {
     show(error.message)
@@ -1859,47 +1972,6 @@ function record(at) {
     keepTake()
   })
 }
-
-const cellTake = createCellTake({
-  audio,
-  recorder: () => recorder,
-  delay: recordingDelay,
-  liveTake,
-  app: {
-    request: () => pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_cell_take(ui.handle, ptr, length)),
-    routes: inputRoutes,
-    began: (joined) => ui.exports.app_cell_began(ui.handle, joined),
-    loop(ids, seconds) {
-      const made = lend(ui.exports, [Uint32Array.from(ids)], (ptr, length) => ui.exports.app_cell_loop(ui.handle, ptr, length, seconds))
-      ui.wake()
-      return made ? [...pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_cell_ids(ui.handle, ptr, length))] : []
-    },
-    done() {
-      ui.exports.app_cell_done(ui.handle)
-      refreshReload()
-      ui.wake()
-      settle(reopenInput())
-    },
-    accepted: (action, id, { frame, asked, beat }) => ui.exports.app_capture(ui.handle, LAUNCHES[action], id, frame, asked, beat),
-  },
-  importSample,
-  again(id, { channels }) {
-    if (!ui.exports.app_import_again(ui.handle, id)) return
-    for (const { parts } of chunks(channels)) {
-      lend(ui.exports, [parts[0], parts[1] ?? parts[0]], (left, n, right, m) => ui.exports.app_import_feed(ui.handle, id, left, n, right, m))
-    }
-  },
-  // Not at the next frame of the page, which may be hidden.
-  plan() {
-    stretches.sync()
-    syncPlugins()
-    audio.planChanged()
-  },
-  stop: () => audio.stop(),
-  keep: store.rescue,
-  store: keepRecordings,
-  report: show,
-})
 
 /** Ends the take in the app, with a sample for each track that records sound. */
 function endTake(ids, { offset, pass, takes, take: chosen } = { offset: 0, pass: 0, takes: 1, take: 0 }) {
@@ -1928,6 +2000,7 @@ async function keepTake() {
   const { rate, channels, offset } = recording
   // Stopped during the count-in.
   if (channels[0].length <= offset * rate) {
+    if (mine.sound) show('Nothing was heard, so nothing was recorded.')
     store.rescue.end()
     return endTake([])
   }
@@ -2440,9 +2513,10 @@ async function buildLiveSet() {
   if (liveCompanion && set.needs.conversions.length) {
     status('Checking VST2 settings…')
     try {
-      await convertPluginSettings(liveCompanion, set.needs.conversions, audio.sampleRate(), (source, state) => {
+      await convertPluginSettings(liveCompanion, set.needs.conversions, audio.sampleRate(), (source, state, settings) => {
         if (handle !== ui.handle || set !== liveSet) return
         lend(exports, [new TextEncoder().encode(state)], (ptr, n) => exports.app_live_converted(handle, source, ptr, n))
+        if (settings) lend(exports, [new TextEncoder().encode(JSON.stringify(settings))], (ptr, n) => exports.app_live_settings(handle, source, ptr, n))
       })
     } finally {
       status('')
@@ -2564,6 +2638,37 @@ function sendExportState(state, progress, peakDb, lufs, bytes, note = '') {
   lend(exports, [new TextEncoder().encode(note)], (ptr, length) =>
     exports.app_export_state(handle, state, progress, pDb, l, Math.min(bytes, 0xffffffff) >>> 0, ptr, length),
   )
+  ui.wake()
+}
+
+/** The picture that exports carry: { data, width, height }, or null. */
+let exportPicture = null
+function setExportPicture(picture, name = '') {
+  exportPicture = picture
+  lend(ui.exports, [new TextEncoder().encode(name)], (ptr, length) => ui.exports.app_export_picture(ui.handle, ptr, length))
+  ui.wake()
+}
+
+// What the export knows of a video, by its file.
+const filmsRead = new WeakMap()
+function readFilmOnce(file) {
+  if (!filmsRead.has(file)) filmsRead.set(file, readFilm(file))
+  return filmsRead.get(file)
+}
+
+/** Tells the app whether the video of the song can be exported with the music. */
+async function checkFilm() {
+  const file = film.file()
+  let seconds = 0
+  let note = 'The file of the video is not in this browser. The command Video asks for it.'
+  try {
+    if (file) ({ seconds } = await readFilmOnce(file))
+    if (file) note = ''
+  } catch (error) {
+    note = error.message
+  }
+  if (file !== film.file()) return
+  lend(ui.exports, [new TextEncoder().encode(note)], (ptr, length) => ui.exports.app_export_film(ui.handle, seconds, ptr, length))
   ui.wake()
 }
 
@@ -2817,6 +2922,9 @@ async function startExport(settings) {
   problems.playing(false)
   try {
     sendExportState(1, 0.02, -200, -200, 0, 'Preparing…')
+    // The place of the video and its file, as they are now.
+    const shot = settings.film ? { file: film.file(), start: settings.start_s - film.at() } : null
+    if (shot) Object.assign(settings, { format: settings.film, also: [] })
     const plan = await finishedPlan()
     controller.signal.throwIfAborted()
     const projectRate = audio.sampleRate()
@@ -2855,10 +2963,10 @@ async function startExport(settings) {
       controller.signal.addEventListener('abort', stop, { once: true })
       worker.onmessage = ({ data }) => {
         if (data.type === 'progress') {
-          sendExportState(1, data.value, -200, -200, 0, data.stage || 'Exporting…')
+          sendExportState(1, data.value * 0.95, -200, -200, 0, data.stage || 'Exporting…')
         } else if (data.type === 'need') {
           copy(data.id).then((sample) => worker.postMessage({ type: 'sample', id: data.id, sample }, buffers(sample)), reject)
-        } else if (data.type === 'done' || data.type === 'encode-main' || data.type === 'stems') {
+        } else if (data.type === 'done' || data.type === 'stems') {
           resolve(data)
         } else if (data.type === 'cancelled') {
           reject(new DOMException('Export stopped.', 'AbortError'))
@@ -2870,7 +2978,7 @@ async function startExport(settings) {
         if (controller.signal.aborted) stop()
         else reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'Export failed'))
       }
-      worker.postMessage({ wasm, plan, samples, saved, projectRate, settings }, samples.flatMap(buffers))
+      worker.postMessage({ wasm, plan, samples, saved, projectRate, settings, picture: exportPicture }, samples.flatMap(buffers))
     })
 
     worker.terminate()
@@ -2883,27 +2991,45 @@ async function startExport(settings) {
       return sendExportState(2, 1, -200, -200, file.size, stemsNote(answer))
     }
 
-    let blob, peakDb, lufs, clippedDb, missing
-    if (answer.type === 'encode-main') {
-      const { result } = answer
-      const stage = result.format === 'opus' ? 'Encoding Opus…' : 'Encoding AAC…'
-      sendExportState(1, 0.65, -200, -200, 0, stage)
-      blob = await encode(
-        result.mix,
-        result.rate,
-        { format: result.format, bitrate: result.bitrate, title: result.title },
-        (p) => sendExportState(1, 0.65 + p * 0.35, -200, -200, 0, stage),
-        controller.signal,
-      )
-      ;({ peakDb, lufs, clippedDb, missing } = result)
-    } else {
-      blob = new Blob(answer.buffers, { type: answer.mime })
-      ;({ peakDb, lufs, clippedDb, missing } = answer)
+    const { files, peakDb, lufs, clippedDb, missing } = answer
+    for (const [i, file] of files.entries()) {
+      if (!file.deferred) continue
+      const stage = file.format === 'opus' ? 'Encoding Opus…' : 'Encoding AAC…'
+      const report = (p) => sendExportState(1, 0.65 + ((i + p) / files.length) * 0.3, -200, -200, 0, stage)
+      report(0)
+      file.blob = await encode(file.mix, file.rate, { format: file.format, bitrate: file.bitrate, tags: file.tags }, report, controller.signal)
+      file.mix = null
+    }
+
+    const song = exportFilename(settings.name, 'wav').slice(0, -4)
+    let [{ blob }] = files
+    let name = exportFilename(settings.name, files[0].format)
+    if (files.length > 1) {
+      // Parts in several formats get a folder for each.
+      const folders = settings.also.length && settings.range === 'parts'
+      const named = files.map((file) => {
+        const extension = exportFilename('', file.format).split('.').pop()
+        return { name: (folders ? `${file.format.toUpperCase()}/` : '') + pieceName(file, song, extension), blob: file.blob }
+      })
+      const report = (p) => sendExportState(1, 0.95 + p * 0.05, -200, -200, 0, 'Putting the files into a ZIP…')
+      blob = await zipFiles(named, report, controller.signal)
+      name = `${song}.zip`
+    } else if (files[0].part !== undefined) {
+      name = pieceName(files[0], song, name.split('.').pop())
+    }
+
+    if (shot) {
+      sendExportState(1, 0.96, -200, -200, 0, 'Adding the picture…')
+      if (!shot.file) throw Error('The file of the video is not in this browser.')
+      const read = await readFilmOnce(shot.file)
+      const tags = tagsOf(settings, exportPicture)
+      blob = await filmFile({ file: shot.file, film: read, sound: blob, start: shot.start, whole: settings.range === 'song', tags })
+      name = `${song}.${settings.film === 'aac' ? 'mp4' : 'mov'}`
     }
 
     controller.signal.throwIfAborted()
-    download(blob, exportFilename(settings.name, settings.format))
-    const note = exportNote(clippedDb, missing)
+    download(blob, name)
+    const note = [files.length > 1 ? `${files.length} files in one ZIP.` : '', exportNote(clippedDb, missing)].filter(Boolean).join(' ')
     sendExportState(2, 1, peakDb, lufs, blob.size, note)
     if (missing) show(`${missing} audio files are missing from storage and are silent in the export.`)
   } catch (error) {
@@ -2958,6 +3084,17 @@ for (const input of [picker, midiPicker]) {
     media.start(files, [-1, -1])
   })
 }
+
+picturePicker.addEventListener('change', async () => {
+  const [file] = picturePicker.files
+  picturePicker.value = ''
+  if (!file) return
+  try {
+    setExportPicture(await readCover(file), file.name)
+  } catch (error) {
+    show(error.message)
+  }
+})
 
 setPicker.addEventListener('change', () => {
   const [file] = setPicker.files

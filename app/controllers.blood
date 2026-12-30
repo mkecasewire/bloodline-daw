@@ -53,13 +53,14 @@ pub enum ControllerMsg {
 
 /// Whether a control can be assigned to a MIDI knob or fader.
 pub fn can_assign_controller(of: session.Control) -> bool {
-    of.target == 0 && (of.param == session.VOLUME || (of.track != 0 && of.param == session.PAN))
+    of.is_macro() || of.target == 0 && (of.param == session.VOLUME || (of.track != 0 && of.param == session.PAN))
 }
 
 /// The stable parameter key passed to `web/controllers.js` for a control, or none if unsupported.
 pub fn controller_key(of: session.Control) -> Option<str> {
     if !can_assign_controller(of) { return .None }
-    if of.track == 0 { .Some("master.gain") }
+    if of.is_macro() { .Some("track.id.${of.track}.macro.${of.param - session.MACRO}") }
+    else if of.track == 0 { .Some("master.gain") }
     else if of.param == session.VOLUME { .Some("track.id.${of.track}.gain") }
     else { .Some("track.id.${of.track}.pan") }
 }
@@ -139,8 +140,9 @@ priv fn pad_notice(m: Model) -> str {
 }
 
 priv fn controller_label_for(m: Model, of: session.Control) -> str {
+    let name = if of.track == 0 { "Main" } else if m.song.track(of.track) is .Some(t) { t.name } else { "Deleted track" }
+    if m.song.macro_at(of) is .Some(x) { return "${name} ${x.name}" }
     if of.track == 0 { return "Main volume" }
-    let name = if m.song.track(of.track) is .Some(t) { t.name } else { "Deleted track" }
     if of.param == session.PAN { "${name} pan" } else { "${name} volume" }
 }
 
@@ -347,7 +349,22 @@ pub fn Model.control_snapshot(m: Model) -> str {
         out.push("\nT\t${t.id}\t${norm_gain(t.gain)}\t${norm_pan(t.pan)}\t${mute}\t${solo}\t${armed}\t${selected}\t${meter_norm(m, 2 + 2 * i)}\t${clean_name(t.name)}")
     }
     if !p.rows.is_empty() { out.push(m.pad_lamps()) }
+    let owners: Vec<u32> = [t.id for t in p.tracks]
+    owners.push(0)
+    for id in owners { for x in m.song.macros(id) {
+        let value = m.led(macro_control(id, x.slot)) ?? x.value
+        out.push("\nK\t${id}\t${x.slot}\t${value}\t${clean_name(x.name)}")
+    } }
     out
+}
+
+// Kinds of values from this one on are the macros of a track, or of the main track for 0.
+priv const MACRO_KIND: u32 = 3
+
+priv fn macro_of_kind(m: Model, kind: u32, track: u32) -> Option<session.Control> {
+    if kind < MACRO_KIND || kind - MACRO_KIND >= session.MAX_MACROS { return .None }
+    let of = macro_control(track, kind - MACRO_KIND)
+    if m.song.macro_at(of).is_some() { .Some(of) } else { .None }
 }
 
 /// Applies a gesture or button press from a MIDI controller. False when refused; never traps.
@@ -357,6 +374,7 @@ pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, va
         // Begin gesture: open one undo step.
         if kind == 0 { m.song.begin(); return true }
         if (kind == 1 || kind == 2) && m.song.track(track_id).is_some() { m.song.begin(); return true }
+        if macro_of_kind(m, kind, track_id).is_some() { m.song.begin(); return true }
         return false
     } else if op == 1 {
         // Set value inside the gesture.
@@ -364,13 +382,13 @@ pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, va
             0 => m.song.set_master_gain(gain_from_norm(value))
             1 => m.song.set_track_gain(track_id, gain_from_norm(value))
             2 => m.song.set_track_pan(track_id, pan_from_norm(value))
-            _ => false
+            _ => if macro_of_kind(m, kind, track_id) is .Some(of) { m.song.set_macro(of, value) } else { false }
         }
         if ok { m.stale = true }
         return ok
     } else if op == 2 {
         // Commit gesture: closes the undo step, even if the track was deleted meanwhile.
-        if kind > 2 { return false }
+        if kind >= MACRO_KIND + session.MAX_MACROS { return false }
         m.song.commit()
         m.stale = true
         return true

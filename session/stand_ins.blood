@@ -1,0 +1,153 @@
+/// Devices that stand in for plugins that this computer does not have. The plugin stays in the song with its settings and
+/// its automation, and can come back.
+namespace session
+
+/// A plugin that another device stands in for, and the automation of its settings.
+@derive(Eq, std.Json)
+pub struct Original {
+    pub plugin: Plugin
+    pub on: bool
+    pub lanes: Vec<Lane> = []
+    /// The track it listened to; see `Device.key`.
+    pub key: u32 = 0
+    pub key_before: bool = false
+}
+
+/// What can take the place of a plugin.
+pub enum StandIn {
+    Plugin { id: str, name: str, vendor: str }
+    /// An effect or an instrument of `catalog`, with its usual settings.
+    Own { kind: u32 }
+}
+
+priv fn valid_original(x: Original) -> bool {
+    valid_plugin(x.plugin) && (!x.on || !x.plugin.active_id().is_empty()) && x.lanes.len() <= MAX_LANES && (x.key != 0 || !x.key_before) && x.lanes.view_of().all({ l =>
+        !l.points.is_empty() && in_order(l.points) && l.name.len() <= MAX_NAME
+            && l.points.view_of().all({ q => within(q.beat, 0.0, MAX_BEATS) && within(q.value, 0.0, 1.0) })
+    })
+}
+
+/// Puts a device in the place of each of these plugins, or of their earlier stand-ins, as one undo step. It is on unless the
+/// plugin was switched off. False, changing nothing, if one of them is no plugin, is an instrument that is kept among
+/// effects, or cannot be this, and for a frozen track.
+pub fn Session.replace_plugins(mut s: Session, devices: [u32], by: StandIn) -> bool {
+    if devices.is_empty() { return false }
+    let before = s.p.clone()
+    for id in devices {
+        let old = if s.device(id) is .Some(d) { d.to_owned() } else { s.p = before; return false }
+        let plays = is_player(s.p, owner_of(s.p, id), id)
+        let .Some(new) = new_stand_in(id, by, plays) else { s.p = before; return false }
+        let lanes = take_lanes(mut s.p, id)
+        if old.original is .Some(x) { new.original = .Some(x.clone()); new.on = old.on }
+        else if old.plugin is .Some(x) && (plays || !x.instrument) {
+            new.on = old.on || (x.active_id().is_empty() && !x.was_off)
+            new.original = .Some(Original { plugin: x.clone(), on: old.on, lanes, key: old.key, key_before: old.key_before })
+        } else { s.p = before; return false }
+        if kind_listens(new.kind) && !plays { new.key = old.key; new.key_before = old.key_before }
+        swap_device(mut s.p, new)
+    }
+    finish_swap(mut s, devices, move before)
+}
+
+/// Brings back the plugins that these devices stand in for, with their settings and automation, as one undo step. False,
+/// changing nothing, if one of them stands in for none.
+pub fn Session.use_original(mut s: Session, devices: [u32]) -> bool {
+    if devices.is_empty() { return false }
+    let before = s.p.clone()
+    for id in devices {
+        let old = if s.device(id) is .Some(d) { d.original.clone() } else { Option<Original>.None }
+        let .Some(x) = move old else { s.p = before; return false }
+        let _ = take_lanes(mut s.p, id)
+        swap_device(mut s.p, Device { id, kind: PLUGIN, on: x.on, params: [], plugin: .Some(x.plugin.clone()), key: x.key, key_before: x.key_before })
+        if !keys_fit(s.p) { edit_key(mut s.p, id) }
+        let owner = owner_of(s.p, id)
+        let lanes = [Lane { target: id, ..l.clone() } for l in x.lanes]
+        if owner == 0 { s.p.main_lanes.append_move(move lanes) }
+        else if track_index(s.p, owner) is .Some(i) { s.p.tracks[i].lanes.append_move(move lanes) }
+    }
+    finish_swap(mut s, devices, move before)
+}
+
+// The sound that a device had before is not that of the new one.
+priv fn finish_swap(mut s: Session, devices: [u32], move before: Project) -> bool {
+    // Nor do the settings that wait behind it fit.
+    s.p.others.retain { x => !devices.any({ id => id == x.device }) }
+    if !finish(mut s, move before) { return false }
+    s.renders.retain { r => !devices.any({ id => id == r.device }) }
+    new_material(mut s)
+    true
+}
+
+priv fn new_stand_in(id: u32, by: StandIn, plays: bool) -> Option<Device> {
+    match by {
+        .Plugin { id: class, name, vendor } => {
+            let plugin = Plugin { id: class.clone(), name: clean_name(name) ?? "Plugin", vendor: clean_name(vendor) ?? "" }
+            if class.is_empty() || !valid_plugin(plugin) { return .None }
+            .Some(Device { id, kind: PLUGIN, on: true, params: [], plugin: .Some(plugin) })
+        }
+        .Own { kind } => {
+            if !(if plays { catalog.is_instrument(kind) } else { catalog.is_effect(kind) }) { return .None }
+            let params = [x.default for x in catalog.params(kind)]
+            .Some(Device { id, kind, on: true, params, samples: Vec.filled<u32>(catalog.sample_count(kind).to_u64(), 0) })
+        }
+    }
+}
+
+priv fn swap_device(mut p: Project, new: Device) {
+    for t in mut p.tracks {
+        if t.instrument is .Some(d) && d.id == new.id { t.instrument = .Some(new.clone()) }
+        for d in mut t.effects { if d.id == new.id { d = new.clone() } }
+    }
+    for d in mut p.main_effects { if d.id == new.id { d = new.clone() } }
+}
+
+// The track that a plugin listened to may follow this one by now.
+priv fn edit_key(mut p: Project, id: u32) {
+    for t in mut p.tracks { for d in mut t.effects { if d.id == id { d.key = 0; d.key_before = false } } }
+}
+
+priv fn rename_key(mut x: Original, ids: [(u32, u32)]) {
+    x.key = renamed(ids, x.key)
+    x.key_before = x.key_before && x.key != 0
+}
+
+// Removes the automation of a device and returns it.
+priv fn take_lanes(mut p: Project, id: u32) -> Vec<Lane> {
+    let taken: Vec<Lane> = []
+    for t in mut p.tracks { take_from(mut t.lanes, id, mut taken) }
+    take_from(mut p.main_lanes, id, mut taken)
+    taken
+}
+
+priv fn take_from(mut lanes: Vec<Lane>, id: u32, mut taken: Vec<Lane>) {
+    if !lanes.view_of().any({ l => l.target == id }) { return }
+    let kept: Vec<Lane> = []
+    for l in std.mem.replace(mut lanes, []) { if l.target == id { taken.push(l.clone()) } else { kept.push(l.clone()) } }
+    lanes = kept
+}
+
+// The plugins that others stand in for.
+priv fn originals(p: Project) -> Vec<Original> {
+    let all: Vec<Original> = []
+    for d in all_devices(p) { if d.original is .Some(x) { all.push(x.clone()) } }
+    all
+}
+
+priv fn each_original(mut p: Project, f: (mut Original) -> ()) {
+    for t in mut p.tracks {
+        if t.instrument is .Some(d) && d.original is .Some(x) {
+            let made = x.clone()
+            f(mut made)
+            t.instrument = .Some(Device { original: .Some(made), ..d.clone() })
+        }
+        for d in mut t.effects { change_original(mut d, f) }
+    }
+    for d in mut p.main_effects { change_original(mut d, f) }
+}
+
+priv fn change_original(mut d: Device, f: (mut Original) -> ()) {
+    let .Some(x) = d.original else { return }
+    let made = x.clone()
+    f(mut made)
+    d.original = .Some(made)
+}

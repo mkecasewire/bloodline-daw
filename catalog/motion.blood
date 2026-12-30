@@ -175,7 +175,7 @@ pub fn moves_with_notes(kind: u32, param: u32) -> bool {
             || param == SAMPLER_FILTER_AMOUNT || param == SAMPLER_PITCH_AMOUNT
         SAMPLED => param == SAMPLED_TUNE
         // The ratio and the level of each operator.
-        FM => param == FM_LEVEL || (param >= FM_OP && param < param_count(FM) && (param - FM_OP) % 6 < 2)
+        FM => param == FM_LEVEL || (param >= FM_OP && param < FM_UNISON && (param - FM_OP) % 6 < 2)
         WAVETABLE => param <= WT_LEVEL && param != WT_TABLE_A && param != WT_TABLE_B && param != WT_UNISON && param != WT_VELOCITY
         _ => false
     }

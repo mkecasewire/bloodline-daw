@@ -115,26 +115,122 @@ test "file names stay in the folder" {
     assert sfz("#include \"../x.sfz\"\n<region> sample=a.wav").left_out[0].name == "#include"
 }
 
-test "zones that need more than a key are left out and counted" {
+test "zones that need something unknown are left out and counted" {
     let l = sfz("
-<global> sw_default=25
-<group> sw_last=24 <region> sample=legato.wav <region> sample=legato2.wav
-<group> sw_last=25 <region> nonsense sample=long.wav lfo01_freq=3 lfo02_freq=4
-<group> <region> sample=always.wav
-<region> sample=off.wav trigger=release
+<region> nonsense sample=long.wav lfo01_phase=3 lfo02_phase=4 fil_type=comb cutoff=500
+<region> sample=always.wav
+<region> sample=down.wav trigger=something
+<region> sample=before.wav sw_previous=60
+<region> sample=moved.wav on_locc64=64
 <region> sample=pedal.wav locc64=64
 <region> sample=no_pedal.wav hicc64=63
 <region> sample=*sine <region> sample=never.wav lokey=-1 hikey=-1 <region> sample=silent.wav end=-1
 ")
     assert l.instrument.zones.len() == 3
     assert path(l, 0) == "long.wav" && path(l, 1) == "always.wav" && path(l, 2) == "no_pedal.wav"
-    assert uses(l, "sw_last") == 2
-    assert uses(l, "lfoN_freq") == 2
+    assert l.instrument.zones[0].filter.is_none() && uses(l, "fil_type") == 1
+    assert uses(l, "lfoN_phase") == 2
+    assert uses(l, "sw_previous") == 1
     assert uses(l, "unreadable text") == 1
-    assert uses(l, "trigger other than a key") == 1
+    assert uses(l, "trigger other than a key") == 2
     assert uses(l, "zone for a controller") == 1
     assert uses(l, "sample=*") == 1
     assert uses(l, "zone that never plays") == 1
+}
+
+/// The zones and choices as a project keeps them.
+priv fn kept(l: Loaded) -> (Vec<Placed>, Choices) {
+    let words = choice_words(l.instrument.choices)
+    for z in l.instrument.zones { push_zone(mut words, z, 1.0, .None) }
+    assert valid_zones(words, l.instrument.recordings.len()) && zone_count(words) == l.instrument.zones.len()
+    read_zones(words) ?? ([], Choices {})
+}
+
+test "slow movement, envelopes and every filter come through with their values" {
+    let l = sfz("
+<global> sample=a.wav bend_up=1200 bend_down=-700
+<region> pitchlfo_freq=6 pitchlfo_delay=0.5 pitchlfo_fade=1 pitchlfo_depth=20 pitchlfo_depthcc1=50 amplfo_freq=3 amplfo_depth=4 fillfo_freq=2 fillfo_depth=600
+<region> lfo01_freq=5 lfo01_wave=0 lfo01_pitch_oncc1=30 lfo03_freq=1 lfo03_wave=3 lfo03_volume=2
+<region> pitcheg_attack=0.1 pitcheg_decay=0.2 pitcheg_sustain=0 pitcheg_release=0.3 pitcheg_depth=-1200
+<region> cutoff=800 fil_type=hpf_4p resonance=3 fil_keytrack=100 fil_keycenter=c3 fil_veltrack=2400
+<region> lfo01_freq=5 lfo02_freq=6
+")
+    assert l.left_out.is_empty()
+    let (zones, choices) = kept(l)
+    assert choices.whole && choices.sliders.is_empty() && choices.styles.is_empty()
+    let a = zones[0].zone.clone()
+    assert a.bend_up == 1200.0 && a.bend_down == -700.0
+    assert a.lfos == [
+        Lfo { rate: 6.0, delay: 0.5, fade: 1.0, pitch: 20.0 }, Lfo { rate: 3.0, volume: 4.0 }, Lfo { rate: 2.0, cutoff: 600.0 }
+    ]
+    assert a.routes == [Route { target: .LfoPitch, amount: 50.0 }]
+    let b = zones[1].zone.clone()
+    assert b.lfos == [Lfo { rate: 5.0, shape: .Triangle }, Lfo { rate: 1.0, shape: .Square, volume: 2.0 }]
+    assert zones[2].zone.pitch_depth == -1200.0
+    assert zones[2].zone.pitch_envelope == Envelope { attack: 0.1, decay: 0.2, sustain: 0.0, release: 0.3 }
+    let .Some(f) = zones[3].zone.filter else { assert false; return }
+    assert f == Filter { kind: .High4, cutoff: 800.0, resonance: 3.0, key_track: 100.0, key_center: 48.0, velocity: 2400.0 }
+    // Nothing hears these.
+    assert zones[4].zone.lfos.is_empty()
+}
+
+test "playing styles, connected notes and sounds on release" {
+    let l = sfz("
+<global> sample=a.wav sw_lokey=24 sw_hikey=26 sw_default=25
+<group> sw_last=25 sw_label=Pizzicato <region>
+<group> sw_last=24 sw_label=Long <region> <region> trigger=legato <region> trigger=first
+<group> <region> trigger=release rt_decay=6 loop_mode=loop_continuous
+<region> sw_down=30
+")
+    let (zones, choices) = kept(l)
+    assert choices.styles == [Style { key: 24, name: "Long" }, Style { key: 25, name: "Pizzicato" }] && choices.style == 1
+    let i = Instrument { zones: [z.zone.clone() for z in zones] }
+    assert zones[0].zone.style == .Some((25, 25))
+    // Long: the plain zone and the one for a first note, or for a connected one.
+    let first = choose_now(i, 60, 100, 0, 0.0, Moment { style: .Some(24) })
+    assert first.count == 2 && first.hits[0].zone == 1 && first.hits[1].zone == 3
+    let joined = choose_now(i, 60, 100, 0, 0.0, Moment { style: .Some(24), joined: true })
+    assert joined.count == 2 && joined.hits[1].zone == 2
+    assert choose_now(i, 60, 100, 0, 0.0, Moment { style: .Some(25) }).count == 1
+    let up = choose_now(i, 60, 100, 0, 0.0, Moment { style: .Some(25), release: true })
+    assert up.count == 1 && up.hits[0].zone == 4 && zones[4].zone.release_loss == 6.0 && zones[4].zone.loop_kind == .OneShot
+    let held = Moment {}
+    held.down[30] = true
+    let with = choose_now(i, 60, 100, 0, 0.0, held)
+    assert with.count == 1 && with.hits[0].zone == 5
+}
+
+test "controllers become sliders, the named ones first" {
+    let l = sfz("
+<control> label_cc21=Bow\u{1}noise label_cc1=Dynamics set_cc1=64 set_cc21=127 label_cc99=Unused
+<global> sample=a.wav
+<region> xfin_locc1=0 xfin_hicc1=127 cutoff=500 cutoff_oncc30=1200
+<region> amplitude_oncc21=50 pan_oncc21=-100 locc30=64 hicc40=10 volume_curvecc21=1
+")
+    let (zones, choices) = kept(l)
+    assert choices.sliders.len() == 4
+    assert choices.sliders[0] == Slider { name: "Dynamics", start: 64.0 / 127.0, wheel: true }
+    assert choices.sliders[1] == Slider { name: "Bow noise", start: 1.0 } && choices.sliders[2].name == "Controller 30"
+    assert zones[0].zone.gates == [Gate { source: 1, kind: .FadeIn }]
+    assert zones[0].zone.routes == [Route { source: 3, target: .Cutoff, amount: 1200.0 }]
+    assert zones[1].zone.routes == [Route { source: 2, target: .Amplitude, amount: 0.5 }, Route { source: 2, target: .Pan, amount: -1.0 }]
+    assert zones[1].zone.gates == [Gate { source: 3, low: 64.0 }, Gate { source: 4, high: 10.0 }]
+    assert uses(l, "volume_curveccN") == 1
+}
+
+test "rows that do not fit together are refused" {
+    let l = sfz("<control> label_cc20=A <region> sample=a.wav pitchlfo_freq=5 pitchlfo_depth=9 volume_oncc20=6 sw_last=20")
+    let words = choice_words(l.instrument.choices)
+    let about = words.len()
+    push_zone(mut words, l.instrument.zones[0], 1.0, .None)
+    assert valid_zones(words, 1)
+    let more = about + ZONE_WORDS
+    // A row for no zone, too many pairs, an unknown setting, one out of range, a lone half letter, a slider out of its turn.
+    for (at, value) in [(about, -1.0f64), (more + 1, 19.0), (more + 1, 0.5), (more + 2, 19.0), (more + 3, -1.0), (more + 3, std.f64.NAN), (ZONE_WORDS + 5, 55_296.0), (ZONE_WORDS + 2, 1.0), (0, -3.0)] {
+        let bad = words.clone()
+        bad[at] = value
+        assert !valid_zones(bad, 1)
+    }
 }
 
 test "too many zones and none" {

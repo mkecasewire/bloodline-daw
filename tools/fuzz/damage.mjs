@@ -297,3 +297,60 @@ function randomChannel(r, block, size, bits) {
     }
   }
 }
+
+// What `multisample/sfz.blood` reads, with a number as its value.
+const SFZ = `lokey hikey key lovel hivel pitch_keycenter pitch_keytrack tune transpose volume pan amplitude offset end loop_start loop_end amp_veltrack
+  ampeg_delay ampeg_attack ampeg_hold ampeg_decay ampeg_sustain ampeg_release fileg_depth fileg_attack fileg_decay fileg_sustain pitcheg_depth
+  pitcheg_attack pitcheg_decay pitcheg_sustain pitcheg_release cutoff resonance fil_keytrack fil_keycenter fil_veltrack pitchlfo_freq
+  pitchlfo_depth pitchlfo_delay pitchlfo_fade fillfo_freq fillfo_depth amplfo_freq amplfo_depth lfo01_freq lfo01_pitch lfo01_cutoff lfo01_volume
+  lfo01_wave lfo02_freq lfo02_pitch lfo02_delay bend_up bend_down rt_decay sw_last sw_lokey sw_hikey sw_default sw_down cutoff_cc1 cutoff_oncc20
+  volume_oncc20 amplitude_oncc21 pan_oncc22 pitch_oncc23 pitchlfo_depthcc1 set_cc20 xfin_locc1 xfin_hicc1 xfout_locc20 xfout_hicc20 locc1 hicc1
+  lorand hirand seq_length seq_position group off_by`.split(/\s+/)
+const CHOICES = ['trigger=attack', 'trigger=release', 'trigger=release_key', 'trigger=first', 'trigger=legato', 'loop_mode=loop_continuous',
+  'loop_mode=loop_sustain', 'loop_mode=one_shot', 'label_cc20=Air', 'sw_label=Long', ...['lpf_1p', 'lpf_2p', 'lpf_4p', 'lpf_6p', 'hpf_1p', 'hpf_2p',
+    'hpf_4p', 'hpf_6p', 'bpf_2p', 'brf_2p'].map((x) => `fil_type=${x}`)]
+
+/** An SFZ text or an SF2 file with random settings, of which many are hostile. */
+export function randomSampled(r) {
+  if (r.chance(0.5)) return randomSf2(r)
+  const value = () => (r.chance(0.7) ? r.pick([0, 1, 2, 24, 25, 60, 64, 100, 127, 0.1, -12, 1200, r.below(128)]) : r.pick([...HOSTILE_FLOATS, 1e7, -1e7, 99999, -99999]))
+  const line = (most) => Array.from({ length: r.below(most) }, () => (r.chance(0.25) ? r.pick(CHOICES) : `${r.pick(SFZ)}=${value()}`)).join('\n')
+  const regions = Array.from({ length: 1 + r.below(6) }, (_, i) => `<region> sample=${i}.wav\n${line(12)}`)
+  return new TextEncoder().encode(`<control>\n${line(3)}\n<global>\n${line(12)}\n${regions.join('\n')}\n`)
+}
+
+function randomSf2(r) {
+  const u16 = (...x) => [...new Uint8Array(Uint16Array.from(x).buffer)]
+  const u32 = (...x) => [...new Uint8Array(Uint32Array.from(x).buffer)]
+  const text = (x) => [...Buffer.from(x)]
+  const name = (x) => [...text(x), ...Array(20 - x.length).fill(0)]
+  const chunk = (id, body) => [...text(id), ...u32(body.length), ...body]
+  const amount = () => r.pick([0, 1, 100, 1000, 13500, -1000, -7973, -12000, 32767, -32768, r.below(65536)])
+  const FRAMES = 3000
+  // Every zone ends with the instrument (41) or the recording (53) it plays.
+  const zones = (count, last) => {
+    const [bags, settings, moves] = [[], [], []]
+    for (let i = 0; i < count; i++) {
+      bags.push(settings.length / 4, moves.length / 10)
+      for (let k = r.below(10); k > 0; k--) settings.push(...u16(r.below(61) === 41 ? 5 : r.pick([5, 6, 7, 8, 9, 10, 11, 13, 21, 22, 23, 24, 26, 28, 29, 34, 38, 52, 54, 57, 58]), amount()))
+      for (let k = r.below(3); k > 0; k--) moves.push(...u16(r.pick([0, 0x81, 2, 13, 0x20e, r.below(65536)]), r.pick([5, 6, 7, 8, 48, 17]), amount(), r.pick([0, 0, 0x10]), 0))
+      settings.push(...u16(last, 0))
+    }
+    bags.push(settings.length / 4, moves.length / 10)
+    return [u16(...bags), [...settings, ...u16(0, 0)], [...moves, ...Array(10).fill(0)]]
+  }
+  const count = 1 + r.below(4)
+  const [pbag, pgen, pmod] = zones(1, 41)
+  const [ibag, igen, imod] = zones(count, 53)
+  const smpl = u16(...Array.from({ length: FRAMES + 46 }, (_, i) => ((i % 64) * 512) & 65535))
+  const pdta = [
+    chunk('phdr', [...name('A'), ...u16(0, 0, 0), ...Array(12).fill(0), ...name('EOP'), ...u16(0, 0, 1), ...Array(12).fill(0)]),
+    chunk('pbag', pbag), chunk('pmod', pmod), chunk('pgen', pgen), chunk('inst', [...name('A'), ...u16(0), ...name('EOI'), ...u16(count)]),
+    chunk('ibag', ibag), chunk('imod', imod), chunk('igen', igen),
+    chunk('shdr', [...name('s'), ...u32(0, FRAMES, 640, 2560, r.pick([24000, 48000, 400, 50000])), 60, 0, ...u16(0, 1), ...name('EOS'), ...Array(26).fill(0)]),
+  ].flat()
+  return Uint8Array.from(chunk('RIFF', [
+    ...text('sfbk'), ...chunk('LIST', [...text('INFO'), ...chunk('ifil', u16(2, 1))]),
+    ...chunk('LIST', [...text('sdta'), ...chunk('smpl', smpl)]), ...chunk('LIST', [...text('pdta'), ...pdta]),
+  ]))
+}

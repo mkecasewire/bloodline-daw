@@ -1,0 +1,51 @@
+// Tells plugins where the song is while its tempo or signature changes. See "The clock" in docs/design/companion.md.
+import { changesAt } from './wasm.js'
+
+/** The first of four numbers among the settings of a plugin: tempo, beat, the beat its bar began on, and beats in a bar. */
+export const CLOCK = 2 ** 31 + 2 ** 16
+// While the tempo glides, plugins hear of it this often.
+const STEP = 512
+
+/** The tempo changes and signatures of a plan, or undefined if it has none. The first ones then say it all. */
+export function clockOf(plan) {
+  const at = changesAt(plan)
+  if (at === plan.length) return
+  const paces = [{ beat: 0, second: 0, bpm: plan[1], rise: 0 }]
+  const bars = [{ beat: 0, second: 0, beats: plan[2] }]
+  const [tempos, signatures] = plan.subarray(at, at + 2)
+  for (let i = 0; i < tempos; i++) {
+    const [beat, bpm, ramp] = plan.subarray(at + 2 + i * 3)
+    const last = paces.at(-1)
+    if (ramp) last.rise = (bpm - last.bpm) / (beat - last.beat)
+    paces.push({ beat, second: secondOf(last, beat), bpm, rise: 0 })
+  }
+  for (let i = 0; i < signatures; i++) {
+    const [beat, beats] = plan.subarray(at + 2 + tempos * 3 + i * 2)
+    bars.push({ beat, second: secondOf(paces.findLast((pace) => pace.beat <= beat), beat), beats })
+  }
+  return { paces, bars }
+}
+
+// As in engine/tempo.blood.
+const secondOf = ({ beat: from, second, bpm, rise }, beat) => second + (rise ? (60 / rise) * Math.log1p((rise * (beat - from)) / bpm) : ((beat - from) * 60) / bpm)
+const beatOf = ({ beat, second, bpm, rise }, now) => beat + (rise ? (bpm / rise) * Math.expm1((rise * (now - second)) / 60) : ((now - second) * bpm) / 60)
+
+/** The rows for `frames` from frame `at` of the song on, as moves of a plugin. They go after all others. */
+export function clockIn(clock, at, frames, rate) {
+  if (!clock) return []
+  const first = ({ second }) => Math.round(second * rate)
+  const places = new Set([at])
+  for (const change of [...clock.paces, ...clock.bars]) if (first(change) > at && first(change) < at + frames) places.add(first(change))
+  const paceAt = (frame) => clock.paces.findLast((pace) => first(pace) <= frame) ?? clock.paces[0]
+  for (let frame = (Math.floor(at / STEP) + 1) * STEP; frame < at + frames; frame += STEP) if (paceAt(frame).rise) places.add(frame)
+  const rows = [[], [], [], []]
+  for (const frame of [...places].sort((a, b) => a - b)) {
+    const pace = paceAt(frame)
+    const signature = clock.bars.findLast((one) => first(one) <= frame) ?? clock.bars[0]
+    const beat = Math.max(pace.beat, signature.beat, beatOf(pace, frame / rate))
+    const bar = signature.beat + Math.floor((beat - signature.beat) / signature.beats) * signature.beats
+    const values = [pace.bpm + pace.rise * (beat - pace.beat), beat, bar, signature.beats]
+    for (const [i, value] of values.entries()) rows[i].push({ at: frame - at, setting: CLOCK + i, value })
+  }
+  return rows.flat()
+}
