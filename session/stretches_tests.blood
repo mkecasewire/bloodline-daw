@@ -50,6 +50,9 @@ test "a clip that follows keeps its beats, and plays in time before and after it
     s.set_bpm(240.0)
     assert clip_rows_of(s) == ["3.0 0.5 0.5 0.5 2.0", "3.0 1.0 1.5 0.5 2.0"]
     assert s.missing_stretches(0.0).len() == 1
+    // So does the sample itself, if that is nearer.
+    s.set_bpm(66.0)
+    assert clip_rows_of(s)[0].starts_with("1.0 ") && s.clip_waits(4)
 }
 
 test "a pitch changes the sound and not the time" {
