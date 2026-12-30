@@ -1352,9 +1352,23 @@ function baseline(ink, font) {
   return drop
 }
 
+// Bloodline: Blood lays texts out by the widths of a common interface font. Where the system's font is wider, as DejaVu Sans
+// on many Linux computers, letters would be cut off. Such a font is drawn narrower, by its width over many letters.
+const SAMPLE = 'Space plays from the start marker. Export audio, Tracks 0123456789'
+const SAMPLE_WIDTH = { 300: 32, 400: 32.7, 500: 33.1, 600: 33.4, 700: 33.8 } // For a size of 1.
+const narrows = new Map()
+function narrowing(ink, font, size) {
+  let part = narrows.get(font)
+  if (part === undefined) {
+    const usual = SAMPLE_WIDTH[font.slice(0, 3)] * size
+    narrows.set(font, part = font.includes('monospace') ? 1 : Math.min(1, usual / ink.measureText(SAMPLE).width))
+  }
+  return part
+}
+
 // Bloodline: whether all of a text lies in its box and in its clip. Its size is remembered.
 const sizes = new Map()
-function fitsIn(ink, font, text, tx, ty, room, { align, x, y, w, h, bounds: [cx, cy, cw, ch] }) {
+function fitsIn(ink, font, text, tx, ty, room, narrow, { align, x, y, w, h, bounds: [cx, cy, cw, ch] }) {
   const key = `${font}|${align}|${text}`
   let size = sizes.get(key)
   if (!size) {
@@ -1363,7 +1377,7 @@ function fitsIn(ink, font, text, tx, ty, room, { align, x, y, w, h, bounds: [cx,
     if (sizes.size > 4000) sizes.clear()
     sizes.set(key, size)
   }
-  const left = tx - size[0] - room, top = ty - size[1] - room, right = tx + size[2] + room, bottom = ty + size[3] + room
+  const left = tx - size[0] * narrow - room, top = ty - size[1] - room, right = tx + size[2] * narrow + room, bottom = ty + size[3] + room
   if (!(left >= x && top >= y && right <= x + w && bottom <= y + h)) return false
   return (cx === 0 && cy === 0 && cw === 0 && ch === 0) || (left >= cx && top >= cy && right <= cx + cw && bottom <= cy + ch)
 }
@@ -1380,7 +1394,9 @@ function paintRun(ink, r, scale) {
   const tx = x + (align & 3) * w / 2
   const cy = Math.floor((y + h / 2 + baseline(ink, font)) * scale + 0.01) / scale
   // Bloodline: a clip costs more than the text, so only a text that does not fit gets one.
-  if (scaleY === 1 && !sanitizeRadii(radii) && fitsIn(ink, font, text, tx, cy, 1 / scale, r)) return ink.fillText(text, tx, cy)
+  const narrow = narrowing(ink, font, size)
+  const fits = scaleY === 1 && !sanitizeRadii(radii) && fitsIn(ink, font, text, tx, cy, 1 / scale, narrow, r)
+  if (fits && narrow === 1) return ink.fillText(text, tx, cy)
   ink.save()
   try {
     const clipState = clip(ink, bounds, radii)
@@ -1396,10 +1412,10 @@ function paintRun(ink, r, scale) {
       ink.rect(x, y, w, h)
       ink.clip()
     }
-    if (scaleY !== 1) {
-      ink.translate(0, cy)
-      ink.scale(1, scaleY)
-      ink.fillText(text, tx, 0)
+    if (scaleY !== 1 || narrow !== 1) {
+      ink.translate(tx, cy)
+      ink.scale(narrow, scaleY)
+      ink.fillText(text, 0, 0)
     } else {
       ink.fillText(text, tx, cy)
     }

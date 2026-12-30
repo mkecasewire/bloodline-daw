@@ -30,13 +30,14 @@ test('the address can ask for WebGPU', async (t) => {
   assert.deepEqual(await asksFor(t, '?gpu=1'), ['adapter', '2d'])
 })
 
-/** A canvas context that notes its calls. A letter is 5 pixels wide. */
-function ink() {
+/** A canvas context that notes its calls. A letter is 5 pixels wide, or as told. */
+function ink(letter = 5) {
   const calls = []
   const known = {
     canvas: { style: {} }, calls,
     measureText: (text) => ({
-      actualBoundingBoxLeft: -1, actualBoundingBoxAscent: 8, actualBoundingBoxRight: 5 * text.length, actualBoundingBoxDescent: 2,
+      width: letter * text.length,
+      actualBoundingBoxLeft: -1, actualBoundingBoxAscent: 8, actualBoundingBoxRight: letter * text.length, actualBoundingBoxDescent: 2,
       fontBoundingBoxAscent: 10, fontBoundingBoxDescent: 3,
     }),
   }
@@ -55,6 +56,16 @@ test('only a text that does not fit its box or its clip is clipped', () => {
   assert(clips(run('Drums', 20)) > 0, 'wider than its box')
   assert(clips(run('Drums', 60, { bounds: [15, 0, 500, 500] })) > 0, 'reaches out of its clip')
   assert(clips(run('Drums', 60, { h: 6 })) > 0, 'higher than its box')
+})
+
+test('a system font that is wider than the usual one is drawn narrower, so that its last letters stay', () => {
+  const draw = (letter, size) => {
+    const target = ink(letter)
+    labels(target, [run('Export audio', 72, { size })], 500, 500, 1)
+    return target.calls.filter(([name]) => name === 'scale').map(([, x, y]) => [Math.round(x * 100) / 100, y])
+  }
+  assert.deepEqual(draw(5, 12), [])
+  assert.deepEqual(draw(7, 13), [[0.92, 1]])
 })
 
 test('an empty canvas is taken off the page and comes back with something to show', async (t) => {
