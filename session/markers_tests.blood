@@ -4,14 +4,14 @@ namespace session
 // The markers as `name@beat`.
 priv fn parts(s: Session) -> str { std.text.join(["${x.name}@${x.beat}" for x in s.project().markers], " ") }
 
-priv fn song() -> Session {
+priv fn parted_song() -> Session {
     let s = Session.new()
     for (beat, name) in [(16.0f64, "Chorus"), (0.0, " Verse "), (32.0, "Bridge")] { assert s.add_marker(beat, name).is_some() }
     s
 }
 
 test "markers stay in order, one to a beat, and every edit is one undo step" {
-    let s = song()
+    let s = parted_song()
     assert parts(s) == "Verse@0.0 Chorus@16.0 Bridge@32.0"
     assert [x.colour for x in s.project().markers] == [1, 0, 2]
     let rev = s.revision()
@@ -36,17 +36,17 @@ test "markers move with the bars" {
         (.Remove, 16.0, 32.0, "Verse@0.0 Bridge@16.0"),
         (.Repeat, 16.0, 32.0, "Verse@0.0 Chorus@16.0 Chorus@32.0 Bridge@48.0"),
     ] {
-        let s = song()
+        let s = parted_song()
         assert s.ripple(edit, from, to) && parts(s) == want
         assert s.undo() && parts(s) == "Verse@0.0 Chorus@16.0 Bridge@32.0"
     }
-    let s = song()
+    let s = parted_song()
     assert s.add_marker(MAX_BEATS, "End").is_some()
     assert !s.ripple(.Insert, 0.0, 4.0) && s.ripple(.Remove, 0.0, 4.0)
 }
 
 test "a file keeps its markers, older files have none and damaged ones are refused" {
-    let s = song()
+    let s = parted_song()
     let text = s.save()
     let copy = Session.new()
     copy.load(std.bytes.of_str(text))?

@@ -218,11 +218,12 @@ function sameDevices(a, b) {
  * - `onNote({ type, pitch, velocity, time, channel, source, deviceId })`: called on note-on (`'on'`) and note-off (`'off'`).
  * - `onControl({ type, value, time, channel, source, deviceId, down? })`: called for `'sustain'`, `'pitchBend'`,
  *   `'modulation'` and `'pressure'`.
+ * - `onRelease(deviceId)`: called when an input is disconnected or all its keys and controls are released together.
  * - `onDevices(devices)`: called when MIDI connects and whenever connected MIDI inputs change.
  * - `onProblem(text)`: called with a plain-English explanation when Web MIDI is unavailable or refused.
  * - `onKeyboard({ enabled, octave, velocity })`: called when computer keyboard settings change.
  */
-export function createNoteInput({ context, onNote, onControl, onDevices, onProblem, onKeyboard } = {}) {
+export function createNoteInput({ context, onNote, onControl, onRelease, onDevices, onProblem, onKeyboard } = {}) {
   const win = typeof globalThis.window !== 'undefined' ? globalThis.window : null
   const doc = typeof globalThis.document !== 'undefined' ? globalThis.document : null
 
@@ -293,6 +294,7 @@ export function createNoteInput({ context, onNote, onControl, onDevices, onProbl
     for (const channel of sustainUps) {
       emitControl({ type: 'sustain', value: 0, down: false, time, channel, source: 'midi', deviceId })
     }
+    onRelease?.(deviceId)
   }
 
   function releaseAllMidi(time) {
@@ -361,6 +363,8 @@ export function createNoteInput({ context, onNote, onControl, onDevices, onProbl
       case 'pitchBend':
       case 'modulation':
       case 'pressure':
+        // Remember the device even if the wheel moved before the first note.
+        channelState(deviceId, channel)
         emitControl({ type: parsed.kind, value: parsed.value, time, channel, source: 'midi', deviceId })
         break
       case 'allNotesOff': {

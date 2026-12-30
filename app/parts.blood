@@ -94,7 +94,7 @@ pub fn Model.part_hint(m: Model, id: u32) -> str {
 /// Does what a key or a menu asks for.
 pub fn Model.on_part(mut m: Model, msg: PartMsg) {
     match msg {
-        .Add => add_part(mut m)
+        .Add => name_part(mut m)
         .Step { next } => step_part(mut m, next)
         .Loop { beat } => { let at = beat ?? m.marker; if !m.loop_part(at) { m.notice = "There is no named part at the start marker." } }
         .Delete { id } => { let _ = m.song.delete_marker(id) }
@@ -103,7 +103,7 @@ pub fn Model.on_part(mut m: Model, msg: PartMsg) {
 }
 
 // The field opens at once, to type the name. Where a part begins already, it opens for that one.
-priv fn add_part(mut m: Model) {
+priv fn name_part(mut m: Model) {
     let beat = m.marker
     let found = m.song.project().markers.find_index({ x => std.f64.abs(x.beat - beat) < 0.001 })
     let id: Option<u32> = if found is .Some(i) { .Some(m.song.project().markers[i].id) } else {

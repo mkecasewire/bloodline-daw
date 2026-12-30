@@ -129,7 +129,7 @@ priv fn chord(keys: str) -> (u32, f64) {
 test "parts of words find commands, and what was used last comes first" {
     let r = Rig.new()
     r.find("exp wav")
-    assert found(r) == ["Export WAV"]
+    assert found(r) == ["Export song or tracks as WAV…"]
     // Names that begin with the text, then words that do.
     r.find("play")
     assert found(r)[0] == "Play or stop" && found(r).contains("Continue from where playback stopped")

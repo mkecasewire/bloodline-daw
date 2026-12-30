@@ -314,7 +314,6 @@ void Page::open (const std::string& re, const std::string& id, const std::string
 	double rate = strtod (rate_text.c_str (), &end);
 	if (*end || !(rate >= 8000 && rate <= 192000)) return text (failure (re, "This sample rate is not supported"));
 	if (!scanner->find (id, found)) return text (failure (re, "This plugin is not on this computer"));
-	if (found.instrument) return text (failure (re, "Instruments are not supported yet"));
 	if (plugins () >= 64) return text (failure (re, "Too many plugins are open"));
 
 	uint32_t number = ++last_plugin;
@@ -355,7 +354,7 @@ void Page::request (const std::string& message) {
 
 	if (word == "hello") {
 		if (pairing.knows (first, origin)) paired = true;
-		text (ok + ",\"version\":1,\"paired\":" + (paired ? "true}" : "false}"));
+		text (ok + ",\"version\":1,\"notes\":true,\"paired\":" + (paired ? "true}" : "false}"));
 	} else if (word == "pair") {
 		text (pairing.ask (this) ? ok + "}" : failure (re, "Too many wrong codes. Try again in a minute"));
 	} else if (word == "code") {

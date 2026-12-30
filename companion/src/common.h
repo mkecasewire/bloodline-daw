@@ -13,6 +13,7 @@ using Bytes = std::vector<unsigned char>;
 constexpr int PORT = 47813;
 constexpr size_t MAX_STATE = 16u << 20;
 constexpr uint32_t MAX_FRAMES = 65536;
+constexpr uint32_t MAX_NOTES = 16384;
 constexpr size_t MAX_MESSAGE = MAX_STATE + 1024;
 
 /** The start of every binary message. */
@@ -22,6 +23,13 @@ struct Head {
 	uint32_t count, extra;
 };
 static_assert (sizeof (Head) == 48, "the page expects 48 bytes");
+/** In an audio message, `Head::extra` of these follow the audio, in order of `at`. */
+struct Note {
+	uint32_t at, key;
+	float velocity; // 0 lets the key go
+	uint32_t zero;
+};
+static_assert (sizeof (Note) == 16, "the page sends 16 bytes");
 enum Kind : uint32_t { AUDIO = 1, STATE = 2, VST2_STATE = 3 };
 
 std::string narrow (const std::wstring& text);
