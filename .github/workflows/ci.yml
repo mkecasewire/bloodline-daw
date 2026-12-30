@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -13,38 +14,101 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  sound-check:
+    if: github.event_name == 'pull_request'
+    needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
-      - name: Check CPU support
-        run: |
-          if ! /lib64/ld-linux-x86-64.so.2 --help | grep -F 'x86-64-v3 (supported'; then
-            echo "::error::Blood 0.0.24 for Linux requires an x86-64-v3 CPU."
-            exit 1
-          fi
-
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: bloodline
+          path: dist
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: baseline
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '20'
           package-manager-cache: false
 
-      - name: Install LLVM
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/blood-0.0.24-linux-x86_64.tar.gz
+          key: blood-0.0.24-linux-x86_64
+      - name: Install LLVM and verify Blood
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 lld-18
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+          cd "$RUNNER_TEMP"
+          archive=blood-0.0.24-linux-x86_64.tar.gz
+          url=https://github.com/anomalyco/blood/releases/download/v0.0.24
+          if [[ ! -f "$archive" ]]; then
+            curl -fsSL --retry 3 "$url/$archive" -o "$archive"
+          fi
+          curl -fsSL --retry 3 "$url/SHA256SUMS.txt" | awk -v name="$archive" '$2 == name' | sha256sum -c -
+          mkdir blood
+          tar -xzf "$archive" -C blood
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cache/blood/v1/pkgs
+          key: blood-pkgs-0.0.24-linux-x86_64-${{ hashFiles('baseline/package.lock') }}
+      - name: Build the base revision
+        working-directory: baseline
+        run: |
+          blood pkg fetch
+          node tools/build.mjs
+      - name: Compare the sound with main
+        shell: bash
+        run: node tools/sound_check.mjs --compare baseline | tee -a "$GITHUB_STEP_SUMMARY"
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - &check-cpu
+        name: Check CPU support
+        run: |
+          if ! /lib64/ld-linux-x86-64.so.2 --help | grep -F 'x86-64-v3 (supported'; then
+            echo "::error::Blood 0.0.24 for Linux requires an x86-64-v3 CPU."
+            exit 1
+          fi
+
+      - &checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '20'
+          package-manager-cache: false
+
+      - &llvm
+        name: Install LLVM
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang-18 lld-18
           echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
 
-      - name: Cache Blood archive
+      - &blood-archive
+        name: Cache Blood archive
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ runner.temp }}/blood-0.0.24-linux-x86_64.tar.gz
           key: blood-0.0.24-linux-x86_64
 
-      - name: Verify and install Blood
+      - &blood
+        name: Verify and install Blood
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/blood"
@@ -59,7 +123,8 @@ jobs:
           tar -xzf "$archive" -C blood
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
 
-      - name: Cache Blood packages
+      - &blood-packages
+        name: Cache Blood packages
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.cache/blood/v1/pkgs
@@ -150,3 +215,39 @@ jobs:
           path: out/page-check/
           if-no-files-found: ignore
           retention-days: 7
+
+  benchmark:
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - *check-cpu
+      - *checkout
+      - *node
+      - *llvm
+      - *blood-archive
+      - *blood
+      - *blood-packages
+
+      - name: Download the tested pull request build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: bloodline
+          path: dist
+
+      - name: Check out main
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          path: bench-main
+          persist-credentials: false
+
+      - name: Build main
+        working-directory: bench-main
+        run: |
+          blood pkg fetch
+          node tools/build.mjs
+
+      - name: Compare performance with main
+        run: node tools/bench.mjs --compare bench-main/dist
