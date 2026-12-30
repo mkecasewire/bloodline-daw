@@ -1,0 +1,106 @@
+/// Handwritten REAPER text, including a short project for cutting and changing byte by byte.
+namespace reaper
+
+priv const LIMIT_HEADER: str = "<REAPER_PROJECT 0.1 \"7.0\" 0\nTEMPO 120 4 4\n"
+priv const LIMIT_ITEM: str = "<ITEM\nPOSITION 2\nLENGTH 1\nSOFFS 0.2\nPLAYRATE 1 1 -2 0 0 0\n<SOURCE WAVE\nFILE \"a b.wav\"\n>\n>\n"
+
+priv fn expect_refusal(data: [u8]) needs { std.r#test.Asserts } {
+    let .Err(e) = try read(data) else { assert false; return }
+    assert !e.reason.trim().is_empty()
+}
+
+test "10000 items can share 1000 files and both limits apply across tracks" {
+    let track = "<TRACK\nNAME Steps\n"
+    for i in 0..10000u64 {
+        track.push("<ITEM\nPOSITION $i\nLENGTH 0.5\n<SOURCE WAVE\nFILE ${i % 1000}.wav\n>\n>\n")
+        // The first thousand paths are unique. A new one on another track exceeds the file limit.
+        if i == 999 { expect_refusal(std.bytes.of_str("$LIMIT_HEADER$track>\n<TRACK\n$LIMIT_ITEM>\n>")) }
+    }
+    let song = read(std.bytes.of_str("$LIMIT_HEADER$track>\n>"))?
+    assert song.tracks.len() == 1 && song.files.len() == 1000
+    let clips = song.tracks[0].clips
+    assert clips.len() == 10000
+    for i in 0..clips.len() {
+        assert clips[i].start == 2.0 * i.to_f64() && clips[i].dur == 0.5
+        assert song.files[clips[i].file].path == "${i % 1000}.wav"
+    }
+    // Item 10001 reuses a known file on a second track.
+    let extra = LIMIT_ITEM.replace("a b.wav", "0.wav")
+    expect_refusal(std.bytes.of_str("$LIMIT_HEADER$track>\n<TRACK\n$extra>\n>"))
+}
+
+test "256 tracks and 64 nested blocks fit but excess tracks, blocks or bytes are refused" {
+    let tracks = std.text.repeat("<TRACK\nNAME Empty\n>\n", 256)
+    assert read(std.bytes.of_str("$LIMIT_HEADER$tracks>"))?.tracks.len() == 256
+    expect_refusal(std.bytes.of_str("$LIMIT_HEADER$tracks<TRACK\nNAME Extra\n>\n>"))
+    let nested = std.text.repeat("<EXTRA\n", 63)
+    let end = std.text.repeat(">\n", 64)
+    let _ = read(std.bytes.of_str("$LIMIT_HEADER$nested$end"))?
+    expect_refusal(std.bytes.of_str("$LIMIT_HEADER$nested<EXTRA\n>\n$end"))
+    let huge = Vec.filled(32 * 1024 * 1024 + 1, 32u8)
+    let prefix = std.bytes.of_str("$LIMIT_HEADER>\n")
+    for i in 0..prefix.len() { huge[i] = prefix[i] }
+    expect_refusal(huge)
+}
+
+priv fn small_project() -> Vec<u8> {
+    std.bytes.of_str("${LIMIT_HEADER}MARKER 1 1.25 \"Intro\" 0 0 1\n<TRACK\nNAME Keys\nVOLPAN 0.8 -0.5 1 -1 1\n$LIMIT_ITEM>\n>")
+}
+
+test "truncated, malformed and non-finite project data gives a reason" {
+    let good = small_project()
+    assert read(good)?.tracks[0].clips.len() == 1
+    for n in 0..good.len() { expect_refusal(good[..n]) }
+    for text in ["RIFF", "<OTHER\n>", "$LIMIT_HEADER>\n>", "$LIMIT_HEADER<TRACK\nNAME \"unfinished\n>\n>"] {
+        expect_refusal(std.bytes.of_str(text))
+    }
+    for bad in ["NaN", "inf", "-inf", "1e9999", "1e2147483647", std.text.repeat("9", 4096)] {
+        let item = LIMIT_ITEM.replace("LENGTH 1", "LENGTH $bad")
+        expect_refusal(std.bytes.of_str("$LIMIT_HEADER<TRACK\n$item>\n>"))
+    }
+}
+
+test "5000 randomly damaged projects return a reason or usable values" {
+    let good = small_project()
+    let rng = std.rand.seeded(158)
+    let kept = 0u64
+    for _ in 0..5000 {
+        let bytes = good.clone()
+        for _ in 0..1 + rng.below(4) {
+            let at = rng.below(bytes.len())
+            let byte = rng.below(256).to_u8()
+            match rng.below(3) {
+                0 => { let _ = bytes.remove(at)? }
+                1 => bytes.insert(at, byte)?
+                _ => bytes[at] = byte
+            }
+        }
+        if bytes == good { bytes[0] = 0 }
+        let song = read(bytes) catch { Refused { reason } => {
+            assert !reason.trim().is_empty()
+            continue
+        } }
+        kept += 1
+        assert song.bpm.is_finite() && song.bpm > 0.0
+        assert song.loop_start.is_finite() && song.loop_end.is_finite()
+        for marker in song.markers { assert marker.start.is_finite() }
+        for track in song.tracks {
+            assert track.gain.is_finite() && track.pan.is_finite()
+            for c in track.clips {
+                assert c.file < song.files.len() && !song.files[c.file].path.is_empty()
+                assert c.start.is_finite() && c.offset.is_finite() && c.dur.is_finite() && c.dur > 0.0
+                assert c.rate.is_finite() && c.rate > 0.0 && c.semitones.is_finite()
+                assert c.fade_in.is_finite() && c.fade_out.is_finite() && c.gain.is_finite()
+            }
+        }
+    }
+    assert kept > 0 && kept < 5000
+}
+
+test "markers and audio paths have independent bounds" {
+    let marks = std.text.repeat("MARKER 1 2 Intro 0 0\n", 10000)
+    assert read(std.bytes.of_str("$LIMIT_HEADER$marks>"))?.markers.len() == 10000
+    expect_refusal(std.bytes.of_str("$LIMIT_HEADER${marks}MARKER 2 3 End 0 0\n>"))
+    let item = LIMIT_ITEM.replace("a b.wav", std.text.repeat("x", 4097))
+    expect_refusal(std.bytes.of_str("$LIMIT_HEADER<TRACK\n$item>\n>"))
+}
