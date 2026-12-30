@@ -46,16 +46,29 @@ pub const DUCKER: u32 = 20
 pub const VOCODER: u32 = 21
 /// Moving filter with LFO, envelope follower, drive and morphing response.
 pub const FILTER: u32 = 22
+/// Reverb for huge, shimmering and frozen places.
+pub const SPACE: u32 = 24
+/// Moves all frequencies by the same number of Hz, or multiplies the sound with a wave.
+pub const SHIFTER: u32 = 26
 /// Modulates level, stereo pan or both, free or in time with the song.
 pub const TREMOLO: u32 = 28
 /// Rotating speaker cabinet with horn, drum and tube drive.
 pub const ROTARY: u32 = 36
+/// Compressor, drive, sharper beginnings and a tuned low ring for drums.
+pub const DRUM_BUS: u32 = 32
+/// Plays a cloud of short grains from the last seconds of the sound.
+pub const GRAINS: u32 = 33
+/// Bends the sound in up to three bands, from warm to destroyed.
+pub const DISTORTION: u32 = 34
+/// Oversampled hard and soft peak clipper with true-peak option.
+pub const CLIPPER: u32 = 44
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 24] = [
+pub const EFFECTS: [u32; 30] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
-    AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, TREMOLO, ROTARY,
+    AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, SPACE,
+    SHIFTER, TREMOLO, DRUM_BUS, GRAINS, DISTORTION, ROTARY, CLIPPER,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -131,8 +144,14 @@ pub fn kind_name(kind: u32) -> Option<str> {
         DUCKER => .Some("Duck to the beat")
         VOCODER => .Some("Vocoder")
         FILTER => .Some("Filter")
+        SPACE => .Some("Space")
+        SHIFTER => .Some("Shifter")
         TREMOLO => .Some("Tremolo and pan")
         ROTARY => .Some("Rotating speaker")
+        DRUM_BUS => .Some("Drum bus")
+        GRAINS => .Some("Grain cloud")
+        DISTORTION => .Some("Distortion")
+        CLIPPER => .Some("Clipper")
         NOTE_ARPEGGIATOR => .Some("Arpeggiator")
         NOTE_CHORD => .Some("Chord")
         NOTE_SCALE => .Some("Scale")
@@ -181,8 +200,14 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         DUCKER => ducker_param(index)
         VOCODER => vocoder_param(index)
         FILTER => filter_param(index)
+        SPACE => space_param(index)
+        SHIFTER => shifter_param(index)
         TREMOLO => tremolo_param(index)
         ROTARY => rotary_param(index)
+        DRUM_BUS => drum_bus_param(index)
+        GRAINS => grains_param(index)
+        DISTORTION => distortion_param(index)
+        CLIPPER => clipper_param(index)
         NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM => note_effect_param(kind, index)
         ORGAN | PIANO => keys_param(kind, index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
@@ -216,8 +241,13 @@ pub fn is_effect(kind: u32) -> bool {
     false
 }
 
+/// Whether this turns the sound down by what it hears, so that there is something to show; see `fx.Device.reduction`.
+pub fn turns_down(kind: u32) -> bool {
+    kind == COMPRESSOR || kind == LIMITER || kind == GATE || kind == DE_ESSER || kind == MULTIBAND || kind == DYNAMIC_EQ || kind == DUCKER || kind == DRUM_BUS
+}
+
 /// Whether an effect hears a moment ahead, which makes everything that much later.
-pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR }
+pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR || kind == DISTORTION || kind == CLIPPER }
 
 /// Whether another track can control this effect.
 pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER }

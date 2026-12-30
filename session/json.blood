@@ -115,6 +115,11 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
             next_id = std.num.max(next_id, t.id + 1)
             for x in t.sends { next_id = std.num.max(next_id, x.id + 1) }
         }
+        for x in project.mixes {
+            next_id = std.num.max(next_id, x.id + 1)
+            for t in x.tracks { for y in t.sends { next_id = std.num.max(next_id, y.id + 1) } }
+        }
+        for d in project.mix_devices { next_id = std.num.max(next_id, d.id + 1) }
         for d in all_devices(project) { next_id = std.num.max(next_id, d.id + 1) }
         for c in project.clips { next_id = std.num.max(next_id, std.num.max(c.id, c.link ?? 0) + 1) }
         for r in project.rows { next_id = std.num.max(next_id, r.id + 1) }
@@ -300,6 +305,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     for d in all_devices(p) { check(d.key == 0 || track_index(p, d.key).is_some(), "an effect follows a missing track")? }
     check(returns_fit(p), "a return feeds itself")?
     check(keys_fit(p), "a track follows itself")?
+    check(layers_fit(p), "a track takes notes from a track that cannot give them")?
     check(plugin_text([], p) <= MAX_PLUGIN_TEXT, "the plugins have too many settings")?
     for c in p.clips {
         let .Some(kind) = kind_of(p, c.track) else { fail LoadError { reason: "a clip is on a missing track" } }
@@ -325,7 +331,9 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_motions(p)?
     check_grid(p, samples, lists)?
     check_markers(p)?
+    check_chords(p)?
     check_macros(p)?
     check(p.tuning is .None || p.tuning is .Some(t) && t.is_valid(), "invalid tuning")?
+    check_mixes(p, samples)?
     if p.video is .Some(v) { check(valid_video(v), "invalid video")? }
 }

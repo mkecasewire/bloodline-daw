@@ -1,6 +1,6 @@
 // Runs tracks through VST3 plugins ahead of playback. See "Plugins on tracks" in docs/architecture.md.
 import { BEND, MODULATION, PRESSURE, movesIn } from './played-stream.js'
-import { clockIn, clockOf } from './plugin-clock.js'
+import { clockIn, clockOf, toldBeats } from './plugin-clock.js'
 import { breathe, chunks, planNotes, planSamples, renameClips } from './wasm.js'
 
 // The numbers of `app_plugin_status`.
@@ -1009,7 +1009,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   /** Processes one track up to a frame. */
   async function advance(part, goal) {
     const { track, sound, chain, to } = part
-    const [bpm, beatsPerBar] = chain[0].words.subarray(1, 3)
+    const bpm = chain[0].words[1], beatsPerBar = toldBeats(chain[0].words[2])
     while (part.done < Math.min(goal, to)) {
       let at = part.fed
       const step = Math.min(LAST_STEP, Math.max(LEAST_STEP, goal + part.late - part.fed))
@@ -1082,7 +1082,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     track.live = true
     track.byHand = id
     if (busy && batch.includes(track)) again = track.dirty = true
-    const [bpm, beatsPerBar] = stage.words.subarray(1, 3)
+    const bpm = stage.words[1], beatsPerBar = toldBeats(stage.words[2])
     const held = [...(stage.held ?? [])]
     stage.held = undefined
     audio.playStream({ track: id, port: companion.stream(track.stages.filter(usable).map((one) => one.number)), bpm, beatsPerBar, clock: companion.sides ? stage.clock : undefined, held, wheels: companion.wheels ? [...stage.wheeled] : undefined, lanes: lanesByHand(track) })
@@ -1156,7 +1156,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
         await companion.reset(stage.number)
       }
       if (track.lent !== lent) return
-      const [bpm, beatsPerBar] = track.stages[0].words.subarray(1, 3)
+      const bpm = track.stages[0].words[1], beatsPerBar = toldBeats(track.stages[0].words[2])
       for (const chain of places) {
         const { device } = chain.at(-1)
         lent.devices.push(device)
