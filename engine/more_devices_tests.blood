@@ -1,6 +1,8 @@
 namespace engine
 
-priv const NEW_DEVICES: [u32; 4] = [catalog.ORGAN, catalog.PIANO, catalog.GLITCH, catalog.DYNAMIC_EQ]
+priv const NEW_DEVICES: [u32; 6] = [
+    catalog.ORGAN, catalog.PIANO, catalog.GLITCH, catalog.DYNAMIC_EQ, catalog.AMP, catalog.MULTIBAND,
+]
 
 // One second of a single held note or a 100 Hz tone. Turn on the gate or the first EQ band.
 priv fn device_plan(kind: u32) -> Vec<f64> {
@@ -13,6 +15,10 @@ priv fn device_plan(kind: u32) -> Vec<f64> {
     words[1] = 100.0
     if kind == catalog.GLITCH { words[settings_at(1) + catalog.GLITCH_MODE.to_u64()] = 4.0 }
     if kind == catalog.DYNAMIC_EQ { words[settings_at(1) + catalog.BAND_ON] = 1.0 }
+    if kind == catalog.AMP || kind == catalog.MULTIBAND {
+        let .Some(p) = catalog.preset(kind, 0) else { assert false; return words }
+        for i in 0..p.values.len() { words[settings_at(1) + i] = p.values[i] }
+    }
     words
 }
 
@@ -34,6 +40,16 @@ priv fn device_audio(kind: u32, block: u64) -> Vec<f32> {
         assert peak > 0.23 && peak < 0.27
     }
     e.stop()
+    if kind == catalog.AMP || kind == catalog.MULTIBAND {
+        // The preset changes the dry peak of 0.5. A second stop clears the effect's history.
+        assert (loudest(left[2400..]) - 0.5).abs() > 0.01
+        e.stop()
+        let _ = render(mut e, 128, block)
+        assert !e.is_ringing() && e.play(0.0)
+        let (again_l, again_r) = render(mut e, 3113, block)
+        assert again_l == left && again_r == right
+        e.stop()
+    }
     let (tail_l, tail_r) = render(mut e, 4800, block)
     assert silent(tail_l[4000..]) && silent(tail_r[4000..])
     left.append_copy(right)
@@ -43,10 +59,10 @@ priv fn device_audio(kind: u32, block: u64) -> Vec<f32> {
     left
 }
 
-test "organ, piano, gate and dynamic EQ sound and fall silent identically at every block size" {
+test "keyboards, gate, dynamic EQ, amp and multiband sound and fall silent identically at every block size" {
     for kind in NEW_DEVICES {
         let want = device_audio(kind, 128)
-        for block in [7u64, 64, 4096] { assert device_audio(kind, block) == want }
+        for block in [1u64, 7, 64, 4096] { assert device_audio(kind, block) == want }
     }
 }
 
