@@ -142,7 +142,10 @@ priv fn place_tracks(mut p: Project, tracks: Vec<Track>) {
 // The last cell of a place counts. Left out are cells without a row, a track, or complete audio or notes.
 priv fn place_cells(mut s: Session, old: [u32], lists: [u32], rows: Vec<Row>, cells: Vec<Cell>, note_cells: Vec<Cell>) {
     let named = [(r.id, new_id(mut s.p)) for r in rows]
-    for i in 0..rows.len() { s.p.rows.push(Row { id: named[i].1, name: clean_name(rows[i].name) ?? "Row" }) }
+    for i in 0..rows.len() { 
+        let r = rows[i]
+        s.p.rows.push(Row { id: named[i].1, name: clean_name(r.name) ?? "Row", tempo: if within(r.tempo, MIN_BPM, MAX_BPM) { r.tempo } else { 0.0 }, then: if valid_rule(r.then) { r.then } else { .None } })
+    }
     for i in 0..cells.len() + note_cells.len() {
         let noted = i >= cells.len()
         let c = if noted { note_cells[i - cells.len()].clone() } else { cells[i].clone() }
@@ -169,6 +172,7 @@ priv fn place_cells(mut s: Session, old: [u32], lists: [u32], rows: Vec<Row>, ce
         made.dur = std.f64.min(x.dur, length - x.offset)
         if !(made.seconds(s.p.bpm) >= MIN_CELL_S && made.beats(s.p.bpm) >= MIN_CELL_BEATS) { continue }
         made.id = new_id(mut s.p)
+        if !valid_rule(x.then) { made.then = .None }
         made.name = clean_name(x.name) ?? if noted { "Notes" } else { "Audio" }
         made.gain = finite(x.gain, 0.0, MAX_GAIN)
         made.fade_in = finite(x.fade_in, 0.0, made.dur)

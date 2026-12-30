@@ -161,6 +161,8 @@ pub struct Session {
     priv refused: bool = false
     // Saved, but not undone.
     priv stretches: Vec<Stretch> = []
+    // The tempo a row of the launcher has brought, or 0.
+    priv pace: f64 = 0.0
     // What the host is stretching at the moment.
     priv making: Option<Stretch> = .None
     // Notes that a clip plays for now; see `try_notes`. Neither saved nor undone.
@@ -354,7 +356,7 @@ priv fn changed(mut s: Session, other: Project) {
     } else { true } && same_chain(p.main_effects, other.main_effects) && p.main_lanes == other.main_lanes
     // One signature is in the head of every plan, several only in a whole one.
     let same_bars = p.beats_per_bar == other.beats_per_bar || (p.beats_per_bar.is_steady() && other.beats_per_bar.is_steady())
-    if !same_tracks || !same_bars || p.bpm != other.bpm || p.clips != other.clips || p.cells != other.cells { new_material(mut s) }
+    if !same_tracks || !same_bars || p.bpm != other.bpm || p.clips != other.clips || p.cells != other.cells || !same_rows(p.rows, other.rows) { new_material(mut s) }
 }
 
 priv fn new_material(mut s: Session) {
@@ -569,12 +571,12 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 /// During a take it leaves out the clips and cells of the tracks being recorded.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
     let whole = posted != s.material.to_f64()
-    if s.held.is_empty() && s.tried.is_none() { return write_plan(s.p, s.samples, s.lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take ?? Take {}, mut out) }
+    if s.held.is_empty() && s.tried.is_none() { return write_plan(s.p, s.samples, s.lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take ?? Take {}, s.pace, mut out) }
     let (p, lists) = with_tried(with_held(s.p, s.held), s.lists, s.tried)
-    write_plan(p, s.samples, lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take ?? Take {}, mut out)
+    write_plan(p, s.samples, lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take ?? Take {}, s.pace, mut out)
 }
 
-priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stretches: Vec<Stretch>, ready: Vec<Render>, material: f64, whole: bool, take: Take, mut out: [f64]) -> u64 {
+priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stretches: Vec<Stretch>, ready: Vec<Render>, material: f64, whole: bool, take: Take, live: f64, mut out: [f64]) -> u64 {
     let tracks = p.tracks.len()
     let renders = [if take.covers(t.id) { Option<(Render, u64)>.None } else { stand_in(t, p.bpm, ready) } for t in p.tracks]
     let main = render_of(p.main_effects, ready)
@@ -625,8 +627,8 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     for (place, param, xs) in turned { lanes.push(([4.0, place.to_f64(), param.to_f64()], xs.view_of())) }
     let points: u64 = 0
     for (_, xs) in lanes { points += xs.len() }
-    // Where the tempo and the time signature change; nothing at all if they do not.
-    let changes = if whole { changes_of(p) } else { [] }
+    // What the launcher does by itself, or where the tempo and the time signature change; nothing at all if neither is so.
+    let changes = if !whole { [] } else if cells > 0 { rule_words(p, lists, stretches, heard_cells, take, live) } else { changes_of(p) }
     let lined = whole && p.clips.view_of().any({ c => !c.line.is_empty() })
     let blended = if lined { heard_clips(samples, p) } else { [] }
     // The lines over clips, each with the clip's place in the table.
@@ -728,8 +730,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
         } else if c.clip is .Some(x) {
             let (sample, offset, speed) = source_of(stretches, clip_of(x, c.track, 0.0), p.bpm)
             let in_beats = x.tempo != 0.0
-            // Its sound was made to repeat, so nothing is to hide the place where it does.
-            let seamless = !x.once && stretches.view_of().any({ y => y.id == sample && y.from == x.offset && y.dur == x.dur })
+            let seamless = is_seamless(stretches, x, sample)
             let pace = if in_beats { p.bpm.start() / x.tempo } else { 1.0 }
             put(mut out, mut at, [
                 track, c.row.to_f64(), x.id.to_f64(), sample.to_f64(), offset, if in_beats { x.beats(p.bpm) } else { x.dur }, x.gain

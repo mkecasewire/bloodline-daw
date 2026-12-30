@@ -35,11 +35,11 @@ priv struct Timer {
     then: Then
     base: f64
     step: f64
-    nth: u64 = 1
+    nth: u32 = 1
     at: u64 = 0
     // Drawn when the count begins, so that what comes next can be shown.
-    odds: f64 = 0.0
-    pick: u64 = 0
+    odds: u32 = 0
+    pick: u32 = 0
 }
 
 // A row on its way. Without one, Stop all or Back all is, which ends the row that plays.
@@ -128,18 +128,18 @@ pub fn Launcher.follows(l: Launcher, track: u32) -> Option<(Source, u64)> {
 }
 
 // Marsaglia's xorshift: plain arithmetic on the audio thread.
-priv fn Launcher.draw(mut l: Launcher) -> u64 {
+priv fn Launcher.draw(mut l: Launcher) -> u32 {
     let x = l.seed
     x ^= x << 13
     x ^= x >> 7
     x ^= x << 17
     l.seed = x
-    x >> 32
+    (x >> 32).to_u32()
 }
 
 fn Launcher.timer(mut l: Launcher, owner: u32, then: Then, base: f64, round: f64) -> Timer {
     let step = then.after * if then.rounds { round } else { 60.0 * l.rate.to_f64() / l.clock.bpm }
-    let t = Timer { owner, then, base, step, odds: l.draw().to_f64() / 4294967296.0, pick: l.draw() }
+    let t = Timer { owner, then, base, step, odds: l.draw(), pick: l.draw() }
     t.at = t.when()
     t
 }
@@ -148,7 +148,7 @@ priv fn Timer.when(t: Timer) -> u64 { (t.base + t.nth.to_f64() * t.step + 0.5001
 
 // It stays, so the count begins again with another draw.
 fn Launcher.again(mut l: Launcher, t: Timer) -> Timer {
-    let next = Timer { nth: t.nth + 1, odds: l.draw().to_f64() / 4294967296.0, pick: l.draw(), ..t }
+    let next = Timer { nth: t.nth + 1, odds: l.draw(), pick: l.draw(), ..t }
     next.at = next.when()
     next
 }
@@ -172,7 +172,7 @@ fn Launcher.goal(l: Launcher, t: Timer, whole: bool) -> Goal {
         row = l.rows.lookup(c.row) ?? return .Stay
         col = l.columns.lookup(c.track) ?? return .Stay
     }
-    let step = if t.odds < t.then.chance { t.then.second } else { t.then.first }
+    let step = if t.odds.to_f64() / 4294967296.0 < t.then.chance { t.then.second } else { t.then.first }
     if step is .Stay { return .Stay }
     if step is .Stop { return .Stop }
     let low = row
@@ -186,7 +186,7 @@ fn Launcher.goal(l: Launcher, t: Timer, whole: bool) -> Goal {
         .Last => high
         _ => {
             if low == high { return .Stay }
-            let x = low + t.pick % (high - low)
+            let x = low + t.pick.to_u64() % (high - low)
             if x >= row { x + 1 } else { x }
         }
     }
@@ -363,7 +363,7 @@ priv fn Launcher.late_timer(mut l: Launcher, id: u32, col: u64) -> Option<Timer>
 // Leaves out what would have come before now.
 priv fn Launcher.past(l: Launcher, t: Timer) -> Timer {
     let next = t
-    if t.at < l.frame { next.nth = std.f64.ceil((l.frame.to_f64() - t.base) / t.step).to_u64() }
+    if t.at < l.frame { next.nth = std.f64.ceil((l.frame.to_f64() - t.base) / t.step).to_u32() }
     next.at = next.when()
     next
 }
