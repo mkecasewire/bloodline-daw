@@ -12,6 +12,10 @@ const GROUP = 1
 const RETURN = 2
 // -100 dB. What rings on below this is cut from the end of a whole song, as in the mix.
 const SILENCE = 1e-5
+// The switch of a compressor to hear what it follows.
+const KEY_LISTEN = 9
+// Sample ids from here on are the sounds of plugins.
+const FIRST_RENDER = 2 ** 30
 const MAX_TAIL_SECONDS = 300
 // The effects of `catalog/` that treat a sum like its parts: equaliser, delay, reverb and stereo tool.
 const ADDITIVE = new Set([1, 3, 4, 13])
@@ -34,7 +38,8 @@ const encoder = new TextEncoder()
  * - `groups` true adds a file for each group, in a folder of its own.
  *
  * Tracks are heard through their groups, and every return in use has a file too, so tracks and returns add up to the
- * mix. `uneven` names the groups whose effects prevent that.
+ * mix. `uneven` names the groups whose effects prevent that, and `bare` those whose plugins are heard only in the
+ * group's own file. `plugins` says that tracks hold plugins although effects were to stay out.
  *
  * Resolves to the ZIP, its name, the gain applied to every file, the number of files and of missing samples.
  */
@@ -52,10 +57,17 @@ export async function exportStems(
   if (!(base > 0)) throw Error('There is nothing to export yet')
   const song = readSong(plan, saved.project.tracks)
   if (tracks === 'all') for (const track of song.tracks) track.row[3] = 1
-  if (!effects) for (const track of song.tracks) track.devices = track.devices.filter(({ row }) => row[2] === 1)
+  if (!effects) {
+    for (const track of song.tracks) {
+      track.devices = track.devices.filter(({ row }) => row[2] === 1)
+      if (track.row[4]) track.clips = []
+    }
+  }
   const stems = listStems(song, { effects, groups })
   if (!stems.length) throw Error('No track can be heard, so there are no stems to export')
-  const uneven = unevenGroups(song)
+  const uneven = unevenGroups(song, stems)
+  const bare = song.tracks.filter((track) => track.row[4] === GROUP && track.row[3] && track.clips.length).map(({ name }) => name)
+  const plugins = !effects && song.tracks.some((track) => track.row[3] && track.clips.some((clip) => clip[1] >= FIRST_RENDER))
 
   const fileSize = () => wavHeader(frames, rate, bits).length + frames * 2 * (bits / 8)
   // Effects and notes may ring on after the end of a whole song. The first pass finds out for how long.
@@ -165,7 +177,7 @@ export async function exportStems(
     done++
   }
 
-  const note = encoder.encode(describe({ plan, saved, song, rate, bits, range, from, to, tracks, effects, stems, gain, uneven }))
+  const note = encoder.encode(describe({ plan, saved, song, rate, bits, range, from, to, tracks, effects, stems, gain, uneven, bare, plugins }))
   // The ZIP writer takes one character for each byte of a name.
   const entries = [
     { name: NOTE_NAME, size: note.length, chunks: () => [note] },
@@ -197,7 +209,7 @@ export async function exportStems(
     })
     const file = await output.finish()
     signal?.throwIfAborted()
-    return { file, name: `${fileName(saved.project.name)} stems.zip`, gain, count: stems.length, missing: missing.size, uneven }
+    return { file, name: `${fileName(saved.project.name)} stems.zip`, gain, count: stems.length, missing: missing.size, uneven, bare, plugins }
   } catch (error) {
     await output.discard()
     if (error?.name === 'QuotaExceededError') {
@@ -230,10 +242,16 @@ function readSong(plan, named) {
   const devices = rows(words[9], 6).map((row) => ({ row }))
   for (const device of devices) device.params = take(device.row[4])
   for (const device of devices) device.samples = take(device.row[5])
-  for (const device of devices) tracks[device.row[1]]?.devices.push(device)
+  for (const device of devices) {
+    const role = device.row[2]
+    // The track whose sound controls the effect.
+    device.key = role > 1 ? tracks[Math.floor((role - 2) / 2)] : null
+    tracks[device.row[1]]?.devices.push(device)
+  }
   const sends = rows(words[12], 4).map((row) => ({ row, to: tracks[row[2]] }))
   for (const send of sends) tracks[send.row[1]].sends.push(send)
-  for (const clip of rows(words[15], 9)) tracks[clip[0]].clips.push(clip)
+  // On a group or return, a clip stands in for what reaches it, with a plugin applied.
+  for (const clip of rows(words[15], 9)) tracks[clip[0]]?.clips.push(clip)
   const counts = take(tracks.length)
   for (const [i, track] of tracks.entries()) track.notes = rows(counts[i], 4)
   const lanes = rows(words[17], 4).map((row) => ({ row, target: [tracks, devices, sends][row[0]][row[1]] }))
@@ -243,18 +261,24 @@ function readSong(plan, named) {
 
 /**
  * The plan of a song in which only the tracks in `playing` have their clips, notes and recordings. All returns are
- * silent, or with `open` all but that one, and then nothing else reaches the main track.
+ * silent, or with `open` all but that one, and then nothing else reaches the main track. Those in `away` play for the
+ * effects that follow them, without being heard.
  */
-function writeSong({ head, tracks: listed, lanes }, playing, open = null) {
-  // A silent group takes what would go straight to the main track, but not what goes to the return.
+function writeSong({ head, tracks: listed, lanes }, playing, open = null, away = new Set()) {
+  // A silent group takes what would go straight to the main track, but not what goes to a return.
   const hush = { row: [0, 1, 0, 0, 1], group: null, devices: [], sends: [], clips: [], notes: [] }
-  const tracks = open ? [hush, ...listed] : listed
+  const tracks = open || away.size ? [hush, ...listed] : listed
   // Everything else stays in place without a sound, so that delays and automation are the same in every stem.
   const devices = tracks.flatMap((track) => track.devices)
   const sends = tracks.flatMap((track) => track.sends)
   const places = [tracks, devices, sends].map((list) => new Map(list.map((x, i) => [x, i])))
   const [place] = places
-  const outOf = ({ row, group }, i) => (group ? place.get(group) : open && i && row[4] !== RETURN ? 0 : tracks.length)
+  const outOf = (track) => {
+    const { row, group } = track
+    if (away.has(track) || (open && !group && track !== hush && row[4] !== RETURN)) return 0
+    return group ? place.get(group) : tracks.length
+  }
+  const roleOf = ({ row, key }) => (key ? 2 + 2 * place.get(key) + (row[2] % 2) : row[2])
   const sounds = (track) => (track.row[4] === RETURN && track !== open ? 0 : track.row[3])
   const having = tracks.map((track) => (playing.includes(track) ? track : hush))
   const kept = lanes.filter(({ row, target }) => places[row[0]].has(target))
@@ -262,8 +286,8 @@ function writeSong({ head, tracks: listed, lanes }, playing, open = null) {
   const clips = having.flatMap((track, i) => track.clips.map((clip) => [i, ...clip.subarray(1)]))
   const notes = having.map((track) => track.notes)
   const body = [
-    ...tracks.map((track, i) => [...track.row.slice(0, 3), sounds(track), track.row[4], outOf(track, i)]),
-    ...tracks.flatMap((track, i) => track.devices.map(({ row }) => [row[0], i, ...row.subarray(2)])),
+    ...tracks.map((track) => [...track.row.slice(0, 3), sounds(track), track.row[4], outOf(track)]),
+    ...tracks.flatMap((track, i) => track.devices.map((device) => [device.row[0], i, roleOf(device), ...device.row.subarray(3)])),
     ...devices.map(({ params }) => params),
     ...tracks.flatMap((track, i) => track.devices.map(({ samples }) => (having[i] === track ? samples : samples.map(() => 0)))),
     ...tracks.flatMap((track, i) => track.sends.map(({ row, to }) => [row[0], i, place.get(to), row[3]])),
@@ -300,10 +324,61 @@ function* upwards(track) {
   for (; track; track = track.group) yield track
 }
 
-/** The ordinary tracks with something on them that can be heard through a group or, by sends, a return. */
+/** The steps from a track to a group around it, or to the last that sends to a return. Empty if it does not get there. */
+function pathTo(track, bus) {
+  const steps = [...upwards(track)]
+  return steps.slice(0, steps.findLastIndex((step) => step === bus || step.sends.some(({ to }) => to === bus)) + 1)
+}
+
+const hasSound = ({ clips, notes }) => clips.length > 0 || notes.length > 0
+
+/** What has to play for a track, group or return to sound as in the mix. */
 function sources({ tracks }, bus) {
-  return tracks.filter((track) => track.row[4] === 0 && track.row[3] && (track.clips.length || track.notes.length)
-    && [...upwards(track)].some((step) => step === bus || step.sends.some(({ to }) => to === bus)))
+  // Its own clips, or those that stand in for all that reaches it.
+  if (hasSound(bus)) return [bus]
+  return tracks.filter((track) => {
+    if (!track.row[3] || !hasSound(track)) return false
+    const [first, ...above] = pathTo(track, bus)
+    return first && !above.some(hasSound)
+  })
+}
+
+/**
+ * Finds what the effects follow that `playing` is heard through. `extra` has to play too, and `away` are those of them
+ * to keep from being heard. `uneven` names the tracks and groups that follow something this file cannot hold whole.
+ */
+function followed(song, playing, bus) {
+  const active = new Set(playing.flatMap((track) => (bus ? pathTo(track, bus) : [...upwards(track)])))
+  if (bus) for (const step of upwards(bus)) active.add(step)
+  const extra = new Set()
+  const plays = new Set()
+  const uneven = new Set()
+  // Grows on the way: what is followed may follow something itself.
+  const queue = [...active]
+  for (const strip of queue) {
+    for (const { key } of strip.devices) {
+      if (!key || extra.has(key)) continue
+      for (const track of sources(song, key)) {
+        if (playing.includes(track)) continue
+        const path = pathTo(track, key)
+        if (path.some((step) => active.has(step))) {
+          uneven.add(strip.name)
+          continue
+        }
+        plays.add(track)
+        for (const step of path) {
+          if (!extra.has(step)) queue.push(step)
+          extra.add(step)
+        }
+      }
+      if (!active.has(key) && !extra.has(key)) {
+        extra.add(key)
+        queue.push(key)
+      }
+    }
+  }
+  const away = new Set([...extra].filter(({ row, group }) => row[4] !== RETURN && !extra.has(group)))
+  return { plays: [...plays], away, uneven }
 }
 
 /** The files to write, each with its name and its plan. */
@@ -315,28 +390,31 @@ function listStems(song, { effects, groups }) {
     if (!track.row[3] || (kind === GROUP && !groups) || (kind === RETURN && !effects)) continue
     const playing = kind ? sources(song, track) : [track]
     if (!playing.length) continue
-    if (kind === RETURN && song.tracks.length === MAX_TRACKS) {
-      throw Error(`A song with ${MAX_TRACKS} tracks leaves no room to export its returns. Delete a track, or export without effects.`)
+    const { plays, away, uneven } = followed(song, playing, kind ? track : null)
+    if ((kind === RETURN || away.size) && song.tracks.length === MAX_TRACKS) {
+      throw Error(`A song with ${MAX_TRACKS} tracks leaves no room to export returns and sidechains. Delete a track, or export without effects.`)
     }
     // The number keeps equal names apart.
     const file = `${String(i + 1).padStart(digits, '0')} ${fileName(track.name)}.wav`
     stems.push({
       track: track.name,
       kind,
+      uneven,
       file: kind === GROUP ? `Groups/${file}` : file,
       // Made when needed: together they could weigh more than the audio.
-      plan: () => writeSong(song, playing, kind === RETURN ? track : null),
+      plan: () => writeSong(song, [...playing, ...plays], kind === RETURN ? track : null, away),
     })
   }
   return stems
 }
 
-/** The names of groups that sound different with all their tracks than with one at a time, such as with a compressor. */
-function unevenGroups(song) {
-  return song.tracks
-    .filter((track) => track.row[4] === GROUP && track.row[3] && track.devices.some(({ row }) => !ADDITIVE.has(row[3])))
-    .filter((group) => sources(song, group).length > 1)
-    .map(({ name }) => name)
+/** The names of those that sound different with one track at a time than with all, such as a group with a compressor. */
+function unevenGroups(song, stems) {
+  // An effect that follows another track does the same to every track, unless it plays that track instead.
+  const reacts = ({ row, key, params }) => (key ? params[KEY_LISTEN] === 1 : !ADDITIVE.has(row[3]))
+  const inside = (group) => song.tracks.filter((track) => track.row[4] === 0 && track.row[3] && hasSound(track) && pathTo(track, group).length)
+  const groups = song.tracks.filter((track) => track.row[4] === GROUP && track.row[3] && track.devices.some(reacts) && inside(track).length > 1)
+  return [...new Set([...groups.map(({ name }) => name), ...stems.flatMap(({ uneven }) => [...uneven])])]
 }
 
 /** The name without what Windows, macOS or Linux refuse in one. */
@@ -344,7 +422,7 @@ function fileName(name) {
   return name.toWellFormed().replace(/[\p{Cc}<>:"/\\|?*]/gu, '_').replace(/^[. ]+|[. ]+$/g, '') || 'Untitled'
 }
 
-function describe({ plan, saved, song, rate, bits, range, from, to, tracks, effects, stems, gain, uneven }) {
+function describe({ plan, saved, song, rate, bits, range, from, to, tracks, effects, stems, gain, uneven, bare, plugins }) {
   const decibels = (value) => (value ? `${(20 * Math.log10(value)).toFixed(2)} dB` : 'silent')
   const main = plan[7]
   const count = (kind) => stems.filter((stem) => stem.kind === kind).length
@@ -365,8 +443,11 @@ function describe({ plan, saved, song, rate, bits, range, from, to, tracks, effe
     if (returns) lines.push(`${returns === 1 ? 'One file is a return' : `${returns} files are returns`}: what the sends of all tracks add, such as a shared reverb.`)
     if (uneven.length) {
       lines.push(`The files do not add up to the mix exactly. The effects on ${uneven.map((name) => `"${name}"`).join(', ')} sound different with one track at a time than with the whole group.`)
-    } else lines.push('Played together, the files are the mix before the volume and effects of the main track.')
+    }
+    if (bare.length) lines.push(`Track files leave out the VST3 plugins on ${bare.map((name) => `"${name}"`).join(', ')} and the effects before them, which work on the whole group. Export with "Groups too" for a file with them.`)
+    if (!uneven.length && !bare.length) lines.push('Played together, the files are the mix before the volume and effects of the main track.')
   } else {
+    if (plugins) lines.push('Tracks with VST3 plugins keep them, because only their finished sound is known.')
     lines.push('Effects and returns are left out, so the files do not add up to the mix. Instruments, levels, pan and automation of both are in.')
   }
   if (count(GROUP)) lines.push('The files in the folder Groups repeat what is in the track files. Use either the group or its tracks.')

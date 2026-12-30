@@ -15,7 +15,7 @@ const track = (id, { gain = 1, pan = 0, audible = 1, kind = 0, out } = {}) => ({
 const clip = (t, sample, start, dur, { offset = 0, gain = 1, fadeIn = 0, fadeOut = 0 } = {}) =>
   [t, sample, start, offset, dur, gain, fadeIn, fadeOut, 1]
 
-// Devices are `[owner, kind, params]`, sends `[from, to, gain]`, notes `[track, start, end, pitch]` and lanes
+// Devices are `[owner, kind, params, role]`, sends `[from, to, gain]`, notes `[track, start, end, pitch]` and lanes
 // `[what, index, param, time, value, ...]`, all sorted as the plan wants them.
 function planOf(tracks, clips, { main = 1, loop = [0, 0], header = {}, devices = [], sends = [], notes = [], lanes = [] } = {}) {
   const params = devices.flatMap(([, , list]) => list)
@@ -26,7 +26,7 @@ function planOf(tracks, clips, { main = 1, loop = [0, 0], header = {}, devices =
   return Float64Array.from([
     ...head,
     ...tracks.flatMap(({ id, gain, pan, audible, kind, out }) => [id, gain, pan, audible, kind, out ?? tracks.length]),
-    ...devices.flatMap(([owner, kind, list], i) => [1000 + i, owner, kind > 100 ? 1 : 0, kind, list.length, 0]),
+    ...devices.flatMap(([owner, kind, list, role = kind > 100 ? 1 : 0], i) => [1000 + i, owner, role, kind, list.length, 0]),
     ...params,
     ...sends.flatMap(([from, to, gain], i) => [2000 + i, from, to, gain]),
     ...clips.flat(),
@@ -43,10 +43,13 @@ function tone(hz, seconds, level = 0.3) {
   return Float32Array.from({ length: Math.round(seconds * RATE) }, (_, i) => level * Math.sin((2 * Math.PI * hz * i) / RATE + 0.4))
 }
 
+// Sample ids from here on are the sounds of plugins.
+const FIRST_RENDER = 2 ** 30
 const SAMPLES = new Map([
   [1, [tone(173, 2), tone(311, 2)]],
   [2, [tone(97, 2)]],
   [3, [tone(523, 2, 0.2)]],
+  [FIRST_RENDER, [tone(211, 2)]],
 ])
 const sample = async (id) => SAMPLES.has(id) && { rate: RATE, channels: SAMPLES.get(id) }
 
@@ -216,7 +219,7 @@ test('names keep their script, lose forbidden characters and stay apart', async 
 const SYNTH = [101, [0, 0, 8, 0.5, 0.5, 0, 4000, 0.1, 0, 0.005, 0.5, 0.5, 0.3, 0.005, 0.5, 0.8, 0.3, 5, 0, 0, 0, 0.7, 0.2]]
 const EFFECT = {
   equaliser: [1, [0, 1, 2, 3].flatMap((shape) => [1, shape, [100, 400, 2500, 8000][shape], 6, 0.71])],
-  compressor: [2, [-30, 8, 5, 100, 6, 0, 100]],
+  compressor: [2, [-30, 8, 5, 100, 6, 0, 100, 20, 20000, 0]],
   delay: [3, [0.19, 35, 100, 8000, 1, 30]],
   reverb: [4, [100, 0.6, 10, 50, 120, 100]],
   limiter: [5, [-12, 100]],
@@ -329,6 +332,86 @@ test('a group with a compressor is named, and its own file holds what its tracks
   const shifted = expected.map((data) => data.subarray(late, late + 1.2 * RATE))
   assert.ok(difference([group, keys, hall], shifted) < 1e-5)
   assert.ok(difference([drums, bass, keys, hall], shifted) > 0.01)
+})
+
+// A compressor that follows the track or group in row `k`, before or after its effects.
+const follows = (k, after = 0) => [...EFFECT.compressor, 2 + 2 * k + after]
+
+/** The largest difference between the files and what the engine plays, from 0.2 s for 1.2 s and with its delay taken off. */
+async function apart(plan, names, options) {
+  const result = await run({ plan, saved: savedOf('Song', names), bits: 32, range: [0.2, 1.4], ...options })
+  const engine = loaded(plan)
+  assert.equal(engine.plan(mixPlan(plan)), 0)
+  const late = engine.x.bl_latency(engine.handle)
+  const mixed = mix(plan, 0.2, Math.ceil(1.2 * RATE) + late).map((data) => data.subarray(late))
+  return { ...result, mixed, error: difference(result.stems, mixed) }
+}
+
+test('effects that follow another track add up to the mix, and what they follow is not heard', async () => {
+  // Pad and Bass follow Kick, which is muted, sends to the return, and itself follows the group of Ghost.
+  const plan = planOf(
+    [track(1), track(2, { pan: 0.4 }), track(3, { audible: 0 }), track(4, { kind: 1, gain: 0.8 }), track(5, { out: 3 }), track(6, { kind: 2 })],
+    [clip(0, 1, 0, 2), clip(1, 3, 0, 2), clip(2, 2, 0.5, 0.4), clip(4, 2, 0.6, 0.6)],
+    {
+      devices: [
+        [0, ...follows(2)], [1, ...EFFECT.delay], [1, ...follows(2, 1)], [2, ...EFFECT.equaliser], [2, ...follows(3, 1)],
+        [3, ...EFFECT.stereo], [5, ...EFFECT.reverb], [5, ...follows(2)],
+      ],
+      sends: [[0, 5, 0.5], [2, 5, 0.5], [4, 5, 0.5]],
+    },
+  )
+  const names = ['Pad', 'Bass', 'Kick', 'Ghosts', 'Ghost', 'Hall']
+  const found = await apart(plan, names)
+  assert.deepEqual(found.names, ['01 Pad.wav', '02 Bass.wav', '05 Ghost.wav', '06 Hall.wav'])
+  assert.deepEqual(found.uneven, [])
+  assert.ok(found.error < 1e-5, `${found.error}`)
+  // The effects do follow it: without it the song sounds different.
+  const still = plan.slice()
+  still[20 + 6 * 6 + 2] = 0
+  assert.ok(difference([found.mixed], mix(still, 0.2, found.mixed[0].length)) > 0.01)
+})
+
+test('a group that follows one track adds up, and one that follows a group inside it is named', async () => {
+  const names = ['All', 'Band', 'Pad', 'Bass', 'Kick']
+  const song = (key, listen = 0) => planOf(
+    [track(1, { kind: 1 }), track(2, { kind: 1, out: 0 }), track(3, { out: 1 }), track(4, { out: 1 }), track(5)],
+    [clip(2, 1, 0, 2), clip(3, 2, 0.5, 1), clip(4, 3, 0.4, 0.5)],
+    { devices: [[0, 2, [...EFFECT.compressor[1].slice(0, -1), listen], 2 + 2 * key]] },
+  )
+  // Kick is outside the group, and Bass inside it.
+  for (const key of [4, 3]) {
+    const { uneven, error } = await apart(song(key), names)
+    assert.deepEqual(uneven, [])
+    assert.ok(error < 1e-5, `${error}`)
+  }
+  for (const plan of [song(1), song(4, 1)]) {
+    const { uneven, note, error } = await apart(plan, names)
+    assert.deepEqual(uneven, ['All'])
+    assert.match(note, /do not add up to the mix exactly.*"All"/)
+    assert.ok(error > 0.01)
+  }
+  const { stems, mixed } = await apart(song(1), names, { groups: true })
+  assert.ok(difference([stems[0], stems[4]], mixed) < 1e-5)
+})
+
+test('plugins on groups, returns and the main track are in the files that can hold them', async () => {
+  // The clips on the group, the return and the main track stand in for what reaches them.
+  const plan = planOf(
+    [track(1, { kind: 1, gain: 0.5 }), track(2, { out: 0 }), track(3), track(4, { kind: 2 })],
+    [clip(0, FIRST_RENDER, 0, 2), clip(1, 1, 0, 2), clip(2, 2, 0, 2), clip(3, FIRST_RENDER, 0.3, 1), clip(4, FIRST_RENDER, 0, 2)],
+    { sends: [[1, 3, 0.5]] },
+  )
+  const only = (...clips) => mix(planOf([track(1), track(2, { gain: 0.5 })], clips), 0, 2 * RATE)
+  const settings = { plan, saved: savedOf('Song', ['Band', 'Pad', 'Bass', 'Hall']), bits: 32, range: [0, 2] }
+  const { stems, names, note, bare } = await run({ ...settings, groups: true })
+  assert.deepEqual(names, ['Groups/01 Band.wav', '02 Pad.wav', '03 Bass.wav', '04 Hall.wav'])
+  const expected = [only(clip(1, FIRST_RENDER, 0, 2)), only(clip(1, 1, 0, 2)), only(clip(0, 2, 0, 2)), only(clip(0, FIRST_RENDER, 0.3, 1))]
+  for (const [i, stem] of stems.entries()) assert.ok(difference([stem], expected[i]) < 1e-6, names[i])
+  assert.deepEqual(bare, ['Band'])
+  assert.match(note, /leave out the VST3 plugins on "Band"/)
+  assert.doesNotMatch(note, /files are the mix/)
+  const plain = await run({ ...settings, effects: false })
+  assert.deepEqual([plain.names, plain.bare, plain.plugins], [['02 Pad.wav', '03 Bass.wav'], [], false])
 })
 
 test('without effects the tracks are plain, and returns stay out', async () => {

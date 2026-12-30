@@ -29,6 +29,8 @@ place them all at the same position.
 - Played together, the files are your mix before the volume and effects of **Main**. That isn't exact if a group
   of several tracks has an effect such as a compressor, which works on all of them together. The dialog and
   the text file in the ZIP tell you which groups.
+- A track that ducks another through a sidechain does so in the files too, without being heard there.
+- A VST3 plugin on a group is only in the file of that group, so turn on **Groups too** to get it.
 - **Without effects** gives you the plain tracks and leaves the returns out. Plugins stay in.
 - **Groups too** adds a file for each group, in a folder. It repeats what is in the track files, so use one or the other.
 

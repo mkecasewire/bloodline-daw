@@ -381,7 +381,9 @@ and automation are the same in every file. A track is heard through its groups w
 tracks that reach it play into a silent group and only their sends are heard. The volume, automation and effects of the main
 track are left out. Tracks and returns then add up to the mix, unless a group with several tracks has an effect that treats a sum
 differently from its parts. `ADDITIVE` lists the effects that do not; a new effect belongs in it only if that was measured.
-An input that lets one track steer another, such as a sidechain, must also be added to `readSong` and `listStems`.
+A track that an effect follows plays in the file too, unheard. A clip on a group or return stands in for what reaches it,
+so it is used in the file of that group or return, and tracks are heard without it. The clip on the main track is left out.
+Any new way for one track to steer another must also be added to `readSong` and `followed`.
 
 ## `app.wasm`
 

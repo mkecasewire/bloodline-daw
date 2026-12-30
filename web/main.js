@@ -1544,11 +1544,12 @@ function exportNote(clippedDb, missing) {
   return notes.join(' ')
 }
 
-/** What to know about a ZIP of tracks. `baked` says that plugins are in, although effects were to stay out. */
-function stemsNote({ count, gain, missing, uneven }, baked) {
+/** What to know about a ZIP of tracks, from the answer of `exportStems`. */
+function stemsNote({ count, gain, missing, uneven, bare, plugins }) {
   const notes = [`${count} ${count === 1 ? 'file' : 'files'} in one ZIP.`]
   if (uneven.length) notes.push(`Not exactly the mix, because of the effects on ${uneven.join(', ')}.`)
-  if (baked) notes.push('Plugins stay in.')
+  if (bare.length) notes.push(`Tracks are without the plugins on ${bare.join(', ')}.`)
+  if (plugins) notes.push('Plugins stay in.')
   return `${notes.join(' ')} ${exportNote(gain < 1 ? -20 * Math.log10(gain) : 0, missing)}`.trim()
 }
 
@@ -1624,8 +1625,7 @@ async function startExport(settings) {
     if (answer.type === 'stems') {
       const { file, name } = answer
       download(file, name)
-      const baked = !settings.effects && planSamples(plan).some((id) => pluginTracks.sample(id))
-      return sendExportState(2, 1, -200, -200, file.size, stemsNote(answer, baked))
+      return sendExportState(2, 1, -200, -200, file.size, stemsNote(answer))
     }
 
     let blob, peakDb, lufs, clippedDb, missing
