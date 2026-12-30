@@ -101,7 +101,8 @@ priv const STRETCHES: u64 = 12
 pub fn app_stretch_next(handle: u64, mut out: [f64]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    let beat = s.model.playhead()
+    // Where the song plays, or will begin to.
+    let beat = if s.model.clock.playing { s.model.playhead() } else { s.model.marker }
     let work = s.model.song.next_stretches(beat, STRETCHES)
     s.model.stretching = work.waiting
     let words: Vec<f64> = []
@@ -512,6 +513,22 @@ pub fn app_export_settings(handle: u64, mut out: [u8]) -> u32 {
         for i in 0..need { out[i] = json.byte(i) }
     }
     need.to_u32()
+}
+
+/// Names the picture that the host puts into exported files, or says with no text that it has none.
+@export("app_export_picture")
+pub fn app_export_picture(handle: u64, name: [u8]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.set_export_picture(try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return })
+}
+
+/// Tells how long the song's video is in seconds, or with 0 why it cannot be exported.
+@export("app_export_film")
+pub fn app_export_film(handle: u64, seconds: f64, note: [u8]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.set_export_film(seconds, try { std.text.from_utf8_slice(note)? } catch { std.Malformed => return })
 }
 
 /// Reports export state (0 idle, 1 running, 2 finished, 3 failed), progress 0..1, peak dBFS, loudness LUFS, bytes and note.

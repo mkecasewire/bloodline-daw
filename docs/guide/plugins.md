@@ -27,6 +27,21 @@ plugins installed on your Windows computer, run **Bloodline Companion** on that 
    effect in the chain and click **Open its window**. The project remembers
    the settings. Use **On** to bypass it or **Remove** to take it out of the chain.
 
+## Let a plugin listen to another track
+
+A compressor that ducks the bass under the kick needs to hear the kick. If a plugin has a second input, often called sidechain, its
+panel shows **Listens to**.
+
+1. Select the plugin in the chain and click the field beside **Listens to**. Choose the track.
+2. Choose whether it hears that track **Before its effects** or **After its effects**.
+3. Switch the plugin itself to its external sidechain, in its own window. Each maker calls that something else.
+
+The list leaves out tracks that would send sound round in a circle. Choose **No track** to end it. An
+[Ableton set](ableton.md) brings its choice along. If the field is missing, open the plugin with the companion running. An older companion has
+no second input for plugins, and Bloodline then says so once.
+
+Plugins also follow the tempo and time signature at every change in the song.
+
 ## Play notes with a VST3 instrument
 
 1. Open the **Instrument** panel of a track with the small keys beside **FX**, or choose
@@ -40,6 +55,22 @@ instruments, get the newest one.
 
 To make a knob change during the song, click **Automate a setting…** beside the plugin. See
 [Automation](automation.md).
+
+## Replace plugins that you do not have
+
+Search for **Missing plugins…** with Ctrl+K, or open the list from **Preferences**, **Plugins**, or after an Ableton import.
+Each missing plugin stands there once, with the number of its places in the song.
+
+1. Click **Choose…** and pick a plugin or one of our own effects. Likely ones come first: newer versions, plugins of the same
+   maker, and our effect that does the same.
+2. To replace only one place, click **Replace…** in the panel of that plugin, then **In all … places**.
+
+A stand-in starts with its usual settings, because plugins do not understand each other’s. It is switched off where the plugin was
+switched off. The missing plugin stays in the song with its settings and automation. **Use the original again** brings it back, also
+after you have installed it. Undo takes back each choice in one step.
+
+Bloodline remembers your choices on this computer and offers them in the next song, but uses them only when you click.
+**Earlier choices…** lists and removes them. Plugins on frozen tracks are not in the list. Unfreeze the track first.
 
 ## Check the sound before exporting
 
@@ -55,6 +86,7 @@ To share exactly what you hear, [export a WAV](export.md) while the effect is wo
 
 ## What does not work yet
 
-- Plugins on groups, returns and Main are left out while you play by hand or a launcher cell plays.
+- While you play by hand or a launcher cell plays, a plugin does not hear the track it listens to.
+- A plugin can listen to one track only, also if it has more inputs.
 - VST2 plugins and plugins on a Mac are not supported. An [Ableton set](ableton.md) can use the
   VST3 version of a VST2 plugin.

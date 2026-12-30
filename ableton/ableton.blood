@@ -25,6 +25,8 @@ pub struct Set {
     pub loop_start: f64 = 0.0
     pub loop_end: f64 = 16.0
     pub master_gain: f64 = 1.0
+    /// The beats and names of the locators, in the order of the file.
+    pub locators: Vec<(f64, str)> = []
     pub files: Vec<File> = []
     pub sources: Vec<Source> = []
     pub tracks: Vec<Track> = []
@@ -143,6 +145,9 @@ struct Reader {
     curves: Map<str, u32> = Map.new<str, u32>()
     // The automation that settings get from the macro of a rack, by setting.
     driven: Map<u32, Vec<Point>> = Map.new<u32, Vec<Point>>()
+    // The macros of the racks on the track being read, and what they move, by setting.
+    knobs: Vec<RackMacro> = []
+    turned: Map<u32, Turned> = Map.new<u32, Turned>()
     // Settings of plugins that an automated macro moves.
     foreign_moves: u64 = 0
 }
@@ -203,8 +208,10 @@ pub fn Reader.song(mut r: Reader, live: u32) {
         r.set.loop_start = start
         r.set.loop_end = start + length
     }
-    let markers = r.doc.all(r.doc.find(live, "Locators/Locators"), "Locator").len()
-    if markers > 0 { r.leave("$markers ${if markers == 1 { "marker" } else { "markers" }} on the timeline.") }
+    for x in r.doc.all(r.doc.find(live, "Locators/Locators"), "Locator") {
+        let name = r.doc.text(x, "Name").trim()
+        if r.doc.num(x, "Time") is .Some(beat) { r.set.locators.push((beat, if name.is_empty() { "Part ${r.set.locators.len() + 1}" } else { name.clone() })) }
+    }
 }
 
 fn Reader.signatures(mut r: Reader, main: u32, setting: u32) {

@@ -28,8 +28,9 @@ priv const LIVE_W: f64 = 520.0
 priv const ROW: f64 = 18.0
 priv const SHOWN_FILES: u64 = 10
 priv const SHOWN_FOLDERS: u64 = 3
-// Lines of each part of the report.
-priv const SHOWN_LINES: u64 = 10
+// The report: letters that surely fit in a line, and the height of everything but its lines.
+priv const LINE_LETTERS: u64 = 100
+priv const REPORT_FRAME: f64 = 82.0
 
 /// Reads a set and opens the window that asks for its audio.
 pub fn Model.open_live(mut m: Model, name: str, xml: [u8]) -> bool {
@@ -149,6 +150,7 @@ pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
         if !placed.is_empty() {
             x.report.changed.push("${ableton.count(placed.len(), "audio file")}, taken by the place in the folder you chose, since the set gives no sizes: ${some_names(placed)}.")
         }
+        m.report_top = 0
         m.menu = .LeftOut
     }
     m.live = .Some(x)
@@ -289,29 +291,63 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
     }
 }
 
+/// The report in lines, long sentences cut between words. A title and a gap stand in for each part.
+priv fn report_lines(x: LiveReport) -> Vec<(bool, str)> {
+    let lines: Vec<(bool, str)> = []
+    for (title, part) in [("Imported", x.came.clone()), ("Changed", x.changed.clone()), ("Left out", x.left_out.clone())] {
+        if part.is_empty() { continue }
+        if !lines.is_empty() { lines.push((false, "")) }
+        lines.push((true, title.clone()))
+        for sentence in part {
+            let line = ""
+            for word in sentence.split(" ") {
+                if !line.is_empty() && line.len() + word.len() >= LINE_LETTERS {
+                    lines.push((false, std.mem.replace(mut line, "    ")))
+                } else if !line.is_empty() { line.push(" ") }
+                line.push(word)
+            }
+            lines.push((false, line))
+        }
+    }
+    lines
+}
+
+priv fn report_fit(m: Model) -> u64 { std.f64.max(4.0, std.f64.floor((m.h - 80.0 - REPORT_FRAME) / ROW)).to_u64() }
+
+/// Scrolls the report by lines.
+pub fn Model.scroll_report(mut m: Model, by: i64) {
+    let lines = if m.live is .Some(x) { report_lines(x.report).len() } else { 0 }
+    let most = std.num.max(0, lines.to_i64() - report_fit(m).to_i64())
+    m.report_top = std.num.clamp(m.report_top.to_i64() + by, 0, most).to_u64()
+    m.stale = true
+}
+
 /// Draws what came across, what changed and what was left out.
 pub fn draw_live_report(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
     let w = 640.0
-    let parts: Vec<(str, Vec<str>)> = [("Imported", x.report.came.clone()), ("Changed", x.report.changed.clone()), ("Left out", x.report.left_out.clone())]
-    parts.retain { p => !p.1.is_empty() }
-    let h = 78.0
-    for p in parts { h += 26.0 + std.num.min(p.1.len(), SHOWN_LINES + 1).to_f64() * ROW }
+    let lines = report_lines(x.report)
+    let fit = report_fit(m)
+    let shown = std.num.min(lines.len(), fit)
+    let top = std.num.min(m.report_top, lines.len() - shown)
+    let h = REPORT_FRAME + shown.to_f64() * ROW
     panel(mut v, m, (m.w - w) / 2.0, std.f64.max(40.0, m.h / 2.0 - h / 2.0), w, h) { mut v =>
         v.stack("live-report", ui.Box { h: .Fill }) { mut v =>
             write(mut v, "“${x.name}” is imported", 16.0, 12.0, w - 32.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-            let y = 38.0
-            for (title, lines) in parts {
-                write(mut v, title, 16.0, y, w - 32.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
-                y += ROW
-                for i in 0..std.num.min(lines.len(), SHOWN_LINES + 1) {
-                    let text = if i == SHOWN_LINES { "and ${lines.len() - SHOWN_LINES} more" } else { lines[i].clone() }
-                    write(mut v, text, 16.0, y, w - 32.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
-                    y += ROW
-                }
-                y += 8.0
+            for i in top..top + shown {
+                write(mut v, lines[i].1, 16.0, 38.0 + (i - top).to_f64() * ROW, w - 32.0, 14.0, TEXT, ui.Font.sized(11.0, if lines[i].0 { ui.FACE_SEMIBOLD } else { 0 }))
             }
-            let pad = ui.Insets { left: (w - 96.0).to_f32(), top: (h - 38.0).to_f32(), right: 0.0, bottom: 0.0 }
-            v.col("place", ui.Box { w: .Fill, h: .Fill, pad }) { mut v => button(mut v, "close", "Close", .On, 80.0, 26.0, false, Msg.Escape) }
+            let pad = ui.Insets { left: 16.0, top: (h - 38.0).to_f32(), right: 16.0, bottom: 0.0 }
+            v.row("place", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
+                if lines.len() > fit {
+                    let step = fit.to_i64() - 1
+                    button(mut v, "up", "Earlier", if top == 0 { .Off } else { .Plain }, 80.0, 26.0, false, Msg.ScrollReport { by: -step })
+                    button(mut v, "down", "More", if top + shown == lines.len() { .Off } else { .Plain }, 80.0, 26.0, false, Msg.ScrollReport { by: step })
+                }
+                v.space()
+                let lost = m.lost_plugins().len()
+                if lost > 0 { button(mut v, "lost", if lost == 1 { "1 missing plugin…" } else { "$lost missing plugins…" }, .On, 160.0, 26.0, false, Msg.Plugin { msg: .Stand { msg: .List } }) }
+                button(mut v, "close", "Close", if lost > 0 { .Plain } else { .On }, 80.0, 26.0, false, Msg.Escape)
+            }
         }
     }
 }

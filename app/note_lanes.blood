@@ -247,6 +247,7 @@ pub fn Model.on_note_lane(mut m: Model, move msg: LaneMsg, move cmds: ui.Cmds<Ms
     m.autos.kept = std.mem.replace(mut n.roll.curve.kept, .None)
     // A value typed for the notes ends with the press.
     if n.roll.take() is .Some(xs) { let _ = m.song.set_clip_notes(n.clip, xs) }
+    if wheels.is_some() { m.join_step() }
     if wheels is .Some(w) && !m.song.set_clip_wheels(n.clip, w) {
         n.roll.notice = "A project holds up to ${session.MAX_TURNS} points of bends and modulation."
         // Shows the stored curve again.

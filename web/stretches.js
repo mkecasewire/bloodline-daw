@@ -53,7 +53,7 @@ export function stretchRows(words) {
  * `wasm()` resolves to stretch.wasm as a module and `room()` is how many steps to do at once. `work(question)` returns
  * `{ step, stop }`, see `openStretch`.
  */
-export function createStretches({ app, store, audio, wasm, report, room = () => 1, work = startWorker, later = setTimeout }) {
+export function createStretches({ app, store, audio, wasm, report, room = () => 1, work = startWorker, later = setTimeout, now = () => performance.now() }) {
   // Finished audio until the store has it, and what is played before it is complete.
   const fresh = new Map()
   // The stretched audio that was in the project last time and is in storage.
@@ -61,6 +61,8 @@ export function createStretches({ app, store, audio, wasm, report, room = () => 
   // By id, everything that is to be made.
   const jobs = new Map()
   let steps = 0
+  // When the app was last asked what to make.
+  let asked = 0
   // How many clips wait, from the last answer of the app.
   let left = { heard: 0, silent: 0, any: 0 }
   const moved = []
@@ -123,7 +125,9 @@ export function createStretches({ app, store, audio, wasm, report, room = () => 
         steps--
         job.busy = false
         for (const tell of moved.splice(0)) tell()
-        pump()
+        // The playhead moves on, or the marker was put somewhere else.
+        if (now() - asked > 1000) sync()
+        else pump()
       })
     }
   }
@@ -320,6 +324,7 @@ export function createStretches({ app, store, audio, wasm, report, room = () => 
     // The engine may still be fading out what used them.
     for (const id of known) if (!ready.has(id)) later(() => audio.dropSample(id), 1000)
     known = ready
+    asked = now()
     const rows = app.next()
     left = { heard: rows[0]?.heard ?? 0, silent: rows[0]?.silent ?? 0, any: rows.length }
     const ids = new Set(rows.map((row) => row.id))

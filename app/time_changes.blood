@@ -96,7 +96,7 @@ priv fn refused(m: Model, beat: f64, bpm: f64) -> str {
     }
     for c in p.clips {
         if c.tempo != 0.0 && c.end(p.bpm) > beat && (beat > c.start || !p.bpm.is_steady()) {
-            return "“${c.name}” follows the tempo, so the tempo cannot change while it plays or leave its range. Switch off Follow tempo for it first."
+            return "“${c.name}” follows the tempo, so the tempo cannot slide while it plays or leave its range. Switch off Follow tempo for it first."
         }
     }
     if p.clips.view_of().any({ c => c.tempo != 0.0 }) { return "A clip that follows the tempo cannot play that fast or slow." }
@@ -148,6 +148,12 @@ priv fn changes(m: Model) -> Vec<(f64, str)> {
     out
 }
 
+// As much of a flag's text as fits in `wide` without being cut: all, the tempo without its decimals, or nothing.
+priv fn flag_text(text: str, wide: f64) -> str {
+    let whole = text[0..text.find(".") ?? text.len()]
+    if text.len().to_f64() * CHAR_W + 2.0 <= wide { text.clone() } else if whole.len().to_f64() * CHAR_W + 2.0 <= wide && !whole.contains(" ") { whole.clone() } else { "" }
+}
+
 /// Draws a flag for each change in view, up to the next one.
 pub fn draw_changes(mut v: ui.View<Msg>, m: Model) {
     let all = changes(m)
@@ -164,7 +170,7 @@ pub fn draw_changes(mut v: ui.View<Msg>, m: Model) {
             v.row_ix(i, ui.Box { w: px(x - at + wide), h: px(17.0) }) { mut v =>
                 if x > at { v.stack("gap", ui.Box { w: px(x - at), h: px(17.0) }) { mut v => v.decorative() } }
                 let label = "${all[i].1} from ${session.position_text(beat, m.bars())}"
-                value_button(mut v, "flag", label, all[i].1, .Field, wide, 17.0, ui.Font.aligned(10.5, 0, .Center), Msg.Time { msg: .Go { beat } })
+                value_button(mut v, "flag", label, flag_text(all[i].1, wide), .Field, wide, 17.0, ui.Font.aligned(10.5, 0, .Center), Msg.Time { msg: .Go { beat } })
             }
             at = x + wide
         }

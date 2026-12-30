@@ -6,13 +6,16 @@ Bloodline opens a Live set (`.als`) and rebuilds its arrangement and its Session
 you have open, and you cannot undo it, so [keep a copy](storage.md) first.
 
 1. Click the project name at the top left and choose **Import from Ableton…**, then
-   **Open one set…**. Or drop the `.als` file on the page.
+   **Open one set…**. Or drop the `.als` file on the page. Easier still: drop the whole folder of the project, and its
+   recordings come along. With several sets in it, the one saved last opens.
 2. A set names its recordings but does not hold them. If the Bloodline Companion is connected (see Plugins below), it fetches
    those that are still where the set says, also when their drive has another letter now. For the rest, the window
    shows the folder they are in, or one for each drive. Click **Choose folder…** and pick the first one. Then click
    **Add folder…** for the next, until nothing is missing. The next set looks in the same folders by itself, until you
    close or reload the page.
-3. Click **Import**. A list then says what came in, what changed and what was left out.
+3. Click **Import**. A list then says what came in, what changed and what was left out. **More** shows the rest of a long one.
+
+Locators become the parts of the song above the ruler.
 
 Every Live project has folders such as `Samples/Imported`, so two songs can both have a `kick.wav` there. Bloodline takes
 such a file only from the folder of the set itself, or if it has the size that the set names. Otherwise it stays missing, and
@@ -45,18 +48,20 @@ project first, so that one folder is enough.
 | More than 16 pads that are played | A second kit in the same group |
 | A Simpler that plays slices | Drum machine with a pad for each slice that is played |
 | A warped Simpler | Keeps the tempo of the set. With notes on several keys, the others also play faster or slower |
-| Operator | The Synth when it plays one wave, FM when its operators change each other. Pitch, level, envelopes, filter and glide come along where ours has them |
-| Analog | The Synth, with both oscillators, one filter and the envelopes |
-| Wavetable | Our wavetable synth with its pitch, level, envelope and filter, but with one of our tables, so it sounds different |
+| Operator | The Synth when it plays one wave, FM when its operators change each other. Pitch, level, envelopes, the pitch envelope, filter, glide, one voice and Spread come along. Its LFO does not |
+| Analog | The Synth, with both oscillators, sub, one filter, the envelopes, one LFO, vibrato, unison and one voice |
+| Wavetable | Our wavetable synth with its pitch, level, envelope, filter, glide, unison and one voice, but with one of our tables, so it sounds different |
 | Other instruments of Live | The Synth, with a sound that fits the name of the track |
 | Racks | One chain: its devices, in place. Several chains: see below |
-| Macros | What they set and automate, on the devices themselves |
+| Macros | A macro, if all that it moves came across, up to eight for a track. Otherwise what it sets and automates, on the devices themselves |
 | The MIDI effects Scale, Arpeggiator, Chord, Pitch, Random, Velocity and Note Length | The same, in front of the instrument, with their automation |
 | Common effects, such as EQ Eight, Compressor, Glue Compressor, Multiband Dynamics, Reverb, Delay, Echo, Drum Buss and Auto Pan | The closest effect, with its settings. The movement of Auto Filter and Auto Pan comes too |
 | The sidechain of Compressor | The same, listening to the same track, with its low, high or band pass |
+| The sidechain of a VST2 or VST3 plugin | The plugin listens to the same track, without the gain that Live has there |
 | Automation of volume, pan, sends and those devices | The same; a curve becomes a few straight lines close to it |
 | Automation that switches tracks and effects on and off | Silence in the volume; bands or mix of the effect |
 | Automation of VST3 plugins | The same, also while the plugin is not there |
+| Automation of VST2 plugins | The same in the VST3 version, if it takes over the settings and calls this one the same |
 | Envelopes inside clips for volume, pan and sends | Part of the automation of the track |
 | Envelopes inside audio clips for gain | The [level line](arrangement.md) of the clip |
 | Envelopes inside audio clips for a pitch that stays the same | The pitch of the clip |
@@ -134,9 +139,11 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 
 - A **VST2** plugin becomes its VST3 version, if you have that. Its settings come along if the VST3 version accepts them;
   the list after the import says whether it did.
-- An instrument that you do not have is played by our Synth.
+- An instrument that you do not have is played by our Synth. It stays in the song behind that.
 - A VST3 effect that you do not have keeps its place and settings. It plays as soon as it is installed: open **Preferences**,
   **Plugins** and click **Look for new plugins**.
+- To replace all plugins that you do not have, click **… missing plugins** below the list after the import. See
+  [Plugins](plugins.md).
 - Plugins in racks play too. In a rack that could not be taken apart, they are kept, but switched off.
 
 ## What stays behind
@@ -149,8 +156,8 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
 - The LFO, the envelopes of filter and pitch, and the drive of Simpler and Sampler.
 - Other envelopes inside clips: a pitch that moves, other MIDI controllers, and those of devices and plugins.
-- Bends of more than two semitones stop there. Plugins do not follow bend and modulation yet.
-- Automation of VST2 plugins, because the VST3 version numbers its settings in another way.
+- Bends of more than two semitones stop there.
+- Automation of a VST2 plugin whose VST3 version has no setting with the same name and value.
 - A send of a return that would feed itself, directly or through others.
 - Automation of the chain selector, and of macros that move settings of plugins.
 - Notes and clips that are switched off.

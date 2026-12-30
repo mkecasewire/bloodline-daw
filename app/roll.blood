@@ -14,7 +14,7 @@ pub const COLUMN_H: f64 = 54.0
 pub const KEYS_W: f64 = 60.0
 /// Height of a clip in the list beside the grid.
 pub const CLIP_ROW_H: f64 = 23.0
-priv const PITCHES: i32 = 128
+pub const PITCHES: i32 = 128
 priv const MIN_ROLL_ZOOM: f64 = 8.0
 /// The softest velocity; notes show it as 1 to 127.
 priv const SOFTEST: f64 = 1.0 / 127.0
@@ -63,6 +63,8 @@ pub enum RollMsg {
     Tonic { tonic: i32 }
     Scale { ix: u64 }
     ToggleLock
+    /// Shows only some keys, or all of them if that is chosen already; see `Fold`.
+    Fold { to: Fold }
     Zoom { closer: bool }
     Quantise
     Strength { percent: f64 }
@@ -148,8 +150,19 @@ pub struct Roll {
     pub scale: u64 = 0
     /// Marks the pitches of the scale and keeps drawn and moved notes on them.
     pub lock: bool = false
-    /// What each key of a drum machine plays, from `catalog.DRUM_FIRST` up; empty for other instruments.
+    /// What each key of a drum machine or a sampled kit plays, from `first_key` up; empty for other instruments.
     pub drums: Vec<str> = []
+    pub first_key: i32 = 0
+    /// Which keys have a row, and their pitches from the lowest on.
+    pub fold: Fold = .Off
+    pub rows_shown: Vec<i32> = all_rows()
+    // For every pitch how many rows are below it, and whether it has one.
+    priv slots: Vec<(i32, bool)> = all_slots()
+    // The rows that go away after the press under way, and whether they are to be chosen anew.
+    priv spare: Vec<i32> = []
+    priv fresh: bool = false
+    /// The keys that choose a playing style, with its name.
+    pub styles: Vec<(i32, str)> = []
     // The keys that the tuning of the song leaves out, or empty.
     priv silent: Vec<bool> = []
     /// Whether pressed, drawn and dragged notes are heard.
@@ -229,9 +242,13 @@ pub fn Roll.show(mut r: Roll, xs: [notes.Note], start: f64, offset: f64, dur: f6
     r.typing = .None
     r.hover = .None
     r.drew = false
-    if r.zoom > 0.0 { r.left += moved } else {
+    if r.zoom > 0.0 {
+        r.left += moved
+        r.refit()
+    } else {
         r.zoom = r.grid_w() / dur
         r.left = start
+        r.refit()
         r.centre()
     }
     r.clamp()
@@ -265,10 +282,12 @@ pub fn Roll.turn_to(mut r: Roll, id: u32) {
     r.clamp()
 }
 
-// Puts the notes in the middle between the top and the bottom.
-priv fn Roll.centre(mut r: Roll) {
-    let (low, high) = if r.list.is_empty() && !r.drums.is_empty() { (36i32, 45i32) } else if r.list.is_empty() { (66i32, 66i32) } else { reach(r.list) }
-    r.top = (PITCHES - 1).to_f64() * PITCH_H - (low + high).to_f64() / 2.0 * PITCH_H - (r.grid_h() - PITCH_H) / 2.0
+/// Puts the notes in the middle between the top and the bottom.
+pub fn Roll.centre(mut r: Roll) {
+    let (low, high) = if r.list.is_empty() && !r.drums.is_empty() { (r.first_key, r.first_key + 9) } else if r.list.is_empty() { (66i32, 66i32) } else { reach(r.list) }
+    r.top += (r.y_of(low) + r.y_of(high)) / 2.0 - (r.grid_h() - PITCH_H) / 2.0
+    // Folded rows that all fit are in the middle themselves.
+    if !(r.fold is .Off) && !r.scrolls() { r.top = std.f64.round((r.rows_h() - r.grid_h()) / 2.0) }
 }
 
 /// The time that can be seen: that of all the shown clips.
@@ -337,20 +356,13 @@ pub fn Roll.marked(r: Roll, x: f64, free: bool) -> f64 { std.f64.min(session.MAX
 
 priv fn Roll.beat_at(r: Roll, x: f64) -> f64 { r.left + x / r.zoom }
 
-/// The top of a pitch, from that of the grid.
-pub fn Roll.y_of(r: Roll, pitch: i32) -> f64 { (PITCHES - 1 - pitch).to_f64() * PITCH_H - r.top }
-
-/// The pitch at a height in the grid.
-pub fn Roll.pitch_at(r: Roll, y: f64) -> i32 {
-    PITCHES - 1 - std.f64.clamp(std.f64.floor((y + r.top) / PITCH_H), 0.0, (PITCHES - 1).to_f64()).to_i32()
-}
-
-priv fn Roll.clamp(mut r: Roll) {
+/// Keeps the view inside what there is to see.
+pub fn Roll.clamp(mut r: Roll) {
     let (from, to) = r.span()
     let fit = r.grid_w() / (to - from)
     r.zoom = std.f64.clamp(r.zoom, std.f64.min(MIN_ROLL_ZOOM, fit), std.f64.max(MAX_ZOOM, fit))
     r.left = std.f64.clamp(r.left, from, std.f64.max(from, to - r.grid_w() / r.zoom))
-    r.top = std.f64.round(std.f64.clamp(r.top, 0.0, std.f64.max(0.0, PITCHES.to_f64() * PITCH_H - r.grid_h())))
+    r.top = std.f64.round(std.f64.clamp(r.top, r.tops().0, r.tops().1))
 }
 
 priv fn Roll.zoom_at(mut r: Roll, x: f64, factor: f64) {
@@ -420,7 +432,7 @@ pub fn Roll.wheel(mut r: Roll, x: f64, y: f64, dx: f64, dy: f64, mods: u32) -> b
     } else {
         let sideways = if mods & 2 != 0 && dx == 0.0 { by } else { std.f64.clamp(dx, -400.0, 400.0) }
         r.left += sideways / r.zoom
-        if mods & 2 == 0 { r.top += by }
+        if mods & 2 == 0 && r.scrolls() { r.top += by }
         r.clamp()
     }
     // What is held stays under the pointer.
@@ -442,8 +454,8 @@ priv fn Roll.drag_scrolled(r: Roll, s: f64) -> (f64, f64) {
         let (from, to) = r.span()
         left = std.f64.clamp(left + pace(d.at.x, 0.0, r.grid_w() - 20.0) * s / r.zoom, from, std.f64.max(from, to - r.grid_w() / r.zoom))
     }
-    if updown && std.f64.abs(d.at.y - d.from.y) >= CLICK_PX {
-        top = std.f64.clamp(top + pace(d.at.y, 0.0, r.grid_h()) * s, 0.0, std.f64.max(0.0, PITCHES.to_f64() * PITCH_H - r.grid_h()))
+    if updown && r.scrolls() && std.f64.abs(d.at.y - d.from.y) >= CLICK_PX {
+        top = std.f64.clamp(top + pace(d.at.y, 0.0, r.grid_h()) * s, r.tops().0, r.tops().1)
     }
     (left, top)
 }
@@ -490,6 +502,7 @@ priv fn roll_hit(r: Roll, part: RollPart, x: f64, y: f64) -> RollGrab {
 }
 
 priv fn Roll.hit_note(r: Roll, list: [notes.Note], origin: f64, x: f64, y: f64) -> RollGrab {
+    if !r.on_row(y) { return .Empty }
     let pitch = r.pitch_at(y)
     for i in 0..list.len() {
         let n = list[i]
@@ -532,6 +545,7 @@ pub fn Roll.in_scale(r: Roll) -> Vec<bool> {
 // Moves up or down by semitones, or by steps of the scale while it is locked, as far as all notes stay in range.
 priv fn Roll.moved(r: Roll, xs: [notes.Note], by: i32) -> Vec<notes.Note> {
     if by == 0 || xs.len == 0 { return xs.to_vec() }
+    if !(r.fold is .Off) { return r.moved_rows(xs, by) }
     let (low, high) = reach(xs)
     let ends = [notes.Note { start: 0.0, length: 1.0, pitch: low }, notes.Note { start: 0.0, length: 1.0, pitch: high }]
     let steps = std.num.clamp(by, -PITCHES, PITCHES)
@@ -547,13 +561,16 @@ priv fn Roll.raised(r: Roll, xs: [notes.Note], steps: i32) -> Vec<notes.Note> {
 
 // The pitch of the scale nearest to this one, or itself without the lock.
 priv fn Roll.locked(r: Roll, pitch: i32) -> i32 {
+    if !(r.fold is .Off) { return r.landing(pitch) }
     let near = r.raised([notes.Note { start: 0.0, length: 1.0, pitch }], 0)
     if near.is_empty() { pitch } else { near[0].pitch }
 }
 
 // How far a drag from one pitch to another moves notes, in the unit of `moved`.
 priv fn Roll.climb(r: Roll, from: i32, to: i32) -> i32 {
-    if from == to || !r.lock { return to - from }
+    if from == to { return 0 }
+    if !(r.fold is .Off) { return r.climb_rows(from, to) }
+    if !r.lock { return to - from }
     let tones = r.in_scale()
     let (a, b) = (r.locked(from), r.locked(to))
     let count: i32 = 0
@@ -668,6 +685,10 @@ priv fn press_roll(mut r: Roll, part: RollPart, t: Touch) {
     let beat = r.beat_at(t.x)
     if drawing && (beat < r.from || beat >= r.to) {
         r.notice = "Notes go between the start and the end of the clip."
+        return
+    }
+    if drawing && !r.on_row(t.y) {
+        r.notice = "Fold hides the other keys. Switch it off to write there."
         return
     }
     let was_picked = if held is .Some(ix) { r.picked[ix] } else { false }
@@ -971,11 +992,18 @@ pub fn on_roll(mut r: Roll, move msg: RollMsg, move cmds: ui.Cmds<Msg>) -> ui.Cm
                 r.notice = ""
                 finish_typing(mut r)
                 drop_quantise(mut r)
+                r.find_spare(if part is .Grid { .Some(t.y) } else { .None })
                 press_roll(mut r, part, t)
             }
             .Move => drag_roll(mut r, t)
-            .Up => release_roll(mut r)
-            .Cancel => cancel_roll(mut r)
+            .Up => {
+                release_roll(mut r)
+                r.drop_spare(if part is .Grid { t.y } else { r.grid_h() / 2.0 })
+            }
+            .Cancel => {
+                r.spare = []
+                cancel_roll(mut r)
+            }
         }
         .Key { pitch } => r.key = pitch
         .ToggleHear => r.hear = !r.hear
@@ -998,6 +1026,7 @@ pub fn on_roll(mut r: Roll, move msg: RollMsg, move cmds: ui.Cmds<Msg>) -> ui.Cm
         cmds.focus(r.field_id(x.field))
         r.typing = .Some(Typing { field: x.field, text: x.text.clone(), focused: true })
     }
+    r.refit()
     r.revision += 1
     cmds
 }
@@ -1038,9 +1067,13 @@ priv fn command_roll(mut r: Roll, move msg: RollMsg) {
     match msg {
         .Tool { drawing } => r.drawing = drawing
         .Lane { lane } => r.show_lane(lane)
-        .Tonic { tonic } => if tonic >= 0 && tonic < 12 { r.tonic = tonic; r.lock = true }
-        .Scale { ix } => if ix < ROLL_SCALES.len() { r.scale = ix; r.lock = true }
-        .ToggleLock => r.lock = !r.lock
+        .Tonic { tonic } => if tonic >= 0 && tonic < 12 { r.tonic = tonic; r.lock = true; r.fresh = r.fold is .Scale }
+        .Scale { ix } => if ix < ROLL_SCALES.len() { r.scale = ix; r.lock = true; r.fresh = r.fold is .Scale }
+        .ToggleLock => {
+            r.lock = !r.lock
+            if !r.lock && r.fold is .Scale { r.fold_to(.Used) }
+        }
+        .Fold { to } => r.fold_to(if r.fold == to { .Off } else { to })
         .Quantise => if r.list.is_empty() { r.notice = "There are no notes to quantise." } else { show_quantise(mut r, 100.0) }
         .Nudge { later } => if !mine.is_empty() {
             let by = r.within(mine, if later { r.some_unit() } else { -r.some_unit() })
@@ -1104,6 +1137,8 @@ priv fn pick_note(mut r: Roll, later: bool) {
 // Scrolls to the first selected note when it is out of view.
 priv fn Roll.reveal(mut r: Roll) {
     let .Some(n) = r.lead() else { return }
+    // A new note may need a row first.
+    r.refit()
     let (x, y) = (r.x_of(n.start + r.origin), r.y_of(n.pitch))
     if x < 0.0 || x > r.grid_w() - 20.0 { r.left = n.start + r.origin - r.grid_w() * 0.25 / r.zoom }
     if y < 0.0 || y > r.grid_h() - PITCH_H { r.top += y - r.grid_h() / 2.0 }

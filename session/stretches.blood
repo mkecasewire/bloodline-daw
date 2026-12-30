@@ -42,7 +42,7 @@ pub struct Stretch {
 }
 
 /// Stretched audio that the host has to make.
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub struct Wanted {
     pub what: Stretch
     /// Where in the sample it is needed first, in seconds.
@@ -73,6 +73,31 @@ priv fn follows(c: Clip, bpm: Tempo) -> bool {
     within(c.speed(bpm), MIN_SPEED, MAX_SPEED) && bpm.holds(c.start, c.end(bpm))
 }
 
+// Cuts audio that follows the tempo where the tempo changes, because a clip is stretched by one speed. A clip that would be cut
+// too short, or lies where the tempo slides, stays whole and is refused.
+priv fn cut_at_changes(lists: Vec<NoteList>, mut p: Project) {
+    if p.bpm.is_steady() { return }
+    let bpm = p.bpm.clone()
+    for i in 0..p.clips.len() {
+        let rest = p.clips[i].clone()
+        let end = rest.end(bpm)
+        if rest.tempo == 0.0 || bpm.holds(rest.start, end) || list_index(lists, rest.sample).is_some() { continue }
+        let pieces: Vec<Clip> = []
+        for q in bpm.points {
+            if q.beat <= rest.start + TOUCH || q.beat >= end - TOUCH || bpm.holds(rest.start, q.beat + 2.0 * TOUCH) { continue }
+            let head = rest.clone()
+            keep_head(mut head, q.beat, bpm)
+            keep_tail(mut rest, q.beat, bpm)
+            pieces.push(move head)
+        }
+        pieces.push(move rest)
+        if pieces.view_of().any({ c => c.dur < MIN_CLIP_S || !follows(c, bpm) }) { continue }
+        for k in 1..pieces.len() { pieces[k].id = new_id(mut p) }
+        p.clips[i] = pieces[0].clone()
+        for c in pieces[1..] { p.clips.push(c.clone()) }
+    }
+}
+
 // Whether every audio clip that follows the tempo can do so.
 priv fn speeds_fit(lists: Vec<NoteList>, p: Project) -> bool {
     !p.clips.view_of().any({ c =>
@@ -90,7 +115,8 @@ priv fn fits_row(p: Project, c: Cell) -> bool {
 
 /// Makes an audio clip follow the song's tempo. `bpm` is the tempo of its audio, clamped to 20 to 400; with 0 it keeps
 /// its own speed again. A clip that gets longer clears the space it needs. False for a note clip, if it would have to
-/// play slower than `MIN_SPEED` or faster than `MAX_SPEED`, and if the tempo changes while it plays.
+/// play slower than `MIN_SPEED` or faster than `MAX_SPEED`, and if the tempo slides while it plays. Where the tempo changes
+/// at once, any clip that follows it is cut.
 pub fn Session.set_clip_tempo(mut s: Session, id: u32, bpm: f64) -> bool {
     let .Some(i) = clip_index(s.p, id) else { return false }
     if !bpm.is_finite() || is_notes(s, s.p.clips[i]) { return false }
@@ -323,7 +349,7 @@ priv fn Session.is_needed(s: Session, x: Stretch) -> bool { needs(s, s.p, x) || 
 /// host throws it away. Ask again after every change and when the playhead jumps. Nothing new comes during a gesture.
 pub fn Session.next_stretches(mut s: Session, beat: f64, most: u64) -> StretchWork {
     let old = s.making.clone()
-    let kept = [w for w in old if s.is_needed(w.what)]
+    let kept = [w.clone() for w in old if s.is_needed(w.what)]
     let work = StretchWork { list: [], waiting: 0, heard: 0, silent: 0 }
     if s.base.is_none() {
         let waiting = s.waiting_stretches(beat)
@@ -341,7 +367,7 @@ pub fn Session.next_stretches(mut s: Session, beat: f64, most: u64) -> StretchWo
             work.list.push(next)
         }
     }
-    for w in kept { if !work.list.view_of().any({ x => x.what.id == w.what.id }) { work.list.push(w) } }
+    for w in kept { if !work.list.view_of().any({ x => x.what.id == w.what.id }) { work.list.push(w.clone()) } }
     s.making = work.list.clone()
     if old.view_of().any({ w => w.what.frames > 0 && !s.making.view_of().any({ x => x.what.id == w.what.id }) }) {
         s.rev += 1

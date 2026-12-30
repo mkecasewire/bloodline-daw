@@ -81,7 +81,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     }
     check_notepad(f.notepad)?
     if version < 9 { add_key_settings(mut f.project) }
-    if version < 26 { for t in mut f.project.tracks { if t.instrument is .Some(d) { t.instrument = .Some(fill_sampler(d.clone())) } } }
+    if version < 50 { for t in mut f.project.tracks { if t.instrument is .Some(d) { t.instrument = .Some(fill_instrument(d.clone())) } } }
     if version < 40 { for t in mut f.project.tracks { for d in mut t.effects { extend_arpeggiator(mut d) } } }
     let samples = load_samples(f.samples)?
     let lists = load_lists(read_notes(json) catch {
@@ -124,9 +124,22 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     sweep_stretches(mut s)
 }
 
-/// Samplers had thirteen settings before they got a filter. The others start where they change nothing.
-pub fn fill_sampler(move d: Device) -> Device {
-    if d.kind == catalog.SAMPLER && d.params.len() == 13 { for x in catalog.params(d.kind)[13..] { d.params.push(x.default) } }
+/// The settings that an instrument had before it got more: a sampler up to version 25 and the synths up to 36.
+priv fn settings_before(kind: u32) -> u64 {
+    if kind == catalog.SAMPLER { 13 } else if kind == catalog.SYNTH { 23 } else if kind == catalog.FM { 30 } else if kind == catalog.WAVETABLE { 55 } else { 0 }
+}
+
+/// Gives an instrument from an older file the settings that came later. Those of sampled instruments, which had four, stand
+/// before the zones. They start where they change nothing.
+pub fn fill_instrument(move d: Device) -> Device {
+    let had = settings_before(d.kind)
+    if had > 0 && d.params.len() == had { for x in catalog.params(d.kind)[had..] { d.params.push(x.default) } }
+    if d.kind == catalog.SAMPLED && d.params.len() % multisample.ZONE_WORDS == 4 {
+        let all = d.params[0..4].to_vec()
+        for x in catalog.params(d.kind)[4..] { all.push(x.default) }
+        for x in d.params[4..] { all.push(x) }
+        d.params = move all
+    }
     d
 }
 
@@ -208,6 +221,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check(valid_name(p.name), "invalid project name")?
     check(p.bpm.is_valid(), "invalid tempo")?
     check(p.beats_per_bar.is_valid(), "invalid beats per bar")?
+    check(p.key is .None || p.key is .Some(k) && valid_key(k), "invalid key")?
     check(within(p.loop_start, 0.0, MAX_BEATS) && within(p.loop_end, 0.0, MAX_BEATS), "invalid loop")?
     check(p.loop_end - p.loop_start >= MIN_LOOP, "invalid loop")?
     check(within(p.master_gain, 0.0, MAX_GAIN), "invalid master gain")?
@@ -242,6 +256,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
             check(t.kind == TRACK, "an instrument is on a group or return")?
             check_kind(d, catalog.is_instrument(d.kind) || d.kind == catalog.HARDWARE, "unknown instrument")?
             check_device(d, samples)?
+            check(d.key == 0, "an effect has an invalid key")?
         }
         check_effects(t.effects, samples, t.kind == TRACK)?
         if t.frozen is .Some(f) {
@@ -279,6 +294,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_motions(p)?
     check_grid(p, samples, lists)?
     check_markers(p)?
+    check_macros(p)?
     check(p.tuning is .None || p.tuning is .Some(t) && t.is_valid(), "invalid tuning")?
     if p.video is .Some(v) { check(valid_video(v), "invalid video")? }
 }

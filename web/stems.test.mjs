@@ -218,7 +218,9 @@ test('names keep their script, lose forbidden characters and stay apart', async 
 })
 
 // The settings of `catalog/` in saved order.
-const SYNTH = [101, [0, 0, 8, 0.5, 0.5, 0, 4000, 0.1, 0, 0.005, 0.5, 0.5, 0.3, 0.005, 0.5, 0.8, 0.3, 5, 0, 0, 0, 0.7, 0.2]]
+// Unison, one voice, the sub, the pitch envelope and the LFOs of the Synth, at rest.
+const REST = [1, 15, 0.5, 0, 0, 0, 0, 0, 0, 0.2, 0, 0.3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]
+const SYNTH = [101, [0, 0, 8, 0.5, 0.5, 0, 4000, 0.1, 0, 0.005, 0.5, 0.5, 0.3, 0.005, 0.5, 0.8, 0.3, 5, 0, 0, 0, 0.7, 0.2, ...REST]]
 const EFFECT = {
   equaliser: [1, [0, 1, 2, 3].flatMap((shape) => [1, shape, [100, 400, 2500, 8000][shape], 6, 0.71])],
   compressor: [2, [-30, 8, 5, 100, 6, 0, 100, 20, 20000, 0]],
@@ -568,4 +570,16 @@ test('cancelling stops at once, before or during writing, and leaves no file', a
     assert.equal(wrote > 0, writing)
     assert.equal(state.files.size, 0)
   }
+})
+
+test('wheels in the notes and lines in the clips are in the files as they are in the mix', async () => {
+  const wheels = [[3, 1, 0, 0, 0, 0.8, 1], [3, 1, 1, 0, 0.7]]
+  const lines = [[5, 1, 0, 0.6, 0, 1.7, 1.5], [5, 2, 0, 0, 1, 1.5, 0]]
+  const song = (lanes) => planOf([track(1), track(2), track(3)], [clip(0, 1, 0, 0.6), clip(0, 2, 0.6, 1), clip(2, 3, 0, 1.5)],
+    { devices: [[1, ...SYNTH]], notes: [[1, 0.1, 1.2, 60]], lanes })
+  const whole = mix(song([...wheels, ...lines]), 0, 2 * RATE)
+  for (const lanes of [wheels, lines]) assert.ok(difference([mix(song(lanes), 0, 2 * RATE)], whole) > 0.05)
+  const { stems, names } = await run({ plan: song([...wheels, ...lines]), saved: savedOf('Song', ['Drums', 'Keys', 'Bass']), bits: 32, range: [0, 2] })
+  assert.equal(names.length, 3)
+  assert.ok(difference(stems, whole) < 1e-6)
 })

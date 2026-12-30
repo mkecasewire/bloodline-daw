@@ -66,8 +66,9 @@ Each change has a flag at the bottom, beside **Main**. Click it to go there and 
 menu, which also removes it. The tempo and **4/4** at the top always show and edit what
 holds at the start marker. With the keyboard, open **4/4** and choose **Change within the song…**.
 
-Two things need one tempo: a clip that follows the tempo, while it plays, and the clip
-launcher, for the whole song. Bloodline tells you when one of them is in the way.
+A clip that follows the tempo is cut where the tempo changes, so that each piece plays at its own
+speed. It cannot play while the tempo slides, and the clip launcher needs one tempo for the whole
+song. Bloodline tells you when one of them is in the way.
 
 ## Make a live recording keep time
 
