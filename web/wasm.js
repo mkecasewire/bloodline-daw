@@ -10,8 +10,9 @@ const CLIP_WORDS = 9
 const NOTE_WORDS = 4
 const LANE_WORDS = 4
 const POINT_WORDS = 2
-const CELL_WORDS = 12
+const CELL_WORDS = 13
 const HEADER_WORDS = 20
+const TUNING_WORDS = 128
 
 export function alloc(x, bytes) {
   const ptr = x.blood_alloc(bytes, 16) >>> 0
@@ -83,11 +84,26 @@ function clipsAt(plan) {
   return deviceSamplesAt(plan) + plan[11] + plan[12] * SEND_WORDS
 }
 
-/** Where the changes of the tempo and signature begin, which only a song without cells can have. They end a plan. */
-export const changesAt = (plan) => plan.length - Math.max(0, plan[14] - 1)
+/** Where the tuning begins, which ends a plan of version 3. */
+const tuningAt = (plan) => plan.length - (plan[0] === 3 ? TUNING_WORDS : 0)
 
-/** Where the cells of the clip launcher begin. They end a plan too. */
-const cellsAt = (plan) => plan.length - plan[19] * CELL_WORDS
+/**
+ * Where the changes of the tempo and signature begin, or in a song with cells what the launcher does by itself, with those
+ * changes behind it. Only a tuning follows.
+ */
+export const changesAt = (plan) => tuningAt(plan) - Math.max(0, plan[14] - 1)
+
+/** Where the cells of the clip launcher begin. */
+const cellsAt = (plan) => changesAt(plan) - plan[19] * CELL_WORDS
+
+/** The samples that cells play at the tempo of a row. The table has three counts, 7 numbers for a row, then 6 for what
+ * follows a cell and 6 for each of these, the third being the sample. */
+function pacedSamples(plan) {
+  const at = changesAt(plan)
+  if (!plan[19] || at === tuningAt(plan)) return []
+  const from = at + 3 + plan[at] * 7 + plan[at + 1] * 6
+  return Array.from({ length: plan[at + 2] }, (_, i) => plan[from + 6 * i + 2])
+}
 
 /** The ids of the samples that devices, clips and cells use, each once. */
 export function planSamples(plan) {
@@ -95,7 +111,8 @@ export function planSamples(plan) {
   const ids = new Set(plan.subarray(at, at + plan[11]))
   ids.delete(0) // an empty slot
   for (let i = clipsAt(plan), endClip = i + plan[15] * CLIP_WORDS; i < endClip; i += CLIP_WORDS) ids.add(plan[i + 1])
-  for (let i = cellsAt(plan); i < plan.length; i += CELL_WORDS) if (plan[i + 2] && plan[i + 3]) ids.add(plan[i + 3]) // no Stop, no notes
+  for (let i = cellsAt(plan); i < changesAt(plan); i += CELL_WORDS) if (plan[i + 2] && plan[i + 3]) ids.add(plan[i + 3]) // no Stop, no notes
+  for (const id of pacedSamples(plan)) ids.add(id)
   return [...ids]
 }
 
@@ -137,18 +154,38 @@ export function planLanesEnd(plan) {
 
 /** The same arrangement without metronome, loop and clip launcher, for an export. */
 export function mixPlan(plan) {
-  let end = cellsAt(plan)
+  let end = plan[19] ? cellsAt(plan) : tuningAt(plan)
   // The notes of cells stand before them. A cell with an id but no sample holds as many as its fifth word says.
-  for (let i = end; i < plan.length; i += CELL_WORDS) if (plan[i + 2] && !plan[i + 3]) end -= plan[i + 4] * NOTE_WORDS
-  const words = plan.slice(0, end)
+  const last = changesAt(plan)
+  for (let i = end; i < last; i += CELL_WORDS) if (plan[i + 2] && !plan[i + 3]) end -= plan[i + 4] * NOTE_WORDS
+  // Changes of the tempo stay. With cells they stand behind the table of the launcher; see `pacedSamples`.
+  const table = plan[19] && last < tuningAt(plan) ? 3 + plan[last] * 7 + plan[last + 1] * 6 + plan[last + 2] * 6 : 0
+  const rest = plan.subarray(plan[19] ? last + table : end)
+  const words = plan.slice(0, end + rest.length)
+  words.set(rest, end)
+  if (plan[19]) words[14] = 1 + tuningAt(plan) - last - table
   words[19] = 0
   words[3] = 0
   words[4] = 0
   return words
 }
 
+let resting = false
+let restedAt = 0
+
+/** Makes `breathe` also rest for as long as was worked since the last time, so that what plays meanwhile has room. */
+export function rest(on) {
+  resting = on
+  restedAt = performance.now()
+}
+
 /** Lets the page handle input and draw. Unlike a timer, this is not slowed down in a background tab. */
-export function breathe() {
+export async function breathe() {
+  if (resting) {
+    await new Promise((resolve) => setTimeout(resolve, performance.now() - restedAt))
+    restedAt = performance.now()
+    return
+  }
   return new Promise((resolve) => {
     const { port1, port2 } = new MessageChannel()
     port1.onmessage = () => {

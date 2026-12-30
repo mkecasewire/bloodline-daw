@@ -218,7 +218,9 @@ test('names keep their script, lose forbidden characters and stay apart', async 
 })
 
 // The settings of `catalog/` in saved order.
-const SYNTH = [101, [0, 0, 8, 0.5, 0.5, 0, 4000, 0.1, 0, 0.005, 0.5, 0.5, 0.3, 0.005, 0.5, 0.8, 0.3, 5, 0, 0, 0, 0.7, 0.2]]
+// Unison, one voice, the sub, the pitch envelope the LFOs and the pressure of the Synth, at rest.
+const REST = [1, 15, 0.5, 0, 0, 0, 0, 0, 0, 0.2, 0, 0.3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]
+const SYNTH = [101, [0, 0, 8, 0.5, 0.5, 0, 4000, 0.1, 0, 0.005, 0.5, 0.5, 0.3, 0.005, 0.5, 0.8, 0.3, 5, 0, 0, 0, 0.7, 0.2, ...REST]]
 const EFFECT = {
   equaliser: [1, [0, 1, 2, 3].flatMap((shape) => [1, shape, [100, 400, 2500, 8000][shape], 6, 0.71])],
   compressor: [2, [-30, 8, 5, 100, 6, 0, 100, 20, 20000, 0]],
@@ -289,6 +291,20 @@ test('effects, notes, groups, sends and automation add up to the mix before the 
   t.diagnostic(`${error.toFixed(1)} dB below the peak of the mix`)
   assert.ok(error < -100, `${error} dB`)
   for (const [i, stem] of stems.entries()) assert.ok(peakOf(stem) > 0.02, names[i])
+})
+
+test('stems follow the tuning of the song', async () => {
+  const plain = band([])
+  const table = Array.from({ length: 128 }, (_, key) => (key - 60) / 2 + 60)
+  const plan = Float64Array.from([3, ...plain.slice(1), ...table])
+  const options = { saved: BAND, bits: 32, range: [0, 1], effects: false }
+  const [tuned, equal] = [await run({ ...options, plan }), await run({ ...options, plan: plain })]
+  assert.deepEqual(tuned.names, equal.names)
+  const keys = tuned.names.findIndex((name) => name.includes('Keys'))
+  for (const [i, stem] of tuned.stems.entries()) {
+    if (i === keys) assert.ok(difference([stem], equal.stems[i]) > 0.01)
+    else assert.deepEqual(stem, equal.stems[i])
+  }
 })
 
 /** Private storage that keeps nothing. `files` has the names, `written` counts the bytes. */
@@ -376,6 +392,27 @@ test('effects that follow another track add up to the mix, and what they follow 
   const still = plan.slice()
   still[20 + 6 * 6 + 2] = 0
   assert.ok(difference([found.mixed], mix(still, 0.2, found.mixed[0].length)) > 0.01)
+})
+
+test('sends before the fader, returns into returns and track delays add up to the mix', async () => {
+  // Bass is turned down and heard only through its send before the fader. Echo goes into Hall and Plate, Hall into Plate,
+  // and Pad follows Plate, which only Bass and Ghost reach, through others.
+  const tracks = [track(1), track(2, { gain: 0 }), track(3, { kind: 1, gain: 0.8 }), track(4, { out: 2, audible: 0 }), track(5, { kind: 2, gain: 0.6 }), track(6, { kind: 2 }), track(7, { kind: 2, gain: 0.7 }), track(8, { out: 2 })]
+  const n = tracks.length
+  const plan = planOf(tracks, [clip(0, 1, 0, 2), clip(1, 3, 0, 2), clip(3, 2, 0.6, 0.6), clip(7, 2, 0.3, 1)], {
+    devices: [[0, ...follows(6)], [4, ...EFFECT.delay], [5, ...EFFECT.reverb], [6, ...EFFECT.equaliser]],
+    sends: [[1, 4 + n, 0.5], [2, 5, 0.3], [4, 5, 0.5], [4, 6 + n, 0.4], [5, 6, 0.5], [7, 4, 0.5]],
+    lanes: [[0, 1, 2, 0, -0.03], [0, 2, 2, 0, 0.01], [0, 4, 2, 0, 0.05], [0, 6, 2, 0, -0.1]],
+  })
+  const names = ['Pad', 'Bass', 'Drums', 'Muted', 'Echo', 'Hall', 'Plate', 'Snare']
+  const found = await apart(plan, names)
+  assert.deepEqual(found.uneven, [])
+  assert.ok(found.error < 1e-5, `${found.error}`)
+  // Each return has a sound of its own.
+  for (const name of ['05 Echo.wav', '06 Hall.wav', '07 Plate.wav']) {
+    const [left] = found.stems[found.names.indexOf(name)]
+    assert.ok(left.some((x) => Math.abs(x) > 0.001), name)
+  }
 })
 
 test('a group that follows one track adds up, and one that follows a group inside it is named', async () => {
@@ -533,4 +570,16 @@ test('cancelling stops at once, before or during writing, and leaves no file', a
     assert.equal(wrote > 0, writing)
     assert.equal(state.files.size, 0)
   }
+})
+
+test('wheels in the notes and lines in the clips are in the files as they are in the mix', async () => {
+  const wheels = [[3, 1, 0, 0, 0, 0.8, 1], [3, 1, 1, 0, 0.7]]
+  const lines = [[5, 1, 0, 0.6, 0, 1.7, 1.5], [5, 2, 0, 0, 1, 1.5, 0]]
+  const song = (lanes) => planOf([track(1), track(2), track(3)], [clip(0, 1, 0, 0.6), clip(0, 2, 0.6, 1), clip(2, 3, 0, 1.5)],
+    { devices: [[1, ...SYNTH]], notes: [[1, 0.1, 1.2, 60]], lanes })
+  const whole = mix(song([...wheels, ...lines]), 0, 2 * RATE)
+  for (const lanes of [wheels, lines]) assert.ok(difference([mix(song(lanes), 0, 2 * RATE)], whole) > 0.05)
+  const { stems, names } = await run({ plan: song([...wheels, ...lines]), saved: savedOf('Song', ['Drums', 'Keys', 'Bass']), bits: 32, range: [0, 2] })
+  assert.equal(names.length, 3)
+  assert.ok(difference(stems, whole) < 1e-6)
 })

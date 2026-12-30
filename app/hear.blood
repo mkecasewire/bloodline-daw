@@ -21,7 +21,7 @@ pub struct Hearing {
 
 /// Turns hearing the input on or off. It is always off for an input that was just opened.
 pub fn Model.hear(mut m: Model, on: bool) {
-    if on && (m.rec.armed.is_empty() || m.rec.input != INPUT_OPEN) { m.notice = "Open an input first."; return }
+    if on && (!m.records_input() || m.rec.input != INPUT_OPEN) { m.notice = "Open an input first."; return }
     if on == m.rec.hear.on { return }
     m.rec.hear.on = on
     m.rec.hear.trip = 0.0
@@ -31,7 +31,7 @@ pub fn Model.hear(mut m: Model, on: bool) {
     m.stale = true
 }
 
-/// The armed tracks are those that are heard. The host asks for them with `app_input_routes`.
+/// The armed tracks that record an input are those that are heard. The host asks for them with `app_input_routes`.
 fn Model.hear_armed(mut m: Model) {
     if m.rec.hear.on && !m.rec.armed.is_empty() { m.ask(HEAR, 1.0) }
 }
@@ -82,11 +82,11 @@ priv fn delay_text(h: Hearing) -> str {
 }
 
 /// How much room the controls take at the bottom of the level.
-fn hear_h(m: Model) -> f64 { if m.rec.armed.is_empty() { 0.0 } else if late_effects(m).is_empty() { 28.0 } else { 54.0 } }
+fn hear_h(m: Model) -> f64 { if !m.records_input() { 0.0 } else if late_effects(m).is_empty() { 28.0 } else { 54.0 } }
 
 /// Draws the switch, the delay and the word about headphones, from `top` down.
 fn draw_hear(mut v: ui.View<Msg>, m: Model, top: f64, w: f64) {
-    if m.rec.armed.is_empty() { return }
+    if !m.records_input() { return }
     let h = m.rec.hear
     let late = late_effects(m)
     let x = 12.0 + HEAR_W + 10.0

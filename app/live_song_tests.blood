@@ -54,7 +54,33 @@ test "nested groups, returns and sends of a Live set" {
     assert t[0].sends.is_empty() && t[2].sends.is_empty() && t[1].sends[0].to == t[4].id && t[3].sends[0].gain == 0.25
     assert says(report.came, "2 tracks, 2 groups, 1 return,") && says(report.came, "2 sends")
     assert t[2].effects.len() == 1 && t[3].effects.len() == 2 && t[3].effects[0].on && !t[3].effects[1].on
-    assert says(report.changed, "Keys, Vox: Reverb") && says(report.left_out, "1 send from one return")
+    assert says(report.changed, "Keys, Vox: Reverb") && says(report.left_out, "1 send of a return that would feed itself")
+}
+
+priv fn late(ms: str, samples: str) -> str { "<TrackDelay>${val("Value", ms)}${val("IsValueSampleBased", samples)}</TrackDelay>" }
+
+priv fn routed(tag: str, id: u32, name: str, sends: [str], more: str) -> str {
+    live_strip(tag, id, -1, name, sends, "", "", "").replace("<DeviceChain><Mixer>", "$more<DeviceChain><Mixer>")
+}
+
+test "sends before the fader, sends between returns and track delays of a Live set" {
+    // Echo goes into Hall. Hall going back into Echo, and Echo into itself, would go round.
+    let tracks = "${routed("AudioTrack", 1, "Vox", ["0.5", "0.25"], late("-12.5", "false"))}${routed("MidiTrack", 2, "Keys", ["0", "1"], late("441", "true"))}${routed("AudioTrack", 3, "Far", [], late("-250", "false"))}${routed("ReturnTrack", 5, "Echo", ["1", "0.5"], "")}${routed("ReturnTrack", 6, "Hall", ["0.5", "0"], "")}"
+    let set = ableton.read(std.bytes.of_str("<Ableton><LiveSet><Tracks>$tracks</Tracks><SendsPre><SendPreBool Id=\"0\" Value=\"true\" /><SendPreBool Id=\"1\" Value=\"false\" /></SendsPre></LiveSet></Ableton>")) catch { ableton.Refused { .. } => ableton.Set {} }
+    let (s, report) = imported(set)?
+    let t = s.project().tracks.clone()
+    assert [x.delay for x in t] == [-0.0125, 0.01, -0.2, 0.0, 0.0]
+    assert [(x.to == t[3].id, x.gain, x.before) for x in t[0].sends] == [(true, 0.5, true), (false, 0.25, false)]
+    assert t[3].sends.len() == 1 && t[3].sends[0].to == t[4].id && t[3].sends[0].gain == 0.5 && !t[3].sends[0].before && t[4].sends.is_empty()
+    assert says(report.came, "4 sends") && says(report.came, "delay of 3 tracks") && says(report.changed, "delay of 1 track:") && says(report.left_out, "2 sends of a return")
+    // A send that is switched off stays silent, however high it is and whatever moves it.
+    for tag in ["Active", "EnabledByUser"] {
+        let off = tracks.replace("<TrackSendHolder>", "<TrackSendHolder>${val(tag, "false")}")
+        let (quiet, _) = imported(set_from(off))?
+        assert !quiet.project().tracks.view_of().any({ x => !x.sends.is_empty() })
+        let (loud, _) = imported(set_from(off.replace(val(tag, "false"), val(tag, "true"))))?
+        assert loud.project().tracks[0].sends.len() == 2
+    }
 }
 
 test "looped note clips are written out and share their notes" {
@@ -66,8 +92,14 @@ test "looped note clips are written out and share their notes" {
     assert [(c.start, c.offset, c.dur) for c in p.clips] == [(8.0, 1.0, 3.0), (11.0, 0.0, 4.0), (15.0, 0.0, 3.0)]
     assert p.clips[0].sample == p.clips[2].sample && p.tracks[0].instrument is .Some(d) && d.kind == catalog.SYNTH
     assert [n.start for n in s.placed_notes(p.clips[0])] == [10.0] && [n.start for n in s.placed_notes(p.clips[1])] == [11.0, 14.0]
-    assert says(report.came, "3 note clips with 2 notes") && says(report.changed, "Keys: The instrument is replaced by our Synth") && says(report.changed, "1 note that Live plays only sometimes")
+    assert says(report.came, "3 note clips with 2 notes") && says(report.changed, "Keys: The instrument is replaced by our Synth") && says(report.came, "1 note with a chance")
     assert says(report.left_out, "1 note that is switched off") && says(report.left_out, "1 note clip that is switched off")
+}
+
+test "a note clip too short to play is named" {
+    let clips = "${riff("8", "8.000015", "4", event("0", ""))}${riff("12", "16", "4", event("0", ""))}"
+    let (s, report) = imported(set_from(live_strip("MidiTrack", 1, -1, "Keys", [], "", clips, "")))?
+    assert s.project().clips.view_of().all({ c => c.start >= 12.0 }) && says(report.left_out, "1 clip of notes, too short to play.") && report.left_out.len() == 1
 }
 
 test "automation of a Live set becomes lanes, with its jumps" {
@@ -147,7 +179,24 @@ test "a compressor listens to the track it names" {
     let t = s.project().tracks.clone()
     let heard = [d.clone() for d in t[0].effects if d.key != 0]
     assert heard.len() == 1 && heard[0].key == t[1].id && heard[0].key_before
-    assert says(report.left_out, "The track that 1 compressor should listen to.")
+    assert says(report.left_out, "The track that 1 effect should listen to.")
+}
+
+// Live writes a sidechain into every plugin, switched on also without a track.
+priv fn hearing(name: str, id: str, target: str) -> str {
+    let side = "<SideChain><OnOff>${val("Manual", "true")}</OnOff><RoutedInput><Routable>${val("Target", target)}</Routable></RoutedInput></SideChain>"
+    "<PluginDevice>$side<PluginDesc><Vst3PluginInfo>${val("Name", name)}<Uid><Fields.0 Value=\"$id\"/><Fields.1 Value=\"2\"/><Fields.2 Value=\"3\"/><Fields.3 Value=\"4\"/></Uid></Vst3PluginInfo></PluginDesc></PluginDevice>"
+}
+
+test "a plugin listens to the track it names, and a circle is left out" {
+    let plugins = "${hearing("Ducker", "1", "AudioIn/Track.4/PostFxOut")}${hearing("Plain", "2", "AudioIn/None")}${hearing("Lost", "3", "AudioIn/Track.99/TrackOut")}"
+    let bass = live_strip("MidiTrack", 3, -1, "Bass", [], "", "", plugins)
+    let kick = live_strip("MidiTrack", 4, -1, "Kick", [], "", "", hearing("Back", "4", "AudioIn/Track.3/PostFxOut"))
+    let (s, report) = imported(set_from("$bass$kick"))?
+    let t = s.project().tracks.clone()
+    assert [(d.kind, d.key, d.key_before) for d in t[0].effects] == [(session.PLUGIN, t[1].id, false), (session.PLUGIN, 0, false), (session.PLUGIN, 0, false)]
+    assert [d.key for d in t[1].effects] == [0]
+    assert says(report.left_out, "The track that 1 effect should listen to.")
 }
 
 priv fn slots_of(strip: str, slots: [str]) -> str {
@@ -161,9 +210,9 @@ test "the Session View becomes the launcher" {
     let sound = "<SampleRef><FileRef>${val("Path", "D:/hat.wav")}</FileRef>${val("DefaultDuration", "8000")}${val("DefaultSampleRate", "8000")}</SampleRef>"
     let hat = "<AudioClip>${val("Name", "Hat")}<Loop>${val("LoopStart", "0")}${val("LoopEnd", "1")}${val("LoopOn", "false")}</Loop>$sound</AudioClip>"
     // The notes of a loop from beat 0 to 4 are at 0, 3 and, never heard, 4.
-    let notes = riff("0", "4", "4", "${event("0", "")}${event("3", "")}${event("4", "")}")
+    let notes = riff("0", "4", "4", "${event("0", "")}${event("3", "")}${event("4", "")}").replace("</MidiClip>", "<FollowAction>${val("FollowActionEnabled", "true")}${val("FollowTime", "6")}${val("FollowActionA", "4")}${val("FollowActionB", "1")}${val("FollowChanceA", "3")}${val("FollowChanceB", "1")}</FollowAction></MidiClip>")
     let tracks = "${slots_of(keys, ["", notes, "", "", ""])}${slots_of(live_strip("AudioTrack", 4, -1, "Hats", [], "", "", ""), ["", "", "", hat, ""])}${slots_of(live_strip("AudioTrack", 5, -1, "Vox", [], "", "", ""), ["", "", "", "", ""])}"
-    let set = ableton.read(std.bytes.of_str("<Ableton><LiveSet><Tracks>$tracks</Tracks><Scenes><Scene>${val("Name", "Intro")}</Scene><Scene>${val("Name", " ")}</Scene></Scenes></LiveSet></Ableton>"))?
+    let set = ableton.read(std.bytes.of_str("<Ableton><LiveSet><Tracks>$tracks</Tracks><Scenes><Scene>${val("Name", "Intro")}</Scene><Scene>${val("Name", " ")}${val("IsTempoEnabled", "true")}${val("Tempo", "90")}</Scene></Scenes></LiveSet></Ableton>"))?
     let s = session.Session.new()
     let id = s.begin_sample("hat", 8000.0, 1, 8000) ?? 0
     s.feed_sample(id, Vec.filled<f32>(8000, 0.5), [])
@@ -175,6 +224,8 @@ test "the Session View becomes the launcher" {
     let p = s.project()
     let (rows, t) = ([r.id for r in p.rows], [x.id for x in p.tracks])
     assert [r.name.clone() for r in p.rows] == ["Intro", "Scene 2", "Scene 3", "Scene 4"] && p.clips.is_empty()
+    assert [r.tempo for r in p.rows] == [0.0, 90.0, 0.0, 0.0] && p.rows[1].then.is_none()
+    if s.cell(rows[1], t[0]) is .Some(c) && c.clip is .Some(x) { assert x.then == .Some(session.Then { after: 6.0, first: session.NEXT, second: session.STOP, chance: 0.25 }) } else { assert false }
     // A scene silences a track without a clip, except one that is never launched.
     assert p.cells.len() == 4 && s.cell(rows[0], t[0]).is_none() && s.cell(rows[1], t[2]).is_none()
     assert s.cell(rows[3], t[0]) is .Some(a) && a.clip.is_none() && s.cell(rows[1], t[1]) is .Some(b) && b.clip.is_none()
@@ -198,4 +249,51 @@ test "an import names a folder for each place that holds missing files" {
     assert x.folders() == [("D:\\Samples", 3), ("C:\\Users\\me\\Music\\Song", 1), ("E:", 1)]
     x.found[3] = true
     assert x.folders()[0] == ("D:\\Samples\\Drums", 2)
+}
+
+test "a delay in beats keeps time where the tempo of the set changes" {
+    // Three sixteenths: 0.375 s at 120 bpm, 0.75 s at 60.
+    let delay = "<Delay>${set_val("DelayLine_SyncL", "true")}${set_val("DelayLine_SyncedSixteenthL", "2")}</Delay>"
+    let set = set_from(live_strip("MidiTrack", 3, -1, "Keys", [], "", "", delay))
+    set.tempos = [ableton.Point { time: 0.0, value: 120.0 }, ableton.Point { time: 8.0, value: 120.0 }, ableton.Point { time: 8.0, value: 60.0 }]
+    let (s, _) = imported(set)?
+    let t = s.project().tracks[0].clone()
+    assert t.lanes.len() == 1 && t.lanes[0].target == t.effects[0].id && t.lanes[0].param == catalog.DELAY_TIME.to_u32()
+    assert steps(t.lanes[0].points) == "0.0:0.375 8.0:0.375 8.0:0.75"
+}
+
+test "the report of an import can be read to its end, long sentences too" {
+    let r = Rig.empty()
+    let long = std.text.join(["word$i" for i in 0..60u32], " ")
+    let report = LiveReport { came: ["Line $i" for i in 0..80u32], changed: [], left_out: [long.clone()] }
+    r.m.song.keep_import("Song", report.lines([]))
+    let .Some(kept) = r.m.song.imported() else { assert false; return }
+    let lines = report_lines(kept)
+    assert lines[0].title && lines[0].text == "Imported" && lines[82].title && lines[82].text == "Left out"
+    let told = std.text.join([x.text.trim().clone() for x in lines[83..]], " ")
+    assert told == long && !lines.view_of().any({ x => x.text.len() > 104 })
+    r.m.open_imported()
+    r.redraw()
+    assert r.controls("Close").len() == 1
+    assert r.controls("More").len() == 1 && report_fit(r.m) < 60
+    for _ in 0..9 { if r.m.report_top + report_fit(r.m) < lines.len() { r.press_button("More") } }
+    assert r.m.report_top + report_fit(r.m) == lines.len() && r.m.wheel(500.0, 300.0, 0.0, -1.0e9, 0) && r.m.report_top < lines.len() - report_fit(r.m)
+    r.press_button("Close")
+    assert r.m.menu is .None
+}
+
+priv fn painted(start: str, end: str, tag: str, colour: str) -> str {
+    riff(start, end, "4", event("0", "")).replace("<Notes><KeyTracks>", "${val(tag, colour)}<Notes><KeyTracks>")
+}
+
+test "clips and cells of a Live set keep a colour that differs from their track" {
+    // The track has colour 15, which looks like 1. The last clip is written as in Live 10.
+    let clips = "${painted("8", "12", "Color", "15")}${painted("16", "20", "Color", "5")}${painted("24", "28", "Color", "-1")}${painted("32", "36", "ColorIndex", "148")}"
+    let track = live_strip("MidiTrack", 3, -1, "Keys", [], "", clips, "")
+    let (s, _) = imported(set_from(slots_of(track, [painted("0", "4", "Color", "8"), painted("0", "4", "Color", "15")])))?
+    let p = s.project()
+    // Each clip begins a beat into its loop, so it goes round in two pieces.
+    let (third, fourth) = (live_colour(5), live_colour(8))
+    assert [c.colour for c in p.clips] == [.None, .None, .Some(third), .Some(third), .None, .None, .Some(fourth), .Some(fourth)]
+    assert [if c.clip is .Some(x) { x.colour } else { Option<u32>.None } for c in p.cells] == [.Some(live_colour(8)), .None]
 }

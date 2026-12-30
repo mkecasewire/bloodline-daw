@@ -6,7 +6,7 @@
   --button-edge: #8e9092; --text: #161616; --rule: #7e8082; --detail-rule: #55575a; --soft-rule: #a4a6a8;
   --on: #2457a6; --on-edge: #173b73; --red: #a3152a; --row-picked: #e2e3e4; --outline: #111111;
   --white-ink: #ffffff; --dark-ink: #2b2c2d; --dim-text-ink: #3a3b3c; --link-ink: #1f4c94; --on-ink: #2457a6;
-  --red-ink: #a3152a;
+  --red-ink: #a3152a; --off-text: #6b6d6f;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -14,7 +14,7 @@
   --button-edge: #74777a; --text: #e8e9ea; --rule: #5f6265; --detail-rule: #74777a; --soft-rule: #45474a;
   --on: #2f62b5; --on-edge: #86aeeb; --red: #c22c40; --row-picked: #3d3f42; --outline: #f4f4f4;
   --white-ink: #ffffff; --dark-ink: #d2d4d6; --dim-text-ink: #b6b8ba; --link-ink: #93bbf3; --on-ink: #93bbf3;
-  --red-ink: #ff99a3;
+  --red-ink: #ff99a3; --off-text: #8d9093;
 }
 :root[data-theme="contrast"] {
   color-scheme: dark;
@@ -22,7 +22,7 @@
   --button-edge: #ffffff; --text: #ffffff; --rule: #595959; --detail-rule: #ffffff; --soft-rule: #8c8c8c;
   --on: #0a4b9e; --on-edge: #9ccbff; --red: #a3152a; --row-picked: #333333; --outline: #ffffff;
   --white-ink: #ffffff; --dark-ink: #ffffff; --dim-text-ink: #e6e6e6; --link-ink: #9ccbff; --on-ink: #9ccbff;
-  --red-ink: #ffb3bc;
+  --red-ink: #ffb3bc; --off-text: #bfbfbf;
 }
 :root { font: 12px/1.45 system-ui, sans-serif; color: var(--text); background: var(--base) }
 body { margin: 0; overflow: hidden; overscroll-behavior: none }
@@ -38,8 +38,8 @@ body { margin: 0; overflow: hidden; overscroll-behavior: none }
   box-shadow: inset 0 0 0 3px var(--on-ink) }
 
 /* Below the ruler, where only clips are: the faders, the panels and the status bar stay free. */
-#notice { position: fixed; left: 50%; top: calc(106px * var(--size, 1)); transform: translateX(-50%); z-index: 2; width: max-content; display: flex; align-items: flex-start; gap: 12px;
-  max-width: min(480px, calc(100vw - 60px)); padding: 10px 14px; background: var(--field); border: 1px solid var(--rule) }
+#notice { position: fixed; left: 50%; top: 106px; transform: translateX(-50%); zoom: var(--size, 1); z-index: 2; width: max-content; display: flex; align-items: flex-start; gap: 12px;
+  max-width: min(480px, calc(100vw / var(--size, 1) - 60px)); padding: 10px 14px; background: var(--field); border: 1px solid var(--rule) }
 #notice:has(#error[hidden]) { display: none }
 #error { margin: 0; white-space: pre-line; overflow-wrap: anywhere }
 #dismiss { flex: none; font: inherit; color: inherit; background: none; border: 1px solid var(--button-edge); padding: 1px 8px;
@@ -49,3 +49,19 @@ body { margin: 0; overflow: hidden; overscroll-behavior: none }
 #clip-spectrum, #spectrum-reading { position: absolute; pointer-events: none; background: var(--field) }
 #spectrum-reading { left: 10px; right: 175px; bottom: 2px; height: 18px; padding-left: 2px;
   background: var(--base); color: var(--dark-ink); font: 11px/18px system-ui, sans-serif; white-space: nowrap; overflow: hidden }
+
+#film { position: fixed; z-index: 1; box-sizing: border-box; background: var(--field); border: 1px solid var(--detail-rule); user-select: none }
+#film header { display: flex; background: var(--base); border-bottom: 1px solid var(--rule) }
+#film :is(button, input) { font: inherit; color: inherit; background: var(--button); border: 1px solid var(--button-edge); border-radius: 0; padding: 2px 7px }
+#film button { cursor: pointer }
+#film button:hover { background: var(--button-hover) }
+#film button:disabled { opacity: .5; cursor: default }
+#film :focus-visible { outline: 2px solid var(--on-ink); outline-offset: 1px }
+#film header button { background: none; border: 0; padding: 4px 8px }
+#film [data-move] { flex: 1; min-width: 0; text-align: left; font-weight: 600; cursor: move; touch-action: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#film video { display: block; width: 100%; max-height: calc(100dvh - 120px) }
+#film p { margin: 0; padding: 14px; overflow-wrap: anywhere }
+#film footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 18px 6px 8px }
+#film input { width: 64px; background: var(--white) }
+#film [data-size] { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; padding: 0; border: 0; cursor: ew-resize; touch-action: none;
+  background: linear-gradient(135deg, transparent 50%, var(--rule) 50%) }

@@ -18,32 +18,65 @@ pub const FM_OP: u32 = catalog.FM_OP
 
 priv const FM_VOICES: u64 = 16
 
-priv struct Fm {
+/// The state of one note besides its `Note` and its copies.
+@derive(Copy)
+struct FmTone {
+    copies: u64 = 1
+    /// Where the note started. The copies are tuned from there.
+    place: f64 = 0.0
+    motion: Motion = Motion {}
+    sub: f64 = 0.0
+    sub_speed: f64 = 0.0
+    /// Without a filter the sound is left as it is.
+    filtered: bool = false
+    filter: Tone4 = Tone4 {}
+    level: Line = Line { from: 1.0 }
+    sides: [Line; 2] = [Line { from: 1.0 }; 2]
+}
+
+struct Fm {
+    /// `COPIES` for each note.
     voices: Vec<audio.FmVoice>
+    tones: Vec<FmTone>
     rate: f64
     amp: Rates
+    bend: Rates
+    sub: Line
 }
 
 priv fn new_fm(rate: f64, values: Values) -> Fm {
-    Fm {
-        voices: Vec.filled(FM_VOICES * 2, audio.FmVoice.new_with_rate(rate.to_f32()))
+    let f = Fm {
+        voices: Vec.filled(FM_VOICES * 2 * COPIES, audio.FmVoice.new_with_rate(rate.to_f32()))
+        tones: Vec.filled(FM_VOICES * 2, FmTone {})
         rate
-        amp: Rates.new(0.001, 0.1, values.target(FM_RELEASE), rate)
+        amp: Rates { attack: 1.0, decay: 0.0, release: 0.0 }
+        bend: Rates { attack: 1.0, decay: 0.0, release: 0.0 }
+        sub: Line {}
     }
+    f.set_times(values)
+    f
+}
+
+fn Fm.set_times(mut f: Fm, values: Values) {
+    f.amp = Rates.new(0.001, 0.1, values.target(FM_RELEASE), f.rate)
+    f.bend = FM_MOVERS.bend_rates(values, f.rate / TICK.to_f64())
 }
 
 // Higher keys need less modulation for the same brightness. Also taper the index as the first
 // sidebands approach Nyquist. The underlying voice oversamples twice and rolls off high operators.
-priv fn fm_levels(n: Note, values: Values, rate: f64, route: audio.FmAlgo) -> [f32; 4] {
-    let hz = 440.0 * std.f64.exp2((n.pitch.to_f64() - 69.0) / 12.0)
-    let scale = std.f64.exp2(-values.now(FM_KEY_SCALE) * std.f64.max(0.0, n.pitch.to_f64() - 60.0) / 12.0)
+priv fn fm_levels(n: Note, values: Values, rate: f64, route: audio.FmAlgo, depth: f64) -> [f32; 4] {
+    let hz = 440.0 * std.f64.exp2((n.place - 69.0) / 12.0)
+    let scale = std.f64.exp2(-values.now(FM_KEY_SCALE) * std.f64.max(0.0, n.place - 60.0) / 12.0)
+    // More modulation sounds brighter, as an open filter does.
+    let pressed = std.f64.exp2(n.brighter(values))
     let levels: [f32; 4] = [0.0; 4]
     for k in 0..4u64 {
         let base = FM_OP + k.to_u32() * 6
         let carrier = k == 0 || route == .Additive4 || (route == .TwoTwo && k == 2)
         let headroom = std.f64.clamp((0.34 - hz * (1.0 + values.now(base)) / rate) * 4.5, 0.0, 1.0)
-        let gain = if carrier { 1.0 } else { scale * headroom * (0.5 + 0.5 * n.velocity) }
-        levels[k] = (values.now(base + 1) * gain).to_f32()
+        let gain = if carrier { 1.0 } else { scale * headroom * (0.5 + 0.5 * n.velocity) * depth }
+        let level = values.now(base + 1) * gain
+        levels[k] = (if carrier || pressed == 1.0 { level } else { std.f64.min(1.0, level * pressed) }).to_f32()
     }
     levels
 }
@@ -59,7 +92,17 @@ priv fn fm_ratios(values: Values, bend: f64) -> [f32; 4] {
 }
 
 // Route, feedback and operator envelopes are latched on attack. Resetting a running FM envelope clicks.
-priv fn fm_start(mut f: Fm, slot: u64, n: Note, values: Values) {
+priv fn fm_start(mut f: Fm, slot: u64, n: Note, values: Values, slide: f64) {
+    let kind = values.target(catalog.FM_FILTER)
+    let t = FmTone {
+        copies: values.target(catalog.FM_UNISON).to_u64()
+        place: n.place
+        filtered: kind > 0.0
+        filter: Tone4.new(kind - 1.0, values.target(catalog.FM_STEEP))
+    }
+    t.motion.slide_by(slide, values.target(catalog.FM_GLIDE) * f.rate / TICK.to_f64())
+    let _ = t.motion.bend.step(f.bend, values.now(catalog.FM_PITCH_SUSTAIN))
+    let moved = t.aim(n, values, FM_MOVERS.read(values, TICK.to_f64() / f.rate), f.rate, true)
     let route: audio.FmAlgo = match values.target(FM_ROUTE).to_u32() {
         0 => .TwoTwo
         1 => .ThreeToOne
@@ -78,45 +121,141 @@ priv fn fm_start(mut f: Fm, slot: u64, n: Note, values: Values) {
     }
     let patch = audio.FmPatch {
         algo: route
-        ratios: fm_ratios(values, n.bend(values))
-        levels: fm_levels(n, values, f.rate, route)
+        ratios: fm_ratios(values, moved.0)
+        levels: fm_levels(n, values, f.rate, route, moved.1)
         feedback: values.target(FM_FEEDBACK).to_f32()
         envs
     }
-    let hz = 440.0 * std.f64.exp2((n.pitch.to_f64() - 69.0) / 12.0)
-    f.voices[slot].trigger_custom(patch, hz.to_f32(), 1.0, 0.0)
+    let hz = 440.0 * std.f64.exp2((n.place - 69.0) / 12.0)
+    let part = 1.0 / std.f64.sqrt(t.copies.to_f64()).to_f32()
+    let seed = audio.hash_event_seed(NOISE_SEED, 0, (n.order & 0xFFFF_FFFF).to_u32())
+    for c in 0..t.copies {
+        let voice = f.voices[slot * COPIES + c]
+        let place = copy_place(c, t.copies)
+        voice.trigger_custom(patch, hz.to_f32(), 1.0, 0.0)
+        if t.copies > 1 {
+            voice.set_ratios(fm_tuned(patch.ratios, place * values.now(catalog.FM_SPREAD)))
+            // Each starts elsewhere in its round, as they add up to a click otherwise.
+            let ahead = audio.rng_bipolar(mut seed).abs()
+            let phases: [f32; 4] = [0.0; 4]
+            for k in 0..4u64 { phases[k] = std.f32.fract(patch.ratios[k] * ahead) }
+            voice.phases = std.simd.f32x4.from_array(phases)
+            let gains = sides(place * values.target(catalog.FM_STEREO))
+            voice.pan_l *= part * gains[0]
+            voice.pan_r *= part * gains[1]
+        }
+        f.voices[slot * COPIES + c] = voice
+    }
+    f.tones[slot] = t
+}
+
+priv fn fm_tuned(ratios: [f32; 4], cents: f64) -> [f32; 4] {
+    let scale = near(cents).to_f32()
+    [ratios[0] * scale, ratios[1] * scale, ratios[2] * scale, ratios[3] * scale]
+}
+
+/// Aims a note at where it is at this tick. Returns the semitones from where it started and the depth of its modulation.
+fn FmTone.aim(mut t: FmTone, n: Note, values: Values, course: Course, rate: f64, jump: bool) -> (f64, f64) {
+    let sway = t.motion.sway(course)
+    let moved = n.bend(values) + (n.place - t.place) + t.motion.slide + sway.pitch
+    let steps = TICK.to_f32()
+    t.level.aim(sway.level.to_f32(), steps, jump)
+    let gains = sides(sway.pan)
+    for s in 0..2 { t.sides[s].aim(gains[s], steps, jump) }
+    t.sub_speed = std.f64.min(220.0 * std.f64.exp2((t.place + moved - 69.0) / 12.0) / rate, 0.5)
+    if t.filtered {
+        let octaves = values.now(catalog.FM_CUTOFF) + sway.octaves
+        let q = audio.fast_exp2((4.5 * values.now(catalog.FM_RESONANCE) - 0.5).to_f32())
+        t.filter.aim(audio.fast_exp2(octaves.to_f32()), q, rate.to_f32(), true)
+    }
+    (moved, std.f64.max(0.0, 1.0 + sway.shape))
+}
+
+/// One copy as it is, without a filter or anything that moves its level.
+fn FmTone.is_plain(t: FmTone) -> bool {
+    t.copies == 1 && !t.filtered && t.level.is_one() && t.sides[0].is_one() && t.sides[1].is_one()
 }
 
 priv fn fm_tick(mut f: Fm, notes: Notes, mut values: Values) {
     let shared = fm_ratios(values, 0.0)
     let alone = !values.moves.is_empty()
-    for k in 0..f.voices.len() {
+    let course = FM_MOVERS.read(values, TICK.to_f64() / f.rate)
+    f.sub.aim(values.now(catalog.FM_SUB).to_f32(), TICK.to_f32(), false)
+    for k in 0..f.tones.len() {
         if !notes.slots[k].used { continue }
         values.enter(FM, notes.slots[k].pitch, notes.ages[k])
-        let ratios = if alone { fm_ratios(values, 0.0) } else { shared }
-        let levels = fm_levels(notes.slots[k], values, f.rate, f.voices[k].algo)
-        let bend = notes.slots[k].bend(values)
-        f.voices[k].set_ratios(if bend == 0.0 { ratios } else { fm_ratios(values, bend) })
-        f.voices[k].set_op_levels(levels)
+        let t = f.tones[k]
+        let own = if alone { FM_MOVERS.read(values, TICK.to_f64() / f.rate) } else { course }
+        t.motion.step(own, f.bend, notes.slots[k].held)
+        let (moved, depth) = t.aim(notes.slots[k], values, own, f.rate, false)
+        f.tones[k] = t
+        let ratios = if moved != 0.0 { fm_ratios(values, moved) } else if alone { fm_ratios(values, 0.0) } else { shared }
+        let levels = fm_levels(notes.slots[k], values, f.rate, f.voices[k * COPIES].algo, depth)
+        for c in 0..t.copies {
+            let i = k * COPIES + c
+            f.voices[i].set_ratios(if t.copies == 1 { ratios } else { fm_tuned(ratios, copy_place(c, t.copies) * values.now(catalog.FM_SPREAD)) })
+            f.voices[i].set_op_levels(levels)
+        }
         values.leave()
     }
 }
 
 priv fn fm_render(mut f: Fm, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
-    for k in 0..f.voices.len() {
+    for k in 0..f.tones.len() {
         let n = notes.slots[k]
         if !n.used { continue }
-        let voice = f.voices[k]
-        if !n.held && voice.gate { voice.release() }
-        for j in 0..left.len() {
-            let (l, r) = voice.step()
-            let g = n.step(f.amp, 1.0, notes.fade_step) * (n.gain + n.gain_step * (at + j).to_f64())
-            left[j] += l * g.to_f32()
-            right[j] += r * g.to_f32()
-            if !voice.is_active() { n.used = false }
+        if f.sub.is_silent() && f.tones[k].is_plain() {
+            let voice = f.voices[k * COPIES]
+            if !n.held && voice.gate { voice.release() }
+            for j in 0..left.len() {
+                let (l, r) = voice.step()
+                let g = (n.step(f.amp, 1.0, notes.fade_step) * (n.gain + n.gain_step * (at + j).to_f64())).to_f32()
+                left[j] += l * g
+                right[j] += r * g
+                if !voice.is_active() { n.used = false }
+                if !n.used { break }
+            }
+            f.voices[k * COPIES] = voice
+            notes.slots[k] = n
+            continue
+        }
+        // A tick is at most 8 frames.
+        let bus: [[f32; 8]; 2] = [[0.0; 8]; 2]
+        let t = f.tones[k]
+        let frames = left.len()
+        let ends = frames + 1
+        for c in 0..t.copies {
+            let voice = f.voices[k * COPIES + c]
+            if !n.held && voice.gate { voice.release() }
+            for j in 0..frames {
+                let (l, r) = voice.step()
+                bus[0][j] += l
+                bus[1][j] += r
+                // The sub follows the first operator, as all copies do.
+                if c == 0 && !f.sub.is_silent() {
+                    let sub = audio.fast_sin01(t.sub.to_f32()) * f.sub.at(at + j) * std.simd.f32x4.lane(voice.envs, 0)
+                    t.sub = std.f64.fract(t.sub + t.sub_speed)
+                    bus[0][j] += sub
+                    bus[1][j] += sub
+                }
+                if !voice.is_active() { ends = std.num.min(ends, j + 1) }
+            }
+            f.voices[k * COPIES + c] = voice
+        }
+        for j in 0..frames {
+            let l = bus[0][j]
+            let r = bus[1][j]
+            if t.filtered {
+                l = soften(t.filter.step(0, l))
+                r = soften(t.filter.step(1, r))
+            }
+            let g = (n.step(f.amp, 1.0, notes.fade_step) * (n.gain + n.gain_step * (at + j).to_f64())).to_f32() * t.level.at(at + j)
+            left[j] += l * g * t.sides[0].at(at + j)
+            right[j] += r * g * t.sides[1].at(at + j)
+            if j + 1 >= ends { n.used = false }
             if !n.used { break }
         }
-        f.voices[k] = voice
+        f.tones[k] = t
         notes.slots[k] = n
     }
 }

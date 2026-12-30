@@ -132,7 +132,7 @@ priv fn cleanup_panel(mut v: ui.View<Msg>, m: Model) {
     let c = m.cleanup
     let noise = c.fault is .Noise
     let ready = m.tool.progress == 1.0 && !m.tool.applying
-    tool_panel(mut v, m, "Clean up", if noise { 157.0 } else { 105.0 }) { mut v =>
+    tool_panel(mut v, m, "Clean up", if noise { 165.0 } else { 113.0 }) { mut v =>
         v.row("faults", ui.Box { h: px(26.0) }) { mut v => group(mut v, "box") { mut v =>
             for i in 0..FAULTS.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
                 let (fault, name) = FAULTS[i]
@@ -171,7 +171,7 @@ priv fn strength_row(mut v: ui.View<Msg>, c: Cleanup) {
             block(mut v, (w - 3.0) * value, 5.0, 3.0, 12.0, rgb(TEXT))
             let clear = invisible(mut v)
             v.button_box("press", "Strength", .Fill, .Fill, clear, Msg.Tool { action: .Ignore })
-            v.describe(0, percent)
+            describe_slider(mut v, value, percent)
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
                 v.on_key(key, ui.Mods {}, Msg.Cleanup { msg: .Nudge { up } })
             }

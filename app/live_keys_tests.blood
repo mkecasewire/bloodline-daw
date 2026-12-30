@@ -8,7 +8,8 @@ priv fn keyed(bpm: f64) -> (Rig, u32) {
     r.click_on(0, "Keyboard: play an instrument")
     r.click_on(0, "Add a synth")
     let id = r.m.live_track()
-    r.click_on(0, "R")
+    let name = if r.m.song.track(id) is .Some(t) { t.name.clone() } else { "" }
+    r.click_on(0, "Arm $name for recording")
     assert r.m.rec.keys == .Some(id) && r.m.rec.open && r.m.rec.armed.is_empty()
     r.m.effects.clear()
     (r, id)
@@ -172,18 +173,18 @@ priv fn bends(r: Rig, track: u32) -> str {
 test "the wheels are kept with the notes, from where they stood before the take" {
     let (r, id) = keyed(120.0)
     run_from(mut r, 4.0)
-    assert r.m.take_wheels(-9.0, 0.5, 0.25)
+    assert r.m.take_wheels(-9.0, 0.5, 0.25, 0.0)
     begin_song(mut r)
     // The pedal is down, so no end of the note arrives before the take stops.
     assert r.m.take_note(0.0, 60, 0.5, true)
-    assert r.m.take_wheels(1.0, 1.0, 0.25) && r.m.take_wheels(1.5, 0.0, 0.25)
-    assert !r.m.take_wheels(std.f64.NAN, 0.0, 0.0) && !r.m.take_wheels(1.6, 1.1, 0.0) && !r.m.take_wheels(1.6, 0.0, -0.1) && !r.m.take_wheels(1.0e300, 0.0, 0.0)
+    assert r.m.take_wheels(1.0, 1.0, 0.25, 0.0) && r.m.take_wheels(1.5, 0.0, 0.25, 0.0)
+    assert !r.m.take_wheels(std.f64.NAN, 0.0, 0.0, 0.0) && !r.m.take_wheels(1.6, 1.1, 0.0, 0.0) && !r.m.take_wheels(1.6, 0.0, -0.1, 0.0) && !r.m.take_wheels(1.0e300, 0.0, 0.0, 0.0)
     pass(mut r, 1.9)
     r.m.record()
     assert sheet(r, id) == "4+4 0:3.8:60"
     assert bends(r, id) == "0=0.5 2=0.5 2=1 3=1 3=0 4=0"
     r.m.effects.clear()
-    assert !r.m.take_wheels(0.0, 0.0, 0.0) && !app_take_wheels(0, 0.0, 0.0, 0.0)
+    assert !r.m.take_wheels(0.0, 0.0, 0.0, 0.0) && !app_take_wheels(0, 0.0, 0.0, 0.0, 0.0)
     // The clip says so, and its menu takes them out in one step.
     r.redraw()
     let clip = r.m.song.project().clips[0].id
@@ -193,15 +194,39 @@ test "the wheels are kept with the notes, from where they stood before the take"
     assert !r.m.song.has_wheels(clip) && sheet(r, id) == "4+4 0:3.8:60" && r.m.song.undo() && bends(r, id) != ""
 }
 
+test "pressure is kept with the notes, thinned out, and comes back after a sudden stop" {
+    let (r, id) = keyed(120.0)
+    run_from(mut r, 4.0)
+    begin_song(mut r)
+    assert r.m.take_note(0.0, 60, 0.5, true)
+    // A thousand messages in a second and a half, in a straight line.
+    for i in 0..=1000u64 { assert r.m.take_wheels(i.to_f64() * 0.0015, 0.0, 0.0, i.to_f64() / 1000.0) }
+    assert !r.m.take_wheels(1.6, 0.0, 0.0, 1.1) && !r.m.take_wheels(1.6, 0.0, 0.0, -0.1) && !r.m.take_wheels(1.6, 0.0, 0.0, std.f64.NAN)
+    pass(mut r, 1.9)
+    r.m.record()
+    let clip = r.m.song.project().clips[0].id
+    let w = r.m.song.clip_wheels(clip) ?? return
+    let line = session.Lane { target: 0, param: 0, points: w.pressure.clone() }
+    assert w.bend.is_empty() && w.modulation.is_empty() && w.pressure.len() < 400
+    for k in 1..30u64 { assert (line.value_at(k.to_f64() / 10.0) - k.to_f64() / 30.0).abs() < 0.02 }
+    r.m.effects.clear()
+    // The events of a take that was cut off: kind 3 is pressure.
+    let (q, keys) = keyed(120.0)
+    assert q.m.rescue_notes(keys, 2.0, 2.0, false, [1.0, 0.0, 60.0, 0.8, 3.0, 0.5, 0.5, 0.0, 3.0, 1.0, 0.0, 0.0])
+    let back = q.m.song.clip_wheels(q.m.song.project().clips[0].id) ?? return
+    assert std.text.join(["${short_number(x.beat, 2)}=${short_number(x.value, 2)}" for x in back.pressure], " ").starts_with("0=0 1=0 1=0.5 2=0.5 2=0")
+    assert id == r.m.song.project().tracks[0].id
+}
+
 test "round a loop, every take has its own wheels and what is held at the turn" {
     let (r, id) = keyed(120.0)
     assert r.m.song.set_loop(0.0, 4.0) && r.m.song.set_loop_on(true)
     run_from(mut r, 0.0)
     begin_song(mut r)
-    assert r.m.take_note(0.0, 60, 0.5, true) && r.m.take_wheels(0.5, -1.0, 0.0)
+    assert r.m.take_note(0.0, 60, 0.5, true) && r.m.take_wheels(0.5, -1.0, 0.0, 0.0)
     pass(mut r, 1.0)
     // Two beats into the second round of two seconds.
-    assert r.m.take_note(1.5, 60, 0.5, false) && r.m.take_note(3.0, 62, 0.5, true) && r.m.take_wheels(3.5, 0.0, 0.0)
+    assert r.m.take_note(1.5, 60, 0.5, false) && r.m.take_note(3.0, 62, 0.5, true) && r.m.take_wheels(3.5, 0.0, 0.0, 0.0)
     pass(mut r, 2.75)
     r.m.transport(1.75, true)
     r.m.record()

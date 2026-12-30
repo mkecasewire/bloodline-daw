@@ -308,6 +308,10 @@ priv fn place_reaper(mut m: Model, x: ReaperImport, ids: [u32]) -> bool {
         return false
     }
     m.song.commit()
+    let missing = [x.set.files[i].path.clone() for i in 0..ids.len() if ids[i] == 0]
+    let lines = [session.ImportLine { part: .LeftOut, text: "The recording $path, which was missing." } for path in missing]
+    for text in x.set.left_out { lines.push(session.ImportLine { part: .LeftOut, text: text.clone() }) }
+    if !lines.is_empty() { m.song.keep_import(x.name, lines) }
     m.fit()
     true
 }

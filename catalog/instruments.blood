@@ -47,6 +47,54 @@ pub const SYNTH_GLIDE: u32 = 20
 pub const SYNTH_VELOCITY: u32 = 21
 /// Linear gain.
 pub const SYNTH_LEVEL: u32 = 22
+/// Copies of each note, 1 to 7. Read when a note starts.
+pub const SYNTH_UNISON: u32 = 23
+/// How far the outer copies are out of tune, either way.
+pub const SYNTH_SPREAD: u32 = 24
+/// How far the copies lie apart, from 0 in the middle to 1.
+pub const SYNTH_STEREO: u32 = 25
+/// 1 ends the note that sounds when another starts. With glide, a key pressed while another is down slides there instead.
+pub const SYNTH_ONE_VOICE: u32 = 26
+/// Level of a sine an octave below oscillator 1.
+pub const SYNTH_SUB: u32 = 27
+/// 0 low pass, 1 band pass, 2 high pass, 3 notch. Read when a note starts.
+pub const SYNTH_FILTER: u32 = 28
+/// 1 makes the filter cut 24 dB per octave instead of 12. Read when a note starts.
+pub const SYNTH_STEEP: u32 = 29
+/// How far the pitch envelope moves the pitch at its peak.
+pub const SYNTH_PITCH_AMOUNT: u32 = 30
+/// Attack of the pitch envelope; decay, sustain and release follow.
+pub const SYNTH_PITCH_ATTACK: u32 = 31
+/// Pitch envelope decay.
+pub const SYNTH_PITCH_DECAY: u32 = 32
+/// Pitch envelope sustain.
+pub const SYNTH_PITCH_SUSTAIN: u32 = 33
+/// Pitch envelope release.
+pub const SYNTH_PITCH_RELEASE: u32 = 34
+/// Period of LFO 1 in beats. 0 runs free, 1–7 select 1/8, 1/4, 1/2, 1, 2, 4 or 8 beats of the song.
+pub const SYNTH_LFO_SYNC: u32 = 35
+/// How far the first LFO turns the level down.
+pub const SYNTH_LFO_LEVEL: u32 = 36
+/// How far it moves the pulse width.
+pub const SYNTH_LFO_WIDTH: u32 = 37
+/// How far it moves the sound to the sides.
+pub const SYNTH_LFO_PAN: u32 = 38
+/// The second LFO, like the first.
+pub const SYNTH_LFO_2_RATE: u32 = 39
+/// Period of LFO 2 in beats. 0 runs free, 1–7 select 1/8, 1/4, 1/2, 1, 2, 4 or 8 beats of the song.
+pub const SYNTH_LFO_2_SYNC: u32 = 40
+/// Second LFO to pitch.
+pub const SYNTH_LFO_2_PITCH: u32 = 41
+/// Second LFO to filter.
+pub const SYNTH_LFO_2_FILTER: u32 = 42
+/// Second LFO to level.
+pub const SYNTH_LFO_2_LEVEL: u32 = 43
+/// Second LFO to pulse width.
+pub const SYNTH_LFO_2_WIDTH: u32 = 44
+/// Second LFO to pan.
+pub const SYNTH_LFO_2_PAN: u32 = 45
+/// What pressing a held key harder does: 0 vibrato, 1 filter, 2 level, 3 nothing.
+pub const SYNTH_PRESSURE: u32 = 46
 
 /// The key that plays the sample at its own pitch. Read when a note starts.
 pub const SAMPLER_ROOT: u32 = 0
@@ -123,9 +171,15 @@ pub const SAMPLED_RELEASE: u32 = 1
 pub const SAMPLED_VELOCITY: u32 = 2
 /// Linear gain.
 pub const SAMPLED_LEVEL: u32 = 3
+/// The playing style until a key chooses another: its place in the list of the instrument.
+pub const SAMPLED_STYLE: u32 = 4
+/// The first of eight sliders for controllers that the file names. Those the instrument does not have do nothing.
+pub const SAMPLED_SLIDER: u32 = 5
+/// How many of them there are.
+pub const SAMPLED_SLIDERS: u32 = 8
 
 /// Attack is a straight line to full level. Decay and release are the time to fall by 60 dB.
-priv const SYNTH_PARAMS: [Param; 23] = [
+priv const SYNTH_PARAMS: [Param; 47] = [
     Param { name: "Osc 1 wave", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
     Param { name: "Osc 2 wave", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
     Param { name: "Detune", unit: "cents", min: -2400.0, max: 2400.0, default: 8.0 },
@@ -149,6 +203,30 @@ priv const SYNTH_PARAMS: [Param; 23] = [
     Param { name: "Glide", unit: "s", min: 0.0, max: 5.0, default: 0.0 },
     Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 0.7 },
     Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.2 },
+    Param { name: "Unison", unit: "", min: 1.0, max: 7.0, default: 1.0, whole: true },
+    Param { name: "Unison detune", unit: "cents", min: 0.0, max: 100.0, default: 15.0 },
+    Param { name: "Unison width", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+    Param { name: "One voice", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
+    Param { name: "Sub", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Filter type", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
+    Param { name: "Steep filter", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
+    Param { name: "Pitch envelope", unit: "semitones", min: -48.0, max: 48.0, default: 0.0 },
+    Param { name: "Pitch attack", unit: "s", min: 0.0, max: 10.0, default: 0.0 },
+    Param { name: "Pitch decay", unit: "s", min: 0.005, max: 20.0, default: 0.2 },
+    Param { name: "Pitch sustain", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Pitch release", unit: "s", min: 0.005, max: 20.0, default: 0.3 },
+    Param { name: "LFO sync", unit: "", min: 0.0, max: 7.0, default: 0.0, whole: true },
+    Param { name: "LFO to level", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "LFO to pulse width", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "LFO to pan", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "LFO 2 rate", unit: "Hz", min: 0.05, max: 20.0, default: 1.0 },
+    Param { name: "LFO 2 sync", unit: "", min: 0.0, max: 7.0, default: 0.0, whole: true },
+    Param { name: "LFO 2 to pitch", unit: "cents", min: 0.0, max: 1200.0, default: 0.0 },
+    Param { name: "LFO 2 to filter", unit: "octaves", min: 0.0, max: 4.0, default: 0.0 },
+    Param { name: "LFO 2 to level", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "LFO 2 to pulse width", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "LFO 2 to pan", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Pressure", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
 ]
 
 priv const SAMPLER_PARAMS: [Param; 32] = [
@@ -186,9 +264,56 @@ priv const SAMPLER_PARAMS: [Param; 32] = [
     Param { name: "Reverse", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
 ]
 
-priv const SAMPLED_PARAMS: [Param; 4] = [
+priv const SAMPLED_PARAMS: [Param; 13] = [
     Param { name: "Tune", unit: "cents", min: -2400.0, max: 2400.0, default: 0.0 },
     Param { name: "Release length", unit: "x", min: 0.1, max: 10.0, default: 1.0 },
     Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 1.0 },
     Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+    Param { name: "Playing style", unit: "", min: 0.0, max: 127.0, default: 0.0, whole: true },
+    Param { name: "Slider 1", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 2", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 3", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 4", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 5", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 6", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 7", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Slider 8", unit: "", min: 0.0, max: 1.0, default: 0.0 },
 ]
+
+/// The setting of a kind that says what pressing a held key harder does. The others always get a little vibrato, except
+/// drums, whose hits it does not touch.
+pub fn pressure_setting(kind: u32) -> Option<u32> {
+    match kind {
+        SYNTH => .Some(SYNTH_PRESSURE)
+        FM => .Some(FM_PRESSURE)
+        WAVETABLE => .Some(WT_PRESSURE)
+        _ => .None
+    }
+}
+
+/// How many controllers a hardware synth can have.
+pub const HARDWARE_CONTROLLERS: u32 = 8
+/// The settings of a hardware synth. A bank, program or controller number at its smallest value is not sent.
+pub const HARDWARE_CHANNEL: u32 = 0
+pub const HARDWARE_BANK: u32 = 1
+pub const HARDWARE_FINE_BANK: u32 = 2
+pub const HARDWARE_PROGRAM: u32 = 3
+pub const HARDWARE_DELAY: u32 = 4
+/// The value of controller `i` is setting `HARDWARE_VALUES + i`, and its number in MIDI `HARDWARE_NUMBERS + i`.
+pub const HARDWARE_VALUES: u32 = 5
+pub const HARDWARE_NUMBERS: u32 = 13
+
+priv const HARDWARE_PARAMS: [Param; 5] = [
+    Param { name: "Channel", unit: "", min: 1.0, max: 16.0, default: 1.0, whole: true },
+    Param { name: "Bank", unit: "or none", min: -1.0, max: 127.0, default: -1.0, whole: true },
+    Param { name: "Fine bank", unit: "or none", min: -1.0, max: 127.0, default: -1.0, whole: true },
+    Param { name: "Program", unit: "or none", min: 0.0, max: 128.0, default: 0.0, whole: true },
+    Param { name: "Delay", unit: "ms", min: 0.0, max: 500.0, default: 0.0 },
+]
+
+priv fn hardware_param(index: u32) -> Option<Param> {
+    if index < HARDWARE_VALUES { return .Some(HARDWARE_PARAMS[index.to_u64()].clone()) }
+    if index < HARDWARE_NUMBERS { return .Some(Param { name: "Controller ${index - HARDWARE_VALUES + 1}", unit: "", min: 0.0, max: 127.0, default: 0.0, whole: true }) }
+    if index >= HARDWARE_NUMBERS + HARDWARE_CONTROLLERS { return .None }
+    .Some(Param { name: "MIDI number ${index - HARDWARE_NUMBERS + 1}", unit: "or none", min: 0.0, max: 119.0, default: 0.0, whole: true })
+}

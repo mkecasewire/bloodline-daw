@@ -2,6 +2,7 @@ import { EV, A11Y_ACT, ROLE, A11Y_FLAG, CTRL_OVERLAY, EDIT_OP, STRIDE } from './
 import { bindEditor } from './editor.js'
 import { openWindow } from './window.js'
 import { load, renderer } from './render.js'
+import { isClip, settling } from './settle.js' // Bloodline
 
 // Browsers wrap `setTimeout` delays past signed 32-bit int max to 1 ms.
 export const MAX_TIMEOUT_MS = 2_147_483_647
@@ -306,39 +307,80 @@ const isNavKey = key => typeof key === 'string' && (
 const CURSORS = ['', 'grab', 'ew-resize', 'col-resize', 'row-resize', 'text', 'grab', 'ns-resize']
 const HELD_CURSORS = { grab: 'grabbing' }
 
-// Bloodline: the keys the app uses that the stock host drops. Everything else stays with the browser.
-// Ctrl also matches Cmd on a Mac.
-const NAMED_KEYS = { ' ': 32, Home: 63273, End: 63275, Delete: 63272, Backspace: 127, ArrowUp: 63232, ArrowDown: 63233, ArrowLeft: 63234, ArrowRight: 63235 }
-const PLAIN_KEYS = new Set(Object.keys(NAMED_KEYS))
-const PLAIN_LETTERS = new Set(['w', 'd', 'v', 'g', 'm'])
-const COMMAND_KEYS = new Set(['l', 'e', 'd', 'z', 'y', 'a', 'c', 'x', 'v', 'j', 'k'])
+// Bloodline: the keys that the stock host drops, by the codes of the app. Ctrl also matches Cmd on a Mac.
+const NAMED_KEYS = {
+  ' ': 32, Home: 63273, End: 63275, PageUp: 63276, PageDown: 63277, Delete: 63272, Backspace: 127, ArrowUp: 63232, ArrowDown: 63233,
+  ArrowLeft: 63234, ArrowRight: 63235, ContextMenu: 63285, '\u2212': 45,
+}
+const KEY_TEXT = {
+  ' ': 'Space', PageUp: 'Page Up', PageDown: 'Page Down', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right',
+  ContextMenu: 'Menu', '\u2212': '-',
+}
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 export const modBits = e => (e.metaKey ? (isMac ? 1 : 8) : 0) | (e.ctrlKey ? (isMac ? 8 : 1) : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0)
-// Bloodline: use the host function-key codes. Blood gives focused controls first choice of arrows.
-export function shortcutCode(e) {
-  const mods = modBits(e)
-  const letter = /^Key[A-Z]$/.test(e.code ?? '') && !/^[a-z]$/i.test(e.key) ? e.code[3].toLowerCase() : e.key.toLowerCase()
-  if (mods === 0 && e.key === 'F2') return 63237
-  // On a button, Enter presses it.
-  if (mods === 0 && e.key === 'Enter') return e.target?.tagName === 'BUTTON' ? 0 : 13
-  if (mods === 2 && e.key === 'F10') return 63245
-  if (mods === 0 && e.key === 'ContextMenu') return 63285
-  if (mods === 0 && (e.key === '-' || e.key === '−')) return 45
-  if (mods === 0 && PLAIN_LETTERS.has(letter)) return letter.codePointAt(0)
-  if ((mods & ~2) === 0) {
-    if (e.key === '+') return 43
-    if (letter === 'z') return 122
-    if (letter === 'm') return 109
-    if (e.key === 'PageUp') return 63276
-    if (e.key === 'PageDown') return 63277
-    return PLAIN_KEYS.has(e.key) ? NAMED_KEYS[e.key] : 0
-  }
-  if ((mods === 1 && COMMAND_KEYS.has(letter)) || (mods === 3 && letter === 'z')) return letter.codePointAt(0)
-  return (mods & ~2) === 4 && letter === 't' ? 116 : 0
+/** The key without what Shift, Alt or a layout of other letters makes of it: "Z", "1" and "," stay these. */
+function baseKey(e) {
+  if (e.key.length > 1 && e.key !== 'Dead') return e.key
+  if (/^[a-z]$/i.test(e.key)) return e.key.toLowerCase()
+  const code = e.code ?? ''
+  if (/^Key[A-Z]$/.test(code)) return code[3].toLowerCase()
+  if (/^Digit[0-9]$/.test(code) && (e.shiftKey || e.altKey)) return code[5]
+  if ((e.shiftKey || e.altKey) && code === 'Comma') return ','
+  if ((e.shiftKey || e.altKey) && code === 'Period') return '.'
+  return e.key
 }
-// Ctrl+K opens the search from any field. In a field of a menu, Up, Down and the page keys choose a line of its list.
+const codeOf = key => {
+  const f = /^F([1-9]|1[0-2])$/.exec(key)
+  return f ? 63235 + Number(f[1]) : NAMED_KEYS[key] ?? (key.length === 1 ? key.codePointAt(0) : 0)
+}
+/** What was pressed, as the app writes shortcuts: "Ctrl+Shift+K". Empty for Ctrl, Shift or Alt alone and for keys that make no character. */
+export function keyText(e) {
+  const key = baseKey(e)
+  if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Dead', 'Process', 'Unidentified'].includes(key)) return ''
+  const mods = modBits(e)
+  const name = KEY_TEXT[key] ?? (key.length === 1 ? key.toUpperCase() : key)
+  return `${mods & 1 ? 'Ctrl+' : ''}${mods & 4 ? 'Alt+' : ''}${mods & 2 ? 'Shift+' : ''}${name}`
+}
+/** The shortcuts that the app listens for, from its table of commands (`app_shortcuts`): "held:code", and 1 if it also works
+ * in the text fields of the app or 2 if it works everywhere on the page. */
+export function readShortcuts(text) {
+  return new Map(text.split('\n').filter(Boolean).map(line => {
+    const [mods, code, typing] = line.split(' ')
+    return [`${mods}:${code}`, Number(typing)]
+  }))
+}
+// Controls such as sliders, note editors and lists have keys of their own, which are not commands.
+const CONTROL_KEYS = new Set([32, 63232, 63233, 63234, 63235, 63272, 63273, 63275, 127])
+const CONTROL_LETTERS = new Set(['d', 'v'])
+const CONTROL_COMMANDS = new Set(['a', 'c', 'x', 'v', 'd', 'z', 'y'])
+const isControlKey = (mods, code, key) =>
+  (mods & ~2) === 0 ? CONTROL_KEYS.has(code) || (mods === 0 && CONTROL_LETTERS.has(key)) || (mods === 0 && (code === 63237 || code === 63285)) || (mods === 2 && code === 63245)
+    : mods === 1 ? CONTROL_COMMANDS.has(key) : mods === 4 && (code === 63232 || code === 63233)
+/** The code of a key that the app wants, 0 for one that stays with the browser. */
+export function shortcutCode(e, shortcuts) {
+  const mods = modBits(e)
+  const key = baseKey(e)
+  // On a button, Enter presses it.
+  if (key === 'Enter') return mods === 0 && e.target?.tagName !== 'BUTTON' ? 13 : 0
+  const code = codeOf(key)
+  return code && (shortcuts.has(`${mods}:${code}`) || isControlKey(mods, code, key)) ? code : 0
+}
+// In a field of a menu, Up, Down and the page keys choose a line of its list. The app says which shortcuts work in any field.
 const LIST_KEYS = new Set([63232, 63233, 63276, 63277])
-export const worksWhileTyping = (code, mods, inMenu) => (code === 107 && mods === 1) || (inMenu && mods === 0 && LIST_KEYS.has(code))
+// Held down, these go on; other shortcuts act once.
+const REPEATS = new Set([63232, 63233, 63234, 63235, 63276, 63277, 63272, 127, 43, 45, 44, 46, 122, 121])
+export const worksWhileTyping = (code, mods, inMenu, shortcuts) => !!shortcuts.get(`${mods}:${code}`) || (inMenu && mods === 0 && LIST_KEYS.has(code))
+// Bloodline: Blood UI has buttons, switches and fields only. The app puts what else a control is in front of its value,
+// after U+0001 (app/access.blood): `slider`, percent and text, or `clip`.
+export function controlRole(value) {
+  if (!value?.startsWith('\u0001')) return { value }
+  const [, kind, now, text] = value.split('\u0001')
+  return { kind, now, value: text }
+}
+const setAttr = (node, name, value) => {
+  if (value === undefined) { if (node.getAttribute(name) !== null) node.removeAttribute(name) }
+  else if (node.getAttribute(name) !== value) node.setAttribute(name, value)
+}
 const keyCode = key => key === 'Enter' ? 13
   : key === 'Escape' ? 27
   : typeof key === 'string' && key.length === 1 ? key.codePointAt(0)
@@ -639,6 +681,9 @@ export function semantics(access, accessOverlay, send, commit, getPointerMode = 
           clearBlurDrop(b)
           unparkNode(b)
         }
+        // Bloodline: a clip as it was (see settle.js).
+        if (b.control === c && c.id !== nextFocus && host.children[idx] === b) continue
+        b.control = isClip(c) && c.id !== nextFocus && !(c.flags & A11Y_FLAG.selected) ? c : null
         const [x, y, w, h] = c.rect
         b.style.transform = `translate3d(${x}px,${y}px,0)`
         b.style.width = `${w}px`
@@ -667,11 +712,25 @@ export function semantics(access, accessOverlay, send, commit, getPointerMode = 
           const checked = isMixedSwitch ? 'mixed' : String(!!(c.flags & A11Y_FLAG.checked))
           if (b.role !== wantRole) b.role = wantRole
           if (b.ariaChecked !== checked) b.ariaChecked = checked
-        } else if (b.role) {
+        } else if (b.role && !(isPlainButton && c.value?.startsWith('\u0001slider'))) {
           b.removeAttribute('role')
           b.removeAttribute('aria-checked')
         }
-        const desc = !input && c.value && c.value !== c.name && !isMixedSwitch ? c.value : ''
+        // Bloodline: sliders with a value, and clips. Tab stops only at a clip that is selected or has the focus; the arrow keys
+        // reach the others.
+        const special = isPlainButton ? controlRole(c.value) : { value: c.value }
+        const isSlider = special.kind === 'slider', aClip = special.kind === 'clip'
+        if (isSlider) b.role = 'slider'
+        if (isPlainButton) {
+          setAttr(b, 'aria-valuemin', isSlider ? '0' : undefined)
+          setAttr(b, 'aria-valuemax', isSlider ? '100' : undefined)
+          setAttr(b, 'aria-valuenow', isSlider ? special.now : undefined)
+          setAttr(b, 'aria-valuetext', isSlider ? special.value : undefined)
+          setAttr(b, 'aria-roledescription', aClip ? 'clip' : undefined)
+          setAttr(b, 'tabindex', aClip && !(c.flags & A11Y_FLAG.selected) && c.id !== nextFocus ? '-1' : undefined)
+        }
+        const value = special.kind ? '' : c.value
+        const desc = !input && value && value !== c.name && !isMixedSwitch ? value : ''
         if (desc) b.setAttribute('aria-description', desc)
         else b.removeAttribute('aria-description')
         const ref = host.children[idx] ?? null
@@ -1044,7 +1103,7 @@ export async function start(opts = {}) {
       lastFrame = frame
       frame.pointerFocus = lastInputWasPointer
       paint(frame)
-      sync(frame, type === ev.down)
+      sync({ ...frame, controls: settled(frame.controls, frame.focus) }, type === ev.down) // Bloodline
     } catch (err) {
       failRuntime(err, serial === 0)
       return null
@@ -1074,6 +1133,12 @@ export async function start(opts = {}) {
     return frame
   }
 
+  // Bloodline: asks for a frame once the clips have stopped.
+  let settleTimer = 0
+  const settled = settling(ms => {
+    clearTimeout(settleTimer)
+    settleTimer = setTimeout(nextFrame, ms)
+  })
   // Bloodline: steps and draws on the next animation frame.
   function nextFrame() {
     if (tornDown || ui.dead || raf) return
@@ -1265,15 +1330,16 @@ export async function start(opts = {}) {
       || (document.documentElement != null && node === document.documentElement)
     const inSurface = node => !!node && (surface.contains(node) || access.contains(node) || accessOverlay.contains(node))
     // Bloodline: runs before the stock handlers and takes only the app's own shortcuts.
+    let shortcuts = new Map()
     listen(window, 'keydown', e => {
       if (tornDown || ui.dead || e.defaultPrevented || e.isComposing) return
       const inside = inSurface(e.target)
-      if (!inside && !isRootTarget(e.target)) return
-      const code = shortcutCode(e)
-      if (!code || (isTextTarget(e.target) && !worksWhileTyping(code, modBits(e), accessOverlay.contains(e.target)))) return
+      const code = shortcutCode(e, shortcuts)
+      if (!inside && !isRootTarget(e.target) && shortcuts.get(`${modBits(e)}:${code}`) !== 2) return
+      if (!code || (isTextTarget(e.target) && !worksWhileTyping(code, modBits(e), accessOverlay.contains(e.target), shortcuts))) return
       e.preventDefault()
       e.stopPropagation()
-      if (!e.repeat || (e.key !== ' ' && code !== 116)) send(ev.key, modBits(e), code)
+      if (!e.repeat || (e.key !== ' ' && !shortcuts.has(`${modBits(e)}:${code}`)) || REPEATS.has(code)) send(ev.key, modBits(e), code)
     }, { capture: true })
     // Firefox would still click a focused button when Space is released.
     listen(window, 'keyup', e => {
@@ -1363,7 +1429,8 @@ export async function start(opts = {}) {
     resize()
     // Bloodline: what the page needs. `wake` steps and draws again on the next animation frame.
     // Bloodline: `close` is for a trap in a host call, outside the UI step.
-    return { exports: ui.exports, handle: ui.handle, close: teardown, wake: nextFrame }
+    // Bloodline: `announce` tells screen readers a short text, and `listenFor` takes the keys of `app_shortcuts`.
+    return { exports: ui.exports, handle: ui.handle, close: teardown, wake: nextFrame, announce: announcer.announce, listenFor: text => { shortcuts = readShortcuts(text) } }
   } catch (err) {
     teardown()
     throw err

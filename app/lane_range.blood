@@ -250,26 +250,6 @@ pub fn AutoLane.extend(mut l: AutoLane, later: bool) {
     l.picked = [p.beat >= from - SAME && p.beat <= end + SAME for p in l.list]
 }
 
-/// The keys of the lane that need a range, and those that make one.
-pub fn range_keys(mut v: ui.View<Msg>, l: AutoLane) {
-    let (plain, ctrl, shift) = (ui.Mods {}, ui.Mods { cmd: true }, ui.Mods { shift: true })
-    v.on_key(.Left, shift, l.ask(.Extend { later: false }))
-    v.on_key(.Right, shift, l.ask(.Extend { later: true }))
-    if l.can_paste { v.on_key(.Char { ch: 'v' }, ctrl, l.ask(.Range { act: .Paste })) }
-    if !l.has_part() { return }
-    v.on_key(.Char { ch: 'c' }, ctrl, l.ask(.Range { act: .Copy }))
-    v.on_key(.Char { ch: 'x' }, ctrl, l.ask(.Range { act: .Cut }))
-    v.on_key(.Char { ch: 'd' }, ctrl, l.ask(.Range { act: .Duplicate }))
-    v.on_key(.Up, ui.Mods { opt: true }, l.ask(.Range { act: .Larger }))
-    v.on_key(.Down, ui.Mods { opt: true }, l.ask(.Range { act: .Smaller }))
-    v.on_key(.Char { ch: 'f' }, plain, l.ask(.Range { act: .Flip }))
-    v.on_key(.Char { ch: 'b' }, plain, l.ask(.Range { act: .Reverse }))
-    // 49 is the digit 1.
-    for i in 0..LANE_SHAPES.len { v.on_key(.Char { ch: 49 + i.to_u32() }, plain, l.ask(.Range { act: .Shape { shape: LANE_SHAPES[i].1 } })) }
-    v.on_key(.F { n: 10 }, shift, l.ask(.RangeMenu))
-    v.on_key(.Char { ch: 63285 }, plain, l.ask(.RangeMenu))
-}
-
 /// Draws the menu of the selected range: what to do with it, and the shapes with their length.
 pub fn draw_range_menu(mut v: ui.View<Msg>, l: AutoLane, x: f64, y: f64, w: f64, h: f64) {
     let (from, to) = l.part() ?? (0.0, 1.0)
@@ -307,7 +287,7 @@ pub fn draw_range_menu(mut v: ui.View<Msg>, l: AutoLane, x: f64, y: f64, w: f64,
 /// Sends a message to the lane that has time selected, or else to the one used last.
 pub fn Model.on_lane_range(mut m: Model, move msg: LaneMsg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     let .Some(id) = m.range_lane() else { return cmds }
-    m.on_auto(id, move msg, move cmds)
+    m.on_lane_key(id, move msg, move cmds)
 }
 
 /// The lane that a command for a range works on.
@@ -331,18 +311,31 @@ pub fn Model.range_part(m: Model) -> bool {
     m.autos.open.view_of().any({ o => m.autos.visible(o) && o.auto.has_part() })
 }
 
-/// The commands for ranges of automation.
+priv fn on_range(name: str, keys: str, move msg: LaneMsg) -> Command {
+    Command { name: "Automation: $name", keys: keys.clone(), msg: .LaneRange { msg }, reach: .Line, needs: .AutoRange }
+}
+
+/// The commands for ranges of automation. Their keys work while a lane has the focus.
 pub fn range_commands() -> Vec<Command> {
-    let out: Vec<Command> = []
-    for (name, act) in [("Copy", RangeAct.Copy), ("Cut", .Cut), ("Paste", .Paste), ("Duplicate", .Duplicate), ("Larger", .Larger), ("Smaller", .Smaller), ("Turn upside down", .Flip), ("Turn backwards", .Reverse)] {
-        out.push(Command { name: "Automation: $name", msg: .LaneRange { msg: .Range { act } }, needs: if act is .Paste { .AutoLane } else { .AutoRange } })
+    let out: Vec<Command> = [
+        on_range("Copy", "Ctrl+C", .Range { act: .Copy }),
+        on_range("Cut", "Ctrl+X", .Range { act: .Cut }),
+        Command { needs: .AutoLane, ..on_range("Paste", "Ctrl+V", .Range { act: .Paste }) },
+        on_range("Duplicate", "Ctrl+D", .Range { act: .Duplicate }),
+        on_range("Larger", "Alt+Up", .Range { act: .Larger }),
+        on_range("Smaller", "Alt+Down", .Range { act: .Smaller }),
+        on_range("Turn upside down", "F", .Range { act: .Flip }),
+        on_range("Turn backwards", "B", .Range { act: .Reverse }),
+        on_range("Delete the range", "", .Delete),
+        on_range("Move up", "", .Shift { up: true, fine: false }),
+        on_range("Move down", "", .Shift { up: false, fine: false }),
+        Command { needs: .AutoLane, ..on_range("Select more, later", "Shift+Right", .Extend { later: true }) },
+        Command { needs: .AutoLane, ..on_range("Select more, earlier", "Shift+Left", .Extend { later: false }) },
+    ]
+    for i in 0..LANE_SHAPES.len {
+        let (name, shape) = LANE_SHAPES[i]
+        out.push(Command { name: "Automation shape: $name", keys: "${i + 1}", msg: .LaneRange { msg: .Range { act: .Shape { shape } } }, reach: .Line, needs: .AutoRange })
     }
-    out.push(Command { name: "Automation: Delete the range", msg: .LaneRange { msg: .Delete }, needs: .AutoRange })
-    out.push(Command { name: "Automation: Move up", msg: .LaneRange { msg: .Shift { up: true, fine: false } }, needs: .AutoRange })
-    out.push(Command { name: "Automation: Move down", msg: .LaneRange { msg: .Shift { up: false, fine: false } }, needs: .AutoRange })
-    out.push(Command { name: "Automation: Select more, later", msg: .LaneRange { msg: .Extend { later: true } }, needs: .AutoLane })
-    out.push(Command { name: "Automation: Select more, earlier", msg: .LaneRange { msg: .Extend { later: false } }, needs: .AutoLane })
-    for (name, shape) in LANE_SHAPES { out.push(Command { name: "Automation shape: $name", msg: .LaneRange { msg: .Range { act: .Shape { shape } } }, needs: .AutoRange }) }
     for steps in ROUNDS {
         out.push(Command {
             name: "Automation shape length: ${if steps == 0 { "Whole range" } else if steps == 1 { "1 grid step" } else { "$steps grid steps" }}"

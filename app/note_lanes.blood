@@ -1,4 +1,4 @@
-/// The strip under the notes of the note editor: their velocities, or the curve of the bend or modulation wheel. The curves
+/// The strip under the notes of the note editor: their velocities, chances or ranges, or the curve of the bend wheel, the modulation wheel or the pressure of the keys. The curves
 /// are automation lanes on a copy of the clip's wheels.
 namespace app;
 
@@ -9,10 +9,10 @@ pub const NOTE_LANE: u32 = 0
 
 /// What the strip under the notes shows.
 @derive(Copy, Eq)
-pub enum RollLane { Velocity, Bend, Modulation }
+pub enum RollLane { Velocity, Chance, Range, Bend, Modulation, Pressure }
 
 /// The strips to choose from, with the short name beside them.
-pub const ROLL_LANES: [(str, str, RollLane); 3] = [("Velocity", "Velocity", .Velocity), ("Pitch bend", "Bend", .Bend), ("Modulation", "Mod.", .Modulation)]
+pub const ROLL_LANES: [(str, str, RollLane); 6] = [("Velocity", "Velocity", .Velocity), ("Chance", "Chance", .Chance), ("Velocity range", "Range", .Range), ("Pitch bend", "Bend", .Bend), ("Modulation", "Mod.", .Modulation), ("Pressure", "Press.", .Pressure)]
 
 /// The curve of a new note editor in the element `home`.
 pub fn new_curve(home: ui.Id) -> AutoLane {
@@ -24,18 +24,20 @@ pub fn new_curve(home: ui.Id) -> AutoLane {
 }
 
 /// Height of the strip under the notes.
-pub fn Roll.lane_h(r: Roll) -> f64 { if r.lane is .Velocity { VELOCITY_H } else { CURVE_H } }
+pub fn Roll.lane_h(r: Roll) -> f64 { if r.on_curve() { CURVE_H } else { VELOCITY_H } }
 
-pub fn Roll.on_curve(r: Roll) -> bool { !(r.lane is .Velocity) }
+pub fn Roll.on_curve(r: Roll) -> bool { r.lane is .Bend | .Modulation | .Pressure }
 
-priv fn Roll.turns(r: Roll) -> [session.Point] { if r.lane is .Bend { r.wheels.bend.view_of() } else { r.wheels.modulation.view_of() } }
+priv fn Roll.turns(r: Roll) -> [session.Point] {
+    match r.lane { .Bend => r.wheels.bend.view_of(), .Pressure => r.wheels.pressure.view_of(), _ => r.wheels.modulation.view_of() }
+}
 
 /// Chooses what the strip shows.
 pub fn Roll.show_lane(mut r: Roll, lane: RollLane) {
     if r.lane == lane { return }
     r.lane = lane
     r.curve.knob = if lane is .Bend { .Bend } else { .Modulation }
-    r.curve.name = if lane is .Bend { "Pitch bend" } else { "Modulation" }
+    r.curve.name = match lane { .Bend => "Pitch bend", .Pressure => "Pressure", _ => "Modulation" }
     let _ = r.curve.show([])
     r.curve.notice = ""
     r.fit_curve()
@@ -88,7 +90,7 @@ pub fn on_curve(mut r: Roll, move msg: LaneMsg, move cmds: ui.Cmds<Msg>) -> (ui.
     let made = r.curve.take() ?? return (out, .None)
     let xs = put_back(r.turns(), made, r.from - r.origin, r.to - r.origin, r.origin)
     let w = r.wheels.clone()
-    if r.lane is .Bend { w.bend = xs } else { w.modulation = xs }
+    match r.lane { .Bend => w.bend = xs, .Pressure => w.pressure = xs, _ => w.modulation = xs }
     (out, .Some(w))
 }
 
@@ -129,14 +131,32 @@ priv fn put_back(xs: [session.Point], made: [session.Point], from: f64, to: f64,
     out
 }
 
-// Velocities
+// Columns
 
-/// The velocity at a height in the strip.
-priv fn velocity_at(y: f64) -> f64 { std.f64.clamp((VELOCITY_H - y) / COLUMN_H, SOFTEST, 1.0) }
+/// The height of a note's column, from 0 to 1. A range goes from the velocity to the end of its column.
+pub fn Roll.level(r: Roll, n: notes.Note) -> f64 {
+    match r.lane { .Chance => n.chance, .Range => std.f64.clamp(n.velocity + n.range, SOFTEST, 1.0), _ => n.velocity }
+}
 
-// Sets the velocities between two places to the line from one to the other: of the selected notes if there
+/// The note with another height of its column.
+pub fn Roll.levelled(r: Roll, n: notes.Note, to: f64) -> notes.Note {
+    let x = std.f64.clamp(to, SOFTEST, 1.0)
+    match r.lane {
+        .Chance => notes.Note { chance: std.f64.clamp(to, 0.0, 1.0), ..n }
+        // Back at the velocity there is no range.
+        .Range => notes.Note { range: if std.f64.abs(x - n.velocity) < 0.01 { 0.0 } else { x - n.velocity }, ..n }
+        _ => notes.Note { velocity: x, ..n }
+    }
+}
+
+/// The value that the columns show.
+pub fn Roll.lane_field(r: Roll) -> NoteField { match r.lane { .Chance => .Chance, .Range => .Range, _ => .Velocity } }
+
+priv fn column_level(y: f64) -> f64 { (VELOCITY_H - y) / COLUMN_H }
+
+// Sets the columns between two places to the line from one to the other: of the selected notes if there
 // are several, or of all. A single one is often only the note drawn last.
-priv fn draw_velocities(mut r: Roll, picked: [bool], a: (f64, f64), b: (f64, f64)) {
+priv fn draw_columns(mut r: Roll, picked: [bool], a: (f64, f64), b: (f64, f64)) {
     let (low, high) = if a.0 <= b.0 { (a, b) } else { (b, a) }
     let all = [x for x in picked if x].len() < 2
     for i in 0..r.list.len() {
@@ -144,8 +164,17 @@ priv fn draw_velocities(mut r: Roll, picked: [bool], a: (f64, f64), b: (f64, f64
         let x = r.x_of(r.list[i].start + r.origin) + 3.0
         if !(all || picked[i]) || x < low.0 - 3.0 || x > high.0 + 3.0 { continue }
         let part = if high.0 - low.0 < 1.0 { 1.0 } else { std.f64.clamp((x - low.0) / (high.0 - low.0), 0.0, 1.0) }
-        r.list[i].velocity = velocity_at(low.1) + (velocity_at(high.1) - velocity_at(low.1)) * part
+        let (from, to) = (std.f64.clamp(column_level(low.1), 0.0, 1.0), std.f64.clamp(column_level(high.1), 0.0, 1.0))
+        r.list[i] = r.levelled(r.list[i], from + (to - from) * part)
     }
+}
+
+// Groups
+
+/// Whether the selected notes are one group already.
+pub fn Roll.is_group(r: Roll) -> bool {
+    let mine = r.chosen()
+    !mine.is_empty() && mine[0].group != 0 && mine.all({ n => n.group == mine[0].group })
 }
 
 // Drawing
@@ -170,19 +199,26 @@ pub fn draw_note_lane(mut v: ui.View<Msg>, r: Roll) {
     }
 }
 
-/// The selected point of the curve in numbers, beside the grid.
+/// The selected point of the curve in numbers, or what belongs to the chances, beside the grid.
 pub fn draw_curve_values(mut v: ui.View<Msg>, r: Roll) {
+    if r.lane is .Chance {
+        let part = r.is_group()
+        v.row("odds", ui.Box { h: px(26.0), gap: 6.0 }) { mut v =>
+            value_button(mut v, "group", "Play exactly one of the selected notes in each round", if part { "One plays" } else { "Play only one" }, if part { .On } else { .Plain }, 92.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Roll { msg: .Group })
+            value_button(mut v, "throw", "New throw for all notes that play by chance", "New throw", .Plain, 89.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.NewThrow)
+        }
+    }
     if !r.on_curve() { return }
     v.col("auto-head", ui.Box { w: .Fill, h: px(26.0) }) { mut v =>
         v.row("point", ui.Box { h: px(19.0), gap: 6.0, align: .Center }) { mut v => draw_lane_values(mut v, r.curve, FILES_W - 21.0) }
     }
 }
 
-// The line a drag puts the velocities on.
+// The line a drag puts the columns on.
 priv fn paint_ramp(mut v: ui.View<Msg>, r: Roll) {
     let .Some(d) = r.drag else { return }
     if !(d.grab is .Ramp) || r.drawing || !d.moved { return }
-    let (a, b) = ((r.x_of(d.beat), VELOCITY_H - velocity_at(d.from.y) * COLUMN_H), (d.at.x, VELOCITY_H - velocity_at(d.at.y) * COLUMN_H))
+    let (a, b) = ((r.x_of(d.beat), VELOCITY_H - std.f64.clamp(column_level(d.from.y), 0.0, 1.0) * COLUMN_H), (d.at.x, VELOCITY_H - std.f64.clamp(column_level(d.at.y), 0.0, 1.0) * COLUMN_H))
     v.canvas_static("ramp", ui.Size { w: r.grid_w().to_f32(), h: VELOCITY_H.to_f32() }, |mut c| {
         c.line(ui.canvas.Pt.new(a.0.to_f32(), a.1.to_f32()), ui.canvas.Pt.new(b.0.to_f32(), b.1.to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ON) })
     })
@@ -213,8 +249,9 @@ pub fn Model.on_note_lane(mut m: Model, move msg: LaneMsg, move cmds: ui.Cmds<Ms
     m.autos.kept = std.mem.replace(mut n.roll.curve.kept, .None)
     // A value typed for the notes ends with the press.
     if n.roll.take() is .Some(xs) { let _ = m.song.set_clip_notes(n.clip, xs) }
+    if wheels.is_some() { m.join_step() }
     if wheels is .Some(w) && !m.song.set_clip_wheels(n.clip, w) {
-        n.roll.notice = "A project holds up to ${session.MAX_TURNS} points of bends and modulation."
+        n.roll.notice = "A project holds up to ${session.MAX_TURNS} points of bends, modulation and pressure."
         // Shows the stored curve again.
         n.seen = 0
     }

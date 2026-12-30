@@ -8,7 +8,7 @@ Your notes go through the selected track's instrument, effects and volume contro
 ## Choose a track
 
 1. Click the piano button near the top right. On a narrow screen, open the project menu
-   and choose **Play an instrument**.
+   and choose **Play and write › Play an instrument**.
 2. Click a track name or one of its clips. The panel shows which track you're playing.
 3. If the track has no instrument, click **Choose one** and [pick a sound](instruments.md).
    In an empty song, click **Add a synth** to make a track.
@@ -47,7 +47,8 @@ Once connected, the MIDI keyboard plays the selected track even with the panel
 closed. The sustain pedal holds notes until you lift it.
 Bloodline tries to reconnect when you reload if the browser still allows access.
 
-Use Chrome, Edge or Firefox for MIDI. Safari does not support it.
+Use Chrome, Edge or Firefox for MIDI. Safari does not support it. Firefox may first ask to add a
+permission for this site: allow that, and then MIDI itself.
 
 ## Bend a note or add vibrato
 
@@ -62,11 +63,24 @@ that pad. It does not select another pad.
 
 Switching tracks or leaving the window resets both wheels. Unplugging a keyboard resets
 the wheels it controls. When you record, both wheels
-are kept with the notes. A clip that has them shows two thin curves over its notes: bend around
-the middle, vibrato from the bottom up. To take them out, right-click the clip and choose
-**Remove bends and modulation**. Draw or change them [under the notes](notes.md).
+are kept with the notes. A clip that has them shows thin curves over its notes: bend around
+the middle, vibrato and pressure from the bottom up. To take them out, right-click the clip and choose
+**Notes › Remove bends and modulation**. Draw or change them [under the notes](notes.md).
 
 The sustain pedal needs no curve: a recorded note is as long as you heard it.
+
+## Press harder for more
+
+If your keyboard has aftertouch, press a key harder after you struck it. **Pressure** in the **Synth**, the **FM synth** and the
+**Wavetable** says what that does:
+
+- **Vibrato**, half as deep as the modulation wheel goes. This is the choice until you change it.
+- **Filter** opens it by up to two octaves. In the FM synth, **Brightness** does the same.
+- **Level** makes the notes up to twice as loud.
+- **Nothing** for a keyboard that sends pressure when you don't want it.
+
+Other instruments get a little vibrato, and drums ignore it. If your keyboard tells the pressure of each key, the hardest one
+counts for all. Pressure is recorded with the notes, like the wheels.
 
 ## Play a VST3 instrument
 
@@ -76,9 +90,9 @@ effect on the track adds a little more.
 
 - Effects on the track work as usual, VST3 effects too. VST3 effects on a group, a return or the main track add
   about 20 ms each time the sound goes through one of these. For the least delay, switch them off while you play.
-- The pitch and modulation wheels reach the instrument, both while you play and from the notes in the song. How far a bend goes
-  is set in the instrument itself: choose two semitones there to match the rest of Bloodline. What the modulation wheel does
-  is up to the instrument, and some ignore the wheels.
+- The pitch and modulation wheels and the pressure of the keyboard reach the instrument, both while you play and from the notes in the song. How far a bend goes
+  is set in the instrument itself: choose two semitones there to match the rest of Bloodline. What modulation and pressure do
+  is up to the instrument, and some ignore them.
 - The sustain pedal holds the notes. The instrument itself doesn't see the pedal, so a piano doesn't add pedal noise or let
   other strings ring along.
 
@@ -109,7 +123,10 @@ Clips keep the notes you wrote, so you can change or remove the scale at any tim
 The same menu has more effects that change notes on their way to the instrument. They work one after the other, from
 top to bottom, and always before the effects on the sound.
 
-- **Arpeggiator** plays the keys you hold one by one, in time with the song. **Octaves** repeats the pattern higher.
+- **Arpeggiator** plays the keys you hold one by one, in time with the song. **Octaves** repeats the pattern higher,
+  in steps of a scale if you switch on **Follow scale**. **Offset** begins with a later note, **Repeats** ends the pattern after
+  so many rounds, and **Restart** begins it again with each new key or at a fixed place in the song. **Groove** gives it a
+  swing. With **Fade**, it grows softer or louder until it reaches **Fade to**.
 - **Chord** adds up to six notes to each key. With **Follow scale** they stay in the scale you choose.
 - **Note echo** repeats each note, softer every time.
 - **Velocity** makes notes softer, louder or all the same. **Softest out** and **Loudest out** set the range.
@@ -130,4 +147,4 @@ top of the page says what happened and goes away when all is well again.
 - When the Bloodline Companion app stops, tracks with plugins play what is ready. Start the app
   again and Bloodline finds it by itself.
 
-If there is still no sound, click the page once and check the output in the preferences.
+If there is still no sound, a line says what is missing. [Nothing plays](sound.md) explains them all.

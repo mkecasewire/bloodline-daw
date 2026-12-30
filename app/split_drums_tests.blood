@@ -22,7 +22,7 @@ test "all drums of a track are split from its menu, and what nothing plays is na
     // A group has no such entry.
     r.key(CTRL + SHIFT, 122.0)
     r.click_on(0, "A menu")
-    assert r.controls("Split all drums").is_empty()
+    assert !r.listed("Split all drums")
 }
 
 test "a pad gives its drum a track, and what stands in the way is said" {

@@ -4,7 +4,7 @@ priv const RATE: f64 = 16000.0
 
 /// `line_up` for mono recordings that must match.
 priv fn match_of(a: [f32], b: [f32], rate: f64) -> Match {
-    line_up(a, [], b, [], rate) ?? Match { offset: 1.0e9, ratio: 0.0, confidence: 0.0, flipped: false }
+    if line_up(a, [], b, [], rate) is .Fits(m) { m } else { Match { offset: 1.0e9, ratio: 0.0, confidence: 0.0, flipped: false } }
 }
 
 test "finds known offsets to a hundredth of a frame, either way round" {
@@ -52,21 +52,21 @@ test "stereo with one side turned over still matches" {
     let b = heard(s, 700.5, 1.0, 48000, RATE)
     let turned = [-x for x in b]
     let m = line_up(a, a, b, turned, RATE)
-    assert m is .Some(v) && (v.offset - 700.5).abs() < 0.01
+    assert m is .Fits(v) && (v.offset - 700.5).abs() < 0.01
 }
 
-test "a loop that fits in many places scores low" {
+test "a loop that fits in many places is not given a place" {
     let a = heard(scene(12.0, 33), 0.0, 1.0, 160000, RATE)
     for i in 32000..a.len() { a[i] = a[i - 32000] }
-    let m = match_of(a, a[64000..128000], RATE)
-    assert m.confidence > 0.0 && m.confidence < 0.3
+    assert line_up(a, [], a[64000..128000], [], RATE) is .Several
+    assert line_up(a[64000..128000], [], a, [], RATE) is .Several
 }
 
 test "unrelated recordings have no answer" {
     for seed in 1..=3u64 {
         let a = heard(scene(8.0, seed * 77), 0.0, 1.0, 120000, RATE)
         let b = heard(scene(8.0, seed * 1234), 0.0, 1.0, 100000, RATE)
-        assert line_up(a, [], b, [], RATE) is .None
+        assert line_up(a, [], b, [], RATE) is .Unlike
         assert follow(a, [], b, [], RATE) is .None
     }
 }
@@ -79,23 +79,23 @@ test "silence and bad input are refused" {
     let endless = good.clone()
     endless[100] = std.f32.INFINITY
     for bad in [silent[..], broken[..], endless[..], good[0..0]] {
-        assert line_up(good, [], bad, [], RATE) is .None && line_up(bad, [], good, [], RATE) is .None
+        assert line_up(good, [], bad, [], RATE) is .Unlike && line_up(bad, [], good, [], RATE) is .Unlike
         assert phase(good, [], bad, [], RATE, 5.0) is .None && phase(bad, [], good, [], RATE, 5.0) is .None
         assert follow(good, [], bad, [], RATE) is .None && follow(bad, [], good, [], RATE) is .None
     }
     for rate in [0.0f64, 7999.0, 192001.0, std.f64.NAN, std.f64.INFINITY] {
-        assert line_up(good, [], good, [], rate) is .None
+        assert line_up(good, [], good, [], rate) is .Unlike
         assert phase(good, [], good, [], rate, 5.0) is .None
         assert follow(good, [], good, [], rate) is .None
     }
-    assert line_up(good, good[1..], good, [], RATE) is .None
+    assert line_up(good, good[1..], good, [], RATE) is .Unlike
     assert phase(good, [], good, [], RATE, std.f64.NAN) is .None && phase(good, [], good, [], RATE, 21.0) is .None
     // Very short, very loud and very quiet recordings must not trap.
     for x in [1.0f32, std.f32.MAX, 0.00001] {
         for n in [1u64, 2, 100, 4000] {
             let spike: Vec<f32> = Vec.filled(n, 0.0)
             spike[n / 2] = x
-            drop(line_up(spike, [], good, [], RATE) is .Some(_))
+            drop(line_up(spike, [], good, [], RATE) is .Fits(_))
             drop(phase(spike, spike, good, [], RATE, 0.01) is .Some(_))
             drop(follow(spike, [], good, [], RATE) is .Some(_))
         }

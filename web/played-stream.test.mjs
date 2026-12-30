@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createBridge } from './companion-worker.js'
-import { BEND, BusStream, MODULATION, PlayedStream } from './played-stream.js'
+import { CLOCK } from './plugin-clock.js'
+import { BEND, BusStream, MODULATION, PRESSURE, PlayedStream } from './played-stream.js'
 
 const BLOCK = 128
 const RATE = 48000
@@ -90,6 +91,26 @@ test('the plugin is told the place in the song where its sound will be', () => {
   assert.deepEqual(r.seen, [128, 256, 10000 + 3 * BLOCK, 10128 + 3 * BLOCK])
 })
 
+test('while the song plays, the plugin is told its tempo where the sound will be, and nothing without a song', () => {
+  const asked = []
+  const port = { postMessage: ({ data }) => asked.push(new DataView(data)), close() {} }
+  // From 120 to 60 beats per minute at beat 1, which is frame 24,000.
+  const clock = { paces: [{ beat: 0, second: 0, bpm: 120, rise: 0 }, { beat: 1, second: 0.5, bpm: 60, rise: 0 }], bars: [{ beat: 0, second: 0, beats: 4 }] }
+  const stream = new PlayedStream({ port, rate: RATE, lead: 2, bpm: 120, beatsPerBar: 4, clock, held: [] })
+  const rows = (at) => {
+    stream.pull(new Float32Array(BLOCK), new Float32Array(BLOCK), at)
+    const view = asked.pop()
+    const from = 48 + BLOCK * 8
+    return Array.from({ length: view.getUint32(40, true) }, (_, i) => [view.getUint32(from + i * 16, true), view.getUint32(from + i * 16 + 4, true) - CLOCK, view.getFloat64(from + i * 16 + 8, true)])
+  }
+  stream.note(60, 1, true)
+  asked.length = 0
+  assert.deepEqual(rows(undefined), [])
+  const place = 24000 - 2 * BLOCK - 28
+  const got = rows(place).filter(([, what]) => what === 0)
+  assert.deepEqual(got, [[0, 0, 120], [28, 0, 60]])
+})
+
 test('the wheels move in straight lines, start where the hand has them and rest at the end', () => {
   const asked = []
   const port = { postMessage: ({ data }) => asked.push(data), close() {} }
@@ -105,20 +126,20 @@ test('the wheels move in straight lines, start where the hand has them and rest 
   const start = (wheels) => new PlayedStream({ port, rate: RATE, lead: 2, bpm: 120, beatsPerBar: 4, held: [], wheels })
   // The song has left the modulation wheel somewhere.
   const stream = start([MODULATION])
-  stream.turn(1, 0)
+  stream.turn(1, 0, 0)
   stream.note(60, 1, true)
   stream.pull(...sides)
   assert.deepEqual(movesOf(), [[0, BEND, 0.5], [127, BEND, 1], [0, MODULATION, 0]])
   stream.pull(...sides)
   assert.deepEqual(movesOf(), [])
-  stream.turn(1, 0.5)
+  stream.turn(1, 0.5, 0.25)
   stream.pull(...sides)
-  assert.deepEqual(movesOf(), [[0, MODULATION, 0], [127, MODULATION, 0.5]])
+  assert.deepEqual(movesOf(), [[0, MODULATION, 0], [127, MODULATION, 0.5], [0, PRESSURE, 0], [127, PRESSURE, 0.25]])
   stream.end()
-  assert.deepEqual(movesOf(), [[0, BEND, 0.5], [0, MODULATION, 0]])
+  assert.deepEqual(movesOf(), [[0, BEND, 0.5], [0, MODULATION, 0], [0, PRESSURE, 0]])
   // An older companion refuses them.
   const plain = start(undefined)
-  plain.turn(1, 1)
+  plain.turn(1, 1, 1)
   plain.pull(...sides)
   assert.deepEqual(movesOf(), [])
 })
@@ -260,4 +281,24 @@ test('each plugin of a group gets its own lanes at the place where the sound lea
   assert.deepEqual(seen, [[71, 2, 0, 5, 0.2], [72, 2, 0, 6, 0.2]])
   sockets[0].onmessage({ data: sent[1].slice() })
   assert.equal(heard[0].serial, 2)
+})
+
+test('while the song plays, an instrument and the plugins after it follow their lanes in place', () => {
+  const asked = []
+  const port = { postMessage: (message) => asked.push(message), close() {} }
+  const line = (setting) => ({ setting, points: [0, 0, 1, 1] })
+  const stream = new PlayedStream({ port, rate: RATE, lead: 2, bpm: 120, beatsPerBar: 4, held: [], lanes: [[line(7)], [], [line(8)]] })
+  const read = (data, from) => Array.from({ length: (data.byteLength - from) / 16 }, (_, i) => {
+    const view = new DataView(data, from + i * 16)
+    return [view.getUint32(0, true), view.getUint32(4, true), Math.round(view.getFloat64(8, true) * RATE)]
+  })
+  const pull = (at) => {
+    stream.pull(new Float32Array(BLOCK), new Float32Array(BLOCK), at)
+    const { data, moves } = asked.pop()
+    assert.equal(new DataView(data).getUint32(40, true), (data.byteLength - 48 - BLOCK * 8) / 16)
+    return [read(data, 48 + BLOCK * 8), ...moves.map((list) => read(list, 0))]
+  }
+  const at = 10000 + 2 * BLOCK
+  assert.deepEqual(pull(10000), [[[0, 7, at], [127, 7, at + 127]], [], [[0, 8, at], [127, 8, at + 127]]])
+  assert.deepEqual(pull(undefined), [[], [], []])
 })

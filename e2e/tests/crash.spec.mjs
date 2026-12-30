@@ -82,7 +82,7 @@ async function open(browserName) {
         })
   const saves = []
   const begun = []
-  await context.exposeBinding('noteBegin', () => begun.push(Date.now()))
+  await context.exposeBinding('noteBegin', (_, save) => begun.push(save))
   await context.exposeBinding('noteSave', (_, save) => saves.push(save))
   await context.addInitScript(() => {
     // Reports each stored project, once it is stored, with the time its contents are from.
@@ -90,7 +90,7 @@ async function open(browserName) {
     IDBObjectStore.prototype.put = function (value, key) {
       if (key === 'current') {
         const save = { from: Date.now(), json: new TextDecoder().decode(value) }
-        globalThis.noteBegin()
+        globalThis.noteBegin(save)
         this.transaction.addEventListener('complete', () => globalThis.noteSave(save))
       }
       const request = put.call(this, value, key)
@@ -114,7 +114,7 @@ async function open(browserName) {
     begun,
     errors,
     press: async (name) => {
-      await page.locator(`button[aria-label="${name}"]`).first().click({ force: true, timeout: 8000 })
+      await page.locator(name === 'R' ? 'button[aria-label^="Arm "]' : `button[aria-label="${name}"]`).first().click({ force: true, timeout: 8000 })
       await page.waitForTimeout(150)
     },
     async crash() {
@@ -159,11 +159,13 @@ test('a clip that is being dragged keeps the place it had two seconds before at 
     await app.page.waitForTimeout(16)
   }
   const at = await app.crash()
-  const last = app.saves.at(-1)
-  log(`drag: the last ${((at - last.from) / 1000).toFixed(1)} s are missing`)
+  const { saves, begun } = app
   app = await open(browserName)
   const { json, seconds } = await stored(app.page)
-  expect(json.project.clips).toEqual(JSON.parse(last.json).project.clips)
+  // One that began after the last known save may have been stored too, without a word of it from the browser that stopped.
+  const last = begun.filter(({ from }) => from >= saves.at(-1).from).find((save) => JSON.stringify(JSON.parse(save.json).project.clips) === JSON.stringify(json.project.clips))
+  expect(last, 'the last save, or one after it').toBeTruthy()
+  log(`drag: the last ${((at - last.from) / 1000).toFixed(1)} s are missing`)
   expect(Object.values(seconds)).toEqual([4])
   expect(json.project.clips[0].start).toBeGreaterThan(0)
   expect(at - last.from).toBeLessThan(2000)

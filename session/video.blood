@@ -1,0 +1,59 @@
+/// The video that the song is written for. The project keeps only its name and place; the host has the pictures.
+namespace session
+
+// The largest whole number that JavaScript counts without gaps.
+priv const MAX_VIDEO_BYTES: f64 = 9007199254740991.0
+
+/// The name and the size in bytes tell whether a file is the right one.
+@derive(Eq, std.Json)
+pub struct Video {
+    pub name: str
+    pub size: f64
+    /// The beat where its first picture stands.
+    pub start: f64
+}
+
+/// Gives the song a video, in place of the one it has. False, changing nothing, for a blank name or a place off the timeline.
+pub fn Session.set_video(mut s: Session, name: str, size: f64, start: f64) -> bool {
+    let .Some(clean) = clean_name(name) else { return false }
+    let v = Video { name: clean, size, start }
+    if !valid_video(v) { return false }
+    let before = s.p.clone()
+    s.p.video = .Some(move v)
+    finish(mut s, move before)
+}
+
+/// Moves the video. False without one, or for a place off the timeline.
+pub fn Session.move_video(mut s: Session, start: f64) -> bool {
+    let .Some(v) = s.p.video.clone() else { return false }
+    s.set_video(v.name, v.size, start)
+}
+
+/// Takes the video out of the song.
+pub fn Session.remove_video(mut s: Session) -> bool {
+    if s.p.video.is_none() { return false }
+    let before = s.p.clone()
+    s.p.video = .None
+    finish(mut s, move before)
+}
+
+/// Puts a sample on a new track where the video starts: the sound of the video. The new clip, or `.None` without a video
+/// and when the project is full.
+pub fn Session.add_video_sound(mut s: Session, sample: u32) -> Option<u32> {
+    if s.take.is_some() { return .None }
+    let .Some(v) = s.p.video.clone() else { return .None }
+    s.begin()
+    let made: Option<u32> = if s.add_track(v.name) is .Some(track) { s.add_clip(track, sample, v.start) } else { .None }
+    if made.is_some() { s.commit() } else { s.cancel() }
+    made
+}
+
+priv fn valid_video(v: Video) -> bool { valid_name(v.name) && within(v.size, 0.0, MAX_VIDEO_BYTES) && within(v.start, 0.0, MAX_BEATS) }
+
+// Moves it along with `ripple`. False if it would leave the timeline.
+priv fn ripple_video(mut p: Project, edit: Ripple, from: f64, to: f64) -> bool {
+    let .Some(v) = p.video.clone() else { return true }
+    v.start = edit.map_beat(v.start, from, to)
+    p.video = .Some(v.clone())
+    v.start <= MAX_BEATS
+}

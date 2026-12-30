@@ -3,7 +3,7 @@ namespace session
 
 /// Most rows in a project.
 pub const MAX_ROWS: u64 = 64
-/// Shortest window of a cell, in seconds. It must also last `MIN_CELL_BEATS` at the project's tempo.
+/// Shortest window of a cell, in seconds. It must also last `MIN_CELL_BEATS`, both at every tempo of the project.
 pub const MIN_CELL_S: f64 = 0.02
 /// Shortest window of a cell, in beats.
 pub const MIN_CELL_BEATS: f64 = 0.0625
@@ -13,6 +13,10 @@ pub const MIN_CELL_BEATS: f64 = 0.0625
 pub struct Row {
     pub id: u32
     pub name: str
+    /// The tempo it brings when it is launched, or 0. It stays until a track goes back to the song, or another row has one.
+    pub tempo: f64 = 0.0
+    /// What follows it when it was launched as a whole.
+    pub then: Option<Then> = .None
 }
 
 /// What a row does to a track. A row without a cell for a track leaves that track alone.
@@ -43,13 +47,27 @@ pub struct CellClip {
     pub tempo: f64 = 0.0
     /// Semitones by which audio is raised, as in `Clip`.
     pub pitch: f64 = 0.0
+    /// What follows it.
+    pub then: Option<Then> = .None
+    /// As in `Clip`: one of the track colours, if it has its own.
+    @std.Json(omit_empty)
+    pub colour: Option<u32> = .None
 }
 
-/// The length of a cycle in beats.
-pub fn CellClip.beats(x: CellClip, bpm: Tempo) -> f64 { if x.tempo != 0.0 { x.dur * (x.tempo / 60.0) } else { seconds_to_beats(x.dur, bpm) } }
+/// The length of a cycle in beats, at the tempo that the song begins with.
+pub fn CellClip.beats(x: CellClip, bpm: Tempo) -> f64 { if x.tempo != 0.0 { x.dur * (x.tempo / 60.0) } else { x.dur * bpm.start() / 60.0 } }
 
-/// The length of a cycle in seconds.
+/// The length of a cycle in seconds, at the tempo that the song begins with.
 pub fn CellClip.seconds(x: CellClip, bpm: Tempo) -> f64 { if x.tempo != 0.0 { x.dur * (x.tempo / bpm.start()) } else { x.dur } }
+
+/// How many beats a second of a cell's recording lasts, or a beat of its notes.
+pub fn CellClip.rate(x: CellClip, bpm: Tempo) -> f64 { (if x.tempo != 0.0 { x.tempo } else { bpm.start() }) / 60.0 }
+
+/// The whole recording of a cell as a clip at the start of the song, or its notes up to a beat, whichever part it plays.
+pub fn Session.whole_cell(s: Session, x: CellClip, beats: f64) -> Clip {
+    let dur = if sample_index(s.samples, x.sample) is .Some(k) { s.samples[k].seconds() } else { beats }
+    Clip { offset: 0.0, dur, fade_in: 0.0, fade_out: 0.0, ..clip_of(x, 0, 0.0) }
+}
 
 /// Whether a cell holds notes and not audio.
 pub fn Session.has_notes(s: Session, x: CellClip) -> bool { list_index(s.lists, x.sample).is_some() }
@@ -58,7 +76,7 @@ pub fn Session.has_notes(s: Session, x: CellClip) -> bool { list_index(s.lists, 
 priv fn clip_of(x: CellClip, track: u32, start: f64) -> Clip {
     Clip {
         id: 0, track, sample: x.sample, name: x.name.clone(), start, offset: x.offset, dur: x.dur, gain: x.gain
-        fade_in: x.fade_in, fade_out: x.fade_out, tempo: x.tempo, pitch: x.pitch
+        fade_in: x.fade_in, fade_out: x.fade_out, tempo: x.tempo, pitch: x.pitch, colour: x.colour
     }
 }
 
@@ -79,14 +97,17 @@ priv fn cell_clips(p: Project) -> u64 {
     n
 }
 
-// Whether tempo and time signature stay the same, which the clip launcher needs.
-priv fn is_even(p: Project) -> bool { p.bpm.is_steady() && p.beats_per_bar.is_steady() }
+// Whether a cell lasts long enough at every tempo between two.
+priv fn lasts(x: CellClip, low: f64, high: f64) -> bool {
+    x.seconds(Tempo.steady(high)) >= MIN_CELL_S && x.beats(Tempo.steady(low)) >= MIN_CELL_BEATS
+}
 
 // Stop cells are bounded by the size of the grid, because no two cells share a place.
 priv fn cells_fit(p: Project) -> bool {
-    (p.cells.is_empty() || is_even(p)) && p.rows.len() <= MAX_ROWS && p.clips.len() + cell_clips(p) <= MAX_CLIPS && !p.cells.view_of().any({ c =>
-        c.clip is .Some(x) && !(x.seconds(p.bpm) >= MIN_CELL_S && x.beats(p.bpm) >= MIN_CELL_BEATS)
-    })
+    let (low, high) = p.bpm.range()
+    p.rows.len() <= MAX_ROWS && p.clips.len() + cell_clips(p) <= MAX_CLIPS && !p.cells.view_of().any({ c =>
+        c.clip is .Some(x) && !lasts(x, low, high)
+    }) && rows_fit(p)
 }
 
 priv fn cells_use(p: Project, sample: u32) -> bool {
@@ -187,7 +208,7 @@ pub fn Session.set_cell_clip(mut s: Session, row: u32, track: u32, clip: u32) ->
     let c = s.p.clips[i].clone()
     put_cell(mut s.p, Cell { row, track, clip: .Some(CellClip {
         id, sample: c.sample, name: c.name, offset: c.offset, dur: c.dur, gain: c.gain
-        fade_in: c.fade_in, fade_out: c.fade_out, once: false, tempo: c.tempo, pitch: c.pitch
+        fade_in: c.fade_in, fade_out: c.fade_out, once: false, tempo: c.tempo, pitch: c.pitch, colour: c.colour
     }) })
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
@@ -270,6 +291,12 @@ priv fn edit_cell(mut s: Session, row: u32, track: u32, f: (mut CellClip) -> ())
     finish(mut s, move before)
 }
 
+/// Gives a cell a name of its own. False for a blank one.
+pub fn Session.rename_cell(mut s: Session, row: u32, track: u32, name: str) -> bool {
+    let .Some(clean) = clean_name(name) else { return false }
+    edit_cell(mut s, row, track) { mut c => c.name = clean.clone() }
+}
+
 /// Sets whether a cell plays once or repeats.
 pub fn Session.set_cell_once(mut s: Session, row: u32, track: u32, once: bool) -> bool {
     edit_cell(mut s, row, track) { mut c => c.once = once }
@@ -318,7 +345,7 @@ priv fn check_grid(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fails
     check(p.rows.len() <= MAX_ROWS, "too many rows")?
     // Before anything that takes longer with every cell.
     check(p.cells.len() <= p.rows.len() * p.tracks.len(), "too many cells")?
-    for r in p.rows { check(valid_name(r.name), "invalid row")? }
+    for r in p.rows { check(valid_name(r.name) && (r.tempo == 0.0 || within(r.tempo, MIN_BPM, MAX_BPM)) && valid_rule(r.then), "invalid row")? }
     let used = Vec.filled(p.rows.len() * p.tracks.len(), false)
     for c in p.cells {
         let .Some(row) = row_index(p, c.row) else { fail LoadError { reason: "a cell is in a missing row" } }
@@ -332,12 +359,11 @@ priv fn check_grid(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fails
             if list_index(lists, x.sample).is_some() { check(x.tempo == NOTE_TEMPO && x.pitch == 0.0, "invalid cell tempo")? }
             else { check((x.tempo == 0.0 || within(x.tempo, MIN_BPM, MAX_BPM)) && within(x.pitch, -MAX_PITCH, MAX_PITCH), "invalid cell tempo")? }
             let length = most + SLACK_S
-            check(valid_name(x.name) && within(x.gain, 0.0, MAX_GAIN), "invalid cell")?
+            check(valid_name(x.name) && within(x.gain, 0.0, MAX_GAIN) && valid_rule(x.then), "invalid cell")?
             check(within(x.offset, 0.0, length) && within(x.dur, 0.0, length - x.offset), "invalid cell length")?
             check(within(x.fade_in, 0.0, x.dur) && within(x.fade_out, 0.0, x.dur), "invalid cell fade")?
             check(x.fade_in + x.fade_out <= x.dur + SLACK_S, "invalid cell fade")?
         }
     }
-    check(p.cells.is_empty() || is_even(p), "the clip launcher needs one tempo and time signature")?
     check(cells_fit(p), "a cell is too short, or there are too many clips")?
 }

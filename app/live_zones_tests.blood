@@ -1,0 +1,96 @@
+namespace app;
+
+// A Sampler with 24 recordings: eight ranges of keys, each with three strengths.
+priv fn piano_xml(more: str) -> str {
+    let parts = ""
+    for k in 0..8u32 {
+        for (layer, soft, loud) in [(0u32, 1u32, 40u32), (1, 41, 90), (2, 91, 127)] {
+            let keys = "<KeyRange>${el("Min", "${24 + k * 8}")}${el("Max", "${31 + k * 8}")}</KeyRange>"
+            parts.push(part_xml("p${k * 3 + layer}.wav", "$soft", "$loud", keys).replace(el("RootKey", "60"), el("RootKey", "${28 + k * 8}")))
+        }
+    }
+    simpler_xml(parts, "", more).replace("OriginalSimpler", "MultiSampler")
+}
+
+priv fn zones_in(x: LiveDevices) -> multisample.Instrument {
+    let made = multisample.Instrument {}
+    if x.instrument is .Some(d) && d.kind == catalog.SAMPLED && multisample.read_zones(d.zones()) is .Some(read) {
+        for p in read.0 { made.zones.push(p.zone.clone()) }
+    }
+    made
+}
+
+test "a Sampler with 24 recordings plays the right one at the right pitch for every key" {
+    let set = set_with("Piano", piano_xml(""), "", note_xml(60, 100))
+    add_live_recordings(mut set)
+    assert set.sources.len() == 24
+    let x = live_devices_of(set, [i for i in 100..124u32])
+    let all = zones_in(x)
+    let samples = if x.instrument is .Some(d) { d.samples.clone() } else { [] }
+    assert all.zones.len() == 24 && x.left_out.is_empty() && x.changed.is_empty()
+    for key in 0..128u32 {
+        for (velocity, layer) in [(1u8, 0u32), (40, 0), (41, 1), (90, 1), (91, 2), (127, 2)] {
+            let hits = multisample.choose(all, key.to_u8(), velocity, 0, 0.0)
+            if key < 24 || key > 87 { assert hits.count == 0; continue }
+            let k = (key - 24) / 8
+            assert hits.count == 1 && samples[all.zones[hits.hits[0].zone].recording] == 100 + k * 3 + layer
+            assert close_to(hits.hits[0].speed, std.f64.exp2((key.to_f64() - 28.0 - k.to_f64() * 8.0) / 12.0))
+        }
+    }
+    // One channel sounds as loud as two.
+    let even = even_zones(x.instrument ?? new_device(catalog.LIMITER), [101])
+    let gains = [p.zone.gain for p in (multisample.read_zones(even.zones()) ?? ([], multisample.Choices {})).0]
+    assert close_to(gains[1], 1.41421) && gains[0] == 1.0 && gains[2] == 1.0
+    // The place in the recording, in seconds, stands after the row about the instrument.
+    let d = x.instrument ?? new_device(catalog.LIMITER)
+    let first = catalog.param_count(catalog.SAMPLED).to_u64() + multisample.ZONE_WORDS
+    assert close_to(d.params[first + 8], 0.1) && close_to(d.params[first + 9], 0.5)
+}
+
+test "of a Sampler what is missing is named, and the rest plays" {
+    let set = set_with("Piano", piano_xml(""), "", note_xml(60, 100))
+    add_live_recordings(mut set)
+    let x = live_devices_of(set, [if i == 3 || i == 5 { 0u32 } else { i + 1 } for i in 0..24u32])
+    let all = zones_in(x)
+    assert all.zones.len() == 22 && told(x.left_out, "2 recordings of the sampler, not found")
+    assert multisample.choose(all, 32, 1, 0, 0.0).count == 0 && multisample.choose(all, 32, 50, 0, 0.0).count == 1
+    // Without any, a sampler waits for them.
+    let none = live_devices_of(set, [0u32 for _ in 0..24u32])
+    assert none.instrument is .Some(d) && d.kind == catalog.SAMPLER && told(none.left_out, "None of the files")
+}
+
+test "the filter, the envelopes and the fades of a Sampler come along" {
+    let line = "${knob_xml("AttackTime", "20", "")}${knob_xml("DecayTime", "500", "")}${knob_xml("SustainLevel", "0.5", "")}${knob_xml("ReleaseTime", "100", "")}"
+    let filter = "<Filter>${knob_xml("IsOn", "true", "")}<Slot><Value><MultiSamplerFilter>${knob_xml("Type", "1", "")}${knob_xml("Freq", "900", "")}${knob_xml("Res", "0.5", "")}<Envelope>${knob_xml("IsOn", "true", "")}${knob_xml("Amount", "24", "")}$line</Envelope></MultiSamplerFilter></Value></Slot></Filter>"
+    let pitch = "<Pitch><Envelope>${knob_xml("IsOn", "true", "")}<Slot><Value><Bend>${knob_xml("Amount", "-12", "")}$line</Bend></Value></Slot></Envelope></Pitch>"
+    let faded = "<KeyRange>${el("Min", "0")}${el("Max", "63")}${el("CrossfadeMin", "0")}${el("CrossfadeMax", "60")}</KeyRange>"
+    let parts = "${part_xml("a.wav", "1", "127", faded)}${part_xml("b.wav", "1", "127", "<KeyRange>${el("Min", "64")}${el("Max", "127")}</KeyRange>")}"
+    let set = set_with("Keys", simpler_xml(parts, "", "$filter$pitch").replace("OriginalSimpler", "MultiSampler"), "", note_xml(60, 100))
+    add_live_recordings(mut set)
+    let x = live_devices_of(set, [7, 8])
+    let all = zones_in(x)
+    assert x.left_out.is_empty() && all.zones.len() == 5
+    let z = all.zones[0].clone()
+    assert z.pitch_depth == -1200.0 && close_to(z.pitch_envelope.decay, 1.0) && z.pitch_envelope.sustain == 0.5
+    assert z.filter is .Some(f) && f.kind == .High2 && f.cutoff == 900.0 && f.depth == 2400.0 && close_to(f.envelope.attack, 0.02)
+    // Full up to key 60, then a quarter less for each.
+    let loud = [multisample.choose(all, key, 127, 0, 0.0).hits[0].gain for key in 59..65u8]
+    assert close_to(loud[0], loud[1]) && close_to(loud[2], 0.75 * loud[0]) && close_to(loud[4], 0.25 * loud[0]) && close_to(loud[5], loud[0])
+}
+
+test "a Sampler with one recording is still our sampler, and its volume moves a set of them" {
+    let one = set_with("Keys", simpler_xml(part_xml("a.wav", "1", "127", ""), "", "").replace("OriginalSimpler", "MultiSampler"), "", note_xml(60, 100))
+    add_live_recordings(mut one)
+    assert live_devices_of(one, [5]).instrument is .Some(d) && d.kind == catalog.SAMPLER
+    // The selector leaves out one of three.
+    let off = "<SelectorRange>${el("Min", "1")}${el("Max", "2")}</SelectorRange>"
+    let parts = "${part_xml("a.wav", "1", "60", "")}${part_xml("b.wav", "61", "127", "")}${part_xml("c.wav", "1", "127", off)}"
+    let set = set_with("Keys", simpler_xml(parts, knob_xml("Volume", "-6.020599913279624", ""), ""), moves_xml("Volume", [("0", "-6.020599913279624"), ("4", "0")]), note_xml(60, 100))
+    add_live_recordings(mut set)
+    let x = live_devices_of(set, [5, 6])
+    assert zones_in(x).zones.len() == 2 && x.lanes.len() == 1 && x.lanes[0].param == catalog.SAMPLED_LEVEL
+    // Half as loud at first, and up to all of it.
+    let d = x.instrument ?? new_device(catalog.LIMITER)
+    assert close_to(d.params[catalog.SAMPLED_LEVEL.to_u64()] * zones_in(x).zones[0].gain, 0.5)
+    assert close_to(x.lanes[0].points[0].value, 0.5) && close_to(x.lanes[0].points[x.lanes[0].points.len() - 1].value, 1.0)
+}

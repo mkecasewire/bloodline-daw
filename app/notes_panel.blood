@@ -114,7 +114,10 @@ pub fn Model.draw_notes_next(mut m: Model) { m.with_notes { mut n => n.roll.draw
 priv fn Model.turn_notes(mut m: Model, id: u32, cell: bool) {
     if m.notes.is_none() {
         let home = ui.Id.root().child("root").child("page").child("notes").child("body")
-        m.notes = .Some(NotesPanel { clip: id, roll: Roll.new(home, m.w, 0.0) })
+        let roll = Roll.new(home, m.w, 0.0)
+        roll.start_in(m.song.song_key(), .None)
+        roll.curve.keys = m.shortcuts.line.clone()
+        m.notes = .Some(NotesPanel { clip: id, roll })
     }
     m.with_notes { mut n =>
         n.turn_to(id)
@@ -207,11 +210,15 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
         n.roll.top = top
     }
     if msg is .Mark { x, free } { if n.cell { n.marker = n.roll.marked(x, free) } else { m.mark(n.roll.marked(x, free)) } }
+    let tell = msg is .Place | .Pick { .. } | .Louder { .. } | .Nudge { .. } | .Shift { .. } | .Stretch { .. } | .Delete | .Duplicate | .SelectAll | .Paste
     // The copied notes outlive the panel.
     n.roll.copied = std.mem.replace(mut m.copied_notes, [])
+    let folding = msg is .Fold { .. } | .ToggleLock | .Tonic { .. } | .Scale { .. }
     let out = on_roll(mut n.roll, move msg, move cmds)
     m.copied_notes = std.mem.replace(mut n.roll.copied, [])
     m.hear_written = n.roll.hear
+    if folding { m.keep_fold(n.roll, n.clip) }
+    if tell { m.say(n.roll.spoken_notes()) }
     m.keep_notes(mut n)
     m.notes = .Some(move n)
     out
@@ -231,7 +238,7 @@ priv fn Model.keep_notes(mut m: Model, mut n: NotesPanel) {
 pub fn Model.sync_notes(mut m: Model) {
     m.follow_clips()
     // A change of notes is heard before it is applied.
-    let _ = if m.notes is .Some(n) && n.roll.changing.is_some() { m.song.try_notes(n.clip, .Some(n.roll.list)) } else { m.song.try_notes(0, .None) }
+    let _ = if m.notes is .Some(n) && n.roll.changing.is_some() { m.song.try_notes(n.clip, .Some(n.roll.list)) } else if m.added_notes() is .Some((clip, xs)) { m.song.try_notes(clip, .Some(xs)) } else { m.song.try_notes(0, .None) }
 }
 
 priv fn Model.follow_clips(mut m: Model) {
@@ -252,17 +259,21 @@ priv fn Model.follow_clips(mut m: Model) {
         let .Some(c) = m.song.clip(n.clip) else { return }
         let .Some(xs) = m.song.clip_notes(n.clip) else { return }
         n.roll.name = c.name.clone()
-        n.roll.colour = if m.song.track(c.track) is .Some(t) { t.colour } else { 0 }
+        n.roll.colour = c.colour ?? if m.song.track(c.track) is .Some(t) { t.colour } else { 0 }
         n.roll.meter = m.bars().to_owned()
-        n.roll.drums = if m.song.track(c.track) is .Some(t) && t.instrument is .Some(x) && x.kind == catalog.DRUMS { m.pad_names(x) } else { [] }
+        m.name_keys(mut n.roll, c.track)
+        n.roll.styles = if m.song.track(c.track) is .Some(t) && t.instrument is .Some(x) { style_keys(x) } else { [] }
+        n.roll.leave_out(m.silent_keys(c.track))
         n.roll.clip = n.clip
         n.roll.clips = if shown.len() < 2 { [] } else { m.roll_clips(shown) }
         let picked = n.shown != shown
         n.shown = move shown
+        if picked && !(n.roll.fold is .Off) { n.roll.fresh = true }
         // Showing drops the selection and a drag, so changes elsewhere in the project must not.
         if !n.roll.shows(xs, c.start, c.offset, c.dur) && !n.roll.show(xs, c.start, c.offset, c.dur) { return }
         if m.song.clip_wheels(n.clip) is .Some(w) { n.roll.show_wheels(w) }
         if picked && m.drag.is_none() { n.roll.show_row() }
+        n.roll.refit()
         n.roll.parts_on = m.parts.on
         m.lay_parts(mut n.roll, c.track, n.shown)
         n.roll.settle()
@@ -277,6 +288,14 @@ priv fn Model.follow_clips(mut m: Model) {
     m.notes = .Some(move n)
 }
 
+// The keys that the tuning of the song leaves out on a track; none for drums, which do not follow it.
+priv fn Model.silent_keys(m: Model, track: u32) -> Vec<bool> {
+    let p = m.song.project()
+    let drums = m.song.track(track) is .Some(t) && t.instrument is .Some(x) && x.kind == catalog.DRUMS
+    if drums || p.tuning.is_none() { return [] }
+    [p.key_is_silent(k) for k in 0..128u32]
+}
+
 // False when the cell is gone.
 priv fn Model.sync_cell(m: Model, mut n: NotesPanel) -> bool {
     let .Some(c) = m.song.cell_of(n.clip) else { return false }
@@ -286,13 +305,17 @@ priv fn Model.sync_cell(m: Model, mut n: NotesPanel) -> bool {
     if n.roll.w != m.w || n.roll.h != h { n.roll.resize(m.w, h) }
     if n.seen != m.song.revision() {
         n.roll.name = x.name.clone()
-        n.roll.colour = if m.song.track(c.track) is .Some(t) { t.colour } else { 0 }
+        n.roll.colour = x.colour ?? if m.song.track(c.track) is .Some(t) { t.colour } else { 0 }
         n.roll.meter = m.bars().to_owned()
+        n.roll.leave_out(m.silent_keys(c.track))
         n.roll.clip = n.clip
         n.roll.clips = []
         n.shown = []
+        m.name_keys(mut n.roll, c.track)
+        if n.seen == 0 && !(n.roll.fold is .Off) { n.roll.fresh = true }
         if !n.roll.shows(xs, 0.0, x.offset, x.dur) && !n.roll.show(xs, 0.0, x.offset, x.dur) { return false }
         if m.song.clip_wheels(n.clip) is .Some(w) { n.roll.show_wheels(w) }
+        n.roll.refit()
         n.roll.settle()
         n.seen = m.song.revision()
     }
@@ -311,7 +334,7 @@ priv fn Model.roll_clips(m: Model, ids: Vec<u32>) -> Vec<RollClip> {
     for c in m.song.project().clips {
         if !ids.contains(c.id) { continue }
         let list = (m.song.clip_notes(c.id) ?? []).to_vec()
-        let colour = if m.song.track(c.track) is .Some(t) { t.colour } else { 0 }
+        let colour = c.colour ?? if m.song.track(c.track) is .Some(t) { t.colour } else { 0 }
         out.push(RollClip { id: c.id, name: c.name.clone(), colour, from: c.start, to: c.start + c.dur, origin: c.start - c.offset, list, track: c.track })
     }
     out

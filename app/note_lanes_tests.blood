@@ -81,8 +81,15 @@ test "a bend is drawn into a clip without one, dragged, typed, deleted and taken
     r.open_lane("Modulation")
     let c = r.under(6.0, 1.0)
     r.click(0, c.0, c.1 - 30.0)
-    let both = r.m.song.clip_wheels(id) ?? return
-    assert both.bend.len() == 2 && both.modulation.len() == 1 && both.modulation[0].value > 0.0
+    let .Some(both) = r.m.song.clip_wheels(id) else { return }
+    let kept = session.Wheels { bend: both.bend.clone(), modulation: both.modulation.clone() }
+    assert kept.bend.len() == 2 && kept.modulation.len() == 1 && kept.modulation[0].value > 0.0
+    r.open_lane("Pressure")
+    let d = r.under(5.0, 1.0)
+    r.click(0, d.0, d.1 - 30.0)
+    let three = r.m.song.clip_wheels(id) ?? return
+    assert three.bend == kept.bend && three.modulation == kept.modulation && three.pressure.len() == 1
+    assert three.pressure[0].value == kept.modulation[0].value
     r.open_lane("Velocity")
     assert r.m.notes is .Some(n) && n.roll.lane_h() == VELOCITY_H && r.controls("Modulation automation").is_empty()
 }
@@ -104,4 +111,39 @@ test "the notes of a cell get bends too, and one of 5,000 points can be dragged"
     r.send(5, 0, b.0, b.1)
     // One of them went along, and none was lost.
     assert r.m.song.clip_wheels(id) is .Some(w) && w.bend.len() == 5000 && r.m.song.undo()
+}
+
+priv fn open_list(r: Rig) -> Vec<notes.Note> { if r.m.song.clip_notes(open_clip(r)) is .Some(xs) { xs.to_vec() } else { [] } }
+
+test "the strip sets chances and ranges, and a group plays one of its notes" {
+    let r = writing()
+    r.key(0, 118.0)
+    let id = open_clip(r)
+    assert r.m.song.set_clip_notes(id, [notes.Note { start: 1.0, length: 1.0, pitch: 60 }, notes.Note { start: 2.0, length: 1.0, pitch: 62 }])
+    r.redraw()
+    let start = (r.m.song.clip(id) ?? return).start
+    r.open_lane("Chance")
+    // The column goes from the top to the middle.
+    let (a, b) = (r.under(start + 1.0, 0.2), r.under(start + 1.0, 0.65))
+    r.drag(0, (a.0 + 3.0, a.1), (b.0 + 3.0, b.1))
+    assert std.f64.abs(open_list(r)[0].chance - 0.5) < 0.02 && open_list(r)[1].chance == 1.0
+    r.open_lane("Velocity range")
+    let (c, d) = (r.under(start + 2.0, 0.2), r.under(start + 2.0, 0.65))
+    r.drag(0, (c.0 + 3.0, c.1), (d.0 + 3.0, d.1))
+    assert std.f64.abs(open_list(r)[1].range + 0.5) < 0.02 && open_list(r)[1].velocity == 1.0
+    r.open_lane("Chance")
+    r.m.with_notes { mut n => for x in mut n.roll.picked { x = true } }
+    r.redraw()
+    r.press_button("Play exactly one of the selected notes in each round")
+    assert open_list(r)[0].group == 1 && open_list(r)[1].group == 1 && r.m.notes is .Some(n) && n.roll.is_group()
+    // A copy is a group of its own.
+    r.m.with_notes { mut n => command_roll(mut n.roll, .Copy { cut: false }) }
+    let copied = if r.m.notes is .Some(n) { notes.regroup(n.roll.copied, n.roll.list) } else { [] }
+    assert copied.len() == 2 && copied[0].group == 2
+    let old = r.m.song.project().throws
+    r.press_button("New throw for all notes that play by chance")
+    assert r.m.song.project().throws == old + 1
+    let song = r.m.midi_song(.Song, false)
+    // Both are as likely as they are, so the file has the second.
+    assert song.tracks[song.tracks.len() - 1].notes.len() == 1 && !(r.m.chance_note(.Song).is_empty())
 }

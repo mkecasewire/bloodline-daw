@@ -162,7 +162,7 @@ point  (2)   at_s, value                                                        
 `bl_plan` codes are 0 to 6 as now, plus 7 device, 8 send or group, 9 note, 10 automation, 11 "not my material".
 
 **Notes are sent placed, not as clips and lists.** The engine needs no windows, and beats are converted in one place.
-That also fits the coming [tempo map](https://github.com/mkecasewire/bloodline/pull/19): under a changing tempo one list
+That also fits the coming tempo map: under a changing tempo one list
 has different times in each place it is used, so shared lists in seconds could not work. Repeated clips do repeat their
 notes.
 
@@ -322,8 +322,7 @@ One level up after a second above 85% load; back to 0 only when stopped, so it c
 main track keep their effects. The app says "Playing with fewer voices" or "12 effects are off to keep up. Exports are
 not affected." Rejected: only a warning, because dropouts are worse than a simpler sound.
 
-**Budget.** Measured per block in steps of 64, the effects of [pull request
-25](https://github.com/mkecasewire/bloodline/pull/25) take 4 µs (equaliser, delay), 6 (compressor), 8 (limiter) and 12
+**Budget.** Measured per block in steps of 64, the effects take 4 µs (equaliser, delay), 6 (compressor), 8 (limiter) and 12
 (reverb). 200 of them, mixed, need about 1.3 ms of 2.67, so a voice should stay near 5 µs. **The synth in the `audio`
 package takes 190 µs per voice**: sixteen take longer than the block. `synth/` cannot be built on it.
 
@@ -495,5 +494,5 @@ Plugins. Modulation. Side-chain inputs. Sends before the volume. Sends from retu
 moves with clips. Switching devices on and off by automation. Pitch bend and controllers. Showing how far a compressor
 turns down. Recording notes from a keyboard and playing an instrument by hand (a later `bl_note` can use the same held
 keys). Hearing the input through effects. Several inputs at once. Adding takes to an older set. Freezing tracks.
-Stretching that follows a tempo within one clip. The clip launcher, which has [its own design to
-come](https://github.com/mkecasewire/bloodline/pull/24).
+Stretching that follows a tempo within one clip. The clip launcher, which has its own design to
+come.

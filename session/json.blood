@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 26
+priv const VERSION: u64 = 56
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Slack for rounding when checking clip lengths, sample bounds and fades.
@@ -40,6 +40,8 @@ priv struct Saved {
     samples: Vec<SavedSample>
     @std.Json(omit_empty)
     notepad: str = ""
+    @std.Json(omit_empty)
+    imported: Option<ImportList> = .None
 }
 
 // `Saved` without the notes and renders, which are read on their own: with them, Blood 0.0.24 decodes every clip a quarter slower.
@@ -50,6 +52,8 @@ priv struct Opened {
     samples: Vec<SavedSample>
     @std.Json(omit_empty)
     notepad: str = ""
+    @std.Json(omit_empty)
+    imported: Option<ImportList> = .None
 }
 
 /// The project as JSON, with the peaks of every complete sample. An open gesture is saved as it stands.
@@ -64,7 +68,7 @@ priv fn encoded(s: Session, p: Project) -> str {
         peaks: std.enc.base64_str(x.levels[0], .Standard)
     } for x in s.samples if x.complete()]
     let renders = [x for x in s.stretches if x.frames > 0]
-    std.json.encode(Saved { version: VERSION, notes: save_lists(s), renders, project: with_texts(s, p), samples, notepad: s.notepad.clone() })
+    std.json.encode(Saved { version: VERSION, notes: save_lists(s, p), renders, project: with_texts(s, p), samples, notepad: s.notepad.clone(), imported: s.imported.clone() })
 }
 
 /// Replaces everything with a saved project and forgets the undo history. On failure nothing changes.
@@ -80,8 +84,10 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
         std.json.Bad { at, .. } => fail LoadError { reason: "damaged project file (byte $at)" }
     }
     check_notepad(f.notepad)?
+    check_imported(f.imported)?
     if version < 9 { add_key_settings(mut f.project) }
-    if version < 26 { for t in mut f.project.tracks { if t.instrument is .Some(d) { t.instrument = .Some(fill_sampler(d.clone())) } } }
+    if version < 53 { for t in mut f.project.tracks { if t.instrument is .Some(d) { t.instrument = .Some(fill_instrument(d.clone())) } } }
+    if version < 40 { for t in mut f.project.tracks { for d in mut t.effects { extend_arpeggiator(mut d) } } }
     let samples = load_samples(f.samples)?
     let lists = load_lists(read_notes(json) catch {
         std.json.Bad { at, .. } => fail LoadError { reason: "damaged project file (byte $at)" }
@@ -99,7 +105,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     for x in samples { next = std.num.max(next, x.id + 1) }
     for x in lists { next = std.num.max(next, x.id + 1) }
     for x in stretches { next = std.num.max(next, x.id + 1) }
-    let project = f.project.clone()
+    let project = Project { others: [], ..f.project.clone() }
     fit_crossfades(samples, mut project)
     if project.next_id > ID_CAP {
         let next_id: u32 = 1
@@ -119,13 +125,29 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     s.next_sample = next
     replace_project(mut s, move project)
     s.notepad = f.notepad
+    s.imported = f.imported
     s.stretches = stretches
     sweep_stretches(mut s)
 }
 
-/// Samplers had thirteen settings before they got a filter. The others start where they change nothing.
-pub fn fill_sampler(move d: Device) -> Device {
-    if d.kind == catalog.SAMPLER && d.params.len() == 13 { for x in catalog.params(d.kind)[13..] { d.params.push(x.default) } }
+/// The settings that an instrument had before it got more: a sampler up to version 25 and the synths up to 36.
+priv fn settings_before(kind: u32) -> u64 {
+    if kind == catalog.SAMPLER { 13 } else if kind == catalog.SYNTH { 23 } else if kind == catalog.FM { 30 } else if kind == catalog.WAVETABLE { 55 } else { 0 }
+}
+
+/// Gives an instrument from an older file the settings that came later. Those of sampled instruments, which had four, stand
+/// before the zones. They start where they change nothing.
+pub fn fill_instrument(move d: Device) -> Device {
+    let had = settings_before(d.kind)
+    // The synths got Pressure as their last setting after that.
+    let last = catalog.pressure_setting(d.kind) == .Some(d.params.len().to_u32())
+    if last || (had > 0 && d.params.len() == had) { for x in catalog.params(d.kind)[d.params.len()..] { d.params.push(x.default) } }
+    if d.kind == catalog.SAMPLED && d.params.len() % multisample.ZONE_WORDS == 4 {
+        let all = d.params[0..4].to_vec()
+        for x in catalog.params(d.kind)[4..] { all.push(x.default) }
+        for x in d.params[4..] { all.push(x) }
+        d.params = move all
+    }
     d
 }
 
@@ -138,6 +160,12 @@ priv fn add_key_settings(mut p: Project) {
 priv fn extend_compressor(mut d: Device) {
     if d.kind != catalog.COMPRESSOR || d.params.len() != 7 { return }
     for x in catalog.params(d.kind)[7..] { d.params.push(x.default) }
+}
+
+/// Gives an arpeggiator from before it had an offset, repeats, a groove, a scale and a fade those settings.
+pub fn extend_arpeggiator(mut d: Device) {
+    if d.kind != catalog.NOTE_ARPEGGIATOR || d.params.len() != 9 { return }
+    for x in catalog.params(d.kind)[9..] { d.params.push(x.default) }
 }
 
 priv fn read_version(json: [u8]) -> u64 fails { std.json.Bad } {
@@ -201,10 +229,12 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check(valid_name(p.name), "invalid project name")?
     check(p.bpm.is_valid(), "invalid tempo")?
     check(p.beats_per_bar.is_valid(), "invalid beats per bar")?
+    check(p.key is .None || p.key is .Some(k) && valid_key(k), "invalid key")?
     check(within(p.loop_start, 0.0, MAX_BEATS) && within(p.loop_end, 0.0, MAX_BEATS), "invalid loop")?
     check(p.loop_end - p.loop_start >= MIN_LOOP, "invalid loop")?
     check(within(p.master_gain, 0.0, MAX_GAIN), "invalid master gain")?
     check(p.tracks.len() <= MAX_TRACKS, "too many tracks")?
+    for c in p.cells { if c.clip is .Some(x) { check(valid_colour(x.colour), "invalid clip colour")? } }
     check(p.clips.len() <= MAX_CLIPS, "too many clips")?
     check(send_count(p) <= MAX_SENDS, "too many sends")?
     check(device_count(p) <= MAX_DEVICES, "too many effects and instruments")?
@@ -221,9 +251,9 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     for i in 0..p.tracks.len() {
         let t: view Track = p.tracks[i]
         check(valid_name(t.name) && t.colour < PALETTE_SIZE, "invalid track")?
-        check(within(t.gain, 0.0, MAX_GAIN) && within(t.pan, -1.0, 1.0), "invalid track")?
+        check(within(t.gain, 0.0, MAX_GAIN) && within(t.pan, -1.0, 1.0) && within(t.delay, -MAX_TRACK_DELAY, MAX_TRACK_DELAY), "invalid track")?
         check(t.kind <= RETURN, "invalid track")?
-        check(t.kind != RETURN || (t.group == 0 && t.sends.is_empty() && !t.solo), "invalid return")?
+        check(t.kind != RETURN || (t.group == 0 && !t.solo), "invalid return")?
         if t.group != 0 {
             let .Some(g) = track_index(p, t.group) else { fail LoadError { reason: "a track is in a missing group" } }
             check(g < i && p.tracks[g].kind == GROUP, "invalid group")?
@@ -232,18 +262,20 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         check(unique([x.to for x in t.sends]), "invalid send")?
         if t.instrument is .Some(d) {
             check(t.kind == TRACK, "an instrument is on a group or return")?
-            check_kind(d, catalog.is_instrument(d.kind), "unknown instrument")?
+            check_kind(d, catalog.is_instrument(d.kind) || d.kind == catalog.HARDWARE, "unknown instrument")?
             check_device(d, samples)?
+            check(d.key == 0, "an effect has an invalid key")?
         }
         check_effects(t.effects, samples, t.kind == TRACK)?
         if t.frozen is .Some(f) {
-            check(t.kind == TRACK && f.bpm.is_valid() && !p.cells.view_of().any({ c => c.track == t.id }), "invalid frozen track")?
+            check(t.kind == TRACK && f.bpm.is_valid(), "invalid frozen track")?
             let .Some(k) = sample_index(samples, f.sample) else { fail LoadError { reason: "a frozen track lacks its audio" } }
             check(within(f.seconds, MIN_CLIP_S, samples[k].seconds() + SLACK_S), "invalid frozen track")?
         }
     }
     check_effects(p.main_effects, samples, false)?
     for d in all_devices(p) { check(d.key == 0 || track_index(p, d.key).is_some(), "an effect follows a missing track")? }
+    check(returns_fit(p), "a return feeds itself")?
     check(keys_fit(p), "a track follows itself")?
     check(plugin_text([], p) <= MAX_PLUGIN_TEXT, "the plugins have too many settings")?
     for c in p.clips {
@@ -256,6 +288,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
             check(within(c.pitch, -MAX_PITCH, MAX_PITCH), "invalid clip pitch")?
         } else { check(c.tempo == NOTE_TEMPO && c.pitch == 0.0, "invalid clip tempo")? }
         check(valid_name(c.name) && within(c.start, 0.0, MAX_BEATS) && within(c.gain, 0.0, MAX_GAIN), "invalid clip")?
+        check(valid_colour(c.colour), "invalid clip colour")?
         check(within(c.offset, 0.0, length) && within(c.dur, MIN_CLIP_S - SLACK_S, length - c.offset), "invalid clip length")?
         check(takes_fit(c, most), "invalid takes")?
         check(c.line.is_empty() || sample_index(samples, c.sample).is_some() && valid_line(c.line, most), "invalid level line")?
@@ -269,4 +302,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_motions(p)?
     check_grid(p, samples, lists)?
     check_markers(p)?
+    check_macros(p)?
+    check(p.tuning is .None || p.tuning is .Some(t) && t.is_valid(), "invalid tuning")?
+    if p.video is .Some(v) { check(valid_video(v), "invalid video")? }
 }

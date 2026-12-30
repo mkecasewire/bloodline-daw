@@ -17,8 +17,11 @@ export const LONG_MS = 30_000
  * - `renew()` after six, if the browser still says that the output runs: it needs a new one;
  * - `onSlept()` as soon as the sound is known to have stood still for `LONG_MS`, also if nothing was active;
  * - `onBack(renewed)` when the clock moves again after `onQuiet`.
+ *
+ * `onCheck({ context, moves, silent, active })` hears about every check: whether the clock moves, and for how many checks it
+ * has not although something should sound.
  */
-export function watchSound({ context, active, onQuiet, onStuck, renew, onSlept, onBack, now = Date.now, every = setInterval }) {
+export function watchSound({ context, active, onQuiet, onStuck, renew, onSlept, onBack, onCheck = () => {}, now = Date.now, every = setInterval }) {
   let clock = null
   let audio = 0
   let last = now()
@@ -41,7 +44,9 @@ export function watchSound({ context, active, onQuiet, onStuck, renew, onSlept, 
     if (!clock) return
     const sound = Math.max(0, (clock.currentTime - audio) * 1000)
     audio = clock.currentTime
-    if (sound > passed / 2) {
+    const moves = sound > passed / 2
+    onCheck({ context: clock, moves, silent: !moves && active() ? checks + 1 : 0, active: active() })
+    if (moves) {
       if (checks >= QUIET) onBack(renewed)
       checks = still = 0
       slept = renewed = false

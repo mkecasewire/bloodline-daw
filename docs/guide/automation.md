@@ -19,13 +19,25 @@ evenly from point to point.
 | I want to… | Do this |
 | --- | --- |
 | Move a point | Drag it. |
-| Type its place or value | Click the point, then click a value beside the lane. |
+| Type its place or value | Click the point, then click a value beside the lane. A fourth number, such as 17.3.1.50, is hundredths of the way to the next sixteenth. |
 | Ignore the grid | Hold **Alt** while you drag. |
 | Select a stretch of time | Hold **Shift** and drag. |
 | Draw freehand | Press **D** or click **Draw**, then drag. |
 | Remove the selected points | Press **Delete**. |
 
 Each drag, drawing or typed value is one step for **Undo**.
+
+## Draw without a mouse
+
+1. Select a track and press **A**. Its lane opens if needed, and takes the keys.
+2. Move the start marker with `,` and `.`, and press **N** to add a point there. It lies on the curve as it was.
+3. Move the point with the arrow keys. Hold **Shift** with Up or Down, or **Ctrl+Shift** with Left or Right, for small steps.
+4. Press **Ctrl+Left** or **Ctrl+Right** to go to another point.
+
+**P** types the place of the point and **T** its value. **J** adds a second point on the same beat, for a jump. All moves of one
+point in a row are one step for **Undo**. A screen reader hears each point, for example "Volume of Bass, bar 5 beat 1,
+−6.0 dB, 3 of 8". The same keys shape the [level line of a clip](arrangement.md): select the clip and press **L**.
+[All keys for points](shortcuts.md).
 
 ## Change a stretch at once
 
@@ -84,6 +96,8 @@ Everything from play to stop is one step for **Undo**, unless you change somethi
 
 - **In a loop** you can hold on past the end. The next round writes over the one before.
 - **If you jump** to another place while holding, writing goes on there. Nothing is written in between.
+- **In the window of a VST3 plugin** you can turn a knob too. While you hold it, the lane is silent, and letting go writes it. This
+  needs a Bloodline Companion that is new enough; Bloodline says so once if yours is not.
 - **While you record** sound or notes, moves are not written.
 
 ## Choose what to change
@@ -142,8 +156,16 @@ The blue band on the slider shows how far it swings, and the red mark where it i
 slider to move the middle. If the setting has a lane too, it swings around the lane. Right-click
 and choose **Stop moving** to end it.
 
+## Automate arpeggios and other effects on notes
+
+The settings of the effects in front of an instrument, such as **Arpeggiator**, **Chord** and **Scale**, have lanes too, and
+**Write** records them. A note takes the settings that hold when it starts and keeps them to its end. An arpeggio
+changes with its next step, so a lane for **Step** can go from eighths to sixteenths within one held chord. Keys that you
+play while the song runs follow the lanes in the same way. Clips in the launcher do not: they use the values you
+set by hand. These settings cannot **Move by itself**.
+
 ## Good to know
 
 - Deleting an effect removes its lanes too. **Undo** brings both back.
-- **Write** does not record knobs that you turn in the window of a VST3 plugin, and that window does not show what a lane does.
+- While the song plays, the open window of a VST3 plugin shows its knobs moving with their lanes.
 - A switch, such as the ping-pong of a delay, changes halfway between two points.

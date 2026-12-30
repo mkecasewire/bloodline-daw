@@ -66,85 +66,50 @@ export function fit(own, wanted, home) {
 /** Sorts by `fit`, best first. */
 export const byFit = (a, b) => b.sure - a.sure || b.matched - a.matched || b.near - a.near
 
-/** Whether a file is the one that the set was opened from. */
-const isSet = (file, set) => !!set && file.name === set.name && file.size === set.size
+/** Whether a file in the folders `own`, counted from the chosen folder, lies where a set wants it from, and below which project. */
+export function placeIn(own, wanted) {
+  const at = wanted.length - own.length
+  return own.length && at > 0 && own.every((name, i) => name === wanted[at + i]) ? wanted.slice(0, at).join('/') : undefined
+}
 
-/**
- * Looks for each wanted `{ path, size }` in a folder handle by the end of its path, longest first. `set` is the file of the set.
- * `onUnsure` gets a wanted file, the folder of one that has only its name and that file, if none is sure.
- */
-export async function findInFolder(folder, wanted, { set, onUnsure = () => {} } = {}) {
-  const root = foldersOf(folder.name ?? '')
-  const own = set && (await openPath(folder, [set.name]))
-  const home = own && isSet(own, set) ? root : undefined
-  const found = []
-  for (const file of wanted) {
-    const names = split(file.path)
-    let hit
-    let place
-    let other
-    for (let i = 0; i < names.length && !hit; i++) {
-      const inside = names.slice(i, -1)
-      const one = await openPath(folder, names.slice(i))
-      if (!one) continue
-      if (fit([...root, ...foldersOf(inside.join('/'))], foldersOf(names.slice(0, -1).join('/')), home).sure || one.size === file.size) hit = one
-      else if (!other) [other, place] = [one, [folder.name, ...inside].filter(Boolean).join('/')]
+/** How long a WAV or AIFF file plays, in seconds, from its first bytes; undefined for others. */
+export async function secondsOf(file) {
+  const read = async (at, size) => new DataView(await file.slice(at, at + size).arrayBuffer())
+  const text = (view, at) => String.fromCharCode(...new Uint8Array(view.buffer, at, 4))
+  try {
+    const head = await read(0, 12)
+    const wave = text(head, 0) === 'RIFF' && text(head, 8) === 'WAVE'
+    if (!wave && !(text(head, 0) === 'FORM' && text(head, 8).startsWith('AIF'))) return undefined
+    let rate = 0
+    // The chunks in front of these are few.
+    for (let at = 12, n = 0; n < 50; n++) {
+      const chunk = await read(at, 26)
+      const size = chunk.getUint32(4, wave)
+      const name = text(chunk, 0)
+      if (name === 'fmt ') rate = chunk.getUint32(16, true)
+      if (name === 'data') return rate ? Math.min(size, file.size - at - 8) / rate : undefined
+      // The rate has 80 bits: a power of two and 64 bits after the point.
+      if (name === 'COMM') return chunk.getUint32(10) / (chunk.getUint32(18) * 2 ** ((chunk.getUint16(16) & 0x7fff) - 16383 - 31))
+      at += 8 + size + (size & 1)
     }
-    if (!hit && other) onUnsure(file, place, other)
-    found.push(hit)
+  } catch {
+    // Too short, damaged or gone.
   }
-  return found
 }
 
 /** Asks the companion app for each file by the path the set gives. */
 export const findOnComputer = (companion, wanted) => Promise.all(wanted.map(({ path }) => companion.file(path).catch(() => undefined)))
 
-async function openPath(folder, names) {
-  try {
-    let at = folder
-    for (const name of names.slice(0, -1)) at = await at.getDirectoryHandle(name)
-    return await (await at.getFileHandle(names.at(-1))).getFile()
-  } catch (error) {
-    // Not there, not of that kind, or a name such as `D:` that no entry can have.
-    if (['NotFoundError', 'TypeMismatchError', 'TypeError'].includes(error.name)) return undefined
-    throw Error(`The folder could not be read: ${error.message}`)
-  }
-}
-
-/** The same for browsers that hand over a list of all files in the folder. */
-export function findInList(files, wanted, { set, onUnsure = () => {} } = {}) {
-  const byName = new Map()
-  const homes = []
-  for (const file of files) {
-    const names = split(file.webkitRelativePath || file.name)
-    const key = names.pop().toLowerCase()
-    const place = names.join('/')
-    if (!byName.has(key)) byName.set(key, [])
-    byName.get(key).push({ file, place, own: foldersOf(place) })
-    if (isSet(file, set)) homes.push(foldersOf(projectOf(place)))
-  }
-  // Two copies of the set could both be the one.
-  const home = homes.length === 1 ? homes[0] : undefined
-  return wanted.map((file) => {
-    const names = split(file.path)
-    const key = names.pop()?.toLowerCase()
-    const folders = foldersOf(names.join('/'))
-    const same = (byName.get(key) ?? []).map((one) => ({ ...one, ...fit(one.own, folders, home), right: one.file.size === file.size }))
-    same.sort((a, b) => b.sure - a.sure || b.matched - a.matched || b.right - a.right || byFit(a, b))
-    const best = same.find((one) => one.sure || one.right)
-    if (!best && same.length) onUnsure(file, same[0].place, same[0].file)
-    return best?.file
-  })
-}
-
 /**
  * Only the matching VST3 effect can confirm that it understands the old settings.
- * Use a fresh instance per device. A refused chunk must never reach normal VST3 playback.
+ * Use a fresh instance per device. A refused chunk must never reach normal VST3 playback. `keep` gets the source, the new settings
+ * in base64 and, for a plugin with automation, the list of its settings.
  */
 export async function convertPluginSettings(companion, requests, rate, keep) {
-  for (const { source, original, replacement, state } of requests) {
+  for (const { source, original, replacement, state, automated } of requests) {
     let plugin
     let converted
+    let settings
     try {
       const bytes = Uint8Array.from(atob(state), c => c.charCodeAt(0))
       const opened = await companion.open(replacement, rate)
@@ -152,11 +117,12 @@ export async function convertPluginSettings(companion, requests, rate, keep) {
       await companion.setState(plugin, bytes, Number.parseInt(original, 16))
       const saved = await companion.state(plugin)
       if (saved.length && saved.length <= MAX_SETTINGS) converted = toBase64(saved)
+      if (converted && automated && companion.settings) settings = await companion.settingsOf(plugin)
     } catch {
       // The import report says this replacement uses its defaults. The project keeps the original.
     } finally {
       if (plugin !== undefined) await companion.close(plugin).catch(() => {})
     }
-    if (converted) keep(source, converted)
+    if (converted) keep(source, converted, settings)
   }
 }

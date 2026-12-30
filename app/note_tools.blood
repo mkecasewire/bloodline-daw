@@ -66,6 +66,7 @@ pub fn NoteTool.params(t: NoteTool) -> Vec<catalog.Param> {
         .Effect { kind: .Scale } => [
             catalog.Param { max: if p.name == "Scale" { p.max - 1.0 } else { p.max }, ..p.clone() } for p in notefx.Kind.Scale.params()[0..3]
         ]
+        .Effect { kind: .Arpeggiator } => [p.clone() for p in notefx.Kind.Arpeggiator.params()[0..9]]
         .Effect { kind: .Chord } => [p.clone() for p in notefx.Kind.Chord.params()[0..9]]
         .Effect { kind: .Strength } => [p.clone() for p in notefx.Kind.Strength.params()[0..5]]
         .Effect { kind } => kind.params()
@@ -77,6 +78,10 @@ pub fn NoteTool.params(t: NoteTool) -> Vec<catalog.Param> {
 pub fn note_choice_name(setting: str, value: f64) -> Option<str> {
     let names: Vec<str> = match setting {
         "Order" => ["Up", "Down", "Up and down", "As played", "Random", "Down and up", "Outside in", "Inside out", "All at once"]
+        "Repeats" => ["Endless"]
+        "Restart" => ["New chord", "New key", "In the song"]
+        "Restart every" => ["1/4 beat", "1/2 beat", "1 beat", "2 beats", "4 beats", "8 beats", "16 beats", "32 beats", "64 beats"]
+        "Groove" => ["Straight", "Swing 1/8", "Swing 1/16", "Swing 1/32"]
         "Moves" => ["Up", "Down", "Both"]
         "Step" => ["1/1", "1/2", "1/4", "1/8", "1/16", "1/32"]
         "Feel" => ["Straight", "Triplet", "Dotted"]
@@ -212,13 +217,13 @@ priv fn show_change(mut r: Roll) {
 
 /// The button that opens the menu of changes.
 pub fn draw_change_button(mut v: ui.View<Msg>, r: Roll) {
-    button(mut v, "change", "Change notes…", if r.changing.is_some() { .On } else { .Plain }, 92.0, 23.0, false, Msg.Roll { msg: .Open { menu: .Change } })
+    button(mut v, "change", "Change notes…", if r.changing.is_some() { .On } else { .Plain }, 84.0, 23.0, false, Msg.Roll { msg: .Open { menu: .Change } })
 }
 
 /// The menu of changes, the plain ones on the left.
 pub fn draw_change_menu(mut v: ui.View<Msg>, r: Roll) {
     let w = 276.0
-    roll_menu(mut v, std.f64.min(714.0, r.w - FILES_W - w - 8.0), ROLL_TOOLS_H - 4.0, w, PLAIN_TOOLS) { mut v =>
+    roll_menu(mut v, std.f64.min(720.0, r.w - FILES_W - w - 8.0), ROLL_TOOLS_H - 4.0, w, PLAIN_TOOLS) { mut v =>
         v.row("both", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             for (key, from, to) in [("plain", 0u64, PLAIN_TOOLS), ("effects", PLAIN_TOOLS, NOTE_TOOLS.len())] {
                 v.col(key, ui.Box { w: px(w / 2.0) }) { mut v =>
@@ -226,6 +231,7 @@ pub fn draw_change_menu(mut v: ui.View<Msg>, r: Roll) {
                         let on = r.changing is .Some(c) && c.tool == NOTE_TOOLS[i]
                         roll_choice(mut v, i, NOTE_TOOLS[i].name(), w / 2.0, on, Msg.Roll { msg: .Change { msg: .Pick { ix: i } } })
                     }
+                    if to == NOTE_TOOLS.len() { roll_choice(mut v, to, "Groove…", w / 2.0, false, Msg.Groove { msg: .Open }) }
                 }
             }
         }
@@ -270,7 +276,7 @@ priv fn draw_change_setting(mut v: ui.View<Msg>, c: Changing, i: u64, p: catalog
             write(mut v, text, 0.0, 1.0, CHANGE_BAR_W, 14.0, if on { WHITE } else { TEXT }, ui.Font.aligned(10.5, 0, .Center))
             let clear = invisible(mut v)
             v.button_box("press", p.name, .Fill, .Fill, clear, if switch { ask_change(.Step { index: i, up: value == 0.0 }) } else { ask_change(.Reset { index: i }) })
-            v.describe(0, text)
+            if switch { v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "") } else { describe_slider(mut v, (value - p.min) / (p.max - p.min), text) }
             v.on_key(.Right, ui.Mods {}, ask_change(.Step { index: i, up: true }))
             v.on_key(.Up, ui.Mods {}, ask_change(.Step { index: i, up: true }))
             v.on_key(.Left, ui.Mods {}, ask_change(.Step { index: i, up: false }))

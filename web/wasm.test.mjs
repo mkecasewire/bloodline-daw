@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { needsConversion, planSender } from './audio.js'
 import { Engine } from './engine.js'
 import { savedSampleIds } from './store.js'
-import { CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, mixPlan, planSamples, planSeconds, pull, warp } from './wasm.js'
+import { breathe, CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, mixPlan, planSamples, planSeconds, pull, rest, warp } from './wasm.js'
 import { encodeWav, monoFiles, renderMix } from './wav.js'
 
 const RATE = 48000
@@ -16,6 +16,24 @@ const clip = (sample, start, seconds, gain = 1) => [0, sample, start, 0, seconds
 /** One track, with the metronome and a one-second loop on. */
 const plan = (...clips) =>
   Float64Array.from([2, 120, 4, 1, 1, 0, 1, 1, 1, 0, 0, 0, 0, 1, 1, clips.length, 0, 0, 0, 0, ...track(1), ...clips.flat(), 0])
+
+test('work rests for as long as it took while something plays', async () => {
+  const work = () => { for (const end = performance.now() + 40; performance.now() < end;); }
+  const pause = async () => {
+    work()
+    const from = performance.now()
+    await breathe()
+    return performance.now() - from
+  }
+  try {
+    rest(true)
+    assert.ok((await pause()) >= 35)
+    assert.ok((await pause()) >= 35)
+  } finally {
+    rest(false)
+  }
+  assert.ok((await pause()) < 35)
+})
 
 test('chunks cover every frame once, in order', () => {
   for (const [frames, sizes] of [
@@ -71,15 +89,31 @@ test('the last note counts for the length, but not in a plan without material', 
 
 test('the recordings of cells are loaded for playing, but an export leaves the cells out', () => {
   const song = plan(clip(7, 2, 1.5))
-  const words = Float64Array.from([...song, 0, 10, 20, 9, 0, 1, 1, 0, 0, 0, 1, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0])
+  const words = Float64Array.from([...song, 0, 10, 20, 9, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0])
   words[19] = 2
   assert.deepEqual([planSamples(words), planSeconds(words)], [[7, 9], 3.5])
   assert.deepEqual(mixPlan(words), mixPlan(song))
   // A cell with two notes, which stand before the cells. It needs no recording.
-  const notes = Float64Array.from([...song, 0, 1, 60, 0.8, 1, 2, 62, 0.8, 0, 10, 20, 0, 2, 4, 1, 0, 0, 0, 1, 1, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0])
+  const notes = Float64Array.from([...song, 0, 1, 60, 0.8, 1, 2, 62, 0.8, 0, 10, 20, 0, 2, 4, 1, 0, 0, 0, 1, 1, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0])
   notes[19] = 2
   assert.deepEqual([planSamples(notes), planSeconds(notes)], [[7], 3.5])
   assert.deepEqual(mixPlan(notes), mixPlan(song))
+  // Two rows, one rule for the first cell, and another recording for the tempo of the second row.
+  const rules = Float64Array.from([...words, 2, 1, 1, 10, 0, 0, 0, 0, 0, 0, 11, 90, 0, 0, 0, 0, 0, 0, 4, 0, 2, 0, 0, 0, 90, 12, 0, 1, 1])
+  rules[14] = 1 + 3 + 14 + 6 + 6
+  assert.deepEqual(planSamples(rules), [7, 9, 12])
+  assert.deepEqual(mixPlan(rules), mixPlan(song))
+  // Changes of the tempo behind the table stay in an export, as in a song without cells.
+  const [at90, there] = [[1, 0, 8, 90, 0], (list, more) => Object.assign(Float64Array.from([...list, ...more]), { 14: 1 + more.length })]
+  assert.deepEqual(mixPlan(there(words, [2, 0, 0, 10, 0, 0, 0, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, ...at90])), mixPlan(there(song, at90)))
+  // The tuning after them stays, and is not taken for cells.
+  const table = Array.from({ length: 128 }, (_, key) => key / 2)
+  const tuned = (words) => Float64Array.from([3, ...words.slice(1), ...table])
+  for (const list of [words, notes, rules]) {
+    assert.deepEqual(planSamples(tuned(list)), planSamples(list))
+    assert.deepEqual(mixPlan(tuned(list)), mixPlan(tuned(song)))
+  }
+  assert.deepEqual(mixPlan(tuned(words)).slice(-128), Float64Array.from(table))
 })
 
 test('effects are drained in order with their arguments', () => {

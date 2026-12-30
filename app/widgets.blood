@@ -37,7 +37,7 @@ priv fn colours(look: Look) -> (u32, u32, u32) {
         .Muted => (MUTE, TEXT, TEXT)
         .Bare => (BASE, BASE, TEXT)
         .Link => (PANEL, PANEL, LINK)
-        .Off => (BUTTON, BUTTON_EDGE, BUTTON_EDGE)
+        .Off => (BUTTON, BUTTON_EDGE, OFF_TEXT)
     }
 }
 
@@ -79,6 +79,19 @@ pub fn value_button(mut v: ui.View<Msg>, key: str, label: str, text: str, look: 
         v.button_box("press", label, .Fill, .Fill, style, move msg)
         v.describe(0, text)
         let ink = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font, pad: ui.Insets.xy(if font.align is .Left { 6.0 } else { 0.0 }, 0.0) })
+        v.text_box("text", text, .Fill, .Fill, ink)
+        v.decorative()
+    }
+}
+
+/// A button with one letter on it, named `label` for screen readers.
+pub fn letter_button(mut v: ui.View<Msg>, key: str, label: str, text: str, look: Look, w: f64, h: f64, move msg: Msg) {
+    v.stack(key, ui.Box { w: px(w), h: px(h) }) { mut v =>
+        let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
+        v.button_box("press", label, .Fill, .Fill, style, move msg)
+        v.describe(if look is .Plain { ui.SELECTABLE } else { ui.SELECTABLE | ui.SELECTED }, "")
+        let face = if look is .Plain { ui.FACE_REGULAR } else { ui.FACE_BOLD }
+        let ink = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font: ui.Font.aligned(11.0, face, .Center), pad: ui.Insets.zero() })
         v.text_box("text", text, .Fill, .Fill, ink)
         v.decorative()
     }
@@ -205,15 +218,18 @@ pub fn group(mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
     v.row(key, ui.Box { style: edge, w: .Hug, h: .Hug, gap: 1.0, pad: ui.Insets.all(1.0) }, body)
 }
 
+// Whether a slider goes from 0 to 100 %.
+priv fn is_share(knob: Knob) -> bool { knob is .Macro { .. } | .Way { .. } }
+
 /// Where a value lies on a slider, from 0 to 1.
-pub fn slider_at(knob: Knob, value: f64) -> f64 { if knob is .Pan { .. } { (value + 1.0) / 2.0 } else { std.f64.min(1.0, level_at(value)) } }
+pub fn slider_at(knob: Knob, value: f64) -> f64 { if is_share(knob) { value } else if knob is .Pan { .. } { (value + 1.0) / 2.0 } else { std.f64.min(1.0, level_at(value)) } }
 
 /// A slider with its value written above it. Dragging, double-clicking and the arrow keys change it.
 pub fn slider(mut v: ui.View<Msg>, m: Model, key: str, label: str, knob: Knob, w: f64) {
     let value = m.knob(knob)
     let pan = knob is .Pan { .. }
     let at = slider_at(knob, value)
-    let text = if pan { pan_text(value) } else { gain_text(value) }
+    let text = if pan { pan_text(value) } else if is_share(knob) { "${short_number(value * 100.0, 0)} %" } else { gain_text(value) }
     v.stack(key, ui.Box { w: px(w), h: px(24.0) }) { mut v =>
         block(mut v, 0.0, 16.0, w, 6.0, rgb(RULE))
         block(mut v, 1.0, 17.0, w - 2.0, 4.0, rgb(TROUGH))
@@ -231,7 +247,7 @@ pub fn slider(mut v: ui.View<Msg>, m: Model, key: str, label: str, knob: Knob, w
 pub fn knob_input(mut v: ui.View<Msg>, m: Model, knob: Knob, label: str, text: str, area: Area) {
     let clear = invisible(mut v)
     v.button_box("press", label, .Fill, .Fill, clear, Msg.ResetKnob { knob })
-    v.describe(0, text)
+    describe_slider(mut v, if area is .Fader { .. } { fader_at(m.knob(knob)) } else { slider_at(knob, m.knob(knob)) }, text)
     for shift in [false, true] {
         v.on_key(.Right, ui.Mods { shift }, Msg.Nudge { knob, up: true })
         v.on_key(.Up, ui.Mods { shift }, Msg.Nudge { knob, up: true })

@@ -80,10 +80,6 @@ struct Sampler {
     amp: Rates
     sweep: Rates
     bend: Rates
-    last_pitch: Option<u32> = .None
-    /// The keys that are down while one voice slides between them, the latest last.
-    keys: [u32; 16] = [0; 16]
-    key_count: u64 = 0
     /// The filter that is heard, as `tone_of` says, and how much of it: another one waits until this has faded.
     tone: u32 = 0
     wet: f32 = 0.0
@@ -143,17 +139,12 @@ priv fn Sampler.fade_tone(mut s: Sampler, v: Values) {
     s.wet_step = std.num.clamp((to - s.wet) / TICK.to_f32(), -step, step)
 }
 
-fn Sampler.start(mut s: Sampler, slot: u64, n: Note, v: Values) {
+fn Sampler.start(mut s: Sampler, slot: u64, n: Note, v: Values, slide: f64) {
     let whole = v.target(catalog.SAMPLER_ONE_SHOT) == 1.0
-    let glide = v.target(catalog.SAMPLER_GLIDE)
-    s.keys[0] = n.pitch
-    s.key_count = 1
-    let slide = if glide > 0.0 && v.target(catalog.SAMPLER_ONE_VOICE) == 0.0 && s.last_pitch is .Some(last) { last.to_f64() - n.pitch.to_f64() } else { 0.0 }
-    s.last_pitch = .Some(n.pitch)
     let r = Reader {
         whole
         slide
-        slide_step: slide / std.num.max(1.0, glide * s.rate / TICK.to_f64())
+        slide_step: slide / s.slide_ticks(v)
         part: Region {
             start: v.target(SAMPLER_START)
             end: v.target(SAMPLER_END)
@@ -171,46 +162,11 @@ fn Sampler.start(mut s: Sampler, slot: u64, n: Note, v: Values) {
     s.readers[slot] = move r
 }
 
-/// Has the one voice slide to a key that is pressed while another is down. False if the key starts a note of its own.
-fn Sampler.slide_to(mut s: Sampler, mut notes: Notes, pitch: u32, v: Values) -> bool {
-    if v.target(catalog.SAMPLER_ONE_VOICE) == 0.0 || v.target(catalog.SAMPLER_GLIDE) == 0.0 { return false }
-    let .Some(slot) = notes.slots.find_index({ n => n.used && n.held && !n.fading }) else { return false }
-    if notes.slots[slot].pitch == pitch { return false }
-    s.forget(pitch)
-    if s.key_count == 16 { s.forget(s.keys[0]) }
-    s.keys[s.key_count] = pitch
-    s.key_count += 1
-    s.move_to(mut notes, slot, pitch, v)
-    true
-}
+fn Sampler.slide_ticks(s: Sampler, v: Values) -> f64 { std.num.max(1.0, v.target(catalog.SAMPLER_GLIDE) * s.rate / TICK.to_f64()) }
 
-/// Has it slide back when that key is let go. False if no other key is down.
-fn Sampler.slide_back(mut s: Sampler, mut notes: Notes, pitch: u32, v: Values) -> bool {
-    if v.target(catalog.SAMPLER_ONE_VOICE) == 0.0 || v.target(catalog.SAMPLER_GLIDE) == 0.0 { return false }
-    s.forget(pitch)
-    let .Some(slot) = notes.slots.find_index({ n => n.used && n.held && !n.fading && n.pitch == pitch }) else { return false }
-    if s.key_count == 0 { return false }
-    s.move_to(mut notes, slot, s.keys[s.key_count - 1], v)
-    true
-}
-
-priv fn Sampler.forget(mut s: Sampler, pitch: u32) {
-    let kept: u64 = 0
-    for i in 0..s.key_count {
-        if s.keys[i] != pitch {
-            s.keys[kept] = s.keys[i]
-            kept += 1
-        }
-    }
-    s.key_count = kept
-}
-
-priv fn Sampler.move_to(mut s: Sampler, mut notes: Notes, slot: u64, pitch: u32, v: Values) {
-    let slide = s.readers[slot].slide + notes.slots[slot].pitch.to_f64() - pitch.to_f64()
-    s.readers[slot].slide = slide
-    s.readers[slot].slide_step = slide / std.num.max(1.0, v.target(catalog.SAMPLER_GLIDE) * s.rate / TICK.to_f64())
-    notes.slots[slot].pitch = pitch
-    s.last_pitch = .Some(pitch)
+fn Sampler.slide_by(mut s: Sampler, slot: u64, semitones: f64, v: Values) {
+    s.readers[slot].slide += semitones
+    s.readers[slot].slide_step = s.readers[slot].slide / s.slide_ticks(v)
 }
 
 /// The notes of a key that play to the end go on without it.
@@ -221,11 +177,11 @@ fn Sampler.let_ring(s: Sampler, mut notes: Notes, pitch: u32) {
 priv fn Reader.aim(mut r: Reader, n: Note, v: Values, rate: f64, tone: u32) {
     let moved = n.bend(v) + r.slide
     let lift = r.bend.level * v.now(catalog.SAMPLER_PITCH_AMOUNT)
-    r.speed = std.f64.exp2((n.pitch.to_f64() + moved - r.root + v.now(SAMPLER_TUNE) / 100.0 + lift) / 12.0)
+    r.speed = std.f64.exp2((n.place + moved - r.root + v.now(SAMPLER_TUNE) / 100.0 + lift) / 12.0)
     r.filter = filter_for(r.speed)
     if tone == 0 { return }
     let octaves = v.now(catalog.SAMPLER_CUTOFF) + r.sweep.level * v.now(catalog.SAMPLER_FILTER_AMOUNT)
-        + (n.pitch.to_f64() + moved - 60.0) / 12.0 * v.now(catalog.SAMPLER_FILTER_KEY)
+        + (n.place + moved - 60.0) / 12.0 * v.now(catalog.SAMPLER_FILTER_KEY)
     let hz = audio.fast_exp2(octaves.to_f32())
     // Q from 0.71, which has no peak, to 16. Two filters share it as in a Butterworth filter of fourth order.
     let q = audio.fast_exp2((4.5 * v.now(catalog.SAMPLER_RESONANCE) - 0.5).to_f32())

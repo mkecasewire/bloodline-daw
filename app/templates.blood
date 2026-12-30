@@ -26,7 +26,7 @@ priv fn template_text(t: Template) -> str {
     match t {
         .Beat => "Eight bars of drums and bass, playing in a loop"
         .Song => "Drums, bass and keys, with a track for your voice"
-        .Voice => "One track for speaking or singing, with effects that make it clear"
+        .Voice => "A track to speak or sing on, with effects that make it clear"
         .Loops => "Rows of the clip launcher to fill with your own loops"
     }
 }

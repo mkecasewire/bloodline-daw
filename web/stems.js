@@ -56,7 +56,7 @@ export async function exportStems(
   signal?.throwIfAborted()
   if (![16, 24, 32].includes(bits)) throw Error('Choose 16, 24 or 32 bits')
   if (tracks !== 'heard' && tracks !== 'all') throw Error('Choose the tracks that are heard, or all of them')
-  if (plan[0] !== 2 || !wholePlan(plan)) throw Error('Stems need a whole plan, version 2')
+  if (!(plan[0] === 2 || plan[0] === 3) || !wholePlan(plan)) throw Error('Stems need a whole plan, version 2 or 3')
   const [from, to] = span(plan, range)
   const base = Math.round(to * rate) - Math.round(from * rate)
   if (!(base > 0)) throw Error('There is nothing to export yet')
@@ -238,6 +238,10 @@ function span(plan, range) {
   return [from, to]
 }
 
+// What the lanes of a plan move, by their first number: 3 is the wheels of a track and 5 the level of a clip. Those of the
+// launcher's cells, 4, are not in a mix.
+const laneLists = (tracks, devices, sends, clips) => [tracks, devices, sends, tracks, [], clips]
+
 /** Takes a plan apart, so that parts can be left out. Every track holds what belongs to it; the main track is dropped. */
 function readSong(plan, named) {
   const words = mixPlan(plan)
@@ -258,16 +262,18 @@ function readSong(plan, named) {
     device.key = role > 1 ? tracks[Math.floor((role - 2) / 2)] : null
     tracks[device.row[1]]?.devices.push(device)
   }
-  const sends = rows(words[12], 4).map((row) => ({ row, to: tracks[row[2]] }))
+  // Those before the fader count from the number of tracks.
+  const sends = rows(words[12], 4).map((row) => ({ row, to: tracks[row[2] % tracks.length], before: row[2] >= tracks.length }))
   for (const send of sends) tracks[send.row[1]].sends.push(send)
   // On a group or return, a clip stands in for what reaches it, with a plugin applied.
-  for (const clip of rows(words[15], 9)) tracks[clip[0]]?.clips.push(clip)
+  const clips = rows(words[15], 9)
+  for (const clip of clips) tracks[clip[0]]?.clips.push(clip)
   const counts = take(tracks.length)
   for (const [i, track] of tracks.entries()) track.notes = rows(counts[i], 4)
-  const lanes = rows(words[17], 4).map((row) => ({ row, target: [tracks, devices, sends][row[0]][row[1]] }))
+  const lanes = rows(words[17], 4).map((row) => ({ row, target: laneLists(tracks, devices, sends, clips)[row[0]][row[1]] }))
   for (const lane of lanes) lane.points = take(2 * lane.row[3])
   const motions = []
-  // The changes of the tempo and signature come last.
+  // The changes of the tempo and signature come last, with the tuning.
   const changes = changesAt(words)
   while (at < changes) {
     const row = take(8)
@@ -292,6 +298,8 @@ function writeSong({ head, tracks: listed, lanes, motions, changes }, playing, o
   // A silent group takes what would go straight to the main track, but not what goes to a return.
   const hush = { row: [0, 1, 0, 0, 1], group: null, devices: [], sends: [], clips: [], notes: [] }
   const tracks = open || away.size ? [hush, ...listed] : listed
+  // Other returns on the way to that one, or to what is followed. They are heard only there.
+  const relays = new Set(listed.filter((track) => track.row[4] === RETURN && track !== open && (away.has(track) || (open && pathTo(track, open).length))))
   // Everything else stays in place without a sound, so that delays and automation are the same in every stem.
   const devices = tracks.flatMap((track) => track.devices)
   const sends = tracks.flatMap((track) => track.sends)
@@ -299,27 +307,29 @@ function writeSong({ head, tracks: listed, lanes, motions, changes }, playing, o
   const [place] = places
   const outOf = (track) => {
     const { row, group } = track
-    if (away.has(track) || (open && !group && track !== hush && row[4] !== RETURN)) return 0
+    if (relays.has(track) || away.has(track) || (open && !group && track !== hush && row[4] !== RETURN)) return 0
     return group ? place.get(group) : tracks.length
   }
   const roleOf = ({ row, key }) => (key ? 2 + 2 * place.get(key) + (row[2] % 2) : row[2])
-  const sounds = (track) => (track.row[4] === RETURN && track !== open ? 0 : track.row[3])
+  const sounds = (track) => (track.row[4] === RETURN && track !== open && !relays.has(track) ? 0 : track.row[3])
   const having = tracks.map((track) => (playing.includes(track) ? track : hush))
   const known = ({ row, target }) => places[row[0]].has(target)
-  const kept = lanes.filter(known)
-
+  const heard = having.flatMap((track) => track.clips)
   const clips = having.flatMap((track, i) => track.clips.map((clip) => [i, ...clip.subarray(1)]))
+  const rowsOf = laneLists(tracks, devices, sends, heard).map((list) => new Map(list.map((x, i) => [x, i])))
+  // A clip that is left out takes its line along.
+  const kept = lanes.filter(({ row, target }) => rowsOf[row[0]].has(target))
   const notes = having.map((track) => track.notes)
   const body = [
     ...tracks.map((track) => [...track.row.slice(0, 3), sounds(track), track.row[4], outOf(track)]),
     ...tracks.flatMap((track, i) => track.devices.map((device) => [device.row[0], i, roleOf(device), ...device.row.subarray(3)])),
     ...devices.map(({ params }) => params),
     ...tracks.flatMap((track, i) => track.devices.map(({ samples }) => (having[i] === track ? samples : samples.map(() => 0)))),
-    ...tracks.flatMap((track, i) => track.sends.map(({ row, to }) => [row[0], i, place.get(to), row[3]])),
+    ...tracks.flatMap((track, i) => track.sends.map(({ row, to, before }) => [row[0], i, place.get(to) + (before ? tracks.length : 0), row[3]])),
     ...clips,
     notes.map((list) => list.length),
     ...notes.flat(),
-    ...kept.map(({ row, target }) => [row[0], places[row[0]].get(target), row[2], row[3]]),
+    ...kept.map(({ row, target }) => [row[0], rowsOf[row[0]].get(target), row[2], row[3]]),
     ...kept.map(({ points }) => points),
     ...motions.filter(known).flatMap(({ row, target, steps, key }) => [
       [row[0], places[row[0]].get(target), ...row.subarray(2, 6), key ? 2 * place.get(key) + (row[6] % 2) : row[6], row[7]], steps,
@@ -353,10 +363,27 @@ function* upwards(track) {
   for (; track; track = track.group) yield track
 }
 
-/** The steps from a track to a group around it, or to the last that sends to a return. Empty if it does not get there. */
-function pathTo(track, bus) {
-  const steps = [...upwards(track)]
-  return steps.slice(0, steps.findLastIndex((step) => step === bus || step.sends.some(({ to }) => to === bus)) + 1)
+/**
+ * All that the sound of a track goes through on its way to a group around it or to a return, by whatever sends. The group
+ * is part of it, the return is not. Empty if it does not get there. `blocked` tells where a sound that is made ahead of
+ * playback takes the place of all that comes in.
+ */
+function pathTo(track, bus, blocked = () => false) {
+  const leads = new Map()
+  const walk = (step) => {
+    if (step === bus) return true
+    if (!leads.has(step)) {
+      leads.set(step, false)
+      if (step === track || !blocked(step)) {
+        const next = [...(step.group ? [step.group] : []), ...step.sends.map(({ to }) => to)]
+        leads.set(step, next.map(walk).includes(true))
+      }
+    }
+    return leads.get(step)
+  }
+  if (!walk(track)) return []
+  const steps = [...leads.keys()].filter((step) => leads.get(step))
+  return bus.row[4] === RETURN ? steps : [...steps, bus]
 }
 
 const hasSound = ({ clips, notes }) => clips.length > 0 || notes.length > 0
@@ -367,8 +394,7 @@ function sources({ tracks }, bus) {
   if (hasSound(bus)) return [bus]
   return tracks.filter((track) => {
     if (!track.row[3] || !hasSound(track)) return false
-    const [first, ...above] = pathTo(track, bus)
-    return first && !above.some(hasSound)
+    return pathTo(track, bus, hasSound).length > 0
   })
 }
 
@@ -406,7 +432,7 @@ function followed(song, playing, bus) {
       }
     }
   }
-  const away = new Set([...extra].filter(({ row, group }) => row[4] !== RETURN && !extra.has(group)))
+  const away = new Set([...extra].filter(({ row, group, sends }) => (row[4] === RETURN ? sends.length > 0 : !extra.has(group))))
   return { plays: [...plays], away, uneven }
 }
 
@@ -447,7 +473,7 @@ function unevenGroups(song, stems) {
 }
 
 /** The name without what Windows, macOS or Linux refuse in one. */
-function fileName(name) {
+export function fileName(name) {
   return name.toWellFormed().replace(/[\p{Cc}<>:"/\\|?*]/gu, '_').replace(/^[. ]+|[. ]+$/g, '') || 'Untitled'
 }
 
@@ -538,7 +564,7 @@ function encodeBlock(view, to, left, right, bits, gain) {
 }
 
 /** Somewhere to build the ZIP: a file in private storage, which can pass 500 MB in Chrome, or else a Blob. */
-async function openOutput() {
+export async function openOutput() {
   if (globalThis.navigator?.storage?.getDirectory && globalThis.FileSystemFileHandle?.prototype.createWritable) {
     try {
       const root = await navigator.storage.getDirectory()
@@ -560,7 +586,7 @@ async function openOutput() {
         },
       }
     } catch (error) {
-      console.warn('The stems could not be built on disk', error) // private windows may refuse this storage
+      console.warn('The ZIP could not be built on disk', error) // private windows may refuse this storage
     }
   }
   const parts = []
@@ -573,7 +599,7 @@ async function openOutput() {
       const file = new Blob(parts.map(({ data }) => data), { type: 'application/zip' })
       // Chrome reports that it had no room for a Blob only when the Blob is read.
       await file.slice(-22).arrayBuffer().catch(() => {
-        throw Error('These stems are too large for this browser to put in one file.')
+        throw Error('These files are too large for this browser to put in one file.')
       })
       return file
     },

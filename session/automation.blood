@@ -71,6 +71,7 @@ pub fn Session.control_range(s: Session, id: Control) -> Option<ControlRange> { 
 
 priv fn limits_of(p: Project, id: Control) -> Option<ControlRange> {
     let level = Option<ControlRange>.Some(ControlRange { min: 0.0, max: MAX_GAIN, whole: false })
+    if id.is_macro() { return if find_macro(p, id).is_some() { .Some(ControlRange { min: 0.0, max: 1.0, whole: false }) } else { .None } }
     if id.track == 0 {
         if id.target == 0 { return if id.param == VOLUME { level } else { .None } }
         return range_in(p.main_effects, id)
@@ -91,8 +92,8 @@ priv fn range_in(chain: Vec<Device>, id: Control) -> Option<ControlRange> {
 }
 
 priv fn setting_range(kind: u32, index: u32) -> Option<ControlRange> {
-    // The notes of a plan have been through these already.
-    if catalog.is_note_effect(kind) || (kind == catalog.ROOM && !catalog.room_moves(index)) { return .None }
+    if kind == catalog.ROOM && !catalog.room_moves(index) { return .None }
+    if kind == catalog.HARDWARE && (index < catalog.HARDWARE_VALUES || index >= catalog.HARDWARE_NUMBERS) { return .None }
     if kind == PLUGIN { return .Some(ControlRange { min: 0.0, max: 1.0, whole: false }) }
     let .Some(x) = catalog.param(kind, index) else { return .None }
     .Some(ControlRange { min: x.min, max: x.max, whole: x.whole })
@@ -251,6 +252,7 @@ priv fn setting_of(d: Device, index: u32) -> Option<f64> {
 
 priv fn stored_value(p: Project, id: Control) -> Option<f64> {
     if limits_of(p, id).is_none() { return .None }
+    if find_macro(p, id) is .Some(m) { return .Some(m.value) }
     if id.track == 0 && id.target == 0 { return .Some(p.master_gain) }
     for d in p.main_effects { if d.id == id.target { return setting_of(d, id.param) } }
     let t: view Track = p.tracks[track_index(p, id.track) ?? return .None]
@@ -269,20 +271,26 @@ pub fn Session.hold(mut s: Session, id: Control, value: f64) -> Option<f64> {
     if s.held.find_index({ h => h.0 == id }) is .Some(i) {
         if s.held[i].1 == v { return .Some(v) }
         s.held[i] = (id, v)
+        if on_notes(s.p, id) { new_material(mut s) }
     } else {
         s.held.push((id, v))
         // The engine hears the hand only without the lane.
-        if s.lane(id).is_some() { new_material(mut s) }
+        if s.lane(id).is_some() || on_notes(s.p, id) { new_material(mut s) }
     }
     s.rev += 1
     .Some(v)
+}
+
+// Whether the control is a setting of an effect on notes. It changes the notes of the plan, which only a whole one has.
+priv fn on_notes(p: Project, id: Control) -> bool {
+    track_index(p, id.track) is .Some(i) && p.tracks[i].effects.view_of().any({ d => d.id == id.target && catalog.is_note_effect(d.kind) })
 }
 
 /// Ends `hold`: the lane has the say again.
 pub fn Session.let_go(mut s: Session, id: Control) {
     if !s.held.view_of().any({ h => h.0 == id }) { return }
     s.held.retain { h => h.0 != id }
-    if s.lane(id).is_some() { new_material(mut s) }
+    if s.lane(id).is_some() || on_notes(s.p, id) { new_material(mut s) }
     s.rev += 1
 }
 
@@ -290,17 +298,27 @@ pub fn Session.let_go(mut s: Session, id: Control) {
 priv fn with_held(p: Project, held: [(Control, f64)]) -> Project {
     let out = p.clone()
     for (id, value) in held {
-        if limits_of(out, id).is_none() { continue }
+        if !id.is_macro() || limits_of(out, id).is_none() { continue }
+        if id.track == 0 { put_lane(mut out.main_lanes, id, []) } else if track_index(out, id.track) is .Some(i) { put_lane(mut out.tracks[i].lanes, id, []) }
+        edit_macros(mut out, id.track, { mut macros => for m in mut macros { if m.slot == id.param - MACRO { m.value = value } } })
+    }
+    obey_macros(mut out)
+    for (id, value) in held {
+        if id.is_macro() || limits_of(out, id).is_none() { continue }
         if id.track == 0 {
             put_lane(mut out.main_lanes, id, [])
-            if id.target == 0 { out.master_gain = value }
-            for d in mut out.main_effects { if d.id == id.target { d.params[id.param.to_u64()] = value } }
+            put_main(mut out, id, value)
         } else if track_index(out, id.track) is .Some(i) {
             put_lane(mut out.tracks[i].lanes, id, [])
             put_control(mut out.tracks[i], id, value)
         }
     }
     out
+}
+
+priv fn put_main(mut p: Project, id: Control, value: f64) {
+    if id.target == 0 { p.master_gain = value; return }
+    for d in mut p.main_effects { if d.id == id.target { d.params[id.param.to_u64()] = value } }
 }
 
 priv fn put_control(mut t: Track, id: Control, value: f64) {
@@ -329,11 +347,11 @@ pub fn Session.thin_moves(s: Session, id: Control, xs: [Point], coarse: f64) -> 
 
 /// Writes runs of moves over the lane of a control, the later over the earlier. After a run the value goes back to the lane
 /// within `back` beats; with `keep` it stays where it is if no point follows. Without a lane the control had its stored
-/// value all along. Writes with the same `pass`, not 0, are one undo step unless another edit came between them. False
+/// value all along; a setting of a plugin, whose value only the plugin knows, had that of the first point. Writes with the same `pass`, not 0, are one undo step unless another edit came between them. False
 /// for an unknown control, no runs, points out of order or not finite, and in a full project.
 pub fn Session.write_moves(mut s: Session, id: Control, runs: [Vec<Point>], back: f64, keep: bool, pass: u64) -> bool {
     if runs.is_empty() || !runs.all({ xs => !xs.is_empty() && in_order(xs) }) || !(back >= 0.0) { return false }
-    let base = s.control_value(id) ?? return false
+    let base = s.control_value(id) ?? runs[0][0].value
     let joins = pass != 0 && s.wrote == pass
     s.wrote = pass
     let done = edit_lane(mut s, id) { old, r =>
@@ -536,6 +554,13 @@ priv fn ripple_lanes(mut p: Project, old: Project, edit: Ripple, from: f64, to: 
             l.points = tidy_points(r, xs)
         }
     }
+    each_original(mut p) { mut x =>
+        for l in mut x.lanes {
+            let xs = ripple_points(edit, l.points, from, to)
+            if xs[xs.len() - 1].beat > MAX_BEATS { fits = false }
+            l.points = tidy_points(ControlRange { min: 0.0, max: 1.0, whole: false }, xs)
+        }
+    }
     fits
 }
 
@@ -555,16 +580,19 @@ priv fn prune_lanes(mut p: Project) {
         if t.lanes.is_empty() { continue }
         let ids = [d.id for d in track_devices(t)]
         for x in t.sends.view_of() { ids.push(x.id) }
-        t.lanes.retain { l => l.target == 0 || has(ids, l.target) }
+        let slots = [MACRO + m.slot for m in t.macros.view_of()]
+        t.lanes.retain { l => if l.target == 0 { l.param < MACRO || has(slots, l.param) } else { has(ids, l.target) } }
     }
     if p.main_lanes.is_empty() { return }
     let ids = [d.id for d in p.main_effects]
-    p.main_lanes.retain { l => l.target == 0 || has(ids, l.target) }
+    let slots = [MACRO + m.slot for m in p.main_macros]
+    p.main_lanes.retain { l => if l.target == 0 { l.param < MACRO || has(slots, l.param) } else { has(ids, l.target) } }
 }
 
 priv fn lane_count(p: Project) -> u64 {
     let n = p.main_lanes.len()
     for t in p.tracks { n += t.lanes.len() }
+    for x in originals(p) { n += x.lanes.len() }
     n
 }
 
@@ -573,6 +601,7 @@ priv fn point_count(p: Project) -> u64 {
     let n: u64 = 0
     for l in p.main_lanes { n += l.points.len() }
     for t in p.tracks { for l in t.lanes { n += l.points.len() } }
+    for x in originals(p) { for l in x.lanes { n += l.points.len() } }
     n + line_points(p)
 }
 
@@ -601,9 +630,9 @@ priv fn check_lanes(p: Project, track: u32, lanes: Vec<Lane>) fails { LoadError 
     }
 }
 
-// The rows of the plan's lane table, each with its points. `devices` are the rows of the device table; a device that is
+// The rows of the plan's lane table, each with its points. `devices` are the ids and kinds of the device table; a device that is
 // not there has no automation.
-priv fn lane_rows(p: Project, devices: [Device]) -> Vec<([f64; 3], [Point])> {
+priv fn lane_rows(p: Project, devices: [(u32, u32)]) -> Vec<([f64; 3], [Point])> {
     let rows: Vec<([f64; 3], [Point])> = []
     let sends: u64 = 0
     for i in 0..p.tracks.len() + 1 {
@@ -611,12 +640,12 @@ priv fn lane_rows(p: Project, devices: [Device]) -> Vec<([f64; 3], [Point])> {
         let lanes: view Vec<Lane> = if main { p.main_lanes } else { p.tracks[i].lanes }
         for l in lanes {
             let send = if main { Option<u64>.None } else { p.tracks[i].sends.find_index({ x => x.id == l.target }) }
-            let device = devices.find_index({ d => d.id == l.target })
+            let device = devices.find_index({ d => d.0 == l.target })
             let (what, index): (f64, u64) = if l.target == 0 {
                 (0.0, i)
             } else if device is .Some(k) {
                 // The companion moves the settings of a plugin.
-                if devices[k].kind == PLUGIN { continue }
+                if devices[k].1 == PLUGIN { continue }
                 (1.0, k)
             } else if send is .Some(k) {
                 (2.0, sends + k)

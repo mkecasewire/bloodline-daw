@@ -108,7 +108,7 @@ test "a file from before plugins still opens" {
     let s = fixture()
     s.add_effect(1, catalog.DELAY, 0)
     let good = s.save()
-    let old = good.replace("\"version\":26", "\"version\":5").replace(",\"plugin\":null", "")
+    let old = good.replace("\"version\":$VERSION", "\"version\":5").replace(",\"plugin\":null", "")
     assert old.len() < good.len() - 10
     s.load(std.bytes.of_str(old))?
     assert s.save() == good
@@ -318,8 +318,8 @@ test "malformed imports and damaged replacement data cannot change the project" 
 test "version 10 VST3 tracks still play with their original id and state" {
     let (s, a, _) = plugged()
     assert s.set_plugin_state(a, "QUJD")
-    let old = s.save().replace("\"version\":26", "\"version\":10")
-        .replace(",\"vst2\":false,\"instrument\":false,\"replacement\":\"\",\"replacement_state\":\"\"", "")
+    let old = s.save().replace("\"version\":$VERSION", "\"version\":10")
+        .replace(",\"vst2\":false,\"instrument\":false,\"was_off\":false,\"replacement\":\"\",\"replacement_state\":\"\"", "")
     assert !old.contains("vst2")
     let copy = Session.new()
     copy.load(std.bytes.of_str(old))?
@@ -401,7 +401,7 @@ test "a cell goes through the plugins of its track, twice in a row, and then pla
     assert cell_words(s, plain, a).is_empty() && cell_words(s, id, 77).is_empty()
     // Not of the last plugin, another length, a missing cell, an id of a recording.
     let dry = planned(s)
-    let seconds = dry[dry.len() - 19]
+    let seconds = dry[dry.len() - 21]
     let sample = FIRST_RENDER + 5
     assert !s.set_cell_render(77, b, sample, seconds, true) && !s.set_cell_render(plain, b, sample, seconds, true) && !s.set_cell_render(id, b, 5, seconds, true)
     assert s.set_cell_render(id, a, sample, seconds, true) && s.set_cell_render(id, b, sample, seconds / 2.0, true)
@@ -409,7 +409,7 @@ test "a cell goes through the plugins of its track, twice in a row, and then pla
     // The song keeps its own sound, and only the reverb is left to play live.
     assert s.set_cell_render(id, b, sample, seconds, false) && s.cell_waits(id)
     let wet = planned(s)
-    assert plan_kinds(wet) == [reverb] && wet[wet.len() - 21] == sample.to_f64() && wet[wet.len() - 9] == 1.0
+    assert plan_kinds(wet) == [reverb] && wet[wet.len() - 23] == sample.to_f64() && wet[wet.len() - 10] == 1.0
     assert plan_clips(wet) == plan_clips(dry) && wet[13] != dry[13]
     assert s.set_cell_render(id, b, sample, seconds, true) && !s.cell_waits(id)
     assert s.set_cell_render(id, b, 0, 0.0, false) && planned(s)[20..] == dry[20..]
@@ -427,7 +427,7 @@ test "a cell of notes for a VST3 instrument becomes audio of the same length" {
     let dry = planned(s)
     assert s.set_cell_render(cell, id, FIRST_RENDER + 1, seconds, true)
     let wet = planned(s)
-    assert wet.len() == dry.len() - 4 && wet[wet.len() - 9..wet.len() - 6] == [FIRST_RENDER.to_f64() + 1.0, 0.0, 4.0]
+    assert wet.len() == dry.len() - 4 && wet[wet.len() - 10..wet.len() - 7] == [FIRST_RENDER.to_f64() + 1.0, 0.0, 4.0]
     // At another tempo it no longer fits, and one that plays once is not repeated.
     assert s.set_bpm(90.0) && planned(s).len() == dry.len() && s.cell_waits(cell)
     assert s.set_cell_once(row, 1, true) && cell_words(s, cell, id)[16] == 1.0
@@ -461,7 +461,10 @@ test "automation of a plugin's setting goes to the host in seconds, with the plu
     let knob = Control { track, target: id, param: 4000000000 }
     assert s.control_range(knob) == .Some(ControlRange { min: 0.0, max: 1.0, whole: false })
     // Only the plugin knows where its knob is.
-    assert s.control_value(knob) is .None && s.hold(knob, 0.5) is .None && !s.write_moves(knob, [[Point { beat: 0.0, value: 1.0 }]], 0.0, false, 0)
+    assert s.control_value(knob) is .None && s.hold(knob, 0.5) is .None
+    // A write starts its lane at the first point.
+    assert s.write_moves(knob, [[Point { beat: 2.0, value: 0.5 }, Point { beat: 4.0, value: 1.0 }]], 0.0, false, 0)
+    assert s.lane(knob) is .Some(w) && w.points[0].value == 0.5 && s.undo() && s.lane(knob).is_none()
     let before = planned(s)
     s.name_setting(knob, "Cutoff")
     assert s.set_lane_points(knob, [Point { beat: 0.0, value: 0.25 }, Point { beat: 4.0, value: 7.0 }])
@@ -493,4 +496,68 @@ test "a clip takes a plugin's automation only to a track with the same plugin" {
     assert s.lane(Control { track: to, target: wrong, param: 7 }).is_none()
     let l = s.lane(Control { track: to, target: right, param: 7 }) ?? return
     assert l.value_at(0.25) == 0.5
+}
+
+priv fn key_input_of(s: Session, device: u32) -> Vec<f64> {
+    let none: [f64; 0] = []
+    let out = Vec.filled<f64>(s.plugin_key_input(device, mut none[..]), 0.0)
+    let _ = s.plugin_key_input(device, mut out)
+    out
+}
+
+priv fn rows_of(s: Session) -> Vec<PluginRow> {
+    std.json.decode<Vec<PluginRow>>(s.plugin_list()) catch { std.json.Bad { .. } => [] }
+}
+
+test "a plugin listens to another track, which is worked out alone, at full level and up to where it listens" {
+    let (s, a, b) = plugged()
+    let ducked = s.add_plugin(2, ID, "Pro-C 2", "FabFilter", 99) ?? 0
+    assert key_input_of(s, ducked).is_empty() && s.key_choices(ducked) == [1u32, 3]
+    s.set_track_gain(1, 0.25)
+    s.set_track_solo(2, true)
+    assert s.set_device_key(ducked, 1, true)
+    let before = key_input_of(s, ducked)
+    assert before[8] == 1.0 && before[21] == 1.0 && plan_kinds(before).is_empty()
+    assert plan_clips(before) == [(0.0, c.sample.to_f64()) for c in s.project().clips if c.track == 1]
+    // After its effects, the last plugin there stands for all that comes before.
+    assert s.set_render(b, FIRST_RENDER + 6, 9.0)
+    assert s.set_device_key(ducked, 1, false)
+    let after = key_input_of(s, ducked)
+    assert plan_kinds(after) == [catalog.REVERB.to_f64()] && plan_clips(after) == [(0.0, FIRST_RENDER.to_f64() + 6.0)]
+    let rows = rows_of(s)
+    assert [r.device for r in rows] == [a, b, ducked] && [r.key for r in rows] == [0, 0, 1]
+    // The other track comes first.
+    assert rows[2].level > rows[0].level && rows[0].level == rows[1].level && !rows[2].bus
+    // The sound that goes through the plugin itself does not change.
+    assert !plan_clips(input_of(s, ducked)).is_empty() && input_of(s, ducked)[8] == 1.0
+    assert !s.set_device_key(a, 2, false)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.save() == s.save() && rows_of(copy)[2].key == 1
+    s.delete_track(1)
+    assert rows_of(s)[0].key == 0 && key_input_of(s, ducked).is_empty()
+}
+
+test "a plugin on a group or Main can listen, an instrument cannot" {
+    let s = fixture()
+    let main = s.add_plugin(0, ID, "Pro-C 2", "", 99) ?? 0
+    let keys = s.set_plugin_instrument(1, ID, "Keys", "") ?? 0
+    assert s.set_device_key(main, 2, false) && key_input_of(s, main)[8] == 1.0
+    assert !s.set_device_key(keys, 2, false) && s.key_choices(keys).is_empty()
+}
+
+test "an own effect in front of a plugin follows its track there too, unheard" {
+    let s = fixture()
+    assert s.add_clip(1, 1, 0.0).is_some() && s.add_clip(2, 1, 0.0).is_some()
+    let own = s.add_effect(1, catalog.COMPRESSOR, 99) ?? 0
+    let plugin = s.add_plugin(1, ID, "Pro-Q 3", "", 99) ?? 0
+    let other = s.add_plugin(2, ID, "Pro-Q 3", "", 99) ?? 0
+    let alone = input_of(s, plugin)
+    assert s.set_device_key(own, 2, false)
+    let both = input_of(s, plugin)
+    // The track, a silent group and the other one in it.
+    assert alone[8] == 1.0 && both[8] == 3.0 && plan_clips(both).len() == 2
+    assert s.set_render(other, FIRST_RENDER + 9, 1.0)
+    assert [c.1 for c in plan_clips(input_of(s, plugin))] == [1.0, FIRST_RENDER.to_f64() + 9.0]
+    assert rows_of(s)[0].level > rows_of(s)[1].level
 }

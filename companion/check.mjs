@@ -3,18 +3,20 @@
 // Elsewhere than on Windows, WINE names the program that runs it. It pairs a page of its own and leaves that pairing behind.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { userInfo } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { connectCompanion } from '../web/companion.js'
+import { clockIn, clockOf } from '../web/plugin-clock.js'
 
 const [exe, wanted = 'Rude'] = process.argv.slice(2)
 const { WINE } = process.env
 const drive = join(process.env.WINEPREFIX ?? join(process.env.HOME ?? '', '.wine'), 'drive_c')
 const run = (program, ...words) => (WINE ? [WINE, [program, ...words]] : [program, words])
-// As on a computer where no page has asked for Live sets yet.
-rmSync(join(WINE ? join(drive, 'users', userInfo().username, 'AppData/Local') : process.env.LOCALAPPDATA, 'Bloodline Companion/sets.txt'), { force: true })
+// As on a computer where no page has asked for Live sets or folders yet.
+for (const kept of ['sets.txt', 'folders.txt'])
+  rmSync(join(WINE ? join(drive, 'users', userInfo().username, 'AppData/Local') : process.env.LOCALAPPDATA, 'Bloodline Companion', kept), { force: true })
 const app = spawn(...run(exe, '--log'), { stdio: ['ignore', 'pipe', 'ignore'] })
 process.on('exit', () => app.kill())
 let codes = []
@@ -113,6 +115,14 @@ rmSync(setsFolder, { recursive: true, force: true })
 for (const inside of ['Söng Project', 'AppData']) mkdirSync(join(setsFolder, inside), { recursive: true })
 for (const name of ['Söng Project/Söng {1}.als', 'Söng Project/notes.txt', 'AppData/Hidden.als']) writeFileSync(join(setsFolder, name), set)
 writeFileSync(join(setsFolder, 'fake.als'), 'a password, not a set')
+// The music folder comes first, however deep a set is in there, and then what lies high on a drive before what lies deep.
+const musicFolder = join(WINE ? join(drive, 'users', userInfo().username) : process.env.USERPROFILE, 'Music/bloodline-check')
+const [inMusic, high, deep] = ['bloodline-check/1/2/3/4/5/Music.als', 'high.als', '0/1/2/3/4/5/6/deep.als']
+rmSync(musicFolder, { recursive: true, force: true })
+for (const path of [join(musicFolder, '..', inMusic), join(setsFolder, high), join(setsFolder, deep)]) {
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, set)
+}
 assert.ok(companion.sets)
 const press = (what) => new Promise((resolve) => spawn(...run(join(dirname(exe), 'Answer.exe'), what)).on('exit', (code) => resolve(assert.equal(code, 0, `nothing to press: ${what}`))))
 const refused = /may not look for sets/
@@ -131,12 +141,17 @@ await assert.rejects(companion.file(setPath), /no such audio file/, 'after a no'
 step('Live sets are neither listed nor read until the user allows it')
 await press('tick')
 const sets = []
+const started = Date.now()
 const search = companion.findSets((files) => sets.push(...files))
-await until(() => sets.some((one) => one.path === setPath) && sets.some((one) => one.path.endsWith('/fake.als')), 240_000)
+const at = (end) => sets.findIndex((one) => one.path.endsWith(`/${end}`))
+await until(() => sets.some((one) => one.path === setPath) && [inMusic, high, 'fake.als'].every((end) => at(end) >= 0), 240_000)
+const seconds = ((Date.now() - started) / 1000).toFixed(1)
 await companion.stopSets()
 await search
-const mine = sets.filter((one) => one.path.startsWith(setsShown))
-assert.deepEqual(mine.map((one) => one.path).sort(), [setPath, `${setsShown}/fake.als`].sort())
+assert.ok(at(inMusic) < at(high) && (at(deep) < 0 || at(high) < at(deep)), 'likely places come first')
+assert.equal(new Set(sets.map((one) => one.path)).size, sets.length, 'nothing is listed twice')
+const mine = sets.filter((one) => one.path.startsWith(setsShown) && !one.path.endsWith(deep))
+assert.deepEqual(mine.map((one) => one.path).sort(), [setPath, `${setsShown}/fake.als`, `${setsShown}/${high}`].sort())
 const first = mine.find((one) => one.path === setPath)
 assert.equal(first.size, set.length)
 assert.ok(Math.abs(first.time - Date.now()) < 600_000)
@@ -146,7 +161,50 @@ await press('tick')
 await assert.rejects(companion.file(setPath), /no such audio file/, 'switched off again')
 await assert.rejects(companion.findSets(nobody), refused)
 rmSync(setsFolder, { recursive: true })
-step('Live sets are found, nothing else is listed, and it can be switched off again')
+rmSync(musicFolder, { recursive: true })
+step(`Live sets are found in ${seconds} s, likely places first, nothing else is listed, and it can be switched off again`)
+
+// ---- Folders of sounds that the user chooses
+const [near, nearShown] = [`${folder}-packs`, `${shown}-packs`]
+rmSync(near, { recursive: true, force: true })
+mkdirSync(join(near, 'Packs/Ünï (1)/Deep'), { recursive: true })
+mkdirSync(join(near, 'Packs 2'))
+for (const name of ['Packs/Ünï (1)/Deep/{kick}  1.WAV', 'Packs/loose.wav', 'Packs/notes.txt', 'Packs/fake.wav', 'Packs 2/other.wav', 'outside.wav']) writeFileSync(join(near, name), name.includes('fake') ? 'a password, not audio' : wave)
+// Links lead out of the folder: one to a file and one to a folder. Windows makes the first for administrators only.
+const links = []
+for (const [to, name, kind] of [['outside.wav', 'link.wav', 'file'], ['Packs 2', 'linked', 'junction']]) {
+  try {
+    symlinkSync(join(near, to), join(near, 'Packs', name), kind)
+    links.push(name === 'linked' ? 'linked/other.wav' : name)
+  } catch (error) {
+    console.log(`    no link was made: ${error.code}`)
+  }
+}
+assert.ok(companion.folders)
+const stranger3 = await connectCompanion({ Socket: page })
+await assert.rejects(stranger3.chooseFolder(), /not paired/)
+stranger3.end()
+const [nothing, second2] = await Promise.all([companion.chooseFolder(), assert.rejects(companion.chooseFolder(), /already asking/), press('cancel')])
+assert.deepEqual([nothing, second2], [undefined, undefined])
+const [packs] = await Promise.all([companion.chooseFolder(), press(`${nearShown}/Packs`.replaceAll('/', '\\'))])
+assert.equal(packs.name, 'Packs')
+assert.match(packs.id, /^[0-9a-f]{32}$/)
+const listed = []
+await companion.samples(packs.id, (paths) => listed.push(...paths))
+assert.deepEqual(listed.filter((path) => path !== 'link.wav').sort(), ['fake.wav', 'loose.wav', 'Ünï (1)/Deep/{kick}  1.WAV'])
+const buried = await companion.sample(packs.id, 'Ünï (1)/Deep/{kick}  1.WAV')
+assert.ok(wave.equals(Buffer.from(await buried.arrayBuffer())))
+const noes = new Set()
+for (const path of ['../outside.wav', '../Packs 2/other.wav', 'Ünï (1)/../loose.wav', `${nearShown}/outside.wav`, '/outside.wav', '//127.0.0.1/c$/x.wav', 'notes.txt', 'fake.wav', 'none.wav', '', ...links])
+  await companion.sample(packs.id, path).then(() => assert.fail(`${path} was read`), (error) => noes.add(error.message))
+await companion.sample('0'.repeat(32), 'loose.wav').catch((error) => noes.add(error.message))
+assert.deepEqual([...noes], ['There is no such audio file on this computer'])
+await press('take')
+await until(() => companion.sample(packs.id, 'loose.wav').then(() => false, () => true))
+await assert.rejects(buried.arrayBuffer(), /no such audio file/, 'also in the middle of a file')
+await assert.rejects(companion.samples(packs.id, nobody), /Choose this folder again/)
+rmSync(near, { recursive: true })
+step(`a chosen folder is listed and read, nothing beside it is (links tried: ${links.length}), and it can be taken back`)
 
 // ---- Plugins
 const list = await until(async () => {
@@ -259,6 +317,37 @@ if (rude && companion.settings) {
   for (const wrong of [[[3000, 1]], [[0, 1.5]], [[0, NaN]], [[5, 1], [5, 0]]]) await assert.rejects(lead(wrong), /not right/)
   await companion.close(number)
   step('settings are listed by name and follow lines exactly')
+
+  // A hand on the knob in the window, which `follow` leaves alone until it lets go.
+  assert.ok(companion.hands)
+  const { plugin: hand } = await companion.open(rude.id, 48000)
+  const say = (word) => companion.setState(hand, new TextEncoder().encode(word))
+  const told = (event) => events.filter((e) => e.plugin === hand && e.event === event)
+  const knobs = async () => (await companion.settingsOf(hand)).slice(0, 2).map((x) => x.value)
+  await companion.follow(hand, [{ setting: 1, value: 0.25 }, { setting: 2, value: 0.75 }, { setting: 77777, value: 1 }])
+  await until(async () => (await knobs()).join() === '0.25,0.75')
+  // Showing a lane does not change the sound.
+  near((await companion.process(hand, { left: ones, right: ones, at: 0, ...place })).left, () => 0.5)
+  await say('touch')
+  const [edit] = await until(() => told('edit').length && told('edit'))
+  assert.deepEqual(told('touch'), [{ event: 'touch', plugin: hand, setting: 1, value: 0.25 }])
+  assert.deepEqual([edit.setting, edit.value], [1, 0.9])
+  await companion.follow(hand, [{ setting: 1, value: 0.1 }, { setting: 2, value: 0.3 }])
+  await until(async () => (await knobs()).join() === '0.9,0.3')
+  await say('polite')
+  await until(() => told('release').length === 1)
+  await companion.follow(hand, [{ setting: 1, value: 0.1 }])
+  await until(async () => (await knobs()).join() === '0.1,0.3')
+  assert.equal(told('edit').length, 1)
+  // A plugin whose sound hears its window gets its lane again after that.
+  await say('shared')
+  const level = () => companion.process(hand, { left: ones, right: ones, at: 0, ...place, moves: [{ at: 0, setting: 1, value: 0.75 }] })
+  near((await level()).left, () => 0.75)
+  await companion.follow(hand, [{ setting: 1, value: 0.2 }])
+  await until(async () => (await knobs())[0] === 0.2)
+  near((await level()).left, () => 0.75)
+  await companion.close(hand)
+  step('it tells what a hand does in a window, and moves the other knobs there')
 }
 
 // The instrument next to it says exactly when its keys are down.
@@ -287,8 +376,68 @@ if (keys) {
   // They stay there until the next move.
   assert.equal((await press([])).left[1999], 0.75)
   assert.equal((await turn([[bend, 0, 0.5], [modulation, 0, 0]])).left[1999], 0.25)
+  // Pressure is controller 128, and goes the same way. The test instrument takes it away.
+  const pressure = 2 ** 31 + 128
+  const pressed = await turn([[pressure, 0, 0], [pressure, 1000, 0.125]])
+  assert.deepEqual([0, 500, 1000, 1999].map((i) => pressed.left[i]), [0.25, 0.1875, 0.125, 0.125])
   await companion.close(number)
-  step('it follows the bend and modulation wheels exactly')
+  step('it follows the bend and modulation wheels and the pressure of the keyboard exactly')
+}
+
+// One plugin takes its second input away from its first, and says -1 while that is off.
+for (const name of ['Listener', 'Mono Listener']) {
+  const listener = list.plugins.find((p) => p.name === name)
+  if (!listener) continue
+  assert.ok(companion.sides && !plugin.side)
+  const { plugin: number, side } = await companion.open(listener.id, 48000)
+  assert.equal(side, true)
+  const [main, left, right] = [noise.subarray(0, 3000), noise.subarray(5000, 8000), noise.subarray(9000, 12000)]
+  const hear = (more) => companion.process(number, { left: main, right: main, at: 0, ...place, ...more })
+  assert.ok((await hear({ side: [left, right] })).left.every((x) => x === -1))
+  await companion.listen(number, true)
+  const heard = await hear({ side: [left, right], moves: [{ at: 0, setting: 1, value: 0.5 }], notes: [{ at: 5, key: 1, velocity: 1 }] })
+  const mono = name !== 'Listener'
+  for (let i = 0; i < 3000; i++) {
+    const [a, b] = mono ? [(left[i] + right[i]) / 2, (left[i] + right[i]) / 2] : [left[i], right[i]]
+    assert.ok(Math.abs(heard.left[i] - main[i] + a) < 1e-6 && Math.abs(heard.right[i] - main[i] + b) < 1e-6, `frame ${i}`)
+  }
+  assert.deepEqual((await hear({})).left, main.slice(), 'silence without a second input')
+  await companion.listen(number, false)
+  assert.ok((await hear({})).left.every((x) => x === -1))
+  await companion.close(number)
+}
+await assert.rejects(companion.listen(plugin.plugin, true), /no second input/)
+step('a second input arrives on its exact frames')
+
+const clock = list.plugins.find((p) => p.name === 'Clock')
+if (clock) {
+  const { plugin: number } = await companion.open(clock.id, 48000)
+  // 120, at beat 2 in 90, and from beat 4 on up to 180 at beat 8. In 4, and in 3 from beat 4 on.
+  const head = Array(20).fill(0)
+  Object.assign(head, { 1: 120, 2: 4 })
+  const words = [3, 1, 2, 90, 0, 4, 90, 0, 8, 180, 1, 4, 3]
+  head[14] = 1 + words.length
+  const song = clockOf(Float64Array.from([...head, ...words]))
+  const blank = new Float32Array(60000)
+  let worst = 0
+  for (const at of [0, 60000, 120000, 180000]) {
+    const { left, right } = await companion.process(number, { left: blank, right: blank, at, ...place, moves: clockIn(song, at, blank.length, 48000) })
+    for (let i = 0; i < blank.length; i++) {
+      const now = (at + i) / 48000
+      const glide = 1 + (2 * 60) / 90
+      const top = glide + (60 / 22.5) * Math.log(2)
+      const [tempo, beat] = now < 1 ? [120, now * 2] : now < glide ? [90, 2 + (now - 1) * 1.5] : now < top ? [90 * Math.exp((22.5 * (now - glide)) / 60), 4 * Math.exp((22.5 * (now - glide)) / 60)] : [180, 8 + (now - top) * 3]
+      const inBar = beat < 4 ? beat : (beat - 4) % 3
+      const off = Math.abs(right[i] * 100 - inBar)
+      worst = Math.max(worst, Math.min(off, 3 - off))
+      // A gliding tempo is steady within 512 frames.
+      assert.ok(Math.abs(left[i] * 1000 - tempo) < 0.8, `frame ${at + i}: ${left[i] * 1000}, not ${tempo}`)
+    }
+  }
+  assert.ok(worst < 0.0005, `${worst} beats`)
+  await assert.rejects(companion.process(number, { left: blank, right: blank, at: 0, ...place, moves: clockIn(song, 0, 100, 48000).slice(1) }), /not right/)
+  await companion.close(number)
+  step(`the tempo, the beat and the bar are right on every frame, to ${worst.toFixed(6)} beats`)
 }
 
 await companion.close(second.plugin)
@@ -305,4 +454,18 @@ await assert.rejects(guesser.enterCode(right), /not right/)
 await assert.rejects(guesser.showCode(), /minute/)
 guesser.end()
 step('five wrong codes end pairing for a while')
+
+// ---- Started by its address, as the page does it, with words behind it that must not matter
+const windows = (...words) => new Promise((resolve) => spawn(...run(...words), { stdio: 'ignore' }).on('exit', resolve))
+const quit = () => windows('taskkill', '/f', '/im', basename(exe))
+await quit()
+await until(async () => !(await connectCompanion({ Socket: page })))
+// Wine does not look at addresses that are registered for one user.
+const address = 'Software\\Classes\\bloodline-companion'
+if (WINE) await windows('reg', 'copy', `HKCU\\${address}`, `HKLM\\${address}`, '/s', '/f')
+await windows('cmd', '/c', 'start', 'bloodline-companion:--helper')
+const again = await until(() => connectCompanion({ Socket: page }))
+again.end()
+await quit()
+step('the address that it registers starts it')
 process.exit()

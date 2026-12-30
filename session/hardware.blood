@@ -1,0 +1,151 @@
+/// Synths and drum machines outside the computer. Their notes stay out of the engine; the host sends them over MIDI.
+namespace session
+
+/// Longest name of a MIDI output, in bytes.
+pub const MAX_PORT_NAME: u64 = 256
+
+/// Where a hardware synth is.
+@derive(Eq, std.Json)
+pub struct Outlet {
+    /// The name of its MIDI output, empty until one is chosen.
+    pub port: str = ""
+    /// What its controllers are called, in order. Those without a name may be missing at the end.
+    pub names: Vec<str> = []
+}
+
+@derive(std.Json)
+priv struct HardwareSong {
+    // In seconds; both 0 while the loop is off.
+    loop_start: f64
+    loop_end: f64
+    tracks: Vec<HardwareRow>
+}
+
+@derive(std.Json)
+priv struct HardwareRow {
+    track: u32
+    device: u32
+    name: str
+    port: str
+    // Whether mute, solo and groups let it be heard.
+    heard: bool
+    // As in `catalog`.
+    settings: Vec<f64>
+    // Start, end, key and velocity of each note by turns, in seconds.
+    notes: Vec<f64>
+    moves: Vec<HardwareMove>
+    cells: Vec<HardwareCell>
+}
+
+@derive(std.Json)
+priv struct HardwareMove {
+    // 0 bend, 1 modulation, 2 to 9 the controllers, 10 the pressure of the keys.
+    what: u32
+    // Time and value by turns.
+    points: Vec<f64>
+}
+
+// Like the row of a track, but in beats from the beginning of the cell.
+@derive(std.Json)
+priv struct HardwareCell {
+    cell: u32
+    beats: f64
+    once: bool
+    notes: Vec<f64>
+    moves: Vec<HardwareMove>
+}
+
+/// Whether the track plays a synth outside the computer, so that its notes make no sound here.
+pub fn Track.plays_outside(t: Track) -> bool { t.instrument is .Some(d) && d.on && d.kind == catalog.HARDWARE }
+
+priv fn valid_outlet(d: Device) -> bool {
+    let .Some(x) = d.outlet else { return d.kind != catalog.HARDWARE }
+    d.kind == catalog.HARDWARE && x.port.len() <= MAX_PORT_NAME && x.names.len() <= catalog.HARDWARE_CONTROLLERS.to_u64()
+        && x.names.view_of().all({ n => n.len() <= MAX_NAME })
+}
+
+priv fn on_hardware(p: Project, id: Control) -> bool {
+    track_index(p, id.track) is .Some(i) && p.tracks[i].instrument is .Some(d) && d.id == id.target && d.kind == catalog.HARDWARE
+}
+
+/// Chooses the MIDI output and the names of the controllers of a hardware synth, as one undo step. Longer names are cut.
+/// False for another device.
+pub fn Session.set_outlet(mut s: Session, id: u32, outlet: Outlet) -> bool {
+    if !(s.device(id) is .Some(d) && d.kind == catalog.HARDWARE) { return false }
+    let port = outlet.port[0..outlet.port.floor_char_boundary(std.num.min(outlet.port.len(), MAX_PORT_NAME))].clone()
+    let names = [clean_name(n) ?? "" for n in outlet.names]
+    names.truncate(catalog.HARDWARE_CONTROLLERS.to_u64())
+    while names.len() > 0 && names[names.len() - 1].is_empty() { names.truncate(names.len() - 1) }
+    edit_device(mut s, id) { mut d => d.outlet = .Some(Outlet { port: port.clone(), names: names.clone() }) }
+}
+
+// The place of a curve of `Wheels` among the moves: the pressure stands behind the controllers.
+priv fn wheel_move(param: u32) -> u32 { if param == 2 { 2 + catalog.HARDWARE_CONTROLLERS } else { param } }
+
+priv fn flat(rows: [[f64; 4]]) -> Vec<f64> {
+    let all = Vec.with_capacity<f64>(rows.len * 4)
+    for r in rows { for x in r { all.push(x) } }
+    all
+}
+
+/// What the host sends to hardware synths, as JSON: for each track that plays one its settings, notes, wheels and automated
+/// controllers in seconds of the song, and its launcher cells in beats. Empty if there is no such track.
+pub fn Session.hardware(s: Session) -> str {
+    let played = [t.id for t in s.p.tracks if t.plays_outside() && !t.plays_frozen(s.p.bpm)]
+    if played.is_empty() { return "" }
+    let audible = heard(s.p, targets(s.p))
+    // Only these tracks, so that a large song costs nothing more.
+    let p = empty_project()
+    p.bpm = s.p.bpm.clone()
+    p.beats_per_bar = s.p.beats_per_bar.clone()
+    p.throws = s.p.throws
+    p.tracks = [Track { lanes: track_heard_lanes(t), ..t.clone() } for t in s.p.tracks if has(played, t.id)]
+    p.clips = [c.clone() for c in s.p.clips if has(played, c.track)]
+    p.cells = [c.clone() for c in s.p.cells if has(played, c.track)]
+    let take = s.take.clone() ?? Take {}
+    let notes = note_rows(s.lists, p, take, p.heard_ends())
+    let wheels = wheel_rows(s.lists, p, take)
+    let cell_notes = cell_rows(s.lists, p, take)
+    let cell_wheels = cell_wheel_rows(s.lists, p, take)
+    let rows: Vec<HardwareRow> = []
+    for i in 0..p.tracks.len() {
+        let t: view Track = p.tracks[i]
+        let .Some(d) = t.instrument else { continue }
+        let moves: Vec<HardwareMove> = []
+        for w in wheels { if w.track == i { moves.push(HardwareMove { what: wheel_move(w.param.to_u32()), points: seconds_of(w.points, p.bpm) }) } }
+        for l in t.lanes { if l.target == d.id { moves.push(HardwareMove { what: 2 + l.param - catalog.HARDWARE_VALUES, points: seconds_of(l.points, p.bpm) }) } }
+        let cells: Vec<HardwareCell> = []
+        let place: u64 = 0
+        for c in p.cells {
+            if take.covers(c.track) { continue }
+            place += 1
+            if c.track != t.id { continue }
+            let .Some(x) = c.clip else { continue }
+            if list_index(s.lists, x.sample).is_none() { continue }
+            let turns: Vec<HardwareMove> = []
+            for (at, param, points) in cell_wheels { if at == place - 1 { turns.push(HardwareMove { what: wheel_move(param.to_u32()), points: beats_of(points) }) } }
+            cells.push(HardwareCell { cell: x.id, beats: x.dur, once: x.once, notes: flat(cell_notes[place - 1]), moves: turns })
+        }
+        rows.push(HardwareRow {
+            track: t.id, device: d.id, name: t.name.clone(), port: if d.outlet is .Some(x) { x.port.clone() } else { "" }
+            heard: audible[track_index(s.p, t.id) ?? 0], settings: d.params.clone(), notes: flat(notes[i]), moves, cells
+        })
+    }
+    let looped = s.p.loop_on && s.p.loop_end > s.p.loop_start
+    std.json.encode(HardwareSong {
+        loop_start: if looped { beats_to_seconds(s.p.loop_start, p.bpm) } else { 0.0 }
+        loop_end: if looped { beats_to_seconds(s.p.loop_end, p.bpm) } else { 0.0 }, tracks: rows
+    })
+}
+
+priv fn seconds_of(points: [Point], bpm: Tempo) -> Vec<f64> {
+    let all: Vec<f64> = []
+    for x in points { all.push(beats_to_seconds(x.beat, bpm)); all.push(x.value) }
+    all
+}
+
+priv fn beats_of(points: [Point]) -> Vec<f64> {
+    let all: Vec<f64> = []
+    for x in points { all.push(x.beat); all.push(x.value) }
+    all
+}

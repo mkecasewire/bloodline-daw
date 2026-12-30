@@ -397,6 +397,7 @@ function createQuadPainter(ctx, frame, data, fbClipCount, field, pointerFocus, s
   // Canvas expects straight sRGB; the GPU records contain premultiplied linear color.
   const color = p => decodePremulColor(data, p)
   // Bloodline: waveforms are thousands of plain rectangles, so square, unshadowed quads skip save, clip and roundRect.
+  let lastInk = null
   const inks = new Map()
   const ink = p => {
     const key = data.getBigUint64(p, true)
@@ -424,11 +425,13 @@ function createQuadPainter(ctx, frame, data, fbClipCount, field, pointerFocus, s
       l = Math.max(l, cx); t = Math.max(t, cy); r = Math.min(r, cx + cw); b = Math.min(b, cy + ch)
       if (r > l && b > t) ctx.fillRect(l, t, r - l, b - t)
     }
-    ctx.fillStyle = ink(p + QUAD.fill)
+    const css = ink(p + QUAD.fill)
+    // Firefox reads the text of a colour again each time it is set.
+    if (css !== lastInk) ctx.fillStyle = lastInk = css
     fill(x, y, x + w, y + h)
     const edge = Math.min(finiteNonNeg(half(p + QUAD.border)), w / 2, h / 2)
     if (edge > 0) {
-      ctx.fillStyle = ink(p + QUAD.secondInk)
+      ctx.fillStyle = lastInk = ink(p + QUAD.secondInk)
       fill(x, y, x + w, y + edge)
       fill(x, y + h - edge, x + w, y + h)
       fill(x, y + edge, x + edge, y + h - edge)
@@ -436,7 +439,9 @@ function createQuadPainter(ctx, frame, data, fbClipCount, field, pointerFocus, s
     }
     return true
   }
-  return function drawOne(p, flags) {
+  // `goesOn` says that nothing else was painted since the last one.
+  return function drawOne(p, flags, goesOn = false) {
+    if (!goesOn) lastInk = null
     if ((field || pointerFocus) && isSuppressedQuad(data, p, field, pointerFocus)) return
     const x = data.getFloat32(p + QUAD.rect, true)
     const y = data.getFloat32(p + QUAD.rect + 4, true)
@@ -444,6 +449,7 @@ function createQuadPainter(ctx, frame, data, fbClipCount, field, pointerFocus, s
     const h = data.getFloat32(p + QUAD.rect + 12, true)
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h) || !(w > 0 && h > 0)) return
     if (drawPlain(p, flags, x, y, w, h)) return // Bloodline
+    lastInk = null
     const kind = data.getUint32(p + QUAD.kind, true)
     const radii = [
       finiteNonNeg(half(p + QUAD.radii)),
@@ -1169,7 +1175,7 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
       const emitQuads = (qOrder, start, n) => {
         for (let k = 0; k < n; k++) {
           const p = qOrder ? qOrder[start + k] : (start + k) * STRIDE.quad
-          drawQuad(p, data.getUint32(p + QUAD.flags, true))
+          drawQuad(p, data.getUint32(p + QUAD.flags, true), k > 0)
         }
       }
       const emitStrokes = (sOrder, start, n) => {
@@ -1346,9 +1352,23 @@ function baseline(ink, font) {
   return drop
 }
 
+// Bloodline: Blood lays texts out by the widths of a common interface font. Where the system's font is wider, as DejaVu Sans
+// on many Linux computers, letters would be cut off. Such a font is drawn narrower, by its width over many letters.
+const SAMPLE = 'Space plays from the start marker. Export audio, Tracks 0123456789'
+const SAMPLE_WIDTH = { 300: 32, 400: 32.7, 500: 33.1, 600: 33.4, 700: 33.8 } // For a size of 1.
+const narrows = new Map()
+function narrowing(ink, font, size) {
+  let part = narrows.get(font)
+  if (part === undefined) {
+    const usual = SAMPLE_WIDTH[font.slice(0, 3)] * size
+    narrows.set(font, part = font.includes('monospace') ? 1 : Math.min(1, usual / ink.measureText(SAMPLE).width))
+  }
+  return part
+}
+
 // Bloodline: whether all of a text lies in its box and in its clip. Its size is remembered.
 const sizes = new Map()
-function fitsIn(ink, font, text, tx, ty, room, { align, x, y, w, h, bounds: [cx, cy, cw, ch] }) {
+function fitsIn(ink, font, text, tx, ty, room, narrow, { align, x, y, w, h, bounds: [cx, cy, cw, ch] }) {
   const key = `${font}|${align}|${text}`
   let size = sizes.get(key)
   if (!size) {
@@ -1357,7 +1377,7 @@ function fitsIn(ink, font, text, tx, ty, room, { align, x, y, w, h, bounds: [cx,
     if (sizes.size > 4000) sizes.clear()
     sizes.set(key, size)
   }
-  const left = tx - size[0] - room, top = ty - size[1] - room, right = tx + size[2] + room, bottom = ty + size[3] + room
+  const left = tx - size[0] * narrow - room, top = ty - size[1] - room, right = tx + size[2] * narrow + room, bottom = ty + size[3] + room
   if (!(left >= x && top >= y && right <= x + w && bottom <= y + h)) return false
   return (cx === 0 && cy === 0 && cw === 0 && ch === 0) || (left >= cx && top >= cy && right <= cx + cw && bottom <= cy + ch)
 }
@@ -1374,7 +1394,9 @@ function paintRun(ink, r, scale) {
   const tx = x + (align & 3) * w / 2
   const cy = Math.floor((y + h / 2 + baseline(ink, font)) * scale + 0.01) / scale
   // Bloodline: a clip costs more than the text, so only a text that does not fit gets one.
-  if (scaleY === 1 && !sanitizeRadii(radii) && fitsIn(ink, font, text, tx, cy, 1 / scale, r)) return ink.fillText(text, tx, cy)
+  const narrow = narrowing(ink, font, size)
+  const fits = scaleY === 1 && !sanitizeRadii(radii) && fitsIn(ink, font, text, tx, cy, 1 / scale, narrow, r)
+  if (fits && narrow === 1) return ink.fillText(text, tx, cy)
   ink.save()
   try {
     const clipState = clip(ink, bounds, radii)
@@ -1390,10 +1412,10 @@ function paintRun(ink, r, scale) {
       ink.rect(x, y, w, h)
       ink.clip()
     }
-    if (scaleY !== 1) {
-      ink.translate(0, cy)
-      ink.scale(1, scaleY)
-      ink.fillText(text, tx, 0)
+    if (scaleY !== 1 || narrow !== 1) {
+      ink.translate(tx, cy)
+      ink.scale(narrow, scaleY)
+      ink.fillText(text, 0, 0)
     } else {
       ink.fillText(text, tx, cy)
     }

@@ -53,11 +53,14 @@ one. Never change or replace the songs of versions that are in main: people have
 
 Everything must pass before you hand work back. Say in the pull request what you ran and what you could not run.
 
+GitHub only builds a pull request and runs the Node tests. The maintainer joins finished ones and gives the one that carries
+them the label `round`, which adds the package tests, the browsers, the sound check and the benchmark.
+
 ## Attack the file readers
 
 After a change to a file reader or a wasm export, run `node tools/fuzz.mjs [target] [--seconds n] [--seed n]`. It feeds
 damaged files and hostile numbers to the built code, so run `node tools/build.mjs` first. The targets are `project`,
-`plan`, `app`, `engine`, `flac`, `midi`, `wave` and `ableton`; without one, all run for 10 seconds each.
+`plan`, `app`, `engine`, `flac`, `midi`, `wave`, `ableton` and `sampled`; without one, all run for 10 seconds each.
 
 - A failure is a trap, a call of more than two seconds, too much memory, output that is not finite, or a refused load
   that changed the project. It is made smaller and saved in `out/fuzz/`, with the command that repeats it.
@@ -65,6 +68,14 @@ damaged files and hostile numbers to the built code, so run `node tools/build.mj
   that line together with the fix.
 - A new export goes in `CALLS` in `tools/fuzz/targets.mjs`; a new reader goes in `tools/fuzz/readers.blood` and `TARGETS`.
   A run without a target ends with the exports that nothing calls yet.
+
+## Check the import from Ableton Live
+
+After a change to `ableton/` or `app/live_*.blood`, build and run `node tools/live_sets.mjs`. It imports made-up sets in the
+forms of Live 9 to 12, checks that every clip lies where the set has it, and lists what was lost, by how often. With a
+folder it does the same for the `.als` files in there. The report has no names but those of devices. Use `--save before.json`
+and then `--compare before.json` to see what a change does. A form that broke the import goes into `tools/live_sets/sets.mjs`.
+Never put anybody's set, or a part of one, in the repository.
 
 ## Measure performance
 
@@ -119,7 +130,31 @@ change against `tools/page_check/known.json`, removing fixed faults and giving
 a reason for any accepted exception. Run `node --test tools/page_check.test.mjs`
 for the PNG and accessibility rules without launching Chrome.
 
+The same command opens every panel, checks that its texts can be read, are whole and lie side by side, and keeps the pictures in
+`out/page-check/panels/`. A new panel, effect or instrument needs a line in `PANELS` in `tools/page_check/panels.mjs`; a fault that
+is meant to be goes in `ACCEPTED` with its reason. Only `--panels` checks all themes and sizes (about five minutes).
+
 `node tools/song_check.mjs` makes a whole song with the pointer and the keyboard, saves,
 opens and exports it, and then a second one from a template with the launcher, automation and a frozen track.
+The third is the made-up Ableton set of `tools/live_song.mjs`: imported, changed, exported, saved and opened again.
 After a failure, look at `out/song-check/`. If a control was moved
 or renamed on purpose, change the step that uses it.
+
+`node tools/no_sound_check.mjs` presses Play on a computer without a sound output and reads what the app says. In Firefox with
+PulseAudio installed but not running, it then adds an output and waits for the sound.
+
+## Let a robot use the app
+
+After building, `node tools/restless.mjs --minutes 10 --seed 1` clicks, drags, types, drops files, undoes, saves and
+reloads at random in Chrome. It looks for errors, a page that hangs, undo and redo that end in another song, a saved copy
+or a reload that loses something, a song that the engine refuses, and sound that is not finite. Several can run at once
+with seeds far apart.
+
+- A failure is made shorter for up to four minutes and saved in `out/restless/` as a list to follow by hand, a picture, and
+  a file that repeats it: `node tools/restless.mjs out/restless/<name>.json`.
+- The same seed makes the same choices, but work that ends by itself can shift them on a slow machine.
+- Faults that lose or damage a song come first. Open an issue for what you do not fix, and add it to `KNOWN` in
+  `tools/restless.mjs`. Remove that line together with the fix.
+- New buttons and commands are found by themselves. A new kind of step goes in `tools/restless/whims.mjs` and
+  `tools/restless/hands.mjs`.
+- CI runs one minute with seed 1.

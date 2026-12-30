@@ -18,18 +18,24 @@ pub struct Device {
     pub samples: Vec<u32> = []
     /// Which plugin it is, for the kind `PLUGIN` only.
     pub plugin: Option<Plugin> = .None
+    /// Where a hardware synth is, for the kind `catalog.HARDWARE` only.
+    @std.Json(omit_empty)
+    pub outlet: Option<Outlet> = .None
     /// The track it follows instead of its own sound, or 0, and whether it takes that before the effects there.
     pub key: u32 = 0
     pub key_before: bool = false
     /// Settings that move by themselves, sorted by setting, at most one each.
     pub motions: Vec<Motion> = []
+    /// The missing plugin that this device stands in for.
+    pub original: Option<Original> = .None
 }
 
 // A new device with the default settings.
 priv fn make_device(mut p: Project, kind: u32) -> Device {
     let id = new_id(mut p)
     let params = [x.default for x in catalog.params(kind)]
-    Device { id, kind, on: true, params, samples: Vec.filled<u32>(catalog.sample_count(kind).to_u64(), 0) }
+    let outlet: Option<Outlet> = if kind == catalog.HARDWARE { .Some(Outlet {}) } else { .None }
+    Device { id, kind, on: true, params, samples: Vec.filled<u32>(catalog.sample_count(kind).to_u64(), 0), outlet }
 }
 
 // The devices of a track in the order of the sound: effects on notes, the instrument, the other effects.
@@ -93,6 +99,7 @@ priv fn renew_parts(mut p: Project, mut t: Track) {
         d.id = ids[ids.len() - 1].1
     }
     for l in mut t.lanes { l.target = renamed(ids, l.target) }
+    for m in mut t.macros { for x in mut m.moves { x.target = renamed(ids, x.target) } }
 }
 
 /// The device with this id, on any track or the main track.
@@ -188,7 +195,7 @@ pub fn Session.reorder_effect(mut s: Session, id: u32, to: u64) -> bool {
 /// an unknown track, a kind that is not an instrument, or no room.
 pub fn Session.set_instrument(mut s: Session, track: u32, kind: u32) -> Option<u32> {
     let .Some(i) = track_index(s.p, track) else { return .None }
-    if s.p.tracks[i].kind != TRACK || !catalog.is_instrument(kind) { return .None }
+    if s.p.tracks[i].kind != TRACK || !(catalog.is_instrument(kind) || kind == catalog.HARDWARE) { return .None }
     let before = s.p.clone()
     let d = make_device(mut s.p, kind)
     let id = d.id
@@ -196,7 +203,7 @@ pub fn Session.set_instrument(mut s: Session, track: u32, kind: u32) -> Option<u
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
 
-/// Gives a track a sampled instrument with these zones, written by `multisample.zone_words`, in place of the instrument it
+/// Gives a track a sampled instrument with these zones, written by `multisample.push_zone`, in place of the instrument it
 /// has. `samples` are its recordings. `.None` as for `set_instrument`, and for zones or samples that are not valid.
 pub fn Session.set_sampled(mut s: Session, track: u32, zones: [f64], samples: [u32]) -> Option<u32> {
     let .Some(i) = track_index(s.p, track) else { return .None }
@@ -204,6 +211,9 @@ pub fn Session.set_sampled(mut s: Session, track: u32, zones: [f64], samples: [u
     for id in samples { if !(s.sample(id) is .Some(x) && x.complete()) { return .None } }
     let before = s.p.clone()
     let d = make_device(mut s.p, catalog.SAMPLED)
+    let choices = multisample.choices_of(zones)
+    d.params[catalog.SAMPLED_STYLE.to_u64()] = choices.style.to_f64()
+    for i in 0..choices.sliders.len() { d.params[catalog.SAMPLED_SLIDER.to_u64() + i] = choices.sliders[i].start }
     for x in zones { d.params.push(x) }
     d.samples = samples.to_vec()
     let id = d.id
@@ -239,7 +249,12 @@ pub fn Session.remove_device(mut s: Session, id: u32) -> bool {
 priv fn edit_device(mut s: Session, id: u32, f: (mut Device) -> ()) -> bool {
     if s.device(id).is_none() { return false }
     let before = s.p.clone()
-    for t in mut s.p.tracks {
+    change_device(mut s.p, id, f)
+    finish(mut s, move before)
+}
+
+priv fn change_device(mut p: Project, id: u32, f: (mut Device) -> ()) {
+    for t in mut p.tracks {
         if t.instrument is .Some(d) && d.id == id {
             let changed = d.clone()
             f(mut changed)
@@ -247,8 +262,7 @@ priv fn edit_device(mut s: Session, id: u32, f: (mut Device) -> ()) -> bool {
         }
         for d in mut t.effects { if d.id == id { f(mut d) } }
     }
-    for d in mut s.p.main_effects { if d.id == id { f(mut d) } }
-    finish(mut s, move before)
+    for d in mut p.main_effects { if d.id == id { f(mut d) } }
 }
 
 /// Switches a device on or off. It keeps its settings.
@@ -285,13 +299,15 @@ priv fn check_device(d: Device, samples: Vec<Sample>) fails { LoadError } {
     for i in 0..settings.len() { check(settings[i].accepts(d.params[i]), "a device setting is out of range")? }
     check(sampled || d.samples.len() == catalog.sample_count(d.kind).to_u64(), "a device has the wrong number of samples")?
     check(multisample.valid_zones(d.zones(), if sampled { d.samples.len() } else { 0 }), "a sampled instrument has invalid zones")?
-    check(d.key == 0 && !d.key_before || d.key != 0 && catalog.takes_key(d.kind), "an effect has an invalid key")?
+    check(valid_outlet(d), "a hardware synth has invalid names")?
+    check(d.key == 0 && !d.key_before || d.key != 0 && kind_listens(d.kind), "an effect has an invalid key")?
     for id in d.samples { check(id == 0 || sample_index(samples, id).is_some(), "a device uses a missing sample")? }
 }
 
 // `known` says that the catalog has this kind.
 priv fn check_kind(d: Device, known: bool, reason: str) fails { LoadError } {
     if d.plugin is .Some(x) { check(d.kind == PLUGIN && valid_plugin(x), "invalid plugin")? } else { check(known, reason)? }
+    check(d.original.is_none() || d.original is .Some(x) && valid_original(x), "invalid plugin")?
 }
 
 // `with_notes` says that effects on notes may come first.

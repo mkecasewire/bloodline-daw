@@ -52,6 +52,23 @@ silent until you choose an instrument again.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
   an audio file on the left of the panel.
 
+## Make a synth wide or let it move
+
+The Synth, FM synth and Wavetable share some settings. In the Synth the first are on the page **Sound** and the rest on **Pitch and LFOs**.
+The others show the ten most useful first, and **More** has the rest.
+
+- **Unison** plays up to seven copies of each note, a little out of tune with **Unison detune** (**Detune** in Wavetable) and
+  from side to side with **Unison width**. With seven copies a note takes several times the work, so a slow computer plays
+  fewer notes at once. A new number of copies or type of filter is heard from the next note on.
+- **One voice** plays one note at a time. With **Glide**, a note that begins while another is held slides there without a new start.
+- The pitch envelope starts a note higher or lower. A bass that begins 24 semitones up and falls in 0.05 s has a hard front. In
+  Wavetable, connect an envelope to **Pitch**.
+- **Sub** adds a sine one octave below. **Filter type** is low pass, band pass, high pass or notch. **Steep filter** cuts twice as hard.
+- Two LFOs move the pitch, filter, level and pan, and the pulse width or the depth of the modulation. They run in Hz, or with **LFO sync** in beats of
+  the song. In Wavetable, use its connections.
+
+Try the presets **Sliding bass**, **Wide saw lead**, **Glass pad** and **Drifting pad**.
+
 ## Play a recording
 
 **Sampler** plays one recording at different pitches. Drag a file from
@@ -111,6 +128,34 @@ piano, strings or a drum kit. See [SF2 and SFZ instruments](soundfonts.md).
 
 Choose **VST3 instrument…** in the list of kinds to play notes through a plugin on
 your Windows computer. See [VST3 plugins](plugins.md).
+
+## Play a synth or drum machine on your desk
+
+Choose **Hardware synth** in the list of kinds to play a device that is connected over MIDI. Your browser asks once
+whether Bloodline may use MIDI; choose **Allow MIDI** in the panel if you said no before. Then:
+
+1. Choose the device under **Choose an output** and its **Channel**.
+2. Draw or record notes as for any other instrument. Clips, launcher clips, bends, modulation and
+   the notes you play live all go to the device.
+3. To pick a sound, set **Program** from 1 to 128. Some devices also need **Bank** (controller 0) and
+   **Fine bank** (controller 32). At **None**, Bloodline sends nothing and the device keeps the sound you chose on it.
+
+Up to eight knobs of the device can follow the song. Look up their numbers in its manual, for example 74 for
+the cutoff, and set them under **MIDI number**. The slider above then moves the knob, and you can automate it: right-click it and
+choose **Show automation lane**. **Name controllers…** gives them names.
+
+The sound comes from the device, so it is late by the time it needs. Raise **Delay** until it is in time with the other
+tracks; its notes are then sent that much earlier. If a note hangs, press **End all notes**.
+
+To hear the device through Bloodline, connect it to an input of your audio interface, add an audio track, arm it for that
+input and turn on [Hear yourself](recording.md).
+
+An export, a freeze and a bounce cannot reach the device. Record it first: with the audio track armed, press record and let the song
+play once, then mute the hardware track. The export window names the tracks that would be silent.
+
+The song keeps the name of the output. On a computer without it, the panel says so and the rest of the song plays.
+Bends reach as far as the device is set to, often two semitones. Settings of a hardware synth cannot move by themselves,
+and keys you play live skip the effects on notes.
 
 ## Keep a sound you made
 

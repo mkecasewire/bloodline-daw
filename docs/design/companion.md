@@ -28,6 +28,12 @@ The companion itself never loads a plugin. A plugin that crashes or hangs takes 
 is told. A file that crashes or takes over 30 s while scanning is remembered as failed, and is tried again only when
 the file changes or the user asks.
 
+## Starting it
+
+At every start the companion registers the address `bloodline-companion:` with Windows for this user, so **Start the companion** in
+the preferences can open it later. A browser asks the user before it opens an address like this. Any website can use the address, so the
+companion ignores what stands after the colon: it only starts, or shows the window of the one that runs.
+
 ## Who may connect
 
 Any website can try to reach a program on this computer, so every connection passes these checks in order:
@@ -46,7 +52,7 @@ companion's own scan, never by a file.
 A paired page can also read **audio files** whose whole path it knows, so that an imported song finds its recordings. That
 is more than plugins need, so it is kept narrow:
 
-- Nothing is written, and only Ableton Live sets are ever listed. Every refusal of a path has the same words, so a page cannot
+- Nothing is written, and only Ableton Live sets and the folders of sounds below are ever listed. Every refusal of a path has the same words, so a page cannot
   learn which other files exist.
 - **Pairing does not give access to Live sets.** The first time a paired page asks for them, the companion asks the user in its
   own window, with No as the default. After that a page is refused without a question, so it cannot go on asking. A box in the
@@ -59,18 +65,28 @@ is more than plugins need, so it is kept narrow:
   followed, the file must still be on a drive of this computer.
 - If the file is not there, the same path is tried on the other drives, because drives come back with other letters.
 
+**Folders of sounds.** A paired page can have the user choose a folder in the companion's own window. One question is open at a
+time, and closing it chooses nothing. The page then gets a number for that folder and its name, not where it is, and can:
+
+- list the names that end like audio, in the folder and below. Links are not followed, nor hidden system folders;
+- read those files. The path from the folder on may have no `..`, and after links are followed the opened file must still lie in
+  the folder. It must begin like audio, as above. Refusals have the same words as above.
+
+The folders are in `folders.txt` and stay until the page removes one, or the user presses **Forget sound folders…** or
+**Disconnect all pages**. That also ends a list on its way and refuses the next part of a file. Network folders are not taken.
+
 ## Protocol, version 1
 
 One WebSocket. Requests are text: a number chosen by the page, a word, then arguments separated by single spaces. The
 answer is JSON with the same number as `re`, and `error` in words if it failed. Events are JSON without `re`.
 
 ```
-1 hello <key or ->            {"re":1,"version":1,"notes":true,"settings":true,"files":true,"sets":true,"wheels":true,"paired":true}
+1 hello <key or ->            {"re":1,"version":1,"notes":true,"settings":true,"files":true,"sets":true,"folders":true,"wheels":true,"hands":true,"sides":true,"paired":true}
 2 pair                        {"re":2}                       shows a code in the companion's window
 3 code 123456                 {"re":3,"key":"<64 hex digits>"}
 4 list                        {"re":4,"scanning":false,"plugins":[{"id","name","vendor","version","instrument"}],"failed":[{"file","why"}]}
 5 scan                        {"re":5}                       looks for new and changed files, and tries failed ones again
-6 open <id> <sample rate>     {"re":6,"plugin":1,"name","vendor","version","latency":0,"parameters":519,"window":true}
+6 open <id> <sample rate>     {"re":6,"plugin":1,"name","vendor","version","latency":0,"side":true,"parameters":519,"window":true}
 7 show 1 / hide 1             {"re":7}                       the plugin's own window
 8 state 1                     a binary frame of kind 2
 9 reset 1                     {"re":9}                       forgets tails, before a jump to another place
@@ -80,20 +96,30 @@ answer is JSON with the same number as `re`, and `error` in words if it failed. 
 13 look <path>                {"re":13,"size":1638860}       the bytes of an audio file. The path is the rest of the line, spaces included
 14 read <offset> <path>       a binary frame of kind 4       up to 256 KB of it from there on
 15 sets / sets stop           {"re":15}                      looks for Live sets on all drives, or ends that. The results are events
+16 follow 1 <setting> <value> …    {"re":16}                 moves knobs in the plugin's window, as many pairs as the page likes
+17 folder                     {"re":17,"folder":{"id":"<32 hex digits>","name"}}    the user chooses a folder of sounds; without folder if they do not
+18 folder forget <id>         {"re":18}
+19 samples <id>               {"re":19}                      lists the audio files in it, one folder at a time. The results are events
+20 sample <id> <path>         {"re":20,"size":1638860}       like look, for a path from the folder on
+21 piece <offset> <id> <path> a binary frame of kind 4       like read
+22 listen 1 1                 {"re":22}                      switches the second input on (1) or off (0), and forgets tails
 
-{"event":"edit","plugin":1,"count":17,"setting":5}           the user turned something; count grows by one each time. Without setting if it is not one knob
+{"event":"edit","plugin":1,"count":17,"setting":5,"value":0.7}    the user turned something; count grows by one each time. Without setting and value if it is not one knob
+{"event":"touch","plugin":1,"setting":5,"value":0.5}         a hand took hold of a knob, which stands there
+{"event":"release","plugin":1,"setting":5,"value":0.7}       it let go. Some plugins send neither of the two
 {"event":"changed","plugin":1,"latency":128}                 the plugin's delay changed
 {"event":"hidden","plugin":1}                                the user closed its window
 {"event":"gone","plugin":1}                                  its process ended without being asked to
 {"event":"sets","search":15,"files":[{"path","size","time"}],"done":false}    sets that were found, with the time of the last change in ms;
                                                         also "asks":true while the user is asked, and "refused":true with "done"
+{"event":"samples","list":19,"paths":["Kicks/Boom.wav"],"done":false}    audio files in a folder of sounds; also "gone":true with "done" if it is not there
 {"event":"scanned"}                                          ask for the list again
 ```
 
 A binary frame starts with 48 bytes, little-endian. The answer has the same `re` and `plugin`.
 
 ```
-u32 kind      1 audio, 2 state, 3 state saved by the VST2 version of the plugin, 4 part of a file
+u32 kind      1 audio, 2 state, 3 state saved by the VST2 version of the plugin, 4 part of a file, 5 audio with a second input
 u32 re
 u32 plugin
 u32 frames    audio: 1 to 65,536 per channel, always stereo. Otherwise 0
@@ -102,7 +128,7 @@ f64 bpm
 f64 beats_per_bar
 u32 count     in an audio answer: the newest edit that this audio already includes. In an audio request: the number of moves, up to 65,536. part of a file: its bytes
 u32 extra     state 3: the VST2 id of the plugin. audio: the number of notes, up to 16,384. Otherwise 0
-then          audio: left, then right, f32 each, then the notes, then the moves. state, part of a file: the bytes, up to 16 MB
+then          audio: left, then right, f32 each, for kind 5 then left and right of the second input, then the notes, then the moves. state, part of a file: the bytes, up to 16 MB
 ```
 
 A note is 16 bytes: `u32` the frame in this audio, `u32` the key, `f32` the velocity and `u32` 0. Velocity 0 lets the key go.
@@ -116,11 +142,16 @@ after the last. The companion passes this on in pieces of 512 frames. A setting 
 that the plugin does not have does nothing. A companion that answers `hello` without `settings` knows neither moves nor the two requests
 about settings.
 
-A setting from 2³¹ on is a MIDI controller for an instrument: 2³¹ plus 1 is modulation, plus 129 is pitch bend with 0.5 in
+A setting from 2³¹ on is a MIDI controller for an instrument: 2³¹ plus 1 is modulation, plus 128 is the pressure of the keyboard, plus 129 is pitch bend with 0.5 in
 the middle. The other numbers are those of VST3's `ControllerNumbers`. VST3 has no such messages, so the companion asks the plugin
 which of its settings each controller moves (`IMidiMapping`) and moves that. One the plugin does not name does nothing, and a
 lane for the same setting has the say. The wheel stays where the last move left it. A companion that answers `hello` without
 `wheels` ignores them.
+
+`follow` moves what the window shows and is answered at once, without waiting for the plugin. A knob that a hand holds stays where it
+is, and what the plugin says while it is moved this way is no edit. In some plugins the sound follows the window, so the next audio
+gives every lane of a moved knob its value again. A companion that answers `hello` without `hands` knows neither `follow` nor `touch` and
+`release`, and its edits have no value.
 
 Audio frames are answered with audio frames; sending a state is answered with `{"re":…}`. The state saved in a project is
 the VST3 component state exactly as the plugin gave it, which is also what an Ableton set holds. Settings from the VST2 version
@@ -129,7 +160,23 @@ are wrapped the way Steinberg's kit describes; a plugin that does not accept the
 A page may have 64 plugins open and 32 audio frames waiting per plugin. Everything that a page opened is closed with its
 connection.
 
+## The second input
+
+`open` says with `side` whether a plugin has a second audio input with one or two channels, such as the sidechain of a compressor.
+It is off until `listen` switches it on, because many plugins listen to it as soon as it is there. From then on the page
+sends audio of kind 5. Audio of kind 1 gives silence to that input, and so does kind 5 before `listen`. A mono input gets
+the average of both sides. The answer is stereo in both cases. A companion that answers `hello` without `sides` knows neither kind 5 nor
+`listen`, nor the clock below.
+
+## The clock
+
+The head of an audio frame has one tempo and one signature. Where they change within a song, four settings from 2³¹ + 2¹⁶ on tell the
+plugin more: the tempo, the beat (a quarter note, counted from the start of the song), the beat on which the bar began, and the beats of a bar.
+They stand behind all other moves, all four with the same frames, the first on frame 0. Here a value holds until the next one. The companion
+cuts the audio there, so a plugin has the right values at the start of every piece it gets. While the tempo glides, the page sends a point
+every 512 frames of the song. `web/plugin-clock.js` works them out.
+
 ## Left out of the first version
 
-Mono and surround, 64-bit samples, sidechains, preset browsing, Mac, an installer, signing,
+Mono and surround, 64-bit samples, more than two inputs, preset browsing, Mac, an installer, signing,
 and starting by itself.

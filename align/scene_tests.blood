@@ -103,3 +103,51 @@ priv fn placed(f: Follow, t: f64) -> f64 {
     let part = (t - f.map[i - 2]) / (f.map[i] - f.map[i - 2])
     f.start + f.map[i - 1] + part * (f.map[i + 1] - f.map[i - 1])
 }
+
+/// Throws that have nothing to do with those of another seed; the seeds of `Dice` give parts of one row.
+@derive(Copy)
+priv struct Noise { state: u64 }
+
+/// Evenly spread from 0 to 1 (xorshift, Marsaglia 2003).
+priv fn Noise.roll(mut n: Noise) -> f64 {
+    let x = n.state
+    x = x ^ ((x & 0x7ffffffffff) << 13)
+    x = x ^ (x >> 7)
+    x = x ^ ((x & 0x7fffffffffff) << 17)
+    n.state = x
+    (x >> 11).to_f64() / 9007199254740992.0
+}
+
+priv fn Noise.new(seed: u64) -> Noise {
+    let n = Noise { state: seed * 88172645463325 + 1 }
+    for _ in 0..20u64 { n.roll() }
+    n
+}
+
+/// Notes and drums on a grid of eighths at 120 bpm. The drums are always the same sounds, as in music from one machine.
+priv fn on_grid(seconds: f64, tune: u64, drums: bool) -> Vec<Ring> {
+    let dice = Noise.new(tune)
+    let rings: Vec<Ring> = []
+    let step: u64 = 0
+    while step.to_f64() * 0.25 < seconds {
+        let at = 0.05 + step.to_f64() * 0.25
+        if dice.roll() < 0.7 {
+            let hz = 110.0 * std.f64.exp2(std.f64.floor(dice.roll() * 24.0) / 12.0)
+            for p in 1..=4u64 { rings.push(Ring { at, hz: hz * p.to_f64(), level: 0.15 / p.to_f64(), decay: 0.2 }) }
+        }
+        if drums {
+            let hit = Dice { state: if step % 4 == 2 { 555 } else { 333 } }
+            for _ in 0..12u64 { rings.push(Ring { at, hz: 150.0 * std.f64.exp2(4.0 * hit.roll()), level: 0.05, decay: 0.04 }) }
+        }
+        step += 1
+    }
+    rings
+}
+
+/// Noise alone, `level` loud.
+priv fn hiss(seconds: f64, seed: u64, level: f64) -> Vec<f32> {
+    let dice = Noise.new(seed)
+    let out: Vec<f32> = []
+    for _ in 0..(seconds * 8000.0).to_u64() { out.push((level * (2.0 * dice.roll() - 1.0)).to_f32()) }
+    out
+}

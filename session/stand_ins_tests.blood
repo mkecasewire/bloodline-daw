@@ -1,0 +1,113 @@
+namespace session
+
+priv const GONE: str = "5A1D0C113B7E4F029C6A2D8471E05B93"
+priv const HERE: str = "6B2E0C113B7E4F029C6A2D8471E05B94"
+
+priv fn stand() -> StandIn { StandIn.Plugin { id: HERE, name: "Glue 2", vendor: "Maker" } }
+
+test "one step replaces every place of a missing plugin, and the original comes back with its settings and automation" {
+    let s = Session.new()
+    let ids: Vec<u32> = []
+    let first: u32 = 0
+    for i in 0..3 {
+        let t = s.add_track("T$i") ?? 0
+        if i == 0 { first = t }
+        ids.push(s.add_plugin(t, GONE, "Glue", "Maker", 0) ?? 0)
+    }
+    ids.push(s.add_plugin(0, GONE, "Glue", "Maker", 0) ?? 0)
+    let text = "QUJD".repeat(300)
+    assert s.set_plugin_state(ids[0], text) && s.set_device_on(ids[1], false)
+    let knob = Control { track: first, target: ids[0], param: 7 }
+    let main = Control { track: 0, target: ids[3], param: 7 }
+    assert s.add_point(knob, 4.0, 0.25) && s.add_point(main, 1.0, 0.5)
+    let before = s.save()
+
+    assert s.replace_plugins(ids, stand())
+    for id in ids { assert s.device(id) is .Some(d) && d.plugin is .Some(x) && x.id == HERE && x.state.is_empty() && d.original.is_some() }
+    assert s.device(ids[0]) is .Some(d) && d.on && s.device(ids[1]) is .Some(e) && !e.on
+    assert s.lane(knob).is_none() && s.lane(main).is_none()
+    let replaced = s.save()
+    assert s.undo() && s.save() == before && s.redo() && s.save() == replaced
+
+    // Another choice keeps the first plugin, not the stand-in.
+    assert s.replace_plugins(ids, .Own { kind: catalog.COMPRESSOR })
+    assert s.device(ids[0]) is .Some(d) && d.kind == catalog.COMPRESSOR && d.original is .Some(x) && x.plugin.id == GONE
+    let whole = s.save()
+    let other = Session.new()
+    assert (other.load(std.bytes.of_str(whole)) catch { LoadError { .. } => assert false }) == ()
+    assert other.save() == whole
+    assert other.use_original(ids) && other.save() == before
+    assert !other.use_original(ids)
+}
+
+test "a full chain takes a stand-in, and a frozen track or a wrong kind takes none" {
+    let s = Session.new()
+    let t = s.add_track("T") ?? 0
+    for _ in 1..MAX_EFFECTS { let _ = s.add_effect(t, catalog.DELAY, 0) }
+    let id = s.add_plugin(t, GONE, "Glue", "", 0) ?? 0
+    let play = s.set_plugin_instrument(t, GONE, "Synth", "") ?? 0
+    let before = s.save()
+    assert !s.replace_plugins([id, play], .Own { kind: catalog.LIMITER }) && !s.replace_plugins([], stand())
+    assert !s.replace_plugins([id, 999], stand()) && !s.replace_plugins([id], .Plugin { id: "", name: "x", vendor: "" })
+    assert !s.replace_plugins([id], .Own { kind: catalog.SYNTH }) && s.save() == before
+    assert s.replace_plugins([id], stand()) && s.replace_plugins([play], .Own { kind: catalog.SYNTH })
+    assert s.device(play) is .Some(d) && d.kind == catalog.SYNTH && d.on
+    let equaliser = s.project().tracks[0].effects.find_index({ d => d.kind == catalog.DELAY }) ?? 0
+    assert !s.replace_plugins([s.project().tracks[0].effects[equaliser].id], stand())
+}
+
+test "the automation of a replaced plugin moves along when time is put in, and copies keep the original" {
+    let s = Session.new()
+    let t = s.add_track("T") ?? 0
+    let id = s.add_plugin(t, GONE, "Glue", "", 0) ?? 0
+    let knob = Control { track: t, target: id, param: 3 }
+    assert s.add_point(knob, 2.0, 0.25) && s.add_point(knob, 8.0, 0.75)
+    assert s.replace_plugins([id], stand())
+    let copy = s.copy_effect(id, t, 1) ?? 0
+    assert s.ripple(.Insert, 4.0, 8.0) && s.use_original([id, copy])
+    for target in [id, copy] {
+        assert s.lane(Control { target, ..knob }) is .Some(l) && l.points[l.points.len() - 1] == Point { beat: 12.0, value: 0.75 }
+    }
+}
+
+test "a song with a damaged original is refused" {
+    let s = Session.new()
+    let t = s.add_track("T") ?? 0
+    let id = s.add_plugin(t, GONE, "Glue", "", 0) ?? 0
+    assert s.add_point(Control { track: t, target: id, param: 3 }, 2.0, 0.25) && s.replace_plugins([id], stand())
+    let good = s.save()
+    for (from, to) in [("\"value\":0.25", "\"value\":7.5"), (GONE, "nothing")] {
+        assert good.contains(from)
+        let refused = false
+        let other = Session.new()
+        other.load(std.bytes.of_str(good.replace(from, to))) catch { LoadError { .. } => refused = true }
+        assert refused
+    }
+}
+
+test "a VST2 plugin that could not run gets a stand-in that is on, unless it was off in the set it came from" {
+    let s = Session.new()
+    let t = s.add_track("T") ?? 0
+    let old = Plugin { id: "4F72636C", name: "Oracle", vst2: true }
+    let a = add_slot(mut s, t, old, 0, false) ?? 0
+    let b = add_slot(mut s, t, Plugin { was_off: true, ..old.clone() }, 1, false) ?? 0
+    let before = s.save()
+    assert s.replace_plugins([a, b], stand()) && s.device(a) is .Some(d) && d.on && s.device(b) is .Some(e) && !e.on
+    assert s.use_original([a, b]) && s.save() == before
+}
+
+test "what a missing plugin listened to goes to its stand-in, and comes back with it" {
+    let s = fixture()
+    let id = s.add_plugin(1, "72C4DB717A4D459AB97E51745D84B39D", "Pro-C 2", "", 99) ?? 0
+    assert s.set_device_key(id, 2, true)
+    assert s.replace_plugins([id], .Own { kind: catalog.COMPRESSOR }) && s.device(id) is .Some(d) && d.key == 2 && d.key_before
+    assert s.replace_plugins([id], .Own { kind: catalog.DELAY }) && s.device(id) is .Some(d) && d.key == 0
+    let copy = s.duplicate_track(2)
+    assert s.use_original([id]) && s.device(id) is .Some(d) && d.key == 2 && d.key_before
+    assert copy.is_some()
+    // The other track may listen the other way round by now.
+    assert s.replace_plugins([id], .Own { kind: catalog.DELAY })
+    let back = s.add_effect(2, catalog.COMPRESSOR, 99) ?? 0
+    assert s.set_device_key(back, 1, false) && s.use_original([id]) && s.device(id) is .Some(d) && d.key == 0
+    assert s.undo() && s.set_device_key(back, 0, false) && s.delete_track(2) && s.use_original([id]) && s.device(id) is .Some(d) && d.key == 0
+}

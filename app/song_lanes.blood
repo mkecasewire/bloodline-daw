@@ -55,7 +55,8 @@ pub fn Model.main_autos_h(m: Model) -> f64 {
 /// The control that a slider or fader sets, if it can be automated.
 pub fn Model.control_of(m: Model, knob: Knob) -> Option<session.Control> {
     match knob {
-        .Preview | .Cell => .None
+        .Preview | .Cell | .Way => .None
+        .Macro { track, slot } => .Some(macro_control(track, slot))
         .Master => .Some(session.Control { track: 0, target: 0, param: session.VOLUME })
         .Volume { id } => .Some(session.Control { track: id, target: 0, param: session.VOLUME })
         .Pan { id } => .Some(session.Control { track: id, target: 0, param: session.PAN })
@@ -75,14 +76,14 @@ pub fn Model.setting_control(m: Model, id: u32, index: u32) -> session.Control {
 /// The value that a lane gives a control at the playhead. `.None` without a lane.
 pub fn Model.led(m: Model, of: session.Control) -> Option<f64> {
     if m.held_value(of) is .Some(value) { return .Some(value) }
-    let .Some(l) = m.song.lane(of) else { return .None }
+    let .Some(l) = m.song.lane(of) else { return m.led_by_macro(of) }
     let value = l.value_at(m.playhead())
     .Some(if m.song.control_range(of) is .Some(r) && r.whole { std.f64.round(value) } else { value })
 }
 
 /// Says why a control does not move, if a lane has the say over it.
 pub fn Model.refuse_led(mut m: Model, of: session.Control) -> bool {
-    if m.song.lane(of).is_none() { return false }
+    if m.song.lane(of).is_none() { return m.refuse_moved(of) }
     m.notice = "${knob_name(m, of)} follows its automation lane. Right-click the control to show the lane."
     true
 }
@@ -97,6 +98,7 @@ pub fn Model.heard(m: Model, x: session.Device) -> session.Device {
 }
 
 priv fn lane_knob(m: Model, of: session.Control) -> LaneKnob {
+    if of.is_macro() { return .Modulation }
     if of.target == 0 { return if of.param == session.PAN { .Pan } else { .Gain } }
     if m.song.device(of.target) is .Some(x) && x.plugin.is_some() { return .Plugin }
     if m.song.device(of.target) is .Some(x) { .Setting { kind: x.kind, index: of.param } } else { .Gain }
@@ -106,7 +108,7 @@ priv fn lane_knob(m: Model, of: session.Control) -> LaneKnob {
 priv fn lane_devices(m: Model, track: u32) -> Vec<session.Device> {
     let out: Vec<session.Device> = []
     if m.song.track(track) is .Some(t) && t.instrument is .Some(x) { out.push(x.clone()) }
-    for x in m.chain(track) { if !catalog.is_note_effect(x.kind) { out.push(x.clone()) } }
+    for x in m.chain(track) { out.push(x.clone()) }
     out
 }
 
@@ -118,10 +120,12 @@ priv fn device_label(all: Vec<session.Device>, i: u64) -> str {
 
 // The group and the name of a control, as in the menu of a lane.
 priv fn control_name(m: Model, of: session.Control) -> (str, str) {
+    if m.song.macro_at(of) is .Some(x) { return ("Macro", x.name.clone()) }
     if of.target == 0 { return (if of.track == 0 { "Main" } else { "Track" }, if of.param == session.PAN { "Pan" } else { "Volume" }) }
     let all = lane_devices(m, of.track)
     if all.find_index({ x => x.id == of.target }) is .Some(i) {
         if all[i].plugin.is_some() { return (device_label(all, i), m.setting_name(of)) }
+        if all[i].kind == catalog.HARDWARE { return (device_label(all, i), hardware_name(all[i], of.param)) }
         return (device_label(all, i), if catalog.param(all[i].kind, of.param) is .Some(p) { p.name } else { "" })
     }
     if m.song.track(of.track) is .Some(t) {
@@ -139,6 +143,7 @@ priv fn knob_name(m: Model, of: session.Control) -> str {
 priv fn controls_of(m: Model, track: u32) -> Vec<session.Control> {
     let out: Vec<session.Control> = [session.Control { track, target: 0, param: session.VOLUME }]
     if track != 0 { out.push(session.Control { track, target: 0, param: session.PAN }) }
+    for x in m.song.macros(track) { out.push(macro_control(track, x.slot)) }
     for x in lane_devices(m, track) { for y in m.led_settings(track, x.id) { if x.plugin.is_some() { out.push(y) } }; for i in 0..catalog.param_count(x.kind) { out.push(session.Control { track, target: x.id, param: i }) } }
     if m.song.track(track) is .Some(t) { for x in t.sends { out.push(session.Control { track, target: x.id, param: session.VOLUME }) } }
     out
@@ -195,7 +200,7 @@ pub fn Model.show_lane(mut m: Model, of: session.Control, mut cmds: ui.Cmds<Msg>
 }
 
 // Scrolls so that a lane is in view.
-priv fn Model.reveal_lane(mut m: Model, of: session.Control) {
+fn Model.reveal_lane(mut m: Model, of: session.Control) {
     let .Some(row) = m.song.project().tracks.find_index({ t => t.id == of.track }) else { return }
     let y = m.row_y(row) + m.height(of.track)
     for i in m.autos_of(of.track) {
@@ -280,6 +285,7 @@ pub fn Model.on_auto(mut m: Model, id: u32, move msg: LaneMsg, move cmds: ui.Cmd
     m.autos.kept = std.mem.replace(mut m.autos.open[i].auto.kept, .None)
     if m.autos.open[i].auto.take() is .Some(xs) {
         if xs.is_empty() { m.autos.open[i].gone = true }
+        m.join_step()
         if !m.song.set_lane_points(of, xs) {
             m.notice = "A project holds up to ${session.MAX_LANES} lanes with ${session.MAX_POINTS} points."
             // Shows the stored points again.
@@ -323,6 +329,7 @@ pub fn Model.sync_autos(mut m: Model) {
             let xs: Vec<session.Point> = if m.song.lane(o.of) is .Some(l) { l.points.clone() } else { [] }
             if o.gone && !xs.is_empty() { o.gone = false; o.shown = true }
             o.auto.name = knob_name(m, o.of)
+            o.auto.keys = m.shortcuts.line.clone()
             o.auto.knob = lane_knob(m, o.of)
             o.auto.base = m.song.control_value(o.of) ?? m.plugin_value(o.of) ?? 0.5
             o.auto.texts = if o.auto.knob is .Plugin { m.setting_texts(o.of) } else { [] }
@@ -334,6 +341,7 @@ pub fn Model.sync_autos(mut m: Model) {
         o.auto.can_paste = m.autos.kept.is_some()
         o.auto.live = m.written(o.of)
         o.auto.place(w, m.zoom, m.left, lines.clone(), at)
+        o.auto.here = m.key_beat()
         m.autos.heights.insert(o.of.track, (m.autos.heights.get_cloned(o.of.track) ?? 0.0) + o.auto.h)
     }
     m.autos.open = move open
@@ -404,12 +412,13 @@ pub fn draw_autos_menu(mut v: ui.View<Msg>, m: Model) {
 pub fn control_menu(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, y: f64) {
     let has = m.song.lane(of).is_some()
     let learnable = can_assign_controller(of)
-    let lines = (if has { 2.0 } else { 1.0 }) + (if learnable { 1.0 } else { 0.0 }) + motion_lines(m, of)
+    let lines = (if has { 2.0 } else { 1.0 }) + (if learnable { 1.0 } else { 0.0 }) + motion_lines(m, of) + macro_lines(m, of)
     panel(mut v, m, x, y, 170.0, lines * ITEM_H) { mut v =>
         item(mut v, "lane", "Show automation lane", 170.0, false, Msg.ShowLane { of })
         if has { item(mut v, "clear", "Delete automation", 170.0, false, Msg.ClearLane { of }) }
         if learnable { item(mut v, "assign", "Assign to a controller", 170.0, false, Msg.Controllers { msg: .Learn { of } }) }
         motion_items(mut v, m, of, x, y, 170.0)
+        macro_items(mut v, m, of, x, y, 170.0)
     }
 }
 
@@ -425,6 +434,18 @@ pub fn Model.tell_left_behind(mut m: Model) {
     if m.drag.is_none() && m.song.take_left_behind() {
         m.notice = "Some automation stayed behind, because the other track does not have that effect or send."
     }
+}
+
+/// Says once that effects on notes, such as an arpeggio with short steps, make more notes than a plan may have.
+pub fn Model.tell_full(mut m: Model, plan: [f64]) {
+    // Only a whole plan has notes.
+    if plan.len < 20 || plan[14] == 0.0 { return }
+    let full = plan[16] >= session.MAX_NOTES.to_f64()
+    if full && !m.notes_full {
+        m.notice = "The effects on notes make too many notes, so the last ones are left out. Use longer steps or fewer notes."
+        m.stale = true
+    }
+    m.notes_full = full
 }
 
 /// Whether automation goes along with clips, for the host to keep with the person's settings. `set` is 1 for yes, 0 for no

@@ -1,7 +1,7 @@
 // Tests for web/note-input.js using a fake navigator.requestMIDIAccess, fake AudioContext and real Event dispatch.
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, test } from 'node:test'
-import { shortcutCode, worksWhileTyping } from './blood-ui/host.js'
+import { controlRole, keyText, readShortcuts, shortcutCode, worksWhileTyping } from './blood-ui/host.js'
 import {
   createNoteInput,
   explainMidiError,
@@ -204,6 +204,7 @@ test('parseMidiMessage parses note-on, note-off, vel-0 note-off, sustain, bend, 
   assert.deepEqual(parseMidiMessage([0xb1, 1, 0]), { kind: 'modulation', channel: 1, value: 0 })
   assert.deepEqual(parseMidiMessage([0xb1, 1, 127]), { kind: 'modulation', channel: 1, value: 1 })
 
+  assert.deepEqual(parseMidiMessage([0xa3, 60, 127]), { kind: 'keyPressure', channel: 3, pitch: 60, value: 1 })
   assert.deepEqual(parseMidiMessage([0xd3, 0]), { kind: 'pressure', channel: 3, value: 0 })
   assert.deepEqual(parseMidiMessage([0xd3, 127]), { kind: 'pressure', channel: 3, value: 1 })
 
@@ -234,7 +235,6 @@ test('parseMidiMessage safely ignores truncated, system, unsupported and out-of-
     [0xf8], // timing clock
     [0xfe], // active sensing
     [0xff], // system reset
-    [0xa0, 60, 80], // poly pressure
     [0xc0, 5], // program change
     [0xb0, 7, 100], // unrelated CC
   ]) {
@@ -373,6 +373,22 @@ test('closing while requestMIDIAccess is pending ignores the late result', async
 })
 
 // --- MIDI velocity, controls and sustain pedal
+
+test('the pressure of single keys is that of the hardest pressed one', async () => {
+  const dev = makeMidiInput('1')
+  midiAccess = makeMidiAccess([dev])
+  const { input, controls } = setup()
+  await input.connectMidi()
+  dev.send([0xa0, 60, 90], 1000) // not down
+  dev.send([0x90, 60, 100], 1010)
+  dev.send([0x90, 64, 100], 1010)
+  dev.send([0xa0, 60, 40], 1020)
+  dev.send([0xa0, 64, 100], 1030)
+  dev.send([0xa0, 60, 50], 1040) // still softer
+  dev.send([0x80, 64, 0], 1050)
+  dev.send([0x80, 60, 0], 1060)
+  assert.deepEqual(controls.map(({ type, value }) => [type, value]), [40, 100, 50, 0].map((x) => ['pressure', x / 127]))
+})
 
 test('MIDI note-on velocity 0, pitch bend, modulation and channel pressure convert accurately', async () => {
   const dev = makeMidiInput('1')
@@ -558,6 +574,11 @@ test('computer keyboard is off by default and maps two physical rows across keyb
   assert.equal(active.size, 0)
 })
 
+test('R and Shift+R reach the app, but not the browser shortcuts with Ctrl', () => {
+  const code = (more) => shortcutCode({ code: 'KeyR', key: 'r', ...more }, readShortcuts('0 114 0\n2 114 0'))
+  assert.deepEqual([code(), code({ key: 'R', shiftKey: true }), code({ ctrlKey: true }), code({ key: 'R', ctrlKey: true, shiftKey: true })], [114, 114, 0, 0])
+})
+
 test('computer keyboard prevents real host.js shortcuts like W (even on repeat) without blocking Space', () => {
   const { input, notes, active } = setup()
   const hostSeen = []
@@ -566,7 +587,7 @@ test('computer keyboard prevents real host.js shortcuts like W (even on repeat) 
     'keydown',
     (e) => {
       if (e.defaultPrevented) return
-      const code = shortcutCode(e, false)
+      const code = shortcutCode(e, readShortcuts('0 119 0'))
       if (code) hostSeen.push(code)
     },
     { capture: true },
@@ -866,7 +887,8 @@ test('in text fields only Ctrl+K reaches the app, and the list keys in a menu', 
   const works = (event, inMenu) => {
     const e = { ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...event }
     const mods = e.ctrlKey ? 1 : 0
-    return worksWhileTyping(shortcutCode(e), mods, inMenu)
+    const shortcuts = readShortcuts('1 107 1\n1 115 2\n0 109 0\n1 97 0\n0 63276 0\n0 63277 0')
+    return worksWhileTyping(shortcutCode(e, shortcuts), mods, inMenu, shortcuts)
   }
   assert.equal(works({ key: 'k', ctrlKey: true }, false), true)
   assert.equal(works({ key: 'k' }, true), false)
@@ -876,4 +898,35 @@ test('in text fields only Ctrl+K reaches the app, and the list keys in a menu', 
   }
   for (const key of [' ', 'm', 'Delete', 'Home', 'ArrowLeft']) assert.equal(works({ key }, true), false)
   assert.equal(works({ key: 'a', ctrlKey: true }, true), false)
+})
+
+test('the value of a control can say that it is a slider or a clip', () => {
+  assert.deepEqual(controlRole('\u0001slider\u000150\u0001C'), { kind: 'slider', now: '50', value: 'C' })
+  assert.equal(controlRole('\u0001clip').kind, 'clip')
+  assert.deepEqual(controlRole('Mute Bass'), { value: 'Mute Bass' })
+  assert.deepEqual(controlRole(undefined), { value: undefined })
+})
+
+test('the host lets the keys of the app through, whatever the layout makes of them', () => {
+  const shortcuts = readShortcuts('0 109 0\n2 44 0\n5 98 0\n0 63238 0')
+  const press = (event) => shortcutCode({ code: '', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...event }, shortcuts)
+  assert.equal(press({ key: 'm' }), 109)
+  assert.equal(press({ key: '\u044c', code: 'KeyM' }), 109)
+  assert.equal(press({ key: '<', code: 'Comma', shiftKey: true }), 44)
+  assert.equal(press({ key: '\u222b', code: 'KeyB', altKey: true, ctrlKey: true }), 98)
+  assert.equal(press({ key: 'F3' }), 63238)
+  // Not in the table: the browser's.
+  for (const event of [{ key: 'p', ctrlKey: true }, { key: 'F5' }, { key: 'n' }, { key: 'Tab' }]) assert.equal(press(event), 0)
+  // Sliders and lists have the arrows, and a focused button its Enter.
+  assert.equal(press({ key: 'ArrowLeft' }), 63234)
+  assert.equal(press({ key: 'Enter', target: { tagName: 'BUTTON' } }), 0)
+})
+
+test('pressed keys are written as the app writes shortcuts', () => {
+  const text = (event) => keyText({ code: '', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...event })
+  assert.equal(text({ key: 'K', shiftKey: true, ctrlKey: true }), 'Ctrl+Shift+K')
+  assert.equal(text({ key: 'ArrowUp', altKey: true }), 'Alt+Up')
+  assert.equal(text({ key: ' ' }), 'Space')
+  assert.equal(text({ key: '!', code: 'Digit1', shiftKey: true }), 'Shift+1')
+  for (const key of ['Control', 'Shift', 'Alt', 'Meta', 'Dead']) assert.equal(text({ key }), '')
 })

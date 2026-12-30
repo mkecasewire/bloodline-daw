@@ -8,7 +8,7 @@ const HEAD = 48
 const NOTE = 16
 // Bytes of a file in one answer.
 const PART = 256 * 1024
-const [AUDIO, STATE, VST2_STATE] = [1, 2, 3]
+const [AUDIO, STATE, VST2_STATE, SIDE_AUDIO] = [1, 2, 3, 5]
 // Parts of a file on their way at once.
 const PARTS = 4
 const GONE = 'The companion app has stopped.'
@@ -35,6 +35,9 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
   let last = 0
   let closed = false
   let setsFound
+  // The folder whose names are on their way. One waits for the other.
+  let listed
+  let lastList = Promise.resolve()
   const settle = (re, action) => {
     const promise = waiting.get(re)
     waiting.delete(re)
@@ -59,6 +62,13 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
         if (message.done) setsFound.resolve()
         return
       }
+      if (message.event === 'samples') {
+        if (message.list !== listed?.list) return
+        if (message.paths.length) listed.onPaths(message.paths)
+        if (message.gone) listed.reject(new Error('It is not there. Is its drive connected?'))
+        if (message.done) listed.resolve()
+        return
+      }
       if (message.event === 'gone') drop(message.plugin, 'The plugin crashed.')
       return onEvent(message)
     }
@@ -69,6 +79,7 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     closed = true
     drop(undefined, GONE)
     setsFound?.reject(new Error(GONE))
+    listed?.reject(new Error(GONE))
     onClose()
   }
 
@@ -88,6 +99,30 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     return view
   }
 
+  /** What an import uses of a `File`. `look` asks for its size, `read(at)` for a part of it. */
+  const fileFrom = async (path, look, read) => {
+    const { size } = await ask(look)
+    return {
+      name: path.split(/[\\/]/).at(-1),
+      size,
+      async arrayBuffer() {
+        const bytes = new Uint8Array(size)
+        let next = 0
+        const work = async () => {
+          while (next < size) {
+            const at = next
+            next += PART
+            const part = new Uint8Array(await ask(read(at)), HEAD)
+            if (part.length !== Math.min(PART, size - at)) throw new Error('The file has changed.')
+            bytes.set(part, at)
+          }
+        }
+        await Promise.all(Array.from({ length: PARTS }, work))
+        return bytes.buffer
+      },
+    }
+  }
+
   const hello = await ask(`hello ${/^[0-9a-f]{64}$/.test(key) ? key : '-'}`).catch(() => null)
   if (!hello) return null
   if (hello.version !== 1) {
@@ -103,10 +138,16 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     settings: !!hello.settings,
     /** Whether it passes the bend and modulation wheels on to instruments. */
     wheels: !!hello.wheels,
+    /** Whether it tells which knobs a hand holds in a plugin's window, and moves knobs there. Earlier versions do not. */
+    hands: !!hello.hands,
+    /** Whether it takes sound for a second input of a plugin, and tempo changes. Earlier versions do not. */
+    sides: !!hello.sides,
     /** Whether it reads the audio files that a song names. Earlier versions do not. */
     files: !!hello.files,
     /** Whether it lists the Live sets of this computer. Earlier versions do not. */
     sets: !!hello.sets,
+    /** Whether it lists folders of sounds that the user chooses in its window. Earlier versions do not. */
+    folders: !!hello.folders,
     /** The companion shows a code for the user to type into the page. */
     async showCode() {
       await ask('pair')
@@ -134,6 +175,10 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     async reset(plugin) {
       await ask(`reset ${plugin}`, plugin)
     },
+    /** Switches the second input of a plugin on or off, if the answer of `open` has `side`. It forgets tails like `reset`. */
+    async listen(plugin, on) {
+      await ask(`listen ${plugin} ${on ? 1 : 0}`, plugin)
+    },
     async close(plugin) {
       await ask(`close ${plugin}`)
       drop(plugin, 'The plugin was closed.')
@@ -144,6 +189,10 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     settingsOf: async (plugin) => (await ask(`settings ${plugin}`, plugin)).settings,
     /** How a plugin writes values of a setting, at most 1,024 at once; empty where it does not say. */
     texts: async (plugin, setting, values) => (await ask(`text ${plugin} ${setting} ${values.map((x) => x.toFixed(9)).join(' ')}`, plugin)).texts,
+    /** Moves knobs in the plugin's window to `{ setting, value }`, except for those that a hand holds. The sound stays as it is. */
+    async follow(plugin, knobs) {
+      await ask(`follow ${plugin} ${knobs.map(({ setting, value }) => `${setting} ${value.toFixed(9)}`).join(' ')}`, plugin)
+    },
     /** `vst2` is the plugin's VST2 id, if its VST2 version saved these settings. */
     async setState(plugin, bytes, vst2) {
       await send((re) => {
@@ -157,28 +206,30 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
      * Processes stereo audio, at most 65,536 frames at once. `at` is its place in the song in frames. `count` in the answer is
      * the number of the newest edit that the audio already includes. `notes` are the keys that an instrument presses and lets
      * go, in order: `{ at, key, velocity }` with the frame in this audio, and velocity 0 to let go. `moves` are points
-     * `{ at, setting, value }`, one setting after the other, with straight lines between them.
+     * `{ at, setting, value }`, one setting after the other, with straight lines between them. `side` has the two channels
+     * for the second input, which gets silence without it.
      */
-    async process(plugin, { left, right, at, bpm, beatsPerBar, notes = [], moves = [] }) {
+    async process(plugin, { left, right, side, at, bpm, beatsPerBar, notes = [], moves = [] }) {
       const frames = left.length
+      const channels = side ? [left, right, ...side] : [left, right]
+      const after = HEAD + frames * 4 * channels.length
       const data = await send((re) => {
-        const view = message(AUDIO, re, plugin, frames * 8 + (notes.length + moves.length) * NOTE)
+        const view = message(side ? SIDE_AUDIO : AUDIO, re, plugin, after - HEAD + (notes.length + moves.length) * NOTE)
         view.setUint32(12, frames, true)
         view.setFloat64(16, at, true)
         view.setFloat64(24, bpm, true)
         view.setFloat64(32, beatsPerBar, true)
         view.setUint32(40, moves.length, true)
         view.setUint32(44, notes.length, true)
-        new Float32Array(view.buffer, HEAD, frames).set(left)
-        new Float32Array(view.buffer, HEAD + frames * 4, frames).set(right)
+        for (const [i, data] of channels.entries()) new Float32Array(view.buffer, HEAD + i * frames * 4, frames).set(data)
         for (const [i, note] of notes.entries()) {
-          const place = HEAD + frames * 8 + i * NOTE
+          const place = after + i * NOTE
           view.setUint32(place, note.at, true)
           view.setUint32(place + 4, note.key, true)
           view.setFloat32(place + 8, note.velocity, true)
         }
         for (const [i, move] of moves.entries()) {
-          const place = HEAD + frames * 8 + (notes.length + i) * NOTE
+          const place = after + (notes.length + i) * NOTE
           view.setUint32(place, move.at, true)
           view.setUint32(place + 4, move.setting, true)
           view.setFloat64(place + 8, move.value, true)
@@ -195,28 +246,7 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
      * An audio file of this computer by its whole path, with what an import uses of a `File`. It is read only when it is
      * needed. Rejects if there is none that the companion may read.
      */
-    async file(path) {
-      const { size } = await ask(`look ${path}`)
-      return {
-        name: path.split(/[\\/]/).at(-1),
-        size,
-        async arrayBuffer() {
-          const bytes = new Uint8Array(size)
-          let next = 0
-          const read = async () => {
-            while (next < size) {
-              const at = next
-              next += PART
-              const part = new Uint8Array(await ask(`read ${at} ${path}`), HEAD)
-              if (part.length !== Math.min(PART, size - at)) throw new Error('The file has changed.')
-              bytes.set(part, at)
-            }
-          }
-          await Promise.all(Array.from({ length: PARTS }, read))
-          return bytes.buffer
-        },
-      }
-    },
+    file: (path) => fileFrom(path, `look ${path}`, (at) => `read ${at} ${path}`),
     /**
      * Looks for Ableton Live sets on all drives of this computer. `onFiles` gets them as `{ path, size, time }` while it looks,
      * with the time of the last change in milliseconds. `onAsk` is called if the companion first asks the user, who has to allow
@@ -229,6 +259,22 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
         setsFound = { search: last, onFiles, onAsk, resolve, reject }
       }),
     stopSets: () => ask('sets stop'),
+    /** The user chooses a folder of sounds in the companion's window. Resolves to `{ id, name }`, or undefined if they do not. */
+    chooseFolder: async () => (await ask('folder')).folder,
+    async forgetFolder(id) {
+      await ask(`folder forget ${id}`)
+    },
+    /** Lists the audio files in a chosen folder: `onPaths` gets their paths from the folder on. Rejects if it is not there or was taken back. */
+    samples(id, onPaths) {
+      const list = () =>
+        new Promise((resolve, reject) => {
+          ask(`samples ${id}`).catch(reject)
+          listed = { list: last, onPaths, resolve, reject }
+        })
+      return (lastList = lastList.then(list, list))
+    },
+    /** Like `file`, for a path from a chosen folder on. */
+    sample: (id, path) => fileFrom(path, `sample ${id} ${path}`, (at) => `piece ${at} ${id} ${path}`),
     /** A port for the sound of an instrument that is played by hand, through the plugins with these numbers. */
     stream: (chain) => socket.stream(chain),
     end: () => socket.close(),

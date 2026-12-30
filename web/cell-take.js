@@ -1,0 +1,248 @@
+// Recording straight into cells of the launcher: the frames of its beginning and end, and what the engine needs so that the
+// recording goes on as a loop without a gap. The app says which cells they are (app/cell_take.blood).
+//
+// The end is a bar line of the song, but the last sound for it arrives later: the input is late, and so is what the player
+// heard. So the cell is made shortly before that line from what is there, the engine launches it on the line like any other,
+// and the rest is written into the same sample while its beginning plays.
+
+// How long making a cell and getting it to the engine may take, in seconds. Who stops later than this before a line gets
+// one more bar or beat.
+const LEAD = 0.08
+// A recording of a fixed length is made ready earlier, but never more than half a step before its end.
+const FIXED_LEAD = 1.5
+// What may come after the end: the last notes, and rounding.
+const TAIL = 0.1
+const RETRY_MS = 5
+// Answers to a launch that another try can change: busy, no such cell yet, sound not there yet, song at rest.
+const AGAIN = [2, 4, 5, 7]
+const START_NAMES = { 1: 'beat', 2: 'bar' }
+
+/**
+ * `audio`, `liveTake` and the recorder from `recorder()` are those of the page, `delay()` is the time in seconds from playing
+ * a sound to having it recorded. `app` has `request()` with the numbers of `app_cell_take`, `routes()` with the channels of
+ * each armed track, `began(joined)`, `loop(ids, seconds)` for the ids of the cells, `done()`, and `accepted(action, id,
+ * answer)` for each launch. `importSample(name, sample)` and `again(id, sample)` give the app its waveform, `plan()` sends the
+ * song to the engine now, `keep` stores what there is in case the page is lost, and `store(made)` stores the recordings,
+ * `[id, sample]` each, with the song.
+ */
+export function createCellTake({ audio, recorder, delay, liveTake, app, importSample, again, plan, stop, keep, store, report, now = () => audio.context().currentTime, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
+  let take = null
+  // Recordings that are not stored yet, for the engine.
+  const held = new Map()
+
+  const until = (frame, rate) => wait(Math.max(0, (frame / rate - now()) * 1000))
+
+  async function launch(mine, action, id, grid, deadline = Infinity, at) {
+    for (;;) {
+      const answer = await audio.launch({ action, id, grid, at })
+      if (!answer.code) {
+        app.accepted(action, id, answer)
+        return answer
+      }
+      if (!AGAIN.includes(answer.code) || mine.halted || mine.cancelled || now() * mine.rate > deadline) return answer
+      await wait(RETRY_MS)
+    }
+  }
+
+  /** Resolves to the context's `{ frame, latency }` of the first beat, and `beat`, where that is in the song. */
+  async function start(mine) {
+    const { rest, at, countIn, grid, keys, adds, joined, sounds, tracks } = mine
+    if (joined && !sounds) {
+      const { frame, latency } = await new Promise((resolve) => (mine.join = resolve))
+      return { frame, latency, beat: 0 }
+    }
+    const stopping = tracks.concat(keys && !adds ? [keys] : [])
+    if (rest && !adds) {
+      const { frame, latency } = await audio.count(at, countIn)
+      if (frame < 0) throw Error('The song could not start, so nothing was recorded.')
+      // What the song has on these tracks would sound beside the recording.
+      until(frame, mine.rate).then(() => {
+        for (const track of stopping) if (take === mine && !mine.ending) launch(mine, 'stop', track, 'now')
+      })
+      return { frame, latency, beat: at / mine.beat }
+    }
+    const orders = adds ? [['go', adds], ...stopping.map((id) => ['stop', id])] : stopping.map((id) => ['stop', id])
+    // The cell first: at rest only that starts the song.
+    const first = await launch(mine, ...orders[0], grid, Infinity, at)
+    if (first.code) throw Error(mine.cancelled || mine.halted ? '' : 'The launcher could not start the recording. Try again.')
+    mine.waiting.push([orders[0][0] === 'go' ? keys : orders[0][1], first.seq])
+    const others = await Promise.all(orders.slice(1).map(([action, id]) => launch(mine, action, id, grid)))
+    others.forEach(({ code, seq }, i) => code || mine.waiting.push([orders[i + 1][1], seq]))
+    return first
+  }
+
+  async function begin() {
+    if (take) return
+    const words = app.request()
+    if (!words.length) return
+    const [rest, at, countIn, step, fixed, grid, sounds, keys, adds, joined, beat] = words
+    const routes = sounds ? app.routes() : []
+    const mine = (take = {
+      rest: rest > 0, at, countIn, step, fixed, grid: START_NAMES[grid], sounds, keys, adds, joined: joined > 0, beat,
+      rate: audio.sampleRate(), tracks: routes.map(({ track }) => track), waiting: [],
+      begun: false, ending: false, halted: false, cancelled: false, filled: 0, parts: [], timer: 0,
+    })
+    try {
+      if (sounds && routes.length !== sounds) throw Error('An input of the armed tracks is not there. Choose another one in the Recording panel.')
+      let early = []
+      if (sounds) {
+        const use = [...new Set(routes.flatMap(({ channels }) => channels))]
+        mine.use = routes.map(({ channels }) => channels.map((channel) => use.indexOf(channel)))
+        recorder().start(undefined, (...piece) => (early ? early.push(piece) : keep.piece(...piece)), use)
+      }
+      const started = start(mine)
+      // Notes shortly before the first beat count too, so they are heard from now on.
+      if (keys) liveTake.begin(started).catch(() => {})
+      const { frame, latency, beat: from } = await started
+      if (mine.cancelled) return
+      mine.from = frame
+      mine.latency = latency
+      // Where the first beat, as the player heard it, is in the recording.
+      mine.played = frame + latency + (sounds ? delay() * mine.rate : 0)
+      keep.begin({ rate: mine.rate, played: mine.played, loop: null, at: from * beat, track: keys, ...(sounds && { parts: mine.use }) })
+      for (const piece of early) keep.piece(...piece)
+      early = null
+      if (mine.joined && !sounds) mine.begun = true
+      else {
+        await until(frame, mine.rate)
+        if (mine.cancelled || mine.ending) return
+        mine.begun = app.began(false)
+      }
+      if (fixed && (sounds || !adds)) {
+        await until(frame + (fixed - Math.min(FIXED_LEAD, step / 2)) * mine.rate, mine.rate)
+        if (take === mine) await finish()
+      }
+    } catch (error) {
+      fail(mine, error)
+    }
+  }
+
+  /** Copies what the recorder has into the samples. */
+  function fill(mine, { startTime, channels }) {
+    const skip = Math.round(mine.played) - Math.round(startTime * mine.rate)
+    const from = Math.max(0, skip)
+    for (const [i, part] of mine.parts.entries()) {
+      part.forEach((to, k) => {
+        const sound = channels[mine.use[i][k]]
+        // Later than the first beat only if the recorder began late.
+        to.set(sound.subarray(from, Math.max(from, skip + to.length)), from - skip)
+      })
+    }
+    return Math.max(0, Math.min(mine.frames, channels[0].length - skip))
+  }
+
+  async function finish() {
+    const mine = take
+    if (!mine || mine.ending) return
+    if (!mine.begun) return cancel()
+    mine.ending = true
+    const { rate, step, from } = mine
+    try {
+      if (!mine.sounds && mine.adds) {
+        if (!mine.halted) await wait((mine.latency / rate + TAIL) * 1000)
+        return end(mine, [])
+      }
+      const length = step * rate
+      const gone = now() * rate + (mine.halted ? 0 : LEAD * rate) - from
+      const whole = mine.fixed ? Math.round(mine.fixed / step) : Infinity
+      const steps = Math.max(1, mine.halted || !mine.fixed ? Math.min(whole, Math.ceil(gone / length)) : whole)
+      const last = from + steps * length
+      mine.frames = Math.ceil(steps * length - 1e-6)
+      const made = []
+      if (mine.sounds) {
+        mine.parts = mine.use.map((part) => part.map(() => new Float32Array(mine.frames)))
+        mine.filled = fill(mine, recorder().soFar())
+        const name = `Recording ${new Date().toLocaleTimeString()}`
+        for (const [i, channels] of mine.parts.entries()) {
+          const sample = { rate, channels }
+          const id = await importSample(mine.parts.length > 1 ? `${name}, ${i + 1}` : name, sample)
+          held.set(id, sample)
+          made.push([id, sample])
+        }
+      }
+      const cells = app.loop(made.map(([id]) => id), steps * step)
+      if (!mine.halted && cells.length) {
+        plan()
+        const answers = await Promise.all(cells.map((id) => launch(mine, 'go', id, mine.grid, last + length)))
+        if (!mine.halted && answers.some(({ code }) => code)) report('The recording is in its cell, but it could not go on playing by itself. Press Go.')
+      }
+      if (mine.sounds) {
+        // Later than now, or at once if the song has stopped.
+        const recording = await recorder().stop(mine.halted ? undefined : (mine.played + mine.frames + TAIL * rate) / rate)
+        const before = mine.filled
+        fill(mine, recording)
+        for (const [id, sample] of made) {
+          audio.patch(id, before, sample.channels.map((channel) => channel.subarray(before)))
+          again(id, sample)
+        }
+      } else if (!mine.halted) await until(last + mine.latency + TAIL * rate, rate)
+      await end(mine, made)
+    } catch (error) {
+      fail(mine, error)
+    }
+  }
+
+  async function end(mine, made) {
+    if (take !== mine) return
+    take = null
+    if (mine.keys) liveTake.end()
+    app.done()
+    await store(made)
+    for (const [id] of made) held.delete(id)
+  }
+
+  function fail(mine, error) {
+    if (error instanceof WebAssembly.RuntimeError) throw error
+    if (take !== mine) return
+    take = null
+    if (mine.keys) liveTake.end()
+    if (mine.sounds) recorder()?.stop().catch(() => {})
+    app.done()
+    if (error.message) report(error.message)
+  }
+
+  /** Takes back a recording that has not begun, or ends one that only adds notes. */
+  async function cancel() {
+    const mine = take
+    if (!mine) return
+    if (mine.begun) return finish()
+    mine.cancelled = true
+    take = null
+    if (mine.keys) liveTake.end()
+    if (mine.sounds) recorder()?.stop().catch(() => {})
+    if (mine.rest) stop()
+    else for (const [id, expected] of mine.waiting) audio.launch({ action: 'cancel', id, expected })
+    keep.end()
+    app.done()
+  }
+
+  return {
+    begin,
+    finish,
+    cancel,
+
+    /** The song has stopped. What was recorded stays, up to the next possible end, and nothing is launched. */
+    halt() {
+      if (!take) return
+      take.halted = true
+      if (!take.begun) cancel()
+      else if (!take.ending) finish()
+      else if (take.sounds) recorder()?.stop().catch(() => {})
+    },
+
+    /** Hears each report of the engine after the app has got it. */
+    heard(state) {
+      if (!take?.join || take.begun) return
+      const { join } = take
+      take.join = null
+      take.begun = app.began(true)
+      // The cell is as far as the engine makes sound, which is heard later by the delay of the effects.
+      join({ frame: state.time * take.rate, latency: (state.made - state.position) * take.rate })
+    },
+
+    active: () => !!take,
+
+    /** The sound of a recording that is not in the store yet. */
+    sample: (id) => held.get(id),
+  }
+}

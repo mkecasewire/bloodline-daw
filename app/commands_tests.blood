@@ -41,7 +41,7 @@ priv fn outcome(r: Rig) -> str {
 test "typing what a menu entry says finds its command" {
     // Each of these needs a line in app/commands.blood.
     let unknown: Vec<str> = []
-    for menu in [Menu.Project, .Lane { x: 400.0, y: 300.0 }, .EditSound { x: 400.0, y: 300.0 }, .Track { id: 0 }, .Track { id: 1 }, .Cell] {
+    for menu in [Menu.Project, .Lane { x: 400.0, y: 300.0 }, .AddEffect, .Track { id: 0 }, .Track { id: 1 }, .Cell] {
         for state in 0..3 {
             let r = Rig.new()
             let track = r.m.song.project().tracks[0].id
@@ -63,9 +63,11 @@ test "typing what a menu entry says finds its command" {
             let before = control_names(r)
             r.m.menu = if menu is .Track { id } { .Track { id: if id == 0 { track } else { other } } } else { menu }
             r.redraw()
-            let entries = [x.clone() for x in control_names(r) if !before.contains(x) && !x.is_empty()]
-            if !(menu is .EditSound { .. }) { assert !entries.is_empty() }
-            for entry in entries {
+            let shown = [x.clone() for x in control_names(r) if !before.contains(x) && !x.is_empty()]
+            let grouped = entries(r.m)
+            let names = if grouped.is_empty() { shown } else { [e.label.clone() for e in grouped if e.why.is_empty()] }
+            assert !names.is_empty()
+            for entry in names {
                 r.find(entry.replace("…", ""))
                 if !r.m.find.found.view_of().any({ f => f.target is .Command { .. } }) { unknown.push(entry.clone()) }
             }
@@ -79,8 +81,8 @@ test "a command does the same from the search as by its shortcut" {
     for ix in 0..commands(Rig.new().m).len() {
         let rigs = [shortcut_rig(), shortcut_rig()]
         let all = commands(rigs[0].m)
-        // The page itself handles these two.
-        if all[ix].keys.is_empty() || all[ix].keys == "Ctrl+O" || all[ix].keys == "Ctrl+S" { continue }
+        // Ctrl+K opens the search itself, and the keys of a lane need one: see line_keys_tests.blood.
+        if all[ix].keys.is_empty() || all[ix].keys == "Ctrl+K" || all[ix].reach is .Line { continue }
         if all[ix].keys == "Enter" { for i in 0..2 {
             rigs[i].m.marker = 40.0
             rigs[i].m.new_notes(rigs[i].m.song.project().tracks[0].id)
@@ -93,7 +95,7 @@ test "a command does the same from the search as by its shortcut" {
         assert "${all[ix].name}: ${outcome(rigs[0])}" == "${all[ix].name}: ${outcome(rigs[1])}"
         checked += 1
     }
-    assert checked > 25
+    assert checked > 55
 }
 
 // With something to undo and redo, a view to go back to, copied clips and one clip selected.
@@ -113,17 +115,9 @@ priv fn shortcut_rig() -> Rig {
 }
 
 priv fn chord(keys: str) -> (u32, f64) {
-    let mods: u32 = 0
-    let rest = keys.clone()
-    for (name, bit) in [("Ctrl+", 1u32), ("Alt+", 4), ("Shift+", 2)] {
-        if rest.starts_with(name) { mods |= bit; rest = rest.replace(name, "") }
-    }
-    let code = match rest {
-        "Space" => 32.0, "Enter" => 13.0, "Home" => 63273.0, "Delete" => DELETE, "F2" => 63237.0, "F10" => 63245.0
-        "Page Up" => 63276.0, "Page Down" => 63277.0, "Up" => UP_KEY, "Down" => DOWN_KEY, "Left" => 63234.0, "Right" => 63235.0
-        _ => std.text.lower(rest).byte(0).to_f64()
-    }
-    (mods, code)
+    let .Some((key, mods)) = parse_keys(keys) else { assert false; return (0, 0.0) }
+    let held: u32 = (if mods.cmd { CTRL } else { 0 }) + (if mods.shift { 2 } else { 0 }) + (if mods.opt { 4 } else { 0 })
+    (held, key_code(key).to_f64())
 }
 
 test "parts of words find commands, and what was used last comes first" {
@@ -147,6 +141,14 @@ test "parts of words find commands, and what was used last comes first" {
     assert found(r).is_empty()
     r.key(0, 13.0)
     assert r.m.menu is .Find
+}
+
+test "a name typed in full comes before one used last that has its words too" {
+    let r = Rig.new()
+    r.run("Clip launcher or arrangement")
+    r.run("Launcher: New notes in the cell")
+    r.find("Launcher: Launch the cell")
+    assert found(r)[0] == "Launcher: Launch the cell"
 }
 
 test "the keys of the search choose, run and close, and none of them reach the song" {

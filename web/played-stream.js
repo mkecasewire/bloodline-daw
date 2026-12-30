@@ -1,12 +1,15 @@
 // The audio thread's side of an instrument in the companion that is played by hand. See "Playing by hand" in
 // docs/architecture.md.
 
+import { clockIn } from './plugin-clock.js'
+
 const HEAD = 48
 const NOTE = 16
 const MOVE = 16
 /** The numbers of the wheels among the settings of a plugin. See docs/design/companion.md. */
 export const MODULATION = 2 ** 31 + 1
 export const BEND = 2 ** 31 + 129
+export const PRESSURE = 2 ** 31 + 128
 const SILENCE = 1e-5
 // The stream ends when it was silent for this long with no key down, or so long after the last key.
 const REST_S = 1
@@ -72,18 +75,20 @@ const silent = (data, frames) => !data || new Float32Array(data, HEAD, frames * 
 /**
  * Asks for one block of sound in each block and plays it `lead` blocks later. A block that is not there in time leaves a short
  * gap, and all later ones come one block later, until a silence takes that back. `port` leads to `companion-worker.js`; `held` are keys to let go first.
- * `wheels` are those that the plugin has moved before, or undefined if the companion does not know them.
+ * `wheels` are those that the plugin has moved before, or undefined if the companion does not know them. `lanes` has those of each
+ * plugin, as `movesIn` takes them, for while the song plays, and `clock` is what `clockOf` returns.
  */
 export class PlayedStream {
-  constructor({ port, rate, lead, bpm, beatsPerBar, held, wheels }) {
-    Object.assign(this, { port, rate, bpm, beatsPerBar })
+  constructor({ port, rate, lead, bpm, beatsPerBar, clock, held, wheels, lanes = [[]] }) {
+    Object.assign(this, { port, rate, bpm, beatsPerBar, clock, lanes })
+    this.playing = false
     this.wait = lead
     this.asked = this.next = this.at = 0
     this.notes = held.map((key) => ({ key, velocity: 0 }))
     this.held = new Set()
     // Where the hand has each wheel, and where the plugin has it: unknown for those that something else has moved.
-    this.wheels = wheels && new Map([[BEND, 0.5], [MODULATION, 0]])
-    this.known = new Map([[BEND, 0.5], [MODULATION, 0]])
+    this.wheels = wheels && new Map([[BEND, 0.5], [MODULATION, 0], [PRESSURE, 0]])
+    this.known = new Map([[BEND, 0.5], [MODULATION, 0], [PRESSURE, 0]])
     for (const setting of wheels ?? []) this.known.delete(setting)
     this.answers = new Map()
     this.resting = this.tail = this.stalled = 0
@@ -106,9 +111,9 @@ export class PlayedStream {
     this.resting = this.tail = 0
   }
 
-  /** Bend from −1 to 1, modulation from 0 to 1. */
-  turn(bend, modulation) {
-    this.wheels?.set(BEND, Math.min(1, Math.max(0, (bend + 1) / 2))).set(MODULATION, Math.min(1, Math.max(0, modulation)))
+  /** Bend from −1 to 1, modulation and pressure from 0 to 1. */
+  turn(bend, modulation, pressure) {
+    this.wheels?.set(BEND, Math.min(1, Math.max(0, (bend + 1) / 2))).set(MODULATION, Math.min(1, Math.max(0, modulation))).set(PRESSURE, Math.min(1, Math.max(0, pressure)))
   }
 
   /** The wheels that have moved, each in a straight line through the block. */
@@ -143,7 +148,9 @@ export class PlayedStream {
 
   ask(frames) {
     const { notes } = this
-    const moves = this.moves(frames)
+    const [first, ...others] = this.lanes.map((lanes) => (this.playing ? movesIn(lanes, this.at, frames, this.rate) : []))
+    const clock = this.playing ? clockIn(this.clock, this.at, frames, this.rate) : []
+    const moves = [...this.moves(frames), ...first, ...clock]
     const data = new ArrayBuffer(HEAD + frames * 8 + notes.length * NOTE + moves.length * MOVE)
     const view = new DataView(data)
     view.setUint32(12, frames, true)
@@ -164,7 +171,8 @@ export class PlayedStream {
       view.setFloat64(place + 8, value, true)
     }
     this.notes = []
-    this.port.postMessage({ serial: this.asked++, data }, [data])
+    const later = others.map((moves) => packMoves([...moves, ...clock]))
+    this.port.postMessage({ serial: this.asked++, data, moves: later }, [data, ...later])
   }
 
   /**
@@ -173,6 +181,7 @@ export class PlayedStream {
    */
   pull(left, right, at) {
     const frames = left.length
+    this.playing = at !== undefined
     this.at = at === undefined ? this.at + frames : at + this.lead * frames
     if (this.asked - this.next < MOST_WAITING) this.ask(frames)
     const here = !this.wait && this.answers.has(this.next)
@@ -212,7 +221,7 @@ export class PlayedStream {
   /** Lets go of what is still down, wheels too. */
   end() {
     this.notes = [...this.held].map((key) => ({ key, velocity: 0 }))
-    this.turn(0, 0)
+    this.turn(0, 0, 0)
     if (this.notes.length || [...(this.wheels ?? [])].some(([setting, value]) => this.known.get(setting) !== value)) this.ask(1)
     this.port.close()
   }
@@ -235,8 +244,8 @@ function packMoves(moves) {
  * the plugins, and `late(times)` hears of it. `moves` has the lanes of each plugin, as `movesIn` takes them.
  */
 export class BusStream {
-  constructor({ device, port, rate, lead, bpm, beatsPerBar, moves, late }) {
-    Object.assign(this, { device, port, rate, lead, bpm, beatsPerBar, moves, late })
+  constructor({ device, port, rate, lead, bpm, beatsPerBar, clock, moves, late }) {
+    Object.assign(this, { device, port, rate, lead, bpm, beatsPerBar, clock, moves, late })
     this.block = this.unanswered = this.misses = this.streak = 0
     this.wanted = 1
     this.heard = false
@@ -274,7 +283,8 @@ export class BusStream {
     const seconds = engine.takeOutside(this.device, frames)
     if (seconds < 0) return
     const at = Math.round(seconds * this.rate)
-    const [first, ...others] = this.moves.map((moves) => packMoves(movesIn(moves, at, frames, this.rate)))
+    const clock = clockIn(this.clock, at, frames, this.rate)
+    const [first, ...others] = this.moves.map((moves) => packMoves([...movesIn(moves, at, frames, this.rate), ...clock]))
     const data = new ArrayBuffer(HEAD + frames * 8 + first.byteLength)
     const view = new DataView(data)
     view.setUint32(12, frames, true)

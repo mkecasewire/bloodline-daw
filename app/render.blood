@@ -6,7 +6,7 @@ priv const FROZEN_NOTE: str = "This track is frozen. Unfreeze it in its menu to 
 
 /// What the menus of tracks and clips ask for.
 @derive(Copy)
-pub enum RenderMsg { Freeze { id: u32 }, Unfreeze { id: u32 }, Flatten { id: u32 }, Bounce }
+pub enum RenderMsg { Freeze { id: u32 }, Unfreeze { id: u32 }, Flatten { id: u32 }, FlattenNow { id: u32 }, Bounce }
 
 /// The audio the host is making.
 pub struct Rendering {
@@ -31,13 +31,16 @@ pub fn Model.on_render(mut m: Model, msg: RenderMsg) {
         .Freeze { id } => {
             let ids = m.song.can_freeze(id)
             if ids.is_empty() {
-                m.notice = "Nothing to freeze. A track needs clips and an instrument or effect that is on, and no clips in the launcher."
+                m.notice = m.refuse_outside(id)
+                if !m.notice.is_empty() { return }
+                m.notice = "Nothing to freeze. A track needs clips and an instrument or effect that is on. Clips in the launcher are not frozen."
                 return
             }
             m.start_render(false, [session.Part.Track { id: x } for x in ids])
         }
         .Unfreeze { id } => { let _ = m.song.unfreeze(m.song.frozen_tracks(id)) }
-        .Flatten { id } => if !m.song.flatten(id) { m.notice = "This freeze is out of date. Freeze the track again first." }
+        .Flatten { id } if m.song.track(id) is .Some(t) && t.plays_frozen(m.bpm()) && m.cells_on(id) > 0 => m.menu = .FlattenCells { id }
+        .Flatten { id } | .FlattenNow { id } => if !m.song.flatten(id) { m.notice = "This freeze is out of date. Freeze the track again first." }
         .Bounce => {
             let parts: Vec<session.Part> = []
             for t in m.song.project().tracks {
@@ -56,6 +59,7 @@ pub fn Model.on_render(mut m: Model, msg: RenderMsg) {
                     m.notice = "${t.name} is frozen. Unfreeze it first, or use Flatten in its menu."
                     return
                 }
+                if t.plays_outside() { m.notice = m.refuse_outside(t.id); return }
                 if plugged(t.to_owned()) && !m.song.is_whole(part) {
                     m.notice = "${t.name} has a VST3 plugin, so only all of its clips together can be bounced."
                     return
@@ -63,6 +67,27 @@ pub fn Model.on_render(mut m: Model, msg: RenderMsg) {
             }
             if parts.is_empty() { m.notice = "Select clips or a stretch of time to bounce."; return }
             m.start_render(true, move parts)
+        }
+    }
+}
+
+priv fn Model.cells_on(m: Model, track: u32) -> u64 { [c.row for c in m.song.project().cells if c.track == track && c.clip.is_some()].len() }
+
+/// Says what becomes of the cells of a track before it is flattened.
+pub fn ask_flatten(mut v: ui.View<Msg>, m: Model, id: u32) {
+    let .Some(t) = m.song.track(id) else { return }
+    let n = m.cells_on(id)
+    panel(mut v, m, (m.w - 400.0) / 2.0, m.h / 3.0, 400.0, 124.0) { mut v =>
+        v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            line(mut v, "text", "Flatten ${t.name} to audio?", 12.0, ui.FACE_SEMIBOLD, TEXT)
+            line(mut v, "cells", "Its ${if n == 1 { "launcher clip stays" } else { "$n launcher clips stay" }} here, with the instrument and effects.", 11.0, 0, DIM_TEXT)
+            line(mut v, "audio", "The audio of the song goes to a new track below. You can undo it.", 11.0, 0, DIM_TEXT)
+            v.space()
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                button(mut v, "yes", "Flatten", .On, 110.0, 26.0, false, Msg.Render { msg: .FlattenNow { id } })
+            }
         }
     }
 }

@@ -17,17 +17,17 @@ test "each armed track gets an input of its own, and keeps the chosen one when i
     assert ids.len() == 4 && [a.pick.first for a in r.m.rec.armed] == [1, 2, 3, 4]
     r.click_on(0, "Input of Snare")
     r.click_on(0, "Inputs 5 + 6")
-    assert r.m.menu is .None && r.m.input_routes()[6..] == [ids[2], 5, 2, ids[3], 4, 1]
+    assert r.m.menu is .None && r.m.input_routes()[8..] == [ids[2], 5, 2, 0, ids[3], 4, 1, 0]
     // The panel is open, so this lets go of the track.
     r.m.arm(ids[2])
     assert !r.m.is_armed(ids[2]) && r.m.rec.armed.len() == 3 && r.m.effects.is_empty()
     r.m.arm(ids[2])
-    assert r.m.input_routes()[9..] == [ids[2], 5, 2]
+    assert r.m.input_routes()[12..] == [ids[2], 5, 2, 0]
     // Someone else took it meanwhile.
     r.m.arm(ids[2])
     r.m.pick_input(ids[0], Pick { first: 6 })
     r.m.arm(ids[2])
-    assert r.m.input_routes()[9..] == [ids[2], 1, 1]
+    assert r.m.input_routes()[12..] == [ids[2], 1, 1, 0]
     for id in ids { r.m.arm(id) }
     assert r.m.rec.armed.is_empty() && !r.m.rec.open && asked(mut r) == "8:0"
 }
@@ -48,7 +48,7 @@ test "a device without the chosen input says so and does not record" {
     r.m.input_state(INPUT_OPEN, 2)
     r.redraw()
     // Only the left side of the pair is left.
-    assert r.m.rec.armed[1].pick == (Pick { first: 2 }) && r.m.input_routes()[..] == [ids[0], 1, 1, ids[1], 2, 1]
+    assert r.m.rec.armed[1].pick == (Pick { first: 2 }) && r.m.input_routes()[..] == [ids[0], 1, 1, 0, ids[1], 2, 1, 0]
     r.m.record()
     assert !r.m.taking() && r.m.notice == "The input of Snare is not there: this browser offers 2 inputs of the device. Choose another one."
     r.press_button("Are inputs missing?")
@@ -57,7 +57,7 @@ test "a device without the chosen input says so and does not record" {
     r.m.menu = .None
     let extra = r.m.song.add_track("Extra") ?? 0
     r.m.arm(extra)
-    assert r.m.notice.starts_with("This browser offers 2 inputs") && r.m.input_routes()[6..] == [extra, 1, 1]
+    assert r.m.notice.starts_with("This browser offers 2 inputs") && r.m.input_routes()[8..] == [extra, 1, 1, 0]
 }
 
 test "a take of four tracks becomes four clips in one undo step, with the takes of a loop for each" {
@@ -118,7 +118,7 @@ test "sixteen armed tracks show page by page, and the mixer arms too" {
     r.m.w = 1440.0
     r.m.mixer = true
     r.redraw()
-    let (x, y, w, h) = r.controls("R")[1]
-    r.click(0, x + w / 2.0, y + h / 2.0)
+    let name = if r.m.song.track(ids[1]) is .Some(t) { t.name.clone() } else { "" }
+    r.click_on(0, "Arm $name for recording")
     assert !r.m.is_armed(ids[1])
 }

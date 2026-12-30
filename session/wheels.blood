@@ -1,4 +1,4 @@
-/// How the bend and modulation wheels move under the notes of a clip. They belong to its list of notes, so they move, split
+/// How the bend and modulation wheels and the pressure of the keys move under the notes of a clip. They belong to its list of notes, so they move, split
 /// and repeat with the clip.
 namespace session
 
@@ -11,19 +11,28 @@ priv const STEP_VALUE: f64 = 0.02
 // What thinning may change: one cent of bend, or of vibrato.
 priv const THIN: f64 = 0.005
 
-/// Two curves in beats. Bend goes from −1 to 1 for two semitones either way, modulation from 0 to 1. An empty curve is a
+/// Curves in beats. Bend goes from −1 to 1 for two semitones either way, modulation and pressure from 0 to 1. An empty curve is a
 /// wheel at rest.
 @derive(Eq)
 pub struct Wheels {
     pub bend: Vec<Point> = []
     pub modulation: Vec<Point> = []
+    /// How hard the held keys are pressed.
+    pub pressure: Vec<Point> = []
+}
+
+// The number of curves, and each by its number in the plan.
+priv const TURNS: u64 = 3
+
+fn Wheels.curve(w: Wheels, param: u64) -> [Point] {
+    if param == 0 { w.bend.view_of() } else if param == 1 { w.modulation.view_of() } else { w.pressure.view_of() }
 }
 
 priv struct WheelRow { track: u64, param: u64, points: Vec<Point> }
 
-fn Wheels.size(w: Wheels) -> u64 { w.bend.len() + w.modulation.len() }
+fn Wheels.size(w: Wheels) -> u64 { w.bend.len() + w.modulation.len() + w.pressure.len() }
 
-/// Whether neither wheel moves.
+/// Whether nothing moves.
 pub fn Wheels.is_empty(w: Wheels) -> bool { w.size() == 0 }
 
 // The same curves some beats later in the list.
@@ -31,6 +40,7 @@ fn Wheels.later(w: Wheels, by: f64) -> Wheels {
     Wheels {
         bend: [Point { beat: std.f64.min(MAX_BEATS, x.beat + by), ..x } for x in w.bend]
         modulation: [Point { beat: std.f64.min(MAX_BEATS, x.beat + by), ..x } for x in w.modulation]
+        pressure: [Point { beat: std.f64.min(MAX_BEATS, x.beat + by), ..x } for x in w.pressure]
     }
 }
 
@@ -64,7 +74,7 @@ priv fn valid_turns(xs: [Point], low: f64) -> bool {
     xs.len() <= MAX_TURNS && in_order(xs) && xs.all({ x => within(x.beat, 0.0, MAX_BEATS) && within(x.value, low, 1.0) })
 }
 
-priv fn valid_wheels(w: Wheels) -> bool { valid_turns(w.bend, -1.0) && valid_turns(w.modulation, 0.0) }
+priv fn valid_wheels(w: Wheels) -> bool { valid_turns(w.bend, -1.0) && valid_turns(w.modulation, 0.0) && valid_turns(w.pressure, 0.0) }
 
 /// Whether a wheel moves somewhere in the list of a note clip.
 pub fn Session.has_wheels(s: Session, id: u32) -> bool {
@@ -107,7 +117,8 @@ priv fn placed_turns(xs: [Point], c: Clip, bpm: Tempo) -> Vec<Point> {
 /// How the wheels move while a clip plays, in beats of the song. Empty for an audio clip.
 pub fn Session.placed_wheels(s: Session, c: Clip) -> Wheels {
     let .Some(k) = list_index(s.lists, c.sample) else { return Wheels {} }
-    Wheels { bend: placed_turns(s.lists[k].wheels.bend, c, s.p.bpm), modulation: placed_turns(s.lists[k].wheels.modulation, c, s.p.bpm) }
+    let w: view Wheels = s.lists[k].wheels
+    Wheels { bend: placed_turns(w.bend, c, s.p.bpm), modulation: placed_turns(w.modulation, c, s.p.bpm), pressure: placed_turns(w.pressure, c, s.p.bpm) }
 }
 
 priv fn turns_in(xs: [Point], c: Clip) -> u64 {
@@ -120,17 +131,18 @@ priv fn wheels_fit(lists: Vec<NoteList>, p: Project) -> bool {
     if !lists.any({ x => !x.wheels.is_empty() }) { return true }
     let used = Vec.filled(lists.len(), false)
     let placed: u64 = 0
+    let rests: u64 = if lists.any({ x => !x.wheels.pressure.is_empty() }) { 6 } else { 4 }
     for c in p.clips {
         let .Some(k) = list_index(lists, c.sample) else { continue }
         used[k] = true
         let w: view Wheels = lists[k].wheels
-        placed += 4 + turns_in(w.bend, c) + turns_in(w.modulation, c)
+        placed += rests + turns_in(w.bend, c) + turns_in(w.modulation, c) + turns_in(w.pressure, c)
     }
     for cell in p.cells {
         if cell.clip is .Some(x) && list_index(lists, x.sample) is .Some(k) {
             let (c, w) = (as_clip(x), lists[k].wheels.clone())
             used[k] = true
-            placed += turns_in(w.bend, c) + turns_in(w.modulation, c)
+            placed += turns_in(w.bend, c) + turns_in(w.modulation, c) + turns_in(w.pressure, c)
         }
     }
     let stored: u64 = 0
@@ -148,13 +160,13 @@ priv fn wheel_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<WheelRow
         if take.covers(id) { continue }
         let clips = [i for i in 0..p.clips.len() if p.clips[i].track == id && list_index(lists, p.clips[i].sample).is_some()]
         clips.sort_by { a, b => p.clips[a].start.cmp(p.clips[b].start) }
-        for param in 0..2u64 {
+        for param in 0..TURNS {
             let out: Vec<Point> = []
             let moves = false
             for i in clips {
                 let c: view Clip = p.clips[i]
                 let .Some(k) = list_index(lists, c.sample) else { continue }
-                let xs = placed_turns(if param == 0 { lists[k].wheels.bend } else { lists[k].wheels.modulation }, c, p.bpm)
+                let xs = placed_turns(lists[k].wheels.curve(param), c, p.bpm)
                 if xs.is_empty() { xs.push(Point { beat: c.start, value: 0.0 }) } else { moves = true }
                 if out.len() > 0 && out[out.len() - 1].beat < c.start { out.push(Point { beat: c.start, value: out[out.len() - 1].value }) }
                 for x in xs { push_turn(mut out, x) }
@@ -180,8 +192,8 @@ priv fn cell_wheel_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<(u6
         place += 1
         let .Some(x) = cell.clip else { continue }
         let .Some(k) = list_index(lists, x.sample) else { continue }
-        for param in 0..2u64 {
-            let points = placed_turns(if param == 0 { lists[k].wheels.bend } else { lists[k].wheels.modulation }, as_clip(x), p.bpm)
+        for param in 0..TURNS {
+            let points = placed_turns(lists[k].wheels.curve(param), as_clip(x), p.bpm)
             if !points.is_empty() { rows.push((place - 1, param, points)) }
         }
     }
@@ -195,8 +207,8 @@ priv fn words_of(xs: [Point]) -> Vec<f64> {
 }
 
 priv fn load_wheels(x: SavedList) -> Wheels fails { LoadError } {
-    check(x.bend.len() % 2 == 0 && x.modulation.len() % 2 == 0, "invalid wheel movements")?
-    let w = Wheels { bend: points_in(x.bend), modulation: points_in(x.modulation) }
+    check(x.bend.len() % 2 == 0 && x.modulation.len() % 2 == 0 && x.pressure.len() % 2 == 0, "invalid wheel movements")?
+    let w = Wheels { bend: points_in(x.bend), modulation: points_in(x.modulation), pressure: points_in(x.pressure) }
     check(valid_wheels(w), "invalid wheel movements")?
     w
 }

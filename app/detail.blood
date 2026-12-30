@@ -94,7 +94,8 @@ pub fn clip_sound_text(field: ClipField, tempo: f64, pitch: f64) -> str {
 /// Applies a typed value. False, changing nothing, if it cannot be read.
 pub fn Model.set_clip_text(mut m: Model, id: u32, field: ClipField, text: str) -> bool {
     if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) {
-        if clip_sound_text(field, x.tempo, x.pitch) == text.trim() { return true }
+        if m.cell_text(x, field) == text.trim() { return true }
+        if field is .Start | .Length { return m.set_window_text(x.clone(), field, text) }
         let (row, track) = (c.row, c.track)
         let .Some(value) = parse_sound(field, text) else { return false }
         return if field is .Pitch { m.song.set_cell_pitch(row, track, value) } else { m.song.set_cell_tempo(row, track, value) }
@@ -156,7 +157,7 @@ pub fn draw_detail(mut v: ui.View<Msg>, m: Model) {
     let .Some(id) = m.detail_clip() else { return }
     let .Some(c) = m.song.clip(id) else { return }
     let .Some(t) = m.song.track(c.track) else { return }
-    let hue = track_colour(t.colour)
+    let hue = track_colour(c.colour ?? t.colour)
     let bg = fill(mut v, PANEL)
     v.col("detail", ui.Box { h: px(DETAIL_H), style: bg }) { mut v =>
         let rule = fill(mut v, DETAIL_RULE)
@@ -192,8 +193,11 @@ pub fn draw_detail(mut v: ui.View<Msg>, m: Model) {
                     v.stack("body", ui.Box { w: .Fill, h: .Fill, style: body }) { mut v => paint_detail(mut v, m, c, hue) }
                     v.end_memo(move memo)
                 }
+                let clear = invisible(mut v)
+                v.button_box("press", "Clip in detail", .Fill, .Fill, clear, Msg.MarkerToSelection)
+                v.describe(0, "Moves the start marker to the clip")
+                v.on_input(|move e| { pointer(m, e, .Detail) })
             }
-            v.on_input(|move e| { pointer(m, e, .Detail) })
         }
     }
 }

@@ -80,7 +80,7 @@ pub fn Model.is_writing(m: Model) -> bool { !m.moves.held.is_empty() }
 /// The colour of a slider: red while it is written, blue while a lane has the say.
 pub fn Model.control_ink(m: Model, of: Option<session.Control>, plain: u32) -> u32 {
     let .Some(x) = of else { return plain }
-    if m.held_value(x).is_some() { RED } else if m.song.lane(x).is_some() { ON } else { plain }
+    if m.held_value(x).is_some() { RED } else if m.song.lane(x).is_some() || m.song.mover(x).is_some() { ON } else { plain }
 }
 
 // Touching
@@ -105,12 +105,18 @@ priv fn take_hold(mut m: Model, of: session.Control, until: Option<u64>) {
         m.moves.held[i].until = until
         return
     }
+    // Its macro has the say.
+    if m.song.lane(of).is_none() && m.song.mover(of).is_some() { return }
     let .Some(r) = m.song.control_range(of) else { return }
     let .Some(now) = m.song.hold(of, m.led(of) ?? m.song.control_value(of) ?? r.min) else { return }
+    begin_hold(mut m, of, until, now, r.whole)
+}
+
+priv fn begin_hold(mut m: Model, of: session.Control, until: Option<u64>, now: f64, whole: bool) {
     begin_pass(mut m)
     if m.song.lane(of).is_none() && !m.moves.fresh.contains(of) { m.moves.fresh.push(of) }
     m.moves.held.push(Held {
-        of, from: now, value: now, whole: r.whole, seen: m.clock.now, at: m.position(), since: m.clock.now, until
+        of, from: now, value: now, whole, seen: m.clock.now, at: m.position(), since: m.clock.now, until
         raw: [session.Point { beat: m.playhead(), value: now }]
     })
 }
@@ -128,6 +134,33 @@ pub fn Model.write_value(mut m: Model, of: session.Control, value: f64) -> bool 
     let .Some(v) = m.song.hold(of, value) else { return true }
     let beat = m.playhead()
     m.moves.held[i].set(beat, v)
+    true
+}
+
+/// What a hand does to a knob in the window of a plugin.
+@derive(Copy, std.Eq)
+pub enum HandTurn { Touch, Move, Release }
+
+/// Follows a hand on a knob in the window of a plugin, which the plugin already hears. True while the hand writes the lane,
+/// and at the end if there is a lane now.
+pub fn Model.turn_knob(mut m: Model, of: session.Control, turn: HandTurn, value: f64) -> bool {
+    let held = m.moves.held.find_index { h => h.of == of }
+    if turn == .Release {
+        let .Some(i) = held else { return m.song.lane(of).is_some() }
+        m.moves.held[i].ended = true
+        release_moves(mut m, false)
+        return m.song.lane(of).is_some()
+    }
+    let i = held ?? {
+        if !m.writes() { return false }
+        m.song.name_setting(of, m.setting_name(of))
+        // No pointer of ours lets go of it.
+        begin_hold(mut m, of, .Some(std.u64.MAX), m.led(of) ?? value, false)
+        m.moves.held.len() - 1
+    }
+    if m.moves.held[i].ended { return false }
+    let beat = m.playhead()
+    if turn == .Move { m.moves.held[i].set(beat, value) }
     true
 }
 
@@ -252,7 +285,10 @@ priv fn write_held(mut m: Model, move h: Held) {
     let keep = m.moves.fresh.contains(of)
     let back = m.bpm().after(m.playhead(), BACK_S) - m.playhead()
     // In a project that is nearly full of points a rougher curve is better than none.
-    let runs = std.mem.replace(mut h.runs, [])
+    let runs: Vec<Vec<session.Point>> = []
+    // Only the hand knows where a plugin's knob was before.
+    if !had && m.song.control_value(of).is_none() { runs.push([session.Point { beat: h.runs[0][0].beat, value: h.from }]) }
+    for r in move std.mem.replace(mut h.runs, []) { runs.push(move r) }
     for coarse in [4.0f64, 16.0, 0.0] {
         if m.song.write_moves(of, runs, back, keep, m.moves.pass) {
             if !had { m.add_lane(of) }

@@ -23,7 +23,10 @@ pub struct Vst {
     pub page: u64 = 0
     /// How far the processing of a device is; see `app_plugin_status`.
     pub status: Map<u32, u32> = Map.new()
+    /// Whether a plugin has a second input, for those that the companion opened.
+    pub listens: Map<u32, bool> = Map.new()
     pub lanes: PluginLanes = PluginLanes {}
+    pub stands: Stands = Stands {}
 }
 
 /// What the plugin list asks for.
@@ -38,12 +41,26 @@ pub enum PluginMsg {
     Automate { device: u32 }
     /// Shows the lane of a setting.
     Lead { device: u32, setting: u32 }
+    /// About plugins that are not here.
+    Stand { msg: StandMsg }
 }
 
 /// Whether a plugin is open in the companion.
 pub fn Model.plugin_runs(m: Model, device: u32) -> bool {
     let status = m.vst.status.get(device) ?? 0
     status == 1 || status == 2
+}
+
+/// Whether a plugin can choose a track to listen to: it has a second input, or a track already.
+pub fn Model.plugin_listens(m: Model, x: session.Device) -> bool {
+    x.kind == session.PLUGIN && (x.key != 0 || (m.vst.listens.get(x.id) ?? false))
+}
+
+// What becomes of the track that a plugin listens to.
+priv fn listening_note(m: Model, x: session.Device) -> str {
+    if x.key == 0 { "" }
+    else if !(m.vst.listens.get(x.id) ?? true) { " It has no second input, so it hears no other track." }
+    else { " While a launcher cell or live keys play through it, it does not hear the other track." }
 }
 
 /// The name of an effect or an instrument.
@@ -111,6 +128,7 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
         .Window { device } => m.ask(PLUGIN_WINDOW, device.to_f64())
         .Automate { device } => m.choose_setting(device, mut cmds)
         .Lead { device, setting } => m.lead_setting(device, setting, mut cmds)
+        .Stand { msg: asked } => m.on_stand(move asked, mut cmds)
     }
 }
 
@@ -170,7 +188,7 @@ priv fn picker_note(m: Model) -> str {
 }
 
 // Whether a device is the instrument of a track.
-priv fn Model.plays(m: Model, device: u32) -> bool {
+fn Model.plays(m: Model, device: u32) -> bool {
     m.song.project().tracks.view_of().any({ t => t.instrument is .Some(d) && d.id == device })
 }
 
@@ -193,11 +211,13 @@ pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let kind = if p.vst2 { "VST2" } else { "VST3" }
     let title = if p.vendor.is_empty() { "$kind plugin" } else { "$kind plugin by ${p.vendor}" }
     v.stack("plugin", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        write(mut v, title, 12.0, 2.0, m.w - FILES_W - 24.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        write(mut v, if x.key == 0 { title } else { "$title.${listening_note(m, x)}" }, 12.0, 2.0, m.w - FILES_W - 24.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
         write(mut v, text, 12.0, 22.0, m.w - FILES_W - 24.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
         let pad = ui.Insets { left: 12.0, top: 48.0, right: 0.0, bottom: 0.0 }
         v.row("buttons", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
             if frozen { return }
+            original_button(mut v, x)
+            if m.is_lost(x) { button(mut v, "replace", "Replace…", if m.vst.known.is_empty() { .Plain } else { .On }, 90.0, 26.0, false, Msg.Plugin { msg: .Stand { msg: .Choose { device, all: true } } }) }
             if match_found {
                 button(mut v, "resolve", "Use VST3 defaults", .On, 150.0, 26.0, false, Msg.Plugin { msg: .Resolve { device } })
             } else if !unsupported && (unresolved || status == 0 || status == 6) {
@@ -257,6 +277,16 @@ pub fn app_plugin_input(handle: u64, device: u32, mut out: [f64]) -> u32 {
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
     s.model.song.plugin_input(device, mut out[0..len]).to_u32()
+}
+
+/// Writes the engine plan of the track that a plugin listens to if `out` is long enough; returns the words it needs, 0 if it
+/// listens to none.
+@export("app_plugin_key_input")
+pub fn app_plugin_key_input(handle: u64, device: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.model.song.plugin_key_input(device, mut out[0..len]).to_u32()
 }
 
 /// Writes the settings of a plugin in base64 if `out` is long enough; returns the bytes it needs, 0 while they are
@@ -327,6 +357,19 @@ pub fn app_plugin_status(handle: u64, device: u32, status: u32) -> bool {
     s.model.vst.status.insert(device, status)
     s.model.stale = true
     true
+}
+
+/// Tells the effects panel whether a plugin has a second input. False if there is no such plugin.
+@export("app_plugin_listens")
+pub fn app_plugin_listens(handle: u64, device: u32, has: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.song.device(device) is .Some(d) && d.kind == session.PLUGIN {
+        s.model.vst.listens.insert(device, has)
+        s.model.stale = true
+        return true
+    }
+    false
 }
 
 // Web effects process one copy of an audio clip, independently of VST3 and the live device chain.
@@ -444,7 +487,7 @@ priv fn web_slider(mut v: ui.View<Msg>, m: Model, i: u64) {
         block(mut v, (w - 3.0) * at, 5.0, 3.0, 12.0, rgb(TEXT))
         let clear = invisible(mut v)
         v.button_box("input", "${row.label} slider", .Fill, .Fill, clear, Msg.Tool { action: .Ignore })
-        v.describe(0, short_number(row.value, 3))
+        describe_slider(mut v, at, short_number(row.value, 3))
         v.on_key(.Right, ui.Mods {}, Msg.Web { action: .Step { i, up: true } })
         v.on_key(.Left, ui.Mods {}, Msg.Web { action: .Step { i, up: false } })
         v.on_input(|move e| {

@@ -16,9 +16,16 @@ pub struct Plugin {
     pub instrument: bool = false
     /// True when settings could not be read, or `large` says why they were not kept.
     pub damaged: bool = false
+    /// Its settings that automation moves.
+    pub moved: Vec<PluginSetting> = []
     /// True when there was no room for the settings among those of the whole set.
     pub large: bool = false
 }
+
+/// A setting of a plug-in with its automation, whose values go from 0 to 1. `id` is the plug-in's own number for it, and `value`
+/// where it stood when the set was saved, or -1 if the set does not say.
+@derive(Eq)
+pub struct PluginSetting { pub id: u32, pub name: str, pub value: f64 = -1.0, pub points: Vec<Point> }
 
 // The session limit counts the base64 text, including its padding, across the whole project.
 priv const MAX_PLUGIN_TEXT: u64 = 41_943_040
@@ -152,5 +159,29 @@ priv fn read_plugin(mut r: Reader, device: u32) -> Option<Plugin> {
     } else {
         p.damaged = true
     }
+    p.moved = moved_settings(mut r, device)
     .Some(move p)
+}
+
+// Live lists the settings that it shows under `ParameterList`, each with its number and its value. Empty places have the
+// number -1.
+priv fn moved_settings(mut r: Reader, device: u32) -> Vec<PluginSetting> {
+    let made: Vec<PluginSetting> = []
+    let list = r.doc.child(device, "ParameterList")
+    let x = if list == 0 { 0 } else { r.doc.first(list) }
+    while x != 0 && made.len() < MAX_PARAMS {
+        let node = x
+        x = r.doc.next(x)
+        let .Some(e) = r.curve(r.doc.child(node, "ParameterValue")) else { continue }
+        if !r.moving(e) { continue }
+        // Written with a sign, although the plug-in counts without one.
+        let word = std.num.parse_i64(r.doc.text(node, "ParameterId").trim()) ?? continue
+        if word == -1 || word < -2147483648 || word > 4294967295 { continue }
+        let id = (if word < 0 { word + 4294967296 } else { word }).to_u32()
+        if made.view_of().any({ m => m.id == id }) { continue }
+        let points = r.points(e, 0.0)
+        for p in mut points { p.value = std.f64.clamp(p.value, 0.0, 1.0) }
+        made.push(PluginSetting { id, name: plugin_name(r.doc.text(node, "ParameterName")), value: r.doc.num(node, "ParameterValue/Manual") ?? -1.0, points })
+    }
+    made
 }
