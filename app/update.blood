@@ -44,7 +44,13 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     let _ = m.song.take_refusal()
     // The keys of the page paste whatever was copied last.
     if msg is .Paste && !m.desk.held.is_empty() { msg = .Chain { msg: .Paste } }
+    let refused = m.refuses(msg)
     match move msg {
+        _ if refused => if m.drag.is_none() {
+            m.finish_edit()
+            m.menu = .None
+            m.notice = WIDER
+        }
         .Hover { grab } => m.hover = grab
         .Typed { change } => if m.edit is .Some(e) { m.edit = .Some(typed(e, change)) }
         .Version { action } => m.version(move action)
