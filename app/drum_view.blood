@@ -506,8 +506,17 @@ priv fn pad_choice(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32,
     v.row_at("pick", index.to_u64(), ui.Box { w: px(w), h: px(23.0), justify: .End }) { mut v =>
         write(mut v, name, 0.0, 5.0, w - box_w - 4.0, 14.0, pad_ink(m, x, index), ui.Font.sized(11.0, 0))
         let y = m.dock_top() + 1.0 + TABS_H + TITLE_H + SECTION_TITLE_H + below
-        value_button(mut v, "value", p.name, choice_text(x.kind, index, value), .Field, box_w, 23.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Choice { index, x: left + w - box_w, y } })
-        v.on_input(|move e| { if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Setting { id, index, strip: false }) } else { .Pass } })
+        let words = choice_text(x.kind, index, value)
+        v.stack("value", ui.Box { w: px(box_w), h: px(23.0) }) { mut v =>
+            let style = button_style(mut v, .Field, true, ui.Font.sized(0.0, 0))
+            v.button_box("press", p.name, .Fill, .Fill, style, Msg.Open { menu: .Choice { index, x: left + w - box_w, y } })
+            v.describe(0, words)
+            v.on_input(|move e| { if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Setting { id, index, strip: false }) } else { .Pass } })
+            v.stack("text", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                write(mut v, words, 0.0, 5.0, box_w, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center))
+            }
+        }
     }
 }
 
