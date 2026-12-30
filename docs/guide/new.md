@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Bend automation lines.** Drag the round handle in the middle of a line for filter sweeps and fades that start slowly or end
+  slowly. Bent lines of Ableton sets come along. [Go to the automation of the track](app) Read more in [Automation](automation.md).
 - **Hear a whole Sampler from Ableton.** A piano or a string section with many recordings now plays the right one on every key.
   [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Open the list of an Ableton import again.** The song keeps what came in, what changed and what was left out. Click a line to go to

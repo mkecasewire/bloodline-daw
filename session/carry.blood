@@ -171,9 +171,13 @@ priv fn has_points(xs: [Point], from: f64, to: f64) -> bool {
 
 // The curve between two beats, with a point at both. It copies only what lies between them.
 priv fn stretch(xs: [Point], from: f64, to: f64) -> Vec<Point> {
-    let out = [Point { beat: from, value: leaving(xs, from) }]
+    let out = [Point { beat: from, value: leaving(xs, from), bend: cut_bends(xs, from).1 }]
     for x in xs[first_after(xs, from)..] {
-        if x.beat >= to { break }
+        if x.beat >= to {
+            let last = out[out.len() - 1]
+            out[out.len() - 1].bend = last.bend * ((to - last.beat) / (x.beat - last.beat))
+            break
+        }
         out.push(x)
     }
     out.push(Point { beat: to, value: arriving(xs, to) })
@@ -214,21 +218,25 @@ priv fn without_idle(xs: [Point], had: [Point], edges: [f64]) -> Vec<Point> {
         let x = xs[i]
         while e < edges.len() && edges[e] < x.beat { e += 1 }
         let k = first_after(had, x.beat)
-        let old = k > 0 && had[k - 1] == x || k > 1 && had[k - 2] == x
-        if e < edges.len() && edges[e] == x.beat && !old && is_idle(out, x, xs[i + 1..]) { continue }
+        let old = k > 0 && is_there(had[k - 1], x) || k > 1 && is_there(had[k - 2], x)
+        if e < edges.len() && edges[e] == x.beat && !old && is_idle(out, x, xs[i + 1..]) is .Some(bend) {
+            if !out.is_empty() { out[out.len() - 1].bend = bend }
+            continue
+        }
         out.push(x)
     }
     out
 }
 
-priv fn is_idle(before: [Point], x: Point, after: [Point]) -> bool {
-    if before.is_empty() { return !after.is_empty() && after[0].beat > x.beat && after[0].value == x.value }
+priv fn is_there(a: Point, x: Point) -> bool { a.beat == x.beat && a.value == x.value }
+
+// The bend of the line without a point that changes nothing. `.None` for one that does.
+priv fn is_idle(before: [Point], x: Point, after: [Point]) -> Option<f64> {
+    if before.is_empty() { return if !after.is_empty() && after[0].beat > x.beat && after[0].value == x.value { .Some(0.0) } else { .None } }
     let a = before[before.len() - 1]
-    if a.beat >= x.beat { return false }
-    if after.is_empty() { return a.value == x.value }
-    let b = after[0]
-    let line = a.value + (b.value - a.value) * ((x.beat - a.beat) / (b.beat - a.beat))
-    b.beat > x.beat && std.f64.abs(line - x.value) <= 0.000000001 * std.f64.abs(x.value)
+    if a.beat >= x.beat { return .None }
+    if after.is_empty() { return if a.value == x.value { .Some(0.0) } else { .None } }
+    bend_without(a, x, after[0], 0.000000001 * std.f64.abs(x.value))
 }
 
 // Lays stretches over the lane of a control. Without a lane it was at its own value all along. A stretch that stands still
