@@ -79,9 +79,9 @@ test "keys survive saving, damaged ones are refused, and old compressors open" {
     ] {
         assert load_reason(mut copy, good.replace(key, to)) == reason && copy.save() == good
     }
-    let old = good.replace("\"version\":8", "\"version\":7").replace(",20.0,20000.0,0.0]", "]").replace(key, "\"key\":0,\"key_before\":false")
+    let old = good.replace("\"version\":9", "\"version\":8").replace(",20.0,20000.0,0.0]", "]").replace(key, "\"key\":0,\"key_before\":false")
     let opened = Session.new()
     opened.load(std.bytes.of_str(old))?
     assert opened.device(6) is .Some(d) && d.params == [x.default for x in catalog.params(catalog.COMPRESSOR)]
-    assert load_reason(mut copy, old.replace("\"version\":7", "\"version\":8")) == "a device has the wrong number of settings"
+    assert load_reason(mut copy, old.replace("\"version\":8", "\"version\":9")) == "a device has the wrong number of settings"
 }
