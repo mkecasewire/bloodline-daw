@@ -8,7 +8,6 @@ pub struct TempoPitch {
     bpm: f64 = 0.0
     ratio: f64 = 1.0
     semitones: f64 = 0.0
-    fit: bool = false
     error: str = ""
 }
 
@@ -24,9 +23,11 @@ priv fn tempo_commands(m: Model) -> u32 {
 }
 
 priv fn open_tempo_pitch(mut m: Model, fit: bool) {
-    if tempo_commands(m) < (if fit { 2u32 } else { 1u32 }) { return }
+    if m.picked.len() != 1 { return }
     let .Some(c) = m.song.clip(m.picked[0]) else { return }
     let .Some(s) = m.song.sample(c.sample) else { return }
+    if fit && s.bpm <= 0.0 { return }
+    cancel_tool(mut m)
     let bpm = m.bpm()
     let original = if s.bpm > 0.0 { s.bpm } else { bpm }
     let ratio = original / bpm
@@ -39,19 +40,21 @@ priv fn open_tempo_pitch(mut m: Model, fit: bool) {
         if bars > 0.0 && (exact - c.dur).abs() * s.rate <= 0.5001 {
             ratio = session.beats_to_seconds(bars * beats, bpm) / c.dur
         }
+        m.menu = .None
+        let error = stretch_limit(c.dur, s.rate, ratio, 0.0)
+        if !error.is_empty() { m.notice = move error; return }
+        start_tool(mut m, .None, "stretch", std.json.encode(StretchSettings { ratio, semitones: 0.0 }))
+        m.tool.at_once = true
+        m.notice = "Fitting to the song…"
+        return
     }
-    m.tempo_pitch = TempoPitch { fields: Vec.filled(5, ui.TextField {}), original, bpm, ratio, fit }
+    m.tempo_pitch = TempoPitch { fields: Vec.filled(5, ui.TextField {}), original, bpm, ratio }
     m.menu = .TempoPitch
     m.tool = ToolPanel { menu: .TempoPitch, clip: c.id, sample: c.sample, offset: c.offset, dur: c.dur }
     refresh_stretch(mut m, 5)
 }
 
 priv fn stretch_error(mut m: Model, message: str) {
-    if m.tempo_pitch.fit {
-        m.notice = message.clone()
-        close_tool(mut m)
-        return
-    }
     if !m.tool.request.is_empty() { m.ask(68, 0.0) }
     m.tool.request = ""
     m.tool.progress = -1.0
@@ -78,7 +81,7 @@ priv fn source_bars(m: Model) -> f64 {
 }
 
 priv fn set_tempo_pitch(mut m: Model, index: u64, value: f64) {
-    if !tool_valid(m) || m.tool.applying || m.tempo_pitch.fit || index >= 5 { return }
+    if !tool_valid(m) || m.tool.applying || !(m.menu is .TempoPitch) || index >= 5 { return }
     if !value.is_finite() || (index != 4 && value <= 0.0) {
         stretch_error(mut m, "Length and tempo must be positive numbers.")
         return
@@ -119,57 +122,56 @@ priv fn refresh_stretch(mut m: Model, edited: u64) {
         let label = short_number(values[i], if i == 0 { 6u8 } else { 2u8 })
         if m.tempo_pitch.fields[i].value != label { m.tempo_pitch.fields[i].set(label) }
     }
-    // Match stretch.warped_frames: pitch shifting also consumes part of
-    // the vocoder's range, even when the duration stays the same.
     let .Some(s) = m.song.sample(m.tool.sample) else { return }
-    let target = m.tool.dur * ratio
-    let combined = target / m.tool.dur * std.f64.exp2(semitones / 12.0)
-    if !(combined >= 0.25 && combined <= 4.0) {
-        stretch_error(mut m, "Length and pitch together exceed the stretch limit.")
-        return
-    }
-    if std.f64.max(target, m.tool.dur) * s.rate > 200000000.0 {
-        stretch_error(mut m, "The clip or its result exceeds 200 million frames.")
-        return
-    }
-    if (target * s.rate).round() / s.rate < session.MIN_CLIP_S {
-        stretch_error(mut m, "The result must last at least one millisecond.")
-        return
-    }
+    let error = stretch_limit(m.tool.dur, s.rate, ratio, semitones)
+    if !error.is_empty() { stretch_error(mut m, error); return }
     m.tempo_pitch.error = ""
+    // The first valid edit has no previous job to cancel.
+    if m.tool.request.is_empty() { close_tool(mut m) }
     start_tool(mut m, .TempoPitch, "stretch", std.json.encode(StretchSettings { ratio, semitones }))
 }
 
+// Match stretch.warped_frames. Pitch shifting consumes part of the
+// vocoder's range, even when the duration stays the same.
+priv fn stretch_limit(dur: f64, rate: f64, ratio: f64, semitones: f64) -> str {
+    let target = dur * ratio
+    let combined = target / dur * std.f64.exp2(semitones / 12.0)
+    if !(combined >= 0.25 && combined <= 4.0) {
+        return "Length and pitch together exceed the stretch limit."
+    }
+    if std.f64.max(target, dur) * rate > 200000000.0 {
+        return "The clip or its result exceeds 200 million frames."
+    }
+    if (target * rate).round() / rate < session.MIN_CLIP_S {
+        return "The result must last at least one millisecond."
+    }
+    ""
+}
 
 priv fn tempo_pitch_panel(mut v: ui.View<Msg>, m: Model) {
     let t = m.tempo_pitch
-    let title = if t.fit { "Fit to the song" } else { "Tempo and pitch" }
-    tool_panel(mut v, m, title, if t.fit { 38.0 } else { 148.0 }) { mut v =>
-        if t.fit {
-            line(mut v, "target", "Matching the clip to ${tempo_text(m.bpm())}.", 12.0, 0, TEXT)
-        } else {
-            let names: [str; 5] = ["Length (bars)", "Length (%)", "Original BPM", "New BPM", "Semitones"]
-            let style = v.style(ui.Style {
-                bg: .Some(rgb(WHITE)), color: .Some(rgb(TEXT)), corners: .Sharp
-                border: .Some(rgb(BUTTON_EDGE)), border_w: 1.0, pad: ui.Insets.xy(6.0, 0.0)
-            })
-            let spec = ui.FieldSpec { w: px(94.0), h: px(24.0), style, font: .Some(ui.Font.sized(12.0, ui.FACE_MONO)) }
-            for row in 0..3u64 {
-                v.row_at("pair", row, ui.Box { w: .Fill, h: px(27.0), align: .Center, gap: 16.0 }) { mut v =>
-                    for index in 2 * row..std.num.min(2 * row + 2, names.len()) {
-                        v.row_at("field", index, ui.Box { w: px(186.0), align: .Center }) { mut v =>
-                            line(mut v, "label", names[index], 12.0, 0, TEXT)
-                            v.space()
-                            v.text_field("value", names[index], t.fields[index], spec, |move change| Msg.TempoPitch { index, change })
-                            v.on_key(.Escape, ui.Mods {}, Msg.Escape)
-                        }
+    tool_panel(mut v, m, "Tempo and pitch", 148.0) { mut v =>
+        let names: [str; 5] = ["Length (bars)", "Length (%)", "Original BPM", "New BPM", "Semitones"]
+        let style = v.style(ui.Style {
+            bg: .Some(rgb(WHITE)), color: .Some(rgb(TEXT)), corners: .Sharp
+            border: .Some(rgb(BUTTON_EDGE)), border_w: 1.0, pad: ui.Insets.xy(6.0, 0.0)
+        })
+        let spec = ui.FieldSpec { w: px(94.0), h: px(24.0), style, font: .Some(ui.Font.sized(12.0, ui.FACE_MONO)) }
+        for row in 0..3u64 {
+            v.row_at("pair", row, ui.Box { w: .Fill, h: px(27.0), align: .Center, gap: 16.0 }) { mut v =>
+                for index in 2 * row..std.num.min(2 * row + 2, names.len()) {
+                    v.row_at("field", index, ui.Box { w: px(186.0), align: .Center }) { mut v =>
+                        line(mut v, "label", names[index], 12.0, 0, TEXT)
+                        v.space()
+                        v.text_field("value", names[index], t.fields[index], spec, |move change| Msg.TempoPitch { index, change })
+                        v.on_key(.Escape, ui.Mods {}, Msg.Escape)
                     }
-                    if row == 2 { line(mut v, "pitch", "−48 to +48 in steps of 0.01", 11.0, 0, DIM_TEXT) }
                 }
+                if row == 2 { line(mut v, "pitch", "−48 to +48 in steps of 0.01", 11.0, 0, DIM_TEXT) }
             }
-            line(mut v, "ratio", "Length ratio × 2^(semitones / 12) must be between 0.25 and 4.", 11.0, 0, DIM_TEXT)
-            line(mut v, "frames", "Input and output can each be up to 200 million frames.", 11.0, 0, DIM_TEXT)
         }
+        line(mut v, "ratio", "Length ratio × 2^(semitones / 12) must be between 0.25 and 4.", 11.0, 0, DIM_TEXT)
+        line(mut v, "frames", "Input and output can each be up to 200 million frames.", 11.0, 0, DIM_TEXT)
         if !t.error.is_empty() { line(mut v, "error", t.error, 11.0, ui.FACE_SEMIBOLD, RED) }
     }
 }
