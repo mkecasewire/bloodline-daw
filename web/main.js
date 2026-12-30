@@ -317,6 +317,8 @@ const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? built
 const audio = createAudio({
   store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => stretches.sample(id) ?? pluginTracks.sample(id),
   onPlayed: (track) => pluginTracks.played(track),
+  onLate: (device, times) => pluginTracks.late(device, times),
+  onCells: (any) => pluginTracks.launcher(any),
   onSound() {
     if (!audio.running()) problems.playing(false)
     sendHostState()
@@ -1052,7 +1054,7 @@ async function saveNow(force = false) {
   return ok
 }
 
-function onState({ position, playing, peaks, measured, latency, launches = new Float64Array(0) }) {
+function onState({ position, playing, mixing = false, peaks, measured, latency, launches = new Float64Array(0) }) {
   if (!ui || appFailed) return
   songPlaying = playing
   refreshReload()
@@ -1066,6 +1068,7 @@ function onState({ position, playing, peaks, measured, latency, launches = new F
   lend(exports, [launches], (ptr, length) => exports.app_launches(handle, ptr, length))
   // Six numbers for each track. The second is what it plays and the fifth what comes next.
   if (playing) pluginTracks.watch()
+  pluginTracks.mix(mixing)
   pluginTracks.playCells([...launches].filter((id, i) => (i % 6 === 1 || i % 6 === 4) && id > 0))
   if (measured) showMeasured(0, measured)
   if (latency !== undefined) sendDelay(latency)

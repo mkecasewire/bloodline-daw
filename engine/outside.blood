@@ -1,0 +1,209 @@
+/// Sound that goes through plugins outside the engine on its way through a group, a return or the main track, while a sound made
+/// ahead of playback cannot stand in for it. It comes back a fixed time later, and everything else is held back as long.
+namespace engine
+
+/// `DeviceSpec.kind` of the place where sound leaves and comes back. The same number as `session.PLUGIN`.
+priv const OUTSIDE: u32 = 1000
+/// How fast the plain sound takes over when nothing came back, in seconds. The last value dies away meanwhile.
+priv const MISS_S: f64 = 0.003
+
+/// How long the sound of a place takes, and whether it is wanted now even if it is not heard.
+@derive(Copy)
+priv struct Reach {
+    id: u64
+    delay: u64
+    open: bool
+}
+
+/// One such place in a mix.
+priv struct Outside {
+    id: u64
+    delay: u64
+    /// Makes the plain sound as late as the answers.
+    line: Line
+    /// The answer for this render, and its length.
+    left: Vec<f32>
+    right: Vec<f32>
+    frames: u64 = 0
+    /// What left in this render, whether anything did, and where in the song that was, in seconds.
+    out_left: Vec<f32>
+    out_right: Vec<f32>
+    left_at: Option<f64> = .None
+    /// How much of the answers is heard.
+    wet: Ramp = Ramp {}
+    last_l: f32 = 0.0
+    last_r: f32 = 0.0
+}
+
+priv fn new_outside(r: Reach) -> Outside {
+    Outside {
+        id: r.id, delay: r.delay, line: line_for(r.delay)
+        left: Vec.filled(MAX_BLOCK, 0.0), right: Vec.filled(MAX_BLOCK, 0.0)
+        out_left: Vec.filled(MAX_BLOCK, 0.0), out_right: Vec.filled(MAX_BLOCK, 0.0)
+    }
+}
+
+/// Sends a run away that begins `at` frames into this render, and puts what came back in its place.
+priv fn Outside.pass(mut o: Outside, at: u64, place: f64, fade: u32, mut left: [f32], mut right: [f32]) {
+    let n = left.len()
+    if o.left_at is .None {
+        o.left_at = .Some(place)
+        std.slice.fill(mut o.out_left[..], 0.0)
+        std.slice.fill(mut o.out_right[..], 0.0)
+    }
+    for i in 0..n {
+        o.out_left[at + i] = finite_level(left[i])
+        o.out_right[at + i] = finite_level(right[i])
+    }
+    o.line.pass(o.delay, mut left, mut right)
+    let here = at + n <= o.frames
+    let target: f32 = if here { 1.0 } else { 0.0 }
+    if o.wet.target != target { ramp_to(mut o.wet, target, fade) }
+    if o.wet.target == 0.0 && o.wet.left == 0 { return }
+    for i in 0..n {
+        let wet = ramp_next(mut o.wet)
+        if here {
+            o.last_l = o.left[at + i]
+            o.last_r = o.right[at + i]
+        }
+        left[i] = o.last_l * wet + left[i] * (1.0 - wet)
+        right[i] = o.last_r * wet + right[i] * (1.0 - wet)
+    }
+}
+
+/// Says that sound comes back to a place, by the id of its device, `delay` frames after it left, or never for 0. The next whole
+/// plan holds everything back for it. While it is `open`, sound leaves even if a stand-in is heard. False for a bad delay.
+pub fn Engine.reach(mut e: Engine, device: u32, delay: u32, open: bool) -> bool {
+    if device == 0 || delay.to_u64() > MAX_DELAY { return false }
+    let id = device.to_u64()
+    e.reaches.retain { r => r.id != id }
+    if delay == 0 { return true }
+    if e.reaches.len() >= MAX_DEVICES { return false }
+    e.reaches.push(Reach { id, delay: delay.to_u64(), open })
+    true
+}
+
+/// Gives the next render what came back to a place. Without it the sound passes there as it is. False for an unknown place and
+/// for bad lengths.
+pub fn Engine.give_outside(mut e: Engine, device: u32, left: [f32], right: [f32]) -> bool {
+    let n = left.len()
+    if n == 0 || n > MAX_BLOCK || right.len() != n { return false }
+    let .Some(i) = e.current.outsides.view_of().find_index({ o => o.id == device.to_u64() }) else { return false }
+    for k in 0..n {
+        e.current.outsides[i].left[k] = finite_level(left[k])
+        e.current.outsides[i].right[k] = finite_level(right[k])
+    }
+    e.current.outsides[i].frames = n
+    true
+}
+
+/// Copies what left at a place in the last render. Returns where in the song that was, in seconds, or −1 if nothing left.
+pub fn Engine.take_outside(e: Engine, device: u32, mut left: [f32], mut right: [f32]) -> f64 {
+    let n = left.len()
+    if n > MAX_BLOCK || right.len() != n { return -1.0 }
+    for o in e.current.outsides {
+        if o.id != device.to_u64() { continue }
+        let .Some(at) = o.left_at else { return -1.0 }
+        std.slice.copy_from(mut left, o.out_left[0..n])
+        std.slice.copy_from(mut right, o.out_right[0..n])
+        return at
+    }
+    -1.0
+}
+
+/// Whether a cell or something played by hand has taken the place of the sounds that stand in for groups, returns and the main track,
+/// or still does.
+pub fn Engine.mixes_live(e: Engine) -> bool {
+    e.live() && (e.mixing || e.current.buses.view_of().any({ b => b.stand.now != 1.0 }))
+}
+
+/// Makes the places of a new mix, and says for each device how late it is.
+priv fn prepare_outsides(mut m: Mix, units: [Unit], reaches: [Reach]) {
+    for row in 0..m.slots.len() {
+        let slot = m.slots[row]
+        let id = m.plan.devices[row].id
+        let place = NO_UNIT
+        let lag = if slot == NO_UNIT { 0u64 } else { units[slot].device.latency().to_u64() }
+        if m.plan.devices[row].kind == OUTSIDE && reaches.find_index({ r => r.id == id }) is .Some(k) {
+            place = m.outsides.len()
+            lag = reaches[k].delay
+            m.outsides.push(new_outside(reaches[k]))
+        }
+        m.outside_of.push(place)
+        m.lags.push(lag)
+    }
+}
+
+/// Runs the devices up to the last place where sound leaves, on what reached a bus, if that is or may soon be heard.
+fn Engine.run_front(mut e: Engine, slot: u64, c: Chain, covered: bool, clock: EffectClock, n: u64) {
+    if no_effects(c) { return }
+    let stand = e.current.buses[slot].stand
+    let wanted = !covered || stand.now < 1.0 || stand.target < 1.0
+    for r in e.reaches {
+        if r.open && e.current.plan.devices[c.first..c.limit].any({ d => d.id == r.id }) { wanted = true }
+    }
+    if !wanted {
+        e.rest_front(slot, c)
+        return
+    }
+    let rest = to_frame(REST_S, e.rate)
+    let fade = to_frame(MISS_S, e.rate).to_u32()
+    let last = sound_end(e.current.buses[slot].left[0..n], e.current.buses[slot].right[0..n], 0.0)
+    read_keys(mut e.current.keys, e.current.key_of, c, n)
+    let from = c.first
+    for i in c.first..c.limit {
+        if e.current.plan.devices[i].kind != OUTSIDE { continue }
+        if from < i {
+            // Never asleep, for the rest of the way goes on without the engine.
+            let _ = run_chain(mut Chain { first: from, limit: i, asleep: false }, e.current.slots, mut e.units, rest, clock,
+                              e.current.keys, e.current.key_of, e.current.late,
+                              mut e.current.buses[slot].left[0..n], mut e.current.buses[slot].right[0..n])
+        }
+        from = i + 1
+        let k = e.current.outside_of[i]
+        if k == NO_UNIT { continue }
+        let (frame, _) = clock.heard(e.current.late[i], 0)
+        e.current.outsides[k].pass(e.played.at, std.f64.max(0.0, frame / e.rate), fade,
+                                   mut e.current.buses[slot].left[0..n], mut e.current.buses[slot].right[0..n])
+    }
+    last = std.num.max(last, sound_end(e.current.buses[slot].left[0..n], e.current.buses[slot].right[0..n], QUIET))
+    e.current.buses[slot].awake = true
+    e.current.buses[slot].quiet = if last > 0 { 0 } else { std.num.min(rest, e.current.buses[slot].quiet + n) }
+}
+
+/// Forgets what is still in the devices of `run_front`, once.
+fn Engine.rest_front(mut e: Engine, slot: u64, c: Chain) {
+    if !e.current.buses[slot].awake { return }
+    e.current.buses[slot].awake = false
+    for i in c.first..c.limit {
+        if e.current.slots[i] != NO_UNIT { e.units[e.current.slots[i]].stale = true }
+        let k = e.current.outside_of[i]
+        if k == NO_UNIT { continue }
+        e.current.outsides[k].line.clear()
+        e.current.outsides[k].wet = Ramp {}
+    }
+}
+
+/// The same for all buses, once nothing is heard.
+fn Engine.rest_fronts(mut e: Engine) {
+    let main = e.current.main_front
+    e.rest_front(0, main)
+    for i in 0..e.current.strips.len() {
+        let s = e.current.strips[i]
+        if s.bus != 0 { e.rest_front(s.bus, s.front) }
+    }
+}
+
+/// Whether sound is on its way through one of them.
+fn Engine.fronts_sound(e: Engine) -> bool {
+    let rest = to_frame(REST_S, e.rate)
+    e.current.buses.view_of().any({ b => b.awake && b.quiet < rest })
+}
+
+/// Carries what a bus does on to the next mix.
+priv fn follow_bus(mut b: Bus, was: Bus, same: bool) {
+    b.stand = was.stand
+    b.hold = was.hold
+    b.awake = same && was.awake
+    b.quiet = was.quiet
+}

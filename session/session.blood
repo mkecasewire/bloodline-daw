@@ -537,12 +537,14 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 /// During a take it leaves out the clips and cells of the tracks being recorded.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
     let whole = posted != s.material.to_f64()
-    if s.held.is_empty() && s.tried.is_none() { return write_plan(s.p, s.samples, s.lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take ?? Take {}, mut out) }
+    if s.held.is_empty() && s.tried.is_none() { return write_plan(s.p, s.samples, s.lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take ?? Take {}, true, mut out) }
     let (p, lists) = with_tried(with_held(s.p, s.held), s.lists, s.tried)
-    write_plan(p, s.samples, lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take ?? Take {}, mut out)
+    write_plan(p, s.samples, lists, s.stretches, s.renders, s.material.to_f64(), whole, s.take ?? Take {}, true, mut out)
 }
 
-priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stretches: Vec<Stretch>, ready: Vec<Render>, material: f64, whole: bool, take: Take, mut out: [f64]) -> u64 {
+// With `outer` the plan also says what groups, returns and the main track do before the sound that stands in for them, for while
+// something is played live.
+priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stretches: Vec<Stretch>, ready: Vec<Render>, material: f64, whole: bool, take: Take, outer: bool, mut out: [f64]) -> u64 {
     let tracks = p.tracks.len()
     let renders = [if take.covers(t.id) { Option<(Render, u64)>.None } else { stand_in(t, p.bpm, ready) } for t in p.tracks]
     let main = render_of(p.main_effects, ready)
@@ -575,8 +577,8 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     let looped: u64 = 0
     for r in grid { looped += r.len() }
     let sends = send_count(p)
-    let chains = [live_devices(track_devices(p.tracks[i]), trims[i]) for i in 0..tracks]
-    chains.push(live_devices(p.main_effects, main))
+    let chains = [chain_devices(track_devices(p.tracks[i]), trims[i], outer && p.tracks[i].kind != TRACK) for i in 0..tracks]
+    chains.push(chain_devices(p.main_effects, main, outer))
     let devices: Vec<Device> = []
     for chain in chains { for d in chain { devices.push(d.clone()) } }
     let params: u64 = 0

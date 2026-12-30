@@ -100,7 +100,7 @@ function cellPlan(seconds, rounds, notes = []) {
 
 function rig({ rows, cells = [], most, kept = memory(), playhead = { position: 0, playing: false } }) {
   const states = new Map()
-  const log = { cells: new Map(), order: [], sounds: new Map(), status: new Map(), patches: [], dropped: [], reports: [], kept: [], live: [], told: [] }
+  const log = { cells: new Map(), order: [], sounds: new Map(), status: new Map(), patches: [], dropped: [], reports: [], kept: [], live: [], told: [], buses: [] }
   const stamp = (device) => states.get(device) ?? ''
   const app = {
     list: () => rows.map((row) => ({ track: 1, level: row.track === 0 ? 1002 : 0, plugin: 'A', name: 'Gain', end: 2, ...row, stamp: stamp(row.device), sound: log.sounds.get(row.device)?.[0] ?? 0 })),
@@ -136,6 +136,10 @@ function rig({ rows, cells = [], most, kept = memory(), playhead = { position: 0
     dropSample: (id) => log.dropped.push(id),
     playStream: (stream) => log.live.push(stream),
     live: (...note) => log.live.push(note),
+    blocks: () => 4,
+    reach: (list) => log.buses.push(list),
+    openBus: ({ device, lead, port, moves }) => log.buses.push(['open', device, lead, port, moves.length]),
+    closeBus: (device) => log.buses.push(['close', device]),
   }
   const tracks = createPluginTracks({ app, audio, newEngine: async () => new Engine(module, RATE), kept, most, report: (text) => log.reports.push(text), later: (run) => setTimeout(run, 5) })
   const heard = (device) => tracks.sample(log.sounds.get(device)?.[0])?.channels[0]
@@ -798,4 +802,72 @@ test('an instrument that is played by hand has its plugins to itself, and its tr
   await tracks.settled()
   assert.ok(calls > 1 && log.live.length === 3)
   close(heard(6)[100], noise[100] + 0.5)
+})
+
+test('while a cell plays, a plugin on the main track is lent to the audio thread, and catches up afterwards', async () => {
+  const playhead = { position: 0, playing: false }
+  const { tracks, log, states, heard } = rig({ rows: mastered, playhead })
+  states.set(9, toBase64(Uint8Array.of(2)))
+  tracks.sync()
+  const companion = { ...fakeCompanion(30), stream: (numbers) => numbers.join() }
+  let resets = 0
+  const { reset } = companion
+  companion.reset = async (n) => (resets++, reset(n))
+  tracks.use(companion, list)
+  await tracks.settled()
+  // Without cells and live notes nothing is held back.
+  tracks.playCells([])
+  assert.deepEqual(log.buses, [])
+  tracks.launcher(true)
+  assert.deepEqual(log.buses.splice(0), [[{ device: 9, frames: 5 * 128 + 30 }]])
+  resets = 0
+  tracks.playCells([70])
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual([log.buses.splice(0), resets], [[['open', 9, 5, '2', 1]], 1])
+  tracks.mix(true)
+  // It belongs to what plays live now, so a changed track goes no further than its own sound.
+  companion.open_.get(1).gain = 3
+  tracks.onEvent({ event: 'edit', plugin: 1, count: 1 })
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  close(heard(5)[5000], noise[5000] * 3)
+  close(heard(9)[5000], noise[5000] * 2)
+  // The engine still plays the last of it after the cell.
+  tracks.playCells([])
+  assert.deepEqual(log.buses, [])
+  tracks.mix(false)
+  assert.deepEqual(log.buses.splice(0), [['close', 9]])
+  await tracks.settled()
+  close(heard(9)[5000], noise[5000] * 6)
+  // Answers that keep coming too late get more time, and that is said once.
+  tracks.playCells([70])
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  log.buses.length = 0
+  for (const times of [1, 2, 3]) tracks.late(9, times)
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual(log.buses.splice(0), [['close', 9], [{ device: 9, frames: 7 * 128 + 30 }], ['open', 9, 7, '2', 1]])
+  assert.deepEqual(log.reports, ['Gain answers too late, so it is left out for a moment.'])
+  // The companion goes away.
+  tracks.use(null)
+  assert.deepEqual(log.buses.splice(0), [['close', 9], []])
+  assert.match(log.reports[1], /need the Bloodline Companion/)
+  tracks.playCells([70])
+  assert.equal(log.reports.length, 2)
+})
+
+test('an export waits until the plugins of what plays live have caught up', async () => {
+  const { tracks, log, heard } = rig({ rows: mastered })
+  tracks.sync()
+  const companion = { ...fakeCompanion(), stream: () => 'port' }
+  tracks.use(companion, list)
+  await tracks.settled()
+  tracks.launcher(true)
+  tracks.mix(true)
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  companion.open_.get(2).gain = 4
+  tracks.onEvent({ event: 'edit', plugin: 2, count: 1 })
+  log.buses.length = 0
+  await tracks.settled()
+  close(heard(9)[5000], noise[5000] * 4)
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual(log.buses.map(([what]) => what), ['close', 'open'])
 })

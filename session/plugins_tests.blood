@@ -166,7 +166,9 @@ test "plugins on the main track get the whole song" {
     assert next[8] == 1.0 && next[9] == 0.0 && plan_clips(next) == [(0.0, FIRST_RENDER.to_f64())]
     assert s.set_render(second, FIRST_RENDER + 9, 20.0)
     let song = planned(s)
-    assert song[7] == 0.5 && plan_kinds(song) == [catalog.REVERB.to_f64(), catalog.REVERB.to_f64()]
+    // What comes before that sound is there too, for while a cell plays. The lanes of a plugin stay with the companion.
+    let plugin = PLUGIN.to_f64()
+    assert song[7] == 0.5 && plan_kinds(song) == [catalog.REVERB.to_f64(), catalog.DELAY.to_f64(), plugin, plugin, catalog.REVERB.to_f64()]
     assert plan_clips(song)[plan_clips(song).len() - 1] == (song[8], FIRST_RENDER.to_f64() + 9.0)
     // A take leaves the old clips of its track out of it.
     assert s.begin_take(2, 0.0) && input_of(s, first)[15] == 1.0
