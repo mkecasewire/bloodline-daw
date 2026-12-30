@@ -326,7 +326,7 @@ test "a scale goes in front, and one of one's own begins with the notes of the s
     r.key(CTRL, 122.0)
     assert r.m.song.device(id) is .Some(e) && e.params[1] == 0.0
     // Effects on notes have no lanes, and Main has no notes.
-    assert r.m.note_kinds() == 1
+    assert r.m.note_kinds() == catalog.NOTE_EFFECTS.len()
     press_on(mut r, "Effects of Main", 0)
     assert r.m.note_kinds() == 0
 }

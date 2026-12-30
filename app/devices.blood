@@ -232,11 +232,12 @@ priv fn scale_note(tonic: f64, step: u64) -> str { "${PITCH_NAMES[(tonic.to_u64(
 
 // What a setting of an effect on notes shows. `.None` for any other.
 priv fn note_choice(x: session.Device, index: u32, value: f64) -> Option<str> {
-    if x.kind != catalog.NOTE_SCALE { return .None }
+    let .Some(p) = catalog.param(x.kind, index) else { return .None }
+    if !catalog.is_note_effect(x.kind) { return .None }
+    if x.kind != catalog.NOTE_SCALE || index < catalog.SCALE_SCALE { return note_choice_name(p.name, value) }
+    if index == catalog.SCALE_SCALE { return .Some(note_choice_name(p.name, value) ?? "Own notes") }
     let tonic = x.params[catalog.SCALE_TONIC.to_u64()]
     let i = value.to_u64()
-    if index == catalog.SCALE_TONIC { return .Some(scale_note(value, 0)) }
-    if index == catalog.SCALE_SCALE { return .Some(if i < notefx.SCALE_NAMES.len { notefx.SCALE_NAMES[i].clone() } else { "Own notes" }) }
     .Some(if i == 0 { "No note" } else if i == 13 { "${scale_note(tonic, 0)} above" } else { scale_note(tonic, i - 1) })
 }
 
@@ -887,12 +888,11 @@ pub fn Model.note_kinds(m: Model) -> u64 {
 }
 
 /// The menu of kinds to add.
-pub fn draw_add_effect(mut v: ui.View<Msg>, m: Model, item: |mut ui.View<Msg>, str, bool, move Msg| -> ()) {
-    for i in 0..m.note_kinds() { let kind = catalog.NOTE_EFFECTS[i]; v.col_ix(kind.to_u64(), ui.Box {}) { mut v =>
-        item(mut v, "Notes: ${catalog.kind_name(kind) ?? ""}", false, Msg.Device { msg: .Add { kind } })
-    } }
-    for kind in catalog.EFFECTS { v.col_ix(kind.to_u64(), ui.Box {}) { mut v =>
-        item(mut v, catalog.kind_name(kind) ?? "", false, Msg.Device { msg: .Add { kind } })
+pub fn draw_add_effect(mut v: ui.View<Msg>, kinds: [u32], item: |mut ui.View<Msg>, str, bool, move Msg| -> ()) {
+    for kind in kinds { v.col_ix(kind.to_u64(), ui.Box {}) { mut v =>
+        let name = catalog.kind_name(kind) ?? ""
+        let label = if catalog.is_note_effect(kind) && !name.starts_with("Note") { "Notes: $name" } else { name }
+        item(mut v, label, false, Msg.Device { msg: .Add { kind } })
     } }
 }
 
