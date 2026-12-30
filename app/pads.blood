@@ -110,8 +110,8 @@ pub fn Model.press_pad(mut m: Model, kind: u32, row: u32, col: f64) -> bool {
     true
 }
 
-// Has the pads begin at another cell, as far as there are any, and brings it into view.
-priv fn Model.move_pads(mut m: Model, row: u64, col: u64) {
+/// Has the pads begin at another cell, as far as there are any, and brings it into view.
+pub fn Model.move_pads(mut m: Model, row: u64, col: u64) {
     let p = m.song.project()
     let names = [t.name.clone() for t in p.tracks if t.kind == session.TRACK]
     if p.rows.is_empty() || names.is_empty() { return }
@@ -126,7 +126,7 @@ priv fn Model.move_pads(mut m: Model, row: u64, col: u64) {
 }
 
 /// Outlines the part of the eight by eight box that lies in the visible grid.
-priv fn draw_pad_frame(mut v: ui.View<Msg>, m: Model) {
+pub fn draw_pad_frame(mut v: ui.View<Msg>, m: Model) {
     if !m.controllers.pad_box { return }
     let g = m.launch.grid
     let left = std.num.max(g.first_col, m.launch.pad_col)
