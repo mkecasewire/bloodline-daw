@@ -95,3 +95,34 @@ movement.
 
 The selection and each expansion are limited to one million notes. The size is checked before
 allocating the output. A start or length above one billion beats gives `Invalid.TooLarge`.
+
+## Groove transfer
+
+A groove is a repeating bar anchored at beat zero. Choose the bar length in
+quarter-note beats and 1–1024 equal steps, each at least two ticks long.
+For example, to copy eighth-note timing from a 7/8 part and half its accents:
+
+```blood
+let groove = notes.groove_from_notes(source, 3.5, 7)?
+let edited = notes.apply_groove(selection, groove, time: 100.0, strength: 50.0)?
+```
+
+Use `groove_from_hits` with the same arguments for audio onsets. Pass a list
+of `Hit { beat, strength }` with strength from 0 to 1. Both functions assign
+each event to the nearest step, including early downbeats from the preceding
+bar. Ties go to the later step. Save the returned `Groove` with `std.json`.
+Each step holds the average shift in beats and average strength. An empty
+step leaves the destination alone. For a calculated groove, list
+`GROOVE_NAMES` and call `groove_preset(index, beats, count)` with a zero-based index.
+
+Time and strength are independent percentages from 0 to 100. Each moves
+the destination by the difference between the two step averages, preserving
+variation between bars. Using a part's own groove therefore leaves it unchanged.
+The optional random percentage reduces the amounts by up to that share, once
+per distinct onset in time order, using the supplied seed. Use zero
+for no randomisation. The seed defaults to zero and both transfer amounts to 100%.
+
+Chords move together. Each onset can use half the available gap to its
+neighbours, leaving one tick where possible. A note that would newly overlap
+the next on its key is shortened. Existing overlaps are left for the caller's
+overlap edit. Input order and mute flags are preserved.

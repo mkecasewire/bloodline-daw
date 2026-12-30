@@ -18,7 +18,7 @@ pub const PLAN_CLIP: u32 = 6
 
 /// Devices, parameters and device samples are not supported yet.
 pub const PLAN_DEVICE: u32 = 7
-/// Groups and sends are not supported yet.
+/// A group, return or send has invalid routing.
 pub const PLAN_ROUTING: u32 = 8
 /// Notes are not supported yet.
 pub const PLAN_NOTE: u32 = 9
@@ -29,8 +29,10 @@ pub const PLAN_MATERIAL: u32 = 11
 
 priv const HEADER_WORDS: u64 = 20
 priv const TRACK_WORDS: u64 = 6
+priv const SEND_WORDS: u64 = 4
 priv const CLIP_WORDS: u64 = 9
 priv const MAX_TRACKS: u64 = 256
+priv const MAX_SENDS: u64 = 1024
 priv const MAX_CLIPS: u64 = 10_000
 /// The longest time the engine accepts anywhere, in seconds (about 11 days).
 priv const MAX_SECONDS: f64 = 1_000_000.0
@@ -45,6 +47,18 @@ priv struct TrackSpec {
     id: u64
     left: f32
     right: f32
+    kind: u64
+    out: u64
+}
+
+@derive(Copy, Eq)
+priv struct Send {
+    id: u64
+    from: u64
+    to: u64
+    gain: f32
+    /// Original index in the plan, before grouping by source.
+    row: u64
 }
 
 /// One clip in frames. `offset` counts from the start of the sample.
@@ -74,6 +88,7 @@ priv struct Plan {
     loop_end: u64 = 0
     gain: f32 = 1.0
     tracks: Vec<TrackSpec>
+    sends: Vec<Send> = []
     /// Sorted by track, then start.
     clips: Vec<Clip>
 }
@@ -100,14 +115,18 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     if words[0] != 2.0 { return .Err(PLAN_VERSION) }
     let .Some(track_count) = whole(words[8], MAX_TRACKS) else { return .Err(PLAN_HEADER) }
     if words[9] != 0.0 || words[10] != 0.0 || words[11] != 0.0 { return .Err(PLAN_DEVICE) }
-    if words[12] != 0.0 { return .Err(PLAN_ROUTING) }
+    let .Some(send_count) = whole(words[12], MAX_SENDS) else { return .Err(PLAN_ROUTING) }
+    // Each send needs a source and a distinct return.
+    if send_count > 0 && track_count < 2 { return .Err(PLAN_ROUTING) }
     let .Some(material) = whole(words[13], 9_007_199_254_740_991) else { return .Err(PLAN_HEADER) }
     let .Some(full) = flag(words[14]) else { return .Err(PLAN_HEADER) }
     let .Some(clip_count) = whole(words[15], MAX_CLIPS) else { return .Err(PLAN_HEADER) }
     if words[16] != 0.0 { return .Err(PLAN_NOTE) }
     if words[17] != 0.0 || words[18] != 0.0 { return .Err(PLAN_AUTOMATION) }
     if material == 0 || words[19] != 0.0 || (!full && clip_count != 0) { return .Err(PLAN_HEADER) }
-    let notes_at = HEADER_WORDS + track_count * TRACK_WORDS + clip_count * CLIP_WORDS
+    let sends_at = HEADER_WORDS + track_count * TRACK_WORDS
+    let clips_at = sends_at + send_count * SEND_WORDS
+    let notes_at = clips_at + clip_count * CLIP_WORDS
     let counts = if full { track_count } else { 0 }
     if words.len() != notes_at + counts {
         return .Err(PLAN_LENGTH)
@@ -124,26 +143,48 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     }
     if looping && words[6] < words[5] { return .Err(PLAN_HEADER) }
 
+    let ids = std.Set.with_capacity<u64>(track_count + send_count)
     let tracks: Vec<TrackSpec> = Vec.with_capacity(track_count)
     for i in 0..track_count {
         let t = words[HEADER_WORDS + i * TRACK_WORDS..]
-        if t[4] != 0.0 || t[5] != words[8] { return .Err(PLAN_ROUTING) }
+        let .Some(kind) = whole(t[4], 2) else { return .Err(PLAN_ROUTING) }
+        let .Some(out) = whole(t[5], track_count) else { return .Err(PLAN_ROUTING) }
+        // Earlier groups only, so reverse traversal visits every member before its parent.
+        if out != track_count && (kind == 2 || out >= i || tracks[out].kind != 1) {
+            return .Err(PLAN_ROUTING)
+        }
         let .Some(id) = whole(t[0], 9_007_199_254_740_991) else { return .Err(PLAN_TRACK) }
         let .Some(audible) = flag(t[3]) else { return .Err(PLAN_TRACK) }
         if !in_range(t[1], 0.0, MAX_GAIN) || !in_range(t[2], -1.0, 1.0) { return .Err(PLAN_TRACK) }
-        if tracks.any({ other => other.id == id }) { return .Err(PLAN_TRACK) }
+        if !ids.insert(id) { return .Err(PLAN_TRACK) }
         let gain: f32 = if audible { t[1].to_f32() } else { 0.0 }
         // Exactly 1 in the centre, so an untouched track passes through bit for bit.
         let (l, r) = if t[2] == 0.0 { (1.0f32, 1.0f32) } else { audio.equal_power_pan(t[2].to_f32()) }
-        tracks.push(TrackSpec { id, left: gain * l, right: gain * r })
+        tracks.push(TrackSpec { id, left: gain * l, right: gain * r, kind, out })
     }
+
+    let sends: Vec<Send> = Vec.with_capacity(send_count)
+    let pairs = std.Set.with_capacity<u64>(send_count)
+    for row in 0..send_count {
+        let s = words[sends_at + row * SEND_WORDS..]
+        let .Some(id) = whole(s[0], 9_007_199_254_740_991) else { return .Err(PLAN_ROUTING) }
+        let .Some(from) = whole(s[1], track_count - 1) else { return .Err(PLAN_ROUTING) }
+        let .Some(to) = whole(s[2], track_count - 1) else { return .Err(PLAN_ROUTING) }
+        if id == 0 || !ids.insert(id) || !pairs.insert(from * track_count + to) { return .Err(PLAN_ROUTING) }
+        if tracks[from].kind == 2 || tracks[to].kind != 2 || !in_range(s[3], 0.0, MAX_GAIN) {
+            return .Err(PLAN_ROUTING)
+        }
+        sends.push(Send { id, from, to, gain: s[3].to_f32(), row })
+    }
+    sends.sort_by { a, b => a.from.cmp(b.from) }
 
     let clips: Vec<Clip> = Vec.with_capacity(clip_count)
     for i in 0..clip_count {
-        let c = words[HEADER_WORDS + track_count * TRACK_WORDS + i * CLIP_WORDS..]
+        let c = words[clips_at + i * CLIP_WORDS..]
         let .Some(track) = whole(c[0], MAX_TRACKS) else { return .Err(PLAN_CLIP) }
         let .Some(sample) = whole(c[1], 4_294_967_295) else { return .Err(PLAN_CLIP) }
         if c[8] != 1.0 || track >= track_count || !in_range(c[5], 0.0, MAX_GAIN) { return .Err(PLAN_CLIP) }
+        if tracks[track].kind != 0 { return .Err(PLAN_ROUTING) }
         for k in [2u64, 3, 4, 6, 7] {
             if !in_range(c[k], 0.0, MAX_SECONDS) { return .Err(PLAN_CLIP) }
         }
@@ -176,6 +217,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         loop_end: if looping { std.num.max(to_frame(words[6], rate), loop_start + shortest) } else { 0 }
         gain: words[7].to_f32()
         tracks: move tracks
+        sends: move sends
         clips: move clips
     })
 }

@@ -1,0 +1,171 @@
+namespace engine
+
+priv const STEP: u64 = 64
+
+// Bus zero is the main mix. Groups and returns have one each. Ordinary
+// tracks use the same scratch space, since their result is sent immediately.
+priv struct Bus {
+    left: [f32; 64] = [0.0; 64]
+    right: [f32; 64] = [0.0; 64]
+}
+
+@derive(Copy)
+priv struct Tap {
+    bus: u64
+    gain: Ramp
+    previous: Option<u64>
+}
+
+// Short plans carry all the controls but may not change the routing graph.
+priv fn same_material(a: Plan, b: Plan) -> bool {
+    if a.material != b.material || a.tracks.len() != b.tracks.len() || a.sends.len() != b.sends.len() { return false }
+    for i in 0..a.tracks.len() {
+        let x = a.tracks[i]
+        let y = b.tracks[i]
+        if x.id != y.id || x.kind != y.kind || x.out != y.out { return false }
+    }
+    for i in 0..a.sends.len() {
+        let x = a.sends[i]
+        let y = b.sends[i]
+        if x.id != y.id || x.from != y.from || x.to != y.to || x.row != y.row { return false }
+    }
+    true
+}
+
+priv fn target(plan: Plan, i: u64) -> Option<u64> {
+    let out = plan.tracks[i].out
+    if out == plan.tracks.len() { .None } else { .Some(plan.tracks[out].id) }
+}
+
+// Called only from set_plan. Compare destinations by id so a reorder
+// alone doesn't interrupt a route or restart a send's ramp.
+priv fn prepare_routes(mut m: Mix, old: Mix) {
+    let n = m.strips.len()
+    m.buses.push(Bus {})
+    for i in 0..n {
+        let t = m.plan.tracks[i]
+        if t.kind != 0 {
+            let slot = m.buses.len()
+            m.buses.push(Bus {})
+            m.strips[i].bus = slot
+        }
+        if t.out < n {
+            let out = m.strips[t.out].bus
+            m.strips[i].out = out
+        }
+        let j = n - 1 - i
+        if m.plan.tracks[j].kind != 2 { m.order.push(j) }
+    }
+    for i in 0..n {
+        if m.plan.tracks[i].kind == 2 { m.order.push(i) }
+    }
+
+    let kept = Vec.filled(old.strips.len(), false)
+    for i in 0..n {
+        let first = m.taps.len()
+        m.strips[i].send_start = first
+        let changed = false
+        while m.taps.len() < m.plan.sends.len() && m.plan.sends[m.taps.len()].from == i {
+            let send = m.plan.sends[m.taps.len()]
+            let previous = old.plan.sends.find_index({ s => s.id == send.id })
+            if previous is .Some(j) {
+                let was = old.plan.sends[j]
+                if old.plan.tracks[was.to].id != m.plan.tracks[send.to].id ||
+                    old.plan.tracks[was.from].id != m.strips[i].id { changed = true }
+            } else { changed = true }
+            m.taps.push(Tap { bus: m.strips[send.to].bus, gain: ramp_at(send.gain), previous })
+        }
+        m.strips[i].send_end = m.taps.len()
+        if m.strips[i].previous is .Some(j) {
+            kept[j] = true
+            let was = old.strips[j]
+            if changed || was.send_end - was.send_start != m.taps.len() - first ||
+                old.plan.tracks[j].kind != m.plan.tracks[i].kind || target(old.plan, j) != target(m.plan, i) {
+                m.dips.push(j)
+            }
+        }
+    }
+    // A removed routed track must finish through its old buses. Direct
+    // tracks can still use the ordinary clip crossfade into the main mix.
+    for i in 0..old.strips.len() {
+        let s = old.strips[i]
+        if !kept[i] && (s.out != 0 || s.send_end != s.send_start) { m.dips.push(i) }
+    }
+}
+
+priv fn update_sends(mut m: Mix, old: Mix, playing: bool, smooth: u32) {
+    for i in 0..m.taps.len() {
+        let gain = m.plan.sends[i].gain
+        if playing {
+            if m.taps[i].previous is .Some(j) { m.taps[i].gain = old.taps[j].gain }
+            ramp_to(mut m.taps[i].gain, gain, smooth)
+        } else {
+            m.taps[i].gain = ramp_at(gain)
+        }
+    }
+}
+
+// A deep chain of gains can overflow even when each fader is valid.
+// Keep the failure local to the strip, without limiting ordinary headroom.
+@inline
+priv fn finite_level(x: f32) -> f32 { if std.f32.is_finite(x) { x } else { 0.0 } }
+
+priv fn add_fixed(source: [f32], gain: f32, mut dest: [f32]) -> f32 {
+    let i = 0u64
+    let zero = std.simd.f32x4.splat(0.0)
+    let scale = std.simd.f32x4.splat(gain)
+    let max = std.simd.f32x4.splat(std.f32.MAX)
+    let peaks = zero
+    while i + 4 <= source.len() {
+        let scaled = std.simd.f32x4.load_slice(source, i) * scale
+        let x = std.simd.f32x4.select(std.simd.f32x4.abs(scaled) <= max, scaled, zero)
+        let sum = std.simd.f32x4.load_slice(dest, i) + x
+        std.simd.f32x4.store_slice(sum, mut dest, i)
+        peaks = std.simd.f32x4.max(peaks, std.simd.f32x4.abs(x))
+        i += 4
+    }
+    let peak = 0.0f32
+    for p in std.simd.f32x4.to_array(peaks) { peak = std.num.max(peak, p) }
+    for j in i..source.len() {
+        let x = finite_level(source[j] * gain)
+        dest[j] += x
+        peak = std.num.max(peak, x.abs())
+    }
+    peak
+}
+
+priv fn route(mut s: Strip, mut taps: [Tap], mut buses: [Bus], mut left: [f32], mut right: [f32]) {
+    let n = left.len()
+    let dest = s.out
+    // No per-sample control work or intermediate writes for a steady dry strip.
+    if s.send_start == s.send_end && s.left.left == 0 && s.right.left == 0 && s.dip.left == 0 {
+        let l = add_fixed(left, s.left.now * s.dip.now, mut buses[dest].left[0..n])
+        let r = add_fixed(right, s.right.now * s.dip.now, mut buses[dest].right[0..n])
+        s.peak_l = std.num.max(s.peak_l, l)
+        s.peak_r = std.num.max(s.peak_r, r)
+        return
+    }
+    let peak_l = s.peak_l
+    let peak_r = s.peak_r
+    for i in 0..n {
+        let dip = ramp_next(mut s.dip)
+        let l = finite_level(left[i] * ramp_next(mut s.left) * dip)
+        let r = finite_level(right[i] * ramp_next(mut s.right) * dip)
+        peak_l = std.num.max(peak_l, l.abs())
+        peak_r = std.num.max(peak_r, r.abs())
+        buses[dest].left[i] += l
+        buses[dest].right[i] += r
+        left[i] = l
+        right[i] = r
+    }
+    s.peak_l = peak_l
+    s.peak_r = peak_r
+    for j in s.send_start..s.send_end {
+        let bus = taps[j].bus
+        for i in 0..n {
+            let level = ramp_next(mut taps[j].gain)
+            buses[bus].left[i] += left[i] * level
+            buses[bus].right[i] += right[i] * level
+        }
+    }
+}

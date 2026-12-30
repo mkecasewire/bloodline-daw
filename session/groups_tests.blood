@@ -58,7 +58,7 @@ test "copying and deleting groups and returns" {
     let send = s.project().tracks[4].sends[0].id
     assert s.duplicate_track(4) == .Some(9)
     assert tree(s) == "3 4 1<4 5<4 2<5 9 10<9 11<9 12<11 6"
-    let copy = s.project().tracks[8].sends[0].clone()
+    let copy = s.project().tracks[8].sends[0]
     assert copy.to == 6 && copy.gain == 0.5 && copy.id != send
     assert s.project().clips.len() == 2 && s.project().clips[1].track == 12 && s.project().clips[1].id != clip
     let room = s.duplicate_track(6) ?? 0
