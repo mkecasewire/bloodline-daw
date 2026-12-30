@@ -31,7 +31,9 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             item(mut v, "play", "Play an instrument", 170.0, m.live_play.on, Msg.Live { msg: .Toggle })
             item(mut v, "mixer", "Mixer", 170.0, m.mixer, Msg.ToggleMixer)
             item(mut v, "launcher", "Clip launcher", 170.0, m.launch.open, Msg.Launcher { act: .Toggle })
+            item(mut v, "check", "Check the mix", 170.0, false, Msg.CheckMix { action: .Open })
             item(mut v, "preferences", "Preferences", 170.0, false, Msg.Preferences { page: .Audio })
+            item(mut v, "steps", "Drum steps", 170.0, false, Msg.DrumSteps)
             item(mut v, "guide", "Guide", 170.0, false, Msg.Guide)
         }
         .Versions => draw_versions(mut v, m)
@@ -67,15 +69,19 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Send { track, to } => send_menu(mut v, m, track, to)
         .DeleteGroup { id } => ask_delete_group(mut v, m, id)
         .Listen => listen_panel(mut v, m)
+        .MixCheck => check_panel(mut v, m)
+        .WebEffect => web_panel(mut v, m)
         .Invert => invert_panel(mut v, m)
         .Cell => draw_cell_menu(mut v, m)
         .CellDetails => draw_cell_details(mut v, m)
         .ReplaceCell => ask_replace_cell(mut v, m)
         .Capture => ask_capture(mut v, m)
+        .Sampled => draw_sampled_menu(mut v, m)
         .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }
         .TempoPitch => tempo_pitch_panel(mut v, m)
         .HearNotes => hear_panel(mut v, m)
         .Idea { list } => draw_idea_list(mut v, m, list)
+        .BuiltinKey => draw_builtin_keys(mut v, m)
         .EditSound { x, y } => sound_menu(mut v, m, x, y)
         .Normalise => normalise_panel(mut v, m)
         .Finish => draw_finish(mut v, m)
@@ -203,6 +209,18 @@ priv fn ripple_time(mut m: Model, edit: session.Ripple) {
     }
 }
 
+// The takes next to the one that plays, if a clip with takes is selected alone: clip, take and what to call it.
+priv fn other_takes(m: Model) -> Vec<(u32, u32, str)> {
+    if m.picked.len() != 1 { return [] }
+    let clip = m.picked[0]
+    let .Some(c) = m.song.clip(clip) else { return [] }
+    let .Some(x) = c.takes else { return [] }
+    let out: Vec<(u32, u32, str)> = []
+    if x.take + 1 < x.count { out.push((clip, x.take + 1, "Play take ${x.take + 2} of ${x.count}")) }
+    if x.take > 0 { out.push((clip, x.take - 1, "Play take ${x.take} of ${x.count}")) }
+    out
+}
+
 priv fn frozen_count(m: Model) -> u64 { [t.id for t in m.song.project().tracks if t.frozen.is_some()].len() }
 
 priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
@@ -211,6 +229,7 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     if m.picked.len() == 1 || m.picked.len() == 2 { count += 1.0 }
     if m.picked.len() == 1 { count += 1.0 }
     if listenable(m) { count += 2.0 }
+    if can_web(m) { count += 1.0 }
     let stretch = tempo_commands(m)
     count += stretch.to_f64()
     let touching = m.touch_picked()
@@ -224,8 +243,11 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     if noted { count += 1.0 }
     if noted || m.picked.is_empty() { count += 1.0 }
     if !m.song.project().clips.is_empty() { count += 1.0 }
+    let other = other_takes(m)
+    count += other.len().to_f64()
     let w: f64 = 200.0
     panel(mut v, m, x, y, w, count * ITEM_H) { mut v =>
+        for (clip, take, name) in other { item(mut v, name, name, w, false, Msg.ChooseTake { clip, take }) }
         if noted { shortcut_item(mut v, "Edit notes", "Enter", w, Msg.EditNotes { clip: 0 }) }
         if m.picked.is_empty() { item(mut v, "new-notes", "New note clip", w, false, Msg.NewNotes { track: 0 }) }
         if selected {
@@ -240,6 +262,7 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
             shortcut_item(mut v, "Split", "Ctrl+E", w, Msg.Split)
             if one_recording(m) { item(mut v, "slices", "Cut at hits…", w, false, Msg.Slices { msg: .Open }) }
             if m.picked.len() == 1 { shortcut_item(mut v, "Rename", "F2", w, Msg.Rename) }
+            if can_web(m) { shortcut_item(mut v, "Web effect…", "", w, Msg.Web { action: .Choose { index: 0 } }) }
             if m.picked.len() == 1 { shortcut_item(mut v, "Turn upside down…", "", w, Msg.Tool { action: .Invert }) }
             if listenable(m) { listen_items(mut v, w) }
             if stretch >= 1 { item(mut v, "stretch", "Tempo and pitch…", w, false, Msg.OpenTempoPitch { fit: false }) }

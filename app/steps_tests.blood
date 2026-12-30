@@ -1,0 +1,53 @@
+namespace app
+
+test "the drum steps menu hands the start marker to the panel" {
+    let r = Rig.empty()
+    r.m.marker = 7.0
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Drum steps")
+    assert r.m.menu is .None
+    assert r.m.effects == [(121u32, 7.0f64)]
+}
+
+test "adding drum steps twice uses two new tracks and undo removes one complete addition" {
+    let m = Model.new(1440.0, 900.0)
+    let empty = m.song.add_track("Empty") ?? 0
+    m.track = .Some(empty)
+    m.marker = 3.5
+    let grid = Vec.filled(128, 0.0f64)
+    grid[0] = 0.8
+    grid[17] = 0.5
+    assert add_steps(mut m, 16, 1, 4, 0.25, grid)
+    m.song.set_bpm(90.0)
+    assert add_steps(mut m, 16, 1, 4, 0.25, grid)
+    assert m.song.project().tracks.len() == 3 && m.song.project().clips.len() == 2
+    for i in 0..2u64 {
+        let c = m.song.project().clips[i]
+        let t = m.song.project().tracks[i + 1]
+        assert c.track == t.id && c.start == 3.5 && c.dur == 4.0
+        assert t.instrument is .Some(d) && d.kind == catalog.DRUMS
+        let .Some(xs) = m.song.clip_notes(c.id) else { assert false; return }
+        assert xs.len == 2 && xs[0].pitch == 36 && xs[0].velocity == 0.8
+        assert xs[1].pitch == 38 && xs[1].velocity == 0.5 && xs[1].start == 0.3125
+    }
+    m.open_notes(0)
+    assert m.notes.is_some()
+    assert m.song.undo()
+    assert m.song.project().tracks.len() == 2 && m.song.project().clips.len() == 1
+    assert m.song.undo() && m.bpm() == 120.0
+    assert m.song.undo()
+    assert m.song.project().tracks.len() == 1 && m.song.project().clips.is_empty()
+}
+
+test "adding drum steps refuses an empty grid, a malformed grid or a stale meter" {
+    let m = Model.new(1440.0, 900.0)
+    let grid = Vec.filled(128, 0.0f64)
+    assert !add_steps(mut m, 16, 1, 4, 0.0, grid)
+    grid[0] = 1.0
+    assert !add_steps(mut m, 16, 1, 3, 0.0, grid)
+    assert !add_steps(mut m, 32, 1, 4, 0.0, grid)
+    assert !add_steps(mut m, 16, 1, 4, std.f64.NAN, grid)
+    grid[127] = std.f64.INFINITY
+    assert !add_steps(mut m, 16, 1, 4, 0.0, grid)
+    assert m.song.project().tracks.is_empty() && !m.song.can_undo()
+}
