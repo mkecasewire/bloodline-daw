@@ -223,6 +223,11 @@ async function mix() {
 }
 
 async function play() {
+  // A click on a message leaves the focus nowhere. The search must still take what is typed.
+  await page.run('document.activeElement.blur()')
+  await key('k', CTRL)
+  await until('the search', () => page.run('document.activeElement.ariaLabel === "Find a command, track, clip or audio file"'))
+  await key('Escape')
   await key('Home')
   await key(' ')
   await click('Pause (Space)')

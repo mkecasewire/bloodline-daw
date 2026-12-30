@@ -486,3 +486,28 @@ pub fn app_export_state(
     let text = try { std.text.from_utf8_slice(note)? } catch { std.Malformed => return }
     s.model.set_export_state(state, progress.to_f64(), peak_db.to_f64(), lufs.to_f64(), bytes, text)
 }
+
+/// Writes the reference clip id followed by each target clip id for Line up; returns the count needed.
+@export("app_align_targets")
+pub fn app_align_targets(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    give_words(align_targets(s.model), mut out)
+}
+
+/// Reports Line up progress from zero to one.
+@export("app_align_progress")
+pub fn app_align_progress(handle: u64, progress: f64) {
+    if !progress.is_finite() { return }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    align_progress(mut s.model, progress)
+}
+
+/// Applies Line up results to the target clips in one undo step, or leaves everything unchanged if any match is unsure.
+@export("app_align_apply")
+pub fn app_align_apply(handle: u64, ids: [u32], ok: [u32], offsets_s: [f64], confidences: [f64], flipped: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    align_apply(mut s.model, ids, ok, offsets_s, confidences, flipped)
+}

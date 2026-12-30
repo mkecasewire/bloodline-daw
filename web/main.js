@@ -96,6 +96,9 @@ const EFFECT = {
   enterCode: 46,
   scanPlugins: 47,
   pluginWindow: 48,
+  alignStart: 109,
+  alignCancel: 110,
+  alignDone: 111,
   findBeats: 112,
   hearBeats: 113,
   adaptBeats: 114,
@@ -450,6 +453,71 @@ const steps = createSteps({ audio, readPlan, add: addSteps })
 registerEdits(clipJobs)
 clipJobs.register('effect', new URL('./process-worker.js', import.meta.url))
 const beats = connectBeats({ ui: () => ui, store, jobs: clipJobs, report: show, preview: () => audio.preview, select: selectPreview })
+let alignWorker = null
+let alignTurn = 0
+function cancelAlign() {
+  alignTurn++
+  alignWorker?.terminate()
+  alignWorker = null
+}
+async function readAlignClip(clip) {
+  const { exports: x, handle } = ui
+  const [sample, offset, dur] = pull(x, Float64Array, (ptr, n) => x.app_clip_source(handle, clip, ptr, n))
+  const found = sample && await store.sample(sample)
+  if (!found) throw Error('The recording for one of the clips is missing.')
+  return { id: clip, rate: found.rate, channels: found.channels.map((data) => data.slice()), offset, dur }
+}
+async function startAlign() {
+  cancelAlign()
+  const mine = alignTurn
+  const { exports: x, handle, wake } = ui
+  const ids = pull(x, Float64Array, (ptr, n) => x.app_align_targets(handle, ptr, n)).map((v) => v | 0)
+  if (ids.length < 2) return
+  try {
+    const [ref, ...targets] = await Promise.all(ids.map((id) => readAlignClip(id)))
+    if (alignTurn !== mine) return
+    const worker = new Worker(new URL('./align-worker.js', import.meta.url), { type: 'module' })
+    alignWorker = worker
+    worker.onerror = (event) => {
+      if (alignTurn !== mine) return
+      cancelAlign()
+      show(event.message || 'Could not line up the clips.')
+      wake()
+    }
+    worker.onmessage = ({ data }) => {
+      if (alignTurn !== mine) return
+      if (data.error) {
+        cancelAlign()
+        show(data.error)
+        wake()
+        return
+      }
+      if (typeof data.progress === 'number') {
+        ui.exports.app_align_progress(ui.handle, Math.min(0.99, Math.max(0, data.progress)))
+        wake()
+      }
+      if (data.done && Array.isArray(data.results)) {
+        const results = data.results
+        const resIds = Uint32Array.from(results.map((r) => r.id >>> 0))
+        const resOk = Uint32Array.from(results.map((r) => (r.ok ? 1 : 0)))
+        const resOff = Float64Array.from(results.map((r) => (r.ok && Number.isFinite(r.offsetS) ? r.offsetS : 0)))
+        const resConf = Float64Array.from(results.map((r) => (r.ok && Number.isFinite(r.confidence) ? r.confidence : 0)))
+        const resFlip = Uint32Array.from(results.map((r) => (r.flipped ? 1 : 0)))
+        cancelAlign()
+        lend(ui.exports, [resIds, resOk, resOff, resConf, resFlip], (...args) => ui.exports.app_align_apply(ui.handle, ...args))
+        wake()
+      }
+    }
+    const transfers = []
+    for (const clip of [ref, ...targets]) for (const ch of clip.channels) transfers.push(ch.buffer)
+    worker.postMessage({ ref, targets }, transfers)
+  } catch (error) {
+    if (alignTurn !== mine) return
+    cancelAlign()
+    show(error.message)
+    wake()
+  }
+}
 clipJobs.register('cleanup', new URL('./repair-worker.js', import.meta.url))
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
 clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url))
@@ -901,6 +969,7 @@ function perform(effect, argument) {
       media.stop(true)
       cancelDemo()
       opening = null
+      cancelAlign()
       stretches.forget()
       audio.dropSamples()
       return store.clear()
@@ -919,6 +988,9 @@ function perform(effect, argument) {
     case EFFECT.soundFile: return [mySounds.save, mySounds.choose, mySounds.keepChosen, mySounds.hear, mySounds.hush, mySounds.forget][argument]?.()
     case EFFECT.launch:
       return settle(launch())
+    case EFFECT.alignStart: return startAlign()
+    case EFFECT.alignCancel: return cancelAlign()
+    case EFFECT.alignDone: return
     case EFFECT.findBeats: return beats.find(argument)
     case EFFECT.hearBeats: return beats.hear(argument)
     case EFFECT.adaptBeats: return beats.adapt(argument)
@@ -2615,6 +2687,12 @@ projectPicker.addEventListener('change', () => {
   if (file) openOurFile(file)
 })
 
+// The host gives a control the keyboard only while the page's focus is inside the surface. A click on a message, or its
+// Dismiss button going away, leaves the focus nowhere: the search would then open but not take what is typed.
+addEventListener('keydown', () => {
+  if (ui && document.activeElement === document.body) surface.focus({ preventScroll: true })
+}, { capture: true })
+
 // Taken here, before the browser's own save and open dialogs, so that they also work while typing.
 addEventListener(
   'keydown',
@@ -2753,6 +2831,7 @@ async function restore(id) {
     audio.stop()
     audio.seek(0)
     beats.adapt(-1)
+    cancelAlign()
     clipJobs.perform(68, 0, audio.preview) // Cancel prepared audio before sample IDs change.
     audio.preview.select(0)
     stretches.forget()

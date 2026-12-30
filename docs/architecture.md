@@ -42,7 +42,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `lab/` | Blood package, builds `lab.wasm` | notes and step grids turned into audio for Ideas and Drum steps |
 | `granular/` | pure Blood package | granular cloud instrument |
 | `notefx/` | Blood package, used by the note editor and in front of instruments | arpeggios, chords, echoes and other effects on notes |
-| `align/` | Blood package, not connected yet | fitting recordings together |
+| `align/` | Blood package, builds `align.wasm` | fitting recordings together in a worker |
 | `reference/` | Blood package, builds `reference.wasm` | comparing a mix with a goal or another song |
 | `advice/` | Blood package, builds `advice.wasm` | offline checks of individual tracks and the mix |
 | `play/` | Blood package, builds `play.wasm`, not connected yet | playing an instrument live from keys |
@@ -197,6 +197,12 @@ Rows that a zone does not need are left out, so an instrument from before versio
   of notes, `Takes.pass` apart, so `choose_take` only moves the clip's `offset`; after a split each part chooses for itself.
   A trimmed edge stops where one of the takes would leave the source. Joining needs the same take on both sides, and
   other audio in the clip ends its takes.
+- `session/takes.blood` builds one take from several. Pieces belong together if they touch and have the same takes, so
+  nothing more is saved. `play_take(track, take, from, to)` cuts, joins equal neighbours and sets crossfades of `TAKE_FADE_S`;
+  `move_seam` lets one piece grow over the next ones; `choose_take` never joins, so that one can go through the takes of a
+  piece. `keep_takes` makes ordinary clips of the pieces. `hear_take` changes the plan only, for listening.
+- `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
+  is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
 - Saved files have version 33, and versions 1 to 32 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - `Session` keeps the plain-text song `notepad` (up to 16,384 bytes) outside `Project` so text undo and song undo stay separate.
@@ -205,6 +211,9 @@ Rows that a zone does not need are left out, so an instrument from before versio
 
 - A track, group, return and the main track (track 0 in calls) each have a chain of `effects`. Only an ordinary track has
   an `instrument`. A new device has the default settings of `catalog/`, and `set_device_param` keeps them in range.
+- `split_drums(track, only, names)` gives the pads of a drum machine tracks of their own, as one undo step. The track keeps its id and
+  becomes a group with its effects, mixer and automation, so what listens to it still does. The kit's notes, cells and automation go to
+  the new tracks. Pads of one choke group stay together, and pads that nothing plays are named in the answer.
 - `add_effect`, `copy_effect`, `reorder_effect`, `set_instrument`, `remove_device` and `set_device_on` are one undo step each.
   A knob drag is one between `begin` and `commit`. Copying a device or its track gives the copies new ids.
 - A sample in a slot of a device cannot be dropped while the project or its undo history uses it.
@@ -852,6 +861,11 @@ Effect `154` launches cells: the host takes one request with `app_launch`, passe
 
 Beats: `112` finds the beats of the clip with id arg, `113` plays it with clicks from second arg on (negative stops),
 `114` looks again with `app_beats_hints` (−1 when the panel is closed); see [The Beats panel](#the-beats-panel).
+
+Line up: `109` starts aligning the selected audio clips to the first one in `web/align-worker.js` using `align.wasm`
+(`app_align_targets` gives `[ref_id, target_id...]`, `app_clip_source` reads each clip's slice, `app_align_progress` reports
+0..1, and `app_align_apply` moves the target clips in one undo step without stretching); `110` cancels the running worker;
+`111` notes completion.
 
 Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
 **100** trims the clip to the range of the prepared result.

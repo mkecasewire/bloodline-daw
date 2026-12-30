@@ -651,8 +651,12 @@ priv fn draw_pads(mut v: ui.View<Msg>, d: Dock, names: Vec<str>) {
                 }
             }
         }
-        v.stack("title", ui.Box { h: px(21.0) }) { mut v =>
-            write(mut v, "Key ${catalog.DRUM_FIRST + d.pad}    ·    Layer ${d.layer + 1} of ${catalog.PAD_LAYERS}", 0.0, 3.0, FILES_W - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        v.row("title", ui.Box { h: px(21.0) }) { mut v =>
+            v.stack("text", ui.Box { w: px(FILES_W - 82.0), h: .Fill }) { mut v =>
+                write(mut v, "Key ${catalog.DRUM_FIRST + d.pad} · Layer ${d.layer + 1} of ${catalog.PAD_LAYERS}", 0.0, 3.0, FILES_W - 82.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            }
+            button(mut v, "own", "Own track", .Plain, 64.0, 19.0, false, Msg.SplitDrums { track: d.track, only: .Some(d.pad) })
+            v.describe(0, "Give this drum its own track")
         }
         v.row("layers", ui.Box { h: px(23.0), gap: 1.0 }) { mut v =>
             for layer in 0..catalog.PAD_LAYERS {
