@@ -259,7 +259,7 @@ To [export just one part](export.md), right-click a track name or selected note 
 Bloodline can save notes as a `.musicxml` file (MusicXML 4.0) that notation programs such as MuseScore,
 Dorico, Finale or Sibelius can open.
 
-- Click the project name at the top left and choose **Export sheet music** to save the whole song, with each
+- Click the project name at the top left and choose **Finish and share › Export sheet music** to save the whole song, with each
   track that has notes as a part.
 - Open a track's menu and choose **Export › Export sheet music** to save that track on its own.
 - Select one or more note clips, right-click them and choose **Notes › Export sheet music** to save just those clips.
