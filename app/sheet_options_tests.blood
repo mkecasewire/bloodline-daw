@@ -1,0 +1,23 @@
+namespace app
+
+test "sheet music settings follow track ids and only print the notepad on request" {
+    let r = Rig.empty()
+    let (tab, _) = sheet_track(mut r, "Band", catalog.SYNTH, 0.0, 4.0, [
+        sheet_note(0.0, 4.0, 48, 0.8), sheet_note(0.0, 4.0, 52, 0.8), sheet_note(0.0, 4.0, 55, 0.8)
+    ])
+    let (drum, _) = sheet_track(mut r, "Band", catalog.SYNTH, 0.0, 4.0, [sheet_note(0.0, 1.0, 49, 0.7)])
+    assert r.m.song.set_notepad("Moon&sun")
+    on_sheet(mut r.m, .Open { id: drum })
+    on_sheet(mut r.m, .Style { which: 3 })
+    on_sheet(mut r.m, .Open { id: tab })
+    on_sheet(mut r.m, .Style { which: 2 })
+    on_sheet(mut r.m, .Tuning { which: 1 })
+    on_sheet(mut r.m, .String { at: 0, by: -1 })
+    r.m.export_sheet(.Song)
+    assert r.m.sheet_file.contains("<notehead>x</notehead>") && !r.m.sheet_file.contains("<lyric>")
+    assert r.m.sheet_file.contains("<sign>TAB</sign>") && r.m.sheet_file.contains("<tuning-alter>1</tuning-alter>")
+    on_sheet(mut r.m, .Lyrics)
+    r.m.export_sheet(.Track { id: tab })
+    assert r.m.sheet_file.contains("<text>Moon&amp;sun</text>") && !r.m.sheet_file.contains("<unpitched>")
+    assert r.m.sheet_file.contains("<root-step>C</root-step>") && r.m.sheet_file.contains("<kind>major</kind>")
+}

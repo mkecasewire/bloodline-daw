@@ -163,6 +163,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "Layers and drums", "Split all drums", "Split all drums")
     (.Track, "Export", "Send as a file…", "Send tracks as a file…")
     (.Track, "Export", "Export MIDI", "Export MIDI of the track")
+    (.Track, "Export", "Sheet music settings…", "Sheet music settings…")
     (.Track, "Export", "Export sheet music", "Export sheet music of the track")
 
     (.Cell, "", "Launch", "Launcher: Launch the cell")

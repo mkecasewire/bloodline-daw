@@ -383,6 +383,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Choose track to record", msg: .Arm { id }, needs: .Plain, track: true },
         Command { name: "New note clip on the track", msg: .NewNotes { track: id }, needs: .Plain, lanes: true, track: true },
         Command { name: "Export MIDI of the track", msg: .ExportMidi { scope: .Track { id } }, needs: .NoteTrack, track: true },
+        Command { name: "Sheet music settings…", msg: .Sheet { msg: .Open { id } }, needs: .NoteTrack, track: true },
         Command { name: "Export sheet music of the track", msg: .ExportSheet { scope: .Track { id } }, needs: .NoteTrack, track: true },
         Command { name: "Freeze track or its tracks", msg: .Render { msg: .Freeze { id } }, needs: .Track, track: true },
         Command { name: "Unfreeze track or its tracks", msg: .Render { msg: .Unfreeze { id } }, needs: .Frozen, track: true },

@@ -349,3 +349,18 @@ Dorico, Finale or Sibelius can open.
 The file carries the name of the song, its tempo and time signature, and writes drum tracks on a percussion
 staff. After saving, the status bar tells you which key signature was chosen and whether any timing or
 voices were simplified. If there are no notes to export, the status bar says so and no file is saved.
+
+Open the track menu and choose **Export › Sheet music settings…** to choose **Notes**, **Tablature**,
+**Both** or **Drums**. Close the panel and choose another track to set up a whole band. These choices
+last until you close the song. They also apply when you export selected clips.
+
+- For tablature choose a six- or seven-string guitar, drop D, or a four- or five-string bass. The
+  strings run from low to high. Use **+** and **−** to tune each one by semitones. Bloodline tries
+  open strings and nearby frets, up to fret 24. The status bar names pitches it could not fit.
+  Choose **Both** to keep the full notes above the tablature.
+- **Drums** puts the kick low on the staff, with crosses for cymbals. Use the General MIDI drum keys.
+- **Chord names for the song** puts the chords that Bloodline finds in the notes above the first staff.
+  This switch affects the whole export.
+- If the notepad holds just the words of the song, turn on **Use the notepad as lyrics here** on one
+  track. Each new note or chord gets the next word, starting at the beginning of the export. Leave this
+  off to keep your notes to yourself.

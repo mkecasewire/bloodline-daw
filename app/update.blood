@@ -481,6 +481,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Tuning { msg: action } => on_tuning(mut m, action)
         .ImportMidi => m.ask(CHOOSE_MIDI, 0.0)
         .ExportMidi { scope } => m.export_midi(scope)
+        .Sheet { msg: asked } => on_sheet(mut m, asked)
         .ExportSheet { scope } => m.export_sheet(scope)
         .OpenLiveSet => m.ask(CHOOSE_LIVE_SET, 0.0)
         .SaveFile => m.ask(SAVE_FILE, 0.0)
