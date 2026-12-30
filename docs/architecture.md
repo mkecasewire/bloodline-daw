@@ -458,7 +458,8 @@ cell), how far that is from 0 to 1, the `seq` it waits for or 0, what comes then
   again.
 - The notes that a track has in the song are silent while a cell plays there. Back starts long ones late, as a seek does.
 - A play, a seek and a stop return every track to the song. A loop wraps the song only, and the cells run on.
-- A new plan keeps what is playing, by id. A cell with another recording or window starts again at the swap, one that is gone
+- A new plan keeps what is playing, by id. A cell with another recording or window starts again at the swap, unless either is
+  a sound that plugins made and both are equally long. One that is gone
   gives way to the song, and one that waits and is gone is dropped.
 
 The worklet receives `{ type: 'launch', seq, action, id, expected, grid, at }`, repeats code 2 by itself, and answers
@@ -1149,6 +1150,21 @@ The plan of an instrument holds the notes of its track, which the engine ignores
 clips. The page sends the notes along as key presses with silence for audio, and adds the clips to what comes back. After a
 jump the instrument lets go of its keys and presses those that are down there. Any change of notes starts processing again
 from the playhead. Playing by hand needs an instrument of the engine: one in the companion would answer too late.
+
+A cell of the launcher goes through the plugins of its track in the same way, one at a time and after the tracks:
+
+- `app_plugin_cells` lists the cells on tracks with plugins, and `app_plugin_cell_input` gives the plan of what goes into each
+  plugin: the cell alone, without automation. One that repeats is in it twice, and the second cycle is kept, so its beginning
+  has what rings on from its end.
+- `app_plugin_cell_sound` names the sample of the cycle, which the plan then has in place of the cell's audio or notes. The
+  devices before the last plugin are left out for the whole track, so each cell first gets a sound from an engine without
+  the plugins. The one with them is written over it, and so is every later change. A cell that plays goes on meanwhile.
+- With `ready` 0 the plugins are not in it yet, and the grid says **Not ready** (`cell_waits`).
+- What plays or comes next is prepared first (`play` in `web/plugin-tracks.js`). All cells together take at most 256 MB. The
+  others stay as they are until they are launched, and then take the room of those that do not play.
+- A new length, and for notes also another tempo, needs a new sample. If the cell plays, it starts again. One that plays
+  once is cut at its end, without its tail.
+- Finished cells go into the store below, where copies of a cell share one result.
 
 The delay of a plugin and of the effects before it is taken out, and a sound that stands in for what reaches a track
 comes as late as that would. What rings on for more than 10 s after the last clip is cut. The result of a track is in

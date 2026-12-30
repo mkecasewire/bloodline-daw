@@ -85,9 +85,21 @@ function memory() {
   return { all, get: async (key) => all.get(key), put: async (key, sound) => all.set(key, sound), drop: async (key) => all.delete(key) }
 }
 
-function rig({ rows, kept = memory(), playhead = { position: 0, playing: false } }) {
+/** One cell of sample 7 or with `notes`, `rounds` times in a row. */
+function cellPlan(seconds, rounds, notes = []) {
+  const words = [...input(7, seconds)]
+  const clip = words.splice(26, 9)
+  const all = Array.from({ length: notes.length ? 0 : rounds }, (_, k) => clip.map((x, i) => (i === 2 ? k * seconds : x)))
+  const placed = Array.from({ length: rounds }, (_, k) => notes.map(([start, end, ...rest]) => [start + k * seconds, end + k * seconds, ...rest])).flat()
+  words.splice(26, 1, ...all.flat(), placed.length, ...placed.flat())
+  words[15] = all.length
+  words[16] = placed.length
+  return Float64Array.from(words)
+}
+
+function rig({ rows, cells = [], most, kept = memory(), playhead = { position: 0, playing: false } }) {
   const states = new Map()
-  const log = { sounds: new Map(), status: new Map(), patches: [], dropped: [], reports: [], kept: [] }
+  const log = { cells: new Map(), order: [], sounds: new Map(), status: new Map(), patches: [], dropped: [], reports: [], kept: [] }
   const stamp = (device) => states.get(device) ?? ''
   const app = {
     list: () => rows.map((row) => ({ track: 1, level: row.track === 0 ? 1002 : 0, plugin: 'A', name: 'Gain', end: 2, ...row, stamp: stamp(row.device), sound: log.sounds.get(row.device)?.[0] ?? 0 })),
@@ -104,6 +116,12 @@ function rig({ rows, kept = memory(), playhead = { position: 0, playing: false }
     keep: (device, text) => (states.set(device, text), log.kept.push(device), true),
     sound: (device, id, seconds) => (seconds ? log.sounds.set(device, [id, seconds]) : log.sounds.delete(device), true),
     status: (device, status) => log.status.set(device, status),
+    cells: () => cells.map((cell) => ({ track: 1, seconds: 1, once: false, ...cell, sound: log.cells.get(cell.cell)?.id ?? 0 })),
+    cellInput: (id, device) => {
+      const { seconds = 1, once, notes } = cells.find((cell) => cell.cell === id)
+      return rows.findIndex((row) => row.device === device) ? input(FIRST, 12) : cellPlan(seconds, once ? 1 : 2, notes)
+    },
+    cellSound: (cell, device, id, seconds, ready) => (log.order.push([cell, ready]), seconds ? log.cells.set(cell, { device, id, seconds, ready }) : log.cells.delete(cell), true),
   }
   const audio = {
     sampleRate: () => RATE,
@@ -113,9 +131,10 @@ function rig({ rows, kept = memory(), playhead = { position: 0, playing: false }
     patch: async (id, at, parts) => void log.patches.push([id, at, parts[0].length]),
     dropSample: (id) => log.dropped.push(id),
   }
-  const tracks = createPluginTracks({ app, audio, newEngine: async () => new Engine(module, RATE), kept, report: (text) => log.reports.push(text), later: (run) => setTimeout(run, 5) })
+  const tracks = createPluginTracks({ app, audio, newEngine: async () => new Engine(module, RATE), kept, most, report: (text) => log.reports.push(text), later: (run) => setTimeout(run, 5) })
   const heard = (device) => tracks.sample(log.sounds.get(device)?.[0])?.channels[0]
-  return { tracks, log, states, heard }
+  const cell = (id) => tracks.sample(log.cells.get(id)?.id)?.channels[0]
+  return { tracks, log, states, heard, cell }
 }
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-4, `${a} is not ${b}`)
@@ -409,4 +428,131 @@ test('a result made without a missing plugin is stored, until that plugin is the
   later.tracks.use(fakeCompanion(), [...list, { id: 'C' }])
   await later.tracks.settled()
   assert.equal(later.log.status.get(6), STATUS.ready)
+})
+
+test('a cell sounds as its clip does in the song, and its end rings on at its beginning', async () => {
+  // An echo of one plugin that is 700 frames late: what it holds back at the end belongs to the next round.
+  const { tracks, log, states, heard, cell } = rig({ rows: [{ device: 5 }, { device: 6, plugin: 'B' }], cells: [{ cell: 20 }] })
+  states.set(5, toBase64(Uint8Array.of(3)))
+  const companion = fakeCompanion(700)
+  const { process } = companion
+  const tails = new Map()
+  // Adds what came 500 frames earlier.
+  companion.process = async (n, data) => {
+    const { left, right } = await process(n, data)
+    const all = [...(tails.get(n) ?? new Float32Array(500)), ...left]
+    tails.set(n, all.slice(-500))
+    return { left: left.map((x, i) => x + all[i]), right }
+  }
+  const { reset } = companion
+  companion.reset = async (n) => (tails.delete(n), reset(n))
+  tracks.sync()
+  await tracks.settled()
+  // Nothing has a plugin yet, but the cell plays its recording.
+  assert.equal(log.cells.get(20), undefined)
+  tracks.use(companion, list)
+  await tracks.settled()
+  assert.deepEqual(log.reports, [])
+  assert.deepEqual(log.order, [[20, false], [20, true]])
+  assert.equal(cell(20).length, RATE)
+  // Past what the seam changes it is the same as the song, where the clip goes on for longer.
+  for (const i of [1100, 4000, 7900]) close(cell(20)[i], heard(6)[i])
+  // The two echoes of the last frames of the round before.
+  const at = (i) => noise[(i + RATE) % RATE] * 3
+  for (const i of [20, 300, 700]) close(cell(20)[i], at(i) + 2 * at(i - 500) + at(i - 1000))
+})
+
+test('a turned knob goes into a cell in place, and what plays comes first', async () => {
+  const { tracks, log, states, cell } = rig({ rows: [{ device: 5, end: 0 }], cells: [{ cell: 20 }, { cell: 21, seconds: 0.5 }, { cell: 22, once: true }] })
+  const companion = fakeCompanion()
+  tracks.use(companion, list)
+  tracks.play([21])
+  tracks.sync()
+  await tracks.settled()
+  assert.deepEqual(log.order.map(([id]) => id), [21, 20, 22, 21, 20, 22])
+  close(cell(22)[7000], noise[7000])
+  const before = log.cells.get(21).id
+  companion.open_.get(1).gain = 4
+  log.order.length = 0
+  tracks.onEvent({ event: 'edit', plugin: 1 })
+  await tracks.settled()
+  assert.deepEqual(log.order, [[21, true], [20, true], [22, true]])
+  assert.equal(log.cells.get(21).id, before)
+  assert.ok(log.patches.some(([id, at, frames]) => id === before && at === 0 && frames === RATE / 2))
+  close(cell(21)[3000], noise[3000] * 4)
+  // Settings kept in the project afterwards change nothing.
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  log.order.length = 0
+  tracks.sync()
+  await tracks.settled()
+  assert.deepEqual([log.order, states.has(5)], [[], true])
+})
+
+test('an instrument plays the notes of a cell, which is silent until then', async () => {
+  const { tracks, log, cell } = rig({ rows: [{ device: 5, instrument: true, end: 0 }], cells: [{ cell: 20, notes: [[0.25, 0.5, 60, 0.5], [0.75, 1, 64, 0.25]] }] })
+  tracks.sync()
+  await tracks.settled()
+  assert.deepEqual([log.cells.get(20).ready, cell(20).some((x) => x !== 0)], [false, false])
+  const keys = fakeKeys(100)
+  tracks.use(keys, list)
+  await tracks.settled()
+  assert.equal(log.cells.get(20).ready, true)
+  for (const [i, want] of [[100, 0], [2100, 0.5], [3990, 0.5], [4100, 0], [6100, 0.25], [7990, 0.25]]) close(cell(20)[i], want)
+})
+
+test('a prepared cell is stored, for its copies too, and plays without the companion', async () => {
+  const kept = memory()
+  const first = rig({ rows: [{ device: 5, end: 0 }], cells: [{ cell: 20 }], kept })
+  first.states.set(5, toBase64(Uint8Array.of(2)))
+  first.tracks.use(fakeCompanion(), list)
+  first.tracks.sync()
+  await first.tracks.settled()
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.equal(kept.all.size, 1)
+  // Opened again, with a copy and one that has another length.
+  const next = rig({ rows: [{ device: 5, end: 0 }], cells: [{ cell: 20 }, { cell: 21 }, { cell: 22, seconds: 0.5 }], kept })
+  next.states.set(5, toBase64(Uint8Array.of(2)))
+  next.tracks.sync()
+  await next.tracks.settled()
+  assert.deepEqual([20, 21, 22].map((id) => next.log.cells.get(id).ready), [true, true, false])
+  close(next.cell(21)[5000], noise[5000] * 2)
+  close(next.cell(22)[3000], noise[3000])
+})
+
+test('cells stay within the memory for them, and one that plays takes it from the others', async () => {
+  const cells = [{ cell: 20 }, { cell: 21 }, { cell: 22 }]
+  const { tracks, log } = rig({ rows: [{ device: 5, end: 0 }], cells, most: RATE * 8 * 2 })
+  tracks.use(fakeCompanion(), list)
+  tracks.sync()
+  await tracks.settled()
+  assert.deepEqual([...log.cells.keys()], [20, 21])
+  tracks.play([22])
+  await tracks.settled()
+  assert.deepEqual([...log.cells].map(([id, { ready }]) => [id, ready]).sort(), [[21, true], [22, true]])
+  // A cell that is deleted makes room, and its sound goes.
+  cells.splice(1, 1)
+  tracks.sync()
+  tracks.play([20, 22])
+  await tracks.settled()
+  assert.deepEqual([...log.cells.keys()].sort(), [20, 21, 22])
+  assert.deepEqual(log.reports, [])
+})
+
+test('a plugin that crashes on a cell is reported by its status alone, and the cell keeps its sound', async () => {
+  const { tracks, log, cell } = rig({ rows: [{ device: 5, end: 0 }], cells: [{ cell: 20 }] })
+  const companion = fakeCompanion()
+  const { process } = companion
+  companion.process = async () => {
+    tracks.onEvent({ event: 'gone', plugin: 1 })
+    throw Error('The plugin crashed.')
+  }
+  tracks.use(companion, list)
+  tracks.sync()
+  await tracks.settled()
+  assert.deepEqual([log.status.get(5), log.reports, log.cells.get(20).ready], [STATUS.stopped, [], false])
+  close(cell(20)[5000], noise[5000])
+  companion.process = process
+  tracks.show(5)
+  await tracks.settled()
+  assert.equal(log.cells.get(20).ready, true)
 })
