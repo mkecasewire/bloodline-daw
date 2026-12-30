@@ -119,7 +119,8 @@ export function createClipJobs({ read, importSample, replace, progress, report, 
 
 // Preview only the part used by the clip, with its level and fades. Neither
 // the source recording nor the audio retained for Apply may be modified.
-function audible({ rate, channels, offset, dur, gain, fadeIn, fadeOut }) {
+// `settings.hear` is the part of the clip to listen to, in seconds.
+function audible({ rate, channels, offset, dur, gain, fadeIn, fadeOut, settings }) {
   const start = Math.round(offset * rate)
   const length = Math.min(channels[0].length - start, Math.round(dur * rate))
   const rise = Math.min(length, Math.round(fadeIn * rate))
@@ -130,7 +131,7 @@ function audible({ rate, channels, offset, dur, gain, fadeIn, fadeOut }) {
       const envelope = i < rise ? i / rise : i > length - fall ? (length - i) / fall : 1
       part[i] *= gain * envelope
     }
-    return part
+    return settings?.hear ? part.slice(Math.round(settings.hear[0] * rate), Math.round(settings.hear[1] * rate)) : part
   }) }
 }
 
@@ -169,10 +170,10 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
       store.putSample(id, sample)
       return true
     },
-    // What "Correct pitch" heard, for its panel.
+    // What "Correct pitch" or "Remove a sound" heard, for their panels.
     notes(clip, rows) {
       const { exports: x, handle } = ui()
-      lend(x, [rows], (ptr, n) => x.app_tune_notes(handle, clip, ptr, n))
+      lend(x, [rows], (ptr, n) => x.app_tune_notes(handle, clip, ptr, n) || x.app_paint_found(handle, clip, ptr, n))
     },
     progress(value) {
       const { exports: x, handle, wake } = ui()

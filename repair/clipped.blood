@@ -19,14 +19,6 @@ priv struct ClipPatch {
     values: Vec<f32>
 }
 
-@derive(Copy)
-priv struct FlatRun {
-    start: u64
-    end: u64
-    sign: f64
-    level: f64
-}
-
 /// Precomputed clipped regions and global headroom gain for streaming `Job` steps.
 pub struct Declipper {
     priv left: Vec<ClipPatch>
@@ -35,251 +27,137 @@ pub struct Declipper {
     priv gain_db: f64
 }
 
-priv fn second_diff(x: [f32], k: u64) -> f64 {
-    (clean(x[k + 1]).to_f64() - 2.0 * clean(x[k]).to_f64() + clean(x[k - 1]).to_f64()).abs()
+// Samples of a flat top differ by at most this share of the highest peak, and a rounding step of 16 bits.
+priv const FLAT: f64 = 4.0e-5
+priv const ROUNDING: f64 = 3.5e-5
+// A clipped top ends in a corner. The sound falls by this many times that difference within three samples and more.
+priv const CORNER: f64 = 20.0
+// The most that is added above a flat top, as a share of its level: 14 dB. Steeper edges are those of a square wave.
+priv const HIGHEST: f64 = 4.0
+
+/// The slope towards the gap at `at`, from a parabola through that sample and the `m` beyond it, and how much of the
+/// movement there the parabola misses, from 0 to 1. `sign` turns a lower top up.
+priv fn bent_slope(x: [f32], at: u64, back: bool, sign: f64, m: u64) -> (f64, f64) {
+    let y0 = clean(x[at]).to_f64() * sign
+    let k2: f64 = 0.0
+    let k3: f64 = 0.0
+    let k4: f64 = 0.0
+    let y1: f64 = 0.0
+    let y2: f64 = 0.0
+    let all: f64 = 0.0
+    for i in 1..=m {
+        let k = i.to_f64()
+        let y = clean(x[if back { at - i } else { at + i }]).to_f64() * sign - y0
+        k2 += k * k
+        k3 += k * k * k
+        k4 += k * k * k * k
+        y1 += k * y
+        y2 += k * k * y
+        all += y * y
+    }
+    let d = k2 * k4 - k3 * k3
+    let line = (y1 * k4 - y2 * k3) / d
+    let bend = (k2 * y2 - k3 * y1) / d
+    let missed = std.f64.max(0.0, all - line * y1 - bend * y2)
+    (-line, missed / (all + 1.0e-12))
 }
 
-/// Builds a C1 cubic Hermite patch across `start..end` from unclipped boundary slopes.
-/// Returns `.None` when the boundary slopes are not directed outward around a peak of `sign`.
-priv fn hermite_patch(
-    x: [f32],
-    start: u64,
-    end: u64,
-    sign: f64,
-    max_abs: f64,
-    mix: f32
-) -> Option<ClipPatch> {
-    if start < 2 || end <= start || end + 1 >= x.len() { return .None }
-    let a = clean(x[start - 1]).to_f64()
-    let b = clean(x[end]).to_f64()
-    let raw_left = a - clean(x[start - 2]).to_f64()
-    let raw_right = clean(x[end + 1]).to_f64() - b
-    // Require outward-directed slopes so DC shelves and steps are ignored.
-    if sign * raw_left <= 0.0 || sign * raw_right >= 0.0 { return .None }
-    let slope_cap = 2.0 * max_abs
-    let val_cap = 8.0 * max_abs
-    let left_slope = std.f64.clamp(raw_left, -slope_cap, slope_cap)
-    let right_slope = std.f64.clamp(raw_right, -slope_cap, slope_cap)
-    let length = (end + 1 - start).to_f64()
-    let da = left_slope * length
-    let db = right_slope * length
-    let mix_f = mix.to_f64()
-    let values: Vec<f32> = Vec.with_capacity(end - start)
-    let changed = false
-    for i in start..end {
-        let t = (i + 1 - start).to_f64() / length
-        let y = a + (b - a) * t * t * (3.0 - 2.0 * t)
-            + t * (1.0 - t) * ((1.0 - t) * da - t * db)
-        let orig = clean(x[i]).to_f64()
-        let target = if y.is_finite() { std.f64.clamp(y, -val_cap, val_cap) } else { orig }
-        let blended = orig + mix_f * (target - orig)
-        let out_val = if blended.is_finite() { blended.to_f32() } else { clean(x[i]) }
-        if out_val != clean(x[i]) { changed = true }
-        values.push(out_val)
+/// The same from a straight line.
+priv fn straight_slope(x: [f32], at: u64, back: bool, sign: f64, m: u64) -> f64 {
+    let y0 = clean(x[at]).to_f64() * sign
+    let k2: f64 = 0.0
+    let y1: f64 = 0.0
+    for i in 1..=m {
+        let k = i.to_f64()
+        k2 += k * k
+        y1 += k * (clean(x[if back { at - i } else { at + i }]).to_f64() * sign - y0)
     }
-    if !changed { return .None }
+    -y1 / k2
+}
+
+/// How steeply the sound goes into the gap at `at`, 0 or more. Where treble lies over it, the lower of two guesses.
+priv fn edge_slope(x: [f32], at: u64, back: bool, sign: f64, near: u64, far: u64) -> f64 {
+    let (bent, missed) = bent_slope(x, at, back, sign, near)
+    let room = if back { at } else { x.len() - 1 - at }
+    let s = if near > 3 && missed >= 0.01 { std.f64.min(bent, straight_slope(x, at, back, sign, std.num.min(far, room))) } else { bent }
+    std.f64.max(0.0, s)
+}
+
+/// How far the sound falls below `level` in the three samples from `at` on.
+priv fn fall(x: [f32], at: u64, back: bool, sign: f64, level: f64) -> f64 {
+    let low = level
+    for i in 0..3u64 { low = std.f64.min(low, clean(x[if back { at - i } else { at + i }]).to_f64() * sign) }
+    level - low
+}
+
+/// Draws the missing curve over the flat top `start..end`, or `.None` where the sound around it is not that of a clipped top.
+priv fn rebuilt(x: [f32], start: u64, end: u64, sign: f64, level: f64, tol: f64, rate: u64, mix: f32) -> Option<ClipPatch> {
+    let len = end - start
+    let near = std.num.max(3, std.num.min(rate / 2000, 2 * len / 5))
+    let far = std.num.max(12, std.num.min(rate / 375, len))
+    if start < near + 1 || end + near >= x.len() { return .None }
+    if std.f64.min(fall(x, start - 1, true, sign, level), fall(x, end, false, sign, level)) < CORNER * tol { return .None }
+    let up = edge_slope(x, start - 1, true, sign, near, far)
+    let down = edge_slope(x, end, false, sign, near, far)
+    let long = (len + 1).to_f64()
+    let height = (up + down) / 8.0 * long
+    if height < CORNER * tol || height > HIGHEST * level { return .None }
+    let a = clean(x[start - 1]).to_f64() * sign
+    let b = clean(x[end]).to_f64() * sign
+    let values: Vec<f32> = Vec.with_capacity(len)
+    for i in start..end {
+        let t = (i + 1 - start).to_f64() / long
+        let y = a + (b - a) * t * t * (3.0 - 2.0 * t) + t * (1.0 - t) * long * ((1.0 - t) * up + t * down)
+        let old = clean(x[i]).to_f64()
+        // What was cut off lay above the top.
+        let new = sign * std.f64.max(y, old * sign)
+        values.push((old + mix.to_f64() * (new - old)).to_f32())
+    }
     .Some(ClipPatch { start, end, values })
 }
 
-/// Returns true if a channel matches the profile of a synthetic square wave.
-priv fn is_square_wave(x: [f32], runs: [FlatRun], active_frames: u64) -> bool {
-    if active_frames == 0 || runs.len() < 5 { return false }
-    let flat_frames: u64 = 0
-    for r in runs { flat_frames += r.end - r.start }
-    if flat_frames.to_f64() < 0.85 * active_frames.to_f64() { return false }
-    let opp_plateaus: u64 = 0
-    let smooth_transitions: u64 = 0
-    for k in 1..runs.len() {
-        let prev = runs[k - 1]
-        let curr = runs[k]
-        if prev.sign == curr.sign { continue }
-        opp_plateaus += 1
-        let ceil = std.f64.max(prev.level, curr.level)
-        let lo = 0.15 * ceil
-        let hi = 0.85 * ceil
-        let mid: u64 = 0
-        for m in prev.end..curr.start {
-            let v = clean(x[m]).abs().to_f64()
-            if v > lo && v < hi {
-                mid += 1
-                if mid >= 2 { break }
-            }
-        }
-        if mid >= 2 { smooth_transitions += 1 }
-    }
-    if opp_plateaus < 4 { return false }
-    smooth_transitions.to_f64() / opp_plateaus.to_f64() < 0.02
-}
-
-/// Merges two sorted lists of non-overlapping patches into a single sorted list.
-priv fn merge_patches(a: [ClipPatch], b: [ClipPatch]) -> Vec<ClipPatch> {
-    if b.is_empty() { return a.to_vec() }
-    if a.is_empty() { return b.to_vec() }
-    let out: Vec<ClipPatch> = Vec.with_capacity(a.len() + b.len())
-    let ia: u64 = 0
-    let ib: u64 = 0
-    let na = a.len()
-    let nb = b.len()
-    while ia < na || ib < nb {
-        let take_a = if ib >= nb { true }
-            else if ia >= na { false }
-            else { a[ia].start <= b[ib].start }
-        if take_a {
-            out.push(a[ia].clone())
-            ia += 1
-        } else {
-            out.push(b[ib].clone())
-            ib += 1
-        }
-    }
-    out
-}
-
-/// Scans one channel linearly for hard flat tops and softly bent tops.
+/// Scans one channel for flat tops that nothing near them exceeds.
 /// Returns (patches, long_flat_count, channel_new_peak).
 priv fn scan_channel(x: [f32], rate: u64, mix: f32) -> (Vec<ClipPatch>, u64, f64) {
     let n = x.len()
-    if n < 5 {
-        let pk: f64 = 0.0
-        for i in 0..n { pk = std.f64.max(pk, clean(x[i]).abs().to_f64()) }
-        return ([], 0, pk)
-    }
     let max_abs: f64 = 0.0
+    // The highest and the lowest sample of each tenth of a second.
+    let part = std.num.max(1, rate / 10)
+    let highs: Vec<f64> = Vec.filled(n / part + 1, 0.0)
+    let lows: Vec<f64> = highs.clone()
     for i in 0..n {
-        let v = clean(x[i]).abs().to_f64()
-        if v > max_abs { max_abs = v }
+        let v = clean(x[i]).to_f64()
+        max_abs = std.f64.max(max_abs, v.abs())
+        highs[i / part] = std.f64.max(highs[i / part], v)
+        lows[i / part] = std.f64.max(lows[i / part], -v)
     }
-    if max_abs < 0.05 { return ([], 0, max_abs) }
+    if n < 5 || max_abs < 0.05 { return ([], 0, max_abs) }
 
-    let max_clip_len = std.num.max(256, rate / 100)
-    let flat_floor = std.f64.max(0.05, 0.35 * max_abs)
-    let flat_tol = 1.0e-4 * max_abs + 1.0e-5
-    let active_floor = 0.05 * max_abs
-
-    // Pass 1: find hard flat runs and count active frames in one linear scan.
-    let runs: Vec<FlatRun> = []
-    let active_frames: u64 = 0
+    let longest = std.num.max(256, rate / 100)
+    let floor = std.f64.max(0.05, 0.35 * max_abs)
+    let tol = FLAT * max_abs + ROUNDING
+    let patches: Vec<ClipPatch> = []
+    let long_flat: u64 = 0
+    let new_peak = max_abs
     let i: u64 = 0
     while i < n {
-        let v0 = clean(x[i]).to_f64()
-        let a0 = v0.abs()
-        if a0 >= active_floor { active_frames += 1 }
-        if a0 < flat_floor {
-            i += 1
-            continue
-        }
-        let pos = v0 > 0.0
-        let sign = if pos { 1.0 } else { -1.0 }
+        let v = clean(x[i]).to_f64()
+        let level = v.abs()
+        if level < floor { i += 1; continue }
         let j = i + 1
-        while j < n {
-            let vj = clean(x[j]).to_f64()
-            if (vj > 0.0) != pos || (vj - v0).abs() > flat_tol { break }
-            if vj.abs() >= active_floor { active_frames += 1 }
-            j += 1
-        }
-        if j - i >= 3 {
-            runs.push(FlatRun { start: i, end: j, sign, level: a0 })
-        }
-        i = j
-    }
-
-    if is_square_wave(x, runs, active_frames) {
-        return ([], 0, max_abs)
-    }
-
-    // Build patches for valid hard flat tops; count long flat stretches.
-    let hard: Vec<ClipPatch> = []
-    let long_flat: u64 = 0
-    for r in runs {
-        let len = r.end - r.start
-        if len > max_clip_len {
-            long_flat += 1
-            continue
-        }
-        if hermite_patch(x, r.start, r.end, r.sign, max_abs, mix) is .Some(p) {
-            hard.push(move p)
-        }
-    }
-
-    // Pass 2: find softly bent tops around local extrema.
-    let soft: Vec<ClipPatch> = []
-    let soft_floor = 0.75 * max_abs
-    let hi: u64 = 0
-    let p: u64 = 1
-    while p + 1 < n {
-        let xp = clean(x[p]).to_f64()
-        let ap = xp.abs()
-        if ap < soft_floor {
-            p += 1
-            continue
-        }
-        let sign = if xp > 0.0 { 1.0 } else { -1.0 }
-        let prev = clean(x[p - 1]).to_f64()
-        let next = clean(x[p + 1]).to_f64()
-        if sign * xp < sign * prev || sign * xp < sign * next {
-            p += 1
-            continue
-        }
-        let thresh = 0.90 * ap
-        let s = p
-        while s > 0 && sign * clean(x[s - 1]).to_f64() >= thresh { s -= 1 }
-        let e = p + 1
-        while e < n && sign * clean(x[e]).to_f64() >= thresh { e += 1 }
-        let len = e - s
-        if len >= 3 && len <= max_clip_len && s >= 2 && e + 1 < n {
-            // Skip if this region overlaps any hard-clip patch.
-            while hi < hard.len() && hard[hi].end <= s { hi += 1 }
-            let overlaps = hi < hard.len() && hard[hi].start < e
-            if !overlaps {
-                let inner_sum: f64 = 0.0
-                for k in s..e { inner_sum += second_diff(x, k) }
-                let inner_avg = inner_sum / len.to_f64()
-
-                let sh = std.num.max(2, len / 2)
-                let sh_sum: f64 = 0.0
-                let sh_count: u64 = 0
-                let ls = if s > sh + 1 { s - sh } else { 1 }
-                for k in ls..s {
-                    sh_sum += second_diff(x, k)
-                    sh_count += 1
-                }
-                let re = std.num.min(n - 1, e + sh)
-                for k in e..re {
-                    sh_sum += second_diff(x, k)
-                    sh_count += 1
-                }
-                if sh_count > 0 {
-                    let sh_avg = sh_sum / sh_count.to_f64()
-                    if sh_avg > 1.0e-9 && inner_avg < 0.65 * sh_avg {
-                        let rs = s
-                        let re_patch = e
-                        let rthresh = 0.70 * ap
-                        while rs > 2 && re_patch - rs < max_clip_len && sign * clean(x[rs - 1]).to_f64() >= rthresh {
-                            rs -= 1
-                        }
-                        while re_patch + 1 < n && re_patch - rs < max_clip_len && sign * clean(x[re_patch]).to_f64() >= rthresh {
-                            re_patch += 1
-                        }
-                        let still_disjoint = hi >= hard.len() || hard[hi].start >= re_patch
-                        let use_s = if still_disjoint { rs } else { s }
-                        let use_e = if still_disjoint { re_patch } else { e }
-                        if hermite_patch(x, use_s, use_e, sign, max_abs, mix) is .Some(patch) {
-                            soft.push(move patch)
-                        }
-                    }
-                }
+        while j < n && (clean(x[j]).to_f64() - v).abs() <= tol { j += 1 }
+        if j - i > longest { long_flat += 1 } else if j - i >= 3 {
+            let sign = if v > 0.0 { 1.0 } else { -1.0 }
+            let highest: f64 = 0.0
+            for k in std.u64.saturating_sub(i / part, 5)..std.num.min(highs.len(), i / part + 6) {
+                highest = std.f64.max(highest, if v > 0.0 { highs[k] } else { lows[k] })
+            }
+            if highest <= level + tol && rebuilt(x, i, j, sign, level, tol, rate, mix) is .Some(p) {
+                for y in p.values { new_peak = std.f64.max(new_peak, y.abs().to_f64()) }
+                patches.push(move p)
             }
         }
-        p = e
-    }
-
-    let patches = merge_patches(hard, soft)
-    let new_peak = max_abs
-    for patch in patches {
-        for v in patch.values {
-            let av = v.abs().to_f64()
-            if av > new_peak { new_peak = av }
-        }
+        i = j
     }
     (move patches, long_flat, new_peak)
 }
@@ -318,9 +196,8 @@ priv fn apply_channel(mut out: [f32], patches: [ClipPatch], gain: f32, at: u64, 
     }
 }
 
-/// Scans both channels for clipped peaks (hard flat tops and softly bent tops),
-/// rejects square waves and long flat stretches (> max(256, rate/100) frames),
-/// reconstructs missing curves via C1 cubic Hermite, and computes one shared gain.
+/// Scans both channels for flat tops, draws the missing curve over them and computes one shared gain. Softly bent tops look
+/// like clean sounds and stay, and so do square waves and flat stretches longer than max(256, rate / 100) frames.
 /// Returns (Option<Declipper>, ClipReport). None when repaired == 0 (report still keeps long_flat).
 pub fn declipper(s: Sample, mix: f32) -> (Option<Declipper>, ClipReport) {
     if !valid(s) || !mix.is_finite() || mix <= 0.0 || s.left.is_empty() {

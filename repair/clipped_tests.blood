@@ -104,30 +104,87 @@ test "clipped sine voice and drum improve SNR at 3 6 and 12 dB" {
     assert all_ok
 }
 
-test "softly bent tanh clipping is repaired cleanly while clean sine stays untouched" {
-    let rate: u64 = 48000
-    let frames: u64 = 24000
-    let clean_sine = make_sine(rate, frames, 440.0)
-    let clean_s = Sample { rate, left: scale_vec(clean_sine, 0.9) }
-    let (clean_out, clean_rep) = clean_s.declip(.{})
-    assert clean_rep.repaired == 0
-    assert clean_rep.gain == 1.0
-    assert clean_out.left == clean_s.left
-
-    let drive = 2.0
-    let ref_sig = scale_vec(clean_sine, drive)
-    let soft: Vec<f32> = Vec.with_capacity(frames)
-    for v in clean_sine {
-        soft.push(std.f64.tanh(v.to_f64() * drive).to_f32())
+priv fn noise(frames: u64) -> Vec<f32> {
+    let seed: u64 = 1
+    let out: Vec<f32> = Vec.with_capacity(frames)
+    for _ in 0..frames {
+        seed = seed * 48271 % 2147483647
+        out.push((seed.to_f64() / 1073741823.5 - 1.0).to_f32())
     }
-    let s = Sample { rate, left: soft.clone() }
-    let (out, rep) = s.declip(.{})
-    assert rep.repaired > 0
-    assert max_abs_f32(out.left) <= 1.0
-    let before = snr_db(ref_sig, soft, 1.0)
-    let after = snr_db(ref_sig, out.left, 1.0 / rep.gain.to_f64())
-    dbg("tanh | 6.0 | ${rep.repaired} | ${rep.gain_db} | ${before} | ${after} | ${after - before}")
-    assert after > before + 2.0
+    out
+}
+
+/// The sum, with its highest peak at 1.
+priv fn mixed(a: [f32], b: [f32], level: f64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(a.len())
+    for i in 0..a.len() { out.push((a[i].to_f64() + level * b[i].to_f64()).to_f32()) }
+    scale_vec(out, 1.0 / max_abs_f32(out).to_f64())
+}
+
+/// Overtones up to half the rate: all of them for a saw, every other for a square wave.
+priv fn overtones(rate: u64, frames: u64, hz: f64, step: u64) -> Vec<f32> {
+    let sum: Vec<f64> = Vec.filled(frames, 0.0)
+    let k: u64 = 1
+    while k.to_f64() * hz < rate.to_f64() / 2.0 {
+        for i in 0..frames { sum[i] += std.f64.sin(std.f64.TAU * k.to_f64() * hz * i.to_f64() / rate.to_f64()) / k.to_f64() }
+        k += step
+    }
+    let out = [x.to_f32() for x in sum]
+    scale_vec(out, 1.0 / max_abs_f32(out).to_f64())
+}
+
+priv fn low_passed(x: [f32], share: f64) -> Vec<f32> {
+    let y: f64 = 0.0
+    let out: Vec<f32> = Vec.with_capacity(x.len())
+    for v in x {
+        y += share * (v.to_f64() - y)
+        out.push(y.to_f32())
+    }
+    out
+}
+
+/// A kick with a noisy hi-hat over it.
+priv fn kick_and_hat(rate: u64, frames: u64) -> Vec<f32> {
+    let hat = noise(frames)
+    for i in 0..frames { hat[i] = (hat[i].to_f64() * std.f64.exp(-40.0 * (i % (rate / 8)).to_f64() / rate.to_f64())).to_f32() }
+    mixed(make_drum_like(rate, frames), hat, 0.1)
+}
+
+test "clean sounds have no clipped peaks and come back unchanged" {
+    let rate: u64 = 48000
+    let frames: u64 = 48000
+    let chord = mixed(mixed(make_sine(rate, frames, 220.0), make_sine(rate, frames, 277.2), 1.0), mixed(make_sine(rate, frames, 329.6), make_sine(rate, frames, 440.0), 1.0), 1.0)
+    let square = overtones(rate, frames, 220.0, 2)
+    let sounds: Vec<(str, Vec<f32>)> = [
+        ("sine", make_sine(rate, frames, 440.0)), ("low sine", make_sine(rate, frames, 30.0))
+        ("voice", make_voice_like(rate, frames)), ("drum", make_drum_like(rate, frames)), ("kick and hat", kick_and_hat(rate, frames))
+        ("chord", move chord), ("voice with noise", mixed(make_voice_like(rate, frames), noise(frames), 0.001)), ("noise", noise(frames))
+        ("low sine with hiss", mixed(make_sine(rate, frames, 60.0), noise(frames), 0.02)), ("square", square.clone())
+        // 3 kHz.
+        ("soft square", low_passed(square, 0.325)), ("saw", overtones(rate, frames, 110.0, 1))
+    ]
+    let wrong: Vec<str> = []
+    for (name, x) in sounds {
+        for level in [0.5f64, 0.9] {
+            let s = Sample { rate, left: scale_vec(x, level) }
+            let (out, rep) = s.declip(.{})
+            if rep.repaired != 0 || rep.gain != 1.0 || out.left != s.left { wrong.push("$name $level: ${rep.repaired}") }
+        }
+    }
+    assert wrong.is_empty()
+}
+
+test "a clipped kick with a hi-hat comes closer to the original and is not shot up" {
+    let base = kick_and_hat(48000, 48000)
+    for clip_db in [3.0f64, 6.0, 12.0] {
+        let drive = std.f64.pow(10.0, clip_db / 20.0)
+        let whole = scale_vec(base, drive)
+        let clipped = hard_clip(base, clip_db, 1.0)
+        let (out, rep) = Sample { rate: 48000, left: clipped.clone() }.declip(.{})
+        assert rep.repaired > 0
+        assert snr_db(whole, out.left, 1.0 / rep.gain.to_f64()) > snr_db(whole, clipped, 1.0)
+        assert 1.0 / rep.gain.to_f64() < 1.1 * drive
+    }
 }
 
 test "below full scale clipping is repaired" {

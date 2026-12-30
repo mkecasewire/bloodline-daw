@@ -1,0 +1,106 @@
+/// Settings and factory sounds of the resonators, in saved order: eight for all six, then four for each.
+namespace catalog
+
+/// What rings, a place in `RESON_KINDS`.
+pub const RESON_KIND: u64 = 0
+/// Notes of their own, or a chord, a place in `RESON_CHORDS`.
+pub const RESON_CHORD: u64 = 1
+/// Lowest note of the chord.
+pub const RESON_ROOT: u64 = 2
+/// How far apart the notes of the chord lie, a place in `RESON_SPREADS`.
+pub const RESON_SPREAD: u64 = 3
+/// Seconds in which the lowest tone of each falls by 60 dB.
+pub const RESON_DECAY: u64 = 4
+/// How strong the overtones are, and how long they last beside the lowest tone.
+pub const RESON_BRIGHT: u64 = 5
+/// Where it is struck: from close to the end to the middle.
+pub const RESON_STRUCK: u64 = 6
+/// How much of the ringing is heard.
+pub const RESON_MIX: u64 = 7
+/// The first setting that belongs to one resonator.
+pub const RESON_FIRST: u64 = 8
+/// Settings of one resonator.
+pub const RESON_EACH: u64 = 4
+/// Its own note.
+pub const RESON_NOTE: u64 = 0
+/// Its fine tuning in cents, also in a chord.
+pub const RESON_FINE: u64 = 1
+/// Its level.
+pub const RESON_LEVEL: u64 = 2
+/// Its place between the speakers.
+pub const RESON_PAN: u64 = 3
+/// How many there are.
+pub const RESON_COUNT: u64 = 6
+
+/// What can ring, by number.
+pub const RESON_KINDS: [str; 4] = ["String", "Tube", "Plate", "Bars"]
+/// The chords by number. The first leaves each resonator its own note.
+pub const RESON_CHORDS: [str; 10] = [
+    "Own notes", "Major", "Minor", "Suspended", "Fifth", "Major 7", "Minor 7", "Dominant 7", "Major 9", "Minor 9"
+]
+/// How far apart the notes of a chord lie, by number.
+pub const RESON_SPREADS: [str; 3] = ["Close", "Open", "Wide"]
+
+// The notes above the root, and how many of them count.
+priv const RESON_STEPS: [([u32; 5], u64); 10] = [
+    ([0, 0, 0, 0, 0], 1), ([0, 4, 7, 0, 0], 3), ([0, 3, 7, 0, 0], 3), ([0, 5, 7, 0, 0], 3), ([0, 7, 0, 0, 0], 2)
+    ([0, 4, 7, 11, 0], 4), ([0, 3, 7, 10, 0], 4), ([0, 4, 7, 10, 0], 4), ([0, 4, 7, 11, 14], 5), ([0, 3, 7, 10, 14], 5)
+]
+/// No resonator is higher than this.
+pub const RESON_TOP: f64 = 108.0
+priv const RESON_NAMES: [str; 24] = [
+    "Note 1", "Fine 1", "Level 1", "Pan 1", "Note 2", "Fine 2", "Level 2", "Pan 2", "Note 3", "Fine 3", "Level 3", "Pan 3"
+    "Note 4", "Fine 4", "Level 4", "Pan 4", "Note 5", "Fine 5", "Level 5", "Pan 5", "Note 6", "Fine 6", "Level 6", "Pan 6"
+]
+priv const RESON_NOTES: [f64; 6] = [48.0, 52.0, 55.0, 60.0, 64.0, 67.0]
+priv const RESON_PANS: [f64; 6] = [0.0, -30.0, 30.0, -60.0, 60.0, 0.0]
+
+/// The note of resonator `i` in a chord. The lower ones play the chord, and the rest repeat it one, two or three octaves
+/// higher. `chord` and `spread` are places in their lists, and not "Own notes".
+pub fn resonator_note(root: f64, chord: u64, spread: u64, i: u64) -> f64 {
+    let (steps, many) = RESON_STEPS[chord]
+    let note = root + steps[i % many].to_f64() + 12.0 * ((i / many) * (spread + 1)).to_f64()
+    while note > RESON_TOP { note -= 12.0 }
+    note
+}
+
+priv fn resonators_param(index: u32) -> Option<Param> {
+    let at = index.to_u64()
+    if at >= RESON_FIRST {
+        if at >= RESON_FIRST + RESON_COUNT * RESON_EACH { return .None }
+        let i = (at - RESON_FIRST) / RESON_EACH
+        let name = RESON_NAMES[at - RESON_FIRST]
+        return .Some(match (at - RESON_FIRST) % RESON_EACH {
+            RESON_NOTE => Param { name: name.clone(), unit: "key", min: 24.0, max: RESON_TOP, default: RESON_NOTES[i], whole: true }
+            RESON_FINE => knob(name, "cents", -50.0, 50.0, 0.0)
+            RESON_LEVEL => knob(name, "%", 0.0, 100.0, 100.0)
+            _ => knob(name, "%", -100.0, 100.0, RESON_PANS[i])
+        })
+    }
+    .Some(match at {
+        RESON_KIND => choice("Kind", 3.0, 0.0)
+        RESON_CHORD => choice("Chord", 9.0, 1.0)
+        RESON_ROOT => Param { name: "Root", unit: "key", min: 24.0, max: 84.0, default: 48.0, whole: true }
+        RESON_SPREAD => choice("Spread", 2.0, 0.0)
+        RESON_DECAY => knob("Decay", "s", 0.05, 10.0, 1.5)
+        RESON_BRIGHT => knob("Brightness", "%", 0.0, 100.0, 50.0)
+        RESON_STRUCK => knob("Struck at", "%", 2.0, 50.0, 20.0)
+        _ => knob("Mix", "%", 0.0, 100.0, 50.0)
+    })
+}
+
+/// A name and the settings for all six. The rest stay as they are in a new effect.
+pub struct ResonatorsSound {
+    pub name: str
+    pub values: [f64; 8]
+}
+
+/// Six starting points, named after what they are for.
+pub const RESONATORS_SOUNDS: [ResonatorsSound; 6] = [
+    ResonatorsSound { name: "Drums that ring in a chord", values: [0.0, 2.0, 45.0, 0.0, 1.2, 45.0, 20.0, 45.0] }
+    ResonatorsSound { name: "Melody from noise", values: [1.0, 4.0, 48.0, 0.0, 0.6, 55.0, 30.0, 100.0] }
+    ResonatorsSound { name: "Wooden bars from a beat", values: [3.0, 2.0, 57.0, 0.0, 0.25, 35.0, 50.0, 70.0] }
+    ResonatorsSound { name: "Metal shimmer for hats", values: [2.0, 9.0, 69.0, 1.0, 2.5, 85.0, 12.0, 35.0] }
+    ResonatorsSound { name: "Strings behind a voice", values: [0.0, 1.0, 48.0, 1.0, 3.0, 30.0, 35.0, 30.0] }
+    ResonatorsSound { name: "Deep drone from anything", values: [0.0, 4.0, 33.0, 1.0, 9.0, 40.0, 14.0, 100.0] }
+]

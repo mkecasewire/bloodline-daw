@@ -47,6 +47,8 @@ body { margin: 0; overflow: hidden; overscroll-behavior: none }
 
 /* Between the base painting and Blood's overlay, which carries the playhead and fade handles. */
 #clip-spectrum, #spectrum-reading { position: absolute; pointer-events: none; background: var(--field) }
+/* In the panel "Remove a sound…", over all that Blood draws. */
+#paint-spectrum, #paint-shapes { position: absolute; pointer-events: none }
 #spectrum-reading { left: 10px; right: 175px; bottom: 2px; height: 18px; padding-left: 2px;
   background: var(--base); color: var(--dark-ink); font: 11px/18px system-ui, sans-serif; white-space: nowrap; overflow: hidden }
 

@@ -95,11 +95,17 @@ test "every setting of every effect reaches both ends" {
             press_on(mut r, "Bands", 0)
             press_on(mut r, "4", 0)
         }
+        if kind == catalog.DISTORTION {
+            press_on(mut r, "Bands", 0)
+            press_on(mut r, "Three", 0)
+        }
         for i in 0..catalog.param_count(kind) {
             let .Some(p) = catalog.param(kind, i) else { continue }
             assert value_at(p, 0.0) == p.min && value_at(p, 1.0) == p.max
             assert std.f64.abs(travel_of(p, p.max) - 1.0) < 1e-9 && travel_of(p, p.min) == 0.0
             if p.whole { continue }
+            // The steps have lanes instead of sliders; see `step_effect_tests`.
+            if kind == catalog.STEP_FX && i >= catalog.STEP_LEVELS { continue }
             if kind == catalog.EQUALISER && i.to_u64() % catalog.BAND_PARAMS == 1 { continue }
             if kind == catalog.EQUALISER { r.m.dock = .Some(Dock { track, device: id, band: i.to_u64() / catalog.BAND_PARAMS }); r.redraw() }
             let (x, y, w, h) = r.control(p.name)
@@ -345,6 +351,8 @@ test "the offset of an arpeggiator has a menu with numbers below zero" {
     r.redraw()
     assert r.m.choices(notefx.ARP_OFFSET) == 17.0
     assert choice_text(catalog.NOTE_ARPEGGIATOR, notefx.ARP_OFFSET, -3.0) == "\u{2212}3" && choice_text(catalog.NOTE_ARPEGGIATOR, notefx.ARP_REPEATS, 0.0) == "Endless"
+    assert choice_text(catalog.SPACE, catalog.SPACE_SHAPE.to_u32(), 1.0) == "Cut off" && choice_text(catalog.SPACE, catalog.SPACE_START_IN.to_u32(), 0.0) == "ms"
+    assert choice_text(catalog.SPACE, catalog.SPACE_INTERVAL.to_u32(), 2.0) == "Fifth down"
     assert choice_text(catalog.NOTE_ARPEGGIATOR, notefx.ARP_STEP, 4.0) == "1/16" && choice_text(catalog.NOTE_SCALE, catalog.SCALE_SCALE, 13.0) == "Own notes"
 }
 
@@ -357,4 +365,33 @@ test "Room keeps the original sound on a track and gives a return the room alone
     r.redraw()
     add_named(mut r, "Room")
     assert r.m.song.device(edited(r)) is .Some(x) && x.params[6] == 0.0 && x.params[7] == 100.0
+}
+
+test "pitch and harmony begins in the key of the song and takes a new one with a press" {
+    let r = effects_rig()
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 6, scale: 1 }))
+    add_named(mut r, "Pitch and harmony")
+    let id = edited(r)
+    let (key, scale) = (catalog.PITCHER_KEY, catalog.PITCHER_SCALE)
+    assert r.m.song.device(id) is .Some(d) && d.params[key] == 6.0 && d.params[scale] == 1.0
+    // A sound to start from leaves the key alone and is still named.
+    instrument_command(mut r.m, .Sound { index: 2 })
+    assert r.m.song.device(id) is .Some(d) && d.params[key] == 6.0 && d.params[scale] == 1.0 && current_sound(d) == .Some(2)
+    r.redraw()
+    assert r.controls("Use the song's key, F# minor").is_empty()
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 5, scale: 4 }))
+    r.redraw()
+    press_on(mut r, "Use the song's key, F dorian", 0)
+    assert r.m.song.device(id) is .Some(d) && d.params[key] == 5.0 && d.params[scale] == 4.0
+    r.key(CTRL, 122.0)
+    assert r.m.song.device(id) is .Some(d) && d.params[key] == 6.0 && d.params[scale] == 1.0
+}
+
+test "the choices of pitch and harmony are words, and its scales are those of the song" {
+    assert choice_text(catalog.PITCHER, catalog.PITCHER_KEY.to_u32(), 6.0) == "F#" && choice_text(catalog.PITCHER, catalog.PITCHER_SCALE.to_u32(), 4.0) == "Dorian"
+    for i in 0..ROLL_SCALES.len() {
+        let bits = 0u32
+        for step in ROLL_SCALES[i].1.intervals() { bits |= 1u32 << step.to_u32() }
+        assert catalog.PITCHER_SCALES[i].1 == bits && std.text.lower(catalog.PITCHER_SCALES[i].0) == std.text.lower(ROLL_SCALES[i].0)
+    }
 }
