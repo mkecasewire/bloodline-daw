@@ -261,6 +261,8 @@ priv fn add_drums(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip, 
             made += 1
             let drum = drum_for(p.name.lower())
             set_pad(mut kit, k, 0, drum.to_f64())
+            set_pad(mut kit, k, 1, 0.0)
+            set_pad(mut kit, k, 5, 0.0)
             set_pad(mut kit, k, 4, if drum == 2 { 0.07 } else { 0.3 })
             set_pad(mut kit, k, 6, 0.7 * p.gain / boost)
             set_pad(mut kit, k, 9, 0.0)
