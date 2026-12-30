@@ -147,6 +147,39 @@ pub fn bl_played(handle: u64, track: u32, left: [f32], right: [f32]) -> bool {
     e.give_played(track, left, right)
 }
 
+/// Says how many frames later sound comes back to a plugin of a group, a return or the main track, and whether it leaves now; see
+/// `Engine.reach`.
+@export("bl_outside")
+pub fn bl_outside(handle: u64, device: u32, frames: u32, on: bool) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.reach(device, frames, on)
+}
+
+/// Gives the next render what came back; see `Engine.give_outside`.
+@export("bl_outside_give")
+pub fn bl_outside_give(handle: u64, device: u32, left: [f32], right: [f32]) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.give_outside(device, left, right)
+}
+
+/// Copies what left in the last render and returns its place in the song in seconds, or −1; see `Engine.take_outside`.
+@export("bl_outside_take")
+pub fn bl_outside_take(handle: u64, device: u32, mut left: [f32], mut right: [f32]) -> f64 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return -1.0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.take_outside(device, mut left, mut right)
+}
+
+/// Whether groups, returns and the main track are mixed live; see `Engine.mixes_live`.
+@export("bl_mixes_live")
+pub fn bl_mixes_live(handle: u64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.mixes_live()
+}
+
 /// Whether the plans from the next whole one on leave out the effects that look ahead.
 @export("bl_skip_late")
 pub fn bl_skip_late(handle: u64, on: bool) -> bool {

@@ -66,6 +66,8 @@ async function slowStart(page) {
       window.startedLate = true
       return instantiate.apply(WebAssembly, args)
     }` })
+  // Leaving before the first save makes Chrome log that it would have asked.
+  await until(page, 'the first save', () => page.run("dispatchEvent(new Event('beforeunload', { cancelable: true }))"))
   await page.send('Page.reload')
   await until(page, 'the late start', () => page.run('window.startedLate').catch(() => false))
   await button(page, 'Load the demo song')
