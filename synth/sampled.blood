@@ -34,6 +34,7 @@ priv struct Placement {
 }
 
 /// A zone that a controller starts: its place, whether the controller is there now, and how often it came.
+@derive(Copy)
 priv struct Turned { zone: u64, there: bool = false, times: u64 = 0 }
 
 /// Stands for no key in a voice.

@@ -48,7 +48,7 @@ Some instruments hold several ways of playing, such as sustained, short and pluc
 ## Sliders of the instrument
 
 An SFZ file can name its own controls, such as **Bow noise** or **Air**. They become sliders beside the
-others, up to 32. Those with a name come first. If they do not all fit, the arrows beside the settings show the rest.
+others, up to 32. Those with a name come first. If they do not all fit, **More** shows the rest.
 Like every setting, they can be automated.
 
 The modulation wheel and pitch bend do what the file says, both live and from the notes in the song.

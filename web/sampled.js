@@ -207,7 +207,7 @@ export async function readInstrument(files) {
     return { name: folder ?? name.name, kind: 1, data, frames: 0, source: { files: new Map(files.map((x) => [key(path(x)), x])) } }
   }
   if (!banks.length) throw Error('There is no .sf2, .sf3 or .sfz file in this selection.')
-  if (banks.length > 1) throw Error('Choose one SoundFont at a time.')
+  if (banks.length > 1) throw Error('Choose one SF2 file or SF3 file at a time.')
   const [file] = banks
   const { tables, frames, at, end, fine } = await readSf2(file)
   return { name: file.name, kind: 0, data: tables, frames, source: { file, at, end, fine } }
