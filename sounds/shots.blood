@@ -13,6 +13,9 @@ priv enum Shot {
     StabMinor, StabOrgan, StabBrass, StabGlass, StabStrings
     RiserNoise, RiserTone, RiserReverse
     ImpactBoom, ImpactCrash, ImpactFall, ImpactMetal, ImpactHorn
+    // In `more_loops.blood`.
+    Anvil, Djembe, TalkingDrum, Shekere, GuitarScratch, GreatDrum, LogDrum
+    RiserSiren, RiserChoir, RiserRoll, ImpactSub, ImpactZap, VoxAh, VoxHey, VoxChoir
 }
 
 priv const LOW_C: f32 = 36.0
@@ -256,6 +259,7 @@ priv fn build(shot: Shot, seed: u64) -> Bus {
             b.reverb(2.4, 0.5, 0.5)
             b
         }
+        _ => more_shots(shot, seed)
     }
 }
 

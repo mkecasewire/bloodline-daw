@@ -9,7 +9,7 @@ priv const PLACE_BUILTIN: u32 = 77
 
 priv const GROUPS: [(sounds.Category, str); 14] = [
     (.Kick, "Kicks"), (.Snare, "Snares"), (.Clap, "Claps"), (.Hat, "Hats and cymbals"), (.Tom, "Toms"), (.Percussion, "Percussion"),
-    (.Bass, "Bass notes"), (.Stab, "Chord stabs"), (.Riser, "Risers"), (.Impact, "Impacts"),
+    (.Bass, "Bass notes"), (.Stab, "Stabs and voices"), (.Riser, "Risers"), (.Impact, "Impacts"),
     (.DrumLoop, "Drum loops"), (.BassLoop, "Bass loops"), (.ChordLoop, "Chord loops"), (.Texture, "Textures"),
 ]
 

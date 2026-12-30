@@ -102,10 +102,12 @@ test "ids and names are unique and sets belong together" {
                     assert o.key == t.key && o.tempo == t.tempo
                 }
             }
-            assert same == 4
+            // The later sets have calmer drums and bass as well.
+            let later = "Foundry Stairwell Lagoon Skyline Glacier Mirrorball".contains(t.set)
+            assert same == (if later { 6 } else { 4 })
         }
     }
-    assert loops >= 24 && SOUNDS.len() - loops >= 40
+    assert loops >= 60 && SOUNDS.len() - loops >= 70
 }
 
 test "loops last exactly their beats" {

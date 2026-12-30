@@ -1,8 +1,8 @@
 /// Every entry. Ids are permanent: add new ones, but never rename or reuse one.
 namespace sounds
 
-/// The whole library: one-shots by category, then loops by set.
-pub const SOUNDS: [Sound; 79] = [
+/// The whole library: one-shots by category, then loops by set, then what came later in the same order.
+pub const SOUNDS: [Sound; 130] = [
     Sound { id: "kick-round", name: "Round Kick", category: .Kick, tags: "deep soft warm", stereo: false, recipe: .Shot(.KickRound) },
     Sound { id: "kick-punch", name: "Punch Kick", category: .Kick, tags: "house club solid", stereo: false, recipe: .Shot(.KickPunch) },
     Sound { id: "kick-dust", name: "Dusty Kick", category: .Kick, tags: "lofi hiphop vintage", stereo: false, recipe: .Shot(.KickDust) },
@@ -153,5 +153,164 @@ pub const SOUNDS: [Sound; 79] = [
     Sound {
         id: "courtyard-texture", name: "Courtyard Texture", category: .Texture, tags: "afro latin sunny mallet rain soft", stereo: true, root: .Some(41)
         timing: .Some(Loop { set: "Courtyard", tempo: 100.0, beats: 16, key: "F major" }), recipe: .Loop(.Courtyard, .Texture)
+    },
+    Sound { id: "anvil", name: "Anvil", category: .Percussion, tags: "techno industrial metal clank", stereo: false, recipe: .Shot(.Anvil) },
+    Sound { id: "djembe", name: "Djembe", category: .Percussion, tags: "afro hand skin african", stereo: false, recipe: .Shot(.Djembe) },
+    Sound { id: "talking-drum", name: "Talking Drum", category: .Percussion, tags: "afro african bend squeeze", stereo: false, recipe: .Shot(.TalkingDrum) },
+    Sound { id: "shekere", name: "Shekere", category: .Percussion, tags: "afro beads shaker gourd", stereo: false, recipe: .Shot(.Shekere) },
+    Sound { id: "guitar-scratch", name: "Guitar Scratch", category: .Percussion, tags: "funk disco muted strum wah", stereo: false, recipe: .Shot(.GuitarScratch) },
+    Sound { id: "tom-great", name: "Great Drum", category: .Tom, tags: "cinematic taiko epic deep", stereo: true, recipe: .Shot(.GreatDrum) },
+    Sound { id: "bass-log", name: "Log Drum", category: .Bass, tags: "afro amapiano dancehall wooden", stereo: false, root: .Some(36), recipe: .Shot(.LogDrum) },
+    Sound { id: "riser-siren", name: "Siren Riser", category: .Riser, tags: "dancehall rave techno alarm build", stereo: true, recipe: .Shot(.RiserSiren) },
+    Sound { id: "riser-choir", name: "Choir Riser", category: .Riser, tags: "cinematic ambient voices vocal build", stereo: true, recipe: .Shot(.RiserChoir) },
+    Sound { id: "riser-roll", name: "Snare Roll", category: .Riser, tags: "disco garage drums build fill", stereo: true, recipe: .Shot(.RiserRoll) },
+    Sound { id: "impact-sub", name: "Sub Drop", category: .Impact, tags: "garage techno bass falling deep", stereo: true, recipe: .Shot(.ImpactSub) },
+    Sound { id: "impact-zap", name: "Zap", category: .Impact, tags: "dancehall synthwave laser echo", stereo: true, recipe: .Shot(.ImpactZap) },
+    Sound { id: "vox-ah", name: "Ah Chop", category: .Stab, tags: "garage voice vocal vox chop", stereo: true, root: .Some(60), recipe: .Shot(.VoxAh) },
+    Sound { id: "vox-hey", name: "Hey Chop", category: .Stab, tags: "dancehall disco voice vocal vox shout chop", stereo: true, root: .Some(60), recipe: .Shot(.VoxHey) },
+    Sound { id: "vox-choir", name: "Choir Stab", category: .Stab, tags: "chord voice vocal vox chop cinematic synthwave", stereo: true, root: .Some(48), recipe: .Shot(.VoxChoir) },
+    Sound {
+        id: "foundry-drums", name: "Foundry Drums", category: .DrumLoop, tags: "techno warehouse dark industrial driving fourfloor metal clap", stereo: true
+        timing: .Some(Loop { set: "Foundry", tempo: 132.0, beats: 8, key: "F# minor" }), recipe: .Loop(.Foundry, .Drums)
+    },
+    Sound {
+        id: "foundry-drums-calm", name: "Foundry Calm Drums", category: .DrumLoop, tags: "techno warehouse dark industrial calm fourfloor minimal rim soft", stereo: true
+        timing: .Some(Loop { set: "Foundry", tempo: 132.0, beats: 8, key: "F# minor" }), recipe: .Loop(.Foundry, .CalmDrums)
+    },
+    Sound {
+        id: "foundry-bass", name: "Foundry Bass", category: .BassLoop, tags: "techno warehouse dark industrial acid squelch resonant sequence", stereo: false, root: .Some(30)
+        timing: .Some(Loop { set: "Foundry", tempo: 132.0, beats: 16, key: "F# minor" }), recipe: .Loop(.Foundry, .Bass)
+    },
+    Sound {
+        id: "foundry-bass-calm", name: "Foundry Calm Bass", category: .BassLoop, tags: "techno warehouse dark industrial calm rumble low offbeat pulsing", stereo: false, root: .Some(30)
+        timing: .Some(Loop { set: "Foundry", tempo: 132.0, beats: 16, key: "F# minor" }), recipe: .Loop(.Foundry, .CalmBass)
+    },
+    Sound {
+        id: "foundry-chords", name: "Foundry Chords", category: .ChordLoop, tags: "techno warehouse dark industrial dub stab echo", stereo: true, root: .Some(30)
+        timing: .Some(Loop { set: "Foundry", tempo: 132.0, beats: 16, key: "F# minor" }), recipe: .Loop(.Foundry, .Chords)
+    },
+    Sound {
+        id: "foundry-texture", name: "Foundry Texture", category: .Texture, tags: "techno warehouse dark industrial drone pumping noise metal", stereo: true, root: .Some(30)
+        timing: .Some(Loop { set: "Foundry", tempo: 132.0, beats: 16, key: "F# minor" }), recipe: .Loop(.Foundry, .Texture)
+    },
+    Sound {
+        id: "stairwell-drums", name: "Stairwell Drums", category: .DrumLoop, tags: "garage ukgarage twostep shuffle swing skippy snare", stereo: true
+        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 8, key: "Bb minor" }), recipe: .Loop(.Stairwell, .Drums)
+    },
+    Sound {
+        id: "stairwell-drums-calm", name: "Stairwell Calm Drums", category: .DrumLoop, tags: "garage ukgarage twostep shuffle calm swing rim sparse soft", stereo: true
+        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 8, key: "Bb minor" }), recipe: .Loop(.Stairwell, .CalmDrums)
+    },
+    Sound {
+        id: "stairwell-bass", name: "Stairwell Bass", category: .BassLoop, tags: "garage ukgarage twostep shuffle organ bouncing syncopated", stereo: false, root: .Some(34)
+        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 16, key: "Bb minor" }), recipe: .Loop(.Stairwell, .Bass)
+    },
+    Sound {
+        id: "stairwell-bass-calm", name: "Stairwell Calm Bass", category: .BassLoop, tags: "garage ukgarage twostep shuffle calm sub deep long", stereo: false, root: .Some(34)
+        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 16, key: "Bb minor" }), recipe: .Loop(.Stairwell, .CalmBass)
+    },
+    Sound {
+        id: "stairwell-chords", name: "Stairwell Chords", category: .ChordLoop, tags: "garage ukgarage twostep shuffle organ skippy vocal chops", stereo: true, root: .Some(34)
+        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 16, key: "Bb minor" }), recipe: .Loop(.Stairwell, .Chords)
+    },
+    Sound {
+        id: "stairwell-texture", name: "Stairwell Texture", category: .Texture, tags: "garage ukgarage twostep shuffle voices vocal crackle air", stereo: true, root: .Some(34)
+        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 16, key: "Bb minor" }), recipe: .Loop(.Stairwell, .Texture)
+    },
+    Sound {
+        id: "lagoon-drums", name: "Lagoon Drums", category: .DrumLoop, tags: "afro dancehall afrobeats tropical dembow bell talking djembe", stereo: true
+        timing: .Some(Loop { set: "Lagoon", tempo: 104.0, beats: 8, key: "A minor" }), recipe: .Loop(.Lagoon, .Drums)
+    },
+    Sound {
+        id: "lagoon-drums-calm", name: "Lagoon Calm Drums", category: .DrumLoop, tags: "afro dancehall afrobeats tropical calm dembow rim shaker soft", stereo: true
+        timing: .Some(Loop { set: "Lagoon", tempo: 104.0, beats: 8, key: "A minor" }), recipe: .Loop(.Lagoon, .CalmDrums)
+    },
+    Sound {
+        id: "lagoon-bass", name: "Lagoon Bass", category: .BassLoop, tags: "afro dancehall afrobeats tropical log amapiano slide syncopated", stereo: false, root: .Some(33)
+        timing: .Some(Loop { set: "Lagoon", tempo: 104.0, beats: 16, key: "A minor" }), recipe: .Loop(.Lagoon, .Bass)
+    },
+    Sound {
+        id: "lagoon-bass-calm", name: "Lagoon Calm Bass", category: .BassLoop, tags: "afro dancehall afrobeats tropical calm sub round long", stereo: false, root: .Some(33)
+        timing: .Some(Loop { set: "Lagoon", tempo: 104.0, beats: 16, key: "A minor" }), recipe: .Loop(.Lagoon, .CalmBass)
+    },
+    Sound {
+        id: "lagoon-chords", name: "Lagoon Chords", category: .ChordLoop, tags: "afro dancehall afrobeats tropical organ offbeat guitar plucked", stereo: true, root: .Some(33)
+        timing: .Some(Loop { set: "Lagoon", tempo: 104.0, beats: 16, key: "A minor" }), recipe: .Loop(.Lagoon, .Chords)
+    },
+    Sound {
+        id: "lagoon-texture", name: "Lagoon Texture", category: .Texture, tags: "afro dancehall afrobeats tropical waves sea kalimba mallet", stereo: true, root: .Some(33)
+        timing: .Some(Loop { set: "Lagoon", tempo: 104.0, beats: 16, key: "A minor" }), recipe: .Loop(.Lagoon, .Texture)
+    },
+    Sound {
+        id: "skyline-drums", name: "Skyline Drums", category: .DrumLoop, tags: "synthwave retro eighties outrun driving fourfloor gated toms", stereo: true
+        timing: .Some(Loop { set: "Skyline", tempo: 118.0, beats: 8, key: "C# minor" }), recipe: .Loop(.Skyline, .Drums)
+    },
+    Sound {
+        id: "skyline-drums-calm", name: "Skyline Calm Drums", category: .DrumLoop, tags: "synthwave retro eighties outrun calm halftime gated sparse", stereo: true
+        timing: .Some(Loop { set: "Skyline", tempo: 118.0, beats: 8, key: "C# minor" }), recipe: .Loop(.Skyline, .CalmDrums)
+    },
+    Sound {
+        id: "skyline-bass", name: "Skyline Bass", category: .BassLoop, tags: "synthwave retro eighties outrun gallop sixteenths analogue", stereo: false, root: .Some(37)
+        timing: .Some(Loop { set: "Skyline", tempo: 118.0, beats: 16, key: "C# minor" }), recipe: .Loop(.Skyline, .Bass)
+    },
+    Sound {
+        id: "skyline-bass-calm", name: "Skyline Calm Bass", category: .BassLoop, tags: "synthwave retro eighties outrun calm long analogue held", stereo: false, root: .Some(37)
+        timing: .Some(Loop { set: "Skyline", tempo: 118.0, beats: 16, key: "C# minor" }), recipe: .Loop(.Skyline, .CalmBass)
+    },
+    Sound {
+        id: "skyline-chords", name: "Skyline Chords", category: .ChordLoop, tags: "synthwave retro eighties outrun brass polysynth stabs bold", stereo: true, root: .Some(37)
+        timing: .Some(Loop { set: "Skyline", tempo: 118.0, beats: 16, key: "C# minor" }), recipe: .Loop(.Skyline, .Chords)
+    },
+    Sound {
+        id: "skyline-texture", name: "Skyline Texture", category: .Texture, tags: "synthwave retro eighties outrun bells arpeggio glass shimmer", stereo: true, root: .Some(37)
+        timing: .Some(Loop { set: "Skyline", tempo: 118.0, beats: 16, key: "C# minor" }), recipe: .Loop(.Skyline, .Texture)
+    },
+    Sound {
+        id: "glacier-drums", name: "Glacier Drums", category: .DrumLoop, tags: "ambient cinematic film slow epic taiko great hall toms", stereo: true
+        timing: .Some(Loop { set: "Glacier", tempo: 78.0, beats: 16, key: "D major" }), recipe: .Loop(.Glacier, .Drums)
+    },
+    Sound {
+        id: "glacier-drums-calm", name: "Glacier Calm Drums", category: .DrumLoop, tags: "ambient cinematic film slow calm heartbeat soft brush sparse", stereo: true
+        timing: .Some(Loop { set: "Glacier", tempo: 78.0, beats: 16, key: "D major" }), recipe: .Loop(.Glacier, .CalmDrums)
+    },
+    Sound {
+        id: "glacier-bass", name: "Glacier Bass", category: .BassLoop, tags: "ambient cinematic film slow bowed cello drone swelling", stereo: false, root: .Some(38)
+        timing: .Some(Loop { set: "Glacier", tempo: 78.0, beats: 16, key: "D major" }), recipe: .Loop(.Glacier, .Bass)
+    },
+    Sound {
+        id: "glacier-bass-calm", name: "Glacier Calm Bass", category: .BassLoop, tags: "ambient cinematic film slow calm sub deep drone sine", stereo: false, root: .Some(38)
+        timing: .Some(Loop { set: "Glacier", tempo: 78.0, beats: 16, key: "D major" }), recipe: .Loop(.Glacier, .CalmBass)
+    },
+    Sound {
+        id: "glacier-chords", name: "Glacier Chords", category: .ChordLoop, tags: "ambient cinematic film slow strings swelling piano wide", stereo: true, root: .Some(38)
+        timing: .Some(Loop { set: "Glacier", tempo: 78.0, beats: 16, key: "D major" }), recipe: .Loop(.Glacier, .Chords)
+    },
+    Sound {
+        id: "glacier-texture", name: "Glacier Texture", category: .Texture, tags: "ambient cinematic film slow choir voices vocal glass air", stereo: true, root: .Some(38)
+        timing: .Some(Loop { set: "Glacier", tempo: 78.0, beats: 16, key: "D major" }), recipe: .Loop(.Glacier, .Texture)
+    },
+    Sound {
+        id: "mirrorball-drums", name: "Mirrorball Drums", category: .DrumLoop, tags: "funk disco dance seventies fourfloor openhat congas tambourine", stereo: true
+        timing: .Some(Loop { set: "Mirrorball", tempo: 116.0, beats: 8, key: "B minor" }), recipe: .Loop(.Mirrorball, .Drums)
+    },
+    Sound {
+        id: "mirrorball-drums-calm", name: "Mirrorball Calm Drums", category: .DrumLoop, tags: "funk disco dance seventies calm groove dusty soft congas", stereo: true
+        timing: .Some(Loop { set: "Mirrorball", tempo: 116.0, beats: 8, key: "B minor" }), recipe: .Loop(.Mirrorball, .CalmDrums)
+    },
+    Sound {
+        id: "mirrorball-bass", name: "Mirrorball Bass", category: .BassLoop, tags: "funk disco dance seventies octaves walking fingered", stereo: false, root: .Some(35)
+        timing: .Some(Loop { set: "Mirrorball", tempo: 116.0, beats: 16, key: "B minor" }), recipe: .Loop(.Mirrorball, .Bass)
+    },
+    Sound {
+        id: "mirrorball-bass-calm", name: "Mirrorball Calm Bass", category: .BassLoop, tags: "funk disco dance seventies calm plucked fingered sparse", stereo: false, root: .Some(35)
+        timing: .Some(Loop { set: "Mirrorball", tempo: 116.0, beats: 16, key: "B minor" }), recipe: .Loop(.Mirrorball, .CalmBass)
+    },
+    Sound {
+        id: "mirrorball-chords", name: "Mirrorball Chords", category: .ChordLoop, tags: "funk disco dance seventies guitar scratch electric keys wah", stereo: true, root: .Some(35)
+        timing: .Some(Loop { set: "Mirrorball", tempo: 116.0, beats: 16, key: "B minor" }), recipe: .Loop(.Mirrorball, .Chords)
+    },
+    Sound {
+        id: "mirrorball-texture", name: "Mirrorball Texture", category: .Texture, tags: "funk disco dance seventies strings high tambourine run", stereo: true, root: .Some(35)
+        timing: .Some(Loop { set: "Mirrorball", tempo: 116.0, beats: 16, key: "B minor" }), recipe: .Loop(.Mirrorball, .Texture)
     },
 ]
