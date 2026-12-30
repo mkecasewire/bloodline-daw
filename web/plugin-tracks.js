@@ -111,6 +111,11 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   let following = false
   // Under way while sound runs past an open window for its meters.
   let watching = null
+  // The tracks of that. `quit` stops it at the next step.
+  let watched = []
+  let quit = false
+  // The track whose plugins a launcher cell uses now.
+  let celled = null
   // How many plugins open now, and what goes on once one of them has.
   let openers = 0
   const queue = []
@@ -167,19 +172,26 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   /** A track has to be processed again. What is under way starts again if it is about the same sound, or can be heard. */
   function wake(track) {
     track.dirty = true
+    if (watched.includes(track)) quit = true
     if (track.live) return
     if (batch.includes(track) || (track.sound && audio.playhead().playing)) again = true
     start()
   }
 
   function start() {
-    // A window can wait for what is heard.
-    if (watching) again = true
-    busy ??= (watching ? watching.then(work) : work()).finally(() => {
+    busy ??= work().finally(() => {
       busy = null
       following = false
       batch = []
+      celled = null
     })
+  }
+
+  /** A window can wait for what is heard: resolves once it has given back the plugins of these tracks, or is undefined if they are free. */
+  function release(list) {
+    if (!list.some((track) => watched.includes(track))) return
+    quit = true
+    return watching
   }
 
   async function work() {
@@ -187,11 +199,23 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       const using = companion
       again = false
       following = false
+      celled = null
       batch = next()
       if (!batch.length) {
         const cell = nextCell()
         if (!cell) return
+        celled = tracks.get(cell.track)
+        const freed = release([celled])
+        if (freed) {
+          await freed
+          continue
+        }
         await workOnCell(cell, using)
+        continue
+      }
+      const freed = release(batch)
+      if (freed) {
+        await freed
         continue
       }
       for (const track of batch) track.dirty = false
@@ -218,22 +242,28 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   /**
    * A finished track plays from its sound, so nothing goes through its plugins any more and their meters would stand still.
    * While one shows its window and the song plays, the track goes through them once more just ahead of the playhead, and
-   * what comes out is dropped.
+   * what comes out is dropped. Other tracks may be processed meanwhile, which takes minutes in a large song.
    */
   function watch() {
     if (audio.playhead().playing) showLanes()
-    if (busy || watching || !companion || !audio.playhead().playing) return
-    const list = [...tracks.values()].filter((track) => track.stages.some((stage) => stage.shown) && !blocked(track) && !needsNew(track) && !(Date.now() < track.restUntil))
+    if (!companion || !audio.playhead().playing) return
+    const free = (track) => track !== celled && !batch.includes(track) && !blocked(track) && !needsNew(track) && !(Date.now() < track.restUntil)
+    const list = [...tracks.values()].filter((track) => track.stages.some((stage) => stage.shown) && free(track))
+    if (watching) {
+      // Another window has opened.
+      if (list.some((track) => !watched.includes(track))) quit = true
+      return
+    }
     if (!list.length) return
-    again = false
-    batch = list
+    quit = false
+    watched = list
     watching = look(list)
       .catch(() => {
         for (const track of list) track.restUntil = Date.now() + LOOK_AGAIN_MS
       })
       .finally(() => {
         watching = null
-        batch = []
+        watched = []
       })
   }
 
@@ -361,11 +391,11 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
 
   /** Opens the plugins of some tracks and processes them. New sounds do not wait for each other: the first one done is heard. */
   async function process(list) {
-    const groups = list.every(needsNew) ? list.map((track) => [track]) : [list]
-    await allOf(groups.map(async (group) => {
-      await processTogether(group)
+    if (!list.every(needsNew)) return processTogether(list)
+    await allOf(list.map(async (track) => {
+      await processTogether([track])
       // One that was cut short still needs its sound.
-      batch = batch.filter((track) => !group.includes(track) || needsNew(track))
+      if (!needsNew(track)) batch = batch.filter((other) => other !== track)
     }))
   }
 
@@ -944,6 +974,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     for (const part of [...parts].reverse()) {
       part.ahead = Math.max(0, ...parts.filter((other) => before(other.track).includes(part.track)).map((other) => other.ahead + other.late + other.sideLate))
     }
+    const stopped = () => (parts[0].dropped ? quit : again)
     let step = FIRST_STEP
     let goal = begin
     let settled = from
@@ -951,10 +982,11 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       if (follow) {
         const frames = due(parts, goal, rate)
         if (frames === undefined && parts[0].dropped) return
-        following = (follow = frames !== undefined) && !parts[0].dropped
+        follow = frames !== undefined
+        if (!parts[0].dropped) following = follow
         if (frames === 0) {
           await new Promise((resolve) => later(resolve, PAUSE_MS))
-          if (again) return
+          if (stopped()) return
           continue
         }
         step = frames ?? FIRST_STEP
@@ -969,7 +1001,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       if (parts.some(({ track }) => track.live)) return
       step = Math.min(LAST_STEP, step * 2)
       if (follow) settled = Math.max(...parts.map((part) => part.done))
-      if (again && (follow || parts.some((part) => part.wrote))) return
+      if (stopped() && (follow || parts.some((part) => part.wrote))) return
     }
     return settled
   }
@@ -1110,6 +1142,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   async function lend(track) {
     const lent = (track.lent = { devices: [] })
     track.live = true
+    if (watched.includes(track)) quit = true
     if (batch.includes(track)) {
       again = true
       if (busy) track.dirty = true
@@ -1192,6 +1225,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       track.gone = true
       if (track.lent) takeBack(track)
       if (batch.includes(track)) again = true
+      if (watched.includes(track)) quit = true
       forget(track)
       tracks.delete(id)
     }

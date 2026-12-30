@@ -10,6 +10,12 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Make a whole song from eight bars.** Select 4 to 32 bars, choose a plan such as a club track of five minutes, and change in a picture
   which track plays when. Fills, risers and an opening filter join the parts. [Make a song from this…](app) Read more in
   [The arrangement](arrangement.md).
+- **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
+  same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
+- **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the
+  one before stays in the list. [Songs…](app) Read more in [Saving and backups](storage.md).
+- **Back up all your songs in one file.** Bring them back here or on another computer, with your own sounds.
+  [Back up all songs…](app) Read more in [Saving and backups](storage.md).
 - **Open songs with many plugins sooner.** Several plugins now open at the same time, and each track is heard with its plugins as soon as
   its own are ready. Windows of plugins also keep moving while the song plays, which needs the newest companion. Read more in
   [Plugins](plugins.md).
