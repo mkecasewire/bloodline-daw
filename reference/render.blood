@@ -1,0 +1,64 @@
+namespace reference
+
+/// Processed stereo and linear playback gains for comparing the original and processed versions at equal loudness.
+pub struct Preview {
+    pub left: Vec<f32>
+    pub right: Vec<f32>
+    pub before_gain: f32 = 1.0
+    pub after_gain: f32 = 1.0
+}
+
+priv fn amplitude(db: f64) -> f32 { std.f64.pow(10.0, db / 20.0).to_f32() }
+
+priv fn apply(rate: f32, left: [f32], right: [f32], settings: Settings) -> Preview fails { Invalid } {
+    let out = Preview { left: left.to_vec(), right: right.to_vec() }
+    if !settings.enabled { return out }
+    if !(settings.trim_db >= -120.0 && settings.trim_db <= 0.0) { fail .Setting }
+    let .Some(eq) = move fx.Device.new(fx.EQUALISER, rate) else { fail .Rate }
+    let .Some(comp) = move fx.Device.new(fx.COMPRESSOR, rate) else { fail .Rate }
+    let .Some(limit) = move fx.Device.new(fx.LIMITER, rate) else { fail .Rate }
+    for c in settings.controls() {
+        let ok = match c.kind {
+            catalog.EQUALISER => eq.set(c.index, c.value)
+            catalog.COMPRESSOR => comp.set(c.index, c.value)
+            _ => limit.set(c.index, c.value)
+        }
+        if !ok { fail .Setting }
+    }
+
+    let trim = amplitude(settings.trim_db)
+    let delay = limit.latency().to_u64()
+    let at: u64 = 0
+    while at < left.len() {
+        let end = at + std.num.min(fx.MAX_BLOCK, left.len() - at)
+        eq.process(mut out.left[at..end], mut out.right[at..end])
+        comp.process(mut out.left[at..end], mut out.right[at..end])
+        limit.process(mut out.left[at..end], mut out.right[at..end])
+        at = end
+    }
+    // Flush the look-ahead and remove its startup delay, even for clips shorter than the delay.
+    let l = Vec.filled<f32>(delay, 0.0)
+    let r = Vec.filled<f32>(delay, 0.0)
+    limit.process(mut l, mut r)
+    for i in 0..left.len() {
+        let j = i + delay
+        out.left[i] = trim * (if j < left.len() { out.left[j] } else { l[j - left.len()] })
+        out.right[i] = trim * (if j < left.len() { out.right[j] } else { r[j - left.len()] })
+    }
+    out
+}
+
+/// Applies exactly the supplied controls. Only the louder version is turned down for A/B playback.
+pub fn render(rate: f32, left: [f32], right: [f32], settings: Settings) -> Preview fails { Invalid } {
+    let before = measure(rate, left, right)?
+    let out = apply(rate, left, right, settings)?
+    if settings.enabled {
+        let after = measure(rate, out.left, out.right)?
+        if before.usable && after.usable {
+            let difference = after.lufs - before.lufs
+            out.before_gain = amplitude(std.num.min(0.0, difference))
+            out.after_gain = amplitude(std.num.min(0.0, -difference))
+        }
+    }
+    out
+}

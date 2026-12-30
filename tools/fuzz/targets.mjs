@@ -327,6 +327,10 @@ const CALLS = {
     app_import_tempo: ['h', 'id', 'bpm'],
     app_import_end: ['h', 'id', 'px', 'px'],
     app_import_cancel: ['h', 'id'],
+    app_clip_source: ['h', 'id', 'out64'],
+    app_clip_replace: ['h', 'id', 'id', 'time', 'time'],
+    app_job: ['h', 'time'],
+    app_job_request: ['h', 'out8'],
     app_save: ['h', 'out8'],
     app_load: ['h', 'json'],
     app_demo: ['h', 'ids'],
@@ -334,8 +338,22 @@ const CALLS = {
     app_live_needs: ['h', 'out8'],
     app_live_found: ['h', 'out8'],
     app_live_build: ['h', 'ids'],
+    app_file_ready: ['h'],
+    app_file_saved: ['h', 'revision'],
     app_host_state: ['h', 'channel', 'channel', 'rate'],
     app_notice: ['h', 'text'],
+    app_companion: ['h', 'channel', 'frames', 'text'],
+    app_plugin_names: ['h', 'json'],
+    app_plugin_list: ['h', 'out8'],
+    app_plugin_input: ['h', 'id', 'out64'],
+    app_plugin_state: ['h', 'id', 'out8'],
+    app_plugin_keep: ['h', 'id', 'text'],
+    app_plugin_sound: ['h', 'id', 'id', 'time'],
+    app_plugin_status: ['h', 'id', 'channel'],
+    app_input: ['h', 'channel'],
+    app_inputs: ['h', 'text', 'channel'],
+    app_input_level: ['h', 'px'],
+    app_take: ['h', 'id', 'time', 'time', 'channels'],
     app_cursor: ['h'],
     app_wheel: ['h', 'px', 'px', 'delta', 'delta', 'mods'],
     step_surface: ['h', 'kind', 'mods', 'corner', 'corner'],
@@ -369,6 +387,7 @@ function argument(r, kind) {
   if (kind === 'map') return r.pick(['[0,0,1,1]', '[0,0,0.5,1,1,1.5]', '[0,0,1,0]', '[1,1,0,0]', '[0,0,1]', '[0,0,1e-9,1e6]', '[]', '4*NaN'])
   if (kind === 'plan') return r.pick(['plan', 'plan', 'plan', '[1]', '[]', '12*0', '4096*NaN'])
   if (kind === 'ids') return r.pick(['[1,2,3,4]', '[1,1,1,1]', '[4,3,2,1]', '[1]', '[]', '[0,0,0,0]', '9*1'])
+  if (kind === 'revision') return String(r.pick([0, 1, 2, 5, 10, 2 ** 53]))
   if (kind.startsWith('out')) return `${r.pick([...LENGTHS, 100000])}*0`
   if (kind === 'f32') return `${r.pick([...LENGTHS, 48000])}*${r.chance(0.7) ? 'noise' : r.pick(HOSTILE_FLOATS)}`
   if (r.chance(kind === 'h' ? 0.97 : 0.8)) return String(r.pick(SANE[kind]))
@@ -439,7 +458,7 @@ function calls(name, modules, seeds) {
         let before = kinds[0]
         const args = tokens.map((token, i) => {
           const kind = kinds[i] === 'same' ? before : (before = kinds[i])
-          if (kind === 'h') return token === 'h' ? it.handle : BigInt(token)
+          if (kind === 'h' || kind === 'revision') return token === 'h' ? it.handle : BigInt(token)
           return /^(f32|out|text|xml|map|json|plan|ids)/.test(kind) ? slice(kind, token, seeds) : Number(token)
         })
         if (call === 'step_surface') args.splice(1, 0, (it.time += 16_666_667n)) && args.push(it.header)
