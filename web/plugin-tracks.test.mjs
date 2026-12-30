@@ -103,7 +103,7 @@ function rig({ rows, cells = [], most, kept = memory(), playhead = { position: 0
   const log = { cells: new Map(), order: [], sounds: new Map(), status: new Map(), patches: [], dropped: [], reports: [], kept: [], live: [], told: [], buses: [], turns: [], lanes: [], writing: false }
   const stamp = (device) => states.get(device) ?? ''
   const app = {
-    list: () => rows.map((row) => ({ track: 1, level: row.track === 0 ? 1002 : 0, plugin: 'A', name: 'Gain', end: 2, ...row, stamp: stamp(row.device), sound: log.sounds.get(row.device)?.[0] ?? 0 })),
+    list: () => rows.map((row) => ({ track: 1, level: row.track === 0 ? 1002 : 0, bus: row.track === 0, key: 0, plugin: 'A', name: 'Gain', end: 2, ...row, stamp: stamp(row.device), sound: log.sounds.get(row.device)?.[0] ?? 0 })),
     input: (device) => {
       const place = rows.findIndex((row) => row.device === device)
       // The main track plays what the track plays, dry until its plugins have a sound.

@@ -24,7 +24,7 @@ struct Head {
 	uint32_t count, extra;
 };
 static_assert (sizeof (Head) == 48, "the page expects 48 bytes");
-/** In an audio message, `Head::extra` of these follow the audio, in order of `at`. */
+/** In an audio message, `Head::extra` of these follow the audio, two channels or four with a second input, in order of `at`. */
 struct Note {
 	uint32_t at, key;
 	float velocity; // 0 lets the key go
@@ -39,7 +39,9 @@ struct Move {
 static_assert (sizeof (Move) == 16, "the page sends 16 bytes");
 /** A `Move::setting` from here on is a MIDI controller: 1 modulation, 64 pedal, 128 pressure, 129 bend. VST3 keeps these numbers for hosts. */
 constexpr uint32_t CONTROLLER = 0x80000000;
-enum Kind : uint32_t { AUDIO = 1, STATE = 2, VST2_STATE = 3 };
+/** From here on there are four rows that say where the song is: tempo, beat, the beat its bar began on, and beats in a bar. */
+constexpr uint32_t CLOCK = CONTROLLER + 0x10000;
+enum Kind : uint32_t { AUDIO = 1, STATE = 2, VST2_STATE = 3, /* 4 is part of a file */ SIDE_AUDIO = 5 };
 
 std::string narrow (const std::wstring& text);
 std::wstring widen (const std::string& text);
