@@ -31,7 +31,9 @@ priv fn Model.shows_extras(m: Model) -> bool { m.bar_w() >= BAR_EXTRAS && (m.bar
 
 // The button for the companion and the gap beside it.
 priv fn companion_w(m: Model) -> f64 {
-    if m.w < BAR_COMPANION { 0.0 } else if m.companion_here() || m.w < BAR_COMPANION_NAME { 100.0 } else { 200.0 }
+    if m.w < BAR_COMPANION || (!m.companion_here() && !m.companion_ready()) { 0.0 }
+    else if m.companion_here() || m.w < BAR_COMPANION_NAME { 100.0 }
+    else { 200.0 }
 }
 
 /// Where that button begins. `.None` while the bar leaves it out.
@@ -140,7 +142,7 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
 
 priv fn bar_tools(mut v: ui.View<Msg>, m: Model) {
     v.row("tools", ui.Box { w: .Hug, h: px(26.0), gap: 10.0, align: .Center }) { mut v =>
-        if m.w >= BAR_COMPANION {
+        if m.w >= BAR_COMPANION && (m.companion_here() || m.companion_ready()) {
             let (w, here) = (companion_w(m) - 10.0, m.companion_here())
             let text = if here { "Companion on" } else if w < 100.0 { "Companion" } else { "Launch Bloodline Companion App" }
             let msg = if here { Msg.Preferences { page: .Plugins } } else { Msg.StartCompanion }

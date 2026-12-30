@@ -7,7 +7,7 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
-- **Launch Bloodline Companion App.** This button at the top starts the companion that runs your VST3 plugins. If you don't have it yet,
+- **Launch Bloodline Companion App.** This button at the top appears where a companion is available (currently Windows). It starts the companion that runs your VST3 plugins. If you don't have it yet,
   click **Download…** on the page that opens and open the file once yourself. Read more in [Plugins](plugins.md).
 - **Hear a whole Sampler from Ableton.** A piano or a string section with many recordings now plays the right one on every key.
   [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).

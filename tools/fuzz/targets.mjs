@@ -445,6 +445,7 @@ const CALLS = {
     app_version_name: ['h', 'out8'],
     app_appearance: ['h', 'channel', 'channel', 'percent'],
     app_companion: ['h', 'channel', 'frames', 'text'],
+    app_system: ['h', 'channel'],
     app_controllers: ['h', 'channel', 'text'],
     app_control_snapshot: ['h', 'out8'],
     app_control_gesture: ['h', 'channel', 'channel', 'id', 'time'],

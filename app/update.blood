@@ -549,11 +549,11 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.menu = .Preferences { page: .Plugins }
             m.ask(PREFERENCES, 0.0)
             m.ask(FIND_COMPANION, 0.0)
-            m.ask(FIND_COMPANION, 1.0)
+            if m.companion_ready() { m.ask(FIND_COMPANION, 1.0) }
         }
         .GetCompanion => {
             m.menu = .Preferences { page: .Plugins }
-            m.ask(FIND_COMPANION, 2.0)
+            if m.companion_ready() { m.ask(FIND_COMPANION, 2.0) }
         }
         .ShowCode => {
             m.menu = .Preferences { page: .Plugins }
