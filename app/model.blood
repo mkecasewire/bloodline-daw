@@ -168,6 +168,8 @@ pub enum Msg {
     Repeat { how: session.Repeat }
     /// Sets the project to the tempo of an audio file.
     UseTempo { bpm: f64 }
+    /// Makes an audio clip follow the song's tempo, or keep its own speed again.
+    Follow { clip: u32 }
     /// Corrects the tempo recognised in an audio file.
     ScaleTempo { sample: u32, by: f64 }
     Delete
