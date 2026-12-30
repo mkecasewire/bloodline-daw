@@ -10,6 +10,12 @@ export function signatureOf(word) {
   return { count, value, beats: (count * 4) / value }
 }
 
+/** Beats in a bar as plugins hear them. The companion takes no bar below one beat, so several of 3/16 count as one. */
+export function toldBeats(word) {
+  const { beats } = signatureOf(word)
+  return beats * Math.ceil(1 / beats)
+}
+
 // While the tempo glides, plugins hear of it this often.
 const STEP = 512
 
@@ -18,7 +24,7 @@ export function clockOf(plan) {
   const at = changesAt(plan)
   if (at === plan.length) return
   const paces = [{ beat: 0, second: 0, bpm: plan[1], rise: 0 }]
-  const bars = [{ beat: 0, second: 0, beats: signatureOf(plan[2]).beats }]
+  const bars = [{ beat: 0, second: 0, beats: toldBeats(plan[2]) }]
   const [tempos, signatures] = plan.subarray(at, at + 2)
   for (let i = 0; i < tempos; i++) {
     const [beat, bpm, ramp] = plan.subarray(at + 2 + i * 3)
@@ -28,7 +34,7 @@ export function clockOf(plan) {
   }
   for (let i = 0; i < signatures; i++) {
     const [beat, sign] = plan.subarray(at + 2 + tempos * 3 + i * 2)
-    bars.push({ beat, second: secondOf(paces.findLast((pace) => pace.beat <= beat), beat), beats: signatureOf(sign).beats })
+    bars.push({ beat, second: secondOf(paces.findLast((pace) => pace.beat <= beat), beat), beats: toldBeats(sign) })
   }
   return { paces, bars }
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { CLOCK, clockIn, clockOf, signatureOf } from './plugin-clock.js'
+import { CLOCK, clockIn, clockOf, signatureOf, toldBeats } from './plugin-clock.js'
 
 const RATE = 48000
 
@@ -59,4 +59,13 @@ test('a plugin hears bars of 7/8 as three beats and a half', () => {
   for (const [second, place] of [[1, 2], [1.7, 3.4], [2, 0.5], [3.4, 3.3], [3.75, 0.5], [5.25, 0.5]]) {
     assert.ok(Math.abs(rows[Math.round(second * RATE)][2] - place) < 1e-3, `${rows[Math.round(second * RATE)][2]}, not ${place}, at ${second} s`)
   }
+})
+
+test('a bar shorter than a beat reaches the companion as several, because it takes none below one beat', () => {
+  assert.deepEqual([3, 1].map((count) => toldBeats(count + 256 * 16)), [1.5, 1])
+  assert.equal(toldBeats(7 + 256 * 8), 3.5)
+  const short = 3 + 256 * 16
+  const words = Object.assign(Array(20).fill(0), { 1: 120, 2: 4, 14: 5 })
+  const rows = clockIn(clockOf(Float64Array.from([...words, 0, 1, 4, short])), 0, 3 * RATE, RATE)
+  assert.deepEqual(rows.filter((row) => row.setting === CLOCK + 3).map((row) => row.value), [4, 1.5])
 })
