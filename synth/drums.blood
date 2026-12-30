@@ -1,0 +1,154 @@
+/// Sixteen one-shot pads on keys 36 through 51. All recordings stay with the caller.
+namespace synth
+
+/// The first of sixteen consecutive keys.
+pub const DRUM_FIRST: u32 = catalog.DRUM_FIRST
+/// Number of settings per pad. Pad p starts at p * PAD_PARAMS.
+pub const PAD_PARAMS: u32 = catalog.PAD_PARAMS
+/// Source number for sample playback. Lower numbers select the built-in drums.
+pub const PAD_SAMPLE: u32 = catalog.PAD_SAMPLE
+
+priv const DRUM_VOICES: u64 = 32
+
+/// A mono (empty right channel) or stereo recording at the engine rate, borrowed on each render.
+@derive(Copy)
+pub struct DrumSample {
+    pub left: [f32]
+    pub right: [f32]
+}
+
+priv struct Hit {
+    source: u32 = 0
+    group: u32 = 0
+    layer: u64 = 0
+    pos: f64 = 0.0
+    end: f64 = 1.0
+    phase: f64 = 0.0
+    noise: u64 = 1
+    previous: f64 = 0.0
+    low_l: f64 = 0.0
+    low_r: f64 = 0.0
+    rates: Rates
+}
+
+priv struct Drums {
+    rate: f64
+    hits: Vec<Hit>
+    next: [u32; 16] = [0; 16]
+}
+
+priv fn new_drums(rate: f64) -> Drums {
+    let idle = Hit { rates: Rates.new(0.001, 0.3, 0.04, rate) }
+    Drums { rate, hits: Vec.filled(2 * DRUM_VOICES, idle) }
+}
+
+// Leave unchoked voices in their one-shot decay when a key repeats. A choke or cut uses the
+// same five-millisecond ramp as voice stealing, even for a sample that starts at full scale.
+priv fn drum_choke(d: Drums, mut notes: Notes, key: u32, v: Values) {
+    let base = (key - DRUM_FIRST) * PAD_PARAMS
+    let group = v.target(base + 9).to_u32()
+    let cut = v.target(base + 10) == 1.0
+    for k in 0..notes.slots.len() {
+        if !notes.slots[k].used { continue }
+        let same = notes.slots[k].pitch == key
+        let stop = (same && cut) || (!same && group != 0 && d.hits[k].group == group)
+        if same || stop { notes.slots[k].held = false }
+        if stop { notes.slots[k].fading = true }
+    }
+}
+
+priv fn drum_start(mut d: Drums, slot: u64, n: Note, v: Values) {
+    let pad = n.pitch - DRUM_FIRST
+    let base = pad * PAD_PARAMS
+    let layers = v.target(base + 11).to_u32()
+    let layer = if v.target(base + 12) == 1.0 {
+        let next = d.next[pad.to_u64()] % layers
+        d.next[pad.to_u64()] = (next + 1) % layers
+        next
+    } else {
+        std.num.min(layers - 1, (n.velocity * layers.to_f64()).to_u32())
+    }
+    let start = v.target(base + 2)
+    d.hits[slot] = Hit {
+        source: v.target(base).to_u32()
+        group: v.target(base + 9).to_u32()
+        layer: (pad * catalog.PAD_LAYERS + layer).to_u64()
+        pos: start
+        end: std.num.min(1.0, start + v.target(base + 3))
+        noise: n.order
+        rates: Rates.new(0.001, v.target(base + 4), 0.04, d.rate)
+    }
+}
+
+priv fn drum_sound(mut hit: Hit, speed: f64, rate: f64) -> f64 {
+    let t = hit.pos
+    let noise = audio.rng_bipolar(mut hit.noise).to_f64()
+    let high = (noise - hit.previous) * 0.5
+    hit.previous = noise
+    let hz = match hit.source {
+        0 => 52.0 + 130.0 * std.f64.exp(-t * 90.0)
+        1 => 188.0
+        4 => 105.0 + 42.0 * std.f64.exp(-t * 45.0)
+        _ => 600.0
+    }
+    hit.phase += hz * speed / rate
+    hit.phase -= std.f64.floor(hit.phase)
+    let tone = audio.fast_sin01(hit.phase.to_f32()).to_f64()
+    match hit.source {
+        0 => tone
+        1 => noise * 0.65 + tone * 0.35
+        2 => high
+        3 => noise * (0.75 + 0.25 * std.f64.cos(t * 450.0))
+        4 => tone * 0.9 + noise * 0.1
+        _ => high * (0.7 + 0.3 * tone)
+    }
+}
+
+priv fn drum_read(data: [f32], pos: f64) -> f64 {
+    if pos >= data.len.to_f64() { return 0.0 }
+    let j = pos.to_u64()
+    let a = data[j].to_f64()
+    let b = data[std.num.min(j + 1, data.len - 1)].to_f64()
+    if !a.is_finite() || !b.is_finite() { return 0.0 }
+    std.f64.clamp(a + (b - a) * (pos - j.to_f64()), -8.0, 8.0)
+}
+
+priv fn drum_hit(mut hit: Hit, mut n: Note, v: Values, rate: f64, fade: f64, mut left: [f32], mut right: [f32],
+                 a: [f32], b: [f32]) {
+    let base = (n.pitch - DRUM_FIRST) * PAD_PARAMS
+    let speed = std.f64.exp2(v.now(base + 1) / 12.0)
+    let pan = v.now(base + 5)
+    let gain = n.target_gain(v.now(base + 8), v.now(base + 6))
+    let alpha = 1.0 - std.f64.exp(-std.f64.TAU * v.now(base + 7) / rate)
+    let size = if hit.source == PAD_SAMPLE { a.len.to_f64() } else { rate }
+    if size == 0.0 { n.used = false; return }
+    for j in 0..left.len() {
+        if hit.pos >= hit.end { n.used = false; break }
+        let pos = hit.pos * size
+        let l = if hit.source == PAD_SAMPLE { drum_read(a, pos) } else { drum_sound(mut hit, speed, rate) }
+        let r = if hit.source == PAD_SAMPLE && b.len > 0 { drum_read(b, pos) } else { l }
+        hit.low_l += alpha * (l - hit.low_l)
+        hit.low_r += alpha * (r - hit.low_r)
+        // Ramp the last 2 ms to zero even if the requested sample ends abruptly.
+        let tail = std.f64.min(1.0, (hit.end - hit.pos) * size / (speed * 0.002 * rate))
+        let level = gain * tail * n.step(hit.rates, 0.0, fade)
+        left[j] += (hit.low_l * level * std.f64.min(1.0, 1.0 - pan)).to_f32()
+        right[j] += (hit.low_r * level * std.f64.min(1.0, 1.0 + pan)).to_f32()
+        hit.pos += speed / size
+        if !n.used { break }
+    }
+}
+
+priv fn drums_render(mut d: Drums, mut notes: Notes, v: Values, mut left: [f32], mut right: [f32],
+                     a: [f32], b: [f32], bank: [DrumSample]) {
+    for k in 0..d.hits.len() {
+        if !notes.slots[k].used { continue }
+        let layer = d.hits[k].layer
+        if layer < bank.len {
+            drum_hit(mut d.hits[k], mut notes.slots[k], v, d.rate, notes.fade_step, mut left, mut right,
+                     bank[layer].left, bank[layer].right)
+        } else {
+            drum_hit(mut d.hits[k], mut notes.slots[k], v, d.rate, notes.fade_step, mut left, mut right, a, b)
+        }
+    }
+}

@@ -1,0 +1,6 @@
+/// An instrument that plays a recording as a cloud of short grains.
+Package {
+    name: "granular"
+    caps: [.Fs]
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+}
