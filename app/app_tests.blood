@@ -1767,6 +1767,17 @@ test "a Live set replaces the project once its audio is there" {
     r.redraw()
     assert r.m.build_live([0])
     if r.m.live is .Some(x) { assert x.report.left_out[1].contains("clap.wav: there is one in Other Project/Samples") }
+
+    // The user takes it all the same.
+    assert r.m.open_live("Song", set) && r.m.live_unsure(std.bytes.of_str("[\"Other Project/Samples\"]"))
+    r.redraw()
+    r.m.effects.clear()
+    r.pick("Use it anyway")
+    assert r.m.effects.len() == 1 && r.m.effects[0] == (12, 1.0) && r.m.menu is .LiveSet
+    assert r.m.live_found([1])
+    r.redraw()
+    assert r.controls("Use it anyway").is_empty() && r.m.build_live([sample(mut r.m, "clap", 1.0)])
+    if r.m.live is .Some(x) { assert x.report.left_out.is_empty() && says(x.report.changed, "1 audio file, taken by the name alone: clap.wav") }
     r.redraw()
 }
 

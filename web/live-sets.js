@@ -66,7 +66,7 @@ export class FileIndex {
     else this.#byName.set(key, [{ folder, source }])
   }
 
-  /** The file that fits best by `fit`, which also explains `home`. `onUnsure` gets the folder of one that has only the name. */
+  /** The file that fits best by `fit`, which also explains `home`. `onUnsure` gets the folder of one that has only the name, and it. */
   async find({ path, size }, home, onUnsure = () => {}) {
     const wanted = foldersOf(path)
     const own = home === undefined ? undefined : foldersOf(projectOf(home))
@@ -82,7 +82,12 @@ export class FileIndex {
       entry.size = file?.size
       if (file && (sure || file.size === size)) return file
     }
-    if (found.length) onUnsure(found[0].entry.folder)
+    for (const { entry } of found) {
+      const file = await fileOf(entry.source).catch(() => undefined)
+      if (!file) continue
+      onUnsure(entry.folder, file)
+      return
+    }
   }
 }
 
@@ -285,7 +290,7 @@ export function createLiveSets({ send, onAsk, companion = () => undefined, plugi
       wanted.map(async (file) => {
         const app = entry?.source.path && companion()
         const path = app?.files && movedWith(file.path, projectOf(entry.folder))
-        return (path && (await app.file(path).catch(() => undefined))) || index.find(file, entry?.folder, (place) => onUnsure(file, place))
+        return (path && (await app.file(path).catch(() => undefined))) || index.find(file, entry?.folder, (place, other) => onUnsure(file, place, other))
       }),
     )
   }
