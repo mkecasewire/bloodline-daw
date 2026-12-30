@@ -11,7 +11,7 @@ priv const STEP_EPS: f64 = 0.000001
 
 /// Actions for step-by-step note entry.
 @derive(Copy, Eq)
-pub enum StepMsg {
+pub enum StepNoteMsg {
     Toggle
     Rest
     Tie
@@ -54,7 +54,7 @@ pub fn Model.stop_step_notes(mut m: Model) {
 }
 
 /// Handles a step-by-step note entry message.
-pub fn Model.on_step_notes(mut m: Model, msg: StepMsg, mut cmds: ui.Cmds<Msg>) {
+pub fn Model.on_step_notes(mut m: Model, msg: StepNoteMsg, mut cmds: ui.Cmds<Msg>) {
     match msg {
         .Toggle => m.toggle_step_notes(mut cmds)
         .Rest => m.step_rest()

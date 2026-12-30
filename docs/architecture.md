@@ -1020,6 +1020,12 @@ app_reaper_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 RPP without 
 app_reaper_needs(h, mut out: [u8]) -> u32        requested path strings as JSON, same size convention as app_live_needs
 app_reaper_found(h, found: [u8]) -> bool         one flag per requested recording
 app_reaper_build(h, ids: [u32]) -> bool          after Import only, one sample id per path, 0 to skip a recording
+app_dawproject_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 DAWproject `project.xml` without changing the song
+app_dawproject_needs(h, mut out: [u8]) -> u32    requested archive audio paths as JSON
+app_dawproject_found(h, found: [u8]) -> bool     one flag per requested archive audio path
+app_dawproject_build(h, ids: [u32]) -> bool      after Import only, one sample id per path, 0 to skip
+app_dawproject_export(h, mut out: [u8]) -> u32   current song as DAWproject `project.xml`
+app_dawproject_export_plan(h, mut out: [u8]) -> u32  JSON manifest of audio clips and renderable tracks for saving
 app_live_open(h, name: [u8], xml: [u8]) -> bool  reads an unpacked Live set and asks for its audio; false after a notice that says why not
 app_live_needs(h, mut out: [u8]) -> u32          JSON of its files, sources and conversions; bytes needed, writes only if `out` is large enough
 app_live_converted(h, source: u32, data: [u8]) -> bool    supplies base64 VST3 state once for a requested VST2 instance

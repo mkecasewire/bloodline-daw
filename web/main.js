@@ -24,6 +24,7 @@ import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
 import { createSlicing } from './slice-worker.js'
 import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
+import { encodeSampleWavFloat32, findDawproject, isDawprojectFile, matchDawprojectPaths, openDawprojectPreview, packDawprojectStream, streamDawprojectAudio } from './dawproject-import.js'
 import { createIdeas } from './ideas.js'
 import { createLivePlay } from './live-play.js'
 import { convertPluginSettings, findOnComputer, unpackSet } from './live-set.js'
@@ -83,6 +84,9 @@ const EFFECT = {
   chooseReaper: 151,
   addReaperAudio: 152,
   buildReaper: 153,
+  chooseDawproject: 222,
+  buildDawproject: 223,
+  exportDawproject: 224,
   chooseSampled: 177,
   chooseScala: 188,
   loadSampled: 178,
@@ -1171,6 +1175,19 @@ function perform(effect, argument) {
       const pending = reaperSet
       return enqueue(() => buildReaper(pending))
     }
+    case EFFECT.chooseDawproject:
+      if (argument < 0) {
+        dawprojectSet?.abort?.abort()
+        dawprojectSet = null
+        return
+      }
+      return chooseDawprojectFile()
+    case EFFECT.buildDawproject: {
+      const pending = dawprojectSet
+      return enqueue(() => buildDawproject(pending))
+    }
+    case EFFECT.exportDawproject:
+      return exportDawproject(!!argument)
     case EFFECT.chooseSampled:
       return chooseInstrument(!!argument)
     case EFFECT.chooseScala:
@@ -2419,6 +2436,126 @@ async function buildReaper(pending) {
   }
 }
 
+// DAWproject import/export state. Audio entries are streamed one at a time to keep memory bounded.
+let dawprojectSet = null
+
+function chooseDawprojectFile() {
+  const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.dawproject,application/zip' })
+  input.onchange = () => {
+    const file = input.files?.[0]
+    if (file) enqueue(() => openDawproject(file))
+  }
+  input.click()
+}
+
+async function openDawproject(blob) {
+  if (!isDawprojectFile(blob)) return
+  dawprojectSet?.abort?.abort()
+  const abort = new AbortController()
+  status('Reading DAWproject…')
+  const { exports, handle } = ui
+  try {
+    const { name, projectBytes, entries } = await openDawprojectPreview(blob, abort.signal)
+    status('')
+    if (!lend(exports, [new TextEncoder().encode(name), projectBytes], (...slices) => exports.app_dawproject_open(handle, ...slices))) {
+      ui.wake()
+      return
+    }
+    const json = pull(exports, Uint8Array, (ptr, size) => exports.app_dawproject_needs(handle, ptr, size))
+    const paths = json.length ? JSON.parse(new TextDecoder().decode(json)) : []
+    dawprojectSet = { blob, entries, paths, abort }
+    const flags = matchDawprojectPaths(entries, paths)
+    lend(exports, [flags], (p, n) => exports.app_dawproject_found(handle, p, n))
+    ui.wake()
+  } catch (error) {
+    status('')
+    if (error?.name !== 'AbortError') inform(error.message || 'Cannot open DAWproject file.')
+    ui.wake()
+  }
+}
+
+async function buildDawproject(pending) {
+  if (!pending || pending !== dawprojectSet) return
+  const { exports, handle } = ui
+  const { blob, entries, paths, abort } = pending
+  const ids = new Uint32Array(paths.length)
+  try {
+    await streamDawprojectAudio(blob, entries, paths, async (index, bytes, path) => {
+      if (!bytes) return
+      const file = new File([bytes], path.split('/').at(-1) || 'audio.wav', { type: 'audio/wav' })
+      const decoded = await decode(file)
+      const id = await stageSample(decoded, path)
+      ids[index] = id
+    }, {
+      signal: abort.signal,
+      progress: ({ index, total }) => {
+        status(total ? `Reading DAWproject audio ${index + 1} of ${total}…` : '')
+      },
+    })
+    if (pending !== dawprojectSet || abort.signal.aborted) return
+    status('')
+    const ok = lend(exports, [new Uint8Array(ids.buffer)], (p, n) => exports.app_dawproject_build(handle, p, n >> 2))
+    if (!ok) inform('The DAWproject did not fit.')
+    dawprojectSet = null
+    ui.wake()
+  } catch (error) {
+    status('')
+    if (pending === dawprojectSet && error?.name !== 'AbortError') {
+      const flags = matchDawprojectPaths(entries, paths)
+      lend(exports, [flags], (p, n) => exports.app_dawproject_found(handle, p, n))
+      inform(error.message || 'Could not import DAWproject.')
+    }
+    ui.wake()
+  }
+}
+
+async function exportDawproject(includeInstruments) {
+  const { exports, handle } = ui
+  try {
+    const xmlBytes = pull(exports, Uint8Array, (ptr, size) => exports.app_dawproject_export(handle, ptr, size))
+    const planBytes = pull(exports, Uint8Array, (ptr, size) => exports.app_dawproject_export_plan(handle, ptr, size))
+    const plan = planBytes.length ? JSON.parse(new TextDecoder().decode(planBytes)) : { name: 'Untitled', audio: [], renders: [] }
+    let missing = 0
+    const audioEntries = []
+    for (const item of plan.audio ?? []) {
+      audioEntries.push({
+        path: item.path,
+        load: async () => {
+          const sample = await store.sample(item.sample)
+          if (!sample) {
+            missing++
+            return null
+          }
+          return encodeSampleWavFloat32(sample)
+        },
+      })
+    }
+    const blob = await packDawprojectStream({
+      title: plan.name || 'Untitled',
+      projectXml: xmlBytes,
+      audioEntries,
+      progress: ({ index, total }) => {
+        const p = total ? index / total : 1
+        setExportState(1, p, -200, -200, 0, 'Packing DAWproject…')
+      },
+    })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${(plan.name || 'song').replace(/[\\/:*?"<>|]/g, '_')}.dawproject`
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 10000)
+    const skipped = []
+    if (missing) skipped.push(`${missing} missing audio file(s) skipped`)
+    if (includeInstruments && (plan.renders ?? []).length) skipped.push('instrument/frozen track audio rendering not yet wired')
+    const note = skipped.length ? `Saved DAWproject (${skipped.join('; ')}).` : 'Saved DAWproject archive.'
+    setExportState(2, 1, -200, -200, blob.size, note)
+  } catch (error) {
+    setExportState(3, 0, -200, -200, 0, error?.message || 'DAWproject export failed.')
+  }
+  ui.wake()
+}
+
 // The Live set being imported: `needs` is what `app_live_needs` says, `found` maps the number of a file to the file.
 let liveSet = null
 // The files of each folder chosen since the page opened, newest first. The next set looks there by itself.
@@ -3203,6 +3340,7 @@ async function openWhole(entries, files) {
   // The import of single files says which of them cannot be read, and takes only the first of very many.
   const selection = await openZip(folders ? await reaperDrop(entries).catch(() => []) : files)
   if (holdsInstrument(selection)) await openInstrument(selection)
+  else if (findDawproject(selection)) await openDawproject(findDawproject(selection))
   else if (selection.some((file) => /\.rpp$/i.test(file.name)) || (!folders && files.some((file) => /\.zip$/i.test(file.name)))) await openReaper(selection)
   else return false
   return true
