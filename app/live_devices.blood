@@ -399,15 +399,22 @@ priv fn add_chain(mut out: LiveDevices, devices: [ableton.Device], on: bool, bpm
             continue
         }
         if d.kind.contains("GroupDevice") {
-            leave_automation(mut out, d, [])
+            // What macros move is in the settings already.
+            leave_automation(mut out, d, [p.name.clone() for p in d.params if p.name.starts_with("MacroControls.")])
             if d.chains.len() == 1 {
                 let c: view ableton.Chain = d.chains[0]
                 add_chain(mut out, c.devices, active && !(c.mute && d.kind == "InstrumentGroupDevice"), bpm, mut ours, mut over)
-                // Levels around an instrument are part of its zones already.
-                if d.kind == "AudioEffectGroupDevice" && (c.gain - 1.0).abs() > 0.001 {
-                    let level = level_draft(gain_db(c.gain))
-                    level.device.on = active
-                    add_draft(mut out, mut over, move level)
+                // Levels around a sampler are part of its zones already.
+                let sampled = find_instrument(c.devices) is .Some(x) && !is_live_synth(x.kind)
+                if d.kind == "AudioEffectGroupDevice" || (d.kind == "InstrumentGroupDevice" && !sampled) {
+                    let levels: Vec<Draft> = []
+                    let gain = ableton.Param { name: "Gain", value: c.gain, moves: c.volume.clone() }
+                    add_level(mut levels, ableton.Device { kind: d.kind.clone(), name: "", on: true, params: [move gain], chains: [] }, "Gain", true)
+                    for x in move levels {
+                        let level = x
+                        level.device.on = active
+                        add_draft(mut out, mut over, move level)
+                    }
                 }
             } else {
                 let inside: u64 = 0
