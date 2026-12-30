@@ -54,7 +54,7 @@ it for a moment. Without the companion, these plugins are not heard while a cell
 
 ## Frozen tracks
 
-You can launch cells on a [frozen track](mixing.md#freeze-a-track) and edit them. The instrument and effects run from the launch
+You can launch cells on a [frozen track](mixing.md) and edit them. The instrument and effects run from the launch
 until **Back**, and then the track plays its frozen audio again. If a row has a row that follows it, all frozen tracks with
 cells play live while something is launched.
 
