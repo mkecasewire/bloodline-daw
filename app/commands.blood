@@ -385,6 +385,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Reset settings of the effect or instrument", msg: .Chain { msg: .Reset }, needs: .Device },
         Command { name: "Effects of the track", msg: .ShowEffects { track: id }, track: true },
         Command { name: "Match the level of the open effect", msg: .MatchLevel },
+        Command { name: "Tune Boom to the key of the song", msg: .Device { msg: .TuneBoom } },
         Command { name: "Add effect: VST3 plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true },
     ]
     for kind in catalog.EFFECTS {

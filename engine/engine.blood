@@ -955,6 +955,10 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
     if e.landed || (e.tailing && e.tail == 0) {
         for u in mut e.units {
             if u.kind == catalog.GLITCH { u.stale = true }
+            // A frozen cloud is not heard after a stop, and keeps its moment for the next start.
+            if u.kind == catalog.GRAINS && u.values[catalog.GRAINS_FREEZE] == 1.0 {
+                let _ = u.device.set(catalog.GRAINS_MIX.to_u32(), if e.tailing { 0.0 } else { u.values[catalog.GRAINS_MIX] })
+            }
             // A held vowel fades after a stop instead of droning on.
             if u.kind == catalog.VOCODER {
                 let _ = u.device.set(catalog.VOC_HOLD, if e.tailing { 0.0 } else { u.values[catalog.VOC_HOLD.to_u64()] })

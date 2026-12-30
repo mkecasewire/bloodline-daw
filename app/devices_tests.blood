@@ -95,6 +95,10 @@ test "every setting of every effect reaches both ends" {
             press_on(mut r, "Bands", 0)
             press_on(mut r, "4", 0)
         }
+        if kind == catalog.DISTORTION {
+            press_on(mut r, "Bands", 0)
+            press_on(mut r, "Three", 0)
+        }
         for i in 0..catalog.param_count(kind) {
             let .Some(p) = catalog.param(kind, i) else { continue }
             assert value_at(p, 0.0) == p.min && value_at(p, 1.0) == p.max

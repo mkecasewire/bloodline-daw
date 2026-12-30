@@ -298,6 +298,9 @@ without new project fields or a new plan version.
 | 21 | Vocoder | Bands, attack, release, shift, sibilance, built-in synth, root, chord, hold, mix, output |
 | 24 | Space | Decay, size, pre-delay, shimmer and its pitch, freeze, tail and its length, damping of highs, mix, damping of lows, low cut, early sound, density, movement, unit of the pre-delay, duck, add while frozen |
 | 26 | Shifter | Ring on, shift, fine, ring frequency and wave, direction, width, feedback, delay, mix, what moves it, amount, LFO rate, time and rhythm |
+| 32 | Drum bus | Character, drive, crunch, hit, boom, boom note, boom decay, damp, squeeze, mix, output |
+| 33 | Grain cloud | Length, density, in time, position, position spread, pitch, pitch spread, scale, reverse, pan spread, feedback, freeze, timing spread, mix |
+| 34 | Distortion | Bands, kind and drive of the first band, tone before and after, high cut, gate, match level, output, mix, level and on of the first band, low cut, feedback, feedback pitch. Then a border, kind, drive, level and on for the second and the third band |
 | 106 | Organ | Nine drawbars, percussion, click, drive, rotor depth, speed, spin time, level |
 | 107 | Electric piano | Hardness, pickup, tremolo depth, tremolo rate, level |
 | 108 | Strings | Model, hardness, sharpness, pluck position, brightness, ring, release, pickup position, material, body, level |
@@ -667,7 +670,9 @@ where `frame` is `currentFrame` plus the wait, or −1 for a request that failed
 A key is taken before the fader, so a muted track, or one silenced by a solo, still controls the effect and keeps running.
 Delay compensation brings the key in time with the sound it controls. If the key comes later, the track holds its own
 sound back. A device before a plugin on the same track follows its own sound (a vocoder does nothing), because the page renders that track alone.
-The ducker takes the beat of the sound that reaches it, also when that is late.
+The ducker and the grain cloud take the beat of the sound that reaches them, also when that is late.
+What chance decides about a grain comes from the place in the song where it starts. A cloud that is frozen before there was any
+sound records four seconds first, live and in an export. A stop silences a frozen cloud and keeps the moment it caught.
 A vowel held by the vocoder fades after a stop and is gone at the next start.
 
 ### Playing by hand

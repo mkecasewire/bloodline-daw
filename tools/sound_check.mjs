@@ -49,6 +49,15 @@ const songs = [
   { name: 'Shifter in time with a loop', live: true, project: { next_id: 100, loop_on: true, loop_start: 0.25, loop_end: 0.75 }, tracks: [{
     effects: [{ id: 50, kind: 26, on: true, params: [0, 200, 0, 440, 0, 0, 0, 0, 20, 100, 1, 100, 0.5, 4, 1] }],
   }] },
+  // Effect 34 with two bands. Lanes move the drive, the kind and the mix, and add the third band.
+  { name: 'Distortion', live: true, project: { next_id: 100 }, tracks: [{ clips: [{ dur: 1 }],
+    effects: [{ id: 50, kind: 34, on: true, params: [1, 2, 12, 0, 0, 9000, -90, 1, 0, 100, 0, 1, 20, 20, 110, 150, 5, 20, 0, 1, 2500, 9, 18, -3, 1] }],
+    lanes: [
+      { target: 50, param: 0, points: [{ beat: 0, value: 1 }, { beat: 1, value: 1 }, { beat: 1, value: 2 }] },
+      { target: 50, param: 1, points: [{ beat: 0, value: 2 }, { beat: 0.5, value: 2 }, { beat: 0.5, value: 11 }] },
+      { target: 50, param: 9, points: [{ beat: 0, value: 100 }, { beat: 1.5, value: 0 }] },
+      { target: 50, param: 17, points: [{ beat: 0, value: 0 }, { beat: 1, value: 48 }] },
+    ] }] },
 ]
 
 export const db = (value) => 20 * Math.log10(value)

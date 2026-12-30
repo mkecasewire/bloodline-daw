@@ -189,7 +189,7 @@ name if you want it. Any other change ends comparing too, and your song is as be
 
 Play the song and open an effect. The line above its controls shows what it does to the sound:
 
-- **Turns down** shows how much a compressor, limiter, gate, de-esser, multiband compressor, dynamic EQ or **Duck to the
+- **Turns down** shows how much a compressor, limiter, gate, de-esser, multiband compressor, dynamic EQ, **Drum bus** or **Duck to the
   beat** lowers the sound now. The mark, and the number after **most**, show the most of the last three seconds.
 - **In** and **Out** are the levels before and after the effect. After three seconds you also read how much louder or
   quieter the effect makes the sound.
@@ -212,6 +212,7 @@ In a narrow window some of the numbers are left out.
 | **Room** | Play the sound in a room, or in a recording of a real one. |
 | **Limiter** | Catch peaks above the **Ceiling**. Check the Main meters again after any later changes. |
 | **Saturator** | Raise **Drive** to add grit. Compare **Soft**, **Tube**, **Hard** and **Fold**. Lower **Output** to match the original level. |
+| **Distortion** | From warm to destroyed. Choose one of twelve kinds and raise **Drive**. It can leave a part of the sound clean. More below. |
 | **Chorus** | Thicken a part with moving copies. Try a slow **Rate** and a little **Depth**. |
 | **Flanger** | Add a sweeping, hollow sound. **Feedback** makes the sweep more pronounced. |
 | **Phaser** | Sweep narrow dips through the sound. **Stages** changes how many dips you hear. |
@@ -231,9 +232,23 @@ In a narrow window some of the numbers are left out.
 | **Shifter** | Move all frequencies by the same number of Hertz for swirls, tunnels and metal, or switch on **Ring** for robots and bells. |
 | **Tremolo and pan** | Move level or stereo position in time with the song or at a free rate, with harmonic split and dynamic speed. |
 | **Rotating speaker** | Spin the sound through a horn and drum. Switch **Speed** between **Slow**, **Fast** and **Stop**, or adjust **Drive**, **Balance** and microphone placement. |
+| **Drum bus** | Make drums hit harder with one effect. |
+| **Grain cloud** | Dissolve a voice, a guitar or anything else into short pieces of its last four seconds. |
+| **Clipper** | Cut off drum peaks cleanly at the **Ceiling** with a hard or soft **Knee**, 4x or 8x **Oversampling**, a **True peak** option and **Hear cut** to audition what is removed. |
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.
+
+## Distort a part of the sound
+
+1. Add **Distortion**. Take a sound from **Choose sound**, or start from **1 Kind** and **1 Drive**. The kinds go from
+   **Warm** to **Overflow**.
+2. **Match level** keeps the result about as loud as before, so you hear the change and not the volume. **Output** comes after it.
+3. Set **Bands** to **Two** or **Three** to bend only some of the sound. Each band has a kind, a drive, a level and an **On** switch.
+   A band that is off stays clean. Keep the lowest one off for a bass with a clean bottom.
+4. **Tone before** and **Low cut** change what gets distorted. **Tone after** and **High cut** tame what comes out.
+5. If the noise between notes gets loud, raise **Gate** from its lowest value, where it is off.
+6. **Feedback** sends the sound round again, at the note of **Feedback pitch**. It can scream. It stops when nothing comes in.
 
 ## Shape the tone
 
@@ -283,6 +298,22 @@ it takes to recover.
 
 After you stop, the last of a long tail fades out within 30 seconds.
 
+## Dissolve a track into grains
+
+**Grain cloud** remembers the last four seconds and plays many short pieces of them at once. Start with one of its
+sounds, such as **Guitar into a pad**.
+
+- **Length** and **Density** make single drops or a dense haze. Up to 64 grains sound at once.
+- **Position** is how far back the grains begin. **Position spread** scatters them from there.
+- **Pitch** moves all grains and **Pitch spread** scatters them. Choose a **Scale** to allow only its steps, counted
+  from the pitch of the sound: **Octaves** and **Fifths** fit almost any chord.
+- **Reverse** is the share of grains that play backwards, and **Feedback** sends the cloud into itself.
+- **In time** starts one grain on every step of the song instead. Density and **Timing spread** then rest.
+- **Freeze** stops recording. The cloud stays in the moment it caught, and **Position** moves about in it. Automate it
+  to catch a word. If it is on from the start, the cloud catches the first four seconds that it hears.
+
+The same song always gives the same cloud, also in an export. Raise **Mix** to 100 on a return.
+
 ## Make a synth speak
 
 A **Vocoder** gives a synth or any other sound the shape of a voice, so that the synth seems to talk or sing.
@@ -298,6 +329,22 @@ A **Vocoder** gives a synth or any other sound the shape of a voice, so that the
 No synth yet? Turn on **Built-in synth**, or choose **Bright wire**, **Long vowels** or **Small robot**. The effect then
 plays a chord of its own on **Root** and **Chord**, even on an empty track. **Hold** keeps the present vowel until you
 turn it off. Turn it on while the voice sounds: it starts every playback empty.
+
+## Make drums hit
+
+Put **Drum bus** on a drum track, or on a group that holds all the drums. **Choose sound** has six places to start, such as
+**Glue a whole kit** and **Heavier kick**. Then turn one slider at a time:
+
+- **Drive** makes the drums denser. **Character** changes how: **Soft**, **Warm** or **Hard**. **Crunch** does it for the
+  middles and highs only and leaves the kick alone.
+- **Hit** above 0 brings out the stick and the beater. Below 0 it softens them.
+- **Boom** adds a low note to every kick. **Boom note** is its pitch and **Boom decay** how long it rings. **Boom in A**, or
+  whatever the [key of the song](notes.md) is, picks the nearest note that fits. Without a key, the button asks for one.
+- **Damp** takes off the highs. All the way right it is off.
+- **Squeeze** evens out loud and quiet hits.
+
+**Drive**, **Crunch**, **Hit** and **Squeeze** keep the drums about as loud as they were, so that you hear the sound and not the
+level. **Boom** adds to it. Lower **Mix** to put the result under the original drums.
 
 ## Play through an amp
 

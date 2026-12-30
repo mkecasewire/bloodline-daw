@@ -1,0 +1,234 @@
+/// Aliasing, borders, offset, level and gliding of the distortion.
+namespace fx
+
+priv const EVEN_OFF: (u64, f64) = (7, 0.0)
+
+/// The harmonics of `hz` that fold back below 18 kHz, together, under the whole sound, in dB. `xs` is one second.
+priv fn folded(xs: [f32], hz: f64, rate: f64) -> f64 {
+    let n = xs.len().to_f64()
+    let sum = 0.0f64
+    for k in 5..120u64 {
+        let f = k.to_f64() * hz
+        let at = std.f64.abs(f - rate * std.f64.round(f / rate))
+        if f > rate / 2.0 && at < 18_000.0 { sum += 2.0 * std.f64.pow(spectrum_at(xs, at, rate) / n, 2.0) }
+    }
+    10.0 * std.f64.log10(std.num.max(sum, 1.0e-20) / (power(xs) / n))
+}
+
+/// The highest share of folded harmonics in dB at a drive of 12 and of 30 dB, a little above what was measured.
+priv const MOST_FOLDED: [(f64, f64); 12] = [
+    (-98.0, -39.0), (-98.0, -41.0), (-94.0, -42.0), (-69.0, -37.0), (-67.0, -36.0), (-33.0, -25.0)
+    (-55.0, -45.0), (-56.0, -27.0), (-97.0, -32.0), (-72.0, -47.0), (-56.0, -42.0), (-30.0, -12.0),
+]
+
+test "a sine of 5 kHz folds back little below 18 kHz in every kind" {
+    for kind in 0..12u64 {
+        for (drive, most) in [(12.0f64, MOST_FOLDED[kind].0), (30.0, MOST_FOLDED[kind].1)] {
+            let d = device(DISTORTION, RATE, [EVEN_OFF, (1, kind.to_f64()), (2, drive)])
+            let (l, _) = both(mut d, sine(72_000, 5003.0, 0.5, 48_000.0))
+            assert folded(l[24_000..], 5003.0, 48_000.0) < most
+        }
+    }
+}
+
+/// Loudness in LUFS of the same on both channels.
+priv fn lufs(l: [f32], r: [f32]) -> f64 {
+    let both: Vec<f32> = Vec.with_capacity(2 * l.len())
+    for i in 0..l.len() { both.push(l[i]); both.push(r[i]) }
+    audio.measure_lufs(both, 48_000).integrated_lufs.to_f64()
+}
+
+/// Three seconds of five sounds that come with the app, each with a new hit or chord every half second.
+priv fn five_sounds() -> Vec<(str, Vec<f32>, Vec<f32>)> {
+    let out: Vec<(str, Vec<f32>, Vec<f32>)> = []
+    let all: [(str, u32, u32, [u32; 3]); 5] = [
+        ("kick", synth.DRUMS, 0, [36, 36, 36]), ("bass", synth.SYNTH, 0, [36, 36, 36]), ("lead", synth.SYNTH, 2, [69, 69, 69])
+        ("pad", synth.SYNTH, 3, [57, 60, 64]), ("electric piano", synth.PIANO, 0, [48, 55, 64]),
+    ]
+    for (name, kind, sound, keys) in all {
+        let .Some(i) = move synth.Instrument.new(kind, RATE) else { assert false; return move out }
+        if catalog.preset(kind, sound) is .Some(p) { for k in 0..p.values.len() { assert i.set(k.to_u32(), p.values[k]) } }
+        let l = silence(144_000)
+        let r = silence(144_000)
+        for beat in 0..6u64 {
+            for k in 0..3u64 { if k == 0 || keys[k] != keys[0] { assert i.note_on(keys[k], 0.8) } }
+            for half in 0..2u64 {
+                let at = beat * 24_000 + half * 12_000
+                let b = at
+                while b < at + 12_000 { let n = std.num.min(512, at + 12_000 - b); i.render(mut l[b..b + n], mut r[b..b + n], [], []); b += n }
+                if half == 0 { i.release_all() }
+            }
+        }
+        out.push((name.clone(), l, r))
+    }
+    move out
+}
+
+/// How much louder one of the kinds makes five sounds at most, either way.
+priv fn most_change(kinds: [u64], drives: [f64]) -> f64 {
+    let most = 0.0f64
+    for (_, l, r) in five_sounds() {
+        let before = lufs(l, r)
+        for kind in kinds { for drive in drives {
+            let d = device(DISTORTION, RATE, [(1, kind.to_f64()), (2, drive)])
+            let a = l.clone()
+            let b = r.clone()
+            play(mut d, mut a, mut b, 512)
+            most = std.num.max(most, std.f64.abs(lufs(a, b) - before))
+        } }
+    }
+    most
+}
+
+test "five built-in sounds stay as loud in the kinds from warm to hard" {
+    assert most_change([0, 1, 2, 3, 4], [6.0, 18.0]) < 0.6
+}
+test "five built-in sounds stay as loud in the other kinds" {
+    assert most_change([5, 6, 7, 8, 9, 10, 11], [6.0, 18.0]) < 1.0
+}
+test "five built-in sounds stay as loud when driven hard" {
+    assert most_change([0, 2, 4, 5, 7, 9, 11], [36.0]) < 2.0
+}
+
+test "every sound to start from keeps the level" {
+    for (_, l, r) in five_sounds() {
+        let before = lufs(l, r)
+        for index in 0..catalog.preset_count(DISTORTION) {
+            let .Some(p) = catalog.preset(DISTORTION, index) else { assert false; return }
+            let d = device(DISTORTION, RATE, [])
+            for k in 0..p.values.len() { assert d.set(k.to_u32(), p.values[k]) }
+            let a = l.clone()
+            let b = r.clone()
+            play(mut d, mut a, mut b, 512)
+            assert std.f64.abs(lufs(a, b) - before) < 3.0 && peak(a) < 0.95
+        }
+    }
+}
+
+/// The level of one frequency in `xs` as an amplitude.
+priv fn part_of(xs: [f32], hz: f64, rate: f64) -> f64 { 2.0 * spectrum_at(xs, hz, rate) / xs.len().to_f64() }
+
+test "bands that are switched off add up to the input, also mixed with the original" {
+    for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+        for (bands, mix) in [(1.0f64, 100.0f64), (2.0, 100.0), (2.0, 50.0)] {
+            let d = device(DISTORTION, rate, [(0, bands), (9, mix), (11, 0.0), (19, 0.0), (24, 0.0), (15, 200.0), (20, 3000.0), EVEN_OFF])
+            // An impulse has every frequency at the same level.
+            let (l, r) = both(mut d, impulse(rate.to_u64()))
+            assert l == r
+            for hz in [30.0f64, 100.0, 200.0, 400.0, 1000.0, 3000.0, 5000.0, 12_000.0, 20_000.0] {
+                assert std.f64.abs(db(spectrum_at(l, hz, rate.to_f64()))) < 0.001
+            }
+        }
+        // Without borders not even the phase changes.
+        let d = device(DISTORTION, rate, [(11, 0.0), EVEN_OFF])
+        let input = noise(4000, 0.5, 3)
+        let (l, _) = both(mut d, input)
+        assert l[19..] == input[..3981]
+    }
+}
+
+test "no kind leaves an offset" {
+    for kind in 0..12u64 {
+        let d = device(DISTORTION, RATE, [(1, kind.to_f64()), (2, 24.0)])
+        let (l, _) = both(mut d, sine(96_000, 100.0, 0.5, 48_000.0))
+        assert peak(l[48_000..]) > 0.1
+        assert spectrum_at(l[48_000..], 0.0, 48_000.0) / 48_000.0 < 1.0e-4
+        let (quiet, _) = both(mut d, silence(96_000))
+        assert peak(quiet[48_000..]) < 1.0e-5
+    }
+}
+
+test "ten seconds of loud noise stay finite with every setting at its ends" {
+    let list = params(DISTORTION)
+    for ends in 0..3u64 {
+        let d = device(DISTORTION, RATE, [])
+        let state = 77u64
+        if ends < 2 { for i in 0..list.len() { assert d.set(i.to_u32(), if ends == 0 { list[i].min } else { list[i].max }) } }
+        for round in 0..100u64 {
+            // Then one setting after another, to both ends.
+            if ends == 2 {
+                let p = list[round / 2 % list.len()]
+                assert d.set((round / 2 % list.len()).to_u32(), if round % 2 == 0 { p.max } else { p.min })
+            }
+            let l = noise(4800, 1.0, state)
+            let r = noise(4800, 1.0, state + 1)
+            state += 2
+            play(mut d, mut l, mut r, [4096u64, 1, 128, 37][round % 4])
+            for xs in [l[..], r[..]] { assert peak(xs) < 2000.0 }
+        }
+    }
+}
+
+test "a bend sounds the same at every rate" {
+    for kind in [2.0f64, 4.0, 9.0] {
+        let want: Vec<f64> = []
+        for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+            let d = device(DISTORTION, rate, [EVEN_OFF, (1, kind), (2, 12.0), (3, 6.0), (4, -4.0), (5, 6000.0)])
+            let (l, _) = both(mut d, sine(2 * rate.to_u64(), 500.0, 0.4, rate.to_f64()))
+            for k in [1.0f64, 3.0] {
+                let level = db(part_of(l[rate.to_u64()..], k * 500.0, rate.to_f64()))
+                if want.len() < 2 { want.push(level) } else { assert std.f64.abs(level - want[(k / 2.0).to_u64()]) < 0.05 }
+            }
+        }
+        assert want.len() == 2 && want[0] > -40.0 && want[1] > -60.0
+    }
+}
+
+test "no setting clicks when it jumps across its range while a tone plays" {
+    let tone = sine(48_000, 110.0, 0.5, 48_000.0)
+    let wrong: Vec<str> = []
+    let list = params(DISTORTION)
+    let base: [(u64, f64); 9] = [(0, 2.0), (1, 2.0), (2, 6.0), (5, 8000.0), (13, 20.0), (15, 150.0), (16, 1.0), (17, 6.0), (22, 6.0)]
+    for i in 0..list.len() {
+        let p = list[i]
+        let steady: f32 = 0.0
+        for x in [p.min, p.max] {
+            let d = device(DISTORTION, RATE, base)
+            assert d.set(i.to_u32(), x)
+            let (l, _) = both(mut d, tone)
+            steady = std.num.max(steady, sharpest(l[23_000..30_000]))
+        }
+        for up in [true, false] {
+            let d = device(DISTORTION, RATE, base)
+            assert d.set(i.to_u32(), if up { p.min } else { p.max })
+            let l = tone.clone()
+            let r = tone.clone()
+            play(mut d, mut l[..24_000], mut r[..24_000], 128)
+            assert d.set(i.to_u32(), if up { p.max } else { p.min })
+            play(mut d, mut l[24_000..], mut r[24_000..], 128)
+            let corner = sharpest(l[23_000..30_000])
+            // A jump of the tone itself would have a corner of half its level or more.
+            if corner > 3.0 * steady + 0.01 * std.num.max(0.5, peak(l[23_000..30_000])) { wrong.push("${p.name} $up") }
+        }
+    }
+    assert wrong.is_empty()
+}
+
+test "the feedback rings at its note and goes once nothing comes in" {
+    let d = device(DISTORTION, RATE, [(1, 1.0), (2, 12.0), (13, 100.0), (14, 200.0)])
+    let (l, _) = both(mut d, noise(96_000, 0.1, 5))
+    assert part_of(l[48_000..], 200.0, 48_000.0) > 20.0 * part_of(l[48_000..], 300.0, 48_000.0)
+    let (tail, _) = both(mut d, silence(48_000))
+    assert peak(tail[..4800]) > 0.01 && peak(tail[28_800..]) < 1.0e-4
+}
+
+test "the gate takes the noise between the notes" {
+    let hiss = noise(48_000, 0.003, 9)
+    let open = device(DISTORTION, RATE, [(2, 40.0)])
+    let shut = device(DISTORTION, RATE, [(2, 40.0), (6, -40.0)])
+    let (a, _) = both(mut open, hiss)
+    let (b, _) = both(mut shut, hiss)
+    assert power(a[24_000..]) > 0.0 && power(b[24_000..]) < 1.0e-9
+    let (c, _) = both(mut shut, sine(24_000, 220.0, 0.3, 48_000.0))
+    assert peak(c[12_000..]) > 0.1
+}
+
+test "at a mix of 0 the sound passes unchanged, only later" {
+    let input = noise(5000, 0.9, 21)
+    input[100] = std.f32.MAX
+    input[101] = -std.f32.MAX
+    let d = device(DISTORTION, RATE, lively(DISTORTION))
+    assert d.set(9, 0.0)
+    let (l, r) = both(mut d, input)
+    assert peak(l[..19]) == 0.0 && l[19..] == input[..4981] && r == l
+}
