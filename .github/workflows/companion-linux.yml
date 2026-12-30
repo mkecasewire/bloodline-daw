@@ -1,0 +1,177 @@
+name: Companion Linux
+
+on:
+  pull_request:
+    paths: ['companion/**', 'web/companion*', '.github/workflows/companion-linux.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: companion-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Build
+        run: |
+          cmake -S companion -B out/companion -DTEST_PLUGIN=ON
+          cmake --build out/companion --parallel
+      - name: Install test plugin bundle
+        run: |
+          mkdir -p "$HOME/.vst3/Rude.vst3/Contents/x86_64-linux"
+          cp out/companion/Rude.vst3 "$HOME/.vst3/Rude.vst3/Contents/x86_64-linux/Rude.so"
+          printf 'not a plugin\n' > "$HOME/.vst3/Broken.vst3"
+      - name: Test SHA-1 and SHA-256 vectors
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror companion/src/linux/hash.cpp -x c++ - -o out/companion/hash_test <<'EOF'
+          #include "companion/src/linux/hash.h"
+          #include <cassert>
+          #include <cstdio>
+          #include <string>
+          static std::string to_hex(const Bytes& b) {
+            std::string s;
+            for (auto x : b) { s += "0123456789abcdef"[x >> 4]; s += "0123456789abcdef"[x & 15]; }
+            return s;
+          }
+          int main() {
+            assert(to_hex(linux_hash::sha1_bytes("", 0)) == "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+            assert(to_hex(linux_hash::sha1_bytes("abc", 3)) == "a9993e364706816aba3e25717850c26c9cd0d89d");
+            const std::string rfc = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+            assert(to_hex(linux_hash::sha1_bytes(rfc.data(), rfc.size())) == "84983e441c3bd26ebaae4aa1f95129e5e54670f1");
+            const std::string ws = "dGhlIHNhbXBsZSBub25jZQ==258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+            assert(to_hex(linux_hash::sha1_bytes(ws.data(), ws.size())) == "b37a4f2cc0624f1690f64606cf385945b2bec4ea");
+
+            assert(to_hex(linux_hash::sha256_bytes("", 0)) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+            assert(to_hex(linux_hash::sha256_bytes("abc", 3)) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+            assert(to_hex(linux_hash::sha256_bytes(rfc.data(), rfc.size())) == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+            puts("ok  SHA-1 and SHA-256 match FIPS 180-4 / RFC 3174 vectors");
+          }
+          EOF
+          out/companion/hash_test
+      - name: Check companion core and kill -9 orphan safety
+        run: |
+          node --input-type=module - <<'EOF'
+          import assert from 'node:assert/strict'
+          import { execSync, spawn } from 'node:child_process'
+          import { readdirSync, readFileSync, readlinkSync, statSync, utimesSync } from 'node:fs'
+          import { homedir } from 'node:os'
+          import { join } from 'node:path'
+          import { connect } from 'node:net'
+          import { connectCompanion } from './web/companion.js'
+          import { clockIn, clockOf } from './web/plugin-clock.js'
+
+          const exe = 'out/companion/BloodlineCompanion'
+          const app = spawn(exe, ['--log'], { stdio: ['ignore', 'pipe', 'ignore'] })
+          try {
+          let codes = []
+          app.stdout.on('data', (text) => codes.push(...String(text).matchAll(/code (\d{6})/g)))
+          const pause = (ms) => new Promise((r) => setTimeout(r, ms))
+          const until = async (fn, limit = 40_000) => {
+            for (const end = Date.now() + limit; Date.now() < end; await pause(50)) {
+              const v = await fn()
+              if (v) return v
+            }
+            throw new Error('timed out')
+          }
+          const from = (origin) => class extends WebSocket { constructor(u) { super(u, { headers: { origin } }) } }
+          const page = from('http://localhost:4173')
+          const events = []
+          const onEvent = (e) => events.push(e)
+
+          await until(() => connectCompanion({ Socket: page }).then((c) => c && (c.end(), true)))
+          const c = await connectCompanion({ Socket: page, onEvent })
+          await c.showCode()
+          const code = (await until(() => codes.at(-1)))[1]
+          const key = await c.enterCode(code)
+          c.end()
+          const companion = await connectCompanion({ Socket: page, key, onEvent })
+          assert.equal(companion.paired, true)
+
+          const dataDir = process.env.XDG_DATA_HOME ? join(process.env.XDG_DATA_HOME, 'bloodline-companion') : join(homedir(), '.local/share/bloodline-companion')
+          assert.equal(statSync(dataDir).mode & 0o777, 0o700, 'data folder mode must be 0700')
+          assert.equal(statSync(join(dataDir, 'paired.txt')).mode & 0o777, 0o600, 'paired.txt mode must be 0600')
+
+          const list = await until(async () => { const now = await companion.list(); return !now.scanning && now })
+          const rude = list.plugins.find((p) => p.name === 'Rude')
+          assert.ok(rude, 'Rude must be found')
+          assert.ok(list.failed.some((f) => f.file === 'Broken.vst3'), 'Broken.vst3 must fail scan')
+          const p = await companion.open(rude.id, 48000)
+          const N = 65536
+          const noise = Float32Array.from({ length: N }, () => Math.random() - 0.5)
+          const out = await companion.process(p.plugin, { left: noise, right: noise, at: 0, bpm: 120, beatsPerBar: 4 })
+          assert.equal(out.left.length, N)
+          assert.ok(out.left.every(Number.isFinite) && out.left.some((x) => x !== 0))
+
+          const crash = await companion.open(rude.id, 48000)
+          await companion.setState(crash.plugin, new TextEncoder().encode('crash'))
+          await assert.rejects(companion.process(crash.plugin, { left: noise, right: noise, at: 0, bpm: 120, beatsPerBar: 4 }), /crashed/)
+          await until(() => events.some((e) => e.event === 'gone' && e.plugin === crash.plugin))
+
+          const hang = await companion.open(rude.id, 48000)
+          await companion.setState(hang.plugin, new TextEncoder().encode('hang'))
+          const never = assert.rejects(companion.process(hang.plugin, { left: noise, right: noise, at: 0, bpm: 120, beatsPerBar: 4 }), /closed/)
+          await companion.process(p.plugin, { left: noise, right: noise, at: 0, bpm: 120, beatsPerBar: 4 })
+          await companion.close(hang.plugin)
+          await never
+
+          // Wait for the closed hung helper to be killed after its 3 s grace timeout.
+          const helperCount = () => {
+            try { return execSync(`pgrep -P ${app.pid}`, { encoding: 'utf8' }).trim().split(/\s+/).filter(Boolean) } catch { return [] }
+          }
+          await until(() => helperCount().length === 1, 6_000)
+
+          // Verify fd isolation across open helper (2 pipe fds, 0 socket fds).
+          const helperPids = helperCount()
+          assert.ok(helperPids.length >= 1, 'expected open helper process')
+          for (const pid of helperPids) {
+            const fds = readdirSync(`/proc/${pid}/fd`).map((fd) => {
+              try { return `${fd}->${readlinkSync(`/proc/${pid}/fd/${fd}`)}` } catch { return `${fd}->?` }
+            })
+            assert.equal(fds.filter((f) => f.includes('pipe:')).length, 2, `helper ${pid} pipe fds: ${fds.join(', ')}`)
+            assert.equal(fds.filter((f) => f.includes('socket:')).length, 0, `helper ${pid} socket fds: ${fds.join(', ')}`)
+          }
+
+          // Verify bundle changed_at ignores outer folder and reacts to inner .so.
+          const cachePath = join(dataDir, 'plugins.txt')
+          const getStamp = () => readFileSync(cachePath, 'utf8').split('\n').find((l) => l.includes('Rude.vst3\t')).split('\t')[1]
+          const stampBefore = getStamp()
+          const later = new Date(Date.now() + 5000)
+          utimesSync(join(homedir(), '.vst3/Rude.vst3'), later, later)
+          await companion.scan()
+          await until(async () => !(await companion.list()).scanning)
+          assert.equal(getStamp(), stampBefore, 'touching outer folder must not change stamp')
+          utimesSync(join(homedir(), '.vst3/Rude.vst3/Contents/x86_64-linux/Rude.so'), later, later)
+          await companion.scan()
+          await until(async () => !(await companion.list()).scanning)
+          assert.notEqual(getStamp(), stampBefore, 'touching inner .so must change stamp')
+
+          // kill -9 the companion while plugin p and a hung plugin are open: zero helpers may remain.
+          const hung = await companion.open(rude.id, 48000)
+          await companion.setState(hung.plugin, new TextEncoder().encode('hang'))
+          companion.process(hung.plugin, { left: noise.subarray(0, 512), right: noise.subarray(0, 512), at: 0, bpm: 120, beatsPerBar: 4 }).catch(() => {})
+          await pause(100)
+          const liveHelpers = helperCount()
+          assert.equal(liveHelpers.length, 2, `expected 2 open helpers, got ${liveHelpers.length}`)
+          process.kill(app.pid, 'SIGKILL')
+          await pause(500)
+          for (const pid of liveHelpers) {
+            let alive = true
+            try { process.kill(Number(pid), 0) } catch { alive = false }
+            assert.equal(alive, false, `orphan helper ${pid} left after kill -9`)
+          }
+          console.log('ok  core checks, fd isolation, bundle stamp, and kill -9 orphan safety passed')
+          } finally {
+            try { process.kill(app.pid, 'SIGKILL') } catch {}
+          }
+          EOF

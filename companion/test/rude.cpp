@@ -7,7 +7,9 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#ifdef __APPLE__
 #import <Cocoa/Cocoa.h>
+#endif
 #include <unistd.h>
 #endif
 #include <algorithm>
@@ -32,8 +34,11 @@ static void soon (void (*work) ()) {
 	static void (*waiting) ();
 	waiting = work;
 	SetTimer (nullptr, 0, 300, [] (HWND, UINT, UINT_PTR timer, DWORD) { KillTimer (nullptr, timer); waiting (); });
-#else
+#elif defined(__APPLE__)
 	dispatch_after_f (dispatch_time (DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue (), reinterpret_cast<void*> (work), [] (void* work) { reinterpret_cast<void (*) ()> (work) (); });
+#else
+	// Not the main thread, but plugins on Linux do this too.
+	std::thread ([work] { std::this_thread::sleep_for (std::chrono::milliseconds (300)); work (); }).detach ();
 #endif
 }
 /** Does something on the main thread every 30 ms, until it says false. */
@@ -42,13 +47,15 @@ static void often (bool (*work) ()) {
 	static bool (*repeated) ();
 	repeated = work;
 	SetTimer (nullptr, 0, 30, [] (HWND, UINT, UINT_PTR timer, DWORD) { if (!repeated ()) KillTimer (nullptr, timer); });
-#else
+#elif defined(__APPLE__)
 	CFRunLoopTimerContext with {0, reinterpret_cast<void*> (work), nullptr, nullptr, nullptr};
 	auto timer = CFRunLoopTimerCreate (nullptr, CFAbsoluteTimeGetCurrent () + 0.03, 0.03, 0, 0, [] (CFRunLoopTimerRef timer, void* work) {
 		if (!reinterpret_cast<bool (*) ()> (work) ()) CFRunLoopTimerInvalidate (timer);
 	}, &with);
 	CFRunLoopAddTimer (CFRunLoopGetMain (), timer, kCFRunLoopCommonModes);
 	CFRelease (timer);
+#else
+	std::thread ([work] { do std::this_thread::sleep_for (std::chrono::milliseconds (30)); while (work ()); }).detach ();
 #endif
 }
 static void sleep_for_ever () {
@@ -92,7 +99,7 @@ struct Window : CPluginView {
 	}
 	tresult PLUGIN_API removed () override { DestroyWindow (inside); return kResultOk; }
 };
-#else
+#elif defined(__APPLE__)
 /** The same on a Mac. It can also be resized, in steps of 20 points. */
 @interface RudeView : NSView
 @property (nonatomic) SingleComponentEffect* of;
@@ -247,7 +254,13 @@ public:
 		return kResultOk;
 	}
 	tresult PLUGIN_API getState (IBStream* to) override { return to->write (word, sizeof word, nullptr); }
-	IPlugView* PLUGIN_API createView (FIDString) override { return new Window (*this); }
+	IPlugView* PLUGIN_API createView (FIDString) override {
+#if defined(_WIN32) || defined(__APPLE__)
+		return new Window (*this);
+#else
+		return nullptr;
+#endif
+	}
 
 private:
 	char word[8] {"polite"};
