@@ -1,1 +1,1 @@
-Workspace { members: ["session", "engine", "app", "fx", "synth", "stretch", "flac", "midi", "notes", "meter", "repair", "sounds", "wave", "harmony", "catalog", "convolve", "patterns", "transcribe", "separate", "spectro"], toolchain: "0.0.24" }
+Workspace { members: ["session", "ableton", "engine", "app", "fx", "synth", "stretch", "flac", "midi", "notes", "meter", "repair", "sounds", "wave", "harmony", "catalog", "convolve", "patterns", "transcribe", "separate", "spectro", "convert", "multisample", "amp", "multiband", "score"], toolchain: "0.0.24" }

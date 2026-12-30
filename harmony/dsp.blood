@@ -1,0 +1,656 @@
+/// Streaming decimation, STFT framing, Fitzgerald median harmonic filtering, and peak extraction.
+namespace harmony
+
+// 23-tap Blackman-windowed half-band FIR filter (6 symmetric non-zero odd pairs, -77 dB stopband).
+priv const HB_H0: f32 = 0.4999318436
+priv const HB_H1: f32 = 0.3094329925
+priv const HB_H3: f32 = -0.0820653758
+priv const HB_H5: f32 = 0.0305616988
+priv const HB_H7: f32 = -0.0100621519
+priv const HB_H9: f32 = 0.0023497477
+priv const HB_H11: f32 = -0.0001828331
+
+// Log-frequency spectrum spans MIDI 28 (E1, 41.2 Hz) to MIDI 111 (D#8, 4978 Hz) at 3 bins/semitone.
+priv const MIDI_MIN: i32 = 28
+priv const NUM_SEMITONES: u64 = 84
+priv const BINS_PER_SEMITONE: u64 = 3
+priv const SPEC_BINS: u64 = 252
+priv const NO_SPEC: u64 = 18_446_744_073_709_551_615
+
+// Tuning histogram has 100 circular 1-cent bins covering [-50, +50) cents relative to A4 = 440 Hz.
+priv const TUNING_BINS: u64 = 100
+
+// Silence threshold after DC removal (-90 dBFS).
+priv const SILENCE_RMS: f64 = 0.0000316
+
+// Frequency band for harmonic analysis and spectral flatness.
+priv const FREQ_MIN_HZ: f64 = 38.0
+priv const FREQ_MAX_HZ: f64 = 3800.0
+priv const FLAT_MIN_HZ: f64 = 80.0
+priv const TUNE_MIN_HZ: f64 = 75.0
+priv const TUNE_MAX_HZ: f64 = 2600.0
+
+// 5-frame temporal median window for Fitzgerald (2010) harmonic/percussive separation.
+priv const MED_FRAMES: u64 = 5
+
+/// One 2x half-band decimation stage with a 32-slot power-of-two ring buffer.
+priv struct HalfBandStage {
+    buf: Vec<f32>
+    pos: u64
+    odd: bool
+}
+
+priv fn new_halfband_stage() -> HalfBandStage {
+    HalfBandStage {
+        buf: Vec.filled(32, 0.0f32)
+        pos: 0
+        odd: false
+    }
+}
+
+priv fn HalfBandStage.reset(mut s: HalfBandStage) {
+    for i in 0..32u64 { s.buf[i] = 0.0 }
+    s.pos = 0
+    s.odd = false
+}
+
+// Pushes one sample; emits a filtered decimated sample on every second input.
+priv fn HalfBandStage.push(mut s: HalfBandStage, x: f32) -> Option<f32> {
+    let w = s.pos & 31
+    s.buf[w] = x
+    s.pos = (s.pos + 1) & 31
+    if !s.odd {
+        s.odd = true
+        return .None
+    }
+    s.odd = false
+    // Center of the 23-tap kernel sits 11 samples behind the newest sample w.
+    let c = (w + 32 - 11) & 31
+    let sum = HB_H0 * s.buf[c]
+        + HB_H1 * (s.buf[(c + 31) & 31] + s.buf[(c + 1) & 31])
+        + HB_H3 * (s.buf[(c + 29) & 31] + s.buf[(c + 3) & 31])
+        + HB_H5 * (s.buf[(c + 27) & 31] + s.buf[(c + 5) & 31])
+        + HB_H7 * (s.buf[(c + 25) & 31] + s.buf[(c + 7) & 31])
+        + HB_H9 * (s.buf[(c + 23) & 31] + s.buf[(c + 9) & 31])
+        + HB_H11 * (s.buf[(c + 21) & 31] + s.buf[(c + 11) & 31])
+    .Some(sum)
+}
+
+/// Compact per-frame acoustic summary produced by the streaming front-end.
+@derive(Copy)
+priv struct FrameMeta {
+    time_s: f64
+    rms: f64
+    harm_ratio: f32
+    flatness: f32
+    peak_sharpness: f32
+    spec_index: u64
+}
+
+/// Circular 1-cent tuning deviation statistics (Dressler & Streich 2007).
+priv struct TuningStats {
+    hist: Vec<f64>
+    cos_sum: f64
+    sin_sum: f64
+    weight_sum: f64
+}
+
+priv fn new_tuning_stats() -> TuningStats {
+    TuningStats {
+        hist: Vec.filled(TUNING_BINS, 0.0f64)
+        cos_sum: 0.0
+        sin_sum: 0.0
+        weight_sum: 0.0
+    }
+}
+
+priv fn TuningStats.reset(mut t: TuningStats) {
+    for i in 0..TUNING_BINS { t.hist[i] = 0.0 }
+    t.cos_sum = 0.0
+    t.sin_sum = 0.0
+    t.weight_sum = 0.0
+}
+
+// Records one spectral peak's deviation in [-50, +50) cents with linear circular interpolation.
+priv fn TuningStats.add(mut t: TuningStats, dev_cents: f64, weight: f64) {
+    if !dev_cents.is_finite() || !weight.is_finite() || weight <= 0.0 { return }
+    let wrapped = std.f64.rem_euclid(dev_cents + 50.0, 100.0)
+    let lo_f = std.f64.floor(wrapped)
+    let frac = wrapped - lo_f
+    let lo = clamp_u64(lo_f, 0, TUNING_BINS - 1)
+    let hi = (lo + 1) % TUNING_BINS
+    t.hist[lo] += weight * (1.0 - frac)
+    t.hist[hi] += weight * frac
+    let angle = std.f64.TAU * (dev_cents / 100.0)
+    t.cos_sum += weight * std.f64.cos(angle)
+    t.sin_sum += weight * std.f64.sin(angle)
+    t.weight_sum += weight
+}
+
+/// Raw buffered STFT frame waiting in the 5-frame median delay line.
+priv struct RawFrame {
+    time_s: f64
+    rms: f64
+    silent: bool
+    mag: Vec<f32>
+}
+
+/// Streaming DSP front-end state inside `Analyzer`.
+priv struct DspState {
+    sample_rate: f64
+    eff_rate: f64
+    stages: Vec<HalfBandStage>
+    delay_eff: f64
+    fft_size: u64
+    hop_size: u64
+    k_min: u64
+    k_max: u64
+    num_bins: u64
+    flat_start: u64
+    window: Vec<f32>
+    // Pre-allocated scratch buffers so steady-state frame FFTs allocate nothing.
+    stft_ring: Vec<f32>
+    stft_write: u64
+    hop_fill: u64
+    decimated_samples: u64
+    frames_emitted: u64
+    fft_re: Vec<f32>
+    fft_im: Vec<f32>
+    // 5-frame delay line for Fitzgerald (2010) temporal median filtering.
+    med_buf: Vec<RawFrame>
+    med_count: u64
+    // Scratch buffers for median filtering and peak picking.
+    h_med: Vec<f32>
+    p_med: Vec<f32>
+    m_harm: Vec<f32>
+    // Accumulated compact output.
+    frames: Vec<FrameMeta>
+    spec_pool: Vec<f32>
+    tuning: TuningStats
+}
+
+priv fn clamp_u64(x: f64, lo: u64, hi: u64) -> u64 {
+    if !x.is_finite() || x <= lo.to_f64() { return lo }
+    if x >= hi.to_f64() { return hi }
+    x.to_u64()
+}
+
+priv fn new_dsp(sample_rate: f32) -> DspState {
+    let sr = sample_rate.to_f64()
+    let eff = sr
+    let stage_count: u64 = 0
+    while eff >= 16000.0 && stage_count < 4 {
+        eff *= 0.5
+        stage_count += 1
+    }
+    let stages: Vec<HalfBandStage> = []
+    let delay_eff = 0.0f64
+    for _ in 0..stage_count {
+        stages.push(new_halfband_stage())
+        delay_eff = delay_eff * 0.5 + 5.0
+    }
+    let fft_size: u64 = if eff > 12500.0 { 8192 } else { 4096 }
+    let hop_size = fft_size / 4
+    let bin_hz = eff / fft_size.to_f64()
+    let nyq_lim = std.f64.min(FREQ_MAX_HZ, eff * 0.47)
+    let k_min = clamp_u64(std.f64.floor(FREQ_MIN_HZ / bin_hz), 2, fft_size / 2 - 4)
+    let k_max = clamp_u64(std.f64.ceil(nyq_lim / bin_hz), k_min + 2, fft_size / 2 - 2)
+    let num_bins = k_max - k_min + 1
+    let flat_bin = clamp_u64(std.f64.floor(FLAT_MIN_HZ / bin_hz), k_min, k_max)
+    let flat_start = flat_bin - k_min
+
+    // Pre-pad half a window of zeros so frame 0 centers right at t = 0.0 s.
+    let stft_ring = Vec.filled(fft_size, 0.0f32)
+    let med_buf: Vec<RawFrame> = []
+    for _ in 0..MED_FRAMES {
+        med_buf.push(RawFrame {
+            time_s: 0.0
+            rms: 0.0
+            silent: true
+            mag: Vec.filled(num_bins, 0.0f32)
+        })
+    }
+
+    DspState {
+        sample_rate: sr
+        eff_rate: eff
+        stages: move stages
+        delay_eff
+        fft_size
+        hop_size
+        k_min
+        k_max
+        num_bins
+        flat_start
+        window: audio.hann_window(fft_size)
+        stft_ring: move stft_ring
+        stft_write: fft_size / 2
+        hop_fill: fft_size / 2
+        decimated_samples: 0
+        frames_emitted: 0
+        fft_re: Vec.filled(fft_size, 0.0f32)
+        fft_im: Vec.filled(fft_size, 0.0f32)
+        med_buf: move med_buf
+        med_count: 0
+        h_med: Vec.filled(num_bins, 0.0f32)
+        p_med: Vec.filled(num_bins, 0.0f32)
+        m_harm: Vec.filled(num_bins, 0.0f32)
+        frames: []
+        spec_pool: []
+        tuning: new_tuning_stats()
+    }
+}
+
+priv fn dsp_reset(mut d: DspState) {
+    for s in mut d.stages { s.reset() }
+    for i in 0..d.fft_size { d.stft_ring[i] = 0.0 }
+    d.stft_write = d.fft_size / 2
+    d.hop_fill = d.fft_size / 2
+    d.decimated_samples = 0
+    d.frames_emitted = 0
+    d.med_count = 0
+    for f in mut d.med_buf {
+        f.time_s = 0.0
+        f.rms = 0.0
+        f.silent = true
+    }
+    d.frames.clear()
+    d.spec_pool.clear()
+    d.tuning.reset()
+}
+
+// Feeds one validated mono sample through cascaded decimation into the STFT ring buffer.
+priv fn dsp_push_sample(mut d: DspState, sample: f32) {
+    let x = std.f32.clamp(sample, -1e30, 1e30)
+    for s in mut d.stages {
+        let .Some(y) = s.push(x) else { return }
+        x = y
+    }
+    d.push_decimated(x)
+}
+
+priv fn DspState.push_decimated(mut d: DspState, x: f32) {
+    let mask = d.fft_size - 1
+    d.stft_ring[d.stft_write] = x
+    d.stft_write = (d.stft_write + 1) & mask
+    d.decimated_samples += 1
+    d.hop_fill += 1
+    if d.hop_fill >= d.fft_size {
+        d.compute_fft_frame()
+        d.hop_fill -= d.hop_size
+    }
+}
+
+// Runs one FFT frame via audio.fft_radix2_inplace and pushes it into the 5-frame median buffer.
+priv fn DspState.compute_fft_frame(mut d: DspState) {
+    let n = d.fft_size
+    let mask = n - 1
+    let start = d.stft_write
+
+    // Pass 1: remove DC offset and compute frame peak and RMS in f64 (no f32 overflow).
+    let mean = 0.0f64
+    for i in 0..n {
+        mean += d.stft_ring[(start + i) & mask].to_f64()
+    }
+    mean /= n.to_f64()
+
+    let sq_sum = 0.0f64
+    let peak = 0.0f64
+    for i in 0..n {
+        let v = d.stft_ring[(start + i) & mask].to_f64() - mean
+        sq_sum += v * v
+        let av = std.f64.abs(v)
+        if av > peak { peak = av }
+    }
+    let rms = std.f64.sqrt(sq_sum / n.to_f64())
+
+    let center_sample = d.frames_emitted.to_f64() * d.hop_size.to_f64()
+    let time_s = std.f64.max(0.0, (center_sample - d.delay_eff) / d.eff_rate)
+    d.frames_emitted += 1
+
+    let slot = d.med_count % MED_FRAMES
+    d.med_buf[slot].time_s = time_s
+    d.med_buf[slot].rms = rms
+
+    if !rms.is_finite() || !peak.is_finite() || rms < SILENCE_RMS || peak <= 0.0 {
+        d.med_buf[slot].silent = true
+        for b in 0..d.num_bins { d.med_buf[slot].mag[b] = 0.0 }
+    } else {
+        d.med_buf[slot].silent = false
+        // Pre-scale by frame peak so FFT stays inside [-1, 1] at any input gain.
+        let inv_peak = 1.0 / peak
+        for i in 0..n {
+            let v = (d.stft_ring[(start + i) & mask].to_f64() - mean) * inv_peak
+            d.fft_re[i] = v.to_f32() * d.window[i]
+            d.fft_im[i] = 0.0
+        }
+        audio.fft_radix2_inplace(mut d.fft_re, mut d.fft_im, n)
+        for b in 0..d.num_bins {
+            let k = d.k_min + b
+            let r = d.fft_re[k].to_f64()
+            let im = d.fft_im[k].to_f64()
+            d.med_buf[slot].mag[b] = std.f64.hypot(r, im).to_f32()
+        }
+    }
+
+    d.med_count += 1
+    // Once we have 3 frames buffered, we can emit the earliest center frames (clamping left edge).
+    if d.med_count == 3 {
+        // Emit frame 0 using frames [0, 0, 0, 1, 2].
+        d.emit_median_frame(0, 0, 0, 1, 2)
+    } else if d.med_count == 4 {
+        // Emit frame 1 using frames [0, 0, 1, 2, 3].
+        d.emit_median_frame(0, 0, 1, 2, 3)
+    } else if d.med_count >= MED_FRAMES {
+        let c = d.med_count - 3
+        d.emit_median_frame((c - 2) % MED_FRAMES, (c - 1) % MED_FRAMES, c % MED_FRAMES, (c + 1) % MED_FRAMES, (c + 2) % MED_FRAMES)
+    }
+}
+
+// Branchless sorting-network median of 5 floats.
+priv fn median5(a0: f32, a1: f32, a2: f32, a3: f32, a4: f32) -> f32 {
+    let x0 = a0; let x1 = a1; let x2 = a2; let x3 = a3; let x4 = a4
+    if x0 > x1 { let t = x0; x0 = x1; x1 = t }
+    if x2 > x3 { let t = x2; x2 = x3; x3 = t }
+    if x0 > x2 { let t = x0; x0 = x2; x2 = t; let u = x1; x1 = x3; x3 = u }
+    if x1 > x4 { let t = x1; x1 = x4; x4 = t }
+    if x1 > x2 { let t = x1; x1 = x2; x2 = t }
+    if x3 > x4 { let t = x3; x3 = x4; x4 = t }
+    if x2 > x3 { x3 } else { x2 }
+}
+
+// Sorting-network median of 9 floats (19 compare-swaps).
+priv fn median9(
+    b0: f32, b1: f32, b2: f32, b3: f32, b4: f32, b5: f32, b6: f32, b7: f32, b8: f32
+) -> f32 {
+    let p0 = b0; let p1 = b1; let p2 = b2; let p3 = b3; let p4 = b4
+    let p5 = b5; let p6 = b6; let p7 = b7; let p8 = b8
+    if p1 > p2 { let t = p1; p1 = p2; p2 = t }
+    if p4 > p5 { let t = p4; p4 = p5; p5 = t }
+    if p7 > p8 { let t = p7; p7 = p8; p8 = t }
+    if p0 > p1 { let t = p0; p0 = p1; p1 = t }
+    if p3 > p4 { let t = p3; p3 = p4; p4 = t }
+    if p6 > p7 { let t = p6; p6 = p7; p7 = t }
+    if p1 > p2 { let t = p1; p1 = p2; p2 = t }
+    if p4 > p5 { let t = p4; p4 = p5; p5 = t }
+    if p7 > p8 { let t = p7; p7 = p8; p8 = t }
+    if p0 > p3 { let t = p0; p0 = p3; p3 = t }
+    if p5 > p8 { let t = p5; p5 = p8; p8 = t }
+    if p4 > p7 { let t = p4; p4 = p7; p7 = t }
+    if p3 > p6 { let t = p3; p3 = p6; p6 = t }
+    if p1 > p4 { let t = p1; p1 = p4; p4 = t }
+    if p2 > p5 { let t = p2; p2 = p5; p5 = t }
+    if p4 > p7 { let t = p4; p4 = p7; p7 = t }
+    if p4 > p2 { let t = p4; p4 = p2; p2 = t }
+    if p6 > p4 { let t = p6; p6 = p4; p4 = t }
+    if p4 > p2 { p2 } else { p4 }
+}
+
+priv fn clamp_bin(i: i64, max_b: u64) -> u64 {
+    if i <= 0 { 0 } else if i.to_u64() >= max_b { max_b } else { i.to_u64() }
+}
+
+// Applies Fitzgerald (2010) 2D median HPSS harmonic mask and extracts peaks into tuning + 252-bin log spectrum.
+priv fn DspState.emit_median_frame(mut d: DspState, s0: u64, s1: u64, sc: u64, s3: u64, s4: u64) {
+    let time_s = d.med_buf[sc].time_s
+    let rms = d.med_buf[sc].rms
+    if d.med_buf[sc].silent {
+        d.frames.push(FrameMeta {
+            time_s
+            rms
+            harm_ratio: 0.0
+            flatness: 1.0
+            peak_sharpness: 0.0
+            spec_index: NO_SPEC
+        })
+        return
+    }
+
+    let nb = d.num_bins
+    let last_b = nb - 1
+
+    // 1. Temporal median across 5 consecutive frames and strided 9-point frequency median (+/- 12 bins).
+    let total_e = 0.0f64
+    let harm_e = 0.0f64
+    let max_harm = 0.0f64
+    let flat_log_sum = 0.0f64
+    let flat_lin_sum = 0.0f64
+    let flat_count: u64 = 0
+
+    for b in 0..nb {
+        let m = d.med_buf[sc].mag[b]
+        let hm = median5(
+            d.med_buf[s0].mag[b],
+            d.med_buf[s1].mag[b],
+            m,
+            d.med_buf[s3].mag[b],
+            d.med_buf[s4].mag[b],
+        )
+        let bi = b.to_i64()
+        let pm = median9(
+            d.med_buf[sc].mag[clamp_bin(bi - 12, last_b)],
+            d.med_buf[sc].mag[clamp_bin(bi - 9, last_b)],
+            d.med_buf[sc].mag[clamp_bin(bi - 6, last_b)],
+            d.med_buf[sc].mag[clamp_bin(bi - 3, last_b)],
+            m,
+            d.med_buf[sc].mag[clamp_bin(bi + 3, last_b)],
+            d.med_buf[sc].mag[clamp_bin(bi + 6, last_b)],
+            d.med_buf[sc].mag[clamp_bin(bi + 9, last_b)],
+            d.med_buf[sc].mag[clamp_bin(bi + 12, last_b)],
+        )
+        d.h_med[b] = hm
+        d.p_med[b] = pm
+        let h2 = hm.to_f64() * hm.to_f64()
+        let p2 = pm.to_f64() * pm.to_f64()
+        let mask = h2 / (h2 + p2 + 1e-18)
+        let mh = m.to_f64() * mask
+        d.m_harm[b] = mh.to_f32()
+        if mh > max_harm { max_harm = mh }
+        let m2 = m.to_f64() * m.to_f64()
+        total_e += m2
+        harm_e += mh * mh
+        if b >= d.flat_start {
+            flat_log_sum += std.f64.ln(m2 + 1e-18)
+            flat_lin_sum += m2
+            flat_count += 1
+        }
+    }
+
+    let harm_ratio = if total_e > 1e-18 { std.f64.clamp(harm_e / total_e, 0.0, 1.0) } else { 0.0 }
+    let flatness = if flat_count > 0 && flat_lin_sum > 1e-18 {
+        let gmean = std.f64.exp(flat_log_sum / flat_count.to_f64())
+        let amean = flat_lin_sum / flat_count.to_f64()
+        std.f64.clamp(gmean / amean, 0.0, 1.0)
+    } else {
+        1.0
+    }
+
+    // Reserve a 252-bin log-frequency spectrum slice for this frame.
+    let spec_index = d.spec_pool.len() / SPEC_BINS
+    let base = d.spec_pool.len()
+    for _ in 0..SPEC_BINS { d.spec_pool.push(0.0f32) }
+
+    // 2. Parabolic log-magnitude peak picking (Smith & Serra 1987).
+    let bin_hz = d.eff_rate / d.fft_size.to_f64()
+    let mag_floor = max_harm * 0.005
+    let sharp_wsum = 0.0f64
+    let sharp_w = 0.0f64
+    let tune_ok = harm_ratio >= 0.20 && flatness <= 0.40 && max_harm > 1e-12
+
+    if nb >= 3 && max_harm > 1e-12 {
+        for b in 1..(nb - 1) {
+            let v = d.m_harm[b].to_f64()
+            if v <= mag_floor { continue }
+            let vl = d.m_harm[b - 1].to_f64()
+            let vr = d.m_harm[b + 1].to_f64()
+            if !(v > vl && v >= vr) { continue }
+            let floor_p = d.p_med[b].to_f64()
+            if v <= floor_p * 1.8 { continue }
+
+            // Parabolic interpolation on log magnitudes.
+            let la = std.f64.ln(vl + 1e-18)
+            let lb = std.f64.ln(v + 1e-18)
+            let lc = std.f64.ln(vr + 1e-18)
+            let denom = la - 2.0 * lb + lc
+            let delta = if denom < -1e-9 {
+                std.f64.clamp(0.5 * (la - lc) / denom, -0.5, 0.5)
+            } else {
+                0.0
+            }
+            let freq = ((d.k_min + b).to_f64() + delta) * bin_hz
+            if freq < FREQ_MIN_HZ || freq > FREQ_MAX_HZ { continue }
+
+            let clean = std.f64.max(0.0, v - 1.2 * floor_p)
+            if clean <= 0.0 { continue }
+
+            let curv = std.f64.max(0.0, -denom)
+            sharp_wsum += curv * clean
+            sharp_w += clean
+
+            let midi = 69.0 + 12.0 * std.f64.log2(freq / 440.0)
+            if midi < (MIDI_MIN.to_f64() - 0.5) || midi > ((MIDI_MIN + NUM_SEMITONES.to_i32() - 1).to_f64() + 0.5) {
+                continue
+            }
+
+            // Accumulate into 3-bins-per-semitone log-frequency spectrum.
+            let u = (midi - MIDI_MIN.to_f64()) * BINS_PER_SEMITONE.to_f64()
+            if u >= 0.0 && u <= (SPEC_BINS - 1).to_f64() {
+                let u_lo = std.f64.floor(u)
+                let frac = u - u_lo
+                let i0 = clamp_u64(u_lo, 0, SPEC_BINS - 1)
+                let i1 = if i0 + 1 < SPEC_BINS { i0 + 1 } else { i0 }
+                let add0 = (clean * (1.0 - frac)).to_f32()
+                let add1 = (clean * frac).to_f32()
+                d.spec_pool[base + i0] += add0
+                if i1 != i0 { d.spec_pool[base + i1] += add1 }
+            }
+
+            // Update circular 1-cent tuning histogram using lower/mid harmonics where ET alignment is tightest.
+            if tune_ok && freq >= TUNE_MIN_HZ && freq <= TUNE_MAX_HZ && curv >= 0.35 {
+                let dev = (midi - std.f64.round(midi)) * 100.0
+                let rel = clean / max_harm
+                let f_ratio = freq / 1200.0
+                let w = rel / (1.0 + f_ratio * f_ratio)
+                d.tuning.add(dev, w)
+            }
+        }
+    }
+
+    let peak_sharpness = if sharp_w > 1e-18 { (sharp_wsum / sharp_w).to_f32() } else { 0.0f32 }
+    d.frames.push(FrameMeta {
+        time_s
+        rms
+        harm_ratio: harm_ratio.to_f32()
+        flatness: flatness.to_f32()
+        peak_sharpness
+        spec_index
+    })
+}
+
+// Clones only the tiny streaming tail state and flushes remaining buffered samples into extra frames.
+priv struct FlushedTail {
+    extra_frames: Vec<FrameMeta>
+    extra_specs: Vec<f32>
+    tuning: TuningStats
+}
+
+priv fn flush_dsp_tail(d: DspState, total_samples: u64) -> FlushedTail {
+    let tail_tuning = TuningStats {
+        hist: d.tuning.hist.clone()
+        cos_sum: d.tuning.cos_sum
+        sin_sum: d.tuning.sin_sum
+        weight_sum: d.tuning.weight_sum
+    }
+    if total_samples == 0 {
+        return FlushedTail {
+            extra_frames: []
+            extra_specs: []
+            tuning: move tail_tuning
+        }
+    }
+
+    // Clone only the small rolling DSP state (no copy of the accumulated frames or spec_pool).
+    let stages_copy: Vec<HalfBandStage> = []
+    for s in d.stages {
+        stages_copy.push(HalfBandStage { buf: s.buf.clone(), pos: s.pos, odd: s.odd })
+    }
+    let med_copy: Vec<RawFrame> = []
+    for f in d.med_buf {
+        med_copy.push(RawFrame { time_s: f.time_s, rms: f.rms, silent: f.silent, mag: f.mag.clone() })
+    }
+    let tmp = DspState {
+        sample_rate: d.sample_rate
+        eff_rate: d.eff_rate
+        stages: move stages_copy
+        delay_eff: d.delay_eff
+        fft_size: d.fft_size
+        hop_size: d.hop_size
+        k_min: d.k_min
+        k_max: d.k_max
+        num_bins: d.num_bins
+        flat_start: d.flat_start
+        window: d.window.clone()
+        stft_ring: d.stft_ring.clone()
+        stft_write: d.stft_write
+        hop_fill: d.hop_fill
+        decimated_samples: d.decimated_samples
+        frames_emitted: d.frames_emitted
+        fft_re: Vec.filled(d.fft_size, 0.0f32)
+        fft_im: Vec.filled(d.fft_size, 0.0f32)
+        med_buf: move med_copy
+        med_count: d.med_count
+        h_med: Vec.filled(d.num_bins, 0.0f32)
+        p_med: Vec.filled(d.num_bins, 0.0f32)
+        m_harm: Vec.filled(d.num_bins, 0.0f32)
+        frames: []
+        spec_pool: []
+        tuning: move tail_tuning
+    }
+
+    // Flush the decimator pipeline delay, then pad half an FFT window of trailing zeros.
+    let stage_scale: u64 = 1
+    for _ in 0..tmp.stages.len() { stage_scale *= 2 }
+    let decim_flush = clamp_u64(std.f64.ceil(tmp.delay_eff) * stage_scale.to_f64(), 0, 512)
+    for _ in 0..decim_flush { dsp_push_sample(mut tmp, 0.0) }
+
+    // Ensure frames cover through the final samples even on very short recordings.
+    let target_decim = tmp.decimated_samples + tmp.fft_size / 2
+    while tmp.decimated_samples < target_decim {
+        tmp.push_decimated(0.0)
+    }
+    if tmp.med_count == 0 {
+        tmp.compute_fft_frame()
+    }
+
+    // Drain the remaining 1..2 frames sitting in the 5-frame median delay line (clamping right edge).
+    if tmp.med_count == 1 {
+        tmp.emit_median_frame(0, 0, 0, 0, 0)
+    } else if tmp.med_count == 2 {
+        tmp.emit_median_frame(0, 0, 0, 1, 1)
+        tmp.emit_median_frame(0, 0, 1, 1, 1)
+    } else if tmp.med_count == 3 {
+        tmp.emit_median_frame(0, 0, 1, 2, 2)
+        tmp.emit_median_frame(0, 1, 2, 2, 2)
+    } else if tmp.med_count >= 4 {
+        let last = tmp.med_count - 1
+        let prev = last - 1
+        let prev2 = last - 2
+        let prev3 = last - 3
+        tmp.emit_median_frame(prev3 % MED_FRAMES, prev2 % MED_FRAMES, prev % MED_FRAMES, last % MED_FRAMES, last % MED_FRAMES)
+        tmp.emit_median_frame(prev2 % MED_FRAMES, prev % MED_FRAMES, last % MED_FRAMES, last % MED_FRAMES, last % MED_FRAMES)
+    }
+
+    // Re-index extra frame spec_index values to continue after d.spec_pool.
+    let base_specs = d.spec_pool.len() / SPEC_BINS
+    for f in mut tmp.frames {
+        if f.spec_index != NO_SPEC {
+            f.spec_index += base_specs
+        }
+    }
+
+    FlushedTail {
+        extra_frames: move tmp.frames
+        extra_specs: move tmp.spec_pool
+        tuning: move tmp.tuning
+    }
+}

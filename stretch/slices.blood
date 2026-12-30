@@ -1,0 +1,232 @@
+/// Slice a loop at attacks or on a beat grid, then move the slices without changing pitch.
+/// Pass hit_cuts to grid_cuts to snap the grid, or edit either list directly.
+/// Allocate Fit.frames for each output channel, then call fit_slices with the edited list.
+namespace stretch
+
+/// The start of a slice. The next start or the end of the recording closes it.
+@derive(Copy, Eq, Show)
+pub struct Cut {
+    /// Index in the original audio, editable as long as the starts stay in order.
+    pub frame: u64
+    /// Attack strength from zero to one. Zero for a grid point with no attack.
+    pub strength: f32 = 0.0
+    /// Suggested fades in frames for the two ends of this slice when played separately.
+    pub fade_in: u64 = 0
+    pub fade_out: u64 = 0
+}
+
+priv const MAX_CUTS: u64 = 100_000
+
+priv fn slice_format(frames: u64, rate: f64) -> bool {
+    frames > 0 && frames <= MAX_FRAMES && in_range(rate, 8000.0, 192_000.0)
+}
+
+priv fn ordered(cuts: [Cut], frames: u64) -> bool {
+    if cuts.len() > MAX_CUTS { return false }
+    for i in 0..cuts.len() {
+        if cuts[i].frame >= frames || (i > 0 && cuts[i - 1].frame >= cuts[i].frame) { return false }
+    }
+    true
+}
+
+// Ending on a non-zero sample produces broadband flux as the FFT window
+// reaches the padding. Only count a rise present in the recording itself.
+priv fn local_peak(input: Track, from: i64, to: i64) -> f32 {
+    let peak: f32 = 0.0
+    for frame in from..to {
+        let i = Track.at(input, frame)
+        let l = (input.left[i] - input.left[i - 1]).abs()
+        let r = (input.right[i] - input.right[i - 1]).abs()
+        peak = std.f32.max(peak, std.f32.max(l, r))
+    }
+    peak
+}
+
+// Prefer the quietest boundary on both sides of the cut in both channels.
+// Search backwards so equally quiet places leave the shortest lead-in.
+priv fn before_hit(input: Track, onset: i64, rate: f64) -> u64 {
+    let first = std.num.max(0, onset - length_of(4.0, rate))
+    let frame = std.num.max(0, onset - length_of(0.6, rate))
+    let best = frame
+    let quiet = std.f32.INFINITY
+    while frame >= first {
+        let i = Track.at(input, frame)
+        let l = std.f32.max(input.left[i].abs(), input.left[i - 1].abs())
+        let r = std.f32.max(input.right[i].abs(), input.right[i - 1].abs())
+        let level = std.f32.max(l, r)
+        if level < quiet {
+            quiet = level
+            best = frame
+        }
+        frame -= 1
+    }
+    best.to_u64()
+}
+
+priv fn finish_cuts(mut cuts: Vec<Cut>, frames: u64, rate: f64) {
+    for i in 0..cuts.len() {
+        let end = if i + 1 == cuts.len() { frames } else { cuts[i + 1].frame }
+        let half = (end - cuts[i].frame) / 2
+        cuts[i].fade_in = std.num.min(half, cuts[i].fade_in)
+        cuts[i].fade_out = std.num.min(half, length_of(2.0, rate).to_u64())
+    }
+}
+
+/// Find attacks at sensitivity 0 (strong only) to 1 (include quiet hits).
+/// For mono, pass an empty right channel. The first slice always starts at zero.
+pub fn hit_cuts(left: [f32], right: [f32], rate: f64, sensitivity: f64) -> Option<Vec<Cut>> {
+    let n = left.len()
+    if !slice_format(n, rate) || (!right.is_empty() && right.len() != n) || !in_range(sensitivity, 0.0, 1.0) {
+        return .None
+    }
+    let cuts: Vec<Cut> = [Cut { frame: 0 }]
+    let detector = Onsets.new(n.to_i64(), rate)
+    // Shorten the masking interval to hear a second strike during the first one's tail.
+    detector.flux.recent = std.num.min(detector.flux.recent, 5)
+    let input = Track.new(Onsets.first(detector))
+    let found: Vec<i64> = []
+    let threshold = ATTACK_DB + (18.0 * (1.0 - sensitivity) * (1.0 - sensitivity)).to_f32()
+    while Onsets.known(detector) < n.to_i64() {
+        // Keep only the window needed by the existing onset detector.
+        let need = Flux.centre(detector.flux, detector.flux.u) + detector.flux.n / 2
+        for frame in Track.end(input)..need {
+            if frame < 0 || frame >= n.to_i64() {
+                Track.push(mut input, 0.0, 0.0)
+            } else {
+                let k = frame.to_u64()
+                Track.push(mut input, usable(left[k]), if right.is_empty() { 0.0 } else { usable(right[k]) })
+            }
+        }
+        if !Onsets.advance(mut detector, input, mut found) { return .None }
+        for onset in found {
+            let rise = detector.strengths[PEAK_SIDE]
+            if rise < threshold || onset < -length_of(1.0, rate) || onset >= n.to_i64() { continue }
+            let strength = rise / (rise + 10.0)
+            if onset < length_of(2.0, rate) {
+                cuts[0].strength = strength
+                continue
+            }
+            let start = onset - length_of(0.5, rate)
+            let before = local_peak(input, start - length_of(4.0, rate), start)
+            let after = local_peak(input, start, std.num.min(n.to_i64(), onset + length_of(2.0, rate)))
+            if after <= 1.5 * before { continue }
+            let frame = before_hit(input, onset, rate)
+            if frame <= cuts[cuts.len() - 1].frame { continue }
+            if cuts.len() == MAX_CUTS { return .None }
+            // The locator works in quarter-millisecond steps. Finish before that uncertainty.
+            let lead = std.u64.saturating_sub(onset.to_u64() - frame, length_of(0.25, rate).to_u64())
+            cuts.push(Cut { frame, strength, fade_in: std.num.min(lead, length_of(1.0, rate).to_u64()) })
+        }
+        found.clear()
+        Track.drop_before(mut input, Onsets.first(detector))
+    }
+    finish_cuts(mut cuts, n, rate)
+    .Some(move cuts)
+}
+
+/// Divide every beat into 1 to 64 parts. Pass an empty hit list for a straight grid.
+/// Search at most half a division either way so two points never take the same hit.
+pub fn grid_cuts(frames: u64, rate: f64, bpm: f64, parts: u32, window_ms: f64, hits: [Cut]) -> Option<Vec<Cut>> {
+    if !slice_format(frames, rate) || !in_range(bpm, 1.0, 1000.0) || parts == 0 || parts > 64
+        || !in_range(window_ms, 0.0, 1000.0) || !ordered(hits, frames) { return .None }
+    let spacing = rate * 60.0 / (bpm * parts.to_f64())
+    let radius = std.f64.min(window_ms * rate / 1000.0, spacing * 0.5)
+    let cuts: Vec<Cut> = []
+    let next: u64 = 0
+    loop {
+        let frame = std.f64.round(cuts.len().to_f64() * spacing).to_u64()
+        if frame >= frames { break }
+        if cuts.len() == MAX_CUTS { return .None }
+        let point = Cut { frame, fade_in: if frame == 0 { 0 } else { length_of(1.0, rate).to_u64() } }
+        while next < hits.len() && hits[next].frame < frame { next += 1 }
+        let distance = if frame == 0 { 0.0 } else { radius }
+        for i in std.u64.saturating_sub(next, 1)..std.num.min(hits.len(), next + 1) {
+            let d = (hits[i].frame.to_f64() - frame.to_f64()).abs()
+            if d <= distance && (cuts.is_empty() || hits[i].frame > cuts[cuts.len() - 1].frame) {
+                point = hits[i]
+                distance = d
+            }
+        }
+        cuts.push(point)
+    }
+    finish_cuts(mut cuts, frames, rate)
+    .Some(move cuts)
+}
+
+/// What to play after a slice runs out at a slower tempo.
+@derive(Copy, Eq)
+pub enum Gap { Silence, Tail }
+
+/// Tempo change for a sliced loop. Both tempos are in beats per minute.
+@derive(Copy)
+pub struct Fit {
+    pub rate: f64
+    pub from_bpm: f64
+    pub to_bpm: f64
+    pub gap: Gap = .Silence
+}
+
+/// The required output length, or none for invalid settings or an unrepresentable size.
+pub fn Fit.frames(f: Fit, frames: u64) -> Option<u64> {
+    if !slice_format(frames, f.rate) || !in_range(f.from_bpm, 1.0, 1000.0) || !in_range(f.to_bpm, 1.0, 1000.0) {
+        return .None
+    }
+    let n = std.f64.round(frames.to_f64() * (f.from_bpm / f.to_bpm)).to_u64()
+    if n > 0 && n <= MAX_FRAMES { .Some(n) } else { .None }
+}
+
+// A short reflected tail starts at the very last sample. Stop it before it
+// reaches the attack again, fading it into silence over its whole length.
+priv fn play_slice(src: [f32], point: Cut, tail: u64, mut out: [f32]) {
+    let extra = std.num.min(std.u64.saturating_sub(out.len(), src.len()), std.num.min(tail, src.len() / 2))
+    let n = std.num.min(out.len(), src.len()) + extra
+    let up = std.num.min(point.fade_in, n / 2)
+    let down = std.num.min(std.num.max(extra, point.fade_out), n / 2)
+    for i in 0..n {
+        let at = if i < src.len() { i } else { 2 * src.len() - i - 1 }
+        let x = usable(src[at])
+        if i < up { x *= i.to_f32() / up.to_f32() }
+        if n - i <= down { x *= (n - i - 1).to_f32() / down.to_f32() }
+        out[i] = x
+    }
+    std.slice.fill(mut out[n..], 0.0)
+}
+
+/// Move each slice start to the new tempo. Output buffers must hold Fit.frames.
+/// Empty right channels mean mono. Invalid edits leave the output untouched.
+pub fn fit_slices(left: [f32], right: [f32], cuts: [Cut], fit: Fit, mut out_left: [f32], mut out_right: [f32]) -> bool {
+    let .Some(size) = fit.frames(left.len()) else { return false }
+    if size != out_left.len() || cuts.is_empty() || cuts[0].frame != 0 || !ordered(cuts, left.len()) { return false }
+    if right.is_empty() {
+        if !out_right.is_empty() { return false }
+    } else if right.len() != left.len() || out_right.len() != size { return false }
+    let ratio = fit.from_bpm / fit.to_bpm
+    if ratio < 1.0 {
+        // Check for collisions before the first write, including a cut at the rounded end.
+        let next = size
+        let i = cuts.len()
+        while i > 0 {
+            i -= 1
+            let current = std.f64.round(cuts[i].frame.to_f64() * ratio).to_u64()
+            if current >= next { return false }
+            next = current
+        }
+    }
+    let tail = if fit.gap == .Tail { length_of(40.0, fit.rate).to_u64() } else { 0 }
+    for i in 0..cuts.len() {
+        let start = cuts[i].frame
+        let end = if i + 1 < cuts.len() { cuts[i + 1].frame } else { left.len() }
+        if ratio == 1.0 {
+            for j in start..end {
+                out_left[j] = left[j]
+                if !right.is_empty() { out_right[j] = right[j] }
+            }
+        } else {
+            let from = std.f64.round(start.to_f64() * ratio).to_u64()
+            let to = std.f64.round(end.to_f64() * ratio).to_u64()
+            play_slice(left[start..end], cuts[i], tail, mut out_left[from..to])
+            if !right.is_empty() { play_slice(right[start..end], cuts[i], tail, mut out_right[from..to]) }
+        }
+    }
+    true
+}
