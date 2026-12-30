@@ -1139,6 +1139,16 @@ open the reports carry `measured` too; the page sends `{ type: 'measure', action
 the song" exports to memory and measures those bytes on the main thread. Audio data is copied to the worklet in small chunks so loading a file does not interrupt playback.
 Projects and decoded samples are kept in IndexedDB.
 
+### Large songs
+
+`node tools/large_song.mjs` makes a song of 80 tracks in 8 groups, 4,000 clips, effects, sends and 100 automation lanes, always
+the same for one `--seed`. It opens the song in headless Chrome or Chromium and prints how much work the page has for each frame
+while it scrolls, zooms, drags and plays. `--dist folder` measures another build, `--only dragging,playing` some of the actions.
+Compare two builds on the same quiet machine, in turns.
+
+The page paints only what changed. `web/blood-ui/changes.js` compares each frame with the one before, item by item, so a panel
+should leave the rest of its rectangles, texts and lines as they were when one thing in it moves.
+
 ### Offline startup and updates
 
 After the UI opens and the stored project has been read, `web/main.js` starts `startOffline` without
