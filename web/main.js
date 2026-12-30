@@ -401,7 +401,8 @@ function update() {
   })
   clearTimeout(saveTimer)
   saveTimer = setTimeout(saveNow, SAVE_DELAY_MS)
-  sendHostState(SAVE.saving)
+  // Telling the app draws it again, which a drag must not pay for on every move.
+  if (saveState !== SAVE.saving) sendHostState(SAVE.saving)
 }
 
 function perform(effect, argument) {

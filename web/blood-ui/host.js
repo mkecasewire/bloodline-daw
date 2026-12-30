@@ -1010,8 +1010,19 @@ export async function start(opts = {}) {
     if (!trapped || !opts.onAppError) fail(err)
   }
 
+  // Bloodline: the latest pointer move, until the next animation frame. A move draws the whole page, so it takes
+  // the place of that frame's step instead of adding one.
+  let move = null
+
   function send(type = 0, mods = 0, a = 0, b = 0, now = performance.now()) {
     if (tornDown || ui.dead) return null
+    if (move) {
+      const latest = move
+      move = null
+      if (type === 0) [type, mods, a, b] = latest
+      // Whatever else happens comes after the move, so that a quick drag still ends where it should.
+      else if (type !== ev.move && !send(...latest, now)) return null
+    }
     const mySeq = ++sendSeq
     let frame
     lastFrame = null
@@ -1057,6 +1068,13 @@ export async function start(opts = {}) {
       return null
     }
     return frame
+  }
+
+  // Bloodline: steps and draws on the next animation frame.
+  function nextFrame() {
+    if (tornDown || ui.dead || raf) return
+    clearSchedule()
+    raf = requestAnimationFrame(() => { raf = 0; send() })
   }
 
   function repaintIfInterleaved() {
@@ -1210,7 +1228,12 @@ export async function start(opts = {}) {
     })
     listen(surface, 'pointermove', e => {
       if (isInputElement(e.target)) return
-      if (e.isPrimary && (pointer === null || e.pointerId === pointer)) point(ev.move, e)
+      if (!e.isPrimary || (pointer !== null && e.pointerId !== pointer)) return
+      // Bloodline: one step per animation frame.
+      const pt = readPoint(e)
+      if (!pt || tornDown || ui.dead) return
+      move = [ev.move, pointerMods(e), pt[0], pt[1]]
+      nextFrame()
     })
     listen(surface, 'pointerup', onPointerUp)
     listen(surface, 'pointerleave', () => { if (pointer === null) send(ev.move, 0, -16, -16) })
@@ -1331,16 +1354,8 @@ export async function start(opts = {}) {
     if (!showLabels) applyLabelsVis()
     resize()
     // Bloodline: what the page needs. `wake` steps and draws again on the next animation frame.
-    return {
-      exports: ui.exports,
-      handle: ui.handle,
-      close: teardown, // Bloodline: a host call can trap outside the UI step.
-      wake() {
-        if (tornDown || ui.dead || raf) return
-        clearSchedule()
-        raf = requestAnimationFrame(() => { raf = 0; send() })
-      },
-    }
+    // Bloodline: `close` is for a trap in a host call, outside the UI step.
+    return { exports: ui.exports, handle: ui.handle, close: teardown, wake: nextFrame }
   } catch (err) {
     teardown()
     throw err
