@@ -1,0 +1,105 @@
+/// Music made up for the tests. It is known at every moment, so it can be sampled at any fraction of a frame.
+namespace align
+
+@derive(Copy)
+priv struct Dice { state: u64 }
+
+/// Evenly spread from 0 to 1.
+priv fn Dice.roll(mut d: Dice) -> f64 {
+    d.state = (d.state * 48271) % 2147483647
+    d.state.to_f64() / 2147483647.0
+}
+
+/// A sound that starts at `at` seconds and dies away.
+@derive(Copy)
+priv struct Ring { at: f64, hz: f64, level: f64, decay: f64 }
+
+/// Irregular notes with four partials, and drum-like hits, about seven a second.
+priv fn scene(seconds: f64, seed: u64) -> Vec<Ring> {
+    let dice = Dice { state: seed }
+    let rings: Vec<Ring> = []
+    let at = 0.05
+    while at < seconds {
+        if dice.roll() < 0.6 {
+            let hz = 110.0 * std.f64.exp2(std.f64.floor(dice.roll() * 30.0) / 12.0)
+            let decay = 0.1 + 0.3 * dice.roll()
+            for p in 1..=4u64 { rings.push(Ring { at, hz: hz * p.to_f64(), level: 0.2 / p.to_f64(), decay }) }
+        } else {
+            for _ in 0..12u64 { rings.push(Ring { at, hz: 150.0 * std.f64.exp2(5.0 * dice.roll()), level: 0.06, decay: 0.03 }) }
+        }
+        at += 0.04 + 0.2 * dice.roll()
+    }
+    rings
+}
+
+/// `count` frames, the first of them `offset` frames into the scene, on a clock where each lasts `ratio` frames.
+priv fn heard(rings: [Ring], offset: f64, ratio: f64, count: u64, rate: f64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(count, 0.0)
+    for r in rings {
+        if r.hz >= 0.45 * rate { continue }
+        let first = std.f64.max(0.0, std.f64.ceil((r.at * rate - offset) / ratio))
+        let end = std.f64.min(count.to_f64(), ((r.at + 7.0 * r.decay) * rate - offset) / ratio)
+        if end <= first { continue }
+        // A rotating, shrinking pair of numbers instead of a sine for each frame.
+        let t = (first * ratio + offset) / rate - r.at
+        let (turn, fade) = (std.f64.TAU * r.hz * ratio / rate, std.f64.exp(-ratio / rate / r.decay))
+        let (cr, ci) = (fade * std.f64.cos(turn), fade * std.f64.sin(turn))
+        let level = r.level * std.f64.exp(-t / r.decay)
+        let (x, y) = (level * std.f64.cos(std.f64.TAU * r.hz * t), level * std.f64.sin(std.f64.TAU * r.hz * t))
+        // The start is eased in over 2 ms so that it does not depend on where the frames fall.
+        for i in first.to_u64()..end.to_u64() {
+            let since = ((i.to_f64() * ratio + offset) / rate - r.at) / 0.002
+            let ease = if since < 1.0 { since * since * (3.0 - 2.0 * since) } else { 1.0 }
+            out[i] += (y * ease).to_f32()
+            let next = x * cr - y * ci
+            y = x * ci + y * cr
+            x = next
+        }
+    }
+    out
+}
+
+/// The average power.
+priv fn power(x: [f32]) -> f64 {
+    let sum = 0.0f64
+    for v in x { sum += (v * v).to_f64() }
+    sum / x.len().to_f64()
+}
+
+/// Adds white noise as strong as the sound.
+priv fn add_noise(mut x: Vec<f32>, seed: u64) {
+    let dice = Dice { state: seed }
+    let level = std.f64.sqrt(3.0 * power(x))
+    for i in 0..x.len() { x[i] += (level * (2.0 * dice.roll() - 1.0)).to_f32() }
+}
+
+/// A darker copy with echoes, like the same sound across a room.
+priv fn across_room(x: [f32], rate: f64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(x.len())
+    for i in 0..x.len() {
+        let v = x[i]
+        for e in [(0.0113f64, 0.6f32), (0.0237f64, -0.5f32), (0.0419f64, 0.4f32), (0.0671f64, 0.3f32)] {
+            let back = (e.0 * rate).to_u64()
+            if i >= back { v += e.1 * x[i - back] }
+        }
+        out.push(v)
+    }
+    out
+}
+
+/// When a moment of the scene comes in a performance that hurries and drags.
+priv fn uneven(t: f64, lead: f64) -> f64 { lead + 1.05 * t + 0.25 * std.f64.sin(0.9 * t) }
+
+/// The same notes played again: other times, lengths and loudness.
+priv fn played_again(rings: [Ring], lead: f64, seed: u64) -> Vec<Ring> {
+    let dice = Dice { state: seed }
+    [Ring { at: uneven(r.at, lead), decay: r.decay * (0.7 + 0.6 * dice.roll()), level: r.level * (0.6 + 0.8 * dice.roll()), ..r } for r in rings]
+}
+
+/// Where a map puts a moment.
+priv fn placed(f: Follow, t: f64) -> f64 {
+    let i: u64 = 2
+    while i + 2 < f.map.len() && f.map[i] < t { i += 2 }
+    let part = (t - f.map[i - 2]) / (f.map[i] - f.map[i - 2])
+    f.start + f.map[i - 1] + part * (f.map[i + 1] - f.map[i - 1])
+}

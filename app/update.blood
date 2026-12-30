@@ -12,6 +12,10 @@ priv const NEW_PROJECT: u32 = 7
 priv const CHOOSE_LIVE_SET: u32 = 11
 priv const CHOOSE_AUDIO_FOLDER: u32 = 12
 priv const BUILD_LIVE_SET: u32 = 13
+priv const PREFERENCES: u32 = 40
+priv const ALLOW_OUTPUTS: u32 = 41
+priv const USE_OUTPUT: u32 = 42
+priv const KEEP_STORAGE: u32 = 43
 
 /// Handles one message.
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -31,6 +35,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             }
             m.touch(area, t)
         }
+        .StepFile { down } => if m.drag.is_none() { m.step_file(down, mut cmds) }
         .EditDone => m.finish_edit()
         .Escape => {
             m.notice = ""
@@ -156,6 +161,9 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .Fold { id } => m.fold(id, false)
         .AddFile { sample } => m.add_file(sample)
+        .TogglePreview => m.preview_play(!m.preview.playing)
+        .ToggleAuto => m.preview.auto = !m.preview.auto
+        .RemoveUnused => m.remove_unused()
         .DuplicateTrack { id } => duplicate_track(mut m, id)
         .DeleteTrack { id } => { let _ = m.song.delete_track(id) }
         .Colour { id, colour } => { let _ = m.song.set_track_colour(id, colour) }
@@ -183,11 +191,29 @@ priv fn command(mut m: Model, move msg: Msg) {
             // The project stays until the audio is ready; see `app_live_build`.
             m.ask(BUILD_LIVE_SET, 0.0)
         }
+        .Preferences { page } => {
+            m.menu = .Preferences { page }
+            m.ask(PREFERENCES, 0.0)
+        }
+        // These leave the panel open.
+        .UseOutput { place } => {
+            m.menu = .Preferences { page: .Audio }
+            m.ask(USE_OUTPUT, place.to_f64())
+        }
+        .AllowOutputs => {
+            m.menu = .Preferences { page: .Audio }
+            m.ask(ALLOW_OUTPUTS, 0.0)
+        }
+        .KeepStorage => {
+            m.menu = .Preferences { page: .Files }
+            m.ask(KEEP_STORAGE, 0.0)
+        }
         _ => ()
     }
 }
 
 priv fn play(mut m: Model, at: f64) {
+    if m.preview.playing { m.preview_play(false) }
     m.place(at, true)
     m.follow_paused = false
     m.ask(PLAY, at)

@@ -1,0 +1,47 @@
+/// Describes beats with few tempo changes.
+namespace beats
+
+/// From this beat on the tempo holds until the next point.
+@derive(Copy, Eq, Show)
+pub struct TempoPoint {
+    /// Beats counted from the first one in `times`, which is 0.
+    pub beat: u64
+    /// Where the curve puts that beat, in seconds.
+    pub time: f64
+    pub bpm: f64
+}
+
+/// The fewest steps of tempo that a greedy search finds, with every beat within `error` seconds of its time. Each step
+/// starts where the one before it ends. A pause between two stretches counts as one long beat.
+///
+/// Returns nothing for fewer than two beats, times that do not rise or an error that is not above 0. This is the
+/// tunnel method for a line through ranges (O'Rourke 1981), with a fixed start for each step.
+pub fn tempo_curve(times: [f64], error: f64) -> Vec<TempoPoint> {
+    let out: Vec<TempoPoint> = []
+    let n = times.len()
+    if n < 2 || !(error > 0.0) { return out }
+    for i in 0..n { if !times[i].is_finite() || (i > 0 && times[i] <= times[i - 1]) { return out } }
+    let from: u64 = 0
+    let start = times[0]
+    while from + 1 < n {
+        // The seconds per beat that keep all beats so far in range.
+        let least = 0.0
+        let most = std.f64.INFINITY
+        let to = from
+        while to + 1 < n {
+            let far = (to + 1 - from).to_f64()
+            let lo = std.f64.max(least, (times[to + 1] - error - start) / far)
+            let hi = std.f64.min(most, (times[to + 1] + error - start) / far)
+            if lo > hi || hi <= 0.0 { break }
+            least = lo
+            most = hi
+            to += 1
+        }
+        let far = (to - from).to_f64()
+        let step = (least + most) / 2.0
+        out.push(TempoPoint { beat: from, time: start, bpm: 60.0 / step })
+        start += step * far
+        from = to
+    }
+    out
+}

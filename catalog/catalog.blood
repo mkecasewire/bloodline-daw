@@ -12,8 +12,30 @@ pub const DELAY: u32 = 3
 pub const REVERB: u32 = 4
 /// Look-ahead peak limiter for the main track.
 pub const LIMITER: u32 = 5
+/// Oversampled waveshaper with four curves and a tone control.
+pub const SATURATOR: u32 = 6
+/// Modulated stereo delay chorus.
+pub const CHORUS: u32 = 7
+/// Short swept comb-filter flanger.
+pub const FLANGER: u32 = 8
+/// Cascaded all-pass stereo phaser.
+pub const PHASER: u32 = 9
+/// Bit-depth and sample-rate reducer.
+pub const BITCRUSHER: u32 = 10
+/// Stereo-linked noise gate and downward expander.
+pub const GATE: u32 = 11
+/// Dynamic sibilance reducer with listen mode.
+pub const DE_ESSER: u32 = 12
+/// Stereo width, balance, low-end mono and channel polarity utility.
+pub const STEREO_TOOL: u32 = 13
+/// Stereo-linked attack and sustain transient shaper.
+pub const TRANSIENT_SHAPER: u32 = 14
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 5] = [EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER]
+pub const EFFECTS: [u32; 14] = [
+    EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
+    SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
+    GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER,
+]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
 pub const SYNTH: u32 = 101
@@ -56,6 +78,15 @@ pub fn kind_name(kind: u32) -> Option<str> {
         DELAY => .Some("Delay")
         REVERB => .Some("Reverb")
         LIMITER => .Some("Limiter")
+        SATURATOR => .Some("Saturator")
+        CHORUS => .Some("Chorus")
+        FLANGER => .Some("Flanger")
+        PHASER => .Some("Phaser")
+        BITCRUSHER => .Some("Bitcrusher")
+        GATE => .Some("Gate")
+        DE_ESSER => .Some("De-esser")
+        STEREO_TOOL => .Some("Stereo tool")
+        TRANSIENT_SHAPER => .Some("Transient shaper")
         SYNTH => .Some("Synth")
         SAMPLER => .Some("Sampler")
         DRUMS => .Some("Drum machine")
@@ -73,6 +104,15 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         DELAY => delay_param(index)
         REVERB => reverb_param(index)
         LIMITER => limiter_param(index)
+        SATURATOR => saturator_param(index)
+        CHORUS => chorus_param(index)
+        FLANGER => flanger_param(index)
+        PHASER => phaser_param(index)
+        BITCRUSHER => bitcrusher_param(index)
+        GATE => gate_param(index)
+        DE_ESSER => de_esser_param(index)
+        STEREO_TOOL => stereo_tool_param(index)
+        TRANSIENT_SHAPER => transient_shaper_param(index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
         DRUMS => if index < DRUM_PADS * PAD_PARAMS { .Some(pad_param(index)) } else { .None }
         WAVETABLE => if index < WT_COUNT { .Some(WT_PARAMS[index.to_u64()].clone()) } else { .None }
