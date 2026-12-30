@@ -2,12 +2,12 @@
 
 [First song and guide index](README.md) · [Play an instrument](playing.md) · [Instruments](instruments.md)
 
-SF2 and SFZ files hold recorded instruments: a piano, strings, a drum kit. Bloodline plays them
-on a track. Many are free to download. Check the licence before you publish music made with one.
+SF2 and SFZ files hold recorded instruments: a piano, strings, a drum kit. An SF3 file is an SF2 file with
+compressed recordings, so it is much smaller. Bloodline plays all three on a track. Many are free to download. Check the licence before you publish music made with one.
 
 ## Load an instrument
 
-1. Drop an `.sf2` file on Bloodline. For SFZ, drop the **whole folder** or a ZIP of it, because
+1. Drop an `.sf2` or `.sf3` file on Bloodline. For SFZ, drop the **whole folder** or a ZIP of it, because
    the recordings are separate files beside the `.sfz` file.
 2. If the file has more than one sound, click the one you want.
 3. The sound gets a track of its own. If the **Instrument** tab of a track is open, that track
@@ -16,12 +16,49 @@ on a track. Many are free to download. Check the licence before you publish musi
 You can also start from the panel: open the **Instrument** tab, click the name of the instrument
 and choose **SF2 / SFZ**. **SF2 or SFZ file…** picks another sound from the same file.
 
-After you [import a MIDI file](files.md), the first line of the list of an `.sf2` file plays all its
+After you [import a MIDI file](files.md), the first line of the list of an `.sf2` or `.sf3` file plays all its
 parts with that file, each with the sound the MIDI file asks for.
 
 Only the recordings of the sound you choose are kept. They are part of the song, so a saved
 project file opens on another computer without the SF2 or SFZ file. Two tracks with the same
 instrument share its recordings.
+
+## Make one from your own recordings
+
+1. Press Ctrl+K and choose **New instrument from recordings…**.
+2. Drop all recordings of the instrument on the window, or a folder or ZIP of them. **New instrument from
+   recordings…** in the window opens them from a list.
+3. Bloodline reads the keys from the names, listens to those without one, and shows the zones.
+
+`Piano C#3 v2.wav` is C sharp 3 and the second layer: a higher number after `v` is for harder playing. Words such as
+`soft` and `loud` work too, and several recordings of the same note and layer take turns. C4 is middle C. Should the sounds
+show that the names count octaves in another way, all of them move. A recording whose pitch cannot be heard
+gets a key of its own, from C2 up.
+
+## Change the zones
+
+**Edit zones…** in the panel of the instrument opens a map. Each box is a zone: from left to right the keys that play it, from
+bottom to top how hard they are played. This works for SF2 and SFZ files as well.
+
+- Drag a zone to move it. Its root key goes along, so it sounds as before; hold Alt to leave the root key where it is.
+- Drag an edge to change the range. Drag over an empty place to choose several zones, or click them with Shift.
+  All chosen zones change together.
+- Where zones lie over each other, click again for the next one below. **Previous zone** and **Next zone** go through all.
+- Press a zone, or a key below the map, to hear it.
+- Drag a number to the right or left, or use the arrow keys. With Shift, a drag is finer and an arrow key takes larger
+  steps. Double-click **Tune**, **Level** or **Pan** to put it back.
+- In the picture of the recording, drag the red lines for its start and end, and the blue ones for the loop.
+
+The buttons above the map do more at once:
+
+- **Even out loudness** sets the level of every zone so that all are equally loud.
+- **Trim silence** starts every zone where its sound begins.
+- **Find a loop** looks for a part that repeats without a click, so a held key goes on sounding. The numbers beside the
+  loop choose among the best three. The end of the loop fades into its beginning in a copy of the recording,
+  and the recording itself stays as it was.
+
+**Save as SFZ…** saves the instrument as a ZIP that Bloodline and other samplers open. The settings of the panel, such as **Tune** and
+**Level** for the whole instrument, are not part of it.
 
 ## Use it in other songs
 
@@ -48,16 +85,24 @@ Some instruments hold several ways of playing, such as sustained, short and pluc
 ## Sliders of the instrument
 
 An SFZ file can name its own controls, such as **Bow noise** or **Air**. They become sliders beside the
-others, up to eight. The first ones with a name are used. Like every setting, they can be automated;
-the list of settings there calls them **Slider 1** to **Slider 8**.
+others, up to 32. Those with a name come first. If they do not all fit, **More** shows the rest.
+Like every setting, they can be automated.
 
 The modulation wheel and pitch bend do what the file says, both live and from the notes in the song.
 In most SF2 files the modulation wheel adds vibrato.
 
+## Sounds of the pedal
+
+Some pianos have the noise of the pedal, or other recordings while it is down. They get a slider called **Sustain pedal**.
+
+- When you play by hand, the sustain pedal of your keyboard moves it.
+- In the song, draw automation for **Sustain pedal**. The lower half is up, the upper half is down. A recorded take keeps your notes
+  as long as you heard them, but not these sounds of the pedal.
+
 ## Instruments you loaded earlier
 
 An instrument that was loaded before this version sounds as it did. **Use everything the file has…** in its
-panel asks for the file again and then adds vibrato, playing styles and the rest. Tune, Release length,
+panel asks for the file again and then adds vibrato, playing styles, crossfades, more sliders and the rest. Tune, Release length,
 Velocity and Level stay. Automation of the instrument is not carried over.
 
 ## What is not played
@@ -65,16 +110,17 @@ Velocity and Level stay. Automation of the instrument is not carried over.
 The left end of the panel lists the settings of the file that Bloodline skipped. These are not
 supported yet:
 
-- Compressed SoundFonts (SF3) and encrypted instruments.
-- Comb and shelf filters, and equalisers, reverb and chorus set in the file.
-- Sounds that play only with the pedal, and crossfades between soft and loud or low and high recordings.
-- Curves of controllers, and more than eight sliders. The others stay where the file puts them.
-- Editing the zones.
+- Encrypted instruments.
+- Peak and noise filters, a second filter, and equalisers, reverb and chorus set in the file.
+- More than 32 sliders, or more than 16 movements by controllers for one recording. The others stay where the file puts them.
+- Steps and smoothing of controllers, and curves for the velocity drawn point by point.
 
 ## If it does not load
 
 - **The recordings are not in the selection:** you chose just the `.sfz` file. Drop its folder.
 - **It needs too much memory:** one sound can use 512 MB. Look for a smaller version, often called
-  light or 16-bit.
+  light or 16-bit. The recordings of an SF3 file are unpacked to play, so they need as much as those of the SF2 file.
+- **This browser cannot read them:** the recordings of SF3 files are Ogg Vorbis. Update your browser or use another one, or load the
+  SF2 file of the same instrument.
 - **Some recordings were not found:** the keys that need them are silent. Check that the folder is complete.
 - MP3, OGG and FLAC recordings work if your browser can read them.

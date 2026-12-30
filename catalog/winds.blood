@@ -1,0 +1,88 @@
+/// Settings and starting sounds of the winds and brass, in saved order.
+namespace catalog
+
+/// 0 flute, 1 reed, 2 lips. Read when a note starts.
+pub const WINDS_MODEL: u32 = 0
+/// How hard the player blows. Velocity takes from it, and pressure adds to it.
+pub const WINDS_BREATH: u32 = 1
+/// How firmly the lips hold the mouthpiece.
+pub const WINDS_TENSION: u32 = 2
+/// Open to stopped for the flute, straight to conical for the reed, narrow to wide for the lips.
+pub const WINDS_BORE: u32 = 3
+/// How much of the overtones is heard.
+pub const WINDS_BRIGHTNESS: u32 = 4
+/// The hiss of the breath.
+pub const WINDS_NOISE: u32 = 5
+/// How far the vibrato moves the pitch either way.
+pub const WINDS_VIBRATO: u32 = 6
+/// Time from the start of a note until the vibrato begins.
+pub const WINDS_VIBRATO_DELAY: u32 = 7
+/// 1 plays one note at a time and slurs from one key to the next; more sound together.
+pub const WINDS_VOICES: u32 = 8
+/// Linear gain.
+pub const WINDS_LEVEL: u32 = 9
+/// Time to full breath.
+pub const WINDS_ATTACK: u32 = 10
+/// Time to -60 dB after the key is let go.
+pub const WINDS_RELEASE: u32 = 11
+/// Time from one pitch to the next when one voice slurs.
+pub const WINDS_SLUR: u32 = 12
+/// How much of the breath follows velocity.
+pub const WINDS_VELOCITY: u32 = 13
+/// What the modulation wheel does: 0 vibrato, 1 breath.
+pub const WINDS_WHEEL: u32 = 14
+/// Speed of the vibrato.
+pub const WINDS_VIBRATO_SPEED: u32 = 15
+/// How far apart the voices of a section sit.
+pub const WINDS_WIDTH: u32 = 16
+
+/// All seventeen parameters of the winds and brass in saved index order.
+pub const WINDS_PARAMS: [Param; 17] = [
+    Param { name: "Model", unit: "", min: 0.0, max: 2.0, default: 0.0, whole: true },
+    Param { name: "Breath", unit: "", min: 0.0, max: 1.0, default: 0.7 },
+    Param { name: "Tension", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+    Param { name: "Bore", unit: "", min: 0.0, max: 1.0, default: 0.3 },
+    Param { name: "Brightness", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+    Param { name: "Breath noise", unit: "", min: 0.0, max: 1.0, default: 0.2 },
+    Param { name: "Vibrato", unit: "cents", min: 0.0, max: 100.0, default: 12.0 },
+    Param { name: "Vibrato delay", unit: "s", min: 0.0, max: 3.0, default: 0.4 },
+    Param { name: "Voices", unit: "", min: 1.0, max: 8.0, default: 8.0, whole: true },
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+    Param { name: "Attack", unit: "s", min: 0.002, max: 1.0, default: 0.03 },
+    Param { name: "Release", unit: "s", min: 0.02, max: 2.0, default: 0.15 },
+    Param { name: "Slur", unit: "s", min: 0.02, max: 0.5, default: 0.04 },
+    Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 0.7 },
+    Param { name: "Wheel", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true },
+    Param { name: "Vibrato speed", unit: "Hz", min: 2.0, max: 9.0, default: 5.2 },
+    Param { name: "Width", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+]
+
+/// A starting sound for the winds and brass, with one value per parameter.
+pub struct WindsPreset {
+    pub name: str
+    pub values: [f64; 17]
+}
+
+// Model, breath, tension, bore, brightness, noise / vibrato, its delay / voices, level /
+// attack, release, slur / velocity, wheel, vibrato speed, width.
+/// Eighteen factory presets: solo players first in each family, sections last.
+pub const WINDS_PRESETS: [WindsPreset; 18] = [
+    WindsPreset { name: "Concert flute", values: [0.0, 0.65, 0.6, 0.1, 0.5, 0.25,   16.0, 0.35,   1.0, 0.32,   0.04, 0.14, 0.035,   0.6, 0.0, 5.1, 0.0] },
+    WindsPreset { name: "Low flute", values: [0.0, 0.5, 0.35, 0.25, 0.32, 0.45,   12.0, 0.5,   1.0, 0.4,   0.06, 0.2, 0.05,   0.6, 0.0, 4.6, 0.0] },
+    WindsPreset { name: "Wooden whistle", values: [0.0, 0.8, 0.15, 0.0, 0.62, 0.12,   5.0, 0.3,   1.0, 0.25,   0.012, 0.08, 0.025,   0.4, 0.0, 5.6, 0.0] },
+    WindsPreset { name: "Blown bottle", values: [0.0, 0.3, 0.0, 1.0, 0.2, 0.9,   0.0, 0.5,   8.0, 0.4,   0.07, 0.25, 0.04,   0.6, 0.0, 4.5, 0.4] },
+    WindsPreset { name: "Pan flute", values: [0.0, 0.7, 0.2, 0.9, 0.45, 0.6,   6.0, 0.6,   8.0, 0.2,   0.01, 0.3, 0.04,   0.7, 0.0, 4.8, 0.6] },
+    WindsPreset { name: "Clarinet", values: [1.0, 0.55, 0.5, 0.0, 0.45, 0.08,   4.0, 0.7,   1.0, 0.6,   0.03, 0.12, 0.03,   0.65, 0.0, 4.9, 0.0] },
+    WindsPreset { name: "Bass clarinet", values: [1.0, 0.65, 0.35, 0.05, 0.55, 0.12,   3.0, 0.8,   1.0, 0.47,   0.03, 0.14, 0.04,   0.6, 0.0, 4.6, 0.0] },
+    WindsPreset { name: "Oboe", values: [1.0, 0.6, 0.9, 0.8, 0.66, 0.05,   14.0, 0.3,   1.0, 0.45,   0.025, 0.1, 0.03,   0.5, 0.0, 5.4, 0.0] },
+    WindsPreset { name: "Bassoon", values: [1.0, 0.5, 0.7, 0.65, 0.4, 0.08,   8.0, 0.4,   1.0, 0.56,   0.03, 0.12, 0.035,   0.55, 0.0, 5.0, 0.0] },
+    WindsPreset { name: "Soprano sax", values: [1.0, 0.7, 0.45, 0.55, 0.6, 0.18,   18.0, 0.3,   1.0, 0.35,   0.025, 0.12, 0.04,   0.65, 0.0, 5.3, 0.0] },
+    WindsPreset { name: "Breathy sax", values: [1.0, 0.4, 0.2, 0.7, 0.42, 0.75,   20.0, 0.35,   1.0, 0.56,   0.05, 0.18, 0.06,   0.75, 0.0, 4.8, 0.0] },
+    WindsPreset { name: "Trumpet", values: [2.0, 0.75, 0.6, 0.1, 0.62, 0.08,   10.0, 0.45,   1.0, 0.45,   0.02, 0.1, 0.025,   0.7, 0.0, 5.4, 0.0] },
+    WindsPreset { name: "Muted trumpet", values: [2.0, 0.45, 1.0, 0.0, 0.8, 0.15,   10.0, 0.4,   1.0, 0.89,   0.02, 0.1, 0.025,   0.6, 0.0, 5.4, 0.0] },
+    WindsPreset { name: "French horn", values: [2.0, 0.55, 0.3, 0.85, 0.28, 0.08,   4.0, 0.7,   1.0, 0.71,   0.05, 0.2, 0.045,   0.7, 0.0, 4.8, 0.0] },
+    WindsPreset { name: "Trombone", values: [2.0, 0.7, 0.45, 0.4, 0.52, 0.08,   8.0, 0.5,   1.0, 0.5,   0.03, 0.12, 0.09,   0.7, 0.0, 5.0, 0.0] },
+    WindsPreset { name: "Tuba", values: [2.0, 0.6, 0.35, 1.0, 0.42, 0.12,   3.0, 0.8,   1.0, 0.63,   0.035, 0.14, 0.04,   0.6, 0.0, 4.6, 0.0] },
+    WindsPreset { name: "Woodwind section", values: [1.0, 0.5, 0.5, 0.35, 0.42, 0.15,   8.0, 0.4,   8.0, 0.34,   0.05, 0.22, 0.04,   0.6, 0.0, 4.9, 0.6] },
+    WindsPreset { name: "Brass section", values: [2.0, 0.75, 0.5, 0.35, 0.58, 0.1,   7.0, 0.5,   8.0, 0.28,   0.03, 0.18, 0.04,   0.75, 0.0, 5.1, 0.6] },
+]

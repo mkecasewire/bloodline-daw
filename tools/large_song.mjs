@@ -47,11 +47,8 @@ function recordings(next) {
 async function template(wasm) {
   const ui = await openWindow(wasm, 1440, 900, false)
   const { exports: x, handle } = ui
-  let now = 0
-  const step = (...input) => ui.step(now += 20, ...input)
-  step()
-  const { rect: [left, top, w, h] } = step().controls.find((c) => c.name === 'Song')
-  for (const kind of [3, 4, 5]) step(kind, 0, Math.round((left + w / 2) * 16), Math.round((top + h / 2) * 16))
+  ui.step(20)
+  assert(x.app_template(handle, 2))
   const save = () => decode(pull(x, Uint8Array, (p, n) => x.app_save(handle, p, n)))
   return { x, handle, save, close: () => ui.close() }
 }
@@ -277,12 +274,17 @@ async function measure(dist, file, only) {
       if (!wanted(name)) return
       await page.run(`app.x.app_restore_view(app.handle, ${VIEW.zoom}, ${VIEW.left}, ${VIEW.top}); point('pointermove', 900, 960)`)
       await settle()
-      await page.run(before)
+      let grab = 0, release = 0
+      if (before) {
+        grab = await long(`(async () => { const t0 = performance.now(); ${before}; await new Promise(requestAnimationFrame); return performance.now() - t0 })()`)
+      }
       const from = await metrics()
       const { times, works, step } = await long(`(async () => { seen.step.length = 0; const measured = await frames(${count}, ${event}); return { ...measured, step: seen.step } })()`)
       const work = 1000 * ((await metrics()).TaskDuration - from.TaskDuration) / count
-      await page.run(after)
-      rows.push({ name, work, most: quantile(works, 0.95), app: step.reduce((a, b) => a + b, 0) / count, middle: quantile(times, 0.5), slow: quantile(times, 0.95) })
+      if (after) {
+        release = await long(`(async () => { const t0 = performance.now(); ${after}; await new Promise(requestAnimationFrame); return performance.now() - t0 })()`)
+      }
+      rows.push({ name, work, most: quantile(works, 0.95), app: step.reduce((a, b) => a + b, 0) / count, middle: quantile(times, 0.5), slow: quantile(times, 0.95), grab, release })
     }
 
     if (wanted('opening')) {
@@ -324,6 +326,88 @@ async function measure(dist, file, only) {
     await smooth('Dragging a clip', 80, move, pick, drop(80))
     if (wanted('Dragging a clip')) assert.notEqual(await revision(), at, 'The drag did not move the clip')
 
+    // Dragging a clip between tracks (vertical move across multiple track rows).
+    const betweenMove = `(i) => point('pointermove', ${x} + ${VIEW.zoom}, ${y} + (Math.min(i % 40, 39 - i % 40)) * 6)`
+    const betweenDrop = (count) => `point('pointerup', ${x} + ${VIEW.zoom}, ${y} + (Math.min(${count - 1} % 40, 39 - ${count - 1} % 40)) * 6)`
+    await smooth('Dragging a clip between tracks', 80, betweenMove, pick, betweenDrop(80))
+
+    // Trimming a clip right edge (cursor 2).
+    const edge = wanted('trim') || wanted('fade') ? await long(`(async () => {
+      app.x.app_restore_view(app.handle, ${VIEW.zoom}, ${VIEW.left}, ${VIEW.top})
+      for (let dx = 0; dx < 200; dx += 2) {
+        point('pointermove', ${x} + dx, ${y})
+        await new Promise(requestAnimationFrame)
+        if (app.x.app_cursor(app.handle) === 2) return [${x} + dx, ${y}]
+      }
+    })()`) : null
+    if (wanted('trim')) {
+      assert(edge, 'No clip edge to trim')
+      const [ex, ey] = edge
+      const trimPick = `point('pointermove', ${ex}, ${ey}); point('pointerdown', ${ex}, ${ey})`
+      const trimMove = `(i) => point('pointermove', ${ex} - Math.min(i % 20, 19 - i % 20) * 2, ${ey})`
+      const trimDrop = (count) => `point('pointerup', ${ex} - Math.min(${count - 1} % 20, 19 - ${count - 1} % 20) * 2, ${ey})`
+      await smooth('Trimming a clip', 60, trimMove, trimPick, trimDrop(60))
+    }
+
+    // Fading a clip (cursor 3).
+    const fade = wanted('fade') && edge ? await long(`(async () => {
+      app.x.app_restore_view(app.handle, ${VIEW.zoom}, ${VIEW.left}, ${VIEW.top})
+      for (let dy = 8; dy <= 28; dy += 2) for (let dx = 2; dx <= 24; dx += 2) {
+        point('pointermove', ${edge[0]} - dx, ${edge[1]} + dy)
+        await new Promise(requestAnimationFrame)
+        if (app.x.app_cursor(app.handle) === 3) return [${edge[0]} - dx, ${edge[1]} + dy]
+      }
+    })()`) : null
+    if (wanted('fade')) {
+      assert(fade, 'No fade handle to drag')
+      const [fx, fy] = fade
+      const fadePick = `point('pointermove', ${fx}, ${fy}); point('pointerdown', ${fx}, ${fy})`
+      const fadeMove = `(i) => point('pointermove', ${fx} - Math.min(i % 20, 19 - i % 20) * 2, ${fy})`
+      const fadeDrop = (count) => `point('pointerup', ${fx} - Math.min(${count - 1} % 20, 19 - ${count - 1} % 20) * 2, ${fy})`
+      await smooth('Dragging a clip fade', 60, fadeMove, fadePick, fadeDrop(60))
+    }
+
+    // Helper to select ~200 clips across visible tracks by Shift+clicking clip headers.
+    const select200 = () => long(`(async () => {
+      const hits = []
+      for (let top = 0; top <= 3600 && hits.length < 200; top += 450) {
+        app.x.app_restore_view(app.handle, ${VIEW.zoom}, ${VIEW.left}, top)
+        await new Promise(requestAnimationFrame)
+        for (let py = 120; py < 820 && hits.length < 200; py += 6) {
+          let row = 0
+          for (let px = 420; px < 1680 && hits.length < 200; px += 144) {
+            point('pointermove', px, py)
+            await new Promise(requestAnimationFrame)
+            if (app.x.app_cursor(app.handle) === 1) {
+              point('pointerdown', px, py, { shiftKey: true })
+              point('pointerup', px, py, { shiftKey: true })
+              hits.push([top, px, py])
+              row++
+            }
+          }
+          if (row) py += 40
+        }
+      }
+      if (!hits.length) return null
+      const [top, cx, cy] = hits[0]
+      app.x.app_restore_view(app.handle, ${VIEW.zoom}, ${VIEW.left}, top)
+      await new Promise(requestAnimationFrame)
+      return { count: hits.length, top, cx, cy }
+    })()`)
+
+    const many = wanted('200') ? await select200() : null
+    if (wanted('200')) {
+      assert(many && many.count > 1, 'Could not select clips for 200-clip drag')
+      const { top, cx, cy, count } = many
+      const pickMany = `app.x.app_restore_view(app.handle, ${VIEW.zoom}, ${VIEW.left}, ${top}); point('pointermove', ${cx}, ${cy}); point('pointerdown', ${cx}, ${cy})`
+      const moveMany = `(i) => point('pointermove', ${cx} + ${VIEW.zoom} * (1 + Math.min(i % 20, 19 - i % 20)), ${cy})`
+      const dropMany = (n) => `point('pointerup', ${cx} + ${VIEW.zoom} * (1 + Math.min(${n - 1} % 20, 19 - ${n - 1} % 20)), ${cy})`
+      await smooth(`Dragging ${count} clips`, 40, moveMany, pickMany, dropMany(40))
+    }
+
+    // Automation: first audio track in largeSong has volume & pan lanes (32 points each).
+    await smooth('Dragging a clip with automation', 60, move, pick, drop(60))
+
     if (wanted('undo')) {
       await settle()
       const before = await revision()
@@ -352,6 +436,27 @@ async function measure(dist, file, only) {
       await smooth('Scrolling through while playing', 80, `(i) => point('wheel', 900, 500, { deltaY: i < 40 ? 60 : -60 })`)
       await smooth('Zooming while playing', 60, `(i) => point('wheel', 900, 500, { deltaY: i < 30 ? 60 : -60, ctrlKey: true })`)
       await smooth('Dragging a clip while playing', 80, move, pick, drop(80))
+      await smooth('Dragging a clip between tracks while playing', 80, betweenMove, pick, betweenDrop(80))
+      if (wanted('trim') && edge) {
+        const [ex, ey] = edge
+        await smooth('Trimming a clip while playing', 60, `(i) => point('pointermove', ${ex} - Math.min(i % 20, 19 - i % 20) * 2, ${ey})`,
+          `point('pointermove', ${ex}, ${ey}); point('pointerdown', ${ex}, ${ey})`,
+          `point('pointerup', ${ex} - Math.min(59 % 20, 19 - 59 % 20) * 2, ${ey})`)
+      }
+      if (wanted('fade') && fade) {
+        const [fx, fy] = fade
+        await smooth('Dragging a clip fade while playing', 60, `(i) => point('pointermove', ${fx} - Math.min(i % 20, 19 - i % 20) * 2, ${fy})`,
+          `point('pointermove', ${fx}, ${fy}); point('pointerdown', ${fx}, ${fy})`,
+          `point('pointerup', ${fx} - Math.min(59 % 20, 19 - 59 % 20) * 2, ${fy})`)
+      }
+      if (wanted('200') && many) {
+        const { top, cx, cy, count } = many
+        await smooth(`Dragging ${count} clips while playing`, 40,
+          `(i) => point('pointermove', ${cx} + ${VIEW.zoom} * (1 + Math.min(i % 20, 19 - i % 20)), ${cy})`,
+          `app.x.app_restore_view(app.handle, ${VIEW.zoom}, ${VIEW.left}, ${top}); point('pointermove', ${cx}, ${cy}); point('pointerdown', ${cx}, ${cy})`,
+          `point('pointerup', ${cx} + ${VIEW.zoom} * (1 + Math.min(39 % 20, 19 - 39 % 20)), ${cy})`)
+      }
+      await smooth('Dragging a clip with automation while playing', 60, move, pick, drop(60))
       await page.press(' ')
     }
 
@@ -368,6 +473,18 @@ async function measure(dist, file, only) {
       assert(fader, 'No fader to drag')
       await smooth('Dragging a fader', 80, `(i) => point('pointermove', ${fader[0]}, ${fader[1]} + i)`,
         `point('pointermove', ${fader}); point('pointerdown', ${fader})`, `point('pointerup', ${fader[0]}, ${fader[1]} + 79)`)
+      await page.press('m')
+    }
+    if (wanted('mixer')) {
+      const press = (name) => page.run(`[...document.querySelectorAll('button')].find((b) => (b.ariaLabel || b.textContent) === '${name}')?.click()`)
+      await page.press('m')
+      await page.press(' ')
+      await delay(2000)
+      await smooth('Playing with the mixer open', 120, '() => {}')
+      await smooth('Scrolling through the mixer while playing', 80, `(i) => point('wheel', 900, 500, { deltaY: i < 40 ? 60 : -60 })`)
+      await press('Narrow')
+      await smooth('Playing with narrow strips in the mixer', 120, '() => {}')
+      await page.press(' ')
       await page.press('m')
     }
     const memory = await page.run('app.x.memory.buffer.byteLength')
@@ -391,8 +508,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   if (values.save) await writeFile(values.save, file)
   const only = values.only?.toLowerCase().split(',')
   const rows = await measure(values.dist, file, only)
-  console.log('| Action | Work per frame (ms) | of it app.wasm | Start of frame to done, 95% (ms) | Frame, median (ms) | Frame, 95% (ms) |\n|---|---:|---:|---:|---:|---:|')
-  for (const r of rows) if (!('once' in r)) console.log(`| ${r.name} | ${r.work.toFixed(1)} | ${r.app.toFixed(1)} | ${r.most.toFixed(1)} | ${r.middle.toFixed(1)} | ${r.slow.toFixed(1)} |`)
+  console.log('| Action | Work per frame (ms) | of it app.wasm | Start of frame to done, 95% (ms) | Frame, median (ms) | Frame, 95% (ms) | Grab (ms) | Release (ms) |\n|---|---:|---:|---:|---:|---:|---:|---:|')
+  for (const r of rows) if (!('once' in r)) console.log(`| ${r.name} | ${r.work.toFixed(1)} | ${r.app.toFixed(1)} | ${r.most.toFixed(1)} | ${r.middle.toFixed(1)} | ${r.slow.toFixed(1)} | ${(r.grab ?? 0).toFixed(1)} | ${(r.release ?? 0).toFixed(1)} |`)
   console.log('\n| Once | ms, or as named |\n|---|---:|')
   for (const r of rows) if ('once' in r) console.log(`| ${r.name} | ${r.once.toFixed(1)} |`)
   if (!only) {

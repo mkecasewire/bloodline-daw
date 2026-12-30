@@ -3,11 +3,20 @@
 // With "meters", it says something new with every piece of audio, takes long to show that, turns its third setting every 30 ms,
 // and its fourth goes up when the host switches it off.
 // With "shared", its knob is heard as soon as the host moves it in the window. A second one is an instrument that plays a steady level for its keys,
-// a third has a second input, and a fourth says where the song is.
+// a third has a second input, a fourth says where the song is, and a fifth tells its controls how loud it is.
+#ifdef _WIN32
 #include <windows.h>
+#else
+#ifdef __APPLE__
+#import <Cocoa/Cocoa.h>
+#endif
+#include <unistd.h>
+#endif
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <string>
+#include <thread>
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/vst/ivstevents.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
@@ -19,6 +28,45 @@
 using namespace Steinberg;
 using namespace Steinberg::Vst;
 
+/** Does something on the main thread a little later. */
+static void soon (void (*work) ()) {
+#ifdef _WIN32
+	static void (*waiting) ();
+	waiting = work;
+	SetTimer (nullptr, 0, 300, [] (HWND, UINT, UINT_PTR timer, DWORD) { KillTimer (nullptr, timer); waiting (); });
+#elif defined(__APPLE__)
+	dispatch_after_f (dispatch_time (DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue (), reinterpret_cast<void*> (work), [] (void* work) { reinterpret_cast<void (*) ()> (work) (); });
+#else
+	// Not the main thread, but plugins on Linux do this too.
+	std::thread ([work] { std::this_thread::sleep_for (std::chrono::milliseconds (300)); work (); }).detach ();
+#endif
+}
+/** Does something on the main thread every 30 ms, until it says false. */
+static void often (bool (*work) ()) {
+#ifdef _WIN32
+	static bool (*repeated) ();
+	repeated = work;
+	SetTimer (nullptr, 0, 30, [] (HWND, UINT, UINT_PTR timer, DWORD) { if (!repeated ()) KillTimer (nullptr, timer); });
+#elif defined(__APPLE__)
+	CFRunLoopTimerContext with {0, reinterpret_cast<void*> (work), nullptr, nullptr, nullptr};
+	auto timer = CFRunLoopTimerCreate (nullptr, CFAbsoluteTimeGetCurrent () + 0.03, 0.03, 0, 0, [] (CFRunLoopTimerRef timer, void* work) {
+		if (!reinterpret_cast<bool (*) ()> (work) ()) CFRunLoopTimerInvalidate (timer);
+	}, &with);
+	CFRunLoopAddTimer (CFRunLoopGetMain (), timer, kCFRunLoopCommonModes);
+	CFRelease (timer);
+#else
+	std::thread ([work] { do std::this_thread::sleep_for (std::chrono::milliseconds (30)); while (work ()); }).detach ();
+#endif
+}
+static void sleep_for_ever () {
+#ifdef _WIN32
+	Sleep (INFINITE);
+#else
+	for (;;) pause ();
+#endif
+}
+
+#ifdef _WIN32
 /** Dragging across it turns the knob from 0 to 1. It says where the knob is. */
 struct Window : CPluginView {
 	HWND inside {nullptr};
@@ -51,6 +99,63 @@ struct Window : CPluginView {
 	}
 	tresult PLUGIN_API removed () override { DestroyWindow (inside); return kResultOk; }
 };
+#elif defined(__APPLE__)
+/** The same on a Mac. It can also be resized, in steps of 20 points. */
+@interface RudeView : NSView
+@property (nonatomic) SingleComponentEffect* of;
+@end
+@implementation RudeView
+- (void)turn:(NSEvent*)event {
+	auto value = std::clamp ([self convertPoint:event.locationInWindow fromView:nil].x / self.bounds.size.width, 0.0, 1.0);
+	self.of->setParamNormalized (1, value);
+	self.of->performEdit (1, value);
+	self.needsDisplay = YES;
+}
+- (void)mouseDown:(NSEvent*)event { self.of->beginEdit (1); [self turn:event]; }
+- (void)mouseDragged:(NSEvent*)event { [self turn:event]; }
+- (void)mouseUp:(NSEvent*)event { (void) event; self.of->endEdit (1); }
+- (void)look:(NSTimer*)timer { (void) timer; self.needsDisplay = YES; }
+- (void)drawRect:(NSRect)part {
+	(void) part;
+	auto value = self.of->getParamNormalized (1);
+	auto size = self.bounds.size;
+	[NSColor.whiteColor setFill];
+	NSRectFill (self.bounds);
+	[NSColor.systemTealColor setFill];
+	NSRectFill (NSMakeRect (0, 0, size.width * value, size.height / 2));
+	[[NSString stringWithFormat:@"Knob %.3f", value] drawAtPoint:NSMakePoint (16, size.height - 40) withAttributes:@{NSFontAttributeName: [NSFont systemFontOfSize:20], NSForegroundColorAttributeName: NSColor.blackColor}];
+}
+@end
+struct Window : CPluginView {
+	SingleComponentEffect& of;
+	RudeView* inside {nil};
+	NSTimer* timer {nil};
+	explicit Window (SingleComponentEffect& of) : of (of) { rect = ViewRect (0, 0, 420, 240); }
+	tresult PLUGIN_API isPlatformTypeSupported (FIDString type) override { return strcmp (type, kPlatformTypeNSView) ? kResultFalse : kResultTrue; }
+	tresult PLUGIN_API attached (void* parent, FIDString) override {
+		inside = [[RudeView alloc] initWithFrame:NSMakeRect (0, 0, rect.getWidth (), rect.getHeight ())];
+		inside.of = &of;
+		[(__bridge NSView*) parent addSubview:inside];
+		timer = [NSTimer scheduledTimerWithTimeInterval:0.03 target:inside selector:@selector (look:) userInfo:nil repeats:YES];
+		return kResultOk;
+	}
+	tresult PLUGIN_API removed () override {
+		[timer invalidate];
+		[inside removeFromSuperview];
+		return kResultOk;
+	}
+	tresult PLUGIN_API canResize () override { return kResultTrue; }
+	tresult PLUGIN_API checkSizeConstraint (ViewRect* size) override {
+		size->right = size->left + std::max<int32> (300, size->getWidth () / 20 * 20);
+		size->bottom = size->top + std::max<int32> (200, size->getHeight () / 20 * 20);
+		return kResultTrue;
+	}
+	tresult PLUGIN_API onSize (ViewRect* size) override {
+		inside.frame = NSMakeRect (0, 0, size->getWidth (), size->getHeight ());
+		return CPluginView::onSize (size);
+	}
+};
+#endif
 
 /** A setting that runs straight between the points the host sends, as VST3 asks. */
 class Course {
@@ -102,7 +207,7 @@ public:
 	}
 	tresult PLUGIN_API process (ProcessData& data) override {
 		if (!strcmp (word, "crash")) *static_cast<volatile int*> (nullptr) = 1;
-		if (!strcmp (word, "hang")) Sleep (INFINITE);
+		if (!strcmp (word, "hang")) sleep_for_ever ();
 		if (!strcmp (word, "meters") && data.outputParameterChanges) {
 			int32 index;
 			if (auto* queue = data.outputParameterChanges->addParameterData (2, index)) queue->addPoint (0, ++count % 100 / 100.0, index);
@@ -117,7 +222,10 @@ public:
 	}
 	tresult PLUGIN_API setParamNormalized (ParamID id, ParamValue value) override {
 		if (id == 1 && !strcmp (word, "shared")) knob.value = value;
-		if (id == 2 && !strcmp (word, "meters")) Sleep (8);
+		if (id == 2 && !strcmp (word, "meters")) {
+			SingleComponentEffect::setParamNormalized (5, ++shown / 1000.0);
+			std::this_thread::sleep_for (std::chrono::milliseconds (8));
+		}
 		return SingleComponentEffect::setParamNormalized (id, value);
 	}
 	tresult PLUGIN_API setActive (TBool on) override {
@@ -131,13 +239,13 @@ public:
 		if (!strcmp (word, "edit")) { beginEdit (1); performEdit (1, 0.7); endEdit (1); }
 		if (!strcmp (word, "meters")) {
 			hand = this;
-			SetTimer (nullptr, 0, 30, [] (HWND, UINT, UINT_PTR timer, DWORD) {
-				if (hand) hand->performEdit (3, ++hand->ticks % 100 / 100.0); else KillTimer (nullptr, timer);
+			often ([] {
+				if (hand) hand->performEdit (3, ++hand->ticks % 100 / 100.0);
+				return hand != nullptr;
 			});
 		} else if (!strcmp (word, "touch")) {
 			hand = this;
-			SetTimer (nullptr, 0, 300, [] (HWND, UINT, UINT_PTR timer, DWORD) {
-				KillTimer (nullptr, timer);
+			soon ([] {
 				hand->beginEdit (1);
 				hand->setParamNormalized (1, 0.9);
 				hand->performEdit (1, 0.9);
@@ -149,11 +257,17 @@ public:
 		return kResultOk;
 	}
 	tresult PLUGIN_API getState (IBStream* to) override { return to->write (word, sizeof word, nullptr); }
-	IPlugView* PLUGIN_API createView (FIDString) override { return new Window (*this); }
+	IPlugView* PLUGIN_API createView (FIDString) override {
+#if defined(_WIN32) || defined(__APPLE__)
+		return new Window (*this);
+#else
+		return nullptr;
+#endif
+	}
 
 private:
 	char word[8] {"polite"};
-	int count {0}, ticks {0};
+	int count {0}, ticks {0}, shown {0};
 	static inline Rude* hand {nullptr};
 	Course knob {1, 0.5};
 };
@@ -255,10 +369,71 @@ public:
 	tresult PLUGIN_API getState (IBStream* to) override { char none = 0; return to->write (&none, 1, nullptr); }
 };
 
+static DECLARE_UID (LEVELS, 0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B99)
+
+/** One of two halves of a plugin, which the host connects. */
+struct Half : SingleComponentEffect {
+	tresult PLUGIN_API queryInterface (const TUID iid, void** object) override {
+		if (!FUnknownPrivate::iidEqual (iid, IConnectionPoint::iid)) return SingleComponentEffect::queryInterface (iid, object);
+		*object = static_cast<IConnectionPoint*> (this);
+		addRef ();
+		return kResultOk;
+	}
+};
+
+/** The controls of the next one. Its setting shows the last sample. */
+class Levels : public Half {
+public:
+	static FUnknown* create (void*) { return static_cast<IEditController*> (new Levels); }
+	tresult PLUGIN_API initialize (FUnknown* context) override {
+		tresult result = SingleComponentEffect::initialize (context);
+		parameters.addParameter (STR16 ("Level"), nullptr, 0, 0, ParameterInfo::kCanAutomate, 1);
+		return result;
+	}
+	tresult PLUGIN_API notify (IMessage* message) override {
+		double level = 0;
+		if (message->getAttributes ()->getFloat ("level", level) == kResultOk) setParamNormalized (1, level);
+		return kResultOk;
+	}
+	tresult PLUGIN_API setComponentState (IBStream*) override { return kResultOk; }
+};
+
+/** Has its controls apart, and sends them messages from the thread of the sound, as some analysers do. */
+class Teller : public Half {
+public:
+	static FUnknown* create (void*) { return static_cast<IAudioProcessor*> (new Teller); }
+	tresult PLUGIN_API queryInterface (const TUID iid, void** object) override {
+		if (!FUnknownPrivate::iidEqual (iid, IEditController::iid)) return Half::queryInterface (iid, object);
+		*object = nullptr;
+		return kNoInterface;
+	}
+	tresult PLUGIN_API getControllerClassId (TUID id) override { memcpy (id, LEVELS, sizeof (TUID)); return kResultTrue; }
+	tresult PLUGIN_API initialize (FUnknown* context) override {
+		tresult result = SingleComponentEffect::initialize (context);
+		addAudioInput (STR16 ("In"), SpeakerArr::kStereo);
+		addAudioOutput (STR16 ("Out"), SpeakerArr::kStereo);
+		return result;
+	}
+	tresult PLUGIN_API process (ProcessData& data) override {
+		if (!data.numSamples) return kResultOk;
+		for (int32 c = 0; c < 2; c++) memcpy (data.outputs[0].channelBuffers32[c], data.inputs[0].channelBuffers32[c], data.numSamples * sizeof (float));
+		if (auto message = owned (allocateMessage ())) {
+			message->setMessageID ("level");
+			message->getAttributes ()->setFloat ("level", data.inputs[0].channelBuffers32[0][data.numSamples - 1]);
+			sendMessage (message);
+		}
+		return kResultOk;
+	}
+	tresult PLUGIN_API setState (IBStream*) override { return kResultOk; }
+	tresult PLUGIN_API getState (IBStream* to) override { char none = 0; return to->write (&none, 1, nullptr); }
+};
+
 BEGIN_FACTORY_DEF ("Bloodline", "", "")
 DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B93), PClassInfo::kManyInstances, kVstAudioEffectClass, "Rude", 0, "Fx", "1.0.0", kVstVersionString, Rude::create)
 DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B94), PClassInfo::kManyInstances, kVstAudioEffectClass, "Keys", 0, "Instrument", "1.0.0", kVstVersionString, Keys::create)
 DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B95), PClassInfo::kManyInstances, kVstAudioEffectClass, "Listener", 0, "Fx", "1.0.0", kVstVersionString, Listener<false>::create)
 DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B96), PClassInfo::kManyInstances, kVstAudioEffectClass, "Mono Listener", 0, "Fx", "1.0.0", kVstVersionString, Listener<true>::create)
 DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B97), PClassInfo::kManyInstances, kVstAudioEffectClass, "Clock", 0, "Fx", "1.0.0", kVstVersionString, Clock::create)
+DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B98), PClassInfo::kManyInstances, kVstAudioEffectClass, "Teller", 0, "Fx", "1.0.0", kVstVersionString, Teller::create)
+DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B99), PClassInfo::kManyInstances, kVstComponentControllerClass, "Levels", 0, "", "1.0.0", kVstVersionString, Levels::create)
 END_FACTORY

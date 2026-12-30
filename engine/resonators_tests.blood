@@ -1,0 +1,72 @@
+namespace engine
+
+test "every starting point of the resonators leaves built-in drums about as loud as they were" {
+    for id in ["harbour-drums", "slipstream-drums"] {
+        let .Some(sound) = sounds.render(id, 120.0, 48_000.0) else { assert false; return }
+        let other = if sound.right.is_empty() { sound.left.clone() } else { sound.right.clone() }
+        let was = resonators_loudness(sound.left, other)
+        for index in 0..catalog.preset_count(catalog.RESONATORS) {
+            let .Some(d) = move fx.Device.new(catalog.RESONATORS, 48_000.0) else { assert false; return }
+            let .Some(p) = catalog.preset(catalog.RESONATORS, index) else { assert false; return }
+            for i in 0..p.values.len() { assert d.set(i.to_u32(), p.values[i]) }
+            let left = sound.left.clone()
+            let right = other.clone()
+            let at = 0u64
+            while at < left.len() {
+                let to = std.num.min(at + 512, left.len())
+                d.process(mut left[at..to], mut right[at..to])
+                at = to
+            }
+            let more = resonators_loudness(left, right) - was
+            assert left != sound.left && more > -5.0 && more < 7.0 && loudest(left) < 0.8
+        }
+    }
+}
+
+priv fn resonators_loudness(left: [f32], right: [f32]) -> f64 {
+    let .Some(m) = move meter.Meter.new(48_000.0) else { assert false; return 0.0 }
+    let at = 0u64
+    while at < left.len() {
+        let to = std.num.min(at + 4096, left.len())
+        assert m.feed(left[at..to], right[at..to])
+        at = to
+    }
+    m.read().integrated_lufs.to_f64()
+}
+
+test "resonators in a song follow a lane, sound the same at every block size and fall silent" {
+    // Two seconds with a short thump in the first. The root goes up an octave in the middle.
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 16_000.0)]), [(5.0, 0.0, catalog.RESONATORS)])
+    words[settings_at(1) + catalog.RESON_CHORD] = 4.0
+    words[settings_at(1) + catalog.RESON_ROOT] = 57.0
+    words[settings_at(1) + catalog.RESON_MIX] = 100.0
+    words[17] = 1.0
+    words[18] = 3.0
+    words.append_copy([1.0, 0.0, catalog.RESON_ROOT.to_f64(), 3.0, 0.0, 57.0, 0.99, 57.0, 1.0, 69.0])
+    let whole: Vec<f32> = []
+    for block in [128u64, 1, 37, 4096] {
+        let e = open()
+        assert e.begin_sample(1, 1, 16_000)
+        assert e.write_sample(1, 0, 0, Vec.from_fn(16_000) { i => if i % 4000 < 40 { 0.5f32 } else { 0.0 } })
+        assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+        let (l, _) = render(mut e, 16_000, block)
+        // The octave below the new root is gone in the second half.
+        assert resonators_tone(l[1000..7000], 220.0) > 0.003
+        assert resonators_tone(l[12_000..16_000], 220.0) < 0.1 * resonators_tone(l[12_000..16_000], 440.0)
+        if block == 128 { whole = l.clone() } else { for i in 0..l.len() { assert (l[i] - whole[i]).abs() < 0.001 } }
+        e.stop()
+        // The rest of the decay, down to nothing at all.
+        let (tail, _) = render(mut e, 60_000, block)
+        assert silent(tail[59_000..])
+    }
+}
+
+priv fn resonators_tone(xs: [f32], hz: f64) -> f64 {
+    let (re, im) = (0.0f64, 0.0f64)
+    for i in 0..xs.len() {
+        let (s, c) = std.f64.sin_cos(std.f64.TAU * hz * i.to_f64() / 8000.0)
+        re += xs[i].to_f64() * c
+        im += xs[i].to_f64() * s
+    }
+    2.0 * std.f64.hypot(re, im) / xs.len().to_f64()
+}

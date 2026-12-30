@@ -7,6 +7,8 @@ import { encodeWav, monoFiles, renderMix } from './wav.js'
 
 // Chunks on their way to the audio thread at once: enough to load quickly, few enough not to disturb playback.
 const CHUNKS_IN_FLIGHT = 8
+// Samples decoded ahead of the current upload, so parallel FLAC decode workers stay busy without buffering the whole song.
+const PREFETCH_AHEAD = Math.min(4, Math.max(1, globalThis.navigator?.hardwareConcurrency || 4))
 // Browsers mix these channel counts down to stereo. Of any other they keep the first two and drop the rest.
 const MIXED_BY_BROWSER = [1, 2, 4, 6]
 
@@ -112,11 +114,14 @@ export function planSender(read, post, now = () => performance.now(), later = se
     }
     const words = read(material)
     if (!words.length) return // The page has closed.
+    const nextMaterial = planMaterial(words)
+    const whole = wholePlan(words)
+    const length = words.length
     post(words, ++serial)
-    material = planMaterial(words)
-    if (wholePlan(words)) {
+    material = nextMaterial
+    if (whole) {
       lastWhole = serial
-      earliest = now() + words.length / 2000
+      earliest = now() + length / 2000
     }
   }
 
@@ -161,6 +166,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let clicks = null
   // The effect that is open in the page, or 0.
   let watching = 0
+  // What the Meters panel shows, and how the person listens.
+  let views = []
+  let ears = 0
   // The recorder's node, and what of the song it gets.
   let songTo = null
   let outlets = null
@@ -171,6 +179,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let played = null
   // The last message about effects on notes, for the next engine.
   let turning = null
+  let layering = null
   let streams = 0
   let lead = 0
   let failed = false
@@ -187,6 +196,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // The samples of the newest whole plan.
   let used = new Set()
   let uploads = Promise.resolve()
+  const prefetchQueue = []
+  let prefetching = 0
   const waiting = []
   // Count-ins that wait for an answer, by their transport number.
   const counts = new Map()
@@ -282,9 +293,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (skipping) port.postMessage({ type: 'skipLate', on: true })
     if (clicks) port.postMessage(clicks)
     if (watching) port.postMessage({ type: 'watch', device: watching })
+    if (views.length) port.postMessage({ type: 'view', sources: views })
+    if (ears) port.postMessage({ type: 'ears', way: ears })
     if (hearing.length) port.postMessage({ type: 'hear', inputs: hearing })
     if (reach.length) port.postMessage({ type: 'reach', list: reach })
     if (turning) port.postMessage(turning)
+    if (layering) port.postMessage(layering)
     // One that takes the place of another goes on at the same place in the song.
     if (position) port.postMessage({ type: 'seek', at: position, seq })
     if (failed) {
@@ -405,32 +419,74 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     })
   }
 
+  function pumpPrefetch() {
+    while (prefetching < PREFETCH_AHEAD && prefetchQueue.length) {
+      const entry = prefetchQueue.shift()
+      if (sent.get(entry.id) !== entry.token) continue
+      entry.started = true
+      entry.promise = load(entry.id, entry.rate)
+      entry.promise.catch(() => {})
+      prefetching++
+    }
+  }
+
   function sendPlan(plan, serial) {
-    const waitForRooms = wholePlan(plan) && plan[11] > 0
-    port.postMessage({ type: 'plan', words: plan, serial, waitForRooms })
-    if (!wholePlan(plan)) return
-    if (cells !== plan[19] > 0) {
+    const whole = wholePlan(plan)
+    const waitForRooms = whole && plan[11] > 0
+    const hasCells = whole ? plan[19] > 0 : false
+    const samples = whole ? planSamples(plan) : null
+    const transfer = plan && plan.buffer instanceof ArrayBuffer && plan.byteOffset === 0 && plan.byteLength === plan.buffer.byteLength
+      ? [plan.buffer]
+      : []
+    port.postMessage({ type: 'plan', words: plan, serial, waitForRooms }, transfer)
+    if (!whole) return
+    if (cells !== hasCells) {
       cells = !cells
       // It may ask for another plan.
       queueMicrotask(() => onCells(cells))
     }
-    used = new Set(planSamples(plan))
+    used = new Set(samples)
     for (const id of used) {
       if (sent.has(id)) continue
       const token = {}
       sent.set(id, token)
+      const entry = { id, token, rate: context.sampleRate, started: false, promise: null }
+      prefetchQueue.push(entry)
       uploads = uploads
-        .then(() => upload(id, () => sent.get(id) === token))
+        .then(() => upload(id, () => sent.get(id) === token, entry))
         .catch((error) => report(`An audio file could not be loaded: ${error.message}`))
     }
     // Keep the old room while a newly selected file is being read from storage.
     const target = port
     if (waitForRooms) uploads.then(() => target.postMessage({ type: 'roomsReady', serial }))
+    pumpPrefetch()
   }
 
-  async function upload(id, current) {
-    if (!current()) return
-    const sample = await load(id, context.sampleRate)
+  async function upload(id, current, entry) {
+    if (!current()) {
+      if (entry?.started) {
+        prefetching--
+        pumpPrefetch()
+      }
+      return
+    }
+    let sample
+    if (entry) {
+      if (!entry.started) {
+        entry.started = true
+        entry.promise = load(id, entry.rate)
+        entry.promise.catch(() => {})
+        prefetching++
+      }
+      try {
+        sample = await entry.promise
+      } finally {
+        prefetching--
+        pumpPrefetch()
+      }
+    } else {
+      sample = await load(id, context.sampleRate)
+    }
     if (!current()) return
     if (!sample) throw Error('it is missing from storage, so its clips are silent')
     const { channels } = sample
@@ -525,8 +581,24 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage(turning)
     },
 
+    /** Has other tracks sound with the keys for a track, as `app_layers` writes them. */
+    layers(track, words) {
+      layering = { type: 'layers', track, words }
+      port?.postMessage(layering)
+    },
+
+    /** Moves the finger on one key. See `bl_express`. */
+    express(track, pitch, bend, brightness, pressure) {
+      sendLive({ type: 'express', track, pitch, bend, brightness, pressure })
+    },
+
     wheels(track, bend, modulation, pressure) {
       sendLive({ type: 'wheels', track, bend, modulation, pressure })
+    },
+
+    /** Tells an instrument about the sustain pedal, from 0 to 1. See `bl_pedal`. */
+    pedal(track, value) {
+      sendLive({ type: 'pedal', track, value })
     },
 
     /**
@@ -631,6 +703,18 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage({ type: 'watch', device })
     },
 
+    /** Measures these tracks, 0 for the main track, `anew` from nothing. The reports then have `views`. See `bl_view`. */
+    view(sources, anew) {
+      views = sources
+      port?.postMessage({ type: 'view', sources, anew })
+    },
+
+    /** What the ears get, by its place in web/ears.js. Exports and recordings stay as they are. */
+    listenAs(way) {
+      ears = way
+      port?.postMessage({ type: 'ears', way })
+    },
+
     /** Replaces the arrangement and loads the samples it is the first to use. */
     planChanged() {
       changed = true
@@ -671,6 +755,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     dropSamples() {
       for (const id of sent.keys()) port.postMessage({ type: 'drop', id })
       sent.clear()
+      prefetchQueue.length = 0
     },
 
     running: () => context?.state === 'running' && !failed,
@@ -702,7 +787,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     },
 
     /** Renders the arrangement as fast as it can. `missing` counts samples that could not be found. */
-    async bounce(words) {
+    async bounce(words, span) {
       try {
         const rate = ensureContext().sampleRate
         const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
@@ -721,7 +806,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
             await breathe()
           }
         }
-        const mix = await renderMix(engine, words, rate)
+        const mix = await renderMix(engine, words, rate, span)
         return { wav: new Blob(await encodeWav(mix, rate), { type: 'audio/wav' }), peak: mix.peak, missing }
       } catch (error) {
         // This engine is separate from playback. Keep the live worklet running.

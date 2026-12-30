@@ -1,0 +1,130 @@
+namespace fx
+
+/// Only the cloud, of short even grains right behind the sound, unless the settings say otherwise.
+priv fn cloud(rate: f32, settings: [(u64, f64)]) -> Device {
+    let all: Vec<(u64, f64)> = [
+        (catalog.GRAINS_MIX, 100.0), (catalog.GRAINS_POSITION, 0.0), (catalog.GRAINS_SPREAD, 0.0), (catalog.GRAINS_PAN, 0.0), (catalog.GRAINS_TIMING, 0.0)
+    ]
+    for s in settings { all.push(s) }
+    device(GRAINS, rate, all)
+}
+
+priv fn sounding(d: Device) -> u64 { match d.unit { .GrainCloud(u) => u.grains.len(), _ => 0 } }
+
+test "in time, a grain starts on the frame of every step, also when the tempo changes, with any block" {
+    let set: [(u64, f64); 2] = [(catalog.GRAINS_LENGTH, 10.0), (catalog.GRAINS_IN_TIME, 2.0)]
+    let first: Vec<f32> = []
+    for block in [4096u64, 128, 7] {
+        let d = cloud(RATE, set)
+        let left = Vec.filled(60_000, 0.5f32)
+        let right = left.clone()
+        // Eighths are 12,000 frames at 120 bpm up to beat 1, and 6,000 at 240 from there.
+        let at = 0u64
+        while at < 60_000 {
+            let end = std.num.min(at + block, if at < 24_000 { 24_000 } else { 60_000 })
+            let (beat, bpm) = if at < 24_000 { (at.to_f64() / 24_000.0, 120.0f64) } else { (1.0 + (at - 24_000).to_f64() / 12_000.0, 240.0f64) }
+            d.process_at(mut left[at..end], mut right[at..end], beat, bpm)
+            at = end
+        }
+        for i in 0..60_000u64 {
+            let since = if i < 24_000 { i % 12_000 } else { i % 6_000 }
+            // The first grain of all finds nothing recorded, and the window is 0 at both ends.
+            if i > 480 { assert (left[i] > 0.0) == (since > 0 && since < 479) }
+        }
+        if first.is_empty() { first = left.clone() } else { assert left == first }
+    }
+    assert !first.is_empty()
+}
+
+test "as many grains sound as length and density ask for, and never more than 64" {
+    for (length, density, least, most) in [(100.0f64, 20.0f64, 1u64, 3u64), (200.0f64, 100.0f64, 18u64, 22u64), (500.0f64, 200.0f64, 60u64, 64u64)] {
+        for uneven in [0.0f64, 100.0] {
+            let d = cloud(RATE, [(catalog.GRAINS_LENGTH, length), (catalog.GRAINS_DENSITY, density), (catalog.GRAINS_TIMING, uneven)])
+            let sum = 0u64
+            for i in 0..200u64 {
+                let (l, r) = (noise(480, 0.5, i + 1), silence(480))
+                d.process(mut l, mut r)
+                assert sounding(d) <= 64
+                if i >= 100 { sum += sounding(d) }
+            }
+            assert sum / 100 >= least && sum / 100 <= most
+        }
+    }
+}
+
+test "grains bring back the sound from their position" {
+    // One burst; grains of 10 ms that begin 0.5 s back can only hear it 0.5 s later.
+    let d = cloud(RATE, [(catalog.GRAINS_LENGTH, 10.0), (catalog.GRAINS_DENSITY, 200.0), (catalog.GRAINS_POSITION, 0.5)])
+    let x = silence(48_000)
+    for i in 1000..3000u64 { x[i] = 0.5 }
+    let (l, _) = both(mut d, x)
+    assert peak(l[0..24_990]) == 0.0 && peak(l[25_500..26_900]) > 0.45 && peak(l[27_010..]) == 0.0
+}
+
+test "the pitch moves by semitones, and a scale keeps the spread to its steps" {
+    let tone = sine(96_000, 440.0, 0.5, 48_000.0)
+    for (semitones, hz) in [(0.0f64, 440.0f64), (12.0f64, 880.0f64), (7.0f64, 659.2551f64), (-12.0f64, 220.0f64)] {
+        for backwards in [0.0f64, 100.0] {
+            let d = cloud(RATE, [(catalog.GRAINS_LENGTH, 400.0), (catalog.GRAINS_DENSITY, 5.0), (catalog.GRAINS_PITCH, semitones), (catalog.GRAINS_REVERSE, backwards)])
+            let (l, _) = both(mut d, tone)
+            let window = l[48_000..]
+            let here = spectrum_at(window, hz, 48_000.0) + spectrum_at(window, hz + 2.5, 48_000.0) + spectrum_at(window, hz - 2.5, 48_000.0)
+            for other in [220.0f64, 440.0, 659.2551, 880.0] { if other != hz { assert here > 20.0 * spectrum_at(window, other, 48_000.0) } }
+        }
+    }
+    // Octaves of 440 Hz only: nothing at the tritone or the fifth.
+    let d = cloud(RATE, [(catalog.GRAINS_LENGTH, 400.0), (catalog.GRAINS_DENSITY, 40.0), (catalog.GRAINS_PITCH_SPREAD, 12.0), (catalog.GRAINS_SCALE, 6.0), (catalog.GRAINS_SPREAD, 0.3)])
+    let (l, _) = both(mut d, tone)
+    let window = l[48_000..]
+    let octave = spectrum_at(window, 880.0, 48_000.0) + spectrum_at(window, 878.0, 48_000.0) + spectrum_at(window, 882.0, 48_000.0)
+    for hz in [554.4f64, 622.3, 659.3] { assert octave > 10.0 * spectrum_at(window, hz, 48_000.0) }
+}
+
+priv fn frozen_minute() -> Vec<f32> {
+    let d = cloud(16_000.0, [(catalog.GRAINS_LENGTH, 300.0), (catalog.GRAINS_DENSITY, 60.0), (catalog.GRAINS_POSITION, 0.2), (catalog.GRAINS_SPREAD, 0.5), (catalog.GRAINS_FEEDBACK, 50.0)])
+    let _ = both(mut d, noise(32_000, 0.5, 3))
+    assert d.set(catalog.GRAINS_FREEZE.to_u32(), 1.0)
+    both(mut d, silence(960_000)).0
+}
+
+test "a frozen cloud stays for a minute at a steady level, takes in nothing new, and is the same every time" {
+    let l = frozen_minute()
+    let first = power(l[0..160_000])
+    for k in 0..6u64 {
+        let now = power(l[k * 160_000..(k + 1) * 160_000])
+        assert std.f64.abs(db(std.f64.sqrt(now / first))) < 1.5
+    }
+    assert power(l[0..160_000]) / 160_000.0 > 0.001
+    assert frozen_minute() == l
+}
+
+test "frozen from the start, it catches the first four seconds of sound and then no more" {
+    let d = cloud(8000.0, [(catalog.GRAINS_FREEZE, 1.0), (catalog.GRAINS_POSITION, 0.5), (catalog.GRAINS_LENGTH, 50.0)])
+    let _ = both(mut d, silence(20_000))
+    let _ = both(mut d, Vec.filled<f32>(32_100, 0.5))
+    let (l, _) = both(mut d, Vec.filled<f32>(40_000, -0.5))
+    for x in l[1000..] { assert x >= 0.0 }
+    assert peak(l[30_000..]) > 0.4
+    // Let go, it hears the present again.
+    assert d.set(catalog.GRAINS_FREEZE.to_u32(), 0.0)
+    let (after, _) = both(mut d, Vec.filled<f32>(16_000, -0.5))
+    for x in after[8000..] { assert x <= 0.0 }
+}
+
+priv fn at_the_ends(rate: f32, scale: f64) {
+    for high in [false, true] {
+        let set: Vec<(u64, f64)> = []
+        let list = params(GRAINS)
+        for i in 0..list.len() { set.push((i, if high { list[i].max } else { list[i].min })) }
+        set[catalog.GRAINS_SCALE].1 = scale
+        set[catalog.GRAINS_IN_TIME].1 = 0.0
+        set[catalog.GRAINS_MIX].1 = 100.0
+        let d = device(GRAINS, rate, set)
+        let (l, r) = both(mut d, noise(10 * rate.to_u64(), 1.0, 8))
+        assert peak(l) > 0.01 && peak(l) < 40.0 && peak(r) < 40.0
+    }
+}
+
+test "ten seconds of loud noise stay in bounds with everything at its ends, at 44.1 kHz" { at_the_ends(44_100.0, 0.0) }
+test "ten seconds of loud noise stay in bounds with everything at its ends, at 48 kHz" { at_the_ends(48_000.0, 2.0) }
+test "ten seconds of loud noise stay in bounds with everything at its ends, at 96 kHz" { at_the_ends(96_000.0, 0.0) }
