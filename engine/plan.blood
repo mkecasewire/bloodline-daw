@@ -16,22 +16,33 @@ pub const PLAN_TRACK: u32 = 5
 /// A clip is invalid or names a track that does not exist.
 pub const PLAN_CLIP: u32 = 6
 
-/// Devices, parameters and device samples are not supported yet.
+/// A device is invalid, out of order or has the wrong settings.
 pub const PLAN_DEVICE: u32 = 7
-/// Groups and sends are not supported yet.
+/// A group, return or send has invalid routing.
 pub const PLAN_ROUTING: u32 = 8
-/// Notes are not supported yet.
+/// A note is invalid, out of order or on a group or return.
 pub const PLAN_NOTE: u32 = 9
-/// Automation is not supported yet.
+/// A lane, target or point is invalid.
 pub const PLAN_AUTOMATION: u32 = 10
 /// The engine needs a whole plan.
 pub const PLAN_MATERIAL: u32 = 11
+/// A cell of the clip launcher is invalid.
+pub const PLAN_CELL: u32 = 12
 
 priv const HEADER_WORDS: u64 = 20
 priv const TRACK_WORDS: u64 = 6
+priv const SEND_WORDS: u64 = 4
 priv const CLIP_WORDS: u64 = 9
+priv const NOTE_WORDS: u64 = 4
+priv const DEVICE_WORDS: u64 = 6
+priv const CELL_WORDS: u64 = 10
 priv const MAX_TRACKS: u64 = 256
+/// 64 rows of them.
+priv const MAX_CELLS: u64 = 16_384
+priv const MAX_SENDS: u64 = 1024
 priv const MAX_CLIPS: u64 = 10_000
+priv const MAX_DEVICES: u64 = 512
+priv const MAX_CHAIN: u64 = 16
 /// The longest time the engine accepts anywhere, in seconds (about 11 days).
 priv const MAX_SECONDS: f64 = 1_000_000.0
 priv const MAX_GAIN: f64 = 100.0
@@ -43,24 +54,68 @@ priv const DECLICK_S: f64 = 0.001
 @derive(Copy, Eq)
 priv struct TrackSpec {
     id: u64
+    /// Stored controls before mute and panning.
+    gain: f32 = 1.0
+    pan: f32 = 0.0
     left: f32
     right: f32
+    audible: bool
+    kind: u64
+    out: u64
 }
 
-/// One clip in frames. `offset` counts from the start of the sample.
+@derive(Copy, Eq)
+priv struct Send {
+    id: u64
+    from: u64
+    to: u64
+    gain: f32
+    /// Original index in the plan, before grouping by source.
+    row: u64
+}
+
+/// One effect or instrument. Its settings are `count` values from `first` in `Plan.params`, its recordings `slots`
+/// ids from `first_slot` in `Plan.device_samples`.
+@derive(Copy, Eq)
+priv struct DeviceSpec {
+    id: u64
+    owner: u64
+    instrument: bool
+    /// Whether it follows its key after the effects there.
+    key_after: bool
+    kind: u32
+    first: u64
+    count: u64
+    first_slot: u64
+    slots: u64
+    /// The track whose sound a compressor follows, or `NO_UNIT` for its own.
+    key: u64
+}
+
+/// Fastest a clip can play its sample; the slowest is one over it. A clip at a quarter to four times its own tempo can
+/// play audio that was stretched for another.
+priv const MAX_SPEED: f64 = 16.0
+
+/// One clip in frames. `offset` counts from the start of the sample. `track` is the number of tracks for the main track.
+/// On a group, a return or the main track it stands in for all that reaches it.
 @derive(Copy, Eq)
 priv struct Clip {
     track: u64
     sample: u32
+    gain: f32
     start: u64
     end: u64
     offset: u64
-    gain: f32
     fade_in: u64
     fade_out: u64
+    /// Fades along a sine, so that two different sounds keep their level in a crossfade.
+    curved_in: bool = false
+    curved_out: bool = false
     /// Continues the clip before or after it without a gap, as the halves of a split clip do.
     joined_in: bool = false
     joined_out: bool = false
+    /// Frames of the sample in one frame of the song. Ten minutes on, rounding has moved it by two frames at most.
+    speed: f32 = 1.0
 }
 
 priv struct Plan {
@@ -74,8 +129,21 @@ priv struct Plan {
     loop_end: u64 = 0
     gain: f32 = 1.0
     tracks: Vec<TrackSpec>
+    /// Sorted by owner, then chain order.
+    devices: Vec<DeviceSpec> = []
+    params: Vec<f64> = []
+    device_samples: Vec<u32> = []
+    sends: Vec<Send> = []
+    /// Every track after those it gets sound or a key from.
+    order: Vec<u64> = []
     /// Sorted by track, then start.
     clips: Vec<Clip>
+    /// Sorted by track, then start. Those of track `i` are rows `note_rows[i]..note_rows[i + 1]`.
+    notes: Vec<Note> = []
+    note_rows: Vec<u64> = []
+    /// Sorted by what, index and parameter, with the points left in plan order.
+    lanes: Vec<Lane> = []
+    points: Vec<Point> = []
 }
 
 priv fn in_range(x: f64, lo: f64, hi: f64) -> bool { x >= lo && x <= hi }
@@ -94,25 +162,49 @@ priv fn flag(x: f64) -> Option<bool> {
     if x == 0.0 { .Some(false) } else if x == 1.0 { .Some(true) } else { .None }
 }
 
+/// Exactly unity in the centre, so an untouched track passes through bit for bit.
+priv fn stereo_levels(gain: f32, pan: f32, audible: bool) -> (f32, f32) {
+    if !audible { return (0.0, 0.0) }
+    if pan == 0.0 { return (gain, gain) }
+    let (l, r) = audio.equal_power_pan(pan)
+    (gain * l, gain * r)
+}
+
 /// Reads either form of plan, or says which error code refuses it.
 priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     if words.len() < HEADER_WORDS { return .Err(PLAN_LENGTH) }
     if words[0] != 2.0 { return .Err(PLAN_VERSION) }
     let .Some(track_count) = whole(words[8], MAX_TRACKS) else { return .Err(PLAN_HEADER) }
-    if words[9] != 0.0 || words[10] != 0.0 || words[11] != 0.0 { return .Err(PLAN_DEVICE) }
-    if words[12] != 0.0 { return .Err(PLAN_ROUTING) }
+    let .Some(device_count) = whole(words[9], MAX_DEVICES) else { return .Err(PLAN_DEVICE) }
+    // No kind comes near these per device; the exact numbers are checked below.
+    let .Some(param_count) = whole(words[10], device_count * 1024) else { return .Err(PLAN_DEVICE) }
+    let .Some(device_sample_count) = whole(words[11], device_count * 1024) else { return .Err(PLAN_DEVICE) }
+    let .Some(send_count) = whole(words[12], MAX_SENDS) else { return .Err(PLAN_ROUTING) }
+    // Each send needs a source and a distinct return.
+    if send_count > 0 && track_count < 2 { return .Err(PLAN_ROUTING) }
     let .Some(material) = whole(words[13], 9_007_199_254_740_991) else { return .Err(PLAN_HEADER) }
     let .Some(full) = flag(words[14]) else { return .Err(PLAN_HEADER) }
     let .Some(clip_count) = whole(words[15], MAX_CLIPS) else { return .Err(PLAN_HEADER) }
-    if words[16] != 0.0 { return .Err(PLAN_NOTE) }
-    if words[17] != 0.0 || words[18] != 0.0 { return .Err(PLAN_AUTOMATION) }
-    if material == 0 || words[19] != 0.0 || (!full && clip_count != 0) { return .Err(PLAN_HEADER) }
-    let notes_at = HEADER_WORDS + track_count * TRACK_WORDS + clip_count * CLIP_WORDS
-    let counts = if full { track_count } else { 0 }
-    if words.len() != notes_at + counts {
+    let .Some(note_count) = whole(words[16], MAX_NOTES) else { return .Err(PLAN_NOTE) }
+    let .Some(lane_count) = whole(words[17], MAX_LANES) else { return .Err(PLAN_AUTOMATION) }
+    let .Some(point_count) = whole(words[18], MAX_POINTS) else { return .Err(PLAN_AUTOMATION) }
+    if point_count < lane_count || (lane_count == 0 && point_count != 0) { return .Err(PLAN_AUTOMATION) }
+    let .Some(cell_count) = whole(words[19], MAX_CELLS) else { return .Err(PLAN_CELL) }
+    let material_rows = clip_count + note_count + lane_count + point_count + cell_count
+    if material == 0 || (!full && material_rows != 0) { return .Err(PLAN_HEADER) }
+    let devices_at = HEADER_WORDS + track_count * TRACK_WORDS
+    let params_at = devices_at + device_count * DEVICE_WORDS
+    let device_samples_at = params_at + param_count
+    let sends_at = device_samples_at + device_sample_count
+    let clips_at = sends_at + send_count * SEND_WORDS
+    let counts_at = clips_at + clip_count * CLIP_WORDS
+    let notes_at = counts_at + if full { track_count } else { 0 }
+    let lanes_at = notes_at + note_count * NOTE_WORDS
+    let points_at = lanes_at + lane_count * LANE_WORDS
+    let cells_at = points_at + point_count * POINT_WORDS
+    if words.len() != cells_at + cell_count * CELL_WORDS {
         return .Err(PLAN_LENGTH)
     }
-    if words[notes_at..].any({ n => n != 0.0 }) { return .Err(PLAN_NOTE) }
     let .Some(beats_per_bar) = whole(words[2], 64) else { return .Err(PLAN_HEADER) }
     let .Some(metronome) = flag(words[3]) else { return .Err(PLAN_HEADER) }
     let .Some(looping) = flag(words[4]) else { return .Err(PLAN_HEADER) }
@@ -124,28 +216,99 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     }
     if looping && words[6] < words[5] { return .Err(PLAN_HEADER) }
 
+    let ids = std.Set.with_capacity<u64>(track_count + device_count + send_count)
     let tracks: Vec<TrackSpec> = Vec.with_capacity(track_count)
     for i in 0..track_count {
         let t = words[HEADER_WORDS + i * TRACK_WORDS..]
-        if t[4] != 0.0 || t[5] != words[8] { return .Err(PLAN_ROUTING) }
+        let .Some(kind) = whole(t[4], 2) else { return .Err(PLAN_ROUTING) }
+        let .Some(out) = whole(t[5], track_count) else { return .Err(PLAN_ROUTING) }
+        // Earlier groups only, so reverse traversal visits every member before its parent.
+        if out != track_count && (kind == 2 || out >= i || tracks[out].kind != 1) {
+            return .Err(PLAN_ROUTING)
+        }
         let .Some(id) = whole(t[0], 9_007_199_254_740_991) else { return .Err(PLAN_TRACK) }
         let .Some(audible) = flag(t[3]) else { return .Err(PLAN_TRACK) }
         if !in_range(t[1], 0.0, MAX_GAIN) || !in_range(t[2], -1.0, 1.0) { return .Err(PLAN_TRACK) }
-        if tracks.any({ other => other.id == id }) { return .Err(PLAN_TRACK) }
-        let gain: f32 = if audible { t[1].to_f32() } else { 0.0 }
-        // Exactly 1 in the centre, so an untouched track passes through bit for bit.
-        let (l, r) = if t[2] == 0.0 { (1.0f32, 1.0f32) } else { audio.equal_power_pan(t[2].to_f32()) }
-        tracks.push(TrackSpec { id, left: gain * l, right: gain * r })
+        if !ids.insert(id) { return .Err(PLAN_TRACK) }
+        let gain = t[1].to_f32()
+        let pan = t[2].to_f32()
+        let (left, right) = stereo_levels(gain, pan, audible)
+        tracks.push(TrackSpec { id, gain, pan, left, right, audible, kind, out })
     }
+
+    let params = words[params_at..device_samples_at]
+    let devices: Vec<DeviceSpec> = Vec.with_capacity(device_count)
+    let device_samples: Vec<u32> = Vec.with_capacity(device_sample_count)
+    let param_at = 0u64
+    let sample_at = 0u64
+    let in_chain = 0u64
+    for i in 0..device_count {
+        let d = words[devices_at + i * DEVICE_WORDS..]
+        let .Some(id) = whole(d[0], 9_007_199_254_740_991) else { return .Err(PLAN_DEVICE) }
+        let .Some(owner) = whole(d[1], track_count) else { return .Err(PLAN_DEVICE) }
+        let .Some(role) = whole(d[2], 1 + 2 * track_count) else { return .Err(PLAN_DEVICE) }
+        let instrument = role == 1
+        let key = if role > 1 { (role - 2) / 2 } else { NO_UNIT }
+        let .Some(code) = whole(d[3], 4_294_967_295) else { return .Err(PLAN_DEVICE) }
+        let kind = code.to_u32()
+        if kind == catalog.GLITCH && !in_range(words[1], 20.0, 400.0) { return .Err(PLAN_DEVICE) }
+        if id == 0 || !ids.insert(id) { return .Err(PLAN_DEVICE) }
+        let first = i == 0 || devices[i - 1].owner != owner
+        if i > 0 && owner < devices[i - 1].owner { return .Err(PLAN_DEVICE) }
+        if first { in_chain = 0 }
+        if instrument {
+            let plays = owner < track_count && tracks[owner].kind == 0
+            if !first || !plays || !catalog.is_instrument(kind) { return .Err(PLAN_DEVICE) }
+        } else {
+            in_chain += 1
+            if in_chain > MAX_CHAIN || !catalog.is_effect(kind) { return .Err(PLAN_DEVICE) }
+            if key != NO_UNIT && !catalog.takes_key(kind) { return .Err(PLAN_DEVICE) }
+        }
+        let count = catalog.param_count(kind).to_u64()
+        let slots = catalog.sample_count(kind).to_u64()
+        if d[4] != count.to_f64() || d[5] != slots.to_f64() { return .Err(PLAN_DEVICE) }
+        if count > param_count - param_at || slots > device_sample_count - sample_at { return .Err(PLAN_DEVICE) }
+        for k in 0..count {
+            let .Some(p) = catalog.param(kind, k.to_u32()) else { return .Err(PLAN_DEVICE) }
+            if !p.accepts(params[param_at + k]) { return .Err(PLAN_DEVICE) }
+        }
+        for k in 0..slots {
+            let .Some(s) = whole(words[device_samples_at + sample_at + k], 4_294_967_295) else { return .Err(PLAN_DEVICE) }
+            device_samples.push(s.to_u32())
+        }
+        devices.push(DeviceSpec { id, owner, instrument, kind, first: param_at, count, first_slot: sample_at, slots, key, key_after: role > 1 && role % 2 == 1 })
+        param_at += count
+        sample_at += slots
+    }
+    if param_at != param_count || sample_at != device_sample_count { return .Err(PLAN_DEVICE) }
+
+    let sends: Vec<Send> = Vec.with_capacity(send_count)
+    let pairs = std.Set.with_capacity<u64>(send_count)
+    for row in 0..send_count {
+        let s = words[sends_at + row * SEND_WORDS..]
+        let .Some(id) = whole(s[0], 9_007_199_254_740_991) else { return .Err(PLAN_ROUTING) }
+        let .Some(from) = whole(s[1], track_count - 1) else { return .Err(PLAN_ROUTING) }
+        let .Some(to) = whole(s[2], track_count - 1) else { return .Err(PLAN_ROUTING) }
+        if id == 0 || !ids.insert(id) || !pairs.insert(from * track_count + to) { return .Err(PLAN_ROUTING) }
+        if tracks[from].kind == 2 || tracks[to].kind != 2 || !in_range(s[3], 0.0, MAX_GAIN) {
+            return .Err(PLAN_ROUTING)
+        }
+        sends.push(Send { id, from, to, gain: s[3].to_f32(), row })
+    }
+    sends.sort_by { a, b => a.from.cmp(b.from) }
+    let .Some(order) = run_order(tracks, sends, devices) else { return .Err(PLAN_ROUTING) }
 
     let clips: Vec<Clip> = Vec.with_capacity(clip_count)
     for i in 0..clip_count {
-        let c = words[HEADER_WORDS + track_count * TRACK_WORDS + i * CLIP_WORDS..]
+        let c = words[clips_at + i * CLIP_WORDS..]
         let .Some(track) = whole(c[0], MAX_TRACKS) else { return .Err(PLAN_CLIP) }
         let .Some(sample) = whole(c[1], 4_294_967_295) else { return .Err(PLAN_CLIP) }
-        if c[8] != 1.0 || track >= track_count || !in_range(c[5], 0.0, MAX_GAIN) { return .Err(PLAN_CLIP) }
-        for k in [2u64, 3, 4, 6, 7] {
+        if !in_range(c[8], 1.0 / MAX_SPEED, MAX_SPEED) || track > track_count || !in_range(c[5], 0.0, MAX_GAIN) { return .Err(PLAN_CLIP) }
+        for k in [2u64, 3, 4] {
             if !in_range(c[k], 0.0, MAX_SECONDS) { return .Err(PLAN_CLIP) }
+        }
+        for k in [6u64, 7] {
+            if !in_range(c[k], -MAX_SECONDS, MAX_SECONDS) { return .Err(PLAN_CLIP) }
         }
         let start = to_frame(c[2], rate)
         // Rounding the end rather than the length lets neighbouring clips meet exactly.
@@ -157,12 +320,21 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
             end
             offset: to_frame(c[3], rate)
             gain: c[5].to_f32()
-            fade_in: std.num.min(to_frame(c[6], rate), end - start)
-            fade_out: std.num.min(to_frame(c[7], rate), end - start)
+            fade_in: std.num.min(to_frame(c[6].abs(), rate), end - start)
+            fade_out: std.num.min(to_frame(c[7].abs(), rate), end - start)
+            curved_in: c[6] < 0.0
+            curved_out: c[7] < 0.0
+            speed: c[8].to_f32()
         })
     }
     clips.sort_by { a, b => if a.track != b.track { a.track.cmp(b.track) } else { a.start.cmp(b.start) } }
     join_clips(mut clips)
+    let .Some((notes, note_rows)) = read_notes(words[counts_at..notes_at], words[notes_at..lanes_at], tracks, rate) else {
+        return .Err(PLAN_NOTE)
+    }
+
+    let .Some((lanes, points)) = read_automation(words[lanes_at..points_at], words[points_at..cells_at], track_count, devices, sends)
+        else { return .Err(PLAN_AUTOMATION) }
 
     let loop_start = to_frame(words[5], rate)
     let shortest = std.num.max(1, to_frame(MIN_LOOP_S, rate))
@@ -176,22 +348,35 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         loop_end: if looping { std.num.max(to_frame(words[6], rate), loop_start + shortest) } else { 0 }
         gain: words[7].to_f32()
         tracks: move tracks
+        devices: move devices
+        params: params.to_vec()
+        device_samples: move device_samples
+        sends: move sends
+        order: move order
         clips: move clips
+        notes: move notes
+        note_rows: move note_rows
+        lanes: move lanes
+        points: move points
     })
 }
+
+// Frames of the sample in `frames` of the song.
+priv fn played(frames: u64, speed: f32) -> u64 { if speed == 1.0 { frames } else { std.f64.round(frames.to_f64() * speed.to_f64()).to_u64() } }
 
 /// Marks clips that carry straight on from one another, so cutting a clip in two stays inaudible.
 priv fn join_clips(mut clips: Vec<Clip>) {
     for i in 0..clips.len() {
         let a = clips[i]
         if a.fade_out > 0 || a.end == a.start { continue }
-        let next = a.offset + (a.end - a.start)
+        let next = a.offset + played(a.end - a.start, a.speed)
+        let slack = std.f32.ceil(a.speed).to_u64()
         for j in i + 1..clips.len() {
             let b = clips[j]
             if b.track != a.track || b.start > a.end { break }
-            // Seconds round to frames separately, so the halves may disagree by one.
-            let meets = b.offset <= next + 1 && next <= b.offset + 1
-            if b.start == a.end && b.sample == a.sample && b.gain == a.gain && meets && b.fade_in == 0 && !b.joined_in {
+            // Seconds round to frames separately, so the halves may disagree by one frame of the song.
+            let meets = b.offset <= next + slack && next <= b.offset + slack
+            if b.start == a.end && b.sample == a.sample && b.speed == a.speed && b.gain == a.gain && meets && b.fade_in == 0 && !b.joined_in {
                 clips[i].joined_out = true
                 clips[j].joined_in = true
                 break

@@ -1,0 +1,160 @@
+/// Automation of a track, and the envelopes inside its clips.
+namespace ableton
+
+priv const MAX_POINTS: u64 = 200000
+priv const MAX_TARGETS: u64 = 256
+// Later than any beat this reader accepts.
+priv const FAR: f64 = 1000000.0
+
+/// A point of a curve. Between two points the value runs in a straight line; two at one time are a jump.
+@derive(Copy, Eq)
+pub struct Point { pub time: f64, pub value: f64 }
+
+/// A curve inside a clip. `target` is `volume`, `pan`, `send 1` and so on for the track's mixer; `clip volume`,
+/// `clip transposition`, `clip grain size`, `clip flux` and `clip offset` for the clip; `controller 0` and so on for MIDI,
+/// in Live's own numbering; and empty for anything else. A `relative` curve changes the setting instead of replacing it.
+@derive(Eq)
+pub struct Envelope { pub target: str, pub relative: bool, pub points: Vec<Point> }
+
+/// Where a clip lies, in beats: `start` and `length` on the timeline; `offset`, where playing begins, and the loop in the
+/// clip's own content. The content of an audio clip that is not warped is counted in seconds.
+@derive(Copy, Eq)
+pub struct Place {
+    pub start: f64
+    pub length: f64
+    pub offset: f64
+    pub loop_on: bool
+    pub loop_start: f64
+    pub loop_end: f64
+}
+
+/// The envelopes of an audio clip, whose audio is among the track's `clips`, once for each time round its loop.
+@derive(Eq)
+pub struct ClipMoves { pub name: str, pub place: Place, pub envelopes: Vec<Envelope> }
+
+struct Target { id: str, name: str, relative: bool }
+
+// `.None` for a clip without length or far outside a song.
+pub fn Reader.place(r: Reader, clip: u32) -> Option<Place> {
+    let start = r.doc.num(clip, "CurrentStart") ?? 0.0
+    let end = r.doc.num(clip, "CurrentEnd") ?? 0.0
+    if !(end > start) || start.abs() > FAR || end > FAR { return .None }
+    let from = std.f64.clamp(r.doc.num(clip, "Loop/LoopStart") ?? 0.0, -FAR, FAR)
+    let to = std.f64.clamp(r.doc.num(clip, "Loop/LoopEnd") ?? 0.0, -FAR, FAR)
+    let ahead = std.f64.clamp(r.doc.num(clip, "Loop/StartRelative") ?? 0.0, -FAR, FAR)
+    .Some(Place {
+        start, length: end - start, offset: from + ahead
+        loop_on: r.doc.on(clip, "Loop/LoopOn") && to > from, loop_start: from, loop_end: to
+    })
+}
+
+// The points of an envelope from the time `from` on. Live puts a first event long before the song, which holds the
+// value until the next one; it becomes a point at `from`.
+pub fn Reader.points(mut r: Reader, envelope: u32, from: f64) -> Vec<Point> {
+    let made: Vec<Point> = []
+    let last: Option<Point> = .None
+    let events = r.doc.find(envelope, "Automation/Events")
+    if events == 0 { return made }
+    let e = r.doc.first(events)
+    while e != 0 {
+        let node = e
+        e = r.doc.next(e)
+        let .Some(time) = number(r.doc.attr(node, "Time")) else { continue }
+        let .Some(raw) = setting(r.doc.attr(node, "Value")) else { continue }
+        let p = Point { time, value: std.f64.clamp(raw, -1000000000.0, 1000000000.0) }
+        let before = last
+        if time > FAR || (before is .Some(b) && time < b.time) { continue }
+        last = .Some(p)
+        if time < from { continue }
+        if r.points_read >= MAX_POINTS {
+            r.set.cut_short = true
+            return made
+        }
+        if made.is_empty() && time > from && before is .Some(b) {
+            r.points_read += 1
+            made.push(Point { time: from, value: b.value + (p.value - b.value) * ((from - b.time) / (time - b.time)) })
+        }
+        r.points_read += 1
+        made.push(p)
+    }
+    if made.is_empty() && last is .Some(b) { made.push(Point { time: from, value: b.value }) }
+    made
+}
+
+// A switch counts as 1 or 0.
+priv fn setting(text: str) -> Option<f64> {
+    if text == "true" { return .Some(1.0) }
+    if text == "false" { return .Some(0.0) }
+    number(text)
+}
+
+// The points for a setting of a track, each value kept between `low` and `high`.
+pub fn Reader.moves(mut r: Reader, track: u32, setting: u32, low: f64, high: f64) -> Vec<Point> {
+    let id = r.doc.attr(r.doc.child(setting, "AutomationTarget"), "Id")
+    if id.is_empty() { return [] }
+    for e in r.doc.all(r.doc.find(track, "AutomationEnvelopes/Envelopes"), "AutomationEnvelope") {
+        if r.doc.text(e, "EnvelopeTarget/PointeeId") != id { continue }
+        let points = r.points(e, 0.0)
+        for x in r.doc.all(r.doc.find(e, "Automation/Events"), "FloatEvent") {
+            // Control points half way along the line leave it straight.
+            let bent = false
+            for name in ["CurveControl1X", "CurveControl1Y", "CurveControl2X", "CurveControl2Y"] {
+                if number(r.doc.attr(x, name)) is .Some(v) && v != 0.5 { bent = true }
+            }
+            if bent { r.curved += 1 }
+        }
+        for p in mut points { p.value = std.f64.clamp(p.value, low, high) }
+        return points
+    }
+    []
+}
+
+// What the envelopes of a track's clips can control, as far as it has a name here.
+pub fn Reader.targets(r: Reader, track: u32) -> Vec<Target> {
+    let found: Vec<Target> = []
+    let mixer = r.doc.find(track, "DeviceChain/Mixer")
+    r.target(mut found, r.doc.child(mixer, "Volume"), "volume")
+    r.target(mut found, r.doc.child(mixer, "Pan"), "pan")
+    let sends = r.doc.all(r.doc.child(mixer, "Sends"), "TrackSendHolder")
+    for i in 0..std.num.min(sends.len(), 32) { r.target(mut found, r.doc.child(sends[i], "Send"), "send ${i + 1}") }
+    let sequencer = r.doc.find(track, "DeviceChain/MainSequencer")
+    for (tag, name) in [
+        ("Volume", "clip volume"), ("Transposition", "clip transposition"), ("GrainSize", "clip grain size")
+        ("Flux", "clip flux"), ("SampleOffset", "clip offset")
+    ] {
+        let id = r.doc.attr(r.doc.child(sequencer, "${tag}ModulationTarget"), "Id")
+        if !id.is_empty() { found.push(Target { id, name: name.clone(), relative: true }) }
+    }
+    let controllers = r.doc.child(sequencer, "MidiControllers")
+    let c = if controllers == 0 { 0 } else { r.doc.first(controllers) }
+    while c != 0 && found.len() < MAX_TARGETS {
+        let id = r.doc.attr(c, "Id")
+        if !id.is_empty() { found.push(Target { id, name: r.doc.name(c).replace("ControllerTargets.", "controller "), relative: false }) }
+        c = r.doc.next(c)
+    }
+    found
+}
+
+pub fn Reader.target(r: Reader, mut found: Vec<Target>, node: u32, name: str) {
+    for (tag, relative) in [("AutomationTarget", false), ("ModulationTarget", true)] {
+        let id = r.doc.attr(r.doc.child(node, tag), "Id")
+        if !id.is_empty() { found.push(Target { id, name: name.clone(), relative }) }
+    }
+}
+
+// The envelopes of a clip that hold any point.
+pub fn Reader.envelopes(mut r: Reader, clip: u32, place: Place, targets: Vec<Target>) -> Vec<Envelope> {
+    let made: Vec<Envelope> = []
+    for e in r.doc.all(r.doc.find(clip, "Envelopes/Envelopes"), "ClipEnvelope") {
+        let points = r.points(e, std.f64.min(place.offset, place.loop_start))
+        if points.is_empty() { continue }
+        let id = r.doc.text(e, "EnvelopeTarget/PointeeId")
+        let envelope = Envelope { target: "", relative: false, points }
+        if targets.find_index({ t => t.id == id }) is .Some(i) {
+            envelope.target = targets[i].name.clone()
+            envelope.relative = targets[i].relative
+        }
+        made.push(move envelope)
+    }
+    made
+}

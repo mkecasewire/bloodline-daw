@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recovery tests · Bloodline</title>
+<link rel="icon" href="data:,">
+<style>
+  body { background: #d3d4d5; color: #1a1b1c; font: 1rem/1.5 system-ui, sans-serif; margin: 0 }
+  main { max-width: 44rem; margin: clamp(1rem, 6vw, 4rem) auto; padding: 0 1rem }
+  main h1 { font-size: 1.65rem; margin: 0 }
+  main h2 { font-size: 1rem; margin: 0 0 .6rem }
+  main p { margin: .5rem 0 1.25rem }
+  main section { background: #f4f5f6; border: 1px solid #909396; margin-top: 1rem; padding: 1rem }
+  main div { display: grid; gap: .6rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)) }
+  main button { cursor: pointer; padding: .6rem; font: inherit; color: #142e58; background: white;
+    border: 1px solid #687687; border-radius: .2rem }
+  main button:hover { background: #e1ecff }
+  main button:focus-visible { outline: 3px solid #2457a6; outline-offset: 2px }
+  main output { display: block; margin-top: 1rem; font-weight: 600 }
+</style>
+</head>
+<body>
+<main>
+  <h1>Bloodline recovery tests</h1>
+  <p>Trigger a failure, check the report, then choose Continue to try another.
+    This page uses a test project and saves only in this tab. It never opens your music.</p>
+  <section>
+    <h2>Page and background tasks</h2>
+    <div>
+      <button id="page">Uncaught error</button>
+      <button id="promise">Rejected promise</button>
+      <button id="worker">Worker error</button>
+      <button id="app">App trap</button>
+      <button id="engine">Engine trap</button>
+      <button id="graphics">Graphics device lost</button>
+    </div>
+  </section>
+  <section>
+    <h2>Storage and playback</h2>
+    <div>
+      <button id="full">Storage full</button>
+      <button id="denied">Storage refused</button>
+      <button id="sound">Sound stops for 2 s</button>
+    </div>
+  </section>
+  <section>
+    <h2>Recovery under pressure</h2>
+    <div>
+      <button id="read">Project read fails</button>
+      <button id="save">Rescue save throws</button>
+      <button id="repeat">Same error 100 times</button>
+    </div>
+  </section>
+  <output id="status">No rescue attempts yet.</output>
+  <p>The test project and the errors mention “Private Session”. The report must leave that out.
+    The trap, device, storage and playback failures are simulated.</p>
+</main>
+<script type="module">
+  import { createProblems } from '../../web/problems.js'
+
+  const status = document.getElementById('status')
+  const bytes = new TextEncoder().encode(JSON.stringify({
+    version: 1,
+    project: {
+      name: 'Private Session', bpm: 120, beats_per_bar: 4, loop_on: false, loop_start: 0, loop_end: 16,
+      metronome: false, master_gain: 1, tracks: [], clips: [], next_id: 1,
+    },
+    samples: [],
+  }))
+  let test
+  let attempts = 0
+  const problems = createProblems({
+    build: 'c88120c',
+    rate: () => 48000,
+    project() {
+      attempts++
+      status.textContent = attempts === 1 ? 'One rescue attempt.' : attempts + ' rescue attempts.'
+      if (test === 'read') throw Error('Could not read Private Session')
+      return bytes.slice()
+    },
+    async save(data) {
+      if (test === 'save') throw Error('Could not save Private Session')
+      if (test === 'full' || test === 'denied') return false
+      sessionStorage.setItem('bloodline-recovery-test', new TextDecoder().decode(data))
+      return true
+    },
+  })
+  problems.step('open')
+
+  function crashWorker() {
+    problems.step('worker')
+    const url = URL.createObjectURL(new Blob(["throw Error('Private Session')"], { type: 'text/javascript' }))
+    const worker = new Worker(url)
+    const unsubscribe = problems.worker(worker)
+    worker.onerror = () => {
+      unsubscribe()
+      worker.terminate()
+      URL.revokeObjectURL(url)
+    }
+  }
+
+  const trigger = {
+    page() { throw TypeError('Private Session') },
+    promise() { Promise.reject(Error('Private Session')) },
+    worker: crashWorker,
+    app() { throw new WebAssembly.RuntimeError('Private Session') },
+    engine() { problems.notice('engine', new WebAssembly.RuntimeError('Private Session')) },
+    graphics() {
+      const lost = Promise.resolve({ reason: 'unknown', message: 'Private Session' })
+      const unsubscribe = problems.graphics({ lost })
+      lost.then(unsubscribe)
+    },
+    full() { throw new DOMException('Private Session', 'QuotaExceededError') },
+    denied() { throw new DOMException('Private Session', 'NotAllowedError') },
+    sound() {
+      status.textContent = 'Waiting for the playback timeout…'
+      problems.step('play')
+      problems.playing(true)
+      problems.pulse()
+    },
+    read() { trigger.engine() },
+    save() { problems.notice('page', TypeError('Private Session')) },
+    repeat() {
+      for (let i = 0; i < 100; i++) problems.notice('page', TypeError('Private Session'))
+    },
+  }
+  for (const button of document.querySelectorAll('main button')) {
+    button.onclick = () => {
+      problems.playing(false)
+      attempts = 0
+      test = button.id
+      problems.step('edit')
+      trigger[test]()
+    }
+  }
+</script>
+</body>
+</html>

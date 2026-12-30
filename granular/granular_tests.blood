@@ -1,0 +1,223 @@
+namespace granular
+
+priv fn instrument(rate: f32) -> Instrument {
+    let .Some(i) = move Instrument.new(rate) else { assert false; return instrument(rate) }
+    i
+}
+
+priv fn apply(mut i: Instrument, settings: [(u32, f64)]) {
+    for (index, value) in settings { assert i.set(index, value) }
+}
+
+priv fn sine(hz: f64) -> Vec<f32> {
+    Vec.from_fn(48_000) { j => std.f64.sin(std.f64.TAU * hz * j.to_f64() / 48_000.0).to_f32() }
+}
+
+priv fn noise(seed: u64) -> Vec<f32> {
+    let s = seed
+    Vec.from_fn(48_000) { _ => audio.rng_bipolar(mut s) }
+}
+
+priv fn play(mut i: Instrument, a: [f32], b: [f32], n: u64, block: u64) -> (Vec<f32>, Vec<f32>) {
+    let l: Vec<f32> = Vec.filled(n, 0.0)
+    let r: Vec<f32> = Vec.filled(n, 0.0)
+    let at: u64 = 0
+    while at < n {
+        let end = std.num.min(n, at + block)
+        assert i.render(mut l[at..end], mut r[at..end], a, b)
+        at = end
+    }
+    (l, r)
+}
+
+priv fn rms(x: [f32]) -> f64 {
+    let energy: f64 = 0.0
+    for v in x { energy += v.to_f64() * v.to_f64() }
+    std.f64.sqrt(energy / x.len().to_f64())
+}
+
+test "eight plain presets and their control ranges are valid" {
+    let list = params()
+    assert list.len() == 23
+    assert preset_count() == 8
+    assert preset(8) is .None
+    assert param(23) is .None
+    for rate in [7999.0f32, 192_001.0, std.f32.INFINITY, std.f32.NAN] { assert Instrument.new(rate) is .None }
+    let i = instrument(48_000.0)
+    for k in 0..list.len() {
+        let p = list[k]
+        let index = k.to_u32()
+        assert i.set(index, p.min) && i.set(index, p.max) && i.set(index, p.default)
+        for bad in [p.min - 0.1, p.max + 0.1, std.f64.NAN, std.f64.INFINITY] { assert !i.set(index, bad) }
+        if p.whole { assert !i.set(index, 0.5) }
+    }
+    assert !i.set(std.u32.MAX, 0.5)
+    let sample = noise(3)
+    for index in 0..preset_count() {
+        let .Some(p) = move preset(index) else { assert false; return }
+        assert !p.name.is_empty()
+        for k in 0..p.values.len() { assert i.set(k.to_u32(), p.values[k]) }
+        assert i.note_on(60, 0.8)
+        let (l, r) = play(mut i, sample, [], 6000, 128)
+        assert rms(l) > 0.001 && rms(r) > 0.001
+        i.silence()
+    }
+}
+
+test "missing and short recordings are silent and malformed buffers leave the mix alone" {
+    let i = instrument(8000.0)
+    let l: Vec<f32> = Vec.filled(4097, 0.25)
+    let r: Vec<f32> = Vec.filled(4097, -0.5)
+    assert !i.note_on(128, 0.5)
+    for v in [-0.1f64, 1.1, std.f64.NAN, std.f64.INFINITY] { assert !i.note_on(60, v) }
+    assert !i.active()
+    let input: [f32; 3] = [0.8; 3]
+    for n in 0..3u64 {
+        assert i.note_on(60, 0.5)
+        assert i.render(mut l[0..4096], mut r[0..4096], input[0..n], [])
+        assert !i.active()
+    }
+    assert i.note_on(60, 0.5)
+    assert !i.render(mut l, mut r, input, [])
+    assert !i.render(mut l[0..64], mut r[0..63], input, [])
+    assert !i.render(mut l[0..64], mut r[0..64], input, [0.0])
+    assert l.all({ x => x == 0.25 }) && r.all({ x => x == -0.5 })
+}
+
+priv fn cloud(block: u64) -> (Vec<f32>, Vec<f32>) {
+    let i = instrument(48_000.0)
+    apply(mut i, [
+        (POSITION, 0.2), (SPEED, -0.3), (POSITION_SPREAD, 0.1), (PITCH_SPREAD, 120.0),
+        (PAN_SPREAD, 0.8), (LEVEL_SPREAD, 0.25), (TIME_SPREAD, 0.4), (SEED, 77.0),
+        (REVERSE, 1.0), (LENGTH, 30.0), (DENSITY, 16.0), (CUTOFF, 6000.0),
+    ])
+    for k in 54u32..62 { assert i.note_on(k, 0.6) }
+    play(mut i, noise(2), noise(3), 9200, block)
+}
+
+test "random stereo grains do not depend on block boundaries" {
+    let (l, r) = cloud(4096)
+    assert l != r && rms(l) > 0.05
+    for block in [1u64, 17, 128, 511] {
+        let (a, b) = cloud(block)
+        assert l == a && r == b
+    }
+}
+
+test "silence restarts the seed and clears filter and envelope memory" {
+    let i = instrument(44_100.0)
+    let x = noise(2)
+    apply(mut i, [(POSITION_SPREAD, 0.3), (PAN_SPREAD, 1.0), (CUTOFF, 3000.0), (TIME_SPREAD, 0.8)])
+    assert i.note_on(71, 0.7)
+    let first = play(mut i, x, [], 9000, 128)
+    i.silence()
+    assert !i.active()
+    assert i.note_on(71, 0.7)
+    assert play(mut i, x, [], 9000, 79) == first
+    i.silence()
+    assert i.set(SEED, 123.0)
+    assert i.note_on(71, 0.7)
+    assert play(mut i, x, [], 9000, 128) != first
+}
+
+@budget(max_heap_allocs: 0)
+priv fn perform(mut i: Instrument, sample: [f32]) {
+    let l: [f32; 128] = [0.0; 128]
+    let r: [f32; 128] = [0.0; 128]
+    assert i.set(RELEASE, 0.01)
+    assert i.set(DENSITY, 64.0)
+    assert i.set(LENGTH, 5.0)
+    assert i.set(PITCH_SPREAD, 7.0)
+    for k in 60u32..78 {
+        assert i.note_on(k, 0.5)
+        assert i.render(mut l, mut r, sample, sample)
+    }
+    i.note_off(77)
+    i.release_all()
+    for _ in 0..8 { assert i.render(mut l, mut r, sample, []) }
+    assert !i.active()
+    i.silence()
+}
+
+test "all events and dense rendering allocate nothing after new" {
+    let i = instrument(48_000.0)
+    let x = sine(220.0)
+    let before = std.perf.heap_allocs()
+    perform(mut i, x)
+    assert std.perf.heap_allocs() == before
+}
+
+test "a ninth key retires the oldest held key and a released key goes first" {
+    let i = instrument(8000.0)
+    let x = noise(12)
+    assert i.set(RELEASE, 0.1)
+    for k in 40u32..48 { assert i.note_on(k, 0.5) }
+    let _ = play(mut i, x, [], 1000, 17)
+    i.note_off(45)
+    assert i.note_on(48, 0.5)
+    let _ = play(mut i, x, [], 1000, 128)
+    for k in 41u32..49 { i.note_off(k) }
+    let _ = play(mut i, x, [], 1000, 128)
+    assert i.active()
+    i.note_off(40)
+    let _ = play(mut i, x, [], 1000, 128)
+    assert !i.active()
+
+    for k in 40u32..49 { assert i.note_on(k, 0.5) }
+    let _ = play(mut i, x, [], 900, 128)
+    for k in 41u32..49 { i.note_off(k) }
+    let _ = play(mut i, x, [], 1000, 128)
+    assert !i.active()
+}
+
+test "random settings and notes stay bounded, including damaged samples" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let i = instrument(if seed % 2 == 0 { 8000.0 } else { 192_000.0 })
+    let x = noise(seed)
+    for k in 0..x.len() {
+        if k % 59 == 0 { x[k] = std.f32.NAN }
+        if k % 109 == 0 { x[k] = std.f32.MAX }
+    }
+    let list = params()
+    for _ in 0..150 {
+        let index = t.pick(list.len())
+        let p = list[index]
+        let v = p.min + (p.max - p.min) * (t.pick(1000).to_f64() / 1000.0)
+        assert i.set(index.to_u32(), if p.whole { std.f64.round(v) } else { v })
+        let key = t.pick(128).to_u32()
+        if t.pick(3) == 0 { i.note_off(key) } else { assert i.note_on(key, 1.0) }
+        let (l, r) = play(mut i, x, [], 128, 128)
+        for j in 0..l.len() { assert l[j].abs() <= 64.0 && r[j].abs() <= 64.0 }
+    }
+    assert i.set(RELEASE, 0.005)
+    i.release_all()
+    let _ = play(mut i, x, [], 1000, 64)
+    assert !i.active()
+    i.silence()
+    assert !i.active()
+}
+
+@timeout(ms: 120000)
+test "every block size from 1 through 4096 agrees with a full block" {
+    let whole = instrument(48_000.0)
+    let split = instrument(48_000.0)
+    let sample = noise(14)
+    assert whole.set(DENSITY, 1.0) && split.set(DENSITY, 1.0)
+    assert whole.set(PITCH_SPREAD, 10.0) && split.set(PITCH_SPREAD, 10.0)
+    assert whole.note_on(63, 1.0) && split.note_on(63, 1.0)
+    let left: Vec<f32> = Vec.filled(MAX_BLOCK, 0.0)
+    let right: Vec<f32> = Vec.filled(MAX_BLOCK, 0.0)
+    let l = left.clone()
+    let r = right.clone()
+    // n and its complement visit both halves of the range in one pass.
+    for n in 1..=MAX_BLOCK / 2 {
+        std.slice.fill(mut left, 0.0)
+        std.slice.fill(mut right, 0.0)
+        std.slice.fill(mut l, 0.0)
+        std.slice.fill(mut r, 0.0)
+        assert whole.render(mut left, mut right, sample, [])
+        assert split.render(mut l[0..n], mut r[0..n], sample, [])
+        assert split.render(mut l[n..], mut r[n..], sample, [])
+        assert left == l && right == r
+    }
+}

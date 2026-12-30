@@ -1,0 +1,5 @@
+/// Decides which clip plays when in a clip launcher.
+Package {
+    name: "launch"
+    caps: []
+}

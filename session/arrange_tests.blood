@@ -1,0 +1,132 @@
+/// Tests for building a whole arrangement at once.
+namespace session
+
+priv fn with_sample() -> (Session, u32) {
+    let s = Session.new()
+    let id = s.begin_sample("a", 8000.0, 1, 16000) ?? 0
+    s.feed_sample(id, Vec.filled<f32>(16000, 0.5), [])
+    (s, id)
+}
+
+priv fn song(tracks: Vec<Track>, clips: Vec<Clip>) -> Arrangement { Arrangement { tracks: tracks.clone(), clips: clips.clone() } }
+
+priv fn track(id: u32) -> Track { Track { id, name: "T", colour: 30, gain: 9.0, pan: 0.5, mute: true, solo: false } }
+
+// At 120 beats a minute, a second is two beats.
+priv fn clip(track: u32, sample: u32, start: f64, dur: f64) -> Clip {
+    Clip { id: 0, track, sample, name: "c", start, offset: 0.5, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.1 }
+}
+
+test "an arrangement replaces the project in one step and can be saved" {
+    let (s, id) = with_sample()
+    s.add_track("old")
+    assert s.arrange(song([track(7), track(3)], [clip(3, id, 4.0, 1.0), clip(7, id, 1.0, 1.0)]))
+    let p = s.project()
+    assert p.tracks.len() == 2 && p.clips.len() == 2
+    assert p.tracks[0].gain == MAX_GAIN && p.tracks[0].colour == 30 % PALETTE_SIZE && p.tracks[0].mute
+    assert p.clips.view_of().any({ c => c.track == p.tracks[1].id && c.start == 4.0 })
+    let other = Session.new()
+    other.load(std.bytes.of_str(s.save()))?
+    assert s.undo()
+    assert s.project().tracks.len() == 1 && s.project().clips.is_empty()
+}
+
+test "clips are cut to their sample and to the clip after them" {
+    let (s, id) = with_sample()
+    assert s.arrange(song([track(1), track(2)], [clip(1, id, 1.0, 1.0), clip(1, id, 0.0, 1.0), clip(2, id, 0.0, 99.0)]))
+    let durs = [(c.start, c.dur) for c in s.project().clips]
+    assert durs.len() == 3
+    assert durs[0] == (0.0, 0.5) && durs[1] == (1.0, 1.0) && durs[2] == (0.0, 1.5)
+}
+
+test "clips that cannot play are left out" {
+    let (s, id) = with_sample()
+    let half = s.begin_sample("half", 8000.0, 1, 8000) ?? 0
+    let nan = std.f64.NAN
+    let bad: Vec<Clip> = [clip(9, id, 0.0, 1.0), clip(1, 99, 0.0, 1.0), clip(1, half, 0.0, 0.4), clip(1, id, -1.0, 1.0), clip(1, id, nan, 1.0), clip(1, id, 0.0, nan), clip(1, id, 0.0, 0.0)]
+    assert s.arrange(song([track(1)], bad))
+    assert s.project().clips.is_empty() && s.project().tracks.len() == 1
+}
+
+test "an arrangement beyond the limits changes nothing" {
+    let (s, id) = with_sample()
+    let before = s.revision()
+    assert !s.arrange(song([track(1)], [clip(1, id, i.to_f64(), 0.1) for i in 0..MAX_CLIPS + 1]))
+    assert !s.arrange(song([track(i.to_u32()) for i in 0..MAX_TRACKS + 1], []))
+    assert s.revision() == before
+}
+
+test "groups, returns, sends, notes, instruments and automation arrive together" {
+    let (s, _) = with_sample()
+    let group = Track { kind: GROUP, ..track(5) }
+    let inner = Track { kind: GROUP, group: 5, ..track(6) }
+    let lanes: Vec<Lane> = [
+        Lane { target: 0, param: VOLUME, points: [Point { beat: 0.0, value: 1.0 }, Point { beat: 4.0, value: 99.0 }] }
+        Lane { target: 40, param: VOLUME, points: [Point { beat: 1.0, value: 0.5 }] }
+        Lane { target: 77, param: 0, points: [Point { beat: 0.0, value: 0.0 }] }
+    ]
+    let keys = Track { group: 6, sends: [Send { id: 40, to: 9, gain: 0.5 }, Send { id: 41, to: 5, gain: 0.5 }], instrument: .Some(new_device(50, catalog.SYNTH)), lanes, ..track(7) }
+    let back = Track { kind: RETURN, solo: true, group: 5, ..track(9) }
+    let main: Vec<Lane> = [Lane { target: 0, param: VOLUME, points: [Point { beat: 0.0, value: 0.5 }] }]
+    let list: Vec<notes.Note> = [notes.Note { start: 0.0, length: 1.0, pitch: 60 }, notes.Note { start: 1.0, length: 9.0, pitch: 62 }]
+    let shown = Clip { fade_out: 0.0, offset: 0.0, ..clip(7, 0, 4.0, 2.0) }
+    assert s.arrange(Arrangement {
+        name: "Song", bpm: 100.0, tracks: [group, inner, keys, back], notes: [list], main_lanes: main
+        note_clips: [shown.clone(), Clip { start: 6.0, ..shown.clone() }]
+    })
+    let p = s.project().to_owned()
+    assert p.name == "Song" && p.bpm == 100.0 && p.tracks.len() == 4 && p.main_lanes.len() == 1
+    assert p.tracks[1].group == p.tracks[0].id && p.tracks[2].group == p.tracks[1].id && p.tracks[3].group == 0 && !p.tracks[3].solo
+    let t = p.tracks[2].clone()
+    assert t.sends.len() == 1 && t.sends[0].to == p.tracks[3].id && t.instrument.is_some()
+    assert t.lanes.len() == 2 && t.lanes[0].points[1].value == MAX_GAIN && t.lanes[1].target == t.sends[0].id
+    assert p.clips.len() == 2 && p.clips[0].sample == p.clips[1].sample && s.placed_notes(p.clips[1]).len() == 2
+    let other = Session.new()
+    other.load(std.bytes.of_str(s.save()))?
+    assert other.project().tracks == p.tracks
+}
+
+test "an arrangement with a bad part changes nothing" {
+    let (s, id) = with_sample()
+    s.add_track("old")
+    let before = s.project().to_owned()
+    let odd = Track { instrument: .Some(Device { params: [], ..new_device(1, catalog.SYNTH) }), ..track(1) }
+    assert !s.arrange(song([odd], []))
+    assert !s.arrange(song([track(1)], [Clip { tempo: 20.0, ..clip(1, id, 0.0, 1.0) }]))
+    assert !s.arrange(Arrangement { tracks: [track(1)], notes: [[notes.Note { start: -1.0, length: 1.0, pitch: 60 }]] })
+    assert s.project() == before
+}
+
+test "a clip that follows the tempo ends where the next one begins" {
+    let (s, id) = with_sample()
+    // At half speed, its second lasts two.
+    let slow = Clip { tempo: 240.0, offset: 0.0, ..clip(1, id, 0.0, 1.0) }
+    assert s.arrange(song([track(1)], [slow, clip(1, id, 2.0, 1.0)]))
+    let c = s.project().clips[0].clone()
+    assert c.tempo == 240.0 && c.dur == 0.5 && c.end(120.0) == 2.0
+}
+
+test "starting over forgets the past and what nothing uses" {
+    let (s, id) = with_sample()
+    let spare = s.begin_sample("b", 8000.0, 1, 8) ?? 0
+    s.feed_sample(spare, Vec.filled<f32>(8, 0.5), [])
+    let loose = s.begin_sample("c", 8000.0, 1, 8) ?? 0
+    assert s.arrange(song([track(1)], [clip(1, id, 0.0, 1.0)]))
+    s.start_over([spare])
+    assert !s.can_undo() && s.sample(id).is_some() && s.sample(spare).is_some() && s.sample(loose).is_none()
+}
+
+priv fn follower(key: u32) -> Device { Device { key, key_before: true, ..new_device(0, catalog.COMPRESSOR) } }
+
+test "effects follow the new tracks, except in a circle" {
+    let s = Session.new()
+    let made = Arrangement { tracks: [Track { effects: [follower(8), follower(99)], ..track(9) }, Track { effects: [follower(9)], ..track(8) }], main_effects: [follower(8)] }
+    assert s.arrange(move made)
+    let p = s.project()
+    let to = p.tracks[1].id
+    assert [(d.key, d.key_before) for d in p.tracks[0].effects] == [(to, true), (0u32, false)]
+    assert p.tracks[1].effects[0].key == 0 && p.main_effects[0].key == to
+    let other = Session.new()
+    other.load(std.bytes.of_str(s.save()))?
+    assert other.project().tracks == p.tracks
+}

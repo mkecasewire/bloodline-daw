@@ -1,0 +1,343 @@
+/// Tests for automation.
+namespace session
+
+priv const GAIN: Control = Control { track: 1, target: 0, param: VOLUME }
+
+priv fn curve(xs: [(f64, f64)]) -> Vec<Point> { [Point { beat: x.0, value: x.1 } for x in xs] }
+
+// The points of a control's lane, none without one.
+priv fn points_of(s: Session, id: Control) -> Vec<Point> { if s.lane(id) is .Some(l) { l.points.clone() } else { [] } }
+
+priv fn with_curve(xs: [(f64, f64)]) -> Session {
+    let s = fixture()
+    assert s.set_lane_points(GAIN, curve(xs)) && points_of(s, GAIN) == curve(xs)
+    s
+}
+
+// Beats in quarters with values in range, sometimes two on a beat.
+priv fn random_curve(mut t: std.Tape, r: ControlRange) -> Vec<Point> {
+    let xs = [Point { beat: t.pick(100).to_f64() / 4.0, value: fitted(r, r.min + (r.max - r.min) * t.pick(9).to_f64() / 8.0) } for _ in 0..1 + t.pick(8)]
+    xs.sort_by { a, b => a.beat.cmp(b.beat) }
+    tidy_points(r, xs)
+}
+
+// One edit of the automation of a random control on a track, or on the main track for 0.
+priv fn random_automation(mut s: Session, mut t: std.Tape, track: u32, beat: f64) {
+    let targets: Vec<u32> = [0]
+    if s.track(track) is .Some(x) {
+        for d in track_devices(x) { targets.push(d.id) }
+        for y in x.sends { targets.push(y.id) }
+    } else { for d in s.project().main_effects { targets.push(d.id) } }
+    let id = Control { track, target: targets[t.pick(targets.len())], param: t.pick(3).to_u32() }
+    let .Some(r) = s.control_range(id) else { return }
+    let to = beat + t.pick(16).to_f64() / 4.0
+    let by = t.pick(80).to_f64() / 4.0 - 10.0
+    match t.pick(6) {
+        0 | 1 => { let _ = s.set_lane_points(id, random_curve(mut t, r)) }
+        2 => { let _ = s.add_point(id, beat, by) }
+        3 => { let _ = if t.bool() { s.move_points(id, [t.pick(4), t.pick(4)], by, by / 10.0) } else { s.delete_points(id, [t.pick(4)]) } }
+        4 => { let _ = s.draw_points(id, random_curve(mut t, r), 0.05) }
+        _ => { let _ = if t.bool() { s.clear_lane_range(id, beat, to) } else { s.move_lane_range(id, beat, to, by, t.bool()) } }
+    }
+}
+
+test "points are added, moved and deleted" {
+    let s = fixture()
+    assert s.add_point(GAIN, 4.0, 1.0) && s.add_point(GAIN, 0.0, 9.0) && s.add_point(GAIN, 8.0, 2.0)
+    assert points_of(s, GAIN) == curve([(0.0, 4.0), (4.0, 1.0), (8.0, 2.0)])
+    // A second point on a beat makes a jump, and a third takes the place of the second.
+    assert s.add_point(GAIN, 4.0, 3.0) && s.add_point(GAIN, 4.0, 0.0)
+    assert points_of(s, GAIN) == curve([(0.0, 4.0), (4.0, 1.0), (4.0, 0.0), (8.0, 2.0)])
+    let .Some(l) = s.lane(GAIN) else { assert false; return }
+    assert [l.value_at(x) for x in [-1.0f64, 2.0, 4.0, 6.0, 9.0]] == [4.0, 2.5, 0.0, 1.0, 2.0]
+    // The group stops at beat 0 and each point at the end of the range.
+    assert s.move_points(GAIN, [1, 2], -9.0, -0.5)
+    assert points_of(s, GAIN) == curve([(0.0, 4.0), (0.0, 0.0), (8.0, 2.0)])
+    assert s.undo() && s.move_points(GAIN, [3], 1.0, 0.0) && s.delete_points(GAIN, [1, 2, 77])
+    assert points_of(s, GAIN) == curve([(0.0, 4.0), (9.0, 2.0)])
+    assert s.delete_points(GAIN, [0, 1]) && s.lane(GAIN).is_none()
+    assert s.undo() && points_of(s, GAIN).len() == 2
+}
+
+test "a dragged point removes what it passes and a drag back returns it" {
+    let s = with_curve([(0.0, 0.0), (2.0, 1.0), (4.0, 2.0), (6.0, 3.0), (8.0, 1.0)])
+    let before = s.project().to_owned()
+    s.begin()
+    // How far point 1 moves, and what is left. On the beat of another it makes a jump on the side it came from.
+    for (by, want) in [
+        (5.0f64, curve([(0.0, 0.0), (7.0, 1.0), (8.0, 1.0)])),
+        (4.0, curve([(0.0, 0.0), (6.0, 1.0), (6.0, 3.0), (8.0, 1.0)])),
+        (1.0, curve([(0.0, 0.0), (3.0, 1.0), (4.0, 2.0), (6.0, 3.0), (8.0, 1.0)])),
+    ] {
+        assert s.restart() && s.move_points(GAIN, [1], by, 0.0) && points_of(s, GAIN) == want
+    }
+    assert s.restart() && s.move_points(GAIN, [3, 1], -1.5, 0.0)
+    assert points_of(s, GAIN) == curve([(0.0, 0.0), (0.5, 1.0), (4.0, 2.0), (4.5, 3.0), (8.0, 1.0)])
+    assert s.restart() && s.move_points(GAIN, [3], -5.0, 0.0)
+    assert points_of(s, GAIN) == curve([(0.0, 0.0), (1.0, 3.0), (8.0, 1.0)])
+    s.cancel()
+    assert s.project() == before
+}
+
+test "a range is cleared, moved and copied, and the rest keeps its course" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let level = ControlRange { min: 0.0, max: MAX_GAIN, whole: false }
+    let s = fixture()
+    assert s.set_lane_points(GAIN, random_curve(mut t, level))
+    let old = points_of(s, GAIN)
+    let from = t.pick(60).to_f64() / 4.0
+    let to = from + 0.25 + t.pick(20).to_f64() / 4.0
+    let by = t.pick(60).to_f64() / 4.0 - from
+    let drawn = [Point { beat: from, value: 1.0 }, Point { beat: to, value: 3.0 }]
+    for kind in 0..4u64 {
+        assert match kind {
+            0 => s.clear_lane_range(GAIN, from, to)
+            1 => s.move_lane_range(GAIN, from, to, by, true)
+            2 => s.move_lane_range(GAIN, from, to, by, false)
+            _ => s.draw_points(GAIN, drawn, 0.0)
+        }
+        let new = points_of(s, GAIN)
+        for i in 0..400 {
+            let beat = i.to_f64() / 8.0 + 0.0625
+            let inside = within(beat, from, to)
+            let landed = within(beat, from + by, to + by)
+            let want = match kind {
+                0 => if inside { continue } else { beat }
+                1 | 2 => if landed { beat - by } else if kind == 2 && inside && by != 0.0 { continue } else { beat }
+                _ => if inside {
+                    assert std.f64.abs(leaving(new, beat) - (1.0 + 2.0 * (beat - from) / (to - from))) < 0.000001
+                    continue
+                } else { beat }
+            }
+            // A lane goes with its last points, and only then may the rest change.
+            if new.is_empty() { assert kind == 0 && old.view_of().all({ x => within(x.beat, from, to) }); continue }
+            // Moving all points away leaves only what was moved, so what lies outside follows it.
+            if kind == 2 && !landed && old.view_of().all({ x => within(x.beat, from, to) }) { continue }
+            assert std.f64.abs(leaving(new, beat) - leaving(old, want)) < 0.000001
+        }
+        if points_of(s, GAIN) != old { assert s.undo() }
+        assert points_of(s, GAIN) == old
+    }
+}
+
+test "thinning stays within the share given and keeps ends and jumps" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let xs: Vec<Point> = []
+    let y: f64 = 2.0
+    for i in 0..600 {
+        y = std.f64.clamp(y + (t.pick(101).to_f64() - 50.0) / 400.0, 0.0, 4.0)
+        xs.push(Point { beat: i.to_f64() / 50.0, value: y })
+        if t.pick(100) == 0 { y = 4.0 - y; xs.push(Point { beat: i.to_f64() / 50.0, value: y }) }
+    }
+    let count = xs.len()
+    for share in [0.0f64, 0.01, 0.1] {
+        let s = fixture()
+        assert s.draw_points(GAIN, xs, share)
+        let thin = points_of(s, GAIN)
+        assert thin[0] == xs[0] && thin[thin.len() - 1] == xs[xs.len() - 1] && thin.len() <= count
+        count = thin.len()
+        for x in xs {
+            assert std.f64.abs(leaving(thin, x.beat) - leaving(xs, x.beat)) <= share * 4.0 + 0.000000001
+            assert std.f64.abs(arriving(thin, x.beat) - arriving(xs, x.beat)) <= share * 4.0 + 0.000000001
+        }
+    }
+    // A tenth of the range is wide enough to leave out most of a slow walk.
+    assert count < 150
+    assert thin_points(curve([(0.0, 0.0), (1.0, 1.0), (2.0, 2.0), (3.0, 0.0)]), 0.0) == curve([(0.0, 0.0), (2.0, 2.0), (3.0, 0.0)])
+}
+
+test "inserting, removing and repeating time moves automation with it" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let s = fixture()
+    assert s.set_lane_points(GAIN, random_curve(mut t, ControlRange { min: 0.0, max: MAX_GAIN, whole: false }))
+    let main = Control { track: 0, target: 0, param: VOLUME }
+    assert s.set_lane_points(main, points_of(s, GAIN))
+    let old = points_of(s, GAIN)
+    let from = t.pick(24).to_f64()
+    let width = t.pick(8).to_f64() + 1.0
+    let to = from + width
+    for edit in [Ripple.Insert, Ripple.Remove, Ripple.Repeat] {
+        assert s.ripple(edit, from, to)
+        let new = points_of(s, GAIN)
+        assert points_of(s, main) == new
+        for i in 0..320 {
+            let beat = i.to_f64() / 8.0 + 0.0625
+            let want = match edit {
+                .Insert => if beat < from { leaving(old, beat) } else if beat < to { arriving(old, from) } else { leaving(old, beat - width) }
+                .Remove => leaving(old, if beat < from { beat } else { beat + width })
+                .Repeat => leaving(old, if beat < to { beat } else { beat - width })
+            }
+            // Before the first point the inserted time holds what comes after it.
+            assert std.f64.abs(leaving(new, beat) - want) < 0.000001
+        }
+        if new != old { assert s.undo() }
+        assert points_of(s, GAIN) == old
+    }
+    assert s.set_lane_points(GAIN, curve([(1.0, 1.0), (MAX_BEATS - 1.0, 0.0)]))
+    let before = s.project().to_owned()
+    assert !s.ripple(.Insert, 2.0, 4.0) && s.project() == before
+}
+
+test "edits of automation that make no sense change nothing" {
+    let s = rack()
+    assert s.set_send(1, 5, 0.5) && s.add_point(GAIN, 1.0, 1.0)
+    let rev = s.revision()
+    let nan = std.f64.NAN
+    for (track, target, param) in [
+        (99u32, 0u32, 0u32), (1, 0, 2), (1, 99, 0), (1, 7, 999), (2, 7, 0), (0, 0, 1), (0, 7, 0), (1, 9, 1), (2, 9, 0),
+    ] {
+        let id = Control { track, target, param }
+        assert s.control_range(id).is_none() && !s.add_point(id, 0.0, 0.0) && !s.set_lane_points(id, []) && s.lane(id).is_none()
+    }
+    for ok in [
+        s.add_point(GAIN, nan, 0.0), s.add_point(GAIN, 0.0, std.f64.INFINITY), s.set_lane_points(GAIN, curve([(2.0, 0.0), (1.0, 0.0)])),
+        s.set_lane_points(GAIN, curve([(nan, 0.0)])), s.move_points(GAIN, [1], 1.0, 0.0), s.move_points(GAIN, [0], nan, 0.0),
+        s.move_points(GAIN, [0], 0.0, nan), s.delete_points(GAIN, [1]), s.delete_points(GAIN, []), s.draw_points(GAIN, [], 0.1),
+        s.draw_points(GAIN, curve([(0.0, 1.0)]), nan), s.draw_points(GAIN, curve([(0.0, 1.0)]), -0.1), s.clear_lane_range(GAIN, 2.0, 2.0),
+        s.clear_lane_range(GAIN, nan, 2.0), s.move_lane_range(GAIN, 0.0, 2.0, nan, false),
+        s.clear_lane_range(Control { track: 2, ..GAIN }, 0.0, 2.0),
+    ] { assert !ok }
+    assert s.revision() == rev
+    // The shape of an equaliser band is a choice.
+    let shape = Control { track: 1, target: 7, param: 1 }
+    assert s.set_lane_points(shape, curve([(0.0, 1.4), (4.0, 999.0)])) && points_of(s, shape)[0].value == 1.0
+    assert s.control_range(shape) is .Some(r) && r.whole && points_of(s, shape)[1].value == r.max
+}
+
+test "the numbers of lanes and points are limited" {
+    let s = fixture()
+    let long = [Point { beat: i.to_f64() / 2.0, value: 1.0 } for i in 0..MAX_POINTS]
+    assert s.set_lane_points(GAIN, long) && !s.add_point(GAIN, 0.75, 1.0) && !s.add_point(Control { track: 2, ..GAIN }, 0.0, 1.0)
+    assert points_of(s, GAIN).len() == MAX_POINTS && s.duplicate_track(1).is_none()
+    long.push(Point { beat: MAX_BEATS, value: 1.0 })
+    assert !s.set_lane_points(GAIN, long)
+    // 8 effects with 8 lanes each, on 32 tracks, make 2,048.
+    let full = Session.new()
+    let first = full.add_track("T") ?? 0
+    for _ in 0..8u64 {
+        let d = full.add_effect(first, catalog.EQUALISER, 99) ?? 0
+        for param in 0..8u32 { assert full.add_point(Control { track: first, target: d, param }, 0.0, 1.0) }
+    }
+    for _ in 0..31u64 { assert full.duplicate_track(first).is_some() }
+    assert lane_count(full.project()) == MAX_LANES && !full.add_point(Control { track: first, target: 0, param: PAN }, 0.0, 0.0)
+}
+
+test "the history counts points" {
+    let s = fixture()
+    let long = [Point { beat: i.to_f64() / 2.0, value: 1.0 } for i in 0..MAX_POINTS]
+    assert s.set_lane_points(GAIN, long)
+    // Every step weighs an eighth of 100,000, and 200,000 are kept.
+    for i in 0..30u64 { assert s.set_track_gain(1, i.to_f64() / 100.0) }
+    let steps: u64 = 0
+    while s.undo() { steps += 1 }
+    assert steps == 16
+}
+
+test "copies have automation of their own, and it goes with its device or send" {
+    let s = rack()
+    assert s.set_send(1, 5, 0.5) && s.set_track_group(1, 4)
+    let send = if s.track(1) is .Some(t) { t.sends[0].id } else { 0 }
+    let ids = [Control { track: 1, target: send, param: 0 }, Control { track: 1, target: 6, param: 0 }, Control { track: 1, target: 8, param: 0 }]
+    assert s.add_point(GAIN, 1.0, 0.5)
+    for id in ids { assert s.add_point(id, 2.0, 0.25) }
+    assert s.duplicate_track(4).is_some()
+    let copies = [t.clone() for t in s.project().tracks if t.name == "One" || t.lanes.len() == 4]
+    assert copies.len() == 2 && copies[0].id != copies[1].id
+    let b = copies[1]
+    assert [l.target for l in b.lanes] == [0, b.sends[0].id, (track_devices(b))[0].id, b.effects[1].id]
+    assert [l.points.clone() for l in b.lanes] == [l.points.clone() for l in copies[0].lanes]
+    // An edit of the copy leaves the original alone.
+    let other = Control { track: b.id, target: 0, param: VOLUME }
+    assert s.add_point(other, 3.0, 1.0) && points_of(s, GAIN) == curve([(1.0, 0.5)])
+    // A copied effect brings its lanes, also to the main track.
+    let main = s.copy_effect(8, 0, 0) ?? 0
+    assert points_of(s, Control { track: 0, target: main, param: 0 }) == curve([(2.0, 0.25)])
+    assert s.remove_device(main) && s.project().main_lanes.is_empty()
+    assert s.set_instrument(1, catalog.SYNTH).is_some() && s.lane(ids[1]).is_none()
+    assert s.undo() && s.lane(ids[1]).is_some()
+    assert s.delete_track(5) && s.lane(ids[0]).is_none() && s.lane(ids[2]).is_some()
+    assert s.remove_device(8) && s.lane(ids[2]).is_none() && s.lane(GAIN).is_some()
+}
+
+test "tracks sent as a file bring their automation" {
+    let s = rack()
+    assert s.set_send(1, 5, 0.5)
+    let send = if s.track(1) is .Some(t) { t.sends[0].id } else { 0 }
+    for target in [0u32, send, 6, 7, 8] { assert s.add_point(Control { track: 1, target, param: 0 }, 2.0, 1.0) }
+    let other = Session.new()
+    // Ids there differ, and some of the new ones are ids of other devices in the file.
+    for _ in 0..5u64 { other.add_track("T") }
+    let .Some(alone) = s.export_tracks([1]) else { assert false; return }
+    let made = other.add_tracks(std.bytes.of_str(alone), [])?
+    let .Some(t) = other.track(made[0]) else { assert false; return }
+    assert [l.target for l in t.lanes] == [0u32, 7, 8, 9]
+    let .Some(both) = s.export_tracks([1, 5]) else { assert false; return }
+    let more = other.add_tracks(std.bytes.of_str(both), [])?
+    let .Some(u) = other.track(more[0]) else { assert false; return }
+    assert [l.target for l in u.lanes] == [0, u.sends[0].id, (track_devices(u))[0].id, u.effects[0].id, u.effects[1].id]
+}
+
+test "the plan holds the lanes in seconds, after the notes" {
+    let s = rack()
+    s.set_bpm(60.0)
+    assert s.set_send(1, 5, 0.5) && s.set_send(2, 5, 0.5)
+    let send = if s.track(2) is .Some(t) { t.sends[0].id } else { 0 }
+    let main = s.add_effect(0, catalog.LIMITER, 0) ?? 0
+    let ids = [
+        Control { track: 1, target: 0, param: PAN }, Control { track: 1, target: 8, param: 0 }, Control { track: 2, target: send, param: 0 },
+        Control { track: 0, target: 0, param: VOLUME }, Control { track: 0, target: main, param: 1 },
+    ]
+    s.add_note_clip(1, "", 0.0, 4.0, [notes.Note { start: 1.0, length: 1.0, pitch: 60 }])
+    let row = s.add_row("R") ?? 0
+    assert s.set_cell_stop(row, 1)
+    s.set_bpm(120.0)
+    for id in ids { assert s.set_lane_points(id, curve([(2.0, 0.5), (2.0, 1.0)])) }
+    let whole = read_words(s, 0.0)
+    assert whole[17] == 5.0 && whole[18] == 10.0 && whole[19] == 1.0
+    let end = whole.len() - 10
+    let at = end - 20 - 20
+    let .Some(last) = s.control_range(ids[4]) else { assert false; return }
+    // Five tracks, then the main track; the devices are 6, 7, 8 and the limiter.
+    assert whole[at..at + 20] == [0.0, 0.0, 1.0, 2.0, 1.0, 2.0, 0.0, 2.0, 2.0, 1.0, 0.0, 2.0, 0.0, 5.0, 0.0, 2.0, 1.0, 3.0, 1.0, 2.0]
+    assert whole[at + 20..at + 28] == [1.0, 0.5, 1.0, 1.0, 1.0, 0.5, 1.0, 1.0]
+    assert whole[end - 4..end] == [1.0, fitted(last, 0.5), 1.0, fitted(last, 1.0)]
+    // The stored value of an automated control does not change the material; a point does. A device that is off has no lane.
+    assert s.set_track_pan(1, 0.3) && read_words(s, whole[13])[14] == 0.0
+    assert s.move_points(ids[0], [1], 0.0, -0.25) && read_words(s, whole[13])[14] == 1.0
+    assert s.set_device_on(8, false) && read_words(s, 0.0)[17] == 4.0
+}
+
+test "automation survives saving, and damaged automation is refused" {
+    let s = rack()
+    assert s.set_lane_points(GAIN, curve([(1.0, 0.5), (2.0, 0.75)])) && s.add_point(Control { track: 1, target: 7, param: 1 }, 1.0, 2.0)
+    assert s.add_point(Control { track: 0, target: 0, param: VOLUME }, 3.0, 1.5)
+    let good = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(good))?
+    assert copy.save() == good && copy.project() == s.project()
+    let lane = "{\"target\":0,\"param\":0,\"points\":[{\"beat\":1.0,\"value\":0.5},{\"beat\":2.0,\"value\":0.75}]}"
+    let main = "{\"target\":0,\"param\":0,\"points\":[{\"beat\":3.0,\"value\":1.5}]}"
+    for (from, to, reason) in [
+        (lane.clone(), lane.replace("\"target\":0", "\"target\":99"), "automation of a missing control"),
+        (lane.clone(), lane.replace("\"param\":0", "\"param\":2"), "automation of a missing control"),
+        (main.clone(), main.replace("\"param\":0", "\"param\":1"), "automation of a missing control"),
+        (lane.clone(), "$lane,$lane", "two lanes automate one control"),
+        ("[{\"beat\":3.0,\"value\":1.5}]", "[]", "invalid automation"),
+        ("\"beat\":3.0", "\"beat\":-3.0", "invalid automation"),
+        ("\"beat\":3.0", "\"beat\":1e300", "invalid automation"),
+        ("\"value\":1.5", "\"value\":4.5", "invalid automation"),
+        ("\"beat\":1.0,\"value\":2.0", "\"beat\":1.0,\"value\":2.5", "invalid automation"),
+        ("{\"beat\":2.0,\"value\":0.75}", "{\"beat\":0.5,\"value\":0.75}", "invalid automation"),
+        ("{\"beat\":2.0,\"value\":0.75}", "{\"beat\":1.0,\"value\":0.75},{\"beat\":1.0,\"value\":0.0}", "three points of automation on a beat"),
+    ] {
+        assert good.contains(from)
+        assert load_reason(mut copy, good.replace(from, to)) == reason
+        assert copy.save() == good
+    }
+    // Files from before there was automation.
+    let plain = saved_song()
+    let old = plain.replace("\"version\":11", "\"version\":6").replace(",\"lanes\":[]", "").replace(",\"main_lanes\":[]", "")
+    assert !old.contains("lanes")
+    copy.load(std.bytes.of_str(old))?
+    assert copy.save() == plain
+}

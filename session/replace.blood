@@ -1,0 +1,19 @@
+namespace session
+
+/// Plays a range of a complete sample in the same clip. Only a longer result clears space on its track.
+pub fn Session.replace_audio(mut s: Session, clip: u32, sample: u32, offset: f64, dur: f64) -> bool {
+    let .Some(i) = clip_index(s.p, clip) else { return false }
+    let .Some(source) = s.sample(sample) else { return false }
+    let length = source.seconds()
+    if !source.complete() || !within(offset, 0.0, length) || !within(dur, MIN_CLIP_S, length) || offset + dur > length {
+        return false
+    }
+    let c = Clip { sample, offset, dur, ..s.p.clips[i].clone() }
+    if dur > s.p.clips[i].dur { return replace_clip(mut s, i, move c) }
+
+    // A tempo change can leave overlapping neighbours. A swap that fits must leave them alone.
+    let before = s.p.clone()
+    fit_fades(mut c)
+    s.p.clips[i] = move c
+    finish(mut s, move before)
+}
