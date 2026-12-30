@@ -301,7 +301,7 @@ priv fn Model.follow_clips(mut m: Model) {
 // The keys that the tuning of the song leaves out on a track; none for drums, which do not follow it.
 priv fn Model.silent_keys(m: Model, track: u32) -> Vec<bool> {
     let p = m.song.project()
-    let drums = m.song.track(track) is .Some(t) && t.instrument is .Some(x) && x.kind == catalog.DRUMS
+    let drums = m.song.track(track) is .Some(t) && t.instrument is .Some(x) && catalog.is_drums(x.kind)
     if drums || p.tuning.is_none() { return [] }
     [p.key_is_silent(k) for k in 0..128u32]
 }

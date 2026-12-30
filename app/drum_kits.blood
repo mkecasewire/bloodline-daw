@@ -123,6 +123,7 @@ priv fn pad_label(index: u64) -> str { catalog.pad_name(sounds.SOUNDS[index].id)
 pub fn draw_pad_line(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
     let (coming, missing) = m.kit_waits(x)
     let text = if coming > 0 { "Making ${counted(coming, "sound")}…" } else if missing > 0 { "${counted(missing, "sound")} missing" }
+        else if x.kind == catalog.DRUM_SYNTH { "Key ${catalog.DRUM_FIRST + d.pad}" }
         else { "Key ${catalog.DRUM_FIRST + d.pad} · Layer ${d.layer + 1} of ${catalog.PAD_LAYERS}" }
     v.stack("text", ui.Box { w: px(FILES_W - 82.0), h: .Fill }) { mut v =>
         write(mut v, text, 0.0, 3.0, FILES_W - 82.0, 14.0, if coming > 0 || missing > 0 { TEXT } else { DIM_TEXT }, ui.Font.sized(11.0, 0))

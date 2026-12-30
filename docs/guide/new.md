@@ -9,6 +9,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
+- **Make a synth or a drum speak.** The new effect **Vowels** says "ah" or "yoy", moved by hand, in time with the song or by the
+  loudness of the track. Find it under **Colour** in **Effects**. Read more in [Mixing](mixing.md).
 - **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the
   key, or let Bloodline find the chords of your notes or of a recording. The note editor marks what suits them, and Ideas
   can follow them. [Show or hide the chord track](app) Read more in [Chords of the song](chords.md).
@@ -47,6 +49,14 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   [Instrument of the track](app) Read more in [Choose an instrument](instruments.md).
 - **Play winds and brass.** Flutes, reeds and brass in one instrument, with 18 sounds. Press a key harder or use a breath controller to
   let a held note swell, and play lines with slurs. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Make sliding, squelching bass lines.** The new instrument **Bass line** has accents, slides and a filter that nearly whistles.
+  Press **Steps** in its panel to write 16 steps, or **Another pattern** for a new one in the key of the song.
+- **Build your own electronic drums.** The instrument **Drum synth** makes kicks, snares, claps, hats and more from scratch, without
+  recordings. Start from one of sixteen kits, then tune, bend and drive each pad.
+  Read more in [Choose an instrument](instruments.md).
+- **Choose which notes reach an instrument.** **Which notes** lets through a part of the keyboard, the highest or lowest note or every
+  second one, and can hold a chord while your hands are elsewhere. Find it under **Notes** in **Effects**. Read more in
+  [Writing notes](notes.md).
 - **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
   shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
   [Mixing](mixing.md).
