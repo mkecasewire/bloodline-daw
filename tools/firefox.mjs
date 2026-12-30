@@ -15,7 +15,7 @@ const KEYS = {
 // The bits for modifiers are those of the Chrome DevTools Protocol.
 const MODIFIERS = [[1, '\uE00A'], [2, '\uE009'], [4, '\uE03D'], [8, '\uE008']]
 const PREFS = {
-  'media.navigator.streams.fake': true,
+  'media.navigator.streams.fake': !process.env.PROBE_REAL,
   'media.navigator.permission.disabled': true,
   'media.autoplay.default': process.env.PROBE_BLOCK ? 1 : 0,
   'media.autoplay.blocking_policy': 0,

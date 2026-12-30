@@ -13,17 +13,20 @@ globalThis.make = (name) => { const c = globalThis[name] = new AudioContext(); s
 globalThis.look = () => { for (const n of ['a', 'b', 'c']) if (globalThis[n]) say(n, globalThis[n].state, globalThis[n].currentTime.toFixed(2), 'lat', globalThis[n].outputLatency, 'act', navigator.userActivation?.hasBeenActive); return list() }
 </script>`
 const server = createServer((_, r) => { r.setHeader('content-type', 'text/html'); r.end(page) }).listen(4199)
+const sh = (c) => { try { return execSync(c, { encoding: 'utf8', timeout: 9000 }) } catch (e) { return 'failed ' + e.message } }
+const HOW = process.argv[2]
+// A sound server without any output, which then gets one: the nearest thing to plugging in headphones.
+const START = 'pulseaudio -n --daemonize --exit-idle-time=-1 -L module-native-protocol-unix'
+if (HOW !== 'server') console.log(sh(START), sh('pactl list short sinks'))
+const plug = () => HOW === 'server' ? sh('pulseaudio --start --exit-idle-time=-1') : sh('pactl load-module module-null-sink sink_name=phones')
 const p = await open('http://127.0.0.1:4199/')
 console.log(p.log.at(-1))
-await p.run('look()')
-await p.run('make("a")'); await delay(1500); await p.run('look()')
-await p.click(300, 300); await p.run('(say("click"), a.resume().then(() => say("again resumed"), e => say("again", e.message)), 1)'); await delay(3000); await p.run('look()')
-await p.run('make("b")'); await delay(3000); await p.run('look()')
-await p.run('say("pulse")'); execSync('pulseaudio --start --exit-idle-time=-1')
-await delay(6000); await p.run('look()')
+await p.run('make("a")'); await delay(1500)
+await p.run('(say("policy", navigator.getAutoplayPolicy?.("audiocontext"), navigator.getAutoplayPolicy?.(a)), look())')
+await p.click(300, 300); await p.run('(say("click", navigator.getAutoplayPolicy?.(a)), a.resume().then(() => say("again resumed"), e => say("again", e.message)), 1)'); await delay(3000); await p.run('look()')
+await p.run('say("plug")'); console.log(plug()); await delay(process.argv[3] ?? 8000); await p.run('(say("maxch", a.destination.maxChannelCount), look())')
 await p.run('make("c")'); await delay(3000); await p.run('look()')
-await p.run('(navigator.mediaDevices.getUserMedia({ audio: true }).then(() => say("gum"), e => say("gum", e.name)), 1)'); await delay(1500); await p.run('look()')
-await p.run('say("pulse gone")'); execSync('pulseaudio --kill'); await delay(5000); await p.run('look()')
-await p.run('say("pulse back")'); execSync('pulseaudio --start --exit-idle-time=-1'); await delay(8000); await p.run('look()')
+await p.run('say("unplug")'); console.log(sh('pactl unload-module module-null-sink')); await delay(5000); await p.run('(say("maxch", a.destination.maxChannelCount), look())')
+await p.run('say("plug again")'); console.log(sh('pactl load-module module-null-sink sink_name=phones')); await delay(6000); await p.run('look()')
 console.log((await p.run('log')).join('\n'))
-await p.close(); server.close()
+await p.close(); server.close(); sh('pulseaudio --kill')

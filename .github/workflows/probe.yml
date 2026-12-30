@@ -13,6 +13,9 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pulseaudio
-      - run: node tools/probe/probe.mjs
-        continue-on-error: true
-      - run: pulseaudio --kill; PROBE_BLOCK=1 node tools/probe/probe.mjs
+      - run: |
+          for i in 1 2; do for how in server sink; do for block in "" 1; do
+            echo "=== $how block=$block"
+            PROBE_REAL=1 PROBE_BLOCK=$block timeout 80 node tools/probe/probe.mjs $how || true
+            pulseaudio --kill || true
+          done; done; done
