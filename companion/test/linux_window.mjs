@@ -1,9 +1,9 @@
-// Uses the window of the test plugin as a hand would. Needs a screen of its own with a window manager, xdotool and ImageMagick, because it moves the mouse:
+// Uses the window of the test plugin as a hand would. Needs a screen of its own with a window manager, xdotool, ImageMagick and weston, and XDG_RUNTIME_DIR, because it moves the mouse:
 // xvfb-run -a sh -c 'openbox & node companion/test/linux_window.mjs out/companion/BloodlineCompanion [folder for pictures]'
 // `node --test` loads this file on every system, so without a program it does nothing.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdirSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { connectCompanion } from '../../web/companion.js'
 
@@ -47,9 +47,12 @@ async function check() {
     return { app, page, rude, plugin, number: plugin.plugin, play }
   }
 
-  // ---- Without a screen
+  // ---- On Wayland without its part for X11, the companion has a window and plugins have none
+  const wayland = spawn('weston', ['--backend=headless', '--socket=bloodline-check', '--idle-time=0'], { stdio: 'ignore' })
+  process.on('exit', () => wayland.kill('SIGKILL'))
+  await until(() => existsSync(join(process.env.XDG_RUNTIME_DIR, 'bloodline-check')))
   for (const env of [{ DISPLAY: '' }, { DISPLAY: ':4711' }]) {
-    const { app, page, plugin, number, play } = await begin({ ...process.env, WAYLAND_DISPLAY: '', ...env })
+    const { app, page, plugin, number, play } = await begin({ ...process.env, WAYLAND_DISPLAY: 'bloodline-check', ...env })
     assert.equal(plugin.window, false)
     await assert.rejects(page.show(number), /no window/)
     assert.ok((await play()).left.some((x) => x !== 0))
@@ -57,7 +60,8 @@ async function check() {
     app.kill('SIGKILL')
     await until(async () => !(await connectCompanion({ Socket: Page })))
   }
-  step('without a screen there is no window, and the sound works')
+  wayland.kill()
+  step('without X11 a plugin has no window, and its sound works')
 
   const { app, page, rude, plugin, number, play } = await begin(process.env)
   assert.equal(plugin.window, true)

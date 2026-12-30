@@ -636,7 +636,8 @@ struct DevInoHash {
 
 bool is_skipped_dir_name (const std::string& name) {
 	if (name.empty () || name == "." || name == ".." || name[0] == '.') return true;
-	return name == "node_modules";
+	// A drive with Windows on it has the first one.
+	return name == "AppData" || name == "node_modules";
 }
 
 Fd open_sample_fd (const std::string& folder, const std::string& path, uint64_t& size_out) {
