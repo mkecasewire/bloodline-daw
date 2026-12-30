@@ -19,6 +19,12 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **See the sound in more plugins.** Windows of plugins whose analyser stood still now show what they hear. This needs the newest companion.
   On Windows, **Space** plays and pauses the song from a plugin's window too. While its window is open, a plugin stays with the playhead, also right after you turned a knob.
   Read more in [VST3 plugins](plugins.md).
+- **Strum chords and play like a person.** The new effect on notes **Human touch** spreads the notes of a chord up, down or in turn, and
+  makes small differences in time, strength and length, the same each time the song plays.
+  Read more in [Writing notes](notes.md).
+- **Play rhythms and melodies in steps.** Hold a chord and **Step pattern** plays it in up to 32 steps with rests, ties, accents and
+  rolls, before any instrument. Start from one of twelve patterns or draw your own: choose **+ Add**, then **Step pattern** under
+  **Notes**. [Effects of the track](app) Read more in [Play and record](playing.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make a synth or a drum speak.** The new effect **Vowels** says "ah" or "yoy", moved by hand, in time with the song or by the
