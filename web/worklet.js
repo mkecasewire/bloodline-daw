@@ -59,6 +59,10 @@ class Player extends AudioWorkletProcessor {
         this.measuring = !!x.bl_measure(handle, message.action) && !!message.action
         this.report()
         return
+      case 'live':
+        // Heard in the block that comes next.
+        if (x.bl_live(handle, message.track, message.pitch, message.velocity, message.on)) this.quiet = false
+        return
       case 'launch':
         this.launches.push(message)
         return
