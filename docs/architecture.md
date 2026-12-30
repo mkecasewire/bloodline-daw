@@ -88,7 +88,7 @@ Up to 2,048 lanes share 100,000 points in lane order. Each targets a different p
 For `what = 0`, `index` names a track (`param` 0 volume or 1 pan) or the main track at `track_count` (volume only).
 For `what = 1`, `index` names a device row and `param` its catalog parameter. For `what = 2`, `index` names a send
 row in the original send order and `param` is 0 for level. Lane edits require a whole plan with a new material number.
-Every lane has at least one point. Times increase, with two equal times allowed for a jump. The first value
+A device that is switched off has no lanes. Every lane has at least one point. Times increase, with two equal times allowed for a jump. The first value
 ends the incoming line and the second applies from that time on. Outside the points the endpoint values hold.
 
 The engine reads lanes at the end of each timeline step of up to 64 frames, or at the playhead while stopped.
@@ -97,11 +97,6 @@ whole settings rounded after interpolation. A lane overrides the stored control 
 
 The clip table holds audio clips only. Notes are sent placed, cut at the end of their clip and without muted ones, sorted
 by start within a track.
-
-A lane automates one control: `what` is 0 for a track (`param` 0 volume, 1 pan), 1 for a device (`param` as in `catalog/`)
-and 2 for a send (`param` 0 level). `index` is its row in that table, or `track_count` for the volume of the main track.
-Points follow in the order of the lanes, at least one for each, by time within a lane. Two at one time are a jump. A device
-that is switched off has no lanes.
 
 Cells are those of the clip launcher, on ordinary tracks, at most one for each row and track. An id of 0 is a Stop, whose
 other values are 0. Track, row and cell ids share one id space. A window lasts at least 20 ms and a sixteenth of a beat.
@@ -211,13 +206,13 @@ bl_play(h, at_s: f64) -> bool
 bl_stop(h) -> bool
 bl_seek(h, at_s: f64) -> bool                    keeps playing if it was
 bl_render(h, mut left: [f32], mut right: [f32]) -> u32              frames written (equal lengths, up to 4096)
-bl_position(h) -> f64                            seconds
+bl_position(h) -> f64                            seconds; what is heard, so bl_latency behind the timeline
 bl_playing(h) -> bool
 bl_count_in(h, at_s: f64, beats: u32) -> u32     frames until playback starts at at_s, 0 on failure
 bl_launch(h, seq: u32, action: u32, id: u32, expected: u32, grid: u32, at_s: f64, mut out: [f64]) -> u32    0 accepted, see below
 bl_launches(h, mut out: [f64]) -> u32            what each track plays and waits for, 0 while all follow the song
 bl_live(h, track: u32, key: u32, velocity: f64, on: bool) -> bool     starts or ends a note played by hand, see below
-bl_latency(h) -> u32                             frames from timeline to output, 0 for now
+bl_latency(h) -> u32                             frames from timeline to output, for the newest plan
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
 bl_measure(h, on: bool) -> bool                  measures the main track, from nothing if it already did, or stops
 bl_measure_audio(h, left: [f32], right: [f32]) -> bool    up to 4096 frames that do not come from the timeline
@@ -238,6 +233,8 @@ hold exactly those. It needs no handle, allocates, and takes seconds for a long 
 Render steps end at multiples of 64 timeline frames, or sooner for a loop, jump or change of plan. Tracks and groups run
 last to first, then returns, then the main track. The metronome comes after the main fader, so the main volume does not
 change it.
+Every path to a strip is delayed to match its latest input, and the metronome by the total, so effects with latency do not
+put tracks out of time.
 
 During a count-in `bl_playing` is true, `bl_position` stays at the requested time, and the beat clicks even with the
 metronome off. The worklet receives `{ type: 'count', at, beats, seq }` and answers `{ type: 'count', seq, frame, latency }`,
