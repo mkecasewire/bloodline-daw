@@ -157,6 +157,8 @@ priv struct Mix {
     /// The key of each device, or `NO_UNIT`, and how long after the timeline its sound gets there.
     key_of: Vec<u64> = []
     late: Vec<u64> = []
+    /// How long after the timeline the sound of each strip has been through its effects, and last that of the main track.
+    done: Vec<u64> = []
     keys: Vec<Key> = []
     /// The player of each strip.
     players: Vec<u64> = []
@@ -301,7 +303,7 @@ pub fn Engine.set_plan(mut e: Engine, words: [f64]) -> u32 {
     let cells_at = last - words[19].to_u64() * CELL_WORDS
     let .Some(grid) = new_grid(plan, words[plan.cell_notes_at..cells_at], words[cells_at..last], e.rate) else { return PLAN_CELL }
     e.sweep_units()
-    read_controls(mut plan, e.pos, e.clock(), e.rate)
+    read_controls(mut plan, [], [], e.moment(0))
     // Before the first frame the incoming side can be replaced outright.
     // Once audible, finish this swap before starting another.
     let replace = e.swap_left == e.swap_frames()
@@ -388,7 +390,6 @@ priv fn Engine.activate(mut e: Engine) {
     e.room_work = true
     e.automation_left = 0
     let live = e.live()
-    let clock = e.clock()
     let smooth = to_frame(SMOOTH_S, e.rate).to_u32()
     let rise = e.swap_frames().to_u32()
     if !e.next.plan.whole {
@@ -397,7 +398,7 @@ priv fn Engine.activate(mut e: Engine) {
         swap_material(mut e.current.plan, mut e.next.plan)
         e.current.plan.whole = true
         keep_levels(mut e.current, e.next.plan)
-        read_controls(mut e.current.plan, e.pos, clock, e.rate)
+        read_controls(mut e.current.plan, e.current.late, e.current.done, e.moment(0))
         apply_settings(e.current, mut e.units)
         apply_players(mut e.current, mut e.players, e.samples)
         for i in 0..e.current.strips.len() {
@@ -425,7 +426,7 @@ priv fn Engine.activate(mut e: Engine) {
     std.mem.swap(mut e.current, mut e.next)
     swap_lines(mut e.current, mut e.old)
     if e.current.latency != e.old.latency { e.click_left = 0 }
-    read_controls(mut e.current.plan, e.pos, clock, e.rate)
+    read_controls(mut e.current.plan, e.current.late, e.current.done, e.moment(0))
     update_sends(mut e.current, e.old, live, smooth)
     apply_settings(e.current, mut e.units)
     apply_players(mut e.current, mut e.players, e.samples)

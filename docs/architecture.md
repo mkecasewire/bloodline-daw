@@ -471,6 +471,10 @@ last to first, then returns, then the main track; a track with a key waits for t
 change it.
 Every path to a strip is delayed to match its latest input, and the metronome by the total, so effects with latency do not
 put tracks out of time.
+Lanes and motions wait in the same way: volume, pan and sends move with the sound that has been through the effects of their
+strip, a setting with the sound that has been through the effects before it, and the main volume with the sound that has been
+through everything (`lateness`, `Moment` in `engine/delays.blood`). Instruments take their lanes at once, because their
+notes begin on time. A level that a motion follows is not delayed. After a stop lanes stay where the song was heard last.
 
 During a count-in `bl_playing` is true, `bl_position` stays at the requested time, and the beat clicks even with the
 metronome off. The worklet receives `{ type: 'count', at, beats, seq }` and answers `{ type: 'count', seq, frame, latency }`,
