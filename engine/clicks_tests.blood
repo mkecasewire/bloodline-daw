@@ -66,10 +66,64 @@ test "without the song only a count-in clicks, and bad choices change nothing" {
     assert e.set_clicks(1.0, WOOD, 2, false)
     for (level, sound, parts) in [(-0.1f64, 0u32, 1u32), (4.1, 0, 1), (std.f64.NAN, 0, 1), (1.0, 3, 1), (1.0, 0, 0), (1.0, 0, 5)] { assert !e.set_clicks(level, sound, parts, true) }
     assert !bl_click(0, 1.0, 0, 1, true)
-    assert e.count_in(0.0, 2) == 8000
+    assert e.count_in(0.0, 2.0) == 8000
     let (l, _) = render(mut e, 20000, 128)
     assert onsets(l) == [0, 2000, 4000, 6000] && silent(l[8000..])
     // It holds at once, while the song plays.
     assert e.set_clicks(1.0, CLICK, 1, true)
     assert onsets(render(mut e, 14000, 128).0) == [0, 4000, 12000]
+}
+
+// A signature as session/meter.blood writes it.
+priv fn signed(count: u32, value: u32, accents: u32) -> f64 { (count + 256 * value + 8192 * accents).to_f64() }
+
+// What each click is: 2 on the first of a bar, 1 on another accent and 0 for a soft one.
+priv fn kinds(x: Vec<f32>) -> Vec<u32> {
+    let xs = onsets(x)
+    let high = x[xs[0]..xs[0] + 400].to_vec()
+    let loud = loudest(high)
+    [if x[at..at + 400] == high { 2u32 } else if loudest(x[at..at + 400]) > 0.6 * loud { 1u32 } else { 0u32 } for at in xs]
+}
+
+test "eighths click with their accents, whatever the block, and a bar of seven begins on half a beat" {
+    // 6/8 in two, and from beat 6 on 7/8 as 2+2+3. An eighth lasts 2000 frames.
+    let words = plan([], [])
+    words[2] = signed(6, 8, 0b001001)
+    words[3] = 1.0
+    words[14] = 5.0
+    for w in [0.0f64, 1.0, 6.0, signed(7, 8, 0b0010101)] { words.push(w) }
+    let six: Vec<u32> = [2, 0, 0, 1, 0, 0]
+    let seven: Vec<u32> = [2, 0, 1, 0, 1, 0, 0]
+    let first: Vec<f32> = []
+    for block in [128u64, 64, 4096] {
+        let e = open()
+        assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+        let (l, _) = render(mut e, 51900, block)
+        assert onsets(l) == [2000 * k for k in 0..26u64]
+        assert kinds(l) == [if k < 12 { six[k % 6] } else { seven[(k - 12) % 7] } for k in 0..26u64]
+        if first.is_empty() { first = l } else { assert l == first }
+    }
+    // From the second bar of seven on, which begins on beat 9.5.
+    let e = open()
+    assert e.set_plan(words) == PLAN_OK && e.play(9.5 * 0.5)
+    assert kinds(render(mut e, 13900, 128).0) == seven
+    // A count-in of one such bar.
+    assert e.count_in(9.5 * 0.5, 3.5) == 14000
+    e.set_clicks(1.0, CLICK, 1, false)
+    assert kinds(render(mut e, 13900, 128).0) == seven
+}
+
+test "the metronome goes round a loop of one bar of 7/8" {
+    let words = plan([], [])
+    words[2] = signed(7, 8, 0b0010101)
+    words[3] = 1.0
+    words[4] = 1.0
+    words[5] = 0.0
+    words[6] = 1.75
+    let e = open()
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let (l, _) = render(mut e, 41900, 128)
+    assert onsets(l) == [2000 * k for k in 0..21u64]
+    let seven: Vec<u32> = [2, 0, 1, 0, 1, 0, 0]
+    assert kinds(l) == [seven[k % 7] for k in 0..21u64]
 }

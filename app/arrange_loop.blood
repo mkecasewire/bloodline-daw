@@ -44,6 +44,7 @@ pub struct LoopSong {
     /// The bars of the loop, and the beats of each and the tempo there.
     long: u32 = 0
     bar: f64 = 4.0
+    sign: session.Signature = session.Signature { bar: 0, beats: 4 }
     bpm: f64 = 120.0
     plan: u32 = 0
     tracks: Vec<LoopTrack> = []
@@ -132,7 +133,8 @@ priv fn open_range(mut m: Model) -> str {
     let last = std.f64.ceil(bars.bars(to) - 0.001)
     from = bars.beat_of(first)
     to = bars.beat_of(last)
-    let bar = bars.at(from).to_f64()
+    let sign = bars.change(from)
+    let bar = sign.long()
     let long = (to - from) / bar
     if long < 3.999 || long > 32.001 { return "Select 4 to 32 bars. This is ${short_number(last - first, 0)}." }
     if std.f64.abs(long - std.f64.round(long)) > 0.001 { return "The time signature changes inside the selection. Select bars of one length." }
@@ -144,14 +146,15 @@ priv fn open_range(mut m: Model) -> str {
         if !clips.is_empty() { found.push((t.id, clips)) }
     }
     let tempo = bpm.at(from)
-    take_loop(mut m, .Range { from, to }, std.f64.round(long).to_u32(), bar, tempo, found)
+    take_loop(mut m, .Range { from, to }, std.f64.round(long).to_u32(), sign, tempo, found)
 }
 
 priv fn open_row(mut m: Model) -> str {
     let .Some(p) = m.cursor_place() else { return "Add a row and a track first." }
     let own = [r.tempo for r in m.song.project().rows if r.id == p.row]
     let bpm = if !own.is_empty() && own[0] > 0.0 { own[0] } else { m.bpm().start() }
-    let bar = m.bars().at(0.0).to_f64()
+    let sign = m.bars().change(0.0)
+    let bar = sign.long()
     let found: Vec<(u32, Vec<u32>)> = []
     let bars: u32 = 1
     for t in m.song.project().tracks {
@@ -164,10 +167,10 @@ priv fn open_row(mut m: Model) -> str {
     }
     // Short loops play several times until there are four bars.
     let long = bars * ((3 + bars) / bars)
-    take_loop(mut m, .Row { id: p.row, beats: long.to_f64() * bar }, long, bar, bpm, found)
+    take_loop(mut m, .Row { id: p.row, beats: long.to_f64() * bar }, long, sign, bpm, found)
 }
 
-priv fn take_loop(mut m: Model, source: LoopSource, long: u32, bar: f64, bpm: f64, found: Vec<(u32, Vec<u32>)>) -> str {
+priv fn take_loop(mut m: Model, source: LoopSource, long: u32, sign: session.Signature, bpm: f64, found: Vec<(u32, Vec<u32>)>) -> str {
     if found.is_empty() { return "There are no clips to make a song from." }
     let tracks: Vec<LoopTrack> = []
     for (id, clips) in found {
@@ -176,7 +179,7 @@ priv fn take_loop(mut m: Model, source: LoopSource, long: u32, bar: f64, bpm: f6
         tracks.push(know_track(m, t, clips))
     }
     let old = m.loop_song.sounds.clone()
-    m.loop_song = LoopSong { source, long, bar, bpm, tracks, plan: m.loop_song.plan, extras: m.loop_song.extras, here: m.loop_song.here }
+    m.loop_song = LoopSong { source, long, bar: sign.long(), sign, bpm, tracks, plan: m.loop_song.plan, extras: m.loop_song.extras, here: m.loop_song.here }
     forget_song_sounds(mut m, old)
     ""
 }
@@ -340,8 +343,8 @@ priv fn write_song(mut m: Model, at: f64) -> bool {
     // Behind the last clip, tempo and bars may become those of the loop. Before others the loop follows what is there.
     if last <= at + 0.001 {
         if std.f64.abs(m.bpm().at(at) - m.loop_song.bpm) > 0.000001 { m.song.set_tempo(at, m.loop_song.bpm, false) }
-        let bar = m.loop_song.bar.to_u32()
-        if m.bars().at(at) != bar { m.song.set_signature(std.f64.round(m.bars().bars(at)).to_u32(), bar) }
+        let sign = m.loop_song.sign
+        if !m.bars().change(at).same(sign) { m.song.put_signature(session.Signature { bar: std.f64.round(m.bars().bars(at)).to_u32(), ..sign }) }
     }
     // A loop that still ran would keep the song from being heard.
     m.song.set_loop_on(false)
