@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Turn several settings with one knob.** Right-click a slider and choose **Move with a macro…**, then do the same with others.
+  Macros of Ableton racks come along too. [Effects of the track](app) Read more in [Mixing](mixing.md).
 - **Line up recordings of the same moment.** Select two or more, for example a microphone and a pickup, and they move to where they fit
   the first. [Line up](app)
 - **Give each drum its own track.** Put a reverb on the snare alone, for example, and the song sounds as before until you do.

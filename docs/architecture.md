@@ -197,7 +197,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   piece. `keep_takes` makes ordinary clips of the pieces. `hear_take` changes the plan only, for listening.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
-- Saved files have version 26, and versions 1 to 25 still open. The number must rise with every new stored field, because
+- Saved files have version 27, and versions 1 to 26 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - `Session` keeps the plain-text song `notepad` (up to 16,384 bytes) outside `Project` so text undo and song undo stay separate.
 
@@ -217,6 +217,11 @@ Groups, sends and keys together may not go round in a circle (code 8).
   would send sound round in a circle through groups, sends and keys is refused, and so is such a file. `key_choices` lists
   the tracks that fit. An effect whose key track is deleted follows its own sound again; a vocoder then lets the sound through.
 
+- A macro is one knob of a track (`Track.macros`, `Project.main_macros`; up to 8, each moving up to 16 controls of that track).
+  It is a `Control` with target 0 and param `MACRO + slot`, from 0 to 1, so lanes, writing and undo treat it like a volume.
+  `Moved.low` and `high` are places on the slider of what it moves, and may be the wrong way round. `finish` puts every
+  moved control where its macro has it, and drops macros that move nothing any more. The engine knows no macros:
+  `heard_lanes` turns the lane of a macro into lanes of what it moves, except where that has a lane of its own.
 - Motions are controls that move by themselves. `Device.motions`, `Send.motions`, `Track.motions` (volume and pan) and
   `Project.main_motions` hold them, sorted by `param`. `set_motion` starts or changes one and `clear_motion` ends it. They go
   with what they move when it is copied, moved or deleted. A project holds up to 512.
@@ -830,7 +835,7 @@ storage, `44` find the companion app, `45` ask it to show a code, `46` pair with
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
 `92` manages MIDI controllers (`0` connect, `1` disconnect, `2` refresh, `3` cancel learn, `100 + index` remove assignment), `93` starts learn mode for the key returned by `app_controller_learn`, `94` pairs a Mackie Control desk (`0` clears, otherwise `input + 1024 * output` counted from 1).
-`app_controllers(handle, state, text) -> bool` receives state (`0` disconnected, `1` connected, `2` refused, `3` learning) and tagged lines (`E` error, `L` learning label, `I` input, `O` output, `P` paired indices, `A` assignment label). `app_control_snapshot(handle, out) -> u32` writes tab-separated mix and transport state. `app_control_gesture(handle, op, kind, track_id, value) -> bool` applies `0` begin, `1` set, `2` commit, or `3` press without trapping. Assignments and desk pairing live in `web/settings.js`, never in the project; MIDI is requested only when connecting.
+`app_controllers(handle, state, text) -> bool` receives state (`0` disconnected, `1` connected, `2` refused, `3` learning) and tagged lines (`E` error, `L` learning label, `I` input, `O` output, `P` paired indices, `A` assignment label). `app_control_snapshot(handle, out) -> u32` writes tab-separated mix and transport state. `app_control_gesture(handle, op, kind, track_id, value) -> bool` applies `0` begin, `1` set, `2` commit, or `3` press without trapping. For `1` the kind is 0 Main volume, 1 volume, 2 pan, 3 to 10 the macros of a track, or of Main for track 0. A line `K` of the snapshot has the track, place, value and name of a macro. Assignments and desk pairing live in `web/settings.js`, never in the project; MIDI is requested only when connecting.
 
 SF2 and SFZ instruments use `177` to choose a file (0) or a folder (1) and `178` to load the recordings of the chosen sound;
 `179` is kept for them. See the [design](design/sampled-instruments.md).
@@ -1034,6 +1039,9 @@ Curves with more than 192 corners in view are painted by pixel columns, because 
 undone. `Model.sync_autos` runs before each frame and after each message. It shows the points of the project when its revision
 changed, hides the lanes of controls that are gone and adds up the heights, which `Row.lanes` hands to everything that finds
 a track by its place. The lanes of the main track lie above its row and take room from the others.
+
+`app/macros.blood` has the row of macros below the effects (`macros_h`, part of `dock_h`; `editor_h` is the panel without it),
+the panel of one macro and the choice of a macro for a control. Such a control is blue and cannot be set by hand.
 
 `app/motions.blood` has the panel of a control that moves by itself, opened from the same menu as its lane. The slider keeps the
 setting's own value, and `Model.swing` has the ends of the swing and where it is at the playhead. Only the engine knows where a setting is that follows
@@ -1517,6 +1525,9 @@ note plays now, because pads of a drum rack outside our sixteen keys move to fre
   automation. The range tells the unit: a level whose range goes below 0 is in decibels, any other is a plain factor. A macro
   can narrow or turn round that range, so a setting whose unit is known does not ask it. A
   setting without a value in the set keeps our default, and the report says so.
+- `Strip.macros` lists the macros of a strip's racks, and `Param.by` names the one that moves a setting. `keep_macros` in
+  `app/live_devices.blood` keeps a macro if every setting that it moves has a place here (`RackMacro.settings`). The others
+  leave their values and automation on the settings.
 - A change of level that one of ours cannot make is an equaliser with a low and a high shelf at one place, which is flat.
 - `ableton.Zone` says how a Simpler plays: its filter, loop, voice and glide, and for a warped one the map of the stretched
   recording, which `add_live_recordings` adds as a source of its own. If all its notes play one key, their pitch goes into that
