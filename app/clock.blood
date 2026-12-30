@@ -52,7 +52,10 @@ pub fn Model.transport(mut m: Model, at: f64, playing: bool) {
 /// Moves time on before a frame is drawn.
 pub fn Model.tick(mut m: Model, now: u64) {
     // The UI clock never runs backwards.
-    m.clock.now = std.num.max(now, m.clock.now)
+    let before = m.clock.now
+    m.clock.now = std.num.max(now, before)
+    // No further than a tenth of a second at once, should a frame take longer.
+    m.scroll_drag(std.f64.min(0.1, (m.clock.now - before).to_f64() / 1000000000.0))
     m.list_files()
     if !m.clock.playing { return }
     m.stale = true

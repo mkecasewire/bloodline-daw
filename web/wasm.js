@@ -107,6 +107,24 @@ export function breathe() {
   })
 }
 
+/** Plays a sample along a source's map of time and at its pitch, as two channels. See `bl_warp`. */
+export function warp(x, { map, semitones }, { rate, channels }) {
+  const inputs = [Float64Array.from(map), channels[0], channels[1] ?? channels[0]]
+  return lend(x, inputs, (mapPtr, mapLength, left, frames, right) => {
+    const run = (outL, outR, length) =>
+      x.bl_warp(mapPtr, mapLength, semitones, rate, left, frames, right, frames, outL, length, outR, length) >>> 0
+    const need = run(0, 0, 0)
+    if (!need) throw Error('its warping or pitch is beyond what Bloodline can do')
+    const ptrs = [alloc(x, need * 4), alloc(x, need * 4)]
+    run(...ptrs, need)
+    return ptrs.map((ptr) => {
+      const data = new Float32Array(x.memory.buffer, ptr, need).slice()
+      x.blood_free(ptr, need * 4)
+      return data
+    })
+  })
+}
+
 /** Synthesises one of the demo song's loops, as two channels. Takes up to a second. */
 /** The tempo in beats per minute, or 0 if there is no clear one. */
 export function recogniseTempo(x, channels, rate) {
