@@ -27,6 +27,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   and Simplers from Ableton use them. [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Keep the synths of an Ableton set.** Operator, Analog and Wavetable keep their settings, and old VST2 plugins find their VST3 versions.
   Read more in [From Ableton Live](ableton.md).
+- **Keep the movement of an Ableton set.** Bend and modulation, the pedal, level lines, switches and the automation of VST3 plugins
+  come along, and so do Echo, Drum Buss and the movement of Auto Filter. Read more in [From Ableton Live](ableton.md).
 - **Hear Ableton racks with several chains.** The import makes a group or sends of them, and macros move what they moved in Live.
   Read more in [From Ableton Live](ableton.md).
 - **Hear plugins on groups and Main while you try loops.** They also sound while you play an instrument live.
