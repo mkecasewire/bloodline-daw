@@ -311,6 +311,15 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
   const preview = createPreview({ context: ensureContext, store, report, onState: onPreview })
 
+  // Send keys and wheels in order, including those played while the worklet starts.
+  function sendLive(message) {
+    if (failed) return
+    if (port) return port.postMessage(message)
+    open()
+      .then(() => failed || port.postMessage(message))
+      .catch((error) => report(error.message))
+  }
+
   return {
     preview,
     /** Call on every user gesture: browsers allow sound only after one. */
@@ -364,12 +373,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /** Starts or ends a note played by hand, in the next block of the engine. See `bl_live`. */
     live(track, pitch, velocity, on) {
-      const note = { type: 'live', track, pitch, velocity, on }
-      if (failed) return
-      if (port) return port.postMessage(note)
-      open()
-        .then(() => failed || port.postMessage(note))
-        .catch((error) => report(error.message))
+      sendLive({ type: 'live', track, pitch, velocity, on })
+    },
+    wheels(track, bend, modulation) {
+      sendLive({ type: 'wheels', track, bend, modulation })
     },
 
     /** The AudioContext, for the recorder. */

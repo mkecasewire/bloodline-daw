@@ -258,6 +258,7 @@ bl_playing(h) -> bool
 bl_count_in(h, at_s: f64, beats: u32) -> u32     frames until playback starts at at_s, 0 on failure
 bl_launch(h, seq: u32, action: u32, id: u32, expected: u32, grid: u32, at_s: f64, mut out: [f64]) -> u32    0 accepted, see below
 bl_launches(h, mut out: [f64]) -> u32            what each track plays and waits for, 0 while all follow the song
+bl_wheels(h, track: u32, bend: f64, modulation: f64) -> bool     live pitch bend from −1 to 1 and vibrato depth from 0 to 1
 bl_live(h, track: u32, key: u32, velocity: f64, on: bool) -> bool     starts or ends a note played by hand, see below
 bl_latency(h) -> u32                             frames from timeline to output, for the newest plan
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
@@ -310,8 +311,18 @@ the last key that was let go.
 
 `web/live-play.js` joins `web/note-input.js` to that. It is made before the UI host, so a key that is a note never becomes a
 shortcut. The app names the track after each step (`app_live_track`), and a change ends the notes that are held. Every note
-passes `onNote` once, with its track and its time on the audio clock. The sustain pedal holds notes there; the instruments
-have no pitch bend yet. The worklet gets `{ type: 'live', track, pitch, velocity, on }` and hands it on at once.
+passes `onNote` once, with its track and its time on the audio clock. The sustain pedal holds notes there.
+The worklet forwards `{ type: 'live', track, pitch, velocity, on }` and `{ type: 'wheels', track, bend, modulation }`
+in arrival order. MIDI pitch bend uses all 14 bits, with 8192 for centre. CC1 sets modulation. The most recent
+keyboard to move each wheel owns it. Disconnecting that keyboard resets its controls. Losing focus or changing
+tracks resets both.
+
+`bl_wheels` rejects non-finite and out-of-range input without changing either control. Live attacks share a
+pitch offset per instrument. A move takes 10 ms on the eight-frame control clock. Bend covers two semitones
+either way. Modulation adds a 5 Hz sine vibrato up to half a semitone deep. Existing phases, envelopes and
+sample positions continue. Written attacks ignore the offset. When the hand and the song hold one pitched key,
+the latest attack sets the origin until either holder lets go. The remaining holder then controls that voice.
+Drum hits keep their origin for their lifetime. Wheel state is transient and does not enter the plan or project.
 
 ### Recording notes
 

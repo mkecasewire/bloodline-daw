@@ -309,6 +309,7 @@ const CALLS = {
     bl_launch: ['h', 'id', 'channel', 'id', 'id', 'channel', 'time', 'out64'],
     bl_launches: ['h', 'out64'],
     bl_live: ['h', 'id', 'id', 'time', 'channel'],
+    bl_wheels: ['h', 'id', 'time', 'time'],
     bl_latency: ['h'],
     bl_render: ['h', 'out', 'same'],
     bl_position: ['h'],

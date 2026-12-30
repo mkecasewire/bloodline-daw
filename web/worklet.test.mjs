@@ -307,7 +307,7 @@ test('a launch waits for a stop to finish, starts the song, and a newer transpor
   assert.equal(posted.at(-1).launches, undefined)
 })
 
-test('a key played by hand sounds in the next block of a stopped song and moves its meter', () => {
+function withSynth() {
   const p = player()
   // One track with the synth at its defaults, and no clips.
   const params = [0.0, 0.0, 8.0, 0.5, 0.5, 0.0, 4000.0, 0.1, 0.0, 0.005, 0.5, 0.5, 0.3, 0.005, 0.5, 0.8, 0.3, 5.0, 0.0, 0.0, 0.0, 0.7, 0.2]
@@ -317,6 +317,11 @@ test('a key played by hand sounds in the next block of a stopped song and moves 
   words[15] = 0
   p.send({ type: 'plan', words: Float64Array.from(words) })
   p.render(20)
+  return p
+}
+
+test('a key played by hand sounds in the next block of a stopped song and moves its meter', () => {
+  const p = withSynth()
   assert.deepEqual(posted, [])
   p.send({ type: 'live', track: 1, pitch: 60, velocity: 0.8, on: true })
   assert.ok(p.render(1)[0].some((x) => x !== 0))
@@ -331,4 +336,23 @@ test('a key played by hand sounds in the next block of a stopped song and moves 
   // Nonsense is ignored.
   p.send({ type: 'live', track: 7, pitch: NaN, velocity: 'x', on: true })
   assert.equal(p.render(1)[0][0], 0)
+})
+
+test('both wheels reach a live instrument, leave transport alone and refuse invalid values', () => {
+  const bent = withSynth()
+  const modulated = withSynth()
+  const reference = withSynth()
+  bent.send({ type: 'wheels', track: 1, bend: 1, modulation: 0 })
+  for (const player of [bent, modulated, reference]) {
+    player.send({ type: 'live', track: 1, pitch: 69, velocity: 1, on: true })
+  }
+  modulated.send({ type: 'wheels', track: 0x100000001, bend: -1, modulation: 1 })
+  modulated.send({ type: 'wheels', track: 1, bend: NaN, modulation: 1 })
+  modulated.send({ type: 'wheels', track: 1, bend: 1, modulation: Infinity })
+  const plain = reference.render(20)
+  assert.deepEqual(modulated.render(20), plain)
+  assert.notDeepEqual(bent.render(20), plain)
+  modulated.send({ type: 'wheels', track: 1, bend: 0, modulation: 1 })
+  assert.notDeepEqual(modulated.render(40), reference.render(40))
+  assert.ok(posted.every(message => message.type === 'state' && !message.playing))
 })

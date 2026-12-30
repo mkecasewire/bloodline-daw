@@ -66,6 +66,14 @@ class Player extends AudioWorkletProcessor {
         // Heard in the block that comes next.
         if (x.bl_live(handle, message.track, message.pitch, message.velocity, message.on)) this.quiet = false
         return
+      case 'wheels': {
+        const { track, bend, modulation } = message
+        // Do not let a bad id wrap to another track at the u32 boundary.
+        if (Number.isInteger(track) && track > 0 && track <= 0xffffffff && Number.isFinite(bend) && Number.isFinite(modulation)) {
+          x.bl_wheels(handle, track, bend, modulation)
+        }
+        return
+      }
       case 'launch':
         this.launches.push(message)
         return

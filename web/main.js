@@ -367,6 +367,7 @@ const liveTake = createLiveTake({
 const livePlay = createLivePlay({
   context: audio.context,
   play: audio.live,
+  wheels: audio.wheels,
   onNote(note) {
     ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
     liveTake.note(note)
