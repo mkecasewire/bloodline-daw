@@ -1,0 +1,86 @@
+/// Loudness matching with a linked look-ahead limiter and measured true peak guard.
+namespace master
+
+priv fn gain(db: f64) -> f64 { std.f64.pow(10.0, db / 20.0) }
+
+priv fn scale(mut l: [f32], mut r: [f32], db: f64) {
+    let g = gain(db)
+    for i in 0..l.len() {
+        l[i] = (l[i].to_f64() * g).to_f32()
+        r[i] = (r[i].to_f64() * g).to_f32()
+    }
+}
+
+// Feed the look-ahead with zeros at the end and discard the same number
+// of output frames at the start. Even a one-frame recording keeps its length.
+priv fn limit(mut d: fx.Device, l: [f32], r: [f32], mut out_l: [f32], mut out_r: [f32], db: f64, block: u64) {
+    let delay = d.latency().to_u64()
+    let g = gain(db)
+    let a: [f32; 4096] = [0.0; 4096]
+    let b: [f32; 4096] = [0.0; 4096]
+    let at: u64 = 0
+    while at < l.len() + delay {
+        let n = std.num.min(block, l.len() + delay - at)
+        for j in 0..n {
+            let i = at + j
+            a[j] = if i < l.len() { (l[i].to_f64() * g).to_f32() } else { 0.0 }
+            b[j] = if i < r.len() { (r[i].to_f64() * g).to_f32() } else { 0.0 }
+        }
+        d.process(mut a[0..n], mut b[0..n])
+        for j in 0..n {
+            if at + j < delay { continue }
+            out_l[at + j - delay] = a[j]
+            out_r[at + j - delay] = b[j]
+        }
+        at += n
+    }
+}
+
+priv fn finish(mut l: Vec<f32>, mut r: Vec<f32>, mut m: meter.Meter, mut report: Report, block: u64) -> bool {
+    let floor = meter.FLOOR_DB.to_f64()
+    let goal = report.goal_lufs
+    let ceiling = report.ceiling_dbtp
+    // Very short clips have no full loudness window.
+    // Protect peaks without treating the meter floor as a request for 100 dB of gain.
+    let level = report.shaped.reference_lufs
+    let drive = if level != floor && goal != floor { goal - level } else { 0.0 }
+    if report.shaped.dbtp + drive < ceiling - 0.01 {
+        scale(mut l, mut r, drive)
+        report.drive_db = drive
+        report.after = measure(mut m, l, r, block)
+        return report.after.dbtp <= ceiling
+    }
+
+    let .Some(d) = move fx.Device.new(fx.LIMITER, m.rate()) else { return false }
+    if !d.set(0, ceiling) || !d.set(1, 80.0) { return false }
+    let a: Vec<f32> = Vec.filled(l.len(), 0.0)
+    let b: Vec<f32> = Vec.filled(r.len(), 0.0)
+    let best_error = std.f64.INFINITY
+    // Restore loudness lost to limiting, always starting again from the shaped
+    // signal. A sparse transient may hit the ceiling long before its LUFS goal.
+    for pass in 0..5u64 {
+        d.reset()
+        limit(mut d, l, r, mut a, mut b, drive, block)
+        let reading = measure(mut m, a, b, block)
+        // The device limits sample peaks. Only the oversampled reading can
+        // tell us how much extra trim the reconstructed waveform needs.
+        let trim = std.num.min(0.0, ceiling - 0.01 - reading.dbtp)
+        let error = goal - (reading.lufs + trim)
+        if error.abs() >= best_error - 0.01 { break }
+        best_error = error.abs()
+        report.drive_db = drive
+        report.trim_db = trim
+        report.limited = true
+        if error <= 0.2 || goal == floor || reading.lufs == floor || pass == 4 { break }
+        drive += std.num.min(error * 1.2, 3.0)
+    }
+    if report.drive_db != drive {
+        d.reset()
+        limit(mut d, l, r, mut a, mut b, report.drive_db, block)
+    }
+    scale(mut a, mut b, report.trim_db)
+    report.after = measure(mut m, a, b, block)
+    l = move a
+    r = move b
+    report.after.dbtp <= ceiling
+}

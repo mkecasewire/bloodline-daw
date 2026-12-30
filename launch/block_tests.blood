@@ -1,0 +1,79 @@
+/// Compare the complete event stream while changing only the size of each audio call.
+namespace launch
+
+test "fractional cycles stay on time across blocks, song wraps and a tempo change" {
+    // Every call size divides this interval. No call needs to be shortened to issue a command.
+    let interval = 7u64 * 4096
+    let change = 2 * interval
+    let reference: Vec<Event> = []
+    for size in [7u32, 64, 128, 4096] {
+        let cells = [
+            Cell { id: 1, track: 10, row: 100, duration: .Seconds(500.25 / 8000.0) },
+            Cell { id: 2, track: 20, row: 100, duration: .Beats(0.125) },
+            Cell { id: 3, track: 30, row: 100, duration: .Seconds(0.512), once: true }
+        ]
+        let l = Launcher.new(8000, 1, [10, 20, 30], [100], cells).get()?
+        let clock = Clock { bpm: 128.0, loop_start: 128, loop_end: 16041 }
+        assert l.set_clock(clock)
+        let events: Vec<Event> = []
+        let commands = [(1u64, Action.Row(100), Grid.Now), (2, .Go(3), .Bar),
+                        (3, .Back(30), .Beat), (4, .Go(3), .Now)]
+        for (i, action, grid) in commands {
+            let _ = l.command(Command { generation: l.generation(), material: 1, seq: i, grid, action })?
+            if i == 3 { assert l.set_clock(Clock { bpm: 111.0, beats_per_bar: 3, ..clock }) }
+            for _ in 0..interval / size.to_u64() {
+                let first = l.frame()
+                let start = events.len()
+                let ok = l.process(size) { e => events.push(e) }
+                assert ok && l.frame() == first + size.to_u64()
+                for e in events[start..] {
+                    assert e.frame >= first && e.frame < l.frame()
+                    let song = if e.frame < 16041 { e.frame } else { 128 + (e.frame - 128) % (16041 - 128) }
+                    assert e.song_frame == song
+                }
+            }
+        }
+        if size == 7 { reference = move events } else { assert events == reference }
+    }
+    // Round cumulative time once. Each eighth of a beat takes 60,000 / bpm frames.
+    let (seconds, beats) = (0u64, 0u64)
+    let once: Vec<u64> = []
+    for e in reference {
+        if e.track == 10 {
+            assert e.frame == (seconds * 2001 + 2) / 4
+            seconds += 1
+        } else if e.track == 20 {
+            let units = beats * 60000
+            let expected = if units < change * 128 {
+                (units + 64) / 128
+            } else {
+                change + (units - change * 128 + 55) / 111
+            }
+            assert e.frame == expected
+            beats += 1
+        } else {
+            assert e.track == 30
+            once.push(e.frame)
+        }
+    }
+    assert seconds == 230 && beats == 229
+    // The bar is at song frame 15000 after one wrap. Back moves to song frame 12973 after three wraps.
+    assert once == [0, 4096, 30913, 35009, 60712, 86016, 90112]
+}
+
+test "a full row and repeated simultaneous cycles allocate nothing in process" {
+    let tracks = [i + 1 for i in 0..256u32]
+    let cells = [Cell { id: track + 1000, track, row: 500, duration: .Beats(0.125) } for track in tracks]
+    let l = Launcher.new(8000, 1, tracks, [500], cells).get()?
+    assert l.set_clock(Clock { bpm: 375.0, loop_start: 200, loop_end: 2093 })
+    let _ = l.command(Command { generation: l.generation(), material: 1, seq: 1, grid: .Now, action: .Row(500) })?
+    let count = 0u64
+    let before = std.perf.heap_allocs()
+    for _ in 0..5 {
+        let ok = l.process(4096) { _ => count += 1 }
+        assert ok
+    }
+    assert std.perf.heap_allocs() == before
+    // An eighth of a beat at 375 bpm is 160 frames. The next repeat is just outside the fifth block.
+    assert count == 256 * 128
+}

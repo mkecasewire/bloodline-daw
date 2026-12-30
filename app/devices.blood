@@ -1,0 +1,686 @@
+/// The effects panel: a track's chain on the left and the settings of one effect on the right. Kinds, names, units and
+/// ranges come from `catalog`, so a new kind needs nothing here unless it has a drawing of its own.
+namespace app;
+
+/// Height of the panel, and in a low window.
+priv const DOCK_H: f64 = 288.0
+priv const DOCK_LOW_H: f64 = 250.0
+/// Rows above the list and the editor: the track's name or the tabs, then a title.
+priv const TABS_H: f64 = 32.0
+priv const TITLE_H: f64 = 34.0
+priv const DEVICE_H: f64 = 27.0
+priv const CHAIN_FOOT_H: f64 = 36.0
+/// One setting, and the part of it below which a press lies on its slider.
+priv const CELL_H: f64 = 38.0
+priv const STRIP_Y: f64 = 17.0
+priv const CELL_GAP: f64 = 22.0
+priv const CELL_W: f64 = 280.0
+priv const BAND_W: f64 = 234.0
+/// Decibels from the middle of the equaliser's drawing to its edge: all a band can add or take away.
+priv const CURVE_DB: f64 = 24.0
+priv const CURVE_STEPS: u64 = 160
+
+/// What the effects panel shows. It is part of the view: neither saved nor undone.
+@derive(Copy)
+pub struct Dock {
+    /// The track, or 0 for the main track.
+    pub track: u32
+    /// The effect being edited and its place in the chain; 0 for an empty chain.
+    pub device: u32 = 0
+    pub row: u64 = 0
+    /// The first row the list shows.
+    pub top: u64 = 0
+    /// The equaliser's chosen band.
+    pub band: u64 = 0
+    /// Where a dragged effect would go, counted in the gaps between rows.
+    pub gap: Option<u64> = .None
+}
+
+/// The effects of a track, or of the main track for 0.
+pub fn Model.chain(m: Model, track: u32) -> Vec<session.Device> {
+    if track == 0 { return m.song.project().main_effects.clone() }
+    if m.song.track(track) is .Some(t) { t.effects.clone() } else { [] }
+}
+
+/// The height of the open effects panel.
+pub fn Model.dock_h(m: Model) -> f64 { if m.h < DETAIL_MIN_H { DOCK_LOW_H } else { DOCK_H } }
+
+priv fn Model.dock_top(m: Model) -> f64 { m.h - STATUS_H - m.dock_h() }
+
+priv fn Model.chain_rows(m: Model) -> u64 {
+    std.f64.floor((m.dock_h() - 1.0 - TABS_H - TITLE_H - CHAIN_FOOT_H) / DEVICE_H).to_u64()
+}
+
+priv fn dock_name(m: Model, d: Dock) -> str { if m.song.track(d.track) is .Some(t) { t.name.clone() } else { "Main" } }
+
+/// Opens the effects of a track, or closes them if they are open.
+pub fn Model.show_effects(mut m: Model, track: u32) {
+    if m.dock is .Some(d) && d.track == track { m.dock = .None; return }
+    m.target_effects(track)
+    if m.song.project().tracks.find_index({ t => t.id == track }) is .Some(row) {
+        m.track = .Some(track)
+        m.reveal_row(row)
+    }
+}
+
+/// Points the panel at a track.
+pub fn Model.target_effects(mut m: Model, track: u32) {
+    m.rec.open = false
+    m.dock = .Some(Dock { track })
+    m.check_dock()
+}
+
+/// Keeps the panel on a track and an effect that exist, and the list scrolled to somewhere sensible.
+pub fn Model.check_dock(mut m: Model) {
+    let .Some(d) = m.dock else { return }
+    if d.track != 0 && m.song.track(d.track).is_none() { m.dock = .None; return }
+    let chain = m.chain(d.track)
+    d.row = chain.find_index({ x => x.id == d.device }) ?? std.num.min(d.row, std.u64.saturating_sub(chain.len(), 1))
+    d.device = if chain.is_empty() { 0 } else { chain[d.row].id }
+    d.top = std.num.min(d.top, std.u64.saturating_sub(chain.len(), m.chain_rows()))
+    m.dock = .Some(d)
+}
+
+/// Edits an effect from now on, and scrolls the list to it.
+pub fn Model.pick_device(mut m: Model, id: u32) {
+    let .Some(d) = m.dock else { return }
+    d.device = id
+    m.dock = .Some(d)
+    m.check_dock()
+    let .Some(e) = m.dock else { return }
+    let rows = m.chain_rows()
+    if e.row < e.top { e.top = e.row }
+    if e.row >= e.top + rows { e.top = e.row + 1 - rows }
+    m.dock = .Some(e)
+}
+
+/// Scrolls the list of effects by whole rows.
+pub fn Model.scroll_chain(mut m: Model, rows: i64) {
+    let .Some(d) = m.dock else { return }
+    d.top = std.num.max(0, d.top.to_i64() + rows).to_u64()
+    m.dock = .Some(d)
+    m.check_dock()
+}
+
+/// What a control of the panel asks for.
+@derive(Copy, Eq)
+pub enum DeviceMsg {
+    Add { kind: u32 }
+    Pick { id: u32 }
+    Step { down: bool }
+    Shift { down: bool }
+    Switch { id: u32 }
+    Remove
+    Band { band: u64 }
+    ResetBand
+    Set { index: u32, value: f64 }
+    Nudge { index: u32, up: bool, fine: bool }
+}
+
+/// Handles a message of the panel. Those that move or remove a row keep the keyboard's focus in the list.
+pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
+    let .Some(d) = m.dock else { return }
+    match msg {
+        .Add { kind } => {
+            let at = if d.device == 0 { 0 } else { d.row + 1 }
+            if m.song.add_effect(d.track, kind, at) is .Some(id) {
+                m.pick_device(id)
+                focus_row(m, mut cmds)
+            } else {
+                m.notice = "A track holds up to ${session.MAX_EFFECTS} effects and a project up to ${session.MAX_DEVICES}. Remove one first."
+            }
+        }
+        .Pick { id } => m.pick_device(id)
+        .Step { down } => {
+            let chain = m.chain(d.track)
+            if chain.is_empty() { return }
+            let to = if down { std.num.min(d.row + 1, chain.len() - 1) } else { std.u64.saturating_sub(d.row, 1) }
+            m.pick_device(chain[to].id)
+            focus_row(m, mut cmds)
+        }
+        .Shift { down } => {
+            if d.device == 0 { return }
+            let _ = m.song.reorder_effect(d.device, if down { d.row + 1 } else { std.u64.saturating_sub(d.row, 1) })
+            m.pick_device(d.device)
+        }
+        .Switch { id } => {
+            let on = if m.song.device(id) is .Some(x) { x.on } else { return }
+            let _ = m.song.set_device_on(id, !on)
+        }
+        .Remove => {
+            let _ = m.song.remove_device(d.device)
+            m.check_dock()
+            // Another press of Delete must not reach the clips or the track.
+            focus_row(m, mut cmds)
+        }
+        .Band { band } => m.dock = .Some(Dock { band, ..d })
+        .ResetBand => {
+            m.song.begin()
+            for k in 0..catalog.BAND_PARAMS {
+                let index = (d.band * catalog.BAND_PARAMS + k).to_u32()
+                if catalog.param(catalog.EQUALISER, index) is .Some(p) { m.song.set_device_param(d.device, index, p.default) }
+            }
+            m.song.commit()
+        }
+        .Set { index, value } => { let _ = m.song.set_device_param(d.device, index, value) }
+        .Nudge { index, up, fine } => {
+            let .Some((p, value)) = m.setting(d.device, index) else { return }
+            let by: f64 = if fine { 0.002 } else { 0.02 }
+            let _ = m.song.set_device_param(d.device, index, value_at(p, travel_of(p, value) + if up { by } else { -by }))
+        }
+    }
+}
+
+priv fn focus_row(m: Model, mut cmds: ui.Cmds<Msg>) {
+    let .Some(d) = m.dock else { return }
+    let column = ui.Id.root().child("root").child("page").child("effects").child("parts").child("chain")
+    cmds.focus(if d.device == 0 { column.child("title").child("add") } else { column.child("list").child("device").index(d.device.to_u64()).child("press") })
+}
+
+/// A setting of a device and its value.
+pub fn Model.setting(m: Model, id: u32, index: u32) -> Option<(catalog.Param, f64)> {
+    let .Some(d) = m.song.device(id) else { return .None }
+    if index.to_u64() >= d.params.len() { return .None }
+    if catalog.param(d.kind, index) is .Some(p) { .Some((p, d.params[index.to_u64()])) } else { .None }
+}
+
+// Sliders. A frequency, a time or anything else that spans many octaves moves in octaves.
+
+priv fn log_floor(p: catalog.Param) -> f64 { if p.min > 0.0 { p.min } else { p.max / 1000.0 } }
+
+priv fn is_log(p: catalog.Param) -> bool {
+    if p.whole || p.min < 0.0 || p.unit == "bits" { return false }
+    p.unit == "Hz" || p.unit == "ms" || p.unit == "s" || (p.min > 0.0 && p.max / p.min >= 20.0)
+}
+
+// The start of a slider that stands for zero alone, on a scale in octaves.
+priv const ZERO_PART: f64 = 0.03
+
+/// Where a value lies on its slider, from 0 to 1.
+pub fn travel_of(p: catalog.Param, value: f64) -> f64 {
+    if !is_log(p) { return (value - p.min) / (p.max - p.min) }
+    let low = log_floor(p)
+    let zero = if p.min > 0.0 { 0.0 } else { ZERO_PART }
+    if value < low { return 0.0 }
+    zero + (1.0 - zero) * std.f64.log10(value / low) / std.f64.log10(p.max / low)
+}
+
+/// The value at a place on the slider, to three digits.
+pub fn value_at(p: catalog.Param, travel: f64) -> f64 {
+    let t = std.f64.clamp(travel, 0.0, 1.0)
+    if t == 1.0 { return p.max }
+    if t == 0.0 { return p.min }
+    if !is_log(p) { return std.f64.clamp(three_digits(p.min + t * (p.max - p.min)), p.min, p.max) }
+    let zero = if p.min > 0.0 { 0.0 } else { ZERO_PART }
+    if t < zero { return 0.0 }
+    let low = log_floor(p)
+    std.f64.clamp(three_digits(low * std.f64.pow(p.max / low, (t - zero) / (1.0 - zero))), p.min, p.max)
+}
+
+priv fn three_digits(x: f64) -> f64 {
+    if x == 0.0 { return 0.0 }
+    let scale = std.f64.pow(10.0, 2.0 - std.f64.floor(std.f64.log10(std.f64.abs(x))))
+    std.f64.round(x * scale) / scale
+}
+
+/// A value with its unit.
+pub fn setting_text(p: catalog.Param, value: f64) -> str {
+    let thousands = p.unit == "Hz" && value >= 1000.0
+    let x = if thousands { value / 1000.0 } else { value }
+    let size = std.f64.abs(x)
+    let digits: u8 = if size < 1.0 { 3 } else if size < 10.0 { 2 } else if size < 100.0 { 1 } else { 0 }
+    let number = short_number(size, if p.unit == "dB" { 1 } else { digits })
+    let sign = if x < 0.0 && number != "0" { "\u{2212}" } else { "" }
+    let unit = if thousands { "kHz" } else { p.unit }
+    if unit.is_empty() || unit == "%" { "${sign}${number}${unit}" } else { "${sign}${number} ${unit}" }
+}
+
+/// A typed value; `.None` if it is not a number in range.
+pub fn parse_setting(p: catalog.Param, text: str) -> Option<f64> {
+    let value: Option<f64> = if p.unit == "Hz" {
+        let plain = std.text.lower(text.trim()).replace("hz", "")
+        if plain.trim().ends_with("k") {
+            if parse_number(plain, "k") is .Some(x) { .Some(x * 1000.0) } else { .None }
+        } else { parse_number(plain, "") }
+    } else { parse_number(text, std.text.lower(p.unit)) }
+    if value is .Some(x) && p.accepts(x) { value } else { .None }
+}
+
+/// Applies a typed setting, or says which values it takes.
+pub fn Model.set_setting_text(mut m: Model, id: u32, index: u32, text: str) {
+    let .Some((p, old)) = m.setting(id, index) else { return }
+    // The text may be rounded, so leaving it as it is must not change anything.
+    if text.trim() == setting_text(p, old) { return }
+    if parse_setting(p, text) is .Some(x) { let _ = m.song.set_device_param(id, index, x) } else {
+        m.notice = "${p.name} goes from ${setting_text(p, p.min)} to ${setting_text(p, p.max)}."
+    }
+}
+
+// Kinds do not name their choices, so those a user has to tell apart are named here.
+priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
+    let names: Vec<str> = if kind == catalog.EQUALISER { ["Low shelf", "Bell", "High shelf", "Low cut", "High cut"] }
+        else if kind == catalog.SATURATOR && index.to_u64() == catalog.SAT_CURVE { ["Soft", "Tube", "Hard", "Fold"] }
+        else if kind == catalog.PHASER && index.to_u64() == catalog.PHASER_STAGES { ["4", "6", "8", "12"] }
+        else { [] }
+    let i = value.to_u64()
+    if i < names.len() { names[i].clone() } else { short_number(value, 0) }
+}
+
+// Drags
+
+/// Moves a setting by the way the pointer has gone since the press, or to the pointer if the press was on the slider.
+pub fn Model.drag_setting(mut m: Model, id: u32, index: u32, strip: bool, d: Drag, t: Touch) {
+    let .Some((p, old)) = m.setting(id, index) else { return }
+    let w = std.f64.max(1.0, t.width)
+    let from = if strip && !d.shift { (d.x - t.left) / w } else { travel_of(p, old) }
+    // Up counts too, unless the hand is following the slider.
+    let way = t.x - d.x + if strip { 0.0 } else { d.y - t.y }
+    if way == 0.0 && !strip { return }
+    let _ = m.song.set_device_param(id, index, value_at(p, from + way / w * if d.shift { 0.1 } else { 1.0 }))
+}
+
+/// Moves a band of the equaliser: sideways its frequency, up and down its gain.
+pub fn Model.drag_band(mut m: Model, id: u32, band: u64, d: Drag, t: Touch) {
+    let c = m.curve_box()
+    let slow = if d.shift { 0.1 } else { 1.0 }
+    let first = (band * catalog.BAND_PARAMS).to_u32()
+    let freq = first + catalog.BAND_FREQ.to_u32()
+    let gain = first + catalog.BAND_GAIN.to_u32()
+    if m.setting(id, freq) is .Some((p, old)) {
+        let to = std.f64.clamp(old * std.f64.pow(10.0, (t.x - d.x) * slow * 3.0 / c.w), p.min, p.max)
+        let _ = m.song.set_device_param(id, freq, if t.x == d.x { old } else { three_digits(to) })
+    }
+    if m.setting(id, gain) is .Some((_, old)) {
+        let to = old + (d.y - t.y) * slow * CURVE_DB / (c.h / 2.0)
+        let _ = m.song.set_device_param(id, gain, if t.y == d.y { old } else { std.f64.round(to * 10.0) / 10.0 })
+    }
+}
+
+/// Notes the gap between rows that a dragged effect would go to.
+pub fn Model.drag_device(mut m: Model, y: f64) {
+    let .Some(d) = m.dock else { return }
+    let row = std.f64.round((y - m.dock_top() - 1.0 - TABS_H - TITLE_H) / DEVICE_H)
+    // Past an end the list scrolls by a row for each move of the pointer.
+    if row < 0.0 { d.top = std.u64.saturating_sub(d.top, 1) }
+    if row > m.chain_rows().to_f64() { d.top += 1 }
+    let len = m.chain(d.track).len()
+    d.top = std.num.min(d.top, std.u64.saturating_sub(len, m.chain_rows()))
+    d.gap = .Some(std.num.min(len, d.top + std.f64.clamp(row, 0.0, m.chain_rows().to_f64()).to_u64()))
+    m.dock = .Some(d)
+}
+
+/// Puts a dragged effect where it was let go. Only now, so that the sound changes once.
+pub fn Model.drop_device(mut m: Model, id: u32) {
+    let .Some(d) = m.dock else { return }
+    let .Some(gap) = d.gap else { return }
+    m.dock = .Some(Dock { gap: .None, ..d })
+    let from = m.chain(d.track).find_index({ x => x.id == id }) ?? gap
+    let _ = m.song.reorder_effect(id, if gap > from { gap - 1 } else { gap })
+    m.pick_device(id)
+}
+
+// The equaliser's curve
+
+/// How much an equaliser with these settings changes a frequency, in decibels. The same filters as `fx/`, which this
+/// package cannot use.
+pub fn equaliser_db(v: [f64], hz: f64, rate: f64) -> f64 {
+    let sum: f64 = 0.0
+    for b in 0..catalog.BANDS {
+        let at = b * catalog.BAND_PARAMS
+        if v[at + catalog.BAND_ON] == 0.0 { continue }
+        let w = std.f64.tan(std.f64.PI * std.f64.min(v[at + catalog.BAND_FREQ], 0.49 * rate) / rate)
+        let k = 1.0 / v[at + catalog.BAND_Q]
+        let a = std.f64.pow(10.0, v[at + catalog.BAND_GAIN] / 40.0)
+        // The cutoff, the damping, and how much of the input, the band-pass and the low-pass make up the output.
+        let (g, damp, dry, band, low): (f64, f64, f64, f64, f64) = match v[at + catalog.BAND_SHAPE].to_u32() {
+            catalog.LOW_SHELF => (w / std.f64.sqrt(a), k, 1.0, k * (a - 1.0), a * a - 1.0)
+            catalog.BELL => (w, k / a, 1.0, k / a * (a * a - 1.0), 0.0)
+            catalog.HIGH_SHELF => (w * std.f64.sqrt(a), k, a * a, k * (1.0 - a) * a, 1.0 - a * a)
+            catalog.LOW_CUT => (w, k, 1.0, -k, -1.0)
+            _ => (w, k, 0.0, 0.0, 1.0)
+        }
+        // s = jx in H = dry + (band s + low) / (s² + damp s + 1).
+        let x = std.f64.tan(std.f64.PI * std.f64.min(hz, 0.499 * rate) / rate) / g
+        let re = 1.0 - x * x
+        let im = damp * x
+        let top = (dry * re + low) * (dry * re + low) + (dry * im + band * x) * (dry * im + band * x)
+        sum += 10.0 * std.f64.log10(std.f64.max(1e-12, top / (re * re + im * im)))
+    }
+    sum
+}
+
+/// A rectangle of the surface, in pixels.
+@derive(Copy)
+pub struct Frame { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+
+/// The part of the equaliser's drawing that the curve can reach.
+pub fn Model.curve_box(m: Model) -> Frame {
+    let out = m.curve_frame()
+    Frame { x: out.x + 40.0, y: out.y + 8.0, w: std.f64.max(1.0, out.w - 54.0), h: std.f64.max(1.0, out.h - 30.0) }
+}
+
+// The drawing with its scales.
+priv fn Model.curve_frame(m: Model) -> Frame {
+    let above = TABS_H + TITLE_H + 1.0
+    Frame { x: FILES_W + 10.0, y: m.dock_top() + above, w: std.f64.max(60.0, m.w - FILES_W - BAND_W - 32.0), h: m.dock_h() - above - 10.0 }
+}
+
+priv fn Model.rate(m: Model) -> f64 { if m.host.rate > 0.0 { m.host.rate } else { 48000.0 } }
+
+/// The middle of a band's handle. It sits on the curve.
+pub fn Model.handle(m: Model, d: session.Device, band: u64) -> (f64, f64) {
+    let c = m.curve_box()
+    let hz = d.params[band * catalog.BAND_PARAMS + catalog.BAND_FREQ]
+    let db = std.f64.clamp(equaliser_db(d.params, hz, m.rate()), -CURVE_DB, CURVE_DB)
+    (c.x + c.w * std.f64.log10(hz / 20.0) / 3.0, c.y + c.h * (0.5 - db / CURVE_DB / 2.0))
+}
+
+/// The handle of the equaliser under a point.
+pub fn Model.grab_band(m: Model, x: f64, y: f64) -> Grab {
+    let best: Grab = .None
+    let near: f64 = 14.0
+    if m.dock is .Some(dock) && m.song.device(dock.device) is .Some(found) && found.kind == catalog.EQUALISER {
+        let d = found.to_owned()
+        for band in 0..catalog.BANDS {
+            let (hx, hy) = m.handle(d, band)
+            let off = std.f64.max(std.f64.abs(x - hx), std.f64.abs(y - hy))
+            // The chosen band lies on top of the others.
+            if off < near || (off == near && band == dock.band) {
+                near = off
+                best = .Band { id: dock.device, band }
+            }
+        }
+    }
+    best
+}
+
+// Drawing
+
+/// Draws the panel, if it is open.
+pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
+    let .Some(d) = m.dock else { return }
+    let chain = m.chain(d.track)
+    let bg = fill(mut v, PANEL)
+    v.col("effects", ui.Box { h: px(m.dock_h()), style: bg }) { mut v =>
+        let rule = fill(mut v, DETAIL_RULE)
+        v.rect("rule", ui.Box { h: px(1.0), style: rule })
+        v.row("parts", ui.Box { h: .Fill }) { mut v =>
+            draw_chain(mut v, m, d, chain)
+            v.col("editor", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                let base = fill(mut v, BASE)
+                v.row("tabs", ui.Box { h: px(TABS_H), style: base, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                    group(mut v, "views") { mut v =>
+                        button(mut v, "clip", "Clip", .Plain, 90.0, 21.0, true, Msg.ShowClip)
+                        button(mut v, "effects", "Effects", .On, 90.0, 21.0, true, Msg.Hover { grab: .None })
+                        v.describe(ui.SELECTABLE | ui.SELECTED, "")
+                    }
+                    button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseEffects)
+                }
+                if m.song.device(d.device) is .Some(x) { draw_editor(mut v, m, d, x.to_owned()) } else {
+                    v.stack("none", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        write(mut v, "No effects on ${dock_name(m, d)} yet. Press Add and choose one.", 12.0, 14.0, m.w - FILES_W - 24.0, 16.0, DIM_TEXT, ui.Font.sized(12.0, 0))
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_chain(mut v: ui.View<Msg>, m: Model, d: Dock, chain: [session.Device]) {
+    let bg = fill(mut v, FIELD)
+    v.col("chain", ui.Box { w: px(FILES_W), h: .Fill, style: bg }) { mut v =>
+        block(mut v, FILES_W - 1.0, 0.0, 1.0, m.dock_h(), rgb(RULE))
+        v.stack("name", ui.Box { h: px(TABS_H) }) { mut v =>
+            let hue = if m.song.track(d.track) is .Some(t) { track_colour(t.colour) } else { rgb(SOFT_RULE) }
+            block(mut v, 0.0, 0.0, FILES_W - 1.0, TABS_H, hue)
+            write(mut v, dock_name(m, d), 10.0, 8.0, FILES_W - 20.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        }
+        v.row("title", ui.Box { h: px(TITLE_H), align: .Center, justify: .End, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+            write(mut v, "Chain ${chain.len()} / ${session.MAX_EFFECTS}", 9.0, 10.0, 120.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+            button(mut v, "add", "+ Add", .Plain, 54.0, 23.0, false, Msg.Open { menu: .AddEffect })
+            v.describe(0, "Add an effect")
+        }
+        let clip = v.style(ui.Style { clip_children: true })
+        v.col("list", ui.Box { h: .Fill, style: clip, pad: ui.Insets { left: 0.0, top: 0.0, right: 1.0, bottom: 0.0 } }) { mut v =>
+            let end = std.num.min(chain.len(), d.top + m.chain_rows())
+            for i in d.top..end { draw_device(mut v, m, d, i, chain[i]) }
+        }
+        v.row("foot", ui.Box { h: px(CHAIN_FOOT_H), align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            group(mut v, "move") { mut v =>
+                button(mut v, "up", "Up", if d.row > 0 { .Plain } else { .Off }, 46.0, 21.0, true, Msg.Device { msg: .Shift { down: false } })
+                button(mut v, "down", "Down", if d.row + 1 < chain.len() { .Plain } else { .Off }, 52.0, 21.0, true, Msg.Device { msg: .Shift { down: true } })
+            }
+            button(mut v, "remove", "Remove", if chain.is_empty() { .Off } else { .Plain }, 80.0, 23.0, false, Msg.Device { msg: .Remove })
+        }
+    }
+}
+
+priv fn draw_device(mut v: ui.View<Msg>, m: Model, d: Dock, i: u64, x: session.Device) {
+    let id = x.id
+    let chosen = d.device == id
+    let bg = fill(mut v, if chosen { ON } else { FIELD })
+    let ink = if chosen { WHITE } else if x.on { TEXT } else { DIM_TEXT }
+    let name = catalog.kind_name(x.kind) ?? "Effect"
+    v.stack_at("device", id.to_u64(), ui.Box { h: px(DEVICE_H), style: bg }) { mut v =>
+        // Where a dragged effect would go.
+        if d.gap == .Some(i) { block(mut v, 0.0, 0.0, FILES_W, 2.0, rgb(RED)) }
+        if d.gap == .Some(i + 1) { block(mut v, 0.0, DEVICE_H - 2.0, FILES_W, 2.0, rgb(RED)) }
+        write(mut v, if i < 9 { "0${i + 1}" } else { "${i + 1}" }, 9.0, 6.0, 20.0, 14.0, ink, ui.Font.sized(11.0, 0))
+        write(mut v, name, 35.0, 6.0, 112.0, 14.0, ink, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        let clear = invisible(mut v)
+        v.button_box("press", name, .Fill, .Fill, clear, Msg.Device { msg: .Pick { id } })
+        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Effect ${i + 1}")
+        v.on_key(.Up, ui.Mods {}, Msg.Device { msg: .Step { down: false } })
+        v.on_key(.Down, ui.Mods {}, Msg.Device { msg: .Step { down: true } })
+        v.on_key(.Up, ui.Mods { opt: true }, Msg.Device { msg: .Shift { down: false } })
+        v.on_key(.Down, ui.Mods { opt: true }, Msg.Device { msg: .Shift { down: true } })
+        v.on_key(.Delete, ui.Mods {}, Msg.Device { msg: .Remove })
+        v.on_key(.Backspace, ui.Mods {}, Msg.Device { msg: .Remove })
+        v.on_input(|move e| { pointer(m, e, .Device { id }) })
+        v.row("switch", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 154.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            button(mut v, "on", if x.on { "On" } else { "Off" }, .Plain, 44.0, 21.0, false, Msg.Device { msg: .Switch { id } })
+            v.describe(if x.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, name)
+        }
+    }
+}
+
+priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
+    let curve = x.kind == catalog.EQUALISER
+    v.row("title", ui.Box { h: px(TITLE_H), align: .Center, justify: .End, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        write(mut v, catalog.kind_name(x.kind) ?? "Effect", 12.0, 9.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        if !x.on { write(mut v, "Switched off", 130.0, 10.0, 100.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+        if curve {
+            group(mut v, "bands") { mut v =>
+                for band in 0..catalog.BANDS { v.col_ix(band, ui.Box { w: px(28.0), h: px(21.0) }) { mut v =>
+                    button(mut v, "band", "${band + 1}", if band == d.band { .On } else { .Plain }, 28.0, 21.0, true, Msg.Device { msg: .Band { band } })
+                    v.describe(if band == d.band { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Band ${band + 1}")
+                } }
+            }
+            let index = (d.band * catalog.BAND_PARAMS).to_u32()
+            let on = x.params[index.to_u64()] != 0.0
+            button(mut v, "on", if on { "Band on" } else { "Band off" }, if on { .On } else { .Plain }, 62.0, 23.0, false, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
+            button(mut v, "reset", "Reset", .Plain, 46.0, 23.0, false, Msg.Device { msg: .ResetBand })
+        }
+    }
+    v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if curve { draw_curve(mut v, m, d, x) }
+        v.col("fields", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let shown = m.shown_settings(d, x)
+            for r in 0..rows_of(shown.len(), m.columns(x).0) { v.row_at("row", r, ui.Box { h: px(CELL_H), gap: CELL_GAP.to_f32() }) { mut v =>
+                let columns = m.columns(x).0
+                for i in r * columns..std.num.min(shown.len(), (r + 1) * columns) { draw_setting(mut v, m, x, shown[i], i) }
+            } }
+        }
+    }
+}
+
+// The settings the editor shows: all of them, but the equaliser's one band at a time.
+priv fn Model.shown_settings(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
+    if x.kind != catalog.EQUALISER { return [i.to_u32() for i in 0..x.params.len()] }
+    let first = (d.band * catalog.BAND_PARAMS).to_u32()
+    [first + i for i in 1..catalog.BAND_PARAMS.to_u32()]
+}
+
+priv fn rows_of(n: u64, columns: u64) -> u64 { (n + columns - 1) / columns }
+
+// How many columns of settings there are, and how wide one is.
+priv fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
+    if x.kind == catalog.EQUALISER { return (1, BAND_W) }
+    let rows = std.f64.floor((m.dock_h() - 1.0 - TABS_H - TITLE_H) / CELL_H).to_u64()
+    let columns = std.num.max(1, rows_of(x.params.len(), rows))
+    let w = (m.w - FILES_W - 24.0 + CELL_GAP) / columns.to_f64() - CELL_GAP
+    (columns, std.f64.clamp(std.f64.floor(w), 60.0, CELL_W))
+}
+
+/// Where the text field of a setting is, under the panel's `fields`.
+pub fn Model.setting_place(m: Model, id: u32, index: u32) -> (u64, u64) {
+    let .Some(d) = m.dock else { return (0, 0) }
+    let .Some(found) = m.song.device(id) else { return (0, 0) }
+    let x = found.to_owned()
+    let i = m.shown_settings(d, x).find_index({ k => k == index }) ?? 0
+    (i / m.columns(x).0, i)
+}
+
+priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, place: u64) {
+    let .Some(p) = catalog.param(x.kind, index) else { return }
+    let id = x.id
+    let value = x.params[index.to_u64()]
+    let (columns, w) = m.columns(x)
+    // A band is named in the title, so its settings need no "Band 2" in front.
+    let name = if x.kind == catalog.EQUALISER { ["", "Shape", "Frequency", "Gain", "Q"][index.to_u64() % catalog.BAND_PARAMS] } else { p.name }
+    // Cuts have no gain.
+    let idle = x.kind == catalog.EQUALISER && index.to_u64() % catalog.BAND_PARAMS == catalog.BAND_GAIN
+        && x.params[index.to_u64() - 2].to_u32() >= catalog.LOW_CUT
+    v.stack_at("cell", place, ui.Box { w: px(w), h: px(CELL_H) }) { mut v =>
+        if p.whole {
+            write(mut v, name, 0.0, 8.0, w - 110.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+            v.row("choice", ui.Box { w: px(w), h: px(30.0), align: .Center, justify: .End }) { mut v =>
+                if p.max == 1.0 {
+                    let on = value != 0.0
+                    button(mut v, "press", if on { "On" } else { "Off" }, if on { .On } else { .Plain }, 44.0, 23.0, false, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
+                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, p.name)
+                } else {
+                    let row = place / columns
+                    let fields = if x.kind == catalog.EQUALISER { m.w - BAND_W - 10.0 } else { FILES_W + 12.0 }
+                    let left = fields + (place % columns).to_f64() * (w + CELL_GAP) + w - 104.0
+                    let top = m.dock_top() + 1.0 + TABS_H + TITLE_H + row.to_f64() * CELL_H + 27.0
+                    group(mut v, "box") { mut v =>
+                        value_button(mut v, "value", p.name, choice_text(x.kind, index, value), .Field, 102.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Choice { index, x: left, y: top } })
+                    }
+                }
+            }
+            return
+        }
+        let ink = if idle { BUTTON_EDGE } else { TEXT }
+        write(mut v, name, 0.0, 1.0, w * 0.55, 14.0, ink, ui.Font.sized(11.0, 0))
+        let what = Editing.Setting { id, index }
+        let typing = m.edit is .Some(e) && e.what == what
+        if !typing { write(mut v, if idle { "Off" } else { setting_text(p, value) }, w * 0.5, 1.0, w * 0.5, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right)) }
+        let at = std.f64.round(w * travel_of(p, value))
+        // A setting with a middle fills from there.
+        let zero = if p.min < 0.0 && p.max > 0.0 { std.f64.round(w * travel_of(p, 0.0)) } else { 0.0 }
+        block(mut v, 0.0, 20.0, w, 6.0, rgb(RULE))
+        block(mut v, 1.0, 21.0, w - 2.0, 4.0, rgb(TROUGH))
+        if idle { return }
+        block(mut v, std.f64.min(at, zero), 20.0, std.f64.abs(at - zero), 6.0, rgb(FILL))
+        block(mut v, std.f64.clamp(at - 1.0, 0.0, w - 3.0), 18.0, 3.0, 10.0, rgb(TEXT))
+        let clear = invisible(mut v)
+        v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what })
+        v.describe(0, setting_text(p, value))
+        for fine in [false, true] {
+            for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
+                v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })
+            }
+        }
+        v.on_key(.Home, ui.Mods {}, Msg.Device { msg: .Set { index, value: p.min } })
+        v.on_key(.End, ui.Mods {}, Msg.Device { msg: .Set { index, value: p.max } })
+        v.on_input(|move e| {
+            let strip = e.y.to_f64() >= STRIP_Y
+            pointer(m, e, .Setting { id, index, strip })
+        })
+        if typing && m.edit is .Some(e) {
+            v.row("typing", ui.Box { w: px(w), h: px(20.0), justify: .End }) { mut v => edit_field(mut v, e, p.name, std.f64.min(w, 100.0), 18.0) }
+        }
+    }
+}
+
+/// The menu of kinds to add.
+pub fn draw_add_effect(mut v: ui.View<Msg>, item: |mut ui.View<Msg>, str, bool, move Msg| -> ()) {
+    for kind in catalog.EFFECTS { v.col_ix(kind.to_u64(), ui.Box {}) { mut v =>
+        item(mut v, catalog.kind_name(kind) ?? "", false, Msg.Device { msg: .Add { kind } })
+    } }
+}
+
+/// The menu of a setting with a few choices.
+pub fn draw_choices(mut v: ui.View<Msg>, m: Model, index: u32, item: |mut ui.View<Msg>, str, bool, move Msg| -> ()) {
+    let .Some(d) = m.dock else { return }
+    let .Some((p, value)) = m.setting(d.device, index) else { return }
+    let kind = if m.song.device(d.device) is .Some(x) { x.kind } else { return }
+    for i in 0..p.max.to_u64() + 1 { v.col_ix(i, ui.Box {}) { mut v =>
+        let x = i.to_f64()
+        item(mut v, choice_text(kind, index, x), x == value, Msg.Device { msg: .Set { index, value: x } })
+    } }
+}
+
+/// How many choices a setting has.
+pub fn Model.choices(m: Model, index: u32) -> f64 {
+    let .Some(d) = m.dock else { return 0.0 }
+    if m.setting(d.device, index) is .Some((p, _)) { p.max + 1.0 } else { 0.0 }
+}
+
+priv fn curve_y(top: f64, h: f64, db: f64) -> f32 {
+    (top + h * (0.5 - std.f64.clamp(db, -CURVE_DB - 2.0, CURVE_DB + 2.0) / CURVE_DB / 2.0)).to_f32()
+}
+
+priv fn draw_curve(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
+    let out = m.curve_frame()
+    let c = m.curve_box()
+    let left = c.x - out.x
+    let top = c.y - out.y
+    v.col("curve", ui.Box { w: px(out.w + 10.0), h: .Fill, pad: ui.Insets { left: 10.0, top: 0.0, right: 0.0, bottom: 10.0 } }) { mut v =>
+        let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
+        v.stack("box", ui.Box { w: px(out.w), h: px(out.h), style: bg }) { mut v =>
+            for i in 0..5 {
+                let y = std.f64.round(top + c.h * i.to_f64() / 4.0)
+                block(mut v, left - 5.0, y, c.w + 10.0, 1.0, rgb(if i == 2 { RULE } else { MAP_VIEW }))
+            }
+            let marks: [(f64, str); 10] = [(20.0, "20"), (50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (5000.0, "5k"), (10000.0, "10k"), (20000.0, "20k")]
+            for (hz, _) in marks { block(mut v, std.f64.round(left + c.w * std.f64.log10(hz / 20.0) / 3.0), top, 1.0, c.h, rgb(MAP_VIEW)) }
+            for i in 0..5 {
+                let db = CURVE_DB - i.to_f64() * CURVE_DB / 2.0
+                let text = if db > 0.0 { "+${short_number(db, 0)}" } else if db < 0.0 { "\u{2212}${short_number(-db, 0)}" } else { "0" }
+                write(mut v, text, 2.0, top + c.h * i.to_f64() / 4.0 - 6.0, left - 10.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+            }
+            for (hz, text) in marks { write(mut v, text, left + c.w * std.f64.log10(hz / 20.0) / 3.0 - 16.0, out.h - 17.0, 32.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center)) }
+            let line = [equaliser_db(x.params, 20.0 * std.f64.pow(1000.0, i.to_f64() / CURVE_STEPS.to_f64()), m.rate()) for i in 0..CURVE_STEPS + 1]
+            v.canvas_static("line", ui.Size { w: out.w.to_f32(), h: out.h.to_f32() }, |mut ctx| {
+                let pen = ui.canvas.StrokeStyle { width: 2.0, ink: rgb(if x.on { ON } else { BUTTON_EDGE }) }
+                for i in 0..CURVE_STEPS {
+                    let (a, b) = (line[i], line[i + 1])
+                    // What lies below the drawing is left out.
+                    if std.f64.max(a, b) < -CURVE_DB { continue }
+                    let step = c.w / CURVE_STEPS.to_f64()
+                    let from = left + step * i.to_f64()
+                    ctx.line(ui.canvas.Pt.new(from.to_f32(), curve_y(top, c.h, a)), ui.canvas.Pt.new((from + step).to_f32(), curve_y(top, c.h, b)), pen)
+                }
+            })
+            v.stack("handles", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                for k in 0..catalog.BANDS + 1 {
+                    // The chosen one last, on top.
+                    let band = if k == catalog.BANDS { d.band } else { k }
+                    let (hx, hy) = m.handle(x, band)
+                    let on = x.params[band * catalog.BAND_PARAMS] != 0.0
+                    v.stack_at("handle", k, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        let (a, b) = (std.f64.round(hx - out.x) - 8.0, std.f64.round(hy - out.y) - 8.0)
+                        let chosen = band == d.band
+                        block(mut v, a, b, 17.0, 17.0, rgb(if on { ON } else { BUTTON_EDGE }))
+                        if !chosen { block(mut v, a + 1.0, b + 1.0, 15.0, 15.0, rgb(WHITE)) }
+                        write(mut v, "${band + 1}", a, b + 2.0, 17.0, 13.0, if chosen { WHITE } else if on { ON } else { DIM_TEXT }, ui.Font.aligned(10.5, ui.FACE_BOLD, .Center))
+                    }
+                }
+            }
+        }
+        v.on_input(|move e| { pointer(m, e, .Curve) })
+    }
+}

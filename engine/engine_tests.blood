@@ -338,7 +338,7 @@ test "broken plans are refused and the old plan stays" {
         (13, 0.5, PLAN_HEADER), (14, 0.0, PLAN_HEADER), (14, 2.0, PLAN_HEADER), (19, 1.0, PLAN_HEADER),
         (9, 1.0, PLAN_LENGTH), (10, 1.0, PLAN_DEVICE), (11, 1.0, PLAN_DEVICE),
         (12, 1.0, PLAN_ROUTING), (24, 1.0, PLAN_ROUTING), (25, 0.0, PLAN_ROUTING),
-        (16, 1.0, PLAN_NOTE), (35, 1.0, PLAN_NOTE), (34, 2.0, PLAN_CLIP),
+        (16, 1.0, PLAN_LENGTH), (35, 1.0, PLAN_NOTE), (34, 2.0, PLAN_CLIP),
         (17, 1.0, PLAN_AUTOMATION), (18, 1.0, PLAN_AUTOMATION),
     ]
     let e = open()
