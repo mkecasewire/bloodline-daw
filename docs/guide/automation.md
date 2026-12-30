@@ -27,6 +27,18 @@ evenly from point to point.
 
 Each drag, drawing or typed value is one step for **Undo**.
 
+## Automate a VST3 plugin
+
+The Bloodline Companion app must be running, in a version that lists settings. Bloodline says so if yours is too old.
+
+1. Click **FX** on the track and select the plugin. For an instrument, open its panel.
+2. Click **Automate a setting…**. If you just turned the knob you mean in the plugin's own window, click **Last knob moved**.
+   Otherwise type part of its name and click it.
+3. Draw in the lane that opens. It shows values the way the plugin writes them, such as 2.4 kHz.
+
+While it has a lane, the knob follows the lane and not your hand. If a plugin loses a setting, its lane stays and is marked
+as missing.
+
 ## Record your moves
 
 Move a control while you listen, and Bloodline writes the lane for you.
@@ -77,5 +89,5 @@ A blue control follows its lane. Change the lane, or right-click the control and
 ## Good to know
 
 - Deleting an effect removes its lanes too. **Undo** brings both back.
-- Plugins on your computer have no lanes yet.
+- **Write** does not record knobs that you turn in the window of a VST3 plugin, and that window does not show what a lane does.
 - A switch, such as the ping-pong of a delay, changes halfway between two points.

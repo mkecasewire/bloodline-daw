@@ -74,3 +74,38 @@ test "a VST3 instrument is chosen for a track, shown and removed" {
     r.click_on(0, "Remove instrument")
     assert r.m.song.track(track) is .Some(t) && t.instrument.is_none()
 }
+
+test "a plugin's setting is chosen by name and gets a lane in the plugin's own words" {
+    let r = effects_rig()
+    assert r.m.set_companion(4, 3, "") && r.m.set_plugins(std.bytes.of_str(FOUND))
+    r.click_on(0, "+ Add")
+    r.click_on(0, "VST3 plugin…")
+    r.click_on(0, "Pro-Q 3, FabFilter")
+    let id = edited(r)
+    r.m.vst.status.insert(id, 2)
+    r.redraw()
+    r.click_on(0, "Automate a setting…")
+    assert r.m.menu is .PluginSettings { .. } && r.m.effects[r.m.effects.len() - 1] == (193, id.to_f64())
+    r.m.vst.lanes.listed.insert(id, [PluginSetting { id: 7, name: "Band 1 Gain", value: 0.25 }, PluginSetting { id: 4000000000, name: "Band 1 Frequency", value: 0.5 }])
+    r.m.vst.lanes.moved = .Some((id, 7))
+    r.redraw()
+    assert r.controls("Last knob moved").len() == 1
+    r.m.vst.filter.set("freq 1")
+    r.redraw()
+    assert r.controls("Band 1 Gain").is_empty()
+    r.click_on(0, "Band 1 Frequency")
+    // The place in the list is in front of the device.
+    assert r.m.menu is .None && r.m.effects.view_of().any({ e => e == (194, 2147483648.0 + id.to_f64()) })
+    let of = r.m.autos.open[0].of
+    assert of.target == id && of.param == 4000000000 && r.m.autos.open[0].auto.name == "Pro-Q 3 / Band 1 Frequency"
+    assert r.m.autos.open[0].auto.base == 0.5
+    // Choosing alone changes nothing in the song.
+    assert r.m.song.lane(of).is_none() && r.m.song.set_lane_points(of, [session.Point { beat: 0.0, value: 0.5 }])
+    r.m.vst.lanes.texts.push(SettingTexts { device: id, setting: 4000000000, texts: ["${i} Hz" for i in 0..TEXTS] })
+    r.m.relabel_lanes()
+    r.m.sync_autos()
+    assert r.m.autos.open[0].auto.text(0.5) == "500 Hz" && r.m.autos.open[0].auto.parse("250 hz") == .Some(0.25) && r.m.autos.open[0].auto.parse("30 %") == .Some(0.3)
+    // The plugin has lost the setting: it keeps its name.
+    r.m.vst.lanes.listed.insert(id, [PluginSetting { id: 7, name: "Band 1 Gain", value: 0.25 }])
+    assert r.m.setting_name(of) == "Band 1 Frequency (missing)"
+}

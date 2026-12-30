@@ -170,7 +170,7 @@ priv fn fitted_lanes(p: Project, track: u32, lanes: Vec<Lane>) -> Vec<Lane> {
         let id = Control { track, target: l.target, param: l.param }
         let .Some(r) = limits_of(p, id) else { continue }
         if l.points.is_empty() || !in_order(l.points) || lane_index(made, id).is_some() { continue }
-        made.push(Lane { target: l.target, param: l.param, points: tidy_points(r, l.points) })
+        made.push(Lane { points: tidy_points(r, l.points), ..l.clone() })
     }
     made
 }

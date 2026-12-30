@@ -23,6 +23,7 @@ pub struct Vst {
     pub page: u64 = 0
     /// How far the processing of a device is; see `app_plugin_status`.
     pub status: Map<u32, u32> = Map.new()
+    pub lanes: PluginLanes = PluginLanes {}
 }
 
 /// What the plugin list asks for.
@@ -33,6 +34,10 @@ pub enum PluginMsg {
     Add { id: str }
     Window { device: u32 }
     Resolve { device: u32 }
+    /// Asks which setting to automate.
+    Automate { device: u32 }
+    /// Shows the lane of a setting.
+    Lead { device: u32, setting: u32 }
 }
 
 /// Whether a plugin is open in the companion.
@@ -59,6 +64,9 @@ priv fn Model.matching(m: Model) -> Vec<u64> {
     }]
 }
 
+/// The field above a list in the middle of the window.
+pub fn filter_id() -> ui.Id { ui.Id.root().child("root").child("menu").child("place").child("box").child("list").child("filter") }
+
 /// Handles a message of the list or of a plugin's settings.
 pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
@@ -68,7 +76,7 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
             m.vst.filter = ui.TextField {}
             m.vst.page = 0
             m.ask(FIND_COMPANION, 0.0)
-            cmds.focus(ui.Id.root().child("root").child("menu").child("place").child("box").child("list").child("filter"))
+            cmds.focus(filter_id())
         }
         .Filter { change } => {
             let _ = m.vst.filter.apply_change(change)
@@ -101,6 +109,8 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
             }
         }
         .Window { device } => m.ask(PLUGIN_WINDOW, device.to_f64())
+        .Automate { device } => m.choose_setting(device, mut cmds)
+        .Lead { device, setting } => m.lead_setting(device, setting, mut cmds)
     }
 }
 
@@ -186,7 +196,7 @@ pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         write(mut v, title, 12.0, 2.0, m.w - FILES_W - 24.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
         write(mut v, text, 12.0, 22.0, m.w - FILES_W - 24.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
         let pad = ui.Insets { left: 12.0, top: 48.0, right: 0.0, bottom: 0.0 }
-        v.row("buttons", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+        v.row("buttons", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
             if frozen { return }
             if match_found {
                 button(mut v, "resolve", "Use VST3 defaults", .On, 150.0, 26.0, false, Msg.Plugin { msg: .Resolve { device } })
@@ -194,6 +204,9 @@ pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
                 button(mut v, "connect", "Connect", .On, 90.0, 26.0, false, Msg.Preferences { page: .Plugins })
             } else if !unsupported && x.on && status != 3 {
                 button(mut v, "window", "Open its window", .On, 130.0, 26.0, false, Msg.Plugin { msg: .Window { device } })
+                if m.plugin_runs(device) {
+                    button(mut v, "automate", "Automate a setting…", .Plain, 150.0, 26.0, false, Msg.Plugin { msg: .Automate { device } })
+                }
             }
         }
     }

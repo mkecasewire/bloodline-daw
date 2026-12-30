@@ -215,7 +215,8 @@ session edit, so undo and save need no separate preset field.
 - `Track.lanes` and `Project.main_lanes` hold at most one `Lane` for each control: volume and pan of a track, group or
   return, the volume of the main track, the level of a send, and every setting of a device in `catalog/`. Calls name one by a
   `Control`: the track (0 for the main track), the target (0 for the track itself, or its device or send) and the parameter.
-  `control_range` says what values it takes. Settings of plugins cannot be automated.
+  `control_range` says what values it takes. A plugin takes any number
+  from 0 to 1 for any setting, because only the plugin knows which it has. `Lane.name` keeps what it calls the setting.
 - A point has a beat and a value. The value runs straight between points and holds before the first and after the last.
   Two points on a beat are a jump; of more, the first and the last stay. While a lane exists its control's stored value is
   kept but not used. A lane never is empty: it comes with its first point and goes with its last.
@@ -527,12 +528,15 @@ app_notice(h, text: [u8])                        a message from the host for the
 app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, one name a line; state 0 fixed by the browser, 1 names hidden, 2 listed; chosen from 1, 0 the default
 app_companion(h, state: u32, plugins: u32, text: [u8]) -> bool  the companion app: 0 looking, 1 not found, 2 not paired, 3 shows a code, 4 ready, 5 scanning; text has failed files, one a line, or in state 3 why a code was refused
 app_plugin_names(h, json: [u8]) -> bool          the companion's plugins, a list of { id, name, vendor, instrument }
-app_plugin_list(h, mut out: [u8]) -> u32         JSON of the plugins in use: { device, track (0 main), level, plugin, instrument, name, stamp, end, sound }, track by track in chain order; the sound of a track goes only into those of a higher level
+app_plugin_list(h, mut out: [u8]) -> u32         JSON of the plugins in use: { device, track (0 main), level, plugin, instrument, name, stamp, moves, end, sound }, moves with { setting, points } in seconds and values by turns, track by track in chain order; the sound of a track goes only into those of a higher level
 app_plugin_input(h, device: u32, mut out: [f64]) -> u32     the engine plan of what goes into a plugin
 app_plugin_state(h, device: u32, mut out: [u8]) -> u32      its settings in base64, empty while untouched
 app_plugin_keep(h, device: u32, state: [u8]) -> bool        new settings, one undo step; false during a drag
 app_plugin_sound(h, device: u32, sample: u32, seconds: f64) -> bool     the engine sample with its result; 0 seconds takes it back
 app_plugin_status(h, device: u32, status: u32) -> bool      0 no companion, 1 processing, 2 ready, 3 not on this computer, 4 stopped by itself, 5 cannot be used, 6 no companion but a stored result
+app_plugin_settings(h, device: u32, json: [u8]) -> bool     what automation can move: a list of { id, name, value }
+app_plugin_texts(h, device: u32, setting: u32, json: [u8]) -> bool    how the plugin writes 1,001 values of a setting, evenly from 0 to 1
+app_plugin_moved(h, device: u32, setting: u32) -> bool     the user turned this knob in the plugin's window
 app_carry(h, set: u32) -> bool                   whether automation goes along with clips; 1 and 0 set it, others only ask
 app_sounds(h, mut out: [u8]) -> u32              JSON of the person's own sounds; bytes needed, writes only if `out` is large enough
 app_sounds_audio(h, mut out: [u32]) -> u32       recordings that the latest change brought, as pairs of the id there and in the song or file; numbers needed
@@ -593,7 +597,8 @@ choose the folder with its audio, `13` convert that audio and build the project,
 `14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `24` save a copy to a project file, `25`
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
-storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `90` open the tuner,
+storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg,
+`193` list the settings of the plugin with device id arg, `194` get the texts of one, with arg the device id plus 2^31 times its place in that list, `90` open the tuner,
 `138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg into the song, `176` save the own sounds to a file (0) or choose one to add (1). `181` make the audio that `app_render_request` names. `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
@@ -1057,7 +1062,7 @@ damaged or beyond that is left out and reported.
 user has pressed Import, `convertPluginSettings` opens the VST3 version, gives it the VST2 settings with their id, reads
 the VST3 settings back and hands them to `app_live_converted`. If that fails, the plugin starts at its usual settings, and the report says so.
 
-Since version 13 of the saved file, `session.Plugin` has `vst2`, `instrument`, `replacement` and `replacement_state`. For a VST2
+Since version 14 of the saved file, `session.Plugin` has `vst2`, `instrument`, `replacement` and `replacement_state`. For a VST2
 plugin `id` and `state` stay the original ones; the companion gets the other two (`active_id`, `active_state`).
 
 ## Plugins on tracks
@@ -1085,6 +1090,12 @@ The plan of an instrument holds the notes of its track, which the engine ignores
 clips. The page sends the notes along as key presses with silence for audio, and adds the clips to what comes back. After a
 jump the instrument lets go of its keys and presses those that are down there. Any change of notes starts processing again
 from the playhead. Keys played by hand take the way under "Playing by hand".
+
+A lane of a plugin's setting goes to the companion with the audio it belongs to (`movesIn`): its value on the first and the
+last frame of each block and the points between, with a jump on two neighbouring frames. So the first pass, a start in
+the middle and an export all give the plugin the same values on the same frames. A changed lane starts processing again from the
+playhead. When a lane goes, the plugin gets the settings of the project again. An older companion leaves lanes out; the page
+says so and does not store the result.
 
 The delay of a plugin and of the effects before it is taken out, and a sound that stands in for what reaches a track
 comes as late as that would. What rings on for more than 10 s after the last clip is cut. The result of a track is in

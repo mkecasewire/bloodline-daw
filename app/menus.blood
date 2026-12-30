@@ -63,6 +63,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         }
         .Key => key_menu(mut v, m)
         .Plugins => draw_plugins(mut v, m)
+        .PluginSettings { device } => draw_settings(mut v, m, device)
         .Keys => keys_help(mut v, m)
         .Route { id } => route_menu(mut v, m, id)
         .Sends { id } => sends_menu(mut v, m, id)
