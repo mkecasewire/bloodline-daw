@@ -135,6 +135,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Back up all songs…", msg: .Song { action: .BackUp } },
         Command { name: "Save a copy", keys: "Ctrl+S", msg: .SaveFile, reach: .Page },
         Command { name: "Export song or tracks as WAV…", msg: .Export },
+        Command { name: "A page to listen…", msg: .ExportAct { act: .Listening } },
         Command { name: "Export each part of the song…", msg: .ExportAct { act: .EachPart } },
         Command { name: "Export the video with the music…", msg: .ExportAct { act: .WithFilm } },
         Command { name: "Export MIDI of the song", msg: .ExportMidi { scope: .Song } },

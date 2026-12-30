@@ -558,6 +558,24 @@ pub fn app_export_load(handle: u64, json: [u8]) -> bool {
     s.model.load_export_prefs(json)
 }
 
+/// Names and positions in seconds for the listening page.
+@export("app_listening_info")
+pub fn app_listening_info(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.listening_info()
+    if out.len() >= json.len() { for i in 0..json.len() { out[i] = json.byte(i) } }
+    json.len().to_u32()
+}
+
+/// Moves the start marker to a listener's note, without changing the song.
+@export("app_listening_jump")
+pub fn app_listening_jump(handle: u64, seconds: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.listening_jump(seconds)
+}
+
 /// Writes the current export settings and resolved range as JSON if `out` is long enough; returns the bytes needed.
 @export("app_export_settings")
 pub fn app_export_settings(handle: u64, mut out: [u8]) -> u32 {

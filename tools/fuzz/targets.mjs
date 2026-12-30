@@ -561,6 +561,8 @@ const CALLS = {
     app_match: ['h', 'channel', 'out64', 'text'],
     app_export_formats: ['h', 'channel'],
     app_export_load: ['h', 'json'],
+    app_listening_info: ['h', 'out8'],
+    app_listening_jump: ['h', 'time'],
     app_export_settings: ['h', 'out8'],
     app_export_picture: ['h', 'text'],
     app_export_film: ['h', 'time', 'text'],

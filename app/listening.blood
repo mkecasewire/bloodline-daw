@@ -1,0 +1,43 @@
+namespace app
+
+@derive(std.Json)
+priv struct ListeningGroup { id: u32, name: str }
+
+@derive(std.Json)
+priv struct ListeningPart { at: f64, name: str }
+
+@derive(std.Json)
+priv struct ListeningInfo {
+    name: str
+    seconds: f64
+    formats: u32
+    groups: Vec<ListeningGroup>
+    parts: Vec<ListeningPart>
+}
+
+/// The whole song, regardless of the last range chosen for a file export.
+pub fn Model.listening_info(m: Model) -> str {
+    let p = m.song.project()
+    let groups = [ListeningGroup { id: t.id, name: t.name.clone() } for t in p.tracks if t.kind == session.GROUP && t.group == 0 && p.audible(t)]
+    if !groups.is_empty() && p.tracks.view_of().any({ t => t.kind == session.TRACK && t.group == 0 && p.audible(t) }) {
+        groups.push(ListeningGroup { id: 0, name: "Other tracks" })
+    }
+    let end = p.length()
+    std.json.encode(ListeningInfo {
+        name: p.name.clone()
+        seconds: session.beats_to_seconds(end, m.bpm())
+        formats: m.export_ui.formats_mask
+        groups
+        parts: [ListeningPart { at: session.beats_to_seconds(x.beat, m.bpm()), name: x.name.clone() } for x in p.markers if x.beat < end]
+    })
+}
+
+/// Feedback can refer to an effect still ringing after the last clip.
+pub fn Model.listening_jump(mut m: Model, seconds: f64) -> bool {
+    if !seconds.is_finite() || seconds < 0.0 || seconds > session.beats_to_seconds(session.MAX_BEATS, m.bpm()) || m.taking() || m.cell_taking() { return false }
+    let beat = session.seconds_to_beats(seconds, m.bpm())
+    m.mixer = false
+    m.launch.open = false
+    m.jump_to(beat)
+    true
+}

@@ -36,6 +36,8 @@ pub enum ExportAct {
     Also { format: ExportFormat }
     /// Lets every part ring on after its end.
     Rings { on: bool }
+    /// Shares the mix on a page or brings back timed notes.
+    Listening
     /// Opens the dialog for the parts of the song.
     EachPart
     /// Shows what the files say about the song, or the choices again.
@@ -314,6 +316,11 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
         return
     }
     match act {
+        .Listening => {
+            m.menu = .None
+            if m.taking() || m.cell_taking() { m.notice = stop_first("share the song") }
+            else { m.ask(258, 0.0) }
+        }
         .EachPart => {
             let parts = !m.export_parts().is_empty()
             m.open_export()
