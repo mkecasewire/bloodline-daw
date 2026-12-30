@@ -120,7 +120,8 @@ export async function open(url) {
   }
 
   try {
-    const { targetId } = await sendBrowser('Target.createTarget', { url: 'about:blank' })
+    // The first answer waits for Chrome to start, which can take longer than 8 seconds on a busy CI machine.
+    const { targetId } = await sendBrowser('Target.createTarget', { url: 'about:blank' }, undefined, 60_000)
     const { sessionId } = await sendBrowser('Target.attachToTarget', { targetId, flatten: true })
     const send = (method, params) => sendBrowser(method, params, sessionId)
     const resize = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
