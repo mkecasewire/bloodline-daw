@@ -11,11 +11,11 @@ pub fn app_revision(handle: u64) -> u64 {
 
 /// Writes the engine plan if `out` is long enough; returns the words it needs.
 @export("app_plan")
-pub fn app_plan(handle: u64, mut out: [f64]) -> u32 {
+pub fn app_plan(handle: u64, material: f64, mut out: [f64]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
-    s.model.song.plan(mut out[0..len]).to_u32()
+    s.model.song.plan(material, mut out[0..len]).to_u32()
 }
 
 /// Takes the oldest request to the host; 0 when there is none.

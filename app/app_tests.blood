@@ -563,18 +563,25 @@ test "exports: import, demo, plan, effects in order, save and load" {
     assert app_demo(h, ids) && !app_demo(h, [1, 2])
     let no_words: Vec<f64> = []
     let no_bytes: Vec<u8> = []
-    let need = app_plan(h, mut no_words)
+    let need = app_plan(h, 0.0, mut no_words)
     let plan: Vec<f64> = [0.0f64 for _ in 0..need.to_u64()]
-    assert app_plan(h, mut plan) == need
-    assert plan[0] == 1.0 && plan[1] == DEMO_BPM && plan[8] == 4.0
-    assert need.to_f64() == 12.0 + 6.0 * plan[8] + 9.0 * plan[9]
+    assert app_plan(h, 0.0, mut plan) == need
+    assert plan[0] == 2.0 && plan[1] == DEMO_BPM && plan[8] == 4.0
+    assert need.to_f64() == 20.0 + 7.0 * plan[8] + 9.0 * plan[15]
+    assert plan[13] > 0.0 && plan[14] == 1.0
+    let small = Vec.filled<f64>(44, 0.0)
+    assert app_plan(h, plan[13], mut small) == 44
+    assert small[13] == plan[13] && small[14] == 0.0 && small[15] == 0.0
     let size = app_save(h, mut no_bytes)
     let json: Vec<u8> = [0u8 for _ in 0..size.to_u64()]
     assert app_save(h, mut json) == size
     let other = open_surface(800.0, 600.0, false)
     assert app_load(other, json) && !app_load(other, [1, 2, 3]) && !app_load(other, [255])
     let again: Vec<f64> = [0.0f64 for _ in 0..need.to_u64()]
-    assert app_plan(other, mut again) == need && again == plan
+    assert app_plan(other, 0.0, mut again) == need && again[13] > 0.0
+    // A new session has its own counter. All project data must round trip.
+    again[13] = plan[13]
+    assert again == plan
     // A first frame, then two presses of Space: play, then stop.
     let header: [u32; 32] = [0u32; 32]
     step_surface(h, 1000000, 0, 0, 0, 0, mut header)
@@ -586,7 +593,7 @@ test "exports: import, demo, plan, effects in order, save and load" {
     app_notice(h, [255])
     app_host_state(h, 9, 9, std.f32.NAN)
     app_transport(h, -1.0, true)
-    assert app_revision(0) == 0 && app_plan(7, mut no_words) == 0 && !app_wheel(0, 0.0, 0.0, 0.0, 0.0, 0)
+    assert app_revision(0) == 0 && app_plan(7, 0.0, mut no_words) == 0 && !app_wheel(0, 0.0, 0.0, 0.0, 0.0, 0)
     assert close_surface(h) && close_surface(other) && !close_surface(h)
 }
 

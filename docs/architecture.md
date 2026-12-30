@@ -29,7 +29,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 ## Rules
 
 - **`session` is the only source of truth.** Every change to tracks or clips goes through it. When its revision changes,
-  the host sends the engine a complete new plan. There are no incremental engine edits.
+  the host sends the engine a plan. The mixer settings are always complete. Unchanged material can be omitted.
 - **Time:** clip and loop positions are **beats** (`f64`). A clip's source offset and duration are **seconds**, because
   clips are not time-stretched yet. The plan is all seconds, so the engine never converts beats, except for the metronome.
 - **The audio thread does not allocate while rendering.** `bl_render` allocates nothing. `bl_plan` and
@@ -37,18 +37,28 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 - **Every export checks its input.** Bad handles, lengths, NaN and out-of-range indices return a failure value. They never
   trap: a trap in the worklet kills audio until reload.
 
-## Plan format, version 1
+## Plan format, version 2
 
-A flat `f64` array. Every integer is an exact `f64`; flags are 0 or 1.
+A flat `f64` array. Every integer is an exact `f64` and flags are 0 or 1.
+The current subset of [the design](design/devices-and-notes.md#2-plan-version-2) supports audio clips and direct
+routing to the main track. Device, parameter, device sample, send, note, lane and point counts must be zero.
 
 ```
-header (12)  version=1, bpm, beats_per_bar, metronome, loop_on, loop_start_s, loop_end_s, master_gain,
-             track_count, clip_count, 0, 0
-track  (6)   id, gain, pan (-1..1), audible, 0, 0            × track_count
-clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, fade_out_s, 0   × clip_count
+header (20)  version=2, bpm, beats_per_bar, metronome, loop_on, loop_start_s, loop_end_s, main_gain,
+             track_count, device_count, param_count, device_sample_count, send_count,
+             material, whole, clip_count, note_count, lane_count, point_count, 0
+track  (6)   id, gain, pan (-1..1), audible, kind=0, out=track_count        × track_count
+------------ only when whole = 1 ------------
+clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, fade_out_s, speed=1   × clip_count
+note count (1)  0                                                          × track_count
 ```
 
-`gain` is linear. `audible` already combines mute and solo. The length must match the counts exactly.
+`gain` is linear. `audible` combines mute and solo. The length must match the counts exactly.
+`material` is a positive integer local to a session. The session compares tempo, clips and ordered track ids
+across edits, undo, redo, gesture restarts, resets and loads. A difference advances the number.
+It is never saved. With `whole = 0`, the clip count is zero and neither clips nor per-track note counts follow.
+Such a plan can reuse the newest accepted material, including material waiting for the current crossfade to end,
+only when its number and ordered track ids match.
 
 ## `engine.wasm`
 
@@ -83,7 +93,8 @@ worker, like `bl_tempo`, which the page asks about every imported file.
 and in the result, from 0 and rising. It returns the frames needed, 0 if it refuses the map, and writes only if both outputs
 hold exactly those. It needs no handle, allocates, and takes seconds for a long recording, so it runs in a worker.
 
-`bl_plan` codes: 1 bad handle, 2 wrong length, 3 version, 4 header, 5 track, 6 clip. Limits: 512 tracks, 16,384 clips, gain
+`bl_plan` codes: 1 bad handle, 2 wrong length, 3 version, 4 header, 5 track, 6 clip (including speed),
+7 device, 8 send or group, 9 note, 10 automation, 11 material mismatch. Limits: 256 tracks, 10,000 clips, gain
 0..100, times 0..1,000,000 s. There is no limiter, so output can pass ±1.0. Send at most one plan per animation frame.
 
 Samples are already at the engine's rate; the browser resamples when it decodes. Clips whose sample is missing are silent.
@@ -98,7 +109,7 @@ The `ui.web` surface exports (`open_surface`, `step_surface`, `edit_surface`, `c
 
 ```
 app_revision(h) -> u64                           changes when the plan or anything saved changes
-app_plan(h, mut out: [f64]) -> u32               words needed; writes only if `out` is large enough
+app_plan(h, material: f64, mut out: [f64]) -> u32    words needed, writes only if out is large enough
 app_effect(h) -> u32                             next request to the host, 0 when there are none
 app_effect_arg(h) -> f64                         argument of the effect just returned
 app_transport(h, position_s: f64, playing: bool)
@@ -157,6 +168,10 @@ ui.wake()                    // step and draw again on the next animation frame
 ```
 
 `web/main.js` owns everything else: in `onFrame` it drains `app_effect`, and when `app_revision` changes it posts
-`app_plan` to the worklet and autosaves. `web/worklet.js` runs `engine.wasm` and posts position and meters back about 30
+the latest plan to the worklet and autosaves. The host passes the last posted `material` to `app_plan`.
+For the first plan on a new port, export or recovery after code 11 it passes 0 to get a whole plan.
+After each whole plan it waits 1 ms per 2,000 words, keeping only the newest change. A repeated refusal of the
+same stale material triggers just one whole plan. A rejected whole plan is reported to the user.
+`web/worklet.js` runs `engine.wasm` and posts position and meters back about 30
 times a second. Audio data is copied to the worklet in small chunks so loading a file does not interrupt playback.
 Projects and decoded samples are kept in IndexedDB.
