@@ -10,6 +10,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **See what each effect does.** A picture beside the settings shows the echoes of a delay, the tail of a reverb, the wave after a
   saturator and more, and changes while you drag. Compressor, gate, limiter and de-esser have handles to drag. Read more in
   [Mixing](mixing.md).
+- **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
+  one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the
   key, or let Bloodline find the chords of your notes or of a recording. The note editor marks what suits them, and Ideas
   can follow them. [Show or hide the chord track](app) Read more in [Chords of the song](chords.md).
@@ -27,6 +29,17 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Cut off the peaks of drums cleanly with Clipper.** Shave peaks at the ceiling with a hard or soft knee, 4x or 8x oversampling,
   stereo linking, a true-peak option, and **Hear cut** to listen to what is removed. Find it under **Loudness** in **Effects**.
   Read more in [Mixing](mixing.md).
+- **Let drums ring in the chord of your song.** The new effect **Resonators** turns a beat or noise into strings, tubes, plates or bars that
+  ring on six notes, in the key of the song if it has one. Choose it under **+ Add**, **Colour** in the effects of a track. Read more in
+  [Mixing](mixing.md).
+- **Make a clean sound old.** The new effect **Worn tape and vinyl** sounds like a studio tape, a cassette, a record, an old radio or a cheap
+  sampler, with drifting pitch, hiss, hum and crackle. Its **Stop** slows a track to a halt like a record. Click **FX** on a
+  track, then **+ Add**. Read more in [Mixing](mixing.md).
+- **Let a choir or a robot sing.** The new instrument **Voices** sings vowels, with up to eight singers on every note. Move the vowel with
+  your touch, the modulation wheel or in time with the song. Select a track, then choose **Voices** in the list of kinds.
+  [Instrument of the track](app) Read more in [Choose an instrument](instruments.md).
+- **Play winds and brass.** Flutes, reeds and brass in one instrument, with 18 sounds. Press a key harder or use a breath controller to
+  let a held note swell, and play lines with slurs. [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
   shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
   [Mixing](mixing.md).
@@ -60,6 +73,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   [The arrangement](arrangement.md).
 - **Distort a sound, or only a part of it.** **Distortion** has twelve kinds from warm to destroyed, up to three bands, a gate,
   feedback and six sounds to start from. Add it in the effects of a track. Read more in [Mixing](mixing.md).
+- **Freeze a moment and blur the sound.** The effect **Freeze and blur** holds a chord for as long as you like, smears a voice into
+  a cloud, keeps only the strongest tones or moves all of them. Read more in [Mixing](mixing.md).
 - **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
   same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
 - **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the
@@ -71,6 +86,12 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   every kick that can follow the key of the song. Read more in [Mixing](mixing.md).
 - **Dissolve any track into grains.** The effect **Grain cloud** turns a voice into a haze and a guitar into a pad, and **Freeze** holds
   one moment. Read more in [Mixing](mixing.md).
+- **Chop, filter and pan in steps.** The effect **Step effect** plays a pattern of up to 32 steps that you draw with the pointer or the
+  arrow keys. Each step has a level and can move the cutoff, the side, the pitch or an echo. Choose one of twelve patterns to start.
+  Read more in [Mixing](mixing.md).
+- **Hear the bass on a phone, and open up a dull recording.** The new effect **Bass and air** adds overtones that an equaliser cannot turn
+  up, and the track stays as loud as it was. It can also put a new octave under a thin kick. Select a track first.
+  Read more in [Mixing](mixing.md).
 - **Open songs with many plugins sooner.** Several plugins now open at the same time, and each track is heard with its plugins as soon as
   its own are ready. Windows of plugins also keep moving while the song plays, which needs the newest companion. Read more in
   [Plugins](plugins.md).
