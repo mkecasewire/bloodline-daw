@@ -88,6 +88,8 @@ priv struct Strip {
     intake: Line = Line {}
     /// Another track follows it, so it runs on while it is muted.
     is_key: bool = false
+    /// The same for a motion.
+    is_followed: bool = false
     /// Keeps the lines of the plan before.
     goes_on: bool = false
     chain: Chain = Chain {}
@@ -204,6 +206,8 @@ pub struct Engine {
     priv gain: Ramp
     /// Frames left in a step already sampled, including across calls to render.
     priv automation_left: u64 = 0
+    /// Frames since the levels that motions follow were worked out.
+    priv listened: u64 = 0
     priv peak_l: f32 = 0.0
     priv peak_r: f32 = 0.0
     priv playing: bool = false
@@ -370,6 +374,7 @@ priv fn Engine.activate(mut e: Engine) {
         std.mem.swap(mut e.current.plan, mut e.next.plan)
         swap_material(mut e.current.plan, mut e.next.plan)
         e.current.plan.whole = true
+        keep_levels(mut e.current, e.next.plan)
         read_controls(mut e.current.plan, e.pos, clock, e.rate)
         apply_settings(e.current, mut e.units)
         apply_players(e.current, mut e.players, e.samples)
@@ -393,6 +398,7 @@ priv fn Engine.activate(mut e: Engine) {
         e.time_grid()
         return
     }
+    keep_levels(mut e.next, e.current.plan)
     if e.swap_left == 0 { std.mem.swap(mut e.old, mut e.current) }
     std.mem.swap(mut e.current, mut e.next)
     swap_lines(mut e.current, mut e.old)
@@ -641,6 +647,7 @@ fn Engine.land(mut e: Engine, to: Jump) {
         e.tail_from = 0
     }
     if !e.live() { e.settle() }
+    if to.play { e.forget_levels() }
     e.automation_left = 0
     automate(mut e, 0)
 }
@@ -824,6 +831,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
                 e.click_left = 0
                 e.playing = true
                 e.automation_left = 0
+                e.forget_levels()
                 e.landed = true
                 e.grid.launcher.start()
                 e.end_tail()
@@ -850,6 +858,7 @@ priv fn Engine.edge(e: Engine, leaving: bool) -> Edge {
 /// Renders frames that lie next to each other on the timeline, or the next ones of a tail.
 priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
     let n = left.len()
+    e.listened += n
     let coming = e.edge(false)
     let leaving = e.edge(true)
     let rest = to_frame(REST_S, e.rate)
@@ -911,10 +920,12 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
             e.stand_in(slot, now, was, coming, leaving, n)
         }
         feed_keys(mut e.current.keys, i, false, e.mix_l[0..n], e.mix_r[0..n])
+        hear_track(mut e.current.plan.followers, i, false, e.mix_l[0..n], e.mix_r[0..n])
         read_keys(mut e.current.keys, e.current.key_of, e.current.strips[i].chain, n)
         let heard = run_chain(mut e.current.strips[i].chain, e.current.slots, mut e.units, rest, clock,
                               e.current.keys, e.current.key_of, e.current.late, mut e.mix_l[0..n], mut e.mix_r[0..n])
         feed_keys(mut e.current.keys, i, true, e.mix_l[0..n], e.mix_r[0..n])
+        hear_track(mut e.current.plan.followers, i, true, e.mix_l[0..n], e.mix_r[0..n])
         if !heard && e.current.strips[i].is_steady() { continue }
         route(mut e.current.strips[i], mut e.current.taps, mut e.current.buses,
               mut e.mix_l[0..n], mut e.mix_r[0..n])
@@ -957,7 +968,7 @@ priv fn Engine.skip(mut e: Engine, i: u64) -> bool {
     let s = e.current.strips[i]
     let gone = s.line.sounding == 0 && s.left.now == 0.0 && s.left.left == 0 && s.right.now == 0.0 && s.right.left == 0
     // What a mute leaves in the intake would sound when it ends, so such a strip runs on too.
-    if e.current.plan.tracks[i].audible || !gone || s.is_key || s.start > 0 {
+    if e.current.plan.tracks[i].audible || !gone || s.is_key || s.is_followed || s.start > 0 {
         e.current.strips[i].off = false
         return false
     }

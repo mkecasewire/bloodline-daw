@@ -35,7 +35,7 @@ test "the mark on a slider is where the engine has the setting" {
     for (beat, want) in [(0.0f64, 25.0f64), (2.0, 50.0), (3.0, 62.5), (4.0, 25.0)] {
         r.m.place(session.beats_to_seconds(beat, r.m.bpm()), false)
         let .Some(x) = r.m.swing(of, 50.0) else { assert false; return }
-        assert std.f64.abs(x.now - want) < 1e-9 && x.low == 25.0 && x.high == 75.0
+        assert std.f64.abs((x.now ?? 0.0) - want) < 1e-9 && x.low == 25.0 && x.high == 75.0
     }
 }
 
@@ -70,4 +70,28 @@ test "a right-click makes a volume move in steps, which are drawn across, and ra
     r.m.set_knob(.Volume { id: track }, 0.5)
     r.redraw()
     assert r.m.song.track(track) is .Some(t) && t.gain == 0.5
+}
+
+test "a volume follows a track that is chosen from a menu, down and as slowly as wanted" {
+    let r = effects_rig()
+    let track = r.m.song.project().tracks[0].id
+    let beat = r.m.song.add_track("Beat") ?? 0
+    let of = session.Control { track, target: 0, param: session.VOLUME }
+    r.redraw()
+    r.click_on(RIGHT_BUTTON, "${r.m.song.project().tracks[0].name} volume")
+    r.press_button("Move by itself")
+    r.press_button("Follow track")
+    assert motion_at(r.m, of) is .Some(x) && x.shape == catalog.FOLLOW && x.track != track
+    let first = if motion_at(r.m, of) is .Some(x) && r.m.song.track(x.track) is .Some(t) { t.name.clone() } else { "" }
+    r.press_button("Follows: $first")
+    assert r.m.menu is .Followed { .. }
+    r.press_button("Beat")
+    r.press_button("\u{2212}50%")
+    r.press_button("30 ms")
+    r.press_button("800 ms")
+    assert r.m.menu is .Motion { .. } && motion_at(r.m, of) is .Some(x) && x.track == beat && x.depth == -0.5 && x.attack == 0.03 && x.release == 0.8
+    // The band hangs below the value, and only the engine knows where in it the volume is.
+    assert r.m.swing(of, 1.0) is .Some(way) && way.high == 1.0 && way.low < 0.2 && way.now.is_none()
+    r.press_button("Sine")
+    assert motion_at(r.m, of) is .Some(x) && x.depth == 0.5 && x.track == 0
 }

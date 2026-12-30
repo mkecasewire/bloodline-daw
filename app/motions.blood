@@ -3,8 +3,12 @@ namespace app;
 
 priv const COLUMN_W: f64 = 92.0
 priv const STEPS_H: f64 = 64.0
-priv const SHAPES: [str; 7] = ["Sine", "Triangle", "Rising", "Falling", "Square", "Steps", "Random"]
+priv const SHAPES: [str; 8] = ["Sine", "Triangle", "Rising", "Falling", "Square", "Steps", "Random", "Follow track"]
 priv const DEPTHS: [f64; 8] = [0.05, 0.1, 0.15, 0.25, 0.35, 0.5, 0.75, 1.0]
+// How far a sound moves a control, up or down, and how fast that comes and goes in seconds.
+priv const REACHES: [f64; 8] = [1.0, 0.75, 0.5, 0.25, -0.25, -0.5, -0.75, -1.0]
+priv const ATTACKS: [f64; 8] = [0.0, 0.002, 0.005, 0.01, 0.03, 0.1, 0.3, 1.0]
+priv const RELEASES: [f64; 8] = [0.02, 0.05, 0.1, 0.2, 0.4, 0.8, 1.5, 3.0]
 priv const COUNTS: [u64; 6] = [2, 4, 8, 12, 16, 32]
 
 // The lengths to choose from, in beats: parts of a whole note, then bars.
@@ -32,11 +36,12 @@ pub fn Model.set_motion(mut m: Model, of: session.Control, to: session.Motion) -
     done
 }
 
-/// The values between which a control swings, and the one it has at the playhead.
+/// The values between which a control swings, and the one it has at the playhead. Only the engine knows that of one that
+/// follows a sound.
 @derive(Copy, Eq)
 pub struct Swing {
     pub low: f64
-    pub now: f64
+    pub now: Option<f64>
     pub high: f64
 }
 
@@ -46,8 +51,12 @@ pub fn Model.swing(m: Model, of: session.Control, value: f64) -> Option<Swing> {
     let s = if of.target == 0 && of.param == session.PAN { catalog.PAN_SLIDER } else if m.song.device(of.target) is .Some(d) {
         if catalog.param(d.kind, of.param) is .Some(p) { p.slider() } else { return .None }
     } else { catalog.LEVEL_SLIDER }
-    let now = catalog.swing(x.shape, x.beats, x.seed, x.steps, m.playhead(), 0.0)
-    .Some(Swing { low: s.moved(value, -x.depth), now: s.moved(value, x.depth * now), high: s.moved(value, x.depth) })
+    if x.shape == catalog.FOLLOW {
+        let to = s.moved(value, x.depth)
+        return .Some(Swing { low: std.f64.min(value, to), now: .None, high: std.f64.max(value, to) })
+    }
+    let now = catalog.swing(x.shape, x.beats, x.seed, x.values(), m.playhead(), 0.0)
+    .Some(Swing { low: s.moved(value, -x.depth), now: .Some(s.moved(value, x.depth * now)), high: s.moved(value, x.depth) })
 }
 
 /// The swing of a slider or fader.
@@ -75,38 +84,49 @@ priv fn with_steps(x: session.Motion, count: u64) -> session.Motion {
 /// The panel of a motion. It leaves the control in view: above the settings of a device, or beside any other.
 pub fn motion_panel(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, y: f64) {
     let .Some(now) = m.song.motion(of) else { return }
-    let w = 3.0 * COLUMN_W
-    let h = 10.0 * ITEM_H + if now.shape == catalog.STEPS { STEPS_H + 2.0 * ITEM_H } else if now.shape == catalog.RANDOM { ITEM_H } else { 0.0 }
+    let follows = now.shape == catalog.FOLLOW
+    let w = if follows { 4.0 } else { 3.0 } * COLUMN_W
+    let h = 10.0 * ITEM_H + if now.shape == catalog.STEPS { STEPS_H + 2.0 * ITEM_H } else if now.shape == catalog.RANDOM || follows { ITEM_H } else { 0.0 }
     let (left, top) = if m.song.device(of.target).is_some() { (x - w / 2.0, m.dock_top() - h - 6.0) }
         else { (if x + w + 90.0 < m.w { x + 80.0 } else { x - w - 120.0 }, y - h / 2.0) }
     panel(mut v, m, left, top, w, h) { mut v =>
         v.row("titles", ui.Box { h: px(ITEM_H) }) { mut v =>
-            for name in ["Shape", if now.shape == catalog.RANDOM { "New value every" } else { "Length" }, "Amount"] { v.stack(name, ui.Box { w: px(COLUMN_W), h: .Fill }) { mut v =>
+            let names = if follows { ["Shape", "Attack", "Release", "Amount"].to_vec() } else { ["Shape", if now.shape == catalog.RANDOM { "New value every" } else { "Length" }, "Amount"].to_vec() }
+            for name in names { v.stack(name, ui.Box { w: px(COLUMN_W), h: .Fill }) { mut v =>
                 write(mut v, name, 10.0, 5.0, COLUMN_W - 10.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
             } }
         }
         v.row("choices", ui.Box { h: px(8.0 * ITEM_H) }) { mut v =>
             v.col("shape", ui.Box { w: px(COLUMN_W) }) { mut v =>
-                for i in 0..SHAPES.len() { v.col_ix(i, ui.Box {}) { mut v =>
+                let count = SHAPES.len() - if m.song.follow_choices(of).is_empty() { 1 } else { 0 }
+                for i in 0..count { v.col_ix(i, ui.Box {}) { mut v =>
                     let shape = i.to_u32()
-                    let to = if shape == catalog.STEPS && now.steps.is_empty() { with_steps(now, 8) } else { session.Motion { shape, ..now.to_owned() } }
+                    let to = m.with_shape(of, now, shape)
                     item(mut v, "item", SHAPES[i], COLUMN_W, now.shape == shape, Msg.SetMotion { of, to })
                 } }
             }
-            v.col("length", ui.Box { w: px(COLUMN_W) }) { mut v =>
+            if follows {
+                times(mut v, "attack", ATTACKS, now.attack, { x => Msg.SetMotion { of, to: session.Motion { attack: x, ..now.to_owned() } } })
+                times(mut v, "release", RELEASES, now.release, { x => Msg.SetMotion { of, to: session.Motion { release: x, ..now.to_owned() } } })
+            } else { v.col("length", ui.Box { w: px(COLUMN_W) }) { mut v =>
                 let all = rounds(m)
                 // In 2/4 a bar is as long as a half note. Only the first of them is marked.
                 let chosen = all.find_index({ x => x.1 == now.beats })
                 for i in 0..all.len() { v.col_ix(i, ui.Box {}) { mut v =>
                     item(mut v, "item", all[i].0, COLUMN_W, chosen == .Some(i), Msg.SetMotion { of, to: session.Motion { beats: all[i].1, ..now.to_owned() } })
                 } }
-            }
+            } }
             v.col("amount", ui.Box { w: px(COLUMN_W) }) { mut v =>
                 for i in 0..DEPTHS.len() { v.col_ix(i, ui.Box {}) { mut v =>
-                    let depth = DEPTHS[i]
-                    item(mut v, "item", "± ${short_number(depth * 100.0, 0)}%", COLUMN_W, now.depth == depth, Msg.SetMotion { of, to: session.Motion { depth, ..now.to_owned() } })
+                    let depth = if follows { REACHES[i] } else { DEPTHS[i] }
+                    let sign = if !follows { "± " } else if depth < 0.0 { "\u{2212}" } else { "+" }
+                    item(mut v, "item", "$sign${short_number(std.f64.abs(depth) * 100.0, 0)}%", COLUMN_W, now.depth == depth, Msg.SetMotion { of, to: session.Motion { depth, ..now.to_owned() } })
                 } }
             }
+        }
+        if follows {
+            let name = if m.song.track(now.track) is .Some(t) { t.name.clone() } else { "" }
+            item(mut v, "track", "Follows: $name", w, false, Msg.OpenFollowed { of, x, y })
         }
         if now.shape == catalog.STEPS { draw_steps(mut v, m, of, now, w) }
         if now.shape == catalog.STEPS || now.shape == catalog.RANDOM {
@@ -115,6 +135,48 @@ pub fn motion_panel(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, 
             item(mut v, "chance", "Other random values", w, false, Msg.SetMotion { of, to: session.Motion { seed, steps, ..now.to_owned() } })
         }
         item(mut v, "stop", "Stop moving", w, false, Msg.StopMotion { of })
+    }
+}
+
+// A column of times to choose from.
+priv fn times(mut v: ui.View<Msg>, key: str, all: [f64], now: f64, msg: f64 -> Msg) {
+    v.col(key, ui.Box { w: px(COLUMN_W) }) { mut v =>
+        for i in 0..all.len() { v.col_ix(i, ui.Box {}) { mut v =>
+            item(mut v, "item", if all[i] < 1.0 { "${short_number(all[i] * 1000.0, 0)} ms" } else { "${short_number(all[i], 1)} s" }, COLUMN_W, now == all[i], msg(all[i]))
+        } }
+    }
+}
+
+// The same motion in another shape, with what that needs to begin with.
+priv fn Model.with_shape(m: Model, of: session.Control, x: session.Motion, shape: u32) -> session.Motion {
+    if shape == catalog.STEPS && x.steps.is_empty() { return with_steps(x, 8) }
+    let depth = if x.shape == catalog.FOLLOW { std.f64.abs(x.depth) } else { x.depth }
+    if shape != catalog.FOLLOW || x.shape == shape { return session.Motion { shape, depth, ..x.clone() } }
+    // Another track is the usual wish. Without one the control follows its own.
+    let choices = m.song.follow_choices(of)
+    if choices.is_empty() { return x.clone() }
+    let track = choices[choices.find_index({ id => id != of.track }) ?? 0]
+    session.Motion { shape, track, ..x.clone() }
+}
+
+/// The menu of tracks that a control can follow, in as many columns as they need.
+pub fn followed_menu(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, y: f64) {
+    let .Some(now) = m.song.motion(of) else { return }
+    let choices = m.song.follow_choices(of)
+    let rows = std.num.min(choices.len(), std.f64.floor((m.h - 20.0) / ITEM_H).to_u64())
+    if rows == 0 { return }
+    let columns = rows_of(choices.len(), rows)
+    let h = rows.to_f64() * ITEM_H
+    panel(mut v, m, x, if m.song.device(of.target).is_some() { m.dock_top() - h - 6.0 } else { y - h / 2.0 }, FOLLOW_W * columns.to_f64(), h) { mut v =>
+        v.row("columns", ui.Box { h: .Fill }) { mut v =>
+            for c in 0..columns { v.col_ix(c, ui.Box { w: px(FOLLOW_W) }) { mut v =>
+                for i in c * rows..std.num.min(choices.len(), (c + 1) * rows) { v.col_ix(i, ui.Box {}) { mut v =>
+                    let track = choices[i]
+                    let name = if m.song.track(track) is .Some(t) { t.name.clone() } else { "" }
+                    item(mut v, "track", if track == of.track { "$name (own sound)" } else { name }, FOLLOW_W, track == now.track, Msg.FollowTrack { of, track, x, y })
+                } }
+            } }
+        }
     }
 }
 
@@ -195,8 +257,8 @@ pub fn Model.drag_steps(mut m: Model, steps: Vec<f64>) {
 }
 
 /// The band between the ends of a swing on a flat slider, and a mark where it is now. Places are shares of the width.
-pub fn draw_swing(mut v: ui.View<Msg>, low: f64, now: f64, high: f64, w: f64, top: f64) {
+pub fn draw_swing(mut v: ui.View<Msg>, low: f64, now: Option<f64>, high: f64, w: f64, top: f64) {
     let from = std.f64.round(w * std.f64.min(1.0, low))
     block(mut v, from, top, std.f64.max(1.0, std.f64.round(w * std.f64.min(1.0, high)) - from), 6.0, rgb(ON))
-    block(mut v, std.f64.clamp(std.f64.round(w * now) - 1.0, 0.0, w - 3.0), top - 4.0, 3.0, 14.0, rgb(RED))
+    if now is .Some(here) { block(mut v, std.f64.clamp(std.f64.round(w * here) - 1.0, 0.0, w - 3.0), top - 4.0, 3.0, 14.0, rgb(RED)) }
 }

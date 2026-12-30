@@ -582,7 +582,7 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
     }
 }
 
-priv const FOLLOW_W: f64 = 160.0
+pub const FOLLOW_W: f64 = 160.0
 priv const FOLLOW_PLACE_W: f64 = 98.0
 
 // What an effect does without a track to follow.
@@ -768,7 +768,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         block(mut v, 1.0, 21.0, w - 2.0, 4.0, rgb(TROUGH))
         if idle { return }
         if motion is .Some(way) {
-            draw_swing(mut v, travel_of(p, way.low), travel_of(p, way.now), travel_of(p, way.high), w, 20.0)
+            draw_swing(mut v, travel_of(p, way.low), way.now.map({ move t => travel_of(p, t) }), travel_of(p, way.high), w, 20.0)
         } else { block(mut v, std.f64.min(at, zero), 20.0, std.f64.abs(at - zero), 6.0, rgb(bar)) }
         block(mut v, std.f64.clamp(at - 1.0, 0.0, w - 3.0), 18.0, 3.0, 10.0, rgb(TEXT))
         let clear = invisible(mut v)

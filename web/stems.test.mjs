@@ -442,6 +442,19 @@ test('a frozen track is named when effects are to stay out, and automation after
   assert.ok(difference(stems.map(cut), cut(expected)) < 1e-4)
 })
 
+test('what a motion follows plays in every file that needs it, unheard', async () => {
+  // The pan of the first track follows the second, before its effects, and its delay its own sound.
+  const plan = planOf([track(1), track(2)], [clip(0, 1, 0, 1.5), clip(1, 2, 0.3, 0.6)], {
+    devices: [[0, ...EFFECT.delay]],
+    motions: [[0, 0, 1, 7, 1, 0.8, 2, 0.01, 0.1], [1, 0, 5, 7, 1, -0.5, 0, 0, 0.2]],
+  })
+  const { stems, uneven } = await run({ plan, saved: savedOf('Two', ['One', 'Two']), bits: 32, range: [0, 1.6] })
+  assert.deepEqual(uneven, [])
+  assert.ok(difference(stems, mix(plan, 0, 1.6 * RATE)) < 1e-6)
+  const still = plan.slice(0, plan.length - 20)
+  assert.ok(difference(stems, mix(still, 0, 1.6 * RATE)) > 0.01, 'the motions are heard')
+})
+
 test('without effects the tracks are plain, and returns stay out', async () => {
   const { stems, names, note, uneven } = await run({ plan: band([EFFECT.compressor]), saved: BAND, bits: 32, effects: false, range: [0, 1.7] })
   assert.deepEqual(names, ['02 Drums.wav', '03 Bass.wav', '04 Keys.wav'])

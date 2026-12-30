@@ -57,7 +57,7 @@ test "motions survive saving, and damaged ones are refused" {
     let copy = Session.new()
     copy.load(std.bytes.of_str(good))?
     assert copy.save() == good && copy.project() == s.project()
-    let row = "{\"param\":5,\"shape\":1,\"beats\":4.0,\"depth\":0.25,\"seed\":0,\"steps\":[]}"
+    let row = "{\"param\":5,\"shape\":1,\"beats\":4.0,\"depth\":0.25,\"seed\":0,\"steps\":[],\"track\":0,\"attack\":0.01,\"release\":0.2}"
     for (to, reason) in [
         ("{\"param\":6,\"shape\":1,\"beats\":4.0,\"depth\":0.25,\"seed\":0,\"steps\":[]}", "invalid motion of a setting"),
         ("{\"param\":5,\"shape\":9,\"beats\":4.0,\"depth\":0.25,\"seed\":0,\"steps\":[]}", "invalid motion of a setting"),
@@ -69,7 +69,7 @@ test "motions survive saving, and damaged ones are refused" {
     }
     // Version 10 had none.
     let still = rack()
-    copy.load(std.bytes.of_str(still.save().replace(",\"motions\":[]", "").replace(",\"main_motions\":[]", "").replace("\"version\":21", "\"version\":10")))?
+    copy.load(std.bytes.of_str(still.save().replace(",\"motions\":[]", "").replace(",\"main_motions\":[]", "").replace("\"version\":22", "\"version\":10")))?
     assert copy.project() == still.project()
 }
 

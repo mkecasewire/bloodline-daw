@@ -1,14 +1,19 @@
 /// Sliders, and motions: how a setting moves by itself. The engine and the app share these formulas.
 namespace catalog
 
-/// The shapes of a motion: sine, triangle, rising, falling, square, steps and random.
-pub const MOTION_SHAPES: u32 = 7
+/// The shapes of a motion: sine, triangle, rising, falling, square, steps, random and following a sound.
+pub const MOTION_SHAPES: u32 = 8
 /// Goes through the motion's own values, each for an equal part of the round.
 pub const STEPS: u32 = 5
 /// Holds one random value for each round.
 pub const RANDOM: u32 = 6
+/// Follows the level of a track. Its values are the attack and the release in seconds.
+pub const FOLLOW: u32 = 7
 /// The most values of a motion in steps.
 pub const MAX_STEPS: u64 = 32
+/// The longest attack and release of a motion that follows a sound, in seconds.
+pub const MAX_ATTACK: f64 = 1.0
+pub const MAX_RELEASE: f64 = 5.0
 /// The shortest and longest round of a motion, in beats.
 pub const MIN_ROUND: f64 = 0.25
 pub const MAX_ROUND: f64 = 128.0
@@ -77,10 +82,25 @@ pub fn Slider.moved(s: Slider, value: f64, by: f64) -> f64 {
     s.at(from + by)
 }
 
-/// Whether these can describe a motion: a shape, the beats of a round, a depth from 0 to 1 and steps from -1 to 1.
-pub fn is_motion(shape: u32, beats: f64, depth: f64, steps: [f64]) -> bool {
-    shape < MOTION_SHAPES && beats >= MIN_ROUND && beats <= MAX_ROUND && depth >= 0.0 && depth <= 1.0
-        && steps.len() <= MAX_STEPS && (shape != STEPS || steps.len() > 0) && steps.all({ x => x >= -1.0 && x <= 1.0 })
+/// Whether these can describe a motion: a shape, the beats of a round, a depth from 0 to 1, or from -1 for one that
+/// follows a sound, and the values of that shape. Steps go from -1 to 1.
+pub fn is_motion(shape: u32, beats: f64, depth: f64, values: [f64]) -> bool {
+    if shape >= MOTION_SHAPES || !(beats >= MIN_ROUND && beats <= MAX_ROUND && depth <= 1.0) { return false }
+    if !(depth >= if shape == FOLLOW { -1.0 } else { 0.0 }) { return false }
+    if shape == FOLLOW {
+        return values.len() == 2 && values[0] >= 0.0 && values[0] <= MAX_ATTACK && values[1] >= 0.0 && values[1] <= MAX_RELEASE
+    }
+    values.len() <= MAX_STEPS && (shape != STEPS || values.len() > 0) && values.all({ x => x >= -1.0 && x <= 1.0 })
+}
+
+/// How far a level moves what follows it, from 0 for silence to 1 for full scale: a quarter, or -12 dB, is half way.
+pub fn loudness(level: f64) -> f64 { std.f64.sqrt(std.f64.clamp(level, 0.0, 1.0)) }
+
+/// The level of a sound `seconds` later, given the peak in between. The rest of the way shrinks to 37% in the attack or
+/// release.
+pub fn follow(level: f64, peak: f64, seconds: f64, attack: f64, release: f64) -> f64 {
+    let time = if peak > level { attack } else { release }
+    if time <= 0.0 { peak } else { peak + (level - peak) * std.f64.exp(-seconds / time) }
 }
 
 /// Where a motion is at a beat of the song, from -1 to 1. A jump becomes a slope that takes the last `glide` beats before
@@ -111,6 +131,7 @@ priv fn shape_at(shape: u32, seed: u32, steps: [f64], round: f64, part: u64, t: 
         3 => 1.0 - 2.0 * t
         4 => if part == 0 { 1.0 } else { -1.0 }
         STEPS => if part < steps.len() { steps[part] } else { 0.0 }
+        FOLLOW => 0.0
         _ => chance(seed, std.f64.min(round, 1e15).to_u64())
     }
 }

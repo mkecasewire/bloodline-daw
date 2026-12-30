@@ -142,8 +142,9 @@ priv struct Plan {
     /// The settings as they are now.
     params: Vec<f64> = []
     motions: Vec<Motion> = []
-    /// The values of the motions in steps.
+    /// The values of the motions.
     steps: Vec<f64> = []
+    followers: Vec<Follower> = []
     device_samples: Vec<u32> = []
     /// The zones of each device, empty for all but sampled instruments and in a short plan.
     zones: Vec<Vec<f64>> = []
