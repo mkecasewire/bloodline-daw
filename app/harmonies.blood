@@ -1,0 +1,372 @@
+/// "Add backing voices…": up to four voices that sing along with a clip, on new tracks in a group of their own.
+/// `web/harmonies.js` makes a recording for each; the song holds them for good only once they are kept.
+namespace app
+
+@derive(Copy)
+pub enum HarmonyMsg {
+    Open
+    /// A click inside the panel.
+    Ignore
+    Add
+    Remove { ix: u64 }
+    /// Another part of `VOICE_PARTS` for a voice.
+    Part { ix: u64, up: bool }
+    Root { up: bool }
+    Scale { up: bool }
+    Chords
+    Level { up: bool }
+    Spread { up: bool }
+    /// Plays the song around the clip with the voices, or stops it.
+    Hear
+    Retry
+    Keep
+}
+
+/// How far the recordings of the voices are.
+@derive(Copy, Eq)
+priv enum Singing { Working, Ready, Failed, NoVoice }
+
+/// The panel and its choices, which stay for the next clip.
+pub struct Harmonies {
+    /// The clip as it was when the panel opened. An edit of it closes the panel.
+    source: Option<session.Clip> = .None
+    /// A place in `VOICE_PARTS` for each voice. A third above and a sixth below sing the same notes an octave apart.
+    parts: Vec<u64> = [3, 7]
+    root: u64 = 0
+    /// A place in `ROLL_SCALES`.
+    scale: u64 = 0
+    /// Where the key came from when the panel opened.
+    from: str = ""
+    chords: bool = false
+    /// Both in percent.
+    level: u32 = 60
+    spread: u32 = 60
+    state: Singing = .Working
+    progress: f64 = 0.0
+    /// The recording of each voice, once they are ready. Nothing else uses them before they are kept.
+    made: Vec<u32> = []
+    /// The song holds the voices in a gesture that is always taken back.
+    trial: bool = false
+}
+
+/// The parts of a voice, and how many steps of a scale of seven notes each is from the melody.
+priv const VOICE_PARTS: [(str, i32); 9] = [
+    ("Octave above", 7), ("Sixth above", 5), ("Fifth above", 4), ("Third above", 2), ("Double", 0)
+    ("Third below", -2), ("Fifth below", -4), ("Sixth below", -5), ("Octave below", -7)
+]
+priv const MAX_VOICES: u64 = 4
+priv const MAKE_VOICES: u32 = 241
+priv const STOP_VOICES: u32 = 242
+/// Most places where the time of the song and that of the clip are compared.
+priv const MOST_TIMES: f64 = 2000.0
+priv const HARMONY_W: f64 = 440.0
+priv const HARMONY_H: f64 = 404.0
+
+priv fn harmony_valid(m: Model) -> bool {
+    m.menu is .Harmonies && m.harmony.source is .Some(c) && m.song.clip(c.id) is .Some(now) && now == c
+}
+
+/// Whether the song holds voices that are only being tried.
+pub fn Model.trying_voices(m: Model) -> bool { m.harmony.trial && m.menu is .Harmonies && m.song.in_gesture() }
+
+/// Takes voices that are being tried out of the song before anything else happens. True if the message only had to stop them.
+pub fn Model.end_voices(mut m: Model, msg: Msg) -> bool {
+    if !m.harmony.trial || msg is .Harmony { .. } | .Hover { .. } { return false }
+    quiet_voices(mut m)
+    msg is .PlayStop | .Continue | .Stop
+}
+
+priv fn quiet_voices(mut m: Model) {
+    if !m.harmony.trial { return }
+    m.harmony.trial = false
+    if m.song.in_gesture() { m.song.cancel() }
+    if m.clock.playing { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
+    m.stale = true
+}
+
+// Escape, a click outside and an edit of the clip end the panel, and an import may have closed the gesture.
+fn Model.check_harmony(mut m: Model) {
+    if m.harmony.source.is_none() { return }
+    if !m.trying_voices() { quiet_voices(mut m) }
+    if harmony_valid(m) { return }
+    if m.menu is .Harmonies { m.menu = .None }
+    drop_voices(mut m)
+    m.forget_harmony()
+}
+
+/// Lets go of the clip. The recordings stay, for the voices that were kept or because another project was opened.
+pub fn Model.forget_harmony(mut m: Model) {
+    if m.harmony.source.is_none() { return }
+    m.harmony.source = .None
+    m.harmony.made = []
+    m.harmony.trial = false
+    m.ask(STOP_VOICES, 0.0)
+    m.stale = true
+}
+
+// Forgets recordings that the song does not use.
+priv fn drop_voices(mut m: Model) {
+    for id in std.mem.replace(mut m.harmony.made, []) { let _ = m.song.drop_sample(id) }
+}
+
+/// Handles a message of the panel.
+pub fn Model.on_harmony(mut m: Model, msg: HarmonyMsg) {
+    if msg is .Open { open_harmony(mut m); return }
+    // Every message closes the menu, so it opens again here.
+    if m.harmony.source.is_none() { return }
+    m.menu = .Harmonies
+    m.stale = true
+    match msg {
+        .Open | .Ignore => return
+        .Add => {
+            if m.harmony.parts.len() >= MAX_VOICES { return }
+            let free = [i for i in [3u64, 7, 2, 0, 4] if !m.harmony.parts.contains(i)]
+            m.harmony.parts.push(if free.is_empty() { 4 } else { free[0] })
+        }
+        .Remove { ix } => {
+            if m.harmony.parts.len() < 2 || ix >= m.harmony.parts.len() { return }
+            m.harmony.parts = [m.harmony.parts[i] for i in 0..m.harmony.parts.len() if i != ix]
+        }
+        .Part { ix, up } => {
+            if ix >= m.harmony.parts.len() { return }
+            m.harmony.parts[ix] = (m.harmony.parts[ix] + (if up { VOICE_PARTS.len() - 1 } else { 1 })) % VOICE_PARTS.len()
+        }
+        .Root { up } => m.harmony.root = (m.harmony.root + (if up { 1u64 } else { 11 })) % 12
+        .Scale { up } => m.harmony.scale = (m.harmony.scale + (if up { 1u64 } else { ROLL_SCALES.len() - 1 })) % ROLL_SCALES.len()
+        .Chords => m.harmony.chords = !m.harmony.chords
+        .Level { up } => { m.harmony.level = tenth(m.harmony.level, up); try_voices(mut m); return }
+        .Spread { up } => { m.harmony.spread = tenth(m.harmony.spread, up); try_voices(mut m); return }
+        .Hear => { hear_voices(mut m); return }
+        .Retry => if m.harmony.state is .Working | .Ready { return }
+        .Keep => { keep_voices(mut m); return }
+    }
+    if msg is .Root { .. } | .Scale { .. } { m.harmony.from = "" }
+    make_voices(mut m)
+}
+
+priv fn tenth(now: u32, up: bool) -> u32 { if up { std.num.min(100, now + 10) } else { std.num.max(10, now) - 10 } }
+
+priv fn open_harmony(mut m: Model) {
+    if !one_recording(m) { m.notice = "Select one audio clip first."; return }
+    let .Some(c) = m.song.clip(m.picked[0]) else { return }
+    m.harmony.source = .Some(c.to_owned())
+    let likely = m.song.likely_keys()
+    let known = m.song.song_key()
+    m.harmony.from = if known.is_some() { "This is the key of the song." } else if !likely.is_empty() { "The notes of the song fit this key best." }
+        else { "The song has no key yet. Choose the one that is sung." }
+    if known is .Some(k) { likely = [k] }
+    if !likely.is_empty() {
+        let k = likely[0]
+        m.harmony.root = k.tonic.to_u64()
+        m.harmony.scale = k.scale.to_u64()
+    }
+    m.menu = .Harmonies
+    make_voices(mut m)
+}
+
+// Asks for new recordings in place of those there are. A song that plays goes on without the voices until they arrive.
+priv fn make_voices(mut m: Model) {
+    if m.harmony.trial { let _ = m.song.restart() }
+    drop_voices(mut m)
+    m.harmony.state = .Working
+    m.harmony.progress = 0.0
+    try_voices(mut m)
+    m.ask(MAKE_VOICES, 0.0)
+}
+
+// Puts the voices into the song that plays, with the loop around the clip.
+priv fn try_voices(mut m: Model) {
+    if !m.harmony.trial { return }
+    let .Some(c) = m.harmony.source.clone() else { return }
+    let _ = m.song.restart()
+    let _ = m.song.set_loop(c.start, c.end(m.bpm()))
+    let _ = m.song.set_loop_on(true)
+    if m.harmony.state is .Ready { let _ = put_voices(mut m, c) }
+}
+
+priv fn hear_voices(mut m: Model) {
+    if m.harmony.trial { quiet_voices(mut m); return }
+    if m.taking() { m.notice = stop_first("listen to the voices"); return }
+    let .Some(c) = m.harmony.source.clone() else { return }
+    if !(m.harmony.state is .Ready) { return }
+    m.song.begin()
+    m.harmony.trial = true
+    try_voices(mut m)
+    let at = session.beats_to_seconds(c.start, m.bpm())
+    play(mut m, at)
+}
+
+priv fn keep_voices(mut m: Model) {
+    quiet_voices(mut m)
+    let .Some(c) = m.harmony.source.clone() else { return }
+    if !(m.harmony.state is .Ready) || !harmony_valid(m) { return }
+    m.song.begin()
+    let made = put_voices(mut m, c)
+    if made.is_empty() {
+        m.song.cancel()
+        m.notice = "There is no room for the voices. A project holds up to ${session.MAX_CLIPS} clips and ${session.MAX_TRACKS} tracks."
+        return
+    }
+    m.song.commit()
+    m.menu = .None
+    m.forget_harmony()
+    m.notice = "${made.len()} backing ${if made.len() == 1 { "voice sings" } else { "voices sing" }} along with “${c.name}”."
+    m.picked = made
+}
+
+// A group below the track of the clip, with a track for each voice. The clips are copies of the clip with another recording, so
+// they keep its fades and follow the tempo as it does. Returns their ids, none if they do not fit.
+priv fn put_voices(mut m: Model, c: session.Clip) -> Vec<u32> {
+    let x = (m.harmony.parts.clone(), m.harmony.made.clone(), m.harmony.level.to_f64() / 100.0, m.harmony.spread.to_f64() / 100.0)
+    let row = m.song.project().tracks.find_index({ t => t.id == c.track }) ?? return []
+    let around = m.song.project().tracks[row].group
+    let group = m.song.add_group("Backing voices") ?? return []
+    if around != 0 && !m.song.set_track_group(group, around) { return [] }
+    if !m.song.reorder_track(group, row + 1) || !m.song.set_track_gain(group, x.2) { return [] }
+    let out: Vec<u32> = []
+    for i in 0..x.0.len() {
+        let name = VOICE_PARTS[x.0[i]].0
+        let track = m.song.add_track(name) ?? return []
+        if !m.song.set_track_group(track, group) { return [] }
+        // From left to right, with a single voice in the middle.
+        let place = if x.0.len() == 1 { 0.0 } else { 2.0 * i.to_f64() / (x.0.len() - 1).to_f64() - 1.0 }
+        if !m.song.set_track_pan(track, place * x.3) { return [] }
+        let copies = m.song.copy_clips([c.id], 0.0, i.to_i64() + 2)
+        if copies.len() != 1 || i >= x.1.len() { return [] }
+        let long = if m.song.sample(x.1[i]) is .Some(s) { std.f64.min(c.dur, s.seconds()) } else { return [] }
+        if !m.song.replace_audio(copies[0], x.1[i], 0.0, long) || !m.song.rename_clip(copies[0], name) { return [] }
+        out.push(copies[0])
+    }
+    out
+}
+
+/// Reads what the host is to make as JSON: the clip, the key as `root` and the bits of `scale`, how much `higher` the clip is
+/// heard than recorded, the `steps` of each voice with `names` for the recordings, whether to follow the `chords`, and `times` with pairs of a second in the
+/// song and one in the clip. Returns the bytes needed, 0 while the panel is closed.
+@export("app_harmony_request")
+pub fn app_harmony_request(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = harmony_request(s.model)
+    if out.len() >= text.len() { for i in 0..text.len() { out[i] = text.byte(i) } }
+    text.len().to_u32()
+}
+
+priv fn harmony_request(m: Model) -> str {
+    if !harmony_valid(m) { return "" }
+    let .Some(c) = m.harmony.source else { return "" }
+    let bits = 0u32
+    for i in ROLL_SCALES[m.harmony.scale].1.intervals() { bits |= 1u32 << i.to_u32() }
+    let bpm = m.bpm()
+    let long = c.end(bpm) - c.start
+    let count = std.f64.clamp(std.f64.ceil(long), 1.0, MOST_TIMES).to_u64()
+    let times: Vec<str> = []
+    for i in 0..=count {
+        let beat = c.start + long * i.to_f64() / count.to_f64()
+        times.push("${session.beats_to_seconds(beat, bpm)},${c.inside(beat, bpm)}")
+    }
+    let names = std.text.join([std.json.encode("${c.name}, ${VOICE_PARTS[p].0.lower()}") for p in m.harmony.parts], ",")
+    let steps = std.text.join(["${VOICE_PARTS[p].1}" for p in m.harmony.parts], ",")
+    "{\"clip\":${c.id},\"root\":${m.harmony.root},\"scale\":$bits,\"higher\":${c.pitch},\"steps\":[$steps],\"names\":[$names],\"chords\":${m.harmony.chords},\"times\":[${std.text.join(times, ",")}]}"
+}
+
+/// Takes the progress from 0 to 1, with 1 the sample of each voice in order, or below 0 that it failed: -2 if no single voice was
+/// found. False if the panel is not waiting for that; the samples are then not used.
+@export("app_harmony")
+pub fn app_harmony(handle: u64, clip: u32, progress: f64, samples: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    take_voices(mut s.model, clip, progress, samples)
+}
+
+priv fn take_voices(mut m: Model, clip: u32, progress: f64, samples: [u32]) -> bool {
+    if !harmony_valid(m) || !(m.harmony.state is .Working) || !(progress <= 1.0) { return false }
+    if m.harmony.source is .Some(c) && c.id != clip { return false }
+    if progress == 1.0 {
+        if samples.len() != m.harmony.parts.len() { return false }
+        for i in 0..samples.len() {
+            if samples[0..i].any({ x => x == samples[i] }) || !(m.song.sample(samples[i]) is .Some(x) && x.complete()) { return false }
+        }
+        m.harmony.made = samples.to_vec()
+        m.harmony.state = .Ready
+        try_voices(mut m)
+    } else if progress < 0.0 { m.harmony.state = if progress == -2.0 { .NoVoice } else { .Failed } }
+    else { m.harmony.progress = progress }
+    m.stale = true
+    true
+}
+
+priv fn harmony_button(mut v: ui.View<Msg>, key: str, label: str, w: f64, usable: bool, msg: HarmonyMsg) {
+    button(mut v, key, label, if usable { .Plain } else { .Off }, w, 24.0, false, Msg.Harmony { msg })
+    if !usable { v.describe(ui.DISABLED, "") }
+}
+
+priv fn harmony_step(mut v: ui.View<Msg>, name: str, value: str, w: f64, down: HarmonyMsg, up: HarmonyMsg) {
+    v.row(name, ui.Box { w: px(110.0 + w), h: px(26.0), gap: 4.0, align: .Center }) { mut v =>
+        let label = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) })
+        v.text_box("name", name, px(54.0), px(16.0), label)
+        value_button(mut v, "down", "$name down", "−", .Plain, 22.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.Harmony { msg: down })
+        let shown = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(TEXT)) })
+        v.text_box("value", value, px(w), px(16.0), shown)
+        value_button(mut v, "up", "$name up", "+", .Plain, 22.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.Harmony { msg: up })
+    }
+}
+
+priv fn harmony_panel(mut v: ui.View<Msg>, m: Model) {
+    let .Some(c) = m.harmony.source else { return }
+    let x = m.harmony
+    let ready = x.state is .Ready
+    panel(mut v, m, std.f64.floor((m.w - HARMONY_W) / 2.0), std.f64.floor((m.h - HARMONY_H) / 2.0), HARMONY_W, HARMONY_H) { mut v =>
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(Msg.Harmony { msg: .Ignore })
+            v.decorative()
+            v.col("harmonies", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 6.0 }) { mut v =>
+                line(mut v, "title", "Add backing voices", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                whole_line(mut v, "clip", c.name, 11.0, 0, DIM_TEXT)
+                for i in 0..MAX_VOICES {
+                    v.row("voice-$i", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                        if i < x.parts.len() {
+                            harmony_step(mut v, "Voice ${i + 1}", VOICE_PARTS[x.parts[i]].0, 110.0, .Part { ix: i, up: false }, .Part { ix: i, up: true })
+                            harmony_button(mut v, "remove", "Remove voice ${i + 1}", 112.0, x.parts.len() > 1, .Remove { ix: i })
+                        } else if i == x.parts.len() { harmony_button(mut v, "add", "Add a voice", 90.0, true, .Add) }
+                    }
+                }
+                v.row("key", ui.Box { h: px(26.0), gap: 14.0 }) { mut v =>
+                    harmony_step(mut v, "Key", PITCH_NAMES[x.root], 40.0, .Root { up: false }, .Root { up: true })
+                    harmony_step(mut v, "Scale", ROLL_SCALES[x.scale].0, 112.0, .Scale { up: false }, .Scale { up: true })
+                }
+                line(mut v, "from", x.from, 11.0, 0, DIM_TEXT)
+                v.row("sound", ui.Box { h: px(26.0), gap: 14.0 }) { mut v =>
+                    harmony_step(mut v, "Level", "${x.level}%", 40.0, .Level { up: false }, .Level { up: true })
+                    harmony_step(mut v, "Spread", "${x.spread}%", 40.0, .Spread { up: false }, .Spread { up: true })
+                }
+                v.row("follow", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+                    button(mut v, "chords", "Follow the chords", if x.chords { .On } else { .Plain }, 124.0, 24.0, false, Msg.Harmony { msg: .Chords })
+                    v.describe(if x.chords { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    line(mut v, "chords-text", if x.chords { "Notes come from the chords heard in the song." } else { "Notes come from the key." }, 11.0, 0, DIM_TEXT)
+                }
+                line(mut v, "limits", "For one voice that sings. Speech, two voices or much echo go wrong.", 11.0, 0, DIM_TEXT)
+                let status = match x.state {
+                    .Working => if x.progress > 0.0 { "Working… ${(x.progress * 100.0).to_u32()}%" } else { "Listening to the clip…" }
+                    .Ready => "Ready. The recording itself stays as it is."
+                    .Failed => "The voices could not be made."
+                    .NoVoice => "No clear single voice was found in this clip."
+                }
+                line(mut v, "status", status, 11.0, ui.FACE_SEMIBOLD, TEXT)
+                v.space()
+                v.row("bottom", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                    if x.state is .Failed | .NoVoice { harmony_button(mut v, "retry", "Retry", 64.0, true, .Retry) }
+                    else {
+                        button(mut v, "hear", if x.trial { "Stop listening" } else { "Listen in the song" }, if x.trial { .On } else if ready { .Plain } else { .Off }, 124.0, 26.0, false, Msg.Harmony { msg: .Hear })
+                        if !ready && !x.trial { v.describe(ui.DISABLED, "") }
+                    }
+                    v.space()
+                    button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                    button(mut v, "keep", "Keep the voices", if ready { .On } else { .Off }, 110.0, 26.0, false, Msg.Harmony { msg: .Keep })
+                    if !ready { v.describe(ui.DISABLED, "") }
+                }
+            }
+        }
+    }
+}
