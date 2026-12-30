@@ -22,6 +22,8 @@ const KIND = {
   masterGain: 0,
   trackGain: 1,
   trackPan: 2,
+  // The first macro of a track; the other seven follow.
+  macro: 3,
 }
 
 const PRESS = {
@@ -54,6 +56,7 @@ function parseSnapshot(text) {
     marker: 0,
     bpm: 120,
     tracks: [],
+    macros: new Map(),
     byId: new Map(),
   }
   if (!text) return snap
@@ -82,6 +85,8 @@ function parseSnapshot(text) {
       }
       snap.tracks.push(track)
       snap.byId.set(track.id, track)
+    } else if (cols[0] === 'K' && cols.length >= 5) {
+      snap.macros.set(`track.id.${cols[1]}.macro.${cols[2]}`, { trackId: Number(cols[1]), slot: Number(cols[2]), value: Number(cols[3]), name: cols.slice(4).join('\t') })
     }
   }
   return snap
@@ -99,6 +104,8 @@ function parseSaved(raw) {
 
 function resolveTarget(snap, key) {
   if (key === 'master.gain') return { kind: KIND.masterGain, trackId: 0 }
+  const macro = snap.macros.get(key)
+  if (macro) return { kind: KIND.macro + macro.slot, trackId: macro.trackId }
   const idMatch = /^track\.id\.(\d+)\.(gain|pan)$/.exec(key)
   if (idMatch) {
     const id = Number(idMatch[1])
@@ -116,6 +123,11 @@ function resolveTarget(snap, key) {
 
 function formatTarget(snap, parameter) {
   if (parameter === 'master.gain') return 'Main volume'
+  const macroMatch = /^track\.id\.(\d+)\.macro\.(\d)$/.exec(parameter)
+  if (macroMatch) {
+    const track = macroMatch[1] === '0' ? 'Main' : snap.byId.get(Number(macroMatch[1]))?.name ?? 'Deleted track'
+    return `${track} ${snap.macros.get(parameter)?.name ?? 'deleted macro'}`
+  }
   const idMatch = /^track\.id\.(\d+)\.(gain|pan)$/.exec(parameter)
   if (idMatch) {
     const track = snap.byId.get(Number(idMatch[1]))
@@ -267,6 +279,7 @@ export function createControls({
       if (key === 'stop') return !snap.playing
       if (key === 'loop') return snap.loop
       if (key === 'record') return snap.record
+      if (snap.macros.has(key)) return snap.macros.get(key).value
       const idMatch = /^track\.id\.(\d+)\.(gain|pan)$/.exec(key)
       if (idMatch) {
         const track = snap.byId.get(Number(idMatch[1]))

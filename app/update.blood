@@ -140,6 +140,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             let stays = m.menu is .Sends { .. } && other is .Nudge { .. } | .ResetKnob { .. } | .RemoveSend { .. }
                 || m.menu is .CellDetails && other is .Nudge { .. } | .Follow { .. } | .Edit { what: .Clip { .. } } | .ResetKnob { .. } | .Launcher { .. }
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
+                || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
             if !stays { m.menu = .None }
             let track = m.track
             command(mut m, move other)
@@ -258,6 +259,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ToggleTrackAutos { id } => m.toggle_track_autos(id)
         .OpenMotion { of, x, y } => m.open_motion(of, x, y)
         .SetMotion { of, to } => { let _ = m.set_motion(of, to) }
+        .Macro { msg: asked } => m.on_macro(asked)
         .StopMotion { of } => { let _ = m.song.clear_motion(of) }
         .CopyMotion { of } => m.copied_motion = m.song.motion(of).map({ move x => x.to_owned() })
         .PasteMotion { of } => if m.pasted_motion(of) is .Some(to) { let _ = m.set_motion(of, to) }
@@ -332,7 +334,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.song.commit()
         }
         .Nudge { knob, up } => m.nudge(knob, up)
-        .ResetKnob { knob } => m.set_knob(knob, if knob is .Pan { .. } { 0.0 } else { 1.0 })
+        .ResetKnob { knob } => m.set_knob(knob, reset_value(knob))
         .Import => m.ask(CHOOSE_FILES, 0.0)
         .ImportFolder => m.ask(65, 0.0)
         .StopImport => m.ask(66, 0.0)
@@ -619,6 +621,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Clip { id, field } => if m.song.clip(id) is .Some(c) { m.clip_text(c, field) }
             else if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { clip_sound_text(field, x.tempo, x.pitch) } else { return }
         .Level { knob } => gain_text(m.knob(knob))
+        .Macro { of } => if m.song.macro_at(of) is .Some(x) { x.name.clone() } else { return }
         .Setting { id, index } => if m.setting(id, index) is .Some((p, value)) { setting_text(p, value) } else { return }
     }
     let field = ui.TextField {}
@@ -651,6 +654,7 @@ pub fn Model.finish_edit(mut m: Model) {
             if !named { m.notice = "Enter a track name." }
         }
         .Part { id } => if !m.song.rename_marker(id, text) { m.notice = "Enter a name for this part." }
+        .Macro { of } => if !m.song.name_macro(of, text) { m.notice = "Enter a name for this macro." }
         .ClipName { id } => if !m.song.rename_clip(id, text) { m.notice = "Enter a clip name." }
         .Setting { id, index } => m.set_setting_text(id, index, text)
         .Clip { id, field } => if !m.set_clip_text(id, field, text) { m.notice = field.help() }

@@ -209,7 +209,7 @@ priv fn instrument_columns(m: Model, kind: u32) -> u64 {
 }
 
 priv fn page_size(m: Model, kind: u32) -> u64 {
-    instrument_columns(m, kind) * std.f64.floor((m.dock_h() - 1.0 - TABS_H - TITLE_H) / CELL_H).to_u64()
+    instrument_columns(m, kind) * std.f64.floor((m.editor_h() - 1.0 - TABS_H - TITLE_H) / CELL_H).to_u64()
 }
 
 priv fn instrument_indices(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
@@ -303,7 +303,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
 // Below the width of five columns the synth uses the same paged controls as FM.
 priv fn voice_grid(m: Model, kind: u32) -> bool { (kind == catalog.SYNTH || kind == catalog.SAMPLER) && m.w >= 1180.0 }
 
-priv fn voice_row(m: Model) -> f64 { if m.dock_h() == DOCK_H { CELL_H } else { 31.0 } }
+priv fn voice_row(m: Model) -> f64 { if m.editor_h() == DOCK_H { CELL_H } else { 31.0 } }
 
 priv fn voice_strip(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let here = m.sound_place(x) ?? 0
@@ -652,7 +652,7 @@ priv fn wave_width(m: Model) -> f64 {
 
 priv fn sample_wave(mut v: ui.View<Msg>, m: Model, dev: session.Device, id: u32) {
     let w = wave_width(m)
-    let h = if voice_grid(m, dev.kind) { 4.0 * voice_row(m) - 33.0 } else { m.dock_h() - TABS_H - 118.0 }
+    let h = if voice_grid(m, dev.kind) { 4.0 * voice_row(m) - 33.0 } else { m.editor_h() - TABS_H - 118.0 }
     v.stack("wave", ui.Box { w: px(w + 16.0), h: px(h + 56.0) }) { mut v =>
         write(mut v, "Sample", 8.0, 8.0, w, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
         let unsure = m.clip_sound.unsure == dev.id && dev.params[catalog.SAMPLER_ROOT.to_u64()] == PLAIN_KEY

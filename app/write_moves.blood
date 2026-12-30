@@ -68,7 +68,7 @@ pub fn Model.is_writing(m: Model) -> bool { !m.moves.held.is_empty() }
 /// The colour of a slider: red while it is written, blue while a lane has the say.
 pub fn Model.control_ink(m: Model, of: Option<session.Control>, plain: u32) -> u32 {
     let .Some(x) = of else { return plain }
-    if m.held_value(x).is_some() { RED } else if m.song.lane(x).is_some() { ON } else { plain }
+    if m.held_value(x).is_some() { RED } else if m.song.lane(x).is_some() || m.song.mover(x).is_some() { ON } else { plain }
 }
 
 // Touching
@@ -93,6 +93,8 @@ priv fn take_hold(mut m: Model, of: session.Control, until: Option<u64>) {
         m.moves.held[i].until = until
         return
     }
+    // Its macro has the say.
+    if m.song.lane(of).is_none() && m.song.mover(of).is_some() { return }
     let .Some(r) = m.song.control_range(of) else { return }
     let .Some(now) = m.song.hold(of, m.led(of) ?? m.song.control_value(of) ?? r.min) else { return }
     begin_pass(mut m)

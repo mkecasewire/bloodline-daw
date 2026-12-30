@@ -1,0 +1,205 @@
+/// Macros in the app: the sliders below the effects, the panel of one, and choosing one for a control.
+namespace app;
+
+priv const MACROS_H: f64 = 50.0
+priv const MACRO_W: f64 = 150.0
+priv const WAYS_W: f64 = 446.0
+priv const WAY_H: f64 = 30.0
+priv const MACRO_PICK_W: f64 = 190.0
+
+/// What the menus and the panel of macros ask for.
+@derive(Copy, Eq)
+pub enum MacroMsg {
+    /// Shows what a macro moves.
+    Show { of: session.Control }
+    /// Asks which macro is to move a control.
+    Choose { of: session.Control, x: f64, y: f64 }
+    /// Has a macro move a control: a new one without `slot`.
+    Take { of: session.Control, slot: Option<u32> }
+    Release { of: session.Control }
+    /// Has the macro move a control the other way.
+    Turn { of: session.Control }
+    Delete { of: session.Control }
+}
+
+/// The macro at a place of a track, or of the main track for 0.
+pub fn macro_control(track: u32, slot: u32) -> session.Control { session.Control { track, target: 0, param: session.MACRO + slot } }
+
+/// The height of the macros below the effects, 0 without any.
+pub fn Model.macros_h(m: Model) -> f64 { if m.dock is .Some(d) && !m.song.macros(d.track).is_empty() { MACROS_H } else { 0.0 } }
+
+/// Handles a message of the macros.
+pub fn Model.on_macro(mut m: Model, msg: MacroMsg) {
+    match msg {
+        .Show { of } => m.show_macro(of)
+        .Choose { of, x, y } => m.menu = .MoveWith { of, x, y }
+        .Take { of, slot } => {
+            if m.song.device(of.target) is .Some(d) && d.plugin.is_some() { m.song.name_setting(of, m.setting_name(of)) }
+            let now: Option<f64> = if m.led(of) is .Some(x) { .Some(x) } else { m.plugin_value(of) }
+            let .Some(by) = m.song.move_by(of, slot, now) else {
+                m.notice = "This macro has no room. A track has up to ${session.MAX_MACROS} macros, and each moves up to ${session.MAX_MOVED} controls."
+                return
+            }
+            m.show_macro(by)
+        }
+        .Release { of } => {
+            let by = m.song.mover(of)
+            let _ = m.song.move_alone(of)
+            if by is .Some(x) && m.song.macro_at(x).is_some() { m.show_macro(x) }
+        }
+        .Turn { of } => if m.way(of) is .Some((low, high)) {
+            let _ = m.song.set_way(of, high, low)
+            if m.song.mover(of) is .Some(x) { m.show_macro(x) }
+        }
+        .Delete { of } => { let _ = m.song.delete_macro(of) }
+    }
+}
+
+// Opens the effects of its track, where the macro stands, and its panel.
+priv fn Model.show_macro(mut m: Model, of: session.Control) {
+    if !(m.dock is .Some(d) && d.track == of.track) { m.target_effects(of.track) }
+    let at = m.song.macros(of.track).find_index({ x => x.slot == of.param - session.MACRO }) ?? return
+    m.menu = .Macro { of, x: FILES_W + 8.0 + at.to_f64() * macro_w(m) }
+}
+
+priv fn macro_w(m: Model) -> f64 { std.f64.min(MACRO_W, (m.w - FILES_W - 16.0) / session.MAX_MACROS.to_f64()) }
+
+/// The value that a macro gives a control while the macro is led itself, or for a setting that only a plugin knows.
+pub fn Model.led_by_macro(m: Model, of: session.Control) -> Option<f64> {
+    let by = m.song.mover(of) ?? return .None
+    let now = m.led(by) ?? if m.song.control_value(of).is_none() { m.song.control_value(by) ?? return .None } else { return .None }
+    m.song.moved_to(of, now)
+}
+
+/// Says why a control does not move, if a macro has the say over it.
+pub fn Model.refuse_moved(mut m: Model, of: session.Control) -> bool {
+    let .Some(by) = m.song.mover(of) else { return false }
+    let name = if m.song.macro_at(by) is .Some(x) { x.name.clone() } else { "" }
+    m.notice = "${knob_name(m, of)} is moved by the macro “$name”. Right-click the control to change that."
+    true
+}
+
+/// What a plugin called a setting when a macro took it.
+pub fn Model.moved_name(m: Model, of: session.Control) -> Option<str> {
+    for k in m.song.macros(of.track) { for x in k.moves { if x.target == of.target && x.param == of.param && !x.name.is_empty() { return .Some(x.name.clone()) } } }
+    .None
+}
+
+priv fn Model.way(m: Model, of: session.Control) -> Option<(f64, f64)> {
+    for k in m.song.macros(of.track) { for x in k.moves { if x.target == of.target && x.param == of.param { return .Some((x.low, x.high)) } } }
+    .None
+}
+
+/// Where a macro has a control when it stands at one of its ends.
+pub fn Model.way_end(m: Model, knob: Knob) -> f64 {
+    let .Way { track, target, param, high } = knob else { return 0.0 }
+    let (a, b) = m.way(session.Control { track, target, param }) ?? return 0.0
+    if high { b } else { a }
+}
+
+pub fn Model.set_way_end(mut m: Model, knob: Knob, value: f64) -> bool {
+    let .Way { track, target, param, high } = knob else { return false }
+    let of = session.Control { track, target, param }
+    let (a, b) = m.way(of) ?? return false
+    if high { m.song.set_way(of, a, value) } else { m.song.set_way(of, value, b) }
+}
+
+/// The macros of a track that an effects chain keeps: what moves its effects, by their places in the chain.
+pub fn Model.chain_macros(m: Model, track: u32) -> Vec<session.Macro> {
+    let chain = [d.id for d in m.chain(track)]
+    let out: Vec<session.Macro> = []
+    for k in m.song.macros(track) {
+        let moves: Vec<session.Moved> = []
+        for x in k.moves { if chain.find_index({ id => id == x.target }) is .Some(i) { moves.push(session.Moved { target: i.to_u32() + 1, ..x.clone() }) } }
+        if !moves.is_empty() { out.push(session.Macro { moves, ..k.clone() }) }
+    }
+    out
+}
+
+// Drawing
+
+/// The sliders of the macros, below the effects.
+pub fn draw_macros(mut v: ui.View<Msg>, m: Model, track: u32) {
+    let all = m.song.macros(track)
+    if all.is_empty() { return }
+    let bg = fill(mut v, BASE)
+    v.row("macros", ui.Box { h: px(MACROS_H), style: bg }) { mut v =>
+        block(mut v, 0.0, 0.0, m.w, 1.0, rgb(RULE))
+        v.stack("title", ui.Box { w: px(FILES_W + 8.0), h: .Fill }) { mut v => write(mut v, "Macros", 10.0, 17.0, 100.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD)) }
+        for x in all { v.stack_at("cell", x.slot.to_u64(), ui.Box { w: px(macro_w(m)), h: .Fill }) { mut v =>
+            let of = macro_control(track, x.slot)
+            let w = macro_w(m) - 14.0
+            if m.edit is .Some(e) && e.what == (Editing.Macro { of }) {
+                v.row("typing", ui.Box { w: px(w), h: px(20.0) }) { mut v => edit_field(mut v, e, "Name of the macro", w, 18.0) }
+            } else {
+                placed(mut v, "name", 0.0, 2.0) { mut v =>
+                    value_button(mut v, "show", "What ${x.name} moves", x.name, .Bare, w, 18.0, ui.Font.sized(11.0, ui.FACE_SEMIBOLD), Msg.Macro { msg: .Show { of } })
+                }
+            }
+            placed(mut v, "slider", 0.0, 21.0) { mut v => slider(mut v, m, "value", x.name, .Macro { track, slot: x.slot }, w) }
+        } }
+    }
+}
+
+/// What a macro moves and how far.
+pub fn macro_panel(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64) {
+    let .Some(k) = m.song.macro_at(of) else { return }
+    let h = ITEM_H * 3.0 + WAY_H * k.moves.len().to_f64() + 4.0
+    panel(mut v, m, x, m.h - STATUS_H - MACROS_H - h - 6.0, WAYS_W, h) { mut v =>
+        v.stack("titles", ui.Box { h: px(ITEM_H) }) { mut v =>
+            for (text, left) in [("${k.name} moves", 10.0f64), ("At 0 %", 196.0), ("At 100 %", 282.0)] { write(mut v, text, left, 5.0, 180.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
+        }
+        for i in 0..k.moves.len() { v.stack_at("row", i, ui.Box { w: px(WAYS_W), h: px(WAY_H) }) { mut v =>
+            let c = session.Control { track: of.track, target: k.moves[i].target, param: k.moves[i].param }
+            let name = knob_name(m, c)
+            let own = m.song.lane(c).is_some()
+            write(mut v, name, 10.0, if own { 1.0 } else { 8.0 }, 178.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+            if own { write(mut v, "Follows its own lane instead", 10.0, 14.0, 178.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0)) }
+            for high in [false, true] {
+                placed(mut v, if high { "high" } else { "low" }, if high { 282.0 } else { 196.0 }, 2.0) { mut v =>
+                    slider(mut v, m, "end", "$name at ${if high { "100" } else { "0" }} %", .Way { track: c.track, target: c.target, param: c.param, high }, 74.0)
+                }
+            }
+            placed(mut v, "turn", 366.0, 4.0) { mut v =>
+                button(mut v, "press", "Turn", .Plain, 42.0, 21.0, false, Msg.Macro { msg: .Turn { of: c } })
+                v.describe(0, "Move $name the other way")
+            }
+            placed(mut v, "release", 414.0, 4.0) { mut v =>
+                button(mut v, "press", "×", .Plain, 24.0, 21.0, false, Msg.Macro { msg: .Release { of: c } })
+                v.describe(0, "Stop moving $name")
+            }
+        } }
+        item(mut v, "rename", "Rename", WAYS_W, false, Msg.Edit { what: .Macro { of } })
+        item(mut v, "delete", "Delete this macro", WAYS_W, false, Msg.Macro { msg: .Delete { of } })
+    }
+}
+
+/// The choice of a macro for a control.
+pub fn macro_choice(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, y: f64) {
+    let all = m.song.macros(of.track)
+    let room = all.len() < session.MAX_MACROS.to_u64()
+    panel(mut v, m, x, y, MACRO_PICK_W, ITEM_H * (all.len().to_f64() + if room { 1.0 } else { 0.0 })) { mut v =>
+        for k in all { v.col_ix(k.slot.to_u64(), ui.Box {}) { mut v => item(mut v, "macro", k.name, MACRO_PICK_W, false, Msg.Macro { msg: .Take { of, slot: .Some(k.slot) } }) } }
+        if room { item(mut v, "new", "New macro", MACRO_PICK_W, false, Msg.Macro { msg: .Take { of, slot: .None } }) }
+    }
+}
+
+/// The lines about macros in the menu of a control.
+pub fn macro_items(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, y: f64, w: f64) {
+    if of.is_macro() {
+        item(mut v, "macro", "What it moves…", w, false, Msg.Macro { msg: .Show { of } })
+        item(mut v, "rename", "Rename", w, false, Msg.Edit { what: .Macro { of } })
+        item(mut v, "delete-macro", "Delete this macro", w, false, Msg.Macro { msg: .Delete { of } })
+    } else if m.song.mover(of) is .Some(by) {
+        let name = if m.song.macro_at(by) is .Some(k) { k.name.clone() } else { "" }
+        item(mut v, "macro", "Moved by $name…", w, false, Msg.Macro { msg: .Show { of: by } })
+        item(mut v, "release", "Stop moving with it", w, false, Msg.Macro { msg: .Release { of } })
+    } else if m.song.slider(of).is_some() {
+        item(mut v, "macro", "Move with a macro…", w, false, Msg.Macro { msg: .Choose { of, x, y } })
+    }
+}
+
+/// How many lines those are.
+pub fn macro_lines(m: Model, of: session.Control) -> f64 {
+    if of.is_macro() { 3.0 } else if m.song.mover(of).is_some() { 2.0 } else if m.song.slider(of).is_some() { 1.0 } else { 0.0 }
+}

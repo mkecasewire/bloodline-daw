@@ -9,7 +9,7 @@ pub const MACRO: u32 = 100
 /// Most macros of a track.
 pub const MAX_MACROS: u32 = 8
 /// Most controls that one macro moves.
-pub const MAX_MOVED: u64 = 32
+pub const MAX_MOVED: u64 = 16
 // Pieces of a lane between two points, on a slider that does not run straight.
 priv const RAMP_PIECES: f64 = 32.0
 
@@ -22,6 +22,9 @@ pub struct Moved {
     pub param: u32
     pub low: f64
     pub high: f64
+    /// What a plugin calls the setting, as in `Lane`.
+    @std.Json(omit_empty)
+    pub name: str = ""
 }
 
 /// One knob. It goes with the last control that it moves.
@@ -115,6 +118,8 @@ pub fn Session.move_by(mut s: Session, id: Control, slot: Option<u32>, now: Opti
     while all.view_of().any({ m => m.slot == free }) { free += 1 }
     let place = slot ?? free
     if place >= MAX_MACROS { return .None }
+    let name: str = ""
+    for (of, given) in s.named { if of == id { name = given.clone() } }
     let before = s.p.clone()
     edit_macros(mut s.p, id.track) { mut macros =>
         drop_moved(mut macros, id)
@@ -123,7 +128,7 @@ pub fn Session.move_by(mut s: Session, id: Control, slot: Option<u32>, now: Opti
             if m.slot != place { continue }
             // The widest way through its present place.
             let (low, high): (f64, f64) = if m.value > 0.0 && at <= m.value { (0.0, at / m.value) } else { ((at - m.value) / (1.0 - m.value), 1.0) }
-            m.moves.push(Moved { target: id.target, param: id.param, low, high })
+            m.moves.push(Moved { target: id.target, param: id.param, low, high, name: name.clone() })
         }
         macros.sort_by { a, b => a.slot.cmp(b.slot) }
     }
@@ -161,6 +166,20 @@ pub fn Session.set_way(mut s: Session, id: Control, low: f64, high: f64) -> bool
             if x.target == id.target && x.param == id.param { x.low = std.f64.clamp(low, 0.0, 1.0); x.high = std.f64.clamp(high, 0.0, 1.0) }
         }
     }
+}
+
+/// Gives a track macros made elsewhere, in its free places. What does not fit or is not there is left out.
+pub fn Session.add_macros(mut s: Session, track: u32, macros: Vec<Macro>) -> bool {
+    let before = s.p.clone()
+    let all = macros_of(s.p, track)
+    let next: u32 = 0
+    for m in macros {
+        while all.view_of().any({ x => x.slot == next }) { next += 1 }
+        all.push(Macro { slot: next, ..m.clone() })
+    }
+    let made = fitted_macros(s.p, track, all)
+    edit_macros(mut s.p, track, { mut list => list = made.clone() })
+    finish(mut s, move before)
 }
 
 /// Removes a macro with its automation. What it moved stays where it is.
@@ -319,7 +338,7 @@ priv fn check_macros_of(p: Project, track: u32, macros: Vec<Macro>) fails { Load
         check(!m.moves.is_empty() && m.moves.len() <= MAX_MOVED, "invalid macro")?
         for x in m.moves {
             let known = slider_of(p, Control { track, target: x.target, param: x.param }).is_some()
-            check(known && within(x.low, 0.0, 1.0) && within(x.high, 0.0, 1.0), "invalid macro")?
+            check(known && within(x.low, 0.0, 1.0) && within(x.high, 0.0, 1.0) && x.name.len() <= MAX_NAME, "invalid macro")?
             check(!seen.view_of().any({ y => y == (x.target, x.param) }), "two macros move one setting")?
             seen.push((x.target, x.param))
         }
