@@ -5,6 +5,7 @@ import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
 import { connectClipJobs } from './clip-job.js'
 import { registerEdits } from './edits-worker.js'
+import { clipSpectrum } from './clip-spectrum.js'
 import { addTracks, packTracks, unpackTracks } from './exchange.js'
 import { createGuide } from './help.js'
 import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
@@ -216,6 +217,7 @@ const store = await openStore((text, error) => {
   }
 })
 const binary = await loading
+const spectrum = clipSpectrum(surface, store, show)
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
 const ideas = createIdeas({
   ui: () => ui,
@@ -425,6 +427,7 @@ function selectPreview() {
 function update() {
   if (restoring) return
   selectPreview()
+  spectrum(ui)
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
   livePlay.setTrack(ui.exports.app_live_track(ui.handle))
   const now = ui.exports.app_revision(ui.handle)

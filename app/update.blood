@@ -129,6 +129,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         if refusal(msg) is .Some(why) { m.notice = why; return }
     }
     match move msg {
+        .Spectrum { on } => m.spectrum = on
         .Edit { what } => m.start_edit(what)
         .Open { menu } => {
             if menu is .Track { id } { choose_track(mut m, id) }
