@@ -3,6 +3,8 @@
 `abi.js`, `editor.js`, `host.js`, `render.js`, `trap.js` and `window.js` are copies of `pkg/ui/web/js` from Blood 0.0.24,
 and `ui.wgsl` is its `pkg/ui/linux/shaders.wgsl.inc`. They are under Blood's MIT license, in `LICENSE`.
 
+`changes.js` is Bloodline's own.
+
 Every change is marked with a `Bloodline:` comment. To update, copy the new files and apply these again:
 
 | File | Change | Why |
@@ -18,6 +20,8 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `render.js` | text sits on the baseline CSS would give it | canvas's 'middle' is 1 to 2 pixels higher in system-ui |
 | `render.js` | the tabular mono face is semibold | the position display |
 | `render.js` | plain rectangles take a short path on Canvas 2D | a waveform is thousands of them |
+| `render.js` | Canvas 2D, and WebGPU only with `?gpu=1` in the address | text lies between the shapes, so WebGPU copies the whole page up to eight times a frame |
+| `render.js` | Canvas 2D paints only the rectangles that changed since the frame before, which `changes.js` finds | the playhead and meters move all the time, the waveforms do not |
 
 The page needs `<div id="surface">` holding `<canvas id="back">`, `<canvas id="labels">` and `<div id="access">`.
 
