@@ -36,6 +36,8 @@ pub enum BuiltinGoal {
     Cell { row: Option<u32>, track: Option<u32> }
     /// The sampler or the drum pad chosen in the panel.
     Slot { dock: Dock }
+    /// The song that is made from a loop; see `song_sound`.
+    Song
 }
 
 /// A sound on its way into the song. `sample` is 0 until the host has it, made as `made` says.
@@ -255,6 +257,12 @@ priv fn Model.wish_builtin(mut m: Model, index: u64, goal: BuiltinGoal) {
     m.ask(PLACE_BUILTIN, m.builtin.last.to_f64())
 }
 
+/// Asks for a sound that a song made from a loop needs, and returns the id of the wish.
+pub fn Model.wish_song_sound(mut m: Model, index: u64) -> u32 {
+    m.wish_builtin(index, .Song)
+    m.builtin.last
+}
+
 /// Adds a sound where `add_file` adds a file.
 pub fn Model.add_builtin(mut m: Model, index: u64) {
     if m.launch.open {
@@ -296,6 +304,11 @@ pub fn Model.drop_builtin(mut m: Model, d: Drag, index: u64) {
 /// Takes the finished sample of a wish; 0 gives the wish up. False if nobody waits for it any more.
 pub fn Model.builtin_made(mut m: Model, wish: u32, sample: u32) -> bool {
     let .Some(i) = m.builtin.wishes.find_index({ w => w.id == wish }) else { return false }
+    if m.builtin.wishes[i].goal is .Song {
+        m.builtin.wishes.retain { w => w.id != wish }
+        m.song_sound(wish, sample)
+        return true
+    }
     if sample == 0 { m.builtin.wishes.retain { w => w.id != wish }; return true }
     if !(m.song.sample(sample) is .Some(s) && s.complete()) { return false }
     m.builtin.wishes[i].sample = sample
@@ -330,6 +343,7 @@ pub fn Model.place_builtins(mut m: Model) {
                 if line is .Some(r) && lane is .Some(t) { m.ask_fill(.File { sample, bpm: m.loop_tempo(index) }, Place { row: r, track: t }); true }
                 else { m.fill_beside(sample, line, lane, m.loop_tempo(index)) }
             }
+            .Song => false
             .Slot { dock } => m.song.device(dock.device).is_some() && assign_sample(mut m, dock, sample)
         }
         if ok { m.sound_used(index) } else {
@@ -341,7 +355,8 @@ pub fn Model.place_builtins(mut m: Model) {
 
 priv fn has_clips(m: Model, track: u32) -> bool { m.song.project().clips.view_of().any({ c => c.track == track }) }
 
-priv fn Model.forget_unused(mut m: Model, sample: u32) {
+/// Drops a sample that nothing uses and nobody waits for.
+pub fn Model.forget_unused(mut m: Model, sample: u32) {
     if !m.builtin.wishes.view_of().any({ w => w.sample == sample }) && m.song.drop_sample(sample) { m.ask(23, sample.to_f64()) }
 }
 
@@ -418,7 +433,7 @@ priv fn draw_sound(mut v: ui.View<Msg>, m: Model, index: u64, part: Option<u64>)
 /// Draws what the player shows of the chosen sound, in the place of a waveform.
 pub fn draw_chosen_builtin(mut v: ui.View<Msg>, m: Model, index: u64) {
     let details = m.builtin_details(index, m.builtin.tonic)
-    let bar = m.bars().at(m.marker).to_f64()
+    let bar = m.bars().at(m.marker)
     let long = if m.sample_file(index).is_some() { details } else if index < sounds.SOUNDS.len() && sounds.SOUNDS[index].timing is .Some(t) { "${short_number(t.beats.to_f64() / bar, 1)} bars, $details" } else { "One-shot" }
     write(mut v, m.sound_title(index), 0.0, -1.0, 160.0, 13.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
     write(mut v, long, 0.0, 12.0, 160.0, 13.0, DIM_TEXT, ui.Font.sized(10.5, 0))
@@ -438,7 +453,7 @@ pub fn draw_builtin_key(mut v: ui.View<Msg>, m: Model) {
 pub fn draw_builtin_keys(mut v: ui.View<Msg>, m: Model) {
     let w: f64 = 90.0
     let h = 13.0 * ITEM_H
-    let bottom = if m.launch.open { m.desk_end() } else { LANES_Y + m.lanes_h() + m.main_autos_h() + MAIN_H }
+    let bottom = if m.launch.open { m.desk_end() } else { m.lanes_y() + m.lanes_h() + m.main_autos_h() + MAIN_H }
     panel(mut v, m, FILES_W - w - 8.0, std.f64.max(BAR_H, bottom - 52.0 - h), w, h) { mut v =>
         item(mut v, "own", "Own key", w, m.builtin.tonic.is_none(), Msg.Builtin { msg: .Key { tonic: .None } })
         for i in 0..12u64 { v.col_ix(i, ui.Box {}) { mut v =>
@@ -456,8 +471,8 @@ pub fn draw_builtin_drop(mut v: ui.View<Msg>, m: Model) {
     let (track, beat, beats) = m.builtin_drop(d, index)
     let row = std.num.max(0, m.row_at(d.at.y)).to_u64()
     let tracks = m.song.project().tracks.len()
-    let top = LANES_Y + std.f64.max(0.0, m.row_y(std.num.min(row, tracks)))
-    let tall = std.f64.min(LANES_Y + m.lanes_h() - top, if track is .Some(t) { m.height(t) } else { ROW_H }) - 1.0
+    let top = m.lanes_y() + std.f64.max(0.0, m.row_y(std.num.min(row, tracks)))
+    let tall = std.f64.min(m.lanes_y() + m.lanes_h() - top, if track is .Some(t) { m.height(t) } else { ROW_H }) - 1.0
     let name = m.sound_title(index)
     let from = std.f64.max(0.0, m.x_of(beat))
     let to = std.f64.min(m.timeline_w(), m.x_of(beat) + std.f64.max(beats * m.zoom, 7.0 * name.len().to_f64() + 12.0))
