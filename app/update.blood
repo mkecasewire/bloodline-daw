@@ -9,6 +9,9 @@ priv const CHOOSE_FILES: u32 = 4
 priv const EXPORT_WAV: u32 = 5
 priv const LOAD_DEMO: u32 = 6
 priv const NEW_PROJECT: u32 = 7
+priv const CHOOSE_LIVE_SET: u32 = 11
+priv const CHOOSE_AUDIO_FOLDER: u32 = 12
+priv const BUILD_LIVE_SET: u32 = 13
 priv const PREFERENCES: u32 = 40
 priv const ALLOW_OUTPUTS: u32 = 41
 priv const USE_OUTPUT: u32 = 42
@@ -120,8 +123,15 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .AddTrack => {
             let name = "Track ${m.song.project().tracks.len() + 1}"
-            if m.song.add_track(name) is .Some(id) { choose_track(mut m, id) } else { m.notice = "The project is full." }
+            if m.song.add_track(name) is .Some(id) {
+                // An undone track may have had the same id.
+                m.heights.remove(id)
+                choose_track(mut m, id)
+            } else {
+                m.notice = "The project is full."
+            }
         }
+        .Fold { id } => m.fold(id, false)
         .AddFile { sample } => m.add_file(sample)
         .DuplicateTrack { id } => duplicate_track(mut m, id)
         .DeleteTrack { id } => { let _ = m.song.delete_track(id) }
@@ -140,6 +150,16 @@ priv fn command(mut m: Model, move msg: Msg) {
         .NewProject => replace(mut m, false)
         .Demo => replace(mut m, true)
         .ReplaceNow { demo } => replace_now(mut m, demo)
+        .OpenLiveSet => m.ask(CHOOSE_LIVE_SET, 0.0)
+        .FindAudio => {
+            m.menu = .LiveSet
+            m.ask(CHOOSE_AUDIO_FOLDER, 0.0)
+        }
+        .BuildLiveSet => {
+            stop(mut m, 0.0)
+            // The project stays until the audio is ready; see `app_live_build`.
+            m.ask(BUILD_LIVE_SET, 0.0)
+        }
         .Preferences { page } => {
             m.menu = .Preferences { page }
             m.ask(PREFERENCES, 0.0)
@@ -197,7 +217,10 @@ priv fn choose_track(mut m: Model, id: u32) {
 }
 
 priv fn duplicate_track(mut m: Model, id: u32) {
-    if m.song.duplicate_track(id) is .Some(copy) { choose_track(mut m, copy) }
+    if m.song.duplicate_track(id) is .Some(copy) {
+        m.set_height(copy, m.height(id))
+        choose_track(mut m, copy)
+    }
 }
 
 priv fn loop_selection(mut m: Model) {

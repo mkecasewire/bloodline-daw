@@ -29,7 +29,6 @@ priv const W: f64 = 540.0
 priv const H: f64 = 270.0
 priv const PAGES_W: f64 = 130.0
 priv const TEXT_X: f64 = PAGES_W + 18.0
-priv const ROW: f64 = 24.0
 
 /// Draws what is inside the panel. `preferences_h` is its height.
 pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
@@ -50,7 +49,7 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
 }
 
 /// The panel grows with the number of devices, so that all of them are in it.
-pub fn preferences_h(m: Model) -> f64 { std.f64.max(H, 130.0 + ROW * (m.prefs.names.len() + 1).to_f64()) }
+pub fn preferences_h(m: Model) -> f64 { std.f64.max(H, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()) }
 
 /// The width of the panel.
 pub fn preferences_w() -> f64 { W }
@@ -67,7 +66,7 @@ priv fn choice(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, back
         color: .Some(rgb(if on { WHITE } else { TEXT })), corners: .Sharp
         font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(14.0, 0.0)
     })
-    v.button_box(key, label, px(w), px(ROW), style, move msg)
+    v.button_box(key, label, px(w), px(ITEM_H), style, move msg)
     v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
 }
 
@@ -95,7 +94,7 @@ priv fn audio_page(mut v: ui.View<Msg>, p: Prefs) {
         .Listed => placed(mut v, "devices", PAGES_W + 4.0, 36.0) { mut v =>
             let w = W - PAGES_W - 20.0
             choice(mut v, "default", "The computer's default output", w, p.chosen == 0, FIELD, Msg.UseOutput { place: 0 })
-            for i in 0..p.names.len() { v.col_ix(i, ui.Box { h: px(ROW) }) { mut v =>
+            for i in 0..p.names.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
                 let place = i.to_u32() + 1
                 choice(mut v, "device", p.names[i], w, p.chosen == place, FIELD, Msg.UseOutput { place })
             } }

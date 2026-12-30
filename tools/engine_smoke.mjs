@@ -29,9 +29,9 @@ function lend(data, use) {
 }
 
 function plan(trackCount, clips) {
-  const words = [1, 120, 4, 0, 0, 0, 0, 1, trackCount, clips.length, 0, 0]
-  for (let i = 0; i < trackCount; i++) words.push(i + 1, 1 / trackCount, 0, 1, 0, 0)
-  return Float64Array.from([...words, ...clips.flat()])
+  const words = [2, 120, 4, 0, 0, 0, 0, 1, trackCount, 0, 0, 0, 0, 1, 1, clips.length, 0, 0, 0, 0]
+  for (let i = 0; i < trackCount; i++) words.push(i + 1, 1 / trackCount, 0, 1, 0, trackCount)
+  return Float64Array.from([...words, ...clips.flat(), ...Array(trackCount).fill(0)])
 }
 
 const h = x.bl_open(RATE)
@@ -44,7 +44,7 @@ assert.equal(x.bl_sample_begin(h, 1, 1, sine.length), 1)
 for (let at = 0; at < sine.length; at += 4096) {
   assert.equal(lend(sine.subarray(at, at + 4096), (p, n) => x.bl_sample_write(h, 1, 0, at, p, n)), 1)
 }
-assert.equal(lend(plan(1, [[0, 1, 0, 0, 2, 1, 0, 0, 0]]), (p, n) => x.bl_plan(h, p, n)), 0)
+assert.equal(lend(plan(1, [[0, 1, 0, 0, 2, 1, 0, 0, 1]]), (p, n) => x.bl_plan(h, p, n)), 0)
 assert.equal(lend(Float64Array.of(2), (p, n) => x.bl_plan(h, p, n)), 2)
 assert.equal(x.bl_play(h, 0), 1)
 
@@ -90,7 +90,7 @@ for (const [index, bars] of [2, 4, 4, 4].entries()) {
 
 /** Median and 99th percentile, in microseconds, of one 128-frame render of 16 tracks with 8 clips each. */
 function time(label, clipAt) {
-  const clips = Array.from({ length: 128 }, (_, i) => [i >> 3, 1, clipAt(i & 7), 0, 2, 0.1, 0.01, 0.01, 0])
+  const clips = Array.from({ length: 128 }, (_, i) => [i >> 3, 1, clipAt(i & 7), 0, 2, 0.1, 0.01, 0.01, 1])
   assert.equal(lend(plan(16, clips), (p, n) => x.bl_plan(h, p, n)), 0)
   assert.equal(x.bl_play(h, 0), 1)
   const times = []
@@ -109,7 +109,7 @@ time('16 tracks, 8 clips all at once', () => 0)
 // Compare the first block of an edit with a settled block at the same track density.
 // Only time rendering. Alternate the last clip's gain to force a fresh crossfade.
 function editCost(tracks, count) {
-  const clips = Array.from({ length: count }, (_, i) => [i % tracks, 1, 2 * Math.floor(i / tracks), 0, 2, 1, 0, 0, 0])
+  const clips = Array.from({ length: count }, (_, i) => [i % tracks, 1, 2 * Math.floor(i / tracks), 0, 2, 1, 0, 0, 1])
   const words = plan(tracks, clips)
   const render = () => {
     const start = performance.now()
@@ -121,7 +121,7 @@ function editCost(tracks, count) {
   const edits = []
   const settled = []
   for (let i = 0; i < 41; i++) {
-    words[words.length - 4] = i % 2
+    words[words.length - tracks - 4] = i % 2
     assert.equal(lend(words, (p, n) => x.bl_plan(h, p, n)), 0)
     edits.push(render())
     render() // Finish the 144-frame crossfade.

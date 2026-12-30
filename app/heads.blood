@@ -16,11 +16,15 @@ pub fn draw_heads(mut v: ui.View<Msg>, m: Model) {
         let rule = fill(mut v, RULE)
         v.rect("rule", ui.Box { h: px(1.0), style: rule })
         let clip = v.style(ui.Style { clip_children: true })
-        v.col("rows", ui.Box { h: .Fill, style: clip }) { mut v =>
-            let shown = std.f64.ceil(m.lanes_h() / ROW_H).to_u64()
-            for row in m.top..std.num.min(p.tracks.len(), m.top + shown) { draw_head(mut v, m, row) }
-            if m.row_y(p.tracks.len()) < m.lanes_h() {
-                v.col("add", ui.Box { h: px(ADD_H), pad: ui.Insets { left: 11.0, top: 11.0, right: 10.0, bottom: 0.0 } }) { mut v =>
+        v.stack("tracks", ui.Box { h: .Fill, style: clip }) { mut v =>
+            let rows = m.rows()
+            // Only a list can begin above its own top edge, which cuts off the first row.
+            let (first, top): (u64, f64) = if rows.is_empty() { (0, 0.0) } else { (rows[0].ix, rows[0].y) }
+            let at = ui.ListAt { first, end: first + rows.len(), anchor: first, top: top.to_f32(), sticky: .None, count: p.tracks.len() }
+            v.list("rows", ui.Box { w: .Fill, h: .Fill }, at) { mut v => for row in rows { draw_head(mut v, m, row) } }
+            let bottom = m.row_y(p.tracks.len())
+            if bottom < m.lanes_h() {
+                v.col("add", ui.Box { pad: ui.Insets { left: 11.0, top: std.f64.max(0.0, bottom + 11.0).to_f32(), right: 10.0, bottom: 0.0 } }) { mut v =>
                     v.stack("track", ui.Box { h: px(28.0) }) { mut v =>
                         button(mut v, "press", "Add track", .Plain, HEADS_W - 21.0, 28.0, false, Msg.AddTrack)
                         v.row("plus", ui.Box { h: .Fill, pad: ui.Insets { left: 70.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => icon_at(mut v, .Plus, 10.0, 28.0, TEXT) }
@@ -32,47 +36,62 @@ pub fn draw_heads(mut v: ui.View<Msg>, m: Model) {
     }
 }
 
-priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: u64) {
+priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
     let p = m.song.project()
-    let t = p.tracks[row]
+    let t = p.tracks[row.ix]
     let id = t.id
     let chosen = m.track == .Some(id)
     let bg = fill(mut v, if chosen { ROW_PICKED } else { BASE })
-    v.stack_at("head", id.to_u64(), ui.Box { h: px(ROW_H), style: bg }) { mut v =>
-        block(mut v, 0.0, 0.0, 7.0, CLIP_H, if p.audible(t) { track_colour(t.colour) } else { ui.Color.mix_srgb(track_colour(t.colour), rgb(LANE), 0.6) })
-        block(mut v, 0.0, CLIP_H, HEADS_W, 1.0, rgb(ROW_RULE))
+    let folded = m.is_folded(id)
+    let tall = row.h - 1.0
+    v.stack_at("head", id.to_u64(), ui.Box { h: px(row.h), style: bg }) { mut v =>
+        block(mut v, 0.0, 0.0, 7.0, tall, if p.audible(t) { track_colour(t.colour) } else { ui.Color.mix_srgb(track_colour(t.colour), rgb(LANE), 0.6) })
+        block(mut v, 0.0, tall, HEADS_W, 1.0, rgb(ROW_RULE))
         // The whole header is the handle for selecting, renaming and reordering; its controls lie above it.
         let clear = invisible(mut v)
         v.button_box("grip", t.name, .Fill, .Fill, clear, Msg.Edit { what: .Track { id } })
-        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Track ${row + 1}. Enter renames it.")
+        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Track ${row.ix + 1}. Enter renames it.")
         v.on_input(|move e| { pointer(m, e, .Head { id }) })
-        v.row("controls", ui.Box { h: px(CLIP_H), pad: ui.Insets { left: 11.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            v.col("lines", ui.Box { w: .Fill, h: .Fill, gap: 5.0, pad: ui.Insets { left: 0.0, top: 6.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+        v.row("controls", ui.Box { h: px(tall), pad: ui.Insets { left: 11.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("lines", ui.Box { w: .Fill, h: .Fill, gap: 5.0, pad: ui.Insets { left: 0.0, top: if folded { 1.0 } else { 6.0 }, right: 8.0, bottom: 0.0 } }) { mut v =>
                 v.row("top", ui.Box { h: px(24.0), gap: 4.0, align: .Center }) { mut v =>
-                    icon_button(mut v, "menu", "${t.name} menu", .Fold, .Bare, 18.0, 24.0, false, Msg.Open { menu: .Track { id } })
+                    fold_button(mut v, m, t, folded)
                     if m.edit is .Some(e) && e.what == (Editing.Track { id }) {
                         edit_field(mut v, e, "Track name", 132.0, 22.0)
                     } else {
                         v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                             v.decorative()
                             let status = if t.mute { "Muted" } else if p.audible(t) { "" } else { "Silent" }
-                            let room = if status.is_empty() { 131.0 } else { 88.0 }
+                            let room = if status.is_empty() { 112.0 } else { 70.0 }
                             write(mut v, t.name, 0.0, 4.0, room, 16.0, TEXT, ui.Font.sized(12.0, if chosen { ui.FACE_BOLD } else { ui.FACE_MEDIUM }))
-                            write(mut v, status, 93.0, 5.0, 38.0, 14.0, DIM_TEXT, ui.Font.aligned(10.5, 0, .Right))
+                            write(mut v, status, 74.0, 5.0, 38.0, 14.0, DIM_TEXT, ui.Font.aligned(10.5, 0, .Right))
                         }
+                        icon_button(mut v, "menu", "${t.name} menu", .Caret, .Bare, 15.0, 24.0, false, Msg.Open { menu: .Track { id } })
                     }
                     button(mut v, "mute", "M", if t.mute { .Muted } else { .Plain }, 24.0, 24.0, false, Msg.ToggleMute { id })
                     v.describe(if t.mute { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Mute ${t.name}")
                     button(mut v, "solo", "S", if t.solo { .On } else { .Plain }, 24.0, 24.0, false, Msg.ToggleSolo { id })
                     v.describe(if t.solo { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Solo ${t.name}")
                 }
-                v.row("bottom", ui.Box { h: px(24.0), gap: 6.0, pad: ui.Insets { left: 22.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                // Lower rows have no room for the sliders.
+                if row.h >= 60.0 { v.row("bottom", ui.Box { h: px(24.0), gap: 6.0, pad: ui.Insets { left: 22.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                     slider(mut v, m, "volume", "${t.name} volume", .Volume { id }, 129.0)
                     slider(mut v, m, "pan", "${t.name} pan", .Pan { id }, 52.0)
-                }
+                } }
             }
-            meter(mut v, m, 2 + 2 * row, CLIP_H)
+            meter(mut v, m, 2 + 2 * row.ix, tall)
         }
+    }
+}
+
+// Takes its own presses, because Alt changes what they do.
+priv fn fold_button(mut v: ui.View<Msg>, m: Model, t: session.Track, folded: bool) {
+    let id = t.id
+    v.stack("fold", ui.Box { w: px(18.0), h: px(24.0) }) { mut v =>
+        let style = button_style(mut v, .Bare, false, ui.Font.sized(0.0, 0))
+        v.button_box("press", if folded { "Open ${t.name}" } else { "Fold ${t.name}" }, .Fill, .Fill, style, Msg.Fold { id })
+        v.on_input(|move e| { pointer(m, e, .Fold { id }) })
+        icon_at(mut v, if folded { .Open } else { .Fold }, 18.0, 24.0, DIM_TEXT)
     }
 }
 

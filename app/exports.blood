@@ -11,11 +11,11 @@ pub fn app_revision(handle: u64) -> u64 {
 
 /// Writes the engine plan if `out` is long enough; returns the words it needs.
 @export("app_plan")
-pub fn app_plan(handle: u64, mut out: [f64]) -> u32 {
+pub fn app_plan(handle: u64, material: f64, mut out: [f64]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
-    s.model.song.plan(mut out[0..len]).to_u32()
+    s.model.song.plan(material, mut out[0..len]).to_u32()
 }
 
 /// Takes the oldest request to the host; 0 when there is none.
@@ -125,6 +125,44 @@ pub fn app_demo(handle: u64, ids: [u32]) -> bool {
     s.model.demo(ids)
 }
 
+/// Reads the unpacked XML of an Ableton Live set and shows what it needs; false after a notice that says what is wrong.
+@export("app_live_open")
+pub fn app_live_open(handle: u64, name: [u8], xml: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.open_live(text, xml)
+}
+
+/// Writes the files and sources of the open Live set as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_live_needs")
+pub fn app_live_needs(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.live_needs()
+    let need = json.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = json.byte(i) }
+    }
+    need.to_u32()
+}
+
+/// Tells which files of the Live set have been found: one number per file, 0 for missing.
+@export("app_live_found")
+pub fn app_live_found(handle: u64, found: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.live_found(found)
+}
+
+/// Replaces the project with the Live set. `ids` holds the sample made from each source, 0 where there is none.
+@export("app_live_build")
+pub fn app_live_build(handle: u64, ids: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.build_live(ids)
+}
+
 /// Tells the status bar about saving (0 saved, 1 saving, 2 not saved) and sound (0 off, 1 on).
 @export("app_host_state")
 pub fn app_host_state(handle: u64, save: u32, sound: u32, sample_rate: f32) {
@@ -169,4 +207,13 @@ pub fn app_wheel(handle: u64, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bo
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.wheel(x.to_f64(), y.to_f64(), dx.to_f64(), dy.to_f64(), mods)
+}
+
+/// The mouse cursor to show: 0 plain, 1 move, 2 trim, 3 fade, 4 track height, 5 seek or select time, 6 scroll, 7 change a
+/// value up and down.
+@export("app_cursor")
+pub fn app_cursor(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.cursor()
 }
