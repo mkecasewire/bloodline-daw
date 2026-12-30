@@ -35,6 +35,8 @@ struct Player {
     /// The keys held by hand, and how many.
     live: [bool; 128] = [false; 128]
     live_keys: u32 = 0
+    /// The plan has moved its wheels for the written notes.
+    led: bool = false
     /// Must be emptied before it is heard again.
     stale: bool = false
     instrument: synth.Instrument
@@ -140,6 +142,11 @@ priv fn apply_players(m: Mix, mut players: Vec<Player>, pool: [Sample]) {
     for d in m.plan.devices {
         if !d.instrument || m.players[d.owner] == NO_UNIT { continue }
         let slot = m.players[d.owner]
+        // Without its curves the song plays in tune.
+        if players[slot].led && !m.plan.lanes.any({ l => l.what == WHEELS && l.index == d.owner }) {
+            players[slot].led = false
+            let _ = players[slot].instrument.song_wheels(0.0, 0.0)
+        }
         for i in 0..d.count {
             let value = m.plan.params[d.first + i]
             if players[slot].values[i] == value { continue }

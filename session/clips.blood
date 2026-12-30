@@ -324,7 +324,7 @@ priv fn snapshot(s: Session, move clips: Vec<Clip>, top: u64, from: f64, length:
     let curves = if s.carries() { copied_curves(s.p, clips, rows, top, from) } else { [] }
     for c in move clips {
         if list_index(s.lists, c.sample) is .Some(k) && !lists.view_of().any({ x => x.id == c.sample }) {
-            lists.push(NoteList { id: c.sample, notes: s.lists[k].notes.clone() })
+            lists.push(NoteList { id: c.sample, notes: s.lists[k].notes.clone(), wheels: s.lists[k].wheels.clone() })
         }
         let row = rows.find_index({ x => x == c.track }) ?? top
         c.start -= from

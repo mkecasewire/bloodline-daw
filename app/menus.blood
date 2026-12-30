@@ -263,6 +263,8 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     if m.clipboard.is_some() { count += 1.0 }
     let noted = m.picked.view_of().any({ id => m.song.clip_notes(id).is_some() })
     if noted { count += 2.0 }
+    let wheels = m.picks_wheels()
+    if wheels { count += 1.0 }
     if noted || m.picked.is_empty() { count += 1.0 }
     if !m.song.project().clips.is_empty() { count += 1.0 }
     let other = other_takes(m)
@@ -300,6 +302,7 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
             item(mut v, "bounce", "Bounce in place", w, false, Msg.Render { msg: .Bounce })
             if !m.picked.is_empty() { item(mut v, "to-launcher", "Copy to launcher", w, false, Msg.Launcher { act: .CopyClips }) }
             shortcut_item(mut v, "Loop selection", "Ctrl+L", w, Msg.LoopSelection)
+            if wheels { item(mut v, "drop-wheels", "Remove bends and modulation", w, false, Msg.DropWheels) }
             if noted { item(mut v, "export-midi", "Export MIDI", w, false, Msg.ExportMidi { scope: .Clips }) }
             if noted { item(mut v, "export-sheet", "Export sheet music", w, false, Msg.ExportSheet { scope: .Clips }) }
         } else {

@@ -356,7 +356,7 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     check_keys(mut s.p)
     if locked || s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
         || device_count(s.p) > MAX_DEVICES || motion_count(s.p) > MAX_MOTIONS || plugin_text(s.p) > MAX_PLUGIN_TEXT
-        || lane_count(s.p) > MAX_LANES || point_count(s.p) > MAX_POINTS || !notes_fit(s.lists, s.p) || !cells_fit(s.p) || !keys_fit(s.p)
+        || lane_count(s.p) > MAX_LANES || point_count(s.p) > MAX_POINTS || !notes_fit(s.lists, s.p) || !wheels_fit(s.lists, s.p) || !cells_fit(s.p) || !keys_fit(s.p)
         || s.p.markers.len() > MAX_MARKERS
         || !speeds_fit(s.lists, s.p) {
         s.p = before
@@ -583,6 +583,8 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
         slots += d.samples.len()
     }
     let lanes = if whole { lane_rows(p, devices) } else { [] }
+    let wheels = if whole { wheel_rows(lists, p, take) } else { [] }
+    for w in wheels { if renders[w.track].is_none() { lanes.push(([3.0, w.track.to_f64(), w.param.to_f64()], w.points.view_of())) } }
     let points: u64 = 0
     for (_, xs) in lanes { points += xs.len() }
     let lined = whole && p.clips.view_of().any({ c => !c.line.is_empty() })
@@ -660,7 +662,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     for r in rows { put(mut out, mut at, [r.len().to_f64()]) }
     for r in rows { for n in r { put(mut out, mut at, n) } }
     for (row, xs) in lanes { put(mut out, mut at, [row[0], row[1], row[2], xs.len().to_f64()]) }
-    for (clip, xs) in lines { put(mut out, mut at, [3.0, clip, 0.0, xs.len().to_f64()]) }
+    for (clip, xs) in lines { put(mut out, mut at, [4.0, clip, 0.0, xs.len().to_f64()]) }
     for (_, xs) in lanes { for x in xs { put(mut out, mut at, [beats_to_seconds(x.beat, p.bpm), x.value]) } }
     for (_, xs) in lines { for x in xs { put(mut out, mut at, [x.0, x.1]) } }
     put(mut out, mut at, motions)

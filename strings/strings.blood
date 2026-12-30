@@ -66,6 +66,7 @@ pub struct Instrument {
     priv sounding: u64 = 0
     priv next: u64 = 0
     priv live_ratio: f64 = 1.0
+    priv written_ratio: f64 = 1.0
 }
 
 /// Create an instrument at 8000 to 192000 Hz.
@@ -174,7 +175,7 @@ pub fn Instrument.note_on(mut i: Instrument, pitch: u32, velocity: f64) -> bool 
     i.press(pitch, velocity, false)
 }
 
-/// Start a key with its origin, so written notes stay at their original pitch.
+/// Start a key with its origin, so written notes keep apart from the hand's wheels.
 pub fn Instrument.press(mut i: Instrument, pitch: u32, velocity: f64, live: bool) -> bool {
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
     i.note_off(pitch)
@@ -199,6 +200,12 @@ pub fn Instrument.press(mut i: Instrument, pitch: u32, velocity: f64, live: bool
 pub fn Instrument.tune_live(mut i: Instrument, semitones: f64) {
     if !(semitones >= -2.5 && semitones <= 2.5) { return }
     i.live_ratio = std.f64.exp2(semitones / 12.0)
+}
+
+/// The same for written voices.
+pub fn Instrument.tune_written(mut i: Instrument, semitones: f64) {
+    if !(semitones >= -2.5 && semitones <= 2.5) { return }
+    i.written_ratio = std.f64.exp2(semitones / 12.0)
 }
 
 /// Transfer a shared key to its remaining holder without starting another attack.
@@ -263,7 +270,7 @@ pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32]) -
         let x = 0.0f64
         for v in mut i.voices {
             if v.gain == 0.0 { continue }
-            let ratio = if v.live { i.live_ratio } else { 1.0 }
+            let ratio = if v.live { i.live_ratio } else { i.written_ratio }
             x += v.next(i.fade_step, ratio)
             if v.gain == 0.0 { i.sounding -= 1 }
         }

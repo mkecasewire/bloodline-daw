@@ -303,6 +303,8 @@ pub enum Msg {
     NewNotes { track: u32 }
     /// Opens the notes of a clip, or with 0 those of the selected one.
     EditNotes { clip: u32 }
+    /// Takes the bends and the modulation out of the selected note clips.
+    DropWheels
     CloseNotes
     /// Sends tracks as a file or adds a friend's; see `on_tracks`.
     Tracks { msg: TracksMsg }

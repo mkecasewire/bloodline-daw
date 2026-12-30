@@ -104,13 +104,15 @@ follows a sine instead of a straight line, for crossfades. Clips of one track ma
 A speed from 1/16 to 16 is accepted.
 Other speeds than 1 read between the frames of the sample, so the sound is higher or lower but in time.
 
-Up to 2,048 lanes share 100,000 points in lane order. Each targets a different parameter.
+Up to 2,560 lanes share 200,000 points in lane order: 2,048 and 100,000 of automation, the rest for wheels.
+Each targets a different parameter.
 For `what = 0`, `index` names a track (`param` 0 volume or 1 pan) or the main track at `track_count` (volume only).
 For `what = 1`, `index` names a device row and `param` its catalog parameter. For `what = 2`, `index` names a send
 row in the original send order and `param` is 0 for level.
-For `what = 3`, `index` names a clip row and `param` is 0: a line that is multiplied with the clip, frame by frame, with
+For `what = 4`, `index` names a clip row and `param` is 0: a line that is multiplied with the clip, frame by frame, with
 values from 0 to 2 in the session's plans. These lines count apart from the 2,048 lanes. Songs without them have the plan they
-always had. Lane edits require a whole plan with a new material number.
+always had. For `what = 3`, `index` names an ordinary track and `param` is 0
+for the bend of its written notes, −1 to 1, or 1 for their modulation, 0 to 1. Lane edits require a whole plan with a new material number.
 A device that is switched off has no lanes. Every lane has at least one point. Times increase, with two equal times allowed for a jump. The first value
 ends the incoming line and the second applies from that time on. Outside the points the endpoint values hold.
 
@@ -163,7 +165,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   of notes, `Takes.pass` apart, so `choose_take` only moves the clip's `offset`; after a split each part chooses for itself.
   A trimmed edge stops where one of the takes would leave the source. Joining needs the same take on both sides, and
   other audio in the clip ends its takes.
-- Saved files have version 19, and versions 1 to 18 still open. The number must rise with every new stored field, because
+- Saved files have version 20, and versions 1 to 19 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -253,6 +255,11 @@ launcher have no line. In the app, `app/level.blood` finds, drags and draws it, 
   steps while all lists hold more than a million notes. A project holds up to 200,000 notes, both in its lists and as
   placed in clips.
 - A file keeps only the lists in use, with five numbers for each note: start, length, pitch, velocity, mute.
+- A list also holds how the bend and modulation wheels move (`Wheels`), as points in its own beats, so a cut, a move or a copy
+  of the clip needs nothing more. `set_clip_wheels` replaces them, `placed_wheels` gives them in beats of the song and
+  `wheel_curve` makes a thin curve of the positions a wheel sent. New notes leave them alone. A project holds up to 100,000
+  points of wheels, stored and as placed. A wheel stays where one clip leaves it until the next clip of the track starts.
+  A cell keeps the wheels of its list for a copy back to the song, but the launcher plays its notes without them.
 
 ## Automation in `session`
 
@@ -428,9 +435,10 @@ tracks resets both.
 `bl_wheels` rejects non-finite and out-of-range input without changing either control. Live attacks share a
 pitch offset per instrument. A move takes 10 ms on the eight-frame control clock. Bend covers two semitones
 either way. Modulation adds a 5 Hz sine vibrato up to half a semitone deep. Existing phases, envelopes and
-sample positions continue. Written attacks ignore the offset. When the hand and the song hold one pitched key,
+sample positions continue. Written attacks follow a second pair of
+wheels, which the lanes with `what = 3` move in the same way. When the hand and the song hold one pitched key,
 the latest attack sets the origin until either holder lets go. The remaining holder then controls that voice.
-Drum hits keep their origin for their lifetime. Wheel state is transient and does not enter the plan or project.
+Drum hits keep their origin for their lifetime. The hand's wheels are transient and do not enter the plan.
 
 A VST3 instrument plays through the companion instead, together with the plugins behind it on its track:
 
@@ -462,7 +470,9 @@ latest. The page sends a whole plan after it. The app never changes it during a 
 ### Recording notes
 
 `web/live-take.js` takes each note of `onNote` during a take, subtracts when the player heard the song's first beat (`frame`
-and `latency` of `count`) and calls `app_take_note`. Notes of the count-in have negative times. `app/live_keys.blood` keeps
+and `latency` of `count`) and calls `app_take_note`. Notes of the count-in have negative times. Each move of
+the wheels goes to `app_take_wheels` in the same way, first the position they had before the take. The pedal holds notes in
+`note-input.js`, so they arrive with their full length. `app/live_keys.blood` keeps
 the keys and decides where they land: which round of the loop, the grid, and the length of the clip. Request `171` says
 before `9` that the take has notes. A take of notes alone ends at once in the app; the answer to `2` is only for audio.
 
@@ -620,6 +630,7 @@ app_input_delay(h, trip_s: f64, late_s: f64, measured: bool) -> bool     how lat
 app_take(h, id: u32, offset_s: f64, pass_s: f64, takes: u32, take: u32) -> bool    ends a take; id 0 when nothing was recorded; `takes` rounds of `pass_s`, of which `take` (from 0) plays
 app_rescue(h, id: u32, at_s: f64, offset_s: f64, pass_s: f64, takes: u32, take: u32) -> bool    the same for a recording that was cut off, on a new track from second `at_s` of the song
 app_take_note(h, at_s: f64, pitch: u32, velocity: f64, on: bool) -> bool     a key played during a take, from its first beat; negative in the count-in
+app_take_wheels(h, at_s: f64, bend: f64, modulation: f64) -> bool     where both wheels are from a second of the take on
 app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll, Ctrl+wheel zoom, Alt+wheel over the track headers for their height; true if handled
 app_launch(h, mut out: [f64]) -> u32             takes the oldest launch: action, id, grid and expected of bl_launch, and at_s; 0 when there is none
 app_launched(h, code: u32)                       the engine's answer to it
@@ -1336,12 +1347,16 @@ track keeps its clips, instrument, devices and lanes, so unfreezing brings back 
 
 - Every part with notes becomes a track with a synth, or the drum machine for channel 10, and one clip in whole bars, at −6 dB. A
   project without clips takes over the tempo and meter at the first note. Otherwise the notes follow the song's tempo. All of it
-  is one undo step, and the status bar lists what was left out: tempo changes, pedals, bends and so on.
+  is one undo step, and the status bar lists what was left out: tempo changes, other controllers and so on.
 - The drum machine has the keys 36 to 51. The second kick, crash and ride of General MIDI go to the first ones; other drums
   keep their note but are silent.
 - An export holds the notes as they are heard: cut at the end of their clip and without muted notes. Drum machines use
   channel 10 and the other tracks share the remaining 15.
 - `midi/` takes 200,000 events, so a file holds just under 100,000 notes, half of what a project may have.
+
+`app/midi_wheels.blood` reads controller 64 as longer notes, not for drums, and bends and controller 1 as wheels. A file's own
+bend range counts, and what goes beyond two semitones is cut and named. Export writes bends for the usual range of two
+semitones and controller 1; notes have their full length, so it writes no pedal.
 
 ## Settings
 

@@ -63,7 +63,7 @@ pub fn Session.arrange(mut s: Session, move a: Arrangement) -> bool {
     let lists: Vec<u32> = []
     for xs in a.notes {
         let .Some(clean) = tidy(xs) else { return take_back(mut s, move before) }
-        lists.push(add_list(mut s, move clean))
+        lists.push(add_list(mut s, move clean, Wheels {}))
     }
     for c in a.note_clips {
         if c.sample.to_u64() >= lists.len() { continue }

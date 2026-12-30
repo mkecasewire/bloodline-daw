@@ -21,7 +21,7 @@ priv fn plan_lines(s: Session) -> Vec<str> {
     for i in 0..n {
         let row = points - 4 * (n - i)
         let count = w[row + 3].to_u64()
-        if w[row] == 3.0 { out.push("${w[row + 1]} ${std.text.join(["${fixed(w[at + 2 * k])}:${fixed(w[at + 2 * k + 1])}" for k in 0..count], " ")}") }
+        if w[row] == 4.0 { out.push("${w[row + 1]} ${std.text.join(["${fixed(w[at + 2 * k])}:${fixed(w[at + 2 * k + 1])}" for k in 0..count], " ")}") }
         at += 2 * count
     }
     out

@@ -47,7 +47,7 @@ test "refuse bad lane headers, targets, counts, duplicates and invalid points" {
     let e = open()
     assert e.set_plan(w) == PLAN_OK
     for (at, value) in [
-        (0u64, 4.0f64), (0, 0.1), (1, -1.0), (1, 7.0), (1, 1.5), (2, 2.0), (2, 0.1),
+        (0u64, 5.0f64), (0, 0.1), (1, -1.0), (1, 7.0), (1, 1.5), (2, 2.0), (2, 0.1),
         (3, 0.0), (3, 1.5), (3, 2.0), (3, 4.0), (3, 1.0e300),
         (5, 1.0), (6, 20.0), (6, 4_294_967_295.0), (9, 5.0), (10, 1.0), (17, 6.0), (18, 0.0),
         (20, -0.1), (20, 0.26), (21, -0.001), (23, 100.1), (24, 0.25), (24, 1_000_001.0),
@@ -62,7 +62,7 @@ test "refuse bad lane headers, targets, counts, duplicates and invalid points" {
         bad[at] = std.f64.NAN
         assert e.set_plan(bad) == PLAN_AUTOMATION
     }
-    for (at, value) in [(17u64, 12_049.0f64), (18, 120_001.0), (17, 0.5), (18, std.f64.INFINITY)] {
+    for (at, value) in [(17u64, 12_561.0f64), (18, 220_001.0), (17, 0.5), (18, std.f64.INFINITY)] {
         let bad = w.clone()
         bad[at] = value
         assert e.set_plan(bad) == PLAN_AUTOMATION
@@ -89,15 +89,18 @@ test "a whole plan can use all 2048 lanes and 100000 points" {
     let .Ok(p) = read_plan(w, RATE) else { assert false; return }
     assert p.lanes.len() == 2048 && p.points.len() == 100_000
     assert p.lanes[2047].first == 99_999
-    // One more, on the level of a track, is too many.
-    let points_at = w.len() - 200_000
-    let more: Vec<f64> = []
-    for k in 0..points_at { more.push(w[k]) }
-    more[17] = 2049.0
-    more[18] = 100_001.0
-    more.append_copy([0.0, 0.0, 0.0, 1.0])
-    for k in points_at..w.len() { more.push(w[k]) }
-    more.append_copy([0.0, 1.0])
-    let refused = match read_plan(more, RATE) { .Err(code) => code == PLAN_AUTOMATION, .Ok(_) => false }
-    assert refused
+}
+
+test "automation cannot use the room that is kept for the lines over clips" {
+    for (count, fits) in [(2560u64, true), (2561, false)] {
+        let chain: Vec<(f64, f64, u32)> = []
+        for i in 0..128u64 { chain.push(((9 + i).to_f64(), (i / 16).to_f64(), catalog.MULTIBAND)) }
+        let w = with_devices(plan([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0], []), chain)
+        w[17] = count.to_f64()
+        w[18] = count.to_f64()
+        let settings = catalog.params(catalog.MULTIBAND)
+        for i in 0..count { w.append_copy([1.0, (i / settings.len()).to_f64(), (i % settings.len()).to_f64(), 1.0]) }
+        for i in 0..count { w.append_copy([0.0, settings[i % settings.len()].default]) }
+        match read_plan(w, RATE) { .Ok(p) => assert fits && p.lanes.len() == count, .Err(code) => assert !fits && code == PLAN_AUTOMATION }
+    }
 }

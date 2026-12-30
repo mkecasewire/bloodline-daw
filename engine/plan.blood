@@ -362,7 +362,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let .Some((lanes, points)) = read_automation(words[lanes_at..points_at], words[points_at..motions_at], track_count, devices, sends, clip_count)
         else { return .Err(PLAN_AUTOMATION) }
     // The lines over clips come last. From here on their points count in frames.
-    while !lanes.is_empty() && lanes[lanes.len() - 1].what == 3 {
+    while !lanes.is_empty() && lanes[lanes.len() - 1].what == LINES {
         let row = lanes[lanes.len() - 1]
         lanes.truncate(lanes.len() - 1)
         clips[row.index].first = row.first

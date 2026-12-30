@@ -297,6 +297,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ShowEffects { track } => m.show_effects(track)
         .NewNotes { track } => m.new_notes(track)
         .EditNotes { clip } => m.open_notes(clip)
+        .DropWheels => m.drop_wheels()
         .CloseNotes => m.notes = .None
         .CloseEffects => m.dock = .None
         .ShowClip => {

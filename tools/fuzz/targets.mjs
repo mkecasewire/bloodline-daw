@@ -427,6 +427,7 @@ const CALLS = {
     app_input_level: ['h', 'px'],
     app_input_delay: ['h', 'time', 'time', 'channel'],
     app_take_note: ['h', 'time', 'id', 'channel', 'channels'],
+    app_take_wheels: ['h', 'time', 'time', 'time'],
     app_take: ['h', 'id', 'time', 'time', 'channels', 'channel'],
     app_rescue: ['h', 'id', 'time', 'time', 'time', 'channels', 'channel'],
     app_cursor: ['h'],

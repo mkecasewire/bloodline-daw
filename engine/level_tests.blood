@@ -5,7 +5,7 @@ namespace engine
 priv fn with_lines(move words: Vec<f64>, lines: [(f64, Vec<(f64, f64)>)]) -> Vec<f64> {
     words[17] = lines.len().to_f64()
     for (clip, xs) in lines {
-        for x in [3.0f64, clip, 0.0, xs.len().to_f64()] { words.push(x) }
+        for x in [4.0f64, clip, 0.0, xs.len().to_f64()] { words.push(x) }
         words[18] += xs.len().to_f64()
     }
     for (_, xs) in lines { for x in xs { words.push(x.0 / RATE); words.push(x.1) } }
