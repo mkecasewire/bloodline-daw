@@ -445,6 +445,7 @@ priv fn Model.fill_cell(mut m: Model, what: Filling, to: Place) {
 priv fn Model.put_file(mut m: Model, to: Place, sample: u32, bpm: f64) -> bool {
     let ok = m.song.set_cell_sample(to.row, to.track, sample).is_some()
     if ok && bpm > 0.0 { let _ = m.song.set_cell_tempo(to.row, to.track, bpm) }
+    if ok { m.fit_cell(to.row, to.track, sample) }
     ok
 }
 
@@ -648,6 +649,7 @@ pub fn Model.import_in_grid(mut m: Model, sample: u32, x: f64, y: f64) -> bool {
     let track = m.launch.grid.tracks[start.col].id
     m.song.begin()
     if m.free_row(track, start.row) is .Some(row) && m.song.set_cell_sample(row, track, sample).is_some() {
+        m.fit_cell(row, track, sample)
         m.song.commit()
         return true
     }
