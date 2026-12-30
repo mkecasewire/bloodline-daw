@@ -1,0 +1,118 @@
+/// The song's own tempo and bars where they change. Cells follow the tempo at the place that the song has reached, and beats
+/// and bars are those of the song there. In a loop the tempo goes round with the song.
+namespace launch
+
+/// The tempo from `beat` on, which is `second` of the song: `bpm`, and `rise` more with each beat.
+@derive(Copy, Eq, Show)
+pub struct Piece { pub beat: f64, pub second: f64, pub bpm: f64, pub rise: f64 = 0.0 }
+
+/// Bars of `beats` from this beat on.
+@derive(Copy, Eq, Show)
+pub struct Bars { pub beat: f64, pub beats: f64 }
+
+// A sliding tempo goes in this many steps a second. Each covers exactly the beats that the song has there.
+priv const SLIDE: u32 = 25
+
+/// Gives the song tempos or bars that change, both in order and from beat 0 on. The clock keeps the first of them. False
+/// changes nothing: for a tempo at which a cell or what follows it would be too short.
+pub fn Launcher.set_song(mut l: Launcher, pieces: [Piece], bars: [Bars]) -> bool {
+    if pieces.is_empty() || bars.is_empty() { return false }
+    for p in pieces {
+        if !(p.bpm >= 20.0 && p.bpm <= 400.0) { return false }
+        for c in l.cells { if !valid(c.duration, p.bpm) { return false } }
+        for t in l.thens { if t is .Some(x) && !valid_then(x, p.bpm) { return false } }
+        for r in l.rules { if r.then is .Some(x) && !valid_then(x, p.bpm) { return false } }
+    }
+    l.pieces = pieces.to_vec()
+    l.bars = bars.to_vec()
+    l.until = 0
+    l.keep_song()
+    true
+}
+
+fn Launcher.changes(l: Launcher) -> bool { !l.pieces.is_empty() }
+
+fn Piece.beats(p: Piece, second: f64) -> f64 {
+    let s = second - p.second
+    p.beat + if p.rise == 0.0 { s * p.bpm / 60.0 } else { p.bpm / p.rise * std.f64.expm1(p.rise * s / 60.0) }
+}
+
+fn Piece.seconds(p: Piece, beat: f64) -> f64 {
+    let x = beat - p.beat
+    p.second + if p.rise == 0.0 { x * 60.0 / p.bpm } else { 60.0 / p.rise * std.f64.log1p(p.rise * x / p.bpm) }
+}
+
+priv fn Launcher.first_frame(l: Launcher, i: u64) -> u64 { (l.pieces[i].second * l.rate.to_f64() + 0.5001).to_u64() }
+
+/// The song's beat at one of its frames.
+fn Launcher.song_beat(l: Launcher, frame: f64) -> f64 {
+    let second = frame / l.rate.to_f64()
+    let low: u64 = 1
+    let high = l.pieces.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if l.pieces[mid].second <= second { low = mid + 1 } else { high = mid }
+    }
+    l.pieces[low - 1].beats(second)
+}
+
+/// The song's frame at one of its beats, unrounded.
+fn Launcher.song_frame_of(l: Launcher, beat: f64) -> f64 {
+    let low: u64 = 1
+    let high = l.pieces.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if l.pieces[mid].beat <= beat { low = mid + 1 } else { high = mid }
+    }
+    std.f64.max(0.0, l.pieces[low - 1].seconds(beat) * l.rate.to_f64())
+}
+
+/// The last beat or bar line of the song that is not after a beat, and the next one.
+fn Launcher.lines(l: Launcher, beat: f64, whole_bars: bool) -> (f64, f64) {
+    let i: u64 = 0
+    while i + 1 < l.bars.len() && l.bars[i + 1].beat <= beat { i += 1 }
+    let b = l.bars[i]
+    let step = if whole_bars { b.beats } else { 1.0 }
+    let last = b.beat + std.f64.floor((beat - b.beat) / step) * step
+    let next = last + step
+    if i + 1 < l.bars.len() && l.bars[i + 1].beat < next { next = l.bars[i + 1].beat }
+    (last, next)
+}
+
+/// The next beat or bar of the song, as a frame of it that is not before the one it has reached.
+fn Launcher.song_line(l: Launcher, whole_bars: bool) -> u64 {
+    let (last, next) = l.lines(l.song_beat(l.song.to_f64()), whole_bars)
+    let at = l.song_frame_of(last) + 0.5001
+    if at < l.song.to_f64() { at = l.song_frame_of(next) + 0.5001 }
+    std.num.max(l.song, at.to_u64())
+}
+
+/// The tempo at the place of the song, and in `until` the frame up to which it holds.
+fn Launcher.song_tempo(mut l: Launcher) -> f64 {
+    let low: u64 = 1
+    let high = l.pieces.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if l.first_frame(mid) <= l.song { low = mid + 1 } else { high = mid }
+    }
+    let p = l.pieces[low - 1]
+    let end = if low < l.pieces.len() { l.first_frame(low) } else { std.u64.MAX }
+    l.until = end
+    if p.rise == 0.0 { return p.bpm }
+    // The steps are places in the song, so blocks of any size give the same sound.
+    let start = l.first_frame(low - 1)
+    let step = (l.rate / SLIDE).to_u64()
+    let stop = std.num.min(end, start + ((l.song - start) / step + 1) * step)
+    l.until = stop
+    let rate = l.rate.to_f64()
+    let beats = p.beats(stop.to_f64() / rate) - p.beats(l.song.to_f64() / rate)
+    std.f64.clamp(beats * 60.0 * rate / (stop - l.song).to_f64(), 20.0, 400.0)
+}
+
+/// Follows the song to its tempo here. Cells and counts that last beats keep how far they are.
+fn Launcher.keep_song(mut l: Launcher) {
+    if !l.changes() || l.pace.is_some() || l.song < l.until { return }
+    let old = l.clock.bpm
+    l.clock.bpm = l.song_tempo()
+    l.keep_beats(old, l.frame.to_f64())
+}

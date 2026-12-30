@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Launch loops while the tempo changes.** Loops in the launcher now follow every change of the song's tempo, and Ableton sets
+  with tempo changes keep their Session View. Read more in [Launching loops](launcher.md).
 - **Drop a whole Ableton project.** The set opens with its recordings, and its locators become the parts of the song.
   [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Move loops across a change of tempo.** One that follows the tempo is cut there, so each piece plays at its own speed.

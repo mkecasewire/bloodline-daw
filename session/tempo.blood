@@ -116,6 +116,27 @@ fn Tempo.index(t: Tempo, beat: f64) -> u64 { reached(t.points.len(), beat) { i =
 // Whether the tempo moves from point `i` to the next.
 priv fn Tempo.moves(t: Tempo, i: u64) -> bool { i + 1 < t.points.len() && t.points[i + 1].ramp && t.points[i + 1].bpm != t.points[i].bpm }
 
+// The slowest and the fastest tempo of the song.
+fn Tempo.range(t: Tempo) -> (f64, f64) {
+    let (low, high) = (t.points[0].bpm, t.points[0].bpm)
+    for p in t.points { low = std.f64.min(low, p.bpm); high = std.f64.max(high, p.bpm) }
+    (low, high)
+}
+
+// The tempos that hold longest, at most `most` of them, besides the one that the song begins with.
+fn Tempo.others(t: Tempo, most: u64) -> Vec<f64> {
+    let found: Vec<(f64, f64)> = []
+    for i in 0..t.points.len() {
+        let bpm = t.points[i].bpm
+        if bpm == t.points[0].bpm { continue }
+        // Where it slides, it passes the tempo at both ends. The last one goes on to the end.
+        let beats = if i + 1 == t.points.len() { MAX_BEATS } else if t.moves(i) { 0.0 } else { t.points[i + 1].beat - t.points[i].beat }
+        if found.view_of().find_index({ x => x.0 == bpm }) is .Some(k) { found[k].1 += beats } else { found.push((bpm, beats)) }
+    }
+    found.sort_by { a, b => b.1.cmp(a.1) }
+    [x.0 for x in found[..std.num.min(most, found.len())]]
+}
+
 /// The change in force at a beat: the last one at or before it.
 pub fn Tempo.change(t: Tempo, beat: f64) -> TempoPoint { t.points[t.index(beat + TOUCH)] }
 

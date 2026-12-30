@@ -160,8 +160,8 @@ const chords = (length) => CHORDS.flatMap((keys, bar) => keys.map((key) => [key,
 const ROOTS = [33, 29, 36, 31]
 const bass = ROOTS.flatMap((key, bar) => [0, 1.5, 2.5, 3].map((b) => [key, 4 * bar + b, 0.5, 96]))
 
-/** The XML of the set. `steady` leaves out the changes of tempo, which the Session View cannot follow. */
-export function liveSong({ steady = false } = {}) {
+/** The XML of the set. */
+export function liveSong() {
   ids = 1000
   curves = ''
   const [DRUMS, LOW, SYNTHS, VOCALS, SUB] = [1, 2, 3, 4, 20]
@@ -201,18 +201,18 @@ export function liveSong({ steady = false } = {}) {
     strip('ReturnTrack', 'A-Hall', { color: 60, devices: device('Reverb', { DecayTime: 2800, DryWet: 1 }) }),
     strip('ReturnTrack', 'B-Echo', { color: 61, devices: device('Delay', { DryWet: 1, Feedback: 0.4 }) }),
   ].join('')
-  const main = strip('MasterTrack', 'Main', { volumePoints: steady ? undefined : [[0, 0.85], [60, 0.85], [68, 0.0003162277571]], volume: 0.85, devices: device('Eq8') + device('Limiter'),
-    more: setting('Tempo', 120, { min: 60, max: 200, points: steady ? undefined : [[0, 120], [40, 120], [40, 124], [56, 124], [64, 110]] }) + setting('TimeSignature', 201) })
+  const main = strip('MasterTrack', 'Main', { volumePoints: [[0, 0.85], [60, 0.85], [68, 0.0003162277571]], volume: 0.85, devices: device('Eq8') + device('Limiter'),
+    more: setting('Tempo', 120, { min: 60, max: 200, points: [[0, 120], [40, 120], [40, 124], [56, 124], [64, 110]] }) + setting('TimeSignature', 201) })
   const scenes = all(SCENES, (name, i) => `<Scene Id="${i}">${v('Name', name)}${v('Tempo', 120)}${v('IsTempoEnabled', false)}</Scene>`)
   const locators = all([['Intro', 0], ['Verse', 8], ['Hook', 40]], ([name, time], i) => `<Locator Id="${i}">${v('Time', time)}${v('Name', name)}</Locator>`)
   return `<?xml version="1.0" encoding="UTF-8"?>\n<Ableton MajorVersion="5" MinorVersion="11.0_11300" Creator="Ableton Live 11.3.21"><LiveSet><Tracks>${tracks}</Tracks>${main}<Transport>${v('LoopOn', true)}${v('LoopStart', 40)}${v('LoopLength', 16)}</Transport><Scenes>${scenes}</Scenes><Locators><Locators>${locators}</Locators></Locators></LiveSet></Ableton>`
 }
 
 /** Writes the project of Live in `folder` and returns the path of its own folder. */
-export async function writeLiveSong(folder, options) {
+export async function writeLiveSong(folder) {
   const project = join(folder, 'Harbour Project')
   await mkdir(join(project, 'Samples/Imported'), { recursive: true })
-  await writeFile(join(project, 'Harbour.als'), gzipSync(liveSong(options)))
+  await writeFile(join(project, 'Harbour.als'), gzipSync(liveSong()))
   for (const [name, make] of Object.entries(FILES)) await writeFile(join(project, 'Samples/Imported', name), make())
   return project
 }

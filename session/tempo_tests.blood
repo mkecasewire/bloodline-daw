@@ -105,7 +105,7 @@ test "a later clip cuts off an earlier one in the plan, and a slower tempo bring
     assert clip_row(again, 0) == clip_row(plan, 0) && clip_row(again, 1) == clip_row(plan, 1)
 }
 
-test "what needs a steady tempo refuses a change, and a change refuses it" {
+test "what cannot follow a change refuses it" {
     let s = fixture()
     let c = put_clip(mut s, 1, 2.0, 6.0)
     assert s.set_clip_tempo(c, 60.0)
@@ -114,8 +114,8 @@ test "what needs a steady tempo refuses a change, and a change refuses it" {
     assert !s.set_tempo(8.0, 120.0, true) && s.set_tempo(8.0, 120.0, false) && s.move_clips([c], 6.0, 0)
     assert s.clip(c) is .Some(x) && x.start == 8.0 && x.speed(s.project().bpm) == 2.0
     let row = s.add_row("R") ?? 0
-    assert s.set_cell_sample(row, 1, 1).is_none() && s.delete_tempo(8.0) && s.set_cell_sample(row, 1, 1).is_some()
-    assert !s.set_tempo(8.0, 120.0, false) && !s.set_signature(2, 3) && s.set_signature(0, 3) && s.set_bpm(90.0)
+    // A cell goes along with every change.
+    assert s.set_cell_sample(row, 1, 1).is_some() && s.set_tempo(12.0, 90.0, false) && s.set_signature(2, 3)
 }
 
 test "audio that follows the tempo is cut where the tempo changes" {

@@ -39,6 +39,7 @@ priv struct Builder {
     // Clips in the rows of the launcher.
     cells: u64 = 0
     short: u64 = 0
+    far: u64 = 0
     // What does not fit in a project.
     full_clips: u64 = 0
     full_lanes: u64 = 0
@@ -80,7 +81,7 @@ pub fn live_song(name: str, set: ableton.Set, ids: [u32], vst: Vst, conversions:
         report: LiveReport { changed: set.changed.clone(), left_out: set.left_out.clone() }, next: strips.to_u32() + 2
         vst: Vst { known: vst.known.clone() }, conversions: conversions.to_vec()
     }
-    let launches = b.time(set)
+    b.time(set)
     let returns = std.num.min(set.returns.len(), session.MAX_TRACKS)
     // Groups and tracks in the order of the set, a group above its members.
     let rows = [(set.groups[i].place, true, i) for i in 0..set.groups.len()]
@@ -111,7 +112,7 @@ pub fn live_song(name: str, set: ableton.Set, ids: [u32], vst: Vst, conversions:
         b.strip(set, set.returns[i], session.RETURN, returns, [])
         b.devices(set, set.returns[i], set.returns[i].name, [], ids)
     }
-    if launches { b.launcher(set, placed, ids) }
+    b.launcher(set, placed, ids)
     b.main(set.main)
     b.devices(set, set.main, "Main", [], ids)
     b.main_pan(set.main)
@@ -587,7 +588,7 @@ fn Builder.cell(mut b: Builder, strip: ableton.Strip, held: ableton.Held, device
     match held {
         .Nothing => .None
         .Audio { clip, once, moves } => {
-            if ids[clip.source] == 0 || !b.is_long(if clip.tempo == 0.0 { clip.dur } else { clip.dur * clip.tempo / b.song.bpm }) || !b.fits(0.0) { return .None }
+            if ids[clip.source] == 0 || !b.is_long(clip.dur, clip.tempo) || !b.follows(clip.tempo) || !b.fits(0.0) { return .None }
             if moves_any(moves) { b.envelopes += 1 }
             .Some(session.CellClip {
                 id: 0, sample: ids[clip.source], name: clip.name.clone(), offset: clip.offset, dur: clip.dur, gain: clip.gain
@@ -600,7 +601,7 @@ fn Builder.cell(mut b: Builder, strip: ableton.Strip, held: ableton.Held, device
                 return .None
             }
             let dur = std.f64.min(clip.place.length, session.MAX_BEATS)
-            if !b.is_long(dur * 60.0 / b.song.bpm) || !b.fits(0.0) { return .None }
+            if !b.is_long(dur, session.NOTE_TEMPO) || !b.fits(0.0) { return .None }
             let list = b.list(clip, clip.place.offset, dur, devices)
             if b.shown + list.len() > session.MAX_NOTES {
                 b.full_clips += 1
@@ -621,11 +622,28 @@ fn Builder.cell(mut b: Builder, strip: ableton.Strip, held: ableton.Held, device
 }
 
 // Whether the launcher can play something so short, which it counts otherwise.
-fn Builder.is_long(mut b: Builder, seconds: f64) -> bool {
-    let bpm = b.song.bpm
-    if seconds >= session.MIN_CELL_S && seconds * bpm / 60.0 >= session.MIN_CELL_BEATS { return true }
+// `tempo` is that of its recording, or 0 if it keeps its own speed.
+fn Builder.is_long(mut b: Builder, dur: f64, tempo: f64) -> bool {
+    let (low, high) = b.tempos()
+    let own = tempo == 0.0
+    if dur * (if own { 1.0 } else { tempo / high }) >= session.MIN_CELL_S && dur * (if own { low } else { tempo }) / 60.0 >= session.MIN_CELL_BEATS { return true }
     b.short += 1
     false
+}
+
+// Whether a loop can be stretched to every tempo of the song.
+fn Builder.follows(mut b: Builder, tempo: f64) -> bool {
+    let (low, high) = b.tempos()
+    if tempo == 0.0 || (low / tempo >= session.MIN_SPEED && high / tempo <= session.MAX_SPEED) { return true }
+    b.far += 1
+    false
+}
+
+// The slowest and the fastest tempo of the song.
+priv fn Builder.tempos(b: Builder) -> (f64, f64) {
+    let (low, high) = (b.song.bpm, b.song.bpm)
+    for p in b.song.tempos { low = std.f64.min(low, p.bpm); high = std.f64.max(high, p.bpm) }
+    (low, high)
 }
 
 // How many notes begin before a beat. They are in order.
@@ -711,6 +729,7 @@ fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
     if b.still > 0 { b.report.left_out.push("Bend and modulation inside ${ableton.count(b.still, "clip")}, because the project is full.") }
     if b.fast > 0 { b.report.left_out.push("${ableton.count(b.fast, "piece")} of warped clips, at a tempo more than four times faster or slower than the recording.") }
     if b.short > 0 { b.report.left_out.push("${ableton.count(b.short, "clip")} of the Session View, too short for the launcher.") }
+    if b.far > 0 { b.report.left_out.push("${ableton.count(b.far, "clip")} of the Session View, at a tempo more than four times faster or slower than the song somewhere.") }
     if b.round_sends > 0 { b.report.left_out.push("${ableton.count(b.round_sends, "send")} of a return that would feed itself.") }
     if b.full_clips > 0 { b.report.left_out.push("${ableton.count(b.full_clips, "clip")} or more, because the project is full.") }
     if b.full_sends > 0 { b.report.left_out.push("${ableton.count(b.full_sends, "send")}, because the project is full.") }

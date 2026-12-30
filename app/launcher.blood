@@ -626,7 +626,7 @@ priv fn Model.clips_to_launcher(mut m: Model) {
     }
     if made == 0 {
         m.song.cancel()
-        if m.notice.is_empty() { m.notice = if m.bpm().is_steady() && m.bars().is_steady() { NO_CELL } else { ONE_TEMPO } }
+        if m.notice.is_empty() { m.notice = NO_CELL }
         return
     }
     m.song.commit()

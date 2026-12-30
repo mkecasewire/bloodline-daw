@@ -95,12 +95,18 @@ priv fn same_rows(a: Vec<Row>, b: Vec<Row>) -> bool {
     } else { true }
 }
 
-// The tempos at which audio that follows the tempo is needed in a cell: the song's, that of its row, and the one that plays.
+// How many tempos besides the first get audio of their own for every cell. At others the nearest plays a little higher or lower.
+priv const MOST_PACES: u64 = 3
+
+// The tempos at which audio that follows the tempo is needed in a cell: those of the song, that of its row, and the one that plays.
 priv fn paces_of(p: Project, c: Cell, pace: f64) -> Vec<f64> {
     let out: Vec<f64> = [p.bpm.start()]
     let x = c.clip ?? return out
     if x.tempo == 0.0 { return out }
-    for bpm in [row_tempo(p, c.row), pace] {
+    let wanted = p.bpm.others(MOST_PACES)
+    wanted.push(row_tempo(p, c.row))
+    wanted.push(pace)
+    for bpm in wanted {
         if bpm != 0.0 && !out.contains(bpm) && within(bpm / x.tempo, MIN_SPEED, MAX_SPEED) { out.push(bpm) }
     }
     out
@@ -125,7 +131,8 @@ priv fn rule_words(p: Project, lists: Vec<NoteList>, stretches: Vec<Stretch>, re
         }
     }
     let ruled = p.rows.view_of().any({ r => r.tempo != 0.0 || r.then.is_some() })
-    if place == 0 || (thens.is_empty() && !ruled) { return [] }
+    // Changes of the tempo or the signature come behind this table, so with them it is always there.
+    if place == 0 || (thens.is_empty() && !ruled && p.bpm.is_steady() && p.beats_per_bar.is_steady()) { return [] }
     let words: Vec<f64> = [p.rows.len().to_f64(), thens.len().to_f64(), variants.len().to_f64()]
     for r in p.rows {
         let t = r.then ?? Then { after: 0.0, first: STAY }

@@ -5,8 +5,9 @@ namespace engine
 priv const ROW_WORDS: u64 = 7
 priv const THEN_WORDS: u64 = 6
 priv const VARIANT_WORDS: u64 = 6
-// Three counts and the rows of all kinds. A cell may have audio for every tempo that a row has.
-priv const MAX_RULE_WORDS: u64 = 3 + 64 * ROW_WORDS + MAX_CELLS * THEN_WORDS + 4 * MAX_CELLS * VARIANT_WORDS
+priv const MAX_VARIANTS: u64 = 6 * MAX_CELLS
+// Three counts and the rows of all kinds.
+priv const MAX_RULE_WORDS: u64 = 3 + 64 * ROW_WORDS + MAX_CELLS * THEN_WORDS + MAX_VARIANTS * VARIANT_WORDS
 /// Most switches kept until somebody reads them. Then the oldest are lost.
 priv const MAX_SWITCHES: u64 = 512
 
@@ -46,15 +47,25 @@ priv fn step_of(x: f64) -> Option<launch.Step> {
     })
 }
 
+/// How many words the table has, by its counts. Changes of the tempo may follow it. `.None` if it cannot be one.
+priv fn rule_words(words: [f64]) -> Option<u64> {
+    if words.is_empty() { return .Some(0) }
+    if words.len() < 3 { return .None }
+    let rows = whole(words[0], 64) ?? return .None
+    let thens = whole(words[1], MAX_CELLS) ?? return .None
+    let variants = whole(words[2], MAX_VARIANTS) ?? return .None
+    let need = 3 + rows * ROW_WORDS + thens * THEN_WORDS + variants * VARIANT_WORDS
+    if words.len() < need { .None } else { .Some(need) }
+}
+
 /// Reads the table for a plan with `cells` cells. `.None` if anything is wrong.
 priv fn read_rules(words: [f64], cells: u64, rate: f64) -> Option<Rules> {
     let r = Rules { thens: Vec.filled(cells, Option<launch.Then>.None) }
     if words.is_empty() { return .Some(r) }
-    if words.len() < 3 { return .None }
-    let rows = whole(words[0], 64) ?? return .None
-    let thens = whole(words[1], cells) ?? return .None
-    let variants = whole(words[2], 4 * MAX_CELLS) ?? return .None
-    if words.len() != 3 + rows * ROW_WORDS + thens * THEN_WORDS + variants * VARIANT_WORDS { return .None }
+    let _ = rule_words(words) ?? return .None
+    let thens = words[1].to_u64()
+    if thens > cells { return .None }
+    let (rows, variants) = (words[0].to_u64(), words[2].to_u64())
     let at: u64 = 3
     for _ in 0..rows {
         let w = words[at..at + ROW_WORDS]
@@ -105,10 +116,13 @@ priv fn tune(g: Grid, cell: u64, mut c: Clip, samples: [Sample]) {
     c.fade_out = (c.fade_out.to_f64() * g.bpm / bpm).to_u64()
 }
 
-/// Puts the notes of a cell on the frames of the tempo now. Allocates nothing.
-priv fn fit_notes(mut g: Grid, cell: u64, rate: f64) {
+/// Puts the notes of a cell on the frames of the tempo now, for a deck that is about to play frame `at` of them. Returns the
+/// frame that is now `place` in them, or close to it so that no note is missed or played again. Allocates nothing.
+priv fn fit_notes(mut g: Grid, cell: u64, rate: f64, at: u64, place: f64) -> u64 {
     let bpm = g.launcher.bpm()
-    if g.noted_at[cell] == bpm { return }
+    let next = (std.f64.max(0.0, place) + 0.5).to_u64()
+    if g.noted_at[cell] == bpm { return next }
+    let (low, high) = (0u64, std.u64.MAX)
     g.noted_at[cell] = bpm
     let beat = 60.0 * rate / bpm
     let reach = 0u64
@@ -116,29 +130,36 @@ priv fn fit_notes(mut g: Grid, cell: u64, rate: f64) {
         let start = to_frame(g.note_beats[i].0, beat)
         let end = std.num.max(start + 1, to_frame(g.note_beats[i].1, beat))
         reach = std.num.max(reach, end)
+        if g.notes[i].start < at { low = std.num.max(low, start + 1) } else { high = std.num.min(high, start) }
         g.notes[i].start = start
         g.notes[i].end = end
         g.notes[i].reach = reach
     }
+    std.num.max(low, std.num.min(high, next))
 }
 
 /// A frame in a cell as it would be at the song's own tempo, which the wheels of its notes are written for.
-priv fn at_home(g: Grid, at: u64) -> u64 { if g.launcher.tempo() == 0.0 { at } else { (at.to_f64() * g.launcher.bpm() / g.bpm).to_u64() } }
+priv fn at_home(g: Grid, at: u64) -> u64 { if g.launcher.bpm() == g.bpm { at } else { (at.to_f64() * g.launcher.bpm() / g.bpm).to_u64() } }
 
-/// The song's one pace as the launcher has it now. Metronome, effects and motions go by it.
+/// Has the metronome, the effects and the motions go by the tempo of a row, or by those of the song.
 fn Engine.fit_pace(mut e: Engine) {
-    if e.current.plan.paces.len() != 1 { return }
     let bpm = e.grid.launcher.tempo()
-    e.current.plan.paces[0] = if bpm == 0.0 { Pace { beat: 0.0, second: 0.0, bpm: e.current.plan.bpm } }
-        else { Pace { beat: e.grid.launcher.beat_at(e.grid.launcher.frame()), second: e.pos.to_f64() / e.rate, bpm } }
+    if (bpm != 0.0) != e.current.plan.paced {
+        std.mem.swap(mut e.current.plan.paces, mut e.current.plan.spare)
+        e.current.plan.paced = bpm != 0.0
+    }
+    if bpm != 0.0 { e.current.plan.paces[0] = Pace { beat: e.grid.launcher.beat_at(e.grid.launcher.frame()), second: e.pos.to_f64() / e.rate, bpm } }
 }
 
 /// Follows a change of the launcher's tempo on this frame. The switch of track `except` is still to be made.
 fn Engine.follow_tempo(mut e: Engine, except: u32) {
-    let bpm = e.grid.launcher.tempo()
-    if bpm == e.grid.tempo { return }
-    e.grid.tempo = bpm
-    if bpm == 0.0 {
+    let row = e.grid.launcher.tempo()
+    let bpm = e.grid.launcher.bpm()
+    if row == e.grid.tempo && bpm == e.grid.pace { return }
+    e.grid.pace = bpm
+    let changed = row != e.grid.tempo
+    e.grid.tempo = row
+    if changed && row == 0.0 {
         // Nothing of the song was heard, so it can go on where the beat is.
         e.pos = e.grid.launcher.song_frame()
         e.origin = e.pos
@@ -147,7 +168,7 @@ fn Engine.follow_tempo(mut e: Engine, except: u32) {
         e.landed = true
         e.automation_left = 0
     }
-    e.fit_pace()
+    if changed { e.fit_pace() }
     let declick = to_frame(DECLICK_S, e.rate)
     let swap = e.swap_frames()
     for i in 0..e.current.strips.len() {
@@ -160,9 +181,10 @@ fn Engine.follow_tempo(mut e: Engine, except: u32) {
         if e.grid.beats[place] == 0.0 { continue }
         let begin = e.grid.launcher.began(id) ?? continue
         if e.grid.decks[k].now is .Notes(_) {
-            fit_notes(mut e.grid, place, e.rate)
-            // Rather a frame late than past a note on this very beat.
-            e.grid.decks[k].at = std.f64.max(0.0, e.grid.launcher.frame().to_f64() - begin - 0.6).to_u64()
+            let at = e.grid.decks[k].at
+            e.grid.decks[k].at = fit_notes(mut e.grid, place, e.rate, at, e.grid.launcher.frame().to_f64() - begin)
+            // Held keys take the new ends of their notes.
+            e.moved = true
         } else if e.grid.decks[k].now is .Cell(_, _) {
             let next = cell_turn(mut e.grid, id, cell, begin, e.samples, declick, e.rate)
             turn(mut e.grid.decks[k], move next, swap, true)

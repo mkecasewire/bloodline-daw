@@ -65,8 +65,9 @@ priv struct Grid {
     /// The audio of cells at other tempos: that of cell `i` is `first_variant[i]..first_variant[i + 1]`.
     variants: Vec<Variant>
     first_variant: Vec<u64>
-    /// The tempo of a row that the engine follows, or 0.
+    /// The tempo of a row that the engine follows, or 0, and the tempo that the decks play at.
     tempo: f64 = 0.0
+    pace: f64
     /// Whether each cell is in the grid before this one with the same window.
     same: Vec<bool> = []
     decks: Vec<Deck>
@@ -151,6 +152,10 @@ priv fn new_grid(plan: Plan, notes: [f64], words: [f64], rules: [f64], rate: f64
     if !rules.is_empty() {
         if rows.len() != table.rows.len() || !launcher.set_rules(table.thens, table.of_rows) { return .None }
     }
+    if plan.paces.len() > 1 || plan.bars.len() > 1 {
+        let pieces = [launch.Piece { beat: p.beat, second: p.second, bpm: p.bpm, rise: p.rise } for p in plan.paces]
+        if !launcher.set_song(pieces, [launch.Bars { beat: b.beat.to_f64(), beats: b.beats.to_f64() } for b in plan.bars]) { return .None }
+    }
     let first_variant: Vec<u64> = [0]
     for i in 0..cells.len() {
         let at = first_variant[i]
@@ -160,7 +165,7 @@ priv fn new_grid(plan: Plan, notes: [f64], words: [f64], rules: [f64], rate: f64
     let decks = Vec.filled(tracks.len(), Deck {})
     .Some(Grid {
         launcher: move launcher, material, clips: move clips, ids: [c.id for c in cells], decks: move decks
-        beats: move beats, notes: move written, note_rows: move note_rows, bpm: clock.bpm
+        beats: move beats, notes: move written, note_rows: move note_rows, bpm: clock.bpm, pace: clock.bpm
         note_beats: [(notes[i * NOTE_WORDS], notes[i * NOTE_WORDS + 1]) for i in 0..notes.len() / NOTE_WORDS]
         noted_at: Vec.filled(cells.len(), clock.bpm), variants: table.variants.clone(), first_variant: move first_variant
     })
@@ -235,6 +240,7 @@ fn Engine.install_grid(mut e: Engine) {
     e.grid.launcher.adopt(old.launcher, e.grid.same)
     e.time_grid()
     e.grid.tempo = old.tempo
+    e.grid.pace = e.grid.launcher.bpm()
     e.fit_pace()
     let swap = e.swap_frames()
     let declick = to_frame(DECLICK_S, e.rate)
@@ -253,7 +259,7 @@ fn Engine.install_grid(mut e: Engine) {
                 let was = old.noted_at[cell_place(old, d.now)]
                 let bpm = e.grid.launcher.bpm()
                 if bpm != was { d.at = (d.at.to_f64() * was / bpm + 0.5).to_u64() }
-                fit_notes(mut e.grid, place, e.rate)
+                let _ = fit_notes(mut e.grid, place, e.rate, 0, 0.0)
                 e.grid.decks[k] = move d
                 continue
             }
@@ -297,7 +303,7 @@ priv fn cell_turn(mut g: Grid, track: u32, cell: u32, begin: f64, samples: [Samp
     let .Some(k) = g.launcher.cell_index(cell) else { return .Nothing }
     let c = g.clips[k]
     if c.sample == 0 {
-        fit_notes(mut g, k, rate)
+        let _ = fit_notes(mut g, k, rate, 0, 0.0)
         return .Notes(k)
     }
     tune(g, k, mut c, samples)
@@ -355,6 +361,7 @@ fn Engine.reset_grid(mut e: Engine, to: Jump) {
     e.grid.launcher.seek(to.frame)
     if to.play { e.grid.launcher.start() }
     e.grid.tempo = 0.0
+    e.grid.pace = e.grid.launcher.bpm()
     e.fit_pace()
     for d in mut e.grid.decks { d = Deck {} }
 }
@@ -475,8 +482,8 @@ priv fn Engine.command(mut e: Engine, seq: u32, action: launch.Action, grid: lau
 /// The beat of a frame of the launcher, whole if the frame is the nearest one to it.
 fn Engine.launch_beat(e: Engine, frame: u64) -> f64 {
     let paced = e.grid.launcher.tempo()
-    let per_beat = 60.0 * e.rate / if paced != 0.0 { paced } else { e.current.plan.bpm }
-    let beat = if paced != 0.0 { e.grid.launcher.beat_at(frame) } else { e.grid.launcher.song_at(frame).to_f64() / per_beat }
+    let per_beat = 60.0 * e.rate / e.grid.launcher.bpm()
+    let beat = if paced != 0.0 || e.current.plan.paces.len() > 1 { e.grid.launcher.beat_at(frame) } else { e.grid.launcher.song_at(frame).to_f64() / per_beat }
     let near = std.f64.round(beat)
     if (beat - near).abs() * per_beat <= 1.0 { near } else { beat }
 }

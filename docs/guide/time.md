@@ -64,8 +64,8 @@ menu, which also removes it. The tempo and **4/4** at the top always show and ed
 holds at the start marker. With the keyboard, open **4/4** and choose **Change within the song…**.
 
 A clip that follows the tempo is cut where the tempo changes, so that each piece plays at its own
-speed. It cannot play while the tempo slides, and the clip launcher needs one tempo for the whole
-song. Bloodline tells you when one of them is in the way.
+speed. It cannot play while the tempo slides, and Bloodline tells you when one is in the way. Loops in the
+[clip launcher](launcher.md) follow every change, also a slide.
 
 ## Make a live recording keep time
 

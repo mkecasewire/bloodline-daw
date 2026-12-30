@@ -167,17 +167,8 @@ priv fn import_meter(first: u32, changes: [(f64, u32)]) -> (Vec<session.Signatur
     (kept, off)
 }
 
-// Gives the song the changes of tempo and signature of a Live set. The clip launcher needs one of each, so where there are
-// clips for both, the arrangement keeps its tempos and the Session View stays behind. Returns whether the launcher can be used.
-fn Builder.time(mut b: Builder, set: ableton.Set) -> bool {
-    if set.tempos.is_empty() && set.signatures.is_empty() { return true }
-    let launched = set.tracks.view_of().any({ t => t.slots.view_of().any({ s => !(s.held is .Nothing) }) })
-    let arranged = set.tracks.view_of().any({ t => !t.clips.is_empty() || !t.note_clips.is_empty() })
-    if launched && (set.tempos.is_empty() || !arranged) {
-        let what = if set.tempos.is_empty() { "time signature" } else if set.signatures.is_empty() { "tempo" } else { "tempo and time signature" }
-        b.report.left_out.push("Changes of the $what, because the launcher, which holds the Session View, needs one for the whole song.")
-        return true
-    }
+// Gives the song the changes of tempo and signature of a Live set.
+fn Builder.time(mut b: Builder, set: ableton.Set) {
     if !set.tempos.is_empty() {
         let stays: Vec<(f64, f64)> = []
         for t in set.tracks { for c in t.clips { if c.tempo != 0.0 { stays.push((c.start, c.start + c.dur * c.tempo / 60.0)) } } }
@@ -196,8 +187,6 @@ fn Builder.time(mut b: Builder, set: ableton.Set) -> bool {
         if off > 0 { b.report.changed.push("${ableton.count(off, "change")} of the time signature away from a bar line: now on the nearest one.") }
         b.song.signatures = list
     }
-    if launched { b.report.left_out.push("The Session View, because the launcher needs one tempo for the whole song, and the tempo of this one changes.") }
-    !launched
 }
 
 // A clip as it lies in a song whose tempo changes. One that follows the tempo is cut where the tempo changes, because each

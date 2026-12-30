@@ -111,7 +111,7 @@ priv fn take_time(mut m: Model, song: midi.Song, at: f64, empty: bool, mut left_
             if s.beat > 0.0 { changes.push((at + s.beat, n)) } else { first = n }
         }
         let (signatures, moved) = import_meter(first, changes)
-        // The clip launcher may need the song to keep one tempo.
+        // A clip of the launcher may not be able to follow them.
         let start = tempos[0].bpm
         if m.song.set_time(tempos, signatures) { off = moved } else {
             joined = false
