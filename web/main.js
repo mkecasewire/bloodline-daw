@@ -160,7 +160,7 @@ const EFFECT = {
   leaveLate: 191,
   clicks: 194,
   soundNote: 193,
-  hearChord: 232,
+  hearChord: 245,
   tuner: 90,
   video: 80,
   drumSteps: 121,

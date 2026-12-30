@@ -12,7 +12,7 @@ priv fn Rig.chords(mut r: Rig, move msg: ChordMsg) {
 
 priv fn heard_keys(m: Model) -> Vec<u64> {
     let last: f64 = -1.0
-    for (e, x) in m.effects { if e == 232 { last = x } }
+    for (e, x) in m.effects { if e == 245 { last = x } }
     let out: Vec<u64> = []
     let rest = std.f64.max(0.0, last).to_u64()
     while rest > 0 { out.push(rest % 128); rest /= 128 }

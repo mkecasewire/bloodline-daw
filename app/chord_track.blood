@@ -5,7 +5,7 @@ namespace app;
 /// The height of the line.
 pub const CHORDS_H: f64 = 22.0
 // Asks the host to play a chord: up to six keys, each 128 times the one before it.
-priv const HEAR_CHORD: u32 = 232
+priv const HEAR_CHORD: u32 = 245
 
 pub enum ChordMsg {
     /// Shows or hides the line.
