@@ -2,7 +2,7 @@
 import { sniffFormat } from './decode.js'
 import { Engine } from './engine.js'
 import { createPreview } from './preview.js'
-import { breathe, chunks, mixPlan, planMaterial, planSamples, wholePlan } from './wasm.js'
+import { breathe, chunks, mixPlan, planMaterial, planSamples, samplesSoon, wholePlan } from './wasm.js'
 import { encodeWav, monoFiles, renderMix } from './wav.js'
 
 // Chunks on their way to the audio thread at once: enough to load quickly, few enough not to disturb playback.
@@ -22,6 +22,8 @@ const SHED = {
 }
 // Seconds the playhead runs on without a report of the engine, which come 30 times a second.
 const LONGEST_GUESS = 0.25
+// Play waits for the recordings of this many seconds. The others arrive much faster than the song plays.
+const SOON_S = 10
 // Two for each of `MAX_OUTLETS` in engine/outlets.blood.
 const SONG_CHANNELS = 32
 const NO_ENGINE = { code: 1, frame: -1, beat: 0 }
@@ -127,6 +129,8 @@ export function planSender(read, post, now = () => performance.now(), later = se
 
   return {
     update,
+    /** Whether a newer plan is held back for a moment. */
+    waits: () => waiting,
     /** Sends a whole plan, because the engine reads the same one differently now. */
     whole() {
       material = 0
@@ -149,9 +153,10 @@ export function planSender(read, post, now = () => performance.now(), later = se
  * starts or stops. `onEngineError(error)` handles a broken engine, `report(text)` other problems. `processed(id)` returns the sound of a track that ran
  * through plugins, which is not in the store. `onPlayed(track)` hears that the sound of `playStream` has ended,
  * `onLate(device, times)` that a stream of `openBus` came too late, and `onCells(any)` whether the song has launcher cells. `onRenew()` hears that
- * there is a new AudioContext, perhaps with another sample rate: whatever used the old one has to start again.
+ * there is a new AudioContext, perhaps with another sample rate: whatever used the old one has to start again. `onLoading()` hears
+ * that `loading` may have changed.
  */
-export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onPlayed = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {} }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onPlayed = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {} }) {
   let context = null
   // Another sample rate than the output's own, if `renew` got one.
   let rate
@@ -196,6 +201,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // The samples of the newest whole plan.
   let used = new Set()
   let uploads = Promise.resolve()
+  // Sample id to its token until the engine has all of it, and the last whole plan, by which the ones needed first are known.
+  const arriving = new Map()
+  let newest = null
+  // Where Play would start, in seconds.
+  let startsAt = 0
   const prefetchQueue = []
   let prefetching = 0
   const waiting = []
@@ -253,6 +263,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       if (opening === mine) opening = null
       throw error
     }))
+    onLoading()
+    mine.catch(() => {}).then(onLoading)
     return mine
   }
 
@@ -435,6 +447,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     const waitForRooms = whole && plan[11] > 0
     const hasCells = whole ? plan[19] > 0 : false
     const samples = whole ? planSamples(plan) : null
+    // The plan itself is given away below.
+    if (whole && samples.some((id) => !sent.has(id) || arriving.has(id))) newest = plan.slice()
+    const soon = whole && samplesSoon(plan, startsAt, SOON_S)
     const transfer = plan && plan.buffer instanceof ArrayBuffer && plan.byteOffset === 0 && plan.byteLength === plan.buffer.byteLength
       ? [plan.buffer]
       : []
@@ -446,20 +461,28 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       queueMicrotask(() => onCells(cells))
     }
     used = new Set(samples)
-    for (const id of used) {
+    for (const id of [...used].sort((a, b) => soon.has(b) - soon.has(a))) {
       if (sent.has(id)) continue
       const token = {}
       sent.set(id, token)
       const entry = { id, token, rate: context.sampleRate, started: false, promise: null }
       prefetchQueue.push(entry)
+      arriving.set(id, token)
       uploads = uploads
         .then(() => upload(id, () => sent.get(id) === token, entry))
         .catch((error) => report(`An audio file could not be loaded: ${error.message}`))
+        .then(() => arrived(id, token))
     }
+    if (arriving.size) onLoading()
     // Keep the old room while a newly selected file is being read from storage.
     const target = port
     if (waitForRooms) uploads.then(() => target.postMessage({ type: 'roomsReady', serial }))
     pumpPrefetch()
+  }
+
+  function arrived(id, token) {
+    if (arriving.get(id) === token) arriving.delete(id)
+    onLoading()
   }
 
   async function upload(id, current, entry) {
@@ -716,6 +739,22 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       if (port) sender.update()
     },
 
+    /**
+     * What a song that starts at `at` seconds still needs: the engine while it starts, and recordings on their way to it, as `{ key }`.
+     * With `whole` also a plan that is held back, in which something may only just have become ready.
+     */
+    loading(at, whole) {
+      startsAt = at
+      if (opening && !port) return [{ key: 'engine' }]
+      const list = []
+      if (arriving.size && newest) {
+        const soon = samplesSoon(newest, at, SOON_S)
+        for (const id of arriving.keys()) if (soon.has(id)) list.push({ key: `sample ${id}` })
+      }
+      if (whole && sender?.waits()) list.push({ key: 'plan' })
+      return list
+    },
+
     /** Where the engine is in the song now, in seconds. What is heard may be a little behind. Without reports it stands still. */
     playhead: () => ({ position: made + (playing ? Math.min(LONGEST_GUESS, (performance.now() - heardAt) / 1000) : 0), playing }),
 
@@ -724,9 +763,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       if (!port || failed || sent.has(id)) return
       const token = {}
       sent.set(id, token)
+      arriving.set(id, token)
       uploads = uploads
         .then(() => upload(id, () => sent.get(id) === token && !failed))
         .catch((error) => report(`A processed track could not be loaded: ${error.message}`))
+        .then(() => arrived(id, token))
       if (context.state === 'running') await uploads
     },
 

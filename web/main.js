@@ -38,6 +38,7 @@ import { BACKUP_FILE, chooseFile, downloads, isDue, readBackup, readSong, writeB
 import { lastBackup, openBackup } from './backup-panel.js'
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
 import { createLoading } from './loading.js'
+import { createSongLoading } from './song-loading.js'
 import { createMySounds } from './my-sounds.js'
 import { createCellTake } from './cell-take.js'
 import { createLastPlayed } from './last-played.js'
@@ -236,6 +237,8 @@ const MEASURE_FRAMES = 4096
 const READ_BYTES = 16 * MEASURE_FRAMES * WAV_FRAME
 // The limit of `midi.read`.
 const MAX_MIDI_BYTES = 32_000_000
+// A page that was paired before finds a running companion sooner than this.
+const FIND_MS = 2000
 // What `saveMidi` is asked for: everything, one track or the selected clips.
 const MIDI_NAMES = ['Bloodline song.mid', 'Bloodline track.mid', 'Bloodline clips.mid']
 // Fallback names for `saveSheet` when the project has none.
@@ -536,6 +539,7 @@ const audio = createAudio({
   },
   onEngineError: error => problems.notice('engine', error),
   onRenew: renewed,
+  onLoading: () => songLoading.check(),
 })
 const harmonies = createHarmonies({
   ui: () => ui, store, importSample, engine: loadEngine, readPlan: finishedPlan, report: show,
@@ -770,6 +774,7 @@ const mySounds = createMySounds({
   select: selectPreview,
 })
 const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: openRenders() })
+const songLoading = createSongLoading({ parts: loadingParts, tell: tellLoading, report: show })
 const freezer = createFreezer({
   app: renderCalls(),
   audio,
@@ -802,6 +807,8 @@ const controls = createControls({
   report: sendControllers,
 })
 let companionTried = false
+// Until when, in the time of `performance.now`, a song with plugins waits for the companion to be found.
+let companionBy = 0
 let liveCompanion
 let notesKept = 0
 const liveTake = createLiveTake({
@@ -1687,6 +1694,7 @@ function useCompanion(companion, list = []) {
   const had = liveCompanion
   liveCompanion = companion
   pluginTracks.use(companion, list)
+  songLoading.check()
   if (!ui) return
   if (companion) trouble('companion', '')
   if (companion?.folders) settle(sampleFolders.connected())
@@ -1698,12 +1706,36 @@ function useCompanion(companion, list = []) {
   ui.wake()
 }
 
+/** What the song still loads; see `createSongLoading`. `going` says that something was loading just before. */
+function loadingParts(from, going) {
+  // Another song is on its way.
+  if (!ui || appFailed || restoring) return []
+  const parts = [...pluginTracks.loading(), ...audio.loading(from, going)]
+  if (!liveCompanion && performance.now() < companionBy && pluginTracks.used()) parts.push({ key: 'companion' })
+  // What has just become ready is heard with the next plan, which a hidden page does not make.
+  if (going && !document.hidden && (planFrame || ui.exports.app_revision(ui.handle) !== revision)) parts.push({ key: 'plan' })
+  return parts
+}
+
+function tellLoading(left, total, slow, name) {
+  if (!ui || appFailed) return 0
+  const start = lend(ui.exports, [new TextEncoder().encode(name)], (ptr, length) => ui.exports.app_loading(ui.handle, left, total, slow ? 1 : 0, ptr, length))
+  // A song that has waited starts now, also in a hidden page.
+  if (!left) for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
+  ui.wake()
+  return start
+}
+
 function syncPlugins() {
   pluginTracks.sync()
+  // Once the engine has the plan that belongs to this.
+  queueMicrotask(songLoading.check)
   // A page that was paired before connects by itself, so that the bar tells whether the companion runs.
   if (companionTried || !plugins.known()) return
   companionTried = true
-  settle(plugins.find())
+  companionBy = performance.now() + FIND_MS
+  settle(plugins.find()).finally(() => (companionBy = 0))
+  songLoading.check()
 }
 
 /** The plan once every clip that is heard, or with `silent` every clip, is stretched and every track with plugins is processed. */
@@ -3660,6 +3692,7 @@ async function switchSong(enter) {
     forceWhole = true
     stretches.sync()
     pluginTracks.leave()
+    songLoading.forget()
     syncPlugins()
     audio.planChanged()
     midiOut.changed()

@@ -413,7 +413,7 @@ pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, va
             }
             4 => {
                 if m.clock.playing { stop(mut m, m.position()) }
-                else { play(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
+                else { m.start(.Marker) }
             }
             5 => {
                 let at = session.beats_to_seconds(m.marker, m.bpm())
