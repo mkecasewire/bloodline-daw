@@ -1,0 +1,54 @@
+namespace convolve
+
+test "a recorded sweep recovers the gain, phase and timing of a known filter" {
+    for rate in [8000.0f32, 48_000.0, 192_000.0] {
+        let .Some(x) = sweep(rate, 0.5) else { assert false; return }
+        assert x.len() == rate.to_u64() / 2
+        let echo = rate.to_u64() / 10
+        let y: Vec<f32> = Vec.filled(x.len() + echo, 0.0)
+        for i in 0..x.len() {
+            y[i] += 0.5 * x[i]
+            y[i + 1] -= 0.25 * x[i]
+            y[i + echo] += 0.125 * x[i]
+        }
+        let .Some(ir) = recover(rate, x, y) else { assert false; return }
+        assert ir.len() == echo + 1
+        for i in 0..ir.len() {
+            let want: f32 = if i == 0 { 0.5 } else if i == 1 { -0.25 } else if i == echo { 0.125 } else { 0.0 }
+            assert (ir[i] - want).abs() < 0.00002
+        }
+    }
+}
+
+test "the sweep rises in pitch and leaves headroom" {
+    let .Some(x) = sweep(8000.0, 1.0) else { assert false; return }
+    let early: u64 = 0
+    let late: u64 = 0
+    for i in 1..x.len() {
+        assert x[i].abs() <= 0.5
+        if x[i - 1] <= 0.0 && x[i] > 0.0 {
+            if i < 4000 { early += 1 } else { late += 1 }
+        }
+    }
+    // Halfway to Nyquist the swept sine has completed 500 cycles.
+    assert early == 500 && late == 1500
+}
+
+test "measurement refuses invalid rates, durations, recordings and silent excitation" {
+    for rate in [7999.0f32, 192_001.0, std.f32.INFINITY, std.f32.NAN] {
+        assert sweep(rate, 1.0).is_none()
+        assert recover(rate, [1.0], [1.0]).is_none()
+    }
+    for seconds in [0.0f64, -1.0, 10.01, std.f64.INFINITY, std.f64.NAN] {
+        assert sweep(8000.0, seconds).is_none()
+    }
+    assert recover(8000.0, [], []).is_none()
+    assert recover(8000.0, [0.0], [1.0]).is_none()
+    assert recover(8000.0, [1.0, 0.0], [1.0]).is_none()
+    assert recover(8000.0, [1.0], Vec.filled<f32>(80_001, 0.0)).is_none()
+    assert recover(8000.0, [1.0e-7], [1.0]).is_none()
+    for bad in [std.f32.NAN, std.f32.INFINITY, std.f32.MAX, LIMIT * 2.0] {
+        assert recover(8000.0, [1.0], [bad]).is_none()
+        assert recover(8000.0, [bad], [1.0]).is_none()
+    }
+}
