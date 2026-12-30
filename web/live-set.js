@@ -36,7 +36,7 @@ export async function unpackSet(file) {
 const split = (path) => path.normalize('NFC').split('/').filter(Boolean)
 
 /** Other songs have a `vocals.wav` too, so a file found by its name alone must also have the size the set gives. */
-const trusted = (file, matched, size) => matched > 1 || !size || file.size === size
+const trusted = (file, matched, size) => matched > 1 || file.size === size
 
 /** Looks for each wanted `{ path, size }` in a folder handle by the end of its path, longest first. */
 export async function findInFolder(folder, wanted) {
@@ -54,6 +54,9 @@ export async function findInFolder(folder, wanted) {
   }
   return found
 }
+
+/** Asks the companion app for each file by the path the set gives. */
+export const findOnComputer = (companion, wanted) => Promise.all(wanted.map(({ path }) => companion.file(path).catch(() => undefined)))
 
 async function openPath(folder, names) {
   try {

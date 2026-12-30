@@ -6,7 +6,11 @@ export const COMPANION_URL = 'ws://127.0.0.1:47813/'
 const HEAD = 48
 // Of a note, and of a point of a setting's course.
 const NOTE = 16
+// Bytes of a file in one answer.
+const PART = 256 * 1024
 const [AUDIO, STATE, VST2_STATE] = [1, 2, 3]
+// Parts of a file on their way at once.
+const PARTS = 4
 const GONE = 'The companion app has stopped.'
 
 /**
@@ -86,6 +90,10 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     notes: !!hello.notes,
     /** Whether it lists the settings of plugins and moves them. Earlier versions do not. */
     settings: !!hello.settings,
+    /** Whether it passes the bend and modulation wheels on to instruments. */
+    wheels: !!hello.wheels,
+    /** Whether it reads the audio files that a song names. Earlier versions do not. */
+    files: !!hello.files,
     /** The companion shows a code for the user to type into the page. */
     async showCode() {
       await ask('pair')
@@ -168,6 +176,32 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
         left: new Float32Array(data, HEAD, frames),
         right: new Float32Array(data, HEAD + frames * 4, frames),
         count: new DataView(data).getUint32(40, true),
+      }
+    },
+    /**
+     * An audio file of this computer by its whole path, with what an import uses of a `File`. It is read only when it is
+     * needed. Rejects if there is none that the companion may read.
+     */
+    async file(path) {
+      const { size } = await ask(`look ${path}`)
+      return {
+        name: path.split(/[\\/]/).at(-1),
+        size,
+        async arrayBuffer() {
+          const bytes = new Uint8Array(size)
+          let next = 0
+          const read = async () => {
+            while (next < size) {
+              const at = next
+              next += PART
+              const part = new Uint8Array(await ask(`read ${at} ${path}`), HEAD)
+              if (part.length !== Math.min(PART, size - at)) throw new Error('The file has changed.')
+              bytes.set(part, at)
+            }
+          }
+          await Promise.all(Array.from({ length: PARTS }, read))
+          return bytes.buffer
+        },
       }
     },
     /** A port for the sound of an instrument that is played by hand, through the plugins with these numbers. */
