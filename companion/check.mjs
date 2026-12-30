@@ -1,23 +1,19 @@
-// Drives a built companion from the outside. Needs Node 22, and plugins that are installed where Windows looks for them.
-// Usage: node companion/check.mjs BloodlineCompanion.exe [plugin name]
-// Elsewhere than on Windows, WINE names the program that runs it. It pairs a page of its own and leaves that pairing behind.
+// Drives a built companion from the outside. Needs Node 22, and plugins that are installed where the system looks for them.
+// Usage: node companion/check.mjs <program> [plugin name]
+// What differs between systems is in test/. WINE names the program that runs a Windows program elsewhere. It pairs a page of its own and leaves that pairing behind.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
-import { userInfo } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { connectCompanion } from '../web/companion.js'
 import { clockIn, clockOf } from '../web/plugin-clock.js'
 
 const [exe, wanted = 'Rude'] = process.argv.slice(2)
-const { WINE } = process.env
-const drive = join(process.env.WINEPREFIX ?? join(process.env.HOME ?? '', '.wine'), 'drive_c')
-const run = (program, ...words) => (WINE ? [WINE, [program, ...words]] : [program, words])
+const system = await import(`./test/${process.env.WINE ? 'windows' : ({ win32: 'windows', darwin: 'mac' }[process.platform] ?? 'linux')}.mjs`)
+assert.ok(system.start, 'the companion cannot be checked on this system yet')
 // As on a computer where no page has asked for Live sets or folders yet.
-for (const kept of ['sets.txt', 'folders.txt'])
-  rmSync(join(WINE ? join(drive, 'users', userInfo().username, 'AppData/Local') : process.env.LOCALAPPDATA, 'Bloodline Companion', kept), { force: true })
-const app = spawn(...run(exe, '--log'), { stdio: ['ignore', 'pipe', 'ignore'] })
+for (const kept of ['sets.txt', 'folders.txt']) rmSync(join(system.data, kept), { force: true })
+const app = system.start(exe)
 process.on('exit', () => app.kill())
 let codes = []
 app.stdout.on('data', (text) => codes.push(...String(text).matchAll(/code (\d{6})/g)))
@@ -88,8 +84,8 @@ assert.equal(elsewhere.paired, false)
 elsewhere.end()
 step('pairing gives a key that works for one address only')
 
-// ---- Audio files that a song names. `shown` is the path of `folder` in Windows.
-const [folder, shown] = process.env.WINE ? [join(process.env.WINEPREFIX ?? join(process.env.HOME, '.wine'), 'drive_c', 'bloodline-check'), 'C:/bloodline-check'] : [join(process.env.TEMP, 'bloodline-check'), join(process.env.TEMP, 'bloodline-check')]
+// ---- Audio files that a song names. The companion knows `folder` as `shown`.
+const [folder, shown] = system.files
 rmSync(folder, { recursive: true, force: true })
 mkdirSync(join(folder, 'Ünï  ᴄʟᴀᴘ'), { recursive: true })
 const wave = Buffer.alloc(700_001, 'abcdefg')
@@ -99,10 +95,10 @@ for (const [name, data] of [['Ünï  ᴄʟᴀᴘ/{kick} 1.WAV', wave], ['secret.
 const kick = await companion.file(audioPath)
 assert.deepEqual([kick.name, kick.size], ['{kick} 1.WAV', wave.length])
 assert.ok(wave.equals(Buffer.from(await kick.arrayBuffer())))
-assert.equal((await companion.file(audioPath.replace(/^\w/, 'Q'))).size, wave.length, 'the drive has another letter now')
+assert.equal((await companion.file(system.moved(audioPath))).size, wave.length, 'the drive has another letter now')
 const refusals = new Set()
 for (const path of [`${shown}/secret.txt`, `${shown}/secret.wav`, `${shown}/small.wav`, `${shown}/no.wav`, shown, `${shown}/Ünï  ᴄʟᴀᴘ/../Ünï  ᴄʟᴀᴘ/{kick} 1.WAV`,
-  `${audioPath}:x.wav`, `${audioPath}\n`, '//127.0.0.1/c$/x.wav', '\\\\?\\C:\\x.wav', 'C:x.wav', 'C:/CON.wav', '', 'x'.repeat(9000)])
+  ...system.wrong(audioPath), '', 'x'.repeat(9000)])
   await companion.file(path).then(() => assert.fail(`${path} was read`), (error) => refusals.add(error.message))
 assert.deepEqual([...refusals], ['There is no such audio file on this computer'])
 const stranger = await connectCompanion({ Socket: page })
@@ -111,8 +107,8 @@ stranger.end()
 rmSync(folder, { recursive: true })
 step('audio files are read by their path, and nothing else is')
 
-// ---- Live sets. The search leaves out the folder for passing files, so these lie at the root of a drive.
-const [setsFolder, setsShown] = process.env.WINE ? [`${folder}-sets`, 'C:/bloodline-check-sets'] : ['C:/bloodline-check-sets', 'C:/bloodline-check-sets']
+// ---- Live sets
+const [setsFolder, setsShown] = system.sets
 const setPath = `${setsShown}/Söng Project/Söng {1}.als`
 const set = Buffer.concat([Buffer.from([0x1f, 0x8b]), Buffer.alloc(300_000, 'x')])
 rmSync(setsFolder, { recursive: true, force: true })
@@ -120,7 +116,7 @@ for (const inside of ['Söng Project', 'AppData']) mkdirSync(join(setsFolder, in
 for (const name of ['Söng Project/Söng {1}.als', 'Söng Project/notes.txt', 'AppData/Hidden.als']) writeFileSync(join(setsFolder, name), set)
 writeFileSync(join(setsFolder, 'fake.als'), 'a password, not a set')
 // The music folder comes first, however deep a set is in there, and then what lies high on a drive before what lies deep.
-const musicFolder = join(WINE ? join(drive, 'users', userInfo().username) : process.env.USERPROFILE, 'Music/bloodline-check')
+const musicFolder = join(system.music, 'bloodline-check')
 const [inMusic, high, deep] = ['bloodline-check/1/2/3/4/5/Music.als', 'high.als', '0/1/2/3/4/5/6/deep.als']
 rmSync(musicFolder, { recursive: true, force: true })
 for (const path of [join(musicFolder, '..', inMusic), join(setsFolder, high), join(setsFolder, deep)]) {
@@ -128,7 +124,7 @@ for (const path of [join(musicFolder, '..', inMusic), join(setsFolder, high), jo
   writeFileSync(path, set)
 }
 assert.ok(companion.sets)
-const press = (what) => new Promise((resolve) => spawn(...run(join(dirname(exe), 'Answer.exe'), what)).on('exit', (code) => resolve(assert.equal(code, 0, `nothing to press: ${what}`))))
+const press = (what) => system.press(exe, what)
 const refused = /may not look for sets/
 const nobody = () => assert.fail('nothing may be listed')
 let asked = 0
@@ -190,7 +186,7 @@ await assert.rejects(stranger3.chooseFolder(), /not paired/)
 stranger3.end()
 const [nothing, second2] = await Promise.all([companion.chooseFolder(), assert.rejects(companion.chooseFolder(), /already asking/), press('cancel')])
 assert.deepEqual([nothing, second2], [undefined, undefined])
-const [packs] = await Promise.all([companion.chooseFolder(), press(`${nearShown}/Packs`.replaceAll('/', '\\'))])
+const [packs] = await Promise.all([companion.chooseFolder(), press(system.native(`${nearShown}/Packs`))])
 assert.equal(packs.name, 'Packs')
 assert.match(packs.id, /^[0-9a-f]{32}$/)
 const listed = []
@@ -460,16 +456,11 @@ guesser.end()
 step('five wrong codes end pairing for a while')
 
 // ---- Started by its address, as the page does it, with words behind it that must not matter
-const windows = (...words) => new Promise((resolve) => spawn(...run(...words), { stdio: 'ignore' }).on('exit', resolve))
-const quit = () => windows('taskkill', '/f', '/im', basename(exe))
-await quit()
+await system.quit(exe)
 await until(async () => !(await connectCompanion({ Socket: page })))
-// Wine does not look at addresses that are registered for one user.
-const address = 'Software\\Classes\\bloodline-companion'
-if (WINE) await windows('reg', 'copy', `HKCU\\${address}`, `HKLM\\${address}`, '/s', '/f')
-await windows('cmd', '/c', 'start', 'bloodline-companion:--helper')
+await system.visit('bloodline-companion:--helper')
 const again = await until(() => connectCompanion({ Socket: page }))
 again.end()
-await quit()
+await system.quit(exe)
 step('the address that it registers starts it')
 process.exit()
