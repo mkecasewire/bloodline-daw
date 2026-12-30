@@ -1270,6 +1270,8 @@ export async function start(opts = {}) {
     // Bloodline: fingers and pens. The app says what is where, touch.js what the fingers mean.
     const gesture = gestures()
     let using = 'mouse', holding = 0
+    // Whether a finger or a pen holds something. Until it lets go, nothing else moves the pointer of the app.
+    let held = false
     const at = e => {
       const pt = readPoint(e)
       return pt && { x: pt[0] / 16, y: pt[1] / 16 }
@@ -1311,6 +1313,8 @@ export async function start(opts = {}) {
       for (const [name, x, y, a, b] of actions) {
         if (tornDown || ui.dead) return
         const [px, py] = [Math.round(x * 16), Math.round(y * 16)]
+        if (name === 'down') held = true
+        else if (name === 'up' || name === 'cancel') held = false
         const mods = name === 'cancel' ? 0 : modBits(e) | ui.exports.app_held(ui.handle)
         if (name === 'down') {
           focusSurface(send(ev.down, mods | (e.button === 2 ? 1 << 16 : 0), px, py), e.target)
@@ -1336,7 +1340,8 @@ export async function start(opts = {}) {
       if (!pt) return true
       const pen = e.pointerType === 'pen'
       const event = { type, id: e.pointerId, ...pt, t: e.timeStamp, pen, wide: Math.max(e.width || 0, e.height || 0) }
-      if (type === 'down') {
+      // Another finger or a palm beside one that holds something says nothing about the pointer in use.
+      if (type === 'down' && (pen || !held)) {
         stopGlide()
         if (pen) tell('pen', pt.x, pt.y)
         event.zone = pen ? ZONE.hold : zoneAt(pt.x, pt.y)
@@ -1346,7 +1351,7 @@ export async function start(opts = {}) {
       }
       act(gesture(event), e)
       // Nothing stays lit where the finger was.
-      if (e.pointerType === 'touch' && (type === 'up' || type === 'cancel') && !tornDown) send(ev.move, 0, -16, -16)
+      if (e.pointerType === 'touch' && (type === 'up' || type === 'cancel') && !held && pointer === null && !tornDown) send(ev.move, 0, -16, -16)
       return true
     }
     // Safari zooms the page although the surface forbids it.
@@ -1402,6 +1407,7 @@ export async function start(opts = {}) {
       // Bloodline: a pen that is only near moves the pointer as the mouse does.
       if (isTouch(e) && (e.pointerType === 'touch' || e.buttons)) { touched('move', e); return }
       if (e.pointerType === 'pen') gesture({ type: 'move', id: -1, x: 0, y: 0, t: e.timeStamp, pen: true })
+      if (held) return
       if (using !== (isTouch(e) ? e.pointerType : 'mouse') && at(e)) tell(isTouch(e) ? e.pointerType : 'mouse', at(e).x, at(e).y)
       if (!e.isPrimary || (pointer !== null && e.pointerId !== pointer)) return
       // Bloodline: one step per animation frame.
@@ -1411,7 +1417,7 @@ export async function start(opts = {}) {
       nextFrame()
     })
     listen(surface, 'pointerup', e => { if (!touched('up', e)) onPointerUp(e) })
-    listen(surface, 'pointerleave', () => { if (pointer === null) send(ev.move, 0, -16, -16) })
+    listen(surface, 'pointerleave', () => { if (pointer === null && !held) send(ev.move, 0, -16, -16) })
     listen(surface, 'lostpointercapture', onPointerCancel)
     listen(surface, 'pointercancel', e => { if (!touched('cancel', e)) onPointerCancel(e) })
     listen(surface, 'wheel', e => {
@@ -1501,7 +1507,7 @@ export async function start(opts = {}) {
         syncKeyMode()
       }
     })
-    listen(window, 'blur', () => { releasePointer(); gesture({ type: 'cancel' }); clearTimeout(holding); stopGlide(); send(ev.cancel) })
+    listen(window, 'blur', () => { releasePointer(); gesture({ type: 'cancel' }); held = false; clearTimeout(holding); stopGlide(); send(ev.cancel) })
     observer = new ResizeObserver(resize)
     observer.observe(surface)
     listen(window, 'resize', resize)

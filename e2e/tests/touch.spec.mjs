@@ -64,6 +64,51 @@ async function scrollsAndZooms(page) {
   expect((await chords(page).evaluateAll((all) => all.map((x) => x.ariaLabel))).every((name) => names.includes(name))).toBe(true)
 }
 
+test.describe('beside what holds a clip', () => {
+  test.use({ viewport: { width: 1024, height: 768 } })
+  const lead = (page) => named(page, 'Lead, audio clip on Lead, bar 9 beat 1 to bar 13 beat 1')
+  const moved = (page) => named(page, 'Lead, audio clip on Lead, bar 8 beat 1 to bar 12 beat 1')
+  const steps = [5, 10, 15, 20]
+
+  test('another finger that touches and lifts moves nothing, nor does the mouse', async ({ page }) => {
+    const clip = await lead(page).boundingBox()
+    const [x, y] = [clip.x + 60, clip.y + 7]
+    const touch = (type, ...points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([id, x, y]) => ({ id, x, y })) })
+    await touch('touchStart', [0, x, y])
+    for (const by of steps) await touch('touchMove', [0, x - by, y])
+    await expect(moved(page)).toBeAttached()
+    await touch('touchStart', [0, x - 20, y], [1, 700, 600])
+    await touch('touchEnd', [1, 700, 600])
+    await page.waitForTimeout(200)
+    await expect(moved(page)).toBeAttached()
+    await page.mouse.move(700, 500)
+    await page.waitForTimeout(200)
+    await touch('touchEnd')
+    await expect(moved(page)).toBeAttached()
+  })
+
+  test('a palm beside the pen moves nothing and shows nothing', async ({ page }) => {
+    const clip = await lead(page).boundingBox()
+    const [x, y] = [clip.x + 60, clip.y + 7]
+    const pen = (type, x, buttons = 1) => cdp.send('Input.dispatchMouseEvent', { type, x, y, button: buttons ? 'left' : 'none', buttons, clickCount: 1, pointerType: 'pen' })
+    const palm = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
+    await pen('mouseMoved', x, 0)
+    await pen('mousePressed', x)
+    for (const by of steps) await pen('mouseMoved', x - by)
+    await expect(moved(page)).toBeAttached()
+    // Where the place of the clip would show beside a finger.
+    const shown = () => page.screenshot({ clip: { x: 600, y: 480, width: 200, height: 160 } })
+    const before = await shown()
+    await palm('touchStart', { id: 5, x: 700, y: 600 })
+    await page.waitForTimeout(200)
+    expect((await shown()).equals(before)).toBe(true)
+    await palm('touchEnd')
+    await page.waitForTimeout(200)
+    await pen('mouseReleased', x - 20)
+    await expect(moved(page)).toBeAttached()
+  })
+})
+
 for (const [width, height] of [[768, 1024], [1024, 768]]) {
   test.describe(`tablet, ${width} by ${height}`, () => {
     test.use({ viewport: { width, height } })
