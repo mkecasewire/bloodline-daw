@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Turn what is open with the knobs of your controller.** Turn eight knobs once, and from then on they move the main settings of the
+  instrument or effect in front of you. Numbers in the panel show which knob does what.
+  [Knobs of a controller follow the open panel…](app) Read more in [Play an instrument](playing.md).
 - **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
   same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
 - **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the

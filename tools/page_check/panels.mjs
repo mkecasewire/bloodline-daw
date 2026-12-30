@@ -7,7 +7,7 @@ import { textFaults, watchText } from './text.mjs'
 
 /**
  * A line is a name and the steps to it. A step is a command of the search (Ctrl+K), `{ click }` for a control by its name,
- * `audio` or `notes` for selecting a clip of that kind, or `{ press }` for a key. Escape closes the panel;
+ * `audio` or `notes` for selecting a clip of that kind, `{ press }` for a key, or `{ run }` for a script in the page. Escape closes the panel;
  * `after` has the steps that are needed besides.
  */
 const audio = { name: 'Drums', about: 'Clip at' }
@@ -17,6 +17,19 @@ const effect = (name, on = '') => ({ name: `effect ${name}`, open: [audio, `Add 
 const instrument = (name) => ({ name: `instrument ${name}`, open: [notes, `Use instrument: ${name}`, 'Instrument of the track'] })
 const panel = (name, ...open) => ({ name, open })
 const toggled = (name, ...open) => ({ name, open, after: [open.at(-1)] })
+
+// A box with eight knobs, which this computer lacks. `turnBox(n)` turns one of them.
+const midiBox = `(() => {
+  const ports = []
+  navigator.requestMIDIAccess = async () => {
+    const port = { id: 'box', name: 'Eight knobs', state: 'connected', connection: 'open', onmidimessage: null, close: async () => {} }
+    ports.push(port)
+    return { inputs: new Map([['box', port]]), outputs: new Map(), onstatechange: null }
+  }
+  window.turnBox = (n) => { for (let v = 60; v < 66; v++) for (const port of ports) port.onmidimessage?.({ data: Uint8Array.of(0xb0, n, v) }) }
+})()`
+const turned = [{ run: midiBox }, 'Knobs of a controller follow the open panel…', { run: 'for (let n = 20; n < 28; n++) turnBox(n)' }]
+const forgotten = ['Preferences: Controllers', { click: 'Forget them' }, { click: 'Disconnect' }]
 
 export const PANELS = [
   panel('arrangement'),
@@ -53,6 +66,9 @@ export const PANELS = [
   panel('match a song', 'Match a song…'),
   panel('templates', 'New from template…'),
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
+  { name: 'knobs being turned', open: [...turned.slice(0, 2), { run: 'turnBox(20)' }], after: ['Preferences: Controllers', { click: 'Disconnect' }] },
+  { name: 'knobs that follow', open: turned, after: forgotten },
+  { name: 'instrument with knobs', open: [...turned, { press: 'Escape' }, notes, 'Instrument of the track'], after: forgotten },
   panel('guide', 'Guide'),
   panel('what is new', 'What is new'),
   panel('shortcuts', 'Keyboard and mouse shortcuts'),
@@ -144,7 +160,8 @@ async function find(page, name, about = '', within = 'body', wait = 5000) {
 }
 
 async function step(page, what) {
-  if (what.press) await page.press(what.press, what.modifiers)
+  if (what.run) await page.run(what.run)
+  else if (what.press) await page.press(what.press, what.modifiers)
   else if (what.type) {
     await page.press('a', 2)
     await page.type(what.type)

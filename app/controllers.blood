@@ -167,23 +167,20 @@ pub fn draw_controllers_page(mut v: ui.View<Msg>, m: Model, w: f64, text_x: f64,
             write(mut v, "Connect a MIDI knob box or Mackie Control desk to move the mix.", text_x, 38.0, content_w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             write(mut v, "MIDI is asked for when you connect. Assignments stay here.", text_x, 56.0, content_w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             placed(mut v, "connect", text_x, 82.0) { mut v => button(mut v, "press", "Connect", .On, 100.0, 26.0, false, Msg.Controllers { msg: .Connect }) }
-            draw_assigned(mut v, c, text_x, pages_w, w, 124.0)
+            v.stack("list", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_assigned(mut v, c, text_x, pages_w, w, 124.0) }
         }
         .Refused => {
             let reason = if c.error.is_empty() { "Could not access MIDI devices. Check MIDI permission for this site." } else { c.error }
             write(mut v, reason, text_x, 38.0, content_w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             placed(mut v, "retry", text_x, 66.0) { mut v => button(mut v, "press", "Try again", .On, 100.0, 26.0, false, Msg.Controllers { msg: .Connect }) }
-            draw_assigned(mut v, c, text_x, pages_w, w, 108.0)
+            v.stack("list", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_assigned(mut v, c, text_x, pages_w, w, 108.0) }
         }
         .Connected | .Learning => {
             if c.state is .Learning {
                 let target = if c.learning.is_empty() { "the selected control" } else { c.learning }
                 write(mut v, learning_text(c, target), text_x, 38.0, content_w, 14.0, TEXT, ui.Font.sized(11.0, 0))
-                placed(mut v, "cancel", text_x, 62.0) { mut v => button(mut v, "press", "Cancel learn", .Plain, 110.0, 24.0, false, Msg.Controllers { msg: .CancelLearn }) }
-                draw_knobs_done(mut v, m, text_x + 118.0, 62.0)
             } else {
-                write(mut v, "Connected. Right-click a volume or pan slider, a cell, Capture or Play to assign.", text_x, 38.0, content_w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-                placed(mut v, "disconnect", text_x, 62.0) { mut v => button(mut v, "press", "Disconnect", .Plain, 100.0, 24.0, false, Msg.Controllers { msg: .Disconnect }) }
+                write(mut v, "Right-click a volume, a pan, a cell, Capture or Play to assign it.", text_x, 38.0, content_w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             }
             if !c.error.is_empty() {
                 write(mut v, c.error, text_x, 90.0, content_w, 14.0, RED, ui.Font.sized(11.0, 0))
@@ -210,6 +207,13 @@ pub fn draw_controllers_page(mut v: ui.View<Msg>, m: Model, w: f64, text_x: f64,
             let paired = c.pair_in > 0 && c.pair_out > 0
             let in_label = if c.draft_in > 0 && (c.draft_in - 1).to_u64() < c.inputs.len() { c.inputs[(c.draft_in - 1).to_u64()] } else { "Pick input" }
             let out_label = if c.draft_out > 0 && (c.draft_out - 1).to_u64() < c.outputs.len() { c.outputs[(c.draft_out - 1).to_u64()] } else { "Pick output" }
+            // Text painted after a control does not show.
+            if c.state is .Learning {
+                placed(mut v, "cancel", text_x, 62.0) { mut v => button(mut v, "press", "Cancel learn", .Plain, 110.0, 24.0, false, Msg.Controllers { msg: .CancelLearn }) }
+                draw_knobs_done(mut v, m, text_x + 118.0, 62.0)
+            } else {
+                placed(mut v, "disconnect", text_x, 62.0) { mut v => button(mut v, "press", "Disconnect", .Plain, 100.0, 24.0, false, Msg.Controllers { msg: .Disconnect }) }
+            }
             placed(mut v, "desk", text_x, y) { mut v =>
                 v.row("row", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
                     button(mut v, "in", in_label, .Plain, 118.0, 24.0, false, Msg.Controllers { msg: .PickIn })
@@ -219,9 +223,9 @@ pub fn draw_controllers_page(mut v: ui.View<Msg>, m: Model, w: f64, text_x: f64,
                 }
             }
             y += 32.0
-            draw_knobs(mut v, m, text_x, y, content_w)
+            v.stack("follow", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_knobs(mut v, m, text_x, y, content_w) }
             y += knobs_h(m)
-            draw_assigned(mut v, c, text_x, pages_w, w, y)
+            v.stack("list", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_assigned(mut v, c, text_x, pages_w, w, y) }
         }
     }
 }

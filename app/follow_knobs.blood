@@ -282,7 +282,7 @@ priv const FIRST_KNOB: str = "knob 1 of 8"
 pub fn learning_text(c: Controllers, target: str) -> str {
     if c.learn_key == "knobs" { "Turn $target a little to the right. Nothing in the song changes yet." }
     else if c.learn_key.starts_with("pad.") { "Press the button for ${target}." }
-    else { "Move a knob or fader for ${target}. The first move binds and changes nothing." }
+    else { "Move a knob or fader for ${target}. Nothing changes yet." }
 }
 
 priv fn knobs_msg(msg: KnobsMsg) -> Msg { Msg.Controllers { msg: .Knobs { msg } } }
@@ -296,6 +296,9 @@ pub fn draw_knobs(mut v: ui.View<Msg>, m: Model, x: f64, y: f64, w: f64) {
         else if k.count == 1 { "One knob moves the instrument or effect that is open." }
         else { "${k.count} knobs move the instrument or effect that is open." }
     write(mut v, text, x, y + 18.0, w, 14.0, DIM_TEXT, small)
+    let titles = ["A knob takes over", "First on the knobs", "Other settings"]
+    // Text painted after a control does not show.
+    if k.count > 0 { for i in 0..3u64 { write(mut v, titles[i], x, y + 74.0 + 28.0 * i.to_f64(), 110.0, 14.0, TEXT, small) } }
     placed(mut v, "knobs", x, y + 38.0) { mut v =>
         v.row("row", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
             button(mut v, "learn", if k.count == 0 { "Turn them now" } else { "Turn them again" }, if k.count == 0 { .On } else { .Plain }, 110.0, 24.0, false, knobs_msg(.Learn))
@@ -307,10 +310,8 @@ pub fn draw_knobs(mut v: ui.View<Msg>, m: Model, x: f64, y: f64, w: f64) {
         ("over", "At the present value", "From where it is", k.from_here, .TakeOver { from_here: false }, .TakeOver { from_here: true })
         ("first", "Settings", "Macros of the track", k.macros_first, .MacrosFirst { on: false }, .MacrosFirst { on: true })
     ]
-    let titles = ["A knob takes over", "First on the knobs"]
     for i in 0..2u64 {
         let (key, one, other, second, take_one, take_other) = choices[i]
-        write(mut v, titles[i], x, y + 74.0 + 28.0 * i.to_f64(), 110.0, 14.0, TEXT, small)
         placed(mut v, key, x + 116.0, y + 69.0 + 28.0 * i.to_f64()) { mut v => group(mut v, "choice") { mut v =>
             button(mut v, "one", one, if second { .Plain } else { .On }, 124.0, 22.0, true, knobs_msg(take_one))
             v.describe(if second { ui.SELECTABLE } else { ui.SELECTABLE | ui.SELECTED }, titles[i])
@@ -318,7 +319,6 @@ pub fn draw_knobs(mut v: ui.View<Msg>, m: Model, x: f64, y: f64, w: f64) {
             v.describe(if second { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, titles[i])
         } }
     }
-    write(mut v, "Other settings", x, y + 130.0, 110.0, 14.0, TEXT, small)
     placed(mut v, "turns", x + 116.0, y + 125.0) { mut v =>
         v.row("row", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
             button(mut v, "back", "Button for previous…", .Plain, 124.0, 24.0, false, knobs_msg(.LearnTurn { on: false }))
