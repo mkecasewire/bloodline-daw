@@ -569,6 +569,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       sendLive({ type: 'wheels', track, bend, modulation, pressure })
     },
 
+    /** Tells an instrument about the sustain pedal, from 0 to 1. See `bl_pedal`. */
+    pedal(track, value) {
+      sendLive({ type: 'pedal', track, value })
+    },
+
     /**
      * Until `onPlayed`, `live` plays this track through a stream of the companion: `{ track, port, bpm, beatsPerBar, held, wheels, lanes }`,
      * as in `PlayedStream`. There is one at a time.

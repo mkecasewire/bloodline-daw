@@ -7,7 +7,8 @@ const SHORTEST_MS = 150
  * Sends the notes of MIDI keyboards and computer keys to one track.
  *
  * `play(track, pitch, velocity, on)` makes the sound. `wheels(track, bend, modulation, pressure)` sets bend (−1 to 1),
- * modulation and the pressure of the held keys (0 to 1) for the whole track. `onNote({ type, pitch, velocity, time, track, source })` hears
+ * modulation and the pressure of the held keys (0 to 1) for the whole track. `pedal(track, value)` tells an instrument about the sustain
+ * pedal (0 to 1), which holds the notes here. `onNote({ type, pitch, velocity, time, track, source })` hears
  * every note that was sent, with its time in seconds on the audio clock of `context`; `type` is `on` or `off`. A pitch held
  * on several keyboards is one note, which ends with the last of them. `onWheels({ bend, modulation, pressure, time })` hears every
  * move of the wheels in the same way. `onKeys({ octave, velocity })` hears
@@ -15,7 +16,7 @@ const SHORTEST_MS = 150
  * and `report(text)` about problems. `taken(deviceId, data)` says that a press is not a note but for a control.
  * Create it before the UI host, so that a key that is a note never becomes a shortcut.
  */
-export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys, onDevices, onGone = () => {}, report, taken }) {
+export function createLivePlay({ context, play, wheels, pedal = () => {}, onNote, onWheels, onKeys, onDevices, onGone = () => {}, report, taken }) {
   let track = 0
   // Pitch to the keyboards that hold it, for the notes that sound.
   const held = new Map()
@@ -31,6 +32,7 @@ export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys
   }
 
   function control({ type, value, time, deviceId }) {
+    if (type === 'sustain' && track) pedal(track, value)
     const wheel = { pitchBend: bend, modulation, pressure }[type]
     if (!track || !wheel) return
     wheel.device = deviceId

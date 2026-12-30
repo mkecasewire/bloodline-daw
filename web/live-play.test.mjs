@@ -13,13 +13,14 @@ function rig(t) {
   names.forEach((name, i) => Object.defineProperty(globalThis, name, { configurable: true, value: globals[i] }))
   const played = []
   const notes = []
-  const seen = { keys: [], devices: [], problems: [], wheels: [], moves: [], gone: [] }
+  const seen = { keys: [], devices: [], problems: [], wheels: [], pedal: [], moves: [], gone: [] }
   // The context's clock is a second behind that of the page.
   const context = { state: 'running', currentTime: 0, getOutputTimestamp: () => ({ contextTime: 1, performanceTime: 2000 }) }
   const live = createLivePlay({
     context,
     play: (...note) => played.push(note.join(' ')),
     wheels: (...values) => seen.wheels.push(values),
+    pedal: (...values) => seen.pedal.push(values),
     onNote: (note) => notes.push(note),
     onWheels: (move) => seen.moves.push(move),
     onKeys: (keys) => seen.keys.push(keys),

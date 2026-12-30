@@ -783,6 +783,7 @@ const livePlay = createLivePlay({
   context: audio.context,
   play: (...note) => midiOut.play(...note) || pluginTracks.play(...note) || audio.live(...note),
   wheels: (...turn) => midiOut.wheels(...turn) || audio.wheels(...turn),
+  pedal: (...step) => audio.pedal(...step),
   onNote(note) {
     ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
     ui.exports.app_step_note?.(ui.handle, note.pitch, note.velocity ?? 0, note.type === 'on')

@@ -146,7 +146,7 @@ test "recordings come in pieces, as 16 or 24 bits, and know their other side" {
 
 test "wrong kinds of file and false sizes are refused" {
     assert open_sf2(std.bytes.of_str("a text, not a bank")).err() == .Some(Error.NotSf2)
-    assert open_sf2(file_of(parts(), 3, false)).err() == .Some(Error.Compressed)
+    assert open_sf2(file_of(parts(), 4, false)).err() == .Some(Error.NotSf2)
     let bytes = file_of(parts(), 2, false)
     // The recordings claim 4 GB.
     let at = std.bytes.find(bytes, 0, bytes.len(), std.bytes.of_str("smpl"))

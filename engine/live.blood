@@ -52,6 +52,7 @@ fn Player.forget_live(mut p: Player) {
     p.live = [false; 128]
     p.live_keys = 0
     let _ = p.instrument.wheels(0.0, 0.0, 0.0)
+    p.instrument.lift_pedal()
 }
 
 /// Whether a key is held by hand, so the ringing after a stop has no end yet.
@@ -67,6 +68,29 @@ pub fn Engine.wheels(mut e: Engine, track: u32, bend: f64, modulation: f64, pres
     if slot == NO_UNIT { return false }
     if e.players[slot].stale { e.players[slot].drain() }
     e.players[slot].instrument.wheels(bend, modulation, pressure)
+}
+
+/// Moves the sustain pedal of a live instrument, from 0 to 1. What it starts is heard from the next block on, also in a stopped song.
+pub fn Engine.pedal(mut e: Engine, track: u32, value: f64) -> bool {
+    if !(value >= 0.0 && value <= 1.0) { return false }
+    let .Some(i) = e.current.strips.view_of().find_index({ s => s.id == track.to_u64() }) else { return false }
+    let slot = e.current.players[i]
+    if slot == NO_UNIT { return false }
+    if e.players[slot].stale { e.players[slot].drain() }
+    let rested = !e.players[slot].instrument.active()
+    let _ = e.players[slot].instrument.pedal(value)
+    if rested && e.players[slot].instrument.active() && e.current.plan.tracks[i].audible {
+        if !e.live() { e.ring() } else if e.fade.target == 0.0 { e.end_fade() }
+    }
+    true
+}
+
+/// The sustain pedal of a live instrument from 0 to 1, for sounds of its own. It holds no notes.
+@export("bl_pedal")
+pub fn bl_pedal(handle: u64, track: u32, value: f64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.pedal(track, value)
 }
 
 /// Live pitch bend from −1 to 1, modulation and pressure from 0 to 1. Invalid input leaves the controls alone.

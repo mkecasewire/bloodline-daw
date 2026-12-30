@@ -197,3 +197,89 @@ test "numbers at the edge of what a file may hold give finite sound" {
         }
     }
 }
+
+test "shelves turn their side up or down and leave the other" {
+    for (kind, hz, want) in [
+        (multisample.FilterKind.LowShelf, 60.0f64, 0.5f64), (.LowShelf, 12_000.0, 1.0), (.HighShelf, 60.0, 1.0), (.HighShelf, 12_000.0, 0.5)
+        // Half of the decibels at the cutoff.
+        (.LowShelf, 1000.0, 0.7071), (.HighShelf, 1000.0, 0.7071)
+    ] {
+        let i = with_zones([multisample.Zone { filter: .Some(multisample.Filter { kind, cutoff: 1000.0, gain: -6.0206 }), ..flat(0) }])
+        assert i.note_on(60, 1.0)
+        let out = play(mut i, sine(hz, 48_000.0, 48_000, 0.5), 9600)
+        assert (peak(out[4800..]).to_f64() / 0.35355 - want).abs() < 0.02
+    }
+}
+
+test "a comb lets the multiples of its cutoff through and nothing between, louder with resonance" {
+    for (hz, resonance, want) in [(500.0f64, 0.0f64, 1.0f64), (1000.0, 0.0, 1.0), (250.0, 0.0, 0.0), (750.0, 0.0, 0.0), (500.0, 6.0206, 2.0), (750.0, 6.0206, 0.0)] {
+        let i = with_zones([multisample.Zone { filter: .Some(multisample.Filter { kind: .Comb, cutoff: 500.0, resonance }), ..flat(0) }])
+        assert i.note_on(60, 1.0)
+        let out = play(mut i, sine(hz, 48_000.0, 48_000, 0.4), 9600)
+        assert (peak(out[4800..]).to_f64() / 0.28284 - want).abs() < 0.02
+    }
+}
+
+test "filters with one pole are gentler" {
+    // An octave above the cutoff, and at it.
+    for (kind, at, above) in [(multisample.FilterKind.Band1, 1.0f64, 0.8f64), (.Notch1, 0.0, 0.6), (.All1, 1.0, 1.0)] {
+        for (hz, want) in [(500.0f64, at), (1000.0, above)] {
+            let i = with_zones([multisample.Zone { filter: .Some(multisample.Filter { kind, cutoff: 500.0 }), ..flat(0) }])
+            assert i.note_on(60, 1.0)
+            let out = play(mut i, sine(hz, 48_000.0, 48_000, 0.4), 9600)
+            assert (peak(out[4800..]).to_f64() / 0.28284 - want).abs() < 0.02
+        }
+    }
+}
+
+/// A sound for the pedal going down, one for coming up, and a key that sounds only with the pedal down.
+priv fn pedalled() -> Instrument {
+    let i = make(SAMPLED, 48_000.0)
+    assert i.set(SAMPLED_LEVEL, 1.0)
+    let words = multisample.choice_words(multisample.Choices { whole: true, sliders: [multisample.Slider { name: "Bow" }, multisample.Slider { name: "Sustain pedal", pedal: true }] })
+    let shot = multisample.Zone { trigger: .Control, loop_kind: .OneShot, end: .Some(3000), velocity_depth: 0.0 }
+    for z in [
+        multisample.Zone { recording: 0, turned: multisample.Gate { source: 2, low: 64.0 }, ..shot.clone() }
+        multisample.Zone { recording: 1, turned: multisample.Gate { source: 2, high: 63.0 }, ..shot }
+        multisample.Zone { recording: 3, gates: [multisample.Gate { source: 2, low: 64.0 }], ..flat(3) }
+    ] { multisample.push_zone(mut words, z, 48_000.0, .None) }
+    assert i.set_zones(words)
+    i
+}
+
+test "the pedal under the foot, or as a slider of the song, starts its sounds once" {
+    let i = pedalled()
+    assert !i.active() && i.pedal(0.4) && !i.active()
+    assert i.pedal(0.6) && about(level_after(mut i, 1000).0, 0.1)
+    assert i.pedal(1.0) && about(level_after(mut i, 1000).0, 0.1)
+    let _ = level_after(mut i, 2000)
+    assert !i.active()
+    assert i.pedal(0.0) && about(level_after(mut i, 1000).0, 0.2)
+    let _ = level_after(mut i, 3000)
+    // The slider does the same. Other sliders do nothing.
+    assert i.set(SAMPLED_SLIDER, 1.0) && !i.active()
+    assert i.set(SAMPLED_SLIDER + 1, 1.0) && about(level_after(mut i, 1000).0, 0.1)
+    assert !i.pedal(1.5) && !i.pedal(std.f64.NAN) && !i.pedal(-1.0)
+}
+
+test "a key plays what needs the pedal only while that is down, live or in the song" {
+    for live in [true, false] {
+        let i = pedalled()
+        assert i.live_note(60, 1.0) && !i.active()
+        i.note_off(60)
+        if live { assert i.pedal(1.0) } else { assert i.set(SAMPLED_SLIDER + 1, 1.0) }
+        let _ = level_after(mut i, 4000)
+        assert !i.active()
+        assert i.live_note(60, 1.0) && about(level_after(mut i, 1000).0, 0.4)
+        // The song does not follow the foot.
+        i.note_off(60)
+        let _ = level_after(mut i, 4000)
+        assert i.note_on(60, 1.0) && i.active() != live
+    }
+}
+
+test "crossfades scale what a key plays, whatever the setting Velocity is" {
+    let line = multisample.Crossfade { in_low: 0.0, in_high: 127.0, linear: true }
+    let i = with_zones([multisample.Zone { velocity_fade: .Some(line), ..flat(3) }])
+    assert i.set(SAMPLED_VELOCITY, 0.0) && i.note_on(60, 0.5) && about(level_after(mut i, 4000).0, 0.4 * 64.0 / 127.0)
+}

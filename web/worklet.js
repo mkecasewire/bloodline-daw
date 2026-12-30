@@ -171,6 +171,11 @@ class Player extends AudioWorkletProcessor {
         }
         return
       }
+      case 'pedal': {
+        const { track, value } = message
+        if (Number.isInteger(track) && track > 0 && track <= 0xffffffff && x.bl_pedal(handle, track, value)) this.quiet = false
+        return
+      }
       case 'launch':
         this.launches.push(message)
         return

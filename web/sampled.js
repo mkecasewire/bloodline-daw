@@ -19,7 +19,7 @@ const EARLY = 'The file ends too early. It may not have been copied completely.'
 
 const path = (file) => (file.webkitRelativePath || file.name).replaceAll('\\', '/')
 const key = (name) => name.normalize('NFC').toLowerCase()
-const isSf2 = (file) => /\.sf2$/i.test(file.name)
+const isSf2 = (file) => /\.sf[23]$/i.test(file.name)
 const isSfz = (file) => /\.sfz$/i.test(file.name)
 
 /** Whether these files hold an instrument. A REAPER project among them goes first. */
@@ -54,7 +54,7 @@ async function riffChunks(file, from, to) {
 /** Reads all of an SF2 file but its recordings: `tables` is the file without them, for `app_sampled_open`. */
 export async function readSf2(file) {
   const head = await view(file, 0, 12)
-  if (tag(head, 0) !== 'RIFF' || tag(head, 8) !== 'sfbk') throw Error('This is not an SF2 file.')
+  if (tag(head, 0) !== 'RIFF' || tag(head, 8) !== 'sfbk') throw Error('This is not an SF2 or SF3 file.')
   const parts = {}
   let lists
   for (const list of await riffChunks(file, 12, file.size)) {
@@ -79,8 +79,9 @@ export async function readSf2(file) {
   start.setUint32(32, version.getUint32(0, true), true)
   const tables = new Uint8Array(await new Blob([start, file.slice(lists.at, lists.at + lists.size)]).arrayBuffer())
   const frames = Math.floor(smpl.size / 2)
-  const fine = version.getUint16(2, true) >= 4 && sm24?.size >= frames ? sm24.at : 0
-  return { tables, frames, at: smpl.at, fine }
+  const major = version.getUint16(0, true)
+  const fine = (major === 3 || version.getUint16(2, true) >= 4) && sm24?.size >= frames ? sm24.at : 0
+  return { tables, frames, at: smpl.at, end: smpl.at + smpl.size, fine }
 }
 
 /** One recording of an SF2 file, in the rate it was made at. */
@@ -90,6 +91,36 @@ async function sf2Audio(file, { at, fine }, { at: first, frames, rate }) {
   const data = new Float32Array(frames)
   for (let i = 0; i < frames; i++) data[i] = (coarse.getInt16(2 * i, true) * 256 + (low ? low.getUint8(i) : 0)) / 8388608
   return { rate, channels: [data] }
+}
+
+/**
+ * A compressed recording of an SF3 file, which is an Ogg Vorbis file of its own, as `{ file, rate, frames }`. What comes after its last whole
+ * page is cut off, because the tables of some files end a byte late. Undefined if it is something else.
+ */
+async function packedAudio(file, { at, end }, { at: first, bytes }) {
+  const data = await view(file, at + first, Math.min(end, at + first + bytes))
+  if (data.byteLength < 58 || tag(data, 29) !== 'vorb' || data.getUint8(39) !== 1) return undefined
+  let to = 0
+  let frames = 0
+  while (to + 27 <= data.byteLength && tag(data, to) === 'OggS') {
+    const parts = data.getUint8(to + 26)
+    if (to + 27 + parts > data.byteLength) break
+    let next = to + 27 + parts
+    for (let i = 0; i < parts; i++) next += data.getUint8(to + 27 + i)
+    if (next > data.byteLength) break
+    // How many frames there are up to here; -1 where none ends.
+    if (data.getInt32(to + 10, true) >= 0) frames = Math.max(frames, data.getUint32(to + 6, true) + data.getInt32(to + 10, true) * 2 ** 32)
+    to = next
+  }
+  const rate = data.getUint32(40, true)
+  if (!frames || !rate) return undefined
+  return { file: new File([data.buffer.slice(0, to)], 'recording.ogg', { type: 'audio/ogg' }), rate, frames }
+}
+
+/** Decodes one. The rate in the tables counts, also where the Ogg file has another. */
+async function decodePacked({ file, rate: own }, rate, decode) {
+  const sample = await decode(file)
+  return { rate: Math.round((sample.rate * rate) / own), channels: sample.channels.slice(0, 1) }
 }
 
 /**
@@ -157,11 +188,11 @@ export async function readInstrument(files) {
     const data = new TextEncoder().encode(JSON.stringify(texts))
     return { name: folder ?? name.name, kind: 1, data, frames: 0, source: { files: new Map(files.map((x) => [key(path(x)), x])) } }
   }
-  if (!banks.length) throw Error('There is no .sf2 or .sfz file in this selection.')
-  if (banks.length > 1) throw Error('Choose one SF2 file at a time.')
+  if (!banks.length) throw Error('There is no .sf2, .sf3 or .sfz file in this selection.')
+  if (banks.length > 1) throw Error('Choose one SoundFont at a time.')
   const [file] = banks
-  const { tables, frames, at, fine } = await readSf2(file)
-  return { name: file.name, kind: 0, data: tables, frames, source: { file, at, fine } }
+  const { tables, frames, at, end, fine } = await readSf2(file)
+  return { name: file.name, kind: 0, data: tables, frames, source: { file, at, end, fine } }
 }
 
 /** Makes a very short recording long enough for the app, with silence. */
@@ -214,8 +245,18 @@ export async function loadSampled(source, song) {
   }
   const headers = []
   let bytes = 0
+  let packed = 0
   for (const [i, file] of found.entries()) {
     const x = recordings[i]
+    if (file && x.bytes) {
+      packed++
+      const about = await packedAudio(file, source, x)
+      if (about) bytes += ((about.frames * song.rate) / about.rate) * 4
+      else found[i] = undefined
+      headers[i] = { rate: x.rate, loop: null }
+      if (i % 100 === 99 && !song.needs()) return
+      continue
+    }
     headers[i] = !file || !source.files ? { rate: x.rate, frames: x.frames, channels: 1, loop: null } : await readHeader(file)
     if (file) bytes += decodedBytes(file, headers[i], song.rate)
   }
@@ -223,6 +264,7 @@ export async function loadSampled(source, song) {
     throw Error(`${name} was not loaded: its recordings need about ${megabytes(bytes)} MB of memory, and at most ${megabytes(MAX_AUDIO)} MB can be used.`)
   }
   const made = []
+  let opened = 0
   const ids = new Uint32Array(recordings.length)
   try {
     for (const [i, file] of found.entries()) {
@@ -231,7 +273,10 @@ export async function loadSampled(source, song) {
       if (!file) continue
       let sample
       try {
-        sample = padded(source.files ? await song.decode(file) : await sf2Audio(file, source, recordings[i]))
+        const x = recordings[i]
+        if (x.bytes) sample = padded(await decodePacked(await packedAudio(file, source, x), x.rate, song.decode))
+        else sample = padded(source.files ? await song.decode(file) : await sf2Audio(file, source, x))
+        if (x.bytes) opened++
       } catch {
         // One unreadable recording leaves out its zones, and the app says how many are missing.
         continue
@@ -245,6 +290,9 @@ export async function loadSampled(source, song) {
       await breathe()
     }
     if (!song.needs()) throw null
+    if (packed && !opened && packed === recordings.length) {
+      throw Error(`${name} was not loaded. Its recordings are compressed (Ogg Vorbis), and this browser cannot read them, or they are damaged. Try another browser, or the SF2 file of the same instrument.`)
+    }
     if (!song.finish(ids, Float64Array.from(headers.flatMap(({ rate, loop }) => [rate, ...(loop ?? [-1, -1])])))) throw null
   } catch (error) {
     for (const id of made) song.cancel(id)
