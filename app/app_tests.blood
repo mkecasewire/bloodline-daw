@@ -2457,7 +2457,7 @@ test "the project menu asks for earlier versions and Escape returns to the song"
     assert r.m.menu is .None && clips(r) == START
 }
 
-priv fn Rig.versions(mut r: Rig, writable: bool) {
+pub fn Rig.versions(mut r: Rig, writable: bool) {
     r.press_button("Project menu")
     r.press_button("Earlier versions…")
     let rows: Vec<str> = []

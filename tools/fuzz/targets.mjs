@@ -460,6 +460,7 @@ const CALLS = {
     app_run: ['h', 'text'],
     app_versions: ['h', 'json'],
     app_version_name: ['h', 'out8'],
+    app_version_compare: ['h', 'id', 'json'],
     app_songs: ['h', 'json'],
     app_backup: ['h', 'text'],
     app_song_name: ['h', 'out8'],

@@ -1,11 +1,6 @@
 // The tempo in a saved project: a number, or a list of changes `{ beat, bpm, ramp }`. The app itself reads it in
 // session/tempo.blood; this tells how long a song is without opening it.
 
-export function isTempo(bpm) {
-  const points = Array.isArray(bpm) ? bpm : [{ bpm }]
-  return points.length > 0 && points.every((p) => Number.isFinite(p?.bpm) && p.bpm > 0)
-}
-
 /** The second of the song a beat falls on. */
 export function beatSeconds(beat, bpm) {
   if (!Array.isArray(bpm)) return beat * 60 / bpm

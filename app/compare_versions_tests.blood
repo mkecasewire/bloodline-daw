@@ -1,0 +1,120 @@
+namespace app;
+
+// The song as it was when it was saved, and its sentences now.
+priv fn since(r: Rig, saved: str) -> str {
+    let then = session.Session.new()
+    assert (try { then.load(std.bytes.of_str(saved))?; true } catch { session.LoadError { .. } => false })
+    std.text.join(differences(then, r.m.song), "\n")
+}
+
+test "a song that did not change says nothing, however it was made" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let _ = r.m.song.add_effect(a, catalog.COMPRESSOR, 0)
+    let _ = r.m.song.add_note_clip(a, "Notes", 20.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }])
+    assert since(r, r.m.song.save()) == ""
+    // A change that was taken back is none.
+    let saved = r.m.song.save()
+    r.m.song.set_track_gain(a, 0.5)
+    assert since(r, saved) != "" && r.m.song.undo() && since(r, saved) == ""
+}
+
+test "tracks, clips and settings that differ are told in sentences" {
+    let r = Rig.new()
+    let (a, b) = (r.m.song.project().tracks[0].id, r.m.song.project().tracks[1].id)
+    let clips = [c.id for c in r.m.song.project().clips]
+    let saved = r.m.song.save()
+    let _ = r.m.song.rename_track(a, "Bass")
+    r.m.song.set_track_gain(a, 0.5)
+    r.m.song.move_clips([clips[0]], 16.0, 0)
+    let _ = r.m.song.delete_clips([clips[1]])
+    let _ = r.m.song.set_bpm(90.0)
+    assert since(r, saved) == "Track “A” is now called “Bass”.\nThe volume of “Bass” was 0.0 dB, now \u{2212}6.0 dB.\nDeleted on “Bass”: 1 clip: “loop” at 3.1.1.\nMoved on “Bass”: 1 clip: “loop” from 1.1.1 to 5.1.1.\nThe tempo was 120 BPM, now 90 BPM."
+    assert r.m.song.delete_track(b)
+    assert since(r, saved).starts_with("Track “B” was deleted, with 1 clip.")
+}
+
+test "effects, notes and automation say what is different in them" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let effect = r.m.song.add_effect(a, catalog.COMPRESSOR, 0) ?? 0
+    let clip = r.m.song.add_note_clip(a, "Tune", 20.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]) ?? 0
+    let saved = r.m.song.save()
+    let .Some(p) = catalog.param(catalog.COMPRESSOR, 0) else { return }
+    assert r.m.song.set_device_param(effect, 0, p.min)
+    assert r.m.song.set_clip_notes(clip, [notes.Note { start: 1.0, length: 1.0, pitch: 62 }])
+    let _ = r.m.song.add_effect(a, catalog.REVERB, 1)
+    let text = since(r, saved)
+    assert text.contains("New on “A”: 1 effect: Reverb.")
+    assert text.contains("Compressor on “A”: ${p.name} was ${setting_text(p, p.default)}, now ${setting_text(p, p.min)}.")
+    assert text.contains("Changed on “A”: 1 clip: “Tune” at 6.1.1 (notes).")
+}
+
+test "many clips are counted" {
+    let r = Rig.new()
+    let saved = r.m.song.save()
+    let (b, sample) = (r.m.song.project().tracks[1].id, r.m.song.samples()[0].id)
+    for i in 0..5 { assert r.m.song.add_clip(b, sample, 20.0 + 8.0 * i.to_f64()).is_some() }
+    assert since(r, saved) == "New on “B”: 5 clips."
+}
+
+test "the list asks for a comparison, shows it, and goes back or restores" {
+    let r = Rig.new()
+    let saved = r.m.song.save()
+    r.m.song.set_track_gain(r.m.song.project().tracks[0].id, 0.5)
+    r.redraw()
+    r.versions(true)
+    let _ = asked(mut r)
+    r.press_button("Compare")
+    assert asked(mut r) == "54:40" && r.m.versions.busy
+    assert !r.m.compare_version(40, std.bytes.of_str("{}")) && r.m.compare_version(40, std.bytes.of_str(saved))
+    r.redraw()
+    assert r.controls("Keep this version").is_empty() && !r.m.versions.busy
+    r.press_button("Back to the list")
+    assert r.controls("Compare").len() == 6
+    assert r.m.compare_version(39, std.bytes.of_str(saved))
+    r.redraw()
+    r.press_button("Restore this version")
+    assert asked(mut r) == "52:39"
+    r.m.versions.busy = false
+    r.key(0, 27.0)
+    assert r.m.menu is .None && !r.m.compare_version(40, std.bytes.of_str(saved))
+}
+
+test "a long comparison scrolls by its buttons and the wheel" {
+    let r = Rig.empty()
+    for i in 0..30 { let _ = r.m.song.add_track("T$i") }
+    let empty = session.Session.new().save()
+    r.versions(false)
+    assert r.m.compare_version(40, std.bytes.of_str(empty))
+    r.redraw()
+    assert r.controls("Restore this version").is_empty()
+    for _ in 0..3 { r.press_button("More") }
+    assert top_line(r) == 14
+    r.press_button("Up")
+    assert top_line(r) == 0 && r.m.wheel(700.0, 400.0, 0.0, 1000.0, 0)
+    assert top_line(r) == 14
+}
+
+test "a version gets a name in its row, and an empty name lets go of it" {
+    let r = Rig.new()
+    r.versions(true)
+    let _ = asked(mut r)
+    r.press_button("Rename…")
+    assert r.m.versions.field.value == "Mix 0" && r.controls("Keep this version").is_empty()
+    r.m.versions.field.set("Bridge")
+    r.redraw()
+    r.press_button("Save name")
+    assert asked(mut r) == "58:40" && r.m.versions.field.value == "Bridge"
+    r.m.versions.busy = false
+    r.redraw()
+    r.press_button("Cancel")
+    assert r.m.versions.field.value == ""
+    r.press_button("Rename…")
+    r.m.versions.field.set("")
+    r.redraw()
+    r.press_button("Save name")
+    assert asked(mut r) == "58:40"
+}
+
+priv fn top_line(r: Rig) -> u64 { if r.m.versions.compared is .Some(x) { x.top } else { 99 } }

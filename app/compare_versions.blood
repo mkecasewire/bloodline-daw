@@ -1,0 +1,276 @@
+/// What differs between an earlier version and the song as it is now, in plain sentences.
+namespace app;
+
+// More than this many of a kind are counted instead of named.
+priv const MOST_NAMED: u64 = 3
+
+/// The sentences, in the order of the tracks, then the launcher, the main track and the settings of the song. Each says how
+/// it was `then` and how it is `now`.
+pub fn differences(then: session.Session, now: session.Session) -> Vec<str> {
+    let out: Vec<str> = []
+    let (a, b): (view session.Project, view session.Project) = (then.project(), now.project())
+    tell_tracks(mut out, a, b)
+    tell_clips(mut out, then, now)
+    tell_cells(mut out, then, now)
+    if a.master_gain != b.master_gain { out.push(was("The main volume", gain_text(a.master_gain), gain_text(b.master_gain))) }
+    tell_devices(mut out, a.main_effects, b.main_effects, "the main track")
+    tell_moves(mut out, "The main track", a.main_lanes, b.main_lanes, a.main_effects, b.main_effects, a.main_motions, b.main_motions, a.main_macros, b.main_macros)
+    tell_settings(mut out, then, now)
+    out
+}
+
+priv fn was(what: str, old: str, new: str) -> str { "$what was $old, now $new." }
+
+priv fn on_off(on: bool) -> str { if on { "on" } else { "off" } }
+
+// "“a”, “b” and “c”", or "" for too many.
+priv fn enumerate(names: Vec<str>) -> str {
+    let n = names.len()
+    if n == 0 || n > MOST_NAMED { return "" }
+    if n == 1 { return names[0].clone() }
+    "${std.text.join(names.slice(0, n - 1), ", ")} and ${names[n - 1]}"
+}
+
+// "2 clips: a and b", or only "7 clips".
+priv fn amount(n: u64, one: str, names: Vec<str>) -> str {
+    let list = enumerate(names)
+    "${if n == 1 { "1 $one" } else { "$n ${one}s" }}${if list.is_empty() { "" } else { ": $list" }}"
+}
+
+priv fn sort_of(t: session.Track) -> str { if t.kind == session.GROUP { "Group" } else if t.kind == session.RETURN { "Return" } else { "Track" } }
+
+priv fn name_of_track(p: session.Project, id: u32) -> str {
+    for t in p.tracks { if t.id == id { return t.name.clone() } }
+    ""
+}
+
+priv fn with_clips(p: session.Project, track: u32) -> str {
+    let n = p.clips.count({ c => c.track == track })
+    if n == 0 { "" } else if n == 1 { ", with 1 clip" } else { ", with $n clips" }
+}
+
+priv fn tell_tracks(mut out: Vec<str>, a: session.Project, b: session.Project) {
+    for t in b.tracks { if !a.tracks.view_of().any({ x => x.id == t.id }) { out.push("${sort_of(t)} “${t.name}” is new${with_clips(b, t.id)}.") } }
+    for t in a.tracks { if !b.tracks.view_of().any({ x => x.id == t.id }) { out.push("${sort_of(t)} “${t.name}” was deleted${with_clips(a, t.id)}.") } }
+    let old = [t.id for t in a.tracks if b.tracks.view_of().any({ x => x.id == t.id })]
+    let new = [t.id for t in b.tracks if a.tracks.view_of().any({ x => x.id == t.id })]
+    if old != new { out.push("The tracks are in another order.") }
+    for y in b.tracks { for x in a.tracks { if x.id == y.id && x != y { tell_track(mut out, a, b, x, y) } } }
+}
+
+priv fn tell_track(mut out: Vec<str>, a: session.Project, b: session.Project, x: session.Track, y: session.Track) {
+    let name = "“${y.name}”"
+    if x.name != y.name { out.push("${sort_of(y)} “${x.name}” is now called $name.") }
+    if x.group != y.group {
+        out.push(if y.group == 0 { "$name is no longer in group “${name_of_track(a, x.group)}”." } else { "$name is now in group “${name_of_track(b, y.group)}”." })
+    }
+    if x.colour != y.colour { out.push("$name has another colour.") }
+    if x.gain != y.gain { out.push(was("The volume of $name", gain_text(x.gain), gain_text(y.gain))) }
+    if x.pan != y.pan { out.push(was("The pan of $name", pan_text(x.pan), pan_text(y.pan))) }
+    if x.mute != y.mute { out.push(if y.mute { "$name is now muted." } else { "$name is no longer muted." }) }
+    if x.solo != y.solo { out.push(if y.solo { "$name now plays solo." } else { "$name no longer plays solo." }) }
+    if x.delay != y.delay { out.push(was("The delay of $name", shift_text(x.delay * 1000.0), shift_text(y.delay * 1000.0))) }
+    if x.frozen != y.frozen {
+        out.push(if x.frozen.is_none() { "$name is now frozen." } else if y.frozen.is_none() { "$name is no longer frozen." } else { "$name was frozen anew." })
+    }
+    if x.sends != y.sends { tell_sends(mut out, a, b, x, y) }
+    if x.instrument is .Some(i) && y.instrument is .Some(k) {
+        if i.id != k.id || device_name(i) != device_name(k) { out.push(was("The instrument of $name", device_name(i), device_name(k))) } else { tell_device(mut out, i, k, name) }
+    } else if y.instrument is .Some(d) { out.push("$name now plays ${device_name(d)}, before it had no instrument.") }
+    else if x.instrument is .Some(d) { out.push("$name no longer has the instrument ${device_name(d)}.") }
+    tell_devices(mut out, x.effects, y.effects, name)
+    tell_lanes_of(mut out, x, y)
+}
+
+priv fn tell_lanes_of(mut out: Vec<str>, x: session.Track, y: session.Track) {
+    let (old, new) = (x.effects.clone(), y.effects.clone())
+    if x.instrument is .Some(d) { old.push(d.clone()) }
+    if y.instrument is .Some(d) { new.push(d.clone()) }
+    tell_moves(mut out, "“${y.name}”", x.lanes, y.lanes, old, new, x.motions, y.motions, x.macros, y.macros)
+}
+
+priv fn tell_sends(mut out: Vec<str>, a: session.Project, b: session.Project, x: session.Track, y: session.Track) {
+    let name = "“${y.name}”"
+    for s in y.sends {
+        let to = "“${name_of_track(b, s.to)}”"
+        let .Some(i) = x.sends.find_index({ q => q.to == s.to }) else { out.push("$name now sends to $to, at ${gain_text(s.gain)}."); continue }
+        if x.sends[i].gain != s.gain { out.push(was("The send of $name to $to", gain_text(x.sends[i].gain), gain_text(s.gain))) }
+        else if x.sends[i] != s { out.push("The send of $name to $to works differently.") }
+    }
+    for s in x.sends { if !y.sends.view_of().any({ q => q.to == s.to }) { out.push("$name no longer sends to “${name_of_track(a, s.to)}”.") } }
+}
+
+priv fn tell_devices(mut out: Vec<str>, a: [session.Device], b: [session.Device], of: str) {
+    let added = [device_name(d) for d in b if !a.any({ x => x.id == d.id })]
+    let gone = [device_name(d) for d in a if !b.any({ x => x.id == d.id })]
+    if !added.is_empty() { out.push("New on $of: ${amount(added.len(), "effect", added)}.") }
+    if !gone.is_empty() { out.push("Removed from $of: ${amount(gone.len(), "effect", gone)}.") }
+    if [d.id for d in a if b.any({ x => x.id == d.id })] != [d.id for d in b if a.any({ x => x.id == d.id })] { out.push("The effects of $of are in another order.") }
+    for d in b { for c in a { if c.id == d.id { tell_device(mut out, c, d, of) } } }
+}
+
+priv fn setting_words(kind: u32, index: u32, p: catalog.Param, value: f64) -> str {
+    if is_switch(p) { on_off(value >= 0.5) } else if p.whole { choice_text(kind, index, value) } else { setting_text(p, value) }
+}
+
+priv fn tell_device(mut out: Vec<str>, a: session.Device, b: session.Device, of: str) {
+    if a == b { return }
+    let what = "${device_name(b)} on $of"
+    if a.kind != b.kind || device_name(a) != device_name(b) {
+        out.push("$what took the place of ${device_name(a)}.")
+        return
+    }
+    if a.on != b.on { out.push("$what is now switched ${on_off(b.on)}.") }
+    let moved: Vec<str> = []
+    let count: u64 = 0
+    for i in 0..std.num.min(a.params.len(), b.params.len()) {
+        if a.params[i] == b.params[i] { continue }
+        count += 1
+        if count > MOST_NAMED { continue }
+        let index = i.to_u32()
+        if catalog.param(b.kind, index) is .Some(p) { moved.push("${p.name} was ${setting_words(b.kind, index, p, a.params[i])}, now ${setting_words(b.kind, index, p, b.params[i])}") }
+    }
+    if count > MOST_NAMED || a.params.len() != b.params.len() || moved.len() < count { out.push("$what has other settings${if count > 0 { ", $count of them" } else { "" }}.") }
+    else if count > 0 { out.push("$what: ${std.text.join(moved, "; ")}.") }
+    if a.plugin != b.plugin { out.push("$what has other settings.") }
+    if a.samples != b.samples { out.push("$what plays other sounds.") }
+    if a.key != b.key || a.key_before != b.key_before { out.push("$what follows another track.") }
+    if a.motions != b.motions { out.push("$what moves by itself in another way.") }
+    if a.outlet != b.outlet { out.push("$what is connected in another way.") }
+}
+
+// Automation, motions and macros of a track. The devices give the names.
+priv fn tell_moves(mut out: Vec<str>, of: str, a: [session.Lane], b: [session.Lane], old: [session.Device], new: [session.Device], from: [session.Motion], to: [session.Motion], m: [session.Macro], n: [session.Macro]) {
+    let lost = [lane_words(old, x) for x in a if !b.any({ y => y.target == x.target && y.param == x.param })]
+    let fresh = [lane_words(new, y) for y in b if !a.any({ x => y.target == x.target && y.param == x.param })]
+    let other = [lane_words(new, y) for y in b if a.any({ x => y.target == x.target && y.param == x.param && x != y })]
+    for (names, how) in [(fresh, "is new"), (lost, "was deleted"), (other, "is different")] {
+        if names.is_empty() { continue }
+        let list = enumerate(names)
+        out.push("$of: the automation of ${if list.is_empty() { "${names.len()} settings" } else { list }} $how.")
+    }
+    if from != to { out.push("$of: volume or pan move by themselves in another way.") }
+    if m != n { out.push("$of has other macros.") }
+}
+
+priv fn lane_words(devices: [session.Device], x: session.Lane) -> str {
+    if x.target == 0 { return if x.param >= session.MACRO { "a macro" } else if x.param == session.PAN { "pan" } else { "volume" } }
+    for d in devices { if d.id == x.target {
+        let name = if !x.name.is_empty() { x.name.clone() } else if catalog.param(d.kind, x.param) is .Some(p) { p.name } else { "a setting" }
+        return "$name (${device_name(d)})"
+    } }
+    "a send"
+}
+
+// Whether two sources are the same: the notes, or else the recording. Lists of notes get new numbers when they change.
+priv fn same_source(then: session.Session, now: session.Session, id: u32, a: u32, b: u32) -> bool {
+    if then.clip_notes(id) is .Some(x) && now.clip_notes(id) is .Some(y) {
+        if x != y { return false }
+        let (.Some(p), .Some(q)) = (then.clip_wheels(id), now.clip_wheels(id)) else { return then.has_wheels(id) == now.has_wheels(id) }
+        return p == q
+    }
+    if a != b { return false }
+    if then.sample(a) is .Some(x) && now.sample(b) is .Some(y) { x.name == y.name && x.frames == y.frames && x.rate == y.rate && x.channels == y.channels } else { true }
+}
+
+// What is different in a clip that did not move.
+priv fn clip_words(then: session.Session, now: session.Session, a: session.Clip, b: session.Clip) -> Vec<str> {
+    let out: Vec<str> = []
+    if !same_source(then, now, a.id, a.sample, b.sample) { out.push(if now.clip_notes(b.id).is_some() { "notes" } else { "recording" }) }
+    if a.takes != b.takes { out.push("take") }
+    if a.dur != b.dur { out.push("length") } else if a.offset != b.offset && a.takes == b.takes { out.push("part of the recording") }
+    if a.tempo != b.tempo { out.push("tempo") }
+    if a.pitch != b.pitch { out.push("pitch") }
+    if a.gain != b.gain || a.line != b.line { out.push("level") }
+    if a.fade_in != b.fade_in || a.fade_out != b.fade_out || a.cross_in != b.cross_in || a.cross_out != b.cross_out { out.push("fades") }
+    if a.name != b.name { out.push("name") }
+    if a.colour != b.colour { out.push("colour") }
+    out
+}
+
+/// The clips of one track that were treated alike.
+priv struct Changed { names: Vec<str> = [], count: u64 = 0 }
+
+priv fn note_clip(mut all: Map<u32, Changed>, track: u32, text: str) {
+    let x = all.remove(track) ?? Changed {}
+    x.count += 1
+    // One more than are named tells `enumerate` that there are too many.
+    if x.count <= MOST_NAMED + 1 { x.names.push(text.clone()) }
+    all.insert(track, move x)
+}
+
+priv fn tell_clips(mut out: Vec<str>, then: session.Session, now: session.Session) {
+    let (a, b): (view session.Project, view session.Project) = (then.project(), now.project())
+    let at: Map<u32, u64> = Map.new()
+    for i in 0..a.clips.len() { at.insert(a.clips[i].id, i) }
+    let (new, gone, moved, other): (Map<u32, Changed>, Map<u32, Changed>, Map<u32, Changed>, Map<u32, Changed>) = (Map.new(), Map.new(), Map.new(), Map.new())
+    let here = Set.new<u32>()
+    for y in b.clips {
+        let _ = here.insert(y.id)
+        let place = position_text_in(b, y.start)
+        let .Some(i) = at.get_cloned(y.id) else { note_clip(mut new, y.track, "“${y.name}” at $place"); continue }
+        let x: view session.Clip = a.clips[i]
+        if x.track != y.track { note_clip(mut moved, y.track, "“${y.name}” from “${name_of_track(a, x.track)}” to $place") }
+        else if x.start != y.start { note_clip(mut moved, y.track, "“${y.name}” from ${position_text_in(a, x.start)} to $place") }
+        let words = clip_words(then, now, x, y)
+        if !words.is_empty() { note_clip(mut other, y.track, "“${y.name}” at $place (${std.text.join(words, ", ")})") }
+    }
+    for x in a.clips { if !here.contains(x.id) { note_clip(mut gone, x.track, "“${x.name}” at ${position_text_in(a, x.start)}") } }
+    for t in b.tracks {
+        // A new track says itself how many it has.
+        let known = a.tracks.view_of().any({ x => x.id == t.id })
+        if known && new.get_cloned(t.id) is .Some(x) { out.push("New on “${t.name}”: ${amount(x.count, "clip", x.names)}.") }
+        if known && gone.get_cloned(t.id) is .Some(x) { out.push("Deleted on “${t.name}”: ${amount(x.count, "clip", x.names)}.") }
+        if moved.get_cloned(t.id) is .Some(x) { out.push("Moved on “${t.name}”: ${amount(x.count, "clip", x.names)}.") }
+        if other.get_cloned(t.id) is .Some(x) { out.push("Changed on “${t.name}”: ${amount(x.count, "clip", x.names)}.") }
+    }
+}
+
+priv fn position_text_in(p: session.Project, beat: f64) -> str { session.position_text(beat, p.beats_per_bar) }
+
+priv fn tell_cells(mut out: Vec<str>, then: session.Session, now: session.Session) {
+    let (a, b): (view session.Project, view session.Project) = (then.project(), now.project())
+    if a.rows != b.rows {
+        out.push(if a.rows.len() == b.rows.len() { "The rows of the launcher are different." } else { "The launcher had ${amount(a.rows.len(), "row", [])}, now ${b.rows.len()}." })
+    }
+    let (new, other, same): (u64, u64, u64) = (0, 0, 0)
+    for y in b.cells {
+        let .Some(i) = a.cells.find_index({ x => x.row == y.row && x.track == y.track }) else { new += 1; continue }
+        same += 1
+        let alike = if a.cells[i].clip is .Some(p) && y.clip is .Some(q) && p.id == q.id {
+            // Only the number of the notes may differ.
+            same_source(then, now, p.id, p.sample, q.sample) && p == (session.CellClip { sample: p.sample, ..q.clone() })
+        } else { a.cells[i] == y }
+        if !alike { other += 1 }
+    }
+    let gone = a.cells.len() - same
+    for (n, how) in [(new, "New"), (gone, "Deleted"), (other, "Changed")] { if n > 0 { out.push("$how in the launcher: ${amount(n, "cell", [])}.") } }
+}
+
+priv fn tell_settings(mut out: Vec<str>, then: session.Session, now: session.Session) {
+    let (a, b): (view session.Project, view session.Project) = (then.project(), now.project())
+    if a.name != b.name { out.push("The song was called “${a.name}”, now “${b.name}”.") }
+    if a.bpm != b.bpm {
+        out.push(if a.bpm.is_steady() && b.bpm.is_steady() { was("The tempo", tempo_text(a.bpm.start()), tempo_text(b.bpm.start())) } else { "The tempo changes at other places, or to other values." })
+    }
+    if a.beats_per_bar != b.beats_per_bar {
+        let (x, y) = (a.beats_per_bar.signatures(), b.beats_per_bar.signatures())
+        out.push(if x.len() == 1 && y.len() == 1 { was("The time signature", "${x[0].beats}/4", "${y[0].beats}/4") } else { "The time signature changes at other places, or to others." })
+    }
+    if a.key != b.key { out.push(was("The key of the song", if a.key is .Some(k) { key_words(k) } else { "not set" }, if b.key is .Some(k) { key_words(k) } else { "not set" })) }
+    if a.tuning != b.tuning { out.push(was("The tuning", if a.tuning is .Some(t) { t.name.clone() } else { "equal temperament" }, if b.tuning is .Some(t) { t.name.clone() } else { "equal temperament" })) }
+    if a.markers != b.markers {
+        let new = ["“${x.name}”" for x in b.markers if !a.markers.view_of().any({ y => y.id == x.id })]
+        let gone = ["“${x.name}”" for x in a.markers if !b.markers.view_of().any({ y => y.id == x.id })]
+        if !new.is_empty() { out.push("New in the song: ${amount(new.len(), "part", new)}.") }
+        if !gone.is_empty() { out.push("Deleted from the song: ${amount(gone.len(), "part", gone)}.") }
+        let other = ["“${x.name}”" for x in b.markers if a.markers.view_of().any({ y => y.id == x.id && y != x })]
+        if !other.is_empty() { out.push("Moved, renamed or coloured: ${amount(other.len(), "part", other)}.") }
+    }
+    if a.loop_on != b.loop_on { out.push("The loop was ${on_off(a.loop_on)}, now ${on_off(b.loop_on)}.") }
+    if a.loop_start != b.loop_start || a.loop_end != b.loop_end { out.push("The loop is at another place.") }
+    if a.metronome != b.metronome { out.push("The metronome was ${on_off(a.metronome)}, now ${on_off(b.metronome)}.") }
+    if a.video != b.video { out.push(if a.video.is_none() { "The song now has a video." } else if b.video.is_none() { "The song no longer has a video." } else { "The song has another video, or it starts at another place." }) }
+    if a.throws != b.throws { out.push("Notes that play by chance fall differently.") }
+    if then.notepad() != now.notepad() { out.push("The notes about the song are different.") }
+}

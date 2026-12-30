@@ -194,7 +194,7 @@ const EFFECT = {
   soundFile: 176,
 }
 const SONGS = { list: 158, open: 159, copy: 160, rename: 161, remove: 162 }
-const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53 }
+const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53, compare: 54, name: 58 }
 // The setting that says MIDI keyboards were asked for.
 const MIDI_KEY = 'midiKeyboard'
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
@@ -3439,10 +3439,14 @@ async function versions(effect, id) {
       await restore(id)
       return
     }
-    if (effect === VERSIONS.keep) {
-      const name = pull(exports, Uint8Array, (ptr, n) => exports.app_version_name(handle, ptr, n))
-      await keepCurrent(new TextDecoder().decode(name))
+    if (effect === VERSIONS.compare) {
+      const json = await store.readVersion(id)
+      if (json && lend(exports, [json], (ptr, n) => exports.app_version_compare(handle, id, ptr, n))) return ui.wake()
+      throw Error('This version cannot be read.')
     }
+    const name = () => new TextDecoder().decode(pull(exports, Uint8Array, (ptr, n) => exports.app_version_name(handle, ptr, n)))
+    if (effect === VERSIONS.keep) await keepCurrent(name())
+    if (effect === VERSIONS.name && !(await store.nameVersion(id, name()))) throw Error('Could not name that version.')
     if (effect === VERSIONS.remove && !(await store.deleteVersion(id))) throw Error('Could not delete that version.')
   } catch (error) {
     show(error.message)
@@ -3635,6 +3639,7 @@ async function backUp(files) {
     remind,
     onRemind: (on) => keepBackupState({ remind: on }),
     manyFiles: !globalThis.showSaveFilePicker,
+    measure: measureVersions,
     save: saveBackup,
     read: readBackups,
     bring: (choice, progress, signal) => new Promise((resolve, reject) => enqueue(() => bringBack(choice, progress, signal).then(resolve, reject))),
@@ -3642,7 +3647,19 @@ async function backUp(files) {
   if (files) await panel?.open(files)
 }
 
-async function saveBackup(progress, signal) {
+/** How many earlier versions all songs have, and the bytes that they would add to a backup. */
+async function measureVersions() {
+  const all = { count: 0, bytes: 0 }
+  // One song at a time: saving goes on in between.
+  for (const { id } of await store.songs()) {
+    const versions = await store.versionsOf(id)
+    all.count += versions.length
+    for (const { bytes } of versions) all.bytes += bytes
+  }
+  return all
+}
+
+async function saveBackup(versions, progress, signal) {
   const now = new Date()
   const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((x) => String(x).padStart(2, '0')).join('-')
   const name = `Bloodline backup ${day}`
@@ -3660,6 +3677,7 @@ async function saveBackup(progress, signal) {
     result = await writeBackup({
       songs, open, signal,
       read: (id) => store.wholeSong(id),
+      history: (await versions) && { versions: (id) => store.versionsOf(id), audio: (keys) => store.audio(keys) },
       sounds: await mySounds.file(),
       settings: { theme: settings.get('theme'), size: settings.get('size'), carryLanes: settings.get('carryLanes'), notesHeight: settings.get('notesHeight') },
       progress: (done) => progress(done, songs.length, songs[done].name),
@@ -3668,9 +3686,11 @@ async function saveBackup(progress, signal) {
     if (error?.name === 'QuotaExceededError') throw Error('There is not enough room for the backup. Free some disk space and try again.')
     throw error
   }
-  const { files: made, saved, missing, failed } = result
+  const { files: made, saved, missing, failed, versions: earlier, lost } = result
   const text = [
     `Backed up ${saved} of ${songs.length} songs${made > 1 ? ` in ${made} files. Keep all of them` : ''}.`,
+    earlier ? `${earlier} earlier ${earlier === 1 ? 'version is' : 'versions are'} in it.` : '',
+    lost ? `${lost} earlier ${lost === 1 ? 'version' : 'versions'} could not be read.` : '',
     missing ? `${files(missing)} were already missing from storage.` : '',
     failed.length ? `Not in it: ${failed.join(', ')}.` : '',
   ].filter(Boolean).join(' ')
@@ -3699,6 +3719,33 @@ async function readBackups(chosen) {
   return all
 }
 
+/** Adds the versions of a song from a backup to the open song, which it has just become. Returns what went wrong, or ''. */
+async function bringVersions({ name, versions }, signal, say) {
+  // The number in the store of each place in the file, where 0 is the song.
+  const numbers = [0]
+  let lost = 0
+  for (const [i, { time, name: called, shared, file }] of versions.entries()) {
+    if (signal.aborted) return `“${name}” has only ${i} of its ${versions.length} earlier versions, because you stopped.`
+    say(`${name}, earlier version ${i + 1} of ${versions.length}`)
+    let version
+    try {
+      version = checkProject('An earlier version', await readSong({ file }))
+    } catch (error) {
+      console.warn('An earlier version of a backup was left out', error)
+      numbers.push(undefined)
+      lost++
+      continue
+    }
+    const known = shared.filter(([, place]) => numbers[place] !== undefined).map(([id, place, other]) => [id, numbers[place], other])
+    try {
+      numbers.push(await store.addVersion({ time, name: called, json: version.json, samples: version.samples, shared: known }))
+    } catch (error) {
+      return `“${name}” has only ${i - lost} of its ${versions.length} earlier versions: ${error.message}.`
+    }
+  }
+  return lost ? `${lost} of the ${versions.length} earlier versions of “${name}” are damaged and were left out.` : ''
+}
+
 /** Adds the chosen songs of a backup, each in one step, and leaves the open song open unless it was replaced. */
 async function bringBack({ songs, sounds, settings: values }, progress, signal) {
   let added = 0
@@ -3709,14 +3756,22 @@ async function bringBack({ songs, sounds, settings: values }, progress, signal) 
       if (signal.aborted) break
       progress(i, songs.length, song.name)
       try {
-        const { json, samples } = checkProject(song.name, await readSong(song))
+        // Its audio is let go of before the versions come.
+        const stored = await readSong(song).then((unpacked) => {
+          const { json, samples } = checkProject(song.name, unpacked)
+          return store.openProject(json, samples)
+        })
         // The store has said why.
-        if (!(await store.openProject(json, samples))) {
+        if (!stored) {
           problems.push(`“${song.name}” could not be stored.`)
           break
         }
         added++
-        if (replace && replace !== store.song()) {
+        const short = await bringVersions(song, signal, (what) => progress(i, songs.length, what))
+        if (short) problems.push(short)
+        // The old one may be the only place that has them.
+        if (replace && short) problems.push(`The old “${song.name}” is still there.`)
+        else if (replace && replace !== store.song()) {
           if (!(await store.deleteSong(replace))) problems.push(`The old “${song.name}” is open in another tab, so it is still there.`)
           else if (replace === back) back = store.song()
         }
