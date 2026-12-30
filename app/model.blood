@@ -199,6 +199,8 @@ pub enum Msg {
     OpenFile
     /// Opens the chosen project file without asking.
     OpenFileNow
+    ImportMidi
+    ExportMidi { scope: MidiScope }
     FindAudio
     BuildLiveSet
     Arm { id: u32 }
@@ -324,6 +326,8 @@ pub struct Model {
     pub filed: Option<u64> = .None
     /// The Live set being imported, or imported last.
     pub live: Option<LiveImport>
+    /// The MIDI file made last, for the host to save.
+    pub midi_file: Vec<u8> = []
     pub dropped: Option<Dropped>
     pub loudness: Option<Loudness> = .None
     /// Something outside a UI message changed the picture.

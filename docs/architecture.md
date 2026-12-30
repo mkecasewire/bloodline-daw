@@ -19,10 +19,11 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `ableton/` | pure Blood package | reading an Ableton Live set into plain data |
 | `stretch/` | pure Blood package | tempo of a recording, time and pitch |
 | `fx/` | pure Blood package | effects |
-| `synth/` | pure Blood package, not connected to the engine yet | instruments |
+| `synth/` | pure Blood package | instruments |
+| `midi/` | pure Blood package | reading and writing MIDI files |
 | `catalog/` | pure Blood package | the kinds of devices with their settings, ranges and sample slots |
 | `meter/` | pure Blood package | loudness, true peak, correlation and spectrum, in the engine |
-| `flac/`, `midi/`, `notes/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, clean-up, built-in sounds |
+| `flac/`, `notes/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, clean-up, built-in sounds |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `spectro/`, `patterns/`, `convolve/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, spectrograms, pattern ideas, impulse responses |
 | `convert/`, `multisample/`, `amp/`, `multiband/`, `score/` | pure Blood packages, not connected yet | sample rate and dither, sampled instruments, guitar amplifiers, compression in bands, sheet music |
 | `lab/`, `listen/`, `edits/`, `granular/`, `vocoder/` | Blood packages, not connected yet | notes turned into audio, analysis of recordings, edits that make a new recording, two more sound makers |
@@ -223,6 +224,8 @@ app_job_request(h, mut out: [u8]) -> u32                   JSON bytes needed, 0 
 app_save(h, mut out: [u8]) -> u32                bytes needed; writes only if `out` is large enough
 app_load(h, json: [u8]) -> bool                  false leaves the project untouched
 app_demo(h, ids: [u32]) -> bool                  replaces the project with the demo arrangement (drums, bass, chords, lead)
+app_midi_import(h, name: [u8], file: [u8], x: f32, y: f32) -> bool     adds its parts as tracks where it was dropped; negative x at the start marker
+app_midi_file(h, mut out: [u8]) -> u32           the MIDI file made last; bytes needed, writes only if `out` is large enough
 app_host_state(h, save: u32, sound: u32, sample_rate: f32)       save 0 saved, 1 saving, 2 not saved; sound 0 off, 1 on
 app_notice(h, text: [u8])                        a message from the host for the status bar
 app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, one name a line; state 0 fixed by the browser, 1 names hidden, 2 listed; chosen from 1, 0 the default
@@ -251,7 +254,8 @@ choose the folder with its audio, `13` convert that audio and build the project,
 `14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `24` save a copy to a project file, `25`
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
-storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins. `10` is kept for the
+storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins,
+`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips). `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
 Recording effects: `8` close the input (0) or open it with channel 1, channel 2 or both in stereo (3), `9` record from arg
@@ -354,6 +358,19 @@ is longer, it clears space like `trim_end`. Other clips can still play the origi
 
 A looped clip becomes one clip for each time round. Notes of a Simpler or Sampler with one recording become audio clips.
 Fade lengths are read as beats and a Simpler's velocity as linear; both are guesses, because the format is not documented.
+
+## MIDI files
+
+`app/midi.blood` joins `midi/`, which reads and writes the files, to the note clips of `session`.
+
+- Every part with notes becomes a track with a synth, or the drum machine for channel 10, and one clip in whole bars, at −6 dB. A
+  project without clips takes over the tempo and meter at the first note. Otherwise the notes follow the song's tempo. All of it
+  is one undo step, and the status bar lists what was left out: tempo changes, pedals, bends and so on.
+- The drum machine has the keys 36 to 51. The second kick, crash and ride of General MIDI go to the first ones; other drums
+  keep their note but are silent.
+- An export holds the notes as they are heard: cut at the end of their clip and without muted notes. Drum machines use
+  channel 10 and the other tracks share the remaining 15.
+- `midi/` takes 200,000 events, so a file holds just under 100,000 notes, half of what a project may have.
 
 ## Settings
 

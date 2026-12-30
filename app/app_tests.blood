@@ -2075,3 +2075,142 @@ test "ripple commands appear for a range and edit even the unselected track in o
         assert clips(r) == START
     }
 }
+
+// MIDI files
+
+priv fn part(name: str, channel: u8, xs: [(f64, f64, u8)]) -> midi.Track {
+    midi.Track { name: name.clone(), channel, notes: [midi.Note { start: x.0, length: x.1, pitch: x.2, velocity: 100 } for x in xs] }
+}
+
+priv fn file_of(song: midi.Song) -> Vec<u8> {
+    let .Ok(file) = midi.write(song) else { assert false; return [] }
+    file.bytes
+}
+
+// The parts of the file made last: name, channel, and each note as pitch:start+length@velocity.
+priv fn exported(m: Model) -> Vec<str> {
+    let .Ok(got) = midi.read(m.midi_file) else { assert false; return [] }
+    [ "${t.name} ${t.channel} ${std.text.join([ "${n.pitch}:${short_number(n.start, 3)}+${short_number(n.length, 3)}@${n.velocity}" for n in t.notes], " ")}" for t in got.song.tracks]
+}
+
+// Notes from beat `from` on, one after another on 12 keys.
+priv fn run(count: u64) -> Vec<(f64, f64, u8)> { [(i.to_f64() / 4.0, 0.25, (60 + i % 12).to_u8()) for i in 0..count] }
+
+test "a file becomes tracks with instruments, in one step, and comes out the same" {
+    let song = midi.Song {
+        tracks: [
+            part("Piano", 0, [(0.0, 1.5, 60), (0.5, 0.25, 64), (7.0, 1.0, 67)]),
+            part("Conductor", 3, []),
+            part("Bass", 1, [(13.0, 3.0, 36)]),
+            part("Kit", 9, [(0.0, 0.1, 35), (1.0, 0.1, 38), (2.0, 0.1, 80)]),
+        ]
+        tempos: [midi.Tempo { beat: 0.0, bpm: 96.0 }, midi.Tempo { beat: 8.0, bpm: 150.0 }]
+        signatures: [midi.Signature { beat: 0.0, numerator: 6, denominator: 8 }]
+    }
+    song.tracks[0].controls.push(midi.Control { beat: 1.0, number: 64, value: 127 })
+    let r = Rig.empty()
+    let before = r.m.song.project().to_owned()
+    assert r.m.import_midi("song", file_of(song), -1.0, -1.0)
+    r.redraw()
+    let p = r.m.song.project()
+    assert p.bpm == 96.0 && p.beats_per_bar == 3
+    assert [t.name.clone() for t in p.tracks] == ["Piano", "Bass", "Kit"]
+    assert [if t.instrument is .Some(d) && d.on { d.kind } else { 0u32 } for t in p.tracks] == [catalog.SYNTH, catalog.SYNTH, catalog.DRUMS]
+    assert p.tracks.view_of().all({ t => t.gain == 0.5 })
+    // Whole bars, from the first note's to the last one's.
+    assert clips(r) == "0:0+9 1:12+6 2:0+3"
+    assert r.m.picked.len() == 3
+    assert r.m.notice == "Imported 3 parts from song at 96 BPM. Left out: tempo changes, the sound of 1 drum note that no pad plays, pedals and controllers."
+
+    on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
+    assert r.m.effects[r.m.effects.len() - 1] == (139, 0.0)
+    let piano = "60:0+1.5@100 64:0.5+0.25@100 67:7+1@100"
+    assert exported(r.m) == ["Piano 0 $piano", "Bass 1 36:13+3@100", "Kit 9 36:0+0.1@100 38:1+0.1@100 80:2+0.1@100"]
+    let .Ok(got) = midi.read(r.m.midi_file) else { assert false; return }
+    assert got.song.tempos[0].bpm == 96.0 && got.song.signatures[0].numerator == 3 && got.song.signatures[0].denominator == 4
+
+    // A second file joins the song at its tempo, and one undo takes each away.
+    assert r.m.import_midi("song", file_of(song), at(0.0), 400.0)
+    assert r.m.song.project().tracks.len() == 6 && r.m.bpm() == 96.0
+    assert r.m.song.undo() && r.m.song.project().tracks.len() == 3
+    assert r.m.song.undo() && r.m.song.project() == before && !r.m.song.can_undo()
+}
+
+test "a track or selected clips alone, as they are cut and heard" {
+    let r = Rig.new()
+    assert r.m.import_midi("two", file_of(midi.Song { tracks: [part("One", 0, run(16)), part("Two", 0, [(1.0, 2.0, 50)])] }), at(4.0), 400.0)
+    let p = r.m.song.project()
+    assert p.bpm == 120.0 && clips(r) == "$START 2:4+4 3:4+4"
+    assert r.m.notice == "Imported 2 parts from two at 120 BPM."
+    let (one, two) = (r.m.picked[0], r.m.picked[1])
+    on(mut r.m, .ExportMidi { scope: .Track { id: r.m.song.project().tracks[3].id } }, ui.Cmds.new())
+    assert exported(r.m) == ["Two 0 50:5+2@100"]
+    r.m.song.trim_start(one, 7.5)
+    r.m.song.trim_end(two, 6.0)
+    r.m.picked = [one, two]
+    on(mut r.m, .ExportMidi { scope: .Clips }, ui.Cmds.new())
+    assert exported(r.m) == ["One 0 62:3.5+0.25@100 63:3.75+0.25@100", "Two 1 50:1+1@100"]
+    // Audio alone makes no file.
+    let made = r.m.effects.len()
+    on(mut r.m, .ExportMidi { scope: .Track { id: r.m.song.project().tracks[0].id } }, ui.Cmds.new())
+    assert r.m.effects.len() == made && r.m.notice == "There are no notes to export."
+}
+
+test "more tracks than channels, and more parts than fit" {
+    let r = Rig.empty()
+    let song = midi.Song { tracks: [part("Part ${i + 1}", (i % 16).to_u8(), [(i.to_f64(), 1.0, (40 + i).to_u8())]) for i in 0..40u64] }
+    assert r.m.import_midi("forty", file_of(song), -1.0, -1.0)
+    r.redraw()
+    assert r.m.song.project().tracks.len() == 40
+    on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
+    let got = exported(r.m)
+    assert got.len() == 40 && got[0] == "Part 1 0 40:0+1@100" && got[39].ends_with("79:39+1@100")
+
+    let many = midi.Song { tracks: [part("", 0, run(1)) for _ in 0..300u64] }
+    assert r.m.import_midi("many", file_of(many), -1.0, -1.0)
+    assert r.m.song.project().tracks.len() == session.MAX_TRACKS && r.m.notice.contains("Left out: 84 parts without room")
+    // Nothing fits any more.
+    let full = r.m.song.project().to_owned()
+    assert !r.m.import_midi("more", file_of(song), -1.0, -1.0) && r.m.notice.contains("no room")
+    assert r.m.song.project() == full
+    assert r.m.song.undo() && r.m.song.project().tracks.len() == 40
+}
+
+test "a hundred thousand notes" {
+    // The reader and writer take 200,000 events, two for a note.
+    let r = Rig.empty()
+    let song = midi.Song { tracks: [part("Long", 0, run(99_990))] }
+    assert r.m.import_midi("long", file_of(song), -1.0, -1.0)
+    r.redraw()
+    on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
+    assert r.m.effects.len() == 1
+    let .Ok(back) = midi.read(r.m.midi_file) else { assert false; return }
+    assert back.song.tracks[0].notes == song.tracks[0].notes
+    // Twice as many are stored, but no longer fit in a file. A third time is beyond a project.
+    assert r.m.import_midi("long", r.m.midi_file, -1.0, -1.0)
+    on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
+    assert r.m.effects.len() == 1 && r.m.notice.contains("exceeds")
+    assert !r.m.import_midi("long", r.m.midi_file, -1.0, -1.0) && r.m.song.project().tracks.len() == 2
+}
+
+test "files without a tempo or an end, with several channels in a track, and with nothing to use" {
+    // One track at 96 ticks a beat; the count of bytes goes in the middle.
+    let head: [u8; 21] = [77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 77, 84, 114, 107, 0, 0, 0]
+    // Two notes, one on the drum channel and one still held where the file stops.
+    let events: [u8; 13] = [0, 0x90, 60, 100, 0, 0x99, 36, 127, 96, 0x89, 36, 0, 0]
+    let file: Vec<u8> = [b for b in head]
+    file.push(12)
+    for b in events[0..12] { file.push(b) }
+    let r = Rig.empty()
+    r.m.song.set_bpm(140.0)
+    assert r.m.import_midi("raw", file, -1.0, -1.0)
+    let p = r.m.song.project()
+    assert p.bpm == 140.0 && [t.name.clone() for t in p.tracks] == ["raw 1", "raw drums"] && clips(r) == "0:0+4 1:0+4"
+    assert (r.m.song.clip_notes(p.clips[0].id) ?? [])[0].length == 1.0
+
+    let before = r.m.song.revision()
+    for bad in [Vec.new<u8>(), file[0..20].to_vec(), file[0..30].to_vec(), file_of(midi.Song {})] {
+        assert !r.m.import_midi("bad", bad, -1.0, -1.0) && r.m.notice.starts_with("bad was not imported")
+    }
+    assert !r.m.import_midi("raw", file, std.f64.NAN, 0.0) && r.m.song.revision() == before
+}

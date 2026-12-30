@@ -17,6 +17,8 @@ pub const MEASURE_FILE: u32 = 15
 priv const SAVE_FILE: u32 = 24
 priv const CHOOSE_FILE: u32 = 25
 priv const OPEN_FILE: u32 = 26
+priv const CHOOSE_MIDI: u32 = 138
+priv const SAVE_MIDI: u32 = 139
 priv const PREFERENCES: u32 = 40
 priv const ALLOW_OUTPUTS: u32 = 41
 priv const USE_OUTPUT: u32 = 42
@@ -230,6 +232,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .NewProject => replace(mut m, false)
         .Demo => replace(mut m, true)
         .ReplaceNow { demo } => replace_now(mut m, demo)
+        .ImportMidi => m.ask(CHOOSE_MIDI, 0.0)
+        .ExportMidi { scope } => m.export_midi(scope)
         .OpenLiveSet => m.ask(CHOOSE_LIVE_SET, 0.0)
         .SaveFile => m.ask(SAVE_FILE, 0.0)
         .OpenFile => m.ask(CHOOSE_FILE, 0.0)
