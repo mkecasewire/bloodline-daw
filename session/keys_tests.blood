@@ -82,7 +82,7 @@ test "keys survive saving, damaged ones are refused, and old compressors open" {
     let older = good.replace(",20.0,20000.0,0.0]", "]").replace(key, "\"key\":0,\"key_before\":false")
     // Stretched clips came first, as version 8.
     for version in [7u64, 8] {
-        let old = older.replace("\"version\":23", "\"version\":$version")
+        let old = older.replace("\"version\":24", "\"version\":$version")
         let opened = Session.new()
         opened.load(std.bytes.of_str(old))?
         assert opened.device(6) is .Some(d) && d.params == [x.default for x in catalog.params(catalog.COMPRESSOR)]

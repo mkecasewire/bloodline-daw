@@ -10,9 +10,9 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
     match m.menu {
         .Follow => follow_menu(mut v, m)
         .None => ()
-        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 26.0 * ITEM_H + 4.0 * GROUP_GAP) { mut v =>
+        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 28.0 * ITEM_H + 4.0 * GROUP_GAP) { mut v =>
             // A low window has no room between the groups.
-            let gap = if m.h < BAR_H + 26.0 * ITEM_H + 4.0 * GROUP_GAP + 2.0 { 1.0 } else { GROUP_GAP }
+            let gap = if m.h < BAR_H + 28.0 * ITEM_H + 4.0 * GROUP_GAP + 2.0 { 1.0 } else { GROUP_GAP }
             item(mut v, "rename", "Rename", 170.0, false, Msg.Edit { what: .Name })
             item(mut v, "new", "New project", 170.0, false, Msg.NewProject)
             item(mut v, "template", "New from template…", 170.0, false, Msg.Template { msg: .Choose })
@@ -22,6 +22,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             item(mut v, "demo", "Load the demo song", 170.0, false, Msg.Demo)
             divider(mut v, 1, 170.0, gap)
             item(mut v, "ideas", "Ideas", 170.0, m.ideas.open, Msg.Idea { action: .Toggle })
+            item(mut v, "notes", "Notes", 170.0, m.notepad.open, Msg.Notepad { msg: .Toggle })
             item(mut v, "play", "Play an instrument", 170.0, m.live_play.on, Msg.Live { msg: .Toggle })
             item(mut v, "steps", "Drum steps", 170.0, false, Msg.DrumSteps)
             item(mut v, "tuner", "Tuner", 170.0, false, Msg.Tuner)

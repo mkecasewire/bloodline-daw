@@ -359,6 +359,8 @@ pub enum Msg {
     Render { msg: RenderMsg }
     /// For the Ideas panel; see `on_idea`.
     Idea { action: IdeaAction }
+    /// For the Notes panel; see `on_notepad`.
+    Notepad { msg: NotepadMsg }
     /// For playing by hand; see `on_live`.
     Live { msg: LiveMsg }
     /// For the named parts of the song; see `on_part`.
@@ -495,6 +497,7 @@ pub struct Model {
     pub dropped: Option<Dropped>
     pub loudness: Option<Loudness> = .None
     pub ideas: Ideas = Ideas {}
+    pub notepad: Notepad = Notepad {}
     pub finish: Finish = Finish {}
     pub match_song: MatchSong = MatchSong {}
     /// Audio being made to freeze or bounce.
@@ -539,6 +542,7 @@ pub fn Model.reset_view(mut m: Model) {
     close_listen(mut m)
     cancel_tool(mut m)
     close_ideas(mut m)
+    reset_notepad(mut m)
     m.clip_sound = ClipSound {}
     m.drop_finish()
     m.drop_match()
