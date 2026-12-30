@@ -38,7 +38,7 @@ priv const EXPORT_PICTURE: u32 = 226
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if msg is .Shortcut { at } { return if m.shortcut(at) is .Some(found) { on(mut m, move found, move cmds) } else { cmds } }
     if m.menu is .Versions && m.versions.busy || m.menu is .Songs && m.songs.busy { return cmds }
-    if m.end_trial(msg) || m.end_groove(msg) { return cmds }
+    if m.end_trial(msg) || m.end_groove(msg) || m.end_sounds(msg) { return cmds }
     let detail = m.detail_h()
     let outdated = m.song.outdated()
     let _ = m.song.take_refusal()
@@ -168,6 +168,12 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.on_my_sound(move asked, mut cmds)
             m.prune()
         }
+        .Browse { msg: asked } => if m.drag.is_none() {
+            m.finish_edit()
+            m.notice = ""
+            m.on_browse(move asked, mut cmds)
+            m.prune()
+        }
         .Roll { msg: asked } => cmds = m.on_notes(asked, move cmds)
         .StepNotes { msg: asked } => m.on_step_notes(asked, mut cmds)
         .Parts { msg: asked } => cmds = m.on_parts(asked, move cmds)
@@ -190,7 +196,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
                  || other is .ScrollReport { .. }
                 || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
-                || m.trying_groove()
+                || m.trying_groove() || m.browse.open
             if !stays { m.menu = .None }
             let track = m.track
             command(mut m, move other)
@@ -208,6 +214,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     place_clip_sound(mut m)
     check_beat(mut m)
     m.check_groove()
+    m.check_sounds()
     m.follow_song_key()
     check_slices(mut m)
     check_idea(mut m)

@@ -948,6 +948,9 @@ app_builtin_place(h, wish: u32, sample: u32) -> bool      hands over the sample 
 app_samples(h, json: [u8]) -> bool               news of the person's sample folders; false and no change if it is damaged
 app_samples_marks(h, mut out: [u8]) -> u32       JSON of the stars and the sounds used last; bytes needed, writes only if `out` is large enough
 app_samples_marks_load(h, json: [u8]) -> bool    takes it back; false and no change if it is damaged
+app_sound_phrase(h, mut out: [f64]) -> u32        the notes for request `236`: track, seconds to wait, then rows of start and length in seconds, pitch, velocity; 0 while no sound is tried
+app_sound_marks(h, mut out: [u8]) -> u32         JSON of the favourite sounds of instruments and those used last; bytes needed, writes only if `out` is large enough
+app_sound_marks_load(h, json: [u8]) -> bool      takes it back; false and no change if it is damaged
 app_samples_heard(h, file: u32, bpm: f64, seconds: f64) -> f64    tempo (or 0) and length of a file to be heard; the tempo to play it at, 0 for its own
 app_samples_beat(h, at_s: f64) -> f64            the beat of the song at a time
 app_idea_place(h, samples: [u32]) -> bool        one sample for each part of the request, on new tracks, as one undo step
@@ -1117,7 +1120,7 @@ a separate child for its clips. Like Live import, replacement clears the previou
 Recording effects: `8` close the device (0) or open it (1), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the
 delay from playing a sound to recording it, `190` hear the inputs of `app_input_routes` through their tracks (1) or not (0, as at first and after
-`8`), `191` leave out the effects that look ahead (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1), `206` remember that the news were seen and open the guide at them (1) or not (0), `220` store what `app_stand_ins` writes, `211` get ready what armed tracks record of the song, as `app_input_routes` tells, `212` the take of
+`8`), `191` leave out the effects that look ahead (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1), `236` play the notes of `app_sound_phrase` from their beginning (1) or stop them (0), `237` keep what `app_sound_marks` writes, `206` remember that the news were seen and open the guide at them (1) or not (0), `220` store what `app_stand_ins` writes, `211` get ready what armed tracks record of the song, as `app_input_routes` tells, `212` the take of
 the next `9` leaves the song alone and begins with its first sound. `2` also ends a recording.
 
 Effect `154` launches cells: the host takes one request with `app_launch`, passes it to the engine and answers with
@@ -1504,6 +1507,26 @@ first, then built-in ones, else "Modified".
   same audio, `app_sounds_same` puts it in place of the new one, and so do changes that are still waiting to be stored.
 - A sampled instrument is placed as a new device, without the zones whose recording is missing. A list may be as large as a
   saved song; a sound that would make it larger is refused.
+
+## Finding a sound
+
+`app/sound_browser.blood` lists the sounds of the instruments: the own ones, then the factory sounds with their group from
+`catalog.sound_group`. An instrument whose sounds have a function for their groups calls it there. A sound without a
+group stands under "More". A sampler and Granular are silent without a recording, so their sounds are listed only when they
+are open.
+
+- A chosen sound is in the song at once, in an open gesture as with [Groove](#groove). Each try starts again from the song as
+  it was, `Model.saved` leaves it out, and whatever is not a control of the panel or of playing takes it back. **Enter** makes
+  all tries one undo step. It asks first if it would discard settings or files.
+- An own sound with recordings goes through effect `175` as always. `place_sound` puts it into the open gesture. Recordings
+  that came for a try and are not used leave the song again. If the person keeps the sound before they have come, it is
+  placed later by itself.
+- If the song stands still, the app asks for effect `236`, and `web/phrase.js` plays the notes on the track, through its
+  plugins and effects on notes: the first six seconds of the chosen clip, or a phrase for the group.
+- **Previous** and **Next** of the instrument go through what the panel found last. If the sound that is open is not in it,
+  they go through all sounds of the instrument.
+- Favourites and the last thirty sounds that were kept are numbers: the kind times a million plus the place in the list, or
+  10^15 plus the id of an own sound. The page keeps them as text in the setting `sounds`.
 
 ## Check the mix
 

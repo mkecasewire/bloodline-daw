@@ -453,7 +453,7 @@ priv fn draw_sampled(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) 
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         button(mut v, "kind", catalog.kind_name(x.kind) ?? "", .Field, 116.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
         button(mut v, "on", if x.on { "On" } else { "Off" }, if x.on { .On } else { .Plain }, 44.0, 23.0, false, Msg.Device { msg: .Switch { id: x.id } })
-        button(mut v, "sound", m.sound_label(x), .Field, 192.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Sounds { first: 0 } } })
+        button(mut v, "sound", m.sound_label(x), .Field, 192.0, 23.0, false, Msg.Browse { msg: .Open })
         button(mut v, "file", "SF2 or SFZ file…", .Plain, 116.0, 23.0, false, Msg.Sampled { msg: .Open })
         let styles = style_keys(x)
         if !styles.is_empty() {

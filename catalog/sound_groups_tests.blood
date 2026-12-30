@@ -1,0 +1,18 @@
+namespace catalog
+
+test "every factory sound has a group, and unknown ones stand under More" {
+    for kind in [SYNTH, FM, WAVETABLE, ORGAN, PIANO, STRINGS, GRANULAR] {
+        for i in 0..preset_count(kind) { assert sound_group(kind, i) != "More" }
+        assert sound_group(kind, preset_count(kind)) == "More" && sound_group(kind, std.u32.MAX) == "More"
+    }
+    assert sound_group(0, 0) == "More" && sound_group(SAMPLER, 0) == "More" && sound_group(DRUMS, 1) == "Drums"
+}
+
+test "each list of groups belongs to its sounds" {
+    for (kind, index, name, group) in [
+        (SYNTH, 12u32, "Wobble bass", "Bass"), (FM, 10, "Crystal pluck", "Pluck"), (WAVETABLE, 19, "Choir", "Voice"), (WAVETABLE, 34, "Swaying keys", "Keys"),
+        (PIANO, 1, "Bell attack", "Bells"), (STRINGS, 9, "Bright electric piano", "Keys"), (GRANULAR, 5, "Folded bass", "Bass"),
+    ] {
+        assert preset(kind, index) is .Some(p) && p.name == name && sound_group(kind, index) == group
+    }
+}

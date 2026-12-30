@@ -53,6 +53,7 @@ import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
 import { createAppearance, SIZES, THEMES } from './appearance.js'
 import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled.js'
+import { createPhrase } from './phrase.js'
 import { openSettings } from './settings.js'
 import { openLanguage } from './i18n.js'
 import { SOUNDS_FILE } from './sound-file.js'
@@ -159,6 +160,8 @@ const EFFECT = {
   leaveLate: 191,
   clicks: 194,
   soundNote: 193,
+  hearPhrase: 236,
+  keepSoundMarks: 237,
   tuner: 90,
   video: 80,
   drumSteps: 121,
@@ -778,10 +781,15 @@ const midiOut = createMidiOut({
   },
   missing: (text) => trouble('hardware', text),
 })
+const playNote = (...note) => midiOut.play(...note) || pluginTracks.play(...note) || audio.live(...note)
+const phrase = createPhrase({
+  read: () => pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_sound_phrase(ui.handle, ptr, length)),
+  play: playNote,
+})
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const livePlay = createLivePlay({
   context: audio.context,
-  play: (...note) => midiOut.play(...note) || pluginTracks.play(...note) || audio.live(...note),
+  play: playNote,
   wheels: (...turn) => midiOut.wheels(...turn) || audio.wheels(...turn),
   onNote(note) {
     ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
@@ -985,6 +993,8 @@ try {
   if (ruler === 0 || ruler === 1 || ruler === 2) opened.exports.app_ruler_mode(opened.handle, ruler)
   const keys = settings.get('shortcuts')
   if (typeof keys === 'string') lend(opened.exports, [new TextEncoder().encode(keys)], (ptr, length) => opened.exports.app_set_key_changes(opened.handle, ptr, length))
+  const marks = settings.get('sounds')
+  if (typeof marks === 'string') lend(opened.exports, [new TextEncoder().encode(marks)], (ptr, length) => opened.exports.app_sound_marks_load(opened.handle, ptr, length))
   listenForKeys()
   // The host gives a control the keyboard only while the page's focus is inside the surface.
   if (document.activeElement === document.body) surface.focus({ preventScroll: true })
@@ -1290,6 +1300,8 @@ function perform(effect, argument) {
     case EFFECT.checkMix: return startCheck()
     case EFFECT.stopCheck: return stopCheck()
     case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
+    case EFFECT.hearPhrase: return argument ? phrase.start() : phrase.stop()
+    case EFFECT.keepSoundMarks: return settings.set('sounds', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sound_marks(ui.handle, ptr, length))))
     case EFFECT.useKeys: return livePlay.useKeys(!!argument)
     case EFFECT.useMidi: return settle(useMidi())
     case EFFECT.guide: return openGuide()

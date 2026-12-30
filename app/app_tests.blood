@@ -3441,6 +3441,7 @@ test "changing the instrument or its sound asks before discarding edits" {
     let id = edited(r)
     r.press_button("Bass")
     r.press_button("Lead")
+    r.key(0, 13.0)
     let .Some(p) = catalog.preset(catalog.SYNTH, 2) else { assert false; return }
     assert r.m.song.device(id) is .Some(d) && d.params == p.values
     let (x, y, w, _) = r.control("Detune")

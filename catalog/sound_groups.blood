@@ -1,0 +1,40 @@
+/// The group of every factory sound, for the browser of sounds.
+namespace catalog
+
+/// The groups in the order of the browser. The last is for sounds that nobody has put into a group.
+pub const SOUND_GROUPS: [str; 13] = ["Bass", "Lead", "Keys", "Pluck", "Pad", "Strings", "Brass", "Bells", "Voice", "Moving", "Effect", "Drums", "More"]
+
+// One group for each place in the list of `preset`.
+priv const IN_SYNTH: [str; 18] = [
+    "Bass", "Bass", "Lead", "Pad", "Keys", "Pluck", "Strings", "Brass",
+    "Lead", "Bass", "Pad", "Pluck", "Bass", "Bass", "Pad", "Keys", "Lead", "Keys",
+]
+priv const IN_FM: [str; 11] = ["Keys", "Keys", "Bells", "Bells", "Bass", "Bass", "Bass", "Pad", "Keys", "Bass", "Pluck"]
+priv const IN_WAVETABLE: [str; 35] = [
+    "Bass", "Bass", "Bass", "Bass", "Bass", "Bass", "Keys", "Keys", "Bells", "Bells", "Pluck", "Keys",
+    "Lead", "Brass", "Lead", "Lead", "Lead", "Lead", "Strings", "Voice", "Pad", "Pad", "Pad", "Pad",
+    "Moving", "Moving", "Moving", "Moving", "Moving", "Moving", "Lead", "Bass", "Pad", "Pluck", "Keys",
+]
+priv const IN_PIANO: [str; 4] = ["Keys", "Bells", "Keys", "Keys"]
+priv const IN_STRINGS: [str; 10] = ["Pluck", "Pluck", "Bass", "Pluck", "Pluck", "Bells", "Bells", "Bells", "Keys", "Keys"]
+priv const IN_GRANULAR: [str; 8] = ["Pad", "Pad", "Effect", "Lead", "Effect", "Bass", "Pluck", "Pad"]
+
+/// The group of a factory sound by its place in `preset`: one of `SOUND_GROUPS`. An instrument whose sounds come with a
+/// function that groups them, such as `synth_group(index)`, calls it here instead of using a list.
+pub fn sound_group(kind: u32, index: u32) -> str {
+    let group = match kind {
+        SYNTH => placed(IN_SYNTH, index)
+        FM => placed(IN_FM, index)
+        WAVETABLE => placed(IN_WAVETABLE, index)
+        ORGAN => placed(["Keys", "Keys", "Keys", "Keys"], index)
+        PIANO => placed(IN_PIANO, index)
+        STRINGS => placed(IN_STRINGS, index)
+        GRANULAR => placed(IN_GRANULAR, index)
+        DRUMS => "Drums"
+        _ => ""
+    }
+    for g in SOUND_GROUPS { if g == group { return group } }
+    "More"
+}
+
+priv fn placed(groups: [str], index: u32) -> str { if index.to_u64() < groups.len() { groups[index.to_u64()].clone() } else { "" } }

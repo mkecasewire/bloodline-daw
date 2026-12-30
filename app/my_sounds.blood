@@ -150,7 +150,7 @@ priv fn same_audio(a: SoundAudio, b: SoundAudio) -> bool {
 }
 
 // Whether a device of the song has the settings and the recordings of a saved one.
-priv fn Model.holds(m: Model, d: session.Device, saved: session.Device) -> bool {
+fn Model.holds(m: Model, d: session.Device, saved: session.Device) -> bool {
     if !same_state(d, saved) || m.song.settings(plugin_state(d)) != plugin_state(saved) { return false }
     for i in 0..d.samples.len() {
         if (d.samples[i] == 0) != (saved.samples[i] == 0) { return false }
@@ -162,12 +162,12 @@ priv fn Model.holds(m: Model, d: session.Device, saved: session.Device) -> bool 
     true
 }
 
-priv fn Model.own_sound(m: Model, id: u32) -> Option<OwnSound> {
+fn Model.own_sound(m: Model, id: u32) -> Option<OwnSound> {
     if m.own.book.sounds.find_index({ s => s.id == id }) is .Some(i) { .Some(m.own.book.sounds[i].clone()) } else { .None }
 }
 
 // The places of the sounds that fit a device, by name. Not copies: a sampled instrument can hold 150,000 numbers.
-priv fn Model.own_for(m: Model, x: session.Device) -> Vec<u64> {
+fn Model.own_for(m: Model, x: session.Device) -> Vec<u64> {
     [i for i in 0..m.own.book.sounds.len() if !m.own.book.sounds[i].chain && same_kind(m.own.book.sounds[i].devices[0], x)]
 }
 
@@ -392,22 +392,24 @@ priv fn place_devices(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u32, 
     if fill_device(mut m, goal.track, id, first, pairs) { .Some(id) } else { .None }
 }
 
-/// Puts a sound where it goes, as one undo step. `pairs` are ids of recordings here and in the song.
+/// Puts a sound where it goes, as one undo step or into the tries of the open browser of sounds. `pairs` are ids of recordings here and in the song.
 pub fn Model.place_sound(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u32, u32)]) -> bool {
     if s.devices[0].kind == catalog.SAMPLED && !recordings_of(s.devices).view_of().any({ id => pairs.any({ p => p.0 == id }) }) {
+        if m.trying_sound() { m.own_sound_tried(false, []) }
         m.notice = "The recordings of “${s.name}” are missing, so it was not used."
         return false
     }
-    m.song.begin()
+    let trying = m.trying_sound()
+    if trying { m.song.restart() } else { m.song.begin() }
     let made = place_devices(mut m, s, goal, pairs)
     let .Some(device) = made else {
-        m.song.cancel()
+        if trying { m.own_sound_tried(false, []) } else { m.song.cancel() }
         let plugin = s.devices.view_of().any({ d => d.plugin.is_some() })
         m.notice = if plugin { "“${s.name}” does not fit here. Plugins need an ordinary track, and a track holds up to ${session.MAX_EFFECTS} effects." }
             else { "No room for “${s.name}”. A track holds up to ${session.MAX_EFFECTS} effects and a project up to ${session.MAX_DEVICES}." }
         return false
     }
-    m.song.commit()
+    if !trying { m.song.commit() }
     let instrument = catalog.is_instrument(s.devices[0].kind)
     if m.dock is .Some(d) && d.track == goal.track {
         if d.instrument != instrument { m.dock = .Some(Dock { track: d.track, device, instrument }) }
@@ -415,10 +417,11 @@ pub fn Model.place_sound(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u3
     }
     let lost = [id for id in recordings_of(s.devices) if !pairs.any({ p => p.0 == id })]
     m.notice = if lost.is_empty() { "" } else { "A recording of “${s.name}” is missing, so a part of it is silent." }
+    if trying { m.own_sound_tried(true, pairs) }
     true
 }
 
-priv fn Model.use_sound(mut m: Model, id: u32, here: bool) {
+fn Model.use_sound(mut m: Model, id: u32, here: bool) {
     let .Some(d) = m.dock else { return }
     let .Some(s) = m.own_sound(id) else { return }
     if catalog.is_instrument(s.devices[0].kind) && !(m.song.track(d.track) is .Some(t) && t.kind == session.TRACK) {
@@ -533,6 +536,7 @@ pub fn Model.on_my_sound(mut m: Model, move msg: MySoundMsg, mut cmds: ui.Cmds<M
                 m.own.book.sounds.retain { x => x.id != s.id }
                 m.own.fresh.clear()
                 m.own.picked = 0
+                m.forget_sound(s.id)
                 m.store_sounds()
                 m.ask(STORE_SOUNDS, 0.0)
             }
