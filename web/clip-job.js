@@ -171,6 +171,8 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
 
   return {
     register: jobs.register,
+    get clip() { return jobs.clip },
+    get after() { return jobs.after },
     audioStore: {
       sample(id) {
         if (id === -1) return audible(jobs.before)
