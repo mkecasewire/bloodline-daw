@@ -121,6 +121,7 @@ test "held keys are named in the panel to play, and nothing is drawn while none 
     choose_track(mut r.m, track)
     r.m.use_keys(true)
     assert r.m.played_chord(track).is_none()
+    r.redraw()
     let rects = r.s.shell.core.fb.quads.len()
     for p in [58u64, 62, 65] { r.m.live_play.held[p] = true }
     r.redraw()

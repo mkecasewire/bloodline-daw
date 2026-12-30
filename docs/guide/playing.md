@@ -44,7 +44,7 @@ down, also those a MIDI keyboard plays outside the letters. **Am7/C** is an A mi
 
 - If a second name fits the same keys, it stands beside the first in small letters. The likelier one in the key of the song
   comes first: **C6** in C major, **Am7/C** in A minor.
-- Notes are spelled as the key wants them: Bb in F major, A# in B major. Choose it with **Key of the song…**. Without a key, names
+- Notes are spelled as the key wants them: `Bb` in F major, `A#` in B major. Choose it with **Key of the song…**. Without a key, names
   are spelled as in C major.
 - **(no5)** marks two keys that are only a third apart. Keys side by side, drums and rare chords get no name.
 
