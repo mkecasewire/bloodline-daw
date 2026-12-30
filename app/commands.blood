@@ -194,6 +194,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Crossfade, or remove the crossfade", msg: .Crossfade, needs: .Clips, lanes: true },
         Command { name: "Show or hide takes", msg: .Takes { msg: .Show { track: 0 } }, lanes: true },
         Command { name: "Keep only what plays of the takes", msg: .Takes { msg: .Keep }, needs: .Clips, lanes: true },
+        Command { name: "Line up", msg: .Align { action: .Start }, needs: .Clips, lanes: true },
         Command { name: "Rename clip", keys: "F2", msg: .Rename, needs: .Clip, lanes: true },
         Command { name: "Select all clips", keys: "Ctrl+A", msg: .SelectAll, lanes: true },
         Command { name: "Loop selection", keys: "Ctrl+L", msg: .LoopSelection, lanes: true },

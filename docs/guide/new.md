@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Line up recordings of the same moment.** Select two or more, for example a microphone and a pickup, and they move to where they fit
+  the first. [Line up](app)
 - **Give each drum its own track.** Put a reverb on the snare alone, for example, and the song sounds as before until you do.
   Select a drum machine track first. [Split all drums](app) Read more in [Choose an instrument](instruments.md).
 - **Build one good take from several.** Record with the loop on, then drag over the best part of each take. Select the clip
