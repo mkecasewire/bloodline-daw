@@ -36,7 +36,7 @@ priv fn grab_clip(m: Model, c: session.Clip, x: f64, y: f64, folded: bool) -> Gr
     let from = m.x_of(c.start)
     let to = m.x_of(c.end(m.bpm()))
     let wide = to - from
-    if !folded && wide >= 4.0 * CORNER_PX && y >= CLIP_HEAD_H && y < CLIP_HEAD_H + 12.0 {
+    if !folded && !m.has_notes(c) && wide >= 4.0 * CORNER_PX && y >= CLIP_HEAD_H && y < CLIP_HEAD_H + 12.0 {
         let (a, b) = fade_ends(m, c)
         if std.f64.abs(x - (a + HANDLE / 2.0)) <= CORNER_PX { return .Fade { clip: c.id, right: false } }
         if std.f64.abs(x - (b - HANDLE / 2.0)) <= CORNER_PX { return .Fade { clip: c.id, right: true } }
@@ -111,6 +111,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if grab is .Setting { id, index, strip: _ } { m.start_edit(.Setting { id, index }); return }
         if grab is .Band { id, band } { m.start_edit(.Setting { id, index: (band * catalog.BAND_PARAMS + catalog.BAND_FREQ).to_u32() }); return }
         if area is .Map { m.fit(); return }
+        if area is .Lanes | .Detail && m.clip_under(grab) is .Some(id) { m.open_notes(id); return }
         if grab is .File { sample } { m.add_file(sample); return }
         if grab is .Knob { knob } | .Fader { knob } { m.set_knob(knob, reset_value(knob)); return }
     }

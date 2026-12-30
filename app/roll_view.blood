@@ -47,7 +47,6 @@ pub fn draw_roll(mut v: ui.View<Msg>, r: Roll) {
 priv fn draw_side(mut v: ui.View<Msg>, r: Roll) {
     let bg = fill(mut v, FIELD)
     v.col("side", ui.Box { w: px(FILES_W), h: .Fill, style: bg, gap: 3.0, pad: ui.Insets { left: 10.0, top: 66.0, right: 10.0, bottom: 0.0 } }) { mut v =>
-        block(mut v, 0.0, 0.0, FILES_W, ROLL_TOOLS_H, track_colour(r.colour))
         block(mut v, FILES_W - 1.0, 0.0, 1.0, r.h, rgb(RULE))
         write(mut v, r.name, 10.0, 8.0, FILES_W - 20.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         let mine = r.chosen()
@@ -160,6 +159,8 @@ priv fn roll_keys(mut v: ui.View<Msg>, r: Roll) {
     v.on_key(.Char { ch: 'v' }, plain, ask(.Tool { drawing: false }))
     v.on_key(.Char { ch: 'd' }, ctrl, ask(.Duplicate))
     v.on_key(.Char { ch: 'a' }, ctrl, ask(.SelectAll))
+    // C, X and V. Left alone, these would cut or paste the whole clip.
+    for ch in [99u32, 120, 118] { v.on_key(.Char { ch }, ctrl, ask(.NoCopy)) }
     // Otherwise it is left to whatever the editor is in.
     if r.busy() { v.on_key(.Escape, plain, ask(.Escape)) }
 }
@@ -168,7 +169,7 @@ priv fn draw_roll_grid(mut v: ui.View<Msg>, r: Roll) {
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("grid", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
         if v.begin_memo("notes", r.revision) is .Some(memo) {
-            v.stack("notes", ui.Box { w: .Fill, h: .Fill }) { mut v => paint_notes(mut v, r) }
+            v.stack("notes", ui.Box { w: .Fill, h: .Fill }) { mut v => paint_roll(mut v, r) }
             v.end_memo(move memo)
         }
         v.stack("over", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -218,7 +219,7 @@ priv fn paint_lines(mut v: ui.View<Msg>, r: Roll, h: f64) {
     if end < r.grid_w() { block(mut v, end, 0.0, r.grid_w() - end, h, shade) }
 }
 
-priv fn paint_notes(mut v: ui.View<Msg>, r: Roll) {
+priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
     let (w, h) = (r.grid_w(), r.grid_h())
     let (low, high) = (r.pitch_at(h), r.pitch_at(0.0))
     let tones = r.in_scale()

@@ -59,6 +59,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.scroll_drag(std.f64.min(0.1, (m.clock.now - before).to_f64() / 1000000000.0))
     m.list_files()
     m.list_grid()
+    m.sync_notes()
     if !m.clock.playing { return }
     m.stale = true
     let reached = m.position()
@@ -67,10 +68,15 @@ pub fn Model.tick(mut m: Model, now: u64) {
         // Reports arrive a little late and uneven, so small errors are only taken up slowly.
         m.place(if std.f64.abs(error) > JUMP_S { at } else { reached + error * 0.1 }, true)
     }
-    let x = m.x_of(m.playhead())
-    if m.follow && !m.follow_paused && m.drag.is_none() && (x < 0.0 || x > m.timeline_w()) {
-        m.left = m.playhead()
-        m.clamp_view()
+    if m.follow && !m.follow_paused && m.drag.is_none() {
+        let beat = m.playhead()
+        let x = m.x_of(beat)
+        if m.centre_playhead {
+            m.left = std.f64.max(0.0, beat - m.timeline_w() * 0.5 / m.zoom)
+        } else if x < 0.0 || x > m.timeline_w() {
+            m.left = beat
+            m.clamp_view()
+        }
     }
 }
 

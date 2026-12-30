@@ -94,9 +94,10 @@ export function planSender(read, post, now = () => performance.now(), later = se
 
 /**
  * `store` holds the samples, `onState({ position, playing, peaks, launches })` hears from the engine, `onSound()` hears when output
- * starts or stops and `report(text)` tells the user about problems.
+ * starts or stops and `report(text)` tells the user about problems. `processed(id)` returns the sound of a track that ran
+ * through plugins, which is not in the store.
  */
-export function createAudio({ store, readPlan, onState, onSound, report, onPreview }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, processed = () => undefined }) {
   let context = null
   let opening = null
   let port = null
@@ -105,6 +106,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let changed = false
   let seq = 0
   let position = 0
+  let playing = false
+  // When the engine last said so.
+  let heardAt = 0
   // Sample id to a token for that upload; a dropped or replaced upload loses its token and stops.
   const sent = new Map()
   let uploads = Promise.resolve()
@@ -177,6 +181,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       report(`The audio engine refused the arrangement (code ${message.code}). You are hearing an older version.`)
     } else if (message.seq === seq) {
       position = message.position
+      playing = message.playing
+      heardAt = performance.now()
       onState(message)
     }
   }
@@ -252,7 +258,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   }
 
   async function load(id, rate) {
-    const sample = await store.sample(id)
+    const sample = processed(id) ?? (await store.sample(id))
     return sample && convert(sample, rate)
   }
 
@@ -326,6 +332,31 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       changed = true
       if (!failed) sender?.update()
     },
+
+    /** Where the song is now, in seconds. */
+    playhead: () => ({ position: position + (playing ? (performance.now() - heardAt) / 1000 : 0), playing }),
+
+    /** Sends a sample to the engine before a plan needs it. While the sound is off, nothing waits for that. */
+    async provide(id) {
+      if (!port || failed || sent.has(id)) return
+      const token = {}
+      sent.set(id, token)
+      uploads = uploads
+        .then(() => upload(id, () => sent.get(id) === token && !failed))
+        .catch((error) => report(`A processed track could not be loaded: ${error.message}`))
+      if (context.state === 'running') await uploads
+    },
+
+    /** Replaces a part of a sample that the engine has or is getting. */
+    patch(id, at, channels) {
+      if (!port || failed || !sent.has(id)) return
+      for (const { at: into, parts } of chunks(channels)) {
+        const copies = parts.map((data) => data.slice())
+        request({ type: 'write', id, at: at + into, parts: copies }, copies.map((data) => data.buffer))
+      }
+    },
+
+    load: (id) => load(id, ensureContext().sampleRate),
 
     /** Release any copy already sent to the engine and cancel an upload still in progress. */
     dropSample(id) {
