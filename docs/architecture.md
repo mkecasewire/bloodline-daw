@@ -136,7 +136,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   track. The plan then leaves out the loop and that track's clips.
 - `begin_takes(audio, keys, beat)` starts a take of sound, notes or both, and `end_takes(sample, offset, played)` places
   both as one undo step. A take of notes alone keeps the loop.
-- Saved files have version 11, and versions 1 to 10 still open. The number must rise with every new stored field, because
+- Saved files have version 12, and versions 1 to 11 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -952,7 +952,7 @@ track keeps its clips, instrument, devices and lanes, so unfreezing brings back 
    with its devices and their automation, but without its own level, pan, sends, group, solo or mute. Those stay live. A part
    is the whole track, chosen clips or a range of time.
 2. The app checks the request, keeps a copy of the track and asks the host with effect `181`. `app_render_request` returns a
-   JSON list of the parts (`name`, `start` in seconds) and `app_render_input(handle, place, …)` the plan of each.
+   JSON list of the parts (`name`, `start` and `end` in seconds) and `app_render_input(handle, place, …)` the plan of each.
 3. `web/freeze.js` gives them to `web/render-worker.js`, which plays the plan with an engine of its own, as an export does.
    The tail goes on until it is quieter than -100 dB, and at most 30 s. The results become samples of the project.
 4. `app_render_done` takes the sample ids and changes the song in one undo step. It returns 1 when done, 2 while a drag must
@@ -964,7 +964,13 @@ track keeps its clips, instrument, devices and lanes, so unfreezing brings back 
   tempo comes back. The menu offers to freeze it again.
 - `finish` refuses an edit of what is in a render: clips, instrument, devices and their lanes. `take_refusal` tells the app
   to say so. `ripple` unfreezes the tracks it changes instead. A track with cells of the clip launcher
-  cannot be frozen, and neither can one with an effect that follows another track, which a render alone would lack.
+  cannot be frozen.
+- The tracks that an effect follows, and those they follow in turn, are in the plan too, inside a group at level 0: they
+  reach the effect but never the render. `key_song` picks them, with the level only of those on their way into a followed
+  group or return. The host cuts the render where the part itself has ended and rung out.
+- `Frozen.key` is a number for all that can be heard of the followed tracks. `finish` compares it after every edit. Once it
+  differs, `Frozen.outdated` has the track play live and stay locked, as at another tempo, and the render comes back when the
+  followed track sounds as before. Names, colours, ids, the order of tracks and freezing the followed track do not count.
 - A track with VST3 plugins is rendered with the sound the companion made or the browser kept, and is refused without it.
   Frozen, it needs neither. Only the whole of such a track can be bounced.
 - After the last clip an export plays on until the last point of an automation lane, at most 30 s, because automation stands
