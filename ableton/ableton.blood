@@ -296,7 +296,10 @@ pub fn Reader.path(r: Reader, sample: u32) -> str {
     let f = r.doc.child(sample, "FileRef")
     let path = r.doc.text(f, "Path")
     if !path.is_empty() { return path.replace("\\", "/") }
-    // Up to Live 10 there is no whole path, only folders relative to the project.
+    // Up to Live 10 the whole path is only in `Data`, and on a Mac not in words.
+    let whole = r.doc.wide_text(r.doc.child(f, "Data")).replace("\\", "/")
+    if whole.len() > 3 && whole.byte(1) == ':' && whole.byte(2) == '/' { return whole }
+    // The folders are relative to the project.
     let parts: Vec<str> = []
     for e in r.doc.all(r.doc.child(f, "RelativePath"), "RelativePathElement") {
         let dir = r.doc.attr(e, "Dir")
@@ -314,7 +317,7 @@ pub fn Reader.file_of(r: Reader, sample: u32) -> Option<File> {
     let rate = r.doc.num(sample, "DefaultSampleRate") ?? 0.0
     let frames = r.doc.num(sample, "DefaultDuration") ?? 0.0
     if path.is_empty() || !(rate >= 1.0) || !(frames >= 1.0) { return .None }
-    let size = std.f64.clamp(r.doc.num(sample, "FileRef/OriginalFileSize") ?? 0.0, 0.0, 1000000000000.0).to_u64()
+    let size = std.f64.clamp(r.doc.num(sample, "FileRef/OriginalFileSize") ?? r.doc.num(sample, "FileRef/SearchHint/FileSize") ?? 0.0, 0.0, 1000000000000.0).to_u64()
     .Some(File { path, size, seconds: std.f64.min(frames / rate, 1000000.0) })
 }
 

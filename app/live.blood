@@ -157,8 +157,8 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
                 write(mut v, ableton.count(folders[k].1, "file"), LIVE_W - 86.0, y, 70.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
             }
             if missing > 0 {
-                let more = if folders.len() > 1 { "Folders inside it are searched too. Then add the next one." } else { "Folders inside it are searched too." }
-                write(mut v, more, 16.0, top - 22.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
+                let hint = if m.prefs.companion is .Ready | .Scanning { "" } else { " The companion app can find files by itself." }
+                write(mut v, "Folders inside are searched too.$hint", 16.0, top - 22.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
             }
             for k in 0..rows {
                 let y = top + k.to_f64() * ROW
