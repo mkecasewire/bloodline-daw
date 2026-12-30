@@ -835,3 +835,69 @@ test "a crossfade keeps the level of equal and of different recordings, in every
     let both = play(0.5, 0.25, -1.0, 128)
     for block in [1u64, 64, 100, 2000] { assert play(0.5, 0.25, -1.0, block) == both }
 }
+
+test "advance_ramp and advance_held_ramp match frame-by-frame stepping" {
+    let a = Ramp { now: 0.2, target: 1.0, step: 0.01, left: 80 }
+    let b = a
+    let hold_a = 10u64
+    let hold_b = 10u64
+    advance_held_ramp(mut hold_a, mut a, 6)
+    for _ in 0..6 { let _ = held_ramp(mut hold_b, mut b) }
+    assert hold_a == hold_b && a.left == b.left && near(a.now, b.now)
+
+    advance_held_ramp(mut hold_a, mut a, 24)
+    for _ in 0..24 { let _ = held_ramp(mut hold_b, mut b) }
+    assert hold_a == hold_b && a.left == b.left && near(a.now, b.now)
+
+    advance_held_ramp(mut hold_a, mut a, 100)
+    for _ in 0..100 { let _ = held_ramp(mut hold_b, mut b) }
+    assert hold_a == 0 && a.left == 0 && a.now == 1.0 && b.now == 1.0
+}
+
+test "is_silent detects zeros, non-zeros and NaN" {
+    let z = [0.0f32; 16]
+    assert is_silent(z, z)
+    let nz = [0.0f32; 16]
+    nz[13] = 1.0e-9
+    assert !is_silent(z, nz)
+    let nan = [0.0f32; 16]
+    nan[5] = std.f32.NAN
+    assert !is_silent(nan, z)
+}
+
+test "silent unmuted track with sends and automation advances ramps without allocating" {
+    let e = open()
+    add_constant(mut e, 1, 200, 0.5)
+    // Track 0 sends to return track 1; track 0 has no clip at frame 0 (starts at 4000).
+    let words: Vec<f64> = [
+        2.0, 120.0, 4.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 0.0, 0.0, 0.0, 1.0,
+        1.0, 1.0, 1.0, 0.0, 1.0, 2.0, 0.0,
+        // Track 0 (ordinary, out = main=2), Track 1 (return, out = main=2)
+        1.0, 1.0, 0.0, 1.0, 0.0, 2.0,
+        2.0, 1.0, 0.0, 1.0, 2.0, 2.0,
+        // Send from 0 to 1, gain 0.5, post-fader, id 10
+        10.0, 0.0, 1.0, 0.5,
+        // Clip on track 0 at frame 4000
+        0.0, 1.0, 4000.0 / RATE, 0.0, 200.0 / RATE, 1.0, 0.0, 0.0, 1.0,
+        // Track delays (2 tracks)
+        0.0, 0.0,
+        // Lane row: track 0 gain, 2 points
+        0.0, 0.0, 0.0, 2.0,
+        // Points: (0.0, 0.25) -> (0.5, 0.75)
+        0.0, 0.25, 0.5, 0.75,
+    ]
+    assert e.set_plan(words) == PLAN_OK
+    assert e.play(0.0)
+    // Start a manual ramp on the send tap too so advance_strip_silent moves it.
+    e.current.taps[0].gain = Ramp { now: 0.2, target: 0.6, step: 0.002, left: 200 }
+    let l: [f32; 64] = [0.0; 64]
+    let r: [f32; 64] = [0.0; 64]
+    let before = std.perf.heap_allocs()
+    for _ in 0..4 {
+        assert e.render(mut l, mut r) == 64
+        assert silent(l) && silent(r)
+    }
+    assert std.perf.heap_allocs() == before
+    assert e.current.taps[0].gain.left == 0 && e.current.taps[0].gain.now == 0.6
+}
+

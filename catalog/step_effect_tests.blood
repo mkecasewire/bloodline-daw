@@ -1,0 +1,26 @@
+namespace catalog
+
+test "every second step begins later with swing, and each beat lies in the step that began last" {
+    assert [step_start(i.to_f64(), 0.25, 0.0) for i in 0..4u64] == [0.0, 0.25, 0.5, 0.75]
+    assert [step_start(i.to_f64(), 0.25, 100.0) for i in 0..4u64] == [0.0, 0.375, 0.5, 0.875]
+    for swing in [0.0f64, 40.0, 100.0] { for length in STEP_BEATS { for i in 0..40u64 {
+        // Also before the song begins, where a count-in or a late effect can be.
+        let step = i.to_f64() - 9.0
+        let from = step_start(step, length, swing)
+        assert step_at(from + 1.0e-9, length, swing) == step && step_at(from - 1.0e-9, length, swing) == step - 1.0
+    } } }
+}
+
+test "moves are whole semitones and octaves of cutoff" {
+    assert step_semitones(100.0, 100.0) == 12.0 && step_semitones(-100.0, 100.0) == -12.0
+    assert step_semitones(58.33, 100.0) == 7.0 && step_semitones(100.0, 50.0) == 6.0 && step_semitones(3.0, 100.0) == 0.0
+    assert step_cutoff(1000.0, 100.0, 20.0) == 2000.0 && step_cutoff(1000.0, 0.0, 100.0) == 1000.0
+    assert step_cutoff(18_000.0, 100.0, 100.0) == 20_000.0 && step_cutoff(40.0, -100.0, 100.0) == 20.0
+}
+
+test "a pattern to start from ties the steps with a dash to the level before" {
+    let p = preset(STEP_FX, 3) ?? Preset { name: "", values: [] }
+    assert p.name == "Long and short"
+    let (levels, ties) = (STEP_LEVELS.to_u64(), STEP_TIES.to_u64())
+    assert p.values[levels..levels + 5] == [100.0, 100.0, 100.0, 0.0, 100.0] && p.values[ties..ties + 5] == [0.0, 1.0, 1.0, 0.0, 0.0]
+}

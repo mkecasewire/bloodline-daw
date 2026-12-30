@@ -13,7 +13,6 @@ pub struct Set {
     pub bpm: f64 = 120.0
     pub numerator: u32 = 4
     pub denominator: u32 = 4
-    pub beats_per_bar: u32 = 4
     pub loop_on: bool = false
     pub loop_start: f64 = 0.0
     pub loop_end: f64 = 0.0
@@ -257,8 +256,8 @@ pub fn read(data: [u8]) -> Set fails { Refused } {
     for m in mut set.markers { m.start *= scale }
     for t in mut set.tracks { for c in mut t.clips { c.start *= scale } }
     let ticks = set.numerator * 4
-    if ticks % set.denominator == 0 && ticks / set.denominator <= 16 {
-        set.beats_per_bar = ticks / set.denominator
-    } else { omit(mut set, "Meter outside Bloodline's whole beats per bar.") }
+    if !(set.numerator <= 16 && set.denominator is 2 | 4 | 8 | 16) && !(ticks % set.denominator == 0 && ticks / set.denominator <= 16) {
+        omit(mut set, "Meter with more than 16 notes in a bar.")
+    }
     move set
 }
