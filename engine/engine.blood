@@ -963,6 +963,14 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
             if u.kind == catalog.VOCODER {
                 let _ = u.device.set(catalog.VOC_HOLD, if e.tailing { 0.0 } else { u.values[catalog.VOC_HOLD.to_u64()] })
             }
+            // So does noise that would go on in silence.
+            if u.kind == catalog.WORN {
+                let _ = u.device.set(catalog.WORN_FOLLOW.to_u32(), if e.tailing { 1.0 } else { u.values[catalog.WORN_FOLLOW] })
+            }
+            // So does a frozen moment.
+            if u.kind == catalog.SPECTRAL {
+                let _ = u.device.set(catalog.SPEC_FREEZE.to_u32(), if e.tailing { 0.0 } else { u.values[catalog.SPEC_FREEZE] })
+            }
         }
     }
     if (if e.playing { e.pos } else { e.tail }) % STEP == 0 { e.limit_voices() }
