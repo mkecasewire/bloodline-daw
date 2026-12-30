@@ -51,8 +51,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 
 A flat `f64` array. Every integer is an exact `f64` and flags are 0 or 1.
 The current subset of [the design](design/devices-and-notes.md#2-plan-version-2) supports audio clips, groups,
-returns, sends, devices and notes. Lane and point counts must be zero. `session` writes notes, but the engine still
-refuses a plan that has any (code 9), so nothing in `app/` may place a note clip before the engine plays them.
+returns, sends, devices and notes. Lane and point counts must be zero.
 
 ```
 header (20)  version=2, bpm, beats_per_bar, metronome, loop_on, loop_start_s, loop_end_s, main_gain,
