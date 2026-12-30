@@ -1,0 +1,134 @@
+/// The long menus: how long they are, whether they fit, and the way through them by pointer and keyboard.
+namespace app;
+
+// Every menu that works in groups, on a song that has something for each.
+priv fn menu_rig(w: f64, h: f64, which: u64) -> Rig {
+    let r = Rig.new()
+    r.m.w = w
+    r.m.h = h
+    r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+    let track = r.m.song.project().tracks[0].id
+    let last = r.m.song.project().tracks[r.m.song.project().tracks.len() - 1].id
+    let clip = r.m.song.project().clips[0].id
+    match which {
+        0 => r.m.menu = .Project
+        // At the corner that leaves the least room.
+        1 => { r.m.picked = [clip]; r.m.menu = .Lane { x: w - 4.0, y: h - 4.0 } }
+        2 => { r.m.picked = [clip]; r.m.menu = .Lane { x: w / 2.0, y: h / 2.0 } }
+        3 => { r.m.picked.clear(); r.m.menu = .Lane { x: w - 4.0, y: h - 4.0 } }
+        4 => r.m.menu = .Track { id: track }
+        5 => r.m.menu = .Track { id: last }
+        6 => { assert r.m.song.add_row("Row 1").is_some(); r.m.show_launcher(true); r.m.menu = .Cell }
+        _ => { r.m.dock = .Some(Dock { track, device: 0 }); r.m.menu = .AddEffect }
+    }
+    r.redraw()
+    r
+}
+
+test "no menu and no group has more than twelve lines" {
+    for which in 0..8 {
+        let r = menu_rig(1280.0, 720.0, which)
+        let all = entries(r.m)
+        assert !all.is_empty() && menu_lines(all).len() <= MOST_LINES
+        for e in all { assert members(all, e.group).len() <= MOST_LINES }
+    }
+}
+
+test "every menu with any group open lies in the window, at three window sizes and three interface sizes" {
+    for (w, h) in [(1024.0f64, 600.0f64), (1280.0, 720.0), (1920.0, 1080.0)] { for size in [1.0f64, 1.25, 1.5] { for which in 0..8 {
+        let r = menu_rig(w / size, h / size, which)
+        let groups: Vec<str> = [""]
+        for e in entries(r.m) { if !groups.contains(e.group) { groups.push(e.group.clone()) } }
+        for group in groups {
+            r.m.grouped.open = group.clone()
+            r.redraw()
+            let shown: u64 = 0
+            for e in entries(r.m) {
+                if !e.group.is_empty() && e.group != group { continue }
+                for (x, y, cw, ch) in r.controls(e.label) {
+                    // Only what lies over the rest is a line of the menu.
+                    if ch != ITEM_H { continue }
+                    shown += 1
+                    assert x >= 0.0 && y >= 0.0 && x + cw <= w / size && y + ch <= h / size
+                }
+            }
+            assert shown >= [e.label.clone() for e in entries(r.m) if e.group.is_empty() || e.group == group].len()
+        }
+    } } }
+}
+
+test "the arrow keys go through a menu, into a group and back, and Enter chooses" {
+    let r = Rig.new()
+    r.click_on(0, "Project menu")
+    r.key(0, 63233.0)
+    r.key(0, 63232.0)
+    assert r.m.grouped.line == .Some(menu_lines(entries(r.m)).len() - 1)
+    for _ in 0..7 { r.key(0, 63233.0) }
+    r.key(0, 63235.0)
+    assert r.m.grouped.open == "Import" && r.m.grouped.inside
+    r.key(0, 63233.0)
+    r.key(0, 63234.0)
+    assert r.m.grouped.open.is_empty() && r.m.menu is .Project
+    r.key(0, 63235.0)
+    r.key(0, 63233.0)
+    r.key(0, 63233.0)
+    r.m.effects.clear()
+    r.key(0, 13.0)
+    // The third entry of the group is Import MIDI, and it closes the menu.
+    assert r.m.menu is .None && !r.m.effects.is_empty()
+}
+
+test "the pointer opens a group by passing over it, and another menu begins closed" {
+    let r = Rig.new()
+    r.click_on(0, "Project menu")
+    let (x, y, _, _) = r.control("Import")
+    r.move_to(0, x + 20.0, y + 8.0)
+    r.redraw()
+    assert r.m.grouped.open == "Import" && r.controls("Import MIDI").len() == 1
+    r.key(0, 27.0)
+    r.click_on(0, "Project menu")
+    assert r.m.grouped.open.is_empty() && r.controls("Import MIDI").is_empty()
+}
+
+test "an entry that is not possible stays in its place, says why and does nothing" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    r.click(RIGHT_BUTTON, at(1.0), strip(0.0))
+    let place = entries(r.m).find_index({ e => e.label == "Join" })
+    let before = r.m.song.save()
+    r.click_on(0, "Join")
+    assert r.m.notice == "Select two clips first." && r.m.menu is .Lane { .. } && r.m.song.save() == before
+    r.key(0, 27.0)
+    r.click(SHIFT, at(9.0), strip(0.0))
+    r.click(RIGHT_BUTTON, at(9.0), strip(0.0))
+    assert entries(r.m).find_index({ e => e.label == "Join" }) == place && r.listed("Join")
+}
+
+test "every line of the table is in its menu, names a command, and the search says where it stands" {
+    let r = Rig.new()
+    assert r.m.song.add_row("Row 1").is_some()
+    let names = [c.name.clone() for c in commands(r.m)]
+    for (_, _, _, name) in menu_places() { assert names.contains(name) }
+    for (kind, count) in [(MenuKind.Project, 0u64), (.Clip, 1), (.Empty, 2), (.Track, 3), (.Cell, 4)] {
+        r.m.picked = if kind is .Clip { [r.m.song.project().clips[0].id] } else { [] }
+        r.m.menu = match kind { .Project => .Project, .Track => .Track { id: r.m.song.project().tracks[0].id }, .Cell => .Cell, _ => .Lane { x: 0.0, y: 0.0 } }
+        assert entries(r.m).len() == [p.2.clone() for p in menu_places() if p.0 == kind].len()
+    }
+    assert menu_paths().contains(("Correct pitch…", "Clip menu › Sound"))
+}
+
+test "every effect is in the menu once" {
+    let r = menu_rig(1280.0, 720.0, 7)
+    for kind in catalog.EFFECTS { assert [e.label.clone() for e in entries(r.m) if e.label == (catalog.kind_name(kind) ?? "")].len() == 1 }
+}
+
+test "the panel with all keys and their page in the preferences fit a low window" {
+    for (w, h) in [(1024.0f64, 600.0f64), (683.0, 400.0)] { for menu in [Menu.Keys, .Preferences { page: .Keyboard }] {
+        let r = Rig { m: Model.new(w, h), s: ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false), t: 0 }
+        r.m.menu = menu
+        r.redraw()
+        let all = r.controls("Close")
+        let (x, y, cw, ch) = all[all.len() - 1]
+        assert x >= 0.0 && y >= 0.0 && x + cw <= w && y + ch <= h
+    } }
+}

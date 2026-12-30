@@ -231,7 +231,7 @@ pub fn Model.on_shortcuts(mut m: Model, msg: ShortcutMsg) {
     if !(msg is .Take) { m.shortcuts.clash = .None }
     match msg {
         .Filter { change } => { let _ = m.shortcuts.filter.apply_change(change); m.shortcuts.top = 0 }
-        .Turn { down } => m.scroll_keys(if down { KEY_ROWS.to_i64() } else { -KEY_ROWS.to_i64() })
+        .Turn { down } => m.scroll_keys(if down { key_rows(m).to_i64() } else { -key_rows(m).to_i64() })
         .Change { name } => {
             m.shortcuts.waiting = .Some(name.clone())
             m.tell_keys("Press the new keys for: $name. Escape changes nothing.")
@@ -266,19 +266,23 @@ pub fn Model.on_shortcuts(mut m: Model, msg: ShortcutMsg) {
 
 /// Scrolls the list of the page.
 pub fn Model.scroll_keys(mut m: Model, rows: i64) {
-    let most = std.u64.saturating_sub(key_lines(m).len(), KEY_ROWS)
+    let most = std.u64.saturating_sub(key_lines(m).len(), key_rows(m))
     m.shortcuts.top = std.num.min(scrolled(m.shortcuts.top, rows), most)
     m.stale = true
 }
 
+// A low window shows fewer rows, so that the page fits.
+priv fn key_rows(m: Model) -> u64 { std.f64.clamp((m.h - 192.0) / KEY_ROW_H, 3.0, KEY_ROWS.to_f64()).to_u64() }
+
 /// The height of the page.
-pub fn keys_page_h() -> f64 { 104.0 + KEY_ROW_H * KEY_ROWS.to_f64() + 84.0 }
+pub fn keys_page_h(m: Model) -> f64 { 104.0 + KEY_ROW_H * key_rows(m).to_f64() + 84.0 }
 
 /// Draws the page. `w` is the width of the panel.
 pub fn keys_page(mut v: ui.View<Msg>, m: Model, w: f64) {
     let s = m.shortcuts
     let list = key_lines(m)
-    let under = 68.0 + KEY_ROW_H * KEY_ROWS.to_f64()
+    let shown = key_rows(m)
+    let under = 68.0 + KEY_ROW_H * shown.to_f64()
     write(mut v, "Keyboard shortcuts", LIST_X, 12.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     write(mut v, s.note, LIST_X, under + 4.0, w - LIST_X - 14.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
     if list.is_empty() { write(mut v, "No command has all of these words.", LIST_X, 72.0, 300.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
@@ -290,9 +294,9 @@ pub fn keys_page(mut v: ui.View<Msg>, m: Model, w: f64) {
     }
     placed(mut v, "turn", w - 148.0, 35.0) { mut v => group(mut v, "box") { mut v =>
         button(mut v, "back", "Earlier", if s.top > 0 { .Plain } else { .Off }, 64.0, 22.0, true, Msg.Shortcuts { msg: .Turn { down: false } })
-        button(mut v, "on", "Later", if s.top + KEY_ROWS < list.len() { .Plain } else { .Off }, 64.0, 22.0, true, Msg.Shortcuts { msg: .Turn { down: true } })
+        button(mut v, "on", "Later", if s.top + shown < list.len() { .Plain } else { .Off }, 64.0, 22.0, true, Msg.Shortcuts { msg: .Turn { down: true } })
     } }
-    for i in 0..KEY_ROWS {
+    for i in 0..shown {
         let ix = s.top + i
         if ix >= list.len() { break }
         let name = list[ix].name.clone()

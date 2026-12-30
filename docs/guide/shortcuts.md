@@ -57,7 +57,7 @@ For a whole track, click its name on the right.
 | Left or Right | Go to the previous or next clip on the track. Hold Shift to select it too. |
 | Up or Down | Go to the nearest clip on the track above or below, or to the track itself if it is empty. Hold Shift to select it too. |
 | Ctrl+Left or Ctrl+Right | Move selected clips by one grid step, or a sixteenth with the grid off. Add Shift for a tenth of that distance. |
-| Ctrl+Up or Ctrl+Down | Move selected clips to the track above or below. With only a track selected, move the track. |
+| Ctrl+Up or Ctrl+Down | Move selected clips to the track above or below. With only a track selected, move the track. With its [takes](recording.md) shown, change the take of the selected part. |
 | Alt+Left or Alt+Right | Trim the end of the selected clips by a grid step. Add Shift for the start. |
 | Alt+Up or Alt+Down | Make the fade at the end longer or shorter. Add Shift for the fade at the start. |
 | F2 | Rename one selected clip or track. |
@@ -100,6 +100,8 @@ again. This browser remembers your view when you reload the page.
 | Ctrl+Alt+drag a waveform | Slide the sound inside its clip. Add Shift to move by whole grid steps. |
 | Alt+drag | Ignore snapping while moving or trimming clips, adjusting the loop or selecting time. |
 | Alt+click the ruler | Place the start marker between grid lines. |
+| Drag over the lane of a take | Play this take there. Drag the edge between two parts to move it. |
+| Double-click the lane of a take | Play this take in the whole part. |
 | Alt+Shift+drag a clip's right edge | Repeat the clip up to the pointer. |
 | Double-click empty space on an instrument track | Create a note clip. |
 | Double-click a note clip | Edit its notes. |
@@ -156,7 +158,19 @@ Click in an [automation lane](automation.md) first.
 | Left or Right | Move the selected points one grid step. |
 | Up or Down | Raise or lower the selected points. Hold Shift for a finer step. |
 | Ctrl+A | Select all points of the lane. |
-| Delete or Backspace | Remove the selected points. |
+| Delete or Backspace | Remove the selected points or stretch of time. |
+| Shift+Left or Shift+Right | Select time, from the playhead or the selected point on. |
+
+With time or several points selected:
+
+| Keys | What happens |
+| --- | --- |
+| Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut or paste the stretch. Paste works in any lane. |
+| Ctrl+D | Duplicate the stretch right after itself. |
+| Alt+Up or Alt+Down | Make its ups and downs larger or smaller. |
+| F or B | Turn it upside down or backwards. |
+| 1, 2, 3, 4, 5 | Put in a ramp up, ramp down, sine, triangle or steps. |
+| Menu key or Shift+F10 | Open the menu with all of this and the length of a shape. |
 
 ## Launch loops
 

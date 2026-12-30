@@ -39,7 +39,7 @@ priv fn beats_shown(m: Model) -> str {
 
 // The place of a second of the clip on the waveform.
 priv fn wave_at(r: Rig, seconds: f64) -> (f64, f64) {
-    let press = r.control("Beats of the clip")
+    let press = r.controls("Beats of the clip")[0]
     (press.0 + (seconds - r.m.beating.left) * beats_zoom(r.m), press.1 + 40.0)
 }
 
@@ -251,7 +251,7 @@ test "other takes can be found by typing" {
     let c = clip_with(r, id)
     assert r.m.song.trim_end(id, c.start + 1.0)
     let long = sample(mut r.m, "Rounds", 1.5)
-    let made = r.m.song.rescue_take(long, 20.0, 0.0, .Some(session.Takes { count: 3, take: 1, pass: 0.5 })) ?? 0
+    let made = r.m.song.rescue_takes([long], 20.0, 0.0, .Some(session.Takes { count: 3, take: 1, pass: 0.5 }))[0]
     r.m.picked = [made]
     let names = [x.name.clone() for x in commands(r.m)]
     assert names.contains("Play take 3 of 3") && names.contains("Play take 1 of 3")

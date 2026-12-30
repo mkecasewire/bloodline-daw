@@ -48,7 +48,7 @@ pub enum RollMenu { None, Grid, Scale, Parts, Change, Lane }
 
 /// A value of the selected notes that can be typed.
 @derive(Copy, Eq)
-pub enum NoteField { Pitch, Start, Length, Velocity }
+pub enum NoteField { Pitch, Start, Length, Velocity, Chance, Range }
 
 /// What the note editor's controls and keys ask for.
 pub enum RollMsg {
@@ -78,6 +78,7 @@ pub enum RollMsg {
     Place
     /// Selects the next or the previous note.
     Pick { later: bool }
+    /// Moves what the strip under the notes shows: the velocity, the chance or the range.
     Louder { up: bool }
     Delete
     Duplicate
@@ -88,6 +89,8 @@ pub enum RollMsg {
     Mark { x: f64, free: bool }
     /// Shows something else under the notes.
     Lane { lane: RollLane }
+    /// Makes the selected notes a group of which one plays, or parts it.
+    Group
     /// Lists the next clips when not all fit beside the grid.
     MoreClips
     Edit { field: NoteField }
@@ -307,9 +310,13 @@ pub fn Roll.hint(r: Roll) -> str {
     match if r.drag is .Some(d) { d.grab } else { r.hover } {
         .Note { .. } => "Drag to move, Ctrl+drag to copy. Shift+click selects more notes. Alt ignores the grid."
         .End { .. } => "Drag to change the length. Alt ignores the grid."
-        .Velocity { .. } => "Drag up or down to change the velocity."
+        .Velocity { .. } => match r.lane {
+            .Chance => "Drag up or down to change how often the note plays."
+            .Range => "Drag to where the velocity may go. Each round takes one between there and the note's own."
+            _ => "Drag up or down to change the velocity."
+        }
         .Ramp => if r.drawing { "Drag across the columns to draw them. With several notes selected, only those change. Press V to select." }
-            else { "Drag to put the velocities on a line. With several notes selected, only those change. Press D to draw them." }
+            else { "Drag to put the columns on a line. With several notes selected, only those change. Press D to draw them." }
         _ => if r.drawing { "Click to add a note, or drag to draw its length. Press V to select, or N to add a note by key." } else { "Drag to select notes, double-click to add one. Press D to draw, or N to add a note by key." }
     }
 }
@@ -689,7 +696,7 @@ priv fn drag_roll(mut r: Roll, t: Touch) {
         // Drawn by hand it follows the pointer, and otherwise it is one line from the press on.
         if !r.drawing { r.list = d.list.clone() }
         let from = if r.drawing { (last.x, last.y) } else { (r.x_of(d.beat), d.from.y) }
-        if d.moved { draw_velocities(mut r, d.picked, from, (t.x, t.y)) }
+        if d.moved { draw_columns(mut r, d.picked, from, (t.x, t.y)) }
     } else if d.moved { d.clash = !follow(mut r, d, seen) }
     r.drag = .Some(move d)
 }
@@ -730,7 +737,7 @@ priv fn follow(mut r: Roll, d: RollDrag, t: Touch) -> bool {
             r.held = .Some((moved[own].pitch, n.velocity))
             let copy = d.from.cmd
             let xs = [(d.list[i], false) for i in 0..d.list.len() if copy || !owns(d, i, ix)]
-            for m in moved { xs.push((m, true)) }
+            for m in if copy { notes.regroup(moved, d.list) } else { moved } { xs.push((m, true)) }
             r.preview(move xs)
         }
         .End { ix } => {
@@ -745,15 +752,11 @@ priv fn follow(mut r: Roll, d: RollDrag, t: Touch) -> bool {
         }
         .Velocity { ix } => {
             let up = (d.from.y - t.y) / COLUMN_H
-            r.list = [if owns(d, i, ix) { louder(d.list[i], up) } else { d.list[i] } for i in 0..d.list.len()]
+            r.list = [if owns(d, i, ix) { r.levelled(d.list[i], r.level(d.list[i]) + up) } else { d.list[i] } for i in 0..d.list.len()]
             true
         }
         .Ramp | .None => true
     }
-}
-
-priv fn louder(n: notes.Note, by: f64) -> notes.Note {
-    notes.Note { velocity: std.f64.clamp(n.velocity + by, SOFTEST, 1.0), ..n }
 }
 
 // Selects the notes touched by the box from the press to the pointer; with Shift, besides those selected before.
@@ -869,6 +872,11 @@ pub fn Roll.field_text(r: Roll, n: notes.Note, field: NoteField) -> str {
         .Start => session.position_text(n.start + r.origin, r.meter)
         .Length => session.length_text(n.length, r.meter.at(n.start + r.origin))
         .Velocity => "${std.f64.round(n.velocity * 127.0).to_u32()}"
+        .Chance => "${std.f64.round(n.chance * 100.0).to_u32()}%"
+        .Range => {
+            let x = std.f64.round(std.f64.abs(n.range) * 127.0).to_u32()
+            if x == 0 { "0" } else if n.range < 0.0 { "\u{2212}$x" } else { "+$x" }
+        }
     }
 }
 
@@ -895,6 +903,8 @@ priv fn finish_typing(mut r: Roll) {
             .Some([r.stretched([m], by - m.length)[0] for m in xs])
         } else { .None }
         .Velocity => if parse_velocity(text) is .Some(v) { .Some([notes.Note { velocity: v, ..m } for m in xs]) } else { .None }
+        .Chance => if parse_between(text.replace("%", ""), 0.0, 100.0) is .Some(x) { .Some([notes.Note { chance: x / 100.0, ..m } for m in xs]) } else { .None }
+        .Range => if parse_between(text.replace("\u{2212}", "-").replace("+", ""), -127.0, 127.0) is .Some(x) { .Some([notes.Note { range: x / 127.0, ..m } for m in xs]) } else { .None }
     }
     if done is .Some(made) { r.change(made, false) } else {
         r.notice = match x.field {
@@ -902,6 +912,8 @@ priv fn finish_typing(mut r: Roll) {
             .Start => "Type a position as bar.beat.sixteenth, such as 17.3.1."
             .Length => "Type a length as bars.beats.sixteenths, such as 0.1.0."
             .Velocity => "Type a velocity from 1 to 127."
+            .Chance => "Type how often it plays, from 0 to 100%."
+            .Range => "Type how far the velocity may go up or down, such as -20."
         }
     }
 }
@@ -914,8 +926,12 @@ priv fn typed_pitch(xs: [notes.Note], by: i32) -> Vec<notes.Note> {
 }
 
 priv fn parse_velocity(text: str) -> Option<f64> {
+    if parse_between(text, 1.0, 127.0) is .Some(x) { .Some(x / 127.0) } else { .None }
+}
+
+priv fn parse_between(text: str, low: f64, high: f64) -> Option<f64> {
     let x = try { std.num.parse_f64(text)? } catch { std.Malformed => return .None }
-    if x >= 1.0 && x <= 127.0 { .Some(x / 127.0) } else { .None }
+    if x >= low && x <= high { .Some(x) } else { .None }
 }
 
 // Commands
@@ -1032,7 +1048,7 @@ priv fn command_roll(mut r: Roll, move msg: RollMsg) {
         }
         .Place => place_note(mut r)
         .Pick { later } => pick_note(mut r, later)
-        .Louder { up } => if !mine.is_empty() { r.change([louder(n, if up { 0.05 } else { -0.05 }) for n in mine], false) }
+        .Louder { up } => if !mine.is_empty() { r.change([r.levelled(n, r.level(n) + if up { 0.05 } else { -0.05 }) for n in mine], false) }
         .Delete => r.change([], false)
         .Duplicate => duplicate_notes(mut r, mine)
         .SelectAll => for x in mut r.picked { x = true }
@@ -1046,6 +1062,7 @@ priv fn command_roll(mut r: Roll, move msg: RollMsg) {
             if r.first >= r.clips.len() { r.first = 0 }
         }
         .Edit { field } => start_typing(mut r, field)
+        .Group => group_notes(mut r)
         _ => ()
     }
 }
@@ -1092,7 +1109,8 @@ pub fn Roll.spoken_notes(r: Roll) -> str {
     let mine = r.chosen()
     if mine.len() > 1 { return "${mine.len()} notes selected" }
     let .Some(n) = r.lead() else { return "No note selected" }
-    "${pitch_text(n.pitch)}, ${spoken_beat(n.start + r.origin, r.meter)}, length ${r.field_text(n, .Length)}, velocity ${r.field_text(n, .Velocity)}"
+    let chance = if n.chance < 1.0 { ", chance ${short_number(n.chance * 100.0, 0)} percent" } else { "" }
+    "${pitch_text(n.pitch)}, ${spoken_beat(n.start + r.origin, r.meter)}, length ${r.field_text(n, .Length)}, velocity ${r.field_text(n, .Velocity)}$chance"
 }
 
 // Puts a copy after the selection, on the next grid line after its end.
@@ -1112,7 +1130,7 @@ priv fn duplicate_notes(mut r: Roll, mine: [notes.Note]) {
         return
     }
     let room = r.to - r.origin
-    r.change([notes.Note { length: std.f64.max(notes.MIN_LENGTH, std.f64.min(n.length, room - n.start)), ..n } for n in shifted(mine, by)], true)
+    r.change([notes.Note { length: std.f64.max(notes.MIN_LENGTH, std.f64.min(n.length, room - n.start)), ..n } for n in notes.regroup(shifted(mine, by), r.list)], true)
 }
 
 // Puts the first copied note at the start marker, or during playback at the playhead, if that is in view and inside the
@@ -1131,7 +1149,7 @@ priv fn paste_notes(mut r: Roll) {
         if at < r.from || at >= r.to { at = p }
     }
     let room = r.to - r.origin
-    let made = [notes.Note { length: std.f64.max(notes.MIN_LENGTH, std.f64.min(n.length, room - n.start)), ..n } for n in shifted(r.copied, at - r.origin) if n.start < room]
+    let made = [notes.Note { length: std.f64.max(notes.MIN_LENGTH, std.f64.min(n.length, room - n.start)), ..n } for n in notes.regroup(shifted(r.copied, at - r.origin), r.list) if n.start < room]
     let left_out = r.copied.len() - made.len()
     let (list, picked) = (r.list.clone(), r.picked.clone())
     let xs = [(n, false) for n in list if !(made.any({ x => x.pitch == n.pitch && std.f64.abs(x.start - n.start) < notes.MIN_LENGTH }))]
@@ -1146,8 +1164,17 @@ priv fn paste_notes(mut r: Roll) {
     if left_out > 0 { r.notice = "$left_out ${if left_out == 1 { "note" } else { "notes" }} would start after the end of the clip and ${if left_out == 1 { "was" } else { "were" }} left out." }
 }
 
+// Makes the selected notes one group, of which exactly one plays, or parts the one they are.
+priv fn group_notes(mut r: Roll) {
+    let mine = r.chosen()
+    let apart = r.is_group()
+    if !apart && mine.len() < 2 { r.notice = "Select two or more notes first. One of them then plays in each round."; return }
+    let made = [notes.Note { group: if apart { 0 } else { 1 }, ..n } for n in mine]
+    r.change(notes.regroup(made, [r.list[i] for i in 0..r.list.len() if !r.picked[i]]), false)
+}
+
 /// How many clips there is room for beside the grid.
-pub fn Roll.rows(r: Roll) -> u64 { std.f64.clamp((r.h - if r.on_curve() { 252.0 } else { 226.0 }) / CLIP_ROW_H, 1.0, 100.0).to_u64() }
+pub fn Roll.rows(r: Roll) -> u64 { std.f64.clamp((r.h - if r.on_curve() || r.lane is .Chance { 252.0 } else { 226.0 }) / CLIP_ROW_H, 1.0, 100.0).to_u64() }
 
 // The middle of the selection if it is in view, or of the grid.
 priv fn Roll.middle(r: Roll) -> f64 {

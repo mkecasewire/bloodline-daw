@@ -184,9 +184,3 @@ fn Reader.course(mut r: Reader, setting: u32) -> Vec<Point> {
     if r.driven.get_cloned(setting) is .Some(points) { return points }
     if r.curve(setting) is .Some(e) { r.points(e, 0.0) } else { [] }
 }
-
-// Whether automation changes a switch.
-fn Reader.shifts(r: Reader, setting: u32) -> bool {
-    if r.driven.contains(setting) { return true }
-    r.curve(setting) is .Some(e) && r.moving(e)
-}

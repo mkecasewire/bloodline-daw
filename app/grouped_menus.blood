@@ -57,6 +57,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Play and write", "Play an instrument", "Play an instrument")
     (.Project, "Play and write", "Drum steps", "Drum steps")
     (.Project, "Play and write", "Tuner", "Tuner")
+    (.Project, "Play and write", "Video", "Video")
     (.Project, "Import", "Import audio", "Import audio")
     (.Project, "Import", "Import a folder…", "Import a folder…")
     (.Project, "Import", "Import MIDI", "Import MIDI")
@@ -88,6 +89,8 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Edit", "Copy to launcher", "Copy to launcher")
     (.Clip, "Edit", "Loop selection", "Loop selection")
     (.Clip, "Edit", "Select all clips", "Select all clips")
+    (.Clip, "Edit", "Show takes", "Show or hide takes")
+    (.Clip, "Edit", "Keep only what plays", "Keep only what plays of the takes")
     (.Clip, "Sound", "Effect…", "Effect on the clip…")
     (.Clip, "Sound", "Clean up…", "Clean up the clip…")
     (.Clip, "Sound", "Correct pitch…", "Correct pitch…")
@@ -108,6 +111,8 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Time", "Tempo and pitch…", "Tempo and pitch…")
     (.Clip, "Time", "Fit to the song", "Fit to the song")
     (.Clip, "Time", "Beats…", "Beats…")
+    (.Clip, "Time", "Groove…", "Groove…")
+    (.Clip, "Time", "Line up", "Line up")
     (.Clip, "Time", "Insert silence here", "Insert silence here")
     (.Clip, "Time", "Remove this time", "Remove this time")
     (.Clip, "Time", "Repeat this time", "Repeat this time")
@@ -132,10 +137,11 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "", "Send to…", "Send track to…")
     (.Track, "", "Group", "Group track")
     (.Track, "", "Ungroup", "Ungroup")
-    (.Track, "Freeze", "Freeze", "Freeze track or its tracks")
-    (.Track, "Freeze", "Unfreeze", "Unfreeze track or its tracks")
-    (.Track, "Freeze", "Flatten to audio", "Flatten track to audio")
+    (.Track, "Freeze and flatten", "Freeze", "Freeze track or its tracks")
+    (.Track, "Freeze and flatten", "Unfreeze", "Unfreeze track or its tracks")
+    (.Track, "Freeze and flatten", "Flatten to audio", "Flatten track to audio")
     (.Track, "", "New note clip", "New note clip on the track")
+    (.Track, "", "Split all drums", "Split all drums")
     (.Track, "Export", "Send as a file…", "Send tracks as a file…")
     (.Track, "Export", "Export MIDI", "Export MIDI of the track")
     (.Track, "Export", "Export sheet music", "Export sheet music of the track")
@@ -206,7 +212,8 @@ pub fn entries(m: Model) -> Vec<Entry> {
             break
         }
     }
-    if kind is .Clip { for (clip, take, name) in other_takes(m) {
+    // With the lanes in sight there are quicker ways to another take.
+    if kind is .Clip && !(m.takes_track() is .Some(id) && m.shows_takes(id)) { for (clip, take, name) in other_takes(m) {
         out.push(Entry { group: "Edit", label: name.clone(), keys: "", why: "", on: false, msg: .ChooseTake { clip, take } })
     } }
     out
@@ -219,6 +226,10 @@ priv fn clip_entry(m: Model, mut e: Entry) {
         "Rename" => if count != 1 { e.why = "Select one clip first." }
         "Join" => if count != 2 { e.why = "Select two clips first." }
         "Crossfade" => if !m.touch_picked() { e.why = "Select two clips that touch first." } else if m.blends_picked() { e.label = "Remove crossfade" }
+        "Show takes" => if m.takes_track() is .Some(id) { e.msg = .Takes { msg: .Show { track: id } }; if m.shows_takes(id) { e.label = "Hide takes" } } else { e.why = "Select a clip with several takes first." }
+        "Keep only what plays" => if !(m.takes_track() is .Some(id) && m.shows_takes(id)) { e.why = "Show the takes of a clip first." }
+        "Groove…" => if e.why.is_empty() && !m.can_groove() { e.why = "Select notes or the pieces of a loop first." }
+        "Line up" => if picked_audio_clips(m).len() < 2 { e.why = "Select two or more audio clips first." }
         "Paste" => if m.clipboard.is_none() { e.why = "Copy clips or time first." }
         "Select all clips" => if m.song.project().clips.is_empty() { e.why = "There are no clips yet." }
         "Web effect…" => if e.why.is_empty() && !can_web(m) { e.why = "Stop recording first." }
@@ -237,6 +248,7 @@ priv fn track_entry(m: Model, id: u32, mut e: Entry) {
         "Duplicate" => { e.label = "Duplicate$all"; e.keys = m.key_or("Ctrl+D", "") }
         "Delete" => { e.label = "Delete$all"; e.keys = m.key_or("Delete", "") }
         "Group" => e.label = "Group$all"
+        "Split all drums" => if !(m.song.track(id) is .Some(t) && t.instrument is .Some(d) && d.kind == catalog.DRUMS) { e.why = "Only a track with a drum machine has drums to split." }
         "Show automation" => if !m.autos_of(id).is_empty() && !m.is_folded(id) { e.label = "Hide automation" }
         "Freeze" | "Unfreeze" | "Flatten to audio" => {
             for (label, msg) in renders {
@@ -346,7 +358,10 @@ pub fn draw_grouped(mut v: ui.View<Msg>, m: Model) {
     let left = std.f64.clamp(x, 0.0, std.f64.max(0.0, m.w - w - 2.0))
     let top = std.f64.clamp(y, 0.0, std.f64.max(0.0, m.h - h - 2.0))
     over_all(mut v, m) { mut v =>
-        for (key, msg) in [(ui.KeyIn.Down, GroupedMsg.Step { by: 1 }), (.Up, .Step { by: -1 }), (.Right, .Into), (.Left, .Back)] { v.key(key, ui.Mods {}, Msg.Grouped { msg }) }
+        v.key(.Down, ui.Mods {}, Msg.Grouped { msg: .Step { by: 1 } })
+        v.key(.Up, ui.Mods {}, Msg.Grouped { msg: .Step { by: -1 } })
+        v.key(.Right, ui.Mods {}, Msg.Grouped { msg: .Into })
+        v.key(.Left, ui.Mods {}, Msg.Grouped { msg: .Back })
         box_at(mut v, m, "place", x, y, w, h) { mut v =>
             for i in 0..lines.len() { v.col_ix(i, ui.Box {}) { mut v => match lines[i] {
                 .Entry { at } => draw_entry(mut v, m, all[at], w)
@@ -431,7 +446,8 @@ pub fn Model.on_grouped(mut m: Model, msg: GroupedMsg) {
             m.grouped.inside = false
         }
     }
-    if !(msg is .Why { .. }) && m.grouped.line is .Some(at) {
+    // The pointer does not take the keyboard along.
+    if !(msg is .Why { .. } | .Open { .. }) && m.grouped.line is .Some(at) {
         m.access.focus = .Some(ui.Id.root().child("root").child("menu").child(if m.grouped.inside { "side" } else { "place" }).child("box").index(at).child("line").child("press"))
     }
 }

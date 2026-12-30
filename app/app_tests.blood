@@ -95,7 +95,16 @@ pub fn Rig.controls(r: Rig, name: str) -> Vec<(f64, f64, f64, f64)> {
     out
 }
 
-pub fn Rig.control(r: Rig, name: str) -> (f64, f64, f64, f64) { r.controls(name)[0] }
+pub fn Rig.control(mut r: Rig, name: str) -> (f64, f64, f64, f64) {
+    r.reveal(name)
+    r.controls(name)[0]
+}
+
+/// Whether the open menu has this entry, in whichever group, and it can be used now.
+pub fn Rig.listed(r: Rig, name: str) -> bool {
+    let all = entries(r.m)
+    all.view_of().any({ e => e.label == name && e.why.is_empty() })
+}
 
 pub fn Rig.key(mut r: Rig, mods: u32, code: f64) {
     r.send(7, mods, code, 0.0)
@@ -752,7 +761,7 @@ test "the bar fits down to 830 pixels, and its menus open under their buttons" {
                 assert x >= end && x + cw <= w
                 end = x + cw
             }
-            for (button, first) in [("Project menu", "Rename"), ("Beats per bar", "2/4"), ("Grid", "Adaptive")] {
+            for (button, first) in [("Project menu", "New project"), ("Beats per bar", "2/4"), ("Grid", "Adaptive")] {
                 let (x, y, _, _) = r.control(button)
                 r.click(0, x + 4.0, y + 8.0)
                 assert std.f64.abs(r.control(first).0 - x) <= 3.0
@@ -1552,11 +1561,11 @@ priv fn heights(r: Rig) -> str {
 
 // Opens the group of the menu that has the entry.
 pub fn Rig.reveal(mut r: Rig, name: str) {
-    if !r.controls(name).is_empty() { return }
     let all = entries(r.m)
-    if all.find_index({ e => e.label == name && !e.group.is_empty() }) is .Some(i) {
-        let group = all[i].group.clone()
-        r.click_on(0, group)
+    if all.find_index({ e => e.label == name && !e.group.is_empty() && e.group != r.m.grouped.open }) is .Some(i) {
+        r.m.check_grouped()
+        r.m.on_grouped(.Open { name: all[i].group.clone() })
+        r.redraw()
     }
 }
 
@@ -1735,6 +1744,14 @@ test "row positions stay invertible below the last track after folding" {
     }
 }
 
+test "the window asks for the folder of the project, not for one that every project has" {
+    let paths = ["K:/Sets/A Project/Samples/Imported/kick.wav", "K:/Sets/A Project/Samples/Recorded/vox.wav", "D:/Samples/clap.wav"]
+    let set = ableton.Set { files: [ableton.File { path: path.clone(), size: 0, seconds: 1.0 } for path in paths] }
+    let x = LiveImport { name: "A", set, found: [false, false, false] }
+    let asked = [f.0.clone() for f in x.folders()]
+    assert std.text.join(asked, " ") == "K:\\Sets\\A Project D:\\Samples"
+}
+
 test "a Live set replaces the project once its audio is there" {
     let clip = "<AudioClip><CurrentStart Value=\"4\" /><CurrentEnd Value=\"6\" /><Loop><LoopStart Value=\"0\" /><LoopEnd Value=\"1\" /><LoopOn Value=\"false\" /></Loop><Name Value=\"clap\" /><SampleRef><FileRef><Path Value=\"D:/kit/clap.wav\" /></FileRef><DefaultDuration Value=\"8000\" /><DefaultSampleRate Value=\"8000\" /></SampleRef></AudioClip>"
     let track = "<AudioTrack><Name><UserName Value=\"Claps\" /></Name><DeviceChain><MainSequencer><Sample><ArrangerAutomation><Events>$clip</Events></ArrangerAutomation></Sample></MainSequencer></DeviceChain></AudioTrack>"
@@ -1761,6 +1778,26 @@ test "a Live set replaces the project once its audio is there" {
     assert r.m.open_live("Song", set) && r.m.build_live([0]) && r.m.menu is .LeftOut
     assert r.m.song.project().clips.is_empty()
     if r.m.live is .Some(x) { assert x.report.left_out[0].contains("clap.wav") }
+    r.redraw()
+
+    // Another file has only its name.
+    assert r.m.open_live("Song", set)
+    for bad in ["", "{}", "[]", "[\"a\",\"b\"]"] { assert !r.m.live_unsure(std.bytes.of_str(bad)) }
+    assert r.m.live_unsure(std.bytes.of_str("[\"Other Project/Samples\"]"))
+    r.redraw()
+    assert r.m.build_live([0])
+    if r.m.live is .Some(x) { assert x.report.left_out[1].contains("clap.wav: there is one in Other Project/Samples") }
+
+    // The user takes it all the same.
+    assert r.m.open_live("Song", set) && r.m.live_unsure(std.bytes.of_str("[\"Other Project/Samples\"]"))
+    r.redraw()
+    r.m.effects.clear()
+    r.pick("Use it anyway")
+    assert r.m.effects.len() == 1 && r.m.effects[0] == (12, 1.0) && r.m.menu is .LiveSet
+    assert r.m.live_found([1])
+    r.redraw()
+    assert r.controls("Use it anyway").is_empty() && r.m.build_live([sample(mut r.m, "clap", 1.0)])
+    if r.m.live is .Some(x) { assert x.report.left_out.is_empty() && says(x.report.changed, "1 audio file, taken by the name alone: clap.wav") }
     r.redraw()
 }
 
@@ -2179,7 +2216,7 @@ pub fn Rig.press_button(mut r: Rig, name: str) {
 test "the project menu can import a folder and stop it from the status bar" {
     let r = Rig.empty()
     r.press_button("Project menu")
-    assert r.controls("Import a folder…").len() == 1
+    assert r.listed("Import a folder…")
     r.press_button("Import a folder…")
     assert r.m.effects == [(65u32, 0.0f64)]
     r.m.host_notice("\u{1f}Importing 1 of 4")
@@ -2284,7 +2321,7 @@ test "removing unused files asks first and protects the song and its history" {
 test "the project menu asks for earlier versions and Escape returns to the song" {
     let r = Rig.new()
     r.press_button("Project menu")
-    assert r.controls("Earlier versions…").len() == 1
+    assert r.listed("Earlier versions…")
     r.press_button("Earlier versions…")
     assert r.m.effects.len() == 1 && r.m.effects[0] == (50, 0.0)
     r.key(0, 27.0)
@@ -2409,7 +2446,7 @@ priv fn ready() -> Rig {
     r.click(0, x + 5.0, y + 5.0)
     assert r.m.rec.open && asked(mut r) == "8:1"
     r.m.input_names("Interface\nWebcam", 0)
-    r.m.input_state(INPUT_OPEN)
+    r.m.input_state(INPUT_OPEN, 2)
     r.redraw()
     r
 }
@@ -2422,17 +2459,17 @@ test "a take is armed, counted in, recorded and placed as one undo step" {
     r.m.transport(1.0, true)
     r.redraw()
     assert r.m.playhead() == 2.0 && status_text(r.m).contains("beats. Escape cancels")
-    r.m.input_level(0.5)
+    r.m.input_levels([0.5, 0.25])
     r.m.transport(1.5, true)
-    r.m.input_level(0.5)
-    assert r.m.playhead() == 3.0 && r.m.rec.wave.len() == 1
+    r.m.input_levels([0.5, 0.25])
+    assert r.m.playhead() == 3.0 && r.m.rec.armed[0].wave.len() == 1
     r.redraw()
     r.key(0, 32.0)
     assert asked(mut r) == "2:0" && r.m.rec.stage is .Saving && !r.m.clock.playing
     // Half a second was recorded before the song began, and one second after that.
     let id = sample(mut r.m, "take", 1.5)
-    assert !r.m.take(id, 0.5, 0.0, 1000, 0) && r.m.taking()
-    assert r.m.take(id, 0.5, 0.0, 1, 0) && !r.m.taking()
+    assert !r.m.take([id], 0.5, 0.0, 1000, 0) && r.m.taking()
+    assert r.m.take([id], 0.5, 0.0, 1, 0) && !r.m.taking()
     assert clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4"
     assert r.m.picked.len() == 1 && r.m.song.clip(r.m.picked[0]) is .Some(c) && c.offset == 0.5
     r.key(CTRL, 122.0)
@@ -2455,14 +2492,14 @@ test "what a take does not allow is refused with the reason" {
     assert !r.m.import_midi("song", file_of(midi.Song { tracks: [part("One", 0, run(4))] }), -1.0, -1.0)
     assert r.m.notice == "Stop recording before you import MIDI." && clips(r) == START
     r.refuses(.DeleteTrack { id }, "delete this track")
-    r.refuses(.ChooseChannel { channel: 2 }, "change the input or the count-in")
+    r.refuses(.PickInput { track: 1, pick: Pick { first: 2 } }, "change the input or the count-in")
     r.drag(0, (at(6.0), RULER_Y + 5.0), (at(9.0), RULER_Y + 5.0))
     assert r.m.song.project().loop_start == 0.0 && r.m.notice == "Stop recording before you change the loop."
     r.click(0, at(6.0), RULER_Y + 22.0)
     assert asked(mut r) == "" && r.m.notice == "Stop recording before you move the playhead."
     // Escape in the count-in ends the take without a clip.
     r.key(0, 27.0)
-    assert asked(mut r) == "2:0" && !r.m.take(0, 0.0, 0.0, 1, 0) && !r.m.taking()
+    assert asked(mut r) == "2:0" && !r.m.take([], 0.0, 0.0, 1, 0) && !r.m.taking()
     assert clips(r) == START && r.m.song.can_undo()
 }
 
@@ -2471,18 +2508,18 @@ test "playback or an input that ends by itself keeps the take, and disarming clo
     r.push("Record")
     r.m.transport(1.5, true)
     let _ = asked(mut r)
-    r.m.input_state(INPUT_CLOSED)
+    r.m.input_state(INPUT_CLOSED, 0)
     r.m.transport(1.75, false)
     assert asked(mut r) == "2:0" && r.m.rec.stage is .Saving
     let id = sample(mut r.m, "take", 1.0)
-    assert r.m.take(id, 0.0, 0.0, 1, 0) && clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4"
+    assert r.m.take([id], 0.0, 0.0, 1, 0) && clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4"
     r.redraw()
     r.push("Record")
     assert !r.m.taking() && r.m.notice.contains("Try again") && asked(mut r) == ""
     r.push("Try again")
     assert asked(mut r) == "8:1"
     r.push("A is armed")
-    assert asked(mut r) == "8:0" && !r.m.rec.open && r.m.rec.armed.is_none()
+    assert asked(mut r) == "8:0" && !r.m.rec.open && r.m.rec.armed.is_empty()
     r.push("Record")
     assert r.m.rec.open && !r.m.taking() && r.m.notice.contains("Press R")
     // The effects and the recording panel take each other's place, and the panel also shows under the mixer.
@@ -3070,7 +3107,7 @@ test "the arrangement and mixer share the same send and its undo history" {
     assert r.m.send(track, to).is_none()
     r.key(0, 109.0)
     r.click_on(0, "Return 1 menu")
-    assert r.controls("Group").is_empty() && r.controls("Send to…").is_empty()
+    assert !r.listed("Group") && !r.listed("Send to…")
 }
 
 test "a group's send menu scrolls to the last return without moving the arrangement" {
@@ -3354,11 +3391,13 @@ test "groups and returns explain why they cannot take an instrument" {
         r.press_button(menu)
         r.press_button("Instrument")
         assert r.m.notice.contains("instrument") && r.m.song.save() == before
+        r.key(0, 27.0)
     }
 }
 
 // Find the control by its accessible name, then reach it using only Tab.
 pub fn Rig.tab_to(mut r: Rig, name: str) {
+    r.reveal(name)
     let labels = Vec.filled<u8>(20000, 0)
     assert r.s.copy_names(mut labels).to_u64() <= labels.len()
     let id = 0u64
@@ -3437,7 +3476,7 @@ test "Turn into notes places the melody of a trimmed recording below it in one u
     assert xs[1].start == 0.9375 && xs[1].length == 0.375 && xs[1].velocity == 80.0 / 127.0
     r.redraw()
     r.click(RIGHT_BUTTON, at(9.5), wave(1.0))
-    assert r.controls("Turn into notes…").is_empty() && r.controls("Edit notes").len() == 1
+    assert !r.listed("Turn into notes…") && r.listed("Edit notes")
     r.key(0, 27.0)
     r.key(CTRL, 122.0)
     assert r.m.song.save() == before

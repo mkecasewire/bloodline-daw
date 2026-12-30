@@ -2,58 +2,99 @@
 
 [First song and guide index](README.md) · [Play an instrument](playing.md) · [Time and tempo](time.md) · [Sound problems](sound.md)
 
-Play over your song and keep what you played: sound from a microphone or line input on an
-audio track, notes on an instrument track, or both at once.
+Play over your song and keep what you played: sound from microphones or line inputs on audio
+tracks, notes on an instrument track, or both at once. Several audio tracks can record together,
+each from its own input.
 
-## Choose a microphone or line input
+## Choose the inputs
 
 1. Click **Audio track** under the tracks on the right, or use an existing track.
-   Click **R** on the track to arm it. Allow microphone access when the browser asks.
-2. Click the input name at the bottom left to choose a device. If you see only
-   **The browser's input**, select it to open the default input. For one microphone
-   or guitar choose **Input 1** or **Input 2** to match the socket. **Stereo** uses
-   both channels. A device the browser reports as mono still records in mono.
-3. Play the loudest part and watch **Input peak**. If it turns red, turn down the
-   input on your device. The track volume changes playback.
+   Click **R** on the track or on its mixer strip to arm it. Allow microphone access when the browser asks.
+2. Click the device name at the bottom left to choose a microphone or an interface. Above it you
+   see how many inputs the browser offers.
+3. Arm a track for each thing you record. Each new one takes the next free input. To change
+   it, click **Input 1** beside the track's name. Choose a single input for a microphone or a guitar, and a pair such
+   as **Inputs 1 + 2** for something in stereo.
+4. Play the loudest part and watch the meter of each track. If one says **Too loud**, turn down that
+   input on your device. The track volume changes playback, not the recording.
 
-You can arm one audio track and one instrument track. Groups and returns have no **R** button. If the input
-won't open, check the browser's microphone permission, close other apps using the
-device and click **Try again**. If the device has only one channel, choose **Input 1**.
+Click **R** again to leave a track out. Groups and returns have no **R** button. If the device won't open, check the
+browser's microphone permission, close other apps using it and click **Try again**.
+
+## If inputs are missing
+
+Your interface has eight inputs and Bloodline shows two? A web page only gets the inputs that the browser passes on.
+Click **Are inputs missing?** for the same advice in the app.
+
+- **Chrome and Edge** pass on two at most.
+- **Firefox** passes on what Windows, macOS or Linux gives it, which is often two as well. On Windows, look in the
+  device's sound settings, or in the program that came with it, for a recording format with more channels. Then
+  close the input and open it again.
+- Some interfaces appear in the list of devices once for each pair of inputs. Choose the pair you need.
+- Otherwise record two inputs at a time, one take after another, on different tracks.
+
+Only one device can be open at a time. If a track is set to an input that the browser does not offer, the
+recording does not start and a message says which one.
 
 ## Record sound
 
 1. Click the numbered ruler where the take should start. Check the position after
-   **Ready to record at**. Choose a **Count-in** of **1 bar** or **2 bars**.
+   **Ready to record at**. Choose a **Count-in**: **Off**, **1 bar** or **2 bars**. With **Off**, recording and
+   song start as soon as you click.
 2. Click **Start recording** or the round **Record** button at the top. Listen for
    the count, even if the metronome is off. Press **Esc** during the count to cancel.
 3. Play when the count ends. Keep this tab in view. Press **Space** or click
-   **Stop recording** to finish. Wait for the new clip to appear.
-4. Click **R** again with the panel open to release the input. **Close panel** only
-   hides the controls. Click the armed track's **R** to show them again.
+   **Stop recording** to finish. Wait for the new clips to appear, one on each armed track.
+4. Click each **R** again with the panel open to release the input. **Close panel** only
+   hides the controls. Click the **R** of an armed track to show them again.
 
 With the loop off, or the start marker behind it, the song plays straight on. Existing clips
-on the armed track stay quiet. The new clip replaces the part it covers. **Undo** restores the
-previous arrangement in one step. For a second take alongside the first, arm another track.
+on the armed tracks stay quiet. The new clips replace the part they cover, and all begin at the same
+moment. **Undo** restores the previous arrangement in one step.
+
+Long takes with many inputs need memory: eight inputs for ten minutes take about 2 GB while you record and
+finish. In the browser's storage they take 1 GB, and twice that for a moment while the song is saved.
 
 If Bloodline reports gaps, listen back at the times in the warning. Close other
 busy tabs or apps and record another take if sound is missing.
 
 If the browser crashes or the page is reloaded while you record sound, the recording comes
-back on a new track when you open Bloodline again. The last few seconds can be missing.
+back when you open Bloodline again, each input on a new track. The last few seconds can be missing.
 
 ## Record several takes
 
 1. Set the **loop** around the part and turn it on.
 2. Press **Record**. The recording starts where the loop starts, and goes round until you stop it. If the start marker
    is behind the loop, it starts there and does not go round.
-3. You get one clip as long as the loop. It plays the last take that you finished.
+3. Each armed track gets one clip as long as the loop. It plays the last take that you finished.
 
 To hear another take, right-click the clip and choose **Play take 2 of 5**, or close the
-Recording panel, select the clip and press **−** and **+** beside the take at the bottom left. To mix takes, **split** the clip and choose a take for each part.
+Recording panel, select the clip and press **−** and **+** beside the take at the bottom left.
+
+## Build one good take
+
+Pick the best part of each take and let them play as one.
+
+1. Select the clip and click **Take 5 of 5** at the bottom left, or right-click it and choose **Show takes**.
+   Each take gets a lane below the track. What plays is bright, the rest is pale.
+2. Drag over a part of a lane. This take now plays there. Bloodline cuts the clip and adds a short crossfade, so
+   that you hear no click.
+3. Drag the edge between two parts to move it. Hold **Alt** to ignore the grid.
+4. Click a part to select it and press **Ctrl+Up** or **Ctrl+Down** to go through its takes. Double-click a lane to play its
+   take in the whole part.
+
+**Listen** beside a lane plays that take from start to end, in time with the song. Click it again, or stop the song, to
+go back to your choice. It changes nothing in your song and is never part of an export.
+
+Neighbouring parts with the same take become one again when you next drag over the lanes. **Undo** takes back one drag at a time.
+A note that crosses an edge ends there, and a note that began before the part is not played.
+
+When you are happy, right-click the clip and choose **Keep only what plays**. The lanes go and the parts stay as ordinary
+clips. The recording stays in the project, so you can still pull out their edges.
 
 ## Hear yourself while you play
 
-Click **Hear yourself** in the Recording panel to hear the input through the effects, level and pan of the armed track.
+Click **Hear yourself** in the Recording panel to hear every armed track's input through the effects, level and pan of that track.
 
 - **Use headphones.** Through speakers, a microphone hears itself and howls. That is why this is off until you
   switch it on, and off again whenever an input is opened. If your audio interface already plays the input to you,
@@ -62,7 +103,7 @@ Click **Hear yourself** in the Recording panel to hear the input through the eff
 - The panel shows how late you hear yourself. It is the browser's estimate until you use **Measure delay**.
 - A limiter or saturator anywhere in the song adds a little to it. The panel names them, and **Leave out** plays the song
   without them while you hear yourself. Without its limiter, the song can be louder and distort. Exports always have them.
-- You hear nothing while the track is muted or another one is soloed.
+- You don't hear a track that is muted, or while another one is soloed.
 
 ## Record what you play
 
@@ -83,8 +124,8 @@ instead of shortcuts; **Esc** gives the shortcuts back.
 
 ## Both at once
 
-Arm one instrument track and one audio track. **Record** then writes a clip on each of them, and one undo
-takes back both.
+Arm one instrument track and any number of audio tracks. **Record** then writes a clip on each of them, and one undo
+takes back all of them.
 
 ## If the recording lands late
 

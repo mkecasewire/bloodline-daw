@@ -36,7 +36,7 @@ test "a track is frozen from its menu, says so when an edit has no effect, and i
     r.key(0, 27.0)
     assert r.m.notice.is_empty()
     r.m.arm(id)
-    assert r.m.rec.armed.is_none()
+    assert r.m.rec.armed.is_empty()
     r.m.picked.clear()
     let _ = r.m.song.set_instrument(id, catalog.SYNTH)
     r.m.arm(id)
@@ -62,7 +62,7 @@ test "a track is frozen from its menu, says so when an edit has no effect, and i
     assert r.m.notice.starts_with("Frozen tracks play live")
     assert r.controls("Freeze again").is_empty()
     r.click_on(0, "A menu")
-    assert r.controls("Freeze again").len() == 1 && r.controls("Flatten to audio").is_empty()
+    assert r.listed("Freeze again") && !r.listed("Flatten to audio")
     r.click_on(0, "Unfreeze")
     assert r.m.song.frozen_tracks(id).is_empty() && r.m.song.project().clips == clips
 }
