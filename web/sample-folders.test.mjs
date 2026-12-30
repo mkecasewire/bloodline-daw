@@ -56,6 +56,9 @@ function host({ storage = memory(), playhead = { position: 0, playing: false }, 
       loadMarks: (json) => lend(x, [json], (...json) => x.app_samples_marks_load(handle, ...json)),
       heard: (...args) => x.app_samples_heard(handle, ...args),
       beat: (seconds) => x.app_samples_beat(handle, seconds),
+      unkeyed: (...args) => x.app_samples_unkeyed(handle, ...args),
+      key: (...args) => x.app_samples_key(handle, ...args),
+      shift: (file) => x.app_samples_shift(handle, file),
     },
     pickFiles: async () => null,
     async decode(file) {
@@ -64,8 +67,10 @@ function host({ storage = memory(), playhead = { position: 0, playing: false }, 
       return { rate: view.getUint32(24, true), channels: [new Float32Array((file.size - 44) / 4).fill(0.25)] }
     },
     findTempo: async () => 0,
-    async stretch({ rate, channels }, ratio) {
+    findKey: async () => ({ key: null, runnerUp: null }),
+    async stretch({ rate, channels }, ratio, semitones) {
       log.stretched = ratio
+      log.semitones = semitones
       return { rate, channels: [new Float32Array(Math.round(channels[0].length * ratio))] }
     },
     playhead: () => playhead,
@@ -217,4 +222,41 @@ test('fifty thousand files come in parts, quickly and in little memory', async (
   console.log(`50,000 files: ${Math.round(took)} ms, ${Math.round(size)} MB in the app`)
   assert.equal(log.names.length, 50000)
   assert.ok(log.news.length > 5 && took < 10000 && size < 150)
+})
+
+/** Gives the song of a host the key of A minor. */
+function inAMinor({ x, handle }) {
+  const song = JSON.parse(new TextDecoder().decode(pull(x, Uint8Array, (...out) => x.app_save(handle, ...out))))
+  song.project.key = { tonic: 9, scale: 1 }
+  assert.ok(lend(x, [bytes(song)], (...json) => x.app_load(handle, ...json)))
+}
+
+test('a loop is heard in the key of the song, by its name, its tags or its sound', async () => {
+  let looked = 0
+  const findKey = async () => (looked++, { key: [4, 1, 0.9], runnerUp: [7, 0, 0.4] })
+  const tagged = new Blob([Uint8Array.from([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 14, 0x54, 0x4b, 0x45, 0x59, 0, 0, 0, 4, 0, 0, 0, 0x47, 0x6d, 0x20])])
+  const packs = folder('Packs', { 'Loop Dm.wav': wave(4), 'Loop.wav': wave(4), 'Tagged.mp3': tagged, 'Drum Loop.wav': wave(4) })
+  const one = host({ pickFolder: async () => packs, findKey, decode: async () => ({ rate: 8000, channels: [new Float32Array(32000).fill(0.25)] }) })
+  await one.mine.open(0)
+  await one.ready()
+  const hear = async (name) => {
+    one.log.semitones = 0
+    const made = await one.mine.make({ file: one.log.names.indexOf(name) })
+    assert.equal(made.channels[0].length, 32000)
+    return one.log.semitones
+  }
+  assert.equal(await hear('Loop Dm.wav'), 0, 'the song has no key')
+  inAMinor(one)
+  assert.deepEqual([await hear('Loop Dm.wav'), looked], [-5, 0])
+  assert.deepEqual([await hear('Tagged.mp3'), looked], [2, 0])
+  assert.deepEqual([await hear('Loop.wav'), await hear('Loop.wav'), looked], [5, 5, 1])
+  assert.deepEqual([await hear('Drum Loop.wav'), looked], [0, 1])
+})
+
+test('a sound whose key cannot be looked for is still heard', async () => {
+  const packs = folder('Packs', { 'Loop.wav': wave(4) })
+  const { mine, ready } = host({ pickFolder: async () => packs, findKey: async () => { throw Error('Another analysis is running') } })
+  await mine.open(0)
+  await ready()
+  assert.equal((await mine.make({ file: 0 })).channels[0].length, 32000)
 })

@@ -162,7 +162,7 @@ another one in each of them. That changes only that place, until the song gets a
 
 No note moves when you change the key. To take the notes along, press **Move the notes too…** before you close the window.
 It says how many notes will change, and moves them by the shortest way. From major to minor, the third, sixth and seventh
-become those of minor. Drums and recordings stay as they are. A track counts as drums if it has the drum machine, or if its
+become those of minor. Loops whose key is known, and that were in the old key, go along. Drums and other recordings stay as they are. A track counts as drums if it has the drum machine, or if its
 name or that of its group says so, such as **Kick** or **Percussion**.
 
 **No key** takes the key away. Undo brings back the one before.

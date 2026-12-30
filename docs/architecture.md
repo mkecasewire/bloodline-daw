@@ -1007,6 +1007,9 @@ app_samples(h, json: [u8]) -> bool               news of the person's sample fol
 app_samples_marks(h, mut out: [u8]) -> u32       JSON of the stars and the sounds used last; bytes needed, writes only if `out` is large enough
 app_samples_marks_load(h, json: [u8]) -> bool    takes it back; false and no change if it is damaged
 app_samples_heard(h, file: u32, bpm: f64, seconds: f64) -> f64    tempo (or 0) and length of a file to be heard; the tempo to play it at, 0 for its own
+app_samples_unkeyed(h, file: u32, seconds: f64) -> bool    whether to look for the key of a file in its sound
+app_samples_key(h, file: u32, tonic: i32, minor: bool, clear: f64, next: f64) -> bool    a key found, or −1 for none, how clear it is and how clear the next best one, from 0 to 1; 1 and 0 for a tag
+app_samples_shift(h, file: u32) -> i32    semitones to move a file that is about to be heard
 app_samples_beat(h, at_s: f64) -> f64            the beat of the song at a time
 app_idea_place(h, samples: [u32]) -> bool        one sample for each part of the request, on new tracks, as one undo step
 app_save(h, mut out: [u8]) -> u32                bytes needed; writes only if `out` is large enough
@@ -1849,6 +1852,10 @@ until a sound is placed.
   built-in sounds. Its request holds `{ file, name, bpm, place }`: with `place` the host hands over the audio as it is, with
   its tempo. For listening it reads the tags, tells `app_samples_heard`, and stretches the audio to the tempo that this
   returns (`web/stretch-job.js`, up to 60 seconds). One of whole beats repeats, and starts where the playing song is.
+- `app/fit_key.blood` reads the keys in names. Where none is sure and `app_samples_unkeyed` agrees, the host tells `app_samples_key` what
+  the tags say or what `harmony` in `web/listen.js` finds, then asks `app_samples_shift` how far to move the sound. A placed file
+  comes as it is, and its clip or cell gets the pitch. The song does not keep a key that was found by ear: after it is
+  opened again only names tell the keys of its samples.
 - The browser keeps the folders with their names, and the stars, in the database `bloodline-samples`; none of it is in songs or
   backups. Chrome also keeps a handle, for which it may ask again after a click. Other browsers have none: there the companion
   app keeps the folder (`folder`, `samples`, `sample` and `piece` in [its design](design/companion.md)), or the names stay and

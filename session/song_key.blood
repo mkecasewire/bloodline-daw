@@ -120,7 +120,7 @@ priv fn drum_tracks(p: Project) -> Vec<u32> {
     ids
 }
 
-priv fn names_drums(name: str) -> bool {
+pub fn names_drums(name: str) -> bool {
     let word = ""
     for c in "${std.text.lower(name)} ".chars() {
         if c >= 'a' && c <= 'z' { word.push_char(c); continue }

@@ -1,0 +1,160 @@
+/// Keys in names, and loops that follow the key of the song, with the host played by the test.
+namespace app;
+
+priv const A_MINOR: session.SongKey = session.SongKey { tonic: 9, scale: 1 }
+
+priv fn short_of(name: str) -> str { if is_drum_name(name) { "drums" } else if key_in_name(name) is .Some(k) { k.short() } else { "" } }
+
+test "forty names of files give the right key, or none" {
+    let names: [(str, str); 44] = [
+        ("Loop_Am_120.wav", "Am"), ("F#min", "F#m"), ("Pad Bbmaj 90.wav", "A#"), ("Keys C minor 100.wav", "Cm"), ("120_Ebm_Strings.aif", "D#m")
+        ("120BPM_Gmaj_Guitar.wav", "G"), ("bass_f#m_124.wav", "F#m"), ("lead-dmin-140.wav", "Dm"), ("Rhodes (E Major).flac", "E"), ("Vox G#Minor.wav", "G#m")
+        ("Pluck_Am7_01.wav", "Am"), ("Arp_128Cm.wav", "Cm"), ("synth_c#maj_loop.wav", "C#"), ("Strings Abmin.wav", "G#m"), ("Choir C\u{266f}m.wav", "C#m")
+        ("Organ B\u{266d} major.wav", "A#"), ("Piano F sharp minor.wav", "F#m"), ("Piano E flat major.wav", "D#"), ("SynthLoop_F#M.wav", "F#"), ("Bass loop in Dm.wav", "Dm")
+        ("Pad 8A.wav", "Am?"), ("Pad 8B 124.wav", "C?"), ("12A - Lead.wav", "C#m?"), ("Lead 1B.wav", "B?"), ("Riff F#.wav", "F#?")
+        ("Riff_Bb_100.wav", "A#?"), ("loop a minor thing.wav", "Am?"), ("Mix Am to C#m.wav", "Am?")
+        ("Amen", "drums"), ("Bass E", ""), ("Bass E.wav", ""), ("I Am Here.wav", ""), ("7 am birds.wav", ""), ("FM Bass 1.wav", "")
+        ("Vinyl -3 dB.wav", ""), ("Take 13A.wav", ""), ("Game Over.wav", ""), ("Bass A2.wav", ""), ("Loop_120.wav", ""), ("Drum Loop Am.wav", "drums")
+        ("Kick_F#m.wav", "drums"), ("Abmelody Emotion.wav", ""), ("GM Piano.wav", ""), ("", "")
+    ]
+    for i in 0..names.len() {
+        let (name, key) = names[i]
+        assert "$name: ${short_of(name)}" == "$name: $key"
+    }
+    assert is_drum_name("Packs/Hats") && !is_drum_name("Drum & Bass/Pads") && !is_drum_name("That Chord")
+}
+
+priv fn key(tonic: u32, minor: bool) -> FileKey { FileKey { tonic, minor: .Some(minor), sure: true } }
+
+test "a loop moves by the fewest semitones, and minor is not major" {
+    let c_major = session.SongKey { tonic: 0, scale: 0 }
+    assert fit_shift(key(2, true), A_MINOR) == -5 && fit_shift(key(7, true), A_MINOR) == 2 && fit_shift(key(9, true), A_MINOR) == 0
+    // C major has the notes of A minor, and A major those of F# minor.
+    assert fit_shift(key(0, false), A_MINOR) == 0 && fit_shift(key(9, false), A_MINOR) == 3
+    assert fit_shift(key(9, true), c_major) == 0 && fit_shift(key(0, true), c_major) == -3
+    // Without a mode the root counts.
+    assert fit_shift(FileKey { tonic: 9, minor: .None, sure: false }, A_MINOR) == 0
+    // The dorian scale has the third of minor.
+    assert fit_shift(key(2, true), session.SongKey { tonic: 2, scale: 4 }) == 0
+    let ranks = [fit_rank(.Some(k), A_MINOR) for k in [key(9, true), key(0, false), key(4, true), key(2, true), key(5, false), key(9, false), key(10, true)]]
+    assert ranks == [0, 1, 2, 2, 2, 3, 3] && fit_rank(.None, A_MINOR) == 4
+}
+
+priv const LOOPS: str = "{\"roots\":[{\"id\":7,\"name\":\"Packs\",\"state\":0}],\"folders\":[{\"at\":0,\"root\":7,\"name\":\"Packs\"},{\"at\":1,\"root\":7,\"parent\":0,\"name\":\"Drum loops\"}],\"files\":[{\"folder\":0,\"first\":0,\"names\":[\"Bells.wav\",\"Loop Dm.wav\",\"Loop G minor.wav\",\"Loop Em.wav\",\"Loop C major.wav\",\"Loop Am.wav\"]},{\"folder\":1,\"first\":6,\"names\":[\"Straight.wav\"]}]}"
+
+priv fn loops() -> Rig {
+    let r = Rig.new()
+    r.press_button("Sounds")
+    assert r.m.samples_news(std.bytes.of_str(LOOPS))
+    r.m.effects.clear()
+    r
+}
+
+priv fn loop_file(n: u64) -> u64 { sounds.SOUNDS.len() + n }
+
+// A new recording of four seconds.
+priv fn give_audio(mut r: Rig, name: str) -> u32 {
+    let data: Vec<f32> = [0.25f32 for _ in 0..32000]
+    let id = r.m.song.begin_sample(name, 8000.0, 1, 32000) ?? 0
+    assert r.m.song.feed_sample(id, data, data)
+    id
+}
+
+priv fn put_loop(mut r: Rig, n: u64) -> u32 {
+    r.m.add_builtin(loop_file(n))
+    let id = give_audio(mut r, "taken")
+    assert r.m.builtin_made(r.m.builtin.last, id)
+    r.m.picked[0]
+}
+
+priv fn pitch_of(r: Rig, clip: u32) -> f64 { if r.m.song.clip(clip) is .Some(c) { c.pitch } else { -99.0 } }
+
+priv fn fit(mut r: Rig, msg: FitMsg) { let _ = on(mut r.m, .Builtin { msg: .Fit { msg } }, ui.Cmds.new()) }
+
+test "without a key of the song nothing is moved or sorted" {
+    let r = loops()
+    fit(mut r, .Sort)
+    r.m.select_builtin(loop_file(1))
+    assert r.m.builtin_request(0).contains("\"semitones\":0") && r.m.file_shift(loop_file(1)) == 0
+    assert r.m.by_fit([0, 1, 2]) == [0, 1, 2]
+    let clip = put_loop(mut r, 1)
+    assert pitch_of(r, clip) == 0.0
+}
+
+test "a loop is heard and placed in the key of the song, and can go back" {
+    let r = loops()
+    assert r.m.song.set_song_key(.Some(A_MINOR))
+    r.m.select_builtin(loop_file(2))
+    assert r.m.builtin_request(0).contains("\"semitones\":2") && r.m.file_details(loop_file(2)) == "G minor +2, in Packs"
+    let clips = r.m.song.project().clips.len()
+    let clip = put_loop(mut r, 2)
+    assert pitch_of(r, clip) == 2.0 && r.m.song.clip(clip) is .Some(c) && c.dur == 4.0 && r.m.moved_text(c.sample, c.pitch) == "+2, was G minor"
+    r.redraw()
+    r.press_button("Go back")
+    assert pitch_of(r, clip) == 0.0 && r.controls("Go back").is_empty()
+    fit(mut r, .Clips { fit: true })
+    assert pitch_of(r, clip) == 2.0
+    // Placing is one step.
+    for _ in 0..3 { r.m.song.undo() }
+    assert r.m.song.project().clips.len() == clips
+    fit(mut r, .Toggle)
+    assert r.m.builtin_request(0).contains("\"semitones\":0") && pitch_of(r, put_loop(mut r, 2)) == 0.0
+}
+
+test "the key is shown in the list, and the best fitting come first" {
+    let r = loops()
+    assert r.m.song.set_song_key(.Some(A_MINOR))
+    assert r.m.by_fit([0, 1, 2, 3, 4, 5]) == [0, 1, 2, 3, 4, 5]
+    fit(mut r, .Sort)
+    assert r.m.by_fit([0, 1, 2, 3, 4, 5]) == [5, 4, 1, 3, 2, 0]
+    let _ = on(mut r.m, .Builtin { msg: .Folders { msg: .Folder { at: 0 } } }, ui.Cmds.new())
+    let n = r.m.builtin.rows.len()
+    assert r.m.builtin.rows[n - 7] == .Sound { index: loop_file(5) } && r.m.builtin.rows[n - 2] == .Sound { index: loop_file(0) }
+}
+
+test "the host looks for a key only where none is sure, and never in drums" {
+    let r = loops()
+    assert r.m.song.set_song_key(.Some(A_MINOR))
+    assert r.m.lacks_key(0, 8.0) && !r.m.lacks_key(0, 0.5) && !r.m.lacks_key(0, 90.0) && !r.m.lacks_key(1, 8.0) && !r.m.lacks_key(6, 8.0) && !r.m.lacks_key(99, 8.0)
+    // Not clear enough to tell.
+    assert r.m.take_key(0, 7, true, 0.3, 0.1) && r.m.file_shift(loop_file(0)) == 0 && !r.m.lacks_key(0, 8.0)
+    assert r.m.take_key(0, 7, true, 0.6, 0.5) && r.m.file_shift(loop_file(0)) == 2 && r.m.file_key_text(loop_file(0)) == "G minor? +2, "
+    assert r.m.take_key(0, 7, true, 0.9, 0.3) && r.m.file_key_text(loop_file(0)) == "G minor +2, "
+    // What the name says stays.
+    assert r.m.take_key(1, 7, true, 1.0, 0.0) && r.m.file_key_text(loop_file(1)) == "D minor -5, "
+    assert r.m.take_key(6, 7, true, 1.0, 0.0) && r.m.file_shift(loop_file(6)) == 0
+    assert !r.m.take_key(99, 7, true, 1.0, 0.0) && !r.m.take_key(0, 12, true, 1.0, 0.0) && !r.m.take_key(0, 1, true, std.f64.NAN, 0.0)
+    // A key that is not in the name goes along with the clip.
+    let clip = put_loop(mut r, 0)
+    assert pitch_of(r, clip) == 2.0 && r.m.song.clip(clip) is .Some(c) && r.m.moved_text(c.sample, c.pitch) == "+2, was G minor"
+}
+
+test "a file dropped on the lanes or into the launcher fits too, but not a drum loop" {
+    let r = Rig.new()
+    assert r.m.song.set_song_key(.Some(A_MINOR))
+    for (name, pitch) in [("Loop_Gm_120.wav", 2.0f64), ("Drum Loop Gm.wav", 0.0), ("Loop.wav", 0.0)] {
+        let id = give_audio(mut r, name)
+        assert r.m.import_end(id, -1.0, -1.0) && pitch_of(r, r.m.picked[0]) == pitch
+    }
+    let id = give_audio(mut r, "Loop Dm.wav")
+    assert r.m.fill_beside(id, .None, .None, 0.0)
+    assert r.m.song.project().cells.view_of().any({ c => c.clip is .Some(x) && x.sample == id && x.pitch == -5.0 })
+}
+
+test "loops go along to a new key of the song, in one step with the notes" {
+    let r = loops()
+    assert r.m.song.set_song_key(.Some(A_MINOR))
+    let fits = put_loop(mut r, 2)
+    let own = put_loop(mut r, 1)
+    fit(mut r, .Clips { fit: false })
+    ask_key(mut r, .Open)
+    ask_key(mut r, .Tonic { tonic: 4 })
+    r.press_button("Use E minor")
+    assert pitch_of(r, fits) == 2.0
+    r.press_button("Move the loops too…")
+    r.press_button("Move loops")
+    // From G minor to E minor, the short way. The one in its own key stays.
+    assert pitch_of(r, fits) == -3.0 && pitch_of(r, own) == 0.0 && r.m.notice == "1 loop moved to E minor. Other recordings and drums stayed."
+    r.m.song.undo()
+    assert pitch_of(r, fits) == 2.0
+}

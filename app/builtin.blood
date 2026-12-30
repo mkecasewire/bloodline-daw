@@ -65,6 +65,7 @@ pub struct Builtin {
     pub known: Vec<(u64, u32)> = []
     pub last: u32 = 0
     pub own: SampleFolders = SampleFolders {}
+    pub fit: FitKeys = FitKeys {}
 }
 
 @derive(Copy)
@@ -76,6 +77,8 @@ pub enum BuiltinMsg {
     Key { tonic: Option<u32> }
     /// For the person's own folders; see `on_folders`.
     Folders { msg: FoldersMsg }
+    /// For the key of files and clips; see `on_fit`.
+    Fit { msg: FitMsg }
 }
 
 @derive(std.Json)
@@ -98,6 +101,7 @@ pub fn Model.on_builtin(mut m: Model, msg: BuiltinMsg, mut cmds: ui.Cmds<Msg>) {
         .Step { down } => m.step_builtin(down, mut cmds)
         .Key { tonic } => m.builtin.tonic = tonic
         .Folders { msg: asked } => m.on_folders(asked, mut cmds)
+        .Fit { msg: asked } => m.on_fit(asked)
     }
 }
 
@@ -345,6 +349,7 @@ pub fn Model.place_builtins(mut m: Model) {
             return
         }
         let (goal, index) = (m.builtin.wishes[0].goal, m.builtin.wishes[0].index)
+        m.keep_key(sample, index)
         m.builtin.wishes.drop_front(1)
         let ok = match goal {
             .Lane { track, beat, empty } => {
@@ -429,7 +434,7 @@ priv fn draw_sound(mut v: ui.View<Msg>, m: Model, index: u64, part: Option<u64>)
     let name = m.sound_title(index)
     let indent = if part.is_some() { 0.0 } else { m.sound_indent(index) }
     // The key in short, such as Am.
-    let key = if written_key(index) is .Some((root, mode)) { "${KEYS[(m.builtin.tonic ?? root).to_u64()]}${if mode == " minor" { "m" } else { "" }}" } else { "" }
+    let key = if written_key(index) is .Some((root, mode)) { "${KEYS[(m.builtin.tonic ?? root).to_u64()]}${if mode == " minor" { "m" } else { "" }}" } else if m.sample_file(index) is .Some(f) && f.key is .Some(k) { k.short() } else { "" }
     let row = if part is .Some(p) { if p == STARS { "starred" } else { "recent" } } else { "sound" }
     v.stack_at(row, index, ui.Box { h: px(FILE_H), style: bg }) { mut v =>
         write(mut v, name, 30.0 + indent, 5.0, FILES_W - indent - if key.is_empty() { 34.0 } else { 80.0 }, 14.0, ink, ui.Font.sized(11.0, 0))
@@ -467,8 +472,8 @@ pub fn draw_builtin_key(mut v: ui.View<Msg>, m: Model) {
 
 /// Draws the list of keys above its button.
 pub fn draw_builtin_keys(mut v: ui.View<Msg>, m: Model) {
-    let w: f64 = 90.0
-    let h = 13.0 * ITEM_H
+    let w: f64 = 150.0
+    let h = 15.0 * ITEM_H
     let bottom = if m.launch.open { m.desk_end() } else { m.lanes_y() + m.lanes_h() + m.main_autos_h() + MAIN_H }
     panel(mut v, m, FILES_W - w - 8.0, std.f64.max(BAR_H, bottom - 52.0 - h), w, h) { mut v =>
         item(mut v, "own", "Own key", w, m.builtin.tonic.is_none(), Msg.Builtin { msg: .Key { tonic: .None } })
@@ -476,6 +481,8 @@ pub fn draw_builtin_keys(mut v: ui.View<Msg>, m: Model) {
             let tonic: Option<u32> = .Some(i.to_u32())
             item(mut v, "key", KEYS[i], w, m.builtin.tonic == tonic, Msg.Builtin { msg: .Key { tonic } })
         } }
+        item(mut v, "fit", "Fit my files to the song", w, !m.builtin.fit.off, Msg.Builtin { msg: .Fit { msg: .Toggle } })
+        item(mut v, "sort", "Best fitting files first", w, m.builtin.fit.sorted, Msg.Builtin { msg: .Fit { msg: .Sort } })
     }
 }
 
