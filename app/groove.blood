@@ -377,7 +377,7 @@ priv fn Model.try_groove(mut m: Model) {
             let takes = [m.groove.takes(x) && x.was.start >= first - 0.000001 && x.was.start < end for x in xs]
             let at = [i for i in 0..xs.len() if takes[i]]
             let mine = [notes.Note { start: std.f64.max(0.0, xs[i].was.start + from), ..xs[i].was } for i in at]
-            let moved = m.groove.apply(mine, bars.at(begin).to_f64(), id.to_u64())
+            let moved = m.groove.apply(mine, bars.at(begin), id.to_u64())
             for k in 0..at.len() {
                 // None leaves the clip, where it would fall silent.
                 let start = std.f64.clamp(moved[k].start - from, first, std.f64.max(first, end - notes.MIN_LENGTH))
@@ -402,7 +402,7 @@ priv fn Model.try_groove(mut m: Model) {
         for x in row { start = std.f64.min(start, x.start) }
         let from = bars.beat_of(std.f64.floor(bars.bars(start) + 0.000001))
         let xs = [notes.Note { start: std.f64.max(0.0, x.start - from), length: notes.MIN_LENGTH, pitch: 60, velocity: unit(x.peak) } for x in row]
-        let made = m.groove.apply(xs, bars.at(start).to_f64(), row[0].id.to_u64())
+        let made = m.groove.apply(xs, bars.at(start), row[0].id.to_u64())
         for i in 0..row.len() {
             let x = row[i]
             let gain = if x.peak > 0.01 && made[i].velocity != xs[i].velocity { std.f64.min(session.MAX_GAIN, x.gain * made[i].velocity / unit(x.peak)) } else { x.gain }
@@ -465,7 +465,7 @@ fn Model.learn_groove(mut m: Model, id: u32) {
         let start = c.start
         let name = c.name.clone()
         let bar = m.bars().beat_of(std.f64.floor(m.bars().bars(start) + 0.000001))
-        m.groove.source = .Some((name.clone(), m.bars().at(start).to_f64()))
+        m.groove.source = .Some((name.clone(), m.bars().at(start)))
         if m.song.clip_notes(id).is_some() {
             m.groove.hits = [notes.Hit { beat: std.f64.max(0.0, n.start - bar), strength: unit(n.velocity) } for n in m.song.placed_notes(c)]
             if m.groove.hits.is_empty() { m.no_feel("There are no notes in “$name”.") }
@@ -476,7 +476,7 @@ fn Model.learn_groove(mut m: Model, id: u32) {
     } else if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) {
         let name = x.name.clone()
         let (first, end) = (x.offset, x.offset + x.dur)
-        m.groove.source = .Some((name.clone(), m.bars().at(0.0).to_f64()))
+        m.groove.source = .Some((name.clone(), m.bars().at(0.0)))
         m.groove.hits = [notes.Hit { beat: std.f64.max(0.0, n.start - first), strength: unit(n.velocity) } for n in m.song.clip_notes(id) ?? [] if !n.mute && n.start >= first - 0.000001 && n.start < end]
         if m.groove.hits.is_empty() { m.no_feel("There are no notes in “$name”.") }
     }
@@ -524,7 +524,7 @@ priv fn groove_panel(mut v: ui.View<Msg>, m: Model) {
     let g = m.groove
     let h = GROOVE_H + if g.pads.is_empty() { 0.0 } else { PADS_H }
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
-    let pad = ui.Insets { left: std.f64.max(0.0, m.w - GROOVE_W - 14.0).to_f32(), top: std.f64.clamp(m.h - STATUS_H - h - 14.0, 0.0, LANES_Y + 6.0).to_f32(), right: 0.0, bottom: 0.0 }
+    let pad = ui.Insets { left: std.f64.max(0.0, m.w - GROOVE_W - 14.0).to_f32(), top: std.f64.clamp(m.h - m.status_h() - h - 14.0, 0.0, m.lanes_y() + 6.0).to_f32(), right: 0.0, bottom: 0.0 }
     v.col("menu", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
         let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, pad: ui.Insets.all(1.0), overlay: true, blocks_input: true })
         v.stack("box", ui.Box { w: px(GROOVE_W), h: px(h), style: frame }) { mut v =>

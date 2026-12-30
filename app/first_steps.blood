@@ -29,7 +29,7 @@ pub struct FirstSteps {
     /// Steps that count once they were done, such as playing. The others are read from the song.
     priv once: [bool; 5] = [false, false, false, false, false]
     priv before: Counts = Counts {}
-    priv seen: Seen = Seen {}
+    priv seen: SongSeen = SongSeen {}
     priv exporting: bool = false
     /// The text a screen reader was given last.
     priv told: str = ""
@@ -42,7 +42,7 @@ pub struct FirstSteps {
 priv struct Counts { beats: u64 = 0, sounds: u64 = 0, tunes: u64 = 0, notes: u64 = 0, players: u64 = 0, effects: u64 = 0, tempo: f64 = 0.0 }
 
 // Values by id as they were when the tour first saw them, to tell when one was changed.
-priv struct Seen { places: Vec<(u32, f64)> = [], fades: Vec<(u32, f64)> = [], sounds: Vec<(u32, f64)> = [], levels: Vec<(u32, f64)> = [] }
+priv struct SongSeen { places: Vec<(u32, f64)> = [], fades: Vec<(u32, f64)> = [], sounds: Vec<(u32, f64)> = [], levels: Vec<(u32, f64)> = [] }
 
 priv const TOURS: [Tour; 4] = [.Beat, .Sound, .Melody, .Mix]
 priv const HIDDEN: u32 = 16
@@ -104,6 +104,8 @@ priv fn tour_words(key: str) -> str {
         "back.mixer" => "Go back to the tracks: press {0}{1}."
         "back.launcher" => "Go back from the launcher to the tracks: press {0}{1}."
         "back.menu" => "Go back to the tracks: open the project menu at the top left."
+        "wider" => "Tours need more room than this small view has. Make the window wider, or turn the tablet on its side."
+        "sound.rail" => "Press {0}, the small button on the left, for ready sounds. Or drop an audio file on the tracks. To record, press R on an audio track."
         "find" => "Your clip is out of sight. Press {0} to see the whole song."
         "list" => "First steps"
         "list.about" => "Two to three minutes each, in the real app."
@@ -205,7 +207,7 @@ priv fn counts_once(tour: Tour, at: u64) -> bool {
 
 priv fn Model.has_done(m: Model, tour: Tour, at: u64, now: Counts) -> bool {
     let old = m.tours.before
-    let seen: view Seen = m.tours.seen
+    let seen: view SongSeen = m.tours.seen
     let playing = m.clock.playing && !m.taking()
     match tour {
         .Beat => match at {
@@ -291,8 +293,8 @@ priv fn keep_first(old: [(u32, f64)], now: [(u32, f64)]) -> Vec<(u32, f64)> {
 }
 
 priv fn Model.look_at_values(mut m: Model) {
-    let s: view Seen = m.tours.seen
-    let next = Seen {
+    let s: view SongSeen = m.tours.seen
+    let next = SongSeen {
         places: keep_first(s.places, m.clip_values(true)), fades: keep_first(s.fades, m.clip_values(false))
         sounds: keep_first(s.sounds, m.sound_values()), levels: keep_first(s.levels, m.level_values())
     }
@@ -301,6 +303,7 @@ priv fn Model.look_at_values(mut m: Model) {
 
 // What the box says for a step as things are now, and the controls that lead there.
 priv fn Model.tour_step(m: Model, tour: Tour, at: u64) -> (str, Vec<str>) {
+    if m.reduced() { return (tour_words("wider"), []) }
     let lang = m.prefs.lang
     let menu = tr(lang, "bar.project_menu")
     let covered = m.mixer || m.launch.open
@@ -325,6 +328,7 @@ priv fn Model.tour_step(m: Model, tour: Tour, at: u64) -> (str, Vec<str>) {
             0 => if m.rec.stage is .Saving { (tour_words("sound.wait"), []) }
                 else if m.taking() { (tour_words("sound.stop"), [tr(lang, "bar.stop_recording")]) }
                 else if !m.rec.armed.is_empty() { (tour_words("sound.arm"), [tr(lang, "bar.record")]) }
+                else if m.folds_files() { (tour_words1("sound.rail", RAIL_KEY), [RAIL_KEY]) }
                 else if m.builtin.shown { (tour_words("sound.pick"), [SOUND_LIST]) }
                 else { (tour_words("sound.get"), ["Sounds"]) }
             1 => m.with_clip(m.newest_clip(false, false), tour_words1("sound.move", m.key_or("Ctrl+Right", "Ctrl+Right")))
@@ -370,6 +374,8 @@ priv fn Model.tour_step(m: Model, tour: Tour, at: u64) -> (str, Vec<str>) {
 }
 
 // Places that are no controls of their own, or share their name; see `Model.own_place`.
+// The button that opens the folded files.
+priv const RAIL_KEY: str = "Show files and sounds"
 priv const SOUND_LIST: str = "\u{1}sounds"
 priv const NOTE_GRID: str = "\u{1}notes"
 priv const LANE_OF: str = "\u{1}lane "
@@ -425,14 +431,14 @@ priv fn Model.track_to_mix(m: Model) -> str {
 }
 
 priv fn Model.own_place(m: Model, name: str) -> Option<(f64, f64, f64, f64)> {
-    if name == SOUND_LIST { return .Some((0.0, RULER_Y + RULER_H + FILTER_H, FILES_W, m.files_h())) }
+    if name == SOUND_LIST { return .Some((0.0, RULER_Y + RULER_H + FILTER_H, m.files_w(), m.files_h())) }
     if name == NOTE_GRID {
         let h = m.notes_h()
-        return if h > 0.0 { .Some((FILES_W, m.h - STATUS_H - h, m.w - FILES_W, h)) } else { .None }
+        return if h > 0.0 { .Some((FILES_W, m.h - m.status_h() - h, m.w - FILES_W, h)) } else { .None }
     }
     if !name.starts_with(LANE_OF) { return .None }
     for r in m.rows() {
-        if name == "$LANE_OF${m.song.project().tracks[r.ix].id}" { return .Some((TIMELINE_X, LANES_Y + std.f64.max(0.0, r.y), std.f64.min(240.0, m.timeline_w()), std.f64.min(r.h, m.lanes_h() - r.y))) }
+        if name == "$LANE_OF${m.song.project().tracks[r.ix].id}" { return .Some((m.timeline_x(), m.lanes_y() + std.f64.max(0.0, r.y), std.f64.min(240.0, m.timeline_w()), std.f64.min(r.h, m.lanes_h() - r.y))) }
     }
     .None
 }
@@ -475,7 +481,7 @@ priv fn Model.find_place(m: Model, s: ui.web.Surface<Msg>) -> Option<(f64, f64, 
 priv fn Model.tour_corner(m: Model, w: f64, h: f64) -> (f64, f64) {
     // In a low window the panel of the drum steps leaves only the last rows of pixels.
     let drums = m.tours.tour is .Some(.Beat) && m.tours.at == 1
-    let low = if drums { m.h - h - 2.0 } else { std.f64.max(LANES_Y + 4.0, m.h - STATUS_H - m.detail_h() - h - 8.0) }
+    let low = if drums { m.h - h - 2.0 } else { std.f64.max(m.lanes_y() + 4.0, m.h - m.status_h() - m.detail_h() - h - 8.0) }
     let right = std.f64.max(4.0, m.w - w - 8.0)
     let corners = [(8.0f64, low), (right, low), (right, BAR_H + 8.0), (8.0, BAR_H + 8.0)]
     let .Some((x, y, pw, ph)) = m.tours.place else { return corners[0] }
@@ -583,7 +589,7 @@ priv fn tour_row(mut v: ui.View<Msg>, t: Tour, done: bool) {
 
 /// The offer in an empty song, until it is hidden or every tour was done.
 pub fn draw_tour_offer(mut v: ui.View<Msg>, m: Model) {
-    if m.tours.tour.is_some() || m.tours.marks & HIDDEN != 0 || m.tours.marks == HIDDEN - 1 { return }
+    if m.reduced() || m.tours.tour.is_some() || m.tours.marks & HIDDEN != 0 || m.tours.marks == HIDDEN - 1 { return }
     v.row("tours", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
         button(mut v, "choose", tour_words("list.new"), .Plain, 180.0, 28.0, false, Msg.FirstSteps { msg: .Choose })
         value_button(mut v, "hide", tour_words("list.hide"), "×", .Plain, 28.0, 28.0, ui.Font.aligned(13.0, 0, .Center), Msg.FirstSteps { msg: .Hide })

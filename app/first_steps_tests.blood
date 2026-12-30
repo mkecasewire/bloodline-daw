@@ -37,7 +37,7 @@ priv fn Rig.points_at(r: Rig, name: str) -> bool {
 priv fn Rig.add_beat(mut r: Rig) {
     let grid = Vec.filled(8 * 16, 0.0f64)
     grid[0] = 1.0
-    assert add_steps(mut r.m, 16, 1, 4, 0.0, grid)
+    assert add_steps(mut r.m, 16, 1, 4.0, 0.0, grid)
     r.tour_look()
 }
 
@@ -220,12 +220,14 @@ test "the offer in an empty song opens the list and can be hidden for good" {
 }
 
 test "in small windows the box stays inside, beside what it points at, and the menu stands in for hidden buttons" {
-    for (w, h) in [(700.0f64, 500.0f64), (1000.0, 600.0), (1280.0, 720.0)] {
+    for (w, h) in [(700.0f64, 500.0f64), (780.0, 560.0), (1000.0, 600.0), (1280.0, 720.0)] {
         for tour in [Tour.Beat, .Sound, .Melody, .Mix] {
             let r = touring(tour, w, h)
             let (x, y, bw, bh) = r.control("Close the tour")
             assert x >= 0.0 && y >= 0.0 && x + bw <= w && y + bh <= h
-            assert r.m.tours.place.is_some()
+            // The view for listening has none of what the steps use.
+            if r.m.reduced() { assert r.m.tours.place.is_none() && r.m.tours.text.contains("window wider") }
+            else { assert r.m.tours.place.is_some() }
         }
     }
     let r = touring(.Mix, 1000.0, 600.0)
@@ -234,6 +236,24 @@ test "in small windows the box stays inside, beside what it points at, and the m
     assert r.m.song.add_clip(track, id, 0.0).is_some()
     r.tour_look()
     assert r.m.tours.at == 1 && r.points_at("Project menu") && r.m.tours.text.contains("project name")
+}
+
+test "a folded list of files is opened first, and a wider window goes on with the tour" {
+    let r = touring(.Sound, 780.0, 560.0)
+    assert r.points_at(RAIL_KEY)
+    r.pick(RAIL_KEY)
+    r.tour_look()
+    assert r.points_at("Sounds")
+    let small = Rig.empty()
+    small.m.w = 700.0
+    small.s = ui.web.Surface.open<Msg>(700.0, 500.0, false)
+    small.redraw()
+    assert small.controls("New here? Take a short tour").is_empty()
+    small.tour_tell(.FirstSteps { msg: .Start { tour: .Sound } })
+    small.m.w = 1280.0
+    small.s = ui.web.Surface.open<Msg>(1280.0, 500.0, false)
+    small.tour_look()
+    assert small.m.tours.at == 0 && small.points_at("Sounds")
 }
 
 test "a screen reader hears each step once" {
