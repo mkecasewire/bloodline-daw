@@ -265,3 +265,84 @@ test('audio made from a track that changed meanwhile is not used, and leaves not
   assert.equal(devices(app), 7)
   assert.equal(app.json().samples.length, count)
 })
+
+/** Bass ducks under Kick, which has a limiter that delays it and ducks under Click. */
+function duckingSong(before) {
+  const app = openApp()
+  const wave = Float32Array.from({ length: RATE }, (_, i) => 0.5 * Math.sin(i * 0.06) * Math.exp(-(i % 12000) / 6000))
+  const sample = app.import('Bass', { rate: RATE, channels: [wave] })
+  app.samples.set(sample, { rate: RATE, channels: [wave] })
+  app.x.app_import_end(app.handle, sample, 500, 150)
+  app.press('Effects of Bass')
+  for (const name of ['Compressor', 'Delay', 'Limiter']) {
+    app.press('+ Add')
+    app.press(name)
+  }
+  const json = app.json()
+  const { project } = json
+  const [plain] = project.tracks
+  const [compressor, delay, limiter] = plain.effects
+  const track = (id, name, effects) => ({ ...plain, id, name, effects })
+  // Deep and fast, so that it is easy to hear.
+  const duck = (id, key) => ({ ...compressor, id, key, key_before: before, params: compressor.params.map((value, i) => [-40, 8, 5, 80][i] ?? value) })
+  project.tracks = [
+    track(101, 'Bass', [duck(130, 102), delay]),
+    track(102, 'Kick', [limiter, duck(131, 103)]),
+    track(103, 'Click', []),
+  ]
+  const [clip] = project.clips
+  const window = (id, track, start, more) => ({ ...clip, id, track, start, name: `Clip ${id}`, ...more })
+  project.clips = [
+    window(120, 101, 0), window(121, 101, 2), window(122, 101, 4),
+    ...[0.5, 1.5, 2.5, 3.5, 4.5, 6.5, 9].map((start, i) => window(140 + i, 102, start, { dur: 0.2 })), window(150, 103, 2.4, { dur: 0.3 }),
+  ]
+  project.next_id = 200
+  assert(app.load(json), 'the app refused the song')
+  return app
+}
+
+for (const before of [false, true]) {
+  test(`a track that follows another ${before ? 'before' : 'after'} its effects sounds as it did, frozen, flattened and bounced`, async () => {
+    const app = duckingSong(before)
+    const live = await listen(app)
+    // The keys can be heard at all.
+    const json = app.json()
+    for (const { effects } of json.project.tracks) for (const effect of effects) Object.assign(effect, { key: 0, key_before: false })
+    const alone = duckingSong(before)
+    assert(alone.load(json))
+    alone.samples = app.samples
+    assert(difference(live, await listen(alone)) > -20)
+
+    const close = async (what) => {
+      const apart = difference(live, await listen(app))
+      assert(apart < -80, `${what} and live differ by ${apart} dB`)
+    }
+    await turnIntoAudio(app, () => {
+      app.press('Bass menu')
+      app.press('Freeze')
+    })
+    await close('frozen')
+    // Only as long as the bass itself sounds, although the kick goes on.
+    const { tracks } = app.json().project
+    assert(tracks[0].frozen && !tracks[0].frozen.outdated && tracks[0].frozen.seconds < 5 + 30)
+    app.press('Bass menu')
+    app.press('Flatten to audio')
+    await close('flattened')
+    app.key(1, 122)
+    app.key(1, 122)
+    assert.equal(app.json().project.tracks[0].frozen, null)
+
+    // One clip from the middle.
+    await turnIntoAudio(app, () => {
+      // The second one begins at beat 2, 408 from the left. Its name picks it.
+      const lane = app.controls().find(({ name }) => name === 'Bass menu')
+      for (const kind of [3, 4, 5]) app.step(kind, 0, 414 * 16, lane.y * 16)
+      app.step(7, 2, 63245)
+      app.step()
+      app.press('Bounce in place')
+    })
+    assert.equal(names(app)[1], 'Bass (bounced)')
+    assert.deepEqual(app.json().project.clips.filter(({ track }) => track === 101).map(({ start }) => start), [0, 4])
+    await close('bounced')
+  })
+}

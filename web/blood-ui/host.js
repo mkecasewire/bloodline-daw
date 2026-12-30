@@ -52,12 +52,12 @@ const HOST_STYLE_CSS = `@layer blood-ui-host {
   #surface { position: relative; }
   #surface > :is(canvas, #access, #access-overlay),
   :is(#access, #access-overlay) button { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-  /* Bloodline: square, dark on light */
+  /* Bloodline: square, in the theme's colours (web/style.css) */
   :is(#access, #access-overlay) button { margin: 0; background: none; border: 0; padding: 0; color: transparent; border-radius: 0; }
-  :is(#access, #access-overlay) button:focus-visible { outline: 2px solid #2457A6; outline-offset: -1px; }
-  :is(#access, #access-overlay) input { position: absolute; top: 0; left: 0; margin: 0; pointer-events: auto; user-select: text; touch-action: auto; background: transparent; border: 0; padding: 0 6px; font: 12px system-ui; color: #161616; caret-color: #161616; border-radius: 0; min-width: 0; box-sizing: border-box; outline: none; }
+  :is(#access, #access-overlay) button:focus-visible { outline: 2px solid var(--on-ink); outline-offset: -1px; }
+  :is(#access, #access-overlay) input { position: absolute; top: 0; left: 0; margin: 0; pointer-events: auto; user-select: text; touch-action: auto; background: transparent; border: 0; padding: 0 6px; font: 12px system-ui; color: var(--text); caret-color: var(--text); border-radius: 0; min-width: 0; box-sizing: border-box; outline: none; }
   :is(#access, #access-overlay):not(.blood-focus) input:focus-visible,
-  :is(#access, #access-overlay).no-shapes input:focus-visible { outline: 2px solid #2457A6; outline-offset: -1px; }
+  :is(#access, #access-overlay).no-shapes input:focus-visible { outline: 2px solid var(--on-ink); outline-offset: -1px; }
   @media (forced-colors: none) {
     :is(#access, #access-overlay).blood-focus:not(.no-shapes) button:focus-visible { outline: none; }
   }
@@ -1107,14 +1107,18 @@ export async function start(opts = {}) {
     const nextW = posFinite(surface.clientWidth)
     const nextH = fixedHeight || posFinite(surface.clientHeight)
     const rawDpr = typeof devicePixelRatio === 'number' ? posFinite(devicePixelRatio) : 0
-    const nextS = Math.min(rawDpr || 1, 3)
+    // Bloodline: the page may scale the surface (web/style.css). The canvases then have a pixel for each of the screen's.
+    const box = surface.getBoundingClientRect()
+    const size = posFinite(box.width / surface.offsetWidth) || 1
+    const pixels = Math.min(rawDpr || 1, 3)
+    const nextS = pixels * (Math.abs(size - 1) < 0.01 ? 1 : size)
     if (!nextW || !nextH || (nextW === width && nextH === height && nextS === scale)) return
     width = nextW
     height = nextH
     scale = nextS
     for (const canvas of surface.querySelectorAll('canvas')) {
-      canvas.width = Math.round(width * scale)
-      canvas.height = Math.round(height * scale)
+      canvas.width = Math.round(scale === pixels ? width * scale : box.width * pixels)
+      canvas.height = Math.round(scale === pixels ? height * scale : box.height * pixels)
     }
     send(ev.resize, 0, Math.round(width * 16), Math.round(height * 16))
   }

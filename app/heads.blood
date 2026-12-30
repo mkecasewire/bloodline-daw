@@ -50,7 +50,7 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
     let p = m.song.project()
     let t = p.tracks[row.ix]
     let id = t.id
-    let chosen = m.track == .Some(id)
+    let chosen = m.shows_chosen(id)
     let bg = fill(mut v, if chosen { ROW_PICKED } else { BASE })
     let folded = m.is_folded(id)
     let tall = row.h - 1.0
@@ -63,7 +63,7 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
         if t.group != 0 && m.song.track(t.group) is .Some(parent) {
             block(mut v, indent - 12.0, 0.0, 3.0, tall, track_colour(parent.colour))
         }
-        block(mut v, indent, 0.0, 7.0, tall, if audible { track_colour(t.colour) } else { ui.Color.mix_srgb(track_colour(t.colour), rgb(LANE), 0.6) })
+        block(mut v, indent, 0.0, 7.0, tall, if audible { track_colour(t.colour) } else { ClipInks.of(track_colour(t.colour), true).head })
         block(mut v, 0.0, tall, HEADS_W, 1.0, rgb(ROW_RULE))
         // The whole header is the handle for selecting, renaming and reordering; its controls lie above it.
         let clear = invisible(mut v)

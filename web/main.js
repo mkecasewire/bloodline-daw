@@ -1,5 +1,6 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
 import { createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine } from './audio.js'
+import { connectBeats } from './beats.js'
 import { start } from './blood-ui/host.js'
 import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
@@ -15,12 +16,14 @@ import { createFlacStorage } from './flac-storage.js'
 import { createFreezer } from './freeze.js'
 import { createGuide } from './help.js'
 import { createHearNotes } from './hear-notes.js'
+import { createClipPitch } from './clip-pitch.js'
+import { createSlicing } from './slice-worker.js'
 import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
 import { createIdeas } from './ideas.js'
 import { createLivePlay } from './live-play.js'
+import { convertPluginSettings, findInFolder, findInList, unpackSet } from './live-set.js'
 import { createMySounds, SOUNDS_FILE } from './my-sounds.js'
 import { createLiveTake } from './live-take.js'
-import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { createFinish } from './master.js'
 import { startOffline } from './offline.js'
 import { load } from './blood-ui/render.js'
@@ -30,6 +33,7 @@ import { createPlugins } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
 import { createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
+import { createAppearance } from './appearance.js'
 import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled.js'
 import { openSettings } from './settings.js'
 import { openStore, savedSampleIds } from './store.js'
@@ -68,6 +72,8 @@ const EFFECT = {
   chooseFile: 25,
   openFile: 26,
   preferences: 40,
+  useTheme: 88,
+  useSize: 89,
   allowOutputs: 41,
   useOutput: 42,
   keepStorage: 43,
@@ -76,8 +82,14 @@ const EFFECT = {
   enterCode: 46,
   scanPlugins: 47,
   pluginWindow: 48,
+  findBeats: 112,
+  pluginSettings: 195,
+  pluginTexts: 196,
   hearNotes: 163,
   stopHearing: 164,
+  clipPitch: 192,
+  findHits: 133,
+  stopHits: 134,
   hearIdea: 55,
   stopIdea: 56,
   addIdea: 57,
@@ -89,6 +101,7 @@ const EFFECT = {
   measureDelay: 87,
   hear: 190,
   leaveLate: 191,
+  soundNote: 193,
   tuner: 90,
   drumSteps: 121,
   trimClip: 100,
@@ -98,6 +111,7 @@ const EFFECT = {
   launch: 154,
   chooseMidi: 138,
   saveMidi: 139,
+  saveSheet: 168,
   finish: 148,
   listenFinished: 149,
   finishedFile: 150,
@@ -132,8 +146,12 @@ const MAX_MIDI_BYTES = 32_000_000
 const isMidi = (file) => /\.midi?$/i.test(file.name)
 // What `saveMidi` is asked for: everything, one track or the selected clips.
 const MIDI_NAMES = ['Bloodline song.mid', 'Bloodline track.mid', 'Bloodline clips.mid']
+// Fallback names for `saveSheet` when the project has none.
+const SHEET_NAMES = ['Bloodline song', 'Bloodline track', 'Bloodline clips']
 
 const surface = document.getElementById('surface')
+const settings = openSettings()
+const appearance = createAppearance({ settings, root: document.documentElement, media: (query) => matchMedia(query), onChange: sendAppearance })
 const openGuide = createGuide(document.getElementById('guide'), surface)
 const overlay = document.getElementById('drop')
 const notice = document.getElementById('error')
@@ -194,9 +212,23 @@ function offerUpdate(update) {
 }
 
 const lines = new Set()
+// The timers of those that go away by themselves.
+const brief = new Map()
 function show(text) {
+  clearTimeout(brief.get(text))
+  brief.delete(text)
   lines.add(text)
   drawNotice()
+}
+/** Shows a message that only informs and goes away by itself. */
+function inform(text) {
+  if (lines.has(text) && !brief.has(text)) return
+  show(text)
+  brief.set(text, setTimeout(() => {
+    brief.delete(text)
+    lines.delete(text)
+    drawNotice()
+  }, 15_000))
 }
 function drawNotice() {
   notice.setAttribute('role', lines.size ? 'alert' : 'status')
@@ -253,6 +285,8 @@ const binary = await loading
 const listening = connectListening({ ui: () => ui, store, enqueue, report: show })
 const spectrum = clipSpectrum(surface, store, show)
 const hearNotes = createHearNotes({ ui: () => ui, store, report: show })
+const findPitch = createClipPitch({ ui: () => ui, store })
+const slicing = createSlicing({ ui: () => ui, store })
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
 for (const effect of webEffects) clipJobs.register(effect.name, new URL('./effects/worker.js', import.meta.url))
 const ideas = createIdeas({
@@ -287,6 +321,7 @@ const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
 const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({
   store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => stretches.sample(id) ?? pluginTracks.sample(id),
+  onPlayed: (track) => pluginTracks.played(track),
   onSound() {
     if (!audio.running()) problems.playing(false)
     sendHostState()
@@ -354,7 +389,10 @@ function storageProblem(error) {
 const steps = createSteps({ audio, readPlan, add: addSteps })
 registerEdits(clipJobs)
 clipJobs.register('effect', new URL('./process-worker.js', import.meta.url))
+const findBeats = connectBeats({ ui: () => ui, store, jobs: clipJobs, report: show })
+clipJobs.register('cleanup', new URL('./repair-worker.js', import.meta.url))
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
+clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url))
 let songPosition = 0
 const finish = createFinish({
   context: audio.context,
@@ -367,7 +405,6 @@ const finish = createFinish({
   report: show,
   download,
 })
-const settings = openSettings()
 const mySounds = createMySounds({
   app: {
     json: () => pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sounds(ui.handle, ptr, length)),
@@ -401,20 +438,23 @@ const freezer = createFreezer({
 })
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
 let companionTried = false
+let liveCompanion
 const liveTake = createLiveTake({
   rate: audio.sampleRate,
   send: (...note) => ui.exports.app_take_note(ui.handle, ...note),
+  turn: (...wheels) => ui.exports.app_take_wheels(ui.handle, ...wheels),
 })
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const livePlay = createLivePlay({
   context: audio.context,
-  play: audio.live,
+  play: (...note) => pluginTracks.play(...note) || audio.live(...note),
   wheels: audio.wheels,
   onNote(note) {
     ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
     liveTake.note(note)
     ui.wake()
   },
+  onWheels: liveTake.wheels,
   onKeys({ octave, velocity }) {
     ui.exports.app_live_keys(ui.handle, octave, velocity)
     ui.wake()
@@ -432,12 +472,15 @@ const output = createOutput({
   onChange: sendOutputs,
   report: show,
 })
+// Set when the app closes with the page. Browsers report the page as hidden once more after that.
+let pageClosed = false
 // Added before the UI host's own listener, which closes the app when the page goes away.
 addEventListener('pagehide', (event) => {
   problems.playing(false)
   saveBeforeLeaving()
   if (event.persisted) return
   store.close()
+  pageClosed = true
   problems.close()
   removeEventListener('error', markTrap)
   removeEventListener('unhandledrejection', markTrap)
@@ -446,7 +489,7 @@ navigator.mediaDevices?.addEventListener('devicechange', () => problems.playing(
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     problems.playing(false)
-    saveBeforeLeaving()
+    if (!pageClosed) saveBeforeLeaving()
   } else audio.resume()
 })
 for (const type of ['pointerdown', 'pointerup', 'keydown']) addEventListener(type, audio.gesture, { capture: true })
@@ -477,10 +520,13 @@ try {
       opened.exports.app_export_load(opened.handle, ptr, length),
     )
   }
-  if (settings.get('carry') === false) opened.exports.app_carry(opened.handle, 0)
+  if (settings.get('carryLanes') === false) opened.exports.app_carry(opened.handle, 0)
+  const notesHeight = settings.get('notesHeight')
+  if (Number.isFinite(notesHeight)) opened.exports.app_notes_height(opened.handle, notesHeight)
   // The host gives a control the keyboard only while the page's focus is inside the surface.
   if (document.activeElement === document.body) surface.focus({ preventScroll: true })
   if (matchMedia('(pointer: coarse)').matches) ui.exports.app_touch(ui.handle, 1)
+  sendAppearance()
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
   settle(output.refresh())
   startOffline(offerUpdate, updateNotice)
@@ -655,6 +701,8 @@ function perform(effect, argument) {
       return midiPicker.click()
     case EFFECT.saveMidi:
       return saveMidi(MIDI_NAMES[argument])
+    case EFFECT.saveSheet:
+      return saveSheet(argument)
     case EFFECT.newProject:
       opening = null
       stretches.forget()
@@ -664,6 +712,7 @@ function perform(effect, argument) {
     case EFFECT.tuner: return openTuner(audio.context(), settings)
     case EFFECT.checkMix: return startCheck()
     case EFFECT.stopCheck: return stopCheck()
+    case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
     case EFFECT.useKeys: return livePlay.useKeys(!!argument)
     case EFFECT.useMidi: return settle(useMidi())
     case EFFECT.guide: return openGuide()
@@ -671,8 +720,12 @@ function perform(effect, argument) {
     case EFFECT.soundFile: return argument ? mySounds.choose() : mySounds.save()
     case EFFECT.launch:
       return settle(launch())
+    case EFFECT.findBeats: return findBeats(argument)
     case EFFECT.hearNotes: return hearNotes.start(argument)
     case EFFECT.stopHearing: return hearNotes.stop()
+    case EFFECT.clipPitch: return findPitch(argument)
+    case EFFECT.findHits: return slicing.start(argument)
+    case EFFECT.stopHits: return slicing.stop()
     case EFFECT.hearIdea: return ideas.hear()
     case EFFECT.stopIdea: return ideas.stop()
     case EFFECT.hearBuiltin: return builtin.hear()
@@ -700,6 +753,10 @@ function perform(effect, argument) {
     case EFFECT.preferences:
       settle(output.refresh())
       return settle(sendStorage())
+    case EFFECT.useTheme:
+      return appearance.useTheme(argument)
+    case EFFECT.useSize:
+      return appearance.useSize(argument)
     case EFFECT.allowOutputs:
       return settle(output.allow())
     case EFFECT.useOutput:
@@ -717,6 +774,11 @@ function perform(effect, argument) {
     case EFFECT.pluginWindow:
       pluginTracks.show(argument)
       return settle(plugins.find())
+    case EFFECT.pluginSettings:
+      return pluginTracks.list(argument)
+    case EFFECT.pluginTexts:
+      // The device, and above it the place of the setting in the list.
+      return pluginTracks.word(argument % 2 ** 31, Math.floor(argument / 2 ** 31))
     case EFFECT.reload:
       // Playback or an autosave can start between the click and worker activation.
       if (canReload()) switchVersion?.(canReload)
@@ -796,7 +858,15 @@ function pluginCalls() {
     keep: (device, state) =>
       woken(lend(ui.exports, [new TextEncoder().encode(state)], (ptr, length) => ui.exports.app_plugin_keep(ui.handle, device, ptr, length))),
     sound: (device, sample, seconds) => woken(ui.exports.app_plugin_sound(ui.handle, device, sample, seconds)),
+    settings: (device, all) =>
+      woken(lend(ui.exports, [new TextEncoder().encode(JSON.stringify(all))], (ptr, length) => ui.exports.app_plugin_settings(ui.handle, device, ptr, length))),
+    texts: (device, setting, all) =>
+      woken(lend(ui.exports, [new TextEncoder().encode(JSON.stringify(all))], (ptr, length) => ui.exports.app_plugin_texts(ui.handle, device, setting, ptr, length))),
+    moved: (device, setting) => woken(ui.exports.app_plugin_moved(ui.handle, device, setting)),
     status: (device, status) => woken(ui.exports.app_plugin_status(ui.handle, device, status)),
+    cells: () => JSON.parse(text(read('app_plugin_cells', Uint8Array)) || '[]'),
+    cellInput: (cell, device) => read('app_plugin_cell_input', Float64Array, cell, device),
+    cellSound: (cell, device, sample, seconds, ready) => woken(ui.exports.app_plugin_cell_sound(ui.handle, cell, device, sample, seconds, ready ? 1 : 0)),
   }
 }
 
@@ -825,8 +895,8 @@ function stretchCalls() {
   return {
     ready: () => read('app_stretches', Uint32Array),
     next() {
-      const [id, sample, speed, semitones] = read('app_stretch_next', Float64Array)
-      return id && { id, sample, speed, semitones }
+      const [id, sample, speed, semitones, from, dur] = read('app_stretch_next', Float64Array)
+      return id && { id, sample, speed, semitones, from, dur }
     },
     done: (id, frames) => woken(ui.exports.app_stretch_done(ui.handle, id, frames)),
     drop: (id) => woken(ui.exports.app_stretch_drop(ui.handle, id)),
@@ -834,8 +904,9 @@ function stretchCalls() {
 }
 
 function useCompanion(companion, list = []) {
+  liveCompanion = companion
   pluginTracks.use(companion, list)
-  if (!companion || !ui) return
+  if (!ui) return
   const names = list.map(({ id, name, vendor, instrument }) => ({ id, name, vendor, instrument }))
   const json = new TextEncoder().encode(JSON.stringify(names))
   lend(ui.exports, [json], (ptr, length) => ui.exports.app_plugin_names(ui.handle, ptr, length))
@@ -957,7 +1028,9 @@ function saveBeforeLeaving() {
   // Moving the view alone doesn't change the project revision or start the save timer.
   if (!ui || appFailed || opening || !store.writable()) return
   const { exports, handle } = ui
-  settings.set('carry', !!exports.app_carry(handle, 2))
+  // Under the name `carry`, earlier versions could store false without being asked.
+  settings.set('carryLanes', !!exports.app_carry(handle, 2))
+  settings.set('notesHeight', exports.app_notes_height(handle, -1))
   const view = { zoom: exports.app_view(handle, 0), left: exports.app_view(handle, 1), top: exports.app_view(handle, 2) }
   if (validView(view)) settings.set('arrangement', view)
 }
@@ -997,6 +1070,8 @@ function onState({ position, playing, peaks, measured, latency, launches = new F
   exports.app_transport(handle, position, playing)
   lend(exports, [peaks], (ptr, length) => exports.app_meters(handle, ptr, length))
   lend(exports, [launches], (ptr, length) => exports.app_launches(handle, ptr, length))
+  // Six numbers for each track. The second is what it plays and the fifth what comes next.
+  pluginTracks.playCells([...launches].filter((id, i) => (i % 6 === 1 || i % 6 === 4) && id > 0))
   if (measured) showMeasured(0, measured)
   if (latency !== undefined) sendDelay(latency)
   ui.wake()
@@ -1117,8 +1192,9 @@ function onLevel(peaks) {
   ui.wake()
 }
 
-function onRecordingProblem(text, ended) {
-  show(text)
+function onRecordingProblem(text, ended, passing) {
+  if (passing) inform(text)
+  else show(text)
   if (!ended) return
   audio.stop()
   keepTake()
@@ -1302,6 +1378,21 @@ function saveMidi(name) {
   download(new Blob([bytes], { type: 'audio/midi' }), name)
 }
 
+function saveSheet(kind) {
+  const { exports, handle } = ui
+  const bytes = pull(exports, Uint8Array, (ptr, length) => exports.app_sheet_file(handle, ptr, length))
+  if (!bytes.length) return
+  const fallback = SHEET_NAMES[kind] ?? SHEET_NAMES[0]
+  let base = ''
+  try {
+    const raw = JSON.parse(new TextDecoder().decode(projectJson(handle))).project.name.trim()
+    if (raw && raw !== 'Untitled') base = fileTitle(raw).trim()
+  } catch {}
+  const suffix = kind === 1 ? ' track' : kind === 2 ? ' clips' : ''
+  const name = `${base ? `${base}${suffix}` : fallback}.musicxml`
+  download(new Blob([bytes], { type: 'application/vnd.recordare.musicxml+xml' }), name)
+}
+
 async function loadDemo() {
   await keepCurrent()
   const progress = 'Making the demo song…'
@@ -1317,7 +1408,7 @@ async function loadDemo() {
     }
     loops.forEach((channels, i) => store.putSample(ids[i], { rate, channels }))
     const bpm = planBpm(readPlan())
-    if (bpm !== DEMO_BPM) show(`The demo song is at ${bpm} bpm but its loops are made for ${DEMO_BPM}.`)
+    if (bpm !== DEMO_BPM) inform(`The demo song is at ${bpm} bpm but its loops are made for ${DEMO_BPM}.`)
     ui.wake()
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
@@ -1448,6 +1539,8 @@ async function buildReaper(pending) {
 
 // The Live set being imported: `needs` is what `app_live_needs` says, `found` maps the number of a file to the file.
 let liveSet = null
+// How to look in each folder chosen since the page opened, newest first. The next set looks there by itself.
+let audioFolders = []
 
 async function openLiveSet(file) {
   status(`Reading ${file.name}…`)
@@ -1455,6 +1548,9 @@ async function openLiveSet(file) {
   let opened = false
   try {
     const xml = await unpackSet(file)
+    // Only reconnect to a companion the user has paired. An offline import keeps disabled slots.
+    if (plugins.known()) await plugins.find().catch(() => useCompanion(null))
+    if (handle !== ui.handle) return
     const name = new TextEncoder().encode(file.name.replace(/\.als$/i, ''))
     status('')
     opened = !!lend(exports, [name, xml], (...slices) => exports.app_live_open(handle, ...slices))
@@ -1467,6 +1563,8 @@ async function openLiveSet(file) {
   if (opened) {
     const json = pull(exports, Uint8Array, (ptr, length) => exports.app_live_needs(handle, ptr, length))
     liveSet = { needs: JSON.parse(new TextDecoder().decode(json)), found: new Map() }
+    // Without the user: in the folders of earlier sets.
+    for (const search of audioFolders) await findAudio(search, false)
   }
   ui.wake()
 }
@@ -1476,22 +1574,30 @@ async function chooseAudioFolder() {
   if (!window.showDirectoryPicker) return folderPicker.click()
   try {
     const folder = await window.showDirectoryPicker({ id: 'live-audio' })
-    enqueue(() => findAudio((files) => findInFolder(folder, files)))
+    enqueue(() => findAudio(remember((files) => findInFolder(folder, files))))
   } catch (error) {
     // Closing the browser's dialog is not a problem.
     if (error.name !== 'AbortError') show(`The folder could not be opened: ${error.message}.`)
   }
 }
 
-/** Looks for the files still missing. `search` takes them and returns a file or undefined for each. */
-async function findAudio(search) {
+function remember(search) {
+  audioFolders = [search, ...audioFolders.slice(0, 3)]
+  return search
+}
+
+/** Looks for the files still missing. `search` returns a file or undefined for each. `asked` is false if the user did not ask. */
+async function findAudio(search, asked = true) {
   const { needs, found } = liveSet
   const missing = needs.files.map((_, i) => i).filter((i) => !found.has(i))
+  if (!missing.length) return
   status('Looking for the audio files…')
   try {
     const files = await search(missing.map((i) => needs.files[i]))
     files.forEach((file, n) => file && found.set(missing[n], file))
-    if (!files.some(Boolean)) show('None of the missing audio files are in that folder.')
+    if (asked && !files.some(Boolean)) show('None of the missing audio files are in that folder.')
+  } catch (error) {
+    if (asked) throw error
   } finally {
     status('')
   }
@@ -1501,8 +1607,23 @@ async function findAudio(search) {
 }
 
 /** Decodes and converts the audio that was found, then replaces the project with the set. */
-function buildLiveSet() {
-  return buildSet(liveSet, ui.exports.app_live_build, 'The Live set was not imported: it does not fit in a project.')
+async function buildLiveSet() {
+  const { exports, handle } = ui
+  const set = liveSet
+  // No plugin is opened while the user is still deciding whether to import the set.
+  if (liveCompanion && set.needs.conversions.length) {
+    status('Checking VST2 settings…')
+    try {
+      await convertPluginSettings(liveCompanion, set.needs.conversions, audio.sampleRate(), (source, state) => {
+        if (handle !== ui.handle || set !== liveSet) return
+        lend(exports, [new TextEncoder().encode(state)], (ptr, n) => exports.app_live_converted(handle, source, ptr, n))
+      })
+    } finally {
+      status('')
+    }
+  }
+  if (handle !== ui.handle || set !== liveSet) return
+  return buildSet(set, ui.exports.app_live_build, 'The Live set was not imported: it does not fit in a project.')
 }
 
 async function buildSet({ needs, found }, build, problem, { cancelled = () => false, requireFound = false } = {}) {
@@ -2033,13 +2154,21 @@ addEventListener(
 folderPicker.addEventListener('change', () => {
   const files = [...folderPicker.files]
   folderPicker.value = ''
-  enqueue(() => findAudio((wanted) => findInList(files, wanted)))
+  if (files.length) enqueue(() => findAudio(remember((wanted) => findInList(files, wanted))))
 })
+
+/** Repaints the app in the theme the page has. It leaves the song and the sound alone. */
+function sendAppearance() {
+  if (!ui || appFailed) return
+  ui.exports.app_appearance(ui.handle, ...appearance.now())
+  ui.wake()
+}
 
 /** A pointer position in the surface's own coordinates. */
 function surfacePoint(event) {
   const box = surface.getBoundingClientRect()
-  return [event.clientX - box.left, event.clientY - box.top]
+  const scale = surface.offsetWidth / box.width
+  return [(event.clientX - box.left) * scale, (event.clientY - box.top) * scale]
 }
 
 const bringsFiles = (event) => event.dataTransfer?.types.includes('Files')

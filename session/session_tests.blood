@@ -514,13 +514,14 @@ priv fn random_edit(mut s: Session, mut t: std.Tape, tempo: bool) {
         3 => { let _ = s.reorder_track(track, t.pick(6)) }
         4 => { let _ = s.set_track_solo(track, t.bool()) }
         5 | 6 | 7 => { let _ = s.add_clip(track, 1, beat) }
-        8 | 9 => { let _ = s.move_clips(clips, by, t.pick(5).to_i64() - 2) }
+        8 => { let _ = s.move_clips(clips, by, t.pick(5).to_i64() - 2) }
+        9 => { let _ = s.slip_clips(clips, by / 8.0) }
         10 => { let _ = s.trim_start(clip, beat) }
         11 => { let _ = s.trim_end(clip, beat) }
         12 => { let _ = s.split(clip, beat) }
         13 => { let _ = s.duplicate_clips(clips) }
         14 => { let _ = s.delete_clips(clips) }
-        15 => { let _ = s.set_fade_in(clip, beat / 8.0) }
+        15 => { let _ = if t.bool() { s.set_fade_in(clip, beat / 8.0) } else { s.add_level_point(clip, beat / 8.0, by / 10.0).is_some() } }
         16 => { let _ = s.set_fade_out(clip, beat / 8.0) }
         17 => { let _ = s.set_loop(beat, by) }
         18 => { let _ = if t.bool() { s.add_group("G") } else { s.add_return("R") } }

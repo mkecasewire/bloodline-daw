@@ -227,6 +227,7 @@ priv fn edit_device(mut s: Session, id: u32, f: (mut Device) -> ()) -> bool {
 
 /// Switches a device on or off. It keeps its settings.
 pub fn Session.set_device_on(mut s: Session, id: u32, on: bool) -> bool {
+    if on && s.device(id) is .Some(d) && d.kind == PLUGIN && !can_process(s, id) { return false }
     edit_device(mut s, id) { mut d => d.on = on }
 }
 
@@ -259,7 +260,6 @@ priv fn check_device(d: Device, samples: Vec<Sample>) fails { LoadError } {
     check(sampled || d.samples.len() == catalog.sample_count(d.kind).to_u64(), "a device has the wrong number of samples")?
     check(multisample.valid_zones(d.zones(), if sampled { d.samples.len() } else { 0 }), "a sampled instrument has invalid zones")?
     check(d.key == 0 && !d.key_before || d.key != 0 && catalog.takes_key(d.kind), "an effect has an invalid key")?
-    check_motions(d)?
     for id in d.samples { check(id == 0 || sample_index(samples, id).is_some(), "a device uses a missing sample")? }
 }
 
@@ -271,6 +271,8 @@ priv fn check_kind(d: Device, known: bool, reason: str) fails { LoadError } {
 priv fn check_effects(chain: Vec<Device>, samples: Vec<Sample>) fails { LoadError } {
     check(chain.len() <= MAX_EFFECTS, "too many effects on a track")?
     for d in chain {
+        // An instrument that is kept among the effects cannot run.
+        check(!d.on || !(d.plugin is .Some(x)) || !x.active_id().is_empty(), "invalid plugin")?
         check_kind(d, catalog.is_effect(d.kind), "unknown effect")?
         check_device(d, samples)?
     }

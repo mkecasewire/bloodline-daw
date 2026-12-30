@@ -254,7 +254,7 @@ test('a stop before the next process cancels the pending count', () => {
 
 /** The stage of `loaded` with a cell of sample 5 at half volume, half a second long, on track 1 and in row 10. */
 function withCell(material = 2) {
-  const words = Float64Array.from([...PLAN, 0, 10, 20, 5, 0, 0.5, 0.5, 0, 0, 0])
+  const words = Float64Array.from([...PLAN, 0, 10, 20, 5, 0, 0.5, 0.5, 0, 0, 0, 1, 0])
   words[13] = material
   words[19] = 1
   return words
@@ -452,4 +452,27 @@ test('the input is heard through its track only when asked, and silence follows 
   posted = []
   p.render(400, voice)
   assert.deepEqual(posted, [])
+})
+
+test('an instrument in the companion is heard through its track until it falls silent', () => {
+  const p = loaded()
+  const port = {
+    postMessage({ serial, data }) {
+      new Float32Array(data, 48, BLOCK * 2).fill(port.level)
+      this.onmessage({ data: { serial, data } })
+    },
+    close() {},
+    level: 0.25,
+  }
+  p.render(1)
+  p.send({ type: 'played', id: 3, track: 1, port, lead: 2, bpm: 120, beatsPerBar: 4, held: [] })
+  p.send({ type: 'live', track: 1, pitch: 60, velocity: 1, on: true })
+  const [left] = p.render(12)
+  assert.ok(Math.abs(left[100] - 0.25) < 1e-6)
+  p.send({ type: 'live', track: 1, pitch: 60, velocity: 0, on: false })
+  port.level = 0
+  p.render(RATE / BLOCK + 10)
+  // The answers come at once here, so the silence at the end takes back the block that was never needed.
+  assert.deepEqual(posted.filter(({ type }) => type === 'played'), [{ type: 'played', id: 3, lead: 1 }])
+  assert.equal(p.render(1)[0][0], 0)
 })

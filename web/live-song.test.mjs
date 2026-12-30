@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { Engine } from './engine.js'
+import { stretchPart } from './stretch-loop.js'
 import { createStretches } from './stretches.js'
-import { chunks, instantiate, lend, planSamples, planSeconds, pull, straighten, stretch } from './wasm.js'
+import { chunks, instantiate, lend, planSamples, planSeconds, pull, straighten } from './wasm.js'
 
 const RATE = 8000
 const BEATS = 16
@@ -51,8 +52,8 @@ function importSet(xml, recording) {
   const app = {
     ready: () => read('app_stretches', Uint32Array),
     next() {
-      const [id, sample, speed, semitones] = read('app_stretch_next', Float64Array)
-      return id && { id, sample, speed, semitones }
+      const [id, sample, speed, semitones, from, dur] = read('app_stretch_next', Float64Array)
+      return id && { id, sample, speed, semitones, from, dur }
     },
     done: (id, frames) => !!x.app_stretch_done(h, id, frames),
     drop: (id) => !!x.app_stretch_drop(h, id),
@@ -61,7 +62,7 @@ function importSet(xml, recording) {
   const one = instantiate(engineModule)
   const stretches = createStretches({
     app, store, audio: { provide: async () => {}, dropSample() {} }, wasm: async () => {}, report: assert.fail, later: (run) => run(),
-    work: ({ change, sample }) => ({ answer: Promise.resolve(stretch(one, change, sample)), stop() {} }),
+    work: ({ change, sample }) => ({ answer: Promise.resolve(stretchPart(one, change, sample)), stop() {} }),
   })
   return {
     sources,
@@ -147,9 +148,11 @@ test('a scene of an imported set plays its loop in time, round after round', asy
   const slots = `<ClipSlotList><ClipSlot><ClipSlot><Value>${clip}</Value></ClipSlot></ClipSlot></ClipSlotList>`
   const song = importSet(liveSet(steady, [0, 1]).replace(/<AudioClip>.*<\/AudioClip>/, '').replace('<MainSequencer>', `<MainSequencer>${slots}`), recording)
   const { clips, rows, cells } = song.project()
-  assert.deepEqual([clips.length, rows.length, cells[0].clip.dur], [0, 1, 2])
-  const heard = render(await song.at(120), song.samples, 8, rows[0].id)
-  // The first hit is half a beat after the start.
-  const late = lateness(heard.subarray(RATE / 4), 120, 1)
-  assert.ok(late < 0.002, `${late} s off`)
+  assert.deepEqual([clips.length, rows.length, cells[0].clip.tempo, cells[0].clip.dur.toFixed(4)], [0, 1, 95, ((4 * 60) / 95).toFixed(4)])
+  for (const bpm of [120, 95, 80]) {
+    const heard = render(await song.at(bpm), song.samples, (17 * 60) / bpm, rows[0].id)
+    // The first hit is half a beat after the start.
+    const late = lateness(heard.subarray((RATE * 30) / bpm), bpm, 1)
+    assert.ok(late < 0.004, `${late} s off at ${bpm} bpm`)
+  }
 })

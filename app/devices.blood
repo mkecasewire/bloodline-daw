@@ -295,6 +295,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.DUCKER { ["1/4 beat", "1/2 beat", "1 beat", "2 beats", "4 beats"] }
         else if kind == catalog.VOCODER && index == catalog.VOC_CHORD { [x.clone() for x in catalog.VOC_CHORDS] }
         else if kind == catalog.PHASER && index.to_u64() == catalog.PHASER_STAGES { ["4", "6", "8", "12"] }
+        else if kind == catalog.STRINGS && index == 0 { ["String", "Struck bar", "Electric piano"] }
         else { [] }
     let i = value.to_u64()
     if i < names.len() { names[i].clone() } else { short_number(value, 0) }
@@ -508,8 +509,8 @@ priv fn draw_device(mut v: ui.View<Msg>, m: Model, d: Dock, i: u64, x: session.D
     let name = device_name(x)
     v.stack_at("device", id.to_u64(), ui.Box { h: px(DEVICE_H), style: bg }) { mut v =>
         // Where a dragged effect would go.
-        if d.gap == .Some(i) { block(mut v, 0.0, 0.0, FILES_W, 2.0, rgb(RED)) }
-        if d.gap == .Some(i + 1) { block(mut v, 0.0, DEVICE_H - 2.0, FILES_W, 2.0, rgb(RED)) }
+        if d.gap == .Some(i) { block(mut v, 0.0, 0.0, FILES_W, 2.0, rgb(SIGNAL)) }
+        if d.gap == .Some(i + 1) { block(mut v, 0.0, DEVICE_H - 2.0, FILES_W, 2.0, rgb(SIGNAL)) }
         write(mut v, if i < 9 { "0${i + 1}" } else { "${i + 1}" }, 9.0, 6.0, 20.0, 14.0, ink, ui.Font.sized(11.0, 0))
         let label = if x.kind == catalog.MULTIBAND { name.replace(" compressor", "") } else { name.clone() }
         write(mut v, label, 35.0, 6.0, 112.0, 14.0, ink, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
@@ -727,7 +728,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         && (index == catalog.SAMPLER_LOOP_START || index == catalog.SAMPLER_CROSSFADE)
         || x.kind == catalog.EQUALISER && index.to_u64() % catalog.BAND_PARAMS == catalog.BAND_GAIN
         && x.params[index.to_u64() - 2].to_u32() >= catalog.LOW_CUT
-    let motion = m.song.motion(id, index)
+    let motion = m.swing(m.setting_control(id, index), value)
     let led = m.song.lane(m.setting_control(id, index)).is_some()
     let bar = m.control_ink(.Some(m.setting_control(id, index)), FILL)
     let height = if x.kind == catalog.MULTIBAND { band_height(m) } else if voice_grid(m, x.kind) { voice_row(m) } else { CELL_H }
@@ -767,11 +768,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         block(mut v, 1.0, 21.0, w - 2.0, 4.0, rgb(TROUGH))
         if idle { return }
         if motion is .Some(way) {
-            // How far it swings, and where it is now.
-            let from = std.f64.round(w * std.f64.max(0.0, travel_of(p, value) - way.depth))
-            let to = std.f64.round(w * std.f64.min(1.0, travel_of(p, value) + way.depth))
-            block(mut v, from, 20.0, to - from, 6.0, rgb(ON))
-            block(mut v, std.f64.clamp(std.f64.round(w * m.swung(way, p, value)) - 1.0, 0.0, w - 3.0), 16.0, 3.0, 14.0, rgb(RED))
+            draw_swing(mut v, travel_of(p, way.low), travel_of(p, way.now), travel_of(p, way.high), w, 20.0)
         } else { block(mut v, std.f64.min(at, zero), 20.0, std.f64.abs(at - zero), 6.0, rgb(bar)) }
         block(mut v, std.f64.clamp(at - 1.0, 0.0, w - 3.0), 18.0, 3.0, 10.0, rgb(TEXT))
         let clear = invisible(mut v)

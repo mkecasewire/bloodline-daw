@@ -1,5 +1,7 @@
 // Playing the instrument of a track by hand. See "Playing by hand" in docs/architecture.md.
-import { createNoteInput } from './note-input.js'
+import { createNoteInput, toAudioTime } from './note-input.js'
+
+const SHORTEST_MS = 150
 
 /**
  * Sends the notes of MIDI keyboards and computer keys to one track.
@@ -7,11 +9,12 @@ import { createNoteInput } from './note-input.js'
  * `play(track, pitch, velocity, on)` makes the sound. `wheels(track, bend, modulation)` sets bend (−1 to 1)
  * and modulation (0 to 1) for the whole track. `onNote({ type, pitch, velocity, time, track, source })` hears
  * every note that was sent, with its time in seconds on the audio clock of `context`; `type` is `on` or `off`. A pitch held
- * on several keyboards is one note, which ends with the last of them. `onKeys({ octave, velocity })` hears
+ * on several keyboards is one note, which ends with the last of them. `onWheels({ bend, modulation, time })` hears every
+ * move of the wheels in the same way. `onKeys({ octave, velocity })` hears
  * about the computer keys, `onDevices(names)` about MIDI keyboards and `report(text)` about problems.
  * Create it before the UI host, so that a key that is a note never becomes a shortcut.
  */
-export function createLivePlay({ context, play, wheels, onNote, onKeys, onDevices, report }) {
+export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys, onDevices, report }) {
   let track = 0
   // Pitch to the keyboards that hold it, for the notes that sound.
   const held = new Map()
@@ -19,12 +22,17 @@ export function createLivePlay({ context, play, wheels, onNote, onKeys, onDevice
   const bend = { value: 0 }
   const modulation = { value: 0 }
 
-  function control({ type, value, deviceId }) {
+  function move(time) {
+    wheels(track, bend.value, modulation.value)
+    onWheels({ bend: bend.value, modulation: modulation.value, time })
+  }
+
+  function control({ type, value, time, deviceId }) {
     if (!track || (type !== 'pitchBend' && type !== 'modulation')) return
     const wheel = type === 'pitchBend' ? bend : modulation
     wheel.device = deviceId
     wheel.value = value
-    wheels(track, bend.value, modulation.value)
+    move(time)
   }
 
   function release(deviceId) {
@@ -35,7 +43,7 @@ export function createLivePlay({ context, play, wheels, onNote, onKeys, onDevice
         wheel.device = undefined
       }
     }
-    wheels(track, bend.value, modulation.value)
+    move(toAudioTime(context))
   }
 
   function receive({ type, pitch, velocity, time, channel, source, deviceId }) {
@@ -53,6 +61,19 @@ export function createLivePlay({ context, play, wheels, onNote, onKeys, onDevice
     onNote({ type, pitch, velocity, time, track, source })
   }
 
+  // The note that is held in the note editor.
+  let written = null
+  let started = 0
+  let ending = 0
+
+  function endWritten() {
+    clearTimeout(ending)
+    const holders = held.get(written)
+    if (!holders?.delete('editor') || holders.size) return
+    held.delete(written)
+    play(track, written, 0, false)
+  }
+
   const input = createNoteInput({
     context,
     onNote: receive,
@@ -68,7 +89,27 @@ export function createLivePlay({ context, play, wheels, onNote, onKeys, onDevice
     setTrack(id) {
       if (id === track) return
       input.releaseAll()
+      endWritten()
       track = id
+    },
+
+    /**
+     * Plays the note being written in the editor in place of the one before, or ends it for the pitch `null`. It is not
+     * a played note, so `onNote` does not hear it. A short click is heard for `SHORTEST_MS`.
+     */
+    sound(pitch, velocity) {
+      if (pitch === null) {
+        clearTimeout(ending)
+        ending = setTimeout(endWritten, SHORTEST_MS - (performance.now() - started))
+        return
+      }
+      endWritten()
+      if (!track) return
+      written = pitch
+      started = performance.now()
+      if (held.has(pitch)) held.get(pitch).add('editor')
+      else held.set(pitch, new Set(['editor']))
+      play(track, pitch, velocity, true)
     },
 
     /** Turns the computer keys into notes, or back into shortcuts. */

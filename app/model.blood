@@ -30,6 +30,10 @@ pub enum Area {
     Setting { id: u32, index: u32, strip: bool }
     /// The equaliser's drawing.
     Curve
+    /// The steps in the panel of a motion.
+    Steps
+    /// The strip above the note editor.
+    NotesEdge
 }
 
 /// A value set by a slider.
@@ -46,6 +50,11 @@ pub enum Grab {
     Edge { clip: u32, right: bool }
     Fade { clip: u32, right: bool }
     Body { clip: u32 }
+    /// The body of a clip, held with Ctrl and Alt.
+    Slip { clip: u32 }
+    /// A point of a clip's level line, and the line between them.
+    Level { clip: u32, point: u64 }
+    AddLevel { clip: u32 }
     Detail { clip: u32 }
     DetailFade { clip: u32, right: bool }
     File { sample: u32 }
@@ -61,6 +70,8 @@ pub enum Grab {
     Head { id: u32 }
     /// The lower edge of a track's header.
     HeadEdge { id: u32 }
+    /// The strip above the note editor, which sets its height.
+    NotesEdge
     Fold { id: u32 }
     Knob { knob: Knob }
     Tempo
@@ -69,6 +80,7 @@ pub enum Grab {
     Device { id: u32 }
     Setting { id: u32, index: u32, strip: bool }
     Band { id: u32, band: u64 }
+    Steps
 }
 
 @derive(Copy, Eq)
@@ -111,15 +123,18 @@ pub struct Drag {
     /// The latest pointer event, and whether the pointer has been over the lanes.
     pub at: Touch
     pub entered: bool
-    /// All clips, the selection, the row heights and the song's end when it began.
+    /// All clips, the selection, the heights of the rows and the note editor and the song's end when it began.
     pub clips: Vec<session.Clip>
     pub picked: Vec<u32>
     pub heights: Map<u32, Height>
+    pub notes_h: f64 = 0.0
     pub end: f64
+    /// The steps of a motion as drawn so far.
+    pub steps: Vec<f64> = []
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, Motion { of: session.Control, x: f64 }, ClipEffect }
+pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, Part { id: u32 }, Row { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
@@ -154,6 +169,8 @@ pub enum Msg {
     View { action: ViewCommand }
     FitSong
     ToggleSnap
+    /// Shows the level line over selected audio clips.
+    ToggleLevelLines
     SetGrid { grid: session.Grid }
     SetBeats { n: u32 }
     Undo
@@ -163,6 +180,7 @@ pub enum Msg {
     Paste
     SelectAll
     MoveSelection { direction: ui.KeyIn, fine: bool }
+    SlipSelection { later: bool }
     Join
     /// Blends the two selected clips, or takes their crossfade away.
     Crossfade
@@ -197,9 +215,16 @@ pub enum Msg {
     OpenTempoPitch { fit: bool }
     TempoPitch { index: u64, change: ui.FieldChange }
     Hear { action: HearAction }
+    Beats { action: BeatsAction }
     EditSound { edit: SoundEdit }
+    /// For the panel that cuts a clip at its hits; see `on_slices`.
+    Slices { msg: SliceMsg }
+    Tune { edit: TuneEdit }
     CheckMix { action: CheckAction }
     ClipEffect { msg: ClipEffectMsg }
+    /// Plays a clip as an instrument; see `on_clip_sound`.
+    ClipSound { msg: ClipSoundMsg }
+    Cleanup { msg: CleanupMsg }
     ToggleAuto
     RemoveUnused
     DuplicateTrack { id: u32 }
@@ -235,6 +260,7 @@ pub enum Msg {
     OpenFileNow
     ImportMidi
     ExportMidi { scope: MidiScope }
+    ExportSheet { scope: MidiScope }
     FindAudio
     BuildLiveSet
     Tuner
@@ -260,6 +286,9 @@ pub enum Msg {
     Guide
     /// Opens the preferences at a page.
     Preferences { page: Page }
+    /// The theme by its number in `app_appearance`, and the size of the interface in percent.
+    UseTheme { theme: u32 }
+    UseSize { percent: u32 }
     /// Sends the sound to a device of the list, counted from 1; 0 is the computer's own choice.
     UseOutput { place: u32 }
     AllowOutputs
@@ -275,9 +304,13 @@ pub enum Msg {
     NewNotes { track: u32 }
     /// Opens the notes of a clip, or with 0 those of the selected one.
     EditNotes { clip: u32 }
+    /// Takes the bends and the modulation out of the selected note clips.
+    DropWheels
     CloseNotes
     /// Sends tracks as a file or adds a friend's; see `on_tracks`.
     Tracks { msg: TracksMsg }
+    /// For the parts behind the notes; see `on_parts`.
+    Parts { msg: PartsMsg }
     /// For the note editor; see `on_roll`.
     Roll { msg: RollMsg }
     /// For an automation lane; see `on_lane`.
@@ -291,7 +324,7 @@ pub enum Msg {
     ToggleTrackAutos { id: u32 }
     ShowLane { of: session.Control }
     ClearLane { of: session.Control }
-    OpenMotion { of: session.Control, x: f64 }
+    OpenMotion { of: session.Control, x: f64, y: f64 }
     SetMotion { of: session.Control, to: session.Motion }
     StopMotion { of: session.Control }
     ToggleMixer
@@ -345,6 +378,7 @@ pub struct Range { pub from: f64, pub to: f64, pub tracks: Vec<u32> }
 /// Everything the interface draws from.
 pub struct Model {
     pub spectrum: bool = false
+    pub level_lines: bool = false
     pub song: session.Session
     pub w: f64
     pub h: f64
@@ -375,12 +409,20 @@ pub struct Model {
     pub clipboard: Option<session.Clipboard> = .None
     /// The notes copied in the note editor.
     pub copied_notes: Vec<notes.Note> = []
+    /// Whether the note editor lets written notes be heard, and the one that sounds, as `sound_written` asked for it.
+    pub hear_written: bool = true
+    /// The height given to the note editor; 0 leaves it to the window.
+    pub notes_size: f64 = 0.0
+    pub written: f64 = -1.0
+    pub parts: Parts = Parts {}
     pub picked: Vec<u32>
     /// Never together with selected clips.
     pub range: Option<Range>
     pub track: Option<u32>
     /// The track was chosen by its header, so Delete and Duplicate act on it.
     pub on_track: bool
+    /// Several tracks chosen together, with `track` among them; read them through `chosen_tracks`.
+    pub tracks_picked: Vec<u32> = []
     pub clock: Clock
     pub taps: Taps
     pub follow: bool
@@ -411,10 +453,15 @@ pub struct Model {
     pub web: WebPanel = WebPanel {}
     pub tool: ToolPanel = ToolPanel {}
     pub tempo_pitch: TempoPitch = TempoPitch {}
+    pub beating: Beating = Beating {}
     pub hearing: HearPanel = HearPanel {}
     pub clip_effect: ClipEffect = ClipEffect {}
+    pub clip_sound: ClipSound = ClipSound {}
+    pub slicing: Slicing = Slicing {}
+    pub cleanup: Cleanup = Cleanup {}
     /// The targets last used to normalise a clip.
     pub normal: Normal = Normal {}
+    pub tune: TunePanel = TunePanel {}
     pub repeat_count: ui.TextField = ui.TextField {}
     pub edit: Option<Edit>
     pub host: Host
@@ -431,6 +478,8 @@ pub struct Model {
     pub sampled: SampledState = SampledState {}
     /// The MIDI file made last, for the host to save.
     pub midi_file: Vec<u8> = []
+    /// The MusicXML file made last, for the host to save.
+    pub sheet_file: str = ""
     pub swap: Swap = Swap {}
     /// The export dialog choices and progress.
     pub export_ui: ExportState
@@ -474,6 +523,7 @@ pub fn Model.reset_view(mut m: Model) {
     close_listen(mut m)
     cancel_tool(mut m)
     close_ideas(mut m)
+    m.clip_sound = ClipSound {}
     m.drop_finish()
     m.own.goal = .None
     if m.preview.playing && m.preview.sound.is_some() { m.hear_builtin(false) }
@@ -487,9 +537,11 @@ pub fn Model.reset_view(mut m: Model) {
     m.range = .None
     m.track = .None
     m.on_track = false
+    m.tracks_picked.clear()
     m.drag = .None
     m.dock = .None
     m.notes = .None
+    m.parts.hidden = []
     m.edit = .None
     m.dropped = .None
     m.marker = 0.0
