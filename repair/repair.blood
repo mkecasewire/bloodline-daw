@@ -1,2 +1,81 @@
-/// Cleans up recordings: noise, hum, clicks and silence.
+/// Offline repairs. Times and block sizes count frames, including for stereo.
 namespace repair
+
+/// Planar audio at 8000 to 192000 Hz. Leave right empty for mono.
+pub struct Sample {
+    rate: u64
+    left: Vec<f32>
+    right: Vec<f32> = []
+}
+
+/// A half-open interval of frames.
+@derive(Copy, Eq)
+pub struct Span {
+    start: u64
+    end: u64
+}
+
+/// Wet mix from 0 to 1. Chunk size controls how many new frames to process at a time.
+@derive(Copy)
+pub struct Edit {
+    amount: f32 = 1.0
+    chunk: u64 = 4096
+}
+
+priv fn valid(s: Sample) -> bool {
+    s.rate >= 8000 && s.rate <= 192000 && (s.right.is_empty() || s.left.len() == s.right.len())
+}
+
+priv fn bypass(s: Sample, edit: Edit) -> bool {
+    !valid(s) || !edit.amount.is_finite() || edit.amount <= 0.0 || s.left.is_empty()
+}
+
+priv fn block_end(at: u64, chunk: u64, n: u64) -> u64 {
+    at + std.num.min(std.num.max(chunk, 1), n - at)
+}
+
+priv fn clean(x: f32) -> f32 { if x.is_finite() { x } else { 0.0 } }
+
+/// Copies directly to the result. Invalid samples count as silence except on bypass.
+priv fn copy_audio(s: Sample) -> Sample {
+    let out = s.clone()
+    for x in mut out.left { x = clean(x) }
+    for x in mut out.right { x = clean(x) }
+    out
+}
+
+/// Linear peak threshold, shortest silence that splits a take, and extra frames at either end.
+@derive(Copy)
+pub struct Gate {
+    threshold: f32
+    gap: u64
+    padding: u64 = 0
+    chunk: u64 = 4096
+}
+
+/// Reports sound on either channel, joining touching or overlapping padded ranges.
+pub fn Sample.sound(s: Sample, gate: Gate) -> Vec<Span> {
+    let spans: Vec<Span> = []
+    if !valid(s) || !gate.threshold.is_finite() || gate.threshold < 0.0 { return spans }
+    let n = s.left.len()
+    let at: u64 = 0
+    let last: u64 = 0
+    while at < n {
+        let stop = block_end(at, gate.chunk, n)
+        for i in at..stop {
+            if clean(s.left[i]).abs() <= gate.threshold &&
+                (s.right.is_empty() || clean(s.right[i]).abs() <= gate.threshold) { continue }
+            let start = i - std.num.min(i, gate.padding)
+            let end = i + 1 + std.num.min(n - i - 1, gate.padding)
+            let count = spans.len()
+            if count > 0 && (i - last < gate.gap || start <= spans[count - 1].end) {
+                spans[count - 1].end = end
+            } else {
+                spans.push(Span { start, end })
+            }
+            last = i + 1
+        }
+        at = stop
+    }
+    spans
+}
