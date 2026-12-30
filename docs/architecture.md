@@ -198,7 +198,7 @@ A seek, a wrap or a stop clears its captured audio. Other devices keep their nor
   The same id means go on, and another or `.None` means stop. During a gesture nothing new is asked for. `end_stretch` hands
   the result in, with 0 frames if it failed; that one is not tried again until the project is loaded or `drop_stretch` is called.
   `drop_stretch` is also for audio that is no longer in storage.
-- Until its audio is ready a clip plays, in time, the audio of the same pitch nearest in speed, or else its sample.
+- Until its audio is ready a clip plays, in time, the audio of the same pitch nearest in speed, its sample included, or else its sample.
   `clip_waits` tells. Audio that no clip needs or plays instead goes when an edit or gesture ends. A project holds up to 1,000.
 - A cell of the launcher cannot take such a clip, and tracks sent as a file arrive without their stretched audio.
 

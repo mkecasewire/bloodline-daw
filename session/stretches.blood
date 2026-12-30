@@ -66,10 +66,11 @@ priv fn need_of(lists: Vec<NoteList>, c: Clip, bpm: f64) -> Option<Stretch> {
     .Some(Stretch { id: 0, sample: c.sample, speed, pitch: c.pitch, frames: 0 })
 }
 
-// The audio that comes closest to what a clip needs: that of the same pitch nearest in speed. `.None` for the sample itself.
+// The audio that comes closest to what a clip needs: that of the same pitch nearest in speed. `.None` for the sample
+// itself, which counts as one at its own speed and pitch.
 priv fn closest(ready: Vec<Stretch>, need: Stretch) -> Option<Stretch> {
     let best: Option<Stretch> = .None
-    let least = std.f64.INFINITY
+    let least = if need.pitch == 0.0 { std.f64.max(need.speed, 1.0 / need.speed) } else { std.f64.INFINITY }
     for x in ready {
         if x.sample != need.sample || x.pitch != need.pitch || x.frames == 0 { continue }
         let far = std.f64.max(x.speed / need.speed, need.speed / x.speed)
